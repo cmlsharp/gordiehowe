@@ -126,6 +126,14 @@ theorem mem_trace_chainProg_iff : ∀ r (hr : r ≤ m) {q : Query k kN kS L},
       · exact Or.inl ⟨j, hj', hq⟩
       · exact Or.inr hq
 
+/-- **A chain's program makes two queries per round on every branch.** -/
+theorem depth_chainProg : ∀ r (hr : r ≤ m), (C.chainProg wr salt inputOf r hr).Depth (2 * r)
+  | 0, _ => .pure _ _
+  | r + 1, hr => by
+    rw [show 2 * (r + 1) = 2 * r + 2 by ring, chainProg]
+    exact (depth_chainProg r (by omega)).bind fun _ =>
+      .query _ _ 1 fun _ => .query _ _ 0 fun _ => .pure _ 0
+
 theorem length_trace_chainProg : ∀ r (hr : r ≤ m),
     ((C.chainProg wr salt inputOf r hr).trace h).length = 2 * r
   | 0, _ => rfl

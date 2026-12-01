@@ -5,6 +5,7 @@ module
 
 public import GordieHowe.Language.Realizations.Derivation.Basic
 public import GordieHowe.Language.Realizations.Derivation.Roots
+public import GordieHowe.Language.Realizations.Redraws
 public import GordieHoweNative.Language.Realizations.Derivation.Rules
 
 @[expose] public section
@@ -265,8 +266,8 @@ theorem lookupFact_holds {rd : ir.Valuation I}
 
 /-- **`lookupFact_sound`**: the rule is sound: its fact holds where its premises do. -/
 theorem lookupFact_sound (hI : I.Registered ir) (hT : ∀ t < ir.tables.length, ir.TableOk t)
-    {e : ir.Env I} (he : Env.Sampled ir e) (h : ir.RealizedAt e) {ms : List (ℕ × ℕ × ℕ)}
-    {f : Fact} (hf : ir.lookupFact ms = some f) :
+    (hR : ir.RedrawsOk) {e : ir.Env I} (he : Env.Sampled ir e) (h : ir.RealizedAt e)
+    {ms : List (ℕ × ℕ × ℕ)} {f : Fact} (hf : ir.lookupFact ms = some f) :
     f.HoldsWith ir (ir.reader e) ∨ ∃ j, ir.RealEvent j e := by
   unfold lookupFact at hf
   split at hf
@@ -304,7 +305,12 @@ theorem lookupFact_sound (hI : I.Registered ir) (hT : ∀ t < ir.tables.length, 
       obtain ⟨-, hxg, -, -⟩ := hok x hx
       rcases needlesIn_or_logupBad (hT t ht) hxg hI he (h.logup t ht _ hxg) with hin | hbad
       · exact absurd hin hn
-      · exact Or.inr ⟨_, .inl ⟨t, ht, rfl, _, hxg, hbad⟩⟩
+      · refine Or.inr ⟨_, .inl ⟨t, ht, rfl, _, hxg, hbad, fun j' hj' => ?_⟩⟩
+        have hok := hR.each _ (hT t ht).alpha.1 j' hj'
+        rcases needlesIn_or_logupBad_redraw (hT t ht) hxg hI he hok
+            (h.redraw t ht _ hxg j' hj') with hin | hbad'
+        · exact absurd hin hn
+        · exact hbad'
   · cases hf
 
 /-- **`ivlMeetFact_sound`**: the rule is sound: its fact holds where its premises do. -/

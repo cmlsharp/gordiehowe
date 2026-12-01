@@ -29,7 +29,12 @@ a "Running time" paragraph arguing that the procedure runs in polynomial time:
   Definition 23.1.8; the docstring of `GordieHowe.IOP.CausalJointSimulator`);
 * `GordieHowe.NARG.ROM.OracleSampler`, the oracle simulator of an online extractor in the classical
   random-oracle model as a randomized algorithm (DFMS22 Definition 3.1; the docstring of
-  `GordieHowe.NARG.ROM.OracleSampler`).
+  `GordieHowe.NARG.ROM.OracleSampler`);
+* `GordieHowe.FieldProof.CommitProve.Sim`, the simulator of a commit-and-prove system's view (the
+  docstring of `GordieHowe.FieldProof.CommitProve.Sim`);
+* `GordieHowe.FieldProof.MaskedReduction.Sim`, the simulator of a masked reduction's transcript (the
+  docstring of `GordieHowe.FieldProof.MaskedReduction.Sim`), matched on the declared type before
+  its reducible unfolding to `GordieHowe.IOP.TranscriptSim`.
 
 **Reductions** (section "Reductions" below): every definition in the `GordieHowe` namespace whose type
 ends in an adversary type (`adversaryTypes`: the adversaries, algorithms and forgers of the model
@@ -40,6 +45,9 @@ test). It must carry a "Running time" docstring paragraph and be computable or l
 `knownNoncomputable`, unless it is listed in `notReductions` with the reason: the translations
 that define the model's semantics or give an equivalent form of the same algorithm inside proofs
 (the composition with a challenger, the dilation, the pure serial form).
+Each listed adversary type is resolved to its head constant as a definition's type is
+(`resolvedHead`), so a listed abbreviation matches like its target, and the output counts the
+reductions matched per listed type.
 
 The extraction procedures of other types (`extractorFunctions`: the database extractors, which
 return a `Multiset`) are checked the same way, and every definition named like an extractor whose
@@ -86,7 +94,8 @@ def costTypes : List Name :=
     ``GordieHowe.FieldProof.Shape.Simulator,
     ``GordieHowe.NARG.SimulatorFn, ``GordieHowe.NARG.Simulator,
     ``GordieHowe.IOP.CausalExtractor, ``GordieHowe.IOP.CausalJointSimulator,
-    ``GordieHowe.NARG.ROM.OracleSampler]
+    ``GordieHowe.NARG.ROM.OracleSampler, ``GordieHowe.FieldProof.CommitProve.Sim,
+    ``GordieHowe.FieldProof.MaskedReduction.Sim]
 
 /-- **Extractor procedures of other types**: named extraction procedures whose type is not one of
 `costTypes` (they return a `Multiset`, an `Option`, a witness), and the readouts of the
@@ -136,15 +145,119 @@ them is a reduction (`reductionDefs`). -/
 def adversaryTypes : List Name :=
   [``GordieHowe.Quantum.Alg, ``GordieHowe.Quantum.IAlg, ``GordieHowe.Quantum.KindAlg, ``GordieHowe.Quantum.AdaptiveIAlg,
     ``GordieHowe.Quantum.QueryAlg, ``GordieHowe.Quantum.Distinguisher,
-    ``GordieHowe.Quantum.OracleAlg, ``GordieHowe.Quantum.MixedAlg, ``GordieHowe.SPBCS.SimExtractionAdversary,
-    ``GordieHowe.SPBCS.WIAdversary, ``GordieHowe.ROM.Alg, ``GordieHowe.ROM.Adversary]
+    ``GordieHowe.Quantum.OracleAlg, ``GordieHowe.Quantum.MixedAlg, ``GordieHowe.SPBCS.SimExtractionAdversaryOf,
+    ``GordieHowe.SPBCS.WIAdversary, ``GordieHowe.ROM.Alg, ``GordieHowe.ROM.Adversary,
+    ``GordieHowe.ROM.QueryBoundedAdversary, ``GordieHowe.ROM.IAlg, ``GordieHowe.ROM.NIZK.IAlg,
+    ``GordieHowe.ROM.NIZK.Adversary,
+    ``GordieHowe.Quantum.QueryBoundedAdversary, ``GordieHowe.Quantum.ReqQueryAlg,
+    ``GordieHowe.SPBCS.FixedSimExtractionAdversary]
 
 /-- **Constructions on adversaries that are not reductions**, each with the reason: the
 translations that define the semantics of the model and the
 equivalent forms of the same algorithm used inside proofs. They do not build an adversary that
 another party runs, so they carry no running-time obligation. -/
 def notReductions : List (Name × String) :=
-  [(`GordieHowe.Quantum.AdaptiveIAlg.runDil, "the dilated adversary with its output forgotten, the \
+  [(`GordieHowe.ROM.IAlg.mapOut, "the same actions with the output relabelled"),
+    (`GordieHowe.ROM.QueryBoundedAdversary.mapOut, "the same coins and algorithms with the output \
+      relabelled (`ROM.IAlg.mapOut`)"),
+    (`GordieHowe.NARG.ROM.Adversary.withUnit, "the same adversary with the auxiliary output `()` \
+      appended (`ROM.IAlg.mapOut`)"),
+    (`GordieHowe.ROM.NIZK.IAlg.liftReq, "the same algorithm with each proof query `r` written as \
+      `⟨r, ()⟩`, a relabelling of the requests"),
+    (`GordieHowe.ROM.NIZK.Adversary.liftReq, "the same coins with each algorithm's requests \
+      relabelled (`ROM.NIZK.IAlg.liftReq`)"),
+    (`GordieHowe.ROM.IAlg.toNIZK, "the same actions as an algorithm of `ROM.NIZK`, the output \
+      function applied by `post`: the same algorithm in the other model's form"),
+    (`GordieHowe.ROM.QueryBoundedAdversary.toNIZK, "the same coins with `ROM.IAlg.toNIZK` at \
+      each value, the same adversary in the other model's form"),
+    (`GordieHowe.ROM.QueryBoundedAdversary.toAdversary, "a request-free adversary as a \
+      `ROM.Adversary`: the same coins with `ROM.IAlg.toAlg` at each value, the same queries"),
+    (`GordieHowe.ROM.IAlg.toAlg, "a request-free algorithm as a `t`-query `ROM.Alg`: the same \
+      queries on the same answers, the output reading the first `m` answers"),
+    (`GordieHowe.NARG.ROM.Adversary.queryAlg, "the adversary's algorithm at the coins `r` in its \
+      `t`-query form (`ROM.IAlg.toAlg`)"),
+    (`GordieHowe.SPBCS.ClaimCheck.gameAlgROM, "the simulation-extraction game at the coins `r` \
+      (the adversary with the simulator and the claim check) as a padded `K`-query algorithm, a \
+      game object; the extractor's execution of it is `ClaimCheck.extractionRunROM`, whose \
+      docstring argues its running time"),
+    (`GordieHowe.ROM.NIZK.Adversary.ofAlg, "a deterministic algorithm as an adversary with the \
+      one-point coin law, the same algorithm"),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.mono, "the same adversary with a larger query \
+      bound"),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.mapOut, "the same coins and algorithms with \
+      the output read through `g`"),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.mix, "the mixture of a family of adversaries \
+      (draw `z`, run `𝒜 z`), the form in which the proofs average transcript laws"),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.ofIAlg, "fixed-schedule algorithms as a \
+      query-bounded adversary (`IAlg.toAdaptive` at each value), the same algorithms in the \
+      run-time adaptive form"),
+    (`GordieHowe.SPBCS.FixedSimExtractionAdversary.toQueryBounded, "a static-schedule \
+      adversary as a query-bounded one (`QueryBoundedAdversary.ofIAlg`), the same \
+      algorithms"),
+    (`GordieHowe.Quantum.ReqQueryAlg.ofQueryAlg, "a query algorithm with request points on \
+      its own registers, the same registers, steps and output"),
+    (`GordieHowe.RingSignature.GameAdversary.relabel, "the same game adversary with its \
+      requests and replies relabelled by equivalences"),
+    (`GordieHowe.Ring.MLDSAW1.w1FreshAdv, "the same adversary with its requests and \
+      responses relabelled to the fresh scheme (`GameAdversary.relabel`)"),
+    (`GordieHowe.RingSignature.UnforgeAdversary.withVerify, "the same adversary relabelled \
+      through the identical requests and replies (`GameAdversary.relabel`)"),
+    (`GordieHowe.Ring.MLDSAW1.w1ConvAdv, "the same adversary read against the scheme of \
+      `w1PSNonempty` (`UnforgeAdversary.withVerify`)"),
+    (`GordieHowe.Ring.MLDSAW1.w1ChainAdv, "`w1FreshAdv` at the public keys `pks`, the same \
+      algorithms"),
+    (`GordieHowe.RingSignature.UnforgeAdversary.at, "the adversary at a fixed start input \
+      (the users' public keys)"),
+    (`GordieHowe.Signature.guessAdv, "`suGuess` at one fixed draw and at the oracle's view \
+      `V.view H`, a device of the bound `guessWin`"),
+    (`GordieHowe.Quantum.ReqQueryAlg.withPerm, "the algorithm with each step read after a \
+      permutation, a hybrid of the proofs"),
+    (`GordieHowe.Quantum.ReqQueryAlg.plusAlg, "the algorithm with a scratch register in the \
+      uniform superposition, a hybrid of the proofs"),
+    (`GordieHowe.Quantum.bridgeAlgDrops, "the bridge read after the drops `β` \
+      (`ReqQueryAlg.withPerm`), a hybrid of the proofs"),
+    (`GordieHowe.Quantum.bridgeAlgAdds, "the bridge read after the drops of the local \
+      queries at `ω` (`ReqQueryAlg.withPerm`), a hybrid of the proofs"),
+    (`GordieHowe.Quantum.bridgeAlgDrop, "`bridgeAlgAdds` at the base part's additions, a \
+      hybrid of the proofs"),
+    (`GordieHowe.splitDrop, "the bridge of the split forger with the drops at `ω` \
+      (`bridgeAlgDrop`), a hybrid of the proofs"),
+    (`GordieHowe.RingSignature.KeyFree.kfDrop, "the key-free bridge with the drops at `ω` \
+      (`splitDrop`), a hybrid of the proofs"),
+    (`GordieHowe.RingSignature.KeyFree.kfDropPb, "the key-free bridge read after the \
+      additions `Pb` at `ω` (`ReqQueryAlg.withPerm`), a hybrid of the proofs"),
+    (`GordieHowe.RingSignature.KeyFree.kfSideDrop, "`kfDropPb` at the forger's additions \
+      `kfSidePb`, a hybrid of the proofs"),
+    (`GordieHowe.RingSignature.KeyFree.kfDropAdds, "the key-free bridge with the drops of \
+      the additions `P` at `ω` (`bridgeAlgAdds`), a hybrid of the proofs"),
+    (`GordieHowe.Quantum.ReqQueryAlg.inst, "the query algorithm with the replies `a` fixed \
+      at its request points, a hybrid of the proofs"),
+    (`GordieHowe.Quantum.ReqQueryAlg.instLog, "the query algorithm with replies reading the \
+      earlier requests fixed at its request points, a hybrid of the proofs"),
+    (`GordieHowe.Quantum.ReqQueryAlg.withSteps, "the algorithm's registers, initial state \
+      and output with given unitaries, a hybrid of the proofs"),
+    (`GordieHowe.splitAlg, "the algorithm of `relayedForgerThen` read at `ω` at one \
+      auxiliary value, a projection of the adversary"),
+    (`GordieHowe.splitAdv, "the algorithm of `relayedForgerThen` at one auxiliary value, a \
+      projection of the adversary"),
+    (`GordieHowe.splitStdAdv, "the algorithm of `relayedForgerStdThen` at one auxiliary \
+      value, a projection of the adversary"),
+    (`GordieHowe.ringRelAlg, "the algorithm of `relayedForgerVia` at one auxiliary value, a \
+      projection of the adversary"),
+    (`GordieHowe.relAlg, "`ringRelAlg` at the public keys of the key coins, a projection of \
+      the adversary"),
+    (`GordieHowe.RingSignature.KeyFree.kfAbsAdv, "the algorithm of the absorbed adversary \
+      (`QueryBoundedAdversary.absorbAssign`, output projected) at one auxiliary value, a \
+      projection of the adversary"),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.run, "the adversary's run composed with the \
+      challenger that answers nothing (`AdaptiveIAlg.tpRun`), the model's semantics"),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.modelRun, "the adversary's run composed with \
+      the challenger that answers nothing (`AdaptiveIAlg.compose`), the model's semantics"),
+    (`GordieHowe.RingSignature.UnforgeAdversary.runAt, "the run of the unforgeability game: \
+      the adversary composed with the challenger at the key coins, the model's semantics"),
+    (`GordieHowe.SPBCS.QBSimExtractionAdversary.toSimExtraction, "the same auxiliary input, \
+      algorithms and query bound as an adversary of the simulation-extraction game"),
+    (`GordieHowe.Quantum.AdaptiveIAlg.runDil, "the dilated adversary with its output forgotten, the \
       pure game whose final state carries the run's history events \
       (`GordieHowe/Model/RingSignature/HistoryLogs.lean`), a proof device; no party runs it"),
     (`GordieHowe.Quantum.Distinguisher.gameAlgOn, "the game of a distinguisher as an oracle algorithm \
@@ -256,10 +369,21 @@ def notReductions : List (Name × String) :=
       slots (`KindAlg.dilateIn` then `Distinguisher.withPostSlots`), the same algorithm (a proof \
       device)")]
 
-/-- The reductions: the definitions in the `GordieHowe` namespace whose type ends in one of
-`adversaryTypes` and that take an argument of one of `adversaryTypes`, outside `notReductions`. -/
-def reductionDefs : MetaM (Array Name) := do
+/-- The head constant of a type former `c` as a definition's type is matched: `whnfR` of `c`
+applied to fresh arguments, so a listed abbreviation and its target resolve to the same head. -/
+def resolvedHead (c : Name) : MetaM Name := do
+  let some ci := (← getEnv).find? c | return c
+  forallTelescopeReducing ci.type fun xs _ => do
+    let e ← whnfR (mkAppN (mkConst c (ci.levelParams.map Level.param)) xs)
+    return e.getAppFn.constName?.getD c
+
+/-- The reductions matched by the type formers `types` (each resolved by `resolvedHead`): the
+definitions in the `GordieHowe` namespace whose type ends in one of them and that take an argument
+of one of them, outside `notReductions`, each with the entry of `types` its result type matches
+(the first such). -/
+def reductionDefsFor (types : List Name) : MetaM (Array (Name × Name)) := do
   let env ← getEnv
+  let heads ← types.mapM fun c => do return (c, ← resolvedHead c)
   let mut out := #[]
   for (n, ci) in env.constants.toList do
     let un := (privateToUserName? n).getD n
@@ -269,15 +393,19 @@ def reductionDefs : MetaM (Array Name) := do
         isMatcherCore env n || un.components.contains `Experiments then
       continue
     if (notReductions.map (·.1)).contains un then continue
-    let isRed ← forallTelescopeReducing ci.type fun xs body => do
+    let red? ← forallTelescopeReducing ci.type fun xs body => do
       let body ← whnfR body
-      unless adversaryTypes.any body.getAppFn.isConstOf do return false
+      let some (c, _) := heads.find? fun (_, h) => body.getAppFn.isConstOf h | return none
       for x in xs do
         let t ← forallTelescopeReducing (← inferType x) fun _ b => whnfR b
-        if adversaryTypes.any t.getAppFn.isConstOf then return true
-      return false
-    if isRed then out := out.push un
+        if heads.any fun (_, h) => t.getAppFn.isConstOf h then return some c
+      return none
+    if let some c := red? then out := out.push (un, c)
   return out
+
+/-- The reductions: `reductionDefsFor adversaryTypes`. -/
+def reductionDefs : MetaM (Array Name) := do
+  return (← reductionDefsFor adversaryTypes).map (·.1)
 
 /-- The reductions without a "Running time" docstring paragraph. -/
 def undocumentedReductions (reds : Array Name) : MetaM (Array Name) := do
@@ -323,8 +451,8 @@ def undocumentedCostDefs : MetaM (Array Name × List (Name × Nat)) := do
         isMatcherCore env n then
       continue
     let head? ← forallTelescopeReducing ci.type fun _ body => do
-      let body ← whnfR body
-      pure (costTypes.find? body.getAppFn.isConstOf)
+      let body' ← whnfR body
+      pure (costTypes.find? fun t => body.getAppFn.isConstOf t || body'.getAppFn.isConstOf t)
     let head? := if isExtractorProcedure un then some `extractorFunctions else head?
     let some head := head? | continue
     checked := checked.map fun (t, k) => if t == head then (t, k + 1) else (t, k)
@@ -378,17 +506,26 @@ def runtimeComputableTypes : List Name :=
 /-- All result types checked for compiled code. -/
 def computableTypes : List Name := strictComputableTypes ++ runtimeComputableTypes
 
-/-- The computational result type, including function-valued interfaces such as `IOP.Verifier`.
-Check before peeling each binder: reducing the whole telescope first would consume a verifier's
-statement and transcript arguments and leave only `Bool`, losing its computational interface. -/
-partial def computableResult? (type : Expr) : MetaM (Option Name) := do
-  if let some n := computableTypes.find? type.getAppFn.isConstOf then return some n
-  let type ← whnfR type
-  if let some n := computableTypes.find? type.getAppFn.isConstOf then return some n
-  match type with
+/-- **The computational result type of a definition, and its body, in one walk of its type**: at
+each binder the head is checked against `computableTypes` before and after `whnfR` (before, so
+that a function-valued interface such as `IOP.Verifier` is found before its statement and
+transcript arguments are peeled and only `Bool` is left), and the first type met is the result.
+When `body?` is set and no such type is met, the walk continues as `forallTelescopeReducing` does,
+with the body at `whnfR`. `k` receives the result, every binder introduced and the body. Where a
+binder is a `forall` after `whnfR`, the default `whnf` of `forallTelescopeReducing` meets the same
+binder, so the binders and the body are those of `forallTelescopeReducing` on the whole type. -/
+partial def walkComputable {α : Type} (type : Expr) (xs : Array Expr) (body? : Bool)
+    (k : Option Name → Array Expr → Option Expr → MetaM α) : MetaM α := do
+  if let some n := computableTypes.find? type.getAppFn.isConstOf then return ← k (some n) xs none
+  let t ← whnfR type
+  if let some n := computableTypes.find? t.getAppFn.isConstOf then return ← k (some n) xs none
+  match t with
   | .forallE n domain body bi =>
-    withLocalDecl n bi domain fun x => computableResult? (body.instantiate1 x)
-  | _ => return none
+    withLocalDecl n bi domain fun x => walkComputable (body.instantiate1 x) (xs.push x) body? k
+  | _ =>
+    if body? then
+      forallTelescopeReducing t fun ys b => do k none (xs ++ ys) (some (← whnfR b))
+    else k none xs none
 
 /-- The interface structures and their extractor, decoder and simulator fields. -/
 def computableFields : List (Name × List Name) :=
@@ -492,16 +629,13 @@ def computabilityFailureClasses (reductions : Array Name) :
         isMatcherCore env n || (un.getPrefix.getRoot == `GordieHowe && un.components.contains `Experiments) then
       continue
     let hasIR := (IR.findEnvDecl env n).isSome
-    let resultType ← computableResult? ci.type
-    let computational := resultType.isSome
-    let strict := isExtractorProcedure un || reductions.contains un ||
-      (resultType.map strictComputableTypes.contains).getD true
-    let res ← forallTelescopeReducing ci.type fun xs body => do
-      let body ← whnfR body
-      if computational || isExtractorProcedure un ||
-          reductions.contains un then
-        return some (if hasIR then [] else [(un, s!"{un}: no compiled code")])
-      let some (S, fields) := computableFields.find? (body.getAppFn.isConstOf ·.1) | return none
+    let byName := isExtractorProcedure un || reductions.contains un
+    let (resultType, res) ← walkComputable ci.type #[] (!byName) fun resultType xs body? => do
+      if resultType.isSome || byName then
+        return (resultType, some (if hasIR then [] else [(un, s!"{un}: no compiled code")]))
+      let some body := body? | return (resultType, none)
+      let some (S, fields) := computableFields.find? (body.getAppFn.isConstOf ·.1) |
+        return (resultType, none)
       let lvls := ci.levelParams.map Level.param
       let mut out := []
       for f in fields do
@@ -510,7 +644,8 @@ def computabilityFailureClasses (reductions : Array Name) :
           unless rej.isEmpty do out := out ++ [(un, s!"{un}.{f}: uses {rej}")]
         | none => unless hasIR do
             out := out ++ [(un, s!"{un}.{f}: field not found, no compiled code")]
-      return some out
+      return (resultType, some out)
+    let strict := byName || (resultType.map strictComputableTypes.contains).getD true
     let some msgs := res | continue
     checked := checked + 1
     if strict then strictBad := strictBad ++ msgs.toArray
@@ -522,13 +657,29 @@ def computabilityFailures (reductions : Array Name) : MetaM (Array (Name × Stri
   let (strict, runtime, checked) ← computabilityFailureClasses reductions
   return (strict ++ runtime, checked)
 
-/-- The additional-runtime failure ceiling: 84 as measured at `ff9135ad5`, lowered to 81 when
-`spbcsProofSystem`, `spbcsComapProofSystem` and `spbcsSplitProofSystem` became computable, and to 77
-when the older generic relay layer was removed with four entries of the list
-(`BaseVerifiesRing.proofSystem`, `ringHonest`, `VerifiesRing.prover`, `VerifiesRing.signer`). This
-ceiling may be lowered as repairs land; raising it is not permitted. Extractors, simulators and
-regressions against the pinned baseline never belong to this allowance. -/
-def runtimeFailureCeiling : Nat := 77
+/-- The additional-runtime failure ceiling: the number of additional-runtime failures the library
+has, 98. Among them is `RealizedProgram.ProofSystem.IOP.sealedHonest`, the honest prover of the
+sealed composite, which has no compiled code exactly as the honest causal prover
+`RealizedProgram.ProofSystem.IOP.honest` it renames. The user raised the ceiling from 62 to 63 on
+2026-11-19 for `MLDSA44.Emulated.V2Params.prover`, the ML-DSA-44 V2 configuration's honest prover,
+and from 63 to 64 on 2026-11-19 for `MLDSA44.Emulated.V2QParams.prover`, the ML-DSA-44 V2
+configuration's honest prover at the quantum-sized parameters. The user raised it from 64 to 66 on
+2026-11-22 for `GordieHowe.Falcon512.Emulated.V2Params.prover` and
+`GordieHowe.Falcon512.Emulated.V2QParams.prover`, the honest provers of the emulated Falcon-512 V2
+and V2Q configurations. All four have no compiled code as every other application's `prover`;
+making the provers computable is queued. The user raised it from 66 to 82 on 2026-11-28 for the 16
+definitions of the native ML-DSA-44 ring roots at V2 and V2Q, `baseSigner`, `bindingBase`,
+`bindingPS`, `bindingScheme`, `convertedBase`, `convertedScheme`, `prover` and `scheme` of
+`GordieHowe.MLDSA44.Ring.Native.V2Params` and of `GordieHowe.MLDSA44.Ring.Native.V2QParams`: they
+have no compiled code as the same definitions of the V1 ring roots (the base signers and schemes
+read the noncomputable configuration record, the provers are the honest provers). The user raised
+it from 82 to 98 on 2026-11-30 for the same 16 definitions of the ML-DSA-44 ring carrier roots at
+V2 and V2Q, of `GordieHowe.MLDSA44.Ring.Carrier.V2Params` and of
+`GordieHowe.MLDSA44.Ring.Carrier.V2QParams`, for the same reasons; making the provers computable is
+still queued. The ceiling may be lowered as repairs land; raising it is not permitted without the
+user. Extractors, simulators and regressions against the pinned baseline never belong to this
+allowance. -/
+def runtimeFailureCeiling : Nat := 98
 
 /-- Fail when additional runtime failures exceed the fixed allowance. The explicit limit also
 lets the regression fixture exercise the boundary with a small pair of actual failures. -/
@@ -543,6 +694,27 @@ explicit. -/
 def quantumReduction : String :=
   "a quantum algorithm: its states, Kraus operators and unitaries are complex matrices, and \
   Mathlib's `ℂ` has no compiled arithmetic; the classical part of the construction is explicit"
+
+/-- The reason a reduction drawing coins or auxiliary values from a `PMF` law has no compiled code:
+Mathlib's `PMF` is a function into `ℝ≥0∞` with no compiled code. -/
+def pmfReduction : String :=
+  "its coins or auxiliary input are drawn from a `PMF` law, and Mathlib's `PMF` (a function into \
+  `ℝ≥0∞`) has no compiled code; the algorithms it runs are explicit"
+
+/-- The reason a quantum reduction that also draws from a `PMF` law has no compiled code. -/
+def quantumPmfReduction : String :=
+  "a quantum algorithm whose coins or auxiliary input are drawn from a `PMF` law: its states, \
+  Kraus operators and unitaries are complex matrices, and Mathlib's `ℂ` has no compiled \
+  arithmetic, and Mathlib's `PMF` has no compiled code; the classical part is explicit"
+
+/-- The reason the insider simulation-extraction adversaries have no compiled code: their blank
+main request (`instInhabitedRelayStmt`, `instInhabitedProofQuery`) is built from `dummyStmt` and a
+witness chosen by `Classical.arbitrary`. -/
+def insiderBlankRequest : String :=
+  "the blank main request (`instInhabitedRelayStmt`, `instInhabitedProofQuery`) is built from \
+  `dummyStmt` and a witness chosen by `Classical.arbitrary` from the `Nonempty` instances of the \
+  base scheme's types; computable with `Inhabited` instances in their place, a change of the \
+  binders"
 
 /-- **The known noncomputable extractors, simulators and decoders**, each with the reason it
 is not yet computable. The check fails on a
@@ -561,6 +733,8 @@ def knownNoncomputable : List (Name × String) :=
     (`GordieHowe.SPBCS.pureWithTest, quantumReduction),
     (`GordieHowe.SPBCS.extAt, quantumReduction),
     (`GordieHowe.SPBCS.extAdv, quantumReduction),
+    (`GordieHowe.SPBCS.ClaimCheck.extAdv, quantumReduction),
+    (`GordieHowe.NARG.ClaimCheck.extAdv, quantumReduction),
     (`GordieHowe.SPBCS.extRun, quantumReduction),
     (`GordieHowe.SPBCS.extRunFull, quantumReduction),
     (`GordieHowe.SPBCS.simRun, quantumReduction),
@@ -568,8 +742,8 @@ def knownNoncomputable : List (Name × String) :=
     (`GordieHowe.QROM.expandAdv, quantumReduction),
     (`GordieHowe.QROM.expandAt, quantumReduction),
     (`GordieHowe.NARG.QROM.Verifier.expandedOpt, quantumReduction),
-    (`GordieHowe.SPBCS.QROM.extAdvVia, quantumReduction),
-    (`GordieHowe.SPBCS.SimExtractionAdversary.withTest, quantumReduction),
+    (`GordieHowe.NARG.QROM.extAdvVia, quantumReduction),
+    (`GordieHowe.SPBCS.SimExtractionAdversaryOf.withTest, quantumReduction),
     (`GordieHowe.Quantum.AdaptiveIAlg.thenProg, quantumReduction),
     (`GordieHowe.Quantum.AdaptiveIAlg.thenProgWith, quantumReduction),
     (`GordieHowe.Quantum.AdaptiveIAlg.thenProgOut, quantumReduction),
@@ -582,7 +756,72 @@ def knownNoncomputable : List (Name × String) :=
     (`GordieHowe.Quantum.AdaptiveIAlg.absorbAssign, quantumReduction),
     (`GordieHowe.Quantum.AdaptiveIAlg.eventOut, quantumReduction),
     (`GordieHowe.Quantum.AdaptiveIAlg.assignSideBase, quantumReduction),
-    (`GordieHowe.RingSignature.KeyFree.kfRelaySideBase, quantumReduction)]
+    (`GordieHowe.RingSignature.KeyFree.kfRelaySideBase, quantumReduction),
+    (`GordieHowe.Signature.nmaEmbed, quantumReduction),
+    (`GordieHowe.splitForger, quantumPmfReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1H3UForger, quantumPmfReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1ArgH3UForger, quantumPmfReduction),
+    (`GordieHowe.RingSignature.Insider.zkForger, quantumPmfReduction),
+    (`GordieHowe.jointStdForger, quantumPmfReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1BindStdForger, quantumPmfReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1BindArgStdForger, quantumPmfReduction),
+    (`GordieHowe.insiderStdForger, quantumPmfReduction),
+    (`GordieHowe.Signature.relayMUAdversary, quantumPmfReduction),
+    (`GordieHowe.RingSignature.relayedForgerVia, quantumReduction),
+    (`GordieHowe.RingSignature.strongForger, quantumReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1UForger, quantumPmfReduction),
+    (`GordieHowe.RingSignature.KeyFree.kfCanonSideForger, quantumPmfReduction),
+    (`GordieHowe.Signature.CtxRejection.relayAdversary, quantumPmfReduction),
+    (`GordieHowe.splitStdMUForger, quantumPmfReduction),
+    (`GordieHowe.Quantum.bridgeAlg, quantumReduction),
+    (`GordieHowe.RingSignature.GameAdversary.absorbAssign, quantumPmfReduction),
+    (`GordieHowe.ringMUForger, quantumPmfReduction),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.relay, quantumReduction),
+    (`GordieHowe.Signature.relayMUAdversaryStd, quantumPmfReduction),
+    (`GordieHowe.RingSignature.relayedForgerStd, quantumReduction),
+    (`GordieHowe.addsBridge, quantumReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1RingStdForger, quantumPmfReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1RingArgStdForger, quantumPmfReduction),
+    (`GordieHowe.tableForgerSplit, quantumReduction),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.thenProgOut, quantumReduction),
+    (`GordieHowe.Signature.tableForger, quantumReduction),
+    (`GordieHowe.relayedForgerStdThen, quantumReduction),
+    (`GordieHowe.RingSignature.GameAdversary.relay, quantumReduction),
+    (`GordieHowe.splitMUForger, quantumPmfReduction),
+    (`GordieHowe.Signature.coSimMU, quantumReduction),
+    (`GordieHowe.RingSignature.KeyFree.kfForgerAdds, quantumPmfReduction),
+    (`GordieHowe.ringBridgeAlg, quantumPmfReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1BindJointForger, quantumPmfReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1BindArgJointForger, quantumPmfReduction),
+    (`GordieHowe.RingSignature.KeyFree.kfBridge, quantumPmfReduction),
+    (`GordieHowe.Signature.liftAdversary, quantumPmfReduction),
+    (`GordieHowe.Signature.CtxRejection.liftAdversary, quantumPmfReduction),
+    (`GordieHowe.Signature.suGuess, quantumPmfReduction),
+    (`GordieHowe.tableForgerAdds, quantumReduction),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.absorbAssign, quantumPmfReduction),
+    (`GordieHowe.splitBridge, quantumReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1RingForger, quantumPmfReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1RingArgForger, quantumPmfReduction),
+    (`GordieHowe.RingSignature.kfDist, pmfReduction),
+    (`GordieHowe.Signature.ringStdToStd, quantumPmfReduction),
+    (`GordieHowe.Quantum.QueryBoundedAdversary.absorbSide, pmfReduction),
+    (`GordieHowe.RingSignature.Insider.distinguisher, pmfReduction),
+    (`GordieHowe.splitStdForger, quantumPmfReduction),
+    (`GordieHowe.RingSignature.relayedForger, quantumReduction),
+    (`GordieHowe.RingSignature.Insider.zkRouteForger, quantumPmfReduction),
+    (`GordieHowe.relayedForgerThen, quantumReduction),
+    (`GordieHowe.Signature.ringToStd, quantumPmfReduction),
+    (`GordieHowe.RingSignature.Insider.seAdversary, insiderBlankRequest),
+    (`GordieHowe.RingSignature.KeyFree.kfForger, quantumPmfReduction),
+    (`GordieHowe.RingSignature.InsiderAdversary.restrictAt, pmfReduction),
+    (`GordieHowe.Quantum.ReqQueryAlg.coSimQ, quantumReduction),
+    (`GordieHowe.Quantum.ReqQueryAlg.advQ, quantumReduction),
+    (`GordieHowe.Quantum.ReqQueryAlg.coSimAdv, quantumReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1ExtAdvF, quantumReduction),
+    (`GordieHowe.Ring.MLDSAW1.w1AbsAdv, quantumReduction),
+    (`GordieHowe.RingSignature.Insider.seAlgQ, insiderBlankRequest),
+    (`GordieHowe.RingSignature.Insider.seAlg, insiderBlankRequest),
+    (`GordieHowe.RingSignature.Insider.zkAbsorbed, insiderBlankRequest)]
 
 /-! ### Classical decisions passed to extractors
 
@@ -948,7 +1187,10 @@ run_cmd liftTermElabM do
     local variable or the law of a computable `OracleSampler`"
 
 run_cmd liftTermElabM do
-  let reds ← reductionDefs
+  let matched ← reductionDefsFor adversaryTypes
+  let counts := adversaryTypes.map fun c => s!"{c} {(matched.filter (·.2 == c)).size}"
+  logInfo m!"cost lint: reductions per adversary type: {String.intercalate ", " counts}"
+  let reds := matched.map (·.1)
   let bad ← undocumentedReductions reds
   unless bad.isEmpty do
     throwError m!"cost lint: {bad.size} reduction(s) (an adversary built from another) without a       \"Running time\" docstring paragraph:\n{bad.toList}"

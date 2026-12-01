@@ -891,7 +891,7 @@ variable {X Y Req Resp O : Type} [Fintype X] [DecidableEq X] [Fintype Y] [Decida
 `def:adversary`): the auxiliary input `aux`, at each value the embedding `IAlg.toAdaptive` of
 `alg a`, whose steps are channels (`IAlg.toAdaptive_tracePreserving`), which stays within its
 budget (`IAlg.TracePreserving.toAdaptive_withinBudget`) and which makes the queries of `alg a`. -/
-noncomputable def ofIAlg {Aux : Type} (aux : PMF Aux) (alg : Aux → IAlg X Y Req Resp O)
+def ofIAlg {Aux : Type} (aux : PMF Aux) (alg : Aux → IAlg X Y Req Resp O)
     (htp : ∀ a, (alg a).TracePreserving) {t : ℕ}
     (hq : ∀ a, (alg a).width * ((alg a).querySlots + (alg a).post) ≤ t) :
     QueryBoundedAdversary X Y Req Resp O t where

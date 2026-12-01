@@ -5,6 +5,8 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
+gh_format 4
+
 @[expose] public section
 
 /-!
@@ -348,46 +350,46 @@ def «p.member.signer.index.boolean» : Predicate :=
 
 /-- A predicate of the program. -/
 def «p.signature.equation.q» : Predicate :=
-  { name := "signature.equation.q", body := .mem 0 [.leaf 12] (.range 8589934592) (.lookup { table := 1, group := 0, kind := .digits, digits := 3, base := 2048, digitValues := [25, 26, 27], second := [], needles := [.leaf 25, .leaf 26, .leaf 27], honest := 12570626, max := 1501077704852648, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "signature.equation.q", body := .mem 0 [.leaf 12] (.range 8589934592) (.lookup { table := 1, group := 0, kind := .digits, digits := 3, base := 2048, digitValues := [25, 26, 27], second := [], needles := [.leaf 25, .leaf 26, .leaf 27] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.magnitudes.mag1» : Predicate :=
-  { name := "magnitudes.mag1", body := .mem 0 [.leaf 15] (.range 6145) (.lookup { table := 0, group := 0, kind := .twoSided, digits := 2, base := 128, digitValues := [28, 29], second := [30, 31], needles := [.leaf 28, .leaf 29, .leaf 30, .leaf 31], honest := 6145, max := 6145, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "magnitudes.mag1", body := .mem 0 [.leaf 15] (.range 6145) (.lookup { table := 0, group := 0, kind := .twoSided, digits := 2, base := 128, digitValues := [28, 29], second := [30, 31], needles := [.leaf 28, .leaf 29, .leaf 30, .leaf 31] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.magnitudes.mag2» : Predicate :=
-  { name := "magnitudes.mag2", body := .mem 0 [.leaf 16] (.range 2048) (.lookup { table := 1, group := 0, kind := .direct, digits := 1, base := 2048, digitValues := [], second := [], needles := [.leaf 16], honest := 2048, max := 2048, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "magnitudes.mag2", body := .mem 0 [.leaf 16] (.range 2048) (.lookup { table := 1, group := 0, kind := .direct, digits := 1, base := 2048, digitValues := [], second := [], needles := [.leaf 16] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.encoding.low2» : Predicate :=
-  { name := "encoding.low2", body := .mem 0 [.leaf 17] (.range 128) (.lookup { table := 0, group := 0, kind := .direct, digits := 1, base := 128, digitValues := [], second := [], needles := [.leaf 17], honest := 128, max := 128, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "encoding.low2", body := .mem 0 [.leaf 17] (.range 128) (.lookup { table := 0, group := 0, kind := .direct, digits := 1, base := 128, digitValues := [], second := [], needles := [.leaf 17] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.encoding.budget» : Predicate :=
-  { name := "encoding.budget", body := .mem 0 [.add (.add (.scale (.const 18446744069414584320) (.apply (.sum 512) (.leaf 16))) (.apply (.sum 512) (.leaf 17))) (.leaf 18)] (.range 50177) (.lookup { table := 1, group := 0, kind := .twoSided, digits := 2, base := 2048, digitValues := [33, 34], second := [35, 36], needles := [.leaf 33, .leaf 34, .leaf 35, .leaf 36], honest := 50177, max := 50177, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "encoding.budget", body := .mem 0 [.add (.add (.scale (.const 18446744069414584320) (.apply (.sum 512) (.leaf 16))) (.apply (.sum 512) (.leaf 17))) (.leaf 18)] (.range 50177) (.lookup { table := 1, group := 0, kind := .twoSided, digits := 2, base := 2048, digitValues := [33, 34], second := [35, 36], needles := [.leaf 33, .leaf 34, .leaf 35, .leaf 36] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.bound» : Predicate :=
-  { name := "norm.bound", body := .mem 0 [.leaf 19] (.range 34034727) (.lookup { table := 1, group := 0, kind := .twoSided, digits := 3, base := 2048, digitValues := [38, 39, 40], second := [41, 42, 43], needles := [.leaf 38, .leaf 39, .leaf 40, .leaf 41, .leaf 42, .leaf 43], honest := 34034727, max := 34034727, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "norm.bound", body := .mem 0 [.leaf 19] (.range 34034727) (.lookup { table := 1, group := 0, kind := .twoSided, digits := 3, base := 2048, digitValues := [38, 39, 40], second := [41, 42, 43], needles := [.leaf 38, .leaf 39, .leaf 40, .leaf 41, .leaf 42, .leaf 43] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.encoding.high2.q» : Predicate :=
-  { name := "encoding.high2.q", body := .mem 0 [.ref 39] (.range 128) (.lookup { table := 0, group := 0, kind := .direct, digits := 1, base := 128, digitValues := [], second := [], needles := [.ref 39], honest := 16, max := 144115188042301440, scale := 0, shift := 0 }), reads := [], degree := [], role := .realization 17 }
+  { name := "encoding.high2.q", body := .mem 0 [.ref 39] (.range 128) (.lookup { table := 0, group := 0, kind := .direct, digits := 1, base := 128, digitValues := [], second := [], needles := [.ref 39] }), reads := [], degree := [], role := .realization 17 }
 
 /-- A predicate of the program. -/
 def «p.encoding.high2» : Predicate :=
-  { name := "encoding.high2", body := .mod 0 128 (.leaf 16) (.leaf 17) { form := .oneDigit, lhsLo := 0, lhsHi := 2047, rhsLo := 0, rhsHi := 127, quotientLo := 0, qmax := 15, quotient := some (.ref 39), digits := [], radix := 0, ranges := [16], bounds := [(16, 128, 144115188042301440)], grouped := none }, reads := [], degree := [], role := .source }
+  { name := "encoding.high2", body := .mod 0 128 (.leaf 16) (.leaf 17) { form := .oneDigit, lhsLo := 0, lhsHi := 2047, rhsLo := 0, rhsHi := 127, quotientLo := 0, qmax := 15, quotient := some (.ref 39), digits := [], radix := 0, ranges := [16], grouped := none }, reads := [], degree := [], role := .source }
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [9, 0, 1, 2, 4], entries := [.typeCheck 9, .pred 0, .pred 1, .pred 2, .pred 4, .realization (.logup 0 0), .realization (.logup 1 0)], inputs := [.pub 6 1 512, .pub 20 513 512, .pub 21 1025 64, .pub 22 1089 512, .pub 23 1601 512, .pub 24 2113 1, .pub 47 2114 1, .realizationPub (.weights 0) 2115 128, .realizationPub (.weights 1) 2243 2048, .committed 7 4291 512, .committed 8 4803 6, .committed 10 4809 512, .committed 11 5321 512, .committed 13 5833 511, .committed 16 6344 512, .committed 17 6856 512, .committed 25 7368 512, .committed 26 7880 512, .committed 27 8392 512, .committed 28 8904 512, .committed 29 9416 512, .committed 30 9928 512, .committed 31 10440 512, .committed 33 10952 1, .committed 34 10953 1, .committed 35 10954 1, .committed 36 10955 1, .committed 38 10956 1, .committed 39 10957 1, .committed 40 10958 1, .committed 41 10959 1, .committed 42 10960 1, .committed 43 10961 1, .committed 45 10962 128, .committed 46 11090 2048, .batchPads 0 13138 21], publicInputs := 4291, inputCount := 13159, layers := 14, wires := 36468, terms := 48712 }
+  { name := "A", domain := 0, predicates := [9, 0, 1, 2, 4], entries := [.typeCheck 9, .pred 0, .pred 1, .pred 2, .pred 4, .realization (.logup 0 0 none), .realization (.logup 1 0 none)], inputs := [.pub 6 1 512, .pub 20 513 512, .pub 21 1025 64, .pub 22 1089 512, .pub 23 1601 512, .pub 24 2113 1, .pub 47 2114 1, .realizationPub (.weights 0 none) 2115 128, .realizationPub (.weights 1 none) 2243 2048, .committed 7 4291 512, .committed 8 4803 6, .committed 10 4809 512, .committed 11 5321 512, .committed 13 5833 511, .committed 16 6344 512, .committed 17 6856 512, .committed 25 7368 512, .committed 26 7880 512, .committed 27 8392 512, .committed 28 8904 512, .committed 29 9416 512, .committed 30 9928 512, .committed 31 10440 512, .committed 33 10952 1, .committed 34 10953 1, .committed 35 10954 1, .committed 36 10955 1, .committed 38 10956 1, .committed 39 10957 1, .committed 40 10958 1, .committed 41 10959 1, .committed 42 10960 1, .committed 43 10961 1, .committed 45 10962 128, .committed 46 11090 2048, .batchPads 0 13138 21], publicInputs := 4291, inputCount := 13159, layers := 14, wires := 36468 }
 
 /-- The realized program of `falcon-ring-carrier-narrow`. Sealed: importers see the name, not the body; only the modules that check the program import it with `import all`. -/
 @[no_expose, irreducible] def program : RealizedProgram :=
   { phases := 1,
-    statement := { msgLen := 0, ctxLen := 0, checks := [{ member := "ring", offset := 0, bytes := 65536, check := "falcon_ring_key_u16le", args := [512, 12289] }, { member := "c", offset := 65536, bytes := 1024, check := "falcon_challenge_canonical", args := [12289] }] },
+    statement := { checks := [{ member := "ring", offset := 0, bytes := 65536, check := "falcon_ring_key_u16le", args := [512, 12289] }, { member := "c", offset := 65536, bytes := 1024, check := "falcon_challenge_canonical", args := [12289] }] },
     fields := [{ name := "Goldilocks^2", characteristic := 18446744069414584321, degree := 2 }],
-    domains := [{ name := "A", field := 0 }],
+    domains := [{ name := "A", field := 0, gkr := .twoHand, commitment := .products, opening := .ligero }],
     values := [
       ({ name := "const0", domain := 0, shape := [1], kind := .constant (ConstRuns.expand [(1, 1)]), type := .field, role := .source }),
       ({ name := "const1", domain := 0, shape := [1], kind := .constant (ConstRuns.expand [(0, 1)]), type := .field, role := .source }),
@@ -497,12 +499,16 @@ def «c.A» : Circuit :=
       «p.norm.bound»,
       «p.encoding.high2.q»,
       «p.encoding.high2»],
-    tables := [{ name := "A.128", domain := 0, rows := .range 128, alpha := 2, groups := [{ capacity := 268435200, staticMult := some 45, lateMult := none, merged := false, members := [(11, 0, 0, 512), (11, 1, 0, 512), (11, 2, 0, 512), (11, 3, 0, 512), (13, 0, 0, 512), (16, 0, 0, 512)] }] }, { name := "A.2048", domain := 0, rows := .range 2048, alpha := 2, groups := [{ capacity := 268431360, staticMult := some 46, lateMult := none, merged := false, members := [(10, 0, 0, 512), (10, 1, 0, 512), (10, 2, 0, 512), (12, 0, 0, 512), (14, 0, 0, 1), (14, 1, 0, 1), (14, 2, 0, 1), (14, 3, 0, 1), (15, 0, 0, 1), (15, 1, 0, 1), (15, 2, 0, 1), (15, 3, 0, 1), (15, 4, 0, 1), (15, 5, 0, 1)] }] }],
+    tables := [{ name := "A.128", domain := 0, rows := .range 128, alpha := 2, groups := [{ staticMult := some 45, lateMult := none, members := [(11, 0, 0, 512), (11, 1, 0, 512), (11, 2, 0, 512), (11, 3, 0, 512), (13, 0, 0, 512), (16, 0, 0, 512)] }] }, { name := "A.2048", domain := 0, rows := .range 2048, alpha := 2, groups := [{ staticMult := some 46, lateMult := none, members := [(10, 0, 0, 512), (10, 1, 0, 512), (10, 2, 0, 512), (12, 0, 0, 512), (14, 0, 0, 1), (14, 1, 0, 1), (14, 2, 0, 1), (14, 3, 0, 1), (15, 0, 0, 1), (15, 1, 0, 1), (15, 2, 0, 1), (15, 3, 0, 1), (15, 4, 0, 1), (15, 5, 0, 1)] }] }],
     challenges := [{ name := "member.ring.gamma", field := 0, phase := 1, size := 1, sampler := .full, role := .source }, { name := "signature.r", field := 0, phase := 1, size := 1, sampler := .full, role := .source }, { name := "alpha:A", field := 0, phase := 1, size := 1, sampler := (.fieldMinusTables (.range 2048)), role := .realization 11 }],
     messages := [],
-    batches := [{ name := "magnitudes.s2", domain := 0, operands := .columns, degree := 2, instances := 512, width := 4, rounds := 7, pads := 21, skipDomain := "integers", parts := [3] }],
+    batches := [{ name := "magnitudes.s2", domain := 0, operands := .columns, degree := 2, instances := 512, width := 4, rounds := 7, pads := 21, skipDomain := "integers", parts := [3], merged := false, terminal := .products }],
     circuits := [
       «c.A»],
-    realizationCircuits := [((.logup 0 0), 0), ((.logup 1 0), 0)] }
+    realizationCircuits := [((.logup 0 0 none), 0), ((.logup 1 0 none), 0)],
+    convs := [],
+    rangeMessages := [],
+    redraws := [],
+    sealing := .unsealed }
 
 end GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams.Program

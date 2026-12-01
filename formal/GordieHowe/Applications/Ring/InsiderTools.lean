@@ -8,9 +8,7 @@ public import GordieHowe.Model.Quantum.Interactive.ThenProg
 public import GordieHowe.Model.NARG.VerifierProg
 public import GordieHowe.Applications.Ring.Scheme
 public import GordieHowe.Model.Quantum.Interactive.SplitHybrid
-public import GordieHowe.SPBCS.Extraction.OnlineExtractTest
-public import GordieHowe.SPBCS.Online
-public import GordieHowe.SPBCS.ProverProg
+public import GordieHowe.Model.NARG.ExtractTest
 
 @[expose] public section
 

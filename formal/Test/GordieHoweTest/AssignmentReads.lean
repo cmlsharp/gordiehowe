@@ -17,11 +17,24 @@ reads from the prefix-table lists used by public expressions. -/
   domains := []
   exprs := [.add (.leaf 1) (.leaf 0), .add (.ref 0) (.ref 0)]
   values := [
-    { name := "first", shape := [1], kind := .priv, type := .field },
-    { name := "second", shape := [1], kind := .priv, type := .field },
-    { name := "public", shape := [1], kind := .pub (.expr (.ref 0)), type := .field },
-    { name := "bound", shape := [1], kind := .bound (.ref 1), type := .field }]
+    { name := "first", domain := 0, shape := [1], kind := .priv, type := .field, role := .source },
+    { name := "second", domain := 0, shape := [1], kind := .priv, type := .field, role := .source },
+    { name := "public", domain := 0, shape := [1], kind := .pub (.expr (.ref 0)), type := .field,
+      role := .source },
+    { name := "bound", domain := 0, shape := [1], kind := .bound (.ref 1), type := .field,
+      role := .source }]
   predicates := []
+  statement := { checks := [] }
+  tables := []
+  challenges := []
+  messages := []
+  batches := []
+  circuits := []
+  realizationCircuits := []
+  convs := []
+  rangeMessages := []
+  redraws := []
+  sealing := .unsealed
 
 example : assignmentReadsB program [[0], [1], [1, 0], [1, 0, 1, 0]] = true := by
   decide +kernel
@@ -41,8 +54,10 @@ example : assignmentReadsB { program with values := [] } [] = true := by decide 
 references; it does not require a separate well-formedness assumption. -/
 @[expose] def forwardProgram : RealizedProgram :=
   { program with values := [
-      { name := "forward", shape := [1], kind := .pub (.opaque "view" [1]), type := .field },
-      { name := "later", shape := [1], kind := .priv, type := .field }] }
+      { name := "forward", domain := 0, shape := [1], kind := .pub (.opaque "view" [1]),
+        type := .field, role := .source },
+      { name := "later", domain := 0, shape := [1], kind := .priv, type := .field,
+        role := .source }] }
 
 example : assignmentReadsB forwardProgram [[], [1]] = true := by decide +kernel
 example : assignmentReadsB forwardProgram [[1], [1]] = false := by decide +kernel

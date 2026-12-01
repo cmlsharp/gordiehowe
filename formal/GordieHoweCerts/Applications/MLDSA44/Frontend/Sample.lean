@@ -4,6 +4,7 @@
 module
 
 public import GordieHoweCerts.Applications.MLDSA44.Frontend.Shuffle
+public import GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.NameFacts
 
 @[expose] public section
 
@@ -12,9 +13,10 @@ public import GordieHoweCerts.Applications.MLDSA44.Frontend.Shuffle
 
 The instance of the frontend's SampleInBall view (`GordieHowe.MLDSA44.SampleView`, `sampleView`):
 
-* **the events** (`sampleEvent`): at `h2c.sample.select.delta` (challenge `0`) the selection's
-  fingerprint event (`SelectFirstTau.badEvent`, degree `264`), at `h2c.sample.mem.delta`
-  (challenge `1`) the memory check's permutation event (`SampleInBall.bad`, degree `295`); each
+* **the events** (`sampleEvent`): at `h2c.sample.select.delta` (`sampleSelectDelta`) the
+  selection's fingerprint event (`SelectFirstTau.badEvent`, degree `264`), at
+  `h2c.sample.mem.delta` (`sampleMemDelta`) the memory check's permutation event
+  (`SampleInBall.bad`, degree `295`); each
   reads the committed values and its challenge (`sampleEvent_use`), with probability at most
   `264/2^128` and `295/2^128` (`sampleEvent_bound`, Schwartz–Zippel);
 * **the soundness** (`sampledAt`): without the events, the selection selects the first `39`
@@ -26,59 +28,80 @@ The instance of the frontend's SampleInBall view (`GordieHowe.MLDSA44.SampleView
 
 namespace GordieHowe.MLDSA44
 
-open Generated.MLDSA44.Native.ROMParams.Program
 open GordieHowe.Bits IOP
 open scoped NNReal ENNReal
 
-/-- **The program facts of domain `H` SampleInBall's events read** (`MldsaHShuffle` and): the challenges `559`, `566` (the source challenges `0`, `1`, one coordinate of domain `H`'s field, drawn whole) and the events' values reading nothing from the run. Each program instantiates it by `decide`. -/
-class MldsaHSample (program : RealizedProgram) : Prop extends MldsaHShuffle program where
-  /-- `δ` of the selection is challenge `0`. -/
-  kind560 : (program.value 559).kind = .challenge 0
-  /-- Challenge `0` lies in the field of value `559`. -/
-  field560 : program.chalField 0 = program.valueField 559
-  /-- `δ` of the memory check is challenge `1`. -/
-  kind567 : (program.value 566).kind = .challenge 1
-  /-- Challenge `1` lies in the field of value `566`. -/
-  field567 : program.chalField 1 = program.valueField 566
+/-- **The program facts of domain `H` SampleInBall's events read** (`MldsaHShuffle` and), at the
+program's names: the challenges `sampleSelectDelta`, `sampleMemDelta` (the source challenges, one
+coordinate of domain `H`'s field, drawn whole) and the events' values reading nothing from the run.
+Each program instantiates it from its generated facts. -/
+class MldsaHSample (program : RealizedProgram) [N : MldsaNNames program] : Prop extends
+    MldsaHShuffle program where
+  /-- `δ` of the selection is the challenge `sampleSelectDelta`. -/
+  selectDelta_kind : (program.value N.sampleSelectDeltaValue).kind = .challenge N.sampleSelectDelta
+  /-- The challenge `sampleSelectDelta` lies in the field of its value. -/
+  selectDelta_field : program.chalField N.sampleSelectDelta = program.valueField
+      N.sampleSelectDeltaValue
+  /-- `δ` of the memory check is the challenge `sampleMemDelta`. -/
+  memDelta_kind : (program.value N.sampleMemDeltaValue).kind = .challenge N.sampleMemDelta
+  /-- The challenge `sampleMemDelta` lies in the field of its value. -/
+  memDelta_field : program.chalField N.sampleMemDelta = program.valueField N.sampleMemDeltaValue
+  /-- The two challenges are distinct. -/
+  sampleDeltas_ne : (N.sampleSelectDelta : ℕ) ≠ N.sampleMemDelta
   /-- The values the events read read nothing from the run (`RealizedProgram.nodeReads`). -/
-  sampleReads_nil : ∀ v ∈ [554, 555, 556, 558, 560, 561, 562, 563, 564, 565], program.nodeReads program.fuel v = []
-  /-- **The source program's challenges are `h2c.sample.select.delta` and `h2c.sample.mem.delta`**
-  (challenges `0` and `1`; `mac.beta` and `alpha:A` are realization challenges). -/
-  isSourceChal_iff : ∀ {j : ℕ}, program.IsSourceChal j ↔ j = 0 ∨ j = 1
+  sampleReads_nil : ∀ v ∈ [N.sibOutP0, N.sibOutP1, N.selectJ, N.selectThreshold, N.memReadValue,
+    N.memReadOrigin, N.memCEnc, N.memFinalOrigin, N.memUnit, N.memOrigin],
+    program.nodeReads program.fuel v = []
+  /-- **The source program's challenges are the members of `sourceChallenges`** (the realization
+  challenges, such as `mac.beta` and `alpha:A`, are not). -/
+  isSourceChal_iff : ∀ {j : ℕ}, program.IsSourceChal j ↔ j ∈ N.sourceChallenges.map
+      RealizedProgram.Id.val
+  /-- `h2c.sample.select.delta` is a source challenge. -/
+  selectDelta_mem : N.sampleSelectDelta ∈ N.sourceChallenges
+  /-- `h2c.sample.mem.delta` is a source challenge. -/
+  memDelta_mem : N.sampleMemDelta ∈ N.sourceChallenges
   /-- The challenges are one coordinate of `GF(2^128)`, drawn whole. -/
-  chalFacts : (program.challenge 0).size = 1 ∧ (program.challenge 0).sampler = .full ∧ program.chalField 0 = 1 ∧ (program.challenge 1).size = 1 ∧ (program.challenge 1).sampler = .full ∧ program.chalField 1 = 1
+  chalFacts : (program.challenge N.sampleSelectDelta).size = 1 ∧ (program.challenge
+      N.sampleSelectDelta).sampler = .full ∧ program.chalField N.sampleSelectDelta = 1 ∧
+      (program.challenge N.sampleMemDelta).size = 1 ∧ (program.challenge N.sampleMemDelta).sampler =
+      .full ∧ program.chalField N.sampleMemDelta = 1
+
+section ROM
+
+open Generated.MLDSA44.Native.ROMParams Program
+open Native.ROMParams Generated.MLDSA44.Native.ROMParams.Names
 
 /-- The native program at the ROM parameters has these facts. -/
 instance : MldsaHSample program where
-  kind560 := Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2esample_2eselect_2edelta_kind
-  field560 := by shape_decide
-  kind567 := Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2esample_2emem_2edelta_kind
-  field567 := by shape_decide
+  selectDelta_kind := ShapeFacts.value_h2c_2esample_2eselect_2edelta_kind
+  selectDelta_field := by shape_decide
+  memDelta_kind := ShapeFacts.value_h2c_2esample_2emem_2edelta_kind
+  memDelta_field := by shape_decide
+  sampleDeltas_ne := by decide
   sampleReads_nil := by
+    simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
     shape_decide
-  isSourceChal_iff := fun {j} => by
-    rw [program.isSourceChal_iff_mem_sourceChallengeIds
-      Generated.MLDSA44.Native.ROMParams.conditions.wellFormed,
-      Generated.MLDSA44.Native.ROMParams.ShapeFacts.source_challenges]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
+  isSourceChal_iff := NameFacts.isSourceChal_iff
+  selectDelta_mem := by decide
+  memDelta_mem := by decide
   chalFacts := by
     shape_decide
 
+end ROM
+
 /-- **The round errors of SampleInBall's challenges** over a field of `2^bits` elements:
-`264/2^bits` at `h2c.sample.select.delta` (challenge `0`), `295/2^bits` at `h2c.sample.mem.delta`
-(challenge `1`), `0` elsewhere. -/
-noncomputable def sampleEpsOf (bits j : ℕ) : ℝ≥0 :=
-  if j = 0 then 264 / 2 ^ bits else if j = 1 then 295 / 2 ^ bits else 0
+`264/2^bits` at `h2c.sample.select.delta` (the challenge `sel`), `295/2^bits` at
+`h2c.sample.mem.delta` (the challenge `mem`), `0` elsewhere. -/
+noncomputable def sampleEpsOf (sel mem : RealizedProgram.ChalId) (bits j : ℕ) : ℝ≥0 :=
+  if j = sel then 264 / 2 ^ bits else if j = mem then 295 / 2 ^ bits else 0
 
-@[simp] theorem sampleEpsOf_zero (bits : ℕ) : sampleEpsOf bits 0 = 264 / 2 ^ bits := rfl
-
-/-- **The round errors of `Π_P₀`'s challenges** over `GF(2^128)`: `264/2^128` at
-`h2c.sample.select.delta`, `295/2^128` at `h2c.sample.mem.delta`, `0` elsewhere. -/
-noncomputable def sampleEps (j : ℕ) : ℝ≥0 := sampleEpsOf 128 j
+@[simp] theorem sampleEpsOf_sel (sel mem : RealizedProgram.ChalId) (bits : ℕ) :
+    sampleEpsOf sel mem bits sel = 264 / 2 ^ bits := if_pos rfl
 
 set_option linter.unusedSectionVars false
 
-variable {program : RealizedProgram} [MldsaHSample program] {F0 FH : RealizedProgram.FieldInterp} [HField FH]
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaHSample program] {F0 FH :
+    RealizedProgram.FieldInterp} [HField FH]
   [MldsaHConsts program FH]
 
 set_option hygiene false in
@@ -97,50 +120,50 @@ records (degree `295`). -/
 noncomputable def memBadE (e : program.Env interp) : ChallengeEvent (interp 1).K :=
   (samM program F0 FH).bad (samLowered e)
 
-/-- **SampleInBall's events**: at challenge `0` (`h2c.sample.select.delta`) `δ` is a root of the
-selection's event, at challenge `1` (`h2c.sample.mem.delta`) of the memory check's. -/
+/-- **SampleInBall's events**: at the challenge `h2c.sample.select.delta` `δ` is a root of the
+selection's event, at `h2c.sample.mem.delta` of the memory check's. -/
 def sampleEvent (j : ℕ) (e : program.Env interp) : Prop :=
-  (j = 0 ∧ (selBadE e).BadAt (RealizedProgram.castElt (e.chal 0 0))) ∨
-    (j = 1 ∧ (memBadE e).BadAt (RealizedProgram.castElt (e.chal 1 0)))
+  (j = N.sampleSelectDelta ∧ (selBadE e).BadAt (RealizedProgram.castElt (e.chal N.sampleSelectDelta
+      0))) ∨
+    (j = N.sampleMemDelta ∧ (memBadE e).BadAt (RealizedProgram.castElt (e.chal N.sampleMemDelta 0)))
 
-/-- **`δ` of the selection is challenge `0`.** -/
+/-- **A value of kind `.challenge j` in `j`'s field reads challenge `j`**, as a scalar of domain
+`H`'s field. -/
+theorem evalE_leaf_challenge (e : program.Env interp) {v : RealizedProgram.ValueId}
+    {j : RealizedProgram.ChalId} (hk : (program.value v).kind = .challenge j)
+    (hf : program.chalField j = program.valueField v) :
+    program.evalE (program.reader e) 1 (.leaf v) 0 = RealizedProgram.castElt (e.chal j 0) := by
+  rw [RealizedProgram.evalE_leaf]
+  exact RealizedProgram.castElt_reader_of_challenge e hk hf 0
+
+/-- **`δ` of the selection is the challenge `sampleSelectDelta`.** -/
 theorem selDelta_eq (e : program.Env interp) :
-    selDelta (program.reader e) = RealizedProgram.castElt (e.chal 0 0) := by
-  have hk : (program.value 559).kind = .challenge 0 := MldsaHSample.kind560
-  have hf : program.chalField 0 = program.valueField 559 := MldsaHSample.field560
-  unfold selDelta
-  rw [RealizedProgram.evalE_leaf]
-  exact RealizedProgram.castElt_reader_of_challenge e hk hf 0
+    selDelta (program.reader e) = RealizedProgram.castElt (e.chal N.sampleSelectDelta 0) :=
+  evalE_leaf_challenge e MldsaHSample.selectDelta_kind MldsaHSample.selectDelta_field
 
-/-- **`δ` of the memory check is challenge `1`.** -/
+/-- **`δ` of the memory check is the challenge `sampleMemDelta`.** -/
 theorem memDelta_eq (e : program.Env interp) :
-    memDelta (program.reader e) = RealizedProgram.castElt (e.chal 1 0) := by
-  have hk : (program.value 566).kind = .challenge 1 := MldsaHSample.kind567
-  have hf : program.chalField 1 = program.valueField 566 := MldsaHSample.field567
-  unfold memDelta
-  rw [RealizedProgram.evalE_leaf]
-  exact RealizedProgram.castElt_reader_of_challenge e hk hf 0
+    memDelta N.sampleMemDeltaValue (program.reader e) =
+      RealizedProgram.castElt (e.chal N.sampleMemDelta 0) :=
+  evalE_leaf_challenge e MldsaHSample.memDelta_kind MldsaHSample.memDelta_field
 
 /-! ## The challenge-use rule -/
-
-/-- The values the events read read nothing from the run (`RealizedProgram.nodeReads`). -/
-theorem sampleReads_nil : ∀ v ∈ [554, 555, 556, 558, 560, 561, 562, 563, 564, 565], program.nodeReads program.fuel v = [] :=
-  MldsaHSample.sampleReads_nil
 
 /-- **The events' values read alike** in two environments of one statement and committed
 assignment. -/
 theorem reader_sample {e e' : program.Env interp} (hs : e.stmt = e'.stmt) (ha : e.asg = e'.asg)
-    {v : ℕ} (hv : v ∈ [554, 555, 556, 558, 560, 561, 562, 563, 564, 565]) :
+    {v : RealizedProgram.ValueId} (hv : v ∈ [N.sibOutP0, N.sibOutP1, N.selectJ, N.selectThreshold,
+      N.memReadValue, N.memReadOrigin, N.memCEnc, N.memFinalOrigin, N.memUnit, N.memOrigin]) :
     program.reader e v = program.reader e' v :=
-  RealizedProgram.reader_eq_of_nodeReads_nil ((sampleReads_nil (program := program)) v hv) hs ha
+  RealizedProgram.reader_eq_of_nodeReads_nil (MldsaHSample.sampleReads_nil v hv) hs ha
 
 /-- **The selection's event is fixed by the statement and the committed assignment.** -/
 theorem selBadE_congr {e e' : program.Env interp} (hs : e.stmt = e'.stmt) (ha : e.asg = e'.asg) :
     selBadE e = selBadE e' := by
   unfold selBadE candBits HashCircuit.candidates sibByte Falcon512.HashCircuit.byteWires sibBits jBits lowThr
-  simp only [RealizedProgram.evalE_leaf, reader_sample hs ha (show 554 ∈ _ by simp),
-    reader_sample hs ha (show 555 ∈ _ by simp), reader_sample hs ha (show 556 ∈ _ by simp),
-    reader_sample hs ha (show 558 ∈ _ by simp)]
+  simp only [RealizedProgram.evalE_leaf, reader_sample hs ha (v := N.sibOutP0) (by simp),
+    reader_sample hs ha (v := N.sibOutP1) (by simp), reader_sample hs ha (v := N.selectJ) (by simp),
+    reader_sample hs ha (v := N.selectThreshold) (by simp)]
 
 /-- **The memory check's event is fixed by the statement and the committed assignment.** -/
 theorem memBadE_congr {e e' : program.Env interp} (hs : e.stmt = e'.stmt) (ha : e.asg = e'.asg) :
@@ -149,10 +172,12 @@ theorem memBadE_congr {e e' : program.Env interp} (hs : e.stmt = e'.stmt) (ha : 
   simp only [samLowered_base, samLowered_readValue, samLowered_origin, samLowered_cEnc,
     samLowered_finalOrigin, samLowered_unit, samM_positions]
   unfold jBits
-  simp only [RealizedProgram.evalE_leaf, reader_sample hs ha (show 556 ∈ _ by simp),
-    reader_sample hs ha (show 560 ∈ _ by simp), reader_sample hs ha (show 562 ∈ _ by simp),
-    reader_sample hs ha (show 563 ∈ _ by simp), reader_sample hs ha (show 564 ∈ _ by simp),
-    reader_sample hs ha (show 565 ∈ _ by simp)]
+  simp only [RealizedProgram.evalE_leaf, reader_sample hs ha (v := N.selectJ) (by simp),
+    reader_sample hs ha (v := N.memReadValue) (by simp), reader_sample hs ha (v := N.memCEnc)
+        (by simp),
+    reader_sample hs ha (v := N.memFinalOrigin) (by simp), reader_sample hs ha (v := N.memUnit)
+        (by simp),
+    reader_sample hs ha (v := N.memOrigin) (by simp)]
 
 /-- **The challenge-use rule** (`RealizedProgram.ChallengeUseAt`): each event reads the committed
 assignment and its challenge. -/
@@ -160,59 +185,83 @@ theorem sampleEvent_use : RealizedProgram.ChallengeUseAt program interp sampleEv
   intro j e e' h
   unfold sampleEvent
   rw [selBadE_congr h.stmt h.asg, memBadE_congr h.stmt h.asg]
-  by_cases hj0 : j = 0
+  have hne : N.sampleSelectDelta ≠ N.sampleMemDelta := fun h' =>
+    MldsaHSample.sampleDeltas_ne (program := program) (congrArg _ h')
+  by_cases hj0 : j = N.sampleSelectDelta
   · subst hj0
-    rw [h.chal 0 (Or.inr ⟨rfl, le_refl 0⟩)]
-    simp
-  · by_cases hj1 : j = 1
+    rw [h.chal N.sampleSelectDelta (Or.inr ⟨rfl, le_refl _⟩)]
+    simp [hne]
+  · by_cases hj1 : j = N.sampleMemDelta
     · subst hj1
-      rw [h.chal 1 (Or.inr ⟨rfl, le_refl 1⟩)]
-      simp
+      rw [h.chal N.sampleMemDelta (Or.inr ⟨rfl, le_refl _⟩)]
+      simp [hne.symm]
     · simp [hj0, hj1]
 
 /-! ## The probabilities -/
 
-/-- **The source program's challenges are `h2c.sample.select.delta` and `h2c.sample.mem.delta`**
-(challenges `0` and `1`; `mac.beta` and `alpha:A` are realization challenges). -/
-theorem isSourceChal_iff : ∀ {j : ℕ}, program.IsSourceChal j ↔ j = 0 ∨ j = 1 :=
+/-- **The source program's challenges are the members of `sourceChallenges`** (the realization
+challenges, such as `mac.beta` and `alpha:A`, are not). -/
+theorem isSourceChal_iff : ∀ {j : ℕ}, program.IsSourceChal j ↔ j ∈ N.sourceChallenges.map
+    RealizedProgram.Id.val :=
   MldsaHSample.isSourceChal_iff
 
-/-- The challenges are one coordinate of `GF(2^128)`, drawn whole. -/
-theorem chalFacts : (program.challenge 0).size = 1 ∧ (program.challenge 0).sampler = .full ∧ program.chalField 0 = 1 ∧ (program.challenge 1).size = 1 ∧ (program.challenge 1).sampler = .full ∧ program.chalField 1 = 1 :=
-  MldsaHSample.chalFacts
+/-- **`h2c.sample.select.delta` is a source challenge.** -/
+theorem isSourceChal_select : program.IsSourceChal N.sampleSelectDelta :=
+  isSourceChal_iff.2 (List.mem_map_of_mem MldsaHSample.selectDelta_mem)
+
+/-- **`h2c.sample.mem.delta` is a source challenge.** -/
+theorem isSourceChal_mem : program.IsSourceChal N.sampleMemDelta :=
+  isSourceChal_iff.2 (List.mem_map_of_mem MldsaHSample.memDelta_mem)
+
+/-- **SampleInBall's events vanish at the other challenges.** -/
+theorem not_sampleEvent {j : ℕ} (h0 : j ≠ N.sampleSelectDelta) (h1 : j ≠ N.sampleMemDelta)
+    (e : program.Env interp) : ¬ sampleEvent j e := by
+  simp [sampleEvent, h0, h1]
 
 /-- **The events' probabilities** (`RealizedProgram.rbr_of_events`' `hbound`): at most `264/2^128` at
 `h2c.sample.select.delta` and `295/2^128` at `h2c.sample.mem.delta`
 (`RealizedProgram.probUniform_badAt_setChal_le`, Schwartz–Zippel). -/
 theorem sampleEvent_bound : ∀ j, program.IsSourceChal j → ∀ e : program.Env interp,
     Pr[c ← program.ChalVal interp j : sampleEvent j (e.setChal j c)] ≤
-      sampleEpsOf (HField.bits FH) j := by
-  intro j hj e
-  rcases isSourceChal_iff.1 hj with rfl | rfl
-  · have hset : ∀ c, sampleEvent 0 (e.setChal 0 c) ↔
-        (selBadE e).BadAt (RealizedProgram.castElt ((e.setChal 0 c).chal 0 0)) := fun c => by
-      simp only [sampleEvent, true_and, zero_ne_one, false_and, or_false]
-      rw [selBadE_congr (e := e.setChal 0 c) (e' := e) rfl rfl]
+      sampleEpsOf N.sampleSelectDelta N.sampleMemDelta (HField.bits FH) j := by
+  intro j _ e
+  have hne := MldsaHSample.sampleDeltas_ne (program := program)
+  by_cases h0 : j = N.sampleSelectDelta
+  · subst h0
+    have hset : ∀ c, sampleEvent N.sampleSelectDelta (e.setChal N.sampleSelectDelta c) ↔
+        (selBadE e).BadAt (RealizedProgram.castElt ((e.setChal N.sampleSelectDelta c).chal
+            N.sampleSelectDelta 0)) := fun c => by
+      simp only [sampleEvent, true_and, hne, false_and, or_false]
+      rw [selBadE_congr (e := e.setChal N.sampleSelectDelta c) (e' := e) rfl rfl]
     simp only [hset]
-    refine (RealizedProgram.probUniform_badAt_setChal_le (j := 0) (chalFacts (program := program)).1 (chalFacts (program := program)).2.1 (chalFacts (program := program)).2.2.1
+    refine (RealizedProgram.probUniform_badAt_setChal_le (j := N.sampleSelectDelta)
+        (MldsaHSample.chalFacts (program := program)).1 (MldsaHSample.chalFacts (program :=
+        program)).2.1 (MldsaHSample.chalFacts (program := program)).2.2.1
       (selBadE e) e).trans ?_
     have hdeg : (selBadE e).deg = 264 := rfl
     have hcard : Fintype.card (interp 1).K = 2 ^ HField.bits FH := HField.card
     rw [hdeg, hcard]
-    simp only [sampleEpsOf]
+    simp only [sampleEpsOf_sel]
     norm_num
-  · have hset : ∀ c, sampleEvent 1 (e.setChal 1 c) ↔
-        (memBadE e).BadAt (RealizedProgram.castElt ((e.setChal 1 c).chal 1 0)) := fun c => by
-      simp only [sampleEvent, one_ne_zero, false_and, false_or, true_and]
-      rw [memBadE_congr (e := e.setChal 1 c) (e' := e) rfl rfl]
+  by_cases h1 : j = N.sampleMemDelta
+  · subst h1
+    have hset : ∀ c, sampleEvent N.sampleMemDelta (e.setChal N.sampleMemDelta c) ↔
+        (memBadE e).BadAt (RealizedProgram.castElt ((e.setChal N.sampleMemDelta c).chal
+            N.sampleMemDelta 0)) := fun c => by
+      simp only [sampleEvent, Ne.symm hne, false_and, false_or, true_and]
+      rw [memBadE_congr (e := e.setChal N.sampleMemDelta c) (e' := e) rfl rfl]
     simp only [hset]
-    refine (RealizedProgram.probUniform_badAt_setChal_le (j := 1) (chalFacts (program := program)).2.2.2.1 (chalFacts (program := program)).2.2.2.2.1
-      (chalFacts (program := program)).2.2.2.2.2 (memBadE e) e).trans ?_
+    refine (RealizedProgram.probUniform_badAt_setChal_le (j := N.sampleMemDelta)
+        (MldsaHSample.chalFacts (program := program)).2.2.2.1 (MldsaHSample.chalFacts (program :=
+        program)).2.2.2.2.1
+      (MldsaHSample.chalFacts (program := program)).2.2.2.2.2 (memBadE e) e).trans ?_
     have hdeg : (memBadE e).deg = 295 := (samM program F0 FH).bad_deg _
     have hcard : Fintype.card (interp 1).K = 2 ^ HField.bits FH := HField.card
     rw [hdeg, hcard]
-    simp only [sampleEpsOf, if_neg one_ne_zero]
+    simp only [sampleEpsOf, if_neg (Ne.symm hne)]
     norm_num
+  have hno : ∀ c, ¬ sampleEvent j (e.setChal j c) := fun c => not_sampleEvent h0 h1 _
+  simp [IOP.probUniform, hno]
 
 /-! ## Soundness -/
 
@@ -221,30 +270,38 @@ theorem sibByte_bool (e : program.Env interp) (o : Fin (264 + 8)) :
     AllBool (sibByte (program.reader e) o) := fun _ => sibBits_bool e _
 
 theorem chalPair_fst (rd : program.Valuation interp) (k : Fin 256) :
-    (chalPair rd k).1 = program.evalE rd 1 (.ref 523) k := by
+    (chalPair rd k).1 = program.evalE rd 1 (.ref N.decodedSupport) k := by
   simp only [chalPair]
 
 theorem chalPair_snd (rd : program.Valuation interp) (k : Fin 256) :
-    (chalPair rd k).2 = program.evalE rd 1 (.ref 522) k := by
+    (chalPair rd k).2 = program.evalE rd 1 (.ref N.decodedSign) k := by
   simp only [chalPair]
 
-/-- **SampleInBall's soundness** (`SampleView.sound`): where domain `H`'s core holds (`HSatCore`) and neither
-event occurred, the fixed-stream `SampleInBall` of the stream is H's decoded challenge, whose
-support and sign are bits. The selection selects the first `39` candidates below the rising
-threshold (`selectRun`, `SelectFirstTau.sound`), so the positions are checked
-(`MLDSA44.acceptedCandidates_le`) and the memory check makes the decoded challenge the shuffle's
-ternary decoding (`shuffles_or_bad`, `MemoryShuffle.decodeTernary_encode`). -/
-theorem sampledAt {e : program.Env interp} (hs : HSatCore e)
-    (hno : ∀ j, program.IsSourceChal j → ¬ sampleEvent j e) : SampledAt (program.reader e) := by
+/-- **The selection's conclusion at a challenge value**: where domain `H`'s core holds, the
+selection's gadget holds at the value `δ` (`selectRunAt`) and `δ` is no root of the selection's
+event (`selBadE`), the accepted candidates of the stream are the selected bytes
+(`SelectFirstTau.sound`). -/
+theorem acceptedCandidates_of_run {e : program.Env interp} (hs : HSatCore e) {δ : (interp 1).K}
+    (hrun : SelectFirstTau.run selF 39 (candBits (program.reader e)) (jBits (program.reader e))
+      (lowThr (program.reader e)) δ = true)
+    (hnb : ¬ (selBadE e).BadAt δ) :
+    MLDSA44.acceptedCandidates mldsa44 (sibStream (program.reader e)) =
+      some fun j => natOfBits (jBits (program.reader e) j) :=
+  (SelectFirstTau.acceptedCandidates_eq mldsa44 _).trans
+    ((SelectFirstTau.sound (τ := 39) (by norm_num) (by norm_num) (by norm_num)
+      (candBits_bool e) (jBits_bool hs) (lowThr_bool e) hrun).resolve_right hnb)
+
+/-- **SampleInBall's soundness from its two gadgets' conclusions**: where domain `H`'s core holds
+(`HSatCore`), the accepted candidates of the stream are the selected bytes (the selection,
+`acceptedCandidates_of_run`) and the memory check's cells are the shuffle's (`Shuffles`, the
+memory check), the fixed-stream `SampleInBall` of the stream is H's decoded challenge, whose
+support and sign are bits: the positions are checked (`MLDSA44.acceptedCandidates_le`) and the
+decoded challenge is the shuffle's ternary decoding (`MemoryShuffle.decodeTernary_encode`). -/
+theorem sampledAt_of {e : program.Env interp} (hs : HSatCore e)
+    (hacc : MLDSA44.acceptedCandidates mldsa44 (sibStream (program.reader e)) =
+      some fun j => natOfBits (jBits (program.reader e) j))
+    (hsh : (samM program F0 FH).Shuffles (samLowered e).base) : SampledAt (program.reader e) := by
   set rd := program.reader e
-  have hfirst := (SelectFirstTau.sound (τ := 39) (by norm_num) (by norm_num) (by norm_num)
-    (candBits_bool e) (jBits_bool hs) (lowThr_bool e) (selectRun hs)).resolve_right fun hb =>
-      hno 0 (isSourceChal_iff.2 (.inl rfl)) (.inl ⟨rfl, by rw [← selDelta_eq]; exact hb⟩)
-  have hsh := (shuffles_or_bad hs).resolve_right fun hb =>
-    hno 1 (isSourceChal_iff.2 (.inr rfl)) (.inr ⟨rfl, by rw [← memDelta_eq]; exact hb⟩)
-  have hacc : MLDSA44.acceptedCandidates mldsa44 (sibStream rd) =
-      some fun j => natOfBits (jBits rd j) :=
-    (SelectFirstTau.acceptedCandidates_eq mldsa44 _).trans hfirst
   have hp : SampleInBall.Positioned (samM program F0 FH).N ((samM program F0 FH).positions (samLowered e).base)
       ((samM program F0 FH).signs (samLowered e).base) := by
     rw [samLowered_base, samM_positions, samM_signs, samM_N]
@@ -300,12 +357,27 @@ theorem sampledAt {e : program.Env interp} (hs : HSatCore e)
   · rw [hsg k]
     split <;> norm_num
 
+/-- **SampleInBall's soundness** (`SampleView.sound`): where domain `H`'s core holds (`HSatCore`)
+and neither event occurred, the fixed-stream `SampleInBall` of the stream is H's decoded challenge,
+whose support and sign are bits. The selection selects the first `39` candidates below the rising
+threshold (`selectRun`, `SelectFirstTau.sound`), so the positions are checked
+(`MLDSA44.acceptedCandidates_le`) and the memory check makes the decoded challenge the shuffle's
+ternary decoding (`shuffles_or_bad`, `MemoryShuffle.decodeTernary_encode`). -/
+theorem sampledAt {e : program.Env interp} (hs : HSatCore e)
+    (hno : ∀ j, program.IsSourceChal j → ¬ sampleEvent j e) : SampledAt (program.reader e) :=
+  sampledAt_of hs
+    (acceptedCandidates_of_run hs (selectRun hs) fun hb =>
+      hno N.sampleSelectDelta isSourceChal_select (.inl ⟨rfl, by rw [← selDelta_eq]; exact hb⟩))
+    ((shuffles_or_bad hs (memPred_holds hs (p := N.memPermutation) (by simp))
+      MldsaHShuffle.memPermutation_body).resolve_right fun hb =>
+        hno N.sampleMemDelta isSourceChal_mem (.inr ⟨rfl, by rw [← memDelta_eq]; exact hb⟩))
+
 /-- **SampleInBall's view of `MLDSA44.Native.ROMParams`** (`SampleView`): the events `sampleEvent` at
 `h2c.sample.select.delta` and `h2c.sample.mem.delta` with errors `264/2^128` and `295/2^128`, and
 the soundness `sampledAt`. -/
 noncomputable def sampleView : SampleView program F0 FH where
   event := sampleEvent
-  eps := sampleEpsOf (HField.bits FH)
+  eps := sampleEpsOf N.sampleSelectDelta N.sampleMemDelta (HField.bits FH)
   use := sampleEvent_use
   bound := sampleEvent_bound
   sound _ hs hno := sampledAt hs hno

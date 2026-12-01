@@ -117,7 +117,7 @@ variable [Fintype X] [DecidableEq X] [Nonempty X] [Fintype Y] [DecidableEq Y] [A
 /-- **The multi-user challenger's reply with the signing coins `c`, as an oracle program**: the
 public key, the signer's program on the request's message with the coins `c` (at most `O.q`
 queries), or the key coins. -/
-noncomputable def localProg (keys : Fin n → B.KeyCoins) (c : O.Coins) :
+def localProg (keys : Fin n → B.KeyCoins) (c : O.Coins) :
     MURequest O n → OracleProg X Y (Option (MUResponse B))
   | .publicKey j => .pure (some (.publicKey (B.pk (keys j))))
   | .sign j sm => (O.sign (B.keyGen (keys j)) sm c).mapOutput fun o => o.map .signature
@@ -147,7 +147,7 @@ theorem localProg_queries (keys : Fin n → B.KeyCoins) (c : O.Coins) (H : X →
 /-- **The relay program of a request with its signing coins**: a request about user `i` asked of
 the single-user challenger as the same request about user `0`; any other request answered by
 `localProg keys c` with relay queries, with no main request. -/
-noncomputable def guessProg (i : Fin n) (keys : Fin n → B.KeyCoins) :
+def guessProg (i : Fin n) (keys : Fin n → B.KeyCoins) :
     O.Coins × MURequest O n →
       OracleProg (X ⊕ MURequest O 1) (Y ⊕ Option (MUResponse B)) (Option (MUResponse B))
   | (c, r) => if aboutUser i r then askResp (suReq r) else MultiRelay.liftQ (localProg O keys c r)
@@ -155,7 +155,7 @@ noncomputable def guessProg (i : Fin n) (keys : Fin n → B.KeyCoins) :
 /-- **The relay to the single-user challenger**: the programs `guessProg i keys`, one main request
 per request (a request answered locally is padded with the idle request, the public key of user
 `0`), at most `O.q` queries (the signer's). -/
-noncomputable def guessRelay (i : Fin n) (keys : Fin n → B.KeyCoins) :
+def guessRelay (i : Fin n) (keys : Fin n → B.KeyCoins) :
     MultiRelay X Y (O.Coins × MURequest O n) (MUResponse B) (MURequest O 1) (MUResponse B) where
   prog := MultiRelay.plainProg (guessProg O i keys)
   K := 1
@@ -533,7 +533,14 @@ variable [Nonempty TB.KeyCoins]
 the key coins `keys` of all users and the signing coins `ρ` uniformly, and runs the adversary on the
 public keys `guessKeys i keys pk` (its own key `pk` at user `i`) absorbed through `coinRelay Q ρ`
 and relayed by `guessRelay i keys` to its challenger, answering `Q` requests. The relay makes the
-signer's queries for the other users: at most `t + Q · O.q` queries. -/
+signer's queries for the other users: at most `t + Q · O.q` queries.
+
+Running time: one uniform draw of the user `i`, the key coins of the `n` users and the `Q` signing
+coins, `n` public keys computed from the key coins, then `A`'s adversary absorbed through
+`coinRelay` (`QueryBoundedAdversary.absorbQB`) and relayed by `guessRelay`
+(`QueryBoundedAdversary.relay`), whose program for each of the `Q` requests makes at most `O.q`
+signer queries; at most `t + Q · O.q` queries. The bound `t + Q * O.q` is the result type's
+(`SUAdversary O V (t + Q * O.q)`). The local computation is argued here, not proved in Lean. -/
 noncomputable def suGuess (A : MUAdversary O n V t) (Q : ℕ) : SUAdversary O V (t + Q * O.q) :=
   fun inp =>
   QueryBoundedAdversary.mix

@@ -47,7 +47,7 @@ bmsg`** on the supported rings `adm eS eM`, for program statements verifying `sc
 signatures (`S`): statements read by `schemeView` and checked by the program's check, the ring
 witness of a program witness read back, the honest input of a pair of the ring relation the
 program's at the read pair (`SchemeView.stmtVerifiesRing`). -/
-noncomputable def ringVerifies (S : SchemeVerifies (scheme len) 64 rel relH ringAdm) :
+def ringVerifies (S : SchemeVerifies (scheme len) 64 rel relH ringAdm) :
     StmtVerifiesRing rel relH (baseSigner eS eM Xo Yo maxAttempts bmsg) (adm eS eM) :=
   (schemeView eS eM Xo Yo maxAttempts bmsg).stmtVerifiesRing S (adm_iff eS eM maxAttempts bmsg)
 

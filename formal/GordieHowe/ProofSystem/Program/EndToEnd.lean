@@ -19,8 +19,9 @@ a transcript `TD` of the proof system's multi-circuit IOP with forked domains, i
 through `f` (`GordieHowe.RealizedProgram.ProofSystem.IOP.comap`, or `GordieHowe.RealizedProgram.ProofSystem.IOP.comapWith` with a statement check `chk`), has the
 guarantees of `GordieHowe.SPBCS.ProofSystemTranscript.Guarantees` when the source program `P₀` is
 
-* round-by-round knowledge sound for `rel` at the extractor of `proj`, with errors `ε` that vanish
-  at `γ_end` (`hS`, `SourceSound`): then the IOP is causally round-by-round knowledge sound with the round
+* round-by-round knowledge sound for `rel` at the extractor of `proj`, with its events of each phase
+  within the sum of `ε` over the phase's challenge rounds, `ε` vanishing at `γ_end` (`hS`,
+  `SourceSound`): then the IOP is causally round-by-round knowledge sound with the round
   errors of the proof system (`GordieHowe.RealizedProgram.ProofSystem.FieldBranches.soundAt`, `thm:backend`(2)), and `errk` is their
   largest;
 * complete with error `errc` at the honest prover `H` (`GordieHowe.RealizedProgram.HonestCore.Complete`, the paper's
@@ -58,7 +59,7 @@ namespace GordieHowe.RealizedProgram.ProofSystem.FieldBranches
 open Export PhaseLayout GordieHowe.IOP SPBCS.Configurations
 open scoped NNReal
 
-variable {P : Export.Plan} {ir : RealizedProgram} {I : Interp} {B : ir.ProofSystem P I} (F : B.FieldBranches) (FS : F.Sound)
+variable {P : ProofParams} {ir : RealizedProgram} {I : Interp} {B : ir.ProofSystem P I} (F : B.FieldBranches) (FS : F.Sound)
   {W : Type} [Inhabited W] {rel : Set (ir.Valuation I × W)}
   {proj : ir.Valuation I → ir.Assignment I → W} {S : KnowledgeStateFunction (ir.sourceVerifier I)}
   {ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0}

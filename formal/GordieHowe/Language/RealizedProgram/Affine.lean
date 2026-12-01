@@ -32,7 +32,8 @@ are affine (degree one) or constant (degree zero) is affine, and of degree zero 
 
 **Which predicates are rows** (`GordieHowe.RealizedProgram.rowValueOk`): every value a side reads is a committed
 value, a pad copy or a late value (affine in the cells: the late value is its message minus its pad
-cell), or a public value that reads nothing of the committed assignment (`GordieHowe.RealizedProgram.pubB`); every
+cell), a range message's value (the run's message, constant in the cells), or a public value that
+reads nothing of the committed assignment (`GordieHowe.RealizedProgram.pubB`); every
 coefficient and operand is public. A predicate reading a bit view is not a row here: its bits are
 not affine over the field in the words' cells (`Domain.viewRow`; none in stage A).
 -/
@@ -624,8 +625,9 @@ variable (ir : RealizedProgram)
 
 /-- **A value a row may read**: a committed value, a pad copy or a late value (affine in the cells),
 a value bound to a sum of constant multiples of committed values and constants (its digits,
-`linPrivB`; affine in the cells through the realized assignment), or a public value reading nothing
-of the committed assignment (`pubB`). -/
+`linPrivB`; affine in the cells through the realized assignment), a range message's value (it reads
+the run's message, constant in the cells), or a public value reading nothing of the committed
+assignment (`pubB`). -/
 def rowValueOk (v : ℕ) : Bool :=
   match (ir.value v).kind with
   | .priv => true
@@ -633,6 +635,7 @@ def rowValueOk (v : ℕ) : Bool :=
   | .late => true
   | .bits _ _ => false
   | .bound x => ir.linPrivB x
+  | .rangeMessage _ => true
   | _ => ir.pubB ir.fuel v
 
 /-- **A side a row may have**: every value it reads may be read by a row (`rowValueOk`), every
@@ -775,6 +778,11 @@ theorem leafOk_cellValuation {d : ℕ} {x : ir.Valuation I} {r : (ir.layout I).R
         (IsAff.dite _ (fun _ => IsAff.ite _ (isAff_proj _) isAff_zero) fun _ => (isConst_const _).isAff)
     · simp [cellNd, isCommitted, isLateNode, Kind.isLate, hk] at h0
   case bits => simp [rowValueOk, hk] at hv
+  case rangeMessage m =>
+    have hc : IsConst fun z => ir.cellValuation I d x r z v := fun z z' => by
+      simp only [cellValuation, reader_of_rangeMessage _ hk, layoutEnv]
+    exact ⟨fun _ i => (hc.comp fun g => (castElt (g i) : (I (ir.domainField d)).K)).isAff,
+      fun _ => hc⟩
   all_goals
     have hpub : ir.pubB ir.fuel v = true := by simpa [rowValueOk, hk] using hv
     have hc : IsConst fun z => ir.cellValuation I d x r z v := fun z z' =>

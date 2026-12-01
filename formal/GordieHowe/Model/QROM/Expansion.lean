@@ -23,6 +23,8 @@ queries on the proof `π` and outputs the queries with their answers.
   query `next c ans` as a function of the input and the answers to the earlier queries. Run for
   `k` steps against `h : A → B` it makes exactly `k` queries, `X.queries h c : Fin k → A`, and
   `X.expand h c = ⟨a, h ∘ a, c⟩` is the tuple `BCSExpand^h(c)` outputs.
+- `Expansion.run_congr_of_mem`, `Expansion.queries_congr_of_mem`: the run and the queries are the
+  same at two oracles agreeing on a set holding the queries against the first.
 - `OracleProg A B R` (`GordieHowe/Model/NARG/OracleProg.lean`): classical oracle programs.
   `OracleProg.toExpansion` turns a program family into an expansion whose queries are the
   program's queries, padded with a fixed query (`OracleProg.queries_toExpansion`). The verifier's queries are given as a program
@@ -104,6 +106,29 @@ theorem getElem_run {i n : ℕ} (hi : i < n) :
   simp only [length_run, Nat.sub_self, List.getElem?_cons_zero] at h1
   rw [List.getElem?_eq_getElem (by simp; omega)] at h1
   exact Option.some_inj.1 h1
+
+/-- **The run of `X` is the same at two oracles agreeing on a set `D` holding its queries**: the
+first `n` queries against `h` lie in `D`, where `h` and `h'` agree, so they are the first `n` queries
+against `h'`. -/
+theorem run_congr_of_mem {D : Set A} {h' : A → B} (hh : ∀ z ∈ D, h z = h' z) :
+    ∀ n, (∀ z ∈ X.run h c n, z ∈ D) → X.run h c n = X.run h' c n
+  | 0, _ => rfl
+  | n + 1, hD => by
+    have hD' : ∀ z ∈ X.run h c n, z ∈ D := fun z hz =>
+      hD z (by rw [run_succ]; exact List.mem_append_left _ hz)
+    rw [run_succ, run_succ, ← run_congr_of_mem hh n hD']
+    congr 3
+    exact List.map_congr_left fun z hz => hh z (hD' z hz)
+
+/-- **The queries of `X` are the same at two oracles agreeing on a set `D` holding its queries
+against the first.** -/
+theorem queries_congr_of_mem {D : Set A} {h' : A → B} (hh : ∀ z ∈ D, h z = h' z) {k : ℕ}
+    (hD : ∀ i : Fin k, X.queries h c i ∈ D) (i : Fin k) :
+    X.queries h c i = X.queries h' c i := by
+  have hrun : X.run h c k = X.run h' c k := X.run_congr_of_mem h c hh k fun z hz => by
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hz
+    exact hD ⟨j, by simpa using hj⟩
+  simp only [queries, hrun]
 
 /-- **The queries of `X` computed from answers** `a` to its `k` queries: query `i` on `c` is the
 next query of `X` on the answers `a j`, `j < i`, to the queries before it. -/

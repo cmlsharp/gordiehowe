@@ -26,8 +26,9 @@ signer's component of the split `w1Sp`.
 - `w1OraclesPlaced`: the concrete oracles satisfy the oracle facts `W1OracleFacts` when `d₁` is
   a uniform decoding. `toBits_notMem_range_w1M`: the encoded spBCS queries are not mask points.
 - `W1OracleFacts.w1HPS_hPSm`, `W1OracleFacts.w1HPS_hPSv`, `W1OracleFacts.w1HPS_proverReadsPub`
-  (and the same for `w1PS`): the hypotheses `hPSm`, `hPSv`, `hPS` of `insiderForgeProb_le_w1C2`
-  for the hedged proof system `w1HPS`, for mask oracles off the encoded spBCS queries.
+  (and `W1OracleFacts.w1ArgPS_hPSm`, `W1OracleFacts.w1ArgPS_hPSv` for `w1ArgPS`): the hypotheses
+  `hPSm`, `hPSv`, `hPS` of `insiderForgeProb_le_w1C2` for the hedged proof system `w1HPS` of an
+  argument, for mask oracles off the points `D` of the argument's queries.
 - `w1OraclesPlaced_exists44`, `w1OraclesPlaced_exists65`, `w1OraclesPlaced_exists87`: at the three
   parameter sets, for `L` at least the four point domains' cardinalities and `I₁` with enough
   bytes for the mask, a mask decoding for which the concrete oracles satisfy `W1OracleFacts`.
@@ -135,103 +136,87 @@ end ConcretePlaced
 
 section Hedged
 
-open GordieHowe.SPBCS IOP SPTerm GordieHowe.IOP
 
 variable {p : Params} {T : ℕ} {Msg : Type} {N reps : ℕ}
-  {kh kN kS L e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
+  {m kh e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
   [Nonempty Y] {sp : OracleSplit Y Y₁ (XOut kh e)} {prims : Primitives p}
   [NeZero (bucketCount p)] [nttOps : NTTRingOps] [Fintype prims.Power2High]
   [DecidableEq prims.Power2High] [Fintype prims.Hint] [DecidableEq prims.Hint]
   [Nonempty (MaskBox p)] [Fintype Msg] [DecidableEq Msg]
-  {O : W1Oracles (Bits (queryBits kh kN kS L)) Y p prims Msg N reps}
-  {Mo : MaskOracle (Bits (queryBits kh kN kS L)) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
+  {O : W1Oracles (Bits m) Y p prims Msg N reps}
+  {Mo : MaskOracle (Bits m) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
   {enc : Vector prims.High p.k → BucketVec p} {k D : ℕ} [NeZero D] {RMsg : Type} [Fintype RMsg]
   [DecidableEq RMsg] {bmsg : KeyRing (PubKey p prims) N → RMsg → Msg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {Mc : SPBCS Mg P (W1ExpStmt prims RMsg N)
-    kh kN kS L e}
-  {Λ : SiteLayout Mg} {b : ℕ} [∀ j i, Fintype ((Mc.comp j).MessageWrite i)]
-  {E : (j : ι) → (Mc.comp j).Encoder}
-  {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool}
-  {Qs : ∀ x, Mc.IOPQueries Vr x} {hb : Mc.FormatBounds Qs b b} {R : Type} [Fintype R]
-  [DecidableEq R] [Nonempty R]
-  {honest : RingSignature.RingWit (freshBase prims O Mo βmin tol enc k D bmsg) → R →
-    CausalProver P τ (W1ExpStmt prims RMsg N)}
+  {Qy Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof] [Fintype Coins]
+  [DecidableEq Coins] [Nonempty Coins]
+  {Ar : NARG.QROM.Argument m kh e Qy (W1ExpStmt prims RMsg N)
+    (RingSignature.RingWitOf (FIPSSignature p prims)) Proof Pf Coins}
+  {dec : ∀ h, DecidablePred (Ar.verifier.Accepted h)}
   {Y₂ : Type} [AddGroup Y₂] {sp' : Y ≃+ Y₁ × Y₂}
   {chk : RingSignature.RingStmt (freshBase prims O Mo βmin tol enc k D bmsg) → Bool}
 
-omit [∀ j i, Fintype ((Mc.comp j).MessageWrite i)] [DecidableEq R] in
 /-- **The hedged prover reads no mask point** (`hPSm` of `insiderForgeProb_le_w1C2`), for any
 check. -/
-theorem W1OracleFacts.w1HPS_hPSm (h : W1OracleFacts O Mo sp')
-    (hQ : ∀ q : Query kh kN kS L, Query.toBits q ∉ Set.range Mo.pt) :
+theorem W1OracleFacts.w1HPS_hPSm (h : W1OracleFacts O Mo sp') {Dq : Set (Bits m)}
+    (hD : Ar.QueriesWithin Dq) (hQ : ∀ z ∈ Dq, z ∉ Set.range Mo.pt) :
     ∀ x w c H H', Quantum.AgreeOffRange Mo.pt H H' →
-      ((w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest chk).prove x w c).run H =
-        ((w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest chk).prove x w c).run H' :=
-  w1HPS_run_prove_eq_of_agreeOffRange h.hdisjM hQ
+      ((w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk).prove x w c).run H =
+        ((w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk).prove x w c).run H' :=
+  w1HPS_run_prove_eq_of_agreeOffRange hD h.hdisjM hQ
 
-omit [∀ j i, Fintype ((Mc.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
 /-- **The hedged verifier reads no mask point** (`hPSv` of `insiderForgeProb_le_w1C2`), for any
 check. -/
-theorem W1OracleFacts.w1HPS_hPSv (h : W1OracleFacts O Mo sp')
-    (hQ : ∀ q : Query kh kN kS L, Query.toBits q ∉ Set.range Mo.pt) :
+theorem W1OracleFacts.w1HPS_hPSv (h : W1OracleFacts O Mo sp') {Dq : Set (Bits m)}
+    (hD : Ar.QueriesWithin Dq) (hQ : ∀ z ∈ Dq, z ∉ Set.range Mo.pt) :
     ∀ x π H H', Quantum.AgreeOffRange Mo.pt H H' →
-      (w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest chk).verify H x π =
-        (w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest chk).verify H' x π :=
-  w1HPS_verify_eq_of_agreeOffRange h.hdisjM hQ
+      (w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk).verify H x π =
+        (w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk).verify H' x π :=
+  w1HPS_verify_eq_of_agreeOffRange hD h.hdisjM hQ
 
-omit [∀ j i, Fintype ((Mc.comp j).MessageWrite i)] [DecidableEq R] [DecidableEq Y] in
+omit [DecidableEq Y] in
 /-- **`ProverReadsPub` for the hedged proof system** (`hPS` of `insiderForgeProb_le_w1C2`), for
 any check. -/
-theorem W1OracleFacts.w1HPS_proverReadsPub (h : W1OracleFacts O Mo sp') :
-    ProverReadsPub O (w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest chk) sp :=
-  proverReadsPub_w1HPS h.hdisj
+theorem W1OracleFacts.w1HPS_proverReadsPub (h : W1OracleFacts O Mo sp') {Dq : Set (Bits m)}
+    (hD : Ar.QueriesWithin Dq) :
+    ProverReadsPub O (w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk) sp :=
+  proverReadsPub_w1HPS hD h.hdisj
 
 end Hedged
 
 section Fresh
 
-open GordieHowe.SPBCS IOP SPTerm GordieHowe.IOP
 
-variable {k kN kS L e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [Nonempty Y]
+variable {m k e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [Nonempty Y]
   {sp : OracleSplit Y Y₁ (XOut k e)} {p : Params} {prims : Primitives p} {Msg : Type} {N reps : ℕ}
   [nttOps : NTTRingOps] [Nonempty (MaskBox p)] [Fintype prims.Power2High]
   [DecidableEq prims.Power2High] [Fintype prims.Hint] [DecidableEq prims.Hint] [Fintype Msg]
-  [DecidableEq Msg] {O : W1Oracles (Bits (queryBits k kN kS L)) Y p prims Msg N reps}
+  [DecidableEq Msg] {O : W1Oracles (Bits m) Y p prims Msg N reps}
   {βmin : ℚ≥0} {tol : ℕ} {enc : Vector prims.High p.k → BucketVec p}
-  {CLp : Type} [Fintype CLp] [DecidableEq CLp] [Nonempty CLp] {Lp : W1Loop (Bits (queryBits k kN kS L)) Y p prims Msg N CLp} {RMsg : Type} [Fintype RMsg]
+  {CLp : Type} [Fintype CLp] [DecidableEq CLp] [Nonempty CLp] {Lp : W1Loop (Bits m) Y p prims Msg N CLp} {RMsg : Type} [Fintype RMsg]
   [DecidableEq RMsg] {bmsg : KeyRing (PubKey p prims) N → RMsg → Msg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {M : SPBCS Mg P (W1ExpStmt prims RMsg N) k kN kS L e} {Λ : SiteLayout Mg}
-  {b : ℕ} [∀ j i, Fintype ((M.comp j).MessageWrite i)] {E : (j : ι) → (M.comp j).Encoder}
-  {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  {hb : M.FormatBounds Qs b b} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  {honest : RingSignature.RingWit (w1BaseSigner prims O βmin tol enc Lp bmsg) → R →
-    CausalProver P τ (W1ExpStmt prims RMsg N)}
-  {T : ℕ} {Mo : MaskOracle (Bits (queryBits k kN kS L)) Y p T Msg}
+  {Qy Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof] [Fintype Coins]
+  [DecidableEq Coins] [Nonempty Coins]
+  {Ar : NARG.QROM.Argument m k e Qy (W1ExpStmt prims RMsg N)
+    (RingSignature.RingWitOf (FIPSSignature p prims)) Proof Pf Coins}
+  {dec : ∀ h, DecidablePred (Ar.verifier.Accepted h)}
+  {T : ℕ} {Mo : MaskOracle (Bits m) Y p T Msg}
   {Y₂ : Type} [AddGroup Y₂] {sp' : Y ≃+ Y₁ × Y₂}
 
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] [DecidableEq R] in
-/-- **The prover of `w1PS` reads no mask point.** -/
-theorem W1OracleFacts.w1PS_hPSm (h : W1OracleFacts O Mo sp')
-    (hQ : ∀ q : Query k kN kS L, Query.toBits q ∉ Set.range Mo.pt) :
+/-- **The prover of `w1ArgPS` reads no mask point.** -/
+theorem W1OracleFacts.w1ArgPS_hPSm (h : W1OracleFacts O Mo sp') {Dq : Set (Bits m)}
+    (hD : Ar.QueriesWithin Dq) (hQ : ∀ z ∈ Dq, z ∉ Set.range Mo.pt) :
     ∀ x w c H H', Quantum.AgreeOffRange Mo.pt H H' →
-      ((w1PS sp prims O βmin tol enc Lp bmsg M Λ E hb honest).prove x w c).run H =
-        ((w1PS sp prims O βmin tol enc Lp bmsg M Λ E hb honest).prove x w c).run H' :=
-  w1PS_run_prove_eq_of_agreeOffRange h.hdisjM hQ
+      ((w1ArgPS sp prims O βmin tol enc Lp bmsg Ar dec).prove x w c).run H =
+        ((w1ArgPS sp prims O βmin tol enc Lp bmsg Ar dec).prove x w c).run H' :=
+  w1ArgPS_run_prove_eq_of_agreeOffRange hD h.hdisjM hQ
 
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
-/-- **The verifier of `w1PS` reads no mask point.** -/
-theorem W1OracleFacts.w1PS_hPSv (h : W1OracleFacts O Mo sp')
-    (hQ : ∀ q : Query k kN kS L, Query.toBits q ∉ Set.range Mo.pt) :
+/-- **The verifier of `w1ArgPS` reads no mask point.** -/
+theorem W1OracleFacts.w1ArgPS_hPSv (h : W1OracleFacts O Mo sp') {Dq : Set (Bits m)}
+    (hD : Ar.QueriesWithin Dq) (hQ : ∀ z ∈ Dq, z ∉ Set.range Mo.pt) :
     ∀ x π H H', Quantum.AgreeOffRange Mo.pt H H' →
-      (w1PS sp prims O βmin tol enc Lp bmsg M Λ E hb honest).verify H x π =
-        (w1PS sp prims O βmin tol enc Lp bmsg M Λ E hb honest).verify H' x π :=
-  w1PS_verify_eq_of_agreeOffRange h.hdisjM hQ
+      (w1ArgPS sp prims O βmin tol enc Lp bmsg Ar dec).verify H x π =
+        (w1ArgPS sp prims O βmin tol enc Lp bmsg Ar dec).verify H' x π :=
+  w1ArgPS_verify_eq_of_agreeOffRange hD h.hdisjM hQ
 
 end Fresh
 

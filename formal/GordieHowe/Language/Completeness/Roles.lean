@@ -18,8 +18,8 @@ The program facts every application's honest strategy reads, stated once over th
 program and its structure records and checked once per program (`honestRolesB`, the generated
 `Completion.rolesOk`):
 
-* every node-typed value that is not late is a bit view of a committed value with type `Bit`, or a
-  committed cell whose type its node states (`typedClassB`);
+* every node-typed source value that is not late is a bit view of a committed value with type
+  `Bit`, or a committed cell whose type its node states (`typedClassB`);
 * no late value is a source value;
 * every `kpriv` source value whose type no node states has a checked type (`KprivTyped`);
 * every value bound to its digits has the field or a node of `L` as its type (`natTypedInB`);
@@ -58,12 +58,12 @@ always. -/
   | .bit => (ir.value v).node.isSome
   | .field => true
 
-/-- **Every node-typed value that is not late has its type from its node**, as a check at value
-`v`: a bit view of a committed value with type `Bit` (`privBitsB`), or a committed cell whose type
-its node states (`cellTypeB`). -/
+/-- **Every node-typed source value that is not late has its type from its node**, as a check at
+value `v`: a bit view of a committed value with type `Bit` (`privBitsB`), or a committed cell whose
+type its node states (`cellTypeB`). -/
 @[expose] def typedClassB (v : ℕ) : Bool :=
-  !((ir.value v).typeSource == .node) || decide (ir.IsLate v) || ir.privBitsB v ||
-    (ir.privCellB v && ir.cellTypeB v)
+  !((ir.value v).typeSource == .node) || decide (ir.IsLate v) || !decide (ir.IsSourceValue v) ||
+    ir.privBitsB v || (ir.privCellB v && ir.cellTypeB v)
 
 /-- **The honest roles' checks at value `v`**: its type class (`typedClassB`), not both late and a
 source value, and, bound to its digits, the field or a node of `L` as its type. -/
@@ -98,7 +98,7 @@ theorem honestRolesB_eq_reader (L : List (ℕ × String)) (S : Structure) :
 /-- **The honest roles of a program** at the nodes `L` and the structure records `S` (module
 docstring). Properties of the program, checked once per program (`honestRoles_of_B`). -/
 structure HonestRoles (L : List (ℕ × String)) (S : Structure) : Prop where
-  /-- Every node-typed value that is not late has its type from its node (`typedClassB`). -/
+  /-- Every node-typed source value that is not late has its type from its node (`typedClassB`). -/
   typed : ∀ v < ir.values.length, ir.typedClassB v = true
   /-- No late value is a source value. -/
   noSourceLate : ∀ v < ir.values.length, ir.IsLate v → ¬ ir.IsSourceValue v
@@ -163,8 +163,8 @@ theorem HonestRoles.inType (hR : ir.HonestRoles L S)
     (I (ir.valueField v)).InType (ir.value v).type (ir.reader (ir.srcEnv I x V c π) v j) := by
   have hcl := hR.typed v hv
   unfold typedClassB at hcl
-  simp only [hts, beq_self_eq_true, Bool.not_true, Bool.false_or, hl, decide_false,
-    Bool.or_eq_true, Bool.and_eq_true] at hcl
+  simp only [hts, beq_self_eq_true, Bool.not_true, Bool.false_or, hl, hsrc, decide_false,
+    decide_true, Bool.or_eq_true, Bool.and_eq_true] at hcl
   rcases hcl with hb | ⟨hp, hty⟩
   · unfold privBitsB at hb
     simp only [Bool.and_eq_true, beq_iff_eq] at hb
@@ -214,14 +214,14 @@ variable (ir) in
 @[expose] def crossOperandsB (dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) : Bool :=
   ir.predicates.all fun p =>
     match p.body with
-    | .cross dx' x' dy' y' _ _ => dx' == dx && x'.beq x && dy' == dy && y'.beq y
+    | .cross ⟨dx', x', dy', y', _, _⟩ => dx' == dx && x'.beq x && dy' == dy && y'.beq y
     | _ => true
 
 /-- **The operands of every cross-field `equal`**, from the complete list of cross predicates. -/
 theorem crossOperandsB_of_crossPredicateIds {dx dy : ℕ} {x y : Expr} {ids : List ℕ}
     (hids : ir.crossPredicateIds = ids)
     (h : ∀ q ∈ ids, (match (ir.predicate q).body with
-      | .cross dx' x' dy' y' _ _ => dx' == dx && x'.beq x && dy' == dy && y'.beq y
+      | .cross ⟨dx', x', dy', y', _, _⟩ => dx' == dx && x'.beq x && dy' == dy && y'.beq y
       | _ => true) = true) :
     ir.crossOperandsB dx x dy y = true := by
   unfold crossOperandsB
@@ -242,7 +242,7 @@ theorem crossOperandsB_of_crossPredicateIds {dx dy : ℕ} {x y : Expr} {ids : Li
 /-- **The operands of every cross-field `equal`**, from their check. -/
 theorem cross_operands_of_B {dx dy : ℕ} {x y : Expr} (h : ir.crossOperandsB dx x dy y = true)
     {p : Predicate} (hp : p ∈ ir.predicates) {dx' dy' : ℕ} {x' y' : Expr} {k : CrossKind}
-    {real : MacRealization} (hb : p.body = .cross dx' x' dy' y' k real) :
+    {real : MacRealization} (hb : p.body = .cross ⟨dx', x', dy', y', k, real⟩) :
     dx' = dx ∧ x' = x ∧ dy' = dy ∧ y' = y := by
   have := List.all_eq_true.1 h p hp
   rw [hb] at this
@@ -252,13 +252,14 @@ theorem cross_operands_of_B {dx dy : ℕ} {x y : Expr} (h : ir.crossOperandsB dx
 /-- **The cross-field operand check follows from its pointwise specification.** -/
 theorem crossOperandsB_of_operands {dx dy : ℕ} {x y : Expr}
     (h : ∀ p ∈ ir.predicates, ∀ dx' x' dy' y' k real,
-      p.body = .cross dx' x' dy' y' k real →
+      p.body = .cross ⟨dx', x', dy', y', k, real⟩ →
       dx' = dx ∧ x' = x ∧ dy' = dy ∧ y' = y) :
     ir.crossOperandsB dx x dy y = true := by
   apply List.all_eq_true.mpr
   intro p hp
   cases hb : p.body <;> try rfl
-  rename_i dx' x' dy' y' k real
+  rename_i c
+  obtain ⟨dx', x', dy', y', k, real⟩ := c
   obtain ⟨rfl, rfl, rfl, rfl⟩ := h p hp dx' x' dy' y' k real hb
   simp only [beq_self_eq_true, Expr.beq_iff, Bool.and_eq_true, and_self]
 

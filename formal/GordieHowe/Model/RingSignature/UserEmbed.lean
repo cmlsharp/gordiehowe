@@ -161,8 +161,13 @@ variable [Nonempty X] [AddGroup Y] {V : OracleView X Y} {t : ℕ} [Fintype TS.PK
 variable [Fintype O.BMsg] [DecidableEq O.BMsg] [Fintype O.BSig] [DecidableEq O.BSig]
 
 /-- **The adversary in the game with `n' ≥ n` users**: on the `n'` public keys, the adversary on the
-first `n`, its requests naming users through `Fin.castLE`. -/
-noncomputable def embedAdversary [NeZero n'] (h : n ≤ n') (A : UnforgeAdversary S n O V t) :
+first `n`, its requests naming users through `Fin.castLE`.
+
+Running time: on the `n'` public keys, `A`'s adversary on the first `n` absorbed through `userRelay
+h` (`QueryBoundedAdversary.absorbQB`, its paragraph), which renames the users of its requests; `A`'s
+at most `t` queries. The bound `t` is the result type's (`UnforgeAdversary`). The local computation
+is argued here, not proved in Lean. -/
+def embedAdversary [NeZero n'] (h : n ≤ n') (A : UnforgeAdversary S n O V t) :
     UnforgeAdversary S n' O V t := fun inp =>
   (A (inp.1 ∘ Fin.castLE h, inp.2)).absorbQB (userRelay h) fun _ => embReq_injective h
 

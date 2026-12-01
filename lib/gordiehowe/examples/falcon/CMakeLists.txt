@@ -15,6 +15,12 @@ gordiehowe_add_test(falcon_emulated_test falcon_emulated_layout_test.cc
                     EXAMPLES falcon_emulated
                     SETS rom_emu qrom_emu)
 target_link_libraries(falcon_emulated_test sha3)
+# The export of Falcon-512 emulated at the V2 stage A format
+# (examples/shared/v2_stage_profiles.h; compiler/v2_export.h).
+gordiehowe_add_test(falcon_v2_stage_export_test
+                    EXAMPLES falcon_emulated
+                    SETS rom_emu qrom_emu)
+target_link_libraries(falcon_v2_stage_export_test sha3)
 gordiehowe_add_test(falcon_native_test
                     EXAMPLES falcon_native
                     SETS rom_falcon_native qrom_falcon_native)

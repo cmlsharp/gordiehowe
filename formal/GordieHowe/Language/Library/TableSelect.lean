@@ -11,8 +11,8 @@ public import GordieHowe.Language.Library.Table
 # GordieHowe frontend: the selection of a public table's row
 
 The theorem of `lib/gordiehowe/lib/table.h`'s `select_row` at the realized program, generic in the
-program at the program facts `TableSelect` (a `TableShape` and its checks, decided per program by
-the matchers of `GordieHowe/Language/Library/Table.lean`):
+program at the program facts `TableSelect` (a copy `TableCopy` of a `TableShape` and its checks,
+decided per program by the matchers of `GordieHowe/Language/Library/Table.lean`):
 
 * **The matchers are sound** (`gatherL_spec`, `powSym_sound`, `sliceOf_sound`, `sumTerm_sound`,
   `recTermsOk_sound`, `gatherIdx_sound`, `foldOf_sound`, `gMatch_sound`, `digestsOk_sound`): each
@@ -942,12 +942,12 @@ theorem digestsOk_sound (ho : ir.RefsOrdered) (hne : 0 < ir.exprs.length) {c : P
 end Digests
 
 /-- **The selection's body**: `Σ_b T_b − fold(digests, index) = 0`. -/
-theorem TableShape.bodyOk_spec {ir : RealizedProgram} {t : TableShape} {b : PredBody}
+theorem TableCopy.bodyOk_spec {ir : RealizedProgram} {t : TableCopy} {b : PredBody}
     (h : t.bodyOk ir b = true) : ∃ T F tg,
       b = .equal t.dom (.add T (.scale (.const t.mOne) F)) (.leaf t.zero) tg ∧
       ir.recTermsOk t.record t.predCtx t.map (addSpine T) = true ∧
       ir.foldOf? t.idx t.dig (2 ^ t.bits) t.bits (2 * t.bits + 2) F = some (t.bits, 1) := by
-  unfold TableShape.bodyOk at h
+  unfold TableCopy.bodyOk at h
   split at h
   · rename_i d T c F z tg
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
@@ -972,14 +972,14 @@ class SelectField (FA : FieldInterp) (negOne : ℕ) : Prop where
   toNat_one : FA.toNat 1 = 1
 
 /-- **The program facts of a table's selection** (`lib/gordiehowe/lib/table.h`, `select_row`;
-decided per program): the shape (`TableShape`) and its checks, which read the powers
-(`<table>.powers`), the digests (`<table>.digests`) and the selection's predicate through the
-matchers of `GordieHowe/Language/Library/Table.lean`; the index bits' check, the constants, the
-challenge, the fields and sizes of the values read; the record reads only committed values and
-constants, the rows only the statement. -/
+decided per program): the copy's shape (`TableCopy`, a `TableShape.copy`) and its checks, which
+read the powers (`<table>.powers`), the digests (`<table>.digests`) and the selection's predicate
+through the matchers of `GordieHowe/Language/Library/Table.lean`; the index bits' check, the
+constants, the challenge, the fields and sizes of the values read; the record reads only committed
+values and constants, the rows only the statement. -/
 class TableSelect (program : RealizedProgram) where
   /-- The identifiers and the row map. -/
-  shape : TableShape
+  shape : TableCopy
   /-- The shared expressions read only earlier entries. -/
   refsOrdered : program.RefsOrdered
   /-- The program has shared expressions. -/
@@ -1121,7 +1121,7 @@ theorem pubCtx_sound [SelectField (I f) (shape program).mOne] (hf : program.doma
     (e : program.Env I) :
     PowCtx.Sound (program.read e program.values.length) f (gammaOf f e) ((shape program).pubCtx program) :=
   ⟨(pubCtx_one_sound hf e).pub, fun K ks h => by
-    simp only [TableShape.pubCtx, Option.some.injEq, Prod.mk.injEq] at h
+    simp only [TableCopy.pubCtx, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact powExpr_powsAt hf e⟩
 
@@ -1140,7 +1140,7 @@ theorem predCtx_sound [SelectField (I f) (shape program).mOne] (hf : program.dom
     (e : program.Env I) :
     PowCtx.Sound (program.reader e) f (gammaOf f e) ((shape program).predCtx) := by
   refine ⟨fun v l h => ?_, fun _ _ h => by cases h⟩
-  simp only [TableShape.predCtx] at h
+  simp only [TableCopy.predCtx] at h
   split_ifs at h with hv
   cases h
   subst hv
@@ -1261,7 +1261,7 @@ theorem select_eq [SelectField (I f) (shape program).mOne]
     (hf : program.domainField (shape program).dom = f) {e : program.Env I} (hs : Preds e) :
     ∑ c ∈ Finset.range (W program), recOf f e c * gammaOf f e ^ cellExp (shape program).map c =
       ∑ c ∈ Finset.range (W program), mapOf f e c * gammaOf f e ^ cellExp (shape program).map c := by
-  obtain ⟨T, F, tg, hbody, hT, hF⟩ := TableShape.bodyOk_spec (bodyOk (program := program))
+  obtain ⟨T, F, tg, hbody, hT, hF⟩ := TableCopy.bodyOk_spec (bodyOk (program := program))
   obtain ⟨hlen, hval⟩ := evalE_lhs hf e hT hF fun i hi => bitsOf_spec hf hs hi
   have h := hs (shape program).pred (by simp)
   rw [HoldsAt, hbody] at h
@@ -1327,7 +1327,8 @@ theorem mapOf_congr {e e' : program.Env I} (hs : e.stmt = e'.stmt) (ha : e.asg =
         rowOf (rowRead (program.read e' program.values.length) f) (shape program).parts := by
       refine rowOf_congr fun p hp => ?_
       have hag : Env.AgreeOn (program.nodeReads program.values.length p.1) e e' :=
-        ⟨hs, ha, fun _ h => by simp [rowReads p hp] at h, fun _ h => by simp [rowReads p hp] at h⟩
+        .of_fields hs ha (fun _ h => by simp [rowReads p hp] at h)
+          (fun _ h => by simp [rowReads p hp] at h) (fun _ h => by simp [rowReads p hp] at h)
       funext j
       unfold rowRead
       rw [read_congr _ p.1 hag]
@@ -1397,11 +1398,12 @@ theorem record_eq_of_not_bad [SelectField (I f) (shape program).mOne]
 end TableSelect
 
 /-- **The selection's body on a replica**, at any realization. -/
-theorem TableShape.bodyOk_congr {ir₁ ir₂ : RealizedProgram} {K : ℕ} (h : AgreesBelow ir₁ ir₂ K) (t : TableShape) {d c z : ℕ} {T F : Expr} {r r' : Target}
+theorem TableCopy.bodyOk_congr {ir₁ ir₂ : RealizedProgram} {K : ℕ} (h : AgreesBelow ir₁ ir₂ K)
+    (t : TableCopy) {d c z : ℕ} {T F : Expr} {r r' : Target}
     (hT : ∀ k ∈ T.refs, k < K) (hF : ∀ k ∈ F.refs, k < K) :
     t.bodyOk ir₁ (.equal d (.add T (.scale (.const c) F)) (.leaf z) r) =
       t.bodyOk ir₂ (.equal d (.add T (.scale (.const c) F)) (.leaf z) r') := by
-  rw [TableShape.bodyOk_eq, TableShape.bodyOk_eq]
+  rw [TableCopy.bodyOk_eq, TableCopy.bodyOk_eq]
   simp only
   rw [recTermsOk_congr h _ _ _ _ fun u hu k hk => hT k (refs_of_mem_addSpine T u hu k hk),
     foldOf_congr h _ _ _ _ _ _ hF]

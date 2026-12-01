@@ -224,9 +224,9 @@ open Ligero.Relative
 domain, all parameter conditions discharged by `decide`: those of `Ligero.Relative.Shape.Valid`
 without the mask row (the prefix spans as many rows as it needs): the encoded positions lie in the
 domain, at least one query, at most as many queries as privacy positions (the paper's
-`q ≤ k − ℓ`), at least one witness position per row (`ℓ ≥ 1`), the rate condition `2·block < N`,
-and at most `N` queries. The covering condition `2·nreq ≤ block` of the mask test is the
-masking's (`Masking.Covers`). -/
+`q ≤ k − ℓ`), at least one witness position per row (`ℓ ≥ 1`), the rate condition by rule
+(`Shape.RateOk`), and at most `N` queries. The covering condition `2·nreq ≤ block` of the mask
+test is the masking's (`Masking.Covers`). -/
 structure Valid (Sh : Relative.Shape) (q : ℕ) : Prop where
   /-- The encoded positions `[0, block_enc)` lie in the point domain. -/
   enc_le_domain : Sh.blockEnc ≤ q
@@ -235,7 +235,8 @@ structure Valid (Sh : Relative.Shape) (q : ℕ) : Prop where
   nreq_le_r : Sh.nreq ≤ Sh.r
   /-- At least one witness position per row (the paper's `ℓ ≥ 1`). -/
   r_lt_block : Sh.r < Sh.block
-  rate_lt : 2 * Sh.block < Sh.N
+  /-- The code is long enough for the rule. -/
+  rate : Sh.RateOk
   nreq_le_N : Sh.nreq ≤ Sh.N
   /-- The low-degree test has at least one repetition. -/
   nrep_pos : 0 < Sh.nrep
@@ -244,7 +245,7 @@ variable {Sh : Relative.Shape} {q : ℕ}
 
 /-- The facts of the relative layout give those of the tree layout. -/
 theorem Valid.of_relative {D : ℕ} (hv : Sh.Valid q D) : Valid Sh q :=
-  ⟨hv.enc_le_domain, hv.nreq_pos, hv.nreq_le_r, hv.r_lt_block, hv.rate_lt, hv.nreq_le_N,
+  ⟨hv.enc_le_domain, hv.nreq_pos, hv.nreq_le_r, hv.r_lt_block, hv.rate, hv.nreq_le_N,
     hv.nrep_pos⟩
 
 theorem Valid.w_pos (hv : Valid Sh q) : 0 < Sh.w := by
@@ -257,7 +258,11 @@ mask), which the shared code and Shape of `Ligero.Relative.Shape` take. -/
 theorem Valid.toRelative (hv : Valid Sh q) : Sh.Valid q 1 :=
   ⟨hv.enc_le_domain, hv.nreq_pos, hv.nreq_le_r, hv.r_lt_block, by
     have := hv.w_pos
-    omega, one_pos, hv.rate_lt, hv.nreq_le_N, hv.nrep_pos⟩
+    omega, one_pos, hv.rate, hv.nreq_le_N, hv.nrep_pos⟩
+
+/-- Under Ligero's rule the code is longer than twice the block. -/
+theorem Valid.rate_lt (hv : Valid Sh q) (h : Sh.rule = .ligero) : 2 * Sh.block < Sh.N :=
+  (Shape.rateOk_iff_of_ligero h).mp hv.rate
 
 variable (hv : Valid Sh q) {F : Type} [Field F] (P : Shape.Points F q)
 
@@ -470,6 +475,8 @@ structure Numbers (K : Type) [Field K] (E : Subfield K) where
   masking : Masking (code valid points)
   /-- The covering condition of the masking at the `nreq` queried columns. -/
   covers : masking.Covers Sh.nreq
+  /-- The numbers have Ligero's rule of the block and the first opened column. -/
+  rule_ligero : Sh.rule = .ligero
 
 namespace Numbers
 
@@ -559,7 +566,7 @@ def splitSetup (A B : ℕ) (params : MaskTest.Pieces.Parameters (code L.valid L.
   t_le := L.valid.nreq_le_N
   nrep := L.Sh.nrep
   nrep_pos := L.valid.nrep_pos
-  rate_le := (Nat.sub_le _ 1).trans L.valid.rate_lt.le
+  rate_le := (Nat.sub_le _ 1).trans (L.valid.rate_lt L.rule_ligero).le
   pieces := (shapeAt L.valid np nw Full (Fintype.card Q) 6).pieceRows
   pre := prefixCells np nw Full
   domain_mem _ := L.points_mem _

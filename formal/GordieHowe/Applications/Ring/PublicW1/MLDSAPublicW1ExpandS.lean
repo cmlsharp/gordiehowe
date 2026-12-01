@@ -35,7 +35,7 @@ variable {p : Params} (prims : Primitives p)
 /-- **The primitives with `ExpandS` replaced by `G`**: the primitives of the game in which
 `ExpandS` (FIPS 204 Algorithm 33) is a random oracle `G` onto the coefficient arrays of `η`-bounded
 secrets. -/
-noncomputable abbrev withExpandS (G : Bytes 64 → SecretCoeffs p) : Primitives p :=
+abbrev withExpandS (G : Bytes 64 → SecretCoeffs p) : Primitives p :=
   { prims with expandS := fun rhoPrime => secretOfCoeffs (G rhoPrime) }
 
 /-- The secrets of `withExpandS` are `η`-bounded, for every `ρ'`. -/

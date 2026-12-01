@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.SHA256.Batched8Blocks.QROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 
 import all GordieHoweCerts.Generated.SHA256.Batched8Blocks.QROMParams.Program
-import all GordieHoweCerts.Generated.SHA256.Batched8Blocks.QROMParams.Plan
+import all GordieHoweCerts.Generated.SHA256.Batched8Blocks.QROMParams.Params
 @[expose] public section
 
 /-!

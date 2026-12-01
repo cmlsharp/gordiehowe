@@ -211,14 +211,37 @@ class BatchKernel {
 
   // BIT_PHASE: the bit phase (bit_phase.h) after the zerocheck, for bit
   // operands that support it (16-bit table words); others ignore it.
+  // LINEAR_TERMINAL: the zerocheck's linear terminal (field_skip.h), run
+  // for a relation of degree 2.
   BatchKernel(const F &f, std::shared_ptr<const BatchOperands<F>> ops,
-              unsigned width, bool bit_phase = false)
+              unsigned width, bool bit_phase = false,
+              bool linear_terminal = false)
       : f_(f), ops_(std::move(ops)), width_(width),
-        skip_(f, ops_->relation(f.one()), ops_->instances(), width),
+        skip_(f, ops_->relation(f.one()), ops_->instances(), width,
+              linear_terminal),
         bit_phase_(bit_phase && ops_->bit_operands() &&
-                   ops_->bit_phase_supported()) {
+                   ops_->bit_phase_supported()),
+        linear_terminal_(linear_terminal) {
     if (bit_phase_) ops_->prepare_bit_phase();
   }
+
+  // The zerocheck point is drawn one coordinate per challenge point
+  // (MaskedFieldSkip::coordinate_points); set before the kernel's first
+  // reduction.
+  void set_coordinate_points(bool on) {
+    coordinate_points_ = on;
+    skip_.coordinate_points = on;
+  }
+  bool coordinate_points() const { return coordinate_points_; }
+  // The zerocheck's verifier keeps the selector-free claim
+  // (MaskedFieldSkip::selector_free; the V2 format's); set before the
+  // kernel's first reduction. A merged batch's skip, built per reduction,
+  // takes it in reduce.
+  void set_selector_free(bool on) {
+    selector_free_ = on;
+    skip_.selector_free = on;
+  }
+  bool selector_free() const { return selector_free_; }
 
   size_t words() const { return ops_->words(); }
   bool bit_operands() const { return ops_->bit_operands(); }
@@ -228,6 +251,11 @@ class BatchKernel {
   size_t word_degree() const { return ops_->word_degree(); }
   // The skip polynomial's D (w - 1) + 1 points.
   size_t skip_points() const { return skip_.dom.points(); }
+  // Whether the zerocheck ends in the linear terminal (field_skip.h): a
+  // relation of degree 2 under LINEAR_TERMINAL.
+  bool linear_terminal() const { return skip_.linear; }
+  // The zerocheck's layout and relation at gamma = 1 (read only).
+  const Skip &skip() const { return skip_; }
   // The bit phase's rounds (0 without it).
   size_t bit_phase_rounds() const {
     return bit_phase_ ? BitPhaseShape::kRounds : 0;
@@ -261,9 +289,14 @@ class BatchKernel {
       put_str(out, "bit-sumcheck/v1");
       put_u64(out, BitPhaseShape::kRounds);
     }
+    if (coordinate_points_) put_str(out, "coordinate-points/v1");
+    if (selector_free_) put_str(out, "selector-free/v1");
   }
   std::string report() const {
     std::string r = ops_->report(skip_, pads(), message_elts());
+    if (coordinate_points_)
+      r += ", zerocheck point drawn one coordinate per challenge point";
+    if (selector_free_) r += ", selector-free claim";
     if (bit_phase_)
       r += ", bit phase of " + std::to_string(BitPhaseShape::kRounds) +
            " rounds";
@@ -308,7 +341,12 @@ class BatchKernel {
       const Elt gamma = skip_.challenge(t);
       if (words != nullptr) (void)skip_.challenge(sc);
       gamma_skip = std::make_unique<Skip>(f, ops_->relation(gamma),
-                                          skip_.rows, width_);
+                                          skip_.rows, width_,
+                                          linear_terminal_);
+      check(gamma_skip->linear == skip_.linear,
+            "a merged batch's terminal is its layout's");
+      gamma_skip->coordinate_points = coordinate_points_;
+      gamma_skip->selector_free = selector_free_;
       skip = gamma_skip.get();
     }
     typename Skip::Proof proof;
@@ -373,14 +411,16 @@ class BatchKernel {
     const size_t pad0 = skip_.layout.count;
     const size_t at0 = skip_.message_elts();
     constexpr CoordShape kShape = BitPhaseShape::kShape;
-    // The opening claim C = sum_j u_j (m_j - P_j) - constant. The constant
-    // comes with the word weights after the rounds; each round scales the
-    // claim by L1, so its coefficient in the output claim is minus the
-    // rounds' CC.
+    // The opening claim C = sum_j u_j (m_j - c P_j) - constant, c the
+    // pads' scale (ctx.pad_scale). The constant comes with the word weights
+    // after the rounds; each round scales the claim by L1, so its
+    // coefficient in the output claim is minus the rounds' CC.
     X claim{f.zero(), {}};
     for (unsigned j = 0; j < skip.K; ++j)
-      claim.add(f, X::scaled(f, X::message(f, ctx.terminal[j],
-                                           pad_at + skip.layout.terminal + j),
+      claim.add(f, X::scaled(f,
+                             X{ctx.terminal[j],
+                               {{pad_at + skip.layout.terminal + j,
+                                 f.negf(ctx.pad_scale)}}},
                              ctx.u[j]));
     std::unique_ptr<CoordSumcheckProver<F>> prover;
     if (words != nullptr) {
@@ -439,10 +479,12 @@ class BatchKernel {
     return rows;
   }
 
-  // The zerocheck messages in transcript order.
-  static std::vector<Elt> flatten(const typename Skip::Proof &p) {
+  // The zerocheck messages in transcript order: the skip values, the
+  // rounds, the linear terminal's d when it runs, the terminal values.
+  std::vector<Elt> flatten(const typename Skip::Proof &p) const {
     std::vector<Elt> out(p.skip.begin(), p.skip.end());
     for (const auto &q : p.rounds) out.insert(out.end(), q.begin(), q.end());
+    if (skip_.linear) out.push_back(p.cross);
     out.insert(out.end(), p.terminal.begin(), p.terminal.end());
     return out;
   }
@@ -452,6 +494,7 @@ class BatchKernel {
     p.rounds.assign(skip_.layout.logs, std::vector<Elt>(skip_.D));
     for (auto &q : p.rounds)
       for (auto &x : q) x = v[at++];
+    p.cross = skip_.linear ? v[at++] : f_.zero();
     p.terminal.assign(skip_.K, f_.zero());
     for (auto &x : p.terminal) x = v[at++];
   }
@@ -461,6 +504,9 @@ class BatchKernel {
   unsigned width_;
   Skip skip_;  // layout (gamma = 1)
   bool bit_phase_ = false;
+  bool linear_terminal_ = false;
+  bool coordinate_points_ = false;
+  bool selector_free_ = false;
 };
 
 
@@ -1257,7 +1303,11 @@ class MergedOperands final : public BatchOperands<F> {
         typename FieldRelation<F>::Monomial mm{f.mulf(g, m.coeff), {}};
         for (unsigned j : m.ops) mm.ops.push_back(j + off);
         out.monomials.push_back(std::move(mm));
+        // The monomial's relation and its scale gamma^i (the linear
+        // terminal's pad per merged relation, field_skip.h).
+        out.part.push_back(unsigned(out.part_scale.size()));
       }
+      out.part_scale.push_back(g);
       off += r.operands;
       f.mul(g, gamma);
     }
@@ -1535,11 +1585,11 @@ std::shared_ptr<const BatchOperands<F>> merged_bit_batch_operands(
 template <class Hash, class F>
 std::shared_ptr<BatchKernel<F, Hash>> make_field_batch(
     const F &f, std::vector<FieldBatchPart<F>> parts, unsigned width,
-    size_t word_degree) {
+    size_t word_degree, bool linear_terminal = false) {
   return std::make_shared<BatchKernel<F, Hash>>(
       f,
       std::make_shared<FieldOperands<F>>(f, std::move(parts), word_degree),
-      width);
+      width, /*bit_phase=*/false, linear_terminal);
 }
 
 }  // namespace proofs::gordiehowe::compiler

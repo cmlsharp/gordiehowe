@@ -51,7 +51,7 @@ searches for.
 The code is `k = (block_enc + 1) / (2 + rate)` (`lib/ligero/ligero_param.h:275`) and
 `N = block_enc − (2k − 1)` (`lib/ligero/ligero_param.h:303`, `:313`). The exceptional count `B` is
 the line certificate's at threshold `A` (checked by `decide`). The round errors are the certificates' fractions
-(`GordieHowe.RealizedProgram.FieldRoundsLe.of_ok`), checked once per program in its generated module
+(`GordieHowe.RealizedProgram.FieldRoundsLeOf.of_ok`), checked once per program in its generated module
 `Figures`. A configuration's setting uses these
 values by name (for example `Tableau.gf256K339R2Shape` in
 `GordieHoweCerts/Applications/Falcon512/Native/QROMParams/Setting.lean`).
@@ -85,7 +85,10 @@ abbrev gold4K512Agree : ℕ := 1418
 abbrev gold4K512Exceptions : ℕ := 1030262
 
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (6, 201, 4095)`. -/
-def gold4K512Shape : Ligero.Relative.Shape := ⟨gold4K512Rate, gold4K512T, gold4K512BlockEnc, 1, gold4K512T⟩
+def gold4K512Shape : Ligero.Relative.Shape :=
+  { rate := gold4K512Rate, nreq := gold4K512T, blockEnc := gold4K512BlockEnc,
+    nrep := 1, r := gold4K512T,
+    rule := .ligero }
 
 theorem gold4K512K_eq : gold4K512K = 512 := rfl
 
@@ -124,7 +127,9 @@ abbrev gold4K512R2Exceptions : ℕ := 118174498727
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (6, 175, 4095)` at two
 low-degree repetitions. -/
 def gold4K512R2Shape : Ligero.Relative.Shape :=
-  ⟨gold4K512Rate, gold4K512R2T, gold4K512BlockEnc, gold4K512R2Reps, gold4K512R2T⟩
+  { rate := gold4K512Rate, nreq := gold4K512R2T, blockEnc := gold4K512BlockEnc,
+    nrep := gold4K512R2Reps, r := gold4K512R2T,
+    rule := .ligero }
 
 /-- **The line certificate of the code**, at agreement threshold `A = 1257`: the weighted
 Johnson certificate `(m, B, H) = (102, 250, 67546)` for degree `511` on `3072` points. -/
@@ -172,7 +177,9 @@ abbrev gf128K282R2Exceptions : ℕ := 41166706213
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (12, 63, 3955)` at two
 low-degree repetitions. -/
 def gf128K282R2Shape : Ligero.Relative.Shape :=
-  ⟨gf128K282R2Rate, gf128K282R2T, gf128K282R2BlockEnc, gf128K282R2Reps, gf128K282R2T⟩
+  { rate := gf128K282R2Rate, nreq := gf128K282R2T, blockEnc := gf128K282R2BlockEnc,
+    nrep := gf128K282R2Reps, r := gf128K282R2T,
+    rule := .ligero }
 
 theorem gf128K282R2K_eq : gf128K282R2K = 282 := rfl
 
@@ -224,7 +231,9 @@ abbrev gf128K300R2Exceptions : ℕ := 50940304454
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (12, 63, 4203)` at two
 low-degree repetitions. -/
 def gf128K300R2Shape : Ligero.Relative.Shape :=
-  ⟨gf128K300R2Rate, gf128K300R2T, gf128K300R2BlockEnc, gf128K300R2Reps, gf128K300R2T⟩
+  { rate := gf128K300R2Rate, nreq := gf128K300R2T, blockEnc := gf128K300R2BlockEnc,
+    nrep := gf128K300R2Reps, r := gf128K300R2T,
+    rule := .ligero }
 
 theorem gf128K300R2K_eq : gf128K300R2K = 300 := rfl
 
@@ -276,7 +285,9 @@ abbrev gold2K512R2Exceptions : ℕ := 101777974921
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (5, 96, 3583)` at two
 low-degree repetitions. -/
 def gold2K512R2Shape : Ligero.Relative.Shape :=
-  ⟨gold2K512R2Rate, gold2K512R2T, gold2K512R2BlockEnc, gold2K512R2Reps, gold2K512R2T⟩
+  { rate := gold2K512R2Rate, nreq := gold2K512R2T, blockEnc := gold2K512R2BlockEnc,
+    nrep := gold2K512R2Reps, r := gold2K512R2T,
+    rule := .ligero }
 
 theorem gold2K512R2K_eq : gold2K512R2K = 512 := rfl
 
@@ -328,7 +339,9 @@ abbrev gf256K339R2Exceptions : ℕ := 108518123392
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (12, 128, 4746)` at two
 low-degree repetitions. -/
 def gf256K339R2Shape : Ligero.Relative.Shape :=
-  ⟨gf256K339R2Rate, gf256K339R2T, gf256K339R2BlockEnc, gf256K339R2Reps, gf256K339R2T⟩
+  { rate := gf256K339R2Rate, nreq := gf256K339R2T, blockEnc := gf256K339R2BlockEnc,
+    nrep := gf256K339R2Reps, r := gf256K339R2T,
+    rule := .ligero }
 
 theorem gf256K339R2K_eq : gf256K339R2K = 339 := rfl
 

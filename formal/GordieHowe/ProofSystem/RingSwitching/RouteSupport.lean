@@ -29,7 +29,7 @@ touching claims from what they read:
 namespace GordieHowe
 
 open IOP IOP.ProtocolSpec PackingStage RelativePacking AffineForm
-open GKR.Schedule (one oneValue)
+open IOP (one oneValue)
 open scoped NNReal
 
 variable {F ι : Type} [Field F] {ng d : ℕ} {Y : Type} [DecidableEq Y]

@@ -29,30 +29,30 @@ open RealizedProgram
 @[expose] def roles : List SourceRoleEntry := [
   ⟨5, .stmtMember, 0, 0, none⟩,
   ⟨6, .stmtMember, 1, 0, none⟩,
-  ⟨7, .ringSigma, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨8, .selection, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨10, .aWitness, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨11, .aWitness, 1, 0, some ⟨"GF(p^1)", 0⟩⟩,
+  ⟨7, .ringSigma, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨8, .selection, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨10, .aWitness, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨11, .aWitness, 1, 0, some ⟨"GF(p^1)"⟩⟩,
   ⟨12, .carry, 0, 0, none⟩,
-  ⟨13, .aWitness, 5, 0, some ⟨"GF(p^1)", 0⟩⟩,
+  ⟨13, .aWitness, 5, 0, some ⟨"GF(p^1)"⟩⟩,
   ⟨15, .aWitness, 2, 0, none⟩,
-  ⟨16, .aWitness, 3, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨17, .aWitness, 4, 0, some ⟨"GF(p^1)", 0⟩⟩,
+  ⟨16, .aWitness, 3, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨17, .aWitness, 4, 0, some ⟨"GF(p^1)"⟩⟩,
   ⟨19, .carry, 1, 0, none⟩]
 
 /-- **The role assignments' construction equation.** -/
 theorem roles_eq : roles = [
   ⟨5, .stmtMember, 0, 0, none⟩,
   ⟨6, .stmtMember, 1, 0, none⟩,
-  ⟨7, .ringSigma, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨8, .selection, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨10, .aWitness, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨11, .aWitness, 1, 0, some ⟨"GF(p^1)", 0⟩⟩,
+  ⟨7, .ringSigma, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨8, .selection, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨10, .aWitness, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨11, .aWitness, 1, 0, some ⟨"GF(p^1)"⟩⟩,
   ⟨12, .carry, 0, 0, none⟩,
-  ⟨13, .aWitness, 5, 0, some ⟨"GF(p^1)", 0⟩⟩,
+  ⟨13, .aWitness, 5, 0, some ⟨"GF(p^1)"⟩⟩,
   ⟨15, .aWitness, 2, 0, none⟩,
-  ⟨16, .aWitness, 3, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨17, .aWitness, 4, 0, some ⟨"GF(p^1)", 0⟩⟩,
+  ⟨16, .aWitness, 3, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨17, .aWitness, 4, 0, some ⟨"GF(p^1)"⟩⟩,
   ⟨19, .carry, 1, 0, none⟩] := rfl
 
 /-- **The shared classifier**, constructed once from the source-role assignments. -/

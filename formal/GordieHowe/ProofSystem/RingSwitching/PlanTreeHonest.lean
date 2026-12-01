@@ -50,6 +50,15 @@ def MaskCommits : (es : List (PEdge K ι p S0)) → MaskPads es → (ι → K) �
   | [], _, _ => True
   | e :: es, π, x => (e.kit.masks.honest e.maskPre e.maskOwn).Commits π.1 x ∧ MaskCommits es π.2 x
 
+/-- **Cells committing the masks satisfy every edge's mask condition** (`MaskKit.valid`). -/
+theorem MaskCommits.valid : (es : List (PEdge K ι p S0)) → (π : MaskPads es) → (x : ι → K) →
+    MaskCommits es π x → ∀ e ∈ es, (e.kit.masks.scheme e.maskPre e.maskOwn).Valid x
+  | [], _, _, _, _, he => absurd he List.not_mem_nil
+  | e :: es, π, x, ⟨h₁, h₂⟩, e', he' => by
+    rcases List.mem_cons.1 he' with rfl | h
+    · exact (e'.kit.masks.honest e'.maskPre e'.maskOwn).valid π.1 x h₁
+    · exact MaskCommits.valid es π.2 x h₂ e' h
+
 /-- **A slot reads the cells only at the spare cell `fb`** (out of range). -/
 theorem fill_slotAt_congr (fb : ι) (vals : ℕ → ℕ → K) {x x' : ι → K} (h : x fb = x' fb) :
     (pos : ℕ) → (es : List (PEdge K ι p S0)) → (j s : ℕ) →

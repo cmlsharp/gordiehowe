@@ -16,7 +16,7 @@ public import GordieHowe.Applications.Ring.Anonymity
 
 namespace GordieHowe.Ring
 
-open IOP GordieHowe.SPBCS GordieHowe.QROM
+open IOP GordieHowe.QROM
 open scoped NNReal ENNReal BigOperators
 
 variable {N : ℕ} {RMsg : Type}

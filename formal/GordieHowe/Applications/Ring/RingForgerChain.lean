@@ -237,7 +237,7 @@ theorem tsum_le_extRun (hC : PS.CompiledBy V) (K : V.KnowledgeBound rel ext β) 
       simProb (outEquiv k e) (extRun (outEquiv k e) A
           (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
           (muRelayAt O keys i₂)
-          (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq d₀ tab)
+          (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq d₀ tab)
         (fun v D => extTest B PS hC c₀ keys Q' v ∧
           NARG.ExtractsAt rel ext (V.stmt (ringClaim B PS hC c₀ (extForgery v))) D) +
         V.knowledgeError β (t' + V.kq) := by
@@ -355,7 +355,7 @@ theorem forgeProb_le_extRun (hO : O.NoQuery)
             simProb (outEquiv k e) (extRun (outEquiv k e) (relAlg B PS adm A F keys Q ρ a)
                 (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
                 (muRelayAt O keys i₂)
-                (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
+                (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
                 (relDefault B PS adm A F keys i₂ Q Q' ρ a)
                 (muTab (relAlg B PS adm A F keys Q ρ a) keys Q' ω))
               (fun v D => extTest B PS hC c₀ keys Q' v ∧
@@ -416,21 +416,21 @@ theorem sum_simProb_extRun_eq_bridge (hC : PS.CompiledBy V) (c₀ : Cl)
         simProb (outEquiv k e) (extRun (outEquiv k e) (relAlg B PS adm A F keys Q ρ a)
           (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
           (muRelayAt O keys i₂)
-          (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
+          (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
           (relDefault B PS adm A F keys i₂ Q Q' ρ a)
           (muTab (relAlg B PS adm A F keys Q ρ a) keys Q' ω)) R =
       ∑ c, PMF.uniformOfFintype (Fin Q' → O.Coins) c *
         simLaw (outEquiv k e) ((bridgeAlg (outEquiv k e) (relAlg B PS adm A F keys Q ρ a)
           (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
           (muRelayAt O keys i₂) (.publicKey 0)
-          (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
+          (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
           (relDefault B PS adm A F keys i₂ Q Q' ρ a)).inst
           (muReplyAfter O keys Q' c)) {p | R p.1.out p.2} := by
   have hTP : (relAlg B PS adm A F keys Q ρ a).TracePreserving :=
     (relayedForgerVia A (F (fun i => B.pk (keys i))) (fun i => B.pk (keys i)) Q ρ).tracePreserving a
   have h := Signature.sum_simLaw_extRun_muTab (relAlg B PS adm A F keys Q ρ a)
     (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q') (muRelayAt O keys i₂) (outEquiv k e)
-    (.publicKey 0) (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
+    (.publicKey 0) (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
     (relDefault B PS adm A F keys i₂ Q Q' ρ a) hTP (muTwoRelay_outer_ne _ hi₂)
     (fun _ _ h => by cases h) keys hQ
     {p | R p.1.out p.2}

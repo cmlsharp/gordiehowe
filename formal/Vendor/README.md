@@ -447,3 +447,68 @@ Adaptations (both subsets): the admitted declarations `Fin.sumCases`
 Before omitting them, `#print axioms` on the upstream-unchanged closure showed
 that no Johnson MCA theorem depends on `sorryAx`. No imported mathematical
 theorem is replaced by a hypothesis or an axiom.
+
+## Polygero algebra layer (polynomial batching of interleaved Reed–Solomon rows)
+
+`Polygero/` contains the algebra layer of the Polygero library of Longfellow ZK, under its
+Apache-2.0 license (`Polygero-LICENSE`, the repository's `LICENSE` at the commit below, copied
+verbatim; the repository has no `NOTICE` file).
+
+- Source repository: <https://github.com/longfellow-zk/longfellow-zk>, branch `v2`
+- Source commit: `f3e77e225cc469a5a289cfa785fda7fff99ce8ae` (Fri Nov 13 09:34:45 2026 -0500)
+- Vendored on: 2026-11-13
+- Upstream toolchain: `leanprover/lean4:v4.31.0`; here it builds with this package's toolchain and
+  Mathlib commit.
+- `rs-provenance.json` records each file's source and vendored SHA-256 (repository `longfellow-zk`).
+
+Files (25, all adapted): upstream `formal/polygero/Algebra/**` (24 files: `Code`, `Explosion`,
+`ProximityGap` and `PolynomialChallenges/**`) as `Polygero/Algebra/**`, and the first section of
+`formal/polygero/Local/FullConsistency.lean` as `Polygero/Local/FullConsistency.lean`. The module
+root `polygero` is renamed `Polygero`; declarations keep upstream's namespaces
+(`RecursivePolygero.*` and `Codes`). The upstream files carry no license header; each vendored file
+starts with a comment naming its source path and commit, the copyright and license, and its
+changes.
+
+Known clash risk: `Codes` is a generic namespace name (`Codes.Word`, `Codes.RSCode`). Nothing in
+Mathlib, the other vendored libraries or `GordieHowe` declares a namespace `Codes`, and the
+namespace is kept as upstream has it. A file that opens both `Codes` and `GordieHowe` must
+qualify `RSCode`.
+
+Contents: polynomial challenges and the batched response (`Basic`), consistency of a challenge on
+a column set and its codimension (`Consistency`, `AffineInstance`:
+`consistent_card_mul_field_le_of_proper`), the shift operators and the proximity gap
+(`Shift/**`, `ProximityGap`: `dimension_proximity_gap`), canonical cores and closures
+(`CanonicalCore`, `ConsistencyClosure`, `PolynomialClosure`: `joint_rank`, `canonical_core`;
+`CoreOverlap`: `core_union_mds`, `canonical_closures_eq`), the fixed family of reduced systems
+(`ReducedSystems`: `assign`; `SystemCapacity`: `associated_intersection`), the rank-bad challenges
+(`CutoffChallenges`: `badChallenges_card`, `low_defect_of_not_bad`) and row polynomials under full
+consistency (`RowConsistency`: `rows_of_full_consistency`; `Local/FullConsistency`:
+`affine_rows_of_full_consistency`).
+
+Adaptations:
+- every file: `module`, `public import`, `@[expose] public section`, and the header comment;
+- `Algebra/Code.lean`: `Word F n` is defined as `Fin n → F` in place of upstream's
+  `CodingTheory.Word` (the same type, from `formal/ligero/CodingTheory/Basic.lean` through
+  `ReedSolomon/Domain.lean`, neither vendored), with the Mathlib imports those files supplied;
+- `Algebra/PolynomialChallenges/Basic.lean`: imports
+  `Mathlib.LinearAlgebra.FiniteDimensional.Lemmas` and
+  `Mathlib.LinearAlgebra.Dimension.RankNullity`, which upstream's non-module files reached through
+  Mathlib's own imports;
+- `Algebra/PolynomialChallenges/CanonicalCore.lean`: four `simp` calls proving membership in
+  `localColumns` are replaced (the original calls fail since Lean v4.33 made
+  `backward.isDefEq.respectTransparency.types` the default): in `image_localColumns` by
+  `first | exact mem_filter.mpr ⟨mem_univ _, by simp [column, hjH]⟩ | simp [column]` (one tactic
+  for both goals of `refine … <;>`, the membership goal taking the first alternative), and in
+  `restriction_unitfree_through`, `restriction_unitfree_of_through` and
+  `restriction_rank_through` by
+  `mem_filter.mpr ⟨mem_univ _, by simp […, column, …]⟩`; and the deprecated `if_neg` is
+  `ite_eq_right`;
+- `Local/FullConsistency.lean`: cut to its section `Rows` (`affine_rows_of_full_consistency`,
+  `primary_eq_of_full_set_agreement`). Omitted: `identities_of_agreement` and
+  `polynomialArithmeticMatches_card`, stated over upstream's protocol records, and the two imports
+  they need.
+
+Not vendored: the rest of `formal/polygero` (protocol model, local analysis, Fiat–Shamir,
+recursion, benchmarks) and `formal/ligero`. No statement is changed; nothing is replaced by a
+hypothesis or an axiom. `scripts/lake.sh build Polygero` builds the library with no `sorry`, no
+`axiom`, no `native_decide` and no `set_option`.

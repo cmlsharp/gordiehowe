@@ -184,7 +184,7 @@ def reqMasks (sk : SecretKey p) (R : KeyRing (PubKey p prims) N) (m : RMsg)
 
 variable (O) in
 /-- The commitment-hash points of a message representative `µ`. -/
-noncomputable def muChPts (mu : Bytes 64) : Finset X :=
+def muChPts (mu : Bytes 64) : Finset X :=
   Finset.univ.image fun w : BucketVec p => O.chPt (mu, w)
 
 omit [NeZero (bucketCount p)] nttOps [Fintype prims.Power2High] [DecidableEq prims.Power2High]
@@ -266,7 +266,7 @@ variable (enc) in
 /-- **The reply to a signing request from the loop's output**: on a supported ring passing the
 public check with distinct message representatives at the oracle `H`, the loop's output `L` with
 its public value and proof (prover coins `cp`, at the oracle `Hp`); a refusal otherwise. -/
-noncomputable def replyOf (H Hp : X → Y) (pk : PubKey p prims) (R : KeyRing (PubKey p prims) N)
+def replyOf (H Hp : X → Y) (pk : PubKey p prims) (R : KeyRing (PubKey p prims) N)
     (m : RMsg) (cp : (PS).Coins)
     (L : Option (FIPSSignature p prims)) : Option (UnforgeResponse (S := Sf) Of) :=
   (if adm R then
@@ -465,7 +465,7 @@ noncomputable def w1Resp (sp : Y ≃+ Y₁ × Y₂) (keys : Fin n → (Sf).KeyCo
 variable (O) in
 /-- **The kept points of a response**: for a signature with public value `w₁`, the
 commitment-hash points `chPt (u, w₁)`; none otherwise. -/
-noncomputable def keepOf : Option (UnforgeResponse (S := Sf) Of) → Finset X
+def keepOf : Option (UnforgeResponse (S := Sf) Of) → Finset X
   | some (.signature σ) => Finset.univ.image fun u : Bytes 64 => O.chPt (u, σ.1)
   | _ => ∅
 
@@ -473,7 +473,7 @@ variable (Of) in
 /-- **The kept points of a request given its response** (`keepOf`), in the form of the `keep`
 argument of `Challenger.preReprogKeep`: they read neither the coins, the history nor the
 request. -/
-noncomputable def w1KeptPts {Q : ℕ} (_c : Fin Q → (Sf).SignCoins)
+def w1KeptPts {Q : ℕ} (_c : Fin Q → (Sf).SignCoins)
     (_hist : List (HistoryEntry (UnforgeRequest (S := Sf) n Of) (UnforgeResponse (S := Sf) Of)))
     (_req : UnforgeRequest (S := Sf) n Of) (r : Option (UnforgeResponse (S := Sf) Of)) :
     Finset X :=
@@ -935,7 +935,7 @@ theorem toReal_guess_mem_hidden_le (sp : Y ≃+ Y₁ × Y₂)
 /-- **The kept points among a request's points, given the response**: for a signature with public
 value `w₁` to a signing request of `s` on `(R, m)` with `pk_s ∈ R`, the commitment-hash point
 `chPt (µ_s, w₁)` at the signer's message representative read from `H`; none otherwise. -/
-noncomputable def keptPt (keys : Fin n → (Sf).KeyCoins) (H : X → Y)
+def keptPt (keys : Fin n → (Sf).KeyCoins) (H : X → Y)
     (req : UnforgeRequest (S := Sf) n Of) (r : Option (UnforgeResponse (S := Sf) Of)) :
     Finset X :=
   match req, r with

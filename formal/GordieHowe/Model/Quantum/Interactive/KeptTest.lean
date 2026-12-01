@@ -57,7 +57,7 @@ def keptSplit : ProgReg X Y Req Resp q ≃
   right_inv _ := rfl
 
 /-- An operator on the kept pair, acting on the registers. -/
-noncomputable def keptMat (V : Matrix (X × Y) (X × Y) ℂ) :
+def keptMat (V : Matrix (X × Y) (X × Y) ℂ) :
     Matrix (ProgReg X Y Req Resp q) (ProgReg X Y Req Resp q) ℂ :=
   (V ⊗ₖ (1 : Matrix ((Fin q → Y) × (Req × Option Resp) × (X × Y))
     ((Fin q → Y) × (Req × Option Resp) × (X × Y)) ℂ)).submatrix (keptSplit q) (keptSplit q)

@@ -68,6 +68,16 @@ template <> struct FalconRingLigero<param_sets::ROMParams> {
   static constexpr size_t kCarrierBlockEnc = 4607;
 };
 
+// The V2 parameters: the ROM parameters' tableaus.
+template <>
+struct FalconRingLigero<param_sets::V2Params>
+    : FalconRingLigero<param_sets::ROMParams> {};
+// The V2 parameters at the post-quantum targets: the QROM parameters'
+// tableaus.
+template <>
+struct FalconRingLigero<param_sets::V2QParams>
+    : FalconRingLigero<param_sets::QROMParams> {};
+
 template <class P,
           class S = gordiehowe::examples::falcon::Falcon512>
 struct FalconRingParams {

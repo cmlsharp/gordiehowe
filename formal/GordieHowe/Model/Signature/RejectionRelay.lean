@@ -84,7 +84,7 @@ variable {N : ℕ} {T : Signature.SchemeTypes} {RMsg : Type}
 in `R`, with attempt `j` on the oracle's standard coins `cs j` and the keep coin `ks j` (refused when
 `kp.1 ∉ R`), for the base message `bmsg R m`; a base message `bm` is answered by the standard
 signer with the standard coins `cs 0`, for itself. -/
-noncomputable def SignOracle.ringKeep [DecidableEq T.PK] (hK : 0 < K) : SignOracle B.core where
+def SignOracle.ringKeep [DecidableEq T.PK] (hK : 0 < K) : SignOracle B.core where
   SMsg := (RingMsg B.PK B.Msg N × (Fin K → J.KeepCoins)) ⊕ B.BMsg
   Coins := Fin K → J.StdCoins
   q := J.qCheck + K * (J.qStd + J.qKeep)
@@ -467,7 +467,7 @@ variable [Fintype X] [DecidableEq X] [Nonempty X] [Fintype Y] [DecidableEq Y] [A
 
 /-- **The reply of the multi-user challenger** with the signing coins `cc` at the oracle `H`: the
 user's public key, its signature by the oracle's signer (a refusal passed on), or its key coins. -/
-noncomputable def muReply (H : X → Y) (cc : O.Coins) : MURequest O n → Option (MUResponse B)
+def muReply (H : X → Y) (cc : O.Coins) : MURequest O n → Option (MUResponse B)
   | .publicKey i => some (.publicKey (B.pk (keys i)))
   | .sign i sm => ((O.sign (B.keyGen (keys i)) sm cc).run H).map .signature
   | .corrupt i => some (.keyCoins (keys i))
@@ -605,7 +605,14 @@ algorithm of `A` with its requests absorbed through `msgRelay (f s)`
 then relayed by the programs `ringRelay` at `pks` (`QueryBoundedAdversary.relay`), answering `Q`
 requests, with `K` standard requests and `qCheck + K · qKeep` queries per request, the idle request
 the public key of user `i₀`. It makes at most `t + Q · (qCheck + K · qKeep)` queries on every
-branch. -/
+branch.
+
+Running time: one uniform draw of the side coins `s : Fin Q → Fin K → J.KeepCoins`, then `A`'s
+adversary on `pks` with its requests absorbed through `msgRelay (f s)`
+(`QueryBoundedAdversary.absorbSide`) and relayed by `ringRelay` (`QueryBoundedAdversary.relay`),
+each of the `Q` requests answered by `K` standard requests and at most `qCheck + K · qKeep` queries;
+at most `t + Q · (qCheck + K · qKeep)` queries. The bound `t + Q * (J.qCheck + K * J.qKeep)` is the
+result type's (`MUAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable def liftAdversary (hK : 0 < K) (i₀ : Fin n) {O : SignOracle B.core} [Fintype O.SMsg]
     [DecidableEq O.SMsg] (Q : ℕ)
     (f : (Fin Q → Fin K → J.KeepCoins) → ℕ → O.SMsg → (SignOracle.ringKeep J K hK).SMsg)
@@ -620,7 +627,11 @@ noncomputable def liftAdversary (hK : 0 < K) (i₀ : Fin n) {O : SignOracle B.co
 omit [Fintype T.Coins] [DecidableEq T.Coins] [Nonempty T.Coins] [Fintype J.StdCoins]
   [DecidableEq J.StdCoins] [Nonempty J.StdCoins] in
 /-- **The relayed multi-user adversary of the ring-aware game** (`liftAdversary` along
-`ringKeepMsg`). -/
+`ringKeepMsg`).
+
+Running time: that of `liftAdversary` (its paragraph) at the message maps `ringKeepMsg hK`. The
+bound `t + Q * (J.qCheck + K * J.qKeep)` is the result type's (`MUAdversary`). The local computation
+is argued here, not proved in Lean. -/
 noncomputable def relayMUAdversary (hK : 0 < K) (i₀ : Fin n)
     (A : MUAdversary (SignOracle.ring B) n V t) (Q : ℕ) :
     MUAdversary J.stdOracle n V (t + Q * (J.qCheck + K * J.qKeep)) :=
@@ -629,7 +640,11 @@ noncomputable def relayMUAdversary (hK : 0 < K) (i₀ : Fin n)
 omit [Fintype T.Coins] [DecidableEq T.Coins] [Nonempty T.Coins] [Fintype J.StdCoins]
   [DecidableEq J.StdCoins] [Nonempty J.StdCoins] in
 /-- **The relayed multi-user adversary of the joint-security game** (`liftAdversary` along
-`ringStdKeepMsg`). -/
+`ringStdKeepMsg`).
+
+Running time: that of `liftAdversary` (its paragraph) at the message maps `ringStdKeepMsg hK`. The
+bound `t + Q * (J.qCheck + K * J.qKeep)` is the result type's (`MUAdversary`). The local computation
+is argued here, not proved in Lean. -/
 noncomputable def relayMUAdversaryStd (hK : 0 < K) (i₀ : Fin n)
     (A : MUAdversary (SignOracle.ringStd B) n V t) (Q : ℕ) :
     MUAdversary J.stdOracle n V (t + Q * (J.qCheck + K * J.qKeep)) :=

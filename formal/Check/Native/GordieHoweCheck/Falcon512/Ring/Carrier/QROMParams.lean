@@ -4,15 +4,15 @@
 module
 
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Program
-public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Plan
+public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Params
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Structure
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Cert
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Derivs
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Honest.Nodes
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.GKR.A
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.FieldTable
+public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Choices
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Figures
-public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Tableau
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Shapes
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.SourceRoles
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Selections
@@ -20,15 +20,15 @@ public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Program
-meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Plan
+meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Params
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Structure
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Cert
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Derivs
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.GKR.A
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.FieldTable
+meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Choices
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Figures
-meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Tableau
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Shapes
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.SourceRoles
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Selections

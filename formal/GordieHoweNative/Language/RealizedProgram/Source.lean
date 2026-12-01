@@ -65,6 +65,11 @@ theorem inSource_of_type_realization {p : Predicate} {v q : Nat}
     ir.inSource p = false := by
   simp only [inSource, hp, IsSourceValue, hv, reduceCtorEq, decide_false]
 
+/-- A type predicate for a value that is not a source value is not a source predicate. -/
+theorem inSource_of_type_not_source {p : Predicate} {v : Nat} (hp : p.role = .type v)
+    (hv : (ir.value v).role ≠ .source) : ir.inSource p = false := by
+  simp only [inSource, hp, IsSourceValue, hv, decide_false]
+
 end
 
 /-- Whether a predicate body is an `in`. -/
@@ -74,7 +79,7 @@ def PredBody.isMem : PredBody → Bool
 
 /-- Whether a predicate body is a cross-field `equal`. -/
 def PredBody.isCross : PredBody → Bool
-  | .cross _ _ _ _ _ _ => true
+  | .cross ⟨_, _, _, _, _, _⟩ => true
   | _ => false
 
 section
@@ -90,14 +95,15 @@ def sourceChallengeIds : List Nat :=
   (List.range ir.challenges.length).filter ir.chalIsSource
 
 /-- **The role of challenge `j` is admissible**: not `unmodeled`; the owner of a realization
-challenge is a predicate, an `in` for a table's challenge `α` (`alpha:<D>`), a cross-field
-`equal` for any other (the MAC key `<mac>.beta`). -/
+challenge is a predicate, an `in` for a table's challenge `α` (`alpha:<D>`) or the second draw of
+one (`alpha:<D>#2`, `redrawOf`), a cross-field `equal` for any other (the MAC key `<mac>.beta`). -/
 def chalRoleOk (j : ℕ) : Bool :=
   match (ir.challenge j).role with
   | .source => true
   | .realization o =>
     decide (o < ir.predicates.length) &&
-      if ir.tables.any (·.alpha == j) then PredBody.isMem (ir.predicate o).body
+      if ir.tables.any (fun T => T.alpha == j || ir.redrawOf T.alpha == some j) then
+        PredBody.isMem (ir.predicate o).body
       else PredBody.isCross (ir.predicate o).body
   | .unmodeled => false
 

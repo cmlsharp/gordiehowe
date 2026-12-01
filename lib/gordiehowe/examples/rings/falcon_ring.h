@@ -350,7 +350,11 @@ void ring_carrier_relation(typename CarrierEnv<P>::Sys &cs,
   using examples::falcon::emulated::assert_norm;
   using examples::falcon::emulated::magnitudes;
   const AF &f = env.af;
-  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory()), "A");
+  // The set's entry of the carrier ring's targets (Falcon-512, Falcon-1024).
+  auto &A = cs.domain(
+      domain_profile<P>(env.af, env.rsa.factory(),
+                        P::kFormat.falcon_ring_carrier[S::kN == 512 ? 0 : 1].odd),
+      "A");
   const auto psi = ops::FieldNtt<AF>::root(f, 2 * S::kN).value();
   const auto ntt =
       ops::Ntt(f, S::kN, psi, ops::Stages::every(2), ops::NttOrder::kNatural);
@@ -562,7 +566,11 @@ void ring_native_relation(typename NativeEnv<P>::Sys &cs,
                           RingWitness<S, In> w) {
   using AF = typename NativeEnv<P>::AF;
   const AF &f = env.af;
-  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa), "A");
+  // The set's entry of the native ring's targets (Falcon-512, Falcon-1024).
+  auto &A = cs.domain(
+      domain_profile<P>(env.af, env.rsa,
+                        P::kFormat.falcon_ring_native[S::kN == 512 ? 0 : 1].odd),
+      "A");
   const auto psi = ops::FieldNtt<AF>::root(f, 2 * S::kN).value();
   const auto ntt =
       ops::Ntt(f, S::kN, psi, ops::Stages::every(2), ops::NttOrder::kNatural);

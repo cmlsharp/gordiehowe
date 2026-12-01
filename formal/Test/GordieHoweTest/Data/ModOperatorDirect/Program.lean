@@ -5,6 +5,8 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
+gh_format 4
+
 @[expose] public section
 
 /-!
@@ -40,34 +42,34 @@ def «p.range.c.top» : Predicate :=
 
 /-- A predicate of the program. -/
 def «p.h» : Predicate :=
-  { name := "h", body := .mem 0 [.leaf 1] (.range 1024) (.lookup { table := 0, group := 0, kind := .digits, digits := 2, base := 32, digitValues := [6, 7], second := [], needles := [.leaf 6, .leaf 7], honest := 1024, max := 1024, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "h", body := .mem 0 [.leaf 1] (.range 1024) (.lookup { table := 0, group := 0, kind := .digits, digits := 2, base := 32, digitValues := [6, 7], second := [], needles := [.leaf 6, .leaf 7] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.x» : Predicate :=
-  { name := "x", body := .mem 0 [.leaf 2] (.range 1024) (.lookup { table := 0, group := 0, kind := .digits, digits := 2, base := 32, digitValues := [8, 9], second := [], needles := [.leaf 8, .leaf 9], honest := 1024, max := 1024, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "x", body := .mem 0 [.leaf 2] (.range 1024) (.lookup { table := 0, group := 0, kind := .digits, digits := 2, base := 32, digitValues := [8, 9], second := [], needles := [.leaf 8, .leaf 9] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.c» : Predicate :=
-  { name := "c", body := .mem 0 [.leaf 3] (.range 12289) (.lookup { table := 1, group := 0, kind := .twoSided, digits := 2, base := 111, digitValues := [10, 11], second := [12, 13], needles := [.leaf 10, .leaf 11, .leaf 12, .leaf 13], honest := 12289, max := 12289, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "c", body := .mem 0 [.leaf 3] (.range 12289) (.lookup { table := 1, group := 0, kind := .twoSided, digits := 2, base := 111, digitValues := [10, 11], second := [12, 13], needles := [.leaf 10, .leaf 11, .leaf 12, .leaf 13] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.product.q» : Predicate :=
-  { name := "product.q", body := .mem 0 [.leaf 5] (.range 111) (.lookup { table := 1, group := 0, kind := .direct, digits := 1, base := 111, digitValues := [], second := [], needles := [.leaf 5], honest := 84, max := 1501077717423271, scale := 0, shift := 0 }), reads := [], degree := [], role := .realization 6 }
+  { name := "product.q", body := .mem 0 [.leaf 5] (.range 111) (.lookup { table := 1, group := 0, kind := .direct, digits := 1, base := 111, digitValues := [], second := [], needles := [.leaf 5] }), reads := [], degree := [], role := .realization 6 }
 
 /-- A predicate of the program. -/
 def «p.product#2» : Predicate :=
-  { name := "product", body := .mod 0 12289 (.apply (.acyclicConv 4 16) (.leaf 2)) (.leaf 3) { form := .committedDigits, lhsLo := 0, lhsHi := 1031184, rhsLo := 0, rhsHi := 12288, quotientLo := 0, qmax := 83, quotient := none, digits := [.leaf 5], radix := 84, ranges := [5], bounds := [(84, 111, 1501077717423271)], grouped := none }, reads := [], degree := [], role := .source }
+  { name := "product", body := .mod 0 12289 (.apply (.acyclicConv 4 16) (.leaf 2)) (.leaf 3) { form := .committedDigits, lhsLo := 0, lhsHi := 1031184, rhsLo := 0, rhsHi := 12288, quotientLo := 0, qmax := 83, quotient := none, digits := [.leaf 5], radix := 84, ranges := [5], grouped := none }, reads := [], degree := [], role := .source }
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [], entries := [.realization (.logup 0 0), .realization (.logup 1 0)], inputs := [.pub 17 1 1, .realizationPub (.weights 0) 2 32, .realizationPub (.weights 1) 34 111, .committed 5 145 31, .committed 6 176 16, .committed 7 192 16, .committed 8 208 16, .committed 9 224 16, .committed 10 240 31, .committed 11 271 31, .committed 12 302 31, .committed 13 333 31, .committed 15 364 32, .committed 16 396 111], publicInputs := 145, inputCount := 507, layers := 10, wires := 1303, terms := 1485 }
+  { name := "A", domain := 0, predicates := [], entries := [.realization (.logup 0 0 none), .realization (.logup 1 0 none)], inputs := [.pub 17 1 1, .realizationPub (.weights 0 none) 2 32, .realizationPub (.weights 1 none) 34 111, .committed 5 145 31, .committed 6 176 16, .committed 7 192 16, .committed 8 208 16, .committed 9 224 16, .committed 10 240 31, .committed 11 271 31, .committed 12 302 31, .committed 13 333 31, .committed 15 364 32, .committed 16 396 111], publicInputs := 145, inputCount := 507, layers := 10, wires := 1303 }
 
 /-- The realized program of `mod-operator-direct-wide`. Sealed: importers see the name, not the body; only the modules that check the program import it with `import all`. -/
 @[no_expose, irreducible] def program : RealizedProgram :=
   { phases := 1,
-    statement := { msgLen := 0, ctxLen := 0 },
+    statement := { checks := [] },
     fields := [{ name := "Goldilocks^4", characteristic := 18446744069414584321, degree := 4 }],
-    domains := [{ name := "A", field := 0 }],
+    domains := [{ name := "A", field := 0, gkr := .twoHand, commitment := .products, opening := .ligero }],
     values := [
       ({ name := "const0", domain := 0, shape := [31], kind := .constant (ConstRuns.expand [(0, 31)]), type := .field, role := .source }),
       ({ name := "h", domain := 0, shape := [16], kind := .bound (.add (.leaf 6) (.scale (.const 32) (.leaf 7))), type := .sub "GF(p^1)", role := .source }),
@@ -96,12 +98,16 @@ def «c.A» : Circuit :=
       «p.c»,
       «p.product.q»,
       «p.product#2»],
-    tables := [{ name := "A.32", domain := 0, rows := .range 32, alpha := 0, groups := [{ capacity := 18446744069414584320, staticMult := some 15, lateMult := none, merged := false, members := [(2, 0, 0, 16), (2, 1, 0, 16), (3, 0, 0, 16), (3, 1, 0, 16)] }] }, { name := "A.111", domain := 0, rows := .range 111, alpha := 0, groups := [{ capacity := 18446744069414584320, staticMult := some 16, lateMult := none, merged := false, members := [(4, 0, 0, 31), (4, 1, 0, 31), (4, 2, 0, 31), (4, 3, 0, 31), (5, 0, 0, 31)] }] }],
+    tables := [{ name := "A.32", domain := 0, rows := .range 32, alpha := 0, groups := [{ staticMult := some 15, lateMult := none, members := [(2, 0, 0, 16), (2, 1, 0, 16), (3, 0, 0, 16), (3, 1, 0, 16)] }] }, { name := "A.111", domain := 0, rows := .range 111, alpha := 0, groups := [{ staticMult := some 16, lateMult := none, members := [(4, 0, 0, 31), (4, 1, 0, 31), (4, 2, 0, 31), (4, 3, 0, 31), (5, 0, 0, 31)] }] }],
     challenges := [{ name := "alpha:A", field := 0, phase := 1, size := 1, sampler := (.fieldMinusTables (.range 111)), role := .realization 2 }],
     messages := [],
     batches := [],
     circuits := [
       «c.A»],
-    realizationCircuits := [((.logup 0 0), 0), ((.logup 1 0), 0)] }
+    realizationCircuits := [((.logup 0 0 none), 0), ((.logup 1 0 none), 0)],
+    convs := [],
+    rangeMessages := [],
+    redraws := [],
+    sealing := .unsealed }
 
 end GordieHowe.Generated.ModOperatorDirect.QROMParams.Program

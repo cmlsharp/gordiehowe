@@ -34,66 +34,6 @@ namespace GordieHowe
 
 open IOP GordieHowe.QROM GordieHowe.SPBCS SPBCS.Configurations
 
-/-! ## A list of masked reductions -/
-
-section List
-
-variable {F : Type} {ι : Type} {PubT : Type} {WitT : Type} {Zc : Type} [Field F] [Fintype ι] {cells : WitT → ι → F} {β : Type}
-  {ncOf : β → ℕ} {M : (b : β) → FieldProof.MaskedReduction F ι PubT WitT cells Zc (ncOf b)} {B : ℕ}
-
-/-- **The codecs of a list of masked reductions**: every entry's in order, none for the empty list. -/
-def ofListWrites (W : ∀ b, SpecWrites (M b).spec B) :
-    (l : List β) → SpecWrites (FieldProof.MaskedReduction.ofList M l).spec B
-  | [] => SpecWrites.ofNone fun i => i.elim0
-  | b :: l => W b ++ ofListWrites W l
-
-/-- **The challenge readers of a list of masked reductions**: every entry's in order. -/
-def ofListReaders (Rd : ∀ b, SpecReaders (M b).spec) :
-    (l : List β) → SpecReaders (FieldProof.MaskedReduction.ofList M l).spec
-  | [] => fun i => i.1.elim0
-  | b :: l => Rd b ++ ofListReaders Rd l
-
-/-- **The loads of a list's readers** satisfy `good` when every entry's do. -/
-theorem ofListReaders_allLoads {Rd : ∀ b, SpecReaders (M b).spec} {good : Load → Prop}
-    (h : ∀ b, (Rd b).AllLoads good) : ∀ l, (ofListReaders Rd l).AllLoads good
-  | [] => fun i => i.1.elim0
-  | b :: l => SpecReaders.append_allLoads (h b) (ofListReaders_allLoads h l)
-
-/-- **A list's readers grant nothing** when every entry's grant nothing. -/
-theorem ofListReaders_ungranted {Rd : ∀ b, SpecReaders (M b).spec} (h : ∀ b, (Rd b).Ungranted) :
-    ∀ l, (ofListReaders Rd l).Ungranted
-  | [] => fun i => i.1.elim0
-  | b :: l => SpecReaders.AllGranted.append (h b) (ofListReaders_ungranted h l)
-
-/-- **The rounds of a list of masked reductions** are its entries'. -/
-theorem ofList_n : (l : List β) → (FieldProof.MaskedReduction.ofList M l).n = (l.map fun b => (M b).n).sum
-  | [] => rfl
-  | b :: l => by
-    change (M b).n + (FieldProof.MaskedReduction.ofList M l).n = _
-    rw [ofList_n l, List.map_cons, List.sum_cons]
-
-/-- **The linear rows of a list of masked reductions** are its entries'. -/
-theorem ofList_card_Lin : (l : List β) →
-    Fintype.card (FieldProof.MaskedReduction.ofList M l).Lin = (l.map fun b => Fintype.card (M b).Lin).sum
-  | [] => by
-    change Fintype.card Empty = 0
-    simp
-  | b :: l => by
-    change Fintype.card ((M b).Lin ⊕ (FieldProof.MaskedReduction.ofList M l).Lin) = _
-    rw [Fintype.card_sum, ofList_card_Lin l, List.map_cons, List.sum_cons]
-
-/-- **The product triples of a list of masked reductions** are its entries'. -/
-theorem ofList_card_Q : (l : List β) →
-    Fintype.card (FieldProof.MaskedReduction.ofList M l).Q = (l.map fun b => Fintype.card (M b).Q).sum
-  | [] => by
-    change Fintype.card Empty = 0
-    simp
-  | b :: l => by
-    change Fintype.card ((M b).Q ⊕ (FieldProof.MaskedReduction.ofList M l).Q) = _
-    rw [Fintype.card_sum, ofList_card_Q l, List.map_cons, List.sum_cons]
-
-end List
-
 /-! ## The touching claims' combination -/
 
 section Touch

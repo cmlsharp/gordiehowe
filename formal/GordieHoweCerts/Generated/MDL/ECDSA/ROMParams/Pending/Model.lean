@@ -12,7 +12,7 @@ public import GordieHowe.Applications.FieldInterps.P256
 public import GordieHowe.Applications.MDL.Frontend
 
 import all GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Program
-import all GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Plan
+import all GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Params
 @[expose] public section
 
 /-!
@@ -33,7 +33,7 @@ namespace GordieHowe.Generated.MDL.ECDSA.ROMParams
 open GordieHowe RealizedProgram
 
 /-- **The model of the interpretation** (`Interp.Model.of_models`, the registry's field models). -/
-theorem model : data.interp.Model data.plan data.program [] :=
+theorem model : data.interp.Model data.params data.program [] :=
   .of_models data.fieldTable.interp.models (by decide +kernel) (by decide +kernel)
     (by decide +kernel) (mdocOps_opaqueBit rfl (by decide +kernel))
     (Interp.macModel_of_tails (f := 0) (nm := "mac.target_bits") (by decide +kernel)

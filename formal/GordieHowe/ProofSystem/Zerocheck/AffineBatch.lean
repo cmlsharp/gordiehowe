@@ -178,14 +178,14 @@ structure Sat (e : B.Pad → ι) (Lv : Level K ι V) (p : Pub) (x : ι → K) : 
 
 /-- The batch's round errors: the batch phase's at degree `D`. -/
 noncomputable abbrev error : (spec K B.e B.D B.n B.k).ChallengeIdx → ℝ≥0 :=
-  BatchedZerocheck.error K B.e B.D B.n B.k GKR.Schedule.empty B.w
+  BatchedZerocheck.error K B.e B.D B.n B.k IOP.empty B.w
 
 omit [DecidableEq K] in
 /-- **The batch's total error**: `n/|K|`, `D(w − 1)/|K|`, `(D + 1)n/|K|` and `1/|K|`. -/
 theorem error_sum : ∑ i, B.error i = (B.n : ℝ≥0) / Fintype.card K +
     ((B.D * (B.w - 1) : ℕ) : ℝ≥0) / Fintype.card K +
       ((B.D + 1 : ℕ) : ℝ≥0) * B.n / Fintype.card K + 1 / Fintype.card K :=
-  BatchedZerocheck.error_sum K _ B.D B.n B.k GKR.Schedule.empty B.w
+  BatchedZerocheck.error_sum K _ B.D B.n B.k IOP.empty B.w
 
 /-- **Soundness of the batch's masked reduction**: the batch stage's (`BatchedZerocheck.maskedReductionSound`), from the
 batch on the logical assignment and the pads' products, with the phase's errors. -/

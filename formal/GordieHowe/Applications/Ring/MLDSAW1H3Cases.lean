@@ -33,43 +33,42 @@ namespace GordieHowe.Ring.MLDSAW1
 
 open _root_.MLDSA GordieHowe.MLDSA GordieHowe.RingSignature GordieHowe.RingSignature.OracleSplit
 open GordieHowe.Quantum GordieHowe.Signature RingSignature.KeyFree RingSignature.Insider
-open GordieHowe.QROM GordieHowe.SPBCS IOP SPTerm GordieHowe.IOP
+open GordieHowe.QROM
+open NARG (Claim)
 
 section CaseU
 
 variable {p : Params} {T : ℕ} {Msg : Type} {N reps : ℕ}
-  {kh kN kS L e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
+  {m kh e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
   [Nonempty Y] [Fintype Y₁] [DecidableEq Y₁] [Nonempty Y₁]
   (sp : OracleSplit Y Y₁ (XOut kh e)) {prims : Primitives p}
   [NeZero (bucketCount p)] [nttOps : NTTRingOps] [Fintype prims.Power2High]
   [DecidableEq prims.Power2High] [Fintype prims.Hint] [DecidableEq prims.Hint]
   [Nonempty (MaskBox p)] [Fintype Msg] [DecidableEq Msg]
-  {O : W1Oracles (Bits (queryBits kh kN kS L)) Y p prims Msg N reps}
-  {Mo : MaskOracle (Bits (queryBits kh kN kS L)) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
+  {O : W1Oracles (Bits m) Y p prims Msg N reps}
+  {Mo : MaskOracle (Bits m) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
   {enc : Vector prims.High p.k → BucketVec p} {k D : ℕ} [NeZero D] {RMsg : Type} [Fintype RMsg]
   [DecidableEq RMsg] {bmsg : KeyRing (PubKey p prims) N → RMsg → Msg}
   [Nonempty RMsg] [Nonempty (FIPSSignature p prims)]
   {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] [Fintype TPS.Coins] [DecidableEq TPS.Coins] [Nonempty TPS.Coins]
-  {PS : ProofSystem (Bits (queryBits kh kN kS L)) Y
+  {PS : ProofSystem (Bits m) Y
     (RingSignature.RingStmt (hedgedBase prims O Mo βmin tol enc k D bmsg))
     (RingSignature.RingWitOf (FIPSSignature p prims)) TPS}
   {adm : KeyRing (PubKey p prims) N → Prop}
   [hadm : DecidablePred adm] {n Q : ℕ} [NeZero n]
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {Mc : SPBCS Mg P (W1ExpStmt prims RMsg N) kh kN kS L e} {b : ℕ}
-  [∀ j i, Fintype ((Mc.comp j).MessageWrite i)]
-  {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool} (Qs : ∀ x, Mc.IOPQueries Vr x)
-  [Inhabited Mc.NIProof] {SC' : Type} [Fintype SC'] [DecidableEq SC']
+  {Qy Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof] [Fintype Coins]
+  [DecidableEq Coins] [Nonempty Coins]
+  (Ar : NARG.QROM.Argument m kh e Qy (W1ExpStmt prims RMsg N)
+    (RingSignature.RingWitOf (FIPSSignature p prims)) Proof Pf Coins)
+  [Inhabited Pf] {SC' : Type} [Fintype SC'] [DecidableEq SC']
 
-local notation "Xq" => Bits (queryBits kh kN kS L)
+local notation "Xq" => Bits m
 local notation "Bf" => freshBase prims O Mo βmin tol enc k D bmsg
 local notation "PSf" => PS
 local notation "X₀f" => W1ExpStmt prims RMsg N
 local notation "Rq" => W1Rq prims O Mo βmin tol enc k D bmsg PS adm n Q
 local notation "MUR" => MURequest (SignOracle.none (RingSignature.BaseSigner.core Bf)) n
-local notation "Frg" => KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Mc.Response b)
+local notation "Frg" => KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Option Proof)
 
 attribute [local instance] admDecF
 
@@ -88,7 +87,7 @@ noncomputable abbrev w1AbsAdv {SC : Type} {t : ℕ}
       (Frg × X₀f) t)
     (G : (Fin n → (Bf).PK) → (Fin Q → SC) → (Xq → Y₁) →
       AssignRelay Xq Y (Req Bf PSf adm n) (Resp Bf PSf adm) (MUR ⊕ Rq)
-        (MUResponse (Bf).core ⊕ Mc.Response b) Xq Y₁)
+        (MUResponse (Bf).core ⊕ Option Proof) Xq Y₁)
     (keys : Fin n → (Bf).KeyCoins) (sc : Fin Q → SC) (ω : Xq → Y₁)
     (a : (𝒜 fun i => (Bf).pk (keys i)).Aux × Unit) :=
   ((((𝒜 _).alg a.1).absorbAssign (G (fun i => (Bf).pk (keys i)) sc ω) Q).restrictAt sp
@@ -109,12 +108,12 @@ noncomputable abbrev w1ExtAdvF {SC : Type} {t : ℕ}
       (Frg × X₀f) t)
     (G : (Fin n → (Bf).PK) → (Fin Q → SC) → (Xq → Y₁) →
       AssignRelay Xq Y (Req Bf PSf adm n) (Resp Bf PSf adm) (MUR ⊕ Rq)
-        (MUResponse (Bf).core ⊕ Mc.Response b) Xq Y₁)
+        (MUResponse (Bf).core ⊕ Option Proof) Xq Y₁)
     (keys : Fin n → (Bf).KeyCoins) (sc : Fin Q → SC) (ω : Xq → Y₁)
     (a : (𝒜 fun i => (Bf).pk (keys i)).Aux × Unit) :=
   seAlgKF (rel := w1Rel prims O Mo βmin tol enc k D bmsg PS adm n Q)
     (enc := w1Enc (PS := PS) (adm := adm) (Q := Q) fun i => (Bf).pk (keys i))
-    (dummyS := w1DummyS PS adm n Q) w1PrfOf keys Q (w1AbsAdv sp 𝒜 G keys sc ω a)
+    (dummyS := w1DummyS PS adm n Q) (w1PrfOf Ar) keys Q (w1AbsAdv sp 𝒜 G keys sc ω a)
 
 /-- **The MU-EUF-NMA^corr forger of case U** (`kfCanonSideForger` at the relation `w1Rel`, the
 encoding `w1Enc`, the dummy statement `w1DummyS` and the proofs `w1PrfOf`): it runs the relayed
@@ -124,8 +123,10 @@ base component and their side reads, and reads out the canonical witness passing
 `w1Readout` at the default forgery `f₀`, within the query budget `kfAbsorbSideBudget`.
 
 Running time: that of `kfCanonSideForger` (its paragraph) at these arguments: the adversary `𝒜`,
-the relays `G`, the simulator `Psim`, the extractor `Ext`, one evaluation of `w1Ok`'s test for the
-canonical witness and one of `w1Readout`. This running time is argued here, not proved in Lean. -/
+the relays `G`, the simulator `Psim`, the extractor `extL`, one evaluation of `w1Ok`'s test for the
+canonical witness and one of `w1Readout`. The bound `kfAbsorbSideBudget S P' w Psim.q
+(kq + Q * Psim.q) qS` is the result type's (`MUAdversary`, through `kfCanonSideForger`), with
+`ht_assignSideBase`. The local computation is argued here, not proved in Lean. -/
 noncomputable def w1UForger {SC : Type} [Fintype SC] [Nonempty SC] {t : ℕ}
     -- TODO(binder-pass): the queries' `Nonempty` instance as a binder, so the body keeps it as a
     -- variable (inline, it is abstracted into an auxiliary lemma of the definition).
@@ -134,25 +135,26 @@ noncomputable def w1UForger {SC : Type} [Fintype SC] [Nonempty SC] {t : ℕ}
       (Frg × X₀f) t)
     (G : (Fin n → (Bf).PK) → (Fin Q → SC) → (Xq → Y₁) →
       AssignRelay Xq Y (Req Bf PSf adm n) (Resp Bf PSf adm) (MUR ⊕ Rq)
-        (MUResponse (Bf).core ⊕ Mc.Response b) Xq Y₁)
+        (MUResponse (Bf).core ⊕ Option Proof) Xq Y₁)
     (Psim : NARG.Simulator Xq (XOut kh e)
-      (W1Stmt prims O Mo βmin tol enc k D bmsg PS adm n Q × (MUR ⊕ Rq)) (Mc.Response b) SC')
-    (kq : ℕ) (Ext : CausalExtractor P τ X₀f (RingSignature.RingWitOf (FIPSSignature p prims)))
+      (W1Stmt prims O Mo βmin tol enc k D bmsg PS adm n Q × (MUR ⊕ Rq)) (Option Proof) SC')
+    (kq : ℕ)
+    (extL : X₀f → DB Xq (Out kh e) → List (RingSignature.RingWitOf (FIPSSignature p prims)))
     (f₀ : PubKey p prims × Msg × FIPSSignature p prims)
     {S P' w qS : ℕ} (hsl : ∀ pks a, ((𝒜 pks).alg a).slots ≤ S)
     (hpo : ∀ pks a, ((𝒜 pks).alg a).post ≤ P') (hwd : ∀ pks a, ((𝒜 pks).alg a).width ≤ w)
     (hG1 : ∀ pks sc, (G pks sc 0).qG = 1 ∧ (G pks sc 0).qP = 1 ∧ (G pks sc 0).qS = qS) :=
-  kfCanonSideForger sp Qs (w1Rel prims O Mo βmin tol enc k D bmsg PS adm n Q)
+  kfCanonSideForger sp Ar (w1Rel prims O Mo βmin tol enc k D bmsg PS adm n Q)
     (fun pks => w1Enc (PS := PS) (adm := adm) (Q := Q) pks) (w1DummyS PS adm n Q)
     (fun pks => kfAbsAux (𝒜 pks) SC Q)
     (fun pks => kfAbsAuxLaw (𝒜 pks) (PMF.uniformOfFintype (Fin Q → SC)))
     (fun pks p => AdaptiveIAlg.assignSideBase ((𝒜 pks).alg (kfAbsAux.fst p).1)
-      (G pks (kfAbsAux.coins p)) Q) w1PrfOf Psim Q kq
+      (G pks (kfAbsAux.coins p)) Q) (w1PrfOf Ar) Psim Q kq
     (fun pks p => AdaptiveIAlg.assignSideSteps ((𝒜 pks).alg (kfAbsAux.fst p).1)
       (G pks (kfAbsAux.coins p)) Q)
     (fun pks p => AdaptiveIAlg.sideSteps_assignSideBase ((𝒜 pks).alg (kfAbsAux.fst p).1)
       (G pks (kfAbsAux.coins p)) Q)
-    Ext (fun _ w => w) (fun pks => w1Ok prims O Mo βmin tol enc k D bmsg adm pks)
+    extL (fun _ w => w) (fun pks => w1Ok prims O Mo βmin tol enc k D bmsg adm pks)
     (w1Readout bmsg f₀) (kfAbsorbSideBudget S P' w Psim.q (kq + Q * Psim.q) qS) fun pks p =>
       ht_assignSideBase sp (w1Rel prims O Mo βmin tol enc k D bmsg PS adm n Q)
         (fun pks => w1Enc (PS := PS) (adm := adm) (Q := Q) pks) (w1DummyS PS adm n Q)
@@ -177,11 +179,12 @@ theorem w1UAvg_le (hO : O.ReadsFst sp) {SC : Type} [Fintype SC] [Nonempty SC] {t
       (Frg × X₀f) t)
     (G : (Fin n → (Bf).PK) → (Fin Q → SC) → (Xq → Y₁) →
       AssignRelay Xq Y (Req Bf PSf adm n) (Resp Bf PSf adm) (MUR ⊕ Rq)
-        (MUResponse (Bf).core ⊕ Mc.Response b) Xq Y₁)
+        (MUResponse (Bf).core ⊕ Option Proof) Xq Y₁)
     (hG : ∀ pks sc ω, (G pks sc ω).relayOf Q = ((G pks sc 0).relayOf Q).withSide ω)
     (Psim : NARG.Simulator Xq (XOut kh e)
-      (W1Stmt prims O Mo βmin tol enc k D bmsg PS adm n Q × (MUR ⊕ Rq)) (Mc.Response b) SC')
-    (kq : ℕ) (Ext : CausalExtractor P τ X₀f (RingSignature.RingWitOf (FIPSSignature p prims)))
+      (W1Stmt prims O Mo βmin tol enc k D bmsg PS adm n Q × (MUR ⊕ Rq)) (Option Proof) SC')
+    (kq : ℕ)
+    (extL : X₀f → DB Xq (Out kh e) → List (RingSignature.RingWitOf (FIPSSignature p prims)))
     (f₀ : PubKey p prims × Msg × FIPSSignature p prims)
     {S P' w qS : ℕ} (hsl : ∀ pks a, ((𝒜 pks).alg a).slots ≤ S)
     (hpo : ∀ pks a, ((𝒜 pks).alg a).post ≤ P') (hwd : ∀ pks a, ((𝒜 pks).alg a).width ≤ w)
@@ -191,19 +194,19 @@ theorem w1UAvg_le (hO : O.ReadsFst sp) {SC : Type} [Fintype SC] [Nonempty SC] {t
         ∑' ω, PMF.uniformOfFintype (Xq → Y₁) ω *
           ∑' a, ((𝒜 fun i => (Bf).pk (keys i)).aux.bind
               fun a => (PMF.pure ()).map fun s => (a, s)) a *
-            simProb (outEquiv kh e) (extAdv Qs (w1ExtAdvF sp 𝒜 G keys sc ω a) Psim Q kq)
+            simProb (outEquiv kh e) (Ar.check.extAdv Ar.enc Ar.pad (w1ExtAdvF sp Ar 𝒜 G keys sc ω a) Psim Q kq)
               (forgerCanonKF (rel := w1Rel prims O Mo βmin tol enc k D bmsg PS adm n Q)
                 (enc := w1Enc (PS := PS) (adm := adm) (Q := Q) fun i => (Bf).pk (keys i))
-                (dummyS := w1DummyS PS adm n Q) w1PrfOf keys Q
-                (w1AbsAdv sp 𝒜 G keys sc ω a) Psim Ext (fun _ w => w)
+                (dummyS := w1DummyS PS adm n Q) (w1PrfOf Ar) keys Q
+                (w1AbsAdv sp 𝒜 G keys sc ω a) Psim extL (fun _ w => w)
                 (w1Ok prims O Mo βmin tol enc k D bmsg adm fun j => (Bf).pk (keys j))
                 (fun f _ w => w1CaseU (bmsg := bmsg) O sp ω f w)) ≤
-      muEufNmaProb (w1UForger sp Qs 𝒜 G Psim kq Ext f₀ hsl hpo hwd hG1)
+      muEufNmaProb (w1UForger sp Ar 𝒜 G Psim kq extL f₀ hsl hpo hwd hG1)
         (kfAbsorbSideRequests S P' w Psim.q (kq + Q * Psim.q)) := by
   delta w1UForger w1ExtAdvF w1AbsAdv
-  exact kfAbsorbSide_le_muEufNmaProb sp Qs (w1Rel prims O Mo βmin tol enc k D bmsg PS adm n Q)
+  exact kfAbsorbSide_le_muEufNmaProb sp Ar (w1Rel prims O Mo βmin tol enc k D bmsg PS adm n Q)
     (fun pks => w1Enc (PS := PS) (adm := adm) (Q := Q) pks) (w1DummyS PS adm n Q) 𝒜 G hG
-    w1PrfOf Psim kq Ext (fun _ w => w)
+    (w1PrfOf Ar) Psim kq extL (fun _ w => w)
     (fun pks => w1Ok prims O Mo βmin tol enc k D bmsg adm pks)
     (fun ω f _ w => w1CaseU (bmsg := bmsg) O sp ω f w) (w1Readout bmsg f₀)
     (fun pks ω h f rs w hok hU => bverify_w1Readout sp hO ω h f₀ pks f rs w hok hU)
@@ -214,43 +217,35 @@ end CaseU
 section Guess
 
 variable {p : Params} {T : ℕ} {Msg : Type} {N reps : ℕ}
-  {kh kN kS L e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
+  {m kh e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
   [Nonempty Y] [Fintype Y₁] [DecidableEq Y₁] [Nonempty Y₁]
   {prims : Primitives p} [NeZero (bucketCount p)] [nttOps : NTTRingOps] [Fintype prims.Power2High]
   [DecidableEq prims.Power2High] [Fintype prims.Hint] [DecidableEq prims.Hint]
   [Nonempty (MaskBox p)] [Fintype Msg] [DecidableEq Msg]
-  {O : W1Oracles (Bits (queryBits kh kN kS L)) Y p prims Msg N reps}
-  {Mo : MaskOracle (Bits (queryBits kh kN kS L)) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
+  {O : W1Oracles (Bits m) Y p prims Msg N reps}
+  {Mo : MaskOracle (Bits m) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
   {enc : Vector prims.High p.k → BucketVec p} {k D : ℕ} [NeZero D] {RMsg : Type} [Fintype RMsg]
   [DecidableEq RMsg] {bmsg : KeyRing (PubKey p prims) N → RMsg → Msg}
   [Nonempty RMsg] [Nonempty (FIPSSignature p prims)]
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {Mc : SPBCS Mg P (W1ExpStmt prims RMsg N) kh kN kS L e}
-  {Λ : SiteLayout Mg} {b : ℕ} [∀ j i, Fintype ((Mc.comp j).MessageWrite i)]
-  {E : (j : ι) → (Mc.comp j).Encoder}
-  {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool}
-  (Qs : ∀ x, Mc.IOPQueries Vr x) {hb : Mc.FormatBounds Qs b b} {R : Type} [Fintype R]
-  [DecidableEq R] [Nonempty R]
-  {honest : RingSignature.RingWit (freshBase prims O Mo βmin tol enc k D bmsg) → R →
-    CausalProver P τ (W1ExpStmt prims RMsg N)}
+  {Qy Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof] [Fintype Coins]
+  [DecidableEq Coins] [Nonempty Coins]
+  (Ar : NARG.QROM.Argument m kh e Qy (W1ExpStmt prims RMsg N)
+    (RingSignature.RingWitOf (FIPSSignature p prims)) Proof Pf Coins)
+  {dec : ∀ h, DecidablePred (Ar.verifier.Accepted h)}
   {adm : KeyRing (PubKey p prims) N → Prop}
   [hadm : DecidablePred adm] {n Q : ℕ} [NeZero n]
   {chk : RingSignature.RingStmt (freshBase prims O Mo βmin tol enc k D bmsg) → Bool}
-  (sp : OracleSplit Y Y₁ (XOut kh e)) [Inhabited Mc.NIProof]
+  (sp : OracleSplit Y Y₁ (XOut kh e)) [Inhabited Pf]
 
 local notation "Bf" => freshBase prims O Mo βmin tol enc k D bmsg
 local notation "X₀f" => W1ExpStmt prims RMsg N
-local notation "Xq" => Bits (queryBits kh kN kS L)
-local notation "PSh" => w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest chk
-local notation "PSf" => (w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb
-  honest chk)
+local notation "Xq" => Bits m
+local notation "PSh" => w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk
+local notation "PSf" => (w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk)
 local notation "Rq" => W1Rq prims O Mo βmin tol enc k D bmsg PSh adm n Q
 
 attribute [local instance] admDecF
 
-omit [Fintype R] [DecidableEq R] [Nonempty R] in
 /-- **The guess of case S, averaged over the side coins** (`slotLaws_kfExtractionLaw` at the
 relation `w1Rel`, the encoding `w1Enc` of the public keys of `ξ`, the dummy statement `w1DummyS`
 and the simulator `Psim₀` read through the program statement, `w1StmtX ∘ Prod.fst`): for a
@@ -262,18 +257,18 @@ signatures keeps the statements of `w1Enc` (`w1Enc_stmt_proofSwG`) and the relat
 simulator does not see it (`prog_comap_w1MainSwG`). -/
 theorem w1GuessAvg_le (hO : O.ReadsFst sp) (hdisj : ∀ a b, O.muPt a ≠ O.chPt b)
     (ξ : Fin n → (Bf).KeyCoins) (ω : Xq → Y₁) (i : MURequest (SignOracle.none (Bf).core) n) {Frg : Type}
-    (prf : Frg → Option Mc.NIProof)
+    (prf : Frg → Option Pf)
     {shA₀ : AlgShape Xq Y (RingSignature.Insider.Req Bf PSf adm n)
       (RingSignature.Insider.Resp Bf PSf adm)} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀f))
     (hA : A₀.TracePreserving) {SC' : Type} [Fintype SC'] [DecidableEq SC']
-    (Psim₀ : NARG.Simulator Xq (XOut kh e) X₀f (Mc.Response b) SC') (kq : ℕ)
-    (Ext : CausalExtractor P τ X₀f (RingSignature.RingWitOf (FIPSSignature p prims))) :
+    (Psim₀ : NARG.Simulator Xq (XOut kh e) X₀f (Option Proof) SC') (kq : ℕ)
+    (extL : X₀f → DB Xq (Out kh e) → List (RingSignature.RingWitOf (FIPSSignature p prims))) :
     ∑' sc, PMF.uniformOfFintype (Fin Q → KFCoins (p := p) (T := T) k D Y₁) sc *
-        ((simPMF (outEquiv kh e) (extAdv Qs
+        ((simPMF (outEquiv kh e) (Ar.check.extAdv Ar.enc Ar.pad
           (seAlgKF (rel := w1Rel prims O Mo βmin tol enc k D bmsg PSh adm n Q)
             (enc := w1Enc (PS := PSh) (adm := adm) (Q := Q) fun j => (Bf).pk (ξ j))
             (dummyS := w1DummyS PSh adm n Q) prf ξ Q
-            (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+            (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
               (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
                 (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
                 (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
@@ -287,14 +282,14 @@ theorem w1GuessAvg_le (hO : O.ReadsFst sp) (hdisj : ∀ a b, O.muPt a ≠ O.chPt
           (dummyS := w1DummyS PSh adm n Q) sp hO ξ ω
           (Sum.inl i : MURequest (SignOracle.none (Bf).core) n ⊕ Rq) prf A₀
           (Psim₀.comap (w1StmtX ∘ Prod.fst)) kq sc))).toOuterMeasure
-            {o | w1SlotGuess sp hO ξ ω A₀ (Psim₀.comap (w1StmtX ∘ Prod.fst)) kq Ext sc o} ≤
+            {o | w1SlotGuess sp hO ξ ω A₀ (Psim₀.comap (w1StmtX ∘ Prod.fst)) kq extL sc o} ≤
       Q * (k * T * Fintype.card (BucketVec p) / Fintype.card (MaskBox p)) :=
   -- The default request is the corruption of user `0` (`UnforgeRequest.instInhabitedOfNeZero`).
-  slotLaws_kfExtractionLaw (Qs := Qs)
+  slotLaws_kfExtractionLaw (Ar := Ar)
     (rel := w1Rel prims O Mo βmin tol enc k D bmsg PSh adm n Q)
     (penc := w1Enc (PS := PSh) (adm := adm) (Q := Q) fun j => (Bf).pk (ξ j))
     (dummyS := w1DummyS PSh adm n Q) sp (fun _ _ _ h => by cases h) hO ξ ω i prf A₀ hA
-    (Psim₀.comap (w1StmtX ∘ Prod.fst)) kq Ext
+    (Psim₀.comap (w1StmtX ∘ Prod.fst)) kq extL
     (fun t₀ G swσ q => w1Enc_stmt_proofSwG sp _ t₀ G swσ q)
     (fun j sc₁ sc₂ r hj hpub q => w1Rel_proofSwG_iff sp hO hdisj _ sc₁ sc₂ ω r j hj hpub q)
     (fun t₀ G swσ x c => prog_comap_w1MainSwG sp Psim₀ t₀ G swσ x c)

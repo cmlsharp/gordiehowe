@@ -13,38 +13,27 @@ public import GordieHoweNative.Language.Realizations.RealizeMac
 /-!
 # GordieHowe: the MAC of a cross-field `equal`, realized
 
-The lemmas of the MAC realization of a cross-field `equal`, hosted by the `x` domain
-(`GordieHowe.RealizedProgram.MacShapeOk`) or by no domain (`GordieHowe.RealizedProgram.MacTwoTailOk`; compiler/mac.h, `mac` and
-`mac_odd`):
+The lemmas of the MAC realization of a cross-field `equal` at each of its three tails (hosted
+by the `x` domain, `GordieHowe.RealizedProgram.MacHostedOk`; by no domain,
+`GordieHowe.RealizedProgram.MacTwoTailOk`; the modular tail, in
+`GordieHowe/Language/Realizations/ModularMacBridge.lean`; compiler/mac.h):
 
-* **The model** (`Interp.MacModel`, a property of the interpretation): the field of every MAC tail's
-  powers is a binary field with a polynomial basis of the tail's width and taps whose coordinates are
-  the bits of the integer reading and whose elements are the powers of the generator (the decoding of
-  `2`), and whose constants `2^j` decode to the generator's powers; the opaque function computing the
-  target's bits returns the bits of its argument.
-* **The powers** (`GordieHowe.RealizedProgram.reader_powers`): the powers value reads `β^(c+1)` (`powersB`).
-* **The MAC checks over the fields** (`GordieHowe.RealizedProgram.MacFieldCheckAt`: the tag's
-  message `T` is the masked MAC at the key of the chunks of a field's operand with the field's pad;
-  the checks over two fields bind, `GordieHowe.RealizedProgram.MacFieldCheckAt.binding`, by
-  `MAC.binding`): the check over the hosting field by its H half
-  (`GordieHowe.RealizedProgram.macFieldCheckAt_of_macH`: `MacHHoldsAt`, by the compiler's own
-  circuit or the H predicate `<mac>.H`, `macHHolds_of_pred`), the check over a field of odd
-  characteristic by its tail `mod_2` (`GordieHowe.RealizedProgram.macFieldCheckAt_of_odd`: the
-  tail's congruence over the integers gives each bit of `T` as the parity of the integer
-  accumulator, `NamedOp.applyInt_macConv`, so `T` is the masked MAC of the check's operand,
-  `MACRows.maskedMAC_eq_of_unpack`), the check over a field of characteristic `2` by its field
-  `equal` (`GordieHowe.RealizedProgram.macFieldCheckAt_of_two`: the field computes each accumulator
-  entry modulo `2`).
-* **Soundness** (`GordieHowe.RealizedProgram.crossHolds_or_macBad`, hosted; `GordieHowe.RealizedProgram.crossHolds_or_macBad_twoTail`, no
-  domain hosting the MAC): the cross-field `equal` holds or the key is a root of the MAC's binding
-  polynomial (`macEvent`). Where the hosted MAC's H operand reads below `2` (a bit, by the
-  polynomial basis, `eq_zero_or_one_of_toNat_lt_two`), equal packed chunks give equal coordinates
-  (`crossHolds_of_chunks`); where no domain hosts the MAC, each check's operand reads bits by the
-  program (an interval in odd characteristic; `exprBitsB` in characteristic `2`: views of `Bit`
-  values stored at their node or with their Boolean checks, `evalWith_bit_of_exprBitsB`), and equal
-  chunks give equal coordinates (`crossHolds_of_chunksA`).
-* **The event's probability** (`GordieHowe.RealizedProgram.probUniform_macBad_le`): at most `chunks / |K|` over the key,
-  uniform in the MAC field.
+* **The model** (`Interp.MacModel`, a property of the interpretation, three named clauses): the
+  field of every MAC tail's powers is a binary field with a polynomial basis of the tail's width
+  and taps whose coordinates are the bits of the integer reading and whose elements are the
+  powers of the generator (the decoding of `2`), and whose constants `2^j` decode to the
+  generator's powers; the opaque function computing the target's bits returns the bits of its
+  argument.
+* **The powers** (`GordieHowe.RealizedProgram.reader_powers`): the powers value reads `β^(c+1)`
+  (`powersB`).
+* **Each side's check** (the tag's message is the masked MAC at the key of the side's chunks
+  with the side's pad): the `x` side of a hosted MAC by its H half
+  (`GordieHowe.RealizedProgram.checkH_of_macH`), a side over a field of odd characteristic by its
+  tail `mod_2` (`GordieHowe.RealizedProgram.checkA_of_odd`), a side over a field of
+  characteristic `2` by its field `equal` (`GordieHowe.RealizedProgram.checkA_of_two`).
+* **Both sides** (`MacHostedOk.sidesCheck`, `MacTwoTailOk.sidesCheck`: `MacSidesCheck`) bind
+  (`MacSidesCheck.agree_or_bad`, `MacKeyForm.binding`); agreeing chunks give the cross-field
+  `equal` (`MacHosted.holds_of_chunks`, `MacTwoCore.holds_of_chunks`).
 
 The H operand's Booleanity is not established here: the cross-field `equal`'s meaning
 (`GordieHowe.RealizedProgram.HoldsWith`, the compiler's contract) concludes the operands' equality only where every
@@ -80,36 +69,78 @@ structure FieldInterp.MacFieldOk (F : FieldInterp) (w : ℕ) (taps : Finset ℕ)
 (`FieldInterp.MacFieldOk`). -/
 abbrev Interp.MacFieldOk (I : Interp) (f w : ℕ) (taps : Finset ℕ) : Prop := (I f).MacFieldOk w taps
 
-/-- **The interpretation of a program's MACs** (a property of the model): for every MAC tail
-`mod_2(b + macConv(r, w, nch, taps)(y), tb)` (`mod`) and every MAC tail of characteristic `2`, the
-field `equal` `b + macConv(r, w, nch, taps)(y) = tb` (`two`), the field of the powers `r` is a
-binary MAC field of width `w` and taps `taps` (`MacFieldOk`), and the opaque function computing `tb`
-returns bit `i` of its argument's first coordinate (`<mac>.target_bits`). -/
-structure Interp.MacModel (I : Interp) (ir : RealizedProgram) : Prop where
-  /-- The tails `mod_2`. -/
-  mod : ∀ t < ir.predicates.length, ∀ d b r w nch taps y tb real,
+/-- **The model of the tails `mod_2`** (a property of the model): for every MAC tail
+`mod_2(b + macConv(r, w, nch, taps)(y), tb)`, the field of the powers `r` is a binary MAC field of
+width `w` and taps `taps` (`MacFieldOk`), and the opaque function computing `tb` returns bit `i`
+of its argument's first coordinate (`<mac>.target_bits`). -/
+def Interp.ModTailModel (I : Interp) (ir : RealizedProgram) : Prop :=
+  ∀ t < ir.predicates.length, ∀ d b r w nch taps y tb real,
     (ir.predicate t).body =
         .mod d 2 (.add (.leaf b) (.apply (.macConv r w nch taps) y)) (.leaf tb) real →
       I.MacFieldOk (ir.valueField r) w taps.toFinset ∧
         ∀ nm args, (ir.value tb).kind = .pub (.opaque nm args) → ∀ xs i,
           I.opaqueFn nm xs i = if ((xs.headD 0) 0).testBit i then 1 else 0
-  /-- The tails of characteristic `2`. -/
-  two : ∀ t < ir.predicates.length, ∀ d b r w nch taps y tb tgt,
+
+/-- **The model of the tails of characteristic `2`** (a property of the model): for every field
+`equal` `b + macConv(r, w, nch, taps)(y) = tb`, the field of the powers `r` is a binary MAC field
+of width `w` and taps `taps`, and the opaque function computing `tb` returns bit `i` of its
+argument's first coordinate. -/
+def Interp.CharTwoTailModel (I : Interp) (ir : RealizedProgram) : Prop :=
+  ∀ t < ir.predicates.length, ∀ d b r w nch taps y tb tgt,
     (ir.predicate t).body =
         .equal d (.add (.leaf b) (.apply (.macConv r w nch taps) y)) (.leaf tb) tgt →
       I.MacFieldOk (ir.valueField r) w taps.toFinset ∧
         ∀ nm args, (ir.value tb).kind = .pub (.opaque nm args) → ∀ xs i,
           I.opaqueFn nm xs i = if ((xs.headD 0) 0).testBit i then 1 else 0
 
+/-- **The model of the modular tails** (a property of the model): for every cross-field `equal`
+`c` with a modular tail `t` whose rows are `macConv(t.weights, width, chunks, t.taps)(y') = rhs`
+(`y'` the rows' operand, `ModularOperand`),
+the field of the weights is a binary MAC field of the MAC's width and the record's taps, and the
+opaque function of every opaque public value `rhs` reads (the tag's bits, `targetBitsB`) returns
+bit `i` of its argument's first coordinate. -/
+def Interp.ModularTailModel (I : Interp) (ir : RealizedProgram) : Prop :=
+  ∀ p c t, ir.CrossAt p c → c.real.tail = .modular t → ∀ y' rhs,
+    (ir.predicate t.rows).body =
+        .equal c.dy (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') rhs
+          .affine →
+      I.MacFieldOk (ir.valueField t.weights) c.real.width t.taps.toFinset ∧
+        ∀ v ∈ ir.exprNodes rhs, ∀ nm args, (ir.value v).kind = .pub (.opaque nm args) →
+          ∀ xs i, I.opaqueFn nm xs i = if ((xs.headD 0) 0).testBit i then 1 else 0
+
+/-- **The interpretation of a program's MACs** (a property of the model): the model of its tails
+`mod_2` (`Interp.ModTailModel`), of its tails of characteristic `2`
+(`Interp.CharTwoTailModel`) and of its modular tails (`Interp.ModularTailModel`). -/
+structure Interp.MacModel (I : Interp) (ir : RealizedProgram) : Prop where
+  /-- The tails `mod_2`. -/
+  mod : I.ModTailModel ir
+  /-- The tails of characteristic `2`. -/
+  two : I.CharTwoTailModel ir
+  /-- The modular tails. -/
+  modular : I.ModularTailModel ir
+
+/-- **The MAC model of a program without modular tails** is its two clauses on the hosted and
+two-tail tails: the clause on modular tails holds vacuously. -/
+theorem Interp.macModel_iff_of_noModular {I : Interp} {ir : RealizedProgram}
+    (h : ∀ p c, ir.CrossAt p c → ∀ t, c.real.tail ≠ .modular t) :
+    I.MacModel ir ↔ I.ModTailModel ir ∧ I.CharTwoTailModel ir :=
+  ⟨fun hM => ⟨hM.mod, hM.two⟩, fun ⟨hmod, htwo⟩ =>
+    ⟨hmod, htwo, fun p c t hc ht => absurd ht (h p c hc t)⟩⟩
+
 section
 
-/-- **Whether predicate `t` is a MAC tail** `mod_2(b + macConv(r, w, nch, taps)(y), tb)` or a MAC
-tail of characteristic `2`, `equal(b + macConv(r, w, nch, taps)(y), tb)`, the predicates
-`Interp.MacModel` reads. -/
+/-- **Whether predicate `t` is a MAC tail** `mod_2(b + macConv(r, w, nch, taps)(y), tb)`, a MAC
+tail of characteristic `2`, `equal(b + macConv(r, w, nch, taps)(y), tb)`, or a cross-field `equal`
+whose realization has a modular tail: the predicates `Interp.MacModel` reads. -/
 def isMacTail (ir : RealizedProgram) (t : ℕ) : Bool :=
   match (ir.predicate t).body with
   | .mod _ 2 (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => true
   | .equal _ (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => true
+  | .cross ⟨_, _, _, _, _, real⟩ =>
+    match real.tail with
+    | .hosted _ => false
+    | .twoTail _ => false
+    | .modular _ => true
   | _ => false
 
 /-- **Whether a predicate body is a MAC tail**: `isMacTail` at a predicate read from a walk of the
@@ -117,14 +148,22 @@ predicates (`isMacTail_eq`). -/
 def PredBody.isMacTail : PredBody → Bool
   | .mod _ 2 (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => true
   | .equal _ (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => true
+  | .cross ⟨_, _, _, _, _, real⟩ =>
+    match real.tail with
+    | .hosted _ => false
+    | .twoTail _ => false
+    | .modular _ => true
   | _ => false
 
 theorem isMacTail_eq (ir : RealizedProgram) (t : ℕ) :
     ir.isMacTail t = (ir.predicate t).body.isMacTail := rfl
 
 /-- **Every MAC tail of the program has its powers in field `f`, chunk width `w` and taps `taps`,
-and its target's bits computed by the opaque function `nm`, and no tail has characteristic `2`**
-(decided): the program's part of `Interp.MacModel` (`Interp.macModel_of_tails`). -/
+and its target's bits computed by the opaque function `nm`, no tail has characteristic `2`, and
+the rows of every modular tail are an affine `macConv` equality with its weights in field `f`,
+width `w` and taps `taps` and every opaque public value their right side reads computed by `nm`**
+(decided; a modular tail whose rows have another shape fails): the program's part of
+`Interp.MacModel` (`Interp.macModel_of_tails`). -/
 def macTailsAt (ir : RealizedProgram) (f w : ℕ) (taps : Finset ℕ) (nm : String) : Bool :=
   ir.predicates.all fun p =>
     match p.body with
@@ -134,6 +173,19 @@ def macTailsAt (ir : RealizedProgram) (f w : ℕ) (taps : Finset ℕ) (nm : Stri
         | .pub (.opaque nm' _) => nm' == nm
         | _ => false
     | .equal _ (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => false
+    | .cross ⟨_, _, _, _, _, real⟩ =>
+      match real.tail with
+      | .modular t =>
+        match (ir.predicate t.rows).body with
+        | .equal _ (.apply (.macConv r w' _ taps') _) rhs .affine =>
+          ir.valueField r == f && w' == w && decide (taps'.toFinset = taps) &&
+            (ir.exprNodes rhs).all fun v =>
+              match (ir.value v).kind with
+              | .pub (.opaque nm' _) => nm' == nm
+              | _ => true
+        | _ => false
+      | .hosted _ => true
+      | .twoTail _ => true
     | _ => true
 
 end
@@ -146,7 +198,8 @@ theorem Interp.macModel_of_tails {I : Interp} {ir : RealizedProgram} {f w : ℕ}
     {nm : String} (h : ir.macTailsAt f w taps nm = true) (hF : I.MacFieldOk f w taps)
     (hop : ∀ xs i, I.opaqueFn nm xs i = if ((xs.headD 0) 0).testBit i then 1 else 0) :
     I.MacModel ir := by
-  refine ⟨fun t ht d b r w' nch taps' y tb real hb => ?_, fun t ht d b r w' nch taps' y tb tgt hb => ?_⟩
+  refine ⟨fun t ht d b r w' nch taps' y tb real hb => ?_,
+    fun t ht d b r w' nch taps' y tb tgt hb => ?_, fun p c t hc hmt y' rhs hr => ?_⟩
   · have h1 := List.all_eq_true.1 h _ (predicate_mem ht)
     simp only [hb, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h1
     obtain ⟨⟨⟨hr, rfl⟩, rfl⟩, hk⟩ := h1
@@ -157,6 +210,18 @@ theorem Interp.macModel_of_tails {I : Interp} {ir : RealizedProgram} {f w : ℕ}
     exact hop xs i
   · have h1 := List.all_eq_true.1 h _ (predicate_mem ht)
     simp [hb] at h1
+  · have h1 := List.all_eq_true.1 h _ (predicate_mem hc.lt)
+    have hcb := hc.body
+    rcases c with ⟨dx, x, dy, y, k, real⟩
+    dsimp only at hmt hr ⊢
+    simp only [hcb, hmt, hr, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h1
+    obtain ⟨⟨⟨hr', rfl⟩, rfl⟩, hall⟩ := h1
+    refine ⟨hr' ▸ hF, fun v hv nm' args hk xs i => ?_⟩
+    have hv' := List.all_eq_true.1 hall v hv
+    rw [hk] at hv'
+    simp only [beq_iff_eq] at hv'
+    rw [hv']
+    exact hop xs i
 
 /-- **A program without MAC tails constrains no interpretation's MACs** (`Interp.MacModel` holds
 vacuously), checked in one walk of the predicates. -/
@@ -166,11 +231,17 @@ theorem Interp.macModel_of_noTail {I : Interp} {ir : RealizedProgram}
     have := List.all_eq_true.1 hw _ (predicate_mem ht)
     rw [isMacTail_eq]
     simpa using this
-  refine ⟨fun t ht d b r w nch taps y tb real hb => ?_, fun t ht d b r w nch taps y tb tgt hb => ?_⟩
+  refine ⟨fun t ht d b r w nch taps y tb real hb => ?_, fun t ht d b r w nch taps y tb tgt hb => ?_,
+    fun p c t hc hmt y' rhs hr => ?_⟩
   · have := h t ht
     simp [RealizedProgram.isMacTail, hb] at this
   · have := h t ht
     simp [RealizedProgram.isMacTail, hb] at this
+  · have := h p hc.lt
+    have hcb := hc.body
+    rcases c with ⟨dx, x, dy, y, k, real⟩
+    dsimp only at hmt
+    simp [RealizedProgram.isMacTail, hcb, hmt] at this
 
 section
 
@@ -304,6 +375,28 @@ theorem reader_powers (hL : I.Lawful ir primeNodes) (e : ir.Env I) {r key nch f 
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     exact h.1.1.1
   exact read_powers hL e hf h2 h (n := ir.values.length) (by omega) hc
+
+/-- **The weights value reads the key vector** (`macWeightsB`): coordinate `c` is the weight `r_c`
+of the key form (`macKeyVec`), the key's powers for `powers` (`reader_powers`), the key's
+coordinate `c` for `independent`. -/
+theorem reader_macWeights (hL : I.Lawful ir primeNodes) (e : ir.Env I) {r : ℕ}
+    {real : MacRealization} (hf : real.macField < ir.fields.length)
+    (h2 : 1 < ir.charOf real.macField) (h : ir.macWeightsB r real = true) (c : Fin real.chunks) :
+    (castElt (ir.reader e r c) : (I real.macField).K) = ir.macKeyVec e real c := by
+  unfold macWeightsB keyWeightsB at h
+  cases hk : real.keys <;> simp only [hk] at h
+  · rw [macKeyVec_powers e hk, reader_powers hL e hf h2 h c.2]
+    rfl
+  · unfold keyValueB at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨-, hrf⟩, hkf⟩, -⟩, hrk⟩ := h
+    split at hrk
+    · rename_i j hj
+      simp only [beq_iff_eq] at hrk
+      subst hrk
+      rw [macKeyVec_independent e hk]
+      exact castElt_reader_of_challenge e hj (hkf.trans hrf.symm) c
+    · cases hrk
 
 /-! ## Casts between equal field identifiers -/
 
@@ -537,21 +630,6 @@ theorem padsTo_of_zeroPadWalkB (ho : ir.RefsOrdered) (hI : I.Registered ir) (hL 
     · rw [if_neg hin, if_neg hin]
       rfl
 
-/-- **The lengths of a padding** (`zeroPadB`): `z'` has `N` coordinates, `z` at most `N`. -/
-theorem zeroPadB_len {f N : ℕ} {z' z : Expr} (h : ir.zeroPadB f N z' z = true) :
-    ir.exprLen z' = N ∧ ir.exprLen z ≤ N := by
-  unfold zeroPadB zeroPadWalkB at h
-  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
-  rcases h with ⟨hb, hl⟩ | h
-  · obtain rfl := Expr.eq_of_beq hb
-    exact ⟨hl, hl.le⟩
-  · exact h.1
-
-/-- **An operand of `N` coordinates is its own padding** (`zeroPadB`). -/
-theorem zeroPadB_self {f N : ℕ} {z : Expr} (h : ir.exprLen z = N) : ir.zeroPadB f N z z = true := by
-  unfold zeroPadB
-  simp [Expr.beq_self, h]
-
 /-- **`zeroPadB` is sound**: `z'` reads `z` followed by zeros (`PadsTo`), at a reader reading
 constants as constants. -/
 theorem padsTo_of_zeroPadB (ho : ir.RefsOrdered) (hI : I.Registered ir) (hL : I.Lawful ir primeNodes)
@@ -593,12 +671,6 @@ theorem macChunkA_of_padsTo {rd : ir.Valuation I} {d N : ℕ} {z' z : Expr}
 theorem macChunkH_of_padsTo {rd : ir.Valuation I} {d N : ℕ} {z' z : Expr}
     (h : ir.PadsTo rd d z' z N) (f w c : ℕ) : ir.macChunkH rd f d z' w c = ir.macChunkH rd f d z w c := by
   simp only [macChunkH, h.2.2.1]
-
-/-- **The H half at an operand padded by zeros is the operand's** (`PadsTo`). -/
-theorem macHHoldsAt_of_padsTo {rd : ir.Valuation I} {d N : ℕ} {z' z : Expr}
-    (h : ir.PadsTo rd d z' z N) {real : MacRealization} {β : (I real.macField).K} :
-    ir.MacHHoldsAt rd d z' real β ↔ ir.MacHHoldsAt rd d z real β := by
-  simp only [MacHHoldsAt, macChunkH_of_padsTo h]
 
 /-- **The target's bits read the bits of the tag's message** (`targetBitsB`), under the model's
 opaque function: coordinate `m` is the cast of bit `m` of the message's integer reading. -/
@@ -675,7 +747,7 @@ theorem crossHolds_of_chunks (hL : I.Lawful ir primeNodes) {rd : ir.Valuation I}
     (he : B.e ⟨0, hw0⟩ = 1) (hch : ∀ c : Fin real.chunks,
       MAC.pack B (fun i => castElt (ir.evalPad rd dx x (c * real.width + i))) =
         MAC.pack B fun j => if ir.evalPad rd dy y (c * real.width + j) = 1 then 1 else 0) :
-    ir.HoldsWith rd (.cross dx x dy y k real) := by
+    ir.HoldsWith rd (.cross ⟨dx, x, dy, y, k, real⟩) := by
   have hdxf : ir.domainField dx < ir.fields.length := hfx ▸ hmf
   have hcx : 1 < (ir.field (ir.domainField dx)).characteristic := by
     rw [hfx]
@@ -805,16 +877,19 @@ theorem evalE_genView (e : ir.Env I) {nch w f : ℕ} {G : Expr} (h : ir.genViewB
 
 /-- **The H predicate states the H half** (`macHPredB`): under the leaf facts (every field `equal`
 holds), the predicate `U + Σ_c r_c · Σ_i X_H[c w + i] · g_i = 0` gives, in characteristic `2`, with
-`r_c = β^(c+1)` (`reader_powers`) and the constants `g_i` decoding to the generator's powers
-(`hpow2`, the model's `MacFieldOk.decodePow`), the tag `U = Σ_c β^(c+1) · chunk_c(X_H)`
-(`MacHHoldsAt`). -/
-theorem macHHolds_of_pred (ho : ir.RefsOrdered) (hI : I.Registered ir) (hL : I.Lawful ir primeNodes) (e : ir.Env I)
-    {pid dx : ℕ} {x : Expr} {real : MacRealization} {p : ℕ}
+`r_c` the key vector's weights (`reader_macWeights`) and the constants `g_i` decoding to the
+generator's powers (`hpow2`, the model's `MacFieldOk.decodePow`), the tag
+`U = Σ_c r_c · chunk_c(X_H)` at the key vector (`MacHHoldsAt`, `macKeyVec`). -/
+theorem macHHolds_of_pred (ho : ir.RefsOrdered) (hI : I.Registered ir)
+    (hL : I.Lawful ir primeNodes) (e : ir.Env I) {pid : ℕ} {c : CrossPred} {p : ℕ}
     (hHp : ir.HoldsWith (ir.reader e) (ir.predicate p).body)
-    (hp : ir.macHPredB pid dx x real p = true) (hfx : ir.domainField dx = real.macField)
-    (hmf : real.macField < ir.fields.length) (htag : ir.macTagB real = true)
-    (hpow2 : ∀ j < real.width, (I real.macField).decode (2 ^ j) = (I real.macField).decode 2 ^ j) :
-    ir.MacHHoldsAt (ir.reader e) dx x real (castElt (e.chal real.key 0)) := by
+    (hp : ir.macHPredB pid c p = true) (hfx : ir.domainField c.dx = c.real.macField)
+    (hmf : c.real.macField < ir.fields.length) (htag : ir.macTagB c.real = true)
+    (hpow2 : ∀ j < c.real.width,
+      (I c.real.macField).decode (2 ^ j) = (I c.real.macField).decode 2 ^ j) :
+    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real) := by
+  rcases c with ⟨dx, x, dy, y, k, real⟩
+  dsimp only at hfx hmf htag hpow2 hp ⊢
   unfold macHPredB at hp
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hp
   obtain ⟨⟨⟨hpl, -⟩, hch2⟩, hp⟩ := hp
@@ -830,7 +905,6 @@ theorem macHHolds_of_pred (ho : ir.RefsOrdered) (hI : I.Registered ir) (hL : I.L
       fun _ _ hk i => reader_of_constant e hk i
     have hpx := padsTo_of_zeroPadB ho hI hL hKe hdxF hcx0 hx
     have hlx' := hpx.1
-    refine (macHHoldsAt_of_padsTo hpx).1 ?_
     have hH := hHp
     rw [hb] at hH
     unfold macTagB at htag
@@ -861,19 +935,21 @@ theorem macHHolds_of_pred (ho : ir.RefsOrdered) (hI : I.Registered ir) (hL : I.L
     have hsum : (∑ c : Fin real.chunks, (castElt (ir.reader e r c) : (I real.macField).K) *
         ∑ t : Fin real.width, ir.evalE (ir.reader e) real.macField x' (c * real.width + t) *
           ir.evalE (ir.reader e) real.macField G (c * real.width + t)) =
-        ∑ c : Fin real.chunks, (castElt (e.chal real.key 0) : (I real.macField).K) ^ ((c : ℕ) + 1) *
-          ir.macChunkH (ir.reader e) real.macField dx x' real.width c := by
+        ∑ c : Fin real.chunks, ir.macKeyVec e real c *
+          ir.macChunkH (ir.reader e) real.macField dx x real.width c := by
       refine Finset.sum_congr rfl fun c _ => ?_
-      rw [reader_powers hL e hmf (by omega) hpow c.2]
+      rw [reader_macWeights hL e hmf (by omega) hpow c, ← macChunkH_of_padsTo hpx]
       congr 1
       simp only [macChunkH]
       refine Finset.sum_congr rfl fun t _ => ?_
       rw [evalPad_of_lt (by rw [hlx']; have := c.2; have := t.2; nlinarith)]
       rw [evalE_genView e hgv c.2 t.2, hpow2 t t.2, evalWith, castElt_evalE hfx, mul_comm]
     rw [hsum] at h1
-    unfold MacHHoldsAt
+    unfold MacHHoldsAt macHostedSum
     rw [eq_neg_of_add_eq_zero_left h1, CharTwo.neg_eq]
   · cases hp
+
+/-! ## Soundness -/
 
 /-! ## Soundness -/
 
@@ -920,57 +996,41 @@ theorem intOf_eq_ite_of_leafIvl (hwf : ir.WellFormed) (hI : I.Registered ir)
       rw [← hc, h]
       simp
 
-variable (ir) in
-/-- **A MAC check over a field gives the target** in the environment `e`: the tag's message `T` (the late value plus
-its pad, read in the MAC field) is the masked MAC at the key of the chunks `ch` of the check's
-operand with the field's pad `pd`, `Σ_c β^(c+1) ch_c + pd` (`MAC.sharedWitnessMAC`). -/
-def MacFieldCheckAt (e : ir.Env I) (real : MacRealization) (ch : Fin real.chunks → (I real.macField).K)
-    (pd : (I real.macField).K) : Prop :=
-  MAC.sharedWitnessMAC ch (MAC.ladder real.chunks (castElt (e.chal real.key 0))) + pd =
-    castElt (e.late real.tag 0 + e.asg.pad real.tag 0)
-
-/-- **The checks over two fields of a MAC that give the same target bind their chunks** (`MAC.binding`): the chunks
-and pads agree, or the key is a root of their binding polynomial. -/
-theorem MacFieldCheckAt.binding {e : ir.Env I} {real : MacRealization}
-    {ch₁ ch₂ : Fin real.chunks → (I real.macField).K} {pd₁ pd₂ : (I real.macField).K}
-    (h₁ : ir.MacFieldCheckAt e real ch₁ pd₁) (h₂ : ir.MacFieldCheckAt e real ch₂ pd₂) :
-    (ch₁ = ch₂ ∧ pd₁ = pd₂) ∨ (MAC.bindingEvent ch₁ ch₂ pd₁ pd₂).BadAt (castElt (e.chal real.key 0)) :=
-  MAC.binding (h₁.trans h₂.symm)
-
-/-- **The H half gives the MAC check over the hosting field** (`MacHHoldsAt`): the tag is
-`Σ_c β^(c+1) chunk_c(X_H)`, so its message is the masked MAC of the H operand's chunks with the
-tag's pad. -/
-theorem macFieldCheckAt_of_macH {e : ir.Env I} {dx : ℕ} {x : Expr} {real : MacRealization}
-    (htagk : (ir.value real.tag).kind = .late)
-    (h : ir.MacHHoldsAt (ir.reader e) dx x real (castElt (e.chal real.key 0))) :
-    ir.MacFieldCheckAt e real (fun c => ir.macChunkH (ir.reader e) real.macField dx x real.width c)
-      (castElt (e.asg.pad real.tag 0)) := by
-  have hlate : ir.reader e real.tag 0 = e.late real.tag 0 := by rw [reader_of_late e htagk]
-  simp only [MacHHoldsAt] at h
-  unfold MacFieldCheckAt
+/-- **The H half gives the check of the `x` side** (`MacHHoldsAt`): the tag is
+`Σ_c r_c chunk_c(X_H)` at the key vector, so its message is the masked MAC of the H operand's
+chunks (`chunksH`) with the tag's pad (`macTagPad`). -/
+theorem checkH_of_macH {e : ir.Env I} {c : CrossPred}
+    (htagk : (ir.value c.real.tag).kind = .late)
+    (h : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)) :
+    MAC.sharedWitnessMAC (ir.chunksH e c) (ir.macKeyVec e c.real) + macTagPad e c.real =
+      macTagMsg e c.real := by
+  have hlate : ir.reader e c.real.tag 0 = e.late c.real.tag 0 := by rw [reader_of_late e htagk]
+  unfold MacHHoldsAt macHostedSum at h
+  unfold macTagMsg macTagPad chunksH
   rw [castElt_add, ← hlate, h]
-  simp only [MAC.sharedWitnessMAC, MAC.ladder]
+  simp only [MAC.sharedWitnessMAC]
   congr 1
   exact Finset.sum_congr rfl fun c _ => mul_comm _ _
 
 /-- **A masked MAC of the readings of a check's blind and operand gives the check**
 (`MACRows.maskedMAC`): in a basis whose elements are the powers of the generator, the masked MAC of
-the witness of the check's blind `b` and operand `z` (domain `d`, `b` of `d`'s field) is
-`Σ_c β^(c+1) chunk_c(z) + tag(b)`, the chunks and the blind's tag read at the coordinates equal to
+the witness of the check's blind `b` and operand `z` (domain `d`, `b` of `d`'s field) at the key
+vector is `Σ_c r_c chunk_c(z) + tag(b)`, the chunks and the blind's tag read at the coordinates
+equal to
 `1` (`macChunkA`, `macBlindTag`). -/
-theorem macFieldCheckAt_of_maskedMAC {e : ir.Env I} {d b : ℕ} {z : Expr} {real : MacRealization}
+theorem checkA_of_maskedMAC {e : ir.Env I} {d b : ℕ} {z : Expr} {real : MacRealization}
     {taps : Finset ℕ} (B : Conv.ConvBasis real.width taps (I real.macField).K)
     (heB : ∀ j, B.e j = (I real.macField).decode 2 ^ (j : ℕ))
     (hbf : ir.valueField b = ir.domainField d)
     (hlen : ir.exprLen z = real.chunks * real.width)
-    (h : MACRows.maskedMAC B.toMACBasis (castElt (e.chal real.key 0))
+    (h : MACRows.maskedMAC B.toMACBasis (ir.macKeyVec e real)
         ((0, fun j => ir.evalWith (ir.reader e) d (.leaf b) j,
           fun c j => ir.evalWith (ir.reader e) d z (c * real.width + j)) :
           MACRows.Wit (I (ir.domainField d)).K real.width real.chunks) =
       castElt (e.late real.tag 0 + e.asg.pad real.tag 0)) :
-    ir.MacFieldCheckAt e real (fun c => ir.macChunkA (ir.reader e) real.macField d z real.width c)
-      (ir.macBlindTag (ir.reader e) real.macField b real.width) := by
-  unfold MacFieldCheckAt
+    MAC.sharedWitnessMAC (ir.chunksA e d z real) (ir.macKeyVec e real) + macBlindTag e real b =
+      macTagMsg e real := by
+  unfold macTagMsg chunksA
   rw [← h]
   simp only [MACRows.maskedMAC, MACRows.x, MACRows.pmac, LinearMap.coe_comp, Function.comp_apply,
     LinearMap.fst_apply, LinearMap.snd_apply]
@@ -1011,11 +1071,7 @@ theorem exists_macFieldOk_of_tailAt (hM : I.MacModel ir) {pid d b t : ℕ} {z : 
     simp only [Bool.and_eq_true, beq_iff_eq] at htB
     obtain ⟨⟨⟨⟨⟨⟨⟨-, -⟩, rfl⟩, -⟩, -⟩, hpow⟩, -⟩, -⟩ := htB
     obtain ⟨hMF, -⟩ := hM.mod t ht _ _ _ _ _ _ _ _ _ hbt
-    have hrf : ir.valueField r = real.macField := by
-      unfold powersB at hpow
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hpow
-      exact hpow.1.1.2
-    exact ⟨_, hrf ▸ hMF⟩
+    exact ⟨_, valueField_of_macWeightsB hpow ▸ hMF⟩
   · cases htB
 
 /-- **The target's bits are not a constant** (`targetBitsB`). -/
@@ -1049,7 +1105,7 @@ theorem targetBitsB_field {tb d tag : ℕ} (h : ir.targetBitsB tb d tag = true) 
 of the check's operand with its blind (`MACRows.maskedMAC_eq_of_unpack`). No bound on the
 accumulator enters: the tail's realization (one group or grouped) proves its congruence over the
 integers. `hM` is a property of the model (`Interp.MacModel`). -/
-theorem macFieldCheckAt_of_odd (hwf : ir.WellFormed) (hI : I.Registered ir)
+theorem checkA_of_odd (hwf : ir.WellFormed) (hI : I.Registered ir)
     (hL : I.Lawful ir primeNodes) (hM : I.MacModel ir) (e : ir.Env I)
     {pid d b : ℕ}
     {z : Expr} {real : MacRealization} (hd : d < ir.domains.length)
@@ -1063,8 +1119,8 @@ theorem macFieldCheckAt_of_odd (hwf : ir.WellFormed) (hI : I.Registered ir)
       if ir.evalWith (ir.reader e) d z i = 1 then 1 else 0)
     {t : ℕ} (ht : t < ir.predicates.length) (htB : ir.macTailAtB pid d z b real t = true)
     (hT : ir.HoldsWith (ir.reader e) (ir.predicate t).body) :
-    ir.MacFieldCheckAt e real (fun c => ir.macChunkA (ir.reader e) real.macField d z real.width c)
-      (ir.macBlindTag (ir.reader e) real.macField b real.width) := by
+    MAC.sharedWitnessMAC (ir.chunksA e d z real) (ir.macKeyVec e real) + macBlindTag e real b =
+      macTagMsg e real := by
   obtain ⟨hpch, -, -, -⟩ := modData hwf hI hL hd h2
   have hdF := domainField_lt hwf hd
   have htag' := htag
@@ -1083,10 +1139,7 @@ theorem macFieldCheckAt_of_odd (hwf : ir.WellFormed) (hI : I.Registered ir)
     split at hcm
     · simp only [decide_eq_true_eq] at hcm
       obtain ⟨hMF, htf⟩ := hM.mod t ht _ _ _ _ _ _ _ _ _ hbt
-      have hrf : ir.valueField r = real.macField := by
-        unfold powersB at hpow
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hpow
-        exact hpow.1.1.2
+      have hrf : ir.valueField r = real.macField := valueField_of_macWeightsB hpow
       rw [hrf] at hMF
       have := hMF.charTwo
       obtain ⟨B, hunp, heB⟩ := hMF.basis
@@ -1096,22 +1149,21 @@ theorem macFieldCheckAt_of_odd (hwf : ir.WellFormed) (hI : I.Registered ir)
         exact h1.symm
       set L : Expr := .add (.leaf b) (.apply (.macConv r real.width real.chunks taps) z) with hLdef
       set rd := ir.reader e with hrd
-      set β : (I real.macField).K := castElt (e.chal real.key 0) with hβ
       set Tval : (I real.macField).K := castElt (e.late real.tag 0 + e.asg.pad real.tag 0)
         with hTv
       set W : MACRows.Wit (I (ir.domainField d)).K real.width real.chunks :=
         (0, fun j => ir.evalWith rd d (.leaf b) j, fun c j => ir.evalWith rd d z (c * real.width + j))
         with hW
       have hrb : ∀ c : Fin real.chunks, NamedOp.macRb ir rd r real.width c =
-          Conv.bitsNat B.toMACBasis (β ^ ((c : ℕ) + 1)) := by
+          Conv.bitsNat B.toMACBasis (ir.macKeyVec e real c) := by
         intro c
         funext j
-        have hpw := reader_powers hL e hmf (by rw [hch2]; omega) hpow c.2
-        rw [← hrd, ← hβ] at hpw
+        have hpw := reader_macWeights hL e hmf (by rw [hch2]; omega) hpow c
+        rw [← hrd] at hpw
         simp only [NamedOp.macRb, Conv.bitsNat, hunp, ← hpw, toNat_castElt_of_eq hrf]
       -- the tail's left side on the integers is the integer accumulator
       have hacc : ∀ m : Fin real.width, ir.evalIntWith rd d L m =
-          (MACRows.accumulatorNat taps.toFinset B.toMACBasis β W m : ℤ) := by
+          (MACRows.accumulatorNat taps.toFinset B.toMACBasis (ir.macKeyVec e real) W m : ℤ) := by
         intro m
         have hbm : ir.intOf rd b m = if ir.evalWith rd d (.leaf b) m = 1 then 1 else 0 := by
           rw [hbI m (by rw [hbsz]; exact m.2)]
@@ -1142,7 +1194,7 @@ theorem macFieldCheckAt_of_odd (hwf : ir.WellFormed) (hI : I.Registered ir)
           split_ifs <;> simp
       -- each bit of the target is the parity of the integer accumulator
       have hparity : ∀ m : Fin real.width, (B.unpack Tval m ↔
-          MACRows.accumulatorNat taps.toFinset B.toMACBasis β W m % 2 = 1) := by
+          MACRows.accumulatorNat taps.toFinset B.toMACBasis (ir.macKeyVec e real) W m % 2 = 1) := by
         intro m
         have hm : (m : ℕ) < ir.exprLen L := by
           show (m : ℕ) < (ir.value b).size
@@ -1162,7 +1214,7 @@ theorem macFieldCheckAt_of_odd (hwf : ir.WellFormed) (hI : I.Registered ir)
         rw [hunp, hTv, toNat_castElt_of_eq htagf, ← hbtiff]
         obtain ⟨q, hq⟩ := h2d
         omega
-      exact macFieldCheckAt_of_maskedMAC B heB hbf hlen (MACRows.maskedMAC_eq_of_unpack B hparity)
+      exact checkA_of_maskedMAC B heB hbf hlen (MACRows.maskedMAC_eq_of_unpack B hparity)
     · simp at hcm
   · cases htB
 
@@ -1264,7 +1316,7 @@ bits, each accumulator entry computed in the field is the cast of the integer ac
 characteristic `2` is its parity; so the blind reads bits, each bit of `T` is the parity of the
 integer accumulator, and `T` is the masked MAC of the check's operand with its blind
 (`MACRows.maskedMAC_eq_of_unpack`). `hM` is a property of the model (`Interp.MacModel`). -/
-theorem macFieldCheckAt_of_two (hI : I.Registered ir) (hwf : ir.WellFormed)
+theorem checkA_of_two (hI : I.Registered ir) (hwf : ir.WellFormed)
     (hL : I.Lawful ir primeNodes) (hM : I.MacModel ir) (e : ir.Env I) {pid d b : ℕ}
     {z : Expr} {real : MacRealization} (hd : d < ir.domains.length)
     (hlen : ir.exprLen z = real.chunks * real.width) (hmf : real.macField < ir.fields.length)
@@ -1274,8 +1326,8 @@ theorem macFieldCheckAt_of_two (hI : I.Registered ir) (hwf : ir.WellFormed)
       ir.evalWith (ir.reader e) d z i = 1)
     {t : ℕ} (ht : t < ir.predicates.length) (htB : ir.macTailTwoB pid d z b real t = true)
     (hT : ir.HoldsWith (ir.reader e) (ir.predicate t).body) :
-    ir.MacFieldCheckAt e real (fun c => ir.macChunkA (ir.reader e) real.macField d z real.width c)
-      (ir.macBlindTag (ir.reader e) real.macField b real.width) := by
+    MAC.sharedWitnessMAC (ir.chunksA e d z real) (ir.macKeyVec e real) + macBlindTag e real b =
+      macTagMsg e real := by
   have hdF := domainField_lt hwf hd
   have htag' := htag
   unfold macTagB at htag'
@@ -1291,10 +1343,7 @@ theorem macFieldCheckAt_of_two (hI : I.Registered ir) (hwf : ir.WellFormed)
     have hz'' := Expr.eq_of_beq hz'
     subst d' b' w nch z'
     obtain ⟨hMF, htf⟩ := hM.two t ht _ _ _ _ _ _ _ _ _ hbt
-    have hrf : ir.valueField r = real.macField := by
-      unfold powersB at hpow
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hpow
-      exact hpow.1.1.2
+    have hrf : ir.valueField r = real.macField := valueField_of_macWeightsB hpow
     rw [hrf] at hMF
     have := hMF.charTwo
     obtain ⟨B, hunp, heB⟩ := hMF.basis
@@ -1308,22 +1357,21 @@ theorem macFieldCheckAt_of_two (hI : I.Registered ir) (hwf : ir.WellFormed)
       rwa [hc2] at this
     have h01 : (1 : (I (ir.domainField d)).K) ≠ 0 := one_ne_zero
     set rd := ir.reader e with hrd
-    set β : (I real.macField).K := castElt (e.chal real.key 0) with hβ
     set Tval : (I real.macField).K := castElt (e.late real.tag 0 + e.asg.pad real.tag 0)
       with hTv
     set W : MACRows.Wit (I (ir.domainField d)).K real.width real.chunks :=
       (0, fun j => ir.evalWith rd d (.leaf b) j, fun c j => ir.evalWith rd d z (c * real.width + j))
       with hW
     have hrb : ∀ c : Fin real.chunks, NamedOp.macRb ir rd r real.width c =
-        Conv.bitsNat B.toMACBasis (β ^ ((c : ℕ) + 1)) := by
+        Conv.bitsNat B.toMACBasis (ir.macKeyVec e real c) := by
       intro c
       funext j
-      have hpw := reader_powers hL e hmf (by rw [hch2]; omega) hpow c.2
-      rw [← hrd, ← hβ] at hpw
+      have hpw := reader_macWeights hL e hmf (by rw [hch2]; omega) hpow c
+      rw [← hrd] at hpw
       simp only [NamedOp.macRb, Conv.bitsNat, hunp, ← hpw, toNat_castElt_of_eq hrf]
     -- the integer sum of the convolution
     set N : Fin real.width → ℕ := fun m => ∑ c : Fin real.chunks,
-      Conv.applyConv taps.toFinset (Conv.bitsNat B.toMACBasis (β ^ ((c : ℕ) + 1)))
+      Conv.applyConv taps.toFinset (Conv.bitsNat B.toMACBasis (ir.macKeyVec e real c))
         (fun j => if ir.evalWith rd d z (c * real.width + j) = 1 then 1 else 0) m with hN
     -- the convolution computed in the field is the cast of the integer sum
     have hconv : ∀ m : Fin real.width,
@@ -1358,7 +1406,7 @@ theorem macFieldCheckAt_of_two (hI : I.Registered ir) (hwf : ir.WellFormed)
       rfl
     -- each bit of the target is the parity of the integer accumulator
     have hparity : ∀ m : Fin real.width, (B.unpack Tval m ↔
-        MACRows.accumulatorNat taps.toFinset B.toMACBasis β W m % 2 = 1) := by
+        MACRows.accumulatorNat taps.toFinset B.toMACBasis (ir.macKeyVec e real) W m % 2 = 1) := by
       intro m
       have hm : (m : ℕ) < ir.exprLen (.add (.leaf b) (.apply (.macConv r real.width real.chunks
           taps) z)) := by
@@ -1383,13 +1431,13 @@ theorem macFieldCheckAt_of_two (hI : I.Registered ir) (hwf : ir.WellFormed)
       have hind : (if ir.evalWith rd d (.leaf b) m = 1 then 1 else 0) = (bt + N m) % 2 := by
         rw [hbm]
         rcases Nat.mod_two_eq_zero_or_one (bt + N m) with h | h <;> rw [h] <;> simp [h01.symm]
-      have hacc : MACRows.accumulatorNat taps.toFinset B.toMACBasis β W m =
+      have hacc : MACRows.accumulatorNat taps.toFinset B.toMACBasis (ir.macKeyVec e real) W m =
           (bt + N m) % 2 + N m := by
         rw [← hind]
         rfl
       rw [hunp, hTv, toNat_castElt_of_eq htagf, ← hbtiff, hacc]
       omega
-    exact macFieldCheckAt_of_maskedMAC B heB hbf hlen (MACRows.maskedMAC_eq_of_unpack B hparity)
+    exact checkA_of_maskedMAC B heB hbf hlen (MACRows.maskedMAC_eq_of_unpack B hparity)
   · cases htB
 
 /-- **Equal chunks of bits in the checks over two fields of characteristic other than `2`'s MAC field give the
@@ -1409,7 +1457,7 @@ theorem crossHolds_of_chunksA (hL : I.Lawful ir primeNodes) {rd : ir.Valuation I
     (heB : ∀ j, B.e j = (I real.macField).decode 2 ^ (j : ℕ))
     (hch : ∀ c : Fin real.chunks, ir.macChunkA rd real.macField dx x real.width c =
       ir.macChunkA rd real.macField dy y real.width c) :
-    ir.HoldsWith rd (.cross dx x dy y k real) := by
+    ir.HoldsWith rd (.cross ⟨dx, x, dy, y, k, real⟩) := by
   have hone1 : ∀ {a : ℕ}, a < ir.fields.length → 1 < ir.charOf a → (I a).toNat 1 = 1 :=
     fun ha h1 => by simpa using hL.toNat_natCast _ ha 1 h1
   have hzero0 : ∀ {a : ℕ}, a < ir.fields.length → 1 < ir.charOf a → (I a).toNat 0 = 0 :=
@@ -1452,7 +1500,7 @@ theorem crossHolds_of_chunksA (hL : I.Lawful ir primeNodes) {rd : ir.Valuation I
 theorem macTailAtB_not_cross {pid d t b : ℕ} {z : Expr} {real : MacRealization}
     (h : ir.macTailAtB pid d z b real t = true) {dx' dy' : ℕ} {x' y' : Expr}
     {k' : CrossKind} {real' : MacRealization} :
-    (ir.predicate t).body ≠ .cross dx' x' dy' y' k' real' := fun hb => by
+    (ir.predicate t).body ≠ .cross ⟨dx', x', dy', y', k', real'⟩ := fun hb => by
   unfold macTailAtB at h
   rw [hb] at h
   simp at h
@@ -1461,18 +1509,73 @@ theorem macTailAtB_not_cross {pid d t b : ℕ} {z : Expr} {real : MacRealization
 theorem macTailTwoB_not_cross {pid d t b : ℕ} {z : Expr} {real : MacRealization}
     (h : ir.macTailTwoB pid d z b real t = true) {dx' dy' : ℕ} {x' y' : Expr}
     {k' : CrossKind} {real' : MacRealization} :
-    (ir.predicate t).body ≠ .cross dx' x' dy' y' k' real' := fun hb => by
+    (ir.predicate t).body ≠ .cross ⟨dx', x', dy', y', k', real'⟩ := fun hb => by
   unfold macTailTwoB at h
   rw [hb] at h
   simp at h
 
+/-- **A field of the program has characteristic above `1`**: a finite field's characteristic is
+prime (`CharP.char_is_prime`). -/
+theorem one_lt_charOf (hI : I.Registered ir) {f : ℕ} (hf : f < ir.fields.length) :
+    1 < ir.charOf f := by
+  have := charP_field hI hf
+  exact (CharP.char_is_prime (I f).K (ir.field f).characteristic).one_lt
+
+/-- **A binary MAC field of the program has characteristic `2`**
+(`FieldInterp.MacFieldOk.charTwo`). -/
+theorem charOf_eq_two_of_macFieldOk (hI : I.Registered ir) {f w : ℕ} {taps : Finset ℕ}
+    (hf : f < ir.fields.length) (h : I.MacFieldOk f w taps) : ir.charOf f = 2 := by
+  have := h.charTwo
+  have h1 := hI.ringChar _ hf
+  rw [ringChar.eq (I f).K 2, hI.characteristic _ hf] at h1
+  exact h1.symm
+
+/-- **A MAC's tag is a late value** (`macTagB`). -/
+theorem late_of_macTagB {real : MacRealization} (h : ir.macTagB real = true) :
+    (ir.value real.tag).kind = .late := by
+  unfold macTagB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  revert h
+  cases (ir.value real.tag).kind <;> simp
+
+/-- **A leaf of a value of field `f` is an expression of field `f`.** -/
+theorem exprOk_leaf {f b : ℕ} (hb : b < ir.values.length) (hf : ir.valueField b = f) :
+    ir.ExprOk f (.leaf b) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp [exprNodes, closure, Expr.directNodes, Expr.fieldNodes, Expr.pubNodes, Expr.refs,
+      exprShapeOk, hb, hf]
+
+/-- **The `x` operand of a cross-field `equal`** of a well-formed program is an expression of its
+domain. -/
+theorem CrossAt.operand_x (hwf : ir.WellFormed) {pid : ℕ} {c : CrossPred} (h : ir.CrossAt pid c) :
+    c.dx < ir.domains.length ∧ ir.ExprOk (ir.domainField c.dx) c.x := by
+  have hp := hwf.predicates _ (predicate_mem h.lt)
+  rw [h.body] at hp
+  rcases c with ⟨dx, x, dy, y, k, real⟩
+  exact hp.1 (dx, x) (by simp [PredBody.exprs])
+
+/-- **The `y` operand of a cross-field `equal`** of a well-formed program is an expression of its
+domain. -/
+theorem CrossAt.operand_y (hwf : ir.WellFormed) {pid : ℕ} {c : CrossPred} (h : ir.CrossAt pid c) :
+    c.dy < ir.domains.length ∧ ir.ExprOk (ir.domainField c.dy) c.y := by
+  have hp := hwf.predicates _ (predicate_mem h.lt)
+  rw [h.body] at hp
+  rcases c with ⟨dx, x, dy, y, k, real⟩
+  exact hp.1 (dy, y) (by simp [PredBody.exprs])
+
+/-- **A hosted MAC's tail predicate is a predicate of the program** (`macTailB`). -/
+theorem macTailB_lt {pid q : ℕ} {c : CrossPred} {t : HostedTail}
+    (h : ir.macTailB pid c t q = true) : q < ir.predicates.length := by
+  unfold macTailB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1
+
 /-- **The tail of a hosted MAC is the tail of the check over `y`'s field, of odd characteristic**, at
-its operand: `y` padded by zeros (`PadsTo`), checked by `macTailAtB` at the blind,
-`real.blind = some b`. -/
-theorem macTailB_pad {pid dy t b : ℕ} {y : Expr} {real : MacRealization}
-    (hb : real.blind = some b) (h : ir.macTailB pid dy y real t = true) :
-    ∃ z', ir.zeroPadB (ir.domainField dy) (real.chunks * real.width) z' y = true ∧
-      ir.macTailAtB pid dy z' b real t = true := by
+its operand: `y` padded by zeros (`PadsTo`), checked by `macTailAtB` at the blind `b`. -/
+theorem macTailB_pad {pid q : ℕ} {c : CrossPred} {t : HostedTail}
+    (h : ir.macTailB pid c t q = true) :
+    ∃ z', ir.zeroPadB (ir.domainField c.dy) (c.real.chunks * c.real.width) z' c.y = true ∧
+      ir.macTailAtB pid c.dy z' t.blind c.real q = true := by
   unfold macTailB at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hlt, hrole⟩, h⟩ := h
@@ -1480,7 +1583,6 @@ theorem macTailB_pad {pid dy t b : ℕ} {y : Expr} {real : MacRealization}
   · rename_i d b' r w nch taps y' tb real' hbt
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨hd, hb'⟩, hw⟩, hnch⟩, hpad⟩, hpow⟩, htb⟩, hcm⟩ := h
-    rw [hb, Option.some.injEq] at hb'
     refine ⟨y', hpad, ?_⟩
     unfold macTailAtB
     simp only [hlt, decide_true, hrole, Bool.true_and, hbt, hd, hb', hw, hnch, Expr.beq_self,
@@ -1489,83 +1591,125 @@ theorem macTailB_pad {pid dy t b : ℕ} {y : Expr} {real : MacRealization}
     exact hcm
   · cases h
 
-/-- **The blind of a hosted MAC is the blind of the check over `y`'s field** (`macBlindB` at
-`real.blind = some b`). -/
-theorem macBlindAtB_of_macBlindB {dy b : ℕ}
-    {real : MacRealization} (hb : real.blind = some b)
-    (h : ir.macBlindB L dy real = true) : ir.macBlindAtB L dy b real = true := by
-  unfold macBlindB at h
-  rw [hb] at h
-  exact h
+/-- **A hosted MAC is hosted by `x`'s domain** (`TailRealization.hostedByX`). -/
+theorem MacHostedCore.tail_hosted {pid : ℕ} {c : CrossPred} {t : HostedTail}
+    (h : ir.MacHostedCore pid c t) : c.real.hosted = true := by
+  simp [MacRealization.hosted, h.tail, TailRealization.hostedByX]
 
-/-- **A hosted MAC's interval-free shape** (`MacShapeOk` but its intervals and its tail, which a
-derivation states as facts). -/
-structure MacHostedCore (pid dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) (k : CrossKind)
-    (real : MacRealization) : Prop where
-  width : k.width = 1
-  pos : 0 < real.width
-  field : real.macField < ir.fields.length
-  hField : ir.domainField dx = real.macField
-  key : ir.macKeyB pid real = true
-  tag : ir.macTagB real = true
-  lenX : ir.exprLen x ≤ real.chunks * real.width
-  lenY : ir.exprLen y = ir.exprLen x
-  before : ir.macReadsBeforeB x y real = true
-  char : 2 < ir.charOf (ir.domainField dy)
-  half : ir.macHalfB pid dx x real = true
-  noBlindX : real.blindX = none
+/-- **`MacCommon` is checked** (`macCommonB`). -/
+theorem macCommonB_of_common {pid : ℕ} {c : CrossPred} (h : ir.MacCommon pid c) :
+    ir.macCommonB pid c = true := by
+  unfold macCommonB macBlindsBeforeB
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
+  exact ⟨⟨⟨⟨⟨⟨h.bits, h.widthPos⟩, h.field⟩, h.key⟩, h.tag⟩, h.operands⟩, h.blinds⟩
 
-theorem MacHostedCore.of_B {pid dx : ℕ} {x : Expr} {dy : ℕ} {y : Expr} {k : CrossKind}
-    {real : MacRealization} (h : ir.macHostedCoreB pid dx x dy y k real = true) :
-    ir.MacHostedCore pid dx x dy y k real := by
-  simp only [macHostedCoreB, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩
+/-- **`MacHosted` is checked** (`macHostedB`). -/
+theorem macHostedB_of_hosted {pid : ℕ} {c : CrossPred} (h : ir.MacHosted pid c) :
+    ir.macHostedB pid c = true := by
+  unfold macHostedB
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨⟨⟨⟨macCommonB_of_common h.toMacCommon, h.hostField⟩, h.lenX⟩, h.lenY⟩, h.half⟩
 
-theorem MacShapeOk.core {pid dx : ℕ} {x : Expr} {dy : ℕ} {y : Expr} {k : CrossKind}
-    {real : MacRealization} (h : ir.MacShapeOk primeNodes pid dx x dy y k real) :
-    ir.MacHostedCore pid dx x dy y k real :=
-  ⟨h.width, h.pos, h.field, h.hField, h.key, h.tag, h.lenX, h.lenY, h.before, h.char, h.half,
-    h.noBlindX⟩
+/-- **`macCommonB` is sound for `MacCommon`.** -/
+theorem MacCommon.of_B {pid : ℕ} {c : CrossPred} (h : ir.macCommonB pid c = true) :
+    ir.MacCommon pid c := by
+  unfold macCommonB macBlindsBeforeB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := h
+  exact
+    { bits := h1, widthPos := h2, field := h3, key := h4, tag := h5, operands := h6
+      blinds := h7 }
 
-theorem macHostedCoreB_of_core {pid dx : ℕ} {x : Expr} {dy : ℕ} {y : Expr} {k : CrossKind}
-    {real : MacRealization} (h : ir.MacHostedCore pid dx x dy y k real) :
-    ir.macHostedCoreB pid dx x dy y k real = true := by
-  simp only [macHostedCoreB, Bool.and_eq_true, decide_eq_true_eq]
-  exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h.width, h.pos⟩, h.field⟩, h.hField⟩, h.key⟩, h.tag⟩, h.lenX⟩, h.lenY⟩,
-    h.before⟩, h.char⟩, h.half⟩, h.noBlindX⟩
+/-- **`macHostedB` is sound for `MacHosted`.** -/
+theorem MacHosted.of_B {pid : ℕ} {c : CrossPred} (h : ir.macHostedB pid c = true) :
+    ir.MacHosted pid c := by
+  unfold macHostedB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  exact { toMacCommon := MacCommon.of_B h1, hostField := h2, lenX := h3, lenY := h4, half := h5 }
 
-/-- **A two-tail MAC's interval-free shape** (`MacTwoTailOk` but its checks over the two fields). -/
-structure MacTwoCore (pid : ℕ) (x y : Expr) (k : CrossKind) (real : MacRealization) : Prop where
-  width : k.width = 1
-  pos : 0 < real.width
-  field : real.macField < ir.fields.length
-  key : ir.macKeyB pid real = true
-  tag : ir.macTagB real = true
-  noH : real.hPredicate = none
-  lenX : ir.exprLen x = real.chunks * real.width
-  lenY : ir.exprLen y = real.chunks * real.width
-  before : ir.macReadsBeforeB x y real = true
+/-- **A checked hosted MAC at its hosted tail `t` has its interval-free shape.** -/
+theorem MacHostedCore.of_B {pid : ℕ} {c : CrossPred} {t : HostedTail}
+    (ht : c.real.tail = .hosted t) (h : ir.macHostedCoreB pid c = true) :
+    ir.MacHostedCore pid c t := by
+  unfold macHostedCoreB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact { toMacHosted := MacHosted.of_B h.1, tail := ht, char := h.2 }
 
-theorem MacTwoCore.of_B {pid : ℕ} {x y : Expr} {k : CrossKind} {real : MacRealization}
-    (h : ir.macTwoCoreB pid x y k real = true) : ir.MacTwoCore pid x y k real := by
-  simp only [macTwoCoreB, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
+/-- **A hosted MAC's interval-free shape is checked.** -/
+theorem macHostedCoreB_of_core {pid : ℕ} {c : CrossPred} {t : HostedTail}
+    (h : ir.MacHostedCore pid c t) : ir.macHostedCoreB pid c = true := by
+  unfold macHostedCoreB
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨macHostedB_of_hosted h.toMacHosted, h.char⟩
 
-theorem MacTwoTailOk.core {pid dx : ℕ} {x : Expr} {dy : ℕ} {y : Expr} {k : CrossKind}
-    {real : MacRealization} {bx b : ℕ} (h : ir.MacTwoTailOk primeNodes pid dx x dy y k real bx b) :
-    ir.MacTwoCore pid x y k real :=
-  ⟨h.width, h.pos, h.field, h.key, h.tag, h.noH, h.lenX, h.lenY, h.before⟩
+/-- **A checked two-tail MAC at its two-tail `t` has its interval-free shape.** -/
+theorem MacTwoCore.of_B {pid : ℕ} {c : CrossPred} {t : TwoTail}
+    (ht : c.real.tail = .twoTail t) (h : ir.macTwoCoreB pid c = true) :
+    ir.MacTwoCore pid c t := by
+  unfold macTwoCoreB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  exact { toMacCommon := MacCommon.of_B h1, tail := ht, noH := h2, lenX := h3, lenY := h4 }
 
-theorem macTwoCoreB_of_core {pid : ℕ} {x y : Expr} {k : CrossKind} {real : MacRealization}
-    (h : ir.MacTwoCore pid x y k real) : ir.macTwoCoreB pid x y k real = true := by
-  simp only [macTwoCoreB, Bool.and_eq_true, decide_eq_true_eq]
-  exact ⟨⟨⟨⟨⟨⟨⟨⟨h.width, h.pos⟩, h.field⟩, h.key⟩, h.tag⟩, h.noH⟩, h.lenX⟩, h.lenY⟩, h.before⟩
+/-- **A two-tail MAC's interval-free shape is checked.** -/
+theorem macTwoCoreB_of_core {pid : ℕ} {c : CrossPred} {t : TwoTail}
+    (h : ir.MacTwoCore pid c t) : ir.macTwoCoreB pid c = true := by
+  unfold macTwoCoreB
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨⟨⟨macCommonB_of_common h.toMacCommon, h.noH⟩, h.lenX⟩, h.lenY⟩
+
+/-- **A checked modular MAC at its modular tail `t` has its interval-free shape.** -/
+theorem MacModularCore.of_B {pid : ℕ} {c : CrossPred} {t : ModularTail}
+    (ht : c.real.tail = .modular t) (h : ir.macModularCoreB pid c t = true) :
+    ir.MacModularCore pid c t := by
+  unfold macModularCoreB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h
+  exact
+    { toMacHosted := MacHosted.of_B h1, tail := ht, chunksPos := h2
+      tailOk := ModularTailOk.of_B h3 }
+
+/-- **A modular MAC's interval-free shape is checked.** -/
+theorem macModularCoreB_of_core {pid : ℕ} {c : CrossPred} {t : ModularTail}
+    (h : ir.MacModularCore pid c t) : ir.macModularCoreB pid c t = true := by
+  unfold macModularCoreB
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨⟨macHostedB_of_hosted h.toMacHosted, h.chunksPos⟩, modularTailB_of_ok h.tailOk⟩
+
+variable (ir) in
+/-- **The operand conditions of a MAC** (`macOperandsB`): every value its operands `x` and `y`
+read is fixed before its key, and is not the key (`ReadsBefore`). -/
+structure MacOperands (x y : Expr) (real : MacRealization) : Prop where
+  /-- The values `x` reads. -/
+  readsX : ∀ v ∈ ir.exprNodes x, ir.ReadsBefore real.key v
+  /-- The values `y` reads. -/
+  readsY : ∀ v ∈ ir.exprNodes y, ir.ReadsBefore real.key v
+
+/-- **`macOperandsB` decides the operand conditions** of a cross-field `equal` of the
+program. -/
+theorem MacOperands.of_B (hwf : ir.WellFormed) {pid : ℕ} {c : CrossPred} (hc : ir.CrossAt pid c)
+    (h : ir.macOperandsB c.x c.y c.real = true) : ir.MacOperands c.x c.y c.real := by
+  have href := hwf.bodyRefsOk (predicate_mem hc.lt)
+  rw [hc.body] at href
+  rcases c with ⟨dx, x, dy, y, k, real⟩
+  have hrx : ∀ k ∈ x.refs, k < ir.exprs.length := href (dx, x) (by simp [PredBody.exprs])
+  have hry : ∀ k ∈ y.refs, k < ir.exprs.length := href (dy, y) (by simp [PredBody.exprs])
+  simp only [macOperandsB, List.all_eq_true, List.mem_append] at h
+  exact ⟨fun v hv => (readsBeforeB_iff hwf _ v).1
+      (h v (.inl ((mem_nodesOf hwf.refsOrdered hrx v).2 hv))),
+    fun v hv => (readsBeforeB_iff hwf _ v).1
+      (h v (.inr ((mem_nodesOf hwf.refsOrdered hry v).2 hv)))⟩
+
+/-- **`macBlindsBeforeB` decides that a tail's blinds read only what is fixed before the
+MAC's key.** -/
+theorem readsBefore_of_macBlindsBeforeB (hwf : ir.WellFormed) {real : MacRealization}
+    (h : ir.macBlindsBeforeB real = true) :
+    ∀ b ∈ real.tail.blinds, ir.ReadsBefore real.key b :=
+  fun b hb => (readsBeforeB_iff hwf _ b).1 (List.all_eq_true.1 h b hb)
 
 /-- **The H predicate of a MAC is a field `equal` of the program** (`macHPredB`). -/
-theorem macHPredB_pred {pid dx : ℕ} {x : Expr} {real : MacRealization} {p : ℕ}
-    (hp : ir.macHPredB pid dx x real p = true) :
+theorem macHPredB_pred {pid : ℕ} {c : CrossPred} {p : ℕ} (hp : ir.macHPredB pid c p = true) :
     p < ir.predicates.length ∧ (ir.predicate p).body.isEqual = true := by
   unfold macHPredB at hp
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hp
@@ -1577,290 +1721,260 @@ theorem macHPredB_pred {pid dx : ℕ} {x : Expr} {real : MacRealization} {p : �
     rfl
   · cases hp
 
-/-- **The MAC's soundness, hosted form, over the facts it reads**: the A operand `y` read within
-`[0, 1]` (`Bits01`), the blind `b` read as its indicator, the tail `t` (`macTailB`) holding, and
-the H half (`hH`, or the H predicate holding, `hHp`); see `crossHolds_or_macBad`. -/
-theorem crossHolds_or_macBad_named (hwf : ir.WellFormed) (hI : I.Registered ir)
-    (hL : I.Lawful ir primeNodes) (hM : I.MacModel ir) (e : ir.Env I) {pid dx : ℕ} {x : Expr}
-    {dy : ℕ} {y : Expr} {k : CrossKind} {real : MacRealization} (hpid : pid < ir.predicates.length)
-    (hb : (ir.predicate pid).body = .cross dx x dy y k real)
-    (hok : ir.MacHostedCore pid dx x dy y k real) {b : ℕ} (hbl : real.blind = some b)
-    (hbf : ir.valueField b = ir.domainField dy) (hbsz : (ir.value b).size = real.width)
-    (hy01 : Bits01 ir (ir.reader e) dy y)
-    (hbI : ∀ i < (ir.value b).size, ir.intOf (ir.reader e) b i =
-      if (castElt (ir.reader e b i) : (I (ir.domainField dy)).K) = 1 then 1 else 0)
-    {t : ℕ} (ht : t < ir.predicates.length) (htB : ir.macTailB pid dy y real t = true)
-    (hT : ir.HoldsWith (ir.reader e) (ir.predicate t).body)
-    (hH : real.hPredicate = none →
-      ir.MacHHoldsAt (ir.reader e) dx x real (castElt (e.chal real.key 0)))
-    (hHp : ∀ p, real.hPredicate = some p → ir.HoldsWith (ir.reader e) (ir.predicate p).body) :
-    ir.HoldsWith (ir.reader e) (.cross dx x dy y k real) ∨
-      (ir.macEvent e dx x dy y real).BadAt (castElt (e.chal real.key 0)) := by
-  have hpoX := hwf.predicates _ (predicate_mem hpid)
-  rw [hb] at hpoX
-  have hyok := hpoX.1 (dy, y) (by simp [PredBody.exprs])
-  have hdF := domainField_lt hwf hyok.1
-  have htagk : (ir.value real.tag).kind = .late := by
-    have h := hok.tag
-    unfold macTagB at h
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    revert h
-    cases (ir.value real.tag).kind <;> simp
-  obtain ⟨z', hpad, htB'⟩ := macTailB_pad hbl htB
+/-! ## The facts the soundness reads -/
+
+variable (ir I primeNodes) in
+/-- **The facts the MAC's theorems read of the program and its model**: well-formedness,
+registration and lawfulness of the interpretation, and the MAC model (`Interp.MacModel`, a
+property of the model). -/
+structure MacFacts : Prop where
+  /-- The program is well formed. -/
+  wf : ir.WellFormed
+  /-- The interpretation registers the program's fields. -/
+  registered : I.Registered ir
+  /-- The interpretation is lawful. -/
+  lawful : I.Lawful ir primeNodes
+  /-- The MAC model. -/
+  model : I.MacModel ir
+
+variable (ir) in
+/-- **The field `equal`s hold at the valuation `rd`**: what the MAC's soundness reads of `rd` (the
+H predicate, the modular rows and the carries' type predicate are field `equal`s). -/
+structure ValueFacts (rd : ir.Valuation I) : Prop where
+  /-- Every field `equal` holds. -/
+  equals : ∀ q < ir.predicates.length, (ir.predicate q).body.isEqual = true →
+    ir.HoldsWith rd (ir.predicate q).body
+
+variable (ir) in
+/-- **The valuation `rd` reads every constant as its decoded entries.** -/
+def ReadsConstants (rd : ir.Valuation I) : Prop :=
+  ∀ v es, (ir.value v).kind = .constant es →
+    ∀ i, rd v i = (I (ir.valueField v)).decode (es.getD i 0)
+
+variable (ir) in
+/-- **What a hosted MAC's soundness reads of the environment**: `y` and the blind read bits, one
+tail predicate `mod_2(blind + macConv(r)(y), bits(T))` holds, and the H half holds at the key
+vector where there is no H predicate. -/
+structure HostedTailHolds (e : ir.Env I) (pid : ℕ) (c : CrossPred) (t : HostedTail) : Prop where
+  /-- `y` reads bits. -/
+  yBits : Bits01 ir (ir.reader e) c.dy c.y
+  /-- The blind reads bits. -/
+  blindBits : Bits01 ir (ir.reader e) c.dy (.leaf t.blind)
+  /-- A tail predicate of the MAC holds. -/
+  tail : ∃ q, ir.macTailB pid c t q = true ∧ ir.HoldsWith (ir.reader e) (ir.predicate q).body
+  /-- The H half holds at the key vector, where there is no H predicate. -/
+  macH : c.real.hPredicate = none → ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)
+
+variable (ir) in
+/-- **What the check over one field of a MAC that no domain hosts reads of the environment**:
+one tail predicate of the check (`sideTailB`) holds, the operand `z` reads bits in the field, and
+at odd characteristic `z` and the blind `b` read bits on the integers too (`Bits01`). -/
+structure MacSideHolds (e : ir.Env I) (pid d : ℕ) (z : Expr) (b : ℕ) (real : MacRealization) :
+    Prop where
+  /-- A tail predicate of the check holds. -/
+  tail : ∃ q, ir.sideTailB pid d z b real q = true ∧
+    ir.HoldsWith (ir.reader e) (ir.predicate q).body
+  /-- `z` reads bits in the field. -/
+  bits : ∀ i < ir.exprLen z, ir.evalWith (ir.reader e) d z i = 0 ∨
+    ir.evalWith (ir.reader e) d z i = 1
+  /-- At odd characteristic, `z` and the blind read bits. -/
+  oddBits : 2 < ir.charOf (ir.domainField d) →
+    Bits01 ir (ir.reader e) d z ∧ Bits01 ir (ir.reader e) d (.leaf b)
+
+variable (ir) in
+/-- **What a two-tail MAC's soundness reads of the environment**: the check over `x`'s field and
+the check over `y`'s field (`MacSideHolds`). -/
+structure TwoTailHolds (e : ir.Env I) (pid : ℕ) (c : CrossPred) (t : TwoTail) : Prop where
+  /-- The check over `x`'s field. -/
+  x : ir.MacSideHolds e pid c.dx c.x t.blindX c.real
+  /-- The check over `y`'s field. -/
+  y : ir.MacSideHolds e pid c.dy c.y t.blind c.real
+
+/-! ## Soundness, per tail -/
+
+/-- **The H half of a hosted MAC holds at the key vector**: by the compiler's own circuit
+(`hnone`), or by the H predicate `<mac>.H` of the checked shape, which holds (`hsome`;
+`macHHolds_of_pred`). -/
+theorem MacHosted.macH (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ} {c : CrossPred}
+    (h : ir.MacHosted pid c) (hMF : ∃ taps : Finset ℕ, I.MacFieldOk c.real.macField c.real.width taps)
+    (hnone : c.real.hPredicate = none → ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real))
+    (hsome : ∀ q, c.real.hPredicate = some q → ir.HoldsWith (ir.reader e) (ir.predicate q).body) :
+    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real) := by
+  obtain ⟨taps, hMF⟩ := hMF
+  have hhalf := h.half
+  unfold macHalfB at hhalf
+  revert hhalf
+  cases hhp : c.real.hPredicate with
+  | none => exact fun _ => hnone hhp
+  | some q =>
+    exact fun hq => macHHolds_of_pred F.wf.refsOrdered F.registered F.lawful e (hsome q hhp) hq
+      h.hostField h.field h.tag hMF.decodePow
+
+/-- **A hosted MAC's agreeing chunks give the cross-field `equal`**: where `y` reads bits and its
+characteristic exceeds `2`, chunks of `x` equal to those of `y` make the operands' readings
+agree. -/
+theorem MacHosted.holds_of_chunks (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ}
+    {c : CrossPred} (hc : ir.CrossAt pid c) (h : ir.MacHosted pid c)
+    (hch : 2 < ir.charOf (ir.domainField c.dy)) (hy : Bits01 ir (ir.reader e) c.dy c.y)
+    (hMF : ∃ taps : Finset ℕ, I.MacFieldOk c.real.macField c.real.width taps)
+    (hagree : ir.chunksH e c = ir.chunksA e c.dy c.y c.real) :
+    ir.HoldsWith (ir.reader e) (.cross c) := by
+  obtain ⟨taps, hMF⟩ := hMF
+  obtain ⟨B, hunp, heB⟩ := hMF.basis
+  have hyok := hc.operand_y F.wf
+  refine crossHolds_of_chunks F.lawful h.hostField h.field (domainField_lt F.wf hyok.1)
+    (charOf_eq_two_of_macFieldOk F.registered h.field hMF) hch h.bits h.widthPos h.lenX h.lenY
+    (fun i hi => hy.bit hi) B.toMACBasis hunp ((heB _).trans (pow_zero _)) fun c' => ?_
+  have hc' := congrFun hagree c'
+  simp only [chunksH, chunksA, macChunkH, macChunkA] at hc'
+  simp only [MAC.pack]
+  convert hc' using 1
+  · refine Finset.sum_congr rfl fun i _ => ?_
+    rw [heB, mul_comm]
+  · refine Finset.sum_congr rfl fun i _ => ?_
+    rw [heB, mul_comm]
+
+/-- **A hosted MAC's checks give both sides' checks, over the facts they read**: `y` and the
+blind read bits, the tail predicate `q` holds, and the H half holds at the key vector. -/
+theorem MacHostedCore.sidesCheck (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ}
+    {c : CrossPred} {t : HostedTail} (hc : ir.CrossAt pid c) (h : ir.MacHostedCore pid c t)
+    (hbf : ir.valueField t.blind = ir.domainField c.dy)
+    (hbsz : (ir.value t.blind).size = c.real.width) (hy : Bits01 ir (ir.reader e) c.dy c.y)
+    (hb : Bits01 ir (ir.reader e) c.dy (.leaf t.blind)) {q : ℕ} (hq : ir.macTailB pid c t q = true)
+    (hT : ir.HoldsWith (ir.reader e) (ir.predicate q).body)
+    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)) :
+    ir.MacSidesCheck e c := by
+  have hyok := hc.operand_y F.wf
+  have hdF := domainField_lt F.wf hyok.1
+  obtain ⟨z', hpad, htB'⟩ := macTailB_pad hq
   have hKe : ∀ v es, (ir.value v).kind = .constant es → ∀ i,
       ir.reader e v i = (I (ir.valueField v)).decode (es.getD i 0) :=
     fun _ _ hk i => reader_of_constant e hk i
-  have hc0 : 0 < ir.charOf (ir.domainField dy) := by have := hok.char; omega
-  have hpz := padsTo_of_zeroPadB hwf.refsOrdered hI hL hKe hdF hc0 hpad
-  have hlz := hpz.1
-  have hz01 := bits01_of_padsTo hpz hy01
-  have hY := macFieldCheckAt_of_odd hwf hI hL hM e hyok.1 hlz hok.pos hok.field hok.tag
-    hok.char hbf hbsz hbI (fun i hi => hz01.ite hi) ht htB' hT
-  simp only [macChunkA_of_padsTo hpz] at hY
-  obtain ⟨taps, hMF⟩ := exists_macFieldOk_of_tailAt hM ht htB'
-  obtain ⟨B, hunp, heB⟩ := hMF.basis
-  -- the H half
-  have hHh : ir.MacHHoldsAt (ir.reader e) dx x real (castElt (e.chal real.key 0)) := by
-    have hhalf := hok.half
-    unfold macHalfB at hhalf
-    revert hhalf
-    cases hhp : real.hPredicate with
-    | none => exact fun _ => hH hhp
-    | some p =>
-      exact fun hp => macHHolds_of_pred hwf.refsOrdered hI hL e (hHp p hhp) hp hok.hField hok.field hok.tag
-        hMF.decodePow
-  have hch2 : ir.charOf real.macField = 2 := by
-    have := hMF.charTwo
-    have h1 := hI.ringChar _ hok.field
-    rw [ringChar.eq (I real.macField).K 2, hI.characteristic _ hok.field] at h1
-    exact h1.symm
-  rcases MacFieldCheckAt.binding (macFieldCheckAt_of_macH htagk hHh) hY with ⟨hch, -⟩ | hbad
-  · left
-    refine crossHolds_of_chunks hL hok.hField hok.field hdF hch2 hok.char hok.width hok.pos
-      hok.lenX hok.lenY
-        (fun i hi => hy01.bit hi)
-      B.toMACBasis hunp ((heB _).trans (pow_zero _)) fun c => ?_
-    have hc := congrFun hch c
-    simp only [macChunkH, macChunkA] at hc
-    simp only [MAC.pack]
-    convert hc using 1
-    · refine Finset.sum_congr rfl fun i _ => ?_
-      rw [heB, mul_comm]
-    · refine Finset.sum_congr rfl fun i _ => ?_
-      rw [heB, mul_comm]
-  · right
-    simp only [macEvent, hok.noBlindX, hbl, Option.getD_some]
-    exact hbad
+  have hc0 : 0 < ir.charOf (ir.domainField c.dy) := by have := h.char; omega
+  have hpz := padsTo_of_zeroPadB F.wf.refsOrdered F.registered F.lawful hKe hdF hc0 hpad
+  have hz01 := bits01_of_padsTo hpz hy
+  have hY := checkA_of_odd F.wf F.registered F.lawful F.model e hyok.1 hpz.1 h.widthPos h.field
+    h.tag h.char hbf hbsz (fun i hi => hb.leaf_ite hi) (fun i hi => hz01.ite hi)
+    (macTailB_lt hq) htB' hT
+  have hch : ir.chunksA e c.dy z' c.real = ir.chunksA e c.dy c.y c.real :=
+    funext fun i => macChunkA_of_padsTo hpz _ _ _
+  rw [hch] at hY
+  unfold MacSidesCheck
+  rw [macSides_hosted e h.tail]
+  exact ⟨checkH_of_macH (late_of_macTagB h.tag) hH, hY⟩
 
-/-- **The MAC's soundness, hosted form** (compiler/mac.h): for a cross-field `equal` with the MAC
-realization whose `x` domain hosts the MAC (`MacShapeOk`), where the H half holds (`MacHHoldsAt` at
-the key: by the compiler's own circuit, `hH`, or by the H predicate `<mac>.H`, a field `equal` of
-the leaf facts, `macHHolds_of_pred`) and the tail `mod_2` holds, either the cross-field `equal`
-holds (in the compiler's contract, `RealizedProgram.HoldsWith`: the H operand's Booleanity is the caller's)
-or the key is a root of the MAC's binding polynomial (`macEvent`). The tail gives `T` as the masked
-MAC of the A operand with the blind's tag (`macFieldCheckAt_of_odd`); the H half gives it as the masked
-MAC of the H operand with the tag's pad (`macFieldCheckAt_of_macH`); the two bind (`MacFieldCheckAt.binding`).
-`hM` is a property of the model (`Interp.MacModel`). -/
-theorem crossHolds_or_macBad (hwf : ir.WellFormed) (hI : I.Registered ir)
-    (hL : I.Lawful ir primeNodes) (hM : I.MacModel ir) (e : ir.Env I)
-    (hF : ir.LeafFacts (ir.reader e)) (hK : ir.ShiftFacts (ir.reader e)) {pid dx : ℕ} {x : Expr}
-    {dy : ℕ} {y : Expr} {k : CrossKind} {real : MacRealization} (hpid : pid < ir.predicates.length)
-    (hb : (ir.predicate pid).body = .cross dx x dy y k real)
-    (hok : ir.MacShapeOk primeNodes pid dx x dy y k real)
-    (htail : ∀ t < ir.predicates.length, ir.macTailB pid dy y real t = true →
-      ir.HoldsWith (ir.reader e) (ir.predicate t).body)
-    (hH : real.hPredicate = none →
-      ir.MacHHoldsAt (ir.reader e) dx x real (castElt (e.chal real.key 0))) :
-    ir.HoldsWith (ir.reader e) (.cross dx x dy y k real) ∨
-      (ir.macEvent e dx x dy y real).BadAt (castElt (e.chal real.key 0)) := by
-  have hpoX := hwf.predicates _ (predicate_mem hpid)
-  rw [hb] at hpoX
-  have hyok := hpoX.1 (dy, y) (by simp [PredBody.exprs])
-  obtain ⟨L, hLok, hblind, hbits⟩ := hok.ivls
-  obtain ⟨b, hbl⟩ : ∃ b, real.blind = some b := by
-    have h := hblind
-    unfold macBlindB at h
-    revert h
-    cases real.blind with
-    | none => simp
-    | some b => exact fun _ => ⟨b, rfl⟩
-  have hbl0 := macBlindAtB_of_macBlindB hbl hblind
-  have hbIv : IvlWithin (ir.exprIvl L (ir.domainField dy) (.leaf b)) 0 1 := by
-    unfold macBlindAtB at hbl0
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hbl0
-    exact hbl0.2
-  have hbl1 := hbl0
-  unfold macBlindAtB at hbl1
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hbl1
-  obtain ⟨⟨⟨-, hbf⟩, hbsz⟩, -⟩ := hbl1
-  obtain ⟨t, ht, htB⟩ := hok.tail
-  refine crossHolds_or_macBad_named hwf hI hL hM e hpid hb hok.core hbl hbf hbsz
-    (bits01_of_ivl hwf hI hL hF hK hLok hyok.1 hok.char hyok.2 hbits)
-    (fun i hi => intOf_eq_ite_of_leafIvl hwf hI hL hF hK hLok hbIv hi) ht htB (htail t ht htB) hH
-    fun p hp => ?_
-  have hh := hok.half
-  simp only [macHalfB, hp] at hh
-  obtain ⟨hpl, heq⟩ := macHPredB_pred hh
-  exact hF.equals p hpl heq
+/-- **The MAC field of a hosted MAC is a binary MAC field** of the MAC's width
+(`Interp.MacModel` at its tail predicate). -/
+theorem HostedTailHolds.macFieldOk (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ}
+    {c : CrossPred} {t : HostedTail} (hT : ir.HostedTailHolds e pid c t) :
+    ∃ taps : Finset ℕ, I.MacFieldOk c.real.macField c.real.width taps := by
+  obtain ⟨q, hq, -⟩ := hT.tail
+  obtain ⟨_, -, htB⟩ := macTailB_pad hq
+  exact exists_macFieldOk_of_tailAt F.model (macTailB_lt hq) htB
 
-/-- **What a MAC check over a field gives, for a MAC that no domain hosts**: its operand reads bits,
-its field has characteristic above `1`, it gives the target as the masked MAC of its operand
-with its blind (`MacFieldCheckAt`), and the MAC field is a binary MAC field of the MAC's width
-(`MacFieldOk`). -/
-structure MacFieldCheckFacts (e : ir.Env I) (d : ℕ) (z : Expr) (b : ℕ) (real : MacRealization) :
-    Prop where
-  /-- The operand reads bits. -/
-  bits : ∀ i < ir.exprLen z, ir.evalWith (ir.reader e) d z i = 0 ∨
-    ir.evalWith (ir.reader e) d z i = 1
-  /-- The field's characteristic exceeds `1`. -/
-  char : 1 < ir.charOf (ir.domainField d)
-  /-- The check gives the target. -/
-  side : ir.MacFieldCheckAt e real (fun c => ir.macChunkA (ir.reader e) real.macField d z real.width c)
-    (ir.macBlindTag (ir.reader e) real.macField b real.width)
-  /-- The MAC field is a binary MAC field of the MAC's width. -/
-  field : ∃ taps : Finset ℕ, I.MacFieldOk real.macField real.width taps
+/-- **A hosted MAC's checks give both sides' checks**: the H predicate, where the realization
+names one, is a field `equal` (`ValueFacts`). -/
+theorem MacHostedOk.sidesCheck (F : ir.MacFacts I primeNodes) {e : ir.Env I}
+    (hV : ir.ValueFacts (ir.reader e)) {pid : ℕ} {c : CrossPred} (hc : ir.CrossAt pid c)
+    {t : HostedTail} (hok : ir.MacHostedOk pid c t) (hT : ir.HostedTailHolds e pid c t) :
+    ir.MacSidesCheck e c := by
+  obtain ⟨q, hq, hqh⟩ := hT.tail
+  have hH := hok.toMacHosted.macH F (hT.macFieldOk F) hT.macH fun q' hq' => by
+    have hh := hok.half
+    simp only [macHalfB, hq'] at hh
+    obtain ⟨hpl, heq⟩ := macHPredB_pred hh
+    exact hV.equals q' hpl heq
+  exact hok.toMacHostedCore.sidesCheck F hc hok.blindField hok.blindSize hT.yBits hT.blindBits
+    hq hqh hH
 
-/-- **A MAC check over a field, for a MAC that no domain hosts, gives its facts**, over the facts it
-reads: its operand `z` reads bits (and, at odd characteristic, its indicator), its blind `b` reads
-its indicator at odd characteristic, and its tail `t` holds (`macTailAtB` at odd characteristic,
-`macTailTwoB` at characteristic `2`). -/
-theorem macFieldCheckFacts_named (hwf : ir.WellFormed) (hI : I.Registered ir)
-    (hL : I.Lawful ir primeNodes) (hM : I.MacModel ir) (e : ir.Env I) {pid d b : ℕ}
+/-- **A checked tail over one field is a predicate of the program.** -/
+theorem sideTailB_lt {pid d b q : ℕ} {z : Expr} {real : MacRealization}
+    (h : ir.sideTailB pid d z b real q = true) : q < ir.predicates.length := by
+  by_contra hq
+  unfold sideTailB macTailAtB macTailTwoB at h
+  simp [hq] at h
+
+/-- **The check over one field of a MAC that no domain hosts gives the target, over the facts it
+reads** (`MacSideHolds`): by its tail `mod_2` at odd characteristic (`checkA_of_odd`), by its field
+`equal` at characteristic `2` (`checkA_of_two`). -/
+theorem MacSideHolds.check (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid d b : ℕ}
     {z : Expr} {real : MacRealization} (hd : d < ir.domains.length)
-    (hlen : ir.exprLen z = real.chunks * real.width)
-    (hw0 : 0 < real.width) (hmf : real.macField < ir.fields.length)
-    (htag : ir.macTagB real = true)
+    (hlen : ir.exprLen z = real.chunks * real.width) (hw0 : 0 < real.width)
+    (hmf : real.macField < ir.fields.length) (htag : ir.macTagB real = true)
     (hbf : ir.valueField b = ir.domainField d) (hbsz : (ir.value b).size = real.width)
-    (hzb : ∀ i < ir.exprLen z, ir.evalWith (ir.reader e) d z i = 0 ∨
-      ir.evalWith (ir.reader e) d z i = 1)
-    (hzI : 2 < ir.charOf (ir.domainField d) → ∀ i < ir.exprLen z,
-      ir.evalIntWith (ir.reader e) d z i = if ir.evalWith (ir.reader e) d z i = 1 then 1 else 0)
-    (hbI : 2 < ir.charOf (ir.domainField d) → ∀ i < (ir.value b).size, ir.intOf (ir.reader e) b i =
-      if (castElt (ir.reader e b i) : (I (ir.domainField d)).K) = 1 then 1 else 0)
-    {t : ℕ} (ht : t < ir.predicates.length)
-    (htB : ((ir.macTailAtB pid d z b real t && decide (2 < ir.charOf (ir.domainField d))) ||
-      ir.macTailTwoB pid d z b real t) = true)
-    (hT : ir.HoldsWith (ir.reader e) (ir.predicate t).body) :
-    ir.MacFieldCheckFacts e d z b real := by
-  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at htB
-  rcases htB with ⟨htA, h2⟩ | htT
-  · exact ⟨hzb, by omega, macFieldCheckAt_of_odd hwf hI hL hM e hd hlen hw0 hmf htag h2 hbf hbsz
-      (hbI h2) (hzI h2) ht htA hT, exists_macFieldOk_of_tailAt hM ht htA⟩
-  · have htB' := htT
-    unfold macTailTwoB at htB'
-    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at htB'
-    obtain ⟨⟨-, hc2⟩, htB'⟩ := htB'
-    refine ⟨hzb, by omega, macFieldCheckAt_of_two hI hwf hL hM e hd hlen hmf htag hbf hbsz hzb ht
-      htT hT, ?_⟩
-    split at htB'
-    · rename_i d' b' r w nch taps z' tb tgt hbt
-      simp only [Bool.and_eq_true, beq_iff_eq] at htB'
-      obtain ⟨⟨⟨⟨⟨⟨-, -⟩, rfl⟩, -⟩, -⟩, hpow⟩, -⟩ := htB'
-      obtain ⟨hMF, -⟩ := hM.two t ht _ _ _ _ _ _ _ _ _ hbt
-      have hrf : ir.valueField r = real.macField := by
-        unfold powersB at hpow
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hpow
-        exact hpow.1.1.2
-      exact ⟨_, hrf ▸ hMF⟩
-    · cases htB'
+    (h : ir.MacSideHolds e pid d z b real) :
+    MAC.sharedWitnessMAC (ir.chunksA e d z real) (ir.macKeyVec e real) + macBlindTag e real b =
+      macTagMsg e real := by
+  obtain ⟨q, hqB, hT⟩ := h.tail
+  have hq := sideTailB_lt hqB
+  unfold sideTailB at hqB
+  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hqB
+  rcases hqB with ⟨hA, h2⟩ | hB
+  · obtain ⟨hz, hb⟩ := h.oddBits h2
+    exact checkA_of_odd F.wf F.registered F.lawful F.model e hd hlen hw0 hmf htag h2 hbf hbsz
+      (fun i hi => hb.leaf_ite hi) (fun i hi => hz.ite hi) hq hA hT
+  · exact checkA_of_two F.registered F.wf F.lawful F.model e hd hlen hmf htag hbf hbsz
+      h.bits hq hB hT
 
-/-- **A MAC check over a field, for a MAC that no domain hosts, gives its facts**
-(`MacTailFieldOk`): a check over a field of odd characteristic by its interval and its tail `mod_2`
-(`macFieldCheckAt_of_odd`), a check over a field of characteristic `2` by the program's bits
-(`exprBitsB`, `evalWith_bit_of_exprBitsB`) and its field `equal` (`macFieldCheckAt_of_two`); where
-every predicate other than a cross-field `equal` holds (`hnc`). `hM` is a property of the model
+/-- **The MAC field of a checked tail over one field is a binary MAC field** of the MAC's width
 (`Interp.MacModel`). -/
-theorem macFieldCheckFacts_of_tailField (hwf : ir.WellFormed) (hI : I.Registered ir)
-    (hL : I.Lawful ir primeNodes) (hM : I.MacModel ir) (e : ir.Env I)
-    (hF : ir.LeafFacts (ir.reader e)) {sr : List (ℕ × ℕ)} (hK : ir.ShiftFacts (ir.reader e) sr)
-    (hLok : ir.LeafIvlsOk primeNodes sr L) {pid d b : ℕ}
-    {z : Expr} {real : MacRealization} (hd : d < ir.domains.length)
-    (hz : ir.ExprOk (ir.domainField d) z) (hlen : ir.exprLen z = real.chunks * real.width)
-    (hw0 : 0 < real.width) (hmf : real.macField < ir.fields.length)
-    (htag : ir.macTagB real = true) (hs : ir.MacTailFieldOk primeNodes L pid d z b real)
-    (hnc : ∀ t < ir.predicates.length,
-      (∀ dx' x' dy' y' k' real', (ir.predicate t).body ≠ .cross dx' x' dy' y' k' real') →
-        ir.HoldsWith (ir.reader e) (ir.predicate t).body) :
-    ir.MacFieldCheckFacts e d z b real := by
-  rcases hs with hs | hs
-  · obtain ⟨t, ht, htB⟩ := hs.tail
-    have hbl0 := hs.blind
-    unfold macBlindAtB at hbl0
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hbl0
-    obtain ⟨⟨⟨-, hbf⟩, hbsz⟩, hbIv⟩ := hbl0
-    exact macFieldCheckFacts_named hwf hI hL hM e hd hlen hw0 hmf htag hbf hbsz
-      (fun i hi => bits_of_ivl hwf hI hL hF hK hLok hd hs.char hz hs.bits hi)
-      (fun h2 i hi => evalIntWith_eq_ite_of_bits hwf hI hL hF hK hLok hd h2 hz hs.bits hi)
-      (fun _ i hi => intOf_eq_ite_of_leafIvl hwf hI hL hF hK hLok hbIv hi) ht
-      (by rw [htB, decide_eq_true hs.char]; rfl)
-      (hnc t ht fun _ _ _ _ _ _ => macTailAtB_not_cross htB)
-  · obtain ⟨t, ht, htB⟩ := hs.tail
-    have hc2 : ir.charOf (ir.domainField d) = 2 := by
-      have h := htB
-      unfold macTailTwoB at h
-      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-      exact h.1.2
-    exact macFieldCheckFacts_named hwf hI hL hM e hd hlen hw0 hmf htag hs.blindField hs.blindSize
-      (fun i hi => evalWith_bit_of_exprBitsB hwf hF hs.bits hi)
-      (fun h2 => absurd hc2 (by omega)) (fun h2 => absurd hc2 (by omega)) ht
-      (by rw [htB, Bool.or_true])
-      (hnc t ht fun _ _ _ _ _ _ => macTailTwoB_not_cross htB)
+theorem macFieldOk_of_sideTail (F : ir.MacFacts I primeNodes) {pid d b q : ℕ} {z : Expr}
+    {real : MacRealization} (hq : q < ir.predicates.length)
+    (hqB : ir.sideTailB pid d z b real q = true) :
+    ∃ taps : Finset ℕ, I.MacFieldOk real.macField real.width taps := by
+  unfold sideTailB at hqB
+  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hqB
+  rcases hqB with ⟨hA, -⟩ | hB
+  · exact exists_macFieldOk_of_tailAt F.model hq hA
+  · unfold macTailTwoB at hB
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hB
+    obtain ⟨-, hB⟩ := hB
+    split at hB
+    · rename_i d' b' r w nch taps z' tb tgt hbt
+      simp only [Bool.and_eq_true, beq_iff_eq] at hB
+      obtain ⟨⟨⟨⟨⟨⟨-, -⟩, rfl⟩, -⟩, -⟩, hpow⟩, -⟩ := hB
+      obtain ⟨hMF, -⟩ := F.model.two q hq _ _ _ _ _ _ _ _ _ hbt
+      exact ⟨_, valueField_of_macWeightsB hpow ▸ hMF⟩
+    · cases hB
 
-/-- **The MAC's soundness, two-tail form, over the facts it reads**: the checks over the two
-fields' facts (`MacFieldCheckFacts`); see `crossHolds_or_macBad_twoTail`. -/
-theorem crossHolds_or_macBad_twoTail_named (hwf : ir.WellFormed) (hL : I.Lawful ir primeNodes)
-    (e : ir.Env I) {pid dx : ℕ} {x : Expr} {dy : ℕ} {y : Expr} {k : CrossKind}
-    {real : MacRealization} {bx b : ℕ} (hpid : pid < ir.predicates.length)
-    (hb : (ir.predicate pid).body = .cross dx x dy y k real)
-    (hbx : real.blindX = some bx) (hbl : real.blind = some b)
-    (hok : ir.MacTwoCore pid x y k real)
-    (hX : ir.MacFieldCheckFacts e dx x bx real) (hY : ir.MacFieldCheckFacts e dy y b real) :
-    ir.HoldsWith (ir.reader e) (.cross dx x dy y k real) ∨
-      (ir.macEvent e dx x dy y real).BadAt (castElt (e.chal real.key 0)) := by
-  have hpoX := hwf.predicates _ (predicate_mem hpid)
-  rw [hb] at hpoX
-  have hxok := hpoX.1 (dx, x) (by simp [PredBody.exprs])
-  have hyok := hpoX.1 (dy, y) (by simp [PredBody.exprs])
-  obtain ⟨taps, hMF⟩ := hY.field
+/-- **A two-tail MAC's agreeing chunks give the cross-field `equal`**: where both operands read
+bits and the MAC field is a binary MAC field, equal chunks make the operands' readings agree. -/
+theorem MacTwoCore.holds_of_chunks (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ}
+    {c : CrossPred} {t : TwoTail} (hc : ir.CrossAt pid c) (h : ir.MacTwoCore pid c t)
+    (hx : ∀ i < ir.exprLen c.x, ir.evalWith (ir.reader e) c.dx c.x i = 0 ∨
+      ir.evalWith (ir.reader e) c.dx c.x i = 1)
+    (hy : ∀ i < ir.exprLen c.y, ir.evalWith (ir.reader e) c.dy c.y i = 0 ∨
+      ir.evalWith (ir.reader e) c.dy c.y i = 1)
+    (hMF : ∃ taps : Finset ℕ, I.MacFieldOk c.real.macField c.real.width taps)
+    (hagree : ir.chunksA e c.dx c.x c.real = ir.chunksA e c.dy c.y c.real) :
+    ir.HoldsWith (ir.reader e) (.cross c) := by
+  obtain ⟨taps, hMF⟩ := hMF
   obtain ⟨B, -, heB⟩ := hMF.basis
-  rcases MacFieldCheckAt.binding hX.side hY.side with ⟨hch, -⟩ | hbad
-  · exact .inl (crossHolds_of_chunksA hL (domainField_lt hwf hxok.1) (domainField_lt hwf hyok.1)
-      hX.char hY.char hok.width hok.pos hok.lenX hok.lenY hX.bits hY.bits B.toMACBasis heB
-      fun c => congrFun hch c)
-  · right
-    simp only [macEvent, hbx, hbl, Option.getD_some]
-    exact hbad
+  have hxok := hc.operand_x F.wf
+  have hyok := hc.operand_y F.wf
+  have hdxF := domainField_lt F.wf hxok.1
+  have hdyF := domainField_lt F.wf hyok.1
+  exact crossHolds_of_chunksA F.lawful hdxF hdyF (one_lt_charOf F.registered hdxF)
+    (one_lt_charOf F.registered hdyF) h.bits h.widthPos h.lenX h.lenY hx hy B.toMACBasis heB
+    fun c' => congrFun hagree c'
 
-/-- **The MAC's soundness, two-tail form** (compiler/mac.h, `mac_odd`): for a cross-field `equal`
-whose MAC no domain hosts (`MacTwoTailOk`, blinds `bx` and `b`, the check over each field of odd
-characteristic or of characteristic `2`, so every pair of characteristics), where the tails hold
-(`hnc`: every predicate other than a cross-field `equal` holds), either the cross-field `equal`
-holds (in the compiler's contract) or the key is a root of the MAC's binding polynomial
-(`macEvent`). Each check's operand reads bits, and the check gives `T` as the masked MAC of its
-operand with its blind (`macFieldCheckFacts_of_tailField`), and the two bind
-(`MacFieldCheckAt.binding`). `hM` is a property of the model (`Interp.MacModel`). -/
-theorem crossHolds_or_macBad_twoTail (hwf : ir.WellFormed) (hI : I.Registered ir)
-    (hL : I.Lawful ir primeNodes) (hM : I.MacModel ir) (e : ir.Env I)
-    (hF : ir.LeafFacts (ir.reader e)) (hK : ir.ShiftFacts (ir.reader e)) {pid dx : ℕ} {x : Expr}
-    {dy : ℕ} {y : Expr} {k : CrossKind} {real : MacRealization} {bx b : ℕ}
-    (hpid : pid < ir.predicates.length) (hb : (ir.predicate pid).body = .cross dx x dy y k real)
-    (hbx : real.blindX = some bx) (hbl : real.blind = some b)
-    (hok : ir.MacTwoTailOk primeNodes pid dx x dy y k real bx b)
-    (hnc : ∀ t < ir.predicates.length,
-      (∀ dx' x' dy' y' k' real', (ir.predicate t).body ≠ .cross dx' x' dy' y' k' real') →
-        ir.HoldsWith (ir.reader e) (ir.predicate t).body) :
-    ir.HoldsWith (ir.reader e) (.cross dx x dy y k real) ∨
-      (ir.macEvent e dx x dy y real).BadAt (castElt (e.chal real.key 0)) := by
-  have hpoX := hwf.predicates _ (predicate_mem hpid)
-  rw [hb] at hpoX
-  have hxok := hpoX.1 (dx, x) (by simp [PredBody.exprs])
-  have hyok := hpoX.1 (dy, y) (by simp [PredBody.exprs])
-  obtain ⟨L, hLok, hsX, hsY⟩ := hok.ivls
-  exact crossHolds_or_macBad_twoTail_named hwf hL e hpid hb hbx hbl hok.core
-    (macFieldCheckFacts_of_tailField hwf hI hL hM e hF hK hLok hxok.1 hxok.2 hok.lenX hok.pos
-      hok.field hok.tag hsX hnc)
-    (macFieldCheckFacts_of_tailField hwf hI hL hM e hF hK hLok hyok.1 hyok.2 hok.lenY hok.pos
-      hok.field hok.tag hsY hnc)
+/-- **A two-tail MAC's checks give both sides' checks** (`MacSideHolds.check` per field). -/
+theorem MacTwoTailOk.sidesCheck (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ}
+    {c : CrossPred} (hc : ir.CrossAt pid c) {t : TwoTail} (hok : ir.MacTwoTailOk pid c t)
+    (hT : ir.TwoTailHolds e pid c t) : ir.MacSidesCheck e c := by
+  have hxok := hc.operand_x F.wf
+  have hyok := hc.operand_y F.wf
+  unfold MacSidesCheck
+  rw [macSides_twoTail e hok.tail]
+  exact ⟨hT.x.check F hxok.1 hok.lenX hok.widthPos hok.field hok.tag hok.blindXField
+      hok.blindXSize,
+    hT.y.check F hyok.1 hok.lenY hok.widthPos hok.field hok.tag hok.blindField hok.blindSize⟩
+
+/-- **Checks that give one target agree, or the key is bad** (`MacKeyForm.binding` at the MAC's
+sides). -/
+theorem MacSidesCheck.agree_or_bad {e : ir.Env I} {c : CrossPred} (h : ir.MacSidesCheck e c) :
+    (ir.macSides e c).Agree ∨ ir.MacBad e c (macKeyCoords e c.real) :=
+  c.real.keys.binding h
 
 /-! ## The event's probability -/
 
@@ -1873,27 +1987,23 @@ theorem probUniform_fullCoord {F : FieldInterp} {n : ℕ} (hn : n = 1) (h0 : 0 <
   exact Uniform.probUniform_comp (f := fun c : Fin 1 → F.K => c ⟨0, h0⟩)
     (Uniform.of_equiv (Equiv.funUnique (Fin 1) F.K)) P
 
-/-- **The MAC event's probability over its key** (`macKeyB`: one coordinate, uniform in the MAC
-field): an event of the MAC field fixed before the key (`macEvent` of an environment agreeing up to
-the key) has its key coordinate as a root with probability at most its degree over `|K|`; for the
-MAC's binding event the degree is `chunks`. -/
-theorem probUniform_macBad_le {pid : ℕ} {real : MacRealization} (hk : ir.macKeyB pid real = true)
-    (ev : ChallengeEvent (I real.macField).K) (e : ir.Env I) :
-    Pr[c ← ir.ChalVal I real.key : ev.BadAt (castElt ((e.setChal real.key c).chal real.key 0))] ≤
-      ((ev.deg / Fintype.card (I real.macField).K : ℝ≥0) : ℝ≥0∞) := by
-  simp only [macKeyB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hk
-  obtain ⟨⟨⟨⟨-, hsz⟩, hsm⟩, hkf⟩, -⟩ := hk
-  have h0 : 0 < (ir.challenge real.key).size := by rw [hsz]; omega
-  simp only [setChal_chal_zero e _ h0]
-  rw [probUniform_fullCoord hsz h0 hsm (fun a => ev.BadAt (castElt a)),
-    probUniform_castElt hkf (fun a => ev.BadAt a)]
-  exact ChallengeEvent.probUniform_badAt_le ev
+/-- **Coordinate `i` of a set challenge**, below the challenge's size. -/
+theorem setChal_chal_of_lt {j i : ℕ} (e : ir.Env I) (c : ir.ChalVal I j)
+    (h : i < (ir.challenge j).size) :
+    (e.setChal j c).chal j i = (I (ir.chalField j)).samplerVal _ (c ⟨i, h⟩) := by
+  simp only [Env.setChal, Function.update_self]
+  exact dite_eq_left_of_eq_true (eq_true h)
 
-/-- **The MAC's binding event has degree `chunks`.** -/
-theorem macEvent_deg (e : ir.Env I) (dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr)
-    (real : MacRealization) : (ir.macEvent e dx x dy y real).deg = real.chunks := by
-  unfold macEvent
-  split <;> rfl
+/-- **A vector of `k` coordinates drawn from the whole field**, read in an equal field
+identifier `b`, is uniform in `Fin k → K`. -/
+theorem probUniform_fullVec_cast {a b n k : ℕ} (hab : a = b) (hn : n = k) {s : Sampler}
+    (hs : s = .full) (P : (Fin k → (I b).K) → Prop) :
+    Pr[c ← (Fin n → (I a).SamplerTy s) :
+        P fun i => castElt ((I a).samplerVal s (c ⟨i, by omega⟩))] =
+      Pr[r ← (Fin k → (I b).K) : P r] := by
+  subst hab hn hs
+  simp only [castElt_self]
+  rfl
 
 end
 

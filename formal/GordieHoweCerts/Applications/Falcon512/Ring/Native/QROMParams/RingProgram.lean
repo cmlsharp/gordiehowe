@@ -11,8 +11,8 @@ public import GordieHoweCerts.Applications.Falcon512.Ring.Native.QROMParams.Ring
 # The program form of the Falcon-512 rings of `Falcon512.Ring.Native.QROMParams`
 
 The hypotheses of the program form of the ring signature
-(`GordieHowe/Applications/Ring/Program.lean`, `GordieHowe/Applications/Ring/ProgramBase.lean`) at
-the configuration's realized program:
+(`GordieHowe/Applications/Ring/Program.lean`,
+`GordieHowe/Applications/Ring/Instance/ProgramBase.lean`) at the configuration's realized program:
 
 * `ringProgramHypotheses G C`: the plan-level hypotheses (`Ring.ProgramHypotheses`) at the
   forked domain proofs of the configuration's proof system, the ring relation `Ring.rel`, its
@@ -53,7 +53,8 @@ omit [Fintype G.KeyCoins] [DecidableEq G.KeyCoins] [Nonempty G.KeyCoins] [Fintyp
 (`Ring.ProgramHypotheses`, the paper's Theorem 5.2): the forked domain proofs of the
 configuration's proof system (`fieldBranches`, sound by `fieldBranchesSound`), the source
 protocol's round-by-round knowledge soundness for `Ring.rel` at `Ring.proj`
-(`source_rbr_knowledge_soundness`, its errors vanishing at `γ_end` by `sourceError_final`), the
+(`source_rbr_knowledge_soundness`, its errors vanishing at `γ_end` by
+`RealizedProgram.roundError_final`), the
 domains' and forked domains' simulators and honest provers (`fieldSims`, `fieldHonestDomains`,
 `fieldForkSims`, `fieldForkHonestDomains`), and the honest strategy `ringHonestStrategy G` with
 completeness error `0` (`ringHonestStrategy_complete`). -/
@@ -64,7 +65,7 @@ noncomputable def ringProgramHypotheses :
   stateFn := _
   sourceError := _
   source_rbr := source_rbr_knowledge_soundness
-  sourceError_final := sourceError_final
+  sourceError_final := program.roundError_final interp _
   domainSims := C.fieldSims ready
   honestDomains := C.fieldHonestDomains ready
   forkSims := C.fieldForkSims ready

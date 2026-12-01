@@ -4,24 +4,22 @@
 module
 
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Program
-public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Plan
+public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Params
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Structure
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Cert
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Derivs
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Honest.Nodes
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.FieldTable
-public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Tableau
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Program
-meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Plan
+meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Params
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Structure
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Cert
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Derivs
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.FieldTable
-meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Tableau
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Data
 meta import GordieHowe.Language.ProgramCheck
 meta import GordieHowe.Language.Realizations.Circuit.LoadNative

@@ -157,7 +157,7 @@ inline void put(W &w, const Read &x) {
   w.u(x.id);
 }
 inline void get(R &r, Read &x) {
-  x.kind = r.e<Read::Kind>(Read::kPad);
+  x.kind = r.e<Read::Kind>(Read::kRangePad);
   x.id = r.id();
 }
 inline void put_degree(W &w, const std::vector<std::pair<Id, size_t>> &d) {
@@ -176,12 +176,14 @@ inline void put(W &w, const RealRef &x) {
   w.u(x.kind);
   w.u(x.a);
   w.u(x.b);
+  w.u(x.redraw);
   w.s(x.name);
 }
 inline void get(R &r, RealRef &x) {
   x.kind = r.e<RealRef::Kind>(RealRef::kUnmodeled);
   x.a = r.id();
   x.b = r.id();
+  x.redraw = r.id();
   x.name = r.s();
 }
 
@@ -250,6 +252,7 @@ inline void put(W &w, const Value &x) {
   w.strs(x.entries);
   w.u(x.ref);
   w.u(x.select);
+  w.u(x.modular_bits);
   w.u(x.cnode);
   w.ids(x.sources);
   w.s(x.unmodeled);
@@ -259,7 +262,7 @@ inline void get(R &r, Value &x) {
   x.domain = r.id();
   x.field = r.id();
   r.sizes(x.shape);
-  x.kind = r.e<Value::Kind>(Value::kBound);
+  x.kind = r.e<Value::Kind>(Value::kRangeMessage);
   x.type = r.e<VType>(uint64_t(VType::kField));
   x.sub = r.s();
   x.phase = r.z();
@@ -277,6 +280,7 @@ inline void get(R &r, Value &x) {
   r.strs(x.entries);
   x.ref = r.id();
   x.select = r.id();
+  x.modular_bits = r.flag();
   x.cnode = r.id();
   r.ids(x.sources);
   x.unmodeled = r.s();
@@ -347,6 +351,7 @@ inline void put(W &w, const Predicate &x) {
   const MacRealization &c = x.mac;
   w.u(c.mac_field);
   w.u(c.key);
+  w.u(c.independent);
   w.u(c.blind);
   w.u(c.blind_x);
   w.u(c.tag);
@@ -355,6 +360,16 @@ inline void put(W &w, const Predicate &x) {
   w.u(c.width);
   w.ids(c.accumulators);
   w.ids(c.quotient_digits);
+  w.u(c.modular.has_value());
+  if (c.modular) {
+    w.s(c.modular->acc_max);
+    w.u(c.modular->cells);
+    w.u(c.modular->message);
+    w.u(c.modular->carries);
+    w.u(c.modular->rows);
+    w.u(c.modular->weights);
+    w.sizes(c.modular->taps);
+  }
   w.list(x.reads, [](W &w2, const Read &y) { put(w2, y); });
   put_degree(w, x.degree);
   w.u(uint64_t(x.role));
@@ -432,6 +447,7 @@ inline void get(R &r, Predicate &x) {
   MacRealization &c = x.mac;
   c.mac_field = r.id();
   c.key = r.id();
+  c.independent = r.flag();
   c.blind = r.id();
   c.blind_x = r.id();
   c.tag = r.id();
@@ -440,6 +456,17 @@ inline void get(R &r, Predicate &x) {
   c.width = r.z();
   r.ids(c.accumulators);
   r.ids(c.quotient_digits);
+  if (r.flag()) {
+    MacRealization::ModularTail t;
+    t.acc_max = r.s();
+    t.cells = r.id();
+    t.message = r.id();
+    t.carries = r.id();
+    t.rows = r.id();
+    t.weights = r.id();
+    r.sizes(t.taps);
+    c.modular = std::move(t);
+  }
   r.list(x.reads, [](R &r2, Read &y) { get(r2, y); }, 1);
   get_degree(r, x.degree);
   x.role = r.e<Predicate::Role>(uint64_t(Predicate::Role::kType));
@@ -648,7 +675,7 @@ inline void get_index_maps(R &r, std::vector<std::vector<size_t>> &maps) {
 }  // namespace io_internal
 
 // The format's tag and version; bumped when the layout changes.
-inline constexpr uint64_t kProgramFormat = 10;
+inline constexpr uint64_t kProgramFormat = 16;
 
 inline std::vector<uint8_t> write_program(const Program &p) {
   using namespace io_internal;
@@ -673,6 +700,7 @@ inline std::vector<uint8_t> write_program(const Program &p) {
   w.list(p.domains, [](W &w2, const DomainDecl &d) {
     w2.s(d.name);
     w2.u(d.field);
+    w2.u(uint64_t(d.single_hand) | (d.product_free ? 2 : 0) | (d.eval ? 4 : 0));
   });
   w.list(p.values, [](W &w2, const Value &v) { put(w2, v); });
   w.ids(p.exprs);
@@ -723,9 +751,11 @@ inline std::vector<uint8_t> write_program(const Program &p) {
     w2.u(b.width);
     w2.u(b.rounds);
     w2.u(b.pads);
-    // Bit 1 of the bit sumcheck's flag: merged (format 8's bytes for an
-    // unmerged batch).
-    w2.u(uint64_t(b.bit_sumcheck) | (b.merged ? 2 : 0));
+    // Bit 1 of the bit sumcheck's flag: merged; bit 2: the linear terminal;
+    // bit 3: the point by coordinates (format 8's bytes for an unmerged
+    // batch under the product terminal).
+    w2.u(uint64_t(b.bit_sumcheck) | (b.merged ? 2 : 0) |
+         (b.linear_terminal ? 4 : 0) | (b.coordinate_points ? 8 : 0));
     w2.u(b.char2);
     w2.ids(b.parts);
   });
@@ -794,6 +824,20 @@ inline std::vector<uint8_t> write_program(const Program &p) {
       });
     });
   });
+  w.list(p.redraws, [](W &w2, const std::pair<Id, Id> &x) {
+    w2.u(x.first);
+    w2.u(x.second);
+  });
+  w.u(p.sealed);
+  w.list(p.range_messages, [](W &w2, const RangeMessage &x) {
+    w2.s(x.name);
+    w2.u(x.phase);
+    w2.u(x.size);
+    w2.s(x.half);
+    w2.u(x.after);
+    w2.list(x.reads, [](W &w3, const Read &y) { put(w3, y); });
+    w2.u(x.cnode);
+  });
   return std::move(w.b);
 }
 
@@ -821,6 +865,10 @@ inline std::optional<Program> read_program(const std::vector<uint8_t> &b) {
   r.list(p.domains, [](R &r2, DomainDecl &d) {
     d.name = r2.s();
     d.field = r2.id();
+    const uint64_t forms = r2.u();
+    d.single_hand = (forms & 1) != 0;
+    d.product_free = (forms & 2) != 0;
+    d.eval = (forms & 4) != 0;
   });
   r.list(p.values, [](R &r2, Value &v) { get(r2, v); });
   r.ids(p.exprs);
@@ -875,7 +923,9 @@ inline std::optional<Program> read_program(const std::vector<uint8_t> &b) {
       const uint64_t v = r2.u();
       x.bit_sumcheck = (v & 1) != 0;
       x.merged = (v & 2) != 0;
-      if (v > 3) r2.ok = false;
+      x.linear_terminal = (v & 4) != 0;
+      x.coordinate_points = (v & 8) != 0;
+      if (v > 15) r2.ok = false;
     }
     x.char2 = r2.flag();
     r2.ids(x.parts);
@@ -953,6 +1003,20 @@ inline std::optional<Program> read_program(const std::vector<uint8_t> &b) {
       }, 1);
     });
   });
+  r.list(p.redraws, [](R &r2, std::pair<Id, Id> &x) {
+    x.first = r2.id();
+    x.second = r2.id();
+  }, 1);
+  p.sealed = r.flag();
+  r.list(p.range_messages, [](R &r2, RangeMessage &x) {
+    x.name = r2.s();
+    x.phase = r2.z();
+    x.size = r2.z();
+    x.half = r2.s();
+    x.after = r2.id();
+    r2.list(x.reads, [](R &r3, Read &y) { get(r3, y); }, 1);
+    x.cnode = r2.id();
+  }, 1);
   if (!r.ok || r.at != b.size()) return std::nullopt;
   return p;
 }

@@ -60,6 +60,18 @@ structure ClaimReduction (P : ProtocolSpec n) (Ctx : Type) [∀ i, Fintype (P.Ch
         ¬ S i.1.castSucc c tr ∧ S i.1.succ c (P.concat tr ch)).card : ℝ≥0) ≤
       ε i * Fintype.card (P.Challenge i)
 
+/-- **A claim reduction from `before` to `after`**: a reduction (`red`) whose input claim is
+`before` and whose output claim is `after`, each up to `↔`. -/
+structure ClaimReduction.Between (P : ProtocolSpec n) (Ctx : Type)
+    [∀ i, Fintype (P.Challenge i)] (ε : P.ChallengeIdx → ℝ≥0) (before : Ctx → Prop)
+    (after : Ctx → P.Transcript (Fin.last n) → Prop) where
+  /-- The reduction. -/
+  red : ClaimReduction P Ctx ε
+  /-- Its input claim is `before`. -/
+  claim_iff : ∀ c, red.claim c ↔ before c
+  /-- Its output claim is `after`. -/
+  out_iff : ∀ c tr, red.claimOut c tr ↔ after c tr
+
 namespace ClaimReduction
 
 variable {P : ProtocolSpec n} {Ctx : Type} [∀ i, Fintype (P.Challenge i)]

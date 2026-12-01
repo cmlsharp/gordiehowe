@@ -98,6 +98,14 @@ srcDir = "Vendor"
 roots = []
 globs = ["CompPoly.+"]
 
+# The algebra layer of Longfellow's Polygero library (polynomial batching: reduced systems, rank-bad
+# challenges, the proximity gap); provenance is in Vendor/README.md and Vendor/rs-provenance.json.
+[[lean_lib]]
+name = "Polygero"
+srcDir = "Vendor"
+roots = []
+globs = ["Polygero.+"]
+
 # Probability layer of the Johnson MCA subset (ArkLib's `mcaError` is a VCVio probability).
 [[lean_lib]]
 name = "VCVio"

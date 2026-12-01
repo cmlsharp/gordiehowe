@@ -60,6 +60,7 @@ def noLateReadT (v : ℕ) : Bool :=
   (ir.readsT.getD v []).all fun r =>
     match r with
     | .late u => !(decide (u < ir.values.length) && ir.isLateV (ir.valueT u))
+    | .range _ => false
     | _ => true
 
 theorem noLateReadT_eq (v : ℕ) : ir.noLateReadT v = ir.noLateReadB v := by

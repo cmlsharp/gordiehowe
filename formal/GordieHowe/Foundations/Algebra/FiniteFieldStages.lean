@@ -99,7 +99,7 @@ theorem fixedField_injOn_dvd {n a b : ℕ} (hK : Fintype.card K = p ^ n) (hn : n
 
 variable (K p) in
 /-- **`F_{p^(m d)}` as an algebra over `F_{p^m}`**, by the inclusion. -/
-noncomputable abbrev stageAlgebra (m d : ℕ) : Algebra (fixedField K p m) (fixedField K p (m * d)) :=
+abbrev stageAlgebra (m d : ℕ) : Algebra (fixedField K p m) (fixedField K p (m * d)) :=
   (Subfield.inclusion (fixedField_le_mul (K := K) (p := p) m d)).toAlgebra
 
 section Stage

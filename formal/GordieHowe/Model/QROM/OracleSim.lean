@@ -72,7 +72,7 @@ noncomputable def query (W : Type) [Fintype W] [DecidableEq W] (t : ℕ)
 variable {O : Type} {t : ℕ} (𝒜 : QueryAlg X Y t O)
 
 /-- The adversary's initial state and the simulator's. -/
-noncomputable def initState : QState (QueryReg 𝒜.W 1 X Y × S.Reg t) :=
+def initState : QState (QueryReg 𝒜.W 1 X Y × S.Reg t) :=
   WithLp.toLp 2 fun b => 𝒜.init b.1 * S.init t b.2
 
 /-- The adversary's unitary `step k`, the identity on the simulator's register. -/

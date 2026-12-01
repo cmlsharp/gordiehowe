@@ -138,7 +138,7 @@ def juntas (d : ℕ) : Set (QState (X → Y)) :=
 
 /-- **The functions of degree at most `d`**: the span of the functions that depend on the oracle
 at no more than `d` points. -/
-noncomputable def degLE (d : ℕ) : Submodule ℂ (QState (X → Y)) :=
+def degLE (d : ℕ) : Submodule ℂ (QState (X → Y)) :=
   Submodule.span ℂ (juntas d)
 
 /-- **The pointwise product** of two functions of the oracle. -/
@@ -162,7 +162,7 @@ theorem mem_degLE_of_dependsOn {f : QState (X → Y)} (T : Finset X) {d : ℕ} (
   Submodule.subset_span ⟨T, hT, hf⟩
 
 /-- **The pointwise product** as a bilinear map. -/
-noncomputable def pmulₗ : QState (X → Y) →ₗ[ℂ] QState (X → Y) →ₗ[ℂ] QState (X → Y) :=
+def pmulₗ : QState (X → Y) →ₗ[ℂ] QState (X → Y) →ₗ[ℂ] QState (X → Y) :=
   LinearMap.mk₂ ℂ pmul
     (fun f f' h => by ext g; simp [pmul_apply, add_mul])
     (fun c f h => by ext g; simp [pmul_apply, mul_assoc])

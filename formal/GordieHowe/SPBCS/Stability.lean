@@ -53,7 +53,7 @@ variable {ι : Type} {t : SPTerm ι} {Mg : Merges t} {k kN kS L e : ℕ} {n : ι
 
 /-- **The round error of slot `(p, r)`**: `ε` of the challenge at round `r` of leaf `p`; `0` at
 a prover round and past the leaf's rounds. -/
-noncomputable def slotError (ε : ChIdx P t → ℝ≥0) (p : t.Leaf) (r : ℕ) : ℝ≥0 :=
+def slotError (ε : ChIdx P t → ℝ≥0) (p : t.Leaf) (r : ℕ) : ℝ≥0 :=
   if h : ∃ hr : r < n p.label, (P p.label).dir ⟨r, hr⟩ = .V_to_P
   then ε ⟨p, ⟨⟨r, h.1⟩, h.2⟩⟩ else 0
 

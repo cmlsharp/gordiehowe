@@ -159,12 +159,13 @@ structure PrivacyGuarantees (E : (j : ι) → (M.comp j).Encoder) {V : X → Ful
   sampler. -/
   zeroKnowledgeOfSampler : ∀ {U : Type} (D : WitnessSampler U Wit) (relU : Set (X × U))
     (η : ℝ≥0), D.MissesAtMost rel relU η →
-    M.ZeroKnowledgeOfSampler Λ VE hb honest pub Sim T D relU (fun tq Q => M.zkError δ tq Q + Q * η)
+    EverlastingZeroKnowledgeOfFinite (M.niProver Λ (drawProver honest D.draw) E hb)
+      (VE.niSimulator Λ hb pub Sim T) relU (fun tq Q => M.zkError δ tq Q + Q * η)
   /-- Unconditional witness indistinguishability against adaptively chosen statements of bounded
   encoding length. -/
   witnessIndist : ∀ (eX : SPBCS.BitEncoding X) (eW : SPBCS.BitEncoding Wit) (Q ℓ : ℕ),
-    M.WitnessIndistinguishableOfLength (M.niProver Λ honest E hb)
-        (PMF.uniformOfFintype _) eX eW rel Q ℓ
+    WitnessIndistinguishableOfLength (M.proverProofLaw (M.niProver Λ honest E hb)
+        (PMF.uniformOfFintype _)) eX eW rel Q ℓ
       (Q * M.wiError δ (SPBCS.choiceCount ℓ))
   /-- Zero knowledge in the ROM against query-bounded classical adversaries. -/
   zeroKnowledgeROM : GordieHowe.NARG.ROM.EverlastingZeroKnowledge (fun x w => (x, w) ∈ rel)

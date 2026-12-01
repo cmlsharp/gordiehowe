@@ -198,13 +198,24 @@ theorem natCast_inj_of_lt {F : Type} [AddGroupWithOne F] {q : ℕ} [CharP F q] {
 
 /-! ### The Ligero numbers -/
 
+/-- **The rule giving a tableau's message block and first opened column**: Ligero's (`ligero`:
+`block = (block_enc + 1)/(2 + rate)` from the code rate and the encoded block length, the opened
+columns from `2·block − 1`, the positions before them holding the products' degree) or the
+evaluation test's at the row dimension `k` (`eval k`: the block is `k`, the opened columns from
+`k`). -/
+inductive Ligero.Relative.ShapeRule where
+  | ligero
+  | eval (k : ℕ)
+  deriving DecidableEq, Repr
+
 /-- **The Ligero numbers of a tableau** (`ligero_param.h` lines 154-258): the code rate
 `rate`, the query count `nreq` (the number of opened columns), the encoded block length
 `block_enc`, the number `nrep` of repetitions of the low-degree test (one unless a configuration
-sets it) and the number `r` of privacy positions per row (the C++ blinding width, `nreq` in every
-C++ layout). The code dimension `block` and length `N` depend on `rate` and `block_enc` only; `r`
-sets the witness capacity `w = block − r` of a row, the paper's `ℓ` entries per row
-(`def:tableau`, `r = k − ℓ`). -/
+sets it), the number `r` of privacy positions per row (the C++ blinding width, `nreq` in every
+C++ layout) and the rule (`ShapeRule`) giving the message block and the first opened column. The
+code dimension `block` and length `N` depend on `rate`, `block_enc` and the rule only; `r` sets
+the witness capacity `w = block − r` of a row, the paper's `ℓ` entries per row (`def:tableau`,
+`r = k − ℓ`). -/
 structure Ligero.Relative.Shape where
   rate : ℕ
   nreq : ℕ
@@ -213,22 +224,74 @@ structure Ligero.Relative.Shape where
   nrep : ℕ := 1
   /-- The number of privacy positions per row (`k − ℓ`). -/
   r : ℕ := nreq
+  /-- The rule of the message block and the first opened column. -/
+  rule : ShapeRule
 
 namespace Ligero.Relative.Shape
 
 variable (Sh : Shape)
 
-/-- The message block: `(block_enc + 1)/(2 + rate)`. -/
-def block : ℕ := (Sh.blockEnc + 1) / (2 + Sh.rate)
+/-- The message block: `(block_enc + 1)/(2 + rate)` under Ligero's rule, the rule's `k` under
+the evaluation test's. -/
+def block : ℕ :=
+  match Sh.rule with
+  | .ligero => (Sh.blockEnc + 1) / (2 + Sh.rate)
+  | .eval k => k
 
 /-- The witness positions per row: `block − r`, the paper's `ℓ`. -/
 def w : ℕ := Sh.block - Sh.r
 
-/-- The first opened column: `2·block − 1`. -/
-def dblock : ℕ := 2 * Sh.block - 1
+/-- The first opened column: `2·block − 1` under Ligero's rule, `k` under the evaluation
+test's. -/
+def dblock : ℕ :=
+  match Sh.rule with
+  | .ligero => 2 * Sh.block - 1
+  | .eval k => k
+
+/-- The message block under Ligero's rule. -/
+theorem block_of_ligero (h : Sh.rule = .ligero) : Sh.block = (Sh.blockEnc + 1) / (2 + Sh.rate) := by
+  simp only [block, h]
+
+/-- The first opened column under Ligero's rule. -/
+theorem dblock_of_ligero (h : Sh.rule = .ligero) : Sh.dblock = 2 * Sh.block - 1 := by
+  simp only [dblock, h]
 
 /-- The code length: the opened columns `[dblock, block_enc)`. -/
 def N : ℕ := Sh.blockEnc - Sh.dblock
+
+/-- The message block under the evaluation test's rule. -/
+theorem block_of_eval {k : ℕ} (h : Sh.rule = .eval k) : Sh.block = k := by
+  simp only [block, h]
+
+/-- The first opened column under the evaluation test's rule. -/
+theorem dblock_of_eval {k : ℕ} (h : Sh.rule = .eval k) : Sh.dblock = k := by
+  simp only [dblock, h]
+
+/-- The code length under the evaluation test's rule. -/
+theorem N_of_eval {k : ℕ} (h : Sh.rule = .eval k) : Sh.N = Sh.blockEnc - k := by
+  rw [N, Sh.dblock_of_eval h]
+
+/-- **The code is long enough for the rule**: `2·block < N` under Ligero's rule, `block ≤ N`
+under the evaluation test's. -/
+def RateOk : Prop :=
+  match Sh.rule with
+  | .ligero => 2 * Sh.block < Sh.N
+  | .eval _ => Sh.block ≤ Sh.N
+
+instance : Decidable Sh.RateOk := by
+  unfold RateOk
+  split <;> infer_instance
+
+variable {Sh} in
+/-- Under Ligero's rule the rate condition is `2·block < N`. -/
+theorem rateOk_iff_of_ligero (h : Sh.rule = .ligero) : Sh.RateOk ↔ 2 * Sh.block < Sh.N := by
+  simp only [RateOk, h]
+
+variable {Sh} in
+/-- Under either rule the rate condition gives `block ≤ N`. -/
+theorem RateOk.block_le (h : Sh.RateOk) : Sh.block ≤ Sh.N := by
+  unfold RateOk at h
+  split at h <;> omega
 
 /-- **The arithmetic facts of the layout** at the size `q` of the evaluation domain (the
 naturals below `q` on which the points `Points F q` are injective: the characteristic of a prime
@@ -236,7 +299,7 @@ field, `2^16` for the binary fields, `2^32` for the Goldilocks subgroup points) 
 degree `D`, all parameter conditions discharged by `decide`: the encoded positions `[0, block_enc)`
 lie in the domain, at least one query, at most as many queries as privacy positions (`nreq ≤ r`,
 the paper's `q ≤ k − ℓ`), fewer privacy positions than `block` (`ℓ ≥ 1`), the masks fit one row
-(`D² ≤ w`), the rate condition `2·block < N`, and at most `N` queries. -/
+(`D² ≤ w`), the rate condition by rule (`RateOk`), and at most `N` queries. -/
 structure Valid (q D : ℕ) : Prop where
   /-- The encoded positions `[0, block_enc)` lie in the point domain. -/
   enc_le_domain : Sh.blockEnc ≤ q
@@ -247,7 +310,8 @@ structure Valid (q D : ℕ) : Prop where
   r_lt_block : Sh.r < Sh.block
   masks_le : D * D ≤ Sh.w
   D_pos : 0 < D
-  rate_lt : 2 * Sh.block < Sh.N
+  /-- The code is long enough for the rule. -/
+  rate : Sh.RateOk
   nreq_le_N : Sh.nreq ≤ Sh.N
   /-- The low-degree test has at least one repetition. -/
   nrep_pos : 0 < Sh.nrep
@@ -256,7 +320,7 @@ variable {Sh} in
 /-- The arithmetic facts from one conjunction, for `decide` at a concrete tableau. -/
 theorem Valid.of_and {q D : ℕ}
     (h : Sh.blockEnc ≤ q ∧ 0 < Sh.nreq ∧ Sh.nreq ≤ Sh.r ∧ Sh.r < Sh.block ∧ D * D ≤ Sh.w ∧
-      0 < D ∧ 2 * Sh.block < Sh.N ∧ Sh.nreq ≤ Sh.N ∧ 0 < Sh.nrep) : Sh.Valid q D :=
+      0 < D ∧ Sh.RateOk ∧ Sh.nreq ≤ Sh.N ∧ 0 < Sh.nrep) : Sh.Valid q D :=
   let ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
   ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
 
@@ -276,10 +340,30 @@ include hv in
 theorem Valid.block_pos : 0 < Sh.block := lt_of_le_of_lt (Nat.zero_le _) hv.r_lt_block
 
 include hv in
+/-- The message nodes come before the first opened column, under either rule. -/
+theorem Valid.block_le_dblock : Sh.block ≤ Sh.dblock := by
+  have := hv.block_pos
+  unfold dblock
+  split
+  · omega
+  · next k hk => exact (Sh.block_of_eval hk).le
+
+include hv in
+/-- Under Ligero's rule the code is longer than twice the block. -/
+theorem Valid.rate_lt (h : Sh.rule = .ligero) : 2 * Sh.block < Sh.N :=
+  (rateOk_iff_of_ligero h).mp hv.rate
+
+include hv in
 theorem Valid.dblock_add_N : Sh.dblock + Sh.N = Sh.blockEnc := by
-  have := hv.rate_lt
+  have h := hv.rate
+  have hb := hv.block_pos
+  unfold RateOk at h
   unfold N at *
-  omega
+  split at h
+  · omega
+  · next k hk =>
+    rw [Sh.dblock_of_eval hk] at h ⊢
+    omega
 
 /-! ### Evaluation points -/
 
@@ -338,7 +422,7 @@ def code : GordieHowe.RSCode F Sh.N where
   k := Sh.block
   e := (Sh.N - Sh.block) / 2
   k_pos := hv.block_pos
-  radius := by have := hv.rate_lt; omega
+  radius := by have := hv.rate.block_le; omega
 
 /-- The message nodes `pt 0, …, pt (block − 1)`. -/
 def nodes : Fin (code hv P).k → F := fun j => P.pt j
@@ -349,8 +433,7 @@ theorem nodes_injective : Function.Injective (nodes hv P) := by
   have hj : (j : ℕ) < Sh.block := j.isLt
   have := hv.dblock_add_N
   have := hv.enc_le_domain
-  have := hv.rate_lt
-  unfold dblock at *
+  have := hv.block_le_dblock
   exact Fin.ext (P.inj (by omega) (by omega) h)
 
 /-- The Shape of the tableau: `r` privacy positions and `w` witness positions per row,
@@ -370,8 +453,7 @@ theorem code_ne_nodes (i : Fin Sh.N) (j : Fin (code hv P).k) : (code hv P).D i �
   have hj : (j : ℕ) < Sh.block := j.isLt
   have := hv.dblock_add_N
   have := hv.enc_le_domain
-  have := hv.block_pos
-  have hd : Sh.block ≤ Sh.dblock := by unfold dblock; omega
+  have hd := hv.block_le_dblock
   have := P.inj (a := Sh.dblock + i) (b := j) (by omega) (by omega) h
   omega
 

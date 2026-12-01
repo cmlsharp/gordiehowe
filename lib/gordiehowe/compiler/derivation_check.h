@@ -1127,7 +1127,8 @@ class DerivChecker {
             want.push_back({me.mac.blind_x, true});
           }
           want.push_back({me.rhs, false});
-          want.push_back({me.mac.blind, true});
+          // The modular tail's cells are under no check: no fact of them.
+          if (!me.mac.modular) want.push_back({me.mac.blind, true});
           if (s.premises.size() != want.size()) fail(where + "mac: not one bit fact per operand");
           for (size_t i = 0; i < want.size(); ++i) {
             const Fact &q = premise(s, i, at);

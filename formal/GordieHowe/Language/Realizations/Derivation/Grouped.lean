@@ -77,7 +77,7 @@ theorem groupedFact_sound (hwf : ir.WellFormed) (hI : I.Registered ir)
     split at hf
     · rename_i G u hG hu
       split at hf
-      · rename_i acc hA
+      · rename_i acc kk _ _
         split at hf
         · rename_i Rb Nd N lob hib lo' hi' hnums
           split_ifs at hf with hcond

@@ -59,9 +59,13 @@ struct FieldDecl {
   }
 };
 
+// A domain (Lean `DomainDecl`): its field and the forms of its proof: the
+// single-hand GKR or the two-hand one, the product-free commitment or the
+// one with products, the evaluation test or Ligero's opening.
 struct DomainDecl {
   std::string name;
   Id field = 0;
+  bool single_hand = false, product_free = false, eval = false;
 };
 
 // A space of field elements (Lean `Space`): the whole field, or the
@@ -159,9 +163,10 @@ using LinearRows = std::vector<std::vector<std::pair<size_t, Id>>>;
 enum class VType : uint8_t { kBit, kSub, kField };
 
 // What a value or a predicate reads (Lean `Read`): the challenge, the late
-// value, or the pad of a late value.
+// value, the pad of a late value, the range message (an index into the
+// program's range messages), or the pad of a range message.
 struct Read {
-  enum Kind : uint8_t { kChal, kLate, kPad };
+  enum Kind : uint8_t { kChal, kLate, kPad, kRange, kRangePad };
   Kind kind = kChal;
   Id id = 0;
   bool operator<(const Read &o) const {
@@ -181,9 +186,11 @@ struct Value {
     kChallenge,  // ref: the challenge
     kLate,
     kBits,       // ref: the words' value, select: the index map
-    kPadCopy,    // ref: the late value (map "polynomialBits")
+    kPadCopy,    // ref: the late value; the map .polynomialBits, or
+                 // .modularBits (modular_bits: a modular MAC tail's cells)
     kMessage,    // ref: the late value
     kBound,      // expr: its definition over the digits
+    kRangeMessage,  // ref: the range message whose public value it is
   };
   std::string name;
   // The domain; a value of a field no domain commits has DOMAIN = kNone and
@@ -219,6 +226,8 @@ struct Value {
   std::vector<Nat> entries;
   Id ref = kNone;
   Id select = kNone;
+  // A pad copy under the map .modularBits.
+  bool modular_bits = false;
   // The C++ node, kNone for a constant the builder added.
   Id cnode = kNone;
   // The values a public view's expression reads (the export test's).
@@ -315,11 +324,35 @@ struct ModRealization {
 
 struct MacRealization {
   Id mac_field = 0, key = 0;
-  Id blind = kNone, blind_x = kNone;
+  // The chunks' weights: the powers of the one-coordinate key (a public
+  // expression value of the program), or, independent, the coordinates of
+  // the key itself, a challenge of CHUNKS coordinates whose challenge value
+  // the MAC's rows and circuit read (no powers value).
+  bool independent = false;
   Id tag = 0;
-  Id h_predicate = kNone;
   size_t chunks = 0, width = 0;
+  // The H predicate <mac>.H (kNone when the compiler's own circuit states
+  // the H half), whatever the tail.
+  Id h_predicate = kNone;
+  // The published tail (Lean `tail := .published { .. }`): the blind's bits
+  // in the odd domain (and BLIND_X, the other side's, between two odd
+  // domains), the accumulators and the quotient's digits.
+  Id blind = kNone, blind_x = kNone;
   std::vector<Id> accumulators, quotient_digits;
+  // The tail by modular masking (Lean `tail := .modular { .. }`), which
+  // replaces the published tail's fields: the accumulation's bound, the
+  // cells committed before the key (a committed value), the integer
+  // message (an index into the program's range messages), the carries (a
+  // late value) and the tail's rows (a predicate).
+  struct ModularTail {
+    Nat acc_max;
+    Id cells = kNone, message = kNone, carries = kNone, rows = kNone;
+    // The value holding the key form's weights and the reduction taps of
+    // the rows' convolution.
+    Id weights = kNone;
+    std::vector<size_t> taps;
+  };
+  std::optional<ModularTail> modular;
 };
 
 // The declaration of the compiled system an element realizes, which the
@@ -427,6 +460,21 @@ struct Message {
   std::string pad;
 };
 
+// A range message (Lean `RangeMessage`): SIZE integers in [0, HALF] sent
+// in phase PHASE right after late value AFTER in the message order, with
+// no cell and no pad cell (a modular MAC tail's quotients: the compiler's
+// late value with a zero pad of a range, Node::msg_range = HALF + 1). READS:
+// what its honest value reads (challenges and late values' pads).
+struct RangeMessage {
+  std::string name;
+  size_t phase = 0, size = 0;
+  Nat half;
+  Id after = kNone;
+  std::vector<Read> reads;
+  // The C++ node of the late value.
+  Id cnode = kNone;
+};
+
 // ------------------------------------------------- batches and circuits --
 
 struct Batch {
@@ -439,6 +487,16 @@ struct Batch {
   std::vector<Id> parts;
   // Its parts' relations merged as sum_i gamma^i Q_i (Lean's Batch.merged).
   bool merged = false;
+  // The zerocheck ends in the linear terminal (field_skip.h; Lean's
+  // Batch.terminal := .linear _): its pads are (D - 1)(w - 1) + D n + k, then
+  // p_D and one top cell per part, then the bit phase's. Otherwise the
+  // product terminal (the Lean's default), with one cell per pad product.
+  bool linear_terminal = false;
+  // Under the linear terminal, the zerocheck point is drawn one coordinate
+  // per challenge point (field_skip.h's coordinate_points; Lean's
+  // Batch.terminal := .linear .coordinates), else as one message (Lean's
+  // .linear .oneMessage).
+  bool coordinate_points = false;
 };
 
 // A realization circuit (Lean `RealCircuit`) or input (`RealPub`).
@@ -446,6 +504,10 @@ struct RealRef {
   enum Kind : uint8_t { kLogup, kMacH, kWeights, kUnmodeled };
   Kind kind = kUnmodeled;
   Id a = 0, b = 0;
+  // A lookup's second draw (round_target.h): the challenge, by index, at
+  // which this circuit states the group's LogUp sum, or this input holds
+  // the table's weights; kNone for the table's own challenge.
+  Id redraw = kNone;
   // The C++ name.
   std::string name;
 };
@@ -743,7 +805,10 @@ struct Certificates {
       kDigitsAcc,
       kLowDigit,
       kLateHist,
-      kSpecC
+      kSpecC,
+      // The carries of the modular tail of the MAC of cross-field equal A
+      // (Lean `Gen.carry p`): one entry for all its coordinates.
+      kCarry
     };
     Kind kind = kNone;
     size_t a = 0, b = 0, c = 0, d = 0;
@@ -763,8 +828,16 @@ struct Certificates {
       kSpecRow,
       kFieldRow,
       kTwoTail,
-      kSpecC
+      kSpecC,
+      // A predicate of a MAC site with the modular tail (Lean
+      // `CStep.modularRow g role`): the site is site 1 of the macSite
+      // record ID.
+      kModularRow
     };
+    // The role of a predicate at a modular site (Lean `ModularRole`): the
+    // tail's rows, the Boolean type predicate of its carries, or the
+    // realization's H predicate.
+    enum ModularRole : uint8_t { kRows, kCarryBool, kModularH };
     // The role of a predicate in a MAC (Lean `MacRole`).
     enum MacRole : uint8_t {
       kTail,
@@ -779,8 +852,8 @@ struct Certificates {
       kWrap
     };
     Kind kind = kSource;
-    // kMacRow, kTwoTail: the macSite structure record's index (the
-    // records' gadgets, structure_records.h).
+    // kMacRow, kTwoTail, kModularRow: the macSite structure record's index
+    // (the records' gadgets, structure_records.h).
     size_t id = 0;
     // kMacRow, kTwoTail: the site's slot in the record's predicates (1, or
     // 2 for the check over y's field of a MAC no domain hosts).
@@ -789,6 +862,8 @@ struct Certificates {
     // kGroupRow.
     MacRole role = kTail;
     size_t group = 0;
+    // kModularRow: the predicate's role at the site.
+    ModularRole modular_role = kRows;
     // kCommIn: the position of the quotient digit the lookup's record is.
     size_t j = 0;
     // kCommRow: per quotient digit, the digit lookup whose record it is.
@@ -817,6 +892,8 @@ struct Program {
   std::vector<Circuit> circuits;
   std::vector<std::pair<RealRef, Id>> realization_circuits;
   std::vector<SpectralConv> convs;
+  // The range messages, in the message order.
+  std::vector<RangeMessage> range_messages;
   // Per domain, what the backend builds it from beyond the elements.
   std::vector<DomainRealization> realizations;
   // The parts of the compiled system the structure cannot describe (a
@@ -824,6 +901,13 @@ struct Program {
   // the printer refuses a program with any. Elements with no description
   // carry their own (Value::unmodeled, Predicate::unmodeled).
   std::vector<std::string> unmodeled;
+  // The round target's second draws (round_target.h): each challenge drawn
+  // again with the challenge of its second copy, by index. The second
+  // copy's challenge is another challenge of the program, of its first
+  // copy's field, phase, sampler and size.
+  std::vector<std::pair<Id, Id>> redraws;
+  // Whether the proof ends in the seal (Lean `sealing := .sealed`).
+  bool sealed = false;
 
   // The arenas.
   std::vector<Expr> nodes;

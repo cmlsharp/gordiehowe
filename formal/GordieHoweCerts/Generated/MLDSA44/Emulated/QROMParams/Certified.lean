@@ -38,7 +38,7 @@ theorem interp_eq : interp = data.interp := by
 
 /-- **The proof systems of the program** (`RealizedProgram.ProofSystem`). -/
 abbrev ProofSystems : Type 1 :=
-  Program.program.ProofSystem Plan.plan interp
+  Program.program.ProofSystem Params.params interp
 
 /-- **The executable GKR source parts**, from the sections with compiled code. -/
 def runtimeParts : SourceParts :=
@@ -65,12 +65,12 @@ theorem conditions : ProgramConditions data :=
 
 /-- **The ready data of the domains** (`GordieHowe.RuntimeInputs.ready`). -/
 def ready : ∀ d : Fin Program.program.domains.length,
-    Program.program.FieldReady interp d Plan.plan :=
+    Program.program.FieldReady interp d Params.params :=
   runtimeInputs.ready conditions.readyFacts
 
 /-- **The certified data of the program** (`GordieHowe.RuntimeInputs.certified`), with full GKR
 certificates confined to proofs and its ready data named (`ready`). -/
-def certified : CertifiedProgram Plan.plan Program.program interp :=
+def certified : CertifiedProgram Params.params Program.program interp :=
   { runtimeInputs.certified completionInputs conditions.fullFacts with
     ready := ready }
 

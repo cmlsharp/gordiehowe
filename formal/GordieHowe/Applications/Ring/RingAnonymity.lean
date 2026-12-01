@@ -183,7 +183,7 @@ end Challenger
 
 /-- **The largest number of valid challenges over key vectors** of the scheme `S` with `n` users
 (BKM06 Definition 4, step 2: both users' public keys in the ring). -/
-noncomputable def RingScheme.validChallengeBound {TS : RingTypes} [Fintype TS.PK]
+def RingScheme.validChallengeBound {TS : RingTypes} [Fintype TS.PK]
     [DecidableEq TS.PK] [Fintype TS.Msg] [Fintype TS.KeyCoins] (S : RingScheme X Y N TS) (n : ℕ) : ℕ :=
   Finset.univ.sup fun keys : Fin n → S.KeyCoins =>
     (Finset.univ.filter fun c : AnonRequest S n => c.Valid keys).card
@@ -331,7 +331,7 @@ def anonWit (keys : Fin n → (ofBase B PS adm).KeyCoins) (b : Bool) :
   | none, σ => ⟨0, σ⟩
 
 /-- **The answer of a challenge to the signing coins `r`** at the oracle `H`, user `b`. -/
-noncomputable def anonAns₁ (keys : Fin n → (ofBase B PS adm).KeyCoins) (b : Bool) (H : X → Y)
+def anonAns₁ (keys : Fin n → (ofBase B PS adm).KeyCoins) (b : Bool) (H : X → Y)
     (c : AnonRequest (ofBase B PS adm) n) (r : B.Coins × PS.Coins) :
     Option (B.Pub × PS.Proof) :=
   if c.Valid keys then

@@ -34,7 +34,7 @@ namespace GordieHowe.RealizedProgram
 
 open GordieHowe.GKR
 
-variable {ir : RealizedProgram} {I : Interp} {P : Export.Plan}
+variable {ir : RealizedProgram} {I : Interp} {P : ProofParams}
 
 /-! ## From the checks -/
 
@@ -148,8 +148,9 @@ def proofSystemOfNoCircuits {orng : List (ℕ × ℕ)} (checks : ir.Checks P orn
     (h : ir.circuits.length = 0) :
     ir.ProofSystem P I :=
   ProofSystem.ofFieldProofs checks model (fun c => (not_circuit h c).elim)
-    ⟨fun c => (not_circuit h c).elim, fun c => (not_circuit h c).elim⟩
-    ⟨fun c => (not_circuit h c).elim⟩ R
+    ⟨fun c => (not_circuit h c).elim, fun c => (not_circuit h c).elim,
+      fun c => (not_circuit h c).elim⟩
+    ⟨fun c => (not_circuit h c).elim, fun c => (not_circuit h c).elim⟩ R
 
 end ProgramCerts
 

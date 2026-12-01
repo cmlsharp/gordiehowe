@@ -1511,7 +1511,7 @@ def tabP (tab : A.OuterTab Req₂ Resp₂) :
 
 /-- **The write of the request point `k`** on the adversary's registers other than the query pairs:
 at the end of slot `j`, `answerDelta` with the table's reply read from the absorbed logs. -/
-noncomputable def writeP (tab : A.OuterTab Req₂ Resp₂) (T k : ℕ) :
+def writeP (tab : A.OuterTab Req₂ Resp₂) (T k : ℕ) :
     Equiv.Perm ((A.absorbTab F (tab₀ A)).W × Req₁ × Option Resp₁) :=
   match answerSlot A C₁ k with
   | none => Equiv.refl _
@@ -1568,7 +1568,7 @@ def tabW (tab : A.OuterTab Req₂ Resp₂) :
 
 /-- **The write of the request point `k`** on the adversary's registers of the trace-preserving
 form, the query counter kept. -/
-noncomputable def writeW (tab : A.OuterTab Req₂ Resp₂) (T k : ℕ) :
+def writeW (tab : A.OuterTab Req₂ Resp₂) (T k : ℕ) :
     Equiv.Perm ((A.absorbTab F (tab₀ A)).toTPKindAlg.W × Req₁ × Option Resp₁) :=
   (A.absorbTab F (tab₀ A)).cntOne (writeP A C₁ F d₂ tab T k)
 

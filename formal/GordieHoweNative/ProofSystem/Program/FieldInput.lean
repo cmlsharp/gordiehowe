@@ -24,7 +24,7 @@ namespace GordieHowe.RealizedProgram
 open Export
 
 /-- **A bit edge**: `F_2 <16` with squaring-chain masks (`isView` without its parent). -/
-def isBitEdge (e : PackingEdge) : Bool :=
+def isBitEdge (e : GordieHowe.PackingEdge) : Bool :=
   e.childDegree == 1 && e.degree == 16 && e.mode == .squaringChain
 
 section
@@ -34,7 +34,7 @@ variable (ir : RealizedProgram)
 /-- **The words of value `w` are viewed**: its type is named after its node, some edge's child is
 its node, and some bit edge's parent is its node (a sweep of the edges; `viewableB_iff` is the
 lookup form, `nodeIdx` then `viewChild`). -/
-def viewableB (es : List PackingEdge) (w : ℕ) : Bool :=
+def viewableB (es : List GordieHowe.PackingEdge) (w : ℕ) : Bool :=
   match (ir.value w).node with
   | some nr => ((ir.value w).type.nodeName.getD "") == nr.name &&
       es.any (fun e => e.child == nr.name) &&

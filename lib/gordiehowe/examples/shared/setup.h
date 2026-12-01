@@ -15,7 +15,9 @@
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SHARED_SETUP_H_
 
 #include <cstddef>
+#include <cstdlib>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "algebra/fp14.h"
@@ -55,13 +57,37 @@ struct BuildOptions {
   }
 };
 
-// The compile profile NAME, version 1, with the MAC basis of parameter set
-// P's hash field (P::Mac); an application adds its range limits to it.
+// Measurement: the cross-field equalities' form that the environment
+// variable GH_EXPONENT_LINK names ("0": the polynomial MAC, otherwise the
+// link in the exponent) for the parameter sets with the single-hand
+// sumcheck, in place of the application's setting; none when it is unset
+// or empty. Read at each call.
+inline std::optional<bool> exponent_link_override() {
+  const char *e = std::getenv("GH_EXPONENT_LINK");
+  if (e == nullptr || *e == 0) return std::nullopt;
+  return std::string(e) != "0";
+}
+
+// The compile profile NAME, version 1, with parameter set P's label
+// (P::kDigestLabel), its proof format (P::kFormat) and the MAC basis of
+// its hash field (P::Mac); an application adds its range limits to it.
+// EXPONENT_LINK is the application's setting of the link in the exponent
+// (param_sets.h's ProofFormat: mdoc_exponent_link, lattice_exponent_link,
+// lattice_native_exponent_link), or the measurement's.
 template <class P>
-CompileProfile mac_profile(const std::string &name) {
+CompileProfile mac_profile(const std::string &name,
+                           bool exponent_link = false) {
   CompileProfile c;
   c.name = name;
   c.version = 1;
+  c.param_set = P::kDigestLabel;
+  c.canonical_columns = P::kFormat.canonical_columns;
+  c.seal = P::kFormat.seal;
+  c.mac_modular_tail = P::kFormat.mac_modular_tail;
+  c.independent_mac_keys = P::kFormat.independent_mac_keys;
+  c.exponent_link = exponent_link;
+  if (P::kFormat.single_hand)
+    if (const auto l = exponent_link_override()) c.exponent_link = *l;
   MacBasis b;
   b.w = P::Mac::kBits;
   for (auto t : P::Mac::kTaps) b.taps.push_back(unsigned(t));
@@ -190,7 +216,8 @@ void pin_full_system_placement(D &H, PackingAblation a) {
 template <class P, class S>
 CompileProfile compile_profile(PackingAblation packing = PackingAblation::kNone) {
   return mac_profile<P>(std::string(S::kSystemStem) + "-native" +
-                        packing_suffix(packing));
+                            packing_suffix(packing),
+                        P::kFormat.lattice_native_exponent_link);
 }
 
 }  // namespace proofs::gordiehowe::examples::mldsa
@@ -211,7 +238,8 @@ struct Env : HashArithEnv<P, typename P::EmulatedField> {};
 template <class P, class S>
 CompileProfile compile_profile(PackingAblation packing = PackingAblation::kNone) {
   return mac_profile<P>(std::string(S::kSystemStem) + "-emulated" +
-                        packing_suffix(packing));
+                            packing_suffix(packing),
+                        P::kFormat.lattice_exponent_link);
 }
 
 }  // namespace proofs::gordiehowe::examples::mldsa::emulated
@@ -249,7 +277,8 @@ struct Env : HashEnv<P> {
 // needles, and the MAC basis of P's hash field.
 template <class P>
 CompileProfile compile_profile() {
-  CompileProfile c = mac_profile<P>("falcon-native");
+  CompileProfile c = mac_profile<P>(
+      "falcon-native", P::kFormat.lattice_native_exponent_link);
   c.range.group_capacity = P::kFalconNativeRangeGroup;
   return c;
 }
@@ -278,7 +307,7 @@ struct Env : HashArithEnv<P, typename P::EmulatedField> {
 // QROM parameters, X^128 + X^7 + X^2 + X + 1 at the ROM parameters).
 template <class P>
 CompileProfile compile_profile() {
-  return mac_profile<P>("falcon-emulated");
+  return mac_profile<P>("falcon-emulated", P::kFormat.lattice_exponent_link);
 }
 
 // The domains' profiles are their fields' defaults (domain_profile.h): H
@@ -300,11 +329,11 @@ struct CarrierEnv {
   RSA rsa{af};
 };
 
-inline CompileProfile carrier_compile_profile() {
-  CompileProfile c;
-  c.name = "falcon-ring-carrier";
-  c.version = 1;
-  return c;
+// The carrier arm's compile profile: P's proof format (mac_profile), as
+// the emulated proof of possession's, under the name falcon-ring-carrier.
+template <class P>
+CompileProfile carrier_compile_profile() {
+  return mac_profile<P>("falcon-ring-carrier", P::kFormat.lattice_exponent_link);
 }
 
 // Native arm: the profile's FalconNativeField over F_q.
@@ -319,14 +348,15 @@ struct NativeEnv {
   RSA rsa{base, OptimizationOptions::optimized()};
 };
 
-// Range groups of at most 4096 needles (FalconRingParams::
+// The native arm's compile profile: P's proof format (mac_profile), as the
+// native proof of possession's, under the name falcon-ring-native, with
+// range groups of at most 4096 needles (FalconRingParams::
 // kNativeRangeGroup): each group's fraction tree is two layers shallower
 // than at the lowering's own capacity (q - 1).
 template <class P>
 CompileProfile native_compile_profile() {
-  CompileProfile c;
-  c.name = "falcon-ring-native";
-  c.version = 1;
+  CompileProfile c = mac_profile<P>("falcon-ring-native",
+                                    P::kFormat.lattice_native_exponent_link);
   c.range.group_capacity = FalconRingParams<P>::kNativeRangeGroup;
   return c;
 }
@@ -372,18 +402,22 @@ struct Env : HashEnv<P> {
   RSB rsb{ml_dsa::Fq(), OptimizationOptions::optimized()};
 };
 
-// The domains' profiles are their fields' defaults (domain_profile.h).
+// The domains' profiles are their fields' defaults (domain_profile.h) with
+// the per-round targets and policy of the ML-DSA native proof of possession
+// (param_sets.h's ProofFormat::mldsa_native): H its hash domain's, B its odd
+// domain's, and the ECDSA domain A the hash domain's target.
 template <class P>
 auto h_profile(const Env<P> &env) {
-  return domain_profile<P>(env.hf, env.rsh);
+  return domain_profile<P>(env.hf, env.rsh, P::kFormat.mldsa_native.hash);
 }
 template <class P>
 auto a_profile(const Env<P> &env) {
-  return domain_profile<P>(p256_base, env.rs_p256.factory());
+  return domain_profile<P>(p256_base, env.rs_p256.factory(),
+                           P::kFormat.mldsa_native.hash.target_half);
 }
 template <class P>
 auto b_profile(const Env<P> &env) {
-  return domain_profile<P>(env.bf, env.rsb);
+  return domain_profile<P>(env.bf, env.rsb, P::kFormat.mldsa_native.odd);
 }
 
 }  // namespace proofs::gordiehowe::examples::composite

@@ -86,7 +86,7 @@ def AnonRequestOf.equivProd (PK Msg : Type) (N n : ℕ) :
   left_inv _ := rfl
   right_inv _ := rfl
 
-noncomputable instance {PK Msg : Type} [Fintype PK] [DecidableEq PK] [Fintype Msg] {N n : ℕ} :
+instance {PK Msg : Type} [Fintype PK] [DecidableEq PK] [Fintype Msg] {N n : ℕ} :
     Fintype (AnonRequestOf PK Msg N n) :=
   Fintype.ofEquiv _ (AnonRequestOf.equivProd PK Msg N n).symm
 

@@ -215,7 +215,7 @@ def protoDeriv (pid : ℕ) (body : PredBody) : List Step :=
   | .mod d q e e' real =>
     if q = 0 then ir.mod0Deriv pid d e e'
     else if real.form = ModForm.oneDigit then ir.oneDigitDeriv d q e e' real else none
-  | .cross _ _ _ _ _ _ => some [.mac [] none []]
+  | .cross ⟨_, _, _, _, _, _⟩ => some [.mac [] none []]
   | _ => none : Option (List Step)).getD [])
 
 /-- **The prototype derivations** of every predicate. -/
@@ -225,7 +225,7 @@ def protoDerivs : List (List Step) :=
 /-- **The prototype certificate**: the derivations, cross-field `equal`s ranked above every other
 predicate, no shared facts. -/
 def protoCert : Derivations :=
-  { derivs := ir.protoDerivs.zipIdx.map fun sk => (sk.2, sk.1), ranks := ir.predicates.map fun pr => if derivCrossB pr.body then 1 else 0 }
+  { derivs := ir.protoDerivs.zipIdx.map fun sk => (sk.2, sk.1), ranks := ir.predicates.map fun pr => if pr.body.isCross then 1 else 0 }
 
 end Proto
 

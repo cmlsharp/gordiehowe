@@ -109,7 +109,7 @@ TYPED_TEST_SUITE(GordieHoweProfileHash, param_sets::Profiles,
 TYPED_TEST(GordieHoweProfileHash, DigestAndSaltSizes) {
   using P = TypeParam;
   using PH = typename P::ProtocolHash;
-  const bool rom = !P::kPostQuantum;
+  const bool rom = std::is_same_v<P, param_sets::ROMParams>;
   const size_t k = rom ? 32 : 48;
   EXPECT_STREQ(PH::kName, rom ? "SHA-256" : "SHA-384");
   EXPECT_EQ(PH::kDigestSize, k);

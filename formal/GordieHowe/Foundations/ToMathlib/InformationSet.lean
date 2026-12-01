@@ -196,7 +196,7 @@ def powerCodeWord (T : Finset J) (r : J → F) (n : ℕ) (lam : T → F) : Fin n
   fun b => ∑ j : T, lam j * r j ^ (b : ℕ)
 
 /-- The words `y b = ∑_{j ∈ T} λ_j r_j ^ b`, for `b < n`, as `λ` ranges over `T → F`. -/
-noncomputable def powerCode (T : Finset J) (r : J → F) (n : ℕ) : Finset (Fin n → F) :=
+def powerCode (T : Finset J) (r : J → F) (n : ℕ) : Finset (Fin n → F) :=
   Finset.univ.image (powerCodeWord T r n)
 
 /-- The embedding `i ↦ s + i` of `Fin m` into `Fin n`, for `s + m ≤ n`. -/

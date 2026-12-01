@@ -302,9 +302,25 @@ offset. -/
 def powerExps (m : List RowLeaf) : List ℕ :=
   List.range (mapWmax m) ++ ((m.filter (·.off != 0)).map (·.off))
 
-/-- **The identifiers and the map of a table's selection** (`lib/gordiehowe/lib/table.h`,
-`public_table`, `select_row`). -/
-structure TableShape where
+/-- **The identifiers of one copy of a table's selection** (`lib/gordiehowe/lib/table.h`,
+`select_row`): its challenge `γ` (one coordinate), the challenge's value, the powers, the digests
+and the selection predicate. -/
+structure CopyIds where
+  /-- The challenge `γ`. -/
+  chal : ℕ
+  /-- The challenge `γ`'s value. -/
+  gamma : ℕ
+  /-- The powers (`<table>.powers`). -/
+  pow : ℕ
+  /-- The digests (`<table>.digests`). -/
+  dig : ℕ
+  /-- The selection's predicate. -/
+  pred : ℕ
+  deriving Inhabited, Repr
+
+/-- **The identifiers and the map every copy of a table's selection shares**
+(`lib/gordiehowe/lib/table.h`, `public_table`, `select_row`). -/
+structure TableShared where
   /-- The domain of the selection's predicate. -/
   dom : ℕ
   /-- The constant `1`. -/
@@ -313,18 +329,8 @@ structure TableShape where
   zero : ℕ
   /-- The natural of `−1`. -/
   mOne : ℕ
-  /-- The challenge `γ`'s value. -/
-  gamma : ℕ
-  /-- The challenge `γ`. -/
-  chal : ℕ
-  /-- The powers (`<table>.powers`). -/
-  pow : ℕ
-  /-- The digests (`<table>.digests`). -/
-  dig : ℕ
   /-- The index bits. -/
   idx : ℕ
-  /-- The selection's predicate. -/
-  pred : ℕ
   /-- The index bits' check. -/
   idxPred : ℕ
   /-- The record. -/
@@ -338,9 +344,28 @@ structure TableShape where
   /-- The index bits' count. -/
   bits : ℕ
 
-namespace TableShape
+/-- **The identifiers and the map of a table's selection**: the shared ones (`TableShared`) and
+its copies' identifiers (`copyIds`), each copy with its own challenge. -/
+structure TableShape extends TableShared where
+  /-- The copies' identifiers. -/
+  copyIds : List CopyIds
 
-variable (t : TableShape)
+/-- **The identifiers one copy of a table's selection reads**: the table's shared identifiers
+(`TableShared`) and the copy's own (`CopyIds`). -/
+structure TableCopy extends TableShared, CopyIds
+
+/-- **Copy `c` of a table's selection**, `c` one of its copies: the shared identifiers and copy
+`c`'s own. -/
+def TableShape.copy (t : TableShape) (c : Fin t.copyIds.length) : TableCopy :=
+  { toTableShared := t.toTableShared, toCopyIds := t.copyIds[c] }
+
+/-- **Copy `c` of a table's selection**, `none` when the table has no copy `c`. -/
+def TableShape.copy? (t : TableShape) (c : ℕ) : Option TableCopy :=
+  if h : c < t.copyIds.length then some (t.copy ⟨c, h⟩) else none
+
+namespace TableCopy
+
+variable (t : TableCopy)
 
 /-- **The powers' expression.** -/
 def powExpr : Expr :=
@@ -375,6 +400,6 @@ def okB : Bool :=
     ir.digestsOk (t.pubCtx ir) t.map t.parts t.rows (2 ^ t.bits) (t.digExpr ir) &&
     t.bodyOk ir (ir.predicate t.pred).body
 
-end TableShape
+end TableCopy
 
 end GordieHowe.RealizedProgram

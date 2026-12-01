@@ -153,6 +153,41 @@ def mapOutput {Proof' : Type*} (S : Simulator X Y Stmt Proof SimCoins) (f : Proo
     (f : Proof → Proof') (fx : Stmt' → Stmt) : (S.comap fx).mapOutput f = (S.mapOutput f).comap fx :=
   rfl
 
+/-- **The simulator aborting on the statements of `Z`**: on a statement `x` with `Z x` it returns
+the proof `p₀` without queries or assignments; on every other statement it runs `S`.
+
+Running time: one evaluation of `Z`, then that of `S` or none. This running time is argued here,
+not proved in Lean. -/
+def abortOn (S : Simulator X Y Stmt Proof SimCoins) (Z : Stmt → Bool) (p₀ : Proof) :
+    Simulator X Y Stmt Proof SimCoins where
+  prog x c := if Z x then .pure ⟨p₀, []⟩ else S.prog x c
+  coins_nonempty := S.coins_nonempty
+  q := S.q
+  prog_queries x c H := by
+    split_ifs
+    · simp
+    · exact S.prog_queries x c H
+
+@[simp] theorem q_abortOn (S : Simulator X Y Stmt Proof SimCoins) (Z : Stmt → Bool) (p₀ : Proof) :
+    (S.abortOn Z p₀).q = S.q := rfl
+
+/-- On a statement of `Z` the aborting simulator returns `p₀` without queries or assignments. -/
+theorem prog_abortOn_of (S : Simulator X Y Stmt Proof SimCoins) {Z : Stmt → Bool} (p₀ : Proof)
+    {x : Stmt} (hx : Z x = true) (c : SimCoins) : (S.abortOn Z p₀).prog x c = .pure ⟨p₀, []⟩ := by
+  simp [abortOn, hx]
+
+/-- Off the statements of `Z` the aborting simulator runs `S`. -/
+theorem prog_abortOn_of_not (S : Simulator X Y Stmt Proof SimCoins) {Z : Stmt → Bool}
+    (p₀ : Proof) {x : Stmt} (hx : Z x = false) (c : SimCoins) :
+    (S.abortOn Z p₀).prog x c = S.prog x c := by
+  simp [abortOn, hx]
+
+/-- Reading the statements through `fx` commutes with aborting, at the test read through `fx`. -/
+theorem abortOn_comap {Stmt' : Type*} (S : Simulator X Y Stmt Proof SimCoins) (Z : Stmt → Bool)
+    (p₀ : Proof) (fx : Stmt' → Stmt) :
+    (S.abortOn Z p₀).comap fx = (S.comap fx).abortOn (Z ∘ fx) p₀ :=
+  rfl
+
 end Simulator
 
 end NARG

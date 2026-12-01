@@ -28,9 +28,10 @@ def _root_.GordieHowe.RealizedProgram.PredBody.needsRoute (b : PredBody) : Bool 
   b.isEqual || b.isIntEq
 
 /-- **Whether a predicate body needs its H half hosted by a circuit** (`Structure.macHosts`): a
-hosted cross-field `equal` (no `x`-side blind) with no `<mac>.H` predicate. -/
+cross-field `equal` whose H half the compiler states by its own circuit
+(`MacRealization.ownH`). -/
 def _root_.GordieHowe.RealizedProgram.PredBody.needsH : PredBody → Bool
-  | .cross _ _ _ _ _ real => real.hPredicate.isNone && real.blindX.isNone
+  | .cross ⟨_, _, _, _, _, real⟩ => real.ownH
   | _ => false
 
 end GordieHowe.RealizedProgram

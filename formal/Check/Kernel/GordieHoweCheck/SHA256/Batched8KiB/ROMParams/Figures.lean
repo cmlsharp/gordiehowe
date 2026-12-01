@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 
 import all GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Program
-import all GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Plan
+import all GordieHoweCerts.Generated.SHA256.Batched8KiB.ROMParams.Params
 @[expose] public section
 
 /-!

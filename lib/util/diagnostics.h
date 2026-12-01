@@ -36,6 +36,9 @@ struct Options {
   bool eval_time = false;
   // PQ_LIGERO lines: each Ligero commitment's layout (zk/zk_proof.h).
   bool ligero_layout = false;
+  // GH_PROOF_BYTES lines: each GordieHowe proof's bytes by component
+  // (gordiehowe/proof_bytes.h).
+  bool proof_bytes = false;
   // PQ_RANGE lines: each LogUp range group's size (no program prints them
   // at present; run_bench.sh records them in range_groups.txt).
   bool range_groups = false;

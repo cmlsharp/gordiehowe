@@ -477,7 +477,7 @@ abbrev SecretCoeffs (p : Params) :=
   (Fin p.l → Fin ringDegree → EtaCoeff p.eta) × (Fin p.k → Fin ringDegree → EtaCoeff p.eta)
 
 /-- The secret `(s₁, s₂)` with the coefficients `e`. -/
-noncomputable def secretOfCoeffs {p : Params} (e : SecretCoeffs p) : RqVec p.l × RqVec p.k :=
+def secretOfCoeffs {p : Params} (e : SecretCoeffs p) : RqVec p.l × RqVec p.k :=
   (Vector.ofFn fun m => polyOf fun c => (e.1 m c : Coeff),
     Vector.ofFn fun m => polyOf fun c => (e.2 m c : Coeff))
 
@@ -497,7 +497,7 @@ theorem secretOfCoeffs_bounded {p : Params} (e : SecretCoeffs p) :
     Spec.polyVecBounded_ofFn fun _ => polyBounded_polyOf _⟩
 
 /-- The zero slots of the `s₁` of a coefficient array. -/
-noncomputable abbrev secretZeroSlots {p : Params} (e : SecretCoeffs p) : Finset (Fin ringDegree) :=
+abbrev secretZeroSlots {p : Params} (e : SecretCoeffs p) : Finset (Fin ringDegree) :=
   zeroSlots fun b => (secretOfCoeffs e).1.get b
 
 /-- **A uniform box secret has `D ⊆ Z(s₁)` with probability at most `(#E^-ℓ)^#D`**, `E` the
@@ -557,7 +557,7 @@ attribute [local instance] concreteNTTRingOps
 
 /-- The secret key `sk` with `(s₁, s₂)` replaced by the secret of the coefficient array `e`;
 `keyOf` recomputes `t₀` from the matrix. -/
-noncomputable def keyOfCoeffs (sk : SecretKey p) (e : SecretCoeffs p) : SecretKey p :=
+def keyOfCoeffs (sk : SecretKey p) (e : SecretCoeffs p) : SecretKey p :=
   { sk with s1 := (secretOfCoeffs e).1, s2 := (secretOfCoeffs e).2 }
 
 /-- `‖t₀‖₂² ≤ 256 k · 4096²`. -/
@@ -813,7 +813,7 @@ attribute [local instance] concreteNTTRingOps
 
 /-- **The squared norm of one component of `t₀`**: `‖t₀,m‖₂² = ∑_i t₀,m,i²` over the centered
 coefficients. -/
-noncomputable def t0CompSqNorm {k : ℕ} (t0 : RqVec k) (m : Fin k) : ℝ :=
+def t0CompSqNorm {k : ℕ} (t0 : RqVec k) (m : Fin k) : ℝ :=
   ∑ i, (centeredVec t0 m i : ℝ) ^ 2
 
 /-- `‖t₀‖₂² = ∑_m ‖t₀,m‖₂²`. -/

@@ -11,7 +11,7 @@ public import GordieHowe.Applications.FieldInterps.Basic
 public import GordieHowe.Applications.FieldInterps.GF256
 
 import all GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Program
-import all GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Plan
+import all GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Params
 @[expose] public section
 
 /-!
@@ -32,7 +32,7 @@ namespace GordieHowe.Generated.SHA256.Batched8KiB.QROMParams
 open GordieHowe RealizedProgram
 
 /-- **The model of the interpretation** (`Interp.Model.of_models`, the registry's field models). -/
-theorem model : data.interp.Model data.plan data.program [] :=
+theorem model : data.interp.Model data.params data.program [] :=
   .of_models data.fieldTable.interp.models (by decide +kernel) (by decide +kernel)
     (by decide +kernel) (Interp.opaqueBit_of_lt_two fun _ _ _ => Nat.zero_lt_two)
     (Interp.macModel_of_noTail (by decide +kernel))

@@ -102,7 +102,13 @@ variable (B PS adm) in
 /-- **The bridge of the relayed forger** (`Quantum.bridgeAlg`) on the public keys: through the
 relay `muTwoRelay` at the key of user `0`, with the dummy `publicKey 0`, the expansion by the
 compiled verifier's queries on the forgery's claim, and the default output of the run holding the
-empty table. -/
+empty table.
+
+Running time: that of `Quantum.bridgeAlg` (its paragraph) at the relayed forger's algorithm
+`ringRelAlg`, the inert challenger, the relay `muTwoRelay`, the expansion by the compiled verifier's
+`V.kq` queries on the forgery's claim and the default `ringDefault`. Its number of steps
+`ringBridgeDepth` is the result type's (`ReqQueryAlg`). The local computation is argued here, not
+proved in Lean. -/
 noncomputable abbrev ringBridgeAlg (hC : PS.CompiledBy V) (c₀ : Cl)
     (A : UnforgeAdversary (ofBase B PS adm) n SO (OracleView.queriesOnly (Bits m) (XOut k e)) t)
     (F : RelayFam (Bits m) (XOut k e) B PS adm n SO O) (pks : Fin n → B.PK) (i₂ : Fin n)
@@ -120,7 +126,7 @@ noncomputable abbrev ringBridgeAlg (hC : PS.CompiledBy V) (c₀ : Cl)
     exact bridgeAlg (outEquiv k e) (ringRelAlg B PS adm A F pks Q p)
       (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
       (muTwoRelay O n (pks 0) i₂) (.publicKey 0)
-      (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
+      (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
       (ringDefault B PS adm A F pks i₂ Q Q' p)
 
 variable (B PS adm) in
@@ -128,7 +134,12 @@ variable (B PS adm) in
 the adversary's auxiliary input and the prover's coins (`ringAux`), runs the compressed-oracle
 simulation of the bridge of the relayed forger with its request points sent to the multi-user
 challenger, and outputs the forgery read from the output and the measured database
-(`muReadout`, `f₀` if no extracted witness is one of the ring relation at the zero oracle). -/
+(`muReadout`, `f₀` if no extracted witness is one of the ring relation at the zero oracle).
+
+Running time: that of `Signature.coSimMU` (its paragraph) at the auxiliary law `ringAux` (the
+adversary's auxiliary input and `Q` uniform prover's coins), the bridges `ringBridgeAlg` of length
+`ringBridgeDepth`, and the readout `muReadout`. The bound `0` on oracle queries is the result type's
+(`MUAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable def ringMUForger (hC : PS.CompiledBy V) (c₀ : Cl)
     (ext : RingStmt B → DB (Bits m) (Out k e) → List (RingWit B))
     (f₀ : B.PK × B.BMsg × B.BSig)
@@ -227,11 +238,11 @@ theorem forgeProb_le_muEufProb (hO : O.NoQuery)
     (B.pk (keys 0)) H
     hB (fun x w h => hrel x w h 0) Q' (relAlg B PS adm A F keys Q ρ a) (hslots _ (a, ρ))
     (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
-    (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
+    (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
     (relDefault B PS adm A F keys i₂ Q Q' ρ a) (muReplyAfter O keys Q' c)
     (bridgeLogsAt_of_tracePreserving (outEquiv k e) hTP
       (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q') (muRelayAt O keys i₂) (.publicKey 0)
-      (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
+      (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
       (relDefault B PS adm A F keys i₂ Q Q' ρ a) (muReplyAfter O keys Q' c))
   convert h using 1
 

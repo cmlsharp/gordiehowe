@@ -26,12 +26,14 @@ kind (`readsLateB`): the masks the honest checks read.
 
 namespace GordieHowe.RealizedProgram
 
-/-- **The code of a read**: `3 c` for challenge `c`, `3 v + 1` for late value `v`, `3 v + 2` for
-its pad. -/
+/-- **The code of a read**: `5 c` for challenge `c`, `5 v + 1` for late value `v`, `5 v + 2` for
+its pad, `5 r + 3` for range message `r` and `5 r + 4` for its pad. -/
 def Read.code : Read → ℕ
-  | .chal c => 3 * c
-  | .late v => 3 * v + 1
-  | .pad v => 3 * v + 2
+  | .chal c => 5 * c
+  | .late v => 5 * v + 1
+  | .pad v => 5 * v + 2
+  | .range r => 5 * r + 3
+  | .rangePad r => 5 * r + 4
 
 theorem Read.code_inj {r r' : Read} (h : r.code = r'.code) : r = r' := by
   cases r <;> cases r' <;> simp only [Read.code] at h <;> first | (congr 1; omega) | omega
@@ -58,11 +60,8 @@ def readsOwnB (c : PackedLists) (r : PackedLists) (v : ℕ) (x : Value) : Bool :
   match x.kind with
   | .pub (.expr e) => (nodesC c e).all fun u => readsSubB (r.get u) (r.get v)
   | .pub (.opaque _ args) => args.all fun u => readsSubB (r.get u) (r.get v)
-  | .challenge c' => (r.get v).contains (Read.chal c').code
-  | .late => (r.get v).contains (Read.late v).code
   | .bits w _ => readsSubB (r.get w) (r.get v)
-  | .message u => (r.get v).contains (Read.late u).code
-  | _ => true
+  | k => (k.ownReads v).all fun rd => (r.get v).contains rd.code
 
 /-- **The reads annotation checks**, in one pass over the values and one over the predicates:
 every value's reads pass their local rule, and every predicate's values' reads lie among its
@@ -75,7 +74,7 @@ def readsAnnOkB (c : PackedLists) (a : ReadsAnn) : Bool :=
 
 /-- **Value `v` reads a late value passing `q`**, through the annotation. -/
 def readsLateB (a : ReadsAnn) (q : ℕ → Bool) (v : ℕ) : Bool :=
-  (a.reads.get v).any fun x => x % 3 == 1 && q (x / 3)
+  (a.reads.get v).any fun x => x % 5 == 1 && q (x / 5)
 
 end Check
 
@@ -164,36 +163,18 @@ theorem nodeReads_code_mem (hwf : ir.WellFormed) {c : PackedLists} (hc : ir.clos
       rw [← value_eq_getD] at hr
       change readsOwnB c a.reads v (ir.value v) = true at hr
       unfold readsOwnB at hr
-      simp only [nodeReads] at hrd
-      split at hrd
-      · rename_i e he
-        rw [he] at hr
-        obtain ⟨u, hu, hru⟩ := List.mem_flatMap.1 hrd
-        exact readsSubB_mem (List.all_eq_true.1 hr u
-          (mem_nodesC hc (hwf.pubExpr_refs hvl he) hu)) (ih u rd hru)
-      · rename_i nm args he
-        rw [he] at hr
-        obtain ⟨u, hu, hru⟩ := List.mem_flatMap.1 hrd
+      rcases hk : (ir.value v).kind with _ | ⟨_ | ⟨nm, args⟩ | e⟩ | _ | c' | _ | ⟨w, sel⟩ | _ |
+        u | _ <;>
+        simp only [nodeReads, hk, Kind.ownReads, List.not_mem_nil, List.mem_singleton] at hrd <;>
+        simp only [hk] at hr
+      · obtain ⟨u, hu, hru⟩ := List.mem_flatMap.1 hrd
         exact readsSubB_mem (List.all_eq_true.1 hr u hu) (ih u rd hru)
-      · rename_i c' he
-        rw [he] at hr
-        simp only [List.mem_singleton] at hrd
-        subst hrd
-        exact List.contains_iff_mem.1 hr
-      · rename_i he
-        rw [he] at hr
-        simp only [List.mem_singleton] at hrd
-        subst hrd
-        exact List.contains_iff_mem.1 hr
-      · rename_i w sel he
-        rw [he] at hr
-        exact readsSubB_mem hr (ih w rd hrd)
-      · rename_i u he
-        rw [he] at hr
-        simp only [List.mem_singleton] at hrd
-        subst hrd
-        exact List.contains_iff_mem.1 hr
-      · simp at hrd
+      · obtain ⟨u, hu, hru⟩ := List.mem_flatMap.1 hrd
+        exact readsSubB_mem (List.all_eq_true.1 hr u
+          (mem_nodesC hc (hwf.pubExpr_refs hvl hk) hu)) (ih u rd hru)
+      all_goals first
+        | exact readsSubB_mem hr (ih _ rd hrd)
+        | (subst hrd; simpa [Kind.ownReads] using hr)
     · have hd : ir.value v = default := by
         rw [RealizedProgram.value_eq_getD,
             List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)]
@@ -232,6 +213,6 @@ theorem readsLateB_of_mem (hwf : ir.WellFormed) {c : PackedLists} (hc : ir.closu
   refine List.any_eq_true.2 ⟨_, hm, ?_⟩
   simp only [Read.code, Bool.and_eq_true, beq_iff_eq]
   refine ⟨by omega, ?_⟩
-  rwa [show (3 * u + 1) / 3 = u by omega]
+  rwa [show (5 * u + 1) / 5 = u by omega]
 
 end GordieHowe.RealizedProgram

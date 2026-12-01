@@ -6,6 +6,7 @@ module
 public import GordieHowe.Applications.MLDSA44.Ring.Scheme
 public import GordieHowe.Applications.MLDSA44.Native.Rows
 public import GordieHowe.Language.Library.Eval
+public import GordieHowe.Applications.MLDSA44.Names.Ring
 
 @[expose] public section
 
@@ -118,30 +119,26 @@ theorem muLimb_lt (mu : _root_.MLDSA.Bytes 64) (l : ℕ) : muLimb mu l < 2 ^ 22 
 
 /-! ## The program's statement -/
 
-/-- **The statement values of a native ML-DSA-44 ring program** (decided per program):
-`ring.keys` and `ring.mu`, opaque statement values of no argument of field `0`. -/
-class MldsaRingStmt (program : RealizedProgram) where
-  /-- `ring.keys`. -/
-  keys : ℕ
-  /-- `ring.mu`. -/
-  mu : ℕ
+/-- **The statement values of an ML-DSA-44 ring program** (decided per program, at the ring's
+names): `ring.keys` and `ring.mu`, opaque statement values of no argument of field `0`. -/
+class MldsaRingStmt (program : RealizedProgram) [RN : MldsaRingNames program] : Prop where
   /-- `ring.keys` is an opaque statement value of no argument. -/
-  keysKind : (program.value keys).kind = .pub (.opaque "ring.keys" [])
+  keysKind : (program.value RN.ringKeys).kind = .pub (.opaque "ring.keys" [])
   /-- `ring.mu` is an opaque statement value of no argument. -/
-  muKind : (program.value mu).kind = .pub (.opaque "ring.mu" [])
+  muKind : (program.value RN.ringMu).kind = .pub (.opaque "ring.mu" [])
   /-- Both are of field `0`. -/
-  fields : program.valueField keys = 0 ∧ program.valueField mu = 0
+  fields : program.valueField RN.ringKeys = 0 ∧ program.valueField RN.ringMu = 0
   /-- They differ. -/
-  keys_ne : keys ≠ mu
+  keys_ne : (RN.ringKeys : ℕ) ≠ RN.ringMu
 
-variable {program : RealizedProgram} [MldsaRingStmt program] {I : RealizedProgram.Interp}
-  {len : ℕ}
-
-set_option hygiene false in
-local notation "vK" => MldsaRingStmt.keys program
+variable {program : RealizedProgram} [RN : MldsaRingNames program] [MldsaRingStmt program]
+  {I : RealizedProgram.Interp} {len : ℕ}
 
 set_option hygiene false in
-local notation "vM" => MldsaRingStmt.mu program
+local notation "vK" => (RN.ringKeys : ℕ)
+
+set_option hygiene false in
+local notation "vM" => (RN.ringMu : ℕ)
 
 /-- **The program's statement of a ring statement**: coordinate `5120 j + s` of `ring.keys` is
 entry `s` of the row of the key at position `j`, coordinate `24 j + l` of `ring.mu` limb `l` of
@@ -164,23 +161,16 @@ structure RowsOf (x : RStmt len) (v : program.Valuation I) : Prop where
   mu : ∀ j < 64, ∀ l < 24, (RealizedProgram.castElt (v vM (j * 24 + l)) : (I 0).K) =
     ((muLimb (muOf (x.keyAt j) x.msg) l : ℕ) : (I 0).K)
 
-omit [MldsaRingStmt program] in
-theorem castElt_castElt_field0 {v : ℕ} (hv : program.valueField v = 0) (y : (I 0).K) :
-    (RealizedProgram.castElt (RealizedProgram.castElt (a := 0) (b := program.valueField v) y) :
-      (I 0).K) = y := by
-  rw [RealizedProgram.castElt_castElt_eq, if_pos hv.symm]
-  exact RealizedProgram.castElt_self _
-
 /-- **The program's statement holds the ring's rows.** -/
 theorem rowsOf_stmtOf (x : RStmt len) : RowsOf x (stmtOf (program := program) (I := I) x) where
   keys j _ s hs := by
     unfold stmtOf
-    rw [if_pos rfl, castElt_castElt_field0 MldsaRingStmt.fields.1,
+    rw [if_pos rfl, RealizedProgram.castElt_castElt_of_eq MldsaRingStmt.fields.1.symm,
       show (j * 5120 + s) / 5120 = j by omega, show (j * 5120 + s) % 5120 = s by omega]
   mu j _ l hl := by
     unfold stmtOf
     rw [if_neg MldsaRingStmt.keys_ne.symm, if_pos rfl,
-      castElt_castElt_field0 MldsaRingStmt.fields.2,
+      RealizedProgram.castElt_castElt_of_eq MldsaRingStmt.fields.2.symm,
       show (j * 24 + l) / 24 = j by omega, show (j * 24 + l) % 24 = l by omega]
 
 end GordieHowe.MLDSA44.Ring.Native

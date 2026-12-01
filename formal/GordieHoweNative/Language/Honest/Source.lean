@@ -103,11 +103,21 @@ def PReader.noLateReadB (ir : RealizedProgram) [r : PReader] (v : ℕ) : Bool :=
   (r.reads v).all fun rd =>
     match rd with
     | .late u => !decide (u < r.nValues ∧ PReader.IsLate ir u)
+    | .range _ => false
     | _ => true
 
 variable (ir) in
 /-- **`NoLateRead`, through the reads table** (`PReader.noLateReadB` at the program). -/
 def noLateReadB (v : ℕ) : Bool := @PReader.noLateReadB ir (PReader.ofProgram ir) v
+
+/-- **A copy's range read is listed in `rs`**, as a check: a pad copy `padCopy w' m` under
+`modularBits` with a range message after `w'` (`rangeAfter`) has that message's pad
+(`Read.rangePad`) in `rs`. -/
+def copyRangeReadB (ir : RealizedProgram) (rs : List Read) (w' : ℕ) (m : PadCopyMap) : Bool :=
+  m != PadCopyMap.modularBits ||
+    match ir.rangeAfter w' with
+    | some r => rs.contains (.rangePad r)
+    | none => true
 
 /-- **`SrcCovered`, through the reads tables**, at a program reader. -/
 def PReader.srcCoveredB (ir : RealizedProgram) [r : PReader] (MT : NatTrie ℕ) (rs : List Read) (w : ℕ) : Bool :=
@@ -120,10 +130,12 @@ def PReader.srcCoveredB (ir : RealizedProgram) [r : PReader] (MT : NatTrie ℕ) 
             match rd with
             | .chal j => rs.contains (.chal j)
             | _ => true)
-      | .pad _ => true) &&
+      | .pad _ => true
+      | .range _ => true
+      | .rangePad _ => true) &&
     (r.asgReads w).all fun u =>
       match (r.value u).kind with
-      | .padCopy w' _ => rs.contains (.pad w')
+      | .padCopy w' m => rs.contains (.pad w') && copyRangeReadB ir rs w' m
       | _ => true
 
 variable (ir) in
@@ -151,7 +163,7 @@ def finalRoomB (Q : Expr) (dy groups : ℕ) : Bool :=
 
 variable (ir) in
 /-- **Whether value `v` is the pad copy `m` of late value `w`**, as a check. -/
-def isPadCopyB (v w : ℕ) (m : String) : Bool :=
+def isPadCopyB (v w : ℕ) (m : PadCopyMap) : Bool :=
   match (ir.value v).kind with
   | .padCopy w' m' => w' == w && m' == m
   | _ => false
@@ -162,6 +174,17 @@ as a check. -/
 def privCellB (v : ℕ) : Bool :=
   (match (ir.value v).kind with
     | .priv => true
+    | _ => false) &&
+    decide (v < ir.values.length) && decide ((ir.value v).domain < ir.domains.length) &&
+    ir.isCellValue (ir.value v).domain v
+
+variable (ir) in
+/-- **Value `v` is a two-pad copy `padCopy u .modularBits` of a value `u` (late, by
+well-formedness) that a range message follows, of a domain of the program with a cell at each
+coordinate**, as a check. -/
+def modularCellsB (v : ℕ) : Bool :=
+  (match (ir.value v).kind with
+    | .padCopy u m => m == .modularBits && (ir.rangeAfter u).isSome
     | _ => false) &&
     decide (v < ir.values.length) && decide ((ir.value v).domain < ir.domains.length) &&
     ir.isCellValue (ir.value v).domain v

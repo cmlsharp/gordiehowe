@@ -55,56 +55,27 @@ namespace GordieHowe.Falcon512.Emulated.ROMParams
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP RelativePacking GordieHowe.SPBCS GordieHowe.QROM SPBCS.Configurations GordieHowe.Configuration
 open Generated.Falcon512.Emulated.ROMParams.Program (program)
 open Generated.Falcon512.Emulated.ROMParams (interp certified conditions)
+open Generated.Falcon512.Emulated.ROMParams.Names (names)
 open scoped NNReal ENNReal
 
 /-! ## The frontend -/
 
 /-- **The source program's execution of `Falcon512.Emulated.ROMParams`** at ready data of its honest strategy. -/
-noncomputable def sourceExec (R : certified.Ready) :
+def sourceExec (R : certified.Ready) :
     program.SourceExecution interp (relH program RealizedProgram.gf128 RealizedProgram.gold2) :=
   let E := sourceExecution program RealizedProgram.gf128 RealizedProgram.gold2 _
     conditions.wellFormed conditions.model.registered
     conditions.model.lawful R.facts.committed R.facts.boundNoCopy
     R.roles R.oneNodes conditions.model.bitNodes
     (conditions.noFieldForm rfl)
-  let s : Native.HonestIn → SourceValues (interp 0).K
-      (interp (RealizedProgram.SelectShape.field program selShape)).K := fun i =>
-    { hash :=
-        { nonce := fun j => if h : j < 320 then
-            hBlock RealizedProgram.gf128 i.y ⟨j / 8, by omega⟩ ⟨j % 8, by omega⟩ else 0
-          message := fun j => if h : j < 768 then
-            hBlock RealizedProgram.gf128 i.y ⟨40 + j / 8, by omega⟩ ⟨j % 8, by omega⟩ else 0
-          flags := fun j => if j < 40 + i.L then 1 else 0
-          state := fun j => RealizedProgram.stateWords HField.packing
-            (hStarts RealizedProgram.gf128 i.y 1) j
-          rounds := fun p t j => RealizedProgram.stateWords HField.packing
-            (GordieHowe.KeccakTrace.iterRounds (hStarts RealizedProgram.gf128 i.y p) (t + 1)) j }
-      rawSamples := fun j => PackedClaim.pack (HField.packing (FH := RealizedProgram.gf128)) fun b =>
-        decide (Bits.constBit (K := RealizedProgram.gf128.K)
-          (if h : j < 512 then i.y.samples ⟨j, h⟩ else 0) b = 1)
-      counts := fun j => if h : j < 717 then
-        (hRoute program RealizedProgram.gf128 RealizedProgram.gold2 i.y ⟨j, h⟩).count_enc else 0
-      full := fun j => if h : j < 205 then
-        (hRoute program RealizedProgram.gf128 RealizedProgram.gold2 i.y ⟨512 + j, by omega⟩).full else 0
-      algebra := fun
-        | 0, j => aNat i.y 595 j
-        | 1, j => aNat i.y 596 j
-        | 2, j => aNat i.y 597 j
-        | 3, j => Ring.Carrier.mag1 (Native.hIn i.y) j
-        | 4, j => aNat i.y 599 j
-        | 5, j => aNat i.y 600 j
-        | 6, _ => Ring.Carrier.squares (Native.hIn i.y)
-        | _, _ => 0 }
   E.withValues
-    (fun i => (s i).valuation (program := program)
+    (fun i => (honestSourceValues program RealizedProgram.gf128 RealizedProgram.gold2 i).valuation
+      (I := interp) (program := program)
       Generated.Falcon512.Emulated.ROMParams.SourceRoles.classifier)
     R.facts.committed.sourceValid R.facts.committed.srcNoMessage
     (fun x i _ c => RealizedProgram.agreeOnSourceVals_execEnv_of_values x _ _ (E.late i c) c
       fun _v hs _j hc => (role_source_coordinates
-        (⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ _ => rfl, fun _ => rfl,
-          fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl,
-          fun _ => rfl, fun _ => rfl, fun _ => rfl⟩ : HonestSourceValues program
-            RealizedProgram.gf128 RealizedProgram.gold2 i (s i)) x c hs hc
+        (honestSourceValues_spec program RealizedProgram.gf128 RealizedProgram.gold2 i) x c hs hc
           R.facts.committed.srcNoPadCopy).symm)
     (fun _ _ _ _ _ => RealizedProgram.packFreeAt_of_noGamma R.roles.noGamma _)
 
@@ -126,7 +97,7 @@ theorem label_le : label.length ≤ 2 ^ 10 :=
 /-- **The frontend of `Falcon512.Emulated.ROMParams`** (`Configuration.Frontend`): the statements `PublicKey` with the codec
 `falconKeyCodec`, read as their statement values (`stmtOf`), the relation `keyWitRel`, the honest
 inputs `Native.HonestIn` at `relH program RealizedProgram.gf128 RealizedProgram.gold2` with the execution `sourceExec`, and the label `label`. -/
-noncomputable def frontend :
+def frontend :
     Configuration.Frontend certified source PublicKey VarWitness Native.HonestIn where
   codec := falconKeyCodec
   stmtOf := stmtOf
@@ -145,7 +116,7 @@ theorem frontendFacts : frontend.Facts :=
 
 instantiate_config GordieHowe.Falcon512.Emulated.ROMParams
   from [GordieHowe.Configuration.CertifiedHonest, GordieHowe.Configuration.CertifiedFront]
-  folding [keyRel] certified source frontend
+  folding [keyRel] (cp := certified) (src := source) (F := frontend)
 
 open Generated.Falcon512.Emulated.ROMParams (data packingsOk checked) in
 open RealizedProgram (figErrorSum) in
@@ -155,7 +126,7 @@ the bound by `errorSumN_le`. -/
 theorem errorSumOk :
     figErrorSum certified.ready certified.sourceErrors certified.figures.errorExp ≤ 131161305 :=
   (le_of_eq (ProgramData.figErrorSum_eq_errorSumN data packingsOk checked.figures
-    conditions.toCoreConditions data.figures.figures.errorExp)).trans errorSumN_le
+    conditions.toCoreConditions data.figs.errorExp)).trans errorSumN_le
 
 /-! ## The configuration -/
 
@@ -183,9 +154,28 @@ def honestOfRel : configuration.HonestOf where
   stmtOfHonest_honestOf _ _ _ := rfl
 
 instantiate_config GordieHowe.Falcon512.Emulated.ROMParams
-  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.ZeroKnowledgeROM,
+  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.SimExtractionROM,
+    GordieHowe.Configuration.ZeroKnowledgeROM,
     GordieHowe.Configuration.AdaptiveCompleteness,
-    GordieHowe.Configuration.PaperRelation] folding [keyRel] configuration
-    configurationFacts honestOfRel at proofSystem
+    GordieHowe.Configuration.PaperRelation] folding [keyRel]
+    (C : RealizedProgram.ProofSystem Generated.Falcon512.Emulated.ROMParams.Params.params
+      Generated.Falcon512.Emulated.ROMParams.Program.program
+      Generated.Falcon512.Emulated.ROMParams.interp) =>
+    (R := configuration) (F := configurationFacts) (B := honestOfRel) (C := C)
+    (S := Configuration.Common.setting configuration configurationFacts C)
+    (Pf := (Configuration.Common.argument
+      (Configuration.Common.setting configuration configurationFacts C)).NIProof)
+    (E := Configuration.Common.extractor configuration configurationFacts C)
+    (knowledgeFacts :=
+      Configuration.KnowledgeFacts.published configuration configurationFacts C rfl)
+    (completenessFacts :=
+      Configuration.CompletenessFacts.published configuration configurationFacts C rfl)
+    (privacyFacts :=
+      Configuration.PrivacyFacts.published configuration configurationFacts C rfl)
+    (simExtractionFacts :=
+      Configuration.SimExtractionFacts.published configuration configurationFacts C rfl)
+    (simExtractionROMFacts :=
+      Configuration.SimExtractionROMFacts.published configuration configurationFacts C rfl)
+    at proofSystem
 
 end GordieHowe.Falcon512.Emulated.ROMParams

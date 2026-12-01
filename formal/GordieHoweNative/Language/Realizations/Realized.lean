@@ -69,6 +69,17 @@ def tableSize (t : ℕ) : ℕ :=
 /-- **The challenge `α` of table `t`.** -/
 def alphaOf (t : ℕ) : ℕ := (ir.table t).alpha
 
+/-- **The challenge of copy `redraw` of table `t`'s LogUp identity**: the table's challenge `α`
+for the first copy (`none`), the challenge `j` of the second draw for `some j`. -/
+def copyChal (t : ℕ) (redraw : Option ℕ) : ℕ := redraw.getD (ir.alphaOf t)
+
+/-- **Copy `redraw` of table `t` is one the program draws**: the first copy, or the second at the
+redraw of the table's challenge (`redrawOf`). -/
+def copyOkB (t : ℕ) (redraw : Option ℕ) : Bool :=
+  match redraw with
+  | none => true
+  | some j => ir.redrawOf (ir.alphaOf t) == some j
+
 /-- **Group `g` of table `t`.** -/
 def groupOf (t g : ℕ) : TableGroup := (ir.table t).groups.getD g default
 
@@ -93,6 +104,36 @@ def _root_.GordieHowe.RealizedProgram.PredBody.isEqual : PredBody → Bool
   | .equal _ _ _ _ => true
   | _ => false
 
+
+/-- **The error numerator of predicate `p`'s MAC when keyed by challenge `j`**: for a cross-field
+`equal` whose key is `j`, its key form's numerator (`MacKeyForm.numerator`: the chunk count for
+powers, `1` for independent keys); no numerator for a cross-field `equal` keyed by another
+challenge or for a predicate of another kind. -/
+def macNumeratorOf (j p : ℕ) : Option ℕ :=
+  match (ir.predicate p).body with
+  | .cross c => if c.real.key = j then some (c.real.keys.numerator c.real.chunks) else none
+  | .equal _ _ _ _ => none
+  | .mem _ _ _ _ => none
+  | .mod _ _ _ _ _ => none
+
+/-- **The error numerators of the MACs keyed by challenge `j`**: one per cross-field `equal`
+whose key is `j`. -/
+def macNumeratorsAt (j : ℕ) : List ℕ :=
+  (List.range ir.predicates.length).filterMap (ir.macNumeratorOf j)
+
+/-- **The groups at challenge `j`**: the pairs `(t, g)` of a table `t` with challenge `j` and one
+of its groups `g`. -/
+def realGroups (j : ℕ) : List (ℕ × ℕ) :=
+  ((List.range ir.tables.length).filter fun t => ir.alphaOf t = j).flatMap fun t =>
+    (List.range (ir.groupCountOf t)).map fun g => (t, g)
+
+/-- **The error terms at challenge `j`**: per group at `j`, its lookup polynomial's degree bound
+`N_g + T − 1` (`N_g` needles, `T` rows: the range `[0, T)` or another table's) and the number
+`tmax` of values `j` avoids; per MAC keyed by `j`, its key form's error numerator
+(`macNumeratorsAt`, `MacKeyForm.numerator`). -/
+def realErrorTerms (j : ℕ) : List (ℕ × ℕ) :=
+  (ir.realGroups j).map (fun tg => (ir.groupCount tg.1 tg.2 + ir.tableSize tg.1 - 1, ir.tmaxOf j)) ++
+    (ir.macNumeratorsAt j).map fun n => (n, ir.tmaxOf j)
 
 end
 

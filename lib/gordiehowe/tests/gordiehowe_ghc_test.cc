@@ -426,6 +426,13 @@ TEST(GordieHoweGhc, CompletenessDerivations) {
     step.role = role; step.group = 4;
     c.comp_derivs.push_back({step});
   }
+  // The modular site's step, the last constructor, in each role.
+  for (auto role : {S::kRows, S::kCarryBool, S::kModularH}) {
+    S step;
+    step.kind = S::kModularRow; step.id = 9; step.slot = 2;
+    step.modular_role = role;
+    c.comp_derivs.push_back({step});
+  }
   c.comp_derivs.push_back(std::vector<S>(40));
   c.comp_derivs.resize(140);
   c.comp_ranks = {1, 2, 3};
@@ -444,9 +451,13 @@ TEST(GordieHoweGhc, CompletenessDerivations) {
   const auto text = show(bytes, gkr_schema());
   EXPECT_NE(text.find("(.macRow 7 2 (.groupRow 4))"), std::string::npos);
   EXPECT_NE(text.find("(.commRow 7 [1, 2, 3])"), std::string::npos);
+  for (const char *role : {"rows", "carryBool", "h"})
+    EXPECT_NE(text.find("(.modularRow 9 ." + std::string(role) + ")"), std::string::npos)
+        << role << "\n" << text;
   EXPECT_NE(text.find("0x30000000200000001"), std::string::npos);
   for (const std::vector<uint8_t> value : {
-           std::vector<uint8_t>{1, 1, 14}, {1, 1, 5, 0, 0, 10}, {1, 1, 3}, {0, 0, 0}})
+           std::vector<uint8_t>{1, 1, 14}, {1, 1, 5, 0, 0, 10}, {1, 1, 3}, {0, 0, 0},
+           {1, 1, 16}, {1, 1, 15, 0, 3}})
     EXPECT_THROW(read(one("cderivs", sections[0].type, kReader, value, value.size()),
                       gkr_schema()), Error);
   S bad;
@@ -454,6 +465,9 @@ TEST(GordieHoweGhc, CompletenessDerivations) {
   c.comp_derivs = {{bad}};
   EXPECT_THROW(program_cert_file(c, p), Error);
   bad.kind = S::kMacRow; bad.role = static_cast<S::MacRole>(255);
+  c.comp_derivs = {{bad}};
+  EXPECT_THROW(program_cert_file(c, p), Error);
+  bad.kind = S::kModularRow; bad.modular_role = static_cast<S::ModularRole>(255);
   c.comp_derivs = {{bad}};
   EXPECT_THROW(program_cert_file(c, p), Error);
   c.comp_derivs.clear(); c.comp_ranks = {uint64_t(UINT32_MAX) + 1};

@@ -3,7 +3,7 @@
 
 module
 
-public import GordieHowe.Applications.Ring.SPBCSSplit
+public import GordieHowe.Applications.Ring.ArgumentSplit
 public import GordieHowe.Applications.Ring.RingUnforgeability
 
 @[expose] public section
@@ -18,7 +18,7 @@ computes the members' commitment hashes `c̃_j` from the published `w₁` outsid
 statement with the hashes (`w1ExpRel`). With the oracle split additively into the base signer's
 component and the proof system's (`GordieHowe/Applications/Ring/MLDSAW1Split.lean`), the hashes are
 read from the base component by a classical program (`w1StmtProg`), the program statement of
-`GordieHowe/Applications/Ring/SPBCSSplit.lean`.
+`GordieHowe/Applications/Ring/ArgumentSplit.lean`.
 
 - `W1Oracles.muAt`, `W1Oracles.chAt`: the message representatives and commitment hashes decoded
   from a value of the base component; `W1Oracles.ReadsFst.muAns_eq_muAt`,
@@ -40,10 +40,11 @@ read from the base component by a classical program (`w1StmtProg`), the program 
 - `bverify_of_mem_w1ExpRel`: a witness whose member's listed hash is the oracle's verifies there.
 - `mem_w1ExpRel_of_ringRel`: conversely, a witness of the ring relation at `H` is one of the fixed
   relation for the program statement at `base sp H`; the honest witnesses are in the relation.
-- `w1PS`: the proof system of the ring, the spBCS compilation of an IOP for the fixed relation of
-  the program statements read at ring statements through `w1StmtProg` (`spbcsSplitProofSystem`);
-  `ringRel_of_w1PS`: a witness of the fixed relation for its compiled program statement at a base
-  component is one of the ring relation at every oracle with that base component.
+- `w1ArgPS`: the proof system of the ring over a non-interactive argument for the fixed relation
+  of the program statements, read at ring statements through `w1StmtProg`
+  (`Argument.splitRingProofSystem`); `ringRel_of_w1ArgPS`: a witness of the fixed relation for its
+  program statement at a base component is one of the ring relation at every oracle with that base
+  component; `verifiesBy_w1ArgPS`: its verifier is a program with at most `2 N + kq` queries.
 - `bindsRing_w1BaseSigner_pair`: the base message `(R, m)` binds the ring (`BindsRing` is
   satisfiable).
 -/
@@ -275,58 +276,64 @@ end GordieHowe.Ring.MLDSAW1
 namespace GordieHowe.Ring.MLDSAW1
 
 open _root_.MLDSA GordieHowe.MLDSA GordieHowe.RingSignature GordieHowe.RingSignature.OracleSplit
-open Quantum GordieHowe.QROM GordieHowe.SPBCS IOP SPTerm GordieHowe.IOP
+open Quantum GordieHowe.QROM
 open scoped ENNReal
 
 section PS
 
-variable {k kN kS L e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁]
+variable {m k e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁]
   (sp : OracleSplit Y Y₁ (XOut k e)) {p : Params} (prims : Primitives p) {Msg : Type} {N reps : ℕ}
   [NeZero (bucketCount p)] [nttOps : NTTRingOps] [Fintype prims.Power2High]
   [DecidableEq prims.Power2High] [Fintype prims.Hint] [DecidableEq prims.Hint] [Fintype Msg]
-  [DecidableEq Msg] (O : W1Oracles (Bits (queryBits k kN kS L)) Y p prims Msg N reps)
+  [DecidableEq Msg] (O : W1Oracles (Bits m) Y p prims Msg N reps)
   (βmin : ℚ≥0) (tol : ℕ) (enc : Vector prims.High p.k → BucketVec p)
-  {CLp : Type} [Fintype CLp] [DecidableEq CLp] [Nonempty CLp] (Lp : W1Loop (Bits (queryBits k kN kS L)) Y p prims Msg N CLp) {RMsg : Type} [Fintype RMsg]
+  {CLp : Type} [Fintype CLp] [DecidableEq CLp] [Nonempty CLp]
+  (Lp : W1Loop (Bits m) Y p prims Msg N CLp) {RMsg : Type} [Fintype RMsg]
   [DecidableEq RMsg] (bmsg : KeyRing (PubKey p prims) N → RMsg → Msg)
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  (M : SPBCS Mg P (W1ExpStmt prims RMsg N) k kN kS L e) (Λ : SiteLayout Mg)
-  {b : ℕ} [∀ j i, Fintype ((M.comp j).MessageWrite i)] (E : (j : ι) → (M.comp j).Encoder)
-  {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  (hb : M.FormatBounds Qs b b) {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  (honest : RingSignature.RingWit (w1BaseSigner prims O βmin tol enc Lp bmsg) → R →
-    CausalProver P τ (W1ExpStmt prims RMsg N))
+  {Qy Proof Pf Coins : Type}
+  (Ar : NARG.QROM.Argument m k e Qy (W1ExpStmt prims RMsg N)
+    (RingSignature.RingWitOf (FIPSSignature p prims)) Proof Pf Coins)
+  (dec : ∀ h, DecidablePred (Ar.verifier.Accepted h))
 
-/-- **The proof system of the ML-DSA ring publishing `w₁`**: the spBCS compilation `M` of an IOP
-for the fixed relation of the program statements, read at ring statements through the members'
-commitment hashes from the base component (`spbcsSplitProofSystem` at `w1StmtProg`), the ring
-witness as the honest input, every ring statement checked. -/
-noncomputable abbrev w1PS :
-    ProofSystem (Bits (queryBits k kN kS L)) Y (RingSignature.RingStmt (w1BaseSigner prims O βmin tol enc Lp bmsg)) (RingSignature.RingWitOf (FIPSSignature p prims))
-      (spbcsPST M b R) :=
-  spbcsSplitProofSystem sp M Λ E hb honest (w1StmtProg sp prims O bmsg) (2 * N)
+/-- **The proof system of the ML-DSA ring publishing `w₁` over a non-interactive argument** `Ar`
+for the fixed relation of the program statements: `Ar` on the second component of the split `sp`,
+read at ring statements through the members' commitment hashes from the base component
+(`Argument.splitRingProofSystem` at `w1StmtProg`), the ring witness as the honest input, every ring
+statement checked, acceptance decided by `dec`. -/
+abbrev w1ArgPS :
+    ProofSystem (Bits m) Y (RingSignature.RingStmt (w1BaseSigner prims O βmin tol enc Lp bmsg))
+      (RingSignature.RingWitOf (FIPSSignature p prims)) (NARG.QROM.Argument.ringPST Proof Coins) :=
+  Ar.splitRingProofSystem sp dec (w1StmtProg sp prims O bmsg) (2 * N)
     (w1StmtProg_queries sp prims O bmsg) (fun _ => true) fun _ w => some w
 
-variable {sp prims O βmin tol enc Lp bmsg M Λ E hb honest}
+variable {sp prims O βmin tol enc Lp bmsg Ar dec}
 
-omit [NeZero (bucketCount p)]
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
-/-- **A witness of the fixed relation for the compiled program statement is one of the ring
-relation at every oracle with that base component**, for decodings reading only the first
-component: the relation hypothesis of the split knowledge-soundness bound for `w1PS`. -/
-theorem ringRel_of_w1PS (hO : O.ReadsFst sp) {adm : KeyRing (PubKey p prims) N → Prop}
-    (ω : Bits (queryBits k kN kS L) → Y₁)
+omit [NeZero (bucketCount p)] in
+/-- **A witness of the fixed relation for the program statement is one of the ring relation at
+every oracle with that base component**, for decodings reading only the first component: the
+relation hypothesis of the split knowledge-soundness bound for `w1ArgPS`. -/
+theorem ringRel_of_w1ArgPS (hO : O.ReadsFst sp) {adm : KeyRing (PubKey p prims) N → Prop}
+    (ω : Bits m → Y₁)
     (x : RingSignature.RingStmt (w1BaseSigner prims O βmin tol enc Lp bmsg))
     (w : RingSignature.RingWitOf (FIPSSignature p prims))
-    (hw : ((compiledBySplit_spbcsSplitProofSystem sp M Λ E hb honest
-        (w1StmtProg sp prims O bmsg) (2 * N)
+    (hw : ((Ar.compiledBySplit_splitRingProofSystem sp dec (w1StmtProg sp prims O bmsg) (2 * N)
         (w1StmtProg_queries sp prims O bmsg) (fun _ => true)
         fun _ w => some w).stmtAt ω x, w) ∈ w1ExpRel prims enc bmsg adm)
-    (H : Bits (queryBits k kN kS L) → Y) (hH : base sp H = ω) :
+    (H : Bits m → Y) (hH : base sp H = ω) :
     RingSignature.RingRel (w1BaseSigner prims O βmin tol enc Lp bmsg) adm H x w := by
   subst hH
   exact ringRel_of_mem_w1ExpRel prims hO H x w hw
+
+omit [NeZero (bucketCount p)] in
+/-- **The verifier of the proof system of the ML-DSA ring publishing `w₁` is a program** with at
+most `2 N + kq` queries: the members' commitment hashes, then the argument's verifier
+(`Argument.verifiesBy_splitRingProofSystem`). -/
+theorem verifiesBy_w1ArgPS :
+    (w1ArgPS sp prims O βmin tol enc Lp bmsg Ar dec).VerifiesBy
+      (Ar.splitVerifyProg sp (B := w1BaseSigner prims O βmin tol enc Lp bmsg)
+        (w1StmtProg sp prims O bmsg) fun _ => true)
+      (2 * N + Ar.verifier.kq) :=
+  Ar.verifiesBy_splitRingProofSystem sp dec _ _ _ _ _
 
 end PS
 

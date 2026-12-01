@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Program
-public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Plan
+public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Params
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Structure
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Cert
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Derivs
@@ -12,15 +12,15 @@ public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Honest.Node
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.GKR.H
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.GKR.A
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.FieldTable
+public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Choices
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Figures
-public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Tableau
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Shapes
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.SourceRoles
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Program
-meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Plan
+meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Params
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Structure
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Cert
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Derivs
@@ -28,8 +28,8 @@ meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.GKR.H
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.GKR.A
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.FieldTable
+meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Choices
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Figures
-meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Tableau
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Shapes
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.SourceRoles
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Data

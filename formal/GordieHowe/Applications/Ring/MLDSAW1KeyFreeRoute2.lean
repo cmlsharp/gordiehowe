@@ -18,7 +18,7 @@ the ML-DSA ring publishing `w₁`, with the key-free signer `w1KFSign`
 (`GordieHowe/Applications/Ring/MLDSAW1KeyFreeStep.lean`), and the discharge of the chain's
 hypotheses and of the route-2 hypotheses `ProverRelays` and `KeptInRel` on them.
 
-The spBCS statement is the program statement `W1ExpStmt` (a ring statement with its members'
+The argument's statement is the program statement `W1ExpStmt` (a ring statement with its members'
 commitment hashes, `GordieHowe/Applications/Ring/MLDSAW1Unforgeability.lean`). The statements of
 the main challenger carry it with its hash list bounded by `N` and a tag, so that they form a
 finite type; the statement program's lists have the ring's length, so the bound loses nothing at
@@ -38,9 +38,9 @@ its outputs.
 - `run_w1StmtP`, `w1StmtP_queries`, `w1StmtX_enc_toR`, `val_w1Idx_sign`, `toWit_w1Enc_toR`,
   `w1KeptInRel`: the statement program's queries; kept signatures are in the relation.
 - `w1HPS`, `comap_w1HPS`, `w1PrfOf`, `w1MainProver`, `w1ProverRelays`: the hedged proof system
-  read back from the spBCS proof system of the fresh base signer at any check of the ring
-  statements (`w1PS` at the check `fun _ => true`), the proof of a forgery, and
-  `ProverRelays` for the main prover `encProver` read through `w1StmtX` and the second component,
+  read back from the split proof system of the argument at the fresh base signer at any check of the ring
+  statements (`w1ArgPS` at the check `fun _ => true`), the proof of a forgery, and
+  `ProverRelays` for the main prover (the argument's prover) read through `w1StmtX` and the second component,
   whose coins the bridge `transcriptLawIn_w1C1_le_w1C2` draws uniformly (its hypothesis `hPc`).
 - `instDecEqW1BStmt`, `instDecEqW1Tag`, `instDecEqW1Stmt`, `instDecEqW1Rq`: decidable equality of
   the new types (their finiteness is inferred).
@@ -255,7 +255,7 @@ def w1IsDummy (x₀ : X₀f) : Bool :=
 
 /-- **The check of a forgery** `o = (R, m, (y, π))` with the program statement `x₀`: the ring
 statement of `x₀` is `(R, m, y)`, and the ring is nonempty. -/
-noncomputable def w1CheckX {Pf : Type} (x₀ : X₀f)
+def w1CheckX {Pf : Type} (x₀ : X₀f)
     (o : KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Pf)) :
     Bool :=
   decide (x₀.1 = ⟨o.1, o.2.1, o.2.2.1⟩) && decide (o.1.1 ≠ [])
@@ -334,7 +334,7 @@ variable {Y₁ Y₂ : Type} [AddGroup Y] [AddGroup Y₁] [AddGroup Y₂]
 
 /-- **The statement program of the relay**: the program statement `w1StmtProg` of a ring
 statement, its queries answered by the base component of the oracle. -/
-noncomputable def w1StmtP (sp : OracleSplit Y Y₁ Y₂) (x : RingSignature.RingStmt Bf) :
+def w1StmtP (sp : OracleSplit Y Y₁ Y₂) (x : RingSignature.RingStmt Bf) :
     OracleProg X Y X₀f :=
   (w1StmtProg sp prims O bmsg x).mapQuery id fun y => (sp y).1
 
@@ -445,29 +445,22 @@ end Objects
 
 section Prover
 
-open GordieHowe.QROM GordieHowe.SPBCS IOP SPTerm GordieHowe.IOP
+open GordieHowe.QROM
 
-variable {kh kN kS L e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
+variable {m kh e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
   [Nonempty Y] {sp : OracleSplit Y Y₁ (XOut kh e)} {prims : Primitives p}
   [NeZero (bucketCount p)] [nttOps : NTTRingOps] [Fintype prims.Power2High]
   [DecidableEq prims.Power2High] [Fintype prims.Hint] [DecidableEq prims.Hint]
   [Nonempty (MaskBox p)] [Fintype Msg] [DecidableEq Msg]
-  {O : W1Oracles (Bits (queryBits kh kN kS L)) Y p prims Msg N reps}
-  {Mo : MaskOracle (Bits (queryBits kh kN kS L)) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
+  {O : W1Oracles (Bits m) Y p prims Msg N reps}
+  {Mo : MaskOracle (Bits m) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
   {enc : Vector prims.High p.k → BucketVec p} {k D : ℕ} [NeZero D] {RMsg : Type} [Fintype RMsg]
   [DecidableEq RMsg] {bmsg : KeyRing (PubKey p prims) N → RMsg → Msg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {Mc : SPBCS Mg P (W1ExpStmt prims RMsg N)
-    kh kN kS L e}
-  {Λ : SiteLayout Mg} {b : ℕ} [∀ j i, Fintype ((Mc.comp j).MessageWrite i)]
-  {E : (j : ι) → (Mc.comp j).Encoder}
-  {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool}
-  {Qs : ∀ x, Mc.IOPQueries Vr x} {hb : Mc.FormatBounds Qs b b} {R : Type} [Fintype R]
-  [DecidableEq R] [Nonempty R]
-  {honest : RingSignature.RingWit (freshBase prims O Mo βmin tol enc k D bmsg) → R →
-    CausalProver P τ (W1ExpStmt prims RMsg N)}
+  {Qy Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof] [Fintype Coins]
+  [DecidableEq Coins] [Nonempty Coins]
+  {Ar : NARG.QROM.Argument m kh e Qy (W1ExpStmt prims RMsg N)
+    (RingSignature.RingWitOf (FIPSSignature p prims)) Proof Pf Coins}
+  {dec : ∀ h, DecidablePred (Ar.verifier.Accepted h)}
   {adm : KeyRing (PubKey p prims) N → Prop}
   [hadm : DecidablePred adm] {n Q : ℕ}
   {chk : RingSignature.RingStmt (freshBase prims O Mo βmin tol enc k D bmsg) → Bool}
@@ -477,50 +470,50 @@ local notation "Lf" => freshLoop prims O Mo βmin k D
 
 attribute [local instance] admDecF
 
-variable (sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest) in
-/-- **The hedged proof system as the spBCS proof system of the fresh base signer**, for any check
-`check` of the ring statements: the spBCS proof system on the second component at the program
+variable (sp prims O Mo βmin tol enc k D bmsg Ar dec) in
+/-- **The hedged proof system as the split proof system of the argument at the fresh base signer**, for any check
+`check` of the ring statements: the argument `Ar` on the second component at the program
 statement `w1StmtProg`, the ring witness as the honest input, checking `check`. The hedged and the
 fresh base signer have the same statements and witnesses (`comap_w1HPS`); at
-`check := fun _ => true` it is `w1PS`. -/
-noncomputable abbrev w1HPS (check : RingSignature.RingStmt Bf → Bool) :
-    ProofSystem (Bits (queryBits kh kN kS L)) Y (RingSignature.RingStmt (hedgedBase prims O Mo βmin tol enc k D bmsg)) (RingSignature.RingWitOf (FIPSSignature p prims))
-      (spbcsPST Mc b R) :=
-  (Ring.spbcsSplitProofSystem sp Mc Λ E hb honest (w1StmtProg sp prims O bmsg)
+`check := fun _ => true` it is `w1ArgPS`. -/
+abbrev w1HPS (check : RingSignature.RingStmt Bf → Bool) :
+    ProofSystem (Bits m) Y (RingSignature.RingStmt (hedgedBase prims O Mo βmin tol enc k D bmsg)) (RingSignature.RingWitOf (FIPSSignature p prims))
+      (NARG.QROM.Argument.ringPST Proof Coins) :=
+  (Ar.splitRingProofSystem sp dec (w1StmtProg sp prims O bmsg)
     (2 * N) (w1StmtProg_queries sp prims O bmsg) check fun _ w => some w)
 
-omit [∀ j i, Fintype ((Mc.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R]
-  [Fintype Y] [DecidableEq Y] [Nonempty Y] in
-/-- **`w1HPS` read at the fresh statements is the spBCS proof system checking `chk`**, for any
-check; at `check := fun _ => true` it is `w1PS`. -/
+omit [Fintype Y] [DecidableEq Y] [Nonempty Y] in
+/-- **`w1HPS` read at the fresh statements is the split proof system checking `chk`**, for any
+check; at `check := fun _ => true` it is `w1ArgPS`. -/
 theorem comap_w1HPS :
-    (w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest chk) =
-      Ring.spbcsSplitProofSystem sp Mc Λ E hb honest (w1StmtProg sp prims O bmsg)
+    (w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk) =
+      Ar.splitRingProofSystem sp dec (w1StmtProg sp prims O bmsg)
         (2 * N) (w1StmtProg_queries sp prims O bmsg) chk fun _ w => some w :=
   rfl
 
-/-- **The proof of a forgery** `(R, m, (y, π))`: the proof of `π`, if any. -/
-def w1PrfOf (o : KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Mc.Response b)) :
-    Option Mc.NIProof :=
-  o.2.2.2.map Subtype.val
+variable (Ar) in
+/-- **The proof of a forgery** `(R, m, (y, π))`: the proof the argument's verifier reads of `π`
+(`toPf`), if any. -/
+def w1PrfOf (o : KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Option Proof)) :
+    Option Pf :=
+  o.2.2.2.map Ar.toPf
 
-local notation "PSh" => w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest chk
+local notation "PSh" => w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk
 
-variable (sp Mc Λ E hb honest n Q chk) in
-/-- **The main prover on the full oracle**, for any check of `w1HPS`: the compiled honest prover
-`encProver` at the program statement and the ring witness of a main statement and witness,
+variable (sp Ar dec n Q chk) in
+/-- **The main prover on the full oracle**, for any check of `w1HPS`: the argument's prover at
+the program statement and the ring witness of a main statement and witness,
 reading the second components of the oracle's values. -/
-noncomputable abbrev w1MainProver :
-    NARG.Prover (Bits (queryBits kh kN kS L)) Y
+abbrev w1MainProver :
+    NARG.Prover (Bits m) Y
       (W1Stmt prims O Mo βmin tol enc k D bmsg PSh adm n Q) (RingSignature.Insider.RelayWit Bf)
-      (Mc.Response b) (SaltedCoins (FiatShamirSalt kS) (Mc.ProverCoins R)) :=
-  ((RingSignature.Insider.encProver Mc Λ E hb honest).comap w1StmtX
+      (Option Proof) Coins :=
+  (Ar.prover.comap w1StmtX
     (RingSignature.Insider.RelayWit.toWit (B := Bf))).mapQuery id fun y => (sp y).2
 
 variable [Nonempty RMsg] [Nonempty (FIPSSignature p prims)]
 
-omit [∀ j i, Fintype ((Mc.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R]
-  [Fintype Y] [DecidableEq Y] [Nonempty Y] in
+omit [Fintype Y] [DecidableEq Y] [Nonempty Y] in
 /-- **The ring prover is the main prover after the statement program** (`ProverRelays`), for any
 check of `w1HPS`: the
 ring proof of `(R, m, w1Of pk σ)` at an oracle reprogrammed by an assignment keeping the second
@@ -529,7 +522,7 @@ position and `σ`, against the second component, which the assignment keeps; tha
 prover's proof of the kept proof query. -/
 theorem w1ProverRelays (keys : Fin n → (Bf).KeyCoins) :
     ProverRelays (M := Mo) (βmin := βmin) (tol := tol) (k := k) (D := D) (bmsg := bmsg)
-      (PS := PSh) (adm := adm) O enc sp (w1MainProver sp Mc Λ E hb honest n Q chk)
+      (PS := PSh) (adm := adm) O enc sp (w1MainProver sp Ar dec n Q chk)
       (w1Enc fun i => (Bf).pk (keys i)) (w1StmtP sp) w1ToR keys := by
   intro s Rg m c σ cp H a ha
   have hprf : prf sp (H.reprogram [a]) = prf sp H := by
@@ -542,7 +535,7 @@ theorem w1ProverRelays (keys : Fin n → (Bf).KeyCoins) :
     (enc := enc) (k := k) (D := D) (bmsg := bmsg) sp
     (⟨Rg, m, w1Of prims enc ((Bf).pk (keys s)) σ⟩ : RingSignature.RingStmt Bf)).run
       (H.reprogram [a])
-  refine (run_prove_spbcsSplitProofSystem sp Mc Λ E hb honest
+  refine (Ar.run_prove_splitRingProofSystem sp dec
     (w1StmtProg sp prims O bmsg) (2 * N)
     (w1StmtProg_queries sp prims O bmsg) chk (fun _ w => some w)
     (H.reprogram [a]) _ _ rfl cp).trans ?_
@@ -555,8 +548,7 @@ theorem w1ProverRelays (keys : Fin n → (Bf).KeyCoins) :
   exact (OracleProg.run_mapQuery id (fun y => (sp y).2) H _).symm
 
 variable (sp) in
-omit [∀ j i, Fintype ((Mc.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R]
-  [Fintype Y] [DecidableEq Y] [Nonempty Y] in
+omit [Fintype Y] [DecidableEq Y] [Nonempty Y] in
 /-- **The main-request encoding of the ML-DSA ring publishing `w₁` is well formed**
 (`RingSignature.KeyFree.KFEncoding`) at the users' key coins `keys`: `w1Enc`, `w1StmtX`,
 `w1IsDummy`, `w1Idle`, `w1DummyR`, `w1ToR`, `w1StmtP` and the first component. -/
@@ -572,7 +564,7 @@ theorem w1KFEncoding [NeZero n] (keys : Fin n → (Bf).KeyCoins) :
   hidleC := w1IdleC
 
 omit [Nonempty RMsg] [Nonempty (FIPSSignature p prims)] in
-variable (sp Mc Λ E hb honest n Q chk) in
+variable (sp Ar dec n Q chk) in
 /-- **The hypotheses of the key-free chain and of route 2 at the ML-DSA ring publishing `w₁`**, for
 any check of `w1HPS`, at the users' key coins `keys`: for the relation `w1Rel`, the encoding
 `w1Enc`, the dummy statement `w1DummyS` and the test `w1IsDummy`, the check `w1CheckX`, the
@@ -595,7 +587,7 @@ structure W1Route2Hyps [Nonempty RMsg]
     (w1Enc fun i => (Bf).pk (keys i)) (w1DummyS PSh adm n Q) w1StmtX w1IsDummy
   /-- A checked statement is not a dummy statement. -/
   hdisj : ∀ x, w1IsDummy x = true →
-    ∀ q : (KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Mc.Response b)) ×
+    ∀ q : (KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Option Proof)) ×
       W1ExpStmt prims RMsg N, w1CheckX q.2 q.1 = true → x ≠ q.2
   /-- The signer's assignments keep the second component. -/
   hpatch : ∀ pk Rg c msg (sc : KFCoins (p := p) (T := T) k D Y₁) H o,
@@ -608,7 +600,7 @@ structure W1Route2Hyps [Nonempty RMsg]
     Prod.fst
   /-- The ring prover is the main prover after the statement program. -/
   prover : ProverRelays (M := Mo) (βmin := βmin) (tol := tol) (k := k) (D := D) (bmsg := bmsg)
-    (PS := PSh) (adm := adm) O enc sp (w1MainProver sp Mc Λ E hb honest n Q chk)
+    (PS := PSh) (adm := adm) O enc sp (w1MainProver sp Ar dec n Q chk)
     (w1Enc fun i => (Bf).pk (keys i)) (w1StmtP sp) w1ToR keys
   /-- Kept signatures are in the relation. -/
   kept : KeptInRel (O := O) (M := Mo) (βmin := βmin) (tol := tol) (k := k) (D := D)
@@ -616,14 +608,13 @@ structure W1Route2Hyps [Nonempty RMsg]
     (w1Rel prims O Mo βmin tol enc k D bmsg PSh adm n Q)
     (w1Enc fun i => (Bf).pk (keys i)) (w1StmtP sp) w1ToR keys
 
-omit [∀ j i, Fintype ((Mc.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
 /-- **The hypotheses of the key-free chain and of route 2 hold at the ML-DSA ring publishing
 `w₁`**, for any check of `w1HPS` and decodings reading only the first component. -/
 theorem w1Route2Hyps [NeZero n] [Fintype Y₁] [DecidableEq Y₁]
     [DecidableRel (w1Rel prims O Mo βmin tol enc k D bmsg PSh adm n Q)] (hO : O.ReadsFst sp)
     (keys : Fin n → (Bf).KeyCoins) :
     W1Route2Hyps (prims := prims) (O := O) (Mo := Mo) (βmin := βmin) (tol := tol) (enc := enc)
-      (k := k) (D := D) (bmsg := bmsg) (adm := adm) sp Mc Λ E hb honest n Q chk keys where
+      (k := k) (D := D) (bmsg := bmsg) (adm := adm) sp Ar dec n Q chk keys where
   hrel := w1Rel_iff
   henc := w1Enc_injective _
   hd := w1DummyStmts _

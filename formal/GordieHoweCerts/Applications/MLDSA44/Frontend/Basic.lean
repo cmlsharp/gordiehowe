@@ -3,12 +3,13 @@
 
 module
 
-public import GordieHoweCerts.Applications.MLDSA44.Frontend.Reads
+public import GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Reads
 public import GordieHowe.Applications.Keccak.Frontend.Sponge
 public import GordieHowe.Applications.MLDSA44.Interp
-public import GordieHowe.Applications.MLDSA44.HPreds
+public import GordieHowe.Applications.MLDSA44.Names.NativeFacts
 public import GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Program
 public import GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.ShapeFacts
+public import GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Names
 public import GordieHowe.Applications.MLDSA44.Frontend.HField
 public import GordieHowe.Applications.MLDSA44.Frontend.QField
 public import GordieHowe.Applications.MLDSA44.Fields.MLDSANative6Coords
@@ -23,9 +24,9 @@ The frontend of the theorem at the realized program for the native ML-DSA-44 pro
 read the Keccak trace's shape, the sampler's predicates or domain `A`'s layout:
 
 * **The statement** (`KeyOf`): the program's statement values are the verifier's preprocessing of
-  the key, `key.a_hat` (value `55`, `4 × 4 × 256` coordinates of `F_q^6`) the matrix
-  `Â = ExpandA(ρ)` in NTT form, `key.t1` (value `56`, `4 × 256`) the coefficients of `t1`, and `tr`
-  (value `66`, `512` bits of `GF(2^128)`) the bits of `tr = H(pk)`. The statement holds no `ρ`, so
+  the key, `key.a_hat` (`4 × 4 × 256` coordinates of `F_q^6`) the matrix
+  `Â = ExpandA(ρ)` in NTT form, `key.t1` (`4 × 256`) the coefficients of `t1`, and `tr`
+  (`512` bits of `GF(2^128)`) the bits of `tr = H(pk)`. The statement holds no `ρ`, so
   a key cannot be decoded from it: `KeyOf pk x` says that `x` holds `pk`'s preprocessing (the
   `F_q^6` entries read at their constant coordinate, `FieldInterp.toNat`, as the program's integer
   readings do).
@@ -45,7 +46,7 @@ read the Keccak trace's shape, the sampler's predicates or domain `A`'s layout:
   `18 … 47`, the message, its flags and `tr`); `HSat` is both (`HSat.core`, `HSat.mu`,
   `HSat.ofParts`). The hash view splits alike (`HashViewCore`, `HashViewMu`), and the core's facts
   (`sibStream_eq_core`, `cTildeOf_eq_hashCommitment`, `SampleView.sound`) read `μ` only as the bits
-  of value `120` (`muBits`).
+  of `h2c.mu.out` (`muBits`).
 -/
 
 namespace GordieHowe.MLDSA44
@@ -57,214 +58,200 @@ open GordieHowe.Bits IOP
 
 section H
 
-/-- **The program facts of domain `H` the frontend's base reads**: the predicates `18 … 270` and the
-values `hTyped` are source predicates and node-typed source values, and `tr` (value `66`) is an
-opaque statement value of no argument. Each program instantiates it by `decide`. -/
-class MldsaHBase (program : RealizedProgram) : Prop where
-  /-- The predicates `18 … 270` are source predicates. -/
-  hPreds : ∀ k, hPredLo ≤ k → k ≤ hPredHi → k < program.predicates.length ∧
+/-- **The program facts of domain `H` the frontend's base reads**: domain `H`'s predicates
+(`MldsaNNames.hPreds`) are source predicates, its values `MldsaNNames.hTypedValues` node-typed
+source values, and `tr` an opaque statement value of no argument. Each program instantiates it by
+`decide`. -/
+class MldsaHBase (program : RealizedProgram) [N : MldsaNNames program] : Prop
+    extends MldsaNNamesFacts program where
+  /-- Domain `H`'s predicates are source predicates. -/
+  hPreds : ∀ k, (N.hPreds.lo : ℕ) ≤ k → k ≤ N.hPreds.hi → k < program.predicates.length ∧
     program.inSource (program.predicate k) = true
-  /-- The values `hTyped` are node-typed source values. -/
-  hTyped : ∀ v ∈ [67, 68, 556, 560, 561, 562, 563, 564, 565], v < program.values.length ∧
+  /-- Domain `H`'s node-typed values are node-typed source values. -/
+  hTyped : ∀ v ∈ N.hTypedValues, (v : ℕ) < program.values.length ∧
     program.IsSourceValue v ∧ (program.value v).typeSource = .node
   /-- `tr` is an opaque statement value of no argument. -/
-  trKind : (program.value 66).kind = .pub (.opaque "tr" [])
+  trKind : (program.value N.tr).kind = .pub (.opaque "tr" [])
 
-/-- **The program facts of domain `H`'s core**: the predicates `48 … 270` (`c̃'`'s absorbs, the
-SampleInBall stream, the selection and the memory check) are source predicates and the values
-`hTypedCore` (the selected bytes and the memory check's cells) node-typed source values. A program
-holding domain `H` without `μ`'s call instantiates it. -/
-class MldsaHBaseCore (program : RealizedProgram) : Prop where
-  /-- The predicates `48 … 270` are source predicates. -/
-  predsCore : ∀ k, corePredLo ≤ k → k ≤ hPredHi → k < program.predicates.length ∧
+/-- **The program facts of domain `H`'s core**: the core's predicates (`MldsaNNames.corePreds`:
+`c̃'`'s absorbs, the SampleInBall stream, the selection and the memory check) are source
+predicates and its values `MldsaNNames.hTypedCoreValues` (the selected bytes and the memory check's
+cells) node-typed source values. A program holding domain `H` without `μ`'s call instantiates it. -/
+class MldsaHBaseCore (program : RealizedProgram) [N : MldsaNNames program] : Prop where
+  /-- The core's predicates are source predicates. -/
+  predsCore : ∀ k, (N.corePreds.lo : ℕ) ≤ k → k ≤ N.corePreds.hi → k < program.predicates.length ∧
     program.inSource (program.predicate k) = true
-  /-- The values `hTypedCore` are node-typed source values. -/
-  typedCore : ∀ v ∈ [556, 560, 561, 562, 563, 564, 565], v < program.values.length ∧
+  /-- The core's node-typed values are node-typed source values. -/
+  typedCore : ∀ v ∈ N.hTypedCoreValues, (v : ℕ) < program.values.length ∧
     program.IsSourceValue v ∧ (program.value v).typeSource = .node
 
-/-- **The program facts of `μ`'s call in domain `H`**: the predicates `18 … 47` (`μ`'s absorb and
-padding) are source predicates, the values `hTypedMu` (the message and its in-message flags)
-node-typed source values, and `tr` (value `66`) an opaque statement value of no argument. -/
-class MldsaHBaseMu (program : RealizedProgram) : Prop where
-  /-- The predicates `18 … 47` are source predicates. -/
-  predsMu : ∀ k, 18 ≤ k → k ≤ 47 → k < program.predicates.length ∧
+/-- **The program facts of `μ`'s call in domain `H`**: `μ`'s predicates (`MldsaNNames.muPreds`:
+`μ`'s absorb and padding) are source predicates, its values `MldsaNNames.hTypedMuValues` (the
+message and its in-message flags) node-typed source values, and `tr` an opaque statement value of
+no argument. -/
+class MldsaHBaseMu (program : RealizedProgram) [N : MldsaNNames program] : Prop where
+  /-- `μ`'s predicates are source predicates. -/
+  predsMu : ∀ k, (N.muPreds.lo : ℕ) ≤ k → k ≤ N.muPreds.hi → k < program.predicates.length ∧
     program.inSource (program.predicate k) = true
-  /-- The values `hTypedMu` are node-typed source values. -/
-  typedMu : ∀ v ∈ [67, 68], v < program.values.length ∧
+  /-- `μ`'s node-typed values are node-typed source values. -/
+  typedMu : ∀ v ∈ N.hTypedMuValues, (v : ℕ) < program.values.length ∧
     program.IsSourceValue v ∧ (program.value v).typeSource = .node
   /-- `tr` is an opaque statement value of no argument. -/
-  trKind : (program.value 66).kind = .pub (.opaque "tr" [])
+  trKind : (program.value N.tr).kind = .pub (.opaque "tr" [])
 
-variable {program : RealizedProgram} {F0 FH : RealizedProgram.FieldInterp}
+variable {program : RealizedProgram} [N : MldsaNNames program] {F0 FH : RealizedProgram.FieldInterp}
 
 /-- A program with domain `H`'s base facts has those of its core. -/
 instance [h : MldsaHBase program] : MldsaHBaseCore program where
-  predsCore k h1 h2 := h.hPreds k (by unfold hPredLo; unfold corePredLo at h1; omega) h2
-  typedCore v hv := h.hTyped v (by
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv ⊢
-    omega)
+  predsCore k h1 h2 := h.hPreds k (MldsaNNamesFacts.hPreds_of_core h1 h2).1
+    (MldsaNNamesFacts.hPreds_of_core h1 h2).2
+  typedCore v hv := h.hTyped v (MldsaNNamesFacts.hTyped_of_core hv)
 
 /-- A program with domain `H`'s base facts has those of `μ`'s call. -/
 instance [h : MldsaHBase program] : MldsaHBaseMu program where
-  predsMu k h1 h2 := h.hPreds k h1 (by unfold hPredHi; omega)
-  typedMu v hv := h.hTyped v (by
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv ⊢
-    omega)
+  predsMu k h1 h2 := h.hPreds k (MldsaNNamesFacts.hPreds_of_mu h1 h2).1
+    (MldsaNNamesFacts.hPreds_of_mu h1 h2).2
+  typedMu v hv := h.hTyped v (MldsaNNamesFacts.hTyped_of_mu hv)
   trKind := h.trKind
 
 set_option hygiene false in
 local notation "interp" => RealizedProgram.mldsaInterpOf F0 FH
 
-/-- **The statement's `tr` bits** (value `66`, `512` bits of domain `H`): bit `8 k + b` is bit `b`
+/-- **The statement's `tr` bits** (`512` bits of domain `H`): bit `8 k + b` is bit `b`
 of byte `k` of `tr`. -/
 def trBits (x : program.Valuation interp) : BitWires (interp 1).K (8 * 64) :=
-  fun k => program.evalE x 1 (.leaf 66) k
+  fun k => program.evalE x 1 (.leaf N.tr) k
 
-/-- **The message's length** read off the in-message flags (value `68`, `136` bits of domain `H`,
+/-- **The message's length** read off the in-message flags (`msg.in_message`, `136` bits of domain
+    `H`,
 `f_i = [i < 66 + L]` over `μ`'s buffer `tr ‖ 0x00 ‖ 0x00 ‖ M`): the number of flags set, less the
 buffer's `66`-byte head, at most the relation's maximum `32`.
 
 Running time: `136` readings of a committed value and a count.
 This running time is argued here, not proved in Lean. -/
 def lenOf (rd : program.Valuation interp) : ℕ :=
-  min 32 ((Finset.univ.filter fun i : Fin 136 => program.evalE rd 1 (.leaf 68) i = 1).card - 66)
+  min 32 ((Finset.univ.filter fun i : Fin 136 => program.evalE rd 1 (.leaf N.msgInMessage) i =
+      1).card - 66)
 
 theorem lenOf_le (rd : program.Valuation interp) : lenOf rd ≤ 32 := min_le_left _ _
 
 /-- **The message bits** at a length `L`: the first `8 L` bits of the message's part of `μ`'s buffer
-(value `67`, `70 × 8` bits of domain `H`: the message, its padding at the private length, zeros). -/
+(`msg`, `70 × 8` bits of domain `H`: the message, its padding at the private length, zeros). -/
 def messageBits (rd : program.Valuation interp) (L : ℕ) :
     BitWires (interp 1).K (8 * L) :=
-  fun k => program.evalE rd 1 (.leaf 67) k
+  fun k => program.evalE rd 1 (.leaf N.msg) k
 
 /-- **The message bytes**: the message bits at the length the flags encode (`lenOf`), as bytes. -/
 def messageBytes (rd : program.Valuation interp) : Fin (lenOf rd) → UInt8 :=
   fun i => (natOfBits (Falcon512.HashCircuit.byteWires (messageBits rd (lenOf rd)) i)).toUInt8
 
-/-- **The bits of `c̃'`** (value `457`, `h2c.c_tilde.out`, `256` bits of domain `H`). -/
+/-- **The bits of `c̃'`** (`h2c.c_tilde.out`, `256` bits of domain `H`). -/
 def cTildeBits (rd : program.Valuation interp) : BitWires (interp 1).K (8 * 32) :=
-  fun k => program.evalE rd 1 (.leaf 457) k
+  fun k => program.evalE rd 1 (.leaf N.cTildeOut) k
 
 /-- **The extracted `c̃`**: the bytes of `c̃'`. -/
 def cTildeOf (rd : program.Valuation interp) :
     _root_.MLDSA.CommitHashBytes _root_.MLDSA.mldsa44 :=
   Vector.ofFn fun i => (natOfBits (Falcon512.HashCircuit.byteWires (cTildeBits rd) i)).toUInt8
 
-/-- **The bits of `μ`** (value `120`, `h2c.mu.out`, `512` bits of domain `H`). -/
+/-- **The bits of `μ`** (`h2c.mu.out`, `512` bits of domain `H`). -/
 def muBits (rd : program.Valuation interp) : BitWires (interp 1).K (8 * 64) :=
-  fun k => program.evalE rd 1 (.leaf 120) k
+  fun k => program.evalE rd 1 (.leaf N.muOut) k
 
-/-- **H's `w1` bits** (value `70`, `4 × 256 × 6` bits of domain `H`, `w1Encode`'s bit order: bit
+/-- **H's `w1` bits** (`w1`, `4 × 256 × 6` bits of domain `H`, `w1Encode`'s bit order: bit
 `b` of coefficient `k` of row `i` at `(256 i + k) · 6 + b`). -/
 def w1HBits (rd : program.Valuation interp) : BitWires (interp 1).K (8 * 768) :=
-  fun t => program.evalE rd 1 (.leaf 70) t
+  fun t => program.evalE rd 1 (.leaf N.w1) t
 
-/-- **The SampleInBall stream's bits** (`h2c.sib.out`: the two squeezed blocks, values `554` and
-`555`, `1088` bits each). -/
+/-- **The SampleInBall stream's bits** (`h2c.sib.out`: the two squeezed blocks, `h2c.sib.out.p0` and
+`h2c.sib.out.p1`, `1088` bits each). -/
 def sibBits (rd : program.Valuation interp) : BitWires (interp 1).K (8 * 272) :=
-  fun t => if (t : ℕ) < 1088 then program.evalE rd 1 (.leaf 554) t
-    else program.evalE rd 1 (.leaf 555) (t - 1088)
+  fun t => if (t : ℕ) < 1088 then program.evalE rd 1 (.leaf N.sibOutP0) t
+    else program.evalE rd 1 (.leaf N.sibOutP1) (t - 1088)
 
 /-- **The SampleInBall stream** as bytes: byte `o` of `h2c.sib.out`. -/
 def sibStream (rd : program.Valuation interp) : Fin (264 + 8) → ℕ :=
   fun o => natOfBits (Falcon512.HashCircuit.byteWires (sibBits rd) o)
 
-/-- **H's decoded challenge's support** (the shared expression `523`,
+/-- **H's decoded challenge's support** (the shared expression `MldsaNNames.decodedSupport`,
 `c_enc + (θ + 1)(c_enc² + c_enc)`) at coefficient `k`, read as a natural. -/
 def supH (rd : program.Valuation interp) (k : Fin 256) : ℕ :=
-  (interp 1).toNat (program.evalE rd 1 (.ref 523) k)
+  (interp 1).toNat (program.evalE rd 1 (.ref N.decodedSupport) k)
 
-/-- **H's decoded challenge's sign** (the shared expression `522`, `c_enc² + c_enc`) at coefficient
+/-- **H's decoded challenge's sign** (the shared expression `MldsaNNames.decodedSign`,
+`c_enc² + c_enc`) at coefficient
 `k`, read as a natural. -/
 def sgnH (rd : program.Valuation interp) (k : Fin 256) : ℕ :=
-  (interp 1).toNat (program.evalE rd 1 (.ref 522) k)
+  (interp 1).toNat (program.evalE rd 1 (.ref N.decodedSign) k)
 
 /-- **H's decoded challenge**: `support − 2 · sign` at each coefficient. -/
 def chalH (rd : program.Valuation interp) (k : Fin 256) : ℤ :=
   (supH rd k : ℤ) - 2 * (sgnH rd k : ℤ)
 
-/-- **The values of domain `H` the frontend reads by their node types**: the message and its
-in-message flags (`67`, `68`), the selected bytes (`556`), the memory check's cells (`560`, `562`,
-`563`, `564`, `565`) and its sign bits (`561`). -/
-def hTyped : List ℕ := [67, 68, 556, 560, 561, 562, 563, 564, 565]
-
-/-- **The values of domain `H`'s core read by their node types**: the selected bytes (`556`), the
-memory check's cells (`560`, `562`, `563`, `564`, `565`) and its sign bits (`561`). -/
-def hTypedCore : List ℕ := [556, 560, 561, 562, 563, 564, 565]
-
-/-- **The values of `μ`'s call read by their node types**: the message and its in-message flags
-(`67`, `68`). -/
-def hTypedMu : List ℕ := [67, 68]
-
-theorem mem_hTyped_of_core {v : ℕ} (hv : v ∈ hTypedCore) : v ∈ hTyped := by
-  simp only [hTyped, hTypedCore, List.mem_cons, List.not_mem_nil, or_false] at hv ⊢
-  omega
-
-theorem mem_hTyped_of_mu {v : ℕ} (hv : v ∈ hTypedMu) : v ∈ hTyped := by
-  simp only [hTyped, hTypedMu, List.mem_cons, List.not_mem_nil, or_false] at hv ⊢
-  omega
-
-theorem mem_hTyped_cases {v : ℕ} (hv : v ∈ hTyped) : v ∈ hTypedMu ∨ v ∈ hTypedCore := by
-  simp only [hTyped, hTypedCore, hTypedMu, List.mem_cons, List.not_mem_nil, or_false] at hv ⊢
-  omega
-
-/-- **Domain `H`'s part of the source program holds**: the predicates `18 … 270` (the Keccak trace,
-`μ`'s padding, the selection and the memory check; the cross-field `equal` `272` relates `H` to `A`
-and is not among them), and the values `hTyped` lie in their node types. The frontend's facts about
+/-- **Domain `H`'s part of the source program holds**: domain `H`'s predicates
+(`MldsaNNames.hPreds`: the Keccak trace, `μ`'s padding, the selection and the memory check; the
+cross-field `mac.equal` relates `H` to `A` and is not among them), and its node-typed values
+(`MldsaNNames.hTypedValues`) lie in their node types. The frontend's facts about
 domain `H` read nothing else, so they hold for every program holding these predicates and types
 (`SourceSatAt.toHSat`; an arm sharing domain `H` up to a renaming of its values, `GordieHowe/Language/RealizedProgram/Embed.lean`). -/
 structure HSat (e : program.Env interp) : Prop where
   /-- The predicates of domain `H` hold. -/
-  preds : ∀ k, hPredLo ≤ k → k ≤ hPredHi → program.HoldsAt e (program.predicate k).body
-  /-- The values `hTyped` lie in their node types. -/
-  types : ∀ v ∈ hTyped, ∀ i < (program.value v).size,
+  preds : ∀ k, (N.hPreds.lo : ℕ) ≤ k → k ≤ N.hPreds.hi → program.HoldsAt e (program.predicate
+      k).body
+  /-- The node-typed values lie in their node types. -/
+  types : ∀ v ∈ N.hTypedValues, ∀ i < (program.value v).size,
     (interp (program.valueField v)).InType (program.value v).type (program.reader e v i)
 
-/-- **Domain `H`'s core holds**: the predicates `48 … 270` (`c̃'`'s seven absorbs, the SampleInBall
-stream's absorb and squeeze, the selection and the memory check), and the values `hTypedCore` lie
-in their node types. The core's facts (`c̃'`'s and the stream's calls, SampleInBall) read nothing
-else: `μ` enters them only as the bits of value `120` (`muBits`). -/
+/-- **Domain `H`'s core holds**: the core's predicates (`MldsaNNames.corePreds`: `c̃'`'s seven
+absorbs, the SampleInBall stream's absorb and squeeze, the selection and the memory check), and its
+node-typed values (`MldsaNNames.hTypedCoreValues`) lie in their node types. The core's facts
+(`c̃'`'s and the stream's calls, SampleInBall) read nothing else: `μ` enters them only as the bits
+of `h2c.mu.out` (`muBits`). -/
 structure HSatCore (e : program.Env interp) : Prop where
   /-- The predicates of domain `H`'s core hold. -/
-  preds : ∀ k, corePredLo ≤ k → k ≤ hPredHi → program.HoldsAt e (program.predicate k).body
-  /-- The values `hTypedCore` lie in their node types. -/
-  types : ∀ v ∈ hTypedCore, ∀ i < (program.value v).size,
+  preds : ∀ k, (N.corePreds.lo : ℕ) ≤ k → k ≤ N.corePreds.hi →
+    program.HoldsAt e (program.predicate k).body
+  /-- The core's node-typed values lie in their node types. -/
+  types : ∀ v ∈ N.hTypedCoreValues, ∀ i < (program.value v).size,
     (interp (program.valueField v)).InType (program.value v).type (program.reader e v i)
 
-/-- **`μ`'s part of domain `H` holds**: the predicates `18 … 47` (`μ`'s absorb and its padding),
-and the values `hTypedMu` lie in their node types. -/
+/-- **`μ`'s part of domain `H` holds**: `μ`'s predicates (`MldsaNNames.muPreds`: `μ`'s absorb and
+its padding), and its node-typed values (`MldsaNNames.hTypedMuValues`) lie in their node types. -/
 structure HSatMu (e : program.Env interp) : Prop where
   /-- The predicates of `μ`'s call hold. -/
-  preds : ∀ k, 18 ≤ k → k ≤ 47 → program.HoldsAt e (program.predicate k).body
-  /-- The values `hTypedMu` lie in their node types. -/
-  types : ∀ v ∈ hTypedMu, ∀ i < (program.value v).size,
+  preds : ∀ k, (N.muPreds.lo : ℕ) ≤ k → k ≤ N.muPreds.hi →
+    program.HoldsAt e (program.predicate k).body
+  /-- `μ`'s node-typed values lie in their node types. -/
+  types : ∀ v ∈ N.hTypedMuValues, ∀ i < (program.value v).size,
     (interp (program.valueField v)).InType (program.value v).type (program.reader e v i)
 
 /-- **Domain `H`'s part gives its core.** -/
-theorem HSat.core {e : program.Env interp} (hs : HSat e) : HSatCore e where
-  preds k h1 h2 := hs.preds k (by unfold hPredLo; unfold corePredLo at h1; omega) h2
-  types v hv := hs.types v (mem_hTyped_of_core hv)
+theorem HSat.core [MldsaNNamesFacts program] {e : program.Env interp} (hs : HSat e) : HSatCore e
+    where
+  preds k h1 h2 := hs.preds k (MldsaNNamesFacts.hPreds_of_core h1 h2).1
+    (MldsaNNamesFacts.hPreds_of_core h1 h2).2
+  types v hv := hs.types v (MldsaNNamesFacts.hTyped_of_core hv)
 
 /-- **Domain `H`'s part gives `μ`'s part.** -/
-theorem HSat.mu {e : program.Env interp} (hs : HSat e) : HSatMu e where
-  preds k h1 h2 := hs.preds k h1 (by unfold hPredHi; omega)
-  types v hv := hs.types v (mem_hTyped_of_mu hv)
+theorem HSat.mu [MldsaNNamesFacts program] {e : program.Env interp} (hs : HSat e) : HSatMu e where
+  preds k h1 h2 := hs.preds k (MldsaNNamesFacts.hPreds_of_mu h1 h2).1
+    (MldsaNNamesFacts.hPreds_of_mu h1 h2).2
+  types v hv := hs.types v (MldsaNNamesFacts.hTyped_of_mu hv)
 
 /-- **Domain `H`'s part from its core and `μ`'s part.** -/
-theorem HSat.ofParts {e : program.Env interp} (hc : HSatCore e) (hm : HSatMu e) : HSat e where
-  preds k h1 h2 := by
-    by_cases h : k ≤ 47
-    · exact hm.preds k h1 h
-    · exact hc.preds k (by unfold corePredLo; omega) h2
-  types v hv := (mem_hTyped_cases hv).elim (hm.types v) (hc.types v)
+theorem HSat.ofParts [MldsaNNamesFacts program] {e : program.Env interp} (hc : HSatCore e)
+    (hm : HSatMu e) : HSat e where
+  preds k h1 h2 := (MldsaNNamesFacts.mu_or_core h1 h2).elim (fun h => hm.preds k h.1 h.2)
+    (fun h => hc.preds k h.1 h.2)
+  types v hv := (MldsaNNamesFacts.hTyped_cases hv).elim (hm.types v) (hc.types v)
 
-/-- The predicates `18 … 270` are source predicates of the table. -/
-theorem hPreds_facts [MldsaHBase program] : ∀ k, hPredLo ≤ k → k ≤ hPredHi →
+/-- Domain `H`'s predicates are source predicates of the table. -/
+theorem hPreds_facts [MldsaHBase program] : ∀ k, (N.hPreds.lo : ℕ) ≤ k → k ≤ N.hPreds.hi →
     k < program.predicates.length ∧ program.inSource (program.predicate k) = true :=
   MldsaHBase.hPreds
 
-/-- The values `hTyped` are node-typed source values of the table. -/
-theorem hTyped_facts [MldsaHBase program] : ∀ v ∈ hTyped, v < program.values.length ∧
+/-- Domain `H`'s node-typed values are node-typed source values of the table. -/
+theorem hTyped_facts [MldsaHBase program] : ∀ v ∈ N.hTypedValues, (v : ℕ) < program.values.length ∧
     program.IsSourceValue v ∧ (program.value v).typeSource = .node :=
   MldsaHBase.hTyped
 
@@ -330,7 +317,7 @@ def SpongeOn.mono {Sat Sat' : program.Env interp → Prop} {outLen : ℕ}
 
 variable (program F0 FH) in
 /-- **The core of the hash as the frontend reads it**: the two SHAKE256 calls of domain `H`'s core
-(`SpongeView`), `c̃' = SHAKE256(μ ‖ w1Encode(w1), 32)` over the bits of `μ` (value `120`) and H's
+(`SpongeView`), `c̃' = SHAKE256(μ ‖ w1Encode(w1), 32)` over the bits of `μ` (`h2c.mu.out`) and H's
 `w1`, and the SampleInBall stream `SHAKE256(c̃', 272)`, each call's input and output the program's
 readings where the core holds (`HSatCore`). -/
 structure HashViewCore where
@@ -452,7 +439,8 @@ theorem sibStream_eq_core (hv : HashViewCore program F0 FH) {e : program.Env int
     Shake256.SpongeSpec.xof_shake256]
 
 /-- **The SampleInBall stream is `SHAKE256(c̃')`** where the source program holds. -/
-theorem sibStream_eq (hv : HashView program F0 FH) {e : program.Env interp} (hs : HSat e) :
+theorem sibStream_eq [MldsaNNamesFacts program] (hv : HashView program F0 FH) {e : program.Env
+    interp} (hs : HSat e) :
     sibStream (program.reader e) =
       xofFin GordieHowe.shake256 ((cTildeOf (program.reader e)).toList.map UInt8.toNat) (264 + 8) :=
   sibStream_eq_core hv.toHashViewCore hs.core
@@ -498,7 +486,8 @@ theorem muBytes_eq_mu [MldsaHBaseMu program] (hv : HashViewMu program F0 FH) {e 
 
 /-- **`μ`'s bytes** are `SHAKE256(tr ‖ frame([], M), 64)` where the source program holds, at a
 statement whose `tr` holds the bits of `H(pk)`. -/
-theorem muBytes_eq [MldsaHBaseMu program] (hv : HashView program F0 FH) {e : program.Env interp} (hs : HSat e)
+theorem muBytes_eq [MldsaNNamesFacts program] [MldsaHBaseMu program] (hv : HashView program F0 FH)
+    {e : program.Env interp} (hs : HSat e)
     {pk : MLDSA44.PublicKey44}
     (hkey : trBits e.stmt = Falcon512.HashCircuit.wiresOfByteVec fun i => (MLDSA44.PoP.Compose.trOf pk i).toNat) :
     Shake256.inputBytes (Falcon512.HashCircuit.byteWires (muBits (program.reader e))) =
@@ -506,21 +495,24 @@ theorem muBytes_eq [MldsaHBaseMu program] (hv : HashView program F0 FH) {e : pro
         (MLDSA44.frame [] (List.ofFn (messageBytes (program.reader e))))).toList.map UInt8.toNat :=
   muBytes_eq_mu hv.toHashViewMu hs.mu hkey
 
-/-- **The message bytes depend only on the message and its flags** (values `68` and `69`). -/
-theorem ofFn_messageBytes_congr {rd rd' : program.Valuation interp} (h68 : rd 67 = rd' 67)
-    (h69 : rd 68 = rd' 68) : List.ofFn (messageBytes rd) = List.ofFn (messageBytes rd') := by
+/-- **The message bytes depend only on the message and its flags** (`msg`, `msg.in_message`). -/
+theorem ofFn_messageBytes_congr {rd rd' : program.Valuation interp} (hmsg : rd N.msg = rd' N.msg)
+    (hflags : rd N.msgInMessage = rd' N.msgInMessage) :
+    List.ofFn (messageBytes rd) = List.ofFn (messageBytes rd') := by
   have hL : lenOf rd = lenOf rd' := by
     unfold lenOf
-    rw [Finset.filter_congr (q := fun i : Fin 136 => program.evalE rd' 1 (.leaf 68) i = 1)
-      fun i _ => by simp only [RealizedProgram.evalE_leaf, h69]]
+    rw [Finset.filter_congr (q := fun i : Fin 136 => program.evalE rd' 1 (.leaf N.msgInMessage) i =
+        1)
+      fun i _ => by simp only [RealizedProgram.evalE_leaf, hflags]]
   unfold messageBytes messageBits
-  simp only [RealizedProgram.evalE_leaf, h68]
+  simp only [RealizedProgram.evalE_leaf, hmsg]
   rw [hL]
 
 end H
 
 /-- The native program at the ROM parameters has domain `H`'s base facts. -/
 instance : MldsaHBase program where
+  toMldsaNNamesFacts := inferInstance
   hPreds := Generated.MLDSA44.Native.ROMParams.ShapeFacts.predicate_h2c_2emu_2eblocks_2er0_source_range
   hTyped := by shape_decide
   trKind := Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_tr_kind
@@ -528,9 +520,10 @@ instance : MldsaHBase program where
 /-- **The program facts of domain `A` the native frontend's composition reads** (`MldsaHBase` and):
 the values the extractor reads read nothing from the run. Each program instantiates it by
 `decide`. -/
-class MldsaABase (program : RealizedProgram) : Prop extends MldsaHBase program where
+class MldsaABase (program : RealizedProgram) [N : MldsaNNames program] : Prop
+    extends MldsaHBase program where
   /-- The values the extractor reads read nothing from the run. -/
-  projReads : ∀ v ∈ [57, 58, 67, 68, 457], program.nodeReads program.fuel v = []
+  projReads : ∀ v ∈ N.extractorReads, program.nodeReads program.fuel v = []
 
 /-- The native program at the ROM parameters has the composition's facts. -/
 instance : MldsaABase program where
@@ -540,7 +533,8 @@ section A
 
 set_option linter.unusedSectionVars false
 
-variable {program : RealizedProgram} [MldsaABase program] {F0 FH : RealizedProgram.FieldInterp} [QField F0]
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaABase program] {F0 FH :
+    RealizedProgram.FieldInterp} [QField F0]
   [HField FH]
 
 set_option hygiene false in
@@ -549,15 +543,15 @@ local notation "interp" => RealizedProgram.mldsaInterpOf F0 FH
 /-! ## The statement -/
 
 /-- **The statement's `Â`** at row `i`, column `j`, spectrum index `k`: coordinate
-`(4 i + j) · 256 + k` of `key.a_hat` (value `55`, the operand layout of `polyMatVec`), read as a
+`(4 i + j) · 256 + k` of `key.a_hat` (the operand layout of `polyMatVec`), read as a
 natural (the constant coordinate of `F_q^6`). -/
 def aHatAt (x : program.Valuation interp) (i j : Fin 4) (k : Fin 256) : ℕ :=
-  (interp 0).toNat (program.evalE x 0 (.leaf 55) (((i : ℕ) * 4 + j) * 256 + k))
+  (interp 0).toNat (program.evalE x 0 (.leaf N.keyAHat) (((i : ℕ) * 4 + j) * 256 + k))
 
 /-- **The statement's `t1`** at row `i`, coefficient `k`: coordinate `256 i + k` of `key.t1`
-(value `56`), read as a natural. -/
+(`key.t1`), read as a natural. -/
 def t1At (x : program.Valuation interp) (i : Fin 4) (k : Fin 256) : ℕ :=
-  (interp 0).toNat (program.evalE x 0 (.leaf 56) ((i : ℕ) * 256 + k))
+  (interp 0).toNat (program.evalE x 0 (.leaf N.keyT1) ((i : ℕ) * 256 + k))
 
 /-- **The statement holds a key's preprocessing**: `key.a_hat` holds `Â = ExpandA(ρ)` in NTT form
 (`Rows.aHat`, the C++ `fill_public_key`'s `of_scalar` of each spectrum entry), `key.t1`
@@ -593,15 +587,15 @@ def rel : Set (program.Valuation interp × VarWitness) :=
 
 /-! ## The readings of the committed values -/
 
-/-- **`z`** (value `57` of domain `A`, `4 × 256`), read in `F_q^6`. -/
+/-- **`z`** (`z` of domain `A`, `4 × 256`), read in `F_q^6`. -/
 def zVals (rd : program.Valuation interp) (j : Fin _root_.MLDSA.mldsa44.l)
     (k : Fin _root_.MLDSA.ringDegree) : (interp 0).K :=
-  program.evalE rd 0 (.leaf 57) ((j : ℕ) * 256 + k)
+  program.evalE rd 0 (.leaf N.z) ((j : ℕ) * 256 + k)
 
-/-- **The hint `h`** (value `58` of domain `A`, `4 × 256`), read in `F_q^6`. -/
+/-- **The hint `h`** (`h` of domain `A`, `4 × 256`), read in `F_q^6`. -/
 def hVals (rd : program.Valuation interp) (i : Fin Native.Rows.nRows)
     (k : Fin Native.Rows.deg) : (interp 0).K :=
-  program.evalE rd 0 (.leaf 58) ((i : ℕ) * 256 + k)
+  program.evalE rd 0 (.leaf N.h) ((i : ℕ) * 256 + k)
 
 /-- **The extracted `z`**: each coefficient the natural below `q` its reading is the cast of
 (`NativeAlgebraCircuit.coeffRep`). -/
@@ -619,8 +613,11 @@ def sigOf (rd : program.Valuation interp) : ByteArray :=
 /-- **The environment of a statement and a committed assignment** with every challenge and late
 value `0`: what the extractor reads the committed values from (they read nothing from the run). -/
 def commitEnv (x : program.Valuation interp) (a : program.Assignment interp) :
-    program.Env interp :=
-  ⟨x, a, fun _ _ => 0, fun _ _ => 0⟩
+    program.Env interp where
+  stmt := x
+  asg := a
+  chal _ _ := 0
+  late _ _ := 0
 
 /-- **The witness extracted from a statement and a committed assignment**: the length the flags
 encode (`lenOf`), the message bytes at it (`messageBytes`) and the signature `sigEncode(c̃', z, h)`
@@ -649,15 +646,15 @@ def extractor :
 
 /-! ## The readings of the hash and the crossing -/
 
-/-- **A's `w1` bits** (value `62`, `hint.w1`, `4 × 256 × 6` bits of domain `A`, the same order). -/
+/-- **A's `w1` bits** (`hint.w1`, `4 × 256 × 6` bits of domain `A`, the same order). -/
 def w1ABits (rd : program.Valuation interp) : BitWires (interp 0).K (8 * 768) :=
-  fun t => program.evalE rd 0 (.leaf 62) t
+  fun t => program.evalE rd 0 (.leaf N.hintW1) t
 
-/-- **A's challenge bits** (value `59`, `challenge.c`, `256 × 2` bits of domain `A`: the support of
+/-- **A's challenge bits** (`challenge.c`, `256 × 2` bits of domain `A`: the support of
 coefficient `k` at `2 k`, its sign at `2 k + 1`). -/
 def cABits (rd : program.Valuation interp) (k : Fin _root_.MLDSA.ringDegree) (s : Fin 2) :
     (interp 0).K :=
-  program.evalE rd 0 (.leaf 59) (2 * k + s)
+  program.evalE rd 0 (.leaf N.challengeC) (2 * k + s)
 
 /-- **A's challenge polynomial**: `support − 2 · sign` of its challenge bits
 (`Rows.bitCoeff`). -/
@@ -665,10 +662,10 @@ def cPolyA (rd : program.Valuation interp) : _root_.MLDSA.Rq :=
   MLDSA44.ofCoeff fun k =>
     Native.Rows.bitCoeff (cABits rd k 0) - 2 * Native.Rows.bitCoeff (cABits rd k 1)
 
-/-- **`w'`** (value `60`, `signature.w`, `4 × 256` of domain `A`). -/
+/-- **`w'`** (`signature.w`, `4 × 256` of domain `A`). -/
 def wVals (rd : program.Valuation interp) (i : Fin _root_.MLDSA.mldsa44.k)
     (k : Fin _root_.MLDSA.ringDegree) : (interp 0).K :=
-  program.evalE rd 0 (.leaf 60) ((i : ℕ) * 256 + k)
+  program.evalE rd 0 (.leaf N.signatureW) ((i : ℕ) * 256 + k)
 
 /-- **The extracted `w'`**: each coefficient lifted below `q`. -/
 def wOf (rd : program.Valuation interp) : _root_.MLDSA.RqVec _root_.MLDSA.mldsa44.k :=
@@ -842,31 +839,34 @@ theorem cTilde_eq_hashCommitment (hv : HashView program F0 FH) {e : program.Env 
 /-! ## The extractor's readings -/
 
 /-- The values the extractor reads read nothing from the run (`RealizedProgram.nodeReads`). -/
-theorem projReads_nil : ∀ v ∈ [57, 58, 67, 68, 457], program.nodeReads program.fuel v = [] :=
+theorem projReads_nil : ∀ v ∈ N.extractorReads, program.nodeReads program.fuel v = [] :=
   MldsaABase.projReads
 
 /-- **The values the extractor reads read alike** in an environment and in the environment of its
 statement and committed assignment (`commitEnv`). -/
-theorem reader_commitEnv (e : program.Env interp) {v : ℕ} (hv : v ∈ [57, 58, 67, 68, 457]) :
+theorem reader_commitEnv (e : program.Env interp) {v : RealizedProgram.ValueId} (hv : v ∈
+    N.extractorReads) :
     program.reader (commitEnv e.stmt e.asg) v = program.reader e v :=
   RealizedProgram.reader_eq_of_nodeReads_nil (projReads_nil v hv) rfl rfl
 
-/-- **The signature depends only on `c̃'`, `z` and `h`** (values `457`, `57` and `58`). -/
-theorem sigOf_congr {rd rd' : program.Valuation interp} (h458 : rd 457 = rd' 457)
-    (h58 : rd 57 = rd' 57) (h59 : rd 58 = rd' 58) : sigOf rd = sigOf rd' := by
+/-- **The signature depends only on `c̃'`, `z` and `h`** (`h2c.c_tilde.out`, `z`, `h`). -/
+theorem sigOf_congr {rd rd' : program.Valuation interp} (hc : rd N.cTildeOut = rd' N.cTildeOut)
+    (hz : rd N.z = rd' N.z) (hh : rd N.h = rd' N.h) : sigOf rd = sigOf rd' := by
   unfold sigOf cTildeOf cTildeBits zOf zVals hVals
-  simp only [RealizedProgram.evalE_leaf, h458, h58, h59]
+  simp only [RealizedProgram.evalE_leaf, hc, hz, hh]
 
 /-- **The extracted message** is the environment's message bytes. -/
 theorem ofFn_proj_message (e : program.Env interp) :
     List.ofFn (proj e.stmt e.asg).2.message = List.ofFn (messageBytes (program.reader e)) :=
-  ofFn_messageBytes_congr (reader_commitEnv e (by simp)) (reader_commitEnv e (by simp))
+  ofFn_messageBytes_congr (reader_commitEnv e (by simp [MldsaNNamesFacts.extractorReads_eq]))
+    (reader_commitEnv e (by simp [MldsaNNamesFacts.extractorReads_eq]))
 
 /-- **The extracted signature** is the environment's `sigEncode(c̃', z, h)`. -/
 theorem proj_signature (e : program.Env interp) :
     (proj e.stmt e.asg).2.signature = sigOf (program.reader e) :=
-  sigOf_congr (reader_commitEnv e (by simp)) (reader_commitEnv e (by simp))
-    (reader_commitEnv e (by simp))
+  sigOf_congr (reader_commitEnv e (by simp [MldsaNNamesFacts.extractorReads_eq]))
+    (reader_commitEnv e (by simp [MldsaNNamesFacts.extractorReads_eq]))
+    (reader_commitEnv e (by simp [MldsaNNamesFacts.extractorReads_eq]))
 
 /-! ## The composition -/
 

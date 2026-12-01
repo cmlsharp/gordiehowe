@@ -6,10 +6,9 @@ module
 public import GordieHowe.Applications.Ring.RingInsiderRelays
 public import GordieHowe.Model.Quantum.Interactive.ReqBridgeLogs
 public import GordieHowe.Applications.Ring.RingUnforgeability
-public import GordieHowe.Applications.Ring.SPBCSComap
+public import GordieHowe.Applications.Ring.ArgumentRing
 public import GordieHowe.Model.RingSignature.Transcript
 public import GordieHowe.Applications.Ring.InsiderTools
-public import GordieHowe.SPBCS.KnowledgeTheorems
 
 @[expose] public section
 
@@ -17,56 +16,62 @@ public import GordieHowe.SPBCS.KnowledgeTheorems
 # Unforgeability of `ofBase` at every base message, by zero knowledge and simulation extraction
 
 BKM06 Definition 7 (`insiderForgeProb`, `GordieHowe/Model/RingSignature/Unforgeability.lean`) for
-the ring signature `ofBase B (spbcsComapProofSystem …) adm` compiled by spBCS at a program's
-statements, at every base message (converted signatures included), for base signers whose public
-value and refusals are functions of the signing coins. At fixed keys and auxiliary value, the
-game's ring signatures are
-replaced by checked ones (`Q · εc`), absorbed into proof queries of the real zero-knowledge
-challenger, simulated (`zkError`), unchecked (`Q · εc`), and absorbed into the
-simulation-extraction game, whose fresh accepted statements are extracted (`simExtractionError`);
-an extracted witness decodes to a forgery of MU-EUF-CMA^corr without signing requests. Forgeries on
-the empty ring are bounded by the knowledge error.
+the ring signature `ofBase B (Ar.ringProofSystem dec stmt check input) adm` of a non-interactive
+argument `Ar` (`NARG.QROM.Argument`, `GordieHowe/Model/NARG/Argument.lean`) read at ring statements
+through a statement map, a check and honest inputs, at every base message (converted signatures
+included), for base signers whose public value and refusals are functions of the signing coins. At
+fixed keys and auxiliary value, the game's ring signatures are replaced by checked ones (`Q · εc`),
+absorbed into proof queries of the real zero-knowledge challenger, simulated (`Ar.ZeroKnowledge`
+with a simulator `S`, error `εzk`), unchecked (`Q · εc`), and absorbed into the
+simulation-extraction game at `S` aborting on the statements of the empty ring
+(`NARG.Simulator.abortOn`), whose fresh accepted statements are extracted by the database extractor
+`ext` (`Ar.SimExtractable`, error `εse`); an extracted witness decodes to a forgery of
+MU-EUF-CMA^corr without signing requests. Forgeries on the empty ring are bounded by the knowledge
+error of a knowledge bound of the argument's verifier.
 
 - `Quantum.AdaptiveIAlg.toTPKindAlg_mapOut`, `composeBothOut_mapOut_tp` (for `AdaptiveIAlg.mapOut`,
   `GordieHowe/Model/RingSignature/Transcript.lean`);
   `Quantum.KindAlg.toOuterMeasure_outLaw_composeBothOut_readout`;
   `QROM.outWith_realChallenger_assignments`, `QROM.simChallenger_congr`.
 - `FreshAt` (freshness at a request list), `Fresh.freshAt`; `Output`; `relZ`.
-- `ZKRingHyps B adm stmt check input fw enc relH rel wit`: the hypotheses on the program's
-  statements, with a partial encoding `enc` (`stmt` injective; a ring witness has an encoding, its
-  honest input is the decoded encoding and a witness of `relH`; no statement of the empty ring has
-  a witness of `relH`; a witness of `rel` at a checked statement gives a ring witness).
-  `zkRingHyps_id`: they hold for the identity reading (satisfiability). `ZKRingHypsAt`: the
-  hypotheses of the zero-knowledge step with a total encoding; `ZKRingHyps.at` gives them for the
-  encoding read with a default (`encWith`); `ZKRingHyps.not_mem_ringRel`: without an encoding type
-  the ring relation is empty.
-- `encProver`; `Wins`, `forgeryTest` (with `forgeryTest_queriesLE`, `run_forgeryTest`),
-  `zkAbsorbed`, `zkTest`, `distinguisher`: the zero-knowledge distinguisher.
+- `ZKRingHyps B adm stmt check input fw enc relH rel wit`: the hypotheses on the statement map, with
+  a partial encoding `enc` (`stmt` injective; a ring witness has an encoding, its honest input is the
+  decoded encoding and a witness of `relH`; no statement of the empty ring has a witness of `relH`;
+  a witness of `rel` at a checked statement gives a ring witness). `zkRingHyps_id`: they hold for
+  the identity reading (satisfiability). `ZKRingHypsAt`: the hypotheses of the zero-knowledge step
+  with a total encoding; `ZKRingHyps.at` gives them for the encoding read with a default
+  (`encWith`); `ZKRingHyps.not_mem_ringRel`: without an encoding type the ring relation is empty.
+  `Ring.StmtVerifiesRing.zkRingHyps`, `Ring.StmtVerifiesRing.ZKFacts.zkRingHyps`: they hold for
+  statements that verify base signatures with an injective statement map and no honest statement
+  of the empty ring.
+- `Wins`, `forgeryTest` (with `forgeryTest_queriesLE`, `run_forgeryTest`), `zkAbsorbed`, `zkTest`,
+  `distinguisher`: the zero-knowledge distinguisher.
 - `prove_eq_of_hyps`, `game_le_sum_real`, `acceptProb_distinguisher`, `acceptProb_real_le`,
   `sum_sim_eq_checked`: the game to the real challenger, zero knowledge, and back to the checked
   simulated game.
-- `claimOfOut`, `seAlg`, `seAdversary`, `okAt`, `inertOnNil`, `relayed_ne_of_fresh`,
-  `sim_le_sum_winTestProb`, `simAssignsAtKeys_inertOnNil`: the simulation-extraction adversary and
-  the hop to its game. `seAlg` reads the corrupted users' key coins from a table of outer replies
-  (`AdaptiveIAlg.absorbTab` with `seTwo`); `outLaw_seRelay_absorbTab`: against every challenger it
-  has the law of the adversary absorbed through `seRelay` at the key coins; `winTestProb_mapOut`.
+- `claimOfOut`, `seAlg`, `seAdversary`, `okAt`, `relayed_ne_of_fresh`, `sim_le_sum_winTestProb`:
+  the simulation-extraction adversary and the hop to its game. `seAlg` reads the corrupted users'
+  key coins from a table of outer replies (`AdaptiveIAlg.absorbTab` with `seTwo`);
+  `outLaw_seRelay_absorbTab`: against every challenger it has the law of the adversary absorbed
+  through `seRelay` at the key coins; `winTestProb_mapOut`.
 - `corruptHist` (the corruption-only history of MU-EUF-CMA^corr), `outStmt`, `forgerWins`,
   `extractFreshTestProb_le`: an extracted witness is a forgery of the multi-user game.
-- `seSim`, `game_le_sum_winTestProb_at` (a total encoding), `game_le_sum_winTestProb` (a partial
-  encoding; without an encoding type, through the refusing game of `checked_eq_refuse` and
+- `game_le_sum_winTestProb_at` (a total encoding), `game_le_sum_winTestProb` (a partial encoding;
+  without an encoding type, through the refusing game of `checked_eq_refuse` and
   `simChecked_eq_refuse`), `zkForgerSuccess`, `keys_le`, `forgeProb_le_wins_add`, `zkForgerTerm`.
-- `insiderForgeProb_le_zk` (the program form; its form by MU-EUF-CMA^corr,
+- `insiderForgeProb_le_zk_gap`, `insiderForgeProb_le_zk`, `insiderForgeProb_le_zk_refuseAt`,
+  `insiderForgeProb_le_zk_refuseAvg` (the program form; its form by MU-EUF-CMA^corr,
   `insiderForgeProb_le_zk_muEufProb`, is the headline).
 
 ## The base term
 
 `zkForgerTerm` (`zkForgerSuccess`) is the success probability of a forger of another form than the
-adversaries of `Signature.MUAdversary`: it runs the
-adversary against simulated ring signatures, simulates the oracle with a compressed oracle and
-extracts from its database, reading the users' keys only as public keys and the key coins of the
-users the adversary corrupts. Its winning condition is that of MU-EUF-CMA^corr with the ring-aware
-signing oracle (`Signature.Forges`) at the history of its corruptions, with no signing request. The
-theorems here do not bound it by `Signature.muEufProb` of a `GameAdversary`.
+adversaries of `Signature.MUAdversary`: it runs the adversary against simulated ring signatures,
+simulates the oracle with a compressed oracle and extracts from its database, reading the users'
+keys only as public keys and the key coins of the users the adversary corrupts. Its winning
+condition is that of MU-EUF-CMA^corr with the ring-aware signing oracle (`Signature.Forges`) at the
+history of its corruptions, with no signing request. The theorems here do not bound it by
+`Signature.muEufProb` of a `GameAdversary`.
 
 ## Hypotheses beyond the earlier route
 
@@ -224,7 +229,7 @@ abbrev relZ {X₀ Wit₀ W' : Type} (stmt : RingStmt B → X₀) (fw : W' → Wi
   fun x w => (stmt x.1, fw w) ∈ relH
 
 variable (B adm) in
-/-- **The hypotheses on a proof system read at a program's statements** (`Ring.spbcsComapProofSystem`
+/-- **The hypotheses on a proof system read at a program's statements** (`Argument.ringProofSystem`
 with the statement map `stmt`, the check `check` and the honest inputs `input`), for the
 zero-knowledge route, with the relayed witnesses encoded in `W'` by the partial encoding `enc` and
 decoded by `fw`, the relation `relH` of zero knowledge and the relation `rel` of knowledge soundness
@@ -299,8 +304,8 @@ theorem ZKRingHyps.not_mem_ringRel [AddGroup Y] {X₀ Wit₀ W' WitK : Type} {st
 omit [DecidableEq TS.PK] in
 variable (B adm) in
 /-- **The hypotheses of the zero-knowledge route hold for the identity reading of ring
-statements** (`spbcsProofSystem`, `Ring.spbcsComapProofSystem` at `stmt = id`, no check and the
-witness as its own honest input), with the relayed witnesses as themselves, both relations the ring
+statements** (`Argument.ringProofSystem` at `stmt = id`, no check and the witness as its own
+honest input), with the relayed witnesses as themselves, both relations the ring
 relation and its witnesses as their own ring witnesses: `ZKRingHyps` is satisfiable. -/
 theorem zkRingHyps_id [AddGroup Y] :
     ZKRingHyps B adm id (fun _ => true) (fun _ w => some w) RelayWit.toWit (fun _ w => some w)
@@ -315,74 +320,99 @@ theorem zkRingHyps_id [AddGroup Y] :
 
 end RingSignature.Insider
 
+/-! ### The hypotheses for statements that verify base signatures -/
+
+namespace Ring.StmtVerifiesRing
+
+open GordieHowe.RingSignature GordieHowe.RingSignature.Insider
+
+variable {Xo Yo : Type} [AddGroup Yo] {N : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type}
+  {B : BaseSigner Xo Yo N TS RMsg} {adm : KeyRing B.PK N → Prop} {X₀ : Type}
+
+/-- **Statements that verify base signatures meet the hypotheses of the zero-knowledge route**
+when the statement map is injective (`hinj`) and no statement of the empty ring has an honest
+input in `relI` (`hnil`): the honest inputs are relayed as themselves, encoded by `input` (no
+encoding where there is no honest input), the knowledge relation's witnesses decoded by
+`V.wit`. -/
+theorem zkRingHyps {W Inp : Type} {rel₀ : Set (X₀ × W)} {relI : Set (X₀ × Inp)}
+    (V : StmtVerifiesRing rel₀ relI B adm) (hinj : Function.Injective V.stmt)
+    (hnil : ∀ x : RingSignature.RingStmt B, x.ring.1 = [] → ∀ y, (V.stmt x, y) ∉ relI) :
+    ZKRingHyps B adm V.stmt V.check V.input id (fun x w => V.input x w.toWit) relI rel₀ V.wit where
+  stmt_injective := hinj
+  enc_some x w h := by
+    obtain ⟨y, hy, hrel⟩ := V.input_mem 0 x w.toWit h
+    exact ⟨y, Option.mem_def.1 hy, Option.mem_def.1 hy, hrel⟩
+  not_mem_relH_nil := hnil
+  sound x w hc h := V.sound 0 x w hc h
+
+/-- **The zero-knowledge route's hypotheses from the statement-side facts**
+(`StmtVerifiesRing.zkRingHyps`). -/
+theorem ZKFacts.zkRingHyps {W Inp : Type} {rel₀ : Set (X₀ × W)} {relI : Set (X₀ × Inp)}
+    {V : StmtVerifiesRing rel₀ relI B adm} (zkf : V.ZKFacts) :
+    ZKRingHyps B adm V.stmt V.check V.input id (fun x w => V.input x w.toWit) relI rel₀ V.wit :=
+  V.zkRingHyps zkf.stmt_injective zkf.not_mem_relH_nil
+
+end Ring.StmtVerifiesRing
+
 /-! ### The forgery test and the distinguisher of zero knowledge -/
 
 namespace RingSignature.Insider
 
-open GordieHowe.QROM GordieHowe.SPBCS IOP SPTerm
+open GordieHowe.QROM GordieHowe.NARG.QROM
 
-section SPBCS
+section Argument
 
-variable {k kN kS L e N n t : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [DecidableEq TS.PK]
-  {B : BaseSigner (Bits (queryBits k kN kS L)) (XOut k e) N TS RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ Wit₀ : Type} (M : SPBCS Mg P X₀ k kN kS L e) (Λ : SiteLayout Mg) {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] (E : (j : ι) → (M.comp j).Encoder)
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  (hb : M.FormatBounds Qs b b) {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  (honest : Wit₀ → R → CausalProver P τ X₀) (stmt : RingStmt B → X₀) (check : RingStmt B → Bool)
-  (input : RingStmt B → RingWit B → Option Wit₀)
+variable {m k e N n t : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [DecidableEq TS.PK]
+  {B : BaseSigner (Bits m) (XOut k e) N TS RMsg}
+  {Qy X₀ Inp Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof] [Fintype Coins]
+  [DecidableEq Coins] [Nonempty Coins]
+  (Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins)
+  (dec : ∀ h, DecidablePred (Ar.verifier.Accepted h))
+  (stmt : RingStmt B → X₀) (check : RingStmt B → Bool) (input : RingStmt B → RingWit B → Option Inp)
   (adm : KeyRing B.PK N → Prop) [DecidablePred adm] {W' : Type} [Fintype W'] [DecidableEq W']
-  [Nonempty W'] (fw : W' → Wit₀) (enc : RingStmt B → RelayWit B → W')
-  {relH : Set (X₀ × Wit₀)} {WitK : Type} {rel : Set (X₀ × WitK)} {wit : RingStmt B → WitK → RingWit B}
+  [Nonempty W'] (fw : W' → Inp) (enc : RingStmt B → RelayWit B → W')
+  {relH : Set (X₀ × Inp)} {WitK : Type} {rel : Set (X₀ × WitK)} {wit : RingStmt B → WitK → RingWit B}
 
-local notation "𝒫" => Ring.spbcsComapProofSystem M Λ E hb honest stmt check input
+-- `set_option hygiene false`: the notation names the section variables `Ar`, `dec`, …
+set_option hygiene false in
+local notation "𝒫" => NARG.QROM.Argument.ringProofSystem Ar dec stmt check input
 
-/-- **The compiled honest prover at the program's statements**: the spBCS prover `niProver` with
-proofs in the format `b`, run through `queryEncoding`. -/
-abbrev encProver :
-    NARG.Prover (Bits (queryBits k kN kS L)) (XOut k e) X₀ Wit₀ (M.Response b)
-      (SaltedCoins (FiatShamirSalt kS) (M.ProverCoins R)) :=
-  ((M.niProver Λ honest E hb).mapOutput some).encode queryEncoding
-
-local notation "𝒫z" => encProver M Λ E hb honest
-
-variable {M Λ E hb honest stmt check input adm fw enc}
+variable {Ar dec stmt check input adm fw enc}
 
 /-- **The adversary wins with a nonempty ring** at the key coins `keys`, the output `o`, the
 requests `rs` and the oracle `G` (read as bytes): the forgery's statement passes the check, the
-compiled verifier accepts its claim, it is fresh at the first `Q` requests, and its ring is
+argument's verifier accepts its claim, it is fresh at the first `Q` requests, and its ring is
 nonempty. -/
 def Wins (keys : Fin n → B.KeyCoins) (Q : ℕ) (o : Output 𝒫 adm)
-    (rs : List (Req B 𝒫 adm n)) (G : Bits (queryBits k kN kS L) → Out k e) : Prop :=
+    (rs : List (Req B 𝒫 adm n)) (G : Bits m → Out k e) : Prop :=
   check ⟨o.1, o.2.1, o.2.2.1⟩ = true ∧
-    (∃ c ∈ Ring.spbcsComapClaim M stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2,
-      (M.qVerifier Qs b b).Accepted G c) ∧
+    (∃ c ∈ Ar.ringClaim stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2,
+      Ar.verifier.Accepted G c) ∧
     FreshAt keys (rs.take Q) o.1 o.2.1 ∧ o.1.1 ≠ []
 
-/-- **The test of a forgery** at the key coins `keys`: the compiled verifier's program on the claim
-of the forgery (its `kq` queries, answers read through `outEquiv`), then whether its statement passes
-the check and it is fresh at the first `Q` requests with a nonempty ring; `false` without a proof.
+/-- **The test of a forgery** at the key coins `keys`: the argument's verifier's program on the
+claim of the forgery (its `kq` queries, answers read through `outEquiv`), then whether its statement
+passes the check and it is fresh at the first `Q` requests with a nonempty ring; `false` without a
+proof.
 
 Running time: the verifier's `kq` queries and decision, and a scan of the ring and of the requests.
 This running time is argued here, not proved in Lean. -/
 noncomputable def forgeryTest [DecidableEq (Req B 𝒫 adm n)]
     (keys : Fin n → B.KeyCoins) (Q : ℕ) (o : Output 𝒫 adm)
-    (rs : List (Req B 𝒫 adm n)) : OracleProg (Bits (queryBits k kN kS L)) (XOut k e) Bool :=
-  match Ring.spbcsComapClaim M stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2 with
+    (rs : List (Req B 𝒫 adm n)) : OracleProg (Bits m) (XOut k e) Bool :=
+  match Ar.ringClaim stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2 with
   | none => .pure false
-  | some c => (((M.qVerifier Qs b b).prog c).mapQuery id (outEquiv k e)).bind fun r =>
+  | some c => ((Ar.verifier.prog c).mapQuery id (outEquiv k e)).bind fun r =>
       .pure (r && decide (check ⟨o.1, o.2.1, o.2.2.1⟩ = true ∧ FreshAt keys (rs.take Q) o.1 o.2.1 ∧
         o.1.1 ≠ []))
 
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
+omit [Nonempty W'] in
 /-- The test makes at most the verifier's `kq` queries. -/
 theorem forgeryTest_queriesLE [DecidableEq (Req B 𝒫 adm n)]
     (keys : Fin n → B.KeyCoins) (Q : ℕ) (o : Output 𝒫 adm)
     (rs : List (Req B 𝒫 adm n)) :
-    (forgeryTest keys Q o rs).QueriesLE (M.qVerifier Qs b b).kq := by
+    (forgeryTest (Ar := Ar) (dec := dec) (check := check) keys Q o rs).QueriesLE
+      Ar.verifier.kq := by
   intro G
   unfold forgeryTest
   split
@@ -391,12 +421,12 @@ theorem forgeryTest_queriesLE [DecidableEq (Req B 𝒫 adm n)]
       OracleProg.length_trace_mapQuery]
     exact NARG.Verifier.prog_queriesLE _ _ _
 
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
 /-- **The test accepts exactly on a win.** -/
 theorem run_forgeryTest [DecidableEq (Req B 𝒫 adm n)]
     (keys : Fin n → B.KeyCoins) (Q : ℕ) (o : Output 𝒫 adm)
-    (rs : List (Req B 𝒫 adm n)) (G : Bits (queryBits k kN kS L) → XOut k e) :
-    (forgeryTest keys Q o rs).run G = true ↔ Wins keys Q o rs (outEquiv k e ∘ G) := by
+    (rs : List (Req B 𝒫 adm n)) (G : Bits m → XOut k e) :
+    (forgeryTest (Ar := Ar) (dec := dec) (check := check) keys Q o rs).run G = true ↔
+      Wins keys Q o rs (outEquiv k e ∘ G) := by
   classical
   unfold forgeryTest Wins
   split
@@ -413,8 +443,7 @@ variable [Fintype TS.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype TS.BSig]
   [DecidableEq TS.BSig] [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.KeyCoins]
   [DecidableEq TS.KeyCoins] [Fintype TS.Coins] [DecidableEq TS.Coins] [Nonempty TS.Coins]
 
-variable (A : InsiderAdversary (ofBase B (Ring.spbcsComapProofSystem M Λ E hb honest stmt check input) adm) n
-    (OracleView.queriesOnly (Bits (queryBits k kN kS L)) (XOut k e)) t)
+variable (A : InsiderAdversary (ofBase B 𝒫 adm) n (OracleView.queriesOnly (Bits m) (XOut k e)) t)
 
 variable [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig]
 
@@ -428,7 +457,11 @@ noncomputable instance instInhabitedRelayStmt [NeZero n] : Inhabited (RelayStmt 
   ⟨(dummyStmt B, .corrupt 0)⟩
 
 /-- **The adversary with its requests absorbed into proof queries** (`zkRelay`) at the key coins
-`keys`, the auxiliary value `a` and the signing coins `ds`. -/
+`keys`, the auxiliary value `a` and the signing coins `ds`.
+
+Running time: that of `AdaptiveIAlg.absorb` (its paragraph) of `A`'s algorithm at the key coins and
+`a` through `zkRelay`. Its query count is its shape's (`AlgShape.absorbS` keeps the width, budget
+and post batches; the result type). The local computation is argued here, not proved in Lean. -/
 noncomputable abbrev zkAbsorbed [NeZero n] (enc : RingStmt B → RelayWit B → W')
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub)
@@ -446,7 +479,7 @@ noncomputable abbrev zkTest [NeZero n] (enc : RingStmt B → RelayWit B → W')
     (pubOf : B.Coins → B.Pub)
     (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
     (ds : Fin Q → B.Coins) (w : (zkAbsorbed A enc refuses pubOf keys Q a ds).W) :
-    OracleProg (Bits (queryBits k kN kS L)) (XOut k e) Bool :=
+    OracleProg (Bits m) (XOut k e) Bool :=
   forgeryTest keys Q (((A.at keys).alg a).out w.work) (Quantum.requests w.logs)
 
 /-- **The distinguisher of zero knowledge** at the key coins `keys`, the auxiliary value `a` and the
@@ -460,28 +493,29 @@ noncomputable def distinguisher [NeZero n] (enc : RingStmt B → RelayWit B → 
     (pubOf : B.Coins → B.Pub)
     (keys : Fin n → B.KeyCoins) (Q : ℕ)
     (a : (A.at keys).Aux) (ds : Fin Q → B.Coins) :
-    QueryBoundedAdversary (Bits (queryBits k kN kS L)) (XOut k e)
+    QueryBoundedAdversary (Bits m) (XOut k e)
       (ProofQuery (RelayStmt B 𝒫 adm n) W') (𝒫).Proof Bool
       (((A.at keys).alg a).width * (((A.at keys).alg a).budget + ((A.at keys).alg a).post) +
-        ((A.at keys).alg a).width * (M.qVerifier Qs b b).kq) where
+        ((A.at keys).alg a).width * Ar.verifier.kq) where
   Aux := Unit
   aux := PMF.pure ()
   sh _ := (((A.at keys).sh a).absorbS (Req' := ProofQuery (RelayStmt B 𝒫 adm n) W')
-    (Resp' := (𝒫).Proof)).thenProgS (M.qVerifier Qs b b).kq
-  alg _ := (zkAbsorbed A enc refuses pubOf keys Q a ds).thenProg (zkTest A enc refuses pubOf keys Q a ds)
-    (M.qVerifier Qs b b).kq fun _ => forgeryTest_queriesLE keys Q _ _
-  tracePreserving _ := AdaptiveIAlg.thenProg_tracePreserving (zkAbsorbed A enc refuses pubOf keys Q a ds)
-    (zkTest A enc refuses pubOf keys Q a ds) (M.qVerifier Qs b b).kq
+    (Resp' := (𝒫).Proof)).thenProgS Ar.verifier.kq
+  alg _ := (zkAbsorbed A enc refuses pubOf keys Q a ds).thenProg
+    (zkTest A enc refuses pubOf keys Q a ds) Ar.verifier.kq fun _ => forgeryTest_queriesLE keys Q _ _
+  tracePreserving _ := AdaptiveIAlg.thenProg_tracePreserving
+    (zkAbsorbed A enc refuses pubOf keys Q a ds)
+    (zkTest A enc refuses pubOf keys Q a ds) Ar.verifier.kq
     (fun _ => forgeryTest_queriesLE keys Q _ _)
     (AdaptiveIAlg.absorb_tracePreserving ((A.at keys).alg a) (zkRelay B enc keys refuses pubOf ds)
       ((A.at keys).tracePreserving a))
   withinBudget _ := AdaptiveIAlg.withinBudget_thenProg (zkAbsorbed A enc refuses pubOf keys Q a ds)
-    (zkTest A enc refuses pubOf keys Q a ds) (M.qVerifier Qs b b).kq
+    (zkTest A enc refuses pubOf keys Q a ds) Ar.verifier.kq
     (fun _ => forgeryTest_queriesLE keys Q _ _)
     (AdaptiveIAlg.absorb_withinBudget ((A.at keys).alg a) (zkRelay B enc keys refuses pubOf ds)
       (zkRelay_route_injective B enc keys refuses pubOf ds) ((A.at keys).withinBudget a))
   queries_le _ := (AdaptiveIAlg.thenProg_queries (zkAbsorbed A enc refuses pubOf keys Q a ds)
-    (zkTest A enc refuses pubOf keys Q a ds) (M.qVerifier Qs b b).kq
+    (zkTest A enc refuses pubOf keys Q a ds) Ar.verifier.kq
     (fun _ => forgeryTest_queriesLE keys Q _ _)).le
 
 /-! ### Real to simulated ring signatures -/
@@ -489,41 +523,41 @@ noncomputable def distinguisher [NeZero n] (enc : RingStmt B → RelayWit B → 
 variable {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
   {pubOf : B.Coins → B.Pub}
 
-omit [Nonempty W'] [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R]
-  [Nonempty R] [Fintype TS.PK] [DecidableEq TS.PK] [Fintype RMsg] [DecidableEq RMsg]
+omit [Nonempty W'] [Fintype TS.PK] [DecidableEq TS.PK] [Fintype RMsg] [DecidableEq RMsg]
   [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.KeyCoins] [DecidableEq TS.KeyCoins]
   [Nonempty TS.KeyCoins] [Fintype TS.BSig] [DecidableEq TS.BSig] [Fintype TS.Coins]
   [DecidableEq TS.Coins] [Nonempty TS.Coins] in
-/-- **On a ring witness the ring prover is the compiled prover at the encoded honest input.** -/
+/-- **On a ring witness the ring prover is the argument's prover at the encoded honest input.** -/
 theorem prove_eq_of_hyps (hz : ZKRingHypsAt B adm stmt input fw enc relH)
     (x : RingStmt B) (w : RelayWit B) (c : (𝒫).Coins) (h : (x, w.toWit) ∈ ringRel B adm 0) :
-    (𝒫z).prog (stmt x) (fw (enc x w)) c = (𝒫).prove x w.toWit c := by
-  change _ = (input x w.toWit).elim (.pure none) (fun y => (𝒫z).prog (stmt x) y c)
+    Ar.prover.prog (stmt x) (fw (enc x w)) c = (𝒫).prove x w.toWit c := by
+  change _ = (input x w.toWit).elim (.pure none) (fun y => Ar.prover.prog (stmt x) y c)
   rw [hz.input_eq x w h]
   rfl
 
 omit [Fintype TS.BSig] [DecidableEq TS.BSig] [Nonempty TS.KeyCoins] in
 /-- **The insider game at fixed keys is at most the average, over the signing coins, of the
-distinguisher against the real challenger of the compiled prover at the program's statements, plus
+distinguisher against the real challenger of the argument's prover at the statements `stmt`, plus
 `Q · εc`**, at each auxiliary value and each oracle, for an oracle-free base signer (`hB`) with
 correctness error `εc` (`hcorr`), public values `pubOf` of the coins (`hpub`) and refusing whenever
-`refuses` predicts it (`hsound`), under the hypotheses `hz` on the program's statements and inputs: the
-game's replies are replaced by the checked
-ones (`game_le_checked`), and the checked game relays the real challenger (`relays_real`,
-`AdaptiveIAlg.outLaw_absorb`), the forgery test reading the win off the absorbed workspace. -/
+`refuses` predicts it (`hsound`), under the hypotheses `hz` on the statements and inputs: the
+game's replies are replaced by the checked ones (`game_le_checked`), and the checked game relays the
+real challenger (`relays_real`, `AdaptiveIAlg.outLaw_absorb`), the forgery test reading the win off
+the absorbed workspace. -/
 theorem game_le_sum_real [NeZero n] [DecidablePred (· ∈ relH)]
     (hB : B.OracleFree) (hpub : B.PubOfCoins pubOf)
     (hsound : B.RefusalSound refuses) (hz : ZKRingHypsAt B adm stmt input fw enc relH)
     {εc : ℝ≥0∞} (hcorr : B.CorrectWithin εc)
     (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
-    (H : Bits (queryBits k kN kS L) → XOut k e) :
+    (H : Bits m → XOut k e) :
     ((((A.at keys).alg a).toKindAlg.composeBothOut
         (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q) id).outLaw H).toOuterMeasure
         {o | ∃ v ∈ o, Wins keys Q (((A.at keys).alg a).out v.adv.workspace.1)
           (Quantum.requests v.chal.logs) (outEquiv k e ∘ H)} ≤
       ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
         (((distinguisher A enc refuses pubOf keys Q a ds).alg ()).compose
-          (realChallenger (relZ B 𝒫 adm stmt fw relH) ((𝒫z).comap (stmt ∘ Prod.fst) fw) (PMF.uniformOfFintype _) Q)).outLaw H
+          (realChallenger (relZ B 𝒫 adm stmt fw relH) (Ar.prover.comap (stmt ∘ Prod.fst) fw)
+            (PMF.uniformOfFintype _) Q)).outLaw H
           (some true) + Q * εc := by
   rw [toOuterMeasure_outLaw_unforge_eq_split (ofBase B 𝒫 adm) n (SideOracle.none _)
     ((A.at keys).alg a).toKindAlg keys Q H fun adv lg =>
@@ -532,21 +566,27 @@ theorem game_le_sum_real [NeZero n] [DecidablePred (· ∈ relH)]
       Wins keys Q (((A.at keys).alg a).out adv.workspace.1) (Quantum.requests lg)
         (outEquiv k e ∘ H)).trans (add_le_add (le_of_eq ?_) le_rfl)
   have h := ((A.at keys).alg a).outLaw_absorb (σ := PMF.uniformOfFintype (Fin Q → B.Coins))
-    (F' := fun ds => zkRelay B enc keys refuses pubOf ds) (C := (checkedSplit 𝒫 adm keys Q).toChallenger)
-    (C' := realChallenger (relZ B 𝒫 adm stmt fw relH) ((𝒫z).comap (stmt ∘ Prod.fst) fw) (PMF.uniformOfFintype _) Q)
-    (e := coinSplit Q B.Coins (𝒫).Coins) (fun s c' => coins_checkedSplit (PS := 𝒫) (adm := adm) keys Q s c')
-    (fun H s c' => (relays_real (PS := 𝒫) (adm := adm) hB hpub hsound stmt fw enc hz.mem_relH hz.not_mem_relH_nil (𝒫z)
-      (fun x w c h => prove_eq_of_hyps hz x w c h) keys s c').relays H _)
+    (F' := fun ds => zkRelay B enc keys refuses pubOf ds)
+    (C := (checkedSplit 𝒫 adm keys Q).toChallenger)
+    (C' := realChallenger (relZ B 𝒫 adm stmt fw relH) (Ar.prover.comap (stmt ∘ Prod.fst) fw)
+      (PMF.uniformOfFintype _) Q)
+    (e := coinSplit Q B.Coins (𝒫).Coins)
+    (fun s c' => coins_checkedSplit (PS := 𝒫) (adm := adm) keys Q s c')
+    (fun H s c' => (relays_real (PS := 𝒫) (adm := adm) hB hpub hsound stmt fw enc hz.mem_relH
+      hz.not_mem_relH_nil Ar.prover (fun x w c h => prove_eq_of_hyps hz x w c h) keys s c').relays
+        H _)
     (fun s c => zkRelay_route_injective B enc keys refuses pubOf s c) H
     (fun adv lg _ _ _ =>
       Wins keys Q (((A.at keys).alg a).out adv.workspace.1) (Quantum.requests lg) (outEquiv k e ∘ H))
   refine h.trans (Finset.sum_congr rfl fun ds _ => ?_)
   congr 1
-  change _ = (((zkAbsorbed A enc refuses pubOf keys Q a ds).thenProg (zkTest A enc refuses pubOf keys Q a ds)
-    (M.qVerifier Qs b b).kq fun _ => forgeryTest_queriesLE keys Q _ _).compose _).outLaw H (some true)
+  change _ = (((zkAbsorbed A enc refuses pubOf keys Q a ds).thenProg
+    (zkTest A enc refuses pubOf keys Q a ds) Ar.verifier.kq
+      fun _ => forgeryTest_queriesLE keys Q _ _).compose _).outLaw H (some true)
   rw [AdaptiveIAlg.outLaw_thenProg]
   have hnil := KindAlg.postAss_eq_nil (zkAbsorbed A enc refuses pubOf keys Q a ds).toKindAlg
-    (realChallenger (relZ B 𝒫 adm stmt fw relH) ((𝒫z).comap (stmt ∘ Prod.fst) fw) (PMF.uniformOfFintype _) Q)
+    (realChallenger (relZ B 𝒫 adm stmt fw relH) (Ar.prover.comap (stmt ∘ Prod.fst) fw)
+      (PMF.uniformOfFintype _) Q)
     (QROM.outWith_realChallenger_assignments _ _ _ Q)
   congr 2
   ext o
@@ -557,17 +597,17 @@ theorem game_le_sum_real [NeZero n] [DecidablePred (· ∈ relH)]
   · rintro ⟨v, rfl, hv⟩
     exact ⟨v, rfl, hv⟩
 
-omit [Fintype R] [DecidableEq R] [Nonempty R] [Fintype TS.BSig] [DecidableEq TS.BSig]
-  [Fintype TS.Coins] [DecidableEq TS.Coins] [Nonempty TS.Coins] [Nonempty TS.KeyCoins] in
+omit [Fintype TS.BSig] [DecidableEq TS.BSig] [Fintype TS.Coins] [DecidableEq TS.Coins]
+  [Nonempty TS.Coins] [Nonempty TS.KeyCoins] in
 /-- **The acceptance probability of a distinguisher** is the oracle average of its output law at
 `true`. -/
-theorem acceptProb_distinguisher [NeZero n] (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
-    (ds : Fin Q → B.Coins)
-    (C : Challenger (Bits (queryBits k kN kS L)) (XOut k e)
-      (ProofQuery (RelayStmt B 𝒫 adm n) W') (𝒫).Proof) :
+theorem acceptProb_distinguisher [NeZero n] (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    (a : (A.at keys).Aux) (ds : Fin Q → B.Coins)
+    (C : Challenger (Bits m) (XOut k e) (ProofQuery (RelayStmt B 𝒫 adm n) W') (𝒫).Proof) :
     (distinguisher A enc refuses pubOf keys Q a ds).acceptProb C =
-      ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
-        (((distinguisher A enc refuses pubOf keys Q a ds).alg ()).compose C).outLaw H (some true) := by
+      ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
+        (((distinguisher A enc refuses pubOf keys Q a ds).alg ()).compose C).outLaw H
+          (some true) := by
   simp only [QueryBoundedAdversary.acceptProb, distinguisher]
   rw [tsum_eq_single () fun u hu => absurd (Subsingleton.elim u ()) hu]
   erw [PMF.pure_apply_self, one_mul]
@@ -575,23 +615,21 @@ theorem acceptProb_distinguisher [NeZero n] (keys : Fin n → B.KeyCoins) (Q : �
   refine tsum_congr fun H => ?_
   congr 1
   rw [PMF.toOuterMeasure_map_apply]
-  have : (fun o => (⟨o, Equiv.refl _ ∘ H⟩ :
-      Outcome (Option Bool) (Bits (queryBits k kN kS L)) (XOut k e))) ⁻¹'
+  have : (fun o => (⟨o, Equiv.refl _ ∘ H⟩ : Outcome (Option Bool) (Bits m) (XOut k e))) ⁻¹'
       {p | p.out = some true} = {some true} := by
     ext o
     simp
   rw [this, PMF.toOuterMeasure_apply_singleton]
 
-omit [Fintype R] [DecidableEq R] [Nonempty R] [Fintype TS.BSig] [DecidableEq TS.BSig]
-  [Fintype TS.Coins] [DecidableEq TS.Coins] [Nonempty TS.Coins] [Nonempty TS.KeyCoins] in
+omit [Fintype TS.BSig] [DecidableEq TS.BSig] [Fintype TS.Coins] [DecidableEq TS.Coins]
+  [Nonempty TS.Coins] [Nonempty TS.KeyCoins] in
 /-- The acceptance probability of a distinguisher is at most `1`. -/
 theorem acceptProb_distinguisher_le_one [NeZero n] (keys : Fin n → B.KeyCoins) (Q : ℕ)
     (a : (A.at keys).Aux) (ds : Fin Q → B.Coins)
-    (C : Challenger (Bits (queryBits k kN kS L)) (XOut k e)
-      (ProofQuery (RelayStmt B 𝒫 adm n) W') (𝒫).Proof) :
+    (C : Challenger (Bits m) (XOut k e) (ProofQuery (RelayStmt B 𝒫 adm n) W') (𝒫).Proof) :
     (distinguisher A enc refuses pubOf keys Q a ds).acceptProb C ≤ 1 := by
   rw [acceptProb_distinguisher]
-  calc _ ≤ ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H * 1 :=
+  calc _ ≤ ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H * 1 :=
         ENNReal.tsum_le_tsum fun H => mul_le_mul_of_nonneg_left (PMF.coe_le_one _ _) zero_le
     _ = 1 := by rw [ENNReal.tsum_mul_right, PMF.tsum_coe, one_mul]
 
@@ -599,50 +637,44 @@ omit [Fintype TS.BSig] [DecidableEq TS.BSig] [Fintype TS.Coins] [DecidableEq TS.
   [Nonempty TS.Coins] [Nonempty TS.KeyCoins] in
 /-- **Zero knowledge at one key, one auxiliary value and one draw of signing coins**: the
 distinguisher accepts against the real challenger with probability at most its acceptance against
-the simulated challenger of the spBCS joint simulator plus `zkError δ t Q`
-(`SPBCS.everlastingZeroKnowledge_qrom` at the statements `stmt` of the relayed ring statements and
-the decoded witnesses `fw`), for a composite that is honest-verifier zero knowledge for `relH`
-(`hvzk`). -/
-theorem acceptProb_real_le [NeZero n] [DecidablePred (· ∈ relH)]
-    (VE : M.ViewEncoder E Qs) {Pub : Type}
-    (pub : X₀ → Pub) (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    (a : (A.at keys).Aux) (ds : Fin Q → B.Coins) :
+the simulated challenger of `S` plus `εzk t Q`, for an argument that is everlasting zero knowledge
+for `relH` with the simulator `S` at error `εzk` (`hzk`, read at the statements `stmt` of the
+relayed ring statements and the decoded witnesses `fw`). -/
+theorem acceptProb_real_le [NeZero n] [DecidablePred (· ∈ relH)] {SC : Type} [Fintype SC]
+    [DecidableEq SC] {S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC}
+    {εzk : ℕ → ℕ → ℝ} (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH S εzk)
+    (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux) (ds : Fin Q → B.Coins) :
     (distinguisher A enc refuses pubOf keys Q a ds).acceptProb
-        (realChallenger (relZ B 𝒫 adm stmt fw relH) ((𝒫z).comap (stmt ∘ Prod.fst) fw) (PMF.uniformOfFintype _) Q) ≤
+        (realChallenger (relZ B 𝒫 adm stmt fw relH) (Ar.prover.comap (stmt ∘ Prod.fst) fw)
+          (PMF.uniformOfFintype _) Q) ≤
       (distinguisher A enc refuses pubOf keys Q a ds).acceptProb
-          (simChallenger (relZ B 𝒫 adm stmt fw relH)
-            ((M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).comap (stmt ∘ Prod.fst)) Q) +
-        ENNReal.ofReal (M.zkError δ t Q) := by
-  have hzk := M.everlastingZeroKnowledge_qrom Λ honest E VE hb T
-    (stmt ∘ Prod.fst : RelayStmt B 𝒫 adm n → X₀) fw hvzk
-  unfold NARG.QROM.EverlastingZeroKnowledge at hzk
-  rw [NARG.Prover.mapOutput_comap, NARG.Prover.encode_comap, NARG.Simulator.encode_comap,
-    M.encode_niSimulator Λ E VE hb] at hzk
-  have hD : (distinguisher A enc refuses pubOf keys Q a ds).QueriesBeforeLastProofQuery t := fun _ =>
-    ⟨((A.at keys).alg a).budget,
+          (simChallenger (relZ B 𝒫 adm stmt fw relH) (S.comap (stmt ∘ Prod.fst)) Q) +
+        ENNReal.ofReal (εzk t Q) := by
+  have hz := hzk (RelayStmt B 𝒫 adm n) W' (stmt ∘ Prod.fst) fw
+  unfold GordieHowe.QROM.EverlastingZeroKnowledge at hz
+  have hD : (distinguisher A enc refuses pubOf keys Q a ds).QueriesBeforeLastProofQuery t :=
+    fun _ => ⟨((A.at keys).alg a).budget,
       (Nat.mul_le_mul_left _ (Nat.le_add_right _ _)).trans ((A.at keys).queries_le a),
       AdaptiveIAlg.requestsAfterAtMost_thenProg (zkAbsorbed A enc refuses pubOf keys Q a ds)
         (zkTest A enc refuses pubOf keys Q a ds) _ fun _ => forgeryTest_queriesLE keys Q _ _⟩
   have key : ∀ x y : ℝ≥0∞, x ≤ 1 → y ≤ 1 →
-      GordieHowe.advantage x.toReal y.toReal ≤ M.zkError δ t Q →
-      x ≤ y + ENNReal.ofReal (M.zkError δ t Q) := fun x y hx hy h => by
-    have h' : |x.toReal - y.toReal| ≤ M.zkError δ t Q := h
-    have hz : 0 ≤ M.zkError δ t Q := (abs_nonneg _).trans h'
-    have hr : x.toReal ≤ y.toReal + M.zkError δ t Q := by
+      GordieHowe.advantage x.toReal y.toReal ≤ εzk t Q →
+      x ≤ y + ENNReal.ofReal (εzk t Q) := fun x y hx hy h => by
+    have h' : |x.toReal - y.toReal| ≤ εzk t Q := h
+    have hz : 0 ≤ εzk t Q := (abs_nonneg _).trans h'
+    have hr : x.toReal ≤ y.toReal + εzk t Q := by
       linarith [le_abs_self (x.toReal - y.toReal)]
     rw [← ENNReal.ofReal_toReal (ne_top_of_le_ne_top ENNReal.one_ne_top hx),
       ← ENNReal.ofReal_toReal (ne_top_of_le_ne_top ENNReal.one_ne_top hy),
       ← ENNReal.ofReal_add ENNReal.toReal_nonneg hz]
     exact ENNReal.ofReal_le_ofReal hr
-  have h := hzk t Q _ (distinguisher A enc refuses pubOf keys Q a ds) hD
+  have h := hz t Q _ (distinguisher A enc refuses pubOf keys Q a ds) hD
   convert key _ _ (acceptProb_distinguisher_le_one A (enc := enc) keys Q a ds _)
     (acceptProb_distinguisher_le_one A (enc := enc) keys Q a ds _) h using 3
   · exact funext fun _ => funext fun _ => propext Iff.rfl
   · exact QROM.simChallenger_congr _ _ _ _ _ _ _ _ (fun _ _ => Iff.rfl) _ Q
 
-omit [Fintype R] [DecidableEq R] [Nonempty R] [Fintype TS.BSig] [DecidableEq TS.BSig]
-  [Nonempty TS.KeyCoins] in
+omit [Fintype TS.BSig] [DecidableEq TS.BSig] [Nonempty TS.KeyCoins] in
 /-- **The side-coin average of the distinguisher against the simulated challenger is the checked
 simulated game** (`simSplit` with the test `drawOkR`) at each key, auxiliary value and oracle, the
 forgery read under the final oracle, for an oracle-free base signer (`hB`) whose public values are
@@ -651,9 +683,9 @@ theorem sum_sim_eq_checked [NeZero n] [DecidablePred (· ∈ relH)]
     (hB : B.OracleFree) (hpub : B.PubOfCoins pubOf)
     (hz : ZKRingHypsAt B adm stmt input fw enc relH)
     {SC : Type} [Fintype SC] [DecidableEq SC]
-    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X₀ (𝒫).Proof SC)
+    (Sim : NARG.Simulator (Bits m) (XOut k e) X₀ (𝒫).Proof SC)
     (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
-    (H : Bits (queryBits k kN kS L) → XOut k e) :
+    (H : Bits m → XOut k e) :
     ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
         (((distinguisher A enc refuses pubOf keys Q a ds).alg ()).compose
           (simChallenger (relZ B 𝒫 adm stmt fw relH) (Sim.comap (stmt ∘ Prod.fst)) Q)).outLaw H
@@ -662,9 +694,10 @@ theorem sum_sim_eq_checked [NeZero n] [DecidablePred (· ∈ relH)]
           (simSplit 𝒫 adm keys refuses pubOf (Sim.comap stmt) Q (drawOkR B keys)).toChallenger
             id).outLaw H).toOuterMeasure
         {o | ∃ v ∈ o, Wins keys Q (((A.at keys).alg a).out v.adv.workspace.1)
-          (Quantum.requests v.chal.logs) (outEquiv k e ∘ H.reprogram (((A.at keys).alg a).toKindAlg.postAss
-            (simSplit 𝒫 adm keys refuses pubOf (Sim.comap stmt) Q (drawOkR B keys)).toChallenger
-              v.chal))} := by
+          (Quantum.requests v.chal.logs) (outEquiv k e ∘ H.reprogram
+            (((A.at keys).alg a).toKindAlg.postAss
+              (simSplit 𝒫 adm keys refuses pubOf (Sim.comap stmt) Q (drawOkR B keys)).toChallenger
+                v.chal))} := by
   have h := ((A.at keys).alg a).outLaw_absorb (σ := PMF.uniformOfFintype (Fin Q → B.Coins))
     (F' := fun ds => zkRelay B enc keys refuses pubOf ds)
     (C := (simSplit 𝒫 adm keys refuses pubOf (Sim.comap stmt) Q (drawOkR B keys)).toChallenger)
@@ -677,9 +710,9 @@ theorem sum_sim_eq_checked [NeZero n] [DecidablePred (· ∈ relH)]
       Wins keys Q (((A.at keys).alg a).out adv.workspace.1) (Quantum.requests lg) (outEquiv k e ∘ G))
   refine (Eq.trans (Finset.sum_congr rfl fun ds _ => ?_) h.symm)
   congr 1
-  change ((((zkAbsorbed A enc refuses pubOf keys Q a ds).thenProg (zkTest A enc refuses pubOf keys Q a ds)
-    (M.qVerifier Qs b b).kq fun _ => forgeryTest_queriesLE keys Q _ _).compose _).outLaw H
-      (some true)) = _
+  change ((((zkAbsorbed A enc refuses pubOf keys Q a ds).thenProg
+    (zkTest A enc refuses pubOf keys Q a ds) Ar.verifier.kq
+      fun _ => forgeryTest_queriesLE keys Q _ _).compose _).outLaw H (some true)) = _
   rw [AdaptiveIAlg.outLaw_thenProg]
   congr 2
   ext o
@@ -692,16 +725,15 @@ theorem sum_sim_eq_checked [NeZero n] [DecidablePred (· ∈ relH)]
 
 /-! ### Simulation extraction -/
 
-variable [Nonempty M.NIProof]
+variable [Nonempty Pf]
 
 /-- **The claim of an output** `(R, m, (y, π))`: the claim of the statement `stmt (R, m, y)` with the
-proof of `π`, a claim with the same statement and an arbitrary proof when `π` has none. -/
-noncomputable def claimOfOut (o : Output 𝒫 adm) : Claim X₀ M.NIProof :=
-  (Ring.spbcsComapClaim M stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2).getD
+proof read from `π`, a claim with the same statement and an arbitrary proof when `π` has none. -/
+noncomputable def claimOfOut (o : Output 𝒫 adm) : NARG.Claim X₀ Pf :=
+  (Ar.ringClaim stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2).getD
     ⟨stmt ⟨o.1, o.2.1, o.2.2.1⟩, Classical.arbitrary _⟩
 
 omit [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig]
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R]
   [Fintype TS.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype TS.Pub] [DecidableEq TS.Pub]
   [Fintype TS.KeyCoins] [DecidableEq TS.KeyCoins] [Nonempty TS.KeyCoins] [Fintype TS.Coins]
   [DecidableEq TS.Coins] [Nonempty TS.Coins] [Fintype TS.BSig] [DecidableEq TS.BSig] in
@@ -709,10 +741,11 @@ omit [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig]
 theorem claimOfOut_stmt (o : Output 𝒫 adm) :
     (claimOfOut o).stmt = stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) := by
   unfold claimOfOut
-  cases h : Ring.spbcsComapClaim M stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2 with
+  cases h : Ar.ringClaim stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2 with
   | none => rfl
   | some c =>
-    exact Ring.stmt_of_mem_spbcsComapClaim (Qs := Qs) (b := b) M stmt (Option.mem_def.2 h)
+    obtain ⟨p, -, rfl⟩ := Option.mem_map.1 (Option.mem_def.2 h)
+    rfl
 
 /-- **The adversary of the simulation-extraction game** at the key coins `keys`, the auxiliary
 value `a` and the signing coins `ds`: the adversary with its requests absorbed into statements
@@ -720,7 +753,13 @@ value `a` and the signing coins `ds`: the adversary with its requests absorbed i
 corrupted users' key coins read from a table of outer replies (`AdaptiveIAlg.absorbTab`, a
 classical register written once at initialization), its output read as a claim (`claimOfOut`).
 Against every challenger it has the law of the adversary absorbed through `seRelay` at the key
-coins (`seTwo_atC`, `AdaptiveIAlg.toOuterMeasure_outLaw_absorbTab_const`). -/
+coins (`seTwo_atC`, `AdaptiveIAlg.toOuterMeasure_outLaw_absorbTab_const`).
+
+Running time: `A`'s algorithm at the key coins and `a` with its requests absorbed into statements
+through `seTwo` and the table `keyReply keys` (`AdaptiveIAlg.absorbTab`, its paragraph), then one
+evaluation of `claimOfOut` on the output. Its query count is its shape's (`AlgShape.absorbTabS`
+keeps `A`'s width, budget and post batches). The local computation is argued here, not proved in
+Lean. -/
 noncomputable abbrev seAlg [NeZero n] (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop)
     [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
@@ -730,11 +769,18 @@ noncomputable abbrev seAlg [NeZero n] (refuses : KeyRing B.PK N → ℕ → B.Ms
     claimOfOut
 
 /-- **The query-bounded adversary of the simulation-extraction game** at the key coins `keys` and
-the signing coins `ds`: `seAlg` on each auxiliary value. -/
+the signing coins `ds`: `seAlg` on each auxiliary value.
+
+Running time: at each auxiliary value `a`, `A`'s algorithm at the key coins with its requests
+absorbed into statements through `seTwo` and the corrupted users' key coins read from the table
+`keyReply keys` (`AdaptiveIAlg.absorbTab`, its paragraph), then one evaluation of `claimOfOut` on
+the output; `A`'s at most `t` queries. The bound `t` is the result type's
+(`QueryBoundedAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable def seAdversary [NeZero n] (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop)
     [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (keys : Fin n → B.KeyCoins) (Q : ℕ) (ds : Fin Q → B.Coins) :
-    M.QBSimExtractionAdversary b (RelayStmt B 𝒫 adm n) t where
+    QueryBoundedAdversary (Bits m) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof (NARG.Claim X₀ Pf)
+      t where
   Aux := (A.at keys).Aux
   aux := (A.at keys).aux
   sh a := ((A.at keys).sh a).absorbTabS (Signature.MURequest (Signature.SignOracle.ring B) n)
@@ -749,7 +795,6 @@ noncomputable def seAdversary [NeZero n] (refuses : KeyRing B.PK N → ℕ → B
       (fun _ _ _ h => congrArg Prod.snd h) ((A.at keys).withinBudget a)) _
   queries_le a := (A.at keys).queries_le a
 
-
 /-- **The test of the simulation-extraction game** at the key coins `keys`: the forgery carries a
 proof, its statement passes the check, and every key of its ring is the key of a user without a
 corruption request among the first `Q` logged requests. -/
@@ -757,7 +802,8 @@ def okAt [NeZero n] (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → 
     [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
     (ds : Fin Q → B.Coins) (w : (seAlg A refuses pubOf keys Q a ds).W) : Prop :=
-  (Ring.spbcsComapClaim M stmt (⟨(((A.at keys).alg a).out w.1.work).1, (((A.at keys).alg a).out w.1.work).2.1,
+  (Ar.ringClaim stmt (⟨(((A.at keys).alg a).out w.1.work).1,
+      (((A.at keys).alg a).out w.1.work).2.1,
       (((A.at keys).alg a).out w.1.work).2.2.1⟩ : RingStmt B)
       (((A.at keys).alg a).out w.1.work).2.2.2).isSome ∧
     check ⟨(((A.at keys).alg a).out w.1.work).1, (((A.at keys).alg a).out w.1.work).2.1,
@@ -765,8 +811,7 @@ def okAt [NeZero n] (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → 
     ∀ pk ∈ (((A.at keys).alg a).out w.1.work).1.1, ∃ i, B.pk (keys i) = pk ∧
       UnforgeRequest.corrupt i ∉ (Quantum.requests w.1.logs).take Q
 
-omit [Nonempty M.NIProof] [Nonempty B.BSig] [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R]
-  [DecidableEq R] [Nonempty R] [Fintype TS.PK] [Fintype RMsg] [DecidableEq RMsg]
+omit [Nonempty Pf] [Nonempty B.BSig] [Fintype TS.PK] [Fintype RMsg] [DecidableEq RMsg]
   [Fintype TS.BSig] [DecidableEq TS.BSig] [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.Coins]
   [DecidableEq TS.Coins] [Nonempty TS.Coins] [Fintype TS.KeyCoins] [DecidableEq TS.KeyCoins]
   [Nonempty TS.KeyCoins] in
@@ -803,114 +848,47 @@ theorem relayed_ne_of_fresh (pkOf : Fin n → B.PK) (kcOf : Fin n → B.KeyCoins
     exact hR (congrArg (fun x : RingStmt B => x.ring.1) heq).symm
 
 omit [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig]
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R]
   [Fintype TS.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype TS.BSig] [DecidableEq TS.BSig]
   [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.KeyCoins] [DecidableEq TS.KeyCoins]
   [Nonempty TS.KeyCoins] [Fintype TS.Coins] [DecidableEq TS.Coins] [Nonempty TS.Coins] in
 /-- The claim of an output with a proof is its claim. -/
-theorem claimOfOut_eq {o : Output 𝒫 adm} {c : Claim X₀ M.NIProof}
-    (hc : c ∈ Ring.spbcsComapClaim M stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2) :
+theorem claimOfOut_eq {o : Output 𝒫 adm} {c : NARG.Claim X₀ Pf}
+    (hc : c ∈ Ar.ringClaim stmt (⟨o.1, o.2.1, o.2.2.1⟩ : RingStmt B) o.2.2.2) :
     claimOfOut o = c := by
   unfold claimOfOut
   rw [Option.mem_def.1 hc, Option.getD_some]
 
-omit [Nonempty M.NIProof] [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig]
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-include hb in
-/-- **The compiled verifier at its query budget accepts only claims that the spBCS verifier
-accepts** under the oracle read through `outEquiv` and `Query.toBits` (`chainOracle`), for format
-bounds `b`. -/
-theorem accepts_of_accepted {G : Bits (queryBits k kN kS L) → XOut k e}
-    {c : Claim X₀ M.NIProof} (h : (M.qVerifier Qs b b).Accepted (outEquiv k e ∘ G) c) :
-    M.Accepts (chainOracle G) c.stmt c.proof (Qs c.stmt) := by
-  refine (NARG.Verifier.ofOracle_accepted_iff (fun h₁ h₂ c hag hv => ?_)).1 h
-  refine M.accepts_of_agree Qs (fun _ _ _ hv => queries_length_le_of_formatBounds hb hv)
-    (fun i => ?_) hv
-  have := hag i
-  rwa [QROM.Expansion.queries_map] at this
-
-/-- **The simulator answering `p₀` on the statements of the empty ring**: on a statement that the
-test `EmptyRingTest.isNil` of `stmt` accepts (the statement `stmt x` of a ring statement `x` with
-the empty ring) it returns `p₀` without queries or assignments; on every other statement it runs
-`Sim`.
-
-Running time: that of `Sim`, and one run of the test `EmptyRingTest.isNil`. This running time is
-argued here, not proved in Lean. -/
-def inertOnNil (ert : EmptyRingTest stmt) {SC : Type}
-    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X₀ (𝒫).Proof SC) (p₀ : (𝒫).Proof) :
-    NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X₀ (𝒫).Proof SC where
-  prog x c := if ert.isNil x then .pure ⟨p₀, []⟩ else Sim.prog x c
-  coins_nonempty := Sim.coins_nonempty
-  q := Sim.q
-  prog_queries x c H := by
-    split_ifs
-    · simp
-    · exact Sim.prog_queries x c H
-
-omit [Nonempty M.NIProof] [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] [Nonempty W']
-  [Fintype TS.PK] [DecidableEq TS.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype TS.BSig]
-  [DecidableEq TS.BSig] [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.KeyCoins]
-  [DecidableEq TS.KeyCoins] [Nonempty TS.KeyCoins] [Fintype TS.Coins] [DecidableEq TS.Coins]
-  [Nonempty TS.Coins] in
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
-/-- The simulator answering `p₀` on the statements of the empty ring, read at ring statements,
-answers `p₀` on the empty ring. -/
-theorem prog_inertOnNil_nil (ert : EmptyRingTest stmt) {SC : Type}
-    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X₀ (𝒫).Proof SC) (p₀ : (𝒫).Proof)
-    (x : RingStmt B) (hx : x.ring.1 = []) (c : SC) :
-    ((inertOnNil (ert := ert) (M := M) (Λ := Λ) (E := E) (hb := hb) (honest := honest) (check :=
-        check)
-      (input := input) Sim p₀).comap stmt).prog x c = .pure ⟨p₀, []⟩ := by
-  simp only [NARG.Simulator.comap, inertOnNil]
-  rw [if_pos ((ert.isNil_stmt_iff x).2 hx)]
-
-omit [Nonempty M.NIProof] [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] [Nonempty W']
-  [Fintype TS.PK] [DecidableEq TS.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype TS.BSig]
-  [DecidableEq TS.BSig] [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.KeyCoins]
-  [DecidableEq TS.KeyCoins] [Nonempty TS.KeyCoins] [Fintype TS.Coins] [DecidableEq TS.Coins]
-  [Nonempty TS.Coins] in
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
-/-- The simulator answering `p₀` on the statements of the empty ring, read at ring statements, runs
-as the simulator on the other ring statements. -/
-theorem prog_inertOnNil_ne (ert : EmptyRingTest stmt) {SC : Type}
-    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X₀ (𝒫).Proof SC) (p₀ : (𝒫).Proof)
-    (x : RingStmt B) (hx : x.ring.1 ≠ []) :
-    ((inertOnNil (ert := ert) (M := M) (Λ := Λ) (E := E) (hb := hb) (honest := honest) (check :=
-        check)
-      (input := input) Sim p₀).comap stmt).prog x = (Sim.comap stmt).prog x := by
-  funext c
-  simp only [NARG.Simulator.comap, inertOnNil]
-  rw [if_neg fun h => hx ((ert.isNil_stmt_iff x).1 h)]
-
-omit [Nonempty B.BSig] [Fintype R] [DecidableEq R] [Nonempty R] [Fintype TS.BSig]
+omit [Nonempty B.BSig] [Fintype TS.BSig]
   [DecidableEq TS.BSig] [Fintype TS.KeyCoins] [DecidableEq TS.KeyCoins] [Nonempty TS.KeyCoins]
   [Fintype TS.Coins] [DecidableEq TS.Coins] [Nonempty TS.Coins] in
 /-- **The simulation-extraction game of an adversary with its output read as a claim**, through
 the composition of the adversary before the readout (which does not read the output). -/
 theorem winTestProb_mapOut [NeZero n]
-    {shX : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B 𝒫 adm n) (M.Response b)} (X : AdaptiveIAlg shX (Output 𝒫 adm)) {SC : Type} [Fintype SC] [DecidableEq SC]
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B 𝒫 adm n)
-      (M.Response b) SC) (Q : ℕ) (fx : RelayStmt B 𝒫 adm n → X₀)
-    (ok : (X.mapOut claimOfOut).W → Prop) :
-    winTestProb Qs (X.mapOut claimOfOut) Psim Q fx ok =
-      ((X.toKindAlg.composeBothOut (simExtChallenger Psim Q) id).realLaw (outEquiv k e)).toOuterMeasure
+    {shX : AlgShape (Bits m) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof}
+    (X : AdaptiveIAlg shX (Output 𝒫 adm)) {SC : Type} [Fintype SC] [DecidableEq SC]
+    (Psim : NARG.Simulator (Bits m) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof SC) (Q : ℕ)
+    (fx : RelayStmt B 𝒫 adm n → X₀) (ok : (X.mapOut claimOfOut).W → Prop) :
+    Ar.check.winTestProb Ar.enc (X.mapOut claimOfOut) Psim Q fx ok =
+      ((X.toKindAlg.composeBothOut (simExtChallenger Psim Q) id).realLaw
+          (outEquiv k e)).toOuterMeasure
         {p | ∃ v, p.out = some v ∧
-          SPBCS.Wins (X.mapOut claimOfOut).toTPKindAlg Psim Q Qs fx ((outEquiv k e).symm ∘ p.oracle) v ∧
-          ok (SPBCS.advWorkspace (X.mapOut claimOfOut).toTPKindAlg Psim Q v).1} :=
+          Ar.check.Wins Ar.enc (X.mapOut claimOfOut).toTPKindAlg Psim Q fx
+            ((outEquiv k e).symm ∘ p.oracle) v ∧
+          ok (advWorkspace (X.mapOut claimOfOut).toTPKindAlg Psim Q v).1} :=
   rfl
 
-omit [Fintype R] [DecidableEq R] [Nonempty R] [Nonempty TS.KeyCoins] [Fintype TS.Coins]
-  [DecidableEq TS.Coins] [Nonempty TS.Coins] in
+omit [Fintype TS.Coins] [DecidableEq TS.Coins] [Nonempty TS.Coins] [Nonempty TS.KeyCoins] in
 /-- **The adversary absorbed through `seRelay` at the key coins has the law of the adversary
 absorbed with the key coins as a table of outer replies** (`seAlg`'s absorption), against every
 challenger and on every event of the composed registers named without the relay. -/
-theorem outLaw_seRelay_absorbTab [NeZero n] (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop)
-    [B.DecidableRefusal refuses]
+theorem outLaw_seRelay_absorbTab [NeZero n]
+    (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (keys : Fin n → B.KeyCoins) {Q : ℕ} (a : (A.at keys).Aux)
     (s : Fin Q → B.Coins)
-    (C' : Challenger (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof)
-    (H : Bits (queryBits k kN kS L) → XOut k e) (P : ((A.at keys).alg a).AbsCW C' → Prop) :
-    (((((A.at keys).alg a).absorb (seRelay B (fun i => B.pk (keys i)) keys refuses pubOf s)).toKindAlg.composeBothOut
+    (C' : Challenger (Bits m) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof)
+    (H : Bits m → XOut k e) (P : ((A.at keys).alg a).AbsCW C' → Prop) :
+    (((((A.at keys).alg a).absorb
+        (seRelay B (fun i => B.pk (keys i)) keys refuses pubOf s)).toKindAlg.composeBothOut
         C' id).outLaw H).toOuterMeasure {o | ∃ v ∈ o, P v} =
       (((((A.at keys).alg a).absorbTab (seTwo B (fun i => B.pk (keys i)) refuses pubOf s)
           (fun _ => keyReply B keys)).toKindAlg.composeBothOut C' id).outLaw H).toOuterMeasure
@@ -924,18 +902,20 @@ theorem outLaw_seRelay_absorbTab [NeZero n] (refuses : KeyRing B.PK N → ℕ �
   exact (AdaptiveIAlg.toOuterMeasure_outLaw_absorbTab' _ _
     (fun lg j _ q _ _ => AdaptiveIAlg.tabAt_outerCount_const _ _ _ lg j q) C' H P).symm
 
-omit [Fintype R] [DecidableEq R] [Nonempty R] [Nonempty TS.KeyCoins] in
+omit [Nonempty TS.KeyCoins] in
 /-- **The simulated game is at most the side-coin average of the simulation-extraction game with
-the test `okAt`**: absorbed through the statements' relay (`seRelay`, `relays_sim_se`), a forgery
-on a nonempty ring that is fresh at the first `Q` requests is a fresh statement of the
+the test `okAt`**, at the simulator `S` aborting with `p₀` on the statements of the empty ring
+(`S.abortOn ert.isNil p₀`): absorbed through the statements' relay (`seRelay`, `relays_sim_se`), a
+forgery on a nonempty ring that is fresh at the first `Q` requests is a fresh statement of the
 simulation-extraction game (`relayed_ne_of_fresh`, and `stmt` injective), accepted under the final
-oracle, whose statement passes the check and whose ring holds only uncorrupted honest keys. -/
-theorem sim_le_sum_winTestProb [NeZero n] (ert : EmptyRingTest stmt) (hinj : Function.Injective
-    stmt)
+oracle by the claim check (`hcov`), whose statement passes the check and whose ring holds only
+uncorrupted honest keys. -/
+theorem sim_le_sum_winTestProb [NeZero n] (hcov : Ar.CheckCovers) (ert : EmptyRingTest stmt)
+    (hinj : Function.Injective stmt)
     {SC : Type} [Fintype SC] [DecidableEq SC]
-    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X₀ (𝒫).Proof SC)
+    (Sim : NARG.Simulator (Bits m) (XOut k e) X₀ (𝒫).Proof SC) (p₀ : (𝒫).Proof)
     (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux) :
-    ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+    ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
         ((((A.at keys).alg a).toKindAlg.composeBothOut
           (simSplit 𝒫 adm keys refuses pubOf (Sim.comap stmt) Q fun _ _ => True).toChallenger
             id).outLaw H).toOuterMeasure
@@ -945,24 +925,19 @@ theorem sim_le_sum_winTestProb [NeZero n] (ert : EmptyRingTest stmt) (hinj : Fun
               (simSplit 𝒫 adm keys refuses pubOf (Sim.comap stmt) Q fun _ _ => True).toChallenger
                 v.chal))} ≤
       ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
-        winTestProb Qs (seAlg A refuses pubOf keys Q a ds)
-          ((inertOnNil (ert := ert) (M := M) (Λ := Λ) (E := E) (hb := hb) (honest := honest) (check
-              := check)
-            (input := input) Sim none).comap (stmt ∘ Prod.fst)) Q
+        Ar.check.winTestProb Ar.enc (seAlg A refuses pubOf keys Q a ds)
+          ((Sim.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q
           (stmt ∘ Prod.fst) (okAt A refuses pubOf keys Q a ds) := by
   have hstep := fun H => AdaptiveIAlg.outLaw_absorb (A := (A.at keys).alg a)
     (C := (simSplit 𝒫 adm keys refuses pubOf (Sim.comap stmt) Q fun _ _ => True).toChallenger)
-    (C' := simExtChallenger ((inertOnNil (ert := ert) (M := M) (Λ := Λ) (E := E) (hb := hb) (honest
-        := honest)
-      (check := check) (input := input) Sim none).comap (stmt ∘ Prod.fst)) Q)
+    (C' := simExtChallenger ((Sim.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q)
     (PMF.uniformOfFintype (Fin Q → B.Coins))
     (fun ds => seRelay B (fun i => B.pk (keys i)) keys refuses pubOf ds)
     (coinSplit Q B.Coins SC) (fun s c' => coins_simSplit keys (Sim.comap stmt) Q _ s c')
-    (fun H s c' => (relays_sim_se keys (Sim.comap stmt) ((inertOnNil (ert := ert) (M := M) (Λ := Λ)
-        (E := E)
-      (hb := hb) (honest := honest) (check := check) (input := input) Sim none).comap
-        stmt) none (fun x hx c => prog_inertOnNil_nil (ert := ert) Sim none x hx c)
-      (fun x hx => prog_inertOnNil_ne (ert := ert) Sim none x hx) s c').relays H _)
+    (fun H s c' => (relays_sim_se keys (Sim.comap stmt) ((Sim.abortOn ert.isNil p₀).comap stmt) p₀
+      (fun x hx c => NARG.Simulator.prog_abortOn_of Sim p₀ ((ert.isNil_stmt_iff x).2 hx) c)
+      (fun x hx => funext fun c => NARG.Simulator.prog_abortOn_of_not Sim p₀
+        (Bool.eq_false_iff.2 fun h => hx ((ert.isNil_stmt_iff x).1 h)) c) s c').relays H _)
     (fun s c => seRelay_route_injective B _ keys refuses pubOf s c) H
     (fun adv lg mlg _ G =>
       Wins keys Q (((A.at keys).alg a).out adv.workspace.1) (Quantum.requests lg)
@@ -983,15 +958,11 @@ theorem sim_le_sum_winTestProb [NeZero n] (ert : EmptyRingTest stmt) (hinj : Fun
   unfold seAlg
   erw [winTestProb_mapOut]
   refine le_of_le_of_eq ?_ (Alg.toOuterMeasure_realLaw_eq_tsum _ (outEquiv k e)
-    fun v G => SPBCS.Wins (seAlg A refuses pubOf keys Q a s).toTPKindAlg
-      ((inertOnNil (ert := ert) (M := M) (Λ := Λ) (E := E) (hb := hb) (honest := honest) (check :=
-          check)
-        (input := input) Sim none).comap (stmt ∘ Prod.fst)) Q Qs (stmt ∘ Prod.fst)
+    fun v G => Ar.check.Wins Ar.enc (seAlg A refuses pubOf keys Q a s).toTPKindAlg
+      ((Sim.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q (stmt ∘ Prod.fst)
         ((outEquiv k e).symm ∘ G) v ∧
-      okAt A refuses pubOf keys Q a s (SPBCS.advWorkspace (seAlg A refuses pubOf keys Q a s).toTPKindAlg
-        ((inertOnNil (ert := ert) (M := M) (Λ := Λ) (E := E) (hb := hb) (honest := honest) (check :=
-            check)
-          (input := input) Sim none).comap (stmt ∘ Prod.fst)) Q v).1).symm
+      okAt A refuses pubOf keys Q a s (advWorkspace (seAlg A refuses pubOf keys Q a s).toTPKindAlg
+        ((Sim.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q v).1).symm
   refine ENNReal.tsum_le_tsum fun H =>
     mul_le_mul_of_nonneg_left (MeasureTheory.measure_mono ?_) zero_le
   rintro o ⟨v, hv, hw, hf⟩
@@ -1004,11 +975,9 @@ theorem sim_le_sum_winTestProb [NeZero n] (ert : EmptyRingTest stmt) (hinj : Fun
   have hco := claimOfOut_eq hc
   refine ⟨⟨fun x' hx' => ?_, ?_⟩, ?_, hck, fun pk hpk => hfr.honest_ring pk hpk⟩
   · have hq := KindAlg.map_request_history_stateAt (seAlg A refuses pubOf keys Q a s).toTPKindAlg
-      (simExtChallenger ((inertOnNil (ert := ert) (M := M) (Λ := Λ) (E := E) (hb := hb) (honest :=
-          honest)
-        (check := check) (input := input) Sim none).comap (stmt ∘ Prod.fst)) Q) v.chal
+      (simExtChallenger ((Sim.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q) v.chal
       (seAlg A refuses pubOf keys Q a s).toTPKindAlg.slots
-    unfold SPBCS.queried at hx'
+    unfold NARG.QROM.queried at hx'
     -- TODO(unbundle-M4): `rw [hq] at hx'` misses (the implicit shape arguments differ
     -- syntactically); transported along `hq` instead
     replace hx' := (congrArg (x' ∈ ·) hq).mp hx'
@@ -1016,34 +985,12 @@ theorem sim_le_sum_winTestProb [NeZero n] (ert : EmptyRingTest stmt) (hinj : Fun
     change stmt x'.1 ≠ (claimOfOut _).stmt
     rw [claimOfOut_stmt]
     exact fun h => this (hinj h)
-  · have h := accepts_of_accepted (hb := hb) hacc
+  · have h := hcov _ c hacc
     rw [← hco] at h
     exact h
   · exact Option.isSome_iff_exists.2 ⟨c, Option.mem_def.1 hc⟩
 
-omit [Nonempty M.NIProof] [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] [Nonempty W']
-  [Fintype R] [DecidableEq R] [Nonempty R] [Fintype TS.PK] [DecidableEq TS.PK] [Fintype RMsg]
-  [DecidableEq RMsg] [Fintype TS.BSig] [DecidableEq TS.BSig] [Fintype TS.Pub] [DecidableEq TS.Pub]
-  [Fintype TS.KeyCoins] [DecidableEq TS.KeyCoins] [Nonempty TS.KeyCoins] [Fintype TS.Coins]
-  [DecidableEq TS.Coins] [Nonempty TS.Coins] in
-/-- **The simulator answering `none` on the statements of the empty ring assigns only at the keys
-of its chain inputs** when the spBCS simulator does (`simAssignsAtKeys_niJointSimulatorProg`, digests
-of at least one byte). -/
-theorem simAssignsAtKeys_inertOnNil (ert : EmptyRingTest stmt) (hk : 0 < k)
-    (VE : M.ViewEncoder E Qs) {Pub : Type}
-    (pub : X₀ → Pub) (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) :
-    M.SimAssignsAtKeys b (inertOnNil (ert := ert) (M := M) (Λ := Λ) (E := E) (hb := hb) (honest :=
-        honest)
-      (stmt := stmt) (check := check) (input := input)
-      (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T) none) id := by
-  intro r c G qa hqa
-  have hS := simAssignsAtKeys_niJointSimulatorProg hk Λ VE b pub Sim T r c G qa
-  simp only [inertOnNil] at hqa ⊢
-  split_ifs at hqa ⊢ with h
-  · exact nomatch hqa
-  · exact hS hqa
-
-end SPBCS
+end Argument
 
 /-! ### The multi-user history of a forger without signing requests -/
 
@@ -1100,35 +1047,33 @@ theorem not_signed_corruptHist (rs : List (Req B PS adm n)) (i : Fin n) (bm : B.
 
 end History
 
-section SPBCS'
+section Argument'
 
-variable {k kN kS L e N n t : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [DecidableEq TS.PK]
-  {B : BaseSigner (Bits (queryBits k kN kS L)) (XOut k e) N TS RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ Wit₀ : Type} {M : SPBCS Mg P X₀ k kN kS L e} {Λ : SiteLayout Mg} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] {E : (j : ι) → (M.comp j).Encoder}
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  {hb : M.FormatBounds Qs b b} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  {honest : Wit₀ → R → CausalProver P τ X₀} {stmt : RingStmt B → X₀} {check : RingStmt B → Bool}
-  {input : RingStmt B → RingWit B → Option Wit₀}
+open GordieHowe.QROM GordieHowe.NARG.QROM
+
+variable {m k e N n t : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [DecidableEq TS.PK]
+  {B : BaseSigner (Bits m) (XOut k e) N TS RMsg}
+  {Qy X₀ Inp Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof] [Fintype Coins]
+  [DecidableEq Coins] [Nonempty Coins]
+  {Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins}
+  {dec : ∀ h, DecidablePred (Ar.verifier.Accepted h)}
+  {stmt : RingStmt B → X₀} {check : RingStmt B → Bool} {input : RingStmt B → RingWit B → Option Inp}
   {adm : KeyRing B.PK N → Prop} [DecidablePred adm] {W' : Type} [Fintype W'] [DecidableEq W']
-  {fw : W' → Wit₀} {enc : RingStmt B → RelayWit B → Option W'}
-  {relH : Set (X₀ × Wit₀)} {WitK : Type} {rel : Set (X₀ × WitK)} {wit : RingStmt B → WitK → RingWit B}
+  {fw : W' → Inp} {enc : RingStmt B → RelayWit B → Option W'}
+  {relH : Set (X₀ × Inp)} {WitK : Type} {rel : Set (X₀ × WitK)}
+  {wit : RingStmt B → WitK → RingWit B}
 
-local notation "𝒫" => Ring.spbcsComapProofSystem M Λ E hb honest stmt check input
-
-local notation "𝒫z" => encProver M Λ E hb honest
+-- `set_option hygiene false`: the notation names the section variables `Ar`, `dec`, …
+set_option hygiene false in
+local notation "𝒫" => NARG.QROM.Argument.ringProofSystem Ar dec stmt check input
 
 variable [Fintype TS.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype TS.BSig]
   [DecidableEq TS.BSig] [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.KeyCoins]
   [DecidableEq TS.KeyCoins] [Nonempty TS.KeyCoins] [Fintype TS.Coins] [DecidableEq TS.Coins]
   [Nonempty TS.Coins]
 
-variable (A : InsiderAdversary (ofBase B (Ring.spbcsComapProofSystem M Λ E hb honest stmt check input) adm) n
-    (OracleView.queriesOnly (Bits (queryBits k kN kS L)) (XOut k e)) t)
-  [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] [Nonempty M.NIProof]
+variable (A : InsiderAdversary (ofBase B 𝒫 adm) n (OracleView.queriesOnly (Bits m) (XOut k e)) t)
+  [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] [Nonempty Pf]
 
 /-- The ring statement of an output. -/
 abbrev outStmt (o : Output 𝒫 adm) : RingStmt B := ⟨o.1, o.2.1, o.2.2.1⟩
@@ -1137,7 +1082,7 @@ variable [DecidableEq X₀] (ert : EmptyRingTest stmt)
 
 /-- **The forger's win in one extraction run** of the simulation-extraction adversary at the key
 coins `keys` and the signing coins `ds`, on the measured registers `c` and database `D`: some
-witness the database extractor `Ext` returns for the statement `stmt x` of the forgery's ring
+witness the database extractor `ext` returns for the statement `stmt x` of the forgery's ring
 statement `x` gives a ring witness (`wit`) that decodes (`decodeWit`) to a candidate `(pk, bm, σ)`
 that is a forgery of MU-EUF-CMA^corr with the ring-aware signing oracle (`Signature.Forges`) at
 every oracle, for the history of the corruptions among the first `Q` logged requests (`corruptHist`;
@@ -1146,21 +1091,20 @@ def forgerWins [NeZero n] (wit : RingStmt B → WitK → RingWit B)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
     (ds : Fin Q → B.Coins) {SC : Type} [Fintype SC] [DecidableEq SC]
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B 𝒫 adm n)
-      (M.Response b) SC)
-    (Ext : CausalExtractor P τ X₀ WitK)
-    (c : SPBCS.Reg (seAlg A refuses pubOf keys Q a ds) Psim Q)
-    (D : DB (Bits (queryBits k kN kS L)) (Out k e)) : Prop :=
-  ∃ w ∈ M.dbExtractBits Ext (stmt (outStmt (((A.at keys).alg a).out
-      (SPBCS.advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work))) D,
+    (Psim : NARG.Simulator (Bits m) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof SC)
+    (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK)
+    (c : Reg (seAlg A refuses pubOf keys Q a ds) Psim Q)
+    (D : DB (Bits m) (Out k e)) : Prop :=
+  ∃ w ∈ ext (stmt (outStmt (((A.at keys).alg a).out
+      (advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work))) D,
     ∃ f ∈ decodeWit (outStmt (((A.at keys).alg a).out
-        (SPBCS.advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work))
+        (advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work))
       (wit (outStmt (((A.at keys).alg a).out
-        (SPBCS.advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work)) w),
+        (advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work)) w),
       ∀ H, Signature.Forges keys H f (corruptHist ((Quantum.requests
-        (SPBCS.advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.logs).take Q))
+        (advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.logs).take Q))
 
-omit [Nonempty B.BSig] ert [Fintype R] [DecidableEq R] [Nonempty R] in
+omit [Nonempty B.BSig] ert in
 omit [Nonempty TS.KeyCoins] [Fintype TS.Coins] [DecidableEq TS.Coins] [Nonempty TS.Coins] in
 /-- **A fresh extracted witness passing the test decodes to a forgery of the multi-user game**, for
 an oracle-free base signer (`hB`): the extracted witness of `rel` at the checked statement gives a
@@ -1172,27 +1116,28 @@ theorem extractFreshTestProb_le [NeZero n] (hB : B.OracleFree)
     (pubOf : B.Coins → B.Pub)
     (keys : Fin n → B.KeyCoins) (Q kq : ℕ) (a : (A.at keys).Aux) (ds : Fin Q → B.Coins)
     {SC : Type} [Fintype SC] [DecidableEq SC]
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B 𝒫 adm n)
-      (M.Response b) SC)
-    (Ext : CausalExtractor P τ X₀ WitK) :
-    extractFreshTestProb Qs (seAlg A refuses pubOf keys Q a ds) Psim Q kq (stmt ∘ Prod.fst)
-        rel Ext (okAt A refuses pubOf keys Q a ds) ≤
-      simProb (outEquiv k e) (extAdv Qs (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
-        (forgerWins A wit refuses pubOf keys Q a ds Psim Ext) := by
+    (Psim : NARG.Simulator (Bits m) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof SC)
+    (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK) :
+    Ar.check.extractFreshTestProb Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds) Psim Q kq
+        (stmt ∘ Prod.fst) (NARG.ExtractsAt rel ext) (okAt A refuses pubOf keys Q a ds) ≤
+      simProb (outEquiv k e)
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
+        (forgerWins A wit refuses pubOf keys Q a ds Psim ext) := by
   refine simProb_mono _ _ fun c D ⟨hx, _, hok⟩ => ?_
-  obtain ⟨w, hw, hrel⟩ := (extractsAt_dbExtractBits_iff M rel Ext).2 hx
+  obtain ⟨w, hw, hrel⟩ := hx
   -- TODO(unbundle-M4): `rw [hst]` misses the claim's statement in `hw`/`hrel` (their implicit
   -- shape arguments differ syntactically), so both are restated at `hst`'s right side.
   obtain ⟨S, hS⟩ : ∃ S, stmt (outStmt (((A.at keys).alg a).out
-      (SPBCS.advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work)) = S :=
+      (advWorkspace (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work)) = S :=
     ⟨_, rfl⟩
-  have hst : (SPBCS.advOut (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).stmt = S :=
+  have hst : (advOut (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).stmt = S :=
     (claimOfOut_stmt _).trans hS
-  replace hw : w ∈ M.dbExtractBits Ext S D := hst ▸ hw
-  replace hrel : rel (S, w) := hst ▸ hrel
+  replace hw : w ∈ ext S D := hst ▸ hw
+  replace hrel : (S, w) ∈ rel := hst ▸ hrel
   subst hS
   have hR : RingRel B adm 0 _ _ := hz.sound _ w hok.2.1 hrel
-  refine ⟨w, hw, _, (by simp only [decodeWit]; rw [dif_pos (by exact hR.idx_lt)]; rfl), fun H => ⟨?_, ?_⟩⟩
+  refine ⟨w, hw, _, (by simp only [decodeWit]; rw [dif_pos (by exact hR.idx_lt)]; rfl),
+    fun H => ⟨?_, ?_⟩⟩
   · rw [← hB.bverify_eq 0 H]
     exact hR.verify_eq
   · obtain ⟨i, hi, hc⟩ := hok.2.2 _ (List.getElem_mem hR.idx_lt)
@@ -1200,146 +1145,128 @@ theorem extractFreshTestProb_le [NeZero n] (hB : B.OracleFree)
 
 /-! ### The chain at fixed keys -/
 
-/-- The spBCS joint simulator with the statements of the empty ring answered by `none`, the
-simulator of the simulation-extraction game.
-
-Running time: that of `inertOnNil` at the joint simulator `niJointSimulatorProg` (its paragraph).
-This running time is argued here, not proved in Lean. -/
-abbrev seSim (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) :
-    NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X₀ (M.Response b)
-      (SaltedCoins (FiatShamirSalt kS) (M.JointSimCoins VE.toViewRead Sim T)) :=
-  inertOnNil (ert := ert) (M := M) (Λ := Λ) (E := E) (hb := hb) (honest := honest) (stmt := stmt)
-    (check := check) (input := input) (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T) none
-
-omit [Nonempty M.NIProof] [DecidableEq X₀] in
+omit [Nonempty Pf] [DecidableEq X₀] in
 omit [Nonempty TS.KeyCoins] in
-/-- **The chain at one key and one auxiliary value, with a total encoding**: the insider game with a nonempty ring,
-averaged over the oracle, is at most the average over the signing coins of the simulation-extraction
-game with the test `okAt`, plus `zkError δ t Q`, `2 Q εc` and `Q` times the unpredicted refusal rate
-(`refusalGap`). -/
-theorem game_le_sum_winTestProb_at [NeZero n] [DecidablePred (· ∈ relH)]
-    [Nonempty M.NIProof] [Nonempty W']
-    (hB : B.OracleFree)
+/-- **The chain at one key and one auxiliary value, with a total encoding**: the insider game with
+a nonempty ring, averaged over the oracle, is at most the average over the signing coins of the
+simulation-extraction game with the test `okAt` at the simulator `S` aborting with `p₀` on the
+statements of the empty ring, plus `εzk t Q`, `2 Q εc` and `Q` times the unpredicted refusal rate
+(`refusalGap`), for an argument that is everlasting zero knowledge with `S` (`hzk`) and whose
+verifier's acceptance implies its claim check's (`hcov`). -/
+theorem game_le_sum_winTestProb_at [NeZero n] [DecidablePred (· ∈ relH)] [Nonempty Pf]
+    [Nonempty W'] (hB : B.OracleFree)
     {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
     {pubOf : B.Coins → B.Pub}
     (hpub : B.PubOfCoins pubOf) (hsound : B.RefusalSound refuses) {εc : ℝ≥0∞}
     (hcorr : B.CorrectWithin εc) (enc : RingStmt B → RelayWit B → W')
-    (hz : ZKRingHypsAt B adm stmt input fw enc relH)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ) (keys : Fin n → B.KeyCoins)
-    (Q : ℕ) (a : (A.at keys).Aux) :
-    ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+    (hz : ZKRingHypsAt B adm stmt input fw enc relH) (hcov : Ar.CheckCovers)
+    {SC : Type} [Fintype SC] [DecidableEq SC]
+    {S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {εzk : ℕ → ℕ → ℝ}
+    (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH S εzk) (p₀ : Option Proof)
+    (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux) :
+    ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
         ((((A.at keys).alg a).toKindAlg.composeBothOut
           (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q) id).outLaw
           H).toOuterMeasure
         {o | ∃ v ∈ o, Wins keys Q (((A.at keys).alg a).out v.adv.workspace.1)
           (Quantum.requests v.chal.logs) (outEquiv k e ∘ H)} ≤
       ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
-          winTestProb Qs (seAlg A refuses pubOf keys Q a ds)
-            ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-                check)
-              (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst))
+          Ar.check.winTestProb Ar.enc (seAlg A refuses pubOf keys Q a ds)
+            ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst))
             Q (stmt ∘ Prod.fst) (okAt A refuses pubOf keys Q a ds) +
-        ENNReal.ofReal (M.zkError δ t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses := by
-  set Simj := M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T
+        ENNReal.ofReal (εzk t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses := by
   have hσ : ∑ ds : Fin Q → B.Coins, PMF.uniformOfFintype (Fin Q → B.Coins) ds = 1 := by
     have h1 := (PMF.uniformOfFintype (Fin Q → B.Coins)).tsum_coe
     rwa [tsum_fintype] at h1
   have hreal := PMF.tsum_pmf_mul_le_add
-    (PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e)) _ _ _ fun H =>
+    (PMF.uniformOfFintype (Bits m → XOut k e)) _ _ _ fun H =>
     game_le_sum_real A hB hpub hsound hz hcorr keys Q a H
-  have hzk : ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+  have hzk' : ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
       ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
         (((distinguisher A enc refuses pubOf keys Q a ds).alg ()).compose
-          (realChallenger (relZ B 𝒫 adm stmt fw relH) ((𝒫z).comap (stmt ∘ Prod.fst) fw) (PMF.uniformOfFintype _) Q)).outLaw H
-          (some true) ≤
-      ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+          (realChallenger (relZ B 𝒫 adm stmt fw relH) (Ar.prover.comap (stmt ∘ Prod.fst) fw)
+            (PMF.uniformOfFintype _) Q)).outLaw H (some true) ≤
+      ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
         ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
           (((distinguisher A enc refuses pubOf keys Q a ds).alg ()).compose
-            (simChallenger (relZ B 𝒫 adm stmt fw relH) (Simj.comap (stmt ∘ Prod.fst)) Q)).outLaw H (some true) +
-        ENNReal.ofReal (M.zkError δ t Q) := by
+            (simChallenger (relZ B 𝒫 adm stmt fw relH) (S.comap (stmt ∘ Prod.fst)) Q)).outLaw H
+              (some true) +
+        ENNReal.ofReal (εzk t Q) := by
     rw [ENNReal.tsum_mul_sum_comm, ENNReal.tsum_mul_sum_comm]
     simp_rw [← acceptProb_distinguisher]
     calc _ ≤ ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
           ((distinguisher A enc refuses pubOf keys Q a ds).acceptProb
-            (simChallenger (relZ B 𝒫 adm stmt fw relH) (Simj.comap (stmt ∘ Prod.fst)) Q) +
-            ENNReal.ofReal (M.zkError δ t Q)) :=
+            (simChallenger (relZ B 𝒫 adm stmt fw relH) (S.comap (stmt ∘ Prod.fst)) Q) +
+            ENNReal.ofReal (εzk t Q)) :=
           Finset.sum_le_sum fun ds _ => mul_le_mul_of_nonneg_left
-            (acceptProb_real_le A VE pub Sim T hvzk keys Q a ds) zero_le
+            (acceptProb_real_le A hzk keys Q a ds) zero_le
       _ = _ := by simp_rw [mul_add, Finset.sum_add_distrib, ← Finset.sum_mul, hσ, one_mul]
-  have hsim : ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+  have hsim : ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
       ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
         (((distinguisher A enc refuses pubOf keys Q a ds).alg ()).compose
-          (simChallenger (relZ B 𝒫 adm stmt fw relH) (Simj.comap (stmt ∘ Prod.fst)) Q)).outLaw H (some true) ≤
+          (simChallenger (relZ B 𝒫 adm stmt fw relH) (S.comap (stmt ∘ Prod.fst)) Q)).outLaw H
+            (some true) ≤
       ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
-          winTestProb Qs (seAlg A refuses pubOf keys Q a ds)
-            ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-                check)
-              (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst))
+          Ar.check.winTestProb Ar.enc (seAlg A refuses pubOf keys Q a ds)
+            ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst))
             Q (stmt ∘ Prod.fst) (okAt A refuses pubOf keys Q a ds) +
           Q * (εc + refusalGap adm keys refuses) := by
     refine (le_of_eq (tsum_congr fun H => congrArg (_ * ·)
-      (sum_sim_eq_checked A hB hpub hz Simj keys Q a H))).trans ?_
+      (sum_sim_eq_checked A hB hpub hz S keys Q a H))).trans ?_
     refine (PMF.tsum_pmf_mul_le_add
-      (PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e)) _ _ _ fun H =>
-      simChecked_le hcorr ((A.at keys).alg a).toKindAlg keys (Simj.comap stmt) Q H fun adv lg G =>
+      (PMF.uniformOfFintype (Bits m → XOut k e)) _ _ _ fun H =>
+      simChecked_le hcorr ((A.at keys).alg a).toKindAlg keys (S.comap stmt) Q H fun adv lg G =>
         Wins keys Q (((A.at keys).alg a).out adv.workspace.1) (Quantum.requests lg)
           (outEquiv k e ∘ G)).trans (add_le_add ?_ le_rfl)
-    exact sim_le_sum_winTestProb (ert := ert) A hz.stmt_injective Simj keys Q a
+    exact sim_le_sum_winTestProb A hcov ert hz.stmt_injective S p₀ keys Q a
   calc _ ≤ _ := hreal
-    _ ≤ _ := add_le_add (hzk.trans (add_le_add hsim le_rfl)) le_rfl
+    _ ≤ _ := add_le_add (hzk'.trans (add_le_add hsim le_rfl)) le_rfl
     _ = _ := by ring
 
-omit [Nonempty M.NIProof] [DecidableEq X₀] in
+omit [Nonempty Pf] [DecidableEq X₀] in
 omit [Nonempty TS.KeyCoins] in
 /-- **The chain at one key and one auxiliary value**: the insider game with a nonempty ring,
 averaged over the oracle, is at most the average over the signing coins of the simulation-extraction
-game with the test `okAt`, plus `zkError δ t Q`, `2 Q εc` and `Q · refusalGap`. Without an encoding
-type the ring relation is empty, and the bound holds without the zero-knowledge step (`checked_eq_refuse`,
-`simChecked_eq_refuse`). -/
-theorem game_le_sum_winTestProb [NeZero n] [Nonempty M.NIProof] (hB : B.OracleFree)
+game with the test `okAt`, plus `εzk t Q`, `2 Q εc` and `Q · refusalGap`. Without an encoding
+type the ring relation is empty, and the bound holds without the zero-knowledge step
+(`checked_eq_refuse`, `simChecked_eq_refuse`). -/
+theorem game_le_sum_winTestProb [NeZero n] [Nonempty Pf] (hB : B.OracleFree)
     {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
     {pubOf : B.Coins → B.Pub}
     (hpub : B.PubOfCoins pubOf) (hsound : B.RefusalSound refuses) {εc : ℝ≥0∞}
     (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ) (keys : Fin n → B.KeyCoins)
-    (Q : ℕ) (a : (A.at keys).Aux) :
-    ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+    (hcov : Ar.CheckCovers) {SC : Type} [Fintype SC] [DecidableEq SC]
+    {S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {εzk : ℕ → ℕ → ℝ}
+    (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH S εzk) (p₀ : Option Proof)
+    (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux) :
+    ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
         ((((A.at keys).alg a).toKindAlg.composeBothOut
           (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q) id).outLaw
           H).toOuterMeasure
         {o | ∃ v ∈ o, Wins keys Q (((A.at keys).alg a).out v.adv.workspace.1)
           (Quantum.requests v.chal.logs) (outEquiv k e ∘ H)} ≤
       ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
-          winTestProb Qs (seAlg A refuses pubOf keys Q a ds)
-            ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-                check)
-              (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst))
+          Ar.check.winTestProb Ar.enc (seAlg A refuses pubOf keys Q a ds)
+            ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst))
             Q (stmt ∘ Prod.fst) (okAt A refuses pubOf keys Q a ds) +
-        ENNReal.ofReal (M.zkError δ t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses := by
+        ENNReal.ofReal (εzk t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses := by
   classical
   by_cases hW : Nonempty W'
-  · exact game_le_sum_winTestProb_at (ert := ert) A hB hpub hsound hcorr _ (hz.at
-      (Classical.arbitrary W')) VE
-      pub Sim T hvzk keys Q a
+  · exact game_le_sum_winTestProb_at A ert hB hpub hsound hcorr _
+      (hz.at (Classical.arbitrary W')) hcov hzk p₀ keys Q a
   have hempty := hz.not_mem_ringRel (not_nonempty_iff.1 hW)
-  set Simj := M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T
   set K := ((A.at keys).alg a).toKindAlg
-  have hstep : ∀ H : Bits (queryBits k kN kS L) → XOut k e,
+  have hstep : ∀ H : Bits m → XOut k e,
       ((K.composeBothOut (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q)
         id).outLaw H).toOuterMeasure
         {o | ∃ v ∈ o, Wins keys Q (((A.at keys).alg a).out v.adv.workspace.1)
           (Quantum.requests v.chal.logs) (outEquiv k e ∘ H)} ≤
       ((K.composeBothOut
-          (simSplit 𝒫 adm keys refuses pubOf (Simj.comap stmt) Q fun _ _ => True).toChallenger
+          (simSplit 𝒫 adm keys refuses pubOf (S.comap stmt) Q fun _ _ => True).toChallenger
             id).outLaw H).toOuterMeasure
         {o | ∃ v ∈ o, Wins keys Q (((A.at keys).alg a).out v.adv.workspace.1)
           (Quantum.requests v.chal.logs) (outEquiv k e ∘ H.reprogram (K.postAss
-            (simSplit 𝒫 adm keys refuses pubOf (Simj.comap stmt) Q fun _ _ => True).toChallenger
+            (simSplit 𝒫 adm keys refuses pubOf (S.comap stmt) Q fun _ _ => True).toChallenger
               v.chal))} + (Q * (εc + refusalGap adm keys refuses) + Q * εc) := by
     intro H
     rw [toOuterMeasure_outLaw_unforge_eq_split (ofBase B 𝒫 adm) n (SideOracle.none _) K keys Q H
@@ -1351,14 +1278,14 @@ theorem game_le_sum_winTestProb [NeZero n] [Nonempty M.NIProof] (hB : B.OracleFr
     rw [checked_eq_refuse hB hpub hsound hempty K keys Q H fun adv lg =>
         Wins keys Q (((A.at keys).alg a).out adv.workspace.1) (Quantum.requests lg)
           (outEquiv k e ∘ H),
-      ← simChecked_eq_refuse hB hpub hempty K keys (Simj.comap stmt) Q H fun adv lg G =>
+      ← simChecked_eq_refuse hB hpub hempty K keys (S.comap stmt) Q H fun adv lg G =>
         Wins keys Q (((A.at keys).alg a).out adv.workspace.1) (Quantum.requests lg)
           (outEquiv k e ∘ G)]
-    exact simChecked_le hcorr K keys (Simj.comap stmt) Q H fun adv lg G =>
+    exact simChecked_le hcorr K keys (S.comap stmt) Q H fun adv lg G =>
       Wins keys Q (((A.at keys).alg a).out adv.workspace.1) (Quantum.requests lg)
         (outEquiv k e ∘ G)
   refine (PMF.tsum_pmf_mul_le_add _ _ _ _ hstep).trans ?_
-  refine (add_le_add (sim_le_sum_winTestProb (ert := ert) A hz.stmt_injective Simj keys Q a)
+  refine (add_le_add (sim_le_sum_winTestProb A hcov ert hz.stmt_injective S p₀ keys Q a)
       le_rfl).trans ?_
   have h2 : (Q : ℝ≥0∞) * (εc + refusalGap adm keys refuses) + Q * εc =
       2 * Q * εc + Q * refusalGap adm keys refuses := by ring
@@ -1366,117 +1293,87 @@ theorem game_le_sum_winTestProb [NeZero n] [Nonempty M.NIProof] (hB : B.OracleFr
   exact add_le_add (add_le_add (le_add_of_nonneg_right zero_le) le_rfl) le_rfl
 
 /-- **The success probability of the extraction forger without signing requests** (the forger of
-the zero-knowledge route): averaged over the
-users' key coins, the forger's own signing coins `ds` and the adversary's auxiliary input, the
-probability that the extraction run of the simulation-extraction adversary (`seAlg`: the adversary
-with ring signatures simulated by the spBCS joint simulator on the statements with the public values
+the zero-knowledge route): averaged over the users' key coins, the forger's own signing coins `ds`
+and the adversary's auxiliary input, the probability that the extraction run of the
+simulation-extraction adversary (`seAlg`: the adversary with ring signatures simulated by `S`,
+aborting with `p₀` on the statements of the empty ring, on the statements with the public values
 `pubOf` of `ds` and the refusals `refuses`, corruptions answered with the users' key coins, public
-keys from the start input; no secret key read, no signing request) yields a forgery of
-MU-EUF-CMA^corr with the ring-aware signing oracle at every oracle, for the history of its
-corruptions (`forgerWins`). This forger is not an adversary of `Signature.MUAdversary`: it simulates
-the oracle with a compressed oracle and extracts from its database. -/
+keys from the start input; no secret key read, no signing request) yields, through the database
+extractor `ext`, a forgery of MU-EUF-CMA^corr with the ring-aware signing oracle at every oracle,
+for the history of its corruptions (`forgerWins`). This forger is not an adversary of
+`Signature.MUAdversary`: it simulates the oracle with a compressed oracle and extracts from its
+database. -/
 noncomputable def zkForgerSuccess [NeZero n] (wit : RingStmt B → WitK → RingWit B)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
-    (pubOf : B.Coins → B.Pub)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages)
-    (Ext : CausalExtractor P τ X₀ WitK) (Q : ℕ) : ℝ≥0∞ :=
+    (pubOf : B.Coins → B.Pub) {SC : Type} [Fintype SC] [DecidableEq SC]
+    (S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC) (p₀ : Option Proof)
+    (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK) (Q : ℕ) : ℝ≥0∞ :=
   ∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys *
     ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds * ∑' a, (A.at keys).aux a *
-      simProb (outEquiv k e) (extAdv Qs (seAlg A refuses pubOf keys Q a ds)
-          ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-              check)
-          (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Q
-          (kqOf Mg nr b b))
+      simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds)
+          ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q Ar.verifier.kq)
         (forgerWins A wit refuses pubOf keys Q a ds
-          ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-              check)
-          (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Ext)
+          ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) ext)
 
-omit [Nonempty M.NIProof] in
+omit [Nonempty Pf] in
 /-- **The bound at fixed keys**: averaged over the auxiliary input and the oracle, the insider game
-with a nonempty ring is at most the forger's success at these keys, plus `zkError δ t Q`, the
-simulation-extraction error, `2 Q εc` and `Q · refusalGap` (`game_le_sum_winTestProb`, then weak simulation-sound
-extractability, `SPBCS.weak_online_simulation_extractability_qrom`, and
+with a nonempty ring is at most the forger's success at these keys, plus `εzk t Q`, the
+simulation-extraction error `εse t Q`, `2 Q εc` and `Q · refusalGap` (`game_le_sum_winTestProb`,
+then simulation-sound extractability at `S.abortOn ert.isNil p₀`, `hse`, and
 `extractFreshTestProb_le`). -/
-theorem keys_le [NeZero n] [Nonempty M.NIProof] (hk : 0 < k) (hB : B.OracleFree)
+theorem keys_le [NeZero n] [Nonempty Pf] (hB : B.OracleFree)
     {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
     {pubOf : B.Coins → B.Pub}
     (hpub : B.PubOfCoins pubOf) (hsound : B.RefusalSound refuses) {εc : ℝ≥0∞}
     (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ)
-    {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound rel Vr Ext St ε)
+    (hcov : Ar.CheckCovers) {SC : Type} [Fintype SC] [DecidableEq SC]
+    {S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {εzk : ℕ → ℕ → ℝ}
+    (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH S εzk) {p₀ : Option Proof}
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {εse : ℕ → ℕ → ℝ≥0∞}
+    (hse : Ar.SimExtractable rel ext (S.abortOn ert.isNil p₀) εse)
     (keys : Fin n → B.KeyCoins) (Q : ℕ) :
-    ∑' a, (A.at keys).aux a * ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+    ∑' a, (A.at keys).aux a * ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
         ((((A.at keys).alg a).toKindAlg.composeBothOut
           (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q) id).outLaw
           H).toOuterMeasure
         {o | ∃ v ∈ o, Wins keys Q (((A.at keys).alg a).out v.adv.workspace.1)
           (Quantum.requests v.chal.logs) (outEquiv k e ∘ H)} ≤
       ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds * ∑' a, (A.at keys).aux a *
-          simProb (outEquiv k e) (extAdv Qs (seAlg A refuses pubOf keys Q a ds)
-              ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-                  check)
-          (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Q
-              (kqOf Mg nr b b))
+          simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds)
+              ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q Ar.verifier.kq)
             (forgerWins A wit refuses pubOf keys Q a ds
-              ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-                  check)
-          (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Ext) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-          (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-        (ENNReal.ofReal (M.zkError δ t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses) := by
-  have hkq : ∀ x h π, M.Accepts h x π (Qs x) → (M.queries x π h (Qs x)).length ≤ kqOf Mg nr b b :=
-    fun _ _ _ hv => queries_length_le_of_formatBounds hb hv
-  have hse := (weak_online_simulation_extractability_qrom (B := b) Qs hkq hrbr
-    (seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check := check)
-      (input := input) VE pub Sim T)
-    (simAssignsAtKeys_inertOnNil (ert := ert) (stmt := stmt) (check := check) (input := input) hk VE
-        pub Sim T)).unruhSimExtraction_of_queryFreeTest hkq
+              ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) ext) +
+        εse t Q + (ENNReal.ofReal (εzk t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses) := by
   have hσ : ∑ ds : Fin Q → B.Coins, PMF.uniformOfFintype (Fin Q → B.Coins) ds = 1 := by
     have h1 := (PMF.uniformOfFintype (Fin Q → B.Coins)).tsum_coe
     rwa [tsum_fintype] at h1
   have hs : ∀ ds : Fin Q → B.Coins, ∑' a, (A.at keys).aux a *
-      winTestProb Qs (seAlg A refuses pubOf keys Q a ds)
-        ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check := check)
-          (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Q (stmt ∘ Prod.fst)
+      Ar.check.winTestProb Ar.enc (seAlg A refuses pubOf keys Q a ds)
+        ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q (stmt ∘ Prod.fst)
         (okAt A refuses pubOf keys Q a ds) ≤
-      ∑' a, (A.at keys).aux a * simProb (outEquiv k e) (extAdv Qs (seAlg A refuses pubOf keys Q a ds)
-          ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-              check)
-          (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Q
-          (kqOf Mg nr b b))
+      ∑' a, (A.at keys).aux a * simProb (outEquiv k e)
+          (Ar.check.extAdv Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds)
+            ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q Ar.verifier.kq)
         (forgerWins A wit refuses pubOf keys Q a ds
-          ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-              check)
-          (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Ext) +
-      M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-        (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q := fun ds =>
+          ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) ext) +
+      εse t Q := fun ds =>
     (hse (RelayStmt B 𝒫 adm n) (stmt ∘ Prod.fst) t Q (seAdversary A refuses pubOf keys Q ds)
       fun a => okAt A refuses pubOf keys Q a ds).trans
       (add_le_add (ENNReal.tsum_le_tsum fun a => mul_le_mul_of_nonneg_left
-        (extractFreshTestProb_le A hB hz refuses pubOf keys Q _ a ds _ Ext) zero_le) le_rfl)
+        (extractFreshTestProb_le A hB hz refuses pubOf keys Q _ a ds _ ext) zero_le) le_rfl)
   calc _ ≤ ∑' a, (A.at keys).aux a * (∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds *
-          winTestProb Qs (seAlg A refuses pubOf keys Q a ds)
-            ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-                check)
-          (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Q (stmt ∘ Prod.fst)
+          Ar.check.winTestProb Ar.enc (seAlg A refuses pubOf keys Q a ds)
+            ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q (stmt ∘ Prod.fst)
             (okAt A refuses pubOf keys Q a ds) +
-          (ENNReal.ofReal (M.zkError δ t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses)) :=
+          (ENNReal.ofReal (εzk t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses)) :=
         ENNReal.tsum_le_tsum fun a => mul_le_mul_of_nonneg_left
-          ((game_le_sum_winTestProb (ert := ert) A hB hpub hsound hcorr hz VE pub Sim T hvzk keys Q
-              a).trans_eq
+          ((game_le_sum_winTestProb A ert hB hpub hsound hcorr hz hcov hzk p₀ keys Q a).trans_eq
             (by ring)) zero_le
     _ = ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds * ∑' a, (A.at keys).aux a *
-          winTestProb Qs (seAlg A refuses pubOf keys Q a ds)
-            ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-                check)
-          (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Q (stmt ∘ Prod.fst)
+          Ar.check.winTestProb Ar.enc (seAlg A refuses pubOf keys Q a ds)
+            ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q (stmt ∘ Prod.fst)
             (okAt A refuses pubOf keys Q a ds) +
-          (ENNReal.ofReal (M.zkError δ t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses) := by
+          (ENNReal.ofReal (εzk t Q) + 2 * Q * εc + Q * refusalGap adm keys refuses) := by
         rw [PMF.tsum_pmf_mul_add, ENNReal.tsum_mul_sum_comm]
     _ ≤ _ := add_le_add (Finset.sum_le_sum fun ds _ => mul_le_mul_of_nonneg_left (hs ds) zero_le)
         le_rfl
@@ -1485,7 +1382,7 @@ theorem keys_le [NeZero n] [Nonempty M.NIProof] (hk : 0 < k) (hB : B.OracleFree)
 
 /-! ### The headline -/
 
-omit [Nonempty M.NIProof] [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] [DecidableEq X₀]
+omit [Nonempty Pf] [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] [DecidableEq X₀]
   ert [Fintype TS.BSig] [DecidableEq TS.BSig] [Nonempty TS.KeyCoins] in
 /-- The requests of the history of a run are the first `Q` logged requests. -/
 theorem map_request_history (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
@@ -1495,50 +1392,45 @@ theorem map_request_history (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at k
       (Quantum.requests v.chal.logs).take Q :=
   KindAlg.map_request_history_stateAt _ _ _ _
 
-omit [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] in
+omit [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] ert in
 omit [Fintype TS.BSig] [DecidableEq TS.BSig] in
 /-- **The insider game splits by the ring of the forgery**: the forgery probability is at most the
 average, over the users' key coins, the auxiliary input and the oracle, of a win with a nonempty
 ring (`Wins`), plus the knowledge error at `t + Q · q + kq` queries for the forgeries on the empty
-ring, which have no witness (`hz.sound`; `Quantum.AdaptiveIAlg.acceptsTest_le_of_knowledgeBound`). -/
-theorem forgeProb_le_wins_add [Nonempty M.NIProof]
+ring, which have no witness (`hz.sound`; `Quantum.AdaptiveIAlg.acceptsTest_le_of_knowledgeBound`
+at the knowledge bound `K` of the argument's verifier). -/
+theorem forgeProb_le_wins_add
     (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound rel Vr Ext St ε) (Q : ℕ) :
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {β : ℕ → ℝ≥0∞}
+    (K : Ar.verifier.KnowledgeBound rel ext β) (Q : ℕ) :
     insiderForgeProb A Q ≤
       ∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys *
-        ∑' a, (A.at keys).aux a * ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+        ∑' a, (A.at keys).aux a * ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
           ((((A.at keys).alg a).toKindAlg.composeBothOut
             (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q) id).outLaw
             H).toOuterMeasure
           {o | ∃ v ∈ o, Wins keys Q (((A.at keys).alg a).out v.adv.workspace.1)
             (Quantum.requests v.chal.logs) (outEquiv k e ∘ H)} +
-        SPBCS.knowledgeError k e (kqOf Mg nr b b)
-          (t + Q * (ofBase B 𝒫 adm).q + kqOf Mg nr b b) M.senc.digestsPerInput Mg.nJ
-          (maxError ε) := by
+        Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq) := by
   classical
-  have hkq : ∀ x h π, M.Accepts h x π (Qs x) → (M.queries x π h (Qs x)).length ≤ kqOf Mg nr b b :=
-    fun _ _ _ hv => queries_length_le_of_formatBounds hb hv
-  set KE := SPBCS.knowledgeError k e (kqOf Mg nr b b) (t + Q * (ofBase B 𝒫 adm).q + kqOf Mg nr b b)
-    M.senc.digestsPerInput Mg.nJ (maxError ε)
-  set Ev : (Fin n → B.KeyCoins) → (Bits (queryBits k kN kS L) → Out k e) →
-      (Output 𝒫 adm ×
-        UnforgeHist (S := ofBase B 𝒫 adm) n (SideOracle.none _)) → Prop :=
+  set KE := Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq)
+  set Ev : (Fin n → B.KeyCoins) → (Bits m → Out k e) →
+      (Output 𝒫 adm × UnforgeHist (S := ofBase B 𝒫 adm) n (SideOracle.none _)) → Prop :=
     fun keys G y => check ⟨y.1.1, y.1.2.1, y.1.2.2.1⟩ = true ∧
-      (∃ c ∈ Ring.spbcsComapClaim M stmt (⟨y.1.1, y.1.2.1, y.1.2.2.1⟩ : RingStmt B) y.1.2.2.2,
-        (M.qVerifier Qs b b).Accepted G c) ∧
+      (∃ c ∈ Ar.ringClaim stmt (⟨y.1.1, y.1.2.1, y.1.2.2.1⟩ : RingStmt B) y.1.2.2.2,
+        Ar.verifier.Accepted G c) ∧
       FreshAt keys (y.2.map HistoryEntry.request) y.1.1 y.1.2.1 with hEv
   have hE : ∀ keys H y, Forges keys H y.1 y.2 → Ev keys (outEquiv k e ∘ H) y := by
     intro keys H y hf
     have hv : (𝒫).verify H ⟨y.1.1, y.1.2.1, y.1.2.2.1⟩ y.1.2.2.2 = true := hf.verify_eq
     obtain ⟨hck, hacc⟩ :=
-      (Ring.verify_spbcsComapProofSystem_eq_true_iff M Λ E hb honest stmt check input H _ _).1 hv
+      (NARG.QROM.Argument.verify_ringProofSystem_eq_true_iff Ar dec stmt check input H _ _).1 hv
     exact ⟨hck, hacc, Fresh.freshAt hf.fresh⟩
   refine (forgeProb_le_tsum_realLaw A Q Ev hE).trans ?_
   -- the bound at each key and auxiliary value
   have hsplit : ∀ keys a, (((A.runAt Q keys a).realLaw (outEquiv k e))).toOuterMeasure
       {p | ∃ y ∈ p.out, Ev keys p.oracle y} ≤
-      ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+      ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
         ((((A.at keys).alg a).toKindAlg.composeBothOut
           (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q) id).outLaw
           H).toOuterMeasure
@@ -1550,7 +1442,7 @@ theorem forgeProb_le_wins_add [Nonempty M.NIProof]
         (((A.runAt Q keys a).realLaw (outEquiv k e))).toOuterMeasure
           {p | ∃ y ∈ p.out, Ev keys p.oracle y ∧ y.1.1.1 ≠ []} +
         (((A.runAt Q keys a).realLaw (outEquiv k e))).toOuterMeasure
-          {p | ∃ y ∈ p.out, (M.qVerifier Qs b b).Accepted p.oracle (claimOfOut y.1) ∧
+          {p | ∃ y ∈ p.out, Ar.verifier.Accepted p.oracle (claimOfOut y.1) ∧
             (y.1.1.1 = [] ∧ check ⟨y.1.1, y.1.2.1, y.1.2.2.1⟩ = true)} := by
       refine le_trans (MeasureTheory.measure_mono ?_) (MeasureTheory.measure_union_le _ _)
       rintro p ⟨y, hy, hev⟩
@@ -1573,8 +1465,7 @@ theorem forgeProb_le_wins_add [Nonempty M.NIProof]
         exact ⟨hck, hacc, hfr, hne⟩
       · rintro ⟨hck, hacc, hfr, hne⟩
         exact ⟨⟨hck, hacc, hfr⟩, hne⟩
-    · have h := Quantum.AdaptiveIAlg.acceptsTest_le_of_knowledgeBound
-        (M.knowledgeBound rel Ext St hrbr Qs _ hkq) ((A.at keys).alg a)
+    · have h := Quantum.AdaptiveIAlg.acceptsTest_le_of_knowledgeBound K ((A.at keys).alg a)
         (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q)
         (fun v => (((A.at keys).alg a).output _ v, ((A.at keys).alg a).history _ v))
         (fun y => claimOfOut y.1) (fun y => y.1.1.1 = [] ∧ check ⟨y.1.1, y.1.2.1, y.1.2.2.1⟩ = true)
@@ -1582,10 +1473,7 @@ theorem forgeProb_le_wins_add [Nonempty M.NIProof]
       refine (h.trans (add_le_add (le_of_eq (simProb_eq_zero _ _ ?_)) le_rfl)).trans ?_
       · rintro y D ⟨⟨hr, hck⟩, w, -, hw⟩
         have hw' : (stmt ⟨y.1.1, y.1.2.1, y.1.2.2.1⟩, w) ∈ rel := by
-          have hs := claimOfOut_stmt (M := M) (Λ := Λ) (E := E) (hb := hb) (honest := honest)
-            (Qs := Qs) (check := check) (input := input) (adm := adm) y.1
-          change ((claimOfOut y.1).stmt, w) ∈ rel at hw
-          rw [hs] at hw
+          rw [Ar.verifier_stmt, claimOfOut_stmt] at hw
           exact hw
         have hl := (hz.sound _ w hck hw').idx_lt
         change _ < y.1.1.1.length at hl
@@ -1594,9 +1482,9 @@ theorem forgeProb_le_wins_add [Nonempty M.NIProof]
       · have hq : (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q).q =
             (ofBase B 𝒫 adm).q := max_eq_left (Nat.zero_le _)
         rw [zero_add, hq]
-        rfl
+        exact le_rfl
   calc _ ≤ ∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys *
-        (∑' a, (A.at keys).aux a * ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+        (∑' a, (A.at keys).aux a * ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
           ((((A.at keys).alg a).toKindAlg.composeBothOut
             (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q) id).outLaw
             H).toOuterMeasure
@@ -1608,18 +1496,17 @@ theorem forgeProb_le_wins_add [Nonempty M.NIProof]
 
 open Classical in
 /-- **The success probability of the extraction forger without signing requests at every number of
-users**: `zkForgerSuccess` when there is a user and a proof of the compiled format exists; `0`
-otherwise (with no user every forgery has the empty ring, and with no proof there is no forgery). -/
+users**: `zkForgerSuccess` when there is a user and a proof exists; `0` otherwise (with no user
+every forgery has the empty ring, and with no proof there is no forgery). -/
 noncomputable def zkForgerTerm (wit : RingStmt B → WitK → RingWit B)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
-    (pubOf : B.Coins → B.Pub)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages)
-    (Ext : CausalExtractor P τ X₀ WitK) (Q : ℕ) : ℝ≥0∞ :=
-  if h : NeZero n ∧ Nonempty M.NIProof then
+    (pubOf : B.Coins → B.Pub) {SC : Type} [Fintype SC] [DecidableEq SC]
+    (S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC) (p₀ : Option Proof)
+    (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK) (Q : ℕ) : ℝ≥0∞ :=
+  if h : NeZero n ∧ Nonempty Pf then
     haveI := h.1
     haveI := h.2
-    zkForgerSuccess (ert := ert) A wit refuses pubOf VE pub Sim T Ext Q
+    zkForgerSuccess A ert wit refuses pubOf S p₀ ext Q
   else 0
 
 /-- **A weighted sum with an affine summand**: `∑ u a (f a + (c + q g a)) = ∑ u a f a + c + q ∑ u a g a`
@@ -1632,61 +1519,54 @@ theorem tsum_pmf_mul_add_add {α : Type*} (u : PMF α) (f g : α → ℝ≥0∞)
   rw [ENNReal.tsum_add, ENNReal.tsum_add, ENNReal.tsum_mul_right, PMF.tsum_coe, one_mul,
     ENNReal.tsum_mul_left]
 
-omit [Nonempty M.NIProof] in
+omit [Nonempty Pf] in
 /-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the ring signature
-compiled by spBCS at a program's statements, at every base message, from zero knowledge and
-simulation extraction, at a predicted refusal**, for base signers whose public value is a function
-of the signing coins (`hpub`; Falcon's salt, `Unit`) and that refuse whenever `refuses` predicts it
-(`hsound`): for an oracle-free base signer (`hB`) with
-correctness error `εc` (`hcorr`), the spBCS compilation `M` of a composite over the program's
-statements that is honest-verifier zero knowledge with error `δ` for the relation `relH` at the
-joint simulator `Sim` (`hvzk`) and round-by-round knowledge sound for the relation `rel` at the
-extractor `Ext` with errors `ε` (`hrbr`), the ring signature reading ring statements through
-`stmt`, `check` and `input` under the hypotheses `hz` (`ZKRingHyps`), with the proof format bounded
-by `b` (`hb`) and digests of at least one byte (`hk`): the forgery probability of an adversary of
-BKM06 Definition 7 against `ofBase B (spbcsComapProofSystem …) adm` (start input the honest public
-keys, the oracle by at most `t` queries, `Q` requests) is at most the success of the extraction
-forger without signing requests (`zkForgerTerm`), plus the zero-knowledge error `zkError δ t Q`,
-the simulation-extraction error at the simulator's queries, the knowledge error at `t + Q · q + kq`
-queries (forgeries on the empty ring) and `2 Q εc` (a ring signature whose base signature fails to
-verify, once in the real game and once in the simulated one), plus `Q` times the average over the
-users' key coins of the rate of refusals that `refuses` does not predict (`refusalGap`: the
-simulated ring signatures answer them, the game refuses them). -/
-theorem insiderForgeProb_le_zk_gap [NeZero k] (hB : B.OracleFree)
+of an argument read at a statement map, at every base message, from zero knowledge and simulation
+extraction, at a predicted refusal**, for base signers whose public value is a function of the
+signing coins (`hpub`; Falcon's salt, `Unit`) and that refuse whenever `refuses` predicts it
+(`hsound`): for an oracle-free base signer (`hB`) with correctness error `εc` (`hcorr`), an argument
+whose verifier's acceptance implies its claim check's (`hcov`), everlasting zero knowledge for
+`relH` with the simulator `S` at error `εzk` (`hzk`), simulation-sound extractable for `rel` with
+the database extractor `ext` at the simulator aborting with `p₀` on the statements of the empty ring
+at error `εse` (`hse`), with a knowledge bound `K` of its verifier at the database bound `β`, and the
+ring signature reading ring statements through `stmt`, `check` and `input` under the hypotheses
+`hz` (`ZKRingHyps`): the forgery probability of an adversary of BKM06 Definition 7 against
+`ofBase B (Ar.ringProofSystem …) adm` (start input the honest public keys, the oracle by at most `t`
+queries, `Q` requests) is at most the success of the extraction forger without signing requests
+(`zkForgerTerm`), plus `εzk t Q`, `εse t Q`, the knowledge error at `t + Q · q + kq` queries
+(forgeries on the empty ring) and `2 Q εc` (a ring signature whose base signature fails to verify,
+once in the real game and once in the simulated one), plus `Q` times the average over the users' key
+coins of the rate of refusals that `refuses` does not predict (`refusalGap`: the simulated ring
+signatures answer them, the game refuses them). -/
+theorem insiderForgeProb_le_zk_gap (hB : B.OracleFree)
     {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
     {pubOf : B.Coins → B.Pub}
     (hpub : B.PubOfCoins pubOf) (hsound : B.RefusalSound refuses) {εc : ℝ≥0∞}
     (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ)
-    {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound rel Vr Ext St ε)
-    (Q : ℕ) :
+    (hcov : Ar.CheckCovers) {SC : Type} [Fintype SC] [DecidableEq SC]
+    {S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {εzk : ℕ → ℕ → ℝ}
+    (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH S εzk) {p₀ : Option Proof}
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {εse : ℕ → ℕ → ℝ≥0∞}
+    (hse : Ar.SimExtractable rel ext (S.abortOn ert.isNil p₀) εse) {β : ℕ → ℝ≥0∞}
+    (K : Ar.verifier.KnowledgeBound rel ext β) (Q : ℕ) :
     insiderForgeProb A Q ≤
-      zkForgerTerm (ert := ert) A wit refuses pubOf VE pub Sim T Ext Q + ENNReal.ofReal (M.zkError δ
-          t Q) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-          (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-        SPBCS.knowledgeError k e (kqOf Mg nr b b)
-          (t + Q * (ofBase B 𝒫 adm).q + kqOf Mg nr b b) M.senc.digestsPerInput Mg.nJ
-          (maxError ε) +
+      zkForgerTerm A ert wit refuses pubOf S p₀ ext Q + ENNReal.ofReal (εzk t Q) + εse t Q +
+        Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq) +
         2 * Q * εc +
         Q * ∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys * refusalGap adm keys refuses := by
-  by_cases hP : Nonempty M.NIProof
+  by_cases hP : Nonempty Pf
   swap
   · refine le_trans (le_of_eq ((PMF.toOuterMeasure_apply_eq_zero_iff _ _).2
       (Set.disjoint_left.2 fun x _ hx => ?_))) zero_le
     obtain ⟨p, -, hf⟩ := hx
     have hv : (𝒫).verify x.2.1 ⟨p.1.1, p.1.2.1, p.1.2.2.1⟩ p.1.2.2.2 = true := hf.verify_eq
-    obtain ⟨-, c, hc, -⟩ :=
-      (Ring.verify_spbcsComapProofSystem_eq_true_iff M Λ E hb honest stmt check input _ _ _).1 hv
+    obtain ⟨-, c, -, -⟩ :=
+      (NARG.QROM.Argument.verify_ringProofSystem_eq_true_iff Ar dec stmt check input _ _ _).1 hv
     exact hP ⟨c.proof⟩
-  refine (forgeProb_le_wins_add A hz hrbr Q).trans ?_
-  set KE := SPBCS.knowledgeError k e (kqOf Mg nr b b) (t + Q * (ofBase B 𝒫 adm).q + kqOf Mg nr b b)
-    M.senc.digestsPerInput Mg.nJ (maxError ε)
+  refine (forgeProb_le_wins_add A hz K Q).trans ?_
+  set KE := Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq)
   by_cases hn : n = 0
-  · have h0 : ∀ keys : Fin n → B.KeyCoins, ∀ a, ∀ H : Bits (queryBits k kN kS L) → XOut k e,
+  · have h0 : ∀ keys : Fin n → B.KeyCoins, ∀ a, ∀ H : Bits m → XOut k e,
         ((((A.at keys).alg a).toKindAlg.composeBothOut
           (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q) id).outLaw
           H).toOuterMeasure
@@ -1701,15 +1581,14 @@ theorem insiderForgeProb_le_zk_gap [NeZero k] (hB : B.OracleFree)
     simp only [h0, mul_zero, tsum_zero, zero_add]
     exact (le_add_self.trans le_self_add).trans le_self_add
   · have : NeZero n := ⟨hn⟩
-    have hdef : zkForgerTerm (ert := ert) A wit refuses pubOf VE pub Sim T Ext Q =
-        zkForgerSuccess (ert := ert) A wit refuses pubOf VE pub Sim T Ext Q := by
+    have hdef : zkForgerTerm A ert wit refuses pubOf S p₀ ext Q =
+        zkForgerSuccess A ert wit refuses pubOf S p₀ ext Q := by
       unfold zkForgerTerm
       rw [dif_pos ⟨inferInstance, hP⟩]
     rw [hdef]
-    have hkeys := fun keys => keys_le (ert := ert) A (NeZero.pos
-        k) hB hpub hsound hcorr hz VE pub Sim T hvzk hrbr keys Q
+    have hkeys := fun keys => keys_le A ert hB hpub hsound hcorr hz hcov hzk hse keys Q
     calc ∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys *
-          ∑' a, (A.at keys).aux a * ∑' H, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e) H *
+          ∑' a, (A.at keys).aux a * ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
             ((((A.at keys).alg a).toKindAlg.composeBothOut
               (unforgeChallenger (ofBase B 𝒫 adm) n (SideOracle.none _) keys Q) id).outLaw
               H).toOuterMeasure
@@ -1717,18 +1596,12 @@ theorem insiderForgeProb_le_zk_gap [NeZero k] (hB : B.OracleFree)
               (Quantum.requests v.chal.logs) (outEquiv k e ∘ H)} + KE
         ≤ ∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys *
           (∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds * ∑' a, (A.at keys).aux a *
-            simProb (outEquiv k e) (extAdv Qs (seAlg A refuses pubOf keys Q a ds)
-                ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-                    check)
-                  (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Q
-                (kqOf Mg nr b b))
+            simProb (outEquiv k e)
+              (Ar.check.extAdv Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds)
+                ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) Q Ar.verifier.kq)
               (forgerWins A wit refuses pubOf keys Q a ds
-                ((seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check :=
-                    check)
-                  (input := input) VE pub Sim T).comap (stmt ∘ Prod.fst)) Ext) +
-            (M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-              (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-              (ENNReal.ofReal (M.zkError δ t Q) + 2 * Q * εc) +
+                ((S.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)) ext) +
+            (εse t Q + (ENNReal.ofReal (εzk t Q) + 2 * Q * εc) +
               Q * refusalGap adm keys refuses)) + KE :=
           add_le_add (ENNReal.tsum_le_tsum fun keys => mul_le_mul_of_nonneg_left
             ((hkeys keys).trans_eq (by ring)) zero_le) le_rfl
@@ -1736,113 +1609,80 @@ theorem insiderForgeProb_le_zk_gap [NeZero k] (hB : B.OracleFree)
           rw [tsum_pmf_mul_add_add, zkForgerSuccess]
           ring
 
-omit [Nonempty M.NIProof] in
+omit [Nonempty Pf] in
 /-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the ring signature
-compiled by spBCS at a program's statements, at every base message, from zero knowledge and
-simulation extraction**, for base signers whose public value and refusals are functions of the
-signing coins (`hpub`, `href`; Falcon's salt, `Unit`): for an oracle-free base signer (`hB`) with
-correctness error `εc` (`hcorr`), the spBCS compilation `M` of a composite over the program's
-statements that is honest-verifier zero knowledge with error `δ` for the relation `relH` at the
-joint simulator `Sim` (`hvzk`) and round-by-round knowledge sound for the relation `rel` at the
-extractor `Ext` with errors `ε` (`hrbr`), the ring signature reading ring statements through
-`stmt`, `check` and `input` under the hypotheses `hz` (`ZKRingHyps`), with the proof format bounded
-by `b` (`hb`) and digests of at least one byte (`hk`): the forgery probability of an adversary of
-BKM06 Definition 7 against `ofBase B (spbcsComapProofSystem …) adm` (start input the honest public
-keys, the oracle by at most `t` queries, `Q` requests) is at most the success of the extraction
-forger without signing requests (`zkForgerTerm`), plus the zero-knowledge error `zkError δ t Q`,
-the simulation-extraction error at the simulator's queries, the knowledge error at `t + Q · q + kq`
-queries (forgeries on the empty ring) and `2 Q εc` (a ring signature whose base signature fails to
-verify, once in the real game and once in the simulated one). -/
-theorem insiderForgeProb_le_zk [NeZero k] (hB : B.OracleFree)
+of an argument read at a statement map, at every base message, from zero knowledge and simulation
+extraction**, for base signers whose public value and refusals are functions of the signing coins
+(`hpub`, `href`; Falcon's salt, `Unit`): `insiderForgeProb_le_zk_gap`, whose refusal gap is zero
+(`refusalGap_eq_zero`). -/
+theorem insiderForgeProb_le_zk (hB : B.OracleFree)
     {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
     {pubOf : B.Coins → B.Pub}
     (hpub : B.PubOfCoins pubOf) (href : B.RefusalOfCoins refuses) {εc : ℝ≥0∞}
     (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ)
-    {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound rel Vr Ext St ε)
-    (Q : ℕ) :
+    (hcov : Ar.CheckCovers) {SC : Type} [Fintype SC] [DecidableEq SC]
+    {S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {εzk : ℕ → ℕ → ℝ}
+    (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH S εzk) {p₀ : Option Proof}
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {εse : ℕ → ℕ → ℝ≥0∞}
+    (hse : Ar.SimExtractable rel ext (S.abortOn ert.isNil p₀) εse) {β : ℕ → ℝ≥0∞}
+    (K : Ar.verifier.KnowledgeBound rel ext β) (Q : ℕ) :
     insiderForgeProb A Q ≤
-      zkForgerTerm (ert := ert) A wit refuses pubOf VE pub Sim T Ext Q + ENNReal.ofReal (M.zkError δ
-          t Q) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-          (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-        SPBCS.knowledgeError k e (kqOf Mg nr b b)
-          (t + Q * (ofBase B 𝒫 adm).q + kqOf Mg nr b b) M.senc.digestsPerInput Mg.nJ
-          (maxError ε) +
+      zkForgerTerm A ert wit refuses pubOf S p₀ ext Q + ENNReal.ofReal (εzk t Q) + εse t Q +
+        Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq) +
         2 * Q * εc := by
-  refine (insiderForgeProb_le_zk_gap (ert := ert) A hB hpub href.refusalSound hcorr hz VE pub Sim T
-      hvzk hrbr
+  refine (insiderForgeProb_le_zk_gap A ert hB hpub href.refusalSound hcorr hz hcov hzk hse K
     Q).trans_eq ?_
   simp only [refusalGap_eq_zero href, mul_zero, tsum_zero, add_zero]
 
-omit [Nonempty M.NIProof] in
+omit [Nonempty Pf] in
 /-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) by zero knowledge and
 simulation extraction, for a base signer whose refusals are bounded per key**: the bound of
 `insiderForgeProb_le_zk_gap` at the empty refusal predicate (the simulated ring signatures never
 refuse), for a per-key refusal rate at most `ρ` (`hρ`, `RefuseAtWithin`), at the cost `Q · ρ`. -/
-theorem insiderForgeProb_le_zk_refuseAt [NeZero k] (hB : B.OracleFree) {pubOf : B.Coins → B.Pub}
+theorem insiderForgeProb_le_zk_refuseAt (hB : B.OracleFree) {pubOf : B.Coins → B.Pub}
     (hpub : B.PubOfCoins pubOf) {ρ : ℝ≥0∞} (hρ : B.RefuseAtWithin adm ρ) {εc : ℝ≥0∞}
     (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ)
-    {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound rel Vr Ext St ε)
-    (Q : ℕ) :
+    (hcov : Ar.CheckCovers) {SC : Type} [Fintype SC] [DecidableEq SC]
+    {S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {εzk : ℕ → ℕ → ℝ}
+    (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH S εzk) {p₀ : Option Proof}
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {εse : ℕ → ℕ → ℝ≥0∞}
+    (hse : Ar.SimExtractable rel ext (S.abortOn ert.isNil p₀) εse) {β : ℕ → ℝ≥0∞}
+    (K : Ar.verifier.KnowledgeBound rel ext β) (Q : ℕ) :
     insiderForgeProb A Q ≤
-      zkForgerTerm (ert := ert) A wit (fun _ _ _ _ => False) pubOf VE pub Sim T Ext Q +
-        ENNReal.ofReal (M.zkError δ t Q) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-          (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-        SPBCS.knowledgeError k e (kqOf Mg nr b b)
-          (t + Q * (ofBase B 𝒫 adm).q + kqOf Mg nr b b) M.senc.digestsPerInput Mg.nJ
-          (maxError ε) +
+      zkForgerTerm A ert wit (fun _ _ _ _ => False) pubOf S p₀ ext Q + ENNReal.ofReal (εzk t Q) +
+        εse t Q + Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq) +
         2 * Q * εc + Q * ρ := by
-  refine (insiderForgeProb_le_zk_gap (ert := ert) A hB hpub B.refusalSound_false hcorr hz VE pub Sim
-      T hvzk
-    hrbr Q).trans (add_le_add le_rfl (mul_le_mul_of_nonneg_left ?_ zero_le))
+  refine (insiderForgeProb_le_zk_gap A ert hB hpub B.refusalSound_false hcorr hz hcov hzk hse K
+    Q).trans (add_le_add le_rfl (mul_le_mul_of_nonneg_left ?_ zero_le))
   refine (ENNReal.tsum_le_tsum fun keys => mul_le_mul_of_nonneg_left
     (refusalGap_false_le hρ keys) zero_le).trans ?_
   rw [ENNReal.tsum_mul_right, PMF.tsum_coe, one_mul]
 
-omit [Nonempty M.NIProof] in
+omit [Nonempty Pf] in
 /-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) by zero knowledge and
 simulation extraction, for a base signer whose refusal rate is bounded on average over the honest
 key coins**: the bound of `insiderForgeProb_le_zk_gap` at the empty refusal predicate, for a refusal
 rate averaged over the key coins at most `ρ` (`hρ`, `RefuseAvgWithin`), at the cost `Q · n · ρ`
 (the adversary chooses the user of each request after seeing the public keys). -/
-theorem insiderForgeProb_le_zk_refuseAvg [NeZero k] (hB : B.OracleFree) {pubOf : B.Coins → B.Pub}
+theorem insiderForgeProb_le_zk_refuseAvg (hB : B.OracleFree) {pubOf : B.Coins → B.Pub}
     (hpub : B.PubOfCoins pubOf) {ρ : ℝ≥0∞} (hρ : B.RefuseAvgWithin adm ρ) {εc : ℝ≥0∞}
     (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ)
-    {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound rel Vr Ext St ε)
-    (Q : ℕ) :
+    (hcov : Ar.CheckCovers) {SC : Type} [Fintype SC] [DecidableEq SC]
+    {S : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {εzk : ℕ → ℕ → ℝ}
+    (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH S εzk) {p₀ : Option Proof}
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {εse : ℕ → ℕ → ℝ≥0∞}
+    (hse : Ar.SimExtractable rel ext (S.abortOn ert.isNil p₀) εse) {β : ℕ → ℝ≥0∞}
+    (K : Ar.verifier.KnowledgeBound rel ext β) (Q : ℕ) :
     insiderForgeProb A Q ≤
-      zkForgerTerm (ert := ert) A wit (fun _ _ _ _ => False) pubOf VE pub Sim T Ext Q +
-        ENNReal.ofReal (M.zkError δ t Q) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-          (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-        SPBCS.knowledgeError k e (kqOf Mg nr b b)
-          (t + Q * (ofBase B 𝒫 adm).q + kqOf Mg nr b b) M.senc.digestsPerInput Mg.nJ
-          (maxError ε) +
+      zkForgerTerm A ert wit (fun _ _ _ _ => False) pubOf S p₀ ext Q + ENNReal.ofReal (εzk t Q) +
+        εse t Q + Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq) +
         2 * Q * εc + Q * (n * ρ) := by
-  refine (insiderForgeProb_le_zk_gap (ert := ert) A hB hpub B.refusalSound_false hcorr hz VE pub Sim
-      T hvzk
-    hrbr Q).trans (add_le_add le_rfl (mul_le_mul_of_nonneg_left ?_ zero_le))
+  refine (insiderForgeProb_le_zk_gap A ert hB hpub B.refusalSound_false hcorr hz hcov hzk hse K
+    Q).trans (add_le_add le_rfl (mul_le_mul_of_nonneg_left ?_ zero_le))
   exact tsum_refusalGap_false_le hρ
 
-/-! ### The identity reading and the programs' proof systems -/
-
-end SPBCS'
-
+end Argument'
 
 end RingSignature.Insider
-
 
 end GordieHowe

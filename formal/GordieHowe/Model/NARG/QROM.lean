@@ -706,6 +706,18 @@ theorem EverlastingZeroKnowledgeOn.of_everlastingZeroKnowledge [DecidableEq SimC
   unfold EverlastingZeroKnowledgeOn
   convert h
 
+/-- **Zero knowledge at a set relation at a larger error bound**
+(`GordieHowe.QROM.ZeroKnowledge.mono` under the classical decisions of `ZeroKnowledgeOn`). -/
+theorem ZeroKnowledgeOn.mono {rel : Set (Stmt × Wit)}
+    {enc : OracleEncoding A (Out k e) (Bits m) (XOut k e)}
+    {P : NARG.Prover A (Out k e) Stmt Wit Proof Coins} {μ : PMF Coins}
+    {S : NARG.Simulator A (Out k e) Stmt (Option Proof) SimCoins} {ε ε' : ℕ → ℕ → ℝ}
+    (h : ZeroKnowledgeOn rel enc P μ S ε) (hε : ∀ t Q, ε t Q ≤ ε' t Q) :
+    ZeroKnowledgeOn rel enc P μ S ε' := by
+  classical
+  unfold ZeroKnowledgeOn at h ⊢
+  exact GordieHowe.QROM.ZeroKnowledge.mono h hε
+
 end ZeroKnowledgeOn
 
 end GordieHowe.NARG.QROM

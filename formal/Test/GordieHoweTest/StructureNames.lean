@@ -4,7 +4,7 @@
 import GordieHowe.Language.Completeness.Check
 import GordieHowe.ProofSystem.Program.FieldDomain
 import GordieHowe.ProofSystem.Program.FieldTree
-import GordieHoweCerts.Generated.Falcon512.Native.ROMParams.Plan
+import GordieHoweCerts.Generated.Falcon512.Native.ROMParams.Params
 import GordieHoweCerts.Generated.Falcon512.Native.ROMParams.Certified
 import GordieHoweCerts.Generated.Falcon512.Native.ROMParams.Structure
 
@@ -19,11 +19,9 @@ of `hhat`, value 593; domains `H`, `A`):
 * the member checks' check (`memberValuesE`) accepts the exported `memberValues` and refuses a
   pointer to another value (`notMember`), a missing entry (`noRecord`) and, on a two-value program,
   a pointer past the first member value (`earlierMember`);
-* the domains' alignment (`domainsAlignedE`) accepts the plan and refuses swapped domains
-  (`domainMismatch`) and a missing one (`domainCount`);
 * a predicate's name at its identifier (`predNameE`) accepts `270` as `h2p.select.start` and refuses
   `271` (`nameMismatch`);
-* the packing tree's checks (`treeOkE`, `placeOkE`) accept domain `H`'s plan edges and refuse an
+* the packing tree's checks (`treeOkE`, `placeOkE`) accept domain `H`'s packing edges and refuse an
   edge of degree `0` (`treeEdge`) and edges whose children name no cell's node (`nodeDegree`).
 -/
 
@@ -86,7 +84,8 @@ example : failOf (ir.memberValuesE (withMembers [])) = some ⟨0, 0, .noRecord�
 
 /-- A statement value of member `k`, an opaque value of no argument. -/
 def kValue : Value :=
-  { name := "statement.k", shape := [1], kind := .pub (.«opaque» "statement.k" []), type := .field }
+  { name := "statement.k", domain := 0, shape := [1], kind := .pub (.«opaque» "statement.k" []),
+    type := .field, role := .source }
 
 /-- A check of member `k`. -/
 def kCheck : MemberCheck := ⟨"k", 0, 2, "falcon_key_canonical", [12289]⟩
@@ -94,7 +93,9 @@ def kCheck : MemberCheck := ⟨"k", 0, 2, "falcon_key_canonical", [12289]⟩
 /-- A program of two values that are both member `k`, and one check of `k`. -/
 def twoMembers : RealizedProgram :=
   { phases := 1, fields := [], domains := [], values := [kValue, kValue], predicates := [],
-    statement := { checks := [kCheck] } }
+    statement := { checks := [kCheck] }, exprs := [], tables := [], challenges := [],
+    messages := [], batches := [], circuits := [], realizationCircuits := [], convs := [],
+    rangeMessages := [], redraws := [], sealing := .unsealed }
 
 /-- The first member value is accepted. -/
 example : failOf (twoMembers.memberValuesE { Structure.records with memberValues := [(0, 0)] }) =
@@ -104,24 +105,6 @@ example : failOf (twoMembers.memberValuesE { Structure.records with memberValues
 /-- The second is refused: value 0 is the member too. -/
 example : failOf (twoMembers.memberValuesE { Structure.records with memberValues := [(0, 1)] }) =
     some ⟨0, 0, .earlierMember⟩ := by
-  decide +kernel
-
-/-! ## Domains by position (S6) -/
-
-/-- The plan's domains are the program's, position by position. -/
-example : failOf (domainsAlignedE Plan.plan ir) = none := by decide +kernel
-
-/-- The verdict is the twin's. -/
-example : domainsAlignedB Plan.plan ir = okB (domainsAlignedE Plan.plan ir) := rfl
-
-/-- The plan's domains swapped: refused at position 0. -/
-example : failOf (domainsAlignedE { Plan.plan with domains := Plan.plan.domains.reverse } ir) =
-    some ⟨0, 0, .domainMismatch⟩ := by
-  decide +kernel
-
-/-- The plan's last domain dropped: refused, naming both counts. -/
-example : failOf (domainsAlignedE { Plan.plan with domains := Plan.plan.domains.take 1 } ir) =
-    some ⟨1, 2, .domainCount⟩ := by
   decide +kernel
 
 /-! ## Predicate names (N1) -/
@@ -137,14 +120,14 @@ example : failOf (ir.predNameE 271 "h2p.select.start") = some ⟨271, 0, .nameMi
 abbrev fieldPkH := interp.packingAt (show 0 = ir.domainField 0 by decide +kernel)
   RealizedProgram.gf128Packing
 
-/-- Domain `H`'s plan edges. -/
-abbrev edgesH : List Export.PackingEdge := ir.planPacking Plan.plan 0
+/-- Domain `H`'s packing edges. -/
+abbrev edgesH : List PackingEdge := Params.params.packingOf 0
 
 /-- The tree check accepts them. -/
 example : failOf (treeOkE edgesH fieldPkH.n) = none := by decide +kernel
 
 /-- The verdict is the twin's. -/
-example (es : List Export.PackingEdge) (n : ℕ) : treeOkB es n = okB (treeOkE es n) := rfl
+example (es : List PackingEdge) (n : ℕ) : treeOkB es n = okB (treeOkE es n) := rfl
 
 /-- Edge 0 of degree `0`: refused, naming the edge. -/
 example : failOf (treeOkE (edgesH.modifyHead fun e => { e with degree := 0 })

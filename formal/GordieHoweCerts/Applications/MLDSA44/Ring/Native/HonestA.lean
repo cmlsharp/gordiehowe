@@ -25,7 +25,8 @@ ring input's signature (`GordieHowe.MLDSA44.Ring.RingIn`) instead of a proof of 
   (`zN_le`) and the hint weight (`wtN_le`) from the input's verification (`RingIn.checks`).
 * **The gadget predicates** (`ReadsA`, `w1bound_ring` … `weight_ring`): at any environment of a
   native ML-DSA program whose domain `A` reads these values (and whose bound values read their
-  digits), the predicates `1, 2, 3, 6 … 9, 11 … 14` hold, through the frontend's converses
+  digits), domain `A`'s gadget source predicates (`MldsaNNames.aGadgetSourcePreds`) hold, through
+  the frontend's converses
   (`GordieHoweCerts/Applications/MLDSA44/Honest/A.lean`).
 -/
 
@@ -93,33 +94,35 @@ noncomputable def w1A (F : Type) [Field F] : BitWires F (8 * 768) :=
 def cA (F : Type) [Field F] (k : Fin MLDSA44.Native.Params.N) (t : Fin 2) : F :=
   ![(HashCircuit.ternaryBits (K := F) (y.c k)).1, (HashCircuit.ternaryBits (K := F) (y.c k)).2] t
 
-variable (F : Type) [Field F] in
-/-- **Domain `A`'s honest values at the native identifiers**: the hint (`58`), the challenge bits
-(`59`), `w′` (`60`), the UseHint output bits (`62`) and signs (`63`); the digits of `z + 130993`
-(`575`, `576`), of the offset (`580`, `581`) and of the slack (`582`, `583`); `0` elsewhere. The
-native proof of possession's `aVal` at the ring input.
+variable (program : RealizedProgram) [N : MldsaNNames program] (F : Type) [Field F] in
+/-- **Domain `A`'s honest values at the native names**, by the cell's role (`Native.aCellOf?`): the
+hint, the challenge bits, `w′`, the UseHint output bits and signs; the digits of `z + 130993`, of
+the
+offset and of the slack; `0` elsewhere. The native proof of possession's `aVal` at the ring input.
 
 Running time: one `computeWApprox` and `O(k N)` UseHint advice computations. This running time
 is argued here, not proved in Lean. -/
 -- spec-side
 noncomputable def aValR (v j : ℕ) : F :=
-  if v = 59 then
-    (if h : j < 512 then cA y F ⟨j / 2, by change j / 2 < 256; omega⟩ ⟨j % 2, by omega⟩ else 0)
-  else if v = 62 then
-    (if h : j < 6144 then outputBits (w1A y F) ⟨j / 6, by change j / 6 < 4 * 256; omega⟩
-      ⟨j % 6, by change j % 6 < 6; omega⟩ else 0)
-  else if h : j < 1024 then
-    if v = 58 then (((flat (hintBool y.h) (Native.fm j h)).toNat : ℕ) : F)
-    else if v = 60 then (((flat (wCoeff y.key y.c y.z) (Native.fm j h)).val : ℕ) : F)
-    else if v = 63 then flat (fun a b => (advice y F a b).s) (Native.fm j h)
-    else if v = 575 then ((zN y (Native.fmz j h) % 512 : ℕ) : F)
-    else if v = 576 then ((zN y (Native.fmz j h) / 512 : ℕ) : F)
-    else if v = 580 then ((offN y (Native.fm j h) % 512 : ℕ) : F)
-    else if v = 581 then ((offN y (Native.fm j h) / 512 : ℕ) : F)
-    else if v = 582 then ((slN y (Native.fm j h) % 512 : ℕ) : F)
-    else if v = 583 then ((slN y (Native.fm j h) / 512 : ℕ) : F)
-    else 0
-  else 0
+  match Native.aCellOf? program v with
+  | some .challenge =>
+    if h : j < 512 then cA y F ⟨j / 2, by change j / 2 < 256; omega⟩ ⟨j % 2, by omega⟩ else 0
+  | some .w1 =>
+    if h : j < 6144 then outputBits (w1A y F) ⟨j / 6, by change j / 6 < 4 * 256; omega⟩
+      ⟨j % 6, by change j % 6 < 6; omega⟩ else 0
+  | some .hint => if h : j < 1024 then (((flat (hintBool y.h) (Native.fm j h)).toNat : ℕ) : F) else
+      0
+  | some .w => if h : j < 1024 then (((flat (wCoeff y.key y.c y.z) (Native.fm j h)).val : ℕ) : F)
+      else 0
+  | some .nonpositive =>
+    if h : j < 1024 then flat (fun a b => (advice y F a b).s) (Native.fm j h) else 0
+  | some .zLo => if h : j < 1024 then ((zN y (Native.fmz j h) % 512 : ℕ) : F) else 0
+  | some .zHi => if h : j < 1024 then ((zN y (Native.fmz j h) / 512 : ℕ) : F) else 0
+  | some .offsetLo => if h : j < 1024 then ((offN y (Native.fm j h) % 512 : ℕ) : F) else 0
+  | some .offsetHi => if h : j < 1024 then ((offN y (Native.fm j h) / 512 : ℕ) : F) else 0
+  | some .slackLo => if h : j < 1024 then ((slN y (Native.fm j h) % 512 : ℕ) : F) else 0
+  | some .slackHi => if h : j < 1024 then ((slN y (Native.fm j h) / 512 : ℕ) : F) else 0
+  | none => 0
 
 end Naturals
 
@@ -127,50 +130,96 @@ end Naturals
 
 section Access
 
-variable (y : RingIn msgLen) (F : Type) [Field F] {j : ℕ}
+variable {program : RealizedProgram} [N : MldsaNNames program] {F0 FH : FieldInterp}
+  [hN : Native.MldsaNativeHonest program F0 FH] (y : RingIn msgLen) (F : Type) [Field F] {j : ℕ}
 
-theorem aValR_58 (h : j < 1024) :
-    aValR y F 58 j = (((flat (hintBool y.h) (Native.fm j h)).toNat : ℕ) : F) := by
-  unfold aValR
-  simp only [show (58 : ℕ) ≠ 59 by decide, show (58 : ℕ) ≠ 62 by decide, if_false, dif_pos h,
-    if_true]
+include hN
 
-theorem aValR_60 (h : j < 1024) :
-    aValR y F 60 j = (((flat (wCoeff y.key y.c y.z) (Native.fm j h)).val : ℕ) : F) := by
-  unfold aValR
-  simp only [show (60 : ℕ) ≠ 59 by decide, show (60 : ℕ) ≠ 62 by decide,
-    show (60 : ℕ) ≠ 58 by decide, if_false, dif_pos h, if_true]
+/-- **A named cell of domain `A` is one of its committed values**
+    (`Native.MldsaNativeHonest.aCells_eq`). -/
+theorem mem_aValuesR {v : ValueId} (h : v ∈ [N.h, N.challengeC, N.signatureW, N.hintW1,
+    N.hintNonpositive] ++
+      N.zDigits ++ N.hintOffsetDigits ++ N.hintSlackDigits) :
+    (v : ℕ) ∈ Native.AValues program := by
+  rw [Native.AValues, Native.MldsaNativeHonest.aCells_eq (program := program)]
+  exact List.mem_map_of_mem h
 
-theorem aValR_63 (h : j < 1024) :
-    aValR y F 63 j = flat (fun a b => (advice y F a b).s) (Native.fm j h) := by
+theorem aValR_h (h : j < 1024) :
+    aValR y program F N.h j = (((flat (hintBool y.h) (Native.fm j h)).toNat : ℕ) : F) := by
   unfold aValR
-  simp only [show (63 : ℕ) ≠ 59 by decide, show (63 : ℕ) ≠ 62 by decide,
-    show (63 : ℕ) ≠ 58 by decide, show (63 : ℕ) ≠ 60 by decide, if_false, dif_pos h, if_true]
-
-theorem aValR_59 (h : j < 512) :
-    aValR y F 59 j = cA y F ⟨j / 2, by change j / 2 < 256; omega⟩ ⟨j % 2, by omega⟩ := by
-  unfold aValR
-  rw [if_pos rfl]
+  rw [Native.MldsaNativeHonest.aCellOf_roles (program := program) ((N.h : ℕ), .hint)
+    (by simp [Native.aCellRoles])]
   exact dif_pos h
 
-theorem aValR_62 (h : j < 6144) :
-    aValR y F 62 j = outputBits (w1A y F) ⟨j / 6, by change j / 6 < 4 * 256; omega⟩
+theorem aValR_signatureW (h : j < 1024) :
+    aValR y program F N.signatureW j = (((flat (wCoeff y.key y.c y.z) (Native.fm j h)).val : ℕ) : F)
+        := by
+  unfold aValR
+  rw [Native.MldsaNativeHonest.aCellOf_roles (program := program) ((N.signatureW : ℕ), .w)
+    (by simp [Native.aCellRoles])]
+  exact dif_pos h
+
+theorem aValR_hintNonpositive (h : j < 1024) :
+    aValR y program F N.hintNonpositive j = flat (fun a b => (advice y F a b).s) (Native.fm j h) :=
+        by
+  unfold aValR
+  rw [Native.MldsaNativeHonest.aCellOf_roles (program := program) ((N.hintNonpositive : ℕ),
+      .nonpositive)
+    (by simp [Native.aCellRoles])]
+  exact dif_pos h
+
+theorem aValR_challengeC (h : j < 512) :
+    aValR y program F N.challengeC j = cA y F ⟨j / 2, by change j / 2 < 256; omega⟩ ⟨j % 2,
+        by omega⟩ := by
+  unfold aValR
+  rw [Native.MldsaNativeHonest.aCellOf_roles (program := program) ((N.challengeC : ℕ), .challenge)
+    (by simp [Native.aCellRoles])]
+  exact dif_pos h
+
+theorem aValR_hintW1 (h : j < 6144) :
+    aValR y program F N.hintW1 j = outputBits (w1A y F) ⟨j / 6, by change j / 6 < 4 * 256; omega⟩
       ⟨j % 6, by change j % 6 < 6; omega⟩ := by
   unfold aValR
-  rw [if_neg (by decide), if_pos rfl]
+  rw [Native.MldsaNativeHonest.aCellOf_roles (program := program) ((N.hintW1 : ℕ), .w1)
+    (by simp [Native.aCellRoles])]
   exact dif_pos h
 
-/-- **The digits of domain `A`** at a coefficient. -/
-theorem aValR_digits (h : j < 1024) :
-    aValR y F 575 j = ((zN y (Native.fmz j h) % 512 : ℕ) : F) ∧
-    aValR y F 576 j = ((zN y (Native.fmz j h) / 512 : ℕ) : F) ∧
-    aValR y F 580 j = ((offN y (Native.fm j h) % 512 : ℕ) : F) ∧
-    aValR y F 581 j = ((offN y (Native.fm j h) / 512 : ℕ) : F) ∧
-    aValR y F 582 j = ((slN y (Native.fm j h) % 512 : ℕ) : F) ∧
-    aValR y F 583 j = ((slN y (Native.fm j h) / 512 : ℕ) : F) := by
-  unfold aValR
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
-    simp only [dif_pos h, Nat.reduceEqDiff, if_false, if_true]
+/-- **The digits of `z + 130993`** at a coefficient. -/
+theorem aValR_zDigits {lo hi : ValueId} (hd : N.zDigits = [lo, hi]) (h : j < 1024) :
+    aValR y program F lo j = ((zN y (Native.fmz j h) % 512 : ℕ) : F) ∧
+    aValR y program F hi j = ((zN y (Native.fmz j h) / 512 : ℕ) : F) := by
+  have hl := Native.MldsaNativeHonest.aCellOf_roles (program := program) ((lo : ℕ), .zLo)
+    (by simp [Native.aCellRoles, hd])
+  have hh := Native.MldsaNativeHonest.aCellOf_roles (program := program) ((hi : ℕ), .zHi)
+    (by simp [Native.aCellRoles, hd])
+  refine ⟨?_, ?_⟩ <;> unfold aValR
+  · rw [hl]; exact dif_pos h
+  · rw [hh]; exact dif_pos h
+
+/-- **The digits of the UseHint offset** at a coefficient. -/
+theorem aValR_hintOffsetDigits {lo hi : ValueId} (hd : N.hintOffsetDigits = [lo, hi]) (h : j < 1024)
+    :
+    aValR y program F lo j = ((offN y (Native.fm j h) % 512 : ℕ) : F) ∧
+    aValR y program F hi j = ((offN y (Native.fm j h) / 512 : ℕ) : F) := by
+  have hl := Native.MldsaNativeHonest.aCellOf_roles (program := program) ((lo : ℕ), .offsetLo)
+    (by simp [Native.aCellRoles, hd])
+  have hh := Native.MldsaNativeHonest.aCellOf_roles (program := program) ((hi : ℕ), .offsetHi)
+    (by simp [Native.aCellRoles, hd])
+  refine ⟨?_, ?_⟩ <;> unfold aValR
+  · rw [hl]; exact dif_pos h
+  · rw [hh]; exact dif_pos h
+
+/-- **The digits of the UseHint slack** at a coefficient. -/
+theorem aValR_hintSlackDigits {lo hi : ValueId} (hd : N.hintSlackDigits = [lo, hi]) (h : j < 1024) :
+    aValR y program F lo j = ((slN y (Native.fm j h) % 512 : ℕ) : F) ∧
+    aValR y program F hi j = ((slN y (Native.fm j h) / 512 : ℕ) : F) := by
+  have hl := Native.MldsaNativeHonest.aCellOf_roles (program := program) ((lo : ℕ), .slackLo)
+    (by simp [Native.aCellRoles, hd])
+  have hh := Native.MldsaNativeHonest.aCellOf_roles (program := program) ((hi : ℕ), .slackHi)
+    (by simp [Native.aCellRoles, hd])
+  refine ⟨?_, ?_⟩ <;> unfold aValR
+  · rw [hl]; exact dif_pos h
+  · rw [hh]; exact dif_pos h
 
 end Access
 
@@ -249,8 +298,8 @@ end Facts
 
 section Holds
 
-variable {program : RealizedProgram} [Native.MldsaAAlgebra program] {F0 FH : FieldInterp} [QField F0]
-  [HField FH] [hN : Native.MldsaNativeHonest program F0 FH]
+variable {program : RealizedProgram} [N : MldsaNNames program] [Native.MldsaAAlgebra program]
+  {F0 FH : FieldInterp} [QField F0] [HField FH] [hN : Native.MldsaNativeHonest program F0 FH]
 
 set_option hygiene false in
 local notation "interp" => mldsaInterpOf F0 FH
@@ -258,42 +307,51 @@ local notation "interp" => mldsaInterpOf F0 FH
 open Native.MldsaNativeHonest
 
 /-- **An environment of a native ML-DSA program reads domain `A`'s honest values** of a ring
-input: its committed values of domain `A` (`AValues`) read `aValR`, and its bound values `z`
-(`57`), the offset (`64`) and the slack (`65`) read their expressions. -/
+input: its committed values of domain `A` (`Native.AValues`) read `aValR`, and its bound values
+`z`, the offset and the slack read their expressions. -/
 structure ReadsA (e : program.Env interp) (y : RingIn msgLen) : Prop where
   /-- The committed values read the honest values. -/
-  cells : ∀ v ∈ Native.AValues, ∀ j < (program.value v).size, Native.rdA e v j = aValR y F0.K v j
+  cells : ∀ v ∈ Native.AValues program, ∀ j < (program.value v).size,
+    Native.rdA e v j = aValR y program F0.K v j
   /-- The bound values read their expressions. -/
-  bound : ∀ v E, (program.value v).kind = .bound E → v ∈ [57, 64, 65] → ∀ j,
-    Native.rdA e v j = program.evalE (program.reader e) 0 E j
+  bound : ∀ v E, (program.value v).kind = .bound E → v ∈ [(N.z : ℕ), N.hintOffset, N.hintSlack] →
+    ∀ j, Native.rdA e v j = program.evalE (program.reader e) 0 E j
 
 variable {y : RingIn msgLen} {e : program.Env interp} (hr : ReadsA e y)
 include hr
 
-/-- **The offset reads its digits' sum**: the honest offset. -/
-theorem rdA_65 {m : ℕ} (hm : m < 1024) :
-    Native.rdA e 64 m = ((offN y (Native.fm m hm) : ℕ) : (interp 0).K) := by
-  obtain ⟨-, h65, -⟩ := (Native.MldsaNativeHonest.a_kinds (program := program))
+/-- **A named cell of domain `A` reads its honest value.** -/
+theorem ReadsA.cell {v : ValueId} (hv : v ∈ [N.h, N.challengeC, N.signatureW, N.hintW1,
+    N.hintNonpositive] ++ N.zDigits ++ N.hintOffsetDigits ++ N.hintSlackDigits) {j : ℕ}
+    (hj : j < (program.value v).size) : Native.rdA e v j = aValR y program F0.K v j :=
+  hr.cells v (mem_aValuesR hv) j hj
+
+/-- **A digit of a value bound to two digits reads its honest value.** -/
+theorem ReadsA.digit {v : ValueId} (hv : v ∈ N.zDigits ++ N.hintOffsetDigits ++ N.hintSlackDigits)
+    {m : ℕ} (hm : m < 1024) : Native.rdA e v m = aValR y program F0.K v m := by
   obtain ⟨-, -, -, -, -, -, hs, -⟩ := (Native.MldsaNativeHonest.a_bound (program := program))
-  rw [hr.bound 64 _ h65 (by simp), evalE_add, evalE_scale_const, Native.decode_fq6 (by norm_num)]
-  change Native.rdA _ 580 m + _ * Native.rdA _ 581 m = _
-  rw [hr.cells 580 (by decide) m (by rw [hs 580 (by decide)]; exact hm),
-    hr.cells 581 (by decide) m (by rw [hs 581 (by decide)]; exact hm),
-    (aValR_digits y F0.K hm).2.2.1, (aValR_digits y F0.K hm).2.2.2.1]
+  refine hr.cell (by simp only [List.mem_append] at hv ⊢; tauto) (by rw [hs v hv]; exact hm)
+
+/-- **The offset reads its digits' sum**: the honest offset. -/
+theorem rdA_hintOffset {m : ℕ} (hm : m < 1024) :
+    Native.rdA e N.hintOffset m = ((offN y (Native.fm m hm) : ℕ) : (interp 0).K) := by
+  obtain ⟨lo, hi, hd, hk⟩ := (Native.MldsaNativeHonest.offset_kind (program := program))
+  rw [hr.bound _ _ hk (by simp), evalE_add, evalE_scale_const, Native.decode_fq6 (by norm_num)]
+  change Native.rdA _ lo m + _ * Native.rdA _ hi m = _
+  rw [hr.digit (by simp [hd]) hm, hr.digit (by simp [hd]) hm,
+    (aValR_hintOffsetDigits y F0.K hd hm).1, (aValR_hintOffsetDigits y F0.K hd hm).2]
   rw [← Nat.cast_mul, ← Nat.cast_add]
   congr 1
   omega
 
 /-- **The slack reads its digits' sum**: the honest slack. -/
-theorem rdA_66 {m : ℕ} (hm : m < 1024) :
-    Native.rdA e 65 m = ((slN y (Native.fm m hm) : ℕ) : (interp 0).K) := by
-  obtain ⟨-, -, h66⟩ := (Native.MldsaNativeHonest.a_kinds (program := program))
-  obtain ⟨-, -, -, -, -, -, hs, -⟩ := (Native.MldsaNativeHonest.a_bound (program := program))
-  rw [hr.bound 65 _ h66 (by simp), evalE_add, evalE_scale_const, Native.decode_fq6 (by norm_num)]
-  change Native.rdA _ 582 m + _ * Native.rdA _ 583 m = _
-  rw [hr.cells 582 (by decide) m (by rw [hs 582 (by decide)]; exact hm),
-    hr.cells 583 (by decide) m (by rw [hs 583 (by decide)]; exact hm),
-    (aValR_digits y F0.K hm).2.2.2.2.1, (aValR_digits y F0.K hm).2.2.2.2.2]
+theorem rdA_hintSlack {m : ℕ} (hm : m < 1024) :
+    Native.rdA e N.hintSlack m = ((slN y (Native.fm m hm) : ℕ) : (interp 0).K) := by
+  obtain ⟨lo, hi, hd, hk⟩ := (Native.MldsaNativeHonest.slack_kind (program := program))
+  rw [hr.bound _ _ hk (by simp), evalE_add, evalE_scale_const, Native.decode_fq6 (by norm_num)]
+  change Native.rdA _ lo m + _ * Native.rdA _ hi m = _
+  rw [hr.digit (by simp [hd]) hm, hr.digit (by simp [hd]) hm,
+    (aValR_hintSlackDigits y F0.K hd hm).1, (aValR_hintSlackDigits y F0.K hd hm).2]
   rw [← Nat.cast_mul, ← Nat.cast_add]
   congr 1
   omega
@@ -306,7 +364,7 @@ theorem bitsA_ring {m : ℕ} (hm : m < 1024) :
   have hb := b.isLt
   change (b : ℕ) < 6 at hb
   unfold Native.bitsA
-  rw [hr.cells 62 (by decide) _ (by rw [h63]; omega), aValR_62 y F0.K (by omega)]
+  rw [hr.cell (by simp) (by rw [h63]; omega), aValR_hintW1 y F0.K (by omega)]
   have e1 : (⟨(6 * m + b) / 6, by change (6 * m + b) / 6 < 4 * 256; omega⟩ :
       Fin (MLDSA44.Native.Rows.nRows * MLDSA44.Native.Rows.deg)) = Native.fm m hm :=
     Fin.ext (by simp only [Native.fm]; omega)
@@ -314,7 +372,8 @@ theorem bitsA_ring {m : ℕ} (hm : m < 1024) :
     Fin.ext (by simp only; omega)
   rw [e1, e2]
 
-theorem w1Bits_bool : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m + t) = 0 ∨ Native.rdA e 62 (6 * m + t) = 1 :=
+theorem w1Bits_bool : ∀ m < 1024, ∀ t < 6,
+    Native.rdA e N.hintW1 (6 * m + t) = 0 ∨ Native.rdA e N.hintW1 (6 * m + t) = 1 :=
   fun m hm t ht => by
     have h := congrFun (bitsA_ring hr hm) ⟨t, ht⟩
     unfold Native.bitsA at h
@@ -323,36 +382,43 @@ theorem w1Bits_bool : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m + t) = 0 �
     exact Falcon512.HashCircuit.wiresOfByteVec_allBool _ _
 
 theorem useHint_at {m : ℕ} (hm : m < 1024) :
-    MLDSA44.Native.UseHintHolds (Native.rdA e 58 m) (Native.rdA e 60 m) (Native.rdA e 63 m) (Native.rdA e 64 m) (Native.rdA e 65 m)
+    MLDSA44.Native.UseHintHolds (Native.rdA e N.h m) (Native.rdA e N.signatureW m)
+      (Native.rdA e N.hintNonpositive m) (Native.rdA e N.hintOffset m) (Native.rdA e N.hintSlack m)
       (Native.bitsA e m) := by
   obtain ⟨-, -, -, -, -, -, -, h59, -, h61, -, h64, -⟩ := (Native.MldsaNativeHonest.a_bound (program := program))
-  rw [hr.cells 58 (by decide) m (by rw [h59]; exact hm), hr.cells 60 (by decide) m (by rw [h61]; exact hm),
-    hr.cells 63 (by decide) m (by rw [h64]; exact hm), rdA_65 hr hm, rdA_66 hr hm, bitsA_ring hr hm,
-    aValR_58 y F0.K hm, aValR_60 y F0.K hm, aValR_63 y F0.K hm]
+  rw [hr.cell (by simp) (by rw [h59]; exact hm), hr.cell (by simp) (by rw [h61]; exact hm),
+    hr.cell (by simp) (by rw [h64]; exact hm), rdA_hintOffset hr hm, rdA_hintSlack hr hm,
+    bitsA_ring hr hm, aValR_h y F0.K hm, aValR_signatureW y F0.K hm, aValR_hintNonpositive y F0.K
+        hm]
   exact useHint_ring y (interp 0).K (Native.fm m hm)
 
 /-- **`hint.w1_bound` holds** at the honest values. -/
-theorem w1bound_ring : program.HoldsWith (program.reader e) (program.predicate 1).body :=
-  MLDSA44.w1bound1_of _ (w1Bits_bool hr) fun _ hm => (useHint_at hr hm).le
+theorem w1bound_ring : program.HoldsWith (program.reader e) (program.predicate N.hintW1Bound).body
+    :=
+  MLDSA44.hintW1Bound_of _ (w1Bits_bool hr) fun _ hm => (useHint_at hr hm).le
 
 /-- **`hint.decompose` holds** at the honest values. -/
-theorem decompose_ring : program.HoldsWith (program.reader e) (program.predicate 2).body :=
-  MLDSA44.decompose2_of (w1Bits_bool hr) fun _ hm => (useHint_at hr hm).decompose
+theorem decompose_ring :
+    program.HoldsWith (program.reader e) (program.predicate N.hintDecompose).body :=
+  MLDSA44.hintDecompose_of (w1Bits_bool hr) fun _ hm => (useHint_at hr hm).decompose
 
-theorem h59_bool : ∀ m < 1024, Native.rdA e 58 m = 0 ∨ Native.rdA e 58 m = 1 := fun m hm => by
+theorem h_bool : ∀ m < 1024, Native.rdA e N.h m = 0 ∨ Native.rdA e N.h m = 1 := fun m hm => by
   obtain ⟨-, -, -, -, -, -, -, h59, -⟩ := (Native.MldsaNativeHonest.a_bound (program := program))
-  rw [hr.cells 58 (by decide) m (by rw [h59]; exact hm), aValR_58 y F0.K hm]
+  rw [hr.cell (by simp) (by rw [h59]; exact hm), aValR_h y F0.K hm]
   cases flat (hintBool y.h) (Native.fm m hm) <;> simp
 
-theorem h64_bool : ∀ m < 1024, Native.rdA e 63 m = 0 ∨ Native.rdA e 63 m = 1 := fun m hm => by
+theorem hintNonpositive_bool :
+    ∀ m < 1024, Native.rdA e N.hintNonpositive m = 0 ∨ Native.rdA e N.hintNonpositive m = 1 :=
+  fun m hm => by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, h64, -⟩ := (Native.MldsaNativeHonest.a_bound (program := program))
-  rw [hr.cells 63 (by decide) m (by rw [h64]; exact hm), aValR_63 y F0.K hm]
+  rw [hr.cell (by simp) (by rw [h64]; exact hm), aValR_hintNonpositive y F0.K hm]
   change ((MLDSA44.useHintSign γ₂ _).toNat : F0.K) = 0 ∨ ((MLDSA44.useHintSign γ₂ _).toNat : F0.K) = 1
   cases MLDSA44.useHintSign γ₂ _ <;> simp
 
-theorem h60_bool : ∀ s < 512, Native.rdA e 59 s = 0 ∨ Native.rdA e 59 s = 1 := fun s hs => by
+theorem challengeC_bool :
+    ∀ s < 512, Native.rdA e N.challengeC s = 0 ∨ Native.rdA e N.challengeC s = 1 := fun s hs => by
   obtain ⟨-, -, -, -, -, -, -, -, h60, -⟩ := (Native.MldsaNativeHonest.a_bound (program := program))
-  rw [hr.cells 59 (by decide) s (by rw [h60]; exact hs), aValR_59 y F0.K hs]
+  rw [hr.cell (by simp) (by rw [h60]; exact hs), aValR_challengeC y F0.K hs]
   unfold cA
   rcases Nat.mod_two_eq_zero_or_one s with h | h
   · simp only [h]
@@ -360,51 +426,53 @@ theorem h60_bool : ∀ s < 512, Native.rdA e 59 s = 0 ∨ Native.rdA e 59 s = 1 
   · simp only [h]
     exact (MLDSA44.Native.ternaryBits_bool _).2
 
-theorem offset_nat : ∀ m < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e 64 m = k :=
-  fun m hm => ⟨_, offN_lt y (Native.fm m hm), rdA_65 hr hm⟩
+theorem offset_nat : ∀ m < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e N.hintOffset m = k :=
+  fun m hm => ⟨_, offN_lt y (Native.fm m hm), rdA_hintOffset hr hm⟩
 
-theorem slack_nat : ∀ m < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e 65 m = k :=
-  fun m hm => ⟨_, slN_lt y (Native.fm m hm), rdA_66 hr hm⟩
+theorem slack_nat : ∀ m < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e N.hintSlack m = k :=
+  fun m hm => ⟨_, slN_lt y (Native.fm m hm), rdA_hintSlack hr hm⟩
 
 /-- **`hint.interval` holds** at the honest values. -/
-theorem interval_ring : program.HoldsWith (program.reader e) (program.predicate 3).body :=
-  MLDSA44.interval3_of _ (w1Bits_bool hr) (h59_bool hr) (h64_bool hr)
+theorem interval_ring :
+    program.HoldsWith (program.reader e) (program.predicate N.hintInterval).body :=
+  MLDSA44.hintInterval_of _ (w1Bits_bool hr) (h_bool hr) (hintNonpositive_bool hr)
     (offset_nat hr) (slack_nat hr) fun _ hm => (useHint_at hr hm).interval
 
 /-- **`hint.offset` holds** at the honest values. -/
-theorem offset_ring : program.HoldsWith (program.reader e) (program.predicate 12).body :=
-  MLDSA44.offset12_of _ (offset_nat hr)
+theorem offset_ring :
+    program.HoldsWith (program.reader e) (program.predicate N.hintOffsetRange).body :=
+  MLDSA44.hintOffsetRange_of _ (offset_nat hr)
 
 /-- **`hint.slack` holds** at the honest values. -/
-theorem slack_ring : program.HoldsWith (program.reader e) (program.predicate 13).body :=
-  MLDSA44.slack13_of _ (slack_nat hr)
+theorem slack_ring :
+    program.HoldsWith (program.reader e) (program.predicate N.hintSlackRange).body :=
+  MLDSA44.hintSlackRange_of _ (slack_nat hr)
 
 /-- **The type checks of `A` hold** at the honest values (`h`, `c`, `w1`, the signs). -/
-theorem bools_ring {q : ℕ} (hq : q ∈ [6, 7, 8, 9]) :
+theorem bools_ring {q : ℕ} (hq : q ∈ [(N.hBoolean : ℕ), N.challengeCBoolean, N.hintW1Boolean,
+    N.hintNonpositiveBoolean]) :
     program.HoldsWith (program.reader e) (program.predicate q).body := by
   obtain ⟨-, -, -, -, -, -, -, h59, h60, -, h63, h64, -⟩ := (Native.MldsaNativeHonest.a_bound (program := program))
   obtain ⟨b6, b7, b8, b9⟩ := MLDSA44.Native.boolChecks (program := program)
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
   rcases hq with rfl | rfl | rfl | rfl
-  · exact MLDSA44.boolA_of _ b6 fun j hj => h59_bool hr j (h59 ▸ hj)
-  · exact MLDSA44.boolA_of _ b7 fun j hj => h60_bool hr j (h60 ▸ hj)
+  · exact MLDSA44.boolA_of _ b6 fun j hj => h_bool hr j (h59 ▸ hj)
+  · exact MLDSA44.boolA_of _ b7 fun j hj => challengeC_bool hr j (h60 ▸ hj)
   · refine MLDSA44.boolA_of _ b8 fun j hj => ?_
     rw [h63] at hj
     have := w1Bits_bool hr (j / 6) (by omega) (j % 6) (by omega)
     rwa [Nat.div_add_mod] at this
-  · exact MLDSA44.boolA_of _ b9 fun j hj => h64_bool hr j (h64 ▸ hj)
+  · exact MLDSA44.boolA_of _ b9 fun j hj => hintNonpositive_bool hr j (h64 ▸ hj)
 
 /-- **`z` reads its centered coefficient** at the honest values. -/
-theorem rdA_58 {m : ℕ} (hm : m < 1024) :
-    Native.rdA e 57 m = ((flat (zCentered y.z) (Native.fmz m hm) : ℤ) : (interp 0).K) := by
-  obtain ⟨h58, -, -⟩ := (Native.MldsaNativeHonest.a_kinds (program := program))
-  obtain ⟨-, -, -, -, -, -, hs, -⟩ := (Native.MldsaNativeHonest.a_bound (program := program))
-  rw [hr.bound 57 _ h58 (by simp), evalE_add, evalE_add, evalE_scale_const, evalE_scale_const,
+theorem rdA_z {m : ℕ} (hm : m < 1024) :
+    Native.rdA e N.z m = ((flat (zCentered y.z) (Native.fmz m hm) : ℤ) : (interp 0).K) := by
+  obtain ⟨lo, hi, hd, hk⟩ := (Native.MldsaNativeHonest.z_kind (program := program))
+  rw [hr.bound _ _ hk (by simp), evalE_add, evalE_add, evalE_scale_const, evalE_scale_const,
     Native.decode_fq6 (by norm_num), Native.decode_fq6 (by norm_num)]
-  change Native.rdA _ 575 m + _ * Native.rdA _ 576 m + _ * Native.rdA _ 61 m = _
-  rw [hr.cells 575 (by decide) m (by rw [hs 575 (by decide)]; exact hm),
-    hr.cells 576 (by decide) m (by rw [hs 576 (by decide)]; exact hm),
-    MLDSA44.Native.rdA_62 _ hm, (aValR_digits y F0.K hm).1, (aValR_digits y F0.K hm).2.1]
+  change Native.rdA _ lo m + _ * Native.rdA _ hi m + _ * Native.rdA _ N.normZOffset m = _
+  rw [hr.digit (by simp [hd]) hm, hr.digit (by simp [hd]) hm, MLDSA44.Native.rdA_normZOffset _ hm,
+    (aValR_zDigits y F0.K hd hm).1, (aValR_zDigits y F0.K hd hm).2]
   have hz := zN_cast y F0.K (Native.fmz m hm)
   have hd : ((zN y (Native.fmz m hm) % 512 : ℕ) : (interp 0).K) + ((512 : ℕ) : (interp 0).K) *
       ((zN y (Native.fmz m hm) / 512 : ℕ) : (interp 0).K) = ((zN y (Native.fmz m hm) : ℕ) : (interp 0).K) := by
@@ -416,24 +484,26 @@ theorem rdA_58 {m : ℕ} (hm : m < 1024) :
   linear_combination hd + hz + 130993 * hq
 
 /-- **`norm.z` holds** at the honest values. -/
-theorem norm_ring : program.HoldsWith (program.reader e) (program.predicate 11).body :=
-  MLDSA44.norm11_of _ fun m hm => ⟨zN y (Native.fmz m hm), by
-    have := zN_le y (Native.fmz m hm); omega, by rw [rdA_58 hr hm, zN_cast]⟩
+theorem norm_ring : program.HoldsWith (program.reader e) (program.predicate N.normZ).body :=
+  MLDSA44.normZ_of _ fun m hm => ⟨zN y (Native.fmz m hm), by
+    have := zN_le y (Native.fmz m hm); omega, by rw [rdA_z hr hm, zN_cast]⟩
 
 /-- **`hint_weight.weight` holds** at the honest values. -/
-theorem weight_ring : program.HoldsWith (program.reader e) (program.predicate 14).body := by
+theorem weight_ring : program.HoldsWith (program.reader e) (program.predicate N.hintWeight).body :=
+    by
   obtain ⟨-, -, -, -, -, -, -, h59, -⟩ := (Native.MldsaNativeHonest.a_bound (program := program))
-  refine MLDSA44.weight14_of _ ⟨wtN y, by have := wtN_le y; omega, ?_⟩
+  refine MLDSA44.hintWeight_of _ ⟨wtN y, by have := wtN_le y; omega, ?_⟩
   unfold wtN
   rw [Nat.cast_sum]
   refine Finset.sum_congr rfl fun t _ => ?_
-  rw [hr.cells 58 (by decide) t (by rw [h59]; exact t.isLt), aValR_58 y F0.K t.isLt]
+  rw [hr.cell (by simp) (by rw [h59]; exact t.isLt), aValR_h y F0.K t.isLt]
   rfl
 
 /-- **Domain `A`'s gadget predicates hold** at an environment reading the honest values: the
-predicates of `GordieHowe.MLDSA44.Ring.Native.aSource` (`1, 2, 3, 6 … 9, 11 … 14`). -/
-theorem aPreds_ring {q : ℕ} (hq : q ∈ [1, 2, 3, 6, 7, 8, 9, 11, 12, 13, 14]) :
+predicates of `MldsaNNames.aGadgetSourcePreds`. -/
+theorem aPreds_ring {q : PredId} (hq : q ∈ N.aGadgetSourcePreds) :
     program.HoldsWith (program.reader e) (program.predicate q).body := by
+  rw [MldsaNNamesFacts.aGadgetSourcePreds_eq] at hq
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
   rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact w1bound_ring hr

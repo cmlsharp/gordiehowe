@@ -5,13 +5,16 @@ module
 
 public import GordieHowe.Model.RingSignature.Joint
 public import GordieHowe.Model.Signature.MultiUser
-public import GordieHowe.Applications.Ring.SPBCSRing
 public import GordieHowe.Applications.Ring.InsiderTools
 public import GordieHowe.Applications.Ring.Scheme
 public import GordieHowe.Model.Quantum.Interactive.SplitHybrid
 public import GordieHowe.Model.RingSignature.BaseCompleteness
-public import GordieHowe.SPBCS.Extraction.OnlineExtractTest
-public import GordieHowe.SPBCS.SimExtract
+public import GordieHowe.Model.NARG.ExtractTest
+public import GordieHowe.Model.QROM.Database
+public import GordieHowe.Model.QROM.Lifting
+public import GordieHowe.Model.QROM.QueryBits
+public import GordieHowe.Model.QROM.Oracle
+public import GordieHowe.Model.Quantum.Interactive.QueryBounded
 
 @[expose] public section
 
@@ -34,7 +37,8 @@ knowledge and no simulation. The adversaries reach the oracle by queries only
   probability as an average, over the users' key coins and the auxiliary input, of model runs at
   fixed key coins (the oracle's draw moves inside, since the start input does not read it).
 - `ProofSystem.CompiledBy PS V`: a proof system whose verifier is the acceptance of a compiled
-  verifier `V` on claims of statements and proofs; `compiledBy_spbcsProofSystem` for spBCS.
+  verifier `V` on claims of statements and proofs (`Argument.compiledBy_ringProofSystem` for the
+  ring proof system of a non-interactive argument).
 - `BaseSigner.BindsRing`: `bmsg` injective in `(R, m)`.
 - `MURelay`, `MURelay.request`, `MURelay.hist`: the relay of the game's requests to a multi-user game
   with a signing oracle `SO` (`Signature.SignOracle`), corruptions as corruptions;
@@ -56,8 +60,8 @@ knowledge and no simulation. The adversaries reach the oracle by queries only
 - `insiderForgeProb_le_of_knowledgeBound`, `jointForgeProb_le_of_knowledgeBound` (any compiled
   verifier with a knowledge bound): the bounds by the extraction forger's success. Their forms by
   MU-EUF-CMA^corr are the headlines
-  (`insiderForgeProb_le_muEufProbWithin`, `insiderForgeProb_le_muEufProbWithin_spbcs` and
-  the joint-security forms).
+  (`insiderForgeProb_le_muEufProbWithin` and the joint-security form,
+  `GordieHowe/Applications/Ring/RingForgerGames.lean`).
 
 ## The base term
 
@@ -88,7 +92,7 @@ zero-knowledge route of `GordieHowe/Applications/Ring/RingInsider.lean`.
 
 namespace GordieHowe
 
-open IOP GordieHowe.SPBCS GordieHowe.QROM Quantum
+open IOP GordieHowe.QROM Quantum
 open scoped NNReal ENNReal
 
 /-! ### Knowledge soundness of a composition with a challenger, with a test -/
@@ -105,7 +109,7 @@ with at most `t` queries of its own on every branch (`ht`), a challenger `C`, a 
 composed registers, a claim `c y` and a classical test `ok y` of the readout, the probability that
 the composition terminates with a readout passing `ok` whose claim the verifier accepts is at most
 the probability that, in the simulated run of the composition of the trace-preserving form followed
-by the verifier's queries (`SPBCS.QROM.extAdvVia`), the measured readout passes `ok` and `ext`
+by the verifier's queries (`NARG.QROM.extAdvVia`), the measured readout passes `ok` and `ext`
 returns a witness for the claim's statement from the measured database, plus the knowledge error
 at `t + Q · q + kq` queries (`Q`, `q` the challenger's request and per-reply query bounds), for any
 challenger and readout. -/
@@ -116,7 +120,7 @@ theorem acceptsTest_le_of_knowledgeBound {V : NARG.QROM.Verifier m k e Cl Stmt}
     (ok : O' → Prop) {t : ℕ} (ht : A.width * (A.budget + A.post) ≤ t) :
     ((A.toKindAlg.composeBothOut C f).realLaw (outEquiv k e)).toOuterMeasure
         {p | ∃ y ∈ p.out, V.Accepted p.oracle (c y) ∧ ok y} ≤
-      simProb (outEquiv k e) (SPBCS.QROM.extAdvVia V c (A.toTPKindAlg.composeBothOut C f))
+      simProb (outEquiv k e) (NARG.QROM.extAdvVia V c (A.toTPKindAlg.composeBothOut C f))
           (fun y D => ok y ∧ NARG.ExtractsAt rel ext (V.stmt (c y)) D) +
         V.knowledgeError β (t + C.Q * C.q + V.kq) := by
   set B := A.toTPKindAlg.composeBothOut C f
@@ -130,7 +134,7 @@ theorem acceptsTest_le_of_knowledgeBound {V : NARG.QROM.Verifier m k e Cl Stmt}
     MeasureTheory.measure_mono fun p ⟨y, hy, hw⟩ => ⟨y, hy, hw.2, hw.1⟩
   have hpure := B.toOuterMeasure_realLaw_le_coh (outEquiv k e) B.defaultOut
     {p | ok p.out ∧ V.Accepted p.oracle (c p.out)}
-  have hacc := SPBCS.QROM.acceptsTest_le_pure_of_queryCount K c ok
+  have hacc := NARG.QROM.acceptsTest_le_pure_of_queryCount K c ok
     (B.toQueryAlgCoh.mapOut (·.getD B.defaultOut))
     (AdaptiveIAlg.tpQueryCount (outEquiv k e) A C f (·.getD B.defaultOut))
   refine hdom.trans (hle.trans (hpure.trans (hacc.trans (add_le_add le_rfl ?_))))
@@ -203,8 +207,8 @@ end Decompose
 /-- **A proof system whose verifier is the acceptance of a compiled verifier**: the claims of a
 statement and a proof (`claim`, possibly none), whose statement is the statement (`stmt_eq`), and
 on which the compiled verifier `V` accepts, against the oracle read through `outEquiv`, whenever the
-proof system's verifier accepts (`accepted_of_verify`). The spBCS proof system of
-`GordieHowe/Applications/Ring/SPBCSRing.lean` is one (`compiledBy_spbcsProofSystem`). -/
+proof system's verifier accepts (`accepted_of_verify`). The ring proof system of a non-interactive
+argument is one (`Argument.compiledBy_ringProofSystem`). -/
 structure ProofSystem.CompiledBy {m k e : ℕ} {Stmt Wit Cl : Type}
     {TPS : PSTypes} (PS : ProofSystem (Bits m) (XOut k e) Stmt Wit TPS) (V : NARG.QROM.Verifier m k e Cl Stmt) where
   /-- The claim of a statement and a proof. -/
@@ -320,7 +324,7 @@ variable (B PS adm) in
 /-- **The relay of the joint-security game to MU-EUF-CMA^corr with both signers**: a ring signature on
 `(R, m)` as a request `inl (R, m)`, an ordinary signature on `bm` as a request `inr bm`
 (`Signature.SignOracle.ringStd`). -/
-noncomputable def jointRelay :
+def jointRelay :
     MURelay B PS adm (baseSide B PS adm) (Signature.SignOracle.ringStd B) where
   ringMsg R m := .inl (R, m)
   sideMsg bm := .inr bm
@@ -400,7 +404,7 @@ noncomputable def extractionSuccessAt {SO : Signature.SignOracle B.core} (r : MU
     (c₀ : Cl) : ℝ≥0∞ :=
   ∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys *
     ∑' a, (A.at keys).aux a *
-      simProb (outEquiv k e) (SPBCS.QROM.extAdvVia V (claimOf hC c₀)
+      simProb (outEquiv k e) (NARG.QROM.extAdvVia V (claimOf hC c₀)
           (((A.at keys).alg a).toTPKindAlg.composeBothOut (unforgeChallenger _ n O keys Q) fun v =>
             (((A.at keys).alg a).output _ v, ((A.at keys).alg a).history _ v)))
         fun y D => ∃ w ∈ ext (stmtOf y) D, ∃ f ∈ decodeWit (stmtOf y) w,
@@ -433,7 +437,7 @@ theorem forgeProb_le_extractProb (hC : PS.CompiledBy V) (K : V.KnowledgeBound re
     (hP : ∀ keys H y, Forges keys H y.1 y.2 → P keys y) :
     forgeProb A Q ≤ (∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys *
       ∑' a, (A.at keys).aux a *
-        simProb (outEquiv k e) (SPBCS.QROM.extAdvVia V (claimOf hC c₀)
+        simProb (outEquiv k e) (NARG.QROM.extAdvVia V (claimOf hC c₀)
             (((A.at keys).alg a).toTPKindAlg.composeBothOut (unforgeChallenger _ n O keys Q)
               fun v => (((A.at keys).alg a).output _ v, ((A.at keys).alg a).history _ v)))
           fun y D => P keys y ∧ NARG.ExtractsAt rel ext (stmtOf y) D) +
@@ -448,7 +452,7 @@ theorem forgeProb_le_extractProb (hC : PS.CompiledBy V) (K : V.KnowledgeBound re
   have hstep : ∀ keys a, ((A.runAt Q keys a).realLaw (outEquiv k e)).toOuterMeasure
       {p | ∃ y ∈ p.out, V.Accepted p.oracle (claimOf hC c₀ y) ∧
         (P keys y ∧ V.stmt (claimOf hC c₀ y) = stmtOf y)} ≤
-      simProb (outEquiv k e) (SPBCS.QROM.extAdvVia V (claimOf hC c₀)
+      simProb (outEquiv k e) (NARG.QROM.extAdvVia V (claimOf hC c₀)
           (((A.at keys).alg a).toTPKindAlg.composeBothOut (unforgeChallenger _ n O keys Q)
             fun v => (((A.at keys).alg a).output _ v, ((A.at keys).alg a).history _ v)))
         (fun y D => P keys y ∧ NARG.ExtractsAt rel ext (stmtOf y) D) +
@@ -543,44 +547,6 @@ theorem jointForgeProb_le_of_knowledgeBound (hbind : B.BindsRing) (hC : PS.Compi
     from max_eq_left (Nat.le_add_right B.q _)] at h
 
 end Forger
-
-
-/-! ### The spBCS proof system -/
-
-section SPBCS
-
-open SPTerm GordieHowe.Ring
-
-variable {k kN kS L e N : ℕ} {T : Signature.SchemeTypes} {RMsg : Type}
-  {B : BaseSigner (Bits (queryBits k kN kS L)) (XOut k e) N T RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  (M : SPBCS Mg P (RingStmt B) k kN kS L e) (Λ : SiteLayout Mg) {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] (E : (j : ι) → (M.comp j).Encoder)
-  {Vr : RingStmt B → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  (hb : M.FormatBounds Qs b b) {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  (honest : RingWit B → R → CausalProver P τ (RingStmt B))
-
-/-- **The spBCS proof system is given by its compiled verifier** `M.qVerifier Qs b b`, with the
-claims `spbcsClaim`. -/
-def compiledBy_spbcsProofSystem :
-    (spbcsProofSystem M Λ E hb honest).CompiledBy (M.qVerifier Qs b b) where
-  claim := spbcsClaim M
-  stmt_eq _ _ _ hc := stmt_of_mem_spbcsClaim M hc
-  accepted_of_verify H x π h := (verify_spbcsProofSystem_eq_true_iff M Λ E hb honest H x π).1 h
-
-variable [Fintype T.PK] [DecidableEq T.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype T.BMsg]
-  [DecidableEq T.BMsg] [Fintype T.BSig] [DecidableEq T.BSig] [Fintype T.Pub]
-  [DecidableEq T.Pub] [Fintype T.KeyCoins] [DecidableEq T.KeyCoins] [Nonempty T.KeyCoins]
-  [Fintype T.Coins] [DecidableEq T.Coins] [Nonempty T.Coins]
-
-variable {adm : KeyRing B.PK N → Prop} [DecidablePred adm] {n t : ℕ}
-  {rel : Set (RingStmt B × RingWit B)} {Ext : CausalExtractor P τ (RingStmt B) (RingWit B)}
-  {St : CausalStateFn P τ (RingStmt B)} {ε : ChIdx P τ → ℝ≥0}
-
-
-end SPBCS
 
 end RingSignature
 

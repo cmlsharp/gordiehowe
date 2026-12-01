@@ -64,58 +64,68 @@ variable {msgLen : ℕ}
 
 /-! ## The program facts -/
 
-/-- **The realization's predicates of an ML-DSA-44 ring carrier**: `mac.A`, the norm range's top
-row, the MAC blind's Booleanity, the MAC's low, high and no-wrap rows and its tail `mac`. -/
-def carrierRealizationPreds : List ℕ := [8, 9, 16, 23, 24, 25, 249]
+set_option hygiene false in
+local notation "NN" => CarrierHEmbed.natNames (program := program)
 
-/-- **The program facts of an ML-DSA-44 ring carrier's execution** (decided per carrier): `251`
-predicates, the source predicates (the realization's `8`, `9`, `16`, `23 … 25`, `249` are none),
-no statement check, the keys' declared bound `q`, the operands of every cross-field `equal`, the
+set_option hygiene false in
+local notation "EN" => CarrierAEmbed.emuNames (program := program)
+
+/-- **The program facts of an ML-DSA-44 ring carrier's execution** (decided per carrier): the
+source predicates (the realization's predicates, `MldsaRingNames.realizationPreds`, are none), no
+statement check, the keys' declared bound `q`, the operands of every cross-field `equal`, the
 crossing's `A` operand's length and the committed source cells' classes. -/
-class MldsaCarrierExec (program : RealizedProgram) [CarrierHEmbed program] [CarrierAEmbed program]
+class MldsaCarrierExec (program : RealizedProgram) [RN : MldsaRingCNames program]
+    [CarrierHEmbed program] [CarrierAEmbed program]
     [MldsaEAlgebra (CarrierAEmbed.emu program)] [MldsaCarrierHonest program]
     [MldsaCarrierRelation program] [MldsaRingStmt program] [TableSelect program]
     [MldsaCarrierFront program] [MldsaCarrierQuot program] : Prop where
   /-- The program is well formed. -/
   wf : program.WellFormed
   /-- The realization's predicates are no source predicates. -/
-  nonSource : ∀ q ∈ carrierRealizationPreds, program.inSource (program.predicate q) = false
+  nonSource : ∀ q ∈ RN.realizationPreds.map RealizedProgram.Id.val,
+    program.inSource (program.predicate q) = false
   /-- **Every predicate is a held one, one of the carrier's own or a realization's**: the carrier
-  predicate of a held native predicate of domain `H`'s core (`corePredLo … hPredHi`) or of a held
+  predicate of a held native predicate of domain `H`'s core (`MldsaNNames.corePreds`) or of a held
   emulated gadget of `aSource`; the table's selection, the signature relation's four rows, the
-  `μ` bits' Booleanity, the index bits' check, the quotient's range or the crossing; or one of
-  `carrierRealizationPreds`. -/
+  `μ` bits' Booleanity, the index bits' check, the quotient's range or the crossing; or one of the
+  realization's. -/
   coverage : ∀ q < program.predicates.length,
-    (∃ p ∈ CarrierHEmbed.held program, p.2 = q ∧ corePredLo ≤ p.1 ∧ p.1 ≤ hPredHi) ∨
-      (∃ p ∈ CarrierAEmbed.held program, p.2 = q ∧ p.1 ∈ aSource) ∨
-      q ∈ [(TableSelect.shape program).pred, MldsaRandomPoint.rel0 program,
-        MldsaRandomPoint.rel0 program + 1, MldsaRandomPoint.rel0 program + 2,
-        MldsaRandomPoint.rel0 program + 3, MldsaCarrierFront.muBoolPred program,
-        (TableSelect.shape program).idxPred, MldsaCarrierQuot.qPred program,
-        MldsaCarrierFront.crossPred program] ∨
-      q ∈ carrierRealizationPreds
+    (∃ p ∈ CarrierHEmbed.held program, p.2 = q ∧ ((NN).corePreds.lo : ℕ) ≤ p.1 ∧
+      p.1 ≤ (NN).corePreds.hi) ∨
+      (∃ p ∈ CarrierAEmbed.held program, p.2 = q ∧ ∃ k ∈ aSource (EN), p.1 = k) ∨
+      q ∈ [(TableSelect.shape program).pred, (RN.signatureRelation.get 0 : ℕ),
+        (RN.signatureRelation.get 1 : ℕ), (RN.signatureRelation.get 2 : ℕ),
+        (RN.signatureRelation.get 3 : ℕ), (RN.memberMuBoolean : ℕ),
+        (TableSelect.shape program).idxPred, (RN.signatureRelationQRange : ℕ),
+        (RN.macEqual : ℕ)] ∨
+      q ∈ RN.realizationPreds.map RealizedProgram.Id.val
   /-- The statement has no member checks. -/
   checks : program.statement.checks = []
   /-- The keys are declared below `q`. -/
-  ranges : program.declaredRanges = [(MldsaRingStmt.keys program, 8380417)]
+  ranges : program.declaredRanges = [((RN.ringKeys : ℕ), 8380417)]
   /-- The keys have `64 · 5120` coordinates. -/
-  keysSize : (program.value (MldsaRingStmt.keys program)).size = 327680
-  /-- Every cross-field `equal` crosses `ref 558` of domain `H` and `ref 95` of domain `A`. -/
-  crossOperands : program.crossOperandsB 1 (.ref 558) 0 (.ref 95) = true
+  keysSize : (program.value RN.ringKeys).size = 327680
+  /-- Every cross-field `equal` crosses `mac.equal`'s left operand of domain `H` and its right of
+  domain `A`. -/
+  crossOperands : program.crossOperandsB RN.domainH (.ref RN.macEqualLeft) RN.domainA
+    (.ref RN.macEqualRight) = true
   /-- The crossing's `A` operand has `7168` coordinates. -/
-  len95 : program.exprLen (.ref 95) = 7168
+  lenRight : program.exprLen (.ref RN.macEqualRight) = 7168
   /-- The committed source cells' classes. -/
   cell_classes : (List.range program.values.length).all (fun v =>
     !program.privCellB v || !decide (program.IsSourceValue v) ||
-      (([56, 57, 58, 59, 66] ++ (MldsaCarrierHonest.qD program).ids).contains v &&
+      (([(RN.memberAHat : ℕ), RN.memberT1, RN.memberMu, RN.memberSelectIndex, RN.signatureQ] ++
+        (quotDigits program).ids).contains v &&
         program.valueField v == 0 && (program.value v).node.map (·.name) == some "GF(p^1)") ||
       (match hOf program v with
-        | some u => (natGF16B u && program.valueField v == 1 &&
+        | some u => (natGF16B (NN) u && program.valueField v == 1 &&
             (program.value v).node.map (·.name) == some "GF(2^16)") ||
-          ([556, 561].contains u && program.valueField v == 1 &&
+          (([(NN).selectJ, (NN).memReadOrigin].map RealizedProgram.Id.val).contains u &&
+            program.valueField v == 1 &&
             (program.value v).node.map (·.name) == some "bit")
         | none => match aOf program v with
-          | some u => (aValues (MldsaEAlgebra.layout (CarrierAEmbed.emu program))).contains u &&
+          | some u => (aValues (CarrierAEmbed.emu program) (MldsaEAlgebra.layout (CarrierAEmbed.emu
+              program))).contains u &&
             program.valueField v == 0 && (program.value v).node.map (·.name) == some "GF(p^1)"
           | none => false)) = true
 
@@ -149,7 +159,8 @@ instance : CarrierANode RealizedProgram.gold4 :=
 
 /-! ## The renamings' inverses -/
 
-theorem hOf_spec {program : RealizedProgram} [CarrierHEmbed program] {v u : ℕ}
+theorem hOf_spec {program : RealizedProgram} [RN : MldsaRingCNames program] [CarrierHEmbed program]
+    {v u : ℕ}
     (h : hOf program v = some u) : u ∈ hV ∧ (σH).val u = v := by
   unfold hOf at h
   exact Renaming.invOn_spec h
@@ -212,44 +223,57 @@ theorem qHonC_memA (i : Fin 4) (t : ℕ) : qHonC y (interp 0).K i t ∈ (interp 
   rw [hS]
   exact qHonC_mem y S i t
 
-/-- **Domain `A`'s honest values lie in `GF(p^1)`.** -/
-theorem aValE_mem {L : MldsaELayout} (hnd : (aValues L).Nodup) {u : ℕ} (hu : u ∈ aValues L)
-    (j : ℕ) : aValE y (interp 0).K L u j ∈ (interp 0).node "GF(p^1)" := by
-  have natm := natCast_memA (F0 := F0) (FH := FH)
-  have bitA := fun {z : (interp 0).K} (h : z = 0 ∨ z = 1) => bit_memA (F0 := F0) (FH := FH) h
-  rcases List.mem_append.1 hu with hf | hd
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
-    rcases hf with rfl | rfl | rfl | rfl
-    · by_cases hj : j < 1024
-      · rw [aValE_59 y _ _ hj]; exact natm _
-      · unfold aValE; rw [if_neg (by decide), if_neg (by decide)]; exact dite_mem_zero' hj
-    · by_cases hj : j < 512
-      · rw [aValE_60 y _ _ hj]
-        unfold cA
-        rcases Nat.mod_two_eq_zero_or_one j with h | h
-        · simp only [h, Fin.zero_eta, Matrix.cons_val_zero]
-          exact bitA (MLDSA44.Native.ternaryBits_bool _).1
-        · simp only [h, Fin.mk_one, Matrix.cons_val_one, Matrix.head_cons, Matrix.cons_val_zero]
-          exact bitA (MLDSA44.Native.ternaryBits_bool _).2
-      · unfold aValE; rw [if_pos rfl]; exact dite_mem_zero' hj
-    · by_cases hj : j < 6144
-      · rw [aValE_63 y _ _ hj]
-        unfold outputBits w1A
-        exact bitA (Falcon512.HashCircuit.wiresOfByteVec_allBool _ _)
-      · unfold aValE; rw [if_neg (by decide), if_pos rfl]; exact dite_mem_zero' hj
-    · by_cases hj : j < 1024
-      · rw [aValE_64 y _ _ hj]
-        change ((MLDSA44.useHintSign _ _).toNat : (interp 0).K) ∈ _
-        exact natm _
-      · unfold aValE; rw [if_neg (by decide), if_neg (by decide)]; exact dite_mem_zero' hj
-  · by_cases hj : j < 1024
-    · obtain ⟨k, hk⟩ := aValE_digit_natCast y (interp 0).K hnd hd hj
-      rw [hk]
-      exact natm k
-    · obtain ⟨h1, h2, -, -⟩ := MLDSA44.Emulated.aVal_digit_ne hnd hd
-      unfold aValE
-      rw [if_neg h1, if_neg h2]
-      exact dite_mem_zero' hj
+/-- A conditional lies in a set when both branches do. -/
+theorem ite_mem_of {F : Type} {S : Set F} {p : Prop} [Decidable p] {a b : F} (ha : p → a ∈ S)
+    (hb : ¬p → b ∈ S) : (if p then a else b) ∈ S := by
+  by_cases h : p
+  · rw [if_pos h]; exact ha h
+  · rw [if_neg h]; exact hb h
+
+/-- A dependent conditional lies in a set when both branches do. -/
+theorem dite_mem_of {F : Type} {S : Set F} {p : Prop} [Decidable p] {a : p → F} {b : ¬p → F}
+    (ha : ∀ h, a h ∈ S) (hb : ∀ h, b h ∈ S) : (if h : p then a h else b h) ∈ S := by
+  by_cases h : p
+  · rw [dif_pos h]; exact ha h
+  · rw [dif_neg h]; exact hb h
+
+/-- **Domain `A`'s honest values lie in any set of a field holding the naturals' casts**, at every
+value. -/
+theorem aValE_mem_of {F : Type} [Field F] (S : Set F) (zero : (0 : F) ∈ S)
+    (natm : ∀ n : ℕ, (n : F) ∈ S) (emu : RealizedProgram) [MLDSA44.Emulated.MldsaENames emu]
+    (L : MldsaELayout) (u j : ℕ) : aValE emu y F L u j ∈ S := by
+  have bitA : ∀ {z : F}, z = 0 ∨ z = 1 → z ∈ S := by
+    rintro z (rfl | rfl)
+    · exact zero
+    · simpa using natm 1
+  unfold aValE
+  -- Each `if` of `aValE` by `ite_mem_of`/`dite_mem_of`, matched at the head only (`split_ifs` and
+  -- `split` re-abstracted the whole goal at every branch: 4.6 s).
+  refine ite_mem_of (fun _ => dite_mem_of (fun _ => ?cA) (fun _ => zero)) fun _ =>
+    ite_mem_of (fun _ => dite_mem_of (fun _ => ?w1) (fun _ => zero)) fun _ =>
+    dite_mem_of (fun _ => ite_mem_of (fun _ => natm _) fun _ =>
+      ite_mem_of (fun _ => ?sign) fun _ =>
+      ite_mem_of (fun _ => natm _) fun _ => ite_mem_of (fun _ => natm _) fun _ =>
+      ite_mem_of (fun _ => natm _) fun _ => ite_mem_of (fun _ => natm _) fun _ => zero)
+      (fun _ => zero)
+  case cA =>
+    unfold cA
+    rcases Nat.mod_two_eq_zero_or_one j with h | h
+    · simp only [h, Fin.zero_eta, Matrix.cons_val_zero]
+      exact bitA (MLDSA44.Native.ternaryBits_bool _).1
+    · simp only [h, Fin.mk_one, Matrix.cons_val_one, Matrix.head_cons, Matrix.cons_val_zero]
+      exact bitA (MLDSA44.Native.ternaryBits_bool _).2
+  case w1 =>
+    unfold outputBits w1A
+    exact bitA (Falcon512.HashCircuit.wiresOfByteVec_allBool _ _)
+  case sign =>
+    change ((MLDSA44.useHintSign _ _).toNat : F) ∈ _
+    exact natm _
+
+/-- **Domain `A`'s honest values lie in `GF(p^1)`**, at every value. -/
+theorem aValE_mem (emu : RealizedProgram) [MLDSA44.Emulated.MldsaENames emu] (L : MldsaELayout)
+    (u j : ℕ) : aValE emu y (interp 0).K L u j ∈ (interp 0).node "GF(p^1)" :=
+  aValE_mem_of y _ (zero_mem _) (natCast_memA (F0 := F0) (FH := FH)) emu L u j
 
 end Nodes
 
@@ -257,7 +281,8 @@ end Nodes
 
 section Exec
 
-variable {program : RealizedProgram} [CarrierHEmbed program] [CarrierAEmbed program]
+variable {program : RealizedProgram} [RN : MldsaRingCNames program] [CarrierHEmbed program]
+  [CarrierAEmbed program]
   [MldsaEAlgebra (CarrierAEmbed.emu program)] [MldsaCarrierHonest program]
   [MldsaCarrierRelation program] [MldsaRingStmt program] [TableSelect program]
   [MldsaCarrierFront program] [MldsaCarrierSelect program] [MldsaCarrierQuot program]
@@ -277,7 +302,7 @@ set_option hygiene false in
 local notation "L" => MldsaEAlgebra.layout (CarrierAEmbed.emu program)
 
 set_option hygiene false in
-local notation "qD" => MldsaCarrierHonest.qD program
+local notation "qD" => quotDigits program
 
 variable [MldsaHHonest nat] [MldsaHShuffle nat] [MldsaHSelHonest nat] [MldsaHConsts nat FH]
   [MLDSA44.MldsaHNativeData FH]
@@ -331,7 +356,7 @@ theorem honest_cell_mem (y : RingIn msgLen) {v : ℕ} (hv : v < program.values.l
         rintro ⟨⟨hu, hf⟩, rfl⟩
         obtain ⟨huV, rfl⟩ := aOf_spec ha
         rw [honestVal_heldA y hu j]
-        exact mem_castElt_of_eqA hf.symm (aValE_mem y MldsaEmulatedHonest.a_nodup hu j)
+        exact mem_castElt_of_eqA hf.symm (aValE_mem y _ _ _ j)
     · obtain ⟨huV, rfl⟩ := hOf_spec hh
       obtain ⟨-, -, hfu, -⟩ := (CarrierHEmbed.embedding (program := program)).vals u huV
       rw [honestVal_heldH y huV j]
@@ -355,7 +380,8 @@ theorem source_holds (y : RingIn msgLen) (x : program.Valuation interp)
     ⟨p, hp, rfl, hk⟩ | ⟨p, hp, rfl, hk⟩ | ho | hr
   · rw [← CarrierHEmbed.pred_held p hp]
     exact core_holds y x c π hk.1 hk.2
-  · rw [← CarrierAEmbed.pred_held p hp]
+  · obtain ⟨k, hk, hpk⟩ := hk
+    rw [← CarrierAEmbed.pred_held p hp, hpk]
     exact aSource_holds y x c π hk
   rotate_left
   · rw [MldsaCarrierExec.nonSource q hr] at hs
@@ -373,7 +399,7 @@ theorem source_holds (y : RingIn msgLen) (x : program.Valuation interp)
   · exact cross_holds y x c π
 
 /-- **The source cross-field `equal`s read bits** at the source environment of the honest
-values: every one crosses `ref 558` and `ref 95` (`MldsaCarrierExec.crossOperands`), which read bits
+values: every one crosses `mac.equal`'s operands (`MldsaCarrierExec.crossOperands`), which read bits
 (`crossBits_honest`). -/
 theorem source_crossBits (y : RingIn msgLen) (x : program.Valuation interp)
     (c : ∀ k, (program.layout interp).Ch k) (π : (program.layout interp).Pads) :
@@ -385,7 +411,7 @@ theorem source_crossBits (y : RingIn msgLen) (x : program.Valuation interp)
     unfold evalWith
     rw [MldsaCarrierFront.domains.2]
     exact hxb i hi
-  · rw [MldsaCarrierExec.len95] at hi
+  · rw [MldsaCarrierExec.lenRight] at hi
     unfold evalWith
     rw [MldsaCarrierFront.domains.1]
     exact hyb i hi

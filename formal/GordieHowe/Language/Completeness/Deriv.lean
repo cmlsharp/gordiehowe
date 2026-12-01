@@ -3,7 +3,7 @@
 
 module
 
-public import GordieHowe.Language.Completeness.MacCheck
+public import GordieHowe.Language.Completeness.ModularMac
 public import GordieHowe.Language.Completeness.CommDigits
 public import GordieHowe.Language.Completeness.Reader
 public import GordieHowe.Language.Completeness.Spectral
@@ -65,7 +65,7 @@ variable (I) in
 /-- **The facts of a reader the completeness rules read**: the model facts (`DerivModel`), the
 constants and the values bound to their digits read as the program states, every source predicate
 holds, and the predicates the rules `quotIn`, `digitRow`, `macRow`, `padBool`, `commIn`, `commRow`,
-`specProd`, `specRow`, `fieldRow` and `twoTail` conclude hold. -/
+`specProd`, `specRow`, `fieldRow`, `twoTail`, `specC` and `modularRow` conclude hold. -/
 structure CEnvFacts (primeNodes : ℕ → List String) (S : Structure) (G : Gens)
     (rd : ir.Valuation I) : Prop where
   /-- The model facts the soundness rules read. -/
@@ -120,12 +120,15 @@ structure CEnvFacts (primeNodes : ℕ → List String) (S : Structure) (G : Gens
     ir.noGenPredB (ir.predicate pid).body = true → ir.HoldsWith rd (ir.predicate pid).body
   /-- The tails of the MAC checks over the fields of characteristic `2` hold. -/
   twoTail : ∀ st, ir.twoMacCB primeNodes G st = true →
-    ir.HoldsWith rd (ir.predicate (ir.twoTail st)).body
+    ir.HoldsWith rd (ir.predicate (st.tail)).body
   /-- The rows of the committed readings of the spectrally realized convolutions with their honest
   facts hold. -/
   specC : ∀ k cv, ir.convs[k]? = some cv → ir.specHonestCB primeNodes S G k = true →
     ∀ kc r, cv.committed = some (kc, r) → ir.noGenPredB (ir.predicate r).body = true →
       ir.HoldsWith rd (ir.predicate r).body
+  /-- The predicates of the MAC sites with the modular tail hold, in every role. -/
+  modularRow : ∀ st role, ∀ pid < ir.predicates.length, ir.modularMacCB primeNodes S G st = true →
+    ir.modularRoleAtB st role pid = true → ir.HoldsWith rd (ir.predicate pid).body
 
 end
 
@@ -133,18 +136,18 @@ end
 facts hold at the generators `G`: `MacModel.mod` at the tail, the tail's
 powers in the MAC field, of its width. -/
 theorem MacBaseFactsC.macPow {ir : RealizedProgram} {I : Interp} {primeNodes : ℕ → List String}
-    {S : Structure} {G : Gens} {st : MacSite}
+    {S : Structure} {G : Gens} {st : ir.MacSite}
     (F : ir.MacBaseFactsC (primeNodes := primeNodes) S G st)
     (hM : I.MacModel ir) :
-    ∀ j < (ir.macCross st.pid).real.width, (I (ir.macCross st.pid).real.macField).decode (2 ^ j) =
-      (I (ir.macCross st.pid).real.macField).decode 2 ^ j := by
+    ∀ j < st.cross.real.width, (I st.cross.real.macField).decode (2 ^ j) =
+      (I st.cross.real.macField).decode 2 ^ j := by
   intro j hj
   obtain ⟨tb, htb⟩ := Expr.eq_leaf_of_isLeaf F.tailR
   have hb := F.hbt
   rw [eq_of_macUnits? F.hu, htb] at hb
   have hF := (hM.mod _ F.tail_lt _ _ _ _ _ _ _ _ _ hb).1
   have h := hF.decodePow j (F.width ▸ hj)
-  rw [F.powField] at h
+  rw [F.weightsField] at h
   exact h
 
 section Sound
@@ -272,6 +275,16 @@ theorem cstepFact_sound (hE : ir.CEnvFacts I primeNodes S G rd) {P self pid : �
       · rw [hcm, Option.map_some, Option.some.injEq] at hk
         subst hk
         exact hE.specC k cv hcv hs kc _ hcm hn
+  | modularRow g role =>
+    simp only [cstepFact, CReader.cstepFact, CReader.ofProgram_nPreds,
+      CReader.ofProgram_site, CReader.ofProgram_commMod] at h
+    split at h
+    · rename_i st hst
+      split_ifs at h with hq
+      cases h
+      simp only [siteCheckAt_of_some hst] at hq
+      exact hE.modularRow st role pid hpid hq.1 hq.2
+    · cases h
 
 /-- **The steps of a completeness derivation that run give facts that hold**, from facts that
 hold. -/

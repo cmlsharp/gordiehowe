@@ -10,6 +10,7 @@ public import GordieHoweNative.Language.Realizations.Derivation.Mac
 public import GordieHoweNative.Language.Realizations.Derivation.OpIvl
 public import GordieHoweNative.Language.Realizations.Derivation.Solve
 public import GordieHoweNative.Language.Realizations.Derivation.Events
+public import GordieHoweNative.Language.RealizedProgram.Redraws
 
 /-!
 # GordieHowe: the compiled definitions of `GordieHowe.Language.Realizations.Derivation`
@@ -94,14 +95,13 @@ def derivStepsB (primeNodes : ℕ → List String) (sr : List (ℕ × ℕ)) (ctx
     | _ => false
   | none => false
 
-/-- **A cross-field `equal` has a valid MAC realization** (`MacRealizable`: hosted or two-tail,
-its tails and H predicate among the program's). -/
-def macOkB (pid : ℕ) (body : PredBody) : Bool := ir.macCoreOkB pid body
-
-/-- Whether a predicate body is a cross-field `equal`. -/
-def derivCrossB : PredBody → Bool
-  | .cross _ _ _ _ _ _ => true
-  | _ => false
+/-- **The MAC of a predicate body has its interval-free shape** (`macCoreOkB`) where the body
+is a cross-field `equal`; a body of another kind has no MAC. -/
+def macBodyOkB (pid : ℕ) : PredBody → Bool
+  | .cross c => ir.macCoreOkB pid c
+  | .equal _ _ _ _ => true
+  | .mem _ _ _ _ => true
+  | .mod _ _ _ _ _ => true
 
 /-- **The derivation `steps` of predicate `pid`, of body `body`, checks** at its rank
 (`derivStepsB`; a cross-field `equal` by its `mac` step). -/
@@ -238,16 +238,18 @@ def fieldRowOkE (S : Structure) (pid : ℕ) : PredBody → Except StructFailure 
 def fieldRowOkB (S : Structure) (pid : ℕ) (b : PredBody) : Bool := Twin.okB (ir.fieldRowOkE S pid b)
 
 /-- **The checker of `DerivationsValid`**: one derivation per predicate and every shared entry,
-each checking at its rank, and the field rows at the structure records' pointers (`S`). -/
+each checking at its rank, the field rows at the structure records' pointers (`S`), and the
+redraws (`FigCheck.redrawsOkB`, `FigCheck.doubledReadsEarlyB`). -/
 def derivsB (primeNodes : ℕ → List String) (sr : List (ℕ × ℕ)) (S : Structure)
     (D : Derivations) : Bool :=
   ir.allDerivsB primeNodes sr D.ctx D.shared 0 ir.predicates D.derivs &&
     (D.shared.zipIdx.all fun ek => ir.entryB primeNodes sr D.ctx ek.2 ek.1) &&
     (List.range ir.tables.length).all ir.tableOkB &&
-    (ir.predicates.zipIdx.all fun pq => !derivCrossB pq.1.body || ir.macOkB pq.2 pq.1.body) &&
+    (ir.predicates.zipIdx.all fun pq => ir.macBodyOkB pq.2 pq.1.body) &&
     allIdx (fun pid p => ir.lookupCoreB pid p.body) ir.predicates 0 &&
     allIdx (fun _ x => ir.boundOkV x) ir.values 0 &&
-    allIdx (fun pid p => ir.fieldRowOkB S pid p.body) ir.predicates 0
+    allIdx (fun pid p => ir.fieldRowOkB S pid p.body) ir.predicates 0 &&
+    FigCheck.redrawsOkB ir && FigCheck.doubledReadsEarlyB ir
 
 end
 

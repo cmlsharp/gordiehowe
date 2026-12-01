@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.SPBCS.TermLayout
+public import GordieHowe.Model.IOP.Relabel
 
 @[expose] public section
 
@@ -19,6 +20,9 @@ a term with merges (`MTerm`) give the merges of a series–parallel term that is
 * `SPTerm.LeafIso t t'`: an isomorphism of the causal orders of the leaves of `t` and `t'`
   (Mathlib's `RelIso` for `Leaf.Before`); `LeafIso.node` composes two, `LeafIso.nodeNil` drops an
   empty second subterm.
+* `LeafIso.KeepsLabels e`: `e` keeps the component of every leaf; `LeafIso.seqAssoc` (the
+  associativity of `seq`), `LeafIso.nodeN` (`m` isomorphisms composed) and `LeafIso.mapNodeN`
+  (renaming `m` composed terms) keep them.
 * `Merges.comap e Mg`, `SiteLayout.comap e Λ`: the merges and the site layout of `t` from those of
   `t'` along `e : LeafIso t t'`, with the same sites and the same `nJ` (`nJ_comap`).
 * `MTerm.nodeNSucc k m c`, `MTerm.nodeNPos k m c`: `m + 1` (or `m ≥ 1`) terms with merges composed
@@ -287,3 +291,103 @@ theorem card_site_nodeNPos (k : Comp) : (m : ℕ) → [NeZero m] → (c : Fin m 
 end MTerm
 
 end GordieHowe.SPBCS
+
+/-! ### Isomorphisms of causal orders that keep the labels -/
+
+namespace GordieHowe.IOP.SPTerm.LeafIso
+
+variable {ι ι' : Type}
+
+/-- **An isomorphism of causal orders keeps the labels**: every leaf and its image carry the same
+component. -/
+def KeepsLabels {t t' : SPTerm ι} (e : LeafIso t t') : Prop := ∀ p, (e p).label = p.label
+
+theorem keepsLabels_refl (t : SPTerm ι) : KeepsLabels (RelIso.refl _ : LeafIso t t) :=
+  fun _ => rfl
+
+/-- The inverse of an isomorphism that keeps the labels keeps them. -/
+theorem KeepsLabels.label_symm {t t' : SPTerm ι} {e : LeafIso t t'} (hlab : KeepsLabels e)
+    (p : t'.Leaf) : (e.symm p).label = p.label := by
+  have := hlab (e.symm p)
+  rw [RelIso.apply_symm_apply] at this
+  exact this.symm
+
+theorem KeepsLabels.trans {t t' t'' : SPTerm ι} {e₁ : LeafIso t t'} {e₂ : LeafIso t' t''}
+    (h₁ : KeepsLabels e₁) (h₂ : KeepsLabels e₂) : KeepsLabels (e₁.trans e₂) := fun p => by
+  rw [RelIso.trans_apply, h₂, h₁]
+
+theorem KeepsLabels.node {k : Comp} {a a' b b' : SPTerm ι} {ea : LeafIso a a'}
+    {eb : LeafIso b b'} (ha : KeepsLabels ea) (hb : KeepsLabels eb) :
+    KeepsLabels (LeafIso.node (k := k) ea eb)
+  | .left p => ha p
+  | .right p => hb p
+
+/-- **`m` isomorphisms give one of the `m` composed terms.** -/
+def nodeN (k : Comp) : (m : ℕ) → {c c' : Fin m → SPTerm ι} → (∀ i, LeafIso (c i) (c' i)) →
+    LeafIso (SPTerm.nodeN k m c) (SPTerm.nodeN k m c')
+  | 0, _, _, _ => RelIso.refl _
+  | m + 1, _, _, e => LeafIso.node (e 0) (nodeN k m fun i => e i.succ)
+
+theorem KeepsLabels.nodeN (k : Comp) : (m : ℕ) → {c c' : Fin m → SPTerm ι} →
+    {e : ∀ i, LeafIso (c i) (c' i)} → (∀ i, KeepsLabels (e i)) →
+    KeepsLabels (LeafIso.nodeN k m e)
+  | 0, _, _, _, _ => fun _ => rfl
+  | m + 1, _, _, _, h => KeepsLabels.node (h 0) (KeepsLabels.nodeN k m fun i => h i.succ)
+
+/-- The leaf map of the associativity of `seq`. -/
+def seqAssocMap {a b c : SPTerm ι} : (seq (seq a b) c).Leaf → (seq a (seq b c)).Leaf
+  | .left (.left p) => .left p
+  | .left (.right p) => .right (.left p)
+  | .right p => .right (.right p)
+
+/-- The inverse leaf map of the associativity of `seq`. -/
+def seqAssocInv {a b c : SPTerm ι} : (seq a (seq b c)).Leaf → (seq (seq a b) c).Leaf
+  | .left p => .left (.left p)
+  | .right (.left p) => .left (.right p)
+  | .right (.right p) => .right p
+
+theorem seqAssocMap_before_iff {a b c : SPTerm ι} :
+    (q p : (seq (seq a b) c).Leaf) → ((seqAssocMap q).Before (seqAssocMap p) ↔ q.Before p)
+  | .left (.left _), .left (.left _) => Iff.rfl
+  | .left (.left _), .left (.right _) => Iff.rfl
+  | .left (.left _), .right _ => Iff.rfl
+  | .left (.right _), .left (.left _) => Iff.rfl
+  | .left (.right _), .left (.right _) => Iff.rfl
+  | .left (.right _), .right _ => Iff.rfl
+  | .right _, .left (.left _) => Iff.rfl
+  | .right _, .left (.right _) => Iff.rfl
+  | .right _, .right _ => Iff.rfl
+
+/-- **`seq` is associative on causal orders**: the leaves of `seq (seq a b) c` and of
+`seq a (seq b c)` in the same order. -/
+def seqAssoc (a b c : SPTerm ι) : LeafIso (seq (seq a b) c) (seq a (seq b c)) where
+  toFun := seqAssocMap
+  invFun := seqAssocInv
+  left_inv
+    | .left (.left _) => rfl
+    | .left (.right _) => rfl
+    | .right _ => rfl
+  right_inv
+    | .left _ => rfl
+    | .right (.left _) => rfl
+    | .right (.right _) => rfl
+  map_rel_iff' {q p} := seqAssocMap_before_iff q p
+
+theorem keepsLabels_seqAssoc (a b c : SPTerm ι) : KeepsLabels (seqAssoc a b c)
+  | .left (.left _) => rfl
+  | .left (.right _) => rfl
+  | .right _ => rfl
+
+/-- **Renaming `m` composed terms renames each.** -/
+def mapNodeN (f : ι → ι') (k : Comp) : (m : ℕ) → (c : Fin m → SPTerm ι) →
+    LeafIso ((SPTerm.nodeN k m c).map f) (SPTerm.nodeN k m fun i => (c i).map f)
+  | 0, _ => RelIso.refl _
+  | m + 1, c => LeafIso.node (RelIso.refl _) (mapNodeN f k m fun i => c i.succ)
+
+theorem keepsLabels_mapNodeN (f : ι → ι') (k : Comp) : (m : ℕ) → (c : Fin m → SPTerm ι) →
+    KeepsLabels (mapNodeN f k m c)
+  | 0, _ => fun _ => rfl
+  | m + 1, c =>
+    KeepsLabels.node (keepsLabels_refl _) (keepsLabels_mapNodeN f k m fun i => c i.succ)
+
+end GordieHowe.IOP.SPTerm.LeafIso

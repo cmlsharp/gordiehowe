@@ -5,13 +5,15 @@ module
 
 public import GordieHowe.ProofSystem.Program.ForkNums
 public import GordieHoweNative.ProofSystem.Program.FiguresCheck
+public import GordieHowe.ProofSystem.Program.OpeningFigures
 
 /-!
 # GordieHowe: the figures' check on numbers is sound
 
 The tests of `FigCheck` (`GordieHoweNative/ProofSystem/Program/FiguresCheck.lean`) on numbers are
 the figures' facts: the Chernoff test (`chernoffB_iff`), the samplers' (`samplerOkB_iff`,
-`samplerLoadN_eq`), the fractions (`fracSumN_eq`, `dyadicCeilN_eq`, `descFac_eq`), the bytes of a
+`samplerLoadN_eq`), the fractions (`fracSumN_eq`, `dyadicCeilN_eq`; `descFac_eq` is in
+`GordieHowe/ProofSystem/Program/OpeningFigures.lean`), the bytes of a
 number (`byteLenN_eq`), the phases' terms (`phaseTermsN_eq`) and errors (`phaseErrorsB_iff`), the
 challenges' largest load (`chalLoadN_eq`), the readers' test (`readersB_iff`) and the messages'
 bytes (`msgN_eq`).
@@ -37,6 +39,12 @@ theorem chernoffB_iff (a c E N : ℕ) (L : Load) :
     fun ⟨h1, h2, h3, h4, h5⟩ => ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩⟩
 
 theorem nsmulL_eq (n : ℕ) (L : Load) : nsmulL n (ofLoad L) = ofLoad (L.nsmul n) := rfl
+
+theorem chernoffRunB_iff (a c E N g M : ℕ) (L : Load) :
+    chernoffRunB a c E N g M (ofLoad L) = true ↔ ChernoffRunOk a c E N g M L := by
+  simp only [chernoffRunB, nsmulL_eq, Bool.and_eq_true, chernoffB_iff, decide_eq_true_eq,
+    ChernoffRunOk]
+  exact ⟨fun ⟨⟨h1, h2⟩, h3⟩ => ⟨h1, h2, h3⟩, fun ⟨h1, h2, h3⟩ => ⟨⟨h1, h2⟩, h3⟩⟩
 
 theorem maxL_eq (L L' : Load) : maxL (ofLoad L) (ofLoad L') = ofLoad (L.max L') := rfl
 
@@ -68,11 +76,6 @@ theorem fracSumN_eq (L : List (ℕ × ℕ)) : fracSumN L = fracSum L := by
 
 theorem dyadicCeilN_eq (e : ℕ) (p : ℕ × ℕ) : dyadicCeilN e p = dyadicCeil e p := rfl
 
-theorem descFac_eq (n k : ℕ) : descFac n k = n.descFactorial k := by
-  induction k with
-  | zero => rfl
-  | succ k ih => rw [descFac, ih, Nat.descFactorial_succ]
-
 theorem hashBytesN_eq (s : String) : hashBytesN s = Export.hashBytes s := rfl
 
 /-! ## Largest elements -/
@@ -99,6 +102,14 @@ theorem sup_fin_eq_foldr (g : ℕ → ℕ) (n : ℕ) :
   obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hx
   exact Finset.le_sup (f := fun j : Fin n => g j) (Finset.mem_univ ⟨j, List.mem_range.1 hj⟩)
 
+/-- **A largest value over `Fin n`** is the largest entry of the list of its values. -/
+theorem sup_fin_eq_foldr_ofFn {n : ℕ} (g : Fin n → ℕ) :
+    Finset.univ.sup g = (List.ofFn g).foldr max 0 := by
+  refine le_antisymm (Finset.sup_le fun j _ => le_foldr_max (List.mem_ofFn.2 ⟨j, rfl⟩))
+    (foldr_max_le fun x hx => ?_)
+  obtain ⟨j, rfl⟩ := List.mem_ofFn.1 hx
+  exact Finset.le_sup (Finset.mem_univ j)
+
 theorem foldr_maxL (L : List LoadN) :
     L.foldr maxL (0, 0) = ((L.map Prod.fst).foldr max 0, (L.map Prod.snd).foldr max 0) := by
   induction L with
@@ -123,23 +134,19 @@ theorem chalList_idx (k : Fin ir.phases) :
     · rw [dite_eq_right_of_eq_false (eq_false h)]
       simp only [Option.map_none, Function.comp_apply, h, beq_iff_eq, ite_false, ih]
 
-theorem isSourceChal_eq (j : ℕ) : isSourceChal ir j = decide (ir.IsSourceChal j) := by
-  simp only [isSourceChal, IsSourceChal]
-  by_cases h1 : j < ir.challenges.length <;> by_cases h2 : 1 ≤ (ir.challenge j).phase <;>
-    by_cases h3 : (ir.challenge j).phase ≤ ir.phases <;> simp [h1, h2, h3]
-
-theorem realErrorTermsN_eq (j : ℕ) : realErrorTermsN ir j = ir.realErrorTerms j := rfl
-
 theorem phaseTermsN_eq (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (k : Fin ir.phases) :
     phaseTermsN ir cf src k = ir.phaseTerms cf src k := by
   rw [phaseTermsN, phaseTerms, ← chalList_idx, List.flatMap_map]
+  congr 1
   refine List.flatMap_congr fun j _ => ?_
-  simp only [isSourceChal_eq, realErrorTermsN_eq, decide_eq_true_eq]
+  simp only [isSourceChal_eq, decide_eq_true_eq]
 
 theorem phaseErrorsB_iff (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) :
     phaseErrorsB ir cf src num e = true ↔ ir.PhaseErrorsOk cf src num e := by
-  simp only [phaseErrorsB, List.all_eq_true, List.mem_range, Bool.and_eq_true, decide_eq_true_eq,
-    PhaseErrorsOk]
+  rw [phaseErrorsOk_iff]
+  simp only [phaseErrorsB, Bool.and_eq_true, and_assoc]
+  refine and_congr_right fun _ => and_congr_right fun _ => ?_
+  simp only [List.all_eq_true, List.mem_range, Bool.and_eq_true, decide_eq_true_eq]
   constructor
   · intro h k
     obtain ⟨h1, h2⟩ := h k k.2
@@ -178,8 +185,28 @@ theorem readersB_iff (rdl : ℕ → Load) (cf : ℕ → ℕ) :
 /-- **Phase `k + 1`'s message bytes** are the reader's, at the fields' element bytes. -/
 theorem msgN_eq {I : Interp} (FB : FieldBytesOf I) (k : Fin ir.phases) :
     ir.msgB FB k = @msgN ir (PReader.ofProgram ir) FB.fb k := by
-  rw [msgB, msgN, lateList]
+  rw [msgB, msgN, lateList, List.map_append, List.sum_append, Nat.add_assoc]
   congr 1
+  congr 1
+  swap
+  · conv_rhs => rw [← List.map_get_finRange ir.rangeMessages]
+    rw [rangeLabels, List.map_map, List.map_filterMap]
+    simp only [apply_dite (Option.map _), Option.map_some, Option.map_none, dite_eq_ite]
+    induction (List.finRange ir.rangeMessages.length) with
+    | nil => rfl
+    | cons r l ih =>
+      rw [List.filterMap_cons, List.map_cons, List.sum_cons, ← ih]
+      by_cases h : (1 ≤ (ir.rangeMessages.get r).phase ∧
+          (ir.rangeMessages.get r).phase ≤ ir.phases) ∧ (ir.rangeMessages.get r).phase - 1 = k
+      · simp only [dif_pos h, Function.comp_apply, List.sum_cons, h.1, h.2, decide_true,
+          Bool.true_and, beq_self_eq_true, ite_true]
+        rfl
+      · have h' : ¬ ((decide (1 ≤ (ir.rangeMessages.get r).phase ∧
+            (ir.rangeMessages.get r).phase ≤ ir.phases) &&
+            (ir.rangeMessages.get r).phase - 1 == (k : ℕ)) = true) := by
+          simpa only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] using h
+        simp only [dif_neg h, Function.comp_apply, ite_eq_right h', zero_add]
+  rw [lateLabels]
   have hn : (PReader.ofProgram ir).nValues = ir.values.length := rfl
   rw [hn, ← List.map_coe_finRange_eq_range, List.map_map, List.map_filterMap]
   simp only [apply_dite (Option.map _), Option.map_some, Option.map_none, dite_eq_ite]
@@ -193,9 +220,9 @@ theorem msgN_eq {I : Interp} (FB : FieldBytesOf I) (k : Fin ir.phases) :
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
       rfl
     by_cases h : ir.IsLate v ∧ (ir.value v).phase - 1 = k
-    · simp only [ite_eq_left h, Function.comp_apply, ite_eq_left (hiff.2 h), List.sum_cons]
+    · simp only [dif_pos h, Function.comp_apply, ite_eq_left (hiff.2 h), List.sum_cons]
       rfl
-    · simp only [ite_eq_right h, Function.comp_apply, ite_eq_right (fun h' => h (hiff.1 h')), zero_add]
+    · simp only [dif_neg h, Function.comp_apply, ite_eq_right (fun h' => h (hiff.1 h')), zero_add]
 
 end FigCheck
 
@@ -228,7 +255,7 @@ theorem samplerReader_grant {F : FieldInterp} (rd : SPBCS.CReader F.K) (s : Samp
   · rfl
   · rfl
 
-variable {ir : RealizedProgram} {I : Interp} {P : Export.Plan}
+variable {ir : RealizedProgram} {I : Interp} {P : ProofParams}
 
 /-- **The application's readers grant nothing** when the fields' readers grant nothing. -/
 theorem appReaders_maxGrant (rd : SamplerReaders I ir) (h : ∀ j, (rd j).grant = 0)
@@ -284,15 +311,9 @@ theorem runGrant_first (gr : ℕ → ℕ) (es : List (ℕ × Option ℕ)) (nc : 
     · intro i hlo hhi
       exact hz i (by omega) (by simp only [List.length_cons]; omega)
 
-theorem forkJoinGrant_empty {d : ℕ} {P : Export.Plan} (R : ir.FieldReady I d P) :
+theorem forkJoinGrant_empty {d : ℕ} {P : ProofParams} (R : ir.FieldReady I d P) :
     forkJoinGrant R {} = 0 := by
   simp [forkJoinGrant, runGrant_zero]
-
-/-- **The transcript's largest grant is `0`** with no stream grants and readers granting none. -/
-theorem fieldForkGrant_zero (R : ∀ d : Fin ir.domains.length, ir.FieldReady I d P)
-    {n : ℕ} {Q : GordieHowe.IOP.ProtocolSpec n} (appR : SpecReaders Q) (h : appR.maxGrant = 0) :
-    ProofSystem.fieldForkGrant R (fun _ => {}) appR = 0 := by
-  simp [ProofSystem.fieldForkGrant, h, forkJoinGrant_empty]
 
 end Grants
 
@@ -302,14 +323,14 @@ section Domain
 
 open FigCheck
 
-variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : Export.Plan} (R : ir.FieldReady I d P)
-  {D : PackingDesc} {t : TableauNums}
+variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : ProofParams} (R : ir.FieldReady I d P)
+  {D : PackingDesc}
 
 local notation "CR" => CellsReader.ofProgram ir
 local notation "N" => @ForkReader.domainNums ir (CR) d P D
 
 theorem rs_length : R.rs.length = (N).degrees.length := by
-  change _ = ((ForkReader.es ir d P).map (·.degree)).length
+  change _ = ((ForkReader.es d P).map (·.degree)).length
   rw [List.length_map, ForkReader.es, ← R.rs_plan, List.length_map]
 
 /-- **The branches are the numbers'.** -/
@@ -317,39 +338,41 @@ theorem nBranch_eq (hbat : ir.batchesB = true) :
     ir.nBranch d R.Pk = (N).batches.length + 1 := by
   rw [nBranch, batches_length R hbat R.batchesOk]
 
-/-- **`forkRoundsConst` is the numbers'.** -/
-theorem forkRoundsConst_eq (hbat : ir.batchesB = true) :
-    forkRoundsConst R = ((N).batches.map fun b =>
-      2 * b.rounds + 5 + (if b.bits then 8 else 0)).sum +
-        (N).circuits.length + (2 * (N).degrees.length + 3) := by
+/-- **The covered batches' rounds are the numbers'**, each batch at its terminal. -/
+theorem forkBatchRounds_eq (hbat : ir.batchesB = true) :
+    forkBatchRounds R = ((N).batches.map fun b =>
+      (if b.merged then 2 * b.rounds + 5 else BatchedZerocheck.movesAt b.terminal b.rounds) +
+        (if b.bits then 8 else 0)).sum := by
   have hB := R.batchesOk
-  rw [forkRoundsConst]
-  have h1 := sum_fin_idx (cbatches_idx hbat hB) (fun b => 2 * (ir.batch b).rounds + 5)
-  have h2 := sum_fin_idx (sumBatches_idx hbat hB) (fun b => 2 * (ir.batch b).rounds + 13)
+  rw [forkBatchRounds]
+  simp only [R.forms_batch]
+  have h1 := sum_fin_idx (cbatches_idx hbat hB)
+    (fun b => BatchedZerocheck.movesAt (ir.batch b).terminal (ir.batch b).rounds)
+  have h2 := sum_fin_idx (sumBatches_idx hbat hB)
+    (fun b => BatchedZerocheck.movesAt (ir.batch b).terminal (ir.batch b).rounds + 8)
   have h3 := sum_fin_idx (mbatches_idx hbat hB) (fun b => 2 * (ir.batch b).rounds + 5)
   have h4 := sum_fin_idx (sumMBatches_idx hbat hB) (fun b => 2 * (ir.batch b).rounds + 13)
   erw [h1, h2, h3, h4]
-  have hc : (N).circuits.length = (ForkReader.circs ir d).length := List.length_map ..
-  rw [hc, ← circs_length, rs_length (D := D) R, batches_eq]
+  rw [batches_eq]
   simp only [List.map_append, List.sum_append, List.map_map]
-  congr 1
+  rfl
 
 /-- **`forkRoundsAt` is the numbers'.** -/
-theorem forkRoundsAt_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = N) :
-    forkRoundsAt R = x.rounds := by
-  rw [forkRoundsAt, forkRoundsConst_eq R hbat, DomainFig.rounds, hx]
-  congr 1
-  have h1 : ∑ i : Fin (ir.circs d).length, ((2 + 4 * ir.circW d i) * ir.circL d i + 1) =
+theorem forkRoundsAt_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = N)
+    (hf : R.cert.fig = x.fig) : forkRoundsAt R = x.rounds := by
+  have h1 : ∑ i : Fin (ir.circs d).length, (N).gkr.movesWithin (ir.circW d i) (ir.circL d i) =
       ((ForkReader.circs ir d).map fun c =>
-        (2 + 4 * ForkReader.circW ir c) * ForkReader.circL ir c + 1).sum := by
+        (N).gkr.movesWithin (ForkReader.circW ir c) (ForkReader.circL ir c)).sum := by
     rw [← sum_fin_idx (circs_idx (ir := ir) d)
-      (fun c => (2 + 4 * ForkReader.circW ir c) * ForkReader.circL ir c + 1)]
+      (fun c => (N).gkr.movesWithin (ForkReader.circW ir c) (ForkReader.circL ir c))]
     refine Finset.sum_congr rfl fun i _ => ?_
     simp only [circW, circuitWidth_eq]
     rfl
-  rw [h1]
-  change _ = ((ForkReader.circs ir d).map (fun c => (ForkReader.circW ir c, ForkReader.circL ir c))
-    |>.map fun c => (2 + 4 * c.1) * c.2 + 1).sum
+  rw [forkRoundsAt, forkBatchRounds_eq R hbat, DomainFig.rounds, hx, hf, ← gkr_eq R,
+    rs_length (D := D) R, h1, forkFrobRows_eq_nums (D := D) R]
+  congr 2
+  change _ = (((ForkReader.circs ir d).map fun c => (ForkReader.circW ir c, ForkReader.circL ir c)).map
+    fun c => (N).gkr.movesWithin c.1 c.2).sum
   rw [List.map_map]
   rfl
 
@@ -372,18 +395,25 @@ theorem gkrShapeNum_eq (x : DomainFig) (hx : x.N = N) :
   rw [List.map_map]
   rfl
 
+/-- **The covered batches' numerator is the numbers'**, each batch at its terminal. -/
 theorem batchesNum_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = N) :
-    ir.batchesNum d R.Pk = x.batchesNum := by
+    ir.batchesNum d R.forms R.Pk = x.batchesNum := by
   have hB := R.batchesOk
   have sm : ∀ (L : List ℕ) (f g : ℕ → ℕ), (∀ b, f b = g b) → (L.map f).sum = (L.map g).sum :=
     fun L f g h => congrArg List.sum (List.map_congr_left fun b _ => h b)
   rw [batchesNum, DomainFig.batchesNum, hx, batches_eq]
   simp only [List.map_append, List.sum_append, List.map_map]
-  rw [show (ir.cbatches d R.Pk).map (fun cb => ir.batchNum cb.idx) =
-      ((ir.cbatches d R.Pk).map fun cb => (cb.idx : ℕ)).map ir.batchNum by rw [List.map_map]; rfl,
-    show (ir.sumBatches d R.Pk).map (fun sb => ir.batchNum sb.cb.idx + 2 * 4) =
-      ((ir.sumBatches d R.Pk).map fun sb => (sb.cb.idx : ℕ)).map (fun b => ir.batchNum b + 2 * 4)
-      by rw [List.map_map]; rfl,
+  rw [show (ir.cbatches d R.Pk).map (fun cb => (R.forms.batch cb.idx).num (ir.batchNum cb.idx)) =
+      ((ir.cbatches d R.Pk).map fun cb => (cb.idx : ℕ)).map
+        (fun b => (ir.batch b).terminal.num (ir.batchNum b)) by
+        rw [List.map_map]
+        exact List.map_congr_left fun cb _ => by rw [R.forms_batch]; rfl,
+    show (ir.sumBatches d R.Pk).map
+        (fun sb => (R.forms.batch sb.cb.idx).num (ir.batchNum sb.cb.idx + 2 * 4)) =
+      ((ir.sumBatches d R.Pk).map fun sb => (sb.cb.idx : ℕ)).map
+        (fun b => (ir.batch b).terminal.num (ir.batchNum b + 2 * 4)) by
+        rw [List.map_map]
+        exact List.map_congr_left fun sb _ => by rw [R.forms_batch]; rfl,
     show (ir.mbatches d R.Pk).map (fun cb => ir.mergedNum cb.idx) =
       ((ir.mbatches d R.Pk).map fun cb => (cb.idx : ℕ)).map ir.mergedNum by rw [List.map_map]; rfl,
     show (ir.sumMBatches d R.Pk).map (fun sb => ir.mergedNum sb.mb.idx + 2 * 4) =
@@ -395,11 +425,45 @@ theorem batchesNum_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = N)
   congr 1
   all_goals first
     | exact sm _ _ _ fun b => by
-        simp [RealizedProgram.batchNum, RealizedProgram.mergedNum]
+        simp [RealizedProgram.batchNum, RealizedProgram.mergedNum, DomainFig.batchNumN]
         try omega
     | exact List.map_congr_left fun b _ => by
-        simp [RealizedProgram.batchNum, RealizedProgram.mergedNum]
+        simp [RealizedProgram.batchNum, RealizedProgram.mergedNum, DomainFig.batchNumN]
         try omega
+
+/-- **The covered batches' fractions are the numbers'**, each batch at its terminal. -/
+theorem batchFracsOf_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = N) :
+    ir.batchFracsOf d R.forms x.q R.Pk = x.batchFracs := by
+  have hB := R.batchesOk
+  have hnil : ∀ l : List ℕ, l.flatMap (fun _ => ([] : List (IOP.PartCharges IOP.Frac))) = [] :=
+    fun l => List.flatMap_eq_nil_iff.2 fun _ _ => rfl
+  rw [batchFracsOf, DomainFig.batchFracs, batchesNum_eq R hbat x hx]
+  congr 1
+  rw [show (ir.cbatches d R.Pk).flatMap
+        (fun cb => (R.forms.batch cb.idx).shareFracs (ir.cbFracs x.q cb)) =
+      ((ir.cbatches d R.Pk).map fun cb => (cb.idx : ℕ)).flatMap (fun b =>
+        (ir.batch b).terminal.shareFracs fun pt =>
+          BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) (ir.batch b).width (ir.batch b).rounds
+            pt) by
+        rw [List.flatMap_map]
+        congr 1
+        funext cb
+        rw [R.forms_batch]
+        rfl,
+    show (ir.sumBatches d R.Pk).flatMap
+        (fun sb => (R.forms.batch sb.cb.idx).shareFracs (ir.sbFracs x.q sb)) =
+      ((ir.sumBatches d R.Pk).map fun sb => (sb.cb.idx : ℕ)).flatMap (fun b =>
+        (ir.batch b).terminal.shareFracs fun pt =>
+          (BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) (ir.batch b).width
+            (ir.batch b).rounds pt).append (FieldProof.MaskedReduction.coordSumcheckFracs x.q 4)) by
+        rw [List.flatMap_map]
+        congr 1
+        funext sb
+        rw [R.forms_batch]
+        rfl,
+    cbatches_idx hbat hB, sumBatches_idx hbat hB, hx, batches_eq]
+  simp only [List.flatMap_append, List.flatMap_map, cond_true, cond_false, hnil, List.append_nil]
+  rfl
 
 theorem gkrWidth_eq (x : DomainFig) (hx : x.N = N) : ir.gkrWidth d = x.gkrWidth := by
   rw [gkrWidth, DomainFig.gkrWidth, hx]
@@ -410,74 +474,70 @@ theorem gkrWidth_eq (x : DomainFig) (hx : x.N = N) : ir.gkrWidth d = x.gkrWidth 
   funext c m
   simp [circuitWidth_eq]
 
-/-! ### The certificate's numbers with the mask test -/
+/-- **GKR's fractions at the circuits' shape bounds are the numbers'**, at both forms. -/
+theorem gkrShapeFracs_eq (x : DomainFig) (hx : x.N = N) :
+    ∀ g : GkrForm, ir.gkrShapeFracs d x.q g = x.gkrFracs g
+  | .twoHand => by
+    rw [gkrShapeFracs, twoHandFracs, DomainFig.gkrFracs, gkrWidth_eq x hx, gkrShapeNum_eq x hx]
+  | .singleHand => by
+    rw [gkrShapeFracs, DomainFig.gkrFracs, hx]
+    congr 1
+    change _ = ((ForkReader.circs ir d).map
+      (fun c => (ForkReader.circW ir c, ForkReader.circL ir c))).map _
+    rw [List.map_map, ← circs_idx, List.map_map]
+    refine List.ext_getElem (by simp) fun n h1 h2 => ?_
+    simp [circuitWidth_eq, ForkReader.circL]
 
-theorem cert_split (ht : R.cert.nums = t) (hs : t.split = true) : R.cert.masking = .split := by
-  have : (R.cert.masking.kind == .split) = true := by rw [← hs, ← ht]; rfl
-  revert this
-  generalize R.cert.masking = m
-  cases m <;> simp [LigeroCert.Masking.kind]
+/-! ### The parts' fractions -/
 
-theorem cert_testNum (ht : R.cert.nums = t) (hs : t.split = true) : R.cert.testNum = 1 := by
-  rw [LigeroCert.testNum, cert_split R ht hs]
+/-- **The masks' prefix cells at the domain's arm are the numbers'** (`FieldReady.np_eq` without
+the Frobenius response, `FieldReady.npFree_eq` with it). -/
+theorem npAt_eq_nums (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d)) :
+    R.npAt (frobB R.forms.commitment R.Pk.p) = (N).npArm := by
+  change _ = bif (N).frob then ForkReader.npFreeN d P D else ForkReader.npN d P D
+  rw [frob_eq R]
+  cases hb : frobB R.forms.commitment R.Pk.p
+  · exact R.np_eq hD hc
+  · exact R.npFree_eq hD hc (frobB_eq_true.1 hb).2
 
-theorem cert_columnNum (ht : R.cert.nums = t) (hs : t.split = true) (x : DomainFig) (hx : x.t = t) :
-    R.cert.columnNum = x.columnNum := by
-  rw [LigeroCert.columnNum, LigeroCert.maskCount, cert_split R ht hs, DomainFig.columnNum, hx,
-    descFac_eq, descFac_eq]
-  subst ht
-  rfl
-
-theorem cert_jointNum (ht : R.cert.nums = t) (x : DomainFig) (hx : x.t = t) :
-    R.cert.jointNum = x.jointNum := by
-  rw [LigeroCert.jointNum, DomainFig.jointNum, hx, descFac_eq]
-  subst ht
-  rfl
-
-theorem cert_columnDen (ht : R.cert.nums = t) (x : DomainFig) (hx : x.t = t) :
-    R.cert.columnDen = x.columnDen := by
-  rw [LigeroCert.columnDen, DomainFig.columnDen, hx, descFac_eq]
-  subst ht
-  rfl
+/-- **The parts' fractions are the numbers'** at every forms and either arm, the certificate at
+the numbers' opening figures (`npAt_eq_nums`, `frob_eq`). -/
+theorem partFracs_eq (hbat : ir.batchesB = true)
+    (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d))
+    (x : DomainFig) (hx : x.N = N) (hf : R.cert.fig = x.fig) :
+    R.partFracsAt (ir.gkrShapeFracs d x.q R.forms.gkr) x.q (frobB R.forms.commitment R.Pk.p) =
+      x.partFracs := by
+  rw [FieldReady.partFracsAt, batchFracsOf_eq R hbat x hx, ← gkr_eq (D := D) R,
+    gkrShapeFracs_eq x hx, npAt_eq_nums R hD hc, hf, rs_length (D := D) R, DomainFig.partFracs,
+    hx, ← frob_eq (D := D) R]
+  cases (N).frob <;> rfl
 
 /-- **The round charges are the numbers'.** -/
-theorem chargeFracs_eq (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) (ht : R.cert.nums = t) (hs : t.split = true)
-    (x : DomainFig) (hx : x.N = N) (hxt : x.t = t) :
+theorem chargeFracs_eq (hbat : ir.batchesB = true)
+    (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d))
+    (x : DomainFig) (hx : x.N = N) (hf : R.cert.fig = x.fig) :
     R.chargeFracs x.q = x.chargeFracs := by
-  rw [FieldReady.chargeFracs, DomainFig.chargeFracs, cert_testNum R ht hs,
-    cert_columnNum R ht hs x hxt, cert_jointNum R ht x hxt, cert_columnDen R ht x hxt,
-    R.np_eq hD hc, batchesNum_eq R hbat x hx, gkrWidth_eq x hx, rs_length (D := D) R, hx, hxt]
-  subst ht
-  rfl
+  rw [FieldReady.chargeFracs, DomainFig.chargeFracs, partFracs_eq R hbat hD hc x hx hf]
 
 /-- **The summed round charges are the numbers'.** -/
-theorem sumFracs_eq (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) (ht : R.cert.nums = t) (hs : t.split = true)
-    (x : DomainFig) (hx : x.N = N) (hxt : x.t = t) :
+theorem sumFracs_eq (hbat : ir.batchesB = true)
+    (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d))
+    (x : DomainFig) (hx : x.N = N) (hf : R.cert.fig = x.fig) :
     R.sumFracs x.q = x.sumFracs := by
-  rw [FieldReady.sumFracs, DomainFig.sumFracs, cert_testNum R ht hs,
-    cert_columnNum R ht hs x hxt, cert_jointNum R ht x hxt, cert_columnDen R ht x hxt,
-    R.np_eq hD hc, batchesNum_eq R hbat x hx, gkrShapeNum_eq x hx, rs_length (D := D) R, hx, hxt]
-  subst ht
-  rfl
+  rw [FieldReady.sumFracs, DomainFig.sumFracs, partFracs_eq R hbat hD hc x hx hf]
 
 /-- **The round charges' bounds from the numbers.** -/
-theorem fieldRoundsOk_of (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) (ht : R.cert.nums = t) (x : DomainFig) (hx : x.N = N)
-    (hxt : x.t = t) {num e : ℕ} (h : x.fieldRoundsB num e = true) :
+theorem fieldRoundsOk_of (hbat : ir.batchesB = true)
+    (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d))
+    (x : DomainFig) (hx : x.N = N) (hf : R.cert.fig = x.fig) {num e : ℕ}
+    (h : x.fieldRoundsB num e = true) :
     FieldRoundsOk R x.q num e := by
-  simp only [DomainFig.fieldRoundsB, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hs, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
-  rw [hxt] at hs
-  rw [fieldRoundsOk_iff, cert_testNum R ht hs, cert_columnNum R ht hs x hxt,
-    cert_jointNum R ht x hxt, cert_columnDen R ht x hxt, R.np_eq hD hc, batchesNum_eq R hbat x hx,
-    gkrWidth_eq x hx, rs_length (D := D) R, ← hx]
-  have he : R.cert.exceptions = x.t.exceptions := by rw [hxt, ← ht]; rfl
-  have hn : R.cert.Sh.nrep = x.t.nrep := by rw [hxt, ← ht]; rfl
-  have hnp : x.N.np = ForkReader.npN ir d P D := by rw [hx]; rfl
-  rw [he, hn, ← hnp]
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩
+  simp only [DomainFig.fieldRoundsB, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  refine ⟨?_, ?_⟩
+  · rw [hf]
+    exact h.1
+  · rw [chargeFracs_eq R hbat hD hc x hx hf]
+    exact h.2
 
 /-- **At least two first-stage claims touch** whenever the total exceeds the certified
 bound on passing claims by at least two. -/
@@ -491,30 +551,15 @@ theorem firstStage_touches (hbat : ir.batchesB = true)
   have hn' := hn.trans (claimCount_eq (D := D) R hbat)
   omega
 
-/-- **The descriptor's checked grants give the join's exact largest grant.** -/
-theorem forkJoinGrant_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = N)
-    (h : x.grantsB = true) : forkJoinGrant R x.grants = x.joinGrant := by
-  simp only [DomainFig.grantsB, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
-    decide_eq_true_eq, List.all_eq_true, List.mem_range] at h
-  rw [forkJoinGrant, DomainFig.joinGrant]
-  congr 1
-  apply runGrant_first
-  · intro i hi hlt
-    have hlen : (edgeShapes R.rs).length = (x.N.degrees).length := by
-      rw [edgeShapes, List.length_mapIdx, rs_length (D := D) R, ← hx]
-    rcases h.1 i (by omega) with heq | heq
-    · omega
-    · exact heq
-  · intro hg
-    obtain ⟨hne, htouch⟩ := h.2.resolve_left hg
-    constructor
-    · have hlen : (edgeShapes R.rs).length = (x.N.degrees).length := by
-        rw [edgeShapes, List.length_mapIdx, rs_length (D := D) R, ← hx]
-      intro he
-      simp only [he, List.length_nil] at hlen
-      omega
-    · rw [hx] at htouch
-      exact firstStage_touches R hbat htouch
+/-- **The load figure is the numbers'** (`DomainFig.loadFig`) at numbers whose opening figures are
+the certificate's, whose reader load is the field reader's and whose domain numbers are the domain's
+(`readsNonzeroB_eq`). -/
+theorem loadFig_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = N)
+    (hf : R.cert.fig = x.fig) (hl : ofLoad R.cod.rd.load = x.load) (L : ℕ) :
+    ofLoad (R.loadFig L) = x.loadFig L := by
+  rw [DomainFig.loadFig, ← hf, ← hl, byteLenN_eq, hx, ← readsNonzeroB_eq R hbat]
+  unfold FieldReady.loadFig FieldReady.nonzeroFacet
+  cases R.readsNonzeroB <;> rfl
 
 end Domain
 
@@ -524,115 +569,105 @@ section Domains
 
 open FigCheck
 
-variable {ir : RealizedProgram} {I : Interp} {P : Export.Plan}
+variable {ir : RealizedProgram} {I : Interp} {P : ProofParams}
   (R : ∀ d : Fin ir.domains.length, ir.FieldReady I d P)
-  (x : ℕ → DomainFig) (D : ℕ → PackingDesc)
+  (x : Fin ir.domains.length → DomainFig) (D : ℕ → PackingDesc)
 
-private theorem sum_indexed {n : ℕ} {α : Type} (x : ℕ → α) (f : α → ℕ)
+private theorem sum_indexed {n : ℕ} {α : Type} (x : Fin n → α) (f : α → ℕ)
     (g : Fin n → ℕ) (h : ∀ i, g i = f (x i)) :
-    (∑ i, g i) = (((List.range n).map x).map f).sum := by
-  rw [List.map_map, ← sum_fin_eq_list]
+    (∑ i, g i) = ((List.ofFn x).map f).sum := by
+  rw [List.map_ofFn, List.sum_ofFn]
   exact Finset.sum_congr rfl fun i _ => h i
 
-private theorem sup_indexed {n : ℕ} {α : Type} (x : ℕ → α) (f : α → ℕ)
+private theorem sup_indexed {n : ℕ} {α : Type} (x : Fin n → α) (f : α → ℕ)
     (g : Fin n → ℕ) (h : ∀ i, g i = f (x i)) :
-    (Finset.univ.sup g) = (((List.range n).map x).map f).foldr max 0 := by
-  rw [List.map_map, ← sup_fin_eq_foldr]
+    (Finset.univ.sup g) = ((List.ofFn x).map f).foldr max 0 := by
+  rw [List.map_ofFn, ← sup_fin_eq_foldr_ofFn]
   exact Finset.sup_congr rfl fun i _ => h i
 
 variable (hbat : ir.batchesB = true)
   (hN : ∀ i : Fin ir.domains.length,
     (x i).N = @ForkReader.domainNums ir (CellsReader.ofProgram ir) i P (D i))
-  (ht : ∀ i : Fin ir.domains.length, (R i).cert.nums = (x i).t)
+  (hf : ∀ i : Fin ir.domains.length, (R i).cert.fig = (x i).fig)
 
-include hbat hN in
+include hbat hN hf in
 /-- **The total round count is the descriptor count.** -/
 theorem figRounds_eq :
-    figRounds R = roundsTotal ir ((List.range ir.domains.length).map x) := by
-  rw [figRounds, forkRoundsTotal, roundsTotal, List.length_map, List.length_range]
+    figRounds R = roundsTotal ir (List.ofFn x) := by
+  rw [figRounds, forkRoundsTotal, roundsTotal, List.length_ofFn]
   congr 1
-  exact sum_indexed x _ _ fun i => forkRoundsAt_eq (R i) hbat (x i) (hN i)
+  exact sum_indexed x _ _ fun i => forkRoundsAt_eq (R i) hbat (x i) (hN i) (hf i)
 
-include ht in
+include hf in
 /-- **The largest leaf count is the descriptor count.** -/
-theorem figLeaves_eq : figLeaves R = leaves ((List.range ir.domains.length).map x) := by
+theorem figLeaves_eq : figLeaves R = leaves (List.ofFn x) := by
   rw [figLeaves, leaves]
-  exact sup_indexed x _ _ fun i => sh_N (R i) (ht i)
+  exact sup_indexed x _ _ fun i => congrArg OpeningFig.leaves (hf i)
 
-include ht in
+include hf in
 /-- **The query count is the descriptor count.** -/
-theorem figQueries_eq : figQueries R = queries ((List.range ir.domains.length).map x) := by
+theorem figQueries_eq : figQueries R = queries (List.ofFn x) := by
   rw [figQueries, queries]
-  exact sum_indexed x _ _ fun i => congrArg TableauNums.nreq (ht i)
+  exact sum_indexed x _ _ fun i => congrArg OpeningFig.queries (hf i)
 
-include hbat hN ht in
+include hbat hN hf in
 /-- **The verifier query count is the descriptor count.** -/
-theorem figKq_eq : figKq R = kqN ir ((List.range ir.domains.length).map x) := by
-  rw [figKq, kqN, figRounds_eq R x D hbat hN, figQueries_eq R x ht, figLeaves_eq R x ht,
+theorem figKq_eq :
+    figKq R = kqN ir (List.ofFn x) := by
+  rw [figKq, kqN, figRounds_eq R x D hbat hN hf, figQueries_eq R x hf, figLeaves_eq R x hf,
     Nat.log2_eq_log_two]
   congr 2
   exact sum_indexed x _ _ fun i => (nBranch_eq (D := D i) (R i) hbat).trans
     (congrArg (fun n => n.batches.length + 1) (hN i).symm)
 
-include hbat hN in
+include hbat hN hf in
 /-- **The digest count is the descriptor count.** -/
-theorem figDigests_eq : figDigests R = digestsN ir ((List.range ir.domains.length).map x) := by
-  rw [figDigests, digestsN, figRounds_eq R x D hbat hN, List.length_map, List.length_range]
+theorem figDigests_eq :
+    figDigests R = digestsN ir (List.ofFn x) := by
+  rw [figDigests, digestsN, figRounds_eq R x D hbat hN hf, List.length_ofFn]
   congr 2
   exact sup_indexed x _ _ fun i => (nBranch_eq (D := D i) (R i) hbat).trans
     (congrArg (fun n => n.batches.length + 1) (hN i).symm)
 
-include ht in
+include hf in
 /-- **The total position count is the descriptor count.** -/
-theorem figPos_eq : figPos R = posN ((List.range ir.domains.length).map x) := by
+theorem figPos_eq : figPos R = posN (List.ofFn x) := by
   rw [figPos, posN]
-  exact sum_indexed x _ _ fun i => sh_N (R i) (ht i)
+  exact sum_indexed x _ _ fun i => congrArg OpeningFig.leaves (hf i)
 
-include hbat hN ht in
+include hbat hN hf in
 /-- **The largest round error is the descriptor calculation**, including the phase errors. -/
 theorem figErrorMax_eq
     (hD : ∀ i : Fin ir.domains.length, (R i).Pk.desc (D i) = D i)
-    (hc : ∀ i : Fin ir.domains.length, MasksCover (D i) (ir.planPacking P i))
-    (hs : ∀ i : Fin ir.domains.length, (x i).t.split = true)
+    (hc : ∀ i : Fin ir.domains.length, MasksCover (D i) (P.packingOf i))
     (hq : ∀ i : Fin ir.domains.length, (x i).q = I.specCard (ir.domainField i))
     (src : ℕ → ℕ × ℕ) (e : ℕ) :
-    figErrorMax R src e = errorMaxN ir ((List.range ir.domains.length).map x) I.specCard src e := by
+    figErrorMax R src e = errorMaxN ir (List.ofFn x) I.specCard src e := by
   rw [figErrorMax, errorMaxN]
   congr 1
   · exact sup_indexed x _ _ fun i => by
-      rw [← hq i, chargeFracs_eq (R i) hbat (hD i) (hc i) (ht i) (hs i) (x i) (hN i) rfl]
+      rw [← hq i, chargeFracs_eq (R i) hbat (hD i) (hc i) (x i) (hN i) (hf i)]
       rfl
   · rw [← sup_fin_eq_foldr]
     exact Finset.sup_congr rfl fun i _ => by
       rw [phaseTermsN_eq ir _ _ i, fracSumN_eq, dyadicCeilN_eq]
 
-include hbat hN ht in
+include hbat hN hf in
 /-- **The summed round errors are the descriptor calculation**, including the phase errors. -/
 theorem figErrorSum_eq
     (hD : ∀ i : Fin ir.domains.length, (R i).Pk.desc (D i) = D i)
-    (hc : ∀ i : Fin ir.domains.length, MasksCover (D i) (ir.planPacking P i))
-    (hs : ∀ i : Fin ir.domains.length, (x i).t.split = true)
+    (hc : ∀ i : Fin ir.domains.length, MasksCover (D i) (P.packingOf i))
     (hq : ∀ i : Fin ir.domains.length, (x i).q = I.specCard (ir.domainField i))
     (src : ℕ → ℕ × ℕ) (e : ℕ) :
-    figErrorSum R src e = errorSumN ir ((List.range ir.domains.length).map x) I.specCard src e := by
+    figErrorSum R src e = errorSumN ir (List.ofFn x) I.specCard src e := by
   rw [figErrorSum, errorSumN]
   congr 1
   · exact sum_indexed x _ _ fun i => by
-      rw [← hq i, sumFracs_eq (R i) hbat (hD i) (hc i) (ht i) (hs i) (x i) (hN i) rfl]
+      rw [← hq i, sumFracs_eq (R i) hbat (hD i) (hc i) (x i) (hN i) (hf i)]
       rfl
   · rw [← sum_fin_eq_list]
     exact Finset.sum_congr rfl fun i _ => by
       rw [phaseTermsN_eq ir _ _ i, fracSumN_eq, dyadicCeilN_eq]
-
-include hbat hN in
-/-- **The transcript's largest grant is the largest checked join grant** when its application
-readers grant no bytes. -/
-theorem fieldForkGrant_eq (hg : ∀ i : Fin ir.domains.length, (x i).grantsB = true)
-    {n : ℕ} {Q : GordieHowe.IOP.ProtocolSpec n} (appR : SpecReaders Q) (ha : appR.maxGrant = 0) :
-    ProofSystem.fieldForkGrant R (fun i => (x i).grants) appR =
-      (((List.range ir.domains.length).map x).map (·.joinGrant)).foldr max 0 := by
-  rw [ProofSystem.fieldForkGrant, ha, zero_max]
-  exact sup_indexed x _ _ fun i => forkJoinGrant_eq (R i) hbat (x i) (hN i) (hg i)
 
 end Domains
 

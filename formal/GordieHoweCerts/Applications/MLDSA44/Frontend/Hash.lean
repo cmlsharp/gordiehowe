@@ -17,7 +17,7 @@ ML-DSA-44 proof of possession at the ROM parameters (`hashView`), over the ten K
 (`hashViewCore`, `HashViewCore`: `c̃'` and the SampleInBall stream, permutations `1 … 9`, sound where
 domain `H`'s core holds, `HSatCore`, from the program facts `MldsaHHashCore`) and `μ`'s call
 (`hashViewMu`, `HashViewMu`: permutation `0` and `μ`'s padding, sound where `μ`'s part holds,
-`HSatMu`, from `MldsaHHashMu`). The core reads `μ` only as the bits of value `120`.
+`HSatMu`, from `MldsaHHashMu`). The core reads `μ` only as the bits of `muOut`.
 
 * **the rounds** (`permRelation_of`, `permRelation_core`, `permRelation_mu`): permutation `p`'s round
   `t` is the round relation (`GordieHowe.RealizedProgram.roundRelation_of_shapes` at the decided
@@ -39,122 +39,295 @@ where `tr` is bits (`HashView.mu_out`'s premise).
 
 namespace GordieHowe.MLDSA44
 
-open Generated.MLDSA44.Native.ROMParams.Program
 open GordieHowe.Bits GordieHowe.Keccak GordieHowe.KeccakTrace
 
-/-- **The index map of `c̃'`'s absorbed block `p − 1`** (`p = 2, …, 7`). -/
-def blkIdx (p : ℕ) : RealizedProgram.IndexMap := [idx39, idx40, idx41, idx42, idx43, idx44].getD (p - 2) []
+/-- **The index map of `c̃'`'s absorbed block `p − 1`** (`p = 2, …, 7`: `cTildeBlock1Idx …
+    cTildeBlock6Idx`). -/
+def MldsaNNames.blkIdx {program : RealizedProgram} (N : MldsaNNames program) (p : ℕ) :
+    RealizedProgram.IndexMap :=
+  [N.cTildeBlock1Idx, N.cTildeBlock2Idx, N.cTildeBlock3Idx, N.cTildeBlock4Idx, N.cTildeBlock5Idx,
+    N.cTildeBlock6Idx].getD (p - 2) []
 
 /-- **The program facts of domain `H`'s core SHAKE256 calls** (`MldsaHHashDataCore`, `MldsaHSelect`
-and): the views' kinds and sizes, the inputs of `c̃'`'s and the stream's absorbs (with the index maps
-of the program at the ROM parameters), and the bit views of `μ` (value `120`, `c̃'`'s input) and `w1`.
-A program holding domain `H` without `μ`'s call instantiates it. -/
-class MldsaHHashCore (program : RealizedProgram) : Prop extends MldsaHHashDataCore program, MldsaHSelect program where
+and): the views' kinds and sizes, the inputs of `c̃'`'s and the stream's absorbs and their index
+maps,
+the round table's entries at those inputs and outputs, and the bit views of `μ` (`muOut`, `c̃'`'s
+input) and `w1`. A program holding domain `H` without `μ`'s call instantiates it. -/
+class MldsaHHashCore (program : RealizedProgram) [N : MldsaNNames program] : Prop extends
+    MldsaHHashDataCore program, MldsaHSelect program where
   /-- The kinds of the output views and of the permutation outputs they share words with (generated
   data). -/
-  view_kinds : (program.value 457).kind = .bits 455 idx3 ∧ (program.value 456).kind = .bits 455 idx1 ∧ (program.value 455).kind = .priv ∧ (program.value 554).kind = .bits 504 idx4 ∧ (program.value 505).kind = .bits 504 idx1 ∧ (program.value 504).kind = .priv ∧ (program.value 555).kind = .bits 552 idx4 ∧ (program.value 553).kind = .bits 552 idx1 ∧ (program.value 552).kind = .priv
+  view_kinds : (program.value N.cTildeOut).kind = .bits N.cTildeR167ValueWords N.cTildeOutViewIdx ∧
+      (program.value N.cTildeR167Value).kind = .bits N.cTildeR167ValueWords N.roundWordsViewIdx ∧
+      (program.value N.cTildeR167ValueWords).kind = .priv ∧ (program.value N.sibOutP0).kind = .bits
+      N.sibR23ValueWords N.sibOutViewIdx ∧ (program.value N.sibR23Value).kind = .bits
+      N.sibR23ValueWords N.roundWordsViewIdx ∧ (program.value N.sibR23ValueWords).kind = .priv ∧
+      (program.value N.sibOutP1).kind = .bits N.sibR47ValueWords N.sibOutViewIdx ∧ (program.value
+      N.sibR47Value).kind = .bits N.sibR47ValueWords N.roundWordsViewIdx ∧ (program.value
+      N.sibR47ValueWords).kind = .priv
   /-- Facts of the views' sizes and fields, decided. -/
-  view_facts : (program.value 457).size = 256 ∧ (program.value 456).size = 1600 ∧ (program.value 554).size = 1088 ∧ (program.value 505).size = 1600 ∧ (program.value 555).size = 1088 ∧ (program.value 553).size = 1600 ∧ RealizedProgram.IndexMap.size idx3 = 16 ∧ RealizedProgram.IndexMap.size idx1 = 100 ∧ RealizedProgram.IndexMap.size idx4 = 68 ∧ (∀ v ∈ [457, 456, 554, 505, 555, 553], program.valueField v = 1)
+  view_facts : (program.value N.cTildeOut).size = 256 ∧ (program.value N.cTildeR167Value).size =
+      1600 ∧ (program.value N.sibOutP0).size = 1088 ∧ (program.value N.sibR23Value).size = 1600 ∧
+      (program.value N.sibOutP1).size = 1088 ∧ (program.value N.sibR47Value).size = 1600 ∧
+      RealizedProgram.IndexMap.size N.cTildeOutViewIdx = 16 ∧ RealizedProgram.IndexMap.size
+      N.roundWordsViewIdx = 100 ∧ RealizedProgram.IndexMap.size N.sibOutViewIdx = 68 ∧ (∀ v ∈
+      [N.cTildeOut, N.cTildeR167Value, N.sibOutP0, N.sibR23Value, N.sibOutP1, N.sibR47Value],
+      program.valueField v = 1)
   /-- The shared expressions of the core permutations' inputs (generated data). -/
-  hash_exprs : program.expr 66 = .reindex idx38 (.concat (.reindex idx10 (.reindex idx10 (.concat (.reindex idx12 (.leaf 120)) (.reindex idx37 (.leaf 70))))) (.leaf 40)) ∧ program.expr 67 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.ref 66)) (.leaf 9))) ∧ program.expr 410 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.reindex idx15 (.concat (.reindex idx45 (.reindex idx45 (.leaf 457))) (.leaf 41)))) (.leaf 9))) ∧ program.expr 459 = .reindex idx16 (.reindex idx16 (.leaf 505))
+  hash_exprs : program.expr N.cTildeInput = .reindex N.cTildePaddedIdx (.concat (.reindex
+      N.cTildeMessageIdx (.reindex N.cTildeMessageIdx (.concat (.reindex N.run512Idx (.leaf
+      N.muOut)) (.reindex N.w1RunIdx (.leaf N.w1))))) (.leaf N.cTildeInputPad)) ∧ program.expr
+      N.cTildeAbsorbed0 = .reindex N.keccakStateIdx (.reindex N.keccakStateIdx (.concat (.reindex
+      N.keccakRateIdx (.ref N.cTildeInput)) (.leaf N.zeros512))) ∧ program.expr N.sibAbsorbed =
+      .reindex N.keccakStateIdx (.reindex N.keccakStateIdx (.concat (.reindex N.keccakRateIdx
+      (.reindex N.keccakRateIdx (.concat (.reindex N.run256Idx (.reindex N.run256Idx (.leaf
+      N.cTildeOut))) (.leaf N.sibInputPad)))) (.leaf N.zeros512))) ∧ program.expr N.sibSqueezeInput
+      = .reindex N.keccakStateIdx (.reindex N.keccakStateIdx (.leaf N.sibR23Value))
   /-- The inputs of `c̃'`'s later absorbs: the previous output plus the absorbed block
   (generated data). -/
-  expr_blk : ∀ p : Fin 10, 2 ≤ (p : ℕ) → (p : ℕ) ≤ 7 → program.expr (linRef p 0 - 2) = .reindex idx16 (.add (.reindex idx16 (.leaf (outVal (p - 1) 23))) (.reindex idx16 (.concat (.reindex (blkIdx p) (.ref 66)) (.leaf 9)))) ∧ blkIdx p = ([(1088 * ((p : ℕ) - 1), 1, 1088)] : RealizedProgram.IndexMap)
+  expr_blk : ∀ p : Fin 10, 2 ≤ (p : ℕ) → (p : ℕ) ≤ 7 → program.expr (N.roundInput p) = .reindex
+      N.keccakStateIdx (.add (.reindex N.keccakStateIdx (.leaf (N.outVal (p - 1) 23))) (.reindex
+      N.keccakStateIdx (.concat (.reindex (N.blkIdx p) (.ref N.cTildeInput)) (.leaf N.zeros512)))) ∧
+      N.blkIdx p = ([(1088 * ((p : ℕ) - 1), 1, 1088)] : RealizedProgram.IndexMap)
   /-- Facts of the inputs' sizes and constants, decided. -/
-  hash_sizes : program.exprs.length = 526 ∧ RealizedProgram.IndexMap.size idx12 = 512 ∧ RealizedProgram.IndexMap.size idx13 = 528 ∧ RealizedProgram.IndexMap.size idx14 = 560 ∧ RealizedProgram.IndexMap.size idx15 = 1088 ∧ RealizedProgram.IndexMap.size idx16 = 1600 ∧ RealizedProgram.IndexMap.size idx37 = 6144 ∧ RealizedProgram.IndexMap.size idx10 = 6656 ∧ RealizedProgram.IndexMap.size idx38 = 7616 ∧ RealizedProgram.IndexMap.size idx45 = 256 ∧ (program.value 8).size = 16 ∧ (program.value 9).size = 512 ∧ (program.value 40).size = 960 ∧ (program.value 41).size = 832 ∧ program.constEntries 8 = List.replicate 16 0 ∧ program.constEntries 9 = List.replicate 512 0 ∧ program.constEntries 40 = List.ofFn (fun r : Fin 960 => if (r : ℕ) < 5 ∨ (r : ℕ) = 959 then 1 else 0) ∧ program.constEntries 41 = List.ofFn (fun r : Fin 832 => if (r : ℕ) < 5 ∨ (r : ℕ) = 831 then 1 else 0) ∧ (∀ v ∈ [8, 9, 40, 41], program.isConstant v = true ∧ program.valueField v = 1)
-  /-- The kinds of `μ`'s output, `w1` and `c̃'` (bit views, generated data). -/
-  bit_kinds : (program.value 120).kind = .bits 119 idx2 ∧ (program.value 70).kind = .bits 69 idx0
-  /-- `kind458`. -/
-  kind458 : (program.value 457).kind = .bits 455 idx3
+  hash_sizes : (∀ r ∈ [N.cTildeInput, N.cTildeAbsorbed0, N.sibAbsorbed, N.sibSqueezeInput], (r : ℕ)
+      < program.exprs.length) ∧ RealizedProgram.IndexMap.size N.run512Idx = 512 ∧
+      RealizedProgram.IndexMap.size N.run528Idx = 528 ∧ RealizedProgram.IndexMap.size N.run560Idx =
+      560 ∧ RealizedProgram.IndexMap.size N.keccakRateIdx = 1088 ∧ RealizedProgram.IndexMap.size
+      N.keccakStateIdx = 1600 ∧ RealizedProgram.IndexMap.size N.w1RunIdx = 6144 ∧
+      RealizedProgram.IndexMap.size N.cTildeMessageIdx = 6656 ∧ RealizedProgram.IndexMap.size
+      N.cTildePaddedIdx = 7616 ∧ RealizedProgram.IndexMap.size N.run256Idx = 256 ∧ (program.value
+      N.muPadZeros16).size = 16 ∧ (program.value N.zeros512).size = 512 ∧ (program.value
+      N.cTildeInputPad).size = 960 ∧ (program.value N.sibInputPad).size = 832 ∧ program.constEntries
+      N.muPadZeros16 = List.replicate 16 0 ∧ program.constEntries N.zeros512 = List.replicate 512 0
+      ∧ program.constEntries N.cTildeInputPad = List.ofFn (fun r : Fin 960 => if (r : ℕ) < 5 ∨ (r :
+      ℕ) = 959 then 1 else 0) ∧ program.constEntries N.sibInputPad = List.ofFn (fun r : Fin 832 =>
+      if (r : ℕ) < 5 ∨ (r : ℕ) = 831 then 1 else 0) ∧ (∀ v ∈ [N.muPadZeros16, N.zeros512,
+      N.cTildeInputPad, N.sibInputPad], program.isConstant v = true ∧ program.valueField v = 1)
+  /-- The kinds of `μ`'s output and `w1` (bit views, generated data). -/
+  bit_kinds : (program.value N.muOut).kind = .bits N.muOutWords N.muOutViewIdx ∧ (program.value
+      N.w1).kind = .bits N.w1Words N.w1WordsBitViewIdx
+  /-- The bits of `c̃'`'s output view: the first `16` of its words. -/
+  cTildeOutViewIdx_eq : N.cTildeOutViewIdx = .ofSegs [.run (0, 1, 16)]
+  /-- The bits of a round's output state: its `100` words. -/
+  roundWordsViewIdx_eq : N.roundWordsViewIdx = .ofSegs [.run (0, 1, 100)]
+  /-- The bits of the stream's output views: the first `68` words of the state. -/
+  sibOutViewIdx_eq : N.sibOutViewIdx = .ofSegs [.run (0, 1, 68)]
+  /-- The identity on `512`. -/
+  run512Idx_eq : N.run512Idx = .ofSegs [.run (0, 1, 512)]
+  /-- The identity on `528`. -/
+  run528Idx_eq : N.run528Idx = .ofSegs [.run (0, 1, 528)]
+  /-- The identity on `560`. -/
+  run560Idx_eq : N.run560Idx = .ofSegs [.run (0, 1, 560)]
+  /-- The identity on SHAKE256's rate, `1088`. -/
+  keccakRateIdx_eq : N.keccakRateIdx = .ofSegs [.run (0, 1, 1088)]
+  /-- The identity on the Keccak state, `1600`. -/
+  keccakStateIdx_eq : N.keccakStateIdx = .ofSegs [.run (0, 1, 1600)]
+  /-- The identity on `w1`'s `6144` bits. -/
+  w1RunIdx_eq : N.w1RunIdx = .ofSegs [.run (0, 1, 6144)]
+  /-- The identity on `c̃'`'s message `μ ‖ w1`, `6656`. -/
+  cTildeMessageIdx_eq : N.cTildeMessageIdx = .ofSegs [.run (0, 1, 6656)]
+  /-- The identity on `c̃'`'s padded input, `7616`. -/
+  cTildePaddedIdx_eq : N.cTildePaddedIdx = .ofSegs [.run (0, 1, 7616)]
+  /-- The identity on `256`. -/
+  run256Idx_eq : N.run256Idx = .ofSegs [.run (0, 1, 256)]
+  /-- `c̃'`'s output is the last round's output of its seventh absorb. -/
+  cTildeR167Value_outVal : N.outVal 7 23 = N.cTildeR167Value
+  /-- The stream's absorb ends in `sibR23Value`. -/
+  sibR23Value_outVal : N.outVal 8 23 = N.sibR23Value
+  /-- The stream's squeeze ends in `sibR47Value`. -/
+  sibR47Value_outVal : N.outVal 9 23 = N.sibR47Value
 
 /-- **The program facts of `μ`'s call in domain `H`** (`MldsaHBaseMu` and): the shapes and table
-facts of permutation `0`'s rounds, the shared expressions of its input (`μ`'s buffer `11` and absorbed
-state `12`), and `μ`'s padding's predicates and constants. -/
-class MldsaHHashMu (program : RealizedProgram) : Prop extends MldsaHBaseMu program where
-  /-- The shapes of permutation `0`'s rounds. -/
-  roundShapes : ∀ p : Fin 10, (p : ℕ) = 0 → ∀ t : Fin 24, (program.predicate (roundPred p t)).body.roundShape? = some ⟨1, outVal p t, linRef p t, rcLeaf t, 10, 12, idx23, idx24⟩ ∧ (program.expr (linRef p t)).linShape? = some ⟨roundSrc p t.castSucc, linRef p t - 1, idx18, idx19, idx20, idx21, idx22⟩ ∧ (program.expr (linRef p t - 1)).colShape? = some (roundSrc p t.castSucc, idx17)
-  /-- Permutation `0`'s rounds are source predicates below the table's length, their shared
+facts of permutation `0`'s rounds, the shared expressions of its input (`μ`'s buffer `muBuffer` and
+absorbed state `muAbsorbed`), and `μ`'s padding's predicates, constants and index maps. -/
+class MldsaHHashMu (program : RealizedProgram) [N : MldsaNNames program] : Prop extends MldsaHBaseMu
+    program where
+  /-- The rounds of permutation `0` are `μ`'s predicates. -/
+  muRoundPreds_mu : ∀ t : Fin 24,
+    (N.muPreds.lo : ℕ) ≤ N.roundPred 0 t ∧ N.roundPred 0 t ≤ N.muPreds.hi
+  /-- The shapes of the rounds of permutation `0`. -/
+  roundShapes_mu : ∀ t : Fin 24, (program.predicate (N.roundPred 0 t)).body.roundShape? = some
+      ⟨N.domainH, N.outVal 0 t, N.linRef 0 t, N.rcLeaf t, N.keccakOnesState, N.keccakZerosState,
+      N.keccakChi1Idx, N.keccakChi2Idx⟩ ∧ (program.expr (N.linRef 0 t)).linShape? = some ⟨N.roundSrc
+      0 t.castSucc, N.colRef 0 t, N.keccakLin1Idx, N.keccakLin2Idx, N.keccakLin3Idx,
+      N.keccakLin4Idx, N.keccakLin5Idx⟩ ∧ (program.expr (N.colRef 0 t)).colShape? = some (N.roundSrc
+      0 t.castSucc, N.keccakThetaColSumIdx)
+  /-- The rounds of permutation `0` are source predicates below the table's length, their shared
   expressions below the expressions' length, their outputs of `1600` coordinates. -/
-  round_facts : ∀ p : Fin 10, (p : ℕ) = 0 → ∀ t : Fin 24, roundPred p t < program.predicates.length ∧ program.inSource (program.predicate (roundPred p t)) = true ∧ linRef p t < program.exprs.length ∧ linRef p t - 1 < program.exprs.length ∧ 1600 ≤ (program.value (outVal p t)).size
+  round_facts_mu : ∀ t : Fin 24, N.roundPred 0 t < program.predicates.length ∧ program.inSource
+      (program.predicate (N.roundPred 0 t)) = true ∧ N.linRef 0 t < program.exprs.length ∧ N.colRef
+      0 t < program.exprs.length ∧ 1600 ≤ (program.value (N.outVal 0 t)).size
   /-- The shared expressions of `μ`'s buffer and absorbed state (generated data). -/
-  mu_exprs : program.expr 11 = .reindex idx15 (.concat (.reindex idx13 (.concat (.reindex idx12 (.leaf 66)) (.leaf 8))) (.reindex idx14 (.leaf 67))) ∧ program.expr 12 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.reindex idx15 (.ref 11))) (.leaf 9)))
+  mu_exprs : program.expr N.muBuffer = .reindex N.keccakRateIdx (.concat (.reindex N.run528Idx
+      (.concat (.reindex N.run512Idx (.leaf N.tr)) (.leaf N.muPadZeros16))) (.reindex N.run560Idx
+      (.leaf N.msg))) ∧ program.expr N.muAbsorbed = .reindex N.keccakStateIdx (.reindex
+      N.keccakStateIdx (.concat (.reindex N.keccakRateIdx (.reindex N.keccakRateIdx (.ref
+      N.muBuffer))) (.leaf N.zeros512)))
   /-- `μ`'s padding predicates and shared expressions (generated data). -/
-  pad_exprs : (∃ t, (program.predicate 42).body = .equal 1 (.mul (.reindex idx25 (.leaf 68)) (.add (.reindex idx26 (.leaf 68)) (.reindex idx27 (.leaf 6)))) (.leaf 34) t) ∧ (∃ t, (program.predicate 43).body = .equal 1 (.reindex idx28 (.leaf 68)) (.leaf 35) t) ∧ (∃ t, (program.predicate 44).body = .equal 1 (.add (.reindex idx29 (.leaf 68)) (.leaf 6)) (.leaf 35) t) ∧ (∃ t, (program.predicate 45).body = .equal 1 (.mul (.add (.ref 61) (.leaf 68)) (.add (.ref 62) (.leaf 37))) (.leaf 38) t) ∧ (∃ t, (program.predicate 46).body = .equal 1 (.mul (.add (.ref 61) (.reindex idx32 (.leaf 6))) (.add (.ref 62) (.mul (.reindex idx32 (.ref 64)) (.leaf 39)))) (.leaf 38) t) ∧ (∃ t, (program.predicate 47).body = .equal 1 (.mul (.reindex idx36 (.ref 64)) (.add (.reindex idx12 (.leaf 120)) (.reindex idx12 (.ref 65)))) (.leaf 9) t) ∧ program.expr 61 = .reindex idx30 (.concat (.leaf 6) (.reindex idx26 (.leaf 68))) ∧ program.expr 62 = .apply (.sum 8) (.mul (.reindex idx15 (.reindex idx15 (.ref 11))) (.reindex idx31 (.leaf 36))) ∧ program.expr 63 = .reindex idx33 (.concat (.leaf 6) (.leaf 35)) ∧ program.expr 64 = .add (.reindex idx34 (.ref 63)) (.reindex idx35 (.ref 63)) ∧ program.expr 65 = .reindex idx12 (.leaf 118)
+  pad_exprs : (∃ t, (program.predicate N.muPadMonotonePred).body = .equal N.domainH (.mul (.reindex
+      N.flagsShiftIdx (.leaf N.msgInMessage)) (.add (.reindex N.flagsIdx (.leaf N.msgInMessage))
+      (.reindex N.muPadZeros135Idx (.leaf N.constOneH)))) (.leaf N.muPadMonotoneZeros) t) ∧ (∃ t,
+      (program.predicate N.muPadMaxPred).body = .equal N.domainH (.reindex N.flag98Idx (.leaf
+      N.msgInMessage)) (.leaf N.zeroH) t) ∧ (∃ t, (program.predicate N.muPadMinPred).body = .equal
+      N.domainH (.add (.reindex N.flag65Idx (.leaf N.msgInMessage)) (.leaf N.constOneH)) (.leaf
+      N.zeroH) t) ∧ (∃ t, (program.predicate N.muPadSuffixPred).body = .equal N.domainH (.mul (.add
+      (.ref N.muPadShiftedFlags) (.leaf N.msgInMessage)) (.add (.ref N.muPadPackedBytes) (.leaf
+      N.muPadSuffix))) (.leaf N.muPadZeros136) t) ∧ (∃ t, (program.predicate N.muPadZerosPred).body
+      = .equal N.domainH (.mul (.add (.ref N.muPadShiftedFlags) (.reindex N.byteConstZeroIdx (.leaf
+      N.constOneH))) (.add (.ref N.muPadPackedBytes) (.mul (.reindex N.byteConstZeroIdx (.ref
+      N.muPadSelector)) (.leaf N.muPadFinalBit)))) (.leaf N.muPadZeros136) t) ∧ (∃ t,
+      (program.predicate N.muPadOutputPred).body = .equal N.domainH (.mul (.reindex N.zeros512Idx
+      (.ref N.muPadSelector)) (.add (.reindex N.run512Idx (.leaf N.muOut)) (.reindex N.run512Idx
+      (.ref N.muOutView)))) (.leaf N.zeros512) t) ∧ program.expr N.muPadShiftedFlags = .reindex
+      N.run136Idx (.concat (.leaf N.constOneH) (.reindex N.flagsIdx (.leaf N.msgInMessage))) ∧
+      program.expr N.muPadPackedBytes = .apply (.sum 8) (.mul (.reindex N.keccakRateIdx (.reindex
+      N.keccakRateIdx (.ref N.muBuffer))) (.reindex N.byteBitRepIdx (.leaf N.gf16Basis))) ∧
+      program.expr N.muPadSelectorPair = .reindex N.run2Idx (.concat (.leaf N.constOneH) (.leaf
+      N.zeroH)) ∧ program.expr N.muPadSelector = .add (.reindex N.entry0Idx (.ref
+      N.muPadSelectorPair)) (.reindex N.entry1Idx (.ref N.muPadSelectorPair)) ∧ program.expr
+      N.muOutView = .reindex N.run512Idx (.leaf N.muBlocksR23Value)
   /-- Facts of the flags and the padding's constants, decided. -/
-  pad_facts : (68 < program.values.length ∧ program.IsSourceValue 68 ∧ (program.value 68).typeSource = .node ∧ (program.value 68).type = .bit) ∧ (67 < program.values.length ∧ program.IsSourceValue 67 ∧ (program.value 67).typeSource = .node ∧ (program.value 67).type = .bit) ∧ (program.value 68).size = 136 ∧ (program.value 67).size = 560 ∧ (program.value 6).size = 1 ∧ RealizedProgram.IndexMap.size idx25 = 135 ∧ RealizedProgram.IndexMap.size idx28 = 1 ∧ RealizedProgram.IndexMap.size idx29 = 1 ∧ RealizedProgram.IndexMap.size idx30 = 136 ∧ RealizedProgram.IndexMap.size idx36 = 512 ∧ idx28.entry 0 = 98 ∧ idx29.entry 0 = 65 ∧ idx33.entry 0 = 0 ∧ idx33.entry 1 = 1 ∧ idx34.entry 0 = 0 ∧ idx35.entry 0 = 1 ∧ (program.value 6).size = 1 ∧ program.constEntries 6 = [1] ∧ program.constEntries 35 = [0] ∧ program.constEntries 34 = List.replicate 135 0 ∧ program.constEntries 38 = List.replicate 136 0 ∧ (∀ i < 135, (program.constEntries 37).getD i 0 = RealizedProgram.xorSel 0x1F fun u => (program.constEntries 36).getD u 0) ∧ (∀ i < 135, (program.constEntries 39).getD i 0 = 0) ∧ (program.constEntries 39).getD 135 0 = RealizedProgram.xorSel 0x80 (fun u => (program.constEntries 36).getD u 0) ∧ (∀ v ∈ [6, 34, 35, 37, 38, 39], program.isConstant v = true ∧ program.valueField v = 1) ∧ (∀ q ∈ [42, 43, 44, 45, 46, 47], q < program.predicates.length ∧ program.inSource (program.predicate q) = true)
+  pad_facts : ((N.msgInMessage : ℕ) < program.values.length ∧ program.IsSourceValue N.msgInMessage ∧
+      (program.value N.msgInMessage).typeSource = .node ∧ (program.value N.msgInMessage).type =
+      .bit) ∧ ((N.msg : ℕ) < program.values.length ∧ program.IsSourceValue N.msg ∧ (program.value
+      N.msg).typeSource = .node ∧ (program.value N.msg).type = .bit) ∧ (program.value
+      N.msgInMessage).size = 136 ∧ (program.value N.msg).size = 560 ∧ (program.value
+      N.constOneH).size = 1 ∧ RealizedProgram.IndexMap.size N.flagsShiftIdx = 135 ∧
+      RealizedProgram.IndexMap.size N.flag98Idx = 1 ∧ RealizedProgram.IndexMap.size N.flag65Idx = 1
+      ∧ RealizedProgram.IndexMap.size N.run136Idx = 136 ∧ RealizedProgram.IndexMap.size
+      N.zeros512Idx = 512 ∧ N.flag98Idx.entry 0 = 98 ∧ N.flag65Idx.entry 0 = 65 ∧ N.run2Idx.entry 0
+      = 0 ∧ N.run2Idx.entry 1 = 1 ∧ N.entry0Idx.entry 0 = 0 ∧ N.entry1Idx.entry 0 = 1 ∧
+      (program.value N.constOneH).size = 1 ∧ program.constEntries N.constOneH = [1] ∧
+      program.constEntries N.zeroH = [0] ∧ program.constEntries N.muPadMonotoneZeros =
+      List.replicate 135 0 ∧ program.constEntries N.muPadZeros136 = List.replicate 136 0 ∧ (∀ i <
+      135, (program.constEntries N.muPadSuffix).getD i 0 = RealizedProgram.xorSel 0x1F fun u =>
+      (program.constEntries N.gf16Basis).getD u 0) ∧ (∀ i < 135, (program.constEntries
+      N.muPadFinalBit).getD i 0 = 0) ∧ (program.constEntries N.muPadFinalBit).getD 135 0 =
+      RealizedProgram.xorSel 0x80 (fun u => (program.constEntries N.gf16Basis).getD u 0) ∧ (∀ v ∈
+      [N.constOneH, N.muPadMonotoneZeros, N.zeroH, N.muPadSuffix, N.muPadZeros136, N.muPadFinalBit],
+      program.isConstant v = true ∧ program.valueField v = 1) ∧ (∀ q ∈ [N.muPadMonotonePred,
+      N.muPadMaxPred, N.muPadMinPred, N.muPadSuffixPred, N.muPadZerosPred, N.muPadOutputPred], (q :
+      ℕ) < program.predicates.length ∧ program.inSource (program.predicate q) = true)
+  /-- `μ`'s shared expressions exist. -/
+  muExprs_lt : ∀ r ∈ [N.muBuffer, N.muAbsorbed, N.muPadShiftedFlags, N.muPadPackedBytes,
+      N.muPadSelectorPair,
+    N.muPadSelector, N.muOutView], (r : ℕ) < program.exprs.length
+  /-- The padding's predicates are `μ`'s predicates. -/
+  muPadPreds_mu : ∀ q ∈ [N.muPadMonotonePred, N.muPadMaxPred, N.muPadMinPred, N.muPadSuffixPred,
+      N.muPadZerosPred, N.muPadOutputPred], (N.muPreds.lo : ℕ) ≤ q ∧ (q : ℕ) ≤ N.muPreds.hi
+  /-- The in-message flags are a node-typed value of `μ`'s part. -/
+  msgInMessage_typed : N.msgInMessage ∈ N.hTypedMuValues
+  /-- The message part is a node-typed value of `μ`'s part. -/
+  msg_typed : N.msg ∈ N.hTypedMuValues
+  /-- The flags shifted by one: `i ↦ i + 1` below `135`. -/
+  flagsShiftIdx_eq : N.flagsShiftIdx = .ofSegs [.run (1, 1, 135)]
+  /-- The flags: the identity below `135`. -/
+  flagsIdx_eq : N.flagsIdx = .ofSegs [.run (0, 1, 135)]
+  /-- Entry `0`, `135` times. -/
+  muPadZeros135Idx_eq : N.muPadZeros135Idx = .ofSegs [.run (0, 0, 135)]
+  /-- The identity on `136`. -/
+  run136Idx_eq : N.run136Idx = .ofSegs [.run (0, 1, 136)]
+  /-- The basis position `u` of each of `136` bytes' bits. -/
+  byteBitRepIdx_eq : N.byteBitRepIdx = .ofSegs [.rep [⟨(0, 1, 8), (0, 0, 0)⟩] 136]
+  /-- Entry `0`, `136` times. -/
+  byteConstZeroIdx_eq : N.byteConstZeroIdx = .ofSegs [.run (0, 0, 136)]
+  /-- Entry `0`, `512` times. -/
+  zeros512Idx_eq : N.zeros512Idx = .ofSegs [.run (0, 0, 512)]
+  /-- `μ`'s absorb ends in `muBlocksR23Value`. -/
+  muBlocksR23Value_outVal : N.outVal 0 23 = N.muBlocksR23Value
 
-/-- **The program facts of domain `H`'s three SHAKE256 calls** (`MldsaHHashData`, `MldsaHSelect` and): the views' kinds and sizes, the absorbs' shared expressions (with the index maps of the program at the ROM parameters), and `μ`'s padding's predicates and constants. Each program instantiates it by `decide`. -/
-class MldsaHHash (program : RealizedProgram) : Prop extends MldsaHHashData program, MldsaHSelect program where
-  /-- The kinds of the output views and of the permutation outputs they share words with (generated
-  data). -/
-  view_kinds : (program.value 457).kind = .bits 455 idx3 ∧ (program.value 456).kind = .bits 455 idx1 ∧ (program.value 455).kind = .priv ∧ (program.value 554).kind = .bits 504 idx4 ∧ (program.value 505).kind = .bits 504 idx1 ∧ (program.value 504).kind = .priv ∧ (program.value 555).kind = .bits 552 idx4 ∧ (program.value 553).kind = .bits 552 idx1 ∧ (program.value 552).kind = .priv
-  /-- Facts of the views' sizes and fields, decided. -/
-  view_facts : (program.value 457).size = 256 ∧ (program.value 456).size = 1600 ∧ (program.value 554).size = 1088 ∧ (program.value 505).size = 1600 ∧ (program.value 555).size = 1088 ∧ (program.value 553).size = 1600 ∧ RealizedProgram.IndexMap.size idx3 = 16 ∧ RealizedProgram.IndexMap.size idx1 = 100 ∧ RealizedProgram.IndexMap.size idx4 = 68 ∧ (∀ v ∈ [457, 456, 554, 505, 555, 553], program.valueField v = 1)
-  /-- The shared expressions of the permutations' inputs (generated data). -/
-  hash_exprs : program.expr 11 = .reindex idx15 (.concat (.reindex idx13 (.concat (.reindex idx12 (.leaf 66)) (.leaf 8))) (.reindex idx14 (.leaf 67))) ∧ program.expr 12 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.reindex idx15 (.ref 11))) (.leaf 9))) ∧ program.expr 66 = .reindex idx38 (.concat (.reindex idx10 (.reindex idx10 (.concat (.reindex idx12 (.leaf 120)) (.reindex idx37 (.leaf 70))))) (.leaf 40)) ∧ program.expr 67 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.ref 66)) (.leaf 9))) ∧ program.expr 410 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.reindex idx15 (.concat (.reindex idx45 (.reindex idx45 (.leaf 457))) (.leaf 41)))) (.leaf 9))) ∧ program.expr 459 = .reindex idx16 (.reindex idx16 (.leaf 505))
-  /-- The inputs of `c̃'`'s later absorbs: the previous output plus the absorbed block
-  (generated data). -/
-  expr_blk : ∀ p : Fin 10, 2 ≤ (p : ℕ) → (p : ℕ) ≤ 7 → program.expr (linRef p 0 - 2) = .reindex idx16 (.add (.reindex idx16 (.leaf (outVal (p - 1) 23))) (.reindex idx16 (.concat (.reindex (blkIdx p) (.ref 66)) (.leaf 9)))) ∧ blkIdx p = ([(1088 * ((p : ℕ) - 1), 1, 1088)] : RealizedProgram.IndexMap)
-  /-- Facts of the inputs' sizes and constants, decided. -/
-  hash_sizes : program.exprs.length = 526 ∧ RealizedProgram.IndexMap.size idx12 = 512 ∧ RealizedProgram.IndexMap.size idx13 = 528 ∧ RealizedProgram.IndexMap.size idx14 = 560 ∧ RealizedProgram.IndexMap.size idx15 = 1088 ∧ RealizedProgram.IndexMap.size idx16 = 1600 ∧ RealizedProgram.IndexMap.size idx37 = 6144 ∧ RealizedProgram.IndexMap.size idx10 = 6656 ∧ RealizedProgram.IndexMap.size idx38 = 7616 ∧ RealizedProgram.IndexMap.size idx45 = 256 ∧ (program.value 8).size = 16 ∧ (program.value 9).size = 512 ∧ (program.value 40).size = 960 ∧ (program.value 41).size = 832 ∧ program.constEntries 8 = List.replicate 16 0 ∧ program.constEntries 9 = List.replicate 512 0 ∧ program.constEntries 40 = List.ofFn (fun r : Fin 960 => if (r : ℕ) < 5 ∨ (r : ℕ) = 959 then 1 else 0) ∧ program.constEntries 41 = List.ofFn (fun r : Fin 832 => if (r : ℕ) < 5 ∨ (r : ℕ) = 831 then 1 else 0) ∧ (∀ v ∈ [8, 9, 40, 41], program.isConstant v = true ∧ program.valueField v = 1)
-  /-- `μ`'s padding predicates and shared expressions (generated data). -/
-  pad_exprs : (∃ t, (program.predicate 42).body = .equal 1 (.mul (.reindex idx25 (.leaf 68)) (.add (.reindex idx26 (.leaf 68)) (.reindex idx27 (.leaf 6)))) (.leaf 34) t) ∧ (∃ t, (program.predicate 43).body = .equal 1 (.reindex idx28 (.leaf 68)) (.leaf 35) t) ∧ (∃ t, (program.predicate 44).body = .equal 1 (.add (.reindex idx29 (.leaf 68)) (.leaf 6)) (.leaf 35) t) ∧ (∃ t, (program.predicate 45).body = .equal 1 (.mul (.add (.ref 61) (.leaf 68)) (.add (.ref 62) (.leaf 37))) (.leaf 38) t) ∧ (∃ t, (program.predicate 46).body = .equal 1 (.mul (.add (.ref 61) (.reindex idx32 (.leaf 6))) (.add (.ref 62) (.mul (.reindex idx32 (.ref 64)) (.leaf 39)))) (.leaf 38) t) ∧ (∃ t, (program.predicate 47).body = .equal 1 (.mul (.reindex idx36 (.ref 64)) (.add (.reindex idx12 (.leaf 120)) (.reindex idx12 (.ref 65)))) (.leaf 9) t) ∧ program.expr 61 = .reindex idx30 (.concat (.leaf 6) (.reindex idx26 (.leaf 68))) ∧ program.expr 62 = .apply (.sum 8) (.mul (.reindex idx15 (.reindex idx15 (.ref 11))) (.reindex idx31 (.leaf 36))) ∧ program.expr 63 = .reindex idx33 (.concat (.leaf 6) (.leaf 35)) ∧ program.expr 64 = .add (.reindex idx34 (.ref 63)) (.reindex idx35 (.ref 63)) ∧ program.expr 65 = .reindex idx12 (.leaf 118)
-  /-- Facts of the flags and the padding's constants, decided. -/
-  pad_facts : (68 < program.values.length ∧ program.IsSourceValue 68 ∧ (program.value 68).typeSource = .node ∧ (program.value 68).type = .bit) ∧ (67 < program.values.length ∧ program.IsSourceValue 67 ∧ (program.value 67).typeSource = .node ∧ (program.value 67).type = .bit) ∧ (program.value 68).size = 136 ∧ (program.value 67).size = 560 ∧ (program.value 6).size = 1 ∧ RealizedProgram.IndexMap.size idx25 = 135 ∧ RealizedProgram.IndexMap.size idx28 = 1 ∧ RealizedProgram.IndexMap.size idx29 = 1 ∧ RealizedProgram.IndexMap.size idx30 = 136 ∧ RealizedProgram.IndexMap.size idx36 = 512 ∧ idx28.entry 0 = 98 ∧ idx29.entry 0 = 65 ∧ idx33.entry 0 = 0 ∧ idx33.entry 1 = 1 ∧ idx34.entry 0 = 0 ∧ idx35.entry 0 = 1 ∧ (program.value 6).size = 1 ∧ program.constEntries 6 = [1] ∧ program.constEntries 35 = [0] ∧ program.constEntries 34 = List.replicate 135 0 ∧ program.constEntries 38 = List.replicate 136 0 ∧ (∀ i < 135, (program.constEntries 37).getD i 0 = RealizedProgram.xorSel 0x1F fun u => (program.constEntries 36).getD u 0) ∧ (∀ i < 135, (program.constEntries 39).getD i 0 = 0) ∧ (program.constEntries 39).getD 135 0 = RealizedProgram.xorSel 0x80 (fun u => (program.constEntries 36).getD u 0) ∧ (∀ v ∈ [6, 34, 35, 37, 38, 39], program.isConstant v = true ∧ program.valueField v = 1) ∧ (∀ q ∈ [42, 43, 44, 45, 46, 47], q < program.predicates.length ∧ program.inSource (program.predicate q) = true)
-  /-- The kinds of `μ`'s output, `w1` and `c̃'` (bit views, generated data). -/
-  bit_kinds : (program.value 120).kind = .bits 119 idx2 ∧ (program.value 70).kind = .bits 69 idx0
-  /-- `kind458`. -/
-  kind458 : (program.value 457).kind = .bits 455 idx3
+/-- **The program facts of domain `H`'s three SHAKE256 calls** (`MldsaHHashData`, `MldsaHHashCore`,
+`MldsaHHashMu`). Each program instantiates it from its generated facts. -/
+class MldsaHHash (program : RealizedProgram) [N : MldsaNNames program] : Prop
+    extends MldsaHHashData program, MldsaHHashCore program, MldsaHHashMu program
+
+section ROM
+
+open Generated.MLDSA44.Native.ROMParams Program
+open Native.ROMParams Generated.MLDSA44.Native.ROMParams.Names
 
 /-- The native program at the ROM parameters has these facts. -/
 instance : MldsaHHash program where
-  view_kinds := ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2ec_5ftilde_2eout_kind, Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2ec_5ftilde_2er167_2evalue_kind, Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2ec_5ftilde_2er167_2evalue_2ewords_kind, Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2esib_2eout_2ep0_kind, Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2esib_2er23_2evalue_kind, Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2esib_2er23_2evalue_2ewords_kind, Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2esib_2eout_2ep1_kind, Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2esib_2er47_2evalue_kind, Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2esib_2er47_2evalue_2ewords_kind⟩
+  predsMu := MldsaHBaseMu.predsMu
+  typedMu := MldsaHBaseMu.typedMu
+  view_kinds := ⟨ShapeFacts.value_h2c_2ec_5ftilde_2eout_kind,
+      ShapeFacts.value_h2c_2ec_5ftilde_2er167_2evalue_kind,
+      ShapeFacts.value_h2c_2ec_5ftilde_2er167_2evalue_2ewords_kind,
+      ShapeFacts.value_h2c_2esib_2eout_2ep0_kind, ShapeFacts.value_h2c_2esib_2er23_2evalue_kind,
+      ShapeFacts.value_h2c_2esib_2er23_2evalue_2ewords_kind,
+      ShapeFacts.value_h2c_2esib_2eout_2ep1_kind, ShapeFacts.value_h2c_2esib_2er47_2evalue_kind,
+      ShapeFacts.value_h2c_2esib_2er47_2evalue_2ewords_kind⟩
   view_facts := by
+    simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
     shape_decide
-  hash_exprs := ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2emu_2epadding_2esuffix_2eshape_2eleft_2esecond_2efirst_2eshared_2efirst_2efirst_2efirst_2efirst_eq, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2emu_2eblocks_2er0_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_eq, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2ec_5ftilde_2er0_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_2efirst_eq, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2ec_5ftilde_2er0_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_eq, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2esib_2er0_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_eq, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2esib_2er24_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_eq⟩
+  hash_exprs := ⟨ShapeFacts.expr_h2c_2ec_5ftilde_2er0_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_2efirst_eq, ShapeFacts.expr_h2c_2ec_5ftilde_2er0_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_eq, ShapeFacts.expr_h2c_2esib_2er0_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_eq, ShapeFacts.expr_h2c_2esib_2er24_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_eq⟩
   expr_blk := fun
     | ⟨0, _⟩, h, _ => absurd h (by simp)
     | ⟨1, _⟩, h, _ => absurd h (by simp)
-    | ⟨2, _⟩, _, _ => ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2ec_5ftilde_2er24_2eshape_2eabsorbed_eq, by simp only [Fin.val_mk]; decide +kernel⟩
-    | ⟨3, _⟩, _, _ => ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2ec_5ftilde_2er48_2eshape_2eabsorbed_eq, by simp only [Fin.val_mk]; decide +kernel⟩
-    | ⟨4, _⟩, _, _ => ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2ec_5ftilde_2er72_2eshape_2eabsorbed_eq, by simp only [Fin.val_mk]; decide +kernel⟩
-    | ⟨5, _⟩, _, _ => ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2ec_5ftilde_2er96_2eshape_2eabsorbed_eq, by simp only [Fin.val_mk]; decide +kernel⟩
-    | ⟨6, _⟩, _, _ => ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2ec_5ftilde_2er120_2eshape_2eabsorbed_eq, by simp only [Fin.val_mk]; decide +kernel⟩
-    | ⟨7, _⟩, _, _ => ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2ec_5ftilde_2er144_2eshape_2eabsorbed_eq, by simp only [Fin.val_mk]; decide +kernel⟩
+    | ⟨2, _⟩, _, _ => ⟨ShapeFacts.expr_h2c_2ec_5ftilde_2er24_2eshape_2eabsorbed_eq,
+        by simp only [Fin.val_mk]; decide +kernel⟩
+    | ⟨3, _⟩, _, _ => ⟨ShapeFacts.expr_h2c_2ec_5ftilde_2er48_2eshape_2eabsorbed_eq,
+        by simp only [Fin.val_mk]; decide +kernel⟩
+    | ⟨4, _⟩, _, _ => ⟨ShapeFacts.expr_h2c_2ec_5ftilde_2er72_2eshape_2eabsorbed_eq,
+        by simp only [Fin.val_mk]; decide +kernel⟩
+    | ⟨5, _⟩, _, _ => ⟨ShapeFacts.expr_h2c_2ec_5ftilde_2er96_2eshape_2eabsorbed_eq,
+        by simp only [Fin.val_mk]; decide +kernel⟩
+    | ⟨6, _⟩, _, _ => ⟨ShapeFacts.expr_h2c_2ec_5ftilde_2er120_2eshape_2eabsorbed_eq,
+        by simp only [Fin.val_mk]; decide +kernel⟩
+    | ⟨7, _⟩, _, _ => ⟨ShapeFacts.expr_h2c_2ec_5ftilde_2er144_2eshape_2eabsorbed_eq,
+        by simp only [Fin.val_mk]; decide +kernel⟩
     | ⟨8, _⟩, _, h => absurd h (by simp)
     | ⟨9, _⟩, _, h => absurd h (by simp)
   hash_sizes := by
+    simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
     shape_decide
-  pad_exprs := ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.predicate_h2c_2emu_2epadding_2emonotone_body, Generated.MLDSA44.Native.ROMParams.ShapeFacts.predicate_h2c_2emu_2epadding_2emax_body, Generated.MLDSA44.Native.ROMParams.ShapeFacts.predicate_h2c_2emu_2epadding_2emin_body, Generated.MLDSA44.Native.ROMParams.ShapeFacts.predicate_h2c_2emu_2epadding_2esuffix_body, Generated.MLDSA44.Native.ROMParams.ShapeFacts.predicate_h2c_2emu_2epadding_2ezeros_body, Generated.MLDSA44.Native.ROMParams.ShapeFacts.predicate_h2c_2emu_2epadding_2eoutput_body, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2emu_2epadding_2esuffix_2eshape_2eleft_2efirst_2efirst_eq, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2emu_2epadding_2esuffix_2eshape_2eleft_2esecond_2efirst_eq, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2emu_2epadding_2eoutput_2eshape_2eleft_2efirst_2efirst_2eshared_2efirst_2efirst_eq, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2emu_2epadding_2eoutput_2eshape_2eleft_2efirst_2efirst_eq, Generated.MLDSA44.Native.ROMParams.ShapeFacts.expr_h2c_2emu_2epadding_2eoutput_2eshape_2eleft_2esecond_2esecond_2efirst_eq⟩
+  bit_kinds := ⟨ShapeFacts.value_h2c_2emu_2eout_kind, ShapeFacts.value_w1_kind⟩
+  cTildeOutViewIdx_eq := rfl
+  roundWordsViewIdx_eq := rfl
+  sibOutViewIdx_eq := rfl
+  run512Idx_eq := rfl
+  run528Idx_eq := rfl
+  run560Idx_eq := rfl
+  keccakRateIdx_eq := rfl
+  keccakStateIdx_eq := rfl
+  w1RunIdx_eq := rfl
+  cTildeMessageIdx_eq := rfl
+  cTildePaddedIdx_eq := rfl
+  run256Idx_eq := rfl
+  cTildeR167Value_outVal := rfl
+  sibR23Value_outVal := rfl
+  sibR47Value_outVal := rfl
+  mu_exprs := ⟨ShapeFacts.expr_h2c_2emu_2epadding_2esuffix_2eshape_2eleft_2esecond_2efirst_2eshared_2efirst_2efirst_2efirst_2efirst_eq, ShapeFacts.expr_h2c_2emu_2eblocks_2er0_2eshape_2eleft_2esecond_2efirst_2efirst_2eshared_2efirst_2efirst_2efirst_eq⟩
+  pad_exprs := ⟨ShapeFacts.predicate_h2c_2emu_2epadding_2emonotone_body, ShapeFacts.predicate_h2c_2emu_2epadding_2emax_body, ShapeFacts.predicate_h2c_2emu_2epadding_2emin_body, ShapeFacts.predicate_h2c_2emu_2epadding_2esuffix_body, ShapeFacts.predicate_h2c_2emu_2epadding_2ezeros_body, ShapeFacts.predicate_h2c_2emu_2epadding_2eoutput_body, ShapeFacts.expr_h2c_2emu_2epadding_2esuffix_2eshape_2eleft_2efirst_2efirst_eq, ShapeFacts.expr_h2c_2emu_2epadding_2esuffix_2eshape_2eleft_2esecond_2efirst_eq, ShapeFacts.expr_h2c_2emu_2epadding_2eoutput_2eshape_2eleft_2efirst_2efirst_2eshared_2efirst_2efirst_eq, ShapeFacts.expr_h2c_2emu_2epadding_2eoutput_2eshape_2eleft_2efirst_2efirst_eq, ShapeFacts.expr_h2c_2emu_2epadding_2eoutput_2eshape_2eleft_2esecond_2esecond_2efirst_eq⟩
   pad_facts := by
+    simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
     shape_decide
-  bit_kinds := ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2emu_2eout_kind, Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_w1_kind⟩
-  kind458 := Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_h2c_2ec_5ftilde_2eout_kind
+  muExprs_lt := by
+    simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
+    shape_decide
+  muPadPreds_mu := by
+    simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
+    decide
+  msgInMessage_typed := by decide
+  msg_typed := by decide
+  flagsShiftIdx_eq := rfl
+  flagsIdx_eq := rfl
+  muPadZeros135Idx_eq := rfl
+  run136Idx_eq := rfl
+  byteBitRepIdx_eq := rfl
+  byteConstZeroIdx_eq := rfl
+  zeros512Idx_eq := rfl
+  muBlocksR23Value_outVal := rfl
 
-
-/-- A program with domain `H`'s SHAKE256 calls has its core's facts. -/
-instance {program : RealizedProgram} [h : MldsaHHash program] : MldsaHHashCore program where
-  view_kinds := h.view_kinds
-  view_facts := h.view_facts
-  hash_exprs := h.hash_exprs.2.2
-  expr_blk := h.expr_blk
-  hash_sizes := h.hash_sizes
-  bit_kinds := h.bit_kinds
-  kind458 := h.kind458
-
-/-- A program with domain `H`'s SHAKE256 calls has `μ`'s call's facts. -/
-instance {program : RealizedProgram} [h : MldsaHHash program] : MldsaHHashMu program where
-  roundShapes p _ t := h.roundShapes p t
-  round_facts p _ t := h.round_facts p t
-  mu_exprs := ⟨h.hash_exprs.1, h.hash_exprs.2.1⟩
-  pad_exprs := h.pad_exprs
-  pad_facts := h.pad_facts
+end ROM
 
 set_option linter.unusedSectionVars false
 
 section Core
 
-variable {program : RealizedProgram} [MldsaHHashCore program] {F0 FH : RealizedProgram.FieldInterp} [HField FH]
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaHHashCore program] {F0 FH :
+    RealizedProgram.FieldInterp} [HField FH]
   [MldsaHConstsSelect program FH]
 
 set_option hygiene false in
@@ -251,8 +424,8 @@ theorem stateOf_congr {K : Type*} {f g : ℕ → K} (h : ∀ j < 1600, f j = g j
 
 /-! ## The rounds -/
 
-instance charP_domainH : CharP (interp (program.domainField 1)).K 2 := by
-  rw [MldsaHCross.domainField1 (program := program)]
+instance charP_domainH : CharP (interp (program.domainField N.domainH)).K 2 := by
+  rw [MldsaHCross.domainH_field (program := program)]
   exact HField.charTwo
 
 /-- A `0`/`1` entry decodes to itself in domain `H`'s field. -/
@@ -265,21 +438,21 @@ theorem decode_bitH (c : Prop) [Decidable c] : (interp 1).decode (if c then 1 el
     exact HField.decode_zero
 
 theorem evalE_ones (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 1 (.leaf 10) j = 1 := by
+    program.evalE (program.reader e) 1 (.leaf N.keccakOnesState) j = 1 := by
   rw [RealizedProgram.evalE_leaf_of_isConstant e (const_states (program := program)).2.2.1,
     RealizedProgram.constRead_of_valueField (const_states (program := program)).2.2.2.2.1, (const_states (program := program)).1,
     List.getD_eq_getElem?_getD, List.getElem?_replicate, if_pos hj, Option.getD_some]
   exact HField.decode_one
 
 theorem evalE_zeros (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 1 (.leaf 12) j = 0 := by
+    program.evalE (program.reader e) 1 (.leaf N.keccakZerosState) j = 0 := by
   rw [RealizedProgram.evalE_leaf_of_isConstant e (const_states (program := program)).2.2.2.1,
     RealizedProgram.constRead_of_valueField (const_states (program := program)).2.2.2.2.2.1, (const_states (program := program)).2.1,
     List.getD_eq_getElem?_getD, List.getElem?_replicate, if_pos hj, Option.getD_some]
   exact HField.decode_zero
 
 theorem evalE_rc (e : program.Env interp) (t : Fin 24) (x y : Fin 5) (z : Fin 64) :
-    program.evalE (program.reader e) 1 (.leaf (rcLeaf t)) (RealizedProgram.keccakIdx x y z) =
+    program.evalE (program.reader e) 1 (.leaf (N.rcLeaf t)) (RealizedProgram.keccakIdx x y z) =
       iotaVec t (x, y, z) := by
   obtain ⟨hent, hc, hf⟩ := (const_rc (program := program)) t
   rw [RealizedProgram.evalE_leaf_of_isConstant e hc, RealizedProgram.constRead_of_valueField hf, hent,
@@ -302,29 +475,38 @@ theorem evalE_rc (e : program.Env interp) (t : Fin 24) (x y : Fin 5) (z : Fin 64
   rw [decode_bitH]
   exact if_congr hiff rfl rfl
 
-/-- **The states of permutation `p`** (`roundSrc`), read in domain `H`'s field. -/
+/-- **The states of permutation `p`** (`N.roundSrc`), read in domain `H`'s field. -/
 def permStates (e : program.Env interp) (p : Fin 10) (t : Fin 25) :
     State (interp 1).K :=
-  RealizedProgram.stateOf (program.evalE (program.reader e) 1 (roundSrc p t).expr)
+  RealizedProgram.stateOf (program.evalE (program.reader e) 1 (N.roundSrc p t).expr)
 
 /-- **A permutation's round relations hold** where its round predicates hold, at its rounds' shapes
 and table facts (`RealizedProgram.roundRelation_of_shapes`). -/
 theorem permRelation_of {e : program.Env interp} {p : Fin 10}
-    (hsh : ∀ t : Fin 24, (program.predicate (roundPred p t)).body.roundShape? = some ⟨1, outVal p t, linRef p t, rcLeaf t, 10, 12, idx23, idx24⟩ ∧ (program.expr (linRef p t)).linShape? = some ⟨roundSrc p t.castSucc, linRef p t - 1, idx18, idx19, idx20, idx21, idx22⟩ ∧ (program.expr (linRef p t - 1)).colShape? = some (roundSrc p t.castSucc, idx17))
-    (hfacts : ∀ t : Fin 24, roundPred p t < program.predicates.length ∧ program.inSource (program.predicate (roundPred p t)) = true ∧ linRef p t < program.exprs.length ∧ linRef p t - 1 < program.exprs.length ∧ 1600 ≤ (program.value (outVal p t)).size)
-    (hh : ∀ t : Fin 24, program.HoldsAt e (program.predicate (roundPred p t)).body) :
+    (hsh : ∀ t : Fin 24, (program.predicate (N.roundPred p t)).body.roundShape? = some ⟨N.domainH,
+        N.outVal p t, N.linRef p t, N.rcLeaf t, N.keccakOnesState, N.keccakZerosState,
+        N.keccakChi1Idx, N.keccakChi2Idx⟩ ∧ (program.expr (N.linRef p t)).linShape? = some
+        ⟨N.roundSrc p t.castSucc, N.colRef p t, N.keccakLin1Idx, N.keccakLin2Idx, N.keccakLin3Idx,
+        N.keccakLin4Idx, N.keccakLin5Idx⟩ ∧ (program.expr (N.colRef p t)).colShape? = some
+        (N.roundSrc p t.castSucc, N.keccakThetaColSumIdx))
+    (hfacts : ∀ t : Fin 24, N.roundPred p t < program.predicates.length ∧ program.inSource
+        (program.predicate (N.roundPred p t)) = true ∧ N.linRef p t < program.exprs.length ∧
+        N.colRef p t < program.exprs.length ∧ 1600 ≤ (program.value (N.outVal p t)).size)
+    (hh : ∀ t : Fin 24, program.HoldsAt e (program.predicate (N.roundPred p t)).body) :
     PermRelation (permStates e p) := by
   intro t
   obtain ⟨hb, hlin, hcol⟩ := hsh t
   obtain ⟨-, -, hL, hC, hsize⟩ := hfacts t
   have h := hh t
-  have key : ∀ D, program.domainField 1 = D →
-      (∀ j < 1600, program.evalE (program.reader e) D (.leaf 10) j = 1) →
-      (∀ j < 1600, program.evalE (program.reader e) D (.leaf 12) j = 0) →
-      (∀ x y z, program.evalE (program.reader e) D (.leaf (rcLeaf t)) (RealizedProgram.keccakIdx x y z) =
+  have key : ∀ D, program.domainField N.domainH = D →
+      (∀ j < 1600, program.evalE (program.reader e) D (.leaf N.keccakOnesState) j = 1) →
+      (∀ j < 1600, program.evalE (program.reader e) D (.leaf N.keccakZerosState) j = 0) →
+      (∀ x y z, program.evalE (program.reader e) D (.leaf (N.rcLeaf t)) (RealizedProgram.keccakIdx x
+          y z) =
         iotaVec t (x, y, z)) →
-      RoundRelation t (RealizedProgram.stateOf (program.evalE (program.reader e) D (roundSrc p t.castSucc).expr))
-        (RealizedProgram.stateOf (program.evalE (program.reader e) D (.leaf (outVal p t)))) := by
+      RoundRelation t (RealizedProgram.stateOf (program.evalE (program.reader e) D (N.roundSrc p
+          t.castSucc).expr))
+        (RealizedProgram.stateOf (program.evalE (program.reader e) D (.leaf (N.outVal p t)))) := by
     intro D hD hones hzeros hrc
     subst hD
     have h1 := @RealizedProgram.roundRelation_of_shapes program interp MldsaHCross.refsOrdered (program.reader e)
@@ -333,10 +515,10 @@ theorem permRelation_of {e : program.Env interp} {p : Fin 10}
     have h3 := h2 hzeros
     have h4 := h3 hrc
     exact h4 h
-  have hrel := key 1 MldsaHCross.domainField1 (fun j hj => evalE_ones e hj)
+  have hrel := key 1 MldsaHCross.domainH_field (fun j hj => evalE_ones e hj)
     (fun j hj => evalE_zeros e hj) (evalE_rc e t)
-  have hout : roundSrc p t.succ = .leaf (outVal p t) := by
-    unfold roundSrc
+  have hout : N.roundSrc p t.succ = .leaf (N.outVal p t) := by
+    unfold MldsaNNames.roundSrc
     rw [if_neg (by simp)]
     simp
   unfold permStates
@@ -349,20 +531,21 @@ theorem permRelation_of {e : program.Env interp} {p : Fin 10}
 theorem permRelation_core {e : program.Env interp} (hs : HSatCore e) (p : Fin 10) (hp : (p : ℕ) ≠ 0) :
     PermRelation (permStates e p) :=
   permRelation_of (roundShapes_core p hp) (round_facts_core p hp)
-    fun t => hs.preds _ (roundPred_ge_core p hp t) (roundPred_le p t)
+    fun t => hs.preds _ (roundPred_core p hp t).1 (roundPred_core p hp t).2
 
 /-- **The output state of permutation `p`** is its last round's output value. -/
 theorem permStates_last (e : program.Env interp) (p : Fin 10) :
     permStates e p (Fin.last 24) =
-      RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.leaf (outVal p 23))) := by
-  unfold permStates roundSrc
+      RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.leaf (N.outVal p 23))) := by
+  unfold permStates MldsaNNames.roundSrc
   simp [RealizedProgram.StateSrc.expr]
 
 /-- **The input state of permutation `p`** is the shared expression two before its first linear
 part. -/
 theorem permStates_zero (e : program.Env interp) (p : Fin 10) :
-    permStates e p 0 = RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.ref (linRef p 0 - 2))) := by
-  unfold permStates roundSrc
+    permStates e p 0 = RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.ref
+        (N.roundInput p))) := by
+  unfold permStates MldsaNNames.roundSrc
   simp [RealizedProgram.StateSrc.expr]
 
 /-! ## The output views -/
@@ -374,25 +557,18 @@ theorem castElt_ofBool {a b : ℕ} (h : a = b) (c : Bool) :
   exact RealizedProgram.castElt_self _
 
 /-- **An index map of one run of step `1`** reads `a + t` below its count. -/
-theorem entry_run_one {m : RealizedProgram.IndexMap} {a n : ℕ} (h : m = [(a, 1, n)]) {t : ℕ} (ht : t < n) :
+theorem entry_run_one {m : RealizedProgram.IndexMap} {a n : ℕ} (h : m = .ofSegs [.run (a, 1, n)]) {t
+    : ℕ} (ht : t < n) :
     m.entry t = a + t := by
   rw [h]
   exact RealizedProgram.IndexMap.entry_step_one ht
 
 /-- **An index map of one run of step `0`** reads `a` below its count. -/
-theorem entry_run_zero {m : RealizedProgram.IndexMap} {a n : ℕ} (h : m = [(a, 0, n)]) {t : ℕ} (ht : t < n) :
+theorem entry_run_zero {m : RealizedProgram.IndexMap} {a n : ℕ} (h : m = .ofSegs [.run (a, 0, n)])
+    {t : ℕ} (ht : t < n) :
     m.entry t = a := by
   rw [h]
   exact RealizedProgram.IndexMap.entry_step_zero ht
-
-/-- The kinds of the output views and of the permutation outputs they share words with (generated
-data). -/
-theorem view_kinds : (program.value 457).kind = .bits 455 idx3 ∧ (program.value 456).kind = .bits 455 idx1 ∧ (program.value 455).kind = .priv ∧ (program.value 554).kind = .bits 504 idx4 ∧ (program.value 505).kind = .bits 504 idx1 ∧ (program.value 504).kind = .priv ∧ (program.value 555).kind = .bits 552 idx4 ∧ (program.value 553).kind = .bits 552 idx1 ∧ (program.value 552).kind = .priv :=
-  MldsaHHashCore.view_kinds
-
-/-- Facts of the views' sizes and fields, decided. -/
-theorem view_facts : (program.value 457).size = 256 ∧ (program.value 456).size = 1600 ∧ (program.value 554).size = 1088 ∧ (program.value 505).size = 1600 ∧ (program.value 555).size = 1088 ∧ (program.value 553).size = 1600 ∧ RealizedProgram.IndexMap.size idx3 = 16 ∧ RealizedProgram.IndexMap.size idx1 = 100 ∧ RealizedProgram.IndexMap.size idx4 = 68 ∧ (∀ v ∈ [457, 456, 554, 505, 555, 553], program.valueField v = 1) :=
-  MldsaHHashCore.view_facts
 
 /-- **Two bit views of the same words** read alike where their selections agree. -/
 theorem reader_view_eq (e : program.Env interp) {v v' w : ℕ} {s s' : RealizedProgram.IndexMap}
@@ -406,78 +582,69 @@ theorem reader_view_eq (e : program.Env interp) {v v' w : ℕ} {s s' : RealizedP
   rw [RealizedProgram.evalE_leaf, RealizedProgram.evalE_leaf, RealizedProgram.reader_of_bits_of_priv e hk hw,
     RealizedProgram.reader_of_bits_of_priv e hk' hw, castElt_ofBool hf, castElt_ofBool hf', hsz, hsz', hs]
 
-theorem evalE_458 (e : program.Env interp) {j : ℕ} (hj : j < 256) :
-    program.evalE (program.reader e) 1 (.leaf 457) j =
-      program.evalE (program.reader e) 1 (.leaf 456) j := by
-  obtain ⟨k1, k2, k3, -⟩ := (view_kinds (program := program))
-  obtain ⟨s1, s2, -, -, -, -, i3, i1, -, hf⟩ := (view_facts (program := program))
-  refine reader_view_eq e k1 k2 k3 (hf 457 (by simp)) (hf 456 (by simp)) (by rw [s1, i3])
+theorem evalE_cTildeOut (e : program.Env interp) {j : ℕ} (hj : j < 256) :
+    program.evalE (program.reader e) 1 (.leaf N.cTildeOut) j =
+      program.evalE (program.reader e) 1 (.leaf N.cTildeR167Value) j := by
+  obtain ⟨k1, k2, k3, -⟩ := (MldsaHHashCore.view_kinds (program := program))
+  obtain ⟨s1, s2, -, -, -, -, i3, i1, -, hf⟩ := (MldsaHHashCore.view_facts (program := program))
+  refine reader_view_eq e k1 k2 k3 (hf N.cTildeOut (by simp)) (hf N.cTildeR167Value (by simp))
+      (by rw [s1, i3])
     (by rw [s2, i1]) ?_
-  rw [entry_run_one (m := idx3) (a := 0) (n := 16) rfl (by omega),
-    entry_run_one (m := idx1) (a := 0) (n := 100) rfl (by omega)]
+  rw [entry_run_one (MldsaHHashCore.cTildeOutViewIdx_eq (program := program)) (by omega),
+    entry_run_one (MldsaHHashCore.roundWordsViewIdx_eq (program := program)) (by omega)]
 
-theorem evalE_555 (e : program.Env interp) {j : ℕ} (hj : j < 1088) :
-    program.evalE (program.reader e) 1 (.leaf 554) j =
-      program.evalE (program.reader e) 1 (.leaf 505) j := by
-  obtain ⟨-, -, -, k1, k2, k3, -⟩ := (view_kinds (program := program))
-  obtain ⟨-, -, s1, s2, -, -, -, i1, i4, hf⟩ := (view_facts (program := program))
-  refine reader_view_eq e k1 k2 k3 (hf 554 (by simp)) (hf 505 (by simp)) (by rw [s1, i4])
+theorem evalE_sibOutP0 (e : program.Env interp) {j : ℕ} (hj : j < 1088) :
+    program.evalE (program.reader e) 1 (.leaf N.sibOutP0) j =
+      program.evalE (program.reader e) 1 (.leaf N.sibR23Value) j := by
+  obtain ⟨-, -, -, k1, k2, k3, -⟩ := (MldsaHHashCore.view_kinds (program := program))
+  obtain ⟨-, -, s1, s2, -, -, -, i1, i4, hf⟩ := (MldsaHHashCore.view_facts (program := program))
+  refine reader_view_eq e k1 k2 k3 (hf N.sibOutP0 (by simp)) (hf N.sibR23Value (by simp))
+      (by rw [s1, i4])
     (by rw [s2, i1]) ?_
-  rw [entry_run_one (m := idx4) (a := 0) (n := 68) rfl (by omega),
-    entry_run_one (m := idx1) (a := 0) (n := 100) rfl (by omega)]
+  rw [entry_run_one (MldsaHHashCore.sibOutViewIdx_eq (program := program)) (by omega),
+    entry_run_one (MldsaHHashCore.roundWordsViewIdx_eq (program := program)) (by omega)]
 
-theorem evalE_556 (e : program.Env interp) {j : ℕ} (hj : j < 1088) :
-    program.evalE (program.reader e) 1 (.leaf 555) j =
-      program.evalE (program.reader e) 1 (.leaf 553) j := by
-  obtain ⟨-, -, -, -, -, -, k1, k2, k3⟩ := (view_kinds (program := program))
-  obtain ⟨-, -, -, -, s1, s2, -, i1, i4, hf⟩ := (view_facts (program := program))
-  refine reader_view_eq e k1 k2 k3 (hf 555 (by simp)) (hf 553 (by simp)) (by rw [s1, i4])
+theorem evalE_sibOutP1 (e : program.Env interp) {j : ℕ} (hj : j < 1088) :
+    program.evalE (program.reader e) 1 (.leaf N.sibOutP1) j =
+      program.evalE (program.reader e) 1 (.leaf N.sibR47Value) j := by
+  obtain ⟨-, -, -, -, -, -, k1, k2, k3⟩ := (MldsaHHashCore.view_kinds (program := program))
+  obtain ⟨-, -, -, -, s1, s2, -, i1, i4, hf⟩ := (MldsaHHashCore.view_facts (program := program))
+  refine reader_view_eq e k1 k2 k3 (hf N.sibOutP1 (by simp)) (hf N.sibR47Value (by simp))
+      (by rw [s1, i4])
     (by rw [s2, i1]) ?_
-  rw [entry_run_one (m := idx4) (a := 0) (n := 68) rfl (by omega),
-    entry_run_one (m := idx1) (a := 0) (n := 100) rfl (by omega)]
+  rw [entry_run_one (MldsaHHashCore.sibOutViewIdx_eq (program := program)) (by omega),
+    entry_run_one (MldsaHHashCore.roundWordsViewIdx_eq (program := program)) (by omega)]
 
 /-! ## The permutations' inputs -/
 
-theorem idx13_id {t : ℕ} (ht : t < 512) : idx12.entry t = t :=
-  (entry_run_one (m := idx12) (a := 0) (n := 512) rfl ht).trans (Nat.zero_add t)
+theorem run512Idx_entry {t : ℕ} (ht : t < 512) : N.run512Idx.entry t = t :=
+  (entry_run_one (MldsaHHashCore.run512Idx_eq (program := program)) ht).trans (Nat.zero_add t)
 
-theorem idx14_id {t : ℕ} (ht : t < 528) : idx13.entry t = t :=
-  (entry_run_one (m := idx13) (a := 0) (n := 528) rfl ht).trans (Nat.zero_add t)
+theorem run528Idx_entry {t : ℕ} (ht : t < 528) : N.run528Idx.entry t = t :=
+  (entry_run_one (MldsaHHashCore.run528Idx_eq (program := program)) ht).trans (Nat.zero_add t)
 
-theorem idx15_id {t : ℕ} (ht : t < 560) : idx14.entry t = t :=
-  (entry_run_one (m := idx14) (a := 0) (n := 560) rfl ht).trans (Nat.zero_add t)
+theorem run560Idx_entry {t : ℕ} (ht : t < 560) : N.run560Idx.entry t = t :=
+  (entry_run_one (MldsaHHashCore.run560Idx_eq (program := program)) ht).trans (Nat.zero_add t)
 
-theorem idx16_id {t : ℕ} (ht : t < 1088) : idx15.entry t = t :=
-  (entry_run_one (m := idx15) (a := 0) (n := 1088) rfl ht).trans (Nat.zero_add t)
+theorem keccakRateIdx_entry {t : ℕ} (ht : t < 1088) : N.keccakRateIdx.entry t = t :=
+  (entry_run_one (MldsaHHashCore.keccakRateIdx_eq (program := program)) ht).trans (Nat.zero_add t)
 
-theorem idx17_id {t : ℕ} (ht : t < 1600) : idx16.entry t = t :=
-  (entry_run_one (m := idx16) (a := 0) (n := 1600) rfl ht).trans (Nat.zero_add t)
+theorem keccakStateIdx_entry {t : ℕ} (ht : t < 1600) : N.keccakStateIdx.entry t = t :=
+  (entry_run_one (MldsaHHashCore.keccakStateIdx_eq (program := program)) ht).trans (Nat.zero_add t)
 
-theorem idx38_id {t : ℕ} (ht : t < 6144) : idx37.entry t = t :=
-  (entry_run_one (m := idx37) (a := 0) (n := 6144) rfl ht).trans (Nat.zero_add t)
+theorem w1RunIdx_entry {t : ℕ} (ht : t < 6144) : N.w1RunIdx.entry t = t :=
+  (entry_run_one (MldsaHHashCore.w1RunIdx_eq (program := program)) ht).trans (Nat.zero_add t)
 
-theorem idx39_id {t : ℕ} (ht : t < 6656) : idx10.entry t = t :=
-  (entry_run_one (m := idx10) (a := 0) (n := 6656) rfl ht).trans (Nat.zero_add t)
+theorem cTildeMessageIdx_entry {t : ℕ} (ht : t < 6656) : N.cTildeMessageIdx.entry t = t :=
+  (entry_run_one (MldsaHHashCore.cTildeMessageIdx_eq (program := program)) ht).trans (Nat.zero_add
+      t)
 
-theorem idx40_id {t : ℕ} (ht : t < 7616) : idx38.entry t = t :=
-  (entry_run_one (m := idx38) (a := 0) (n := 7616) rfl ht).trans (Nat.zero_add t)
+theorem cTildePaddedIdx_entry {t : ℕ} (ht : t < 7616) : N.cTildePaddedIdx.entry t = t :=
+  (entry_run_one (MldsaHHashCore.cTildePaddedIdx_eq (program := program)) ht).trans (Nat.zero_add t)
 
-theorem idx47_id {t : ℕ} (ht : t < 256) : idx45.entry t = t :=
-  (entry_run_one (m := idx45) (a := 0) (n := 256) rfl ht).trans (Nat.zero_add t)
+theorem MldsaHHashCore.run256Idx_entry {t : ℕ} (ht : t < 256) : N.run256Idx.entry t = t :=
+  (entry_run_one (MldsaHHashCore.run256Idx_eq (program := program)) ht).trans (Nat.zero_add t)
 
-/-- The shared expressions of the core permutations' inputs (generated data). -/
-theorem hash_exprs_core : program.expr 66 = .reindex idx38 (.concat (.reindex idx10 (.reindex idx10 (.concat (.reindex idx12 (.leaf 120)) (.reindex idx37 (.leaf 70))))) (.leaf 40)) ∧ program.expr 67 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.ref 66)) (.leaf 9))) ∧ program.expr 410 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.reindex idx15 (.concat (.reindex idx45 (.reindex idx45 (.leaf 457))) (.leaf 41)))) (.leaf 9))) ∧ program.expr 459 = .reindex idx16 (.reindex idx16 (.leaf 505)) :=
-  MldsaHHashCore.hash_exprs
-
-
-/-- The inputs of `c̃'`'s later absorbs: the previous output plus the absorbed block
-(generated data). -/
-theorem expr_blk : ∀ p : Fin 10, 2 ≤ (p : ℕ) → (p : ℕ) ≤ 7 → program.expr (linRef p 0 - 2) = .reindex idx16 (.add (.reindex idx16 (.leaf (outVal (p - 1) 23))) (.reindex idx16 (.concat (.reindex (blkIdx p) (.ref 66)) (.leaf 9)))) ∧ blkIdx p = ([(1088 * ((p : ℕ) - 1), 1, 1088)] : RealizedProgram.IndexMap) :=
-  MldsaHHashCore.expr_blk
-
-/-- Facts of the inputs' sizes and constants, decided. -/
-theorem hash_sizes : program.exprs.length = 526 ∧ RealizedProgram.IndexMap.size idx12 = 512 ∧ RealizedProgram.IndexMap.size idx13 = 528 ∧ RealizedProgram.IndexMap.size idx14 = 560 ∧ RealizedProgram.IndexMap.size idx15 = 1088 ∧ RealizedProgram.IndexMap.size idx16 = 1600 ∧ RealizedProgram.IndexMap.size idx37 = 6144 ∧ RealizedProgram.IndexMap.size idx10 = 6656 ∧ RealizedProgram.IndexMap.size idx38 = 7616 ∧ RealizedProgram.IndexMap.size idx45 = 256 ∧ (program.value 8).size = 16 ∧ (program.value 9).size = 512 ∧ (program.value 40).size = 960 ∧ (program.value 41).size = 832 ∧ program.constEntries 8 = List.replicate 16 0 ∧ program.constEntries 9 = List.replicate 512 0 ∧ program.constEntries 40 = List.ofFn (fun r : Fin 960 => if (r : ℕ) < 5 ∨ (r : ℕ) = 959 then 1 else 0) ∧ program.constEntries 41 = List.ofFn (fun r : Fin 832 => if (r : ℕ) < 5 ∨ (r : ℕ) = 831 then 1 else 0) ∧ (∀ v ∈ [8, 9, 40, 41], program.isConstant v = true ∧ program.valueField v = 1) :=
-  MldsaHHashCore.hash_sizes
 
 /-- A constant of `H` that is all zeros reads `0`. -/
 theorem evalE_zeroConst (e : program.Env interp) {v n : ℕ} (hc : program.isConstant v = true)
@@ -496,86 +663,105 @@ theorem evalE_bitConst (e : program.Env interp) {v n : ℕ} (hc : program.isCons
     List.getElem_ofFn]
   exact decode_bitH _
 
-/-- **`c̃'`'s padded input** (`ref 66`): `μ`'s `512` bits, `w1`'s `6144`, the padding's `960`. -/
-theorem evalE_ref66 (e : program.Env interp) {j : ℕ} (hj : j < 7616) :
-    program.evalE (program.reader e) 1 (.ref 66) j =
-      if j < 512 then program.evalE (program.reader e) 1 (.leaf 120) j
-      else if j < 6656 then program.evalE (program.reader e) 1 (.leaf 70) (j - 512)
+/-- **`c̃'`'s padded input** (`cTildeInput`): `μ`'s `512` bits, `w1`'s `6144`, the padding's `960`.
+    -/
+theorem evalE_cTildeInput (e : program.Env interp) {j : ℕ} (hj : j < 7616) :
+    program.evalE (program.reader e) 1 (.ref N.cTildeInput) j =
+      if j < 512 then program.evalE (program.reader e) 1 (.leaf N.muOut) j
+      else if j < 6656 then program.evalE (program.reader e) 1 (.leaf N.w1) (j - 512)
       else if j - 6656 < 5 ∨ j - 6656 = 959 then 1 else 0 := by
-  obtain ⟨hlen, s13, -, -, -, -, -, s39, -, -, -, -, -, -, -, -, e41, -, hc⟩ := (hash_sizes (program := program))
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by omega), (hash_exprs_core (program := program)).1, RealizedProgram.evalE_reindex,
-    idx40_id hj, RealizedProgram.evalE_concat, RealizedProgram.exprLen_reindex, s39]
+  obtain ⟨hlen, s13, -, -, -, -, -, s39, -, -, -, -, -, -, -, -, e41, -, hc⟩ :=
+      (MldsaHHashCore.hash_sizes (program := program))
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (hlen _ (by simp)),
+      (MldsaHHashCore.hash_exprs (program := program)).1, RealizedProgram.evalE_reindex,
+    cTildePaddedIdx_entry hj, RealizedProgram.evalE_concat, RealizedProgram.exprLen_reindex, s39]
   by_cases h1 : j < 6656
-  · rw [if_pos h1, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, idx39_id h1, idx39_id h1,
+  · rw [if_pos h1, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex,
+      cTildeMessageIdx_entry h1, cTildeMessageIdx_entry h1,
       RealizedProgram.evalE_concat, RealizedProgram.exprLen_reindex, s13]
     by_cases h2 : j < 512
-    · rw [if_pos h2, if_pos h2, RealizedProgram.evalE_reindex, idx13_id h2]
-    · rw [if_neg h2, if_neg h2, if_pos h1, RealizedProgram.evalE_reindex, idx38_id (by omega)]
+    · rw [if_pos h2, if_pos h2, RealizedProgram.evalE_reindex, run512Idx_entry h2]
+    · rw [if_neg h2, if_neg h2, if_pos h1, RealizedProgram.evalE_reindex, w1RunIdx_entry (by omega)]
   · rw [if_neg h1, if_neg (by omega), if_neg h1,
-      evalE_bitConst e (hc 40 (by simp)).1 (hc 40 (by simp)).2 e41 (by omega)]
+      evalE_bitConst e (hc N.cTildeInputPad (by simp)).1 (hc N.cTildeInputPad (by simp)).2 e41
+          (by omega)]
 
-/-- **`c̃'`'s first absorbed state** (`ref 67`): block `0` of the padded input, then zeros. -/
-theorem evalE_ref67 (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 1 (.ref 67) j =
-      if j < 1088 then program.evalE (program.reader e) 1 (.ref 66) j else 0 := by
-  obtain ⟨hlen, -, -, -, s16, -, -, -, -, -, -, -, -, -, -, e10, -, -, hc⟩ := (hash_sizes (program := program))
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by omega), (hash_exprs_core (program := program)).2.1, RealizedProgram.evalE_reindex,
-    RealizedProgram.evalE_reindex, idx17_id hj, idx17_id hj, RealizedProgram.evalE_concat,
+/-- **`c̃'`'s first absorbed state** (`cTildeAbsorbed0`): block `0` of the padded input, then zeros.
+    -/
+theorem evalE_cTildeAbsorbed0 (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
+    program.evalE (program.reader e) 1 (.ref N.cTildeAbsorbed0) j =
+      if j < 1088 then program.evalE (program.reader e) 1 (.ref N.cTildeInput) j else 0 := by
+  obtain ⟨hlen, -, -, -, s16, -, -, -, -, -, -, -, -, -, -, e10, -, -, hc⟩ :=
+      (MldsaHHashCore.hash_sizes (program := program))
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (hlen _ (by simp)),
+      (MldsaHHashCore.hash_exprs (program := program)).2.1, RealizedProgram.evalE_reindex,
+    RealizedProgram.evalE_reindex, keccakStateIdx_entry hj, keccakStateIdx_entry hj,
+        RealizedProgram.evalE_concat,
     RealizedProgram.exprLen_reindex, s16]
   split_ifs with h
-  · rw [RealizedProgram.evalE_reindex, idx16_id h]
-  · exact evalE_zeroConst e (hc 9 (by simp)).1 (hc 9 (by simp)).2 e10 _
+  · rw [RealizedProgram.evalE_reindex, keccakRateIdx_entry h]
+  · exact evalE_zeroConst e (hc N.zeros512 (by simp)).1 (hc N.zeros512 (by simp)).2 e10 _
 
 /-- **`c̃'`'s later absorbed states** (permutations `2 … 7`): the previous output plus block
 `p − 1` of the padded input. -/
 theorem evalE_blk (e : program.Env interp) {p : Fin 10} (h2 : 2 ≤ (p : ℕ)) (h7 : (p : ℕ) ≤ 7)
     {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 1 (.ref (linRef p 0 - 2)) j =
-      program.evalE (program.reader e) 1 (.leaf (outVal (p - 1) 23)) j +
-        if j < 1088 then program.evalE (program.reader e) 1 (.ref 66) (1088 * (p - 1) + j)
+    program.evalE (program.reader e) 1 (.ref (N.roundInput p)) j =
+      program.evalE (program.reader e) 1 (.leaf (N.outVal (p - 1) 23)) j +
+        if j < 1088 then program.evalE (program.reader e) 1 (.ref N.cTildeInput) (1088 * (p - 1) +
+            j)
         else 0 := by
-  obtain ⟨hlen, -, -, -, -, -, -, -, -, -, -, -, -, -, -, e10, -, -, hc⟩ := (hash_sizes (program := program))
-  obtain ⟨hex, hb⟩ := (expr_blk (program := program)) p h2 h7
-  have hl : linRef p 0 - 2 < program.exprs.length := by
-    rw [hlen]
-    unfold linRef
-    simp only [Fin.val_zero, show (p : ℕ) ≠ 0 by omega, if_false]
-    omega
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ hl, hex, RealizedProgram.evalE_reindex, idx17_id hj,
-    RealizedProgram.evalE_add, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, idx17_id hj,
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, e10, -, -, hc⟩ := (MldsaHHashCore.hash_sizes
+      (program := program))
+  obtain ⟨hex, hb⟩ := (MldsaHHashCore.expr_blk (program := program)) p h2 h7
+  have hl : N.roundInput p < program.exprs.length :=
+    RealizedProgram.expr_lt_of_ne_default (by rw [hex]; intro h; cases h)
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ hl, hex, RealizedProgram.evalE_reindex,
+      keccakStateIdx_entry hj,
+    RealizedProgram.evalE_add, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex,
+        keccakStateIdx_entry hj,
     RealizedProgram.evalE_concat, RealizedProgram.exprLen_reindex, hb, RealizedProgram.IndexMap.size_single]
   split_ifs with h
   · rw [RealizedProgram.evalE_reindex, RealizedProgram.IndexMap.entry_step_one h]
-  · rw [evalE_zeroConst e (hc 9 (by simp)).1 (hc 9 (by simp)).2 e10]
+  · rw [evalE_zeroConst e (hc N.zeros512 (by simp)).1 (hc N.zeros512 (by simp)).2 e10]
 
-/-- **The stream's absorbed state** (`ref 410`): `c̃'`'s `256` bits, the padding's `832`, then
+/-- **The stream's absorbed state** (`sibAbsorbed`): `c̃'`'s `256` bits, the padding's `832`, then
 zeros. -/
-theorem evalE_ref410 (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 1 (.ref 410) j =
+theorem evalE_sibAbsorbed (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
+    program.evalE (program.reader e) 1 (.ref N.sibAbsorbed) j =
       if j < 1088 then
-        (if j < 256 then program.evalE (program.reader e) 1 (.leaf 457) j
+        (if j < 256 then program.evalE (program.reader e) 1 (.leaf N.cTildeOut) j
         else if j - 256 < 5 ∨ j - 256 = 831 then 1 else 0)
       else 0 := by
-  obtain ⟨hlen, -, -, -, s16, -, -, -, -, s47, -, -, -, -, -, e10, -, e42, hc⟩ := (hash_sizes (program := program))
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by omega), (hash_exprs_core (program := program)).2.2.1, RealizedProgram.evalE_reindex,
-    RealizedProgram.evalE_reindex, idx17_id hj, idx17_id hj, RealizedProgram.evalE_concat,
+  obtain ⟨hlen, -, -, -, s16, -, -, -, -, s47, -, -, -, -, -, e10, -, e42, hc⟩ :=
+      (MldsaHHashCore.hash_sizes (program := program))
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (hlen _ (by simp)),
+      (MldsaHHashCore.hash_exprs (program := program)).2.2.1, RealizedProgram.evalE_reindex,
+    RealizedProgram.evalE_reindex, keccakStateIdx_entry hj, keccakStateIdx_entry hj,
+        RealizedProgram.evalE_concat,
     RealizedProgram.exprLen_reindex, s16]
   by_cases h : j < 1088
-  · rw [if_pos h, if_pos h, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, idx16_id h, idx16_id h,
+  · rw [if_pos h, if_pos h, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex,
+      keccakRateIdx_entry h, keccakRateIdx_entry h,
       RealizedProgram.evalE_concat, RealizedProgram.exprLen_reindex, s47]
     by_cases h' : j < 256
-    · rw [if_pos h', if_pos h', RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, idx47_id h',
-        idx47_id h']
+    · rw [if_pos h', if_pos h', RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex,
+        MldsaHHashCore.run256Idx_entry h',
+        MldsaHHashCore.run256Idx_entry h']
     · rw [if_neg h', if_neg h',
-        evalE_bitConst e (hc 41 (by simp)).1 (hc 41 (by simp)).2 e42 (by omega)]
-  · rw [if_neg h, if_neg h, evalE_zeroConst e (hc 9 (by simp)).1 (hc 9 (by simp)).2 e10]
+        evalE_bitConst e (hc N.sibInputPad (by simp)).1 (hc N.sibInputPad (by simp)).2 e42
+            (by omega)]
+  · rw [if_neg h, if_neg h, evalE_zeroConst e (hc N.zeros512 (by simp)).1 (hc N.zeros512
+      (by simp)).2 e10]
 
-/-- **The stream's squeeze reads the absorb's output** (`ref 459`). -/
-theorem evalE_ref459 (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 1 (.ref 459) j =
-      program.evalE (program.reader e) 1 (.leaf 505) j := by
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by rw [(hash_sizes (program := program)).1]; omega), (hash_exprs_core (program := program)).2.2.2,
-    RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, idx17_id hj, idx17_id hj]
+/-- **The stream's squeeze reads the absorb's output** (`sibSqueezeInput`). -/
+theorem evalE_sibSqueezeInput (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
+    program.evalE (program.reader e) 1 (.ref N.sibSqueezeInput) j =
+      program.evalE (program.reader e) 1 (.leaf N.sibR23Value) j := by
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ ((MldsaHHashCore.hash_sizes (program :=
+      program)).1 _ (by simp)), (MldsaHHashCore.hash_exprs (program := program)).2.2.2,
+    RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, keccakStateIdx_entry hj,
+        keccakStateIdx_entry hj]
 
 /-! ## `c̃'`'s call -/
 
@@ -591,10 +777,6 @@ theorem constBit_1F {K : Type*} [Field K] {b : ℕ} (hb : b < 8) :
 theorem constBit_80 {K : Type*} [Field K] {b : ℕ} (hb : b < 8) :
     constBit (K := K) 0x80 b = if b = 7 then 1 else 0 := by
   interval_cases b <;> simp [constBit]
-
-/-- The kinds of `μ`'s output, `w1` and `c̃'` (bit views, generated data). -/
-theorem bit_kinds : (program.value 120).kind = .bits 119 idx2 ∧ (program.value 70).kind = .bits 69 idx0 :=
-  MldsaHHashCore.bit_kinds
 
 theorem leaf_bool (e : program.Env interp) {v w : ℕ} {sel : RealizedProgram.IndexMap}
     (hk : (program.value v).kind = .bits w sel) (i : ℕ) :
@@ -631,14 +813,14 @@ theorem absorbBlocks_ct : Shake256.absorbBlocks Shake256.SpongeSpec.shake256 (64
 
 theorem numBlocks_ct : Shake256.numBlocks Shake256.SpongeSpec.shake256 (64 + 768) 32 = 7 := rfl
 
-/-- **`c̃'`'s padded block `k`** is block `k` of `ref 66`. -/
+/-- **`c̃'`'s padded block `k`** is block `k` of `cTildeInput`. -/
 theorem paddedByte_ct (e : program.Env interp) {k : ℕ} (hk : k < 7)
     (i : Fin Shake256.SpongeSpec.shake256.rate) (b : Fin 8) :
     Shake256.paddedByte Shake256.SpongeSpec.shake256 (ctInput e) k i b =
-      program.evalE (program.reader e) 1 (.ref 66) (1088 * k + (8 * i + b)) := by
+      program.evalE (program.reader e) 1 (.ref N.cTildeInput) (1088 * k + (8 * i + b)) := by
   have hi : (i : ℕ) < 136 := i.isLt
   have hb := b.isLt
-  rw [paddedByte_bit, absorbBlocks_ct, evalE_ref66 e (by omega)]
+  rw [paddedByte_bit, absorbBlocks_ct, evalE_cTildeInput e (by omega)]
   simp only [ctInput, muBits, w1HBits, constBit_1F hb, constBit_80 hb]
   split_ifs <;> (try simp only [add_zero, zero_add]) <;> first
     | omega
@@ -646,7 +828,7 @@ theorem paddedByte_ct (e : program.Env interp) {k : ℕ} (hk : k < 7)
 
 /-- **`c̃'`'s output states**: permutation `k + 1`'s last round output. -/
 def ctFin (e : program.Env interp) (k : ℕ) : State (interp 1).K :=
-  RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.leaf (outVal (k + 1) 23)))
+  RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.leaf (N.outVal (k + 1) 23)))
 
 /-- **`c̃'`'s permutation `k + 1` reads block `k` of the padded input** xored into the previous
 output (the zero state for `k = 0`). -/
@@ -656,10 +838,12 @@ theorem absorbed_ct (e : program.Env interp) {k : ℕ} (hk : k < 7) :
       (Shake256.paddedByte Shake256.SpongeSpec.shake256 (ctInput e) k) := by
   rcases Nat.eq_zero_or_pos k with rfl | hk0
   · rw [show Shake256.priorOf (n := 7) (fun j => ctFin e j) 0 = RealizedProgram.stateOf (fun _ => 0) from rfl,
-      xorinBlock_stateOf _ (fun j => program.evalE (program.reader e) 1 (.ref 66) (1088 * 0 + j))
+      xorinBlock_stateOf _ (fun j => program.evalE (program.reader e) 1 (.ref N.cTildeInput) (1088 *
+          0 + j))
         _ (fun i b => (paddedByte_ct e hk i b).trans rfl), permStates_zero]
     refine stateOf_congr fun j hj => ?_
-    rw [show linRef ⟨0 + 1, by omega⟩ 0 - 2 = 67 from rfl, evalE_ref67 e hj]
+    rw [show N.roundInput ⟨0 + 1, by omega⟩ = N.cTildeAbsorbed0 from N.roundInput_cTilde0,
+        evalE_cTildeAbsorbed0 e hj]
     split_ifs
     · rw [zero_add, Nat.mul_zero, Nat.zero_add]
     · rfl
@@ -667,7 +851,7 @@ theorem absorbed_ct (e : program.Env interp) {k : ℕ} (hk : k < 7) :
       unfold Shake256.priorOf
       rw [dif_pos ⟨hk0, by omega⟩]
     rw [hp, ctFin, xorinBlock_stateOf _
-        (fun j => program.evalE (program.reader e) 1 (.ref 66) (1088 * k + j)) _
+        (fun j => program.evalE (program.reader e) 1 (.ref N.cTildeInput) (1088 * k + j)) _
         (fun i b => (paddedByte_ct e hk i b).trans rfl), permStates_zero]
     refine stateOf_congr fun j hj => ?_
     rw [evalE_blk e (p := ⟨k + 1, by omega⟩) (by simp; omega) (by simp; omega) hj]
@@ -680,8 +864,8 @@ theorem ctInput_bool (e : program.Env interp) (i : Fin (64 + 768)) : AllBool (ct
   fun u => by
     simp only [ctInput]
     split_ifs
-    · exact leaf_bool e (bit_kinds (program := program)).1 _
-    · exact leaf_bool e (bit_kinds (program := program)).2 _
+    · exact leaf_bool e (MldsaHHashCore.bit_kinds (program := program)).1 _
+    · exact leaf_bool e (MldsaHHashCore.bit_kinds (program := program)).2 _
 
 /-- **`c̃'`'s hash soundness** (`Shake256.squeezeOut_sound` at the seven absorbs). -/
 theorem ctOut_sound {e : program.Env interp} (hs : HSatCore e) (o : Fin 32) :
@@ -712,10 +896,10 @@ theorem ctOut_eq (e : program.Env interp) (o : Fin 32) :
   have ho := o.isLt
   have hj := j.isLt
   rw [squeezeOut_stateOf (fin := ctFin e)
-    (fun k i => program.evalE (program.reader e) 1 (.leaf (outVal (k + 1) 23)) i)
+    (fun k i => program.evalE (program.reader e) 1 (.leaf (N.outVal (k + 1) 23)) i)
     (fun _ => rfl) o j (by rw [numBlocks_ct, absorbBlocks_ct]; omega)]
   rw [absorbBlocks_ct, Nat.mod_eq_of_lt (by omega), show 7 - 1 + (o : ℕ) / 136 + 1 = 7 by omega,
-    show outVal 7 23 = 456 from rfl, ← evalE_458 e (by omega)]
+    MldsaHHashCore.cTildeR167Value_outVal, ← evalE_cTildeOut e (by omega)]
   rfl
 
 /-- **The SHAKE256 call of `c̃'`** (`SpongeView`): `μ ‖ w1`, the output read off the seventh
@@ -729,22 +913,24 @@ def cTildeSponge : HSpongeCore program F0 FH 32 where
 
 /-! ## The SampleInBall stream's call -/
 
-theorem kind458 : (program.value 457).kind = .bits 455 idx3 :=
-  MldsaHHashCore.kind458
+/-- `c̃'`'s output view's kind. -/
+theorem cTildeOut_kind : (program.value N.cTildeOut).kind = .bits N.cTildeR167ValueWords
+    N.cTildeOutViewIdx :=
+  (MldsaHHashCore.view_kinds (program := program)).1
 
 theorem absorbBlocks_sib : Shake256.absorbBlocks Shake256.SpongeSpec.shake256 32 = 1 := rfl
 
 theorem numBlocks_sib : Shake256.numBlocks Shake256.SpongeSpec.shake256 32 272 = 2 := rfl
 
-/-- **The stream's padded block** is `ref 410`. -/
+/-- **The stream's padded block** is `sibAbsorbed`. -/
 theorem paddedByte_sib (e : program.Env interp) (i : Fin Shake256.SpongeSpec.shake256.rate)
     (b : Fin 8) :
     Shake256.paddedByte Shake256.SpongeSpec.shake256
         (Falcon512.HashCircuit.byteWires (cTildeBits (program.reader e))) 0 i b =
-      program.evalE (program.reader e) 1 (.ref 410) (8 * i + b) := by
+      program.evalE (program.reader e) 1 (.ref N.sibAbsorbed) (8 * i + b) := by
   have hi : (i : ℕ) < 136 := i.isLt
   have hb := b.isLt
-  rw [paddedByte_bit, absorbBlocks_sib, evalE_ref410 e (by omega)]
+  rw [paddedByte_bit, absorbBlocks_sib, evalE_sibAbsorbed e (by omega)]
   simp only [Falcon512.HashCircuit.byteWires, cTildeBits, constBit_1F hb, constBit_80 hb, and_true]
   split_ifs <;> (try simp only [add_zero, zero_add]) <;> first
     | omega
@@ -752,20 +938,20 @@ theorem paddedByte_sib (e : program.Env interp) (i : Fin Shake256.SpongeSpec.sha
 
 /-- **The stream's output states**: permutation `8 + k`'s last round output. -/
 def sbFin (e : program.Env interp) (k : ℕ) : State (interp 1).K :=
-  RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.leaf (outVal (8 + k) 23)))
+  RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.leaf (N.outVal (8 + k) 23)))
 
 theorem absorbed_sib (e : program.Env interp) :
     permStates e 8 0 = Shake256.xorinBlock Shake256.SpongeSpec.shake256 (fun _ _ _ => 0)
       (Shake256.paddedByte Shake256.SpongeSpec.shake256
         (Falcon512.HashCircuit.byteWires (cTildeBits (program.reader e))) 0) := by
   rw [show (fun _ _ _ => (0 : (interp 1).K)) = RealizedProgram.stateOf (fun _ => 0) from rfl,
-    xorinBlock_stateOf _ (fun j => program.evalE (program.reader e) 1 (.ref 410) j) _
+    xorinBlock_stateOf _ (fun j => program.evalE (program.reader e) 1 (.ref N.sibAbsorbed) j) _
       (paddedByte_sib e), permStates_zero]
   refine stateOf_congr fun j hj => ?_
-  rw [show linRef 8 0 - 2 = 410 from rfl]
+  rw [N.roundInput_sib]
   split_ifs with h
   · exact (zero_add _).symm
-  · rw [evalE_ref410 e hj, if_neg h]
+  · rw [evalE_sibAbsorbed e hj, if_neg h]
 
 /-- **The stream's hash soundness** (`Shake256.squeezeOut_sound` at the absorb and the
 squeeze). -/
@@ -775,7 +961,8 @@ theorem sbOut_sound {e : program.Env interp} (hs : HSatCore e) (o : Fin 272) :
       xofFin Shake256.SpongeSpec.shake256.xof
         (Shake256.inputBytes (Falcon512.HashCircuit.byteWires (cTildeBits (program.reader e)))) 272 o := by
   refine Shake256.squeezeOut_sound
-    (Falcon512.HashCircuit.byteWires_allBool fun t => leaf_bool e (kind458 (program := program)) _) (fun j h => ?_) o
+    (Falcon512.HashCircuit.byteWires_allBool fun t => leaf_bool e (cTildeOut_kind (program :=
+        program)) _) (fun j h => ?_) o
   have hj : (j : ℕ) < 2 := lt_of_lt_of_eq j.isLt numBlocks_sib
   have key : ∀ m : ℕ, (hm : m < 2) →
       Shake256.inputOf Shake256.SpongeSpec.shake256
@@ -793,7 +980,8 @@ theorem sbOut_sound {e : program.Env interp} (hs : HSatCore e) (o : Fin 272) :
     · rw [if_neg (by norm_num), dif_pos ⟨by norm_num, by rw [numBlocks_sib]; norm_num⟩,
         permStates_zero]
       refine stateOf_congr fun i hi => ?_
-      rw [show linRef ⟨8 + 1, by omega⟩ 0 - 2 = 459 from rfl, evalE_ref459 e hi]
+      rw [show N.roundInput ⟨8 + 1, by omega⟩ = N.sibSqueezeInput from N.roundInput_sibSqueeze,
+          evalE_sibSqueezeInput e hi, ← MldsaHHashCore.sibR23Value_outVal]
       rfl
   obtain ⟨hin, hf⟩ := key j hj
   change Shake256.Encodes (sbFin e j) _
@@ -813,15 +1001,17 @@ theorem sbOut_eq (e : program.Env interp) (o : Fin 272) :
   have ho := o.isLt
   have hj := j.isLt
   rw [squeezeOut_stateOf (fin := sbFin e)
-    (fun k i => program.evalE (program.reader e) 1 (.leaf (outVal (8 + k) 23)) i)
+    (fun k i => program.evalE (program.reader e) 1 (.leaf (N.outVal (8 + k) 23)) i)
     (fun _ => rfl) o j (by rw [numBlocks_sib, absorbBlocks_sib]; omega), absorbBlocks_sib]
   show _ = sibBits (program.reader e) ⟨8 * o + j, by omega⟩
   unfold sibBits
   rcases Nat.lt_or_ge (o : ℕ) 136 with h1 | h1
   · rw [if_pos (by simp; omega), show 1 - 1 + (o : ℕ) / 136 = 0 by omega,
-      show outVal (8 + 0) 23 = 505 from rfl, Nat.mod_eq_of_lt h1, ← evalE_555 e (by omega)]
+      show N.outVal (8 + 0) 23 = N.sibR23Value from MldsaHHashCore.sibR23Value_outVal,
+          Nat.mod_eq_of_lt h1, ← evalE_sibOutP0 e (by omega)]
   · rw [if_neg (by simp; omega), show 1 - 1 + (o : ℕ) / 136 = 1 by omega,
-      show outVal (8 + 1) 23 = 553 from rfl, ← evalE_556 e (by omega)]
+      show N.outVal (8 + 1) 23 = N.sibR47Value from MldsaHHashCore.sibR47Value_outVal, ←
+          evalE_sibOutP1 e (by omega)]
     exact evalE_leaf_congr (by simp only; omega)
 
 /-- **The SHAKE256 call of the SampleInBall stream** (`SpongeView`): `c̃'`, the output read off
@@ -874,7 +1064,8 @@ end Core
 
 section Mu
 
-variable {program : RealizedProgram} [MldsaHHashCore program] [MldsaHHashMu program]
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaHHashCore program]
+    [MldsaHHashMu program]
   {F0 FH : RealizedProgram.FieldInterp} [HField FH] [MldsaHConstsSelect program FH]
 
 set_option hygiene false in
@@ -882,78 +1073,75 @@ local notation "interp" => RealizedProgram.mldsaInterpOf F0 FH
 
 /-! ## Permutation `0` and `μ`'s inputs -/
 
-/-- The shared expressions of the permutations' inputs (generated data). -/
-theorem hash_exprs : program.expr 11 = .reindex idx15 (.concat (.reindex idx13 (.concat (.reindex idx12 (.leaf 66)) (.leaf 8))) (.reindex idx14 (.leaf 67))) ∧ program.expr 12 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.reindex idx15 (.ref 11))) (.leaf 9))) ∧ program.expr 66 = .reindex idx38 (.concat (.reindex idx10 (.reindex idx10 (.concat (.reindex idx12 (.leaf 120)) (.reindex idx37 (.leaf 70))))) (.leaf 40)) ∧ program.expr 67 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.ref 66)) (.leaf 9))) ∧ program.expr 410 = .reindex idx16 (.reindex idx16 (.concat (.reindex idx15 (.reindex idx15 (.concat (.reindex idx45 (.reindex idx45 (.leaf 457))) (.leaf 41)))) (.leaf 9))) ∧ program.expr 459 = .reindex idx16 (.reindex idx16 (.leaf 505)) :=
-  ⟨MldsaHHashMu.mu_exprs.1, MldsaHHashMu.mu_exprs.2, MldsaHHashCore.hash_exprs⟩
-
 /-- **The round relations of permutation `0` hold** where `μ`'s part holds (`permRelation_of` at
 `MldsaHHashMu.roundShapes`). -/
 theorem permRelation_mu {e : program.Env interp} (hs : HSatMu e) : PermRelation (permStates e 0) :=
-  permRelation_of (MldsaHHashMu.roundShapes 0 rfl) (MldsaHHashMu.round_facts 0 rfl)
-    fun t => hs.preds _ (roundPred_ge 0 t) (roundPred_le_mu t)
+  permRelation_of (p := 0) MldsaHHashMu.roundShapes_mu MldsaHHashMu.round_facts_mu
+    fun t => hs.preds _ (MldsaHHashMu.muRoundPreds_mu t).1 (MldsaHHashMu.muRoundPreds_mu t).2
 
 /-- **Every permutation's round relations hold** where domain `H`'s part holds (`permRelation_core`,
 `permRelation_mu`). -/
-theorem permRelation {e : program.Env interp} (hs : HSat e) (p : Fin 10) :
+theorem permRelation [MldsaNNamesFacts program] {e : program.Env interp} (hs : HSat e) (p : Fin 10)
+    :
     PermRelation (permStates e p) := by
   by_cases hp : (p : ℕ) = 0
   · obtain rfl : p = 0 := Fin.ext hp
     exact permRelation_mu hs.mu
   · exact permRelation_core hs.core p hp
 
-/-- **`μ`'s buffer** (`ref 11`): `tr`'s `512` bits, two zero bytes, the message part's `560`. -/
-theorem evalE_ref11 (e : program.Env interp) {j : ℕ} (hj : j < 1088) :
-    program.evalE (program.reader e) 1 (.ref 11) j =
-      if j < 512 then program.evalE (program.reader e) 1 (.leaf 66) j
-      else if j < 528 then 0 else program.evalE (program.reader e) 1 (.leaf 67) (j - 528) := by
-  obtain ⟨hlen, s13, s14, -, -, -, -, -, -, -, s9, -, -, -, e9, -, -, -, hc⟩ := (hash_sizes (program := program))
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by omega), (hash_exprs (program := program)).1, RealizedProgram.evalE_reindex,
-    idx16_id hj, RealizedProgram.evalE_concat, RealizedProgram.exprLen_reindex, s14]
+/-- **`μ`'s buffer** (`muBuffer`): `tr`'s `512` bits, two zero bytes, the message part's `560`. -/
+theorem evalE_muBuffer (e : program.Env interp) {j : ℕ} (hj : j < 1088) :
+    program.evalE (program.reader e) 1 (.ref N.muBuffer) j =
+      if j < 512 then program.evalE (program.reader e) 1 (.leaf N.tr) j
+      else if j < 528 then 0 else program.evalE (program.reader e) 1 (.leaf N.msg) (j - 528) := by
+  obtain ⟨-, s13, s14, -, -, -, -, -, -, -, s9, -, -, -, e9, -, -, -, hc⟩ :=
+      (MldsaHHashCore.hash_sizes (program := program))
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (MldsaHHashMu.muExprs_lt _ (by simp)),
+      (MldsaHHashMu.mu_exprs (program := program)).1, RealizedProgram.evalE_reindex,
+    keccakRateIdx_entry hj, RealizedProgram.evalE_concat, RealizedProgram.exprLen_reindex, s14]
   by_cases h1 : j < 528
-  · rw [if_pos h1, RealizedProgram.evalE_reindex, idx14_id h1, RealizedProgram.evalE_concat,
+  · rw [if_pos h1, RealizedProgram.evalE_reindex, run528Idx_entry h1, RealizedProgram.evalE_concat,
       RealizedProgram.exprLen_reindex, s13]
     by_cases h2 : j < 512
-    · rw [if_pos h2, if_pos h2, RealizedProgram.evalE_reindex, idx13_id h2]
+    · rw [if_pos h2, if_pos h2, RealizedProgram.evalE_reindex, run512Idx_entry h2]
     · rw [if_neg h2, if_neg h2, if_pos h1,
-        evalE_zeroConst e (hc 8 (by simp)).1 (hc 8 (by simp)).2 e9]
-  · rw [if_neg h1, if_neg (by omega), if_neg h1, RealizedProgram.evalE_reindex, idx15_id (by omega)]
+        evalE_zeroConst e (hc N.muPadZeros16 (by simp)).1 (hc N.muPadZeros16 (by simp)).2 e9]
+  · rw [if_neg h1, if_neg (by omega), if_neg h1, RealizedProgram.evalE_reindex, run560Idx_entry
+      (by omega)]
 
-/-- **`μ`'s absorbed state** (`ref 12`): the buffer, then the capacity's zeros. -/
-theorem evalE_ref12 (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 1 (.ref 12) j =
-      if j < 1088 then program.evalE (program.reader e) 1 (.ref 11) j else 0 := by
-  obtain ⟨hlen, -, -, -, s16, -, -, -, -, -, -, -, -, -, -, e10, -, -, hc⟩ := (hash_sizes (program := program))
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by omega), (hash_exprs (program := program)).2.1, RealizedProgram.evalE_reindex,
-    RealizedProgram.evalE_reindex, idx17_id hj, idx17_id hj, RealizedProgram.evalE_concat,
+/-- **`μ`'s absorbed state** (`muAbsorbed`): the buffer, then the capacity's zeros. -/
+theorem evalE_muAbsorbed (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
+    program.evalE (program.reader e) 1 (.ref N.muAbsorbed) j =
+      if j < 1088 then program.evalE (program.reader e) 1 (.ref N.muBuffer) j else 0 := by
+  obtain ⟨-, -, -, -, s16, -, -, -, -, -, -, -, -, -, -, e10, -, -, hc⟩ :=
+      (MldsaHHashCore.hash_sizes (program := program))
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (MldsaHHashMu.muExprs_lt _ (by simp)),
+      (MldsaHHashMu.mu_exprs (program := program)).2, RealizedProgram.evalE_reindex,
+    RealizedProgram.evalE_reindex, keccakStateIdx_entry hj, keccakStateIdx_entry hj,
+        RealizedProgram.evalE_concat,
     RealizedProgram.exprLen_reindex, s16]
   split_ifs with h
-  · rw [RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, idx16_id h, idx16_id h]
-  · exact evalE_zeroConst e (hc 9 (by simp)).1 (hc 9 (by simp)).2 e10 _
+  · rw [RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, keccakRateIdx_entry h,
+      keccakRateIdx_entry h]
+  · exact evalE_zeroConst e (hc N.zeros512 (by simp)).1 (hc N.zeros512 (by simp)).2 e10 _
 
 /-! ## `μ`'s padding -/
 
-/-- `μ`'s padding predicates and shared expressions (generated data). -/
-theorem pad_exprs : (∃ t, (program.predicate 42).body = .equal 1 (.mul (.reindex idx25 (.leaf 68)) (.add (.reindex idx26 (.leaf 68)) (.reindex idx27 (.leaf 6)))) (.leaf 34) t) ∧ (∃ t, (program.predicate 43).body = .equal 1 (.reindex idx28 (.leaf 68)) (.leaf 35) t) ∧ (∃ t, (program.predicate 44).body = .equal 1 (.add (.reindex idx29 (.leaf 68)) (.leaf 6)) (.leaf 35) t) ∧ (∃ t, (program.predicate 45).body = .equal 1 (.mul (.add (.ref 61) (.leaf 68)) (.add (.ref 62) (.leaf 37))) (.leaf 38) t) ∧ (∃ t, (program.predicate 46).body = .equal 1 (.mul (.add (.ref 61) (.reindex idx32 (.leaf 6))) (.add (.ref 62) (.mul (.reindex idx32 (.ref 64)) (.leaf 39)))) (.leaf 38) t) ∧ (∃ t, (program.predicate 47).body = .equal 1 (.mul (.reindex idx36 (.ref 64)) (.add (.reindex idx12 (.leaf 120)) (.reindex idx12 (.ref 65)))) (.leaf 9) t) ∧ program.expr 61 = .reindex idx30 (.concat (.leaf 6) (.reindex idx26 (.leaf 68))) ∧ program.expr 62 = .apply (.sum 8) (.mul (.reindex idx15 (.reindex idx15 (.ref 11))) (.reindex idx31 (.leaf 36))) ∧ program.expr 63 = .reindex idx33 (.concat (.leaf 6) (.leaf 35)) ∧ program.expr 64 = .add (.reindex idx34 (.ref 63)) (.reindex idx35 (.ref 63)) ∧ program.expr 65 = .reindex idx12 (.leaf 118) :=
-  MldsaHHashMu.pad_exprs
-
-/-- Facts of the flags and the padding's constants, decided. -/
-theorem pad_facts : (68 < program.values.length ∧ program.IsSourceValue 68 ∧ (program.value 68).typeSource = .node ∧ (program.value 68).type = .bit) ∧ (67 < program.values.length ∧ program.IsSourceValue 67 ∧ (program.value 67).typeSource = .node ∧ (program.value 67).type = .bit) ∧ (program.value 68).size = 136 ∧ (program.value 67).size = 560 ∧ (program.value 6).size = 1 ∧ RealizedProgram.IndexMap.size idx25 = 135 ∧ RealizedProgram.IndexMap.size idx28 = 1 ∧ RealizedProgram.IndexMap.size idx29 = 1 ∧ RealizedProgram.IndexMap.size idx30 = 136 ∧ RealizedProgram.IndexMap.size idx36 = 512 ∧ idx28.entry 0 = 98 ∧ idx29.entry 0 = 65 ∧ idx33.entry 0 = 0 ∧ idx33.entry 1 = 1 ∧ idx34.entry 0 = 0 ∧ idx35.entry 0 = 1 ∧ (program.value 6).size = 1 ∧ program.constEntries 6 = [1] ∧ program.constEntries 35 = [0] ∧ program.constEntries 34 = List.replicate 135 0 ∧ program.constEntries 38 = List.replicate 136 0 ∧ (∀ i < 135, (program.constEntries 37).getD i 0 = RealizedProgram.xorSel 0x1F fun u => (program.constEntries 36).getD u 0) ∧ (∀ i < 135, (program.constEntries 39).getD i 0 = 0) ∧ (program.constEntries 39).getD 135 0 = RealizedProgram.xorSel 0x80 (fun u => (program.constEntries 36).getD u 0) ∧ (∀ v ∈ [6, 34, 35, 37, 38, 39], program.isConstant v = true ∧ program.valueField v = 1) ∧ (∀ q ∈ [42, 43, 44, 45, 46, 47], q < program.predicates.length ∧ program.inSource (program.predicate q) = true) :=
-  MldsaHHashMu.pad_facts
-
-theorem idx26_eq {i : ℕ} (hi : i < 135) : idx25.entry i = i + 1 :=
-  (entry_run_one (m := idx25) (a := 1) (n := 135) rfl hi).trans (Nat.add_comm 1 i)
-theorem idx27_id {i : ℕ} (hi : i < 135) : idx26.entry i = i :=
-  (entry_run_one (m := idx26) (a := 0) (n := 135) rfl hi).trans (Nat.zero_add i)
-theorem idx28_eq {i : ℕ} (hi : i < 135) : idx27.entry i = 0 :=
-  entry_run_zero (m := idx27) (n := 135) rfl hi
-theorem idx31_id {i : ℕ} (hi : i < 136) : idx30.entry i = i :=
-  (entry_run_one (m := idx30) (a := 0) (n := 136) rfl hi).trans (Nat.zero_add i)
-theorem idx33_eq {i : ℕ} (hi : i < 136) : idx32.entry i = 0 :=
-  entry_run_zero (m := idx32) (n := 136) rfl hi
-theorem idx37_eq {i : ℕ} (hi : i < 512) : idx36.entry i = 0 :=
-  entry_run_zero (m := idx36) (n := 512) rfl hi
-theorem idx32_eq {i u : ℕ} (hi : i < 136) (hu : u < 8) : idx31.entry (8 * i + u) = u := by
-  unfold idx31
+theorem flagsShiftIdx_entry {i : ℕ} (hi : i < 135) : N.flagsShiftIdx.entry i = i + 1 :=
+  (entry_run_one (MldsaHHashMu.flagsShiftIdx_eq (program := program)) hi).trans (Nat.add_comm 1 i)
+theorem flagsIdx_entry {i : ℕ} (hi : i < 135) : N.flagsIdx.entry i = i :=
+  (entry_run_one (MldsaHHashMu.flagsIdx_eq (program := program)) hi).trans (Nat.zero_add i)
+theorem muPadZeros135Idx_entry {i : ℕ} (hi : i < 135) : N.muPadZeros135Idx.entry i = 0 :=
+  entry_run_zero (MldsaHHashMu.muPadZeros135Idx_eq (program := program)) hi
+theorem run136Idx_entry {i : ℕ} (hi : i < 136) : N.run136Idx.entry i = i :=
+  (entry_run_one (MldsaHHashMu.run136Idx_eq (program := program)) hi).trans (Nat.zero_add i)
+theorem byteConstZeroIdx_entry {i : ℕ} (hi : i < 136) : N.byteConstZeroIdx.entry i = 0 :=
+  entry_run_zero (MldsaHHashMu.byteConstZeroIdx_eq (program := program)) hi
+theorem zeros512Idx_entry {i : ℕ} (hi : i < 512) : N.zeros512Idx.entry i = 0 :=
+  entry_run_zero (MldsaHHashMu.zeros512Idx_eq (program := program)) hi
+theorem byteBitRepIdx_entry {i u : ℕ} (hi : i < 136) (hu : u < 8) : N.byteBitRepIdx.entry (8 * i +
+    u) = u := by
+  rw [MldsaHHashMu.byteBitRepIdx_eq]
   rw [RealizedProgram.IndexMap.entry_rep (c := 8) (fun j => by simp [RealizedProgram.IndexMap.size, RealizedProgram.IdxSeg.shift]) hi hu]
   simp [RealizedProgram.IndexMap.entry, RealizedProgram.IdxSeg.shift, hu]
 
@@ -964,12 +1152,13 @@ theorem evalE_listConst (e : program.Env interp) {v : ℕ} {l : List ℕ}
     program.evalE (program.reader e) 1 (.leaf v) j = (interp 1).decode (l.getD j 0) := by
   rw [evalE_constH e hc hf, he]
 
-/-- **In-message flag `i`** (value `68`). -/
+/-- **In-message flag `i`** (`msgInMessage`). -/
 def flag (e : program.Env interp) (i : ℕ) : (interp 1).K :=
-  program.evalE (program.reader e) 1 (.leaf 68) i
+  program.evalE (program.reader e) 1 (.leaf N.msgInMessage) i
 
 /-- A bit-typed value of `μ`'s part (by its node) is `0` or `1` where `μ`'s part holds. -/
-theorem bool_of_bitTyped {e : program.Env interp} (hs : HSatMu e) {v : ℕ} (hv : v ∈ hTypedMu)
+theorem bool_of_bitTyped {e : program.Env interp} (hs : HSatMu e) {v : RealizedProgram.ValueId} (hv
+    : v ∈ N.hTypedMuValues)
     (hty : (program.value v).type = .bit) {i : ℕ} (hi : i < (program.value v).size) :
     program.evalE (program.reader e) 1 (.leaf v) i = 0 ∨
       program.evalE (program.reader e) 1 (.leaf v) i = 1 := by
@@ -979,66 +1168,78 @@ theorem bool_of_bitTyped {e : program.Env interp} (hs : HSatMu e) {v : ℕ} (hv 
 
 theorem flag_bool {e : program.Env interp} (hs : HSatMu e) {i : ℕ} (hi : i < 136) :
     flag e i = 0 ∨ flag e i = 1 :=
-  bool_of_bitTyped hs (by decide) (pad_facts (program := program)).1.2.2.2 (by rw [(pad_facts (program := program)).2.2.1]; exact hi)
+  bool_of_bitTyped hs MldsaHHashMu.msgInMessage_typed (MldsaHHashMu.pad_facts (program :=
+      program)).1.2.2.2 (by rw [(MldsaHHashMu.pad_facts (program := program)).2.2.1]; exact hi)
 
 /-- In characteristic two, `a + b = 0` is `a = b`. -/
 theorem eq_of_add_eq_zeroH {a b : (interp 1).K} (h : a + b = 0) : a = b :=
   (eq_neg_of_add_eq_zero_left h).trans (CharTwo.neg_eq b)
 
-theorem evalE_one7 (e : program.Env interp) (j : ℕ) (hj : j = 0) :
-    program.evalE (program.reader e) 1 (.leaf 6) j = 1 := by
-  have hc := (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 6 (by simp)
-  rw [evalE_listConst e hc.1 hc.2 (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hj]
-  exact HField.decode_one
-
 /-- The `i`-th predicate of `μ`'s padding holds where the source program holds. -/
-theorem pad_holds {e : program.Env interp} (hs : HSatMu e) {q : ℕ}
-    (hq : q ∈ [42, 43, 44, 45, 46, 47]) : program.HoldsWith (program.reader e) (program.predicate q).body := by
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-  exact hs.preds q (by omega) (by omega)
+theorem pad_holds {e : program.Env interp} (hs : HSatMu e) {q : RealizedProgram.PredId}
+    (hq : q ∈ [N.muPadMonotonePred, N.muPadMaxPred, N.muPadMinPred, N.muPadSuffixPred,
+        N.muPadZerosPred, N.muPadOutputPred]) : program.HoldsWith (program.reader e)
+        (program.predicate q).body :=
+  hs.preds q (MldsaHHashMu.muPadPreds_mu (program := program) q hq).1
+    (MldsaHHashMu.muPadPreds_mu (program := program) q hq).2
 
-theorem constPad (v : ℕ) (hv : v ∈ [6, 34, 35, 37, 38, 39]) :
+theorem constPad (v : RealizedProgram.ConstId) (hv : v ∈ [N.constOneH, N.muPadMonotoneZeros,
+    N.zeroH, N.muPadSuffix, N.muPadZeros136, N.muPadFinalBit]) :
     program.isConstant v = true ∧ program.valueField v = 1 :=
-  (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 v hv
+  (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 v
+      hv
 
 /-- **`h2c.mu.padding.monotone`**: a set flag's predecessor is set. -/
 theorem flag_mono {e : program.Env interp} (hs : HSatMu e) {i : ℕ} (hi : i < 135)
     (h : flag e (i + 1) = 1) : flag e i = 1 := by
-  have hh := pad_holds hs (q := 42) (by simp)
-  obtain ⟨_, hpad42⟩ := (pad_exprs (program := program)).1
-  rw [hpad42] at hh
-  have := hh i (by rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_reindex, (pad_facts (program := program)).2.2.2.2.2.1]; exact hi)
-  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainField1] at this
-  rw [evalE_zeroConst e (constPad 34 (by simp)).1 (constPad 34 (by simp)).2
-      (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+  have hh := pad_holds hs (q := N.muPadMonotonePred) (by simp)
+  obtain ⟨_, hpad_muPadMonotonePred⟩ := (MldsaHHashMu.pad_exprs (program := program)).1
+  rw [hpad_muPadMonotonePred] at hh
+  have := hh i
+      (by
+      rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_reindex, (MldsaHHashMu.pad_facts
+        (program := program)).2.2.2.2.2.1]; exact hi)
+  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainH_field] at this
+  rw [evalE_zeroConst e (constPad N.muPadMonotoneZeros (by simp)).1 (constPad N.muPadMonotoneZeros
+      (by simp)).2
+      (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
     RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex,
-    RealizedProgram.evalE_reindex, idx26_eq hi, idx27_id hi, idx28_eq hi, evalE_one7 e 0 rfl] at this
+    RealizedProgram.evalE_reindex, flagsShiftIdx_entry hi, flagsIdx_entry hi, muPadZeros135Idx_entry
+        hi, evalE_constOneH e] at this
   change flag e (i + 1) * (flag e i + 1) = 0 at this
   rw [h, one_mul] at this
   exact eq_of_add_eq_zeroH this
 
 /-- **`h2c.mu.padding.min`**: flag `65` (`tr ‖ 0x00 ‖ 0x00`'s last byte) is set. -/
 theorem flag_65 {e : program.Env interp} (hs : HSatMu e) : flag e 65 = 1 := by
-  have hh := pad_holds hs (q := 44) (by simp)
-  obtain ⟨_, hpad44⟩ := (pad_exprs (program := program)).2.2.1
-  rw [hpad44] at hh
-  have := hh 0 (by rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_reindex, (pad_facts (program := program)).2.2.2.2.2.2.2.1]; norm_num)
-  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainField1] at this
-  rw [evalE_listConst e (constPad 35 (by simp)).1 (constPad 35 (by simp)).2
-      (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, RealizedProgram.evalE_add, RealizedProgram.evalE_reindex,
-    (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.1, evalE_one7 e 0 rfl] at this
+  have hh := pad_holds hs (q := N.muPadMinPred) (by simp)
+  obtain ⟨_, hpad_muPadMinPred⟩ := (MldsaHHashMu.pad_exprs (program := program)).2.2.1
+  rw [hpad_muPadMinPred] at hh
+  have := hh 0
+      (by
+      rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_reindex, (MldsaHHashMu.pad_facts
+        (program := program)).2.2.2.2.2.2.2.1]; norm_num)
+  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainH_field] at this
+  rw [evalE_listConst e (constPad N.zeroH (by simp)).1 (constPad N.zeroH (by simp)).2
+      (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+          RealizedProgram.evalE_add, RealizedProgram.evalE_reindex,
+    (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.1, evalE_constOneH e] at this
   exact eq_of_add_eq_zeroH ((this.trans HField.decode_zero))
 
 /-- **`h2c.mu.padding.max`**: flag `98` (past the maximum message) is clear. -/
 theorem flag_98 {e : program.Env interp} (hs : HSatMu e) : flag e 98 = 0 := by
-  have hh := pad_holds hs (q := 43) (by simp)
-  obtain ⟨_, hpad43⟩ := (pad_exprs (program := program)).2.1
-  rw [hpad43] at hh
-  have := hh 0 (by rw [RealizedProgram.exprLen_reindex, (pad_facts (program := program)).2.2.2.2.2.2.1]; norm_num)
-  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainField1] at this
-  rw [evalE_listConst e (constPad 35 (by simp)).1 (constPad 35 (by simp)).2
-      (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, RealizedProgram.evalE_reindex,
-    (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.1] at this
+  have hh := pad_holds hs (q := N.muPadMaxPred) (by simp)
+  obtain ⟨_, hpad_muPadMaxPred⟩ := (MldsaHHashMu.pad_exprs (program := program)).2.1
+  rw [hpad_muPadMaxPred] at hh
+  have := hh 0
+      (by
+      rw [RealizedProgram.exprLen_reindex, (MldsaHHashMu.pad_facts (program :=
+        program)).2.2.2.2.2.2.1]; norm_num)
+  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainH_field] at this
+  rw [evalE_listConst e (constPad N.zeroH (by simp)).1 (constPad N.zeroH (by simp)).2
+      (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+          RealizedProgram.evalE_reindex,
+    (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.1] at this
   exact this.trans HField.decode_zero
 
 /-- The set flags are downward closed. -/
@@ -1091,53 +1292,68 @@ theorem flag_iff {e : program.Env interp} (hs : HSatMu e) {i : ℕ} (hi : i < 13
   · intro h
     exact hbelow i (by omega)
 
-/-- **The shifted flags** (`ref 61`): `1` at byte `0`, then flag `i − 1`. -/
-theorem evalE_ref61 (e : program.Env interp) {i : ℕ} (hi : i < 136) :
-    program.evalE (program.reader e) 1 (.ref 61) i = if i = 0 then 1 else flag e (i - 1) := by
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by rw [(hash_sizes (program := program)).1]; omega), (pad_exprs (program := program)).2.2.2.2.2.2.1,
-    RealizedProgram.evalE_reindex, idx31_id hi, RealizedProgram.evalE_concat, RealizedProgram.exprLen_leaf,
-    (pad_facts (program := program)).2.2.2.2.1]
+/-- **The shifted flags** (`muPadShiftedFlags`): `1` at byte `0`, then flag `i − 1`. -/
+theorem evalE_muPadShiftedFlags (e : program.Env interp) {i : ℕ} (hi : i < 136) :
+    program.evalE (program.reader e) 1 (.ref N.muPadShiftedFlags) i = if i = 0 then 1 else flag e (i
+        - 1) := by
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (MldsaHHashMu.muExprs_lt _ (by simp)),
+      (MldsaHHashMu.pad_exprs (program := program)).2.2.2.2.2.2.1,
+    RealizedProgram.evalE_reindex, run136Idx_entry hi, RealizedProgram.evalE_concat,
+        RealizedProgram.exprLen_leaf,
+    (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.1]
   split_ifs with h1 h2 h2
-  · exact evalE_one7 e i (by omega)
+  · rw [show i = 0 by omega]
+    exact evalE_constOneH e
   · omega
   · omega
-  · rw [RealizedProgram.evalE_reindex, idx27_id (by omega)]
+  · rw [RealizedProgram.evalE_reindex, flagsIdx_entry (by omega)]
     rfl
 
-/-- **`μ`'s buffer byte `i`**: bits `8 i, …, 8 i + 7` of `ref 11`. -/
+/-- **`μ`'s buffer byte `i`**: bits `8 i, …, 8 i + 7` of `muBuffer`. -/
 def bufByte (e : program.Env interp) (i : ℕ) : BitWires (interp 1).K 8 :=
-  fun u => program.evalE (program.reader e) 1 (.ref 11) (8 * i + u)
+  fun u => program.evalE (program.reader e) 1 (.ref N.muBuffer) (8 * i + u)
 
-/-- **The packed buffer byte `i`** (`ref 62`): its bits embedded in the subfield basis. -/
-theorem evalE_ref62 (e : program.Env interp) {i : ℕ} (hi : i < 136) :
-    program.evalE (program.reader e) 1 (.ref 62) i = selF.embedBits (by decide) (bufByte e i) := by
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by rw [(hash_sizes (program := program)).1]; omega), (pad_exprs (program := program)).2.2.2.2.2.2.2.1]
-  refine evalE_embed8 e hi (fun t ht => idx16_id ht) (fun u hu => idx32_eq hi hu) fun u => ?_
-  rw [RealizedProgram.evalE_reindex, idx16_id (by have := u.isLt; omega)]
+/-- **The packed buffer byte `i`** (`muPadPackedBytes`): its bits embedded in the subfield basis. -/
+theorem evalE_muPadPackedBytes (e : program.Env interp) {i : ℕ} (hi : i < 136) :
+    program.evalE (program.reader e) 1 (.ref N.muPadPackedBytes) i = selF.embedBits (by decide)
+        (bufByte e i) := by
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (MldsaHHashMu.muExprs_lt _ (by simp)),
+      (MldsaHHashMu.pad_exprs (program := program)).2.2.2.2.2.2.2.1]
+  refine evalE_embed8 e hi (fun t ht => keccakRateIdx_entry ht) (fun u hu => byteBitRepIdx_entry hi
+      hu) fun u => ?_
+  rw [RealizedProgram.evalE_reindex, keccakRateIdx_entry (by have := u.isLt; omega)]
   rfl
 
-/-- **The selector** (`ref 64`): `1`, the one block of `μ`'s buffer. -/
-theorem evalE_ref64 (e : program.Env interp) : program.evalE (program.reader e) 1 (.ref 64) 0 = 1 := by
-  have hl := (hash_sizes (program := program)).1
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by omega), (pad_exprs (program := program)).2.2.2.2.2.2.2.2.2.1,
+/-- **The selector** (`muPadSelector`): `1`, the one block of `μ`'s buffer. -/
+theorem evalE_muPadSelector (e : program.Env interp) : program.evalE (program.reader e) 1 (.ref
+    N.muPadSelector) 0 = 1 := by
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (MldsaHHashMu.muExprs_lt _ (by simp)),
+      (MldsaHHashMu.pad_exprs (program := program)).2.2.2.2.2.2.2.2.2.1,
     RealizedProgram.evalE_add, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex,
-    (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by omega), (pad_exprs (program := program)).2.2.2.2.2.2.2.2.1,
-    RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.1,
-    (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.1, RealizedProgram.evalE_concat, RealizedProgram.evalE_concat,
-    RealizedProgram.exprLen_leaf, (pad_facts (program := program)).2.2.2.2.1, if_pos (by norm_num), if_neg (by norm_num),
-    evalE_one7 e 0 rfl, evalE_listConst e (constPad 35 (by simp)).1 (constPad 35 (by simp)).2
-      (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1]
+    (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+        (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (MldsaHHashMu.muExprs_lt _ (by simp)),
+        (MldsaHHashMu.pad_exprs (program := program)).2.2.2.2.2.2.2.2.1,
+    RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, (MldsaHHashMu.pad_facts (program
+        := program)).2.2.2.2.2.2.2.2.2.2.2.2.1,
+    (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+        RealizedProgram.evalE_concat, RealizedProgram.evalE_concat,
+    RealizedProgram.exprLen_leaf, (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.1, if_pos
+        (by norm_num), if_neg (by norm_num),
+    evalE_constOneH e, evalE_listConst e (constPad N.zeroH (by simp)).1 (constPad N.zeroH
+        (by simp)).2
+      (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1]
   rw [show 1 - 1 = 0 from rfl]
   change 1 + (interp 1).decode 0 = 1
   rw [HField.decode_zero, add_zero]
 
 /-- **The embedding of a constant byte's `XOR` selection**: the packing of `c < 256`. -/
-theorem decode_xorSel37 {c : ℕ} (hc : c < 256) :
-    (interp 1).decode (RealizedProgram.xorSel c fun u => (program.constEntries 36).getD u 0) = selF.embed c := by
+theorem decode_xorSel_gf16Basis {c : ℕ} (hc : c < 256) :
+    (interp 1).decode (RealizedProgram.xorSel c fun u => (program.constEntries N.gf16Basis).getD u
+        0) = selF.embed c := by
   rw [RealizedProgram.decode_xorSel, SelectionField.embed_of_lt_256 _ hc]
   refine Finset.sum_congr rfl fun u _ => ?_
-  rw [MldsaHConstsSelect.c37 u u.isLt]
+  rw [MldsaHConstsSelect.gf16Basis_decode u u.isLt]
 
 /-- **A Boolean byte packed as a constant byte is that byte** (`SelectionField.embedBits_eq`,
 the embedding injective below `2^16`). -/
@@ -1160,20 +1376,24 @@ packed byte is `0x1F`'s packing. -/
 theorem suffix_eq {e : program.Env interp} (hs : HSatMu e) {i : ℕ} (hi : i < 136) :
     ((if i = 0 then 1 else flag e (i - 1)) + flag e i) *
       (selF.embedBits (by decide) (bufByte e i) +
-        cH (program := program) (FH := FH) 37 i) = 0 := by
-  have hh := pad_holds hs (q := 45) (by simp)
-  obtain ⟨_, hpad45⟩ := (pad_exprs (program := program)).2.2.2.1
-  rw [hpad45] at hh
+        cH (program := program) (FH := FH) N.muPadSuffix i) = 0 := by
+  have hh := pad_holds hs (q := N.muPadSuffixPred) (by simp)
+  obtain ⟨_, hpad_muPadSuffixPred⟩ := (MldsaHHashMu.pad_exprs (program := program)).2.2.2.1
+  rw [hpad_muPadSuffixPred] at hh
   have := hh i (by
     rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_add,
-      RealizedProgram.exprLen_ref MldsaHCross.refsOrdered (by rw [(hash_sizes (program := program)).1]; norm_num), (pad_exprs (program := program)).2.2.2.2.2.2.1,
-      RealizedProgram.exprLen_reindex, (pad_facts (program := program)).2.2.2.2.2.2.2.2.1]
+      RealizedProgram.exprLen_ref MldsaHCross.refsOrdered (MldsaHHashMu.muExprs_lt _ (by simp)),
+          (MldsaHHashMu.pad_exprs (program := program)).2.2.2.2.2.2.1,
+      RealizedProgram.exprLen_reindex, (MldsaHHashMu.pad_facts (program :=
+          program)).2.2.2.2.2.2.2.2.1]
     exact hi)
-  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainField1] at this
-  rw [evalE_zeroConst e (constPad 38 (by simp)).1 (constPad 38 (by simp)).2
-      (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add, evalE_ref61 e hi, evalE_ref62 e hi,
-    evalE_constH e (constPad 37 (by simp)).1 (constPad 37 (by simp)).2] at this
+  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainH_field] at this
+  rw [evalE_zeroConst e (constPad N.muPadZeros136 (by simp)).1 (constPad N.muPadZeros136
+      (by simp)).2
+      (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add,
+        evalE_muPadShiftedFlags e hi, evalE_muPadPackedBytes e hi,
+    evalE_constH e (constPad N.muPadSuffix (by simp)).1 (constPad N.muPadSuffix (by simp)).2] at this
   exact this
 
 /-- **`h2c.mu.padding.zeros`** at byte `i`: where the shifted flag is clear, the packed byte is
@@ -1181,31 +1401,38 @@ theorem suffix_eq {e : program.Env interp} (hs : HSatMu e) {i : ℕ} (hi : i < 1
 theorem zeros_eq {e : program.Env interp} (hs : HSatMu e) {i : ℕ} (hi : i < 136) :
     ((if i = 0 then 1 else flag e (i - 1)) + 1) *
       (selF.embedBits (by decide) (bufByte e i) +
-        cH (program := program) (FH := FH) 39 i) = 0 := by
-  have hh := pad_holds hs (q := 46) (by simp)
-  obtain ⟨_, hpad46⟩ := (pad_exprs (program := program)).2.2.2.2.1
-  rw [hpad46] at hh
+        cH (program := program) (FH := FH) N.muPadFinalBit i) = 0 := by
+  have hh := pad_holds hs (q := N.muPadZerosPred) (by simp)
+  obtain ⟨_, hpad_muPadZerosPred⟩ := (MldsaHHashMu.pad_exprs (program := program)).2.2.2.2.1
+  rw [hpad_muPadZerosPred] at hh
   have := hh i (by
     rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_add,
-      RealizedProgram.exprLen_ref MldsaHCross.refsOrdered (by rw [(hash_sizes (program := program)).1]; norm_num), (pad_exprs (program := program)).2.2.2.2.2.2.1,
-      RealizedProgram.exprLen_reindex, (pad_facts (program := program)).2.2.2.2.2.2.2.2.1]
+      RealizedProgram.exprLen_ref MldsaHCross.refsOrdered (MldsaHHashMu.muExprs_lt _ (by simp)),
+          (MldsaHHashMu.pad_exprs (program := program)).2.2.2.2.2.2.1,
+      RealizedProgram.exprLen_reindex, (MldsaHHashMu.pad_facts (program :=
+          program)).2.2.2.2.2.2.2.2.1]
     exact hi)
-  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainField1] at this
-  rw [evalE_zeroConst e (constPad 38 (by simp)).1 (constPad 38 (by simp)).2
-      (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add, evalE_ref61 e hi, evalE_ref62 e hi,
-    RealizedProgram.evalE_reindex, idx33_eq hi, evalE_one7 e 0 rfl, RealizedProgram.evalE_mul,
-    RealizedProgram.evalE_reindex, idx33_eq hi, evalE_ref64, one_mul,
-    evalE_constH e (constPad 39 (by simp)).1 (constPad 39 (by simp)).2] at this
+  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainH_field] at this
+  rw [evalE_zeroConst e (constPad N.muPadZeros136 (by simp)).1 (constPad N.muPadZeros136
+      (by simp)).2
+      (MldsaHHashMu.pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add,
+        evalE_muPadShiftedFlags e hi, evalE_muPadPackedBytes e hi,
+    RealizedProgram.evalE_reindex, byteConstZeroIdx_entry hi, evalE_constOneH e,
+        RealizedProgram.evalE_mul,
+    RealizedProgram.evalE_reindex, byteConstZeroIdx_entry hi, evalE_muPadSelector, one_mul,
+    evalE_constH e (constPad N.muPadFinalBit (by simp)).1 (constPad N.muPadFinalBit (by simp)).2] at this
   exact this
 
-/-- **`μ`'s buffer past its head is bits**: the message part (value `67`) is bit-typed. -/
+/-- **`μ`'s buffer past its head is bits**: the message part (`msg`) is bit-typed. -/
 theorem bufByte_bool {e : program.Env interp} (hs : HSatMu e) {i : ℕ} (hi : i < 136)
     (h66 : 66 ≤ i) : AllBool (bufByte e i) := fun u => by
   have hu := u.isLt
-  change program.evalE _ 1 (.ref 11) (8 * i + u) = 0 ∨ program.evalE _ 1 (.ref 11) (8 * i + u) = 1
-  rw [evalE_ref11 e (by omega), if_neg (by omega), if_neg (by omega)]
-  exact bool_of_bitTyped hs (by decide) (pad_facts (program := program)).2.1.2.2.2 (by rw [(pad_facts (program := program)).2.2.2.1]; omega)
+  change program.evalE _ 1 (.ref N.muBuffer) (8 * i + u) = 0 ∨ program.evalE _ 1 (.ref N.muBuffer)
+      (8 * i + u) = 1
+  rw [evalE_muBuffer e (by omega), if_neg (by omega), if_neg (by omega)]
+  exact bool_of_bitTyped hs MldsaHHashMu.msg_typed (MldsaHHashMu.pad_facts (program :=
+      program)).2.1.2.2.2 (by rw [(MldsaHHashMu.pad_facts (program := program)).2.2.2.1]; omega)
 
 /-- **The padding byte at buffer byte `i ≥ 66 + L`**: the suffix `0x1F` at `66 + L`, `0x80` at
 the last byte, `0` between. -/
@@ -1222,12 +1449,13 @@ theorem bufByte_pad {e : program.Env interp} (hs : HSatMu e) {i : ℕ} (hi : i <
     rcases flag_bool hs hi with h | h
     · exact h
     · exact absurd ((flag_iff hs hi).1 h) (by omega)
-  have hconst := (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  have hconst := (MldsaHHashMu.pad_facts (program :=
+      program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
   by_cases heq : i = len
   · have hprev : flag e (i - 1) = 1 := (flag_iff hs (by omega)).2 (by omega)
     have h := suffix_eq hs hi
     rw [if_neg (show i ≠ 0 by omega), hprev, hfi, add_zero, one_mul, cH, hconst.1 i (by omega),
-      decode_xorSel37 (by norm_num)] at h
+      decode_xorSel_gf16Basis (by norm_num)] at h
     rw [show padConst len i = 0x1F by unfold padConst; rw [if_pos heq]]
     exact natOfBits_of_embed hb (by norm_num) (eq_of_add_eq_zeroH h)
   · have hprev : flag e (i - 1) = 0 := by
@@ -1238,7 +1466,7 @@ theorem bufByte_pad {e : program.Env interp} (hs : HSatMu e) {i : ℕ} (hi : i <
     rw [if_neg (show i ≠ 0 by omega), hprev, zero_add, one_mul] at h
     by_cases h135 : i = 135
     · subst h135
-      rw [cH, hconst.2.2.1, decode_xorSel37 (by norm_num)] at h
+      rw [cH, hconst.2.2.1, decode_xorSel_gf16Basis (by norm_num)] at h
       rw [show padConst len 135 = 0x80 by unfold padConst; rw [if_neg heq, if_pos rfl]]
       exact natOfBits_of_embed hb (by norm_num) (eq_of_add_eq_zeroH h)
     · rw [cH_eq_zero (hconst.2.1 i (by omega)), add_zero] at h
@@ -1272,7 +1500,7 @@ theorem numBlocks_mu (e : program.Env interp) :
 theorem paddedByte_mu {e : program.Env interp} (hs : HSatMu e)
     (i : Fin Shake256.SpongeSpec.shake256.rate) (b : Fin 8) :
     Shake256.paddedByte Shake256.SpongeSpec.shake256 (muInput e) 0 i b =
-      program.evalE (program.reader e) 1 (.ref 11) (8 * i + b) := by
+      program.evalE (program.reader e) 1 (.ref N.muBuffer) (8 * i + b) := by
   have hi : (i : ℕ) < 136 := i.isLt
   have hL := lenOf_le (program.reader e)
   rw [paddedByte_bit, absorbBlocks_mu]
@@ -1282,7 +1510,7 @@ theorem paddedByte_mu {e : program.Env interp} (hs : HSatMu e)
     rfl
   · have hp := bufByte_pad hs hi (by omega)
     have hb := bufByte_bool hs hi (by omega)
-    have hbit : program.evalE (program.reader e) 1 (.ref 11) (8 * i + b) =
+    have hbit : program.evalE (program.reader e) 1 (.ref N.muBuffer) (8 * i + b) =
         constBit (padConst (66 + lenOf (program.reader e)) i) b := by
       rw [← hp]
       exact (constBit_natOfBits hb b).symm
@@ -1301,10 +1529,10 @@ theorem absorbed_mu {e : program.Env interp} (hs : HSatMu e) :
     permStates e 0 0 = Shake256.xorinBlock Shake256.SpongeSpec.shake256 (fun _ _ _ => 0)
       (Shake256.paddedByte Shake256.SpongeSpec.shake256 (muInput e) 0) := by
   rw [show (fun _ _ _ => (0 : (interp 1).K)) = RealizedProgram.stateOf (fun _ => 0) from rfl,
-    xorinBlock_stateOf _ (fun j => program.evalE (program.reader e) 1 (.ref 11) j) _
+    xorinBlock_stateOf _ (fun j => program.evalE (program.reader e) 1 (.ref N.muBuffer) j) _
       (paddedByte_mu hs), permStates_zero]
   refine stateOf_congr fun j hj => ?_
-  rw [show linRef 0 0 - 2 = 12 from rfl, evalE_ref12 e hj]
+  rw [N.roundInput_mu, evalE_muAbsorbed e hj]
   split_ifs
   · exact (zero_add _).symm
   · rfl
@@ -1317,15 +1545,16 @@ theorem muInput_bool {e : program.Env interp} (hs : HSatMu e)
   have hi := i.isLt
   have hu := u.isLt
   simp only [muInput, bufByte]
-  rw [evalE_ref11 e (by omega)]
+  rw [evalE_muBuffer e (by omega)]
   split_ifs with h1 h2
   · exact htr ⟨8 * i + u, by omega⟩
   · exact .inl rfl
-  · exact bool_of_bitTyped hs (by decide) (pad_facts (program := program)).2.1.2.2.2 (by rw [(pad_facts (program := program)).2.2.2.1]; omega)
+  · exact bool_of_bitTyped hs MldsaHHashMu.msg_typed (MldsaHHashMu.pad_facts (program :=
+      program)).2.1.2.2.2 (by rw [(MldsaHHashMu.pad_facts (program := program)).2.2.2.1]; omega)
 
-/-- **`μ`'s output state**: the absorb permutation's last round output (value `118`). -/
+/-- **`μ`'s output state**: the absorb permutation's last round output (`muBlocksR23Value`). -/
 def muFin (e : program.Env interp) (_ : ℕ) : State (interp 1).K :=
-  RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.leaf 118))
+  RealizedProgram.stateOf (program.evalE (program.reader e) 1 (.leaf N.muBlocksR23Value))
 
 /-- **`μ`'s output bytes**: read off the absorb permutation where `tr` is bits; otherwise the
 SHAKE256 bytes of the input as constant bits (the view reads the program only where `tr` is
@@ -1356,7 +1585,8 @@ theorem muOut_sound {e : program.Env interp} (hs : HSatMu e) (o : Fin 64) :
       rw [hj, absorbBlocks_mu, if_pos (by norm_num), dif_neg (by omega), absorbed_mu hs]
     rw [hin] at h
     have hf : muFin e j = permStates e 0 (Fin.last 24) := by
-      rw [permStates_last]
+      rw [permStates_last, show N.outVal ((0 : Fin 10) : ℕ) 23 = N.muBlocksR23Value from
+        MldsaHHashMu.muBlocksR23Value_outVal]
       rfl
     change Shake256.Encodes (muFin e j) _
     rw [hf]
@@ -1368,20 +1598,28 @@ theorem muOut_sound {e : program.Env interp} (hs : HSatMu e) (o : Fin 64) :
 /-- **`h2c.mu.padding.output`**: `μ`'s output bits are the absorb permutation's first `512`
 output bits. -/
 theorem evalE_muOut {e : program.Env interp} (hs : HSatMu e) {j : ℕ} (hj : j < 512) :
-    program.evalE (program.reader e) 1 (.leaf 120) j =
-      program.evalE (program.reader e) 1 (.leaf 118) j := by
-  have hh := pad_holds hs (q := 47) (by simp)
-  obtain ⟨_, hpad47⟩ := (pad_exprs (program := program)).2.2.2.2.2.1
-  rw [hpad47] at hh
-  have := hh j (by rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_reindex, (pad_facts (program := program)).2.2.2.2.2.2.2.2.2.1]; exact hj)
-  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainField1] at this
-  rw [evalE_zeroConst e ((hash_sizes (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 9 (by simp)).1
-      ((hash_sizes (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 9 (by simp)).2
-      (hash_sizes (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    RealizedProgram.evalE_mul, RealizedProgram.evalE_reindex, idx37_eq hj, evalE_ref64, one_mul,
-    RealizedProgram.evalE_add, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, idx13_id hj,
-    RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by rw [(hash_sizes (program := program)).1]; norm_num), (pad_exprs (program := program)).2.2.2.2.2.2.2.2.2.2,
-    RealizedProgram.evalE_reindex, idx13_id hj] at this
+    program.evalE (program.reader e) 1 (.leaf N.muOut) j =
+      program.evalE (program.reader e) 1 (.leaf N.muBlocksR23Value) j := by
+  have hh := pad_holds hs (q := N.muPadOutputPred) (by simp)
+  obtain ⟨_, hpad_muPadOutputPred⟩ := (MldsaHHashMu.pad_exprs (program := program)).2.2.2.2.2.1
+  rw [hpad_muPadOutputPred] at hh
+  have := hh j
+      (by
+      rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_reindex, (MldsaHHashMu.pad_facts
+        (program := program)).2.2.2.2.2.2.2.2.2.1]; exact hj)
+  rw [RealizedProgram.evalWith_eq_iff MldsaHCross.domainH_field] at this
+  rw [evalE_zeroConst e ((MldsaHHashCore.hash_sizes (program :=
+      program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 N.zeros512 (by simp)).1
+      ((MldsaHHashCore.hash_sizes (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          N.zeros512 (by simp)).2
+      (MldsaHHashCore.hash_sizes (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    RealizedProgram.evalE_mul, RealizedProgram.evalE_reindex, zeros512Idx_entry hj,
+        evalE_muPadSelector, one_mul,
+    RealizedProgram.evalE_add, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex,
+        run512Idx_entry hj,
+    RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (MldsaHHashMu.muExprs_lt _ (by simp)),
+        (MldsaHHashMu.pad_exprs (program := program)).2.2.2.2.2.2.2.2.2.2,
+    RealizedProgram.evalE_reindex, run512Idx_entry hj] at this
   exact eq_of_add_eq_zeroH this
 
 /-- **`μ`'s output is `h2c.mu.out`** where `tr` is bits. -/
@@ -1394,7 +1632,8 @@ theorem muOut_eq {e : program.Env interp} (hs : HSatMu e)
   funext j
   have ho := o.isLt
   have hj := j.isLt
-  rw [squeezeOut_stateOf (fin := muFin e) (fun _ k => program.evalE (program.reader e) 1 (.leaf 118) k)
+  rw [squeezeOut_stateOf (fin := muFin e) (fun _ k => program.evalE (program.reader e) 1 (.leaf
+      N.muBlocksR23Value) k)
     (fun _ => rfl) o j (by rw [numBlocks_mu, absorbBlocks_mu]; omega)]
   rw [Nat.mod_eq_of_lt (by omega), ← evalE_muOut hs (by omega)]
   rfl
@@ -1415,11 +1654,11 @@ theorem inputBytes_mu (e : program.Env interp) :
   simp only [Shake256.inputBytes, List.getElem_ofFn]
   have hbyte : ∀ i : ℕ, (hi : i < 136) → natOfBits (bufByte e i) =
       natOfBits (fun u : Fin 8 => if 8 * i + (u : ℕ) < 512 then
-        program.evalE (program.reader e) 1 (.leaf 66) (8 * i + u)
+        program.evalE (program.reader e) 1 (.leaf N.tr) (8 * i + u)
         else if 8 * i + (u : ℕ) < 528 then 0
-        else program.evalE (program.reader e) 1 (.leaf 67) (8 * i + u - 528)) := fun i hi => by
+        else program.evalE (program.reader e) 1 (.leaf N.msg) (8 * i + u - 528)) := fun i hi => by
     refine congrArg natOfBits (funext fun u => ?_)
-    exact evalE_ref11 e (by have := u.isLt; omega)
+    exact evalE_muBuffer e (by have := u.isLt; omega)
   rw [show muInput e ⟨n, h₁⟩ = bufByte e n from rfl, hbyte n (by have := lenOf_le (program.reader e); omega)]
   by_cases h64 : n < 64
   · rw [List.getElem_append_left (by simp; omega), List.getElem_append_left (by simp; omega),
@@ -1430,9 +1669,10 @@ theorem inputBytes_mu (e : program.Env interp) :
   · by_cases h66 : n < 66
     · rw [List.getElem_append_left (by simp; omega), List.getElem_append_right (by simp; omega)]
       have hz : (fun u : Fin 8 => if 8 * n + (u : ℕ) < 512 then
-          program.evalE (program.reader e) 1 (.leaf 66) (8 * n + u)
+          program.evalE (program.reader e) 1 (.leaf N.tr) (8 * n + u)
           else if 8 * n + (u : ℕ) < 528 then 0
-          else program.evalE (program.reader e) 1 (.leaf 67) (8 * n + u - 528)) = fun _ => 0 := by
+          else program.evalE (program.reader e) 1 (.leaf N.msg) (8 * n + u - 528)) = fun _ => 0 :=
+              by
         funext u
         have := u.isLt
         rw [if_neg (by omega), if_pos (by omega)]

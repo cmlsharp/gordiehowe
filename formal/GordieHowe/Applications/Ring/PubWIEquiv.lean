@@ -21,7 +21,7 @@ public import GordieHowe.Applications.Ring.AnonCoupling
   indistinguishability with public outputs at error `0`.
 -/
 
-namespace GordieHowe.SPBCS.WIChoice
+namespace GordieHowe.NARG.WIChoice
 
 variable {X X' W W' : Type}
 
@@ -36,11 +36,9 @@ theorem map_injective {fX : X' → X} {fW : W' → W} (hX : Function.Injective f
   simp only [map, mk.injEq] at h
   rw [hX h.1, hW h.2.1, hW h.2.2]
 
-end GordieHowe.SPBCS.WIChoice
+end GordieHowe.NARG.WIChoice
 
 namespace GordieHowe.Ring
-
-open GordieHowe.SPBCS
 
 section Comap
 
@@ -68,10 +66,10 @@ theorem PubWI.comap {law : Ω → X → W → PMF Pf} {pubOf : X → Pub} {rel :
     {wi : ℕ → ℝ} (h : PubWI law pubOf rel wi) (eS : X' ≃ X) (eW : W' ≃ W) :
     PubWI (fun ω x w => law ω (eS x) (eW w)) (pubOf ∘ eS) {p | (eS p.1, eW p.2) ∈ rel} wi := by
   intro Q c F S hS hrel hF U
-  have hinj := SPBCS.WIChoice.map_injective eS.injective eW.injective
+  have hinj := NARG.WIChoice.map_injective eS.injective eW.injective
   have hsel : ∀ bs : ℕ → Bool,
       (fun i h hist => (wiSelector F bs i h hist).map (Prod.map eS eW)) =
-        wiSelector (fun j h hist => (F j h hist).map (SPBCS.WIChoice.map eS eW)) bs := by
+        wiSelector (fun j h hist => (F j h hist).map (NARG.WIChoice.map eS eW)) bs := by
     intro bs
     funext i h hist
     simp only [wiSelector, Option.map_map]

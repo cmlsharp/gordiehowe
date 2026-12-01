@@ -42,6 +42,29 @@ the variables of wire layer j (layer 0 the output, layer L the input):
   sumcheck round k of layer j             3/|K| for even k, 2/|K| for odd k (2 m_(j+1) rounds)
   input combination mu_in                 1/|K|
   summed: (2 m_0 + 2L + 5 sum_(j<L) m_(j+1) + 1)/|K|
+With the single-hand sumcheck (the V2 parameters; lib/sumcheck/single_hand.h), per GKR circuit:
+  layer 0's weights (outputs, assertions)  1/|K|
+  alpha and the next layer's assertion     2/|K| (L - 1 points: alpha's one value and the
+  weights, one point                       weights' one linear condition)
+  sumcheck round, each of the m_(j+1)      2/|K| (degree 2)
+  terminal challenge, each layer           2/(|K| - 1) (nonzero; two nonzero roots)
+  input combination alpha                  1/|K|
+  summed: (2L + 2 sum_(j<L) m_(j+1))/|K| + 2L/(|K| - 1)
+and no round depends on m_0. The compiler charges a GKR round 3/|K| (compiled_domain.h's
+own_rounds), which is at least 2/(|K| - 1).
+With the product-free commitment (the V2 parameters): a batch of degree 2 ends in the linear
+terminal (lib/gordiehowe/compiler/field_skip.h), one more challenge, nonzero, at 2/(|K| - 1); a
+domain with squaring chains runs one Frobenius response (tree_zk.h's TreeRows::frobenius) at
+1/|K|.
+These are gkr_errors_single, batch_error's linear_terminal and frobenius_error below. case_errors
+does not apply them: it reads a plan export, which the compiler does not write at the V2
+parameters, and a published run relabelled at them keeps the published rounds. Without a plan
+export, v2_rounds lists a V2 domain's rounds and their errors from its PQ_PARAMS record, which
+carries the compiler's own list (the rounds it checks against the tableau's target); what it
+cannot give, and the plan export does, is each phase's source and realization errors per
+challenge (the record has each phase's sum in the domain's field), the challenges of a field no
+domain hosts (the MAC between two odd domains), and the Fiat-Shamir points and hash queries
+(k_q, D) of the compiled bound.
 The plan export records L and wires = the sum over the layers of their input wires
 (lib/gordiehowe/compiler/compiled_domain.h, report()), not each m_j or the output layer's m_0. So
 m_(j+1) <= w = ceil(log2 max(wires, inputs)) (the Lean's Program.circuitWidth,
@@ -58,8 +81,82 @@ batch errors summed (batchesError), each GKR round max(3, 2 gkrWidth)/|K| (gkrRo
 join's combination rounds |edges|/|K|, Ligero's constraint challenge the test error and its
 column query the column error with the joint subfield term. The "lean" charges of case_errors
 are these.
+
+The field profiles (lib/params/param_sets.h) are PROFILES below: a plan's configuration is
+<config>-<profile> (plan_config), and the scripts that read a run (screen_run.py,
+eval_params.py) take the run's profile by its id.
 """
 import re
+
+# The field profiles by id (lib/params/param_sets.h's AllProfiles): the per-round target in bits
+# of the profile's GordieHowe domains (its kTargets.ligero_half / 2), the per-round target of
+# the legacy baselines run beside it (kTargets.baseline_bits), and the model of its headline
+# figure ("rom" or "qrom"), whether its proofs end with the seal (kFormat.seal), and the
+# lengths its Merkle leaf salts may have, in digests (kFormat.leaf_salt_digests: two at the
+# published sets; two at the V2 parameters by param_sets.h's kV2LeafSaltDigests, and one in
+# the V2 runs recorded before 2026-11-14: the length is read from the run's hash record), and whether a domain's polynomial
+# opening test may take the second batching (kFormat.second_batching; a run's PQ_PARAMS record
+# says per domain whether it did, ligero.second_batch, and polynomial_rounds.py gives the rounds
+# of either test). The V2 parameters hold their published siblings' targets: v2 the ROM
+# parameters' (narrow), v2q the QROM parameters' (wide).
+PROFILES = {
+    "wide": {"target": 236, "baseline_target": 236, "model": "qrom", "seal": False,
+             "leaf_salt_digests": (2,), "second_batching": False},
+    "narrow": {"target": 113.5, "baseline_target": 108, "model": "rom", "seal": False,
+               "leaf_salt_digests": (2,), "second_batching": False},
+    "v2": {"target": 113.5, "baseline_target": 108, "model": "rom", "seal": True,
+           "leaf_salt_digests": (1, 2), "second_batching": True},
+    "v2q": {"target": 236, "baseline_target": 236, "model": "qrom", "seal": True,
+            "leaf_salt_digests": (1, 2), "second_batching": True},
+}
+
+# The profiles whose domains run the single-hand GKR sumcheck and the product-free commitment
+# (kFormat.single_hand, kFormat.product_free): the V2 parameters.
+FRONT_END = {"v2": (True, True), "v2q": (True, True)}
+
+
+def front_end(config):
+    """(single_hand, product_free) of a plan's configuration, by its profile (FRONT_END): both
+    False for a configuration that names no profile."""
+    profile = config_profile(config) if config else None
+    return FRONT_END.get(profile_base(profile), (False, False)) if profile else (False, False)
+
+
+def profile_base(profile):
+    """The profile of PROFILES that PROFILE is: itself, or for a variant <id>-<variant>
+    (narrow-fp128, the RSA system's Fp128 arm) the profile <id>. Unknown profiles are an error."""
+    if profile in PROFILES:
+        return profile
+    for base in sorted(PROFILES, key=len, reverse=True):
+        if profile.startswith(base + "-"):
+            return base
+    raise SystemExit(f"unknown field profile {profile!r} (known: {', '.join(PROFILES)})")
+
+
+def profile_spec(profile):
+    """PROFILES' entry of PROFILE (a variant's is its base's)."""
+    return PROFILES[profile_base(profile)]
+
+
+def plan_config(config, profile):
+    """The plan export's configuration name of CONFIG at PROFILE."""
+    return f"{config}-{profile}"
+
+
+def config_profile(cfg):
+    """The profile a plan's configuration name ends with (<config>-<profile>, a variant
+    included: rsa-...-narrow-fp128 gives narrow-fp128), none when it ends with no profile."""
+    best = None
+    for base in PROFILES:
+        at = cfg.rfind("-" + base)
+        while at >= 0:
+            tail = cfg[at + 1:]
+            if tail == base or tail.startswith(base + "-"):
+                # The earliest match is the longest profile name.
+                if best is None or len(tail) > len(best):
+                    best = tail
+            at = cfg.rfind("-" + base, 0, at)
+    return best
 from fractions import Fraction
 
 # The bound on the output layer's variables m_0 (module docstring): LayerProof::kMaxBindings,
@@ -313,18 +410,22 @@ def phase_errors(prog, degree):
     return out, terms
 
 
-def batch_error(F, b):
+def batch_error(F, b, linear_terminal=False):
     """A batch's errors, summed (the Lean's batchNum and mergedNum,
     GordieHowe/ProofSystem/Program/ForkFigures.lean): (r + D(w-1) + (D+1)r + 1)/|K| (r rounds,
     degree D, width w), the merging challenge's (parts - 1)/|K| when merged, and with its
-    bit-index sumcheck (bitSumcheck) 2/|K| for each of its rounds."""
+    bit-index sumcheck (bitSumcheck) 2/|K| for each of its rounds. With LINEAR_TERMINAL (the
+    product-free commitment) a batch of degree 2 adds its terminal challenge's 2/(|K| - 1)."""
     r, w, D = b["rounds"], b["width"], b["degree"]
     num = r + D * (w - 1) + (D + 1) * r + 1 + 2 * b.get("bit_phase", 0)
     if b["merged"]:
         if b.get("parts") is None:
             raise ValueError(f"batch {b['name']}: merged, and its parts are not recorded")
         num += b["parts"] - 1
-    return Fraction(num, F)
+    e = Fraction(num, F)
+    if linear_terminal and D == 2:
+        e += Fraction(2, F - 1)
+    return e
 
 
 def gkr_width(layers, wires, inputs):
@@ -348,6 +449,307 @@ def gkr_errors(F, layers, wires, inputs, m0=GKR_OUTPUT_VARS):
     return dict(per, round_max=max(per.values()),
                 sum=Fraction(2 * m0 + 2 * layers + 5 * layers * w + 1, F),
                 m0=m0, w=w, layers=layers)
+
+
+def gkr_errors_single(F, layers, wires, inputs):
+    """The single-hand GKR circuit's errors (module docstring) at the plan's shape, exactly: each
+    challenge kind's round error, their largest, and the sum over every challenge, at
+    m_(j+1) <= w = gkr_width(layers, wires, inputs)."""
+    w = gkr_width(layers, wires, inputs)
+    if w > GKR_OUTPUT_VARS:
+        raise ValueError(f"a GKR circuit of width 2^{w}, above the verifier's 2^40")
+    per = {"weights": Fraction(2, F), "sumcheck": Fraction(2, F),
+           "terminal": Fraction(2, F - 1), "input": Fraction(1, F)}
+    return dict(per, round_max=max(per.values()),
+                sum=Fraction(2 * layers + 2 * layers * w, F) + Fraction(2 * layers, F - 1),
+                w=w, layers=layers, rounds=layers * w)
+
+
+def frobenius_error(F):
+    """The Frobenius response's round error (module docstring): 1/|K|."""
+    return Fraction(1, F)
+
+
+def record_field(record):
+    """|K| of a PQ_PARAMS record's domain: characteristic^degree of its protocol field id; for a
+    field without one (the P-256 base field) the lower bound 2^(8 bytes - 1) on its size, which
+    screen_run.py takes too (an error over it is an upper bound on the error over |K|)."""
+    fd = record["half_params"]["field"]
+    if fd.get("characteristic") is None:
+        return 2 ** (8 * fd["bytes"] - 1)
+    return fd["characteristic"] ** fd["degree"]
+
+
+def v2_rounds(record):
+    """The rounds of one domain of a run at the V2 parameters, from its PQ_PARAMS record (the
+    bench hook's half_params.front_end.own_rounds, which is compiled_domain.h's
+    OwnRounds::rounds: what the compiler checks against the tableau's target), with their errors.
+
+    Returns dict(F, rounds, opening, round_max, sum):
+      rounds     name -> dict(count, error): COUNT rounds of error num/|K| + nonzero/(|K| - 1)
+                 each, exactly. "batches" and "combinations" are sums charged as one round
+                 (the Lean's batchesError and the join's |edges|/|K|); "gkr.weights", "gkr.point",
+                 "gkr.round", "gkr.terminal", "gkr.alpha" are the single-hand sumcheck's challenge
+                 points (gkr_errors_single's weights, sumcheck, terminal and input, layer 0's
+                 weights and the last alpha at 1/|K|); "frobenius" is frobenius_error; "phase<k>"
+                 the phase's challenges drawn in the domain's field
+      opening    the opening test's rounds in bits, as the record prints them (batching,
+                 constraint, column), None for one it does not print
+      round_max  the largest error among ROUNDS
+      sum        the sum of ROUNDS' errors over every round (count times error)
+    A record without the object (a published profile's) is an error."""
+    hp = record["half_params"]
+    fe = hp.get("front_end")
+    if fe is None:
+        raise ValueError(f"the record of profile {record.get('profile')!r} has no front_end "
+                         "object: not a run at the V2 parameters")
+    F = record_field(record)
+    rounds = {}
+    seen = set()
+    for r in fe["own_rounds"]:
+        # A batch kind is listed once per numerator (compiled_domain.h's batch_rounds); its
+        # later entries are keyed name#2, name#3, ...
+        key = (r["name"], r["num"], r["nonzero"])
+        if key in seen or (r["name"] in rounds and not r["name"].startswith("batch.")):
+            raise ValueError(f"round {r['name']} listed twice")
+        seen.add(key)
+        if r["count"] < 1 or (r["num"] == 0 and r["nonzero"] == 0):
+            raise ValueError(f"round {r['name']} with no count or no error")
+        name, k = r["name"], 2
+        while name in rounds:
+            name, k = f"{r['name']}#{k}", k + 1
+        rounds[name] = dict(count=r["count"],
+                            error=Fraction(r["num"], F) + Fraction(r["nonzero"], F - 1))
+    check_v2_shape(rounds, fe, hp.get("circuit") or {})
+    lg = hp["ligero"]
+    opening = {k: lg.get(k + "_bits") for k in ("batching", "constraint", "column")}
+    return dict(F=F, rounds=rounds, opening=opening,
+                round_max=max((r["error"] for r in rounds.values()), default=Fraction(0)),
+                sum=sum((r["count"] * r["error"] for r in rounds.values()), Fraction(0)))
+
+
+def v2_recompute(record):
+    """The batches' and the phases' rounds of one V2 domain recomputed from the record's shape
+    alone (half_params.front_end's batches and challenges; lib/bench/bench_hook.h), for
+    comparison with the compiler's list (own_rounds).
+
+    Per batch of degree D, skip width w, r zerocheck variables and p merged parts
+    (lib/gordiehowe/compiler/field_skip.h, batch.h), each entry one challenge point:
+      the point rho with gamma     (r + p - 1)/|K|; drawn by coordinates: gamma (p - 1)/|K| and r
+                                   coordinates of 1/|K|
+      the skip challenge           D (w - 1)/|K|
+      r multilinear rounds         (D + 1)/|K|; D/|K| with the selector-free claim (the
+                                   batch's selector_free)
+      the linear terminal          2/(|K| - 1)
+      the opening combination      1/|K|
+      the bit phase's rounds       2/|K|
+    Per phase, exactly: the sum over its challenges of (num/(|K| - excluded))^copies.
+
+    Returns dict(F, batches, phases, target):
+      batches  (name, num, nonzero) -> count, entries of no error left out
+      phases   phase -> dict(exact, plain, paired): the exact error (a Fraction), the plain
+               challenges' numerators summed (one more for a challenge drawn outside a set, as
+               the compiler lists it), and whether the phase has a strengthened challenge
+      target   the round target's numerator over |K| (0: none)
+      goal     the round target as an exact number (front_end.round_target: half_bits, or
+               num/den at the ladder's last rung), None in a record without it"""
+    fe = record["half_params"].get("front_end")
+    if fe is None or "batches" not in fe:
+        raise ValueError("the record has no front_end.batches: not a run with the round "
+                         "target's record")
+    F = record_field(record)
+    batches = {}
+
+    def put(name, count, num, nonzero=0):
+        if count and (num or nonzero):
+            batches[(name, num, nonzero)] = batches.get((name, num, nonzero), 0) + count
+
+    for b in fe["batches"]:
+        D, w, r = b["degree"], b["width"], b["rounds"]
+        merge = b["parts"] - 1 if b["parts"] > 1 else 0
+        if b["coordinate_points"]:
+            put("batch.gamma", 1, merge)
+            put("batch.coordinate", r, 1)
+        else:
+            put("batch.point", 1, r + merge)
+        put("batch.skip", 1, D * (w - 1))
+        put("batch.round", r, D if b.get("selector_free") else D + 1)
+        if b["linear_terminal"]:
+            put("batch.terminal", 1, 0, 2)
+        put("batch.opening", 1, 1)
+        put("batch.bit", b["bit_phase"], 2)
+    phases = {}
+    for c in fe["challenges"]:
+        ph = phases.setdefault(c["phase"], dict(exact=Fraction(0), plain=0, paired=False))
+        if c["copies"] < 1 or c["excluded"] >= F:
+            raise ValueError(f"challenge {c['label']}: copies or excluded set out of range")
+        ph["exact"] += Fraction(c["num"], F - c["excluded"]) ** c["copies"]
+        if c["copies"] == 1:
+            # A challenge drawn outside a set is listed n + 1 over |K| for n/(|K| - |U|).
+            ph["plain"] += c["num"] + (1 if c["excluded"] else 0)
+        else:
+            ph["paired"] = True
+    return dict(F=F, batches=batches, phases=phases, target=fe.get("round_target_num", 0),
+                goal=fe.get("round_target"))
+
+
+def meets_round_target(error, goal):
+    """Whether a round's error (a Fraction) is at most the target GOAL (front_end.round_target),
+    exactly: at the last rung num/den, error <= num/den; at a half-bit rung 2^-(half_bits/2),
+    error^2 2^half_bits <= 1."""
+    if goal["num"]:
+        return error <= Fraction(goal["num"], int(goal["den"]))
+    return error * error * (1 << goal["half_bits"]) <= 1
+
+
+def v2_opening_recompute(record):
+    """The evaluation test's rounds between the batching and the column round of one V2 domain,
+    recomputed from the tableau in the record (half_params.ligero's k, t, s, N, A;
+    lib/gordiehowe/compiler/ligero_choice.h, lib/ligero/ligero_param.h), for comparison with the
+    compiler's list (front_end.opening_rounds). None when the record's opening test is not the
+    evaluation test.
+
+    The cube is the kappa = k - t witness positions, nu = ceil(log2 kappa) sumcheck rounds:
+      ligero.eval.beta     beta with alphal, one message      2/|K|
+      ligero.eval.rho      rho                                 1/|K|
+      ligero.eval.round1   the first round                     2/(|K| - 1) when kappa is no power
+                                                               of two (its challenge is drawn
+                                                               from K without 1), else 2/|K|
+      ligero.eval.round    each of the other nu - 1 rounds     2/|K|
+    The layout admits a cube that is a power of two or at least 2^(nu - 1) + 2 positions, with
+    t <= k - 2, and the cutoff is k + 2s + 1 <= N.
+
+    Returns dict(cube, rounds, restricted, list): list the (name, count, num, nonzero) entries in
+    the protocol's order. A tableau the layout refuses is a ValueError."""
+    lig = record["half_params"]["ligero"]
+    if not lig.get("evaluation_test"):
+        return None
+    k, t, s, N = lig["k"], lig["t"], lig["s"], lig["N"]
+    cube = k - t
+    if cube < 2:
+        raise ValueError(f"evaluation test: a cube of {cube} positions")
+    nu = (cube - 1).bit_length()
+    pow2 = cube == 1 << nu
+    if not pow2 and cube < (1 << (nu - 1)) + 2:
+        raise ValueError(f"evaluation test: the cube {cube} is one more than a power of two")
+    if lig["A"] != k + 2 * s + 1 or lig["A"] > N:
+        raise ValueError(f"evaluation test: the cutoff {lig['A']} is not k + 2s + 1 <= N")
+    out = [("ligero.eval.beta", 1, 2, 0), ("ligero.eval.rho", 1, 1, 0),
+           ("ligero.eval.round1", 1, 2, 0) if pow2 else ("ligero.eval.round1", 1, 0, 2)]
+    if nu > 1:
+        out.append(("ligero.eval.round", nu - 1, 2, 0))
+    return dict(cube=cube, rounds=nu, restricted=not pow2, list=out)
+
+
+def check_v2_recompute(record):
+    """v2_recompute against the compiler's list in the same record: the batch rounds entry for
+    entry; each phase's listed numerator is the plain challenges' sum plus one unit for the
+    strengthened ones, and bounds the exact error; under a round target every listed round is
+    within it: its error num/|K| + nonzero/(|K| - 1) compared exactly with the target
+    (meets_round_target), and the record's numerators over_field and over_nonzero are the
+    largest that meet it over |K| and over |K| - 1; in a record without the exact target, by
+    the numerator bound num + nonzero + 1 against round_target_num. With the evaluation test, its rounds
+    between the batching and the columns (v2_opening_recompute) are the compiler's
+    (front_end.opening_rounds; the record's eval_rounds, eval_cube and eval_first_restricted),
+    and each is within the round target the same way. Returns the largest listed numerator
+    bound. A mismatch is a ValueError."""
+    fe = record["half_params"]["front_end"]
+    rc = v2_recompute(record)
+    F = rc["F"]
+    listed = {}
+    for r in fe["own_rounds"]:
+        if r["name"].startswith("batch."):
+            listed[(r["name"], r["num"], r["nonzero"])] = r["count"]
+    if listed != rc["batches"]:
+        raise ValueError(f"batch rounds: listed {sorted(listed.items())}, recomputed "
+                         f"{sorted(rc['batches'].items())}")
+    nphases = 0
+    for r in fe["own_rounds"]:
+        if not r["name"].startswith("phase"):
+            continue
+        nphases += 1
+        ph = rc["phases"].get(int(r["name"][5:]))
+        if ph is None:
+            raise ValueError(f"{r['name']}: no challenge of that phase in the record")
+        want = ph["plain"] + (1 if ph["paired"] else 0)
+        if r["num"] != want or r["nonzero"] != 0:
+            raise ValueError(f"{r['name']}: listed {r['num']}, recomputed {want}")
+        if ph["exact"] > Fraction(r["num"], F):
+            raise ValueError(f"{r['name']}: the exact error exceeds the listed {r['num']}/|K|")
+    if nphases != len(rc["phases"]):
+        raise ValueError("the phases listed and the phases of the record's challenges differ")
+    listed_rounds = list(fe["own_rounds"])
+    opening = v2_opening_recompute(record)
+    if opening is None:
+        if fe.get("opening_rounds"):
+            raise ValueError("opening rounds listed without the evaluation test")
+    else:
+        lig = record["half_params"]["ligero"]
+        got = [(r["name"], r["count"], r["num"], r["nonzero"])
+               for r in fe.get("opening_rounds", [])]
+        if got != opening["list"]:
+            raise ValueError(f"opening rounds: listed {got}, recomputed {opening['list']}")
+        if (lig["eval_rounds"], lig["eval_cube"], lig["eval_first_restricted"]) != (
+                opening["rounds"], opening["cube"], opening["restricted"]):
+            raise ValueError("the evaluation test's rounds, cube or first challenge in the "
+                             "record differ from the tableau's")
+        listed_rounds += fe["opening_rounds"]
+    worst = 0
+    for r in listed_rounds:
+        bound = r["num"] + (r["nonzero"] + 1 if r["nonzero"] else 0)
+        if Fraction(r["num"], F) + Fraction(r["nonzero"], F - 1) > Fraction(bound, F):
+            raise ValueError(f"{r['name']}: the numerator bound {bound} does not bound the error")
+        worst = max(worst, bound)
+    goal = rc["goal"]
+    if rc["target"] and goal is not None:
+        for r in listed_rounds:
+            err = Fraction(r["num"], F) + Fraction(r["nonzero"], F - 1)
+            if not meets_round_target(err, goal):
+                raise ValueError(f"{r['name']}: {r['num']}/|K| + {r['nonzero']}/(|K| - 1) exceeds "
+                                 "the round target")
+        for key, order in (("over_field", F), ("over_nonzero", F - 1)):
+            b = goal[key]
+            if b < 2 ** 64 - 1 and (not meets_round_target(Fraction(b, order), goal) or
+                                    meets_round_target(Fraction(b + 1, order), goal)):
+                raise ValueError(f"round target: {key} = {b} is not the largest numerator within "
+                                 "the target")
+        if goal["over_field"] != rc["target"]:
+            raise ValueError("round target: over_field and round_target_num differ")
+    elif rc["target"] and worst > rc["target"]:
+        raise ValueError(f"a round of numerator {worst} exceeds the round target {rc['target']}")
+    return worst
+
+
+def check_v2_shape(rounds, fe, circuit):
+    """The listed rounds against the record's own shape: with the single-hand sumcheck over L
+    layers, one weights point, L - 1 later points, L terminals at 2/(|K| - 1) and one last
+    alpha; a Frobenius round exactly when the record says the response runs."""
+    layers = circuit.get("layers", 0)
+    if fe.get("single_hand") and layers > 0:
+        want = {"gkr.weights": 1, "gkr.terminal": layers, "gkr.alpha": 1}
+        if layers > 1:
+            want["gkr.point"] = layers - 1
+        for name, count in want.items():
+            got = rounds.get(name, {}).get("count", 0)
+            if got != count:
+                raise ValueError(f"{name}: {got} rounds listed, the circuit's {layers} layers "
+                                 f"give {count}")
+    if ("frobenius" in rounds) != bool(fe.get("frobenius")):
+        raise ValueError("the Frobenius round and the record's frobenius flag differ")
+
+
+def report_rounds(report):
+    """The same lists from a compile report (compiled_domain.h's "own rounds list:" lines, one
+    per domain in domain order): per domain a list of dict(name, count, num, nonzero)."""
+    out = []
+    for line in report.splitlines():
+        m = re.match(r"\s*own rounds list:(.*)", line)
+        if not m:
+            continue
+        items = re.findall(r"(\S+) x(\d+) (\d+)\+(\d+)nz", m.group(1))
+        out.append([dict(name=n, count=int(c), num=int(a), nonzero=int(z))
+                    for n, c, a, z in items])
+    return out
 
 
 def domain_gkr(dom):

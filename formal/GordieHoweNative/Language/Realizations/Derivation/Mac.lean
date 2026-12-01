@@ -33,46 +33,55 @@ def bitsAtB (fs : List Fact) (k d : ℕ) (e : Expr) : Bool :=
   | some f => f.beq (.ivl d e 0 1)
   | none => false
 
-/-- **The H predicate cited is the record's**, of smaller rank. -/
+/-- **The H predicate cited is the realization's**, of smaller rank. -/
 def macHCiteB (ctx : DerivCtx) (self : ℕ) (real : MacRealization) (h : Option ℕ) : Bool :=
   match real.hPredicate, h with
   | none, none => true
   | some p, some q => p == q && decide (q < ir.predicates.length) && decide (ctx.rank q < self)
   | _, _ => false
 
-/-- **A tail of a check over a field**: `macTailAtB` at odd characteristic or `macTailTwoB`. -/
-def sideTailB (pid d : ℕ) (z : Expr) (b : ℕ) (real : MacRealization) (t : ℕ) : Bool :=
-  (ir.macTailAtB pid d z b real t && decide (2 < ir.charOf (ir.domainField d))) ||
-    ir.macTailTwoB pid d z b real t
-
-/-- **`mac ts h ivs`** for predicate `pid` of body `body`, at rank `self`. -/
+/-- **`mac ts h ivs`** for predicate `pid` of body `body`, at rank `self`, by the tail: the
+hosted tail cites its tail predicate `[q]` and the bits of `y` and of the blind `[iy, ib]`; the
+two-tail cites its two tail predicates `[qx, qy]` and the bits of both operands and both blinds
+`[ix, ibx, iy, ib]`; the modular tail cites its rows `[q]` and the bits of `y` `[iy]`. Citations
+of another shape conclude nothing. -/
 def macFact (primeNodes : ℕ → List String) (ctx : DerivCtx) (self pid : ℕ) (body : PredBody)
     (fs : List Fact) (ts : List ℕ) (h : Option ℕ) (ivs : List ℕ) : Option Fact :=
   match body with
-  | .cross dx x dy y k real =>
-    if ir.macHCiteB ctx self real h then
-      match real.blindX, real.blind, ts, ivs with
-      | none, some b, [t], [iy, ib] =>
-        if ir.macHostedCoreB pid dx x dy y k real = true ∧
-            ir.valueField b = ir.domainField dy ∧ (ir.value b).size = real.width ∧
-            t < ir.predicates.length ∧ ctx.rank t < self ∧ ir.macTailB pid dy y real t = true ∧
-            bitsAtB fs iy dy y = true ∧ bitsAtB fs ib dy (.leaf b) = true then
+  | .cross c =>
+    if ir.macHCiteB ctx self c.real h then
+      match c.real.tail, ts, ivs with
+      | .hosted t, [q], [iy, ib] =>
+        if ir.macHostedCoreB pid c = true ∧
+            ir.valueField t.blind = ir.domainField c.dy ∧ (ir.value t.blind).size = c.real.width ∧
+            q < ir.predicates.length ∧ ctx.rank q < self ∧ ir.macTailB pid c t q = true ∧
+            bitsAtB fs iy c.dy c.y = true ∧ bitsAtB fs ib c.dy (.leaf t.blind) = true then
           some (.holds pid)
         else none
-      | some bx, some b, [tx, ty], [ix, ibx, iy, ib] =>
-        if ir.macTwoCoreB pid x y k real = true ∧
-            ir.valueField bx = ir.domainField dx ∧ (ir.value bx).size = real.width ∧
-            ir.valueField b = ir.domainField dy ∧ (ir.value b).size = real.width ∧
-            tx < ir.predicates.length ∧ ctx.rank tx < self ∧ ty < ir.predicates.length ∧
-            ctx.rank ty < self ∧ ir.sideTailB pid dx x bx real tx = true ∧
-            ir.sideTailB pid dy y b real ty = true ∧
-            bitsAtB fs ix dx x = true ∧ bitsAtB fs ibx dx (.leaf bx) = true ∧
-            bitsAtB fs iy dy y = true ∧ bitsAtB fs ib dy (.leaf b) = true then
+      | .twoTail t, [qx, qy], [ix, ibx, iy, ib] =>
+        if ir.macTwoCoreB pid c = true ∧
+            ir.valueField t.blindX = ir.domainField c.dx ∧
+            (ir.value t.blindX).size = c.real.width ∧
+            ir.valueField t.blind = ir.domainField c.dy ∧ (ir.value t.blind).size = c.real.width ∧
+            qx < ir.predicates.length ∧ ctx.rank qx < self ∧ qy < ir.predicates.length ∧
+            ctx.rank qy < self ∧ ir.sideTailB pid c.dx c.x t.blindX c.real qx = true ∧
+            ir.sideTailB pid c.dy c.y t.blind c.real qy = true ∧
+            bitsAtB fs ix c.dx c.x = true ∧ bitsAtB fs ibx c.dx (.leaf t.blindX) = true ∧
+            bitsAtB fs iy c.dy c.y = true ∧ bitsAtB fs ib c.dy (.leaf t.blind) = true then
           some (.holds pid)
         else none
-      | _, _, _, _ => none
+      | .modular t, [q], [iy] =>
+        if ir.macModularCoreB pid c t = true ∧ q = t.rows ∧ q < ir.predicates.length ∧
+            ctx.rank q < self ∧ bitsAtB fs iy c.dy c.y = true then
+          some (.holds pid)
+        else none
+      | .hosted _, _, _ => none
+      | .twoTail _, _, _ => none
+      | .modular _, _, _ => none
     else none
-  | _ => none
+  | .equal _ _ _ _ => none
+  | .mem _ _ _ _ => none
+  | .mod _ _ _ _ _ => none
 
 end
 

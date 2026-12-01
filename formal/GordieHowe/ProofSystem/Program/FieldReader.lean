@@ -92,17 +92,6 @@ end Desc
 
 /-! ## The checks at the packing's facts -/
 
-/-- **The realized edges' plan edges** are the plan's edges the field realizes. -/
-theorem realizedEdges_map_plan {F : FieldInterp} (Pk : F.Packing) (es : List PackingEdge) :
-    (realizedEdges Pk es).map REdge.plan =
-      es.filter fun e => (Pk.edge e.childDegree e.degree e.mode).isSome := by
-  induction es with
-  | nil => rfl
-  | cons e es ih =>
-    rw [realizedEdges] at ih ⊢
-    rw [List.filterMap_cons, List.filter_cons]
-    cases h : Pk.edge e.childDegree e.degree e.mode <;> simp [ih]
-
 section
 
 variable {ir : RealizedProgram} {d : ℕ}
@@ -137,22 +126,26 @@ theorem quadsOk_of_quadsOkW (h : @FReader.quadsOkW ir (FReader.ofProgram ir) d =
     exact (mem_cellKeys_val ir).2 ⟨hu.1.1, hu.1.2, Nat.lt_of_lt_of_le hi hu.2⟩
   exact ⟨cell a ha, cell b hb, cell c hc⟩
 
-/-- **`fieldOkB` from the checks at the packing's facts** and the Ligero certificate's. -/
-theorem fieldOkB_of_checks {I : Interp} {P : Export.Plan} {Pk : (I (ir.domainField d)).Packing}
-    {c : LigeroCert}
+/-- **`fieldOkB` from the checks at the packing's facts** and the opening certificate's: it fits
+the domain's declared opening test (`openingFitB`) and is the parameters' opening at domain `d`
+(`OpeningCert.matchesB`). -/
+theorem fieldOkB_of_checks {I : Interp} {P : ProofParams} {Pk : (I (ir.domainField d)).Packing}
+    {c : OpeningCert}
     (h : @FReader.fieldChecksB ir (FReader.ofProgram ir) d P (PackReads.ofPacking Pk) = true)
-    (hv : c.validB Pk.q = true) (hl : ir.planLigeroB P d c = true) :
+    (hv : ir.openingFitB d c Pk.q = true) (hm : c.matchesB P d = true)
+    (hpc : Pk.p = (ir.field (ir.domainField d)).characteristic) :
     ir.fieldOkB d P Pk c = true := by
   rw [FReader.fieldChecksB] at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨hlen, ht⟩, hp⟩, hvw⟩, hc⟩, hb⟩, hq⟩ := h
-  have hmap := realizedEdges_map_plan Pk (ir.planPacking P d)
-  have hlen' : (ir.fieldEdgesOf d P Pk).length = ((ir.planPacking P d).filter fun e =>
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hlen, ht⟩, hp⟩, hvw⟩, hc⟩, hb⟩, hq⟩, hf⟩, hcf⟩ := h
+  have hmap := realizedEdges_map_plan Pk (P.packingOf d)
+  have hlen' : (ir.fieldEdgesOf d P Pk).length = ((P.packingOf d).filter fun e =>
       (Pk.edge e.childDegree e.degree e.mode).isSome).length := by
     rw [← hmap, List.length_map]
   rw [fieldOkB]
   simp only [Bool.and_eq_true]
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, hc⟩, hb⟩, decide_eq_true (quadsOk_of_quadsOkW hq)⟩, hv⟩, hl⟩
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, hc⟩, hb⟩, decide_eq_true (quadsOk_of_quadsOkW hq)⟩, hv⟩,
+    ⟨⟨hf, hcf⟩, beq_iff_eq.2 hpc⟩, hm⟩
   · rw [hlen']
     exact hlen
   · rw [hmap]
@@ -219,18 +212,18 @@ theorem FReader.batchesOkB_mono {K K' : PackReads} (hh : K.hasNodes = K'.hasNode
 facts**: every answer the descriptor gives is the packing's (`desc_edgeOk`, `desc_nodeDeg`,
 `desc_skipOk`), and the checks read its answers monotonically. -/
 theorem FReader.fieldChecksB_of_desc [FReader] {F : FieldInterp} {Pk : F.Packing} {D : PackingDesc}
-    {P : Export.Plan} (hD : Pk.desc D = D)
+    {P : ProofParams} (hD : Pk.desc D = D)
     (h : FReader.fieldChecksB ir d P (PackReads.ofDesc D) = true) :
     FReader.fieldChecksB ir d P (PackReads.ofPacking Pk) = true := by
   rw [← hD] at h
   rw [FReader.fieldChecksB] at h ⊢
   simp only [Bool.and_eq_true, beq_iff_eq] at h ⊢
-  obtain ⟨⟨⟨⟨⟨⟨hlen, ht⟩, hp⟩, hvw⟩, hc⟩, hb⟩, hq⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hlen, ht⟩, hp⟩, hvw⟩, hc⟩, hb⟩, hq⟩, hf⟩, hcf⟩ := h
   have hall := List.length_filter_eq_length_iff.mp hlen
-  have hD' : (ir.planPacking P d).filter (fun e => (PackReads.ofDesc (Pk.desc D)).edgeOk
-      e.childDegree e.degree e.mode) = ir.planPacking P d := List.filter_eq_self.mpr hall
-  have hP : (ir.planPacking P d).filter (fun e => (PackReads.ofPacking Pk).edgeOk
-      e.childDegree e.degree e.mode) = ir.planPacking P d :=
+  have hD' : (P.packingOf d).filter (fun e => (PackReads.ofDesc (Pk.desc D)).edgeOk
+      e.childDegree e.degree e.mode) = P.packingOf d := List.filter_eq_self.mpr hall
+  have hP : (P.packingOf d).filter (fun e => (PackReads.ofPacking Pk).edgeOk
+      e.childDegree e.degree e.mode) = P.packingOf d :=
     List.filter_eq_self.mpr fun e he => desc_edgeOk Pk D (hall e he)
   rw [hD'] at ht hp hvw
   rw [hP]
@@ -238,22 +231,23 @@ theorem FReader.fieldChecksB_of_desc [FReader] {F : FieldInterp} {Pk : F.Packing
       (PackReads.ofPacking Pk).nodeDeg s = some nd := fun s nd hs => by
     change some (Pk.nodeDeg s) = some nd
     rw [desc_nodeDeg Pk D hs]
-  exact ⟨⟨⟨⟨⟨⟨rfl, ht⟩, FReader.placeOkB_mono ir d (K := PackReads.ofDesc (Pk.desc D))
+  exact ⟨⟨⟨⟨⟨⟨⟨⟨rfl, ht⟩, FReader.placeOkB_mono ir d (K := PackReads.ofDesc (Pk.desc D))
     (K' := PackReads.ofPacking Pk) rfl hdeg hp⟩, hvw⟩, hc⟩,
     FReader.batchesOkB_mono ir d (K := PackReads.ofDesc (Pk.desc D))
-      (K' := PackReads.ofPacking Pk) rfl (fun w k hs => desc_skipOk Pk D hs) hb⟩, hq⟩
+      (K' := PackReads.ofPacking Pk) rfl (fun w k hs => desc_skipOk Pk D hs) hb⟩, hq⟩, hf⟩, hcf⟩
 
 end Mono
 
 /-- **The checks of domain `d` from the descriptor**: the checks at a descriptor `D` (`fieldOkBD`),
 the field's packing at `D`'s queries equal to `D` (`Pk.desc D = D`, checked once per field) and the
-Ligero certificate's checks give `fieldOkB`. -/
-theorem fieldOkB_of_desc {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : Export.Plan}
-    {Pk : (I (ir.domainField d)).Packing} {D : PackingDesc} {c : LigeroCert}
-    (hD : Pk.desc D = D) (h : ir.fieldOkBD d P D = true) (hv : c.validB Pk.q = true)
-    (hl : ir.planLigeroB P d c = true) : ir.fieldOkB d P Pk c = true :=
+opening certificate's checks (`openingFitB`, `OpeningCert.matchesB`) give `fieldOkB`. -/
+theorem fieldOkB_of_desc {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : ProofParams}
+    {Pk : (I (ir.domainField d)).Packing} {D : PackingDesc} {c : OpeningCert}
+    (hD : Pk.desc D = D) (h : ir.fieldOkBD d P D = true) (hv : ir.openingFitB d c Pk.q = true)
+    (hm : c.matchesB P d = true) (hpc : Pk.p = (ir.field (ir.domainField d)).characteristic) :
+    ir.fieldOkB d P Pk c = true :=
   fieldOkB_of_checks (@FReader.fieldChecksB_of_desc ir d (FReader.ofProgram ir) _ Pk D P hD h)
-    hv hl
+    hv hm hpc
 
 /-! ## The compiled checks -/
 

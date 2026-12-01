@@ -139,7 +139,8 @@ inline const Schema &gkr_schema() {
                 {{"none", {}}, {"source", {}}, {"lookupDigit", {N, "Bool", N}},
                  {"commDigit", {N, N, N, N}}, {"spec", {N}}, {"staticHist", {N, N}},
                  {"tag", {N}}, {"acc", {N}}, {"quotDigit", {N}}, {"digitsAcc", {N}},
-                 {"lowDigit", {N, N}}, {"lateHist", {N, N}}, {"specC", {N}}});
+                 {"lowDigit", {N, N}}, {"lateHist", {N, N}}, {"specC", {N}},
+                 {"carry", {N}}});
     s.inductive(rp + "LogicOp", 0,
                 {{"lt", {}}, {"leq", {}}, {"eq", {}}, {"any", {}}, {"all", {}}});
     const std::string ex = rp + "Expr", st = rp + "Step", ns = "List Nat",
@@ -180,16 +181,20 @@ inline const Schema &gkr_schema() {
                 {{"tail", {}}, {"h", {}}, {"accRow", {}}, {"groupRow", {N}},
                  {"residues", {}}, {"gqLookup", {}}, {"quotLookup", {}},
                  {"lowLookup", {}}, {"topLookup", {}}, {"wrap", {}}});
+    s.inductive(rp + "ModularRole", 0, {{"rows", {}}, {"carryBool", {}}, {"h", {}}});
+    // CStep's constructors are numbered in order: a new one goes last, so
+    // that no written certificate's bytes change.
     s.inductive(rp + "CStep", 0,
                 {{"pure", {st}}, {"conclude", {N}}, {"source", {}}, {"quotIn", {N}},
                  {"digitRow", {N}}, {"macRow", {N, N, rp + "MacRole"}}, {"padBool", {}},
                  {"commIn", {N, N}}, {"commRow", {N, ns}}, {"hyp", {N}},
                  {"specProd", {N}}, {"specRow", {N}}, {"fieldRow", {}}, {"twoTail", {N, N}},
-                 {"specC", {N}}});
+                 {"specC", {N}}, {"modularRow", {N, rp + "ModularRole"}}});
     s.structure(rp + "CDerivations", 0,
                 {"derivs : List (List " + rp + "CStep)", "ranks : Nat"});
     s.inductive(rp + "RealCircuit", 0,
-                {{"logup", {N, N}}, {"macH", {N}}, {"named", {"String"}}, {"unmodeled", {N}}});
+                {{"logup", {N, N, "Option Nat"}}, {"macH", {N}}, {"named", {"String"}},
+                 {"unmodeled", {N}}});
     s.inductive(rp + "Fact", 0,
                 {{"eq", {N, ex, ex}}, {"nat", {N, ex, N}}, {"ivl", {N, ex, "Int", "Int"}},
                  {"intEq", {N, ex, ex}}, {"dvd", {N, ex, N}}, {"inRows", {N, ex}},

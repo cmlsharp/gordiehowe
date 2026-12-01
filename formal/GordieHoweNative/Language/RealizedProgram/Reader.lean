@@ -98,11 +98,8 @@ structure PCtx where
   | .pub (.expr e) =>
     insertAll [] ((e.directNodes ++ e.refs.flatMap fun k => ct.getD k []).flatMap r)
   | .pub (.opaque _ args) => insertAll [] (args.flatMap r)
-  | .challenge c => [.chal c]
-  | .late => [.late v]
   | .bits w _ => r w
-  | .message u => [.late u]
-  | _ => []
+  | k => k.ownReads v
 
 /-- **`asgStep` with the closure table `ct`** in place of `nodesOf`'s (`asgStepWith_closureT`). -/
 @[expose] def asgStepWith (ir : RealizedProgram) (ct : NatTrie (List ℕ)) (r : ℕ → List ℕ) (v : ℕ)

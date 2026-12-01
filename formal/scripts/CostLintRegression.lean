@@ -13,7 +13,7 @@ program-level wrappers do. No fixture is imported by the library or added to the
 
 namespace GordieHowe.CostLintRegression
 
-variable (P : RealizedProgram.Export.Plan) (ir : RealizedProgram) (I : RealizedProgram.Interp)
+variable (P : ProofParams) (ir : RealizedProgram) (I : RealizedProgram.Interp)
 
 abbrev Systems := ir.ProofSystem P I
 
@@ -143,3 +143,37 @@ run_cmd liftTermElabM do
   unless overflowRejected do
     throwError "cost lint regression: runtime ceiling accepted an additional failure"
   logInfo m!"cost lint regression: simulator/extractor strict; ceiling boundary accepted and overflow rejected"
+
+-- A listed abbreviation resolves to its target: listing `SimExtractionAdversary` (an abbreviation
+-- of `SimExtractionAdversaryOf`) in its place matches the same reductions.
+set_option maxHeartbeats 0 in
+run_cmd liftTermElabM do
+  let aliased := adversaryTypes.map fun c =>
+    if c == ``GordieHowe.SPBCS.SimExtractionAdversaryOf then
+      ``GordieHowe.SPBCS.SimExtractionAdversary
+    else c
+  let viaTarget := (← reductionDefsFor adversaryTypes).map (·.1)
+  let viaAlias := (← reductionDefsFor aliased).map (·.1)
+  unless viaTarget.contains `GordieHowe.SPBCS.SimExtractionAdversaryOf.withTest do
+    throwError "cost lint regression: SimExtractionAdversaryOf.withTest is not a reduction"
+  unless viaAlias.size == viaTarget.size && viaTarget.all viaAlias.contains do
+    throwError "cost lint regression: a listed abbreviation matches other reductions than its \
+      target ({viaAlias.size} against {viaTarget.size})"
+  logInfo m!"cost lint regression: a listed abbreviation and its target match the same \
+    {viaTarget.size} reductions"
+
+-- A listed abbreviation resolves to its target: listing `QROM.Adv` (an abbreviation of
+-- `Quantum.QueryAlg`) in place of `QueryAlg` matches the same reductions.
+set_option maxHeartbeats 0 in
+run_cmd liftTermElabM do
+  let aliased := adversaryTypes.map fun c =>
+    if c == ``GordieHowe.Quantum.QueryAlg then ``GordieHowe.QROM.Adv else c
+  let viaTarget := (← reductionDefsFor adversaryTypes).map (·.1)
+  let viaAlias := (← reductionDefsFor aliased).map (·.1)
+  unless viaTarget.contains `GordieHowe.QROM.expandAdv do
+    throwError "cost lint regression: QROM.expandAdv is not a reduction"
+  unless viaAlias.size == viaTarget.size && viaTarget.all viaAlias.contains do
+    throwError "cost lint regression: a listed abbreviation matches other reductions than its \
+      target ({viaAlias.size} against {viaTarget.size})"
+  logInfo m!"cost lint regression: a listed abbreviation and its target match the same \
+    {viaTarget.size} reductions"

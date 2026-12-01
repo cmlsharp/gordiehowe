@@ -76,22 +76,19 @@ def stmtOf (x : RStmt G) : program.Valuation I := fun v i =>
     RealizedProgram.castElt (a := 0) ((stmtChallenge x ⟨i, h.2⟩ : ℕ) : (I 0).K)
   else 0
 
-theorem castElt_castElt_zero {v : ℕ} (hv : program.valueField v = 0) (y : (I 0).K) :
-    (RealizedProgram.castElt (RealizedProgram.castElt (a := 0) (b := program.valueField v) y) : (I 0).K) = y := by
-  rw [RealizedProgram.castElt_castElt_eq, if_pos hv.symm]
-  exact RealizedProgram.castElt_self _
-
 theorem ringEntry_stmtOf (x : RStmt G) (s : ℕ) :
     ringEntry (stmtOf (program := program) (I := I) x) s = ((keyEntry x s : ℕ) : (I 0).K) := by
   unfold ringEntry stmtOf
   rw [if_pos rfl,
-    castElt_castElt_zero ((FalconRingMember.fields (program := program)) _ (by simp))]
+    RealizedProgram.castElt_castElt_of_eq
+      ((FalconRingMember.fields (program := program)) _ (by simp)).symm]
 
 theorem chalEntry_stmtOf (x : RStmt G) (i : Fin falcon512.n) :
     chalEntry (stmtOf (program := program) (I := I) x) i = ((stmtChallenge x i : ℕ) : (I 0).K) := by
   unfold chalEntry stmtOf
   rw [if_neg (FalconRingMember.chal_ne_ring (program := program)), dif_pos ⟨rfl, i.isLt⟩,
-    castElt_castElt_zero ((FalconRingMember.fields (program := program)) _ (by simp))]
+    RealizedProgram.castElt_castElt_of_eq
+      ((FalconRingMember.fields (program := program)) _ (by simp)).symm]
 
 theorem stmtOf_ring (x : RStmt G) (i : ℕ) :
     stmtOf (program := program) (I := I) x (FalconRingMember.ring program) i =

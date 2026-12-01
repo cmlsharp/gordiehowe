@@ -31,8 +31,8 @@ coins of a round shared by all challenges (as a challenger draws them).
   proof law at error `wi`: deterministic adversaries choosing, from the whole oracle and the history,
   a statement with two witnesses in `rel` from a set of at most `c` choices, distinguish the rounds
   answered with the first and with the second witnesses with advantage at most `Q · wi c`
-  (`GordieHowe/Applications/Ring/SPBCSAnon.lean` proves it for the spBCS proof law at error
-  `wiError δ` from honest-verifier zero knowledge at error `δ`).
+  (`Argument.pubWI_ringProofSystem` proves it for the ring proof system of a non-interactive
+  argument from the argument's witness indistinguishability in the choice-count form).
   `PubWI.wi_nonneg`: its error is nonnegative. `PubWI.mono`: it holds on every smaller relation.
 - `ETable`, `entryLaw L b`, `entrySel`: rounds whose round `j` reads, from a table with an
   independent entry per round and challenge, the entry of its challenge `choice j`: a refusal
@@ -172,7 +172,7 @@ variable {Ω Stmt Wit Pub Pf : Type} [Fintype Ω] [Nonempty Ω]
 
 /-- **The selector of two-witness choices** answering round `j` with the second witness when `bs j`
 and refusing the rounds whose choice is `none`. -/
-def wiSelector {Q : ℕ} (F : (j : Fin Q) → Ω → PubHist Pub Pf j → Option (SPBCS.WIChoice Stmt Wit))
+def wiSelector {Q : ℕ} (F : (j : Fin Q) → Ω → PubHist Pub Pf j → Option (NARG.WIChoice Stmt Wit))
     (bs : ℕ → Bool) : Selector Ω Stmt Wit Pub Pf Q :=
   fun j h hist => (F j h hist).map fun c => (c.stmt, if bs j then c.wit₁ else c.wit₀)
 
@@ -182,14 +182,15 @@ law of an honest proof at an oracle, a statement and a witness) for the relation
 public values and proofs, a statement with two witnesses (or refusing the round), all from a finite
 set of at most `c` choices whose witnesses are both in `rel`, the rounds answered with the first and
 with the second witnesses are distinguished by any event of the oracle and the history with
-advantage at most `Q · wi c`. The spBCS compilation has it at `wi = wiError δ` when its honest
-prover has honest-verifier zero knowledge at error `δ` (`pubWI_proofLaw_comap`,
-`pubWI_spbcsProofSystem` of `GordieHowe/Applications/Ring/SPBCSAnon.lean`, from
-`gameAdvantage_pubRun_le`). -/
+advantage at most `Q · wi c`. The ring proof system of a non-interactive argument has it at the
+error of the argument's witness indistinguishability in the choice-count form
+(`Argument.pubWI_ringProofSystem`, from `PubWI.of_witnessIndistinguishable_comap`); the spBCS
+argument has that form at `wiError δ` when its honest prover has honest-verifier zero knowledge at
+error `δ` (`SPBCS.witnessIndistinguishable_toArgument`). -/
 def PubWI (law : Ω → Stmt → Wit → PMF Pf) (pubOf : Stmt → Pub) (rel : Set (Stmt × Wit))
     (wi : ℕ → ℝ) : Prop :=
-  ∀ (Q c : ℕ) (F : (j : Fin Q) → Ω → PubHist Pub Pf j → Option (SPBCS.WIChoice Stmt Wit))
-    (S : Finset (SPBCS.WIChoice Stmt Wit)), S.card ≤ c →
+  ∀ (Q c : ℕ) (F : (j : Fin Q) → Ω → PubHist Pub Pf j → Option (NARG.WIChoice Stmt Wit))
+    (S : Finset (NARG.WIChoice Stmt Wit)), S.card ≤ c →
     (∀ x ∈ S, (x.stmt, x.wit₀) ∈ rel ∧ (x.stmt, x.wit₁) ∈ rel) →
     (∀ j h hist x, F j h hist = some x → x ∈ S) →
     ∀ U : Ω → PubHist Pub Pf Q → Prop,
@@ -331,7 +332,7 @@ variable (stmtOf : Ch → Pub → Stmt) (witOf : Bool → Ch → BSig → Wit) (
 
 /-- The witness of user `1` in the hybrid choice, given user `0`'s valid entry `p₀`: user `1`'s
 when its entry is valid with the same public value, user `0`'s otherwise. -/
-noncomputable def hybWit₁ [DecidablePred (· ∈ rel)] (ch : Ch) (p₀ : Pub × BSig) :
+def hybWit₁ [DecidablePred (· ∈ rel)] (ch : Ch) (p₀ : Pub × BSig) :
     Option (Pub × BSig) → Wit
   | some p₁ =>
     if p₁.1 = p₀.1 ∧ (stmtOf ch p₁.1, witOf true ch p₁.2) ∈ rel then witOf true ch p₁.2
@@ -342,8 +343,8 @@ noncomputable def hybWit₁ [DecidablePred (· ∈ rel)] (ch : Ch) (p₀ : Pub �
 statement and witness, with user `1`'s witness when that is valid with the same public value; when
 user `0`'s entry is invalid and user `1`'s valid, user `1`'s statement and witness twice; otherwise
 (user `0` refuses, or neither is valid) `none`. -/
-noncomputable def ehybChoice [DecidablePred (· ∈ rel)] (ch : Ch) :
-    EPair Pub BSig → Option (SPBCS.WIChoice Stmt Wit)
+def ehybChoice [DecidablePred (· ∈ rel)] (ch : Ch) :
+    EPair Pub BSig → Option (NARG.WIChoice Stmt Wit)
   | (none, _) => none
   | (some p₀, x₁) =>
     if (stmtOf ch p₀.1, witOf false ch p₀.2) ∈ rel then
@@ -359,7 +360,7 @@ noncomputable def ehybChoice [DecidablePred (· ∈ rel)] (ch : Ch) :
 omit [Fintype Ch] [DecidableEq Ch] [Fintype Pub] [Fintype BSig] [DecidableEq BSig] in
 /-- **Every hybrid choice is admissible.** -/
 theorem ehybChoice_admissible [DecidablePred (· ∈ rel)] {ch : Ch}
-    {x : EPair Pub BSig} {w : SPBCS.WIChoice Stmt Wit}
+    {x : EPair Pub BSig} {w : NARG.WIChoice Stmt Wit}
     (hw : ehybChoice stmtOf witOf rel ch x = some w) :
     (w.stmt, w.wit₀) ∈ rel ∧ (w.stmt, w.wit₁) ∈ rel := by
   classical
@@ -388,15 +389,15 @@ variable (choice : (j : Fin Q) → Ω → PubHist Pub Pf j → Ch) (act : Finset
 
 /-- **The hybrid two-witness choices** at the coupled table `T`: in round `j`, the hybrid choice of
 the round's challenge at its coupled entry when the challenge is active, `none` otherwise. -/
-noncomputable def ehybrid [DecidablePred (· ∈ rel)] (T : CETable Ch Pub BSig Q) :
-    (j : Fin Q) → Ω → PubHist Pub Pf j → Option (SPBCS.WIChoice Stmt Wit) :=
+def ehybrid [DecidablePred (· ∈ rel)] (T : CETable Ch Pub BSig Q) :
+    (j : Fin Q) → Ω → PubHist Pub Pf j → Option (NARG.WIChoice Stmt Wit) :=
   fun j h hist => if choice j h hist ∈ act then
     ehybChoice stmtOf witOf rel (choice j h hist) (T j (choice j h hist)) else none
 
 /-- **The hybrid choice set** at the coupled table `T`: the hybrid choices of the active challenges at
 every round. -/
-noncomputable def ehybridSet [DecidablePred (· ∈ rel)] [DecidableEq Stmt] [DecidableEq Wit]
-    (T : CETable Ch Pub BSig Q) : Finset (SPBCS.WIChoice Stmt Wit) :=
+def ehybridSet [DecidablePred (· ∈ rel)] [DecidableEq Stmt] [DecidableEq Wit]
+    (T : CETable Ch Pub BSig Q) : Finset (NARG.WIChoice Stmt Wit) :=
   ((Finset.univ : Finset (Fin Q)) ×ˢ act).biUnion fun p =>
     (ehybChoice stmtOf witOf rel p.2 (T p.1 p.2)).toFinset
 
@@ -418,7 +419,7 @@ omit [Fintype Ω] [Nonempty Ω] [Fintype Ch] [Fintype Pub] [Fintype BSig] [Decid
 /-- **Every hybrid choice of a round is in the hybrid choice set.** -/
 theorem ehybrid_mem [DecidablePred (· ∈ rel)] [DecidableEq Stmt] [DecidableEq Wit]
     (T : CETable Ch Pub BSig Q) (j : Fin Q) (h : Ω) (hist : PubHist Pub Pf j)
-    (x : SPBCS.WIChoice Stmt Wit)
+    (x : NARG.WIChoice Stmt Wit)
     (hx : ehybrid (stmtOf := stmtOf) (witOf := witOf) (rel := rel) choice act T j h hist = some x) :
     x ∈ ehybridSet (stmtOf := stmtOf) (witOf := witOf) (rel := rel) act T := by
   classical
@@ -595,7 +596,7 @@ if the selectors of experiment `b` and of the hybrid choices `F` with the witnes
 only where the round's bad event holds, every event has probabilities within the sum over the rounds
 of the bad events' probabilities. -/
 theorem abs_erun_sub_hybrid_le (b : Bool) (T : CETable Ch Pub BSig Q)
-    (F : (j : Fin Q) → Ω → PubHist Pub Pf j → Option (SPBCS.WIChoice Stmt Wit))
+    (F : (j : Fin Q) → Ω → PubHist Pub Pf j → Option (NARG.WIChoice Stmt Wit))
     (bad : Ch → EPair Pub BSig → Prop)
     (hsel : ∀ j h hist, entrySel choice stmtOf witOf b (eside b T) j h hist ≠
       wiSelector F (fun _ => b) j h hist → bad (choice j h hist) (T j (choice j h hist)))
@@ -645,7 +646,7 @@ theorem abs_entryRounds_sub_le {rel : Set (Stmt × Wit)} {wi : ℕ → ℝ}
   let f : Bool → CETable Ch Pub BSig Q → ℝ≥0∞ := fun b T =>
     (pubRun law pubOf (entrySel choice stmtOf witOf b (eside b T)) Q le_rfl).toOuterMeasure U'
   let F : CETable Ch Pub BSig Q → (j : Fin Q) → Ω → PubHist Pub Pf j →
-      Option (SPBCS.WIChoice Stmt Wit) := fun T =>
+      Option (NARG.WIChoice Stmt Wit) := fun T =>
     ehybrid (stmtOf := stmtOf) (witOf := witOf) (rel := rel) choice act T
   let g : Bool → CETable Ch Pub BSig Q → ℝ≥0∞ := fun b T =>
     (pubRun law pubOf (wiSelector (F T) fun _ => b) Q le_rfl).toOuterMeasure U'

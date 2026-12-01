@@ -19,8 +19,9 @@ quotient, then the sum of the residues):
 
 * **The groups** (`GordieHowe.RealizedProgram.groupSum`): group `g` of chunks `[s, s + n)` has the accumulator row
   `acc[g w + i] = macConv(r_s, …, r_{s+n−1})(y_s, …)_i`; its integer reading `S_g` is the sum of the
-  chunks' integer convolutions (`NamedOp.applyInt_macConv`, the powers' bits read through
-  `GordieHowe.RealizedProgram.macRb_subPowers`), lies in `[0, smax]` with `smax < p` (the interval evaluator), and casts
+  chunks' integer convolutions (`NamedOp.applyInt_macConv`, the weights' bits read through
+  `GordieHowe.RealizedProgram.macRb_subWeights`), lies in `[0, smax]` with `smax < p` (the
+  interval evaluator), and casts
   to the accumulator. The residue `r_g = acc_g − q · Σ_j T^j gq_j` is a natural `ρ < Rb` (Boolean
   for `q = 2`, else a direct `in`), the digits naturals below `N_d`; the tail `(Rb − 1) + q Q_max < p`
   lifts `S_g = ρ + q Q_g` to the integers (`IntLift.natCast_inj_of_lt`).
@@ -73,44 +74,53 @@ theorem evalIntWith_deref (ho : ir.RefsOrdered) (rd : ir.Valuation I) (d : ℕ) 
     · rfl
   | _ => rfl
 
-/-! ## The powers of a group -/
+/-! ## The weights of a group -/
 
-/-- **The powers of a group read the powers' bits** (`subPowersB`): where `r` holds the key's powers
-(`powersB`), the value `rg` holding `r_s, …, r_{s+n−1}` reads, at chunk `c < n`, the bits of
-`r_{s+c}`. -/
-theorem macRb_subPowers (hL : I.Lawful ir primeNodes) (e : ir.Env I) {r key nch f rg s n w : ℕ}
-    (hf : f < ir.fields.length) (h2 : 1 < ir.charOf f) (hp : ir.powersB r key nch f = true)
-    (hs : ir.subPowersB rg r s n = true) {c : ℕ} (hc : c < n) (hsc : s + c < nch) :
+/-- **The weights of a group read the weights' bits** (`subWeightsB`): where `r` holds the weights
+of key form `k` at key `key` (`macUnitWeightsB`: the key's powers, or the key itself), the value
+`rg` holding `r_s, …, r_{s+n−1}` reads, at chunk `c < n`, the bits of `r_{s+c}`. -/
+theorem macRb_subWeights (hL : I.Lawful ir primeNodes) (e : ir.Env I) {k : MacKeyForm}
+    {r key nch rg s n w : ℕ} (hp : ir.macUnitWeightsB k key r nch = true)
+    (hs : ir.subWeightsB rg r s n = true) {c : ℕ} (hc : c < n) (hsc : s + c < nch) :
     NamedOp.macRb ir (ir.reader e) rg w c = NamedOp.macRb ir (ir.reader e) r w (s + c) := by
-  unfold subPowersB at hs
+  unfold macUnitWeightsB at hp
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
+  obtain ⟨⟨hf, h2⟩, hp⟩ := hp
+  unfold subWeightsB at hs
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hs
   obtain ⟨⟨⟨hrg, hr⟩, hgf⟩, hs⟩ := hs
-  have hrf : ir.valueField r = f := by
-    unfold powersB at hp
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
-    exact hp.1.1.2
   split at hs
   · rename_i idx r' hk
     simp only [Bool.and_eq_true, beq_iff_eq] at hs
     obtain ⟨hr', hidx⟩ := hs
     subst r'
-    -- `rg` and `r` are distinct values, so the program has at least two
-    have hne : rg ≠ r := by
-      rintro rfl
-      unfold powersB at hp
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
-      rw [hk] at hp
-      simp at hp
-    have hlen : 2 ≤ ir.values.length := by omega
     have hrd : ir.reader e rg c = castElt (ir.read e ir.values.length r (s + c)) := by
       rw [reader_of_pubExpr e hk, ← IndexMap.entry_of_runList hidx hc]
       rfl
-    have hlow := read_powers hL e hf h2 hp (n := ir.values.length - 1) (by omega) hsc
-    have hhigh := read_powers hL e hf h2 hp (n := ir.values.length) (by omega) hsc
-    rw [Nat.sub_add_cancel (by omega)] at hlow
+    -- the weights read the same one level down
     have heq : ir.read e ir.values.length r (s + c) = ir.reader e r (s + c) := by
-      rw [← castElt_inj_of_eq hrf, hlow]
-      exact hhigh.symm
+      cases k
+      · -- `rg` and `r` are distinct values, so the program has at least two
+        have hne : rg ≠ r := by
+          rintro rfl
+          unfold keyWeightsB powersB at hp
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
+          rw [hk] at hp
+          simp at hp
+        have hlen : 2 ≤ ir.values.length := by omega
+        unfold keyWeightsB at hp
+        have hlow := read_powers hL e hf h2 hp (n := ir.values.length - 1) (by omega) hsc
+        have hhigh := read_powers hL e hf h2 hp (n := ir.values.length) (by omega) hsc
+        rw [Nat.sub_add_cancel (by omega)] at hlow
+        rw [← castElt_inj_of_eq (b := ir.valueField r) rfl, hlow]
+        exact hhigh.symm
+      · unfold keyWeightsB keyValueB at hp
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
+        obtain ⟨-, hp⟩ := hp
+        split at hp
+        · rename_i c' hkc
+          rw [read_of_challenge e hkc (by omega), reader_of_challenge e hkc]
+        · cases hp
     funext j
     simp only [NamedOp.macRb, hrd, toNat_castElt_of_eq hgf.symm, heq]
   · cases hs
@@ -143,21 +153,8 @@ theorem exprIvl_within_of_shape (hwf : ir.WellFormed) (hI : I.Registered ir)
       (fun v J hJ => hLok.sound hwf hI hL (hF.ivlFacts hK) trivial hJ)
       (fun v J hJ => hLok.field hJ) hs hr hJ i hie⟩
 
-/-- **Value `r` holds a MAC key's powers** (`macPowersB`): `powersB` at the key the public expression
-reads. -/
-theorem exists_powersB_of_macPowersB {r nch : ℕ} (h : ir.macPowersB r nch = true) :
-    ∃ key, ir.powersB r key nch (ir.valueField r) = true := by
-  unfold macPowersB at h
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨-, h⟩ := h
-  split at h
-  · split at h
-    · exact ⟨_, h⟩
-    · cases h
-  · cases h
-
 /-- **The integer convolution of chunk `c`** at output coordinate `i < w` of the MAC unit form
-`macConv(r, w, nch, taps)(y)`: `Σ_j Conv(r_c)[i][j] · y[c w + j]` on the integers, the powers' bits
+`macConv(r, w, nch, taps)(y)`: `Σ_j Conv(r_c)[i][j] · y[c w + j]` on the integers, the weights' bits
 read by `rd` (`NamedOp.macRb`). -/
 def chunkTerm (rd : ir.Valuation I) (d r w : ℕ) (taps : List ℕ) (y : Expr) (i c : ℕ) (hw : 0 < w) :
     ℤ :=
@@ -172,14 +169,14 @@ theorem evalIntWith_macUnits (hwf : ir.WellFormed) (hI : I.Registered ir)
     (h2 : 2 < ir.charOf (ir.domainField d)) (u : MacUnits) (hw : 0 < u.width)
     (hcm : 2 * u.width < ir.charOf (ir.domainField d)) {i : ℕ}
     (hi : i < u.width) :
-    ir.evalIntWith rd d (.add (.leaf u.blind) (.apply (.macConv u.powers u.width u.chunks u.taps)
+    ir.evalIntWith rd d (.add (.leaf u.blind) (.apply (.macConv u.weights u.width u.chunks u.taps)
       u.operand)) i =
       ir.intOf rd u.blind i + ∑ c ∈ Finset.range u.chunks,
-        ir.chunkTerm rd d u.powers u.width u.taps u.operand i c hw := by
+        ir.chunkTerm rd d u.weights u.width u.taps u.operand i c hw := by
   obtain ⟨hpch, -, -, -⟩ := modData hwf hI hL hd h2
-  have hev : ir.evalIntWith rd d (.add (.leaf u.blind) (.apply (.macConv u.powers u.width u.chunks
+  have hev : ir.evalIntWith rd d (.add (.leaf u.blind) (.apply (.macConv u.weights u.width u.chunks
       u.taps) u.operand)) i = ir.intOf rd u.blind i + NamedOp.applyInt ir (ir.domainField d) rd
-        (.macConv u.powers u.width u.chunks u.taps) (ir.evalIntWith rd d u.operand) i := rfl
+        (.macConv u.weights u.width u.chunks u.taps) (ir.evalIntWith rd d u.operand) i := rfl
   rw [hev, NamedOp.applyInt_macConv ir hpch (hL.toNat_natCast _ (domainField_lt hwf hd)) rd hw hcm]
   simp only [Nat.div_eq_of_lt hi, zero_mul, zero_add]
   rw [← Fin.sum_univ_eq_sum_range]
@@ -187,8 +184,9 @@ theorem evalIntWith_macUnits (hwf : ir.WellFormed) (hI : I.Registered ir)
 
 /-- **A group's accumulator row on the integers** (`groupRowB`): where the row holds (a field
 `equal`), the integer reading `S` of the group's convolution is the sum of the integer convolutions
-of its chunks `[first − 1, first − 1 + count)` (`chunkTerm`; the group's powers are the unit form's,
-`macRb_subPowers`), lies in `[0, smax]` (the interval evaluator) and casts to the group's
+of its chunks `[first − 1, first − 1 + count)` (`chunkTerm`; the group's weights are the unit
+form's,
+`macRb_subWeights`), lies in `[0, smax]` (the interval evaluator) and casts to the group's
 accumulator `acc[g w + i]`. -/
 theorem groupSum (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawful ir primeNodes)
     (e : ir.Env I) (hF : ir.LeafFacts (ir.reader e)) {sr : List (ℕ × ℕ)}
@@ -196,21 +194,16 @@ theorem groupSum (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawful ir 
     {u : MacUnits}
     {G : GroupedMod} {fc : ℕ × ℕ} {b : PredBody} (hd : d < ir.domains.length)
     (h2 : 2 < ir.charOf (ir.domainField d)) (hw : 0 < u.width)
-    (hpow : ir.macPowersB u.powers u.chunks = true)
+    {k : MacKeyForm} {key : ℕ} (hwt : ir.macUnitWeightsB k key u.weights u.chunks = true)
     (hcm : 2 * u.width < ir.charOf (ir.domainField d))
     (hfit : fc.1 - 1 + fc.2 ≤ u.chunks) (hrow : ir.groupRowB L d u G acc g fc b = true)
     (hH : ir.HoldsWith (ir.reader e) b) {i : ℕ} (hi : i < u.width) :
     ∃ S : ℤ, S = ∑ c ∈ Finset.range fc.2,
-        ir.chunkTerm (ir.reader e) d u.powers u.width u.taps u.operand i (fc.1 - 1 + c) hw ∧
+        ir.chunkTerm (ir.reader e) d u.weights u.width u.taps u.operand i (fc.1 - 1 + c) hw ∧
       0 ≤ S ∧ S ≤ G.groupBound ∧
       ((S : ℤ) : (I (ir.domainField d)).K) = castElt (ir.reader e acc (g * u.width + i)) := by
   obtain ⟨hpch, hcharF, h01, hdec⟩ := modData hwf hI hL hd h2
   have hdF := domainField_lt hwf hd
-  obtain ⟨key, hkey⟩ := exists_powersB_of_macPowersB hpow
-  have hpow' := hpow
-  unfold macPowersB at hpow'
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hpow'
-  obtain ⟨⟨hrfl, hr1⟩, -⟩ := hpow'
   unfold groupRowB at hrow
   split at hrow
   · rename_i d' ia acc' c rg w' cnt taps' ys z tgt
@@ -245,7 +238,7 @@ theorem groupSum (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawful ir 
           have := c'.2
           have := j.2
           nlinarith
-        rw [macRb_subPowers hL e (hrfl) (hr1) hkey hsub c'.2 (by omega),
+        rw [macRb_subWeights hL e hwt hsub c'.2 (by omega),
           ← evalIntWith_deref hwf.refsOrdered rd d ys, hderef]
         change _ * ir.evalIntWith rd d _ (iy.entry _) = _
         rw [IndexMap.entry_of_runList hiy hlt]
@@ -467,7 +460,7 @@ theorem list_sum_map_eq_sum_range {α M : Type*} [AddCommMonoid M] [Inhabited α
 
 /-- **The MAC unit form is its units' expression** (`macUnits?`). -/
 theorem eq_of_macUnits? {E : Expr} {u : MacUnits} (h : macUnits? E = some u) :
-    E = .add (.leaf u.blind) (.apply (.macConv u.powers u.width u.chunks u.taps) u.operand) := by
+    E = .add (.leaf u.blind) (.apply (.macConv u.weights u.width u.chunks u.taps) u.operand) := by
   unfold macUnits? at h
   split at h
   · cases h
@@ -492,7 +485,7 @@ theorem holdsWith_mod_of_grouped (hwf : ir.WellFormed) (hI : I.Registered ir)
     {sr : List (ℕ × ℕ)} (hK : ir.ShiftFacts (ir.reader e) sr) (hLok : ir.LeafIvlsOk primeNodes sr L)
     {d q : ℕ}
     {E E' : Expr} {real : ModRealization} (hpo : ir.PredOk (.mod d q E E' real))
-    (hok : ir.GroupedFormOk L d q E E' real) :
+    {k : MacKeyForm} {key : ℕ} (hok : ir.GroupedFormOk L d q k key E E' real) :
     ir.HoldsWith (ir.reader e) (.mod d q E E' real) := by
   obtain ⟨hex, hlen⟩ := hpo
   have hE := hex (d, E) (by simp [PredBody.exprs])
@@ -549,7 +542,7 @@ theorem holdsWith_mod_of_grouped (hwf : ir.WellFormed) (hI : I.Registered ir)
         have hgrp : ∀ g, ∃ ρ Q : ℕ, g < ng → ρ < Rb ∧
             ir.evalWith rd d G.residues (g * u.width + i) = (ρ : (I (ir.domainField d)).K) ∧
             ∑ c ∈ Finset.range (G.groups.getD g default).2,
-                ir.chunkTerm rd d u.powers u.width u.taps u.operand i
+                ir.chunkTerm rd d u.weights u.width u.taps u.operand i
                   ((G.groups.getD g default).1 - 1 + c) hw0 = ρ + q * Q := by
           intro g
           by_cases hg : g < ng
@@ -582,7 +575,7 @@ theorem holdsWith_mod_of_grouped (hwf : ir.WellFormed) (hI : I.Registered ir)
           · exact ⟨0, 0, fun h => absurd h hg⟩
         choose ρ Q hρ using hgrp
         have hsumS : ∑ g ∈ Finset.range ng, ∑ c ∈ Finset.range (G.groups.getD g default).2,
-            ir.chunkTerm rd d u.powers u.width u.taps u.operand i
+            ir.chunkTerm rd d u.weights u.width u.taps u.operand i
               ((G.groups.getD g default).1 - 1 + c) hw0 =
             ∑ g ∈ Finset.range ng, ((ρ g : ℤ) + q * Q g) := by
           refine Finset.sum_congr rfl fun g hg => ?_
@@ -619,7 +612,7 @@ theorem holdsWith_mod_of_grouped (hwf : ir.WellFormed) (hI : I.Registered ir)
             -- the final quotient's direct `in`
             obtain ⟨rid, hrid, hQr⟩ : ∃ rid ∈ real.ranges, ∃ N,
                 ir.digitRangeOf d (.add (.leaf u.blind)
-                  (.apply (.macConv u.powers u.width u.chunks u.taps) u.operand))
+                  (.apply (.macConv u.weights u.width u.chunks u.taps) u.operand))
                   real.quotExpr rid = some N ∧
                 ((q * (N - 1) : ℕ) : ℤ) + real.rhsHi - Jb.lo < ir.charOf (ir.domainField d) := by
               refine ⟨rid, hrid, ?_⟩
@@ -675,7 +668,7 @@ theorem groupSum_named (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawf
     {u : MacUnits}
     {G : GroupedMod} {fc : ℕ × ℕ} {b : PredBody} (hd : d < ir.domains.length)
     (h2 : 2 < ir.charOf (ir.domainField d)) (hw : 0 < u.width)
-    (hpow : ir.macPowersB u.powers u.chunks = true)
+    {k : MacKeyForm} {key : ℕ} (hwt : ir.macUnitWeightsB k key u.weights u.chunks = true)
     (hcm : 2 * u.width < ir.charOf (ir.domainField d))
     (hfit : fc.1 - 1 + fc.2 ≤ u.chunks) (hrow : ir.groupRowCoreB d u G acc g fc b = true)
     (hH : ir.HoldsWith (ir.reader e) b)
@@ -685,16 +678,11 @@ theorem groupSum_named (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawf
           ir.evalWith (ir.reader e) d Eg i)
     {i : ℕ} (hi : i < u.width) :
     ∃ S : ℤ, S = ∑ c ∈ Finset.range fc.2,
-        ir.chunkTerm (ir.reader e) d u.powers u.width u.taps u.operand i (fc.1 - 1 + c) hw ∧
+        ir.chunkTerm (ir.reader e) d u.weights u.width u.taps u.operand i (fc.1 - 1 + c) hw ∧
       0 ≤ S ∧ S ≤ G.groupBound ∧
       ((S : ℤ) : (I (ir.domainField d)).K) = castElt (ir.reader e acc (g * u.width + i)) := by
   obtain ⟨hpch, hcharF, h01, hdec⟩ := modData hwf hI hL hd h2
   have hdF := domainField_lt hwf hd
-  obtain ⟨key, hkey⟩ := exists_powersB_of_macPowersB hpow
-  have hpow' := hpow
-  unfold macPowersB at hpow'
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hpow'
-  obtain ⟨⟨hrfl, hr1⟩, -⟩ := hpow'
   unfold groupRowCoreB at hrow
   split at hrow
   · rename_i d' ia acc' c rg w' cnt taps' ys z tgt
@@ -727,7 +715,7 @@ theorem groupSum_named (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawf
           have := c'.2
           have := j.2
           nlinarith
-        rw [macRb_subPowers hL e (hrfl) (hr1) hkey hsub c'.2 (by omega),
+        rw [macRb_subWeights hL e hwt hsub c'.2 (by omega),
           ← evalIntWith_deref hwf.refsOrdered rd d ys, hderef]
         change _ * ir.evalIntWith rd d _ (iy.entry _) = _
         rw [IndexMap.entry_of_runList hiy hlt]
@@ -829,8 +817,10 @@ conditions at those numbers. -/
 theorem holdsWith_mod_of_grouped_named (hwf : ir.WellFormed) (hI : I.Registered ir)
     (hL : I.Lawful ir primeNodes) (e : ir.Env I) {d q : ℕ} {E E' : Expr} {real : ModRealization}
     (hpo : ir.PredOk (.mod d q E E' real)) (hq : 0 < q)
-    (h2 : 2 < ir.charOf (ir.domainField d)) {G : GroupedMod} {u : MacUnits} {acc : ℕ} (hu : macUnits? E = some u)
-    (hunits : ir.macUnitsOkB d u G = true) (hres : ir.residuesB d q u G acc = true)
+    (h2 : 2 < ir.charOf (ir.domainField d)) {G : GroupedMod} {u : MacUnits} {acc : ℕ}
+    (hu : macUnits? E = some u)
+    {k : MacKeyForm} {key : ℕ} (hunits : ir.macUnitsOkB d k key u G = true)
+    (hres : ir.residuesB d q u G acc = true)
     (hfin : ir.finalQuotB d q E' u G real = true) (rows : List ℕ)
     (hrowsB : ∀ g < G.groups.length, ir.groupRowCoreB d u G acc g (G.groups.getD g default)
       (ir.predicate (rows.getD g 0)).body = true)
@@ -891,7 +881,7 @@ theorem holdsWith_mod_of_grouped_named (hwf : ir.WellFormed) (hI : I.Registered 
     have hgrp : ∀ g, ∃ ρ Q : ℕ, g < ng → ρ < Rb ∧
         ir.evalWith rd d G.residues (g * u.width + i) = (ρ : (I (ir.domainField d)).K) ∧
         ∑ c ∈ Finset.range (G.groups.getD g default).2,
-            ir.chunkTerm rd d u.powers u.width u.taps u.operand i
+            ir.chunkTerm rd d u.weights u.width u.taps u.operand i
               ((G.groups.getD g default).1 - 1 + c) hw0 = ρ + q * Q := by
       intro g
       by_cases hg : g < ng
@@ -923,7 +913,7 @@ theorem holdsWith_mod_of_grouped_named (hwf : ir.WellFormed) (hI : I.Registered 
       · exact ⟨0, 0, fun h => absurd h hg⟩
     choose ρ Q hρ using hgrp
     have hsumS : ∑ g ∈ Finset.range ng, ∑ c ∈ Finset.range (G.groups.getD g default).2,
-        ir.chunkTerm rd d u.powers u.width u.taps u.operand i
+        ir.chunkTerm rd d u.weights u.width u.taps u.operand i
           ((G.groups.getD g default).1 - 1 + c) hw0 =
         ∑ g ∈ Finset.range ng, ((ρ g : ℤ) + q * Q g) := by
       refine Finset.sum_congr rfl fun g hg => ?_

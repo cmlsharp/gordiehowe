@@ -267,6 +267,8 @@ OpCounts batch_ops(const CountingField<F> &cf,
   if (kind == SkipKind::kBitChi) {
     rel.operands = 3;
     rel.monomials = {{cf.one(), {0, 1}}, {cf.one(), {2}}};
+    rel.part.clear();
+    rel.part_scale.clear();
   }
   const size_t units =
       kind == SkipKind::kField ? ops->instances() : ops->instances() / 64;

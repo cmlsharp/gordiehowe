@@ -6,6 +6,7 @@ module
 public import GordieHowe.Applications.Keccak.Frontend.Rounds
 public import GordieHoweCerts.Applications.Falcon512.Frontend.HashData
 public import GordieHowe.Language.RealizedProgram.Encoding
+public import GordieHowe.Language.RealizedProgram.Check
 
 @[expose] public section
 
@@ -35,119 +36,299 @@ eleven Keccak-f permutations (one absorb, ten squeezes; `264` round predicates):
   `evalE_view`: the views are bit views of the permutation outputs' words).
 -/
 
+
 namespace GordieHowe.Falcon512
 
-open Generated.Falcon512.Native.ROMParams.Program hiding program
 open GordieHowe.Bits GordieHowe.Keccak GordieHowe.KeccakTrace
 
-variable {program : RealizedProgram} {FH FA : RealizedProgram.FieldInterp}
+variable {program : RealizedProgram}
+    [N : FalconHNames program] {FH FA : RealizedProgram.FieldInterp}
 
 set_option hygiene false in
 local notation "interp" => RealizedProgram.falconInterpOf FH FA
 
+/-- **Facts of the absorbed block's selector and the squeezes' inputs** (`padSelectorPair`,
+`padSelector`, `padOutput`, `squeezeInput`), decided per program. -/
+structure FalconHSqueezeInFacts (program : RealizedProgram) [N : FalconHNames program] : Prop where
+  /-- The selector pair's first entry reads `padOne`. -/
+  run2Idx_entry_zero : N.run2Idx.entry 0 = 0
+  /-- The selector pair's second entry reads `padZero`. -/
+  run2Idx_entry_one : N.run2Idx.entry 1 = 1
+  /-- The selector reads the pair's first entry. -/
+  entry0Idx_entry : N.entry0Idx.entry 0 = 0
+  /-- The selector reads the pair's second entry. -/
+  entry1Idx_entry : N.entry1Idx.entry 0 = 1
+  /-- The output predicate broadcasts the selector. -/
+  outputBroadcastIdx_entry : ∀ j < 1600, N.outputBroadcastIdx.entry j = 0
+  /-- The state map is the identity on the `1600` state bits. -/
+  keccakStateIdx_entry : ∀ j < 1600, N.keccakStateIdx.entry j = j
+  /-- The broadcast has `1600` entries. -/
+  outputBroadcastIdx_size : N.outputBroadcastIdx.size = 1600
+  /-- `padOne` has one entry. -/
+  padOne_size : (program.value N.padOne).size = 1
+  /-- `padOne` is a constant. -/
+  padOne_const : program.isConstant N.padOne = true
+  /-- `padZero` is a constant. -/
+  padZero_const : program.isConstant N.padZero = true
+  /-- `padOne` is in field `0`. -/
+  padOne_field : program.valueField N.padOne = 0
+  /-- `padZero` is in field `0`. -/
+  padZero_field : program.valueField N.padZero = 0
+  /-- `padOne` is `1`. -/
+  padOne_entry : (program.constEntries N.padOne).getD 0 0 = 1
+  /-- `padZero` is `0`. -/
+  padZero_entry : (program.constEntries N.padZero).getD 0 0 = 0
+  /-- `padOutput` is a predicate of the program. -/
+  padOutput_lt : (N.padOutput : ℕ) < program.predicates.length
+  /-- `padOutput` is a source predicate. -/
+  padOutput_inSource : program.inSource (program.predicate N.padOutput) = true
+  /-- `squeezeInput` is an expression of the program. -/
+  squeezeInput_lt : (N.squeezeInput : ℕ) < program.exprs.length
+
+/-- **Facts of the in-message flags and the padding predicates** (`messageInMessage`, the flag index
+maps, `padMonotoneZeros`), decided per program. -/
+structure FalconHFlagFacts (program : RealizedProgram) [N : FalconHNames program] : Prop where
+  /-- The in-message flags are a bit-typed source value of domain `H`. -/
+  messageInMessage_bitTyped : (N.messageInMessage : ℕ) < program.values.length ∧
+    program.IsSourceValue N.messageInMessage ∧
+    (program.value N.messageInMessage).typeSource = .node ∧
+    (program.value N.messageInMessage).type = .bit
+  /-- There are `136` in-message flags. -/
+  messageInMessage_size : (program.value N.messageInMessage).size = 136
+  /-- The shifted flags read flag `i + 1`. -/
+  flagsShiftIdx_entry : ∀ i < 135, N.flagsShiftIdx.entry i = i + 1
+  /-- The flags read flag `i`. -/
+  flagsIdx_entry : ∀ i < 135, N.flagsIdx.entry i = i
+  /-- The monotonicity constant broadcasts `padOne`. -/
+  zeros135Idx_entry : ∀ i < 135, N.zeros135Idx.entry i = 0
+  /-- The maximum check reads flag `72`. -/
+  maxFlagIdx_entry : N.maxFlagIdx.entry 0 = 72
+  /-- The minimum check reads flag `39`. -/
+  minFlagIdx_entry : N.minFlagIdx.entry 0 = 39
+  /-- The shifted flags have `135` entries. -/
+  flagsShiftIdx_size : N.flagsShiftIdx.size = 135
+  /-- The maximum check reads one flag. -/
+  maxFlagIdx_size : N.maxFlagIdx.size = 1
+  /-- The minimum check reads one flag. -/
+  minFlagIdx_size : N.minFlagIdx.size = 1
+  /-- `padMonotoneZeros` is a constant. -/
+  padMonotoneZeros_const : program.isConstant N.padMonotoneZeros = true
+  /-- `padMonotoneZeros` is in field `0`. -/
+  padMonotoneZeros_field : program.valueField N.padMonotoneZeros = 0
+  /-- `padMonotoneZeros` is zero. -/
+  padMonotoneZeros_entry : ∀ i < 135, (program.constEntries N.padMonotoneZeros).getD i 0 = 0
+  /-- The padding predicates are source predicates of the program. -/
+  padPreds_source : ∀ p ∈ [N.padMonotone, N.padMax, N.padMin, N.padSuffix, N.padZeros],
+    (p : ℕ) < program.predicates.length ∧ program.inSource (program.predicate p) = true
+
+/-- **Facts of the absorbed block and the padding's constants** (the rate and byte index maps, the
+nonce and the message part, the padding constants against the selection's labels), decided per
+program. -/
+structure FalconHAbsorbFacts (program : RealizedProgram) [N : FalconHNames program] : Prop where
+  /-- The rate map is the identity on the `1088` rate bits. -/
+  keccakRateIdx_entry : ∀ j < 1088, N.keccakRateIdx.entry j = j
+  /-- The rate map has `1088` entries. -/
+  keccakRateIdx_size : N.keccakRateIdx.size = 1088
+  /-- The shifted flags' map is the identity on `136` entries. -/
+  run136Idx_entry : ∀ i < 136, N.run136Idx.entry i = i
+  /-- Byte `i`'s bit `t` reads basis element `t`. -/
+  byteBitRepIdx_entry : ∀ i < 136, ∀ t < 8, N.byteBitRepIdx.entry (i * 8 + t) = t
+  /-- The byte broadcast reads entry `0`. -/
+  byteConstZeroIdx_entry : ∀ i < 136, N.byteConstZeroIdx.entry i = 0
+  /-- The shifted flags' map has `136` entries. -/
+  run136Idx_size : N.run136Idx.size = 136
+  /-- The flags' map has `135` entries. -/
+  flagsIdx_size : N.flagsIdx.size = 135
+  /-- The nonce has `320` bits. -/
+  nonce_size : (program.value N.nonce).size = 320
+  /-- The message part has `768` bits. -/
+  message_size : (program.value N.message).size = 768
+  /-- `padZero` has one entry. -/
+  padZero_size : (program.value N.padZero).size = 1
+  /-- `zeros512` is `512` zeros. -/
+  zeros512_entries : program.constEntries N.zeros512 = List.replicate 512 0
+  /-- The byte basis is the selection's first eight labels. -/
+  padByteBasis_entry : ∀ t < 8, (program.constEntries N.padByteBasis).getD t 0 =
+    (program.constEntries N.selectLabels).getD t 0
+  /-- Each suffix-constant entry is the sum (XOR) of the selection's labels `0` to `4`. -/
+  padSuffixBits_entry : ∀ i < 135, (program.constEntries N.padSuffixBits).getD i 0 =
+    (program.constEntries N.selectLabels).getD 0 0 ^^^
+      (program.constEntries N.selectLabels).getD 1 0 ^^^
+    (program.constEntries N.selectLabels).getD 2 0 ^^^
+      (program.constEntries N.selectLabels).getD 3 0 ^^^
+    (program.constEntries N.selectLabels).getD 4 0
+  /-- `padZeros136` is zero. -/
+  padZeros136_entry : ∀ i < 136, (program.constEntries N.padZeros136).getD i 0 = 0
+  /-- The final-bit constant is zero before byte `135`. -/
+  padFinalBit_entry : ∀ i < 135, (program.constEntries N.padFinalBit).getD i 0 = 0
+  /-- The final-bit constant's byte `135` is the selection's label `7`. -/
+  padFinalBit_last : (program.constEntries N.padFinalBit).getD 135 0 =
+    (program.constEntries N.selectLabels).getD 7 0
+  /-- The padding constants are constants in field `0`. -/
+  padConsts_const : ∀ v ∈ [N.zeros512, N.padByteBasis, N.padSuffixBits, N.padZeros136,
+      N.padFinalBit], program.isConstant v = true ∧ program.valueField v = 0
+
 /-- **The program facts of `h2p.shake`'s inputs, padding and output views** (each program
-instantiates them by `decide`): the hash's predicates `0 … 269` source predicates, the squeezes'
-inputs, the in-message flags and the padding predicates, the absorbed block and the padding
-constants, the stream `537` and the output views. -/
-class FalconHHash (program : RealizedProgram) : Prop extends FalconHHashData program where
-  /-- The predicates of `h2p.shake` are source predicates, decided. -/
-  shake_source : ∀ q < 270, q < program.predicates.length ∧
-      program.inSource (program.predicate q) = true
-  /-- expr_squeezeIn. -/
-  expr_squeezeIn : program.expr 53 = .reindex idx22 (.concat (.leaf 25) (.leaf 27)) ∧
-      program.expr 54 = .add (.reindex idx23 (.ref 53)) (.reindex idx24 (.ref 53)) ∧
-      program.expr 55 = .reindex idx5 (.leaf 95) ∧ program.expr 56 = .reindex idx5 (.leaf 97) ∧
-      program.predicate 29 = «p.h2p.shake.padding.output»
-  /-- Facts of the absorbed block's selector and the squeezes' inputs, decided. -/
-  squeezeIn_facts : idx22.entry 0 = 0 ∧ idx22.entry 1 = 1 ∧ idx23.entry 0 = 0 ∧
-      idx24.entry 0 = 1 ∧ (∀ j < 1600, idx25.entry j = 0) ∧ (∀ j < 1600, idx5.entry j = j) ∧
-      idx25.size = 1600 ∧ (program.value 25).size = 1 ∧ program.isConstant 25 = true ∧
-      program.isConstant 27 = true ∧ program.valueField 25 = 0 ∧ program.valueField 27 = 0 ∧
-      (program.constEntries 25).getD 0 0 = 1 ∧ (program.constEntries 27).getD 0 0 = 0 ∧
-      29 < program.predicates.length ∧ program.inSource (program.predicate 29) = true ∧
-      56 < program.exprs.length
-  /-- pred_padding. -/
-  pred_padding : program.predicate 24 = «p.h2p.shake.padding.monotone» ∧
-      program.predicate 25 = «p.h2p.shake.padding.max» ∧
-      program.predicate 26 = «p.h2p.shake.padding.min» ∧
-      program.predicate 27 = «p.h2p.shake.padding.suffix» ∧
-      program.predicate 28 = «p.h2p.shake.padding.zeros»
-  /-- Facts of the flags and the padding predicates, decided. -/
-  flag_facts : (47 < program.values.length ∧ program.IsSourceValue 47 ∧
-        (program.value 47).typeSource = .node ∧ (program.value 47).type = .bit) ∧
-      (program.value 47).size = 136 ∧
-      (∀ i < 135, idx14.entry i = i + 1) ∧ (∀ i < 135, idx15.entry i = i) ∧
-      (∀ i < 135, idx16.entry i = 0) ∧ idx17.entry 0 = 72 ∧ idx18.entry 0 = 39 ∧
-      idx14.size = 135 ∧ idx17.size = 1 ∧ idx18.size = 1 ∧
-      program.isConstant 26 = true ∧ program.valueField 26 = 0 ∧
-      (∀ i < 135, (program.constEntries 26).getD i 0 = 0) ∧
-      (∀ p ∈ [24, 25, 26, 27, 28], p < program.predicates.length ∧
-        program.inSource (program.predicate p) = true)
-  /-- Facts of the absorbed block and the padding's constants, decided. -/
-  absorb_facts :
-    (∀ j < 1088, idx4.entry j = j) ∧ idx4.size = 1088 ∧
-    (∀ i < 136, idx19.entry i = i) ∧ (∀ i < 136, ∀ t < 8, idx20.entry (i * 8 + t) = t) ∧
-    (∀ i < 136, idx21.entry i = 0) ∧ idx19.size = 136 ∧ idx15.size = 135 ∧
-    (program.value 45).size = 320 ∧ (program.value 46).size = 768 ∧ (program.value 27).size = 1 ∧
-    program.constEntries 0 = List.replicate 512 0 ∧
-    (∀ t < 8, (program.constEntries 28).getD t 0 = (program.constEntries 39).getD t 0) ∧
-    (∀ i < 135, (program.constEntries 29).getD i 0 =
-      (program.constEntries 39).getD 0 0 ^^^ (program.constEntries 39).getD 1 0 ^^^
-      (program.constEntries 39).getD 2 0 ^^^ (program.constEntries 39).getD 3 0 ^^^
-      (program.constEntries 39).getD 4 0) ∧
-    (∀ i < 136, (program.constEntries 30).getD i 0 = 0) ∧
-    (∀ i < 135, (program.constEntries 31).getD i 0 = 0) ∧
-    (program.constEntries 31).getD 135 0 = (program.constEntries 39).getD 7 0 ∧
-    (∀ v ∈ [0, 28, 29, 30, 31], program.isConstant v = true ∧ program.valueField v = 0)
-  /-- expr_absorb. -/
-  expr_absorb : program.expr 0 = .reindex idx4 (.concat (.leaf 45) (.leaf 46)) ∧
-      program.expr 1 = .reindex idx4 (.ref 0) ∧
-      program.expr 2 =
-        .reindex idx5 (.reindex idx5 (.concat (.reindex idx4 (.reindex idx4 (.ref 1))) (.leaf 0))) ∧
-      program.expr 51 = .reindex idx19 (.concat (.leaf 25) (.reindex idx15 (.leaf 47))) ∧
-      program.expr 52 = .apply (.sum 8) (.mul (.reindex idx4 (.reindex idx4 (.ref 1)))
-        (.reindex idx20 (.leaf 28)))
-  /-- The stream's expression. -/
-  expr537 : program.expr 537 =
-      .reindex idx28 (RealizedProgram.concatR (.leaf 97)
-        [.leaf 146, .leaf 195, .leaf 244, .leaf 293, .leaf 342, .leaf 391, .leaf 440, .leaf 489,
-          .leaf 538, .leaf 587])
-  /-- The stream's index map, decided: sample `i`'s bit `b` reads bit `16 (i mod 68) + swapBit b`
-  of view `i / 68`, whose bits start at `0` (`i < 68`) and at `1600 + 1088 (i / 68 − 1)` after. -/
-  idx28_entry : ∀ i < 717, ∀ b < 16, idx28.entry (16 * i + b) =
+instantiates them from its generated facts): the squeezes' inputs, the in-message flags and the
+padding predicates, the absorbed block and the padding constants, the stream (`selectStream`) and
+the output views. -/
+class FalconHHash (program : RealizedProgram) [N : FalconHNames program] : Prop
+    extends FalconHHashData program where
+  /-- The selector of the absorbed block and the squeezes' inputs. -/
+  expr_squeezeIn : program.expr N.padSelectorPair =
+        .reindex N.run2Idx (.concat (.leaf N.padOne) (.leaf N.padZero)) ∧
+      program.expr N.padSelector = .add (.reindex N.entry0Idx (.ref N.padSelectorPair))
+        (.reindex N.entry1Idx (.ref N.padSelectorPair)) ∧
+      program.expr N.absorbOutView = .reindex N.keccakStateIdx (.leaf N.absorbLastOutput) ∧
+      program.expr N.squeezeInput = .reindex N.keccakStateIdx (.leaf N.shakeState) ∧
+      (∃ t, (program.predicate N.padOutput).body = .equal 0
+        (.mul (.reindex N.outputBroadcastIdx (.ref N.padSelector))
+          (.add (.reindex N.keccakStateIdx (.leaf N.shakeState))
+            (.reindex N.keccakStateIdx (.ref N.absorbOutView)))) (.leaf N.keccakZerosState) t)
+  /-- The absorb's last output is the output of its round `23`. -/
+  absorbLastOutput_eq : (N.absorbLastOutput : ℕ) = N.outVal 0 23
+  /-- Facts of the absorbed block's selector and the squeezes' inputs. -/
+  squeezeIn_facts : FalconHSqueezeInFacts program
+  /-- The padding predicates' bodies. -/
+  pred_padding :
+      (∃ t, (program.predicate N.padMonotone).body = .equal 0
+        (.mul (.reindex N.flagsShiftIdx (.leaf N.messageInMessage))
+          (.add (.reindex N.flagsIdx (.leaf N.messageInMessage))
+            (.reindex N.zeros135Idx (.leaf N.padOne)))) (.leaf N.padMonotoneZeros) t) ∧
+      (∃ t, (program.predicate N.padMax).body = .equal 0
+        (.reindex N.maxFlagIdx (.leaf N.messageInMessage)) (.leaf N.padZero) t) ∧
+      (∃ t, (program.predicate N.padMin).body = .equal 0
+        (.add (.reindex N.minFlagIdx (.leaf N.messageInMessage)) (.leaf N.padOne))
+          (.leaf N.padZero) t) ∧
+      (∃ t, (program.predicate N.padSuffix).body = .equal 0
+        (.mul (.add (.ref N.padShiftedFlags) (.leaf N.messageInMessage))
+          (.add (.ref N.padPackedBytes) (.leaf N.padSuffixBits))) (.leaf N.padZeros136) t) ∧
+      (∃ t, (program.predicate N.padZeros).body = .equal 0
+        (.mul (.add (.ref N.padShiftedFlags) (.reindex N.byteConstZeroIdx (.leaf N.padOne)))
+          (.add (.ref N.padPackedBytes)
+            (.mul (.reindex N.byteConstZeroIdx (.ref N.padSelector)) (.leaf N.padFinalBit))))
+          (.leaf N.padZeros136) t)
+  /-- Facts of the flags and the padding predicates. -/
+  flag_facts : FalconHFlagFacts program
+  /-- Facts of the absorbed block and the padding's constants. -/
+  absorb_facts : FalconHAbsorbFacts program
+  /-- The buffer, the absorbed block and the padding's shared expressions. -/
+  expr_absorb : program.expr N.bufferInput =
+        .reindex N.keccakRateIdx (.concat (.leaf N.nonce) (.leaf N.message)) ∧
+      program.expr N.buffer = .reindex N.keccakRateIdx (.ref N.bufferInput) ∧
+      program.expr N.absorbed =
+        .reindex N.keccakStateIdx (.reindex N.keccakStateIdx (.concat
+          (.reindex N.keccakRateIdx (.reindex N.keccakRateIdx (.ref N.buffer)))
+          (.leaf N.zeros512))) ∧
+      program.expr N.padShiftedFlags = .reindex N.run136Idx
+        (.concat (.leaf N.padOne) (.reindex N.flagsIdx (.leaf N.messageInMessage))) ∧
+      program.expr N.padPackedBytes = .apply (.sum 8)
+        (.mul (.reindex N.keccakRateIdx (.reindex N.keccakRateIdx (.ref N.buffer)))
+          (.reindex N.byteBitRepIdx (.leaf N.padByteBasis)))
+  /-- The stream's expression: the wiring of the eleven views (`viewVal`). -/
+  expr_stream : program.expr N.selectStream =
+      .reindex N.selectStreamIdx (RealizedProgram.concatR (.leaf (N.viewVal 0))
+        [.leaf (N.viewVal 1), .leaf (N.viewVal 2), .leaf (N.viewVal 3), .leaf (N.viewVal 4),
+          .leaf (N.viewVal 5), .leaf (N.viewVal 6), .leaf (N.viewVal 7), .leaf (N.viewVal 8),
+          .leaf (N.viewVal 9), .leaf (N.viewVal 10)])
+  /-- The stream's index map: sample `i`'s bit `b` reads bit `16 (i mod 68) + swapBit b` of view
+  `i / 68`, whose bits start at `0` (`i < 68`) and at `1600 + 1088 (i / 68 − 1)` after. -/
+  selectStreamIdx_entry : ∀ i < 717, ∀ b < 16, N.selectStreamIdx.entry (16 * i + b) =
       (if i < 68 then 0 else 1600 + 1088 * (i / 68 - 1)) +
         (16 * (i % 68) + if b < 8 then b + 8 else b - 8)
-  /-- The views' sizes, decided. -/
-  view_sizes : (program.value 97).size = 1600 ∧ (program.value 146).size = 1088 ∧
-      (program.value 195).size = 1088 ∧ (program.value 244).size = 1088 ∧
-      (program.value 293).size = 1088 ∧ (program.value 342).size = 1088 ∧
-      (program.value 391).size = 1088 ∧ (program.value 440).size = 1088 ∧
-      (program.value 489).size = 1088 ∧ (program.value 538).size = 1088 ∧
-      (program.value 587).size = 592 ∧ 537 < program.exprs.length
+  /-- The views' sizes. -/
+  view_sizes : (program.value (N.viewVal 0)).size = 1600 ∧
+      (program.value (N.viewVal 1)).size = 1088 ∧ (program.value (N.viewVal 2)).size = 1088 ∧
+      (program.value (N.viewVal 3)).size = 1088 ∧ (program.value (N.viewVal 4)).size = 1088 ∧
+      (program.value (N.viewVal 5)).size = 1088 ∧ (program.value (N.viewVal 6)).size = 1088 ∧
+      (program.value (N.viewVal 7)).size = 1088 ∧ (program.value (N.viewVal 8)).size = 1088 ∧
+      (program.value (N.viewVal 9)).size = 1088 ∧ (program.value (N.viewVal 10)).size = 592
+  /-- The first view is `h2p.shake.state`. -/
+  viewVal_zero : N.viewVal 0 = N.shakeState
   /-- **The output views and the permutation outputs** are bit views of the same committed words:
-  view `k ≥ 1` (`h2p.shake.out.p_k`) with the selection `idx1` (`idx2` for the last), the output
-  state of permutation `k` with `idx0`. -/
+  view `k ≥ 1` (`h2p.shake.out.p_k`) with `outViewIdx` (`lastOutViewIdx` for the last), the
+  output state of permutation `k` with `roundWordsViewIdx`. -/
   view_kinds : ∀ k : Fin 10,
-      (program.value (viewVal (k + 1))).kind =
-          .bits (outVal (k + 1) 23 - 1) (if (k : ℕ) + 1 = 10 then idx2 else idx1) ∧
-        (program.value (outVal (k + 1) 23)).kind = .bits (outVal (k + 1) 23 - 1) idx0 ∧
-        (program.value (outVal (k + 1) 23 - 1)).kind = .priv
-  /-- Facts of the views' selections, decided. -/
-  view_sel : idx0.size = 100 ∧ idx1.size = 68 ∧ idx2.size = 37 ∧
-      (∀ j < 100, idx0.entry j = j) ∧ (∀ j < 68, idx1.entry j = j) ∧ (∀ j < 37, idx2.entry j = j) ∧
-      ∀ k : Fin 10, program.valueField (viewVal (k + 1)) = 0 ∧
-        program.valueField (outVal (k + 1) 23) = 0 ∧ (program.value (outVal (k + 1) 23)).size = 1600 ∧
-        (program.value (viewVal (k + 1))).size = zslot (k + 1)
-  /-- Facts of the nonce and the message part, decided: bit-typed source values. -/
-  buf_facts : (45 < program.values.length ∧ program.IsSourceValue 45 ∧
-        (program.value 45).typeSource = .node ∧ (program.value 45).type = .bit) ∧
-      (46 < program.values.length ∧ program.IsSourceValue 46 ∧
-        (program.value 46).typeSource = .node ∧ (program.value 46).type = .bit)
+      (program.value (N.viewVal (k + 1))).kind =
+          .bits (N.wordsVal (k + 1) 23)
+            (if (k : ℕ) + 1 = 10 then N.lastOutViewIdx else N.outViewIdx) ∧
+        (program.value (N.outVal (k + 1) 23)).kind =
+          .bits (N.wordsVal (k + 1) 23) N.roundWordsViewIdx ∧
+        (program.value (N.wordsVal (k + 1) 23)).kind = .priv
+  /-- Facts of the views' selections. -/
+  view_sel : N.roundWordsViewIdx.size = 100 ∧ N.outViewIdx.size = 68 ∧
+      N.lastOutViewIdx.size = 37 ∧
+      (∀ j < 100, N.roundWordsViewIdx.entry j = j) ∧ (∀ j < 68, N.outViewIdx.entry j = j) ∧
+      (∀ j < 37, N.lastOutViewIdx.entry j = j) ∧
+      ∀ k : Fin 10, program.valueField (N.viewVal (k + 1)) = 0 ∧
+        program.valueField (N.outVal (k + 1) 23) = 0 ∧
+        (program.value (N.outVal (k + 1) 23)).size = 1600 ∧
+        (program.value (N.viewVal (k + 1))).size = zslot (k + 1)
+  /-- The nonce and the message part are bit-typed source values. -/
+  buf_facts : ((N.nonce : ℕ) < program.values.length ∧ program.IsSourceValue N.nonce ∧
+        (program.value N.nonce).typeSource = .node ∧ (program.value N.nonce).type = .bit) ∧
+      ((N.message : ℕ) < program.values.length ∧ program.IsSourceValue N.message ∧
+        (program.value N.message).typeSource = .node ∧ (program.value N.message).type = .bit)
 
 open FalconHHash FalconHHashData
 
 variable [HField FH] [AReading FA] [FalconHBase program] [FalconHConsts program FH]
   [FalconSelField program FH FA] [FalconHHash program]
+
+/-- **A shared expression of the hash is below the expressions' length**: each has its body
+(`expr_absorb`, `expr_squeezeIn`, `expr_stream`). -/
+theorem hashExpr_lt {r : RealizedProgram.ExprId} (hr : r ∈ [N.bufferInput, N.buffer, N.absorbed,
+    N.padShiftedFlags, N.padPackedBytes, N.padSelectorPair, N.padSelector, N.absorbOutView,
+    N.squeezeInput, N.selectStream]) : (r : ℕ) < program.exprs.length := by
+  obtain ⟨a0, a1, a2, a3, a4⟩ := expr_absorb (program := program)
+  obtain ⟨s0, s1, s2, s3, -⟩ := expr_squeezeIn (program := program)
+  have s5 := expr_stream (program := program)
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+  refine RealizedProgram.expr_lt_of_ne_default ?_
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp only [a0, a1, a2, a3, a4, s0, s1, s2, s3, s5] <;> intro hc <;> cases hc
+
+/-- **The predicate of round `t` of permutation `p` is one of `h2p.shake`'s.** -/
+theorem roundPred_mem (p : Fin 11) (t : Fin 24) : N.hashPreds.Mem (N.roundPred p t) := by
+  rw [← RealizedProgram.IdRange.mem_toList, FalconHNamesFacts.hashPreds_toList (program := program)]
+  rcases Fin.eq_zero_or_eq_succ p with rfl | ⟨p', rfl⟩
+  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨t, List.mem_finRange t,
+      rfl⟩))
+  · exact List.mem_append_right _
+      (List.mem_flatMap.2 ⟨p', List.mem_finRange p', List.mem_map.2 ⟨t, List.mem_finRange t, rfl⟩⟩)
+
+/-- **The predicates of `h2p.shake` are source predicates** (`round_facts`, `flag_facts`,
+`squeezeIn_facts`). -/
+theorem shake_source {q : ℕ} (hq : N.hashPreds.Mem q) :
+    q < program.predicates.length ∧ program.inSource (program.predicate q) = true := by
+  have hq' := RealizedProgram.IdRange.mem_toList.2 hq
+  rw [FalconHNamesFacts.hashPreds_toList (program := program)] at hq'
+  rcases List.mem_append.1 hq' with hq' | hq'
+  · rcases List.mem_append.1 hq' with hq' | hq'
+    · obtain ⟨t, -, rfl⟩ := List.mem_map.1 hq'
+      exact ⟨(round_facts (program := program) 0 t).1, (round_facts (program := program) 0 t).2.1⟩
+    · obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hq'
+      have hp := (flag_facts (program := program)).padPreds_source
+      have ho := (squeezeIn_facts (program := program)).padOutput_lt
+      have hos := (squeezeIn_facts (program := program)).padOutput_inSource
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl | rfl | rfl | rfl | rfl
+      · exact hp _ (by simp)
+      · exact hp _ (by simp)
+      · exact hp _ (by simp)
+      · exact hp _ (by simp)
+      · exact hp _ (by simp)
+      · exact ⟨ho, hos⟩
+  · obtain ⟨p, -, hp'⟩ := List.mem_flatMap.1 hq'
+    obtain ⟨t, -, rfl⟩ := List.mem_map.1 hp'
+    exact ⟨(round_facts (program := program) p.succ t).1,
+      (round_facts (program := program) p.succ t).2.1⟩
+
+/-- **A padding predicate is one of `h2p.shake`'s.** -/
+theorem padPred_mem {q : RealizedProgram.PredId} (hq : q ∈ [N.padMonotone, N.padMax, N.padMin,
+    N.padSuffix, N.padZeros, N.padOutput]) : N.hashPreds.Mem q := by
+  rw [← RealizedProgram.IdRange.mem_toList, FalconHNamesFacts.hashPreds_toList (program := program)]
+  exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨q, hq, rfl⟩))
 
 /-! ## The rounds -/
 
@@ -172,21 +353,21 @@ theorem decode_bit (c : Prop) [Decidable c] : (interp 0).decode (if c then 1 els
     exact decodeH_zero
 
 theorem evalE_ones (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 0 (.leaf 1) j = 1 := by
+    program.evalE (program.reader e) 0 (.leaf N.keccakOnesState) j = 1 := by
   rw [RealizedProgram.evalE_leaf_of_isConstant e (const_states (program := program)).2.2.1,
     RealizedProgram.constRead_of_valueField (const_states (program := program)).2.2.2.2.1, (const_states (program := program)).1,
     List.getD_eq_getElem?_getD, List.getElem?_replicate, if_pos hj, Option.getD_some]
   exact decodeH_one
 
 theorem evalE_zeros (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 0 (.leaf 3) j = 0 := by
+    program.evalE (program.reader e) 0 (.leaf N.keccakZerosState) j = 0 := by
   rw [RealizedProgram.evalE_leaf_of_isConstant e (const_states (program := program)).2.2.2.1,
     RealizedProgram.constRead_of_valueField (const_states (program := program)).2.2.2.2.2, (const_states (program := program)).2.1,
     List.getD_eq_getElem?_getD, List.getElem?_replicate, if_pos hj, Option.getD_some]
   exact decodeH_zero
 
 theorem evalE_rc (e : program.Env interp) (t : Fin 24) (x y : Fin 5) (z : Fin 64) :
-    program.evalE (program.reader e) 0 (.leaf (rcLeaf t)) (RealizedProgram.keccakIdx x y z) =
+    program.evalE (program.reader e) 0 (.leaf (N.rcLeaf t)) (RealizedProgram.keccakIdx x y z) =
       iotaVec t (x, y, z) := by
   obtain ⟨hent, hc, hf⟩ := (const_rc (program := program)) t
   rw [RealizedProgram.evalE_leaf_of_isConstant e hc, RealizedProgram.constRead_of_valueField hf, hent,
@@ -215,26 +396,19 @@ instance : CharP (interp (program.domainField 0)).K 2 :=
 /-- **The states of permutation `p`** (`roundSrc`), read in `FH`. -/
 def permStates (e : program.Env interp) (p : Fin 11) (t : Fin 25) :
     State (interp 0).K :=
-  RealizedProgram.stateOf (program.evalE (program.reader e) 0 (roundSrc p t).expr)
+  RealizedProgram.stateOf (program.evalE (program.reader e) 0 (N.roundSrc p t).expr)
 
-/-- **What the hash's lemmas read of the program**: the predicates of `h2p.shake` (`0 … 269`)
-hold, and the nonce, the message part and the in-message flags (values `45`, `46`, `47`) read bits.
+/-- **What the hash's lemmas read of the program**: the predicates of `h2p.shake` (`hashPreds`)
+hold, and the nonce, the message part and the in-message flags read bits.
 The source program gives it (`SourceSatAt.hashSat`); so does the honest prover directly. -/
 structure HashSat (e : program.Env interp) : Prop where
   /-- The predicates of `h2p.shake` hold. -/
-  preds : ∀ q < 270, program.HoldsAt e (program.predicate q).body
+  preds : ∀ q, N.hashPreds.Mem q → program.HoldsAt e (program.predicate q).body
   /-- The nonce, the message part and the flags read bits. -/
-  bits : ∀ v, (v = 45 ∨ v = 46 ∨ v = 47) → ∀ i < (program.value v).size,
+  bits : ∀ v : ℕ, (v = N.nonce ∨ v = N.message ∨ v = N.messageInMessage) →
+    ∀ i < (program.value v).size,
     program.evalE (program.reader e) 0 (.leaf v) i = 0 ∨
       program.evalE (program.reader e) 0 (.leaf v) i = 1
-
-
-/-- The predicate of round `t` of permutation `p` is one of `h2p.shake`'s. -/
-theorem roundPred_lt (p : Fin 11) (t : Fin 24) : roundPred p t < 270 := by
-  have := p.isLt
-  have := t.isLt
-  unfold roundPred
-  split_ifs <;> omega
 
 /-- **Every permutation's round relations hold** where the source program holds
 (`RealizedProgram.roundRelation_of_shapes` at `(roundShapes (program := program))`). -/
@@ -243,12 +417,13 @@ theorem permRelation {e : program.Env interp} (hs : HashSat e) (p : Fin 11) :
   intro t
   obtain ⟨hb, hlin, hcol⟩ := (roundShapes (program := program)) p t
   obtain ⟨-, -, hL, hC, hsize⟩ := (round_facts (program := program)) p t
-  have h := hs.preds _ (roundPred_lt p t)
+  have h := hs.preds _ (roundPred_mem p t)
   have hrel := RealizedProgram.roundRelation_of_shapes_at (r := t) (FalconHBase.refsOrdered (program := program))
-    (FalconHBase.domainField0 (program := program)) hb hlin hcol hL hC keccakMaps
+    (FalconHBase.domainField0 (program := program)) hb hlin hcol hL hC (keccakMaps
+        (program := program))
     hsize (fun j hj => evalE_ones e hj) (fun j hj => evalE_zeros e hj) (evalE_rc e t) h
-  have hout : roundSrc p t.succ = .leaf (outVal p t) := by
-    unfold roundSrc
+  have hout : N.roundSrc p t.succ = .leaf (N.outVal p t) := by
+    unfold FalconHNames.roundSrc
     rw [if_neg (by simp)]
     simp
   unfold permStates
@@ -266,14 +441,25 @@ theorem evalE_const0 (e : program.Env interp) {v : ℕ} (hc : program.isConstant
 
 
 
-/-- **The absorbed block's selector is `1`** (`ref 54`: the one block of the buffer). -/
+/-- **The absorbed block's selector is `1`** (`padSelector`: the one block of the buffer). -/
 theorem evalE_selector (e : program.Env interp) :
-    program.evalE (program.reader e) 0 (.ref 54) 0 = 1 := by
-  obtain ⟨h0, h1, h25, h26, -, -, -, hs26, hc26, hc0, hf26, hf0, he26, he0, -, -, hlen⟩ :=
-    (squeezeIn_facts (program := program))
-  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (by omega), (expr_squeezeIn (program := program)).2.1, RealizedProgram.evalE_add,
+    program.evalE (program.reader e) 0 (.ref N.padSelector) 0 = 1 := by
+  have h0 := (squeezeIn_facts (program := program)).run2Idx_entry_zero
+  have h1 := (squeezeIn_facts (program := program)).run2Idx_entry_one
+  have h25 := (squeezeIn_facts (program := program)).entry0Idx_entry
+  have h26 := (squeezeIn_facts (program := program)).entry1Idx_entry
+  have hs26 := (squeezeIn_facts (program := program)).padOne_size
+  have hc26 := (squeezeIn_facts (program := program)).padOne_const
+  have hc0 := (squeezeIn_facts (program := program)).padZero_const
+  have hf26 := (squeezeIn_facts (program := program)).padOne_field
+  have hf0 := (squeezeIn_facts (program := program)).padZero_field
+  have he26 := (squeezeIn_facts (program := program)).padOne_entry
+  have he0 := (squeezeIn_facts (program := program)).padZero_entry
+  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (hashExpr_lt
+      (by simp)), (expr_squeezeIn (program := program)).2.1, RealizedProgram.evalE_add,
     RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, h25, h26,
-    RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (by omega), (expr_squeezeIn (program := program)).1, RealizedProgram.evalE_reindex,
+    RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (hashExpr_lt
+    (by simp)), (expr_squeezeIn (program := program)).1, RealizedProgram.evalE_reindex,
     RealizedProgram.evalE_reindex, h0, h1, RealizedProgram.evalE_concat, RealizedProgram.evalE_concat, RealizedProgram.exprLen_leaf,
     hs26, if_pos (by norm_num), if_neg (by norm_num), evalE_const0 e hc26 hf26,
     evalE_const0 e hc0 hf0, he26, show 1 - 1 = 0 from rfl, he0, decodeH_one,
@@ -281,33 +467,39 @@ theorem evalE_selector (e : program.Env interp) :
   exact add_zero (1 : (interp 0).K)
 
 /-- **The squeezes start from the absorb permutation's output** (`h2p.shake.padding.output`):
-`h2p.shake.state` is the last absorb round's output (value `95`). -/
+`h2p.shake.state` is the last absorb round's output (`absorbLastOutput`). -/
 theorem evalE_state {e : program.Env interp} (hs : HashSat e) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 0 (.leaf 97) j =
-      program.evalE (program.reader e) 0 (.leaf 95) j := by
-  obtain ⟨-, -, -, -, h27, h7, hsz, -, -, -, -, -, -, -, -, -, hlen⟩ := (squeezeIn_facts (program := program))
-  have h := hs.preds 29 (by norm_num)
-  rw [(expr_squeezeIn (program := program)).2.2.2.2] at h
+    program.evalE (program.reader e) 0 (.leaf N.shakeState) j =
+      program.evalE (program.reader e) 0 (.leaf N.absorbLastOutput) j := by
+  have h27 := (squeezeIn_facts (program := program)).outputBroadcastIdx_entry
+  have h7 := (squeezeIn_facts (program := program)).keccakStateIdx_entry
+  have hsz := (squeezeIn_facts (program := program)).outputBroadcastIdx_size
+  obtain ⟨t, hb⟩ := (expr_squeezeIn (program := program)).2.2.2.2
+  have h := hs.preds N.padOutput (padPred_mem (by simp))
+  rw [hb] at h
   have := holdsAt_equal0 h j (by
     rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_reindex, hsz]
     exact hj)
-  change program.evalE _ 0 _ j = program.evalE _ 0 (.leaf 3) j at this
   rw [evalE_zeros e hj, RealizedProgram.evalE_mul, RealizedProgram.evalE_reindex, h27 j hj, evalE_selector,
     one_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, h7 j hj,
-    RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (by omega), (expr_squeezeIn (program := program)).2.2.1, RealizedProgram.evalE_reindex,
+    RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (hashExpr_lt
+    (by simp)), (expr_squeezeIn (program := program)).2.2.1, RealizedProgram.evalE_reindex,
     h7 j hj] at this
   exact (eq_neg_of_add_eq_zero_left this).trans (CharTwo.neg_eq _)
 
 /-- **The first squeeze's input is the absorb permutation's output.** -/
 theorem permStates_one_zero {e : program.Env interp} (hs : HashSat e) :
     permStates e 1 0 = permStates e 0 (Fin.last 24) := by
-  have h1 : roundSrc 1 0 = .ref 56 := by decide
-  have h2 : roundSrc 0 (Fin.last 24) = .leaf 95 := by decide
+  have h1 : N.roundSrc 1 0 = .ref N.squeezeInput := rfl
+  have h2 : N.roundSrc 0 (Fin.last 24) = .leaf N.absorbLastOutput := by
+    rw [absorbLastOutput_eq (program := program)]
+    rfl
   unfold permStates
   rw [h1, h2]
   funext x y z
   have hj := RealizedProgram.keccakIdx_lt x y z
-  obtain ⟨-, -, -, -, -, h7, -, -, -, -, -, -, -, -, -, -, hlen⟩ := (squeezeIn_facts (program := program))
+  have h7 := (squeezeIn_facts (program := program)).keccakStateIdx_entry
+  have hlen := (squeezeIn_facts (program := program)).squeezeInput_lt
   simp only [RealizedProgram.stateOf, RealizedProgram.StateSrc.expr]
   rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ hlen, (expr_squeezeIn (program := program)).2.2.2.1, RealizedProgram.evalE_reindex,
     h7 _ hj]
@@ -316,15 +508,15 @@ theorem permStates_one_zero {e : program.Env interp} (hs : HashSat e) :
 /-- **A later squeeze's input is the previous permutation's output.** -/
 theorem permStates_succ_zero (e : program.Env interp) {p : Fin 11} (hp : 2 ≤ (p : ℕ)) :
     permStates e p 0 = permStates e ⟨p - 1, by omega⟩ (Fin.last 24) := by
-  unfold permStates roundSrc
+  unfold permStates FalconHNames.roundSrc
   simp only [Fin.val_zero, Fin.val_last, if_true, show (p : ℕ) ≠ 0 by omega,
     show (p : ℕ) ≠ 1 by omega, if_false, show (24 : ℕ) ≠ 0 by decide]
 
 /-! ## The in-message flags -/
 
-/-- **In-message flag `i`** (value `47`), read in `FH`. -/
+/-- **In-message flag `i`** (`message.in_message`), read in `FH`. -/
 def flag (e : program.Env interp) (i : ℕ) : (interp 0).K :=
-  program.evalE (program.reader e) 0 (.leaf 47) i
+  program.evalE (program.reader e) 0 (.leaf N.messageInMessage) i
 
 /-- A bit-typed source value of domain `H` (by its node) is `0` or `1` where the source program
 holds. -/
@@ -343,7 +535,8 @@ theorem bool_of_bitTyped {e : program.Env interp} (hs : program.SourceSatAt e) {
 
 theorem flag_bool {e : program.Env interp} (hs : HashSat e) {i : ℕ} (hi : i < 136) :
     flag e i = 0 ∨ flag e i = 1 :=
-  hs.bits 47 (by simp) i (by rw [(flag_facts (program := program)).2.1]; exact hi)
+  hs.bits N.messageInMessage (by simp) i
+      (by rw [(flag_facts (program := program)).messageInMessage_size]; exact hi)
 
 /-- In characteristic two, `x + 1 = 0` is `x = 1`. -/
 theorem eq_one_of_add_one {x : (interp 0).K} (h : x + 1 = 0) : x = 1 :=
@@ -352,15 +545,22 @@ theorem eq_one_of_add_one {x : (interp 0).K} (h : x + 1 = 0) : x = 1 :=
 /-- **`h2p.shake.padding.monotone`**: a set flag's predecessor is set. -/
 theorem flag_mono {e : program.Env interp} (hs : HashSat e) {i : ℕ} (hi : i < 135)
     (h : flag e (i + 1) = 1) : flag e i = 1 := by
-  obtain ⟨-, -, h16, h17, h18, -, -, hs16, -, -, hc27, hf27, he27, hp⟩ := (flag_facts (program := program))
-  have hh := hs.preds 24 (by norm_num)
-  rw [(pred_padding (program := program)).1] at hh
+  have h16 := (flag_facts (program := program)).flagsShiftIdx_entry
+  have h17 := (flag_facts (program := program)).flagsIdx_entry
+  have h18 := (flag_facts (program := program)).zeros135Idx_entry
+  have hs16 := (flag_facts (program := program)).flagsShiftIdx_size
+  have hc27 := (flag_facts (program := program)).padMonotoneZeros_const
+  have hf27 := (flag_facts (program := program)).padMonotoneZeros_field
+  have he27 := (flag_facts (program := program)).padMonotoneZeros_entry
+  obtain ⟨tb, hb⟩ := (pred_padding (program := program)).1
+  have hh := hs.preds N.padMonotone (padPred_mem (by simp))
+  rw [hb] at hh
   have := holdsAt_equal0 hh i (by rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_reindex, hs16]; exact hi)
-  change program.evalE _ 0 _ i = program.evalE _ 0 (.leaf 26) i at this
   rw [evalE_const0 e hc27 hf27, he27 i hi, decodeH_zero, RealizedProgram.evalE_mul,
     RealizedProgram.evalE_add, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex,
-    h16 i hi, h17 i hi, h18 i hi, evalE_const0 e (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.1
-      (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.1, (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.1,
+    h16 i hi, h17 i hi, h18 i hi, evalE_const0 e (squeezeIn_facts (program := program)).padOne_const
+      (squeezeIn_facts (program := program)).padOne_field, (squeezeIn_facts
+      (program := program)).padOne_entry,
     decodeH_one] at this
   change flag e (i + 1) * (flag e i + 1) = 0 at this
   rw [h, one_mul] at this
@@ -368,27 +568,34 @@ theorem flag_mono {e : program.Env interp} (hs : HashSat e) {i : ℕ} (hi : i < 
 
 /-- **`h2p.shake.padding.min`**: flag `39` (the nonce's last byte) is set. -/
 theorem flag_39 {e : program.Env interp} (hs : HashSat e) : flag e 39 = 1 := by
-  obtain ⟨-, -, -, -, -, -, h20, -, -, hs20, -, -, -, hp⟩ := (flag_facts (program := program))
-  have hh := hs.preds 26 (by norm_num)
-  rw [(pred_padding (program := program)).2.2.1] at hh
+  have h20 := (flag_facts (program := program)).minFlagIdx_entry
+  have hs20 := (flag_facts (program := program)).minFlagIdx_size
+  obtain ⟨tb, hb⟩ := (pred_padding (program := program)).2.2.1
+  have hh := hs.preds N.padMin (padPred_mem (by simp))
+  rw [hb] at hh
   have := holdsAt_equal0 hh 0 (by rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_reindex, hs20]; norm_num)
-  change program.evalE _ 0 _ 0 = program.evalE _ 0 (.leaf 27) 0 at this
-  rw [evalE_const0 e (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.1 (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.1,
-    (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.1, decodeH_zero, RealizedProgram.evalE_add,
-    RealizedProgram.evalE_reindex, h20, evalE_const0 e (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.1
-      (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.1, (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.1,
+  rw [evalE_const0 e (squeezeIn_facts (program := program)).padZero_const (squeezeIn_facts
+      (program := program)).padZero_field,
+    (squeezeIn_facts (program := program)).padZero_entry, decodeH_zero, RealizedProgram.evalE_add,
+    RealizedProgram.evalE_reindex, h20, evalE_const0 e (squeezeIn_facts
+    (program := program)).padOne_const
+      (squeezeIn_facts (program := program)).padOne_field, (squeezeIn_facts
+      (program := program)).padOne_entry,
     decodeH_one] at this
   exact eq_one_of_add_one this
 
 /-- **`h2p.shake.padding.max`**: flag `72` (past the maximum message) is clear. -/
 theorem flag_72 {e : program.Env interp} (hs : HashSat e) : flag e 72 = 0 := by
-  obtain ⟨-, -, -, -, -, h19, -, -, hs19, -, -, -, -, hp⟩ := (flag_facts (program := program))
-  have hh := hs.preds 25 (by norm_num)
-  rw [(pred_padding (program := program)).2.1] at hh
+  have h19 := (flag_facts (program := program)).maxFlagIdx_entry
+  have hs19 := (flag_facts (program := program)).maxFlagIdx_size
+  obtain ⟨tb, hb⟩ := (pred_padding (program := program)).2.1
+  have hh := hs.preds N.padMax (padPred_mem (by simp))
+  rw [hb] at hh
   have := holdsAt_equal0 hh 0 (by rw [RealizedProgram.exprLen_reindex, hs19]; norm_num)
-  change program.evalE _ 0 _ 0 = program.evalE _ 0 (.leaf 27) 0 at this
-  rw [evalE_const0 e (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.1 (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.1,
-    (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.1, decodeH_zero, RealizedProgram.evalE_reindex, h19]
+  rw [evalE_const0 e (squeezeIn_facts (program := program)).padZero_const (squeezeIn_facts
+      (program := program)).padZero_field,
+    (squeezeIn_facts (program := program)).padZero_entry, decodeH_zero,
+    RealizedProgram.evalE_reindex, h19]
     at this
   exact this
 
@@ -446,28 +653,31 @@ theorem flag_iff {e : program.Env interp} (hs : HashSat e) {i : ℕ} (hi : i < 1
 
 
 
-/-- **Bit `j` of the hash buffer**: the nonce's `320` bits (value `45`), then the message part's
-`768` (value `46`). -/
+/-- **Bit `j` of the hash buffer**: the nonce's `320` bits, then the message part's `768`. -/
 def bufBit (e : program.Env interp) (j : ℕ) : (interp 0).K :=
-  if j < 320 then program.evalE (program.reader e) 0 (.leaf 45) j
-  else program.evalE (program.reader e) 0 (.leaf 46) (j - 320)
+  if j < 320 then program.evalE (program.reader e) 0 (.leaf N.nonce) j
+  else program.evalE (program.reader e) 0 (.leaf N.message) (j - 320)
 
 /-- A constant of domain `H` padding a value reads `0` past it. -/
 theorem evalE_concat0 (e : program.Env interp) {v n : ℕ} (hn : (program.value v).size = n)
     {j : ℕ} (hj : n ≤ j) (hj' : j ≤ n) :
-    program.evalE (program.reader e) 0 (.concat (.leaf v) (.leaf 27)) j = 0 := by
+    program.evalE (program.reader e) 0 (.concat (.leaf v) (.leaf N.padZero)) j = 0 := by
   rw [RealizedProgram.evalE_concat, RealizedProgram.exprLen_leaf, hn, if_neg (by omega),
-    show j - n = 0 by omega, evalE_const0 e (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.1
-      (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.1, (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.1]
+    show j - n = 0 by omega, evalE_const0 e (squeezeIn_facts (program := program)).padZero_const
+      (squeezeIn_facts (program := program)).padZero_field, (squeezeIn_facts
+      (program := program)).padZero_entry]
   exact decodeH_zero
 
 theorem evalE_ref0 (e : program.Env interp) {j : ℕ} (hj : j < 1088) :
-    program.evalE (program.reader e) 0 (.ref 0) j = bufBit e j := by
-  obtain ⟨h4, -, -, -, -, -, -, hs45, hs46, -⟩ := (absorb_facts (program := program))
-  have hlen := (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
-  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (by omega),
-    (expr_absorb (program := program)).1, show RealizedProgram.Expr.concat (.leaf 45) (.leaf 46) =
-      RealizedProgram.concatR (.leaf 45) [.leaf 46] from rfl, bufBit]
+    program.evalE (program.reader e) 0 (.ref N.bufferInput) j = bufBit e j := by
+  have h4 := (absorb_facts (program := program)).keccakRateIdx_entry
+  have hs45 := (absorb_facts (program := program)).nonce_size
+  have hs46 := (absorb_facts (program := program)).message_size
+  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (hashExpr_lt
+      (by simp)),
+    (expr_absorb (program := program)).1,
+    show RealizedProgram.Expr.concat (.leaf N.nonce) (.leaf N.message) =
+      RealizedProgram.concatR (.leaf N.nonce) [.leaf N.message] from rfl, bufBit]
   by_cases h : j < 320
   · rw [if_pos h, RealizedProgram.evalE_wiring_part _ _ _ _ _ (j := 0) (k := j) (by simp)
       (by simp [RealizedProgram.exprLen_leaf, hs45, h]) (by simp [h4 j hj, RealizedProgram.partBase])]
@@ -478,63 +688,76 @@ theorem evalE_ref0 (e : program.Env interp) {j : ℕ} (hj : j < 1088) :
     rfl
 
 theorem evalE_ref1 (e : program.Env interp) {j : ℕ} (hj : j < 1088) :
-    program.evalE (program.reader e) 0 (.ref 1) j = bufBit e j := by
-  have hlen := (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
-  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (by omega), (expr_absorb (program := program)).2.1, RealizedProgram.evalE_reindex,
-    (absorb_facts (program := program)).1 j hj, evalE_ref0 e hj]
+    program.evalE (program.reader e) 0 (.ref N.buffer) j = bufBit e j := by
+  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (hashExpr_lt
+      (by simp)), (expr_absorb (program := program)).2.1, RealizedProgram.evalE_reindex,
+    (absorb_facts (program := program)).keccakRateIdx_entry j hj, evalE_ref0 e hj]
 
-/-- **The absorbed block** (`ref 2`): the buffer's `1088` bits, then the capacity's zeros. -/
-theorem evalE_ref2 (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
-    program.evalE (program.reader e) 0 (.ref 2) j = if j < 1088 then bufBit e j else 0 := by
-  have hlen := (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
-  obtain ⟨h6, hs6, -, -, -, -, -, -, -, -, h1, -, -, -, -, -, hc⟩ := (absorb_facts (program := program))
-  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (by omega), (expr_absorb (program := program)).2.2.1, RealizedProgram.evalE_reindex,
-    RealizedProgram.evalE_reindex, (squeezeIn_facts (program := program)).2.2.2.2.2.1 j hj, (squeezeIn_facts (program := program)).2.2.2.2.2.1 j hj,
+/-- **The absorbed block** (`absorbed`): the buffer's `1088` bits, then the capacity's zeros. -/
+theorem evalE_absorbed (e : program.Env interp) {j : ℕ} (hj : j < 1600) :
+    program.evalE (program.reader e) 0 (.ref N.absorbed) j =
+        if j < 1088 then bufBit e j else 0 := by
+  have h6 := (absorb_facts (program := program)).keccakRateIdx_entry
+  have hs6 := (absorb_facts (program := program)).keccakRateIdx_size
+  have h1 := (absorb_facts (program := program)).zeros512_entries
+  have hc := (absorb_facts (program := program)).padConsts_const
+  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (hashExpr_lt
+      (by simp)), (expr_absorb (program := program)).2.2.1, RealizedProgram.evalE_reindex,
+    RealizedProgram.evalE_reindex, (squeezeIn_facts (program := program)).keccakStateIdx_entry j hj,
+    (squeezeIn_facts (program := program)).keccakStateIdx_entry j hj,
     RealizedProgram.evalE_concat, RealizedProgram.exprLen_reindex, hs6]
   split_ifs with h
   · rw [RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, h6 j h, h6 j h, evalE_ref1 e h]
-  · rw [evalE_const0 e (hc 0 (by simp)).1 (hc 0 (by simp)).2, h1, List.getD_eq_getElem?_getD,
+  · rw [evalE_const0 e (hc N.zeros512 (by simp)).1 (hc N.zeros512 (by simp)).2, h1,
+      List.getD_eq_getElem?_getD,
       List.getElem?_replicate,
       if_pos (by omega), Option.getD_some]
     exact decodeH_zero
 
-/-- **The shifted flags** (`ref 51`): `1` at byte `0`, then flag `i − 1`. -/
-theorem evalE_ref51 (e : program.Env interp) {i : ℕ} (hi : i < 136) :
-    program.evalE (program.reader e) 0 (.ref 51) i = if i = 0 then 1 else flag e (i - 1) := by
-  have hlen := (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
-  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (by omega), (expr_absorb (program := program)).2.2.2.1, RealizedProgram.evalE_reindex,
-    (absorb_facts (program := program)).2.2.1 i hi, RealizedProgram.evalE_concat, RealizedProgram.exprLen_leaf,
-    (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.1]
+/-- **The shifted flags** (`padShiftedFlags`): `1` at byte `0`, then flag `i − 1`. -/
+theorem evalE_shiftedFlags (e : program.Env interp) {i : ℕ} (hi : i < 136) :
+    program.evalE (program.reader e) 0 (.ref N.padShiftedFlags) i =
+      if i = 0 then 1 else flag e (i - 1) := by
+  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (hashExpr_lt
+      (by simp)), (expr_absorb (program := program)).2.2.2.1, RealizedProgram.evalE_reindex,
+    (absorb_facts (program := program)).run136Idx_entry i hi, RealizedProgram.evalE_concat,
+    RealizedProgram.exprLen_leaf,
+    (squeezeIn_facts (program := program)).padOne_size]
   split_ifs with h1 h2 h2
-  · rw [h2, evalE_const0 e (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.1
-      (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.1, (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.1]
+  · rw [h2, evalE_const0 e (squeezeIn_facts (program := program)).padOne_const
+      (squeezeIn_facts (program := program)).padOne_field, (squeezeIn_facts
+      (program := program)).padOne_entry]
     exact decodeH_one
   · omega
   · omega
-  · rw [RealizedProgram.evalE_reindex, (flag_facts (program := program)).2.2.2.1 (i - 1) (by omega)]
+  · rw [RealizedProgram.evalE_reindex,
+      (flag_facts (program := program)).flagsIdx_entry (i - 1) (by omega)]
     rfl
 
 /-- **The subfield's generator** `g` of `FH`'s selection field (`HField.sel`). -/
 abbrev gH : FH.K := (HField.sel (FH := FH)).g
 
-/-- **Entry `j` of the constant `39` decodes to `g^j`** (`FalconHConsts.gpow`). -/
+/-- **Entry `j` of the labels `selectLabels` decodes to `g^j`** (`FalconHConsts.gpow`). -/
 theorem decodeH_gpow : ∀ j < 512,
-    (interp 0).decode ((program.constEntries 39).getD j 0) = (gH (FH := FH)) ^ j :=
+    (interp 0).decode ((program.constEntries N.selectLabels).getD j 0) = (gH (FH := FH)) ^ j :=
   FalconHConsts.gpow
 
-/-- **The packed buffer byte `i`** (`ref 52`): `Σ_t bit(8 i + t) g^t`, `g` the subfield's
-generator (the constant `28`, the first entries of `39`). -/
-theorem evalE_ref52 (e : program.Env interp) {i : ℕ} (hi : i < 136) :
-    program.evalE (program.reader e) 0 (.ref 52) i =
+/-- **The packed buffer byte `i`** (`padPackedBytes`): `Σ_t bit(8 i + t) g^t`, `g` the subfield's
+generator (the byte basis `padByteBasis`, the first entries of the labels `selectLabels`). -/
+theorem evalE_packedBytes (e : program.Env interp) {i : ℕ} (hi : i < 136) :
+    program.evalE (program.reader e) 0 (.ref N.padPackedBytes) i =
       ∑ t : Fin 8, bufBit e (8 * i + t) * gH ^ (t : ℕ) := by
-  have hlen := (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
-  obtain ⟨h6, -, -, h22, -, -, -, -, -, -, -, h28, -, -, -, -, hc⟩ := (absorb_facts (program := program))
-  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (by omega), (expr_absorb (program := program)).2.2.2.2, RealizedProgram.evalE_apply_sum]
+  have h6 := (absorb_facts (program := program)).keccakRateIdx_entry
+  have h22 := (absorb_facts (program := program)).byteBitRepIdx_entry
+  have h28 := (absorb_facts (program := program)).padByteBasis_entry
+  have hc := (absorb_facts (program := program)).padConsts_const
+  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ (hashExpr_lt
+      (by simp)), (expr_absorb (program := program)).2.2.2.2, RealizedProgram.evalE_apply_sum]
   refine Finset.sum_congr rfl fun t _ => ?_
   have ht := t.isLt
   rw [RealizedProgram.evalE_mul, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex,
     h6 (i * 8 + t) (by omega), h6 (i * 8 + t) (by omega), evalE_ref1 e (by omega), h22 i hi t ht,
-    evalE_const0 e (hc 28 (by simp)).1 (hc 28 (by simp)).2, h28 t ht,
+    evalE_const0 e (hc N.padByteBasis (by simp)).1 (hc N.padByteBasis (by simp)).2, h28 t ht,
     decodeH_gpow t (by omega), show i * 8 + (t : ℕ) = 8 * i + t by ring]
 
 variable (program) in
@@ -543,29 +766,31 @@ abbrev constH (v i : ℕ) : (interp 0).K :=
   (interp 0).decode ((program.constEntries v).getD i 0)
 
 /-- **The packed byte of the suffix**: `0x1F` packed (`g^0 + … + g^4`), entry `i < 135` of the
-constant `29`. -/
-theorem const29 {i : ℕ} (hi : i < 135) :
-    constH program 29 i =
+suffix bits `padSuffixBits`. -/
+theorem constH_suffixBits {i : ℕ} (hi : i < 135) :
+    constH program N.padSuffixBits i =
       ∑ t : Fin 8, Bits.constBit (K := (interp 0).K) 0x1F t * gH ^ (t : ℕ) := by
-  rw [constH, (absorb_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.1 i hi, decodeH_xor, decodeH_xor,
+  rw [constH, (absorb_facts (program := program)).padSuffixBits_entry i hi, decodeH_xor,
+      decodeH_xor,
     decodeH_xor, decodeH_xor, decodeH_gpow 0 (by norm_num),
     decodeH_gpow 1 (by norm_num), decodeH_gpow 2 (by norm_num),
     decodeH_gpow 3 (by norm_num), decodeH_gpow 4 (by norm_num)]
   simp only [Fin.sum_univ_eight, Bits.constBit]
   norm_num
 
-/-- **The packed byte `0x80`** (`g^7`), entry `135` of the constant `31`; its other entries `0`. -/
-theorem const31 {i : ℕ} (hi : i < 136) :
-    constH program 31 i =
+/-- **The packed byte `0x80`** (`g^7`), entry `135` of the final bit `padFinalBit`; its other
+entries `0`. -/
+theorem constH_finalBit {i : ℕ} (hi : i < 136) :
+    constH program N.padFinalBit i =
       ∑ t : Fin 8,
         Bits.constBit (K := (interp 0).K) (if i = 135 then 0x80 else 0) t * gH ^ (t : ℕ) := by
   by_cases h : i = 135
   · subst h
-    rw [constH, (absorb_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, decodeH_gpow 7 (by norm_num),
+    rw [constH, (absorb_facts (program := program)).padFinalBit_last, decodeH_gpow 7 (by norm_num),
       if_pos rfl]
     simp only [Fin.sum_univ_eight, Bits.constBit]
     norm_num
-  · rw [constH, (absorb_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i (by omega), decodeH_zero,
+  · rw [constH, (absorb_facts (program := program)).padFinalBit_entry i (by omega), decodeH_zero,
       if_neg h]
     simp [Bits.constBit]
 
@@ -573,41 +798,56 @@ theorem const31 {i : ℕ} (hi : i < 136) :
 packed byte is `0x1F`. -/
 theorem suffix_eq {e : program.Env interp} (hs : HashSat e) {i : ℕ} (hi : i < 136) :
     ((if i = 0 then 1 else flag e (i - 1)) + flag e i) *
-      ((∑ t : Fin 8, bufBit e (8 * i + t) * gH ^ (t : ℕ)) + constH program 29 i) = 0 := by
-  obtain ⟨-, -, -, -, -, h21, -, -, -, -, -, -, -, h30, -, -, hc⟩ := (absorb_facts (program := program))
-  have hh := hs.preds 27 (by norm_num)
-  rw [(pred_padding (program := program)).2.2.2.1] at hh
-  have hlen := (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+      ((∑ t : Fin 8, bufBit e (8 * i + t) * gH ^ (t : ℕ)) + constH program N.padSuffixBits i) =
+          0 := by
+  have h21 := (absorb_facts (program := program)).run136Idx_size
+  have h30 := (absorb_facts (program := program)).padZeros136_entry
+  have hc := (absorb_facts (program := program)).padConsts_const
+  obtain ⟨tb, hb⟩ := (pred_padding (program := program)).2.2.2.1
+  have hh := hs.preds N.padSuffix (padPred_mem (by simp))
+  rw [hb] at hh
   have := holdsAt_equal0 hh i (by
-    rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_add, RealizedProgram.exprLen_ref (FalconHBase.refsOrdered (program := program)) (by omega),
+    rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_add,
+        RealizedProgram.exprLen_ref (FalconHBase.refsOrdered (program := program)) (hashExpr_lt
+        (by simp)),
       (expr_absorb (program := program)).2.2.2.1, RealizedProgram.exprLen_reindex, h21]
     exact hi)
-  change program.evalE _ 0 _ i = program.evalE _ 0 (.leaf 30) i at this
-  rw [evalE_const0 e (hc 30 (by simp)).1 (hc 30 (by simp)).2, h30 i hi, decodeH_zero,
-    RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add, evalE_ref51 e hi, evalE_ref52 e hi,
-    evalE_const0 e (hc 29 (by simp)).1 (hc 29 (by simp)).2] at this
+  rw [evalE_const0 e (hc N.padZeros136 (by simp)).1 (hc N.padZeros136 (by simp)).2, h30 i hi,
+      decodeH_zero,
+    RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add,
+    evalE_shiftedFlags e hi, evalE_packedBytes e hi,
+    evalE_const0 e (hc N.padSuffixBits (by simp)).1 (hc N.padSuffixBits (by simp)).2] at this
   exact this
 
 /-- **`h2p.shake.padding.zeros`** at byte `i`: where the shifted flag is clear, the packed byte is
 `0`, or `0x80` at the last byte. -/
 theorem zeros_eq {e : program.Env interp} (hs : HashSat e) {i : ℕ} (hi : i < 136) :
     ((if i = 0 then 1 else flag e (i - 1)) + 1) *
-      ((∑ t : Fin 8, bufBit e (8 * i + t) * gH ^ (t : ℕ)) + constH program 31 i) = 0 := by
-  obtain ⟨-, -, -, -, h23, h21, -, -, -, -, -, -, -, h30, -, -, hc⟩ := (absorb_facts (program := program))
-  have hh := hs.preds 28 (by norm_num)
-  rw [(pred_padding (program := program)).2.2.2.2] at hh
-  have hlen := (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+      ((∑ t : Fin 8, bufBit e (8 * i + t) * gH ^ (t : ℕ)) + constH program N.padFinalBit i) =
+          0 := by
+  have h23 := (absorb_facts (program := program)).byteConstZeroIdx_entry
+  have h21 := (absorb_facts (program := program)).run136Idx_size
+  have h30 := (absorb_facts (program := program)).padZeros136_entry
+  have hc := (absorb_facts (program := program)).padConsts_const
+  obtain ⟨tb, hb⟩ := (pred_padding (program := program)).2.2.2.2
+  have hh := hs.preds N.padZeros (padPred_mem (by simp))
+  rw [hb] at hh
   have := holdsAt_equal0 hh i (by
-    rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_add, RealizedProgram.exprLen_ref (FalconHBase.refsOrdered (program := program)) (by omega),
+    rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_add,
+        RealizedProgram.exprLen_ref (FalconHBase.refsOrdered (program := program)) (hashExpr_lt
+        (by simp)),
       (expr_absorb (program := program)).2.2.2.1, RealizedProgram.exprLen_reindex, h21]
     exact hi)
-  change program.evalE _ 0 _ i = program.evalE _ 0 (.leaf 30) i at this
-  rw [evalE_const0 e (hc 30 (by simp)).1 (hc 30 (by simp)).2, h30 i hi, decodeH_zero,
-    RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add, evalE_ref51 e hi, evalE_ref52 e hi,
+  rw [evalE_const0 e (hc N.padZeros136 (by simp)).1 (hc N.padZeros136 (by simp)).2, h30 i hi,
+      decodeH_zero,
+    RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add,
+    evalE_shiftedFlags e hi, evalE_packedBytes e hi,
     RealizedProgram.evalE_reindex, RealizedProgram.evalE_mul, RealizedProgram.evalE_reindex, h23 i hi, evalE_selector,
-    one_mul, evalE_const0 e (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.1
-      (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.1, (squeezeIn_facts (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.1,
-    decodeH_one, evalE_const0 e (hc 31 (by simp)).1 (hc 31 (by simp)).2] at this
+    one_mul, evalE_const0 e (squeezeIn_facts (program := program)).padOne_const
+      (squeezeIn_facts (program := program)).padOne_field, (squeezeIn_facts
+      (program := program)).padOne_entry,
+    decodeH_one, evalE_const0 e (hc N.padFinalBit (by simp)).1 (hc N.padFinalBit
+    (by simp)).2] at this
   exact this
 
 /-- **Bytes packed in the subfield basis are injective** (`g^0, …, g^7` linearly independent over
@@ -643,20 +883,25 @@ theorem bits_eq_of_packed {u v : Fin 8 → (interp 0).K} (hu : ∀ t, u t = 0 �
 /-- **The source program gives what the hash's lemmas read** (`HashSat`). -/
 theorem _root_.GordieHowe.RealizedProgram.SourceSatAt.hashSat {e : program.Env interp}
     (hs : program.SourceSatAt e) : Falcon512.HashSat e where
-  preds q hq := hs.preds _ (RealizedProgram.predicate_mem ((Falcon512.FalconHHash.shake_source (program := program)) q hq).1) ((Falcon512.FalconHHash.shake_source (program := program)) q hq).2
+  preds q hq := hs.preds _ (RealizedProgram.predicate_mem (Falcon512.shake_source
+      (program := program) hq).1)
+    (Falcon512.shake_source (program := program) hq).2
   bits v hv i hi := by
     rcases hv with rfl | rfl | rfl
     · exact Falcon512.bool_of_bitTyped hs (Falcon512.FalconHHash.buf_facts (program := program)).1 hi
     · exact Falcon512.bool_of_bitTyped hs (Falcon512.FalconHHash.buf_facts (program := program)).2 hi
-    · exact Falcon512.bool_of_bitTyped hs (Falcon512.FalconHHash.flag_facts (program := program)).1 hi
+    · exact Falcon512.bool_of_bitTyped hs (Falcon512.FalconHHash.flag_facts
+        (program := program)).messageInMessage_bitTyped hi
 
 /-- **The buffer's bits are bits** where the source program holds. -/
 theorem bufBit_bool {e : program.Env interp} (hs : HashSat e) {j : ℕ} (hj : j < 1088) :
     bufBit e j = 0 ∨ bufBit e j = 1 := by
   unfold bufBit
   split_ifs with h
-  · exact hs.bits 45 (by simp) _ (by rw [(absorb_facts (program := program)).2.2.2.2.2.2.2.1]; exact h)
-  · exact hs.bits 46 (by simp) _ (by rw [(absorb_facts (program := program)).2.2.2.2.2.2.2.2.1]; omega)
+  · exact hs.bits N.nonce (by simp) _
+      (by rw [(absorb_facts (program := program)).nonce_size]; exact h)
+  · exact hs.bits N.message (by simp) _
+      (by rw [(absorb_facts (program := program)).message_size]; omega)
 
 /-- **The padding byte at buffer byte `i ≥ 40 + L`**: the suffix `0x1F` at `40 + L`, `0x80` at the
 last byte, `0` between. -/
@@ -692,7 +937,7 @@ theorem bufBit_pad {e : program.Env interp} (hs : HashSat e) {i : ℕ} (hi : i <
   by_cases heq : i = len
   · have hprev : flag e (i - 1) = 1 := (flag_iff hs (by omega)).2 (by omega)
     have h := suffix_eq hs hi
-    rw [if_neg (by omega), hprev, hfi, add_zero, one_mul, const29 (by omega)] at h
+    rw [if_neg (by omega), hprev, hfi, add_zero, one_mul, constH_suffixBits (by omega)] at h
     rw [show padConst len i = 0x1F by unfold padConst; rw [if_pos heq]]
     exact hbits _ (eq_of_add_eq_zero h)
   · have hprev : flag e (i - 1) = 0 := by
@@ -700,7 +945,7 @@ theorem bufBit_pad {e : program.Env interp} (hs : HashSat e) {i : ℕ} (hi : i <
       · exact h
       · exact absurd ((flag_iff hs (by omega)).1 h) (by omega)
     have h := zeros_eq hs hi
-    rw [if_neg (by omega), hprev, zero_add, one_mul, const31 hi] at h
+    rw [if_neg (by omega), hprev, zero_add, one_mul, constH_finalBit hi] at h
     rw [show padConst len i = if i = 135 then 0x80 else 0 by unfold padConst; rw [if_neg heq]]
     exact hbits _ (eq_of_add_eq_zero h)
 
@@ -721,14 +966,14 @@ FIPS 202's `pad10*1` with SHAKE256's suffix (`bufBit_pad`), and the capacity is 
 theorem absorbed_eq {e : program.Env interp} (hs : HashSat e) :
     permStates e 0 0 = Shake256.xorinBlock Shake256.SpongeSpec.shake256 (fun _ _ _ => 0)
       (Shake256.paddedByte Shake256.SpongeSpec.shake256 (bufInput e) 0) := by
-  have hsrc : roundSrc 0 0 = .ref 2 := by decide
+  have hsrc : N.roundSrc 0 0 = .ref N.absorbed := rfl
   have hL := lenOf_le (program.reader e)
   funext x y z
   have hk := RealizedProgram.keccakIdx_lt x y z
   unfold permStates
   rw [hsrc]
   simp only [RealizedProgram.stateOf, RealizedProgram.StateSrc.expr]
-  rw [evalE_ref2 e hk]
+  rw [evalE_absorbed e hk]
   unfold Shake256.xorinBlock
   dsimp only
   have hkL : RealizedProgram.keccakIdx x y z = 8 * (8 * ((x : ℕ) + 5 * y) + (z : ℕ) / 8) + (z : ℕ) % 8 := by
@@ -827,7 +1072,7 @@ theorem entry_swap_window (o : ℕ) {n s : ℕ} (hs : s < 16 * n) :
   rwa [show 16 * (s / 16) + s % 16 = s by omega] at h
 
 /-- **The stream's index map by its segments**: the first view's `68` samples, then the other
-views' `649` read one after another from its end (`1600`). Gives `idx28_entry`. -/
+views' `649` read one after another from its end (`1600`). Gives `selectStreamIdx_entry`. -/
 theorem idx_stream_entry {m : RealizedProgram.IndexMap}
     (hm : m = RealizedProgram.IndexMap.ofSegs [.rep (swapPat 0) 68, .rep (swapPat 1600) 649]) :
     ∀ i < 717, ∀ b < 16, m.entry (16 * i + b) =
@@ -849,17 +1094,17 @@ theorem swapBit_lt {b : ℕ} (hb : b < 16) : swapBit b < 16 := by
   unfold swapBit
   split_ifs <;> omega
 
-/-- **The stream** (`ref 537`, the wiring view of the eleven output views): bit `b` of sample `i`
-is bit `16 (i mod 68) + swapBit b` of view `i / 68` (`RealizedProgram.evalE_wiring_part`). -/
+/-- **The stream** (`selectStream`, the wiring view of the eleven output views): bit `b` of sample
+`i` is bit `16 (i mod 68) + swapBit b` of view `i / 68` (`RealizedProgram.evalE_wiring_part`). -/
 theorem evalE_stream (e : program.Env interp) {i b : ℕ} (hi : i < 717) (hb : b < 16) :
-    program.evalE (program.reader e) 0 (.ref 537) (16 * i + b) =
-      program.evalE (program.reader e) 0 (.leaf (viewVal (i / 68)))
+    program.evalE (program.reader e) 0 (.ref N.selectStream) (16 * i + b) =
+      program.evalE (program.reader e) 0 (.leaf (N.viewVal (i / 68)))
         (16 * (i % 68) + swapBit b) := by
-  obtain ⟨s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, hlen⟩ := (view_sizes (program := program))
-  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _ hlen,
-    (expr537 (program := program))]
+  obtain ⟨s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10⟩ := (view_sizes (program := program))
+  rw [RealizedProgram.evalE_ref (FalconHBase.refsOrdered (program := program)) _ _
+    (hashExpr_lt (by simp)), (expr_stream (program := program))]
   have hsw := swapBit_lt hb
-  have hent := idx28_entry (program := program) i hi b hb
+  have hent := selectStreamIdx_entry (program := program) i hi b hb
   rw [show (if b < 8 then b + 8 else b - 8) = swapBit b from rfl] at hent
   generalize hQ : i / 68 = q
   have hq : q < 11 := by omega
@@ -884,10 +1129,11 @@ theorem castElt_ofBool {a b : ℕ} (h : a = b) (c : Bool) :
 `k`'s output state (`h2p.shake.state` is the absorb permutation's, `evalE_state`). -/
 theorem evalE_view {e : program.Env interp} (hs : HashSat e) {k : ℕ} (hk : k < 11)
     {j : ℕ} (hj : j < zslot k) :
-    program.evalE (program.reader e) 0 (.leaf (viewVal k)) j =
-      program.evalE (program.reader e) 0 (.leaf (outVal k 23)) j := by
+    program.evalE (program.reader e) 0 (.leaf (N.viewVal k)) j =
+      program.evalE (program.reader e) 0 (.leaf (N.outVal k 23)) j := by
   rcases Nat.eq_zero_or_pos k with rfl | hk0
-  · exact evalE_state hs (by simpa [zslot] using hj)
+  · rw [viewVal_zero (program := program), ← absorbLastOutput_eq (program := program)]
+    exact evalE_state hs (by simpa [zslot] using hj)
   · obtain ⟨k', rfl⟩ : ∃ k' : ℕ, k = k' + 1 := ⟨k - 1, by omega⟩
     have hk' : k' < 10 := by omega
     obtain ⟨hV, hS, hW⟩ := (view_kinds (program := program)) ⟨k', hk'⟩
@@ -994,7 +1240,7 @@ state. -/
 theorem squeezeOut_bit (e : program.Env interp) {o j : ℕ} (ho : o < 2 * falcon512.S) (hj : j < 8) :
     Shake256.squeezeOut (sp := Shake256.SpongeSpec.shake256) (len := 40 + lenOf (program.reader e))
         (fun k => finOf e k) ⟨o, ho⟩ ⟨j, hj⟩ =
-      program.evalE (program.reader e) 0 (.leaf (outVal (o / 136) 23)) (8 * (o % 136) + j) := by
+      program.evalE (program.reader e) 0 (.leaf (N.outVal (o / 136) 23)) (8 * (o % 136) + j) := by
   have hL := lenOf_le (program.reader e)
   have habs : Shake256.absorbBlocks Shake256.SpongeSpec.shake256
       (40 + lenOf (program.reader e)) = 1 := by
@@ -1010,8 +1256,8 @@ theorem squeezeOut_bit (e : program.Env interp) {o j : ℕ} (ho : o < 2 * falcon
   change finOf e (o / 136) _ _ _ = _
   unfold finOf
   rw [dif_pos (by omega)]
-  have hsrc : roundSrc ⟨o / 136, by omega⟩ (Fin.last 24) = .leaf (outVal (o / 136) 23) := by
-    unfold roundSrc
+  have hsrc : N.roundSrc ⟨o / 136, by omega⟩ (Fin.last 24) = .leaf (N.outVal (o / 136) 23) := by
+    unfold FalconHNames.roundSrc
     simp
   unfold permStates
   rw [hsrc]
@@ -1035,9 +1281,9 @@ theorem selSample_eq {e : program.Env interp} (hs : HashSat e) (i : Fin falcon51
   funext b
   have hi : (i : ℕ) < 717 := i.isLt
   have hb : (b : ℕ) < 16 := b.isLt
-  change RealizedProgram.castElt (program.evalE (program.reader e) (program.domainField 0) (.ref 537)
-    (i * 16 + b)) = _
-  rw [castElt_evalE_of_eq FalconHBase.domainField0]
+  change RealizedProgram.castElt (program.evalE (program.reader e) (program.domainField N.domainH)
+    (.ref N.selectStream) (i * 16 + b)) = _
+  rw [castElt_evalE_of_eq (FalconHBase.selDomainField (program := program))]
   rw [show (i : ℕ) * 16 + b = 16 * i + b by ring, evalE_stream e hi hb,
     evalE_view hs (by omega) (by
       unfold zslot

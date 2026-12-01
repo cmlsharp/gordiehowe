@@ -469,7 +469,7 @@ theorem cleanVec_relabel_symm {e₀ : ι ≃ QueryReg V 1 X Y} {n : ℕ}
 /-- **The dilation of `G` as a dilation of `A`**: the Kraus maps are those of `G` on the basis
 `QueryReg V 1 X Y`, the clean ancilla states before step `k` are `Clean k`, and the initial
 reduced state is `G.init ()`. -/
-noncomputable def IsDilationOf.toDilation {A : QueryAlg X Y d O} {e₀ : ι ≃ QueryReg V 1 X Y}
+def IsDilationOf.toDilation {A : QueryAlg X Y d O} {e₀ : ι ≃ QueryReg V 1 X Y}
     {σ : A.W ≃ V × Anc ι d R M} (h : G.IsDilationOf A e₀ σ) : A.Dilation V (Anc ι d R M) R where
   equiv := σ
   kraus k := ((G.step () k).relabel e₀).toKrausMap
@@ -607,7 +607,7 @@ noncomputable def decKernel (b' b : SimRegister W I J m t) : ℂ :=
   else 0
 
 /-- The kernel of `phaseOp`. -/
-noncomputable def phaseKernel (b' b : SimRegister W I J m t) : ℂ :=
+def phaseKernel (b' b : SimRegister W I J m t) : ℂ :=
   if b' = b then dbPhase e (qAns b.1) (qIn b.1) (slotsDB e b.2) else 0
 
 /-- **The matrix of the simulated query** `simQuery = H ∘ Dec ∘ O0 ∘ Dec ∘ H`

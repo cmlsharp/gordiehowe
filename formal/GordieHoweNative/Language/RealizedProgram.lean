@@ -5,7 +5,9 @@ module
 
 public import GordieHoweNative.Data
 public import GordieHoweNative.Language.Export
+public import GordieHoweNative.Language.DescriptionFormat
 public import GordieHoweNative.Language.RealizedProgram.NatTrie
+public import GordieHoweNative.Language.ProofForms
 
 /-!
 # GordieHowe: the compiled definitions of `GordieHowe.Language.RealizedProgram`
@@ -34,20 +36,22 @@ structure FieldDecl where
   degree : Nat
   deriving Repr, DecidableEq, Inhabited
 
-/-- **A domain of the program**: its name (the plan's `Domain.name`) and its field (an identifier
-in `RealizedProgram.fields`), with the placement of its predicate groups (`Export.Placement`). A MAC field
-that no domain commits (the odd/odd MAC's key, powers and tag) is a domain that commits nothing
-(`commits = false`). -/
+/-- **A domain of the program**: its name, its field (an identifier in
+`RealizedProgram.fields`), and the forms of its proof: the GKR form of its circuits, the
+commitment form of its packing stages and the kind of its opening test. The terminal of each of
+its batches is the batch's (`Batch.terminal`). -/
 structure DomainDecl where
-  /-- The domain's name. -/
+  /-- The domain's name (a label). -/
   name : String
   /-- The domain's field. -/
   field : Nat
-  /-- The domain holds a commitment. -/
-  commits : Bool := true
-  /-- The placement of each predicate group. -/
-  placements : List Placement := []
-  deriving Repr, DecidableEq, Inhabited
+  /-- The GKR form of the domain's circuits. -/
+  gkr : GkrForm
+  /-- The commitment form of the domain's packing stages. -/
+  commitment : StageCommitment
+  /-- The kind of the domain's opening test. -/
+  opening : OpeningKind
+  deriving Repr, DecidableEq
 
 /-- **A space of field elements**: the whole field, or the packing-tree node named `name` (a
 declared subfield, or `bit`, the prime subfield `GF(2)` of a binary field). Challenges are drawn
@@ -291,6 +295,16 @@ inductive PubDef where
   | expr (e : Expr)
   deriving Repr, Inhabited
 
+/-- **A pad-copy map**: `polynomialBits`, the pad's coefficient bits in the binary field's
+polynomial basis (a MAC's blind); `modularBits`, a bit of the pad in the polynomial basis plus
+twice a coordinate of the range pad after it (a modular MAC tail's cells). -/
+inductive PadCopyMap where
+  /-- The pad's coefficient bits in the polynomial basis. -/
+  | polynomialBits
+  /-- A polynomial-basis bit of the pad plus twice a coordinate of the range pad after it. -/
+  | modularBits
+  deriving Repr, DecidableEq, Inhabited
+
 /-- **The kind of a value**: committed in phase `0` (`priv`), public, a constant (its coordinates in
 the C++ encoding), the challenge `c` (an identifier in `RealizedProgram.challenges`), late (sent masked in
 its phase), a bit view (`bits w sel`: the canonical bits of the committed `Sub(E)` words `sel` of
@@ -300,7 +314,9 @@ committed in phase `0`; `polynomialBits`, the pad's coefficient bits in the bina
 polynomial basis, the MAC's blind), a message (`message v`: the masked message `v + pad(v)` of late
 value `v`, public in its phase), or a value bound to its digits (`bound e`: a source value the range
 lowering bound to its digits, with no cell; the source program `Π_P` commits it in phase `0`, and
-the realized program reads it as the expression `e` over the digits). -/
+the realized program reads it as the expression `e` over the digits), or the public value of a
+range message (`rangeMessage r`: the masked coordinates of range message `r`, naturals below its
+`half + 1`, public in its phase). -/
 inductive Kind where
   /-- A committed value of phase `0`. -/
   | priv
@@ -315,11 +331,13 @@ inductive Kind where
   /-- The bit view of the words `sel` of value `w`. -/
   | bits (w : Nat) (sel : IndexMap)
   /-- The image of late value `v`'s pad under the map `map`. -/
-  | padCopy (v : Nat) (map : String)
+  | padCopy (v : Nat) (map : PadCopyMap)
   /-- The masked message of late value `v`. -/
   | message (v : Nat)
   /-- A source value bound to its digits, read as `e` in the realized program. -/
   | bound (e : Expr)
+  /-- The public value of range message `r`. -/
+  | rangeMessage (r : Nat)
   deriving Repr, Inhabited
 
 /-- Whether a kind is `late`. -/
@@ -334,6 +352,11 @@ def Kind.allowsField : Kind → Bool
   | .pub (.expr _) => true
   | .late => true
   | .message _ => true
+  | _ => false
+
+/-- Whether a kind is the public value of range message `m`. -/
+def Kind.isRangeMessageOf (m : Nat) : Kind → Bool
+  | .rangeMessage r => r == m
   | _ => false
 
 /-- Whether a kind is `bound`. -/
@@ -364,7 +387,8 @@ inductive LateRealization where
   deriving Repr, DecidableEq, Inhabited
 
 /-- **What a late value or a predicate reads from the run and the pads**: the challenge `c`, the
-late value `v` (as message minus pad), or the pad of late value `v`. -/
+late value `v` (as message minus pad), the pad of late value `v`, range message `r` (its message, a
+public coefficient fixed in the message's phase), or the pad of range message `r`. -/
 inductive Read where
   /-- The challenge `c`. -/
   | chal (c : Nat)
@@ -372,15 +396,48 @@ inductive Read where
   | late (v : Nat)
   /-- The pad of late value `v`. -/
   | pad (v : Nat)
+  /-- The message of range message `r`. -/
+  | range (r : Nat)
+  /-- The pad of range message `r`. -/
+  | rangePad (r : Nat)
   deriving Repr, DecidableEq, Inhabited
 
-/-- **The position of a committed value in its domain's packing tree**: the node and the first
-coordinate. -/
+/-- **What a value of kind `k` reads from the run by itself**, at value `v`: a challenge its
+challenge, a late value itself (`v`), a message its late value, a range message's public value
+its range message; every other kind nothing (the values a public expression or a bit view reads
+are read through them). -/
+def Kind.ownReads : Kind → Nat → List Read
+  | .challenge c, _ => [.chal c]
+  | .late, v => [.late v]
+  | .message u, _ => [.late u]
+  | .rangeMessage r, _ => [.range r]
+  | _, _ => []
+
+@[simp] theorem Kind.ownReads_challenge (c v : Nat) : (Kind.challenge c).ownReads v = [.chal c] :=
+  rfl
+
+@[simp] theorem Kind.ownReads_late (v : Nat) : Kind.late.ownReads v = [.late v] := rfl
+
+@[simp] theorem Kind.ownReads_message (u v : Nat) : (Kind.message u).ownReads v = [.late u] :=
+  rfl
+
+@[simp] theorem Kind.ownReads_rangeMessage (r v : Nat) :
+    (Kind.rangeMessage r).ownReads v = [.range r] :=
+  rfl
+
+/-- **No kind reads a pad by itself**: `Kind.ownReads` holds no pad of a late value. -/
+theorem Kind.pad_not_mem_ownReads (k : Kind) (v u : Nat) : Read.pad u ∉ k.ownReads v := by
+  cases k <;> simp [Kind.ownReads]
+
+/-- **No kind reads a range message's pad by itself**: `Kind.ownReads` holds no range pad. -/
+theorem Kind.rangePad_not_mem_ownReads (k : Kind) (v r : Nat) :
+    Read.rangePad r ∉ k.ownReads v := by
+  cases k <;> simp [Kind.ownReads]
+
+/-- **The position of a committed value in its domain's packing tree**: the node. -/
 structure NodeRef where
   /-- The node's name. -/
   name : String
-  /-- The first coordinate. -/
-  offset : Nat := 0
   deriving Repr, DecidableEq, Inhabited
 
 /-- **The role of a value**: a value of the source program, or a value the compiler introduced to
@@ -398,13 +455,13 @@ inductive ValueRole where
 reads (never its own pad) and `realization` its realization; for a challenge-dependent public
 expression, `degree` lists its degree in each challenge, as `(challenge, degree)`. A value of a
 field that no domain commits (the odd–odd MAC's key powers, tag and message) names that field in
-`field`, and `domain` is then not read (`RealizedProgram.valueField`); validity admits such a value only of
-a kind `Kind.allowsField` allows (`RealizedProgram.FieldOk`). -/
+`field`, and `domain` is then not read (`RealizedProgram.valueField`); validity admits such a
+value only of a kind `Kind.allowsField` allows (`RealizedProgram.FieldOk`). -/
 structure Value where
   /-- The C++ node name. -/
   name : String
   /-- The domain (an identifier in `RealizedProgram.domains`; not read when `field` is set). -/
-  domain : Nat := 0
+  domain : Nat
   /-- The shape. -/
   shape : List Nat
   /-- The kind. -/
@@ -428,7 +485,7 @@ structure Value where
   verifier rejects any other before the transcript starts. -/
   bound : Option Nat := none
   /-- The role. -/
-  role : ValueRole := .source
+  role : ValueRole
   /-- The field (in `RealizedProgram.fields`) of a value that no domain holds. -/
   field : Option Nat := none
   deriving Repr, Inhabited
@@ -478,9 +535,9 @@ or the complement. -/
 inductive LookupKind where
   /-- A direct lookup. -/
   | direct
-  /-- A scaled needle. -/
+  /-- A scaled needle; the realization states no scale. -/
   | scaled
-  /-- A shifted needle. -/
+  /-- A shifted needle; the realization states no shift. -/
   | shifted
   /-- The digits. -/
   | digits
@@ -494,10 +551,8 @@ inductive LookupKind where
 group `group` of table `table`, of kind `kind`; the digits committed as the values `digitValues`
 (one per position, `range.<r>.d<j>`) and the second digit set as the values `second`
 (`range.<r>.h<j>`, two-sided); the needles, the expressions looked up in the table in order
-(`direct`: the value; `scaled`: `s·v`; `shifted`: `v` and `v + (T − n)`; `complement`:
-`(n − 1) − v`; `digits`: the digits; `twoSided`: the digits, then those of `(n − 1) − v`); the
-request's honest bound `n` and largest admissible bound `m` (`n ≤ N ≤ m` for the established bound
-`N`); the scale `s` (`scaled`) and the shift `T − n` (`shifted`). -/
+(`direct`: the value; `scaled`, `shifted`: a needle whose scale or shift the realization does not
+state; `complement`: `(n − 1) − v`; `digits`: the digits; `twoSided`: the digits, then those of `(n − 1) − v`). -/
 structure LookupRealization where
   /-- The table. -/
   table : Nat
@@ -514,15 +569,7 @@ structure LookupRealization where
   /-- The second digit set. -/
   second : List Nat := []
   /-- The needles. -/
-  needles : List Expr := []
-  /-- The honest bound `n`. -/
-  honest : Nat := 0
-  /-- The largest admissible bound `m`. -/
-  max : Nat := 0
-  /-- The scale. -/
-  scale : Nat := 0
-  /-- The shift. -/
-  shift : Nat := 0
+  needles : List Expr
   deriving Repr, Inhabited
 
 /-- **The realization of an `in` predicate**: lookups (`LookupRealization`), or implied by interval
@@ -577,18 +624,18 @@ structure GroupedMod where
   /-- The residues. -/
   residues : Expr
   /-- The accumulators. -/
-  accumulators : Option Expr := none
+  accumulators : Option Expr
   deriving Repr, Inhabited
 
 /-- **The realization of a `mod_q`**: with `[lhsLo, lhsHi]` and `[rhsLo, rhsHi]` the sides'
 intervals, `e − e' = q (quotientLo + Q)` with `Q ∈ [0, qmax]` given by `form`: the derived quotient
 `quotient`, or the digits `digits` in base `radix`; `ranges` the `in` predicates bounding the
-quotient or its digits with their bounds `(n, N, m)`; the grouped form; the target of the field
+quotient or its digits; the grouped form; the target of the field
 equation (`q = 0`, or `q = p`); and for the integer form the span
 `max(lhsHi, rhsHi) − min(lhsLo, rhsLo)` of the sides' intervals (`none` for the other forms). -/
 structure ModRealization where
   /-- The form. -/
-  form : ModForm := .field
+  form : ModForm
   /-- The left side's interval. -/
   lhsLo : Int := 0
   lhsHi : Int := 0
@@ -607,8 +654,6 @@ structure ModRealization where
   radix : Nat := 0
   /-- The `in` predicates bounding the quotient or its digits. -/
   ranges : List Nat := []
-  /-- Their bounds `(n, N, m)`. -/
-  bounds : List (Nat × Nat × Nat) := []
   /-- The grouped form. -/
   grouped : Option GroupedMod := none
   /-- The target of the field equation. -/
@@ -621,38 +666,209 @@ structure ModRealization where
 `width` bits. -/
 structure CrossKind where
   /-- The width in bits of each coordinate. -/
-  width : Nat := 1
+  width : Nat
+  deriving Repr, DecidableEq
+
+/-- The value a read at an index out of range returns: the same bits. -/
+instance : Inhabited CrossKind := ⟨{ width := 1 }⟩
+
+/-- **The quotient's modulus of a modular MAC tail** at accumulator bound `a`: `a / 2 + 1`, a
+successor, so the quotient's type is `Fin (a / 2 + 1)`. -/
+def _root_.GordieHowe.ModularMac.qbar (a : Nat) : Nat := (a / 2).succ
+
+/-- **The least characteristic of a modular MAC tail** at accumulator bound `a`, at which a cell
+fixes its parity: `4 qbar a + a - 1`. -/
+def _root_.GordieHowe.ModularMac.threshold (a : Nat) : Nat := 4 * ModularMac.qbar a + a - 1
+
+/-- **The tail of a MAC that `x`'s domain hosts**: the blind of the check over `y`'s field (a
+committed value of `y`'s domain, the pad copy of the tag's pad) and the accumulators of that
+check's reduction modulo `2` (values). -/
+structure HostedTail where
+  /-- The blind. -/
+  blind : Nat
+  /-- The accumulators. -/
+  accumulators : List Nat
   deriving Repr, DecidableEq, Inhabited
 
+/-- **The tail of a MAC that no domain hosts** (two odd domains, or an `x` domain of
+characteristic `2` other than the MAC field): one blind per operand's field, and the accumulators
+of the two checks (values). -/
+structure TwoTail where
+  /-- The blind of the check over `x`'s field. -/
+  blindX : Nat
+  /-- The blind of the check over `y`'s field. -/
+  blind : Nat
+  /-- The accumulators. -/
+  accumulators : List Nat
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The modular tail of a MAC** (compiler/mac.h, `mac_modular_tail`): the accumulator bound,
+the value holding the key form's weights, the reduction taps of the rows' convolution, and the
+identifiers of the tail's four objects: the cells (the pad copy `padCopy tag .modularBits`, one
+coordinate per tag bit), the quotient (a range message), the carries (a late Bit value) and the
+rows (the affine predicate tying them to the accumulator). -/
+structure ModularTail where
+  /-- The accumulator bound: one more than the largest accumulator coordinate. -/
+  accMax : Nat
+  /-- The value holding the key form's weights, which the rows read. -/
+  weights : Nat
+  /-- The reduction taps of the rows' convolution. -/
+  taps : List Nat
+  /-- The cells (a value). -/
+  cells : Nat
+  /-- The quotient (a range message). -/
+  quotient : Nat
+  /-- The carries (a value). -/
+  carries : Nat
+  /-- The rows (a predicate). -/
+  rows : Nat
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The quotient's modulus of a modular tail**: `ModularMac.qbar` at its accumulator bound. -/
+def ModularTail.modulus (t : ModularTail) : Nat := ModularMac.qbar t.accMax
+
+/-- **The least characteristic of a modular tail's domain**: `ModularMac.threshold` at its
+accumulator bound. -/
+def ModularTail.minCharacteristic (t : ModularTail) : Nat := ModularMac.threshold t.accMax
+
+/-- **How a MAC's tail is realized**: hosted by `x`'s domain with one blind, hosted by no domain
+with two blinds, or the modular tail with no blind. -/
+inductive TailRealization where
+  /-- `x`'s domain hosts the MAC. -/
+  | hosted (t : HostedTail)
+  /-- No domain hosts the MAC. -/
+  | twoTail (t : TwoTail)
+  /-- The modular tail. -/
+  | modular (t : ModularTail)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The blinds of a tail**: one (hosted), two (two-tail), none (modular). -/
+def TailRealization.blinds : TailRealization → List Nat
+  | .hosted t => [t.blind]
+  | .twoTail t => [t.blindX, t.blind]
+  | .modular _ => []
+
+/-- **`x`'s domain hosts the MAC**: at the hosted and the modular tail. -/
+def TailRealization.hostedByX : TailRealization → Bool
+  | .hosted _ => true
+  | .twoTail _ => false
+  | .modular _ => true
+
 /-- **The realization of a cross-field `equal`** (the polynomial MAC): the MAC field (in
-`RealizedProgram.fields`), the key (a challenge), the blind (a committed value of the binary domain, the pad
-of the tag), the tag (a late value), the H half (the predicate `<mac>.H`, an ordinary `equal` with
-its own target), the chunking (`chunks` chunks of `width` bits), the accumulators and the quotient
-digits (values). When no domain hosts the MAC (two odd domains, or an `x` domain of characteristic
-`2` other than the MAC field) `blindX` is the `x` side's blind and `blind` the `y` side's, and the
-key, the powers, the tag and its message lie in the MAC field with no domain (`Value.field`). -/
+`RealizedProgram.fields`), the key (a challenge) and its form, the tag (a late value), the H half
+(`hPredicate`), the chunking (`chunks` chunks of `width` bits) and the tail. -/
 structure MacRealization where
   /-- The MAC field. -/
   macField : Nat
   /-- The key. -/
   key : Nat
-  /-- The blind (the `y` side's when no domain hosts the MAC). -/
-  blind : Option Nat := none
-  /-- The `x` side's blind, when no domain hosts the MAC. -/
-  blindX : Option Nat := none
+  /-- The key form: the powers of one key, or one independent key per chunk. -/
+  keys : MacKeyForm
   /-- The tag. -/
   tag : Nat
-  /-- The H half. -/
-  hPredicate : Option Nat := none
+  /-- The H half: the predicate `<mac>.H` (an ordinary `equal` with its own target), if any. -/
+  hPredicate : Option Nat
   /-- The chunks. -/
   chunks : Nat
   /-- The chunk width. -/
   width : Nat
-  /-- The accumulators. -/
-  accumulators : List Nat := []
-  /-- The quotient digits. -/
-  quotientDigits : List Nat := []
+  /-- The tail. -/
+  tail : TailRealization
   deriving Repr, DecidableEq, Inhabited
+
+/-- **Structural equality of hosted tails**: the blinds by `==`, the accumulators by
+`List.beq`. -/
+def HostedTail.beq (a b : HostedTail) : Bool :=
+  a.blind == b.blind && a.accumulators == b.accumulators
+
+/-- **Structural equality of two-tails**: the blinds by `==`, the accumulators by `List.beq`. -/
+def TwoTail.beq (a b : TwoTail) : Bool :=
+  a.blindX == b.blindX && a.blind == b.blind && a.accumulators == b.accumulators
+
+/-- **Structural equality of modular tails**: the numbers by `==`, the taps by `List.beq`. -/
+def ModularTail.beq (a b : ModularTail) : Bool :=
+  a.accMax == b.accMax && a.weights == b.weights && a.taps == b.taps && a.cells == b.cells &&
+    a.quotient == b.quotient && a.carries == b.carries && a.rows == b.rows
+
+/-- **Structural equality of tail realizations**: the same case with structurally equal
+records. -/
+def TailRealization.beq : TailRealization → TailRealization → Bool
+  | .hosted a, .hosted b => a.beq b
+  | .twoTail a, .twoTail b => a.beq b
+  | .modular a, .modular b => a.beq b
+  | .hosted _, .twoTail _ | .hosted _, .modular _ => false
+  | .twoTail _, .hosted _ | .twoTail _, .modular _ => false
+  | .modular _, .hosted _ | .modular _, .twoTail _ => false
+
+/-- **Structural equality of MAC realizations**: the numbers by `==`, the key form and the H
+predicate by `==`, the tails by `TailRealization.beq`. -/
+def MacRealization.beq (a b : MacRealization) : Bool :=
+  a.macField == b.macField && a.key == b.key && a.keys == b.keys && a.tag == b.tag &&
+    a.hPredicate == b.hPredicate && a.chunks == b.chunks && a.width == b.width &&
+    a.tail.beq b.tail
+
+theorem HostedTail.eq_of_beq {a b : HostedTail} (h : a.beq b = true) : a = b := by
+  cases a; cases b
+  simp only [HostedTail.beq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  rfl
+
+theorem TwoTail.eq_of_beq {a b : TwoTail} (h : a.beq b = true) : a = b := by
+  cases a; cases b
+  simp only [TwoTail.beq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+  rfl
+
+theorem ModularTail.eq_of_beq {a b : ModularTail} (h : a.beq b = true) : a = b := by
+  cases a; cases b
+  simp only [ModularTail.beq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩ := h
+  rfl
+
+theorem TailRealization.eq_of_beq : ∀ {a b : TailRealization}, a.beq b = true → a = b
+  | .hosted _, .hosted _, h => by rw [HostedTail.eq_of_beq h]
+  | .twoTail _, .twoTail _, h => by rw [TwoTail.eq_of_beq h]
+  | .modular _, .modular _, h => by rw [ModularTail.eq_of_beq h]
+  | .hosted _, .twoTail _, h | .hosted _, .modular _, h | .twoTail _, .hosted _, h
+  | .twoTail _, .modular _, h | .modular _, .hosted _, h | .modular _, .twoTail _, h =>
+    absurd h Bool.false_ne_true
+
+theorem MacRealization.eq_of_beq {a b : MacRealization} (h : a.beq b = true) : a = b := by
+  cases a; cases b
+  simp only [MacRealization.beq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, ht⟩ := h
+  rw [TailRealization.eq_of_beq ht]
+
+/-- **A MAC realization names an H predicate** `<mac>.H` (an ordinary `equal`). -/
+def MacRealization.namesH (r : MacRealization) : Bool := r.hPredicate.isSome
+
+/-- **The H predicate a MAC realization names is `q`.** -/
+def MacRealization.hPredIs (q : Nat) (r : MacRealization) : Bool := r.hPredicate == some q
+
+/-- **`x`'s domain hosts a MAC** (`TailRealization.hostedByX`). -/
+def MacRealization.hosted (r : MacRealization) : Bool := r.tail.hostedByX
+
+/-- **The compiler states the H half of a MAC by its own circuit**: the realization names no H
+predicate `<mac>.H` and `x`'s domain hosts the MAC (`MacRealization.hosted`), whatever the
+tail. -/
+def MacRealization.ownH (r : MacRealization) : Bool := r.hPredicate.isNone && r.hosted
+
+/-- **A cross-field `equal`**: `x` in domain `dx` and `y` in domain `dy` are the same bits or
+integers (`kind`), realized by the MAC `real`. -/
+structure CrossPred where
+  /-- The `x` operand's domain. -/
+  dx : Nat
+  /-- The `x` operand. -/
+  x : Expr
+  /-- The `y` operand's domain. -/
+  dy : Nat
+  /-- The `y` operand. -/
+  y : Expr
+  /-- What the equality states. -/
+  kind : CrossKind
+  /-- The MAC's realization. -/
+  real : MacRealization
+  deriving Repr, Inhabited
 
 /-- **A core predicate** with its realization:
 
@@ -660,8 +876,8 @@ structure MacRealization where
 * `mem d records set real`: every record (the coordinates of `records` at one index) is in the
   set; the records of a range are of arity one;
 * `mod d q e e' real`: `⟦e⟧ ≡ ⟦e'⟧ (mod q)` on integers, `q = 0` meaning integer equality;
-* `cross dx x dy y kind real`: `x` in domain `dx` and `y` in domain `dy` are the same bits or
-  integers. -/
+* `cross c`: `x` in domain `dx` and `y` in domain `dy` are the same bits or integers
+  (`CrossPred`). -/
 inductive PredBody where
   /-- A field equality. -/
   | equal (domain : Nat) (lhs rhs : Expr) (target : Target)
@@ -670,8 +886,15 @@ inductive PredBody where
   /-- An integer congruence. -/
   | mod (domain : Nat) (q : Nat) (lhs rhs : Expr) (real : ModRealization)
   /-- A cross-field equality. -/
-  | cross (dx : Nat) (x : Expr) (dy : Nat) (y : Expr) (kind : CrossKind) (real : MacRealization)
+  | cross (c : CrossPred)
   deriving Repr, Inhabited
+
+/-- **A cross-field `equal` with a given realization has some realization**: the form of a body
+fact that leaves the realization unnamed. -/
+theorem PredBody.exists_real_of_eq_cross {b : PredBody} {dx : Nat} {x : Expr} {dy : Nat}
+    {y : Expr} {k : CrossKind} {r : MacRealization} (h : b = .cross ⟨dx, x, dy, y, k, r⟩) :
+    ∃ r', b = .cross ⟨dx, x, dy, y, k, r'⟩ :=
+  ⟨r, h⟩
 
 /-- **The role of a predicate**: written in the source program; part of the realization of predicate
 `owner` (the H half `<mac>.H` of a cross-field `equal`, a MAC tail's rows and quotient ranges, a
@@ -698,11 +921,11 @@ structure Predicate where
   /-- The body. -/
   body : PredBody
   /-- The reads. -/
-  reads : List Read := []
+  reads : List Read
   /-- The degree in each challenge. -/
-  degree : List (Nat × Nat) := []
+  degree : List (Nat × Nat)
   /-- The role. -/
-  role : PredRole := .source
+  role : PredRole
   deriving Repr, Inhabited
 
 /-- **The rows of a lookup table**: the range `[0, size)`, the rows of the values `columns`
@@ -717,23 +940,17 @@ inductive TableRows where
   | expr (e : Expr)
   deriving Repr, DecidableEq, Inhabited
 
-/-- **A group of a lookup table**: its needle capacity (the planner's bound, which no part of the
-program's check states), its multiplicity values (the static histogram, committed in phase `0`, and the
-late histogram, a late value; a `merged` group's late histogram counts every needle, and it has no
-static histogram), and the members of its LogUp sum. -/
+/-- **A group of a lookup table**: its multiplicity values (the static histogram, committed in phase `0`, and the
+late histogram, a late value), and the members of its LogUp sum. -/
 structure TableGroup where
-  /-- The needle capacity. -/
-  capacity : Nat
   /-- The static histogram. -/
-  staticMult : Option Nat := none
+  staticMult : Option Nat
   /-- The late histogram. -/
-  lateMult : Option Nat := none
-  /-- The late histogram counts every needle. -/
-  merged : Bool := false
+  lateMult : Option Nat
   /-- The members of its LogUp sum, in sum order (static needles first):
   `(pred, needle, first, count)`, coordinates `[first, first + count)` of needle `needle` of the
   `in` predicate `pred`. -/
-  members : List (Nat × Nat × Nat × Nat) := []
+  members : List (Nat × Nat × Nat × Nat)
   deriving Repr, DecidableEq, Inhabited
 
 /-- **A lookup table** of a domain: its rows, its challenge `α` (one per domain), and its groups. -/
@@ -747,7 +964,7 @@ structure Table where
   /-- The challenge `α`. -/
   alpha : Nat
   /-- The groups. -/
-  groups : List TableGroup := []
+  groups : List TableGroup
   deriving Repr, DecidableEq, Inhabited
 
 /-- **How the packed rows of a public table are packed**: by the powers of the fixed element of
@@ -822,12 +1039,16 @@ structure Challenge where
   /-- The phase. -/
   phase : Nat
   /-- The coordinates. -/
-  size : Nat := 1
+  size : Nat
   /-- The sampler. -/
-  sampler : Sampler := .full
+  sampler : Sampler
   /-- The role. -/
-  role : ChallengeRole := .source
-  deriving Repr, DecidableEq, Inhabited
+  role : ChallengeRole
+  deriving Repr, DecidableEq
+
+/-- The value a read at an index out of range returns: one coordinate. -/
+instance : Inhabited Challenge :=
+  ⟨{ name := "", field := 0, phase := 0, size := 1, sampler := .full, role := .source }⟩
 
 /-- **A message**: the late value it sends, its domain, phase, size, space, whether it lies in a
 packed subfield, its codec, and its late realization: the pad uniform over a packing-tree node, the
@@ -838,7 +1059,7 @@ structure Message where
   /-- The late value. -/
   value : Nat
   /-- The domain (not read when `field` is set). -/
-  domain : Nat := 0
+  domain : Nat
   /-- The phase. -/
   phase : Nat
   /-- The elements. -/
@@ -846,13 +1067,13 @@ structure Message where
   /-- The space. -/
   space : Space
   /-- The message lies in a packed subfield. -/
-  subfieldMessage : Bool := false
+  subfieldMessage : Bool
   /-- The codec. -/
   codec : String := ""
   /-- The late realization. -/
-  realization : LateRealization := .pad .full
+  realization : LateRealization
   /-- The pad's name. -/
-  pad : String := ""
+  pad : String
   /-- The field (in `RealizedProgram.fields`) of a message no domain holds. -/
   field : Option Nat := none
   deriving Repr, DecidableEq, Inhabited
@@ -881,7 +1102,7 @@ structure Batch where
   /-- The domain. -/
   domain : Nat
   /-- The operand map. -/
-  operands : OperandMap := .columns
+  operands : OperandMap
   /-- The relation's degree `D`. -/
   degree : Nat
   /-- The instances `N`. -/
@@ -891,29 +1112,37 @@ structure Batch where
   /-- The rounds `n`. -/
   rounds : Nat
   /-- The pads. -/
-  pads : Nat := 0
+  pads : Nat
   /-- The skip domain. -/
-  skipDomain : String := ""
+  skipDomain : String
   /-- The predicates sharing the batch. -/
-  parts : List Nat := []
+  parts : List Nat
   /-- Whether the batch merges its parts' relations into one by a challenge `γ`
   (`Σ_i γ^i Q_i`), which the verifier draws with the zerocheck point. -/
-  merged : Bool := false
-  /-- Whether the C++ reduces the batch's opening claim by the masked bit sumcheck
-  (`GordieHowe.FieldProof.MaskedReduction.bitSumcheck`). Every batch on bits takes the bit sumcheck, and
-  the domain's batch check (`GordieHowe.RealizedProgram.BatchesOk`) requires this flag on every
-  covered batch on bits, so an export whose C++ skips it is rejected. -/
-  bitSumcheck : Bool := false
-  deriving Repr, DecidableEq, Inhabited
+  merged : Bool
+  /-- The terminal of the batch's zerocheck: the product terminal or the linear terminal. The
+  batch check counts the batch's pads at it (`terminalPads`). -/
+  terminal : BatchTerminal
+  deriving Repr, DecidableEq
 
-/-- **A realization circuit**: a lowering's own circuit, not a predicate of the realized program. `logup table group`:
-the LogUp sum of group `group` of lookup table `table` (`range.lookup:<D>.<T>[.g<k>]`); `macH pred`:
-the H part of the cross-field `equal` `pred` stated by the compiler's own circuit (the non-affine
-`<mac>.H`); `named name`: a realization circuit by its C++ name; `unmodeled k`: a realization
-circuit the program does not model (an `assert_in` lookup, `<table>.lookup`). -/
+/-- The value an out-of-range read of a batch's numbers (`RealizedProgram.batch`) returns. No
+batch check (`batchOkB`) passes past the batches, and nothing reads its terminal: a batch's
+terminal is read only in range (`Batch.padsAt` at a batch in hand, the domain's forms). -/
+instance : Inhabited Batch :=
+  ⟨{ name := "", domain := 0, operands := .columns, degree := 0, instances := 0, width := 0,
+     rounds := 0, pads := 0, skipDomain := "", parts := [], merged := false,
+     terminal := .products }⟩
+
+/-- **A realization circuit**: a lowering's own circuit, not a predicate of the realized program.
+`logup table group redraw`: the LogUp sum of group `group` of lookup table `table` at the table's
+challenge `α` (`redraw = none`, `range.lookup:<D>.<T>[.g<k>]`) or at the challenge `j` of its second
+draw (`redraw = some j`); `macH pred`: the H part of the cross-field `equal` `pred` stated by the
+compiler's own circuit (the non-affine `<mac>.H`); `named name`: a realization circuit by its C++
+name; `unmodeled k`: a realization circuit the program does not model (an `assert_in` lookup,
+`<table>.lookup`). -/
 inductive RealCircuit where
-  /-- The LogUp sum of a table group. -/
-  | logup (table group : Nat)
+  /-- The LogUp sum of a table group, at the table's challenge or at its second draw. -/
+  | logup (table group : Nat) (redraw : Option Nat)
   /-- The H part of a cross-field `equal`. -/
   | macH (pred : Nat)
   /-- A realization circuit by its C++ name. -/
@@ -922,12 +1151,14 @@ inductive RealCircuit where
   | unmodeled (k : Nat)
   deriving Repr, DecidableEq, Inhabited
 
-/-- **A public input only a realization circuit reads**: `weights table`, the weights `1/(α − j)`,
-`j < T`, of lookup table `table` (`range.weights:<D>.<T>`); `named name`: a realization input by its
-C++ name; `unmodeled k`: an input only an unmodeled realization circuit reads. -/
+/-- **A public input only a realization circuit reads**: `weights table redraw`, the weights
+`1/(α − i)`, `i < T`, of lookup table `table`, `α` the table's challenge (`redraw = none`,
+`range.weights:<D>.<T>`) or the challenge `j` of its second draw (`redraw = some j`); `named name`:
+a realization input by its C++ name; `unmodeled k`: an input only an unmodeled realization circuit
+reads. -/
 inductive RealPub where
-  /-- The lookup weights of a table. -/
-  | weights (table : Nat)
+  /-- The lookup weights of a table, at the table's challenge or at its second draw. -/
+  | weights (table : Nat) (redraw : Option Nat)
   /-- A realization input by its C++ name. -/
   | named (name : String)
   /-- The `k`-th input only an unmodeled realization circuit reads. -/
@@ -1010,10 +1241,29 @@ inductive CircuitEntry where
   | realization (r : RealCircuit)
   deriving Repr, DecidableEq, Inhabited
 
+/-- **The pads of a batch's zerocheck at a terminal**, for skip width `w`, `n` rounds, degree
+`D`, `k` operands and `cells` product cells: the product terminal's `(D − 1)(w − 1) + nD + k`
+and one per product cell (`BatchedZerocheck.PadIdx`), or the linear terminal's
+`(w − 1) + 2n + k + 2` (`BatchedZerocheck.PadIdxLin`: the skip pads, two per round, the operand
+pads, `p_D` and `p_top`). -/
+def terminalPads (w n D k cells : Nat) : BatchTerminal → Nat
+  | .products => (D - 1) * (w - 1) + (n * D + (k + cells))
+  | .linear _ => (w - 1) + (n * 2 + (k + 2))
+
+theorem terminalPads_products (w n D k cells : Nat) :
+    terminalPads w n D k cells .products = (D - 1) * (w - 1) + (n * D + (k + cells)) := rfl
+
+/-- **The pads of batch `B`** at `k` operands and `cells` product cells: the zerocheck's at the
+batch's terminal (`terminalPads`), and on bits the bit sumcheck's two per round of its `4`
+rounds. -/
+def Batch.padsAt (B : Batch) (k cells : Nat) : Nat :=
+  terminalPads B.width B.rounds B.degree k cells B.terminal +
+    (if B.operands = .bits then 2 * 4 else 0)
+
 /-- **A GKR circuit** of a domain: the predicates it enforces, exhaustively, in emission order; the
 whole emission order; its input layout as positioned blocks, contiguous from input `1` (input `0` is
-the constant one), the public blocks being inputs `1` to `publicInputs − 1`; its input count; its
-shape for `ShapeAtMost`; and its packed runs of bit inputs with their viewed words. -/
+the constant one), the public blocks being inputs `1` to `publicInputs − 1`; its input count; and its
+shape for `ShapeAtMost`. -/
 structure Circuit where
   /-- The name. -/
   name : String
@@ -1022,26 +1272,24 @@ structure Circuit where
   /-- The predicates. -/
   predicates : List Nat
   /-- The emission order. -/
-  entries : List CircuitEntry := []
+  entries : List CircuitEntry
   /-- The input layout. -/
   inputs : List InputBlock
   /-- The public inputs, the constant one included. -/
-  publicInputs : Nat := 1
+  publicInputs : Nat
   /-- The input count. -/
-  inputCount : Nat := 1
+  inputCount : Nat
   /-- The layers. -/
-  layers : Nat := 0
+  layers : Nat
   /-- The wires. -/
-  wires : Nat := 0
-  /-- The quadratic terms. -/
-  terms : Nat := 0
-  /-- The packed runs of bit inputs, each as (first input, length): the inputs the packing commits as
-  bits (bit views, bit-packed `Bit` cells, zero bits up to a word). -/
-  packedRuns : List (Nat × Nat) := []
-  /-- The viewed words of the packed runs, each as (`at`, `word`, `degree`): the `degree` view inputs
-  from `at` are the bits of the word committed at input `word`. -/
-  aliases : List (Nat × Nat × Nat) := []
-  deriving Repr, DecidableEq, Inhabited
+  wires : Nat
+  deriving Repr, DecidableEq
+
+/-- The value a read at an index out of range returns: the empty circuit with one input, the
+constant one, which is public. -/
+instance : Inhabited Circuit :=
+  ⟨{ name := "", domain := 0, predicates := [], entries := [], inputs := [], publicInputs := 1,
+     inputCount := 1, layers := 0, wires := 0 }⟩
 
 /-- **A member check of the statement**: a statement member's codec check `m.check(id, pred)`
 (`lib/gordiehowe/relation.h`): the member's name (`hhat`, `ring`; a record's member dotted), its
@@ -1058,7 +1306,7 @@ structure MemberCheck where
   /-- The check's id. -/
   check : String
   /-- The check's naturals. -/
-  args : List Nat := []
+  args : List Nat
   deriving Repr, DecidableEq, Inhabited
 
 /-- **The meaning of a member check**: the C++ codec check `m.check(id, pred)` that its id and
@@ -1111,16 +1359,11 @@ def MemberCheck.kind? (m : MemberCheck) : Option MemberCheck.Kind :=
 def p256Prime : Nat :=
   115792089210356248762697446949407573530086143415290314195533631308867097853951
 
-/-- **The statement's parameters**: the message and context lengths in bytes, and the member checks
-in declaration order (`[]` when no member has one). A statement a check refuses is rejected before
+/-- **The statement's parameters**: the member checks in declaration order (`[]` when no member has one). A statement a check refuses is rejected before
 the transcript starts (`RealizedProgram.StatementOk`). -/
 structure StatementHeader where
-  /-- The message length. -/
-  msgLen : Nat := 0
-  /-- The context length. -/
-  ctxLen : Nat := 0
   /-- The member checks. -/
-  checks : List MemberCheck := []
+  checks : List MemberCheck
   deriving Repr, DecidableEq, Inhabited
 
 /-- **A convolution realized through a negacyclic transform** (compiler/conv.h, the batch form):
@@ -1159,22 +1402,72 @@ structure SpectralConv where
   /-- The direct realization: `read` is the committed `C`'s leaf and `products` the predicate
   `C = Σ_{u+v=k} a_u b_v` (`RealizedProgram.DirectOkAt`); the transform's `length` and `root` are
   unused. -/
-  direct : Bool := false
+  direct : Bool
   /-- The direct realization's blocks that sum a square once (`a` and `b` reading one row of one
   value): the products `a_u b_v` for `u ≤ v`, twice for `u < v`. -/
   squares : List Bool := []
   deriving Repr, DecidableEq, Inhabited
 
+/-- **A range message**: a sent vector of `size` integers in `[0, half]` of phase `phase`, masked by
+a pad uniform in `ZMod (half + 1)`, sent right after late value `after` in the message order. Its
+honest value reads the challenges and pads `reads`. It is no value: it has no cell and no pad
+cell. -/
+structure RangeMessage where
+  /-- The C++ name. -/
+  name : String
+  /-- The phase. -/
+  phase : Nat
+  /-- The number of coordinates. -/
+  size : Nat
+  /-- The largest coordinate: the coordinates are integers below `half + 1`. -/
+  half : Nat
+  /-- The late value it follows in the message order. -/
+  after : Nat
+  /-- What its honest value reads. -/
+  reads : List Read
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The base-`256` length of `n`**: the number of bytes of its little-endian encoding, at least
+one. -/
+def byteLength (n : Nat) : Nat := if n < 256 then 1 else byteLength (n / 256) + 1
+decreasing_by omega
+
+/-- **The bytes of a coordinate of range message `m`**: the base-`256` length of `half`, and at
+least two. -/
+def RangeMessage.bytes (m : RangeMessage) : Nat := max 2 (byteLength m.half)
+
+/-- A range message whose `half` is below `2 ^ 16` has two bytes per coordinate. The compiler
+writes a fixed two bytes per coordinate for every range message (also when `half` is below `256`)
+and refuses a range above `2 ^ 16`, so the two agree wherever a program exists; outside that
+domain the codec stays correct with no hypothesis. -/
+theorem RangeMessage.bytes_eq_two_of_lt (m : RangeMessage) (h : m.half < 2 ^ 16) :
+    m.bytes = 2 := by
+  unfold RangeMessage.bytes
+  rw [byteLength]
+  split
+  · rfl
+  · rw [byteLength, if_pos (by omega)]; rfl
+
+/-- **A redraw**: a challenge (`chal`) and the challenge of its second draw (`second`), printed as
+the pair `(chal, second)`. -/
+abbrev Redraw := Nat × Nat
+
+/-- The challenge a redraw draws a second time. -/
+def Redraw.chal (r : Redraw) : Nat := r.1
+
+/-- The challenge of the second draw. -/
+def Redraw.second (r : Redraw) : Nat := r.2
+
 /-- **The realized program of a plan**: the phases, the statement's parameters, fields, domains,
 values, shared expressions, predicates, lookup tables, challenges, messages (in `MsgBefore`
 order), batches, GKR circuits, the realization circuits (the compiler's own circuits,
-with their domains; not predicates of the realized program), and the spectrally realized
-convolutions. -/
+with their domains; not predicates of the realized program), the spectrally realized
+convolutions, and the range messages. -/
 structure _root_.GordieHowe.RealizedProgram where
   /-- The number of challenge phases. -/
   phases : Nat
   /-- The statement's parameters. -/
-  statement : StatementHeader := {}
+  statement : StatementHeader
   /-- The fields. -/
   fields : List FieldDecl
   /-- The domains. -/
@@ -1182,23 +1475,29 @@ structure _root_.GordieHowe.RealizedProgram where
   /-- The values. -/
   values : List Value
   /-- The shared expressions. -/
-  exprs : List Expr := []
+  exprs : List Expr
   /-- The predicates. -/
   predicates : List Predicate
   /-- The lookup tables. -/
-  tables : List Table := []
+  tables : List Table
   /-- The challenges. -/
-  challenges : List Challenge := []
+  challenges : List Challenge
   /-- The messages. -/
-  messages : List Message := []
+  messages : List Message
   /-- The batches. -/
-  batches : List Batch := []
+  batches : List Batch
   /-- The GKR circuits. -/
-  circuits : List Circuit := []
+  circuits : List Circuit
   /-- The realization circuits, with their domains. -/
-  realizationCircuits : List (RealCircuit × Nat) := []
+  realizationCircuits : List (RealCircuit × Nat)
   /-- The convolutions realized through a transform. -/
-  convs : List SpectralConv := []
+  convs : List SpectralConv
+  /-- The range messages. -/
+  rangeMessages : List RangeMessage
+  /-- The redraws: each a challenge and the challenge of its second draw (`Redraw`). -/
+  redraws : List Redraw
+  /-- Whether the argument is sealed. -/
+  sealing : SealForm
   deriving Repr
 
 section
@@ -1210,14 +1509,83 @@ through their trie (`NatTrie.ofSeq`), so the kernel reads `O(log v)` nodes where
 reads `v` cells. -/
 def value (v : Nat) : Value := (NatTrie.ofSeq ir.values).getD v default
 
+/-- **The redraw of challenge `j`**: the second draw of the first redraw of `j`, `none` for a
+challenge drawn once. -/
+def redrawOf (j : Nat) : Option Nat := (ir.redraws.find? fun r => r.chal == j).map Redraw.second
+
 /-- Predicate `p`: entry `p` of the predicates (`predicate_eq_getD`), read through their trie. -/
 def predicate (p : Nat) : Predicate := (NatTrie.ofSeq ir.predicates).getD p default
 
 /-- Challenge `c`. -/
 def challenge (c : Nat) : Challenge := ir.challenges.getD c default
 
-/-- Domain `d`. -/
-def domain (d : Nat) : DomainDecl := ir.domains.getD d default
+/-- Range message `r` (a default message when out of range). -/
+def rangeMessage (r : Nat) : RangeMessage := ir.rangeMessages.getD r default
+
+/-- **The range message after late value `u`**: the first range message whose `after` is `u`
+(`none` if there is none). A two-pad copy `padCopy u .modularBits` reads this message's pad. -/
+def rangeAfter (u : Nat) : Option (Fin ir.rangeMessages.length) :=
+  ir.rangeMessages.findFinIdx? fun m => m.after == u
+
+/-- **The cell count of a modular tail**: the size of its cells value. -/
+def tailCellCount (t : ModularTail) : Nat := (ir.value t.cells).size
+
+/-- **The byte length of a modular tail's quotient message**: its range message's bytes. -/
+def tailMessageBytes (t : ModularTail) : Nat := (ir.rangeMessage t.quotient).bytes
+
+/-- **Exactly one range message follows late value `u`**, as a check: the condition under which
+`rangeAfter u` names the only range message whose `after` is `u`. -/
+def rangeAfterOneB (u : Nat) : Bool := ir.rangeMessages.countP (fun m => m.after == u) == 1
+
+/-- **A cross-field `equal` with a modular tail**: the predicate `pid`, its operands `x` (domain
+`dx`) and `y` (domain `dy`), its realization and the realization's modular tail. -/
+structure ModularSite where
+  /-- The predicate. -/
+  pid : Nat
+  /-- The `x` operand's domain. -/
+  dx : Nat
+  /-- The `x` operand. -/
+  x : Expr
+  /-- The `y` operand's domain. -/
+  dy : Nat
+  /-- The `y` operand. -/
+  y : Expr
+  /-- The realization. -/
+  real : MacRealization
+  /-- The realization's modular tail. -/
+  tail : ModularTail
+
+/-- **The modular site of predicate `p`**: `p`'s cross-field `equal` with its modular tail;
+`none` for any other predicate. -/
+def modularSiteOf? (p : Nat) : Option ModularSite :=
+  match (ir.predicate p).body with
+  | .cross c =>
+    match c.real.tail with
+    | .modular t =>
+      some { pid := p, dx := c.dx, x := c.x, dy := c.dy, y := c.y, real := c.real, tail := t }
+    | .hosted _ => none
+    | .twoTail _ => none
+  | .equal .. | .mem .. | .mod .. => none
+
+/-- **The modular sites of the program**, in predicate order. -/
+def modularSites : List ModularSite :=
+  (List.range ir.predicates.length).filterMap ir.modularSiteOf?
+
+/-- **The modular site of range message `r`, with its size**: a modular site whose tail's quotient
+message is `r`, and the fact that the message has one coordinate per bit of the site's width. -/
+structure RangeSite (r : Nat) where
+  /-- The modular site. -/
+  site : ModularSite
+  /-- The message has one coordinate per bit of the width. -/
+  size_eq : (ir.rangeMessage r).size = site.real.width
+
+/-- **The modular site of range message `r`**: the first modular site whose tail's quotient
+message is `r`, when the message's size is the site's width; `none` otherwise (`rangeTailsB` and
+the record check exclude that, `rangeSite?_isSome`). -/
+def rangeSite? (r : Nat) : Option (ir.RangeSite r) :=
+  match ir.modularSites.find? fun s => s.tail.quotient == r with
+  | some s => if h : (ir.rangeMessage r).size = s.real.width then some ⟨s, h⟩ else none
+  | none => none
 
 /-- Field `f`. -/
 def field (f : Nat) : FieldDecl := ir.fields.getD f default
@@ -1262,11 +1630,22 @@ def exprC (k : Nat) : Expr := ir.exprs.getD k default
 /-- Batch `b`. -/
 def batch (b : Nat) : Batch := ir.batches.getD b default
 
+/-- **Batch `b` has its pads** at `k` operands and `cells` product cells (`Batch.padsAt`); false
+past the batches. -/
+def batchPadsOkB (b k cells : Nat) : Bool :=
+  match ir.batches[b]? with
+  | some B => B.pads == B.padsAt k cells
+  | none => false
+
+theorem batchPadsOkB_iff {b k cells : Nat} (h : b < ir.batches.length) :
+    ir.batchPadsOkB b k cells = true ↔ ir.batches[b].pads = ir.batches[b].padsAt k cells := by
+  simp only [batchPadsOkB, List.getElem?_eq_getElem h, beq_iff_eq]
+
 /-- Circuit `c`. -/
 def circuit (c : Nat) : Circuit := ir.circuits.getD c default
 
-/-- The field of domain `d`. -/
-def domainField (d : Nat) : Nat := (ir.domain d).field
+/-- The field of domain `d`, `0` past the domains. -/
+def domainField (d : Nat) : Nat := ((ir.domains[d]?).map (·.field)).getD 0
 
 /-- The field of value `v`: `Value.field` for a value of a field no domain commits (the odd–odd
 MAC's key powers, tag and message: a kind `Kind.allowsField` allows), its domain's field otherwise.

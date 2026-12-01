@@ -169,6 +169,12 @@ def Read.pads (rds : List Read) : List ℕ :=
     | .pad u => some u
     | _ => none
 
+/-- The range messages whose pads are among reads. -/
+def Read.rangePads (rds : List Read) : List ℕ :=
+  rds.filterMap fun
+    | .rangePad r => some r
+    | _ => none
+
 @[simp] theorem InSet.exprs_range (n : ℕ) : (InSet.range n).exprs = [] := rfl
 @[simp] theorem InSet.exprs_table (t : ℕ) : (InSet.table t).exprs = [] := rfl
 @[simp] theorem InSet.exprs_expr (e' : Expr) : (InSet.expr e').exprs = [e'] := rfl
@@ -261,7 +267,7 @@ def LensOk : PredBody → Prop
   | .equal _ e e' _ => ir.exprLen e = ir.exprLen e'
   | .mem _ _ _ _ => True
   | .mod _ _ e e' _ => ir.exprLen e = ir.exprLen e'
-  | .cross _ x _ y _ _ => ir.exprLen x = ir.exprLen y
+  | .cross ⟨_, x, _, y, _, _⟩ => ir.exprLen x = ir.exprLen y
 
 instance (b : PredBody) : Decidable (ir.LensOk b) := by
   cases b <;> unfold LensOk <;> infer_instance
@@ -374,12 +380,15 @@ structure DegreesSound : Prop where
 /-! ## The challenge order -/
 
 /-- **The challenge order, part (a)**, for late value `v` and one of its reads: it reads only
-challenges of phases at most its own, and pads (no late value: a late value's reads are its honest
-computation's, closed under the late values it depends on). -/
+challenges of phases at most its own, and pads of late values and of range messages (no late value
+and no range message: a late value's reads are its honest computation's, closed under the late
+values it depends on). -/
 def LateReadOrdered (v : ℕ) : Read → Prop
   | .chal c => (ir.challenge c).phase ≤ (ir.value v).phase
   | .late _ => False
   | .pad _ => True
+  | .range _ => False
+  | .rangePad _ => True
 
 instance (v : ℕ) (rd : Read) : Decidable (ir.LateReadOrdered v rd) := by
   cases rd <;> unfold LateReadOrdered <;> infer_instance
@@ -391,16 +400,40 @@ def LateReadsOrdered (v : ℕ) : Prop := ∀ rd ∈ (ir.value v).reads, ir.LateR
 instance (v : ℕ) : Decidable (ir.LateReadsOrdered v) := by
   unfold LateReadsOrdered; infer_instance
 
+/-- **The challenge order, part (a)**, for range message `r` and one of its reads: the condition
+of `LateReadOrdered` at the message's phase. -/
+def RangeReadOrdered (r : Fin ir.rangeMessages.length) : Read → Prop
+  | .chal c => (ir.challenge c).phase ≤ (ir.rangeMessages.get r).phase
+  | .late _ => False
+  | .pad _ => True
+  | .range _ => False
+  | .rangePad _ => True
+
+instance (r : Fin ir.rangeMessages.length) (rd : Read) : Decidable (ir.RangeReadOrdered r rd) := by
+  cases rd <;> unfold RangeReadOrdered <;> infer_instance
+
+/-- **The challenge order, part (a)**, for range message `r`: every read is ordered
+(`RangeReadOrdered`). -/
+def RangeReadsOrdered (r : Fin ir.rangeMessages.length) : Prop :=
+  ∀ rd ∈ (ir.rangeMessages.get r).reads, ir.RangeReadOrdered r rd
+
+instance (r : Fin ir.rangeMessages.length) : Decidable (ir.RangeReadsOrdered r) := by
+  unfold RangeReadsOrdered; infer_instance
+
 /-- **The challenge order, part (b)**, for a read of a predicate at challenge `c`: a late value that
 `c` tests, one not computed from `c` (`c` is not among its reads, which are closed under the late
 values it depends on), has phase below `c`'s. A late value computed from `c` is chosen after `c`, so
 `c` is one of its coefficients, not a test of it; challenges are not chosen by the prover and are
 not tested (the C++'s rule, compiler/lowering.h `infer_phases`: a challenge tests the prover-chosen
-values a constraint reads with it that are not computed from it). -/
+values a constraint reads with it that are not computed from it). A range message it reads, a
+public coefficient fixed in the message's phase, is a message of the program of phase below `c`'s.
+-/
 def PredReadOrdered (c : ℕ) : Read → Prop
   | .chal _ => True
   | .late u => Read.chal c ∈ (ir.value u).reads ∨ (ir.value u).phase < (ir.challenge c).phase
   | .pad _ => True
+  | .range r => r < ir.rangeMessages.length ∧ (ir.rangeMessage r).phase < (ir.challenge c).phase
+  | .rangePad _ => True
 
 instance (c : ℕ) (rd : Read) : Decidable (ir.PredReadOrdered c rd) := by
   cases rd <;> unfold PredReadOrdered <;> infer_instance
@@ -429,16 +462,26 @@ def InRealOrdered (rds : List Read) : InRealization → Prop
 instance (rds : List Read) (real : InRealization) : Decidable (ir.InRealOrdered rds real) := by
   cases real <;> unfold InRealOrdered <;> infer_instance
 
+/-- **The challenge order, part (c), for a MAC tail** keyed by challenge `key`: the key's phase is
+at most every accumulator's of a hosted tail or a two-tail. -/
+def TailOrdered (key : ℕ) : TailRealization → Prop
+  | .hosted t => ∀ u ∈ t.accumulators, (ir.challenge key).phase ≤ (ir.value u).phase
+  | .twoTail t => ∀ u ∈ t.accumulators, (ir.challenge key).phase ≤ (ir.value u).phase
+  | .modular _ => True
+
+instance (key : ℕ) (t : TailRealization) : Decidable (ir.TailOrdered key t) := by
+  cases t <;> unfold TailOrdered <;> infer_instance
+
 /-- **The challenge order, part (c), for a predicate body** with reads `rds`: an `in`'s realization
 (`InRealOrdered`); for a cross-field `equal`, the key's phase is at most the tag's and every
-accumulator's. -/
+accumulator of its hosted or two-tail tail. -/
 def BodyOrdered (rds : List Read) : PredBody → Prop
   | .equal _ _ _ _ => True
   | .mem _ _ _ real => ir.InRealOrdered rds real
   | .mod _ _ _ _ _ => True
-  | .cross _ _ _ _ _ real =>
+  | .cross ⟨_, _, _, _, _, real⟩ =>
       (ir.challenge real.key).phase ≤ (ir.value real.tag).phase ∧
-        ∀ u ∈ real.accumulators, (ir.challenge real.key).phase ≤ (ir.value u).phase
+        ir.TailOrdered real.key real.tail
 
 instance (rds : List Read) (b : PredBody) : Decidable (ir.BodyOrdered rds b) := by
   cases b <;> unfold BodyOrdered <;> infer_instance
@@ -458,12 +501,26 @@ structure ChallengeOrder : Prop where
   preds : ∀ p ∈ ir.predicates, ∀ c < ir.challenges.length, ir.PredReadsOrdered p c
   /-- (c) The realizations' phase conditions. -/
   realizations : ∀ p ∈ ir.predicates, ir.RealizationOrdered p
+  /-- (a) for the range messages: they read challenges of phases at most their own. -/
+  range : ∀ r : Fin ir.rangeMessages.length, ir.RangeReadsOrdered r
 
 theorem challengeOrder_iff : ir.ChallengeOrder ↔
     (∀ v < ir.values.length, ir.isLateNode v = true → ir.LateReadsOrdered v) ∧
       (∀ p ∈ ir.predicates, ∀ c < ir.challenges.length, ir.PredReadsOrdered p c) ∧
-      (∀ p ∈ ir.predicates, ir.RealizationOrdered p) :=
-  ⟨fun h => ⟨h.late, h.preds, h.realizations⟩, fun ⟨h1, h2, h3⟩ => ⟨h1, h2, h3⟩⟩
+      (∀ p ∈ ir.predicates, ir.RealizationOrdered p) ∧
+      (∀ r : Fin ir.rangeMessages.length, ir.RangeReadsOrdered r) :=
+  ⟨fun h => ⟨h.late, h.preds, h.realizations, h.range⟩, fun ⟨h1, h2, h3, h4⟩ => ⟨h1, h2, h3, h4⟩⟩
+
+/-- **Without range messages the challenge order is its parts (a)-(c) for the late values and the
+predicates.** -/
+theorem challengeOrder_iff_of_nil (h0 : ir.rangeMessages = []) : ir.ChallengeOrder ↔
+    (∀ v < ir.values.length, ir.isLateNode v = true → ir.LateReadsOrdered v) ∧
+      (∀ p ∈ ir.predicates, ∀ c < ir.challenges.length, ir.PredReadsOrdered p c) ∧
+      (∀ p ∈ ir.predicates, ir.RealizationOrdered p) := by
+  rw [challengeOrder_iff]
+  have : ∀ r : Fin ir.rangeMessages.length, ir.RangeReadsOrdered r := fun r =>
+    absurd r.2 (by simp [h0])
+  exact ⟨fun ⟨h1, h2, h3, _⟩ => ⟨h1, h2, h3⟩, fun ⟨h1, h2, h3⟩ => ⟨h1, h2, h3, this⟩⟩
 
 instance : Decidable ir.ChallengeOrder := decidable_of_iff _ ir.challengeOrder_iff.symm
 
@@ -484,10 +541,73 @@ def PadsBefore (v : ℕ) : Prop :=
 instance (v : ℕ) : Decidable (ir.PadsBefore v) := by
   unfold PadsBefore; infer_instance
 
-/-- **The pad order.** -/
-def PadOrderValid : Prop := ∀ v < ir.values.length, ir.isLateNode v = true → ir.PadsBefore v
+/-- **The message order from a late value to a range message**: by phase, then by position, the
+range message sent right after late value `after`. -/
+def RangeMsgBeforeId (u : ℕ) (r : Fin ir.rangeMessages.length) : Prop :=
+  (ir.value u).phase < (ir.rangeMessages.get r).phase ∨
+    ((ir.value u).phase = (ir.rangeMessages.get r).phase ∧ u ≤ (ir.rangeMessages.get r).after)
+
+instance (u : ℕ) (r : Fin ir.rangeMessages.length) : Decidable (ir.RangeMsgBeforeId u r) :=
+  inferInstanceAs (Decidable (_ ∨ _))
+
+/-- **Range message `r` of the program is entry `r` of the range messages.** -/
+theorem rangeMessage_get (r : Fin ir.rangeMessages.length) :
+    ir.rangeMessage r = ir.rangeMessages.get r := by
+  simp [rangeMessage, List.getD_eq_getElem?_getD]
+
+/-- **The message order from a range message to a late value**: range message `r` is a message of
+the program, of phase below `v`'s, or of `v`'s phase and sent right after a late value before `v`.
+-/
+def RangeBeforeMsgId (r v : ℕ) : Prop :=
+  r < ir.rangeMessages.length ∧ ((ir.rangeMessage r).phase < (ir.value v).phase ∨
+    ((ir.rangeMessage r).phase = (ir.value v).phase ∧ (ir.rangeMessage r).after < v))
+
+instance (r v : ℕ) : Decidable (ir.RangeBeforeMsgId r v) :=
+  inferInstanceAs (Decidable (_ ∧ _))
+
+/-- **The range-pad order** for late value `v`: every range message whose pad it reads is a
+strictly earlier message (`RangeBeforeMsgId`). -/
+def RangePadReadsBefore (v : ℕ) : Prop :=
+  ∀ r ∈ Read.rangePads (ir.value v).reads, ir.RangeBeforeMsgId r v
+
+instance (v : ℕ) : Decidable (ir.RangePadReadsBefore v) := by
+  unfold RangePadReadsBefore; infer_instance
+
+/-- **The pad order** for range message `r`: the condition of `PadsBefore`, every pad it reads is
+the pad of a pad-realized late value of a strictly earlier message, and it reads no range
+message's pad. -/
+def RangePadsBefore (r : Fin ir.rangeMessages.length) : Prop :=
+  (∀ u ∈ Read.pads (ir.rangeMessages.get r).reads,
+    u < ir.values.length ∧ ir.IsLate u ∧ ir.isPadRealized u = true ∧ ir.RangeMsgBeforeId u r) ∧
+    Read.rangePads (ir.rangeMessages.get r).reads = []
+
+instance (r : Fin ir.rangeMessages.length) : Decidable (ir.RangePadsBefore r) := by
+  unfold RangePadsBefore; infer_instance
+
+/-- **The pad order**: for every late value (`PadsBefore` and `RangePadReadsBefore`) and every range
+message (`RangePadsBefore`). -/
+def PadOrderValid : Prop :=
+  (∀ v < ir.values.length, ir.isLateNode v = true → ir.PadsBefore v ∧ ir.RangePadReadsBefore v) ∧
+    ∀ r : Fin ir.rangeMessages.length, ir.RangePadsBefore r
 
 instance : Decidable ir.PadOrderValid := by unfold PadOrderValid; infer_instance
+
+/-- **No late value reads the pad of a range message.** -/
+def NoRangePadReads : Prop :=
+  ∀ v < ir.values.length, ir.isLateNode v = true → Read.rangePads (ir.value v).reads = []
+
+/-- **Without range messages the pad order is its part for the late values' pads, and no late
+value reads the pad of a range message.** -/
+theorem padOrderValid_iff_of_nil (h0 : ir.rangeMessages = []) : ir.PadOrderValid ↔
+    (∀ v < ir.values.length, ir.isLateNode v = true → ir.PadsBefore v) ∧ ir.NoRangePadReads := by
+  have hr : ∀ v, ir.RangePadReadsBefore v ↔ Read.rangePads (ir.value v).reads = [] := fun v =>
+    ⟨fun h => List.eq_nil_iff_forall_not_mem.2 fun r hr => by
+      have := (h r hr).1
+      simp [h0] at this,
+     fun h r hr => by simp [h] at hr⟩
+  simp only [PadOrderValid, NoRangePadReads, hr]
+  exact ⟨fun h => ⟨fun v hv hl => (h.1 v hv hl).1, fun v hv hl => (h.1 v hv hl).2⟩,
+    fun h => ⟨fun v hv hl => ⟨h.1 v hv hl, h.2 v hv hl⟩, fun r => absurd r.2 (by simp [h0])⟩⟩
 
 /-- **Every late value is pad-realized** (`commitment` realizations are rejected). -/
 def PadRealized : Prop := ∀ v < ir.values.length, ir.isLateNode v = true → ir.isPadRealized v = true
@@ -570,9 +690,9 @@ def BatchAdmits (pid d b : ℕ) (e e' : Expr) : Prop :=
 /-- **A value of kind `k` is an input of a GKR circuit with layout `ins`**
 (compiler/compiled_domain.h, `need`): a committed value or a pad copy as committed coordinates, a
 bit view as a view block, a late value as its message (public) and its pad, a public value, a
-challenge value or a message as a public input; a constant needs no input (the export writes the
-circuit's constant expressions as constant values), nor does a value bound to its digits (the
-circuit reads its digits). -/
+challenge value, a message or a range message's public value as a public input; a constant needs
+no input (the export writes the circuit's constant expressions as constant values), nor does a
+value bound to its digits (the circuit reads its digits). -/
 def IsCircuitInputOf (ins : List InputBlock) (v : ℕ) : Kind → Prop
   | .priv => ins.any (·.isCommittedOf v) = true
   | .pub _ => ins.any (·.isPubOf v) = true
@@ -583,6 +703,7 @@ def IsCircuitInputOf (ins : List InputBlock) (v : ℕ) : Kind → Prop
   | .padCopy _ _ => ins.any (·.isCommittedOf v) = true
   | .message _ => ins.any (·.isPubOf v) = true
   | .bound _ => True
+  | .rangeMessage _ => ins.any (·.isPubOf v) = true
 
 instance (ins : List InputBlock) (v : ℕ) (k : Kind) : Decidable (IsCircuitInputOf ins v k) := by
   cases k <;> unfold IsCircuitInputOf <;> infer_instance
@@ -757,7 +878,7 @@ def BodyAdmitted (pid : ℕ) : PredBody → Prop
   | .equal d e e' t => ir.TargetAdmits pid d e e' t
   | .mem _ _ _ _ => True
   | .mod d q e e' real => (q = 0 → real.target.isSome) ∧ ir.OptTargetAdmits pid d e e' real.target
-  | .cross _ _ _ _ _ _ => True
+  | .cross ⟨_, _, _, _, _, _⟩ => True
 
 /-- **Predicate `pid` is admitted by its target** (`BodyAdmitted`). -/
 def PredAdmitted (pid : ℕ) : Prop := ir.BodyAdmitted pid (ir.predicate pid).body

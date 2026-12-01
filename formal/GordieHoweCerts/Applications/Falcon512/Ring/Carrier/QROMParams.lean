@@ -120,11 +120,11 @@ theorem frontendFacts (G : Signer 32) : (frontend G).Facts :=
 
 instantiate_config GordieHowe.Falcon512.Ring.Carrier.QROMParams
   from [GordieHowe.Configuration.CertifiedHonest] (G : Signer 32) =>
-    certified source (frontend G).toFrontend
+    (cp := certified) (src := source) (F := (frontend G).toFrontend)
 
 instantiate_config GordieHowe.Falcon512.Ring.Carrier.QROMParams
   from [GordieHowe.Configuration.CertifiedFrontWith] folding [ringStmtRel]
-  {G : Signer 32} => certified source (frontend G)
+  {G : Signer 32} => (cp := certified) (src := source) (F := (frontend G))
 
 /-! ## The configuration -/
 
@@ -140,8 +140,27 @@ theorem configurationFacts (G : Signer 32) : (configuration G).Facts :=
     (conditions.fullFacts.figures.loads rfl)
 
 instantiate_config GordieHowe.Falcon512.Ring.Carrier.QROMParams
-  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.ZeroKnowledgeQROM,
-    GordieHowe.Configuration.AdaptiveCompleteness]
-  folding [ringStmtRel] {G : Signer 32} => (configuration G) (configurationFacts G) at proofSystem
+  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.SimExtractionROM,
+    GordieHowe.Configuration.ZeroKnowledgeQROM,
+    GordieHowe.Configuration.AdaptiveCompleteness] folding [ringStmtRel] {G : Signer 32}
+    (C : RealizedProgram.ProofSystem Generated.Falcon512.Ring.Carrier.QROMParams.Params.params
+      Generated.Falcon512.Ring.Carrier.QROMParams.Program.program
+      Generated.Falcon512.Ring.Carrier.QROMParams.interp) =>
+    (R := configuration G) (F := configurationFacts G) (C := C)
+    (S := Configuration.Common.setting (configuration G) (configurationFacts G) C)
+    (Pf := (Configuration.Common.argument
+      (Configuration.Common.setting (configuration G) (configurationFacts G) C)).NIProof)
+    (E := Configuration.Common.extractor (configuration G) (configurationFacts G) C)
+    (knowledgeFacts :=
+      Configuration.KnowledgeFacts.published (configuration G) (configurationFacts G) C rfl)
+    (completenessFacts :=
+      Configuration.CompletenessFacts.published (configuration G) (configurationFacts G) C rfl)
+    (privacyFacts :=
+      Configuration.PrivacyFacts.published (configuration G) (configurationFacts G) C rfl)
+    (simExtractionFacts :=
+      Configuration.SimExtractionFacts.published (configuration G) (configurationFacts G) C rfl)
+    (simExtractionROMFacts :=
+      Configuration.SimExtractionROMFacts.published (configuration G) (configurationFacts G) C rfl)
+    at proofSystem
 
 end GordieHowe.Falcon512.Ring.Carrier.QROMParams

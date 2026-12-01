@@ -115,6 +115,24 @@ class DomainCore {
   predicate_degrees() const = 0;
   // Nodes whose storage a lowering bound to a view (no cell).
   virtual std::vector<size_t> bound_ids() const = 0;
+  // The numerator B of the per-round target B / |K| that the compiler
+  // meets by strengthening the domain's rounds (compiler/round_target.h):
+  // floor(|K| / 2^(half / 2)) of the profile's target, saturated; none
+  // without a target or under its fallback.
+  virtual std::optional<uint64_t> round_budget() const { return std::nullopt; }
+  // The order of the domain's field as little-endian 64-bit limbs
+  // (compiler::FieldOrder's): the smallest among a system's domains is the
+  // M of the target's last rung (ligero_choice.h's LigeroTarget::set_num).
+  virtual std::vector<uint64_t> field_order_limbs() const { return {}; }
+  // The domain's strengthening policy (DomainProfile::allow_second_lookup):
+  // whether the round target's pass may draw a costly gadget's challenge a
+  // second time in the domain's field.
+  virtual bool allow_second_lookup() const { return true; }
+  // The numerator floor(|K| / 2^(half / 2)) of a per-round target of HALF
+  // half bits over the domain's field, saturated, and an upper bound on
+  // the half bits of a target whose numerator is not zero.
+  virtual uint64_t budget_at(size_t /*half*/) const { return 0; }
+  virtual size_t target_half_max() const { return 0; }
   // Range requests not yet lowered.
   virtual size_t pending_requests() const = 0;
   // Records the honest bounds of the range requests the domain has now
@@ -201,6 +219,50 @@ class SystemCore {
     return k;
   }
   const std::string &lowering_failure() const { return failure_; }
+  // A gadget whose challenges the compiler may draw again
+  // (compiler/round_target.h): NAME, the gadget's; CHALLENGES, the
+  // challenge nodes its checks read; AGAIN(c), which declares copy c >= 2 of
+  // the gadget (fresh challenges, named after the first copy's with the
+  // suffix #c, and the same checks on the same committed values under them)
+  // and returns the fresh challenges in the order of CHALLENGES. A copy
+  // declares challenges, public values and predicates only: no committed
+  // value, no range request and no equality. Soundness: the gadget's
+  // checks hold for committed values that violate its statement only on an
+  // event of the challenges of probability at most n / |K|, n the sum of
+  // the challenges' numerators; the copies' challenges are independent and
+  // drawn in the same phase, after the same commitments, so all copies hold
+  // with probability at most (n / |K|)^copies.
+  // COSTLY: a copy adds a tree over the gadget's records to the domain's
+  // circuit that the prover's and the verifier's time show (the range
+  // lookups' second fraction tree: 8% to 23% of a proof on the tracked
+  // statements). A domain's strengthening policy says whether the pass may
+  // take it (DomainProfile::allow_second_lookup).
+  // OWN: the gadget's own predicates, the predicates [begin, end) of
+  // domain DOMAIN in declaration order (Domain::predicates): the ones a
+  // copy declares again. A second draw charges the gadget's challenges as
+  // two draws, so every predicate with a degree in one of them must be one
+  // of these (compiler/round_target.h's strengthen fails the compile
+  // otherwise: a predicate outside the gadget that reads the challenge is
+  // checked at the first draw alone).
+  struct AmplifierPredicates {
+    int domain = -1;
+    size_t begin = 0, end = 0;
+  };
+  struct Amplifier {
+    std::string name;
+    std::vector<size_t> challenges;
+    std::function<std::vector<size_t>(unsigned)> again;
+    bool costly = false;
+    AmplifierPredicates own;
+  };
+  void amplifier(std::string name, std::vector<size_t> challenges,
+                 AmplifierPredicates own,
+                 std::function<std::vector<size_t>(unsigned)> again,
+                 bool costly = false) {
+    amplifiers_.push_back(Amplifier{std::move(name), std::move(challenges),
+                                    std::move(again), costly, own});
+  }
+  const std::vector<Amplifier> &amplifiers() const { return amplifiers_; }
   // The name of the lowering running now ("" outside compile).
   const std::string &lowering() const { return lowering_; }
   // The root scope.
@@ -282,6 +344,7 @@ class SystemCore {
   std::vector<PendingEquality> equalities_;
   std::vector<PendingMod> mods_;
   std::vector<PendingGroup> grouped_;
+  std::vector<Amplifier> amplifiers_;
   std::optional<CompileProfile> profile_;
   std::vector<std::pair<std::string, LoweringSummary>> summaries_;
   std::string failure_;
@@ -685,6 +748,7 @@ class Scope {
     append(out.exprs, inputs.exprs);
     append(out.equal_headers, inputs.equal_headers);
     append(out.private_field_sources, inputs.private_field_sources);
+    append(out.optional, inputs.optional);
     for (const auto &family : inputs.families) {
       ShapeFamilyInput scoped_family{family.name, {}};
       for (const auto &row : family.rows) {
@@ -701,6 +765,26 @@ class Scope {
     out.embeddings.insert(out.embeddings.end(), inputs.embeddings.begin(), inputs.embeddings.end());
     if (!inputs.expr_table_end.empty()) out.expr_table_end = scoped(inputs.expr_table_end);
     out.phase_count = out.phase_count || inputs.phase_count;
+    // One naming schema per system, its source names scoped. A count's
+    // table, a domain's or field's declaration name and an embedding's name
+    // (its data or its challenges' images) are not source paths; an unnamed
+    // member selector stays unnamed.
+    if (!inputs.naming.fields.empty()) {
+      if (!out.naming.fields.empty()) fail("shape input: a second naming schema");
+      using Kind = NamingField::Kind;
+      for (NamingField &f : inputs.naming.fields) {
+        if (f.kind == Kind::kCount || f.kind == Kind::kDomain || f.kind == Kind::kField ||
+            f.kind == Kind::kEmbedding || f.form == NamingField::Form::kEmbeddingChallenges)
+          continue;
+        for (std::string &n : f.names) n = scoped(n);
+        for (std::string &n : f.v1_members) n = scoped(n);
+        for (std::string &n : f.optional_members) n = scoped(n);
+        for (ShapeExprSelector &s : f.selector)
+          if (!s.name.empty()) s.name = scoped(s.name);
+        if (!f.before.empty()) f.before = scoped(f.before);
+      }
+      out.naming = std::move(inputs.naming);
+    }
   }
 
   // Semantic names for internal values and shared expressions. Recording an
@@ -962,7 +1046,7 @@ class Scope {
   // values on both sides, merged with the system's other such equalities
   // between the same two domains into one polynomial MAC (mac.h,
   // lower_equality). Between two odd fields the MAC lies in the binary
-  // field the compile profile names (CompileProfile::security), which no
+  // field the compile profile names (CompileProfile::odd_mac_field_bits), which no
   // domain hosts. The arguments come in
   // either order. A typed side that is not Bit, two binary fields, one
   // field, or an odd side that is CircuitOnly (the MAC's rows read it in

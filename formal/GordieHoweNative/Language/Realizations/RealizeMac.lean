@@ -27,23 +27,43 @@ section
 variable {ir : RealizedProgram} {primeNodes : ℕ → List String} {L : ℕ → ℕ → Option Ivl}
 
 variable (ir) in
-/-- **`MacHostedCore` as a Boolean.** -/
-def macHostedCoreB (pid dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) (k : CrossKind)
-    (real : MacRealization) : Bool :=
-  decide (k.width = 1) && decide (0 < real.width) && decide (real.macField < ir.fields.length) &&
-    decide (ir.domainField dx = real.macField) && ir.macKeyB pid real && ir.macTagB real &&
-    decide (ir.exprLen x ≤ real.chunks * real.width) &&
-    decide (ir.exprLen y = ir.exprLen x) && ir.macReadsBeforeB x y real &&
-    decide (2 < ir.charOf (ir.domainField dy)) && ir.macHalfB pid dx x real &&
-    decide (real.blindX = none)
+/-- **A tail of a check over a field**: `macTailAtB` at odd characteristic or `macTailTwoB`. -/
+def sideTailB (pid d : ℕ) (z : Expr) (b : ℕ) (real : MacRealization) (t : ℕ) : Bool :=
+  (ir.macTailAtB pid d z b real t && decide (2 < ir.charOf (ir.domainField d))) ||
+    ir.macTailTwoB pid d z b real t
 
 variable (ir) in
-/-- **`MacTwoCore` as a Boolean.** -/
-def macTwoCoreB (pid : ℕ) (x y : Expr) (k : CrossKind) (real : MacRealization) : Bool :=
-  decide (k.width = 1) && decide (0 < real.width) && decide (real.macField < ir.fields.length) &&
-    ir.macKeyB pid real && ir.macTagB real && decide (real.hPredicate = none) &&
-    decide (ir.exprLen x = real.chunks * real.width) &&
-    decide (ir.exprLen y = real.chunks * real.width) && ir.macReadsBeforeB x y real
+/-- **`MacCommon` as a Boolean**: the conditions every MAC realization meets, whatever its
+tail. -/
+def macCommonB (pid : ℕ) (c : CrossPred) : Bool :=
+  decide (c.kind.width = 1) && decide (0 < c.real.width) &&
+    decide (c.real.macField < ir.fields.length) && ir.macKeyB pid c.real && ir.macTagB c.real &&
+    ir.macOperandsB c.x c.y c.real && ir.macBlindsBeforeB c.real
+
+variable (ir) in
+/-- **`MacHosted` as a Boolean**: the conditions of a MAC that `x`'s domain hosts. -/
+def macHostedB (pid : ℕ) (c : CrossPred) : Bool :=
+  ir.macCommonB pid c && decide (ir.domainField c.dx = c.real.macField) &&
+    decide (ir.exprLen c.x ≤ c.real.chunks * c.real.width) &&
+    decide (ir.exprLen c.y = ir.exprLen c.x) && ir.macHalfB pid c
+
+variable (ir) in
+/-- **`MacHostedCore` as a Boolean**, except its tail (which the caller matches). -/
+def macHostedCoreB (pid : ℕ) (c : CrossPred) : Bool :=
+  ir.macHostedB pid c && decide (2 < ir.charOf (ir.domainField c.dy))
+
+variable (ir) in
+/-- **`MacTwoCore` as a Boolean**, except its tail (which the caller matches). -/
+def macTwoCoreB (pid : ℕ) (c : CrossPred) : Bool :=
+  ir.macCommonB pid c && decide (c.real.hPredicate = none) &&
+    decide (ir.exprLen c.x = c.real.chunks * c.real.width) &&
+    decide (ir.exprLen c.y = c.real.chunks * c.real.width)
+
+variable (ir) in
+/-- **`MacModularCore` as a Boolean** at the modular tail `t`, except the tail's equation (which
+the caller matches). -/
+def macModularCoreB (pid : ℕ) (c : CrossPred) (t : ModularTail) : Bool :=
+  ir.macHostedB pid c && decide (0 < c.real.chunks) && ir.modularTailB pid c t
 
 end
 

@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Program
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Plan
+public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Params
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Structure
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Cert
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Derivs
@@ -12,8 +12,8 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Honest.Nod
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.GKR.A
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.GKR.H
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.FieldTable
+public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Choices
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Figures
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Tableau
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Shapes
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.SourceRoles
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Selections
@@ -21,7 +21,7 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Program
-meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Plan
+meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Params
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Structure
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Cert
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Derivs
@@ -29,8 +29,8 @@ meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.GKR.A
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.GKR.H
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.FieldTable
+meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Choices
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Figures
-meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Tableau
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Shapes
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.SourceRoles
 meta import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Selections

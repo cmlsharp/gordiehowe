@@ -108,7 +108,7 @@ IMPORT = re.compile(r'^(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?([A-Za-z0-9
 CERTS = 'GordieHoweCerts'
 CHECK_SRC = check_source_dir()
 VENDOR_LIBS = ('ArkLib', 'CompPoly', 'VCVio', 'ToMathlib', 'PolyFun', 'ToCslib', 'Cslib',
-               'LatticeCrypto', 'HashSig')
+               'LatticeCrypto', 'HashSig', 'Polygero')
 
 # ---------------------------------------------------------------------------------------------
 # Modules

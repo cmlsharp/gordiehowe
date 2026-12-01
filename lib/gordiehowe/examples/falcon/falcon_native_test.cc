@@ -33,7 +33,7 @@ TYPED_TEST(FalconNative512, Layout) {
   FalconNativeSystem<P, Falcon512> t(env, 32);
   auto c = t.compile();
   const std::string r = c->report();
-  const bool qrom = P::kPostQuantum;
+  const bool qrom = std::is_same_v<P, param_sets::QROMParams>;
   for (const std::string want : {
            std::string("assert_mod 'signature.equation': m = p = 12289, the "
                        "field equality (512 affine rows)"),
@@ -51,6 +51,56 @@ TYPED_TEST(FalconNative512, Layout) {
   // budget's four digits and the 189 rows' histogram, with one range group
   // in the table of 64.
   EXPECT_EQ(c->coordinates(A.index), qrom ? 27336u : 25672u);
+}
+
+// The export of the native statement at a shipped V2 profile P (the whole
+// V2 format at the application's own target): into GH_V2_EXPORT_DIR's
+// DIR/, or a temporary directory. Prints the plan's path, or why the
+// export is refused, and the tails of the program's MACs.
+template <class P>
+void shipped_profile_export(const std::string &dir) {
+  const char *e = std::getenv("GH_V2_EXPORT_DIR");
+  const std::string root =
+      (e != nullptr && *e != 0 ? std::string(e)
+                               : ::testing::TempDir() + "gh_v2_export") +
+      "/" + dir;
+  auto env_or = [](const char *name) {
+    const char *x = std::getenv(name);
+    return std::string(x != nullptr && *x != 0 ? x : "test");
+  };
+  std::string path, why;
+  try {
+    path = export_plan<P>(root, env_or("GH_V2_EXPORT_COMMIT"),
+                          env_or("GH_V2_EXPORT_RUN"), 32);
+  } catch (const std::exception &x) {
+    why = x.what();
+  }
+  size_t modular = 0, published = 0;
+  {
+    const Env<P> env;
+    FalconNativeSystem<P, Falcon512> t(env, 32);
+    const auto c = t.compile();
+    for (const ir::Predicate &q : c->program().predicates)
+      if (q.body == ir::Predicate::kCross) ++(q.mac.modular ? modular : published);
+  }
+  std::printf("GH_V2_EXPORT profile=%s config=falcon-native %s%s modular_tails=%zu "
+              "published_tails=%zu\n",
+              P::kId, why.empty() ? "plan=" : "refused=",
+              why.empty() ? path.substr(root.size() + 1).c_str() : why.c_str(),
+              modular, published);
+  // The export writes every module; the one MAC keeps the published tail:
+  // the odd domain's characteristic 12289 is below the modular tail's
+  // least characteristic (mac_tail.h's mac_tail_fits).
+  EXPECT_EQ(why, "");
+  EXPECT_EQ(modular, 0u);
+  EXPECT_EQ(published, 1u);
+}
+TEST(FalconNativeV2, ShippedProfileExport) {
+  shipped_profile_export<param_sets::V2Params>("v2-native");
+}
+// The same at the quantum profile, over F_q^20 at 2^-251.
+TEST(FalconNativeV2, ShippedProfileExportV2Q) {
+  shipped_profile_export<param_sets::V2QParams>("v2q-native");
 }
 
 }  // namespace

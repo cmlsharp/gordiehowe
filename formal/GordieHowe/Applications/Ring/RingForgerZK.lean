@@ -13,23 +13,26 @@ public import GordieHowe.Model.Signature.MultiUserTableForger
 # The zero-knowledge route's forger as a multi-user forger
 
 The success probability of the forger of the zero-knowledge route (`zkForgerTerm`,
-`zkForgerSuccess`, `GordieHowe/Applications/Ring/RingInsider.lean`) bounded by the success
-probability in MU-EUF-CMA^corr of an explicit multi-user forger (`zkForger`), by the bridge
-statement (`Quantum.extBridge`). The simulation-extraction adversary `seAlg` is the
-adversary absorbed with the table of the users' key coins through `seTwo`, its output read as a
-claim; its extraction run (`SPBCS.extAdv`) is the extraction run of the table form
-(`Quantum.extRun`) of the adversary at that table, with the expansion and the default read at the
-empty table, so that only the table holds key coins; the multi-user forger runs the
-compressed-oracle simulation of its bridge (`Signature.tableForger`), the corruptions among the
-adversary's first `Q` requests asked of the multi-user challenger.
+`zkForgerSuccess`, `GordieHowe/Applications/Ring/RingInsider.lean`) of an argument read at a
+statement map, bounded by the success probability in MU-EUF-CMA^corr of an explicit multi-user
+forger (`zkForger`), by the bridge statement (`Quantum.extBridge`). The simulation-extraction
+adversary `seAlg` is the adversary absorbed with the table of the users' key coins through `seTwo`,
+its output read as a claim; its extraction run (`ClaimCheck.extAdv` at the argument's claim check,
+encoding and pad) is the extraction run of the table form (`Quantum.extRun`) of the adversary at
+that table, with the expansion and the default read at the empty table, so that only the table
+holds key coins; the multi-user forger runs the compressed-oracle simulation of its bridge
+(`Signature.tableForger`), the corruptions among the adversary's first `Q` requests asked of the
+multi-user challenger, and reads its candidate through a list form `extL` of the database extractor.
 
 - `Quantum.AdaptiveIAlg.simProb_expandAdv_composeBothOut_mapOut`,
   `Quantum.AdaptiveIAlg.simProb_expandAdv_mapOut_cross`, `Quantum.AdaptiveIAlg.insertTabM`,
-  `Quantum.AdaptiveIAlg.dropTabM`, `SPBCS.simExtractionExpansion_mapOut_next_congr`: the crossing
-  from the registers of an adversary with its output read through a map to the adversary's.
+  `Quantum.AdaptiveIAlg.dropTabM`, `NARG.QROM.simExtractionExpansionFor_mapOut_next_congr`: the
+  crossing from the registers of an adversary with its output read through a map to the
+  adversary's.
 - `Quantum.AdaptiveIAlg.choice_comp_congr`, `Quantum.AdaptiveIAlg.dropTabM_defaultOut_congr`,
-  `SPBCS.simExtractionExpansion_absorbTab_next_congr`: the default output and the extraction
-  expansion of the table form do not depend on the table.
+  `NARG.QROM.simExtractionExpansionFor_absorbTab_next_congr`,
+  `NARG.QROM.simExtractionExpansionFor_insertTabM_next_congr`: the default output and the
+  extraction expansion of the table form do not depend on the table.
 - `RingSignature.Insider.simProb_extAdv_seAlg_eq`: one term of `zkForgerSuccess` as an extraction
   run of the table form.
 - `seAlgQ`, `forgerWinsQ`, `zkExp`, `zkDefault`, `simProb_extAdv_seAlg_eq_zk`: the objects at any
@@ -40,17 +43,18 @@ adversary's first `Q` requests asked of the multi-user challenger.
   the forger's readout (the first extracted candidate passing a decided test) and its win.
 - `zkAux`, `zkForger`, `zkSum`, `sum_simProb_extAdv_le_muEufProb`: the multi-user forger and the
   bound on the averaged win.
-- `zkPsim`, `zkQ'`, `zkForgerTerm_le_muEufProb`: `zkForgerTerm` bounded by
-  `muEufProb zkForger` with `zkQ'` requests from a schedule bound.
-- `insiderForgeProb_le_zk_muEufProb`: `insiderForgeProb_le_zk` with the multi-user forger;
-  `insiderForgeProb_le_zk_muEufProb_spbcs` at the identity reading (`spbcsProofSystem`);
-  `insiderForgeProb_le_zk_muEufProb_refuseAt`, `insiderForgeProb_le_zk_muEufProb_refuseAvg`: the same
-  for a base signer whose refusals are bounded per key or on average over the key coins.
+- `BaseSigner.noRefusal`, `unitPub`: the empty refusal predicate and the unit public value.
+- `zkPsim`, `zkQ'`, `zkForgerTerm_le_muEufProb`: `zkForgerTerm` bounded by `muEufProb zkForger`
+  with `zkQ'` requests from a schedule bound.
+- `insiderForgeProb_le_zk_muEufProb_of`, `insiderForgeProb_le_zk_muEufProb_refuseAvg_of`:
+  `insiderForgeProb_le_zk` and `insiderForgeProb_le_zk_refuseAvg` with the multi-user forger, at the
+  properties they read; `insiderForgeProb_le_zk_muEufProb` (the headline) and
+  `insiderForgeProb_le_zk_muEufProb_refuseAvg` over the bundle `NARG.QROM.RingArgumentFacts`.
 -/
 
 namespace GordieHowe
 
-open Quantum QROM SPBCS IOP
+open Quantum QROM
 open scoped ENNReal
 
 namespace Quantum.AdaptiveIAlg
@@ -162,116 +166,108 @@ end Quantum.AdaptiveIAlg
 
 /-! ### The extraction expansion reads the claim and the challenger's registers -/
 
-namespace SPBCS
+namespace NARG.QROM
 
-open IOP.SPTerm
+variable {m k e : ℕ} {Qy X Pf X' R SC O : Type} [Fintype X'] [DecidableEq X'] [Fintype R]
+  [DecidableEq R] [Fintype SC] [DecidableEq SC]
+  (enc : Qy → Bits m) (pad : Bits m) (prog : X → Pf → GordieHowe.OracleProg Qy (Out k e) Unit)
 
-variable {k kN kS L e : ℕ} {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
-  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  [∀ j i, Nonempty ((P j).Challenge i)] {t : SPTerm ι} {Mg : Merges t} {X : Type}
-  {M : SPBCS Mg P X k kN kS L e} {Bf : ℕ} [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-  {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) {X' : Type} [Fintype X']
-  [DecidableEq X'] {SC : Type} [Fintype SC] [DecidableEq SC] {O : Type}
-
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **The extraction expansion of an adversary with its output read through a map sees only the
 claim and the challenger's registers**: two composed registers, of `A.mapOut f` and of `A`, with
 the same claim and the same challenger's registers have the same next queries. -/
-theorem simExtractionExpansion_mapOut_next_congr
-    {shA : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response Bf)} (A : AdaptiveIAlg shA O)
-    (f : O → Claim X M.NIProof)
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response Bf) SC) (Q : ℕ)
+theorem simExtractionExpansionFor_mapOut_next_congr
+    {shA : AlgShape (Bits m) (XOut k e) X' R} (A : AdaptiveIAlg shA O)
+    (f : O → NARG.Claim X Pf)
+    (Psim : NARG.Simulator (Bits m) (XOut k e) X' R SC) (Q : ℕ)
     (v : (A.mapOut f).toTPKindAlg.CW (simExtChallenger Psim Q))
     (v' : A.toTPKindAlg.CW (simExtChallenger Psim Q))
     (h1 : f (A.out v.adv.workspace.1) = f (A.out v'.adv.workspace.1)) (h2 : v.chal = v'.chal) :
-    (simExtractionExpansion (A.mapOut f).toTPKindAlg Psim Q Qs).next v =
-      (simExtractionExpansion (A.mapOut f).toTPKindAlg Psim Q Qs).next v' := by
-  have ha : advOut (A.mapOut f).toTPKindAlg Psim Q v = advOut (A.mapOut f).toTPKindAlg Psim Q v' :=
-    h1
-  have hp : extractionProg (A.mapOut f).toTPKindAlg Psim Q Qs v =
-      extractionProg (A.mapOut f).toTPKindAlg Psim Q Qs v' := by
-    unfold extractionProg finalAnswer assBytes finalAss simQueryInputs
+    (simExtractionExpansionFor (A.mapOut f).toTPKindAlg Psim Q enc pad prog).next v =
+      (simExtractionExpansionFor (A.mapOut f).toTPKindAlg Psim Q enc pad prog).next v' := by
+  have ha : advOut (A.mapOut f).toTPKindAlg Psim Q v =
+      advOut (A.mapOut f).toTPKindAlg Psim Q v' := h1
+  have hp : extractionProgFor (A.mapOut f).toTPKindAlg Psim Q enc prog v =
+      extractionProgFor (A.mapOut f).toTPKindAlg Psim Q enc prog v' := by
+    unfold extractionProgFor finalAnswer assBytes finalAss simQueryInputs
     rw [ha, h2]
-  change (fun ans => (extractionProg (A.mapOut f).toTPKindAlg Psim Q Qs v).next padQuery ans) =
-    fun ans => (extractionProg (A.mapOut f).toTPKindAlg Psim Q Qs v').next padQuery ans
+  change (fun ans => (extractionProgFor (A.mapOut f).toTPKindAlg Psim Q enc prog v).next pad ans) =
+    fun ans => (extractionProgFor (A.mapOut f).toTPKindAlg Psim Q enc prog v').next pad ans
   rw [hp]
+
+variable {Req₂ Resp₂ : Type} [Fintype Req₂] [DecidableEq Req₂] [Fintype Resp₂] [DecidableEq Resp₂]
 
 /-- **The extraction expansion of an adversary absorbed with a table, its output read through a
 map, does not depend on the table**: at two tables, two composed registers with the same claim
 and the same challenger's registers have the same next queries. -/
-theorem simExtractionExpansion_absorbTab_next_congr [Inhabited X'] {Req₂ Resp₂ : Type}
-    [Fintype Req₂]
-    [DecidableEq Req₂] [Fintype Resp₂] [DecidableEq Resp₂]
-    {shA₀ : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response Bf)} (A₀ : AdaptiveIAlg shA₀ O)
-    (F : TwoRelay X' (M.Response Bf) X' (M.Response Bf) Req₂ Resp₂)
-    (tab tab' : A₀.OuterTab Req₂ Resp₂) (f : O → Claim X M.NIProof)
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response Bf) SC) (Q : ℕ)
+theorem simExtractionExpansionFor_absorbTab_next_congr {Req Resp : Type} [Fintype Req] [DecidableEq Req] [Fintype Resp]
+    [DecidableEq Resp] [Inhabited X']
+    {shA₀ : AlgShape (Bits m) (XOut k e) Req Resp} (A₀ : AdaptiveIAlg shA₀ O)
+    (F : TwoRelay Req Resp X' R Req₂ Resp₂)
+    (tab tab' : A₀.OuterTab Req₂ Resp₂) (f : O → NARG.Claim X Pf)
+    (Psim : NARG.Simulator (Bits m) (XOut k e) X' R SC) (Q : ℕ)
     (v : ((A₀.absorbTab F tab).mapOut f).toTPKindAlg.CW (simExtChallenger Psim Q))
     (v' : ((A₀.absorbTab F tab').mapOut f).toTPKindAlg.CW (simExtChallenger Psim Q))
     (h1 : advOut _ Psim Q v = advOut _ Psim Q v') (h2 : v.chal = v'.chal) :
-    (simExtractionExpansion ((A₀.absorbTab F tab).mapOut f).toTPKindAlg Psim Q Qs).next v =
-      (simExtractionExpansion ((A₀.absorbTab F tab').mapOut f).toTPKindAlg Psim Q Qs).next v' := by
-  rw [← comapIn_ctrlExpansion, ← comapIn_ctrlExpansion]
-  change (ctrlExpansion _ Psim Q Qs).next (SPBCS.ctrlOf _ Psim Q v) =
-    (ctrlExpansion _ Psim Q Qs).next (SPBCS.ctrlOf _ Psim Q v')
-  unfold SPBCS.ctrlOf
-  rw [h1, h2]
+    (simExtractionExpansionFor ((A₀.absorbTab F tab).mapOut f).toTPKindAlg Psim Q enc pad
+        prog).next v =
+      (simExtractionExpansionFor ((A₀.absorbTab F tab').mapOut f).toTPKindAlg Psim Q enc pad
+        prog).next v' := by
+  have hp : extractionProgFor ((A₀.absorbTab F tab).mapOut f).toTPKindAlg Psim Q enc prog v =
+      extractionProgFor ((A₀.absorbTab F tab').mapOut f).toTPKindAlg Psim Q enc prog v' := by
+    unfold extractionProgFor finalAnswer assBytes finalAss simQueryInputs
+    -- the post-phase assignments read only the challenger's registers (`postAss_eq_regStateOf`),
+    -- so no comparison of the two absorbed adversaries is left for `rfl`
+    rw [KindAlg.postAss_eq_regStateOf, KindAlg.postAss_eq_regStateOf, h1, h2]
+  change (fun ans => (extractionProgFor _ Psim Q enc prog v).next pad ans) =
+    fun ans => (extractionProgFor _ Psim Q enc prog v').next pad ans
+  rw [hp]
 
-/-- **The extraction expansion at the reinserted table does not depend on the table**: for an
-adversary `A₀` absorbed through a two-relay `F` with any inner requests `Req` and replies `Resp`,
-the next queries of the extraction expansion at the registers `insertTabM … tab f r` and
-`insertTabM … tab' f r` agree (both are those of the control expansion at the claim and the
-challenger's registers, `comapIn_ctrlExpansion`). -/
-theorem simExtractionExpansion_insertTabM_next_congr [Inhabited X'] {Req Resp Req₂ Resp₂ : Type}
-    [Fintype Req] [DecidableEq Req] [Fintype Resp] [DecidableEq Resp] [Fintype Req₂]
-    [DecidableEq Req₂] [Fintype Resp₂] [DecidableEq Resp₂]
-    {shA₀ : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) Req Resp} (A₀ : AdaptiveIAlg shA₀ O)
-    (F : TwoRelay Req Resp X' (M.Response Bf) Req₂ Resp₂) (tab tab' : A₀.OuterTab Req₂ Resp₂)
-    (f : O → Claim X M.NIProof)
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response Bf) SC) (Q : ℕ)
+/-- **The extraction expansion at the reinserted table does not depend on the table**: the next
+queries at the registers `insertTabM … tab f r` and `insertTabM … tab' f r` agree. -/
+theorem simExtractionExpansionFor_insertTabM_next_congr {Req Resp : Type} [Fintype Req] [DecidableEq Req] [Fintype Resp]
+    [DecidableEq Resp] [Inhabited X']
+    {shA₀ : AlgShape (Bits m) (XOut k e) Req Resp} (A₀ : AdaptiveIAlg shA₀ O)
+    (F : TwoRelay Req Resp X' R Req₂ Resp₂) (tab tab' : A₀.OuterTab Req₂ Resp₂)
+    (f : O → NARG.Claim X Pf)
+    (Psim : NARG.Simulator (Bits m) (XOut k e) X' R SC) (Q : ℕ)
     (r : ExtReg A₀ (simExtChallenger Psim Q) Req₂ Resp₂) :
-    (simExtractionExpansion ((A₀.absorbTab F tab).mapOut f).toTPKindAlg Psim Q Qs).next
-        (Quantum.AdaptiveIAlg.insertTabM A₀ (simExtChallenger Psim Q) F tab f r) =
-      (simExtractionExpansion ((A₀.absorbTab F tab').mapOut f).toTPKindAlg Psim Q Qs).next
-        (Quantum.AdaptiveIAlg.insertTabM A₀ (simExtChallenger Psim Q) F tab' f r) := by
-  rw [← comapIn_ctrlExpansion, ← comapIn_ctrlExpansion]
-  rfl
+    (simExtractionExpansionFor ((A₀.absorbTab F tab).mapOut f).toTPKindAlg Psim Q enc pad
+        prog).next (Quantum.AdaptiveIAlg.insertTabM A₀ (simExtChallenger Psim Q) F tab f r) =
+      (simExtractionExpansionFor ((A₀.absorbTab F tab').mapOut f).toTPKindAlg Psim Q enc pad
+        prog).next (Quantum.AdaptiveIAlg.insertTabM A₀ (simExtChallenger Psim Q) F tab' f r) :=
+  simExtractionExpansionFor_absorbTab_next_congr enc pad prog A₀ F tab tab' f Psim Q _ _ rfl rfl
 
-end SPBCS
+end NARG.QROM
 
 /-! ### One term of `zkForgerSuccess` as an extraction run of the table form -/
 
 namespace RingSignature.Insider
 
-open IOP.SPTerm Signature
+open Signature GordieHowe.NARG.QROM
 
 section ZK
 
-variable {k kN kS L e N n t : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [Fintype TS.PK]
-  [DecidableEq TS.PK]
-  [Fintype RMsg] [DecidableEq RMsg]
-  [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.KeyCoins]
-  [DecidableEq TS.KeyCoins]
-  {B : BaseSigner (Bits (queryBits k kN kS L)) (XOut k e) N TS RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ Wit₀ : Type} [DecidableEq X₀] {M : SPBCS Mg P X₀ k kN kS L e} {Λ : SiteLayout Mg} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] {E : (j : ι) → (M.comp j).Encoder}
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  {hb : M.FormatBounds Qs b b} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  {honest : Wit₀ → R → CausalProver P τ X₀} {stmt : RingStmt B → X₀} {check : RingStmt B → Bool}
-  {input : RingStmt B → RingWit B → Option Wit₀}
+variable {m k e N n t : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [Fintype TS.PK]
+  [DecidableEq TS.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype TS.Pub] [DecidableEq TS.Pub]
+  [Fintype TS.KeyCoins] [DecidableEq TS.KeyCoins]
+  {B : BaseSigner (Bits m) (XOut k e) N TS RMsg}
+  {Qy X₀ Inp Proof Pf Coins : Type} [DecidableEq X₀] [Fintype Proof] [DecidableEq Proof]
+  [Fintype Coins] [DecidableEq Coins] [Nonempty Coins]
+  {Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins}
+  {dec : ∀ h, DecidablePred (Ar.verifier.Accepted h)}
+  {stmt : RingStmt B → X₀} {check : RingStmt B → Bool} {input : RingStmt B → RingWit B → Option Inp}
   {adm : KeyRing B.PK N → Prop} [DecidablePred adm] {WitK : Type}
   {wit : RingStmt B → WitK → RingWit B}
-  (A : InsiderAdversary (ofBase B (Ring.spbcsComapProofSystem M Λ E hb honest stmt check input)
-    adm) n (OracleView.queriesOnly (Bits (queryBits k kN kS L)) (XOut k e)) t)
-  [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] [Nonempty M.NIProof] [NeZero n]
+
+-- `set_option hygiene false`: the notation names the section variables `Ar`, `dec`, …
+set_option hygiene false in
+local notation "𝒫" => NARG.QROM.Argument.ringProofSystem Ar dec stmt check input
+
+variable (A : InsiderAdversary (ofBase B 𝒫 adm) n (OracleView.queriesOnly (Bits m) (XOut k e)) t)
+  [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] [Nonempty Pf] [NeZero n]
   (ert : EmptyRingTest stmt)
 
-local notation "𝒫" => Ring.spbcsComapProofSystem M Λ E hb honest stmt check input
-
-local notation "ZAdv" => QueryBoundedAdversary (Bits (queryBits k kN kS L)) (XOut k e)
+local notation "ZAdv" => QueryBoundedAdversary (Bits m) (XOut k e)
   (UnforgeRequest n (SideOracle.none (ofBase B 𝒫 adm)))
   (UnforgeResponse (SideOracle.none (ofBase B 𝒫 adm)))
   (KeyRing (RingScheme.PK (ofBase B 𝒫 adm)) N × RingScheme.Msg (ofBase B 𝒫 adm) ×
@@ -279,7 +275,7 @@ local notation "ZAdv" => QueryBoundedAdversary (Bits (queryBits k kN kS L)) (XOu
 
 variable [Fintype TS.BSig] [DecidableEq TS.BSig]
 
-omit [Nonempty B.BSig] ert [Fintype R] [DecidableEq R] [Nonempty R] in
+omit [Nonempty B.BSig] ert in
 /-- **One term of `zkForgerSuccess` as an extraction run of the table form**: the extraction run
 of the simulation-extraction adversary `seAlg` (`extAdv`) is the extraction run (`extRun`) of the
 adversary at the table `keyReply keys` through `seTwo`, with the expansion and the win read
@@ -288,16 +284,16 @@ theorem simProb_extAdv_seAlg_eq (refuses : KeyRing B.PK N → ℕ → B.Msg → 
     [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
     (ds : Fin Q → B.Coins) {SC : Type} [Fintype SC] [DecidableEq SC]
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
+    (Psim : NARG.Simulator (Bits m) (XOut k e)
       (RelayStmt B 𝒫 adm n)
-      (M.Response b) SC)
-    (Ext : CausalExtractor P τ X₀ WitK) (kq : ℕ) :
-    simProb (outEquiv k e) (extAdv Qs (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
-        (forgerWins A wit refuses pubOf keys Q a ds Psim Ext) =
+      (𝒫).Proof SC)
+    (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK) (kq : ℕ) :
+    simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
+        (forgerWins A wit refuses pubOf keys Q a ds Psim ext) =
       simProb (outEquiv k e) (extRun (outEquiv k e) ((A.at keys).alg a) (simExtChallenger Psim Q)
           (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds)
-          ⟨fun r => (simExtractionExpansion (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q
-            Qs).next (Quantum.AdaptiveIAlg.insertTabM ((A.at keys).alg a) (simExtChallenger Psim Q)
+          ⟨fun r => (simExtractionExpansionFor (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q Ar.enc Ar.pad
+      Ar.check.prog).next (Quantum.AdaptiveIAlg.insertTabM ((A.at keys).alg a) (simExtChallenger Psim Q)
               (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds) (fun _ => keyReply B keys)
               claimOfOut r)⟩
           (kq + Q * Psim.q)
@@ -307,7 +303,7 @@ theorem simProb_extAdv_seAlg_eq (refuses : KeyRing B.PK N → ℕ → B.Msg → 
             (((seAlg A refuses pubOf keys Q a ds).toTPKindAlg.composeBothOut
               (simExtChallenger Psim Q) id).defaultOut))
           (fun _ => keyReply B keys))
-        (fun r D => forgerWins A wit refuses pubOf keys Q a ds Psim Ext
+        (fun r D => forgerWins A wit refuses pubOf keys Q a ds Psim ext
           (Quantum.AdaptiveIAlg.insertTabM ((A.at keys).alg a) (simExtChallenger Psim Q)
             (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds) (fun _ => keyReply B keys)
             claimOfOut r) D) := by
@@ -315,11 +311,12 @@ theorem simProb_extAdv_seAlg_eq (refuses : KeyRing B.PK N → ℕ → B.Msg → 
     Quantum.AdaptiveIAlg.simProb_expandAdv_mapOut_cross
     (((A.at keys).alg a).absorbTab (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds)
       (fun _ => keyReply B keys)) claimOfOut (simExtChallenger Psim Q)
-    (simExtractionExpansion (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q Qs)
+    (simExtractionExpansionFor (seAlg A refuses pubOf keys Q a ds).toTPKindAlg Psim Q Ar.enc Ar.pad
+      Ar.check.prog)
     (kq + Q * Psim.q)
     (((seAlg A refuses pubOf keys Q a ds).toTPKindAlg.composeBothOut
       (simExtChallenger Psim Q) id).defaultOut)
-    (forgerWins A wit refuses pubOf keys Q a ds Psim Ext)
+    (forgerWins A wit refuses pubOf keys Q a ds Psim ext)
     (dropTabCW ((A.at keys).alg a) (simExtChallenger Psim Q)
       (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds) (fun _ => keyReply B keys))
     (Quantum.AdaptiveIAlg.insertTabM ((A.at keys).alg a) (simExtChallenger Psim Q)
@@ -333,7 +330,8 @@ theorem simProb_extAdv_seAlg_eq (refuses : KeyRing B.PK N → ℕ → B.Msg → 
           (simExtChallenger Psim Q) id).defaultOut))
       (fun _ => keyReply B keys))
     (fun o => by cases o <;> rfl)
-    (fun c => SPBCS.simExtractionExpansion_mapOut_next_congr Qs _ claimOfOut Psim Q _ c rfl rfl)
+    (fun c => NARG.QROM.simExtractionExpansionFor_mapOut_next_congr Ar.enc Ar.pad Ar.check.prog _ claimOfOut
+      Psim Q _ c rfl rfl)
     (fun _ _ => Iff.rfl)
   exact h
 
@@ -341,7 +339,12 @@ theorem simProb_extAdv_seAlg_eq (refuses : KeyRing B.PK N → ℕ → B.Msg → 
 
 /-- **The simulation-extraction adversary of an adversary `𝒜`** (`seAlg` at `𝒜`): `𝒜` absorbed
 with the table `keyReply keys` through `seTwo`, its output read as a claim. `seAlg` is `seAlgQ` at
-`A.at keys`. -/
+`A.at keys`.
+
+Running time: `𝒜`'s algorithm at `a` with its requests absorbed into statements through `seTwo` and
+the table `keyReply keys` (`AdaptiveIAlg.absorbTab`, its paragraph), then one evaluation of
+`claimOfOut` on the output. Its query count is its shape's (`AlgShape.absorbTabS` keeps `𝒜`'s width,
+budget and post batches). The local computation is argued here, not proved in Lean. -/
 noncomputable abbrev seAlgQ (𝒜 : ZAdv)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub)
@@ -356,19 +359,19 @@ def forgerWinsQ (𝒜 : ZAdv)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub)
     (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : 𝒜.Aux) (ds : Fin Q → B.Coins) {SC : Type}
-    [Fintype SC] [DecidableEq SC] (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (RelayStmt B 𝒫 adm n) (M.Response b) SC)
-    (Ext : CausalExtractor P τ X₀ WitK) (c : SPBCS.Reg (seAlgQ 𝒜 refuses pubOf keys Q a ds) Psim Q)
-    (D : DB (Bits (queryBits k kN kS L)) (Out k e)) : Prop :=
-  ∃ w ∈ M.dbExtractBits Ext (stmt (outStmt ((𝒜.alg a).out
-      (SPBCS.advWorkspace (seAlgQ 𝒜 refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work))) D,
+    [Fintype SC] [DecidableEq SC] (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (RelayStmt B 𝒫 adm n) (𝒫).Proof SC)
+    (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK) (c : Reg (seAlgQ 𝒜 refuses pubOf keys Q a ds) Psim Q)
+    (D : DB (Bits m) (Out k e)) : Prop :=
+  ∃ w ∈ ext (stmt (outStmt ((𝒜.alg a).out
+      (advWorkspace (seAlgQ 𝒜 refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work))) D,
     ∃ f ∈ decodeWit (outStmt ((𝒜.alg a).out
-        (SPBCS.advWorkspace (seAlgQ 𝒜 refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work))
+        (advWorkspace (seAlgQ 𝒜 refuses pubOf keys Q a ds).toTPKindAlg Psim Q c).1.1.work))
       (wit (outStmt ((𝒜.alg a).out
-        (SPBCS.advWorkspace (seAlgQ 𝒜 refuses pubOf keys Q a ds).toTPKindAlg Psim Q
+        (advWorkspace (seAlgQ 𝒜 refuses pubOf keys Q a ds).toTPKindAlg Psim Q
           c).1.1.work)) w),
       ∀ H, Signature.Forges keys H f (corruptHist ((Quantum.requests
-        (SPBCS.advWorkspace (seAlgQ 𝒜 refuses pubOf keys Q a ds).toTPKindAlg Psim Q
+        (advWorkspace (seAlgQ 𝒜 refuses pubOf keys Q a ds).toTPKindAlg Psim Q
           c).1.1.logs).take Q))
 
 /-- **The expansion of the extraction run at an adversary `𝒜`**: the extraction expansion of the
@@ -378,13 +381,13 @@ noncomputable def zkExp (𝒜 : ZAdv)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub)
     (pks : Fin n → B.PK) (Q : ℕ) (a : 𝒜.Aux) (ds : Fin Q → B.Coins) {SC : Type} [Fintype SC]
-    [DecidableEq SC] (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (RelayStmt B 𝒫 adm n) (M.Response b) SC) :
-    Expansion (Bits (queryBits k kN kS L)) (Out k e)
+    [DecidableEq SC] (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (RelayStmt B 𝒫 adm n) (𝒫).Proof SC) :
+    Expansion (Bits m) (Out k e)
       (ExtReg (𝒜.alg a) (simExtChallenger Psim Q) (MURequest (SignOracle.ring B) n)
         (MUResponse B.core)) :=
-  ⟨fun r => (simExtractionExpansion (((𝒜.alg a).absorbTab (seTwo B pks refuses pubOf ds)
-      (tab₀ (𝒜.alg a))).mapOut claimOfOut).toTPKindAlg Psim Q Qs).next
+  ⟨fun r => (simExtractionExpansionFor (((𝒜.alg a).absorbTab (seTwo B pks refuses pubOf ds)
+      (tab₀ (𝒜.alg a))).mapOut claimOfOut).toTPKindAlg Psim Q Ar.enc Ar.pad Ar.check.prog).next
     (Quantum.AdaptiveIAlg.insertTabM (𝒜.alg a) (simExtChallenger Psim Q)
       (seTwo B pks refuses pubOf ds) (tab₀ (𝒜.alg a)) claimOfOut r)⟩
 
@@ -394,8 +397,8 @@ noncomputable def zkDefault (𝒜 : ZAdv)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub)
     (pks : Fin n → B.PK) (Q : ℕ) (a : 𝒜.Aux) (ds : Fin Q → B.Coins) {SC : Type} [Fintype SC]
-    [DecidableEq SC] (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (RelayStmt B 𝒫 adm n) (M.Response b) SC) :
+    [DecidableEq SC] (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (RelayStmt B 𝒫 adm n) (𝒫).Proof SC) :
     ExtReg (𝒜.alg a) (simExtChallenger Psim Q) (MURequest (SignOracle.ring B) n)
       (MUResponse B.core) :=
   Quantum.AdaptiveIAlg.dropTabM (𝒜.alg a) (simExtChallenger Psim Q)
@@ -403,7 +406,7 @@ noncomputable def zkDefault (𝒜 : ZAdv)
     ((((𝒜.alg a).absorbTab (seTwo B pks refuses pubOf ds) (tab₀ (𝒜.alg a))).mapOut
       claimOfOut).toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).defaultOut
 
-omit [Nonempty B.BSig] ert [Fintype R] [DecidableEq R] [Nonempty R] in
+omit [Nonempty B.BSig] ert in
 /-- **One term of `zkForgerSuccess` as an extraction run at the adversary**
 (`simProb_extAdv_seAlg_eq` with the expansion and the default read at the empty table, the win at
 `A.at keys`): only the table, `keyReply keys`, holds the users' key coins. -/
@@ -411,31 +414,32 @@ theorem simProb_extAdv_seAlg_eq_zk (refuses : KeyRing B.PK N → ℕ → B.Msg �
     [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : (A.at keys).Aux)
     (ds : Fin Q → B.Coins) {SC : Type} [Fintype SC] [DecidableEq SC]
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (RelayStmt B 𝒫 adm n) (M.Response b) SC)
-    (Ext : CausalExtractor P τ X₀ WitK) (kq : ℕ) :
-    simProb (outEquiv k e) (extAdv Qs (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
-        (forgerWins A wit refuses pubOf keys Q a ds Psim Ext) =
+    (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (RelayStmt B 𝒫 adm n) (𝒫).Proof SC)
+    (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK) (kq : ℕ) :
+    simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
+        (forgerWins A wit refuses pubOf keys Q a ds Psim ext) =
       simLaw (outEquiv k e) (extRun (outEquiv k e) ((A.at keys).alg a)
           (simExtChallenger Psim Q) (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds)
           (zkExp (A.at keys) refuses pubOf (fun i => B.pk (keys i)) Q a ds Psim) (kq + Q * Psim.q)
           (zkDefault (A.at keys) refuses pubOf (fun i => B.pk (keys i)) Q a ds Psim)
           (fun _ => keyReply B keys))
-        {x | forgerWinsQ (wit := wit) (A.at keys) refuses pubOf keys Q a ds Psim Ext
+        {x | forgerWinsQ (wit := wit) (A.at keys) refuses pubOf keys Q a ds Psim ext
           (Quantum.AdaptiveIAlg.insertTabM ((A.at keys).alg a) (simExtChallenger Psim Q)
             (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds) (fun _ => keyReply B keys)
             claimOfOut x.1.out) x.2} := by
   rw [simProb_extAdv_seAlg_eq]
-  have hE : (⟨fun r => (simExtractionExpansion (seAlg A refuses pubOf keys Q a ds).toTPKindAlg
-      Psim Q Qs).next (Quantum.AdaptiveIAlg.insertTabM ((A.at keys).alg a)
+  have hE : (⟨fun r => (simExtractionExpansionFor (seAlg A refuses pubOf keys Q a ds).toTPKindAlg
+      Psim Q Ar.enc Ar.pad Ar.check.prog).next (Quantum.AdaptiveIAlg.insertTabM ((A.at keys).alg a)
         (simExtChallenger Psim Q) (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds)
         (fun _ => keyReply B keys) claimOfOut r)⟩ :
-      Expansion (Bits (queryBits k kN kS L)) (Out k e) (ExtReg ((A.at keys).alg a)
+      Expansion (Bits m) (Out k e) (ExtReg ((A.at keys).alg a)
         (simExtChallenger Psim Q) (MURequest (SignOracle.ring B) n) (MUResponse B.core))) =
       zkExp (A.at keys) refuses pubOf (fun i => B.pk (keys i)) Q a ds Psim := by
     unfold zkExp
     exact congrArg Expansion.mk (funext fun r =>
-      SPBCS.simExtractionExpansion_insertTabM_next_congr Qs ((A.at keys).alg a)
+      NARG.QROM.simExtractionExpansionFor_insertTabM_next_congr Ar.enc Ar.pad
+        Ar.check.prog ((A.at keys).alg a)
         (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds) _ _ claimOfOut Psim Q r)
   have hd : Quantum.AdaptiveIAlg.dropTabM ((A.at keys).alg a) (simExtChallenger Psim Q)
       (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds) (fun _ => keyReply B keys) claimOfOut
@@ -450,7 +454,7 @@ theorem simProb_extAdv_seAlg_eq_zk (refuses : KeyRing B.PK N → ℕ → B.Msg �
   rw [hE, ← hd]
   rfl
 
-omit [Nonempty B.BSig] [DecidableEq X₀] ert [Fintype R] [DecidableEq R] [Nonempty R] in
+omit [Nonempty B.BSig] [DecidableEq X₀] ert in
 /-- **Every multi-user request of the zero-knowledge forger is the dummy or a corruption among
 the adversary's first `Q` requests**: on every basis state of nonzero amplitude of the
 compressed-oracle simulation of the bridge at an adversary `𝒜` (against any replies `rep`), every
@@ -460,8 +464,8 @@ theorem zk_bridge_requests (𝒜 : ZAdv)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub)
     (pks : Fin n → B.PK) (Q : ℕ) (a : 𝒜.Aux) (ds : Fin Q → B.Coins) {SC : Type} [Fintype SC]
-    [DecidableEq SC] (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (RelayStmt B 𝒫 adm n) (M.Response b) SC) (kq : ℕ)
+    [DecidableEq SC] (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (RelayStmt B 𝒫 adm n) (𝒫).Proof SC) (kq : ℕ)
     (rep : ℕ → MURequest (SignOracle.ring B) n → Option (MUResponse B.core)) {bs}
     (hbs : simState (outEquiv k e) ((bridgeAlg (outEquiv k e) (𝒜.alg a)
       (simExtChallenger Psim Q) (seTwo B pks refuses pubOf ds) (.publicKey 0)
@@ -478,27 +482,23 @@ theorem zk_bridge_requests (𝒜 : ZAdv)
     _ _ rep bs hbs i q hi with h | ⟨j, r, hj, ho⟩
   · exact Or.inl h
   · right
-    cases r with
-    | corrupt i' =>
-      simp only [seTwo] at ho
-      split_ifs at ho with hc
-      cases ho
-      exact ⟨i', rfl, mem_take_requests_of_log _ j hj hc⟩
-    | sign s R m => simp [seTwo] at ho
-    | sideSign _ bm => exact bm.elim
+    -- the case analysis on the relay is `seTwo_outer_eq`, outside this statement's large context
+    obtain ⟨i', hr, hq', hc⟩ := seTwo_outer_eq B pks refuses pubOf ds ho
+    subst hr
+    exact ⟨i', hq', mem_take_requests_of_log _ j hj hc⟩
 
 /-! ### The readout of the multi-user forger -/
 
 /-- **A candidate forgery read from the extraction run's registers `r` and database `D`** at an
-adversary `𝒜` and the public keys `pks`: the decoding of the ring witness of a witness that `Ext`
+adversary `𝒜` and the public keys `pks`: the decoding of the ring witness of a witness that `ext`
 extracts for the forgery's statement; it verifies at every oracle, under the key of a user with no
 corruption among the first `Q` logged requests. -/
-def ZKCand (𝒜 : ZAdv) (Ext : CausalExtractor P τ X₀ WitK) (pks : Fin n → B.PK) (Q : ℕ)
+def ZKCand (𝒜 : ZAdv) (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK) (pks : Fin n → B.PK) (Q : ℕ)
     {a : 𝒜.Aux}
-    {C₁ : Challenger (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B 𝒫 adm n) (M.Response b)}
+    {C₁ : Challenger (Bits m) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof}
     (r : ExtReg (𝒜.alg a) C₁ (MURequest (SignOracle.ring B) n) (MUResponse B.core))
-    (D : DB (Bits (queryBits k kN kS L)) (Out k e)) (f : B.PK × B.BMsg × B.BSig) : Prop :=
-  ∃ w ∈ M.dbExtractBits Ext (stmt (outStmt (extForgery r))) D,
+    (D : DB (Bits m) (Out k e)) (f : B.PK × B.BMsg × B.BSig) : Prop :=
+  ∃ w ∈ ext (stmt (outStmt (extForgery r))) D,
     f ∈ decodeWit (outStmt (extForgery r)) (wit (outStmt (extForgery r)) w) ∧
     ∀ H, B.bverify H f.1 f.2.1 f.2.2 = true ∧
       ∃ i, pks i = f.1 ∧ UnforgeRequest.corrupt i ∉ (requests (GordieHowe.extLogs r)).take Q
@@ -513,22 +513,22 @@ abbrev forgeryStmt {Prf : Type} (o : KeyRing B.PK N × B.Msg × (B.Pub × Prf)) 
   ⟨o.1, o.2.1, o.2.2.1⟩
 
 /-- **The candidate forgeries read from the extraction run's registers `r` and database `D`**: the
-decodings of the ring witnesses (`wit`) of the witnesses that `Ext` extracts for the forgery's
-statement, in the order of `SPBCS.dbExtractBitsList`.
+decodings of the ring witnesses (`wit`) of the witnesses that `ext` extracts for the forgery's
+statement, in the order of `extL`.
 
-Running time: one run of `SPBCS.dbExtractBitsList`, then one application of `wit` and one decoding
+Running time: one run of `extL`, then one application of `wit` and one decoding
 per witness. This running time is argued here, not proved in Lean. -/
-def zkCands {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] {PS : ProofSystem (Bits (queryBits k kN kS L)) (XOut k e) (RingStmt B) (RingWit B) TPS}
-    (𝒜 : QueryBoundedAdversary (Bits (queryBits k kN kS L)) (XOut k e)
+def zkCands {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] {PS : ProofSystem (Bits m) (XOut k e) (RingStmt B) (RingWit B) TPS}
+    (𝒜 : QueryBoundedAdversary (Bits m) (XOut k e)
       (UnforgeRequest n (SideOracle.none (ofBase B PS adm)))
       (UnforgeResponse (SideOracle.none (ofBase B PS adm)))
       (KeyRing (RingScheme.PK (ofBase B PS adm)) N × RingScheme.Msg (ofBase B PS adm) ×
         RingScheme.Sig (ofBase B PS adm)) t)
-    (Ext : CausalExtractor P τ X₀ WitK) {a : 𝒜.Aux}
-    {C₁ : Challenger (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B PS adm n) (M.Response b)}
+    (extL : X₀ → DB (Bits m) (Out k e) → List WitK) {a : 𝒜.Aux}
+    {C₁ : Challenger (Bits m) (XOut k e) (RelayStmt B PS adm n) PS.Proof}
     (r : ExtReg (𝒜.alg a) C₁ (MURequest (SignOracle.ring B) n) (MUResponse B.core))
-    (D : DB (Bits (queryBits k kN kS L)) (Out k e)) : List (B.PK × B.BMsg × B.BSig) :=
-  (M.dbExtractBitsList Ext (stmt (forgeryStmt B (extForgery r))) D).filterMap fun w =>
+    (D : DB (Bits m) (Out k e)) : List (B.PK × B.BMsg × B.BSig) :=
+  (extL (stmt (forgeryStmt B (extForgery r))) D).filterMap fun w =>
     decodeWit (forgeryStmt B (extForgery r)) (wit (forgeryStmt B (extForgery r)) w)
 
 /-- **The test of a candidate forgery** at the public keys `pks`: it verifies at the zero oracle,
@@ -536,14 +536,14 @@ under the key of a user with no corruption among the first `Q` logged requests o
 
 Running time: one base verification, then at most `n` comparisons of keys and `n` searches of the
 first `Q` logged requests. This running time is argued here, not proved in Lean. -/
-def zkCandTest {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] {PS : ProofSystem (Bits (queryBits k kN kS L)) (XOut k e) (RingStmt B) (RingWit B) TPS}
-    (𝒜 : QueryBoundedAdversary (Bits (queryBits k kN kS L)) (XOut k e)
+def zkCandTest {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] {PS : ProofSystem (Bits m) (XOut k e) (RingStmt B) (RingWit B) TPS}
+    (𝒜 : QueryBoundedAdversary (Bits m) (XOut k e)
       (UnforgeRequest n (SideOracle.none (ofBase B PS adm)))
       (UnforgeResponse (SideOracle.none (ofBase B PS adm)))
       (KeyRing (RingScheme.PK (ofBase B PS adm)) N × RingScheme.Msg (ofBase B PS adm) ×
         RingScheme.Sig (ofBase B PS adm)) t)
     (pks : Fin n → B.PK) (Q : ℕ) {a : 𝒜.Aux}
-    {C₁ : Challenger (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B PS adm n) (M.Response b)}
+    {C₁ : Challenger (Bits m) (XOut k e) (RelayStmt B PS adm n) PS.Proof}
     (r : ExtReg (𝒜.alg a) C₁ (MURequest (SignOracle.ring B) n) (MUResponse B.core))
     (f : B.PK × B.BMsg × B.BSig) : Bool :=
   decide (B.bverify 0 f.1 f.2.1 f.2.2 = true ∧
@@ -554,69 +554,70 @@ def zkCandTest {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] {PS :
 
 Running time: that of `zkCands` and one run of `zkCandTest` per candidate. This running time is
 argued here, not proved in Lean. -/
-def zkReadout {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] {PS : ProofSystem (Bits (queryBits k kN kS L)) (XOut k e) (RingStmt B) (RingWit B) TPS}
-    (𝒜 : QueryBoundedAdversary (Bits (queryBits k kN kS L)) (XOut k e)
+def zkReadout {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] {PS : ProofSystem (Bits m) (XOut k e) (RingStmt B) (RingWit B) TPS}
+    (𝒜 : QueryBoundedAdversary (Bits m) (XOut k e)
       (UnforgeRequest n (SideOracle.none (ofBase B PS adm)))
       (UnforgeResponse (SideOracle.none (ofBase B PS adm)))
       (KeyRing (RingScheme.PK (ofBase B PS adm)) N × RingScheme.Msg (ofBase B PS adm) ×
         RingScheme.Sig (ofBase B PS adm)) t)
-    (Ext : CausalExtractor P τ X₀ WitK) (pks : Fin n → B.PK) (Q : ℕ) {a : 𝒜.Aux}
-    {C₁ : Challenger (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B PS adm n) (M.Response b)}
+    (extL : X₀ → DB (Bits m) (Out k e) → List WitK) (pks : Fin n → B.PK) (Q : ℕ) {a : 𝒜.Aux}
+    {C₁ : Challenger (Bits m) (XOut k e) (RelayStmt B PS adm n) PS.Proof}
     {kq : ℕ}
     (f₀ : B.PK × B.BMsg × B.BSig)
-    (o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e)
+    (o : BaseGame.Tuple (Bits m) (Out k e)
       (ExtReg (𝒜.alg a) C₁ (MURequest (SignOracle.ring B) n) (MUResponse B.core)) kq ×
-        DB (Bits (queryBits k kN kS L)) (Out k e)) : B.PK × B.BMsg × B.BSig :=
-  ((zkCands (stmt := stmt) (wit := wit) 𝒜 Ext o.1.out o.2).find?
+        DB (Bits m) (Out k e)) : B.PK × B.BMsg × B.BSig :=
+  ((zkCands (stmt := stmt) (wit := wit) 𝒜 extL o.1.out o.2).find?
     (zkCandTest 𝒜 pks Q o.1.out)).getD f₀
 
-omit [Nonempty B.BSig] ert [Fintype R] [DecidableEq R] [Nonempty R] [Nonempty TS.KeyCoins]
+omit [Nonempty B.BSig] ert [Nonempty TS.KeyCoins]
   [Fintype TS.Coins] [DecidableEq TS.Coins] [Nonempty TS.Coins] in
 /-- **The forger's win in the extraction run gives a candidate.** -/
 theorem zkCand_of_forgerWinsQ (𝒜 : ZAdv)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub)
     (keys : Fin n → B.KeyCoins) (Q : ℕ) (a : 𝒜.Aux) (ds : Fin Q → B.Coins) {SC : Type}
-    [Fintype SC] [DecidableEq SC] (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (RelayStmt B 𝒫 adm n) (M.Response b) SC) (Ext : CausalExtractor P τ X₀ WitK)
+    [Fintype SC] [DecidableEq SC] (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (RelayStmt B 𝒫 adm n) (𝒫).Proof SC) (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK)
     (r : ExtReg (𝒜.alg a) (simExtChallenger Psim Q) (MURequest (SignOracle.ring B) n)
-      (MUResponse B.core)) (D : DB (Bits (queryBits k kN kS L)) (Out k e))
-    (h : forgerWinsQ (wit := wit) 𝒜 refuses pubOf keys Q a ds Psim Ext
+      (MUResponse B.core)) (D : DB (Bits m) (Out k e))
+    (h : forgerWinsQ (wit := wit) 𝒜 refuses pubOf keys Q a ds Psim ext
       (Quantum.AdaptiveIAlg.insertTabM (𝒜.alg a) (simExtChallenger Psim Q)
         (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds) (fun _ => keyReply B keys)
         claimOfOut r) D) :
-    ∃ f, ZKCand (wit := wit) 𝒜 Ext (fun i => B.pk (keys i)) Q r D f := by
+    ∃ f, ZKCand (wit := wit) 𝒜 ext (fun i => B.pk (keys i)) Q r D f := by
   obtain ⟨w, hw, f, hf, hF⟩ := h
   refine ⟨f, w, hw, hf, fun H => ⟨(hF H).verify_eq, ?_⟩⟩
   obtain ⟨i, hi, hc, -⟩ := (hF H).exists_user
   exact ⟨i, hi, fun hm => hc (corrupted_corruptHist.2 hm)⟩
 
-omit [Nonempty B.BSig] [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty M.NIProof] ert [Fintype R]
-  [DecidableEq R] [Nonempty R] [Fintype TS.BSig] [DecidableEq TS.BSig] [Nonempty TS.KeyCoins]
+omit [Nonempty B.BSig] [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty Pf] ert
+  [Fintype TS.BSig] [DecidableEq TS.BSig] [Nonempty TS.KeyCoins]
   [Fintype TS.Coins] [DecidableEq TS.Coins] [Nonempty TS.Coins] in
 /-- **The readout is a forgery for the multi-user requests of the forger**: when there is a
 candidate, for multi-user requests `mrs` that are `publicKey 0` or corruptions among the first
 `Q` logged requests (`zk_bridge_requests`), the readout is a forgery of MU-EUF-CMA^corr for
 `mrs` at every oracle, for a base signer verifying without the oracle (`hB`). -/
-theorem forgesReq_zkReadout (𝒜 : ZAdv) (Ext : CausalExtractor P τ X₀ WitK)
+theorem forgesReq_zkReadout (𝒜 : ZAdv) (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK) (extL : X₀ → DB (Bits m) (Out k e) → List WitK)
+    (hext : ∀ x D, (extL x D : Multiset WitK) = ext x D)
     (keys : Fin n → B.KeyCoins) (Q : ℕ) {a : 𝒜.Aux}
-    {C₁ : Challenger (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B 𝒫 adm n) (M.Response b)}
+    {C₁ : Challenger (Bits m) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof}
     {kq : ℕ}
     (f₀ : B.PK × B.BMsg × B.BSig)
-    (o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e)
+    (o : BaseGame.Tuple (Bits m) (Out k e)
       (ExtReg (𝒜.alg a) C₁ (MURequest (SignOracle.ring B) n) (MUResponse B.core)) kq ×
-        DB (Bits (queryBits k kN kS L)) (Out k e))
-    (hc : ∃ f, ZKCand (wit := wit) 𝒜 Ext (fun i => B.pk (keys i)) Q o.1.out o.2 f)
+        DB (Bits m) (Out k e))
+    (hc : ∃ f, ZKCand (wit := wit) 𝒜 ext (fun i => B.pk (keys i)) Q o.1.out o.2 f)
     (mrs : List (MURequest (SignOracle.ring B) n))
     (hmrs : ∀ q ∈ mrs, q = .publicKey 0 ∨ ∃ i, q = .corrupt i ∧
       UnforgeRequest.corrupt i ∈ (requests (GordieHowe.extLogs o.1.out)).take Q)
-    (H : Bits (queryBits k kN kS L) → XOut k e) (hB : B.VerifiesWithoutOracle) :
+    (H : Bits m → XOut k e) (hB : B.VerifiesWithoutOracle) :
     ForgesReq keys H
-      (zkReadout (stmt := stmt) (wit := wit) 𝒜 Ext (fun i => B.pk (keys i)) Q f₀ o) mrs := by
+      (zkReadout (stmt := stmt) (wit := wit) 𝒜 extL (fun i => B.pk (keys i)) Q f₀ o) mrs := by
   obtain ⟨f, w, hw, hf, hF⟩ := hc
-  have hmem : f ∈ zkCands (stmt := stmt) (wit := wit) 𝒜 Ext o.1.out o.2 := by
+  have hmem : f ∈ zkCands (stmt := stmt) (wit := wit) 𝒜 extL o.1.out o.2 := by
     refine List.mem_filterMap.2 ⟨w, ?_, hf⟩
-    rw [← Multiset.mem_coe, coe_dbExtractBitsList]
+    rw [← Multiset.mem_coe, hext]
     exact hw
   have htf : zkCandTest 𝒜 (fun i => B.pk (keys i)) Q o.1.out f = true := by
     rw [zkCandTest, decide_eq_true_iff]
@@ -644,8 +645,8 @@ noncomputable def zkAux (Q : ℕ) (pks : Fin n → B.PK) :
   (A (pks, ())).aux.bind fun a => (PMF.uniformOfFintype (Fin Q → B.Coins)).map fun ds => (a, ds)
 
 omit ert [Fintype TS.BSig] [DecidableEq TS.BSig] [DecidableEq TS.Coins] [Nonempty B.Msg]
-  [Nonempty B.Pub] [Nonempty B.BSig] [Nonempty M.NIProof] [NeZero n] [DecidableEq X₀] [Fintype R]
-  [DecidableEq R] [Nonempty R] [Nonempty TS.KeyCoins] in
+  [Nonempty B.Pub] [Nonempty B.BSig] [Nonempty Pf] [NeZero n] [DecidableEq X₀]
+  [Nonempty TS.KeyCoins] in
 /-- **The auxiliary input is the product of the adversary's and the uniform coins.** -/
 theorem zkAux_apply (Q : ℕ) (pks : Fin n → B.PK) (p : (A (pks, ())).Aux × (Fin Q → B.Coins)) :
     zkAux B A Q pks p = (A (pks, ())).aux p.1 * PMF.uniformOfFintype (Fin Q → B.Coins) p.2 := by
@@ -668,29 +669,36 @@ public keys it draws the adversary's auxiliary input and signing coins (`zkAux`)
 compressed-oracle simulation of the bridge of the adversary's extraction run (through `seTwo`, the
 expansion `zkExp`, the default `zkDefault`) with its request points sent to the multi-user
 challenger, and outputs the candidate read from the output and the measured database
-(`zkReadout`). -/
+(`zkReadout`).
+
+Running time: that of `Signature.tableForger` (its paragraph) at the auxiliary law `zkAux` (the
+adversary's auxiliary input and `Q` signing coins), the adversary's algorithms, the
+simulation-extraction challenger of `Psim`, the relays `seTwo`, the expansion `zkExp` with `kq + Q ·
+Psim.q` queries, the default `zkDefault` and the readout `zkReadout`. The bound `0` on oracle
+queries is the result type's (`MUAdversary`). The local computation is argued here, not proved in
+Lean. -/
 noncomputable def zkForger (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop)
     [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (Q : ℕ) {SC : Type} [Fintype SC] [DecidableEq SC]
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (RelayStmt B 𝒫 adm n) (M.Response b) SC)
-    (Ext : CausalExtractor P τ X₀ WitK) (kq : ℕ) (f₀ : B.PK × B.BMsg × B.BSig) :
-    MUAdversary (SignOracle.ring B) n (OracleView.queriesOnly (Bits (queryBits k kN kS L))
+    (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (RelayStmt B 𝒫 adm n) (𝒫).Proof SC)
+    (extL : X₀ → DB (Bits m) (Out k e) → List WitK) (kq : ℕ) (f₀ : B.PK × B.BMsg × B.BSig) :
+    MUAdversary (SignOracle.ring B) n (OracleView.queriesOnly (Bits m)
       (XOut k e)) 0 :=
   tableForger (SignOracle.ring B) (outEquiv k e) (fun pks => (A (pks, ())).Aux × (Fin Q → B.Coins))
     (zkAux B A Q) (fun pks p => (A (pks, ())).alg p.1) (fun _ _ => simExtChallenger Psim Q)
     (fun pks p => seTwo B pks refuses pubOf p.2) (.publicKey 0)
     (fun pks p => zkExp (A (pks, ())) refuses pubOf pks Q p.1 p.2 Psim) (kq + Q * Psim.q)
     (fun pks p => zkDefault (A (pks, ())) refuses pubOf pks Q p.1 p.2 Psim)
-    (fun pks _ => zkReadout (stmt := stmt) (wit := wit) (A (pks, ())) Ext pks Q f₀)
+    (fun pks _ => zkReadout (stmt := stmt) (wit := wit) (A (pks, ())) extL pks Q f₀)
 
 /-- **The extraction-run sum at an adversary `𝒜`**: the average over the signing coins and the
 auxiliary input of the probability of the win in the extraction run of the table form. -/
 noncomputable def zkSum (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop)
     [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (keys : Fin n → B.KeyCoins) (Q : ℕ) {SC : Type} [Fintype SC]
-    [DecidableEq SC] (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (RelayStmt B 𝒫 adm n) (M.Response b) SC) (Ext : CausalExtractor P τ X₀ WitK) (kq : ℕ)
+    [DecidableEq SC] (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (RelayStmt B 𝒫 adm n) (𝒫).Proof SC) (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK) (kq : ℕ)
     (𝒜 : ZAdv) : ℝ≥0∞ :=
   ∑' ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds * ∑' a, 𝒜.aux a *
     simLaw (outEquiv k e) (extRun (outEquiv k e) (𝒜.alg a)
@@ -698,7 +706,7 @@ noncomputable def zkSum (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins 
         (zkExp 𝒜 refuses pubOf (fun i => B.pk (keys i)) Q a ds Psim) (kq + Q * Psim.q)
         (zkDefault 𝒜 refuses pubOf (fun i => B.pk (keys i)) Q a ds Psim)
         (fun _ => keyReply B keys))
-      {x | forgerWinsQ (wit := wit) 𝒜 refuses pubOf keys Q a ds Psim Ext
+      {x | forgerWinsQ (wit := wit) 𝒜 refuses pubOf keys Q a ds Psim ext
         (Quantum.AdaptiveIAlg.insertTabM (𝒜.alg a) (simExtChallenger Psim Q)
           (seTwo B (fun i => B.pk (keys i)) refuses pubOf ds) (fun _ => keyReply B keys)
           claimOfOut x.1.out) x.2}
@@ -709,7 +717,7 @@ section
 set_option allowUnsafeReducibility true in
 attribute [local irreducible] Quantum.extRun
 
-omit [Nonempty B.BSig] ert [Fintype R] [DecidableEq R] [Nonempty R] in
+omit [Nonempty B.BSig] ert in
 /-- **The zero-knowledge route's forger is a multi-user forger**: for a signing oracle without
 queries (`hB`), with `Q'` at least the bridge's request points (`hQ`) and the adversary's slots
 (`hslots`), the average over the key coins, the signing coins and the auxiliary input of the
@@ -719,9 +727,10 @@ theorem sum_simProb_extAdv_le_muEufProb (hB : B.OracleFree)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) (Q : ℕ)
     {SC : Type} [Fintype SC] [DecidableEq SC]
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (RelayStmt B 𝒫 adm n) (M.Response b) SC)
-    (Ext : CausalExtractor P τ X₀ WitK) (kq : ℕ) (f₀ : B.PK × B.BMsg × B.BSig) {Q' : ℕ}
+    (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (RelayStmt B 𝒫 adm n) (𝒫).Proof SC)
+    (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK)
+    (extL : X₀ → DB (Bits m) (Out k e) → List WitK) (hext : ∀ x D, (extL x D : Multiset WitK) = ext x D) (kq : ℕ) (f₀ : B.PK × B.BMsg × B.BSig) {Q' : ℕ}
     (hQ : ∀ pks (p : (A (pks, ())).Aux × (Fin Q → B.Coins)),
       (((((A (pks, ())).alg p.1).absorbTab (seTwo B pks refuses pubOf p.2)
         (tab₀ ((A (pks, ())).alg p.1))).toTPKindAlg.composeBothOut (simExtChallenger Psim Q)
@@ -729,9 +738,9 @@ theorem sum_simProb_extAdv_le_muEufProb (hB : B.OracleFree)
     (hslots : ∀ pks (a : (A (pks, ())).Aux), ((A (pks, ())).alg a).slots ≤ Q') :
     ∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys *
       ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds * ∑' a, (A.at keys).aux a *
-        simProb (outEquiv k e) (extAdv Qs (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
-          (forgerWins A wit refuses pubOf keys Q a ds Psim Ext) ≤
-      muEufProb (zkForger A (wit := wit) refuses pubOf Q Psim Ext kq f₀) Q' := by
+        simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
+          (forgerWins A wit refuses pubOf keys Q a ds Psim ext) ≤
+      muEufProb (zkForger A (wit := wit) refuses pubOf Q Psim extL kq f₀) Q' := by
   have htab : ∀ (keys : Fin n → B.KeyCoins) (p : (A (fun i => B.pk (keys i), ())).Aux ×
       (Fin Q → B.Coins)) (ω : Fin Q' → (SignOracle.ring B).Coins)
       (j : Fin ((A (fun i => B.pk (keys i), ())).alg p.1).slots)
@@ -757,35 +766,35 @@ theorem sum_simProb_extAdv_le_muEufProb (hB : B.OracleFree)
     (fun pks p => seTwo B pks refuses pubOf p.2) (.publicKey 0)
     (fun pks p => zkExp (A (pks, ())) refuses pubOf pks Q p.1 p.2 Psim) (kq + Q * Psim.q)
     (fun pks p => zkDefault (A (pks, ())) refuses pubOf pks Q p.1 p.2 Psim)
-    (fun pks _ => zkReadout (stmt := stmt) (wit := wit) (A (pks, ())) Ext pks Q f₀)
+    (fun pks _ => zkReadout (stmt := stmt) (wit := wit) (A (pks, ())) extL pks Q f₀)
     (SignOracle.noQuery_ring hB) (fun pks p => (A (pks, ())).tracePreserving p.1)
     (fun pks p => seTwo_outer_ne B pks refuses pubOf p.2) (fun _ _ h => by cases h) hQ
     (fun keys _ => fun _ => keyReply B keys) htab
     (fun keys p => {x | forgerWinsQ (wit := wit) (A (fun i => B.pk (keys i), ())) refuses pubOf
-      keys Q p.1 p.2 Psim Ext (Quantum.AdaptiveIAlg.insertTabM
+      keys Q p.1 p.2 Psim ext (Quantum.AdaptiveIAlg.insertTabM
         ((A (fun i => B.pk (keys i), ())).alg p.1) (simExtChallenger Psim Q)
         (seTwo B (fun i => B.pk (keys i)) refuses pubOf p.2) (fun _ => keyReply B keys)
         claimOfOut x.1.out) x.2})
-    (fun keys p H c bs hbs hW => forgesReq_zkReadout (A (fun i => B.pk (keys i), ())) Ext keys Q
+    (fun keys p H c bs hbs hW => forgesReq_zkReadout (A (fun i => B.pk (keys i), ())) ext extL hext keys Q
       f₀ _ (zkCand_of_forgerWinsQ (A (fun i => B.pk (keys i), ())) refuses pubOf keys Q p.1 p.2
-        Psim Ext _ _ hW) _
+        Psim ext _ _ hW) _
       (fun q hq => zk_bridge_requests (A (fun i => B.pk (keys i), ())) refuses pubOf _ Q p.1 p.2
         Psim _ _ hbs hq) H hB.verifiesWithoutOracle)
   refine le_trans (le_of_eq ?_) hT
   refine tsum_congr fun keys => congrArg _ ?_
   have h1 : ∑ ds, PMF.uniformOfFintype (Fin Q → B.Coins) ds * ∑' a, (A.at keys).aux a *
-      simProb (outEquiv k e) (extAdv Qs (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
-        (forgerWins A wit refuses pubOf keys Q a ds Psim Ext) =
-      zkSum (wit := wit) refuses pubOf keys Q Psim Ext kq (A.at keys) := by
+      simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlg A refuses pubOf keys Q a ds) Psim Q kq)
+        (forgerWins A wit refuses pubOf keys Q a ds Psim ext) =
+      zkSum (wit := wit) refuses pubOf keys Q Psim ext kq (A.at keys) := by
     rw [zkSum, ← tsum_fintype (L := .unconditional _)]
     refine tsum_congr fun ds => congrArg _ (tsum_congr fun a => congrArg _ ?_)
-    have h := simProb_extAdv_seAlg_eq_zk A (wit := wit) refuses pubOf keys Q a ds Psim Ext kq
+    have h := simProb_extAdv_seAlg_eq_zk A (wit := wit) refuses pubOf keys Q a ds Psim ext kq
     convert h using 1
   -- the public keys spelled at `BitStr` as in `sum_simLaw_extRun_le_muEufProb_tableForger`
-  have h2 : zkSum (wit := wit) refuses pubOf keys Q Psim Ext kq (A.at keys) =
-      zkSum (wit := wit) refuses pubOf keys Q Psim Ext kq
+  have h2 : zkSum (wit := wit) refuses pubOf keys Q Psim ext kq (A.at keys) =
+      zkSum (wit := wit) refuses pubOf keys Q Psim ext kq
         (A (fun i => @Signature.BaseScheme.pk _ (BitStr (Fin (k + e)) (Fin 8)) _ B.core (keys i), ())) :=
-    congrArg (zkSum (wit := wit) refuses pubOf keys Q Psim Ext kq) rfl
+    congrArg (zkSum (wit := wit) refuses pubOf keys Q Psim ext kq) rfl
   refine h1.trans (h2.trans ?_)
   rw [zkSum, ENNReal.tsum_prod']
   simp only [zkAux_apply, mul_assoc, ENNReal.tsum_mul_left]
@@ -794,228 +803,6 @@ theorem sum_simProb_extAdv_le_muEufProb (hB : B.OracleFree)
 end
 
 end ZK
-
-/-! ### The zero-knowledge route's term from MU-EUF-CMA^corr -/
-
-section ZKBound
-
-variable {k kN kS L e N n t : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [Fintype TS.PK]
-  [DecidableEq TS.PK]
-  [Fintype RMsg] [DecidableEq RMsg]
-  [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.KeyCoins]
-  [DecidableEq TS.KeyCoins]
-  {B : BaseSigner (Bits (queryBits k kN kS L)) (XOut k e) N TS RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ Wit₀ : Type} [DecidableEq X₀] {M : SPBCS Mg P X₀ k kN kS L e} {Λ : SiteLayout Mg} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] {E : (j : ι) → (M.comp j).Encoder}
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  {hb : M.FormatBounds Qs b b} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  {honest : Wit₀ → R → CausalProver P τ X₀} {stmt : RingStmt B → X₀} {check : RingStmt B → Bool}
-  {input : RingStmt B → RingWit B → Option Wit₀}
-  {adm : KeyRing B.PK N → Prop} [DecidablePred adm] {W' : Type} [Fintype W'] [DecidableEq W']
-  {fw : W' → Wit₀} {enc : RingStmt B → RelayWit B → Option W'}
-  {relH : Set (X₀ × Wit₀)} {WitK : Type} {rel : Set (X₀ × WitK)}
-  {wit : RingStmt B → WitK → RingWit B}
-  (A : InsiderAdversary (ofBase B (Ring.spbcsComapProofSystem M Λ E hb honest stmt check input)
-    adm) n (OracleView.queriesOnly (Bits (queryBits k kN kS L)) (XOut k e)) t)
-  [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] (ert : EmptyRingTest stmt)
-
-local notation "𝒫" => Ring.spbcsComapProofSystem M Λ E hb honest stmt check input
-
-local notation "ZAdv" => QueryBoundedAdversary (Bits (queryBits k kN kS L)) (XOut k e)
-  (UnforgeRequest n (SideOracle.none (ofBase B 𝒫 adm)))
-  (UnforgeResponse (SideOracle.none (ofBase B 𝒫 adm)))
-  (KeyRing (RingScheme.PK (ofBase B 𝒫 adm)) N × RingScheme.Msg (ofBase B 𝒫 adm) ×
-    RingScheme.Sig (ofBase B 𝒫 adm)) t
-
-variable (Λ hb honest stmt check input adm n) in
-/-- The simulator of `zkForgerSuccess`: the spBCS joint simulator `seSim` read at the statements of
-the relayed requests.
-
-Running time: that of `seSim` at the statement of the relayed request. This running time is
-argued here, not proved in Lean. -/
-abbrev zkPsim (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) :
-    NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) (RelayStmt B 𝒫 adm n)
-      (M.Response b) (SaltedCoins (FiatShamirSalt kS) (M.JointSimCoins VE.toViewRead Sim T)) :=
-  (seSim (ert := ert) (Λ := Λ) (hb := hb) (honest := honest) (stmt := stmt) (check := check) (input
-      := input)
-    VE pub Sim T).comap (stmt ∘ Prod.fst)
-
-variable (Λ hb honest stmt check input adm n) in
-/-- **The number of multi-user requests of the zero-knowledge forger** for `Q` requests and the
-schedule bound `S`, `w`, `P'` (`GameAdversary.ScheduleLE`): the bridge's request points
-`S · (q + w) + w · P' + kq + 1`, with `q` the simulator's queries per request and
-`kq = kqOf Mg nr b b + Q · q`. -/
-noncomputable def zkQ' (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) (Q S w P' : ℕ) : ℕ :=
-  S * ((zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T).q + w) + w * P' +
-    (kqOf Mg nr b b + Q * (zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim
-        T).q) + 1
-
-variable [Fintype TS.BSig] [DecidableEq TS.BSig] [Nonempty TS.KeyCoins] [Fintype TS.Coins]
-  [DecidableEq TS.Coins] [Nonempty TS.Coins]
-
-omit [Nonempty B.BSig] [Fintype R] [DecidableEq R] [Nonempty R] in
-/-- **The zero-knowledge route's term is bounded by MU-EUF-CMA^corr**: for an oracle-free base
-signer (`hB`) and an adversary with the schedule bound `S`, `w`, `P'` (`hS`), `zkForgerTerm` is at
-most the success probability of the explicit multi-user forger `zkForger` in MU-EUF-CMA^corr with
-the ring-aware signing oracle and `zkQ'` requests. -/
-theorem zkForgerTerm_le_muEufProb [NeZero n] [Nonempty M.NIProof] (hB : B.OracleFree)
-    (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
-    (pubOf : B.Coins → B.Pub)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) (Ext : CausalExtractor P τ X₀ WitK)
-    (Q : ℕ) (f₀ : B.PK × B.BMsg × B.BSig) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
-    zkForgerTerm (ert := ert) A wit refuses pubOf VE pub Sim T Ext Q ≤
-      muEufProb (zkForger A (wit := wit) refuses pubOf Q
-          (zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T) Ext (kqOf Mg nr b
-              b) f₀)
-        (zkQ' (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T Q S w P') := by
-  have hQ : ∀ pks (p : (A (pks, ())).Aux × (Fin Q → B.Coins)),
-      (((((A (pks, ())).alg p.1).absorbTab (seTwo B pks refuses pubOf p.2)
-        (tab₀ ((A (pks, ())).alg p.1))).toTPKindAlg.composeBothOut
-          (simExtChallenger (zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T)
-              Q) id).depth) +
-        (kqOf Mg nr b b + Q * (zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim
-            T).q) + 1 ≤
-        zkQ' (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T Q S w P' := by
-    intro pks p
-    erw [KindAlg.composeBothOut_depth]
-    rw [zkQ']
-    change ((A (pks, ())).alg p.1).slots *
-        ((zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T).q +
-          ((A (pks, ())).alg p.1).width) +
-      ((A (pks, ())).alg p.1).width * ((A (pks, ())).alg p.1).post + _ + 1 ≤ _
-    have h1 := hS.slots_le (pks, ()) p.1
-    have h2 := hS.width_le (pks, ()) p.1
-    have h3 := hS.post_le (pks, ()) p.1
-    have := Nat.mul_le_mul h1
-      (Nat.add_le_add_left h2 (zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim
-          T).q)
-    have := Nat.mul_le_mul h2 h3
-    omega
-  have hslots : ∀ pks (a : (A (pks, ())).Aux), ((A (pks, ())).alg a).slots ≤
-      zkQ' (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T Q S w P' := by
-    intro pks a
-    have h1 := hS.slots_le (pks, ()) a
-    have h2 := hS.width_le (pks, ()) a
-    have hw : 1 ≤ w := le_trans ((A (pks, ())).alg a).width_pos h2
-    rw [zkQ']
-    have : S ≤ S * ((zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T).q + w) :=
-      Nat.le_mul_of_pos_right _ (by omega)
-    omega
-  rw [zkForgerTerm, dif_pos ⟨inferInstance, inferInstance⟩]
-  have h := sum_simProb_extAdv_le_muEufProb A (wit := wit) hB refuses pubOf Q
-    (zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T) Ext (kqOf Mg nr b b) f₀ hQ
-    hslots
-  exact h
-
-/-- **BKM06 Definition 7 for the ring signature compiled by spBCS at a program's statements, from
-zero knowledge, simulation extraction and MU-EUF-CMA^corr**:
-`insiderForgeProb_le_zk` with `zkForgerTerm` bounded by the success probability of the explicit
-multi-user forger `zkForger` (`zkForgerTerm_le_muEufProb`), for an adversary with the schedule
-bound `S`, `w`, `P'` (`hS`) and `zkQ'` multi-user requests. The forger's multi-user requests are
-`publicKey 0` or corruptions among the adversary's first `Q` requests (`zk_bridge_requests`). -/
-theorem insiderForgeProb_le_zk_muEufProb_of [NeZero n] [Nonempty M.NIProof] [NeZero k]
-    (hB : B.OracleFree)
-    {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
-    {pubOf : B.Coins → B.Pub}
-    (hpub : B.PubOfCoins pubOf) (href : B.RefusalOfCoins refuses) {εc : ℝ≥0∞}
-    (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ)
-    {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound rel Vr Ext St ε)
-    (Q : ℕ) (f₀ : B.MUForgery) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
-    insiderForgeProb A Q ≤
-      muEufProb (zkForger A (wit := wit) refuses pubOf Q
-          (zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T) Ext (kqOf Mg nr b
-              b) f₀)
-        (zkQ' (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T Q S w P') +
-        ENNReal.ofReal (M.zkError δ t Q) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-          (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-        SPBCS.knowledgeError k e (kqOf Mg nr b b)
-          (t + Q * (ofBase B 𝒫 adm).q +
-            kqOf Mg nr b b) M.senc.digestsPerInput Mg.nJ (maxError ε) +
-        2 * Q * εc := by
-  refine (insiderForgeProb_le_zk (ert := ert) A hB hpub href hcorr hz VE pub Sim T hvzk hrbr
-      Q).trans ?_
-  gcongr
-  exact zkForgerTerm_le_muEufProb (ert := ert) A hB refuses pubOf VE pub Sim T Ext Q f₀ hS
-
-
-/-- **BKM06 Definition 7 from zero knowledge, simulation extraction and MU-EUF-CMA^corr, for a base
-signer whose refusals are bounded per key**: `insiderForgeProb_le_zk_refuseAt` with `zkForgerTerm`
-bounded by the success probability of the explicit multi-user forger `zkForger` at the empty refusal
-predicate (`zkForgerTerm_le_muEufProb`), for an adversary with the schedule bound `S`, `w`, `P'`
-(`hS`) and `zkQ'` multi-user requests. -/
-theorem insiderForgeProb_le_zk_muEufProb_refuseAt [NeZero n] [Nonempty M.NIProof] [NeZero k]
-    (hB : B.OracleFree)
-    {pubOf : B.Coins → B.Pub} (hpub : B.PubOfCoins pubOf) {ρ : ℝ≥0∞} (hρ : B.RefuseAtWithin adm ρ)
-    {εc : ℝ≥0∞}
-    (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ)
-    {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound rel Vr Ext St ε)
-    (Q : ℕ) (f₀ : B.PK × B.BMsg × B.BSig) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
-    insiderForgeProb A Q ≤
-      muEufProb (zkForger A (wit := wit) (fun _ _ _ _ => False) pubOf Q
-          (zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T) Ext (kqOf Mg nr b
-              b) f₀)
-        (zkQ' (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T Q S w P') +
-        ENNReal.ofReal (M.zkError δ t Q) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-          (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-        SPBCS.knowledgeError k e (kqOf Mg nr b b)
-          (t + Q * (ofBase B 𝒫 adm).q +
-            kqOf Mg nr b b) M.senc.digestsPerInput Mg.nJ (maxError ε) +
-        2 * Q * εc + Q * ρ := by
-  refine (insiderForgeProb_le_zk_refuseAt (ert := ert) A hB hpub hρ hcorr hz VE pub Sim T hvzk hrbr
-      Q).trans ?_
-  gcongr
-  exact zkForgerTerm_le_muEufProb (ert := ert) A hB (fun _ _ _ _ =>
-      False) pubOf VE pub Sim T Ext Q f₀ hS
-
-/-- **BKM06 Definition 7 from zero knowledge, simulation extraction and MU-EUF-CMA^corr, for a base
-signer whose refusal rate is bounded on average over the honest key coins**:
-`insiderForgeProb_le_zk_refuseAvg` with `zkForgerTerm` bounded by the success probability of the
-explicit multi-user forger `zkForger` at the empty refusal predicate (`zkForgerTerm_le_muEufProb`),
-for an adversary with the schedule bound `S`, `w`, `P'` (`hS`) and `zkQ'` multi-user requests. -/
-theorem insiderForgeProb_le_zk_muEufProb_refuseAvg_of [NeZero n] [Nonempty M.NIProof] [NeZero k]
-    (hB : B.OracleFree)
-    {pubOf : B.Coins → B.Pub} (hpub : B.PubOfCoins pubOf) {ρ : ℝ≥0∞} (hρ : B.RefuseAvgWithin adm ρ)
-    {εc : ℝ≥0∞}
-    (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : X₀ → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV relH honest pub Sim δ)
-    {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound rel Vr Ext St ε)
-    (Q : ℕ) (f₀ : B.PK × B.BMsg × B.BSig) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
-    insiderForgeProb A Q ≤
-      muEufProb (zkForger A (wit := wit) (fun _ _ _ _ => False) pubOf Q
-          (zkPsim (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T) Ext (kqOf Mg nr b
-              b) f₀)
-        (zkQ' (ert := ert) n Λ hb honest stmt check input adm VE pub Sim T Q S w P') +
-        ENNReal.ofReal (M.zkError δ t Q) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-          (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-        SPBCS.knowledgeError k e (kqOf Mg nr b b)
-          (t + Q * (ofBase B 𝒫 adm).q +
-            kqOf Mg nr b b) M.senc.digestsPerInput Mg.nJ (maxError ε) +
-        2 * Q * εc + Q * (n * ρ) := by
-  refine (insiderForgeProb_le_zk_refuseAvg (ert := ert) A hB hpub hρ hcorr hz VE pub Sim T hvzk hrbr
-      Q).trans ?_
-  gcongr
-  exact zkForgerTerm_le_muEufProb (ert := ert) A hB (fun _ _ _ _ =>
-      False) pubOf VE pub Sim T Ext Q f₀ hS
 
 /-! ### The zero-knowledge route's bundles and named objects -/
 
@@ -1037,232 +824,244 @@ instance _root_.GordieHowe.RingSignature.BaseSigner.instDecidableRefusalNoRefusa
 def _root_.GordieHowe.RingSignature.unitPub {C : Type} : C → Unit :=
   fun _ => ()
 
-variable (M E Qs honest relH) in
-/-- **An honest-verifier zero-knowledge simulator of the compiled argument** for `relH` at error
-`δ` (`IOP.CausalHVZK`, the paper's `def:zk` for composites): the view encoder, the joint simulator
-of the public part `pub` of a statement, and the preimage samplers of the challenge samplers.
-`Pub` and `pub` are parameters. -/
-structure _root_.GordieHowe.SPBCS.RingSimulator {Pub : Type} (pub : X₀ → Pub) (δ : NNReal) where
-  /-- The view encoder. -/
-  VE : M.ViewEncoder E Qs
-  /-- The joint simulator. -/
-  Sim : CausalJointSimulator VE.MV Pub
-  /-- The preimage samplers. -/
-  T : M.Preimages
-  /-- Honest-verifier zero knowledge at error `δ`. -/
-  hvzk : CausalHVZK VE.MV relH honest pub Sim δ
+/-! ### The zero-knowledge route's term from MU-EUF-CMA^corr -/
 
-variable (M E Qs honest relH rel stmt) in
-/-- **The proof-system side of the zero-knowledge route**: the zero-knowledge simulator
-`simulator`, a round-by-round extractor `extractor` for `rel`, the decided
-test of the statements of the empty ring at
-`stmt` (the route's simulator answers a request on the empty ring without reading it), and the
-forgery `forgery₀` the multi-user forger outputs where extraction fails. -/
-structure RingArgument {Pub : Type} (pub : X₀ → Pub) (δ : NNReal) where
-  /-- The zero-knowledge simulator. -/
-  simulator : SPBCS.RingSimulator M E Qs honest relH pub δ
-  /-- The round-by-round extractor. -/
-  extractor : GordieHowe.IOP.RBRKnowledgeExtractor rel Vr
-  /-- The test of the statements of the empty ring. -/
-  emptyTest : EmptyRingTest stmt
-  /-- The fallback forgery. -/
-  forgery₀ : B.MUForgery
+section ZKBound
 
-/-- **The multi-user forger of the zero-knowledge route** (`zkForger` at the simulator `zkPsim`
-of `G.simulator` with `G`'s test of the empty ring, the extractor `G.extractor.Ext` with
-the decoding `wit`, and
-the fallback `G.forgery₀`). -/
-noncomputable abbrev zkRouteForger [NeZero n] [Nonempty M.NIProof]
-    (wit : RingStmt B → WitK → RingWit B) {Pub : Type}
-    {pub : X₀ → Pub} {δ : NNReal} (G : RingArgument M E Qs honest stmt relH rel pub δ)
+variable {m k e N n t : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [Fintype TS.PK]
+  [DecidableEq TS.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype TS.Pub] [DecidableEq TS.Pub]
+  [Fintype TS.KeyCoins] [DecidableEq TS.KeyCoins]
+  {B : BaseSigner (Bits m) (XOut k e) N TS RMsg}
+  {Qy X₀ Inp Proof Pf Coins : Type} [DecidableEq X₀] [Fintype Proof] [DecidableEq Proof]
+  [Fintype Coins] [DecidableEq Coins] [Nonempty Coins]
+  {Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins}
+  {dec : ∀ h, DecidablePred (Ar.verifier.Accepted h)}
+  {stmt : RingStmt B → X₀} {check : RingStmt B → Bool} {input : RingStmt B → RingWit B → Option Inp}
+  {adm : KeyRing B.PK N → Prop} [DecidablePred adm] {W' : Type} [Fintype W'] [DecidableEq W']
+  {fw : W' → Inp} {enc : RingStmt B → RelayWit B → Option W'}
+  {relH : Set (X₀ × Inp)} {WitK : Type} {rel : Set (X₀ × WitK)}
+  {wit : RingStmt B → WitK → RingWit B}
+
+-- `set_option hygiene false`: the notation names the section variables `Ar`, `dec`, …
+set_option hygiene false in
+local notation "𝒫" => NARG.QROM.Argument.ringProofSystem Ar dec stmt check input
+
+/-- **The simulator of the zero-knowledge route's forger**: the simulator `Sim` aborting with `p₀`
+on the statements of the empty ring (`NARG.Simulator.abortOn` at the test `ert.isNil`), read at the
+statements of the relayed requests.
+
+Running time: that of `Sim` at the statement of the relayed request, and one run of the test
+`ert.isNil`. This running time is argued here, not proved in Lean. -/
+abbrev zkPsim (ert : EmptyRingTest stmt) {SC : Type} [Fintype SC] [DecidableEq SC]
+    (Sim : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC) (p₀ : Option Proof) :
+    NARG.Simulator (Bits m) (XOut k e) (RelayStmt B 𝒫 adm n) (𝒫).Proof SC :=
+  (Sim.abortOn ert.isNil p₀).comap (stmt ∘ Prod.fst)
+
+/-- **The number of multi-user requests of the zero-knowledge forger** of the adversary `A` for `Q`
+requests and the schedule bound `S`, `w`, `P'` (`GameAdversary.ScheduleLE`): the bridge's request
+points `S · (q + w) + w · P' + kq + 1`, with `q` the queries of the simulator `zkPsim ert Sim p₀` per
+request and `kq` the argument's verifier's queries plus `Q · q`. The adversary argument fixes the
+proof system and is otherwise not read. -/
+def zkQ' (_A : InsiderAdversary (ofBase B 𝒫 adm) n (OracleView.queriesOnly (Bits m) (XOut k e)) t)
+    (ert : EmptyRingTest stmt) {SC : Type} [Fintype SC] [DecidableEq SC]
+    (Sim : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC) (p₀ : Option Proof)
+    (Q S w P' : ℕ) : ℕ :=
+  S * ((zkPsim (n := n) (adm := adm) (dec := dec) (check := check) (input := input) ert Sim p₀).q +
+    w) + w * P' +
+    (Ar.verifier.kq +
+      Q * (zkPsim (n := n) (adm := adm) (dec := dec) (check := check) (input := input) ert Sim
+        p₀).q) + 1
+
+variable [Fintype TS.BSig] [DecidableEq TS.BSig] [Nonempty TS.KeyCoins] [Fintype TS.Coins]
+  [DecidableEq TS.Coins] [Nonempty TS.Coins]
+
+variable (A : InsiderAdversary (ofBase B 𝒫 adm) n (OracleView.queriesOnly (Bits m) (XOut k e)) t)
+  [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig] (ert : EmptyRingTest stmt)
+
+omit [Nonempty B.BSig] [DecidableEq X₀] in
+/-- **The zero-knowledge route's term is bounded by MU-EUF-CMA^corr**: for an oracle-free base
+signer (`hB`), an adversary with the schedule bound `S`, `w`, `P'` (`hS`), and a list form `extL`
+of the database extractor `ext` (`hext`), `zkForgerTerm` is at most the success probability of the
+explicit multi-user forger `zkForger` in MU-EUF-CMA^corr with the ring-aware signing oracle and
+`zkQ'` requests. -/
+theorem zkForgerTerm_le_muEufProb [NeZero n] [Nonempty Pf] [DecidableEq X₀] (hB : B.OracleFree)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
-    (pubOf : B.Coins → B.Pub) (Q : ℕ) :
-    MUAdversary (SignOracle.ring B) n (OracleView.queriesOnly (Bits (queryBits k kN kS L))
-      (XOut k e)) 0 :=
-  zkForger A (wit := wit) refuses pubOf Q
-    (zkPsim (ert := G.emptyTest) n Λ hb honest stmt check input adm G.simulator.VE pub
-      G.simulator.Sim G.simulator.T)
-    G.extractor.Ext (kqOf Mg nr b b) G.forgery₀
+    (pubOf : B.Coins → B.Pub) {SC : Type} [Fintype SC] [DecidableEq SC]
+    (Sim : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC) (p₀ : Option Proof)
+    (ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK)
+    (extL : X₀ → DB (Bits m) (Out k e) → List WitK)
+    (hext : ∀ x D, (extL x D : Multiset WitK) = ext x D)
+    (Q : ℕ) (f₀ : B.PK × B.BMsg × B.BSig) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
+    zkForgerTerm A ert wit refuses pubOf Sim p₀ ext Q ≤
+      muEufProb (zkForger A (wit := wit) refuses pubOf Q (zkPsim ert Sim p₀) extL Ar.verifier.kq f₀)
+        (zkQ' A ert Sim p₀ Q S w P') := by
+  have hQ : ∀ pks (p : (A (pks, ())).Aux × (Fin Q → B.Coins)),
+      (((((A (pks, ())).alg p.1).absorbTab (seTwo B pks refuses pubOf p.2)
+        (tab₀ ((A (pks, ())).alg p.1))).toTPKindAlg.composeBothOut
+          (simExtChallenger (zkPsim ert Sim p₀) Q) id).depth) +
+        (Ar.verifier.kq + Q * (zkPsim (n := n) (adm := adm) (dec := dec) (check := check)
+          (input := input) ert Sim p₀).q) + 1 ≤
+        zkQ' A ert Sim p₀ Q S w P' := by
+    intro pks p
+    erw [KindAlg.composeBothOut_depth]
+    rw [zkQ']
+    change ((A (pks, ())).alg p.1).slots *
+        ((zkPsim (n := n) (adm := adm) (dec := dec) (check := check) (input := input) ert Sim
+          p₀).q + ((A (pks, ())).alg p.1).width) +
+      ((A (pks, ())).alg p.1).width * ((A (pks, ())).alg p.1).post + _ + 1 ≤ _
+    have h1 := hS.slots_le (pks, ()) p.1
+    have h2 := hS.width_le (pks, ()) p.1
+    have h3 := hS.post_le (pks, ()) p.1
+    have := Nat.mul_le_mul h1
+      (Nat.add_le_add_left h2 (zkPsim (n := n) (adm := adm) (dec := dec) (check := check)
+        (input := input) ert Sim p₀).q)
+    have := Nat.mul_le_mul h2 h3
+    omega
+  have hslots : ∀ pks (a : (A (pks, ())).Aux), ((A (pks, ())).alg a).slots ≤
+      zkQ' A ert Sim p₀ Q S w P' := by
+    intro pks a
+    have h1 := hS.slots_le (pks, ()) a
+    have h2 := hS.width_le (pks, ()) a
+    have hw : 1 ≤ w := le_trans ((A (pks, ())).alg a).width_pos h2
+    rw [zkQ']
+    have : S ≤ S * ((zkPsim (n := n) (adm := adm) (dec := dec) (check := check) (input := input)
+        ert Sim p₀).q + w) :=
+      Nat.le_mul_of_pos_right _ (by omega)
+    omega
+  rw [zkForgerTerm, dif_pos ⟨inferInstance, inferInstance⟩]
+  exact sum_simProb_extAdv_le_muEufProb A (wit := wit) hB refuses pubOf Q (zkPsim ert Sim p₀) ext
+    extL hext Ar.verifier.kq f₀ hQ hslots
 
-/-- **The multi-user requests of the zero-knowledge route's forger** (`zkQ'`). The adversary
-argument fixes the proof system and the query budget and is otherwise not read. -/
-noncomputable abbrev zkRouteRequests [NeZero n] [Nonempty M.NIProof]
-    (_A : InsiderAdversary
-      (ofBase B (Ring.spbcsComapProofSystem M Λ E hb honest stmt check input) adm) n
-      (OracleView.queriesOnly (Bits (queryBits k kN kS L)) (XOut k e)) t)
-    {Pub : Type} {pub : X₀ → Pub} {δ : NNReal}
-    (G : RingArgument M E Qs honest stmt relH rel pub δ) (Q S w P' : ℕ) : ℕ :=
-  zkQ' (ert := G.emptyTest) n Λ hb honest stmt check input adm G.simulator.VE pub
-    G.simulator.Sim G.simulator.T Q S w P'
-
-/-- **The zero-knowledge error of the route** (`SPBCS.zkError` at `t` queries and `Q`
-requests). -/
-noncomputable abbrev ringZkError (M : SPBCS Mg P X₀ k kN kS L e) (δ : NNReal) (t Q : ℕ) : ENNReal :=
-  ENNReal.ofReal (M.zkError δ t Q)
-
-/-- **The simulation-extraction error of the route** (`SPBCS.simExtractionError` at the joint
-simulator's query count, the extractor's largest error, the adversary's query budget `t` and `Q`
-requests). The adversary argument fixes the proof system and the query budget and is otherwise not
-read. -/
-noncomputable abbrev ringSimExtError [NeZero n] [Nonempty M.NIProof]
-    (_A : InsiderAdversary
-      (ofBase B (Ring.spbcsComapProofSystem M Λ E hb honest stmt check input) adm) n
-      (OracleView.queriesOnly (Bits (queryBits k kN kS L)) (XOut k e)) t)
-    {Pub : Type} {pub : X₀ → Pub} {δ : NNReal}
-    (G : RingArgument M E Qs honest stmt relH rel pub δ) (Q : ℕ) : ENNReal :=
-  M.simExtractionError (kqOf Mg nr b b) (maxError G.extractor.ε)
-    (M.niJointSimulatorProg Λ G.simulator.VE.toViewRead b pub G.simulator.Sim G.simulator.T).q t Q
-
-omit [Nonempty B.BSig] in
-/-- **BKM06 Definition 7 for the ring signature compiled by spBCS at a program's statements, from
-zero knowledge, simulation extraction and MU-EUF-CMA^corr** (`insiderForgeProb_le_zk_muEufProb_of`
-over the route's bundle `G`): the forgery probability is at most the success probability of the
-multi-user forger `zkRouteForger` with `zkRouteRequests` requests, the zero-knowledge and
-simulation-extraction errors, spBCS's knowledge error at `t + Q · q` queries (`SPBCS.ksError`) and
-`2 Q εc`, for an adversary with the schedule bound `S`, `w`, `P'` (`hS`). -/
-@[headline]
-theorem insiderForgeProb_le_zk_muEufProb [NeZero n] [Nonempty M.NIProof] [NeZero k]
+omit [DecidableEq X₀] in
+/-- **BKM06 Definition 7 for the ring signature of an argument read at a statement map, from zero
+knowledge, simulation extraction and MU-EUF-CMA^corr, at the properties it reads**:
+`insiderForgeProb_le_zk` with `zkForgerTerm` bounded by the success probability of the explicit
+multi-user forger `zkForger` (`zkForgerTerm_le_muEufProb`), for an adversary with the schedule bound
+`S`, `w`, `P'` (`hS`) and `zkQ'` multi-user requests, and a list form `extL` of the database
+extractor (`hext`). The forger's multi-user requests are `publicKey 0` or corruptions among the
+adversary's first `Q` requests (`zk_bridge_requests`). -/
+theorem insiderForgeProb_le_zk_muEufProb_of [NeZero n] [Nonempty Pf] [DecidableEq X₀]
     (hB : B.OracleFree)
     {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
     {pubOf : B.Coins → B.Pub}
-    (hpub : B.PubOfCoins pubOf) (href : B.RefusalOfCoins refuses) {εc : ENNReal}
+    (hpub : B.PubOfCoins pubOf) (href : B.RefusalOfCoins refuses) {εc : ℝ≥0∞}
     (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    {Pub : Type} {pub : X₀ → Pub} {δ : NNReal} (G : RingArgument M E Qs honest stmt relH rel pub δ)
-    (Q : ℕ) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
+    (hcov : Ar.CheckCovers) {SC : Type} [Fintype SC] [DecidableEq SC]
+    {Sim : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {εzk : ℕ → ℕ → ℝ}
+    (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH Sim εzk) {p₀ : Option Proof}
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {εse : ℕ → ℕ → ℝ≥0∞}
+    (hse : Ar.SimExtractable rel ext (Sim.abortOn ert.isNil p₀) εse) {β : ℕ → ℝ≥0∞}
+    (K : Ar.verifier.KnowledgeBound rel ext β)
+    (extL : X₀ → DB (Bits m) (Out k e) → List WitK)
+    (hext : ∀ x D, (extL x D : Multiset WitK) = ext x D)
+    (Q : ℕ) (f₀ : B.MUForgery) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
     insiderForgeProb A Q ≤
-      muEufProb (zkRouteForger A wit G refuses pubOf Q) (zkRouteRequests A G Q S w P') +
-        ringZkError M δ t Q + ringSimExtError A G Q +
-        M.ksError b b G.extractor.ε (t + Q * (ofBase B 𝒫 adm).q) + 2 * Q * εc := by
-  have : Nonempty B.BSig := ⟨G.forgery₀.2.2⟩
-  have h := insiderForgeProb_le_zk_muEufProb_of (ert := G.emptyTest) A hB hpub href hcorr
-    hz G.simulator.VE
-    pub G.simulator.Sim G.simulator.T G.simulator.hvzk G.extractor.sound Q G.forgery₀ hS
-  refine h.trans_eq ?_
-  rfl
+      muEufProb (zkForger A (wit := wit) refuses pubOf Q (zkPsim ert Sim p₀) extL Ar.verifier.kq f₀)
+        (zkQ' A ert Sim p₀ Q S w P') +
+        ENNReal.ofReal (εzk t Q) + εse t Q +
+        Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq) +
+        2 * Q * εc := by
+  refine (insiderForgeProb_le_zk A ert hB hpub href hcorr hz hcov hzk hse K Q).trans ?_
+  gcongr
+  exact zkForgerTerm_le_muEufProb A ert hB refuses pubOf Sim p₀ ext extL hext Q f₀ hS
 
-omit [Nonempty B.BSig] in
+omit [DecidableEq X₀] in
+/-- **BKM06 Definition 7 from zero knowledge, simulation extraction and MU-EUF-CMA^corr, for a base
+signer whose refusal rate is bounded on average over the honest key coins, at the properties it
+reads**: `insiderForgeProb_le_zk_refuseAvg` with `zkForgerTerm` bounded by the success probability
+of the explicit multi-user forger `zkForger` at the empty refusal predicate
+(`zkForgerTerm_le_muEufProb`), for an adversary with the schedule bound `S`, `w`, `P'` (`hS`) and
+`zkQ'` multi-user requests. -/
+theorem insiderForgeProb_le_zk_muEufProb_refuseAvg_of [NeZero n] [Nonempty Pf] [DecidableEq X₀]
+    (hB : B.OracleFree)
+    {pubOf : B.Coins → B.Pub} (hpub : B.PubOfCoins pubOf) {ρ : ℝ≥0∞} (hρ : B.RefuseAvgWithin adm ρ)
+    {εc : ℝ≥0∞}
+    (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
+    (hcov : Ar.CheckCovers) {SC : Type} [Fintype SC] [DecidableEq SC]
+    {Sim : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {εzk : ℕ → ℕ → ℝ}
+    (hzk : Ar.ZeroKnowledge (PMF.uniformOfFintype Coins) relH Sim εzk) {p₀ : Option Proof}
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {εse : ℕ → ℕ → ℝ≥0∞}
+    (hse : Ar.SimExtractable rel ext (Sim.abortOn ert.isNil p₀) εse) {β : ℕ → ℝ≥0∞}
+    (K : Ar.verifier.KnowledgeBound rel ext β)
+    (extL : X₀ → DB (Bits m) (Out k e) → List WitK)
+    (hext : ∀ x D, (extL x D : Multiset WitK) = ext x D)
+    (Q : ℕ) (f₀ : B.MUForgery) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
+    insiderForgeProb A Q ≤
+      muEufProb (zkForger A (wit := wit) B.noRefusal pubOf Q (zkPsim ert Sim p₀) extL
+          Ar.verifier.kq f₀)
+        (zkQ' A ert Sim p₀ Q S w P') +
+        ENNReal.ofReal (εzk t Q) + εse t Q +
+        Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq) +
+        2 * Q * εc + Q * (n * ρ) := by
+  refine (insiderForgeProb_le_zk_refuseAvg A ert hB hpub hρ hcorr hz hcov hzk hse K Q).trans ?_
+  gcongr
+  exact zkForgerTerm_le_muEufProb A ert hB B.noRefusal pubOf Sim p₀ ext extL hext Q f₀ hS
+
+omit [DecidableEq X₀] in
+/-- **BKM06 Definition 7 for the ring signature of an argument read at a statement map, from zero
+knowledge, simulation extraction and MU-EUF-CMA^corr**: for an oracle-free base signer (`hB`) whose
+public value and refusals are functions of the signing coins (`hpub`, `href`) with correctness
+error `εc` (`hcorr`), an argument `Ar` with the properties `facts` (`RingArgumentFacts`: its
+verifier's acceptance implies its claim check's; everlasting zero knowledge for `relH` with the
+simulator `Sim` at `εzk`; simulation-sound extractability for `rel` with the database extractor
+`ext` at `Sim` aborting with `p₀` on the statements of the empty ring, at `εse`; a knowledge bound
+of its verifier at `β`), the ring signature reading ring statements through `stmt`, `check` and
+`input` under the hypotheses `hz` (`ZKRingHyps`), a list form `extL` of `ext` (`hext`), and an
+adversary with the schedule bound `S`, `w`, `P'` (`hS`): the forgery probability is at most the
+success probability of the multi-user forger `zkForger` with `zkQ'` requests, plus `εzk t Q`,
+`εse t Q`, the knowledge error at `t + Q · q + kq` queries and `2 Q εc`. -/
+@[headline]
+theorem insiderForgeProb_le_zk_muEufProb [NeZero n] [Nonempty Pf] [DecidableEq X₀]
+    (hB : B.OracleFree)
+    {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
+    {pubOf : B.Coins → B.Pub}
+    (hpub : B.PubOfCoins pubOf) (href : B.RefusalOfCoins refuses) {εc : ℝ≥0∞}
+    (hcorr : B.CorrectWithin εc) (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
+    {SC : Type} [Fintype SC] [DecidableEq SC]
+    {Sim : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {p₀ : Option Proof}
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {εc' : ℕ → ℝ≥0∞} {εzk : ℕ → ℕ → ℝ}
+    {εse : ℕ → ℕ → ℝ≥0∞} {β : ℕ → ℝ≥0∞} {εwi : ℕ → ℝ}
+    (facts : NARG.QROM.RingArgumentFacts Ar rel relH Sim ert.isNil p₀ ext εc' εzk εse β εwi)
+    (extL : X₀ → DB (Bits m) (Out k e) → List WitK)
+    (hext : ∀ x D, (extL x D : Multiset WitK) = ext x D)
+    (Q : ℕ) (f₀ : B.MUForgery) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
+    insiderForgeProb A Q ≤
+      muEufProb (zkForger A (wit := wit) refuses pubOf Q (zkPsim ert Sim p₀) extL Ar.verifier.kq f₀)
+        (zkQ' A ert Sim p₀ Q S w P') +
+        ENNReal.ofReal (εzk t Q) + εse t Q +
+        Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq) +
+        2 * Q * εc :=
+  insiderForgeProb_le_zk_muEufProb_of A ert hB hpub href hcorr hz facts.covers facts.zk facts.se
+    facts.knowledge.some extL hext Q f₀ hS
+
+omit [DecidableEq X₀] in
 /-- **BKM06 Definition 7 from zero knowledge, simulation extraction and MU-EUF-CMA^corr, for a
 base signer whose refusals are bounded on average over the key coins**
-(`insiderForgeProb_le_zk_muEufProb_refuseAvg_of` over the route's bundle `G`): the multi-user
+(`insiderForgeProb_le_zk_muEufProb_refuseAvg_of` over the properties `facts`): the multi-user
 forger at the empty refusal predicate (`BaseSigner.noRefusal`), at the cost `Q · n · ρ`. -/
-theorem insiderForgeProb_le_zk_muEufProb_refuseAvg [NeZero n] [Nonempty M.NIProof] [NeZero k]
-    (hB : B.OracleFree) {pubOf : B.Coins → B.Pub} (hpub : B.PubOfCoins pubOf) {ρ : ENNReal}
-    (hρ : B.RefuseAvgWithin adm ρ) {εc : ENNReal} (hcorr : B.CorrectWithin εc)
+theorem insiderForgeProb_le_zk_muEufProb_refuseAvg [NeZero n] [Nonempty Pf] [DecidableEq X₀]
+    (hB : B.OracleFree) {pubOf : B.Coins → B.Pub} (hpub : B.PubOfCoins pubOf) {ρ : ℝ≥0∞}
+    (hρ : B.RefuseAvgWithin adm ρ) {εc : ℝ≥0∞} (hcorr : B.CorrectWithin εc)
     (hz : ZKRingHyps B adm stmt check input fw enc relH rel wit)
-    {Pub : Type} {pub : X₀ → Pub} {δ : NNReal} (G : RingArgument M E Qs honest stmt relH rel pub δ)
-    (Q : ℕ) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
+    {SC : Type} [Fintype SC] [DecidableEq SC]
+    {Sim : NARG.Simulator (Bits m) (XOut k e) X₀ (Option Proof) SC} {p₀ : Option Proof}
+    {ext : X₀ → DB (Bits m) (Out k e) → Multiset WitK} {εc' : ℕ → ℝ≥0∞} {εzk : ℕ → ℕ → ℝ}
+    {εse : ℕ → ℕ → ℝ≥0∞} {β : ℕ → ℝ≥0∞} {εwi : ℕ → ℝ}
+    (facts : NARG.QROM.RingArgumentFacts Ar rel relH Sim ert.isNil p₀ ext εc' εzk εse β εwi)
+    (extL : X₀ → DB (Bits m) (Out k e) → List WitK)
+    (hext : ∀ x D, (extL x D : Multiset WitK) = ext x D)
+    (Q : ℕ) (f₀ : B.MUForgery) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
     insiderForgeProb A Q ≤
-      muEufProb (zkRouteForger A wit G B.noRefusal pubOf Q) (zkRouteRequests A G Q S w P') +
-        ringZkError M δ t Q + ringSimExtError A G Q +
-        M.ksError b b G.extractor.ε (t + Q * (ofBase B 𝒫 adm).q) + 2 * Q * εc + Q * (n * ρ) := by
-  have : Nonempty B.BSig := ⟨G.forgery₀.2.2⟩
-  have h := insiderForgeProb_le_zk_muEufProb_refuseAvg_of (ert := G.emptyTest) A hB hpub hρ hcorr hz
-    G.simulator.VE pub G.simulator.Sim G.simulator.T G.simulator.hvzk G.extractor.sound Q
-    G.forgery₀ hS
-  refine h.trans_eq ?_
-  rfl
+      muEufProb (zkForger A (wit := wit) B.noRefusal pubOf Q (zkPsim ert Sim p₀) extL
+          Ar.verifier.kq f₀)
+        (zkQ' A ert Sim p₀ Q S w P') +
+        ENNReal.ofReal (εzk t Q) + εse t Q +
+        Ar.verifier.knowledgeError β (t + Q * (ofBase B 𝒫 adm).q + Ar.verifier.kq) +
+        2 * Q * εc + Q * (n * ρ) :=
+  insiderForgeProb_le_zk_muEufProb_refuseAvg_of A ert hB hpub hρ hcorr hz facts.covers facts.zk
+    facts.se facts.knowledge.some extL hext Q f₀ hS
 
 end ZKBound
-
-/-! ### The identity reading -/
-
-section Identity
-
-variable {k kN kS L e N n t : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type}
-  {B : BaseSigner (Bits (queryBits k kN kS L)) (XOut k e) N TS RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {M : SPBCS Mg P (RingStmt B) k kN kS L e} {Λ : SiteLayout Mg} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] {E : (j : ι) → (M.comp j).Encoder}
-  {Vr : RingStmt B → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  {hb : M.FormatBounds Qs b b} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  {honest : RingWit B → R → CausalProver P τ (RingStmt B)}
-  {adm : KeyRing B.PK N → Prop} [DecidablePred adm]
-  [Nonempty B.Msg] [Nonempty B.Pub] [Nonempty B.BSig]
-
-variable [Fintype TS.PK] [DecidableEq TS.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype TS.BSig]
-  [DecidableEq TS.BSig] [Fintype TS.Pub] [DecidableEq TS.Pub] [Fintype TS.KeyCoins]
-  [DecidableEq TS.KeyCoins] [Nonempty TS.KeyCoins] [Fintype TS.Coins] [DecidableEq TS.Coins]
-  [Nonempty TS.Coins]
-
-/-- **BKM06 Definition 7 for the ring signature compiled by spBCS (`spbcsProofSystem`), from zero
-knowledge, simulation extraction and MU-EUF-CMA^corr**: `insiderForgeProb_le_zk_muEufProb` at the
-identity reading of ring statements (`zkRingHyps_id`), the composite over ring statements
-honest-verifier zero knowledge and round-by-round knowledge sound for the ring relation, for an
-adversary with the schedule bound `S`, `w`, `P'` (`hS`) and `zkQ'` multi-user requests. The forger's
-multi-user requests are `publicKey 0` or corruptions among the adversary's first `Q` requests
-(`zk_bridge_requests`). -/
-theorem insiderForgeProb_le_zk_muEufProb_spbcs_of [NeZero n] [Nonempty M.NIProof] [NeZero k]
-    (hB : B.OracleFree)
-    {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
-    {pubOf : B.Coins → B.Pub}
-    (hpub : B.PubOfCoins pubOf) (href : B.RefusalOfCoins refuses) {εc : ENNReal}
-    (hcorr : B.CorrectWithin εc) (VE : M.ViewEncoder E Qs) {Pub : Type} (pub : RingStmt B → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {δ : NNReal}
-    (hvzk : CausalHVZK VE.MV (ringRel B adm 0) honest pub Sim δ)
-    {Ext : CausalExtractor P τ (RingStmt B) (RingWit B)} {St : CausalStateFn P τ (RingStmt B)}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound (ringRel B adm 0) Vr Ext St ε)
-    (A : InsiderAdversary (ofBase B (Ring.spbcsProofSystem M Λ E hb honest) adm) n
-      (OracleView.queriesOnly (Bits (queryBits k kN kS L)) (XOut k e)) t) (Q : ℕ)
-    (f₀ : B.MUForgery) {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
-    insiderForgeProb A Q ≤
-      muEufProb (zkForger (stmt := id) (check := fun _ => true) (input := fun _ w => some w) A
-          (wit := fun _ w => w) refuses pubOf Q
-          (zkPsim (ert := EmptyRingTest.self) n Λ hb honest id (fun _ => true) (fun _ w => some w)
-              adm VE pub Sim T) Ext
-          (kqOf Mg nr b b) f₀)
-        (zkQ' (ert := EmptyRingTest.self) n Λ hb honest id (fun _ => true) (fun _ w => some w) adm
-            VE pub Sim T Q S w P') +
-        ENNReal.ofReal (M.zkError δ t Q) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε)
-          (M.niJointSimulatorProg Λ VE.toViewRead b pub Sim T).q t Q +
-        SPBCS.knowledgeError k e (kqOf Mg nr b b)
-          (t + Q * (ofBase B (Ring.spbcsProofSystem M Λ E hb honest) adm).q + kqOf Mg nr b b)
-          M.senc.digestsPerInput Mg.nJ (maxError ε) +
-        2 * Q * εc :=
-  insiderForgeProb_le_zk_muEufProb_of (ert := EmptyRingTest.self) (stmt := id)
-    (check := fun _ => true)
-    (input := fun _ w => some w) A hB hpub href hcorr (zkRingHyps_id B adm) VE pub Sim T hvzk
-    hrbr Q f₀ hS
-
-omit [Nonempty B.BSig] in
-/-- **BKM06 Definition 7 for the ring signature compiled by spBCS (`spbcsProofSystem`), from zero
-knowledge, simulation extraction and MU-EUF-CMA^corr** (`insiderForgeProb_le_zk_muEufProb_of`
-at the identity reading of ring statements, `zkRingHyps_id`, over the route's bundle
-`G`): the forgery probability
-is at most the success probability of the multi-user forger `zkRouteForger` with
-`zkRouteRequests` requests, the zero-knowledge and simulation-extraction errors, spBCS's knowledge
-error at `t + Q · q` queries (`SPBCS.ksError`) and `2 Q εc`, for an adversary with the schedule
-bound `S`, `w`, `P'` (`hS`). -/
-theorem insiderForgeProb_le_zk_muEufProb_spbcs [NeZero n] [Nonempty M.NIProof] [NeZero k]
-    (hB : B.OracleFree)
-    {refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop} [B.DecidableRefusal refuses]
-    {pubOf : B.Coins → B.Pub}
-    (hpub : B.PubOfCoins pubOf) (href : B.RefusalOfCoins refuses) {εc : ENNReal}
-    (hcorr : B.CorrectWithin εc) {Pub : Type} {pub : RingStmt B → Pub} {δ : NNReal}
-    (G : RingArgument M E Qs honest id (ringRel B adm 0) (ringRel B adm 0) pub δ)
-    (A : InsiderAdversary (ofBase B (Ring.spbcsProofSystem M Λ E hb honest) adm) n
-      (OracleView.queriesOnly (Bits (queryBits k kN kS L)) (XOut k e)) t) (Q : ℕ)
-    {S w P' : ℕ} (hS : GameAdversary.ScheduleLE A S w P') :
-    insiderForgeProb A Q ≤
-      muEufProb (zkRouteForger (check := fun _ => true) (input := fun _ w => some w) A
-          (fun _ w => w) G refuses pubOf Q)
-        (zkRouteRequests (check := fun _ => true) (input := fun _ w => some w) A G Q S w P') +
-        ringZkError M δ t Q +
-        ringSimExtError (check := fun _ => true) (input := fun _ w => some w) A G Q +
-        M.ksError b b G.extractor.ε
-          (t + Q * (ofBase B (Ring.spbcsProofSystem M Λ E hb honest) adm).q) +
-        2 * Q * εc := by
-  have : Nonempty B.BSig := ⟨G.forgery₀.2.2⟩
-  have h := insiderForgeProb_le_zk_muEufProb_of (ert := G.emptyTest) (stmt := id)
-    (check := fun _ => true) (input := fun _ w => some w) A hB hpub href hcorr
-    (zkRingHyps_id B adm) G.simulator.VE pub G.simulator.Sim G.simulator.T
-    G.simulator.hvzk G.extractor.sound Q G.forgery₀ hS
-  refine h.trans_eq ?_
-  rfl
-
-end Identity
 
 end RingSignature.Insider
 

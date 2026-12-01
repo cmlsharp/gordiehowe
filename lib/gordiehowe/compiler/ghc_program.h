@@ -88,6 +88,7 @@ inline void write_gen(Bytes &out, const ir::Certificates::Gen &g) {
     case G::kLowDigit: out.nat(10); out.nat(g.a); out.nat(g.b); break;
     case G::kLateHist: out.nat(11); out.nat(g.a); out.nat(g.b); break;
     case G::kSpecC: out.nat(12); out.nat(g.a); break;
+    case G::kCarry: out.nat(13); out.nat(g.a); break;
     default: throw Error("unknown program generator");
   }
 }
@@ -128,6 +129,15 @@ inline void write_cstep(Bytes &out, const ir::Certificates::CStep &s) {
     case S::kFieldRow: out.ctor(12); break;
     case S::kTwoTail: out.ctor(13); out.nat(s.id); out.nat(s.slot); break;
     case S::kSpecC: out.ctor(14); out.nat(s.id); break;
+    case S::kModularRow:
+      out.ctor(15); out.nat(s.id);
+      switch (s.modular_role) {
+        case S::kRows: out.ctor(0); break;
+        case S::kCarryBool: out.ctor(1); break;
+        case S::kModularH: out.ctor(2); break;
+        default: throw Error("unknown completeness modular role");
+      }
+      break;
     default: throw Error("unknown completeness step");
   }
 }

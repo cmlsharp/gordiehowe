@@ -130,50 +130,51 @@ theorem logupItem_zero (hM : ir.DerivModel I primeNodes)
     (hC : ir.CircuitFieldOk I c ar cd.chr) (hE : ir.EmitTableOk (cd.env ar) cd.table)
     (hAr : (cd.env ar).ArithOk (I (ir.circField c)).decode) (hcf : ir.chalFieldsB = true)
     {e : ir.Env I} {val : ℕ → (I (ir.circField c)).K}
-    {k t g : ℕ} {lc : LogupCert} {as : List Assert}
+    {k t g : ℕ} {w : Option ℕ} {lc : LogupCert} {as : List Assert}
     (hT : ∀ m < cd.table.size, (cd.table.get m).cut = true →
       ir.WiresOk c (cd.env ar) cd.table (ir.reader e)
         (cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val) m)
     (hw : ∀ b a T' : ℕ,
-      (ir.circuit c).inputs[b]? = some (InputBlock.realizationPub (.weights t) a T') →
+      (ir.circuit c).inputs[b]? = some (InputBlock.realizationPub (.weights t w) a T') →
       1 ≤ a → a + T' ≤ (ir.circuit c).publicInputs → ∀ j < T',
         cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val (a + j) =
-        ((castElt (e.chal (ir.alphaOf t) 0) : (I (ir.circField c)).K) - j)⁻¹)
-    (hg : okB (ir.logupGuardE c ar cd k t g lc as) = true)
+        ((castElt (e.chal (ir.copyChal t w) 0) : (I (ir.circField c)).K) - j)⁻¹)
+    (hg : okB (ir.logupGuardE c ar cd k t g w lc as) = true)
     (hc : ∀ q ∈ ir.logupCuts c cd t g lc,
       q.1.val (I (ir.circField c)).decode
         (cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val) =
       q.2.eval (I (ir.circField c)).decode
         (cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val))
-    (hH : ir.LogupHoldsAt (ir.reader e) t g) :
+    (hH : ir.LogupHoldsAt (ir.reader e) t g w) :
     (logupItem cd lc as).2.2.eval (I (ir.circField c)).decode
       (cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val) = 0 := by
-  set α : (I (ir.circField c)).K := castElt (e.chal (ir.alphaOf t) 0) with hαdef
-  have hα : ∀ u < ir.values.length, (ir.value u).kind = .challenge (ir.alphaOf t) →
+  set α : (I (ir.circField c)).K := castElt (e.chal (ir.copyChal t w) 0) with hαdef
+  have hα : ∀ u < ir.values.length, (ir.value u).kind = .challenge (ir.copyChal t w) →
       ir.valueField u = ir.circField c → castElt (ir.reader e u 0) = α :=
     fun u hu hk _ => castElt_reader_challenge hcf e hu hk
   simp only [logupGuardE, okB_seqE, okB_guardE, Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq,
     Nat.ble_eq, List.all_eq_true] at hg
-  obtain ⟨⟨⟨⟨ht, hgc⟩, hrr⟩, hcf'⟩, hal, ⟨hnl, hnd⟩, ⟨hhl, hhd⟩, hwt, ⟨hdl, htr⟩, has⟩ := hg
+  obtain ⟨⟨⟨⟨⟨ht, hgc⟩, hrr⟩, hcf'⟩, -⟩, hal, ⟨hnl, hnd⟩, ⟨hhl, hhd⟩, hwt, ⟨hdl, htr⟩, has⟩ := hg
   set V := cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val with hV
   set κ := (I (ir.circField c)).decode with hκ
   have h0 : κ 0 = 0 := hC.hom.zero
   have hn1 : κ cd.neg1 = -1 := hAr.neg1
   have h1 : κ 1 = 1 := hC.hom.one
-  obtain ⟨hαw, uα, huα, hkα⟩ : (wireAt cd.table lc.alpha 0).val κ V = α ∧
-      ∃ u, u < ir.values.length ∧ (ir.value u).kind = .challenge (ir.alphaOf t) := by
+  obtain ⟨hαw, ⟨uα, huα, hkα⟩, hcc⟩ : (wireAt cd.table lc.alpha 0).val κ V = α ∧
+      (∃ u, u < ir.values.length ∧ (ir.value u).kind = .challenge (ir.copyChal t w)) ∧
+        ir.chalField (ir.copyChal t w) = ir.circField c := by
     obtain ⟨⟨⟨hak, hacut⟩, halen⟩, hm⟩ := hal
     split at hm
     · rename_i u _ _
       simp only [Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq] at hm
       obtain ⟨⟨⟨hu, hf⟩, heq⟩, hk⟩ := hm
-      have hku : (ir.value u).kind = .challenge (ir.alphaOf t) := by
+      have hku : (ir.value u).kind = .challenge (ir.copyChal t w) := by
         split at hk
         · rename_i j hj
           rw [hj, Nat.eq_of_beq_eq_true hk]
         · cases hk
       rw [wire_val_of_eqB hM hE hT hak hacut heq halen, evalE_leaf]
-      exact ⟨hα u hu hku hf, u, hu, hku⟩
+      exact ⟨hα u hu hku hf, ⟨u, hu, hku⟩, (valueField_of_chalFieldsB hcf hu hku).symm.trans hf⟩
     · cases hm
   have hN := needleCoords_vals hM hE hT hnl (fun p hp => by
     obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hnd p hp
@@ -195,11 +196,12 @@ theorem logupItem_zero (hM : ir.DerivModel I primeNodes)
   rw [hleaf, ← FractionTree.balanced_eq_fold] at hroot
   obtain ⟨hwb, hwm⟩ := hwt
   split at hwm
-  · rename_i t' a n hblk
+  · rename_i t' w' a n hblk
     simp only [Bool.and_eq_true, Nat.beq_eq, Nat.ble_eq] at hwm
-    obtain ⟨⟨⟨rfl, rfl⟩, ha⟩, hapub⟩ := hwm
+    obtain ⟨⟨⟨⟨rfl, hww⟩, rfl⟩, ha⟩, hapub⟩ := hwm
+    rw [beq_iff_eq.1 hww] at hblk
     have hbi : (ir.circuit c).inputs[lc.weights]? =
-        some (InputBlock.realizationPub (.weights t') a (ir.tableSize t')) := by
+        some (InputBlock.realizationPub (.weights t' w) a (ir.tableSize t')) := by
       rw [List.getD_eq_getElem _ _ hwb] at hblk
       rw [List.getElem?_eq_getElem hwb, hblk]
     have hwV := hw _ a _ hbi ha hapub
@@ -238,10 +240,10 @@ theorem logupItem_zero (hM : ir.DerivModel I primeNodes)
       rw [hv] at hH
       have hp := List.find?_some hv
       have hvl : v < ir.values.length := List.mem_range.1 (List.mem_of_find?_eq_some hv)
-      have hk : (ir.value v).kind = .challenge (ir.alphaOf t') := by
+      have hk : (ir.value v).kind = .challenge (ir.copyChal t' w) := by
         revert hp
         cases (ir.value v).kind <;> simp
-      have hαv := hα v hvl hk ((valueField_of_chalFieldsB hcf hvl hk).trans hcf')
+      have hαv := hα v hvl hk ((valueField_of_chalFieldsB hcf hvl hk).trans hcc)
       obtain ⟨T', hrows⟩ : ∃ T', (ir.table t').rows = .range T' := by
         unfold rangeRowsB at hrr
         split at hrr
@@ -296,15 +298,18 @@ theorem macHItem_zero (hM : ir.DerivModel I primeNodes)
     · rename_i r _ _
       simp only [Bool.and_eq_true] at hpwn
       obtain ⟨hpeq, hpB⟩ := hpwn
-      obtain ⟨v, hv, hvf⟩ := chalNode_of_powersB hcf hpB
-      have hkf : ir.chalField real.key = real.macField := chalField_of_powersB hpB
+      obtain ⟨v, hv, hvf⟩ := chalNode_of_macWeightsB hcf hpB
+      have hkf : ir.chalField real.key = real.macField := chalField_of_macWeightsB hpB
       rw [hhp, hv] at hH
       simp only at hH
       have ho := hM.wf.refsOrdered
-      have hβ : (castElt (ir.reader e v 0) : (I real.macField).K) =
-          castElt (e.chal real.key 0) := by
+      have hκ : (real.keys.keyVec real.chunks fun i =>
+          (castElt (ir.reader e v i) : (I real.macField).K)) = ir.macKeyVec e real := by
+        unfold macKeyVec macKeyCoords
+        congr 1
+        funext i
         rw [castElt_eq_castElt_of_eq hkf, ir.reader_chalNode e hv hvf]
-      rw [hβ] at hH
+      rw [hκ] at hH
       have hdF : ir.domainField dx < ir.fields.length := by
         rw [hdx]
         show ir.circField c < _
@@ -317,13 +322,17 @@ theorem macHItem_zero (hM : ir.DerivModel I primeNodes)
         omega
       have hpx := padsTo_of_zeroPadB ho hM.registered hM.lawful
         (fun _ _ hk i => reader_of_constant e hk i) hdF hc0 hbtz
-      rw [← macHHoldsAt_of_padsTo hpx] at hH
-      have hrp : ∀ j < real.chunks, (castElt (ir.reader e r j) : (I real.macField).K) =
-          (castElt (e.chal real.key 0) : (I real.macField).K) ^ (j + 1) :=
-        fun j hj => reader_powers hM.lawful e hmfl (by omega) hpB hj
-      unfold MacHHoldsAt macChunkH at hH
+      unfold MacHHoldsAt macHostedSum at hH
+      simp only [← macChunkH_of_padsTo hpx] at hH
+      have hrp : ∀ j : Fin real.chunks, (castElt (ir.reader e r j) : (I real.macField).K) =
+          ir.macKeyVec e real j := reader_macWeights hM.lawful e hmfl (by omega) hpB
+      unfold macChunkH at hH
       subst hdx
-      generalize real.macField = mf at hmf hrp hH ⊢
+      revert hrp hH
+      generalize ir.macKeyVec e real = ρ
+      revert ρ
+      generalize real.macField = mf at hmf ⊢
+      intro ρ hrp hH
       subst hmf
       have hw : ∀ m < cd.table.size, (cd.table.get m).cut = true → ∀ i < (cd.table.get m).len,
           (wireAt cd.table m i).val (I (ir.circField c)).decode
@@ -383,11 +392,11 @@ theorem macHItem_zero (hM : ir.DerivModel I primeNodes)
               (cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val) *
             (wireAt cd.table mc.powers j).val (I (ir.circField c)).decode
               (cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val) =
-          ∑ j : Fin real.chunks, castElt (e.chal real.key 0) ^ ((j : ℕ) + 1) *
+          ∑ j : Fin real.chunks, ρ j *
             ∑ i : Fin real.width, (I (ir.circField c)).decode 2 ^ (i : ℕ) *
               castElt (ir.evalPad (ir.reader e) (ir.circuit c).domain
                 (cd.table.print (cd.env ar) mc.bits) (j * real.width + i)) :=
-        Finset.sum_congr rfl fun j _ => by rw [hchunk j j.2, hpw' j j.2, hrp j j.2, mul_comm]
+        Finset.sum_congr rfl fun j _ => by rw [hchunk j j.2, hpw' j j.2, hrp j, mul_comm]
       have hn1 : (I (ir.circField c)).decode cd.neg1 = -1 := hAr.neg1
       rw [← htw, ← hS] at hH
       simp only [macHItem, TE.eval, teW_eval, sumL_eval hC.hom.zero, List.map_map, hn1,
@@ -520,8 +529,9 @@ theorem exists_entry_of_assert (h : ir.headerB c ar cd = true) {n : ℕ} (hn : n
   exact ⟨k, hk, a, by rwa [List.getD_eq_getElem _ _ hk], rfl, h0⟩
 
 /-- **A range LogUp entry's guards fix one assertion pair.** -/
-theorem logupGuardE_asserts {k t g : ℕ} {lc : GKR.Rel.LogupCert} {as : List Assert}
-    (h : okB (ir.logupGuardE c ar cd k t g lc as) = true) : as.length = 1 := by
+theorem logupGuardE_asserts {k t g : ℕ} {w : Option ℕ} {lc : GKR.Rel.LogupCert}
+    {as : List Assert} (h : okB (ir.logupGuardE c ar cd k t g w lc as) = true) :
+    as.length = 1 := by
   simp only [logupGuardE, okB_seqE, okB_guardE, Bool.and_eq_true, Nat.beq_eq] at h
   exact h.2.2.2.2.2.2
 
@@ -676,14 +686,14 @@ theorem circuitAccepts_of_circuitCertB (hM : ir.DerivModel I primeNodes)
         macHCutsT_eq] at hs
       rw [← relOk_eq_okB] at hs
       have hcs := relOk_cuts_sound hC.hom hone hs
-      have hw : ∀ (t b a' T' : ℕ),
-          (ir.circuit c).inputs[b]? = some (InputBlock.realizationPub (.weights t) a' T') →
+      have hw : ∀ (t : ℕ) (w : Option ℕ) (b a' T' : ℕ),
+          (ir.circuit c).inputs[b]? = some (InputBlock.realizationPub (.weights t w) a' T') →
           1 ≤ a' → a' + T' ≤ (ir.circuit c).publicInputs → ∀ j < T',
             cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode)
               (vecRead (ir.circuitInput I c x r a (d := d))) (a' + j) =
-            ((castElt ((ir.layoutEnv I x (ir.bindAsg a) r).chal (ir.alphaOf t) 0) :
+            ((castElt ((ir.layoutEnv I x (ir.bindAsg a) r).chal (ir.copyChal t w) 0) :
               (I (ir.circField c)).K) - j)⁻¹ := by
-        intro t b a' T' hb ha hT' j hj
+        intro t w b a' T' hb ha hT' j hj
         have hq : a' + j < (ir.circuit c).publicInputs := by omega
         have hqi : a' + j < (ir.circuit c).inputCount := lt_of_lt_of_le hq hL.pubLe
         rw [hval _ hqi, vecRead_circuitInput_pub hL hfit hq, publicInput_weights hL hb hj]
@@ -734,7 +744,7 @@ theorem circuitAccepts_of_circuitCertB (hM : ir.DerivModel I primeNodes)
       | pred p => cases f <;> intro _ hfam <;> simp [okB] at hfam
       | realization rc =>
         cases rc with
-        | logup t g =>
+        | logup t g w =>
           cases f with
           | logup lc =>
             intro hHe hfam _ hcs
@@ -745,7 +755,7 @@ theorem circuitAccepts_of_circuitCertB (hM : ir.DerivModel I primeNodes)
             simp only [Bool.and_eq_true, List.all_eq_true] at hrel
             have h1 := logupGuardE_asserts hg
             have hz := logupItem_zero hM hC hF.table hAr hF.chal (val := vecRead _) hT
-              (hw t) hg hcs hHe
+              (hw t w) hg hcs hHe
             obtain ⟨a1, ha1⟩ := List.length_eq_one_iff.1 h1
             rw [ha1, List.mem_singleton] at has0
             subst has0

@@ -85,7 +85,7 @@ theorem sum_prod_ite_mem (a b : ι → ℝ) :
 
 /-- **The Poisson-binomial weight of a set of successes** `S`:
 `∏_{i ∈ S} p_i · ∏_{i ∉ S} (1 - p_i)`, the summand of `poissonBinomialCdf`. -/
-noncomputable def poissonBinomialWeight (p : ι → ℝ) (S : Finset ι) : ℝ :=
+def poissonBinomialWeight (p : ι → ℝ) (S : Finset ι) : ℝ :=
   ∏ i, if i ∈ S then p i else 1 - p i
 
 /-- The Poisson-binomial CDF is the total weight of the sets of at most `ω` successes. -/

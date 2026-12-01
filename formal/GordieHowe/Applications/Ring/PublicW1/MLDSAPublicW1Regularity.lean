@@ -73,7 +73,7 @@ open scoped BigOperators ENNReal
 namespace GordieHowe.Ring.MLDSAW1
 
 open _root_.MLDSA _root_.MLDSA.Concrete GordieHowe.MLDSA GordieHowe.MLDSA.Spec
-  GordieHowe.MLDSA.Regularity PMF IOP GordieHowe.SPBCS GordieHowe.QROM
+  GordieHowe.MLDSA.Regularity PMF IOP GordieHowe.QROM
 open LatticeCrypto TransformOps
 
 attribute [local instance] concreteNTTRingOps
@@ -103,7 +103,7 @@ variable {p}
 /-- **The primitives with `SampleInBall` and `ExpandS` random oracles**: `SampleInBall = G_B`
 onto the challenge set `B_τ` and `ExpandS = G_S` onto the coefficient arrays of `η`-bounded
 secrets (`secretOfCoeffs`). -/
-noncomputable abbrev oraclePrimitives (GB : CommitHashBytes p → ChallengeBall p.tau)
+abbrev oraclePrimitives (GB : CommitHashBytes p → ChallengeBall p.tau)
     (GS : _root_.MLDSA.Bytes 64 → SecretCoeffs p) : Primitives p :=
   concreteWithSampleInBallExpandS p (fun c => (GB c).1) fun rhoPrime => secretOfCoeffs (GS rhoPrime)
 
@@ -128,10 +128,7 @@ section Ideal
 
 variable {p : Params} [NeZero (bucketCount p)] [Nonempty (MaskBox p)] {Msg : Type} [Fintype Msg]
   [DecidableEq Msg] {N : ℕ} {βmin : ℚ≥0} {reps tol : ℕ}
-  {k kN kS L e : ℕ} {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)}
-  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  [∀ j i, Nonempty ((P j).Challenge i)] {n Q : ℕ}
+  {k kN kS L e : ℕ} {n Q : ℕ}
 
 omit [NeZero (bucketCount p)] [Nonempty (MaskBox p)] in
 /-- **The signing laws at `concreteWithSampleInBallExpandS`** for `SampleInBall` of challenge

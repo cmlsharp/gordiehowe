@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.RSA2048.Goldilocks2.Msg2KiB.ROMParams.Da
 public import GordieHowe.Language.ProgramCheck
 
 import all GordieHoweCerts.Generated.RSA2048.Goldilocks2.Msg2KiB.ROMParams.Program
-import all GordieHoweCerts.Generated.RSA2048.Goldilocks2.Msg2KiB.ROMParams.Plan
+import all GordieHoweCerts.Generated.RSA2048.Goldilocks2.Msg2KiB.ROMParams.Params
 @[expose] public section
 
 /-!

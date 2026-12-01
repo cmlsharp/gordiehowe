@@ -316,6 +316,50 @@ theorem length_trace_roundsProg :
     List.mem_toFinset.2 (SPTerm.mem_leaves p)
   rw [hF, Finset.mul_sum]
 
+variable (M x π) in
+/-- **The rounds program makes two queries per round of every leaf and one per branch on every
+branch.** -/
+theorem depth_roundsProg [Nonempty (Out k e)] :
+    (M.roundsProg x π).Depth (2 * ∑ q : t.Leaf, n q.label + Fintype.card Mg.Site) := by
+  classical
+  let cost : Mg.Obs → ℕ := fun o => match o with
+    | .leaf p => 2 * n p.label
+    | .sink _ => 1
+  have hstep : ∀ o st, (M.step x π o st).Depth (cost o) := by
+    intro o st
+    cases o with
+    | leaf p =>
+      have h1 : (M.leafProg x π st.chains st.finals p).Depth (2 * n p.label) :=
+        ComponentModel.depth_chainProg _ _ _ _ _ _
+      exact h1.bind (m := 0) (f := fun r => (GordieHowe.OracleProg.pure
+        (⟨Function.update st.chains p r.1, st.finals, Function.update st.answers p r.2⟩ :
+          M.RState))) fun _ => .pure _ 0
+    | sink s =>
+      exact (GordieHowe.OracleProg.Depth.query _ _ 0 fun _ => .pure _ 0).bind (m := 0)
+        (f := fun d => (GordieHowe.OracleProg.pure
+          (⟨st.chains, Function.update st.finals s d, st.answers⟩ : M.RState))) fun _ => .pure _ 0
+  have hproc : ∀ (l : List Mg.Obs) st, (M.process x π l st).Depth (l.map cost).sum := by
+    intro l
+    induction l with
+    | nil => intro st; exact .pure _ _
+    | cons o l ih =>
+      intro st
+      rw [List.map_cons, List.sum_cons]
+      exact (hstep o st).bind fun st' => ih st'
+  have hsum :
+      ((obsOrder Mg).map cost).sum = 2 * ∑ q : t.Leaf, n q.label + Fintype.card Mg.Site := by
+    have h0 := Classical.arbitrary (Query k kN kS L → Out k e)
+    have hl := M.length_trace_roundsProg x π h0
+    rw [trace_roundsProg, List.length_flatMap] at hl
+    rw [← hl]
+    congr 1
+    refine List.map_congr_left fun o _ => ?_
+    cases o with
+    | leaf p => exact (ComponentModel.length_trace_chainProg _ _ _ _ h0 _ _).symm
+    | sink s => rfl
+  rw [← hsum]
+  exact hproc _ _
+
 end Run
 
 /-! ### The verifier's queries -/

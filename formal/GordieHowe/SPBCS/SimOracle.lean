@@ -93,36 +93,30 @@ variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
 
 section Control
 
-variable {ksA : KindShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)} (A : KindAlg ksA (Claim X M.NIProof))
-  (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC) (Q : ℕ)
+variable {R Pf : Type} [Fintype R] [DecidableEq R]
+  {ksA : KindShape (Bits (queryBits k kN kS L)) (XOut k e) X' R} (A : KindAlg ksA (Claim X Pf))
+  (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC) (Q : ℕ)
   {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) {K : ℕ}
 
-/-- **The control of the extraction at `slots` slots**: the adversary's output and the challenger's
-registers. -/
-abbrev CtrlAt (slots : ℕ) : Type :=
-  Claim X M.NIProof ×
-    ChallengerRegs (Bits (queryBits k kN kS L)) (XOut k e) X' slots (simExtChallenger Psim Q).q
-      (simExtChallenger Psim Q).Coins
+-- The control at a number of slots, the final answer and the simulator's query inputs read from
+-- the challenger's registers (`GordieHowe/Model/NARG/SimExtract.lean`).
+export GordieHowe.NARG.QROM (CtrlAtFor finalAnswerAt simQueryInputsAt)
+
+/-- **The control of the extraction at `slots` slots** of the composite (`CtrlAtFor` at the
+claims `Claim X M.NIProof`). -/
+abbrev CtrlAt (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
+    (Q slots : ℕ) : Type :=
+  CtrlAtFor (Claim X M.NIProof) Psim Q slots
 
 /-- **The control of the extraction**: the adversary's output and the challenger's registers. -/
 abbrev Ctrl : Type :=
-  Claim X M.NIProof ×
+  Claim X Pf ×
     ChallengerRegs (Bits (queryBits k kN kS L)) (XOut k e) X' A.slots (simExtChallenger Psim Q).q
       (simExtChallenger Psim Q).Coins
 
 /-- The control read from the composed registers. -/
-def ctrlOf (v : M.Register B A Psim Q) : Ctrl A Psim Q :=
+def ctrlOf (v : RegisterOf A Psim Q) : Ctrl A Psim Q :=
   (advOut A Psim Q v, v.chal)
-
-/-- The final answer at `q` from the base answer `y`, read from the challenger's registers of
-`slots` slots (`finalAnswer`): the last assignment at `q` of the simulator's replies
-(`Challenger.regStateOf`). -/
-def finalAnswerAt (slots : ℕ) (ch : ChallengerRegs (Bits (queryBits k kN kS L)) (XOut k e) X' slots
-    (simExtChallenger Psim Q).q (simExtChallenger Psim Q).Coins) (q : (Bits (queryBits k kN kS L)))
-    (y : Out k e) : Out k e :=
-  (lastAssign ((Challenger.regStateOf Q (simExtRespond Psim Q) ch.coins ch.logs
-    (fun j => List.ofFn (n := Psim.q) fun i => (ch.queries j i).2) slots).assignments.map
-      (Assignment.mapOutput (outEquiv k e))) q).getD y
 
 /-- The final answer at `q` from the base answer `y`, read from the challenger's registers
 (`finalAnswerAt` at the adversary's slots). -/
@@ -141,16 +135,6 @@ theorem finalAnswerOf_eq_postAss (ch : ChallengerRegs (Bits (queryBits k kN kS L
   rw [finalAnswerOf, finalAnswerAt, KindAlg.postAss_eq_regStateOf]
   rfl
 
-/-- The simulator's query inputs read from the challenger's registers of `slots` slots
-(`simQueryInputs`). -/
-def simQueryInputsAt (slots : ℕ) (ch : ChallengerRegs (Bits (queryBits k kN kS L)) (XOut k e) X'
-    slots (simExtChallenger Psim Q).q (simExtChallenger Psim Q).Coins) :
-    List (Bits (queryBits k kN kS L)) :=
-  (List.finRange slots).flatMap fun j =>
-    if (ch.logs j).isSome ∧ (requestsBefore ch.logs j).length < Q then
-      List.ofFn fun i : Fin Psim.q => (ch.queries j i).1
-    else []
-
 /-- The statements sent to the simulator, read from the challenger's registers (`queried`). -/
 noncomputable def queriedOf (ch : ChallengerRegs (Bits (queryBits k kN kS L)) (XOut k e) X' A.slots
     (simExtChallenger Psim Q).q (simExtChallenger Psim Q).Coins) : List X' :=
@@ -165,7 +149,8 @@ def FreshOf (fx : X' → X) (c : Ctrl A Psim Q) : Prop :=
 omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- Freshness on the composed registers is freshness of their control. -/
 theorem fresh_iff_freshOf
-    {shA₀ : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)} {A₀ : AdaptiveIAlg shA₀ (Claim X M.NIProof)}
+    {shA₀ : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' R}
+    {A₀ : AdaptiveIAlg shA₀ (Claim X Pf)}
     (fx : X' → X) (v : Reg A₀ Psim Q) :
     Fresh A₀ Psim Q fx v ↔ FreshOf A₀.toTPKindAlg Psim Q fx (ctrlOf A₀.toTPKindAlg Psim Q v) :=
   Iff.rfl
@@ -173,7 +158,7 @@ theorem fresh_iff_freshOf
 omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **The final answer read from the control of the composed registers is the final answer**
 (`finalAnswer`). -/
-theorem finalAnswerOf_ctrlOf (v : M.Register B A Psim Q) (q : Bits (queryBits k kN kS L))
+theorem finalAnswerOf_ctrlOf (v : RegisterOf A Psim Q) (q : Bits (queryBits k kN kS L))
     (y : Out k e) : finalAnswerAt Psim Q A.slots (ctrlOf A Psim Q v).2 q y = finalAnswer A Psim Q v q y := by
   rw [← finalAnswerOf, finalAnswerOf_eq_postAss]
   rfl
@@ -206,8 +191,9 @@ end Control
 
 section SimOracle
 
-variable {shA : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)} (A : AdaptiveIAlg shA (Claim X M.NIProof))
-  (T : A.QTest) (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
+variable {R Pf : Type} [Fintype R] [DecidableEq R]
+  {shA : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' R} (A : AdaptiveIAlg shA (Claim X Pf))
+  (T : A.QTest) (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC)
   (Q : ℕ) {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ) [DecidableEq X]
 
 /-- **The pure algorithm of the adversary followed by its test**, with the simulation challenger
@@ -218,7 +204,7 @@ challenger (each answered proof query one run of the simulator program), in cohe
 (`Alg.toQueryAlgCoh`). This running time is argued here, not proved in Lean. -/
 noncomputable abbrev pureWithTest :
     QueryAlg (Bits (queryBits k kN kS L)) (XOut k e) ((A.withTest T).toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).depth
-      (M.Register B (A.withTest T).toTPKindAlg Psim Q) :=
+      (RegisterOf (A.withTest T).toTPKindAlg Psim Q) :=
   ((A.withTest T).toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).toQueryAlgCoh.mapOut
     (·.getD ((A.withTest T).toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).defaultOut)
 
@@ -284,8 +270,9 @@ variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
 
 section Control
 
-variable {ksA : KindShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)} (A : KindAlg ksA (Claim X M.NIProof))
-  (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC) (Q : ℕ)
+variable {R Pf : Type} [Fintype R] [DecidableEq R]
+  {ksA : KindShape (Bits (queryBits k kN kS L)) (XOut k e) X' R} (A : KindAlg ksA (Claim X Pf))
+  (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC) (Q : ℕ)
   {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) {K : ℕ}
 
 /-- The simulator's query inputs read from the challenger's registers (`simQueryInputsAt` at the
@@ -310,7 +297,8 @@ abbrev tupleOracleOf (ch : ChallengerRegs (Bits (queryBits k kN kS L)) (XOut k e
 
 /-- **The verifier's oracle read from a tuple** (`tupleOracleOf` at the tuple's registers,
 queries and answers). -/
-noncomputable def tupleOracle (o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (M.Register B A Psim Q) K) :
+def tupleOracle (o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e)
+    (RegisterOf A Psim Q) K) :
     Query k kN kS L → Out k e :=
   tupleOracleOf A Psim Q o.out.chal o.queries o.answers
 
@@ -319,7 +307,8 @@ variable {A Psim Q}
 omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- On a tuple consistent with a database, the recorded answer at any occurrence of a query is
 the oracle the tuple records. -/
-theorem tupleOracle_eq {o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (M.Register B A Psim Q) K}
+theorem tupleOracle_eq
+    {o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (RegisterOf A Psim Q) K}
     {D : DB (Bits (queryBits k kN kS L)) (Out k e)} (hD : o.InDB D) {q : Query k kN kS L} {i : Fin K}
     (hi : o.queries i = Query.toBits q) :
     tupleOracle A Psim Q o q = finalAnswer A Psim Q o.out (o.queries i) (o.answers i) := by
@@ -364,72 +353,86 @@ variable {M : SPBCS Mg P X k kN kS L e} {B : ℕ} [∀ j i, Fintype ((M.comp j).
 
 section Control
 
-variable {ksA : KindShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)} (A : KindAlg ksA (Claim X M.NIProof))
-  (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC) (Q : ℕ)
-  {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) {K : ℕ}
+variable {R Pf : Type} [Fintype R] [DecidableEq R]
+  {ksA : KindShape (Bits (queryBits k kN kS L)) (XOut k e) X' R} (A : KindAlg ksA (Claim X Pf))
+  (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC) (Q : ℕ) {K : ℕ}
 
-/-- **The extraction queries of a control at `slots` slots** (`extractionProg`). -/
-def extractionProgAt (slots : ℕ) (c : SPBCS.CtrlAt Psim Q slots) :
+/-- **The extraction queries of a control at `slots` slots** for the query program `prog`
+(`NARG.QROM.extractionProgAtFor` at `Query.toBits`). -/
+abbrev extractionProgAtFor (prog : X → Pf → GordieHowe.OracleProg (Query k kN kS L) (Out k e) Unit)
+    (slots : ℕ) (c : SPBCS.CtrlAtFor (Claim X Pf) Psim Q slots) :
     GordieHowe.OracleProg (Bits (queryBits k kN kS L)) (Out k e) (List (Out k e)) :=
-  (OracleProg.translate Query.toBits
-      (fun q y => SPBCS.finalAnswerAt Psim Q slots c.2 (Query.toBits q) y)
-      (M.queryProg c.1.stmt c.1.proof (Qs c.1.stmt))).bind fun _ =>
-    OracleProg.queryAll (SPBCS.simQueryInputsAt Psim Q slots c.2)
+  NARG.QROM.extractionProgAtFor Psim Q Query.toBits prog slots c
 
-/-- **The extraction queries of a control** (`extractionProgAt` at the adversary's slots). -/
-abbrev extractionProgOf (c : SPBCS.Ctrl A Psim Q) :
+/-- **The extraction queries of a control** for the query program `prog`
+(`extractionProgAtFor` at the adversary's slots). -/
+abbrev extractionProgOfFor (prog : X → Pf → GordieHowe.OracleProg (Query k kN kS L) (Out k e) Unit)
+    (c : SPBCS.Ctrl A Psim Q) :
     GordieHowe.OracleProg (Bits (queryBits k kN kS L)) (Out k e) (List (Out k e)) :=
-  extractionProgAt Psim Q Qs A.slots c
+  extractionProgAtFor Psim Q prog A.slots c
 
-/-- **The expansion for extraction on a control at `slots` slots** (`simExtractionExpansion`). -/
-def ctrlExpansionAt (slots : ℕ) :
-    Expansion (Bits (queryBits k kN kS L)) (Out k e) (SPBCS.CtrlAt Psim Q slots) :=
-  OracleProg.toExpansion (extractionProgAt Psim Q Qs slots) (SPBCS.padQuery (kS := kS))
+/-- **The expansion for extraction on a control at `slots` slots** for the query program `prog`
+(`NARG.QROM.ctrlExpansionAtFor` at `Query.toBits` and `padQuery`). -/
+abbrev ctrlExpansionAtFor (prog : X → Pf → GordieHowe.OracleProg (Query k kN kS L) (Out k e) Unit)
+    (slots : ℕ) :
+    Expansion (Bits (queryBits k kN kS L)) (Out k e)
+      (SPBCS.CtrlAtFor (Claim X Pf) Psim Q slots) :=
+  NARG.QROM.ctrlExpansionAtFor Psim Q Query.toBits (SPBCS.padQuery (kS := kS)) prog slots
 
-/-- **The expansion for extraction on the control** (`ctrlExpansionAt` at the adversary's slots). -/
-abbrev ctrlExpansion : Expansion (Bits (queryBits k kN kS L)) (Out k e) (SPBCS.Ctrl A Psim Q) :=
-  ctrlExpansionAt Psim Q Qs A.slots
+/-- **The expansion for extraction on the control** for the query program `prog`
+(`ctrlExpansionAtFor` at the adversary's slots). -/
+abbrev ctrlExpansionFor (prog : X → Pf → GordieHowe.OracleProg (Query k kN kS L) (Out k e) Unit) :
+    Expansion (Bits (queryBits k kN kS L)) (Out k e) (SPBCS.Ctrl A Psim Q) :=
+  ctrlExpansionAtFor Psim Q prog A.slots
 
-/-- **The expansion for extraction reads the control only.** -/
-theorem comapIn_ctrlExpansion :
-    (ctrlExpansion A Psim Q Qs).comapIn (SPBCS.ctrlOf A Psim Q) =
-      simExtractionExpansion A Psim Q Qs := by
-  simp only [Expansion.comapIn, ctrlExpansion, ctrlExpansionAt, simExtractionExpansion,
-    OracleProg.toExpansion, extractionProgAt, extractionProg, SPBCS.finalAnswerOf_ctrlOf]
+omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The expansion for extraction reads the control only**, for any query program. -/
+theorem comapIn_ctrlExpansionFor
+    (prog : X → Pf → GordieHowe.OracleProg (Query k kN kS L) (Out k e) Unit) :
+    (ctrlExpansionFor A Psim Q prog).comapIn (SPBCS.ctrlOf A Psim Q) =
+      simExtractionExpansionFor A Psim Q prog := by
+  simp only [Expansion.comapIn, ctrlExpansionFor, ctrlExpansionAtFor,
+    NARG.QROM.ctrlExpansionAtFor, simExtractionExpansionFor, OracleProg.toExpansion,
+    extractionProgAtFor, NARG.QROM.extractionProgAtFor, extractionProgFor,
+    SPBCS.finalAnswerOf_ctrlOf]
   rfl
 
-/-- **The extraction queries of a control** under the base oracle `H`: the spBCS verifier's
-queries on the output `c.1` under the final oracle, then the simulator's query inputs, both read
-from the challenger's registers `c.2` (`trace_extProg`). -/
-theorem trace_extractionProgOf (H : Bits (queryBits k kN kS L) → XOut k e)
-    (c : SPBCS.Ctrl A Psim Q) :
-    (extractionProgOf A Psim Q Qs c).trace (fun a => outEquiv k e (H a)) =
-      (M.queries c.1.stmt c.1.proof
-        (chainOracle (H.reprogram (A.postAss (simExtChallenger Psim Q) c.2)))
-        (Qs c.1.stmt)).map Query.toBits ++ SPBCS.simQueryInputsOf A Psim Q c.2 := by
-  rw [extractionProgOf, extractionProgAt, OracleProg.trace_bind, OracleProg.trace_translate,
+omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The extraction queries of a control** for the query program `prog` under the base oracle
+`H`: the program's queries on the output `c.1` under the final oracle, then the simulator's query
+inputs, both read from the challenger's registers `c.2` (`trace_extractionProgFor`). -/
+theorem trace_extractionProgOfFor
+    (prog : X → Pf → GordieHowe.OracleProg (Query k kN kS L) (Out k e) Unit)
+    (H : Bits (queryBits k kN kS L) → XOut k e) (c : SPBCS.Ctrl A Psim Q) :
+    (extractionProgOfFor A Psim Q prog c).trace (fun a => outEquiv k e (H a)) =
+      ((prog c.1.stmt c.1.proof).trace
+        (chainOracle (H.reprogram (A.postAss (simExtChallenger Psim Q) c.2)))).map Query.toBits ++
+        SPBCS.simQueryInputsOf A Psim Q c.2 := by
+  rw [extractionProgOfFor, extractionProgAtFor, NARG.QROM.extractionProgAtFor, OracleProg.trace_bind,
+    OracleProg.trace_translate,
     OracleProg.trace_queryAll]
   have hf : (fun a => SPBCS.finalAnswerAt Psim Q A.slots c.2 (Query.toBits a)
       (outEquiv k e (H (Query.toBits a)))) =
       chainOracle (H.reprogram (A.postAss (simExtChallenger Psim Q) c.2)) :=
     funext (SPBCS.finalAnswerOf_eq A Psim Q H c.2)
   rw [hf]
-  rfl
 
-variable {Wit : Type}
 
-/-- **The targeted extractor on a control at `slots` slots** (`targetedExtractor` reads its tuple
-through this): `targetedExtract` along the proof of the control's output, at the challenges the
-verifier derives from the oracle the recorded queries and answers give (`tupleOracleOf`), on the
-database restricted to the encoded queries. Running time: that of `targetedExtractor`. This running
-time is argued here, not proved in Lean. -/
-def targetedExtractorAt (slots : ℕ) (E : CausalExtractor P t X Wit) (c : SPBCS.CtrlAt Psim Q slots)
+variable {Wit : Type} (u : Pf → M.NIProof)
+
+/-- **The targeted extractor on a control at `slots` slots** with proofs read through `u`
+(`targetedExtractor` reads its tuple through this): `targetedExtract` along the proof `u c.1.proof`,
+at the challenges the verifier derives from the oracle the recorded queries and answers give
+(`tupleOracleOf`), on the database restricted to the encoded queries. Running time: that of
+`targetedExtractor`. This running time is argued here, not proved in Lean. -/
+def targetedExtractorAt (slots : ℕ) (E : CausalExtractor P t X Wit)
+    (c : SPBCS.CtrlAtFor (Claim X Pf) Psim Q slots)
     (qs : Fin K → Bits (queryBits k kN kS L)) (as : Fin K → Out k e)
     (D : DB (Bits (queryBits k kN kS L)) (Out k e)) : Multiset Wit :=
   M.targetedExtract (D.restrictBy Query.toBits Query.ofBits fun _ _ => Query.ofBits_eq_some_iff)
-    c.1.proof
-    (M.chV (SPBCS.tupleOracleAt Psim Q slots c.2 qs as) (M.ssOf c.1.stmt c.1.proof)
-      c.1.proof.writes) E
+    (u c.1.proof)
+    (M.chV (SPBCS.tupleOracleAt Psim Q slots c.2 qs as) (M.ssOf c.1.stmt (u c.1.proof))
+      (u c.1.proof).writes) E
     c.1.stmt
 
 /-- **The targeted extractor on a control** (`targetedExtractorAt` at the adversary's slots).
@@ -438,75 +441,90 @@ Running time: that of `targetedExtractor`. This running time is argued here, not
 abbrev targetedExtractorOf (E : CausalExtractor P t X Wit) (c : SPBCS.Ctrl A Psim Q)
     (qs : Fin K → Bits (queryBits k kN kS L)) (as : Fin K → Out k e)
     (D : DB (Bits (queryBits k kN kS L)) (Out k e)) : Multiset Wit :=
-  targetedExtractorAt Psim Q A.slots E c qs as D
+  targetedExtractorAt Psim Q u A.slots E c qs as D
 
-/-- **The targeted extractor `E_T`**: the causal extractor `E` at every challenge's causal past in
-the composite transcript along the proof the adversary output in the tuple `o`, with the challenges
-the verifier derives from the oracle the tuple records (`tupleOracle`) and the prover messages read
-from the Merkle views of the database restricted to the encoded queries.
+/-- **The targeted extractor `E_T`** with proofs read through `u`: the causal extractor `E` at
+every challenge's causal past in the composite transcript along the proof the adversary output in
+the tuple `o`, read through `u`, with the challenges the verifier derives from the oracle the tuple
+records (`tupleOracle`) and the prover messages read from the Merkle views of the database
+restricted to the encoded queries.
 
 Running time, in the database size `|D|`, the number `K` of recorded queries,
-the round count `n` and the proof size: reading the tuple's oracle at a query is one scan of the
-`K` recorded queries (`find?`) and one scan of the final assignment list (at most `Q · q`
-assignments); the verifier's challenges `chV` make `2 · t.size n` such reads; `targetedExtract`
-reads at most `visitBound` digests from `D` (each one scan of `D`) and calls `E` once per challenge;
-the restriction to encoded queries is one pass over `D` (`DB.restrictBy`). In the extraction game `|D| ≤ T = t + tTest + Q · q + K` with
-`K = kq + Q · q`, so `E_T` is polynomial in `t`, `tTest`, `Q` and the proof size when `E` is.
+the round count `n` and the proof size: one evaluation of `u` on the output proof (a projection or
+the identity at the spBCS and the sealed verifier); reading the tuple's oracle at a query is one
+scan of the `K` recorded queries (`find?`) and one scan of the final assignment list (at most
+`Q · q` assignments); the verifier's challenges `chV` make `2 · t.size n` such reads;
+`targetedExtract` reads at most `visitBound` digests from `D` (each one scan of `D`) and calls `E`
+once per challenge; the restriction to encoded queries is one pass over `D` (`DB.restrictBy`). In
+the extraction game `|D| ≤ T = t + tTest + Q · q + K` with `K = kq + Q · q`, so `E_T` is
+polynomial in `t`, `tTest`, `Q` and the proof size when `E` and `u` are.
 This running time is argued here, not proved in Lean. -/
 def targetedExtractor (E : CausalExtractor P t X Wit)
-    (o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (M.Register B A Psim Q) K)
+    (o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (RegisterOf A Psim Q) K)
     (D : DB (Bits (queryBits k kN kS L)) (Out k e)) : Multiset Wit :=
-  targetedExtractorOf A Psim Q E (SPBCS.ctrlOf A Psim Q o.out) o.queries o.answers D
+  targetedExtractorOf A Psim Q u E (SPBCS.ctrlOf A Psim Q o.out) o.queries o.answers D
 
 /-- **`E_T` returns a witness for the output statement.** -/
 def TargetedExtracts (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit)
-    (o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (M.Register B A Psim Q) K)
+    (o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (RegisterOf A Psim Q) K)
     (D : DB (Bits (queryBits k kN kS L)) (Out k e)) : Prop :=
-  ∃ w ∈ targetedExtractor A Psim Q E o D, ((SPBCS.advOut A Psim Q o.out).stmt, w) ∈ rel
+  ∃ w ∈ targetedExtractor A Psim Q u E o D, ((SPBCS.advOut A Psim Q o.out).stmt, w) ∈ rel
 
-variable {A Psim Q} (fx : X' → X) {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit}
+variable {A Psim Q u} (fx : X' → X) {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit}
   (St : CausalStateFn P t X) {ε : ChIdx P t → ℝ≥0}
 
-/-- **A database consistent with a tuple of `simExtGame` lets `E_T` extract, is in `bad`, or has
-a digest collision** (the `E_T` form of `cover_simExtGame`): without a collision the database
-answers the spBCS verifier's queries as the tuple's oracle
-(`lookup_of_mem_queries_of_no_collision`), and `mem_of_verify_targeted` applies along the output
-proof, whose challenges under the tuple's oracle are the verifier's (`chV_eq_of_eqOn_queries`). -/
-theorem cover_simExtGame_targeted [DecidableEq X] (hrbr : CausalRBRKnowledgeSound rel V E St ε)
-    {o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (M.Register B A Psim Q) K}
-    (ho : o ∈ simExtGame A Psim Q Qs fx K) {D : DB (Bits (queryBits k kN kS L)) (Out k e)}
+/-- **A database consistent with a tuple of `simExtGame` against a claim check refining the spBCS
+verifier through `u` lets `E_T` extract, is in `bad`, or has a digest collision** (the `E_T` form
+of `cover_simExtGame`): without a collision the database answers the spBCS verifier's queries on
+the proof read through `u` as the tuple's oracle (`lookup_of_mem_queries_of_no_collision`), and
+`mem_of_verify_targeted` applies along that proof, whose challenges under the tuple's oracle are
+the verifier's (`chV_eq_of_eqOn_queries`). -/
+theorem cover_simExtGame_targeted [DecidableEq X] {cv : ClaimCheck k kN kS L e X Pf}
+    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    (hrbr : CausalRBRKnowledgeSound rel V E St ε) (hcv : cv.Refines Qs u)
+    {o : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (RegisterOf A Psim Q) K}
+    (ho : o ∈ cv.simExtGame M A Psim Q fx K) {D : DB (Bits (queryBits k kN kS L)) (Out k e)}
     (hD : o.InDB D) :
-    TargetedExtracts A Psim Q rel E o D ∨
+    TargetedExtracts A Psim Q u rel E o D ∨
       D.restrict Query.toBits ∈ M.bad rel E St ∪ digestCollision := by
   by_cases hcol : D.restrict Query.toBits ∈ digestCollision
   · exact Or.inr (Or.inr hcol)
   obtain ⟨h, hv, hcov⟩ := ho.2.1
-  have hQ := lookup_of_mem_queries_of_no_collision A Psim Q fx ho hD hcol hcov
+  have hv' := hcv.1 h _ _ hv
+  have hcov' : ∀ q ∈ M.queries (SPBCS.advOut A Psim Q o.out).stmt
+      (u (SPBCS.advOut A Psim Q o.out).proof) h (Qs (SPBCS.advOut A Psim Q o.out).stmt),
+      ∃ i, o.queries i = Query.toBits q ∧
+        SPBCS.finalAnswer A Psim Q o.out (o.queries i) (o.answers i) = h q := fun q hq =>
+    hcov q (by
+      show q ∈ (cv.prog _ _).trace h
+      rw [hcv.2]
+      exact hq)
+  have hQ := lookup_of_mem_queries_of_no_collision A Psim Q fx ho hD hcol hcov'
   have hh : ∀ q ∈ M.queries (SPBCS.advOut A Psim Q o.out).stmt
-      (SPBCS.advOut A Psim Q o.out).proof h (Qs (SPBCS.advOut A Psim Q o.out).stmt),
+      (u (SPBCS.advOut A Psim Q o.out).proof) h (Qs (SPBCS.advOut A Psim Q o.out).stmt),
       SPBCS.tupleOracle A Psim Q o q = h q := fun q hq => by
-    obtain ⟨i, hi1, hi2⟩ := hcov q hq
+    obtain ⟨i, hi1, hi2⟩ := hcov' q hq
     rw [SPBCS.tupleOracle_eq hD hi1, hi2]
-  rcases mem_of_verify_targeted rel E St hrbr hv (D := D.restrict Query.toBits) hQ with hE | hrest
+  rcases mem_of_verify_targeted rel E St hrbr hv' (D := D.restrict Query.toBits) hQ with hE | hrest
   · obtain ⟨w, hw, hrel⟩ := hE
     refine Or.inl ⟨w, ?_, hrel⟩
     rw [targetedExtractor, targetedExtractorOf, targetedExtractorAt, DB.restrictBy_eq]
-    show w ∈ M.targetedExtract (D.restrict Query.toBits) (SPBCS.advOut A Psim Q o.out).proof
+    show w ∈ M.targetedExtract (D.restrict Query.toBits) (u (SPBCS.advOut A Psim Q o.out).proof)
       (M.chV (SPBCS.tupleOracle A Psim Q o)
-        (M.ssOf (SPBCS.advOut A Psim Q o.out).stmt (SPBCS.advOut A Psim Q o.out).proof)
-        (SPBCS.advOut A Psim Q o.out).proof.writes) E (SPBCS.advOut A Psim Q o.out).stmt
+        (M.ssOf (SPBCS.advOut A Psim Q o.out).stmt (u (SPBCS.advOut A Psim Q o.out).proof))
+        (u (SPBCS.advOut A Psim Q o.out).proof).writes) E (SPBCS.advOut A Psim Q o.out).stmt
     rw [chV_eq_of_eqOn_queries hh]
     exact hw
   · exact Or.inr hrest
 
-variable (A Psim Q E) in
+variable (A Psim Q u E) in
 /-- **The instability of `E_T`'s outcome** at a fixed control and record: one more recorded query
 changes the output of `E_T` with probability at most `visitBound / 2^(8k)`, for every database (an
 input outside the encoded queries changes nothing; `prob_targetedExtract_change_le`).
 -/
-theorem instabPart_targetedExtractorOf_le (c : SPBCS.Ctrl A Psim Q) (qs : Fin K → Bits (queryBits k kN kS L))
-    (as : Fin K → Out k e) (tq : ℕ) :
-    instabPart (targetedExtractorOf A Psim Q E c qs as) tq ≤ M.visitBound / 2 ^ (8 * k) := by
+theorem instabPart_targetedExtractorOf_le (c : SPBCS.Ctrl A Psim Q)
+    (qs : Fin K → Bits (queryBits k kN kS L)) (as : Fin K → Out k e) (tq : ℕ) :
+    instabPart (targetedExtractorOf A Psim Q u E c qs as) tq ≤ M.visitBound / 2 ^ (8 * k) := by
   refine instabPart_le fun D _ x hx => ?_
   by_cases hr : x ∈ Set.range Query.toBits
   · obtain ⟨q, rfl⟩ := hr
@@ -514,30 +532,88 @@ theorem instabPart_targetedExtractorOf_le (c : SPBCS.Ctrl A Psim Q) (qs : Fin K 
     simp only [targetedExtractorOf, targetedExtractorAt, DB.restrictBy_eq, DB.restrict_extend_image]
     exact M.prob_targetedExtract_change_le _ _ _ E _ hq
   · refine (probUniform_eq_zero fun y hy => hy ?_).trans_le zero_le
-    simp only [targetedExtractorOf, targetedExtractorAt, DB.restrictBy_eq, DB.restrict_extend_of_notMem_range hr]
+    simp only [targetedExtractorOf, targetedExtractorAt, DB.restrictBy_eq,
+      DB.restrict_extend_of_notMem_range hr]
 
 end Control
+
+section Composite
+
+variable {R : Type} [Fintype R] [DecidableEq R]
+  {ksA : KindShape (Bits (queryBits k kN kS L)) (XOut k e) X' R}
+  (A : KindAlg ksA (Claim X M.NIProof))
+  (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC) (Q : ℕ)
+  {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x)
+
+/-- **The extraction queries of a control at `slots` slots** (`extractionProg`;
+`extractionProgAtFor` at the spBCS verifier's query program). -/
+abbrev extractionProgAt (slots : ℕ) (c : SPBCS.CtrlAtFor (Claim X M.NIProof) Psim Q slots) :
+    GordieHowe.OracleProg (Bits (queryBits k kN kS L)) (Out k e) (List (Out k e)) :=
+  extractionProgAtFor Psim Q (fun x π => M.queryProg x π (Qs x)) slots c
+
+/-- **The extraction queries of a control** (`extractionProgAt` at the adversary's slots). -/
+abbrev extractionProgOf (c : SPBCS.Ctrl A Psim Q) :
+    GordieHowe.OracleProg (Bits (queryBits k kN kS L)) (Out k e) (List (Out k e)) :=
+  extractionProgAt Psim Q Qs A.slots c
+
+/-- **The expansion for extraction on a control at `slots` slots** (`simExtractionExpansion`;
+`ctrlExpansionAtFor` at the spBCS verifier's query program). -/
+abbrev ctrlExpansionAt (slots : ℕ) :
+    Expansion (Bits (queryBits k kN kS L)) (Out k e)
+      (SPBCS.CtrlAtFor (Claim X M.NIProof) Psim Q slots) :=
+  ctrlExpansionAtFor Psim Q (fun x π => M.queryProg x π (Qs x)) slots
+
+/-- **The expansion for extraction on the control** (`ctrlExpansionAt` at the adversary's slots). -/
+abbrev ctrlExpansion :
+    Expansion (Bits (queryBits k kN kS L)) (Out k e) (SPBCS.Ctrl A Psim Q) :=
+  ctrlExpansionAt Psim Q Qs A.slots
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The expansion for extraction reads the control only.** -/
+theorem comapIn_ctrlExpansion :
+    (ctrlExpansion A Psim Q Qs).comapIn (SPBCS.ctrlOf A Psim Q) =
+      simExtractionExpansion A Psim Q Qs :=
+  comapIn_ctrlExpansionFor A Psim Q _
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The extraction queries of a control** under the base oracle `H`: the spBCS verifier's
+queries on the output `c.1` under the final oracle, then the simulator's query inputs, both read
+from the challenger's registers `c.2` (`trace_extProg`). -/
+theorem trace_extractionProgOf (H : Bits (queryBits k kN kS L) → XOut k e)
+    (c : SPBCS.Ctrl A Psim Q) :
+    (extractionProgOf A Psim Q Qs c).trace (fun a => outEquiv k e (H a)) =
+      (M.queries c.1.stmt c.1.proof
+        (chainOracle (H.reprogram (A.postAss (simExtChallenger Psim Q) c.2)))
+        (Qs c.1.stmt)).map Query.toBits ++ SPBCS.simQueryInputsOf A Psim Q c.2 :=
+  trace_extractionProgOfFor A Psim Q _ H c
+
+end Composite
 
 /-! ### Extract′ at one adversary and one test -/
 
 section SimOracle
 
-variable {shA : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)} (A : AdaptiveIAlg shA (Claim X M.NIProof))
-  (T : A.QTest) (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
-  (Q : ℕ) {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ) [DecidableEq X]
+variable {R Pf : Type} [Fintype R] [DecidableEq R]
+  {shA : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' R} (A : AdaptiveIAlg shA (Claim X Pf))
+  (T : A.QTest) (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC)
+  (Q : ℕ) (cv : ClaimCheck k kN kS L e X Pf) (u : Pf → M.NIProof) (kq : ℕ) [DecidableEq X]
+
+include cv u
 
 /-- **The algorithm with the extraction inserted before the test** (`expandAt`), with the
-spBCS verifier's extraction queries (`ctrlExpansion`).
+extraction queries of the claim check `cv` (`ctrlExpansionFor` at `cv.prog`).
 
 Running time: that of `SPBCS.pureWithTest`, plus the `kq + Q · Psim.q` extraction queries
-computed from the measured registers by the query program with merges.
+computed from the measured registers by `cv`'s query program.
 This running time is argued here, not proved in Lean. -/
 noncomputable abbrev extAt :
     QueryAlg (Bits (queryBits k kN kS L)) (XOut k e)
       (((A.withTest T).toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).depth + (kq + Q * Psim.q))
-      (BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (M.Register B (A.withTest T).toTPKindAlg Psim Q)
+      (BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (RegisterOf (A.withTest
+          T).toTPKindAlg Psim Q)
         ((kq + Q * Psim.q))) :=
-  expandAt (outEquiv k e) ((ctrlExpansion (A.withTest T).toTPKindAlg Psim Q Qs)) ((kq + Q * Psim.q))
+  expandAt (outEquiv k e) ((ctrlExpansionFor (A.withTest T).toTPKindAlg Psim Q cv.prog)) ((kq + Q
+      * Psim.q))
     (SPBCS.pureWithTest A T Psim Q) (SPBCS.splitStep A T Psim Q) (SPBCS.pureCtrl A T Psim Q)
 
 variable {Wit : Type} (E : CausalExtractor P t X Wit)
@@ -556,16 +632,17 @@ copy of the output, uncomputation). This running time is argued here, not proved
 def extractLabel (c : SPBCS.Ctrl (A.withTest T).toTPKindAlg Psim Q)
     (as : Fin ((kq + Q * Psim.q)) → Out k e) (D : DB (Bits (queryBits k kN kS L)) (Out k e)) :
     X × Multiset Wit :=
-  (c.1.stmt, targetedExtractorAt Psim Q A.slots E c
-    (fun j => (ctrlExpansionAt Psim Q Qs A.slots).next c ((List.ofFn as).take j)) as D)
+  (c.1.stmt, targetedExtractorAt Psim Q u A.slots E c
+    (fun j => (ctrlExpansionAtFor Psim Q cv.prog A.slots).next c ((List.ofFn as).take j)) as D)
 
 open Classical in
 /-- The values the label takes on the basis states of the simulated registers of `𝒜_E`. -/
 noncomputable def labelRange : Finset (X × Multiset Wit) :=
-  Finset.univ.image fun b : SimRegister (extAt A T Psim Q Qs kq).W (Fin (k + e)) (Fin 8)
+  Finset.univ.image fun b : SimRegister (extAt A T Psim Q cv kq).W (Fin (k + e)) (Fin 8)
       (queryBits k kN kS L)
       (((A.withTest T).toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).depth + (kq + Q * Psim.q)) =>
-    extractLabel A T Psim Q Qs kq E (SPBCS.pureCtrl A T Psim Q b.1.1.1) (fun j => outEquiv k e (b.1.1.2.2 j))
+    extractLabel A T Psim Q cv u kq E (SPBCS.pureCtrl A T Psim Q b.1.1.1) (fun j => outEquiv k e
+        (b.1.1.2.2 j))
       (slotsDB (outEquiv k e) b.2)
 
 open Classical in
@@ -580,17 +657,18 @@ that makes the label type finite, and it changes no outcome of the measurement.
 This running time is argued here, not proved in Lean. -/
 noncomputable def extractLabelR (c : SPBCS.Ctrl (A.withTest T).toTPKindAlg Psim Q)
     (as : Fin ((kq + Q * Psim.q)) → Out k e) (D : DB (Bits (queryBits k kN kS L)) (Out k e)) :
-    Option (labelRange A T Psim Q Qs kq E) :=
-  if h : extractLabel A T Psim Q Qs kq E c as D ∈ labelRange A T Psim Q Qs kq E then some ⟨_, h⟩ else none
+    Option (labelRange A T Psim Q cv u kq E) :=
+  if h : extractLabel A T Psim Q cv u kq E c as D ∈ labelRange A T Psim Q cv u kq E then some ⟨_,
+      h⟩ else none
 
 /-- **The extraction succeeds**: the label is a statement and an output of `E_T` containing a
 witness for it. -/
-def labelSucceeds (rel : Set (X × Wit)) : Set (Option (labelRange A T Psim Q Qs kq E)) :=
+def labelSucceeds (rel : Set (X × Wit)) : Set (Option (labelRange A T Psim Q cv u kq E)) :=
   {o | ∃ l ∈ o, ∃ w ∈ l.1.2, (l.1.1, w) ∈ rel}
 
 /-- **The test's outcome at the end of the run of `𝒜_E`**: the test's predicate on the residual
 workspace in the output of `𝒜`. -/
-def testAccepts (w : (extAt A T Psim Q Qs kq).W) : Prop :=
+def testAccepts (w : (extAt A T Psim Q cv kq).W) : Prop :=
   T.ok (SPBCS.advWorkspace (A.withTest T).toTPKindAlg Psim Q ((SPBCS.pureWithTest A T Psim Q).out w.1)).1.1
 
 /-- **The probability that the straight-line extractor `E_T` returns a witness and the test accepts,
@@ -618,28 +696,33 @@ the simulator, `E`, the statement decoder and membership in the relation are pol
 input bit length `m`, `k` and `e` are polynomial in the input length. This running time is argued
 here, not proved in Lean. -/
 noncomputable def extractQTestProb (rel : Set (X × Wit)) : ℝ≥0∞ :=
-  ENNReal.ofReal <| extractAtProb (outEquiv k e) ((ctrlExpansion (A.withTest T).toTPKindAlg Psim Q Qs)) ((kq + Q * Psim.q))
-    (SPBCS.pureWithTest A T Psim Q) (SPBCS.splitStep A T Psim Q) (SPBCS.pureCtrl A T Psim Q) (extractLabelR A T Psim Q Qs kq E)
-    (testAccepts A T Psim Q Qs kq) (labelSucceeds A T Psim Q Qs kq E rel)
+  ENNReal.ofReal <| extractAtProb (outEquiv k e) ((ctrlExpansionFor (A.withTest T).toTPKindAlg
+      Psim Q cv.prog)) ((kq + Q * Psim.q))
+    (SPBCS.pureWithTest A T Psim Q) (SPBCS.splitStep A T Psim Q) (SPBCS.pureCtrl A T Psim Q)
+        (extractLabelR A T Psim Q cv u kq E)
+    (testAccepts A T Psim Q cv kq) (labelSucceeds A T Psim Q cv u kq E rel)
 
 /-- **The generalized instability of the restricted label** is at most `V / 2^(8k)`: the label
 changes only where `E_T`'s output does (`instabPart_le_instabPart`,
 `instabPart_targetedExtractorOf_le`). -/
 theorem instabPart_extractLabelR_le (c : SPBCS.Ctrl (A.withTest T).toTPKindAlg Psim Q)
     (as : Fin ((kq + Q * Psim.q)) → Out k e) (t : ℕ) :
-    (instabPart (extractLabelR A T Psim Q Qs kq E c as) t).toReal ≤ M.visitBound / 2 ^ (8 * k) := by
-  have h := (instabPart_le_instabPart (t := t) (L := extractLabelR A T Psim Q Qs kq E c as)
-    (L' := targetedExtractorOf (A.withTest T).toTPKindAlg Psim Q E c
-      (fun j => ((ctrlExpansion (A.withTest T).toTPKindAlg Psim Q Qs)).next c ((List.ofFn as).take j)) as)
+    (instabPart (extractLabelR A T Psim Q cv u kq E c as) t).toReal ≤ M.visitBound / 2 ^ (8 * k)
+        := by
+  have h := (instabPart_le_instabPart (t := t) (L := extractLabelR A T Psim Q cv u kq E c as)
+    (L' := targetedExtractorOf (A.withTest T).toTPKindAlg Psim Q u E c
+      (fun j => ((ctrlExpansionFor (A.withTest T).toTPKindAlg Psim Q cv.prog)).next c ((List.ofFn
+          as).take j)) as)
     fun D D' hne heq => hne (by
-      have hl : extractLabel A T Psim Q Qs kq E c as D = extractLabel A T Psim Q Qs kq E c as D' := by
+      have hl : extractLabel A T Psim Q cv u kq E c as D = extractLabel A T Psim Q cv u kq E c as
+          D' := by
         rw [extractLabel, extractLabel]
         exact congrArg (Prod.mk _) heq
       unfold extractLabelR
-      generalize extractLabel A T Psim Q Qs kq E c as D = l at hl ⊢
+      generalize extractLabel A T Psim Q cv u kq E c as D = l at hl ⊢
       subst hl
       rfl)).trans
-    (instabPart_targetedExtractorOf_le (A.withTest T).toTPKindAlg Psim Q E c _ as t)
+    (instabPart_targetedExtractorOf_le (A.withTest T).toTPKindAlg Psim Q u E c _ as t)
   have hfin : (M.visitBound / 2 ^ (8 * k) : ℝ≥0∞) ≠ ⊤ :=
     ENNReal.div_ne_top (ENNReal.natCast_ne_top _) (pow_ne_zero _ two_ne_zero)
   refine (ENNReal.toReal_mono hfin h).trans_eq ?_
@@ -665,16 +748,17 @@ state (`simLaw_le_ofReal_foldedProb`, `simState_expandAt_eq_zero`), and the swap
 the verifier's query bound; `hrbr`, causal round-by-round knowledge soundness of the composite;
 `hA`, the simulator program assigns only at the keys of its chain inputs. -/
 theorem winTestProb_withTest_le_of
-    (hkq : M.QueriesAtMost Qs kq)
+    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (hcv : cv.Refines Qs u)
+    (hkq : cv.QueriesAtMost kq)
     {rel : Set (X × Wit)} {St : CausalStateFn P t X} {ε : ChIdx P t → ℝ≥0}
     (hrbr : CausalRBRKnowledgeSound rel V E St ε) (c cP : ℕ)
     (hI : ∀ b, condInstab (M.bad rel E St) digestCollisionᶜ b ≤
       maxError ε + (((max 2 c + cP) * b : ℕ) : ℝ≥0∞) / 2 ^ (8 * k))
-    {Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)
+    {Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R
       (SaltedCoins (FiatShamirSalt kS) C)}
-    (hA : M.SimAssignsAtKeys B Psim fx) :
-    winTestProb Qs (A.withTest T) Psim Q fx (fun w => T.ok w.1) ≤
-      extractQTestProb A T Psim Q Qs kq E rel +
+    (hA : M.SimAssignsAtKeysOf Psim fx) :
+    cv.winTestProb (A.withTest T) Psim Q fx (fun w => T.ok w.1) ≤
+      extractQTestProb A T Psim Q cv u kq E rel +
       knowledgeError k e (kq + Q * Psim.q)
         (SPBCS.branchQueries (A.withTest T) Psim Q + (kq + Q * Psim.q))
         c cP (maxError ε) +
@@ -684,59 +768,66 @@ theorem winTestProb_withTest_le_of
   set A' := A.withTest T
   set K := kq + Q * Psim.q
   set ok' : A'.W → Prop := fun w => T.ok w.1
-  set G := simExtGame A'.toTPKindAlg Psim Q Qs fx K ∩ {o | ok' (SPBCS.advWorkspace A'.toTPKindAlg Psim Q o.out).1}
+  set G := cv.simExtGame M A'.toTPKindAlg Psim Q fx K ∩ {o | ok' (SPBCS.advWorkspace
+      A'.toTPKindAlg Psim Q o.out).1}
   set 𝒜 := SPBCS.pureWithTest A T Psim Q
   set s := SPBCS.splitStep A T Psim Q
   set κ := SPBCS.pureCtrl A T Psim Q
-  set 𝒜E := extAt A T Psim Q Qs kq
+  set 𝒜E := extAt A T Psim Q cv kq
   have hs : s ≤ (A'.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).depth := Nat.sub_le _ _
   have hκ : KeepsClasses 𝒜 s κ :=
     Alg.keepsClasses_toQueryAlgCoh _ (SPBCS.ctrlOf A'.toTPKindAlg Psim Q)
       ((AdaptiveIAlg.stepsKeep_composeBothOut_withTest T
-        (simExtChallenger Psim Q) id).map fun p => ((A.out p.1 : Claim X M.NIProof), p.2))
+        (simExtChallenger Psim Q) id).map fun p => ((A.out p.1 : Claim X Pf), p.2))
   have hout : ∀ (H : (Bits (queryBits k kN kS L)) → (XOut k e)) r, 𝒜.final H r ≠ 0 →
       κ r.1 = SPBCS.ctrlOf A'.toTPKindAlg Psim Q (𝒜.out r.1) := fun _ _ _ => rfl
   -- Prove's event lies in the expanded game of `𝒜_E`
-  have hexpand : winTestProb Qs A' Psim Q fx ok' ≤ winO ee 𝒜E G := by
-    set Acc : Set (Outcome (M.Register B A'.toTPKindAlg Psim Q) (Bits (queryBits k kN kS L)) (Out k e)) :=
-      {p | (Wins A'.toTPKindAlg Psim Q Qs fx (ee.symm ∘ p.oracle) p.out ∧
+  have hexpand : cv.winTestProb A' Psim Q fx ok' ≤ winO ee 𝒜E G := by
+    set Acc : Set (Outcome (RegisterOf A'.toTPKindAlg Psim Q) (Bits (queryBits k kN kS L)) (Out k
+        e)) :=
+      {p | (cv.Wins A'.toTPKindAlg Psim Q fx (ee.symm ∘ p.oracle) p.out ∧
         ok' (SPBCS.advWorkspace A'.toTPKindAlg Psim Q p.out).1) ∧
         A'.toTPKindAlg.Consistent (simExtChallenger Psim Q) (ee.symm ∘ p.oracle) p.out}
     have hdom := A'.realLaw_composeBothOut_le (freeze := false) (simExtChallenger Psim Q) id ee
-      {p | ∃ v, p.out = some v ∧ Wins A'.toTPKindAlg Psim Q Qs fx (ee.symm ∘ p.oracle) v ∧
+      {p | ∃ v, p.out = some v ∧ cv.Wins A'.toTPKindAlg Psim Q fx (ee.symm ∘ p.oracle) v ∧
         ok' (SPBCS.advWorkspace A'.toTPKindAlg Psim Q v).1} (fun p ⟨v, hv, _⟩ => by rw [hv]; simp)
     refine hdom.trans ?_
     have hinter := A'.toTPKindAlg.realLaw_composeBothOut_inter (simExtChallenger Psim Q) ee
-      (fun v f => Wins A'.toTPKindAlg Psim Q Qs fx (ee.symm ∘ f) v ∧
+      (fun v f => cv.Wins A'.toTPKindAlg Psim Q fx (ee.symm ∘ f) v ∧
         ok' (SPBCS.advWorkspace A'.toTPKindAlg Psim Q v).1)
     refine le_of_eq_of_le (by convert hinter using 1) ?_
     refine le_trans (MeasureTheory.measure_mono
-      (t := {p : Outcome (Option (M.Register B A'.toTPKindAlg Psim Q)) (Bits (queryBits k kN kS L)) (Out k e) |
+      (t := {p : Outcome (Option (RegisterOf A'.toTPKindAlg Psim Q)) (Bits (queryBits k kN kS L))
+          (Out k e) |
         ∃ o ∈ p.out, ⟨o, p.oracle⟩ ∈ Acc}) ?_) ?_
     · rintro p ⟨v, hv, hw, hc⟩
       exact ⟨v, hv, hw, hc⟩
     refine ((A'.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).toOuterMeasure_realLaw_le_coh ee
       (A'.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).defaultOut Acc).trans ?_
-    refine winO_expandAt ee ((ctrlExpansion A'.toTPKindAlg Psim Q Qs)) K 𝒜 κ (SPBCS.ctrlOf A'.toTPKindAlg Psim Q)
+    refine winO_expandAt ee ((ctrlExpansionFor A'.toTPKindAlg Psim Q cv.prog)) K 𝒜 κ (SPBCS.ctrlOf
+        A'.toTPKindAlg Psim Q)
       hs hκ hout fun p hp => ⟨?_, hp.1.2⟩
-    rw [comapIn_ctrlExpansion]
-    have hm := expand_mem_simExtGame Q Qs fx A'.toTPKindAlg hkq hA hp.2 hp.1.1
+    rw [comapIn_ctrlExpansionFor]
+    have hm := expand_mem_simExtGameFor Q fx A'.toTPKindAlg hkq hA hp.2 hp.1.1
     have he : (fun a => ee ((ee.symm ∘ p.oracle) a)) = p.oracle :=
       funext fun a => ee.apply_symm_apply _
     rwa [he] at hm
   have hsimulation : winO ee 𝒜E G ≤ winS ee 𝒜E G + 2 * esqrt (K / Fintype.card (Out k e)) :=
     le_add_two_mul_of_esqrt_le (winO_le_one ee 𝒜E G) (Lifting.oracle_sim_card ee 𝒜E G)
   -- the cover with `E_T`
-  set R' : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (M.Register B A'.toTPKindAlg Psim Q) K →
+  set R' : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (RegisterOf A'.toTPKindAlg Psim
+      Q) K →
       DB (Bits (queryBits k kN kS L)) (Out k e) → Prop :=
-    fun o D => TargetedExtracts A'.toTPKindAlg Psim Q rel E o D ∧ ok' (SPBCS.advWorkspace A'.toTPKindAlg Psim Q o.out).1
+    fun o D => TargetedExtracts A'.toTPKindAlg Psim Q u rel E o D ∧ ok' (SPBCS.advWorkspace
+        A'.toTPKindAlg Psim Q o.out).1
   have hcover : winS ee 𝒜E G ≤ simLaw ee 𝒜E {p | R' p.1 p.2} +
       dbProb ee 𝒜E (DB.restrict Query.toBits ⁻¹' (M.bad rel E St ∪ digestCollision)) := by
     refine (MeasureTheory.measure_mono fun p hp => ?_).trans (MeasureTheory.measure_union_le
-      {p : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (M.Register B A'.toTPKindAlg Psim Q) K ×
+      {p : BaseGame.Tuple (Bits (queryBits k kN kS L)) (Out k e) (RegisterOf A'.toTPKindAlg Psim
+          Q) K ×
         DB (Bits (queryBits k kN kS L)) (Out k e) | R' p.1 p.2}
       {p | p.2 ∈ DB.restrict Query.toBits ⁻¹' (M.bad rel E St ∪ digestCollision)})
-    rcases cover_simExtGame_targeted Qs fx St hrbr hp.1.1 hp.2 with hE | hbad
+    rcases cover_simExtGame_targeted fx St hrbr hcv hp.1.1 hp.2 with hE | hbad
     · exact Or.inl ⟨hE, hp.1.2⟩
     · exact Or.inr hbad
   have hpost : ∀ i, s ≤ i → i < (A'.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).depth →
@@ -755,27 +846,33 @@ theorem winTestProb_withTest_le_of
     show w.1.1.1 ∈ A'.recSet (simExtChallenger Psim Q) i
     rw [A'.recSet_post (simExtChallenger Psim Q) hS]
     trivial
-  have hcount := QueryCount.expandAt K ee ((ctrlExpansion A'.toTPKindAlg Psim Q Qs)) s κ
+  have hcount := QueryCount.expandAt K ee ((ctrlExpansionFor A'.toTPKindAlg Psim Q cv.prog)) s κ
     (SPBCS.pureQueryCount A T Psim Q) hs hpost
   have hbad := dbProb_bad_union_le_of_queryCount_of (M := M) c cP hI 𝒜E hcount
   -- the event at the end of the simulated run is the folded event
-  have hfold : simLaw ee 𝒜E {p | R' p.1 p.2} ≤ ENNReal.ofReal (foldedProb ee ((ctrlExpansion A'.toTPKindAlg Psim Q Qs))
-      K 𝒜 s κ (extractLabelR A T Psim Q Qs kq E) (testAccepts A T Psim Q Qs kq) (labelSucceeds A T Psim Q Qs kq E rel)) := by
+  have hfold : simLaw ee 𝒜E {p | R' p.1 p.2} ≤ ENNReal.ofReal (foldedProb ee ((ctrlExpansionFor
+      A'.toTPKindAlg Psim Q cv.prog))
+      K 𝒜 s κ (extractLabelR A T Psim Q cv u kq E) (testAccepts A T Psim Q cv kq) (labelSucceeds A
+          T Psim Q cv u kq E rel)) := by
     refine simLaw_le_ofReal_foldedProb ee _ K 𝒜 s κ _ _ _ fun b hb ⟨hT, hok⟩ => ⟨hok, ?_⟩
     have hc : κ b.1.1.1 = SPBCS.ctrlOf A'.toTPKindAlg Psim Q (𝒜.out b.1.1.1) := by
       by_contra hne
-      exact hb (simState_expandAt_eq_zero ee ((ctrlExpansion A'.toTPKindAlg Psim Q Qs)) K 𝒜 κ hs hκ
+      exact hb (simState_expandAt_eq_zero ee ((ctrlExpansionFor A'.toTPKindAlg Psim Q cv.prog)) K
+          𝒜 κ hs hκ
         (Q := fun w => κ w = SPBCS.ctrlOf A'.toTPKindAlg Psim Q (𝒜.out w)) hout hne)
-    have hmem : extractLabel A T Psim Q Qs kq E (κ b.1.1.1) (fun j => ee (b.1.1.2.2 j)) (slotsDB ee b.2) ∈
-        labelRange A T Psim Q Qs kq E :=
+    have hmem : extractLabel A T Psim Q cv u kq E (κ b.1.1.1) (fun j => ee (b.1.1.2.2 j)) (slotsDB
+        ee b.2) ∈
+        labelRange A T Psim Q cv u kq E :=
       Finset.mem_image_of_mem _ (Finset.mem_univ b)
-    show extractLabelR A T Psim Q Qs kq E (κ b.1.1.1) (fun j => ee (b.1.1.2.2 j)) (slotsDB ee b.2) ∈
-      labelSucceeds A T Psim Q Qs kq E rel
+    show extractLabelR A T Psim Q cv u kq E (κ b.1.1.1) (fun j => ee (b.1.1.2.2 j)) (slotsDB ee
+        b.2) ∈
+      labelSucceeds A T Psim Q cv u kq E rel
     rw [extractLabelR, dite_eq_left_of_eq_true (eq_true hmem)]
     obtain ⟨w, hw, hrel⟩ := hT
     refine ⟨_, rfl, w, ?_, ?_⟩
-    · have hw' : w ∈ targetedExtractorOf A'.toTPKindAlg Psim Q E (SPBCS.ctrlOf A'.toTPKindAlg Psim Q (𝒜.out b.1.1.1))
-          (fun j => ((ctrlExpansion A'.toTPKindAlg Psim Q Qs)).next (κ b.1.1.1)
+    · have hw' : w ∈ targetedExtractorOf A'.toTPKindAlg Psim Q u E (SPBCS.ctrlOf A'.toTPKindAlg
+        Psim Q (𝒜.out b.1.1.1))
+          (fun j => ((ctrlExpansionFor A'.toTPKindAlg Psim Q cv.prog)).next (κ b.1.1.1)
             ((List.ofFn fun i => ee (b.1.1.2.2 i)).take j))
           (fun j => ee (b.1.1.2.2 j)) (slotsDB ee b.2) := hw
       rw [← hc] at hw'
@@ -786,23 +883,27 @@ theorem winTestProb_withTest_le_of
   -- the swap
   have : Nonempty (SPBCS.Ctrl A'.toTPKindAlg Psim Q) :=
     ⟨SPBCS.ctrlOf A'.toTPKindAlg Psim Q (A'.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).defaultOut⟩
-  have hswap := abs_foldedProb_sub_extractAtProb_le ee ((ctrlExpansion A'.toTPKindAlg Psim Q Qs)) K 𝒜 s κ
-    (extractLabelR A T Psim Q Qs kq E) (testAccepts A T Psim Q Qs kq) (labelSucceeds A T Psim Q Qs kq E rel) hs hκ
-    (fun c a => instabPart_extractLabelR_le A T Psim Q Qs kq E c a _)
+  have hswap := abs_foldedProb_sub_extractAtProb_le ee ((ctrlExpansionFor A'.toTPKindAlg Psim Q
+      cv.prog)) K 𝒜 s κ
+    (extractLabelR A T Psim Q cv u kq E) (testAccepts A T Psim Q cv kq) (labelSucceeds A T Psim Q
+        cv u kq E rel) hs hκ
+    (fun c a => instabPart_extractLabelR_le A T Psim Q cv u kq E c a _)
   have hTq : (((A'.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).depth - s : ℕ) : ℝ) ≤ T.queries := by
     have hsdef : s = (A'.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).depth - T.queries := rfl
     exact_mod_cast (show (A'.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).depth - s ≤ T.queries by omega)
-  have hfold' : ENNReal.ofReal (foldedProb ee ((ctrlExpansion A'.toTPKindAlg Psim Q Qs)) K 𝒜 s κ
-      (extractLabelR A T Psim Q Qs kq E) (testAccepts A T Psim Q Qs kq) (labelSucceeds A T Psim Q Qs kq E rel)) ≤
-      extractQTestProb A T Psim Q Qs kq E rel + M.swapError T.queries := by
+  have hfold' : ENNReal.ofReal (foldedProb ee ((ctrlExpansionFor A'.toTPKindAlg Psim Q cv.prog)) K
+      𝒜 s κ
+      (extractLabelR A T Psim Q cv u kq E) (testAccepts A T Psim Q cv kq) (labelSucceeds A T Psim
+          Q cv u kq E rel)) ≤
+      extractQTestProb A T Psim Q cv u kq E rel + M.swapError T.queries := by
     rw [extractQTestProb, SPBCS.swapError]
     refine (ENNReal.ofReal_le_ofReal ?_).trans ENNReal.ofReal_add_le
     have h1 := (le_abs_self _).trans hswap
     linarith [mul_le_mul_of_nonneg_right hTq
       (Real.sqrt_nonneg (24 * (M.visitBound / 2 ^ (8 * k))))]
-  calc winTestProb Qs A' Psim Q fx ok'
+  calc cv.winTestProb A' Psim Q fx ok'
       ≤ winS ee 𝒜E G + 2 * esqrt (K / Fintype.card (Out k e)) := hexpand.trans hsimulation
-    _ ≤ extractQTestProb A T Psim Q Qs kq E rel + M.swapError T.queries +
+    _ ≤ extractQTestProb A T Psim Q cv u kq E rel + M.swapError T.queries +
           6 * ((SPBCS.branchQueries A' Psim Q + K : ℕ) : ℝ≥0∞) ^ 2 *
             ((maxError ε : ℝ≥0∞) + (((max 2 c + cP + 1) *
               (SPBCS.branchQueries A' Psim Q + K) : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) +
@@ -829,23 +930,116 @@ state (`simLaw_le_ofReal_foldedProb`, `simState_expandAt_eq_zero`), and the swap
 the verifier's query bound; `hrbr`, causal round-by-round knowledge soundness of the composite;
 `hA`, the simulator program assigns only at the keys of its chain inputs. -/
 theorem winTestProb_withTest_le
-    (hkq : M.QueriesAtMost Qs kq)
+    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (hcv : cv.Refines Qs u)
+    (hkq : cv.QueriesAtMost kq)
     {rel : Set (X × Wit)} {St : CausalStateFn P t X} {ε : ChIdx P t → ℝ≥0}
     (hrbr : CausalRBRKnowledgeSound rel V E St ε)
-    {Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)
+    {Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R
       (SaltedCoins (FiatShamirSalt kS) C)}
-    (hA : M.SimAssignsAtKeys B Psim fx) :
-    winTestProb Qs (A.withTest T) Psim Q fx (fun w => T.ok w.1) ≤
-      extractQTestProb A T Psim Q Qs kq E rel +
+    (hA : M.SimAssignsAtKeysOf Psim fx) :
+    cv.winTestProb (A.withTest T) Psim Q fx (fun w => T.ok w.1) ≤
+      extractQTestProb A T Psim Q cv u kq E rel +
       knowledgeError k e (kq + Q * Psim.q)
         (SPBCS.branchQueries (A.withTest T) Psim Q + (kq + Q * Psim.q))
         M.senc.digestsPerInput Mg.nJ (maxError ε) +
       M.swapError T.queries :=
-  winTestProb_withTest_le_of Q Qs kq fx hkq hrbr _ _ (fun _ => M.condInstab_bad_le rel E St hrbr) hA
+  winTestProb_withTest_le_of Q cv u kq fx hcv hkq hrbr _ _ (fun _ => M.condInstab_bad_le rel E St
+      hrbr)
+    hA
 
 end SimOracle
 
 /-! ### The bundled notion -/
+
+section NotionFor
+
+variable {R Pf : Type} [Fintype R] [DecidableEq R] (cv : ClaimCheck k kN kS L e X Pf)
+  (u : Pf → M.NIProof)
+
+/-- **The probability that `E_T` with proofs read through `u` returns a witness in Extract′
+against the claim check `cv` and the test accepts**, averaged over the auxiliary input
+(`extractQTestProb`). -/
+noncomputable def ClaimCheck.extractsQTest [DecidableEq X] {tq Q tTest : ℕ}
+    (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q)
+    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC) (kq : ℕ)
+    {Wit : Type} (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit) (T : 𝒜.QTest tTest) :
+    ℝ≥0∞ :=
+  ∑' a, 𝒜.aux a * extractQTestProb (𝒜.alg a) (T.test a) Psim Q cv u kq E rel
+
+/-- **Simulation-sound extractability with the test answered by the simulated oracle over the
+game's adversaries, at the claim check `cv` with `E_T` reading proofs through `u`**
+(proof-internal): as `SimulationSoundExtractableSimOracleGame`, with acceptance by `cv`. -/
+def ClaimCheck.SimulationSoundExtractableSimOracleGame [DecidableEq X] {Wit : Type}
+    (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit) (kq : ℕ)
+    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X R SC)
+    (ε : ℕ → ℕ → ℕ → ℝ≥0∞) : Prop :=
+  ∀ (X' : Type) [Fintype X'] [DecidableEq X'] (fx : X' → X) (tq tTest Q : ℕ)
+    (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q) (T : 𝒜.QTest tTest),
+    cv.acceptsQTest 𝒜 (Sim.comap fx) fx T ≤ cv.extractsQTest u 𝒜 (Sim.comap fx) kq rel E T +
+      ε tq tTest Q
+
+/-- **Weak simulation-sound extractability for tests that query the oracle, with the test
+answered by the simulated oracle after extraction, at the claim check `cv` with `E_T` reading
+proofs through `u`**: as `SimulationSoundExtractableSimOracle`, with acceptance by `cv`. -/
+def ClaimCheck.SimulationSoundExtractableSimOracle [DecidableEq X] {Wit : Type}
+    (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit) (kq : ℕ)
+    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X R SC)
+    (ε : ℕ → ℕ → ℕ → ℝ≥0∞) : Prop :=
+  ∀ (X' : Type) [Fintype X'] [DecidableEq X'] (fx : X' → X) (tq tTest Q : ℕ)
+    (𝒜 : QueryBoundedAdversary (Bits (queryBits k kN kS L)) (XOut k e) X' R (Claim X Pf) tq)
+    (T : (SimExtractionAdversaryOf.ofQB Q 𝒜).QTest tTest),
+    cv.acceptsQTest (SimExtractionAdversaryOf.ofQB Q 𝒜) (Sim.comap fx) fx T ≤
+      cv.extractsQTest u (SimExtractionAdversaryOf.ofQB Q 𝒜) (Sim.comap fx) kq rel E T +
+        ε tq tTest Q
+
+variable {cv u} in
+/-- The notion over the game's adversaries gives the notion over the query-bounded adversaries. -/
+theorem ClaimCheck.SimulationSoundExtractableSimOracleGame.queryBounded [DecidableEq X]
+    {Wit : Type} {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit} {kq : ℕ}
+    {Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X R SC}
+    {ε : ℕ → ℕ → ℕ → ℝ≥0∞} (h : cv.SimulationSoundExtractableSimOracleGame u rel E kq Sim ε) :
+    cv.SimulationSoundExtractableSimOracle u rel E kq Sim ε := fun X' _ _ fx tq tTest Q 𝒜 T =>
+  h X' fx tq tTest Q (SimExtractionAdversaryOf.ofQB Q 𝒜) T
+
+variable {C : Type} [Fintype C] [DecidableEq (SaltedCoins (FiatShamirSalt kS) C)]
+
+/-- **Simulation-sound extractability with the test answered by the simulated oracle over the
+game's adversaries, against a claim check refining the spBCS verifier through `u`, at an
+instability bound** (proof-internal; `hI` as in `dbProb_bad_union_le_of_queryCount_of`).
+Hypotheses: `hcv`, `cv` refines the spBCS verifier on `Qs` through `u`; `hkq`, accepting runs of
+`cv` make at most `kq` queries; `hA`, the simulator assigns only at the keys of its chain inputs. -/
+theorem ClaimCheck.simulation_sound_extractability_sim_oracle_game_of [DecidableEq X] {kq : ℕ}
+    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (hcv : cv.Refines Qs u)
+    (hkq : cv.QueriesAtMost kq) {Wit : Type}
+    {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit} {St : CausalStateFn P t X}
+    {ε : ChIdx P t → ℝ≥0} (hrbr : CausalRBRKnowledgeSound rel V E St ε) (c cP : ℕ)
+    (hI : ∀ b, condInstab (M.bad rel E St) digestCollisionᶜ b ≤
+      maxError ε + (((max 2 c + cP) * b : ℕ) : ℝ≥0∞) / 2 ^ (8 * k))
+    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X R
+      (SaltedCoins (FiatShamirSalt kS) C)) (hA : M.SimAssignsAtKeysOf Sim id) :
+    cv.SimulationSoundExtractableSimOracleGame u rel E kq Sim
+      fun tq tTest Q => knowledgeError k e (kq + Q * Sim.q)
+        (tq + tTest + Q * Sim.q + (kq + Q * Sim.q)) c cP (maxError ε) + M.swapError tTest := by
+  intro X' _ _ fx tq tTest Q 𝒜 T
+  set Psim := Sim.comap fx
+  have hq : Psim.q = Sim.q := rfl
+  rw [← hq]
+  beta_reduce
+  refine SPBCS.SimExtractionAdversary.tsum_le_tsum_add (𝒜.withTest T) fun a => ?_
+  refine (winTestProb_withTest_le_of Q cv u kq fx hcv hkq hrbr c cP hI (hA.comap fx)).trans ?_
+  rw [add_assoc]
+  refine add_le_add le_rfl (add_le_add ?_ (M.swapError_mono (T.queries_le a)))
+  unfold knowledgeError
+  set B' := (𝒜.alg a).withTest (T.test a)
+  have h2 : B'.width * (B'.budget + B'.post) ≤ tq + tTest := (𝒜.withTest T).queries_le a
+  have hb : SPBCS.branchQueries B' Psim Q + (kq + Q * Psim.q) ≤
+      tq + tTest + Q * Psim.q + (kq + Q * Psim.q) := by
+    change B'.width * B'.budget + Q * Psim.q + B'.width * B'.post + (kq + Q * Psim.q) ≤
+      tq + tTest + Q * Psim.q + (kq + Q * Psim.q)
+    nlinarith
+  gcongr
+
+end NotionFor
 
 section Notion
 
@@ -853,25 +1047,22 @@ variable {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x)
 
 /-- **The probability that `E_T` returns a witness in Extract′ of the spBCS compiler and the
 test accepts**, averaged over the auxiliary input (`extractQTestProb`). -/
-noncomputable def extractsQTest [DecidableEq X] {tq Q tTest : ℕ}
+noncomputable abbrev extractsQTest [DecidableEq X] {tq Q tTest : ℕ}
     (𝒜 : M.SimExtractionAdversary B X' tq Q)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC) (kq : ℕ)
     {Wit : Type} (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit) (T : 𝒜.QTest tTest) :
     ℝ≥0∞ :=
-  ∑' a, 𝒜.aux a * extractQTestProb (𝒜.alg a) (T.test a) Psim Q Qs kq E rel
+  (M.claimCheck Qs).extractsQTest id 𝒜 Psim kq rel E T
 
 variable (M B) in
 /-- **Simulation-sound extractability with the test answered by the simulated oracle, for the
 spBCS compiler over the game's adversaries** (proof-internal; the
 headline form is `SimulationSoundExtractableSimOracle`, over the query-bounded adversaries). -/
-def SimulationSoundExtractableSimOracleGame [DecidableEq X] {Wit : Type} (rel : Set (X × Wit))
+abbrev SimulationSoundExtractableSimOracleGame [DecidableEq X] {Wit : Type} (rel : Set (X × Wit))
     (E : CausalExtractor P t X Wit) (kq : ℕ)
     (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X (M.Response B) SC)
     (ε : ℕ → ℕ → ℕ → ℝ≥0∞) : Prop :=
-  ∀ (X' : Type) [Fintype X'] [DecidableEq X'] (fx : X' → X) (tq tTest Q : ℕ)
-    (𝒜 : M.SimExtractionAdversary B X' tq Q) (T : 𝒜.QTest tTest),
-    acceptsQTest Qs 𝒜 (Sim.comap fx) fx T ≤ extractsQTest Qs 𝒜 (Sim.comap fx) kq rel E T +
-      ε tq tTest Q
+  (M.claimCheck Qs).SimulationSoundExtractableSimOracleGame id rel E kq Sim ε
 
 variable (M B) in
 /-- **Weak simulation-sound extractability of the spBCS compiler for tests that query the
@@ -885,14 +1076,11 @@ oracle and the test accepts (`acceptsQTest`) is at most the probability that, in
 returns a witness for that statement and the test, run after the extraction with its queries
 answered by the simulated oracle patched by the simulator's assignments, accepts
 (`extractsQTest`), plus `ε tq tTest Q`. -/
-def SimulationSoundExtractableSimOracle [DecidableEq X] {Wit : Type} (rel : Set (X × Wit))
+abbrev SimulationSoundExtractableSimOracle [DecidableEq X] {Wit : Type} (rel : Set (X × Wit))
     (E : CausalExtractor P t X Wit) (kq : ℕ)
     (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X (M.Response B) SC)
     (ε : ℕ → ℕ → ℕ → ℝ≥0∞) : Prop :=
-  ∀ (X' : Type) [Fintype X'] [DecidableEq X'] (fx : X' → X) (tq tTest Q : ℕ)
-    (𝒜 : M.QBSimExtractionAdversary B X' tq) (T : (𝒜.toSimExtraction Q).QTest tTest),
-    acceptsQTest Qs (𝒜.toSimExtraction Q) (Sim.comap fx) fx T ≤
-      extractsQTest Qs (𝒜.toSimExtraction Q) (Sim.comap fx) kq rel E T + ε tq tTest Q
+  (M.claimCheck Qs).SimulationSoundExtractableSimOracle id rel E kq Sim ε
 
 variable {C : Type} [Fintype C] [DecidableEq (SaltedCoins (FiatShamirSalt kS) C)]
 
@@ -910,25 +1098,9 @@ theorem simulation_sound_extractability_sim_oracle_game_of [DecidableEq X] {kq :
       (SaltedCoins (FiatShamirSalt kS) C)) (hA : M.SimAssignsAtKeys B Sim id) :
     M.SimulationSoundExtractableSimOracleGame B Qs rel E kq Sim
       fun tq tTest Q => knowledgeError k e (kq + Q * Sim.q)
-        (tq + tTest + Q * Sim.q + (kq + Q * Sim.q)) c cP (maxError ε) + M.swapError tTest := by
-  intro X' _ _ fx tq tTest Q 𝒜 T
-  set Psim := Sim.comap fx
-  have hq : Psim.q = Sim.q := rfl
-  rw [← hq]
-  beta_reduce
-  refine SPBCS.SimExtractionAdversary.tsum_le_tsum_add (𝒜.withTest T) fun a => ?_
-  refine (winTestProb_withTest_le_of Q Qs kq fx hkq hrbr c cP hI (hA.comap fx)).trans ?_
-  rw [add_assoc]
-  refine add_le_add le_rfl (add_le_add ?_ (M.swapError_mono (T.queries_le a)))
-  unfold knowledgeError
-  set B' := (𝒜.alg a).withTest (T.test a)
-  have h2 : B'.width * (B'.budget + B'.post) ≤ tq + tTest := (𝒜.withTest T).queries_le a
-  have hb : SPBCS.branchQueries B' Psim Q + (kq + Q * Psim.q) ≤
-      tq + tTest + Q * Psim.q + (kq + Q * Psim.q) := by
-    change B'.width * B'.budget + Q * Psim.q + B'.width * B'.post + (kq + Q * Psim.q) ≤
-      tq + tTest + Q * Psim.q + (kq + Q * Psim.q)
-    nlinarith
-  gcongr
+        (tq + tTest + Q * Sim.q + (kq + Q * Sim.q)) c cP (maxError ε) + M.swapError tTest :=
+  (M.claimCheck Qs).simulation_sound_extractability_sim_oracle_game_of id (claimCheck_refines Qs)
+    (QueriesAtMost.claimCheck hkq) hrbr c cP hI Sim hA
 
 /-- **Simulation-sound extractability with the test answered by the simulated oracle, for the
 spBCS compiler over the game's adversaries** (proof-internal): the
@@ -971,7 +1143,7 @@ theorem simulation_sound_extractability_sim_oracle [DecidableEq X] {kq : ℕ}
         M.swapError tTest :=
   fun X' _ _ fx tq tTest Q 𝒜 T =>
     simulation_sound_extractability_sim_oracle_game Qs hkq hrbr Sim hA X' fx tq tTest Q
-      (𝒜.toSimExtraction Q) T
+      (SimExtractionAdversaryOf.ofQB Q 𝒜) T
 
 /-- **Simulation-sound extractability for tests that query the oracle at an instability bound**
 (`simulation_sound_extractability_sim_oracle` with `hI` as in
@@ -989,7 +1161,7 @@ theorem simulation_sound_extractability_sim_oracle_of [DecidableEq X] {kq : ℕ}
         (tq + tTest + Q * Sim.q + (kq + Q * Sim.q)) c cP (maxError ε) + M.swapError tTest :=
   fun X' _ _ fx tq tTest Q 𝒜 T =>
     simulation_sound_extractability_sim_oracle_game_of Qs hkq hrbr c cP hI Sim hA X' fx tq tTest Q
-      (𝒜.toSimExtraction Q) T
+      (SimExtractionAdversaryOf.ofQB Q 𝒜) T
 
 /-- **Simulation-sound extractability for tests that query the oracle at the slot constant**
 (`simulation_sound_extractability_sim_oracle_of` at `condInstab_bad_le_slot`): the collision

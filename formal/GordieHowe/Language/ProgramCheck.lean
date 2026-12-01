@@ -87,7 +87,7 @@ variable (d : ProgramData)
 /-- **The derivations of the realization** check, at the plan's prime-subfield nodes and the
 declared statement bounds. -/
 @[expose] def derivsB : Bool :=
-  d.program.derivsB (primeNodesOf d.plan d.program) (d.program.declaredRanges ++ []) d.records
+  d.program.derivsB (primeNodesOf d.params d.program) (d.program.declaredRanges ++ []) d.records
     d.hints.derivs
 
 /-- **The cells checks** at the structure records. -/
@@ -99,18 +99,31 @@ declared statement bounds. -/
 /-- **Locality**: the challenge holders of the structure records, then every domain's reads. -/
 @[expose] def localityB : Bool :=
   d.program.chalValuesB d.records &&
-    d.program.localWithB d.records.chalOf (treeNodesOf d.plan d.program)
+    d.program.localWithB d.records.chalOf (treeNodesOf d.params d.program)
 
 /-- **Every domain's checks** at its field's packing descriptor (`RealizedProgram.fieldOkBD`), one
 per domain of the field table. -/
 @[expose] def fieldsB : Bool :=
-  allIdx (fun i _ => d.program.fieldOkBD i d.plan (d.packingDesc i)) d.fieldTable.domainFields 0
+  allIdx (fun i _ => d.program.fieldOkBD i d.params (d.packingDesc i)) d.fieldTable.domainFields 0
 
-/-- **Every domain's tableau fits** its field's packing descriptor and the plan, at its tableau
-descriptor's numbers (`tableauFitB`), one per domain of the field table. -/
+/-- **Domain `i`'s opening test fits** its field's packing descriptor: at a tableau descriptor, its
+numbers fit (`tableauFitB`) and are the parameters' opening at the domain
+(`ProofParams.openingMatchesB`); without one, the parameters state the evaluation test at numbers
+`n`, the program declares the evaluation test for domain `i`, and `n` fits the field's point
+domain (`EvalNums.validB`, `blockEnc ≤ q`). Refused when the program or the parameters have no
+domain `i`. -/
+@[expose] def tableauFitAtB (i : Nat) : Bool :=
+  match d.tableauDesc? i with
+  | some t => tableauFitB t.nums (d.packingDesc i).q && d.params.openingMatchesB i t.nums
+  | none =>
+    match d.program.domains[i]?, (d.params.domains[i]?).map (·.opening) with
+    | some x, some (OpeningParams.eval n) =>
+      x.opening == .eval && n.validB && decide (n.blockEnc ≤ (d.packingDesc i).q)
+    | _, _ => false
+
+/-- **Every domain's tableau fits** (`tableauFitAtB`), one per domain of the field table. -/
 @[expose] def tableausB : Bool :=
-  allIdx (fun i _ => tableauFitB (d.tableauDesc i).nums (d.packingDesc i).q d.plan i)
-    d.fieldTable.domainFields 0
+  allIdx (fun i _ => d.tableauFitAtB i) d.fieldTable.domainFields 0
 
 /-- **The table selections** (`RealizedProgram.selectionsB`): every certificate's gadget facts. -/
 @[expose] def selectionsPartB : Bool := d.program.selectionsB d.selections
@@ -123,19 +136,19 @@ descriptor's numbers (`tableauFitB`), one per domain of the field table. -/
 exactly when no opaque value takes an argument. `OpaqueKey.none` reads an opaque value as the
 constant `0`, so a value with arguments under it would change the program's meaning. -/
 @[expose] def opaqueSetB : Bool :=
-  d.plan.opaqueSet == d.fieldTable.interp.opaque.name &&
+  d.params.opaqueSet == d.fieldTable.interp.opaque &&
     (d.fieldTable.interp.opaque == .none) == d.opaqueFreeB
 
 /-- **The opaque-function check, as statements.** -/
 theorem opaqueSetB_iff : d.opaqueSetB = true ↔
-    d.plan.opaqueSet = d.fieldTable.interp.opaque.name ∧
+    d.params.opaqueSet = d.fieldTable.interp.opaque ∧
       (d.fieldTable.interp.opaque = .none ↔ d.opaqueFreeB = true) := by
   simp only [opaqueSetB, Bool.and_eq_true, Bool.beq_eq_decide_eq, decide_eq_true_eq]
   cases d.opaqueFreeB <;> simp
 
 /-- **The completion certificate** checks. -/
 @[expose] def completionPartB : Bool :=
-  d.program.completionB (primeNodesOf d.plan d.program) d.nodes d.records d.gens
+  d.program.completionB (primeNodesOf d.params d.program) d.nodes d.records d.gens
     d.cderivs
 
 /-- **The honest roles.** -/
@@ -161,20 +174,20 @@ list rejects every program with a nonempty values list. -/
 /-- Kernel field checks consume the supplied rows after the separate row check. -/
 @[expose] def fieldsWithAssignmentReadsB : Bool :=
   allIdx (fun i _ => fieldWithAssignmentReadsB d.program d.hints.assignmentReads
-    i d.plan (d.packingDesc i)) d.fieldTable.domainFields 0
+    i d.params (d.packingDesc i)) d.fieldTable.domainFields 0
 
 /-- Kernel locality checks consume the supplied rows after the separate row check. -/
 @[expose] def localityWithAssignmentReadsB : Bool :=
   d.program.chalValuesB d.records &&
     localWithAssignmentReadsB d.program d.hints.assignmentReads
-      d.records.chalOf (treeNodesOf d.plan d.program)
+      d.records.chalOf (treeNodesOf d.params d.program)
 
 /-- Checked rows preserve the public field-check endpoint exactly. -/
 theorem fieldsWithAssignmentReadsB_eq (h : d.assignmentReadsB = true) :
     d.fieldsWithAssignmentReadsB = d.fieldsB := by
   have hf : (fun i (_ : Nat) => fieldWithAssignmentReadsB d.program d.hints.assignmentReads
-      i d.plan (d.packingDesc i)) =
-      (fun i (_ : Nat) => d.program.fieldOkBD i d.plan (d.packingDesc i)) := by
+      i d.params (d.packingDesc i)) =
+      (fun i (_ : Nat) => d.program.fieldOkBD i d.params (d.packingDesc i)) := by
     funext i _
     exact fieldWithAssignmentReadsB_eq_canonical _ _ _ _ _ h
   simp only [fieldsWithAssignmentReadsB, fieldsB, hf]
@@ -195,8 +208,8 @@ canonical Fields and Locality endpoints keep their existing meanings. -/
 between all field checks and locality. Runtime constructors do not use it. -/
 @[expose] def factsBC : Bool :=
   d.cellsB && d.sourceB &&
-    assignmentFactsBC d.program d.plan d.records d.fieldTable.domainFields d.packingDesc
-      (treeNodesOf d.plan d.program) d.hints.assignmentReads &&
+    assignmentFactsBC d.program d.params d.records d.fieldTable.domainFields d.packingDesc
+      (treeNodesOf d.params d.program) d.hints.assignmentReads &&
     d.tableausB && d.selectionsPartB
 
 /-- The compiled shared context is exactly the guarded canonical facts for every
@@ -237,8 +250,9 @@ theorem and_right {a b : Bool} (h : (a && b) = true) : b = true := by
 
 /-- **The proof system's check from the program's.** -/
 theorem ProgramData.coreOkB_of {d : ProgramData} {w : Bool} (h : d.programOkB w = true) :
-    d.coreOkB = true :=
-  and_left (and_left (and_left (and_left (and_left (and_left h)))))
+    d.coreOkB = true := by
+  simp only [programOkB, Bool.and_eq_true] at h
+  exact h.1.1.1.1.1.1
 
 /-- The member-value pointers are checked by the program's well-formedness part. -/
 theorem ProgramData.memberValuesB_of_programOk {d : ProgramData} {w : Bool}

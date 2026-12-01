@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator
+// Modified 2026 by Chad Sharp and Paul Grubbs: hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator, the polynomial opening test and its evaluation test
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_VERIFIER_H_
 #define PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_VERIFIER_H_
@@ -71,7 +71,16 @@ class LigeroVerifier {
                           BasicTranscript<Hash>& ts, std::vector<Elt>& u_ldt,
                           const Field& F) {
     check(p.mode.list_radius, "receive_ldt needs list-radius Ligero");
-    check(proof.y_ldt.size() == p.mode.ldt_reps * p.block,
+    if (p.mode.polynomial()) {
+      // The polynomial opening test: V -> P the batching challenge (U_LDT
+      // holds it), P -> V every repetition's H.  verify() rejects a proof
+      // whose H is not LDT_REPS x (BLOCK + POLY_S) values.
+      u_ldt.resize(p.mode.ldt_reps * p.nldt * (p.mode.poly_s + 1));
+      LigeroTranscript<Field>::gen_batch(u_ldt.data(), p, ts, F);
+      ts.write(proof.y_ldt.data(), 1, proof.y_ldt.size(), F);
+      return;
+    }
+    check(proof.y_ldt.size() == p.mode.ldt_reps * p.ny_ldt,
           "receive_ldt: the proof's low-degree responses");
     u_ldt.resize(p.mode.ldt_reps * p.nldt);
 
@@ -106,6 +115,17 @@ class LigeroVerifier {
                      const std::vector<Elt>* u_ldt_received = nullptr) {
     if (why == nullptr) {
       return false;
+    }
+    // The positions' evaluation points are distinct (LigeroParam::
+    // points_ok): parameters without it are refused, whatever the proof.
+    if (!p.points_ok(F)) {
+      *why = p.kPointsError;
+      return false;
+    }
+    if (p.mode.polynomial()) {
+      return verify_polynomial(why, p, commitment, proof, ts, nl, nllterm,
+                               llterm, b, lqc, interpolator, F, accum,
+                               subfield_wrows, u_ldt_received);
     }
     auto transcript = std::make_unique<profiling::Scope>(
         key("bin.v.ligero.transcript", "odd.v.ligero.transcript"));
@@ -143,6 +163,9 @@ class LigeroVerifier {
 
     // V -> P
     LigeroTranscript<Field>::gen_uquad(&u_quad[0], p, ts, F);
+    check(ts.point_grant() ==
+              LigeroTranscript<Field>::constraint_grant(p, nl),
+          "Ligero: the constraint point's grant");
 
     // P -> V (y_ldt is already absorbed with list-radius Ligero)
     if (u_ldt_received == nullptr) ts.write(&proof.y_ldt[0], 1, p.block, F);
@@ -238,7 +261,631 @@ class LigeroVerifier {
     return true;
   }
 
+  // The polynomial opening test's Z at the positions [0, 2 BLOCK) from
+  // the proof's sent values and the claimed inner product WANT_DOT
+  // (<b, alphal>): zero at the blinding positions [0, R), the sent values
+  // at [R, BLOCK - 1) and [BLOCK, 2 BLOCK), and at BLOCK - 1 the value that
+  // makes the witness positions [R, BLOCK) sum to WANT_DOT.  So whatever
+  // the proof holds, Z has degree < 2 BLOCK, vanishes at the blinding
+  // positions and has the claimed sum.
+  static std::vector<Elt> arithmetic_response(
+      const LigeroParam<Field, Hash>& p,
+      const LigeroProof<Field, Hash>& proof, const Elt& want_dot,
+      const Field& F) {
+    check(proof.y_dot.size() == 2 * p.block - p.r - 1,
+          "arithmetic_response: the sent values of Z");
+    std::vector<Elt> z(2 * p.block, F.zero());
+    Elt last = want_dot;
+    for (size_t j = 0; j + 1 < p.w; ++j) {
+      z[p.r + j] = proof.y_dot[j];
+      F.sub(last, proof.y_dot[j]);
+    }
+    z[p.block - 1] = last;
+    Blas<Field>::copy(p.block, &z[p.block], 1, &proof.y_dot[p.w - 1], 1);
+    return z;
+  }
+
  private:
+  // The polynomial opening test (LigeroMasking::kPolynomial; see
+  // ligero_param.h).  BATCH is the batching challenge of receive_ldt.  The
+  // proof's entries of the rows fstar and u are not read: the verifier
+  // computes u's from Z (arithmetic_solve), then fstar's from H
+  // (batch_solve), and checks the Merkle path of the completed columns.
+  static bool verify_polynomial(
+      const char** why, const LigeroParam<Field, Hash>& p,
+      const LigeroCommitment<Field, Hash>& commitment,
+      const LigeroProof<Field, Hash>& proof, BasicTranscript<Hash>& ts,
+      size_t nl, size_t nllterm,
+      const LigeroLinearConstraint<Field> llterm[/*nllterm*/],
+      const Elt b[/*nl*/], const LigeroQuadraticConstraint lqc[/*nq*/],
+      const InterpolatorFactory& interpolator, const Field& F,
+      const Accumulator* accum, size_t subfield_wrows,
+      const std::vector<Elt>* batch) {
+    if (p.mode.evaluation())
+      return verify_evaluation(why, p, commitment, proof, ts, nl, nllterm,
+                               llterm, b, lqc, interpolator, F, accum,
+                               subfield_wrows, batch);
+    auto transcript = std::make_unique<profiling::Scope>(
+        key("bin.v.ligero.transcript", "odd.v.ligero.transcript"));
+    const size_t reps = p.mode.ldt_reps, s1 = p.mode.poly_s + 1;
+    // The shapes: each H has exactly BLOCK + POLY_S values, Z's sent part
+    // exactly 2 BLOCK - R - 1 (so Z has 2 BLOCK), nothing else is sent, and
+    // the opening has NREQ entries of each committed row.  The parameters'
+    // dimensions are the ones its analysis reads.
+    p.check_polynomial_masks();
+    if (batch == nullptr || batch->size() != reps * p.nldt * s1 ||
+        proof.y_ldt.size() != reps * (p.block + p.mode.poly_s) ||
+        proof.y_dot.size() != 2 * p.block - p.r - 1 ||
+        !proof.y_quad_0.empty() || !proof.y_quad_2.empty() ||
+        proof.req.size() != p.nrow * p.nreq ||
+        proof.merkle.nonce.size() != p.nreq) {
+      *why = "polynomial test: a response of the wrong length";
+      return false;
+    }
+
+    std::vector<Elt> alphal(nl);
+    std::vector<std::array<Elt, 3>> alphaq(p.nq);
+    std::vector<size_t> idx(p.nreq);
+
+    polynomial_challenges(p, proof, ts, nl, alphal.data(), alphaq.data(),
+                          idx.data(), F);
+
+    // The last challenge point: reject if any point overran its stream
+    // budget.
+    if (ts.exhausted()) {
+      *why = "Fiat-Shamir challenge stream budget exceeded";
+      return false;
+    }
+    transcript.reset();
+
+    // The sent entries of the subfield rows, before anything is computed
+    // from them.
+    {
+      profiling::Scope sc(
+          key("bin.v.ligero.subfield", "odd.v.ligero.subfield"));
+      if (!subfield_check(p, proof, subfield_wrows, F)) {
+        *why = "subfield_check failed";
+        return false;
+      }
+    }
+
+    // The tableau's public tables; the points Y, V and z_R at the opened
+    // leaves (YOPEN, VOPEN, ZOPEN); and the batched rows' entries at the
+    // opened leaves, row-major [nldt][nreq]: u (computed below), then the
+    // sent rows m, the witness, left and right rows, then each triple's
+    // output row, the product of its left and right entries.
+    std::shared_ptr<const LigeroPolynomialTables<Field>> tab;
+    std::vector<Elt> yopen(p.nreq), vopen(p.nreq), zopen(p.nreq);
+    std::vector<Elt> all_rows(p.nldt * p.nreq, F.zero());
+    Elt* const rows = all_rows.data();
+    {
+      profiling::Scope sc(key("bin.v.ligero.masks", "odd.v.ligero.masks"));
+      tab = LigeroCommon<Field>::polynomial_tables(p, interpolator, F);
+      for (size_t j = 0; j < p.nreq; ++j) {
+        const size_t pos = p.dblock + idx[j];
+        yopen[j] = tab->y[pos];
+        vopen[j] = tab->v[pos];
+        zopen[j] = tab->zr[pos];
+      }
+      const size_t committed = 2 + p.nwrow + 2 * p.nqtriples;
+      Blas<Field>::copy((committed - 1) * p.nreq, &rows[p.nreq], 1,
+                        &proof.req_at(p.im, 0), 1);
+      for (size_t i = 0; i < p.nqtriples; ++i)
+        for (size_t j = 0; j < p.nreq; ++j)
+          rows[(committed + i) * p.nreq + j] =
+              F.mulf(proof.req_at(p.iq + i, j),
+                     proof.req_at(p.iq + p.nqtriples + i, j));
+    }
+
+    // u at the opened leaves, from Z.
+    {
+      std::vector<Elt> A(p.nwqrow * p.w);
+      {
+        profiling::Scope sc(key("bin.v.ligero.rows", "odd.v.ligero.rows"));
+        LigeroCommon<Field>::inner_product_vector(&A[0], p, nl, nllterm,
+                                                  llterm, &alphal[0], lqc,
+                                                  &alphaq[0], F);
+        if (accum != nullptr) {
+          // Nested in the rows phase; its key has no ".v." so that the
+          // outermost verifier keys still add up (VerifyPhases.SumToTotal).
+          profiling::Scope acc(key("bin.ligero_rows.accumulate",
+                                    "odd.ligero_rows.accumulate"));
+          (*accum)(&A[0], &alphal[0]);
+        }
+      }
+      const Elt want_dot = Blas<Field>::dot(nl, b, 1, &alphal[0], 1, F);
+      if (!arithmetic_solve(&rows[0], p, proof, &idx[0], &A[0], rows,
+                            want_dot, vopen, zopen, interpolator, F)) {
+        *why = "polynomial test: V vanishes at an opened leaf";
+        return false;
+      }
+    }
+
+    // The opened columns as the tree holds them: the sent entries, u, and
+    // each repetition's fstar from its H.
+    std::vector<Elt> req = proof.req;
+    Blas<Field>::copy(p.nreq, &req[p.iu * p.nreq], 1, &rows[0], 1);
+    batch_solve(&req[p.ildt * p.nreq], p, proof, &idx[0], batch->data(),
+                all_rows.data(), *tab, yopen, vopen, interpolator, F);
+
+    {
+      profiling::Scope sc(key("bin.v.ligero.merkle", "odd.v.ligero.merkle"));
+      if (!merkle_check(p, commitment, req.data(), proof.merkle, &idx[0],
+                        F)) {
+        *why = "merkle_check failed";
+        return false;
+      }
+    }
+
+    *why = "ok";
+    return true;
+  }
+
+ public:
+  // The polynomial opening test's challenges and the responses' writes
+  // after the commit round (receive_ldt, which absorbed H), on TS: V -> P
+  // in one message ALPHAL and ALPHAQ; P -> V the proof's Z; V -> P the
+  // leaves IDX.  So IDX is a function of the transcript through Z.
+  static void polynomial_challenges(const LigeroParam<Field, Hash>& p,
+                                    const LigeroProof<Field, Hash>& proof,
+                                    BasicTranscript<Hash>& ts, size_t nl,
+                                    Elt alphal[/*nl*/],
+                                    std::array<Elt, 3> alphaq[/*nq*/],
+                                    size_t idx[/*nreq*/], const Field& F) {
+    // V -> P
+    LigeroTranscript<Field>::gen_alphal(nl, alphal, ts, F);
+    LigeroTranscript<Field>::gen_alphaq(alphaq, p, ts, F);
+    check(ts.point_grant() ==
+              LigeroTranscript<Field>::constraint_grant(p, nl),
+          "Ligero: the constraint point's grant");
+
+    // P -> V
+    ts.write(&proof.y_dot[0], 1, p.ny_dot, F);
+
+    // V -> P
+    LigeroTranscript<Field>::gen_idx(idx, p, ts, F);
+  }
+
+  // The evaluation test's challenges (LigeroMode::poly_evaluation).
+  struct EvaluationChallenges {
+    std::vector<Elt> alphal;  // [nl]
+    Elt rho;
+    std::vector<Elt> r;       // [nk], the high bit's first
+    std::vector<Elt> gamma;   // [ngamma], one per witness row
+    std::vector<size_t> idx;  // [nreq]
+  };
+
+  // The evaluation test's challenges and the responses' writes after the
+  // commit round (receive_ldt, which absorbed H), on TS, in the protocol's
+  // order: V -> P gamma and alphal (one message, after H); P -> V sigma;
+  // V -> P rho; per round P -> V its two coefficients, V -> P r_j (the
+  // first from K without 1 when the cube is no power of two); P -> V E;
+  // V -> P the leaves.  So gamma is a function of the transcript through
+  // H, rho through sigma, r_j through round j's coefficients, and the
+  // leaves through every round message and E; no verifier message follows
+  // the last round's challenge but the leaves.  The proof's Y_DOT has
+  // 1 + 2 NK + BLOCK values (the caller checks).
+  static void evaluation_challenges(const LigeroParam<Field, Hash>& p,
+                                    const LigeroProof<Field, Hash>& proof,
+                                    BasicTranscript<Hash>& ts, size_t nl,
+                                    EvaluationChallenges& d, const Field& F) {
+    const size_t k = p.block, nk = p.nk;
+    d.alphal.resize(nl);
+    d.r.resize(nk);
+    d.gamma.resize(p.ngamma());
+    d.idx.resize(p.nreq);
+    // V -> P
+    LigeroTranscript<Field>::gen_gamma(d.gamma.data(), p, ts, F);
+    LigeroTranscript<Field>::gen_alphal(nl, d.alphal.data(), ts, F);
+    check(ts.point_grant() ==
+              LigeroTranscript<Field>::constraint_grant(p, nl),
+          "evaluation test: the constraint point's grant");
+    // P -> V sigma, V -> P rho
+    ts.write(&proof.y_dot[0], 1, 1, F);
+    LigeroTranscript<Field>::gen_eval_scalar(d.rho, ts, F);
+    for (size_t j = 0; j < nk; ++j) {
+      // P -> V round j's coefficients, V -> P r_j
+      ts.write(&proof.y_dot[1 + 2 * j], 1, 2, F);
+      if (j == 0)
+        LigeroTranscript<Field>::gen_eval_first(
+            d.r[0], p.evaluation_first_restricted(), ts, F);
+      else
+        LigeroTranscript<Field>::gen_eval_scalar(d.r[j], ts, F);
+    }
+    // P -> V E
+    ts.write(&proof.y_dot[1 + 2 * nk], 1, k, F);
+    // V -> P
+    LigeroTranscript<Field>::gen_idx(d.idx.data(), p, ts, F);
+  }
+
+  // 1 / X[i] for every i < N, in place, by one inversion; false, with X
+  // unchanged, when some X[i] is zero.
+  static bool invert_all(Elt x[/*n*/], size_t n, const Field& F) {
+    std::vector<Elt> prefix(n + 1);
+    prefix[0] = F.one();
+    for (size_t i = 0; i < n; ++i) {
+      if (x[i] == F.zero()) return false;
+      prefix[i + 1] = F.mulf(prefix[i], x[i]);
+    }
+    Elt inv = F.invertf(prefix[n]);
+    for (size_t i = n; i-- > 0;) {
+      const Elt xi = x[i];
+      x[i] = F.mulf(inv, prefix[i]);
+      inv = F.mulf(inv, xi);
+    }
+    return true;
+  }
+
+ private:
+  // The evaluation test (LigeroMode::poly_evaluation; see ligero_param.h).
+  // BATCH is the batching challenge of receive_ldt.  The proof's entries of
+  // the rows fstar and R are not read: the verifier computes R's from E's
+  // equation at every opened leaf, then fstar's from H (batch_solve), and
+  // checks the Merkle path of the completed columns.  The two responses'
+  // interpolations (E and H's part of degree < BLOCK) are independent of
+  // one another and run one per task under the calling thread's runner
+  // (response_extensions); the entries computed from them are the same
+  // elements on one thread.
+  static bool verify_evaluation(
+      const char** why, const LigeroParam<Field, Hash>& p,
+      const LigeroCommitment<Field, Hash>& commitment,
+      const LigeroProof<Field, Hash>& proof, BasicTranscript<Hash>& ts,
+      size_t nl, size_t nllterm,
+      const LigeroLinearConstraint<Field> llterm[/*nllterm*/],
+      const Elt b[/*nl*/], const LigeroQuadraticConstraint lqc[/*nq*/],
+      const InterpolatorFactory& interpolator, const Field& F,
+      const Accumulator* accum, size_t subfield_wrows,
+      const std::vector<Elt>* batch) {
+    auto transcript = std::make_unique<profiling::Scope>(
+        key("bin.v.ligero.transcript", "odd.v.ligero.transcript"));
+    const size_t s1 = p.mode.poly_s + 1, k = p.block, nk = p.nk;
+    const size_t t = p.r, kappa = p.w;
+    const size_t nrows = 2 + p.nwrow;
+    p.check_polynomial_masks();
+    p.check_evaluation();
+    // The shapes: H has exactly BLOCK + POLY_S values; sigma, the rounds'
+    // two coefficients each and E are exactly 1 + 2 NK + BLOCK values, so E
+    // is BLOCK values, the logical positions and no more; the opening has
+    // NREQ entries of each committed row.
+    if (batch == nullptr || batch->size() != p.nldt * s1 ||
+        proof.y_ldt.size() != k + p.mode.poly_s ||
+        proof.y_dot.size() != 1 + 2 * nk + k ||
+        !proof.y_quad_0.empty() || !proof.y_quad_2.empty() ||
+        proof.req.size() != p.nrow * p.nreq ||
+        proof.merkle.nonce.size() != p.nreq) {
+      *why = "evaluation test: a response of the wrong length";
+      return false;
+    }
+
+    EvaluationChallenges ch;
+    evaluation_challenges(p, proof, ts, nl, ch, F);
+    // The last challenge point: reject if any point overran its stream
+    // budget.
+    if (ts.exhausted()) {
+      *why = "Fiat-Shamir challenge stream budget exceeded";
+      return false;
+    }
+    transcript.reset();
+
+    {
+      profiling::Scope sc(
+          key("bin.v.ligero.subfield", "odd.v.ligero.subfield"));
+      if (!subfield_check(p, proof, subfield_wrows, F)) {
+        *why = "subfield_check failed";
+        return false;
+      }
+    }
+
+    // The tableau's public tables, the points and V at the opened leaves,
+    // and the batched rows' entries at the opened leaves, row-major
+    // [nldt][nreq]: R (computed below), then the sent rows R' and the
+    // witness rows.
+    std::shared_ptr<const LigeroPolynomialTables<Field>> tab;
+    std::vector<Elt> yopen(p.nreq), vopen(p.nreq);
+    std::vector<Elt> all_rows(p.nldt * p.nreq, F.zero());
+    Elt* const rows = all_rows.data();
+    {
+      profiling::Scope sc(key("bin.v.ligero.masks", "odd.v.ligero.masks"));
+      tab = LigeroCommon<Field>::polynomial_tables(p, interpolator, F);
+      for (size_t j = 0; j < p.nreq; ++j) {
+        const size_t pos = p.dblock + ch.idx[j];
+        yopen[j] = tab->y[pos];
+        vopen[j] = tab->v[pos];
+      }
+      Blas<Field>::copy((nrows - 1) * p.nreq, &rows[p.nreq], 1,
+                        &proof.req_at(p.im, 0), 1);
+    }
+
+    std::vector<Elt> A(p.nwqrow * p.w);
+    {
+      profiling::Scope sc(key("bin.v.ligero.rows", "odd.v.ligero.rows"));
+      LigeroCommon<Field>::inner_product_vector(
+          &A[0], p, nl, nllterm, llterm, &ch.alphal[0], lqc,
+          static_cast<const std::array<Elt, 3>*>(nullptr), F);
+      if (accum != nullptr) {
+        // Nested in the rows phase; its key has no ".v." so that the
+        // outermost verifier keys still add up (VerifyPhases.SumToTotal).
+        profiling::Scope acc(key("bin.ligero_rows.accumulate",
+                                  "odd.ligero_rows.accumulate"));
+        (*accum)(&A[0], &ch.alphal[0]);
+      }
+    }
+
+    // The rows' coefficients in E, the verifier's own: b[m] = eq(r, m) at
+    // the cube's positions (the positions from KAPPA to 2^NK hold zero in
+    // every row); R has 1, R' has Lambda(r) = sum_j r_j, and witness row i
+    // gamma_i + rho <b, its row of A>: gamma_i is its weight on the whole
+    // cube, whose extension is gamma_i at r.  One chunk of rows per task
+    // (util/parallel.h).
+    std::vector<Elt> a(nrows);
+    std::vector<Elt> bq;
+    {
+      profiling::Scope sc(
+          key("bin.v.ligero.dot.encode", "odd.v.ligero.dot.encode"));
+      bq = LigeroCommon<Field>::eq_table(ch.r.data(), nk, F);
+      a[0] = F.one();
+      a[1] = F.zero();
+      for (size_t j = 0; j < nk; ++j) F.add(a[1], ch.r[j]);
+      parallel::for_chunks(
+          p.nwrow, parallel::grain_for(p.nwrow, parallel::kChunks),
+          [&](size_t b0, size_t e0) {
+            for (size_t i = b0; i < e0; ++i)
+              a[2 + i] = F.addf(
+                  ch.gamma[i],
+                  F.mulf(ch.rho, Blas<Field>::dot(kappa, &bq[0], 1,
+                                                  &A[i * p.w], 1, F)));
+          });
+    }
+
+    // The rounds: the claim rho <b, alphal> + sigma, then each round's
+    // polynomial c0 + c1 X + c2 X^2 with c1 = claim - 2 c0 - c2 (its values
+    // at 0 and 1 sum to the claim), at the round's challenge; and
+    // <b, E[t..k)> against the last round's value.
+    const Elt* const e = &proof.y_dot[1 + 2 * nk];
+    {
+      profiling::Scope sc(
+          key("bin.v.ligero.dot.response", "odd.v.ligero.dot.response"));
+      Elt claim =
+          F.mulf(ch.rho, Blas<Field>::dot(nl, b, 1, &ch.alphal[0], 1, F));
+      F.add(claim, proof.y_dot[0]);
+      for (size_t j = 0; j < nk; ++j) {
+        const Elt c0 = proof.y_dot[1 + 2 * j], c2 = proof.y_dot[2 + 2 * j];
+        const Elt c1 = F.subf(F.subf(claim, F.addf(c0, c0)), c2);
+        claim = F.addf(c0, F.mulf(ch.r[j], F.addf(c1, F.mulf(ch.r[j], c2))));
+      }
+      if (Blas<Field>::dot(kappa, &bq[0], 1, &e[t], 1, F) != claim) {
+        *why = "evaluation test: wrong evaluation";
+        return false;
+      }
+    }
+
+    // E and H's part of degree < BLOCK at every position.
+    const Elt* const responses[2] = {e, &proof.y_ldt[0]};
+    const std::array<std::vector<Elt>, 2> ext =
+        response_extensions(p, responses, interpolator, F);
+
+    // R at the opened leaves, from E's equation there: E, the polynomial of
+    // degree < BLOCK through the proof's BLOCK values, minus Lambda(r) R'
+    // and each witness row's entry times its coefficient.  R's coefficient
+    // is 1.
+    {
+      std::vector<Elt> yc(p.nreq, F.zero());
+      {
+        profiling::Scope sc(
+            key("bin.v.ligero.dot.columns", "odd.v.ligero.dot.columns"));
+        const size_t n1 = nrows - 1;
+        const size_t grain = parallel::grain_for(n1, parallel::kChunks);
+        std::vector<std::vector<Elt>> part(parallel::chunks(n1, grain));
+        parallel::for_chunks(n1, grain, [&](size_t b0, size_t e0) {
+          auto &v = part[b0 / grain];
+          v.assign(p.nreq, F.zero());
+          for (size_t i = b0; i < e0; ++i)
+            Blas<Field>::axpy(p.nreq, v.data(), 1, a[1 + i],
+                              &rows[(1 + i) * p.nreq], 1, F);
+        });
+        for (const auto &v : part)
+          for (size_t j = 0; j < p.nreq; ++j) F.add(yc[j], v[j]);
+      }
+      profiling::Scope sc(
+          key("bin.v.ligero.dot.response", "odd.v.ligero.dot.response"));
+      std::vector<Elt> yp(p.nreq);
+      Blas<Field>::gather(p.nreq, &yp[0], &ext[0][p.dblock], ch.idx.data());
+      for (size_t j = 0; j < p.nreq; ++j) rows[j] = F.subf(yp[j], yc[j]);
+    }
+
+    // The opened columns as the tree holds them: the sent entries, R, and
+    // fstar from H.
+    std::vector<Elt> req = proof.req;
+    Blas<Field>::copy(p.nreq, &req[p.iu * p.nreq], 1, &rows[0], 1);
+    batch_solve(&req[p.ildt * p.nreq], p, proof, ch.idx.data(), batch->data(),
+                all_rows.data(), *tab, yopen, vopen, interpolator, F,
+                ext[1].data());
+
+    {
+      profiling::Scope sc(key("bin.v.ligero.merkle", "odd.v.ligero.merkle"));
+      if (!merkle_check(p, commitment, req.data(), proof.merkle,
+                        ch.idx.data(), F)) {
+        *why = "merkle_check failed";
+        return false;
+      }
+    }
+
+    *why = "ok";
+    return true;
+  }
+
+  // The polynomials of degree < BLOCK through two responses' BLOCK values
+  // at the logical positions (Y[i], BLOCK values each), at every position:
+  // BLOCK_ENC values each.  The two interpolations read one interpolator
+  // and write a vector each, so they run one per task under the calling
+  // thread's runner (util/parallel.h), and in order without one; the values
+  // are the same either way.
+  static std::array<std::vector<Elt>, 2> response_extensions(
+      const LigeroParam<Field, Hash>& p, const Elt* const y[2],
+      const InterpolatorFactory& interpolator, const Field& F) {
+    profiling::Scope sc(
+        key("bin.v.ligero.interpolate", "odd.v.ligero.interpolate"));
+    std::array<std::vector<Elt>, 2> ext;
+    const auto interp = interpolator.make(p.block, p.block_enc);
+    parallel::for_each(2, 1, [&](size_t i) {
+      ext[i].resize(p.block_enc);
+      Blas<Field>::copy(p.block, ext[i].data(), 1, y[i], 1);
+      interp->interpolate(ext[i].data());
+    });
+    return ext;
+  }
+
+  // Each repetition's entry of fstar at every opened leaf, into FSTAR
+  // [ldt_reps, nreq]: H at the leaf minus each batched row's entry (u and m
+  // among them) times its polynomial at
+  // the leaf's point.  H is the
+  // polynomial of degree < BLOCK + POLY_S through the proof's values at the
+  // positions [0, BLOCK + POLY_S), L + V Q: L of degree < BLOCK through the
+  // first BLOCK values, and Q of degree < POLY_S with Q = (H - L) / V at
+  // the positions [BLOCK, BLOCK + POLY_S), in Newton form on those
+  // positions' points.  LOW_EXT, when given (one repetition), is L at
+  // every position (response_extensions), which is then not interpolated
+  // here.
+  static void batch_solve(Elt fstar[/*ldt_reps, nreq*/],
+                          const LigeroParam<Field, Hash>& p,
+                          const LigeroProof<Field, Hash>& proof,
+                          const size_t idx[/*nreq*/],
+                          const Elt batch[/*ldt_reps, nldt, poly_s + 1*/],
+                          const Elt rows[/*nldt, nreq*/],
+                          const LigeroPolynomialTables<Field>& tab,
+                          const std::vector<Elt>& yopen,
+                          const std::vector<Elt>& vopen,
+                          const InterpolatorFactory& interpolator,
+                          const Field& F, const Elt* low_ext = nullptr) {
+    const size_t s = p.mode.poly_s, s1 = s + 1, k = p.block;
+    check(low_ext == nullptr || p.mode.ldt_reps == 1,
+          "batch_solve: L at every position is one repetition's");
+    // The points, 1 / (Y_{k+i} - Y_{k+j}) for j < i < s, and 1 / V at
+    // [k, k + s).
+    const std::vector<Elt> &y = tab.y, &dinv = tab.dinv, &vinv = tab.vinv;
+    for (size_t rep = 0; rep < p.mode.ldt_reps; ++rep) {
+      const Elt* u = &batch[rep * p.nldt * s1];
+      std::vector<Elt> yc(p.nreq, F.zero());
+      {
+        profiling::Scope sc(
+            key("bin.v.ligero.ldt.columns", "odd.v.ligero.ldt.columns"));
+        // Each batched row's polynomial at the opened leaves' points, then
+        // times the row's entries: one partial per fixed chunk of rows,
+        // summed in chunk order (util/parallel.h), as the prover's H.
+        const size_t grain = parallel::grain_for(p.nldt, parallel::kChunks);
+        std::vector<std::vector<Elt>> part(parallel::chunks(p.nldt, grain));
+        parallel::for_chunks(p.nldt, grain, [&](size_t b, size_t e2) {
+          auto &v = part[b / grain];
+          v.assign(p.nreq, F.zero());
+          std::vector<Elt> e(p.nreq);
+          for (size_t i = b; i < e2; ++i) {
+            LigeroCommon<Field>::horner_points(e.data(), &u[i * s1], s1,
+                                               yopen.data(), p.nreq, F);
+            for (size_t j = 0; j < p.nreq; ++j)
+              F.add(v[j], F.mulf(e[j], rows[i * p.nreq + j]));
+          }
+        });
+        for (const auto &v : part)
+          for (size_t j = 0; j < p.nreq; ++j) F.add(yc[j], v[j]);
+      }
+
+      profiling::Scope response(
+          key("bin.v.ligero.ldt.response", "odd.v.ligero.ldt.response"));
+      const Elt* h = &proof.y_ldt[rep * p.ny_ldt];
+      // L at every position.
+      std::vector<Elt> own_low;
+      if (low_ext == nullptr) {
+        own_low.resize(p.block_enc);
+        Blas<Field>::copy(k, &own_low[0], 1, h, 1);
+        interpolator.make(k, p.block_enc)->interpolate(&own_low[0]);
+      }
+      const Elt* const low = low_ext != nullptr ? low_ext : own_low.data();
+      // Q's Newton coefficients on the points of [k, k + s).
+      std::vector<Elt> q(s);
+      for (size_t i = 0; i < s; ++i)
+        q[i] = F.mulf(F.subf(h[k + i], low[k + i]), vinv[i]);
+      for (size_t l = 1; l < s; ++l)
+        for (size_t i = s - 1; i >= l; --i)
+          q[i] = F.mulf(F.subf(q[i], q[i - 1]), dinv[i * s + (i - l)]);
+      for (size_t j = 0; j < p.nreq; ++j) {
+        const size_t pos = p.dblock + idx[j];
+        Elt qv = F.zero();
+        for (size_t i = s; i-- > 0;) {
+          qv = F.mulf(qv, F.subf(y[pos], y[k + i]));
+          F.add(qv, q[i]);
+        }
+        const Elt hv = F.addf(low[pos], F.mulf(vopen[j], qv));
+        fstar[rep * p.nreq + j] = F.subf(hv, yc[j]);
+      }
+    }
+  }
+
+  // u's entry at every opened leaf, into U: Z at the leaf, the polynomial
+  // of degree < 2 BLOCK through arithmetic_response's values, minus z_R m
+  // and each row of A (as the polynomial of degree < BLOCK that is zero at
+  // the blinding positions) at the leaf times the entry of its row (batched
+  // row 2 + i), divided by V at the leaf.  False when V vanishes at an
+  // opened leaf.  U may be ROWS' first row, which is not read.
+  static bool arithmetic_solve(Elt u[/*nreq*/],
+                               const LigeroParam<Field, Hash>& p,
+                               const LigeroProof<Field, Hash>& proof,
+                               const size_t idx[/*nreq*/],
+                               const Elt A[/*nwqrow, w*/],
+                               const Elt rows[/*nldt, nreq*/],
+                               const Elt& want_dot,
+                               const std::vector<Elt>& vopen,
+                               const std::vector<Elt>& zopen,
+                               const InterpolatorFactory& interpolator,
+                               const Field& F) {
+    std::vector<Elt> vinv = vopen;
+    if (!invert_all(vinv.data(), p.nreq, F)) return false;
+    std::vector<Elt> yc(p.nreq);
+    std::vector<Elt> Areq(p.nwqrow * p.nreq);
+    const size_t grain = parallel::grain_for(p.nwqrow, parallel::kChunks);
+    {
+      profiling::Scope sc(
+          key("bin.v.ligero.dot.encode", "odd.v.ligero.dot.encode"));
+      const auto interpA = interpolator.make(p.block, p.block_enc);
+      parallel::for_chunks(p.nwqrow, grain, [&](size_t b, size_t e) {
+        std::vector<Elt> Aext(p.block_enc);
+        for (size_t i = b; i < e; ++i) {
+          LigeroCommon<Field>::layout_Aext(&Aext[0], p, i, &A[0], F);
+          interpA->interpolate(&Aext[0]);
+          Blas<Field>::gather(p.nreq, &Areq[i * p.nreq], &Aext[p.dblock], idx);
+        }
+      });
+    }
+
+    {
+      profiling::Scope sc(
+          key("bin.v.ligero.dot.columns", "odd.v.ligero.dot.columns"));
+      // z_R m
+      for (size_t j = 0; j < p.nreq; ++j)
+        yc[j] = F.mulf(zopen[j], rows[p.nreq + j]);
+      std::vector<std::vector<Elt>> part(parallel::chunks(p.nwqrow, grain));
+      parallel::for_chunks(p.nwqrow, grain, [&](size_t b, size_t e) {
+        auto &v = part[b / grain];
+        v.assign(p.nreq, F.zero());
+        for (size_t i = b; i < e; ++i) {
+          Blas<Field>::vaxpy(p.nreq, v.data(), 1, &Areq[i * p.nreq], 1,
+                             &rows[(2 + i) * p.nreq], 1, F);
+        }
+      });
+      for (const auto &v : part)
+        for (size_t j = 0; j < p.nreq; ++j) F.add(yc[j], v[j]);
+    }
+
+    profiling::Scope sc(
+        key("bin.v.ligero.dot.response", "odd.v.ligero.dot.response"));
+    const std::vector<Elt> z = arithmetic_response(p, proof, want_dot, F);
+    std::vector<Elt> yp(p.nreq);
+    interpolate_req_columns(&yp[0], p, 2 * p.block, &z[0], idx, interpolator,
+                            F);
+    for (size_t j = 0; j < p.nreq; ++j)
+      u[j] = F.mulf(F.subf(yp[j], yc[j]), vinv[j]);
+    return true;
+  }
+
   static void interpolate_req_columns(Elt yp[/*nreq*/],
                                       const LigeroParam<Field, Hash>& p,
                                       size_t ylen,
@@ -286,14 +933,21 @@ class LigeroVerifier {
                            const LigeroCommitment<Field, Hash>& commitment,
                            const LigeroProof<Field, Hash>& proof,
                            const size_t idx[/*nreq*/], const Field& F) {
+    return merkle_check(p, commitment, proof.req.data(), proof.merkle, idx, F);
+  }
+  // The Merkle path of the opened columns REQ [nrow, nreq].
+  static bool merkle_check(const LigeroParam<Field, Hash>& p,
+                           const LigeroCommitment<Field, Hash>& commitment,
+                           const Elt req[/*nrow, nreq*/],
+                           const BasicMerkleProof<Hash>& merkle,
+                           const size_t idx[/*nreq*/], const Field& F) {
     auto updhash = [&](size_t r, Hash& sha) {
-      LigeroCommon<Field>::column_hash(p.nrow, &proof.req_at(0, r), p.nreq, sha,
-                                       F);
+      LigeroCommon<Field>::column_hash(p.nrow, &req[r], p.nreq, sha, F);
     };
 
     return BasicMerkleCommitmentVerifier<Hash>::verify(p.block_enc - p.dblock,
-                                            commitment.root, proof.merkle, idx,
-                                            p.nreq, updhash);
+                                            commitment.root, merkle, idx,
+                                            p.nreq, updhash, p.salt_bytes());
   }
 
   static bool subfield_check(const LigeroParam<Field, Hash>& p,

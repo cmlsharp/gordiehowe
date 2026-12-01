@@ -33,8 +33,8 @@ their soundness and the selection's theorems are `GordieHowe/Language/Library/Ta
 * **The digests** (`xOk`, `leafGOk`, `gMatch`, `digTermOk`, `digTermsOk`, `digSumOk`,
   `digestsOk`): `Mᵀ g` as concatenated leaf blocks and one `rowDot` per column block, padded
   (`table_internal::digest_exprs`).
-* **The shape** (`TableShape`, `TableShape.okB`, `powerExps`): the identifiers of a selection and
-  its checks.
+* **The shape** (`TableShape`, its copies `TableCopy`, `TableCopy.okB`, `powerExps`): the
+  identifiers of a selection and its checks.
 -/
 
 namespace GordieHowe.RealizedProgram
@@ -208,15 +208,15 @@ theorem digSumOk_eq (c : PowCtx) (m : List RowLeaf) (parts : List (ℕ × ℕ)) 
 
 /-! ## The table's selection -/
 
-namespace TableShape
+namespace TableCopy
 
-variable (t : TableShape)
+variable (t : TableCopy)
 
 /-- The public context uses the named powers expression. -/
 theorem pubCtx_eq : t.pubCtx ir = ⟨onePub t.one t.gamma, some (t.powExpr ir, powerExps t.map)⟩ := rfl
 
 /-- The selection predicate context reads only its named powers value. -/
-theorem predCtx_eq (t : TableShape) :
+theorem predCtx_eq (t : TableCopy) :
     t.predCtx = ⟨fun v => if v = t.pow then some (powerExps t.map) else none, none⟩ := rfl
 
 /-- The selection-body equation exposes only the finite matcher inputs. -/
@@ -249,7 +249,7 @@ theorem powExpr_of_kind {e : Expr} (h : (ir.value t.pow).kind = .pub (.expr e)) 
 theorem digExpr_of_kind {e : Expr} (h : (ir.value t.dig).kind = .pub (.expr e)) :
     t.digExpr ir = e := by simp only [digExpr, h]
 
-end TableShape
+end TableCopy
 
 /-! ## The table's checks on a replica of the shared expressions
 
@@ -270,7 +270,10 @@ structure AgreesBelow (ir₁ ir₂ : RealizedProgram) (K : ℕ) : Prop where
 
 /-- **The small program** holding the given shared expressions. -/
 def replica (es : List Expr) : RealizedProgram :=
-  { phases := 0, fields := [], domains := [], values := [], exprs := es, predicates := [] }
+  { phases := 0, statement := { checks := [] }, fields := [], domains := [], values := [],
+    exprs := es, predicates := [], tables := [], challenges := [], messages := [], batches := [],
+    circuits := [], realizationCircuits := [], convs := [], rangeMessages := [], redraws := [],
+    sealing := .unsealed }
 
 /-- A program whose first shared expressions are a checked table agrees with the table's replica,
 where the table's entries read only table entries. -/

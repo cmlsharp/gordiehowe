@@ -71,7 +71,7 @@ coordinate (the paper's `pshare` relates operands of type `Bit`; the Lean cross-
 leaves the H operand's Booleanity to its caller, `RealizedProgram.HoldsWith`). -/
 def CrossBitsAt (e : ir.Env I) : Prop :=
   ∀ p ∈ ir.predicates, ir.inSource p = true → ∀ dx x dy y k real,
-    p.body = .cross dx x dy y k real →
+    p.body = .cross ⟨dx, x, dy, y, k, real⟩ →
       (∀ i < ir.exprLen x, ir.evalWith (ir.reader e) dx x i = 0 ∨ ir.evalWith (ir.reader e) dx x i = 1) ∧
         ∀ i < ir.exprLen y, ir.evalWith (ir.reader e) dy y i = 0 ∨ ir.evalWith (ir.reader e) dy y i = 1
 
@@ -323,6 +323,10 @@ theorem Env.AgreeOnSourceVals.read_eq (hs : ir.SourceValid) (hnm : ir.SrcNoMessa
       have hm := hnm v hl hv
       rw [hk] at hm
       simp [Kind.isMessage] at hm
+    case rangeMessage r =>
+      have hr : Read.range r ∈ ir.nodeReads ir.fuel v := by
+        simp [fuel, nodeReads, hk]
+      exact (sourceRead_of_mem_nodeReads hs hv hr).elim
     case pub.input => simp only [read, hk, h.stmt]
     case pub.opaque =>
       simp only [read, hk, h.stmt]
@@ -758,7 +762,7 @@ theorem reader_execEnv_congr_of_isEmpty (hwf : ir.WellFormed) (x s l l' : ir.Val
     (c c' : ∀ k, (ir.layout I).Ch k) {w : ℕ} (hw : (ir.readsT.getD w []).isEmpty = true) :
     ir.reader (ir.execEnv I x s l c) w = ir.reader (ir.execEnv I x s l' c') w := by
   have hn := notMem_nodeReads_of_isEmpty hwf hw
-  exact read_congr_vals (e := ir.execEnv I x s l c) (e' := ir.execEnv I x s l' c') rfl _ w
+  exact read_congr_vals (e := ir.execEnv I x s l c) (e' := ir.execEnv I x s l' c') rfl rfl _ w
     (fun c hc => absurd hc (hn _)) (fun u hu => absurd hu (hn _)) fun _ _ => rfl
 
 /-! ## The honest rows of a two-sided lookup -/
@@ -965,14 +969,16 @@ theorem oneMem_of_cellNodeIn {L : List (ℕ × String)} (hL : OneNodes I L)
     ∀ v < ir.values.length, ir.isCellValue (ir.value v).domain v = true → ir.oneMemB I v = true :=
   fun v hv hc => oneMemB_of_cellNodeInB hL (h v hv hc)
 
-/-- **Every realization value typed by its node is a committed cell whose type contains the
-naturals** where each is a committed cell of the field or a listed node's type
+/-- **Every realization value typed by its node is a committed cell or a two-pad copy whose type
+contains the naturals** where each is one of the field or a listed node's type
 (`CommittedFacts.realTypes`). -/
 theorem realTypes_of_natTypedIn {L : List (ℕ × String)} (hL : OneNodes I L)
     (h : ∀ v < ir.values.length, (ir.value v).typeSource = .node → ¬ ir.IsLate v →
-      ¬ ir.IsSourceValue v → ir.privCellB v = true ∧ ir.natTypedInB L v = true) :
+      ¬ ir.IsSourceValue v → (ir.privCellB v = true ∨ ir.modularCellsB v = true) ∧
+        ir.natTypedInB L v = true) :
     ∀ v < ir.values.length, (ir.value v).typeSource = .node → ¬ ir.IsLate v →
-      ¬ ir.IsSourceValue v → ir.privCellB v = true ∧ ir.NatTyped I v := fun v hv hts hl hs => by
+      ¬ ir.IsSourceValue v → (ir.privCellB v = true ∨ ir.modularCellsB v = true) ∧
+        ir.NatTyped I v := fun v hv hts hl hs => by
   obtain ⟨hp, ht⟩ := h v hv hts hl hs
   exact ⟨hp, natTyped_of_natTypedInB hL ht⟩
 
@@ -1351,6 +1357,55 @@ variable (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawful ir primeNod
 
 /-! ## The realization's obligations at the source environment -/
 
+/-- **A kind that is no `modularBits` copy is a pad copy with bit coordinates exactly when it is a
+pad copy.** -/
+theorem Kind.isBitPadCopy_eq_isPadCopy {k : Kind} (h : ∀ u, k ≠ .padCopy u .modularBits) :
+    k.isBitPadCopy = k.isPadCopy := by
+  cases k with
+  | padCopy u m =>
+    have hm : m ≠ .modularBits := fun hm => h u (by rw [hm])
+    simp [Kind.isBitPadCopy, Kind.isPadCopy, hm]
+  | _ => rfl
+
+variable (ir) in
+/-- **No value is a `modularBits` copy**, as a check. -/
+def noModularCopiesB : Bool :=
+  (List.range ir.values.length).all fun v =>
+    match (ir.value v).kind with
+    | .padCopy _ m => m != PadCopyMap.modularBits
+    | _ => true
+
+/-- **No value is a `modularBits` copy** where the check passes. -/
+theorem noModularCopies_of_B (h : ir.noModularCopiesB = true) :
+    ∀ v < ir.values.length, ∀ u, (ir.value v).kind ≠ .padCopy u .modularBits := by
+  intro v hv u hk
+  have := List.all_eq_true.1 h v (List.mem_range.2 hv)
+  simp [hk] at this
+
+/-- **Without `modularBits` copies the Boolean check of a pad copy is the check on every pad
+copy** (`Kind.isBitPadCopy_eq_isPadCopy`). -/
+theorem padCopyBoolB_eq_of_noModular
+    (h : ∀ v < ir.values.length, ∀ u, (ir.value v).kind ≠ .padCopy u .modularBits) (q : ℕ) :
+    ir.padCopyBoolB q =
+      match (ir.predicate q).body with
+      | .equal d (.mul (.leaf a) (.leaf b)) (.leaf v) _ =>
+        a == v && b == v && (ir.value v).kind.isPadCopy && decide (v < ir.values.length) &&
+          decide ((ir.value v).domain < ir.domains.length) &&
+          ir.isCellValue (ir.value v).domain v && decide (ir.domainField d = ir.valueField v)
+      | _ => false := by
+  unfold padCopyBoolB
+  split
+  · rename_i d a b v t heq
+    simp only [heq]
+    by_cases hv : v < ir.values.length
+    · rw [Kind.isBitPadCopy_eq_isPadCopy (h v hv)]
+    · simp [hv]
+  · rename_i hne
+    split
+    · rename_i heq
+      exact absurd heq (hne _ _ _ _ _)
+    · rfl
+
 /-- **The Boolean check of a pad copy holds at the source environment** of the honest committed
 values (`padCopyBoolB`): the pad copy reads `0` or `1` (`reader_srcEnv_padCopy`). -/
 theorem holds_padCopyBool_srcEnv (x val L : ir.Valuation I) (c : ∀ k, (ir.layout I).Ch k)
@@ -1364,11 +1419,12 @@ theorem holds_padCopyBool_srcEnv (x val L : ir.Valuation I) (c : ∀ k, (ir.layo
     rw [hbody]
     intro i hi
     simp only [exprLen, Expr.len] at hi
-    obtain ⟨w, m, hk⟩ : ∃ w m, (ir.value b).kind = .padCopy w m := by
+    obtain ⟨w, m, hk, hm⟩ : ∃ w m, (ir.value b).kind = .padCopy w m ∧ m ≠ .modularBits := by
       revert hpc
-      cases (ir.value b).kind <;> simp [Kind.isPadCopy]
+      cases (ir.value b).kind <;> simp [Kind.isBitPadCopy]
     rw [evalWith, evalE_mul, evalE_leaf, evalWith, evalE_leaf,
-      reader_srcEnvL_padCopy x val L c π hk hd ((ir.mem_cellKeys_val).2 ⟨hv, hc, hi⟩)]
+      reader_srcEnvL_padCopy x val L c π hk hd ((ir.mem_cellKeys_val).2 ⟨hv, hc, hi⟩),
+      padCopyVal_of_ne ir I hm]
     cases I.padCopyBit m (ir.padsOf I π w 0) i <;>
       simp [FieldInterp.ofBool, castElt_one_of_eq hf.symm]
   · cases h

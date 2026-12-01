@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.ProofSystem.RingSwitching.TreeDomain
+public import GordieHowe.ProofSystem.RingSwitching.ClosedDomain
 public import GordieHowe.ProofSystem.FieldProof.Fork
 public import GordieHowe.ProofSystem.FieldProof.ClaimFix
 
@@ -14,7 +15,8 @@ public import GordieHowe.ProofSystem.FieldProof.ClaimFix
 
 The series–parallel form of a tree domain (`GordieHowe.RingSwitching.TreeFieldProof`, `lib/gordiehowe/transcript_fork.h`): the masked
 reductions of its batches and of its GKR run as branches (`TreeFork.branch`), each on the domain's public
-input; the join part is a tree domain (`TreeFork.join`) on the public input together with the
+input; the join part (`TreeFork.join`, a `RingSwitching.ForkJoin`: a tree, its masked reduction and a closed
+domain over a closing of its run) is on the public input together with the
 branches' full transcripts, whose masked reduction holds the branches' claims and rows at those
 transcripts (in the instances `MaskedReduction.fixAt` of the domain's masked reduction) with the domain's fixed
 rows. Its packing stages and its Ligero proof are the domain's.
@@ -28,7 +30,7 @@ rows. Its packing stages and its Ligero proof are the domain's.
   (stages, then Ligero) and its verdict at the public input with the branches' transcripts.
 * `TreeFork.Sound.toFork`: its forked soundness (`GordieHowe.FieldProof.BranchShape.Sound`): each branch's reduction on
   the extracted cells, disjoined with a bad commit phase (`ClaimReduction.orConst`); the join's
-  claim-proving phase (the tree domain's, `GordieHowe.FieldProof.Sound.toShape`); the fixed rows on the
+  claim-proving phase (the join's closed domain's, `GordieHowe.FieldProof.Sound.toShape`); the fixed rows on the
   extracted cells.
 -/
 
@@ -77,6 +79,67 @@ namespace GordieHowe
 open IOP IOP.ProtocolSpec PackingStage RelativePacking
 open scoped NNReal
 
+/-- **The join of a forked tree domain** on the public input `Pub`: the tree in processing order
+(`path`), the masked reduction on its logical coordinates (`maskedReduction`), a closed row
+reduction (`closed`) closing the run, and a closed domain over it (`domain`, with its opening test
+and its condition `Cond`). The closing's soundness is `ForkJoin.Closing`. The tree domain's
+closing (`TreeFieldProof.toJoin`) and the run followed by the Frobenius response
+(`TreeSpec.frobJoin`) are instances. -/
+structure RingSwitching.ForkJoin (K : Type) [Field K] [Fintype K] [DecidableEq K] (p : ℕ)
+    [ExpChar K p] (ι : Type) [Fintype ι] (V Pub : Type) (nc : ℕ) where
+  /-- The tree in processing order. -/
+  path : RingSwitching.Tree K p ι V nc
+  /-- The masked reduction on the tree's logical coordinates. -/
+  maskedReduction : FieldProof.MaskedReduction K ι Pub (ι → K) id V nc
+  /-- The closed row reduction. -/
+  closed : FieldProof.MaskedRowReduction K ι Pub (ι → K) id
+  /-- The closed domain over it. -/
+  domain : RingSwitching.ClosedDomain K ι Pub closed
+
+/-- **The soundness of a join's closing**: from the masked reduction's soundness for `sat` at the
+tree's logical assignment, the closed reduction sound for "`Cond` implies `sat`" with the errors
+`error ε`. -/
+structure RingSwitching.ForkJoin.Closing {K : Type} [Field K] [Fintype K] [DecidableEq K] {p : ℕ}
+    [ExpChar K p] {ι : Type} [Fintype ι] {V Pub : Type} {nc : ℕ}
+    (J : RingSwitching.ForkJoin K p ι V Pub nc) where
+  /-- The closed reduction's errors at the masked reduction's errors. -/
+  error : (J.maskedReduction.spec.ChallengeIdx → ℝ≥0) → J.closed.spec.ChallengeIdx → ℝ≥0
+  /-- The closing's soundness. -/
+  sound : ∀ {sat : Pub → (ι → K) → Prop} {ε : J.maskedReduction.spec.ChallengeIdx → ℝ≥0},
+    J.maskedReduction.Sound J.path.level.view sat ε →
+      J.closed.Sound (fun p x => J.domain.Cond x → sat p x) (error ε)
+
+section
+
+variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {p : ℕ} [ExpChar K p] {ι : Type}
+  [Fintype ι] [DecidableEq ι] {V Pub : Type} {nc : ℕ} (T : RingSwitching.TreeFieldProof K p ι V Pub nc)
+
+/-- **A tree domain as a join** (`ForkJoin`): its tree, its masked reduction, the tree's closed
+reduction (`Tree.close`) and its closed domain (`toClosed`). -/
+def RingSwitching.TreeFieldProof.toJoin : RingSwitching.ForkJoin K p ι V Pub nc where
+  path := T.path
+  maskedReduction := T.maskedReduction
+  closed := T.path.close T.maskedReduction
+  domain := T.toClosed
+
+/-- **The closing of a tree domain's join**: the run's errors and its soundness
+(`Tree.soundClose`). -/
+noncomputable def RingSwitching.TreeFieldProof.closing : T.toJoin.Closing where
+  error := T.path.runError T.maskedReduction
+  sound H := T.path.soundClose H T.routes
+
+/-- **The errors of a tree domain's join's circuit proof** sum to the masked reduction's, `1/|K|`
+per combination and the commit-and-prove error (`TreeFieldProof.sum_error`). -/
+theorem RingSwitching.TreeFieldProof.sum_error_toJoin {Wit : Type} {holds : Pub → Wit → Prop}
+    (Rel : T.toJoin.domain.Relation holds) (Hc : T.cp.Sound)
+    {ε : T.maskedReduction.spec.ChallengeIdx → ℝ≥0}
+    (H : T.maskedReduction.Sound T.path.level.view Rel.sat ε) :
+    ∑ j, (T.toJoin.domain.sound Rel Hc (T.closing.sound H)).error j =
+      ∑ i, ε i + T.path.combinations / Fintype.card K + T.cpError Hc :=
+  T.sum_error (Rel := Rel) Hc H
+
+end
+
 /-- **A tree domain, forked** (module docstring): `nb ≥ 1` branch masked reductions on the domain's public
 input and the join domain on the public input with the branches' full transcripts. -/
 structure TreeFork (K : Type) [Field K] [Fintype K] [DecidableEq K] (p : ℕ) [ExpChar K p]
@@ -90,7 +153,7 @@ structure TreeFork (K : Type) [Field K] [Fintype K] [DecidableEq K] (p : ℕ) [E
   /-- The branches' masked reductions. -/
   branch : (b : Fin nb) → FieldProof.MaskedReduction K ι Pub (ι → K) id V (ncb b)
   /-- The join domain, on the public input with the branches' full transcripts. -/
-  join : RingSwitching.TreeFieldProof K p ι V (Pub × ((b : Fin nb) → (branch b).spec.Transcript (Fin.last (branch b).n)))
+  join : RingSwitching.ForkJoin K p ι V (Pub × ((b : Fin nb) → (branch b).spec.Transcript (Fin.last (branch b).n)))
     nc
 
 namespace TreeFork
@@ -109,10 +172,10 @@ rows `fixed`. -/
 def JoinSat (fixed : Pub → (ι → K) → Prop) (p' : T.JoinPub) (x : ι → K) : Prop :=
   (∀ b, (T.branch b).OutHolds T.view p'.1 (p'.2 b) x) ∧ fixed p'.1 x
 
-/-- **The join's relation** at the fixed rows `fixed`, as a tree domain's: the join's relation on
+/-- **The join's relation** at the fixed rows `fixed`, as the join's closed domain's: the join's relation on
 the cells with the prefix in `S0`, the cells read as themselves. -/
 def joinRelOf (fixed : Pub → (ι → K) → Prop) :
-    T.join.Relation fun p' x => T.join.cp.PrefixIn x ∧ T.JoinSat fixed p' x where
+    T.join.domain.Relation fun p' x => T.join.domain.cp.PrefixIn x ∧ T.JoinSat fixed p' x where
   sat := T.JoinSat fixed
   readout := id
   readout_sound _ _ hx h := ⟨hx, h⟩
@@ -120,32 +183,32 @@ def joinRelOf (fixed : Pub → (ι → K) → Prop) :
 /-- **The forked circuit proof of a forked tree domain** (module docstring) at the fixed rows
 `fixed`, with the witness read by `readout`. -/
 abbrev shapeOf (fixed : Pub → (ι → K) → Prop) (readout : (ι → K) → Wit) : FieldProof.BranchShape Pub Wit where
-  Com := (T.join.proof (T.joinRelOf fixed)).cp.Com
-  nc := (T.join.proof (T.joinRelOf fixed)).cp.nc
-  commitRounds := (T.join.proof (T.joinRelOf fixed)).cp.commitRounds
-  ext O r := readout ((T.join.proof (T.joinRelOf fixed)).cp.extract O r)
+  Com := (T.join.domain.proof (T.joinRelOf fixed)).cp.Com
+  nc := (T.join.domain.proof (T.joinRelOf fixed)).cp.nc
+  commitRounds := (T.join.domain.proof (T.joinRelOf fixed)).cp.commitRounds
+  ext O r := readout ((T.join.domain.proof (T.joinRelOf fixed)).cp.extract O r)
   nb := T.nb
   nb_pos := T.nb_pos
   bn b := (T.branch b).n
   branch b := (T.branch b).spec
-  jn := (T.join.proof (T.joinRelOf fixed)).n
-  join := (T.join.proof (T.joinRelOf fixed)).spec
-  V p O r trs tr := (T.join.proof (T.joinRelOf fixed)).verdict (p, trs) O r tr
+  jn := (T.join.domain.proof (T.joinRelOf fixed)).n
+  join := (T.join.domain.proof (T.joinRelOf fixed)).spec
+  V p O r trs tr := (T.join.domain.proof (T.joinRelOf fixed)).verdict (p, trs) O r tr
 
 /-- **How a forked tree domain's verdict reads its oracle message** at the fixed rows `fixed`: the
 join's Ligero commitment, at the columns its proof phase queries (`CommitProve.reads`). -/
 def oracleOf (fixed : Pub → (ι → K) → Prop) (readout : (ι → K) → Wit) :
     (T.shapeOf fixed readout).Oracle where
-  nLeaves := (T.join.proof (T.joinRelOf fixed)).cp.nLeaves
-  Leaf := (T.join.proof (T.joinRelOf fixed)).cp.Leaf
-  leaf := (T.join.proof (T.joinRelOf fixed)).cp.leaf
-  leaf_injective := (T.join.proof (T.joinRelOf fixed)).cp.leaf_injective
-  ofLeaves := (T.join.proof (T.joinRelOf fixed)).cp.ofLeaves
-  leaf_ofLeaves := (T.join.proof (T.joinRelOf fixed)).cp.leaf_ofLeaves
-  leafDefault := (T.join.proof (T.joinRelOf fixed)).cp.leafDefault
-  queries ch := (T.join.proof (T.joinRelOf fixed)).cp.queries ch.right
+  nLeaves := (T.join.domain.proof (T.joinRelOf fixed)).cp.nLeaves
+  Leaf := (T.join.domain.proof (T.joinRelOf fixed)).cp.Leaf
+  leaf := (T.join.domain.proof (T.joinRelOf fixed)).cp.leaf
+  leaf_injective := (T.join.domain.proof (T.joinRelOf fixed)).cp.leaf_injective
+  ofLeaves := (T.join.domain.proof (T.joinRelOf fixed)).cp.ofLeaves
+  leaf_ofLeaves := (T.join.domain.proof (T.joinRelOf fixed)).cp.leaf_ofLeaves
+  leafDefault := (T.join.domain.proof (T.joinRelOf fixed)).cp.leafDefault
+  queries ch := (T.join.domain.proof (T.joinRelOf fixed)).cp.queries ch.right
   reads p O O' r trs ch tr htr hs :=
-    (T.join.proof (T.joinRelOf fixed)).cp.reads ⟨(p, trs), tr.left⟩ ch.right O O' r tr.right
+    (T.join.domain.proof (T.joinRelOf fixed)).cp.reads ⟨(p, trs), tr.left⟩ ch.right O O' r tr.right
       (Transcript.right_challenge htr) hs
 
 /-- **Soundness of a forked tree domain** relative to `holds` (module docstring). -/
@@ -162,25 +225,31 @@ structure Sound (holds : Pub → Wit → Prop) where
   εj : T.join.maskedReduction.spec.ChallengeIdx → ℝ≥0
   /-- The join's masked reduction is sound for every branch's output and the fixed rows. -/
   joinSound : T.join.maskedReduction.Sound T.view (T.JoinSat fixed) εj
+  /-- The join's closing is sound. -/
+  closing : T.join.Closing
+  /-- The join's opening test is sound. -/
+  cpSound : T.join.domain.cp.Sound
   /-- The witness read from the cells. It becomes part of the named extractor, so each instance
   must give a computable, polynomial-time readout. -/
   readout : (ι → K) → Wit
   /-- The branches' relations and the fixed rows give `holds` on the read witness, on cells whose
   prefix lies in `S0`. -/
-  readout_sound : ∀ p x, T.join.cp.PrefixIn x → (∀ b, sat b p x) → fixed p x → holds p (readout x)
+  readout_sound : ∀ p x, T.join.domain.cp.PrefixIn x → (∀ b, sat b p x) → fixed p x →
+    holds p (readout x)
 
 variable {T} {holds : Pub → Wit → Prop} (S : T.Sound holds)
 
-/-- **The join's relation** as a tree domain's (`joinRelOf` at the fixed rows). -/
+/-- **The join's relation** as the join's closed domain's (`joinRelOf` at the fixed rows). -/
 abbrev Sound.joinRel :
-    T.join.Relation fun p' x => T.join.cp.PrefixIn x ∧ T.JoinSat S.fixed p' x :=
+    T.join.domain.Relation fun p' x => T.join.domain.cp.PrefixIn x ∧ T.JoinSat S.fixed p' x :=
   T.joinRelOf S.fixed
 
 /-- The join's circuit proof. -/
-abbrev Sound.joinProof := T.join.proof S.joinRel
+abbrev Sound.joinProof := T.join.domain.proof S.joinRel
 
 /-- The join's circuit proof's soundness. -/
-noncomputable abbrev Sound.joinCS : S.joinProof.Sound := T.join.sound S.joinRel S.joinSound
+noncomputable abbrev Sound.joinCS : S.joinProof.Sound :=
+  T.join.domain.sound S.joinRel S.cpSound (S.closing.sound S.joinSound)
 
 /-- **The forked circuit proof of a forked tree domain** (module docstring), with the witness
 read by `S.readout` (`shapeOf`). -/
@@ -206,12 +275,37 @@ noncomputable def Sound.toFork : S.toShape.Sound holds where
   claim_imp s hb hf := by
     by_cases hbad : S.joinCS.commitBad s.com s.rounds
     · exact .inl hbad
-    · refine .inr (S.readout_sound s.pub _ (T.join.cp.in_extract_confined _ s.com s.rounds)
+    · refine .inr (S.readout_sound s.pub _ (T.join.domain.cp.in_extract_confined s.com s.rounds)
         (fun b => ((S.branchSound b).claim_iff _ _).mp ((hb b).resolve_left hbad))
         (hf.resolve_left hbad))
 
 /-- **How a forked tree domain's verdict reads its oracle message** (`oracleOf`). -/
 abbrev Sound.oracle : S.toShape.Oracle := T.oracleOf S.fixed S.readout
+
+/-! ### The errors of the forked soundness -/
+
+/-- **The commit rounds' errors are each within `δ`** when the join's opening test's commit charges
+for the largest error are (`FieldProof.OpeningTest.Sound.commitBounds`). -/
+theorem Sound.toFork_εc_le {δ : ℝ≥0} (h : ∀ x ∈ S.cpSound.commitCharges.maxList, x ≤ δ) (j) :
+    S.toFork.εc j ≤ δ :=
+  S.cpSound.commitBounds.le_of_forall h j
+
+/-- **The commit rounds' errors sum to at most the join's opening test's commit charges for the
+sum** (`FieldProof.OpeningTest.Sound.commitBounds`). -/
+theorem Sound.sum_toFork_εc_le : ∑ j, S.toFork.εc j ≤ S.cpSound.commitCharges.sumList.sum :=
+  S.cpSound.commitBounds.sum_le
+
+/-- **The join's round errors are each within `δ`** when the closing's errors are and the join's
+opening test's charges for the largest error are (`FieldProof.Sound.error_le`). -/
+theorem Sound.toFork_εj_le {δ : ℝ≥0} (hcl : ∀ i, S.closing.error S.εj i ≤ δ)
+    (hcp : ∀ x ∈ S.cpSound.charges.maxList, x ≤ δ) (j) : S.toFork.εj j ≤ δ :=
+  S.joinCS.error_le hcl (S.cpSound.bounds.le_of_forall hcp) j
+
+/-- **The join's round errors sum to at most the closing's summed errors and the join's opening
+test's charges for the sum** (`FieldProof.Sound.sum_error`). -/
+theorem Sound.sum_toFork_εj_le :
+    ∑ j, S.toFork.εj j ≤ ∑ i, S.closing.error S.εj i + S.cpSound.charges.sumList.sum :=
+  (S.joinCS.sum_error).trans_le (add_le_add le_rfl S.cpSound.bounds.sum_le)
 
 /-! ### The honest prover -/
 
@@ -238,39 +332,42 @@ structure SimData where
   /-- Each branch's masked-reduction simulator. -/
   branch : ∀ b, (T.branch b).Sim
   /-- The join domain's simulator data. -/
-  join : T.join.SimData
+  join : T.join.domain.SimData
 
+variable (T) in
 /-- **The honest data of a forked tree domain** on honest inputs `In` in the domain `dom`, simulated
 by `SD`: every branch's honest masked reduction, and the join domain's honest data on the honest
-input with the branches' pads, on the honest branches' transcripts (`JoinDom`). -/
-structure Sound.HonestData (SD : T.SimData) (In : Type) (dom : Pub → In → Prop) where
+input with the branches' pads, on the honest branches' transcripts (`JoinDom`), with the join's
+opening test's honest prover for it (`ClosedDomain.HonestData`). -/
+structure HonestData (SD : T.SimData) (In : Type) (dom : Pub → In → Prop) where
   /-- Each branch's honest masked reduction. -/
   branch : ∀ b, (T.branch b).Honest T.view In dom (SD.branch b)
-  /-- The join domain's honest data. -/
-  join : T.join.HonestData S.joinRel SD.join (T.JoinIn branch) (T.JoinDom branch)
+  /-- The join domain's honest data, with its opening test's honest prover. -/
+  join : T.join.domain.HonestData SD.join (T.JoinIn branch) (T.JoinDom branch)
 
-variable {S} {SD : T.SimData} {In : Type} {dom : Pub → In → Prop} (Hd : S.HonestData SD In dom)
+variable {SD : T.SimData} {In : Type} {dom : Pub → In → Prop} (Hd : T.HonestData SD In dom)
 
-/-- The join's honest circuit proof. -/
-noncomputable abbrev Sound.HonestData.joinHonest :
-    S.joinProof.Honest (T.join.sim S.joinRel SD.join) (T.JoinIn Hd.branch) (T.JoinDom Hd.branch) :=
-  T.join.honest Hd.join
+/-- The join's honest circuit proof at the soundness `S`'s relation. -/
+noncomputable abbrev Sound.joinHonest :
+    S.joinProof.Honest (T.join.domain.sim S.joinRel SD.join) (T.JoinIn Hd.branch)
+      (T.JoinDom Hd.branch) :=
+  T.join.domain.honest S.joinRel Hd.join
 
 /-- **The honest forked prover of a forked tree domain**: every branch's honest masked reduction on its own
 pads, and the join domain's honest prover on the public input with the branches' transcripts, its
 committed cells holding the honest input and all pads. -/
-noncomputable def Sound.HonestData.toShape : S.toShape.Honest In where
-  Coins := ((b : Fin T.nb) → (Hd.branch b).Pads) × Hd.joinHonest.Coins
-  commit x ρ := Hd.joinHonest.commit (x, ρ.1) ρ.2
-  commitRounds x ρ := Hd.joinHonest.commitRounds (x, ρ.1) ρ.2
+noncomputable def Sound.honest : S.toShape.Honest In where
+  Coins := ((b : Fin T.nb) → (Hd.branch b).Pads) × (S.joinHonest Hd).Coins
+  commit x ρ := (S.joinHonest Hd).commit (x, ρ.1) ρ.2
+  commitRounds x ρ := (S.joinHonest Hd).commitRounds (x, ρ.1) ρ.2
   branch b p x ρ _ := (Hd.branch b).prover p x (ρ.1 b)
-  join p x ρ r trs := Hd.joinHonest.prove (p, trs) (x, ρ.1) ρ.2 r
+  join p x ρ r trs := (S.joinHonest Hd).prove (p, trs) (x, ρ.1) ρ.2 r
 
 /-- **Completeness of a forked tree domain**: on the domain, the verdict accepts the honest forked
 proof at every challenge (`FieldProof.completeness` of the join on the honest branches'
 transcripts). -/
-theorem Sound.HonestData.accepts : Hd.toShape.Accepts dom := fun p x hx ρ chc chb chj =>
-  FieldProof.completeness Hd.joinHonest (p := (p, fun b => ((Hd.branch b).prover p x (ρ.1 b)).transcript (chb b)))
+theorem Sound.accepts : (S.honest Hd).Accepts dom := fun p x hx ρ chc chb chj =>
+  FieldProof.completeness (S.joinHonest Hd) (p := (p, fun b => ((Hd.branch b).prover p x (ρ.1 b)).transcript (chb b)))
     (x := (x, ρ.1)) ⟨hx, chb, fun _ => rfl⟩ ρ.2 chc chj
 
 variable (T) in
@@ -284,38 +381,38 @@ simulator (their docstrings), and the assembly, linear in the transcript lengths
 This running time is argued here, not proved in Lean. -/
 def simulatorOf (fixed : Pub → (ι → K) → Prop) (readout : (ι → K) → Wit)
     (SD : T.SimData) : (T.shapeOf fixed readout).Simulator (T.oracleOf fixed readout) where
-  Coins := ((b : Fin T.nb) → (SD.branch b).SimCoins) × (T.join.sim (T.joinRelOf fixed) SD.join).SimCoins
+  Coins := ((b : Fin T.nb) → (SD.branch b).SimCoins) × (T.join.domain.sim (T.joinRelOf fixed) SD.join).SimCoins
   sim p chc chb chj s :=
     let trs : T.JoinPub := (p, fun b => (SD.branch b).sim p (chb b) (s.1 b))
-    let trIP := (T.join.sim (T.joinRelOf fixed) SD.join).ip.sim trs chj.left s.2.ip
-    let v := (T.join.sim (T.joinRelOf fixed) SD.join).cp.sim ⟨trs, trIP⟩ chc chj.right s.2.cp
+    let trIP := (T.join.domain.sim (T.joinRelOf fixed) SD.join).ip.sim trs chj.left s.2.ip
+    let v := (T.join.domain.sim (T.joinRelOf fixed) SD.join).cp.sim ⟨trs, trIP⟩ chc chj.right s.2.cp
     ⟨v.leaves, v.rounds, trs.2, Transcript.join trIP v.transcript⟩
 
 /-- **Zero knowledge of a forked tree domain**: the simulator is perfect on the domain: the
 branches' masked-reduction simulations (`MaskedReduction.Honest.identDistrib`, independent pads), then, at each
 value of the branches' pads, the join's simulation on the branches' transcripts
 (`FieldProof.hvzk_transcript`), composed by `IdentDistrib.dependent`. -/
-theorem Sound.HonestData.perfect : (T.simulatorOf S.fixed S.readout SD).Perfect Hd.toShape dom := by
+theorem Sound.perfect : (T.simulatorOf S.fixed S.readout SD).Perfect (S.honest Hd) dom := by
   intro p x hx chc chb chj
   have key := (IdentDistrib.dependent
     (f₁ := fun πs : (b : Fin T.nb) → (Hd.branch b).Pads =>
       fun b => ((Hd.branch b).prover p x (πs b)).transcript (chb b))
     (g₁ := fun ss : (b : Fin T.nb) → (SD.branch b).SimCoins => fun b => (SD.branch b).sim p (chb b) (ss b))
-    (f₂ := fun πs (cc : Hd.joinHonest.Coins) =>
-      (S.joinProof.cp.comView.see chj.right (Hd.joinHonest.commit (x, πs) cc),
-        Hd.joinHonest.rounds (x, πs) cc chc,
-        (Hd.joinHonest.prove (p, fun b => ((Hd.branch b).prover p x (πs b)).transcript (chb b))
-          (x, πs) cc (Hd.joinHonest.rounds (x, πs) cc chc)).transcript chj))
-    (g₂ := fun trs (s : (T.join.sim S.joinRel SD.join).SimCoins) =>
-      (((T.join.sim S.joinRel SD.join).cp.sim ⟨(p, trs), (T.join.sim S.joinRel SD.join).ip.sim (p, trs) chj.left s.ip⟩ chc chj.right
+    (f₂ := fun πs (cc : (S.joinHonest Hd).Coins) =>
+      (S.joinProof.cp.comView.see chj.right ((S.joinHonest Hd).commit (x, πs) cc),
+        (S.joinHonest Hd).rounds (x, πs) cc chc,
+        ((S.joinHonest Hd).prove (p, fun b => ((Hd.branch b).prover p x (πs b)).transcript (chb b))
+          (x, πs) cc ((S.joinHonest Hd).rounds (x, πs) cc chc)).transcript chj))
+    (g₂ := fun trs (s : (T.join.domain.sim S.joinRel SD.join).SimCoins) =>
+      (((T.join.domain.sim S.joinRel SD.join).cp.sim ⟨(p, trs), (T.join.domain.sim S.joinRel SD.join).ip.sim (p, trs) chj.left s.ip⟩ chc chj.right
           s.cp).leaves,
-        ((T.join.sim S.joinRel SD.join).cp.sim ⟨(p, trs), (T.join.sim S.joinRel SD.join).ip.sim (p, trs) chj.left s.ip⟩ chc chj.right
+        ((T.join.domain.sim S.joinRel SD.join).cp.sim ⟨(p, trs), (T.join.domain.sim S.joinRel SD.join).ip.sim (p, trs) chj.left s.ip⟩ chc chj.right
           s.cp).rounds,
-        Transcript.join ((T.join.sim S.joinRel SD.join).ip.sim (p, trs) chj.left s.ip)
-          ((T.join.sim S.joinRel SD.join).cp.sim ⟨(p, trs), (T.join.sim S.joinRel SD.join).ip.sim (p, trs) chj.left s.ip⟩ chc chj.right
+        Transcript.join ((T.join.domain.sim S.joinRel SD.join).ip.sim (p, trs) chj.left s.ip)
+          ((T.join.domain.sim S.joinRel SD.join).cp.sim ⟨(p, trs), (T.join.domain.sim S.joinRel SD.join).ip.sim (p, trs) chj.left s.ip⟩ chc chj.right
             s.cp).transcript))
     (IdentDistrib.pi fun b => (Hd.branch b).identDistrib p x (chb b)) fun πs =>
-      FieldProof.hvzk_transcript Hd.joinHonest (p := (p, _)) (x := (x, πs))
+      FieldProof.hvzk_transcript (S.joinHonest Hd) (p := (p, _)) (x := (x, πs))
         ⟨hx, chb, fun _ => rfl⟩ chc chj).comp
     fun v => (⟨v.2.1, v.2.2.1, v.1, v.2.2.2⟩ : S.oracle.View)
   exact IdentDistrib.trans (IdentDistrib.of_equiv (Equiv.refl _) fun _ => rfl)

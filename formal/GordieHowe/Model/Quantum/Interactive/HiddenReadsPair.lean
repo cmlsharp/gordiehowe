@@ -43,7 +43,7 @@ variable {X Y Req Resp : Type} [Fintype X] [DecidableEq X] [Fintype Y] [Nonempty
 /-- **The response of a challenger to `req` after the requests `rs`**, at the coins `c` and the
 base oracle `H`: its program at the canonical history, run at the oracle in force
 (`oracleByReq`). -/
-noncomputable def respAt (C : Challenger X Y Req Resp) (c : C.Coins) (H : X → Y) (rs : List Req)
+def respAt (C : Challenger X Y Req Resp) (c : C.Coins) (H : X → Y) (rs : List Req)
     (req : Req) : Option Resp :=
   ((C.respond c (histOf rs) req).run (C.oracleByReq c H rs)).response
 

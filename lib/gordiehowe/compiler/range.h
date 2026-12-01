@@ -1500,6 +1500,65 @@ inline void add_candidates(Bound n, Bound m, bool interval, Bound cap, Bound p,
   }
 }
 
+// What reads a lookup challenge, for the second draw's precondition: the
+// public values computed from it (name, id), the constraints that read it
+// directly (their names: circuits, affine constraints, quadratic triples,
+// batches), the predicates with a degree in it, the MACs keyed at it and
+// the set-membership lookups (assert_in) that draw it as their LogUp
+// challenge.
+// WEIGHT_COMPUTED and WEIGHT_CONSTRAINTS: the public values computed from
+// one of its tables' weights and the constraints that read one, by name.
+struct LookupChallengeReaders {
+  std::vector<std::pair<std::string, size_t>> computed;
+  std::vector<std::string> constraints, predicates, macs, memberships;
+  std::vector<std::string> weight_computed, weight_constraints;
+};
+
+// Why the lookup challenge ALPHA may not be drawn a second time, or "": the
+// second draw rebuilds the range tables' weights (the public values
+// WEIGHTS, by id) and the lookup groups' fraction-tree terms (the circuits
+// named range.lookup:<group>) at the redraw and nothing else, so any other
+// reader of the first draw would be checked at one draw only while the
+// phase is charged for two. The range lowering declares ALPHA after every
+// source declaration and after the MAC's lowering, and a domain with a
+// set-membership lookup has no second draw, so no system has such a
+// reader; a change that gives the challenge one fails the compile here.
+// GROUPS: the names of the lookup groups' circuits that the second draw
+// declares again, exactly. A weights table is rebuilt at the redraw, so a
+// reader of the first draw's weights is a reader of the first draw: only
+// the groups' circuits may read one.
+inline std::string lookup_redraw_obstacle(const std::string &alpha,
+                                          const std::set<size_t> &weights,
+                                          const std::set<std::string> &groups,
+                                          const LookupChallengeReaders &r) {
+  const std::string who = "the lookup challenge '" + alpha +
+                          "' is drawn a second time and its first draw is ";
+  const std::string why = ", which the second draw does not check again "
+                          "(only the range tables' weights and the lookup "
+                          "groups' terms read a challenge drawn twice)";
+  for (const auto &[name, id] : r.computed)
+    if (weights.count(id) == 0)
+      return who + "read by the public value '" + name + "'" + why;
+  for (const std::string &name : r.constraints)
+    if (groups.count(name) == 0)
+      return who + "read by the constraint '" + name + "'" + why;
+  for (const std::string &name : r.weight_computed)
+    return who + "read, through its tables' weights, by the public value '" +
+           name + "'" + why;
+  for (const std::string &name : r.weight_constraints)
+    if (groups.count(name) == 0)
+      return who + "read, through its tables' weights, by the constraint '" +
+             name + "'" + why;
+  for (const std::string &name : r.predicates)
+    return who + "read by the predicate '" + name + "'" + why;
+  for (const std::string &name : r.macs)
+    return who + "the key of the MAC '" + name + "'" + why;
+  for (const std::string &name : r.memberships)
+    return who + "the LogUp challenge of the set-membership lookup '" + name +
+           "'" + why;
+  return "";
+}
+
 }  // namespace range_internal
 
 template <class F, class S>
@@ -3341,11 +3400,11 @@ class RangeLoweringImpl : Lowering {
       }
     }
     auto &stats = range_tables(d_);
-    for (auto &t : tabs) {
-      const Bound T = t.T;
-      const std::string tag = d_.name + "." + bound_str(T);
-      t.w = d_.pub(Field{}, "range.weights:" + tag, static_cast<size_t>(T),
-          depends_on(alpha), computes("inverse_table", {uint64_t(T)}),
+    // The weights (alpha - j)^-1, j < T, of the challenge A, named NM.
+    const auto weights = [pf](D &d, const std::string &nm, Bound T,
+                              const Ref<F, Field, Public> &a) {
+      return d.pub(Field{}, nm, static_cast<size_t>(T),
+          depends_on(a), computes("inverse_table", {uint64_t(T)}),
           [pf, T](const std::vector<Elt> &a) {
             std::vector<Elt> w(static_cast<size_t>(T));
             for (size_t j = 0; j < w.size(); ++j) {
@@ -3357,6 +3416,29 @@ class RangeLoweringImpl : Lowering {
             }
             return w;
           });
+    };
+    // What a second draw of alpha rebuilds (the amplifier below): per
+    // table its size and tag, per group its name, the reads before the
+    // weights (needles, m0, m1), and the identity's shape and key.
+    struct GroupCopy {
+      std::string gt;
+      std::vector<Ref<F>> reads;
+      size_t nn = 0;
+      bool has0 = false, has1 = false;
+      std::vector<std::pair<size_t, size_t>> rg;
+      std::vector<uint8_t> key;
+    };
+    struct TableCopy {
+      Bound T = 0;
+      std::string tag;
+      std::vector<GroupCopy> groups;
+    };
+    std::vector<TableCopy> copies;
+    for (auto &t : tabs) {
+      const Bound T = t.T;
+      const std::string tag = d_.name + "." + bound_str(T);
+      t.w = weights(d_, "range.weights:" + tag, T, alpha);
+      copies.push_back(TableCopy{T, tag, {}});
       const bool split = t.groups.size() > 1;
       if (split) {
         std::string sizes;
@@ -3383,6 +3465,7 @@ class RangeLoweringImpl : Lowering {
         const bool has0 = g.m0.f != nullptr, has1 = g.m1.f != nullptr;
         if (has0) rd.push_back(g.m0);
         if (has1) rd.push_back(g.m1);
+        const std::vector<Ref<F>> before_weights = rd;
         rd.push_back(t.w);
         rd.push_back(alpha);
         // The closure's key (the compile cache): its needle slices and
@@ -3400,6 +3483,8 @@ class RangeLoweringImpl : Lowering {
                  fraction_tree(lc, w, nn, rg, has0, has1, log);
                },
                key);
+        copies.back().groups.push_back(
+            GroupCopy{gt, before_weights, nn, has0, has1, rg, key});
         const Bound sd = g.merged ? T : g.s_dyn;
         stats.push_back(RangeTableStats{T, g.nst, g.ndy, sd, alpha.id,
                                         has0 ? g.m0.id : SIZE_MAX,
@@ -3436,6 +3521,129 @@ class RangeLoweringImpl : Lowering {
         sum.report.push_back(an +
                              ": the groups share alpha; the largest has " +
                              std::to_string(largest) + " needles");
+    }
+    // A second draw of alpha (the compiler's, round_target.h): a challenge
+    // alpha:<D>#c uniform outside the same set, its weight tables, and one
+    // more fraction-tree predicate per group in the domain's circuit, on the
+    // same needles and multiplicities. Soundness: the needles and the
+    // histograms are committed before the phase; if a group's needles are
+    // not all in its table, or its histogram is not theirs, F_g(X) = sum_i
+    // 1 / (X - v_i) - sum_j m_j / (X - j) is a nonzero rational function
+    // whose cleared numerator has degree at most N_g + T - 1, so it vanishes
+    // at one draw with probability at most (N_g + T - 1) / (|K| - |U|) and
+    // at two independent draws with at most its square; the phase is charged
+    // the sum over the groups. Both predicates are assertion terms of the
+    // one circuit, which the single-hand sumcheck weighs by fresh elements
+    // at a layer's first point, so no round is added. The work runs where
+    // the first tree's does, in the domain's GKR branch (the layer passes
+    // and the rounds under the pool's runner). A LogUp challenge shared with
+    // assert_in's lowering has no second draw (its identity is not rebuilt
+    // here).
+    if (!joined) {
+      D *const dom = &d_;
+      ConstraintSystemBuilder<S> *const bp = &b_;
+      const size_t first_id = alpha.id;
+      std::set<size_t> weight_ids;
+      for (const auto &t : tabs) weight_ids.insert(t.w.id);
+      // Tests only (CompileProfile::test_lookup_reader): a circuit that is
+      // no lookup group and reads the challenge or a table's weights.
+      if (const unsigned tr = b_.profile().test_lookup_reader; tr != 0)
+        gkr(d_, "test.reader:" + d_.name,
+            std::vector<Ref<F>>{tr == 1 ? Ref<F>(alpha) : Ref<F>(tabs.at(0).w)},
+            [](const auto &lc, const auto &w, FamilyLog *) {
+              lc.assert_eq(w[0][0], w[0][0]);
+            });
+      // No predicate is the lookup's own: its identity is the groups'
+      // circuits (the readers' check below).
+      b_.system().amplifier(
+          an, {alpha.id}, {d_.index, 0, 0},
+          [dom, bp, pf, tmax, an, copies, weights, first_id,
+           weight_ids](unsigned c) {
+            D &d = *dom;
+            // The first draw's readers are the weights and the groups'
+            // terms alone (lookup_redraw_obstacle).
+            {
+              range_internal::LookupChallengeReaders rd;
+              const auto &N = bp->system().graph().nodes;
+              for (size_t id = 0; id < N.size(); ++id) {
+                if (N[id].kind == Kind::kChallenge) continue;
+                if (std::find(N[id].deps.begin(), N[id].deps.end(),
+                              first_id) != N[id].deps.end())
+                  rd.computed.push_back({N[id].name, id});
+                for (size_t x : N[id].deps)
+                  if (weight_ids.count(x) != 0) {
+                    rd.weight_computed.push_back(N[id].name);
+                    break;
+                  }
+              }
+              std::set<std::string> group_names;
+              for (const auto &t : copies)
+                for (const auto &g : t.groups)
+                  group_names.insert("range.lookup:" + g.gt);
+              for (const auto &dm : bp->system().domains()) {
+                for (const auto &[name, reads] : dm->constraint_reads()) {
+                  if (std::find(reads.begin(), reads.end(), first_id) !=
+                      reads.end())
+                    rd.constraints.push_back(name);
+                  for (size_t x : reads)
+                    if (weight_ids.count(x) != 0) {
+                      rd.weight_constraints.push_back(name);
+                      break;
+                    }
+                }
+                for (const auto &[name, degs] : dm->predicate_degrees())
+                  for (const auto &[ch, deg] : degs)
+                    if (ch == first_id) rd.predicates.push_back(name);
+              }
+              for (const auto &m : bp->records().macs)
+                if (m.key == first_id) rd.macs.push_back(m.name);
+              for (const auto &t : bp->records().in_lookups)
+                if (t.alpha == first_id) rd.memberships.push_back(t.table);
+              if (const std::string why = range_internal::lookup_redraw_obstacle(
+                      an, weight_ids, group_names, rd);
+                  !why.empty())
+                fail(why);
+            }
+            const std::string sfx = "#" + std::to_string(c);
+            const Ref<F, Field, Public> a2 = d.challenge_outside(
+                an + sfx, {}, [pf, tmax](const ValueReader &) {
+                  return std::function<bool(const Elt &)>(
+                      [pf, tmax](const Elt &x) {
+                        return range_internal::in_range_table(*pf, x, tmax);
+                      });
+                });
+            realization(d, a2);
+            PlanRecords::Excluded ex;
+            ex.challenge = an + sfx;
+            ex.range = tmax;
+            bp->records().excluded.push_back(std::move(ex));
+            for (const auto &t : copies) {
+              const Ref<F> w2 =
+                  weights(d, "range.weights:" + t.tag + sfx, t.T, a2);
+              bp->records().lookup_copies.push_back(
+                  {"range.weights:" + t.tag, "range.weights:" + t.tag + sfx,
+                   an + sfx});
+              for (const auto &g : t.groups) {
+                std::vector<Ref<F>> rd = g.reads;
+                rd.push_back(w2);
+                rd.push_back(a2);
+                const size_t nn = g.nn;
+                const bool has0 = g.has0, has1 = g.has1;
+                const auto rg = g.rg;
+                bp->records().lookup_copies.push_back(
+                    {"range.lookup:" + g.gt, "range.lookup:" + g.gt + sfx,
+                     an + sfx});
+                gkr(d, "range.lookup:" + g.gt + sfx, rd,
+                    [nn, has0, has1, rg](const auto &lc, const auto &w,
+                                         FamilyLog *log) {
+                      fraction_tree(lc, w, nn, rg, has0, has1, log);
+                    },
+                    g.key);
+              }
+            }
+            return std::vector<size_t>{a2.id};
+          },
+          /*costly=*/true);
     }
   }
 

@@ -43,6 +43,17 @@ gordiehowe_add_test(falcon_ring_test falcon_ring_threads_test.cc
 gordiehowe_add_test(falcon1024_ring_test falcon1024_ring_native_test.cc
                     EXAMPLES falcon1024_ring_carrier falcon1024_ring_native
                     SETS gold2_sha256 gold4 fp14_9 falcon20)
+# The rings' exports at the V2 parameters (ring_v2_export_test.cc;
+# scripts/export_application.py's V2_STEPS), with the ML-DSA-44 programs
+# whose parts the ML-DSA arms hold, compiled at each arm's policy
+# (ring_sources.h).
+gordiehowe_add_test(ring_v2_export_test ring_v2_export_test.cc
+                    EXAMPLES mldsa_ring_native mldsa_ring_carrier
+                             mldsa_native mldsa_emulated
+                             falcon_ring_carrier falcon_ring_native
+                    SETS rom_ml_dsa qrom_ml_dsa rom_emu qrom_emu
+                         gold2_sha256 gold4 fp14_9 falcon20)
+target_link_libraries(ring_v2_export_test ml_dsa sha3 OpenSSL::Crypto)
 
 # The bench executables (bench/cli.h), in the build tree's bench/.
 gordiehowe_add_bench(falcon_ring_bench

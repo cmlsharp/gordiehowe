@@ -600,7 +600,7 @@ TEST(GordieHoweMod, TwoOddDomainsMacFieldFromProfile) {
   CompileProfile pq = native_profile();
   run(pq, "MAC field of w = 256 bits (no domain), nch = 2");
   CompileProfile classical = native_profile();
-  classical.security = Security::kClassical;
+  classical.odd_mac_field_bits = 128;
   run(classical, "MAC field of w = 128 bits (no domain), nch = 3");
 
   OddSys cs("gh-mac-odd-nobasis");
@@ -609,7 +609,7 @@ TEST(GordieHoweMod, TwoOddDomainsMacFieldFromProfile) {
   auto [xa, xn] = crossing<AF, NF>(cs, A, N, "x", 64);
   assert_equal(xa, xn);
   CompileProfile nobasis;
-  nobasis.security = Security::kClassical;
+  nobasis.odd_mac_field_bits = 128;
   std::string err;
   try {
     compile(cs, nobasis);
@@ -675,7 +675,7 @@ TEST(GordieHoweMod, TwoOddDomainsExport) {
     EXPECT_EQ(value(nm)->kind, "padCopy") << nm;
   const std::string &body = p.predicates[equal].body;
   EXPECT_NE(body.find("macField := 2"), std::string::npos) << body;
-  EXPECT_NE(body.find("blindX := some"), std::string::npos) << body;
+  EXPECT_NE(body.find("tail := .twoTail { blindX := "), std::string::npos) << body;
   EXPECT_NE(body.find("hPredicate := none"), std::string::npos) << body;
   // Both tails realize the equal.
   for (const char *nm : {"mac.A", "mac.N"}) {

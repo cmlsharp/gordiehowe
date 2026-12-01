@@ -56,11 +56,14 @@ theorem mem_sourceChallengeIds_iff {j : ℕ} :
   simp only [sourceChallengeIds, List.mem_filter, List.mem_range]
 
 /-- **A read of the source program**: a source challenge, or a source value (a late value). A pad
-is never read by a value (`RealizedProgram.nodeReads`). -/
+is never read by a value (`RealizedProgram.nodeReads`), and a range message is not part of the
+source program. -/
 def SourceRead : Read → Prop
   | .chal c => ir.chalIsSource c = true
   | .late u => ir.IsSourceValue u
   | .pad _ => False
+  | .range _ => False
+  | .rangePad _ => False
 
 instance (rd : Read) : Decidable (ir.SourceRead rd) := by
   cases rd <;> unfold SourceRead <;> infer_instance
@@ -143,10 +146,10 @@ theorem Env.AgreeOnSource.agreeOn (hs : ir.SourceValid) {e e' : ir.Env I}
     (h : Env.AgreeOnSource e e') {v : ℕ} (hv : ir.IsSourceValue v) :
     Env.AgreeOn (ir.nodeReads ir.fuel v) e e' := by
   by_cases hl : v < ir.values.length
-  · refine ⟨h.stmt, h.asg, fun c hc => h.chal c (hs.reads v hl hv _ hc),
-      fun u hu => h.late u (hs.reads v hl hv _ hu)⟩
+  · exact .of_fields h.stmt h.asg (fun c hc => h.chal c (hs.reads v hl hv _ hc))
+      (fun u hu => h.late u (hs.reads v hl hv _ hu)) (fun _ hr => (hs.reads v hl hv _ hr).elim)
   · rw [nodeReads_of_le (Nat.le_of_not_lt hl)]
-    exact ⟨h.stmt, h.asg, fun _ hc => (nomatch hc), fun _ hu => (nomatch hu)⟩
+    exact ⟨h.stmt, h.asg, fun _ hrd => (nomatch hrd)⟩
 
 /-- **The source semantics depends only on the source reads** (`SourceValid`). -/
 theorem sourceSatAt_congr (hs : ir.SourceValid) {e e' : ir.Env I}
@@ -154,11 +157,13 @@ theorem sourceSatAt_congr (hs : ir.SourceValid) {e e' : ir.Env I}
   have hp : ∀ p ∈ ir.predicates, ir.inSource p = true →
       (ir.HoldsAt e p.body ↔ ir.HoldsAt e' p.body) :=
     fun p hp hsrc => holdsAt_congr <| by
-      refine ⟨h.stmt, h.asg, fun c hc => ?_, fun u hu => ?_⟩
+      refine .of_fields h.stmt h.asg (fun c hc => ?_) (fun u hu => ?_) (fun r hr => ?_)
       · obtain ⟨w, hw, hc⟩ := List.mem_flatMap.1 hc
         exact (h.agreeOn hs (hs.preds p hp hsrc w hw)).chal c hc
       · obtain ⟨w, hw, hu⟩ := List.mem_flatMap.1 hu
         exact (h.agreeOn hs (hs.preds p hp hsrc w hw)).late u hu
+      · obtain ⟨w, hw, hr⟩ := List.mem_flatMap.1 hr
+        exact (h.agreeOn hs (hs.preds p hp hsrc w hw)).ranges r hr
   have hr : ∀ v, ir.IsSourceValue v → ir.reader e v = ir.reader e' v :=
     fun v hv => read_congr _ v (h.agreeOn hs hv)
   rw [sourceSatAt_iff, sourceSatAt_iff]

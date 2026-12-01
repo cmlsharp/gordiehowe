@@ -202,7 +202,7 @@ def lensOkA : PredBody → Bool
   | .equal _ e e' _ => ir.lenV a.lenAt e == ir.lenV a.lenAt e'
   | .mem _ _ _ _ => true
   | .mod _ _ e e' _ => ir.lenV a.lenAt e == ir.lenV a.lenAt e'
-  | .cross _ x _ y _ _ => ir.lenV a.lenAt x == ir.lenV a.lenAt y
+  | .cross ⟨_, x, _, y, _, _⟩ => ir.lenV a.lenAt x == ir.lenV a.lenAt y
 
 /-- **`predOkB`, through the annotations.** -/
 def predOkA (b : PredBody) : Bool :=
@@ -290,7 +290,7 @@ def bodyAdmittedA (pid : ℕ) : PredBody → Bool
       match real.target with
       | some t => ir.targetAdmitsA a c S pid d e e' t
       | none => true
-  | .cross _ _ _ _ _ _ => true
+  | .cross ⟨_, _, _, _, _, _⟩ => true
 
 /-- **`targetsB`, through the annotations.** -/
 def targetsA : Bool :=

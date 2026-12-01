@@ -154,6 +154,14 @@ theorem fieldPair_B (FB : Codec.FieldBytes F fb) : (fieldPair FB).B = 2 * (1 + f
   simp only [fieldPair, prod, fieldElem]
   omega
 
+/-- **Two field elements as one array write** of two elements (the C++ `ts.write(p, 1, 2, F)`). -/
+def pairArray (FB : Codec.FieldBytes F fb) : WriteCodec (F × F) :=
+  (fieldArray FB 2).mapEquiv (finTwoArrowEquiv F).symm
+
+theorem pairArray_B (FB : Codec.FieldBytes F fb) : (pairArray FB).B = 9 + 2 * fb := rfl
+
+theorem fieldElem_B (FB : Codec.FieldBytes F fb) : (fieldElem FB).B = 1 + fb := rfl
+
 /-- **The Ligero mask message's write**: the IDOT and IQUAD masks at the `N` code positions, two
 arrays of field elements. -/
 def ligeroAux (FB : Codec.FieldBytes F fb) (N : ℕ) : WriteCodec (Ligero.Tableau.Aux F N) :=
@@ -202,11 +210,11 @@ def ofNone {P : ProtocolSpec n} (h : ∀ i, P.dir i = .V_to_P) : SpecWrites P B 
   le i := absurd (i.2.symm.trans (h i.1)) (by decide)
 
 /-- One prover message. -/
-def one {M : Type} (c : WriteCodec M) (hc : c.B ≤ B) : SpecWrites (GKR.Schedule.one .P_to_V M) B :=
+def one {M : Type} (c : WriteCodec M) (hc : c.B ≤ B) : SpecWrites (IOP.one .P_to_V M) B :=
   ⟨fun _ => c, fun _ => hc⟩
 
 /-- One verifier message. -/
-def oneV {M : Type} : SpecWrites (GKR.Schedule.one .V_to_P M) B :=
+def oneV {M : Type} : SpecWrites (IOP.one .V_to_P M) B :=
   ofNone fun _ => rfl
 
 variable {P₁ : ProtocolSpec n₁} {P₂ : ProtocolSpec n₂}
@@ -250,10 +258,17 @@ section GKR
 variable {F : Type} [Field F] {fb : ℕ} (FB : Codec.FieldBytes F fb)
 
 /-- The sumcheck rounds: each prover message is two field elements. -/
-def gkrRounds (hB : 2 * (1 + fb) ≤ B) : (k : ℕ) → SpecWrites (GKR.Schedule.rounds F k) B
+def gkrRounds (hB : 2 * (1 + fb) ≤ B) : (k : ℕ) → SpecWrites (IOP.rounds F k) B
   | 0 => ofNone fun i => i.elim0
   | k + 1 => one (WriteCodec.fieldPair FB) ((WriteCodec.fieldPair_B FB).trans_le hB) ++
       (oneV (M := F) (B := B) ++ gkrRounds hB k)
+
+/-- **Sumcheck rounds whose messages are one array of two field elements**
+(`WriteCodec.pairArray`; the single-hand GKR and the batch's linear terminal). -/
+def pairRounds (h : 9 + 2 * fb ≤ B) : (k : ℕ) → SpecWrites (IOP.rounds F k) B
+  | 0 => ofNone fun i => i.elim0
+  | k + 1 => one (WriteCodec.pairArray FB) ((WriteCodec.pairArray_B FB).trans_le h) ++
+      (oneV (M := F) (B := B) ++ pairRounds h k)
 
 /-- The circuit's transcript: per layer, the sumcheck rounds and the two wire claims, two field
 elements each. -/

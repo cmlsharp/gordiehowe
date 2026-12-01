@@ -48,6 +48,15 @@
 //                                     [e2] G = O; each with s or r
 //                                     tampered, and a tampered P3, is
 //                                     rejected
+//   MdocSignatures.ScalarRanges       r and s outside [1, n - 1]: r = 0,
+//                                     r = n, s = 0 and s = n have no
+//                                     accepted proof; the encodings r + n
+//                                     and s + n of a valid signature, which
+//                                     ECDSA verification rejects, give the
+//                                     committed values of (r, s) and
+//                                     prove, and signature_in_range (the
+//                                     prover's input check, mdoc_builders.h)
+//                                     refuses all six
 //   MdocSignatures.DISABLED_Bench     commit, prove, verify and proof bytes
 //                                     of domain A alone at list radius,
 //                                     medians of GH_P256_REPS (default 5)
@@ -1079,6 +1088,113 @@ TEST(MdocSignatures, Exceptional) {
       if (at == id) fp().add(std::get<Vec>(v).at(0), fp().one());
     };
     EXPECT_FALSE(proves(*c, in.statement, in.witness, opt)) << m.name << " P3";
+  }
+}
+
+// -------------------------------------------------------- scalar ranges --
+
+// The curve point of the least x >= X0 whose parity is PARITY and for
+// which f(x) is a square, y = f(x)^((p + 1) / 4) (p = 3 mod 4). Test data.
+P256::ECPoint point_at_small_x(uint64_t x0, uint64_t parity) {
+  const auto &f = p256_base;
+  const Limbs ex = {0, 0x40000000, 0x4000000000000000, 0x3fffffffc0000000};
+  for (uint64_t x = x0;; ++x) {
+    if ((x & 1) != parity) continue;
+    const Elt xe = f.of_scalar(x);
+    const Elt y2 = f.addf(
+        f.subf(f.mulf(xe, f.mulf(xe, xe)), f.mulf(f.of_scalar(3), xe)),
+        p256.b_);
+    Elt y = f.one(), b = y2;
+    for (size_t i = 0; i < 256; ++i) {
+      if ((ex[i / 64] >> (i % 64)) & 1) y = f.mulf(y, b);
+      b = f.mulf(b, b);
+    }
+    if (f.mulf(y, y) == y2) return P256::ECPoint(xe, y, f.one());
+  }
+}
+// k + n for k below 2^64.
+Limbs order_plus_small(const Limbs &k) {
+  const Limbs &n = examples::mdoc::p256_sm::kOrder;
+  Limbs out;
+  unsigned __int128 carry = k[0];
+  for (size_t i = 0; i < 4; ++i) {
+    carry += n[i];
+    out[i] = uint64_t(carry);
+    carry >>= 64;
+  }
+  return out;
+}
+
+// The relation's witness holds r_int = x(X) and the digits of s^-1 mod n,
+// and no cell for r or s: a signature's r and s enter through the
+// generators, which read them mod n. So r and s congruent to 0 have no
+// accepted proof (r_int in {0, n} and X = O are excluded), and the
+// encodings r + n and s + n of a valid signature, which ECDSA verification
+// rejects, give the same committed values as (r, s). The prover's input
+// check (signature_in_range) refuses every r and s outside [1, n - 1].
+TEST(MdocSignatures, ScalarRanges) {
+  auto h = std::make_unique<SignaturesSystem>(profile());
+  auto c = compile(h->cs);
+  std::mt19937_64 g(41);
+  // Valid signatures with r and s below 2^64, so that r + n and s + n are
+  // below 2^256: R of a small x and a small s, the key from sign_at. The
+  // device's r is even (the signed digits of r' recode an odd r + n).
+  const Limbs s_issuer = {0x9d3f1, 0, 0, 0}, s_device = {0x51c07, 0, 0, 0};
+  const MdocSigs good{
+      "small", sign_at(random_limbs(g), point_at_small_x(5, 1), s_issuer),
+      sign_at(random_limbs(g), point_at_small_x(8, 0), s_device)};
+  ASSERT_TRUE(verifies(good.issuer));
+  ASSERT_TRUE(verifies(good.device));
+  {
+    const Instance in = signatures_instance(*h, good);
+    ASSERT_TRUE(proves(*c, in.statement, in.witness, ProveOptions{}));
+  }
+  EXPECT_TRUE(ms::signature_in_range(sig_bytes(good.issuer)));
+  EXPECT_TRUE(ms::signature_in_range(sig_bytes(good.device)));
+  auto accepted = [&](const MdocSigs &m) {
+    const Instance in = signatures_instance(*h, m);
+    try {
+      return proves(*c, in.statement, in.witness);
+    } catch (const std::exception &) {
+      return false;
+    }
+  };
+  const Limbs zero = {0, 0, 0, 0};
+  const Limbs n = examples::mdoc::p256_sm::kOrder;
+  for (int who = 0; who < 2; ++who) {
+    const std::string tag = who ? "device " : "issuer ";
+    auto with = [&](auto change) {
+      MdocSigs m = good;
+      change(who ? m.device : m.issuer);
+      return m;
+    };
+    auto sig_of = [&](const MdocSigs &m) { return who ? m.device : m.issuer; };
+    // Congruent to 0: ECDSA verification, the input check and the
+    // relation all reject.
+    const MdocSigs zeros[] = {with([&](Signature &s) { s.r = zero; }),
+                              with([&](Signature &s) { s.r = n; }),
+                              with([&](Signature &s) { s.s = zero; }),
+                              with([&](Signature &s) { s.s = n; })};
+    const char *zero_names[] = {"r = 0", "r = n", "s = 0", "s = n"};
+    for (size_t i = 0; i < 4; ++i) {
+      EXPECT_FALSE(verifies(sig_of(zeros[i]))) << tag << zero_names[i];
+      EXPECT_FALSE(ms::signature_in_range(sig_bytes(sig_of(zeros[i]))))
+          << tag << zero_names[i];
+      EXPECT_FALSE(accepted(zeros[i])) << tag << zero_names[i];
+    }
+    // The second encodings r + n and s + n: ECDSA verification and the
+    // input check reject; the committed values are those of (r, s), so
+    // the relation, which holds neither r nor s, accepts.
+    const MdocSigs shifted[] = {
+        with([&](Signature &s) { s.r = order_plus_small(s.r); }),
+        with([&](Signature &s) { s.s = order_plus_small(s.s); })};
+    const char *shifted_names[] = {"r + n", "s + n"};
+    for (size_t i = 0; i < 2; ++i) {
+      EXPECT_FALSE(verifies(sig_of(shifted[i]))) << tag << shifted_names[i];
+      EXPECT_FALSE(ms::signature_in_range(sig_bytes(sig_of(shifted[i]))))
+          << tag << shifted_names[i];
+      EXPECT_TRUE(accepted(shifted[i])) << tag << shifted_names[i];
+    }
   }
 }
 

@@ -4,6 +4,7 @@
 module
 
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.ROMParams.RingScheme
+public import GordieHowe.Applications.Ring.RingSignsStdFacts
 
 @[expose] public section
 
@@ -12,22 +13,23 @@ public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.ROMParams.RingSch
 
 The unforgeability headlines of the ring signatures of
 `GordieHoweCerts/Applications/MLDSA44/Ring/Native/ROMParams/RingScheme.lean`, each an instance of a
-generic theorem of `GordieHowe/Applications/Ring/MLDSARing.lean`.
+generic ring theorem over a non-interactive argument
+(`GordieHowe/Applications/Ring/RingForgerGames.lean`,
+`GordieHowe/Applications/Ring/RingForgerZK.lean`) at the spBCS argument of the configuration's
+transcript (`GordieHowe/Applications/Ring/Instance/SPBCSTranscript.lean`).
 
 - `bindingBase`, `bindingV`, `bindingPS`, `bindingQ'`, `bindingExtractor`: the base signer, the
   statement map and the proof system of `bindingScheme`, the number of multi-user requests of the
   reduction (`ringStdRequests`) and the binding route's extractor (`StmtVerifiesRing.ringExtractor`).
-- `bindingScheme.insiderForgeProb_le`,
-  `bindingScheme.jointForgeProb_le`
-  (`mldsaScheme.insiderForgeProb_le_of_bindsRing`,
-  `mldsaScheme.jointForgeProb_le_of_bindsRing` at `bindsRing_bindingMsg`): the forgery
-  probability of BKM06 Definition 7 and of the joint-security game against `bindingScheme` is at most
-  the success probability of the binding route's base-scheme forger (`insiderStdForger`,
-  `jointStdForger` at `bindingExtractor`) in the base scheme's standard game `SignOracle.std`, with
-  at most `Q` signing and corruption requests, plus spBCS's knowledge error `ksError` at the
-  configuration's largest round error, at the default fallback forgery (the `_of` forms for every
-  fallback forgery). The ring-oracle forms
-  `bindingScheme.insiderForgeProb_le_muEufProbWithin`,
+- `bindingScheme.insiderForgeProb_le`, `bindingScheme.jointForgeProb_le`
+  (`insiderForgeProb_le_muEufProbWithin_std`, `jointForgeProb_le_muEufProbWithin_std` at
+  `bindsRing_bindingMsg` and `bindingExtractor`): the forgery probability of BKM06 Definition 7 and
+  of the joint-security game against `bindingScheme` is at most the success probability of the
+  binding route's base-scheme forger (`insiderStdForger`, `jointStdForger` at `bindingExtractor`) in
+  the base scheme's standard game `SignOracle.std`, with at most `Q` signing and corruption
+  requests, plus spBCS's knowledge error at the slot constant `ksErrorSlot` at the configuration's
+  largest round error, at the default fallback forgery (the `_of` forms for every fallback forgery).
+  The ring-oracle forms `bindingScheme.insiderForgeProb_le_muEufProbWithin`,
   `bindingScheme.jointForgeProb_le_muEufProbWithin` remain.
 - `convertedBase`, `convertedV`, `convertedSim`: the base signer, the statement map and the
   simulator data of `convertedScheme`;
@@ -35,13 +37,15 @@ generic theorem of `GordieHowe/Applications/Ring/MLDSARing.lean`.
   injective, `convertedMsg_injective`, and no statement of the empty ring is honest, `ringOk` needs
   `64` keys); `convertedArgument`: the zero-knowledge route's argument (simulator, extractor, test of
   the empty ring and fallback forgery) at `convertedV`.
-- `convertedScheme.insiderForgeProb_le` (`mldsaScheme.insiderForgeProb_le`): the forgery
-  probability of BKM06 Definition 7 against `convertedScheme`, at every number of attempts, is at
-  most the success of the zero-knowledge route's multi-user forger `zkRouteForger`, plus the
-  zero-knowledge, simulation-extraction and knowledge errors, `2Q · 0` and `Q · n · mldsaRefuseAvg`
-  (the worst-message refusal term, left symbolic), at the canonical preimage table
-  `convertedPreimages` and the default fallback forgery; `convertedScheme.insiderForgeProb_le_of`
-  for every table and fallback forgery.
+- `convertedScheme.insiderForgeProb_le`
+  (`RingSignature.Insider.insiderForgeProb_le_zk_muEufProb_refuseAvg` at
+  `StmtVerifiesRing.ringArgumentFacts`): the forgery probability of BKM06 Definition 7 against
+  `convertedScheme`, at every number of attempts, is at most the success of the zero-knowledge
+  route's multi-user forger `zkRouteForger`, plus the zero-knowledge error, the
+  simulation-extraction and knowledge errors at the slot constant, `2Q · 0` and
+  `Q · n · mldsaRefuseAvg` (the worst-message refusal term, left symbolic), at the canonical
+  preimage table `convertedPreimages` and the default fallback forgery;
+  `convertedScheme.insiderForgeProb_le_of` for every table and fallback forgery.
 -/
 
 namespace GordieHowe.MLDSA44.Ring.Native.ROMParams
@@ -66,7 +70,7 @@ abbrev bindingBase (maxAttempts : ℕ) :=
       (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44))
 
 /-- **The statement map of `bindingScheme`** (`ringStmtVerifies` at `bindingMsg`). -/
-noncomputable abbrev bindingV (maxAttempts : ℕ) :=
+abbrev bindingV (maxAttempts : ℕ) :=
   ringStmtVerifies (2 + ringMsgLen) C maxAttempts
     (bindingMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
       (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44))
@@ -104,12 +108,12 @@ noncomputable def bindingExtractor (maxAttempts : ℕ)
     (ringProofFormat C bindingLen_le) (ringIopSound _ C) c₀ f₀
 
 /-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the ring-binding
-ML-DSA-44 ring signature from MU-EUF-CMA^corr** (`mldsaScheme.insiderForgeProb_le_muEufProbWithin`
-at `bindsRing_bindingMsg` and `ringIopSound`): at every number of attempts, for an adversary with
-the schedule bound `S`, `w`, `P` (`hS`), the forgery probability is at most the success
-probability of the multi-user forger with `max n 2` users, `bindingQ'` requests and at most `Q`
-signing and corruption requests, plus spBCS's knowledge error at `t + Q · (qPub + PS.q) + kq`
-queries and the largest round error. The headline form is
+ML-DSA-44 ring signature from MU-EUF-CMA^corr** (`insiderForgeProb_le_muEufProbWithin` at
+`bindsRing_bindingMsg` and the knowledge bound of `bindingExtractor`): at every number of attempts,
+for an adversary with the schedule bound `S`, `w`, `P` (`hS`), the forgery probability is at most
+the success probability of the multi-user forger with `max n 2` users, `bindingQ'` requests and at
+most `Q` signing and corruption requests, plus spBCS's knowledge error at the slot constant at
+`t + Q · (qPub + PS.q) + kq` queries and the largest round error. The headline form is
 `bindingScheme.insiderForgeProb_le`. -/
 theorem bindingScheme.insiderForgeProb_le_muEufProbWithin (maxAttempts : ℕ) {n t : ℕ}
     (c₀ : RingSignature.RingStmt (bindingBase C maxAttempts) ×
@@ -132,26 +136,22 @@ theorem bindingScheme.insiderForgeProb_le_muEufProbWithin (maxAttempts : ℕ) {n
             (adm (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
               (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)) (max n 2)) 1 Q
           (bindingQ' C maxAttempts Q S w P)) (bindingQ' C maxAttempts Q S w P) Q +
-        SPBCS.knowledgeError (ringTranscript (2 + ringMsgLen) C).k
-          (Configurations.fsExtraBytes + (ringTranscript (2 + ringMsgLen) C).maxGrant)
-          (kqOf (ringIop (2 + ringMsgLen) C).merges (ringIop (2 + ringMsgLen) C).rounds
-            (max 3499 137) (max 3499 137))
-          (t + Q * ((bindingBase C maxAttempts).qPub + (bindingPS C maxAttempts).q) +
-            kqOf (ringIop (2 + ringMsgLen) C).merges (ringIop (2 + ringMsgLen) C).rounds
-              (max 3499 137) (max 3499 137))
-          (bindingSetting C).model.senc.digestsPerInput
-          (ringIop (2 + ringMsgLen) C).merges.nJ (maxError (ringIopSound (2 + ringMsgLen) C).error) :=
-  mldsaScheme.insiderForgeProb_le_muEufProbWithin _ _ _ _ _ _ _
-    (bindsRing_bindingMsg _ _ maxAttempts) (ringIopSound _ C) c₀ f₀ A hS Q
+        (bindingSetting C).model.ksErrorSlot (max 3499 137) (max 3499 137)
+          (ringIopSound (2 + ringMsgLen) C).error
+          (t + Q * ((bindingBase C maxAttempts).qPub + (bindingPS C maxAttempts).q)) :=
+  GordieHowe.insiderForgeProb_le_muEufProbWithin (bindsRing_bindingMsg _ _ maxAttempts)
+    (mldsaBaseSigner_oracleFree _ _ _ _) _ (bindingExtractor C maxAttempts c₀ f₀).bound
+    (fun _ _ h => h) c₀ f₀ A hS Q
 
-/-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the ring-binding ML-DSA-44 ring signature from the standard MU-EUF-CMA^corr
-game** (`mldsaScheme.insiderForgeProb_le_of_bindsRing` at `bindsRing_bindingMsg` and `ringIopSound`): at every number of
-attempts, for an adversary with the schedule bound `S`, `w`, `P` (`hS`), the forgery probability is
-at most the success probability of the binding route's base-scheme forger `insiderStdForger` at
-`bindingExtractor` in the base scheme's own game (`SignOracle.std`), with `bindingQ'` requests and
-at most `Q` signing and corruption requests, plus spBCS's knowledge error `ksError` at the
-configuration's largest round error and `ringSignQueries` (`t + Q · (qPub + PS.q)`) queries.
-This holds for every fallback forgery `f₀`; the headline
+/-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the ring-binding
+ML-DSA-44 ring signature from the standard MU-EUF-CMA^corr game**
+(`insiderForgeProb_le_muEufProbWithin_std` at `bindsRing_bindingMsg` and `bindingExtractor`): at
+every number of attempts, for an adversary with the schedule bound `S`, `w`, `P` (`hS`), the forgery
+probability is at most the success probability of the binding route's base-scheme forger
+`insiderStdForger` at `bindingExtractor` in the base scheme's own game (`SignOracle.std`), with
+`bindingQ'` requests and at most `Q` signing and corruption requests, plus spBCS's knowledge error
+at the slot constant `ksErrorSlot` at the configuration's largest round error and `ringSignQueries`
+(`t + Q · (qPub + PS.q)`) queries. This holds for every fallback forgery `f₀`; the headline
 `bindingScheme.insiderForgeProb_le` is its instance at `default`. -/
 theorem bindingScheme.insiderForgeProb_le_of (maxAttempts : ℕ) {n t : ℕ}
     (c₀ : RingSignature.RingStmt (bindingBase proofSystem maxAttempts) ×
@@ -162,21 +162,23 @@ theorem bindingScheme.insiderForgeProb_le_of (maxAttempts : ℕ) {n t : ℕ}
     insiderForgeProb A Q ≤
       Signature.muEufProbWithin (insiderStdForger (bindingExtractor proofSystem maxAttempts c₀ f₀) A Q S w P)
           (bindingQ' proofSystem maxAttempts Q S w P) Q +
-        (bindingSetting proofSystem).model.ksError (max 3499 137) (max 3499 137)
+        (bindingSetting proofSystem).model.ksErrorSlot (max 3499 137) (max 3499 137)
           (ringIopSound (2 + ringMsgLen) proofSystem).error
           (ringSignQueries (bindingBase proofSystem maxAttempts) (bindingPS proofSystem maxAttempts) t Q) :=
-  mldsaScheme.insiderForgeProb_le_of_bindsRing _ _ _ _ _ _ _
-    (bindsRing_bindingMsg _ _ maxAttempts) (ringIopSound _ proofSystem) c₀ f₀ A hS Q
+  GordieHowe.insiderForgeProb_le_muEufProbWithin_std (bindsRing_bindingMsg _ _ maxAttempts)
+    (mldsaBaseSigner_oracleFree _ _ _ _) (mldsaBaseSigner_ringSignsStd _ _ _ _)
+    (bindingExtractor proofSystem maxAttempts c₀ f₀) A hS Q
 
-/-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the ring-binding ML-DSA-44 ring signature from the standard MU-EUF-CMA^corr
-game** (`mldsaScheme.insiderForgeProb_le_of_bindsRing` at `bindsRing_bindingMsg` and `ringIopSound`): at every number of
-attempts, for an adversary with the schedule bound `S`, `w`, `P` (`hS`), the forgery probability is
-at most the success probability of the binding route's base-scheme forger `insiderStdForger` at
-`bindingExtractor` in the base scheme's own game (`SignOracle.std`), with `bindingQ'` requests and
-at most `Q` signing and corruption requests, plus spBCS's knowledge error `ksError` at the
-configuration's largest round error and `ringSignQueries` (`t + Q · (qPub + PS.q)`) queries.
-At the default fallback forgery (`bindingScheme.insiderForgeProb_le_of`: every fallback
-forgery). -/
+/-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the ring-binding
+ML-DSA-44 ring signature from the standard MU-EUF-CMA^corr game**
+(`insiderForgeProb_le_muEufProbWithin_std` at `bindsRing_bindingMsg` and `bindingExtractor`): at
+every number of attempts, for an adversary with the schedule bound `S`, `w`, `P` (`hS`), the forgery
+probability is at most the success probability of the binding route's base-scheme forger
+`insiderStdForger` at `bindingExtractor` in the base scheme's own game (`SignOracle.std`), with
+`bindingQ'` requests and at most `Q` signing and corruption requests, plus spBCS's knowledge error
+at the slot constant `ksErrorSlot` at the configuration's largest round error and `ringSignQueries`
+(`t + Q · (qPub + PS.q)`) queries. At the default fallback forgery
+(`bindingScheme.insiderForgeProb_le_of`: every fallback forgery). -/
 @[headline]
 theorem bindingScheme.insiderForgeProb_le (maxAttempts : ℕ) {n t : ℕ}
     (c₀ : RingSignature.RingStmt (bindingBase proofSystem maxAttempts) ×
@@ -186,13 +188,13 @@ theorem bindingScheme.insiderForgeProb_le (maxAttempts : ℕ) {n t : ℕ}
     insiderForgeProb A Q ≤
       Signature.muEufProbWithin (insiderStdForger (bindingExtractor proofSystem maxAttempts c₀ default) A Q S w P)
           (bindingQ' proofSystem maxAttempts Q S w P) Q +
-        (bindingSetting proofSystem).model.ksError (max 3499 137) (max 3499 137)
+        (bindingSetting proofSystem).model.ksErrorSlot (max 3499 137) (max 3499 137)
           (ringIopSound (2 + ringMsgLen) proofSystem).error
           (ringSignQueries (bindingBase proofSystem maxAttempts) (bindingPS proofSystem maxAttempts) t Q) :=
   bindingScheme.insiderForgeProb_le_of maxAttempts c₀ default A hS Q
 
 /-- **Joint-security unforgeability of the ring-binding ML-DSA-44 ring signature from
-MU-EUF-CMA^corr** (`mldsaScheme.jointForgeProb_le_muEufProbWithin` at `bindsRing_bindingMsg`):
+MU-EUF-CMA^corr** (`jointForgeProb_le_muEufProbWithin` at `bindsRing_bindingMsg`):
 the bound of `bindingScheme.insiderForgeProb_le_muEufProbWithin` for the joint-security game, the
 multi-user forger with the ring-aware and the ordinary signing oracle. The headline form is `bindingScheme.jointForgeProb_le`. -/
 theorem bindingScheme.jointForgeProb_le_muEufProbWithin (maxAttempts : ℕ) {n t : ℕ}
@@ -218,27 +220,22 @@ theorem bindingScheme.jointForgeProb_le_muEufProbWithin (maxAttempts : ℕ) {n t
             (adm (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
               (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)) (max n 2)) 1 Q
           (bindingQ' C maxAttempts Q S w P)) (bindingQ' C maxAttempts Q S w P) Q +
-        SPBCS.knowledgeError (ringTranscript (2 + ringMsgLen) C).k
-          (Configurations.fsExtraBytes + (ringTranscript (2 + ringMsgLen) C).maxGrant)
-          (kqOf (ringIop (2 + ringMsgLen) C).merges (ringIop (2 + ringMsgLen) C).rounds
-            (max 3499 137) (max 3499 137))
-          (t + Q * ((bindingBase C maxAttempts).qPub + (bindingPS C maxAttempts).q) +
-            kqOf (ringIop (2 + ringMsgLen) C).merges (ringIop (2 + ringMsgLen) C).rounds
-              (max 3499 137) (max 3499 137))
-          (bindingSetting C).model.senc.digestsPerInput
-          (ringIop (2 + ringMsgLen) C).merges.nJ (maxError (ringIopSound (2 + ringMsgLen) C).error) :=
-  mldsaScheme.jointForgeProb_le_muEufProbWithin _ _ _ _ _ _ _
-    (bindsRing_bindingMsg _ _ maxAttempts) (ringIopSound _ C) c₀ f₀ A hS Q
+        (bindingSetting C).model.ksErrorSlot (max 3499 137) (max 3499 137)
+          (ringIopSound (2 + ringMsgLen) C).error
+          (t + Q * ((bindingBase C maxAttempts).qPub + (bindingPS C maxAttempts).q)) :=
+  GordieHowe.jointForgeProb_le_muEufProbWithin (bindsRing_bindingMsg _ _ maxAttempts)
+    (mldsaBaseSigner_oracleFree _ _ _ _) _ (bindingExtractor C maxAttempts c₀ f₀).bound
+    (fun _ _ h => h) c₀ f₀ A hS Q
 
-/-- **Joint-security unforgeability of the ring-binding ML-DSA-44 ring signature from the standard MU-EUF-CMA^corr
-game** (`mldsaScheme.jointForgeProb_le_of_bindsRing` at `bindsRing_bindingMsg` and `ringIopSound`): at every number of
-attempts, for an adversary with the schedule bound `S`, `w`, `P` (`hS`), the forgery probability is
-at most the success probability of the binding route's base-scheme forger `jointStdForger` at
-`bindingExtractor` in the base scheme's own game (`SignOracle.std`), with `bindingQ'` requests and
-at most `Q` signing and corruption requests, plus spBCS's knowledge error `ksError` at the
-configuration's largest round error and `ringSignQueries` (`t + Q · (qPub + PS.q)`) queries.
-This holds for every fallback forgery `f₀`; the headline
-`bindingScheme.jointForgeProb_le` is its instance at `default`. -/
+/-- **Joint-security unforgeability of the ring-binding ML-DSA-44 ring signature from the standard
+MU-EUF-CMA^corr game** (`jointForgeProb_le_muEufProbWithin_std` at `bindsRing_bindingMsg` and
+`bindingExtractor`): at every number of attempts, for an adversary with the schedule bound `S`, `w`,
+`P` (`hS`), the forgery probability is at most the success probability of the binding route's
+base-scheme forger `jointStdForger` at `bindingExtractor` in the base scheme's own game
+(`SignOracle.std`), with `bindingQ'` requests and at most `Q` signing and corruption requests, plus
+spBCS's knowledge error at the slot constant `ksErrorSlot` at the configuration's largest round
+error and `ringSignQueries` (`t + Q · (qPub + PS.q)`) queries. This holds for every fallback forgery
+`f₀`; the headline `bindingScheme.jointForgeProb_le` is its instance at `default`. -/
 theorem bindingScheme.jointForgeProb_le_of (maxAttempts : ℕ) {n t : ℕ}
     (c₀ : RingSignature.RingStmt (bindingBase proofSystem maxAttempts) ×
       Claim (RStmt (2 + ringMsgLen)) (bindingSetting proofSystem).model.NIProof)
@@ -250,21 +247,22 @@ theorem bindingScheme.jointForgeProb_le_of (maxAttempts : ℕ) {n t : ℕ}
     jointForgeProb A Q ≤
       Signature.muEufProbWithin (jointStdForger (bindingExtractor proofSystem maxAttempts c₀ f₀) A Q S w P)
           (bindingQ' proofSystem maxAttempts Q S w P) Q +
-        (bindingSetting proofSystem).model.ksError (max 3499 137) (max 3499 137)
+        (bindingSetting proofSystem).model.ksErrorSlot (max 3499 137) (max 3499 137)
           (ringIopSound (2 + ringMsgLen) proofSystem).error
           (ringSignQueries (bindingBase proofSystem maxAttempts) (bindingPS proofSystem maxAttempts) t Q) :=
-  mldsaScheme.jointForgeProb_le_of_bindsRing _ _ _ _ _ _ _
-    (bindsRing_bindingMsg _ _ maxAttempts) (ringIopSound _ proofSystem) c₀ f₀ A hS Q
+  GordieHowe.jointForgeProb_le_muEufProbWithin_std (bindsRing_bindingMsg _ _ maxAttempts)
+    (mldsaBaseSigner_oracleFree _ _ _ _) (mldsaBaseSigner_ringSignsStd _ _ _ _)
+    (bindingExtractor proofSystem maxAttempts c₀ f₀) A hS Q
 
-/-- **Joint-security unforgeability of the ring-binding ML-DSA-44 ring signature from the standard MU-EUF-CMA^corr
-game** (`mldsaScheme.jointForgeProb_le_of_bindsRing` at `bindsRing_bindingMsg` and `ringIopSound`): at every number of
-attempts, for an adversary with the schedule bound `S`, `w`, `P` (`hS`), the forgery probability is
-at most the success probability of the binding route's base-scheme forger `jointStdForger` at
-`bindingExtractor` in the base scheme's own game (`SignOracle.std`), with `bindingQ'` requests and
-at most `Q` signing and corruption requests, plus spBCS's knowledge error `ksError` at the
-configuration's largest round error and `ringSignQueries` (`t + Q · (qPub + PS.q)`) queries.
-At the default fallback forgery (`bindingScheme.jointForgeProb_le_of`: every fallback
-forgery). -/
+/-- **Joint-security unforgeability of the ring-binding ML-DSA-44 ring signature from the standard
+MU-EUF-CMA^corr game** (`jointForgeProb_le_muEufProbWithin_std` at `bindsRing_bindingMsg` and
+`bindingExtractor`): at every number of attempts, for an adversary with the schedule bound `S`, `w`,
+`P` (`hS`), the forgery probability is at most the success probability of the binding route's
+base-scheme forger `jointStdForger` at `bindingExtractor` in the base scheme's own game
+(`SignOracle.std`), with `bindingQ'` requests and at most `Q` signing and corruption requests, plus
+spBCS's knowledge error at the slot constant `ksErrorSlot` at the configuration's largest round
+error and `ringSignQueries` (`t + Q · (qPub + PS.q)`) queries. At the default fallback forgery
+(`bindingScheme.jointForgeProb_le_of`: every fallback forgery). -/
 @[headline]
 theorem bindingScheme.jointForgeProb_le (maxAttempts : ℕ) {n t : ℕ}
     (c₀ : RingSignature.RingStmt (bindingBase proofSystem maxAttempts) ×
@@ -276,7 +274,7 @@ theorem bindingScheme.jointForgeProb_le (maxAttempts : ℕ) {n t : ℕ}
     jointForgeProb A Q ≤
       Signature.muEufProbWithin (jointStdForger (bindingExtractor proofSystem maxAttempts c₀ default) A Q S w P)
           (bindingQ' proofSystem maxAttempts Q S w P) Q +
-        (bindingSetting proofSystem).model.ksError (max 3499 137) (max 3499 137)
+        (bindingSetting proofSystem).model.ksErrorSlot (max 3499 137) (max 3499 137)
           (ringIopSound (2 + ringMsgLen) proofSystem).error
           (ringSignQueries (bindingBase proofSystem maxAttempts) (bindingPS proofSystem maxAttempts) t Q) :=
   bindingScheme.jointForgeProb_le_of maxAttempts c₀ default A hS Q
@@ -299,7 +297,7 @@ instance (maxAttempts : ℕ) : Nonempty (convertedBase C maxAttempts).BSig :=
   nonempty_bsig _ _ _ _
 
 /-- **The statement map of `convertedScheme`** (`ringStmtVerifies` at `convertedMsg`). -/
-noncomputable abbrev convertedV (maxAttempts : ℕ) :=
+abbrev convertedV (maxAttempts : ℕ) :=
   ringStmtVerifies (2 + 32) C maxAttempts
     (convertedMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
       (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44))
@@ -352,17 +350,18 @@ instance convertedNIProof_nonempty : Nonempty (convertedNIProof C) :=
 
 /-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the converted
 ML-DSA-44 ring signature from zero knowledge, simulation extraction and MU-EUF-CMA^corr**
-(`mldsaScheme.insiderForgeProb_le` at `convertedArgument`; no ring-binding base message needed): at
-every number of attempts, for `convertedScheme` and an adversary with the schedule bound `S`, `w`,
-`P'` (`hS`), the forgery probability is at most the success of the zero-knowledge route's
-multi-user forger `zkRouteForger` (no refusals predicted, public value `()`) with `zkRouteRequests`
-requests, plus the zero-knowledge error `ringZkError` at completeness error `0`, the
-simulation-extraction error `ringSimExtError`, spBCS's knowledge error `ksError` at
-`t + Q · q` queries, `2Q · 0` (the base signer's correctness error, `baseSigner_correctWithin`)
-and `Q · n · mldsaRefuseAvg` (the worst-message refusal term averaged over the keys, left
-symbolic).
-This holds for every preimage table `T` and fallback forgery `f₀`; the headline
-`convertedScheme.insiderForgeProb_le` is its instance at `convertedPreimages` and `default`. -/
+(`RingSignature.Insider.insiderForgeProb_le_zk_muEufProb_refuseAvg` at
+`StmtVerifiesRing.ringArgumentFacts` and the objects of `convertedArgument`; no ring-binding base
+message needed): at every number of attempts, for `convertedScheme` and an adversary with the
+schedule bound `S`, `w`, `P'` (`hS`), the forgery probability is at most the success of the
+zero-knowledge route's multi-user forger `zkRouteForger` (no refusals predicted, public value `()`)
+with `zkRouteRequests` requests, plus the zero-knowledge error `ringZkError` at completeness error
+`0`, the simulation-extraction error `ringSimExtError` and spBCS's knowledge error `ksErrorSlot` at
+`t + Q · q` queries, both at the slot constant, `2Q · 0` (the base signer's correctness error,
+`baseSigner_correctWithin`) and `Q · n · mldsaRefuseAvg` (the worst-message refusal term averaged
+over the keys, left symbolic). This holds for every preimage table `T` and fallback forgery `f₀`;
+the headline `convertedScheme.insiderForgeProb_le` is its instance at `convertedPreimages` and
+`default`. -/
 theorem convertedScheme.insiderForgeProb_le_of (maxAttempts : ℕ)
     (T : (convertedSetting proofSystem).model.Preimages)
     {n t : ℕ} (A : InsiderAdversary (convertedScheme proofSystem maxAttempts) n (OracleView.queriesOnly _ _) t)
@@ -379,26 +378,34 @@ theorem convertedScheme.insiderForgeProb_le_of (maxAttempts : ℕ)
         Insider.ringZkError (convertedSetting proofSystem).model
           0 t Q +
         Insider.ringSimExtError A (convertedArgument proofSystem maxAttempts T f₀) Q +
-        (convertedSetting proofSystem).model.ksError
+        (convertedSetting proofSystem).model.ksErrorSlot
           (max 3499 137) (max 3499 137) (ringIopSound (2 + 32) proofSystem).error (t + Q * (convertedScheme proofSystem maxAttempts).q) +
         2 * Q * 0 + Q * (n * mldsaRefuseAvg _root_.MLDSA.mldsa44 fipsPrims maxAttempts) :=
-  mldsaScheme.insiderForgeProb_le _ _ _ _ _ _ _ (hk := ⟨Nat.succ_ne_zero 31⟩)
-    (ringHonest_errorBound _ proofSystem) (ringIopSound _ proofSystem)
-    (baseSigner_correctWithin _ proofSystem _ _) (convertedV_zkFacts proofSystem maxAttempts) T A Q f₀ hS
+  haveI : Nonempty (convertedSetting proofSystem).model.NIProof := convertedNIProof_nonempty _
+  RingSignature.Insider.insiderForgeProb_le_zk_muEufProb_refuseAvg A
+    (convertedV_zkFacts proofSystem maxAttempts).emptyTest (mldsaBaseSigner_oracleFree _ _ _ _)
+    (BaseSigner.pubOfCoins_unique _) (refuseAvgWithin_mldsaRefuseAvg _ _ _ _ _)
+    (baseSigner_correctWithin _ proofSystem _ _)
+    (convertedV_zkFacts proofSystem maxAttempts).zkRingHyps
+    (StmtVerifiesRing.ringArgumentFacts (ringHonest (2 + 32) proofSystem)
+      (ringMergeBounds proofSystem msgLen_le) (ringProofFormat proofSystem msgLen_le) _
+      (ringHonest_errorBound _ proofSystem) (ringIopSound _ proofSystem)
+      (convertedV_zkFacts proofSystem maxAttempts) T)
+    _ (fun x D => SPBCS.coe_dbExtractBitsList _ _ x D) Q f₀ hS
 
 /-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the converted
 ML-DSA-44 ring signature from zero knowledge, simulation extraction and MU-EUF-CMA^corr**
-(`mldsaScheme.insiderForgeProb_le` at `convertedArgument`; no ring-binding base message needed): at
-every number of attempts, for `convertedScheme` and an adversary with the schedule bound `S`, `w`,
-`P'` (`hS`), the forgery probability is at most the success of the zero-knowledge route's
-multi-user forger `zkRouteForger` (no refusals predicted, public value `()`) with `zkRouteRequests`
-requests, plus the zero-knowledge error `ringZkError` at completeness error `0`, the
-simulation-extraction error `ringSimExtError`, spBCS's knowledge error `ksError` at
-`t + Q · q` queries, `2Q · 0` (the base signer's correctness error, `baseSigner_correctWithin`)
-and `Q · n · mldsaRefuseAvg` (the worst-message refusal term averaged over the keys, left
-symbolic).
-At the canonical preimage table `convertedPreimages` and the default fallback forgery
-(`convertedScheme.insiderForgeProb_le_of`: every table and fallback forgery). -/
+(`RingSignature.Insider.insiderForgeProb_le_zk_muEufProb_refuseAvg` at
+`StmtVerifiesRing.ringArgumentFacts` and the objects of `convertedArgument`; no ring-binding base
+message needed): at every number of attempts, for `convertedScheme` and an adversary with the
+schedule bound `S`, `w`, `P'` (`hS`), the forgery probability is at most the success of the
+zero-knowledge route's multi-user forger `zkRouteForger` (no refusals predicted, public value `()`)
+with `zkRouteRequests` requests, plus the zero-knowledge error `ringZkError` at completeness error
+`0`, the simulation-extraction error `ringSimExtError` and spBCS's knowledge error `ksErrorSlot` at
+`t + Q · q` queries, both at the slot constant, `2Q · 0` (the base signer's correctness error,
+`baseSigner_correctWithin`) and `Q · n · mldsaRefuseAvg` (the worst-message refusal term averaged
+over the keys, left symbolic). At the canonical preimage table `convertedPreimages` and the default
+fallback forgery (`convertedScheme.insiderForgeProb_le_of`: every table and fallback forgery). -/
 @[headline]
 theorem convertedScheme.insiderForgeProb_le (maxAttempts : ℕ)
     {n t : ℕ} (A : InsiderAdversary (convertedScheme proofSystem maxAttempts) n (OracleView.queriesOnly _ _) t)
@@ -414,7 +421,7 @@ theorem convertedScheme.insiderForgeProb_le (maxAttempts : ℕ)
         Insider.ringZkError (convertedSetting proofSystem).model
           0 t Q +
         Insider.ringSimExtError A (convertedArgument proofSystem maxAttempts (convertedPreimages proofSystem) default) Q +
-        (convertedSetting proofSystem).model.ksError
+        (convertedSetting proofSystem).model.ksErrorSlot
           (max 3499 137) (max 3499 137) (ringIopSound (2 + 32) proofSystem).error (t + Q * (convertedScheme proofSystem maxAttempts).q) +
         2 * Q * 0 + Q * (n * mldsaRefuseAvg _root_.MLDSA.mldsa44 fipsPrims maxAttempts) :=
   convertedScheme.insiderForgeProb_le_of maxAttempts _ A Q default hS

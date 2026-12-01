@@ -33,6 +33,7 @@ inline bool is(const char *name, const char *value) {
 //   PQ_PROFILE_GENERATORS=1  profile_generators
 //   PQ_EVAL_TIME             eval_time
 //   PQ_LIGERO                ligero_layout
+//   GH_PROOF_BYTES           proof_bytes
 //   PQ_RANGE                 range_groups
 //   GH_REPORT                compile_report
 //   GH_COMPILE_TIMES         compile_times
@@ -45,6 +46,7 @@ inline diagnostics::Options diagnostics_from_env() {
   o.profile_generators = is("PQ_PROFILE_GENERATORS", "1");
   o.eval_time = set("PQ_EVAL_TIME");
   o.ligero_layout = set("PQ_LIGERO");
+  o.proof_bytes = set("GH_PROOF_BYTES");
   o.range_groups = set("PQ_RANGE");
   o.compile_report = set("GH_REPORT");
   o.compile_times = set("GH_COMPILE_TIMES");

@@ -34,6 +34,49 @@ inline CompileCache default_compile_cache() {
   return c;
 }
 
+// The forced inverse rates of GH_TABLEAU_RATE, read once per process:
+// "R" (every domain) or "D=R;D=R" (the domains named), as (the rate of
+// every domain, 0 when none; the rates by domain).
+inline std::pair<size_t, std::map<std::string, size_t>> default_tableau_rate() {
+  static const std::pair<size_t, std::map<std::string, size_t>> r = [] {
+    std::pair<size_t, std::map<std::string, size_t>> out{0, {}};
+    const char *e = std::getenv("GH_TABLEAU_RATE");
+    if (e == nullptr) return out;
+    const std::string spec(e);
+    size_t at = 0;
+    while (at < spec.size()) {
+      size_t end = spec.find(';', at);
+      if (end == std::string::npos) end = spec.size();
+      const std::string item = spec.substr(at, end - at);
+      const size_t eq = item.find('=');
+      if (eq == std::string::npos) {
+        if (!item.empty()) out.first = std::strtoull(item.c_str(), nullptr, 10);
+      } else {
+        out.second[item.substr(0, eq)] =
+            std::strtoull(item.c_str() + eq + 1, nullptr, 10);
+      }
+      at = end + 1;
+    }
+    return out;
+  }();
+  return r;
+}
+
+// The forced choice of the environment variable GH_EVALUATION_TEST between
+// the evaluation test (LigeroMode::poly_evaluation) and the polynomial
+// opening test it replaces, for every domain under the polynomial opening
+// test, read once per process: 0 when it is unset or empty (each domain's
+// profile decides), 1 for "0" (the test without it), 2 otherwise (the
+// evaluation test).
+inline size_t default_evaluation_test() {
+  static const size_t r = [] {
+    const char *e = std::getenv("GH_EVALUATION_TEST");
+    if (e == nullptr || *e == 0) return size_t{0};
+    return std::string(e) == "0" ? size_t{1} : size_t{2};
+  }();
+  return r;
+}
+
 struct CompileOptions {
   // Where compiled systems are cached (compiler/compile_cache.h): by
   // default the directory the environment variable GH_COMPILE_CACHE names,
@@ -58,6 +101,27 @@ struct CompileOptions {
   size_t ldt_reps = 0;
   // The repetitions of the domain named by each key, in place of LDT_REPS.
   std::map<std::string, size_t> domain_ldt_reps;
+  // Measurement: the polynomial opening test's tableau search considers
+  // this inverse rate only, with no work guard, for every domain
+  // (TABLEAU_RATE, nonzero) or the domain named by a key
+  // (DOMAIN_TABLEAU_RATE, in place of TABLEAU_RATE). By default the rates
+  // the environment variable GH_TABLEAU_RATE names, none when it is unset
+  // (the bytes and time frontier of the rate search sets it).
+  size_t tableau_rate = default_tableau_rate().first;
+  std::map<std::string, size_t> domain_tableau_rate =
+      default_tableau_rate().second;
+
+  // Measurement: the opening test of every domain under the polynomial
+  // opening test, whatever its profile's DomainProfile::evaluation_test:
+  // 1 the polynomial test with the response Z, 2 the evaluation test
+  // (ligero/ligero_param.h's LigeroMode::poly_evaluation; the tableau
+  // search's cutoff and size model of compiled_domain.h's
+  // choose_tableau_polynomial); 0 leaves each domain its profile's. A
+  // domain with product constraints fails to compile under the evaluation
+  // test. By default the
+  // choice of the environment variable GH_EVALUATION_TEST, 0 when it is
+  // unset.
+  size_t evaluation_test = default_evaluation_test();
 
   // The packing tree's chains (compiler/tree.h): the edge B < T takes the
   // chain B = c0 < c1 < ... < cr = T for every domain whose tree has the

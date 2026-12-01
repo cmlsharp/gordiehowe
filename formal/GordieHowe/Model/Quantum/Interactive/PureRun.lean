@@ -44,11 +44,11 @@ section Proj
 variable {ι κ : Type*} [Fintype ι] [Fintype κ]
 
 /-- The projector `|ψ⟩⟨ψ|` onto a vector, as a matrix. -/
-noncomputable def proj (ψ : QState ι) : Matrix ι ι ℂ :=
+def proj (ψ : QState ι) : Matrix ι ι ℂ :=
   vecMulVec (fun i => ψ i) (fun i => star (ψ i))
 
 /-- A matrix applied to a vector. -/
-noncomputable def matApply (U : Matrix κ ι ℂ) (ψ : QState ι) : QState κ :=
+def matApply (U : Matrix κ ι ℂ) (ψ : QState ι) : QState κ :=
   WithLp.toLp 2 (U *ᵥ fun i => ψ i)
 
 theorem matApply_apply (U : Matrix κ ι ℂ) (ψ : QState ι) (k : κ) :
@@ -162,7 +162,7 @@ variable {X Y Req Resp O : Type} [Fintype X] [DecidableEq X] [Fintype Y] [Decida
   {ksA : KindShape X Y Req Resp} (A : KindAlg ksA O)
 
 /-- A vector of the adversary's registers with blank logs, as a vector of the game registers. -/
-noncomputable def liftLogs (v : QState (DReg A.W A.width X Y Req Resp)) : QState A.G :=
+def liftLogs (v : QState (DReg A.W A.width X Y Req Resp)) : QState A.G :=
   WithLp.toLp 2 fun r => if (splitLogs r).2 = (fun _ => none) then v (splitLogs r).1 else 0
 
 theorem liftLogs_apply (v : QState (DReg A.W A.width X Y Req Resp)) (r : A.G) :
@@ -386,12 +386,12 @@ theorem toKindAlg_kind_eq_false (hsched : ∀ j, A.sched j = false) (w : A.toKin
   split_ifs <;> simp [hsched]
 
 /-- A vector of the adversary's registers with the slot counter at `c`. -/
-noncomputable def liftCnt (v : QState (DReg A.W A.width X Y Req Resp)) (c : Fin (A.slots + 1)) :
+def liftCnt (v : QState (DReg A.W A.width X Y Req Resp)) (c : Fin (A.slots + 1)) :
     QState (DReg (A.W × Fin (A.slots + 1)) A.width X Y Req Resp) :=
   WithLp.toLp 2 fun r => if (A.cntSplit r).2 = c then v (A.cntSplit r).1 else 0
 
 /-- The operator of a Kraus map of `toKindAlg`, from the operator `U` of `A`'s Kraus map. -/
-noncomputable def cntMat
+def cntMat
     (U : Matrix (DReg A.W A.width X Y Req Resp) (DReg A.W A.width X Y Req Resp) ℂ)
     (k : StepIdx A.slots A.post) :
     Matrix (DReg (A.W × Fin (A.slots + 1)) A.width X Y Req Resp)

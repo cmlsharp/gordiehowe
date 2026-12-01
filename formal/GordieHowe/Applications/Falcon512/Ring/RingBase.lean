@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Applications.Falcon512.Ring.Honest
 public import GordieHowe.Applications.Ring.BaseSignerFacts
-public import GordieHowe.Applications.Ring.StmtBase
+public import GordieHowe.Applications.Ring.Instance.ProgramBase
 public import GordieHowe.Applications.Ring.SchemeView
 
 @[expose] public section
@@ -152,7 +152,7 @@ bmsg`** for the ring relation on rings of `64` keys (`Ring.StmtVerifiesRing`,
 `ringOk`; a witness `f` of the IOP's relation gives the ring witness of the signature encoded from
 the extracted `s2` with the statement's salt; the honest input of a pair of the ring relation is
 the honest pair `(toRStmt x, toRWit w)` (`RingIn`), none off the ring relation. -/
-noncomputable def ringVerifies :
+def ringVerifies :
     StmtVerifiesRing (ringStmtRelOf G program I) (ringHonestRelOf G program I)
       (falconBaseSigner («X» := Xo) («Y» := Yo) G bmsg) adm64 :=
   (schemeView G bmsg Xo Yo).stmtVerifiesRing (schemeVerifies G program I) adm64_iff

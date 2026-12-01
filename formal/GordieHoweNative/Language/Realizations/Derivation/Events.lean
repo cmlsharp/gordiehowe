@@ -27,15 +27,13 @@ section
 variable {ir : RealizedProgram} {primeNodes : ℕ → List String}
 
 variable (ir) in
-/-- **A cross-field `equal`'s interval-free MAC shape**: hosted (`macHostedCoreB`) or two-tail
-(`macTwoCoreB`), with a blind. -/
-def macCoreOkB (pid : ℕ) : PredBody → Bool
-  | .cross dx x dy y k real =>
-    match real.blindX, real.blind with
-    | none, some _ => ir.macHostedCoreB pid dx x dy y k real
-    | some _, some _ => ir.macTwoCoreB pid x y k real
-    | _, _ => false
-  | _ => false
+/-- **The interval-free MAC shape of the cross-field `equal` `c`, decided**, by the tail:
+`macHostedCoreB`, `macTwoCoreB`, `macModularCoreB`. -/
+def macCoreOkB (pid : ℕ) (c : CrossPred) : Bool :=
+  match c.real.tail with
+  | .hosted _ => ir.macHostedCoreB pid c
+  | .twoTail _ => ir.macTwoCoreB pid c
+  | .modular t => ir.macModularCoreB pid c t
 
 end
 

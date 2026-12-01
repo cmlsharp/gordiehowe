@@ -55,7 +55,7 @@ variable [Fintype T.PK] [DecidableEq T.PK] [Fintype RMsg] [DecidableEq RMsg] [Fi
 variable (B PS adm n) in
 /-- **The relay family of BKM06 Definition 7** for `n` users: `forgerRelay` with the idle request
 the public key of user `0`. -/
-noncomputable abbrev insiderFam [NeZero n] :
+abbrev insiderFam [NeZero n] :
     RelayFam (Bits m) (XOut k e) B PS adm n (SideOracle.none _) (SignOracle.ring B) :=
   fun pks => forgerRelay B PS adm pks 0
 
@@ -165,7 +165,7 @@ omit [Fintype T.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype T.BSig] [Decidabl
 variable (B PS adm n) in
 /-- **The relay family of the joint-security game** for `n` users: `forgerRelayStd` with the idle request
 the public key of user `0`. -/
-noncomputable abbrev jointFam [NeZero n] :
+abbrev jointFam [NeZero n] :
     RelayFam (Bits m) (XOut k e) B PS adm n (baseSide B PS adm) (SignOracle.ringStd B) :=
   fun pks => forgerRelayStd B PS adm pks 0
 
@@ -337,7 +337,12 @@ abbrev ringStdRequests (Q S w P : ℕ) : ℕ :=
 /-- **The base-scheme forger of the binding route for BKM06 Definition 7**: the adversary embedded
 into `max n 2` users (`embedAdversary`), relayed (`insiderFam`), run under the compressed-oracle
 bridge (`ringMUForger`), its ring-aware requests answered by the ordinary signer (`ringToStd` at
-the idle user `0`). -/
+the idle user `0`).
+
+Running time: that of `ringMUForger` (its paragraph) at the adversary embedded into `max n 2` users
+(`embedAdversary`) and the relays `insiderFam`, with its requests then asked of the standard
+challenger (`Signature.ringToStd`, its paragraph). The bound `0` on oracle queries is the result
+type's (`MUAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable abbrev insiderStdForger (X : PS.RingExtractor V adm)
     (A : InsiderAdversary (ofBase B PS adm) n (OracleView.queriesOnly (Bits m) (XOut k e)) t)
     (Q S w P : ℕ) : MUAdversary (SignOracle.std B.core) (max n 2)
@@ -347,7 +352,12 @@ noncomputable abbrev insiderStdForger (X : PS.RingExtractor V adm)
     (ringStdRequests B PS V Q S w P)) (ringStdRequests B PS V Q S w P)
 
 /-- **The base-scheme forger of the binding route for the joint (joint-security) game**:
-`insiderStdForger` with `jointFam` and `ringStdToStd`. -/
+`insiderStdForger` with `jointFam` and `ringStdToStd`.
+
+Running time: that of `ringMUForger` (its paragraph) at the adversary embedded into `max n 2` users
+(`embedAdversary`) and the relays `jointFam`, with its requests then asked of the standard
+challenger (`Signature.ringStdToStd`, its paragraph). The bound `0` on oracle queries is the result
+type's (`MUAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable abbrev jointStdForger (X : PS.RingExtractor V adm)
     (A : JointAdversary B PS adm n (OracleView.queriesOnly (Bits m) (XOut k e)) t)
     (Q S w P : ℕ) : MUAdversary (SignOracle.std B.core) (max n 2)

@@ -282,9 +282,16 @@ with a table register (`withConst`), a classical register written once, at initi
 read only by the controlled permutations of `stepTab`, which answer each logged outer request from
 the table at the count of the earlier outer requests. The table enters only the initial state.
 
-Running time: that of `A` absorbed through `F.base` (one relay program per request), the table
-register written at initialization, and one controlled permutation of `stepTab` per logged outer
-request. This running time is argued here, not proved in Lean. -/
+Running time: that of `A` absorbed through `F.base` (`AdaptiveIAlg.absorb`, its paragraph: one
+relay program per request), the table register written at initialization, and one controlled
+permutation of `stepTab` per logged outer request. At slot `j` that permutation counts the earlier
+requests three times (`reqCount` in `tabAnswer`, the length of `requestsBefore`, of which only
+the length is used) and the earlier outer requests once (`outerCount`, a filter of
+`requestsBefore`). `requestsBefore` builds its list by a left-nested append, at a number of list
+operations quadratic in `A.slots` per call, so these four calls per slot, with the three of the
+absorbed steps, cost a number of list operations cubic in `A.slots` over the run. Its query
+count is its shape's (`absorbTab_toShape`: `AlgShape.absorbTabS` keeps the width, the budget and
+the post batches). The local computation is argued here, not proved in Lean. -/
 abbrev absorbTab (tab : A.OuterTab Req₂ Resp₂) :
     AdaptiveIAlg (shA.absorbTabS Req₂ Resp₂ (Req₁ := Req₁) (Resp₁ := Resp₁)) O :=
   (A.absorb F.base).withConst (A.OuterTab Req₂ Resp₂) tab (A.stepTab F)
@@ -514,9 +521,11 @@ table (`AdaptiveIAlg.absorbTab`), composed with `C₁`, purified (`Alg.toQueryAl
 read without the table register and with the default `d₀` on halted branches (`extOut`), and
 expanded by `E` with `kq` queries. The table enters only the initial state.
 
-Running time: that of the adversary absorbed with the table (`AdaptiveIAlg.absorbTab`) composed
-with `C₁`, its coherent purification, the output map `extOut`, and the expansion by `E` with `kq`
-queries. This running time is argued here, not proved in Lean. -/
+Running time: that of the adversary absorbed with the table (`AdaptiveIAlg.absorbTab`, its
+paragraph) composed with `C₁`, its coherent purification, the output map `extOut`, and the
+expansion by `E` with `kq` queries (`expandAdv`, its paragraph). Its number of queries, the depth
+of the composed run plus `kq`, is the result type's (`QueryAlg`, through `expandAdv`). The local
+computation is argued here, not proved in Lean. -/
 noncomputable abbrev extRun (e : BitStr I J ≃ B)
     {shA : AlgShape (Bits m) (BitStr I J) Req Resp} (A : AdaptiveIAlg shA O)
     (C₁ : Challenger (Bits m) (BitStr I J) Req₁ Resp₁)
@@ -618,7 +627,7 @@ def liftAbs (π : Equiv.Perm (AbsD A Req₁ Resp₁ Req₂ Resp₂)) :
 
 /-- **A query algorithm with request points on the registers of `Q`**: `Q`'s registers, initial
 state, unitaries and output, with the requests `req` and the writes `write`. -/
-noncomputable abbrev ReqQueryAlg.ofQueryAlg {X Y Req Resp O : Type} [Fintype X] [Fintype Y] {t : ℕ}
+abbrev ReqQueryAlg.ofQueryAlg {X Y Req Resp O : Type} [Fintype X] [Fintype Y] {t : ℕ}
     (Q : QueryAlg X Y t O) (req : Fin (t + 1) → Q.W → Req)
     (write : Fin (t + 1) → Option Resp → Equiv.Perm Q.W)
     (req_write : ∀ k b w, req k (write k b w) = req k w) : ReqQueryAlg X Y Req Resp t O where
@@ -690,7 +699,15 @@ theorem absRegs_liftAbs (π : Equiv.Perm (AbsD A Req₁ Resp₁ Req₂ Resp₂))
 empty table, with a request point at each step: at the step after slot `j` (`answerSlot`), the
 outer request of the logged request of slot `j` (or `d₂` for a blank log or a request without
 one), whose reply is written in place of the reply to `none` (`answerDelta`); `d₂` at the other
-steps, whose reply is ignored. -/
+steps, whose reply is ignored.
+
+Running time: that of `extRun` (its paragraph) at the empty table, whose length is the depth of the
+absorbed composed run plus `kq`, with at each step one request point: `answerSlot` evaluated twice
+(once for the request, once for the write), and on a slot's step the logged request read by two
+evaluations of `absRegs` (one for the log, one for the request count), its outer request (`F.outer`)
+or `d₂`, and the write of its reply (`answerDelta`). Its number of steps, the depth of the absorbed
+composed run plus `kq`, is the result type's (`ReqQueryAlg`). The local computation is argued here,
+not proved in Lean. -/
 @[irreducible] noncomputable def bridgeAlg :
     ReqQueryAlg (Bits m) (BitStr I J) Req₂ Resp₂
       ((((A.absorbTab F (tab₀ A)).toTPKindAlg.composeBothOut C₁ id).depth) + kq)

@@ -26,7 +26,7 @@ checks at one member of the class passes them at every member that realizes at l
   field of `p^n` elements passes them at the generic member at `Pk`'s numbers
   (`FieldInterp.Packing.generic`), when the tops of `Pk`'s bit edges are named by their
   degree (`BitNodesNamed`), and the plan's edges meet the generic member's masking conditions
-  (`genericEdgesOkB`: subfield masks over a child containing `S0`, squaring-chain masks over `F_2`);
+  (`ProofParams.genericEdgesOkB`: subfield masks over a child containing `S0`, squaring-chain masks over `F_2`);
 * **existence of ready data** (`FieldReady.exists_generic`): the generic packing has ready data
   with the original certificate, so the domain's circuit proof (`fieldProof`, `fieldSound`)
   holds at it. The generic packing is a mathematical existence witness, not an executable
@@ -73,27 +73,6 @@ theorem nodeIdx_lt {es : List PackingEdge} {s : String} {a : ℕ} (h : nodeIdx e
   unfold nodeIdx at h
   exact List.findIdx?_eq_some_iff_getElem.1 h |>.1
 
-/-- **The plan edges of the realized edges** are the plan edges the field realizes. -/
-theorem realizedEdges_map_plan {F : FieldInterp} (Pk : F.Packing) (es : List PackingEdge) :
-    (realizedEdges Pk es).map REdge.plan =
-      es.filter fun e => (Pk.edge e.childDegree e.degree e.mode).isSome := by
-  induction es with
-  | nil => rfl
-  | cons e es ih =>
-    simp only [realizedEdges, List.filterMap_cons, List.filter_cons] at ih ⊢
-    cases h : Pk.edge e.childDegree e.degree e.mode with
-    | none => simpa [h] using ih
-    | some k => simpa [h] using ih
-
-/-- **Every plan edge is realized** when the realized edges are as many as the plan's. -/
-theorem realizedEdges_map_plan_of_length {F : FieldInterp} {Pk : F.Packing}
-    {es : List PackingEdge} (h : (realizedEdges Pk es).length = es.length) :
-    (realizedEdges Pk es).map REdge.plan = es := by
-  rw [realizedEdges_map_plan]
-  apply List.filter_eq_self.2
-  rw [← List.length_filter_eq_length_iff, ← realizedEdges_map_plan, List.length_map]
-  exact h
-
 /-- The realized edges are as many as the plan's when every plan edge is realized. -/
 theorem realizedEdges_length_of_all {F : FieldInterp} {Pk : F.Packing} {es : List PackingEdge}
     (h : ∀ e ∈ es, (Pk.edge e.childDegree e.degree e.mode).isSome) :
@@ -134,15 +113,16 @@ theorem batchesOkB_mono {Pk Pk' : (I (ir.domainField d)).Packing}
   intro b hb
   rcases h b hb with h1 | ⟨h1, h2⟩
   · exact Or.inl h1
-  · exact Or.inr ⟨hskip _ _ h1, h2.imp_right (And.imp_right hnodes)⟩
+  · exact Or.inr ⟨hskip _ _ h1, h2.imp_right hnodes⟩
 
 /-- **The checks of a domain read the packing only through its shape**: they pass at `Pk'` when
-they pass at `Pk`, the degree `n` and the point count `q` agree, and `Pk'` realizes every plan edge,
-every node degree dividing `n` and every skip domain that `Pk` does. -/
-theorem fieldOkB_mono {P : Export.Plan} {c : LigeroCert}
+they pass at `Pk`, the characteristic `p`, the degree `n` and the point count `q` agree, and
+`Pk'` realizes every plan edge, every node degree dividing `n` and every skip domain that
+`Pk` does. -/
+theorem fieldOkB_mono {P : ProofParams} {c : OpeningCert}
     {Pk Pk' : (I (ir.domainField d)).Packing} (h : ir.fieldOkB d P Pk c = true)
-    (hn : Pk.n = Pk'.n) (hq : Pk.q = Pk'.q)
-    (hedge : ∀ e ∈ ir.planPacking P d, (Pk.edge e.childDegree e.degree e.mode).isSome →
+    (hn : Pk.n = Pk'.n) (hq : Pk.q = Pk'.q) (hpp : Pk.p = Pk'.p)
+    (hedge : ∀ e ∈ P.packingOf d, (Pk.edge e.childDegree e.degree e.mode).isSome →
       (Pk'.edge e.childDegree e.degree e.mode).isSome)
     (hdeg : ∀ s m, m ∣ Pk.n → Pk.nodeDeg s = some m → Pk'.nodeDeg s = some m)
     (hskip : ∀ w D, (Pk.skip w D).isSome → (Pk'.skip w D).isSome)
@@ -151,27 +131,26 @@ theorem fieldOkB_mono {P : Export.Plan} {c : LigeroCert}
   simp only [fieldOkB, Bool.and_eq_true, beq_iff_eq] at h ⊢
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨hl, ht⟩, hp⟩, hv⟩, hc⟩, hb⟩, hqd⟩, hval⟩, hlg⟩ := h
   have hmap := realizedEdges_map_plan_of_length hl
-  have hall : ∀ e ∈ ir.planPacking P d, (Pk.edge e.childDegree e.degree e.mode).isSome := by
+  have hall : ∀ e ∈ P.packingOf d, (Pk.edge e.childDegree e.degree e.mode).isSome := by
     have := hmap
     rw [realizedEdges_map_plan] at this
     exact List.filter_eq_self.1 this
-  have hl' : (ir.fieldEdgesOf d P Pk').length = (ir.planPacking P d).length :=
+  have hl' : (ir.fieldEdgesOf d P Pk').length = (P.packingOf d).length :=
     realizedEdges_length_of_all fun e he => hedge e he (hall e he)
   have hmap' := realizedEdges_map_plan_of_length hl'
-  change (realizedEdges Pk (ir.planPacking P d)).map REdge.plan = _ at hmap
-  change (realizedEdges Pk' (ir.planPacking P d)).map REdge.plan = _ at hmap'
+  change (realizedEdges Pk (P.packingOf d)).map REdge.plan = _ at hmap
+  change (realizedEdges Pk' (P.packingOf d)).map REdge.plan = _ at hmap'
   simp only [fieldEdgesOf] at ht hp hv ⊢
   rw [hmap] at ht hp hv
-  rw [hmap', ← hn, ← hq]
+  rw [hmap', ← hn, ← hq, ← hpp]
   exact ⟨⟨⟨⟨⟨⟨⟨⟨hl', ht⟩, placeOkB_mono (TreeOk.of_treeOkB ht) hp hn hdeg⟩, hv⟩, hc⟩,
     batchesOkB_mono hb hskip hnodes⟩, hqd⟩, hval⟩, hlg⟩
 
-variable (ir) in
-/-- **The plan's edges of domain `d` meet the generic member's masking conditions**, as a test:
+/-- **The packing edges of domain `d` meet the generic member's masking conditions**, as a test:
 an edge with subfield masks has a child containing `S0 = F_{p^s0}` (`s0 ∣ m`), an edge with
 squaring-chain masks is a bit edge over `F_2` (`p = 2`, `m = 1`). -/
-def genericEdgesOkB (P : Export.Plan) (d p s0 : ℕ) : Bool :=
-  (ir.planPacking P d).all fun e =>
+def _root_.GordieHowe.ProofParams.genericEdgesOkB (P : ProofParams) (d p s0 : ℕ) : Bool :=
+  (P.packingOf d).all fun e =>
     match e.mode with
     | .subfieldMasks => decide (s0 ∣ e.childDegree)
     | .squaringChain => p == 2 && e.childDegree == 1
@@ -181,25 +160,25 @@ numbers** (`FieldInterp.Packing.generic`; a member's field has `p^n` elements an
 `Packing.card_eq`, `Packing.s0_dvd`), when the tops of the member's bit edges are named by their degree and the plan's edges meet the generic
 member's masking conditions. -/
 @[headline]
-theorem fieldOkB_generic {P : Export.Plan} {c : LigeroCert}
+theorem fieldOkB_generic {P : ProofParams} {c : OpeningCert}
     {Pk : (I (ir.domainField d)).Packing} (h : ir.fieldOkB d P Pk c = true)
-    (hcov : Pk.BitNodesNamed) (hE : ir.genericEdgesOkB P d Pk.p Pk.s0 = true) :
+    (hcov : Pk.BitNodesNamed) (hE : P.genericEdgesOkB d Pk.p Pk.s0 = true) :
     ir.fieldOkB d P (Pk.generic hcov) c = true := by
   have hR := Pk.generic_realizes hcov
-  have ht : TreeOk (ir.planPacking P d) Pk.n := by
+  have ht : TreeOk (P.packingOf d) Pk.n := by
     have h' := h
     simp only [fieldOkB, Bool.and_eq_true, beq_iff_eq] at h'
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨hl, ht⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h'
     have hmap := realizedEdges_map_plan_of_length hl
-    change treeOkB ((realizedEdges Pk (ir.planPacking P d)).map REdge.plan) Pk.n = true at ht
+    change treeOkB ((realizedEdges Pk (P.packingOf d)).map REdge.plan) Pk.n = true at ht
     rw [hmap] at ht
     exact TreeOk.of_treeOkB ht
-  refine fieldOkB_mono h hR.n_eq.symm hR.q_eq.symm ?_ ?_ ?_ fun hn => hn
+  refine fieldOkB_mono h hR.n_eq.symm hR.q_eq.symm rfl ?_ ?_ ?_ fun hn => hn
   · intro e he hsome
     obtain ⟨b, hb, rfl⟩ := List.mem_iff_getElem.1 he
     have hdvd := ht.dvd hb
     have hEe := List.all_eq_true.1 hE _ he
-    cases hm : (ir.planPacking P d)[b].mode with
+    cases hm : (P.packingOf d)[b].mode with
     | subfieldMasks =>
       simp only [hm, decide_eq_true_eq] at hEe hsome
       exact (hR.subfield _ _).2 ⟨hdvd, hEe⟩
@@ -218,11 +197,12 @@ theorem fieldOkB_generic {P : Export.Plan} {c : LigeroCert}
 (`fieldOkB_generic`), with the same Ligero certificate. The domain's circuit proof (`fieldProof`,
 `fieldSound`) therefore holds at this member; choosing its field representation is not an
 executable operation. -/
-theorem FieldReady.exists_generic {P : Export.Plan} (R : ir.FieldReady I d P)
-    (hcov : R.Pk.BitNodesNamed) (hE : ir.genericEdgesOkB P d R.Pk.p R.Pk.s0 = true) :
+theorem FieldReady.exists_generic {P : ProofParams} (R : ir.FieldReady I d P)
+    (hcov : R.Pk.BitNodesNamed) (hE : P.genericEdgesOkB d R.Pk.p R.Pk.s0 = true) :
     ∃ R' : ir.FieldReady I d P, R'.Pk = R.Pk.generic hcov ∧ R'.cert = R.cert := by
   exact ⟨{ Pk := R.Pk.generic hcov
            cert := R.cert
+           cod := R.cod
            ok := fieldOkB_generic R.ok hcov hE
            wf := R.wf }, rfl, rfl⟩
 

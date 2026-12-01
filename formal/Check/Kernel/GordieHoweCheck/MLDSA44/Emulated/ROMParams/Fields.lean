@@ -8,7 +8,7 @@ public import GordieHowe.Language.ProgramCheck
 public import GordieHoweCheck.MLDSA44.Emulated.ROMParams.AssignmentReads
 
 import all GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Program
-import all GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Plan
+import all GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Params
 @[expose] public section
 
 /-!

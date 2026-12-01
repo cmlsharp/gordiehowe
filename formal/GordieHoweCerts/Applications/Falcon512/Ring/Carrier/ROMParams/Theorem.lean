@@ -28,7 +28,7 @@ namespace GordieHowe.Falcon512.Ring.Carrier.ROMParams
 
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP
 open Generated.Falcon512.Ring.Carrier.ROMParams.Program (program)
-open Generated.Falcon512.Ring.Carrier.ROMParams (interp ready ProofSystems certified sourceErrors)
+open Generated.Falcon512.Ring.Carrier.ROMParams (interp ready ProofSystems certified choices)
 open scoped NNReal
 
 /-- **The proof system of `Falcon512.Ring.Carrier.ROMParams`**
@@ -53,21 +53,16 @@ theorem source_rbr_knowledge_soundness :
       (program.roundError interp (Ring.carrierEps interp)) :=
   Ring.rbr_carrier
 
-/-- **`Π_P₀`'s round errors vanish at `γ_end`.** -/
-theorem sourceError_final :
-    ∀ i, program.rounds.get i.1 = .final →
-      program.roundError interp (Ring.carrierEps interp) i = 0 := by
-  intro i hi
-  simp only [RealizedProgram.roundError, hi]
-
-/-- **The source challenge's error is within its fraction** (`sourceErrors`). -/
+/-- **The source challenge's error is within its fraction** (`FigureChoices.src`). -/
 theorem carrierEps_le (j : ℕ) (hj : program.IsSourceChal j) :
-    Ring.carrierEps interp j ≤ ((sourceErrors j).1 : ℝ≥0) / (sourceErrors j).2 := by
+    Ring.carrierEps interp j ≤ ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
   have hc : Fintype.card (interp 0).K = pGold ^ 2 := by convert goldilocksExt2_card <;> rfl
   rcases (Ring.isSourceChal_iff_carrier (program := program) j).1 hj with rfl | rfl
-  · simp only [Ring.carrierEps, if_pos rfl, sourceErrors, hc]
+  · simp only [Ring.carrierEps, if_pos rfl, FigureChoices.src, choices, List.getD_cons_zero,
+        List.getD_cons_succ, hc]
     norm_num [pGold]
-  · simp only [Ring.carrierEps, one_ne_zero, if_false, if_pos rfl, sourceErrors, hc]
+  · simp only [Ring.carrierEps, one_ne_zero, if_false, if_pos rfl, FigureChoices.src, choices,
+        List.getD_cons_zero, List.getD_cons_succ, hc]
     norm_num [pGold]
 
 /-- Domain `A`'s node `GF(p^1)` is the prime subfield `F_p`. -/
@@ -84,13 +79,12 @@ noncomputable def source :=
   ({ rel := Ring.rel,
      proj := Ring.proj,
      eps := Ring.carrierEps interp,
-     sound := source_rbr_knowledge_soundness,
-     final := sourceError_final,
-     eps_le := carrierEps_le,
+     sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp _),
+     eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl carrierEps_le,
      oneNodes := Ring.oneNodes } :
     Configuration.SourceFront certified Native.CoreWit _)
 
 instantiate_config GordieHowe.Falcon512.Ring.Carrier.ROMParams
-  from [GordieHowe.Configuration.CertifiedSource] certified source at proofSystem
+  from [GordieHowe.Configuration.CertifiedSource] (cp := certified) (src := source) at proofSystem
 
 end GordieHowe.Falcon512.Ring.Carrier.ROMParams

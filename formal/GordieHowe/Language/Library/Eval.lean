@@ -626,7 +626,7 @@ environments of one statement and one committed assignment. -/
 theorem reader_eq_of_nodeReads_nil {v : ℕ} (hv : ir.nodeReads ir.fuel v = []) {e e' : ir.Env I}
     (hs : e.stmt = e'.stmt) (ha : e.asg = e'.asg) : ir.reader e v = ir.reader e' v :=
   read_congr _ v
-    ⟨hs, ha, fun _ h => (by rw [hv] at h; cases h), fun _ h => (by rw [hv] at h; cases h)⟩
+    ⟨hs, ha, fun _ h => (by rw [hv] at h; cases h)⟩
 
 /-- A constant's kind lists its entries. -/
 theorem kind_of_isConstant {v : ℕ} (h : ir.isConstant v = true) :

@@ -8,7 +8,7 @@ public import GordieHowe.Language.ProgramCheck
 public import GordieHoweCheck.Falcon512.Ring.Native.QROMParams.AssignmentReads
 
 import all GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.Program
-import all GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.Plan
+import all GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.Params
 @[expose] public section
 
 /-!

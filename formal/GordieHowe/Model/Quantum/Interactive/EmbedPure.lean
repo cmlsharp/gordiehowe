@@ -165,13 +165,13 @@ instance instDecidableEqDRegCopy : DecidableEq (DReg (A.W × A.W) A.width X Y Re
   inferInstance
 
 /-- A vector of `A`'s registers with the copy register of `A^Π` at `c`. -/
-noncomputable def copyVec (v : QState (DReg A.W A.width X Y Req Resp)) (c : A.W) :
+def copyVec (v : QState (DReg A.W A.width X Y Req Resp)) (c : A.W) :
     QState (DReg (A.W × A.W) A.width X Y Req Resp) :=
   WithLp.toLp 2 fun r => if (A.copySplit r).2 = c then v (A.copySplit r).1 else 0
 
 /-- An operator of `A`'s registers acting on the registers of `A^Π`, the identity on the copy
 register. -/
-noncomputable def copyMat
+def copyMat
     (U : Matrix (DReg A.W A.width X Y Req Resp) (DReg A.W A.width X Y Req Resp) ℂ) :
     Matrix (DReg (A.W × A.W) A.width X Y Req Resp) (DReg (A.W × A.W) A.width X Y Req Resp) ℂ :=
   (U ⊗ₖ (1 : Matrix A.W A.W ℂ)).submatrix A.copySplit A.copySplit
@@ -314,7 +314,7 @@ variable {X Y Req Resp O : Type} [Fintype X] [DecidableEq X] [Fintype Y] [Decida
 
 /-- An operator of `A`'s registers acting on the registers with the slot counter, the identity on
 the counter. -/
-noncomputable def cntLift
+def cntLift
     (V : Matrix (DReg A.W A.width X Y Req Resp) (DReg A.W A.width X Y Req Resp) ℂ) :
     Matrix (DReg (A.W × Fin (A.slots + 1)) A.width X Y Req Resp)
       (DReg (A.W × Fin (A.slots + 1)) A.width X Y Req Resp) ℂ :=
@@ -346,7 +346,7 @@ theorem matApply_cntLift
 /-- **A residual-state test of `A` as a test of its embedding** `A.toAdaptive`: the same channels,
 acting on `A`'s registers with the slot counter left alone, the same batches and the outcome read
 from `A`'s part of the workspace. -/
-noncomputable def QTest.toAdaptive {A : IAlg X Y Req Resp O} (T : A.QTest) :
+def QTest.toAdaptive {A : IAlg X Y Req Resp O} (T : A.QTest) :
     A.toAdaptive.QTest where
   batches := T.batches
   R := T.R

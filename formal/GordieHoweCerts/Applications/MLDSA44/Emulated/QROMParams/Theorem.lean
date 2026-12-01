@@ -30,9 +30,11 @@ the proof.
 
 namespace GordieHowe.MLDSA44.Emulated.QROMParams
 
+open Generated.MLDSA44.Emulated.QROMParams.Names
+
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP
 open Generated.MLDSA44.Emulated.QROMParams.Program (program)
-open Generated.MLDSA44.Emulated.QROMParams (interp ready ProofSystems certified sourceErrors)
+open Generated.MLDSA44.Emulated.QROMParams (interp ready ProofSystems certified choices)
 open scoped NNReal
 
 /-- **The proof system of `MLDSA44.Emulated.QROMParams`**
@@ -41,13 +43,6 @@ at the certificates' sources, whose circuits enforce their entries and accept th
 the certificates. -/
 abbrev proofSystem : ProofSystems :=
   Generated.MLDSA44.Emulated.QROMParams.proofSystem
-
-/-- **`Π_P₀`'s round errors vanish at `γ_end`**: they are the view's errors at a challenge round,
-`0` at every other round. -/
-theorem sourceError_final (ε : ℕ → ℝ≥0) :
-    ∀ i, program.rounds.get i.1 = .final → program.roundError interp ε i = 0 := by
-  intro i hi
-  simp only [RealizedProgram.roundError, hi]
 
 /-- **The state function of `Π_P₀`'s round-by-round knowledge soundness** (`RealizedProgram.eventState`)
 at the relation, the extractor's projection and the source challenges' event, the frontend's soundness
@@ -64,12 +59,12 @@ theorem source_rbr_knowledge_soundness :
       (program.roundError interp sampleEps) :=
   rbr_of_views crossSound algebraSound
 
-/-- **The source challenges' errors are within their fractions** (`sourceErrors`). -/
+/-- **The source challenges' errors are within their fractions** (`FigureChoices.src`). -/
 theorem sampleEps_le (j : ℕ) (_ : program.IsSourceChal j) :
-    sampleEps j ≤ ((sourceErrors j).1 : ℝ≥0) / (sourceErrors j).2 := by
+    sampleEps j ≤ ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
   unfold sampleEps MLDSA44.sampleEpsOf
-  simp only [sourceErrors]
-  split_ifs <;> norm_num
+  split_ifs <;> subst_vars <;> norm_num [FigureChoices.src, choices, List.getD_cons_zero,
+      List.getD_cons_succ, sampleSelectDelta_val, sampleMemDelta_val]
 
 /-- **The source program's soundness of `MLDSA44.Emulated.QROMParams`** (`Configuration.SourceFront`): the frontend's
 round-by-round knowledge soundness (`source_rbr_knowledge_soundness`) at the source challenges'
@@ -79,12 +74,11 @@ noncomputable def source : Configuration.SourceFront certified MLDSA44.VarWitnes
   rel := rel
   proj := proj
   eps := sampleEps
-  sound := source_rbr_knowledge_soundness
-  final := sourceError_final sampleEps
-  eps_le := sampleEps_le
+  sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp sampleEps)
+  eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl sampleEps_le
   oneNodes := Emulated.oneNodes
 
 instantiate_config GordieHowe.MLDSA44.Emulated.QROMParams
-  from [GordieHowe.Configuration.CertifiedSource] certified source at proofSystem
+  from [GordieHowe.Configuration.CertifiedSource] (cp := certified) (src := source) at proofSystem
 
 end GordieHowe.MLDSA44.Emulated.QROMParams

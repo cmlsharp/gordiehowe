@@ -6,8 +6,7 @@ module
 public import GordieHoweCerts.Applications.Falcon512.Ring.Carrier.ROMParams
 public import GordieHowe.Applications.Falcon512.Ring.RingBase
 public import GordieHowe.Applications.Falcon512.Ring.RingEncoding
-public import GordieHowe.Applications.Ring.StmtAnon
-public import GordieHowe.Applications.Ring.RingInsiderStmt
+public import GordieHowe.Applications.Ring.Instance.SPBCSTranscript
 
 @[expose] public section
 
@@ -18,8 +17,9 @@ The ring signature `ofBase (falconBaseSigner G bmsg) PS adm64` (BKM06 Definition
 `GordieHowe/Model/RingSignature/Base.lean`) whose proof system `PS` is the configuration's compiled
 program (`GordieHoweCerts/Applications/Falcon512/Ring/Carrier/ROMParams.lean`) read at the ring statements of
 the base signer (`Ring.StmtVerifiesRing.proofSystem` at `Falcon512.Ring.ringVerifies`), and its
-completeness, anonymity and unforgeability headlines, each an instance of a generic theorem of
-`GordieHowe/Applications/Ring/StmtBase.lean` or `GordieHowe/Applications/Ring/StmtAnon.lean`.
+completeness, anonymity and unforgeability headlines, each an instance of a generic ring theorem
+over a non-interactive argument at the spBCS argument of the configuration's transcript
+(`GordieHowe/Applications/Ring/Instance/SPBCSTranscript.lean`).
 
 The configuration's IOP, transcript and honest strategy are stated at a Falcon signer with
 `32`-byte messages. The program statement `Ring.stmtOf` holds the message only through the
@@ -41,24 +41,27 @@ the statement writes within `2^20` bytes (`ringTranscript_bounds`).
   (`bmsg R m = m`, converted signatures) and `bindingScheme C G` (`bmsg = encodeRingMsg`, the
   message followed by the ring, at `ringMsgLen`, which binds the ring: `bindsRing_encodeRingMsg`).
 * **The headlines**: `convertedScheme.completeAtWithin`, `bindingScheme.completeAtWithin`
-  (`StmtVerifiesRing.completeAtWithin`: refusal `0`, rejection at most the signer's correctness
-  error plus spBCS's terms) and their averaged forms `convertedScheme.completeWithin`,
-  `bindingScheme.completeWithin` (`StmtVerifiesRing.completeWithin` at
+  (`completeAtWithin_ofBase` at the completeness of the argument read at ring statements,
+  `Argument.CompleteFor.comap` of `ProofSystemTranscript.completeFor_toArgument`: refusal `0`,
+  rejection at most the signer's correctness error plus spBCS's terms) and their averaged forms
+  `convertedScheme.completeWithin`, `bindingScheme.completeWithin` (`completeWithin_ofBase` at
   `RefuseAtWithin.refuseWithin`); `convertedScheme.anonAdvantage_le`,
-  `bindingScheme.anonAdvantage_le` (`StmtVerifiesRing.anonAdvantage_le_of_pubOfCoins`: the salt is
-  read off the coins for a signer carrying it, `Signer.CarriesSalt`, satisfiable by
+  `bindingScheme.anonAdvantage_le` (`anonAdvantage_ofBase_le_of_pubOfCoins` at
+  `Argument.pubWI_ringProofSystem` of `ProofSystemTranscript.witnessIndistinguishable_toArgument`:
+  the salt is read off the coins for a signer carrying it, `Signer.CarriesSalt`, satisfiable by
   `exists_carriesSalt`; no refusal; at most `card (AnonRequest …)` valid challenges).
 * **The extraction-forger bounds** `bindingScheme.insiderForgeProb_le_extractionSuccess`,
-  `bindingScheme.jointForgeProb_le_extractionSuccess` (`StmtVerifiesRing.insiderForgeProb_le`,
-  `StmtVerifiesRing.jointForgeProb_le`: the extraction forger's success plus spBCS's knowledge
-  error at the configuration's largest round error); `convertedScheme.insiderForgeProb_le_zkForgerTerm`
-  (`StmtVerifiesRing.insiderForgeProb_le_zk`: unforgeability of `convertedScheme` with no
-  ring-binding message, by zero knowledge and simulation extraction: the extraction forger's term,
-  `zkError 0 t Q`, the simulation-extraction and knowledge errors and `2Q · εc`, for a signer
-  carrying the salt). Their forms by MU-EUF-CMA^corr,
-  `bindingScheme.insiderForgeProb_le_muEufProbWithin`,
-  `bindingScheme.jointForgeProb_le_muEufProbWithin` and
-  `convertedScheme.insiderForgeProb_le`, are the unforgeability headlines.
+  `bindingScheme.jointForgeProb_le_extractionSuccess` (`insiderForgeProb_le_of_knowledgeBound`,
+  `jointForgeProb_le_of_knowledgeBound` at `StmtVerifiesRing.knowledgeBound`: the extraction
+  forger's success plus spBCS's knowledge error at the slot constant, `ksErrorSlot`, at the
+  configuration's largest round error); `convertedScheme.insiderForgeProb_le_zkForgerTerm`
+  (`RingSignature.Insider.insiderForgeProb_le_zk` at `StmtVerifiesRing.ringArgumentFacts`:
+  unforgeability of `convertedScheme` with no ring-binding message, by zero knowledge and simulation
+  extraction: the extraction forger's term, `zkError 0 t Q`, the simulation-extraction and knowledge
+  errors at the slot constant and `2Q · εc`, for a signer carrying the salt). Their forms by
+  MU-EUF-CMA^corr, `bindingScheme.insiderForgeProb_le_muEufProbWithin`,
+  `bindingScheme.jointForgeProb_le_muEufProbWithin` and `convertedScheme.insiderForgeProb_le`, are
+  the unforgeability headlines.
 -/
 
 namespace GordieHowe.Falcon512.Ring.Carrier.ROMParams
@@ -87,15 +90,15 @@ abbrev ringIop : RealizedProgram.ProofSystem.IOP (Ring.RStmt G)
 /-- The soundness data of `ringIop` (`forkIopSound` at every message length). -/
 noncomputable abbrev ringIopSound : (ringIop G C).Sound :=
   ((C.fieldBranches ready).soundIOPSound
-    (C.fieldBranchesSound ready) source_rbr_knowledge_soundness
-    sourceError_final).comapWith Ring.stmtOf Ring.ringOk
+    (C.fieldBranchesSound ready) (.of_rbr source_rbr_knowledge_soundness
+    (program.roundError_final interp _))).comapWith Ring.stmtOf Ring.ringOk
 
 /-- **The configuration's transcript at the ring statements of `G`** (`forkTranscript` at every
 message length): the label, `figures.k`-byte digests, the ring statement's writes
 (`Native.stmtCodecN` at `64` keys), the branch name, the phase's and the domain's codecs and
 readers. The largest grant of a round is `grantMax`. -/
 abbrev ringTranscript : ProofSystemTranscript (ringIop G C) :=
-  C.fieldForkTranscriptWith ready (forkLowering C) Ring.stmtOf certified.numbers.cod
+  C.fieldForkTranscriptWith ready (forkLowering C) Ring.stmtOf
     (certified.numbers.fits C.enforce)
     Ring.ringOk label figures.k (_root_.GordieHowe.Falcon512.Ring.Native.stmtCodecN G 64)
     (fun a => certified.branchName a.1) (program.appWrites certified.fieldBytes certified.msgB_le)
@@ -255,7 +258,7 @@ abbrev bindingBase (G : Signer ringMsgLen) [Fintype G.KeyCoins]
 /-- **The setting of `convertedScheme`**: the configuration's setting with merges
 (`ProofSystemTranscript.setting`) at `32`-byte Fiat–Shamir salts, for messages of at most `2^19`
 bytes (`hmsg`). -/
-noncomputable abbrev convertedSetting (hmsg : msgLen ≤ 2 ^ 19) :=
+abbrev convertedSetting (hmsg : msgLen ≤ 2 ^ 19) :=
   (ringTranscript G C).setting 32 (ringMergeBounds C hmsg)
 
 /-- **The non-interactive proofs of `convertedSetting`** (`SPBCS.NIProof` of its model, at the
@@ -273,7 +276,7 @@ abbrev convertedPreimages (hmsg : msgLen ≤ 2 ^ 19) : (convertedSetting G C hms
 
 /-- **The setting of `bindingScheme`**: the configuration's setting with merges at `32`-byte
 Fiat–Shamir salts, for the ring-binding messages of `ringMsgLen` bytes. -/
-noncomputable abbrev bindingSetting (G : Signer ringMsgLen) [Fintype G.KeyCoins]
+abbrev bindingSetting (G : Signer ringMsgLen) [Fintype G.KeyCoins]
     [DecidableEq G.KeyCoins] [Nonempty G.KeyCoins] [Fintype G.SignCoins] [DecidableEq G.SignCoins]
     [Nonempty G.SignCoins] :=
   (ringTranscript G C).setting 32 (ringMergeBounds C ringMsgLen_le)
@@ -281,7 +284,7 @@ noncomputable abbrev bindingSetting (G : Signer ringMsgLen) [Fintype G.KeyCoins]
 /-! ## The headlines -/
 
 /-- **Completeness per key of the converted Falcon-512 ring signature**
-(`StmtVerifiesRing.completeAtWithin`): for a Falcon signer whose base signer has correctness error
+(`completeAtWithin_ofBase`): for a Falcon signer whose base signer has correctness error
 `εc` (`hc`), at every key and every ring of `64` keys holding it, `convertedScheme` refuses with
 probability `0` (`falconBaseSigner_refuseAtWithin`) and is rejected with probability at most
 `εc` plus spBCS's completeness error `ringCompletenessError` at the honest prover's completeness
@@ -292,14 +295,16 @@ theorem convertedScheme.completeAtWithin
     (hc : (convertedBase G proofSystem).CorrectWithin εc) :
     (convertedScheme G proofSystem hmsg).CompleteAtWithin 0
       (εc + (convertedSetting G proofSystem hmsg).model.ringCompletenessError 0 0) := by
-  have h := StmtVerifiesRing.completeAtWithin (ringHonest G proofSystem) (ringMergeBounds proofSystem hmsg)
-    (ringProofFormat proofSystem hmsg)
-    (Falcon512.Ring.ringVerifies G (fun _ m => m) _ _ program interp) (ringHonest_errorBound G proofSystem)
-    (falconBaseSigner_refuseAtWithin G _ _) hc
+  have h : (convertedScheme G proofSystem hmsg).CompleteAtWithin 0 _ :=
+    completeAtWithin_ofBase _ _ _ (falconBaseSigner_refuseAtWithin G _ _) hc
+      (NARG.QROM.Argument.CompleteFor.comap _ _
+        (Falcon512.Ring.ringVerifies G (fun _ m => m) _ _ program interp)
+        ((ringTranscript G proofSystem).completeFor_toArgument (ringProofFormat proofSystem hmsg)
+          (ringHonest G proofSystem) (ringHonest_errorBound G proofSystem) _))
   rwa [ENNReal.coe_zero] at h
 
 /-- **Completeness per key of the ring-binding Falcon-512 ring signature**
-(`StmtVerifiesRing.completeAtWithin`): for a Falcon signer whose base signer has correctness error
+(`completeAtWithin_ofBase`): for a Falcon signer whose base signer has correctness error
 `εc` (`hc`), at every key and every ring of `64` keys holding it, `bindingScheme` refuses with
 probability `0` (`falconBaseSigner_refuseAtWithin`) and is rejected with probability at most
 `εc` plus spBCS's completeness error `ringCompletenessError` at the honest prover's completeness
@@ -311,19 +316,22 @@ theorem bindingScheme.completeAtWithin (G : Signer ringMsgLen) [Fintype G.KeyCoi
     (hc : (bindingBase proofSystem G).CorrectWithin εc) :
     (bindingScheme proofSystem G).CompleteAtWithin 0
       (εc + (bindingSetting proofSystem G).model.ringCompletenessError 0 0) := by
-  have h := StmtVerifiesRing.completeAtWithin (ringHonest G proofSystem) (ringMergeBounds proofSystem ringMsgLen_le)
-    (ringProofFormat proofSystem ringMsgLen_le)
-    (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp) (ringHonest_errorBound G proofSystem)
-    (falconBaseSigner_refuseAtWithin G _ _) hc
+  have h : (bindingScheme proofSystem G).CompleteAtWithin 0 _ :=
+    completeAtWithin_ofBase _ _ _ (falconBaseSigner_refuseAtWithin G _ _) hc
+      (NARG.QROM.Argument.CompleteFor.comap _ _
+        (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)
+        ((ringTranscript G proofSystem).completeFor_toArgument
+          (ringProofFormat proofSystem ringMsgLen_le)
+          (ringHonest G proofSystem) (ringHonest_errorBound G proofSystem) _))
   rwa [ENNReal.coe_zero] at h
 
 /-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the ring-binding
-Falcon-512 ring signature** (`StmtVerifiesRing.insiderForgeProb_le` at
-`bindsRing_encodeRingMsg`): the forgery probability of an adversary of BKM06 Definition 7 against
-`bindingScheme` (start input the honest public keys, the oracle by at most `t` queries, `Q`
-requests) is at most the success probability of the extraction forger in MU-EUF-CMA^corr with the
-ring-aware signing oracle plus spBCS's knowledge error at the configuration's largest round error
-and `t + Q · q + kq` queries. -/
+Falcon-512 ring signature** (`insiderForgeProb_le_of_knowledgeBound` at `bindsRing_encodeRingMsg`
+and `StmtVerifiesRing.knowledgeBound`): the forgery probability of an adversary of BKM06 Definition
+7 against `bindingScheme` (start input the honest public keys, the oracle by at most `t` queries,
+`Q` requests) is at most the success probability of the extraction forger in MU-EUF-CMA^corr with
+the ring-aware signing oracle plus spBCS's knowledge error at the slot constant (`ksErrorSlot`) at
+the configuration's largest round error and `t + Q · q + kq` queries. -/
 theorem bindingScheme.insiderForgeProb_le_extractionSuccess (G : Signer ringMsgLen)
     [Fintype G.KeyCoins] [DecidableEq G.KeyCoins] [Nonempty G.KeyCoins] [Fintype G.SignCoins]
     [DecidableEq G.SignCoins] [Nonempty G.SignCoins] {n t : ℕ}
@@ -333,17 +341,15 @@ theorem bindingScheme.insiderForgeProb_le_extractionSuccess (G : Signer ringMsgL
           (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _)
           (StmtVerifiesRing.extractor (ringMergeBounds C ringMsgLen_le)
             (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)) +
-        SPBCS.knowledgeError (ringTranscript G C).k
-          (Configurations.fsExtraBytes + (ringTranscript G C).maxGrant)
-          (kqOf (ringIop G C).merges (ringIop G C).rounds (max 2560 96) (max 2560 96))
-          (t + Q * (bindingScheme C G).q + kqOf (ringIop G C).merges (ringIop G C).rounds (max 2560 96) (max 2560 96))
-          (bindingSetting C G).model.senc.digestsPerInput
-          (ringIop G C).merges.nJ (maxError (ringIopSound G C).error) :=
-  StmtVerifiesRing.insiderForgeProb_le (ringHonest G C) (ringMergeBounds C ringMsgLen_le)
-    (ringProofFormat C ringMsgLen_le) _ (bindsRing_encodeRingMsg G) (ringIopSound G C) A Q
+        (bindingSetting C G).model.ksErrorSlot (max 2560 96) (max 2560 96) (ringIopSound G C).error
+          (t + Q * (bindingScheme C G).q) :=
+  insiderForgeProb_le_of_knowledgeBound (bindsRing_encodeRingMsg G)
+    (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _)
+    (StmtVerifiesRing.knowledgeBound (ringHonest G C) (ringMergeBounds C ringMsgLen_le)
+      (ringProofFormat C ringMsgLen_le) _ (ringIopSound G C)) (fun _ _ h => h) A Q
 
 /-- **Joint-security unforgeability of the ring-binding Falcon-512 ring signature**
-(`StmtVerifiesRing.jointForgeProb_le` at `bindsRing_encodeRingMsg`): the bound of
+(`jointForgeProb_le_of_knowledgeBound` at `bindsRing_encodeRingMsg`): the bound of
 `bindingScheme.insiderForgeProb_le_extractionSuccess` for the joint-security game, the extraction forger in
 MU-EUF-CMA^corr with the ring-aware and the ordinary signing oracle. -/
 theorem bindingScheme.jointForgeProb_le_extractionSuccess (G : Signer ringMsgLen)
@@ -358,17 +364,15 @@ theorem bindingScheme.jointForgeProb_le_extractionSuccess (G : Signer ringMsgLen
           (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _)
           (StmtVerifiesRing.extractor (ringMergeBounds C ringMsgLen_le)
             (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)) +
-        SPBCS.knowledgeError (ringTranscript G C).k
-          (Configurations.fsExtraBytes + (ringTranscript G C).maxGrant)
-          (kqOf (ringIop G C).merges (ringIop G C).rounds (max 2560 96) (max 2560 96))
-          (t + Q * (bindingScheme C G).q + kqOf (ringIop G C).merges (ringIop G C).rounds (max 2560 96) (max 2560 96))
-          (bindingSetting C G).model.senc.digestsPerInput
-          (ringIop G C).merges.nJ (maxError (ringIopSound G C).error) :=
-  StmtVerifiesRing.jointForgeProb_le (ringHonest G C) (ringMergeBounds C ringMsgLen_le)
-    (ringProofFormat C ringMsgLen_le) _ (bindsRing_encodeRingMsg G) (ringIopSound G C) A Q
+        (bindingSetting C G).model.ksErrorSlot (max 2560 96) (max 2560 96) (ringIopSound G C).error
+          (t + Q * (bindingScheme C G).q) :=
+  jointForgeProb_le_of_knowledgeBound (bindsRing_encodeRingMsg G)
+    (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _)
+    (StmtVerifiesRing.knowledgeBound (ringHonest G C) (ringMergeBounds C ringMsgLen_le)
+      (ringProofFormat C ringMsgLen_le) _ (ringIopSound G C)) (fun _ _ h => h) A Q
 
 /-- **Completeness of the converted Falcon-512 ring signature, averaged over honest rings**
-(`StmtVerifiesRing.completeWithin` at `RefuseAtWithin.refuseWithin` of
+(`completeWithin_ofBase` at `RefuseAtWithin.refuseWithin` of
 `falconBaseSigner_refuseAtWithin`): refusal `0`, rejection as in `convertedScheme.completeAtWithin`. -/
 @[headline]
 theorem convertedScheme.completeWithin
@@ -376,14 +380,16 @@ theorem convertedScheme.completeWithin
     (hc : (convertedBase G proofSystem).CorrectWithin εc) :
     (convertedScheme G proofSystem hmsg).CompleteWithin 0
       (εc + (convertedSetting G proofSystem hmsg).model.ringCompletenessError 0 0) := by
-  have h := StmtVerifiesRing.completeWithin (ringHonest G proofSystem) (ringMergeBounds proofSystem hmsg)
-    (ringProofFormat proofSystem hmsg)
-    (Falcon512.Ring.ringVerifies G (fun _ m => m) _ _ program interp) (ringHonest_errorBound G proofSystem)
-    (falconBaseSigner_refuseAtWithin G _ _).refuseWithin hc
+  have h : (convertedScheme G proofSystem hmsg).CompleteWithin 0 _ :=
+    completeWithin_ofBase _ _ _ (falconBaseSigner_refuseAtWithin G _ _).refuseWithin hc
+      (NARG.QROM.Argument.CompleteFor.comap _ _
+        (Falcon512.Ring.ringVerifies G (fun _ m => m) _ _ program interp)
+        ((ringTranscript G proofSystem).completeFor_toArgument (ringProofFormat proofSystem hmsg)
+          (ringHonest G proofSystem) (ringHonest_errorBound G proofSystem) _))
   rwa [ENNReal.coe_zero] at h
 
 /-- **Completeness of the ring-binding Falcon-512 ring signature, averaged over honest rings**
-(`StmtVerifiesRing.completeWithin` at `RefuseAtWithin.refuseWithin` of
+(`completeWithin_ofBase` at `RefuseAtWithin.refuseWithin` of
 `falconBaseSigner_refuseAtWithin`): refusal `0`, rejection as in `bindingScheme.completeAtWithin`. -/
 @[headline]
 theorem bindingScheme.completeWithin (G : Signer ringMsgLen) [Fintype G.KeyCoins]
@@ -392,14 +398,17 @@ theorem bindingScheme.completeWithin (G : Signer ringMsgLen) [Fintype G.KeyCoins
     (hc : (bindingBase proofSystem G).CorrectWithin εc) :
     (bindingScheme proofSystem G).CompleteWithin 0
       (εc + (bindingSetting proofSystem G).model.ringCompletenessError 0 0) := by
-  have h := StmtVerifiesRing.completeWithin (ringHonest G proofSystem) (ringMergeBounds proofSystem ringMsgLen_le)
-    (ringProofFormat proofSystem ringMsgLen_le)
-    (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp) (ringHonest_errorBound G proofSystem)
-    (falconBaseSigner_refuseAtWithin G _ _).refuseWithin hc
+  have h : (bindingScheme proofSystem G).CompleteWithin 0 _ :=
+    completeWithin_ofBase _ _ _ (falconBaseSigner_refuseAtWithin G _ _).refuseWithin hc
+      (NARG.QROM.Argument.CompleteFor.comap _ _
+        (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)
+        ((ringTranscript G proofSystem).completeFor_toArgument
+          (ringProofFormat proofSystem ringMsgLen_le)
+          (ringHonest G proofSystem) (ringHonest_errorBound G proofSystem) _))
   rwa [ENNReal.coe_zero] at h
 
 /-- **Anonymity against full key exposure (BKM06 Definition 4, `Q` adaptive challenges) of the
-converted Falcon-512 ring signature** (`StmtVerifiesRing.anonAdvantage_le_of_pubOfCoins`): for a
+converted Falcon-512 ring signature** (`anonAdvantage_ofBase_le_of_pubOfCoins`): for a
 signer whose signatures carry the drawn salt (`hG`) and whose base signer has correctness error
 `εc` (`hcorr`), every anonymity adversary (any oracle view, at most `t` queries) has advantage at
 most `Q · wiError 0 (Q · |AnonRequest|) + 2Q · εc` (the honest prover has no completeness error and
@@ -414,14 +423,18 @@ theorem convertedScheme.anonAdvantage_le
       Q * (convertedSetting G proofSystem hmsg).model.wiError 0
           (Q * Fintype.card (AnonRequest (convertedScheme G proofSystem hmsg) n)) +
         2 * Q * εc :=
-  (StmtVerifiesRing.anonAdvantage_le_of_pubOfCoins (ringHonest G proofSystem) (ringMergeBounds proofSystem hmsg)
-    (ringProofFormat proofSystem hmsg) _ (ringHonest_errorBound G proofSystem) (falconBaseSigner_oracleFree G _)
+  (anonAdvantage_ofBase_le_of_pubOfCoins (falconBaseSigner_oracleFree G _)
+    (NARG.QROM.Argument.pubWI_ringProofSystem _ _
+      (Falcon512.Ring.ringVerifies G (fun _ m => m) _ _ program interp)
+      ((ringTranscript G proofSystem).witnessIndistinguishable_toArgument
+        (ringProofFormat proofSystem hmsg) (ringHonest G proofSystem)
+        (ringHonest_errorBound G proofSystem) _) (SPBCS.wiError_nonneg 0))
     (RingScheme.validChallengeBound_le_card _ _) (falconBaseSigner_pubOfCoins G _ hG) hcorr
     (fun H kc Rg m _ => falconBaseSigner_refusal_le_zero G _ H kc Rg _ m) A Q).trans_eq
     (by simp only [NNReal.coe_zero, mul_zero, add_zero])
 
 /-- **Anonymity against full key exposure (BKM06 Definition 4, `Q` adaptive challenges) of the
-ring-binding Falcon-512 ring signature** (`StmtVerifiesRing.anonAdvantage_le_of_pubOfCoins`): the
+ring-binding Falcon-512 ring signature** (`anonAdvantage_ofBase_le_of_pubOfCoins`): the
 bound of `convertedScheme.anonAdvantage_le` for `bindingScheme`. -/
 @[headline]
 theorem bindingScheme.anonAdvantage_le (G : Signer ringMsgLen) [Fintype G.KeyCoins]
@@ -434,9 +447,12 @@ theorem bindingScheme.anonAdvantage_le (G : Signer ringMsgLen) [Fintype G.KeyCoi
       Q * (bindingSetting proofSystem G).model.wiError 0
           (Q * Fintype.card (AnonRequest (bindingScheme proofSystem G) n)) +
         2 * Q * εc :=
-  (StmtVerifiesRing.anonAdvantage_le_of_pubOfCoins (ringHonest G proofSystem)
-    (ringMergeBounds proofSystem ringMsgLen_le) (ringProofFormat proofSystem ringMsgLen_le) _
-    (ringHonest_errorBound G proofSystem) (falconBaseSigner_oracleFree G _)
+  (anonAdvantage_ofBase_le_of_pubOfCoins (falconBaseSigner_oracleFree G _)
+    (NARG.QROM.Argument.pubWI_ringProofSystem _ _
+      (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)
+      ((ringTranscript G proofSystem).witnessIndistinguishable_toArgument
+        (ringProofFormat proofSystem ringMsgLen_le) (ringHonest G proofSystem)
+        (ringHonest_errorBound G proofSystem) _) (SPBCS.wiError_nonneg 0))
     (RingScheme.validChallengeBound_le_card _ _) (falconBaseSigner_pubOfCoins G _ hG) hcorr
     (fun H kc Rg m _ => falconBaseSigner_refusal_le_zero G _ H kc Rg _ m) A Q).trans_eq
     (by simp only [NNReal.coe_zero, mul_zero, add_zero])
@@ -448,12 +464,14 @@ instance baseSigner_nonempty_msg :
 
 /-- **Unforgeability with respect to insider corruption (BKM06 Definition 7) of the converted
 Falcon-512 ring signature, by zero knowledge and simulation extraction**
-(`StmtVerifiesRing.insiderForgeProb_le_zk`; no ring-binding base message needed): for a signer
+(`RingSignature.Insider.insiderForgeProb_le_zk` at `StmtVerifiesRing.ringArgumentFacts`; no
+ring-binding base message needed): for a signer
 whose signatures carry the drawn salt (`hG`) and whose base signer has correctness error `εc`
 (`hcorr`), the forgery probability of an adversary of BKM06 Definition 7 against `convertedScheme`
-is at most the extraction forger's term (`zkForgerTerm`, refusals empty, public values the salts),
-`zkError 0 t Q` (the honest prover has no completeness error), the simulation-extraction error,
-spBCS's knowledge error at the configuration's largest round error, and `2 Q εc`. `T`: the
+is at most the extraction forger's term (`zkRouteTerm`, refusals empty, public values the salts),
+`zkError 0 t Q` (the honest prover has no completeness error), the simulation-extraction error
+and spBCS's knowledge error at the slot constant at the configuration's largest round error, and
+`2 Q εc`. `T`: the
 preimage table of the joint simulator. -/
 theorem convertedScheme.insiderForgeProb_le_zkForgerTerm
     (hmsg : msgLen ≤ 2 ^ 19) (hG : G.CarriesSalt) {εc : ℝ≥0∞}
@@ -462,7 +480,7 @@ theorem convertedScheme.insiderForgeProb_le_zkForgerTerm
     (A : InsiderAdversary (convertedScheme G C hmsg) n (OracleView.queriesOnly _ _) t)
     (Q : ℕ) :
     insiderForgeProb A Q ≤
-      RingSignature.Insider.zkForgerTerm (ert := Falcon512.Ring.ringVerifies_emptyRingTest ..) A
+      RingSignature.Insider.zkRouteTerm (ert := Falcon512.Ring.ringVerifies_emptyRingTest ..) A
           (Falcon512.Ring.ringVerifies G (fun _ m => m) _ _ program interp).wit
           (fun _ _ _ _ => False) Prod.fst
           (convertedSetting G C hmsg).viewEncoder id
@@ -472,7 +490,7 @@ theorem convertedScheme.insiderForgeProb_le_zkForgerTerm
           T (ringIop G C).extractor Q +
         ENNReal.ofReal ((convertedSetting G C hmsg).model.zkError 0
           t Q) +
-        (convertedSetting G C hmsg).model.simExtractionError
+        (convertedSetting G C hmsg).model.simExtractionErrorSlot
           (kqOf (ringIop G C).merges (ringIop G C).rounds (max 2560 96) (max 2560 96))
           (maxError (ringIopSound G C).error)
           ((convertedSetting G C hmsg).model.niJointSimulatorProg
@@ -482,21 +500,18 @@ theorem convertedScheme.insiderForgeProb_le_zkForgerTerm
             (RealizedProgram.ProofSystem.IOP.simulator
               (C.fieldIopWithSimData (forkLowering C) (Ring.stmtOf (G := G))
                 (Ring.ringOk (G := G)))) T).q t Q +
-        SPBCS.knowledgeError (ringTranscript G C).k
-          (Configurations.fsExtraBytes + (ringTranscript G C).maxGrant)
-          (kqOf (ringIop G C).merges (ringIop G C).rounds (max 2560 96) (max 2560 96))
-          (t + Q * (convertedScheme G C hmsg).q +
-            kqOf (ringIop G C).merges (ringIop G C).rounds (max 2560 96) (max 2560 96))
-          (convertedSetting G C hmsg).model.senc.digestsPerInput
-          (ringIop G C).merges.nJ (maxError (ringIopSound G C).error) +
+        (convertedSetting G C hmsg).model.ksErrorSlot (max 2560 96) (max 2560 96)
+          (ringIopSound G C).error
+          (t + Q * (convertedScheme G C hmsg).q) +
         2 * Q * εc :=
-  StmtVerifiesRing.insiderForgeProb_le_zk (ringHonest G C) (ringMergeBounds C hmsg)
-    (ringProofFormat C hmsg) _ (hk := ⟨Nat.succ_ne_zero 31⟩)
-    (ringHonest_errorBound G C) (ringIopSound G C)
-    (falconBaseSigner_oracleFree G _) (falconBaseSigner_pubOfCoins G _ hG)
-    (falconBaseSigner_refusalOfCoins G _) hcorr
+  let zkf : (Falcon512.Ring.ringVerifies G (fun _ m => m) _ _ program interp).ZKFacts :=
     ⟨Falcon512.Ring.ringVerifies_emptyRingTest .., Falcon512.Ring.ringVerifies_stmt_injective G _ _ _
       program interp fun _ => Function.injective_id,
-      Falcon512.Ring.not_mem_ringHonestRelOf_nil G _ program interp⟩ T A Q
+      Falcon512.Ring.not_mem_ringHonestRelOf_nil G _ program interp⟩
+  have facts := StmtVerifiesRing.ringArgumentFacts (ringHonest G C) (ringMergeBounds C hmsg)
+    (ringProofFormat C hmsg) _ (ringHonest_errorBound G C) (ringIopSound G C) zkf T
+  RingSignature.Insider.insiderForgeProb_le_zk A zkf.emptyTest (falconBaseSigner_oracleFree G _)
+    (falconBaseSigner_pubOfCoins G _ hG) (falconBaseSigner_refusalOfCoins G _) hcorr
+    zkf.zkRingHyps facts.covers facts.zk facts.se facts.knowledge.some Q
 
 end GordieHowe.Falcon512.Ring.Carrier.ROMParams

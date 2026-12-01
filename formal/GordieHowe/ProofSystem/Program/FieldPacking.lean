@@ -9,6 +9,7 @@ public import GordieHowe.ProofSystem.Zerocheck.AffineBatch
 public import GordieHoweNative.Language.PackingDesc
 public import GordieHoweNative.Language.TableauNums
 public import GordieHowe.Foundations.Algebra.FiniteFieldStages
+public import GordieHowe.ProofSystem.PolyTest.EvalLayout
 
 @[expose] public section
 
@@ -68,6 +69,13 @@ class FieldInterp.Packing (F : FieldInterp) where
   [decS0 : DecidablePred (· ∈ fixedField F.K p s0)]
   /-- The realized edges by child degree, relative degree and masking mode. -/
   edge : (m d : ℕ) → PackingMode → Option (EdgeKit F.K p (fixedField F.K p s0) m d)
+  /-- The realized edges' masks have the trivial residual condition (`EdgeKit.ResidualFree`): their
+masks are valid from the prefix condition alone. -/
+  edge_residual : ∀ {m d : ℕ} {mode : PackingMode} {E : EdgeKit F.K p (fixedField F.K p s0) m d},
+    edge m d mode = some E → E.ResidualFree
+  /-- The realized edges with subfield masks commit no product triple (`MaskKit.ProductFree`). -/
+  edge_subfield : ∀ {m d : ℕ} {E : EdgeKit F.K p (fixedField F.K p s0) m d},
+    edge m d .subfieldMasks = some E → E.masks.ProductFree
   /-- The degree of each node name over `F_p`. -/
   nodeDeg : String → Option ℕ
   /-- A node's subgroup is the subfield of its degree. -/
@@ -95,6 +103,40 @@ class FieldInterp.Packing (F : FieldInterp) where
   nodes : Option (Sumcheck.Nodes F.K)
 
 attribute [instance] FieldInterp.Packing.expChar FieldInterp.Packing.decS0
+
+/-- **An edge table's branch at the subfield mode commits no product triple**: in
+`if h : m = m₀ ∧ d = d₀ ∧ .subfieldMasks = mode₀ then some (cast _ E₀) else rest`, the edge `E₀`
+commits none when `mode₀` is the subfield mode, and `rest`'s edges commit none. -/
+theorem EdgeKit.productFree_branch {K : Type} [Field K] [Fintype K] {p : ℕ} [ExpChar K p]
+    {S0 : Subfield K} {m d m₀ d₀ : ℕ} {mode₀ : PackingMode}
+    [Decidable (m = m₀ ∧ d = d₀ ∧ PackingMode.subfieldMasks = mode₀)]
+    {E₀ : EdgeKit K p S0 m₀ d₀} (hX : mode₀ = .subfieldMasks → E₀.masks.ProductFree)
+    {hcast : m = m₀ ∧ d = d₀ ∧ PackingMode.subfieldMasks = mode₀ →
+      EdgeKit K p S0 m₀ d₀ = EdgeKit K p S0 m d}
+    {rest : Option (EdgeKit K p S0 m d)} (hrest : ∀ {E}, rest = some E → E.masks.ProductFree)
+    {E : EdgeKit K p S0 m d}
+    (hE : (if h : m = m₀ ∧ d = d₀ ∧ PackingMode.subfieldMasks = mode₀ then
+      some (cast (hcast h) E₀) else rest) = some E) :
+    E.masks.ProductFree := by
+  split at hE
+  · rename_i h
+    obtain ⟨rfl, rfl, hm⟩ := h
+    cases hE
+    rw [cast_eq]
+    exact hX hm.symm
+  · exact hrest hE
+
+/-- **The packing facts' characteristic is the field's** (`ringChar`): a finite field has no
+characteristic zero, so its exponential characteristic is its characteristic. -/
+theorem FieldInterp.Packing.ringChar_eq {F : FieldInterp} (Pk : F.Packing) :
+    ringChar F.K = Pk.p := by
+  have h := Pk.expChar
+  generalize Pk.p = p at h ⊢
+  cases h with
+  | zero =>
+    haveI : CharP F.K (ringChar F.K) := ringChar.of_eq rfl
+    exact absurd ringChar.eq_zero (CharP.char_ne_zero_of_finite F.K (ringChar F.K))
+  | prime _ => exact ringChar.eq F.K p
 
 /-- **`F_{p^n}` is `K`** (`fixedField_eq_top` at `card_eq`). -/
 theorem FieldInterp.Packing.top_eq {F : FieldInterp} (Pk : F.Packing) :
@@ -131,11 +173,10 @@ inductive LigeroCert.Masking (block N : ℕ) where
   /-- The mask test. -/
   | split
 
-/-- **The exported masking kind** of a certified masking: `.listRadius` for untested masks,
-`.split` for the mask test. -/
-def LigeroCert.Masking.kind {block N : ℕ} : LigeroCert.Masking block N → Export.MaskingKind
-  | .untested .. => .listRadius
-  | .split => .split
+/-- **A certified masking is the mask test.** -/
+def LigeroCert.Masking.isSplit {block N : ℕ} : LigeroCert.Masking block N → Bool
+  | .untested .. => false
+  | .split => true
 
 /-- **The covering condition of a certified masking** at `t` queried columns: none for untested
 masks, `2t ≤ block` for the mask test. -/
@@ -149,7 +190,7 @@ instance {block N : ℕ} (t : ℕ) (M : LigeroCert.Masking block N) : Decidable 
 /-- **A certified Ligero shape**: the Ligero numbers, the agreement threshold and the exceptional
 count of the low-degree test, its line certificate (`line`, a fact about the code for every field
 of evaluation, proved once per shape), and the masking of the responses with its code parameters
-(`masking`). -/
+(`masking`), at Ligero's shape rule (`rule_ligero`). -/
 structure LigeroCert where
   /-- The Ligero numbers. -/
   Sh : Ligero.Relative.Shape
@@ -162,6 +203,9 @@ structure LigeroCert where
     Ligero.MaskTest.Pieces.Parameters C agree exceptions
   /-- The masking of the responses. -/
   masking : LigeroCert.Masking Sh.block Sh.N
+  /-- The shape has Ligero's rule of the block and the first opened column, at which the
+  certificate's numbers (`nums`) give its block and code length. -/
+  rule_ligero : Sh.rule = .ligero := by rfl
 
 /-- **The layout facts of a Ligero shape** at the size `q` of the point domain, with the covering
 condition of its masking, as a test. -/
@@ -174,36 +218,36 @@ theorem LigeroCert.valid_of_validB {c : LigeroCert} {q : ℕ} (h : c.validB q = 
     TreeLayout.Valid c.Sh q := by
   simp only [validB, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, -⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
+  exact ⟨h1, h2, h3, h4, (Ligero.Relative.Shape.rateOk_iff_of_ligero c.rule_ligero).mpr h5, h6,
+    h7⟩
 
 theorem LigeroCert.covers_of_validB {c : LigeroCert} {q : ℕ} (h : c.validB q = true) :
     c.masking.Covers c.Sh.nreq := by
   simp only [validB, Bool.and_eq_true, decide_eq_true_eq] at h
   exact h.2
 
-/-- **The plan's Ligero numbers and masking are the certificate's** (`.listRadius` for untested
-masks, `.split` for the mask test, `Masking.kind`). -/
-def LigeroCert.matchesB (c : LigeroCert) (lg : Export.Ligero) : Bool :=
-  lg.masking == c.masking.kind && lg.rate == c.Sh.rate && lg.blockEnc == c.Sh.blockEnc &&
-    lg.t == c.Sh.nreq && lg.r == c.Sh.r && lg.N == c.Sh.N && lg.k == c.Sh.block &&
-    lg.ldtReps == c.Sh.nrep
-
 /-- **The numbers of a certified Ligero shape** (`TableauNums`): its Ligero numbers, whether its
 masking is the mask test, its agreement threshold and exceptional count. -/
 def LigeroCert.nums (c : LigeroCert) : TableauNums :=
-  ⟨c.Sh.rate, c.Sh.nreq, c.Sh.blockEnc, c.Sh.nrep, c.Sh.r, c.masking.kind == .split, c.agree,
+  ⟨c.Sh.rate, c.Sh.nreq, c.Sh.blockEnc, c.Sh.nrep, c.Sh.r, c.masking.isSplit, c.agree,
     c.exceptions⟩
+
+/-- **The numbers' block is the shape's** (Ligero's rule, `rule_ligero`). -/
+theorem LigeroCert.nums_block (c : LigeroCert) : c.nums.block = c.Sh.block :=
+  (Ligero.Relative.Shape.block_of_ligero c.Sh c.rule_ligero).symm
+
+/-- **The numbers' code length is the shape's** (Ligero's rule, `rule_ligero`). -/
+theorem LigeroCert.nums_N (c : LigeroCert) : c.nums.N = c.Sh.N := by
+  rw [Ligero.Relative.Shape.N, Ligero.Relative.Shape.dblock_of_ligero c.Sh c.rule_ligero,
+    ← c.nums_block]
+  rfl
 
 /-- **`validB` reads the numbers only.** -/
 theorem LigeroCert.validB_eq_nums (c : LigeroCert) (q : ℕ) : c.validB q = c.nums.validB q := by
-  obtain ⟨Sh, agree, exceptions, line, masking⟩ := c
-  cases masking <;> rfl
-
-/-- **`matchesB` reads the numbers only.** -/
-theorem LigeroCert.matchesB_eq_nums (c : LigeroCert) (lg : Export.Ligero) :
-    c.matchesB lg = c.nums.matchesB lg := by
-  obtain ⟨Sh, agree, exceptions, line, masking⟩ := c
-  cases masking <;> rfl
+  obtain ⟨⟨rate, nreq, blockEnc, nrep, r, rule⟩, agree, exceptions, line, masking, hrule⟩ := c
+  cases rule
+  · cases masking <;> rfl
+  · exact absurd hrule Ligero.Relative.ShapeRule.noConfusion
 
 /-- **The tree layout's masking** of a certified shape at a code of the shape: untested masks with
 the line certificate and the list hypotheses, or the mask test with the line certificate. -/
@@ -289,6 +333,17 @@ def numbers (c : LigeroCert) (hv : c.validB Pk.q = true) :
   points_mem := Pk.points_mem
   masking := c.treeMasking _ rfl
   covers := c.covers_treeMasking _ rfl (LigeroCert.covers_of_validB hv)
+  rule_ligero := c.rule_ligero
+
+/-- **The evaluation test's numbers on the tree layout** at evaluation numbers that fit the field's
+point domain (`EvalNums.Fits`), at the field's points (`PolyTest.Eval.LayoutNumbers`). -/
+def evalNumbers (n : EvalNums) (h : n.Fits Pk.q) : PolyTest.Eval.LayoutNumbers F.K Pk.S0 where
+  n := n
+  valid := h.valid
+  q := Pk.q
+  enc_le := h.enc_le
+  points := Pk.points
+  points_mem := Pk.points_mem
 
 /-- **The round bounds of the tree layout's Ligero numbers** are the certificate's fractions
 (`LigeroCert.bounds_treeMasking`). -/

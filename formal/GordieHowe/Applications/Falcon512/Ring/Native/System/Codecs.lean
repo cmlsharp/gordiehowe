@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Applications.Falcon512.Ring.Native.System.Scheme
 public import GordieHowe.SPBCS.Format.ListCodec
-public import GordieHowe.Applications.Ring.StmtCodec
+public import GordieHowe.Applications.Ring.Instance.StmtCodec
 public import GordieHowe.ProofSystem.Program.Transcript.Format
 
 @[expose] public section

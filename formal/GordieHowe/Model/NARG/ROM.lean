@@ -206,8 +206,14 @@ abbrev queryAlg (r : 𝒢.Coins) : GordieHowe.ROM.Alg A B (Cl × Z) t :=
   (𝒢.alg r).toAlg t
 
 /-- **The extraction run's algorithm** at the coins `r`: `𝒢`'s queries, then the verifier's `kq`
-queries on its claim. -/
-noncomputable abbrev extAlg (r : 𝒢.Coins) : GordieHowe.ROM.Alg A B Cl (t + V.kq) :=
+queries on its claim.
+
+Running time: `𝒢`'s algorithm at `r` in its `t`-query form, its output projected to the claim, then
+the `V.kq` queries of the verifier's expansion, each computed from the claim and the earlier answers
+(`ROM.Alg.append`, its paragraph: the claim is read from `𝒢`'s output at each of the `V.kq`
+queries and once more for the output, `V.kq + 1` evaluations). The bound `t + V.kq` is the result
+type's (`ROM.Alg`). The local computation is argued here, not proved in Lean. -/
+abbrev extAlg (r : 𝒢.Coins) : GordieHowe.ROM.Alg A B Cl (t + V.kq) :=
   ((𝒢.queryAlg r).mapOut Prod.fst).append V.expansion V.kq
 
 /-- **`𝒢`'s output read from the answers** of the extraction run. -/

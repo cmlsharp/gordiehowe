@@ -9,6 +9,8 @@
 // mdoc_hash.h):
 //
 //   match_windows(s, H, name, text, offsets, windows) -> delta
+//   match_windows_at(s, H, name, text, offsets, windows[, probes])
+//                                         -> delta and the windows' positions
 //   window_bytes(s, H, name, text, offsets, w, at, len)  -> Bit [len * 8]
 //   keyed_window(s, H, windows, name, text, offsets, key, len)
 //                                                        -> Bit [len * 8]
@@ -137,6 +139,21 @@ typename F::Elt power(const F &f, const typename F::Elt &alpha, uint64_t e) {
 // Window w's offset in OFFSETS.
 inline uint64_t offset(const std::vector<uint8_t> &off, size_t w) {
   return uint64_t(off.at(2 * w)) | (uint64_t(off.at(2 * w + 1)) << 8);
+}
+
+// Per text byte first + i, i < COUNT, whether a window covers it: 1 or 0,
+// for the windows of lengths LENS at the offsets OFF, with no branch on
+// an offset.
+inline std::vector<uint64_t> window_marks(const std::vector<uint8_t> &off,
+                                          const std::vector<size_t> &lens,
+                                          size_t count) {
+  std::vector<uint64_t> out(count, 0);
+  for (size_t w = 0; w < lens.size(); ++w) {
+    const uint64_t k = offset(off, w);
+    for (size_t i = 0; i < count; ++i)
+      out[i] |= ct::lt(i, k + lens[w]) & (ct::lt(i, k) ^ 1);
+  }
+  return out;
 }
 
 // Positions and byte values (above): g^i and sum_t beta_t b_t in
@@ -277,15 +294,53 @@ Ref<F, Bit, Committed> keyed_window(const Scope &s, Domain<F> &H,
   return value;
 }
 
-// The windows WINDOWS lie in TEXT at the offsets OFFSETS (above). Returns
-// the multiset equality's challenge.
+// What match_windows_at returns: the multiset equality's challenge, the
+// windows' positions z_w (NAME.kappa, Subfield [W]), their lengths and the
+// text's range [first, end).
+template <class F>
+struct WindowMatch {
+  Ref<F, Field, Public> delta;
+  Ref<F, Subfield<>, Committed> kappa;
+  std::vector<size_t> lens;
+  size_t first = 0, end = 0;
+};
+
+// Single bytes of a text read at committed positions, as further records
+// of a window match (match_windows_at's PROBES): probe j reads the byte
+// whose bits are BYTES[8 j ..] at the position AT[j] (pos(i) of text byte
+// i, as a window's z_w) when ACTIVE[j] is 1, and nothing otherwise. With
+// probes the caller commits the multiset equality's activity flags itself,
+// TEXT_ACTIVE (a Bit per text byte of [first, end)): the bytes the windows
+// cover (windows_internal::window_marks) and the bytes the active probes
+// read.
+//
+// The records: an active probe's is (AT_j, its byte, 1), which the
+// equality matches to the text record of that position, so the byte is
+// the text's there, inside the message, and no window or other probe
+// covers it. An inactive probe's is the constant parking record j,
+// (pos(end + j), 0xff, 1), which the match adds to the text's side, active
+// when probe j is not. An active probe whose position is another probe's
+// parking record reads 0xff there, and leaves that probe no record.
+template <class F>
+struct ByteProbes {
+  Ref<F, Subfield<>, Committed> at;
+  Ref<F, Bit, Committed> bytes;
+  Ref<F, Bit, Committed> active;
+  Ref<F, Bit, Committed> text_active;
+  size_t size() const { return active.n; }
+};
+
+// The windows WINDOWS lie in TEXT at the offsets OFFSETS (above), and the
+// active PROBES, when given, read their bytes. Returns the multiset
+// equality's challenge and the windows' positions.
 template <class F, class Off>
-Ref<F, Field, Public> match_windows(const Scope &s,
-                                    Domain<F> &H,
-                                    const std::string &name,
-                                    const WindowText<F> &text,
-                                    const Off &offsets,
-                                    const std::vector<Window<F>> &windows) {
+WindowMatch<F> match_windows_at(const Scope &s,
+                                Domain<F> &H,
+                                const std::string &name,
+                                const WindowText<F> &text,
+                                const Off &offsets,
+                                const std::vector<Window<F>> &windows,
+                                const ByteProbes<F> *probes = nullptr) {
   using Elt = typename F::Elt;
   namespace wi = windows_internal;
   const std::string what = "match_windows '" + s.scoped(name) + "'";
@@ -324,24 +379,42 @@ Ref<F, Field, Public> match_windows(const Scope &s,
           out[w] = enc.position(first + wi::offset(off, w));
         return out;
       });
-  // a_i: byte first + i lies in a window.
+  // a_i: byte first + i lies in a window, or is read by an active probe
+  // (then the probes' own cell).
   const F *pf = &f;
-  const auto active = s[H].priv(
-      Bit{}, name + ".active", Shape(end - first),
-      depends_on(offsets), [pf, lens, first, end](const std::vector<uint8_t> &off) {
-        std::vector<Elt> out(end - first);
-        for (size_t i = 0; i < out.size(); ++i) {
-          uint64_t a = 0;
-          for (size_t w = 0; w < lens.size(); ++w) {
-            const uint64_t k = wi::offset(off, w);
-            a |= (ct::lt(i, k + lens[w]) & (ct::lt(i, k) ^ 1));
-          }
-          out[i] = ct::bit_elt(*pf, a);
-        }
-        return out;
-      });
+  const size_t m = probes != nullptr ? probes->size() : 0;
+  if (m != 0) {
+    if (probes->at.n != m || probes->bytes.n != 8 * m ||
+        probes->text_active.n != end - first)
+      fail(what + ": the probes' shapes");
+    if constexpr (F::kCharacteristicTwo) {
+      if (end + m > 65535) fail(what + ": positions wrap in GF(2^16)^*");
+    } else {
+      if (Bound(end + m) >= field_characteristic(f))
+        fail(what + ": positions wrap modulo the characteristic");
+    }
+  }
+  const Ref<F, Bit, Committed> active =
+      m != 0 ? probes->text_active
+             : s[H].priv(Bit{}, name + ".active", Shape(end - first),
+                         depends_on(offsets),
+                         [pf, lens, first,
+                          end](const std::vector<uint8_t> &off) {
+                           const std::vector<uint64_t> a =
+                               wi::window_marks(off, lens, end - first);
+                           std::vector<Elt> out(end - first);
+                           for (size_t i = 0; i < out.size(); ++i)
+                             out[i] = ct::bit_elt(*pf, a[i]);
+                           return out;
+                         });
+  // The parking records of inactive probes: m constant records past the
+  // text's range, of a byte value (0xff) that is no item's head.
+  const std::vector<Elt> park_at = enc.positions(end, end + m);
+  const std::vector<Elt> park_byte =
+      enc.byte_values(std::vector<uint8_t>(m, 0xff));
 
   lib::permutation::Records<F, 3> left(H), right(H);
+  Expr<F, Bit> left_active = active;
   {
     const auto bytes = text.bytes.slice(8 * first, 8 * end)
                            .named(s.scoped(name + ".text"));
@@ -349,6 +422,12 @@ Ref<F, Field, Public> match_windows(const Scope &s,
                            .named(s.scoped(name + ".in_text"));
     left.push(H.constant(enc.positions(first, end)), enc.bytes(H, bytes),
               flags);
+    if (m != 0) {
+      // Parking record j is active when probe j is not.
+      left.push(H.constant(park_at), H.constant(park_byte), 1);
+      left_active =
+          left_active.concat(Expr<F, Bit>(~Expr<F, Bit>(probes->active)));
+    }
   }
   std::vector<std::string> kappa_names;
   for (size_t w = 0; w < W; ++w) {
@@ -366,8 +445,17 @@ Ref<F, Field, Public> match_windows(const Scope &s,
       j0 += L;
     }
   }
-  const auto m = lib::permutation::assert_filtered_multiset_equal(
-      s, H, name, left, active, right);
+  if (m != 0) {
+    // Probe j's record: (AT_j, its byte, 1) when active, else parking
+    // record j.
+    const Expr<F, Bit> on = probes->active;
+    const Expr<F> at = on.mux(Expr<F>(probes->at), H.constant(park_at));
+    const Expr<F> byte =
+        on.mux(enc.bytes(H, probes->bytes), H.constant(park_byte));
+    right.push(at, byte, 1);
+  }
+  const auto eq = lib::permutation::assert_filtered_multiset_equal(
+      s, H, name, left, left_active, right);
   // The plan export: the windows as the multiset equality checks them.
   // Window w starts at byte first + k_w, in [first, end - L_w] (the text
   // records cover [first, end)); positions are powers of g in GF(2^16)^* in
@@ -390,10 +478,20 @@ Ref<F, Field, Public> match_windows(const Scope &s,
     }
     rec.message_records = left.size();
     rec.window_records = right.size();
-    rec.challenge = m.delta.name();
+    rec.challenge = eq.delta.name();
     s.note("filtered-permutation", name, std::move(rec));
   }
-  return m.delta;
+  return WindowMatch<F>{eq.delta, kappa, lens, first, end};
+}
+// The same, returning the multiset equality's challenge alone.
+template <class F, class Off>
+Ref<F, Field, Public> match_windows(const Scope &s,
+                                    Domain<F> &H,
+                                    const std::string &name,
+                                    const WindowText<F> &text,
+                                    const Off &offsets,
+                                    const std::vector<Window<F>> &windows) {
+  return match_windows_at(s, H, name, text, offsets, windows).delta;
 }
 
 }  // namespace proofs::gordiehowe::lib::windows

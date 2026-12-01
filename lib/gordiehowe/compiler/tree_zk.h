@@ -86,6 +86,7 @@
 #include "util/prover_profile.h"
 #include "zk/zk_common.h"
 #include "zk/zk_proof.h"
+#include "zk/zk_single_hand.h"
 
 namespace proofs::gordiehowe::compiler {
 
@@ -97,10 +98,19 @@ namespace proofs::gordiehowe::compiler {
 // which a test sets through CompiledDomainBase::tree_test_hooks.
 // ZERO_INPUTS, when set, lists circuit inputs whose coefficient in the GKR
 // input row is zero (a valid row when their values are zero); STAGE_DRAWS,
-// when set, receives each stage's number of weights.
+// when set, receives each stage's number of weights. A cheating prover
+// under the Frobenius response (TreeRows::frobenius): WRONG_CHAIN, when not
+// SIZE_MAX, is the squaring-chain relation (TreeLayout::chain_relations)
+// whose committed square is changed; WRONG_RESPONSE changes the response
+// before it is absorbed (the first response row fails); WRONG_SQUARE
+// changes the committed square b of the mask r (only the second response
+// row fails).
 struct TreeTestHooks {
   const std::vector<size_t> *zero_inputs = nullptr;
   std::vector<size_t> *stage_draws = nullptr;
+  size_t wrong_chain = SIZE_MAX;
+  bool wrong_response = false;
+  bool wrong_square = false;
 };
 
 // The rows a domain adds after GKR (affine rows and batch rows), over L.
@@ -180,7 +190,12 @@ class TreeLayout {
   size_t nflat = 0;                     // flat coordinates
   size_t nw = 0;                        // committed size
   int bits = -1;                        // the bit node, if any
-  size_t nquad = 0;                     // chain-stage quadratic constraints
+  size_t nquad = 0;                     // the squaring chains' relations
+  // The Frobenius response's cells (root own, after the squaring chains'):
+  // r at FROB_L and b, an honest prover's r^2, after it; kNone without the
+  // response.
+  size_t frob_L = kNone;
+  bool frobenius() const { return frob_L != kNone; }
   // A composed bit view of one word: its first bit group, and its virtual
   // coordinates. PATH holds the nodes from the bit node's parent up to
   // below the word's node; AT[m] is the L position of the word's first
@@ -196,9 +211,11 @@ class TreeLayout {
   std::vector<View> views;
   std::map<size_t, ComposedBits<F>> bases;  // per composed word degree
 
+  // FROBENIUS: the squaring chains are checked by the Frobenius response
+  // (TreeRows::frobenius), whose two cells the root then owns.
   TreeLayout(const F &f, const PackingTree &t, const TreeInputs &in,
              size_t ninputs, size_t npub, size_t gkr_pads, size_t w,
-             bool unpacked_s0 = false)
+             bool unpacked_s0 = false, bool frobenius = false)
       : tree(&t) {
     const size_t N = t.nodes.size();
     flat.assign(N, false);
@@ -268,6 +285,10 @@ class TreeLayout {
         at += stages[size_t(x)].mask_cells();
         nquad += stages[size_t(x)].chain_cells();
       }
+    if (frobenius && nquad > 0) {
+      frob_L = at;
+      at += 2;
+    }
     own = at;
     // Prefix: the root children's subfield masks first, then the others.
     prefix_L = at;
@@ -413,6 +434,23 @@ class TreeLayout {
     nw = cw + own;
     region[0].off = 0;
     region[0].n = own;
+  }
+
+  // The squaring chains' relations y = x^2 as pairs of L positions (x, y),
+  // stage by stage bottom-up: s_{k,j} = s_{k,j-1}^2 with s_{k,0} = sigma_k.
+  std::vector<std::pair<size_t, size_t>> chain_relations() const {
+    std::vector<std::pair<size_t, size_t>> out;
+    for (int x : tree->bottom_up()) {
+      const auto &st = stages[size_t(x)];
+      if (!st.squaring_chain()) continue;
+      const size_t base = mask_L[size_t(x)];
+      for (size_t k = 1; k < st.d; ++k)
+        for (size_t j = 1; j <= st.squarings(k); ++j)
+          out.push_back(
+              {base + (j == 1 ? st.sigma(k) : st.chain_cell(k, j - 1)),
+               base + st.chain_cell(k, j)});
+    }
+    return out;
   }
 
   // The tree node an L position lies in (0: root own or prefix).
@@ -1076,6 +1114,75 @@ class TreeRows {
     return true;
   }
 
+  // The Frobenius response (DomainProfile::product_free), after every
+  // stage, the root's included: one check of every squaring-chain relation
+  // y_i = x_i^2 of the layout, in place of a quadratic constraint each.
+  // With r and b the response's committed cells (b an honest prover's
+  // r^2, under no constraint), the verifier draws delta_i, the prover
+  // sends RESP = r + sum_i delta_i x_i (from VALS), and two rows go to the
+  // opening test as linear rows of their own after the root's, over the
+  // committed cells (the chain cells, r and b are root-own: TreeLayout's
+  // mask_L and frob_L), their right-hand sides appended to B:
+  //     r + sum_i delta_i x_i = RESP,
+  //     b + sum_i delta_i^2 y_i = RESP^2.
+  // The rows' coefficients enter the opening test's combination through
+  // frobenius_accumulate (dense, like the root's), not as sparse terms.
+  // In characteristic 2 the first gives RESP^2 = r^2 + sum_i delta_i^2
+  // x_i^2, so the second says (r^2 - b) + sum_i delta_i^2 (x_i^2 - y_i) =
+  // 0: an affine condition on the delta_i^2, which a wrong chain passes
+  // for a fraction 1/|K| of the challenges (the committed values are fixed
+  // before them, and squaring permutes K). RESP is masked by r.
+  struct FrobeniusRows {
+    std::vector<std::pair<size_t, size_t>> rel;  // chain_relations()
+    std::vector<Elt> delta;
+  };
+  template <class Hash>
+  FrobeniusRows frobenius(BasicTranscript<Hash> &ts,
+                          const std::vector<Elt> *vals, Elt &resp,
+                          std::vector<Elt> &b) const {
+    static_assert(F::kCharacteristicTwo,
+                  "the Frobenius response checks squarings in "
+                  "characteristic 2");
+    check(l_.frobenius(), "a Frobenius response without its cells");
+    FrobeniusRows fr{l_.chain_relations(), {}};
+    const auto &rel = fr.rel;
+    check(l_.frob_L + 1 < l_.own, "the Frobenius response's cells are root-own");
+    for (const auto &[x, y] : rel)
+      check(x < l_.own && y < l_.own, "the squaring chains' cells are root-own");
+    static const char label[] = "gordiehowe.frobenius";
+    ts.write(reinterpret_cast<const uint8_t *>(label), sizeof(label) - 1);
+    ts.extend_point_budget_for(rel.size(), f_);
+    fr.delta.resize(rel.size());
+    auto &delta = fr.delta;
+    for (auto &d : delta) d = ts.elt(f_);
+    if (vals != nullptr) {
+      resp = (*vals)[l_.frob_L];
+      for (size_t i = 0; i < rel.size(); ++i)
+        f_.add(resp, f_.mulf(delta[i], (*vals)[rel[i].first]));
+      if (l_.test_hooks.wrong_response) f_.add(resp, f_.one());
+    }
+    ts.write(resp, f_);
+    b.push_back(resp);
+    b.push_back(f_.mulf(resp, resp));
+    return fr;
+  }
+
+  // The Frobenius response's two rows (FR, from frobenius) combined with
+  // the opening test's ALPHA[0] and ALPHA[1], added to OUT over the
+  // committed cells: ALPHA[0] (r + sum_i delta_i x_i) + ALPHA[1] (b + sum_i
+  // delta_i^2 y_i).
+  void frobenius_accumulate(const FrobeniusRows &fr, Elt *out,
+                            const Elt *alpha) const {
+    const Elt a0 = alpha[0], a1 = alpha[1];
+    f_.add(out[l_.committed(l_.frob_L)], a0);
+    f_.add(out[l_.committed(l_.frob_L + 1)], a1);
+    for (size_t i = 0; i < fr.rel.size(); ++i) {
+      const Elt &d = fr.delta[i];
+      f_.add(out[l_.committed(fr.rel[i].first)], f_.mulf(a0, d));
+      f_.add(out[l_.committed(fr.rel[i].second)], f_.mulf(a1, f_.mulf(d, d)));
+    }
+  }
+
   // The root: every row combined with fresh challenges, then each root
   // child's measurements; the Ligero rows' right-hand sides and their
   // accumulator. The prover passes the committed vector W.
@@ -1694,6 +1801,23 @@ class TreeRows {
   std::deque<Coefs> coefs_;
 };
 
+// The front end's form (DomainProfile::single_hand, ::product_free):
+//   single_hand   GKR is the single-hand sumcheck with a linear terminal
+//                 (sumcheck/single_hand.h): 2 logw + 4 pads per layer and
+//                 no product constraint;
+//   product_free  no constraint of the domain is a product.
+struct FrontEnd {
+  bool single_hand = false;
+  bool product_free = false;
+};
+
+// The pads of a circuit's GKR in the form FE.
+template <class F>
+size_t gkr_pad_size(const Circuit<F> &c, const FrontEnd &fe) {
+  return fe.single_hand ? SingleHand<F>::pad_size(c)
+                        : ZkCommon<F>::pad_size(c);
+}
+
 // One domain's circuit, layout and Ligero parameters, shared by its prover
 // and verifier.
 template <class F, class Hash>
@@ -1710,17 +1834,42 @@ struct TreePlan {
   // Whether the domain runs GKR; without it the circuit has no layers and
   // no input row is proved.
   bool gkr = true;
+  // The front end's form, and with the single-hand sumcheck the circuit's
+  // decoded terms.
+  FrontEnd fe;
+  std::unique_ptr<typename SingleHand<F>::Index> single;
+  // A second GKR instance of the domain (the circuit of a link in the
+  // exponent on its binary domain, link.h), whose rows follow the first
+  // instance's and precede the domain's own rows after GKR: SECOND_LAYERS
+  // layer rows, which read the root's pads, and one input row, which reads
+  // the nodes SECOND_INPUT (bit i: node i) beside them. Set before route.
+  bool second = false;
+  size_t second_layers = 0;
+  uint64_t second_input = 0;
 
   TreePlan(const F &f, const Circuit<F> &circ, const PackingTree &t,
            TreeInputs inputs, size_t r, size_t queries, size_t be,
-           LigeroMode mode = {}, bool unpacked_s0 = false, bool with_gkr = true)
+           LigeroMode mode = {}, bool unpacked_s0 = false, bool with_gkr = true,
+           FrontEnd front = {})
       : c(&circ), tree(&t), in(std::move(inputs)), rate(r), nreq(queries),
-        gkr(with_gkr) {
+        gkr(with_gkr), fe(front) {
     check(gkr || circ.nl == 0, "a domain without GKR has a layerless circuit");
-    const size_t gkr_pads = ZkCommon<F>::pad_size(circ);
+    if (fe.single_hand && gkr) {
+      // A circuit of a provisional pass has its layers' shapes and no
+      // terms: its plan proves nothing.
+      bool terms = true;
+      for (const auto &layer : circ.l) terms = terms && layer.quad != nullptr;
+      if (terms) single = SingleHand<F>::index(circ, f);
+    }
+    const size_t gkr_pads = gkr_pad_size(circ, fe);
     TreeLayout<F> unaligned(f, t, in, circ.ninputs, circ.npub_in, gkr_pads, 0,
-                            unpacked_s0);
-    nq = circ.nl + unaligned.nquad + circ.input_products.size();
+                            unpacked_s0, fe.product_free);
+    // Quadratic constraints: one per layer (none with the single-hand
+    // sumcheck), the squaring chains (none under the Frobenius response),
+    // the input products.
+    const size_t layer_products = fe.single_hand ? 0 : circ.nl;
+    const size_t chain_products = unaligned.frobenius() ? 0 : unaligned.nquad;
+    nq = layer_products + chain_products + circ.input_products.size();
     auto mk = [&](size_t nw, size_t b) {
       return b == 0 ? LigeroParam<F, Hash>(nw, nq, rate, nreq, mode)
                     : LigeroParam<F, Hash>(nw, nq, rate, nreq, b, mode);
@@ -1729,12 +1878,12 @@ struct TreePlan {
       param = std::make_unique<LigeroParam<F, Hash>>(mk(unaligned.nw, be));
       layout = std::make_unique<TreeLayout<F>>(f, t, in, circ.ninputs,
                                                circ.npub_in, gkr_pads, 0,
-                                               unpacked_s0);
+                                               unpacked_s0, fe.product_free);
     } else {
       const auto p0 = mk(unaligned.nw, be);
       layout = std::make_unique<TreeLayout<F>>(f, t, in, circ.ninputs,
                                                circ.npub_in, gkr_pads, p0.w,
-                                               unpacked_s0);
+                                               unpacked_s0, fe.product_free);
       param = std::make_unique<LigeroParam<F, Hash>>(mk(layout->nw, p0.block_enc));
     }
     block_enc = param->block_enc;
@@ -1742,18 +1891,11 @@ struct TreePlan {
     // products.
     const TreeLayout<F> &l = *layout;
     std::vector<LigeroQuadraticConstraint> q(nq);
-    ZkCommon<F>::setup_lqc(circ, q, l.pad_L);
-    size_t at = circ.nl;
-    for (int x : t.bottom_up()) {
-      const auto &st = l.stages[size_t(x)];
-      if (!st.squaring_chain()) continue;
-      const size_t base = l.mask_L[size_t(x)];
-      for (size_t k = 1; k < st.d; ++k)
-        for (size_t j = 1; j <= st.squarings(k); ++j) {
-          const size_t x0 = base + (j == 1 ? st.sigma(k) : st.chain_cell(k, j - 1));
-          q.at(at++) = {x0, x0, base + st.chain_cell(k, j)};
-        }
-    }
+    if (!fe.single_hand) ZkCommon<F>::setup_lqc(circ, q, l.pad_L);
+    size_t at = layer_products;
+    if (!l.frobenius())
+      for (const auto &[x0, y0] : l.chain_relations())
+        q.at(at++) = {x0, x0, y0};
     for (const auto &p : circ.input_products) {
       for (size_t i : p)
         check(i >= circ.npub_in && l.input_L.at(i) != TreeLayout<F>::kNone &&
@@ -1790,6 +1932,10 @@ struct TreePlan {
       if (l.bits >= 0) input |= uint64_t(1) << l.bits;
       live.push_back(input);
     }
+    if (second) {
+      live.insert(live.end(), second_layers, uint64_t(1));
+      live.push_back(second_input | uint64_t(1));
+    }
     live.insert(live.end(), extra_nodes.begin(), extra_nodes.end());
     routed.assign(tree->nodes.size(), 0);
     for (int x : tree->inner()) {
@@ -1815,33 +1961,53 @@ struct TreePlan {
   // The points whose stream a proof over this plan extends, in transcript
   // order, with the row slots each is extended by, after EXTRA rows of the
   // domain's own: the slots start at the GKR rows (one per layer), the
-  // input row (both absent without GKR) and EXTRA; a stage that combines
+  // input row (both absent without GKR), a second instance's rows
+  // (SECOND) and EXTRA; a stage that combines
   // rows (two or more routed, ROUTED) draws one weight per routed slot, and every stage replaces its
   // first by the remainder and d measurement rows (d more slots); the root
-  // draws one weight per slot; Ligero's linear test, one per row (the
-  // root's measurements and its combined row, or every slot when the root
-  // has no children).
+  // draws one weight per slot; the Frobenius response, after the root, one
+  // per squaring-chain relation; Ligero's linear test, one per row (the
+  // root's measurements, its combined row and the Frobenius response's two
+  // rows, or every slot when the root has no children).
+  // Under the polynomial opening test the first point is its batching
+  // challenge (ligero.batch, on the main transcript after the roots), which
+  // draws POLY_S + 1 elements per batched row and repetition.
   std::vector<std::pair<std::string, size_t>> stream_rows(size_t extra) const {
     std::vector<std::pair<std::string, size_t>> out;
-    size_t slots = c->nl + (gkr ? 1 : 0) + extra;
+    if (param->mode.polynomial())
+      out.push_back({"ligero.batch", param->mode.ldt_reps * param->nldt *
+                                         (param->mode.poly_s + 1)});
+    size_t slots =
+        c->nl + (gkr ? 1 : 0) + (second ? second_layers + 1 : 0) + extra;
     for (int x : tree->inner()) {
       if (routed.at(size_t(x)) > 1)
         out.push_back({"stage:" + std::to_string(x), slots});
       slots += layout->stages[size_t(x)].d;
     }
+    // The evaluation test (LigeroMode::poly_evaluation) draws gamma, one
+    // element per witness row (LigeroParam::ngamma), with alphal; its rho
+    // and rounds' challenges are points of one element.
+    const size_t with_alphal = param->ngamma();
+    // The Frobenius response, after the root: one challenge per
+    // squaring-chain relation, and two rows of the linear test of their
+    // own.
+    const size_t frob = layout->frobenius() ? 2 : 0;
     if (tree->nodes[0].children.empty()) {
-      out.push_back({"ligero.alphal", slots});
+      check(frob == 0, "a Frobenius response without a packing stage");
+      out.push_back({"ligero.alphal", slots + with_alphal});
     } else {
       out.push_back({"root", slots});
-      out.push_back({"ligero.alphal", root_m() + 1});
+      if (frob != 0) out.push_back({"frobenius", layout->nquad});
+      out.push_back({"ligero.alphal", root_m() + 1 + frob + with_alphal});
     }
     return out;
   }
   size_t prefix_rows() const {
     return param->w ? layout->prefix_padded / param->w : 0;
   }
+  // The stages' measurements below the root, then the Frobenius response.
   size_t packed_m() const {
-    size_t n = 0;
+    size_t n = layout->frobenius() ? 1 : 0;
     for (int x : tree->inner()) n += layout->stages[size_t(x)].d;
     return n;
   }
@@ -1913,6 +2079,126 @@ void gkr_rows(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
   rows.run_begin = plan.in.run_begin;
   rows.rows.push_back(std::move(row));
   rows.order.push_back({false, rows.rows.size() - 1});
+}
+
+// The step of a link in the exponent (link.h) after its odd domain's
+// single-hand sumcheck: the circuit's inputs [BEGIN, BEGIN + N), which
+// the domain does not commit (they lie among the circuit's public inputs,
+// with no public value), the L position MASK_L of the mask R, and RUN,
+// which on the transcript after the sumcheck and the inputs' weights w_s
+// draws eta, absorbs the prover's message mu = eta <w_s, s> + R and the
+// rest of the link's messages, and returns (eta, mu). The input row is
+// then eta <w_u, u> + eta <w_pads, pads> - R = eta known - mu.
+template <class F, class Hash>
+struct LinkStep {
+  using Elt = typename F::Elt;
+  size_t begin = 0, n = 0;
+  size_t mask_L = 0;
+  std::function<std::pair<Elt, Elt>(BasicTranscript<Hash> &,
+                                    const std::vector<Elt> &)>
+      run;
+};
+
+// The rows of the single-hand sumcheck (zk_single_hand.h) and the input
+// row over L, on the messages MSG. The input row's weights are dense: every
+// private input, the packed bits among them, is a term at its L position
+// (the bit node's stage forms them as it does any row's). AUX: the prover's
+// input weights.
+template <class F, class Hash>
+void gkr_rows_single(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
+                     const std::vector<typename F::Elt> &msg,
+                     const std::vector<typename F::Elt> *aux,
+                     BasicTranscript<Hash> &ts, TreeRows<F> &rows,
+                     const F &f, const LinkStep<F, Hash> *link = nullptr) {
+  using Llc = LigeroLinearConstraint<F>;
+  const Circuit<F> &c = *plan.c;
+  const TreeLayout<F> &l = *plan.layout;
+  check(plan.single != nullptr, "single-hand GKR without its index");
+  check(msg.size() == SingleHand<F>::message_size(c),
+        "single-hand GKR messages");
+  std::vector<Llc> a;
+  std::vector<typename F::Elt> b;
+  size_t ci = 0;
+  GkrTrace trace(F::kCharacteristicTwo ? "bin" : "odd");
+  std::optional<typename ZkSingleHand<F>::InputClaim> in_claim;
+  trace.step("rows.layers", 0, 0, -1, c.nl, [&] {
+    in_claim.emplace(ZkSingleHand<F>::constraints(
+        c, *plan.single, msg.data(), aux, a, b, ts, l.pad_L, f, ci));
+    rows.add_sparse(a, b, 0);
+  });
+  const auto &in = *in_claim;
+  check(in.weights.size() >= c.ninputs, "single-hand GKR input weights");
+  typename TreeRows<F>::Row row;
+  if (rows.scratch != nullptr) row.terms = rows.scratch->take_terms();
+  row.terms.reserve(c.ninputs - c.npub_in + in.pads.size());
+  typename F::Elt pub_binding = f.zero();
+  for (size_t i = 0; i < c.ninputs; ++i) {
+    auto wi = in.weights[i];
+    if (l.test_hooks.zero_inputs != nullptr)
+      for (size_t z : *l.test_hooks.zero_inputs)
+        if (z == i) wi = f.zero();
+    // A link's uncommitted inputs enter through its message.
+    if (link != nullptr && i >= link->begin && i < link->begin + link->n)
+      continue;
+    if (i < c.npub_in)
+      f.add(pub_binding, f.mulf(wi, pub.at(i)));
+    else
+      row.terms.push_back({l.input_L.at(i), wi});
+  }
+  for (const auto &[at, k] : in.pads) row.terms.push_back({at, k});
+  row.rhs = f.subf(in.known, pub_binding);
+  if (link != nullptr) {
+    check(link->begin + link->n <= c.npub_in, "a link's inputs are uncommitted");
+    const std::vector<typename F::Elt> ws(
+        in.weights.begin() + long(link->begin),
+        in.weights.begin() + long(link->begin + link->n));
+    const auto [eta, mu] = link->run(ts, ws);
+    for (auto &t : row.terms) f.mul(t.second, eta);
+    row.terms.push_back({link->mask_L, f.mone()});
+    row.rhs = f.subf(f.mulf(eta, row.rhs), mu);
+  }
+  row.eq = false;
+  rows.run_begin = plan.in.run_begin;
+  rows.rows.push_back(std::move(row));
+  rows.order.push_back({false, rows.rows.size() - 1});
+}
+
+// The rows of a second single-hand GKR instance of a domain (TreePlan::
+// second; a link's circuit, link.h) on the messages MSG: the circuit C with
+// its index IX, whose pads lie at the L positions PAD_L on (in SingleHand's
+// layout) and whose private input i lies at the L position INPUT_L[i]; PUB
+// holds its public inputs' values. The layer rows go to (A, B), rows 0 on,
+// over L; the input row is returned, its weights dense over the private
+// inputs. AUX: the prover's input weights.
+template <class F, class Hash>
+typename TreeRows<F>::Row second_gkr_rows(
+    const Circuit<F> &c, const typename SingleHand<F>::Index &ix, size_t pad_L,
+    const std::vector<size_t> &input_L, const Dense<F> &pub,
+    const std::vector<typename F::Elt> &msg,
+    const std::vector<typename F::Elt> *aux, BasicTranscript<Hash> &ts,
+    std::vector<LigeroLinearConstraint<F>> &a, std::vector<typename F::Elt> &b,
+    const F &f) {
+  check(msg.size() == SingleHand<F>::message_size(c),
+        "a second GKR instance's messages");
+  check(input_L.size() >= c.ninputs, "a second GKR instance's inputs");
+  size_t ci = 0;
+  const auto in =
+      ZkSingleHand<F>::constraints(c, ix, msg.data(), aux, a, b, ts, pad_L, f,
+                                   ci);
+  check(in.weights.size() >= c.ninputs, "single-hand GKR input weights");
+  typename TreeRows<F>::Row row;
+  row.terms.reserve(c.ninputs - c.npub_in + in.pads.size());
+  typename F::Elt pub_binding = f.zero();
+  for (size_t i = 0; i < c.ninputs; ++i) {
+    if (i < c.npub_in)
+      f.add(pub_binding, f.mulf(in.weights[i], pub.at(i)));
+    else
+      row.terms.push_back({input_L[i], in.weights[i]});
+  }
+  for (const auto &[at, k] : in.pads) row.terms.push_back({at, k});
+  row.rhs = f.subf(in.known, pub_binding);
+  row.eq = false;
+  return row;
 }
 
 // The rows of one proof or verification and the GKR challenges they point
@@ -1996,6 +2282,15 @@ class TreeProver : public ProverLayers<F> {
         }
       }
     }
+    if (l.frobenius()) {
+      const Elt r = rng.elt(f_);
+      vals_[l.frob_L] = r;
+      vals_[l.frob_L + 1] = f_.mulf(r, r);
+      if (l.test_hooks.wrong_square) f_.add(vals_[l.frob_L + 1], f_.one());
+    }
+    if (l.test_hooks.wrong_chain != SIZE_MAX)
+      f_.add(vals_[l.chain_relations().at(l.test_hooks.wrong_chain).second],
+             f_.one());
     for (size_t i = 0; i < l.prefix; ++i)
       vals_[l.prefix_L + i] = rng.subfield_elt(f_);
     // Composed views' virtual coordinates, top-down from the word.
@@ -2131,6 +2426,19 @@ class TreeProver : public ProverLayers<F> {
     for (size_t i = 0; this->require_satisfied && i < V->n1_; ++i)
       if (V->v_[i] != f_.zero()) return false;
     gkr = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.gkr.sumcheck" : "odd.gkr.sumcheck");
+    if (plan_.fe.single_hand) {
+      // The single-hand sumcheck on the clone, masked by the committed
+      // pads, then its rows on TSP under the prover's input weights.
+      std::vector<Elt> weights;
+      SingleHand<F>::prove(c_, *plan_.single, in, &vals_[plan_.layout->pad_L],
+                           zkp.single_hand, weights, tst, f_,
+                           this->require_satisfied);
+      gkr = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.gkr.rows" : "odd.gkr.rows");
+      gkr_rows_single(plan_, W, zkp.single_hand, &weights, tsp, rows, f_,
+                      link_step);
+      return true;
+    }
+    check(link_step == nullptr, "a link needs the single-hand sumcheck");
     bindings bnd;
     ProofAux<F> aux(c_.nl);
     TranscriptSumcheck<F, Hash> tsts(tst, f_);
@@ -2156,6 +2464,7 @@ class TreeProver : public ProverLayers<F> {
     }
     pack.reset();
     if (plan_.tree->nodes[0].children.empty()) {
+      check(!l.frobenius(), "a Frobenius response without a packing stage");
       std::vector<LigeroLinearConstraint<F>> a;
       std::vector<Elt> b;
       size_t base = 0;
@@ -2183,9 +2492,28 @@ class TreeProver : public ProverLayers<F> {
     measure.reset();
     pack.reset();
     tsp.write(zkp.extension_m.data(), 1, zkp.extension_m.size(), f_);
+    // The Frobenius response after the root: its two rows are linear rows
+    // of the opening test after the root's.
+    const size_t first = zkp.extension_m.size() + 1;
+    typename TreeRows<F>::FrobeniusRows fr;
+    std::vector<Elt> fb;
+    if (l.frobenius()) {
+      if constexpr (F::kCharacteristicTwo) {
+        Elt resp;
+        fr = rows.frobenius(tsp, &vals_, resp, fb);
+        zkp.packed_m.push_back(resp);
+      } else {
+        // The Frobenius response is characteristic 2's: an odd domain's
+        // squaring chains keep their product constraints.
+        check(false, "a Frobenius response in an odd-characteristic domain");
+      }
+    }
     typename LigeroProver<F, RSF, Hash>::Accumulator acc =
-        [&](Elt *out, const Elt *alpha) { rows.root_accumulate(r, out, alpha); };
-    lp_->prove(zkp.com_proof, tsp, zkp.extension_m.size() + 1, 0, nullptr,
+        [&](Elt *out, const Elt *alpha) {
+          rows.root_accumulate(r, out, alpha);
+          if (!fb.empty()) rows.frobenius_accumulate(fr, out, alpha + first);
+        };
+    lp_->prove(zkp.com_proof, tsp, first + fb.size(), 0, nullptr,
                plan_.lqc.data(), rsf_, f_, &acc);
     if (scratch != nullptr && scratch->keep())
       scratch->combination = std::move(r.coeff);
@@ -2196,10 +2524,27 @@ class TreeProver : public ProverLayers<F> {
   // The prover's working buffers (prover_scratch.h), when set: the Ligero
   // inner-product vector's.
   DomainScratch<F> *scratch = nullptr;
+  // The step of the domain's link in the exponent, when it has one.
+  const LinkStep<F, Hash> *link_step = nullptr;
 
  private:
-  // zk_prover.h's fill_pad, writing the pads at L position AT.
+  // zk_prover.h's fill_pad, writing the pads at L position AT. With the
+  // single-hand sumcheck: per layer the rounds' pads, p_A and p_B uniform,
+  // p_AB their product and p_D uniform.
   void fill_pad(RandomEngine &rng, size_t at) {
+    if (plan_.fe.single_hand) {
+      using SH = SingleHand<F>;
+      for (size_t i = 0; i < c_.nl; ++i) {
+        const size_t logw = c_.l[i].logw;
+        for (size_t j = 0; j < SH::pad_ab(logw); ++j)
+          vals_[at + j] = rng.elt(f_);
+        vals_[at + SH::pad_ab(logw)] = f_.mulf(vals_[at + SH::pad_a(logw)],
+                                               vals_[at + SH::pad_b(logw)]);
+        vals_[at + SH::pad_d(logw)] = rng.elt(f_);
+        at += SH::pads(logw);
+      }
+      return;
+    }
     for (size_t i = 0; i < c_.nl; ++i) {
       for (size_t j = 0; j < c_.logc; ++j)
         for (size_t k = 0; k < 4; ++k) {
@@ -2247,6 +2592,8 @@ class TreeVerifier {
  public:
   TreeVerifier(const TreePlan<F, Hash> &plan, const RSF &rsf, const F &f)
       : plan_(plan), rsf_(rsf), f_(f) {}
+  // The step of the domain's link in the exponent, when it has one.
+  const LinkStep<F, Hash> *link_step = nullptr;
 
   void recv_commitment(const ZkProof<F, Hash> &zk,
                        BasicTranscript<Hash> &t) const {
@@ -2281,6 +2628,13 @@ class TreeVerifier {
     TreeRows<F> &rows = pr.rows;
     profiling::Scope sc(F::kCharacteristicTwo ? "bin.v.gkr" : "odd.v.gkr");
     ZkCommon<F>::initialize_sumcheck_fiat_shamir(tv, c, f_);
+    if (plan_.fe.single_hand) {
+      gkr_rows_single(plan_, pub, zk.single_hand,
+                      static_cast<const std::vector<Elt> *>(nullptr), tv, rows,
+                      f_, link_step);
+      return;
+    }
+    check(link_step == nullptr, "a link needs the single-hand sumcheck");
     gkr_rows(plan_, pub, zk.proof,
              static_cast<const ProofAux<F> *>(nullptr), tv, ch, rows, f_);
   }
@@ -2302,6 +2656,13 @@ class TreeVerifier {
                          zk.packed_m.begin() + long(at + d));
       if (rows.stage(x, tv, nullptr, m)) at += d;
     }
+    // The Frobenius response comes after the root (its element is the
+    // packed measurements' last).
+    const size_t frob_at = at;
+    if (l.frobenius()) {
+      if (at >= zk.packed_m.size()) return false;
+      ++at;
+    }
     pack.reset();
     if (at != zk.packed_m.size()) return false;
     const char *why = "";
@@ -2319,6 +2680,7 @@ class TreeVerifier {
             for (size_t i = 0; i < l.L; ++i)
               if (tmp[i] != f_.zero()) f_.add(A[l.committed(i)], tmp[i]);
           };
+      check(linear_rows(extra.n) == b.size(), "the linear test's rows");
       const bool ok = LigeroVerifier<F, RSF, Hash>::verify(
           &why, *plan_.param, zk.com, zk.com_proof, tv, b.size(), a.size(),
           a.data(), b.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt());
@@ -2329,10 +2691,28 @@ class TreeVerifier {
     // without their forms (root_accumulate).
     const auto r = rows.root(tv, false);
     tv.write(zk.extension_m.data(), 1, zk.extension_m.size(), f_);
-    const auto rhs = rows.root_rhs(r, zk.extension_m);
+    auto rhs = rows.root_rhs(r, zk.extension_m);
+    // The Frobenius response after the root: its two rows are linear rows
+    // of the opening test after the root's.
+    const size_t first = rhs.size();
+    typename TreeRows<F>::FrobeniusRows fr;
+    if (l.frobenius()) {
+      if constexpr (F::kCharacteristicTwo) {
+        Elt resp = zk.packed_m[frob_at];
+        fr = rows.frobenius(tv, nullptr, resp, rhs);
+      } else {
+        // As the prover's: no odd-characteristic layout has the response.
+        check(false, "a Frobenius response in an odd-characteristic domain");
+      }
+    }
     pack.reset();
+    const bool frob = rhs.size() > first;
     typename LigeroVerifier<F, RSF, Hash>::Accumulator acc =
-        [&](Elt *out, const Elt *alpha) { rows.root_accumulate(r, out, alpha); };
+        [&](Elt *out, const Elt *alpha) {
+          rows.root_accumulate(r, out, alpha);
+          if (frob) rows.frobenius_accumulate(fr, out, alpha + first);
+        };
+    check(linear_rows(extra.n) == rhs.size(), "the linear test's rows");
     const bool ok = LigeroVerifier<F, RSF, Hash>::verify(
         &why, *plan_.param, zk.com, zk.com_proof, tv, rhs.size(), 0, nullptr,
         rhs.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt());
@@ -2341,6 +2721,16 @@ class TreeVerifier {
 
  private:
   const std::vector<Elt> *ldt() const { return have_ldt_ ? &u_ldt_ : nullptr; }
+  // The linear rows the plan fixes for Ligero's constraint point
+  // (TreePlan::stream_rows' ligero.alphal, gamma's rows left out) after
+  // EXTRA rows of the domain's own: the verifier's rows are these, so the
+  // grant the compiler exports (DomainPlan::constraint_grant) is the one
+  // the verifier's point has.
+  size_t linear_rows(size_t extra) const {
+    for (const auto &[nm, n] : plan_.stream_rows(extra))
+      if (nm == "ligero.alphal") return n - plan_.param->ngamma();
+    return SIZE_MAX;
+  }
   const TreePlan<F, Hash> &plan_;
   const RSF &rsf_;
   const F &f_;

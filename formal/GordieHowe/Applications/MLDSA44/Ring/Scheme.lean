@@ -4,7 +4,7 @@
 module
 
 public import GordieHowe.Applications.Ring.SchemeView
-public import GordieHowe.Applications.Ring.StmtCodec
+public import GordieHowe.Applications.Ring.Instance.StmtCodec
 public import GordieHowe.Applications.Ring.BaseSignerFacts
 public import GordieHowe.Applications.MLDSA44.Spec.Basic
 public import GordieHowe.Applications.MLDSA.Spec.ExpandMask

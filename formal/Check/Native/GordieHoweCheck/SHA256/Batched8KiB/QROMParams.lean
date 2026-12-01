@@ -4,24 +4,22 @@
 module
 
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Program
-public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Plan
+public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Params
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Structure
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Cert
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Derivs
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Honest.Nodes
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.FieldTable
-public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Tableau
 public import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Program
-meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Plan
+meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Params
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Structure
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Cert
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Derivs
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.FieldTable
-meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Tableau
 meta import GordieHoweCerts.Generated.SHA256.Batched8KiB.QROMParams.Data
 meta import GordieHowe.Language.ProgramCheck
 meta import GordieHowe.Language.Realizations.Circuit.LoadNative

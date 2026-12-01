@@ -3,7 +3,8 @@
 
 module
 
-public import GordieHowe.SPBCS.Extraction.IOP
+public import GordieHowe.Model.IOP.HVZK
+public import GordieHowe.Model.QROM.Oracle
 public import Mathlib.Tactic.DeriveFintype
 public import Mathlib.Data.Set.Finite.List
 public import GordieHowe.Foundations.ToMathlib.ListLength
@@ -46,7 +47,7 @@ statement `(R, M, ρ)`.
 
 namespace GordieHowe.Ring
 
-open IOP GordieHowe.SPBCS
+open IOP
 open scoped ENNReal
 
 /-- **A digital signature scheme** (key generation, signing and verification; Goldwasser, Micali,

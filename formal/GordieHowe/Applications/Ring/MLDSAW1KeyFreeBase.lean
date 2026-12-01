@@ -54,7 +54,7 @@ variable {X Y : Type} {p : Params} {T : ℕ} {Msg : Type} {N reps : ℕ}
 
 /-- **The statement program over the base component** for `w1StmtPω`: `w1StmtProg`, with at
 most `2N` queries. -/
-noncomputable def w1KFStmt (sp : Y ≃+ Y₁ × Y₂) :
+def w1KFStmt (sp : Y ≃+ Y₁ × Y₂) :
     KFStmt (w1StmtPω prims O Mo βmin tol enc k D bmsg sp) :=
   KFStmt.ofProg (w1StmtProg sp prims O bmsg) (2 * N)
     (w1StmtProg_queries sp prims O bmsg)

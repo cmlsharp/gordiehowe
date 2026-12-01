@@ -110,11 +110,18 @@ section
 variable (ir : RealizedProgram)
 
 /-- **A read fixed before challenge `j` and other than `j`**: a challenge other than `j` drawn no
-later than `j` (`ChalBefore`), a late value of a phase before `j`'s, or a pad. -/
+later than `j` (`ChalBefore`), a late value of a phase before `j`'s, a pad, a range message of the
+program of a phase before `j`'s, or a range message's pad. A late value's pad is part of the
+committed assignment (`Assignment.pad`), sent in the commit round (`Round.commit`, before every
+challenge); a range message's pad is not in the environment at all (`Env.readVal` reads it as
+`()`), only among the honest prover's pads. No value reads either (`pad_not_mem_nodeReads`,
+`rangePad_not_mem_nodeReads`), so the reads table never tests those two cases. -/
 def ReadBefore (j : ℕ) : Read → Prop
   | .chal c => c ≠ j ∧ ir.ChalBefore c j
   | .late u => (ir.value u).phase < (ir.challenge j).phase
   | .pad _ => True
+  | .range r => r < ir.rangeMessages.length ∧ (ir.rangeMessage r).phase < (ir.challenge j).phase
+  | .rangePad _ => True
 
 instance (j : ℕ) (rd : Read) : Decidable (ir.ReadBefore j rd) := by
   cases rd <;> unfold ReadBefore <;> try unfold ChalBefore
@@ -122,6 +129,16 @@ instance (j : ℕ) (rd : Read) : Decidable (ir.ReadBefore j rd) := by
 
 /-- **`ReadsBefore j v`**, through the reads table. -/
 def readsBeforeB (j v : ℕ) : Bool := (ir.readsT.getD v []).all fun rd => decide (ir.ReadBefore j rd)
+
+/-- **The operand conditions of a MAC**: every value its operands `x` and `y` read is fixed
+before the MAC's key, and is not the key (`readsBeforeB`). -/
+def macOperandsB (x y : Expr) (real : MacRealization) : Bool :=
+  (ir.nodesOf x ++ ir.nodesOf y).all (ir.readsBeforeB real.key)
+
+/-- **The blinds of a MAC's tail read only what is fixed before the MAC's key** (and not the
+key): every value the tail's blinds read (`TailRealization.blinds`, `ReadsBefore`). -/
+def macBlindsBeforeB (real : MacRealization) : Bool :=
+  real.tail.blinds.all (ir.readsBeforeB real.key)
 
 /-- **The runs of needle `n` of predicate `pid` in table `t`**: the members of the table's groups,
 in group order, that are coordinates of that needle, as `(first, count)`. -/
@@ -864,6 +881,15 @@ def IndexMap.sameB : ℕ → IndexMap → IndexMap → Bool
         IndexMap.sameB n ((((s : ℤ) + d * (c' + 1 : ℕ)).toNat, d, c - c') :: m) m'
   | _ + 1, _, _ => false
 
+/-- **Value `r` is the key `key` itself**, of `nch` coordinates, in field `f`, the key's field:
+the weights `r_c = κ_c` of independent keys (`MacKeyForm.independent`). -/
+def keyValueB (r key nch f : ℕ) : Bool :=
+  decide (r < ir.values.length) && decide (ir.valueField r = f) && decide (ir.chalField key = f) &&
+    decide ((ir.value r).size = nch) &&
+    match (ir.value r).kind with
+    | .challenge c => c == key
+    | _ => false
+
 /-- **The runs of the MAC powers map** (`powersMap`): row `c < nch` reads `c + 1` zeros (the key)
 then `nch − c − 1` ones. -/
 def powersRuns (nch : ℕ) : IndexMap :=
@@ -889,6 +915,19 @@ def powersB (r key nch f : ℕ) : Bool :=
         ir.constAll one 1 1 f
     | _ => false
 
+/-- **Value `r` holds the weights of key form `k`** (`MacKeyForm.keyVec`) at key `key`, of `nch`
+coordinates, in field `f`: the powers of the key (`powersB`) for `powers`, the key itself
+(`keyValueB`) for `independent`. -/
+def keyWeightsB (k : MacKeyForm) (r key nch f : ℕ) : Bool :=
+  match k with
+  | .powers => ir.powersB r key nch f
+  | .independent => ir.keyValueB r key nch f
+
+/-- **Value `r` holds the weights of a MAC's key form** (`keyWeightsB` at the MAC's key form, key,
+chunks and field). -/
+def macWeightsB (r : ℕ) (real : MacRealization) : Bool :=
+  ir.keyWeightsB real.keys r real.key real.chunks real.macField
+
 /-- **The entries `s, s + 1, …, s + n − 1`** of an index map of one run. -/
 def runList (s n : ℕ) : List ℕ := (List.range n).map (s + ·)
 
@@ -897,8 +936,8 @@ tail): the blind `b` (unit `0`) and the convolution's `nch` chunks (units `1, �
 structure MacUnits where
   /-- The blind. -/
   blind : ℕ
-  /-- The powers. -/
-  powers : ℕ
+  /-- The weights. -/
+  weights : ℕ
   /-- The chunk width. -/
   width : ℕ
   /-- The number of chunks. -/
@@ -918,24 +957,63 @@ def macUnits? : Expr → Option MacUnits
 def _root_.GordieHowe.RealizedProgram.GroupedMod.chunkRuns (G : GroupedMod) : List (ℕ × ℕ) :=
   G.groups.map fun fc => (fc.1 - 1, fc.2)
 
-/-- **Value `r` holds the powers `β^(c+1)`, `c < nch`, of some MAC key** (`powersB` at the key the
-public expression reads), in a field of the program of characteristic above `1`. -/
-def macPowersB (r nch : ℕ) : Bool :=
+/-- **Value `r` holds the weights of key form `k` at key `key`** (`keyWeightsB`), of `nch`
+coordinates, in its own field, a field of the program of characteristic above `1`. -/
+def macUnitWeightsB (k : MacKeyForm) (key r nch : ℕ) : Bool :=
   decide (ir.valueField r < ir.fields.length) && decide (1 < ir.charOf (ir.valueField r)) &&
-    match (ir.value r).kind with
-    | .pub (.expr (.prod _ (.reindex _ (.concat (.leaf kv) _)))) =>
-      match (ir.value kv).kind with
-      | .challenge key => ir.powersB r key nch (ir.valueField r)
-      | _ => false
-    | _ => false
+    ir.keyWeightsB k r key nch (ir.valueField r)
 
-/-- **The units of a grouped left side are well formed** in domain `d`: the blind is a value of the
-domain's field of `w > 0` coordinates; the operand has `nch · w` coordinates; the powers are a MAC
-key's (`macPowersB`); the taps give a `convMax` (`macConvMax?`) and `2 w` is below the characteristic
-(the convolution's entries, in `[0, w]`, read as themselves on the integers); no group holds the blind, and the groups' chunk runs tile
-`[0, nch)` in order. -/
-def macUnitsOkB (d : ℕ) (u : MacUnits) (G : GroupedMod) : Bool :=
-  ir.macPowersB u.powers u.chunks &&
+/-- **The MAC realization that predicate `t` is part of**: the record of the cross-field `equal`
+that `t`'s role names (`.realization c`, as `macTailB` requires of a MAC's tail), both predicates
+of the program; `none` otherwise. -/
+def tailMac? (t : ℕ) : Option MacRealization :=
+  if t < ir.predicates.length then
+    match (ir.predicate t).role with
+    | .realization c =>
+      if c < ir.predicates.length then
+        match (ir.predicate c).body with
+        | .cross ⟨_, _, _, _, _, real⟩ => some real
+        | _ => none
+      else none
+    | _ => none
+  else none
+
+/-- **The challenge a ladder-form weights value names**: `key` when value `r` is a public
+expression `prod _ (reindex _ (concat (leaf kv) _))` with `kv` the challenge `key` (the form of
+the powers of a key, `powersB`); `none` for any other value. -/
+def namedChallenge? (r : ℕ) : Option ℕ :=
+  match (ir.value r).kind with
+  | .pub (.expr (.prod _ (.reindex _ (.concat (.leaf kv) _)))) =>
+    match (ir.value kv).kind with
+    | .challenge key => some key
+    | _ => none
+  | _ => none
+
+/-- **The key form and key of a grouped reduction's units**, for predicate `t` with weights
+value `r`. When `t` is part of a MAC at independent keys (`tailMac?`), they are the MAC's form
+and key: the weights are that key's own value. Otherwise, for a MAC at power keys or for a
+grouped reduction that is part of no MAC, they are power keys at the challenge the weights value
+names (`namedChallenge?`): what a grouped reduction checks at power keys, and `none` when the
+weights value is not of ladder form. At power keys the units are checked at the challenge the
+ladder names, and the equality of that challenge with the owner's key is the business of the
+MAC's own tail check (`macWeightsB`). At independent keys there is no ladder, and the owner's key
+is the only source. -/
+def unitsKey? (t r : ℕ) : Option (MacKeyForm × ℕ) :=
+  match ir.tailMac? t with
+  | some mac =>
+    match mac.keys with
+    | .independent => some (.independent, mac.key)
+    | .powers => (ir.namedChallenge? r).map (.powers, ·)
+  | none => (ir.namedChallenge? r).map (.powers, ·)
+
+/-- **The units of a grouped left side are well formed** in domain `d`, for a MAC of key form `k`
+at key `key`: the blind is a value of the domain's field of `w > 0` coordinates; the operand has
+`nch · w` coordinates; the weights are the key form's (`macUnitWeightsB`); the taps give a
+`convMax` (`macConvMax?`) and `2 w` is below the characteristic (the convolution's entries, in
+`[0, w]`, read as themselves on the integers); no group holds the blind, and the groups' chunk runs
+tile `[0, nch)` in order. -/
+def macUnitsOkB (d : ℕ) (k : MacKeyForm) (key : ℕ) (u : MacUnits) (G : GroupedMod) : Bool :=
+  ir.macUnitWeightsB k key u.weights u.chunks &&
   decide (u.blind < ir.values.length) && decide (ir.valueField u.blind = ir.domainField d) &&
     decide ((ir.value u.blind).size = u.width) && decide (0 < u.width) &&
     decide (ir.exprLen u.operand = u.chunks * u.width) &&
@@ -944,9 +1022,9 @@ def macUnitsOkB (d : ℕ) (u : MacUnits) (G : GroupedMod) : Bool :=
       | none => false) &&
     G.groups.all (fun fc => decide (1 ≤ fc.1)) && tiles G.chunkRuns 0 u.chunks
 
-/-- **Value `rg` holds the powers `r_s, …, r_{s + n − 1}`** of value `r`: a public expression
+/-- **Value `rg` holds the weights `r_s, …, r_{s + n − 1}`** of value `r`: a public expression
 `reindex idx (leaf r)` of `r`'s field with `idx` the run `[s, s + n)`. -/
-def subPowersB (rg r s n : ℕ) : Bool :=
+def subWeightsB (rg r s n : ℕ) : Bool :=
   decide (rg < ir.values.length) && decide (r < ir.values.length) &&
     decide (ir.valueField rg = ir.valueField r) &&
     match (ir.value rg).kind with
@@ -955,11 +1033,12 @@ def subPowersB (rg r s n : ℕ) : Bool :=
 
 /-- **Predicate body `b` is the accumulator row of group `g`** (`<name>.A.g<g>`, compiler/mod.h,
 `group_residues`) of a grouped `mod_q` in domain `d` with units `u`, accumulators `acc` and the
-group's units `fc = (first, count)`: `acc[g w + i] + (p − 1) · macConv(rg, w, count, taps)(Y)_i = z_i`
-for `i < w`, with `rg` the powers `r_{first − 1}, …` (`subPowersB`), `Y` (one dereference) the view of
-the operand's chunks `[first − 1, first − 1 + count)`, `z` a constant holding `0`; the group's
-convolution has `w` coordinates, well-formed shape and shared expressions, and its interval within
-`[0, smax]` (the interval evaluator, `exprIvl`). -/
+group's units `fc = (first, count)`:
+`acc[g w + i] + (p − 1) · macConv(rg, w, count, taps)(Y)_i = z_i` for `i < w`, with `rg` the
+weights `r_{first − 1}, …` (`subWeightsB`), `Y` (one dereference) the view of the operand's chunks
+`[first − 1, first − 1 + count)`, `z` a constant holding `0`; the group's convolution has `w`
+coordinates, well-formed shape and shared expressions, and its interval within `[0, smax]` (the
+interval evaluator, `exprIvl`). -/
 def groupRowB (L : ℕ → ℕ → Option Ivl) (d : ℕ) (u : MacUnits) (G : GroupedMod) (acc g : ℕ)
     (fc : ℕ × ℕ) (b : PredBody) : Bool :=
   match b with
@@ -967,7 +1046,7 @@ def groupRowB (L : ℕ → ℕ → Option Ivl) (d : ℕ) (u : MacUnits) (G : Gro
       (.apply (.macConv rg w cnt taps) Y))) (.leaf z) _ =>
     d' == d && acc' == acc && c + 1 == ir.charOf (ir.domainField d) && w == u.width &&
       cnt == fc.2 && taps == u.taps && ia.toList == runList (g * u.width) u.width &&
-      ir.subPowersB rg u.powers (fc.1 - 1) fc.2 &&
+      ir.subWeightsB rg u.weights (fc.1 - 1) fc.2 &&
       (match ir.deref Y with
         | .reindex iy y' => y'.beq u.operand &&
           iy.toList == runList ((fc.1 - 1) * u.width) (fc.2 * u.width)
@@ -1049,13 +1128,14 @@ def finalQuotB (d q : ℕ) (e' : Expr) (u : MacUnits) (G : GroupedMod) (real : M
 /-- **The core of a grouped `mod_q`'s shape** (`groupedShapeB` without its accumulator rows): the
 left side in the MAC unit form with well-formed units (`macUnitsOkB`), accumulators `acc`, the
 residues (`residuesB`) and the final quotient derived from the final sum and the right side
-(`finalQuotB`). -/
-def groupedCoreB (d q : ℕ) (e e' : Expr) (real : ModRealization) : Bool :=
+(`finalQuotB`), for a MAC of key form `k` at key `key`. -/
+def groupedCoreB (d q : ℕ) (k : MacKeyForm) (key : ℕ) (e e' : Expr) (real : ModRealization) :
+    Bool :=
   match real.grouped, macUnits? e with
   | some G, some u =>
     match G.accumulators with
     | some (.leaf acc) =>
-      ir.macUnitsOkB d u G && ir.residuesB d q u G acc && ir.finalQuotB d q e' u G real
+      ir.macUnitsOkB d k key u G && ir.residuesB d q u G acc && ir.finalQuotB d q e' u G real
     | _ => false
   | _, _ => false
 
@@ -1201,9 +1281,11 @@ def targetBitsB (tb dy tag : ℕ) : Bool :=
     | _ => false
 
 /-- **The key of the MAC of predicate `pid`** (`<mac>.beta`): a challenge of a phase the program has,
-of one coordinate, uniform in the MAC field, owned by `pid`. -/
+of the coordinates its key form reads (`MacKeyForm.keySize`: one for powers, one per chunk for
+independent keys), uniform in the MAC field, owned by `pid`. -/
 def macKeyB (pid : ℕ) (real : MacRealization) : Bool :=
-  decide (ir.IsPhaseChal real.key) && decide ((ir.challenge real.key).size = 1) &&
+  decide (ir.IsPhaseChal real.key) &&
+    decide ((ir.challenge real.key).size = real.keys.keySize real.chunks) &&
     decide ((ir.challenge real.key).sampler = .full) &&
     decide (ir.chalField real.key = real.macField) &&
     (ir.challenge real.key).role == .realization pid
@@ -1262,23 +1344,141 @@ def zeroPadB (f N : ℕ) (z' z : Expr) : Bool :=
 
 /-- **The tail of the MAC of predicate `pid`** (compiler/mac.h: `mod_2(b + macConv(r)(y), bits(T))`):
 predicate `t`, of role `realization pid`, is `mod_2(b + macConv(r, w, nch, taps)(y'), tb)` in domain
-`dy`, with `y'` the operand `y` padded by zeros to `nch · w` coordinates (`zeroPadB`), `b` the
-blind, `w` and `nch` the MAC's width and chunks, `r` the key's powers
-(`powersB`), `tb` the target's bits (`targetBitsB`); the taps give a `convMax` (`macConvMax?`) and
+`c.dy`, with `y'` the operand `c.y` padded by zeros to `nch · w` coordinates (`zeroPadB`), `b` the
+hosted tail `ht`'s blind, `w` and `nch` the MAC's width and chunks, `r` the key form's weights
+(`macWeightsB`), `tb` the target's bits (`targetBitsB`); the taps give a `convMax` (`macConvMax?`)
+and
 `2 w < p`, so the convolution's matrix entries, in `[0, w]`, read as themselves on the integers. The tail's own realization (a
 `mod_q` form, checked like any other `mod_q`) gives its integer congruence; the MAC needs no bound on
-the left side. -/
-def macTailB (pid dy : ℕ) (y : Expr) (real : MacRealization) (t : ℕ) : Bool :=
+the left side. The search for `t` by its role serves the hosted and two-tail tails; the modular tail names its
+predicates in its record (`ModularTail`, `modularTailB`). -/
+def macTailB (pid : ℕ) (c : CrossPred) (ht : HostedTail) (t : ℕ) : Bool :=
   decide (t < ir.predicates.length) && (ir.predicate t).role == .realization pid &&
     match (ir.predicate t).body with
     | .mod d 2 (.add (.leaf b) (.apply (.macConv r w nch taps) y')) (.leaf tb) _ =>
-      d == dy && some b == real.blind && w == real.width && nch == real.chunks &&
-        ir.zeroPadB (ir.domainField dy) (real.chunks * real.width) y' y &&
-        ir.powersB r real.key real.chunks real.macField && ir.targetBitsB tb dy real.tag &&
+      d == c.dy && b == ht.blind && w == c.real.width && nch == c.real.chunks &&
+        ir.zeroPadB (ir.domainField c.dy) (c.real.chunks * c.real.width) y' c.y &&
+        ir.macWeightsB r c.real && ir.targetBitsB tb c.dy c.real.tag &&
         match macConvMax? w taps with
-        | some _ => decide (2 * w < ir.charOf (ir.domainField dy))
+        | some _ => decide (2 * w < ir.charOf (ir.domainField c.dy))
         | none => false
     | _ => false
+
+/-- **The carries of a modular tail are Booleans by their type predicate**, as a check: value `c`
+has type Bit, its type is enforced by a predicate `q` (`typeSource = .pred q`) of role `type c`, and
+`q` is `c · c = c` in domain `dy`, of `c`'s field. -/
+def carryBoolB (dy c : ℕ) : Bool :=
+  decide ((ir.value c).type = .bit) &&
+    match (ir.value c).typeSource with
+    | .pred q =>
+      decide (q < ir.predicates.length) && (ir.predicate q).role == .type c &&
+        match (ir.predicate q).body with
+        | .equal d (.mul (.leaf a) (.leaf b)) (.leaf c') _ =>
+          d == dy && a == c && b == c && c' == c && decide (ir.domainField dy = ir.valueField c)
+        | _ => false
+    | _ => false
+
+/-- **The coefficient of the carries in a modular tail's rows**: twice the quotient's modulus,
+`2 · qbar(accMax)` (`ModularTail.modulus`). -/
+def ModularTail.carryCoef (t : ModularTail) : ℕ := 2 * t.modulus
+
+/-- **The coefficient of the cells in a modular tail's rows** in domain `dy`: `p − 1`, `p` the
+characteristic of the domain's field (`charOf`), the natural whose cast is `−1`. -/
+def modularCellCoef (dy : ℕ) : ℕ := ir.charOf (ir.domainField dy) - 1
+
+/-- **The right side of a modular tail's rows** in domain `dy`, at the value `tb` (the tag's bits)
+and the value `q` (a public value of the quotient message):
+`carryCoef · carries + tb + cellCoef · cells + 2 · q`, the carries' coefficient `2 · qbar(accMax)`
+(`ModularTail.carryCoef`) and the cells' `p − 1` (`modularCellCoef`). -/
+def modularRhs (dy : ℕ) (t : ModularTail) (tb q : ℕ) : Expr :=
+  .add (.add (.add (.scale (.const t.carryCoef) (.leaf t.carries)) (.leaf tb))
+    (.scale (.const (ir.modularCellCoef dy)) (.leaf t.cells))) (.scale (.const 2) (.leaf q))
+
+/-- **The right side of a modular tail's rows has the exported shape**, as a check: it is
+`modularRhs dy t tb q` (`.add (.add (.add (.scale (.const (2·modulus)) (.leaf carries))
+(.leaf tb)) (.scale (.const (p − 1)) (.leaf cells))) (.scale (.const 2) (.leaf q))`) where `tb`
+holds the bits of the MAC target (`targetBitsB` at the tag `real.tag`) and `q` is a value of the
+program, of the domain's field, that is a public value of the quotient message `t.quotient`. -/
+def modularRhsB (dy : ℕ) (real : MacRealization) (t : ModularTail) : Expr → Bool
+  | .add (.add (.add (.scale (.const k2) (.leaf c)) (.leaf tb)) (.scale (.const m1) (.leaf v)))
+      (.scale (.const k) (.leaf q)) =>
+    k2 == t.carryCoef && c == t.carries && ir.targetBitsB tb dy real.tag &&
+      m1 == ir.modularCellCoef dy && v == t.cells && k == 2 &&
+      decide (q < ir.values.length) && decide (ir.valueField q = ir.domainField dy) &&
+        (ir.value q).kind.isRangeMessageOf t.quotient
+  | _ => false
+
+/-- **The rows' operand of a modular tail** on the cross-field `equal` `c`, as a check
+(compiler/mac.h, `xin`): `c.y` itself when its length is `chunks · width`; below that length,
+`ZeroExtend(len, chunks · width)(c.y)` as the exporter writes it, `reindex idx (concat c.y (leaf z))`
+with `idx` the zero extension's map (`IndexMap.zeroExtend 1 len (chunks · width)`, compared
+entry by entry) and `z` a constant of one coordinate holding
+`0` in `c.dy`'s field. -/
+def modularOperandB (c : CrossPred) (y' : Expr) : Bool :=
+  (y'.beq c.y && decide (ir.exprLen c.y = c.real.chunks * c.real.width)) ||
+    match y' with
+    | .reindex idx (.concat y (.leaf z)) =>
+      y.beq c.y && decide (ir.exprLen c.y < c.real.chunks * c.real.width) &&
+        idx.toList ==
+          (IndexMap.zeroExtend 1 (ir.exprLen c.y) (c.real.chunks * c.real.width)).toList &&
+        decide ((ir.value z).size = 1) && ir.constAll z 0 1 (ir.domainField c.dy)
+    | _ => false
+
+/-- **The rows of a modular tail read exactly its objects**, as a check: predicate `t.rows`, of
+role `realization pid`, is an affine `equal` in domain `c.dy` whose left side is
+`macConv(t.weights, w, nch, t.taps)(y')` with `y'` the rows' operand (`modularOperandB`: `c.y`, or
+its zero extension to `nch · w` coordinates) and `t.weights` the key form's weights, with
+`accMax = nch · convMax + 1` from the taps (`macConvMax?`), whose right side has the exported shape
+(`modularRhsB`: the carries, the tag's bits, the cells and a public value of the quotient message,
+so the rows read the quotient message, `ModularTailOk.range_mem_predReads`). -/
+def modularRowsB (pid : ℕ) (c : CrossPred) (t : ModularTail) : Bool :=
+  decide (t.rows < ir.predicates.length) && (ir.predicate t.rows).role == .realization pid &&
+    match (ir.predicate t.rows).body with
+    | .equal d (.apply (.macConv r w nch taps) y') rhs .affine =>
+      d == c.dy && r == t.weights && taps == t.taps && w == c.real.width &&
+        nch == c.real.chunks && ir.modularOperandB c y' &&
+        ir.macWeightsB t.weights c.real &&
+        (match macConvMax? w taps with
+          | some m => t.accMax == nch * m + 1
+          | none => false) &&
+        ir.modularRhsB c.dy c.real t rhs
+    | _ => false
+
+/-- **The modular tail `t` of the MAC of predicate `pid`** (`ModularTail`) on the cross-field
+`equal` `c`, as one check of every identifier against the program, on `c`'s operands and
+domains:
+* the cells: a committed cell value of `c.dy` of size `width`, the pad copy
+  `padCopy tag .modularBits`. In the soundness model the cells are assignment data (a committed
+  value, read as `asg.val`), constrained only by the rows; the quotient's range pad enters only on
+  the honest side, where a cell is the tag's pad's bit plus twice the range pad (`padCopyVal`);
+* the quotient: a range message with `half = accMax / 2`, size `width`, after the tag, in the
+  tag's phase (`rangeAfter tag` names it as the only one by the completeness check's
+  `modularCopyB` at the cells, `ModularTailOk.rangeAfter_quotient`);
+* the carries: a late value of size `width` after the tag (so after the message in the message
+  order), of type Bit with its Boolean type predicate (`carryBoolB`);
+* the rows: `modularRowsB` (they read exactly these cells, this message and these carries, so a
+  record assembled from two tails fails);
+* the domain's characteristic at least `minCharacteristic`.
+The predicate, its body and the operands' reads are the core's (`MacCommon`). -/
+def modularTailB (pid : ℕ) (c : CrossPred) (t : ModularTail) : Bool :=
+  decide (t.cells < ir.values.length) && (ir.value t.cells).domain == c.dy &&
+    (match (ir.value t.cells).kind with
+      | .padCopy u m => u == c.real.tag && m == PadCopyMap.modularBits
+      | _ => false) &&
+    decide ((ir.value t.cells).size = c.real.width) &&
+    decide (t.quotient < ir.rangeMessages.length) &&
+    decide ((ir.rangeMessage t.quotient).half = t.accMax / 2) &&
+    decide ((ir.rangeMessage t.quotient).size = c.real.width) &&
+    decide ((ir.rangeMessage t.quotient).after = c.real.tag) &&
+    decide ((ir.rangeMessage t.quotient).phase = (ir.value c.real.tag).phase) &&
+    decide (t.carries < ir.values.length) &&
+    (match (ir.value t.carries).kind with
+      | .late => true
+      | _ => false) &&
+    decide ((ir.value t.carries).size = c.real.width) && decide (c.real.tag < t.carries) &&
+    ir.carryBoolB c.dy t.carries &&
+    ir.modularRowsB pid c t &&
+    decide (t.minCharacteristic ≤ ir.charOf (ir.domainField c.dy))
 
 /-- **The index map of the generator's powers in the H predicate**: entry `c · w + i` is `i`, for
 `nch` chunks of `w`. -/
@@ -1301,46 +1501,38 @@ def genViewB (nch w f : ℕ) : Expr → Bool
   | .leaf g => nch == 1 && ir.genPowsB g w f
   | _ => false
 
-/-- **Predicate `p` is the H predicate `<mac>.H` of the MAC of predicate `pid`** with H operand `x`
-in domain `dx` (`equal(U, Σ_c r_c · chunk_c(X_H))`, `chunk_c(X_H) = Σ_i x^i X_H[c][i]`): a predicate
+/-- **Predicate `p` is the H predicate `<mac>.H` of the MAC of predicate `pid`** with H operand `c.x`
+in domain `c.dx` (`equal(U, Σ_c r_c · chunk_c(X_H))`, `chunk_c(X_H) = Σ_i x^i X_H[c][i]`): a predicate
 of role `realization pid`, in a MAC field of characteristic `2`, with body
 `U + Σ_c r_c · Σ_i X_H[c w + i] · g_i = 0` in domain `dx`, written
 `equal(add(leaf U, sum nch (mul (leaf r) (sum w (mul x (reindex idx (leaf g)))))), leaf z)`: `U` the
-tag, `r` the key's powers (`powersB`), `idx` the map `c w + i ↦ i` (`genPowsMap`), `g` the
+tag, `r` the key form's weights (`macWeightsB`), `idx` the map `c w + i ↦ i` (`genPowsMap`), `g` the
 generator's powers (`genPowsB`; `leaf g` itself for one chunk, `genViewB`) and `z` a constant holding
 `0`; `x` is read padded by zeros to `chunks · width` coordinates (`zeroPadB`). In characteristic `2` it states the
 H half (`RealizedProgram.MacHHoldsAt`). It is an ordinary affine row of its domain; its truth is a field
 `equal` of the realized program. -/
-def macHPredB (pid dx : ℕ) (x : Expr) (real : MacRealization) (p : ℕ) : Bool :=
+def macHPredB (pid : ℕ) (c : CrossPred) (p : ℕ) : Bool :=
   decide (p < ir.predicates.length) && (ir.predicate p).role == .realization pid &&
-    decide (ir.charOf real.macField = 2) &&
+    decide (ir.charOf c.real.macField = 2) &&
     match (ir.predicate p).body with
     | .equal d (.add (.leaf u) (.apply (.sum n) (.mul (.leaf r)
         (.apply (.sum w) (.mul x' G))))) (.leaf z) _ =>
-      d == dx && u == real.tag && n == real.chunks && w == real.width &&
-        ir.zeroPadB (ir.domainField dx) (real.chunks * real.width) x' x &&
-        ir.powersB r real.key real.chunks real.macField &&
-        ir.genViewB real.chunks real.width real.macField G &&
-        ir.constAll z 0 1 real.macField
+      d == c.dx && u == c.real.tag && n == c.real.chunks && w == c.real.width &&
+        ir.zeroPadB (ir.domainField c.dx) (c.real.chunks * c.real.width) x' c.x &&
+        ir.macWeightsB r c.real &&
+        ir.genViewB c.real.chunks c.real.width c.real.macField G &&
+        ir.constAll z 0 1 c.real.macField
     | _ => false
 
 /-- **The H half of the MAC of predicate `pid`**: the compiler's own circuit (no `<mac>.H`
 predicate, `RealizedAt.macH`), or the H predicate `<mac>.H` (`macHPredB`). -/
-def macHalfB (pid dx : ℕ) (x : Expr) (real : MacRealization) : Bool :=
-  match real.hPredicate with
+def macHalfB (pid : ℕ) (c : CrossPred) : Bool :=
+  match c.real.hPredicate with
   | none => true
-  | some p => ir.macHPredB pid dx x real p
+  | some q => ir.macHPredB pid c q
 
-/-- **The operands of a MAC read only what is fixed before its key** (and not the key): every value
-the operands `x`, `y`, the blind and the blind of the check over `x`'s field read (`ReadsBefore`).
--/
-def macReadsBeforeB (x y : Expr) (real : MacRealization) : Bool :=
-  (ir.nodesOf x ++ ir.nodesOf y ++ real.blind.toList ++ real.blindX.toList).all
-    (ir.readsBeforeB real.key)
-
-/-- **The blind `b` of a MAC check over a field in domain `d`** (`<mac>.blind:<D>`): a value of `d`'s field of
-`width` coordinates, read as bits (interval `[0, 1]`). `macBlindB` is the blind of the check over
-`y`'s field, `real.blind`. -/
+/-- **The blind `b` of a MAC check over a field in domain `d`** (`<mac>.blind:<D>`): a value of
+`d`'s field of `width` coordinates, read as bits (interval `[0, 1]`). -/
 def macBlindAtB (L : ℕ → ℕ → Option Ivl) (d b : ℕ) (real : MacRealization) : Bool :=
   decide (b < ir.values.length) && decide (ir.valueField b = ir.domainField d) &&
     decide ((ir.value b).size = real.width) &&
@@ -1354,15 +1546,16 @@ def macBlindCoreB (d b : ℕ) (real : MacRealization) : Bool :=
 /-- **The tail of a MAC check over a field of odd characteristic** (compiler/mac.h, `mac_odd`:
 `mod_2(b + macConv(r)(z), bits_D(T))`): predicate `t`, of role `realization pid`, is
 `mod_2(b + macConv(r, w, nch, taps)(z), tb)` in domain `d`, with `b` the check's blind, `w` and
-`nch` the MAC's width and chunks, `r` the key's powers (`powersB`), `tb` the target's bits in `d`
+`nch` the MAC's width and chunks, `r` the key form's weights (`macWeightsB`), `tb` the target's
+bits in `d`
 (`targetBitsB`); the taps give a `convMax` and `2 w < p`. `macTailB` is the tail of the check over
-`y`'s field, with blind `real.blind`. -/
+`y`'s field, with the tail's `blind`. -/
 def macTailAtB (pid d : ℕ) (z : Expr) (b : ℕ) (real : MacRealization) (t : ℕ) : Bool :=
   decide (t < ir.predicates.length) && (ir.predicate t).role == .realization pid &&
     match (ir.predicate t).body with
     | .mod d' 2 (.add (.leaf b') (.apply (.macConv r w nch taps) z')) (.leaf tb) _ =>
       d' == d && b' == b && w == real.width && nch == real.chunks && z'.beq z &&
-        ir.powersB r real.key real.chunks real.macField && ir.targetBitsB tb d real.tag &&
+        ir.macWeightsB r real && ir.targetBitsB tb d real.tag &&
         match macConvMax? w taps with
         | some _ => decide (2 * w < ir.charOf (ir.domainField d))
         | none => false
@@ -1372,7 +1565,8 @@ def macTailAtB (pid d : ℕ) (z : Expr) (b : ℕ) (real : MacRealization) (t : �
 Cross-field links: a field of characteristic `2` that need not contain the MAC field checks
 `acc = bits(T)` entrywise): predicate `t`, of role `realization pid`, is the field `equal`
 `b + macConv(r, w, nch, taps)(z) = tb` in domain `d` of characteristic `2`, with `b` the check's
-blind, `r` the key's powers (`powersB`) and `tb` the target's bits in `d` (`targetBitsB`). In
+blind, `r` the key form's weights (`macWeightsB`) and `tb` the target's bits in `d`
+(`targetBitsB`). In
 characteristic `2` the field computes each accumulator entry modulo `2`. The C++ compiler does not
 emit this form. -/
 def macTailTwoB (pid d : ℕ) (z : Expr) (b : ℕ) (real : MacRealization) (t : ℕ) : Bool :=
@@ -1381,7 +1575,7 @@ def macTailTwoB (pid d : ℕ) (z : Expr) (b : ℕ) (real : MacRealization) (t : 
     match (ir.predicate t).body with
     | .equal d' (.add (.leaf b') (.apply (.macConv r w nch _) z')) (.leaf tb) _ =>
       d' == d && b' == b && w == real.width && nch == real.chunks && z'.beq z &&
-        ir.powersB r real.key real.chunks real.macField && ir.targetBitsB tb d real.tag
+        ir.macWeightsB r real && ir.targetBitsB tb d real.tag
     | _ => false
 
 /-- **Value `v` is a bit in its domain** (`RealizedProgram.TypeSources`; the paper's condition that every
@@ -1446,6 +1640,13 @@ def rowsOkB (t : ℕ) : TableRows → Bool
   | .range T => decide (T ≤ ir.tmaxOf (ir.alphaOf t))
   | .columns cols => !cols.isEmpty && ir.readsBeforeB (ir.alphaOf t) (cols.headD 0)
   | .expr e' => e'.refs.all (· < ir.exprs.length) && (ir.nodesOf e').all (ir.readsBeforeB (ir.alphaOf t))
+
+/-- **`RedrawOk j j'`**: challenge `j'` is drawn again as `j` is. -/
+def redrawOkB (j j' : ℕ) : Bool :=
+  j != j' && decide (ir.IsPhaseChal j') && (ir.challenge j').phase == (ir.challenge j).phase &&
+    ir.chalField j' == ir.chalField j &&
+    decide ((ir.challenge j').sampler = (ir.challenge j).sampler) &&
+    (ir.challenge j').size == 1 && (ir.redrawOf j').isNone
 
 /-- **`TableOk t`**, through the tables. -/
 def tableOkB (t : ℕ) : Bool :=

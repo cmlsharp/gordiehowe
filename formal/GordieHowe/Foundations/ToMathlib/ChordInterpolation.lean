@@ -25,7 +25,7 @@ namespace GordieHowe
 
 /-- **The hat function at the node `m / n`**: `max 0 (1 − |n y − m|)`, the piecewise-linear
 function equal to `1` at `m / n`, to `0` at the other nodes `k / n`, and linear in between. -/
-noncomputable def nodeHat (n m : ℕ) (y : ℝ) : ℝ := max 0 (1 - |(n : ℝ) * y - m|)
+def nodeHat (n m : ℕ) (y : ℝ) : ℝ := max 0 (1 - |(n : ℝ) * y - m|)
 
 /-- Every hat function is nonnegative. -/
 theorem nodeHat_nonneg (n m : ℕ) (y : ℝ) : 0 ≤ nodeHat n m y := le_max_left _ _

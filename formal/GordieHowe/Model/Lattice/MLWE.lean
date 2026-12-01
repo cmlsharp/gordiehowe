@@ -86,7 +86,7 @@ noncomputable def mlweAdvantage (S : PMF (PolyVec ring.Poly l × PolyVec ring.Po
   |mlweUniformMean f - mlweRealMean S f|
 
 /-- **The test of a distinguisher**: its probability of outputting `1`. -/
-noncomputable def distinguisherTest (D : PolyMatrix Hat k l → PolyVec ring.Poly k → PMF Bool) :
+def distinguisherTest (D : PolyMatrix Hat k l → PolyVec ring.Poly k → PMF Bool) :
     PolyMatrix Hat k l → PolyVec ring.Poly k → ℝ :=
   fun A t => (D A t true).toReal
 

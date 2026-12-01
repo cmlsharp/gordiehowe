@@ -8,7 +8,11 @@
 // time is measured. The baselines are benchmarked from the
 // longfellow-baselines repository (run_bench.sh --baselines).
 //
-// usage: report_bench BUILD_ROOT [wide|narrow] [FLAG...]
+// usage: report_bench BUILD_ROOT [PROFILE] [FLAG...]
+// PROFILE is a field profile's id (params/param_sets.h's AllProfiles:
+// wide, narrow, v2, v2q; default the first). The ECDSA mDL's cases run at
+// the profiles with an ECDSA domain, and the ablations at the ROM
+// parameters only.
 //   --only LIST          run only the named cases (comma-separated); the
 //                        case outside the full report (gh-mdoc-1920) runs
 //                        only when --only is given
@@ -212,8 +216,11 @@ void declare(proofs::bench::Flags& f) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  std::string profiles;
+  for (const std::string& id : proofs::param_sets::profile_ids())
+    profiles += (profiles.empty() ? "" : "|") + id;
   const std::string usage =
-      "usage: report_bench BUILD_ROOT [wide|narrow] [FLAG...]\n";
+      "usage: report_bench BUILD_ROOT [" + profiles + "] [FLAG...]\n";
   std::vector<std::string> args(argv + 1, argv + argc);
   proofs::bench::Flags flags;
   declare(flags);
@@ -228,12 +235,12 @@ int main(int argc, char** argv) {
   }
   const std::string root = args[0];
   args.erase(args.begin());
-  std::string profile = "wide";
+  std::string profile = proofs::bench::default_profile_id();
   if (!args.empty() && args[0].rfind("--", 0) != 0) {
     profile = args[0];
     args.erase(args.begin());
   }
-  if (profile != "wide" && profile != "narrow") {
+  if (!proofs::param_sets::is_profile_id(profile)) {
     fprintf(stderr, "%s", usage.c_str());
     return 2;
   }
@@ -257,6 +264,10 @@ int main(int argc, char** argv) {
     std::vector<proofs::bench::Case> cases;
     // --only restricts the run to the named cases.
     const bool only = flags.given("only");
+    // The cases a profile runs: the ablations at the ROM parameters only,
+    // the ECDSA mDL at the profiles with an ECDSA domain.
+    const bool rom = profile == proofs::param_sets::ROMParams::kId;
+    const bool mdoc = proofs::param_sets::has_ecdsa_field(profile);
     const std::string only_list = "," + flags.str("only") + ",";
     auto selected = [&](const std::string& name) {
       return !only || only_list.find("," + name + ",") != std::string::npos;
@@ -322,19 +333,19 @@ int main(int argc, char** argv) {
     // Its packing ablations (ROM parameters only; mldsa_native.h's
     // PackingAblation), interleaved with it round by round: no bit packing,
     // and no packing with the values in subfield rows.
-    if (profile == "narrow")
+    if (rom)
       add("mldsa_native_bench", "gh-ml-native-nobitpack",
           {"--packing", "nobitpack"});
-    if (profile == "narrow")
+    if (rom)
       add("mldsa_native_bench", "gh-ml-native-subfieldrows",
           {"--packing", "subfieldrows"});
     add("mldsa_emulated_bench", "gh-ml-emulated");
     // Its packing ablations, as ML-DSA native's (ROM parameters only;
     // setup.h's PackingAblation), interleaved with it round by round.
-    if (profile == "narrow")
+    if (rom)
       add("mldsa_emulated_bench", "gh-ml-emulated-nobitpack",
           {"--packing", "nobitpack"});
-    if (profile == "narrow")
+    if (rom)
       add("mldsa_emulated_bench", "gh-ml-emulated-subfieldrows",
           {"--packing", "subfieldrows"});
     add("falcon_native_bench", "gh-fn-native");
@@ -378,10 +389,10 @@ int main(int argc, char** argv) {
     // The ECDSA mDL (examples/mdoc/mdoc.h, ROM parameters only): doc 3 at 1
     // attribute, the list-radius build, each proof's setup uncached and
     // timed.
-    if (profile == "narrow") add("mdoc_bench", "gh-mdoc", {"--attrs", "1"});
+    if (mdoc) add("mdoc_bench", "gh-mdoc", {"--attrs", "1"});
     // Its device-signature ablation (mdoc.h, no device ECDSA verification
     // and no dpkx, dpky crossing), interleaved with it round by round.
-    if (profile == "narrow")
+    if (rom)
       add("mdoc_bench", "gh-mdoc-nodevice", {"--attrs", "1", "--no-device"});
     // ---- The MAC and mask-test ablations (ROM parameters only;
     // examples/shared/ablation_testing.h, --ablation), each a worker of its
@@ -396,7 +407,7 @@ int main(int argc, char** argv) {
     // repetitions) of ML-DSA-44 native and emulated and the ECDSA mDL. The
     // post-quantum mDL's per-chunk MAC ablation runs in pq_mdoc_bench
     // (--unsound-per-chunk-mac-attrs).
-    if (profile == "narrow") {
+    if (rom) {
       struct Ablated {
         const char *binary, *name, *which;
       };
@@ -425,7 +436,7 @@ int main(int argc, char** argv) {
     // v7's 40; mdoc_fixture.h, kVegaBlocks), for the comparison with Vega
     // only. It runs only when --only names it, so the full report leaves it
     // out.
-    if (profile == "narrow" && only)
+    if (mdoc && only)
       add("mdoc_bench", "gh-mdoc-1920", {"--attrs", "1", "--blocks", "31"});
     // The SHAKE256 work of the Falcon and ML-DSA H domains alone, in a
     // GordieHowe system: in-GKR Keccak in a circuit constraint, and the
@@ -453,7 +464,7 @@ int main(int argc, char** argv) {
     // sha3-256-batched-32KiB with every batch at skip width 1 (--no-skip,
     // DomainProfile::no_skip), interleaved with sha3-256-batched-32KiB round
     // by round.
-    if (profile == "narrow")
+    if (rom)
       add("keccak_compare_bench", "sha3-256-batched-32KiB-noskip",
           {"--preset", "sha3", "--mode", "batched", "--bytes", "32768",
            "--no-skip"});
@@ -473,7 +484,7 @@ int main(int argc, char** argv) {
     // blocks with every batch at skip width 1 (--no-skip,
     // DomainProfile::no_skip), interleaved with sha256-batched round by
     // round.
-    if (profile == "narrow")
+    if (rom)
       add("sha256_compare_bench", "sha256-batched-noskip",
           {"--mode", "batched", "--blocks", sha_blocks, "--no-skip"});
     // The flat circuit and the batched gadget on 64-byte and 2048-byte

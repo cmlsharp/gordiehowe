@@ -11,7 +11,7 @@ public import GordieHowe.Applications.Falcon512.Frontend.Fields
 public import GordieHowe.Applications.FieldInterps.Basic
 
 import all GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.Program
-import all GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.Plan
+import all GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.Params
 @[expose] public section
 
 /-!
@@ -32,7 +32,7 @@ namespace GordieHowe.Generated.Falcon512.Ring.Native.ROMParams
 open GordieHowe RealizedProgram
 
 /-- **The model of the interpretation** (`Interp.Model.of_models`, the registry's field models). -/
-theorem model : data.interp.Model data.plan data.program [] :=
+theorem model : data.interp.Model data.params data.program [] :=
   .of_models data.fieldTable.interp.models (by decide +kernel) (by decide +kernel)
     (by decide +kernel) (Interp.opaqueBit_of_lt_two fun _ _ _ => Nat.zero_lt_two)
     (Interp.macModel_of_noTail (by decide +kernel))

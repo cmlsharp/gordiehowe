@@ -82,6 +82,7 @@ cd "$(dirname "$0")/.."
 
 # Vendored proof subsets checked like GordieHowe (provenance in Vendor/rs-provenance.json).
 vendor_proofs="Vendor/ArkLib Vendor/CompPoly Vendor/VCVio Vendor/ToMathlib Vendor/PolyFun Vendor/ToCslib Vendor/Cslib"
+vendor_proofs="$vendor_proofs Vendor/Polygero"
 
 mathlib_imports() {
   grep -rhoE '^(public )?import (all )?Mathlib[A-Za-z0-9_.]*' \
@@ -184,6 +185,8 @@ if [ -n "$certs" ] && [ "$cert_mode" = kernel ]; then
 fi
 
 scripts/lake.sh build GordieHowe 2>&1 | build_filter || status=$?
+# Vendored libraries that GordieHowe does not import yet, built on their own.
+scripts/lake.sh build Polygero 2>&1 | build_filter || status=$?
 
 echo
 echo "== certificate library =="
@@ -272,6 +275,12 @@ if [ -n "$certs" ]; then
   python3 scripts/test_runtime_smoke.py --output .lake/check/runtime-smoke --report-role prover \
     2>&1 || status=1
 fi
+
+echo
+echo "== Chernoff test at the tight readers' loads =="
+echo "(the field readers' loads and ChernoffOk at them, decided by the kernel;"
+echo " scripts/tests/AvoidTightChernoff.lean)"
+scripts/lake.sh env lean scripts/tests/AvoidTightChernoff.lean 2>&1 || status=1
 
 echo
 echo "== ring-signature guardrails =="

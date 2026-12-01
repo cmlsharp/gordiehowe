@@ -321,29 +321,58 @@ Multiset<F> records_multiset(const Scope &s, Domain<F> &H,
   std::vector<Expr<F>> comps;
   for (const auto *side : {&left, &right})
     for (size_t k = 0; k < A; ++k) comps.push_back(side->component(k));
-  Multiset<F> m;
-  m.packing = record_packing(s, H, name, A, comps);
-  m.delta = s[H].challenge(name + ".delta");
-  // The plan export: the shape of the equality, and the grand products'
-  // degree in delta, the record count (A of it with gamma).
-  const size_t n = std::max(left.size(), right.size());
-  {
-    PlanRecords::Permutation rec;
-    rec.domain = H.name;
-    rec.challenge = m.delta.name();
-    rec.arity = A;
-    rec.left = left.size();
-    rec.right = right.size();
-    rec.const_records = left.constant_records() + right.constant_records();
-    s.note("charge", "assert_permutation",
-           ChallengeCharge{m.delta, Bound(n)});
-    if (m.packing.gamma.has_value())
-      s.note("charge", "assert_permutation",
-             ChallengeCharge{*m.packing.gamma, Bound(n) * Bound(A - 1)});
-    s.note("permutation", name, rec);
-  }
-  assert_products_equal(m.delta, pack(left, m.packing), active,
-                        pack(right, m.packing), s.name(name));
+  // One copy of the equality, named NM: its challenges (gamma when the
+  // records pack by one, then delta) and the grand products under them. The
+  // first copy is NAME; the compiler may declare a second (the amplifier
+  // below).
+  const Scope sc = s;
+  Domain<F> *const dom = &H;
+  const auto copy = [sc, dom, left, right, active, comps](
+                        const std::string &nm, bool first) {
+    Domain<F> &H = *dom;
+    Multiset<F> m;
+    m.packing = record_packing(sc, H, nm, A, comps);
+    m.delta = sc[H].challenge(nm + ".delta");
+    // The plan export: the shape of the equality, and the grand products'
+    // degree in delta, the record count (A of it with gamma).
+    const size_t n = std::max(left.size(), right.size());
+    {
+      PlanRecords::Permutation rec;
+      rec.domain = H.name;
+      rec.challenge = m.delta.name();
+      rec.arity = A;
+      rec.left = left.size();
+      rec.right = right.size();
+      rec.const_records = left.constant_records() + right.constant_records();
+      sc.note("charge", "assert_permutation",
+              ChallengeCharge{m.delta, Bound(n)});
+      if (m.packing.gamma.has_value())
+        sc.note("charge", "assert_permutation",
+                ChallengeCharge{*m.packing.gamma, Bound(n) * Bound(A - 1)});
+      if (first) sc.note("permutation", nm, rec);
+    }
+    assert_products_equal(m.delta, pack(left, m.packing), active,
+                          pack(right, m.packing), sc.name(nm));
+    return m;
+  };
+  const size_t first_predicate = H.predicates().size();
+  const Multiset<F> m = copy(name, true);
+  // A second draw: fresh gamma and delta and the same grand products under
+  // them. The records are committed before either copy's challenges, so for
+  // records that are not equal as multisets each copy holds with
+  // probability at most (its gamma's and delta's numerators) / |K|
+  // (a packing collision, or the nonzero difference of the two products
+  // vanishing at delta), independently.
+  const auto ids = [](const Multiset<F> &x) {
+    std::vector<size_t> out{x.delta.id};
+    if (x.packing.gamma.has_value()) out.push_back(x.packing.gamma->id);
+    return out;
+  };
+  s.system().amplifier(s.scoped(name), ids(m),
+                       {H.index, first_predicate, H.predicates().size()},
+                       [copy, name, ids](unsigned c) {
+                         return ids(copy(name + "#" + std::to_string(c), false));
+                       });
   return m;
 }
 

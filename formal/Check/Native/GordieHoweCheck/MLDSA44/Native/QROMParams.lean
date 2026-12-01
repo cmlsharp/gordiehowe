@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Program
-public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Plan
+public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Params
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Structure
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Cert
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Derivs
@@ -12,15 +12,15 @@ public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Honest.Nodes
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.GKR.A
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.GKR.H
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.FieldTable
+public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Choices
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Figures
-public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Tableau
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Shapes
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.SourceRoles
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Program
-meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Plan
+meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Params
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Structure
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Cert
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Derivs
@@ -28,8 +28,8 @@ meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.GKR.A
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.GKR.H
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.FieldTable
+meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Choices
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Figures
-meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Tableau
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Shapes
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.SourceRoles
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Data

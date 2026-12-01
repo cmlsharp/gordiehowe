@@ -255,7 +255,7 @@ omit [Fintype T.PK] [DecidableEq T.PK] [Fintype T.BSig] [DecidableEq T.BSig]
 /-- **The replies used against the bridge algorithm**: on the answer steps, the table's at the
 count of the earlier non-dummy requests; elsewhere (where the bridge algorithm ignores the reply)
 the multi-user challenger's at that count. -/
-noncomputable def muBridgeReplies (keys : Fin n → B.KeyCoins) (Q' : ℕ) (ω : Fin Q' → O.Coins) :
+def muBridgeReplies (keys : Fin n → B.KeyCoins) (Q' : ℕ) (ω : Fin Q' → O.Coins) :
     ℕ → List (MURequest O n) → MURequest O n → Option (MUResponse B.core) := fun k prev q =>
   if answerSlot A C₁ k = none then muReplyAfter O keys Q' ω (ReqQueryAlg.countND d₂ prev) q
   else A.tabAt (muTab A keys Q' ω) (ReqQueryAlg.countND d₂ prev) q
@@ -324,7 +324,7 @@ theorem sum_simLaw_extRun_muTab [Inhabited (MURequest O n)]
 
 /-- **The replies used against the bridge algorithm for a table `tab`**: as `muBridgeReplies`,
 with `tab` on the answer steps. -/
-noncomputable def bridgeRepliesTab (keys : Fin n → B.KeyCoins) (Q' : ℕ) (ω : Fin Q' → O.Coins)
+def bridgeRepliesTab (keys : Fin n → B.KeyCoins) (Q' : ℕ) (ω : Fin Q' → O.Coins)
     (tab : A.OuterTab (MURequest O n) (MUResponse B.core)) :
     ℕ → List (MURequest O n) → MURequest O n → Option (MUResponse B.core) := fun k prev q =>
   if answerSlot A C₁ k = none then muReplyAfter O keys Q' ω (ReqQueryAlg.countND d₂ prev) q

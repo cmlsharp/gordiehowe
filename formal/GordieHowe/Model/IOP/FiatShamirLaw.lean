@@ -24,7 +24,7 @@ then (`map_fixedPoint_apply`)
 uniform values up to `η`, the distance between two fixed-point laws is on average at most the
 uniform average of the distance between the observed data, plus `η`
 (`GordieHowe.SPBCS.expect_tvDist_map_fixedPoint_le`). For witness indistinguishability of the compiled proof
-this file also holds the adversary's choices (`GordieHowe.SPBCS.WIChoice`) and the salt term
+this file also holds the salt term
 `SPBCS.saltTerm k c = √(log c / (2 · 2^(8k)))`. The witness-indistinguishability argument is in the
 paper's Appendix I.2, Completeness, zero knowledge and witness indistinguishability.
 -/
@@ -223,21 +223,10 @@ theorem expect_tvDist_map_fixedPoint_le {G Cn C O : Type} [Fintype G] [Nonempty 
 
 end FixedPoint
 
-/-! ### Witness indistinguishability: the adversary's choices and the salt term -/
-
-/-- **A choice of a witness-indistinguishability adversary**: a statement and two witnesses for
-it. -/
-structure WIChoice (X W : Type) where
-  /-- The statement. -/
-  stmt : X
-  /-- The witness answered in the experiment `D_0`. -/
-  wit₀ : W
-  /-- The witness answered in the experiment `D_1`. -/
-  wit₁ : W
-deriving DecidableEq
+/-! ### Witness indistinguishability: the salt term -/
 
 /-- **The salt term**: `√(log c / (2 · 2^(8k)))` for `c` choices of the adversary (its
-statement and witness pairs, `WIAdversary.choices`) and `k`-byte Fiat–Shamir salts. -/
+statement and witness pairs, `NARG.WIAdversaryOf.choices`) and `k`-byte Fiat–Shamir salts. -/
 noncomputable def saltTerm (k c : ℕ) : ℝ := √(Real.log c / (2 * 2 ^ (8 * k)))
 
 theorem saltTerm_nonneg (k c : ℕ) : 0 ≤ saltTerm k c := Real.sqrt_nonneg _

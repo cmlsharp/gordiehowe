@@ -143,7 +143,7 @@ structure PieceRows (R : ℕ) where
   quad : Pieces R
 
 /-- **The mask rows of two polynomials**: their values at the code's evaluation points. -/
-noncomputable def evalMasks {N : ℕ} (C : GordieHowe.RSCode F N) (mDot mQuad : F[X]) :
+def evalMasks {N : ℕ} (C : GordieHowe.RSCode F N) (mDot mQuad : F[X]) :
     Tableau.Aux F N :=
   (fun j => mDot.eval (C.D j), fun j => mQuad.eval (C.D j))
 

@@ -439,7 +439,7 @@ end PMF
 
 namespace GordieHowe.Ring
 
-open IOP GordieHowe.SPBCS GordieHowe.QROM PMF
+open IOP GordieHowe.QROM PMF
 open scoped NNReal ENNReal BigOperators
 
 
@@ -540,11 +540,6 @@ theorem sum_mul_tsum_mul_comm {ι σ : Type*} [Fintype ι] (w : ι → ℝ≥0�
 /-! ### The game in rounds -/
 
 section GameRounds
-
-variable {N : ℕ} {RMsg : Type} [DecidableEq RMsg] {k kN kS L e : ℕ} {ι : Type} {τ : SPTerm ι}
-  {Mg : Merges τ} {nr : ι → ℕ} {P : (j : ι) → ProtocolSpec (nr j)}
-  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  [∀ j i, Nonempty ((P j).Challenge i)] {n Q : ℕ}
 
 
 /-- **One coordinate of a product law**, as laws: binding a function of coordinate `j` over a

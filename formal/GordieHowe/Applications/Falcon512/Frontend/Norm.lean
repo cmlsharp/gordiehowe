@@ -4,6 +4,8 @@
 module
 
 public import GordieHowe.Applications.Falcon512.Frontend.Basic
+public import GordieHowe.Applications.Falcon512.Names.Native
+public import GordieHowe.Language.RealizedProgram.Check
 public import GordieHowe.Language.Realizations.RealizeGrouped
 
 @[expose] public section
@@ -39,334 +41,313 @@ open GordieHowe.Bits
 
 /-! ## The program facts -/
 
-/-- **The identifiers and program facts of a native Falcon norm and encoding** (each program
-instantiates them by `decide` and `rfl`): the domain `dA` and its field `fA`; the values `s2`,
-`signature.s1`, `norm.a`, `norm.sq`, `norm.cc`, `norm.nd`, `norm.nc`, `norm.D`, `norm.Dc`, the
-target digits, the slack offset and the zero constants of sizes `1` and `1024`; the shared
-expressions of the norm (`e0 … e0 + 29`), its predicates (`p0 … p0 + 9`), the other predicates
-by index, the shared expressions of the encoding, and the index maps of the norm and the
-encoding, with their entries. -/
-class FalconNorm (program : RealizedProgram) where
-  /-- The domain. -/
-  dA : ℕ
-  /-- Its field. -/
-  fA : ℕ
-  /-- The domain's field. -/
-  domainField : program.domainField dA = fA
+/-- **The names the native norm and encoding read** (a component of a program's naming schema):
+domain `A` and its field, `s2`, `signature.s1` and the norm's own objects (`FalconNormNames`). A
+native Falcon proof-of-possession program's names give it (`FalconNNames`). -/
+class FalconNormSite (program : RealizedProgram) extends FalconNormNames where
+  /-- The norm's domain. -/
+  normDomain : RealizedProgram.DomainId
+  /-- The norm's field. -/
+  normField : RealizedProgram.FieldId
   /-- `s2`. -/
-  s2 : ℕ
+  normS2 : RealizedProgram.ValueId
   /-- `signature.s1`. -/
-  s1 : ℕ
-  /-- `norm.a`. -/
-  a : ℕ
-  /-- `norm.sq`. -/
-  sq : ℕ
-  /-- `norm.cc`. -/
-  cc : ℕ
-  /-- `norm.nd`. -/
-  nd : ℕ
-  /-- `norm.nc`. -/
-  nc : ℕ
-  /-- `norm.D`. -/
-  D : ℕ
-  /-- `norm.Dc`. -/
-  Dc : ℕ
-  /-- `norm.target`. -/
-  tgt : ℕ
-  /-- `enc.slack.offset`. -/
-  off : ℕ
-  /-- The zero constant of size `1`. -/
-  z1 : ℕ
-  /-- The zero constant of size `1024`. -/
-  z : ℕ
-  /-- The first shared expression of the norm. -/
-  e0 : ℕ
-  /-- `norm.center`, the first predicate of the norm. -/
-  p0 : ℕ
-  /-- A bound on the shared expressions read. -/
-  eMax : ℕ
-  /-- `norm.Dc.boolean`. -/
-  pDc : ℕ
-  /-- `encoding.b.boolean`. -/
-  pEncB : ℕ
-  /-- The ranges `norm.a`, `norm.sq`, `norm.cc`, `norm.nd`, `norm.nc`, `norm.D`. -/
-  pRange : ℕ
-  /-- `encoding.high`. -/
-  pHigh : ℕ
-  /-- `encoding.slack`. -/
-  pSlack : ℕ
-  /-- The high parts' shared expression. -/
-  eHigh : ℕ
-  /-- The middle digits' shared expression. -/
-  eMid : ℕ
-  /-- The parity bits' shared expression. -/
-  eB : ℕ
-  /-- The high parts' index map. -/
-  iHigh : RealizedProgram.IndexMap
-  /-- The middle digits' index map. -/
-  iMid : RealizedProgram.IndexMap
-  i52 : RealizedProgram.IndexMap
-  i54 : RealizedProgram.IndexMap
-  i55 : RealizedProgram.IndexMap
-  i56 : RealizedProgram.IndexMap
-  i57 : RealizedProgram.IndexMap
-  i58 : RealizedProgram.IndexMap
-  i59 : RealizedProgram.IndexMap
-  i60 : RealizedProgram.IndexMap
-  i61 : RealizedProgram.IndexMap
-  i62 : RealizedProgram.IndexMap
-  i63 : RealizedProgram.IndexMap
-  i64 : RealizedProgram.IndexMap
-  i65 : RealizedProgram.IndexMap
-  i66 : RealizedProgram.IndexMap
-  i67 : RealizedProgram.IndexMap
-  i68 : RealizedProgram.IndexMap
-  i69 : RealizedProgram.IndexMap
-  i70 : RealizedProgram.IndexMap
-  i71 : RealizedProgram.IndexMap
-  i72 : RealizedProgram.IndexMap
-  i73 : RealizedProgram.IndexMap
-  i74 : RealizedProgram.IndexMap
+  normS1 : RealizedProgram.ValueId
+
+/-- **A native Falcon program's norm site**: domain `A`, its field, `s2` and `signature.s1`. -/
+instance {program : RealizedProgram} [N : FalconNNames program] : FalconNormSite program :=
+  { N.toFalconNormNames with
+    normDomain := N.domainA, normField := N.fieldA, normS2 := N.s2, normS1 := N.signatureS1 }
+
+/-- **The shared expressions of the norm and the encoding.** -/
+def FalconNormSite.normExprs {program : RealizedProgram} (S : FalconNormSite program) : List ℕ :=
+  [(S.normCenterInput : ℕ), (S.normCenterDigit0 : ℕ), (S.normCenterDigit1 : ℕ),
+    (S.normCenterDigit2 : ℕ), (S.normTopCarry : ℕ), (S.normColumn0Left : ℕ), (S.normColumn0Sq : ℕ),
+    (S.normColumn0Cc : ℕ), (S.normColumn1Digit : ℕ), (S.normColumn1Carry : ℕ),
+    (S.normColumn1Sq : ℕ), (S.normColumn1Cc : ℕ), (S.normColumn4Digit : ℕ),
+    (S.normColumn2Carry : ℕ), (S.normColumn2Sq : ℕ), (S.normColumn2Cc : ℕ),
+    (S.normColumn3Carry : ℕ), (S.normColumn3Sq : ℕ), (S.normColumn3Cc : ℕ),
+    (S.normColumn4Carry : ℕ), (S.normColumn4Sq : ℕ), (S.normColumn4Cc : ℕ),
+    (S.normColumn5Left : ℕ), (S.normColumn5Right : ℕ), (S.normNormalizeNd : ℕ),
+    (S.normNormalizeSq : ℕ), (S.normNormalizeNc : ℕ), (S.normNormalizeRight : ℕ),
+    (S.normComplementNd : ℕ), (S.normComplementDc : ℕ), (S.encodingHighExpr : ℕ),
+    (S.encodingMidExpr : ℕ), (S.encodingB : ℕ)]
+
+/-- **The program facts of a native Falcon norm and encoding** at its names (`FalconNormSite`; each
+program instantiates them from its generated facts): the domain's field, the predicates' bodies,
+the shared expressions of the norm and the encoding, and the index maps of the norm and the
+encoding, with their entries. -/
+class FalconNorm (program : RealizedProgram) [S : FalconNormSite program] : Prop where
+  /-- The domain's field. -/
+  domainField : program.domainField S.normDomain = S.normField
   /-- The program's shared expressions read only earlier entries. -/
   refsOrdered : program.RefsOrdered
   /-- The predicates are source predicates. -/
-  inSource_A : ∀ p ∈ [p0, p0 + 1, p0 + 2, p0 + 3, p0 + 4, p0 + 5, p0 + 6, p0 + 7, p0 + 8, p0 + 9,
-    pDc, pEncB, pRange, pRange + 1, pRange + 2, pRange + 3, pRange + 4, pRange + 5, pHigh, pSlack],
+  inSource_A : ∀ p ∈ [(S.normCenter : ℕ), (S.normTop : ℕ), (S.normColumn0 : ℕ),
+    (S.normColumn1 : ℕ), (S.normColumn2 : ℕ), (S.normColumn3 : ℕ), (S.normColumn4 : ℕ),
+    (S.normColumn5 : ℕ), (S.normNormalize : ℕ), (S.normComplement : ℕ), (S.normDcBoolean : ℕ),
+    (S.encodingBBoolean : ℕ), (S.normARange : ℕ), (S.normSqRange : ℕ), (S.normCcRange : ℕ),
+    (S.normNdRange : ℕ), (S.normNcRange : ℕ), (S.normDRange : ℕ), (S.encodingHigh : ℕ),
+    (S.encodingSlack : ℕ)],
     p < program.predicates.length ∧ program.inSource (program.predicate p) = true
   /-- `norm.center`. -/
-  center : ∃ t, (program.predicate p0).body = .equal dA (.add (.mul (.ref e0) (.ref e0))
-    (.scale (.const 12288) (.mul (.add (.add (.ref (e0 + 1)) (.scale (.const 64) (.ref (e0 + 2))))
-      (.scale (.const 4096) (.ref (e0 + 3)))) (.add (.add (.ref (e0 + 1))
-        (.scale (.const 64) (.ref (e0 + 2)))) (.scale (.const 4096) (.ref (e0 + 3))))))) (.leaf z) t
+  center : ∃ t, (program.predicate S.normCenter).body = .equal S.normDomain (.add (.mul
+      (.ref S.normCenterInput) (.ref S.normCenterInput))
+    (.scale (.const 12288) (.mul (.add (.add (.ref S.normCenterDigit0) (.scale (.const 64)
+    (.ref S.normCenterDigit1)))
+      (.scale (.const 4096) (.ref S.normCenterDigit2))) (.add (.add (.ref S.normCenterDigit0)
+        (.scale (.const 64) (.ref S.normCenterDigit1))) (.scale (.const 4096)
+        (.ref S.normCenterDigit2)))))) (.leaf S.normCenterZeros) t
   /-- `norm.top`. -/
-  top : ∃ t, (program.predicate (p0 + 1)).body = .equal dA (.ref (e0 + 4)) (.leaf z1) t
+  top : ∃ t, (program.predicate S.normTop).body = .equal S.normDomain (.ref S.normTopCarry)
+      (.leaf S.normZero) t
   /-- `norm.column0`. -/
-  col0 : ∃ real, (program.predicate (p0 + 2)).body =
-    .mod dA 0 (.mul (.ref (e0 + 5)) (.ref (e0 + 5))) (.add (.ref (e0 + 6))
-      (.scale (.const 64) (.ref (e0 + 7)))) real
+  col0 : ∃ real, (program.predicate S.normColumn0).body =
+    .mod S.normDomain 0 (.mul (.ref S.normColumn0Left) (.ref S.normColumn0Left)) (.add
+        (.ref S.normColumn0Sq)
+      (.scale (.const 64) (.ref S.normColumn0Cc))) real
   /-- `norm.column1`. -/
-  col1 : ∃ real, (program.predicate (p0 + 3)).body = .mod dA 0
-    (.add (.scale (.const 2) (.mul (.ref (e0 + 5)) (.ref (e0 + 8)))) (.ref (e0 + 9)))
-    (.add (.ref (e0 + 10)) (.scale (.const 64) (.ref (e0 + 11)))) real
+  col1 : ∃ real, (program.predicate S.normColumn1).body = .mod S.normDomain 0
+    (.add (.scale (.const 2) (.mul (.ref S.normColumn0Left) (.ref S.normColumn1Digit)))
+        (.ref S.normColumn1Carry))
+    (.add (.ref S.normColumn1Sq) (.scale (.const 64) (.ref S.normColumn1Cc))) real
   /-- `norm.column2`. -/
-  col2 : ∃ real, (program.predicate (p0 + 4)).body = .mod dA 0
-    (.add (.add (.scale (.const 2) (.mul (.ref (e0 + 5)) (.ref (e0 + 12))))
-      (.mul (.ref (e0 + 8)) (.ref (e0 + 8)))) (.ref (e0 + 13)))
-    (.add (.ref (e0 + 14)) (.scale (.const 64) (.ref (e0 + 15)))) real
+  col2 : ∃ real, (program.predicate S.normColumn2).body = .mod S.normDomain 0
+    (.add (.add (.scale (.const 2) (.mul (.ref S.normColumn0Left) (.ref S.normColumn4Digit)))
+      (.mul (.ref S.normColumn1Digit) (.ref S.normColumn1Digit))) (.ref S.normColumn2Carry))
+    (.add (.ref S.normColumn2Sq) (.scale (.const 64) (.ref S.normColumn2Cc))) real
   /-- `norm.column3`. -/
-  col3 : ∃ real, (program.predicate (p0 + 5)).body = .mod dA 0
-    (.add (.scale (.const 2) (.mul (.ref (e0 + 8)) (.ref (e0 + 12)))) (.ref (e0 + 16)))
-    (.add (.ref (e0 + 17)) (.scale (.const 64) (.ref (e0 + 18)))) real
+  col3 : ∃ real, (program.predicate S.normColumn3).body = .mod S.normDomain 0
+    (.add (.scale (.const 2) (.mul (.ref S.normColumn1Digit) (.ref S.normColumn4Digit)))
+        (.ref S.normColumn3Carry))
+    (.add (.ref S.normColumn3Sq) (.scale (.const 64) (.ref S.normColumn3Cc))) real
   /-- `norm.column4`. -/
-  col4 : ∃ real, (program.predicate (p0 + 6)).body = .mod dA 0
-    (.add (.mul (.ref (e0 + 12)) (.ref (e0 + 12))) (.ref (e0 + 19)))
-    (.add (.ref (e0 + 20)) (.scale (.const 64) (.ref (e0 + 21)))) real
+  col4 : ∃ real, (program.predicate S.normColumn4).body = .mod S.normDomain 0
+    (.add (.mul (.ref S.normColumn4Digit) (.ref S.normColumn4Digit)) (.ref S.normColumn4Carry))
+    (.add (.ref S.normColumn4Sq) (.scale (.const 64) (.ref S.normColumn4Cc))) real
   /-- `norm.column5`. -/
-  col5 : ∃ real, (program.predicate (p0 + 7)).body = .mod dA 0 (.ref (e0 + 22)) (.ref (e0 + 23)) real
+  col5 : ∃ real, (program.predicate S.normColumn5).body = .mod S.normDomain 0
+      (.ref S.normColumn5Left) (.ref S.normColumn5Right) real
   /-- `norm.normalize`. -/
-  normalize : ∃ real, (program.predicate (p0 + 8)).body = .mod dA 0
-    (.add (.add (.ref (e0 + 24)) (.apply (.batched 102 (.sum 63)) (.ref (e0 + 25)))) (.ref (e0 + 26)))
-    (.add (.leaf nd) (.scale (.const 64) (.ref (e0 + 27)))) real
+  normalize : ∃ real, (program.predicate S.normNormalize).body = .mod S.normDomain 0
+    (.add (.add (.ref S.normNormalizeNd) (.apply (.batched 102 (.sum 63)) (.ref S.normNormalizeSq)))
+        (.ref S.normNormalizeNc))
+    (.add (.leaf S.normNd) (.scale (.const 64) (.ref S.normNormalizeRight))) real
   /-- `norm.complement`. -/
-  complement : ∃ real, (program.predicate (p0 + 9)).body = .mod dA 0
-    (.add (.add (.ref (e0 + 28)) (.leaf D)) (.ref (e0 + 29)))
-    (.add (.leaf tgt) (.scale (.const 64) (.leaf Dc))) real
+  complement : ∃ real, (program.predicate S.normComplement).body = .mod S.normDomain 0
+    (.add (.add (.ref S.normComplementNd) (.leaf S.normD)) (.ref S.normComplementDc))
+    (.add (.leaf S.normTarget) (.scale (.const 64) (.leaf S.normDc))) real
   /-- `norm.Dc.boolean`. -/
-  dcBool : ∃ t, (program.predicate pDc).body = .equal dA (.mul (.leaf Dc) (.leaf Dc)) (.leaf Dc) t
+  dcBool : ∃ t, (program.predicate S.normDcBoolean).body = .equal S.normDomain (.mul
+      (.leaf S.normDc) (.leaf S.normDc)) (.leaf S.normDc) t
   /-- `encoding.b.boolean`. -/
-  encB : ∃ t, (program.predicate pEncB).body = .equal dA (.mul (.ref eB) (.ref eB)) (.ref eB) t
+  encB : ∃ t, (program.predicate S.encodingBBoolean).body = .equal S.normDomain (.mul
+      (.ref S.encodingB) (.ref S.encodingB)) (.ref S.encodingB) t
   /-- `norm.a`. -/
-  rangeA : ∃ real, (program.predicate pRange).body = .mem dA [.leaf a] (.range 64) real
+  rangeA : ∃ real, (program.predicate S.normARange).body = .mem S.normDomain [.leaf S.normA]
+      (.range 64) real
   /-- `norm.sq`. -/
-  rangeSq : ∃ real, (program.predicate (pRange + 1)).body = .mem dA [.leaf sq] (.range 64) real
+  rangeSq : ∃ real, (program.predicate S.normSqRange).body = .mem S.normDomain [.leaf S.normSq]
+      (.range 64) real
   /-- `norm.cc`. -/
-  rangeCc : ∃ real, (program.predicate (pRange + 2)).body = .mem dA [.leaf cc] (.range 189) real
+  rangeCc : ∃ real, (program.predicate S.normCcRange).body = .mem S.normDomain [.leaf S.normCc]
+      (.range 189) real
   /-- `norm.nd`. -/
-  rangeNd : ∃ real, (program.predicate (pRange + 3)).body = .mem dA [.leaf nd] (.range 64) real
+  rangeNd : ∃ real, (program.predicate S.normNdRange).body = .mem S.normDomain [.leaf S.normNd]
+      (.range 64) real
   /-- `norm.nc`. -/
-  rangeNc : ∃ real, (program.predicate (pRange + 4)).body = .mem dA [.leaf nc] (.range 64) real
+  rangeNc : ∃ real, (program.predicate S.normNcRange).body = .mem S.normDomain [.leaf S.normNc]
+      (.range 64) real
   /-- `norm.D`. -/
-  rangeD : ∃ real, (program.predicate (pRange + 5)).body = .mem dA [.leaf D] (.range 64) real
+  rangeD : ∃ real, (program.predicate S.normDRange).body = .mem S.normDomain [.leaf S.normD]
+      (.range 64) real
   /-- `encoding.high`. -/
-  high : ∃ real, (program.predicate pHigh).body = .mem dA [.ref eHigh] (.range 16) real
+  high : ∃ real, (program.predicate S.encodingHigh).body = .mem S.normDomain
+      [.ref S.encodingHighExpr] (.range 16) real
   /-- `encoding.slack`. -/
-  slack : ∃ real, (program.predicate pSlack).body =
-    .mem dA [.add (.scale (.const 12288) (.apply (.sum 512) (.ref eHigh))) (.leaf off)] (.range 393)
+  slack : ∃ real, (program.predicate S.encodingSlack).body =
+    .mem S.normDomain [.add (.scale (.const 12288) (.apply (.sum 512) (.ref S.encodingHighExpr)))
+        (.leaf S.encodingSlackOffset)] (.range 393)
       real
   /-- The norm's shared expressions. -/
-  exprs_norm : program.expr e0 = .reindex i52 (.concat (.leaf s1) (.leaf s2)) ∧
-    program.expr (e0 + 1) = .reindex i54 (.leaf a) ∧
-    program.expr (e0 + 2) = .reindex i55 (.leaf a) ∧
-    program.expr (e0 + 3) = .reindex i56 (.concat (.leaf a) (.leaf z1)) ∧
-    program.expr (e0 + 4) = .reindex i57 (.leaf Dc) ∧
-    program.expr (e0 + 5) = .reindex i54 (.leaf a) ∧
-    program.expr (e0 + 6) = .reindex i58 (.leaf sq) ∧
-    program.expr (e0 + 7) = .reindex i59 (.leaf cc) ∧
-    program.expr (e0 + 8) = .reindex i55 (.leaf a) ∧
-    program.expr (e0 + 9) = .reindex i59 (.leaf cc) ∧
-    program.expr (e0 + 10) = .reindex i60 (.leaf sq) ∧
-    program.expr (e0 + 11) = .reindex i61 (.leaf cc) ∧
-    program.expr (e0 + 12) = .reindex i56 (.concat (.leaf a) (.leaf z1)) ∧
-    program.expr (e0 + 13) = .reindex i61 (.leaf cc) ∧
-    program.expr (e0 + 14) = .reindex i62 (.leaf sq) ∧
-    program.expr (e0 + 15) = .reindex i63 (.leaf cc) ∧
-    program.expr (e0 + 16) = .reindex i63 (.leaf cc) ∧
-    program.expr (e0 + 17) = .reindex i64 (.leaf sq) ∧
-    program.expr (e0 + 18) = .reindex i65 (.leaf cc) ∧
-    program.expr (e0 + 19) = .reindex i65 (.leaf cc) ∧
-    program.expr (e0 + 20) = .reindex i66 (.leaf sq) ∧
-    program.expr (e0 + 21) = .reindex i67 (.leaf cc) ∧
-    program.expr (e0 + 22) = .reindex i67 (.leaf cc) ∧
-    program.expr (e0 + 23) = .reindex i68 (.leaf sq) ∧
-    program.expr (e0 + 24) = .reindex i69 (.concat (.leaf nd) (.leaf z1)) ∧
-    program.expr (e0 + 25) = .reindex i70 (.concat (.leaf sq) (.leaf z1)) ∧
-    program.expr (e0 + 26) = .reindex i71 (.concat (.leaf nc) (.leaf z1)) ∧
-    program.expr (e0 + 27) = .reindex i72 (.concat (.leaf nc) (.leaf z1)) ∧
-    program.expr (e0 + 28) = .reindex i73 (.leaf nd) ∧
-    program.expr (e0 + 29) = .reindex i74 (.concat (.leaf Dc) (.leaf z1))
+  exprs_norm : program.expr S.normCenterInput = .reindex S.normCenterInputIdx (.concat
+      (.leaf S.normS1) (.leaf S.normS2)) ∧
+    program.expr S.normCenterDigit0 = .reindex S.normDigit0Idx (.leaf S.normA) ∧
+    program.expr S.normCenterDigit1 = .reindex S.normDigit1Idx (.leaf S.normA) ∧
+    program.expr S.normCenterDigit2 = .reindex S.normDigit2Idx (.concat (.leaf S.normA)
+        (.leaf S.normZero)) ∧
+    program.expr S.normTopCarry = .reindex S.normTopIdx (.leaf S.normDc) ∧
+    program.expr S.normColumn0Left = .reindex S.normDigit0Idx (.leaf S.normA) ∧
+    program.expr S.normColumn0Sq = .reindex S.normSq0Idx (.leaf S.normSq) ∧
+    program.expr S.normColumn0Cc = .reindex S.normCc0Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn1Digit = .reindex S.normDigit1Idx (.leaf S.normA) ∧
+    program.expr S.normColumn1Carry = .reindex S.normCc0Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn1Sq = .reindex S.normSq1Idx (.leaf S.normSq) ∧
+    program.expr S.normColumn1Cc = .reindex S.normCc1Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn4Digit = .reindex S.normDigit2Idx (.concat (.leaf S.normA)
+        (.leaf S.normZero)) ∧
+    program.expr S.normColumn2Carry = .reindex S.normCc1Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn2Sq = .reindex S.normSq2Idx (.leaf S.normSq) ∧
+    program.expr S.normColumn2Cc = .reindex S.normCc2Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn3Carry = .reindex S.normCc2Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn3Sq = .reindex S.normSq3Idx (.leaf S.normSq) ∧
+    program.expr S.normColumn3Cc = .reindex S.normCc3Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn4Carry = .reindex S.normCc3Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn4Sq = .reindex S.normSq4Idx (.leaf S.normSq) ∧
+    program.expr S.normColumn4Cc = .reindex S.normCc4Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn5Left = .reindex S.normCc4Idx (.leaf S.normCc) ∧
+    program.expr S.normColumn5Right = .reindex S.normSq5Idx (.leaf S.normSq) ∧
+    program.expr S.normNormalizeNd = .reindex S.normNdIdx (.concat (.leaf S.normNd)
+        (.leaf S.normZero)) ∧
+    program.expr S.normNormalizeSq = .reindex S.normSqBatchIdx (.concat (.leaf S.normSq)
+        (.leaf S.normZero)) ∧
+    program.expr S.normNormalizeNc = .reindex S.normNcIdx (.concat (.leaf S.normNc)
+        (.leaf S.normZero)) ∧
+    program.expr S.normNormalizeRight = .reindex S.normNcOutIdx (.concat (.leaf S.normNc)
+        (.leaf S.normZero)) ∧
+    program.expr S.normComplementNd = .reindex S.normComplementNdIdx (.leaf S.normNd) ∧
+    program.expr S.normComplementDc = .reindex S.normDcIdx (.concat (.leaf S.normDc)
+        (.leaf S.normZero))
   /-- The encoding's shared expressions. -/
-  exprs_enc : program.expr eHigh = .reindex iHigh (.leaf a) ∧
-    program.expr eMid = .reindex iMid (.leaf a) ∧
-    program.expr eB = .add (.ref eMid) (.scale (.const 12287) (.ref eHigh))
-  /-- The norm's shared expressions are below `eMax`. -/
-  norm_le : e0 + 29 ≤ eMax
-  /-- The encoding's shared expressions are below `eMax`. -/
-  enc_le : eHigh ≤ eMax ∧ eMid ≤ eMax ∧ eB ≤ eMax
+  exprs_enc : program.expr S.encodingHighExpr = .reindex S.encodingHighIdx (.leaf S.normA) ∧
+    program.expr S.encodingMidExpr = .reindex S.encodingMidIdx (.leaf S.normA) ∧
+    program.expr S.encodingB = .add (.ref S.encodingMidExpr) (.scale (.const 12287)
+        (.ref S.encodingHighExpr))
   /-- The encoding's index maps. -/
-  idx_enc : (∀ j < 512, iHigh.entry j = 3 * (512 + j) + 2) ∧
-    (∀ j < 512, iMid.entry j = 3 * (512 + j) + 1) ∧ iHigh.size = 512 ∧ iMid.size = 512
-  /-- The shared expressions read are below the table's length. -/
-  exprs_length : eMax < program.exprs.length
+  idx_enc : (∀ j < 512, S.encodingHighIdx.entry j = 3 * (512 + j) + 2) ∧
+    (∀ j < 512, S.encodingMidIdx.entry j = 3 * (512 + j) + 1) ∧ S.encodingHighIdx.size = 512 ∧
+        S.encodingMidIdx.size = 512
   /-- The sizes of the values read. -/
-  sizes_A : (program.value s2).size = 512 ∧ (program.value s1).size = 512 ∧
-    (program.value a).size = 3072 ∧ (program.value sq).size = 6144 ∧
-    (program.value cc).size = 5120 ∧ (program.value nd).size = 102 ∧
-    (program.value nc).size = 85 ∧ (program.value D).size = 6 ∧
-    (program.value Dc).size = 6 ∧ (program.value z1).size = 1 ∧
-    (program.value z).size = 1024
+  sizes_A : (program.value S.normS2).size = 512 ∧ (program.value S.normS1).size = 512 ∧
+    (program.value S.normA).size = 3072 ∧ (program.value S.normSq).size = 6144 ∧
+    (program.value S.normCc).size = 5120 ∧ (program.value S.normNd).size = 102 ∧
+    (program.value S.normNc).size = 85 ∧ (program.value S.normD).size = 6 ∧
+    (program.value S.normDc).size = 6 ∧ (program.value S.normZero).size = 1 ∧
+    (program.value S.normCenterZeros).size = 1024
   /-- The values read are prime-typed private source values. -/
-  primeA_all : ∀ v ∈ [s2, s1, a, sq, cc, nd, nc, D], v < program.values.length ∧
+  primeA_all : ∀ v ∈ [(S.normS2 : ℕ), (S.normS1 : ℕ), (S.normA : ℕ), (S.normSq : ℕ),
+    (S.normCc : ℕ), (S.normNd : ℕ), (S.normNc : ℕ), (S.normD : ℕ)], v < program.values.length ∧
     program.IsSourceValue v ∧ (program.value v).typeSource = .node ∧
-    (program.value v).type = .sub "GF(p^1)" ∧ program.valueField v = fA ∧
+    (program.value v).type = .sub "GF(p^1)" ∧ program.valueField v = S.normField ∧
     program.isConstant v = false
-  /-- `norm.Dc` is a non-constant value of field `fA`. -/
-  fields_A : program.valueField Dc = fA ∧ program.isConstant Dc = false
+  /-- `norm.Dc` is S.normA non-constant value of field `fA`. -/
+  fields_A : program.valueField S.normDc = S.normField ∧ program.isConstant S.normDc = false
   /-- The program binds no value to an expression. -/
   noBound : ∀ v < program.values.length,
     (match (program.value v).kind with
       | .bound _ => false
       | _ => true) = true
   /-- The zero constants and the slack offset. -/
-  consts_A : program.isConstant z1 = true ∧ program.valueField z1 = fA ∧
-    (program.constEntries z1).getD 0 0 = 0 ∧ program.isConstant z = true ∧
-    program.valueField z = fA ∧ program.constEntries z = List.replicate 1024 0 ∧
-    program.isConstant off = true ∧ program.valueField off = fA ∧
-    (program.constEntries off).getD 0 0 = 392
+  consts_A : program.isConstant S.normZero = true ∧ program.valueField S.normZero = S.normField ∧
+    (program.constEntries S.normZero).getD 0 0 = 0 ∧ program.isConstant S.normCenterZeros = true ∧
+    program.valueField S.normCenterZeros = S.normField ∧ program.constEntries S.normCenterZeros =
+        List.replicate 1024 0 ∧
+    program.isConstant S.encodingSlackOffset = true ∧ program.valueField S.encodingSlackOffset =
+        S.normField ∧
+    (program.constEntries S.encodingSlackOffset).getD 0 0 = 392
   /-- The constant `z1` is zero. -/
-  const41 : ∃ es, (program.value z1).kind = .constant es ∧ es.getD 0 0 = 0
+  normZero_const : ∃ es, (program.value S.normZero).kind = .constant es ∧ es.getD 0 0 = 0
   /-- The target holds the base-`64` digits of `β² = 34034726`. -/
-  const555 : program.valueField tgt = fA ∧ ∃ es, (program.value tgt).kind = .constant es ∧
+  normTarget_digits : program.valueField S.normTarget = S.normField ∧ ∃ es,
+      (program.value S.normTarget).kind = .constant es ∧
     ∀ m < 6, es.getD m 0 = NativeNorm.digit 34034726 m
   /-- The entries of the norm's index maps (coefficient `i < 1024`: digit `3 i + l`, square digit
   `6 i + m`, carry `5 i + m`; the top digit of an `s2` coefficient reads the zero padding at
   `3072`). -/
-  i52_entry : ∀ i < 1024, i52.entry i = i
-  i54_entry : ∀ i < 1024, i54.entry i = 3 * i
-  i55_entry : ∀ i < 1024, i55.entry i = 3 * i + 1
-  i56_entry : ∀ i < 1024, i56.entry i = if i < 512 then 3 * i + 2 else 3072
-  i58_entry : ∀ i < 1024, i58.entry i = 6 * i
-  i59_entry : ∀ i < 1024, i59.entry i = 5 * i
-  i60_entry : ∀ i < 1024, i60.entry i = 6 * i + 1
-  i61_entry : ∀ i < 1024, i61.entry i = 5 * i + 1
-  i62_entry : ∀ i < 1024, i62.entry i = 6 * i + 2
-  i63_entry : ∀ i < 1024, i63.entry i = 5 * i + 2
-  i64_entry : ∀ i < 1024, i64.entry i = 6 * i + 3
-  i65_entry : ∀ i < 1024, i65.entry i = 5 * i + 3
-  i66_entry : ∀ i < 1024, i66.entry i = 6 * i + 4
-  i67_entry : ∀ i < 1024, i67.entry i = 5 * i + 4
-  i68_entry : ∀ i < 1024, i68.entry i = 6 * i + 5
-  i52_size : i52.size = 1024
-  i54_size : i54.size = 1024
-  i55_size : i55.size = 1024
-  i56_size : i56.size = 1024
-  i67_size : i67.size = 1024
+  normCenterInputIdx_entry : ∀ i < 1024, S.normCenterInputIdx.entry i = i
+  normDigit0Idx_entry : ∀ i < 1024, S.normDigit0Idx.entry i = 3 * i
+  normDigit1Idx_entry : ∀ i < 1024, S.normDigit1Idx.entry i = 3 * i + 1
+  normDigit2Idx_entry : ∀ i < 1024, S.normDigit2Idx.entry i = if i < 512 then 3 * i + 2 else 3072
+  normSq0Idx_entry : ∀ i < 1024, S.normSq0Idx.entry i = 6 * i
+  normCc0Idx_entry : ∀ i < 1024, S.normCc0Idx.entry i = 5 * i
+  normSq1Idx_entry : ∀ i < 1024, S.normSq1Idx.entry i = 6 * i + 1
+  normCc1Idx_entry : ∀ i < 1024, S.normCc1Idx.entry i = 5 * i + 1
+  normSq2Idx_entry : ∀ i < 1024, S.normSq2Idx.entry i = 6 * i + 2
+  normCc2Idx_entry : ∀ i < 1024, S.normCc2Idx.entry i = 5 * i + 2
+  normSq3Idx_entry : ∀ i < 1024, S.normSq3Idx.entry i = 6 * i + 3
+  normCc3Idx_entry : ∀ i < 1024, S.normCc3Idx.entry i = 5 * i + 3
+  normSq4Idx_entry : ∀ i < 1024, S.normSq4Idx.entry i = 6 * i + 4
+  normCc4Idx_entry : ∀ i < 1024, S.normCc4Idx.entry i = 5 * i + 4
+  normSq5Idx_entry : ∀ i < 1024, S.normSq5Idx.entry i = 6 * i + 5
+  normCenterInputIdx_size : S.normCenterInputIdx.size = 1024
+  normDigit0Idx_size : S.normDigit0Idx.size = 1024
+  normDigit1Idx_size : S.normDigit1Idx.size = 1024
+  normDigit2Idx_size : S.normDigit2Idx.size = 1024
+  normCc4Idx_size : S.normCc4Idx.size = 1024
   /-- The entries of the batches' maps (`6 b + m`: batch `b`, column `m`) and the complement's. -/
-  i69_entry : ∀ j < 102, i69.entry j = if j < 6 then 102 else j - 6
-  i71_entry : ∀ j < 102, i71.entry j = if j % 6 = 0 then 85 else 5 * (j / 6) + j % 6 - 1
-  i72_entry : ∀ j < 102, i72.entry j = if j % 6 < 5 then 5 * (j / 6) + j % 6 else 85
-  i73_entry : ∀ j < 6, i73.entry j = 96 + j
-  i74_entry : ∀ j < 6, i74.entry j = if j = 0 then 6 else j - 1
-  i57_entry : i57.entry 0 = 5
-  i70_entry : ∀ b < 17, ∀ m < 6, ∀ s < 63, i70.entry ((6 * b + m) * 63 + s) =
+  normNdIdx_entry : ∀ j < 102, S.normNdIdx.entry j = if j < 6 then 102 else j - 6
+  normNcIdx_entry : ∀ j < 102, S.normNcIdx.entry j = if j % 6 = 0 then 85 else 5 * (j / 6) +
+      j % 6 - 1
+  normNcOutIdx_entry : ∀ j < 102, S.normNcOutIdx.entry j = if j % 6 < 5 then 5 * (j / 6) +
+      j % 6 else 85
+  normComplementNdIdx_entry : ∀ j < 6, S.normComplementNdIdx.entry j = 96 + j
+  normDcIdx_entry : ∀ j < 6, S.normDcIdx.entry j = if j = 0 then 6 else j - 1
+  normTopIdx_entry : S.normTopIdx.entry 0 = 5
+  normSqBatchIdx_entry : ∀ b < 17, ∀ m < 6, ∀ s < 63, S.normSqBatchIdx.entry ((6 * b + m) * 63 +
+      s) =
     if 63 * b + s < 1024 then 6 * (63 * b + s) + m else 6144
   /-- The sizes of the batches', the complement's and the encoding's maps. -/
-  idx_sizes : i69.size = 102 ∧ i70.size = 6426 ∧ i71.size = 102 ∧ i72.size = 102 ∧
-    i73.size = 6 ∧ i74.size = 6 ∧ iHigh.size = 512 ∧ iMid.size = 512 ∧ i57.size = 1
+  idx_sizes : S.normNdIdx.size = 102 ∧ S.normSqBatchIdx.size = 6426 ∧ S.normNcIdx.size = 102 ∧
+      S.normNcOutIdx.size = 102 ∧
+    S.normComplementNdIdx.size = 6 ∧ S.normDcIdx.size = 6 ∧ S.encodingHighIdx.size = 512 ∧
+        S.encodingMidIdx.size = 512 ∧ S.normTopIdx.size = 1
 
-variable {program : RealizedProgram} {I : RealizedProgram.Interp} [FalconNorm program]
+variable {program : RealizedProgram} {I : RealizedProgram.Interp} [S : FalconNormSite program]
+  [FalconNorm program]
 
 set_option hygiene false in
-local notation "dA" => FalconNorm.dA program
+local notation "dA" => (S.normDomain : ℕ)
 set_option hygiene false in
-local notation "fA" => FalconNorm.fA program
+local notation "fA" => (S.normField : ℕ)
 set_option hygiene false in
-local notation "vS2" => FalconNorm.s2 program
+local notation "vS2" => (S.normS2 : ℕ)
 set_option hygiene false in
-local notation "vS1" => FalconNorm.s1 program
+local notation "vS1" => (S.normS1 : ℕ)
 set_option hygiene false in
-local notation "vA" => FalconNorm.a program
+local notation "vA" => (S.normA : ℕ)
 set_option hygiene false in
-local notation "vSq" => FalconNorm.sq program
+local notation "vSq" => (S.normSq : ℕ)
 set_option hygiene false in
-local notation "vCc" => FalconNorm.cc program
+local notation "vCc" => (S.normCc : ℕ)
 set_option hygiene false in
-local notation "vNd" => FalconNorm.nd program
+local notation "vNd" => (S.normNd : ℕ)
 set_option hygiene false in
-local notation "vNc" => FalconNorm.nc program
+local notation "vNc" => (S.normNc : ℕ)
 set_option hygiene false in
-local notation "vD" => FalconNorm.D program
+local notation "vD" => (S.normD : ℕ)
 set_option hygiene false in
-local notation "vDc" => FalconNorm.Dc program
+local notation "vDc" => (S.normDc : ℕ)
 set_option hygiene false in
-local notation "vTgt" => FalconNorm.tgt program
+local notation "vTgt" => (S.normTarget : ℕ)
 set_option hygiene false in
-local notation "vOff" => FalconNorm.off program
+local notation "vOff" => (S.encodingSlackOffset : ℕ)
 set_option hygiene false in
-local notation "vZ1" => FalconNorm.z1 program
+local notation "vZ1" => (S.normZero : ℕ)
 set_option hygiene false in
-local notation "vZ" => FalconNorm.z program
-set_option hygiene false in
-local notation "eN" => FalconNorm.e0 program
-set_option hygiene false in
-local notation "pN" => FalconNorm.p0 program
-set_option hygiene false in
-local notation "eMax" => FalconNorm.eMax program
+local notation "vZ" => (S.normCenterZeros : ℕ)
 
 variable [AField (I fA)]
 
-/-- A norm expression's identifier is below `eMax`. -/
-theorem eN_le {k : ℕ} (hk : k ≤ 29) : eN + k ≤ eMax :=
-  le_trans (by omega) (FalconNorm.norm_le (program := program))
-
-/-- The first norm expression's identifier is below `eMax`. -/
-theorem eN_le0 : eN ≤ eMax := le_trans (by omega) (FalconNorm.norm_le (program := program))
-
-/-- The discharger of the side conditions of the readings: a shared expression of the norm below
-`eMax`, or arithmetic. -/
+/-- The discharger of the side conditions of the readings: a shared expression of the norm or the
+encoding (`FalconNormSite.normExprs`), or arithmetic. -/
 macro "norm_disch" : tactic =>
-  `(tactic| first | exact eN_le0 | exact eN_le (by norm_num) | norm_num)
+  `(tactic| first
+    | (unfold FalconNormSite.normExprs
+       repeat (first | apply List.mem_cons_self | apply List.mem_cons_of_mem)
+       done)
+    | norm_num)
 
 variable (program) in
 /-- The high parts' shared expression (`FalconNorm.eHigh`). -/
-abbrev eHi : ℕ := FalconNorm.eHigh (program := program)
+abbrev eHi : ℕ := S.encodingHighExpr
 
 variable (program) in
 /-- The middle digits' shared expression (`FalconNorm.eMid`). -/
-abbrev eMd : ℕ := FalconNorm.eMid (program := program)
+abbrev eMd : ℕ := S.encodingMidExpr
 
 variable (program) in
 /-- The parity bits' shared expression (`FalconNorm.eB`). -/
-abbrev eBt : ℕ := FalconNorm.eB (program := program)
+abbrev eBt : ℕ := S.encodingB
 
 /-! ## Reading the values -/
 
@@ -465,71 +446,89 @@ theorem natBelow_of_mem {rd : program.Valuation I} {n : ℕ} {r : RealizedProgra
 
 /-! ## The shared expressions of domain `A` -/
 
-theorem expr492 : program.expr eN =
-    .reindex (FalconNorm.i52 program) (RealizedProgram.concatR (.leaf vS1) [.leaf vS2]) :=
+theorem expr_normCenterInput : program.expr S.normCenterInput =
+    .reindex (S.normCenterInputIdx) (RealizedProgram.concatR (.leaf vS1) [.leaf vS2]) :=
   FalconNorm.exprs_norm.1
-theorem expr493 : program.expr (eN + 1) = .reindex (FalconNorm.i54 program) (.leaf vA) :=
+theorem expr_normCenterDigit0 : program.expr S.normCenterDigit0 = .reindex (S.normDigit0Idx)
+    (.leaf vA) :=
   FalconNorm.exprs_norm.2.1
-theorem expr494 : program.expr (eN + 2) = .reindex (FalconNorm.i55 program) (.leaf vA) :=
+theorem expr_normCenterDigit1 : program.expr S.normCenterDigit1 = .reindex (S.normDigit1Idx)
+    (.leaf vA) :=
   FalconNorm.exprs_norm.2.2.1
-theorem expr495 : program.expr (eN + 3) = .reindex (FalconNorm.i56 program) (.concat (.leaf vA) (.leaf vZ1)) :=
+theorem expr_normCenterDigit2 : program.expr S.normCenterDigit2 = .reindex (S.normDigit2Idx)
+    (.concat (.leaf vA) (.leaf vZ1)) :=
   FalconNorm.exprs_norm.2.2.2.1
-theorem expr496 : program.expr (eN + 4) = .reindex (FalconNorm.i57 program) (.leaf vDc) :=
+theorem expr_normTopCarry : program.expr S.normTopCarry = .reindex (S.normTopIdx) (.leaf vDc) :=
   FalconNorm.exprs_norm.2.2.2.2.1
-theorem expr497 : program.expr (eN + 5) = .reindex (FalconNorm.i54 program) (.leaf vA) :=
+theorem expr_normColumn0Left : program.expr S.normColumn0Left = .reindex (S.normDigit0Idx)
+    (.leaf vA) :=
   FalconNorm.exprs_norm.2.2.2.2.2.1
-theorem expr498 : program.expr (eN + 6) = .reindex (FalconNorm.i58 program) (.leaf vSq) :=
+theorem expr_normColumn0Sq : program.expr S.normColumn0Sq = .reindex (S.normSq0Idx) (.leaf vSq) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.1
-theorem expr499 : program.expr (eN + 7) = .reindex (FalconNorm.i59 program) (.leaf vCc) :=
+theorem expr_normColumn0Cc : program.expr S.normColumn0Cc = .reindex (S.normCc0Idx) (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.1
-theorem expr500 : program.expr (eN + 8) = .reindex (FalconNorm.i55 program) (.leaf vA) :=
+theorem expr_normColumn1Digit : program.expr S.normColumn1Digit = .reindex (S.normDigit1Idx)
+    (.leaf vA) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.1
-theorem expr501 : program.expr (eN + 9) = .reindex (FalconNorm.i59 program) (.leaf vCc) :=
+theorem expr_normColumn1Carry : program.expr S.normColumn1Carry = .reindex (S.normCc0Idx)
+    (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.1
-theorem expr502 : program.expr (eN + 10) = .reindex (FalconNorm.i60 program) (.leaf vSq) :=
+theorem expr_normColumn1Sq : program.expr S.normColumn1Sq = .reindex (S.normSq1Idx) (.leaf vSq) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.1
-theorem expr503 : program.expr (eN + 11) = .reindex (FalconNorm.i61 program) (.leaf vCc) :=
+theorem expr_normColumn1Cc : program.expr S.normColumn1Cc = .reindex (S.normCc1Idx) (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr504 : program.expr (eN + 12) = .reindex (FalconNorm.i56 program) (.concat (.leaf vA) (.leaf vZ1)) :=
+theorem expr_normColumn4Digit : program.expr S.normColumn4Digit = .reindex (S.normDigit2Idx)
+    (.concat (.leaf vA) (.leaf vZ1)) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr505 : program.expr (eN + 13) = .reindex (FalconNorm.i61 program) (.leaf vCc) :=
+theorem expr_normColumn2Carry : program.expr S.normColumn2Carry = .reindex (S.normCc1Idx)
+    (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr506 : program.expr (eN + 14) = .reindex (FalconNorm.i62 program) (.leaf vSq) :=
+theorem expr_normColumn2Sq : program.expr S.normColumn2Sq = .reindex (S.normSq2Idx) (.leaf vSq) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr507 : program.expr (eN + 15) = .reindex (FalconNorm.i63 program) (.leaf vCc) :=
+theorem expr_normColumn2Cc : program.expr S.normColumn2Cc = .reindex (S.normCc2Idx) (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr508 : program.expr (eN + 16) = .reindex (FalconNorm.i63 program) (.leaf vCc) :=
+theorem expr_normColumn3Carry : program.expr S.normColumn3Carry = .reindex (S.normCc2Idx)
+    (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr509 : program.expr (eN + 17) = .reindex (FalconNorm.i64 program) (.leaf vSq) :=
+theorem expr_normColumn3Sq : program.expr S.normColumn3Sq = .reindex (S.normSq3Idx) (.leaf vSq) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr510 : program.expr (eN + 18) = .reindex (FalconNorm.i65 program) (.leaf vCc) :=
+theorem expr_normColumn3Cc : program.expr S.normColumn3Cc = .reindex (S.normCc3Idx) (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr511 : program.expr (eN + 19) = .reindex (FalconNorm.i65 program) (.leaf vCc) :=
+theorem expr_normColumn4Carry : program.expr S.normColumn4Carry = .reindex (S.normCc3Idx)
+    (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr512 : program.expr (eN + 20) = .reindex (FalconNorm.i66 program) (.leaf vSq) :=
+theorem expr_normColumn4Sq : program.expr S.normColumn4Sq = .reindex (S.normSq4Idx) (.leaf vSq) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr513 : program.expr (eN + 21) = .reindex (FalconNorm.i67 program) (.leaf vCc) :=
+theorem expr_normColumn4Cc : program.expr S.normColumn4Cc = .reindex (S.normCc4Idx) (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr514 : program.expr (eN + 22) = .reindex (FalconNorm.i67 program) (.leaf vCc) :=
+theorem expr_normColumn5Left : program.expr S.normColumn5Left = .reindex (S.normCc4Idx)
+    (.leaf vCc) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr515 : program.expr (eN + 23) = .reindex (FalconNorm.i68 program) (.leaf vSq) :=
+theorem expr_normColumn5Right : program.expr S.normColumn5Right = .reindex (S.normSq5Idx)
+    (.leaf vSq) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr516 : program.expr (eN + 24) = .reindex (FalconNorm.i69 program) (.concat (.leaf vNd) (.leaf vZ1)) :=
+theorem expr_normNormalizeNd : program.expr S.normNormalizeNd = .reindex (S.normNdIdx) (.concat
+    (.leaf vNd) (.leaf vZ1)) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr517 : program.expr (eN + 25) = .reindex (FalconNorm.i70 program) (.concat (.leaf vSq) (.leaf vZ1)) :=
+theorem expr_normNormalizeSq : program.expr S.normNormalizeSq = .reindex (S.normSqBatchIdx) (.concat
+    (.leaf vSq) (.leaf vZ1)) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr518 : program.expr (eN + 26) = .reindex (FalconNorm.i71 program) (.concat (.leaf vNc) (.leaf vZ1)) :=
+theorem expr_normNormalizeNc : program.expr S.normNormalizeNc = .reindex (S.normNcIdx) (.concat
+    (.leaf vNc) (.leaf vZ1)) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr519 : program.expr (eN + 27) = .reindex (FalconNorm.i72 program) (.concat (.leaf vNc) (.leaf vZ1)) :=
+theorem expr_normNormalizeRight : program.expr S.normNormalizeRight = .reindex (S.normNcOutIdx)
+    (.concat (.leaf vNc) (.leaf vZ1)) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr520 : program.expr (eN + 28) = .reindex (FalconNorm.i73 program) (.leaf vNd) :=
+theorem expr_normComplementNd : program.expr S.normComplementNd = .reindex (S.normComplementNdIdx)
+    (.leaf vNd) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-theorem expr521 : program.expr (eN + 29) = .reindex (FalconNorm.i74 program) (.concat (.leaf vDc) (.leaf vZ1)) :=
+theorem expr_normComplementDc : program.expr S.normComplementDc = .reindex (S.normDcIdx) (.concat
+    (.leaf vDc) (.leaf vZ1)) :=
   FalconNorm.exprs_norm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
 
-theorem exprHigh : program.expr (eHi program) = .reindex (FalconNorm.iHigh program) (.leaf vA) :=
+theorem exprHigh : program.expr (eHi program) = .reindex (S.encodingHighIdx) (.leaf vA) :=
   FalconNorm.exprs_enc.1
-theorem exprMid : program.expr (eMd program) = .reindex (FalconNorm.iMid program) (.leaf vA) :=
+theorem exprMid : program.expr (eMd program) = .reindex (S.encodingMidIdx) (.leaf vA) :=
   FalconNorm.exprs_enc.2.1
 theorem exprB : program.expr (eBt program) = .add (.ref (eMd program))
     (.scale (.const 12287) (.ref (eHi program))) := FalconNorm.exprs_enc.2.2
@@ -541,24 +540,39 @@ theorem primeA {v : ℕ} (hv : v ∈ [vS2, vS1, vA, vSq, vCc, vNd, vNc, vD]) :
 
 /-! ## The square columns -/
 
+/-- **A shared expression of the norm or the encoding is below the expressions' length**: each has
+its body (`exprs_norm`, `exprs_enc`). -/
+theorem exprs_lt {k : ℕ} (hk : k ∈ S.normExprs) : k < program.exprs.length := by
+  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19,
+    h20, h21, h22, h23, h24, h25, h26, h27, h28, h29⟩ := FalconNorm.exprs_norm (program := program)
+  obtain ⟨g0, g1, g2⟩ := FalconNorm.exprs_enc (program := program)
+  simp only [FalconNormSite.normExprs, List.mem_cons, List.not_mem_nil, or_false] at hk
+  refine RealizedProgram.expr_lt_of_ne_default ?_
+  rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl <;>
+    simp only [h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18,
+      h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29, g0, g1, g2] <;>
+    intro hc <;> cases hc
+
 /-- A reference of domain `A` reads its shared expression on the integers. -/
-theorem evalIntWith_refA (rd : program.Valuation I) (d : ℕ) {k : ℕ} (hk : k ≤ eMax) :
+theorem evalIntWith_refA (rd : program.Valuation I) (d : ℕ) {k : ℕ} (hk : k ∈ S.normExprs) :
     program.evalIntWith rd d (.ref k) = program.evalIntWith rd d (program.expr k) :=
-  RealizedProgram.evalIntWith_ref (FalconNorm.refsOrdered (program := program)) rd d (lt_of_le_of_lt hk (FalconNorm.exprs_length (program := program)))
+  RealizedProgram.evalIntWith_ref (FalconNorm.refsOrdered (program := program)) rd d (exprs_lt hk)
 
 /-- A reference of domain `A` reads its shared expression. -/
-theorem evalE_refA (rd : program.Valuation I) (f : ℕ) {k : ℕ} (hk : k ≤ eMax) :
+theorem evalE_refA (rd : program.Valuation I) (f : ℕ) {k : ℕ} (hk : k ∈ S.normExprs) :
     program.evalE rd f (.ref k) = program.evalE rd f (program.expr k) :=
-  RealizedProgram.evalE_ref (FalconNorm.refsOrdered (program := program)) rd f (lt_of_le_of_lt hk (FalconNorm.exprs_length (program := program)))
+  RealizedProgram.evalE_ref (FalconNorm.refsOrdered (program := program)) rd f (exprs_lt hk)
 
 /-- A reference of domain `A` has its shared expression's length. -/
-theorem exprLen_refA {k : ℕ} (hk : k ≤ eMax) :
+theorem exprLen_refA {k : ℕ} (hk : k ∈ S.normExprs) :
     program.exprLen (.ref k) = program.exprLen (program.expr k) :=
-  RealizedProgram.exprLen_ref (FalconNorm.refsOrdered (program := program)) (lt_of_le_of_lt hk (FalconNorm.exprs_length (program := program)))
+  RealizedProgram.exprLen_ref (FalconNorm.refsOrdered (program := program)) (exprs_lt hk)
 
-/-- The zero constant `const41` reads `0` on the integers. -/
-theorem intOf_41 (rd : program.Valuation I) : program.intOf rd vZ1 0 = 0 := by
-  obtain ⟨es, hk, he⟩ := FalconNorm.const41 (program := program)
+/-- The zero constant `normZero` reads `0` on the integers. -/
+theorem intOf_normZero (rd : program.Valuation I) : program.intOf rd vZ1 0 = 0 := by
+  obtain ⟨es, hk, he⟩ := FalconNorm.normZero_const (program := program)
   unfold RealizedProgram.intOf
   simp only [hk, he]
   simp [RealizedProgram.FieldInterp.centered]
@@ -569,32 +583,38 @@ def topInt (e : program.Env I) (i : ℕ) : ℤ :=
   if i < 512 then ia e vA (3 * i + 2) else 0
 
 theorem evalIntWith_top (e : program.Env I) {i : ℕ} (hi : i < 1024) :
-    program.evalIntWith (program.reader e) dA (.ref (eN + 12)) i = topInt e i := by
-  rw [evalIntWith_refA _ _ (by norm_disch), expr504, RealizedProgram.evalIntWith_reindex, (FalconNorm.i56_entry (program := program)) i hi,
+    program.evalIntWith (program.reader e) dA (.ref S.normColumn4Digit) i = topInt e i := by
+  rw [evalIntWith_refA _ _ (by norm_disch), expr_normColumn4Digit,
+      RealizedProgram.evalIntWith_reindex, (FalconNorm.normDigit2Idx_entry
+      (program := program)) i hi,
     RealizedProgram.evalIntWith_concat, RealizedProgram.exprLen_leaf, (FalconNorm.sizes_A (program := program)).2.2.1, topInt]
   split_ifs with h1 h2 h2
   · rfl
   · omega
   · omega
   · rw [show 3072 - 3072 = 0 from rfl, RealizedProgram.evalIntWith_leaf]
-    exact intOf_41 _
+    exact intOf_normZero _
 
 /-- **`norm.column0`**: `a₀² = sq₀ + 64 c₀`. -/
 theorem column0_int {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi : i < 1024) :
     ia e vA (3 * i) * ia e vA (3 * i) = ia e vSq (6 * i) + 64 * ia e vCc (5 * i) := by
   obtain ⟨_, hbd⟩ := FalconNorm.col0 (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (pN + 2) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (pN + 2) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normColumn0 (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normColumn0 (by simp)).2
   rw [hbd] at h
   have := eq_of_modZero h (i := i) (by
-    rw [RealizedProgram.exprLen_mul, exprLen_refA (by norm_disch), expr497, RealizedProgram.exprLen_reindex,
-      (FalconNorm.i54_size (program := program))]
+    rw [RealizedProgram.exprLen_mul, exprLen_refA (by norm_disch), expr_normColumn0Left,
+        RealizedProgram.exprLen_reindex,
+      (FalconNorm.normDigit0Idx_size (program := program))]
     exact hi)
   simp (disch := norm_disch) only [(FalconNorm.domainField (program := program)), RealizedProgram.FieldInterp.centered,
     AField.spec_char, RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_mul,
-    RealizedProgram.evalIntWith_scale_const, evalIntWith_refA, expr497, expr498, expr499,
-    RealizedProgram.evalIntWith_reindex, RealizedProgram.evalIntWith_leaf, (FalconNorm.i54_entry (program := program)) i hi, (FalconNorm.i58_entry (program := program)) i hi,
-    (FalconNorm.i59_entry (program := program)) i hi] at this
+    RealizedProgram.evalIntWith_scale_const, evalIntWith_refA, expr_normColumn0Left,
+    expr_normColumn0Sq, expr_normColumn0Cc,
+    RealizedProgram.evalIntWith_reindex, RealizedProgram.evalIntWith_leaf,
+    (FalconNorm.normDigit0Idx_entry (program := program)) i hi, (FalconNorm.normSq0Idx_entry
+    (program := program)) i hi,
+    (FalconNorm.normCc0Idx_entry (program := program)) i hi] at this
   exact this
 
 /-- **`norm.column1`**: `2 a₀ a₁ + c₀ = sq₁ + 64 c₁`. -/
@@ -602,18 +622,23 @@ theorem column1_int {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (
     2 * (ia e vA (3 * i) * ia e vA (3 * i + 1)) + ia e vCc (5 * i) =
       ia e vSq (6 * i + 1) + 64 * ia e vCc (5 * i + 1) := by
   obtain ⟨_, hbd⟩ := FalconNorm.col1 (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (pN + 3) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (pN + 3) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normColumn1 (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normColumn1 (by simp)).2
   rw [hbd] at h
   have := eq_of_modZero h (i := i) (by
     rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_scale, RealizedProgram.exprLen_mul, exprLen_refA (by norm_disch),
-      expr497, RealizedProgram.exprLen_reindex, (FalconNorm.i54_size (program := program))]
+      expr_normColumn0Left, RealizedProgram.exprLen_reindex, (FalconNorm.normDigit0Idx_size
+      (program := program))]
     exact hi)
   simp (disch := norm_disch) only [(FalconNorm.domainField (program := program)), RealizedProgram.FieldInterp.centered,
     AField.spec_char, RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_mul,
-    RealizedProgram.evalIntWith_scale_const, evalIntWith_refA, expr497, expr500, expr501, expr502, expr503,
-    RealizedProgram.evalIntWith_reindex, RealizedProgram.evalIntWith_leaf, (FalconNorm.i54_entry (program := program)) i hi, (FalconNorm.i55_entry (program := program)) i hi,
-    (FalconNorm.i59_entry (program := program)) i hi, (FalconNorm.i60_entry (program := program)) i hi, (FalconNorm.i61_entry (program := program)) i hi] at this
+    RealizedProgram.evalIntWith_scale_const, evalIntWith_refA, expr_normColumn0Left,
+    expr_normColumn1Digit, expr_normColumn1Carry, expr_normColumn1Sq, expr_normColumn1Cc,
+    RealizedProgram.evalIntWith_reindex, RealizedProgram.evalIntWith_leaf,
+    (FalconNorm.normDigit0Idx_entry (program := program)) i hi, (FalconNorm.normDigit1Idx_entry
+    (program := program)) i hi,
+    (FalconNorm.normCc0Idx_entry (program := program)) i hi, (FalconNorm.normSq1Idx_entry
+    (program := program)) i hi, (FalconNorm.normCc1Idx_entry (program := program)) i hi] at this
   exact this
 
 /-- **`norm.column2`**: `2 a₀ a₂ + a₁² + c₁ = sq₂ + 64 c₂` (`a₂` the top digit, `topInt`). -/
@@ -621,20 +646,25 @@ theorem column2_int {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (
     2 * (ia e vA (3 * i) * topInt e i) + ia e vA (3 * i + 1) * ia e vA (3 * i + 1) +
         ia e vCc (5 * i + 1) = ia e vSq (6 * i + 2) + 64 * ia e vCc (5 * i + 2) := by
   obtain ⟨_, hbd⟩ := FalconNorm.col2 (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (pN + 4) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (pN + 4) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normColumn2 (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normColumn2 (by simp)).2
   rw [hbd] at h
   have := eq_of_modZero h (i := i) (by
     rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_add, RealizedProgram.exprLen_scale, RealizedProgram.exprLen_mul,
-      exprLen_refA (by norm_disch), expr497, RealizedProgram.exprLen_reindex, (FalconNorm.i54_size (program := program))]
+      exprLen_refA (by norm_disch), expr_normColumn0Left, RealizedProgram.exprLen_reindex,
+      (FalconNorm.normDigit0Idx_size (program := program))]
     exact hi)
   rw [RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_scale_const,
     RealizedProgram.evalIntWith_mul, evalIntWith_top e hi] at this
   simp (disch := norm_disch) only [(FalconNorm.domainField (program := program)), RealizedProgram.FieldInterp.centered,
     AField.spec_char, RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_mul,
-    RealizedProgram.evalIntWith_scale_const, evalIntWith_refA, expr497, expr500, expr505, expr506, expr507,
-    RealizedProgram.evalIntWith_reindex, RealizedProgram.evalIntWith_leaf, (FalconNorm.i54_entry (program := program)) i hi, (FalconNorm.i55_entry (program := program)) i hi,
-    (FalconNorm.i61_entry (program := program)) i hi, (FalconNorm.i62_entry (program := program)) i hi, (FalconNorm.i63_entry (program := program)) i hi] at this
+    RealizedProgram.evalIntWith_scale_const, evalIntWith_refA, expr_normColumn0Left,
+    expr_normColumn1Digit, expr_normColumn2Carry, expr_normColumn2Sq, expr_normColumn2Cc,
+    RealizedProgram.evalIntWith_reindex, RealizedProgram.evalIntWith_leaf,
+    (FalconNorm.normDigit0Idx_entry (program := program)) i hi, (FalconNorm.normDigit1Idx_entry
+    (program := program)) i hi,
+    (FalconNorm.normCc1Idx_entry (program := program)) i hi, (FalconNorm.normSq2Idx_entry
+    (program := program)) i hi, (FalconNorm.normCc2Idx_entry (program := program)) i hi] at this
   exact this
 
 /-- **`norm.column3`**: `2 a₁ a₂ + c₂ = sq₃ + 64 c₃`. -/
@@ -642,21 +672,25 @@ theorem column3_int {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (
     2 * (ia e vA (3 * i + 1) * topInt e i) + ia e vCc (5 * i + 2) =
       ia e vSq (6 * i + 3) + 64 * ia e vCc (5 * i + 3) := by
   obtain ⟨_, hbd⟩ := FalconNorm.col3 (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (pN + 5) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (pN + 5) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normColumn3 (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normColumn3 (by simp)).2
   rw [hbd] at h
   have := eq_of_modZero h (i := i) (by
     rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_scale, RealizedProgram.exprLen_mul,
-      exprLen_refA (by norm_disch), expr500, RealizedProgram.exprLen_reindex]
-    rw [(FalconNorm.i55_size (program := program))]
+      exprLen_refA (by norm_disch), expr_normColumn1Digit, RealizedProgram.exprLen_reindex]
+    rw [(FalconNorm.normDigit1Idx_size (program := program))]
     exact hi)
   rw [RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_scale_const, RealizedProgram.evalIntWith_mul,
     evalIntWith_top e hi] at this
   simp (disch := norm_disch) only [(FalconNorm.domainField (program := program)), RealizedProgram.FieldInterp.centered,
-    AField.spec_char, RealizedProgram.evalIntWith_add, evalIntWith_refA, expr500, expr508,
-    expr509, expr510, RealizedProgram.evalIntWith_scale_const, RealizedProgram.evalIntWith_reindex,
-    RealizedProgram.evalIntWith_leaf, (FalconNorm.i55_entry (program := program)) i hi, (FalconNorm.i63_entry (program := program)) i hi, (FalconNorm.i64_entry (program := program)) i hi,
-    (FalconNorm.i65_entry (program := program)) i hi] at this
+    AField.spec_char, RealizedProgram.evalIntWith_add, evalIntWith_refA, expr_normColumn1Digit,
+    expr_normColumn3Carry,
+    expr_normColumn3Sq, expr_normColumn3Cc, RealizedProgram.evalIntWith_scale_const,
+    RealizedProgram.evalIntWith_reindex,
+    RealizedProgram.evalIntWith_leaf, (FalconNorm.normDigit1Idx_entry (program := program)) i hi,
+    (FalconNorm.normCc2Idx_entry (program := program)) i hi, (FalconNorm.normSq3Idx_entry
+    (program := program)) i hi,
+    (FalconNorm.normCc3Idx_entry (program := program)) i hi] at this
   exact this
 
 /-- **`norm.column4`**: `a₂² + c₃ = sq₄ + 64 c₄`. -/
@@ -664,19 +698,24 @@ theorem column4_int {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (
     topInt e i * topInt e i + ia e vCc (5 * i + 3) =
       ia e vSq (6 * i + 4) + 64 * ia e vCc (5 * i + 4) := by
   obtain ⟨_, hbd⟩ := FalconNorm.col4 (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (pN + 6) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (pN + 6) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normColumn4 (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normColumn4 (by simp)).2
   rw [hbd] at h
   have := eq_of_modZero h (i := i) (by
-    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_mul, exprLen_refA (by norm_disch), expr504,
+    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_mul, exprLen_refA (by norm_disch),
+        expr_normColumn4Digit,
       RealizedProgram.exprLen_reindex]
-    rw [(FalconNorm.i56_size (program := program))]
+    rw [(FalconNorm.normDigit2Idx_size (program := program))]
     exact hi)
   rw [RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_mul, evalIntWith_top e hi] at this
   simp (disch := norm_disch) only [(FalconNorm.domainField (program := program)), RealizedProgram.FieldInterp.centered,
-    AField.spec_char, RealizedProgram.evalIntWith_add, evalIntWith_refA, expr511, expr512,
-    expr513, RealizedProgram.evalIntWith_scale_const, RealizedProgram.evalIntWith_reindex,
-    RealizedProgram.evalIntWith_leaf, (FalconNorm.i65_entry (program := program)) i hi, (FalconNorm.i66_entry (program := program)) i hi, (FalconNorm.i67_entry (program := program)) i hi,
+    AField.spec_char, RealizedProgram.evalIntWith_add, evalIntWith_refA, expr_normColumn4Carry,
+    expr_normColumn4Sq,
+    expr_normColumn4Cc, RealizedProgram.evalIntWith_scale_const,
+    RealizedProgram.evalIntWith_reindex,
+    RealizedProgram.evalIntWith_leaf, (FalconNorm.normCc3Idx_entry (program := program)) i hi,
+    (FalconNorm.normSq4Idx_entry (program := program)) i hi, (FalconNorm.normCc4Idx_entry
+    (program := program)) i hi,
     ] at this
   exact this
 
@@ -684,16 +723,18 @@ theorem column4_int {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (
 theorem column5_int {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi : i < 1024) :
     ia e vCc (5 * i + 4) = ia e vSq (6 * i + 5) := by
   obtain ⟨_, hbd⟩ := FalconNorm.col5 (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (pN + 7) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (pN + 7) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normColumn5 (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normColumn5 (by simp)).2
   rw [hbd] at h
   have := eq_of_modZero h (i := i) (by
-    rw [exprLen_refA (by norm_disch), expr514, RealizedProgram.exprLen_reindex]
-    rw [(FalconNorm.i67_size (program := program))]
+    rw [exprLen_refA (by norm_disch), expr_normColumn5Left, RealizedProgram.exprLen_reindex]
+    rw [(FalconNorm.normCc4Idx_size (program := program))]
     exact hi)
   simp (disch := norm_disch) only [(FalconNorm.domainField (program := program)), RealizedProgram.FieldInterp.centered,
-    AField.spec_char, evalIntWith_refA, expr514, expr515, RealizedProgram.evalIntWith_reindex,
-    RealizedProgram.evalIntWith_leaf, (FalconNorm.i67_entry (program := program)) i hi, (FalconNorm.i68_entry (program := program)) i hi] at this
+    AField.spec_char, evalIntWith_refA, expr_normColumn5Left, expr_normColumn5Right,
+    RealizedProgram.evalIntWith_reindex,
+    RealizedProgram.evalIntWith_leaf, (FalconNorm.normCc4Idx_entry (program := program)) i hi,
+    (FalconNorm.normSq5Idx_entry (program := program)) i hi] at this
   exact this
 
 /-! ## The batches and the complement -/
@@ -721,7 +762,7 @@ theorem centered_64 : (I (program.domainField dA)).centered 64 = 64 := by
   simp [RealizedProgram.FieldInterp.centered, AField.spec_char]
 
 /-- **A coordinate of a value padded by the zero constant**, on the integers. -/
-theorem evalIntWith_concat41 (e : program.Env I) {v n : ℕ} (hn : (program.value v).size = n)
+theorem evalIntWith_concatNormZero (e : program.Env I) {v n : ℕ} (hn : (program.value v).size = n)
     (j : ℕ) (hj : j ≤ n) :
     program.evalIntWith (program.reader e) dA (.concat (.leaf v) (.leaf vZ1)) j =
       if j < n then ia e v j else 0 := by
@@ -729,7 +770,7 @@ theorem evalIntWith_concat41 (e : program.Env I) {v n : ℕ} (hn : (program.valu
   split_ifs with h
   · rfl
   · rw [RealizedProgram.evalIntWith_leaf, show j - n = 0 by omega]
-    exact intOf_41 _
+    exact intOf_normZero _
 
 /-- **The previous batch's digits** on the integers: `norm.nd` of batch `b − 1`, `0` for the first
 batch. -/
@@ -750,48 +791,68 @@ def ncInInt (e : program.Env I) (b m : ℕ) : ℤ :=
 def ncOutInt (e : program.Env I) (b m : ℕ) : ℤ :=
   if m < 5 then ia e vNc (5 * b + m) else 0
 
-theorem evalIntWith_516 (e : program.Env I) {b m : ℕ} (hb : b < 17) (hm : m < 6) :
-    program.evalIntWith (program.reader e) dA (.ref (eN + 24)) (6 * b + m) = prevInt e b m := by
-  rw [evalIntWith_refA _ _ (by norm_disch), expr516, RealizedProgram.evalIntWith_reindex,
-    (FalconNorm.i69_entry (program := program)) _ (by omega), prevInt]
+theorem evalIntWith_normalizeNd (e : program.Env I) {b m : ℕ} (hb : b < 17) (hm : m < 6) :
+    program.evalIntWith (program.reader e) dA (.ref S.normNormalizeNd) (6 * b + m) =
+        prevInt e b m := by
+  rw [evalIntWith_refA _ _ (by norm_disch), expr_normNormalizeNd,
+      RealizedProgram.evalIntWith_reindex,
+    (FalconNorm.normNdIdx_entry (program := program)) _ (by omega), prevInt]
   by_cases hb0 : b = 0
   · subst hb0
-    rw [if_pos (by omega), if_pos rfl, evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.1 _ le_rfl,
+    rw [if_pos (by omega), if_pos rfl,
+        evalIntWith_concatNormZero e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.1 _ le_rfl,
       if_neg (lt_irrefl _)]
-  · rw [if_neg (by omega), if_neg hb0, evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.1 _ (by omega),
+  · rw [if_neg (by omega), if_neg hb0,
+      evalIntWith_concatNormZero e (FalconNorm.sizes_A
+      (program := program)).2.2.2.2.2.1 _ (by omega),
       if_pos (by omega), show 6 * b + m - 6 = 6 * (b - 1) + m by omega]
 
-theorem evalIntWith_518 (e : program.Env I) {b m : ℕ} (hb : b < 17) (hm : m < 6) :
-    program.evalIntWith (program.reader e) dA (.ref (eN + 26)) (6 * b + m) = ncInInt e b m := by
-  rw [evalIntWith_refA _ _ (by norm_disch), expr518, RealizedProgram.evalIntWith_reindex,
-    (FalconNorm.i71_entry (program := program)) _ (by omega), ncInInt, show (6 * b + m) % 6 = m by omega,
+theorem evalIntWith_normalizeNc (e : program.Env I) {b m : ℕ} (hb : b < 17) (hm : m < 6) :
+    program.evalIntWith (program.reader e) dA (.ref S.normNormalizeNc) (6 * b + m) =
+        ncInInt e b m := by
+  rw [evalIntWith_refA _ _ (by norm_disch), expr_normNormalizeNc,
+      RealizedProgram.evalIntWith_reindex,
+    (FalconNorm.normNcIdx_entry (program := program)) _ (by omega), ncInInt, show (6 * b +
+    m) % 6 = m by omega,
     show (6 * b + m) / 6 = b by omega]
   by_cases hm0 : m = 0
-  · rw [if_pos hm0, if_pos hm0, evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.1 _ le_rfl,
+  · rw [if_pos hm0, if_pos hm0,
+      evalIntWith_concatNormZero e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.1 _ le_rfl,
       if_neg (lt_irrefl _)]
-  · rw [if_neg hm0, if_neg hm0, evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.1 _ (by omega),
+  · rw [if_neg hm0, if_neg hm0,
+      evalIntWith_concatNormZero e (FalconNorm.sizes_A
+      (program := program)).2.2.2.2.2.2.1 _ (by omega),
       if_pos (by omega)]
 
-theorem evalIntWith_519 (e : program.Env I) {b m : ℕ} (hb : b < 17) (hm : m < 6) :
-    program.evalIntWith (program.reader e) dA (.ref (eN + 27)) (6 * b + m) = ncOutInt e b m := by
-  rw [evalIntWith_refA _ _ (by norm_disch), expr519, RealizedProgram.evalIntWith_reindex,
-    (FalconNorm.i72_entry (program := program)) _ (by omega), ncOutInt, show (6 * b + m) % 6 = m by omega,
+theorem evalIntWith_normalizeRight (e : program.Env I) {b m : ℕ} (hb : b < 17) (hm : m < 6) :
+    program.evalIntWith (program.reader e) dA (.ref S.normNormalizeRight) (6 * b + m) =
+        ncOutInt e b m := by
+  rw [evalIntWith_refA _ _ (by norm_disch), expr_normNormalizeRight,
+      RealizedProgram.evalIntWith_reindex,
+    (FalconNorm.normNcOutIdx_entry (program := program)) _ (by omega), ncOutInt, show (6 * b +
+    m) % 6 = m by omega,
     show (6 * b + m) / 6 = b by omega]
   by_cases hm5 : m < 5
-  · rw [if_pos hm5, if_pos hm5, evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.1 _ (by omega),
+  · rw [if_pos hm5, if_pos hm5,
+      evalIntWith_concatNormZero e (FalconNorm.sizes_A
+      (program := program)).2.2.2.2.2.2.1 _ (by omega),
       if_pos (by omega)]
-  · rw [if_neg hm5, if_neg hm5, evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.1 _ le_rfl,
+  · rw [if_neg hm5, if_neg hm5,
+      evalIntWith_concatNormZero e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.1 _ le_rfl,
       if_neg (lt_irrefl _)]
 
-theorem evalIntWith_517 (e : program.Env I) {b m : ℕ} (hb : b < 17) (hm : m < 6)
+theorem evalIntWith_normalizeSq (e : program.Env I) {b m : ℕ} (hb : b < 17) (hm : m < 6)
     (s : Fin 63) :
-    program.evalIntWith (program.reader e) dA (.ref (eN + 25)) ((6 * b + m) * 63 + s) =
+    program.evalIntWith (program.reader e) dA (.ref S.normNormalizeSq) ((6 * b + m) * 63 + s) =
       if 63 * b + (s : ℕ) < 1024 then ia e vSq (6 * (63 * b + s) + m) else 0 := by
-  rw [evalIntWith_refA _ _ (by norm_disch), expr517, RealizedProgram.evalIntWith_reindex,
-    (FalconNorm.i70_entry (program := program)) b hb m hm s s.isLt]
+  rw [evalIntWith_refA _ _ (by norm_disch), expr_normNormalizeSq,
+      RealizedProgram.evalIntWith_reindex,
+    (FalconNorm.normSqBatchIdx_entry (program := program)) b hb m hm s s.isLt]
   split_ifs with h1
-  · rw [evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.1 _ (by omega), if_pos (by omega)]
-  · rw [evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.1 _ le_rfl, if_neg (lt_irrefl _)]
+  · rw [evalIntWith_concatNormZero e (FalconNorm.sizes_A (program := program)).2.2.2.1 _ (by omega),
+      if_pos (by omega)]
+  · rw [evalIntWith_concatNormZero e (FalconNorm.sizes_A (program := program)).2.2.2.1 _ le_rfl,
+      if_neg (lt_irrefl _)]
 
 /-- **`norm.normalize`**: batch `b`'s column `m`, `prev + Σ sq + nc_{m−1} = nd + 64 nc_m`. -/
 theorem normalize_int {e : program.Env I} (hs : program.SourceSatAt e) {b m : ℕ}
@@ -799,26 +860,28 @@ theorem normalize_int {e : program.Env I} (hs : program.SourceSatAt e) {b m : �
     prevInt e b m + batchSqInt e b m + ncInInt e b m =
       ia e vNd (6 * b + m) + 64 * ncOutInt e b m := by
   obtain ⟨_, hbd⟩ := FalconNorm.normalize (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (pN + 8) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (pN + 8) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normNormalize (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normNormalize (by simp)).2
   rw [hbd] at h
   have hj : 6 * b + m < 102 := by omega
   have := eq_of_modZero h (i := 6 * b + m) (by
-    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_add, exprLen_refA (by norm_disch), expr516,
+    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_add, exprLen_refA (by norm_disch),
+        expr_normNormalizeNd,
       RealizedProgram.exprLen_reindex, (FalconNorm.idx_sizes (program := program)).1]
     exact hj)
   rw [RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_apply,
     RealizedProgram.NamedOp.applyInt_batched_sum coefInt_zero coefInt_one _ _ hj, RealizedProgram.evalIntWith_add,
     RealizedProgram.evalIntWith_scale_const, centered_64, RealizedProgram.evalIntWith_leaf,
-    evalIntWith_516 e hb hm, evalIntWith_518 e hb hm, evalIntWith_519 e hb hm] at this
-  rw [Finset.sum_congr rfl fun s _ => evalIntWith_517 e hb hm s] at this
+    evalIntWith_normalizeNd e hb hm, evalIntWith_normalizeNc e hb hm,
+    evalIntWith_normalizeRight e hb hm] at this
+  rw [Finset.sum_congr rfl fun s _ => evalIntWith_normalizeSq e hb hm s] at this
   exact this
 
 /-- The complement's target digits (`norm.target`, value `555`) read on the integers: the base-`64`
 digits of `β² = 34034726`. -/
-theorem intOf_555 (rd : program.Valuation I) {m : ℕ} (hm : m < 6) :
+theorem intOf_normTarget (rd : program.Valuation I) {m : ℕ} (hm : m < 6) :
     program.intOf rd vTgt m = (NativeNorm.digit 34034726 m : ℤ) := by
-  obtain ⟨hf, es, hk, he⟩ := FalconNorm.const555 (program := program)
+  obtain ⟨hf, es, hk, he⟩ := FalconNorm.normTarget_digits (program := program)
   unfold RealizedProgram.intOf
   simp only [hk, he m hm, hf]
   have hd : NativeNorm.digit 34034726 m < 64 := Nat.mod_lt _ (by norm_disch)
@@ -838,49 +901,59 @@ theorem complement_int {e : program.Env I} (hs : program.SourceSatAt e) {m : ℕ
     ia e vNd (96 + m) + ia e vD m + dcInInt e m =
       (NativeNorm.digit 34034726 m : ℤ) + 64 * ia e vDc m := by
   obtain ⟨_, hbd⟩ := FalconNorm.complement (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (pN + 9) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (pN + 9) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normComplement (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normComplement (by simp)).2
   rw [hbd] at h
   have := eq_of_modZero h (i := m) (by
-    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_add, exprLen_refA (by norm_disch), expr520,
+    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_add, exprLen_refA (by norm_disch),
+        expr_normComplementNd,
       RealizedProgram.exprLen_reindex, (FalconNorm.idx_sizes (program := program)).2.2.2.2.1]
     exact hm)
   rw [RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_add,
     RealizedProgram.evalIntWith_scale_const, centered_64, RealizedProgram.evalIntWith_leaf,
-    RealizedProgram.evalIntWith_leaf, RealizedProgram.evalIntWith_leaf, intOf_555 _ hm,
-    evalIntWith_refA _ _ (by norm_disch), expr520, evalIntWith_refA _ _ (by norm_disch), expr521,
-    RealizedProgram.evalIntWith_reindex, RealizedProgram.evalIntWith_reindex, (FalconNorm.i73_entry (program := program)) m hm,
-    (FalconNorm.i74_entry (program := program)) m hm, RealizedProgram.evalIntWith_leaf] at this
+    RealizedProgram.evalIntWith_leaf, RealizedProgram.evalIntWith_leaf, intOf_normTarget _ hm,
+    evalIntWith_refA _ _ (by norm_disch), expr_normComplementNd,
+    evalIntWith_refA _ _ (by norm_disch), expr_normComplementDc,
+    RealizedProgram.evalIntWith_reindex, RealizedProgram.evalIntWith_reindex,
+    (FalconNorm.normComplementNdIdx_entry (program := program)) m hm,
+    (FalconNorm.normDcIdx_entry (program := program)) m hm,
+    RealizedProgram.evalIntWith_leaf] at this
   rw [dcInInt]
   by_cases hm0 : m = 0
   · rw [if_pos hm0]
-    rw [if_pos hm0, evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.2.2.1 _ le_rfl,
+    rw [if_pos hm0,
+        evalIntWith_concatNormZero e (FalconNorm.sizes_A
+        (program := program)).2.2.2.2.2.2.2.2.1 _ le_rfl,
       if_neg (lt_irrefl _)] at this
     exact this
   · rw [if_neg hm0]
-    rw [if_neg hm0, evalIntWith_concat41 e (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.2.2.1 _ (by omega),
+    rw [if_neg hm0,
+        evalIntWith_concatNormZero e (FalconNorm.sizes_A
+        (program := program)).2.2.2.2.2.2.2.2.1 _ (by omega),
       if_pos (by omega)] at this
     exact this
 
 /-! ## The field equations -/
 
-/-- A value of domain `A` read through the zero constant `const41` reads `0`. -/
-theorem evalE_41 (e : program.Env I) :
+/-- The zero constant `normZero` reads `0` in domain `A`. -/
+theorem evalE_normZero (e : program.Env I) :
     program.evalE (program.reader e) fA (.leaf vZ1) 0 = 0 := by
-  obtain ⟨c41, f41, e41, -⟩ := FalconNorm.consts_A (program := program)
-  rw [RealizedProgram.evalE_leaf_of_isConstant e c41, RealizedProgram.constRead_of_valueField f41, e41]
+  obtain ⟨hcZ, hfZ, heZ, -⟩ := FalconNorm.consts_A (program := program)
+  rw [RealizedProgram.evalE_leaf_of_isConstant e hcZ, RealizedProgram.constRead_of_valueField hfZ,
+      heZ]
   exact (AField.decode_lt (FA := I fA) 0 (by norm_num)).trans Nat.cast_zero
 
-/-- The zero constant `const42` reads `0`. -/
-theorem evalE_42 (e : program.Env I) (i : ℕ) :
+/-- The zero constant `normCenterZeros` reads `0` in domain `A`. -/
+theorem evalE_normCenterZeros (e : program.Env I) (i : ℕ) :
     program.evalE (program.reader e) fA (.leaf vZ) i = 0 := by
-  obtain ⟨-, -, -, c42, f42, e42, -⟩ := FalconNorm.consts_A (program := program)
-  rw [RealizedProgram.evalE_leaf_of_isConstant e c42, RealizedProgram.constRead_of_valueField f42, e42,
+  obtain ⟨-, -, -, hcZs, hfZs, heZs, -⟩ := FalconNorm.consts_A (program := program)
+  rw [RealizedProgram.evalE_leaf_of_isConstant e hcZs, RealizedProgram.constRead_of_valueField hfZs,
+      heZs,
     List.getD_eq_getElem?_getD, List.getElem?_replicate]
   split <;> exact (AField.decode_lt (FA := I fA) 0 (by norm_num)).trans Nat.cast_zero
 
 /-- **A coordinate of a value padded by the zero constant.** -/
-theorem evalE_concat41 (e : program.Env I) {v n : ℕ} (hn : (program.value v).size = n)
+theorem evalE_concatNormZero (e : program.Env I) {v n : ℕ} (hn : (program.value v).size = n)
     (j : ℕ) (hj : j ≤ n) :
     program.evalE (program.reader e) fA (.concat (.leaf v) (.leaf vZ1)) j =
       if j < n then rdA e v j else 0 := by
@@ -888,27 +961,29 @@ theorem evalE_concat41 (e : program.Env I) {v n : ℕ} (hn : (program.value v).s
   split_ifs with h
   · rfl
   · rw [show j - n = 0 by omega]
-    exact evalE_41 e
+    exact evalE_normZero e
 
 /-- **`norm.top`**: the last complement carry is `0`. -/
 theorem top_eq {e : program.Env I} (hs : program.SourceSatAt e) : rdA e vDc 5 = 0 := by
   obtain ⟨_, hbd⟩ := FalconNorm.top (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (pN + 1) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (pN + 1) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normTop (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normTop (by simp)).2
   rw [hbd] at h
   have := holdsAt_equalA h 0 (by
-    rw [exprLen_refA (by norm_disch), expr496, RealizedProgram.exprLen_reindex, (FalconNorm.idx_sizes (program := program)).2.2.2.2.2.2.2.2]
+    rw [exprLen_refA (by norm_disch), expr_normTopCarry, RealizedProgram.exprLen_reindex,
+        (FalconNorm.idx_sizes (program := program)).2.2.2.2.2.2.2.2]
     norm_num)
-  change program.evalE _ fA (.ref (eN + 4)) 0 = program.evalE _ fA (.leaf vZ1) 0 at this
-  rw [evalE_refA _ _ (by norm_disch), expr496, RealizedProgram.evalE_reindex, (FalconNorm.i57_entry (program := program)), evalE_41] at this
+  change program.evalE _ fA (.ref S.normTopCarry) 0 = program.evalE _ fA (.leaf vZ1) 0 at this
+  rw [evalE_refA _ _ (by norm_disch), expr_normTopCarry, RealizedProgram.evalE_reindex,
+      (FalconNorm.normTopIdx_entry (program := program)), evalE_normZero] at this
   exact this
 
 /-- **The type check of `norm.Dc`**: the complement carries are bits. -/
 theorem dc_bool {e : program.Env I} (hs : program.SourceSatAt e) {m : ℕ} (hm : m < 6) :
     rdA e vDc m * rdA e vDc m = rdA e vDc m := by
   obtain ⟨_, hbd⟩ := FalconNorm.dcBool (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (FalconNorm.pDc (program := program)) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pDc (program := program)) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (S.normDcBoolean) (by simp)).1
+    (FalconNorm.inSource_A (program := program) (S.normDcBoolean) (by simp)).2
   rw [hbd] at h
   exact holdsAt_equalA h m (by rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_leaf, (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.2.2.1]; exact hm)
 
@@ -921,28 +996,35 @@ def normInF (e : program.Env I) (i : ℕ) : (I fA).K :=
 def topF (e : program.Env I) (i : ℕ) : (I fA).K :=
   if i < 512 then rdA e vA (3 * i + 2) else 0
 
-theorem evalE_492 (e : program.Env I) {i : ℕ} (hi : i < 1024) :
-    program.evalE (program.reader e) fA (.ref eN) i = normInF e i := by
+theorem evalE_centerInput (e : program.Env I) {i : ℕ} (hi : i < 1024) :
+    program.evalE (program.reader e) fA (.ref S.normCenterInput) i = normInF e i := by
   have h1 := (FalconNorm.sizes_A (program := program)).2.1
   have h2 := (FalconNorm.sizes_A (program := program)).1
-  rw [evalE_refA _ _ (by norm_disch), expr492, normInF]
+  rw [evalE_refA _ _ (by norm_disch), expr_normCenterInput, normInF]
   by_cases h : i < 512
   · rw [if_pos h, RealizedProgram.evalE_wiring_part _ _ _ _ _ (j := 0) (k := i) (by simp)
       (by simp [RealizedProgram.exprLen_leaf, h1, h])
-      (by simp [FalconNorm.i52_entry (program := program) i hi, RealizedProgram.partBase])]
+      (by simp [FalconNorm.normCenterInputIdx_entry (program := program) i hi,
+          RealizedProgram.partBase])]
     rfl
   · rw [if_neg h, RealizedProgram.evalE_wiring_part _ _ _ _ _ (j := 1) (k := i - 512) (by simp)
       (by simp [RealizedProgram.exprLen_leaf, h2]; omega)
-      (by simp [FalconNorm.i52_entry (program := program) i hi, RealizedProgram.partBase,
+      (by simp [FalconNorm.normCenterInputIdx_entry (program := program) i hi,
+          RealizedProgram.partBase,
         RealizedProgram.exprLen_leaf, h1]; omega)]
     rfl
 
-theorem evalE_495 (e : program.Env I) {i : ℕ} (hi : i < 1024) :
-    program.evalE (program.reader e) fA (.ref (eN + 3)) i = topF e i := by
-  rw [evalE_refA _ _ (by norm_disch), expr495, RealizedProgram.evalE_reindex, (FalconNorm.i56_entry (program := program)) i hi, topF]
+theorem evalE_centerDigit2 (e : program.Env I) {i : ℕ} (hi : i < 1024) :
+    program.evalE (program.reader e) fA (.ref S.normCenterDigit2) i = topF e i := by
+  rw [evalE_refA _ _ (by norm_disch), expr_normCenterDigit2, RealizedProgram.evalE_reindex,
+      (FalconNorm.normDigit2Idx_entry (program := program)) i hi, topF]
   by_cases h : i < 512
-  · rw [if_pos h, if_pos h, evalE_concat41 e (FalconNorm.sizes_A (program := program)).2.2.1 _ (by omega), if_pos (by omega)]
-  · rw [if_neg h, if_neg h, evalE_concat41 e (FalconNorm.sizes_A (program := program)).2.2.1 _ le_rfl, if_neg (lt_irrefl _)]
+  · rw [if_pos h, if_pos h,
+      evalE_concatNormZero e (FalconNorm.sizes_A (program := program)).2.2.1 _ (by omega),
+      if_pos (by omega)]
+  · rw [if_neg h, if_neg h,
+      evalE_concatNormZero e (FalconNorm.sizes_A (program := program)).2.2.1 _ le_rfl,
+      if_neg (lt_irrefl _)]
 
 /-- Constants below `q` decode to their casts. -/
 theorem decode_A {c : ℕ} (hc : c < 12289) : (I fA).decode c = (c : (I fA).K) :=
@@ -955,19 +1037,24 @@ theorem center_eq {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi
       (rdA e vA (3 * i) + 64 * rdA e vA (3 * i + 1) + 4096 * topF e i) *
         (rdA e vA (3 * i) + 64 * rdA e vA (3 * i + 1) + 4096 * topF e i) := by
   obtain ⟨_, hbd⟩ := FalconNorm.center (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) pN (by simp)).1
-    (FalconNorm.inSource_A (program := program) pN (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) S.normCenter (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normCenter (by simp)).2
   rw [hbd] at h
   have := holdsAt_equalA h i (by
-    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_mul, exprLen_refA (by norm_disch), expr492,
-      RealizedProgram.exprLen_reindex, (FalconNorm.i52_size (program := program))]
+    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_mul, exprLen_refA (by norm_disch),
+        expr_normCenterInput,
+      RealizedProgram.exprLen_reindex, (FalconNorm.normCenterInputIdx_size (program := program))]
     exact hi)
   change program.evalE _ fA _ i = program.evalE _ fA (.leaf vZ) i at this
-  rw [evalE_42, RealizedProgram.evalE_add, RealizedProgram.evalE_mul, RealizedProgram.evalE_scale_const,
+  rw [evalE_normCenterZeros, RealizedProgram.evalE_add, RealizedProgram.evalE_mul,
+      RealizedProgram.evalE_scale_const,
     RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add, RealizedProgram.evalE_scale_const,
-    RealizedProgram.evalE_scale_const, evalE_492 e hi, evalE_495 e hi, evalE_refA _ _ (by norm_disch),
-    expr493, evalE_refA _ _ (by norm_disch), expr494, RealizedProgram.evalE_reindex,
-    RealizedProgram.evalE_reindex, (FalconNorm.i54_entry (program := program)) i hi, (FalconNorm.i55_entry (program := program)) i hi] at this
+    RealizedProgram.evalE_scale_const, evalE_centerInput e hi, evalE_centerDigit2 e hi,
+    evalE_refA _ _ (by norm_disch),
+    expr_normCenterDigit0, evalE_refA _ _ (by norm_disch), expr_normCenterDigit1,
+    RealizedProgram.evalE_reindex,
+    RealizedProgram.evalE_reindex, (FalconNorm.normDigit0Idx_entry (program := program)) i hi,
+    (FalconNorm.normDigit1Idx_entry (program := program)) i hi] at this
   try dsimp only at this
   simp (disch := norm_num) only [AField.decode_lt] at this
   change normInF e i * normInF e i + ((12288 : ℕ) : (I fA).K) *
@@ -991,17 +1078,20 @@ def parityF (e : program.Env I) (i : ℕ) : (I fA).K :=
 theorem parity_bool {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi : i < 512) :
     parityF e i * parityF e i = parityF e i := by
   obtain ⟨_, hbd⟩ := FalconNorm.encB (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (FalconNorm.pEncB (program := program)) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pEncB (program := program)) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (S.encodingBBoolean) (by simp)).1
+    (FalconNorm.inSource_A (program := program) (S.encodingBBoolean) (by simp)).2
   rw [hbd] at h
   have := holdsAt_equalA h i (by
-    rw [RealizedProgram.exprLen_mul, exprLen_refA (FalconNorm.enc_le (program := program)).2.2, exprB, RealizedProgram.exprLen_add,
-      exprLen_refA (FalconNorm.enc_le (program := program)).2.1, exprMid, RealizedProgram.exprLen_reindex, (FalconNorm.idx_enc (program := program)).2.2.2]
+    rw [RealizedProgram.exprLen_mul, exprLen_refA (by norm_disch), exprB,
+        RealizedProgram.exprLen_add,
+      exprLen_refA (by norm_disch), exprMid, RealizedProgram.exprLen_reindex, (FalconNorm.idx_enc
+      (program := program)).2.2.2]
     exact hi)
   change program.evalE _ fA (.mul (.ref (eBt program)) (.ref (eBt program))) i = program.evalE _ fA (.ref (eBt program)) i at this
   have h529 : program.evalE (program.reader e) fA (.ref (eBt program)) i = parityF e i := by
-    rw [evalE_refA _ _ (FalconNorm.enc_le (program := program)).2.2, exprB, RealizedProgram.evalE_add, RealizedProgram.evalE_scale_const,
-      evalE_refA _ _ (FalconNorm.enc_le (program := program)).2.1, exprMid, evalE_refA _ _ (FalconNorm.enc_le (program := program)).1, exprHigh,
+    rw [evalE_refA _ _ (by norm_disch), exprB, RealizedProgram.evalE_add,
+        RealizedProgram.evalE_scale_const,
+      evalE_refA _ _ (by norm_disch), exprMid, evalE_refA _ _ (by norm_disch), exprHigh,
       RealizedProgram.evalE_reindex, RealizedProgram.evalE_reindex, (FalconNorm.idx_enc (program := program)).2.1 i hi, (FalconNorm.idx_enc (program := program)).1 i hi, parityF,
       decode_A (by norm_num)]
     have hq : ((12287 : ℕ) : (I fA).K) = -2 := by
@@ -1196,25 +1286,25 @@ theorem square_ok {e : program.Env I} (hs : program.SourceSatAt e) (slackHi : (I
       linear_combination h0
 
 /-- The integer readings of domain `A`'s prime-typed values cast to the values. -/
-theorem cast551 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 102) :
+theorem normNd_cast {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 102) :
     ((ia e vNd j : ℤ) : (I fA).K) = rdA e vNd j :=
   intOf_cast hs (primeA (program := program) (v := vNd) (by simp)) (by rw [(FalconNorm.sizes_A (program := program)).2.2.2.2.2.1]; exact hj)
 
-theorem cast552 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 85) :
+theorem normNc_cast {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 85) :
     ((ia e vNc j : ℤ) : (I fA).K) = rdA e vNc j :=
   intOf_cast hs (primeA (program := program) (v := vNc) (by simp)) (by rw [(FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.1]; exact hj)
 
-theorem cast553 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6) :
+theorem normD_cast {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6) :
     ((ia e vD j : ℤ) : (I fA).K) = rdA e vD j :=
   intOf_cast hs (primeA (program := program) (v := vD) (by simp)) (by rw [(FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.2.1]; exact hj)
 
-theorem cast549 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6144) :
+theorem normSq_cast {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6144) :
     ((ia e vSq j : ℤ) : (I fA).K) = rdA e vSq j :=
   intOf_cast hs (primeA (program := program) (v := vSq) (by simp)) (by rw [(FalconNorm.sizes_A (program := program)).2.2.2.1]; exact hj)
 
 /-- The complement carries `norm.Dc` (bits by their type check) cast from their integer
 readings. -/
-theorem cast554 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6) :
+theorem normDc_cast {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6) :
     ((ia e vDc j : ℤ) : (I fA).K) = rdA e vDc j := by
   rw [ia_eq_nA e (FalconNorm.fields_A (program := program)).1 (FalconNorm.fields_A (program := program)).2, Int.cast_natCast, nA]
   rcases eq_zero_or_one_of_sq_eq_self ((sq _).trans (dc_bool hs hj)) with h | h
@@ -1240,7 +1330,7 @@ theorem batch_ok {e : program.Env I} (hs : program.SourceSatAt e) (b : Fin 17) :
     unfold prevInt NativeNorm.prevDigits
     split_ifs with h0
     · exact Int.cast_zero
-    · rw [cast551 hs (by omega)]
+    · rw [normNd_cast hs (by omega)]
       simp only [normWit]
   have hsq : ((batchSqInt e b m : ℤ) : (I fA).K) =
       ∑ k ∈ Finset.Ico (NativeNorm.startOf b) (NativeNorm.startOf ((b : ℕ) + 1)),
@@ -1250,7 +1340,7 @@ theorem batch_ok {e : program.Env I} (hs : program.SourceSatAt e) (b : Fin 17) :
     refine Finset.sum_congr rfl fun s _ => ?_
     unfold NativeNorm.sqAt
     split_ifs with h1
-    · rw [cast549 hs (by omega)]
+    · rw [normSq_cast hs (by omega)]
       simp only [normWit]
     · exact Int.cast_zero
   have hin : ((ncInInt e b m : ℤ) : (I fA).K) =
@@ -1258,7 +1348,7 @@ theorem batch_ok {e : program.Env I} (hs : program.SourceSatAt e) (b : Fin 17) :
     unfold ncInInt NativeNorm.carryIn
     split_ifs with h0
     · exact Int.cast_zero
-    · rw [cast552 hs (by omega)]
+    · rw [normNc_cast hs (by omega)]
       simp only [normWit]
       congr 2
       omega
@@ -1266,10 +1356,10 @@ theorem batch_ok {e : program.Env I} (hs : program.SourceSatAt e) (b : Fin 17) :
       NativeNorm.carryOut ((normWit e).batch b).ncarry m := by
     unfold ncOutInt NativeNorm.carryOut
     split_ifs with h0
-    · rw [cast552 hs (by omega)]
+    · rw [normNc_cast hs (by omega)]
       simp only [normWit]
     · exact Int.cast_zero
-  rw [hprev, hsq, hin, hout, cast551 hs (by omega)] at h
+  rw [hprev, hsq, hin, hout, normNd_cast hs (by omega)] at h
   unfold NativeNorm.batchCol
   simp only [normWit] at h ⊢
   linear_combination h
@@ -1291,9 +1381,9 @@ theorem bound_ok {e : program.Env I} (hs : program.SourceSatAt e) :
       unfold dcInInt NativeNorm.dcIn
       split_ifs with h0
       · exact Int.cast_zero
-      · rw [cast554 hs (by omega)]
+      · rw [normDc_cast hs (by omega)]
         simp only [normWit]
-    rw [cast551 hs (by omega), cast553 hs hm, cast554 hs hm, hdc] at h
+    rw [normNd_cast hs (by omega), normD_cast hs hm, normDc_cast hs hm, hdc] at h
     simp only [normWit] at h ⊢
     linear_combination h
 
@@ -1327,40 +1417,47 @@ theorem natBelow_pred {e : program.Env I} (hs : program.SourceSatAt e) {p v n sz
   obtain ⟨k, hk, hkv⟩ := natBelow_of_mem h (i := i) (by rw [RealizedProgram.exprLen_leaf, hsz]; exact hi)
   exact ⟨k, hk, hkv.symm⟩
 
-theorem below548 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 3072) :
+theorem normA_below {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 3072) :
     Range.IsNatBelow 64 (rdA e vA j) :=
-  natBelow_pred hs (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program)) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program)) (by simp)).2 (FalconNorm.rangeA (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.1 hj
+  natBelow_pred hs (FalconNorm.inSource_A (program := program) (S.normARange) (by simp)).1
+    (FalconNorm.inSource_A (program := program) (S.normARange) (by simp)).2 (FalconNorm.rangeA
+        (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.1 hj
 
-theorem below549 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6144) :
+theorem normSq_below {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6144) :
     Range.IsNatBelow 64 (rdA e vSq j) :=
-  natBelow_pred hs (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 1) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 1) (by simp)).2 (FalconNorm.rangeSq (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.2.1 hj
+  natBelow_pred hs (FalconNorm.inSource_A (program := program) S.normSqRange (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normSqRange (by simp)).2 (FalconNorm.rangeSq
+        (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.2.1 hj
 
-theorem below550 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 5120) :
+theorem normCc_below {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 5120) :
     Range.IsNatBelow 189 (rdA e vCc j) :=
-  natBelow_pred hs (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 2) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 2) (by simp)).2 (FalconNorm.rangeCc (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.2.2.1 hj
+  natBelow_pred hs (FalconNorm.inSource_A (program := program) S.normCcRange (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normCcRange (by simp)).2 (FalconNorm.rangeCc
+        (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.2.2.1 hj
 
-theorem below551 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 102) :
+theorem normNd_below {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 102) :
     Range.IsNatBelow 64 (rdA e vNd j) :=
-  natBelow_pred hs (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 3) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 3) (by simp)).2 (FalconNorm.rangeNd (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.2.2.2.1 hj
+  natBelow_pred hs (FalconNorm.inSource_A (program := program) S.normNdRange (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normNdRange (by simp)).2 (FalconNorm.rangeNd
+        (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.2.2.2.1 hj
 
-theorem below552 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 85) :
+theorem normNc_below {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 85) :
     Range.IsNatBelow 64 (rdA e vNc j) :=
-  natBelow_pred hs (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 4) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 4) (by simp)).2 (FalconNorm.rangeNc (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.1 hj
+  natBelow_pred hs (FalconNorm.inSource_A (program := program) S.normNcRange (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normNcRange (by simp)).2 (FalconNorm.rangeNc
+        (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.1 hj
 
-theorem below553 {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6) :
+theorem normD_below {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 6) :
     Range.IsNatBelow 64 (rdA e vD j) :=
-  natBelow_pred hs (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 5) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pRange (program := program) + 5) (by simp)).2 (FalconNorm.rangeD (program := program)).choose_spec (FalconNorm.sizes_A (program := program)).2.2.2.2.2.2.2.1 hj
+  natBelow_pred hs (FalconNorm.inSource_A (program := program) S.normDRange (by simp)).1
+    (FalconNorm.inSource_A (program := program) S.normDRange (by simp)).2 (FalconNorm.rangeD
+        (program := program)).choose_spec (FalconNorm.sizes_A
+        (program := program)).2.2.2.2.2.2.2.1 hj
 
 /-- **A column carry's limbs are below `64`**: the carry is below `189` (`norm.cc`). -/
 theorem ccLimb_below {e : program.Env I} (hs : program.SourceSatAt e) {j : ℕ} (hj : j < 5120)
     (l : Fin 2) : Range.IsNatBelow 64 (ccLimb e j l) := by
-  obtain ⟨k, hk, hkv⟩ := below550 hs hj
+  obtain ⟨k, hk, hkv⟩ := normCc_below hs hj
   have hn : nA e vCc j = k := by
     rw [nA, ← hkv, toNat_natCast_A (by omega)]
   unfold ccLimb
@@ -1375,57 +1472,60 @@ theorem digitsBelow {e : program.Env I} (hs : program.SourceSatAt e) :
     NativeNorm.DigitsBelow (normWit e) where
   a i l := by
     simp only [normWit]
-    exact below548 hs (by have := i.isLt; have := l.isLt; omega)
+    exact normA_below hs (by have := i.isLt; have := l.isLt; omega)
   sq i m := by
     simp only [normWit]
-    exact below549 hs (by have := i.isLt; have := m.isLt; omega)
+    exact normSq_below hs (by have := i.isLt; have := m.isLt; omega)
   carry i m l := by
     simp only [normWit]
     exact ccLimb_below hs (by have := i.isLt; have := m.isLt; omega) l
   ndig b m := by
     simp only [normWit]
-    exact below551 hs (by have := b.isLt; have := m.isLt; omega)
+    exact normNd_below hs (by have := b.isLt; have := m.isLt; omega)
   ncarry b m := by
     simp only [normWit]
-    exact below552 hs (by have := b.isLt; have := m.isLt; omega)
+    exact normNc_below hs (by have := b.isLt; have := m.isLt; omega)
   D m := by
     simp only [normWit]
-    exact below553 hs m.isLt
+    exact normD_below hs m.isLt
 
 /-- **The high part of `s₂` coefficient `i`**: the top digit slot `norm.a[3 (512 + i) + 2]`. -/
 def highF (e : program.Env I) (i : ℕ) : (I fA).K :=
   rdA e vA (3 * (512 + i) + 2)
 
-theorem evalE_526 (e : program.Env I) {i : ℕ} (hi : i < 512) :
+theorem evalE_encodingHigh (e : program.Env I) {i : ℕ} (hi : i < 512) :
     program.evalE (program.reader e) fA (.ref (eHi program)) i = highF e i := by
-  rw [evalE_refA _ _ (FalconNorm.enc_le (program := program)).1, exprHigh, RealizedProgram.evalE_reindex, (FalconNorm.idx_enc (program := program)).1 i hi]
+  rw [evalE_refA _ _ (by norm_disch), exprHigh, RealizedProgram.evalE_reindex,
+      (FalconNorm.idx_enc (program := program)).1 i hi]
   rfl
 
-theorem exprLen_526 : program.exprLen (.ref (eHi program)) = 512 := by
-  rw [exprLen_refA (FalconNorm.enc_le (program := program)).1, exprHigh, RealizedProgram.exprLen_reindex, (FalconNorm.idx_enc (program := program)).2.2.1]
+theorem exprLen_encodingHigh : program.exprLen (.ref (eHi program)) = 512 := by
+  rw [exprLen_refA (by norm_disch), exprHigh, RealizedProgram.exprLen_reindex,
+      (FalconNorm.idx_enc (program := program)).2.2.1]
 
 /-- **`encoding.high`**: the high part of every `s₂` coefficient is below `16`. -/
 theorem high_below {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi : i < 512) :
     ∃ k : ℕ, k < 16 ∧ (k : (I fA).K) = highF e i := by
   obtain ⟨_, hbd⟩ := FalconNorm.high (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (FalconNorm.pHigh (program := program)) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pHigh (program := program)) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (S.encodingHigh) (by simp)).1
+    (FalconNorm.inSource_A (program := program) (S.encodingHigh) (by simp)).2
   rw [hbd] at h
-  obtain ⟨k, hk, hkv⟩ := natBelow_of_mem h (i := i) (by rw [exprLen_526]; exact hi)
+  obtain ⟨k, hk, hkv⟩ := natBelow_of_mem h (i := i) (by rw [exprLen_encodingHigh]; exact hi)
   refine ⟨k, hk, ?_⟩
   change program.evalE _ fA (.ref (eHi program)) i = _ at hkv
-  rw [evalE_526 e hi] at hkv
+  rw [evalE_encodingHigh e hi] at hkv
   exact hkv.symm
 
 /-- **`encoding.slack`**: the slack `392 − Σ h` of the high parts is a natural below `393`. -/
 theorem slack_below {e : program.Env I} (hs : program.SourceSatAt e) :
     ∃ k : ℕ, k < 393 ∧ (k : (I fA).K) = 392 - ∑ i : Fin 512, highF e i := by
   obtain ⟨_, hbd⟩ := FalconNorm.slack (program := program)
-  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (FalconNorm.pSlack (program := program)) (by simp)).1
-    (FalconNorm.inSource_A (program := program) (FalconNorm.pSlack (program := program)) (by simp)).2
+  have h := holdsAt hs (FalconNorm.inSource_A (program := program) (S.encodingSlack) (by simp)).1
+    (FalconNorm.inSource_A (program := program) (S.encodingSlack) (by simp)).2
   rw [hbd] at h
   obtain ⟨k, hk, hkv⟩ := natBelow_of_mem h (i := 0) (by
-    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_scale, RealizedProgram.exprLen_apply, exprLen_526]
+    rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_scale, RealizedProgram.exprLen_apply,
+        exprLen_encodingHigh]
     simp [RealizedProgram.NamedOp.rows, RealizedProgram.NamedOp.cols])
   refine ⟨k, hk, ?_⟩
   change program.evalE _ fA (.add (.scale (.const 12288) (.apply (.sum 512) (.ref (eHi program))))
@@ -1434,7 +1534,8 @@ theorem slack_below {e : program.Env I} (hs : program.SourceSatAt e) :
     RealizedProgram.evalE_leaf_of_isConstant e (FalconNorm.consts_A (program := program)).2.2.2.2.2.2.1,
     RealizedProgram.constRead_of_valueField (FalconNorm.consts_A (program := program)).2.2.2.2.2.2.2.1,
     (FalconNorm.consts_A (program := program)).2.2.2.2.2.2.2.2, decode_A (by norm_num)] at hkv
-  rw [Finset.sum_congr rfl fun t _ => by rw [Nat.zero_mul, Nat.zero_add, evalE_526 e t.isLt]]
+  rw [Finset.sum_congr rfl fun t _ => by rw [Nat.zero_mul, Nat.zero_add,
+      evalE_encodingHigh e t.isLt]]
     at hkv
   have hq : ((12288 : ℕ) : (I fA).K) = -1 := by
     have h0 : ((12289 : ℕ) : (I fA).K) = 0 := CharP.cast_eq_zero _ 12289

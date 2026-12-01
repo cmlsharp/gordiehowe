@@ -57,9 +57,10 @@ namespace proofs::gordiehowe::compiler {
 
 // What a value or a predicate reads from the run, during the build: the
 // challenge (its index), the late value or the pad of a late value (value
-// keys: node ids, or a constant's key past them).
+// keys: node ids, or a constant's key past them), a range message or the
+// pad of one (its index in the program's range messages).
 struct ProgramRead {
-  enum Kind { kChal, kLate, kPad } kind = kChal;
+  enum Kind { kChal, kLate, kPad, kRange, kRangePad } kind = kChal;
   size_t id = 0;
   bool operator<(const ProgramRead &o) const {
     return kind != o.kind ? kind < o.kind : id < o.id;
@@ -68,6 +69,31 @@ struct ProgramRead {
     return kind == o.kind && id == o.id;
   }
 };
+
+// The Boolean checks of the carries of P's modular MAC sites (Lean
+// `ModularRole.carryBool`), by predicate, each to its site's macSite
+// record (structure_records.h: the cross equals in predicate order): of a
+// site's carries, the one predicate their type source names (typeSource
+// .pred), when it is a type predicate the carries own. Another type
+// predicate the carries own has no role in the site.
+inline std::map<size_t, size_t> carry_bool_sites(const ir::Program &p) {
+  std::map<size_t, size_t> out;
+  size_t g = 0;
+  for (const ir::Predicate &x : p.predicates) {
+    if (x.body != ir::Predicate::kCross) continue;
+    const size_t record = g++;
+    if (!x.mac.modular) continue;
+    const ir::Id carries = x.mac.modular->carries;
+    if (carries >= p.values.size()) continue;
+    const ir::Value &v = p.values[carries];
+    if (v.type_source != ir::Value::TypeSource::kPred || v.type_pred >= p.predicates.size())
+      continue;
+    const ir::Predicate &t = p.predicates[v.type_pred];
+    if (t.role == ir::Predicate::Role::kType && t.owner == carries)
+      out.emplace(v.type_pred, record);
+  }
+  return out;
+}
 
 namespace program_builder_internal {
 
@@ -190,17 +216,29 @@ class ProgramBuilder : Lowering {
   // The printed definition of the bound or public expression value ID,
   // kNone when it has none.
   Id printed_value_def(size_t id) const {
-    auto it = vals_.find(id);
+    auto it = vals_.find(canon(id));
     return it == vals_.end() ? kNone : it->second.expr;
+  }
+  // The node whose value node ID's readers read: the key of a MAC with
+  // independent chunk keys for the node of its weights, else ID.
+  size_t canon(size_t id) const {
+    auto it = alias_.find(id);
+    return it == alias_.end() ? id : it->second;
+  }
+  // Whether MAC M's chunk keys are independent (PlanRecords::mac_keys).
+  bool independent_keys(const PlanRecords::Mac &m) const {
+    for (const auto &mk : cs_.records().mac_keys)
+      if (mk.name == m.name && mk.independent) return true;
+    return false;
   }
   // The kind of value ID ("" when it is no value).
   std::string value_kind(size_t id) const {
-    auto it = vals_.find(id);
+    auto it = vals_.find(canon(id));
     return it == vals_.end() ? std::string() : it->second.kind;
   }
   // The program's id of value KEY, SIZE_MAX when none.
   size_t value_id(size_t key) const {
-    auto it = id_of_.find(key);
+    auto it = id_of_.find(canon(key));
     return it == id_of_.end() ? SIZE_MAX : it->second;
   }
   // The program's id of the message of late value ID, SIZE_MAX when none.
@@ -224,11 +262,49 @@ class ProgramBuilder : Lowering {
         chals_.push_back(id);
       }
     // Every expression's DAG edges, so that a node read twice is shared.
-    with_domain_all([&](const auto &d) {
-      for (const auto &p : d.predicates()) count_refs(*p.e);
-      for (const auto &[id, e] : public_exprs(d)) count_refs(*e);
-      for (const auto &[id, e] : expr_values(d)) count_refs(*e);
-    });
+    // The expressions of a gadget's second copy (round_target.h: the ones
+    // that read a redraw's challenge) are counted after all the others and
+    // apart from them, so that a second copy changes no other expression's
+    // form: a node the rest of the program reads once stays inline whatever
+    // the copies read, and a node only the copies read is shared when they
+    // read it twice.
+    std::set<size_t> redraws;
+    for (const auto &st : cs_.records().strengthened)
+      for (const std::string &r : st.redraws)
+        for (size_t c : chals_)
+          if (N[c].name == r) redraws.insert(c);
+    std::map<size_t, bool> redraw_memo;
+    std::function<bool(size_t)> reads_redraw = [&](size_t id) -> bool {
+      if (redraws.count(id)) return true;
+      auto it = redraw_memo.find(id);
+      if (it != redraw_memo.end()) return it->second;
+      redraw_memo[id] = false;
+      bool r = false;
+      if (N[id].kind != Kind::kPublicMessage)
+        for (size_t d : N[id].deps) r = r || reads_redraw(d);
+      return redraw_memo[id] = r;
+    };
+    for (const bool second : {false, true}) {
+      if (second && redraws.empty()) break;
+      with_domain_all([&](const auto &d) {
+        const auto degs = d.predicate_degrees();
+        const auto &preds = d.predicates();
+        for (size_t i = 0; i < preds.size(); ++i) {
+          bool copy = false;
+          if (degs.size() != preds.size())
+            export_fail("domain " + d.name + ": " +
+                        std::to_string(degs.size()) + " degree records for " +
+                        std::to_string(preds.size()) + " predicates");
+          for (const auto &[c, deg] : degs[i].second)
+            copy = copy || redraws.count(c) != 0;
+          if (copy == second) count_refs(*preds[i].e, second);
+        }
+        for (const auto &[id, e] : public_exprs(d))
+          if (reads_redraw(id) == second) count_refs(*e, second);
+        for (const auto &[id, e] : expr_values(d))
+          if (reads_redraw(id) == second) count_refs(*e, second);
+      });
+    }
     // The values, in node order.
     for (size_t d = 0; d < cs_.num_domains(); ++d)
       with_domain(d, [&](const auto &dm) { domain_values(dm); });
@@ -279,6 +355,9 @@ class ProgramBuilder : Lowering {
       exprs.emplace_back(a.name, resolve_shape_expr(p, values, predicates, a.selector));
     ResolvedSourceMetadata out;
     out.shapes = resolve_shape_inputs(notes.shapes, values, predicates, exprs);
+    std::vector<std::string> embeddings;
+    for (const auto &e : notes.shapes.embeddings) embeddings.push_back(e.name);
+    out.naming = resolve_naming(p, notes.shapes.naming, values, predicates, exprs, embeddings);
     auto add_role = [&](const std::string &name, size_t id, SourceRole role, size_t slot) {
       if (id == SIZE_MAX || id >= p.values.size())
         export_fail("source role names a node that is not a value");
@@ -297,6 +376,8 @@ class ProgramBuilder : Lowering {
     for (size_t i = 1; i < out.roles.size(); ++i)
       if (out.roles[i - 1].value == out.roles[i].value)
         export_fail("duplicate source role for value " + std::to_string(out.roles[i].value));
+    if (!out.naming.cls.empty())
+      resolve_role_slots(notes.shapes.naming.role_slots, out.roles, values, out.naming);
     return out;
   }
 
@@ -307,13 +388,15 @@ class ProgramBuilder : Lowering {
     size_t key = 0, node = SIZE_MAX, domain = 0, phase = 0, size = 0;
     std::vector<size_t> shape;
     // kind: priv, input, opaque, expr, constant, challenge, late, bits,
-    // padCopy, message, bound.
+    // padCopy, message, bound, rangeMessage.
     std::string name, kind, node_name, opaque;
     ir::VType type = ir::VType::kField;
     std::string sub;
     Id expr = kNone;                   // expr, bound: its node
     std::vector<std::string> entries;  // constant
-    size_t ref = SIZE_MAX;             // challenge / words / late value
+    size_t ref = SIZE_MAX;             // challenge / words / late value /
+                                       // rangeMessage: the range message
+    bool modular_bits = false;         // padCopy: a modular tail's cells
     std::vector<size_t> args;          // opaque arguments (keys)
     std::set<ProgramRead> reads;       // late: closed reads
     std::map<size_t, size_t> degree;   // expr: per challenge
@@ -356,6 +439,8 @@ class ProgramBuilder : Lowering {
     // top rows (by name, "" for none), a MAC's tails.
     std::string recon_row, top_row;
     std::vector<std::string> tails;
+    // A cross equal with the modular tail: its rows' name.
+    std::string modular_rows;
     std::set<ProgramRead> reads;
     std::map<size_t, size_t> degree;
     std::set<size_t> values;
@@ -631,7 +716,32 @@ class ProgramBuilder : Lowering {
     const auto &N = cs_.nodes();
     cls_.assign(N.size(), kValue);
     std::map<size_t, bool> memo;
-    for (const auto &m : cs_.records().macs) powers_of_[m.powers] = &m;
+    // A MAC's weights: the powers of its key, a public expression of it;
+    // or, with independent chunk keys (mac.h), the key itself: the node of
+    // its weights (the identity of the key) is then no value of the
+    // program, and whatever reads it reads the key's challenge value
+    // (canon).
+    for (const auto &m : cs_.records().macs) {
+      if (!independent_keys(m)) {
+        powers_of_[m.powers] = &m;
+        continue;
+      }
+      // The weights node is the key itself: the public value the MAC's
+      // lowering declares as the identity of the key (mac.h: computes
+      // chunk_keys), of the key's length.
+      static const std::string kLabel = "chunk_keys";
+      const Node &pw = N.at(m.powers);
+      const bool labelled =
+          std::search(pw.descr.begin(), pw.descr.end(), kLabel.begin(),
+                      kLabel.end()) != pw.descr.end();
+      if (pw.kind != Kind::kPublicCompute || !labelled ||
+          pw.n != N.at(m.key).n || pw.deps != std::vector<size_t>{m.key}) {
+        gap("MAC '" + m.name + "' records independent chunk keys and its "
+            "weights '" + pw.name + "' are not the key itself");
+        continue;
+      }
+      alias_[m.powers] = m.key;
+    }
     // assert_in's powers of gamma, a public expression of it.
     for (const auto &t : cs_.records().in_lookups)
       if (t.powers != SIZE_MAX) in_powers_[t.powers] = &t;
@@ -689,13 +799,13 @@ class ProgramBuilder : Lowering {
     with_domain_all([&](const auto &d) {
       for (const auto &[id, l] : derived_views(d))
         for (const auto &t : l.terms) {
-          sources[id].push_back(t.node);
+          sources[id].push_back(canon(t.node));
           for (const auto &op : t.chain)
-            sources[id].insert(sources[id].end(), op->deps.begin(), op->deps.end());
+            for (size_t dep : op->deps) sources[id].push_back(canon(dep));
         }
       for (const auto &[id, w] : wiring_views(d))
         for (const auto &[nd, i] : w)
-          if (nd != kZeroCoordinate) sources[id].push_back(nd);
+          if (nd != kZeroCoordinate) sources[id].push_back(canon(nd));
     });
     for (size_t id = 0; id < N.size(); ++id) {
       if (cls_[id] != kDerivedNode || N[id].kind != Kind::kDerived) continue;
@@ -727,6 +837,28 @@ class ProgramBuilder : Lowering {
       }
       late_of_pad_[p] = id;
       pad_of_late_[id] = p;
+    }
+    // The modular MAC tails' quotients (mac.h's tail_modular): each a
+    // range message of the program (Lean `RangeMessage`) and no value. Its
+    // late value has no cell and no pad cell (a zero pad with a range,
+    // Node::msg_range); its public message is a value of kind rangeMessage;
+    // the tail's cells are the pad copy of the tag's pad under the modular
+    // map.
+    for (const auto &m : cs_.records().macs) {
+      if (!m.modular) continue;
+      if (m.quotient == SIZE_MAX || m.quotient_message == SIZE_MAX ||
+          m.carry == SIZE_MAX || m.blind == SIZE_MAX || !late(m.quotient) ||
+          !pad_of_late_.count(m.quotient) ||
+          N[pad_of_late_.at(m.quotient)].msg_range == 0) {
+        gap("MAC '" + m.name + "' records no modular tail");
+        continue;
+      }
+      range_of_[m.quotient] = ranges_.size();
+      range_of_message_[m.quotient_message] = ranges_.size();
+      range_of_cells_[m.blind] = ranges_.size();
+      modular_rows_[m.rows] = &m;
+      ranges_.push_back(&m);
+      cls_[m.quotient] = kRangeNode;
     }
   }
 
@@ -921,8 +1053,14 @@ class ProgramBuilder : Lowering {
           v.ref = id;
           break;
         case Kind::kPublicMessage:
-          v.kind = "message";
-          v.ref = n.deps.at(0);
+          if (auto rm = range_of_message_.find(id);
+              rm != range_of_message_.end()) {
+            v.kind = "rangeMessage";
+            v.ref = rm->second;
+          } else {
+            v.kind = "message";
+            v.ref = n.deps.at(0);
+          }
           break;
         case Kind::kBitView: {
           v.kind = "bits";
@@ -942,6 +1080,7 @@ class ProgramBuilder : Lowering {
             v.unmodeled = "pad copy '" + n.name + "' copies no late value's pad";
           else
             v.ref = it->second;
+          v.modular_bits = range_of_cells_.count(id) != 0;
           break;
         }
         case Kind::kDerived:
@@ -959,7 +1098,8 @@ class ProgramBuilder : Lowering {
             // determined by its arguments: it has none and is read from
             // the statement (an opaque value with no argument).
             bool reads_bytes = false;
-            for (size_t a : n.deps) {
+            for (size_t a0 : n.deps) {
+              const size_t a = canon(a0);
               if (cls_[a] == kValue) {
                 v.args.push_back(a);
               } else if (N[a].kind == Kind::kPublicInput &&
@@ -1070,6 +1210,10 @@ class ProgramBuilder : Lowering {
         out.insert({ProgramRead::kPad, l->second});
         return;
       }
+      // A modular tail's cells read the pad they copy and the pad of the
+      // tail's range message.
+      if (auto rc = range_of_cells_.find(id); rc != range_of_cells_.end())
+        out.insert({ProgramRead::kRangePad, rc->second});
       if (id != x && late(id)) {
         for (const auto &r : late_reads(id)) out.insert(r);
         return;
@@ -1098,8 +1242,12 @@ class ProgramBuilder : Lowering {
       e.reads.insert({ProgramRead::kLate, key});
     } else if (v.kind == "message") {
       e.reads.insert({ProgramRead::kLate, v.ref});
+    } else if (v.kind == "rangeMessage") {
+      e.reads.insert({ProgramRead::kRange, v.ref});
     } else if (v.kind == "padCopy") {
       e.reads.insert({ProgramRead::kPad, v.ref});
+      if (auto rc = range_of_cells_.find(key); rc != range_of_cells_.end())
+        e.reads.insert({ProgramRead::kRangePad, rc->second});
     } else if (v.kind == "expr") {
       const Ex &x = pub_expr(key);
       e.reads.insert(x.reads.begin(), x.reads.end());
@@ -1177,6 +1325,7 @@ class ProgramBuilder : Lowering {
   // The leaf of node ID: a value, or a reference to a derived value.
   template <class F>
   Ex leaf(const Domain<F> &d, size_t id) {
+    id = canon(id);
     const Node &n = cs_.nodes()[id];
     if (cls_[id] == kValue) {
       Ex e;
@@ -1411,7 +1560,8 @@ class ProgramBuilder : Lowering {
   Ex op_apply(const Domain<F> &d, const OpSpec<F> &op, const Ex &x) {
     Params p{op.params};
     std::vector<size_t> keys;
-    for (size_t k : op.deps) {
+    for (size_t k0 : op.deps) {
+      const size_t k = canon(k0);
       if (cls_[k] != kValue)
         export_fail("operator '" + op.name + "' reads '" +
                     cs_.nodes()[k].name + "', which is no value");
@@ -1707,10 +1857,25 @@ class ProgramBuilder : Lowering {
   Ex convert(const Domain<F> &d, const ExprPtr<F> &x) {
     return node(d, *x);
   }
+  // SECOND: X is read by a second copy's expression (run): a node the rest
+  // of the program reads keeps its count.
   template <class F>
-  void count_refs(const ExprNode<F> &x) {
-    if (refs_[&x]++ > 0) return;
-    for (const auto &k : x.kids) count_refs(*k);
+  void count_refs(const ExprNode<F> &x, bool second) {
+    if (second) {
+      if (auto it = refs_.find(&x); it != refs_.end() && it->second > 0) return;
+      if (copy_refs_[&x]++ > 0) return;
+    } else if (refs_[&x]++ > 0) {
+      return;
+    }
+    for (const auto &k : x.kids) count_refs(*k, second);
+  }
+  // Whether node X is read twice: by the program without the second
+  // copies, or, read by them alone, by them.
+  bool read_twice(const void *x) const {
+    const auto it = refs_.find(x);
+    if (it != refs_.end() && it->second > 0) return it->second > 1;
+    const auto c = copy_refs_.find(x);
+    return c != copy_refs_.end() && c->second > 1;
   }
   template <class F>
   Ex node(const Domain<F> &d, const ExprNode<F> &x) {
@@ -1734,7 +1899,7 @@ class ProgramBuilder : Lowering {
     if (it != memo_.end()) return it->second;
     Ex e = node_once(d, x);
     // A node read twice is shared, unless it is a shared entry already.
-    if (refs_[&x] > 1 && x.op != ExprOp::kLin && x.op != ExprOp::kConst &&
+    if (read_twice(&x) && x.op != ExprOp::kLin && x.op != ExprOp::kConst &&
         P_.nodes[e.e].op != ir::Expr::kRef)
       e = share(e);
     memo_[&x] = e;
@@ -2370,6 +2535,26 @@ class ProgramBuilder : Lowering {
       p.p.body = ir::Predicate::kEqual;
       p.p.domain = Id(di);
       p.p.origin = {ir::Origin::kAffineRow, Id(di), ai};
+      // A modular MAC tail's rows, with the sides the lowering recorded:
+      // MACConv(r)(X_A) = 2 Qbar carry + bits(T) - cells + 2 M.
+      if (auto mt = modular_rows_.find(a.name);
+          mt != modular_rows_.end() && mt->second->acc_domain == d.name) {
+        const PlanRecords::Mac &m = *mt->second;
+        p.owner_name = m.name + ".equal";
+        if (m.rows_lhs == nullptr || m.rows_rhs == nullptr) {
+          p.p.unmodeled = "the modular tail of MAC '" + m.name +
+                          "' leaves rows out";
+          p.p.lhs = p.p.rhs = kNone;
+          preds_.push_back(std::move(p));
+          continue;
+        }
+        describe(std::move(p), [&](PredRec &) {
+          Ex l = lin(d, *static_cast<const Lin<F> *>(m.rows_lhs.get()));
+          Ex r = lin(d, *static_cast<const Lin<F> *>(m.rows_rhs.get()));
+          return std::make_pair(std::move(l), std::move(r));
+        });
+        continue;
+      }
       if (auto cr = conv_row_.find(a.name); cr != conv_row_.end()) {
         P_.convs.at(cr->second.first).row = Id(preds_.size());
         const SpecConv &sp = *cr->second.second;
@@ -2732,7 +2917,8 @@ class ProgramBuilder : Lowering {
   void mod_predicates(const Domain<F> &d) {
     const size_t di = size_t(d.index);
     std::map<std::string, const PlanRecords::Mac *> tails;
-    for (const auto &m : cs_.records().macs) tails[m.tail] = &m;
+    for (const auto &m : cs_.records().macs)
+      if (!m.modular) tails[m.tail] = &m;
     const auto &eqs = cs_.records().mod_equalities;
     for (size_t ei = 0; ei < eqs.size(); ++ei) {
       const auto &eq = eqs[ei];
@@ -2860,6 +3046,9 @@ class ProgramBuilder : Lowering {
         gap("MAC '" + m.name + "' records no tag, key or sides");
         continue;
       }
+      // A modular tail the lowering did not record whole (a test's dropped
+      // rows) has no description; classify() names the gap.
+      if (m.modular && !range_of_.count(m.quotient)) continue;
       // The x side: X_H, or A's side; the y side: X_A, or B's side.
       const size_t xs = odd ? m.xa : m.xh, ys = odd ? mb->xa : m.xa;
       const size_t dx = size_t(domain_of(xs)), dy = size_t(domain_of(ys));
@@ -2876,8 +3065,10 @@ class ProgramBuilder : Lowering {
             quo.push_back(Id(id));
         }
       };
-      if (odd) tail_values(m, dx);
-      tail_values(odd ? *mb : m, dy);
+      if (!m.modular) {
+        if (odd) tail_values(m, dx);
+        tail_values(odd ? *mb : m, dy);
+      }
       // The MAC field: H's field, or the tag's, which no domain commits.
       const size_t mac_place = odd ? size_t(domain_of(m.tag)) : dx;
       PredRec p;
@@ -2893,13 +3084,29 @@ class ProgramBuilder : Lowering {
       mr.blind_x = odd ? Id(m.blind) : kNone;
       mr.blind = Id(odd ? mb->blind : m.blind);
       mr.tag = Id(m.tag);
+      mr.independent = independent_keys(m);
       mr.chunks = m.nch;
       mr.width = m.width;
       mr.accumulators = std::move(acc);
       mr.quotient_digits = std::move(quo);
       p.h_predicate = m.h_predicate;
-      p.tails = {m.tail};
-      if (odd) p.tails.push_back(mb->tail);
+      if (m.modular) {
+        // The tail by modular masking: the cells (BLIND), the range message
+        // of the quotient, the carries and the rows, resolved at the end.
+        ir::MacRealization::ModularTail t;
+        t.acc_max = bound_str(m.acc_max);
+        t.cells = Id(m.blind);
+        t.message = Id(range_of_.at(m.quotient));
+        t.carries = Id(m.carry);
+        t.weights = Id(m.powers);
+        t.taps = m.taps;
+        mr.modular = std::move(t);
+        p.modular_rows = m.rows;
+        p.tails = {m.rows};
+      } else {
+        p.tails = {m.tail};
+        if (odd) p.tails.push_back(mb->tail);
+      }
       describe(std::move(p), [&](PredRec &) {
         Ex x, y;
         with_domain(dx, [&](const auto &d) { x = leaf(d, xs); });
@@ -3348,10 +3555,15 @@ class ProgramBuilder : Lowering {
         case ir::Value::kOpaque:
           for (Id u : x.args) from(u);
           break;
-        case ir::Value::kChallenge: out.push_back(3 * uint64_t(x.ref)); break;
-        case ir::Value::kLate: out.push_back(3 * uint64_t(v) + 1); break;
+        // Lean `Read.code`: 5 c, 5 v + 1, 5 v + 2 (a pad), 5 r + 3 (a range
+        // message), 5 r + 4 (its pad).
+        case ir::Value::kChallenge: out.push_back(5 * uint64_t(x.ref)); break;
+        case ir::Value::kLate: out.push_back(5 * uint64_t(v) + 1); break;
         case ir::Value::kBits: from(x.ref); break;
-        case ir::Value::kMessage: out.push_back(3 * uint64_t(x.ref) + 1); break;
+        case ir::Value::kMessage: out.push_back(5 * uint64_t(x.ref) + 1); break;
+        case ir::Value::kRangeMessage:
+          out.push_back(5 * uint64_t(x.ref) + 3);
+          break;
         default: break;
       }
       std::sort(out.begin(), out.end());
@@ -3667,6 +3879,10 @@ class ProgramBuilder : Lowering {
       const ir::Predicate &c = P_.predicates[p];
       if (c.body != ir::Predicate::kCross) continue;
       if (c.mac.tag < nv) certs_.gens[c.mac.tag] = CG{CG::kTag, p, 0, 0, 0, false};
+      // A modular tail's carries: one generator for all their coordinates.
+      // Its quotient (a range message) and its cells (a pad copy) have none.
+      if (c.mac.modular && c.mac.modular->carries < nv)
+        certs_.gens[c.mac.modular->carries] = CG{CG::kCarry, p, 0, 0, 0, false};
       for (size_t tail = 0; tail < np; ++tail) {
         const ir::Predicate &tp = P_.predicates[tail];
         if (tp.body != ir::Predicate::kMod ||
@@ -3716,8 +3932,17 @@ class ProgramBuilder : Lowering {
     std::map<size_t, size_t> mac_gadget;
     for (size_t i = 0; i < np; ++i)
       if (P_.predicates[i].body == ir::Predicate::kCross) mac_gadget.emplace(i, mac_gadget.size());
+    // The carries' Boolean checks (carry_bool_sites).
+    const std::map<size_t, size_t> carry_bool_site = carry_bool_sites(P_);
     for (size_t q = 0; q < np; ++q) {
       if (!certs_.comp_derivs[q].empty()) continue;
+      const auto site = carry_bool_site.find(q);
+      if (site != carry_bool_site.end()) {
+        CS st{CS::kModularRow, site->second};
+        st.modular_role = CS::kCarryBool;
+        certs_.comp_derivs[q] = {st};
+        continue;
+      }
       const size_t r = q < certs_.roles.size() ? certs_.roles[q] : 0;
       if (r != 0) {
         const size_t pid = (r - 1) / 2;
@@ -3738,6 +3963,20 @@ class ProgramBuilder : Lowering {
           const auto &tails = preds_[pid].tails;
           if (st.slot > tails.size()) {
             gap("MAC '" + preds_[pid].name + "' has no tail at its site");
+            continue;
+          }
+          // A site with the modular tail (its one site, slot 1): its rows
+          // and a named H predicate have the modular step with their role;
+          // it has no other predicate.
+          if (c.mac.modular) {
+            const bool rows = preds_[q].row && preds_[q].name == tails[0];
+            if (!rows && c.mac.h_predicate != Id(q)) {
+              gap("MAC predicate '" + preds_[q].name + "' has no role");
+              continue;
+            }
+            st = CS{CS::kModularRow, mac_gadget.at(pid)};
+            st.modular_role = rows ? CS::kRows : CS::kModularH;
+            certs_.comp_derivs[q] = {st};
             continue;
           }
           if (!mac_role(preds_[q].name, preds_[q].row, c.mac.h_predicate == Id(q),
@@ -3783,6 +4022,14 @@ class ProgramBuilder : Lowering {
     return Id(it->second);
   }
 
+  // The lowering's affine row named NAME.
+  Id row_pid(const std::string &name) {
+    for (size_t i = 0; i < preds_.size(); ++i)
+      if (preds_[i].row && preds_[i].name == name) return Id(i);
+    gap("no affine row is named '" + name + "'");
+    return kNone;
+  }
+
   // The owner of a lowering's part named NAME: the predicate whose name
   // is the longest dotted prefix of it (a mod's rows, a MAC tail's ranges),
   // or the in predicate of request R for range.R.*.
@@ -3814,6 +4061,15 @@ class ProgramBuilder : Lowering {
 
   void finish() {
     const auto &N = cs_.nodes();
+    // The link in the exponent (mac.h's link; link.h) has no description
+    // in the program: its uncommitted inputs, its messages after
+    // the odd domain's sumcheck and the public values they fix.
+    if (!cs_.records().links.empty())
+      P_.unmodeled.insert(
+          P_.unmodeled.begin(),
+          "the system has a link in the exponent "
+          "(CompileProfile::exponent_link), which the program export does "
+          "not model");
     // Field and domain tables.
     for (size_t d = 0; d < cs_.num_domains(); ++d) {
       with_domain(d, [&](const auto &dm) {
@@ -3900,6 +4156,9 @@ class ProgramBuilder : Lowering {
       if (vals_.count(id)) id_of_[id] = id_of_.size();
     for (size_t k = early; k < const_recs_.size(); ++k)
       id_of_[const_recs_[k].key] = id_of_.size();
+    // A MAC's independent keys: the node of its weights has its key's id.
+    for (const auto &[from, to] : alias_)
+      if (auto it = id_of_.find(to); it != id_of_.end()) id_of_[from] = it->second;
     auto vid = [&](size_t key) -> Id {
       auto it = id_of_.find(key);
       if (it == id_of_.end()) {
@@ -3910,10 +4169,15 @@ class ProgramBuilder : Lowering {
     };
     auto read_of = [&](const ProgramRead &r) {
       ir::Read o;
-      o.kind = r.kind == ProgramRead::kChal   ? ir::Read::kChal
-               : r.kind == ProgramRead::kLate ? ir::Read::kLate
-                                              : ir::Read::kPad;
-      o.id = r.kind == ProgramRead::kChal ? Id(r.id) : vid(r.id);
+      o.kind = r.kind == ProgramRead::kChal       ? ir::Read::kChal
+               : r.kind == ProgramRead::kLate     ? ir::Read::kLate
+               : r.kind == ProgramRead::kPad      ? ir::Read::kPad
+               : r.kind == ProgramRead::kRange    ? ir::Read::kRange
+                                                  : ir::Read::kRangePad;
+      // A challenge and a range message are named by their index.
+      o.id = r.kind == ProgramRead::kLate || r.kind == ProgramRead::kPad
+                 ? vid(r.id)
+                 : Id(r.id);
       return o;
     };
     auto degree_of = [](const std::map<size_t, size_t> &m) {
@@ -3945,7 +4209,8 @@ class ProgramBuilder : Lowering {
           {"challenge", ir::Value::kChallenge},
           {"late", ir::Value::kLate},       {"bits", ir::Value::kBits},
           {"padCopy", ir::Value::kPadCopy}, {"message", ir::Value::kMessage},
-          {"bound", ir::Value::kBound}};
+          {"bound", ir::Value::kBound},
+          {"rangeMessage", ir::Value::kRangeMessage}};
       o.kind = kinds.at(v.kind);
       if (o.kind == ir::Value::kPriv || o.kind == ir::Value::kBits ||
           o.kind == ir::Value::kPadCopy)
@@ -3970,6 +4235,8 @@ class ProgramBuilder : Lowering {
            o.kind == ir::Value::kMessage) &&
           v.ref != SIZE_MAX)
         o.ref = vid(v.ref);
+      if (o.kind == ir::Value::kRangeMessage) o.ref = Id(v.ref);
+      o.modular_bits = v.modular_bits;
       o.select = v.select;
       for (size_t k : v.sources) o.sources.push_back(vid(k));
       o.unmodeled = v.unmodeled;
@@ -4044,6 +4311,12 @@ class ProgramBuilder : Lowering {
         if (!r.h_predicate.empty()) m.h_predicate = pid(r.h_predicate);
         for (auto &v : m.accumulators) v = vid(v);
         for (auto &v : m.quotient_digits) v = vid(v);
+        if (m.modular) {
+          m.modular->cells = vid(m.modular->cells);
+          m.modular->carries = vid(m.modular->carries);
+          m.modular->weights = vid(m.modular->weights);
+          m.modular->rows = row_pid(r.modular_rows);
+        }
       }
       for (const auto &x : r.reads) q.reads.push_back(read_of(x));
       q.degree = degree_of(r.degree);
@@ -4117,8 +4390,38 @@ class ProgramBuilder : Lowering {
       challenge_role(chals_[c], ch);
       P_.challenges.push_back(std::move(ch));
     }
+    // The range messages, in the message order. Each is sent right after
+    // its MAC's tag, in the tag's phase (Lean orders a range message by the
+    // late value it follows): the compiler's message order, the late
+    // nodes' within a phase (system.h's absorb_messages), has it next
+    // after the tag among the phase's messages, or the program does not
+    // describe the order.
+    for (size_t k = 0; k < ranges_.size(); ++k) {
+      const PlanRecords::Mac &m = *ranges_[k];
+      const Node &n = N[m.quotient];
+      ir::RangeMessage rm;
+      rm.name = n.name;
+      rm.phase = cs_.phase(m.quotient);
+      rm.size = n.n;
+      rm.half = bound_str(Bound(N[pad_of_late_.at(m.quotient)].msg_range - 1));
+      rm.after = vid(m.tag);
+      rm.cnode = Id(m.quotient);
+      for (const auto &rd : late_reads(m.quotient))
+        if (!(rd == ProgramRead{ProgramRead::kRangePad, k}))
+          rm.reads.push_back(read_of(rd));
+      size_t before = SIZE_MAX;
+      for (size_t x : cs_.messages()) {
+        if (x == m.quotient) break;
+        if (cs_.phase(x) == rm.phase) before = x;
+      }
+      if (before != m.tag || cs_.phase(m.tag) != rm.phase)
+        gap("the quotient message '" + n.name + "' of MAC '" + m.name +
+            "' is not sent right after the MAC's tag in the tag's phase");
+      P_.range_messages.push_back(std::move(rm));
+    }
     // Messages.
     for (size_t x : cs_.messages()) {
+      if (range_of_.count(x)) continue;
       if (!vals_.count(x)) {
         gap("the message of '" + N[x].name + "' is of no value");
         continue;
@@ -4155,6 +4458,8 @@ class ProgramBuilder : Lowering {
       o.bit_sumcheck = B.bit_phase > 0;
       o.char2 = char2;
       o.merged = B.merged;
+      o.linear_terminal = B.linear_terminal;
+      o.coordinate_points = B.coordinate_points;
       const TargetRec want{ir::Target::kBatch, di, B.name};
       // Its parts: the predicates it is the target of (an equal's, or an
       // integer mod_0's realization's).
@@ -4210,7 +4515,10 @@ class ProgramBuilder : Lowering {
       }
       // The blocks: slots, cells and views, batch pads, filler runs.
       std::vector<ir::InputBlock> blocks;
-      for (const auto &in : Pl.inputs) {
+      for (const auto &in0 : Pl.inputs) {
+        // The weights of a MAC with independent keys are its key's value.
+        DomainPlan::Input in = in0;
+        in.id = canon(in0.id);
         const Node &n = N[in.id];
         using In = DomainPlan::Input;
         ir::InputBlock b;
@@ -4294,9 +4602,30 @@ class ProgramBuilder : Lowering {
     }
     for (const auto &[name, di] : real_circuits_)
       P_.realization_circuits.push_back({real_circuit(name), Id(di)});
+    // The second draws: each challenge of a gadget drawn again with its
+    // second copy's, by index.
+    for (const auto &st : cs_.records().strengthened)
+      for (size_t i = 0; i < st.redraws.size() && i < st.challenges.size(); ++i) {
+        Id a = kNone, b = kNone;
+        for (size_t j = 0; j < chals_.size(); ++j) {
+          if (N[chals_[j]].name == st.challenges[i]) a = Id(j);
+          if (N[chals_[j]].name == st.redraws[i]) b = Id(j);
+        }
+        if (a == kNone || b == kNone)
+          gap("the second draw of '" + st.challenges[i] + "' ('" +
+              st.redraws[i] + "') names no challenge of the program");
+        else
+          P_.redraws.push_back({a, b});
+      }
+    P_.sealed = cs_.sealed();
     certificates();
-    for (size_t d = 0; d < cs_.num_domains(); ++d)
-      P_.domains.push_back({cs_.domain(d).name, Id(field_of_domain_.at(d))});
+    for (size_t d = 0; d < cs_.num_domains(); ++d) {
+      // The forms of the domain's proof, as the plan's record states them
+      // (v2_export.h).
+      const V2DomainRecord r = cs_.compiled_domain(d).v2_record();
+      P_.domains.push_back({cs_.domain(d).name, Id(field_of_domain_.at(d)),
+                            r.single.on, r.product_free, r.eval.on});
+    }
     P_.index_map_forms.resize(P_.index_maps.size());
     P_.phases = cs_.phases();
     for (const auto &c : cs_.records().member_checks)
@@ -4993,7 +5322,8 @@ class ProgramBuilder : Lowering {
     std::map<size_t, std::string> fixed;
     for (const auto &m : cs_.records().macs) {
       const std::string eq = m.name + ".equal";
-      for (size_t id : {m.tag, m.key, m.powers, m.blind, m.xh, m.xa})
+      for (size_t id : {m.tag, m.key, m.powers, m.blind, m.xh, m.xa, m.carry,
+                        m.quotient_message})
         if (id != SIZE_MAX) fixed[id] = eq;
       for (size_t id = 0; id < N.size(); ++id)
         if ((N[id].kind == Kind::kPublicMessage && N[id].deps.at(0) == m.tag) ||
@@ -5013,6 +5343,13 @@ class ProgramBuilder : Lowering {
           alpha_done[a] = true;
         }
       }
+    // A second draw's challenge value is its first copy's owner's.
+    for (auto &[id, v] : vals_) {
+      if (N[id].kind != Kind::kChallenge) continue;
+      const size_t c0 = first_copy(id);
+      if (c0 == id) continue;
+      if (auto f = fixed.find(c0); f != fixed.end()) v.owner = f->second;
+    }
     // assert_in's multiplicities: its first request's. The powers of gamma
     // are a source value (the packed requests read them).
     std::set<size_t> source_values;
@@ -5043,6 +5380,10 @@ class ProgramBuilder : Lowering {
   // or the MAC's cross-field equal (its key); or unmodeled (alpha:<D> when
   // an assert_in lookup reads it, and assert_in's gamma).
   void challenge_role(size_t c, ir::Challenge &ch) {
+    // A second draw's challenge (round_target.h) has its first copy's role
+    // and owner: the copies are told apart by the plan's record of the
+    // redraws, not by their owner.
+    c = first_copy(c);
     const Node &n = cs_.nodes()[c];
     using R = ir::Challenge::Role;
     if (!n.realization) {
@@ -5080,17 +5421,66 @@ class ProgramBuilder : Lowering {
     gap("the realization challenge '" + n.name + "' has no owner");
   }
 
+  // The challenge node whose second draw challenge node C is (the round
+  // target's record: PlanRecords::strengthened), or C.
+  size_t first_copy(size_t c) const {
+    const auto &N = cs_.nodes();
+    for (const auto &st : cs_.records().strengthened)
+      for (size_t i = 0; i < st.redraws.size() && i < st.challenges.size(); ++i)
+        if (st.redraws[i] == N[c].name)
+          for (size_t x : chals_)
+            if (N[x].name == st.challenges[i]) return x;
+    return c;
+  }
+  // The record of NAME as the second copy's part of a lookup's second draw
+  // (PlanRecords::lookup_copies), or null: NAME is a first copy's part or
+  // no lookup's.
+  const PlanRecords::LookupCopy *lookup_copy(const std::string &name) const {
+    for (const auto &lc : cs_.records().lookup_copies)
+      if (lc.second == name) return &lc;
+    return nullptr;
+  }
+  // The index of the challenge that is the second draw the part NAME of a
+  // lookup's second copy is declared under, which is the redraw of the
+  // table's challenge ALPHA (an index).
+  Id redraw_of(size_t alpha, const std::string &name) {
+    const auto &N = cs_.nodes();
+    const PlanRecords::LookupCopy *lc = lookup_copy(name);
+    if (lc != nullptr)
+      for (const auto &st : cs_.records().strengthened)
+        for (size_t i = 0;
+             i < st.redraws.size() && i < st.challenges.size(); ++i)
+          if (st.challenges[i] == N[chals_.at(alpha)].name &&
+              st.redraws[i] == lc->redraw)
+            for (size_t j = 0; j < chals_.size(); ++j)
+              if (N[chals_[j]].name == st.redraws[i]) return Id(j);
+    gap("the lookup's part '" + name + "' is of no second draw of its "
+        "table's challenge");
+    return kNone;
+  }
+  // The first copy's part of the same table and group as NAME, a part of a
+  // lookup's second draw (its weights range.weights:<table>#2, a group's
+  // circuit range.lookup:<group>#2), by the amplifier's record; NAME itself
+  // otherwise.
+  std::string first_copy_name(const std::string &name) const {
+    const PlanRecords::LookupCopy *lc = lookup_copy(name);
+    return lc != nullptr ? lc->first : name;
+  }
+
   // The structured realization circuit NAME (the Lean's RealCircuit): a
-  // table group's LogUp sum, or a MAC's H part stated by the compiler's own
-  // circuit, or unmodeled (an assert_in lookup), numbered in order of
-  // appearance.
+  // table group's LogUp sum (a second draw's sum of the group is the same
+  // table's and group's: first_copy_name), or a MAC's H part stated by the
+  // compiler's own circuit, or unmodeled (an assert_in lookup), numbered in
+  // order of appearance.
   ir::RealRef real_circuit(const std::string &name) {
     ir::RealRef r;
     r.name = name;
-    if (auto it = logup_of_.find(name); it != logup_of_.end()) {
+    if (auto it = logup_of_.find(first_copy_name(name)); it != logup_of_.end()) {
       r.kind = ir::RealRef::kLogup;
       r.a = Id(it->second.first);
       r.b = Id(it->second.second);
+      if (first_copy_name(name) != name)
+        r.redraw = redraw_of(tables_.at(it->second.first).alpha, name);
       return r;
     }
     for (const auto &m : cs_.records().macs)
@@ -5114,7 +5504,7 @@ class ProgramBuilder : Lowering {
   ir::RealRef real_pub(const std::string &name) {
     ir::RealRef r;
     r.name = name;
-    auto it = weights_of_.find(name);
+    auto it = weights_of_.find(first_copy_name(name));
     if (it == weights_of_.end()) {
       r.kind = ir::RealRef::kUnmodeled;
       r.a = Id(unmodeled_index(name));
@@ -5122,6 +5512,8 @@ class ProgramBuilder : Lowering {
     }
     r.kind = ir::RealRef::kWeights;
     r.a = Id(it->second);
+    if (first_copy_name(name) != name)
+      r.redraw = redraw_of(tables_.at(it->second).alpha, name);
     return r;
   }
 
@@ -5164,7 +5556,13 @@ class ProgramBuilder : Lowering {
     return domain_subfield<F>::kDegree;
   }
 
-  enum Cls { kValue, kDerivedNode, kPadNode, kNoClass };
+  enum Cls { kValue, kDerivedNode, kPadNode, kNoClass, kRangeNode };
+  // The modular MAC tails, in the records' order (the program's range
+  // messages): by the quotient's late node, by its public message's node
+  // and by the cells' node; and by their rows' name.
+  std::vector<const PlanRecords::Mac *> ranges_;
+  std::map<size_t, size_t> range_of_, range_of_message_, range_of_cells_;
+  std::map<std::string, const PlanRecords::Mac *> modular_rows_;
   const CS &cs_;
   ir::Program P_;
   ir::Certificates certs_;
@@ -5192,6 +5590,9 @@ class ProgramBuilder : Lowering {
   std::map<std::vector<size_t>, Id> idx_;
   std::map<size_t, Ex> derived_, pub_ex_;
   std::map<const void *, size_t> refs_;
+  // The reads by the second copies' expressions of the nodes they alone
+  // read (count_refs).
+  std::map<const void *, size_t> copy_refs_;
   std::map<const void *, Ex> memo_;
   // The spectrally realized convolutions by source conv node (SpecConv);
   // the realized reading's conversions (realized_).
@@ -5205,6 +5606,8 @@ class ProgramBuilder : Lowering {
   std::map<size_t, size_t> id_of_;
   std::vector<size_t> chals_;
   std::map<size_t, const PlanRecords::Mac *> powers_of_;
+  // The weights' node of each MAC with independent chunk keys -> its key.
+  std::map<size_t, size_t> alias_;
   std::map<size_t, const PlanRecords::InLookup *> in_powers_;
   std::vector<PredRec> preds_;
   std::map<size_t, size_t> mac_place_;

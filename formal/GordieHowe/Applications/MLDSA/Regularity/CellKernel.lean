@@ -201,7 +201,7 @@ def IsResidueInterval (S : Finset (ZMod N)) : Prop :=
   ∃ c : ZMod N, ∃ len : ℕ, len ≤ N ∧ S = (range len).image fun u : ℕ => c + (u : ZMod N)
 
 /-- The cell function `1_{A ∖ F} + ζ · 1_F` of a cell `A` with hint-firing part `F ⊆ A`. -/
-noncomputable def cellFun (A F : Finset (ZMod N)) (ζ : ℂ) (x : ZMod N) : ℂ :=
+def cellFun (A F : Finset (ZMod N)) (ζ : ℂ) (x : ZMod N) : ℂ :=
   if x ∈ F then ζ else if x ∈ A then 1 else 0
 
 theorem norm_sum_interval_le {S : Finset (ZMod N)} (hS : IsResidueInterval S) {a : ZMod N}

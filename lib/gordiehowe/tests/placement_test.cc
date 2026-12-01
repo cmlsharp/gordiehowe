@@ -188,6 +188,26 @@ bool proves(const C &c, const W &w, bool cheating) {
   }
 }
 
+// Whether the verifier rejects the proof of W by a prover without its own
+// type checks (ProveOptions::tamper_unchecked): a witness whose Bit cell
+// is no bit reaches the commitment, and the proof exists.
+template <class C, class W>
+bool verifier_rejects(const C &c, const W &w) {
+  auto prep = c->prepare(typename std::decay_t<decltype(*c)>::Assignment{});
+  typename std::decay_t<decltype(*c)>::ProveOptions opt;
+  opt.require_satisfied = false;
+  opt.tamper_unchecked = true;
+  SecureRandomEngine rng;
+  std::vector<uint8_t> proof;
+  try {
+    proof = prep.prove(w, rng, opt);
+  } catch (const std::runtime_error &e) {
+    std::printf("VERIFIER_REJECTS_NO_PROOF %s\n", e.what());
+    return false;
+  }
+  return !prep.verify(proof);
+}
+
 TEST(Rule, PackedOdd) {
   const MEnv env;
   const size_t n = 64;
@@ -223,6 +243,10 @@ TEST(Rule, PackedOdd) {
       EXPECT_TRUE(proves(c, t.witness(env.af, n), false));
       EXPECT_FALSE(proves(c, t.witness(env.af, n, true, false), true));
       EXPECT_FALSE(proves(c, t.witness(env.af, n, false, true), true));
+      // The Boolean group alone holds b: the verifier rejects b[2] = 2,
+      // in the circuit and in the field batch.
+      EXPECT_TRUE(verifier_rejects(c, t.witness(env.af, n, false, true)));
+      EXPECT_FALSE(verifier_rejects(c, t.witness(env.af, n)));
     }
   }
 }
@@ -284,6 +308,14 @@ TEST(Rule, UnpackedOdd) {
     EXPECT_TRUE(has(c, "field batch: no relative packing")) << c->report();
     EXPECT_TRUE(proves(c, t.witness(n), false));
     EXPECT_FALSE(proves(c, t.witness(n, true), true));
+    // The verifier rejects b[1] = 3 by the circuit's checks. With the
+    // triples b * b = b the Ligero prover stops on its own check of the
+    // quadratic constraints (it aborts), so it forms no proof to hand the
+    // verifier.
+    if (cheap == Placement::kCircuit) {
+      EXPECT_TRUE(verifier_rejects(c, t.witness(n, true)));
+      EXPECT_FALSE(verifier_rejects(c, t.witness(n)));
+    }
   }
   // The predicate on Field cells admits a batch (the full-field
   // evaluator); the Boolean checks still do not.

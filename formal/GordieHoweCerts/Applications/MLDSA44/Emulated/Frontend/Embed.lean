@@ -42,6 +42,8 @@ its native program (`nat`). -/
 class MldsaEmbed (program : RealizedProgram) where
   /-- The native program. -/
   nat : RealizedProgram
+  /-- The native program's names. -/
+  natNames : MldsaNNames nat
   /-- The renaming. -/
   σ : RealizedProgram.Renaming
   /-- The part's values. -/
@@ -53,20 +55,26 @@ class MldsaEmbed (program : RealizedProgram) where
   /-- The embedding. -/
   embedding : nat.Embedding program σ V R
   /-- Native predicate `k` of domain `H` is emulated predicate `pred k`. -/
-  predCorr : ∀ k, hPredLo ≤ k → k ≤ hPredHi →
+  predCorr : ∀ k, (natNames.hPreds.lo : ℕ) ≤ k → k ≤ natNames.hPreds.hi →
     nat.equalCorrB program σ V R (nat.predicate k).body (program.predicate (pred k)).body = true ∧
       pred k < program.predicates.length ∧ program.inSource (program.predicate (pred k)) = true
   /-- The typed values. -/
-  typedCorr : ∀ v ∈ MLDSA44.hTyped, v ∈ V ∧ (σ).val v < program.values.length ∧
+  typedCorr : ∀ v ∈ natNames.hTypedValues, (v : ℕ) ∈ V ∧ (σ).val v < program.values.length ∧
     program.IsSourceValue ((σ).val v) ∧ (program.value ((σ).val v)).typeSource = .node
-  /-- The challenges keep their identifiers. -/
-  chalId : ∀ j, (σ).chal j = j
-  /-- `tr` (`66`) is held. -/
-  readV : 66 ∈ V
+  /-- The native program's challenges keep their identifiers. -/
+  chalId : ∀ j < nat.challenges.length, (σ).chal j = j
+  /-- The renaming keeps every challenge's phase. -/
+  chalPhase : ∀ j, (program.challenge ((σ).chal j)).phase = (nat.challenge j).phase
+  /-- The renaming keeps the challenges' order. -/
+  chalMono : Monotone (σ).chal
+  /-- `tr` is held. -/
+  readV : (natNames.tr : ℕ) ∈ V
   /-- The held pairs (native predicate, emulated predicate) of the data. -/
   held : List (ℕ × ℕ)
   /-- `pred` pairs each held native predicate with its emulated predicate. -/
   pred_held : ∀ p ∈ held, pred p.1 = p.2
+
+attribute [instance] MldsaEmbed.natNames
 
 set_option linter.unusedSectionVars false
 
@@ -108,6 +116,18 @@ theorem reader_pull (e : program.Env interp) {v : ℕ} (hv : v ∈ hV) (i : ℕ)
     (nat).reader (pull e) v i = RealizedProgram.castElt (program.reader e ((σ).val v) i) :=
   RealizedProgram.reader_pullEnv MldsaEmbed.embedding e hv i
 
+/-- **A native challenge of the environment read as the native program's** is the emulated
+challenge of the same identifier, read in domain `H`'s field, where the two programs draw it in the
+same field: the renaming keeps the native challenges' identifiers (`MldsaEmbed.chalId`). -/
+theorem pull_chal_of (e : program.Env interp) {j : ℕ} (hlt : j < (nat).challenges.length)
+    (hf : program.chalField j = (nat).chalField j) :
+    (RealizedProgram.castElt ((pull e).chal j 0) : (interp 1).K) =
+      RealizedProgram.castElt (e.chal j 0) := by
+  change (RealizedProgram.castElt (RealizedProgram.castElt (e.chal ((σ).chal j) 0)) :
+    (interp 1).K) = _
+  rw [MldsaEmbed.chalId j hlt]
+  exact RealizedProgram.castElt_castElt_of_src hf _
+
 variable (program) in
 /-- **The renaming's inverse on the part**: the native value of `hV` an emulated value renames, from
 the table of the renaming on the held values (`RealizedProgram.Renaming.invOn`). Irreducible: the
@@ -119,5 +139,25 @@ statements that read it compare its lookups, never its table. -/
 theorem eOf_spec {v u : ℕ} (h : eOf program v = some u) : u ∈ hV ∧ (σ).val u = v := by
   unfold eOf at h
   exact RealizedProgram.Renaming.invOn_spec h
+
+/-- Goldilocks² has domain `A`'s field facts (the emulated programs over `gold2`). -/
+instance instPrimeCastFieldGold2PGold :
+    RealizedProgram.PrimeCastField RealizedProgram.gold2 pGold where
+  charP := inferInstanceAs (CharP GoldilocksExt2 pGold)
+  char_spec := rfl
+  decode_lt c hc := RealizedProgram.gold2_model.decode_natCast c hc
+  toNat_natCast k hk := by
+    change (goldilocksExt2Coords (k : GoldilocksExt2) 0).val = k
+    rw [goldilocksExt2Coords_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt hk]
+
+/-- Goldilocks⁴ has domain `A`'s field facts (the emulated programs over `gold4`). -/
+instance instPrimeCastFieldGold4PGold :
+    RealizedProgram.PrimeCastField RealizedProgram.gold4 pGold where
+  charP := inferInstanceAs (CharP GoldilocksExt4 pGold)
+  char_spec := rfl
+  decode_lt c hc := RealizedProgram.gold4_model.decode_natCast c hc
+  toNat_natCast k hk := by
+    change (goldilocksExt4Coords (k : GoldilocksExt4) 0).val = k
+    rw [goldilocksExt4Coords_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt hk]
 
 end GordieHowe.MLDSA44.Emulated

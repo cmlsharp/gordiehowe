@@ -111,6 +111,20 @@ def fq6Skip (w D : ℕ) : Option (Sumcheck.FieldSkip.SkipPoints MLDSANativeField
   if h : w + (D - 1) * (w - 1) ≤ 8380417 then
     some (Sumcheck.FieldSkip.SkipPoints.integers 8380417 h) else none
 
+/-- **The edges of `F_q^6` have the trivial residual condition** (`EdgeKit.ResidualFree`). -/
+theorem fq6Edges_residualFree {m d : ℕ} {mode : PackingMode} {E} (hE : fq6Edges m d mode = some E) :
+    E.ResidualFree := by
+  unfold fq6Edges at hE
+  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+    (fun h => by cases h) hE
+
+/-- **The subfield-mask edges of `fq6Edges` commit no product triple** (`MaskKit.ProductFree`). -/
+theorem fq6Edges_productFree {m d : ℕ} {E}
+    (hE : fq6Edges m d .subfieldMasks = some E) : E.masks.ProductFree := by
+  unfold fq6Edges at hE
+  exact EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (fun h => by cases h) hE
+
 /-- **The packing facts of `F_q^6`** (see the module docstring). -/
 def fq6Packing : fq6.Packing where
   p := 8380417
@@ -121,6 +135,8 @@ def fq6Packing : fq6.Packing where
   s0_dvd := one_dvd _
   decS0 := fun x => decidableMemFixedField (K := MLDSANativeField6) x
   edge := fq6Edges
+  edge_residual := fq6Edges_residualFree
+  edge_subfield := fq6Edges_productFree
   nodeDeg := fq6NodeDeg
   node_eq := fq6_node_eq
   q := 8380417
@@ -272,6 +288,31 @@ def gf128Points : Ligero.Relative.Shape.Points GF2_128 (2 ^ 2 ^ 4) :=
 theorem gf128_points_mem (a : ℕ) : gf128Points.pt a ∈ fixedField GF2_128 2 16 :=
   PackedClaim.ofScalar_mem gf2_128PackedBasis _
 
+/-- **The edges of `GF(2^128)` have the trivial residual condition** (`EdgeKit.ResidualFree`). -/
+theorem gf128Edges_residualFree {m d : ℕ} {mode : PackingMode} {E}
+    (hE : gf128Edges m d mode = some E) :
+    E.ResidualFree := by
+  unfold gf128Edges at hE
+  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+    (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+        (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+            (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+                (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+                    (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+                        (fun h => by cases h)))))) hE
+
+/-- **The subfield-mask edges of `gf128Edges` commit no product triple** (`MaskKit.ProductFree`). -/
+theorem gf128Edges_productFree {m d : ℕ} {E}
+    (hE : gf128Edges m d .subfieldMasks = some E) : E.masks.ProductFree := by
+  unfold gf128Edges at hE
+  exact EdgeKit.productFree_branch (fun h => by cases h)
+      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (fun h => by cases h)))))) hE
+
 /-- **The packing facts of `GF(2^128)`** (see the module docstring). -/
 def gf128Packing : gf128.Packing where
   p := 2
@@ -282,6 +323,8 @@ def gf128Packing : gf128.Packing where
   s0_dvd := by decide
   decS0 := fun x => decidableMemFixedField (K := GF2_128) x
   edge := gf128Edges
+  edge_residual := gf128Edges_residualFree
+  edge_subfield := gf128Edges_productFree
   nodeDeg := gf128NodeDeg
   node_eq := gf128_node_eq
   q := 2 ^ 2 ^ 4
@@ -349,6 +392,23 @@ def primeEdges {n : ℕ} [RelFrobeniusOrder K p 1 n] [Fintype (fixedField K p 1)
 def integerSkip (q : ℕ) [CharP K q] (w D : ℕ) : Option (Sumcheck.FieldSkip.SkipPoints K w D) :=
   if h : w + (D - 1) * (w - 1) ≤ q then some (Sumcheck.FieldSkip.SkipPoints.integers q h) else none
 
+/-- **The edges of a field with one edge have the trivial residual condition**
+(`EdgeKit.ResidualFree`). -/
+theorem primeEdges_residualFree {n : ℕ} [RelFrobeniusOrder K p 1 n] [Fintype (fixedField K p 1)]
+    (B : RelativeBasis K p 1 n) {m d : ℕ} {mode : PackingMode} {E}
+    (hE : primeEdges B m d mode = some E) : E.ResidualFree := by
+  unfold primeEdges at hE
+  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+    (fun h => by cases h) hE
+
+/-- **The subfield-mask edges of `primeEdges` commit no product triple** (`MaskKit.ProductFree`). -/
+theorem primeEdges_productFree {n : ℕ} [RelFrobeniusOrder K p 1 n] [Fintype (fixedField K p 1)]
+    (B : RelativeBasis K p 1 n) {m d : ℕ} {E}
+    (hE : primeEdges B m d .subfieldMasks = some E) : E.masks.ProductFree := by
+  unfold primeEdges at hE
+  exact EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (fun h => by cases h) hE
+
 end Odd
 
 /-! ## `F_q^9`, `F_q^11`, Goldilocks² and Goldilocks⁴ -/
@@ -368,6 +428,8 @@ def fq9Packing : fq9.Packing where
   s0_dvd := one_dvd _
   decS0 := fun x => decidableMemFixedField (K := FalconNativeField9) x
   edge := primeEdges (K := FalconNativeField9) falconNativeRelativeBasis
+  edge_residual := primeEdges_residualFree _
+  edge_subfield := primeEdges_productFree _
   nodeDeg := primeNodeDeg 9
   node_eq s m h := primeNode_eq (K := FalconNativeField9) fixedField_top_of_rel s m h
   q := 12289
@@ -396,6 +458,8 @@ def fq11Packing : RealizedProgram.fq11.Packing where
   s0_dvd := one_dvd _
   decS0 := fun x => decidableMemFixedField (K := MLDSANativeField11) x
   edge := primeEdges (K := MLDSANativeField11) mldsa11RelativeBasis
+  edge_residual := primeEdges_residualFree _
+  edge_subfield := primeEdges_productFree _
   nodeDeg := primeNodeDeg 11
   node_eq s m h := primeNode_eq (K := MLDSANativeField11) fixedField_top_of_rel s m h
   q := 8380417
@@ -424,6 +488,8 @@ def gold2Packing : RealizedProgram.gold2.Packing where
   s0_dvd := one_dvd _
   decS0 := fun x => decidableMemFixedField (K := GoldilocksExt2) x
   edge := primeEdges (K := GoldilocksExt2) goldilocksExt2RelativeBasis
+  edge_residual := primeEdges_residualFree _
+  edge_subfield := primeEdges_productFree _
   nodeDeg := primeNodeDeg 2
   node_eq s m h := primeNode_eq (K := GoldilocksExt2) fixedField_top_of_rel s m h
   q := 2 ^ 32
@@ -452,6 +518,8 @@ def gold4Packing : RealizedProgram.gold4.Packing where
   s0_dvd := one_dvd _
   decS0 := fun x => decidableMemFixedField (K := GoldilocksExt4) x
   edge := primeEdges (K := GoldilocksExt4) goldilocksExt4RelativeBasis
+  edge_residual := primeEdges_residualFree _
+  edge_subfield := primeEdges_productFree _
   nodeDeg := primeNodeDeg 4
   node_eq s m h := primeNode_eq (K := GoldilocksExt4) fixedField_top_of_rel s m h
   q := 2 ^ 32
@@ -496,6 +564,23 @@ def fq20Edges (m d : ℕ) (mode : PackingMode) :
     some (cast (by rw [h.1, h.2.1]) fq20RootEdge)
   else none
 
+/-- **The edges of `F_q^20` have the trivial residual condition** (`EdgeKit.ResidualFree`). -/
+theorem fq20Edges_residualFree {m d : ℕ} {mode : PackingMode} {E}
+    (hE : fq20Edges m d mode = some E) :
+    E.ResidualFree := by
+  unfold fq20Edges at hE
+  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+    (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+        (fun h => by cases h)) hE
+
+/-- **The subfield-mask edges of `fq20Edges` commit no product triple** (`MaskKit.ProductFree`). -/
+theorem fq20Edges_productFree {m d : ℕ} {E}
+    (hE : fq20Edges m d .subfieldMasks = some E) : E.masks.ProductFree := by
+  unfold fq20Edges at hE
+  exact EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (fun h => by cases h)) hE
+
 /-- **The packing facts of `F_q^20`** (`q = 12289`): the tower `F_q <4 F_q^4 <5 F_q^20`, the node
 `GF(p^1)`, the casts of the naturals as points, the integer skip domains. -/
 def fq20Packing : fq20.Packing where
@@ -507,6 +592,8 @@ def fq20Packing : fq20.Packing where
   s0_dvd := one_dvd _
   decS0 := fun x => decidableMemFixedField (K := FalconNativeField20) x
   edge := fq20Edges
+  edge_residual := fq20Edges_residualFree
+  edge_subfield := fq20Edges_productFree
   nodeDeg := primeNodeDeg 20
   node_eq s m h := primeNode_eq (K := FalconNativeField20) fixedField_top_of_rel s m h
   q := 12289
@@ -627,6 +714,25 @@ def gf256Points : Ligero.Relative.Shape.Points GF2_256 (2 ^ 2 ^ 4) :=
 theorem gf256_points_mem (a : ℕ) : gf256Points.pt a ∈ fixedField GF2_256 2 16 :=
   PackedClaim.ofScalar_mem gf2_256PackedBasis _
 
+/-- **The edges of `GF(2^256)` have the trivial residual condition** (`EdgeKit.ResidualFree`). -/
+theorem gf256Edges_residualFree {m d : ℕ} {mode : PackingMode} {E}
+    (hE : gf256Edges m d mode = some E) :
+    E.ResidualFree := by
+  unfold gf256Edges at hE
+  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+    (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+        (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
+            (fun h => by cases h))) hE
+
+/-- **The subfield-mask edges of `gf256Edges` commit no product triple** (`MaskKit.ProductFree`). -/
+theorem gf256Edges_productFree {m d : ℕ} {E}
+    (hE : gf256Edges m d .subfieldMasks = some E) : E.masks.ProductFree := by
+  unfold gf256Edges at hE
+  exact EdgeKit.productFree_branch (fun h => by cases h)
+      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
+      (fun h => by cases h))) hE
+
 /-- **The packing facts of `GF(2^256)`**: the bit edge `GF(2) <16 GF(2^16)` with squaring-chain
 masks in `gf2_256PackedBasis`, the inner edge `GF(2^16) <4 GF(2^64)` in `gf2_256InnerStageBasis`
 and the root edge `GF(2^64) <4 GF(2^256)` in `gf2_256RootBasis`, both with subfield masks in
@@ -641,6 +747,8 @@ def gf256Packing : gf256.Packing where
   s0_dvd := by decide
   decS0 := fun x => decidableMemFixedField (K := GF2_256) x
   edge := gf256Edges
+  edge_residual := gf256Edges_residualFree
+  edge_subfield := gf256Edges_productFree
   nodeDeg := gf256NodeDeg
   node_eq := gf256_node_eq
   q := 2 ^ 2 ^ 4

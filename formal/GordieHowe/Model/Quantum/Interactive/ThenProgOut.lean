@@ -177,9 +177,12 @@ run, then `P` on `A`'s output with basis-state queries in `q` extra post batches
 `A`'s output with the program's result (its run on the all-zero oracle if it wants more answers
 than the table holds, which `hP` excludes).
 
-Running time: that of `A`, then `q` queries and `q + 1` basis permutations, each computing one
-query of `P o` (`OracleProg.next` on at most `q` answers) and moving one answer; polynomial when
-`A` and `P` are. This running time is argued here, not proved in Lean. -/
+Running time: that of `A`, then `q` queries and `q + 1` basis permutations, each evaluating `A.out`
+on the workspace (`progOn`), computing one query of `P o` (`OracleProg.next` on at most `q`
+answers) and moving one answer; at the output one more evaluation of `A.out` and one run of `P o`
+on the `q` answers, or on the all-zero oracle when it wants more (`progRes`); polynomial when `A`
+and `P` are. Its query count, `width · (budget + post) + width · q`, is proved by
+`thenProgOut_queries`. The local computation is argued here, not proved in Lean. -/
 noncomputable def thenProgOut (hP : ∀ o, (P o).QueriesLE q) : AdaptiveIAlg (shA.thenProgS q) (O × R) :=
   A.thenProgWith (A.progOn P) q (fun w => hP (A.out w)) fun w T =>
     (A.out w, A.progRes (A.progOn P) q (fun w => (A.progOn P w).run 0) w T)
@@ -342,8 +345,9 @@ each value `a` the adversary followed by `P` on its output (`AdaptiveIAlg.thenPr
 `(t + s)`-query adversary when `width * q ≤ s` at every value (`hs`); the program's `q` batches add
 `width * q` queries (`AdaptiveIAlg.thenProgOut_queries`).
 
-Running time: that of `A.alg a` followed by the program (`AdaptiveIAlg.thenProgOut`); polynomial
-when `A` and `P` are. This running time is argued here, not proved in Lean. -/
+Running time: that of `A.alg a` followed by the program (`AdaptiveIAlg.thenProgOut`, its
+paragraph); polynomial when `A` and `P` are. The bound `t + s` is the result type's. The local
+computation is argued here, not proved in Lean. -/
 noncomputable def thenProgOut (s : ℕ) (hs : ∀ a, (A.alg a).width * q ≤ s) :
     QueryBoundedAdversary X Y Req Resp (O × R) (t + s) where
   Aux := A.Aux

@@ -20,27 +20,28 @@ namespace GordieHowe.Falcon512.Emulated.QROMParams
 
 open Generated.Falcon512.Emulated.QROMParams.Program (program)
 open Generated.Falcon512.Emulated.QROMParams.ShapeFacts
+open Generated.Falcon512.Emulated.QROMParams.Names (names)
 open RealizedProgram
 
 /-- `crossing.c_A`, `s2`, `signature.s1`, `magnitudes.mag2` and `encoding.low2` are committed. -/
-theorem privKinds : (program.value 595).kind = .priv ∧ (program.value 596).kind = .priv ∧
-    (program.value 597).kind = .priv ∧ (program.value 599).kind = .priv ∧
-    (program.value 600).kind = .priv :=
+theorem privKinds : (program.value names.crossingCA).kind = .priv ∧
+    (program.value names.s2).kind = .priv ∧ (program.value names.signatureS1).kind = .priv ∧
+    (program.value names.magnitudesMag2).kind = .priv ∧
+    (program.value names.encodingLow2).kind = .priv :=
   ⟨value_crossing_2ec_5fA_kind, value_s2_kind, value_signature_2es1_kind, value_magnitudes_2emag2_kind, value_encoding_2elow2_kind⟩
 
 /-- `key.coefficients` is computed from `statement.hhat`. -/
-theorem keyKind : (program.value 594).kind = .pub (.opaque "key.coefficients" [593]) :=
+theorem keyKind : (program.value names.keyCoefficients).kind =
+    .pub (.opaque "key.coefficients" [names.statementHhat]) :=
   value_key_2ecoefficients_kind
 
 /-- `statement.hhat` is an opaque statement value of no argument. -/
-theorem hhatKind : (program.value 593).kind = .pub (.opaque "statement.hhat" []) :=
+theorem hhatKind : (program.value names.statementHhat).kind = .pub (.opaque "statement.hhat" []) :=
   value_statement_2ehhat_kind
 
 /-- The program of `Falcon512.Emulated.QROMParams` has the emulated Falcon frontend's program facts
 about domain `A`. -/
 instance : FalconEAlg program where
-  cA_eq := rfl
-  s2_eq := rfl
   sig := by
     obtain ⟨real, h, -⟩ := predicate_signature_2eequation_2esource_body
     exact ⟨real, h⟩
@@ -72,10 +73,10 @@ instance : FalconEAlg program where
   consts := by
     refine ⟨isConstant_of_kind value_magnitudes_2eshift_kind, ?_, isConstant_of_kind value_magnitudes_2ezero_kind, ?_,
       isConstant_of_kind value_norm_2esum_2ezero_kind, ?_, isConstant_of_kind value_encoding_2ebudget_2eoffset_kind, ?_⟩
-    · rw [constEntries_of_kind value_magnitudes_2eshift_kind]; rfl
-    · rw [constEntries_of_kind value_magnitudes_2ezero_kind]; decide +kernel
-    · rw [constEntries_of_kind value_norm_2esum_2ezero_kind]; rfl
-    · rw [constEntries_of_kind value_encoding_2ebudget_2eoffset_kind]; rfl
+    · erw [constEntries_of_kind value_magnitudes_2eshift_kind]; rfl
+    · erw [constEntries_of_kind value_magnitudes_2ezero_kind]; decide +kernel
+    · erw [constEntries_of_kind value_norm_2esum_2ezero_kind]; rfl
+    · erw [constEntries_of_kind value_encoding_2ebudget_2eoffset_kind]; rfl
   fields := by
     intro v hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
@@ -99,7 +100,7 @@ instance : FalconEAlg program where
   hhatKind := hhatKind
   keyDeclared := by
     rw [statement_ranges]
-    simp
+    simp [shape_reads]
 
 /-- **Domain `A`'s obligation at `Falcon512.Emulated.QROMParams`** (`algebraSound`), at
 `GF(2^256)` and Goldilocks⁴. -/

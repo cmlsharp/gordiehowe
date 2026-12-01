@@ -59,7 +59,7 @@ end CReader
 
 /-- **A site check at a site is the check at it.** -/
 theorem siteCheckAt_of_some {ir : RealizedProgram} {primeNodes : ℕ → List String}
-    {S : Structure} {G : Gens} {g i : ℕ} {st : MacSite} (h : ir.macSiteAt S g i = some st)
+    {S : Structure} {G : Gens} {g i : ℕ} {st : ir.MacSite} (h : ir.macSiteAt S g i = some st)
     (k : SiteCheck) : siteCheckAt ir primeNodes S G k g i = k.eval ir primeNodes S G st := by
   rw [siteCheckAt, h]
 

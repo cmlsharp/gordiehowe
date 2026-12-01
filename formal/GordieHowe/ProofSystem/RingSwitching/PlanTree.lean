@@ -14,7 +14,8 @@ public import GordieHowe.ProofSystem.RingSwitching.RouteSupport
 The planner's packing tree of a domain (`tree.h`, `GordieHowe.RealizedProgram.Export.Domain.packing`) is a list of edges in
 processing order, deepest first, each edge `B < T` packing the slots of its child node `B` into
 words of its parent `T`: the root `K` or the child of a later edge. This file builds the general
-tree of `GordieHowe/Language/Export/PackingTree.lean` from such a list, for any number of edges and any
+tree of `GordieHowe/ProofSystem/RingSwitching/TreeSpec.lean`
+from such a list, for any number of edges and any
 shape of tree:
 
 * **the masks of an edge** (`MaskKit`, generic in the cells): the scheme on given prefix cells and
@@ -72,7 +73,8 @@ end RingSwitching.Tree
 /-! ### The masks of an edge -/
 
 /-- **The masks of an edge, generic in the cells**: the scheme on `nPre` prefix cells and `nOwn`
-own cells, its mode over `S0` with the prefix predicate holding at the prefix cells, and its honest
+own cells, its residual condition and its mode over `S0` with the prefix predicate holding at the
+prefix cells (`StageCheck`), and its honest
 prover: uniform masks from the pads (`sigmaOf`), and the values the prefix cells (in `S0`) and the
 own cells hold, on which the mask forms are the masks, the products hold and `Valid` holds. -/
 structure MaskKit (K : Type) [Field K] [Fintype K] (p m d : ℕ) [ExpChar K p] (S0 : Subfield K)
@@ -83,9 +85,14 @@ structure MaskKit (K : Type) [Field K] [Fintype K] (p m d : ℕ) [ExpChar K p] (
   nOwn : ℕ
   /-- The scheme on the prefix cells and the own cells. -/
   scheme : {ι : Type} → (Fin nPre → ι) → (Fin nOwn → ι) → MaskScheme K ι p m d
-  /-- The mode of the scheme. -/
+  /-- The residual condition on the cells under which the scheme's `Valid` holds beside the
+  prefix condition. It is a field, not a parameter, because the kits along one tree inhabit one
+  type while the residual condition differs per edge; it is a family of propositions and carries
+  no data. -/
+  Residual : {ι : Type} → (Fin nPre → ι) → (Fin nOwn → ι) → (ι → K) → Prop
+  /-- The mode of the scheme: `Valid` from the prefix condition and the residual condition. -/
   mode : ∀ {ι : Type} (pre : ι → Prop) (cp : Fin nPre → ι) (co : Fin nOwn → ι),
-    (∀ j, pre (cp j)) → StageMode S0 pre (scheme cp co)
+    (∀ j, pre (cp j)) → StageCheck S0 pre (scheme cp co) (Residual cp co)
   /-- The pads. -/
   Pads : Type
   [fintype : Fintype Pads]
@@ -134,6 +141,30 @@ def honest (M : MaskKit K p m d S0) {ι : Type} (cp : Fin M.nPre → ι) (co : F
   products π x h := M.products cp co π x h.1 h.2
   valid π x h := M.valid cp co π x h.1 h.2
 
+/-- **A kit at an equal characteristic exponent**: the kit `M` read along `h : p' = p`, with the
+counts, the residual condition, the pads and the values of `M`, so they reduce to `M`'s. -/
+def castChar {p' : ℕ} [ExpChar K p'] (h : p' = p) (M : MaskKit K p' m d S0) :
+    MaskKit K p m d S0 where
+  nPre := M.nPre
+  nOwn := M.nOwn
+  scheme cp co := h ▸ M.scheme cp co
+  Residual := M.Residual
+  mode pre cp co hp := by subst h; exact M.mode pre cp co hp
+  Pads := M.Pads
+  sigmaOf := M.sigmaOf
+  uniform := M.uniform
+  preVal := M.preVal
+  preVal_mem := M.preVal_mem
+  ownVal := M.ownVal
+  sigma_eval cp co π x hp ho := by subst h; exact M.sigma_eval cp co π x hp ho
+  products cp co π x hp ho := by subst h; exact M.products cp co π x hp ho
+  valid cp co π x hp ho := by subst h; exact M.valid cp co π x hp ho
+  card_Q_le cp co := by subst h; exact M.card_Q_le cp co
+
+/-- **A kit commits no product triple**: its scheme has none, on any cells. -/
+def ProductFree (M : MaskKit K p m d S0) : Prop :=
+  ∀ {ι : Type} (cp : Fin M.nPre → ι) (co : Fin M.nOwn → ι), IsEmpty (M.scheme cp co).Q
+
 /-- **Subfield masks as a kit** (`MaskScheme.subfieldMasks`): `d · r` prefix cells `s_{k,i}` at
 `k r + i` (`finProdFinEquiv`), no own cell, the basis `γ` of `K` over `S0 ⊆ F_{p^m}` (`hγ`, a
 fact about the field data); the honest cells are uniform in `S0`. -/
@@ -144,7 +175,9 @@ def subfield [DecidableEq K] {r : ℕ} (γ : Fin r → K) (hS0 : S0 ≤ fixedFie
   nOwn := 0
   scheme cp _ := MaskScheme.subfieldMasks
     { cell := fun k i => cp (finProdFinEquiv (k, i)), γ := γ, S0 := S0, S0_le := hS0 }
-  mode pre cp _ h := .subfieldMasks _ rfl fun k i => h _
+  Residual _ _ _ := True
+  mode pre cp _ h :=
+    (show StageMode S0 pre _ from .subfieldMasks _ rfl fun k i => h _).stageCheck _
   Pads := Fin d → Fin r → S0
   sigmaOf π k := ∑ i, γ i * π k i
   uniform := IdentDistrib.of_equiv
@@ -163,6 +196,12 @@ def subfield [DecidableEq K] {r : ℕ} (γ : Fin r → K) (hS0 : S0 ≤ fixedFie
   card_Q_le _ _ := by
     change Fintype.card Empty ≤ 0
     simp
+
+/-- **Subfield masks commit no product triple.** -/
+theorem productFree_subfield [DecidableEq K] {r : ℕ} (γ : Fin r → K) (hS0 : S0 ≤ fixedField K p m)
+    [Fintype S0] (hγ : Function.Bijective fun s : Fin r → S0 => ∑ i, γ i * s i) :
+    (subfield (d := d) γ hS0 hγ).ProductFree :=
+  fun _ _ => inferInstanceAs (IsEmpty Empty)
 
 /-- **The own cells of a squaring chain on `d` masks**: `σ_k`, then the chain cells
 (`SquaringCell.equivSigma`, `finSigmaFinEquiv`). -/
@@ -201,7 +240,8 @@ def bitChain [DecidableEq K] [ExpChar K 2] {S0 : Subfield K} : MaskKit K 2 1 d S
   nPre := 0
   nOwn := d + ∑ k : Fin d, (k : ℕ)
   scheme _ co := MaskScheme.squaringChain (chainCells co)
-  mode _ _ co _ := .squaringChainBit (chainCells co)
+  Residual _ _ _ := True
+  mode _ _ co _ := (StageMode.squaringChainBit (chainCells co)).stageCheck _
   Pads := Fin d → K
   sigmaOf σ := σ
   uniform := IdentDistrib.refl _
@@ -261,7 +301,8 @@ def chain [DecidableEq K] [ExpChar K 2] (b : ℕ) {S0 : Subfield K} : MaskKit K 
   nPre := 0
   nOwn := d + ∑ k : Fin d, b * (k : ℕ)
   scheme _ co := MaskScheme.squaringChainOver (chainOverCells co)
-  mode _ _ co _ := .squaringChain (chainOverCells co)
+  Residual _ _ _ := True
+  mode _ _ co _ := (StageMode.squaringChain (chainOverCells co)).stageCheck _
   Pads := Fin d → K
   sigmaOf σ := σ
   uniform := IdentDistrib.refl _
@@ -300,6 +341,50 @@ structure EdgeKit (K : Type) [Field K] [Fintype K] (p : ℕ) [ExpChar K p] (S0 :
   top_eq : basis.top = fixedField K p (m * d)
   /-- The masks. -/
   masks : MaskKit K p m d S0
+
+/-- **A realized edge's masks have the trivial residual condition**: `MaskKit.Residual` holds on
+all cells at every assignment. -/
+def EdgeKit.ResidualFree {K : Type} [Field K] [Fintype K] {p : ℕ} [ExpChar K p] {S0 : Subfield K}
+    {m d : ℕ} (E : EdgeKit K p S0 m d) : Prop :=
+  ∀ {ι : Type} (cp : Fin E.masks.nPre → ι) (co : Fin E.masks.nOwn → ι) (x : ι → K),
+    E.masks.Residual cp co x
+
+/-- **A realized edge cast along equal degrees has the trivial residual condition** exactly when
+the edge has. -/
+theorem EdgeKit.residualFree_cast {K : Type} [Field K] [Fintype K] {p : ℕ} [ExpChar K p]
+    {S0 : Subfield K} {m d m' d' : ℕ} (hm : m = m') (hd : d = d')
+    (h : EdgeKit K p S0 m d = EdgeKit K p S0 m' d') (E : EdgeKit K p S0 m d) :
+    (cast h E).ResidualFree ↔ E.ResidualFree := by
+  subst hm
+  subst hd
+  rfl
+
+/-- **An edge table's branch has the trivial residual condition**: in
+`if h : c then some (cast _ E₀) else rest`, the edge `E₀` has it, `c` makes the degrees equal,
+and `rest`'s edges have it. -/
+theorem EdgeKit.residualFree_of_dite {K : Type} [Field K] [Fintype K] {p : ℕ} [ExpChar K p]
+    {S0 : Subfield K} {m d m₀ d₀ : ℕ} {c : Prop} [Decidable c] {E₀ : EdgeKit K p S0 m₀ d₀}
+    (hX : E₀.ResidualFree) (hc : c → m₀ = m ∧ d₀ = d)
+    {hcast : c → EdgeKit K p S0 m₀ d₀ = EdgeKit K p S0 m d} {rest : Option (EdgeKit K p S0 m d)}
+    (hrest : ∀ {E}, rest = some E → E.ResidualFree) {E : EdgeKit K p S0 m d}
+    (hE : (if h : c then some (cast (hcast h) E₀) else rest) = some E) : E.ResidualFree := by
+  split at hE
+  · rename_i h
+    cases hE
+    exact (residualFree_cast (hc h).1 (hc h).2 _ E₀).2 hX
+  · exact hrest hE
+
+/-- **An edge table's branch at given degrees has the trivial residual condition**
+(`residualFree_of_dite` at the condition `m = m₀ ∧ d = d₀ ∧ q`). -/
+theorem EdgeKit.residualFree_branch {K : Type} [Field K] [Fintype K] {p : ℕ} [ExpChar K p]
+    {S0 : Subfield K} {m d m₀ d₀ : ℕ} {q : Prop} [Decidable (m = m₀ ∧ d = d₀ ∧ q)]
+    {E₀ : EdgeKit K p S0 m₀ d₀} (hX : E₀.ResidualFree)
+    {hcast : m = m₀ ∧ d = d₀ ∧ q → EdgeKit K p S0 m₀ d₀ = EdgeKit K p S0 m d}
+    {rest : Option (EdgeKit K p S0 m d)} (hrest : ∀ {E}, rest = some E → E.ResidualFree)
+    {E : EdgeKit K p S0 m d}
+    (hE : (if h : m = m₀ ∧ d = d₀ ∧ q then some (cast (hcast h) E₀) else rest) = some E) :
+    E.ResidualFree :=
+  residualFree_of_dite hX (fun c => ⟨c.1.symm, c.2.1.symm⟩) hrest hE
 
 /-- **A planned edge** on the cells `ι`: a realized edge `F_{p^m} <d`, its `ng` groups, its parent
 (`none`: the root; `some j`: the child of the edge at absolute position `j`), the parent's slot
@@ -703,24 +788,31 @@ theorem nested_path (fb : ι) {n : ℕ} (htop : fixedField K p n = ⊤) :
       obtain ⟨-, hj, hm, hslot⟩ := he
       rw [field_slotAt fb (pos + 1) es _ _ _ _ hj (hslot g), hm]
 
-/-- **Every stage of a list of edges has its mode**, with the mask prefix cells satisfying
-`pre`. -/
-theorem modes_path (fb : ι) (pre : ι → Prop) :
+/-- **The residual condition of a list of edges**: every edge's kit's, at its mask cells. -/
+def residualOf (es : List (PEdge K ι p S0)) (x : ι → K) : Prop :=
+  ∀ e ∈ es, e.kit.masks.Residual e.maskPre e.maskOwn x
+
+/-- **Every stage of a list of edges is checked** under the list's residual condition, with the
+mask prefix cells satisfying `pre`. -/
+theorem checks_path (fb : ι) (pre : ι → Prop) :
     (pos : ℕ) → (es : List (PEdge K ι p S0)) → (nc : ℕ) → (r : Fin nc → Finset ℕ) →
-      MasksIn pre es → (path fb pos es nc r).Modes S0 pre
+      MasksIn pre es → (path fb pos es nc r).Checks S0 pre (residualOf es)
   | _, [], _, _, _ => trivial
   | pos, e :: es, _, r, h =>
-    ⟨e.kit.masks.mode pre e.maskPre e.maskOwn (h e (List.mem_cons_self ..)),
-      modes_path fb pre (pos + 1) es _ (nextReads pos e r) fun e' he' =>
-        h e' (List.mem_cons_of_mem _ he')⟩
+    ⟨(e.kit.masks.mode pre e.maskPre e.maskOwn (h e (List.mem_cons_self ..))).mono
+        fun _ hx => hx e (List.mem_cons_self ..),
+      (checks_path fb pre (pos + 1) es _ (nextReads pos e r) fun e' he' =>
+        h e' (List.mem_cons_of_mem _ he')).mono
+        fun _ hx e' he' => hx e' (List.mem_cons_of_mem _ he')⟩
 
-/-- **A shaped list of edges is a member of the class** `𝒯(K, S0)` (`TreeSpec`). -/
+/-- **A shaped list of edges is a member of the class** `𝒯(K, S0)` (`TreeSpec`), under the list's
+residual condition (`residualOf`). -/
 def treeSpec (fb : ι) {n : ℕ} (htop : fixedField K p n = ⊤) (pre : ι → Prop)
     (es : List (PEdge K ι p S0)) (nc : ℕ) (r : Fin nc → Finset ℕ) (hs : ShapedAt n es)
-    (hpre : MasksIn pre es) : TreeSpec K p ι S0 pre (Logical ι es) nc where
+    (hpre : MasksIn pre es) : TreeSpec K p ι S0 pre (residualOf es) (Logical ι es) nc where
   path := path fb 0 es nc r
   nested := nested_path fb htop 0 es nc r (shaped_of_shapedAt hs 0 es rfl)
-  modes := modes_path fb pre 0 es nc r hpre
+  checks := checks_path fb pre 0 es nc r hpre
 
 /-! ### Consistent assignments -/
 

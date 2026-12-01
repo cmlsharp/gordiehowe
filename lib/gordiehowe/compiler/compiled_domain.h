@@ -13,6 +13,10 @@
 //   0                         the constant one
 //   public slots              every public value or masked message t that a
 //                             circuit reads, ordered by node id
+//   link inputs               the Bit values a link in the exponent takes
+//                             out of the commitment (mac.h's link): the
+//                             last of the public inputs, known to the
+//                             prover alone
 //   subfield cells            phase-0 Bit/Subfield variables and subfield pads
 //                             (packing.h: unpacked cells, bit views, packed
 //                             bits)
@@ -67,6 +71,7 @@
 #include "gordiehowe/compiler/prover_scratch.h"
 #include "gordiehowe/compiler/tree.h"
 #include "gordiehowe/compiler/tree_zk.h"
+#include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/compiler/op_counts.h"
 #include "gordiehowe/compiler/view_batch.h"
 #include "gordiehowe/compiler/view_map.h"
@@ -178,6 +183,11 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     size_t w = 0, block_enc = 0, nq = 0, nrow = 0;
     // The groups of the bit node's region (0 without one).
     size_t bit_groups = 0;
+    // The quadratic constraints a triple of rows holds (0: w) and the rows
+    // a triple commits: w and 3, or under the polynomial opening test the
+    // operand rows' h - r and 2 (LigeroParam::wq; the output row is not
+    // committed).
+    size_t wq = 0, triple_committed = 3;
   };
   // The provisional tableau as the placement costs read it. The bit node's
   // groups come from the inputs-only pass (InputsOnly), which emits no
@@ -227,7 +237,16 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     size_t bit_groups = 0;
     if (tplan_->layout && tplan_->layout->bits >= 0)
       bit_groups = tplan_->layout->region[size_t(tplan_->layout->bits)].groups;
-    return {param_w_, block_enc_, tplan_->param->nq, param_nrow_, bit_groups};
+    ProvisionalTableau t{param_w_, block_enc_, tplan_->param->nq, param_nrow_,
+                         bit_groups};
+    if (tplan_->param->mode.polynomial()) {
+      // Without a product the tableau has no operand rows yet: the first
+      // triple's rows hold (k + 1) / 2 - r constraints.
+      const size_t h = (tplan_->param->block + 1) / 2;
+      t.wq = h > tplan_->param->r ? h - tplan_->param->r : 1;
+      t.triple_committed = 2;
+    }
+    return t;
   }
   // The inputs-only pass's groups of the bit node's region (0 without one).
   size_t bit_groups() const { return bit_groups_; }
@@ -243,11 +262,37 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     return (after + b - 1) / b - (before + b - 1) / b;
   }
   // The quadratic rows N triples add to the provisional tableau: three per
-  // row of w constraints its nq do not fill (0 without one).
+  // row of w constraints its nq do not fill (0 without one); under the
+  // polynomial opening test, two per row of its operand rows' constraints
+  // (ProvisionalTableau::wq).
   size_t triple_rows(size_t n) const {
     if (!prov_ || prov_->tableau().w == 0) return 0;
-    const size_t w = prov_->tableau().w, q = prov_->tableau().nq;
-    return 3 * ((q + n + w - 1) / w - (q + w - 1) / w);
+    const ProvisionalTableau &t = prov_->tableau();
+    const size_t w = t.wq != 0 ? t.wq : t.w, q = t.nq;
+    return t.triple_committed * ((q + n + w - 1) / w - (q + w - 1) / w);
+  }
+  // The committed coordinates a quadratic triple costs, in units of
+  // coord_bytes(): its three copies, or under the polynomial opening test
+  // its two operand copies in rows of about half a row's constraints.
+  double triple_coords() const { return polynomial_test() ? 4 : 3; }
+  // Why the placement rule sends no check to quadratic triples under
+  // DomainProfile::product_free.
+  static constexpr const char *kProductFree =
+      "the profile's commitment has no product constraint";
+  // The front end's form (tree_zk.h's FrontEnd), from the profile.
+  FrontEnd front_end() const {
+    return FrontEnd{d_.p_.single_hand, d_.p_.product_free};
+  }
+  // The pads of the domain's GKR, and its product constraints on them (one
+  // per layer; none with the single-hand sumcheck).
+  size_t gkr_pads() const { return gkr_pad_size(*circ_, front_end()); }
+  size_t layer_products() const {
+    return front_end().single_hand ? 0 : circ_->nl;
+  }
+  // Whether the tableau runs the polynomial opening test
+  // (DomainProfile::polynomial_test, read under a target).
+  bool polynomial_test() const {
+    return d_.p_.target.has_value() && d_.p_.polynomial_test;
   }
 
   std::optional<ir::DomainRealization> realization() const override {
@@ -270,6 +315,15 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       fail("the GKR certificate of domain " + d_.name +
            " does not describe its circuit: " + why);
     return gkr_cert_->text(d_.field());
+  }
+
+  // The domain's V2 proof format as data (compiler/v2_export.h).
+  V2DomainRecord v2_record() const override {
+    std::vector<const compiler::MaskedFieldSkip<F> *> skips;
+    for (const auto &bp : bplan_) skips.push_back(&bp.kernel->skip());
+    return compiler::v2_domain_record(plan(), *circ_, *tplan_,
+                                      d_.p_.has_subfield, d_.field(),
+                                      gkr_cert_.get(), skips);
   }
 
   const void *gkr_emit_walk() const override {
@@ -308,6 +362,52 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   using BatchRows = typename BatchKernel<F, Hash>::Rows;
   const std::vector<BatchPlan> &batches() const { return bplan_; }
   size_t npub() const { return circ_->npub_in; }
+  // The domain's link in the exponent as its odd side (mac.h's link), or
+  // null: its uncommitted inputs are the circuit inputs [link_begin(),
+  // link_begin() + link_n()), among the public ones, and its mask the
+  // circuit input link_mask_input().
+  const LinkSpec<F> *link() const { return d_.link_.get(); }
+  size_t link_begin() const { return link_begin_; }
+  size_t link_n() const { return link_n_; }
+  size_t link_mask_input() const { return cells_.at(d_.link_->mask); }
+  // The circuit of the link in the exponent whose binary side the domain
+  // is (LinkTree; link::link_tree), or null: a second GKR instance of the
+  // domain, run by the single-hand sumcheck on the link's odd domain's GKR
+  // branch (DomainProver::link_tree_prove). C is the circuit (input 0 the
+  // constant one, then Shape::publics public inputs, then the shared bits,
+  // the mask's bits and the one-time-pad bits) and IX its index. INPUT[i]
+  // is the domain's circuit input that the link circuit's private input i
+  // reads and INPUT_L[i] its L position. Its PADS pads (SingleHand's
+  // layout) are the domain's circuit inputs from PAD_INPUT on, committed
+  // cells of the root at the L positions from PAD_L on.
+  struct LinkCircuit {
+    std::unique_ptr<Circuit<F>> c;
+    std::unique_ptr<typename SingleHand<F>::Index> ix;
+    std::vector<size_t> input, input_L;
+    size_t pad_input = 0, pads = 0, pad_L = 0;
+    // The sumcheck's rounds, summed over the layers.
+    size_t rounds() const {
+      size_t n = 0;
+      for (size_t ly = 0; ly < c->nl; ++ly) n += c->l[ly].logw;
+      return n;
+    }
+  };
+  const LinkCircuit *link_circuit() const { return link_circuit_.get(); }
+  // The link circuit's pads into P (LinkCircuit::pads): per layer the
+  // rounds' pads, p_A and p_B uniform, p_AB their product and p_D uniform
+  // (SingleHand's layout, as tree_zk.h's fill_pad).
+  void fill_link_pads(Elt *p, RandomEngine &rng) const {
+    using SH = SingleHand<F>;
+    const F &f = d_.field();
+    const Circuit<F> &c = *link_circuit_->c;
+    for (size_t i = 0; i < c.nl; ++i) {
+      const size_t logw = c.l[i].logw;
+      for (size_t j = 0; j < SH::pad_ab(logw); ++j) p[j] = rng.elt(f);
+      p[SH::pad_ab(logw)] = f.mulf(p[SH::pad_a(logw)], p[SH::pad_b(logw)]);
+      p[SH::pad_d(logw)] = rng.elt(f);
+      p += SH::pads(logw);
+    }
+  }
   // The batch's table words, from the prover's values and its circuit
   // inputs IN (the packed run's bits), into OUT, which keeps its capacity
   // (prover_scratch.h).
@@ -375,6 +475,15 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     put_str(out, d_.name);
     put_str(out, d_.p_.field_name);
     put_u64(out, d_.p_.rate);
+    if (d_.p_.single_hand) put_str(out, "gkr.single_hand");
+    if (d_.p_.product_free) put_str(out, "commitment.product_free");
+    if (d_.p_.selector_free) put_str(out, "batch.selector_free");
+    if (link_circuit_) {
+      put_str(out, "exponent_link.circuit");
+      out.insert(out.end(), link_circuit_->c->id,
+                 link_circuit_->c->id + Hash::kDigestSize);
+      put_u64(out, link_circuit_->pad_input);
+    }
     if (lig_) {
       // The chosen parameters: the target (whole bits, then its half bits
       // when it has a half, then the fallback), block_enc, t and the
@@ -385,17 +494,58 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         put_str(out, "ligero.target_half_bits");
         put_u64(out, d_.p_.target_half());
       }
+      if (d_.p_.target && compiler::target_names_fallback(*d_.p_.target)) {
+        put_str(out, "ligero.target_own_round_fallback");
+        put_u64(out, d_.p_.target->own_round_fallback);
+      }
+      if (d_.p_.target && d_.p_.target->set_num != 0) {
+        put_str(out, "ligero.target_set_num");
+        put_u64(out, d_.p_.target->set_num);
+      }
       if (lig_->fallback) {
         put_str(out, "ligero.target_fallback");
         put_u64(out, lig_->goal_num);
       }
+      // The strengthening policy, where it departs from the default that
+      // allows everything.
+      if (!d_.p_.allow_second_lookup || d_.p_.min_skip_width > 1) {
+        put_str(out, "round-target.policy");
+        put_u64(out, d_.p_.allow_second_lookup ? 1 : 0);
+        put_u64(out, d_.p_.min_skip_width);
+      }
       put_u64(out, block_enc_);
-      put_str(out, "ligero.list_radius");
-      put_u64(out, lig_->t);
-      put_u64(out, lig_->masking == LigeroMasking::kSplit ? 1 : 0);
-      if (lig_->reps > 1) {
-        put_str(out, "ligero.ldt_reps");
+      if (lig_->masking == LigeroMasking::kPolynomial) {
+        // The polynomial opening test: the row dimension (block_enc is
+        // k + N), the opened columns, the batching degree, the cutoff, the
+        // bound on the systems and the repetitions.
+        put_str(out, "ligero.polynomial_test");
+        put_u64(out, lig_->k);
+        put_u64(out, lig_->t);
+        put_u64(out, lig_->s);
+        put_u64(out, lig_->A);
+        put_u64(out, lig_->l);
         put_u64(out, lig_->reps);
+        // The evaluation test.
+        if (lig_->evaluation) put_str(out, "ligero.evaluation_test");
+        // Its leaves, when the search ranged over the inverse rates
+        // (block_enc - k: the profile's rate no longer fixes them).
+        if (d_.p_.rate_max > d_.p_.rate) {
+          put_str(out, "ligero.leaves");
+          put_u64(out, lig_->N);
+        }
+      } else {
+        put_str(out, "ligero.list_radius");
+        put_u64(out, lig_->t);
+        put_u64(out, lig_->masking == LigeroMasking::kSplit ? 1 : 0);
+        if (lig_->reps > 1) {
+          put_str(out, "ligero.ldt_reps");
+          put_u64(out, lig_->reps);
+        }
+      }
+      // The leaves' salt length, when it is not two digests.
+      if (d_.p_.leaf_salt_bytes != 0) {
+        put_str(out, "ligero.leaf_salt_bytes");
+        put_u64(out, d_.p_.leaf_salt_bytes);
       }
     } else {
       put_u64(out, d_.p_.nreq);
@@ -520,6 +670,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // The target the tableau was planned at, in bits: the profile's, or a
   // fallback's -log2(GOAL_NUM/|K|).
   double planned_bits() const {
+    if (lig_->goal_num == 0 && d_.p_.target && d_.p_.target->set_num != 0)
+      return d_.round_goal().bits();
     if (lig_->goal_num == 0) return double(lig_->half) / 2;
     return compiler::field_order(d_.field()).log2() -
            std::log2(double(lig_->goal_num));
@@ -540,31 +692,66 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       << " committed=" << nw << " subfield="
       << (circ_->subfield_boundary > circ_->npub_in
               ? circ_->subfield_boundary - circ_->npub_in
-              : 0)
-      << " layers=" << circ_->nl
-      << " gkr_pads=" << ZkCommon<F>::pad_size(*circ_) << " wires=" << wires
+              : 0);
+    if (d_.link_)
+      o << " link_inputs=" << link_n_ << " (uncommitted, at " << link_begin_
+        << ", among the public inputs)";
+    if (link_circuit_)
+      o << " link_circuit_inputs=" << link_circuit_->c->ninputs
+        << " link_circuit_public=" << link_circuit_->c->npub_in
+        << " link_circuit_layers=" << link_circuit_->c->nl
+        << " link_circuit_rounds=" << link_circuit_->rounds()
+        << " link_circuit_pads=" << link_circuit_->pads
+        << " link_circuit_terms=" << link_circuit_->c->nterms();
+    o << " layers=" << circ_->nl
+      << " gkr_pads=" << gkr_pads() << " wires=" << wires
       << " quad_terms=" << circ_->nterms() << " id=" << idhex
       << "\n  ligero: rate=" << d_.p_.rate << " nreq="
       << (lig_ ? lig_->t : d_.p_.nreq) << " block_enc=" << block_enc_
-      << " nw=" << param_nw_ << " nq=" << ZkCommon<F>::num_quadratic(*circ_)
+      << " nw=" << param_nw_ << " nq="
+      << (tplan_ ? tplan_->nq
+                 : ZkCommon<F>::num_quadratic(*circ_) - circ_->nl +
+                       layer_products())
       << "\n";
     if (list_radius()) {
       const size_t t = lig_ ? lig_->t : d_.p_.t;
       const LigeroMasking m = lig_ ? lig_->masking : d_.p_.masking;
       o << "  ligero list radius: (N, k)=(" << param_N_ << ", " << param_k_
         << ") t=" << t << " r=" << t << " masking="
-        << (m == LigeroMasking::kSplit ? "split" : "untested")
+        << (m == LigeroMasking::kSplit
+                ? "split"
+                : m == LigeroMasking::kPolynomial ? "polynomial" : "untested")
         << " rows=" << param_nrow_ << " w=" << param_w_;
       if (lig_ && lig_->reps > 1) o << " ldt_reps=" << lig_->reps;
       o << "\n";
     }
     if (lig_) {
-      char buf[160];
-      std::snprintf(buf, sizeof(buf),
-                    "  ligero choice: target 2^-%g A=%zu a=%zu l=%zu rounds "
-                    "-log2: commit %.3f test %.3f column %.3f\n",
-                    planned_bits(), lig_->A, lig_->a, lig_->l, lig_->commit,
-                    lig_->test, lig_->column);
+      char buf[320];
+      if (lig_->masking == LigeroMasking::kPolynomial && lig_->evaluation)
+        std::snprintf(buf, sizeof(buf),
+                      "  ligero choice: target 2^-%g polynomial test, the "
+                      "evaluation test s=%zu cutoff=%zu rounds -log2: "
+                      "batching %.3f gamma and constraint %.3f rho %.3f "
+                      "sumcheck %.3f x %zu (cube %zu, first challenge %s) "
+                      "column %.3f\n",
+                      planned_bits(), lig_->s, lig_->A, lig_->commit,
+                      lig_->test, lig_->test + 1, lig_->test,
+                      lig_->eval_rounds, lig_->k - lig_->t,
+                      lig_->eval_first_restricted ? "in K without 1" : "in K",
+                      lig_->column);
+      else if (lig_->masking == LigeroMasking::kPolynomial)
+        std::snprintf(buf, sizeof(buf),
+                      "  ligero choice: target 2^-%g polynomial test s=%zu "
+                      "cutoff=%zu systems=%zu rounds -log2: batching %.3f "
+                      "constraint %.3f column %.3f\n",
+                      planned_bits(), lig_->s, lig_->A, lig_->l, lig_->commit,
+                      lig_->test, lig_->column);
+      else
+        std::snprintf(buf, sizeof(buf),
+                      "  ligero choice: target 2^-%g A=%zu a=%zu l=%zu rounds "
+                      "-log2: commit %.3f test %.3f column %.3f\n",
+                      planned_bits(), lig_->A, lig_->a, lig_->l, lig_->commit,
+                      lig_->test, lig_->column);
       o << buf;
       if (lig_->fallback) {
         std::snprintf(buf, sizeof(buf),
@@ -575,8 +762,18 @@ class CompiledDomain final : public CompiledDomainBase<S> {
                       planned_bits());
         o << buf;
       }
-      o << "  ligero certificate: B=" << lig_->cert.count << " "
-        << lig_->cert.name() << "\n";
+      // At the V2 parameters: the strengthening policy, and (report only)
+      // the highest target the domain reaches under it.
+      if (d_.p_.single_hand || d_.p_.product_free) {
+        const Reach r = reach();
+        o << "  strengthening policy: " << policy_str()
+          << "; highest per-round target reachable under it: 2^-"
+          << double(r.half) / 2 << ", bound by " << r.round << " (" << r.num
+          << (r.restricted ? "/(|K| - 1))\n" : "/|K|)\n");
+      }
+      if (lig_->masking != LigeroMasking::kPolynomial)
+        o << "  ligero certificate: B=" << lig_->cert.count << " "
+          << lig_->cert.name() << "\n";
       // The domain's own rounds besides Ligero's, each on its own.
       const OwnRounds own = own_rounds();
       const double lq = compiler::field_order(d_.field()).log2();
@@ -594,6 +791,48 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         o << buf;
       }
       o << "\n";
+      // At the V2 parameters, every round with its count and its error
+      // num/|K| + nonzero/(|K| - 1).
+      if (d_.p_.single_hand || d_.p_.product_free) {
+        o << "  own rounds list:";
+        for (const auto &x : own.rounds())
+          o << " " << x.name << " x" << x.count << " " << bound_str(x.num)
+            << "+" << x.nonzero << "nz";
+        o << "\n";
+      }
+      // The evaluation test's rounds between the batching and the columns,
+      // in the same form.
+      if (const auto opening = opening_rounds(*lig_); !opening.empty()) {
+        o << "  opening rounds list:";
+        for (const auto &x : opening)
+          o << " " << x.name << " x" << x.count << " " << bound_str(x.num)
+            << "+" << x.nonzero << "nz";
+        o << "\n";
+      }
+      // At the V2 parameters under a round target the compiler strengthens
+      // to: its numerator and
+      // each choice (the batches' widths and point forms, the challenges'
+      // draws, the MACs' key forms).
+      if (const auto budget = round_budget();
+          budget && (d_.p_.single_hand || d_.p_.product_free)) {
+        o << "  round target: " << d_.round_goal().str() << ", "
+          << *budget << "/|K|;";
+        for (const auto &bp : bplan_)
+          o << " batch " << bp.name << " width " << bp.kernel->shape().width
+            << (bp.kernel->coordinate_points() ? " (point by coordinates)"
+                                               : "")
+            << ";";
+        for (const auto &c : plan_.charges)
+          if (c.field == d_.field_id && c.fobj == d_.fobj)
+            o << " " << c.label << " " << bound_str(c.exact) << " x"
+              << c.copies << ";";
+        for (const auto &mk : plan_.mac_keys)
+          if (mk.domain == d_.name)
+            o << " MAC " << mk.name << " "
+              << (mk.independent ? "independent keys" : "powers of one key")
+              << ";";
+        o << "\n";
+      }
     }
     o
       << "  constraints: circuit=" << ncircuits_
@@ -725,7 +964,11 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   DomainPlan plan() const override {
     DomainPlan p;
     const auto &prm = *tplan_->param;
-    p.rate = prm.rateinv;
+    // Under the polynomial opening test the tableau's own inverse rate,
+    // N / k rounded down (the search ranges over the rates,
+    // choose_tableau_polynomial).
+    p.rate = prm.mode.polynomial() ? prm.block_ext / prm.block : prm.rateinv;
+    p.leaf_salt_bytes = prm.salt_bytes();
     p.block_enc = prm.block_enc;
     p.N = prm.block_ext;
     p.k = prm.block;
@@ -744,6 +987,14 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       p.commit_bits = lig_->commit;
       p.test_bits = lig_->test;
       p.column_bits = lig_->column;
+      if (lig_->masking == LigeroMasking::kPolynomial) {
+        p.polynomial = true;
+        p.batch_degree = lig_->s;
+        p.systems = lig_->l;
+        p.evaluation = lig_->evaluation;
+        p.eval_rounds = lig_->eval_rounds;
+        p.eval_first_restricted = lig_->eval_first_restricted;
+      }
     }
     p.nw = prm.nw;
     p.nq = prm.nq;
@@ -770,6 +1021,84 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       p.tree.push_back(t);
     }
     p.gkr = gkr_;
+    p.single_hand = gkr_ && d_.p_.single_hand;
+    p.product_free = d_.p_.product_free;
+    p.frobenius = l.frobenius();
+    p.stage_messages = tplan_->packed_m();
+    for (const auto &x : own_rounds().rounds())
+      p.own_rounds.push_back(DomainPlan::OwnRound{
+          x.name, x.count,
+          x.num > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(x.num),
+          x.nonzero});
+    p.allow_second_lookup = d_.p_.allow_second_lookup;
+    p.min_skip_width = d_.p_.min_skip_width;
+    if (d_.p_.target && (d_.p_.single_hand || d_.p_.product_free)) {
+      const Reach r = reach();
+      p.reach_half = r.half;
+      p.reach_num = r.num;
+      p.reach_round = r.round;
+      p.reach_restricted = r.restricted;
+    }
+    if (lig_)
+      for (const auto &x : opening_rounds(*lig_))
+        p.opening_rounds.push_back(DomainPlan::OpeningRound{
+            x.name, x.count,
+            x.num > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(x.num),
+            x.nonzero});
+    {
+      auto put_shape = [&](const link::Shape &sh) {
+        p.link.exact = sh.exact;
+        p.link.shared = sh.shared;
+        p.link.trees = sh.trees;
+        p.link.qbits = sh.qbits;
+        p.link.mask_bits = sh.mask_bits;
+      };
+      if (d_.link_) {
+        p.link.odd = true;
+        put_shape(d_.link_->shape);
+      }
+      if (link_circuit_) {
+        const Circuit<F> &lc = *link_circuit_->c;
+        p.link.binary = true;
+        put_shape(d_.link_tree_->shape);
+        p.link.circuit_inputs = lc.ninputs;
+        p.link.circuit_public = lc.npub_in;
+        p.link.layers = lc.nl;
+        p.link.rounds = link_circuit_->rounds();
+        p.link.pads = link_circuit_->pads;
+        p.link.messages = SingleHand<F>::message_size(lc);
+        p.link.terms = lc.nterms();
+      }
+    }
+    p.round_target_num = round_budget().value_or(0);
+    if (round_budget()) {
+      const compiler::RoundGoal g = d_.round_goal();
+      p.round_target_half = g.half;
+      p.round_target_set_num = g.num;
+      if (g.num != 0) p.round_target_den = g.den.decimal();
+      p.round_target_nonzero =
+          g.budget(compiler::field_order(d_.field()).minus_one());
+    }
+    for (const auto &c : plan_.charges)
+      if (c.field == d_.field_id && c.fobj == d_.fobj)
+        p.challenges.push_back(DomainPlan::Challenge{
+            c.label, c.phase,
+            c.exact > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(c.exact),
+            c.excluded > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(c.excluded),
+            c.copies});
+    for (const auto &mk : plan_.mac_keys)
+      if (mk.domain == d_.name)
+        p.mac_keys.push_back(
+            DomainPlan::MacKey{mk.name, mk.nch, mk.independent});
+    p.gkr_pads = gkr_pads();
+    for (size_t ly = 0; ly < circ_->nl; ++ly) {
+      const size_t logw = circ_->l[ly].logw;
+      p.gkr_rounds += p.single_hand ? logw : 2 * logw;
+      p.gkr_messages +=
+          p.single_hand ? SingleHand<F>::messages(logw) : 4 * logw + 2;
+      if (p.single_hand && tplan_->single != nullptr)
+        p.gkr_weights += tplan_->single->weights(ly);
+    }
     p.ninputs = circ_->ninputs;
     p.npub = circ_->npub_in;
     p.layers = circ_->nl;
@@ -780,9 +1109,15 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     p.quad_triples = circ_->input_products.size();
     for (const auto &[id, in_circuit] : bit_checks_)
       p.bit_checks.push_back({id, nodes()[id].n, in_circuit});
-    for (const auto &[nm, n] : tplan_->stream_rows(extra_rows()))
+    for (const auto &[nm, n] : tplan_->stream_rows(extra_rows())) {
       p.stream_points.push_back(DomainPlan::StreamPoint{
           nm, n, fs_stream_budget<Hash>() + 4 * n * F::kBytes});
+      if (nm == "ligero.alphal") {
+        check(n >= tplan_->param->ngamma(), "the linear test's rows");
+        p.constraint_grant = LigeroTranscript<F>::constraint_grant(
+            *tplan_->param, n - tplan_->param->ngamma());
+      }
+    }
     using In = DomainPlan::Input;
     for (const auto &sl : slots_)
       p.inputs.push_back(In{sl.id, sl.at, nodes()[sl.id].n,
@@ -807,6 +1142,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       b.width = sh.width;
       b.rounds = sh.rounds;
       b.bit_phase = bp.kernel->bit_phase_rounds();
+      b.coordinate_points = bp.kernel->coordinate_points();
+      b.linear_terminal = bp.kernel->linear_terminal();
+      b.selector_free = bp.kernel->selector_free();
       b.parts = sh.parts;
       b.merged = bp.kernel->relations() > 1;
       b.work = bp.work;
@@ -986,6 +1324,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       });
     };
     copy_all(cells_, "cell size");
+    // A link's uncommitted inputs, which GKR reads.
+    copy_all(link_cells_, "link input size");
     // Bit views: the bits of the aliased words, which GKR reads.
     copy_all(view_at_, "bit view size");
     for (size_t i : filler_) W.v_[i] = d_.field().zero();
@@ -1596,6 +1936,11 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       fail("affine constraint of domain " + d_.name + " reads '" + n.name +
            "', a value defined by a non-affine expression; only a circuit "
            "reads it");
+    // A link's uncommitted input has no cell for a row to read.
+    if (d_.link_ && d_.link_->is_input(t.node))
+      fail("affine constraint of domain " + d_.name + " reads '" + n.name +
+           "', which the link in the exponent takes out of the commitment; "
+           "only a circuit reads it");
     // Both parties instantiate operators from public values only.
     for (const auto &op : t.chain)
       for (size_t dep : op->deps)
@@ -2024,8 +2369,152 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // The width a placed batch's kernel runs at: WIDTH, or 1 under the
   // test-only univariate-skip ablation (DomainProfile::no_skip), where the
   // first round is a multilinear round like the others.
-  unsigned kernel_width(unsigned width) const {
-    return d_.p_.no_skip ? 1u : width;
+  //
+  // Under a round target that the compiler meets by strengthening
+  // (round_budget), the widest power of two at most WIDTH whose skip
+  // challenge meets it: the skip polynomial has degree DEGREE (w - 1) in
+  // that challenge, so the round's error is DEGREE (w - 1) / |K| (a false
+  // claim's skip polynomial agrees with the claimed one at no more points).
+  // Width 1 has no skip challenge to charge and is taken when no wider
+  // width meets the target. The batch rates are measured at the default
+  // widths: the placement rule's costs are not re-priced at a narrower one.
+  unsigned kernel_width(unsigned width, unsigned degree) const {
+    if (d_.p_.no_skip) return 1u;
+    const auto budget = round_budget();
+    if (!budget) return width;
+    // The narrowest width the strengthening policy allows
+    // (DomainProfile::min_skip_width): a skip that misses the target there
+    // keeps that width, and check_own_rounds fails the compile on its
+    // round.
+    const unsigned least = std::min(width, min_skip_width());
+    unsigned w = width;
+    while (w > least && uint64_t(degree) * (w - 1) > *budget) w /= 2;
+    return w;
+  }
+  // The numerator B of the per-round target B / |K| that the compiler meets
+  // by strengthening the domain's rounds: floor(|K| / 2^(half / 2)) of the
+  // profile's target (compiler::power_budget, exact), saturated; none
+  // without a target or under the fallback (LigeroTarget::
+  // own_round_fallback), where a domain keeps its rounds and plans its
+  // tableau at the largest of them.
+  std::optional<uint64_t> round_budget() const { return d_.round_budget(); }
+  // The policy's narrowest skip width, a power of two (at least 1).
+  unsigned min_skip_width() const {
+    const unsigned m = std::max(1u, d_.p_.min_skip_width);
+    if ((m & (m - 1)) != 0)
+      fail("domain " + d_.name + ": min_skip_width " + std::to_string(m) +
+           " is no power of two");
+    return m;
+  }
+  // Whether the policy lets a zerocheck point be drawn by coordinates: when
+  // it lets a skip narrow at all.
+  bool coordinates_allowed() const {
+    return min_skip_width() < d_.p_.kNoNarrowSkip;
+  }
+  // The policy as the failures and the report name it.
+  std::string policy_str() const {
+    return std::string("allow_second_lookup = ") +
+           (d_.p_.allow_second_lookup ? "true" : "false") +
+           ", min_skip_width = " + std::to_string(min_skip_width());
+  }
+  // Report only: the highest per-round target the domain reaches under its
+  // strengthening policy, in half bits, with the numerator over |K| of the
+  // round that binds it: the largest of the batches' rounds at the
+  // narrowest width the policy allows (a halved width adds a multilinear
+  // round; the point by coordinates where the policy has it), the domain's
+  // other own rounds, the evaluation test's, and its field's phases with
+  // every strengthening the policy allows (CompilePlan::reach). No choice
+  // reads it; it is in no key and no digest.
+  struct Reach {
+    uint64_t num = 0;
+    std::string round;
+    size_t half = 0;
+    // Whether NUM is over |K| - 1 (a terminal's or a restricted first
+    // round's) and not over |K|.
+    bool restricted = false;
+  };
+  Reach reach() const {
+    Reach r;
+    // The largest numerator over |K| and the largest over |K| - 1, with
+    // their rounds.
+    uint64_t num = 0, nz = 0;
+    std::string num_round, nz_round;
+    auto take = [&](const Bound &b, const std::string &why) {
+      const uint64_t n = b > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(b);
+      if (n > num) {
+        num = n;
+        num_round = why;
+      }
+    };
+    auto take_nz = [&](uint64_t n, const std::string &why) {
+      if (n > nz) {
+        nz = n;
+        nz_round = why;
+      }
+    };
+    auto take_round = [&](const typename OwnRounds::Round &x) {
+      if (x.num == Bound(0) && x.nonzero != 0)
+        take_nz(x.nonzero, x.name);
+      else
+        take(x.bound(), x.name);
+    };
+    for (const auto &bp : bplan_) {
+      const auto sh = bp.kernel->shape();
+      const uint64_t deg = sh.degree;
+      const uint64_t merge = sh.parts.size() > 1 ? sh.parts.size() - 1 : 0;
+      const unsigned wn = std::min<unsigned>(sh.width, min_skip_width());
+      uint64_t rounds = sh.rounds;
+      for (unsigned w = sh.width; w > wn; w /= 2) ++rounds;
+      take(Bound(deg * (wn - 1)), "batch.skip of " + bp.name + " at width " +
+                                      std::to_string(wn));
+      take(Bound(coordinates_allowed() ? std::max<uint64_t>(merge, 1)
+                                       : rounds + merge),
+           "batch.point of " + bp.name);
+      take(Bound(deg + (bp.kernel->selector_free() ? 0 : 1)),
+           "batch.round of " + bp.name);
+      if (bp.kernel->linear_terminal())
+        take_nz(2, "batch.terminal of " + bp.name);
+    }
+    for (const auto &x : own_rounds().rounds())
+      if (x.name.rfind("batch", 0) != 0 && x.name.rfind("phase", 0) != 0)
+        take_round(x);
+    if (lig_)
+      for (const auto &x : opening_rounds(*lig_)) take_round(x);
+    for (const auto &pr : plan_.reach)
+      if (pr.field == d_.field_id && pr.fobj == d_.fobj) {
+        if (d_.p_.allow_second_lookup)
+          take(pr.floor_all, pr.round_all);
+        else
+          take(pr.floor_cheap, pr.round_cheap);
+      }
+    // The highest half-bit rung both numerators meet, each compared
+    // exactly over its own challenge set.
+    const auto order = compiler::field_order(d_.field());
+    const auto order1 = order.minus_one();
+    auto num_ok = [&](size_t h) {
+      return compiler::power_budget(order, h, 1) >= std::max<uint64_t>(num, 1);
+    };
+    auto nz_ok = [&](size_t h) {
+      return nz == 0 || compiler::power_budget(order1, h, 1) >= nz;
+    };
+    size_t h = d_.target_half_max();
+    while (h > 0 && !(num_ok(h) && nz_ok(h))) --h;
+    r.half = h;
+    r.restricted = num_ok(h + 1) && !nz_ok(h + 1);
+    r.num = r.restricted ? nz : num;
+    r.round = r.restricted ? nz_round : num_round;
+    return r;
+  }
+  // Whether a batch of ROUNDS zerocheck variables and PARTS merged
+  // relations draws its zerocheck point one coordinate per challenge point
+  // (FieldSkip::coordinate_points): when the point's one-message charge,
+  // ROUNDS + PARTS - 1, exceeds the round target. Each coordinate is then a
+  // round of error 1 / |K| (the claim is linear in it) and the merging
+  // challenge a round of PARTS - 1.
+  bool batch_coordinate_points(size_t rounds, size_t parts) const {
+    const auto budget = round_budget();
+    return budget && coordinates_allowed() &&
+           uint64_t(rounds) + (parts > 1 ? parts - 1 : 0) > *budget;
   }
   // Why Q of class EVAL is no batch at skip width WIDTH, or "": its points
   // fit the skip domain, its operand count the evaluator, and its operands
@@ -2073,10 +2562,21 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     while (k * k < double(nw) * opened) k *= 2;
     // Under a target, the opened columns of the estimated tableau (N, k) =
     // (rate k, k), to a fixed point of the estimate.
+    // The last rung's estimate is at the half-bit rung below it.
+    const size_t est_half =
+        d_.p_.target && d_.p_.target->set_num != 0 ? d_.round_goal().half
+                                                   : d_.p_.target_half();
     for (size_t it = 0; d_.p_.target && it < 4; ++it) {
-      const auto c = compiler::choose_ligero_half(
-          d_.p_.rate * size_t(k), size_t(k), compiler::field_order(d_.field()),
-          d_.p_.target_half(), subfield_rows());
+      const auto c =
+          polynomial_test()
+              ? compiler::choose_polynomial(
+                    d_.p_.rate * size_t(k), size_t(k),
+                    compiler::field_order(d_.field()), est_half,
+                    subfield_rows(), /*products=*/true)
+              : compiler::choose_ligero_half(
+                    d_.p_.rate * size_t(k), size_t(k),
+                    compiler::field_order(d_.field()), est_half,
+                    subfield_rows());
       if (!c || double(c->t) == opened) break;
       opened = double(c->t);
       k = 64;
@@ -2089,30 +2589,214 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // GordieHowe/ProofSystem/Program/FieldDomain.lean; ForkFigures.lean's
   // batchesNum; FieldClaim.lean's gkrRoundError):
   //   batches       its batches' errors summed: per batch r + D (w - 1) +
-  //                 (D + 1) r + 1 (r rounds, degree D, width w), the
+  //                 (D + 1) r + 1 (r rounds, degree D, width w; D r in
+  //                 place of (D + 1) r with the selector-free claim), the
   //                 merging challenge's parts - 1 when merged, and 2 per
   //                 bit-phase round;
   //   gkr           a GKR round, max(3, 2 gkrWidth), gkrWidth = clog2
-  //                 max(wires, inputs) (0 without GKR);
-  //   combinations  one per packing combination (edge of the packing tree);
+  //                 max(wires, inputs) (0 without GKR); a round of the
+  //                 single-hand sumcheck, 2 (degree 2 in the challenge);
+  //   combinations  one per packing combination (edge of the packing
+  //                 tree), summed as one round; with the single-hand front
+  //                 end each combination is a round of its own, 1 (a
+  //                 combination is its own challenge point, one linear
+  //                 condition on fresh weights: tree_zk.h);
   //   phases        per phase, the exact numerators (CompilePlan::charges)
   //                 of its challenges drawn in the domain's field, summed:
   //                 at most the Lean's phaseError times |K|, so a tableau
   //                 planned at it keeps every round at most the phase's.
+  // The front end of the V2 parameters (DomainProfile::single_hand,
+  // ::product_free) adds rounds, each one challenge point:
+  //   batch_terminals  the linear terminals of the batches of degree 2
+  //                    (field_skip.h): 2 per batch over |K| - 1 (a false
+  //                    claim passes for at most two nonzero challenges),
+  //                    summed with the batches;
+  //   gkr_weights      layer 0's first point, the output weights and the
+  //                    layer's assertion weights: 1 (one linear condition
+  //                    on fresh elements);
+  //   gkr_point        a later layer's first point, the previous layer's
+  //                    alpha and the layer's assertion weights: 2, by the
+  //                    union of alpha's one value and the weights' one
+  //                    linear condition;
+  //   gkr_terminal     a layer's terminal challenge: 2 over |K| - 1;
+  //   gkr_alpha        the alpha after the last layer, which forms the
+  //                    input weights: 1;
+  //   frobenius        the Frobenius response's challenges (tree_zk.h's
+  //                    TreeRows::frobenius), one point: 1.
+  // LAYERS and GKR_ROUNDS count the single-hand sumcheck's layers and
+  // rounds (the rounds of each kind, for rounds()).
+  //
+  // With the single-hand front end the batches are charged round by round
+  // (BATCH_ROUNDS, in place of the sum): each entry is one challenge point
+  // of a batch's reduction (field_skip.h, batch.h), whose error holds for
+  // every transcript before it, so the rounds' errors are not summed.
+  //   batch.point       the zerocheck point rho of r coordinates drawn in
+  //                     one message, with the merging challenge gamma of a
+  //                     merged batch: r + parts - 1 (the claim sum_x eq(rho,
+  //                     x) sum_i gamma^i Q_i(x) = 0 is multilinear in rho
+  //                     and of degree parts - 1 in gamma);
+  //   batch.gamma       under coordinate points, gamma alone: parts - 1;
+  //   batch.coordinate  under coordinate points, one coordinate of rho: 1
+  //                     (the claim is linear in it);
+  //   batch.skip        the skip challenge: D (w - 1), the degree of the
+  //                     skip polynomial (none at width 1);
+  //   batch.round       a multilinear round: D + 1 (degree D of the
+  //                     relation and 1 of the eq factor), or D with the
+  //                     selector-free claim (MaskedFieldSkip::
+  //                     selector_free: the verifier's claim carries no eq
+  //                     factor);
+  //   batch.terminal    the linear terminal: 2 over |K| - 1;
+  //   batch.opening     the challenges u combining the terminal operand
+  //                     claims into one opening row: 1 (one linear
+  //                     condition on fresh elements);
+  //   batch.bit         a round of the bit phase: 2.
+  // A phase with strengthened challenges (CompilePlan::PhaseCharge::copies
+  // above 1) is charged the numerators of its plain challenges and one
+  // unit for all the strengthened ones together (ligero_choice.h's
+  // pair_within_unit).
   struct OwnRounds {
     uint64_t batches = 0, gkr = 0, combinations = 0;
     std::map<size_t, Bound> phases;
+    bool per_round = false;
+    uint64_t batch_terminals = 0;
+    uint64_t gkr_weights = 0, gkr_point = 0, gkr_terminal = 0, gkr_alpha = 0;
+    uint64_t frobenius = 0;
+    // A link in the exponent on its odd domain (link.h): eta, 1 over
+    // |K| - 1; in the rescaled case the two rescalings, one point, whose
+    // pairs that pass a false claim are conversion_count of the
+    // (|K| - 1)^2, at most LINK_CONVERSION over |K| (0 in the exact case:
+    // no such round). On its binary domain, the rounds of the link
+    // circuit's single-hand sumcheck (LINK_ROUNDS), which run on the odd
+    // domain's GKR branch in the binary domain's field: link.gkr.weights,
+    // link.gkr.point, link.gkr.round, link.gkr.terminal and link.gkr.alpha,
+    // each as its gkr counterpart.
+    uint64_t link_eta = 0;
+    Bound link_conversion = 0;
+    size_t layers = 0, gkr_rounds = 0, nbatches = 0;
+    // A round's error NUM / |K| + NONZERO / (|K| - 1), and how many rounds
+    // of the kind the domain runs (the batches and the combinations are
+    // sums charged as one round each).
+    struct Round {
+      std::string name;
+      size_t count = 0;
+      Bound num = 0;
+      uint64_t nonzero = 0;
+      // A numerator over |K| the round's error is at most: NONZERO /
+      // (|K| - 1) <= (NONZERO + 1) / |K| for |K| > NONZERO, which every
+      // field here satisfies.
+      Bound bound() const {
+        return nonzero == 0 ? num : bound_add(num, Bound(nonzero + 1));
+      }
+    };
+    // Every round, in the order above; a kind the domain does not run is
+    // left out.
+    std::vector<Round> rounds() const {
+      std::vector<Round> out;
+      auto put = [&](const char *name, size_t count, Bound num,
+                     uint64_t nonzero) {
+        if (count != 0) out.push_back(Round{name, count, num, nonzero});
+      };
+      if (per_round)
+        out.insert(out.end(), batch_rounds.begin(), batch_rounds.end());
+      else
+        put("batches", nbatches != 0 ? 1 : 0, Bound(batches),
+            batch_terminals);
+      put("gkr.weights", gkr_weights != 0 ? 1 : 0, Bound(gkr_weights), 0);
+      put("gkr.point", gkr_point != 0 ? layers - 1 : 0, Bound(gkr_point), 0);
+      put("gkr.round", gkr != 0 ? (layers != 0 ? gkr_rounds : 1) : 0,
+          Bound(gkr), 0);
+      put("gkr.terminal", gkr_terminal != 0 ? layers : 0, Bound(0),
+          gkr_terminal);
+      put("gkr.alpha", gkr_alpha != 0 ? 1 : 0, Bound(gkr_alpha), 0);
+      put("link.eta", link_eta != 0 ? 1 : 0, Bound(0), link_eta);
+      put("link.conversion", link_conversion != Bound(0) ? 1 : 0,
+          link_conversion, 0);
+      out.insert(out.end(), link_rounds.begin(), link_rounds.end());
+      if (per_round)
+        put("combinations", combinations, Bound(1), 0);
+      else
+        put("combinations", combinations != 0 ? 1 : 0, Bound(combinations),
+            0);
+      put("frobenius", frobenius != 0 ? 1 : 0, Bound(frobenius), 0);
+      for (const auto &[ph, num] : phases)
+        out.push_back(Round{"phase" + std::to_string(ph), 1, num, 0});
+      return out;
+    }
+    // The batches' rounds, one entry per kind and numerator in the order
+    // of the header, COUNT summed over the batches.
+    std::vector<Round> batch_rounds;
+    // The link circuit's rounds on its binary domain (the header's
+    // link.gkr.*).
+    std::vector<Round> link_rounds;
+    void batch_round(const char *name, size_t count, uint64_t num,
+                     uint64_t nonzero) {
+      if (count == 0 || (num == 0 && nonzero == 0)) return;
+      for (auto &x : batch_rounds)
+        if (x.name == name && x.num == Bound(num) && x.nonzero == nonzero) {
+          x.count += count;
+          return;
+        }
+      batch_rounds.push_back(Round{name, count, Bound(num), nonzero});
+    }
   };
   OwnRounds own_rounds() const {
     OwnRounds r;
+    r.per_round = d_.p_.single_hand;
+    // The kinds in the header's order, each kind's entries by numerator as
+    // the batches bring them.
+    static const char *const kBatchKinds[] = {
+        "batch.point", "batch.gamma", "batch.coordinate", "batch.skip",
+        "batch.round", "batch.terminal", "batch.opening", "batch.bit"};
     for (const auto &bp : bplan_) {
       const auto sh = bp.kernel->shape();
       const uint64_t rounds = sh.rounds, deg = sh.degree;
-      r.batches += rounds + deg * (uint64_t(sh.width) - 1) + (deg + 1) * rounds + 1;
-      if (sh.parts.size() > 1) r.batches += sh.parts.size() - 1;
+      const uint64_t merge = sh.parts.size() > 1 ? sh.parts.size() - 1 : 0;
+      // A multilinear round's bad challenges: the relation's degree, and
+      // one more for the eq factor of the prefixed claim.
+      const uint64_t round_num = deg + (bp.kernel->selector_free() ? 0 : 1);
+      r.batches +=
+          rounds + deg * (uint64_t(sh.width) - 1) + round_num * rounds + 1;
+      r.batches += merge;
       r.batches += 2 * uint64_t(bp.kernel->bit_phase_rounds());
+      if (bp.kernel->linear_terminal()) r.batch_terminals += 2;
+      ++r.nbatches;
+      if (!r.per_round) continue;
+      if (bp.kernel->coordinate_points()) {
+        r.batch_round("batch.gamma", 1, merge, 0);
+        r.batch_round("batch.coordinate", rounds, 1, 0);
+      } else {
+        r.batch_round("batch.point", 1, rounds + merge, 0);
+      }
+      r.batch_round("batch.skip", 1, deg * (uint64_t(sh.width) - 1), 0);
+      r.batch_round("batch.round", rounds, round_num, 0);
+      if (bp.kernel->linear_terminal()) r.batch_round("batch.terminal", 1, 0, 2);
+      r.batch_round("batch.opening", 1, 1, 0);
+      r.batch_round("batch.bit", bp.kernel->bit_phase_rounds(), 2, 0);
     }
-    if (gkr_) {
+    std::stable_sort(r.batch_rounds.begin(), r.batch_rounds.end(),
+                     [](const auto &a, const auto &b) {
+                       auto rank = [](const std::string &n) {
+                         size_t i = 0;
+                         while (n != kBatchKinds[i]) ++i;
+                         return i;
+                       };
+                       return rank(a.name) < rank(b.name);
+                     });
+    if (gkr_ && d_.p_.single_hand) {
+      // The single-hand sumcheck (sumcheck/single_hand.h): every round's
+      // polynomial has degree 2 in its challenge.
+      r.gkr = 2;
+      r.layers = circ_->nl;
+      for (size_t ly = 0; ly < circ_->nl; ++ly)
+        r.gkr_rounds += circ_->l[ly].logw;
+      if (r.layers > 0) {
+        r.gkr_weights = 1;
+        r.gkr_point = r.layers > 1 ? 2 : 0;
+        r.gkr_terminal = 2;
+        r.gkr_alpha = 1;
+      }
+      if (r.gkr_rounds == 0) r.gkr = 0;
+    } else if (gkr_) {
       size_t wires = 0;
       for (const auto &layer : circ_->l) wires += layer.nw;
       const size_t m = std::max(wires, size_t(circ_->ninputs));
@@ -2121,48 +2805,235 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       r.gkr = std::max<uint64_t>(3, 2 * w);
     }
     r.combinations = uint64_t(tree_.bottom_up().size());
-    for (const auto &c : plan_.charges)
-      if (c.field == d_.field_id && c.fobj == d_.fobj)
+    // The Frobenius response runs when the layout has chain cells
+    // (TreeLayout's frobenius).
+    if (d_.p_.product_free)
+      for (int x : tree_.bottom_up()) {
+        const auto &nd = tree_.nodes[size_t(x)];
+        if (tree_.squaring_chain(x) &&
+            tree_.chain_cells(nd.degree,
+                              tree_.nodes[size_t(nd.parent)].degree) > 0)
+          r.frobenius = 1;
+      }
+    // The phases: a plain challenge's numerator; one unit for the
+    // strengthened challenges of a phase together (pair_within_unit).
+    std::map<size_t, Bound> paired, excluded;
+    for (const auto &c : plan_.charges) {
+      if (c.field != d_.field_id || c.fobj != d_.fobj) continue;
+      if (c.copies < 2) {
         r.phases[c.phase] += c.exact;
+        // A challenge drawn outside a set U has the event n / (|K| - |U|),
+        // which is at most (n + 1) / |K| when (n + 1) |U| <= |K|: with the
+        // round-by-round charges the phase lists n + 1, so that the listed
+        // numerator over |K| bounds the event exactly. (The published
+        // format lists n, as the Lean's phase error reads it.)
+        if (r.per_round && c.excluded != Bound(0)) {
+          const auto u64 = [](const Bound &b) {
+            return b > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(b);
+          };
+          if (!compiler::excluded_within_unit(
+                  compiler::field_order(d_.field()), u64(c.exact),
+                  u64(c.excluded)))
+            fail("domain " + d_.name + ": the challenge '" + c.label +
+                 "' avoids a set too large for its field");
+          r.phases[c.phase] += 1;
+        }
+      } else {
+        r.phases[c.phase] += 0;
+        paired[c.phase] = bound_add(paired[c.phase], c.exact);
+        excluded[c.phase] = std::max(excluded[c.phase], c.excluded);
+      }
+    }
+    for (const auto &[ph, n] : paired) {
+      const auto u64 = [](const Bound &b) {
+        return b > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(b);
+      };
+      if (!compiler::pair_within_unit(compiler::field_order(d_.field()),
+                                      u64(n), u64(excluded[ph])))
+        fail("domain " + d_.name + ": phase " + std::to_string(ph) +
+             "'s strengthened challenges, of numerators " + bound_str(n) +
+             " together, do not reach 1/|K| at two independent draws (the "
+             "field is too small for the second draw to square the error)");
+      r.phases[ph] += 1;
+    }
+    if (d_.link_) {
+      r.link_eta = 1;
+      if (!d_.link_->shape.exact) {
+        // count / (p - 1)^2 <= ceil(count p / (p - 1)^2) / p.
+        const Bound p = d_.link_->p;
+        const Bound den = (p - Bound(1)) * (p - Bound(1));
+        const Bound count = link::conversion_count(
+            p, d_.link_->shape.qbits, d_.link_->shape.group_bits);
+        r.link_conversion = (count * p + den - Bound(1)) / den;
+      }
+    }
+    if (link_circuit_) {
+      const Circuit<F> &c = *link_circuit_->c;
+      const size_t rounds = link_circuit_->rounds();
+      auto put = [&](const char *name, size_t count, uint64_t num,
+                     uint64_t nonzero) {
+        if (count != 0)
+          r.link_rounds.push_back(
+              typename OwnRounds::Round{name, count, Bound(num), nonzero});
+      };
+      put("link.gkr.weights", c.nl > 0 ? 1 : 0, 1, 0);
+      put("link.gkr.point", c.nl > 1 ? c.nl - 1 : 0, 2, 0);
+      put("link.gkr.round", rounds, 2, 0);
+      put("link.gkr.terminal", c.nl, 0, 2);
+      put("link.gkr.alpha", c.nl > 0 ? 1 : 0, 1, 0);
+    }
     return r;
   }
   // The largest of the domain's own rounds besides Ligero's: the masked
   // inner-product rounds, the test round's 1 and the phases' sums, as a
-  // numerator over |K|, saturated.
+  // numerator over |K| (OwnRounds::Round::bound), saturated.
   uint64_t own_round_max(const OwnRounds &r) const {
-    uint64_t m = std::max({r.batches, r.gkr, r.combinations, uint64_t(1)});
-    for (const auto &[ph, num] : r.phases)
-      m = std::max(m, num > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(num));
+    uint64_t m = 1;
+    for (const auto &x : r.rounds()) {
+      const Bound b = x.bound();
+      m = std::max(m, b > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(b));
+    }
     return m;
   }
-  // Every masked inner-product round of the domain (its batches summed, a
-  // GKR round, its packing combinations) and each phase's challenges in
-  // the domain's field meet the target the tableau C was planned at,
-  // exactly: numerator <= floor(|K| / 2^(HALF/2)), or <= GOAL_NUM at a
-  // fallback. A miss fails the compile.
+  // Whether the round X, of error NUM / |K| + NONZERO / (|K| - 1), meets the
+  // target G, compared in integers: NUM (|K| - 1) + NONZERO |K| over
+  // |K| (|K| - 1) (NUM over |K|, or NONZERO over |K| - 1, when the other is
+  // zero).
+  bool round_meets(const typename OwnRounds::Round &x,
+                   const compiler::RoundGoal &g) const {
+    using compiler::FieldOrder;
+    const FieldOrder order = compiler::field_order(d_.field());
+    auto wide = [](Bound b) {
+      FieldOrder o;
+      const Bound mask = Bound(UINT64_MAX);
+      do {
+        o.limbs.push_back(uint64_t(b & mask));
+        b = b >> 64u;
+      } while (b != Bound(0));
+      return o;
+    };
+    if (x.nonzero == 0) return g.meets(wide(x.num), order, 1);
+    const FieldOrder order1 = order.minus_one();
+    if (x.num == Bound(0))
+      return g.meets(FieldOrder::of_u64(x.nonzero), order1, 1);
+    return g.meets(wide(x.num).times(order1).plus(order.times(x.nonzero)),
+                   order.times(order1), 1);
+  }
+  // A round's error as the failures print it.
+  static std::string round_str(const typename OwnRounds::Round &x) {
+    if (x.nonzero == 0) return bound_str(x.num) + "/|K|";
+    if (x.num == Bound(0)) return std::to_string(x.nonzero) + "/(|K| - 1)";
+    return bound_str(x.num) + "/|K| + " + std::to_string(x.nonzero) +
+           "/(|K| - 1)";
+  }
+  // The target the tableau C was planned at as an exact number: a
+  // fallback's GOAL_NUM / |K|, the profile's last rung (LigeroTarget::
+  // set_num), or the half-bit rung.
+  compiler::RoundGoal planned_goal(const compiler::LigeroChoice &c) const {
+    if (c.goal_num != 0)
+      return compiler::RoundGoal{0, c.goal_num,
+                                 compiler::field_order(d_.field())};
+    if (d_.p_.target && d_.p_.target->set_num != 0) return d_.round_goal();
+    return compiler::RoundGoal{c.half, 0, {}};
+  }
+  // Whether one of the domain's own rounds misses the profile's target.
+  bool own_rounds_out_of_reach() const {
+    const compiler::RoundGoal g = d_.round_goal();
+    for (const auto &x : own_rounds().rounds())
+      if (!round_meets(x, g)) return true;
+    return false;
+  }
+  // The evaluation test's rounds between the batching and the column round
+  // of the choice C (LigeroMode::poly_evaluation; ligero_choice.h), as
+  // rounds of error NUM / |K| + NONZERO / (|K| - 1), in the protocol's
+  // order; none under another opening test:
+  //   ligero.eval.gamma   gamma with alphal, one message: 2;
+  //   ligero.eval.rho     rho: 1;
+  //   ligero.eval.round1  the first sumcheck round: 2 over |K| - 1 when its
+  //                       challenge is drawn from K without 1 (the cube
+  //                       k - t is no power of two), else 2;
+  //   ligero.eval.round   each of the other EVAL_ROUNDS - 1 rounds: 2.
+  // The list holds for the evaluation test with gamma in the witness rows'
+  // coefficients only under the argument by cases of ligero_choice.h's
+  // choose_polynomial (each round the larger of the near and the far
+  // case's charge, not their sum), which the Lean development proves;
+  // without it the sumcheck rounds would be 3 / |K|.
+  // check_own_rounds compares each with the tableau's target as it does
+  // the domain's own rounds: a round over |K| - 1 by its numerator plus one
+  // (OwnRounds::Round::bound), so every one of them is within the largest
+  // target a domain with a batch or a GKR circuit reaches, 3 / |K|.
+  std::vector<typename OwnRounds::Round> opening_rounds(
+      const compiler::LigeroChoice &c) const {
+    std::vector<typename OwnRounds::Round> out;
+    if (c.masking != LigeroMasking::kPolynomial || !c.evaluation) return out;
+    out.push_back({"ligero.eval.gamma", 1, Bound(2), 0});
+    out.push_back({"ligero.eval.rho", 1, Bound(1), 0});
+    if (c.eval_rounds > 0)
+      out.push_back({"ligero.eval.round1", 1,
+                     Bound(c.eval_first_restricted ? 0 : 2),
+                     uint64_t(c.eval_first_restricted ? 2 : 0)});
+    if (c.eval_rounds > 1)
+      out.push_back({"ligero.eval.round", c.eval_rounds - 1, Bound(2), 0});
+    return out;
+  }
+  // Every round of the domain besides Ligero's (OwnRounds::rounds: its
+  // batches summed or round by round, a GKR round and, with the single-hand
+  // sumcheck, its points and terminals, its packing combinations, the
+  // Frobenius response, each phase's challenges in the domain's field)
+  // meets the target the tableau C was planned at (planned_goal), compared
+  // exactly (round_meets): a round of NUM bad challenges over |K| meets the
+  // half-bit rung 2^-(HALF / 2) when NUM^2 2^HALF <= |K|^2, one of NONZERO
+  // over |K| - 1 when NONZERO^2 2^HALF <= (|K| - 1)^2, and either meets the
+  // last rung n / (M - 1) when its numerator times M - 1 is at most n
+  // times its challenge set. A miss fails the compile, naming the round.
+  // With the selector-free claim a multilinear round of a batch of degree 2
+  // has 2 bad challenges, and the terminals' 2 / (|K| - 1) are then the
+  // largest rounds of a domain with a batch or a GKR circuit: the last
+  // half-bit rung such a domain reaches is the largest with 2^-(HALF / 2)
+  // >= 2 / (|K| - 1), and the last rung of the ladder is 2 over the
+  // challenge set.
+  // Under a round target the compiler meets by strengthening
+  // (round_budget), every choice above took its strongest form when none
+  // met the target (kernel_width, batch_coordinate_points; the challenges'
+  // pass fails on its own), so the largest round left is the domain's
+  // smallest reachable error, which the failure names.
+  // The evaluation test's rounds between the batching and the columns
+  // (opening_rounds) are compared the same way, after the domain's own: a
+  // miss fails the compile, naming the round.
   void check_own_rounds(const compiler::LigeroChoice &c) const {
     const auto order = compiler::field_order(d_.field());
-    const size_t half = c.half;
-    const uint64_t budget =
-        c.goal_num != 0 ? c.goal_num : compiler::power_budget(order, half, 1);
-    const OwnRounds r = own_rounds();
+    const compiler::RoundGoal g = planned_goal(c);
+    const uint64_t budget = g.budget(order);
     const std::string goal =
-        c.goal_num != 0 ? std::to_string(c.goal_num) + "/|K|"
-                        : "2^-" + std::to_string(half / 2) +
-                              (half % 2 ? ".5" : "");
-    auto need = [&](const char *what, uint64_t num) {
-      if (num > budget)
-        fail("domain " + d_.name + ": its " + what + " round, " +
-             std::to_string(num) + "/|K|, exceeds the Ligero target " + goal +
-             " (each round is charged on its own)");
-    };
-    need("batches", r.batches);
-    need("GKR", r.gkr);
-    need("packing combinations", r.combinations);
-    for (const auto &[ph, num] : r.phases)
-      if (num > Bound(budget))
-        fail("domain " + d_.name + ": phase " + std::to_string(ph) +
-             "'s challenges in its field exceed the Ligero target " + goal);
+        c.goal_num != 0 ? std::to_string(c.goal_num) + "/|K|" : g.str();
+    for (const auto &x : own_rounds().rounds()) {
+      if (round_meets(x, g)) continue;
+      const std::string name =
+          x.name == "batches" ? "batches"
+          : x.name == "gkr.round" ? "GKR"
+          : x.name == "combinations" ? "packing combinations"
+                                     : x.name;
+      if (x.name.rfind("phase", 0) == 0)
+        fail("domain " + d_.name + ": phase " + x.name.substr(5) +
+             "'s challenges in its field, " + round_str(x) +
+             ", exceed the Ligero target " + goal);
+      fail("domain " + d_.name + ": its " + name + " round, " +
+           round_str(x) + ", exceeds the Ligero target " + goal +
+           " (each round is charged on its own)" +
+           (round_budget()
+                ? "; the target's numerator is " + std::to_string(budget) +
+                      "/|K| and no strengthening of the round is left under "
+                      "the domain's strengthening policy (" + policy_str() +
+                      "): the domain's smallest reachable per-round error is " +
+                      std::to_string(own_round_max(own_rounds())) + "/|K|"
+                : std::string()));
+    }
+    for (const auto &x : opening_rounds(c)) {
+      if (round_meets(x, g)) continue;
+      fail("domain " + d_.name + ": the evaluation test's round " + x.name +
+           ", " + round_str(x) + ", exceeds the Ligero target " + goal +
+           " (each round is charged on its own)");
+    }
   }
   // The Ligero parameters of the domain under its profile's target: over
   // the profile's block grid and the low-degree repetitions rho in {1, 2,
@@ -2182,16 +3053,414 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // then the rho of the smallest prediction.
   static constexpr double kLdtRepsSaving = 0.05;
   static constexpr size_t kMaxLdtReps = 3;
+  // The polynomial opening test's parameters (DomainProfile::
+  // polynomial_test) under the profile's target.
+  //
+  // Candidates: over the inverse rates r from the profile's rate to its
+  // rate_max (the profile's rate alone when rate_max is no larger or
+  // block_enc is fixed) and the profile's block grid at r, the tableau
+  // (N, k) that a grid's block_enc names at r (compiler::tableau_of; the
+  // test's rows are k + N long), with the parameters of
+  // compiler::choose_polynomial at rho repetitions of the batching round
+  // (every round of which meets the target on its own).
+  //
+  // A candidate's bytes are LigeroParam's estimate for the committed size
+  // of the tree's layout at the candidate's row width, with the subfield
+  // rows' opened entries at the subfield's width and the others at the
+  // field's. Its cells are its committed rows times the cells its encoder
+  // computes per row (compiler::encoded_cells): the prover's work in the
+  // commitment.
+  //
+  // The choice at rho repetitions:
+  //   1. the reference is the choice at the profile's rate: among that
+  //      rate's candidates whose bytes are within 1% of the least
+  //      (kShortRowMargin), the one of the fewest cells (the prover encodes
+  //      and hashes fewer cells for bytes the prediction cannot tell
+  //      apart);
+  //   2. a candidate is admitted when its cells are at most work_percent /
+  //      100 times the reference's, or its bytes at most 1 - saving_percent
+  //      / 100 times the reference's (the prover-work guard; the reference
+  //      is admitted); and, when it has more cells than the reference, only
+  //      if the fraction of the reference's bytes it saves is at least
+  //      saving_per_work_percent / 100 times the fraction of cells it adds
+  //      (the exchange rate of bytes for prover work);
+  //   3. among the admitted candidates whose bytes are within 1% of the
+  //      least admitted bytes, the one of the fewest cells.
+  // Candidates are evaluated in the order of their bytes at lower bounds on
+  // t (the column round at the least cutoff, 2k) and on the batching degree
+  // (0), until that bound cannot be within the margin; a candidate whose
+  // bounds on bytes and cells rule out its admission is not evaluated.
+  // rho = 1 unless rho = 2 predicts a proof more than 5% smaller
+  // (kLdtRepsSaving) or rho = 1 has no parameters.
+  //
+  // The evaluation test (DomainProfile::evaluation_test): the same search
+  // over the evaluation test's tableaus (one repetition;
+  // compiler::choose_polynomial's EVALUATION), under the same guard against
+  // the same reference (the choice at the profile's rate without the
+  // evaluation test).
+  //
+  // Under a forced rate (CompileOptions::tableau_rate, a measurement) the
+  // candidates are that rate's and the choice is step 1's.
+  static constexpr size_t kMaxBatchReps = 2;
+  static constexpr double kShortRowMargin = 0.01;
+  // A candidate of the search with its predicted bytes and its cells.
+  struct PolynomialCandidate {
+    compiler::LigeroChoice choice;
+    size_t rate = 0;
+    uint64_t bytes = 0, cells = 0;
+    size_t rows = 0;
+  };
+  // One line per inverse rate of the search, when the environment variable
+  // GH_TABLEAU_FRONTIER is set: step 1's choice among that rate's
+  // candidates, with the reference's bytes and cells, whether the guard
+  // admits it and whether it is the domain's choice.
+  void print_frontier(size_t reps, const PolynomialCandidate &c,
+                      const PolynomialCandidate &ref, bool admitted,
+                      bool chosen) const {
+    std::fprintf(stderr,
+                 "GH_TABLEAU_FRONTIER domain=%s field=%s reps=%zu "
+                 "eval=%d rate=%zu "
+                 "N=%zu k=%zu t=%zu s=%zu cutoff=%zu rows=%zu bytes=%llu "
+                 "cells=%llu ref_bytes=%llu ref_cells=%llu admitted=%d "
+                 "chosen=%d\n",
+                 d_.name.c_str(), d_.p_.field_name.c_str(), reps,
+                 c.choice.evaluation ? 1 : 0, c.rate,
+                 c.choice.N, c.choice.k, c.choice.t, c.choice.s, c.choice.A,
+                 c.rows, (unsigned long long)c.bytes,
+                 (unsigned long long)c.cells, (unsigned long long)ref.bytes,
+                 (unsigned long long)ref.cells, admitted ? 1 : 0,
+                 chosen ? 1 : 0);
+  }
+  compiler::LigeroChoice choose_tableau_polynomial(const TreeInputs &ti) const {
+    const F &f = d_.field();
+    const auto order = compiler::field_order(f);
+    const compiler::LigeroTarget target = *d_.p_.target;
+    const TreeLayout<F> unaligned(f, tree_, ti, circ_->ninputs, circ_->npub_in,
+                                  gkr_pads(), 0, d_.p_.unpacked_s0,
+                                  d_.p_.product_free);
+    const size_t nq = layer_products() +
+                      (unaligned.frobenius() ? 0 : unaligned.nquad) +
+                      circ_->input_products.size();
+    const bool packed = !tree_.nodes[0].children.empty();
+    const size_t sub_cells = unaligned.prefix + unaligned.nflat;
+    // The inverse rates searched.
+    const auto &rate_by_domain = plan_.options.domain_tableau_rate;
+    const auto own_rate = rate_by_domain.find(d_.name);
+    const size_t forced_rate = own_rate != rate_by_domain.end()
+                                   ? own_rate->second
+                                   : plan_.options.tableau_rate;
+    const size_t rate_lo = forced_rate != 0 ? forced_rate : d_.p_.rate;
+    const size_t rate_hi =
+        forced_rate != 0 || d_.p_.block_enc_fixed != 0
+            ? rate_lo
+            : std::max(rate_lo, d_.p_.rate_max);
+    const bool frontier = std::getenv("GH_TABLEAU_FRONTIER") != nullptr;
+    // The predicted bytes, the committed rows and the cells of the tableau
+    // (N, k) at T opened columns, the batching degree S and REPS
+    // repetitions; none when it has no layout.
+    struct Size {
+      uint64_t bytes, cells;
+      size_t rows;
+    };
+    // TEST names the opening test of a candidate: kFirst the polynomial
+    // test, kEval the evaluation test (sigma, two coefficients per sumcheck
+    // round and E in place of Z).  A T at which the evaluation test's cube
+    // k - t is one more than a power of two is sized at T + 1, as
+    // choose_polynomial takes it (a lower bound on t stays one: the least
+    // admitted t at or above it is no smaller).
+    enum : int { kFirst = 0, kEval = 2 };
+    // The denominator of a rational target GOAL_NUM / *GOAL_DEN (the last
+    // rung); null: GOAL_NUM is over |K| (a fallback), or the target is a
+    // half-bit rung.
+    const compiler::FieldOrder *goal_den = nullptr;
+    auto size_of = [&](size_t N, size_t k, size_t t, size_t s, size_t reps,
+                       int test) -> std::optional<Size> {
+      if (test == kEval && k >= t + 3 && ((k - t - 1) & (k - t - 2)) == 0)
+        ++t;
+      if (k <= t) return std::nullopt;
+      const size_t w = k - t;
+      const size_t prefix_padded = (sub_cells + w - 1) / w * w;
+      const size_t nw =
+          packed ? unaligned.nw - sub_cells + prefix_padded : unaligned.nw;
+      LigeroMode mode{true, LigeroMasking::kPolynomial, reps, k, s};
+      mode.salt_bytes = d_.p_.leaf_salt_bytes;
+      mode.poly_evaluation = test == kEval;
+      LigeroParam<F, Hash> p(typename LigeroParam<F, Hash>::LayoutOnly{}, nw,
+                             nq, d_.p_.rate, t, mode);
+      const size_t sz = p.layout(k + N);
+      if (sz == SIZE_MAX) return std::nullopt;
+      // The rows whose opened entries are sent (the rows fstar and u, R
+      // under the evaluation test, are computed by the verifier).
+      const uint64_t sent = p.sent_rows();
+      const uint64_t sub_rows = packed ? prefix_padded / w : 0;
+      const uint64_t all_sub = sent * t * F::kSubFieldBytes;
+      const uint64_t exact = uint64_t(t) * (sub_rows * F::kSubFieldBytes +
+                                            (sent - sub_rows) * F::kBytes);
+      return Size{uint64_t(sz) - all_sub + exact,
+                  uint64_t(p.nrow) *
+                      compiler::encoded_cells(d_.p_.block_grid, k + N),
+                  p.nrow};
+    };
+    // The search over the tableaus of the polynomial test (OWN_TEST kFirst)
+    // or of the evaluation test (kEval): its choice and its predicted
+    // bytes.
+    auto search = [&](size_t half, uint64_t goal_num, const int own_test)
+        -> std::pair<std::optional<compiler::LigeroChoice>, uint64_t> {
+      const bool eval = own_test == kEval;
+      // The least t at which (2k - 1)_t / (N)_t meets the target: the
+      // column round is at least that at any cutoff (a >= 2k), so no
+      // parameters at (N, k) open fewer. The target is widened by 2^-30
+      // for the long double's rounding.
+      // Under the evaluation test the cutoff is at least k + 1, and the
+      // bound is (k)_t / (N)_t.
+      auto t_lower = [&](size_t N, size_t k, int test) -> size_t {
+        const long double goal =
+            (goal_num != 0
+                 ? (long double)goal_num *
+                       std::exp2l(-(long double)(goal_den != nullptr
+                                                     ? goal_den->log2()
+                                                     : order.log2()))
+                 : std::exp2l(-(long double)half / 2)) *
+            (1 + std::ldexp((long double)1, -30));
+        const size_t top = test == kEval ? k + 1 : 2 * k;
+        long double r = 1;
+        for (size_t t = 1; t <= k && t <= N; ++t) {
+          r *= (long double)(top - t) / (N - (t - 1));
+          if (r <= goal) return t;
+        }
+        return k;
+      };
+      // A tableau with the lower bounds on its bytes and its cells.
+      struct Cand {
+        uint64_t bound, cells_bound;
+        size_t rate, N, k;
+      };
+      // The grid's tableaus at the inverse rate RATE.
+      auto cands_at = [&](size_t rate, size_t reps, int sec) {
+        std::vector<Cand> cands;
+        const std::vector<size_t> grid =
+            d_.p_.block_enc_fixed != 0
+                ? std::vector<size_t>{d_.p_.block_enc_fixed}
+                : compiler::block_candidates(d_.p_.block_grid, rate,
+                                             d_.p_.max_block_enc);
+        for (size_t e : grid) {
+          const auto nk = compiler::tableau_of(e, rate);
+          if (!nk) continue;
+          const auto [N, k] = *nk;
+          if (N < 2 * k) continue;
+          const auto b = size_of(N, k, t_lower(N, k, sec), 0, reps, sec);
+          if (b) cands.push_back({b->bytes, b->cells, rate, N, k});
+        }
+        return cands;
+      };
+      // Among CANDS, in the order of their bounds: the admitted candidates
+      // (ADMIT, given the bounds on a candidate's bytes and cells whether
+      // it can be admitted, and given its bytes and cells whether it is)
+      // whose bytes are within the margin of the least admitted bytes, and
+      // of those the one of the fewest cells, then the fewest bytes, then
+      // the lowest rate and the shortest row.
+      auto pick = [&](std::vector<Cand> cands, size_t reps, int sec,
+                      const std::function<bool(uint64_t, uint64_t)> &admit)
+          -> std::optional<PolynomialCandidate> {
+        std::stable_sort(
+            cands.begin(), cands.end(),
+            [](const Cand &a, const Cand &b) { return a.bound < b.bound; });
+        std::vector<PolynomialCandidate> solved;
+        uint64_t least = UINT64_MAX;
+        auto within = [&](uint64_t b) {
+          return least == UINT64_MAX ||
+                 double(b) <= (1 + kShortRowMargin) * double(least);
+        };
+        for (const Cand &c : cands) {
+          if (!within(c.bound)) break;
+          if (!admit(c.bound, c.cells_bound)) continue;
+          const auto lc = compiler::choose_polynomial(
+              c.N, c.k, order, half, subfield_rows(), nq > 0, reps, goal_num,
+              sec == kEval, goal_den);
+          if (!lc) continue;
+          const auto sz = size_of(c.N, c.k, lc->t, lc->s, reps, sec);
+          if (!sz || !admit(sz->bytes, sz->cells)) continue;
+          solved.push_back({*lc, c.rate, sz->bytes, sz->cells, sz->rows});
+          least = std::min(least, sz->bytes);
+        }
+        std::optional<PolynomialCandidate> best;
+        for (const PolynomialCandidate &x : solved) {
+          if (!within(x.bytes)) continue;
+          const auto key = [](const PolynomialCandidate &y) {
+            return std::make_tuple(y.cells, y.bytes, y.rate,
+                                   y.choice.N + y.choice.k);
+          };
+          if (!best || key(x) < key(*best)) best = x;
+        }
+        return best;
+      };
+      const auto any = [](uint64_t, uint64_t) { return true; };
+      auto best_at = [&](size_t reps)
+          -> std::pair<std::optional<compiler::LigeroChoice>, uint64_t> {
+        // 1. The reference: the choice at the profile's rate under the
+        // polynomial test, for either test, so that the guard bounds the
+        // prover's work against one tableau. Without a rate search the
+        // test's own choice at the profile's rate.
+        const auto ref =
+            pick(cands_at(rate_lo, reps, kFirst), reps, kFirst, any);
+        std::optional<PolynomialCandidate> best =
+            eval ? pick(cands_at(rate_lo, reps, own_test), reps, own_test,
+                          any)
+                   : ref;
+        // 2 and 3. The guard and the choice over every rate. Without a
+        // reference (the profile's rate has no parameters) every candidate
+        // is admitted.
+        const double work = double(d_.p_.work_percent) / 100;
+        const double saving = 1 - double(d_.p_.saving_percent) / 100;
+        // Given lower bounds on a candidate's bytes and cells, a refusal
+        // stands for the candidate: fewer bytes and fewer cells only help.
+        const double rate = double(d_.p_.saving_per_work_percent) / 100;
+        auto admit = [&](uint64_t bytes, uint64_t cells) {
+          if (!ref || cells <= ref->cells) return true;
+          if (!(double(cells) <= work * double(ref->cells) ||
+                double(bytes) <= saving * double(ref->bytes)))
+            return false;
+          const double saved =
+              (double(ref->bytes) - double(bytes)) / double(ref->bytes);
+          const double added =
+              (double(cells) - double(ref->cells)) / double(ref->cells);
+          return saved >= rate * added;
+        };
+        if (rate_hi > rate_lo) {
+          std::vector<Cand> all;
+          for (size_t rate = rate_lo; rate <= rate_hi; ++rate) {
+            const auto at = cands_at(rate, reps, own_test);
+            all.insert(all.end(), at.begin(), at.end());
+          }
+          best = pick(std::move(all), reps, own_test, admit);
+          // The reference is admitted, so the polynomial test's search has
+          // a choice whenever the reference exists; the evaluation test's
+          // may have none (every tableau refused by the guard).
+          if (!best && !eval) best = ref;
+        }
+        if (frontier && best) {
+          for (size_t rate = rate_lo; rate <= rate_hi; ++rate) {
+            const auto at =
+                pick(cands_at(rate, reps, own_test), reps, own_test, any);
+            if (!at) continue;
+            const bool chosen = at->choice.N == best->choice.N &&
+                                at->choice.k == best->choice.k;
+            print_frontier(reps, *at, ref ? *ref : *best,
+                           admit(at->bytes, at->cells), chosen);
+          }
+          print_frontier(reps, *best, ref ? *ref : *best, true, true);
+        }
+        if (!best) return {std::nullopt, UINT64_MAX};
+        return {best->choice, best->bytes};
+      };
+      std::optional<compiler::LigeroChoice> best;
+      uint64_t best_bytes = UINT64_MAX;
+      uint64_t base_bytes = UINT64_MAX;
+      // Forced repetitions (CompileOptions), as in choose_tableau.
+      const auto &by_domain = plan_.options.domain_ldt_reps;
+      const auto own = by_domain.find(d_.name);
+      const size_t forced =
+          own != by_domain.end() ? own->second : plan_.options.ldt_reps;
+      // The evaluation test has one repetition.
+      for (size_t reps = 1; reps <= (eval ? 1 : kMaxBatchReps); ++reps) {
+        if (forced != 0 && reps != forced) continue;
+        const auto [lc, b] = best_at(reps);
+        if (!lc) continue;
+        if (reps == 1) base_bytes = b;
+        const bool saves =
+            best && double(b) < (1 - kLdtRepsSaving) * double(base_bytes) &&
+            b < best_bytes;
+        if (!best || saves) {
+          best = lc;
+          best_bytes = b;
+        }
+      }
+      if (best) best->half = half;
+      return {best, best_bytes};
+    };
+    // The target as an exact number; at the last rung (LigeroTarget::
+    // set_num) the tableau is planned at the rational itself, and HALF is
+    // the half-bit rung below it.
+    const compiler::RoundGoal tg = d_.round_goal();
+    const bool last_rung = target.set_num != 0;
+    const size_t half = tg.half;
+    if (last_rung) goal_den = &tg.den;
+    // The fallback, as in choose_tableau.
+    const uint64_t own = own_round_max(own_rounds());
+    const bool out_of_reach = own_rounds_out_of_reach();
+    const bool fallback = out_of_reach && target.own_round_fallback;
+    // The search's rational target: the last rung's numerator, or a
+    // fallback's over |K|.
+    const uint64_t goal_arg = last_rung ? tg.num : fallback ? own : 0;
+    // The evaluation test (DomainProfile::evaluation_test, the V2
+    // parameters' opening test; CompileOptions::evaluation_test forces
+    // either test, 1 without and 2 with): the domain takes the evaluation
+    // test's choice, under the same guard against the same reference; a
+    // domain with products, or with no tableau that the test's layout
+    // admits (the cube k - t a
+    // power of two or at least 2^(nu - 1) + 2), fails to compile.  The
+    // layout itself checks the cube again (LigeroParam::check_evaluation).
+    const size_t forced_eval = plan_.options.evaluation_test;
+    if (forced_eval == 2 || (forced_eval == 0 && d_.p_.evaluation_test)) {
+      if (nq > 0)
+        fail("domain " + d_.name + ": the evaluation test needs a commitment "
+             "without product constraints (" + std::to_string(nq) + ")");
+      auto [ev, ev_bytes] = search(half, goal_arg, kEval);
+      if (frontier)
+        std::fprintf(stderr,
+                     "GH_TABLEAU_MODE domain=%s field=%s eval_bytes=%llu\n",
+                     d_.name.c_str(), d_.p_.field_name.c_str(),
+                     (unsigned long long)(ev ? ev_bytes : 0));
+      // The solver asks 2 / (|K| - 1) of every tableau (the first round's
+      // challenge from K without 1): a target below it admits none, and
+      // the failure names that round.
+      const compiler::RoundGoal planned =
+          fallback ? compiler::RoundGoal{0, own, order} : tg;
+      if (!ev && !planned.meets(compiler::FieldOrder::of_u64(2),
+                                order.minus_one(), 1))
+        fail("domain " + d_.name + ": the evaluation test's round "
+             "ligero.eval.round1, 2/(|K| - 1), exceeds the Ligero target " +
+             (fallback ? std::to_string(own) + "/|K|" : tg.str()) +
+             ": the target's numerator is " +
+             std::to_string(planned.budget(order)) + "/|K| and the test's "
+             "smallest reachable per-round error is 2/(|K| - 1)");
+      if (!ev)
+        fail("domain " + d_.name + ": no tableau on its block grid meets the "
+             "Ligero target with the evaluation test (cutoff k + 2s + 1, "
+             "the cube k - t a power of two or at least 2^(nu - 1) + 2)");
+      ev->fallback = fallback;
+      ev->goal_num = fallback ? own : 0;
+      ev->ip_bits = double(order.log2()) - std::log2(double(own));
+      return *ev;
+    }
+    if (last_rung)
+      fail("domain " + d_.name + ": the target " + tg.str() +
+           " is planned with the evaluation test alone");
+    auto [best, best_bytes] = search(half, fallback ? own : 0, kFirst);
+    if (!best)
+      fail("domain " + d_.name + ": no tableau on its block grid meets the " +
+           "Ligero target 2^-" + std::to_string(half / 2) +
+           (half % 2 ? ".5" : "") +
+           (fallback ? " or its fallback " + std::to_string(own) + "/|K|"
+                     : std::string()) +
+           " with the polynomial opening test");
+    best->fallback = fallback;
+    best->goal_num = fallback ? own : 0;
+    best->ip_bits = double(order.log2()) - std::log2(double(own));
+    return *best;
+  }
   compiler::LigeroChoice choose_tableau(const TreeInputs &ti) const {
+    if (polynomial_test()) return choose_tableau_polynomial(ti);
     const F &f = d_.field();
     const auto order = compiler::field_order(f);
     const compiler::LigeroTarget target = *d_.p_.target;
     const size_t rate = d_.p_.rate;
-    const size_t gkr_pads = ZkCommon<F>::pad_size(*circ_);
     const TreeLayout<F> unaligned(f, tree_, ti, circ_->ninputs, circ_->npub_in,
-                                  gkr_pads, 0, d_.p_.unpacked_s0);
-    const size_t nq =
-        circ_->nl + unaligned.nquad + circ_->input_products.size();
+                                  gkr_pads(), 0, d_.p_.unpacked_s0,
+                                  d_.p_.product_free);
+    const size_t nq = layer_products() +
+                      (unaligned.frobenius() ? 0 : unaligned.nquad) +
+                      circ_->input_products.size();
     const bool packed = !tree_.nodes[0].children.empty();
     const size_t sub_cells = unaligned.prefix + unaligned.nflat;
     // The predicted bytes of block_enc E at T opened columns, MASKING and
@@ -2317,18 +3586,19 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       if (best) best->half = half;
       return best;
     };
+    if (target.set_num != 0)
+      fail("domain " + d_.name + ": the target " + d_.round_goal().str() +
+           " is planned with the evaluation test alone");
     const size_t half = compiler::target_half(target);
-    // The fallback: a domain at
-    // the
-    // classical target 2^-113.5 one of whose own rounds besides Ligero's
+    // The fallback: a domain at a target with the fallback (the classical
+    // target 2^-113.5) one of whose own rounds besides Ligero's
     // (own_round_max: its masked inner-product rounds, the test round, and
     // per phase the challenges drawn in its field) exceeds it is planned
     // at the largest of them, OWN/|K|, its field-limited ceiling: no round
     // of the domain is then above that round.
     const uint64_t own = own_round_max(own_rounds());
     const bool out_of_reach = own > compiler::power_budget(order, half, 1);
-    const bool fallback =
-        out_of_reach && target == compiler::LigeroTarget::kClassical;
+    const bool fallback = out_of_reach && target.own_round_fallback;
     auto best = search(half, fallback ? own : 0);
     if (!best)
       fail("domain " + d_.name + ": no tableau on its block grid meets the " +
@@ -2352,7 +3622,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     rel.monomials = {{d_.field().one(), m}};
     for (unsigned j = 0; j < k; ++j)
       rel.monomials.push_back({d_.field().one(), {j}});
-    const MaskedFieldSkip<F> sk(d_.field(), rel, n, width);
+    const MaskedFieldSkip<F> sk(d_.field(), rel, n, width,
+                                d_.p_.product_free);
     return double(sk.message_elts() * F::kBytes) +
            double(sk.layout.count) * coord_bytes();
   }
@@ -2562,6 +3833,75 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     return Q.mkcircuit_size(/*nc=*/1);
   }
 
+  // The domain's circuit inputs of the Bit value ID, coordinate by
+  // coordinate, appended to OUT: a cell's, a bit view's, or through a
+  // wiring its sources'. A value with no inputs of its own (an expression,
+  // a public value, a zero coordinate) is a CompileError.
+  void inputs_of(size_t id, std::vector<size_t> &out) const {
+    const Node &n = nodes()[id];
+    if (auto it = cells_.find(id); it != cells_.end()) {
+      for (size_t j = 0; j < n.n; ++j) out.push_back(it->second + j);
+      return;
+    }
+    if (auto it = view_at_.find(id); it != view_at_.end()) {
+      for (size_t j = 0; j < n.n; ++j) out.push_back(it->second + j);
+      return;
+    }
+    if (const auto *src = d_.view_sources(id)) {
+      std::map<size_t, std::vector<size_t>> part;
+      for (const auto &[node, k] : *src) {
+        if (node == kZeroCoordinate)
+          fail("domain " + d_.name + ": the link in the exponent reads '" +
+               n.name + "', which has a constant coordinate");
+        auto it = part.find(node);
+        if (it == part.end()) {
+          it = part.emplace(node, std::vector<size_t>{}).first;
+          inputs_of(node, it->second);
+        }
+        out.push_back(it->second.at(k));
+      }
+      return;
+    }
+    fail("domain " + d_.name + ": the link in the exponent reads '" + n.name +
+         "', which has no committed bits of its own (a cell, a bit view or a "
+         "wiring of them)");
+  }
+  // The link's circuit (LinkCircuit) of the domain's LinkTree: the product
+  // trees over the public values and the domain's bits, its id under the
+  // protocol hash, its index, the domain's circuit input behind each of its
+  // private inputs, and its pad count.
+  std::unique_ptr<LinkCircuit> build_link_circuit() const {
+    const LinkTree<F> &lt = *d_.link_tree_;
+    const link::Shape &sh = lt.shape;
+    auto k = std::make_unique<LinkCircuit>();
+    QuadCircuit<F> q(d_.field());
+    const typename D::Backend cbk(&q);
+    const CLogic lc(&cbk, d_.field());
+    Wires pub(sh.publics()), x(sh.shared), mask(sh.mask_total()),
+        pad(sh.pad_bits());
+    for (auto &w : pub) w = lc.eltw_input();
+    q.private_input();
+    q.begin_full_field();
+    for (auto &w : x) w = lc.eltw_input();
+    for (auto &w : mask) w = lc.eltw_input();
+    for (auto &w : pad) w = lc.eltw_input();
+    link::link_tree(lc, sh, x, mask, pad, pub, lt.qc);
+    k->c = q.template mkcircuit<Hash>(1);
+    check(k->c->npub_in == 1 + sh.publics() &&
+              k->c->ninputs == k->c->npub_in + sh.shared + sh.mask_total() +
+                                   sh.pad_bits(),
+          "the link circuit's inputs");
+    k->ix = SingleHand<F>::index(*k->c, d_.field());
+    std::vector<size_t> in;
+    for (size_t id : lt.x) inputs_of(id, in);
+    check(in.size() == sh.shared, "the link's shared bits");
+    for (size_t id : {lt.mask, lt.otp}) inputs_of(id, in);
+    k->input.assign(k->c->npub_in, 0);
+    k->input.insert(k->input.end(), in.begin(), in.end());
+    check(k->input.size() == k->c->ninputs, "the link circuit's input map");
+    k->pads = SingleHand<F>::pad_size(*k->c);
+    return k;
+  }
   // The kernel of batch group G: its operand map from the predicates'
   // views, after the cells are laid out (a Bit cell's source is its place
   // in the packed run).
@@ -2569,8 +3909,19 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     std::vector<BatchSpace> spaces;
     auto ops = group_operands(d_.field(), g, false, spaces);
     group_spaces_.push_back(spaces);
-    return std::make_shared<BatchKernel<F, Hash>>(
-        d_.field(), std::move(ops), kernel_width(g.width), d_.p_.bit_phase);
+    auto kernel = std::make_shared<BatchKernel<F, Hash>>(
+        d_.field(), std::move(ops), kernel_width(g.width, g.degree),
+        d_.p_.bit_phase, d_.p_.product_free);
+    set_point_form(*kernel);
+    return kernel;
+  }
+  // KERNEL's zerocheck point by coordinates when the round target asks for
+  // it (batch_coordinate_points), and its verifier's claim in the profile's
+  // form (DomainProfile::selector_free).
+  void set_point_form(BatchKernel<F, Hash> &kernel) const {
+    kernel.set_coordinate_points(batch_coordinate_points(
+        kernel.shape().rounds, kernel.relations()));
+    kernel.set_selector_free(d_.p_.selector_free);
   }
   // The work of one proof of group G as the placement rule weighs it
   // (op_counts.h): its kernel over CountingField<F>, its operand map built
@@ -2622,7 +3973,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       const std::string e = merged_batch_error(parts);
       if (!e.empty()) fail("merged batch '" + g.name + "': " + e);
       return std::make_shared<MergedOperands<G>>(
-          fg, std::move(parts), kernel_width(g.width), std::move(counts));
+          fg, std::move(parts), kernel_width(g.width, g.degree),
+          std::move(counts));
     }
     const std::vector<Node> &N = nodes();
     const F &f = d_.field();
@@ -2820,7 +4172,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
             mg = std::make_shared<BitViewMap<G, W>>(fg, *map);
           return std::shared_ptr<const BatchOperands<G>>(
               std::make_shared<ViewBitOperands<G, W>>(fg, rg, std::move(mg),
-                                                      kernel_width(g.width)));
+                                                      kernel_width(
+                                                          g.width, g.degree)));
         };
         if (g.word_degree == 16)
           ops = make(std::integral_constant<size_t, 16>{});
@@ -2986,6 +4339,16 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         put_u64(out, x);
       for (double x : {c.ip_bits, c.commit, c.test, c.column})
         compiler::put_f64(out, x);
+      // The polynomial opening test's batching degree.
+      if (c.masking == LigeroMasking::kPolynomial) {
+        put_u64(out, c.s);
+        // 0 the polynomial test, 2 the evaluation test (1 is no test).
+        put_u64(out, c.evaluation ? 2 : 0);
+        if (c.evaluation) {
+          put_u64(out, c.eval_rounds);
+          put_u64(out, c.eval_first_restricted ? 1 : 0);
+        }
+      }
     }
     return out;
   }
@@ -3162,7 +4525,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       c.k = r.u64();
       c.t = r.u64();
       const uint64_t m = r.u64();
-      if (m > uint64_t(LigeroMasking::kSplit)) r.fail();
+      if (m > uint64_t(LigeroMasking::kPolynomial)) r.fail();
       c.masking = LigeroMasking(m);
       c.reps = r.u64();
       c.half = r.u64();
@@ -3180,6 +4543,16 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       c.commit = r.f64();
       c.test = r.f64();
       c.column = r.f64();
+      if (c.masking == LigeroMasking::kPolynomial) {
+        c.s = r.u64();
+        const uint64_t test = r.u64();
+        if (test != 0 && test != 2) r.fail();
+        c.evaluation = test == 2;
+        if (c.evaluation) {
+          c.eval_rounds = r.u64();
+          c.eval_first_restricted = r.u64() != 0;
+        }
+      }
       d.lig = c;
     }
     if (!r.done()) return std::nullopt;
@@ -3304,6 +4677,12 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   std::vector<std::pair<size_t, size_t>> sched_packed_;
   std::vector<Slot> slots_;
   std::map<size_t, size_t> cells_;  // node id -> first circuit input
+  // A link's uncommitted inputs (LinkSpec::inputs): node id -> first
+  // circuit input, in [link_begin_, link_begin_ + link_n_).
+  std::map<size_t, size_t> link_cells_;
+  size_t link_begin_ = 0, link_n_ = 0;
+  // The link's circuit on its binary domain (link_circuit()).
+  std::unique_ptr<LinkCircuit> link_circuit_;
   std::map<std::pair<size_t, bool>, Wires> pub_wires_;
   std::map<size_t, Wires> cell_wires_;
   std::set<size_t> views_read_;          // bit views a circuit reads
@@ -3461,6 +4840,9 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
   std::map<size_t, bool> readable_at;
   std::function<bool(size_t)> readable = [&](size_t id) -> bool {
     if (d_.circuit_only(id) || N[id].type.base == Base::kBytes) return false;
+    // A link's uncommitted inputs have no cell: a predicate that reads one
+    // has no affine row and goes to the circuit.
+    if (d_.link_ && d_.link_->is_input(id)) return false;
     if (!((N[id].kind == Kind::kDerived || plan_.bound.count(id)) &&
           N[id].domain == d_.index))
       return true;
@@ -3733,8 +5115,10 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
       depth = std::max(depth, l);
       if (!tris[k]) cg.triple_not = "not a b - c on full-field cells";
     }
+    if (d_.p_.product_free && cg.triple_not.empty())
+      cg.triple_not = kProductFree;
     cg.bytes_circuit = circuit_bytes(depth, cg.circuit_terms);
-    cg.bytes_triple = 3 * double(cg.n) * coord_bytes();
+    cg.bytes_triple = triple_coords() * double(cg.n) * coord_bytes();
     // Only an admissible triple's cost reads the provisional tableau.
     if (cg.triple_not.empty()) {
       cg.triple_rows = triple_rows(cg.n);
@@ -3962,6 +5346,10 @@ void CompiledDomain<F, RSF, S>::build() {
              d_.name);
       continue;
     }
+    // A link's uncommitted inputs (allocated below, among the public
+    // inputs): no cell, and no Boolean check here (the binary domain
+    // commits them as bits).
+    if (d_.link_ && d_.link_->is_input(id)) continue;
     if (plan_.cell(id)) {
       // Subfield membership comes from relative packing and the domain's
       // subfield step, so a domain without them commits no Subfield cell,
@@ -4090,8 +5478,9 @@ void CompiledDomain<F, RSF, S>::build() {
     // In the circuit the checks join the input layer, which adds no layer
     // and so no counted bytes; a triple opens its three coordinates.
     // A hit reads the choice, so it needs none of its costs.
-    g.bytes_triple = dec ? 0 : 3 * double(g.n) * coord_bytes();
+    g.bytes_triple = dec ? 0 : triple_coords() * double(g.n) * coord_bytes();
     std::vector<FieldBatchPart<F>> parts;
+    if (!packing && d_.p_.product_free) g.triple_not = kProductFree;
     if (packing) {
       g.triple_not = "relatively packed subfield cells";
       FieldRelation<F> rel;
@@ -4179,9 +5568,12 @@ void CompiledDomain<F, RSF, S>::build() {
     } else if (bit_choice_.where == Placement::kQuadratic) {
       triple_bits_.insert(bit_group.begin(), bit_group.end());
     } else {
-      const unsigned w = kernel_width(bit_choice_.width);
+      // A Boolean check x^2 - x has degree 2.
+      const unsigned w = kernel_width(bit_choice_.width, 2);
       bool_kernel_ = make_field_batch<Hash>(f, std::move(parts), w,
-                                            degree_of(bit_group[0]));
+                                            degree_of(bit_group[0]),
+                                            d_.p_.product_free);
+      set_point_form(*bool_kernel_);
       bool_tables_ = bit_group;
       batch_bit_checks_ = g.n;
     }
@@ -4200,6 +5592,10 @@ void CompiledDomain<F, RSF, S>::build() {
     for (size_t r : c.reads) need(r, keys);
   }
   for (size_t id : d_.checked_derived_) need(id, keys);
+  // The link circuit reads its binary side's bits as the domain's circuit
+  // inputs: a bit view among them gets its inputs.
+  if (d_.link_tree_)
+    for (size_t id : d_.link_tree_->x) need(id, keys);
   for (size_t id : late_bits) keys.insert({id, true});
 
   QuadCircuit<F> Q(d_.field());
@@ -4220,6 +5616,44 @@ void CompiledDomain<F, RSF, S>::build() {
     Wires w(n);
     for (auto &x : w) x = lc.eltw_input();
     pub_wires_[k] = std::move(w);
+  }
+  // A link's uncommitted inputs, the last of the public inputs: the prover
+  // fills them, the verifier's public binding leaves them out, and the
+  // input row takes them through the link's message (tree_zk.h's
+  // LinkStep).
+  if (d_.link_) {
+    if (!d_.p_.single_hand)
+      fail("domain " + d_.name + ": a link in the exponent needs the "
+           "single-hand sumcheck (DomainProfile::single_hand)");
+    link_begin_ = at;
+    for (size_t id : d_.link_->inputs) {
+      link_cells_[id] = at;
+      at += N[id].n;
+      if (counting) continue;
+      Wires w(N[id].n);
+      for (auto &x : w) x = lc.eltw_input();
+      cell_wires_[id] = std::move(w);
+    }
+    link_n_ = at - link_begin_;
+    // The mask is read by the input row alone.
+    for (const auto &[what, roots] : d_.constraint_reads())
+      for (size_t r : roots)
+        if (r == d_.link_->mask)
+          fail("domain " + d_.name + ": '" + what + "' reads the link's "
+               "mask '" + N[r].name + "'");
+  }
+  // On a link's binary side, no constraint of the domain reads the mask's
+  // bits or the one-time-pad bits: the link's circuit alone does.
+  if (d_.link_tree_) {
+    if (!d_.p_.single_hand)
+      fail("domain " + d_.name + ": a link in the exponent needs the "
+           "single-hand sumcheck (DomainProfile::single_hand)");
+    for (size_t id : {d_.link_tree_->mask, d_.link_tree_->otp})
+      for (const auto &[what, roots] : d_.constraint_reads())
+        for (size_t r : roots)
+          if (r == id)
+            fail("domain " + d_.name + ": '" + what + "' reads '" +
+                 N[id].name + "', which only the link's circuit reads");
   }
   if (counting)
     counted_pub = at;
@@ -4311,8 +5745,12 @@ void CompiledDomain<F, RSF, S>::build() {
       fail("batched relation '" + b.name + "': a declared batch keeps its "
            "declared skip width " + std::to_string(b.width) + ", so "
            "DomainProfile::no_skip does not apply to it");
-    decl_kernels_.push_back(
-        std::make_shared<BatchKernel<F, Hash>>(d_.field(), b.ops, b.width));
+    {
+      auto declared = std::make_shared<BatchKernel<F, Hash>>(
+          d_.field(), b.ops, b.width, /*bit_phase=*/false, d_.p_.product_free);
+      set_point_form(*declared);
+      decl_kernels_.push_back(std::move(declared));
+    }
     const BatchKernel<F, Hash> &kernel = *decl_kernels_.back();
     size_t words = 0;
     for (size_t id : b.tables) {
@@ -4400,6 +5838,13 @@ void CompiledDomain<F, RSF, S>::build() {
     btables_.push_back(bool_tables_);
     pad_inputs(bool_kernel_->pads());
   }
+  // The link's circuit on its binary side, and its sumcheck's pads: inputs
+  // of the root that no gate reads, as the batches' pads are.
+  if (d_.link_tree_) {
+    link_circuit_ = build_link_circuit();
+    link_circuit_->pad_input = at;
+    pad_inputs(link_circuit_->pads);
+  }
 
   // The tree's inputs: each of the NINPUTS circuit inputs' node, and the
   // packed run (its aliases and composed views are the caller's).
@@ -4416,6 +5861,9 @@ void CompiledDomain<F, RSF, S>::build() {
     for (const auto &bp : bplan_)
       for (size_t j = 0; j < bp.kernel->pads(); ++j)
         ti.node_of_input[bp.pad_input + j] = 0;
+    if (link_circuit_)
+      for (size_t j = 0; j < link_circuit_->pads; ++j)
+        ti.node_of_input[link_circuit_->pad_input + j] = 0;
     if (run_end > run_begin) {
       ti.run_begin = run_begin;
       ti.run_end = run_end;
@@ -4693,15 +6141,23 @@ void CompiledDomain<F, RSF, S>::build() {
   // Ligero parameters, the tree's layout and the subfield step.
   {
     const size_t nw0 =
-        (circ_->ninputs - circ_->npub_in) + ZkCommon<F>::pad_size(*circ_);
+        (circ_->ninputs - circ_->npub_in) + gkr_pads();
     size_t opened = d_.p_.opened();
     LigeroMode mode = d_.p_.ligero_mode();
     if (d_.p_.target) {
       lig_ = dec && dec->lig ? *dec->lig : choose_tableau(ti);
       check_own_rounds(*lig_);
-      block_enc_ = lig_->N + 2 * lig_->k - 1;
       opened = lig_->t;
-      mode = LigeroMode{true, lig_->masking, lig_->reps};
+      if (lig_->masking == LigeroMasking::kPolynomial) {
+        // Rows of k logical positions and N leaves.
+        block_enc_ = lig_->N + lig_->k;
+        mode = LigeroMode{true, lig_->masking, lig_->reps, lig_->k, lig_->s};
+        mode.poly_evaluation = lig_->evaluation;
+      } else {
+        block_enc_ = lig_->N + 2 * lig_->k - 1;
+        mode = LigeroMode{true, lig_->masking, lig_->reps};
+      }
+      mode.salt_bytes = d_.p_.leaf_salt_bytes;
     } else {
       block_enc_ = d_.p_.block_enc
                        ? d_.p_.block_enc(*circ_, nw0,
@@ -4712,12 +6168,72 @@ void CompiledDomain<F, RSF, S>::build() {
     ph.emplace(compile_times_on() ? "tree plan" : "");
     tplan_ = std::make_unique<TreePlan<F, Hash>>(
         d_.field(), *circ_, tree_, std::move(ti), d_.p_.rate, opened,
-        block_enc_, mode, d_.p_.unpacked_s0, gkr_);
+        block_enc_, mode, d_.p_.unpacked_s0, gkr_, front_end());
+    // The row's positions have distinct evaluation points (LigeroParam::
+    // points_ok), under either opening test.
+    if (!tplan_->param->points_ok(d_.field()))
+      fail("domain " + d_.name + ": a row of " +
+           std::to_string(tplan_->param->block_enc) + " positions over a "
+           "field with " + std::to_string(d_.field().max_rs_domain()) +
+           " distinct evaluation points (" + tplan_->param->kPointsError + ")");
+    // The polynomial tests' column round has its subfield term whenever
+    // the tableau has prefix rows (ligero_choice.h's subfield_term_error).
+    if (lig_ && lig_->masking == LigeroMasking::kPolynomial) {
+      const std::string why =
+          compiler::subfield_term_error(subfield_rows(), tplan_->prefix_rows());
+      if (!why.empty()) fail("domain " + d_.name + ": " + why);
+    }
+    // The evaluation test's numbers are functions of (N, k, s, t), the four
+    // the parameters module states (ligero_choice.h's
+    // eval_definition_error): every domain compiled under the test is held
+    // to them here, by name.
+    if (lig_ && tplan_->param->mode.evaluation()) {
+      const auto &q = *tplan_->param;
+      const std::string why = compiler::eval_definition_error(
+          q.block_ext, q.block, q.mode.poly_s, q.nreq, q.block_enc, lig_->A,
+          q.w, q.nk, q.evaluation_first_restricted(), q.r);
+      if (!why.empty())
+        fail("domain " + d_.name + ": the evaluation test's " + why);
+      // The choice's own record of the rounds and of the first round's
+      // kind, which a decision read from the compile cache carries, is the
+      // layout's (a fresh choice and a cached one are held alike: LIG_ is
+      // either).
+      if (lig_->N != q.block_ext || lig_->k != q.block || lig_->s != q.mode.poly_s ||
+          lig_->t != q.nreq || lig_->eval_rounds != q.nk ||
+          lig_->eval_first_restricted != q.evaluation_first_restricted())
+        fail("domain " + d_.name + ": the evaluation test's choice (N, k, s, "
+             "t, rounds, first round) is not its layout's");
+    }
     param_nw_ = tplan_->param->nw;
     param_w_ = tplan_->param->w;
     param_N_ = tplan_->param->block_ext;
     param_k_ = tplan_->param->block;
     param_nrow_ = tplan_->param->nrow;
+    // The link circuit's place in the layout: its pads' and its private
+    // inputs' L positions, and its rows in the plan (TreePlan::second).
+    if (link_circuit_) {
+      LinkCircuit &k = *link_circuit_;
+      const TreeLayout<F> &l = *tplan_->layout;
+      k.pad_L = coord(k.pad_input);
+      for (size_t j = 0; j < k.pads; ++j)
+        check(coord(k.pad_input + j) == k.pad_L + j,
+              "the link circuit's pads are consecutive cells of the root");
+      k.input_L.assign(k.c->ninputs, 0);
+      uint64_t nodes = 0;
+      for (size_t i = k.c->npub_in; i < k.c->ninputs; ++i) {
+        const size_t in = k.input[i];
+        k.input_L[i] = coord(in);
+        if (in >= tplan_->in.run_begin && in < tplan_->in.run_end) {
+          check(l.bits >= 0, "the link circuit reads the packed run");
+          nodes |= uint64_t(1) << l.bits;
+        } else {
+          nodes |= uint64_t(1) << l.node_of(k.input_L[i]);
+        }
+      }
+      tplan_->second = true;
+      tplan_->second_layers = k.c->nl;
+      tplan_->second_input = nodes;
+    }
     // The provisional pass ends at the tableau (provisional_tableau).
     if (provisional_pass()) return;
     subfield_ = PrefixSubfieldTest<F, Hash>(tplan_->prefix_rows(),
@@ -4791,12 +6307,42 @@ void CompiledDomain<F, RSF, S>::build() {
   if (!misfit_.empty()) loaded_ = false;
 }
 
+// The link's challenges on its odd domain's GKR transcript (link.h). eta,
+// nonzero: a label first, which closes the sumcheck's last challenge
+// point, so that eta is a round of its own. The rescalings of the rescaled
+// case, nonzero, from one point (the one mu's write opens); none in the
+// exact case.
+template <class F, class Hash>
+typename F::Elt link_eta(BasicTranscript<Hash> &ts, const F &f) {
+  static const char kLabel[] = "gordiehowe.link.eta";
+  ts.write(reinterpret_cast<const uint8_t *>(kLabel), sizeof(kLabel) - 1);
+  return nonzero_challenge(ts, f);
+}
+template <class F, class Hash>
+std::vector<typename F::Elt> link_rescalings(BasicTranscript<Hash> &ts,
+                                             const F &f,
+                                             const link::Shape &sh) {
+  std::vector<typename F::Elt> alpha(sh.rescalings());
+  if (alpha.empty()) return alpha;
+  ts.extend_point_budget_for(alpha.size(), f);
+  for (auto &a : alpha) a = nonzero_challenge(ts, f);
+  return alpha;
+}
+// The label that precedes the link circuit's sumcheck on the odd domain's
+// GKR branch, after the link's last message.
+template <class Hash>
+void link_tree_label(BasicTranscript<Hash> &ts) {
+  static const char kLabel[] = "gordiehowe.link.tree";
+  ts.write(reinterpret_cast<const uint8_t *>(kLabel), sizeof(kLabel) - 1);
+}
+
 template <class F, class RSF, class S>
 class DomainProver final : public DomainProverBase<S> {
  public:
   using Hash = typename S::Hash;
   using Transcript = BasicTranscript<Hash>;
   using BatchTamper = typename DomainProverBase<S>::BatchTamper;
+  using Elt = typename F::Elt;
   explicit DomainProver(const CompiledDomain<F, RSF, S> &cd)
       : cd_(cd),
         scratch_(cd.scratch()),
@@ -4806,6 +6352,8 @@ class DomainProver final : public DomainProverBase<S> {
         p_(cd.tree_plan(), f_, *cd.domain().profile().rsf),
         W_(1, cd.circuit().ninputs) {
     p_.scratch = &*scratch_;
+    if (cd.tree_plan().fe.single_hand && cd.tree_plan().gkr)
+      zk_.use_single_hand();
   }
   // The scratch's proofs: from the next one on, it keeps its buffers.
   ~DomainProver() override { ++scratch_->proofs; }
@@ -4816,6 +6364,9 @@ class DomainProver final : public DomainProverBase<S> {
       cd_.fill_cells(W_, v);
       for (const auto &b : cd_.batches())
         b.kernel->fill_pads(&W_.v_[b.pad_input], rng);
+      // The pads of the link circuit's sumcheck.
+      if (const auto *lt = cd_.link_circuit())
+        cd_.fill_link_pads(&W_.v_[lt->pad_input], rng);
     }
     p_.commit_compute(zk_, W_, rng);
   }
@@ -4824,22 +6375,37 @@ class DomainProver final : public DomainProverBase<S> {
     if (cd_.list_radius()) p_.ldt_commit(zk_, t);
   }
   // The batches' masked skips and GKR, each on its branch of the nested
-  // fork of T (transcript_fork.h), on POOL when given; after the join, the
-  // domain's rows, the packing stages and the opening on T.
-  bool prove(const ValueStore<S> &v, Transcript &t, bool require_satisfied,
-             const BatchTamper &batch_tamper, const BatchTamper &batch_words,
-             int swap_round, internal::TaskPool *pool) override {
+  // fork of T (transcript_fork.h), on POOL when given, and the join. On
+  // the odd domain of a link the GKR branch goes on with the link's step
+  // (link_prove), which ends with the link circuit's sumcheck in the
+  // binary domain's field (LinkRun::tree).
+  bool reduce(const ValueStore<S> &v, Transcript &t, bool require_satisfied,
+              const BatchTamper &batch_tamper, const BatchTamper &batch_words,
+              int swap_round, internal::TaskPool *pool) override {
     auto pub_scope = std::make_unique<profiling::Scope>(
         F::kCharacteristicTwo ? "bin.public" : "odd.public");
     cd_.fill_public(W_, v);
     pub_scope.reset();
     p_.require_satisfied = require_satisfied;
+    if (const LinkSpec<F> *L = cd_.link()) {
+      check(link_run_ != nullptr, "a domain with a link proves with its run");
+      step_.begin = cd_.link_begin();
+      step_.n = cd_.link_n();
+      step_.mask_L =
+          cd_.tree_plan().layout->input_L.at(cd_.link_mask_input());
+      step_.run = [this, L, &v](Transcript &ts, const std::vector<Elt> &ws) {
+        return link_prove(*L, v, ts, ws);
+      };
+      p_.link_step = &step_;
+    }
     const size_t nb = cd_.batches().size();
     const std::vector<std::unique_ptr<Transcript>> br =
         fork::split(t, cd_.domain_index(), cd_.field_name(), nb + 1);
-    std::vector<typename CompiledDomain<F, RSF, S>::BatchRows> runs(nb);
+    runs_.assign(nb, {});
     msgs_.assign(nb, {});
-    auto rows = p_.new_rows();
+    rows_ = p_.new_rows();
+    auto &rows = rows_;
+    auto &runs = runs_;
     rows->rows.scratch = &*scratch_;
     bool gkr_ok = true;
     const auto branch = [&](size_t i) {
@@ -4903,33 +6469,188 @@ class DomainProver final : public DomainProverBase<S> {
     };
     internal::run_tasks(pool, nb + 1, branch, cd_.heaviest_branch());
     fork::join(t, br, cd_.domain_index());
-    if (!gkr_ok) return false;
+    return gkr_ok && link_ok_;
+  }
+  // After the join (and, in a system with a link, after every domain's
+  // reductions): the domain's rows, the packing stages and the opening on
+  // T. On the binary domain of a link the link circuit's rows, which the
+  // odd domain's step left (link_tree_prove), follow the domain's GKR rows.
+  bool open(const ValueStore<S> &v, Transcript &t) override {
+    check(rows_ != nullptr, "a domain opens after its reductions");
+    if (cd_.link_circuit() != nullptr) {
+      check(link_tree_done_, "the link circuit's sumcheck ran before the "
+                             "binary domain's opening");
+      auto &tr = rows_->rows;
+      tr.add_sparse(link_a_, link_b_, 0);
+      tr.rows.push_back(std::move(link_row_));
+      tr.order.push_back({false, tr.rows.size() - 1});
+    }
     auto prof = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.rows.extra" : "odd.rows.extra");
-    const auto ex = cd_.extra(v, runs);
+    const auto ex = cd_.extra(v, runs_);
     prof.reset();
     check(ex.n == cd_.extra_rows(), "a domain's rows after GKR");
-    return p_.prove_rest(zk_, t, ex, *rows);
+    return p_.prove_rest(zk_, t, ex, *rows_);
   }
-  void write(std::vector<uint8_t> &out) const override {
+  void write(std::vector<uint8_t> &out,
+             DomainProofBytes *parts) const override {
+    const size_t before = out.size();
+    auto put = [&](const Elt &x) {
+      uint8_t b[F::kBytes];
+      f_.to_bytes_field(b, x);
+      out.insert(out.end(), b, b + F::kBytes);
+    };
     for (const auto &m : msgs_)
-      for (const auto &x : m) {
-        uint8_t b[F::kBytes];
-        f_.to_bytes_field(b, x);
-        out.insert(out.end(), b, b + F::kBytes);
-      }
-    zk_.write(out, f_);
+      for (const auto &x : m) put(x);
+    if (parts != nullptr) parts->batch = out.size() - before;
+    // The link's messages on its odd domain: mu, then the masked quotient
+    // bits.
+    if (cd_.link() != nullptr) {
+      const size_t at = out.size();
+      out.insert(out.end(), link_mu_.begin(), link_mu_.end());
+      out.insert(out.end(), link_advice_.begin(), link_advice_.end());
+      if (parts != nullptr) parts->link = out.size() - at;
+    }
+    // The link circuit's sumcheck messages on its binary domain.
+    if (cd_.link_circuit() != nullptr) {
+      const size_t at = out.size();
+      for (const auto &x : link_msgs_) put(x);
+      if (parts != nullptr) parts->link_gkr = out.size() - at;
+    }
+    zk_.write(out, f_, parts != nullptr ? &parts->zk : nullptr);
+  }
+  void link(LinkRun<S> *run) override {
+    link_run_ = run;
+    if (cd_.link_circuit() == nullptr) return;
+    run->tree = [this, run](Transcript &ts, const void *publics) {
+      return link_tree_prove(
+          ts, *static_cast<const std::vector<Elt> *>(publics),
+          run->require_satisfied);
+    };
   }
 
  private:
+  // The link's step on the transcript TS after the sumcheck (tree_zk.h's
+  // LinkStep; link.h), WS the uncommitted inputs' weights: eta; mu =
+  // eta <w_s, s> + R; the rescalings (the rescaled case); the quotients
+  // under the one-time pad; then the link circuit's public values and its
+  // sumcheck in the binary domain (LinkSpec::publish). The shared bits, R
+  // and the quotients are secret: selections, masked additions and a
+  // restoring division, with no branch on them.
+  std::pair<typename F::Elt, typename F::Elt> link_prove(
+      const LinkSpec<F> &L, const ValueStore<S> &v, Transcript &ts,
+      const std::vector<typename F::Elt> &ws) {
+    profiling::Scope sc("odd.link");
+    const link::Shape &sh = L.shape;
+    const Elt eta = link_eta(ts, f_);
+    Elt acc = f_.zero();
+    std::vector<uint64_t> bits(sh.shared), mask(sh.mask_total());
+    for (size_t i = 0; i < sh.shared; ++i) {
+      bits[i] = ct::bit_of(f_, W_.v_[cd_.link_begin() + i]);
+      f_.add(acc, ct::select(ct::mask(bits[i]), ws[i], f_.zero()));
+    }
+    const Elt R = W_.v_[cd_.link_mask_input()];
+    Elt mu = f_.addf(f_.mulf(eta, acc), R);
+    const auto rn = link::canonical(f_, R, sh.stride);
+    for (size_t c = 0; c < sh.coords; ++c)
+      for (size_t r = 0; r < sh.mask_bits; ++r)
+        mask[c * sh.mask_bits + r] = (rn[c].limb(r / 64) >> (r % 64)) & 1;
+    link_mu_.assign(F::kBytes, 0);
+    f_.to_bytes_field(link_mu_.data(), mu);
+    if (link_run_->tamper) {
+      std::vector<uint8_t> none;
+      link_run_->tamper(link_mu_, none);
+      if (auto x = f_.of_bytes_field(link_mu_.data())) mu = *x;
+      f_.to_bytes_field(link_mu_.data(), mu);
+    }
+    ts.write(mu, f_);
+    const std::vector<Elt> alpha = link_rescalings(ts, f_, sh);
+    std::vector<Elt> wt(ws.size());
+    for (size_t i = 0; i < ws.size(); ++i) wt[i] = f_.mulf(eta, ws[i]);
+    const auto k = link::quotients(f_, sh, L.p, alpha.data(), wt, mu, bits,
+                                   mask);
+    link_advice_ = link::mask_quotients(sh, k, L.pad_bits(v));
+    if (link_run_->tamper) {
+      std::vector<uint8_t> same = link_mu_;
+      link_run_->tamper(same, link_advice_);
+      link_advice_.resize(sh.advice_bytes(), 0);
+    }
+    ts.write(link_advice_.data(), link_advice_.size());
+    link_tree_label(ts);
+    // A message the reader refuses (a test's) publishes as zero bits.
+    link_ok_ = L.publish(link_run_, &ts, alpha.data(), wt, mu,
+                         link::canonical_advice(sh, link_advice_)
+                             ? link_advice_
+                             : std::vector<uint8_t>(sh.advice_bytes(), 0));
+    return {eta, mu};
+  }
+
+  // The binary domain's step of a link (LinkRun::tree): the link circuit's
+  // sumcheck on TS, the odd domain's GKR branch, with the public values
+  // PUB. Its private inputs are the domain's committed bits and its pads
+  // the domain's committed pads; its messages and rows stay here for write
+  // and open. It may run beside the domain's own reductions: it reads W_'s
+  // private inputs, which they do not write, and writes its own members.
+  bool link_tree_prove(Transcript &ts, const std::vector<Elt> &pub,
+                       bool require_satisfied) {
+    profiling::Scope sc("bin.link.gkr");
+    const auto &lt = *cd_.link_circuit();
+    const Circuit<F> &c = *lt.c;
+    check(pub.size() + 1 == c.npub_in, "the link circuit's public values");
+    Dense<F> w2(1, c.ninputs);
+    w2.v_[0] = f_.one();
+    for (size_t i = 0; i < pub.size(); ++i) w2.v_[1 + i] = pub[i];
+    for (size_t i = c.npub_in; i < c.ninputs; ++i)
+      w2.v_[i] = W_.v_[lt.input[i]];
+    ZkCommon<F>::initialize_sumcheck_fiat_shamir(ts, c, f_);
+    Transcript tst = ts.clone();
+    ProverLayers<F> layers(f_);
+    layers.require_satisfied = require_satisfied;
+    typename ProverLayers<F>::inputs in;
+    auto out = layers.eval_circuit(&in, &c, w2.clone(), f_);
+    link_tree_done_ = true;
+    link_a_.clear();
+    link_b_.clear();
+    bool ok = out != nullptr;
+    for (size_t i = 0; ok && require_satisfied && i < out->n1_; ++i)
+      ok = out->v_[i] == f_.zero();
+    if (!ok) {
+      // The proof is refused; the rows keep their shape for open.
+      link_msgs_.assign(SingleHand<F>::message_size(c), f_.zero());
+      link_row_ = typename TreeRows<F>::Row{};
+      link_b_.assign(c.nl, f_.zero());
+      return false;
+    }
+    std::vector<Elt> weights;
+    SingleHand<F>::prove(c, *lt.ix, in, &W_.v_[lt.pad_input], link_msgs_,
+                         weights, tst, f_, require_satisfied);
+    link_row_ = second_gkr_rows(c, *lt.ix, lt.pad_L, lt.input_L, w2,
+                                link_msgs_, &weights, ts, link_a_, link_b_,
+                                f_);
+    return true;
+  }
+
   const CompiledDomain<F, RSF, S> &cd_;
+  LinkRun<S> *link_run_ = nullptr;
+  LinkStep<F, Hash> step_;
+  std::vector<uint8_t> link_mu_, link_advice_;
+  bool link_ok_ = true;
   // This proof's working buffers, returned to CD_'s pool with the prover.
   typename ScratchPool<DomainScratch<F>>::Lease scratch_;
   const F &f_;
-  using Elt = typename F::Elt;
   ZkProof<F, Hash> zk_;
   TreeProver<F, RSF, Hash> p_;
   Dense<F> W_;
   std::vector<std::vector<Elt>> msgs_;
+  // The reductions' results, which the opening reads.
+  std::vector<typename CompiledDomain<F, RSF, S>::BatchRows> runs_;
+  std::unique_ptr<ProofRows<F>> rows_;
+  // The link circuit's sumcheck on the binary domain: its messages, its
+  // layer rows and its input row.
+  std::vector<Elt> link_msgs_;
+  std::vector<LigeroLinearConstraint<F>> link_a_;
+  std::vector<Elt> link_b_;
+  typename TreeRows<F>::Row link_row_;
+  bool link_tree_done_ = false;
 };
 
 template <class F, class RSF, class S>
@@ -4937,28 +6658,61 @@ class DomainVerifier final : public DomainVerifierBase<S> {
  public:
   using Hash = typename S::Hash;
   using Transcript = BasicTranscript<Hash>;
+  using Elt = typename F::Elt;
   explicit DomainVerifier(const CompiledDomain<F, RSF, S> &cd)
       : cd_(cd),
         f_(cd.domain().field()),
         zk_(cd.circuit(), *cd.tree_plan().param, cd.tree_plan().packed_m(),
             cd.tree_plan().root_m()),
-        v_(cd.tree_plan(), *cd.domain().profile().rsf, f_) {}
-  bool read(ReadBuffer &rb) override {
+        v_(cd.tree_plan(), *cd.domain().profile().rsf, f_) {
+    if (cd.tree_plan().fe.single_hand && cd.tree_plan().gkr)
+      zk_.use_single_hand();
+  }
+  bool read(ReadBuffer &rb, ColumnCoding coding) override {
+    auto elt = [&](Elt &x) {
+      if (!rb.have(F::kBytes)) return false;
+      auto e = f_.of_bytes_field(rb.next(F::kBytes));
+      if (!e) return false;
+      x = *e;
+      return true;
+    };
     msgs_.assign(cd_.batches().size(), {});
-    for (size_t i = 0; i < msgs_.size(); ++i)
-      for (size_t j = 0; j < cd_.batches()[i].kernel->message_elts(); ++j) {
-        if (!rb.have(F::kBytes)) return false;
-        auto x = f_.of_bytes_field(rb.next(F::kBytes));
-        if (!x) return false;
-        msgs_[i].push_back(*x);
-      }
-    return zk_.read(rb, f_);
+    for (size_t i = 0; i < msgs_.size(); ++i) {
+      msgs_[i].resize(cd_.batches()[i].kernel->message_elts());
+      for (auto &x : msgs_[i])
+        if (!elt(x)) return false;
+    }
+    // The link's messages: mu, a canonical element, then the masked
+    // quotient bits, with no bit beyond them.
+    if (const LinkSpec<F> *L = cd_.link()) {
+      if (!elt(link_mu_)) return false;
+      const size_t n = L->shape.advice_bytes();
+      if (!rb.have(n)) return false;
+      const uint8_t *a = rb.next(n);
+      link_advice_.assign(a, a + n);
+      if (!link::canonical_advice(L->shape, link_advice_)) return false;
+    }
+    // The link circuit's sumcheck messages.
+    if (const auto *lt = cd_.link_circuit()) {
+      link_msgs_.resize(SingleHand<F>::message_size(*lt->c));
+      for (auto &x : link_msgs_)
+        if (!elt(x)) return false;
+    }
+    return zk_.read(rb, f_, coding);
+  }
+  void link(LinkRun<S> *run) override {
+    link_run_ = run;
+    if (cd_.link_circuit() == nullptr) return;
+    run->tree = [this](Transcript &ts, const void *publics) {
+      return link_tree_verify(ts,
+                              *static_cast<const std::vector<Elt> *>(publics));
+    };
   }
   void recv(Transcript &t) override { v_.recv_commitment(zk_, t); }
   void ldt(Transcript &t) override {
     if (cd_.list_radius()) v_.recv_ldt(zk_, t);
   }
-  bool verify(const ValueStore<S> &v, Transcript &t,
+  void reduce(const ValueStore<S> &v, Transcript &t,
               internal::TaskPool *pool) override {
     auto pub_scope = std::make_unique<profiling::Scope>(
         F::kCharacteristicTwo ? "bin.v.public" : "odd.v.public");
@@ -4966,11 +6720,36 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     for (auto &x : pub.v_) x = f_.zero();
     cd_.fill_public(pub, v);
     pub_scope.reset();
+    if (const LinkSpec<F> *L = cd_.link()) {
+      check(link_run_ != nullptr, "a domain with a link verifies with its run");
+      step_.begin = cd_.link_begin();
+      step_.n = cd_.link_n();
+      step_.mask_L =
+          cd_.tree_plan().layout->input_L.at(cd_.link_mask_input());
+      // The verifier's step (link.h): eta, the sent mu, the rescalings,
+      // the sent quotient bits; then the link circuit's public values and
+      // its sumcheck's replay in the binary domain.
+      step_.run = [this, L](Transcript &ts, const std::vector<Elt> &ws) {
+        profiling::Scope sc("odd.v.link");
+        const Elt eta = link_eta(ts, f_);
+        ts.write(link_mu_, f_);
+        const std::vector<Elt> alpha = link_rescalings(ts, f_, L->shape);
+        std::vector<Elt> wt(ws.size());
+        for (size_t i = 0; i < ws.size(); ++i) wt[i] = f_.mulf(eta, ws[i]);
+        ts.write(link_advice_.data(), link_advice_.size());
+        link_tree_label(ts);
+        L->publish(link_run_, &ts, alpha.data(), wt, link_mu_, link_advice_);
+        return std::pair<Elt, Elt>(eta, link_mu_);
+      };
+      v_.link_step = &step_;
+    }
     const size_t nb = cd_.batches().size();
     const std::vector<std::unique_ptr<Transcript>> br =
         fork::split(t, cd_.domain_index(), cd_.field_name(), nb + 1);
-    std::vector<typename CompiledDomain<F, RSF, S>::BatchRows> runs(nb);
-    auto rows = v_.new_rows();
+    runs_.assign(nb, {});
+    rows_ = v_.new_rows();
+    auto &rows = rows_;
+    auto &runs = runs_;
     const auto branch = [&](size_t i) {
       std::string pname;
       if (profiling::enabled()) pname = cd_.branch_profile_name(i);
@@ -4987,11 +6766,23 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     };
     internal::run_tasks(pool, nb + 1, branch, cd_.heaviest_branch());
     fork::join(t, br, cd_.domain_index());
+  }
+  bool open(const ValueStore<S> &v, Transcript &t) override {
+    check(rows_ != nullptr, "a domain opens after its reductions");
+    if (cd_.link_circuit() != nullptr) {
+      // A verification whose odd domain ran no link step has no rows of
+      // the link's circuit.
+      if (!link_tree_done_) return false;
+      auto &tr = rows_->rows;
+      tr.add_sparse(link_a_, link_b_, 0);
+      tr.rows.push_back(std::move(link_row_));
+      tr.order.push_back({false, tr.rows.size() - 1});
+    }
     auto prof = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.v.rows.extra" : "odd.v.rows.extra");
-    const auto ex = cd_.extra(v, runs);
+    const auto ex = cd_.extra(v, runs_);
     prof.reset();
     check(ex.n == cd_.extra_rows(), "a domain's rows after GKR");
-    const bool opened = v_.verify_rest(zk_, t, ex, *rows);
+    const bool opened = v_.verify_rest(zk_, t, ex, *rows_);
     // The subfield step reads the prefix rows of the same openings.
     profiling::Scope sc(F::kCharacteristicTwo ? "bin.v.subfield" : "odd.v.subfield");
     return opened && cd_.subfield_test().verify(*cd_.tree_plan().param,
@@ -4999,11 +6790,48 @@ class DomainVerifier final : public DomainVerifierBase<S> {
   }
 
  private:
+  // The binary domain's step of a link (LinkRun::tree): the replay of the
+  // link circuit's sumcheck on TS with the public values PUB, on the
+  // proof's messages; its rows stay here for open.
+  bool link_tree_verify(Transcript &ts, const std::vector<Elt> &pub) {
+    profiling::Scope sc("bin.v.link.gkr");
+    const auto &lt = *cd_.link_circuit();
+    const Circuit<F> &c = *lt.c;
+    check(pub.size() + 1 == c.npub_in, "the link circuit's public values");
+    Dense<F> w2(1, c.ninputs);
+    for (auto &x : w2.v_) x = f_.zero();
+    w2.v_[0] = f_.one();
+    for (size_t i = 0; i < pub.size(); ++i) w2.v_[1 + i] = pub[i];
+    ZkCommon<F>::initialize_sumcheck_fiat_shamir(ts, c, f_);
+    link_a_.clear();
+    link_b_.clear();
+    link_row_ = second_gkr_rows(
+        c, *lt.ix, lt.pad_L, lt.input_L, w2, link_msgs_,
+        static_cast<const std::vector<Elt> *>(nullptr), ts, link_a_, link_b_,
+        f_);
+    link_tree_done_ = true;
+    return true;
+  }
+
   const CompiledDomain<F, RSF, S> &cd_;
   const F &f_;
   ZkProof<F, Hash> zk_;
   TreeVerifier<F, RSF, Hash> v_;
   std::vector<std::vector<typename F::Elt>> msgs_;
+  LinkRun<S> *link_run_ = nullptr;
+  LinkStep<F, Hash> step_;
+  Elt link_mu_{};
+  std::vector<uint8_t> link_advice_;
+  // The reductions' results, which the opening reads.
+  std::vector<typename CompiledDomain<F, RSF, S>::BatchRows> runs_;
+  std::unique_ptr<ProofRows<F>> rows_;
+  // The link circuit's sumcheck on the binary domain: the proof's
+  // messages, its layer rows and its input row.
+  std::vector<Elt> link_msgs_;
+  std::vector<LigeroLinearConstraint<F>> link_a_;
+  std::vector<Elt> link_b_;
+  typename TreeRows<F>::Row link_row_;
+  bool link_tree_done_ = false;
 };
 
 template <class F, class RSF, class S>

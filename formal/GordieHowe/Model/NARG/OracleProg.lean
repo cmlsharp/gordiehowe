@@ -137,6 +137,24 @@ theorem paddedTrace_eq_next (pad : A) : ∀ (p : OracleProg A B R) (i : ℕ),
     rw [List.range_succ_eq_map, List.map_cons, List.map_map]
     exact paddedTrace_eq_next pad (k (h a)) i
 
+/-- **The result of `p` read from the answers `ans` to its queries** in order; `none` when the
+answers run out before `p` returns. -/
+def runOn : OracleProg A B R → List B → Option R
+  | pure r, _ => some r
+  | query _ _, [] => none
+  | query _ k, b :: ans => (k b).runOn ans
+
+/-- **The result of `p` from the answers to its first `q` padded queries** is its result against
+`h`, when it makes at most `q` queries against `h`. -/
+theorem runOn_paddedTrace (pad : A) : ∀ (p : OracleProg A B R) (q : ℕ), (p.trace h).length ≤ q →
+    p.runOn ((List.range q).map (h ∘ p.paddedTrace h pad)) = some (p.run h)
+  | pure _, _, _ => rfl
+  | query a k, 0, hq => by simp at hq
+  | query a k, q + 1, hq => by
+    rw [List.range_succ_eq_map, List.map_cons, List.map_map]
+    simp only [trace_query, List.length_cons, Nat.add_le_add_iff_right] at hq
+    exact runOn_paddedTrace pad (k (h a)) q hq
+
 /-- **The program with its result mapped by `f`**: the same queries, then `f` of the result. -/
 def mapOutput (f : R → S) (p : OracleProg A B R) : OracleProg A B S :=
   p.bind fun r => pure (f r)
@@ -349,6 +367,71 @@ end Translate
 
 /-! ### Outputs on every path -/
 
+
+section Depth
+
+/-- **`p` makes at most `n` queries on every branch**, whatever the answers: a bound on the
+program as a tree, which also covers answers no oracle gives (a repeated query answered
+differently). -/
+inductive Depth : OracleProg A B R → ℕ → Prop
+  | pure (r : R) (n : ℕ) : Depth (.pure r) n
+  | query (a : A) (k : B → OracleProg A B R) (n : ℕ) :
+      (∀ b, Depth (k b) n) → Depth (.query a k) (n + 1)
+
+variable {h}
+
+theorem Depth.mono {p : OracleProg A B R} {n n' : ℕ} (hp : p.Depth n) (hn : n ≤ n') :
+    p.Depth n' := by
+  induction hp generalizing n' with
+  | pure r n => exact .pure r n'
+  | query a k n _ ih =>
+    obtain ⟨n'', rfl⟩ : ∃ n'', n' = n'' + 1 := ⟨n' - 1, by omega⟩
+    exact .query a k n'' fun b => ih b (by omega)
+
+theorem Depth.bind {p : OracleProg A B R} {f : R → OracleProg A B S} {n m : ℕ}
+    (hp : p.Depth n) (hf : ∀ r, (f r).Depth m) : (p.bind f).Depth (n + m) := by
+  induction hp with
+  | pure r n => exact (hf r).mono (by omega)
+  | query a k n _ ih =>
+    have : n + 1 + m = (n + m) + 1 := by omega
+    rw [this]
+    exact .query a _ _ ih
+
+theorem Depth.mapOutput {p : OracleProg A B R} {n : ℕ} (hp : p.Depth n) (f : R → S) :
+    (p.mapOutput f).Depth n := by
+  have := hp.bind (f := fun r => (OracleProg.pure (f r) : OracleProg A B S)) (m := 0)
+    fun r => .pure _ 0
+  rw [Nat.add_zero] at this
+  exact this
+
+/-- **A depth bound bounds the queries against every oracle.** -/
+theorem Depth.queriesLE {p : OracleProg A B R} {n : ℕ} (hp : p.Depth n) : p.QueriesLE n := by
+  intro h
+  induction hp with
+  | pure r n => simp
+  | query a k n _ ih => simpa using ih (h a)
+
+theorem Depth.translate {A' B' : Type*} (ι : A → A') (g : A → B' → B) {p : OracleProg A B R}
+    {n : ℕ} (hp : p.Depth n) : (p.translate ι g).Depth n := by
+  induction hp with
+  | pure r n => exact .pure r n
+  | query a k n _ ih => exact .query _ _ _ fun b => ih _
+
+theorem Depth.mapQuery {A' B' : Type*} (f : A → A') (g : B' → B) {p : OracleProg A B R}
+    {n : ℕ} (hp : p.Depth n) : (p.mapQuery f g).Depth n := by
+  induction hp with
+  | pure r n => exact .pure r n
+  | query a k n _ ih => exact .query _ _ _ fun b => ih _
+
+/-- **Composition is associative.** -/
+theorem bind_assoc {T : Type*} : ∀ (p : OracleProg A B R) (f : R → OracleProg A B S)
+    (g : S → OracleProg A B T), (p.bind f).bind g = p.bind fun r => (f r).bind g
+  | .pure _, _, _ => rfl
+  | .query a k, f, g => by
+    change OracleProg.query _ _ = OracleProg.query _ _
+    exact congrArg _ (funext fun b => bind_assoc (k b) f g)
+
+end Depth
 
 section AllOut
 

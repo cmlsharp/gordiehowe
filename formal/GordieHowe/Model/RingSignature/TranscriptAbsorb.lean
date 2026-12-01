@@ -43,8 +43,12 @@ variable [Nonempty X] [AddGroup Y] [Nonempty Y] {Req' Resp' : Type} [Fintype Req
   [DecidableEq Req'] [Fintype Resp'] [DecidableEq Resp'] [Inhabited Req'] {t : ℕ}
 
 /-- **An adversary absorbed through a relay with injective routes is a query-bounded adversary**
-with the same bound. -/
-noncomputable def QueryBoundedAdversary.absorbQB (𝒜 : QueryBoundedAdversary X Y Req Resp O t)
+with the same bound.
+
+Running time: at each auxiliary value that of `AdaptiveIAlg.absorb` of `𝒜`'s algorithm through `F`
+(its paragraph); `𝒜`'s at most `t` queries. The bound `t` is the result type's. The local
+computation is argued here, not proved in Lean. -/
+def QueryBoundedAdversary.absorbQB (𝒜 : QueryBoundedAdversary X Y Req Resp O t)
     (F : SideRelay Req Resp Req' Resp') (hinj : ∀ c, Function.Injective (F.route c)) :
     QueryBoundedAdversary X Y Req' Resp' O t where
   Aux := 𝒜.Aux

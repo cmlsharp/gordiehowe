@@ -12,7 +12,7 @@ public import GordieHowe.Applications.FieldInterps.Odd
 public import GordieHowe.Applications.MLDSA44.Interp
 
 import all GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Program
-import all GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Plan
+import all GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Params
 @[expose] public section
 
 /-!
@@ -33,7 +33,7 @@ namespace GordieHowe.Generated.MLDSA44.Ring.Native.ROMParams
 open GordieHowe RealizedProgram
 
 /-- **The model of the interpretation** (`Interp.Model.of_models`, the registry's field models). -/
-theorem model : data.interp.Model data.plan data.program [] :=
+theorem model : data.interp.Model data.params data.program [] :=
   .of_models data.fieldTable.interp.models (by decide +kernel) (by decide +kernel)
     (by decide +kernel) (Interp.opaqueBit_of_lt_two targetBitsFn_lt_two)
     (Interp.macModel_of_tails (f := 1) (nm := "mac.target_bits") (by decide +kernel)

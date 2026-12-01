@@ -37,6 +37,8 @@ statements are in `GordieHoweCerts/Applications/MLDSA44/Native/ROMParams.lean`.
 
 namespace GordieHowe.MLDSA44.Native.ROMParams
 
+open Generated.MLDSA44.Native.ROMParams.Names
+
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP RelativePacking GordieHowe.SPBCS GordieHowe.QROM SPBCS.Configurations
 open Generated.MLDSA44.Native.ROMParams.Program (program)
 open Generated.MLDSA44.Native.ROMParams (interp ProofSystems)
@@ -77,19 +79,19 @@ def aCol (n : ℕ) : Fin _root_.MLDSA.mldsa44.l := ⟨n / 256 % 4, Nat.mod_lt _ 
 /-- The spectrum index of a coordinate of `key.a_hat`. -/
 def aIdx (n : ℕ) : Fin 256 := ⟨n % 256, Nat.mod_lt _ (by norm_num)⟩
 
-/-- **The statement values of a key and a matrix**: `key.a_hat` (value `55`) the entries of
-`aHat` as naturals, `key.t1` (value `56`) the coefficients of `t1`, `tr` (value `66`) the bits of
+/-- **The statement values of a key and a matrix**: `key.a_hat` (`names.keyAHat`) the entries of
+`aHat` as naturals, `key.t1` (`names.keyT1`) the coefficients of `t1`, `tr` (`names.tr`) the bits of
 `H(pk)` (`MLDSA44.PoP.Compose.trOf`), every other statement coordinate `0`. -/
 def stmtOfKeyWith (pk : MLDSA44.PublicKey44)
     (aHat : _root_.MLDSA.TqMatrix _root_.MLDSA.mldsa44.k _root_.MLDSA.mldsa44.l) :
     program.Valuation interp := fun v i =>
-  if h : v = 55 ∧ i < 4096 then
+  if h : v = names.keyAHat ∧ i < 4096 then
     RealizedProgram.castElt (a := 0) ((((aHat.get (aRow i h.2)).get (aCol i)).coeffs.get
       (aIdx i)).val : (interp 0).K)
-  else if h : v = 56 ∧ i < 1024 then
+  else if h : v = names.keyT1 ∧ i < 1024 then
     RealizedProgram.castElt (a := 0) (((pk.t1.get (⟨i / 256, by change i / 256 < 4; omega⟩ :
       Fin _root_.MLDSA.mldsa44.k)).get (aIdx i)).val : (interp 0).K)
-  else if h : v = 66 ∧ i < 512 then
+  else if h : v = names.tr ∧ i < 512 then
     RealizedProgram.castElt (a := 1) (Bits.constBit (K := (interp 1).K)
       (MLDSA44.PoP.Compose.trOf pk ⟨i / 8, by omega⟩).toNat (i % 8))
   else 0
@@ -98,13 +100,13 @@ def stmtOfKeyWith (pk : MLDSA44.PublicKey44)
 theorem stmtOfKeyWith_apply (pk : MLDSA44.PublicKey44)
     (aHat : _root_.MLDSA.TqMatrix _root_.MLDSA.mldsa44.k _root_.MLDSA.mldsa44.l)
     (v i : ℕ) : stmtOfKeyWith pk aHat v i =
-  if h : v = 55 ∧ i < 4096 then
+  if h : v = names.keyAHat ∧ i < 4096 then
     RealizedProgram.castElt (a := 0) ((((aHat.get (aRow i h.2)).get (aCol i)).coeffs.get
       (aIdx i)).val : (interp 0).K)
-  else if h : v = 56 ∧ i < 1024 then
+  else if h : v = names.keyT1 ∧ i < 1024 then
     RealizedProgram.castElt (a := 0) (((pk.t1.get (⟨i / 256, by change i / 256 < 4; omega⟩ :
       Fin _root_.MLDSA.mldsa44.k)).get (aIdx i)).val : (interp 0).K)
-  else if h : v = 66 ∧ i < 512 then
+  else if h : v = names.tr ∧ i < 512 then
     RealizedProgram.castElt (a := 1) (Bits.constBit (K := (interp 1).K)
       (MLDSA44.PoP.Compose.trOf pk ⟨i / 8, by omega⟩).toNat (i % 8))
   else 0 := rfl
@@ -157,7 +159,8 @@ theorem keyOf_stmtOfKey (pk : MLDSA44.PublicKey44) : KeyOf pk (stmtOfKey pk) whe
     unfold t1At
     rw [RealizedProgram.evalE_leaf]
     unfold stmtOfKey stmtOfKeyWith
-    rw [dif_neg (by omega), dif_pos ⟨rfl, hn⟩, castElt_castElt (by shape_decide)]
+    rw [dif_neg (fun h => absurd h.1 (by decide)), dif_pos ⟨rfl, hn⟩, castElt_castElt
+        (by shape_decide)]
     have hi : (⟨((i : ℕ) * 256 + k) / 256, by change _ < 4; omega⟩ :
         Fin _root_.MLDSA.mldsa44.k) = i := Fin.ext (by simp; omega)
     have hk : aIdx ((i : ℕ) * 256 + k) = k := Fin.ext (by simp only [aIdx]; omega)
@@ -169,7 +172,8 @@ theorem keyOf_stmtOfKey (pk : MLDSA44.PublicKey44) : KeyOf pk (stmtOfKey pk) whe
     unfold trBits Falcon512.HashCircuit.wiresOfByteVec
     rw [RealizedProgram.evalE_leaf]
     unfold stmtOfKey stmtOfKeyWith
-    rw [dif_neg (by omega), dif_neg (by omega), dif_pos ⟨rfl, by omega⟩,
+    rw [dif_neg (fun h => absurd h.1 (by decide)), dif_neg (fun h => absurd h.1 (by decide)),
+        dif_pos ⟨rfl, by omega⟩,
       castElt_castElt (by shape_decide)]
 
 /-- **A statement's values hold its decoded key's preprocessing** (`KeyOf`). -/

@@ -310,7 +310,7 @@ generation and functions) and a proof system `PS` for its ring relation. Its hea
 
 | Claim | Theorem | File |
 |---|---|---|
-| Rounds with public outputs, witness indistinguishability | `pubRun`, `tvDist_pubRun_le`, `gameAdvantage_pubRun_le`, `PubWI` | `Applications/Ring/Anonymity.lean`, `Applications/Ring/AnonCoupling.lean` |
+| Rounds with public outputs, witness indistinguishability | `pubRun`, `tvDist_pubRun_le`, `PubWI` | `Applications/Ring/Anonymity.lean`, `Applications/Ring/AnonCoupling.lean` |
 | The signer and the flattening identity | `ringLoopSigner`, `memberWeight`, `mul_flattenCoin_eq` | `Applications/MLDSA/Signing/RingSigner.lean` |
 | Distinct message representatives | `MuDistinct`, `RingAdmissible`, `schemeOrc` | `Applications/Ring/PublicW1/MLDSAPublicW1.lean`, `Applications/MLDSA/Signing/Oracles.lean` |
 | The ring check and its error | `sampledRingCheck`, `RingCheck.sampled`, `checkWeight`, `expect_ringCheck_le`, `checkError_checkParams_le` | `Applications/Ring/PublicW1/MLDSAPublicW1.lean`, `MLDSAPublicW1Regularity.lean` |

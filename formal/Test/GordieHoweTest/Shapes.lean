@@ -16,9 +16,22 @@ open GordieHowe GordieHowe.RealizedProgram
   phases := 0
   fields := []
   domains := []
-  values := [{ name := "constant", shape := [4], kind := .constant [38, 0, 38, 1], type := .field },
-    { name := "private", shape := [4], kind := .priv, type := .field }]
+  values := [{ name := "constant", domain := 0, shape := [4], kind := .constant [38, 0, 38, 1],
+               type := .field, role := .source },
+    { name := "private", domain := 0, shape := [4], kind := .priv, type := .field,
+      role := .source }]
   predicates := []
+  statement := { checks := [] }
+  tables := []
+  challenges := []
+  messages := []
+  batches := []
+  circuits := []
+  realizationCircuits := []
+  convs := []
+  rangeMessages := []
+  redraws := []
+  sealing := .unsealed
 
 example : program.shapesB [.kindConstant 0 [38, 0, 38, 1]] = true := by decide +kernel
 example : program.shapesB [.kindConstant 0 [38, 0, 39, 1]] = false := by decide +kernel
@@ -107,7 +120,7 @@ example : program.shapesB [.valueHeader 0 { valueHeader with domain := 1 }] = fa
 example : program.shapesB [.valueHeader 0 { valueHeader with field := 1 }] = false := by decide +kernel
 example : program.shapesB [.valueHeader 0 { valueHeader with size := 5 }] = false := by decide +kernel
 example : program.shapesB [.valueHeader 0 { valueHeader with phase := 1 }] = false := by decide +kernel
-example : program.shapesB [.valueHeader 0 { valueHeader with node := some ⟨"wrong", 0⟩ }] = false :=
+example : program.shapesB [.valueHeader 0 { valueHeader with node := some ⟨"wrong"⟩ }] = false :=
   by decide +kernel
 example : program.shapesB [.valueHeader 0 { valueHeader with typeSource := .node }] = false :=
   by decide +kernel
@@ -135,9 +148,9 @@ example : headerProgram.shapesB [.crossPredicates [0]] = false := by decide +ker
 /-- Separated cross-field predicates exercise complete-summary rejection. -/
 @[expose] def crossProgram : RealizedProgram :=
   { program with predicates := [
-      { name := "first", body := .cross 0 (.leaf 0) 1 (.leaf 1) {} default },
+      { name := "first", body := .cross ⟨0, (.leaf 0), 1, (.leaf 1), { width := 1 }, default⟩ },
       headerPredicate,
-      { name := "last", body := .cross 1 (.leaf 1) 0 (.leaf 0) {} default }] }
+      { name := "last", body := .cross ⟨1, (.leaf 1), 0, (.leaf 0), { width := 1 }, default⟩ }] }
 
 example : crossProgram.shapesB [.crossPredicates [0, 2]] = true := by decide +kernel
 example : crossProgram.shapesB [.crossPredicates [0]] = false := by decide +kernel
@@ -147,10 +160,12 @@ example : crossProgram.shapesB [.crossPredicates [0, 0, 2]] = false := by decide
 /-- Packing-node metadata does not determine the declared type. -/
 @[expose] def typedProgram : RealizedProgram :=
   { program with values := [
-    { name := "field-at-node", shape := [1], kind := .priv, type := .field,
-      node := some ⟨"GF(2^16)", 0⟩ },
-    { name := "subfield", shape := [1], kind := .priv, type := .sub "GF(2^16)" },
-    { name := "expression", shape := [1], kind := .pub (.expr (.leaf 0)), type := .bit }] }
+    { name := "field-at-node", domain := 0, shape := [1], kind := .priv, type := .field,
+      node := some ⟨"GF(2^16)"⟩, role := .source },
+    { name := "subfield", domain := 0, shape := [1], kind := .priv, type := .sub "GF(2^16)",
+      role := .source },
+    { name := "expression", domain := 0, shape := [1], kind := .pub (.expr (.leaf 0)),
+      type := .bit, role := .source }] }
 
 example : typedProgram.shapesB [.valueType 0 .field, .valueType 1 (.sub "GF(2^16)"),
     .valueType 2 .bit, .kindExprEq 2 (.leaf 0)] = true := by decide +kernel
@@ -185,10 +200,14 @@ example : challengeProgram.shapesB [.fullChallenge 3 0 1] = false := by decide +
 
 /-- Source ownership is checked for private cells, independently in each field. -/
 @[expose] def privateProgram : RealizedProgram :=
-  { program with domains := [{ name := "A", field := 1 }, { name := "H", field := 2 }], values := [
-    { name := "source", shape := [1], type := .field, kind := .priv, domain := 0 },
+  { program with domains := [{ name := "A", field := 1, gkr := .twoHand, commitment := .products,
+                               opening := .ligero }, { name := "H", field := 2, gkr := .twoHand,
+                                                       commitment := .products,
+                                                         opening := .ligero }], values := [
+    { name := "source", shape := [1], type := .field, kind := .priv, domain := 0, role := .source },
     { name := "realized", shape := [1], type := .field, kind := .priv, domain := 1, role := .realization 0 },
-    { name := "pad", shape := [1], type := .field, kind := .padCopy 0 "polynomialBits", domain := 0 }] }
+    { name := "pad", shape := [1], type := .field, kind := .padCopy 0 "polynomialBits",
+      domain := 0, role := .source }] }
 
 example : privateProgram.shapesB [.privateFieldSources 1, .privateFieldSources 3,
     .kindPadCopy 2 0 "polynomialBits"] = true := by decide +kernel

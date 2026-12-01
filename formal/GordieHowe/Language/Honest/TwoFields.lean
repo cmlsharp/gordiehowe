@@ -55,7 +55,7 @@ theorem tailTwo_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
     (hbsz : (ir.value b).size = real.width) {t : ℕ} (ht : t < ir.predicates.length)
     (htB : ir.macTailTwoB pid d z b real t = true)
     (hT : (castElt (ir.reader e real.tag 0) : (I real.macField).K) =
-      ∑ c : Fin real.chunks, (castElt (e.chal real.key 0) : (I real.macField).K) ^ ((c : ℕ) + 1) *
+      ∑ c : Fin real.chunks, ir.macKeyVec e real c *
         ir.macChunkA (ir.reader e) real.macField d z real.width c)
     (hbl : ∀ i < real.width, ir.reader e b i =
       if ((I (ir.valueField real.tag)).toNat (e.asg.pad real.tag 0)).testBit i then 1 else 0)
@@ -81,10 +81,7 @@ theorem tailTwo_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
     have hz'' := Expr.eq_of_beq hz'
     subst d' b' w nch z'
     obtain ⟨hMF, htf⟩ := hM.two t ht _ _ _ _ _ _ _ _ _ hbt
-    have hrf : ir.valueField r = real.macField := by
-      unfold powersB at hpow
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hpow
-      exact hpow.1.1.2
+    have hrf : ir.valueField r = real.macField := valueField_of_macWeightsB hpow
     rw [hrf] at hMF
     have := hMF.charTwo
     obtain ⟨B, hunp, heB⟩ := hMF.basis
@@ -98,7 +95,6 @@ theorem tailTwo_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
       rwa [hc2] at this
     have h01 : (1 : (I (ir.domainField d)).K) ≠ 0 := one_ne_zero
     set rd := ir.reader e with hrd
-    set β : (I real.macField).K := castElt (e.chal real.key 0) with hβ
     set Tval : (I real.macField).K := castElt (e.late real.tag 0 + e.asg.pad real.tag 0)
       with hTv
     set PH : (I real.macField).K := castElt (e.asg.pad real.tag 0) with hPH
@@ -106,11 +102,11 @@ theorem tailTwo_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
       (0, fun j => ir.evalWith rd d (.leaf b) j, fun c j => ir.evalWith rd d z (c * real.width + j))
       with hW
     have hrb : ∀ c : Fin real.chunks, NamedOp.macRb ir rd r real.width c =
-        Conv.bitsNat B.toMACBasis (β ^ ((c : ℕ) + 1)) := by
+        Conv.bitsNat B.toMACBasis (ir.macKeyVec e real c) := by
       intro c
       funext j
-      have hpw := reader_powers hL e hmf (by rw [hch2]; omega) hpow c.2
-      rw [← hrd, ← hβ] at hpw
+      have hpw := reader_macWeights hL e hmf (by rw [hch2]; omega) hpow c
+      rw [← hrd] at hpw
       simp only [NamedOp.macRb, Conv.bitsNat, hunp, ← hpw, toNat_castElt_of_eq hrf]
     -- the blind reads the pad's bits
     have hbval : ∀ j : Fin real.width, ir.evalWith rd d (.leaf b) j =
@@ -123,7 +119,7 @@ theorem tailTwo_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
       · exact castElt_zero
     -- the integer sum of the convolution
     set N : Fin real.width → ℕ := fun m => ∑ c : Fin real.chunks,
-      Conv.applyConv taps.toFinset (Conv.bitsNat B.toMACBasis (β ^ ((c : ℕ) + 1)))
+      Conv.applyConv taps.toFinset (Conv.bitsNat B.toMACBasis (ir.macKeyVec e real c))
         (fun j => if ir.evalWith rd d z (c * real.width + j) = 1 then 1 else 0) m with hN
     -- the convolution computed in the field is the cast of the integer sum
     have hconv : ∀ m : Fin real.width,
@@ -157,7 +153,7 @@ theorem tailTwo_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
       rw [hrb c]
       rfl
     -- the masked MAC of the check's operand is the target
-    have hmac : MACRows.maskedMAC B.toMACBasis β W = Tval := by
+    have hmac : MACRows.maskedMAC B.toMACBasis (ir.macKeyVec e real) W = Tval := by
       have hpad : MAC.pack B.toMACBasis (fun j => if MACRows.pmac W j = 1 then 1 else 0) = PH := by
         conv_rhs => rw [← B.toMACBasis.pack_unpack PH]
         unfold MAC.pack
@@ -171,7 +167,7 @@ theorem tailTwo_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
         · rw [if_pos h, if_pos rfl, if_pos h, one_mul]
         · rw [if_neg h, if_neg zero_ne_one, if_neg h, zero_mul]
       have hlate : rd real.tag 0 = e.late real.tag 0 := by rw [hrd, reader_of_late e htagk]
-      unfold MACRows.maskedMAC MAC.sharedWitnessMAC MAC.ladder
+      unfold MACRows.maskedMAC MAC.sharedWitnessMAC
       rw [hpad, hTv, castElt_add, ← hlate, hT, hPH]
       congr 1
       refine Finset.sum_congr rfl fun c _ => ?_
@@ -182,7 +178,7 @@ theorem tailTwo_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
       refine Finset.sum_congr rfl fun i _ => ?_
       rw [heB, mul_comm, evalPad_of_lt (by rw [hlen]; have := c.2; have := i.2; nlinarith)]
       rfl
-    have hpar := MACRows.unpack_maskedMAC B β W
+    have hpar := MACRows.unpack_maskedMAC B (ir.macKeyVec e real) W
     rw [hmac] at hpar
     rw [hbt]
     intro m hm
@@ -197,7 +193,8 @@ theorem tailTwo_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
         z)) m = ir.evalWith rd d (.leaf b) m + NamedOp.apply ir (ir.domainField d) rd
           (.macConv r real.width real.chunks taps) (ir.evalE rd (ir.domainField d) z) m := rfl
     rw [hadd, hconv ⟨m, hm'⟩, htbv]
-    set A := MACRows.accumulatorNat taps.toFinset B.toMACBasis β W ⟨m, hm'⟩ with hA
+    set A := MACRows.accumulatorNat taps.toFinset B.toMACBasis (ir.macKeyVec e real) W ⟨m, hm'⟩
+        with hA
     -- the blind's coordinate is the cast of its indicator
     have hbind : ir.evalWith rd d (.leaf b) m =
         (((if ir.evalWith rd d (.leaf b) m = 1 then 1 else 0 : ℕ)) : (I (ir.domainField d)).K) := by
@@ -230,8 +227,8 @@ domains have characteristic above `1`. -/
 theorem evalWith_eq_one_iff_of_cross {rd : ir.Valuation I} (hwf : ir.WellFormed)
     (hL : I.Lawful ir primeNodes) {pid dx cdy : ℕ} {x cy : Expr} {k : CrossKind}
     {real : MacRealization} (hpid : pid < ir.predicates.length)
-    (hb : (ir.predicate pid).body = .cross dx x cdy cy k real) (hk : k.width = 1)
-    (hcr : ir.HoldsWith rd (.cross dx x cdy cy k real))
+    (hb : (ir.predicate pid).body = .cross ⟨dx, x, cdy, cy, k, real⟩) (hk : k.width = 1)
+    (hcr : ir.HoldsWith rd (.cross ⟨dx, x, cdy, cy, k, real⟩))
     (hxb : ∀ i < ir.exprLen x, ir.evalWith rd dx x i = 0 ∨ ir.evalWith rd dx x i = 1)
     (hcx : 1 < ir.charOf (ir.domainField dx)) (hcy : 1 < ir.charOf (ir.domainField cdy))
     (hcyb : ∀ i < ir.exprLen x, ir.evalWith rd cdy cy i = 0 ∨ ir.evalWith rd cdy cy i = 1)
@@ -267,14 +264,15 @@ theorem evalWith_eq_one_iff_of_cross {rd : ir.Valuation I} (hwf : ir.WellFormed)
 variable (ir primeNodes) in
 /-- **A MAC check over a field of characteristic `2`, for a MAC no domain hosts** (`MacTwoCore`,
 both operands' domains of characteristic above `1` (`MacChars`), the check `MacTwoFieldOk`), at
-domain `sd`, operand `sz` and blind `sb`: the check over `x`'s field with the blind `blindX` or the check over `y`'s field with the blind `blind`. -/
+domain `sd`, operand `sz` and blind `sb`: the check over `x`'s field
+with the blind `blindX` or the check over `y`'s field with the blind `blind`. -/
 def MacFieldCheckTwo (pid dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) (k : CrossKind) (real : MacRealization)
     (sd : ℕ) (sz : Expr) (sb : ℕ) : Prop :=
-  (∃ b, real.blindX = some sb ∧ real.blind = some b ∧
-      ir.MacTwoCore pid x y k real ∧ MacChars ir dx dy ∧
+  (∃ p : TwoTail, p.blindX = sb ∧
+      ir.MacTwoCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ MacChars ir dx dy ∧
         ir.MacTwoFieldOk primeNodes pid dx x sb real ∧ sd = dx ∧ sz = x) ∨
-    ∃ bx, real.blindX = some bx ∧ real.blind = some sb ∧
-      ir.MacTwoCore pid x y k real ∧ MacChars ir dx dy ∧
+    ∃ p : TwoTail, p.blind = sb ∧
+      ir.MacTwoCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ MacChars ir dx dy ∧
         ir.MacTwoFieldOk primeNodes pid dy y sb real ∧ sd = dy ∧ sz = y
 
 end

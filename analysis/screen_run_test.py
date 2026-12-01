@@ -11,6 +11,7 @@ targets it was screened at.
 """
 
 import json
+import re
 import math
 import pathlib
 import shutil
@@ -148,6 +149,83 @@ class UntestedList(unittest.TestCase):
         self.assertIsNone(sr.list_bound(10, 4, 1))
         self.assertEqual(sr.test_num(4060, 676, "split"), 1)
         self.assertEqual(sr.test_num(4060, 676, "untested"), 1016)
+
+
+def relabel_plans(plans, old, new):
+    """PLANS (plan_rounds.load_plans) with every configuration <config>-OLD renamed
+    <config>-NEW, as an export at the profile NEW names it."""
+    out = {}
+    for cfg, entries in plans.items():
+        if pr.config_profile(cfg) != old:
+            continue
+        name = pr.plan_config(cfg[:-len(old) - 1], new)
+        out[name] = [({**plan, "head": {**plan["head"], "config": name}}, prog, path)
+                     for plan, prog, path in entries]
+    return out
+
+
+class Profiles(unittest.TestCase):
+    def test_profile_table(self):
+        self.assertEqual(sr.DEFAULT_TARGETS["v2"], sr.DEFAULT_TARGETS["narrow"])
+        self.assertEqual(sr.BASELINE_TARGETS["v2"], sr.BASELINE_TARGETS["narrow"])
+        self.assertEqual(sr.DEFAULT_TARGETS["wide"], {"default": 236})
+        self.assertEqual(pr.profile_base("narrow-fp128"), "narrow")
+        self.assertEqual(pr.profile_base("v2"), "v2")
+        self.assertEqual(sr.DEFAULT_TARGETS["v2q"], sr.DEFAULT_TARGETS["wide"])
+        self.assertEqual(sr.BASELINE_TARGETS["v2q"], sr.BASELINE_TARGETS["wide"])
+        self.assertEqual(pr.profile_base("v2q"), "v2q")
+        # The V2 profiles hold their siblings' values, and their proofs end with the seal.
+        # A V2 profile is its published sibling with the seal and with leaf salts of one or
+        # two digests.
+        self.assertEqual(pr.PROFILES["v2q"], {**pr.PROFILES["wide"], "seal": True,
+                                              "leaf_salt_digests": (1, 2),
+                                              "second_batching": True})
+        self.assertEqual(pr.PROFILES["v2"], {**pr.PROFILES["narrow"], "seal": True,
+                                             "leaf_salt_digests": (1, 2),
+                                             "second_batching": True})
+        self.assertFalse(pr.PROFILES["wide"]["second_batching"] or
+                         pr.PROFILES["narrow"]["second_batching"])
+        self.assertEqual(pr.PROFILES["wide"]["leaf_salt_digests"], (2,))
+        self.assertEqual(pr.PROFILES["narrow"]["leaf_salt_digests"], (2,))
+        self.assertFalse(pr.PROFILES["wide"]["seal"] or pr.PROFILES["narrow"]["seal"])
+        self.assertFalse(pr.profile_spec("narrow-fp128")["seal"])
+        with self.assertRaises(SystemExit):
+            pr.profile_base("other")
+        self.assertEqual(pr.config_profile("mldsa-emulated-narrow"), "narrow")
+        self.assertEqual(pr.config_profile("mldsa-emulated-v2"), "v2")
+        self.assertEqual(pr.config_profile("mldsa-emulated-v2q"), "v2q")
+        self.assertEqual(pr.config_profile("falcon-emulated-v2q"), "v2q")
+        self.assertEqual(pr.config_profile("rsa-fp128_auto_t11_m3_2048_batched-narrow-fp128"),
+                         "narrow-fp128")
+        self.assertEqual(pr.config_profile("falcon-native-wide"), "wide")
+        self.assertIsNone(pr.config_profile("toy"))
+
+    def test_v2_run_reproduces_the_rom_screen(self):
+        # The ROM run relabelled as a run at the V2 parameters (its PQ_FIELD_PROFILE line, its
+        # PQ_PARAMS records and its plans' configuration names): at this stage the V2
+        # parameters are the ROM parameters, so the screen is the ROM run's but for the label.
+        log = (RUN / "run.log").read_text()
+        v2_log, n = re.subn(r"^PQ_FIELD_PROFILE narrow$", "PQ_FIELD_PROFILE v2", log, flags=re.M)
+        self.assertEqual(n, 1)
+        v2_log = v2_log.replace('"profile":"narrow"', '"profile":"v2"')
+        plans = pr.load_plans(PLANS)
+        rom = json.loads(json.dumps(sr.screen(log, sr.DEFAULT_TARGETS, plans)))
+        v2 = sr.screen(v2_log, sr.DEFAULT_TARGETS, relabel_plans(plans, "narrow", "v2"),
+                       expect_profile="v2")
+        self.assertEqual(v2["profile"], "v2")
+        self.assertEqual(rom["profile"], "narrow")
+        self.assertTrue(any(c["coverage"] == "every round" for c in v2["cases"]))
+        # The configuration names (<config>-v2) and the profile aside, the same screen.
+        v2 = json.loads(json.dumps(v2).replace("-v2", "-narrow"))
+        v2["profile"] = "narrow"
+        self.assertEqual(v2, rom)
+
+    def test_profile_mismatch(self):
+        with self.assertRaises(SystemExit):
+            sr.screen((RUN / "run.log").read_text(), sr.DEFAULT_TARGETS, None,
+                      expect_profile="v2")
+        with self.assertRaises(SystemExit):
+            sr.screen("PQ_FIELD_PROFILE other\n", sr.DEFAULT_TARGETS)
 
 
 if __name__ == "__main__":

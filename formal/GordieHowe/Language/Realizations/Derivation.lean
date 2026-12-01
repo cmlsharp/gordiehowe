@@ -15,6 +15,7 @@ public import GordieHoweNative.Language.RealizedProgram.Structure
 public import GordieHowe.Language.Realizations.Derivation.Mac
 public import GordieHowe.Language.Realizations.Derivation.Grouped
 public import GordieHoweNative.Language.Realizations.Derivation
+public import GordieHowe.Language.Realizations.Redraws
 
 @[expose] public section
 
@@ -106,8 +107,7 @@ structure DerivationsValid (primeNodes : ℕ → List String) (sr : List (ℕ ×
   tables : ∀ t < ir.tables.length, ir.TableOk t
   /-- Every cross-field `equal` has a covered MAC realization (the structural part the events
   read). -/
-  macs : ∀ p < ir.predicates.length, derivCrossB (ir.predicate p).body = true →
-    ir.macOkB p (ir.predicate p).body = true
+  macs : ∀ p c, ir.CrossAt p c → ir.macCoreOkB p c = true
   /-- Every lookup `in` has its interval-free shape (the structural part the honest prover's
   histograms read). -/
   lookups : ∀ pid < ir.predicates.length, ∀ d recs set r,
@@ -120,6 +120,10 @@ structure DerivationsValid (primeNodes : ℕ → List String) (sr : List (ℕ ×
     (ir.predicate pid).body = .mod d q e e' real → q ≠ 0 → real.form = .field →
       q = ir.charOf (ir.domainField d) ∧ 2 < q ∧
         ir.predicates.any (fun p => ir.fieldRowB d e e' p.body) = true
+  /-- The redraws are well formed (`RedrawsOk`: every redraw is drawn again as its challenge is). -/
+  redraws : ir.RedrawsOk
+  /-- The doubled lookups read only what is fixed before their phase (`DoubledReadsEarly`). -/
+  early : ir.DoubledReadsEarly
 
 /-- **The realization step has valid derivations** (`DerivationsValid`): the realization
 condition of a program, at the plan's prime-subfield nodes `primeNodes` and the value ranges
@@ -137,7 +141,8 @@ variable {ir : RealizedProgram} {I : Interp} {primeNodes : ℕ → List String}
 realized assignment (`hB`) within the value ranges `sr` (`hS`), where what the derivation cites
 holds (`hc`): the step's fact holds where its premises' do, or (`lookup`, `mac`)
 a realization event happens. -/
-theorem stepFact_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)} {e : ir.Env I}
+theorem stepFact_sound (hM : ir.DerivModel I primeNodes) (hR : ir.RedrawsOk)
+    {sr : List (ℕ × ℕ)} {e : ir.Env I}
     (he : Env.Sampled ir e) (h : ir.RealizedAt e)
     (hS : ∀ vN ∈ sr, ∀ i < (ir.value vN.1).size,
       ∃ n < vN.2, ir.reader e vN.1 i = ((n : ℕ) : (I (ir.valueField vN.1)).K))
@@ -160,7 +165,7 @@ theorem stepFact_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)
     · exact .inl (realizedFact_sound h hf)
   | subst e₁ e₂ => exact .inl (substFact_sound hM.wf hB hf)
   | linear cs e₁ e₂ => exact .inl (linearFact_sound hK hM.wf hM.registered hM.lawful hfs hf)
-  | lookup ms => exact lookupFact_sound hM.registered hM.tables he h hf
+  | lookup ms => exact lookupFact_sound hM.registered hM.tables hR he h hf
   | ivlNat k => exact .inl (ivlNatFact_sound hM.wf hM.lawful hfs hf)
   | ivlSolve k ks a j lo hi => exact .inl (ivlSolveFact_sound hM.registered hM.wf hfs hf)
   | ivlApply k a e lo hi => exact .inl (ivlApplyFact_sound hM.wf hM.registered hM.lawful hfs hf)
@@ -189,7 +194,7 @@ theorem stepFact_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)
     · simp [stepFact, congrFact, entryBody] at hf
       split at hf <;> simp_all
   | mac ts hh ivs =>
-    exact macFact_sound hM.wf hM.registered hM.lawful hM.mac h hown hc hfs hf
+    exact macFact_sound ⟨hM.wf, hM.registered, hM.lawful, hM.mac⟩ h hown hc hfs hf
   | linop s => exact .inl (linopFact_sound hM.wf hM.registered hM.lawful hK hfs hf)
   | conclude k =>
     rcases hown with ⟨-, hpb⟩ | ⟨d, rfl⟩
@@ -214,7 +219,8 @@ theorem stepFact_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)
   | inputPremise k => simp [stepFact] at hf
 
 /-- **The facts of a derivation hold**, or a realization event happens. -/
-theorem runSteps_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)} {e : ir.Env I}
+theorem runSteps_sound (hM : ir.DerivModel I primeNodes) (hR : ir.RedrawsOk)
+    {sr : List (ℕ × ℕ)} {e : ir.Env I}
     (he : Env.Sampled ir e) (h : ir.RealizedAt e)
     (hS : ∀ vN ∈ sr, ∀ i < (ir.value vN.1).size,
       ∃ n < vN.2, ir.reader e vN.1 i = ((n : ℕ) : (I (ir.valueField vN.1)).K))
@@ -231,9 +237,9 @@ theorem runSteps_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)
   | fs, s :: ss, fs', h0, hr => by
     simp only [runSteps, Option.bind_eq_some_iff] at hr
     obtain ⟨f, hf, hr⟩ := hr
-    refine runSteps_sound hM he h hS hB hown hc ?_ hr
+    refine runSteps_sound hM hR he h hS hB hown hc ?_ hr
     rcases h0 with h0 | h0
-    · rcases stepFact_sound hM he h hS hB hown hc h0 hf with h1 | h1
+    · rcases stepFact_sound hM hR he h hS hB hown hc h0 hf with h1 | h1
       · refine .inl fun g hg => ?_
         rcases List.mem_append.1 hg with hg | hg
         · exact h0 g hg
@@ -243,7 +249,8 @@ theorem runSteps_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)
     · exact .inr h0
 
 /-- **Steps that check give their predicate, or a realization event** (`derivStepsB`). -/
-theorem derivStepsB_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)} {e : ir.Env I}
+theorem derivStepsB_sound (hM : ir.DerivModel I primeNodes) (hR : ir.RedrawsOk)
+    {sr : List (ℕ × ℕ)} {e : ir.Env I}
     (he : Env.Sampled ir e) (h : ir.RealizedAt e)
     (hS : ∀ vN ∈ sr, ∀ i < (ir.value vN.1).size,
       ∃ n < vN.2, ir.reader e vN.1 i = ((n : ℕ) : (I (ir.valueField vN.1)).K))
@@ -257,7 +264,7 @@ theorem derivStepsB_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × �
     split at hd
     · rename_i p hl
       obtain rfl := beq_iff_eq.1 hd
-      rcases runSteps_sound hM he h hS hB (.inl ⟨hpid, rfl⟩) hc
+      rcases runSteps_sound hM hR he h hS hB (.inl ⟨hpid, rfl⟩) hc
           (.inl fun _ h => absurd h List.not_mem_nil) hfs with h1 | h1
       · exact .inl (h1 _ (List.mem_of_getLast? hl))
       · exact .inr h1
@@ -265,7 +272,8 @@ theorem derivStepsB_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × �
   · cases hd
 
 /-- **A shared entry that checks has its fact**, or a realization event happens. -/
-theorem entryB_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)} {e : ir.Env I}
+theorem entryB_sound (hM : ir.DerivModel I primeNodes) (hR : ir.RedrawsOk)
+    {sr : List (ℕ × ℕ)} {e : ir.Env I}
     (he : Env.Sampled ir e) (h : ir.RealizedAt e)
     (hS : ∀ vN ∈ sr, ∀ i < (ir.value vN.1).size,
       ∃ n < vN.2, ir.reader e vN.1 i = ((n : ℕ) : (I (ir.valueField vN.1)).K))
@@ -275,7 +283,7 @@ theorem entryB_sound (hM : ir.DerivModel I primeNodes) {sr : List (ℕ × ℕ)} 
   unfold entryB at hd
   split at hd
   · rename_i fs hfs
-    rcases runSteps_sound hM he h hS hB (.inr ⟨_, rfl⟩) hc
+    rcases runSteps_sound hM hR he h hS hB (.inr ⟨_, rfl⟩) hc
         (.inl fun _ h => absurd h List.not_mem_nil) hfs with h1 | h1
     · cases hl : fs.getLast? with
       | none => rw [hl] at hd; cases hd
@@ -375,7 +383,7 @@ theorem derivationsValid_of_derivsB (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
     ir.DerivationsValid primeNodes sr D := by
   unfold derivsB at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
   have hk := allDerivsB_sound h1
   rw [allIdx_iff] at h5
   rw [allIdx_values_iff] at h6
@@ -384,19 +392,16 @@ theorem derivationsValid_of_derivsB (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
     fun pid hpid => by simpa [predicate_eq_getD, Derivations.stepsOf] using (hk pid hpid).2,
     fun k hk' => ?_,
     fun t ht => (tableOkB_iff hwf t).1 (List.all_eq_true.1 h3 t (List.mem_range.2 ht)),
-    fun p hp hc => ?_, fun pid hpid d recs set r hb => ?_,
-    fun v hv => (boundOkV_iff hwf v).1 (h6 v hv), fun pid hpid d q e e' real hb hq hf => ?_⟩
+    fun p c hc => ?_, fun pid hpid d recs set r hb => ?_,
+    fun v hv => (boundOkV_iff hwf v).1 (h6 v hv), fun pid hpid d q e e' real hb hq hf => ?_,
+    redrawsOk_of_B h8, doubledReadsEarly_of_B hwf h9⟩
   · have := List.all_eq_true.1 h2 (D.shared[k], k) (List.mem_iff_getElem.2
       ⟨k, by simpa using hk', by simp⟩)
     simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk'] using this
   · have := List.all_eq_true.1 h4 ((ir.predicate p), p) (List.mem_iff_getElem.2
-      ⟨p, by simpa using hp, by simp [predicate_eq_getD, List.getD_eq_getElem?_getD,
-        List.getElem?_eq_getElem hp]⟩)
-    simp only [Bool.or_eq_true, Bool.not_eq_true'] at this
-    rcases this with h0 | h0
-    · rw [hc] at h0
-      cases h0
-    · exact h0
+      ⟨p, by simpa using hc.lt, by simp [predicate_eq_getD, List.getD_eq_getElem?_getD,
+        List.getElem?_eq_getElem hc.lt]⟩)
+    simpa [macBodyOkB, hc.body] using this
   · have := h5 pid hpid
     simp only [Nat.zero_add] at this
     rw [← predicate_eq_getD] at this
@@ -416,16 +421,18 @@ theorem derivationsValid_of_derivsB (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
 
 /-- **Valid derivations give the structural checks the events read** (`EventsOk`). -/
 theorem DerivationsValid.eventsOk {sr : List (ℕ × ℕ)} {D : Derivations}
-    (hv : ir.DerivationsValid primeNodes sr D) : ir.EventsOk primeNodes := by
-  refine ⟨hv.tables, fun p hp dx x dy y k real hb => ?_⟩
-  have h := hv.macs p hp (by rw [hb]; rfl)
-  rw [hb] at h
-  exact h
+    (hv : ir.DerivationsValid primeNodes sr D) : ir.EventsOk :=
+  { tables := hv.tables, macs := hv.macs, redraws := hv.redraws, early := hv.early }
 
 /-- **Derivable realizations have valid tables** (`DerivationsValid.tables`). -/
 theorem Derivable.tables {sr : List (ℕ × ℕ)} (hv : ir.Derivable primeNodes sr) :
     ∀ t < ir.tables.length, ir.TableOk t :=
   hv.elim fun _ hD => hD.tables
+
+/-- **Derivable realizations have well-formed redraws** (`DerivationsValid.redraws`). -/
+theorem Derivable.redrawsOk {sr : List (ℕ × ℕ)} (hv : ir.Derivable primeNodes sr) :
+    ir.RedrawsOk :=
+  hv.elim fun _ hD => hD.redraws
 
 /-- **At derivable realizations every bound value reads committed values and constants**
 (`DerivationsValid.bound`). -/
@@ -436,23 +443,33 @@ theorem Derivable.bound {sr : List (ℕ × ℕ)} (hv : ir.Derivable primeNodes s
 /-- **Derivable realizations give the structural checks the events read**
 (`DerivationsValid.eventsOk`). -/
 theorem Derivable.eventsOk {sr : List (ℕ × ℕ)} (hv : ir.Derivable primeNodes sr) :
-    ir.EventsOk primeNodes :=
+    ir.EventsOk :=
   hv.elim fun _ hD => hD.eventsOk
 
 /-- **The challenge-use rule for the realization events**, from valid derivations
-(`challengeUseAt_realEvent_ev` at their structural checks). -/
-theorem challengeUseAt_realEvent_of_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ)}
-    {D : Derivations} (hv : ir.DerivationsValid primeNodes sr D) :
-    ChallengeUseAt ir I ir.RealEvent :=
-  challengeUseAt_realEvent_ev hwf hv.eventsOk
+(`realEvent_congr_ev` at their structural checks). -/
+theorem realEvent_congr_of_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ)}
+    {D : Derivations} (hv : ir.DerivationsValid primeNodes sr D) {j : ℕ} {e e' : ir.Env I}
+    (h : Env.EqThroughPhase j e e') : ir.RealEvent j e ↔ ir.RealEvent j e' :=
+  realEvent_congr_ev hwf hv.eventsOk h
 
-/-- **The realization event at challenge `j` has probability at most `realError`**, from valid
-derivations (`probUniform_realEvent_le_ev` at their structural checks). -/
+/-- **The realization event at a challenge `j` drawn once has probability at most `realError`**,
+from valid derivations (`probUniform_realEvent_le_ev` at their structural checks). -/
 theorem probUniform_realEvent_le_of_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ)}
     {D : Derivations} (hv : ir.DerivationsValid primeNodes sr D) (hI : I.Registered ir)
-    (j : ℕ) (e : ir.Env I) :
+    {j : ℕ} (hj : ir.redrawOf j = none) (e : ir.Env I) :
     Pr[c ← ir.ChalVal I j : ir.RealEvent j (e.setChal j c)] ≤ ir.realError I j :=
-  probUniform_realEvent_le_ev hwf hv.eventsOk hI j e
+  probUniform_realEvent_le_ev hwf hv.eventsOk hI hj e
+
+/-- **The realization event at a doubled challenge `j` has probability at most `realError`** over
+its two draws, from valid derivations (`probUniform_realEvent_pair_le` at their structural
+checks). -/
+theorem probUniform_realEvent_pair_le_of_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ)}
+    {D : Derivations} (hv : ir.DerivationsValid primeNodes sr D) (hI : I.Registered ir)
+    {j j' : ℕ} (hj : ir.redrawOf j = some j') (e : ir.Env I) :
+    Pr[c ← ir.ChalVal I j × ir.ChalVal I j' :
+        ir.RealEvent j ((e.setChal j c.1).setChal j' c.2)] ≤ ir.realError I j :=
+  probUniform_realEvent_pair_le hwf hv.eventsOk hI hj e
 
 /-- **The realized program gives the program, or a realization event**, where every predicate has
 a derivation that checks (`DerivationsValid`): in a sampled environment of the realized program at
@@ -478,7 +495,7 @@ theorem satAt_or_realEvent_of_derivs {sr : List (ℕ × ℕ)} {D : Derivations}
     | succ n ih =>
       have hpred : ∀ pid < ir.predicates.length, D.ctx.rank pid = n →
           ir.HoldsAt e (ir.predicate pid).body := fun pid hpid hrk =>
-        hno (derivStepsB_sound hM he h hS hB hpid (hrk ▸ ih) (hv.checks pid hpid))
+        hno (derivStepsB_sound hM hv.redraws he h hS hB hpid (hrk ▸ ih) (hv.checks pid hpid))
       refine ⟨fun q hq hlt => ?_, fun k f hlt hf => ?_⟩
       · rcases Nat.lt_succ_iff_lt_or_eq.1 hlt with hlt | heq
         · exact ih.1 q hq hlt
@@ -493,7 +510,7 @@ theorem satAt_or_realEvent_of_derivs {sr : List (ℕ × ℕ)} {D : Derivations}
               Option.some.injEq] at hf
             simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk] using hf
           rw [← hf']
-          exact hno (entryB_sound hM he h hS hB (heq ▸ ih) (hv.shared k hk))
+          exact hno (entryB_sound hM hv.redraws he h hS hB (heq ▸ ih) (hv.shared k hk))
   refine .inl ⟨fun p hp => ?_, h.types⟩
   obtain ⟨pid, hpid, rfl⟩ := exists_index_of_mem hp
   exact (hgood (D.ctx.rank pid + 1)).1 pid hpid (Nat.lt_succ_self _)

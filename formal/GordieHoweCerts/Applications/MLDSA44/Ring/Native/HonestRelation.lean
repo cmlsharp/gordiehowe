@@ -10,13 +10,12 @@ public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.HonestValues
 /-!
 # GordieHowe: the signature relation of the native ML-DSA-44 ring programs at the honest values
 
-The four rows `signature.relation.0 … 3` (predicates `rel0 + i`;
-`lib/gordiehowe/examples/rings/mldsa_ring_native.h`, `evaluation_relation`) hold at the source
-environment of the honest values (`sig_holds`): each row's polynomial
-`w_i + (X^256 + 1) Q_i + T_i c − Σ_j A_ij z_j` is `0`. The products split into negacyclic and
-high halves (`Ops.polyOf_mul_polyOf`), the honest quotient `qHon` cancels the high halves, and
-the negacyclic remainder has a vanishing transform: the honest `w′` is `computeWApprox(Â, c, z, t1)`
-(FIPS 204 Algorithm 8, line 9) at the signer's key, so its NTT is
+The four rows `signature.relation.0 … 3` (`lib/gordiehowe/examples/rings/mldsa_ring_native.h`,
+`evaluation_relation`) hold at the source environment of the honest values (`sig_holds`): each
+row's polynomial `w_i + (X^256 + 1) Q_i + T_i c − Σ_j A_ij z_j` is `0`. The products split into
+negacyclic and high halves (`Ops.polyOf_mul_polyOf`), the honest quotient `qHon` cancels the high
+halves, and the negacyclic remainder has a vanishing transform: the honest `w′` is
+`computeWApprox(Â, c, z, t1)` (FIPS 204 Algorithm 8, line 9) at the signer's key, so its NTT is
 `Σ_j Â_ij ⊙ NTT(z_j) − NTT(2^d · t1_i) ⊙ NTT(c)` coefficientwise (`ntt_honestW`), the image under
 the cast `ZMod q → F` (`nttScheme_map`) of the `ZMod q` equation.
 -/
@@ -128,7 +127,11 @@ local notation "ringR" => MldsaRingEmbed.R program
 set_option hygiene false in
 local notation "predMap" => MldsaRingEmbed.pred program
 
-variable {program : RealizedProgram} [MldsaRingEmbed program] [MldsaRingRelation program]
+set_option hygiene false in
+local notation "NN" => MldsaRingEmbed.natNames (program := program)
+
+variable {program : RealizedProgram} [RN : MldsaRingNNames program] [MldsaRingEmbed program]
+  [MldsaRingRelation program]
   [MldsaRingStmt program] [TableSelect program] [MldsaRingFront program] [MldsaRingHonest program]
   {F0 FH : FieldInterp} [QField F0] [HField FH] [Native.MldsaAAlgebra nat] [hN : Native.MldsaNativeHonest nat F0 FH]
   [MldsaHHonest nat] [MldsaHShuffle nat] [MldsaHSelHonest nat] [MldsaHConsts nat FH]
@@ -148,14 +151,14 @@ set_option hygiene false in
 local notation "E" => program.srcEnv interp x (honestVal program F0 FH y) c π
 
 /-- **A held value of domain `A` reads its honest value** at the source environment. -/
-theorem evalE_held {u : ℕ} (hA : u ∈ Native.AValues) {j : ℕ} (hj : j < ((nat).value u).size) :
-    program.evalE (program.reader E) 0 (.leaf ((σ).val u)) j = aValR y F0.K u j := by
+theorem evalE_held {u : ℕ} (hA : u ∈ Native.AValues nat) {j : ℕ} (hj : j < ((nat).value u).size) :
+    program.evalE (program.reader E) 0 (.leaf ((σ).val u)) j = aValR y nat F0.K u j := by
   rw [← evalE_pull E (MldsaRingHonest.aV (program := program) u (List.mem_append_left _ hA)) j]
   exact (readsA_pull y x c π).cells u hA j hj
 
 /-- **A member's value reads its honest value** at the source environment. -/
-theorem evalE_member {v : ℕ} (hv : v ∈ [MldsaRandomPoint.aHat program, MldsaRandomPoint.t1 program,
-    MldsaRingFront.muA program, (TableSelect.shape program).idx, MldsaRandomPoint.q program])
+theorem evalE_member {v : ℕ} (hv : v ∈ [(RN.memberAHat : ℕ), (RN.memberT1 : ℕ),
+    (RN.memberMu : ℕ), (TableSelect.shape program).idx, (RN.signatureQ : ℕ)])
     {j : ℕ}
     (hj : j < (program.value v).size) :
     program.evalE (program.reader E) 0 (.leaf v) j =
@@ -165,9 +168,9 @@ theorem evalE_member {v : ℕ} (hv : v ∈ [MldsaRandomPoint.aHat program, Mldsa
 
 /-- The honest value of `member.a_hat`. -/
 theorem honestVal_aHat {j : ℕ} (hj : j < 4096) :
-    castElt (b := 0) (honestVal program F0 FH y (MldsaRandomPoint.aHat program) j) =
+    castElt (b := 0) (honestVal program F0 FH y RN.memberAHat j) =
       ((keyEntry y.key j : ℕ) : (interp 0).K) := by
-  have hf := (MldsaRingHonest.memberCells (program := program) (MldsaRandomPoint.aHat program)
+  have hf := (MldsaRingHonest.memberCells (program := program) RN.memberAHat
     (by simp)).2
   unfold honestVal
   rw [if_pos rfl, if_pos hj]
@@ -175,21 +178,22 @@ theorem honestVal_aHat {j : ℕ} (hj : j < 4096) :
 
 /-- The honest value of `member.t1`. -/
 theorem honestVal_t1 (j : ℕ) :
-    castElt (b := 0) (honestVal program F0 FH y (MldsaRandomPoint.t1 program) j) =
+    castElt (b := 0) (honestVal program F0 FH y RN.memberT1 j) =
       ((keyEntry y.key (4096 + j) : ℕ) : (interp 0).K) := by
   have hd := MldsaRingHonest.member_nodup (program := program)
-  have hf := (MldsaRingHonest.memberCells (program := program) (MldsaRandomPoint.t1 program)
+  have hf := (MldsaRingHonest.memberCells (program := program) RN.memberT1
     (by simp)).2
   unfold honestVal
-  rw [if_neg (by simp at hd; exact fun h => hd.1.1 h.symm), if_pos rfl]
+  rw [if_neg (by simp at hd; exact fun h => hd.1.1 (RealizedProgram.Id.val_injective h.symm)),
+    if_pos rfl]
   exact castElt_castElt_of_eq hf.symm _
 
 /-- The honest value of `signature.Q`: row `t / 255`'s quotient at `t % 255`. -/
 theorem honestVal_q (j : ℕ) :
-    castElt (b := 0) (honestVal program F0 FH y (MldsaRandomPoint.q program) j) =
+    castElt (b := 0) (honestVal program F0 FH y RN.signatureQ j) =
       qHon y ((interp 0).decode 1753) (j / 255) (j % 255) := by
   have hd := MldsaRingHonest.member_nodup (program := program)
-  have hf := (MldsaRingHonest.memberCells (program := program) (MldsaRandomPoint.q program)
+  have hf := (MldsaRingHonest.memberCells (program := program) RN.signatureQ
     (by simp)).2
   simp only [List.nodup_cons, List.mem_cons, List.not_mem_nil, or_false, not_or] at hd
   unfold honestVal
@@ -219,7 +223,7 @@ With `A_ij`, `T_i` the inverse transforms of the signer's `â_ij`, `t̂_i`, the 
 `polyOf_mul_polyOf`, the honest quotient cancels the high halves, and the low part
 `w_i + T_i c − Σ_j A_ij z_j` (negacyclic) has a vanishing transform (`ntt_honestW`). -/
 theorem sig_row (i : Fin 4) :
-    program.HoldsAt E (program.predicate (MldsaRandomPoint.rel0 program + i)).body := by
+    program.HoldsAt E (program.predicate (RN.signatureRelation.get i)).body := by
   obtain ⟨h57, h58, h59, h60, -⟩ := MldsaRingFront.vals (program := program)
   obtain ⟨-, -, -, -, -, -, -, -, hs59, hs60, -⟩ := Native.MldsaNativeHonest.a_bound (program := nat)
   rw [holdsAt_row_iff]
@@ -237,7 +241,8 @@ theorem sig_row (i : Fin 4) :
   have hW : ∀ s < 256, wRow E i s = wF s := fun s hs' => by
     have hm : (i : ℕ) * 256 + s < 1024 := by omega
     unfold wRow
-    rw [← h60, evalE_held y x c π (by decide) (by rw [hs60]; exact hm), aValR_60 y _ hm]
+    rw [← h60, evalE_held y x c π (mem_aValuesR (by simp)) (by rw [hs60]; exact hm),
+      aValR_signatureW y _ hm]
     show _ = φ (cf (w.get i) s)
     rw [φ_apply, flat_fm _ i s hs' hm]
     unfold cf
@@ -248,18 +253,18 @@ theorem sig_row (i : Fin 4) :
       have hj := j.isLt
       have hm : (j : ℕ) * 256 + s < 1024 := by omega
       unfold zRow
-      rw [← h57, ← evalE_pull E (MldsaRingHonest.aV (program := program) 57 (by simp)) _]
-      change Native.rdA (pull E) 57 _ = _
-      rw [rdA_58 (readsA_pull y x c π) hm]
+      rw [← h57, ← evalE_pull E (MldsaRingHonest.aV (program := program) (NN).z (by simp)) _]
+      change Native.rdA (pull E) (NN).z _ = _
+      rw [rdA_z (readsA_pull y x c π) hm]
       rw [flat_fmz _ j s hs' hm]
       unfold zKey cf
       rw [dif_pos hs', ← φ_apply]
       exact φ_centered _
   have hC : ∀ s < 256, cRow E s = cKey (K := (interp 0).K) y s := fun s hs' => by
     unfold cRow
-    rw [← h59, evalE_held y x c π (by decide) (by rw [hs59]; omega),
-      evalE_held y x c π (by decide) (by rw [hs59]; omega), aValR_59 y _ (by omega),
-      aValR_59 y _ (by omega)]
+    rw [← h59, evalE_held y x c π (mem_aValuesR (by simp)) (by rw [hs59]; omega),
+      evalE_held y x c π (mem_aValuesR (by simp)) (by rw [hs59]; omega),
+      aValR_challengeC y _ (by omega), aValR_challengeC y _ (by omega)]
     unfold cA cKey
     rw [← φ_apply]
     unfold cf
@@ -350,9 +355,9 @@ theorem sig_row (i : Fin 4) :
   exact sub_self _
 
 /-- **`signature.relation.0 … 3` hold** at the honest values. -/
-theorem sig_holds {q : ℕ} (hq : q ∈ [MldsaRandomPoint.rel0 program,
-    MldsaRandomPoint.rel0 program + 1, MldsaRandomPoint.rel0 program + 2,
-    MldsaRandomPoint.rel0 program + 3]) :
+theorem sig_holds {q : ℕ} (hq : q ∈ [(RN.signatureRelation.get 0 : ℕ),
+    (RN.signatureRelation.get 1 : ℕ), (RN.signatureRelation.get 2 : ℕ),
+    (RN.signatureRelation.get 3 : ℕ)]) :
     program.HoldsAt E (program.predicate q).body := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
   rcases hq with rfl | rfl | rfl | rfl

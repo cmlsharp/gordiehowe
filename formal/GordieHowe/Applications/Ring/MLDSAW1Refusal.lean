@@ -133,7 +133,7 @@ structure W1RefusalPremises (βmin : ℚ≥0) (reps : ℕ) (x : ℝ) where
 omit [Fintype prims.Hint] [DecidableEq prims.Hint] in
 /-- **The degenerate refusal premise**: `B = x^reps` (`w1CheckDefectMgf_pow`), for `x ≥ 1` and
 `reps > 0`. -/
-noncomputable def W1RefusalPremises.trivial (βmin : ℚ≥0) {reps : ℕ} (hreps : 0 < reps) {x : ℝ}
+def W1RefusalPremises.trivial (βmin : ℚ≥0) {reps : ℕ} (hreps : 0 < reps) {x : ℝ}
     (hx : 1 ≤ x) : W1RefusalPremises prims βmin reps x :=
   ⟨x ^ reps, hreps, w1CheckDefectMgf_pow prims βmin hx reps⟩
 

@@ -122,7 +122,8 @@ query-bounded quantum adversaries in the QROM with classical requests to a chall
   §6.1, p. 22): analyses take `t₀` to be public, and its bits "can be reconstructed from a small
   number of signatures"; neither is proved. Uses: the flattened signer's unforgeability
   (`Applications/MLDSA/Flattened/Unforgeability.lean`) and the corollaries of the ring-binding and
-  converted unforgeability theorems under them (`Applications/Ring/MLDSAW1NamedAssumptions.lean`).
+  converted unforgeability theorems under them
+  (`Applications/Ring/Instance/MLDSAW1NamedAssumptions.lean`).
 
 ## Idealizations used inside proofs
 

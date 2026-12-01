@@ -36,13 +36,21 @@ set_option linter.unusedSectionVars false
 
 variable {msgLen : ℕ}
 
-/-- **The identifiers of a carrier's table selection** (decided per carrier): the index bits are
-value `59`, the selection predicate `0`, the index bits' check predicate `11`. -/
-class MldsaCarrierSelect (program : RealizedProgram) [TableSelect program] : Prop where
-  /-- The index bits are value `59`. -/
-  idx59 : (TableSelect.shape program).idx = 59
+set_option hygiene false in
+local notation "NN" => CarrierHEmbed.natNames (program := program)
 
-variable {program : RealizedProgram} [CarrierHEmbed program] [CarrierAEmbed program]
+set_option hygiene false in
+local notation "EN" => CarrierAEmbed.emuNames (program := program)
+
+/-- **A carrier's table selection at its names** (decided per carrier): the index bits are
+`member.select.index`. -/
+class MldsaCarrierSelect (program : RealizedProgram) [RN : MldsaRingCNames program]
+    [TableSelect program] : Prop where
+  /-- The index bits are `member.select.index`. -/
+  idxEq : (TableSelect.shape program).idx = RN.memberSelectIndex
+
+variable {program : RealizedProgram} [RN : MldsaRingCNames program] [CarrierHEmbed program]
+  [CarrierAEmbed program]
   [MldsaEAlgebra (CarrierAEmbed.emu program)] [MldsaCarrierHonest program]
   [MldsaCarrierRelation program] [MldsaRingStmt program] [TableSelect program]
   [MldsaCarrierFront program] [MldsaCarrierSelect program]
@@ -55,7 +63,7 @@ set_option hygiene false in
 local notation "nat" => CarrierHEmbed.nat program
 
 set_option hygiene false in
-local notation "qD" => MldsaCarrierHonest.qD program
+local notation "qD" => quotDigits program
 
 variable [MldsaHHonest nat] [MldsaHShuffle nat] [MldsaHSelHonest nat] [MldsaHConsts nat FH]
 
@@ -66,7 +74,8 @@ set_option hygiene false in
 local notation "E" => program.srcEnv interp x (honestVal program F0 FH y) c π
 
 /-- **A member value or a quotient digit reads its honest value** at the source environment. -/
-theorem evalE_member {v : ℕ} (hv : v ∈ [56, 57, 58, 59, 66] ++ (qD).ids) {j : ℕ}
+theorem evalE_member {v : ℕ} (hv : v ∈ [(RN.memberAHat : ℕ), RN.memberT1, RN.memberMu,
+    RN.memberSelectIndex, RN.signatureQ] ++ (qD).ids) {j : ℕ}
     (hj : j < (program.value v).size) :
     program.evalE (program.reader E) 0 (.leaf v) j = castElt (b := 0) (honestVal program F0 FH y v j) := by
   rw [evalE_leaf, reader_srcEnv_of_privCellB x _ c π
@@ -74,15 +83,17 @@ theorem evalE_member {v : ℕ} (hv : v ∈ [56, 57, 58, 59, 66] ++ (qD).ids) {j 
 
 /-- **`member.mu` reads the bits of the signer's `μ`.** -/
 theorem evalE_mu {t : ℕ} (ht : t < 512) :
-    program.evalE (program.reader E) 0 (.leaf 58) t = ((muBitNat y.mu t : ℕ) : (interp 0).K) := by
+    program.evalE (program.reader E) 0 (.leaf RN.memberMu) t =
+      ((muBitNat y.mu t : ℕ) : (interp 0).K) := by
   rw [evalE_member y x c π (by simp) (by rw [MldsaCarrierFront.muSize]; exact ht),
     (honestVal_member y t).2.2.1]
 
 /-- **The index bits read the bits of the signer's position.** -/
 theorem evalE_idx {i : ℕ} (hi : i < 6) :
-    program.evalE (program.reader E) 0 (.leaf 59) i = ((y.w.idx / 2 ^ i % 2 : ℕ) : (interp 0).K) := by
+    program.evalE (program.reader E) 0 (.leaf RN.memberSelectIndex) i =
+      ((y.w.idx / 2 ^ i % 2 : ℕ) : (interp 0).K) := by
   have hs := (TableSelect.sizes (program := program)).2.2.1
-  rw [MldsaCarrierFront.shape.2.2.2.2.2.2.2.2, MldsaCarrierSelect.idx59] at hs
+  rw [MldsaCarrierFront.shape.2.2.2.2.2.2.2.2, MldsaCarrierSelect.idxEq] at hs
   rw [evalE_member y x c π (by simp) (by rw [hs]; exact hi), (honestVal_member y i).2.2.2.1]
 
 theorem bit_lt_gold (n i : ℕ) : n / 2 ^ i % 2 < pGold :=
@@ -93,7 +104,7 @@ theorem bitsOf_honest {i : ℕ} (hi : i < (TableSelect.shape program).bits) :
     TableSelect.bitsOf 0 E i = y.w.idx / 2 ^ i % 2 := by
   have h6 := (MldsaCarrierFront.shape (program := program)).2.2.2.2.2.2.2.2
   unfold TableSelect.bitsOf
-  rw [if_pos hi, MldsaCarrierSelect.idx59, evalE_idx y x c π (by rw [h6] at hi; exact hi)]
+  rw [if_pos hi, MldsaCarrierSelect.idxEq, evalE_idx y x c π (by rw [h6] at hi; exact hi)]
   exact RealizedProgram.PrimeCastField.toNat_natCast (p := pGold) _ (bit_lt_gold _ _)
 
 /-- **The index bits name the signer's position.** -/
@@ -125,16 +136,17 @@ theorem idxBool_honest :
   have hs := (TableSelect.sizes (program := program)).2.2.1
   rw [exprLen_mul, exprLen_leaf, hs, MldsaCarrierFront.shape.2.2.2.2.2.2.2.2] at hi
   unfold evalWith
-  rw [domainField_shape, evalE_mul, MldsaCarrierSelect.idx59, evalE_idx y x c π hi]
+  rw [domainField_shape, evalE_mul, MldsaCarrierSelect.idxEq, evalE_idx y x c π hi]
   rcases Nat.mod_two_eq_zero_or_one (y.w.idx / 2 ^ i) with h | h <;> rw [h] <;> simp
 
 /-- **`member.mu.boolean` holds**: the committed `μ` bits are bits. -/
 theorem muBool_honest :
-    program.HoldsAt E (program.predicate (MldsaCarrierFront.muBoolPred program)).body := by
+    program.HoldsAt E (program.predicate RN.memberMuBoolean).body := by
   obtain ⟨hc, -, -⟩ := MldsaCarrierFront.muBool (program := program)
   refine holdsWith_of_boolCheck hc fun i hi => ?_
   rw [MldsaCarrierFront.muSize] at hi
-  change program.evalE _ (program.domainField 0) _ i = 0 ∨ program.evalE _ (program.domainField 0) _ i = 1
+  change program.evalE _ (program.domainField RN.domainA) _ i = 0 ∨
+    program.evalE _ (program.domainField RN.domainA) _ i = 1
   rw [MldsaCarrierFront.domains.1, evalE_mu y x c π hi]
   rcases Nat.le_one_iff_eq_zero_or_eq_one.1 (muBitNat_le y.mu i) with h | h <;> rw [h] <;> simp
 
@@ -160,7 +172,7 @@ theorem rowApply_key (hx : RowsOf y.x x) {cc : ℕ} (hc : cc < 5120) :
 /-- **The record is the row map applied to the signer's row** of the table, at a statement
 holding the ring's carrier rows. -/
 theorem record_honest (hx : RowsOf y.x x) {cc : ℕ} (hc : cc < 5144) :
-    program.evalE (program.reader E) 0 (.ref 1) cc =
+    program.evalE (program.reader E) 0 (.ref RN.memberRecord) cc =
       rowApply (interp 0).decode carrierMap (rowEntry x y.w.idx) cc := by
   have hidx := y.idx_lt_64
   by_cases h1 : cc < 4096
@@ -214,14 +226,15 @@ theorem select_honest (hx : RowsOf y.x x) :
     program.HoldsAt E (program.predicate (TableSelect.shape program).pred).body := by
   have := selectField_shape (program := program) (F0 := F0) (FH := FH)
   obtain ⟨-, -, -, -, hrec, -, hmap, -, h6⟩ := MldsaCarrierFront.shape (program := program)
-  obtain ⟨T, F, tg, hbody, hT, hF⟩ := TableShape.bodyOk_spec (TableSelect.bodyOk (program := program))
+  obtain ⟨T, F, tg, hbody, hT, hF⟩ :=
+    TableCopy.bodyOk_spec (TableSelect.bodyOk (program := program))
   have hbits : ∀ i < (TableSelect.shape program).bits, TableSelect.bitsOf 0 E i ≤ 1 ∧
       program.evalE (program.reader E) 0 (.leaf (TableSelect.shape program).idx) i =
         (TableSelect.bitsOf 0 E i : (interp 0).K) := fun i hi => by
     rw [bitsOf_honest y x c π hi]
     refine ⟨Nat.le_of_lt_succ (Nat.mod_lt _ (by norm_num)), ?_⟩
     rw [h6] at hi
-    rw [MldsaCarrierSelect.idx59]
+    rw [MldsaCarrierSelect.idxEq]
     exact evalE_idx y x c π hi
   obtain ⟨hlen, hval⟩ := TableSelect.evalE_lhs domainField_shape E hT hF hbits
   rw [HoldsAt, hbody]

@@ -113,7 +113,7 @@ variable {N n : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [DecidableEq TS.
 
 /-- **The key-free signature of request number `c`**: `ksign` for a signing request by a member of
 a supported ring below `Q`, `none` otherwise. -/
-noncomputable def sigP (c : ℕ) :
+def sigP (c : ℕ) :
     Req B PS adm n → OracleProg X Y (Option (B.Pub × B.BSig × List (Assignment X Y)))
   | .sign s Rg m =>
     if h : c < Q ∧ pks s ∈ Rg.1 ∧ adm Rg then ksign (pks s) Rg c m (sc ⟨c, h.1⟩) else .pure none
@@ -149,7 +149,7 @@ def replyOf : Req B PS adm n → Option (B.Pub × B.BSig × List (Assignment X Y
   | _, _, _ => ⟨none, []⟩
 
 /-- **The relay program of request number `c`** (module docstring). -/
-noncomputable def kfProg (c : ℕ) (r : Req B PS adm n) :
+def kfProg (c : ℕ) (r : Req B PS adm n) :
     OracleProg (X ⊕ (MURequest (SignOracle.none B.core) n ⊕ R))
       (Y ⊕ Option (MUResponse B.core ⊕ Pf)) (Reply X Y (Resp B PS adm)) :=
   (readL (fun _ => none) (sigP B pks ksign sc c r)).bind fun o =>
@@ -288,7 +288,7 @@ variable {Yb Xs Ys : Type}
 
 /-- **The key-free signature over base reads** of request number `c`: `sgn` for a signing request
 by a member of a supported ring below `Q`, `none` otherwise. -/
-noncomputable def sigK
+def sigK
     (sgn : B.PK → KeyRing B.PK N → ℕ → B.Msg → SC →
       OracleProg (X ⊕ X) (Y ⊕ Yb) (Option (B.Pub × B.BSig × List (Assignment X Y)))) (c : ℕ) :
     Req B PS adm n → OracleProg (X ⊕ X) (Y ⊕ Yb) (Option (B.Pub × B.BSig × List (Assignment X Y)))
@@ -307,7 +307,7 @@ def xK (stp : RingStmt B → OracleProg (X ⊕ X) (Y ⊕ Yb) X₀) :
 /-- **The key-free relay program over base reads** of request number `c`, given the table in
 force `T`, with the base reads realized by `Rd`: the signature `sigK`, the statement `xK` reading
 the oracle reprogrammed by the signature's assignments, the main request, the outer reply. -/
-noncomputable def kfProgK
+def kfProgK
     (sgn : B.PK → KeyRing B.PK N → ℕ → B.Msg → SC →
       OracleProg (X ⊕ X) (Y ⊕ Yb) (Option (B.Pub × B.BSig × List (Assignment X Y))))
     (stp : RingStmt B → OracleProg (X ⊕ X) (Y ⊕ Yb) X₀) (Rd : KFReads X Y Yb Xs Ys) (T : X → Option Y) (c : ℕ)
@@ -502,7 +502,7 @@ theorem filterMap_trace_kfProgK {Yb Xs Ys : Type}
 signer `sgn` and the statement program `stp` over full and base reads, the base reads realized by
 `Rd` (`KFReads.real`: as oracle reads, `KFReads.viaSide`: as side reads), with at most `qG`
 oracle reads, `qS` side reads, `qP` pad sub-slots and exactly one main request. -/
-noncomputable def kfRelayOn {Yb Xs Ys : Type}
+def kfRelayOn {Yb Xs Ys : Type}
     (sgn : B.PK → KeyRing B.PK N → ℕ → B.Msg → SC →
       OracleProg (X ⊕ X) (Y ⊕ Yb) (Option (B.Pub × B.BSig × List (Assignment X Y))))
     (stp : RingStmt B → OracleProg (X ⊕ X) (Y ⊕ Yb) X₀) (Rd : KFReads X Y Yb Xs Ys)
@@ -577,7 +577,7 @@ end Over
 the key-free relay over base reads (`kfRelayOn`) of the signer and the statement program reading
 only the oracle, in real-query mode (`KFReads.real`); at most `qk + qs` reads and exactly one main
 request. -/
-noncomputable def kfRelay (hk : ∀ pk Rg c msg s, (ksign pk Rg c msg s).QueriesLE qk)
+def kfRelay (hk : ∀ pk Rg c msg s, (ksign pk Rg c msg s).QueriesLE qk)
     (hs : ∀ x, (stmtP x).QueriesLE qs) (idle : MURequest (SignOracle.none B.core) n ⊕ R) :
     AssignRelay X Y (Req B PS adm n) (Resp B PS adm) (MURequest (SignOracle.none B.core) n ⊕ R)
       (MUResponse B.core ⊕ Pf) :=
@@ -623,7 +623,7 @@ theorem kfRelay_isPlain (hk : ∀ pk Rg c msg s, (ksign pk Rg c msg s).QueriesLE
 /-- **Assignments keeping the view `f` of the oracle are safe** for the key-free relay: the
 signer's assignments keep `f` of the oracle it reads (`hP`), and the main challenger's replies do
 not see reprogramming that keeps `f` (`hresp`). -/
-noncomputable def kfRelay_safeAssign (hk : ∀ pk Rg c msg s, (ksign pk Rg c msg s).QueriesLE qk)
+def kfRelay_safeAssign (hk : ∀ pk Rg c msg s, (ksign pk Rg c msg s).QueriesLE qk)
     (hs : ∀ x, (stmtP x).QueriesLE qs) (idle : MURequest (SignOracle.none B.core) n ⊕ R)
     (C' : Challenger X Y (MURequest (SignOracle.none B.core) n ⊕ R) (MUResponse B.core ⊕ Pf))
     {Z : Type} (f : (X → Y) → Z)

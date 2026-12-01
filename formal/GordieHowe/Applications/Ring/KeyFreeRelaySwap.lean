@@ -25,7 +25,7 @@ record (`recordSw`). On refusal the signer makes the same reads as on acceptance
 (`sgnB`), so the relays at any two side coins have the same shape, when the base-component signer
 program is in lockstep at any two side coins and the statement program at any two published values.
 
-- `OracleProg.bind_assoc`, `OracleProg.bind_pure`, `OracleProg.mapOutput_mapOutput`,
+- `OracleProg.bind_pure`, `OracleProg.mapOutput_mapOutput`,
   `OracleProg.mapOutput_bind`, `OracleProg.translate_mapOutput`, `OracleProg.after_mapOutput`:
   binds and maps of programs.
 - `OracleProg.Lockstep`, `OracleProg.EqAt`: two programs in lockstep, queries related by `QA`,
@@ -68,11 +68,6 @@ namespace OracleProg
 section Basic
 
 variable {A B R S U : Type*}
-
-theorem bind_assoc : ∀ (p : OracleProg A B R) (f : R → OracleProg A B S)
-    (g : S → OracleProg A B U), (p.bind f).bind g = p.bind fun r => (f r).bind g
-  | pure _, _, _ => rfl
-  | query a k, f, g => congrArg (query a) (funext fun b => bind_assoc (k b) f g)
 
 theorem bind_pure : ∀ p : OracleProg A B R, p.bind pure = p
   | pure _ => rfl

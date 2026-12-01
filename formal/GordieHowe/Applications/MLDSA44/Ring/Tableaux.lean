@@ -36,7 +36,7 @@ through `choose_ligero_half`; printed by the compile report of
 `lib/gordiehowe/examples/rings/mldsa_ring_bench.cc report`, ring size `64`). The code is
 `k = (block_enc + 1) / (2 + rate)` (`lib/ligero/ligero_param.h:275`) and
 `N = block_enc − (2k − 1)` (`lib/ligero/ligero_param.h:303`, `:313`). The round errors are the
-certificates' fractions (`GordieHowe.RealizedProgram.FieldRoundsLe.of_ok`).
+certificates' fractions (`GordieHowe.RealizedProgram.FieldRoundsLeOf.of_ok`).
 
 The certified shapes (`GordieHowe.RealizedProgram.LigeroCert`) are `gf128K265R2Cert` and
 `gold4K1024Cert`.
@@ -75,7 +75,9 @@ abbrev gf128K265R2Exceptions : ℕ := 94114354793
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (12, 63, 3722)` at two
 low-degree repetitions. -/
 def gf128K265R2Shape : Ligero.Relative.Shape :=
-  ⟨gf128K265R2Rate, gf128K265R2T, gf128K265R2BlockEnc, gf128K265R2Reps, gf128K265R2T⟩
+  { rate := gf128K265R2Rate, nreq := gf128K265R2T, blockEnc := gf128K265R2BlockEnc,
+    nrep := gf128K265R2Reps, r := gf128K265R2T,
+    rule := .ligero }
 
 theorem gf128K265R2K_eq : gf128K265R2K = 265 := rfl
 
@@ -123,7 +125,9 @@ abbrev gold4K1024Exceptions : ℕ := 1020592
 
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (6, 214, 8191)`. -/
 def gold4K1024Shape : Ligero.Relative.Shape :=
-  ⟨gold4K1024Rate, gold4K1024T, gold4K1024BlockEnc, 1, gold4K1024T⟩
+  { rate := gold4K1024Rate, nreq := gold4K1024T, blockEnc := gold4K1024BlockEnc,
+    nrep := 1, r := gold4K1024T,
+    rule := .ligero }
 
 theorem gold4K1024K_eq : gold4K1024K = 1024 := rfl
 

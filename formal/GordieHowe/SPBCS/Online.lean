@@ -32,6 +32,8 @@ adversaries of `def:adversary` without proof queries (paper `thm:bcs-ks` and `th
   the paper's `k_q` (`def:bcs-quantities`), with `n_B = |Site|`.
 - `toQVerifier`, `knowledgeBound`: the instance; its knowledge error is
   `knowledgeError k e kq b c nJ (maxError ε)` (`knowledgeError_toQVerifier`).
+  `accepted_toQVerifier_iff`: at a query budget of the accepting runs it accepts exactly what the
+  spBCS verifier accepts.
 -/
 
 namespace GordieHowe.SPBCS
@@ -274,6 +276,25 @@ theorem dbBound_mono (ε : ChIdx P t → ℝ≥0) : Monotone (M.dbBound ε) := f
   unfold dbBound
   gcongr
 
+/-- **The database bound of the spBCS argument at the slot constant** at `b` queries:
+`dbBound` with the collision coefficient `max 2 T + 1`, `T` the Merkle trees, in place of
+`max 2 c + nJ + 1` (`knowledgeBoundSlot`): `6b² (maxError ε + (max 2 T + 1) b / 2^(8k))`. -/
+noncomputable def dbBoundSlot (ε : ChIdx P t → ℝ≥0) : ℕ → ℝ≥0∞ :=
+  fun b => 6 * (b : ℝ≥0∞) ^ 2 * (maxError ε +
+    (((max 2 (Fintype.card M.TreeSig) + 0 + 1) * b : ℕ) : ℝ≥0∞) / 2 ^ (8 * k))
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The slot database bound is at most `dbBound`** when the trees are at most the digests of one
+chain input (`h`). -/
+theorem dbBoundSlot_le_dbBound (h : Fintype.card M.TreeSig ≤ M.senc.digestsPerInput)
+    (ε : ChIdx P t → ℝ≥0) (b : ℕ) : M.dbBoundSlot ε b ≤ M.dbBound ε b := by
+  have hm : (max 2 (Fintype.card M.TreeSig) + 0 + 1) * b ≤
+      (max 2 M.senc.digestsPerInput + Mg.nJ + 1) * b :=
+    Nat.mul_le_mul_right _ (Nat.add_le_add_right (Nat.add_le_add (max_le_max le_rfl h)
+      (Nat.zero_le _)) 1)
+  unfold dbBoundSlot dbBound
+  gcongr
+
 variable {Wit : Type} (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit)
   (St : CausalStateFn P t X) {ε : ChIdx P t → ℝ≥0}
 
@@ -334,9 +355,7 @@ noncomputable def knowledgeBoundOf [DecidableEq X] (hrbr : CausalRBRKnowledgeSou
 `T` the Merkle trees. -/
 noncomputable def knowledgeBoundSlot [DecidableEq X] (hrbr : CausalRBRKnowledgeSound rel V E St ε)
     (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ) (hkq : M.QueriesAtMost Qs kq) :
-    (M.toQVerifier Qs kq).KnowledgeBound rel (M.dbExtractBits E) fun b =>
-      6 * (b : ℝ≥0∞) ^ 2 * (maxError ε +
-        (((max 2 (Fintype.card M.TreeSig) + 0 + 1) * b : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) :=
+    (M.toQVerifier Qs kq).KnowledgeBound rel (M.dbExtractBits E) (M.dbBoundSlot ε) :=
   M.knowledgeBoundOf rel E St hrbr Qs kq hkq _ 0 fun b => by
     simpa only [Nat.add_zero] using M.condInstab_bad_le_slot rel E St hrbr (tq := b)
 
@@ -371,6 +390,17 @@ theorem accepted_toRVerifier_iff (Qs : ∀ x, M.IOPQueries V x) {kq : ℕ}
     {h : Query k kN kS L → Out k e} {c : Claim X M.NIProof} :
     (M.toRVerifier Qs kq).Accepted h c ↔ M.Accepts h c.stmt c.proof (Qs c.stmt) :=
   NARG.Verifier.ofOracle_accepted_iff fun _ _ _ hag hv => M.accepts_of_agree Qs hkq hag hv
+
+/-- **The verifier with `kq` queries accepts exactly the claims the spBCS verifier accepts** under
+the oracle read through `Query.toBits`, for a query budget `kq` of every accepting run (`hkq`). -/
+theorem accepted_toQVerifier_iff {Qs : ∀ x, M.IOPQueries V x} {kq : ℕ}
+    (hkq : M.QueriesAtMost Qs kq) {h : Bits (queryBits k kN kS L) → Out k e}
+    {c : Claim X M.NIProof} :
+    (M.toQVerifier Qs kq).Accepted h c ↔ M.Accepts (h ∘ Query.toBits) c.stmt c.proof (Qs c.stmt) :=
+  NARG.Verifier.ofOracle_accepted_iff fun _ _ c' hag hv =>
+    M.accepts_of_agree Qs (c := c') hkq (fun i => by
+      have := hag i
+      rwa [QROM.Expansion.queries_map] at this) hv
 
 /-- **The joint knowledge bound of the spBCS argument in the ROM**
 (`knowledge_of_causalRBR_rom_joint`) at the database extractor `dbExtract`, with error
@@ -413,17 +443,13 @@ def rVerifier (Qs : ∀ x, M.IOPQueries V x) (NQ N : ℕ) :
   M.toRVerifier Qs (kqOf Mg n NQ N)
 
 /-- **The compiled verifier at its query budget accepts exactly the claims the spBCS verifier
-accepts** under the oracle read through `Query.toBits`, for format bounds `NQ`, `N` (`hb`). -/
+accepts** under the oracle read through `Query.toBits`, for format bounds `NQ`, `N` (`hb`;
+`accepted_toQVerifier_iff` at the budget `hb.queriesAtMost`). -/
 theorem accepted_qVerifier_iff {Qs : ∀ x, M.IOPQueries V x} {NQ N : ℕ}
     (hb : M.FormatBounds Qs NQ N) {h : Bits (queryBits k kN kS L) → Out k e}
     {c : Claim X M.NIProof} :
     (M.qVerifier Qs NQ N).Accepted h c ↔ M.Accepts (h ∘ Query.toBits) c.stmt c.proof (Qs c.stmt) :=
-  NARG.Verifier.ofOracle_accepted_iff fun _ _ c' hag hv =>
-    M.accepts_of_agree Qs (c := c') (fun _ _ _ hv => queries_length_le_of_formatBounds hb hv)
-      (fun i => by
-        have := hag i
-        rw [QROM.Expansion.queries_map] at this
-        exact this) hv
+  M.accepted_toQVerifier_iff hb.queriesAtMost
 
 /-- **The compiled verifier's acceptance is decidable** under format bounds `hb`: by
 `accepted_qVerifier_iff`, from the decision of the spBCS verifier (`Accepts`). -/

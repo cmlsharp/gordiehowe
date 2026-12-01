@@ -7,6 +7,7 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Program
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.ShapeFacts
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Certified
 public import GordieHowe.Applications.MLDSA44.Ring.Carrier.Frontend.Relation
+public import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Names
 
 @[expose] public section
 
@@ -23,6 +24,7 @@ last row's last block of `â`).
 
 namespace GordieHowe.MLDSA44.Ring.Carrier.QROMParams
 
+open Generated.MLDSA44.Ring.Carrier.QROMParams.Names (names)
 open Generated.MLDSA44.Ring.Carrier.QROMParams.Program
 open Generated.MLDSA44.Ring.Carrier.QROMParams.ShapeFacts Generated.MLDSA44.Ring.Carrier.QROMParams
   RealizedProgram
@@ -34,50 +36,20 @@ theorem exprOfTable {k : ℕ} (hk : k < Shapes.exprTable.length) :
 
 /-- The signature relation's program facts. -/
 instance : MldsaCarrierRelation program where
-  aHat := 56
-  t1 := 57
-  z := 61
-  c := 63
-  w := 64
-  q := 66
-  rel0 := 1
-  r := 67
-  rChal := 1
-  one := 1
-  zero1 := 0
-  pw := 533
-  lam := 535
-  rn := 534
-  pwRef := 46
-  r128Ref := 45
-  rowE := fun i => .add (.add (.ref (![30, 65, 73, 81] i))
-    (.scale (.const 18446744069406203904) (.ref (![31, 66, 74, 82] i))))
-    (.reindex [(0, 0, 256)] (.leaf 2))
-  refW := ![30, 65, 73, 81]
-  refQ := ![47, 67, 75, 83]
-  refT := ![49, 68, 76, 84]
-  refA := ![![53, 56, 59, 62], ![69, 70, 71, 72], ![77, 78, 79, 80], ![85, 86, 87, 88]]
-  refZrow := ![54, 57, 60, 63]
-  refZ := ![55, 58, 61, 64]
-  refPW1 := 48
-  refCR := 52
-  refSup := 50
-  refSign := 51
-  nRefs := 89
+  rowE i := .add (.add (.ref (names.rowW i))
+    (.scale (.const 18446744069406203904) (.ref (names.rowQuot i))))
+    (.reindex [(0, 0, 256)] (.leaf names.constQQlo))
   psi := psi512
   nInv := 18374686475393433601
   psiInv := 4459017075746761332
   mOne := 18446744069414584320
   mTwo := 18446744069414584319
-  refRQ := ![31, 66, 74, 82]
-  ids := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   consts := ⟨rfl, rfl, rfl, rfl, rfl⟩
   rowE_eq := fun _ => rfl
   rowELen := fun _ => rfl
   refsOrdered := Generated.MLDSA44.Ring.Carrier.QROMParams.conditions.wellFormed.refsOrdered
-  refsLt := ⟨by rw [exprs_length]; decide, by decide, by decide, by decide, by decide, by decide,
-    by decide, by decide⟩
-  refRQLt := by decide
+  refsLt := by rw [exprs_length]; decide
+  rowQuotLt := by rw [exprs_length]; decide
   rows := fun i => by
     fin_cases i
     exacts [predicate_signature_2erelation_2e0_body, predicate_signature_2erelation_2e1_body,
@@ -140,7 +112,7 @@ instance : MldsaCarrierRelation program where
     · exact ⟨predicate_norm_2ez_role.1, program.inSource_of_source predicate_norm_2ez_role.2⟩
   cBool := by
     obtain ⟨t, ht⟩ := predicate_challenge_2ec_2eboolean_body
-    rw [ht]
+    rw [Generated.MLDSA44.Ring.Carrier.QROMParams.Names.challengeCBoolean_val, ht]
     rfl
   wRange := predicate_signature_2ew_body
   qRange := by
@@ -169,11 +141,16 @@ instance : MldsaCarrierRelation program where
     · exact valueShape_field value_signature_2elambda_header.2
     · exact valueShape_field value_signature_2erelation_2e0_2epublic1_header.2
   rqField := valueShape_field value_signature_2erelation_2eq_header.2
-  kinds := ⟨by rw [value_z_kind]; rfl, by rw [value_signature_2ew_kind]; rfl,
-    by rw [value_signature_2erelation_2eq_kind]; rfl, value_challenge_2ec_kind⟩
+  kinds := ⟨by rw [Generated.MLDSA44.Ring.Carrier.QROMParams.Names.z_val, value_z_kind]; rfl,
+    by rw [Generated.MLDSA44.Ring.Carrier.QROMParams.Names.signatureW_val,
+         value_signature_2ew_kind]; rfl,
+    by rw [Generated.MLDSA44.Ring.Carrier.QROMParams.Names.signatureRelationQ_val,
+         value_signature_2erelation_2eq_kind]; rfl,
+    value_challenge_2ec_kind⟩
   rPow :=
     { consts := ⟨isConstant_of_kind value_hint_2edecompose_2eshape_2eone_kind,
-        by rw [constEntries_of_kind value_hint_2edecompose_2eshape_2eone_kind]; rfl⟩
+        by rw [Generated.MLDSA44.Ring.Carrier.QROMParams.Names.constOne_val,
+             constEntries_of_kind value_hint_2edecompose_2eshape_2eone_kind]; rfl⟩
       kind := value_signature_2er_kind
       chalField := challenge_signature_2er_full.2.2.1
       fields := ⟨valueShape_field value_hint_2edecompose_2eshape_2eone_header.2,

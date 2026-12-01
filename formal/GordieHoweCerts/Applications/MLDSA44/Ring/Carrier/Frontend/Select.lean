@@ -124,7 +124,8 @@ end RowMap
 
 set_option linter.unusedSectionVars false
 
-variable {program : RealizedProgram} [CarrierHEmbed program] [CarrierAEmbed program]
+variable {program : RealizedProgram} [RN : MldsaRingCNames program] [CarrierHEmbed program]
+  [CarrierAEmbed program]
   [MldsaCarrierRelation program] [MldsaRingStmt program] [TableSelect program]
   [MldsaCarrierFront program]
   {F0 FH : RealizedProgram.FieldInterp} [RealizedProgram.PrimeCastField F0 pGold]
@@ -169,17 +170,19 @@ theorem decode_gold {c : ℕ} (hc : c < pGold) : (interp 0).decode c = (c : (int
 
 /-! ## The record -/
 
-/-- **Shared expression `0`**: the `μ` bits below `512`, zeros up to `528`. -/
+/-- **The member's padded `μ` bits** (`memberMuPadded`): the `μ` bits below `512`, zeros up to
+`528`. -/
 theorem ref0_eq (e : program.Env interp) {t : ℕ} (ht : t < 528) :
-    program.evalE (program.reader e) 0 (.ref 0) t =
-      if t < 512 then program.evalE (program.reader e) 0 (.leaf 58) t else 0 := by
+    program.evalE (program.reader e) 0 (.ref RN.memberMuPadded) t =
+      if t < 512 then program.evalE (program.reader e) 0 (.leaf RN.memberMu) t else 0 := by
   have := selectField_shape (program := program) (F0 := F0) (FH := FH)
-  have hz : program.evalE (program.reader e) 0 (.leaf 0) 0 = 0 := by
+  have hz : program.evalE (program.reader e) 0 (.leaf RN.constZero) 0 = 0 := by
     have := TableSelect.evalE_zero (f := 0) domainField_shape e
     rwa [MldsaCarrierFront.shape.2.2.2.1] at this
   rw [RealizedProgram.evalE_ref MldsaRandomPoint.refsOrdered _ _
-      (by have := MldsaCarrierFront.lt558 (program := program); omega),
-    MldsaCarrierFront.expr0, evalE_reindex, evalE_concat, exprLen_leaf, MldsaCarrierFront.muSize]
+      MldsaCarrierFront.exprsLt.1,
+    MldsaCarrierFront.exprMuPadded, evalE_reindex, evalE_concat, exprLen_leaf,
+      MldsaCarrierFront.muSize]
   by_cases h : t < 512
   · have he : IndexMap.entry [(0, 1, 513), (512, 0, 15)] t = t := by
       simp only [IndexMap.entry]
@@ -190,16 +193,19 @@ theorem ref0_eq (e : program.Env interp) {t : ℕ} (ht : t < 528) :
       split_ifs <;> omega
     rw [he, if_neg (lt_irrefl _), if_neg h, Nat.sub_self, hz]
 
-/-- The record expression's first steps: shared expression `1` at a coordinate below `5144`. -/
+/-- The record expression's first steps: the selected row's record (`memberRecord`) at a coordinate
+below `5144`. -/
 theorem ref1_eq (rd : program.Valuation interp) {c : ℕ} (hc : c < 5144) :
-    program.evalE rd 0 (.ref 1) c =
+    program.evalE rd 0 (.ref RN.memberRecord) c =
       if c < 5120 then
-        (if c < 4096 then program.evalE rd 0 (.leaf 56) c
-          else program.evalE rd 0 (.leaf 57) (c - 4096))
-      else program.evalE rd 0 (.apply (.batched 24 (.fromDigits 22 2)) (.ref 0)) (c - 5120) := by
+        (if c < 4096 then program.evalE rd 0 (.leaf RN.memberAHat) c
+          else program.evalE rd 0 (.leaf RN.memberT1) (c - 4096))
+      else program.evalE rd 0 (.apply (.batched 24 (.fromDigits 22 2)) (.ref RN.memberMuPadded))
+        (c - 5120) := by
   rw [RealizedProgram.evalE_ref MldsaRandomPoint.refsOrdered _ _
-      (by have := MldsaCarrierFront.lt558 (program := program); omega),
-    MldsaCarrierFront.expr1, evalE_reindex, IndexMap.entry_step_one hc, Nat.zero_add, evalE_concat,
+      MldsaCarrierFront.exprsLt.2.1,
+    MldsaCarrierFront.exprRecord, evalE_reindex, IndexMap.entry_step_one hc, Nat.zero_add,
+      evalE_concat,
     exprLen_reindex, IndexMap.size_single]
   by_cases h : c < 5120
   · rw [if_pos h, if_pos h, evalE_reindex, IndexMap.entry_step_one h, Nat.zero_add, evalE_concat,
@@ -211,20 +217,22 @@ theorem ref1_eq (rd : program.Valuation interp) {c : ℕ} (hc : c < 5144) :
 
 /-- **The record's `â`**: coordinate `c < 4096` is `member.a_hat`'s. -/
 theorem rec_aHat (rd : program.Valuation interp) {c : ℕ} (hc : c < 4096) :
-    program.evalE rd 0 (.ref 1) c = program.evalE rd 0 (.leaf 56) c := by
+    program.evalE rd 0 (.ref RN.memberRecord) c = program.evalE rd 0 (.leaf RN.memberAHat) c := by
   rw [ref1_eq rd (by omega), if_pos (by omega), if_pos hc]
 
 /-- **The record's `t̂`**: coordinate `4096 + c` is `member.t1`'s coordinate `c`. -/
 theorem rec_t1 (rd : program.Valuation interp) {c : ℕ} (hc : c < 1024) :
-    program.evalE rd 0 (.ref 1) (4096 + c) = program.evalE rd 0 (.leaf 57) c := by
+    program.evalE rd 0 (.ref RN.memberRecord) (4096 + c) =
+      program.evalE rd 0 (.leaf RN.memberT1) c := by
   rw [ref1_eq rd (by omega), if_pos (by omega), if_neg (by omega), Nat.add_sub_cancel_left]
 
 /-- **The record's limb `l`**: coordinate `5120 + l` is `Σ_b 2^b μ_{22 l + b}` of the
 zero-extended `μ` bits. -/
 theorem rec_mu (e : program.Env interp) {l : ℕ} (hl : l < 24) :
-    program.evalE (program.reader e) 0 (.ref 1) (5120 + l) =
+    program.evalE (program.reader e) 0 (.ref RN.memberRecord) (5120 + l) =
       ∑ b : Fin 22, (2 : (interp 0).K) ^ (b : ℕ) *
-        (if l * 22 + (b : ℕ) < 512 then program.evalE (program.reader e) 0 (.leaf 58) (l * 22 + b)
+        (if l * 22 + (b : ℕ) < 512 then program.evalE (program.reader e) 0 (.leaf RN.memberMu)
+          (l * 22 + b)
           else 0) := by
   have h2 : (interp 0).decode 2 = 2 := (decode_gold (by norm_num [pGold])).trans (by norm_num)
   rw [ref1_eq _ (by omega), if_neg (by omega), Nat.add_sub_cancel_left,
@@ -237,9 +245,9 @@ theorem rec_mu (e : program.Env interp) {l : ℕ} (hl : l < 24) :
 /-- **Coordinate `c` of row `j` of the table**, read in field `0` off a statement: `ring.keys`
 below `5120`, `ring.mu` up to `5144`, `0` after. -/
 def rowEntry (x : program.Valuation interp) (j c : ℕ) : (interp 0).K :=
-  if c < 5120 then RealizedProgram.castElt (x (MldsaRingStmt.keys program) (j * 5120 + c))
+  if c < 5120 then RealizedProgram.castElt (x RN.ringKeys (j * 5120 + c))
   else if c < 5144 then
-    RealizedProgram.castElt (x (MldsaRingStmt.mu program) (j * 24 + (c - 5120)))
+    RealizedProgram.castElt (x RN.ringMu (j * 24 + (c - 5120)))
   else 0
 
 /-- **An opaque statement value reads the statement** at the table's fuel. -/
@@ -289,8 +297,8 @@ theorem rowAt_eq_of_preds {e : program.Env interp} (hp : TableSelect.Preds e) :
 /-- **The record is the row map applied to the selected row** wherever the selection's predicates
 hold and the selection's event did not occur (`TableSelect.record_eq_of_not_bad`). -/
 theorem record_row_of_preds {e : program.Env interp} (hp : TableSelect.Preds e)
-    (hno : ¬ TableSelect.SelBad 0 0 e) {c : ℕ} (hc : c < 5144) :
-    program.evalE (program.reader e) 0 (.ref 1) c =
+    (hno : ¬ TableSelect.SelBad 0 RN.memberTableGamma e) {c : ℕ} (hc : c < 5144) :
+    program.evalE (program.reader e) 0 (.ref RN.memberRecord) c =
       rowApply (interp 0).decode carrierMap (rowEntry e.stmt (TableSelect.idxOf 0 e)) c := by
   have := selectField_shape (program := program) (F0 := F0) (FH := FH)
   obtain ⟨-, hchal, -, -, hrec, -, hmap, -, -⟩ := MldsaCarrierFront.shape (program := program)
@@ -305,8 +313,8 @@ theorem record_row_of_preds {e : program.Env interp} (hp : TableSelect.Preds e)
 /-- **The record is the row map applied to the selected row** wherever the source program holds
 and the selection's event did not occur (`record_row_of_preds`). -/
 theorem record_row {e : program.Env interp} (hs : program.SourceSatAt e)
-    (hno : ¬ TableSelect.SelBad 0 0 e) {c : ℕ} (hc : c < 5144) :
-    program.evalE (program.reader e) 0 (.ref 1) c =
+    (hno : ¬ TableSelect.SelBad 0 RN.memberTableGamma e) {c : ℕ} (hc : c < 5144) :
+    program.evalE (program.reader e) 0 (.ref RN.memberRecord) c =
       rowApply (interp 0).decode carrierMap (rowEntry e.stmt (TableSelect.idxOf 0 e)) c :=
   record_row_of_preds (TableSelect.preds_of_source hs) hno hc
 
@@ -322,7 +330,7 @@ the record is the scheme-order transform at `ψ = psi512` of each key block of t
 whose entries are `A = NTT⁻¹(ExpandA(ρ))` (`aNat`, `Rows.aKeyOf` within the budget) and
 `2^d · t1` (`tNat`). -/
 theorem spectraOf_row {e : program.Env interp} (hs : program.SourceSatAt e)
-    (hno : ¬ TableSelect.SelBad 0 0 e) {x : RStmt len} (hrows : RowsOf x e.stmt)
+    (hno : ¬ TableSelect.SelBad 0 RN.memberTableGamma e) {x : RStmt len} (hrows : RowsOf x e.stmt)
     (hexp : MLDSA44.ExpandAWithin _root_.MLDSA.mldsa44 (x.keyAt (TableSelect.idxOf 0 e)).rho) :
     SpectraOf (x.keyAt (TableSelect.idxOf 0 e)) (program.reader e) where
   a i j m hm := by
@@ -352,8 +360,8 @@ theorem spectraOf_row {e : program.Env interp} (hs : program.SourceSatAt e)
 
 /-- **The `μ` bits are bits** (`member.mu.boolean`). -/
 theorem mu_bool {e : program.Env interp} (hs : program.SourceSatAt e) {t : ℕ} (ht : t < 512) :
-    program.evalE (program.reader e) 0 (.leaf 58) t = 0 ∨
-      program.evalE (program.reader e) 0 (.leaf 58) t = 1 := by
+    program.evalE (program.reader e) 0 (.leaf RN.memberMu) t = 0 ∨
+      program.evalE (program.reader e) 0 (.leaf RN.memberMu) t = 1 := by
   obtain ⟨hc, hl, hsrc⟩ := MldsaCarrierFront.muBool (program := program)
   have h := RealizedProgram.bool_of_boolCheck hc
     (hs.preds _ (RealizedProgram.predicate_mem hl) hsrc) (i := t)
@@ -363,18 +371,20 @@ theorem mu_bool {e : program.Env interp} (hs : program.SourceSatAt e) {t : ℕ} 
 /-- **The committed `μ` bits are the selected key's `μ`**, at a statement holding a ring's carrier
 rows: bit `t` is `1` exactly when bit `t` of `μ = H(H(pk) ‖ M′)` is. -/
 theorem muA_eq {e : program.Env interp} (hs : program.SourceSatAt e)
-    (hno : ¬ TableSelect.SelBad 0 0 e) {x : RStmt len} (hrows : RowsOf x e.stmt) {t : ℕ}
-    (ht : t < 512) : program.evalE (program.reader e) 0 (.leaf 58) t =
+    (hno : ¬ TableSelect.SelBad 0 RN.memberTableGamma e) {x : RStmt len} (hrows : RowsOf x e.stmt)
+      {t : ℕ}
+    (ht : t < 512) : program.evalE (program.reader e) 0 (.leaf RN.memberMu) t =
       if muBitNat (muOf (x.keyAt (TableSelect.idxOf 0 e)) x.msg) t = 1 then 1 else 0 := by
   set mu := muOf (x.keyAt (TableSelect.idxOf 0 e)) x.msg
   set rd := program.reader e
   have hlimb : ∀ l < 24,
-      (fun b : Fin 22 => if l * 22 + (b : ℕ) < 512 then program.evalE rd 0 (.leaf 58) (l * 22 + b)
+      (fun b : Fin 22 => if l * 22 + (b : ℕ) < 512 then
+        program.evalE rd 0 (.leaf RN.memberMu) (l * 22 + b)
         else (0 : (interp 0).K)) =
       fun b : Fin 22 => if muBitNat mu (22 * l + b) = 1 then 1 else 0 := by
     intro l hl
     have hw : AllBool (fun b : Fin 22 => if l * 22 + (b : ℕ) < 512 then
-        program.evalE rd 0 (.leaf 58) (l * 22 + b) else (0 : (interp 0).K)) := fun b => by
+        program.evalE rd 0 (.leaf RN.memberMu) (l * 22 + b) else (0 : (interp 0).K)) := fun b => by
       dsimp only
       split_ifs with h
       · exact mu_bool hs h
@@ -400,7 +410,8 @@ theorem muA_eq {e : program.Env interp} (hs : program.SourceSatAt e)
     beta_reduce at hcast
     replace hrec := hrec.trans hcast.symm
     have hq : natOfBits (fun b : Fin 22 => if l * 22 + (b : ℕ) < 512 then
-        program.evalE rd 0 (.leaf 58) (l * 22 + b) else (0 : (interp 0).K)) = muLimb mu l :=
+        program.evalE rd 0 (.leaf RN.memberMu) (l * 22 + b) else (0 : (interp 0).K)) =
+          muLimb mu l :=
       (CharP.natCast_injOn_Iio (interp 0).K pGold
         (show natOfBits _ < pGold from (natOfBits_lt _).trans (by norm_num [pGold]))
         (show muLimb mu l < pGold from (Native.muLimb_lt mu l).trans (by norm_num [pGold]))

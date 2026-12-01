@@ -24,7 +24,7 @@ namespace GordieHowe.Falcon512.Ring.Native.QROMParams
 
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP
 open Generated.Falcon512.Ring.Native.QROMParams.Program (program)
-open Generated.Falcon512.Ring.Native.QROMParams (interp ready ProofSystems certified sourceErrors)
+open Generated.Falcon512.Ring.Native.QROMParams (interp ready ProofSystems certified choices)
 open scoped NNReal
 
 /-- **The proof system of `Falcon512.Ring.Native.QROMParams`**
@@ -56,21 +56,18 @@ theorem source_rbr_knowledge_soundness :
       (program.roundError interp (Ring.nativeEps (program := program) interp)) :=
   Ring.rbr_of_norm normSound
 
-/-- **`Π_P₀`'s round errors vanish at `γ_end`.** -/
-theorem sourceError_final :
-    ∀ i, program.rounds.get i.1 = .final → program.roundError interp (Ring.nativeEps (program := program) interp) i = 0 := by
-  intro i hi
-  simp only [RealizedProgram.roundError, hi]
-
-/-- **The source challenge's error is within its fraction** (`sourceErrors`). -/
+/-- **The source challenge's error is within its fraction** (`FigureChoices.src`). -/
 theorem nativeEps_le (j : ℕ) (hj : program.IsSourceChal j) :
-    Ring.nativeEps (program := program) interp j ≤ ((sourceErrors j).1 : ℝ≥0) / (sourceErrors j).2 := by
+    Ring.nativeEps (program := program) interp j ≤
+      ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
   have hc : Fintype.card (interp 0).K = 12289 ^ 20 := by convert falconNativeField20_card <;> rfl
   rcases (FalconRandomPoint.isSourceChal_iff (program := program) j).1 hj with rfl | rfl
-  · simp only [Ring.nativeEps, if_pos rfl, sourceErrors, hc]
+  · simp only [Ring.nativeEps, if_pos rfl, FigureChoices.src, choices, List.getD_cons_zero,
+        List.getD_cons_succ, hc]
     norm_num
   · have h1 : FalconRandomPoint.rChal program = 1 := rfl
-    simp only [Ring.nativeEps, h1, sourceErrors, hc]
+    simp only [Ring.nativeEps, h1, FigureChoices.src, choices, List.getD_cons_zero,
+        List.getD_cons_succ, hc]
     norm_num
 
 /-- **The source program's soundness of `Falcon512.Ring.Native.QROMParams`** (`Configuration.SourceFront`): the frontend's
@@ -80,13 +77,12 @@ noncomputable def source :=
   ({ rel := Ring.rel,
      proj := Ring.proj,
      eps := Ring.nativeEps (program := program) interp,
-     sound := source_rbr_knowledge_soundness,
-     final := sourceError_final,
-     eps_le := nativeEps_le,
+     sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp _),
+     eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl nativeEps_le,
      oneNodes := Ring.oneNodes } :
     Configuration.SourceFront certified Native.CoreWit _)
 
 instantiate_config GordieHowe.Falcon512.Ring.Native.QROMParams
-  from [GordieHowe.Configuration.CertifiedSource] certified source at proofSystem
+  from [GordieHowe.Configuration.CertifiedSource] (cp := certified) (src := source) at proofSystem
 
 end GordieHowe.Falcon512.Ring.Native.QROMParams

@@ -212,7 +212,9 @@ on the branches `A` queries after it (`stepOn`).
 
 Running time: that of `A`, plus, after each Kraus map, the relabelling `splitReg` and, on each of
 the `A.width` query pairs, one evaluation of `H₁` and one addition in `Y₁` (`basePerm`); polynomial
-when `A` and `H₁` are. This running time is argued here, not proved in Lean. -/
+when `A` and `H₁` are. Its query count is its shape's (`restrictAt_toShape`:
+`AlgShape.restrictAtS` keeps the width, the budget and the post batches). The local computation is
+argued here, not proved in Lean. -/
 def restrictAt : AdaptiveIAlg (shA.restrictAtS Y₁ Y₂) O where
   kind w := A.kind w.1
   init := MState.reindex (splitReg sp A.W A.width X Req Resp).symm A.init
@@ -849,7 +851,12 @@ variable {X Y Y₁ Y₂ Req Resp O : Type} [Fintype X] [DecidableEq X] [Fintype 
 
 /-- **A `t`-query adversary at the base part `H₁`**: the same auxiliary input, and on each value
 the adversary at the base part (`AdaptiveIAlg.restrictAt`), a `t`-query adversary of the oracle
-`X → Y₂` (its width, budget and post batches are `A`'s). -/
+`X → Y₂` (its width, budget and post batches are `A`'s).
+
+Running time: at each auxiliary value that of `AdaptiveIAlg.restrictAt` of `A`'s algorithm (its
+paragraph): `A`'s steps, each followed by the relabelling `splitReg` and, on each of the `A.width`
+query pairs, one evaluation of `H₁` and one addition in `Y₁`; at most `t` queries. The bound `t` is
+the result type's. The local computation is argued here, not proved in Lean. -/
 def restrictAt : QueryBoundedAdversary X Y₂ Req Resp O t where
   Aux := A.Aux
   aux := A.aux

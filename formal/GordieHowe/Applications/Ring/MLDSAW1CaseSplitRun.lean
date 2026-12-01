@@ -35,29 +35,22 @@ namespace GordieHowe.Ring.MLDSAW1
 
 open _root_.MLDSA GordieHowe.MLDSA GordieHowe.RingSignature GordieHowe.RingSignature.OracleSplit
 open GordieHowe.Quantum GordieHowe.Signature RingSignature.KeyFree GordieHowe.QROM
-open GordieHowe.SPBCS IOP SPTerm GordieHowe.IOP
+open NARG (Claim)
 variable {p : Params} {T : ℕ} {Msg : Type} {N reps : ℕ}
-  {kh kN kS L e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
+  {m kh e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y] [DecidableEq Y]
   [Nonempty Y] [Fintype Y₁] [DecidableEq Y₁] [Nonempty Y₁]
   {prims : Primitives p} [NeZero (bucketCount p)] [nttOps : NTTRingOps] [Fintype prims.Power2High]
   [DecidableEq prims.Power2High] [Fintype prims.Hint] [DecidableEq prims.Hint]
   [Nonempty (MaskBox p)] [Fintype Msg] [DecidableEq Msg]
-  {O : W1Oracles (Bits (queryBits kh kN kS L)) Y p prims Msg N reps}
-  {Mo : MaskOracle (Bits (queryBits kh kN kS L)) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
+  {O : W1Oracles (Bits m) Y p prims Msg N reps}
+  {Mo : MaskOracle (Bits m) Y p T Msg} {βmin : ℚ≥0} {tol : ℕ}
   {enc : Vector prims.High p.k → BucketVec p} {k D : ℕ} [NeZero D] {RMsg : Type} [Fintype RMsg]
   [DecidableEq RMsg] {bmsg : KeyRing (PubKey p prims) N → RMsg → Msg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {Mc : SPBCS Mg P (W1ExpStmt prims RMsg N)
-    kh kN kS L e}
-  {Λ : SiteLayout Mg} {b : ℕ} [∀ j i, Fintype ((Mc.comp j).MessageWrite i)]
-  {E : (j : ι) → (Mc.comp j).Encoder}
-  {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool}
-  {Qs : ∀ x, Mc.IOPQueries Vr x} {hb : Mc.FormatBounds Qs b b} {R : Type} [Fintype R]
-  [DecidableEq R] [Nonempty R]
-  {honest : RingSignature.RingWit (freshBase prims O Mo βmin tol enc k D bmsg) → R →
-    CausalProver P τ (W1ExpStmt prims RMsg N)}
+  {Qy Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof] [Fintype Coins]
+  [DecidableEq Coins] [Nonempty Coins]
+  {Ar : NARG.QROM.Argument m kh e Qy (W1ExpStmt prims RMsg N)
+    (RingSignature.RingWitOf (FIPSSignature p prims)) Proof Pf Coins}
+  {dec : ∀ h, DecidablePred (Ar.verifier.Accepted h)}
   {adm : KeyRing (PubKey p prims) N → Prop}
   [hadm : DecidablePred adm] {n Q : ℕ}
   {chk : RingSignature.RingStmt (freshBase prims O Mo βmin tol enc k D bmsg) → Bool}
@@ -66,17 +59,15 @@ variable {p : Params} {T : ℕ} {Msg : Type} {N reps : ℕ}
 local notation "Bf" => freshBase prims O Mo βmin tol enc k D bmsg
 local notation "Lf" => freshLoop prims O Mo βmin k D
 local notation "X₀f" => W1ExpStmt prims RMsg N
-local notation "Xq" => Bits (queryBits kh kN kS L)
-local notation "PSh" => w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb honest chk
-local notation "PSf" => (w1HPS sp prims O Mo βmin tol enc k D bmsg Mc Λ E hb
-  honest chk)
+local notation "Xq" => Bits m
+local notation "PSh" => w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk
+local notation "PSf" => (w1HPS sp prims O Mo βmin tol enc k D bmsg Ar dec chk)
 local notation "Rq" => W1Rq prims O Mo βmin tol enc k D bmsg PSh adm n Q
 
 attribute [local instance] admDecF
 
 variable {Frg : Type}
 
-omit [Fintype R] [DecidableEq R] [Nonempty R] in
 /-- **The goal of the key-free chain splits per run into case U, a guess and a second
 signature**: in the simulation-extraction run of `seAlgKF` for an adversary `A₀` with the
 side-mode key-free relay `kfRelaySide` at the side coins `sc` absorbed at the base component `ω`,
@@ -94,84 +85,86 @@ theorem simProb_w1Goal_le
     {Stmt Wit : Type} [Fintype Stmt]
     [DecidableEq Stmt] [Inhabited Stmt] {rel : Stmt → Wit → Prop} [DecidableRel rel]
     {penc : MURequest (SignOracle.none (Bf).core) n ⊕ Rq → ProofQuery Stmt Wit} {dummyS : Stmt}
-    [Inhabited Mc.NIProof] (hO : O.ReadsFst sp)
+    [Inhabited Pf] (hO : O.ReadsFst sp)
     (ξ : Fin n → (Bf).KeyCoins) (sc : Fin Q → KFCoins (p := p) (T := T) k D Y₁) (ω : Xq → Y₁)
     (idle : MURequest (SignOracle.none (Bf).core) n ⊕ Rq) (hidle : w1SignEntry idle = none)
-    {SC' : Type} [Fintype SC'] [DecidableEq SC'] (prf : Frg → Option Mc.NIProof)
+    {SC' : Type} [Fintype SC'] [DecidableEq SC'] (prf : Frg → Option Pf)
     {shA₀ : AlgShape Xq Y (RingSignature.Insider.Req Bf PSf adm n) (RingSignature.Insider.Resp Bf PSf adm)} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀f))
     (Psim : NARG.Simulator Xq (XOut kh e) (Stmt × (MURequest (SignOracle.none (Bf).core) n ⊕ Rq))
-      (Mc.Response b) SC')
-    (Ext : CausalExtractor P τ X₀f (RingSignature.RingWitOf (FIPSSignature p prims))) (kq : ℕ) :
+      (Option Proof) SC')
+    (ext : X₀f → DB Xq (Out kh e) → Multiset (RingSignature.RingWitOf (FIPSSignature p prims)))
+    (extL : X₀f → DB Xq (Out kh e) → List (RingSignature.RingWitOf (FIPSSignature p prims)))
+    (hext : ∀ x D, (extL x D : Multiset (RingSignature.RingWitOf (FIPSSignature p prims))) = ext x D) (kq : ℕ) :
     simProb (outEquiv kh e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q
-          (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q
+          (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         (forgerWinsKF (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q
-          (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+          (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
-        (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst) Psim Ext
+        (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst) Psim ext
           (fun _ w => w) (w1Goal prims O Mo βmin tol enc k D bmsg adm sp
             (fun j => (Bf).pk (ξ j)) ω)) ≤
-      simProb (outEquiv kh e) (extAdv Qs (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS) prf
-          ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+      simProb (outEquiv kh e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS) prf
+          ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
           (forgerCanonKF (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q (((A₀.absorbAssign
-              (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+              (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
-        (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst) Psim Ext
+        (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst) Psim extL
             (fun _ w => w) (w1Ok prims O Mo βmin tol enc k D bmsg adm (fun j => (Bf).pk (ξ j)))
             (fun f _ w => w1CaseU (bmsg := bmsg) O sp ω f w)) +
-        simProb (outEquiv kh e) (extAdv Qs (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS)
-            prf ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+        simProb (outEquiv kh e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS)
+            prf ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
           (forgerCanonKF (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q (((A₀.absorbAssign
-              (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+              (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
-        (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst) Psim Ext
+        (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst) Psim extL
             (fun _ w => w) (w1Ok prims O Mo βmin tol enc k D bmsg adm (fun j => (Bf).pk (ξ j)))
             (fun _ rs w => ∃ e' ∈ rs, (w1SignEntry e').isSome = true ∧ w1EntrySig e' = some w.sig ∧
               KFSignedAsk (PS := PSf) (adm := adm) sp Bf (fun j => (Bf).pk (ξ j))
                 (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
                 (w1StmtPω prims O Mo βmin tol enc k D bmsg sp) (w1ToR (Q := Q)) sc ω e'))
                 +
-        simProb (outEquiv kh e) (extAdv Qs (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS)
-            prf ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+        simProb (outEquiv kh e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS)
+            prf ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
           (forgerCanonKF (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q (((A₀.absorbAssign
-              (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+              (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
-        (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst) Psim Ext
+        (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst) Psim extL
             (fun _ w => w) (w1Ok prims O Mo βmin tol enc k D bmsg adm (fun j => (Bf).pk (ξ j)))
             (fun f rs w => ∃ i σe, W1SecondSig sp hO ξ sc ω f rs w i σe)) := by
   -- TODO(unbundle-M4): the adversary and `rel`/`enc`/`dummyS` are given explicitly; unifying them
   -- against the goal times out.
-  have h0 := (simProb_forgerWinsKF_le_canon (rel := rel) (enc := penc) (dummyS := dummyS) Qs prf ξ Q kq (((A₀.absorbAssign
-      (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+  have h0 := (simProb_forgerWinsKF_le_canon (rel := rel) (enc := penc) (dummyS := dummyS) Ar prf ξ Q kq (((A₀.absorbAssign
+      (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)
-    Psim Ext (fun _ w => w) _ _ _
+    Psim extL hext (fun _ w => w) _ _ _
     (fun f rs w => w1CaseS (adm := adm) (fun j => (Bf).pk (ξ j)) f rs w) (fun _ _ _ h => h.1)
     fun f rs w w' hg hok => w1Goal_split sp _ ω f rs w w' hg hok)
   refine h0.trans ?_
@@ -179,7 +172,7 @@ theorem simProb_w1Goal_le
   -- comparing the two different `simProb` sums); rewrite by `add_assoc` as a term instead.
   refine le_of_le_of_eq ?_ (add_assoc _ _ _).symm
   refine add_le_add (le_refl _) ?_
-  have hP : ∀ Tb c r, MultiRelay.AsksIn (MUResponse (Bf).core ⊕ Mc.Response b)
+  have hP : ∀ Tb c r, MultiRelay.AsksIn (MUResponse (Bf).core ⊕ Option Proof)
       (OracleProg.elimSide (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
@@ -200,36 +193,36 @@ theorem simProb_w1Goal_le
     · subst h'
       rcases r <;> simp [reqOf, w1SignEntry, w1DummyR] at hp
     · exact ⟨Tb, c, r, h'⟩
-  have h1 : simProb (outEquiv kh e) (extAdv Qs (seAlgKF (rel := rel) (enc := penc) (dummyS :=
-      dummyS) prf ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+  have h1 : simProb (outEquiv kh e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := penc) (dummyS :=
+      dummyS) prf ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
             (forgerCanonKF (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q (((A₀.absorbAssign
-                (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+                (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)
-      Psim Ext (fun _ w => w) (w1Ok prims O Mo βmin tol enc k D bmsg adm (fun j => (Bf).pk (ξ j)))
+      Psim extL (fun _ w => w) (w1Ok prims O Mo βmin tol enc k D bmsg adm (fun j => (Bf).pk (ξ j)))
       (fun f rs w => w1CaseS (adm := adm) (fun j => (Bf).pk (ξ j)) f rs w)) ≤
-      simProb (outEquiv kh e) (extAdv Qs (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS) prf
-          ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+      simProb (outEquiv kh e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := penc) (dummyS := dummyS) prf
+          ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
             fun c Db => (forgerCanonKF (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q
-                (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+                (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)
-      Psim Ext (fun _ w => w) (w1Ok prims O Mo βmin tol enc k D bmsg adm (fun j => (Bf).pk (ξ j)))
+      Psim extL (fun _ w => w) (w1Ok prims O Mo βmin tol enc k D bmsg adm (fun j => (Bf).pk (ξ j)))
       (fun f rs w => w1CaseS (adm := adm) (fun j => (Bf).pk (ξ j)) f rs w)) c Db ∧
-        ∀ r' ∈ Quantum.requests (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := penc)
-          (dummyS := dummyS) prf ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Mc.Response b)
+        ∀ r' ∈ Quantum.requests (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := penc)
+          (dummyS := dummyS) prf ξ Q (((A₀.absorbAssign (Resp' := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
@@ -239,18 +232,18 @@ theorem simProb_w1Goal_le
             KFSignedAsk (PS := PSf) (adm := adm) sp Bf (fun j => (Bf).pk (ξ j))
               (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
               (w1StmtPω prims O Mo βmin tol enc k D bmsg sp) (w1ToR (Q := Q)) sc ω r' :=
-    (simProb_seAlgKF_asks (Qs := Qs) (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q
+    (simProb_seAlgKF_asks (Ar := Ar) (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q
     A₀ (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
       (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
       (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
       (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) sp ω Psim kq
     (forgerCanonKF (rel := rel) (enc := penc) (dummyS := dummyS) prf ξ Q (((A₀.absorbAssign (Resp'
-        := MUResponse (Bf).core ⊕ Mc.Response b)
+        := MUResponse (Bf).core ⊕ Option Proof)
       (kfRelaySide sp Bf (fun j => (Bf).pk (ξ j))
         (w1KFFactors (T := T) prims O sp βmin tol enc k D bmsg hO)
         (w1KFStmt prims O Mo βmin tol enc k D bmsg sp) (w1ToR (PS := PSh) (Q := Q))
         (w1DummyR (PS := PSh) (Q := Q)) sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst)
-      Psim Ext (fun _ w => w) (w1Ok prims O Mo βmin tol enc k D bmsg adm (fun j => (Bf).pk (ξ j)))
+      Psim extL (fun _ w => w) (w1Ok prims O Mo βmin tol enc k D bmsg adm (fun j => (Bf).pk (ξ j)))
       (fun f rs w => w1CaseS (adm := adm) (fun j => (Bf).pk (ξ j)) f rs w)) _ hP
     (fun r => (w1SignEntry r).isSome) rfl
     (by change (w1SignEntry idle).isSome = false; rw [hidle]; rfl)).trans
@@ -258,14 +251,13 @@ theorem simProb_w1Goal_le
   refine h1.trans ?_
   refine (simProb_mono _ _ fun c Db h => ?_).trans (simProb_or_le _ _ _ _)
   obtain ⟨⟨w, hw, hS⟩, hsig⟩ := h
-  have hok := ((kfCanon_eq_some_iff _ _ _ _ _ _ _).1 hw).1
+  have hok := ((kfCanon_eq_some_iff _ _ _ _ _ _).1 hw).1
   rcases w1CaseS_guess_or_second sp hO hok hS fun r' hr' hp => hsig r' (List.mem_of_mem_take hr')
       hp hp
     with hg | hs
   · exact .inl ⟨w, hw, hg⟩
   · exact .inr ⟨w, hw, hs⟩
 
-omit [Fintype R] [DecidableEq R] [Nonempty R] in
 /-- **Only slot requests ask signing entries** at the side-mode key-free relay: a request whose
 program can ask a signing entry has number below `Q` and is not the blank request, when the
 default request is no signing request (`hdef`; the corruption of user `0` by instance). -/

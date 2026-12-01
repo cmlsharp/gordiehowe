@@ -72,6 +72,9 @@ structure LateGroupFactsC (G : Gens) (t g v : ℕ) : Prop where
   needles : ∀ m ∈ ir.members t g, ∀ w ∈ ir.exprNodes (ir.needleExpr m.pred m.needle),
     ∀ u, Read.late u ∈ ir.nodeReads ir.fuel w →
       (u < ir.values.length ∧ ir.IsLate u) ∧ ∀ t' g', G.at u ≠ .lateHist t' g'
+  /-- The needles read no range message. -/
+  needlesRange : ∀ m ∈ ir.members t g, ∀ w ∈ ir.exprNodes (ir.needleExpr m.pred m.needle),
+    ∀ r, Read.range r ∉ ir.nodeReads ir.fuel w
 
 variable (ir primeNodes) in
 /-- **The facts of group `g` of table `t` with the late histogram `v` and the static histogram `s`**
@@ -108,6 +111,9 @@ structure MixedGroupFactsC (S : Structure) (G : Gens) (t g v s : ℕ) : Prop whe
   needles : ∀ m ∈ ir.members t g, ∀ w ∈ ir.exprNodes (ir.needleExpr m.pred m.needle),
     ∀ u, Read.late u ∈ ir.nodeReads ir.fuel w →
       (u < ir.values.length ∧ ir.IsLate u) ∧ ∀ t' g', G.at u ≠ .lateHist t' g'
+  /-- The needles read no range message. -/
+  needlesRange : ∀ m ∈ ir.members t g, ∀ w ∈ ir.exprNodes (ir.needleExpr m.pred m.needle),
+    ∀ r, Read.range r ∉ ir.nodeReads ir.fuel w
   /-- The challenge's field is a field of the program. -/
   fieldLt : ir.chalField (ir.alphaOf t) < ir.fields.length
   /-- The table's size is at most its characteristic. -/
@@ -121,9 +127,9 @@ variable (ir I primeNodes) in
 the honest prover needs: the committed values' facts (`CommittedFacts`), the late generators'
 (`CGenFacts`) and their reads (`BoundNoCopy`, `GenReadsCoveredC`); the node-typed values' types; the
 groups' reads and late histograms; every cross-field `equal` a MAC with a grouped, a one-digit or an
-ungrouped digit tail, or a MAC check over a field of characteristic `2`, at a MAC site; the MACs'
-blinds; the two-sided and digit lookups; and every predicate's completeness
-derivation checking. -/
+ungrouped digit tail, a MAC check over a field of characteristic `2`, or a MAC with the modular
+tail, at a MAC site; the MACs' blinds; the two-sided and digit lookups; and every predicate's
+completeness derivation checking. -/
 structure CompletionFacts (S : Structure) (G : Gens) (D : CDerivations) : Prop where
   /-- The honest committed values' facts. -/
   committed : ir.CommittedFacts I G
@@ -133,6 +139,8 @@ structure CompletionFacts (S : Structure) (G : Gens) (D : CDerivations) : Prop w
   boundNoCopy : ir.BoundNoCopy
   /-- Every generated late value reads only its exported reads. -/
   covered : ir.GenReadsCoveredC G
+  /-- Every range message's honest value reads only its exported reads. -/
+  rangeCovered : ir.RangeCoveredC
   /-- A node-typed generated late value is no tag, and its type contains the naturals. -/
   lateTypes : ∀ l : ir.Late, ¬ ir.IsSourceValue l.1 → (ir.value l.1).typeSource = .node →
     (∀ p, G.at l.1 ≠ .tag p) ∧ ∀ n : ℕ, (I (ir.valueField l.1)).InType (ir.value l.1).type n
@@ -153,12 +161,10 @@ structure CompletionFacts (S : Structure) (G : Gens) (D : CDerivations) : Prop w
   mixedGroups : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ∀ v s,
     (ir.groupOf t g).lateMult = some v → (ir.groupOf t g).staticMult = some s →
       ir.MixedGroupFactsC primeNodes S G t g v s
-  /-- Every cross-field `equal` is the predicate of a MAC site whose MAC, tail and interval
-  facts check, or whose MAC check over a field of characteristic `2` checks. -/
-  macs : ∀ pid < ir.predicates.length, ∀ dx x dy y k real,
-    (ir.predicate pid).body = .cross dx x dy y k real → ∃ st : MacSite, st.pid = pid ∧
-      ((ir.macBaseCB primeNodes S G st = true ∧ ir.macTailCB G st = true ∧
-        ir.macIvlB primeNodes S st = true) ∨ ir.twoMacCB primeNodes G st = true)
+  /-- Every cross-field `equal` is the predicate of a MAC site whose facts check at its tail
+  (`siteCB`). -/
+  macs : ∀ pid c, ir.CrossAt pid c → ∃ st : ir.MacSite, st.pid = pid ∧
+    ir.siteCB primeNodes S G st = true
   /-- Every MAC's blind is the pad copy `polynomialBits` of its tag's pad. -/
   blinds : ir.BlindsArePadCopies
   /-- Every two-sided and digit lookup has one record and a range. -/
@@ -177,18 +183,18 @@ structure CompletionFacts (S : Structure) (G : Gens) (D : CDerivations) : Prop w
 /-- **A source value reads no generated late value** (`SourceValid.reads`). -/
 theorem noGenRead_of_source (hsv : ir.SourceValid) {w : ℕ} (hw : w < ir.values.length)
     (hs : ir.IsSourceValue w) : ir.NoGenRead w :=
-  fun _ hu _ _ => hsv.reads w hw hs _ hu
+  ⟨fun _ hu _ _ => hsv.reads w hw hs _ hu, fun _ hm => hsv.reads w hw hs _ hm⟩
 
 /-- **A source predicate reads no generated late value**: it reads only source values
 (`SourceValid.preds`), which read none (`noGenRead_of_source`); a value past the program reads
 nothing. -/
 theorem noGenPred_of_inSource (hsv : ir.SourceValid) {p : Predicate} (hp : p ∈ ir.predicates)
     (hs : ir.inSource p = true) : ir.NoGenPred p.body := by
-  intro w hw u hu hlt hl
+  intro w hw
   by_cases hwl : w < ir.values.length
-  · exact noGenRead_of_source hsv hwl (hsv.preds p hp hs w hw) u hu hlt hl
-  · rw [nodeReads_of_le (Nat.le_of_not_lt hwl)] at hu
-    cases hu
+  · exact noGenRead_of_source hsv hwl (hsv.preds p hp hs w hw)
+  · have h0 := nodeReads_of_le (ir := ir) (Nat.le_of_not_lt hwl) ir.fuel
+    exact ⟨fun u hu => (by rw [h0] at hu; cases hu), fun m hm => (by rw [h0] at hm; cases hm)⟩
 
 variable {Inp : Type} {relH : Set (ir.Valuation I × Inp)}
 
@@ -199,7 +205,7 @@ abbrev SourceExecutionCore.committedC (E : ir.SourceExecutionCore I relH) (G : G
 
 section Env
 
-variable (hM : ir.DerivModel I primeNodes) (hreal : ir.MacsRealizable primeNodes)
+variable (hM : ir.DerivModel I primeNodes) (hreal : ir.EventsOk)
   {S : Structure} {G : Gens} {D : CDerivations} (R : ir.CompletionFacts I primeNodes S G D)
   (E : ir.SourceExecutionCore I relH) (y : Inp) (c : ∀ k, (ir.layout I).Ch k)
   (π : (ir.layout I).Pads)
@@ -235,6 +241,117 @@ theorem holds_srcEnvC_of_honest {b : PredBody} (hb : ir.NoGenPred b)
       (hb w hw)).1 h
 
 include hM hreal in
+/-- **The source facts of a MAC site with the modular tail at the honest environment** off the
+execution's events: the cross-field `equal`, a source predicate (`ModularMacFactsC.source`),
+holds and `x` reads bits by the agreement on the source values (`SourceAcceptingAt.crossBits`),
+`y` reads within `[0, 1]` by its interval from the source values' (`ModularMacFactsC.ivl`,
+`exprIvl_within_of`), at the source environment; the operands read no late value, so they read
+alike at the honest environment. -/
+theorem ModularMacFactsC.source_honestC {x : ir.Valuation I} (hy : (x, y) ∈ relH)
+    (hc : ∀ k, ¬ E.bad k x y c) {st : ir.MacSite} {t : ModularTail}
+    (F : ir.ModularMacFactsC (primeNodes := primeNodes) S G st t) :
+    ir.HoldsWith (ir.reader HE) (.cross st.cross) ∧
+      (∀ i < ir.exprLen st.cross.x, ir.evalWith (ir.reader HE) st.cross.dx st.cross.x i = 0 ∨
+        ir.evalWith (ir.reader HE) st.cross.dx st.cross.x i = 1) ∧
+      Bits01 ir (ir.reader HE) st.cross.dy st.cross.y := by
+  have hA := E.accepting x y hy c hc
+  have hbd := E.bounded x y hy
+  rw [E.stmt x y hy] at hA hbd
+  have hwf := hM.wf
+  have hsat := sourceSatAt_srcEnvC hwf hM.registered hM.lawful R.committed hA π
+  have hcb : ir.CrossBitsAt I SE :=
+    (agreeOnSourceVals_srcEnvC hwf hM.registered hM.lawful R.committed hA π).symm.crossBitsAt
+      R.committed.sourceValid R.committed.srcNoMessage hA.crossBits
+  have hsrc : ir.inSource (ir.predicate st.pid) = true := by
+    rw [← predicateT_eq]
+    exact F.source
+  have hcr := hsat.preds _ (predicate_mem F.lt) hsrc
+  rw [st.body_eq] at hcr
+  have hyok := CrossAt.operand_y hwf ⟨F.lt, st.body_eq⟩
+  have hxr : ∀ w ∈ ir.exprNodes st.cross.x, ir.reader SE w = ir.reader HE w := fun w hw =>
+    (reader_honestEnvC_eq_of_noGen R E y c π (noLateRead_of_B hwf (F.xNoLate w hw)).noGen).symm
+  have hyr : ∀ w ∈ ir.exprNodes st.cross.y, ir.reader SE w = ir.reader HE w := fun w hw =>
+    (reader_honestEnvC_eq_of_noGen R E y c π (noLateRead_of_B hwf (F.yNoLate w hw)).noGen).symm
+  have hevx : ir.evalWith (ir.reader SE) st.cross.dx st.cross.x =
+      ir.evalWith (ir.reader HE) st.cross.dx st.cross.x :=
+    funext fun i => congrFun (evalE_congr hxr) i
+  have hevy : ir.evalWith (ir.reader SE) st.cross.dy st.cross.y =
+      ir.evalWith (ir.reader HE) st.cross.dy st.cross.y :=
+    funext fun i => congrFun (evalE_congr hyr) i
+  have hiy : ir.evalIntWith (ir.reader SE) st.cross.dy st.cross.y =
+      ir.evalIntWith (ir.reader HE) st.cross.dy st.cross.y := evalIntWith_congr hyr
+  obtain ⟨hxb, -⟩ := hcb _ (predicate_mem F.lt) hsrc st.cross.dx st.cross.x st.cross.dy
+    st.cross.y st.cross.kind st.cross.real st.body_eq
+  have hpn : ∀ (c' : CrossPred) v, v ∈ ir.predNodes (.cross c') →
+      v ∈ ir.exprNodes c'.x ∨ v ∈ ir.exprNodes c'.y := by
+    intro c' v hv
+    rcases c' with ⟨dx, x', dy, y', k, real⟩
+    simpa [predNodes, PredBody.exprs, tableCols] using hv
+  have hhc : 2 < ir.charOf (ir.domainField st.cross.dy) := (F.core hreal).char_gt_two
+  refine ⟨(holdsWith_congr fun v hv => (hpn _ v hv).elim (hxr v) (hyr v)).1 hcr,
+    fun i hi => hevx ▸ hxb i hi, fun j hj => ?_⟩
+  rw [← hevy, ← hiy]
+  obtain ⟨⟨h0, h1⟩, hcv⟩ := exprIvl_within_of hwf hM.registered hM.lawful
+    (ivlFacts_srcEnvC hwf hM.registered hM.lawful R.committed hA π hbd)
+    (ir.ivlTab_justified primeNodes S.ivlTrie ir.declaredRanges) hyok.1 hhc hyok.2 F.ivl hj
+  exact ⟨h0, h1, hcv⟩
+
+include hM hreal in
+/-- **The predicates of a MAC site with the modular tail hold at the honest environment** off the
+execution's events, in every role (`modularRoleAtB`): the honest relations of the site
+(`ModularMacFactsC.honestAt`) and its source facts (`ModularMacFactsC.source_honestC`) give the
+field-level tail relation (`MacModularCore.tailAt_of_honest`); the rows hold by it
+(`MacModularCore.rows_holds`), the carries' Boolean type predicate by its carries' row, and the H
+predicate by the honest tag (`hPred_holds_of_macHHolds`). -/
+theorem modularRole_holds_honestEnvC {x : ir.Valuation I} (hy : (x, y) ∈ relH)
+    (hc : ∀ k, ¬ E.bad k x y c) {st : ir.MacSite}
+    (h : ir.modularMacCB primeNodes S G st = true) {role : ModularRole} {pid : ℕ}
+    (hpid : pid < ir.predicates.length) (hr : ir.modularRoleAtB st role pid = true) :
+    ir.HoldsWith (ir.reader HE) (ir.predicate pid).body := by
+  obtain ⟨t, F⟩ := modularMacFactsC_of_B h
+  have hwf := hM.wf
+  have hF : ir.MacFacts I primeNodes := ⟨hM.wf, hM.registered, hM.lawful, hM.mac⟩
+  have hcr : ir.CrossAt st.pid st.cross := ⟨F.lt, st.body_eq⟩
+  have hcore := F.core hreal
+  obtain ⟨ρ, hH⟩ := F.honestAt R.gen E.stmtOf (E.committedC G) E.srcLate y c π hwf hM.lawful hreal
+  obtain ⟨hx, hxb, hyb⟩ := ModularMacFactsC.source_honestC hM hreal R E y c π hy hc F
+  have hta := hcore.tailAt_of_honest hF hcr hH hx hxb hyb
+  unfold modularRoleAtB at hr
+  rw [F.tail] at hr
+  cases role with
+  | rows =>
+    have hq : pid = t.rows := by simpa using hr
+    subst hq
+    exact hcore.rows_holds hF hcr hyb hta
+  | carryBool =>
+    have hq : (ir.value t.carries).typeSource = .pred pid := of_decide_eq_true hr
+    obtain ⟨q, hqs, hB⟩ := hcore.tailOk.carryBool.typePred
+    rw [hqs] at hq
+    cases hq
+    obtain ⟨tg, hbody⟩ := hB.body
+    rw [hbody]
+    intro i hi
+    have hsz := hcore.tailOk.carriesSize
+    have hiw : i < st.cross.real.width := by
+      simp only [exprLen, Expr.len] at hi
+      omega
+    obtain ⟨Bs, -, -, m, -, hT⟩ := hta.tail
+    have hcb := hT.carries ⟨i, hiw⟩
+    simp only [modularCarriesAt, Pi.zero_apply, sub_zero] at hcb
+    change (castElt (ir.reader HE t.carries i) : (I (ir.domainField st.cross.dy)).K) *
+      castElt (ir.reader HE t.carries i) = castElt (ir.reader HE t.carries i)
+    linear_combination hcb
+  | h =>
+    have hp : st.cross.real.hPredicate = some pid := by
+      simpa [CrossPred.hPredIsB, MacRealization.hPredIs] using hr
+    have hhalf := hcore.half
+    unfold macHalfB at hhalf
+    rw [hp] at hhalf
+    have hMF := hcore.macFieldOk hF hcr
+    exact hPred_holds_of_macHHolds hwf.refsOrdered hM.registered hM.lawful _ hhalf
+      hcore.hostField hcore.field hcore.tag (fun j hj => hMF.decodePow j hj) F.tag1 hH.tag
+
+include hM hreal in
 /-- **The completeness rules' facts hold at the honest environment** off the execution's events:
 the model facts (`hM`), the constants (`reader_of_constant`), the values bound to their digits
 reading their expressions (`boundReads_of_boundRecs`); the
@@ -245,7 +362,8 @@ they hold at the source environment (`sourceSatAt_srcEnvC`, `holds_oneDigitQuot_
 `holds_fieldRowC_srcEnv` from the execution's field equations), as they read no generated late
 value; the MACs' predicates by `MacFormC.role_holds` from their source facts
 (`MacBaseC.source_honestC`), and the tails of the MAC checks over the fields of characteristic `2`
-by `TwoMacC.tail_honest` (`TwoMacC.source_honestC`). -/
+by `TwoMacC.tail_honest` (`TwoMacC.source_honestC`), and the predicates of the MAC sites with
+the modular tail by `modularRole_holds_honestEnvC`. -/
 theorem cEnvFacts_honestEnvC {x : ir.Valuation I} (hy : (x, y) ∈ relH) (hc : ∀ k, ¬ E.bad k x y c) :
     ir.CEnvFacts I primeNodes S G (ir.reader HE) := by
   have hA := E.accepting x y hy c hc
@@ -260,7 +378,8 @@ theorem cEnvFacts_honestEnvC {x : ir.Valuation I} (hy : (x, y) ∈ relH) (hc : �
     fun q hq hs => ?_, fun m rid hrid h hn => ?_, fun p pid hpid h hn => ?_,
     fun st _ pid hpid h hd hi hr => ?_, fun pid hpid h hn => ?_, fun m j pid hpid h hm hn => ?_,
     fun m lks pid hpid h hn => ?_, fun k cv hk h hn => ?_, fun m pid hpid h hmh hn => ?_,
-    fun pid hpid h hn => ?_, fun st h => ?_, fun k cv hk h kc r hcm hn => ?_⟩
+    fun pid hpid h hn => ?_, fun st h => ?_, fun k cv hk h kc r hcm hn => ?_,
+    fun st role pid hpid h hr => ?_⟩
   · exact boundReads_of_boundRecs hwf hM.lawful R.committed.boundRecs R.committed.digitLookups
       (e := HE) rfl v hv x hk
   · exact holds_honestEnvC_of_src R E y c π
@@ -308,6 +427,7 @@ theorem cEnvFacts_honestEnvC {x : ir.Valuation I} (hy : (x, y) ∈ relH) (hc : �
         (twoMacFactsC_of_B h).source)
   · exact holds_honestEnvC_of_src R E y c π (hng r (row_lt_of_specHonestCB hk h hcm) hn)
       (holds_specCRowC_srcEnv hwf hM.registered hM.lawful R.committed hA π hbd hk h hcm)
+  · exact modularRole_holds_honestEnvC hM hreal R E y c π hy hc h hpid hr
 
 include hM in
 /-- **The node-typed values lie in their types at the honest environment** off the execution's
@@ -364,7 +484,7 @@ theorem mixedLate_honestC {x : ir.Valuation I} (hy : (x, y) ∈ relH) (hc : ∀ 
   rw [List.mem_range] at hk
   rw [evalE_congr (f := ir.chalField (ir.alphaOf t)) fun w hw =>
     (reader_honestEnvC_histEnvOf R.gen E.stmtOf (E.committedC G) E.srcLate y c π
-      (hF.needles m hm w hw)).symm]
+      (hF.needles m hm w hw) (hF.needlesRange m hm w hw)).symm]
   obtain ⟨st, hst⟩ := hF.members m hm hml
   unfold mixedMemberCB at hst
   simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hst
@@ -439,12 +559,13 @@ theorem histogramsCount_honestEnvC {x : ir.Valuation I} (hy : (x, y) ∈ relH)
       rw [honestCounts_of_isRange hF.range]
       exact histogramsCount_lateC R.gen E.stmtOf (E.committedC G) E.srcLate y c π hlm hF.static
         hF.own hF.notSource hF.lt hF.late (kind_of_isLate hF.late) hF.size hF.field hF.needles
+        hF.needlesRange
     · have hF := R.mixedGroups t ht g hg v s hlm hsm
       rw [honestCounts_of_isRange hF.range]
       exact histogramsCount_mixedC R.gen E.stmtOf (E.committedC G) E.srcLate y c π hlm hsm hF.own
         hF.notSource hF.lt hF.late hF.sizeLe hF.field hF.static.size hF.staticNoLate hF.staticNo
-        hF.needles (fun a b ha hb hab => natCast_inj_of_le_char hM.registered hF.fieldLt
-          hF.sizeChar ha hb hab)
+        hF.needles hF.needlesRange (fun a b ha hb hab =>
+          natCast_inj_of_le_char hM.registered hF.fieldLt hF.sizeChar ha hb hab)
         (fun j => mixedStatic_srcEnvC (x := E.stmtOf y) (s := E.val y) (l := E.late y c) hM.wf
           hM.registered hM.lawful R.committed hA π hF.static hF.range (by rw [hlm]; rfl) j)
         (mixedLate_honestC hM hreal R E y c π hy hc hF hsm)
@@ -468,31 +589,72 @@ theorem digitsBelow_honestEnvC {x : ir.Valuation I} (hy : (x, y) ∈ relH)
 
 include hM hreal in
 /-- **Every MAC's tag is honest at the honest environment**: every cross-field `equal` is the
-predicate of a MAC site with a grouped, a one-digit or an ungrouped digit tail, or with a MAC check
-over a field of characteristic `2` (`macs`), whose tag is honest (`MacFormC.macTag_honest`,
-`TwoMacC.macTag_honest`). -/
+predicate of a MAC site with a grouped, a one-digit or an ungrouped digit tail, with a MAC check
+over a field of characteristic `2`, or with the modular tail (`macs`, `siteCB_cases`), whose tag is
+honest (`MacFormC.macTag_honest`, `TwoMacC.macTag_honest`, `macTagC_honest`). -/
 theorem macTagsHonest_honestEnvC : ir.MacTagsHonest I HE := by
-  intro p hp dx x dy y' k real hb _
+  intro p hp cp hb _
+  rcases cp with ⟨dx, x, dy, y', k, real⟩
   obtain ⟨pid, hpid, rfl⟩ := exists_index_of_mem hp
-  obtain ⟨st, rfl, ⟨h, hd, -⟩ | h2⟩ := R.macs pid hpid dx x dy y' k real hb
-  · have hT := MacFormC.ofB_macTag_honest hM.wf hreal h hd R.gen E.stmtOf (E.committedC G)
-      E.srcLate y c π
-    have e : PredBody.cross dx x dy y' k real =
-        .cross (ir.macCross st.pid).dx (ir.macCross st.pid).x (ir.macCross st.pid).dy
-          (ir.macCross st.pid).y (ir.macCross st.pid).k (ir.macCross st.pid).real :=
-      hb.symm.trans (macBaseFactsC_of_B h).hb
-    simp only [PredBody.cross.injEq] at e
+  obtain ⟨st, rfl, hs⟩ := R.macs pid _ ⟨hpid, hb⟩
+  rcases siteCB_cases hs with ⟨-, hf⟩ | hm
+  swap
+  · obtain ⟨t, F⟩ := modularMacFactsC_of_B hm
+    have e : PredBody.cross ⟨dx, x, dy, y', k, real⟩ =
+        .cross ⟨st.cross.dx, st.cross.x, st.cross.dy,
+          st.cross.y, st.cross.kind, st.cross.real⟩ :=
+      hb.symm.trans st.body_eq
+    simp only [PredBody.cross.injEq, CrossPred.mk.injEq] at e
     obtain ⟨rfl, rfl, -, -, -, rfl⟩ := e
-    exact hT
-  · have hT := (TwoMacC.ofB primeNodes hM.wf hreal st h2).macTag_honest R.gen E.stmtOf
-      (E.committedC G) E.srcLate y c π
-    have e : PredBody.cross dx x dy y' k real =
-        .cross (ir.macCross st.pid).dx (ir.macCross st.pid).x (ir.macCross st.pid).dy
-          (ir.macCross st.pid).y (ir.macCross st.pid).k (ir.macCross st.pid).real :=
-      hb.symm.trans (twoMacFactsC_of_B h2).hb
-    simp only [PredBody.cross.injEq] at e
+    exact macTagC_honest R.gen E.stmtOf (E.committedC G) E.srcLate y c π st.body_eq rfl
+      (F.core hreal).tag F.tagGen F.tagNotSource F.tagLate
+      fun v hv => noLateRead_of_B hM.wf (F.xNoLate v hv)
+  obtain ⟨h, hd, -⟩ | h2 := fieldSiteCB_cases hf
+  · have e : PredBody.cross ⟨dx, x, dy, y', k, real⟩ =
+        .cross ⟨st.cross.dx, st.cross.x, st.cross.dy,
+          st.cross.y, st.cross.kind, st.cross.real⟩ :=
+      hb.symm.trans st.body_eq
+    simp only [PredBody.cross.injEq, CrossPred.mk.injEq] at e
     obtain ⟨rfl, rfl, -, -, -, rfl⟩ := e
-    exact hT
+    exact MacFormC.ofB_macTag_honest hM.wf hreal h hd R.gen E.stmtOf (E.committedC G)
+      E.srcLate y c π rfl
+  · have e : PredBody.cross ⟨dx, x, dy, y', k, real⟩ =
+        .cross ⟨st.cross.dx, st.cross.x, st.cross.dy,
+          st.cross.y, st.cross.kind, st.cross.real⟩ :=
+      hb.symm.trans st.body_eq
+    simp only [PredBody.cross.injEq, CrossPred.mk.injEq] at e
+    obtain ⟨rfl, rfl, -, -, -, rfl⟩ := e
+    exact (TwoMacC.ofB primeNodes hM.wf hreal st h2).macTag_honest R.gen E.stmtOf
+      (E.committedC G) E.srcLate y c π rfl
+
+include hM hreal in
+/-- **What a modular MAC's soundness reads of the environment holds at the honest values, and its
+tag is honest** off the execution's events, at a site whose modular facts hold
+(`ModularMacFactsC`): the tag is its generator's value (`macTagC_honest`); `y` reads within
+`[0, 1]` (`ModularMacFactsC.source_honestC`), the tag is the hosted sum
+(`ModularMacFactsC.honestAt`) and the quotient message's coordinates are its honest quotient's,
+below `qbar accMax` by type (`MacTailHolds` at the modular tail, `ModularTailHolds`). The honest
+counterpart of `crossHolds_or_macBad`'s hypothesis at the modular tail.
+It covers the modular tail; the landed completeness lemmas (`MacFormC.ofB_role_holds`,
+`TwoMacC.tail_honest`) cover the hosted and two-tail tails. -/
+theorem ModularMacFactsC.tailHolds_honest {x : ir.Valuation I} (hy : (x, y) ∈ relH)
+    (hc : ∀ k, ¬ E.bad k x y c) {st : ir.MacSite} {t : ModularTail}
+    (F : ir.ModularMacFactsC (primeNodes := primeNodes) S G st t) :
+    ir.MacTailHolds HE st.pid st.cross ∧
+      (castElt (ir.reader HE st.cross.real.tag 0) : (I st.cross.real.macField).K) =
+        ir.tagGen (ir.reader HE) st.cross.dx st.cross.x st.cross.real (.modular t)
+          (ir.macKeyVec HE st.cross.real) := by
+  refine ⟨?_, macTagC_honest R.gen E.stmtOf (E.committedC G) E.srcLate y c π st.body_eq F.tail
+    (F.core hreal).tag F.tagGen F.tagNotSource F.tagLate
+    fun v hv => noLateRead_of_B hM.wf (F.xNoLate v hv)⟩
+  obtain ⟨ρ, hH⟩ := F.honestAt R.gen E.stmtOf (E.committedC G) E.srcLate y c π hM.wf hM.lawful
+    hreal
+  obtain ⟨-, -, hyb⟩ := ModularMacFactsC.source_honestC hM hreal R E y c π hy hc F
+  unfold MacTailHolds
+  rw [F.tail]
+  refine ⟨hyb, fun _ => hH.tag, fun i hi => ?_⟩
+  rw [show (HE).ranges t.quotient i = _ from hH.quotient ⟨i, hi⟩]
+  exact Fin.isLt _
 
 end Env
 
@@ -507,12 +669,13 @@ values lie in their types (`typesHold_honestEnvC`), every group's histograms cou
 (`histogramsCount_honestEnvC`), the digits are below their bases (`digitsBelow_honestEnvC`), the
 MACs' tags are honest (`macTagsHonest_honestEnvC`), and the committed cells lie in their bases
 (`honestCellsC_base`). -/
-def HonestCore.ofCompletion (hM : ir.DerivModel I primeNodes) (hreal : ir.MacsRealizable primeNodes)
+def HonestCore.ofCompletion (hM : ir.DerivModel I primeNodes) (hreal : ir.EventsOk)
     {S : Structure} {G : Gens} {D : CDerivations} (R : ir.CompletionFacts I primeNodes S G D)
     (E : ir.SourceExecutionCore I relH) : ir.HonestCore I relH where
   val := E.committedC G
   late := ir.genLateOf I R.gen E.stmtOf (E.committedC G) E.srcLate
-  respects y := respectsReads_genLateOf R.gen R.boundNoCopy R.covered E.stmtOf (E.committedC G)
+  respects y := respectsReads_genLateOf R.gen R.boundNoCopy R.covered R.rangeCovered E.stmtOf
+      (E.committedC G)
     E.srcLate y
   bad := E.bad
   checks := E.checks
@@ -544,7 +707,7 @@ def HonestCore.ofCompletion (hM : ir.DerivModel I primeNodes) (hreal : ir.MacsRe
 /-- **The completeness error of the honest prover from a certificate over the prover's coins** is
 the execution's (`HonestCore.ofCompletion_coinComplete`): the events are the execution's. -/
 theorem HonestCore.ofCompletion_coinComplete (hM : ir.DerivModel I primeNodes)
-    (hreal : ir.MacsRealizable primeNodes) {S : Structure} {G : Gens} {D : CDerivations}
+    (hreal : ir.EventsOk) {S : Structure} {G : Gens} {D : CDerivations}
     (R : ir.CompletionFacts I primeNodes S G D) (E : ir.SourceExecutionCore I relH) {J Ω : Type}
     [Fintype Ω] [Nonempty Ω] {relJ : Set (ir.Valuation I × J)} {inp : J → Ω → Inp}
     {errc : ir.Valuation I → ℝ≥0} (h : E.CoinComplete relJ inp errc) :
@@ -555,7 +718,7 @@ theorem HonestCore.ofCompletion_coinComplete (hM : ir.DerivModel I primeNodes)
 certificate**: the honest prover from the certificate (`HonestCore.ofCompletion`) with the
 execution's per-phase errors (`ofCompletion_δ`). -/
 def HonestStrategy.ofCompletion (hM : ir.DerivModel I primeNodes)
-    (hreal : ir.MacsRealizable primeNodes) {S : Structure} {G : Gens} {D : CDerivations}
+    (hreal : ir.EventsOk) {S : Structure} {G : Gens} {D : CDerivations}
     (R : ir.CompletionFacts I primeNodes S G D) (E : ir.SourceExecution I relH) :
     ir.HonestStrategy I relH where
   toHonestCore := HonestCore.ofCompletion hM hreal R E.toSourceExecutionCore
@@ -564,7 +727,7 @@ def HonestStrategy.ofCompletion (hM : ir.DerivModel I primeNodes)
 
 /-- **The completeness errors of the honest strategy from a certificate are the execution's.** -/
 theorem HonestStrategy.ofCompletion_δ (hM : ir.DerivModel I primeNodes)
-    (hreal : ir.MacsRealizable primeNodes) {S : Structure} {G : Gens} {D : CDerivations}
+    (hreal : ir.EventsOk) {S : Structure} {G : Gens} {D : CDerivations}
     (R : ir.CompletionFacts I primeNodes S G D) (E : ir.SourceExecution I relH) :
     (HonestStrategy.ofCompletion hM hreal R E).δ = E.δ := rfl
 

@@ -89,6 +89,7 @@ inductive GordieHowe.RealizedProgram.CStep (params 0)
   | fieldRow
   | twoTail Nat Nat
   | specC Nat
+  | modularRow Nat GordieHowe.RealizedProgram.ModularRole
 structure GordieHowe.RealizedProgram.CircuitData (params 0)
   c : Nat
   w : Nat
@@ -222,6 +223,7 @@ inductive GordieHowe.RealizedProgram.Gen (params 0)
   | lowDigit Nat Nat
   | lateHist Nat Nat
   | specC Nat
+  | carry Nat
 inductive GordieHowe.RealizedProgram.IvlSource (params 0)
   | const
   | opaqueBit
@@ -270,6 +272,10 @@ inductive GordieHowe.RealizedProgram.MacRole (params 0)
   | lowLookup
   | topLookup
   | wrap
+inductive GordieHowe.RealizedProgram.ModularRole (params 0)
+  | rows
+  | carryBool
+  | h
 inductive GordieHowe.RealizedProgram.NamedOp (params 0)
   | negacyclicConv Nat GordieHowe.RealizedProgram.ConvForm
   | polyMatVec Nat Nat Nat GordieHowe.RealizedProgram.ConvForm
@@ -293,7 +299,7 @@ structure GordieHowe.RealizedProgram.Origin (params 0)
   gadget : Nat
   slot : Nat
 inductive GordieHowe.RealizedProgram.RealCircuit (params 0)
-  | logup Nat Nat
+  | logup Nat Nat (Option Nat)
   | macH Nat
   | named String
   | unmodeled Nat

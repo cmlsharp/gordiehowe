@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report
+// Modified 2026 by Chad Sharp and Paul Grubbs: hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report, the serialized proof's bytes by component (ZkProofBytes), the opened columns' run coding as its own codec (ColumnRuns) with a canonical reader (ColumnCoding, its subfield test by parity checks over GF(2^k)) and a writer whose longest run the reader takes
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_ZK_ZK_PROOF_H_
 #define PRIVACY_PROOFS_ZK_LIB_ZK_ZK_PROOF_H_
@@ -22,11 +22,13 @@
 #include <optional>
 #include <vector>
 
+#include "gf2k/subfield_parity.h"
 #include "ligero/ligero_param.h"
 #include "merkle/merkle_commitment.h"
 #include "merkle/merkle_tree.h"
 #include "sumcheck/circuit.h"
 #include "sumcheck/circuit_id.h"
+#include "sumcheck/single_hand.h"
 #include "util/diagnostics.h"
 #include "util/log.h"
 #include "util/readbuffer.h"
@@ -35,6 +37,170 @@
 #include "zk/zk_packed.h"
 
 namespace proofs {
+
+// The bytes of one serialized ZkProof by component, counted by
+// ZkProof::write as it writes each one, so the components sum to the bytes
+// written (total()).
+struct ZkProofBytes {
+  // The commitment's Merkle root.
+  size_t root = 0;
+  // The sumcheck's round polynomials and claims, every layer.
+  size_t sumcheck = 0;
+  // The stage measurements below the root (packed_m) and the root's
+  // (extension_m).
+  size_t packed_m = 0;
+  size_t extension_m = 0;
+  // The opening test's responses: the low-degree test's (every
+  // repetition), the linear test's, and the quadratic test's two parts.
+  size_t y_ldt = 0;
+  size_t y_dot = 0;
+  size_t y_quad_0 = 0;
+  size_t y_quad_2 = 0;
+  // The opened leaves' salts (Merkle nonces).
+  size_t nonces = 0;
+  // The opened columns' elements, and the 4-byte lengths of their
+  // full-field and subfield runs.
+  size_t columns = 0;
+  size_t column_runs = 0;
+  // The compressed Merkle path's digests, and its 4-byte digest count.
+  size_t path = 0;
+  size_t path_count = 0;
+
+  size_t total() const {
+    return root + sumcheck + packed_m + extension_m + y_ldt + y_dot +
+           y_quad_0 + y_quad_2 + nonces + columns + column_runs + path +
+           path_count;
+  }
+};
+
+// How a reader takes the run coding of the opened columns (ColumnRuns).
+//   kPublished  any run lengths within the cap that sum to the columns'
+//               elements: a run may be empty anywhere, and a full-field
+//               run may hold subfield values, so one opening has many
+//               accepted encodings. The reader of the ROM and QROM
+//               parameter sets.
+//   kCanonical  the writer's encoding of the decoded values and no other
+//               (ColumnRuns::read).
+enum class ColumnCoding { kPublished, kCanonical };
+
+// The run-length coding of the opened columns' elements X[0, n): runs that
+// alternate between full-field elements (Field::kBytes each) and subfield
+// elements (Field::kSubFieldBytes each), the first run full-field, each a
+// 4-byte little-endian length and then its elements. MAX_RUN is the
+// largest length of a run.
+//
+// The writer's encoding, the canonical one: an element is in a subfield
+// run iff F.in_subfield holds of it, and each run is the longest that its
+// elements' kinds and MAX_RUN allow. So the first run is empty iff the
+// first element is in the subfield, and a later run is empty only after a
+// run of MAX_RUN elements whose kind the next element shares. No run
+// follows the last element. Given the elements the encoding is unique:
+// each element's kind fixes its run's kind, a run shorter than MAX_RUN ends
+// where the kind changes, and a run of MAX_RUN elements is followed by the
+// other kind's run, empty or not as the next element decides.
+template <class Field> struct ColumnRuns {
+  using Elt = typename Field::Elt;
+
+  // Appends the encoding of X[0, n) to BUF. RUN_BYTES and ELT_BYTES, when
+  // set, receive the bytes of the run lengths and of the elements.
+  static void write(const Elt x[/*n*/], size_t n, const Field &F,
+                    std::vector<uint8_t> &buf, size_t max_run,
+                    size_t *run_bytes = nullptr, size_t *elt_bytes = nullptr) {
+    size_t runs = 0, elts = 0;
+    size_t ci = 0;
+    bool subfield_run = false;
+    while (ci < n) {
+      size_t runlen = 0;
+      while (ci + runlen < n && runlen < max_run &&
+             F.in_subfield(x[ci + runlen]) == subfield_run) {
+        ++runlen;
+      }
+      size_t g = runlen;
+      for (size_t i = 0; i < 4; ++i) {
+        buf.push_back(static_cast<uint8_t>(g & 0xff));
+        g >>= 8;
+      }
+      runs += 4;
+      for (size_t i = ci; i < ci + runlen; ++i) {
+        if (subfield_run) {
+          uint8_t tmp[Field::kSubFieldBytes];
+          F.to_bytes_subfield(tmp, x[i]);
+          buf.insert(buf.end(), tmp, tmp + Field::kSubFieldBytes);
+          elts += Field::kSubFieldBytes;
+        } else {
+          uint8_t tmp[Field::kBytes];
+          F.to_bytes_field(tmp, x[i]);
+          buf.insert(buf.end(), tmp, tmp + Field::kBytes);
+          elts += Field::kBytes;
+        }
+      }
+      ci += runlen;
+      subfield_run = !subfield_run;
+    }
+    if (run_bytes != nullptr) *run_bytes = runs;
+    if (elt_bytes != nullptr) *elt_bytes = elts;
+  }
+
+  // Reads X[0, n) from BUF; false on underflow, on an element that does
+  // not decode, on a run longer than MAX_RUN or past the last element,
+  // and, under kCanonical, on any encoding but the writer's: an empty run
+  // that is neither the first run nor the one after a run of MAX_RUN
+  // elements, or a full-field run holding a subfield value. The canonical
+  // reader tests every full-field element, nearly all of them outside the
+  // subfield: over GF(2^k) by parity checks (gf2k/subfield_parity.h).
+  static bool read(Elt x[/*n*/], size_t n, const Field &F, ReadBuffer &buf,
+                   size_t max_run, ColumnCoding coding) {
+    const bool canonical = coding == ColumnCoding::kCanonical;
+    std::optional<SubfieldTest<Field>> in_subfield;
+    if (canonical) in_subfield.emplace(F);
+    size_t ci = 0;
+    bool subfield_run = false;
+    // The previous run's length; none before the first run.
+    bool first = true;
+    size_t prev = 0;
+    while (ci < n) {
+      if (!buf.have(4))
+        return false;
+      /* untrusted size input */
+      size_t runlen = u32_of_le(buf.next(4));
+      if (runlen > max_run || ci + runlen > n)
+        return false;
+      if (canonical && runlen == 0 && !first && prev != max_run)
+        return false;
+      if (subfield_run) {
+        if (!buf.have(runlen * Field::kSubFieldBytes))
+          return false;
+        for (size_t i = ci; i < ci + runlen; ++i) {
+          auto v = F.of_bytes_subfield(buf.next(Field::kSubFieldBytes));
+          if (v) {
+            x[i] = v.value();
+          } else {
+            return false;
+          }
+        }
+      } else {
+        if (!buf.have(runlen * Field::kBytes))
+          return false;
+        for (size_t i = ci; i < ci + runlen; ++i) {
+          auto v = F.of_bytes_field(buf.next(Field::kBytes));
+          if (v) {
+            // A subfield value belongs in a subfield run.
+            if (canonical && (*in_subfield)(v.value()))
+              return false;
+            x[i] = v.value();
+          } else {
+            return false;
+          }
+        }
+      }
+      ci += runlen;
+      subfield_run = !subfield_run;
+      first = false;
+      prev = runlen;
+    }
+    return true;
+  }
+};
 
 // ZkProof class handles proof serialization.
 //
@@ -66,9 +232,23 @@ public:
   std::vector<typename Field::Elt> packed_m;
   std::vector<typename Field::Elt> extension_m;
 
-  // The max run length is 2^25, in order to prevent overflow issues on 32b
-  // machines when performing length calculations during serialization.
+  // The messages of the single-hand sumcheck (sumcheck/single_hand.h), when
+  // the proof runs it (use_single_hand): they are the proof's sumcheck
+  // part, and PROOF is unused.
+  bool single = false;
+  std::vector<typename Field::Elt> single_hand;
+  void use_single_hand() {
+    single = true;
+    single_hand.assign(SingleHand<Field>::message_size(c),
+                       typename Field::Elt{});
+  }
+
+  // Run lengths stay below 2^25, in order to prevent overflow issues on 32b
+  // machines when performing length calculations during serialization: the
+  // reader rejects a run of kMaxRunLen elements or more, and the writer's
+  // longest run is kMaxRun = kMaxRunLen - 1 elements.
   constexpr static size_t kMaxRunLen = (1 << 25);
+  constexpr static size_t kMaxRun = kMaxRunLen - 1;
 
   constexpr static size_t kMaxNumDigests = (1 << 25);
 
@@ -141,24 +321,34 @@ public:
            (packed_m.size() + extension_m.size()) * Field::kBytes +
 
            com_proof.block * (com_proof.ldt_reps + 1) * Field::kBytes +
-           com_proof.nreq * com_proof.nrow * Field::kBytes +
-           com_proof.nreq * MerkleNonce::kLength +
+           com_proof.nreq * param.sent_rows() * Field::kBytes +
+           com_proof.nreq * param.salt_bytes() +
            com_proof.nreq * com_proof.mc_pathlen * Digest::kLength;
   }
 
-  void write(std::vector<uint8_t> &buf, const Field &F) const {
+  // PARTS, when set, receives the bytes written by component.
+  void write(std::vector<uint8_t> &buf, const Field &F,
+             ZkProofBytes *parts = nullptr) const {
+    ZkProofBytes b;
     size_t s0 = buf.size();
     write_com(com, buf, F);
     size_t s1 = buf.size();
+    b.root = s1 - s0;
     write_sc_proof(proof, buf, F);
+    b.sumcheck = buf.size() - s1;
     for (const auto &m : packed_m) {
       write_elt(m, buf, F);
     }
+    b.packed_m = packed_m.size() * Field::kBytes;
     for (const auto &m : extension_m)
       write_elt(m, buf, F);
+    b.extension_m = extension_m.size() * Field::kBytes;
     size_t s2 = buf.size();
-    write_com_proof(com_proof, buf, F);
+    write_com_proof(com_proof, buf, F, &b);
     size_t s3 = buf.size();
+    check(b.total() == s3 - s0, "ZkProof::write: the components' bytes");
+    if (parts != nullptr)
+      *parts = b;
     log(INFO,
         "com:%zu, sc:%zu, com_proof:%zu [%zu el, %zu el, %zu d in %zu "
         "rows]: %zub",
@@ -167,8 +357,10 @@ public:
         com_proof.nrow, s3 - s0);
   }
 
-  // The read function returns false on error or underflow.
-  bool read(ReadBuffer &buf, const Field &F) {
+  // The read function returns false on error or underflow. CODING: how
+  // the opened columns' runs are taken (ColumnCoding).
+  bool read(ReadBuffer &buf, const Field &F,
+            ColumnCoding coding = ColumnCoding::kPublished) {
     if (!read_com(com, buf, F))
       return false;
     if (!read_sc_proof(proof, buf, F))
@@ -189,7 +381,7 @@ public:
         return false;
       m = v.value();
     }
-    if (!read_com_proof(com_proof, buf, F))
+    if (!read_com_proof(com_proof, buf, F, coding))
       return false;
     return true;
   }
@@ -197,6 +389,12 @@ public:
   void write_sc_proof(const Proof<Field> &pr, std::vector<uint8_t> &buf,
                       const Field &F) const {
     check(c.logc == 0, "cannot write sc proof with logc != 0");
+    if (single) {
+      check(single_hand.size() == SingleHand<Field>::message_size(c),
+            "single-hand sumcheck messages");
+      for (const auto &m : single_hand) write_elt(m, buf, F);
+      return;
+    }
     for (size_t i = 0; i < pr.l.size(); ++i) {
       for (size_t wi = 0; wi < c.l[i].logw; ++wi) {
         for (size_t k = 0; k < 3; ++k) {
@@ -217,53 +415,74 @@ public:
     buf.insert(buf.end(), com0.root.data, com0.root.data + Digest::kLength);
   }
 
+  // PARTS, when set, receives the bytes of each component written here
+  // (its other components are left as they are).
   void write_com_proof(const LigeroProof<Field, Hash> &pr,
-                       std::vector<uint8_t> &buf, const Field &F) const {
+                       std::vector<uint8_t> &buf, const Field &F,
+                       ZkProofBytes *parts = nullptr) const {
+    ZkProofBytes b;
+    size_t mark = buf.size();
+    // The bytes written since the last call.
+    auto since = [&]() {
+      const size_t n = buf.size() - mark;
+      mark = buf.size();
+      return n;
+    };
     // the low-degree responses, repetition-major
     for (size_t i = 0; i < pr.y_ldt.size(); ++i) {
       write_elt(pr.y_ldt[i], buf, F);
     }
-    for (size_t i = 0; i < pr.dblock; ++i) {
+    b.y_ldt = since();
+    // The other responses, of the parameters' lengths (LigeroProof): the
+    // linear test's and the quadratic test's two parts, or the polynomial
+    // opening test's Z and nothing.
+    for (size_t i = 0; i < pr.y_dot.size(); ++i) {
       write_elt(pr.y_dot[i], buf, F);
     }
-    for (size_t i = 0; i < pr.r; ++i) {
+    b.y_dot = since();
+    for (size_t i = 0; i < pr.y_quad_0.size(); ++i) {
       write_elt(pr.y_quad_0[i], buf, F);
     }
-    for (size_t i = 0; i < pr.dblock - pr.block; ++i) {
+    b.y_quad_0 = since();
+    for (size_t i = 0; i < pr.y_quad_2.size(); ++i) {
       write_elt(pr.y_quad_2[i], buf, F);
     }
+    b.y_quad_2 = since();
 
     // write all the Merkle nonces
     for (size_t i = 0; i < pr.nreq; ++i) {
       write_nonce(pr.merkle.nonce[i], buf);
     }
+    b.nonces = since();
 
     // The format of the opened rows consists of a run of full-field elements,
     // then a run of base-field elements, and finally a run of full-field
-    // elements.  To compress, we employ a run-length encoding approach.
-    size_t ci = 0;
-    bool subfield_run = false;
-    while (ci < pr.nreq * pr.nrow) {
-      size_t runlen = 0;
-      while (ci + runlen < pr.nreq * pr.nrow && runlen < kMaxRunLen &&
-             F.in_subfield(pr.req[ci + runlen]) == subfield_run) {
-        ++runlen;
-      }
-      write_size(runlen, buf);
-      for (size_t i = ci; i < ci + runlen; ++i) {
-        if (subfield_run) {
-          write_subfield_elt(pr.req[i], buf, F);
-        } else {
-          write_elt(pr.req[i], buf, F);
-        }
-      }
-      ci += runlen;
-      subfield_run = !subfield_run;
-    }
+    // elements.  To compress, we employ a run-length encoding approach
+    // (ColumnRuns).
+    // The rows whose entries the verifier computes (LigeroParam::
+    // solved_rows, the first rows of the tableau) are left out.
+    ColumnRuns<Field>::write(&pr.req[param.solved_rows() * pr.nreq],
+                             pr.nreq * param.sent_rows(), F, buf, kMaxRun,
+                             &b.column_runs, &b.columns);
+    check(b.column_runs + b.columns == since(),
+          "ZkProof::write_com_proof: the opened columns' bytes");
 
     write_size(pr.merkle.path.size(), buf);
+    b.path_count = since();
     for (size_t i = 0; i < pr.merkle.path.size(); ++i) {
       write_digest(pr.merkle.path[i], buf);
+    }
+    b.path = since();
+    if (parts != nullptr) {
+      parts->y_ldt = b.y_ldt;
+      parts->y_dot = b.y_dot;
+      parts->y_quad_0 = b.y_quad_0;
+      parts->y_quad_2 = b.y_quad_2;
+      parts->nonces = b.nonces;
+      parts->columns = b.columns;
+      parts->column_runs = b.column_runs;
+      parts->path = b.path;
+      parts->path_count = b.path_count;
     }
   }
 
@@ -275,19 +494,14 @@ private:
     buf.insert(buf.end(), tmp, tmp + Field::kBytes);
   }
 
-  void write_subfield_elt(const Elt &x, std::vector<uint8_t> &buf,
-                          const Field &F) const {
-    uint8_t tmp[Field::kSubFieldBytes];
-    F.to_bytes_subfield(tmp, x);
-    buf.insert(buf.end(), tmp, tmp + Field::kSubFieldBytes);
-  }
-
   void write_digest(const Digest &x, std::vector<uint8_t> &buf) const {
     buf.insert(buf.end(), x.data, x.data + Digest::kLength);
   }
 
+  // A nonce is written at the commitment's salt length
+  // (LigeroParam::salt_bytes).
   void write_nonce(const MerkleNonce &x, std::vector<uint8_t> &buf) const {
-    buf.insert(buf.end(), x.bytes, x.bytes + MerkleNonce::kLength);
+    buf.insert(buf.end(), x.bytes, x.bytes + param.salt_bytes());
   }
 
   // Assumption is that all of the sizes of arrays that are part of proofs
@@ -302,6 +516,17 @@ private:
   bool read_sc_proof(Proof<Field> &pr, ReadBuffer &buf, const Field &F) {
     if (c.logc != 0)
       return false;
+    if (single) {
+      if (!buf.have(single_hand.size() * Field::kBytes))
+        return false;
+      for (auto &m : single_hand) {
+        auto v = read_elt(buf, F);
+        if (!v)
+          return false;
+        m = v.value();
+      }
+      return true;
+    }
     for (size_t i = 0; i < pr.l.size(); ++i) {
       size_t needed = (c.l[i].logw * (3 - 1) * 2 + 2) * Field::kBytes;
       if (!buf.have(needed))
@@ -347,7 +572,8 @@ public:
   }
 
   bool read_com_proof(LigeroProof<Field, Hash> &pr, ReadBuffer &buf,
-                      const Field &F) {
+                      const Field &F,
+                      ColumnCoding coding = ColumnCoding::kPublished) {
     if (!buf.have(pr.y_ldt.size() * Field::kBytes))
       return false;
     for (size_t i = 0; i < pr.y_ldt.size(); ++i) {
@@ -359,9 +585,9 @@ public:
       }
     }
 
-    if (!buf.have(pr.dblock * Field::kBytes))
+    if (!buf.have(pr.y_dot.size() * Field::kBytes))
       return false;
-    for (size_t i = 0; i < pr.dblock; ++i) {
+    for (size_t i = 0; i < pr.y_dot.size(); ++i) {
       auto v = read_elt(buf, F);
       if (v) {
         pr.y_dot[i] = v.value();
@@ -370,9 +596,9 @@ public:
       }
     }
 
-    if (!buf.have(pr.r * Field::kBytes))
+    if (!buf.have(pr.y_quad_0.size() * Field::kBytes))
       return false;
-    for (size_t i = 0; i < pr.r; ++i) {
+    for (size_t i = 0; i < pr.y_quad_0.size(); ++i) {
       auto v = read_elt(buf, F);
       if (v) {
         pr.y_quad_0[i] = v.value();
@@ -381,9 +607,9 @@ public:
       }
     }
 
-    if (!buf.have((pr.dblock - pr.block) * Field::kBytes))
+    if (!buf.have(pr.y_quad_2.size() * Field::kBytes))
       return false;
-    for (size_t i = 0; i < pr.dblock - pr.block; ++i) {
+    for (size_t i = 0; i < pr.y_quad_2.size(); ++i) {
       auto v = read_elt(buf, F);
       if (v) {
         pr.y_quad_2[i] = v.value();
@@ -392,47 +618,21 @@ public:
       }
     }
 
-    if (!buf.have(pr.nreq * MerkleNonce::kLength))
+
+    if (!buf.have(pr.nreq * param.salt_bytes()))
       return false;
     for (size_t i = 0; i < pr.nreq; ++i) {
       read_nonce(buf, pr.merkle.nonce[i]);
     }
 
     // Decode runs of real and full Field elements.
-    size_t ci = 0;
-    bool subfield_run = false;
-    while (ci < pr.nreq * pr.nrow) {
-      if (!buf.have(4))
-        return false;
-      size_t runlen = read_size(buf); /* untrusted size input */
-      if (runlen >= kMaxRunLen || ci + runlen > pr.nreq * pr.nrow)
-        return false;
-      if (subfield_run) {
-        if (!buf.have(runlen * Field::kSubFieldBytes))
-          return false;
-        for (size_t i = ci; i < ci + runlen; ++i) {
-          auto v = read_subfield_elt(buf, F);
-          if (v) {
-            pr.req[i] = v.value();
-          } else {
-            return false;
-          }
-        }
-      } else {
-        if (!buf.have(runlen * Field::kBytes))
-          return false;
-        for (size_t i = ci; i < ci + runlen; ++i) {
-          auto v = read_elt(buf, F);
-          if (v) {
-            pr.req[i] = v.value();
-          } else {
-            return false;
-          }
-        }
-      }
-      ci += runlen;
-      subfield_run = !subfield_run;
-    }
+    // The sent rows; the entries of the others stay zero and unread.
+    for (size_t i = 0; i < param.solved_rows() * pr.nreq; ++i)
+      pr.req[i] = F.zero();
+    if (!ColumnRuns<Field>::read(&pr.req[param.solved_rows() * pr.nreq],
+                                 pr.nreq * param.sent_rows(), F, buf, kMaxRun,
+                                 coding))
+      return false;
 
     if (!buf.have(4))
       return false;
@@ -461,16 +661,13 @@ public:
     return F.of_bytes_field(buf.next(Field::kBytes));
   }
 
-  std::optional<Elt> read_subfield_elt(ReadBuffer &buf, const Field &F) const {
-    return F.of_bytes_subfield(buf.next(Field::kSubFieldBytes));
-  }
-
   void read_digest(ReadBuffer &buf, Digest &x) const {
     buf.next(Digest::kLength, x.data);
   }
 
   void read_nonce(ReadBuffer &buf, MerkleNonce &x) const {
-    buf.next(MerkleNonce::kLength, x.bytes);
+    std::memset(x.bytes, 0, MerkleNonce::kLength);
+    buf.next(param.salt_bytes(), x.bytes);
   }
 
   size_t read_size(ReadBuffer &buf) { return u32_of_le(buf.next(4)); }

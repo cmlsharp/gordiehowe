@@ -8,7 +8,7 @@ public import GordieHowe.Language.ProgramCheck
 public import GordieHoweCheck.MLDSA44.Ring.Carrier.ROMParams.AssignmentReads
 
 import all GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.Program
-import all GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.Plan
+import all GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.Params
 @[expose] public section
 
 /-!

@@ -1661,7 +1661,7 @@ recorded (`compiled_count`); off the records the queries are padded: the assignm
 every input there (`Valid.padAt`), so the compiled sub-circuit queries the clean ancilla, which the
 simulated query fixes (`compiled_pad`, `SimFrame.pad`). The frames of the compiled circuit
 (`frameShift`) carry this through the dilation and the simulated queries (`compiled_inv_step`). -/
-noncomputable def compiledQueryCount {C G : ℕ → Set V} {P : Set V} {b : ℕ}
+def compiledQueryCount {C G : ℕ → Set V} {P : Set V} {b : ℕ}
     (hv : ReprogrammedCircuit.Valid C G c 0 P (G c.queries))
     (hP : ∀ p, ρ.mat p p ≠ 0 → p.1 ∈ P)
     (hcount : ∀ k ≤ c.queries, ∀ w ∈ G k, countBelow C (min (k + 1) c.queries) w ≤ b) :

@@ -964,7 +964,7 @@ variable (O enc PS Of) in
 /-- **The reply to a signing request from an output carrying a base value**: for an output
 `(w₁, σ, v)` the signature with the published value `w1Of pk σ` and the proof at the oracle
 reprogrammed by the kept assignment (`keptAsg`), and that assignment; nothing for no output. -/
-noncomputable def repOf (sp : Y ≃+ Y₁ × Y₂) (H : X → Y) (pk : PubKey p prims)
+def repOf (sp : Y ≃+ Y₁ × Y₂) (H : X → Y) (pk : PubKey p prims)
     (R : KeyRing (PubKey p prims) N)
     (m : RMsg) (cp : (PS).Coins) :
     Option (BucketVec p × FIPSSignature p prims × Y₁) →
@@ -1872,7 +1872,7 @@ variable (enc) in
 /-- **The proof query of a kept signature**: the encoded proof request of the statement program's
 output on `(R, m, w1Of pk σ)` at the oracle `H'`, for the signing request `(s, R, m)` and the
 signature `σ`. -/
-noncomputable def keptQuery (penc : MURequest (SignOracle.none (Bf).core)
+def keptQuery (penc : MURequest (SignOracle.none (Bf).core)
   n ⊕ Rq → QROM.ProofQuery Stmt Wit)
     (stmtP : RingSignature.RingStmt Bf → OracleProg X Y X₀)
     (toR : X₀ → RingSignature.Insider.Req Bf PSf adm n × ℕ → (Bf).BSig → Rq)

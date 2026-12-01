@@ -23,6 +23,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "circuits/mdoc/mdoc_witness.h"
@@ -56,20 +57,37 @@ static_assert(
 inline const HF &hf() { return examples::mdoc::testing::hf(); }
 inline const AF &af() { return examples::mdoc::p256_testing::fp(); }
 
-// The compile profile: the MAC basis of GF(2^128); the system gh-mdoc, or
-// gh-mdoc-nodevice under the device-signature ablation (mdoc.h).
-inline CompileProfile compile_profile(bool device_signature = true) {
-  return mac_profile<P>(device_signature ? "gh-mdoc" : "gh-mdoc-nodevice");
+// The parameter sets plain mdoc is defined at: those with an ECDSA domain
+// over P's fields and hash (the ROM parameters P and the V2 parameters).
+// The system's types are the same at each; the domains' profiles and the
+// compile profile's label are the parameter set's.
+template <class Q>
+concept MdocParams = requires { typename Q::EcdsaField; } &&
+                     std::is_same_v<typename Q::EcdsaField, AF> &&
+                     std::is_same_v<typename Q::HashField, HF> &&
+                     std::is_same_v<typename Q::ProtocolHash, PH> &&
+                     std::is_same_v<typename Q::Mac, P::Mac>;
+
+// The compile profile of the parameter set Q: the MAC basis of GF(2^128);
+// the system gh-mdoc, or gh-mdoc-nodevice under the device-signature
+// ablation (mdoc.h).
+template <MdocParams Q = P>
+CompileProfile compile_profile(bool device_signature = true) {
+  return mac_profile<Q>(device_signature ? "gh-mdoc" : "gh-mdoc-nodevice",
+                        Q::kFormat.mdoc_exponent_link);
 }
 // H and A at Longfellow v7's Ligero (rate 7, 132 opened columns at unique
 // decoding), or at the compiler's list-radius choice (domain_profile.h).
 inline HProfile h_profile() { return examples::mdoc::testing::profile(); }
 inline AProfile a_profile() { return examples::mdoc::p256_testing::profile(); }
-inline HProfile list_h_profile() {
-  return domain_profile<P>(hf(), examples::mdoc::testing::rs());
+template <MdocParams Q = P>
+HProfile list_h_profile() {
+  return domain_profile<Q>(hf(), examples::mdoc::testing::rs(),
+                           Q::kFormat.mdoc_target_half);
 }
-inline AProfile list_a_profile() {
-  return examples::mdoc::p256_testing::list_profile();
+template <MdocParams Q = P>
+AProfile list_a_profile() {
+  return examples::mdoc::p256_testing::list_profile<Q>();
 }
 
 // The relation for N_ATTR attributes and an MSO buffer of BLOCKS SHA-256
@@ -84,13 +102,31 @@ struct MdocSystem
              size_t blocks = examples::mdoc::kBlocks,
              bool device_signature = true,
              const examples::BuildOptions &build = {})
+      : MdocSystem(hp, ap, n_attr, blocks, device_signature, build,
+                   compile_profile(device_signature)) {}
+  // The same under the compile profile CP (compile_profile<Q> of another
+  // parameter set Q).
+  // CHECKS: the context's checks (mdoc.h; none is v7's relation).
+  MdocSystem(const HProfile &hp, const AProfile &ap, size_t n_attr,
+             size_t blocks, bool device_signature,
+             const examples::BuildOptions &build, const CompileProfile &cp,
+             const examples::mdoc::MdocChecks &checks = {})
       : RelationSystem(examples::mdoc::mdoc<Sys>(
-            build.profile(compile_profile(device_signature)), hp, ap, n_attr,
-            blocks, device_signature, build.compile)) {}
+            build.profile(cp), hp, ap, n_attr, blocks, device_signature,
+            build.compile, checks)),
+        checks(checks) {}
+  examples::mdoc::MdocChecks checks;
   Assignment statement(const examples::mdoc::MdocStatementData &x) const {
-    return RelationSystem::statement(examples::mdoc::mdoc_statement(x));
+    return RelationSystem::statement(
+        examples::mdoc::mdoc_statement(x, checks));
   }
   Assignment witness(const examples::mdoc::MdocData &d) const {
+    return RelationSystem::witness(examples::mdoc::mdoc_witness(d, checks));
+  }
+  // The witness of D without the input check of the signatures' ranges
+  // (a test's witness of a signature encoded with r or s outside
+  // [1, n - 1]).
+  Assignment witness_unchecked(const examples::mdoc::MdocData &d) const {
     return RelationSystem::witness(examples::mdoc::mdoc_witness(d));
   }
 };
@@ -135,6 +171,12 @@ inline Instance instance_of(const Case &c,
   st.issuer_y = p256_base.of_string(t.pky);
   st.e2 = limbs_of(compute_transcript_hash<Fp256Nat>(
       t.transcript, t.transcript_size, &pm.doc_type_));
+  // The context: the response's document type and the attributes' namespace
+  // (one for all of them).
+  st.doc_type = pm.doc_type_;
+  if (!c.attrs.empty())
+    st.name_space.assign(c.attrs[0].namespace_id,
+                         c.attrs[0].namespace_id + c.attrs[0].namespace_len);
   auto &d = x.data;
   d.hash = hw.data;
   d.e = hw.e;
@@ -143,6 +185,36 @@ inline Instance instance_of(const Case &c,
   d.dpk.insert(d.dpk.end(), hw.dpky.begin(), hw.dpky.end());
   d.device_sig.assign(&t.mdoc[pm.dksig_.pos], &t.mdoc[pm.dksig_.pos] + 64);
   return x;
+}
+
+// The parameter sets whose mDL relation carries the context's checks (the
+// document type and the namespace, mdoc_hash.h's MdocContext): the V2
+// parameters. The published parameter sets keep v7's relation and their
+// proofs.
+template <MdocParams Q>
+inline constexpr bool kPresentationChecks =
+    std::is_same_v<Q, param_sets::V2Params>;
+// The checks of the parameter set Q's relation for the statement X.
+template <MdocParams Q>
+examples::mdoc::MdocChecks checks_for(
+    const examples::mdoc::MdocStatementData &x) {
+  return kPresentationChecks<Q> ? examples::mdoc::checks_of(x)
+                                : examples::mdoc::MdocChecks{};
+}
+// X with the offsets of the windows that CHECKS adds (the prover finds
+// them in its MSO).
+inline Instance located(Instance x, const examples::mdoc::MdocChecks &checks) {
+  check(examples::mdoc::locate_context(x.data.hash, checks,
+                                       x.statement.doc_type,
+                                       x.statement.name_space),
+        "located: the MSO does not hold the context");
+  return x;
+}
+// Case C's instance for the parameter set Q's relation.
+template <MdocParams Q>
+Instance instance_for(const Case &c, size_t blocks = examples::mdoc::kBlocks) {
+  const Instance x = instance_of(c, blocks);
+  return located(x, checks_for<Q>(x.statement));
 }
 
 // ------------------------------------------------------- re-signed cases --

@@ -529,13 +529,44 @@ theorem masksIn_fieldEdges (rs : List (REdge F Pk)) (Pads : Type) :
   rw [dif_pos (preOff_add_lt ha' j.2)]
   exact ⟨_, rfl⟩
 
+/-- **The realized edges' masks have the trivial residual condition** (`Packing.edge_residual`). -/
+theorem residualFree_realizedEdges (es : List PackingEdge) :
+    ∀ r ∈ realizedEdges Pk es, r.kit.ResidualFree := by
+  intro r hr
+  obtain ⟨e, -, he⟩ := List.mem_filterMap.mp hr
+  obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp he
+  exact Pk.edge_residual hk
+
+/-- **The realized edges with subfield masks commit no product triple**
+(`Packing.edge_subfield`). -/
+theorem productFree_realizedEdges (es : List PackingEdge) :
+    ∀ r ∈ realizedEdges Pk es, r.plan.mode = .subfieldMasks → r.kit.masks.ProductFree := by
+  intro r hr hm
+  obtain ⟨e, -, he⟩ := List.mem_filterMap.mp hr
+  obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp he
+  change e.mode = .subfieldMasks at hm
+  rw [hm] at hk
+  exact Pk.edge_subfield hk
+
+variable (d) in
+/-- **The residual condition of the planned edges holds** when every realized edge's masks have
+the trivial one. -/
+theorem residualOf_fieldEdges {rs : List (REdge F Pk)} (Pads : Type)
+    (h : ∀ r ∈ rs, r.kit.ResidualFree) (x : ir.TreeCell d Pk rs Pads → F.K) :
+    PEdge.residualOf (ir.fieldEdges d Pk rs Pads) x := by
+  intro e he
+  obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.mp he
+  exact h _ (List.getElem_mem hi) _ _ x
+
 variable (d) in
 /-- **The packing tree of domain `d`** read from the realized edges, for `nc` claims reading the
 nodes `reads`: a member of the class `𝒯(K, S0)` over the field's masking subfield on the tree
-layout, every edge's stage combining the claims that read its child (`PEdge.path`). -/
+layout, every edge's stage combining the claims that read its child (`PEdge.path`), under the
+edges' residual condition (`PEdge.residualOf`). -/
 def fieldTree (rs : List (REdge F Pk)) (Pads : Type) [Fintype Pads] (nc : ℕ)
     (reads : Fin nc → Finset ℕ) (ht : TreeOk (rs.map REdge.plan) Pk.n) :
     TreeSpec F.K Pk.p (ir.TreeCell d Pk rs Pads) Pk.S0 (TreeLayout.IsPrefix _ _ _)
+      (PEdge.residualOf (ir.fieldEdges d Pk rs Pads))
       (Logical (ir.TreeCell d Pk rs Pads) (ir.fieldEdges d Pk rs Pads)) nc :=
   treeSpec (ir.spareCell d Pk rs Pads) Pk.top_eq _ _ nc reads (ir.shapedAt_fieldEdges d Pads ht)
     (ir.masksIn_fieldEdges d rs Pads)
@@ -792,17 +823,27 @@ theorem ownStart_add_lt {es : List PackingEdge} {n : ℕ} (ht : TreeOk es n) {a 
   omega
 
 variable (d) in
-/-- **The realized edges carry the field's kits.** -/
+/-- **The realized edges carry the field's kits, except for their masks**: every edge's kit is
+the field's kit at its plan edge with the edge's own masks (`REdge.free` replaces the masks). -/
 def RealizedOk {Pk : (I (ir.domainField d)).Packing} (rs : List (REdge (I (ir.domainField d)) Pk)) :
     Prop :=
-  ∀ r ∈ rs, Pk.edge r.plan.childDegree r.plan.degree r.plan.mode = some r.kit
+  ∀ r ∈ rs, ∃ E, Pk.edge r.plan.childDegree r.plan.degree r.plan.mode = some E ∧
+    r.kit = { E with masks := r.kit.masks }
+
+/-- **A realized edge's stage basis is the field's kit's.** -/
+theorem RealizedOk.basis {Pk : (I (ir.domainField d)).Packing}
+    {rs : List (REdge (I (ir.domainField d)) Pk)} (h : ir.RealizedOk d rs) {r : REdge _ Pk}
+    (hr : r ∈ rs) :
+    ∃ E, Pk.edge r.plan.childDegree r.plan.degree r.plan.mode = some E ∧ r.kit.basis = E.basis :=
+  let ⟨E, hE, hk⟩ := h r hr
+  ⟨E, hE, by rw [hk]⟩
 
 theorem realizedOk_realizedEdges {Pk : (I (ir.domainField d)).Packing} (es : List PackingEdge) :
     ir.RealizedOk d (realizedEdges Pk es) := by
   intro r hr
   obtain ⟨e, -, he⟩ := List.mem_filterMap.1 hr
   obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 he
-  exact hk
+  exact ⟨k, hk, rfl⟩
 
 /-- **A decoded cell lies in its base** (`RingSwitching.Tree.level_mem`): in its node's subfield, whose
 subgroup is the cell's base (`PlaceOk.nodes`); at the root, a cell of the whole field
@@ -947,10 +988,12 @@ theorem treeBits_eq {Pk : (I (ir.domainField d)).Packing}
     rw [hkey, hch, hdeg, hm, hc1, one_mul]
     simp only [hes, List.getElem_map]
   have hc1' : (rs[b]'hbl').plan.childDegree = 1 := by simpa only [hes, List.getElem_map] using hc1
-  have := Pk.coord_eq (ir.keyNode k.1) (rs[b]'hbl').plan.mode (rs[b]'hbl').kit
-    (hr _ (List.getElem_mem hbl')) hc1' (by simpa only [hes, List.getElem_map] using hsc) hkeyDeg
+  obtain ⟨E, hE, hbasis⟩ := RealizedOk.basis ir hr (List.getElem_mem hbl')
+  have := Pk.coord_eq (ir.keyNode k.1) (rs[b]'hbl').plan.mode E
+    hE hc1' (by simpa only [hes, List.getElem_map] using hsc) hkeyDeg
     (ir.treeDecode d rs Pads x k) (hd ▸ hmemd)
     ⟨j, by rw [hd]; exact j.2⟩
+  rw [hbasis]
   exact this.symm
 
 /-- **A cell at the root decodes to its committed cell.** -/

@@ -143,31 +143,31 @@ def cellName : CellKey → Option String
   | .filler _ _ => none
 
 /-- `nodeDegB` at the packing facts `K`: an unknown degree fails. -/
-def nodeDegB (K : PackReads) (es : List PackingEdge) (s : String) : Bool :=
+def nodeDegB (K : PackReads) (es : List GordieHowe.PackingEdge) (s : String) : Bool :=
   match K.nodeDeg s with
   | some nd => es.all (fun e => e.child != s || nd == some e.childDegree) &&
       (es.any (·.child == s) || nd == some K.n)
   | none => false
 
 /-- `nameOkB` at the packing facts `K`. -/
-def nameOkB (K : PackReads) (es : List PackingEdge) : Option String → Bool
+def nameOkB (K : PackReads) (es : List GordieHowe.PackingEdge) : Option String → Bool
   | none => true
   | some s => nodeDegB K es s
 
 /-- `placeValueB`, at the reader and the packing facts `K`. -/
-def placeValueB (K : PackReads) (es : List PackingEdge) (v : ℕ) : Bool :=
+def placeValueB (K : PackReads) (es : List GordieHowe.PackingEdge) (v : ℕ) : Bool :=
   (r.value v).size == 0 ||
     if isCellValue d v then nameOkB K es (cellName (.val v 0))
     else if isLateOf ir d v then nameOkB K es (cellName (.pad v 0))
     else true
 
 /-- `placeOkE`, at the reader and the packing facts `K`. -/
-def placeOkE (K : PackReads) (es : List PackingEdge) : Except StructFailure Unit :=
+def placeOkE (K : PackReads) (es : List GordieHowe.PackingEdge) : Except StructFailure Unit :=
   Twin.allE (fun _ v => Twin.guardE (placeValueB ir d K es v) ⟨v, 0, .nodeDegree⟩) 0
     (List.range ir.values.length)
 
 /-- `placeOkB`, at the reader and the packing facts `K`. -/
-def placeOkB (K : PackReads) (es : List PackingEdge) : Bool := Twin.okB (placeOkE ir d K es)
+def placeOkB (K : PackReads) (es : List GordieHowe.PackingEdge) : Bool := Twin.okB (placeOkE ir d K es)
 
 /-! ## The circuits' inputs and the viewed words (`FieldInput`) -/
 
@@ -199,7 +199,7 @@ def blockOkB (c : ℕ) : InputBlock → Bool
 def entryNodesC : CircuitEntry → List ℕ
   | .pred p => PReader.predNodesM ir (r.predicate p).body
   | .typeCheck p => PReader.predNodesM ir (r.predicate p).body
-  | .realization (.logup t g) => ir.logupNodesWith (fun _ => none) t g
+  | .realization (.logup t g w) => ir.logupNodesWith (fun _ => none) t g w
   | .realization (.macH p) => ir.macHNodesWith (fun _ => none) p
   | _ => []
 
@@ -230,7 +230,7 @@ def inputsTB (c : ℕ) : Bool :=
     (ir.circuit c).inputs.all (viewWordsSetB S)
 
 /-- `viewsOkB`, at the reader. -/
-def viewsOkB (es : List PackingEdge) : Bool :=
+def viewsOkB (es : List GordieHowe.PackingEdge) : Bool :=
   (List.range ir.values.length).all fun u =>
     match (r.value u).kind with
     | .bits w _ => (r.value u).domain != d || ir.viewableB es w
@@ -246,7 +246,7 @@ def circs : List (Fin ir.circuits.length) :=
 def batchesOkB (K : PackReads) : Bool :=
   (List.finRange ir.batches.length).all fun b =>
     (ir.batch b).domain != d || (K.skipOk (ir.batch b).width (ir.batch b).degree &&
-      (!decide ((ir.batch b).operands = .bits) || ((ir.batch b).bitSumcheck && K.hasNodes)))
+      (!decide ((ir.batch b).operands = .bits) || K.hasNodes))
 
 /-- `quadCellB`, at the reader. -/
 def quadCellB (v : ℕ) : Bool :=
@@ -283,28 +283,54 @@ def quadsOkW : Bool :=
       L == 0 || (quadCellsAt ir d L a && quadCellsAt ir d L b && quadCellsAt ir d L c)
     | none => true) ir.predicates 0
 
+/-- **Domain `d` has no quadratic triple** (`quadLeaves`), in one walk of the predicates: no
+quadratic equality `a · b = c` of domain `d` whose three leaves pass `quadCellB`. A quadratic
+equality whose leaves do not all pass `quadCellB` is not ruled out. -/
+def quadFreeW : Bool :=
+  allIdx (fun _ pr => (quadLeavesOf d pr).isNone) ir.predicates 0
+
+/-- **The product-free commitment fits domain `d`** where the program declares it: no quadratic
+predicate (`quadFreeW`), and the parameters' squaring-chain edges of the domain have the shape a
+product-free domain admits at the declared characteristic of the domain's field
+(`chainShapeOkB`). True at a domain declared with product cells committed; false when the program
+has no domain `d`. -/
+def commitFreeW (P : ProofParams) : Bool :=
+  match ir.domains[d]? with
+  | some x =>
+    x.commitment != .productFree ||
+      (quadFreeW ir d &&
+        chainShapeOkB (ir.field x.field).characteristic (chainEdges (P.packingOf d)))
+  | none => false
+
 /-! ## The checks of a domain -/
 
-/-- **Every check of domain `d` but the Ligero certificate's** (`fieldOkB`'s), at the reader and
+/-- **Every check of domain `d` but the opening certificate's** (`fieldOkB`'s), at the reader and
 the packing facts `K`: the realized edges, the tree, the cells' nodes, the viewed words, every
-circuit's inputs, the covered batches and the quadratic triples' cells. -/
-def fieldChecksB (P : Export.Plan) (K : PackReads) : Bool :=
-  let es := (ir.planPacking P d).filter fun e => K.edgeOk e.childDegree e.degree e.mode
-  es.length == (ir.planPacking P d).length && treeOkB es K.n && placeOkB ir d K es &&
+circuit's inputs, the covered batches, the quadratic triples' cells, the forms and the
+product-free commitment's check. -/
+def fieldChecksB (P : ProofParams) (K : PackReads) : Bool :=
+  let es := (P.packingOf d).filter fun e => K.edgeOk e.childDegree e.degree e.mode
+  es.length == (P.packingOf d).length && treeOkB es K.n && placeOkB ir d K es &&
     viewsOkB ir d es && (circs ir d).all (fun c => inputsTB ir d c) && batchesOkB ir d K &&
-    quadsOkW ir d
+    quadsOkW ir d && ir.formsOkB d && commitFreeW ir d P
 
 end FReader
 
+/-- **The product-free commitment's check of domain `d`** (`FReader.commitFreeW` at the kernel's
+reader). -/
+def commitFreeB (ir : RealizedProgram) (d : ℕ) (P : ProofParams) : Bool :=
+  @FReader.commitFreeW ir (FReader.ofProgram ir) d P
+
 /-- **The checks of domain `d` at a packing descriptor** (`FReader.fieldChecksB` at the kernel's
-reader): `fieldOkB_of_desc` gives `fieldOkB` from it, the descriptor the field's, and the Ligero
-certificate's checks. -/
-def fieldOkBD (ir : RealizedProgram) (d : ℕ) (P : Export.Plan) (D : PackingDesc) : Bool :=
+reader): `fieldOkB_of_desc` gives `fieldOkB` from it, the descriptor the field's, the opening
+certificate's checks (`openingFitB`, `matchesB`) and the packing's characteristic the declared
+one. -/
+def fieldOkBD (ir : RealizedProgram) (d : ℕ) (P : ProofParams) (D : PackingDesc) : Bool :=
   @FReader.fieldChecksB ir (FReader.ofProgram ir) d P (PackReads.ofDesc D)
 
 /-- **The checks of domain `d` at a packing descriptor, at a context built once**: the code
 compiled for `fieldOkBD` (`fieldOkBD_csimp`). -/
-def fieldOkBC (ir : RealizedProgram) (d : ℕ) (P : Export.Plan) (D : PackingDesc) : Bool :=
+def fieldOkBC (ir : RealizedProgram) (d : ℕ) (P : ProofParams) (D : PackingDesc) : Bool :=
   let c := FCtx.build ir
   @FReader.fieldChecksB ir (FReader.ofCtx ir c) d P (PackReads.ofDesc D)
 

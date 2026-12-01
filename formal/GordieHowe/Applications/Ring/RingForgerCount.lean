@@ -201,7 +201,7 @@ theorem forgeProb_le_muEufProbWithin (hO : O.NoQuery)
     ((relayedForgerVia A (F (fun i => B.pk (keys i))) (fun i => B.pk (keys i)) Q
         ρ).tracePreserving a) (hslots _ (a, ρ))
     (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
-    (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
+    (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
     (relDefault B PS adm A F keys i₂ Q Q' ρ a) (muReplyAfter O keys Q' c) hT hTQ
   convert h using 1
 
@@ -285,7 +285,7 @@ theorem bornWeight_ringBridgeAlg_count (hC : PS.CompiledBy V) (c₀ : Cl)
       exact countP_requests_bridge_le keys i₂
         (A := ringRelAlg B PS adm A F (fun i => B.pk (keys i)) Q a) hTP
         (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
-        (SPBCS.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
+        (NARG.QROM.expansionVia V fun v => ringClaim B PS hC c₀ (extForgery v)) V.kq
         (ringDefault B PS adm A F (fun i => B.pk (keys i)) i₂ Q Q' a) hT hTQ
         (muReplyAfter O keys Q' c) hb
   exact bornWeight_eq_zero_of_support fun b hb hlt => absurd hlt (not_lt.2 (hcount b hb))

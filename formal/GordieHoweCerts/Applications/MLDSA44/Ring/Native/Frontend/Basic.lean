@@ -27,11 +27,11 @@ native proof of possession's `MldsaAAlgebra` (decided per program):
   (`TableSelect.idxOf`) and the signature `(c̃', z, h)` read in the environment read as the native
   program's (`sigAt`: H's `h2c.c_tilde.out`, A's `z` and hint).
 * **The events** (`ringEvent`, `ringEps`, `ringEvent_use`, `ringEvent_bound`): the selection's at
-  `member.table.gamma` (challenge `0`, `TableSelect.SelBad`, error `5143/|F|`) and the native
-  frontend's SampleInBall events (`MLDSA44.SampleView`) at the ring's challenges `1`, `2`
-  (the native challenges `0`, `1` renamed), their probability bounds transported through the
-  renaming (`RealizedProgram.probUniform_pullEnv_setChal`).
-* **The composition** (`mem_rel_of_source`, `sound_of_views`, `rbr_of_views`), given the native
+  `member.table.gamma` (`TableSelect.SelBad`, error `5143/|F|`) and the native frontend's
+  SampleInBall events (`MLDSA44.SampleView`) at the ring's images of the native challenges, their
+  probability bounds transported through the renaming
+  (`RealizedProgram.probUniform_pullEnv_setChal`).
+* **The composition** (`mem_rel_of_sampled`, `mem_rel_of_source`, `sound_of_views`, `rbr_of_views`), given the native
   frontend's hash view of domain `H`'s core (`MLDSA44.HashViewCore`) and SampleInBall's
   view (`MLDSA44.SampleView`) of the native program: without an event the record is the
   selected key's row and `μ` (`aHatVals_eq`, `t1HatVals_eq`, `muA_eq`), the algebra gives
@@ -65,7 +65,8 @@ def RingW.toWit (msgLen : ℕ) (w : RingW) : RingWit (scheme msgLen) := ⟨w.idx
 
 set_option linter.unusedSectionVars false
 
-variable {program : RealizedProgram} [MldsaRingEmbed program] [MldsaRingRelation program]
+variable {program : RealizedProgram} [RN : MldsaRingNNames program] [MldsaRingEmbed program]
+  [MldsaRingRelation program]
   [MldsaRingStmt program] [TableSelect program] [MldsaRingFront program]
   [MLDSA44.Native.MldsaAAlgebra (MldsaRingEmbed.nat program)]
   {F0 FH : RealizedProgram.FieldInterp} [QField F0] [HField FH]
@@ -78,6 +79,9 @@ local notation "nat" => MldsaRingEmbed.nat program
 
 set_option hygiene false in
 local notation "σ" => MldsaRingEmbed.σ program
+
+set_option hygiene false in
+local notation "NN" => MldsaRingEmbed.natNames (program := program)
 
 set_option hygiene false in
 local notation "ringV" => MldsaRingEmbed.V program
@@ -115,18 +119,22 @@ def sigAt (rd : (nat).Valuation interp) : Sig :=
   ⟨MLDSA44.cTildeOf rd, MLDSA44.zOf rd,
     MLDSA44.PoP.Native.decodeH (MLDSA44.hVals rd)⟩
 
-/-- **The signature depends only on `c̃'`, `z` and `h`** (native values `457`, `57`, `58`). -/
-theorem sigAt_congr {rd rd' : (nat).Valuation interp} (h457 : rd 457 = rd' 457)
-    (h57 : rd 57 = rd' 57) (h58 : rd 58 = rd' 58) : sigAt rd = sigAt rd' := by
+/-- **The signature depends only on `c̃'`, `z` and `h`** (the native values `cTildeOut`, `z`,
+`h`). -/
+theorem sigAt_congr {rd rd' : (nat).Valuation interp} (hc : rd (NN).cTildeOut = rd' (NN).cTildeOut)
+    (hz : rd (NN).z = rd' (NN).z) (hh : rd (NN).h = rd' (NN).h) : sigAt rd = sigAt rd' := by
   unfold sigAt MLDSA44.cTildeOf MLDSA44.cTildeBits
     MLDSA44.zOf MLDSA44.zVals MLDSA44.hVals
-  simp only [RealizedProgram.evalE_leaf, h457, h57, h58]
+  simp only [RealizedProgram.evalE_leaf, hc, hz, hh]
 
 /-- **The environment of a statement and a committed assignment** with every challenge and late
 value `0`: what the extractor reads the committed values from. -/
 def commitEnv (x : program.Valuation interp) (a : program.Assignment interp) :
-    program.Env interp :=
-  ⟨x, a, fun _ _ => 0, fun _ _ => 0⟩
+    program.Env interp where
+  stmt := x
+  asg := a
+  chal _ _ := 0
+  late _ _ := 0
 
 /-- **The witness extracted from a statement and a committed assignment**: the position the index
 bits name (`TableSelect.idxOf`) and the signature (`sigAt`) read in the environment of the
@@ -155,10 +163,12 @@ theorem proj_idx (e : program.Env interp) :
 
 /-- The values the extractor reads, renamed, read alike in an environment and in the environment
 of its statement and committed assignment. -/
-theorem reader_pull_commitEnv (e : program.Env interp) {v : ℕ} (hv : v ∈ [457, 57, 58]) :
+theorem reader_pull_commitEnv (e : program.Env interp) {v : ValueId}
+    (hv : v ∈ [(NN).cTildeOut, (NN).z, (NN).h]) :
     (nat).reader (pull (commitEnv e.stmt e.asg)) v = (nat).reader (pull e) v := by
-  have hvV : v ∈ ringV :=
-    MldsaRingEmbed.readV v ((by decide : ∀ v ∈ [457, 57, 58], v ∈ readVals) v hv)
+  have hvV : (v : ℕ) ∈ ringV := MldsaRingEmbed.readV v (by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+    rcases hv with rfl | rfl | rfl <;> simp [MldsaNNamesFacts.ringReadValues_eq])
   funext i
   rw [reader_pull _ hvV, reader_pull _ hvV,
     RealizedProgram.reader_eq_of_nodeReads_nil (MldsaRingFront.projReads _ (by
@@ -175,27 +185,27 @@ theorem proj_sig (e : program.Env interp) :
 
 variable (sv : MLDSA44.SampleView nat F0 FH)
 
-/-- **The source program's events**: the selection's at `member.table.gamma` (challenge `0`), the
-signature relation's at `signature.r` (`relEvent`: some row's nonzero polynomial vanishes at `r`)
-and the native SampleInBall events at the ring's challenge `j + sibOff`, read in the environment
-read as the native program's. -/
+/-- **The source program's events**: the selection's at `member.table.gamma`, the signature
+relation's at `signature.r` (`relEvent`: some row's nonzero polynomial vanishes at `r`) and the
+native SampleInBall events at the ring's challenge `j + base` (`base` the first native challenge's
+image), read in the environment read as the native program's. -/
 def ringEvent (j : ℕ) (e : program.Env interp) : Prop :=
-  TableSelect.SelBad 0 j e ∨ (j = MldsaRandomPoint.rChal program ∧ (relEvent e).BadAt (rOf e)) ∨
-    ∃ j', j = j' + MldsaRingFront.sibOff program ∧ sv.event j' (pull e)
+  TableSelect.SelBad 0 j e ∨ (j = (RN.signatureRChal : ℕ) ∧ (relEvent e).BadAt (rOf e)) ∨
+    ∃ j', j = j' + (RN.nativeChallenges.base : ℕ) ∧ sv.event j' (pull e)
 
 /-- **The events' errors**: `5143/|F_q^m|` at `member.table.gamma`, `2040/|F_q^m|` at
-`signature.r`, the native error of challenge `j` at the ring's challenge `j + sibOff`. -/
+`signature.r`, the native error of challenge `j` at the ring's challenge `j + base`. -/
 noncomputable def ringEps (j : ℕ) : ℝ≥0 :=
-  if j = 0 then ((5143 : ℕ) : ℝ≥0) / Fintype.card (interp 0).K
-  else if j = MldsaRandomPoint.rChal program then ((2040 : ℕ) : ℝ≥0) / Fintype.card (interp 0).K
-  else sv.eps (j - MldsaRingFront.sibOff program)
+  if j = (RN.memberTableGamma : ℕ) then ((5143 : ℕ) : ℝ≥0) / Fintype.card (interp 0).K
+  else if j = (RN.signatureRChal : ℕ) then ((2040 : ℕ) : ℝ≥0) / Fintype.card (interp 0).K
+  else sv.eps (j - (RN.nativeChallenges.base : ℕ))
 
 omit [QField F0] in
 theorem relEvent_congr {e e' : program.Env interp} (hs : e.stmt = e'.stmt) (ha : e.asg = e'.asg) :
     relEvent e = relEvent e' := by
-  have hrd : ∀ v ∈ [MldsaRandomPoint.w program, MldsaRandomPoint.q program,
-      MldsaRandomPoint.t1 program, MldsaRandomPoint.aHat program, MldsaRandomPoint.z program,
-      MldsaRandomPoint.c program], ∀ t,
+  have hrd : ∀ v ∈ [(RN.signatureW : ℕ), (RN.signatureQ : ℕ),
+      (RN.memberT1 : ℕ), (RN.memberAHat : ℕ), (RN.z : ℕ),
+      (RN.challengeC : ℕ)], ∀ t,
       program.evalE (program.reader e) 0 (.leaf v) t =
         program.evalE (program.reader e') 0 (.leaf v) t := fun v hv t => by
     rw [RealizedProgram.evalE_leaf, RealizedProgram.evalE_leaf,
@@ -235,15 +245,17 @@ omit [QField F0] in
 /-- **The events' probabilities** (`RealizedProgram.rbr_of_events`' `hbound`): at most
 `5143/|F_q^m|` at `member.table.gamma` (`TableSelect.selBad_bound`, Schwartz–Zippel), `2040/|F_q^m|`
 at `signature.r` (`RealizedProgram.probUniform_badAt_setChal_le`) and the native error at the
-ring's challenge `j + sibOff` (`SampleView.bound`, through
+ring's challenge `j + base` (`SampleView.bound`, through
 `RealizedProgram.probUniform_pullEnv_setChal`). -/
 theorem ringEvent_bound : ∀ j, program.IsSourceChal j → ∀ e : program.Env interp,
     Pr[c ← program.ChalVal interp j : ringEvent sv j (e.setChal j c)] ≤ (ringEps sv j : ℝ≥0∞) := by
   intro j hj e
   have hchal := (MldsaRingFront.shape (program := program)).2.1
   obtain ⟨-, hr0, hrlt⟩ := MldsaRingFront.chalR (program := program)
+  have hglt := MldsaRingFront.gammaLt (program := program)
   rcases MldsaRingFront.chalCases j hj with rfl | rfl | ⟨j, rfl⟩
-  · have hset : ∀ c, ringEvent sv 0 (e.setChal 0 c) ↔ TableSelect.SelBad 0 0 (e.setChal 0 c) :=
+  · have hset : ∀ c, ringEvent sv RN.memberTableGamma (e.setChal RN.memberTableGamma c) ↔
+        TableSelect.SelBad 0 RN.memberTableGamma (e.setChal RN.memberTableGamma c) :=
       fun c => by
         unfold ringEvent
         refine ⟨fun h => ?_, .inl⟩
@@ -258,10 +270,10 @@ theorem ringEvent_bound : ∀ j, program.IsSourceChal j → ∀ e : program.Env 
     rw [if_pos rfl]
     rw [W_eq] at h
     exact h
-  · have hset : ∀ c, ringEvent sv (MldsaRandomPoint.rChal program)
-        (e.setChal (MldsaRandomPoint.rChal program) c) ↔
+  · have hset : ∀ c, ringEvent sv RN.signatureRChal
+        (e.setChal RN.signatureRChal c) ↔
         (relEvent e).BadAt (RealizedProgram.castElt
-          ((e.setChal (MldsaRandomPoint.rChal program) c).chal (MldsaRandomPoint.rChal program) 0)) :=
+          ((e.setChal RN.signatureRChal c).chal RN.signatureRChal 0)) :=
       fun c => by
         unfold ringEvent TableSelect.SelBad
         rw [hchal, relEvent_congr (e := e.setChal _ c) (e' := e) rfl rfl]
@@ -279,9 +291,9 @@ theorem ringEvent_bound : ∀ j, program.IsSourceChal j → ∀ e : program.Env 
       (MldsaRandomPoint.rPow (program := program)).chalField (relEvent e) e).trans ?_
     simp [relEvent, ChallengeEvent.prodNonzero]
   · have hnat := (MldsaRingFront.chalIff j).1 hj
-    have hset : ∀ c, ringEvent sv (j + MldsaRingFront.sibOff program)
-        (e.setChal (j + MldsaRingFront.sibOff program) c) ↔
-        sv.event j (pull (e.setChal (j + MldsaRingFront.sibOff program) c)) := fun c => by
+    have hset : ∀ c, ringEvent sv (j + (RN.nativeChallenges.base : ℕ))
+        (e.setChal (j + (RN.nativeChallenges.base : ℕ)) c) ↔
+        sv.event j (pull (e.setChal (j + (RN.nativeChallenges.base : ℕ)) c)) := fun c => by
       unfold ringEvent TableSelect.SelBad
       rw [hchal]
       constructor
@@ -305,9 +317,10 @@ theorem ringEvent_bound : ∀ j, program.IsSourceChal j → ∀ e : program.Env 
 /-- **H's `μ` bits are the selected key's `μ`** where the source program holds and the selection's
 event did not occur, at a statement holding a ring's rows (`muA_eq`, through the crossing). -/
 theorem muH_eq {e : program.Env interp} (hs : program.SourceSatAt e)
-    (hno : ¬ TableSelect.SelBad 0 0 e) {len : ℕ} {x : RStmt len} (hrows : RowsOf x e.stmt)
+    (hno : ¬ TableSelect.SelBad 0 RN.memberTableGamma e) {len : ℕ} {x : RStmt len}
+      (hrows : RowsOf x e.stmt)
     (hcr : RingCrossAt (program.reader e)) {t : ℕ} (ht : t < 512) :
-    program.evalE (program.reader e) 1 (.leaf (MldsaRingFront.muH program)) t =
+    program.evalE (program.reader e) 1 (.leaf RN.mu) t =
       if muBitNat (muOf (x.keyAt (TableSelect.idxOf 0 e)) x.msg) t = 1 then 1 else 0 := by
   have h := hcr.mu t ht
   rw [muA_eq hs hno hrows ht] at h
@@ -326,7 +339,8 @@ theorem muH_eq {e : program.Env interp} (hs : program.SourceSatAt e)
 /-- **The native `μ` bytes are the selected key's `μ`** in the environment read as the native
 program's. -/
 theorem inputBytes_mu {e : program.Env interp} (hs : program.SourceSatAt e)
-    (hno : ¬ TableSelect.SelBad 0 0 e) {len : ℕ} {x : RStmt len} (hrows : RowsOf x e.stmt)
+    (hno : ¬ TableSelect.SelBad 0 RN.memberTableGamma e) {len : ℕ} {x : RStmt len}
+      (hrows : RowsOf x e.stmt)
     (hcr : RingCrossAt (program.reader e)) :
     Shake256.inputBytes (Falcon512.HashCircuit.byteWires
         (MLDSA44.muBits ((nat).reader (pull e)))) =
@@ -345,28 +359,23 @@ theorem inputBytes_mu {e : program.Env interp} (hs : program.SourceSatAt e)
   rw [Falcon512.HashCircuit.natOfBits_byteWires_wiresOfByteVec (fun i => UInt8.toNat_lt _)]
   simp only [Vector.get_eq_getElem]
 
-/-- **The frontend's composition, the views as hypotheses**: where the source program holds and
-no event occurred, the relation holds at the statement and the extracted witness, given the
-native frontend's hash view of domain `H`'s core and SampleInBall's view. At a checked ring
-statement whose rows the statement holds: the record is the selected key's row and `μ`, so the
-algebra gives `w' = computeWApprox(Â, c, z, t1)` at the key; SampleInBall's stream is
-`SHAKE256(c̃')` and its fixed-stream `SampleInBall` H's decoded challenge, which the crossing makes
-A's challenge polynomial; `c̃'` is the commitment hash of the key's `μ` and A's `w1`; UseHint, the
-norm and the hint weight hold; so FIPS 204 verification accepts. -/
-theorem mem_rel_of_source (hv : MLDSA44.HashViewCore nat F0 FH)
+/-- **The frontend's composition from SampleInBall's conclusion**: where the source program holds,
+the selection's event and the signature relation's event did not occur, and SampleInBall's
+conclusion holds in the environment read as the native program's (`MLDSA44.SampledAt`), the relation
+holds at the statement and the extracted witness, given the native frontend's hash view of domain
+`H`'s core. At a checked ring statement whose rows the statement holds: the record is the selected
+key's row and `μ`, so the algebra gives `w' = computeWApprox(Â, c, z, t1)` at the key; SampleInBall's
+stream is `SHAKE256(c̃')` and its fixed-stream `SampleInBall` H's decoded challenge, which the
+crossing makes A's challenge polynomial; `c̃'` is the commitment hash of the key's `μ` and A's `w1`;
+UseHint, the norm and the hint weight hold; so FIPS 204 verification accepts. -/
+theorem mem_rel_of_sampled (hv : MLDSA44.HashViewCore nat F0 FH)
     {e : program.Env interp} (hs : program.SourceSatAt e)
-    (hno : ∀ j, program.IsSourceChal j → ¬ ringEvent sv j e) :
+    (hsel : ¬ TableSelect.SelBad 0 RN.memberTableGamma e) (hrel : ¬ (relEvent e).BadAt (rOf e))
+    (hsam : MLDSA44.SampledAt ((nat).reader (pull e))) :
     (e.stmt, proj e.stmt e.asg) ∈ rel := by
   intro len x hok hrows
-  have hsel : ¬ TableSelect.SelBad 0 0 e := fun h => hno 0 MldsaRingFront.chal0 (.inl h)
-  have hrel : ¬ (relEvent e).BadAt (rOf e) := fun h =>
-    hno _ (MldsaRingFront.chalR (program := program)).1 (.inr (.inl ⟨rfl, h⟩))
-  have hnoN : ∀ j, (nat).IsSourceChal j → ¬ sv.event j (pull e) := fun j hj h =>
-    hno (j + MldsaRingFront.sibOff program) ((MldsaRingFront.chalIff j).2 hj)
-      (.inr (.inr ⟨j, rfl, h⟩))
   have hcore := hSatCore hs
   have hA := aSatNat hs
-  have hsam := sv.sound (pull e) hcore hnoN
   have hcr := ringCross hs (fun k hk => by
       have := hsam.sup_lt ⟨k, hk⟩
       rwa [supH_pull e ⟨k, hk⟩] at this) (fun k hk => by
@@ -430,6 +439,21 @@ theorem mem_rel_of_source (hv : MLDSA44.HashViewCore nat F0 FH)
   rw [proj_idx, proj_sig]
   exact ⟨hadm, ⟨hlt, rfl, MLDSA44.verify_of_verifies hver⟩⟩
 
+/-- **The frontend's composition, the views as hypotheses**: where the source program holds and
+no event occurred, the relation holds at the statement and the extracted witness, given the
+native frontend's hash view of domain `H`'s core and SampleInBall's view: SampleInBall's
+conclusion from its view (`SampleView.sound`), then `mem_rel_of_sampled`. -/
+theorem mem_rel_of_source (hv : MLDSA44.HashViewCore nat F0 FH)
+    {e : program.Env interp} (hs : program.SourceSatAt e)
+    (hno : ∀ j, program.IsSourceChal j → ¬ ringEvent sv j e) :
+    (e.stmt, proj e.stmt e.asg) ∈ rel :=
+  mem_rel_of_sampled hv hs
+    (fun h => hno RN.memberTableGamma MldsaRingFront.chal0 (.inl h))
+    (fun h => hno _ (MldsaRingFront.chalR (program := program)).1 (.inr (.inl ⟨rfl, h⟩)))
+    (sv.sound (pull e) (hSatCore hs) fun j hj h =>
+      hno (j + (RN.nativeChallenges.base : ℕ)) ((MldsaRingFront.chalIff j).2 hj)
+        (.inr (.inr ⟨j, rfl, h⟩)))
+
 /-- **The relation from the source program without an event** (`RealizedProgram.rbr_of_events`'
 `hsound`), given the views. -/
 theorem sound_of_views (hv : MLDSA44.HashViewCore nat F0 FH) :
@@ -441,8 +465,8 @@ theorem sound_of_views (hv : MLDSA44.HashViewCore nat F0 FH) :
 (`RealizedProgram.rbr_of_events`), given the native frontend's hash view of domain `H`'s core
 (`HashViewCore`, the Keccak trace's instance) and SampleInBall's view (`SampleView`) of the
 native program: the relation `rel`, the extractor `extractor`, the errors `5143/|F_q^m|` at
-`member.table.gamma`, `2040/|F_q^m|` at `signature.r` and SampleInBall's at the ring's challenges
-`j + sibOff` (`ringEps`). -/
+`member.table.gamma`, `2040/|F_q^m|` at `signature.r` and SampleInBall's at the ring's images of
+the native challenges (`ringEps`). -/
 theorem rbr_of_views (hv : MLDSA44.HashViewCore nat F0 FH) :
     RBRKnowledgeSound rel (program.sourceVerifier interp) extractor
       (program.eventState interp rel proj (ringEvent sv) (ringEvent_use sv) (sound_of_views sv hv))

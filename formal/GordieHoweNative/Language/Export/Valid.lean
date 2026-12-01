@@ -9,7 +9,8 @@ public import GordieHoweNative.Language.Export
 # GordieHowe: the compiled definitions of `GordieHowe.Language.Export.Valid`
 
 The field registry (`fieldRegistry`, the fields the Lean has, with their subfields), a domain's
-registry entry and node degrees, and the nodes of a domain's tree, in the Mathlib-free library
+registry entry and node degrees, the nodes of a domain's tree, and the tests of the plan's names
+(`Plan.namesOkB`), in the Mathlib-free library
 `GordieHoweNative`. The declarations keep their names; their lemmas and the plan conditions are in
 `GordieHowe/Language/Export/Valid.lean`, which imports this module.
 -/
@@ -183,5 +184,40 @@ def Domain.nodeDegree (d : Domain) (name : String) : Option Nat :=
 /-- **The nodes of a domain's tree**: the field and every edge's child and parent. -/
 def Domain.treeNodes (d : Domain) : List String :=
   d.field.name :: d.packing.flatMap fun e => [e.child, e.parent]
+
+/-! ## The plan's names -/
+
+/-- **The names `l` are distinct**, as a test: no name occurs again after its first occurrence. -/
+def namesDistinctB : List String → Bool
+  | [] => true
+  | a :: l => !l.contains a && namesDistinctB l
+
+/-- **The domain names are distinct**, as a test. -/
+def Plan.domainNamesDistinctB (P : Plan) : Bool := namesDistinctB (P.domains.map (·.name))
+
+/-- **The request names are distinct**, as a test. -/
+def Plan.requestNamesDistinctB (P : Plan) : Bool := namesDistinctB (P.requests.map (·.name))
+
+/-- **Every domain name the plan's conditions resolve is a domain's**, as a test: the domain of
+every table, the accumulator domain of every MAC record, and the domain of every modular equality,
+late message and filtered permutation. -/
+def Plan.domainNamesPresentB (P : Plan) : Bool :=
+  P.tables.all (fun t => (P.domain t.domain).isSome) &&
+    P.macs.all (fun m => (P.domain m.accDomain).isSome) &&
+    P.modEqualities.all (fun e => (P.domain e.domain).isSome) &&
+    P.messages.all (fun m => (P.domain m.domain).isSome) &&
+    P.filteredPermutations.all (fun f => (P.domain f.domain).isSome)
+
+/-- **The MAC names are distinct and each names at most one modular equality**, as a test. -/
+def Plan.macNamesDistinctB (P : Plan) : Bool :=
+  namesDistinctB (P.macs.map (·.name)) &&
+    P.macs.all fun m => decide (P.modEqualities.countP (·.name == m.name) ≤ 1)
+
+/-- **The plan's names resolve uniquely**, as a test: the domain names and the request names are
+distinct, every resolved domain name is a domain's, and the MAC names are distinct, each naming at
+most one modular equality. -/
+def Plan.namesOkB (P : Plan) : Bool :=
+  P.domainNamesDistinctB && P.requestNamesDistinctB && P.domainNamesPresentB &&
+    P.macNamesDistinctB
 
 end GordieHowe.RealizedProgram.Export

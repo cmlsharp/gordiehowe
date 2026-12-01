@@ -6,21 +6,26 @@ module
 public import GordieHoweCerts.Applications.MLDSA44.Native.HonestFull
 public import GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.ShapeFacts
 public import GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.SourceRoleFacts
+public import GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Names
 
 public section
 
 open GordieHowe RealizedProgram
 namespace GordieHowe.MLDSA44.Native.ROMParams.SourceRoleCoverage
+
+open Generated.MLDSA44.Native.ROMParams.Names
 open _root_.GordieHowe.Generated.MLDSA44.Native.ROMParams.Program (program)
 open _root_.GordieHowe.Generated.MLDSA44.Native.ROMParams
 
 /-- The semantic field and packing classes of the finite source-role rows. -/
 @[expose] def rowClass (r : SourceRoleEntry) : Prop :=
-  r.value ∈ [55, 56, 66, 57, 64, 65] ∨
+  r.value ∈ names.nonCommittedSourceValues.map RealizedProgram.Id.val ∨
   (((r.field = 1 ∧ r.node.map (·.name) = some "GF(2^16)") ∧
-    ((wordsOwner? r.value).isSome = true ∨ r.value ∈ [69, 119, 557, 560, 562, 563, 564, 565])) ∨
-   ((r.field = 1 ∧ r.node.map (·.name) = some "bit") ∧ r.value ∈ [67, 68, 556, 561])) ∨
-  ((r.field = 0 ∧ r.node.map (·.name) = some "GF(p^1)") ∧ r.value ∈ AValues)
+    ((names.toMldsaNNames.wordsOwner? r.value).isSome = true ∨
+      r.value ∈ names.hWordCells.map RealizedProgram.Id.val)) ∨
+   ((r.field = 1 ∧ r.node.map (·.name) = some "bit") ∧ r.value ∈ names.hBitCells.map
+       RealizedProgram.Id.val)) ∨
+  ((r.field = 0 ∧ r.node.map (·.name) = some "GF(p^1)") ∧ r.value ∈ AValues program)
 
 instance (r : SourceRoleEntry) : Decidable (rowClass r) := by
   unfold rowClass
@@ -35,11 +40,12 @@ theorem row_class {r : SourceRoleEntry} (hm : r ∈ SourceRoles.roles) : rowClas
 theorem cell_classes : (List.range program.values.length).all (fun v =>
     !program.privCellB v || !decide (program.IsSourceValue v) ||
       (program.valueField v == 1 && (program.value v).node.map (·.name) == some "GF(2^16)" &&
-        ((wordsOwner? v).isSome || [69, 119, 557, 560, 562, 563, 564, 565].contains v)) ||
+        ((names.toMldsaNNames.wordsOwner? v).isSome ||
+          (names.hWordCells.map RealizedProgram.Id.val).contains v)) ||
       (program.valueField v == 1 && (program.value v).node.map (·.name) == some "bit" &&
-        [67, 68, 556, 561].contains v) ||
+        (names.hBitCells.map RealizedProgram.Id.val).contains v) ||
       (program.valueField v == 0 && (program.value v).node.map (·.name) == some "GF(p^1)" &&
-        AValues.contains v)) = true := by
+        (AValues program).contains v)) = true := by
   apply List.all_eq_true.mpr
   intro v hv
   by_cases hp : program.privCellB v = true
@@ -56,7 +62,8 @@ theorem cell_classes : (List.range program.values.length).all (fun v =>
       have hnode := he.2.2.2
       rw [← hrval] at hp hs hk hf hnode ⊢
       rcases hc with hx | hx | hx
-      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      · simp only [nonCommittedSourceValues_val, List.map_cons, List.map_nil, List.mem_cons,
+          List.not_mem_nil, or_false] at hx
         rcases hx with hx | hx | hx | hx | hx | hx
         · rw [hx, ShapeFacts.value_key_2ea_5fhat_kind] at hk; cases hk
         · rw [hx, ShapeFacts.value_key_2et1_kind] at hk; cases hk

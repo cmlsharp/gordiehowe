@@ -34,7 +34,7 @@ tail of the MAC of site `st`** (`MixedGroupFactsC.members` at a site, with the g
 digit of an ungrouped digit tail (`lateMemberAtB`, the top digit's bound `macTopMax` below the late
 histogram's size) or the quotient of a one-digit tail (`lateMemberOneAtB`, its bound `macQuotMax`
 below that size). -/
-def mixedMemberCB (S : Structure) (G : Gens) (t v : ℕ) (st : MacSite) (m : Member) : Bool :=
+def mixedMemberCB (S : Structure) (G : Gens) (t v : ℕ) (st : ir.MacSite) (m : Member) : Bool :=
   ir.macBaseCB primeNodes S G st && ir.macIvlB primeNodes S st &&
     ((ir.digitsMacCB G st && ir.lateMemberAtB st t v m &&
         decide (ir.macTopMax st < (ir.value v).size)) ||

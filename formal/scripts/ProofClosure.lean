@@ -16,8 +16,8 @@ projections, recursors) count for the declaration that generates them: reaching 
 or `Foo.mk` keeps `Foo.bar` or `Foo`.
 
 Own code, followed: `GordieHowe`, `GordieHoweCerts`, `GordieHoweNative`, `GordieHoweCheck`, `LatticeCrypto`,
-`HashSig` and the vendored `ArkLib` and `CompPoly`; only `GordieHowe`, `GordieHoweCerts`, `GordieHoweNative`
-and `GordieHoweCheck` modules are reported.
+`HashSig` and the vendored `ArkLib`, `CompPoly` and `Polygero`; only `GordieHowe`,
+`GordieHoweCerts`, `GordieHoweNative` and `GordieHoweCheck` modules are reported.
 
 Output format:
 * `# module\t<module>\t<used>\t<total>\t<lines of unused declarations>`: one line per module;
@@ -33,7 +33,7 @@ open Lean Meta Elab Command
 /-- The libraries followed as own code. -/
 def ownRoots : List Name :=
   [`GordieHowe, `GordieHoweCerts, `GordieHoweNative, `GordieHoweCheck, `LatticeCrypto, `HashSig,
-    `ArkLib, `CompPoly]
+    `ArkLib, `CompPoly, `Polygero]
 
 /-- The module of a constant, if known. -/
 def moduleOf (env : Environment) (n : Name) : Option Name := do

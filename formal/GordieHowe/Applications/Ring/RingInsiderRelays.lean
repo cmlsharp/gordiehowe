@@ -215,7 +215,7 @@ variable {TS : RingTypes} (S : RingScheme X Y N TS) (n : ℕ) (O : SideOracle S)
 
 /-- **The reply of the unforgeability game's challenger** at the users' key coins `keys` to a
 request answered with the signing coins `c` (`unforgeChallenger` below its request bound). -/
-noncomputable def RingScheme.unforgeReply (keys : Fin n → S.KeyCoins) (c : S.SignCoins) :
+def RingScheme.unforgeReply (keys : Fin n → S.KeyCoins) (c : S.SignCoins) :
     UnforgeRequest n O → OracleProg X Y (Quantum.Reply X Y (UnforgeResponse O))
   | .corrupt i => .pure ⟨some (.keyCoins (keys i)), []⟩
   | .sign s R m =>
@@ -324,7 +324,7 @@ instance {W' : Type} [DecidableEq W'] [DecidableEq X] [DecidableEq Y] :
 variable [Fintype T.PK] [Fintype RMsg] [Fintype T.Pub]
 
 /-- Relayed proof queries form a finite type. -/
-noncomputable instance {W' : Type} [Fintype W'] [DecidableEq X] [DecidableEq Y] :
+instance {W' : Type} [Fintype W'] [DecidableEq X] [DecidableEq Y] :
     Fintype (ProofQuery (RelayStmt B PS adm n) W') :=
   @QROM.instFintypeProofQuery _ _ inferInstance inferInstance
 
@@ -438,7 +438,7 @@ theorem drawOk_of_drawOkR {keys : Fin n → B.KeyCoins} {sc : B.Coins} {r : Req 
 /-- **The reply to request number `c < Q`** from the main reply `a`: the key coins `kcOf i` of a
 corrupted user, or for a ring-signing request by a member that signs the main proof with the
 public value `pubOf (ds c)` as a ring signature; `none` otherwise and from request `Q` on. -/
-noncomputable def sideAnswer (pkOf : Fin n → B.PK) (kcOf : Fin n → B.KeyCoins)
+def sideAnswer (pkOf : Fin n → B.PK) (kcOf : Fin n → B.KeyCoins)
     (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
     (pubOf : B.Coins → B.Pub) {Q : ℕ}
     (ds : Fin Q → B.Coins) (c : ℕ) (r : Req B PS adm n) (a : Option PS.Proof) :
@@ -525,6 +525,26 @@ theorem seTwo_outer_ne [NeZero n] (pkOf : Fin n → B.PK)
     · simp only [seTwo, if_pos hc, Option.some.injEq] at h
       subst h
       simp
+    · simp [seTwo, hc] at h
+  | sign s R m => simp [seTwo] at h
+  | sideSign j bm => exact bm.elim
+
+omit [Nonempty B.BSig] [AddGroup Y] [Fintype T.Pub] [DecidableEq T.Pub] [Fintype T.KeyCoins]
+  [DecidableEq T.KeyCoins] [Nonempty T.KeyCoins] [Fintype T.PK] [Fintype RMsg]
+  [DecidableEq RMsg] [Fintype T.Coins] [DecidableEq T.Coins] [Nonempty T.Coins] in
+/-- **The outer requests of `seTwo` are corruptions below `Q`**: an outer request `q` of the
+request `r` at count `c` is `corrupt i` for `r = corrupt i` and `c < Q`. -/
+theorem seTwo_outer_eq (pkOf : Fin n → B.PK)
+    (refuses : KeyRing B.PK N → ℕ → B.Msg → B.Coins → Prop) [B.DecidableRefusal refuses]
+    (pubOf : B.Coins → B.Pub) {Q : ℕ} (ds : Fin Q → B.Coins) {c : ℕ} {r : Req B PS adm n}
+    {q : Signature.MURequest (Signature.SignOracle.ring B) n}
+    (h : (seTwo B (PS := PS) (adm := adm) pkOf refuses pubOf ds).outer c r = some q) :
+    ∃ i, r = .corrupt i ∧ q = .corrupt i ∧ c < Q := by
+  cases r with
+  | corrupt i =>
+    by_cases hc : c < Q
+    · simp only [seTwo, if_pos hc, Option.some.injEq] at h
+      exact ⟨i, rfl, h.symm, hc⟩
     · simp [seTwo, hc] at h
   | sign s R m => simp [seTwo] at h
   | sideSign j bm => exact bm.elim

@@ -216,7 +216,7 @@ variable {k l : ℕ}
 
 /-- **The minor at slot `j`**: the `l × l` matrix over `Z_q` of the values at the root
 `r_j = ζ^(2j+1)` of the entries of `A` on the rows `σ` (the NTT slot `j` of the minor). -/
-noncomputable def slotMinor (σ : Fin l ↪ Fin k) (A : Fin k → Fin l → Rq) (j : Fin ringDegree) :
+def slotMinor (σ : Fin l ↪ Fin k) (A : Fin k → Fin l → Rq) (j : Fin ringDegree) :
     Matrix (Fin l) (Fin l) Coeff :=
   Matrix.of fun i b => slotEval (slotRoot j) (A (σ i) b)
 
@@ -396,7 +396,7 @@ section Uniform
 variable {k l : ℕ}
 
 /-- The coefficients of every component: `R_q^l ≃ (Z_q^256)^l`. -/
-noncomputable def rqFunEquiv (l : ℕ) : (Fin l → Rq) ≃ (Fin l → Fin ringDegree → Coeff) where
+def rqFunEquiv (l : ℕ) : (Fin l → Rq) ≃ (Fin l → Fin ringDegree → Coeff) where
   toFun d b c := (d b).get c
   invFun F b := polyOf (F b)
   left_inv d := funext fun b => polyOf_get_self (d b)

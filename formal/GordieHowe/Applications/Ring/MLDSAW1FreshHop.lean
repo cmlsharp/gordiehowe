@@ -286,7 +286,7 @@ noncomputable def freshUnfChallenger (keys : Fin n → Bytes 32) (Q : ℕ) :
 the `Q · k` calls: for `j < Q`, a corruption by the key coins, a ring-signing request of a member
 by the fresh scheme's signature whose call `c` reads the mask function `g (j, c)` (`none` for a
 non-member), a side request by the fresh side signer at the same coins; `none` for `j ≥ Q`. -/
-noncomputable def unfHopAns (keys : Fin n → Bytes 32) (Q : ℕ)
+def unfHopAns (keys : Fin n → Bytes 32) (Q : ℕ)
     (c' : Fin Q → (Fin k → Fin D) × PS.Coins) (j : ℕ) (req : UnforgeRequest (S := Sh) n Oh)
     (g : Fin (Q * k) → MaskPt T Msg → Y) (H : X → Y) : Option (UnforgeResponse (S := Sh) Oh) :=
   if hj : j < Q then

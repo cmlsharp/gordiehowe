@@ -113,7 +113,7 @@ noncomputable def splitExp {O : SignOracle B.core} [Fintype O.SMsg] [DecidableEq
     Expansion (Bits m) (Out k e)
       (ExtReg A₀ (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q') (MURequest O n)
         (MUResponse B.core)) :=
-  SPBCS.QROM.expansionVia V fun v => splitClaim cl c₀ (extForgery v)
+  NARG.QROM.expansionVia V fun v => splitClaim cl c₀ (extForgery v)
 
 variable (sp rel ext) in
 /-- **The event of the extraction run** of the adversary `A₀` at the zero base component: the test
@@ -149,7 +149,7 @@ theorem simLaw_extRun_split_eq {O : SignOracle B.core} [Fintype O.SMsg] [Decidab
       simProb (outEquiv k e) (extRun (outEquiv k e) (A₀.restrictAt sp ω)
           (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
           (muRelayAt O keys i₂)
-          (SPBCS.QROM.expansionVia V fun (v : ExtReg (A₀.restrictAt sp 0)
+          (NARG.QROM.expansionVia V fun (v : ExtReg (A₀.restrictAt sp 0)
             (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q') (MURequest O n)
               (MUResponse B.core)) => splitClaim cl c₀ (extForgery v)) V.kq
           (splitDefault Q' (B.pk (keys 0)) i₂ (A₀.restrictAt sp 0))
@@ -264,7 +264,12 @@ noncomputable abbrev splitAdv
 variable (sp B PS adm) in
 /-- **The multi-user forger of the split chain**: `tableForgerSplit` at the relayed forger
 followed by `P`, the inert challenger, the relay `muTwoRelay` with the key of user `0` known, the
-expansion and default of the extraction run, and the forgery read by `splitReadout`. -/
+expansion and default of the extraction run, and the forgery read by `splitReadout`.
+
+Running time: that of `tableForgerSplit` (its paragraph) at the relayed forger followed by `P`
+(`splitAdv`), the inert challenger, the relay `muTwoRelay`, the expansion `splitExp` and the readout
+`splitReadout`: at most `t'` queries. The bound `t'` is the result type's (`MUAdversary`), with
+`ht`. The local computation is argued here, not proved in Lean. -/
 noncomputable abbrev splitForger
     (P : KeyRing B.PK N × B.Msg × (B.Pub × PS.Proof) → OracleProg (Bits m) Y X₀) (q : ℕ)
     (hP : ∀ o, (P o).QueriesLE q)
@@ -364,7 +369,11 @@ variable (sp B PS adm) in
 /-- **The multi-user forger of the split chain under a schedule bound**:
 `splitForger` at the adversary embedded into `max n 2` users (`embedAdversary`), the relayed
 forger playing user `0` and the bridge's relay requesting the public key of user `1`, with
-`splitQ'` requests and queries. -/
+`splitQ'` requests and queries.
+
+Running time: that of `splitForger` (its paragraph) at the adversary embedded into `max n 2` users
+(`embedAdversary`), with `splitQ'` queries. The bound `splitQ' V Q q S w P' (1 + (B.qPub + PS.q))`
+is the result type's (`MUAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable abbrev splitMUForger
     (P : KeyRing B.PK N × B.Msg × (B.Pub × PS.Proof) → OracleProg (Bits m) Y X₀) (q : ℕ)
     (hP : ∀ o, (P o).QueriesLE q)

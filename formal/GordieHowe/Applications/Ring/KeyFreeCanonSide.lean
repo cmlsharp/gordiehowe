@@ -30,36 +30,33 @@ open scoped ENNReal
 
 namespace RingSignature.KeyFree
 
-open GordieHowe.SPBCS IOP SPTerm RingSignature.Insider
+open RingSignature.Insider
+open NARG (Claim)
 
-variable {k kN kS L e N n : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y]
+variable {m k e N n : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y]
   [DecidableEq Y] [Nonempty Y] [Fintype Y₁] [DecidableEq Y₁] [Nonempty Y₁]
   (sp : OracleSplit Y Y₁ (XOut k e)) {T : Signature.SchemeTypes} {RMsg : Type} [Fintype T.PK]
   [DecidableEq T.PK]
   [Fintype T.BSig]
   [DecidableEq T.BSig] [Fintype T.KeyCoins]
   [DecidableEq T.KeyCoins]
-  {B : BaseSigner (Bits (queryBits k kN kS L)) Y N T RMsg} [NeZero n]
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ : Type} [DecidableEq X₀] {M : SPBCS Mg P X₀ k kN kS L e} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-  {Vr : X₀ → FullTr P τ → Bool} (Qs : ∀ x, M.IOPQueries Vr x)
+  {B : BaseSigner (Bits m) Y N T RMsg} [NeZero n]
+  {Qy X₀ Inp Proof Pf Coins : Type} [DecidableEq X₀] [Fintype Proof] [DecidableEq Proof]
+  (Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins)
   {Stmt Wit R Frg : Type} [Fintype Stmt] [DecidableEq Stmt] [Inhabited Stmt]
   [Fintype R] [DecidableEq R] [Inhabited R]
   (rel : Stmt → Wit → Prop) [DecidableRel rel]
   (enc : (Fin n → B.PK) → MURequest (SignOracle.none B.core) n ⊕ R → ProofQuery Stmt Wit)
   (dummyS : Stmt)
-  [Inhabited M.NIProof] {SC' : Type} [Fintype SC'] [DecidableEq SC']
+  [Inhabited Pf] {SC' : Type} [Fintype SC'] [DecidableEq SC']
 
-local notation "Xq" => Bits (queryBits k kN kS L)
+local notation "Xq" => Bits m
 
 local notation "MUR" => MURequest (SignOracle.none B.core) n
 
 
-omit [Nonempty Y] [Nonempty Y₁] [NeZero n] [∀ j i, Nonempty ((P j).Challenge i)] [DecidableEq X₀]
-  [Inhabited M.NIProof] in
+omit [Nonempty Y] [Nonempty Y₁] [NeZero n] [DecidableEq X₀]
+  [Inhabited Pf] in
 /-- **The request bound of the bridge of a restricted adversary of width one without post
 batches**: `slots · (q + 1) + kq`. -/
 theorem bT_mapOut_restrictAt_eq {Rq Rs O O' Req₁ Resp₁ Req₂ Resp₂ : Type} [Fintype Rq]
@@ -78,14 +75,14 @@ theorem bT_mapOut_restrictAt_eq {Rq Rs O O' Req₁ Resp₁ Req₂ Resp₂ : Type
 /-- **The forger's readout of the canonical witness**: `rd` at the output of the extraction run's
 registers and the canonical witness (`kfCanon`) at the test `ok pks`, at those registers and the
 measured database. -/
-def kfCanonReadout {WitK Wt : Type} {shA₁ : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A₁ : AdaptiveIAlg shA₁ (Frg × X₀)} {C₁ : Challenger Xq (XOut k e) (Stmt × (MUR ⊕ R))
-      (M.Response b)} {t₀ : ℕ}
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → Wt)
+def kfCanonReadout {WitK Wt : Type} {shA₁ : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A₁ : AdaptiveIAlg shA₁ (Frg × X₀)} {C₁ : Challenger Xq (XOut k e) (Stmt × (MUR ⊕ R))
+      (Option Proof)} {t₀ : ℕ}
+    (extL : X₀ → DB Xq (Out k e) → List WitK) (wit : X₀ → WitK → Wt)
     (ok : Frg × X₀ → List (MUR ⊕ R) → Wt → Prop) [∀ f rs, DecidablePred (ok f rs)]
     (rd : Frg × X₀ → Option Wt → B.PK × B.BMsg × B.BSig)
     (Q : ℕ) (x : BaseGame.Tuple Xq (Out k e) (ExtReg A₁ C₁ MUR (MUResponse B.core)) t₀ ×
       DB Xq (Out k e)) : B.PK × B.BMsg × B.BSig :=
-  rd (extForgery x.1.out) (kfCanon M Ext wit (ok (extForgery x.1.out)
+  rd (extForgery x.1.out) (kfCanon extL wit (ok (extForgery x.1.out)
     ((Quantum.requests (extLogs x.1.out)).take Q)) (extForgery x.1.out).2 x.2)
 
 /-- **The forger of `kfCanonSide_le_muEufNmaProb`**: `kfForgerAdds` at the relayed adversaries
@@ -97,52 +94,52 @@ Running time: that of `kfForgerAdds` (its paragraph) at these arguments, with on
 proved in Lean. -/
 noncomputable abbrev kfCanonSideForger {Tb WitK Wt : Type}
     (Aux : (Fin n → B.PK) → Type) (aux : ∀ pks, PMF (Aux pks))
-    {shX : ∀ pks, Aux pks → AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)}
+    {shX : ∀ pks, Aux pks → AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)}
     (X : ∀ pks (p : Aux pks), AdaptiveIAlg (shX pks p) ((Frg × X₀) × Tb))
-    (prf : Frg → Option M.NIProof)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (Q kq : ℕ)
+    (prf : Frg → Option Pf)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (Q kq : ℕ)
     (stω : ∀ pks (p : Aux pks), (Xq → Y₁) → StepIdx (X pks p).slots (X pks p).post →
       KrausMap (X pks p).R (DReg (X pks p).W (X pks p).width Xq Y (MUR ⊕ R)
-        (MUResponse B.core ⊕ M.Response b)) (DReg (X pks p).W (X pks p).width Xq Y (MUR ⊕ R)
-        (MUResponse B.core ⊕ M.Response b)))
+        (MUResponse B.core ⊕ Option Proof)) (DReg (X pks p).W (X pks p).width Xq Y (MUR ⊕ R)
+        (MUResponse B.core ⊕ Option Proof)))
     (hside : ∀ pks p, (X pks p).SideSteps (stω pks p))
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → Wt)
+    (extL : X₀ → DB Xq (Out k e) → List WitK) (wit : X₀ → WitK → Wt)
     (ok : (Fin n → B.PK) → Frg × X₀ → List (MUR ⊕ R) → Wt → Prop)
     [∀ pks f rs, DecidablePred (ok pks f rs)]
     (rd : Frg × X₀ → Option Wt → B.PK × B.BMsg × B.BSig) (t' : ℕ)
     (ht : ∀ pks p, bT (((X pks p).mapOut Prod.fst).restrictAt sp 0) (simExtChallenger Psim Q)
-      (seTwoKF (Proof := M.Response b) B rel (enc pks) dummyS pks Q) (kq + Q * Psim.q) + 1 +
+      (seTwoKF (Proof := Option Proof) B rel (enc pks) dummyS pks Q) (kq + Q * Psim.q) + 1 +
         ∑ j, ((hside pks p).mapOut Prod.fst).S.nb j ≤ t') :=
-  kfForgerAdds sp Qs rel enc dummyS Aux aux
+  kfForgerAdds sp Ar rel enc dummyS Aux aux
     (fun pks p => (X pks p).mapOut Prod.fst) prf Psim Q kq
-    (fun pks _ => kfCanonReadout Ext wit (ok pks) rd Q)
-    (kfSidePb sp Qs rel enc dummyS Aux (fun pks p => (X pks p).mapOut Prod.fst) prf Psim Q kq
+    (fun pks _ => kfCanonReadout extL wit (ok pks) rd Q)
+    (kfSidePb sp Ar rel enc dummyS Aux (fun pks p => (X pks p).mapOut Prod.fst) prf Psim Q kq
       stω fun pks p => (hside pks p).mapOut Prod.fst) t' fun pks p =>
-      (slotQ_kfSidePb_le sp Qs rel enc dummyS Aux (fun pks p => (X pks p).mapOut Prod.fst) prf
+      (slotQ_kfSidePb_le sp Ar rel enc dummyS Aux (fun pks p => (X pks p).mapOut Prod.fst) prf
         Psim Q kq stω (fun pks p => (hside pks p).mapOut Prod.fst) pks p).trans (ht pks p)
 
-omit [Nonempty Y₁] [NeZero n] [∀ j i, Nonempty ((P j).Challenge i)] in
+omit [Nonempty Y₁] [NeZero n] in
 /-- **The canonical witness's goal in the run of a restriction with other Kraus maps** is that of
 the restriction at `0` with the Kraus maps of the restriction at `ω`
 (`AdaptiveIAlg.withStep_restrictAt_eq`), stated at a free adversary. -/
 theorem simProb_withStep_restrictAt_eq {WitK Wt : Type}
-    {shA : AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀))
+    {shA : AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀))
     (st : StepIdx A.slots A.post → KrausMap A.R (DReg A.W A.width Xq Y (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b)) (DReg A.W A.width Xq Y (MUR ⊕ R)
-        (MUResponse B.core ⊕ M.Response b)))
-    (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (kq : ℕ)
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → Wt)
+      (MUResponse B.core ⊕ Option Proof)) (DReg A.W A.width Xq Y (MUR ⊕ R)
+        (MUResponse B.core ⊕ Option Proof)))
+    (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (kq : ℕ)
+    (extL : X₀ → DB Xq (Out k e) → List WitK) (wit : X₀ → WitK → Wt)
     (ok G : Frg × X₀ → List (MUR ⊕ R) → Wt → Prop) [∀ f rs, DecidablePred (ok f rs)] (ω : Xq → Y₁) :
-    simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
+    simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
         (dummyS := dummyS) prf keys Q ((A.withStep st).restrictAt sp ω)) Psim Q kq)
       (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf keys
-        Q ((A.withStep st).restrictAt sp ω) Psim Ext wit ok G) =
-    simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
+        Q ((A.withStep st).restrictAt sp ω) Psim extL wit ok G) =
+    simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
         (dummyS := dummyS) prf keys Q
           ((A.restrictAt sp 0).withStep ((A.withStep st).restrictAt sp ω).step)) Psim Q kq)
       (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf keys
-        Q ((A.restrictAt sp 0).withStep ((A.withStep st).restrictAt sp ω).step) Psim Ext wit ok G) := by
+        Q ((A.restrictAt sp 0).withStep ((A.withStep st).restrictAt sp ω).step) Psim extL wit ok G) := by
   -- TODO(unbundle-M4): `withStep`/`restrictAt` rebuild the shape as literals, so a plain `rfl`
   -- compares the two sides' synthesized `DecidableEq`/`Fintype` instances by evaluation; unfolding
   -- both first makes the check structural.
@@ -163,17 +160,17 @@ canonical witness meeting the goal verifies at every oracle with base component 
 has an uncorrupted user's key (`hhon`). -/
 theorem kfCanonSide_le_muEufNmaProb {Tb WitK Wt : Type}
     (Aux : (Fin n → B.PK) → Type) (aux : ∀ pks, PMF (Aux pks))
-    {shX : ∀ pks, Aux pks → AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)}
+    {shX : ∀ pks, Aux pks → AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)}
     (X : ∀ pks (p : Aux pks), AdaptiveIAlg (shX pks p) ((Frg × X₀) × Tb))
-    (prf : Frg → Option M.NIProof)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (Q kq : ℕ)
+    (prf : Frg → Option Pf)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (Q kq : ℕ)
     (hTP : ∀ pks p, (X pks p).TracePreserving)
     (stω : ∀ pks (p : Aux pks), (Xq → Y₁) → StepIdx (X pks p).slots (X pks p).post →
       KrausMap (X pks p).R (DReg (X pks p).W (X pks p).width Xq Y (MUR ⊕ R)
-        (MUResponse B.core ⊕ M.Response b)) (DReg (X pks p).W (X pks p).width Xq Y (MUR ⊕ R)
-        (MUResponse B.core ⊕ M.Response b)))
+        (MUResponse B.core ⊕ Option Proof)) (DReg (X pks p).W (X pks p).width Xq Y (MUR ⊕ R)
+        (MUResponse B.core ⊕ Option Proof)))
     (hside : ∀ pks p, (X pks p).SideSteps (stω pks p))
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → Wt)
+    (extL : X₀ → DB Xq (Out k e) → List WitK) (wit : X₀ → WitK → Wt)
     (ok : (Fin n → B.PK) → Frg × X₀ → List (MUR ⊕ R) → Wt → Prop)
     [∀ pks f rs, DecidablePred (ok pks f rs)]
     (G : (Xq → Y₁) → Frg × X₀ → List (MUR ⊕ R) → Wt → Prop)
@@ -184,45 +181,45 @@ theorem kfCanonSide_le_muEufNmaProb {Tb WitK Wt : Type}
       ∃ i, pks i = (rd f (some w)).1 ∧ (.inl (.corrupt i) : MUR ⊕ R) ∉ rs)
     (t' : ℕ)
     (ht : ∀ pks p, bT (((X pks p).mapOut Prod.fst).restrictAt sp 0) (simExtChallenger Psim Q)
-      (seTwoKF (Proof := M.Response b) B rel (enc pks) dummyS pks Q) (kq + Q * Psim.q) + 1 +
+      (seTwoKF (Proof := Option Proof) B rel (enc pks) dummyS pks Q) (kq + Q * Psim.q) + 1 +
         ∑ j, ((hside pks p).mapOut Prod.fst).S.nb j ≤ t')
     {Q' : ℕ} (hQ : ∀ pks p, bT (((X pks p).mapOut Prod.fst).restrictAt sp 0)
-      (simExtChallenger Psim Q) (seTwoKF (Proof := M.Response b) B rel (enc pks) dummyS pks Q)
+      (simExtChallenger Psim Q) (seTwoKF (Proof := Option Proof) B rel (enc pks) dummyS pks Q)
         (kq + Q * Psim.q) + 1 ≤ Q') :
     ∑' keys, PMF.uniformOfFintype (Fin n → B.KeyCoins) keys *
       ∑' p, aux (fun i => B.pk (keys i)) p *
         ∑' ω, PMF.uniformOfFintype (Xq → Y₁) ω *
-          simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel)
+          simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel)
             (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf keys Q
               ((((X _ p).mapOut Prod.fst).withStep (stω _ p ω)).restrictAt sp ω)) Psim Q kq)
             (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS)
               prf keys Q ((((X _ p).mapOut Prod.fst).withStep (stω _ p ω)).restrictAt sp ω) Psim
-              Ext wit (ok fun i => B.pk (keys i)) (G ω)) ≤
-      muEufNmaProb (kfCanonSideForger sp Qs rel enc dummyS Aux aux X prf Psim Q kq stω hside Ext
+              extL wit (ok fun i => B.pk (keys i)) (G ω)) ≤
+      muEufNmaProb (kfCanonSideForger sp Ar rel enc dummyS Aux aux X prf Psim Q kq stω hside extL
         wit ok rd t' ht) Q' := by
-  refine le_of_eq_of_le ?_ (kfExtSide_le_muEufNmaProb sp Qs rel enc dummyS Aux aux
+  refine le_of_eq_of_le ?_ (kfExtSide_le_muEufNmaProb sp Ar rel enc dummyS Aux aux
     (fun pks p => (X pks p).mapOut Prod.fst) prf Psim Q kq
     (fun pks p => AdaptiveIAlg.mapOut_tracePreserving (hTP pks p) Prod.fst) stω
     (fun pks p => (hside pks p).mapOut Prod.fst)
-    (fun pks _ => kfCanonReadout Ext wit (ok pks) rd Q) t' ht hQ
+    (fun pks _ => kfCanonReadout extL wit (ok pks) rd Q) t' ht hQ
     (fun keys p ω => forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
-      (dummyS := dummyS) prf keys Q _ Psim Ext wit (ok fun i => B.pk (keys i)) (G ω))
+      (dummyS := dummyS) prf keys Q _ Psim extL wit (ok fun i => B.pk (keys i)) (G ω))
     (fun _ _ _ _ _ => Iff.rfl) ?_ ?_)
   · -- TODO(unbundle-M4): the two sides carry different (defeq) inline shape literals of
     -- `restrictAt`/`withStep`; `congr 1` times out, so go through the lemma at a free adversary.
     refine tsum_congr fun keys => congrArg _ (tsum_congr fun p => congrArg _
       (tsum_congr fun ω => congrArg _ ?_))
     exact simProb_withStep_restrictAt_eq (A := (X _ p).mapOut Prod.fst) (st := stω _ p ω) (prf := prf)
-      (keys := keys) (Q := Q) (Psim := Psim) (kq := kq) (Ext := Ext) (wit := wit) (ω := ω) ..
+      (keys := keys) (Q := Q) (Psim := Psim) (kq := kq) (extL := extL) (wit := wit) (ω := ω) ..
   · intro keys p ω h c v _ hW
     obtain ⟨w, hw, hg⟩ := hW
-    have hok := (kfCanon_spec M Ext wit _ _ _ hw).2
+    have hok := kfCanon_ok extL wit _ _ _ hw
     exact (congrArg (fun o => B.bverify (join sp ω h) (rd _ o).1 (rd _ o).2.1 (rd _ o).2.2)
       hw).trans
       (hver _ ω h _ _ w hok hg)
   · intro keys p ω c v _ hW
     obtain ⟨w, hw, -⟩ := hW
-    have hok := (kfCanon_spec M Ext wit _ _ _ hw).2
+    have hok := kfCanon_ok extL wit _ _ _ hw
     -- TODO(unbundle-M4): `obtain ⟨i, hi, hc⟩ := hhon …` costs about 2 s of elaboration here
     -- (inside `rcases`); `Exists.imp` keeps the declaration under the heartbeat budget.
     exact (hhon _ _ _ w hok).imp fun _ h =>
@@ -237,35 +234,35 @@ theorem _root_.GordieHowe.ENNReal.tsum_mul_tsum_comm {α β : Type} (u : α → 
   refine tsum_congr fun y => tsum_congr fun x => ?_
   ring
 
-omit [Nonempty Y₁] [NeZero n] [∀ j i, Nonempty ((P j).Challenge i)] [Nonempty T.KeyCoins] in
+omit [Nonempty Y₁] [NeZero n] [Nonempty T.KeyCoins] in
 /-- **The canonical witness's goal in the run of a relayed adversary is read past the order of
 restricting and dropping the table.** -/
 theorem simProb_restrictAt_mapOut_comm {Tb WitK Wt : Type}
-    {shX : AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (X : AdaptiveIAlg shX ((Frg × X₀) × Tb))
+    {shX : AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (X : AdaptiveIAlg shX ((Frg × X₀) × Tb))
     (st : StepIdx X.slots X.post → KrausMap X.R (DReg X.W X.width Xq Y (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b)) (DReg X.W X.width Xq Y (MUR ⊕ R)
-        (MUResponse B.core ⊕ M.Response b)))
-    (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (kq : ℕ)
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → Wt)
+      (MUResponse B.core ⊕ Option Proof)) (DReg X.W X.width Xq Y (MUR ⊕ R)
+        (MUResponse B.core ⊕ Option Proof)))
+    (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (kq : ℕ)
+    (extL : X₀ → DB Xq (Out k e) → List WitK) (wit : X₀ → WitK → Wt)
     (ok G : Frg × X₀ → List (MUR ⊕ R) → Wt → Prop) [∀ f rs, DecidablePred (ok f rs)] (ω : Xq → Y₁) :
-    simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
+    simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
         (dummyS := dummyS) prf keys Q (((X.withStep st).restrictAt sp ω).mapOut Prod.fst)) Psim Q
             kq)
       (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf keys
           Q
-        (((X.withStep st).restrictAt sp ω).mapOut Prod.fst) Psim Ext wit ok G) =
-    simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
+        (((X.withStep st).restrictAt sp ω).mapOut Prod.fst) Psim extL wit ok G) =
+    simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
         (dummyS := dummyS) prf keys Q (((X.mapOut Prod.fst).withStep st).restrictAt sp ω)) Psim Q
             kq)
       (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf keys
           Q
-        (((X.mapOut Prod.fst).withStep st).restrictAt sp ω) Psim Ext wit ok G) :=
-  congrArg (fun A => simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel)
+        (((X.mapOut Prod.fst).withStep st).restrictAt sp ω) Psim extL wit ok G) :=
+  congrArg (fun A => simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel)
       (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf keys Q A) Psim Q kq)
       (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf keys
           Q
-        A Psim Ext wit ok G))
+        A Psim extL wit ok G))
     -- TODO(unbundle-M4): `restrictAt`/`withStep` return inline shape literals, so a `congrArg`
     -- through `restrictAt` cannot be elaborated; both rewrites are `rfl`.
     ((mapOut_restrictAt_eq sp (X.withStep st) Prod.fst ω).symm.trans rfl)
@@ -280,88 +277,88 @@ of the at most `(S + P) · max w 3 + 1` Kraus maps of the relayed adversary. -/
 def kfAbsorbSideBudget (S P w q kq qS : ℕ) : ℕ :=
   kfAbsorbSideRequests S P w q kq + ((S + P) * max w 3 + 1) * qS
 
-omit [Nonempty Y₁] [NeZero n] [∀ j i, Nonempty ((P j).Challenge i)] [DecidableEq X₀]
-  [Inhabited M.NIProof] [Nonempty T.KeyCoins] in
+omit [Nonempty Y₁] [NeZero n] [DecidableEq X₀]
+  [Inhabited Pf] [Nonempty T.KeyCoins] in
 /-- The numbers of `assignSideBase` for base adversaries with at most `S` slots, `P` post batches
 and
 width `w`, through relays with one oracle read and one pad sub-slot: the requests. -/
 theorem bT_assignSideBase_le {Rq Rs : Type} [Fintype Rq] [DecidableEq Rq] [Inhabited Rq]
     [Fintype Rs] [DecidableEq Rs] {shA₀ : AlgShape Xq Y Rq Rs} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
-    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xq Y₁)
-    (Q : ℕ) (C₁ : Challenger Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b))
-    (F' : TwoRelay (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) (Stmt × (MUR ⊕ R)) (M.Response b)
+    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xq Y₁)
+    (Q : ℕ) (C₁ : Challenger Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof))
+    (F' : TwoRelay (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) (Stmt × (MUR ⊕ R)) (Option Proof)
       MUR (MUResponse B.core)) (kq' : ℕ) {S P w : ℕ} (hsl : A₀.slots ≤ S) (hpo : A₀.post ≤ P)
     (hwd : A₀.width ≤ w) (hG1 : (G 0).qG = 1 ∧ (G 0).qP = 1) :
     bT (((AdaptiveIAlg.assignSideBase A₀ G Q).mapOut Prod.fst).restrictAt sp 0) C₁ F' kq' ≤
       (S + P) * max w 3 * (C₁.q + 1) + kq' := by
   obtain ⟨h1, h2, h3⟩ := AdaptiveIAlg.relayAdv_numbers (A := A₀.absorbAssignP (MUR ⊕ R)
-    (MUResponse B.core ⊕ M.Response b) Q) (Q := Q) (((G 0).relayOf Q).withSide 0)
-    ((A₀.absorbAssignP (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Q).relayOut ((G 0).relayOf Q))
+    (MUResponse B.core ⊕ Option Proof) Q) (Q := Q) (((G 0).relayOf Q).withSide 0)
+    ((A₀.absorbAssignP (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Q).relayOut ((G 0).relayOf Q))
   rw [bT_mapOut_restrictAt_eq sp _ _ _ _ _ h1 h2, h3]
   change (A₀.slots + A₀.post) * max A₀.width (1 + (G 0).qG + (G 0).qP) * (C₁.q + 1) + kq' ≤ _
   rw [hG1.1, hG1.2]
   exact Nat.add_le_add_right (Nat.mul_le_mul_right _ (Nat.mul_le_mul (Nat.add_le_add hsl hpo)
     (max_le_max hwd le_rfl))) _
 
-omit [Nonempty Y₁] [NeZero n] [∀ j i, Nonempty ((P j).Challenge i)] [DecidableEq X₀]
-  [Inhabited M.NIProof] [Nonempty T.KeyCoins] in
+omit [Nonempty Y₁] [NeZero n] [DecidableEq X₀]
+  [Inhabited Pf] [Nonempty T.KeyCoins] in
 /-- The side reads of `assignSideBase` in all, for base adversaries with at most `S` slots, `P` post
 batches and width `w`, through relays with one oracle read, one pad sub-slot and `qS` side reads. -/
 theorem sum_sideSteps_assignSideBase_le {Rq Rs : Type} [Fintype Rq] [DecidableEq Rq]
     [Inhabited Rq] [Fintype Rs] [DecidableEq Rs] 
     {shA₀ : AlgShape Xq Y Rq Rs} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
-    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xq Y₁)
+    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xq Y₁)
     (Q : ℕ) {S P w qS : ℕ} (hsl : A₀.slots ≤ S) (hpo : A₀.post ≤ P) (hwd : A₀.width ≤ w)
     (hG1 : (G 0).qG = 1 ∧ (G 0).qP = 1 ∧ (G 0).qS = qS) :
     ∑ j, ((AdaptiveIAlg.sideSteps_assignSideBase A₀ G Q).mapOut Prod.fst).S.nb j ≤
       ((S + P) * max w 3 + 1) * qS := by
   refine (AdaptiveIAlg.sum_sideSteps_relayAdv_nb_le
-    (A₀.absorbAssignP (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Q) ((G 0).relayOf Q) Q
-    ((A₀.absorbAssignP (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Q).relayOut
+    (A₀.absorbAssignP (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Q) ((G 0).relayOf Q) Q
+    ((A₀.absorbAssignP (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Q).relayOut
       ((G 0).relayOf Q))).trans ?_
   obtain ⟨-, -, h3⟩ := AdaptiveIAlg.relayAdv_numbers (A := A₀.absorbAssignP (MUR ⊕ R)
-    (MUResponse B.core ⊕ M.Response b) Q) (Q := Q) (((G 0).relayOf Q).withSide 0)
-    ((A₀.absorbAssignP (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Q).relayOut ((G 0).relayOf Q))
+    (MUResponse B.core ⊕ Option Proof) Q) (Q := Q) (((G 0).relayOf Q).withSide 0)
+    ((A₀.absorbAssignP (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Q).relayOut ((G 0).relayOf Q))
   rw [h3]
   change ((A₀.slots + A₀.post) * max A₀.width (1 + (G 0).qG + (G 0).qP) + 1) * (G 0).qS ≤ _
   rw [hG1.1, hG1.2.1, hG1.2.2]
   exact Nat.mul_le_mul_right _ (Nat.add_le_add_right (Nat.mul_le_mul (Nat.add_le_add hsl hpo)
     (max_le_max hwd le_rfl)) _)
 
-omit [Nonempty Y₁] [NeZero n] [∀ j i, Nonempty ((P j).Challenge i)] [DecidableEq X₀]
-  [Inhabited M.NIProof] [Nonempty T.KeyCoins] in
+omit [Nonempty Y₁] [NeZero n] [DecidableEq X₀]
+  [Inhabited Pf] [Nonempty T.KeyCoins] in
 /-- **The forger's request bound for absorbed relays** (`hQ` of `kfCanonSide_le_muEufNmaProb`). -/
 theorem hQ_assignSideBase {Rq Rs : Type} [Fintype Rq] [DecidableEq Rq] [Inhabited Rq]
     [Fintype Rs] [DecidableEq Rs] {shA₀ : AlgShape Xq Y Rq Rs} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
-    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xq Y₁)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (Q kq : ℕ)
+    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xq Y₁)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (Q kq : ℕ)
     (pks : Fin n → B.PK) {S P w : ℕ} (hsl : A₀.slots ≤ S) (hpo : A₀.post ≤ P)
     (hwd : A₀.width ≤ w) (hG1 : (G 0).qG = 1 ∧ (G 0).qP = 1) :
     bT (((AdaptiveIAlg.assignSideBase A₀ G Q).mapOut Prod.fst).restrictAt sp 0)
-      (simExtChallenger Psim Q) (seTwoKF (Proof := M.Response b) B rel (enc pks) dummyS pks Q)
+      (simExtChallenger Psim Q) (seTwoKF (Proof := Option Proof) B rel (enc pks) dummyS pks Q)
         (kq + Q * Psim.q) + 1 ≤ kfAbsorbSideRequests S P w Psim.q (kq + Q * Psim.q) :=
   Nat.add_le_add_right (bT_assignSideBase_le sp A₀ G Q (simExtChallenger Psim Q)
-    (seTwoKF (Proof := M.Response b) B rel (enc pks) dummyS pks Q) (kq + Q * Psim.q) hsl hpo hwd
+    (seTwoKF (Proof := Option Proof) B rel (enc pks) dummyS pks Q) (kq + Q * Psim.q) hsl hpo hwd
       hG1) 1
 
-omit [Nonempty Y₁] [NeZero n] [∀ j i, Nonempty ((P j).Challenge i)] [DecidableEq X₀]
-  [Inhabited M.NIProof] [Nonempty T.KeyCoins] in
+omit [Nonempty Y₁] [NeZero n] [DecidableEq X₀]
+  [Inhabited Pf] [Nonempty T.KeyCoins] in
 /-- **The forger's query budget for absorbed relays** (`ht` of `kfCanonSide_le_muEufNmaProb`). -/
 theorem ht_assignSideBase {Rq Rs : Type} [Fintype Rq] [DecidableEq Rq] [Inhabited Rq]
     [Fintype Rs] [DecidableEq Rs] {shA₀ : AlgShape Xq Y Rq Rs} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
-    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xq Y₁)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (Q kq : ℕ)
+    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xq Y₁)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (Q kq : ℕ)
     (pks : Fin n → B.PK) {S P w qS : ℕ} (hsl : A₀.slots ≤ S) (hpo : A₀.post ≤ P)
     (hwd : A₀.width ≤ w) (hG1 : (G 0).qG = 1 ∧ (G 0).qP = 1 ∧ (G 0).qS = qS) :
     bT (((AdaptiveIAlg.assignSideBase A₀ G Q).mapOut Prod.fst).restrictAt sp 0)
-      (simExtChallenger Psim Q) (seTwoKF (Proof := M.Response b) B rel (enc pks) dummyS pks Q)
+      (simExtChallenger Psim Q) (seTwoKF (Proof := Option Proof) B rel (enc pks) dummyS pks Q)
         (kq + Q * Psim.q) + 1 +
         ∑ j, ((AdaptiveIAlg.sideSteps_assignSideBase A₀ G Q).mapOut Prod.fst).S.nb j ≤
       kfAbsorbSideBudget S P w Psim.q (kq + Q * Psim.q) qS :=
   Nat.add_le_add (hQ_assignSideBase sp rel enc dummyS A₀ G Psim Q kq pks hsl hpo hwd
     ⟨hG1.1, hG1.2.1⟩) (sum_sideSteps_assignSideBase_le A₀ G Q hsl hpo hwd hG1)
 
-omit [Nonempty Y₁] [NeZero n] [∀ j i, Nonempty ((P j).Challenge i)] [Nonempty T.KeyCoins] in
+omit [Nonempty Y₁] [NeZero n] [Nonempty T.KeyCoins] in
 /-- **The canonical witness's goal in the run of an adversary with the relay at `ω` absorbed** is
 that in the run of the relayed adversary at zero with the Kraus maps at `ω`
 (`AdaptiveIAlg.absorbAssign_apply_eq_assignSideBase`), its output read through `Prod.fst` after
@@ -369,30 +366,30 @@ the restriction at `ω`, when the relay at `ω` is the relay at zero with side `
 theorem simProb_absorbAssign_eq_assignSideBase {Rq Rs WitK Wt : Type} [Fintype Rq]
     [DecidableEq Rq] [Inhabited Rq] [Fintype Rs] [DecidableEq Rs]
     {shA₀ : AlgShape Xq Y Rq Rs} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
-    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xq Y₁)
+    (G : (Xq → Y₁) → AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xq Y₁)
     (Q : ℕ) (ω : Xq → Y₁) (hG : (G ω).relayOf Q = ((G 0).relayOf Q).withSide ω)
-    (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (kq : ℕ)
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → Wt)
+    (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (kq : ℕ)
+    (extL : X₀ → DB Xq (Out k e) → List WitK) (wit : X₀ → WitK → Wt)
     (ok Gl : Frg × X₀ → List (MUR ⊕ R) → Wt → Prop) [∀ f rs, DecidablePred (ok f rs)] :
-    simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
+    simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
         (dummyS := dummyS) prf keys Q (((A₀.absorbAssign (G ω) Q).restrictAt sp ω).mapOut
           Prod.fst)) Psim Q kq)
       (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf
-        keys Q (((A₀.absorbAssign (G ω) Q).restrictAt sp ω).mapOut Prod.fst) Psim Ext wit ok Gl) =
-    simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
+        keys Q (((A₀.absorbAssign (G ω) Q).restrictAt sp ω).mapOut Prod.fst) Psim extL wit ok Gl) =
+    simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc (fun i => B.pk (keys i)))
         (dummyS := dummyS) prf keys Q ((((AdaptiveIAlg.assignSideBase A₀ G Q).mapOut
           Prod.fst).withStep (AdaptiveIAlg.assignSideSteps A₀ G Q ω)).restrictAt sp ω)) Psim Q kq)
       (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf
         keys Q ((((AdaptiveIAlg.assignSideBase A₀ G Q).mapOut Prod.fst).withStep
-          (AdaptiveIAlg.assignSideSteps A₀ G Q ω)).restrictAt sp ω) Psim Ext wit ok Gl) :=
+          (AdaptiveIAlg.assignSideSteps A₀ G Q ω)).restrictAt sp ω) Psim extL wit ok Gl) :=
   (AdaptiveIAlg.absorbAssign_apply_eq_assignSideBase A₀ G Q
-    (fun X => simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel)
+    (fun X => simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel)
         (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf keys Q
           ((X.restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
       (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf
-        keys Q ((X.restrictAt sp ω).mapOut Prod.fst) Psim Ext wit ok Gl)) ω hG).trans
-    (simProb_restrictAt_mapOut_comm sp Qs rel enc dummyS _ _ prf keys Q Psim kq Ext wit ok Gl ω)
+        keys Q ((X.restrictAt sp ω).mapOut Prod.fst) Psim extL wit ok Gl)) ω hG).trans
+    (simProb_restrictAt_mapOut_comm sp Ar rel enc dummyS _ _ prf keys Q Psim kq extL wit ok Gl ω)
 
 /-- **The canonical witness's goal for adversaries with a family of assigning relays absorbed, as
 MU-EUF-NMA^corr** (`kfCanonSide_le_muEufNmaProb` at `AdaptiveIAlg.assignSideBase`): for
@@ -410,11 +407,11 @@ theorem kfAbsorbSide_le_muEufNmaProb {Rq Rs SC WitK Wt : Type} [Fintype Rq] [Dec
     [iKF : Fintype (Fin n → B.KeyCoins)] [iKN : Nonempty (Fin n → B.KeyCoins)]
     (𝒜 : (Fin n → B.PK) → QueryBoundedAdversary Xq Y Rq Rs (Frg × X₀) t)
     (G : (Fin n → B.PK) → (Fin Q → SC) → (Xq → Y₁) →
-      AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xq Y₁)
+      AssignRelay Xq Y Rq Rs (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xq Y₁)
     (hG : ∀ pks sc ω, (G pks sc ω).relayOf Q = ((G pks sc 0).relayOf Q).withSide ω)
-    (prf : Frg → Option M.NIProof)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (kq : ℕ)
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → Wt)
+    (prf : Frg → Option Pf)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (kq : ℕ)
+    (extL : X₀ → DB Xq (Out k e) → List WitK) (wit : X₀ → WitK → Wt)
     (ok : (Fin n → B.PK) → Frg × X₀ → List (MUR ⊕ R) → Wt → Prop)
     [∀ pks f rs, DecidablePred (ok pks f rs)]
     (Gl : (Xq → Y₁) → Frg × X₀ → List (MUR ⊕ R) → Wt → Prop)
@@ -430,15 +427,15 @@ theorem kfAbsorbSide_le_muEufNmaProb {Rq Rs SC WitK Wt : Type} [Fintype Rq] [Dec
       ∑' sc, PMF.uniformOfFintype (Fin Q → SC) sc *
         ∑' ω, PMF.uniformOfFintype (Xq → Y₁) ω *
           ∑' a, ((𝒜 fun i => B.pk (keys i)).aux.bind fun a => (PMF.pure ()).map fun s => (a, s)) a *
-            simProb (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel)
+            simProb (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel)
               (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS) prf keys Q
               (((((𝒜 _).alg a.1).absorbAssign (G (fun i => B.pk (keys i)) sc ω) Q).restrictAt sp
                 ω).mapOut Prod.fst)) Psim Q kq)
             (forgerCanonKF (rel := rel) (enc := enc (fun i => B.pk (keys i))) (dummyS := dummyS)
               prf keys Q (((((𝒜 _).alg a.1).absorbAssign (G (fun i => B.pk (keys i)) sc ω)
                 Q).restrictAt sp ω).mapOut Prod.fst) Psim
-              Ext wit (ok fun i => B.pk (keys i)) (Gl ω)) ≤
-      muEufNmaProb (kfCanonSideForger sp Qs rel enc dummyS (fun pks => kfAbsAux (𝒜 pks) SC Q)
+              extL wit (ok fun i => B.pk (keys i)) (Gl ω)) ≤
+      muEufNmaProb (kfCanonSideForger sp Ar rel enc dummyS (fun pks => kfAbsAux (𝒜 pks) SC Q)
         (fun pks => kfAbsAuxLaw (𝒜 pks) (PMF.uniformOfFintype (Fin Q → SC)))
         (fun pks p => AdaptiveIAlg.assignSideBase ((𝒜 pks).alg (kfAbsAux.fst p).1)
           (G pks (kfAbsAux.coins p)) Q) prf Psim Q kq
@@ -446,13 +443,13 @@ theorem kfAbsorbSide_le_muEufNmaProb {Rq Rs SC WitK Wt : Type} [Fintype Rq] [Dec
           (G pks (kfAbsAux.coins p)) Q)
         (fun pks p => AdaptiveIAlg.sideSteps_assignSideBase ((𝒜 pks).alg (kfAbsAux.fst p).1)
           (G pks (kfAbsAux.coins p)) Q)
-        Ext wit ok rd (kfAbsorbSideBudget S P w Psim.q (kq + Q * Psim.q) qS) fun pks p =>
+        extL wit ok rd (kfAbsorbSideBudget S P w Psim.q (kq + Q * Psim.q) qS) fun pks p =>
           ht_assignSideBase sp rel enc dummyS ((𝒜 pks).alg (kfAbsAux.fst p).1)
             (G pks (kfAbsAux.coins p)) Psim Q kq pks (hsl pks _) (hpo pks _) (hwd pks _)
               (hG1 pks (kfAbsAux.coins p)))
         (kfAbsorbSideRequests S P w Psim.q (kq + Q * Psim.q)) := by
   obtain rfl : iKF = Pi.instFintype := Subsingleton.elim _ _
-  have key := kfCanonSide_le_muEufNmaProb sp Qs rel enc dummyS
+  have key := kfCanonSide_le_muEufNmaProb sp Ar rel enc dummyS
     (fun pks => kfAbsAux (𝒜 pks) SC Q)
     (fun pks => kfAbsAuxLaw (𝒜 pks) (PMF.uniformOfFintype (Fin Q → SC)))
     (fun pks p => AdaptiveIAlg.assignSideBase ((𝒜 pks).alg (kfAbsAux.fst p).1)
@@ -461,7 +458,7 @@ theorem kfAbsorbSide_le_muEufNmaProb {Rq Rs SC WitK Wt : Type} [Fintype Rq] [Dec
     (fun pks p => AdaptiveIAlg.assignSideSteps ((𝒜 pks).alg (kfAbsAux.fst p).1)
       (G pks (kfAbsAux.coins p)) Q)
     (fun pks p => AdaptiveIAlg.sideSteps_assignSideBase ((𝒜 pks).alg (kfAbsAux.fst p).1)
-      (G pks (kfAbsAux.coins p)) Q) Ext wit ok Gl rd hver hhon _
+      (G pks (kfAbsAux.coins p)) Q) extL wit ok Gl rd hver hhon _
     (fun pks p => ht_assignSideBase sp rel enc dummyS ((𝒜 pks).alg (kfAbsAux.fst p).1)
       (G pks (kfAbsAux.coins p)) Psim Q kq pks (hsl pks _) (hpo pks _) (hwd pks _)
         (hG1 pks (kfAbsAux.coins p)))
@@ -472,8 +469,8 @@ theorem kfAbsorbSide_le_muEufNmaProb {Rq Rs SC WitK Wt : Type} [Fintype Rq] [Dec
   refine tsum_congr fun keys => congrArg _ ?_
   refine (tsum_kfAbsAuxLaw_avg (𝒜 _) _ _ _).trans ?_
   refine tsum_congr fun p => congrArg _ (tsum_congr fun ω => congrArg _ ?_)
-  exact simProb_absorbAssign_eq_assignSideBase sp Qs rel enc dummyS _ _ Q ω (hG _ _ ω) prf keys
-    Psim kq Ext wit _ _
+  exact simProb_absorbAssign_eq_assignSideBase sp Ar rel enc dummyS _ _ Q ω (hG _ _ ω) prf keys
+    Psim kq extL wit _ _
 
 end RingSignature.KeyFree
 

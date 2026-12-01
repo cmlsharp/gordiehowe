@@ -8,7 +8,7 @@ public import GordieHowe.Language.ProgramCheck
 public import GordieHoweCheck.Falcon512.Emulated.ROMParams.AssignmentReads
 
 import all GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Program
-import all GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Plan
+import all GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Params
 @[expose] public section
 
 /-!

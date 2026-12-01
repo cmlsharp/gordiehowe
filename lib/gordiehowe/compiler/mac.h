@@ -28,10 +28,15 @@
 // final sum. The accumulators come from popcounts
 // (mac_integer_accumulators, grouped).
 //
+// Under CompileProfile::mac_modular_tail the A side is the tail by modular
+// masking instead (tail_modular), when A's characteristic admits it; a MAC
+// it does not admit, and every MAC between two odd domains, keeps the tail
+// above.
+//
 // Between two odd domains A and B no domain hosts the MAC (mac_odd): its
 // key, tag and pad are values of the binary field the compile profile
-// names (CompileProfile::security: GF(2^128) classical, GF(2^256)
-// post-quantum), which the program does not list and no domain commits.
+// names (CompileProfile::odd_mac_field_bits: GF(2^128) or GF(2^256)),
+// which the program does not list and no domain commits.
 // The pad's polynomial bits are copied into both domains, the prover sends
 // the masked tag T, and each odd side is the A side above, so both sides'
 // tags equal T.
@@ -39,6 +44,12 @@
 // The per-chunk MAC ablation (CompileProfile::unsound_per_chunk_mac, a
 // measurement control) lowers the binary/odd MAC to Longfellow's per-chunk
 // MAC instead (per_chunk_mac below).
+//
+// Under CompileProfile::exponent_link the sides of an equality between a
+// binary domain over GF(2^128) or GF(2^256) and an odd domain that the link
+// can take (linkable below) are no MAC's: they lower to the link in the
+// exponent (link below; link.h), in which the odd domain does not commit
+// the shared bits. The other sides keep the MAC.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_COMPILER_MAC_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_COMPILER_MAC_H_
@@ -57,6 +68,7 @@
 #include "gf2k/gf2_256.h"
 #include "gordiehowe/core.h"
 #include "gordiehowe/domain.h"
+#include "gordiehowe/mac_tail.h"
 #include "gordiehowe/compiler/derivation.h"
 #include "gordiehowe/compiler/mod.h"
 #include "gordiehowe/ops/operators.h"
@@ -295,12 +307,144 @@ class EqualityLoweringImpl : Lowering {
     return xs[0].view_of(src, {src.size()}).named(nm);
   }
 
-  // The MAC equality, the sides XH in the binary domain H and XA in A, one
-  // pair per member equality (WHAT names them).
+  // Why the link in the exponent cannot take the side XA of the odd domain
+  // A, or "": the link takes whole private Bit values of A (advice or
+  // private inputs, each once) that no constraint needing a cell reads
+  // (Domain::link_obstacle).
+  template <class FA>
+  static std::string link_refusal(const Domain<FA> &A,
+                                  const std::vector<Node> &N,
+                                  const std::vector<size_t> &phase, size_t id,
+                                  const std::vector<size_t> &taken) {
+    const Node &na = N.at(id);
+    if (na.type.base != Base::kBit) return "it is no Bit value";
+    if ((na.kind != Kind::kAdvice && na.kind != Kind::kPrivateInput) ||
+        na.domain != A.index)
+      return "it is no whole private value of domain " + A.name;
+    if (phase.at(id) != 0) return "it is committed after a challenge";
+    for (size_t x : taken)
+      if (x == id) return "it is linked already";
+    return A.link_obstacle(id);
+  }
+
+  // E5: the MAC's side ID in the odd domain A carries a Boolean constraint
+  // of the system (Domain::boolean_obstacle), or a CompileError naming the
+  // value. Both tails prove the equality only for a side whose entries are
+  // 0 or 1: with X_H = 0 and X_A = (2, 0, ..., 0) the accumulators move by
+  // twice a 0/1 matrix column, which the quotient absorbs at every key, so
+  // nothing but the side's own Boolean checks rejects it. Every tracked
+  // application's side is a private Bit value or a wiring of some.
+  // CompileProfile::test_mac_unchecked_bits (tests only) leaves the
+  // requirement out.
+  template <class FA>
+  static void require_boolean(ConstraintSystemBuilder<S> &b,
+                              const Domain<FA> &A, size_t id,
+                              const std::string &what) {
+    if (b.profile().test_mac_unchecked_bits) return;
+    const std::string why = A.boolean_obstacle(id);
+    if (why.empty()) return;
+    fail(what + ": the side '" + b.system().graph().nodes.at(id).name +
+         "' of the odd domain " + A.name + " has no Boolean constraint: " +
+         why + "; the MAC equality proves equal bits only for a side the "
+         "system constrains to 0 or 1 (a private Bit value, a derive(Bit{}) "
+         "value, or a wiring of such values)");
+  }
+
+  // The equality of the sides XH in the binary domain H and XA in A, one
+  // pair per member equality (WHAT names them): the MAC, or under
+  // CompileProfile::exponent_link the link in the exponent for the sides it
+  // can take and the MAC for the others.
   template <class FH, class FA>
   static void mac(ConstraintSystemBuilder<S> &b, const std::vector<Ref<FH>> &xhs,
                   const std::vector<Ref<FA>> &xas,
                   const std::vector<std::string> &whats, size_t index) {
+    if (!b.profile().exponent_link) {
+      mac_only(b, xhs, xas, whats, index);
+      return;
+    }
+    auto &s = b.system();
+    const auto &N = s.graph().nodes;
+    auto &H = typed<FH>(b, N.at(xhs[0].id).domain);
+    auto &A = typed<FA>(b, N.at(xas[0].id).domain);
+    if constexpr (FH::kCharacteristicTwo && !FA::kCharacteristicTwo &&
+                  (FH::kBits == 128 || FH::kBits == 256)) {
+      std::vector<Ref<FH>> lh, mh;
+      std::vector<Ref<FA>> la, ma;
+      std::vector<std::string> lw, mw;
+      std::vector<size_t> taken;
+      size_t linked_bits = 0, kept_bits = 0;
+      auto &sum = b.summary();
+      const std::vector<size_t> phase = b.phases();
+      for (size_t k = 0; k < xhs.size(); ++k) {
+        const std::string why = link_refusal(A, N, phase, xas[k].id, taken);
+        if (why.empty()) {
+          lh.push_back(xhs[k]);
+          la.push_back(xas[k]);
+          lw.push_back(whats[k]);
+          taken.push_back(xas[k].id);
+          linked_bits += N.at(xas[k].id).n;
+          continue;
+        }
+        mh.push_back(xhs[k]);
+        ma.push_back(xas[k]);
+        mw.push_back(whats[k]);
+        kept_bits += N.at(xas[k].id).n;
+        sum.report.push_back("link: " + whats[k] + " keeps the MAC: '" +
+                             N.at(xas[k].id).name + "': " + why);
+      }
+      sum.report.push_back(
+          "link: " + std::to_string(linked_bits) + " of " +
+          std::to_string(linked_bits + kept_bits) + " equal bits between " +
+          H.name + " and " + A.name + " leave " + A.name +
+          "'s commitment (the link in the exponent); " +
+          std::to_string(kept_bits) + " keep the MAC");
+      if (!la.empty()) {
+        std::string what = lw[0];
+        for (size_t k = 1; k < lw.size(); ++k) what += ", " + lw[k];
+        link(b, H, A, lh, la, lw, what, index);
+      }
+      if (!ma.empty()) mac_only(b, mh, ma, mw, index);
+    } else {
+      fail(whats[0] + ": the link in the exponent "
+           "(CompileProfile::exponent_link) is between GF(2^128) or "
+           "GF(2^256) and an odd field");
+    }
+  }
+
+  // The MAC equality, the sides XH in the binary domain H and XA in A, one
+  // pair per member equality (WHAT names them).
+  //
+  // Preconditions on the sides. Both have type Bit (E2).
+  //
+  // X_A is a vector over {0, 1}: required here (E5, require_boolean). The
+  // side is a private Bit value, a derive(Bit{}) value or a wiring of such
+  // values, each of which the odd domain constrains by x (x - 1) = 0 (the
+  // Boolean group of its cells, the circuit check of a derived or late
+  // Bit); a bit_from_unchecked value is refused by name.
+  //
+  // X_H is a vector over GF(2): assumed, not checked here. The H predicate
+  // is the field equation T - B = sum_c r_c chunk_c(X_H), which says
+  // nothing about bits for a coordinate of X_H outside GF(2). A Bit cell,
+  // a GF(2) pad and a bit view of the binary domain are bits by their
+  // storage (bit packing, compiler/packing.h), and a late Bit by the check
+  // on its view. A bit_from_unchecked value of H is accepted, and its
+  // membership in GF(2) is then the caller's argument: the ML-DSA
+  // challenge's support and sign bits (examples/mldsa/sample_in_ball.h)
+  // are the expressions c + theta (c^2 + c) and c^2 + c of a GF(2^16) cell
+  // c, theta of order 3. Both lie in GF(2) if and only if c is in GF(4),
+  // and they are the (support, sign) of a coefficient 0, 1 or -1 if and
+  // only if c is in {0, 1, theta}. c is in {0, 1, theta} whenever
+  // SampleInBall's memory check holds: its multiset equation has the
+  // initial value 0, the written units (1 or theta, an affine constraint
+  // on a bit of H) and the values read on one side, and the values read
+  // and the cells c on the other, so a c outside {0, 1, theta} has no
+  // match. For those sides the precondition therefore holds up to the
+  // error of that memory check, and with no error term of the MAC's.
+  template <class FH, class FA>
+  static void mac_only(ConstraintSystemBuilder<S> &b,
+                       const std::vector<Ref<FH>> &xhs,
+                       const std::vector<Ref<FA>> &xas,
+                       const std::vector<std::string> &whats, size_t index) {
     using HE = typename FH::Elt;
     using AE = typename FA::Elt;
     auto &s = b.system();
@@ -311,7 +455,8 @@ class EqualityLoweringImpl : Lowering {
     const FA &fa = A.field();
     std::string what = whats[0];
     for (size_t k = 1; k < whats.size(); ++k) what += ", " + whats[k];
-    // E2: Bit values; E4: no bit view on the A side.
+    // E2: Bit values; E4: no bit view on the A side; E5: the A side has a
+    // Boolean constraint.
     for (size_t k = 0; k < xhs.size(); ++k) {
       for (size_t id : {xhs[k].id, xas[k].id})
         if (N.at(id).type.base != Base::kBit)
@@ -322,6 +467,7 @@ class EqualityLoweringImpl : Lowering {
         fail(whats[k] + ": '" + N.at(xas[k].id).name + "' of the odd domain " +
              A.name + " is a bit view; the MAC's A rows read cells or "
              "derived views");
+      require_boolean(b, A, xas[k].id, whats[k]);
     }
     // E3: the MAC basis of H's field.
     const size_t w = FH::kBits;
@@ -356,27 +502,90 @@ class EqualityLoweringImpl : Lowering {
     // representative (lem:core-mod). acc_max < p and the groups' bounds
     // imply it only through convMax >= 2w, a property of the basis.
     mac_require_centered(fa, w, what, A.name);
+    // The tail: by modular masking (tail_modular) under the profile's
+    // flag when the characteristic admits it (mac_tail_fits: p >= 4 Qbar +
+    // acc_max - 1, which the parity argument needs, and Qbar within two
+    // bytes); the published tail otherwise.
+    const uint64_t acc_max_n = ops::mac_acc_max(fh, nch);
+    const bool modular =
+        b.profile().mac_modular_tail && mac_tail_fits(p, acc_max_n);
+    const uint64_t qbar = mac_tail_modulus(acc_max_n);
 
     auto B = pad(s, H, Field{}, 1);
-    auto B_A = pad_copy(A, pre + ".blind", B,
-                        PadMap<FH, FA>::polynomial_bits(fa));
+    // The published tail's blind copy, or the modular tail's cells c = B +
+    // 2 rho: either is committed in phase 0, before beta.
+    auto B_A = modular
+                   ? pad_copy(A, pre + ".cells", B,
+                              PadMap<FH, FA>::masked_bits(
+                                  fa, uint32_t(qbar),
+                                  A.prime == Space::kField
+                                      ? Type{Base::kField}
+                                      : Type{Base::kSubfield}))
+                   : pad_copy(A, pre + ".blind", B,
+                              PadMap<FH, FA>::polynomial_bits(fa));
     // Tests X_H, X_A, B and B_A (inferred from the rows below: B as the
     // pad of U).
-    auto beta = s[H].challenge(pre + ".beta");
+    // The key form. The chunk keys r_c are the powers beta^(c+1) of one
+    // challenge element, or, in a format with independent keys
+    // (CompileProfile::independent_mac_keys), nch independent challenge
+    // elements drawn at the same point.
+    //
+    // Soundness of independent keys: X_H, X_A, the pad B and its cells in A
+    // are committed before the keys; the two sides' checks give d + sum_c
+    // r_c (chunk_c(X_H) - chunk_c(X_A)) = 0 in H's field, with d the
+    // difference of B and the element A's copy of it fixes (the blind
+    // copy's bits, or the modular tail's cells' parities), a constant
+    // committed before the keys that need not be zero. For X_H != X_A some
+    // chunk difference is nonzero, so the left side is an affine form in
+    // the independent uniform r_c with a nonzero coefficient, which
+    // vanishes at exactly |K|^(nch - 1) of the |K|^nch key vectors:
+    // probability 1 / |K|, in place of nch / |K| for the polynomial of
+    // degree nch in one beta.
+    //
+    // Zero knowledge is the powers' argument word for word, which reads
+    // the keys as arbitrary public values: the tag T = U + B is uniform by
+    // the one-time pad B whatever the keys; in the modular tail each
+    // quotient m = ((u - T + c) / 2) mod Qbar is uniform by its rho, which
+    // is uniform in [0, Qbar) and independent of the rest, for every value
+    // of the accumulation u in [0, acc_max - 1], and acc_max - 1 = nch
+    // convMax bounds u for every key vector (the chunks times the basis'
+    // largest convolution, not a property of powers); the carries are late
+    // Bits under pads of their own. The prover computes nothing more: the
+    // keys enter one affine sum on each side.
+    // A MAC of one chunk has one key under either form: it keeps the
+    // powers' form (the one key itself), so the flag changes no system
+    // whose MACs have one chunk.
+    const bool independent = b.profile().independent_mac_keys && nch > 1;
+    b.records().mac_keys.push_back(
+        PlanRecords::MacKeys{pre, H.name, nch, independent});
+    auto beta = independent ? s[H].challenge(pre + ".beta", Field{}, nch)
+                            : s[H].challenge(pre + ".beta");
     realization(H, beta);
     const FH *ph = &fh;
     const FA *pa = &fa;
-    auto r = s[H].pub(Field{}, pre + ".powers", nch, depends_on(beta),
-                              computes("chunk_powers", {nch}),
-                              [ph, nch](const std::vector<HE> &bb) {
-                                std::vector<HE> r(nch);
-                                HE a = bb[0];
-                                for (auto &v : r) {
-                                  v = a;
-                                  a = ph->mulf(a, bb[0]);
-                                }
-                                return r;
-                              });
+    auto r = independent
+                 ? s[H].pub(Field{}, pre + ".powers", nch, depends_on(beta),
+                            computes("chunk_keys", {nch}),
+                            [](const std::vector<HE> &bb) { return bb; })
+                 : s[H].pub(Field{}, pre + ".powers", nch, depends_on(beta),
+                            computes("chunk_powers", {nch}),
+                            [ph, nch](const std::vector<HE> &bb) {
+                              std::vector<HE> r(nch);
+                              HE a = bb[0];
+                              for (auto &v : r) {
+                                v = a;
+                                a = ph->mulf(a, bb[0]);
+                              }
+                              return r;
+                            });
+    if (independent) {
+      b.summary().report.push_back(
+          "MAC " + pre + ": " + std::to_string(nch) +
+          " independent chunk keys: the key round is charged 1 (the "
+          "powers of one key: " + std::to_string(nch) + ")");
+      put_str(b.summary().descr, pre);
+      put_str(b.summary().descr, "independent-keys");
+    }
     // x^i in the polynomial basis.
     std::vector<HE> xp(w);
     xp[0] = fh.one();
@@ -458,11 +667,104 @@ class EqualityLoweringImpl : Lowering {
           },
           key);
     }
-    const auto groups =
-        tail(b, A, pre, xa, Ref<FH>(r), Ref<FA>(B_A), bitsT, nch, conv_max);
+    std::vector<PlanRecords::Mac::Group> groups;
+    ModularParts parts;
+    if (modular)
+      parts = tail_modular(b, A, pre, xa, Ref<FH>(r), Ref<FA>(B_A), bitsT,
+                           nch, acc_max_n);
+    else
+      groups =
+          tail(b, A, pre, xa, Ref<FH>(r), Ref<FA>(B_A), bitsT, nch, conv_max);
 
+    // The MAC's record, whatever its tail.
+    auto record = [&]() {
+      PlanRecords::Mac rec;
+      rec.name = pre;
+      rec.tag_domain = H.name;
+      rec.acc_domain = A.name;
+      rec.challenge = s.graph().nodes.at(beta.id).name;
+      rec.width = w;
+      rec.nch = nch;
+      rec.taps = ops::mac_taps(fh);
+      rec.conv_max = conv_max;
+      rec.acc_max = acc_max;
+      rec.xh = xh.id;
+      rec.xa = xa.id;
+      rec.tag = U.id;
+      rec.pad = B.id;
+      rec.blind = B_A.id;
+      rec.key = beta.id;
+      rec.powers = r.id;
+      (h_affine ? rec.h_predicate : rec.h_circuit) = pre + ".H";
+      if (whats.size() > 1) rec.members = whats;
+      return rec;
+    };
     // Summary.
     auto &sum = b.summary();
+    if (modular) {
+      sum.report.push_back(
+          "MAC " + pre + ": " + std::to_string(whats.size()) +
+          (whats.size() == 1 ? " equality, " : " equalities, ") + what +
+          "; H = " + H.name + ", A = " + A.name + ", w = " +
+          std::to_string(w) + ", nch = " + std::to_string(nch) +
+          ", convMax = " + std::to_string(conv_max) + ", acc_max = " +
+          bound_str(acc_max) + "; modular tail '" + pre + "': Qbar = " +
+          std::to_string(qbar) + ", p >= 4 Qbar + acc_max - 1 = " +
+          std::to_string(mac_tail_min_characteristic(acc_max_n)) + "; " +
+          std::to_string(w) + " cells '" + pre + ".cells', quotients '" +
+          pre + ".quotient' of 2 bytes, carries '" + pre +
+          ".carry' (late Bits), " + std::to_string(w) + " affine rows '" +
+          pre + ".A'");
+      put_str(sum.descr, pre);
+      put_str(sum.descr, "modular-tail");
+      put_u64(sum.descr, xhs.size());
+      for (size_t k = 0; k < xhs.size(); ++k) {
+        put_u64(sum.descr, xhs[k].id);
+        put_u64(sum.descr, xas[k].id);
+      }
+      put_u64(sum.descr, basis->w);
+      for (unsigned t : basis->taps) put_u64(sum.descr, t);
+      put_u64(sum.descr, nch);
+      put_bound(sum.descr, acc_max);
+      put_u64(sum.descr, qbar);
+      // r_c = beta^(c+1), c < nch: the binding event has degree nch (the
+      // key round's error is the published tail's; the quotient's message
+      // adds no round). Independent keys: 1.
+      b.records().charges.push_back(
+          {s.graph().nodes.at(beta.id).name, Bound(independent ? 1 : nch)});
+      PlanRecords::Mac rec = record();
+      rec.modular = true;
+      // The frontends' shape names of the published tail's parts name this
+      // tail's (source_metadata.h).
+      modular_tail_shape_names(b.records().source_metadata.shapes, pre);
+      rec.quotient = parts.quotient;
+      rec.quotient_message = parts.quotient_message;
+      rec.carry = parts.carry;
+      rec.rows = parts.rows;
+      rec.rows_lhs = parts.rows_lhs;
+      rec.rows_rhs = parts.rows_rhs;
+      // The cross equal's derivation: the MAC lemma, from the tail's rows
+      // and the H predicate (none when the compiler's circuit states H),
+      // with X_A's bits. The cells are under no check and have no fact.
+      {
+        Deriv dv(pre + ".equal", A.name);
+        std::map<size_t, size_t> done;
+        dv.in_domain(A.name);
+        const size_t iy = bit_ivl(dv, s.graph(), xa.id, done);
+        dv.in_domain("");
+        dv.mac({rec.rows}, rec.h_predicate, {iy});
+        dv.commit(b.records());
+      }
+      b.records().macs.push_back(rec);
+      return;
+    }
+    if (b.profile().mac_modular_tail)
+      sum.report.push_back(
+          "MAC " + pre + ": the published tail (the modular tail needs p >= "
+          "4 Qbar + acc_max - 1 = " +
+          std::to_string(mac_tail_min_characteristic(acc_max_n)) +
+          " and Qbar = " + std::to_string(qbar) + " <= 2^16; p = " +
+          bound_str(p) + ")");
     std::string line = "MAC " + pre + ": " + std::to_string(whats.size()) +
                        (whats.size() == 1 ? " equality, " : " equalities, ") +
                        what + "; H = " + H.name + ", A = " + A.name + ", w = " +
@@ -482,27 +784,9 @@ class EqualityLoweringImpl : Lowering {
     for (unsigned t : basis->taps) put_u64(sum.descr, t);
     put_u64(sum.descr, nch);
     put_bound(sum.descr, acc_max);
-    PlanRecords::Mac rec;
-    rec.name = pre;
-    rec.tag_domain = H.name;
-    rec.acc_domain = A.name;
-    rec.challenge = s.graph().nodes.at(beta.id).name;
-    rec.width = w;
-    rec.nch = nch;
-    rec.taps = ops::mac_taps(fh);
-    rec.conv_max = conv_max;
-    rec.acc_max = acc_max;
+    PlanRecords::Mac rec = record();
     rec.tail = pre;
     rec.groups = groups;
-    rec.xh = xh.id;
-    rec.xa = xa.id;
-    rec.tag = U.id;
-    rec.pad = B.id;
-    rec.blind = B_A.id;
-    rec.key = beta.id;
-    rec.powers = r.id;
-    (h_affine ? rec.h_predicate : rec.h_circuit) = pre + ".H";
-    if (whats.size() > 1) rec.members = whats;
     // The cross equal's derivation: the MAC lemma, from its tail and its
     // H predicate (none when the compiler's circuit states H).
     {
@@ -517,7 +801,143 @@ class EqualityLoweringImpl : Lowering {
     }
     b.records().macs.push_back(rec);
     // r_c = beta^(c+1), c < nch: the binding event has degree nch.
-    b.records().charges.push_back({rec.challenge, Bound(nch)});
+    // Independent keys: 1.
+    b.records().charges.push_back(
+        {rec.challenge, Bound(independent ? 1 : nch)});
+  }
+
+  // The link in the exponent (CompileProfile::exponent_link; link.h) in
+  // place of the MAC, between the sides XHS of the binary domain H over
+  // GF(2^m), m = 128 or 256, and XAS of the odd domain A over F_p^d:
+  //
+  //   X_A     A's sides, whole phase-0 Bit values: inputs of A's circuit
+  //           that A does not commit (LinkSpec::inputs), with no Boolean
+  //           check in A; an affine row cannot read them
+  //   R       key pad of A (Field, 1): uniform in A's field, one committed
+  //           cell, read by A's input row alone
+  //   R_H     pad_copy(H, canonical_bits(R)): the canonical bits of R's d
+  //           coordinates, Bit
+  //   O       key pad of H (Bit, T q): the quotients' one-time pad
+  //   circuit the T product checks over X_H, R_H, O and the public values
+  //           (link::link_tree): a second GKR instance of H (LinkTree),
+  //           whose public values are a function of A's GKR transcript and
+  //           the link's messages; A's step computes them after its
+  //           sumcheck and runs H's step on the same branch (LinkSpec::
+  //           publish, LinkRun::tree)
+  //
+  // The case is the shape's (link::shape_of): exact, with T = d trees and no
+  // rescaling, when 2^q p < 2^m - 1; rescaled, with T = 2, for a prime
+  // field otherwise; neither is a compile error naming the link. R, R_H and
+  // O are committed in phase 0, before every challenge, and no constraint
+  // reads them (the compiled domains check it). The rounds are A's (eta,
+  // the rescalings when there are some) and the circuit's sumcheck rounds
+  // in H; no phase challenge is drawn.
+  template <class FH, class FA>
+  static void link(ConstraintSystemBuilder<S> &b, Domain<FH> &H, Domain<FA> &A,
+                   const std::vector<Ref<FH>> &xhs,
+                   const std::vector<Ref<FA>> &xas,
+                   const std::vector<std::string> &whats,
+                   const std::string &what, size_t index) {
+    using HE = typename FH::Elt;
+    using AE = typename FA::Elt;
+    auto &s = b.system();
+    const auto &N = s.graph().nodes;
+    const FH &fh = H.field();
+    const FA &fa = A.field();
+    const std::string pre =
+        index == 0 ? "link" : "link" + std::to_string(index);
+    if (!b.records().links.empty())
+      fail(what + ": a system has one link in the exponent");
+    auto spec = std::make_shared<LinkSpec<FA>>();
+    auto tree = std::make_shared<LinkTree<FH>>();
+    spec->name = pre;
+    tree->name = pre + ".H";
+    size_t shared = 0;
+    for (size_t k = 0; k < xas.size(); ++k) {
+      const Node &na = N.at(xas[k].id), &nh = N.at(xhs[k].id);
+      if (nh.type.base != Base::kBit || nh.n != na.n)
+        fail(whats[k] + ": '" + nh.name + "' of domain " + H.name +
+             " is no Bit value of '" + na.name + "''s length");
+      spec->inputs.push_back(xas[k].id);
+      tree->x.push_back(xhs[k].id);
+      shared += na.n;
+    }
+    const Bound p = field_characteristic(fa);
+    const link::Shape sh = link::shape_of_fields<FH, FA>(shared, p);
+    if (const std::string err = link::shape_error(sh); !err.empty())
+      fail(what + ": the link in the exponent '" + pre + "' between " +
+           H.name + " and " + A.name + ": " + err);
+    spec->shape = sh;
+    spec->p = p;
+    auto R = key_pad(s, A, pre + ".mask", Type{Base::kField}, 1);
+    auto R_H = pad_copy(H, pre + ".mask_bits", R,
+                        PadMap<FA, FH>::canonical_bits(fa, fh, sh.mask_bits,
+                                                       sh.coords, sh.stride));
+    auto O = key_pad(s, H, pre + ".otp", Type{Base::kBit}, sh.pad_bits());
+    spec->mask = R.id;
+    const FH *ph = &fh;
+    const FA *pa = &fa;
+    const auto powers = std::make_shared<link::Powers<FH>>(fh, p);
+    tree->shape = sh;
+    tree->mask = R_H.id;
+    tree->otp = O.id;
+    tree->qc = link::quotient_coefficients(fh, *powers, sh.qbits);
+    const size_t otp_id = O.id;
+    spec->pad_bits = [ph, otp_id](const ValueReader &v) {
+      const auto &o = v.template get<FH>(otp_id);
+      std::vector<uint64_t> out(o.size());
+      for (size_t i = 0; i < o.size(); ++i) out[i] = ct::bit_of(*ph, o[i]);
+      return out;
+    };
+    spec->publish = [ph, pa, powers, sh](void *run, void *ts, const AE *alpha,
+                                         const std::vector<AE> &wt,
+                                         const AE &mu,
+                                         const std::vector<uint8_t> &advice) {
+      auto *lr = static_cast<LinkRun<S> *>(run);
+      const std::vector<HE> pub =
+          link::encode(*pa, *ph, *powers, sh, alpha, wt, mu, advice);
+      return lr->tree(*static_cast<typename LinkRun<S>::Transcript *>(ts),
+                      &pub);
+    };
+    link_spec(A, std::shared_ptr<const LinkSpec<FA>>(spec));
+    link_tree(H, std::shared_ptr<const LinkTree<FH>>(tree));
+    PlanRecords::Link rec;
+    rec.name = pre;
+    rec.a_domain = size_t(A.index);
+    rec.h_domain = size_t(H.index);
+    rec.shared = shared;
+    rec.trees = sh.trees;
+    rec.exact = sh.exact;
+    b.records().links.push_back(rec);
+
+    auto &sum = b.summary();
+    sum.report.push_back(
+        "link " + pre + " (in the exponent, " +
+        (sh.exact ? "exact" : "rescaled") + "): " +
+        std::to_string(whats.size()) +
+        (whats.size() == 1 ? " equality, " : " equalities, ") + what +
+        "; H = " + H.name + ", A = " + A.name + "; " + std::to_string(shared) +
+        " shared bits leave A's commitment, mask '" + pre + ".mask' (1 cell of "
+        "A), its " + std::to_string(sh.mask_total()) + " bits '" + pre +
+        ".mask_bits' and " + std::to_string(sh.pad_bits()) +
+        " pad bits '" + pre + ".otp' in H; " + std::to_string(sh.trees) +
+        " trees of " + std::to_string(sh.leaves() + sh.qbits) +
+        " leaves, quotients below 2^" + std::to_string(sh.qbits) +
+        (sh.exact ? std::string("; 2^q p < 2^m - 1: no rescaling and no "
+                                "conversion round")
+                  : "; conversion pairs " +
+                        link::conversion_count(p, sh.qbits, FH::kBits).str() +
+                        " of (p - 1)^2"));
+    put_str(sum.descr, pre);
+    put_str(sum.descr, "exponent-link");
+    put_u64(sum.descr, xhs.size());
+    for (size_t k = 0; k < xhs.size(); ++k) {
+      put_u64(sum.descr, xhs[k].id);
+      put_u64(sum.descr, xas[k].id);
+    }
+    for (size_t x : {sh.shared, sh.mask_bits, sh.coords, sh.trees, sh.qbits,
+                     size_t(sh.exact ? 1 : 0), sh.group_bits, sh.stride})
+      put_u64(sum.descr, x);
   }
 
   // The per-chunk MAC ablation (CompileProfile::unsound_per_chunk_mac), a
@@ -745,6 +1165,11 @@ class EqualityLoweringImpl : Lowering {
            "between a binary and an odd domain only; this one is between "
            "two odd domains");
     const size_t w = b.profile().odd_mac_bits();
+    if (w != 128 && w != 256)
+      fail(whats[0] + ": an equality between two odd domains takes its MAC "
+           "field from the compile profile, whose odd_mac_field_bits is " +
+           std::to_string(w) + "; the MAC fields are GF(2^128) and "
+           "GF(2^256)");
     const MacBasis *basis = nullptr;
     for (const auto &mb : b.profile().mac_bases)
       if (mb.w == w) basis = &mb;
@@ -792,8 +1217,9 @@ class EqualityLoweringImpl : Lowering {
     const FB &fb = B.field();
     std::string what = whats[0];
     for (size_t k = 1; k < whats.size(); ++k) what += ", " + whats[k];
-    // Bit values; affine rows read both sides, so neither is a bit view.
-    for (size_t k = 0; k < xas.size(); ++k)
+    // Bit values; affine rows read both sides, so neither is a bit view;
+    // each side has a Boolean constraint in its domain (E5).
+    for (size_t k = 0; k < xas.size(); ++k) {
       for (size_t id : {xas[k].id, xbs[k].id}) {
         if (N.at(id).type.base != Base::kBit)
           fail(whats[k] + ": '" + N.at(id).name + "' has type " +
@@ -803,6 +1229,9 @@ class EqualityLoweringImpl : Lowering {
           fail(whats[k] + ": '" + N.at(id).name + "' is a bit view; the "
                "MAC's odd rows read cells or derived views");
       }
+      require_boolean(b, A, xas[k].id, whats[k]);
+      require_boolean(b, B, xbs[k].id, whats[k]);
+    }
     {
       const auto taps = ops::mac_taps(mf);
       std::vector<size_t> want(basis.taps.begin(), basis.taps.end());
@@ -961,6 +1390,147 @@ class EqualityLoweringImpl : Lowering {
     }
     // r_c = beta^(c+1), c < nch: the binding event has degree nch.
     b.records().charges.push_back({challenge_name, Bound(nch)});
+  }
+
+  // The MAC's A side by modular masking (CompileProfile::mac_modular_tail;
+  // mac_tail.h), for a MAC over NCH chunks whose accumulators u =
+  // sum_c MACConv(r_c)(X_A,c) are below ACC_MAX, with Qbar =
+  // mac_tail_modulus(ACC_MAX) and CELLS the phase-0 cells c_i = B_i +
+  // 2 rho_i (PadMap::masked_bits of the tag's pad: B its bit, rho_i fresh
+  // and uniform in [0, Qbar)), one per tag bit i:
+  //
+  //   m      late value, sent in the clear as an integer below Qbar in two
+  //          bytes (a zero pad with a range: the verifier's reader rejects
+  //          Qbar or more): m_i = ((u_i - T_i + c_i) / 2) mod Qbar
+  //   M      its public message
+  //   carry  late Bit (its pad the stock one, uniform over the prime
+  //          subfield and fresh per tag bit; the core's Boolean check on
+  //          its view): carry_i = floor(((u_i - T_i + c_i) / 2) / Qbar)
+  //   rows   2 Qbar carry_i = u_i - T_i + c_i - 2 M_i, affine in the cells,
+  //          the chunk bits and the carry once beta, T and M are public
+  //
+  // The key, the tag, the quotients and the carries' messages belong to
+  // the phase after beta, which the transcript absorbs before the linear
+  // test's and the GKR reduction's first challenge (system.h: every late
+  // message precedes the domains' reductions). The rows with the Boolean
+  // checks say (u_i - T_i + c_i - 2 M_i) / (2 Qbar) is 0 or 1, which for
+  // p >= 4 Qbar + acc_max - 1 fixes the parity of u_i - T_i by c_i alone
+  // (mac_tail.h), so the binding polynomial is the published tail's with
+  // the cells' parities for the blind copy: the key round's error stays
+  // nch / 2^w. The argument needs X_A in {0, 1}: the chunk entries keep
+  // their Boolean checks, which mac_only requires them to have (E5).
+  // T and m are uniform for every witness: T is masked by B and m_i by
+  // rho_i in Z_Qbar, and each carry by its own pad.
+  // Returns the tail's parts for the MAC's record (PlanRecords::Mac).
+  struct ModularParts {
+    size_t quotient = SIZE_MAX, quotient_message = SIZE_MAX, carry = SIZE_MAX;
+    std::string rows;
+    std::shared_ptr<const void> rows_lhs, rows_rhs;
+  };
+  template <class FA, class FH, class TB, class PB>
+  static ModularParts tail_modular(ConstraintSystemBuilder<S> &b,
+                                   Domain<FA> &A, const std::string &pre,
+                                   Ref<FA> xa, Ref<FH> r, Ref<FA> cells,
+                                   Ref<FA, TB, PB> bitsT, size_t nch,
+                                   uint64_t acc_max) {
+    using HE = typename FH::Elt;
+    using AE = typename FA::Elt;
+    auto &s = b.system();
+    const FA &fa = A.field();
+    const FA *pa = &fa;
+    const size_t w = FH::kBits, len = xa.n;
+    const Bound p = field_characteristic(fa);
+    const uint64_t qbar = mac_tail_modulus(acc_max);
+    check(mac_tail_fits(p, acc_max), "mac: the modular tail's condition");
+    const auto taps = ops::mac_taps(*r.f);
+    // s_i = u_i - T_i + c_i per tag bit, with no branch on a witness
+    // value. A cell that is no integer below 2 Qbar (a test's changed
+    // cell) reads as 0, and a negative s as 0.
+    auto sums = [pa, p, len, nch, w, taps, qbar](
+                    const std::vector<AE> &x, const std::vector<HE> &r,
+                    const std::vector<AE> &c, const std::vector<AE> &t) {
+      std::vector<uint8_t> xx(nch * w, 0);
+      for (size_t i = 0; i < len; ++i)
+        xx[i] = uint8_t(ct::bit_of(*pa, x[i]));
+      const auto u = ops::mac_integer_accumulators<FH>(xx, r, taps, p);
+      std::vector<uint64_t> out(w);
+      for (size_t i = 0; i < w; ++i) {
+        uint64_t ok = 1;
+        const NatInt cn = nat_of_ct(*pa, c[i], ok);
+        const uint64_t small = ct::lt128(cn, NatInt(2 * qbar));
+        const uint64_t ci = uint64_t(cn) & ct::mask(small);
+        const uint64_t v = u[i] + ci;
+        out[i] = v - (ct::bit_of(*pa, t[i]) & ct::nonzero(v));
+      }
+      return out;
+    };
+    auto quotient = [pa, sums, qbar](const std::vector<AE> &x,
+                                     const std::vector<HE> &r,
+                                     const std::vector<AE> &c,
+                                     const std::vector<AE> &t) {
+      std::vector<AE> out;
+      for (uint64_t v : sums(x, r, c, t))
+        out.push_back(pa->of_scalar(mac_tail_split(v, qbar).m));
+      return out;
+    };
+    auto carries = [pa, sums, qbar](const std::vector<AE> &x,
+                                    const std::vector<HE> &r,
+                                    const std::vector<AE> &c,
+                                    const std::vector<AE> &t) {
+      std::vector<AE> out;
+      for (uint64_t v : sums(x, r, c, t))
+        out.push_back(ct::bit_elt(*pa, mac_tail_split(v, qbar).carry));
+      return out;
+    };
+    // The quotients, in the prime field: a Field value where the domain's
+    // field is prime (it has no proper subfield), a Subfield value
+    // otherwise.
+    ModularParts parts;
+    auto message = [&](auto type) {
+      auto Z = range_message_pad(s, A, type, w, uint32_t(qbar));
+      auto m = priv(A, type, pre + ".quotient", w,
+                    depends_on(xa, r, cells, bitsT), quotient, masked_by(Z));
+      const Ref<FA> M(public_message(s, m));
+      parts.quotient = m.id;
+      parts.quotient_message = M.id;
+      return Lin<FA>(M);
+    };
+    const Lin<FA> M =
+        A.prime == Space::kField ? message(Field{}) : message(Subfield{});
+    auto carry = priv(A, Bit{}, pre + ".carry", w,
+                      depends_on(xa, r, cells, bitsT), carries);
+    const Lin<FA> xin = len == nch * w ? Lin<FA>(xa)
+                                       : ZeroExtend(fa, len, nch * w)(xa);
+    // 2 Qbar carry - (u - T + c - 2 M) = 0, from the three parts the
+    // record's sides are: u = MACConv(r)(X_A) on the left, 2 Qbar carry and
+    // bits(T) - cells + 2 M on the right. The row the domain checks and the
+    // sides the export states are built from these alone, so they are one
+    // relation.
+    const Lin<FA> lhs = ops::MACConv(fa, r)(xin);
+    const Lin<FA> rhs_carry =
+        fa.of_scalar(2 * qbar) * Lin<FA>(Ref<FA>(carry));
+    const Lin<FA> rhs_rest =
+        Lin<FA>(Ref<FA>(bitsT)) - Lin<FA>(cells) + fa.of_scalar(2) * M;
+    Lin<FA> row = rhs_carry - lhs + rhs_rest;
+    // Tests only: the rows of the listed tag bits left out.
+    const auto &dropped = b.profile().test_mac_tail_dropped_rows;
+    if (!dropped.empty()) {
+      std::vector<size_t> kept;
+      for (size_t i = 0; i < w; ++i)
+        if (std::find(dropped.begin(), dropped.end(), i) == dropped.end())
+          kept.push_back(i);
+      if (kept.empty()) return parts;
+      row = Gather(fa, kept, w)(row);
+    } else {
+      // The rows as the record states them: MACConv(r)(X_A) = 2 Qbar carry
+      // + bits(T) - cells + 2 M.
+      parts.rows_lhs = std::make_shared<const Lin<FA>>(lhs);
+      parts.rows_rhs = std::make_shared<const Lin<FA>>(rhs_carry + rhs_rest);
+    }
+    parts.carry = carry.id;
+    parts.rows = pre + ".A";
+    A.affine(pre + ".A", row);
+    return parts;
   }
 
   // The MAC's A side: assert_mod(B_A + sum_c MACConv(r_c)(X_A,c), bits(T),

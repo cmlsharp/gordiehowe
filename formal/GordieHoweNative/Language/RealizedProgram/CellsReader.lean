@@ -269,9 +269,6 @@ variable (ir : RealizedProgram) [r : CellsReader]
 /-- `typeAtCellB`, at the reader. -/
 @[expose] def typeAtCellB (d v : ℕ) : Bool :=
   isCellValue d v &&
-    (match (r.value v).kind with
-      | .priv => true
-      | _ => false) &&
     match (r.value v).type with
     | .field => true
     | .sub E => (r.value v).node.map (·.name) == some E
@@ -331,6 +328,7 @@ variable (ir : RealizedProgram) [r : CellsReader]
   | .late => true
   | .bits _ _ => false
   | .bound x => ir.linPrivB x
+  | .rangeMessage _ => true
   | _ => ir.pubB ir.fuel v
 
 /-- `rowExprOk`, at the reader. -/
@@ -400,10 +398,7 @@ variable (ir : RealizedProgram) [r : CellsReader]
     decide (partsLen ir d b ≤ (ir.batch b).operands.lane * (ir.batch b).instances) &&
     decide ((ir.batch b).operands.lane * (ir.batch b).instances ≤
       2 ^ (ir.batch b).rounds * (ir.batch b).width) &&
-    decide ((ir.batch b).pads = ((ir.batch b).degree - 1) * ((ir.batch b).width - 1) +
-      ((ir.batch b).rounds * (ir.batch b).degree +
-        (sh.k + cells sh)) +
-      (if (ir.batch b).operands = .bits then 2 * 4 else 0))
+    ir.batchPadsOkB b sh.k (cells sh)
 
 /-- `batchOkB`, with the product cells counted by lists. -/
 @[expose] def batchOkB (d b : ℕ) : Bool := batchOkWith ir Shape.cellsL d b
@@ -462,8 +457,9 @@ variable (ir : RealizedProgram) [r : CellsReader]
   seqE (guardE (ir.domains.length != 0) ⟨0, 0, .nonempty⟩) <|
   seqE (chalValuesE ir S) <| seqE (batchesE ir) <| seqE (routesE ir S) <|
   seqE (ir.batchRoutesE S) <|
-  seqE (ir.logupHostsE S) <| seqE (ir.alphasE S) <| seqE (ir.macHostsE S) <|
-  seqE (ir.entriesE S) (typesE ir)
+  seqE (ir.logupHostsE S) <| seqE ir.logupRedrawHostsE <| seqE ir.redrawWeightsE <|
+  seqE (ir.alphasE S) <|
+  seqE (ir.macHostsE S) <| seqE (ir.entriesE S) (typesE ir)
 
 /-- `placementB`, at the reader. -/
 @[expose] def placementB (S : Structure) : Bool := okB (placementE ir S)

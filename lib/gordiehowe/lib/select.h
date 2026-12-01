@@ -419,6 +419,9 @@ Ref<F, Field, Public> select_first_batch(
       s.note("charge", "select",
              ChallengeCharge{*packing.gamma, Bound(Ss[m]) * Bound(words)});
   }
+  // Each instance's accepted candidates, for a second draw.
+  std::vector<Expr<F, Bit>> accepted;
+  const size_t first_predicate = H.predicates().size();
   for (size_t m = 0; m < inst.size(); ++m) {
     const auto &x = inst[m];
     const size_t S = Ss[m], n = ns[m];
@@ -433,6 +436,53 @@ Ref<F, Field, Public> select_first_batch(
     permutation::assert_products_equal(
         delta, packing(lefts[m]), std::optional<Expr<F, Bit>>(selected),
         packing(rights[m]), s.name(nm + ".route"));
+    accepted.push_back(selected);
+  }
+  // A second draw (the compiler's, compiler/round_target.h): fresh
+  // challenges (gamma when the records pack by one, then delta) and each
+  // instance's route under them, named NAME#c. The candidates, the claims,
+  // the scans' states and the accepted flags are committed before either
+  // copy's challenges and the scans' steps read no challenge, so a claim
+  // that is not the accepted candidates' passes each copy with probability
+  // at most (the challenges' numerators) / |K|, independently.
+  {
+    const auto ids = [](const Ref<F, Field, Public> &d,
+                        const permutation::Packing<F> &p) {
+      std::vector<size_t> out{d.id};
+      if (p.gamma.has_value()) out.push_back(p.gamma->id);
+      return out;
+    };
+    const Scope sc = s;
+    Domain<F> *const dom = &H;
+    const size_t ninst = inst.size();
+    s.system().amplifier(
+        s.scoped(name), ids(delta, packing),
+        {H.index, first_predicate, H.predicates().size()},
+        [sc, dom, comps, lefts, rights, accepted, Ss, words, name, ninst,
+         ids](unsigned c) {
+          Domain<F> &H = *dom;
+          const std::string nm0 = name + "#" + std::to_string(c);
+          const auto packing2 =
+              permutation::record_packing(sc, H, nm0, 1 + words, comps);
+          const auto delta2 = sc[H].challenge(nm0 + ".delta");
+          for (size_t m = 0; m < ninst; ++m) {
+            sc.note("charge", "select",
+                    ChallengeCharge{delta2, Bound(Ss[m])});
+            if (packing2.gamma.has_value())
+              sc.note("charge", "select",
+                      ChallengeCharge{*packing2.gamma,
+                                      Bound(Ss[m]) * Bound(words)});
+          }
+          for (size_t m = 0; m < ninst; ++m) {
+            const std::string nm =
+                ninst > 1 ? nm0 + "." + std::to_string(m) : nm0;
+            permutation::assert_products_equal(
+                delta2, packing2(lefts[m]),
+                std::optional<Expr<F, Bit>>(accepted[m]), packing2(rights[m]),
+                sc.name(nm + ".route"));
+          }
+          return ids(delta2, packing2);
+        });
   }
   return delta;
 }

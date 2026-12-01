@@ -3,7 +3,7 @@
 
 module
 
-public import GordieHowe.Language.Export.PackingTree
+public import GordieHowe.ProofSystem.RingSwitching.TreeSpec
 public import GordieHowe.ProofSystem.RingSwitching.PackingUniform
 public import GordieHowe.Headline
 

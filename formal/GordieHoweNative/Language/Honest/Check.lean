@@ -22,27 +22,6 @@ local notation "ℕ" => Nat
 namespace GordieHowe.RealizedProgram
 
 open Export
-/-- **The operands and the realization of a cross-field `equal`.** -/
-structure CrossParts where
-  /-- The `x` domain. -/
-  dx : ℕ
-  /-- The `x` operand. -/
-  x : Expr
-  /-- The `y` domain. -/
-  dy : ℕ
-  /-- The `y` operand. -/
-  y : Expr
-  /-- The kind. -/
-  k : CrossKind
-  /-- The MAC realization. -/
-  real : MacRealization
-  deriving Inhabited
-
-/-- **The parts of a cross-field `equal`**, none for any other predicate. -/
-def PredBody.crossParts? : PredBody → Option CrossParts
-  | .cross dx x dy y k real => some ⟨dx, x, dy, y, k, real⟩
-  | _ => none
-
 /-- **The domain, modulus, sides and realization of a `mod_q`.** -/
 structure ModParts where
   /-- The domain. -/
@@ -70,14 +49,26 @@ def Expr.isLeaf : Expr → Bool
 /-- **A MAC site**: the cross-field `equal` `pid`, one of its MAC checks over a field, over `x`'s
 field (`xSide`) or over `y`'s field, and the check's tail `tail`. A MAC its `x` domain hosts has
 one site, the check over `y`'s field; a MAC no domain hosts has two (compiler/mac.h, `mac_odd`).
-The sites are read at the compiler's `macSite` structure records (`macSiteAt`). -/
-structure MacSite where
+The sites are read at the compiler's `macSite` structure records (`macSiteAt`), which take
+`cross` from the cross-field `equal`'s body (`cross_eq`). -/
+structure MacSite (ir : RealizedProgram) where
   /-- The cross-field `equal`. -/
   pid : ℕ
+  /-- The cross-field `equal`'s record. -/
+  cross : CrossPred
   /-- Whether the site is the check over `x`'s field. -/
   xSide : Bool
-  /-- The tail of the site's check. -/
+  /-- The tail of the site's check: the predicate the record names. The checks verify it at the
+  pointer (`MacBaseFactsC.tail`, `macTailAtB`; `TwoMacFactsC.tail`, `macTailTwoB`). -/
   tail : ℕ
+  /-- The record is predicate `pid`'s body. -/
+  cross_eq : (ir.predicateT pid).body = .cross cross
+
+/-- **The predicate of MAC site `st` is its cross-field `equal`.** -/
+theorem MacSite.body_eq {ir : RealizedProgram} (st : ir.MacSite) :
+    (ir.predicate st.pid).body = .cross st.cross := by
+  rw [← predicateT_eq]
+  exact st.cross_eq
 
 /-- **The role of a predicate in a MAC** (the completeness step `CStep.macRow` names it): its
 tail, its H predicate, the accumulator row (digit and one-digit tails), group `g`'s accumulator
@@ -107,29 +98,54 @@ inductive MacRole where
   | wrap
   deriving Repr, DecidableEq, Inhabited
 
+/-- **The role of a predicate at a MAC site with the modular tail** (the completeness step
+`CStep.modularRow` names it): the tail's rows, the Boolean type predicate of its carries, or the
+realization's H predicate. -/
+inductive ModularRole where
+  /-- The rows. -/
+  | rows
+  /-- The Boolean type predicate of the carries. -/
+  | carryBool
+  /-- The H predicate. -/
+  | h
+  deriving Repr, DecidableEq, Inhabited
+
 section
 
 variable {ir : RealizedProgram} {primeNodes : ℕ → List String}
   {L : ℕ → ℕ → Option Ivl}
 
+/-- **The MAC of a cross-field `equal` has a tail with a blind** (`false` at the modular
+tail). -/
+def CrossPred.hasBlindB (c : CrossPred) : Bool :=
+  match c.real.tail with
+  | .hosted _ => true
+  | .twoTail _ => true
+  | .modular _ => false
+
+/-- **The MAC of a cross-field `equal` has a tail with a blind for `x`'s field**, so no domain
+hosts it (`false` at the modular tail). -/
+def CrossPred.hasBlindXB (c : CrossPred) : Bool :=
+  match c.real.tail with
+  | .hosted _ => false
+  | .twoTail _ => true
+  | .modular _ => false
+
+/-- **The H predicate of the MAC of a cross-field `equal` is `q`** (`MacRealization.hPredIs`). -/
+def CrossPred.hPredIsB (c : CrossPred) (q : ℕ) : Bool := c.real.hPredIs q
+
+/-- **The number of sites of the MAC of a cross-field `equal`**: `2` where no domain hosts the
+MAC (`blindX`; a `macSite` record's tails are `x`'s, then `y`'s), else `1`. -/
+def CrossPred.ySlot (c : CrossPred) : ℕ := if c.hasBlindXB then 2 else 1
+
 section Parts
 
 variable (ir)
 
-/-- **Whether predicate `pid` is a cross-field `equal`.** -/
-def isCrossB (pid : ℕ) : Bool := (ir.predicateT pid).body.crossParts?.isSome
-
-/-- **The parts of cross-field `equal` `pid`.** -/
-def macCross (pid : ℕ) : CrossParts := (ir.predicateT pid).body.crossParts?.getD default
-
-/-- **The slot of the `y`-side site** in a `macSite` record of cross-field `equal` `p`: `2` where
-no domain hosts the MAC (`blindX`; the record's tails are `x`'s, then `y`'s), else `1`. -/
-def ySlot (p : ℕ) : ℕ := if (ir.macCross p).real.blindX.isSome then 2 else 1
-
 /-- **Site `i` of `macSite` record `g`**, as a check whose failure names the record and the slot:
 the cross-field `equal` `preds[0]`, the tail `preds[i]` (`i ≥ 1`), the check over `x`'s field
 where `i = 1` and no domain hosts the MAC. -/
-def macSiteAtE (S : Structure) (g i : ℕ) : Except StructFailure MacSite :=
+def macSiteAtE (S : Structure) (g i : ℕ) : Except StructFailure ir.MacSite :=
   match S.gadgets[g]? with
   | none => .error ⟨g, 0, .noRecord⟩
   | some G =>
@@ -138,24 +154,32 @@ def macSiteAtE (S : Structure) (g i : ℕ) : Except StructFailure MacSite :=
       match G.preds[0]?, G.preds[i]? with
       | some p, some t =>
         if i = 0 then .error ⟨g, i, .noSlot⟩
-        else .ok ⟨p, i == 1 && (ir.macCross p).real.blindX.isSome, t⟩
+        else
+          match h : (ir.predicateT p).body with
+          | .cross c => .ok ⟨p, c, i == 1 && c.hasBlindXB, t, h⟩
+          | _ => .error ⟨g, 0, .notCross⟩
       | _, _ => .error ⟨g, i, .noSlot⟩
     | _ => .error ⟨g, 0, .notMacSite⟩
 
 /-- **Site `i` of `macSite` record `g`** (`macSiteAtE`, forgetting the failure). -/
-def macSiteAt (S : Structure) (g i : ℕ) : Option MacSite := (ir.macSiteAtE S g i).toOption
+def macSiteAt (S : Structure) (g i : ℕ) : Option ir.MacSite := (ir.macSiteAtE S g i).toOption
 
 /-- **The domain of MAC site `st`**: the `x` domain for the check over `x`'s field, the `y` domain
 otherwise. -/
-def siteDom (st : MacSite) : ℕ := if st.xSide then (ir.macCross st.pid).dx else (ir.macCross st.pid).dy
+def MacSite.dom {ir : RealizedProgram} (st : ir.MacSite) : ℕ :=
+  if st.xSide then st.cross.dx else st.cross.dy
 
 /-- **The operand of MAC site `st`**: the `x` operand for the check over `x`'s field, the `y`
 operand otherwise. -/
-def siteOp (st : MacSite) : Expr := if st.xSide then (ir.macCross st.pid).x else (ir.macCross st.pid).y
+def MacSite.op {ir : RealizedProgram} (st : ir.MacSite) : Expr :=
+  if st.xSide then st.cross.x else st.cross.y
 
 /-- **The blind of MAC site `st`**: `blindX` for the check over `x`'s field, `blind` otherwise. -/
-def macBlind (st : MacSite) : ℕ :=
-  if st.xSide then (ir.macCross st.pid).real.blindX.getD 0 else (ir.macCross st.pid).real.blind.getD 0
+def MacSite.blind {ir : RealizedProgram} (st : ir.MacSite) : ℕ :=
+  match st.cross.real.tail with
+  | .hosted t => t.blind
+  | .twoTail t => if st.xSide then t.blindX else t.blind
+  | .modular _ => 0
 
 /-- **The operand a MAC tail `pr` checks**: the operand of its left side's MAC convolution. -/
 def tailOperandOf (pr : Predicate) : Expr :=
@@ -166,30 +190,27 @@ def tailOperandOf (pr : Predicate) : Expr :=
 /-- **The operand `z'` of a check of MAC site `st` reads the site's operand**: padded by zeros to
 `chunks · width` coordinates (`zeroPadB`) where `x`'s domain hosts the MAC; the operand itself where
 no domain does. -/
-def macOpOkB (st : MacSite) (z' : Expr) : Bool :=
-  match (ir.macCross st.pid).real.blindX with
-  | none => ir.zeroPadB (ir.domainField (ir.siteDom st))
-      ((ir.macCross st.pid).real.chunks * (ir.macCross st.pid).real.width) z' (ir.siteOp st)
-  | some _ => z'.beq (ir.siteOp st)
-
-/-- **The tail of MAC site `st`**: the predicate its record names. The checks verify it at the
-pointer (`MacBaseFactsC.tail`, `macTailAtB`). -/
-def macTail (_ : RealizedProgram) (st : MacSite) : ℕ := st.tail
+def macOpOkB (st : ir.MacSite) (z' : Expr) : Bool :=
+  match st.cross.real.tail with
+  | .hosted _ => ir.zeroPadB (ir.domainField (st.dom))
+      (st.cross.real.chunks * st.cross.real.width) z' (st.op)
+  | .twoTail _ => z'.beq (st.op)
+  | .modular _ => false
 
 /-- **The operand the tail of MAC site `st` checks** (`tailOperandOf`). -/
-def macCheckOp (st : MacSite) : Expr := tailOperandOf (ir.predicateT (ir.macTail st))
+def macCheckOp (st : ir.MacSite) : Expr := tailOperandOf (ir.predicateT (st.tail))
 
 /-- **The parts of the tail of the MAC of `st`.** -/
-def macTailParts (st : MacSite) : ModParts :=
-  (ir.predicateT (ir.macTail st)).body.modParts?.getD default
+def macTailParts (st : ir.MacSite) : ModParts :=
+  (ir.predicateT (st.tail)).body.modParts?.getD default
 
 /-- **The units of the tail of the MAC of `st`.** -/
-def macUnitsAt (st : MacSite) : MacUnits :=
+def macUnitsAt (st : ir.MacSite) : MacUnits :=
   (macUnits? (ir.macTailParts st).lhs).getD ⟨0, 0, 0, 0, [], default⟩
 
 /-- **The largest entry of the MAC convolution's matrices** of the tail of `st`
 (`macConvMax?`, `0` when none). -/
-def macConvMaxAt (st : MacSite) : ℕ :=
+def macConvMaxAt (st : ir.MacSite) : ℕ :=
   (macConvMax? (ir.macUnitsAt st).width (ir.macUnitsAt st).taps).getD 0
 
 variable (primeNodes) in
@@ -198,13 +219,14 @@ with its blind (`macBlindCoreB`) where the `x` domain hosts the MAC; where no do
 check over either field, of odd characteristic (`MacOddFieldOk` with the site's tail,
 `macOddFieldAtB`, at the values' intervals of the structure records `S`, `srcLeafIvl`), both
 operands' domains of characteristic above `1`. -/
-def macFieldCheckB (S : Structure) (st : MacSite) : Bool :=
-  match (ir.macCross st.pid).real.blindX with
-  | none => !st.xSide &&
-      ir.macBlindCoreB (ir.siteDom st) (ir.macBlind st) (ir.macCross st.pid).real
-  | some _ => ir.macOddFieldAtB (ir.srcLeafIvl primeNodes S) st.pid (ir.siteDom st)
-      (ir.siteOp st) (ir.macBlind st) (ir.macCross st.pid).real (ir.macTail st) &&
-      decide (MacChars ir (ir.macCross st.pid).dx (ir.macCross st.pid).dy)
+def macFieldCheckB (S : Structure) (st : ir.MacSite) : Bool :=
+  match st.cross.real.tail with
+  | .hosted _ => !st.xSide &&
+      ir.macBlindCoreB (st.dom) (st.blind) st.cross.real
+  | .twoTail _ => ir.macOddFieldAtB (ir.srcLeafIvl primeNodes S) st.pid (st.dom)
+        (st.op) (st.blind) st.cross.real (st.tail) &&
+        decide (MacChars ir st.cross.dx st.cross.dy)
+  | .modular _ => false
 
 end Parts
 
@@ -213,16 +235,16 @@ section Grouped
 variable (ir)
 
 /-- **The grouping of the tail of the MAC of `st`.** -/
-def macGrouping (st : MacSite) : GroupedMod := (ir.macTailParts st).real.grouped.getD default
+def macGrouping (st : ir.MacSite) : GroupedMod := (ir.macTailParts st).real.grouped.getD default
 
 /-- **The accumulators of the grouped tail of `st`.** -/
-def macGroupAcc (st : MacSite) : ℕ :=
+def macGroupAcc (st : ir.MacSite) : ℕ :=
   match (ir.macGrouping st).accumulators with
   | some (.leaf a) => a
   | _ => 0
 
 /-- **The quotient digits of the grouped tail of `st`.** -/
-def macGroupGq (st : MacSite) : ℕ :=
+def macGroupGq (st : ir.MacSite) : ℕ :=
   match (ir.macGrouping st).groupDigits with
   | .leaf g => g
   | _ => 0
@@ -234,22 +256,22 @@ section Digits
 variable (ir)
 
 /-- **The lower digit of the digit tail of `st`**: the first of its two digits. -/
-def macLow (st : MacSite) : ℕ :=
+def macLow (st : ir.MacSite) : ℕ :=
   match (ir.macTailParts st).real.digits with
   | [.leaf l, _] => l
   | _ => 0
 
 /-- **The derived top digit of the digit tail of `st`**: the second of its two digits. -/
-def macTop (st : MacSite) : Expr :=
+def macTop (st : ir.MacSite) : Expr :=
   match (ir.macTailParts st).real.digits with
   | [_, t] => t
   | _ => default
 
 /-- **The accumulator of the digit tail of `st`** (`digitsAcc`). -/
-def macDigitsAcc (st : MacSite) : ℕ := ir.digitsAcc (ir.macTailParts st).real
+def macDigitsAcc (st : ir.MacSite) : ℕ := ir.digitsAcc (ir.macTailParts st).real
 
 /-- **The no-wrap range's expression of the digit tail of `st`**: `2 low + 2 B top`. -/
-def macWrapExpr (st : MacSite) : Expr :=
+def macWrapExpr (st : ir.MacSite) : Expr :=
   .add (.scale (.const 2) (.leaf (ir.macLow st)))
     (.scale (.const (2 * (ir.macTailParts st).real.radix)) (ir.macTop st))
 
@@ -260,19 +282,10 @@ section OneDigit
 variable (ir)
 
 /-- **The accumulator of the one-digit tail of `st`** (`oneDigitAcc`). -/
-def macOneAcc (st : MacSite) : ℕ := ir.oneDigitAcc (ir.macTailParts st).real
+def macOneAcc (st : ir.MacSite) : ℕ := ir.oneDigitAcc (ir.macTailParts st).real
 
 end OneDigit
 
-section TwoSides
-
-variable (ir)
-
-/-- **The tail of a MAC check over a field of characteristic `2`**: the predicate the site's record
-names. The check verifies it at the pointer (`TwoMacFactsC.tail`, `macTailTwoB`). -/
-def twoTail (_ : RealizedProgram) (st : MacSite) : ℕ := st.tail
-
-end TwoSides
 
 section Groups
 
@@ -310,9 +323,9 @@ def allPredsB (P : ℕ → Bool) : Bool := (List.range ir.predicates.length).all
 each of its `width` coordinates, the tag's pad a cell of its domain at coordinate `0`. -/
 def blindsB (q : ℕ) : Bool :=
   match (ir.predicateT q).body with
-  | .cross _ _ _ _ _ real =>
-    (real.blind.toList ++ real.blindX.toList).all fun b =>
-      ir.isPadCopyB b real.tag "polynomialBits" &&
+  | .cross ⟨_, _, _, _, _, real⟩ =>
+    real.tail.blinds.all fun b =>
+      ir.isPadCopyB b real.tag PadCopyMap.polynomialBits &&
         decide ((ir.value b).domain < ir.domains.length) &&
         decide (b < ir.values.length) && ir.isCellValue (ir.value b).domain b &&
         decide (real.width ≤ (ir.value b).size) &&
@@ -323,11 +336,25 @@ def blindsB (q : ℕ) : Bool :=
         decide (0 < (ir.value real.tag).size)
   | _ => true
 
+/-- **A two-pad copy has its range message**, as a check at value `v`: if `v` is a pad copy
+`padCopy u .modularBits`, exactly one range message follows `u` (`rangeAfterOneB`). -/
+def modularCopyB (v : ℕ) : Bool :=
+  match (ir.value v).kind with
+  | .padCopy u m => m != PadCopyMap.modularBits || ir.rangeAfterOneB u
+  | _ => true
+
+/-- **Every range message is the quotient message of exactly one modular tail**, as a check. It
+holds at a program without range messages. -/
+def rangeTailsB : Bool :=
+  (List.range ir.rangeMessages.length).all fun r =>
+    ir.modularSites.countP (fun s => s.tail.quotient == r) == 1
+
 /-- **`NoGenRead`, through the reads table**, at a program reader. -/
 def PReader.noGenReadB (ir : RealizedProgram) [r : PReader] (w : ℕ) : Bool :=
   (r.reads w).all fun rd =>
     match rd with
     | .late u => !decide (u < r.nValues ∧ PReader.IsLate ir u) || decide (PReader.IsSourceValue u)
+    | .range _ => false
     | _ => true
 
 /-- **`NoGenPred`, as a check**, through the closure table (`predNodesM`), at a program reader. -/
@@ -352,42 +379,42 @@ variable (L) in
 /-- **The cross-field `equal` of MAC site `st` is a source predicate and the site's operand reads
 within `[0, 1]` by the source values' intervals** (the facts of `MacBaseC.ofB_ivl`), as a check at
 the values' intervals `L`. -/
-def macIvlAtB (st : MacSite) : Bool :=
+def macIvlAtB (st : ir.MacSite) : Bool :=
   ir.inSource (ir.predicateT st.pid) &&
-    decide (IvlWithin (ir.srcIvl L (ir.domainField (ir.siteDom st)) (ir.macCheckOp st)) 0 1)
+    decide (IvlWithin (ir.srcIvl L (ir.domainField (st.dom)) (ir.macCheckOp st)) 0 1)
 
 variable (L) in
 /-- **The cross-field `equal` of MAC site `st` is a source predicate and the site's operand reads
 within `[0, 1]` by the source values' intervals** (`macIvlAtB`), at a program reader. -/
-def PReader.macIvlAtB (ir : RealizedProgram) [r : PReader] (st : MacSite) : Bool :=
+def PReader.macIvlAtB (ir : RealizedProgram) [r : PReader] (st : ir.MacSite) : Bool :=
   ir.inSource (r.predicate st.pid) &&
-    decide (IvlWithin (PReader.srcIvl L ir (ir.domainField (ir.siteDom st))
+    decide (IvlWithin (PReader.srcIvl L ir (ir.domainField (st.dom))
       (ir.macCheckOp st)) 0 1)
 
 variable (primeNodes) in
 /-- **`macIvlAtB` at the values' intervals `srcLeafIvl` of the structure records `S`.** -/
-def macIvlB (S : Structure) (st : MacSite) : Bool := ir.macIvlAtB (ir.srcLeafIvl primeNodes S) st
+def macIvlB (S : Structure) (st : ir.MacSite) : Bool := ir.macIvlAtB (ir.srcLeafIvl primeNodes S) st
 
 /-- **A late member of a mixed group at the late histogram `v` of table `t` reads a digit of the
 digit tail of `st`**, as a check. -/
-def lateMemberAtB (st : MacSite) (t v : ℕ) (m : Member) : Bool :=
-  decide (ir.chalField (ir.alphaOf t) = ir.domainField (ir.siteDom st)) &&
+def lateMemberAtB (st : ir.MacSite) (t v : ℕ) (m : Member) : Bool :=
+  decide (ir.chalField (ir.alphaOf t) = ir.domainField (st.dom)) &&
     decide (m.first + m.count ≤ (ir.macUnitsAt st).width) &&
     (((ir.needleExpr m.pred m.needle).beq (.leaf (ir.macLow st)) &&
         decide ((ir.macTailParts st).real.radix ≤ (ir.value v).size)) ||
       (ir.needleExpr m.pred m.needle).beq (ir.macTop st))
 
 /-- **A late member of a mixed group reads the quotient of the one-digit tail of `st`**, as a check at table `t`. -/
-def lateMemberOneAtB (st : MacSite) (t : ℕ) (m : Member) : Bool :=
-  decide (ir.chalField (ir.alphaOf t) = ir.domainField (ir.siteDom st)) &&
+def lateMemberOneAtB (st : ir.MacSite) (t : ℕ) (m : Member) : Bool :=
+  decide (ir.chalField (ir.alphaOf t) = ir.domainField (st.dom)) &&
     decide (m.first + m.count ≤ (ir.macUnitsAt st).width) &&
     (ir.needleExpr m.pred m.needle).beq (ir.macTailParts st).real.quotExpr
 
 /-- **The bound on the honest quotient of the one-digit tail of `st`**. -/
-def macQuotMax (st : MacSite) : ℕ := (1 + (ir.macUnitsAt st).chunks * ir.macConvMaxAt st) / 2
+def macQuotMax (st : ir.MacSite) : ℕ := (1 + (ir.macUnitsAt st).chunks * ir.macConvMaxAt st) / 2
 
 /-- **The bound on the honest top digit of the digit tail of `st`**. -/
-def macTopMax (st : MacSite) : ℕ :=
+def macTopMax (st : ir.MacSite) : ℕ :=
   (1 + (ir.macUnitsAt st).chunks * ir.macConvMaxAt st) / 2 / (ir.macTailParts st).real.radix
 
 end Honest

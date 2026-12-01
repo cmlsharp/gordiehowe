@@ -23,7 +23,7 @@ namespace GordieHowe.RealizedProgram
 
 open Export
 
-variable {ir : RealizedProgram} {I : Interp} {P : Plan} {orng : List (ℕ × ℕ)}
+variable {ir : RealizedProgram} {I : Interp} {P : ProofParams} {orng : List (ℕ × ℕ)}
   {L : List (ℕ × String)} {S : Structure} {G : Gens} {D : CDerivations} {sr : List (ℕ × ℕ)}
 
 /-- **The ready data of a generated program's honest strategy**, from its generated facts by name

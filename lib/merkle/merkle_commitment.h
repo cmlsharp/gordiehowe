@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks
+// Modified 2026 by Chad Sharp and Paul Grubbs: Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, a commitment's salt length (at most the nonce's)
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_MERKLE_MERKLE_COMMITMENT_H_
 #define PRIVACY_PROOFS_ZK_LIB_MERKLE_MERKLE_COMMITMENT_H_
@@ -26,24 +26,30 @@
 #include "merkle/merkle_tree.h"
 #include "random/random.h"
 #include "util/crypto.h"
+#include "util/panic.h"
 #include "util/parallel.h"
 
 namespace proofs {
 
-// A leaf nonce of 2k bytes, twice the digest length k = Hash::kDigestSize
-// (64 bytes with SHA-256, 96 with SHA-384), drawn from the prover's RNG.
+// A leaf nonce (salt), drawn from the prover's RNG: by default 2k bytes,
+// twice the digest length k = Hash::kDigestSize (64 bytes with SHA-256, 96
+// with SHA-384), kLength. A commitment may take a shorter salt
+// (BasicMerkleCommitment and BasicMerkleCommitmentVerifier, SALT_LEN at
+// most kLength): the first SALT_LEN bytes are then the nonce, and the rest
+// are zero and unread.
 template <class Hash = UpstreamHash>
 struct BasicMerkleNonce {
   static constexpr size_t kLength = 2 * Hash::kDigestSize;
   uint8_t bytes[kLength];
 };
 
-// Open the hash of a leaf: kMerkleLeafTag || nonce, followed by the leaf's
-// column bytes (updhash).
+// Open the hash of a leaf: kMerkleLeafTag || the nonce's first SALT_LEN
+// bytes, followed by the leaf's column bytes (updhash).
 template <class Hash>
-void merkle_leaf_begin(Hash &sha, const BasicMerkleNonce<Hash> &nonce) {
+void merkle_leaf_begin(Hash &sha, const BasicMerkleNonce<Hash> &nonce,
+                       size_t salt_len = BasicMerkleNonce<Hash>::kLength) {
   sha.Update(&kMerkleLeafTag, 1);
-  sha.Update(nonce.bytes, BasicMerkleNonce<Hash>::kLength);
+  sha.Update(nonce.bytes, salt_len);
 }
 
 template <class Hash = UpstreamHash>
@@ -64,18 +70,26 @@ class BasicMerkleCommitment {
   using MerkleNonce = BasicMerkleNonce<Hash>;
 
  public:
-  explicit BasicMerkleCommitment(size_t n) : n_(n), mt_(n), nonce_(n) {}
+  explicit BasicMerkleCommitment(size_t n,
+                                 size_t salt_len = MerkleNonce::kLength)
+      : n_(n), salt_len_(salt_len), mt_(n), nonce_(n) {
+    check(salt_len >= 1 && salt_len <= MerkleNonce::kLength,
+          "Merkle commitment: the salt length");
+  }
 
   Digest commit(const std::function<void(size_t, Hash &)> &updhash,
                 RandomEngine &rng) {
     // The nonces in leaf order (the RNG's order), then the leaves in
     // parallel chunks (util/parallel.h).
-    for (size_t i = 0; i < n_; ++i)
-      rng.bytes(nonce_[i].bytes, MerkleNonce::kLength);
+    for (size_t i = 0; i < n_; ++i) {
+      rng.bytes(nonce_[i].bytes, salt_len_);
+      std::memset(nonce_[i].bytes + salt_len_, 0,
+                  MerkleNonce::kLength - salt_len_);
+    }
     parallel::for_each(n_, parallel::grain_for(n_, parallel::kChunks),
                        [&](size_t i) {
       Hash sha;
-      merkle_leaf_begin(sha, nonce_[i]);
+      merkle_leaf_begin(sha, nonce_[i], salt_len_);
       updhash(i, sha);
 
       Digest dig;
@@ -98,6 +112,7 @@ class BasicMerkleCommitment {
 
  private:
   size_t n_;
+  size_t salt_len_;
   BasicMerkleTree<Hash> mt_;
   std::vector<MerkleNonce> nonce_;
 };
@@ -111,13 +126,16 @@ class BasicMerkleCommitmentVerifier {
   static bool verify(size_t n, const Digest &root,
                      const BasicMerkleProof<Hash> &proof,
                      const size_t pos[/*nreq*/], size_t nreq,
-                     const std::function<void(size_t, Hash &)> &updhash) {
+                     const std::function<void(size_t, Hash &)> &updhash,
+                     size_t salt_len = BasicMerkleNonce<Hash>::kLength) {
+    if (salt_len < 1 || salt_len > BasicMerkleNonce<Hash>::kLength)
+      return false;
     // Assemble the expected leaf values
     std::vector<Digest> leaves(nreq);
     parallel::for_each(nreq, parallel::grain_for(nreq, parallel::kChunks),
                        [&](size_t r) {
       Hash sha;
-      merkle_leaf_begin(sha, proof.nonce[r]);
+      merkle_leaf_begin(sha, proof.nonce[r], salt_len);
       updhash(r, sha);
       sha.DigestData(leaves[r].data);
     });

@@ -73,20 +73,22 @@ def HistogramsCount (e : ir.Env I) : Prop :=
       ir.honestCounts (ir.reader e) t g
 
 /-- **The MACs' honest values** in the environment `e` (compiler/mac.h; obligations of the honest
-prover): for every cross-field `equal` whose H half the compiler states by its own circuit, the tag is
-the honest tag at the key (`MacTagAt`: `U = Σ_c β^(c+1) · chunk_c(X_H)` where `x`'s domain hosts the
-MAC, `U = Σ_c β^(c+1) · chunk_c(X_A)` where no domain does); for every cross-field `equal`, each
+prover): for every cross-field `equal` naming no H predicate, the tag is
+the MAC's tag generator at its tail and the key vector (`tagGen` at `macKeyVec`: `U = Σ_c r_c · chunk_c(X_H)` where
+`x`'s domain hosts the MAC, `U = Σ_c r_c · chunk_c(X_A)` where no domain does); for every
+cross-field `equal`, each
 blind is the polynomial-basis bits of the tag's pad (`padCopy pad polynomialBits`): its coordinate
 `i` is `1` when bit `i` of the pad's integer reading is set, `0` otherwise. A hosted tag gives the
 realized program's H half; the blinds make the MAC's tails hold with the
 tag, which the honest strategy states among the program's predicates (`HonestStrategy.sat`). -/
 structure MacsHonest (e : ir.Env I) : Prop where
   /-- The tag of every MAC is its honest tag at its key. -/
-  tag : ∀ p ∈ ir.predicates, ∀ dx x dy y k real, p.body = .cross dx x dy y k real →
-    real.hPredicate = none → ir.MacTagAt (ir.reader e) dx x real (castElt (e.chal real.key 0))
+  tag : ∀ p ∈ ir.predicates, ∀ c : CrossPred, p.body = .cross c → c.real.namesH = false →
+      (castElt (ir.reader e c.real.tag 0) : (I c.real.macField).K) =
+        ir.tagGen (ir.reader e) c.dx c.x c.real c.real.tail (ir.macKeyVec e c.real)
   /-- The blinds of every MAC are the polynomial-basis bits of its tag's pad. -/
-  blind : ∀ p ∈ ir.predicates, ∀ dx x dy y k real, p.body = .cross dx x dy y k real →
-    ∀ b ∈ real.blind.toList ++ real.blindX.toList, ∀ i < real.width,
+  blind : ∀ p ∈ ir.predicates, ∀ dx x dy y k real, p.body = .cross ⟨dx, x, dy, y, k, real⟩ →
+    ∀ b ∈ real.tail.blinds, ∀ i < real.width,
       ir.reader e b i =
         if ((I (ir.valueField real.tag)).toNat (e.asg.pad real.tag 0)).testBit i then 1 else 0
 

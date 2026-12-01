@@ -541,7 +541,7 @@ theorem evalE_memberLhs (e : program.Env I)
   haveI := selectField_shape (program := program) (I := I)
   obtain ⟨t, hm⟩ := FalconRingMember.member (program := program)
   obtain ⟨T, F, tg, hbody, hT, hF⟩ :=
-    RealizedProgram.TableShape.bodyOk_spec (RealizedProgram.TableSelect.bodyOk (program := program))
+    RealizedProgram.TableCopy.bodyOk_spec (RealizedProgram.TableSelect.bodyOk (program := program))
   rw [(FalconRingSelect.ids (program := program)).2.1, hm] at hbody
   have hL := (RealizedProgram.PredBody.equal.inj hbody).2.1
   obtain ⟨hrec, -, hmap, -⟩ := FalconRingMember.table (program := program)

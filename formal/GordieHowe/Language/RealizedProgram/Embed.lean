@@ -856,6 +856,7 @@ theorem eqUpTo_pullEnv (hE : ir.Embedding ir' σ V R)
     split_ifs with hvV
     · rw [h.late (σ.val v) (by rw [(hE.vals v hvV).2.2.2.2.2.1, hph]; exact hv)]
     · rfl
+  ranges _ _ _ := rfl
 
 end
 
@@ -1036,7 +1037,7 @@ theorem Renaming.kind?_congr {σ σ' : Renaming} {k : Kind}
   | bits w s => simp only [Renaming.kind?, hb w s rfl]
   | padCopy v m => simp only [Renaming.kind?, hp v m rfl]
   | bound e => simp only [Renaming.kind?, he e rfl]
-  | priv | constant _ | late | message _ => rfl
+  | priv | constant _ | late | message _ | rangeMessage _ => rfl
   | pub d =>
     cases d with
     | input | expr _ => rfl
@@ -1081,20 +1082,26 @@ theorem EmbedData.Agrees.chal_eq (ha : d.Agrees σ) {j : ℕ} (h : j < d.chals.l
     d.renaming.chal j = σ.chal j := by
   rw [EmbedData.renaming_chal, ha.chal j h]
 
-/-- **The data's renaming, with the challenges past its list following the list's largest
-image**: challenge `j` below the list's length is its listed image, and challenge
-`chals.length + i` is `m + 1 + i`, `m` the largest listed image. `EmbedData.renaming` leaves a
-challenge past the list in place, which may coincide with a listed image or precede one; here the
-renamed challenges keep their order and stay distinct wherever the list increases strictly
-(`EmbedData.renamingAfter_chal_strictMono`). Both matter for the larger program's environments
-read as the smaller one's (`pullEnv`): in order, so that environments agreeing up to a renamed
-challenge agree, so read, up to the challenge itself (`eqUpTo_pullEnv`); distinct, so that
-sampling a renamed challenge samples the smaller program's challenge
-(`probUniform_pullEnv_setChal`). It agrees with the data (`EmbedData.agrees_renamingAfter`). -/
-def EmbedData.renamingAfter (d : EmbedData) : Renaming :=
+/-- **The data's renaming, with the challenges past its list placed from `n` on**: challenge `j`
+below the list's length is its listed image, and challenge `chals.length + i` is `n + i`.
+`EmbedData.renaming` leaves a challenge past the list in place, which may coincide with a listed
+image or precede one; here, for `n` past every listed image, the renamed challenges keep their order
+and stay distinct wherever the list increases strictly (`EmbedData.renamingFrom_chal_strictMono`).
+Both matter for the larger program's environments read as the smaller one's (`pullEnv`): in order,
+so that environments agreeing up to a renamed challenge agree, so read, up to the challenge itself
+(`eqUpTo_pullEnv`); distinct, so that sampling a renamed challenge samples the smaller program's
+challenge (`probUniform_pullEnv_setChal`). For `n` past the larger program's challenges, a challenge
+past the list is a challenge of neither program, so the renaming keeps every challenge's phase
+(`EmbedData.Holds.chalPhase_renamingFrom`). It agrees with the data
+(`EmbedData.agrees_renamingFrom`). -/
+def EmbedData.renamingFrom (d : EmbedData) (n : ℕ) : Renaming :=
   ⟨d.renaming.val, d.renaming.ref, fun j =>
-    if j < d.chals.length then d.chals.getD j j
-    else j - d.chals.length + (d.chals.foldr max 0 + 1)⟩
+    if j < d.chals.length then d.chals.getD j j else j - d.chals.length + n⟩
+
+/-- **The data's renaming, with the challenges past its list following the list's largest
+image** (`EmbedData.renamingFrom` one past the largest listed image). -/
+def EmbedData.renamingAfter (d : EmbedData) : Renaming :=
+  d.renamingFrom (d.chals.foldr max 0 + 1)
 
 theorem EmbedData.renamingAfter_val (v : ℕ) : d.renamingAfter.val v = d.vals.getD v v :=
   EmbedData.renaming_val (d := d) v
@@ -1102,11 +1109,23 @@ theorem EmbedData.renamingAfter_val (v : ℕ) : d.renamingAfter.val v = d.vals.g
 theorem EmbedData.renamingAfter_ref (k : ℕ) : d.renamingAfter.ref k = d.refs.getD k k :=
   EmbedData.renaming_ref (d := d) k
 
-/-- `renamingAfter` agrees with the data. -/
-theorem EmbedData.agrees_renamingAfter (d : EmbedData) : d.Agrees d.renamingAfter where
+theorem EmbedData.renamingFrom_chal_of_lt (n : ℕ) {j : ℕ} (h : j < d.chals.length) :
+    (d.renamingFrom n).chal j = d.chals.getD j j :=
+  if_pos h
+
+theorem EmbedData.renamingFrom_chal_of_ge (n : ℕ) {j : ℕ} (h : d.chals.length ≤ j) :
+    (d.renamingFrom n).chal j = j - d.chals.length + n :=
+  if_neg (Nat.not_lt.2 h)
+
+/-- `renamingFrom` agrees with the data. -/
+theorem EmbedData.agrees_renamingFrom (d : EmbedData) (n : ℕ) : d.Agrees (d.renamingFrom n) where
   val v _ := EmbedData.renaming_val (d := d) v
   ref k _ := EmbedData.renaming_ref (d := d) k
   chal _ h := if_pos h
+
+/-- `renamingAfter` agrees with the data. -/
+theorem EmbedData.agrees_renamingAfter (d : EmbedData) : d.Agrees d.renamingAfter :=
+  d.agrees_renamingFrom _
 
 theorem EmbedData.le_foldr_max : ∀ {l : List ℕ} {x : ℕ}, x ∈ l → x ≤ l.foldr max 0
   | a :: l, x, h => by
@@ -1114,16 +1133,14 @@ theorem EmbedData.le_foldr_max : ∀ {l : List ℕ} {x : ℕ}, x ∈ l → x ≤
     · exact le_max_left _ _
     · exact (EmbedData.le_foldr_max h).trans (le_max_right _ _)
 
-/-- **`renamingAfter`'s challenges keep their order and stay distinct** where the data's list of
-challenge images increases strictly. -/
-theorem EmbedData.renamingAfter_chal_strictMono (h : d.chals.Pairwise (· < ·)) :
-    StrictMono d.renamingAfter.chal := by
+/-- **`renamingFrom`'s challenges keep their order and stay distinct** where the data's list of
+challenge images increases strictly and `n` is past every listed image. -/
+theorem EmbedData.renamingFrom_chal_strictMono (h : d.chals.Pairwise (· < ·)) {n : ℕ}
+    (hn : d.chals.foldr max 0 < n) : StrictMono (d.renamingFrom n).chal := by
   intro a b hab
   have hp := List.pairwise_iff_getElem.1 h
-  change (if a < d.chals.length then d.chals.getD a a
-      else a - d.chals.length + (d.chals.foldr max 0 + 1)) <
-    (if b < d.chals.length then d.chals.getD b b
-      else b - d.chals.length + (d.chals.foldr max 0 + 1))
+  change (if a < d.chals.length then d.chals.getD a a else a - d.chals.length + n) <
+    (if b < d.chals.length then d.chals.getD b b else b - d.chals.length + n)
   by_cases hb : b < d.chals.length
   · have ha : a < d.chals.length := hab.trans hb
     rw [if_pos ha, if_pos hb, List.getD_eq_getElem _ _ ha, List.getD_eq_getElem _ _ hb]
@@ -1135,6 +1152,26 @@ theorem EmbedData.renamingAfter_chal_strictMono (h : d.chals.Pairwise (· < ·))
       omega
     · rw [if_neg ha]
       omega
+
+/-- **`renamingAfter`'s challenges keep their order and stay distinct** where the data's list of
+challenge images increases strictly. -/
+theorem EmbedData.renamingAfter_chal_strictMono (h : d.chals.Pairwise (· < ·)) :
+    StrictMono d.renamingAfter.chal :=
+  EmbedData.renamingFrom_chal_strictMono h (Nat.lt_succ_self _)
+
+/-- **`renamingFrom` keeps every challenge's phase** when `n` is past the larger program's
+challenges: below the list by the check (`EmbedData.Holds.chalPhase`), past it a challenge of
+neither program (both phases the default's). -/
+theorem EmbedData.Holds.chalPhase_renamingFrom {ir' : RealizedProgram} {n : ℕ}
+    (hH : d.Holds ir' (d.renamingFrom n)) (hn : ir'.challenges.length ≤ n) (j : ℕ) :
+    (ir'.challenge ((d.renamingFrom n).chal j)).phase = (d.source.challenge j).phase := by
+  by_cases hj : j < d.chals.length
+  · exact hH.chalPhase j hj
+  · rw [EmbedData.renamingFrom_chal_of_ge n (Nat.not_lt.1 hj)]
+    have h1 : ir'.challenges.length ≤ j - d.chals.length + n := by omega
+    have h2 : d.source.challenges.length ≤ j := by rw [hH.chalCount]; omega
+    simp only [RealizedProgram.challenge, List.getD_eq_getElem?_getD, List.getElem?_eq_none h1,
+      List.getElem?_eq_none h2]
 
 /-- **The inverse of a renaming of values on a list**, as a table: at each image, the value of `V`
 renamed to it (the last listed, where several are). -/

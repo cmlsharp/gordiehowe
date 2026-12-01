@@ -189,8 +189,11 @@ algorithm that runs `𝒜` and then the classical `k`-query expansion `E` on its
 `BCSExpand^h(π)`: the queries, their answers read through `e`, and `𝒜`'s output.
 
 Running time: that of `𝒜`, then `k` classical queries, each input computed by the expansion `E` from
-`𝒜`'s output and the earlier answers; polynomial when `𝒜` and `E` are. This running time is argued
-here, not proved in Lean. -/
+`𝒜`'s output and the earlier answers. `𝒜`'s output function is evaluated at each of the `k`
+expansion steps (`expPerm`), and the output evaluates it again for each of the `k` queries and once
+for `𝒜`'s output, recomputing each query from the earlier answers (`queryAt`); polynomial when `𝒜`
+and `E` are. The bound `t + k` is the result type's. The local computation is argued here, not
+proved in Lean. -/
 noncomputable def expandAdv (e : Y ≃ B) (E : Expansion X B C) (k : ℕ) {t : ℕ}
     (𝒜 : QueryAlg X Y t C) : QueryAlg X Y (t + k) (BaseGame.Tuple X B C k) where
   W := ExpansionRegister (X := X) (Y := Y) k 𝒜.W
@@ -198,6 +201,14 @@ noncomputable def expandAdv (e : Y ≃ B) (E : Expansion X B C) (k : ℕ) {t : �
   norm_init := by rw [norm_embed, 𝒜.norm_init]
   step i := expStep e E k 𝒜 𝒜.out i
   out b := ⟨fun j => queryAt e E k (𝒜.out b.1) b.2.2 j, fun j => e (b.2.2 j), 𝒜.out b.1⟩
+
+/-- **Expanding an algorithm with a relabelled output** is expanding the algorithm with the
+expansion read through the relabelling, its output relabelled: the same registers and steps. -/
+theorem expandAdv_mapOut {C' : Type} (e : Y ≃ B) (E : Expansion X B C) (k : ℕ) {t : ℕ}
+    (𝒜 : QueryAlg X Y t C') (g : C' → C) :
+    expandAdv e E k (𝒜.mapOut g) =
+      (expandAdv e ⟨fun c => E.next (g c)⟩ k 𝒜).mapOut fun o => ⟨o.queries, o.answers, g o.out⟩ :=
+  rfl
 
 namespace ExpandAdv
 

@@ -120,7 +120,12 @@ variable {n : ℕ} {V : OracleView X Y} {t : ℕ} [Fintype X] [DecidableEq X] [I
 /-- **The relayed adversary of the standard multi-user game** for an adversary `A` of the game with
 the combined oracle (`relayMUAdversaryStd` at `stdRejection`): it asks every request of `A` of the
 standard challenger, a ring-signing request `(R, m)` as the ordinary signing request on `bmsg R m`,
-padding with the public-key request of user `i₀`. -/
+padding with the public-key request of user `i₀`.
+
+Running time: that of `relayMUAdversaryStd` (its paragraph) at the rejection `stdRejection B` with
+`K = 1`: `A`'s adversary with each of the `Q` requests asked of the standard challenger. The bound
+`t` is the result type's (`MUAdversary`). The local computation is argued here, not proved in Lean.
+-/
 noncomputable abbrev ringStdToStd (i₀ : Fin n) (A : MUAdversary (SignOracle.ringStd B) n V t)
     (Q : ℕ) : MUAdversary (SignOracle.std B.core) n V t :=
   relayMUAdversaryStd (stdRejection B) 1 n Nat.one_pos i₀ A Q
@@ -141,7 +146,11 @@ omit [Nonempty T.KeyCoins] [Fintype T.Coins] [DecidableEq T.Coins] [Nonempty T.C
 /-- **The relayed adversary of the standard multi-user game** for an adversary `A` of the game with
 the ring-aware oracle (`relayMUAdversary` at `stdRejection`): it asks every request of `A` of the
 standard challenger, a ring-signing request `(R, m)` as the ordinary signing request on `bmsg R m`,
-padding with the public-key request of user `i₀`. -/
+padding with the public-key request of user `i₀`.
+
+Running time: that of `relayMUAdversary` (its paragraph) at the rejection `stdRejection B` with `K =
+1`: `A`'s adversary with each of the `Q` requests asked of the standard challenger. The bound `t` is
+the result type's (`MUAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable abbrev ringToStd (i₀ : Fin n) (A : MUAdversary (SignOracle.ring B) n V t)
     (Q : ℕ) : MUAdversary (SignOracle.std B.core) n V t :=
   relayMUAdversary (stdRejection B) 1 n Nat.one_pos i₀ A Q

@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.ProofSystem.Program.Definition
+public import GordieHoweNative.Language.RealizedProgram.Redraws
 
 @[expose] public section
 
@@ -17,7 +18,10 @@ The errors of the soundness IOP (`GordieHowe.RealizedProgram.ProofSystem.soundIO
   challenge (`GordieHowe.RealizedProgram.chalError`: `0` at a realization challenge, which is no
   round of `Π_P₀`) and the realization step's error at it (`GordieHowe.RealizedProgram.realError`:
   per group at a table's `α`, LogUp's `(N_g + T − 1)/(|F| − tmax)`; per MAC keyed by the challenge,
-  `chunks/(|F| − tmax)`); the per-phase error is `GordieHowe.RealizedProgram.phaseError`, and the
+  `chunks/(|F| − tmax)`; each term squared at a challenge drawn twice); the per-phase error is
+  `GordieHowe.RealizedProgram.phaseError`, within the phase's figure
+  `GordieHowe.RealizedProgram.phaseFigure` (no term for a challenge drawn twice or a redraw, one
+  unit `GordieHowe.RealizedProgram.doubledUnits` per field with a doubled challenge), and the
   lowering's events have probability at most it
   (`GordieHowe.RealizedProgram.ProofSystem.eventBound_lowering`, through
   `GordieHowe.RealizedProgram.sum_chalPhase_eq`: the challenge rounds of `Π_P₀` of phase `k + 1` are
@@ -42,92 +46,59 @@ variable (ir : RealizedProgram) (I : Interp)
 
 /-! ## The per-phase errors -/
 
-/-- **`Π_P₀`'s round error at challenge `j`**: `ε` at the challenge round of `j`
-(`RealizedProgram.chalIdx`), `0` for a challenge that is not a round of `Π_P₀` (a realization challenge,
-or a challenge of no phase). -/
-def chalError (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) (j : ℕ) : ℝ≥0 :=
-  if h : ir.IsSourceChal j then ε (chalIdx (I := I) h) else 0
-
 /-- **The error of phase `k + 1`**: the sum over its challenges of `Π_P₀`'s round error at the
 challenge and the realization step's error at it. -/
 noncomputable def phaseError (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) (k : Fin ir.phases) : ℝ≥0 :=
   ∑ jj : ir.ChalAt k, (ir.chalError I ε jj.1 + ir.realError I jj.1)
 
+/-- **The units of phase `k + 1`**: the sum of `1/|K|` over the fields with a doubled challenge in
+the phase. -/
+noncomputable def doubledUnits (k : ℕ) : ℝ≥0 :=
+  ((FigCheck.doubledFields ir k).map fun f => (1 : ℝ≥0) / Fintype.card (I f).K).sum
+
+/-- **The figure of phase `k + 1`**: the sum over its challenges drawn once of `Π_P₀`'s round
+error and the realization step's error (no term for a doubled challenge or a redraw,
+`FigCheck.inRedrawPairN`), and one unit per field with a doubled challenge in the phase
+(`doubledUnits`). A phase is one verifier move of the model that covers the challenges of every
+field, so the figure sums over fields. Without redraws it is `phaseError` (`phaseFigure_of_nil`). -/
+noncomputable def phaseFigure (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) (k : Fin ir.phases) :
+    ℝ≥0 :=
+  ∑ jj : ir.ChalAt k, (if FigCheck.inRedrawPairN ir jj.1 = true then 0
+    else ir.chalError I ε jj.1 + ir.realError I jj.1) + ir.doubledUnits I k
+
 variable {ir I}
 
-/-- **The phase of the challenge round of source challenge `j`** is `j`'s phase. -/
-theorem chalPhase_chalIdx {j : ℕ} (hj : ir.IsSourceChal j) :
-    ir.chalPhase I (chalIdx (I := I) hj) = (ir.challenge j).phase := by
-  unfold chalPhase
-  rw [show ir.rounds.get (chalIdx (I := I) hj).1 = .chal j from ir.get_pos _]
+/-- **Without redraws, no phase has a unit.** -/
+theorem doubledUnits_of_nil (h : ir.redraws = []) (k : ℕ) : ir.doubledUnits I k = 0 := by
+  simp [doubledUnits, FigCheck.doubledFields, redrawOf, h]
 
-/-- **`Π_P₀`'s round error vanishes off its challenges.** -/
-theorem chalError_of_not {ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0} {j : ℕ}
-    (hj : ¬ ir.IsSourceChal j) : ir.chalError I ε j = 0 :=
-  dif_neg hj
-
-/-- **The challenge rounds of `Π_P₀` of phase `k + 1` are the phase's source challenges**: the sum
-of `ε` over them is the sum of `chalError ε` over the phase's challenges (`0` at the realization
-challenges). -/
-theorem sum_chalPhase_eq (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) (k : Fin ir.phases) :
-    ∑ i ∈ Finset.univ.filter (fun i : (ir.sourceSpec I).ChallengeIdx => ir.chalPhase I i = k + 1),
-      ε i = ∑ jj : ir.ChalAt k, ir.chalError I ε jj.1 := by
-  classical
-  rw [← Finset.sum_filter_of_ne (p := fun jj : ir.ChalAt k => ir.IsSourceChal jj.1)
-    fun jj _ h => by_contra fun hj => h (chalError_of_not hj)]
-  symm
-  refine Finset.sum_bij (fun jj hjj => chalIdx (I := I) (Finset.mem_filter.1 hjj).2) ?_ ?_ ?_ ?_
-  · intro jj hjj
-    simp only [Finset.mem_filter, Finset.mem_univ, true_and]
-    rw [chalPhase_chalIdx]
-    exact jj.2
-  · intro a ha b hb hab
-    have hpos : ir.pos (.chal a.1) = ir.pos (.chal b.1) :=
-      congrArg (fun i : (ir.sourceSpec I).ChallengeIdx => (i.1 : ℕ)) hab
-    have := ir.pos_injective (ir.chal_mem_rounds.2 (Finset.mem_filter.1 ha).2)
-      (ir.chal_mem_rounds.2 (Finset.mem_filter.1 hb).2) hpos
-    exact Subtype.ext (Fin.ext (Round.chal.inj this))
-  · intro i hi
-    simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hi
-    rcases chal_or_final i with ⟨j, hget, hj⟩ | hget
-    · have hphase : (ir.challenge j).phase = k + 1 := by
-        unfold chalPhase at hi
-        rw [hget] at hi
-        exact hi
-      refine ⟨⟨⟨j, hj.1⟩, hphase⟩, Finset.mem_filter.2 ⟨Finset.mem_univ _, hj⟩, ?_⟩
-      refine Subtype.ext (Fin.ext ?_)
-      change ir.pos (.chal j) = i.1
-      rw [← hget, ir.pos_get]
-    · unfold chalPhase at hi
-      rw [hget] at hi
-      exact absurd hi.symm (Nat.succ_ne_zero _)
-  · intro jj hjj
-    simp only [chalError, (Finset.mem_filter.1 hjj).2, ↓reduceDIte]
+/-- **Without redraws, the figure of a phase is its error.** -/
+theorem phaseFigure_of_nil (h : ir.redraws = []) (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0)
+    (k : Fin ir.phases) : ir.phaseFigure I ε k = ir.phaseError I ε k := by
+  simp [phaseFigure, phaseError, doubledUnits_of_nil h, redrawOf, FigCheck.inRedrawPairN,
+    FigCheck.isRedrawN, h]
 
 end
 
 namespace ProofSystem
 
-variable {P : Export.Plan} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
+variable {P : ProofParams} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
   {W : Type} {rel : Set (ir.Valuation I × W)} {proj : ir.Valuation I → ir.Assignment I → W}
   {S : KnowledgeStateFunction (ir.sourceVerifier I)} {ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0}
 
-open Classical in
 /-- **The events of the soundness theorem's lowering have the phases' errors** (`phaseError`):
 `Π_P₀`'s events at a phase have probability at most the sum of its challenge rounds' errors
-(`eventBound_loweringOfRbr`, `sum_chalPhase_eq`), the realization step's the sum of its challenges'
-`realError` (`eventBound_realizeSource`), the cells lowering none; errors add along the composite
-(`Lowering.eventBound_comp`). -/
-theorem eventBound_lowering
-    (h : RBRKnowledgeSound rel (ir.sourceVerifier I) (ir.sourceExtractor I proj) S ε)
-    (hend : ∀ i, ir.rounds.get i.1 = .final → ε i = 0) :
-    (B.lowering ⟨_, h, hend⟩).EventBound (ir.phaseError I ε) := by
+(`hS.phase`, `eventBound_loweringOfRbr`, `sum_chalPhase_eq`), the realization step's the sum of its
+challenges' `realError` (`eventBound_realizeSource`), the cells lowering none; errors add along the
+composite (`Lowering.eventBound_comp`). -/
+theorem eventBound_lowering (hS : ir.SourceSound I rel proj S ε) :
+    (B.lowering hS.rbr).EventBound (ir.phaseError I ε) := by
   have hc := Lowering.eventBound_comp
-    (Lowering.eventBound_comp (B.eventBound_rbrRanged ⟨_, h, hend⟩
-        (ir.eventBound_loweringOfRbr I B.source proj S h ⟨_, h, hend⟩))
+    (Lowering.eventBound_comp (B.eventBound_rbrRanged hS.rbr
+        (ir.eventBound_loweringOfRbr I B.source proj S hS.phase hS.rbr))
       B.eventBound_realizeSource)
     (B.eventBound_cellsLowering)
-  rw [B.lowering_eq ⟨_, h, hend⟩]
+  rw [B.lowering_eq hS.rbr]
   intro k x b r
   refine (hc k x b r).trans (le_of_eq ?_)
   simp only [Pi.add_apply, Pi.zero_apply, add_zero, phaseError, Finset.sum_add_distrib,
@@ -136,7 +107,7 @@ theorem eventBound_lowering
 /-- **The events of the soundness lowering at `hS` have the phases' errors** (`eventBound_lowering`). -/
 theorem eventBound_soundLowering (hS : ir.SourceSound I rel proj S ε) :
     (B.soundLowering hS).EventBound (ir.phaseError I ε) :=
-  B.eventBound_lowering hS.rbr hS.final_zero
+  B.eventBound_lowering hS
 
 /-- **The soundness of the soundness IOP**: the domain proofs' soundness `BS`, and the phases' errors
 at their challenge rounds (`eventBound_soundLowering`). -/

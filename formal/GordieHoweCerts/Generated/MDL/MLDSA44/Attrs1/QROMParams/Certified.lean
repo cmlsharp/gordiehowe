@@ -36,7 +36,7 @@ theorem interp_eq : interp = data.interp := by
 
 /-- **The proof systems of the program** (`RealizedProgram.ProofSystem`). -/
 abbrev ProofSystems : Type 1 :=
-  Program.program.ProofSystem Plan.plan interp
+  Program.program.ProofSystem Params.params interp
 
 /-- **The executable GKR source parts**, from the sections with compiled code. -/
 def runtimeParts : SourceParts :=

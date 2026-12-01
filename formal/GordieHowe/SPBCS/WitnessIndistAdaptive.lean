@@ -41,7 +41,11 @@ structure BitEncoding (α : Type) where
   /-- Distinct elements have distinct encodings. -/
   encode_injective : Function.Injective encode
 
-namespace WIChoice
+end GordieHowe.SPBCS
+
+namespace GordieHowe.NARG.WIChoice
+
+open GordieHowe.SPBCS (BitEncoding)
 
 variable {X W : Type} (eX : BitEncoding X) (eW : BitEncoding W)
 
@@ -74,7 +78,11 @@ theorem code_injective : Function.Injective (code eX eW) := by
   obtain ⟨h0, h1⟩ := List.append_inj h01 hx
   rw [eX.encode_injective h0, eW.encode_injective h1, eW.encode_injective h2]
 
-end WIChoice
+end GordieHowe.NARG.WIChoice
+
+namespace GordieHowe.SPBCS
+
+open GordieHowe.NARG (WIChoice WIAdversaryOf)
 
 /-- **The bound on the number of choices of encoding length at most `ℓ`**: `(ℓ + 1)^2` for the
 lengths of the statement's and the first witness's encodings, times `2^(ℓ + 1)` for the
@@ -148,6 +156,7 @@ end GordieHowe.SPBCS
 namespace GordieHowe.SPBCS
 
 open GordieHowe.QROM GordieHowe.IOP IOP.SPTerm
+open GordieHowe.NARG (WIChoice WIAdversaryOf wiAdvantageWith wiAdvantageWith_post postHist)
 open scoped ENNReal NNReal
 
 variable {ι : Type} {k kN kS L e : ℕ} {t : SPTerm ι}
@@ -158,23 +167,33 @@ variable {Mg : Merges t} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
   [∀ j i, Nonempty ((P j).Challenge i)] {X W : Type} {M : SPBCS Mg P X k kN kS L e}
 
-variable (M) in
-/-- **An adaptive witness-indistinguishability adversary of encoding length at most `ℓ`** (CY24
-Definition 33.1.1, pp. 426-427, for `Q` proof queries): in round `j` it chooses a statement and
-two witnesses, both valid and of total encoding length at most `ℓ` under `eX` and `eW`, as a
-function of the whole oracle and the earlier proofs. No choice set is fixed in advance. -/
-structure WIAdversaryOfLength (eX : SPBCS.BitEncoding X) (eW : SPBCS.BitEncoding W)
-    (rel : Set (X × W)) (ℓ Q : ℕ) where
+/-- **An adaptive witness-indistinguishability adversary of encoding length at most `ℓ`** with
+proofs in `Proof` (CY24 Definition 33.1.1, pp. 426-427, for `Q` proof queries): in round `j` it
+chooses a statement and two witnesses, both valid and of total encoding length at most `ℓ` under
+`eX` and `eW`, as a function of the whole oracle and the earlier proofs. No choice set is fixed in
+advance. -/
+structure WIAdversaryOfLengthOf (Proof : Type) (eX : SPBCS.BitEncoding X)
+    (eW : SPBCS.BitEncoding W) (rel : Set (X × W)) (ℓ Q : ℕ) where
   /-- The choice of round `j` from the oracle and the earlier proofs. -/
-  choose : (j : Fin Q) → (Query k kN kS L → Out k e) → (Fin j → M.NIProof) → SPBCS.WIChoice X W
+  choose : (j : Fin Q) → (Query k kN kS L → Out k e) → (Fin j → Proof) → NARG.WIChoice X W
   /-- Every choice is admissible and of encoding length at most `ℓ`. -/
   admissible : ∀ j h πs, (choose j h πs).Admissible eX eW rel ℓ
 
+variable (M) in
+/-- **An adaptive witness-indistinguishability adversary of encoding length at most `ℓ`** of the
+composite (`WIAdversaryOfLengthOf` at the composite's proofs). -/
+abbrev WIAdversaryOfLength (eX : SPBCS.BitEncoding X) (eW : SPBCS.BitEncoding W)
+    (rel : Set (X × W)) (ℓ Q : ℕ) : Type :=
+  WIAdversaryOfLengthOf (k := k) (kN := kN) (kS := kS) (L := L) (e := e) M.NIProof eX eW rel ℓ Q
+
 variable {eX : SPBCS.BitEncoding X} {eW : SPBCS.BitEncoding W} {rel : Set (X × W)} {ℓ Q : ℕ}
+  {Proof : Type}
 
 /-- The adversary as one choosing from the admissible choices of length at most `ℓ`. -/
-noncomputable def WIAdversaryOfLength.toWIAdversary (A : M.WIAdversaryOfLength eX eW rel ℓ Q) :
-    M.WIAdversary rel Q where
+noncomputable def WIAdversaryOfLengthOf.toWIAdversary
+    (A : WIAdversaryOfLengthOf (k := k) (kN := kN) (kS := kS) (L := L) (e := e) Proof eX eW rel
+      ℓ Q) :
+    WIAdversaryOf (Query k kN kS L → Out k e) Proof rel Q where
   choices := SPBCS.admissibleChoices eX eW rel ℓ
   admissible _ hc := by
     have hc := (SPBCS.mem_admissibleChoices eX eW rel ℓ).1 hc
@@ -182,8 +201,9 @@ noncomputable def WIAdversaryOfLength.toWIAdversary (A : M.WIAdversaryOfLength e
   choose := A.choose
   choose_mem j h πs := (SPBCS.mem_admissibleChoices eX eW rel ℓ).2 (A.admissible j h πs)
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
-theorem WIAdversaryOfLength.card_choices_le (A : M.WIAdversaryOfLength eX eW rel ℓ Q) :
+theorem WIAdversaryOfLengthOf.card_choices_le
+    (A : WIAdversaryOfLengthOf (k := k) (kN := kN) (kS := kS) (L := L) (e := e) Proof eX eW rel
+      ℓ Q) :
     A.toWIAdversary.choices.card ≤ SPBCS.choiceCount ℓ :=
   SPBCS.card_admissibleChoices_le eX eW rel ℓ
 
@@ -196,21 +216,19 @@ noncomputable def proverProofLaw {B : ℕ} {C : Type}
     (h : Query k kN kS L → Out k e) (x : X) (w : W) : PMF M.NIProof :=
   μ.map fun c => (Pv.toFn.prove h x w c).val
 
-variable (M) in
 /-- **Witness indistinguishability against adaptively chosen statements of encoding length at
 most `ℓ`** (CY24 Definition 33.1.1, pp. 426-427, at unbounded queries, p. 430), with `Q` proof queries,
-at advantage `ε`, of the prover program `Pv`: against every adversary making `Q` proof queries, each
-a statement and two witnesses of `rel` of total encoding length at most `ℓ` chosen as a function of
-the whole oracle and the earlier proofs, every distinguisher of the oracle and the proofs has
-advantage at most `ε` (`SPBCS.wiAdvantageWith` at the proof laws of `Pv` on coins drawn from
-`μ`). -/
-def WitnessIndistinguishableOfLength {B : ℕ} {C : Type}
-    (Pv : NARG.Prover (Query k kN kS L) (Out k e) X W (M.BProof B) C) (μ : PMF C)
-    (eX : SPBCS.BitEncoding X)
+at advantage `ε`, of the proof law `law` (at the oracle, the statement and the witness): against
+every adversary making `Q` proof queries, each a statement and two witnesses of `rel` of total
+encoding length at most `ℓ` chosen as a function of the whole oracle and the earlier proofs, every
+distinguisher of the oracle and the proofs has advantage at most `ε` (`NARG.wiAdvantageWith` at
+`law`). At a prover program `Pv` with coins drawn from `μ`, `law` is `proverProofLaw Pv μ`. -/
+def WitnessIndistinguishableOfLength {Proof : Type}
+    (law : (Query k kN kS L → Out k e) → X → W → PMF Proof) (eX : SPBCS.BitEncoding X)
     (eW : SPBCS.BitEncoding W) (rel : Set (X × W)) (Q ℓ : ℕ) (ε : ℝ) : Prop :=
-  ∀ A : M.WIAdversaryOfLength eX eW rel ℓ Q,
-    ∀ D : (Query k kN kS L → Out k e) → (Fin Q → M.NIProof) → Prop,
-      SPBCS.wiAdvantageWith (M.proverProofLaw Pv μ) A.toWIAdversary D ≤ ε
+  ∀ A : WIAdversaryOfLengthOf (k := k) (kN := kN) (kS := kS) (L := L) (e := e) Proof eX eW rel ℓ Q,
+    ∀ D : (Query k kN kS L → Out k e) → (Fin Q → Proof) → Prop,
+      NARG.wiAdvantageWith law A.toWIAdversary D ≤ ε
 
 /-- **The proof law of the prover `niProver` is the law of the compiled proof** over uniform coins
 (`proofLaw`). -/
@@ -247,8 +265,8 @@ theorem unconditionallyWitnessIndistinguishable [∀ j i, Fintype ((M.comp j).Me
     {pub : X → Pub} {Sim : CausalJointSimulator VE.MV Pub} {δ : ℝ≥0}
     (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) (eX : SPBCS.BitEncoding X)
     (eW : SPBCS.BitEncoding W) (Q ℓ : ℕ) :
-    M.WitnessIndistinguishableOfLength (M.niProver Λ honest E hb) (PMF.uniformOfFintype _) eX eW rel
-      Q ℓ
+    WitnessIndistinguishableOfLength
+      (M.proverProofLaw (M.niProver Λ honest E hb) (PMF.uniformOfFintype _)) eX eW rel Q ℓ
       (Q * M.wiError δ (SPBCS.choiceCount ℓ)) := fun A D => by
   rw [show M.proverProofLaw (M.niProver Λ honest E hb) (PMF.uniformOfFintype _) = fun h x w => proofLaw E Qs h x (honest w)
     from funext fun h => funext fun x => funext fun w => proverProofLaw_niProver Λ VE hb honest h x w]

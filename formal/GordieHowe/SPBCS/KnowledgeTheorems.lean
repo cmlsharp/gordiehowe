@@ -71,6 +71,20 @@ challenge error `maxError ε` and `t` adversary queries (`thm:bcs-main`(2), `err
 noncomputable def ksError (NQ N : ℕ) (ε : ChIdx P t → ℝ≥0) (t' : ℕ) : ℝ≥0∞ :=
   knowledgeError k e (M.kq NQ N) (t' + M.kq NQ N) M.senc.digestsPerInput Mg.nJ (maxError ε)
 
+/-- **The knowledge error in the QROM at the slot constant**: `ksError` with the collision
+coefficient `max 2 T + 1`, `T` the Merkle trees, in place of `max 2 c + nJ + 1`
+(`knowledgeBoundSlot`): `knowledgeError k e kq (t + kq) T 0 (maxError ε)`. -/
+noncomputable def ksErrorSlot (NQ N : ℕ) (ε : ChIdx P t → ℝ≥0) (t' : ℕ) : ℝ≥0∞ :=
+  knowledgeError k e (M.kq NQ N) (t' + M.kq NQ N) (Fintype.card M.TreeSig) 0 (maxError ε)
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)]
+  [DecidableEq X] in
+/-- **The slot knowledge error is at most `ksError`** when the trees are at most the digests of
+one chain input (`h`; `knowledgeError_mono_collision`). -/
+theorem ksErrorSlot_le_ksError (h : Fintype.card M.TreeSig ≤ M.senc.digestsPerInput) (NQ N : ℕ)
+    (ε : ChIdx P t → ℝ≥0) (t' : ℕ) : M.ksErrorSlot NQ N ε t' ≤ M.ksError NQ N ε t' :=
+  knowledgeError_mono_collision (Nat.add_le_add (max_le_max le_rfl h) (Nat.zero_le _))
+
 /-- **The knowledge error in the ROM** at the verifier's query bound `M.kq NQ N` and `t`
 adversary queries (`thm:bcs-main`(2), `errks^C(t)`): `knowledgeErrorROM k (t + kq) c nJ
 (maxError ε)`, which is `(t + kq)(maxError ε + (max(2, c) + nJ + 1)(t + kq)/2^(8k))`. -/

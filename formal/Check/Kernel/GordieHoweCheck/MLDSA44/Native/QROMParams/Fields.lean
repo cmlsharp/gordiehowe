@@ -8,7 +8,7 @@ public import GordieHowe.Language.ProgramCheck
 public import GordieHoweCheck.MLDSA44.Native.QROMParams.AssignmentReads
 
 import all GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Program
-import all GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Plan
+import all GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Params
 @[expose] public section
 
 /-!

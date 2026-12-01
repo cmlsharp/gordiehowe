@@ -36,7 +36,7 @@ open _root_.MLDSA
 variable {k ℓ : ℕ}
 
 /-- The polynomial with coefficients `c ↦ w c`. -/
-noncomputable def polyOf (w : Fin ringDegree → Coeff) : Rq := polyBackend.equivPi.symm w
+def polyOf (w : Fin ringDegree → Coeff) : Rq := polyBackend.equivPi.symm w
 
 theorem polyOf_get (w : Fin ringDegree → Coeff) (c : Fin ringDegree) : (polyOf w).get c = w c := by
   simp only [polyOf, LatticeCrypto.PolyBackend.equivPi_symm_apply]
@@ -92,12 +92,12 @@ def rowEval (w : Fin k × Fin ringDegree → Coeff) (i : Fin k) (j : Fin ringDeg
   ∑ c, w (i, c) * slotRoot j ^ (c : ℕ)
 
 /-- The first coefficient-domain mode of a slot mode: `ξ_{i,c} = ∑_j r_j^c α_i(j)`. -/
-noncomputable def modeFst (μ : Fin k → Fin ringDegree → Coeff × Coeff) :
+def modeFst (μ : Fin k → Fin ringDegree → Coeff × Coeff) :
     Fin k × Fin ringDegree → Coeff :=
   fun ic => (coeffOfSlots slotRoot (μ ic.1) ic.2).1
 
 /-- The second coefficient-domain mode of a slot mode. -/
-noncomputable def modeSnd (μ : Fin k → Fin ringDegree → Coeff × Coeff) :
+def modeSnd (μ : Fin k → Fin ringDegree → Coeff × Coeff) :
     Fin k × Fin ringDegree → Coeff :=
   fun ic => (coeffOfSlots slotRoot (μ ic.1) ic.2).2
 

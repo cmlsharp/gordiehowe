@@ -77,8 +77,10 @@ variable {Out Out' : Type} {m : ℕ} (g : Out → Out') (𝒜 : IAlg A B Req Res
 /-- **The algorithm against the encoded oracle**: its actions with the queries encoded, on the
 replies with the answers decoded and the responses read by `fr`, and its output mapped by `g`.
 
-Running time: that of `𝒜`, with one encoding per query and one decoding per answer. This running
-time is argued here, not proved in Lean. -/
+Running time: that of `𝒜`, with one encoding per query; at each step the whole history is decoded
+again (`hist.map`), so the step after `i` replies makes `i` decodings and a run of `m` steps
+makes at most `m · (m + 1) / 2`, quadratic in `m`. The `m` steps are the result type's. The local
+computation is argued here, not proved in Lean. -/
 def decode : IAlg X Y Req Resp Out' m where
   next hist := Action.encode enc (𝒜.next (hist.map (Reply.decode enc fr)))
   out hist := g (𝒜.out (hist.map (Reply.decode enc fr)))
@@ -283,7 +285,14 @@ variable {t : ℕ}
   (𝒜 : QueryBoundedAdversary A B (QROM.ProofQuery Stmt Wit) (Option Proof') ((A → B) → Bool) t)
 
 /-- **The zero-knowledge adversary against the encoded oracle**: each algorithm decoded
-(`IAlg.decode`), its proofs read by `fp`, its output read at the decoded final oracle. -/
+(`IAlg.decode`), its proofs read by `fp`, its output read at the decoded final oracle.
+
+Running time: at each value of the coins that of `IAlg.decode` of `𝒜`'s algorithm (its
+paragraph): its steps with one encoding per query, the history decoded again at each step (`i`
+decodings and `i` applications of `fp` to the proof responses at the step after `i` replies,
+quadratic in the number of steps), and its output function evaluated on the final oracle composed
+with the decoding. The bound `t` is the result type's. The local computation is argued here, not
+proved in Lean. -/
 def decode : QueryBoundedAdversary X Y (QROM.ProofQuery Stmt Wit) (Option Proof) ((X → Y) → Bool) t where
   steps := 𝒜.steps
   Coins := 𝒜.Coins

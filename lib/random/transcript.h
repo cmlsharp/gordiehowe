@@ -179,8 +179,26 @@ struct TranscriptStats {
   size_t max_point_read = 0;  // most stream bytes read at one point
 };
 
+// A random engine whose stream has a bound: a transcript's challenge point
+// (its stream budget), or a wrapper of one. A sampler by rejection that is
+// handed a RandomEngine asks it through stream_bound_exhausted, and stops
+// drawing when the bound is passed: the proof is then refused or rejected
+// by the party that owns the transcript.
+class BoundedStream {
+ public:
+  virtual ~BoundedStream() = default;
+  // Whether the stream has been read past its bound.
+  virtual bool stream_exhausted() const = 0;
+};
+// Whether RNG is a bounded stream read past its bound; false for an engine
+// without one.
+inline bool stream_bound_exhausted(const RandomEngine &rng) {
+  const auto *b = dynamic_cast<const BoundedStream *>(&rng);
+  return b != nullptr && b->stream_exhausted();
+}
+
 template <class Hash = UpstreamHash>
-class BasicTranscript : public RandomEngine {
+class BasicTranscript : public RandomEngine, public BoundedStream {
   enum { TAG_BSTR = 0, TAG_FIELD_ELEM = 1, TAG_ARRAY = 2, TAG_CHALLENGE = 3 };
 
 public:
@@ -242,6 +260,7 @@ public:
 
   // Whether some challenge point read more than the budget.
   bool exhausted() const { return exhausted_; }
+  bool stream_exhausted() const override { return exhausted_; }
 
   // Whether a challenge point is open: a read since the last write.
   bool point_open() const { return xof_ != nullptr; }
@@ -275,6 +294,9 @@ public:
   // (ligero_transcript.h). Prover and verifier grant the same, so the
   // challenges and the transcript do not change.
   void extend_point_budget(size_t bytes) { point_extra_ += bytes; }
+  // The bytes granted so far to the open challenge point, or to the next one
+  // to open (extend_point_budget).
+  size_t point_grant() const { return point_extra_; }
   // The grant for N field elements of FIELD: four times their bytes, which
   // covers their rejection sampling (each attempt accepts with probability
   // at least 1/2) beyond the budget's own margin.

@@ -78,10 +78,8 @@ theorem charP_field (hI : I.Registered ir) {f : ℕ} (hf : f < ir.fields.length)
 /-- **A domain's field is a field of the program**, for a well-formed program. -/
 theorem domainField_lt (hwf : ir.WellFormed) {d : ℕ} (hd : d < ir.domains.length) :
     ir.domainField d < ir.fields.length := by
-  have hm : ir.domain d ∈ ir.domains := by
-    rw [domain, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hd]
-    exact List.getElem_mem hd
-  exact hwf.domains _ hm
+  have h := hwf.domains _ (List.getElem_mem hd)
+  simpa [domainField, List.getElem?_eq_getElem hd] using h
 
 /-- **A value's field is a field of the program**, for a well-formed program: its domain's, or the
 field it names (`FieldOk`). -/

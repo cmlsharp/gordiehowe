@@ -4,6 +4,8 @@
 module
 
 public import GordieHoweNative.Data
+public import GordieHoweNative.Language.ProofParams
+public import GordieHoweNative.Language.OpeningMatch
 public import GordieHoweNative.Language.PackingDesc
 public import GordieHoweNative.Language.RealizedProgram.WithPlan
 public import GordieHoweNative.Language.RealizedProgram.Structure
@@ -69,26 +71,6 @@ inductive FieldKey where
   | p256
   deriving DecidableEq, Repr, Inhabited
 
-/-- **The opaque-function sets**: the meaning of a program's opaque public values, named by the
-plan. -/
-inductive OpaqueKey where
-  /-- Every opaque value takes no argument: the function is `0`. -/
-  | none
-  /-- `mac.target_bits` (`RealizedProgram.targetBitsFn`). -/
-  | targetBits
-  /-- Falcon's opaque functions (`RealizedProgram.falconOps`). -/
-  | falcon
-  /-- mDL's opaque functions (`RealizedProgram.mdocOps`). -/
-  | mdoc
-  deriving DecidableEq, Repr, Inhabited
-
-/-- **The plan's name of an opaque-function set** (`Export.Plan.opaqueSet`). -/
-@[reducible] def OpaqueKey.name : OpaqueKey → String
-  | .none => "none"
-  | .targetBits => "targetBits"
-  | .falcon => "falcon"
-  | .mdoc => "mdoc"
-
 /-- **The shape of a program's interpretation**: one field for every field identifier (`one`), or
 field `0` and one field for every other identifier (`two`, `Interp.twoField`), with the
 opaque-function set. -/
@@ -117,39 +99,6 @@ literal list and a literal index it reduces at reducible transparency. -/
   | [], _ => 0
   | a :: _, 0 => a
   | _ :: l, n + 1 => nthOr l n
-
-/-- **The keys of the library's Ligero tableaus** (`TableauKey.cert`,
-`GordieHowe/Applications/FieldInterps/Registry.lean`). -/
-inductive TableauKey where
-  | gf128K265R2 | gf128K282R2 | gf128K300R2 | gf256K339R2 | fq20K271 | falconNativeROMA
-  | falconRingNativeROMA | gold2K512R2 | gold4K512 | gold4K512R2 | gold4K1024
-  deriving DecidableEq, Repr, Inhabited
-
-/-- **A tableau's numbers with a weighted Johnson line certificate**: the Ligero numbers
-(`Ligero.Relative.Shape`: rate, opened columns, encoded block length, low-degree-test repetitions,
-privacy positions), the agreement threshold, the exceptional count, and the Johnson certificate
-`(m, B, H)` (`IsJohnsonWeightedCertificate`). The masking is the mask test. -/
-structure JohnsonDesc where
-  rate : Nat
-  nreq : Nat
-  blockEnc : Nat
-  nrep : Nat
-  r : Nat
-  agree : Nat
-  exceptions : Nat
-  m : Nat
-  B : Nat
-  H : Nat
-  deriving DecidableEq, Repr, Inhabited
-
-/-- **A domain's Ligero tableau**: one of the library's, or numbers with a Johnson certificate
-(`TableauDesc.Ok` checks it, `TableauDesc.cert` builds it). -/
-inductive TableauDesc where
-  /-- The library's tableau `k`. -/
-  | library (k : TableauKey)
-  /-- A tableau with a Johnson line certificate. -/
-  | johnson (j : JohnsonDesc)
-  deriving DecidableEq, Repr, Inhabited
 
 /-! ## Small data -/
 
@@ -181,44 +130,45 @@ structure FieldTable where
 @[reducible] def FieldTable.circuitField (t : FieldTable) (c : Nat) : Nat :=
   t.domainField (t.circuitDomain c)
 
-/-- **The figures of a program**, as numerals: the figures (`ProgramFigures`), each domain's
-largest array, largest challenge read and reads besides its first combination, each domain's
-stream grants, the transcript's largest grant, the source challenges'
-error fractions, and whether the transcript grants no extended stream (`defaultLoads`). -/
-structure FiguresData where
-  /-- Whether the program states figures. The program's check (`ProgramData.programOkB`) requires
-  them present at a program with figures and absent at a program certified only for its proof
-  system. -/
-  present : Bool := true
-  /-- The figures. -/
-  figures : ProgramFigures
+/-- **The figure choices of a program**: the configuration's inputs from which the Lean computes
+the figures (`FigCheck.figuresOf`). The round errors' exponent, the Chernoff exponent and point,
+each domain's largest array, largest challenge read, reads besides its first combination and
+stream grants (in domain order), and each challenge's source error fraction (in challenge order;
+`(0, 1)` at a challenge that is no source). -/
+structure FigureChoices where
+  /-- The exponent of the round errors' denominator. -/
+  errorExp : Nat
+  /-- The Chernoff exponent of the loads. -/
+  chernoff : Nat
+  /-- The numerator of the Chernoff point. -/
+  zNum : Nat
+  /-- The denominator of the Chernoff point. -/
+  zDen : Nat
   /-- Each domain's largest array. -/
   maxArray : List Nat
   /-- Each domain's largest challenge read. -/
   maxRead : List Nat
   /-- Each domain's reads besides its first combination. -/
   restRead : List Nat
-  /-- Each domain's stream grants (past the list's end, none). -/
+  /-- Each domain's stream grants. -/
   grants : List ForkGrants
-  /-- The transcript's largest grant. -/
-  grantMax : Nat
-  /-- The error fraction of each source challenge. -/
-  sourceErrors : Nat → Nat × Nat
-  /-- The transcript grants no extended stream. -/
-  defaultLoads : Bool
+  /-- Each challenge's source error fraction. -/
+  sourceErrors : List (Nat × Nat)
+  deriving Inhabited
 
-/-- **No figures**: the figures' data of a program certified for its proof system only
-which no configuration reads. -/
-def FiguresData.none : FiguresData where
-  present := false
-  figures := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
-  maxArray := []
-  maxRead := []
-  restRead := []
-  grants := []
-  grantMax := 0
-  sourceErrors := fun _ => (0, 1)
-  defaultLoads := false
+/-- **Challenge `j`'s source error fraction**: its entry, `(0, 1)` past the list's end. The check
+requires one entry per challenge. -/
+@[expose] def FigureChoices.src (c : FigureChoices) (j : Nat) : Nat × Nat :=
+  c.sourceErrors.getD j (0, 1)
+
+/-- **The figures' data of a program**: the figure choices and the figures, which the Lean
+printer computes from the program's data and the choices (`scripts/print_figures.sh`) and the
+check compares with that computation. -/
+structure FiguresData where
+  /-- The figure choices. -/
+  choices : FigureChoices
+  /-- The figures. -/
+  figures : ProgramFigures
 
 /-- **The computational inputs of a program**: everything its proof system and certified data
 read. The realized program, its plan, the field table, each domain's Ligero tableau descriptor
@@ -227,14 +177,12 @@ and the figures. Every definition the proof system reads is a function of these 
 structure RuntimeInputs where
   /-- The realized program. -/
   program : RealizedProgram
-  /-- The plan. -/
-  plan : Export.Plan
+  /-- The proof's parameters. -/
+  params : ProofParams
   /-- The field table. -/
   fieldTable : FieldTable
-  /-- Each domain's Ligero tableau. -/
-  tableaus : List TableauDesc
-  /-- The figures. -/
-  figures : FiguresData
+  /-- The figures' data; none at a program certified only for its proof system. -/
+  figures : Option FiguresData
 
 /-- **The computational inputs of the honest strategy**: the structure records, the completion
 certificate's generators and derivations, and the honest nodes (the packing nodes known to
@@ -277,9 +225,27 @@ structure ProgramData extends inputs : RuntimeInputs, completion : CompletionInp
   /-- The table selections' certificates (`RealizedProgram.SelCert`, one per `select_row`). -/
   selections : List RealizedProgram.SelCert := []
 
-/-- Domain `i`'s tableau descriptor. -/
-def RuntimeInputs.tableauDesc (r : RuntimeInputs) (i : Nat) : TableauDesc :=
-  r.tableaus.getD i default
+/-- **The figure choices of a program**: its figures' data's; empty choices without figures. -/
+@[expose] def RuntimeInputs.choices (r : RuntimeInputs) : FigureChoices :=
+  match r.figures with
+  | some F => F.choices
+  | none => ⟨0, 0, 0, 1, [], [], [], [], []⟩
+
+/-- **The figures of a program**: its figures' data's; zero figures without figures, at the
+Chernoff point's denominator `1` of the empty choices (`RuntimeInputs.choices`). -/
+@[expose] def RuntimeInputs.figs (r : RuntimeInputs) : ProgramFigures :=
+  match r.figures with
+  | some F => F.figures
+  | none => ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, false, false, .unsealed⟩
+
+/-- **Challenge `j`'s source error fraction** (`FigureChoices.src`). -/
+@[expose] def RuntimeInputs.sourceErrors (r : RuntimeInputs) (j : Nat) : Nat × Nat :=
+  r.choices.src j
+
+/-- **Domain `i`'s tableau descriptor**: the Ligero tableau of its opening parameters; none when
+the parameters have no domain `i` or its opening test is the evaluation test. -/
+def RuntimeInputs.tableauDesc? (r : RuntimeInputs) (i : Nat) : Option TableauDesc :=
+  (r.params.domains[i]?).bind (·.opening.tableau?)
 
 namespace ProgramData
 

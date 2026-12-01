@@ -17,16 +17,22 @@ namespace GordieHowe.MLDSA44.Native.ROMParams.HonestWordFacts
 open RealizedProgram
 open _root_.GordieHowe.Generated.MLDSA44.Native.ROMParams
 open Program (program)
-open _root_.GordieHowe.Generated.MLDSA44.Native.ROMParams.Program (idx0 idx1 idx2 idx5)
 open ShapeFacts
-attribute [local irreducible] Program.idx0 Program.idx1 Program.idx2 Program.idx5
 
 private theorem wordsChecks0 (t : Fin 24) :
-    program.isBitsB (outVal (0 : Fin 10) t) ((outVal (0 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (0 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (0 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (0 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (0 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (0 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (0 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (0 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (0 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (0 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (0 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (0 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (0 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (0 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (0 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2emu_2eblocks_2er0_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2emu_2eblocks_2er0_2evalue_2ewords_header.1 value_h2c_2emu_2eblocks_2er0_2evalue_2ewords_kind,
@@ -150,11 +156,19 @@ private theorem wordsChecks0 (t : Fin 24) :
       valueType_nodeName value_h2c_2emu_2eblocks_2er23_2evalue_2ewords_type.2⟩
 
 private theorem wordsChecks1 (t : Fin 24) :
-    program.isBitsB (outVal (1 : Fin 10) t) ((outVal (1 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (1 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (1 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (1 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (1 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (1 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (1 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (1 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (1 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (1 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (1 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (1 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (1 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (1 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (1 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2ec_5ftilde_2er0_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2ec_5ftilde_2er0_2evalue_2ewords_header.1 value_h2c_2ec_5ftilde_2er0_2evalue_2ewords_kind,
@@ -278,11 +292,19 @@ private theorem wordsChecks1 (t : Fin 24) :
       valueType_nodeName value_h2c_2ec_5ftilde_2er23_2evalue_2ewords_type.2⟩
 
 private theorem wordsChecks2 (t : Fin 24) :
-    program.isBitsB (outVal (2 : Fin 10) t) ((outVal (2 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (2 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (2 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (2 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (2 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (2 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (2 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (2 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (2 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (2 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (2 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (2 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (2 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (2 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (2 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2ec_5ftilde_2er24_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2ec_5ftilde_2er24_2evalue_2ewords_header.1 value_h2c_2ec_5ftilde_2er24_2evalue_2ewords_kind,
@@ -406,11 +428,19 @@ private theorem wordsChecks2 (t : Fin 24) :
       valueType_nodeName value_h2c_2ec_5ftilde_2er47_2evalue_2ewords_type.2⟩
 
 private theorem wordsChecks3 (t : Fin 24) :
-    program.isBitsB (outVal (3 : Fin 10) t) ((outVal (3 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (3 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (3 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (3 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (3 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (3 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (3 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (3 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (3 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (3 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (3 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (3 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (3 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (3 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (3 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2ec_5ftilde_2er48_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2ec_5ftilde_2er48_2evalue_2ewords_header.1 value_h2c_2ec_5ftilde_2er48_2evalue_2ewords_kind,
@@ -534,11 +564,19 @@ private theorem wordsChecks3 (t : Fin 24) :
       valueType_nodeName value_h2c_2ec_5ftilde_2er71_2evalue_2ewords_type.2⟩
 
 private theorem wordsChecks4 (t : Fin 24) :
-    program.isBitsB (outVal (4 : Fin 10) t) ((outVal (4 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (4 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (4 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (4 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (4 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (4 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (4 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (4 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (4 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (4 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (4 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (4 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (4 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (4 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (4 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2ec_5ftilde_2er72_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2ec_5ftilde_2er72_2evalue_2ewords_header.1 value_h2c_2ec_5ftilde_2er72_2evalue_2ewords_kind,
@@ -662,11 +700,19 @@ private theorem wordsChecks4 (t : Fin 24) :
       valueType_nodeName value_h2c_2ec_5ftilde_2er95_2evalue_2ewords_type.2⟩
 
 private theorem wordsChecks5 (t : Fin 24) :
-    program.isBitsB (outVal (5 : Fin 10) t) ((outVal (5 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (5 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (5 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (5 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (5 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (5 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (5 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (5 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (5 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (5 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (5 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (5 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (5 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (5 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (5 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2ec_5ftilde_2er96_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2ec_5ftilde_2er96_2evalue_2ewords_header.1 value_h2c_2ec_5ftilde_2er96_2evalue_2ewords_kind,
@@ -790,11 +836,19 @@ private theorem wordsChecks5 (t : Fin 24) :
       valueType_nodeName value_h2c_2ec_5ftilde_2er119_2evalue_2ewords_type.2⟩
 
 private theorem wordsChecks6 (t : Fin 24) :
-    program.isBitsB (outVal (6 : Fin 10) t) ((outVal (6 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (6 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (6 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (6 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (6 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (6 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (6 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (6 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (6 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (6 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (6 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (6 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (6 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (6 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (6 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2ec_5ftilde_2er120_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2ec_5ftilde_2er120_2evalue_2ewords_header.1 value_h2c_2ec_5ftilde_2er120_2evalue_2ewords_kind,
@@ -918,11 +972,19 @@ private theorem wordsChecks6 (t : Fin 24) :
       valueType_nodeName value_h2c_2ec_5ftilde_2er143_2evalue_2ewords_type.2⟩
 
 private theorem wordsChecks7 (t : Fin 24) :
-    program.isBitsB (outVal (7 : Fin 10) t) ((outVal (7 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (7 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (7 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (7 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (7 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (7 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (7 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (7 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (7 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (7 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (7 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (7 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (7 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (7 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (7 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2ec_5ftilde_2er144_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2ec_5ftilde_2er144_2evalue_2ewords_header.1 value_h2c_2ec_5ftilde_2er144_2evalue_2ewords_kind,
@@ -1046,11 +1108,19 @@ private theorem wordsChecks7 (t : Fin 24) :
       valueType_nodeName value_h2c_2ec_5ftilde_2er167_2evalue_2ewords_type.2⟩
 
 private theorem wordsChecks8 (t : Fin 24) :
-    program.isBitsB (outVal (8 : Fin 10) t) ((outVal (8 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (8 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (8 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (8 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (8 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (8 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (8 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (8 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (8 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (8 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (8 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (8 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (8 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (8 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (8 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2esib_2er0_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2esib_2er0_2evalue_2ewords_header.1 value_h2c_2esib_2er0_2evalue_2ewords_kind,
@@ -1174,11 +1244,19 @@ private theorem wordsChecks8 (t : Fin 24) :
       valueType_nodeName value_h2c_2esib_2er23_2evalue_2ewords_type.2⟩
 
 private theorem wordsChecks9 (t : Fin 24) :
-    program.isBitsB (outVal (9 : Fin 10) t) ((outVal (9 : Fin 10) t - 1)) idx1 = true ∧
-    program.privCellB ((outVal (9 : Fin 10) t - 1)) = true ∧ program.valueField (outVal (9 : Fin 10) t) = 1 ∧
-    program.valueField ((outVal (9 : Fin 10) t - 1)) = 1 ∧ (program.value (outVal (9 : Fin 10) t)).size = 1600 ∧
-    (program.value ((outVal (9 : Fin 10) t - 1))).size = 100 ∧
-    (program.value ((outVal (9 : Fin 10) t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (9 : Fin 10) t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (9 : Fin 10) t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (9 : Fin 10) t) =
+        true ∧ program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (9 : Fin
+        10) t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (9 : Fin 10) t) = 1
+        ∧ (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal (9 : Fin 10)
+        t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (9 : Fin 10) t)).size =
+        100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal (9 : Fin 10)
+        t)).type.nodeName = some "GF(2^16)" := by
   fin_cases t
   · exact ⟨isBitsB_of_kind value_h2c_2esib_2er24_2evalue_kind,
       checked.wellFormed.privCellB_of_kind_priv value_h2c_2esib_2er24_2evalue_2ewords_header.1 value_h2c_2esib_2er24_2evalue_2ewords_kind,
@@ -1303,11 +1381,16 @@ private theorem wordsChecks9 (t : Fin 24) :
 
 /-- The 240 round outputs are bit views of committed words of the stated field, size, and type. -/
 theorem wordsChecks : ∀ p : Fin 10, ∀ t : Fin 24,
-    program.isBitsB (outVal p t) ((outVal p t - 1)) idx1 = true ∧
-    program.privCellB ((outVal p t - 1)) = true ∧ program.valueField (outVal p t) = 1 ∧
-    program.valueField ((outVal p t - 1)) = 1 ∧ (program.value (outVal p t)).size = 1600 ∧
-    (program.value ((outVal p t - 1))).size = 100 ∧
-    (program.value ((outVal p t - 1))).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (Generated.MLDSA44.Native.ROMParams.Names.names.outVal p t)
+        (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal p t)
+        Generated.MLDSA44.Native.ROMParams.Names.names.roundWordsViewIdx = true ∧
+    program.privCellB (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal p t) = true ∧
+        program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.outVal p t) = 1 ∧
+    program.valueField (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal p t) = 1 ∧
+        (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.outVal p t)).size = 1600 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal p t)).size = 100 ∧
+    (program.value (Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal p t)).type.nodeName =
+        some "GF(2^16)" := by
   intro p t
   fin_cases p
   · exact wordsChecks0 t
@@ -1321,47 +1404,25 @@ theorem wordsChecks : ∀ p : Fin 10, ∀ t : Fin 24,
   · exact wordsChecks8 t
   · exact wordsChecks9 t
 
-/-- The identity word map has its stated length and entries. -/
-private theorem idx0_entry : IndexMap.size idx0 = 384 ∧ ∀ i < 384, idx0.entry i = i := by
-  rw [GordieHowe.Generated.MLDSA44.Native.ROMParams.Program.idx0_eq]
-  rw [IndexMap.ofSegs_eq]
-  refine ⟨rfl, ?_⟩
-  intro i hi
-  change IndexMap.entry [(0, 1, 384)] i = i
-  simpa only [Nat.zero_add] using (IndexMap.entry_step_one (s := 0) hi)
-
-/-- The identity word map has its stated length and entries. -/
-theorem idx1_entry : IndexMap.size idx1 = 100 ∧ ∀ i < 100, idx1.entry i = i := by
-  rw [GordieHowe.Generated.MLDSA44.Native.ROMParams.Program.idx1_eq]
-  rw [IndexMap.ofSegs_eq]
-  refine ⟨rfl, ?_⟩
-  intro i hi
-  change IndexMap.entry [(0, 1, 100)] i = i
-  simpa only [Nat.zero_add] using (IndexMap.entry_step_one (s := 0) hi)
-
-/-- The identity word map has its stated length and entries. -/
-private theorem idx2_entry : IndexMap.size idx2 = 32 ∧ ∀ i < 32, idx2.entry i = i := by
-  rw [GordieHowe.Generated.MLDSA44.Native.ROMParams.Program.idx2_eq]
-  rw [IndexMap.ofSegs_eq]
-  refine ⟨rfl, ?_⟩
-  intro i hi
-  change IndexMap.entry [(0, 1, 32)] i = i
-  simpa only [Nat.zero_add] using (IndexMap.entry_step_one (s := 0) hi)
-
-/-- The identity word map has its stated length and entries. -/
-private theorem idx5_entry : IndexMap.size idx5 = 99 ∧ ∀ i < 99, idx5.entry i = i := by
-  rw [GordieHowe.Generated.MLDSA44.Native.ROMParams.Program.idx5_eq]
-  rw [IndexMap.ofSegs_eq]
-  refine ⟨rfl, ?_⟩
-  intro i hi
-  change IndexMap.entry [(0, 1, 99)] i = i
-  simpa only [Nat.zero_add] using (IndexMap.entry_step_one (s := 0) hi)
+/-- An identity index map has its length and entries. -/
+private theorem identity_entry {m : IndexMap} {n : ℕ} (h : m = .ofSegs [.run (0, 1, n)]) :
+    IndexMap.size m = n ∧ ∀ i < n, m.entry i = i := by
+  subst h
+  exact ⟨rfl, fun i hi => (entry_run_one rfl hi).trans (Nat.zero_add i)⟩
 
 /-- The named bit view and its committed word input have the checked metadata. -/
-theorem view121 : program.isBitsB 120 119 idx2 = true ∧ program.privCellB 119 = true ∧
-    program.valueField 120 = 1 ∧ program.valueField 119 = 1 ∧ (program.value 120).size = 512 ∧
-    (program.value 119).size = 32 ∧ (program.value 119).type.nodeName = some "GF(2^16)" ∧
-    RealizedProgram.IndexMap.size idx2 = 32 ∧ ∀ i < 32, idx2.entry i = i :=
+theorem muOut_view : program.isBitsB Generated.MLDSA44.Native.ROMParams.Names.names.muOut
+    Generated.MLDSA44.Native.ROMParams.Names.names.muOutWords
+    Generated.MLDSA44.Native.ROMParams.Names.names.muOutViewIdx = true ∧
+    program.privCellB Generated.MLDSA44.Native.ROMParams.Names.names.muOutWords = true ∧
+        program.valueField Generated.MLDSA44.Native.ROMParams.Names.names.muOut = 1 ∧
+    program.valueField Generated.MLDSA44.Native.ROMParams.Names.names.muOutWords = 1 ∧
+        (program.value Generated.MLDSA44.Native.ROMParams.Names.names.muOut).size = 512 ∧
+    (program.value Generated.MLDSA44.Native.ROMParams.Names.names.muOutWords).size = 32 ∧
+        (program.value Generated.MLDSA44.Native.ROMParams.Names.names.muOutWords).type.nodeName =
+        some "GF(2^16)" ∧
+    RealizedProgram.IndexMap.size Generated.MLDSA44.Native.ROMParams.Names.names.muOutViewIdx = 32 ∧
+        ∀ i < 32, Generated.MLDSA44.Native.ROMParams.Names.names.muOutViewIdx.entry i = i :=
   ⟨isBitsB_of_kind value_h2c_2emu_2eout_kind,
     checked.wellFormed.privCellB_of_kind_priv value_h2c_2emu_2eout_2ewords_header.1 value_h2c_2emu_2eout_2ewords_kind,
     valueShape_field value_h2c_2emu_2eout_header.2,
@@ -1369,13 +1430,22 @@ theorem view121 : program.isBitsB 120 119 idx2 = true ∧ program.privCellB 119 
     valueShape_size value_h2c_2emu_2eout_header.2,
     valueShape_size value_h2c_2emu_2eout_2ewords_header.2,
     valueType_nodeName value_h2c_2emu_2eout_2ewords_type.2,
-    idx2_entry⟩
+    identity_entry rfl⟩
 
 /-- The named bit view and its committed word input have the checked metadata. -/
-theorem view71 : program.isBitsB 70 69 idx0 = true ∧ program.privCellB 69 = true ∧
-    program.valueField 70 = 1 ∧ program.valueField 69 = 1 ∧ (program.value 70).size = 6144 ∧
-    (program.value 69).size = 384 ∧ (program.value 69).type.nodeName = some "GF(2^16)" ∧
-    RealizedProgram.IndexMap.size idx0 = 384 ∧ ∀ i < 384, idx0.entry i = i :=
+theorem w1_view : program.isBitsB Generated.MLDSA44.Native.ROMParams.Names.names.w1
+    Generated.MLDSA44.Native.ROMParams.Names.names.w1Words
+    Generated.MLDSA44.Native.ROMParams.Names.names.w1WordsBitViewIdx = true ∧
+    program.privCellB Generated.MLDSA44.Native.ROMParams.Names.names.w1Words = true ∧
+        program.valueField Generated.MLDSA44.Native.ROMParams.Names.names.w1 = 1 ∧
+    program.valueField Generated.MLDSA44.Native.ROMParams.Names.names.w1Words = 1 ∧ (program.value
+        Generated.MLDSA44.Native.ROMParams.Names.names.w1).size = 6144 ∧
+    (program.value Generated.MLDSA44.Native.ROMParams.Names.names.w1Words).size = 384 ∧
+        (program.value Generated.MLDSA44.Native.ROMParams.Names.names.w1Words).type.nodeName = some
+        "GF(2^16)" ∧
+    RealizedProgram.IndexMap.size Generated.MLDSA44.Native.ROMParams.Names.names.w1WordsBitViewIdx =
+        384 ∧ ∀ i < 384, Generated.MLDSA44.Native.ROMParams.Names.names.w1WordsBitViewIdx.entry i =
+        i :=
   ⟨isBitsB_of_kind value_w1_kind,
     checked.wellFormed.privCellB_of_kind_priv value_w1_2ewords_header.1 value_w1_2ewords_kind,
     valueShape_field value_w1_header.2,
@@ -1383,22 +1453,36 @@ theorem view71 : program.isBitsB 70 69 idx0 = true ∧ program.privCellB 69 = tr
     valueShape_size value_w1_header.2,
     valueShape_size value_w1_2ewords_header.2,
     valueType_nodeName value_w1_2ewords_type.2,
-    idx0_entry⟩
+    identity_entry rfl⟩
 
 /-- The message buffer and flags are checked private cells of the hash field. -/
-theorem priv6869 : program.privCellB 67 = true ∧ program.valueField 67 = 1 ∧
-    program.privCellB 68 = true ∧ program.valueField 68 = 1 :=
+theorem msg_cells : program.privCellB Generated.MLDSA44.Native.ROMParams.Names.names.msg = true ∧
+    program.valueField Generated.MLDSA44.Native.ROMParams.Names.names.msg = 1 ∧
+    program.privCellB Generated.MLDSA44.Native.ROMParams.Names.names.msgInMessage = true ∧
+        program.valueField Generated.MLDSA44.Native.ROMParams.Names.names.msgInMessage = 1 :=
   ⟨checked.wellFormed.privCellB_of_kind_priv value_msg_header.1 value_msg_kind,
     valueShape_field value_msg_header.2,
     checked.wellFormed.privCellB_of_kind_priv value_msg_2ein_5fmessage_header.1 value_msg_2ein_5fmessage_kind,
     valueShape_field value_msg_2ein_5fmessage_header.2⟩
 
 /-- The selection cells and threshold view follow from checked named facts. -/
-theorem sel_cells : program.isBitsB 558 557 idx5 = true ∧ program.privCellB 557 = true ∧
-    program.valueField 558 = 1 ∧ program.valueField 557 = 1 ∧ (program.value 558).size = 1584 ∧
-    (program.value 557).size = 99 ∧ (program.value 557).type.nodeName = some "GF(2^16)" ∧
-    RealizedProgram.IndexMap.size idx5 = 99 ∧ (∀ i < 99, idx5.entry i = i) ∧ program.privCellB 556 = true ∧
-    program.valueField 556 = 1 ∧ (program.value 556).size = 312 :=
+theorem sel_cells : program.isBitsB Generated.MLDSA44.Native.ROMParams.Names.names.selectThreshold
+    Generated.MLDSA44.Native.ROMParams.Names.names.selectThresholdWords
+      Generated.MLDSA44.Native.ROMParams.Names.names.thresholdWordsViewIdx = true ∧
+    program.privCellB Generated.MLDSA44.Native.ROMParams.Names.names.selectThresholdWords = true ∧
+    program.valueField Generated.MLDSA44.Native.ROMParams.Names.names.selectThreshold = 1 ∧
+    program.valueField Generated.MLDSA44.Native.ROMParams.Names.names.selectThresholdWords = 1 ∧
+    (program.value Generated.MLDSA44.Native.ROMParams.Names.names.selectThreshold).size = 1584 ∧
+    (program.value Generated.MLDSA44.Native.ROMParams.Names.names.selectThresholdWords).size = 99 ∧
+    (program.value
+        Generated.MLDSA44.Native.ROMParams.Names.names.selectThresholdWords).type.nodeName = some
+        "GF(2^16)" ∧
+    RealizedProgram.IndexMap.size
+        Generated.MLDSA44.Native.ROMParams.Names.names.thresholdWordsViewIdx = 99 ∧
+    (∀ i < 99, Generated.MLDSA44.Native.ROMParams.Names.names.thresholdWordsViewIdx.entry i = i) ∧
+    program.privCellB Generated.MLDSA44.Native.ROMParams.Names.names.selectJ = true ∧
+        program.valueField Generated.MLDSA44.Native.ROMParams.Names.names.selectJ = 1 ∧
+    (program.value Generated.MLDSA44.Native.ROMParams.Names.names.selectJ).size = 312 :=
   ⟨isBitsB_of_kind value_h2c_2esample_2eselect_2ethreshold_kind,
     checked.wellFormed.privCellB_of_kind_priv value_h2c_2esample_2eselect_2ethreshold_2ewords_header.1 value_h2c_2esample_2eselect_2ethreshold_2ewords_kind,
     valueShape_field value_h2c_2esample_2eselect_2ethreshold_header.2,
@@ -1406,17 +1490,26 @@ theorem sel_cells : program.isBitsB 558 557 idx5 = true ∧ program.privCellB 55
     valueShape_size value_h2c_2esample_2eselect_2ethreshold_header.2,
     valueShape_size value_h2c_2esample_2eselect_2ethreshold_2ewords_header.2,
     valueType_nodeName value_h2c_2esample_2eselect_2ethreshold_2ewords_type.2,
-    idx5_entry.1,
-    idx5_entry.2,
+    (identity_entry rfl).1,
+    (identity_entry rfl).2,
     checked.wellFormed.privCellB_of_kind_priv value_h2c_2esample_2eselect_2ej_header.1 value_h2c_2esample_2eselect_2ej_kind,
     valueShape_field value_h2c_2esample_2eselect_2ej_header.2,
     valueShape_size value_h2c_2esample_2eselect_2ej_header.2⟩
 
 /-- The six named memory-shuffle cells have their checked fields and sizes. -/
-theorem mem_cells : (∀ v ∈ [560, 561, 562, 563, 564, 565], program.privCellB v = true ∧
-    program.valueField v = 1) ∧ (program.value 560).size = 39 ∧ (program.value 561).size = 234 ∧
-    (program.value 562).size = 256 ∧ (program.value 563).size = 256 ∧
-    (program.value 564).size = 39 ∧ (program.value 565).size = 39 := by
+theorem mem_cells : (∀ v ∈ [(Generated.MLDSA44.Native.ROMParams.Names.names.memReadValue : ℕ),
+    Generated.MLDSA44.Native.ROMParams.Names.names.memReadOrigin,
+    Generated.MLDSA44.Native.ROMParams.Names.names.memCEnc,
+      Generated.MLDSA44.Native.ROMParams.Names.names.memFinalOrigin,
+          Generated.MLDSA44.Native.ROMParams.Names.names.memUnit,
+          Generated.MLDSA44.Native.ROMParams.Names.names.memOrigin], program.privCellB v = true ∧
+    program.valueField v = 1) ∧ (program.value
+        Generated.MLDSA44.Native.ROMParams.Names.names.memReadValue).size = 39 ∧
+    (program.value Generated.MLDSA44.Native.ROMParams.Names.names.memReadOrigin).size = 234 ∧
+    (program.value Generated.MLDSA44.Native.ROMParams.Names.names.memCEnc).size = 256 ∧
+    (program.value Generated.MLDSA44.Native.ROMParams.Names.names.memFinalOrigin).size = 256 ∧
+    (program.value Generated.MLDSA44.Native.ROMParams.Names.names.memUnit).size = 39 ∧
+        (program.value Generated.MLDSA44.Native.ROMParams.Names.names.memOrigin).size = 39 := by
   refine ⟨?_, valueShape_size value_h2c_2esample_2emem_2eread_5fvalue_header.2, valueShape_size value_h2c_2esample_2emem_2eread_5forigin_header.2, valueShape_size value_h2c_2esample_2emem_2ec_5fenc_header.2, valueShape_size value_h2c_2esample_2emem_2efinal_5forigin_header.2, valueShape_size value_h2c_2esample_2emem_2eunit_header.2, valueShape_size value_h2c_2esample_2emem_2eorigin_header.2⟩
   intro v hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv

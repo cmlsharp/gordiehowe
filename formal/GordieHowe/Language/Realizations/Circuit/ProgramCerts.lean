@@ -5,6 +5,7 @@ module
 
 public import GordieHowe.Language.Realizations.Circuit.RelComplete
 public import GordieHowe.ProofSystem.Program.FieldModel
+public import GordieHowe.ProofSystem.GKR.SingleHand.CertificateChecks
 
 @[expose] public section
 
@@ -101,6 +102,19 @@ theorem src_S (P : ir.ProgramCerts I parts)
   rw [P.layered_eq c c.2, P.width_eq c c.2, P.consts_eq c c.2]
   rfl
 
+/-- **The certificates' sources have one assertion term per gate**: a passing certificate's header
+checks it (`HeaderFacts.unique`, `uniqueAssertsB_iff`), and the bridge's circuit of such a layered
+circuit has unique assertions in every layer (`allUniqueAssertions_toSource`). -/
+theorem allUniqueAssertions (P : ir.ProgramCerts I parts)
+    {nodes : ∀ c : Fin ir.circuits.length, Sumcheck.Nodes (I (ir.circField c)).K}
+    (c : Fin ir.circuits.length) :
+    SingleHand.AllUniqueAssertions (parts.src ir I nodes c).S.circuit := by
+  have hc := P.ok c c.2
+  simp only [circuitCertB, Bool.and_eq_true] at hc
+  rw [P.src_S c]
+  exact CertificateBridge.allUniqueAssertions_toSource _ _ _ _
+    ((CertificateBridge.uniqueAssertsB_iff _ _).1 (headerFacts_of_headerB hc.1).unique)
+
 /-- **Passing certificates enforce their circuits** (`circuitsEnforce_of_certs` at the
 certificates' sources), uniformly over programs. -/
 theorem circuitsEnforce (P : ir.ProgramCerts I parts) (hM : ir.DerivModel I primeNodes)
@@ -111,14 +125,16 @@ theorem circuitsEnforce (P : ir.ProgramCerts I parts) (hM : ir.DerivModel I prim
     (fun _ => le_rfl) P.src_S
 
 /-- **Passing certificates accept the honest inputs** (`circuitsAccept_of_certs` at the
-certificates' sources), every private block of every circuit lying at private positions. -/
+certificates' sources), every private block of every circuit lying at private positions; every
+source has one assertion term per gate (`allUniqueAssertions`). -/
 theorem circuitsAccept (P : ir.ProgramCerts I parts) (hM : ir.DerivModel I primeNodes)
     (hbd : ∀ w < ir.values.length, ir.BoundOk w) (hL : ∀ c, ir.InputLayoutOk c)
     (hpriv : ∀ c, ∀ b ∈ (ir.circuit c).inputs, b.isPublic = false →
       (ir.circuit c).publicInputs ≤ b.first)
     (nodes : ∀ c : Fin ir.circuits.length, Sumcheck.Nodes (I (ir.circField c)).K) :
     ir.CircuitsAccept I (parts.src ir I nodes) :=
-  ⟨circuitsAccept_of_certs hM hbd hL hpriv P.cd P.ar P.field P.ok (parts.src ir I nodes) P.src_S⟩
+  ⟨circuitsAccept_of_certs hM hbd hL hpriv P.cd P.ar P.field P.ok (parts.src ir I nodes) P.src_S,
+    fun c _ _ _ => P.allUniqueAssertions c⟩
 
 end ProgramCerts
 

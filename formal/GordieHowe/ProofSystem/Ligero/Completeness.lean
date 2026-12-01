@@ -88,11 +88,11 @@ variable [NeZero nrep] (H : HonestTableau (C := C) (P := P) (L := L) hrate nrep)
 
 /-- The polynomials of repetition `j`'s matrix: its ILDT polynomial, then the data
 polynomials. -/
-noncomputable def HonestTableau.ldtRows (j : Fin nrep) : Fin (R + 1) → F[X] :=
+def HonestTableau.ldtRows (j : Fin nrep) : Fin (R + 1) → F[X] :=
   Fin.cons (H.ildt j) H.data
 
 /-- The tableau polynomials: repetition `0`'s (`ILDT_0`, then the data polynomials). -/
-noncomputable def HonestTableau.rows : Fin (R + 1) → F[X] := H.ldtRows 0
+def HonestTableau.rows : Fin (R + 1) → F[X] := H.ldtRows 0
 
 theorem HonestTableau.ldtRows_degree (j : Fin nrep) (row : Fin (R + 1)) :
     (H.ldtRows j row).natDegree < C.k :=
@@ -104,7 +104,7 @@ theorem HonestTableau.rows_degree (row : Fin (R + 1)) : (H.rows row).natDegree <
 theorem HonestTableau.rows_holds : Tableau.Holds C P L H.rows := H.holds
 
 /-- Evaluation of the fixed polynomials on the verifier domain: the encoded rows. -/
-noncomputable def encode : Tableau.Rows F N R nrep :=
+def encode : Tableau.Rows F N R nrep :=
   ⟨fun j col => (H.ildt j).eval (C.D col), fun i col => (H.data i).eval (C.D col)⟩
 
 theorem encode_ldtMatrix (j : Fin nrep) (row : Fin (R + 1)) (col : Fin N) :

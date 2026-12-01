@@ -33,7 +33,7 @@ variable {X Y : Type} {N n : ℕ} {TS : RingTypes} (S : RingScheme X Y N TS) (ke
 /-- **The answer to request number `k`** of the anonymity game at the oracle `H` and the signing
 coins `ω`: for `k < Q` and a valid challenge, the scheme's signature of user `b` with the coins
 `ω k` (or its refusal); `none` otherwise. -/
-noncomputable def anonAns (H : X → Y) (ω : Fin Q → S.SignCoins) (k : ℕ) (c : AnonRequest S n) :
+def anonAns (H : X → Y) (ω : Fin Q → S.SignCoins) (k : ℕ) (c : AnonRequest S n) :
     Option S.Sig :=
   if h : k < Q then
     if c.Valid keys then (S.sign (S.keyGen (keys (c.user b))) c.ring c.msg (ω ⟨k, h⟩)).run H

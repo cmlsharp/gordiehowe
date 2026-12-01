@@ -1419,11 +1419,8 @@ def nodeReadsStep (r : ℕ → List Read) (v : ℕ) : List Read :=
   match (ir.value v).kind with
   | .pub (.expr e) => (ir.exprNodes e).flatMap r
   | .pub (.opaque _ args) => args.flatMap r
-  | .challenge c => [.chal c]
-  | .late => [.late v]
   | .bits w _ => r w
-  | .message u => [.late u]
-  | _ => []
+  | k => k.ownReads v
 
 /-- **The shared expressions' runs with `n` levels**, the recursion the table computes. -/
 def refDegVIter (nv : ℕ → RunVec) : ℕ → ℕ → RunVec
@@ -1470,7 +1467,7 @@ theorem nodeReads_succ (n v : ℕ) : ir.nodeReads (n + 1) v = ir.nodeReadsStep (
 theorem nodeReads_of_priv {v : ℕ} (hk : (ir.value v).kind = .priv) :
     ∀ n, ir.nodeReads n v = []
   | 0 => rfl
-  | n + 1 => by rw [nodeReads_succ, nodeReadsStep, hk]
+  | n + 1 => by rw [nodeReads_succ, nodeReadsStep, hk]; rfl
 
 /-- An opaque public value with no arguments reads no challenges or late values. -/
 theorem nodeReads_of_opaque_nil {v : ℕ} {name : String}
@@ -1483,7 +1480,7 @@ theorem nodeReads_of_opaque_nil {v : ℕ} {name : String}
 theorem nodeReads_of_constant {v : ℕ} {es : List ℕ} (hk : (ir.value v).kind = .constant es) :
     ∀ n, ir.nodeReads n v = []
   | 0 => rfl
-  | n + 1 => by rw [nodeReads_succ, nodeReadsStep, hk]
+  | n + 1 => by rw [nodeReads_succ, nodeReadsStep, hk]; rfl
 
 /-- The values a shared expression without shared references reads are its direct values. -/
 theorem exprNodes_ref_of_refs_nil {k : ℕ} {e : Expr} (hk : k < ir.exprs.length)
@@ -1500,7 +1497,7 @@ theorem value_eq_default {v : ℕ} (hv : ir.values.length ≤ v) : ir.value v = 
 theorem nodeReads_of_bound {v : ℕ} {e : Expr} (hk : (ir.value v).kind = .bound e) :
     ∀ n, ir.nodeReads n v = []
   | 0 => rfl
-  | n + 1 => by rw [nodeReads_succ, nodeReadsStep, hk]
+  | n + 1 => by rw [nodeReads_succ, nodeReadsStep, hk]; rfl
 
 /-- A bit view of a private value reads no challenges or late values, at any fuel. -/
 theorem nodeReads_of_bits_priv {v w : ℕ} {sel : IndexMap} (hk : (ir.value v).kind = .bits w sel)
@@ -1664,7 +1661,7 @@ def lensOkB : PredBody → Bool
   | .equal _ e e' _ => ir.lenOf e == ir.lenOf e'
   | .mem _ _ _ _ => true
   | .mod _ _ e e' _ => ir.lenOf e == ir.lenOf e'
-  | .cross _ x _ y _ _ => ir.lenOf x == ir.lenOf y
+  | .cross ⟨_, x, _, y, _, _⟩ => ir.lenOf x == ir.lenOf y
 
 /-- **`PredOk b`**, through the tables. -/
 def predOkB (b : PredBody) : Bool :=
@@ -1764,7 +1761,7 @@ def bodyAdmittedB (pid : ℕ) : PredBody → Bool
       match real.target with
       | some t => ir.targetAdmitsB pid d e e' t
       | none => true
-  | .cross _ _ _ _ _ _ => true
+  | .cross ⟨_, _, _, _, _, _⟩ => true
 
 /-- **`TargetsAdmit`**, in one pass over the predicates and the circuits. -/
 def targetsB : Bool :=
@@ -1797,7 +1794,7 @@ theorem exprOkB_iff (ho : ir.RefsOrdered) (f : ℕ) (e : Expr) :
 
 theorem kindOkB_iff (ho : ir.RefsOrdered) (v : ℕ) (k : Kind) :
     ir.kindOkB v k = true ↔ ir.KindOk v k := by
-  rcases k with _ | ⟨_ | _ | e⟩ | _ | c | _ | ⟨w, sel⟩ | ⟨u, _⟩ | u | e <;>
+  rcases k with _ | ⟨_ | _ | e⟩ | _ | c | _ | ⟨w, sel⟩ | ⟨u, _⟩ | u | e | r <;>
     simp only [kindOkB, decide_eq_true_eq]
   case pub.expr =>
     simp only [KindOk, PubDefOk, Bool.and_eq_true, exprOkB_iff ho, valueFieldT_eq]
@@ -1811,6 +1808,7 @@ theorem kindOkB_iff (ho : ir.RefsOrdered) (v : ℕ) (k : Kind) :
     simp only [KindOk, Bool.and_eq_true, decide_eq_true_eq, valueT_eq, IndexMap.inRangeNat_eq,
       and_assoc]
   case padCopy => simp only [KindOk, valueT_eq, isLateNode]
+  case rangeMessage => simp only [KindOk, Bool.and_eq_true, decide_eq_true_eq, valueT_eq]
   case message =>
     simp only [KindOk, Bool.and_eq_true, decide_eq_true_eq, valueT_eq, valueFieldT_eq, isLateNode,
       and_assoc]
@@ -1834,7 +1832,8 @@ theorem lensOkB_iff (ho : ir.RefsOrdered) {b : PredBody} (hb : ir.BodyRefsOk b) 
   · rename_i d q e e' real
     rw [lenOf_eq ho (hb (d, e) (by simp [PredBody.exprs])),
       lenOf_eq ho (hb (d, e') (by simp [PredBody.exprs]))]
-  · rename_i dx x dy y k real
+  · rename_i c
+    obtain ⟨dx, x, dy, y, k, real⟩ := c
     rw [lenOf_eq ho (hb (dx, x) (by simp [PredBody.exprs])),
       lenOf_eq ho (hb (dy, y) (by simp [PredBody.exprs]))]
 

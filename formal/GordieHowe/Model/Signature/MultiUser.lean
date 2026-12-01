@@ -150,7 +150,7 @@ variable {N : ℕ} {T : Signature.SchemeTypes} {RMsg : Type} (B : BaseSigner X Y
 /-- **The ring-aware signing oracle**: a request `(R, m)` by the key pair `kp` is answered by `bsign`
 at the first position of `kp.1` in `R` (as `ofBase` signs), and refused when `kp.1` is not in `R`;
 the signature is for the base message `bmsg R m`. -/
-noncomputable def ring [DecidableEq T.PK] : SignOracle B.core where
+def ring [DecidableEq T.PK] : SignOracle B.core where
   SMsg := RingMsg B.PK B.Msg N
   Coins := B.Coins
   q := B.q
@@ -208,7 +208,7 @@ variable {N : ℕ} {T : Signature.SchemeTypes} {RMsg : Type} (B : BaseSigner X Y
 answered by `ssign`, for itself). With it the game is the multi-user game of a user who signs with
 one key both in rings and in the base scheme (the setting of the joint-security game of
 `GordieHowe/Model/RingSignature/Joint.lean`). -/
-noncomputable def ringStd [DecidableEq T.PK] : SignOracle B.core where
+def ringStd [DecidableEq T.PK] : SignOracle B.core where
   SMsg := RingStdMsg B.PK B.Msg B.BMsg N
   Coins := B.Coins
   q := B.q

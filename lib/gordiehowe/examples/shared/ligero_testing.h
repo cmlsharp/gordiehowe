@@ -29,7 +29,15 @@ void expect_ligero_target(const C &c) {
   for (size_t d = 0; d < c.num_domains(); ++d) {
     const DomainPlan p = c.compiled_domain(d).plan();
     const std::string name = c.domain(d).name;
-    const double profile = compiler::target_bits(ligero_target<P>());
+    // At the V2 parameters a domain's target is its application's explicit
+    // number (param_sets.h's ProofFormat), without a fallback.
+    const double profile = P::kFormat.single_hand
+                               ? p.target
+                               : compiler::target_bits(ligero_target<P>());
+    if (P::kFormat.single_hand) {
+      EXPECT_FALSE(p.target_fallback) << name;
+      EXPECT_GT(p.target, 100.0) << name;
+    }
     const double s = p.target_fallback ? p.target : profile;
     EXPECT_EQ(p.target, s) << name;
     if (p.target_fallback) {

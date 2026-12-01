@@ -72,7 +72,12 @@ variable [Fintype O.SMsg] [DecidableEq O.SMsg]
 /-- **The multi-user forger of a family of bridge algorithms** (`coSimMU`): on the public keys
 `pks` it draws `p` from `aux pks`, runs the compressed-oracle simulation of the bridge algorithm
 of the extraction run at `(pks, p)` with its request points sent to the multi-user challenger, and
-outputs `g pks p` of the output and the measured database. -/
+outputs `g pks p` of the output and the measured database.
+
+Running time: that of `coSimMU` (its paragraph) at the bridge algorithms `bridgeAlg` of the
+extraction runs at `(pks, p)`: as many steps, requests and simulated compressed-oracle queries as
+the depth of the absorbed composed run plus `kq`, then `g pks p`. The bound `0` on oracle queries is
+the result type's (`MUAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable def tableForger : MUAdversary O n (OracleView.queriesOnly (Bits m) (BitStr I J)) 0 :=
   coSimMU O e Aux aux
     (fun pks p => ((((A pks p).absorbTab (F pks p) (tab₀ (A pks p))).toTPKindAlg.composeBothOut

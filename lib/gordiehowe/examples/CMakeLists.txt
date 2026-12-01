@@ -17,17 +17,22 @@
 #   keccak/            SHA3-256 preimage (bench/hash_comparisons/ runs it)
 #   shared/            setup and test helpers the applications share
 #
-# The example systems' builders are explicitly instantiated for both
-# parameter sets (instances.h): one static library per system,
-# gordiehowe_example_<system>, of one translation unit per parameter set
-# (<app>/instantiations/<system>_rom.cc and _qrom.cc), so they compile once
-# and in parallel, and a test or bench lists the systems it uses after
-# EXAMPLES. Every other unit that includes instances.h sees the builders as
-# extern templates and compiles none.
+# The example systems' builders are explicitly instantiated for every
+# field profile (instances.h's GORDIEHOWE_EXAMPLE_PROFILES): one static
+# library per system, gordiehowe_example_<system>, of one translation unit
+# per profile (<app>/instantiations/<system>_<suffix>.cc for each suffix
+# below), so they compile once and in parallel, and a test or bench lists
+# the systems it uses after EXAMPLES. Every other unit that includes
+# instances.h sees the builders as extern templates and compiles none. A
+# new profile is a suffix here and a unit per system.
+set(GORDIEHOWE_EXAMPLE_PROFILE_SUFFIXES rom qrom v2 v2q)
 macro(gordiehowe_add_example_system SYS)
-  add_library(gordiehowe_example_${SYS} STATIC
-              ${CMAKE_CURRENT_SOURCE_DIR}/instantiations/${SYS}_rom.cc
-              ${CMAKE_CURRENT_SOURCE_DIR}/instantiations/${SYS}_qrom.cc)
+  set(GH_EXAMPLE_UNITS "")
+  foreach(SUFFIX ${GORDIEHOWE_EXAMPLE_PROFILE_SUFFIXES})
+    list(APPEND GH_EXAMPLE_UNITS
+         ${CMAKE_CURRENT_SOURCE_DIR}/instantiations/${SYS}_${SUFFIX}.cc)
+  endforeach()
+  add_library(gordiehowe_example_${SYS} STATIC ${GH_EXAMPLE_UNITS})
   gordiehowe_use_pch(gordiehowe_example_${SYS})
 endmacro()
 

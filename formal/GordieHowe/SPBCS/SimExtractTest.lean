@@ -16,7 +16,7 @@ The test forms of simulation-sound extractability (paper `thm:bcs-se`(1) and the
 `def:bcs-se` to Unruh's Definition 14 in the paper's Section 6.1.2; Unruh 2017, ePrint 2017/398,
 Definition 14, p. 21, eq. (6)) for the spBCS compiler, from
 `simulation_sound_extractability_game` (`GordieHowe/SPBCS/SimExtract.lean`), with the tests and the
-adversary followed by the test (`SimExtractionAdversary.QTest`, `withTest`, `QFTest`, below).
+adversary followed by the test (`SimExtractionAdversaryOf.QTest`, `withTest`, `QFTest`, below).
 
 - `simulation_sound_extractability_folded`: for tests that query the final oracle, folded into the
   adversary on both sides (`SimulationSoundExtractableFolded`).
@@ -35,10 +35,10 @@ Definition 14, p. 21, eq. (6)), with which the test forms are stated below
 (`simulation_sound_extractability_folded`, `simulation_sound_extractability_query_free`, with
 Unruh's Prove with a query-free test `acceptsQFTest`).
 
-- `SimExtractionAdversary.QTest`, `withTest`, `QTest.okWithTest`: a test of the residual state
+- `SimExtractionAdversaryOf.QTest`, `withTest`, `QTest.okWithTest`: a test of the residual state
   with at most `tTest` queries to the final oracle, and the adversary followed by the test
   (`A^Π`), with `tq + tTest` queries.
-- `SimExtractionAdversary.QFTest`, `QFTest.toQTest`: a query-free test, as a test with no query
+- `SimExtractionAdversaryOf.QFTest`, `QFTest.toQTest`: a query-free test, as a test with no query
   batch.
 -/
 
@@ -54,8 +54,8 @@ section
 variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
   [∀ j i, Nonempty ((P j).Challenge i)] {t : SPTerm ι} {Mg : Merges t} {X : Type}
-  {M : SPBCS Mg P X k kN kS L e} {B : ℕ} [∀ j i, Fintype ((M.comp j).MessageWrite i)]
   {X' : Type} [Fintype X'] [DecidableEq X'] {SC : Type} [Fintype SC] [DecidableEq SC] {tq Q : ℕ}
+  {R Pf : Type} [Fintype R] [DecidableEq R]
 
 /-! ### Tests of the residual state -/
 
@@ -64,7 +64,8 @@ test `Π^{H_final}_{x‖π}`): for each auxiliary value `a`, a test of the resid
 `𝒜.alg a` (`AdaptiveIAlg.QTest`: channels on its registers alternating with batches of queries to
 the final oracle, and an outcome predicate of its measured workspace) making at most `tTest`
 queries. -/
-structure SimExtractionAdversary.QTest (𝒜 : M.SimExtractionAdversary B X' tq Q) (tTest : ℕ) where
+structure SimExtractionAdversaryOf.QTest (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q)
+    (tTest : ℕ) where
   /-- The test at each auxiliary value. -/
   test : (a : 𝒜.Aux) → (𝒜.alg a).QTest
   /-- At most `tTest` queries. -/
@@ -75,9 +76,9 @@ structure SimExtractionAdversary.QTest (𝒜 : M.SimExtractionAdversary B X' tq 
 
 Running time: at each auxiliary value that of `AdaptiveIAlg.withTest`, the adversary followed by
 the test. This running time is argued here, not proved in Lean. -/
-noncomputable def SimExtractionAdversary.withTest {tTest : ℕ}
-    (𝒜 : M.SimExtractionAdversary B X' tq Q) (T : 𝒜.QTest tTest) :
-    M.SimExtractionAdversary B X' (tq + tTest) Q where
+noncomputable def SimExtractionAdversaryOf.withTest {tTest : ℕ}
+    (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q) (T : 𝒜.QTest tTest) :
+    SimExtractionAdversaryOf k kN kS L e X R Pf X' (tq + tTest) Q where
   Aux := 𝒜.Aux
   aux := 𝒜.aux
   sh a := (𝒜.sh a).withTestS (T.test a).batches (T.test a).R
@@ -88,19 +89,22 @@ noncomputable def SimExtractionAdversary.withTest {tTest : ℕ}
 
 /-- **The test's outcome on the workspace of `A^Π`**: its predicate on `A`'s part of the
 workspace (the copy register holds the output). -/
-def SimExtractionAdversary.QTest.okWithTest {tTest : ℕ} {𝒜 : M.SimExtractionAdversary B X' tq Q}
+def SimExtractionAdversaryOf.QTest.okWithTest {tTest : ℕ}
+    {𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q}
     (T : 𝒜.QTest tTest) : (a : (𝒜.withTest T).Aux) → ((𝒜.withTest T).alg a).W → Prop :=
   fun a w => (T.test a).ok w.1
 
 /-- **A query-free test of the residual state** of `𝒜` (Unruh 2017, Definition 14, p. 21, the test
 `Π_{x‖π}`, without oracle queries): at each auxiliary value, a channel on the adversary's registers
 and an outcome predicate of the workspace measured afterwards. -/
-abbrev SimExtractionAdversary.QFTest (𝒜 : M.SimExtractionAdversary B X' tq Q) : Type 1 :=
+abbrev SimExtractionAdversaryOf.QFTest (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q) :
+    Type 1 :=
   (a : 𝒜.Aux) → (𝒜.alg a).QFTest
 
 /-- **A query-free test as a test with no query batch**: `𝒜.withTest T.toQTest` is the adversary
 followed by the test (`A^Π`), with the queries of `𝒜`. -/
-noncomputable def SimExtractionAdversary.QFTest.toQTest {𝒜 : M.SimExtractionAdversary B X' tq Q}
+def SimExtractionAdversaryOf.QFTest.toQTest
+    {𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q}
     (T : 𝒜.QFTest) : 𝒜.QTest 0 where
   test a := (T a).toQTest
   queries_le a := (AdaptiveIAlg.QFTest.queries_toQTest (T a)).le
@@ -123,23 +127,129 @@ variable {M : SPBCS Mg P X k kN kS L e} {B : ℕ} [∀ j i, Fintype ((M.comp j).
   {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) {X' : Type} [Fintype X']
   [DecidableEq X'] {SC : Type} [Fintype SC] [DecidableEq SC] {tq Q : ℕ}
 
+/-! ### The test forms at a claim check -/
+
+section ClaimCheckForms
+
+variable {R Pf : Type} [Fintype R] [DecidableEq R] (cv : ClaimCheck k kN kS L e X Pf)
+
+/-- **The probability that `𝒜` wins Prove against the claim check `cv` and the test accepts**:
+`cv.acceptsTest` of `A^Π`. -/
+noncomputable def ClaimCheck.acceptsQTest {tTest : ℕ} (𝒜 : SimExtractionAdversaryOf k kN kS L e X
+    R Pf X' tq Q)
+    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC)
+    (fx : X' → X) (T : 𝒜.QTest tTest) : ℝ≥0∞ :=
+  cv.acceptsTest (𝒜.withTest T) Psim fx T.okWithTest
+
+variable (M) in
+/-- **The probability that `dbExtract` returns a witness, the statement is fresh and the test
+accepts, with the test inside the simulation against `cv`**: `cv.extractsFreshTest` of `A^Π`. -/
+noncomputable def ClaimCheck.extractsFolded [DecidableEq X] {tTest : ℕ}
+    (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q)
+    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC)
+    (kq : ℕ) (fx : X' → X) {Wit : Type} (rel : Set (X × Wit))
+    (E : CausalExtractor P t X Wit) (T : 𝒜.QTest tTest) : ℝ≥0∞ :=
+  cv.extractsFreshTest M (𝒜.withTest T) Psim kq fx rel E T.okWithTest
+
+variable (M) in
+/-- **Weak simulation-sound extractability for tests that query the oracle, with the test folded
+into the adversary, at the claim check `cv`**: as `SimulationSoundExtractableFolded`, with
+acceptance by `cv`. -/
+def ClaimCheck.SimulationSoundExtractableFolded [DecidableEq X] {Wit : Type}
+    (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit) (kq : ℕ)
+    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X R SC)
+    (ε : ℕ → ℕ → ℝ≥0∞) : Prop :=
+  ∀ (X' : Type) [Fintype X'] [DecidableEq X'] (fx : X' → X) (tq tTest Q : ℕ)
+    (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q) (T : 𝒜.QTest tTest),
+    cv.acceptsQTest 𝒜 (Sim.comap fx) fx T ≤ cv.extractsFolded M 𝒜 (Sim.comap fx) kq fx rel E T +
+      ε (tq + tTest) Q
+
+variable {cv} in
+/-- **The bound over the game's adversaries gives the folded bound** at the same error, applied
+to the adversary followed by the test, with `tq + tTest` queries, at the claim check `cv`. -/
+theorem ClaimCheck.SimulationSoundExtractableFreshGame.toFolded [DecidableEq X] {Wit : Type}
+    {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit} {kq : ℕ}
+    {Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X R SC}
+    {ε : ℕ → ℕ → ℝ≥0∞} (h : cv.SimulationSoundExtractableFreshGame M rel E kq Sim ε) :
+    cv.SimulationSoundExtractableFolded M rel E kq Sim ε := fun X' _ _ fx tq tTest Q 𝒜 T =>
+  h X' fx (tq + tTest) Q (𝒜.withTest T) T.okWithTest
+
+/-- **The event of Prove against the claim check `cv`** on the measured output `o` and the
+challenger's registers `u`, with base oracle `H`: no statement sent to the simulator is the
+statement of `o`, and `cv` accepts `o` under `H` reprogrammed by the simulator's assignments. -/
+def ClaimCheck.WinsAt (fx : X' → X)
+    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC) (Q : ℕ)
+    {shA : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' R} (A : AdaptiveIAlg shA (Claim X
+        Pf))
+    (H : Bits (queryBits k kN kS L) → XOut k e) (o : Claim X Pf)
+    (u : ChallengerRegs (Bits (queryBits k kN kS L)) (XOut k e) X' A.slots
+      (simExtChallenger Psim Q).q (simExtChallenger Psim Q).Coins) : Prop :=
+  (∀ x' ∈ (A.toTPKindAlg.stateAt (simExtChallenger Psim Q) u A.slots).history.map
+      HistoryEntry.request, fx x' ≠ o.stmt) ∧
+    cv.accepts (chainOracle (H.reprogram (A.toTPKindAlg.postAss (simExtChallenger Psim Q) u)))
+      o.stmt o.proof
+
+/-- **Unruh's Prove with a query-free test against the claim check `cv`**: as `acceptsQFTest`,
+with acceptance by `cv` (`ClaimCheck.WinsAt`). -/
+noncomputable def ClaimCheck.acceptsQFTest (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q)
+    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC)
+    (fx : X' → X) (T : 𝒜.QFTest) : ℝ≥0∞ :=
+  ∑' a, 𝒜.aux a * (𝒜.alg a).proveTestProb (T a) (simExtChallenger Psim Q)
+    fun o u H => cv.WinsAt fx Psim Q (𝒜.alg a) H o u
+
+/-- **Test absorption in Prove against the claim check `cv`**: Prove of the adversary followed by
+the query-free test (`A^Π`), reading the recorded outcome, is Unruh's Prove with the test. -/
+theorem ClaimCheck.acceptsQTest_toQTest (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q)
+    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R SC)
+    (fx : X' → X) (T : 𝒜.QFTest) :
+    cv.acceptsQTest 𝒜 Psim fx T.toQTest = cv.acceptsQFTest 𝒜 Psim fx T := by
+  refine tsum_congr fun a => ?_
+  congr 1
+  exact AdaptiveIAlg.proveFoldedProb_eq (T a) (simExtChallenger Psim Q) (outEquiv k e)
+    fun o u H => cv.WinsAt fx Psim Q (𝒜.alg a) H o u
+
+variable (M) in
+/-- **Weak simulation-sound extractability for query-free tests, with Unruh's Prove, at the claim
+check `cv`**: as `SimulationSoundExtractableQueryFree`, with acceptance by `cv`. -/
+def ClaimCheck.SimulationSoundExtractableQueryFree [DecidableEq X] {Wit : Type}
+    (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit) (kq : ℕ)
+    (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X R SC)
+    (ε : ℕ → ℕ → ℝ≥0∞) : Prop :=
+  ∀ (X' : Type) [Fintype X'] [DecidableEq X'] (fx : X' → X) (tq Q : ℕ)
+    (𝒜 : SimExtractionAdversaryOf k kN kS L e X R Pf X' tq Q) (T : 𝒜.QFTest),
+    cv.acceptsQFTest 𝒜 (Sim.comap fx) fx T ≤
+      cv.extractsFolded M 𝒜 (Sim.comap fx) kq fx rel E T.toQTest + ε tq Q
+
+variable {cv} in
+/-- **The folded bound gives the bound for query-free tests** at the same error, at `tTest = 0`,
+at the claim check `cv`. -/
+theorem ClaimCheck.SimulationSoundExtractableFolded.toQueryFree [DecidableEq X] {Wit : Type}
+    {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit} {kq : ℕ}
+    {Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X R SC}
+    {ε : ℕ → ℕ → ℝ≥0∞} (h : cv.SimulationSoundExtractableFolded M rel E kq Sim ε) :
+    cv.SimulationSoundExtractableQueryFree M rel E kq Sim ε := fun X' _ _ fx tq Q 𝒜 T => by
+  rw [← cv.acceptsQTest_toQTest]
+  exact h X' fx tq 0 Q 𝒜 T.toQTest
+
+end ClaimCheckForms
+
 /-! ### Tests that query the oracle, folded into the adversary -/
 
 /-- **The probability that `𝒜` wins Prove of the spBCS compiler and the test accepts** (Unruh
 2017, Definition 14, p. 21, eq. (6), right-hand side, weak variant): `acceptsTest` of `A^Π`. -/
-noncomputable def acceptsQTest {tTest : ℕ} (𝒜 : M.SimExtractionAdversary B X' tq Q)
+noncomputable abbrev acceptsQTest {tTest : ℕ} (𝒜 : M.SimExtractionAdversary B X' tq Q)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
     (fx : X' → X) (T : 𝒜.QTest tTest) : ℝ≥0∞ :=
-  acceptsTest Qs (𝒜.withTest T) Psim fx T.okWithTest
+  (M.claimCheck Qs).acceptsQTest 𝒜 Psim fx T
 
 /-- **The probability that `dbExtract` returns a witness, the statement is fresh and the test
 accepts, with the test inside the simulation**: `extractsFreshTest` of `A^Π`. -/
-noncomputable def extractsFolded [DecidableEq X] {tTest : ℕ}
+noncomputable abbrev extractsFolded [DecidableEq X] {tTest : ℕ}
     (𝒜 : M.SimExtractionAdversary B X' tq Q)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
     (kq : ℕ) (fx : X' → X) {Wit : Type} (rel : Set (X × Wit))
     (E : CausalExtractor P t X Wit) (T : 𝒜.QTest tTest) : ℝ≥0∞ :=
-  extractsFreshTest Qs (𝒜.withTest T) Psim kq fx rel E T.okWithTest
+  (M.claimCheck Qs).extractsFolded M 𝒜 Psim kq fx rel E T
 
 variable (M B) in
 /-- **Weak simulation-sound extractability of the spBCS compiler for tests that query the
@@ -152,14 +262,11 @@ adversary outputs a fresh statement with a proof the spBCS verifier accepts unde
 oracle and the test accepts is at most the probability that `dbExtract` at `E` extracts a witness
 from the simulated run of the adversary followed by the test, the statement is fresh and the test
 accepts, plus `ε (tq + tTest) Q`. -/
-def SimulationSoundExtractableFolded [DecidableEq X] {Wit : Type} (rel : Set (X × Wit))
+abbrev SimulationSoundExtractableFolded [DecidableEq X] {Wit : Type} (rel : Set (X × Wit))
     (E : CausalExtractor P t X Wit) (kq : ℕ)
     (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X (M.Response B) SC)
     (ε : ℕ → ℕ → ℝ≥0∞) : Prop :=
-  ∀ (X' : Type) [Fintype X'] [DecidableEq X'] (fx : X' → X) (tq tTest Q : ℕ)
-    (𝒜 : M.SimExtractionAdversary B X' tq Q) (T : 𝒜.QTest tTest),
-    acceptsQTest Qs 𝒜 (Sim.comap fx) fx T ≤ extractsFolded Qs 𝒜 (Sim.comap fx) kq fx rel E T +
-      ε (tq + tTest) Q
+  (M.claimCheck Qs).SimulationSoundExtractableFolded M rel E kq Sim ε
 
 variable {Qs} in
 /-- **The bound over the game's adversaries gives the folded bound** at the same error, applied
@@ -168,8 +275,8 @@ theorem SimulationSoundExtractableFreshGame.toFolded [DecidableEq X] {Wit : Type
     {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit} {kq : ℕ}
     {Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X (M.Response B) SC}
     {ε : ℕ → ℕ → ℝ≥0∞} (h : M.SimulationSoundExtractableFreshGame B Qs rel E kq Sim ε) :
-    M.SimulationSoundExtractableFolded B Qs rel E kq Sim ε := fun X' _ _ fx tq tTest Q 𝒜 T =>
-  h X' fx (tq + tTest) Q (𝒜.withTest T) T.okWithTest
+    M.SimulationSoundExtractableFolded B Qs rel E kq Sim ε :=
+  ClaimCheck.SimulationSoundExtractableFreshGame.toFolded h
 
 /-! ### Query-free tests: Unruh's Prove -/
 
@@ -177,16 +284,13 @@ theorem SimulationSoundExtractableFreshGame.toFolded [DecidableEq X] {Wit : Type
 challenger's registers `u`, with base oracle `H`: no statement sent to the simulator is the
 statement of `o`, and the spBCS verifier accepts `o` under `H` reprogrammed by the simulator's
 assignments. `Wins` is this event at the registers' output (`wins_iff_winsAt`). -/
-def WinsAt (fx : X' → X)
+abbrev WinsAt (fx : X' → X)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC) (Q : ℕ)
     {shA : AlgShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)} (A : AdaptiveIAlg shA (Claim X M.NIProof))
     (H : Bits (queryBits k kN kS L) → XOut k e) (o : Claim X M.NIProof)
     (u : ChallengerRegs (Bits (queryBits k kN kS L)) (XOut k e) X' A.slots
       (simExtChallenger Psim Q).q (simExtChallenger Psim Q).Coins) : Prop :=
-  (∀ x' ∈ (A.toTPKindAlg.stateAt (simExtChallenger Psim Q) u A.slots).history.map
-      HistoryEntry.request, fx x' ≠ o.stmt) ∧
-    M.Accepts (chainOracle (H.reprogram (A.toTPKindAlg.postAss (simExtChallenger Psim Q) u)))
-      o.stmt o.proof (Qs o.stmt)
+  (M.claimCheck Qs).WinsAt fx Psim Q A H o u
 
 theorem wins_iff_winsAt (fx : X' → X)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC) (Q : ℕ)
@@ -202,22 +306,18 @@ averaged over the auxiliary input, `𝒜` runs against the simulation challenger
 measured; the statement is fresh and the spBCS verifier accepts under the final oracle
 (`WinsAt`); then the test's channel acts on the unmeasured registers and the test accepts on the
 measured workspace (`AdaptiveIAlg.proveTestProb`). -/
-noncomputable def acceptsQFTest (𝒜 : M.SimExtractionAdversary B X' tq Q)
+noncomputable abbrev acceptsQFTest (𝒜 : M.SimExtractionAdversary B X' tq Q)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
     (fx : X' → X) (T : 𝒜.QFTest) : ℝ≥0∞ :=
-  ∑' a, 𝒜.aux a * (𝒜.alg a).proveTestProb (T a) (simExtChallenger Psim Q)
-    fun o u H => WinsAt Qs fx Psim Q (𝒜.alg a) H o u
+  (M.claimCheck Qs).acceptsQFTest 𝒜 Psim fx T
 
 /-- **Test absorption in Prove for the spBCS compiler**: Prove of the adversary followed by
 the query-free test (`A^Π`), reading the recorded outcome, is Unruh's Prove with the test. -/
 theorem acceptsQTest_toQTest (𝒜 : M.SimExtractionAdversary B X' tq Q)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
     (fx : X' → X) (T : 𝒜.QFTest) :
-    acceptsQTest Qs 𝒜 Psim fx T.toQTest = acceptsQFTest Qs 𝒜 Psim fx T := by
-  refine tsum_congr fun a => ?_
-  congr 1
-  exact AdaptiveIAlg.proveFoldedProb_eq (T a) (simExtChallenger Psim Q) (outEquiv k e)
-    fun o u H => WinsAt Qs fx Psim Q (𝒜.alg a) H o u
+    acceptsQTest Qs 𝒜 Psim fx T.toQTest = acceptsQFTest Qs 𝒜 Psim fx T :=
+  (M.claimCheck Qs).acceptsQTest_toQTest 𝒜 Psim fx T
 
 variable (M B) in
 /-- **Weak simulation-sound extractability of the spBCS compiler for query-free tests, with
@@ -228,14 +328,11 @@ queries of its own and at most `Q` simulation queries and every query-free test 
 state, the probability of Unruh's Prove with the test (`acceptsQFTest`) is at most the probability
 that `dbExtract` at `E` extracts a witness from the simulated run of the adversary followed by the
 test, the statement is fresh and the test accepts (`extractsFolded`), plus `ε tq Q`. -/
-def SimulationSoundExtractableQueryFree [DecidableEq X] {Wit : Type} (rel : Set (X × Wit))
+abbrev SimulationSoundExtractableQueryFree [DecidableEq X] {Wit : Type} (rel : Set (X × Wit))
     (E : CausalExtractor P t X Wit) (kq : ℕ)
     (Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X (M.Response B) SC)
     (ε : ℕ → ℕ → ℝ≥0∞) : Prop :=
-  ∀ (X' : Type) [Fintype X'] [DecidableEq X'] (fx : X' → X) (tq Q : ℕ)
-    (𝒜 : M.SimExtractionAdversary B X' tq Q) (T : 𝒜.QFTest),
-    acceptsQFTest Qs 𝒜 (Sim.comap fx) fx T ≤
-      extractsFolded Qs 𝒜 (Sim.comap fx) kq fx rel E T.toQTest + ε tq Q
+  (M.claimCheck Qs).SimulationSoundExtractableQueryFree M rel E kq Sim ε
 
 variable {Qs} in
 /-- **The folded bound gives the bound for query-free tests** at the same error, at `tTest = 0`. -/
@@ -243,9 +340,8 @@ theorem SimulationSoundExtractableFolded.toQueryFree [DecidableEq X] {Wit : Type
     {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit} {kq : ℕ}
     {Sim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X (M.Response B) SC}
     {ε : ℕ → ℕ → ℝ≥0∞} (h : M.SimulationSoundExtractableFolded B Qs rel E kq Sim ε) :
-    M.SimulationSoundExtractableQueryFree B Qs rel E kq Sim ε := fun X' _ _ fx tq Q 𝒜 T => by
-  rw [← acceptsQTest_toQTest]
-  exact h X' fx tq 0 Q 𝒜 T.toQTest
+    M.SimulationSoundExtractableQueryFree B Qs rel E kq Sim ε :=
+  ClaimCheck.SimulationSoundExtractableFolded.toQueryFree h
 
 /-! ### The theorems -/
 

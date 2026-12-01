@@ -31,6 +31,8 @@ operand map (`OperandMap.affine`), as `AffineBatch` is the single relation's:
 `ip` sends `γ` and `ρ` as two verifier moves. The C++ draws them from one challenge point, and the
 program's masked reduction is `ip` with the two moves fused into one
 (`MergedAffineBatchFused.lean`, `fusedIp`, with the bit sumcheck `bitIp`).
+Merged batches are not modelled under the linear terminal: only the product terminal is
+(`Zerocheck/LinearTerminal/AffineBatchLin.lean` has the linear form of one relation).
 -/
 
 namespace GordieHowe.BatchedZerocheck
@@ -140,9 +142,9 @@ structure Sat (e : B.Pad → ι) (Lv : Level K ι V) (p : Pub) (x : ι → K) : 
 
 /-- The batch's round errors: `(np − 1)/|K|` at `γ`, then the batch phase's at degree `D`. -/
 noncomputable abbrev error :
-    (GKR.Schedule.one .V_to_P K ++ spec K B.e B.D B.n B.k).ChallengeIdx → ℝ≥0 :=
+    (IOP.one .V_to_P K ++ spec K B.e B.D B.n B.k).ChallengeIdx → ℝ≥0 :=
   ProtocolSpec.appendError (fun _ => ((B.np - 1 : ℕ) : ℝ≥0) / Fintype.card K)
-    (BatchedZerocheck.error K B.e B.D B.n B.k GKR.Schedule.empty B.w)
+    (BatchedZerocheck.error K B.e B.D B.n B.k IOP.empty B.w)
 
 omit [DecidableEq K] in
 /-- **The batch's total error**: `(np − 1)/|K|`, then `n/|K|`, `D(w − 1)/|K|`, `(D + 1)n/|K|` and
@@ -185,7 +187,7 @@ def sim (e : B.Pad → ι) (Lv : Level K ι V) : (B.ip Pub e Lv).Sim :=
 /-- **The honest merged masked reduction**, on assignments where the batch holds: the merged batch
 stage's (`BatchedZerocheck.mergedMaskedReductionHonest`) through `map_holds_iff`, simulated by
 `sim`. -/
-noncomputable def honest (e : B.Pad → ι) (Lv : Level K ι V) :
+def honest (e : B.Pad → ι) (Lv : Level K ι V) :
     (B.ip Pub e Lv).Honest Lv.view (V → K) (fun p z => B.Holds p z) (B.sim Pub e Lv) :=
   haveI : NeZero B.w := ⟨B.width_ne⟩
   haveI : NeZero B.D := ⟨B.degree_ne⟩
@@ -223,13 +225,13 @@ theorem commits_of (e : B.Pad → ι) (Lv : Level K ι V) (p : Pub) (z : V → K
 /-- The message types of the batch's masked reduction are finite. -/
 instance ip_typeFintype (e : B.Pad → ι) (Lv : Level K ι V) :
     ∀ i, Fintype ((B.ip Pub e Lv).spec.Type i) :=
-  @ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype BatchedZerocheck.spec_typeFintype
+  @ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype BatchedZerocheck.spec_typeFintype
 
 /-- The message types of the batch's masked reduction are nonempty. -/
 instance ip_typeNonempty (e : B.Pad → ι) (Lv : Level K ι V) :
     ∀ i, Nonempty ((B.ip Pub e Lv).spec.Type i) :=
   haveI : Nonempty K := ⟨0⟩
-  @ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty BatchedZerocheck.spec_typeNonempty
+  @ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty BatchedZerocheck.spec_typeNonempty
 
 /-- The batch's simulator is a bijection onto the full transcripts. -/
 theorem honest_simBijective (e : B.Pad → ι) (Lv : Level K ι V) :

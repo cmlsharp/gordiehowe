@@ -62,7 +62,7 @@ and every challenge is read by a reader of the uniform distribution of its type.
 
 namespace GordieHowe.BatchedZerocheck
 
-open GordieHowe.QROM GordieHowe.SPBCS GKR.Schedule
+open GordieHowe.QROM GordieHowe.SPBCS GKR.Schedule IOP
 
 variable {K : Type} [Field K] {fb B : ℕ}
 
@@ -79,12 +79,12 @@ every round's `D` coefficients (one array) and the `k` terminal claims (one arra
 def tailWrites (FB : SPBCS.Codec.FieldBytes K fb) (e D n k : ℕ) (he : 9 + e * fb ≤ B)
     (hD : 9 + D * fb ≤ B) (hk : 9 + k * fb ≤ B) :
     SpecWrites (one .P_to_V (Fin e → K) ++ (one .V_to_P K ++
-      (HashCircuit.Skip.alt (Fin D → K) K n ++ Tail K k GKR.Schedule.empty))) B :=
+      (HashCircuit.Skip.alt (Fin D → K) K n ++ Tail K k IOP.empty))) B :=
   SpecWrites.one (WriteCodec.fieldArray FB e) ((WriteCodec.fieldArray_B FB _).trans_le he) ++
     (SpecWrites.oneV (M := K) (B := B) ++ (roundWrites FB D hD n ++
       (SpecWrites.one (WriteCodec.fieldArray FB k) ((WriteCodec.fieldArray_B FB k).trans_le hk) ++
         (SpecWrites.oneV (M := Fin k → K) (B := B) ++
-          SpecWrites.ofNone (P := GKR.Schedule.empty) (B := B) fun i => i.elim0))))
+          SpecWrites.ofNone (P := IOP.empty) (B := B) fun i => i.elim0))))
 
 /-- **The codecs of the batch phase** (`spec`, `lib/gordiehowe/compiler/batch.h`): `ρ` (no codec),
 then the moves after it (`tailWrites`). -/
@@ -97,7 +97,7 @@ moves after `ρ` (`tailWrites`). -/
 def fusedWrites (FB : SPBCS.Codec.FieldBytes K fb) (e D n k : ℕ) (he : 9 + e * fb ≤ B)
     (hD : 9 + D * fb ≤ B) (hk : 9 + k * fb ≤ B) :
     SpecWrites (one .V_to_P (K × (Fin n → K)) ++ (one .P_to_V (Fin e → K) ++ (one .V_to_P K ++
-      (HashCircuit.Skip.alt (Fin D → K) K n ++ Tail K k GKR.Schedule.empty)))) B :=
+      (HashCircuit.Skip.alt (Fin D → K) K n ++ Tail K k IOP.empty)))) B :=
   SpecWrites.oneV (M := K × (Fin n → K)) (B := B) ++ tailWrites FB e D n k he hD hk
 
 variable [Fintype K] (r : CReader K)
@@ -111,7 +111,7 @@ def roundReaders (D : ℕ) : (k : ℕ) → SpecReaders (HashCircuit.Skip.alt (Fi
 elements), each element by `r`. -/
 def tailReaders (e D n k : ℕ) :
     SpecReaders (one .P_to_V (Fin e → K) ++ (one .V_to_P K ++
-      (HashCircuit.Skip.alt (Fin D → K) K n ++ Tail K k GKR.Schedule.empty))) :=
+      (HashCircuit.Skip.alt (Fin D → K) K n ++ Tail K k IOP.empty))) :=
   SpecReaders.oneP (Fin e → K) ++
     (SpecReaders.one K r ++ (roundReaders r D n ++ (SpecReaders.oneP (Fin k → K) ++
       (SpecReaders.one (Fin k → K) (CReader.pi k r) ++ SpecReaders.empty))))
@@ -126,7 +126,7 @@ def readers (e D n k : ℕ) : SpecReaders (spec K e D n k) :=
 (`tailReaders`), each element by `r`. -/
 def fusedReaders (e D n k : ℕ) :
     SpecReaders (one .V_to_P (K × (Fin n → K)) ++ (one .P_to_V (Fin e → K) ++ (one .V_to_P K ++
-      (HashCircuit.Skip.alt (Fin D → K) K n ++ Tail K k GKR.Schedule.empty)))) :=
+      (HashCircuit.Skip.alt (Fin D → K) K n ++ Tail K k IOP.empty)))) :=
   SpecReaders.one (K × (Fin n → K)) (r.prod (CReader.pi n r)) ++ tailReaders r e D n k
 
 /-- The rounds' loads are at most one element's. -/

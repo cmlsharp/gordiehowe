@@ -66,18 +66,19 @@ namespace GordieHowe.Falcon512.Native.QROMParams
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP RelativePacking GordieHowe.SPBCS GordieHowe.QROM SPBCS.Configurations GordieHowe.Configuration
 open Generated.Falcon512.Native.QROMParams.Program (program)
 open Generated.Falcon512.Native.QROMParams (interp certified conditions)
+open Generated.Falcon512.Native.QROMParams.Names (names)
 open scoped NNReal ENNReal
 
 /-! ## The frontend -/
 
 /-- **The source program's execution of `Falcon512.Native.QROMParams`** at ready data of its honest strategy. -/
-noncomputable def sourceExec (R : certified.Ready) :
+def sourceExec (R : certified.Ready) :
     program.SourceExecution interp (Native.relH program RealizedProgram.gf256 RealizedProgram.fq20) :=
   let E := Native.sourceExecution program RealizedProgram.gf256 RealizedProgram.fq20 _
     conditions.wellFormed conditions.model.registered conditions.model.lawful R.facts.committed
     R.facts.boundNoCopy R.roles R.oneNodes conditions.model.bitNodes
   let s : HonestIn → Native.SourceValues (interp 0).K
-      (interp (RealizedProgram.SelectShape.field program selShape)).K := fun i =>
+      (interp (RealizedProgram.SelectShape.field program names.selShape)).K := fun i =>
     { hash :=
         { nonce := fun j => if h : j < 320 then
             hBlock RealizedProgram.gf256 i.y ⟨j / 8, by omega⟩ ⟨j % 8, by omega⟩ else 0
@@ -87,7 +88,8 @@ noncomputable def sourceExec (R : certified.Ready) :
           state := fun j => RealizedProgram.stateWords HField.packing
             (hStarts RealizedProgram.gf256 i.y 1) j
           rounds := fun p t j => RealizedProgram.stateWords HField.packing
-            (GordieHowe.KeccakTrace.iterRounds (hStarts RealizedProgram.gf256 i.y p) (t + 1)) j }
+            (GordieHowe.KeccakTrace.iterRounds (hStarts RealizedProgram.gf256 i.y p) (t + 1)) j
+          roundSlots := Generated.Falcon512.Native.QROMParams.Names.roleSlots.hashRoundSlots }
       rawSamples := fun j => PackedClaim.pack (HField.packing (FH := RealizedProgram.gf256)) fun b =>
         decide (Bits.constBit (K := RealizedProgram.gf256.K)
           (if h : j < 512 then i.y.samples ⟨j, h⟩ else 0) b = 1)
@@ -95,23 +97,23 @@ noncomputable def sourceExec (R : certified.Ready) :
         (hRoute program RealizedProgram.gf256 RealizedProgram.fq20 i.y ⟨j, h⟩).count_enc else 0
       full := fun j => if h : j < 205 then
         (hRoute program RealizedProgram.gf256 RealizedProgram.fq20 i.y ⟨512 + j, by omega⟩).full else 0
-      crossing := Native.hNat program i.y 594
-      s2 := Native.hNat program i.y 595
-      s1 := Native.hNat program i.y 596
-      magnitudes := Native.hNat program i.y 597
-      squareDigits := Native.hNat program i.y 598
-      columnCarries := Native.hNat program i.y 599
-      batchDigits := Native.hNat program i.y 600
-      batchCarries := Native.hNat program i.y 601
-      finalDigits := Native.hNat program i.y 602
-      finalCarries := Native.hNat program i.y 603 }
+      crossing := Native.slotNat i.y AlgebraSlot.cA
+      s2 := Native.slotNat i.y AlgebraSlot.s2
+      s1 := Native.slotNat i.y AlgebraSlot.s1
+      magnitudes := Native.slotNat i.y AlgebraSlot.a
+      squareDigits := Native.slotNat i.y AlgebraSlot.sq
+      columnCarries := Native.slotNat i.y AlgebraSlot.cc
+      batchDigits := Native.slotNat i.y AlgebraSlot.nd
+      batchCarries := Native.slotNat i.y AlgebraSlot.nc
+      finalDigits := Native.slotNat i.y AlgebraSlot.D
+      finalCarries := Native.slotNat i.y AlgebraSlot.Dc }
   E.withValues
     (fun i => (s i).valuation (program := program)
       Generated.Falcon512.Native.QROMParams.SourceRoles.classifier)
     R.facts.committed.sourceValid R.facts.committed.srcNoMessage
     (fun x i _ c => RealizedProgram.agreeOnSourceVals_execEnv_of_values x _ _ (E.late i c) c
       fun _v hs _j hc => (role_source_coordinates
-        (⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ _ => rfl, fun _ => rfl,
+        (⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ _ => rfl, rfl, fun _ => rfl,
           fun _ => rfl, fun _ => rfl, fun slot j hslot => by
             interval_cases slot <;> rfl⟩ : Native.HonestSourceValues program RealizedProgram.gf256
               RealizedProgram.fq20 i (s i)) hs hc R.facts.committed.srcNoPadCopy).symm)
@@ -135,7 +137,7 @@ theorem label_le : label.length ≤ 2 ^ 10 :=
 /-- **The frontend of `Falcon512.Native.QROMParams`** (`Configuration.Frontend`): the statements `PublicKey` with the codec
 `falconKeyCodec`, read as their statement values (`stmtOf`), the relation `keyWitRel`, the honest
 inputs `Native.HonestIn` at `Native.relH program RealizedProgram.gf256 RealizedProgram.fq20` with the execution `sourceExec`, and the label `label`. -/
-noncomputable def frontend :
+def frontend :
     Configuration.Frontend certified source PublicKey VarWitness Native.HonestIn where
   codec := falconKeyCodec
   stmtOf := stmtOf
@@ -154,7 +156,7 @@ theorem frontendFacts : frontend.Facts :=
 
 instantiate_config GordieHowe.Falcon512.Native.QROMParams
   from [GordieHowe.Configuration.CertifiedHonest, GordieHowe.Configuration.CertifiedFront]
-  folding [keyRel] certified source frontend
+  folding [keyRel] (cp := certified) (src := source) (F := frontend)
 
 /-! ## The configuration -/
 
@@ -179,9 +181,28 @@ def honestOfRel : configuration.HonestOf where
   stmtOfHonest_honestOf _ _ _ := rfl
 
 instantiate_config GordieHowe.Falcon512.Native.QROMParams
-  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.ZeroKnowledgeQROM,
+  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.SimExtractionROM,
+    GordieHowe.Configuration.ZeroKnowledgeQROM,
     GordieHowe.Configuration.AdaptiveCompleteness,
-    GordieHowe.Configuration.PaperRelation] folding [keyRel] configuration
-    configurationFacts honestOfRel at proofSystem
+    GordieHowe.Configuration.PaperRelation] folding [keyRel]
+    (C : RealizedProgram.ProofSystem Generated.Falcon512.Native.QROMParams.Params.params
+      Generated.Falcon512.Native.QROMParams.Program.program
+      Generated.Falcon512.Native.QROMParams.interp) =>
+    (R := configuration) (F := configurationFacts) (B := honestOfRel) (C := C)
+    (S := Configuration.Common.setting configuration configurationFacts C)
+    (Pf := (Configuration.Common.argument
+      (Configuration.Common.setting configuration configurationFacts C)).NIProof)
+    (E := Configuration.Common.extractor configuration configurationFacts C)
+    (knowledgeFacts :=
+      Configuration.KnowledgeFacts.published configuration configurationFacts C rfl)
+    (completenessFacts :=
+      Configuration.CompletenessFacts.published configuration configurationFacts C rfl)
+    (privacyFacts :=
+      Configuration.PrivacyFacts.published configuration configurationFacts C rfl)
+    (simExtractionFacts :=
+      Configuration.SimExtractionFacts.published configuration configurationFacts C rfl)
+    (simExtractionROMFacts :=
+      Configuration.SimExtractionROMFacts.published configuration configurationFacts C rfl)
+    at proofSystem
 
 end GordieHowe.Falcon512.Native.QROMParams

@@ -53,6 +53,8 @@ inductive Gen where
   /-- The committed `C` of convolution `c` of `RealizedProgram.convs` (read in a predicate not
   affine in its convolutions): its source's value. -/
   | specC (c : ℕ)
+  /-- The carries of the modular tail of the MAC of cross-field `equal` `p`. -/
+  | carry (p : ℕ)
   deriving DecidableEq, Repr, Inhabited
 
 /-- **The generators of a program's values**, aligned with the values. -/

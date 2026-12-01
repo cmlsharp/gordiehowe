@@ -2,16 +2,20 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 import GordieHoweTest.MLDSAVectors
+import GordieHoweTest.EvalNumsShape
+import GordieHoweTest.EvalNumsGrants
 import GordieHoweTest.FieldEvals
 import GordieHoweTest.GKRCertificate
 import GordieHoweTest.GKRMeaningUnit
 import GordieHoweTest.GKRRelLoad
 import GordieHoweTest.NativeCheckModes
+import GordieHoweTest.ConfigInstantiate
 import GordieHoweTest.ExprAnnLoad
 import GordieHoweTest.GensLoad
 import GordieHoweTest.NodesLoad
 import GordieHoweTest.GhcRecursive
 import GordieHoweTest.GhcMalformed
+import GordieHoweTest.GhcRedraw
 import GordieHoweTest.CDerivationsLoad
 import GordieHoweTest.DerivationsLoad
 import GordieHoweTest.StructureLoad
@@ -23,3 +27,8 @@ import GordieHoweTest.Unbundle
 import GordieHoweTest.UnbundleSchemes
 import GordieHoweTest.RSDecoderExec
 import GordieHoweTest.ProductModExports
+import GordieHoweTest.ModularMac
+import GordieHoweTest.ModularTailChecks
+import GordieHoweTest.ModularOperand
+import GordieHoweTest.DescriptionFormat
+import GordieHoweTest.CoordinatePoint

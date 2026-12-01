@@ -29,6 +29,19 @@ gordiehowe_add_test(mldsa_emulated_test mldsa_emulated_parallel_test.cc
                     EXAMPLES mldsa_emulated
                     SETS rom_emu qrom_emu)
 target_link_libraries(mldsa_emulated_test ml_dsa sha3 OpenSSL::Crypto)
+# The V2 proof format's parts switched to their published form under the
+# evaluation test (examples/shared/v2_stage_profiles.h): which combinations
+# compile, prove and verify, and why the others are refused.
+gordiehowe_add_test(v2_stage_combos_test
+                    EXAMPLES mldsa_emulated mldsa_native
+                    SETS rom_emu rom_ml_dsa qrom_emu qrom_ml_dsa)
+target_link_libraries(v2_stage_combos_test ml_dsa sha3 OpenSSL::Crypto)
+# The round target's strengthenings on the stage A format: the export of
+# ML-DSA-44 emulated at the application's own target.
+gordiehowe_add_test(v2_stage_strength_test
+                    EXAMPLES mldsa_emulated mldsa_native
+                    SETS rom_emu rom_ml_dsa qrom_emu qrom_ml_dsa)
+target_link_libraries(v2_stage_strength_test ml_dsa sha3 OpenSSL::Crypto)
 # ML-DSA-65 and ML-DSA-87, both arms and both profiles
 # (mldsa_sets_test.cc): one translation unit per set, profile and arm
 # (sets/), and the host checks.

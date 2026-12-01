@@ -58,12 +58,13 @@ set_option hygiene false in
 local notation "nat" => MldsaRingEmbed.nat program
 
 set_option hygiene false in
-local notation "vMu" => MldsaRingFront.muA program
+local notation "vMu" => (RN.memberMu : ℕ)
 
 set_option hygiene false in
 local notation "vI" => (TableSelect.shape program).idx
 
-variable {program : RealizedProgram} [MldsaRingEmbed program] [MldsaRingRelation program]
+variable {program : RealizedProgram} [RN : MldsaRingNNames program] [MldsaRingEmbed program]
+  [MldsaRingRelation program]
   [MldsaRingStmt program] [TableSelect program] [MldsaRingFront program] [MldsaRingHonest program]
   {F0 FH : FieldInterp} [QField F0] [HField FH] [Native.MldsaAAlgebra nat] [hN : Native.MldsaNativeHonest nat F0 FH]
   [MldsaHHonest nat] [MldsaHShuffle nat] [MldsaHSelHonest nat] [MldsaHConsts nat FH]
@@ -155,11 +156,12 @@ theorem idxBool_honest :
 
 /-- **`member.mu.boolean` holds**: the committed `μ` bits are bits. -/
 theorem muBool_honest :
-    program.HoldsAt E (program.predicate (MldsaRingFront.muBoolPred program)).body := by
+    program.HoldsAt E (program.predicate RN.memberMuBoolean).body := by
   obtain ⟨hc, -, -⟩ := MldsaRingFront.muBool (program := program)
   refine holdsWith_of_boolCheck hc fun i hi => ?_
   rw [MldsaRingFront.muSize] at hi
-  change program.evalE _ (program.domainField 0) _ i = 0 ∨ program.evalE _ (program.domainField 0) _ i = 1
+  change program.evalE _ (program.domainField RN.domainA) _ i = 0 ∨
+    program.evalE _ (program.domainField RN.domainA) _ i = 1
   rw [MldsaRingFront.domains.1, evalE_mu y x c π hi]
   rcases Nat.le_one_iff_eq_zero_or_eq_one.1 (muBitNat_le y.mu i) with h | h <;> rw [h] <;> simp
 
@@ -173,7 +175,7 @@ theorem muOf_key : muOf (y.x.keyAt y.w.idx) y.x.msg = y.mu := by
 
 /-- **The record is the signer's row** of the table, at a statement holding the ring's rows. -/
 theorem record_honest (hx : RowsOf y.x x) {cc : ℕ} (hc : cc < 5144) :
-    program.evalE (program.reader E) 0 (.ref 1) cc = rowEntry x y.w.idx cc := by
+    program.evalE (program.reader E) 0 (.ref RN.memberRecord) cc = rowEntry x y.w.idx cc := by
   have hidx := y.idx_lt_64
   unfold rowEntry
   by_cases h1 : cc < 4096
@@ -200,7 +202,8 @@ theorem select_honest (hx : RowsOf y.x x) :
     program.HoldsAt E (program.predicate (TableSelect.shape program).pred).body := by
   have := selectField_shape (program := program) (F0 := F0) (FH := FH)
   obtain ⟨-, hchal, -, -, hrec, hparts, hmap, hrows, h6⟩ := MldsaRingFront.shape (program := program)
-  obtain ⟨T, F, tg, hbody, hT, hF⟩ := TableShape.bodyOk_spec (TableSelect.bodyOk (program := program))
+  obtain ⟨T, F, tg, hbody, hT, hF⟩ :=
+    TableCopy.bodyOk_spec (TableSelect.bodyOk (program := program))
   have hbits : ∀ i < (TableSelect.shape program).bits, TableSelect.bitsOf 0 E i ≤ 1 ∧
       program.evalE (program.reader E) 0 (.leaf (TableSelect.shape program).idx) i =
         (TableSelect.bitsOf 0 E i : (interp 0).K) := fun i hi => by

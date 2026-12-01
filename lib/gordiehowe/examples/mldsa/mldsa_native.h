@@ -104,8 +104,10 @@ void mldsa_native_relation(
     typename MLDSAInputs<S>::template Witness<In> w, size_t max_bytes,
     PackingAblation packing = PackingAblation::kNone) {
   using HF = typename Env<P>::HF;
-  auto ap = domain_profile<P>(env.af, env.rsa);
-  auto hp = domain_profile<P>(env.hf, env.rsh);
+  auto ap = domain_profile<P>(env.af, env.rsa,
+                              P::kFormat.mldsa_native.odd);
+  auto hp =
+      domain_profile<P>(env.hf, env.rsh, P::kFormat.mldsa_native.hash);
   apply_packing_ablation(ap, packing);
   apply_packing_ablation(hp, packing);
   auto &A = cs.domain(ap, "A");
@@ -119,6 +121,7 @@ void mldsa_native_relation(
   if constexpr (std::is_same_v<S, MLDSA44>) {
     auto shapes = mldsa_native_shape_inputs(cs);
     shapes.phase_count = true;
+    shapes.naming = mldsa_native_names();
     shapes.families.push_back(mldsa_keccak_rounds(cs));
     for (size_t p = 2; p <= 7; ++p)
       shapes.exprs.push_back("h2c.c_tilde.r" + std::to_string(24 * (p - 1)) + ".shape.absorbed");

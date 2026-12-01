@@ -1226,7 +1226,9 @@ std::unique_ptr<Sys> spectral_system() {
 // marking is accepted.
 // The selection certificate (compiler/table_selections.h) of the spectral
 // system's select_row: the predicate `signer`, the table's values, the record
-// `spec` and the row map's one natural leaf; a record naming no predicate is
+// `spec` and the row map's one natural leaf, as the identifiers the
+// selection's copies share and then its one copy's (its challenge, gamma,
+// the powers, the digests, the predicate); a record naming no predicate is
 // refused.
 TEST(GordieHoweEmitExport, TableSelectionCert) {
   auto cs = spectral_system();
@@ -1253,15 +1255,33 @@ TEST(GordieHoweEmitExport, TableSelectionCert) {
   ASSERT_LT(q, p.predicates.size());
   const std::string &x = certs[0];
   EXPECT_EQ(x.rfind("⟨" + std::to_string(q) + ", { dom := 0,", 0), 0u) << x;
-  EXPECT_NE(x.find("gamma := " + id("ring.gamma") + ","), std::string::npos) << x;
-  EXPECT_NE(x.find("pow := " + id("ring.powers") + ","), std::string::npos) << x;
-  EXPECT_NE(x.find("dig := " + id("ring.digests") + ","), std::string::npos) << x;
-  EXPECT_NE(x.find("idx := " + id("signer.index") + ","), std::string::npos) << x;
+  EXPECT_NE(x.find("idx := " + id("signer.index") + ", idxPred := "), std::string::npos) << x;
   EXPECT_NE(x.find("record := .leaf " + id("spec") + ","), std::string::npos) << x;
-  EXPECT_NE(x.find("parts := [(" + id("keys") + ", 16)], rows := 8, bits := 3 }⟩"),
-            std::string::npos)
-      << x;
   EXPECT_NE(x.find("map := [⟨true, true, 16, 0, "), std::string::npos) << x;
+  // The one copy's identifiers close the record.
+  const std::string copy = "parts := [(" + id("keys") + ", 16)], rows := 8, bits := 3, "
+                           "copyIds := [{ chal := " +
+                           std::to_string(p.values.at(std::stoul(id("ring.gamma"))).ref) +
+                           ", gamma := " + id("ring.gamma") + ", pow := " +
+                           id("ring.powers") + ", dig := " + id("ring.digests") +
+                           ", pred := " + std::to_string(q) + " }] }⟩";
+  ASSERT_GE(x.size(), copy.size());
+  EXPECT_EQ(x.substr(x.size() - copy.size()), copy) << x;
+  // The shared identifiers in the order of the Lean record's fields; no
+  // copy count and no coordinate: the list's length and its places.
+  size_t at = 0;
+  for (const char *field : {"dom := ", "one := ", "zero := ", "mOne := ", "idx := ",
+                            "idxPred := ", "record := ", "map := ", "parts := ", "rows := ",
+                            "bits := ", "copyIds := ", "chal := ", "gamma := ", "pow := ",
+                            "dig := ", "pred := "}) {
+    at = x.find(field, at);
+    ASSERT_NE(at, std::string::npos) << field << " in " << x;
+    ++at;
+  }
+  for (const char *field : {"copies", "coord"})
+    EXPECT_EQ(x.find(field), std::string::npos) << field;
+  for (const char *field : {"chal := ", "gamma := ", "pow := ", "dig := ", " pred := "})
+    EXPECT_EQ(x.find(field), x.rfind(field)) << field;
   auto bad = recs;
   bad[0].pred = "missing";
   EXPECT_THROW(compiler::table_selection_certs(p, bad), std::runtime_error);

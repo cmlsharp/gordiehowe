@@ -148,6 +148,143 @@ theorem length_trace_compose {q : ℕ} (hq : ∀ r s G, ((Sim r s).trace G).leng
       omega
     · exact ih none ass i qs h hi
 
+/-! ### Post-processing the responses -/
+
+/-- **The adversary running an oracle program**: the program's queries as queries of the oracle in
+force, then `cont` on its result. -/
+def ofProg {R : Type} : OracleProg A B R → (R → SEProg A B Req Resp C) → SEProg A B Req Resp C
+  | .pure r, cont => cont r
+  | .query a g, cont => .query a fun b => ofProg (g b) cont
+
+/-- **An adversary whose responses are post-processed**: an adversary `p` receiving responses in
+`Resp'` as an adversary receiving responses in `Resp`, which on each of the first `Q` proof
+responses (`i` counts them) runs `f` on the proof against the oracle in force and hands its result
+to `p`; later responses are handed as refusals. -/
+def mapResp {Resp' : Type} (Q : ℕ) (f : Req → Resp → OracleProg A B Resp') :
+    SEProg A B Req Resp' C → ℕ → SEProg A B Req Resp C
+  | .done o, _ => .done o
+  | .query a k, i => .query a fun b => mapResp Q f (k b) i
+  | .request r k, i => .request r fun o =>
+    match o with
+    | some π => if i < Q then ofProg (f r π) fun π' => mapResp Q f (k (some π')) (i + 1)
+      else mapResp Q f (k none) i
+    | none => mapResp Q f (k none) i
+
+omit [DecidableEq A] in
+theorem QueryBound.mono {p : SEProg A B Req Resp C} {n n' : ℕ} (hp : p.QueryBound n)
+    (hn : n ≤ n') : p.QueryBound n' := by
+  induction hp generalizing n' with
+  | done o n => exact .done o n'
+  | query a k n _ ih =>
+    obtain ⟨n'', rfl⟩ : ∃ n'', n' = n'' + 1 := ⟨n' - 1, by omega⟩
+    exact .query a k n'' fun b => ih b (by omega)
+  | request r k n _ ih => exact .request r k n' fun o => ih o hn
+
+omit [DecidableEq A] in
+/-- **Running a program of depth `q` adds at most `q` queries.** -/
+theorem QueryBound.ofProg {R : Type} {p : OracleProg A B R} {q : ℕ} (hp : p.Depth q)
+    {cont : R → SEProg A B Req Resp C} {n : ℕ} (hc : ∀ r, (cont r).QueryBound n) :
+    (ofProg p cont).QueryBound (n + q) := by
+  induction hp with
+  | pure r q => exact (hc r).mono (Nat.le_add_right _ _)
+  | query a g q _ ih =>
+    rw [← Nat.add_assoc]
+    exact .query a _ _ fun b => ih b
+
+omit [DecidableEq A] in
+/-- **The post-processed adversary's query bound**: `n` and `q` per post-processed response. -/
+theorem QueryBound.mapResp {Resp' : Type} {Q : ℕ} {f : Req → Resp → OracleProg A B Resp'}
+    {q : ℕ} (hf : ∀ r π, (f r π).Depth q) {p : SEProg A B Req Resp' C} {n : ℕ}
+    (hp : p.QueryBound n) : ∀ i, (mapResp Q f p i).QueryBound (n + (Q - i) * q) := by
+  induction hp with
+  | done o n => intro i; exact .done _ _
+  | query a k n _ ih =>
+    intro i
+    have : n + 1 + (Q - i) * q = (n + (Q - i) * q) + 1 := by omega
+    rw [this]
+    exact .query a _ _ fun b => ih b i
+  | request r k n _ ih =>
+    intro i
+    unfold SEProg.mapResp
+    refine .request r _ _ fun o => ?_
+    rcases o with _ | π
+    · exact ih none i
+    · dsimp only
+      split_ifs with hi
+      · have h1 := QueryBound.ofProg (hf r π) (cont := fun π' => SEProg.mapResp Q f (k (some π'))
+          (i + 1)) fun π' => ih (some π') (i + 1)
+        refine h1.mono ?_
+        have : (Q - i) * q = (Q - (i + 1)) * q + q := by
+          rw [show Q - i = (Q - (i + 1)) + 1 by omega, Nat.add_mul, one_mul]
+        omega
+      · exact ih none i
+
+/-- **Two reprogrammings in a row are one.** -/
+theorem lastAssign_append (ass ass' : List (Assignment A B)) (a : A) :
+    lastAssign (ass ++ ass') a = (lastAssign ass' a).or (lastAssign ass a) := by
+  induction ass' using List.reverseRecOn with
+  | nil => simp [lastAssign]
+  | append_singleton l c ih =>
+    rw [← List.append_assoc, lastAssign_append_singleton, lastAssign_append_singleton, ih]
+    split_ifs <;> rfl
+
+theorem inForce_bind (ass : List (Assignment A B)) {R S : Type} (p : OracleProg A B R)
+    (g : R → OracleProg A B S) :
+    inForce ass (p.bind g) = (inForce ass p).bind fun r => inForce ass (g r) :=
+  OracleProg.translate_bind _ _ p g
+
+theorem inForce_inForce (ass ass' : List (Assignment A B)) {R : Type} (p : OracleProg A B R) :
+    inForce ass (inForce ass' p) = inForce (ass ++ ass') p := by
+  rw [inForce, inForce, inForce, OracleProg.translate_translate]
+  congr 1
+  funext a b
+  rw [lastAssign_append]
+  cases lastAssign ass' a <;> rfl
+
+/-- **The composed run of an adversary running a program** runs the program against the oracle
+in force. -/
+theorem compose_ofProg {R : Type} (ass : List (Assignment A B)) (i : ℕ) (qs : List Req) :
+    ∀ (p : OracleProg A B R) (cont : R → SEProg A B Req Resp C),
+      compose Sim c (ofProg p cont) ass i qs =
+        (inForce ass p).bind fun r => compose Sim c (cont r) ass i qs
+  | .pure _, _ => rfl
+  | .query a g, cont => by
+    simp only [ofProg, compose, inForce, OracleProg.translate, OracleProg.bind, id]
+    congr 1
+    funext b
+    exact compose_ofProg ass i qs (g _) cont
+
+/-- **The simulator followed by the post-processing** of its proof, against the oracle in force
+after its assignments. -/
+def postSim {Resp' : Type} (f : Req → Resp → OracleProg A B Resp') :
+    Req → SC → OracleProg A B (NARG.SimOutput A B Resp') :=
+  fun r s => (Sim r s).bind fun so =>
+    (inForce so.assignments (f r so.proof)).mapOutput fun π' => ⟨π', so.assignments⟩
+
+/-- **The composed run with the post-processed simulator is the composed run of the
+post-processed adversary.** -/
+theorem compose_postSim {Resp' : Type} (f : Req → Resp → OracleProg A B Resp') :
+    ∀ (p : SEProg A B Req Resp' C) (ass : List (Assignment A B)) (i : ℕ) (qs : List Req),
+      compose (postSim Sim f) c p ass i qs = compose Sim c (mapResp Q f p i) ass i qs
+  | .done o, _, _, _ => rfl
+  | .query a k, ass, i, qs => by
+    simp only [mapResp, compose]
+    congr 1
+    funext b
+    exact compose_postSim f (k _) ass i qs
+  | .request r k, ass, i, qs => by
+    simp only [mapResp, compose]
+    split_ifs with hi
+    · rw [postSim, inForce_bind, OracleProg.bind_assoc]
+      congr 1
+      funext so
+      rw [OracleProg.mapOutput, inForce_bind, inForce_inForce, OracleProg.bind_assoc]
+      rw [compose_ofProg]
+      congr 1
+      funext π'
+      exact compose_postSim f (k _) _ _ _
+    · exact compose_postSim f (k none) ass i qs
+
 end SEProg
 
 section

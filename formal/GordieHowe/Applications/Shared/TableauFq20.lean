@@ -27,7 +27,7 @@ The code is `k = (block_enc + 1) / (2 + rate)` (`lib/ligero/ligero_param.h:275`)
 `N = block_enc − (2k − 1)` (`lib/ligero/ligero_param.h:303`, `:313`). The line certificate is the
 weighted Johnson certificate `lib/gordiehowe/compiler/ligero_choice.h` (`best_line_exhaustive`)
 returns at threshold `A`, checked by `decide`. The round errors are the certificate's fractions
-(`GordieHowe.RealizedProgram.FieldRoundsLe.of_ok`). The tree layout's numbers
+(`GordieHowe.RealizedProgram.FieldRoundsLeOf.of_ok`). The tree layout's numbers
 (`fq20K271Numbers`) evaluate at the casts of the naturals below `q`.
 -/
 
@@ -58,7 +58,10 @@ abbrev fq20K271Agree : ℕ := 944
 abbrev fq20K271Exceptions : ℕ := 23020764629
 
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (12, 127, 3799)`. -/
-def fq20K271Shape : Ligero.Relative.Shape := ⟨fq20K271Rate, fq20K271T, fq20K271BlockEnc, 1, fq20K271T⟩
+def fq20K271Shape : Ligero.Relative.Shape :=
+  { rate := fq20K271Rate, nreq := fq20K271T, blockEnc := fq20K271BlockEnc,
+    nrep := 1, r := fq20K271T,
+    rule := .ligero }
 
 theorem fq20K271K_eq : fq20K271K = 271 := rfl
 

@@ -225,7 +225,7 @@ theorem inMaskBox_zCheck_iff (hp : SigningParams p) (v : RqVec p.l) (y : RqVec p
 /-! ### The matrix and the masks in the abstract model -/
 
 /-- The coefficient-domain matrix `A = NTT⁻¹(Â)` entrywise. -/
-noncomputable def matOfHat {k l : ℕ} (aHat : TqMatrix k l) : Fin k → Fin l → Rq :=
+def matOfHat {k l : ℕ} (aHat : TqMatrix k l) : Fin k → Fin l → Rq :=
   fun i b => nttOps.fromHat ((aHat.get i).get b)
 
 theorem rqVecCoeffs_mul_eq_matAct [NTTRingLaws nttOps] {k l : ℕ} (aHat : TqMatrix k l)

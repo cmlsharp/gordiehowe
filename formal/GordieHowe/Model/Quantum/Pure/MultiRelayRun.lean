@@ -57,7 +57,7 @@ variable {ι κ : Type*} [Fintype ι] [Fintype κ] [DecidableEq κ]
 
 /-- **The vector `v` pushed forward along `f`**: the amplitude of `k` is the sum of the amplitudes
 of its preimages. -/
-noncomputable def pushV (f : ι → κ) (v : QState ι) : QState κ :=
+def pushV (f : ι → κ) (v : QState ι) : QState κ :=
   WithLp.toLp 2 fun k => ∑ i ∈ univ.filter (fun i => f i = k), v i
 
 theorem pushV_apply (f : ι → κ) (v : QState ι) (k : κ) :

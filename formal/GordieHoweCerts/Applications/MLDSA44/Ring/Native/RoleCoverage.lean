@@ -34,61 +34,107 @@ def heldB (σ' : Renaming) (V : List ℕ) (u : ℕ) : Bool := (σ'.invOn V).get?
 theorem mem_of_heldB {σ' : Renaming} {V : List ℕ} {u : ℕ} (h : heldB σ' V u = true) : u ∈ V :=
   (Renaming.invOn_spec (beq_iff_eq.mp h)).1
 
-/-- **The hash word at a source-role slot**: slot `2 + 24 p + t` of permutation `p ≠ 0`. -/
-def wordsB (slot u : ℕ) : Bool :=
-  26 ≤ slot && slot < 242 &&
-    wordsVal (Fin.ofNat 10 ((slot - 2) / 24)) (Fin.ofNat 24 ((slot - 2) % 24)) == u
+/-- **The hash word at a source-role slot**: the words of round `t` of permutation `p ≠ 0`, at the
+slot the rounds' slot grid gives them (`MldsaNRoleSlots.hashRoundSlots`). -/
+def wordsB {prog : RealizedProgram} (N : MldsaNNames prog) (R : MldsaNRoleSlots prog)
+    (slot u : ℕ) : Bool :=
+  match R.hashRoundSlots.owner? slot with
+  | some (p, t) => if h : p < 10 ∧ t < 24 then p != 0 && N.wordsVal ⟨p, h.1⟩ ⟨t, h.2⟩ == u else
+      false
+  | none => false
 
-theorem coreHashB_of_wordsB {slot u : ℕ} (h : wordsB slot u = true) : coreHashB u = true := by
-  simp only [wordsB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  obtain ⟨⟨hl, hh⟩, rfl⟩ := h
-  have hp : (Fin.ofNat 10 ((slot - 2) / 24) : ℕ) ≠ 0 := by
-    simp only [Fin.val_ofNat]
-    omega
-  simp only [coreHashB, wordsOwner_checks.1, bne_iff_ne, Bool.or_eq_true]
+/-- **The word slot of round `t` of permutation `p`.** -/
+theorem exists_words_of_wordsB {prog : RealizedProgram} {N : MldsaNNames prog}
+    {R : MldsaNRoleSlots prog} {slot u : ℕ} (h : wordsB N R slot u = true) :
+    ∃ (p : Fin 10) (t : Fin 24), (p : ℕ) ≠ 0 ∧ u = N.wordsVal p t ∧
+      R.hashRoundSlots.owner? slot = some ((p : ℕ), (t : ℕ)) := by
+  unfold wordsB at h
+  split at h
+  · rename_i p t hown
+    split_ifs at h with hpt
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at h
+    exact ⟨⟨p, hpt.1⟩, ⟨t, hpt.2⟩, h.1, h.2.symm, hown⟩
+  · cases h
+
+/-- **A slot the rounds' slot grid gives a round is neither `w1`'s nor `μ`'s word slot.** -/
+theorem ne_w1_mu_of_owner? {prog : RealizedProgram} [R : MldsaNRoleSlots prog]
+    [MldsaNRoleSlotsFacts prog] {slot p t : ℕ} (h : R.hashRoundSlots.owner? slot = some (p, t)) :
+    slot ≠ HashSlot.w1 ∧ slot ≠ HashSlot.mu := by
+  unfold IdGrid.owner? at h
+  dsimp only at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i h1
+      rw [← h1.2.2]
+      exact ⟨MldsaNRoleSlotsFacts.get_ne_w1 (program := prog) _ _,
+        MldsaNRoleSlotsFacts.get_ne_mu (program := prog) _ _⟩
+    · cases h
+
+theorem coreHashB_of_wordsB {prog : RealizedProgram} [N : MldsaNNames prog] [MldsaHHonest prog]
+    {R : MldsaNRoleSlots prog} {slot u : ℕ} (h : wordsB N R slot u = true) :
+    coreHashB N u = true := by
+  obtain ⟨p, t, hp, rfl, -⟩ := exists_words_of_wordsB h
+  simp only [coreHashB, (MldsaHHonest.wordsOwner_checks (program := prog)).1, bne_iff_ne,
+    Bool.or_eq_true]
   exact Or.inr (by simpa using hp)
 
 /-- **One source-role row's class** at a renaming `val` with inverse `inv` on the values `held`
 accepts: a value in `skip`, a member value of field `0`, or a renamed value of the honest values'
 classes. -/
-def rowB (skip members : List ℕ) (val inv : ℕ → ℕ) (held : ℕ → Bool) (r : SourceRoleEntry) :
-    Bool :=
+def rowB {prog : RealizedProgram} (N : MldsaNNames prog) (R : MldsaNRoleSlots prog)
+    (skip members : List ℕ)
+    (val inv : ℕ → ℕ) (held : ℕ → Bool) (r : SourceRoleEntry) : Bool :=
   skip.contains r.value ||
   (members.contains r.value && r.field == 0 && r.node.map (·.name) == some "GF(p^1)") ||
   (held (inv r.value) && val (inv r.value) == r.value &&
-    ((MLDSA44.Native.AValues.contains (inv r.value) && r.field == 0 &&
+    (((N.aCells.map RealizedProgram.Id.val).contains (inv r.value) && r.field == 0 &&
         r.node.map (·.name) == some "GF(p^1)") ||
-      ((inv r.value == 69 || inv r.value == 119 || wordsB r.slot (inv r.value) ||
-          [557, 560, 562, 563, 564, 565].contains (inv r.value)) && r.field == 1 &&
+      ((inv r.value == (N.w1Words : ℕ) || inv r.value == (N.muOutWords : ℕ) ||
+          wordsB N R r.slot (inv r.value) ||
+          ([N.selectThresholdWords, N.memReadValue, N.memCEnc, N.memFinalOrigin, N.memUnit,
+            N.memOrigin].map RealizedProgram.Id.val).contains (inv r.value)) && r.field == 1 &&
         r.node.map (·.name) == some "GF(2^16)") ||
-      ([556, 561].contains (inv r.value) && r.field == 1 &&
+      (([N.selectJ, N.memReadOrigin].map RealizedProgram.Id.val).contains (inv r.value) &&
+        r.field == 1 &&
         r.node.map (·.name) == some "bit")))
 
-variable {program : RealizedProgram} [MldsaRingEmbed program] [MldsaRingRelation program]
+variable {program : RealizedProgram} [RN : MldsaRingNNames program] [MldsaRingEmbed program]
+  [MldsaRingRelation program]
   [MldsaRingStmt program] [TableSelect program] [MldsaRingFront program] [MldsaRingHonest program]
+  [MldsaHHonest (MldsaRingEmbed.nat program)]
 
 /-- **The committed source values' classes from the checked role rows.** `skip` lists source values
 that are not committed; the rows' classes then give `MldsaRingExec.cell_classes`. -/
 theorem cell_classes_of_rows {rs : List SourceRoleEntry} (hrs : SourceRolesOk program rs)
     {skip : List ℕ} {val inv : ℕ → ℕ} {held : ℕ → Bool}
-    (hrows : rs.all (rowB skip [MldsaRandomPoint.aHat program, MldsaRandomPoint.t1 program,
-      MldsaRingFront.muA program, (TableSelect.shape program).idx, MldsaRandomPoint.q program]
+    (hrows : rs.all (rowB (MldsaRingEmbed.natNames (program := program))
+      (MldsaRingEmbed.natRoleSlots (program := program)) skip [(RN.memberAHat : ℕ),
+          (RN.memberT1 : ℕ),
+      (RN.memberMu : ℕ), (TableSelect.shape program).idx, (RN.signatureQ : ℕ)]
       val inv held) = true)
     (hσ : (MldsaRingEmbed.σ program).val = val) (hheld : ∀ u, held u = true → u ∈ ringV)
     (hskip : ∀ v ∈ skip, (program.value v).kind ≠ .priv) :
     (List.range program.values.length).all (fun v =>
       !program.privCellB v || !decide (program.IsSourceValue v) ||
-        ([MldsaRandomPoint.aHat program, MldsaRandomPoint.t1 program, MldsaRingFront.muA program,
-            (TableSelect.shape program).idx, MldsaRandomPoint.q program].contains v && program.valueField v == 0 &&
+        ([(RN.memberAHat : ℕ), (RN.memberT1 : ℕ), (RN.memberMu : ℕ),
+            (TableSelect.shape program).idx, (RN.signatureQ : ℕ)].contains v &&
+              program.valueField v == 0 &&
           (program.value v).node.map (·.name) == some "GF(p^1)") ||
         (decide (MldsaRingHonest.inv program v ∈ ringV) &&
           (MldsaRingEmbed.σ program).val (MldsaRingHonest.inv program v) == v &&
-          ((MLDSA44.Native.AValues.contains (MldsaRingHonest.inv program v) &&
+          (((MLDSA44.Native.AValues (MldsaRingEmbed.nat program)).contains (MldsaRingHonest.inv
+              program v) &&
               program.valueField v == 0 &&
               (program.value v).node.map (·.name) == some "GF(p^1)") ||
-            (natGF16B (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
+            (natGF16B (MldsaRingEmbed.natNames (program := program))
+                (MldsaRingHonest.inv program v) &&
+              program.valueField v == 1 &&
               (program.value v).node.map (·.name) == some "GF(2^16)") ||
-            ([556, 561].contains (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
+            (([(MldsaRingEmbed.natNames (program := program)).selectJ,
+                (MldsaRingEmbed.natNames (program := program)).memReadOrigin].map
+                RealizedProgram.Id.val).contains (MldsaRingHonest.inv program v) &&
+              program.valueField v == 1 &&
               (program.value v).node.map (·.name) == some "bit")))) = true := by
   apply List.all_eq_true.mpr
   intro v hv

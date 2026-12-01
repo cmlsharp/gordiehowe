@@ -26,6 +26,7 @@
 #include <random>
 #include <string>
 #include <utility>
+#include <type_traits>
 #include <vector>
 
 #include "bench/timing.h"
@@ -73,8 +74,14 @@ inline Profile profile() {
   p.prime = Space::kField;
   return p;
 }
-// List-radius Ligero at the compiler's choice (domain_profile.h).
-inline Profile list_profile() { return domain_profile<P>(fp(), rs().factory()); }
+// List-radius Ligero at the compiler's choice (domain_profile.h) for the
+// parameter set Q, whose ECDSA field and hash are P's.
+template <class Q = P>
+Profile list_profile() {
+  static_assert(std::is_same_v<typename Q::EcdsaField, F> &&
+                std::is_same_v<typename Q::ProtocolHash, P::ProtocolHash>);
+  return domain_profile<Q>(fp(), rs().factory(), Q::kFormat.mdoc_target_half);
+}
 
 // BUILD(profile) returns a holder with the system as its member s; it is
 // built at list_profile() and compiled with OPTIONS.

@@ -4,15 +4,15 @@
 module
 
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Program
-public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Plan
+public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Params
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Structure
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Cert
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Derivs
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Honest.Nodes
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.GKR.A
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.FieldTable
+public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Choices
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Figures
-public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Tableau
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Shapes
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.SourceRoles
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Selections
@@ -20,15 +20,15 @@ public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Program
-meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Plan
+meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Params
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Structure
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Cert
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Derivs
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.GKR.A
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.FieldTable
+meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Choices
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Figures
-meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Tableau
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Shapes
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.SourceRoles
 meta import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Selections

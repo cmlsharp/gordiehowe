@@ -424,7 +424,7 @@ theorem bijective_window_pairWord {r : Fin n → F} {T : Finset (Fin n)} {W : Fi
 
 /-- The kernel mass of row `i` over the modes supported in `T`:
 `∑_{λ : T → F × F} ∏_c κ i c (pairWord λ c)`. -/
-noncomputable def rowMass (r : Fin n → F) (κ : Fin k → Fin n → F × F → ℝ) (i : Fin k)
+def rowMass (r : Fin n → F) (κ : Fin k → Fin n → F × F → ℝ) (i : Fin k)
     (T : Finset (Fin n)) : ℝ :=
   ∑ lam : T → F × F, ∏ c, κ i c (pairWord r T lam c)
 

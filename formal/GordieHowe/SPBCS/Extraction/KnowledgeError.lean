@@ -46,6 +46,15 @@ noncomputable def knowledgeError (k e kq t c cP : ℕ) (κ : ℝ≥0) : ℝ≥0�
 noncomputable def knowledgeErrorROM (k t c cP : ℕ) (κ : ℝ≥0) : ℝ≥0∞ :=
   t * ((κ : ℝ≥0∞) + (((max 2 c + cP + 1) * t : ℕ) : ℝ≥0∞) / 2 ^ (8 * k))
 
+/-- **The knowledge error is monotone in the collision coefficient** `max 2 c + cP + 1`. -/
+theorem knowledgeError_mono_collision {k e kq t c cP c' cP' : ℕ} {κ : ℝ≥0}
+    (h : max 2 c + cP ≤ max 2 c' + cP') :
+    knowledgeError k e kq t c cP κ ≤ knowledgeError k e kq t c' cP' κ := by
+  have hm : (max 2 c + cP + 1) * t ≤ (max 2 c' + cP' + 1) * t :=
+    Nat.mul_le_mul_right _ (Nat.add_le_add_right h 1)
+  unfold knowledgeError
+  gcongr
+
 theorem knowledgeErrorROM_mono_error {k t c cP : ℕ} {κ κ' : ℝ≥0} (h : κ ≤ κ') :
     knowledgeErrorROM k t c cP κ ≤ knowledgeErrorROM k t c cP κ' := by
   unfold knowledgeErrorROM

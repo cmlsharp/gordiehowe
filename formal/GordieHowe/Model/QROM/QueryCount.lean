@@ -60,7 +60,7 @@ open Classical in
 /-- **The potential of a database at an input `x`**: its size, plus one if `x` is not in it. `Dec_x`
 joins only databases of equal potential (`dbPot_of_decBlock`), so a query keeps it, and a query
 changes the size of the database by at most one. -/
-noncomputable def dbPot (x : Bits m) (D : DB (Bits m) B) : ℕ :=
+def dbPot (x : Bits m) (D : DB (Bits m) B) : ℕ :=
   D.size + if x ∈ D then 0 else 1
 
 theorem size_le_dbPot (x : Bits m) (D : DB (Bits m) B) : D.size ≤ dbPot x D :=

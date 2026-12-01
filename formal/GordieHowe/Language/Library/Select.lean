@@ -542,6 +542,26 @@ variable (ir) in
 /-- **The challenge `δ`**: coordinate `0` of the challenge value. -/
 def deltaAt (rd : ir.Valuation I) : (I (s.field ir)).K := ir.evalE rd (s.field ir) (.leaf s.delta) 0
 
+/-- **The selection with `δ` read from the value `v`**: the shape `s` at another challenge value
+(the route's copy at a redraw), every other identifier `s`'s. Reducible, so the selection's field
+and readings at `s.withDelta v` are `s`'s for instance search. -/
+@[reducible] def withDelta (v : ℕ) : SelectShape := { s with delta := v }
+
+/-- **`s.withDelta v` reads `δ` from `v`.** -/
+@[simp] theorem withDelta_delta (v : ℕ) : (s.withDelta v).delta = v := rfl
+
+/-- **The samples at another challenge value are `s`'s.** -/
+theorem sample_withDelta {S w : ℕ} (v : ℕ) (rd : ir.Valuation I) :
+    (s.withDelta v).sample ir (S := S) (w := w) rd = s.sample ir rd := rfl
+
+/-- **The selected words at another challenge value are `s`'s.** -/
+theorem word_withDelta {n w : ℕ} (v : ℕ) (rd : ir.Valuation I) :
+    (s.withDelta v).word ir (n := n) (w := w) rd = s.word ir rd := rfl
+
+/-- **The route at another challenge value is `s`'s.** -/
+theorem route_withDelta {S : ℕ} (v : ℕ) (rd : ir.Valuation I) (n : ℕ) :
+    (s.withDelta v).route ir (S := S) rd n = s.route ir rd n := rfl
+
 variable (ir I) in
 /-- **The selection's constants** for the selection field `F` and the bound `bound`, read in the
 selection's field (`RealizedProgram.constRead`): `1`, `0`, the zeros, the ones, `g`, `g^n`, the subfield
@@ -569,6 +589,13 @@ structure Consts {S w : ℕ} (F : SelectionField (I (s.field ir)).K S w) (n boun
   cutoff : ∀ u < w, ir.constRead I (s.field ir) s.cutoff u = Bits.constBit bound u
   /-- `X`, the decoding of `2`. -/
   two : (I (s.field ir)).decode 2 = F.X
+
+variable {s} in
+/-- **The constants at another challenge value are `s`'s**: `withDelta` changes no constant. -/
+theorem Consts.withDelta {S w : ℕ} {F : SelectionField (I (s.field ir)).K S w} {n bound : ℕ}
+    (hc : s.Consts ir I F n bound) (v : ℕ) : (s.withDelta v).Consts ir I F n bound :=
+  ⟨hc.one, hc.zero, hc.zerosStep, hc.zerosDone, hc.ones, hc.g, hc.gN, hc.basis, hc.gpow,
+    hc.cutoff, hc.two⟩
 
 end SelectShape
 

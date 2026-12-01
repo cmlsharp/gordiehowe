@@ -226,8 +226,13 @@ void mldsa_ring_carrier_relation(
     typename MLDSARingInputs<S>::template Witness<In> w) {
   using AF = typename CarrierEnv<P>::AF;
   constexpr uint64_t B = P::kMLDSAEmu.B1;
-  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory()), "A");
-  auto &H = cs.domain(domain_profile<P>(env.hf, env.rsh), "H");
+  // The set's entry of the carrier ring's targets (ML-DSA-44, -65, -87, by
+  // the rows of the matrix).
+  const param_sets::ApplicationRounds &rounds =
+      P::kFormat.mldsa_ring_carrier[S::kK == 4 ? 0 : S::kK == 6 ? 1 : 2];
+  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory(), rounds.odd),
+                      "A");
+  auto &H = cs.domain(domain_profile<P>(env.hf, env.rsh, rounds.hash), "H");
   const auto rows =
       ring_rows<S>(cs.scope("ring"), H, A, st,
                    computes(std::string(S::kId) + "_carrier_key_row",
@@ -252,6 +257,7 @@ void mldsa_ring_carrier_relation(
   if constexpr (std::is_same_v<S, MLDSA44>) {
     auto shapes = mldsa_ring_carrier_shape_inputs(cs);
     shapes.phase_count = true;
+    shapes.naming = mldsa_ring_names(/*carrier=*/true);
     shapes.expr_table_end =
         "signature.relation.3.shape.left.second.first.first.first.first";
     shapes.embeddings.push_back(mldsa_ring_carrier_native_embedding());

@@ -129,14 +129,7 @@ theorem edge_of_mem_realizedEdges {F : FieldInterp} {Pk : F.Packing} {es : List 
   obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 he
   exact hk
 
-variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : Export.Plan}
-
-/-- **The ready data's edges are the plan's.** -/
-theorem FieldReady.rs_plan (R : ir.FieldReady I d P) :
-    R.rs.map REdge.plan = ir.planPacking P d := by
-  have h := R.ok
-  simp only [fieldOkB, Bool.and_eq_true, beq_iff_eq] at h
-  exact realizedEdges_map_plan_of_length h.1.1.1.1.1.1.1.1
+variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : ProofParams}
 
 /-- **The descriptor answers every plan edge's mask cells.** -/
 @[expose] def MasksCover (D : PackingDesc) (es : List PackingEdge) : Prop :=
@@ -149,18 +142,18 @@ theorem masksCoverB_iff (D : PackingDesc) (es : List PackingEdge) :
 
 /-- **A realized edge's mask cells are the descriptor's**, at a covered query. -/
 theorem FieldReady.masks_eq (R : ir.FieldReady I d P) {D : PackingDesc} (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) {r : REdge _ R.Pk} (hr : r ∈ R.rs) :
+    (hc : MasksCover D (P.packingOf d)) {r : REdge _ R.Pk} (hr : r ∈ R.rs) :
     D.maskNums r.plan.childDegree r.plan.degree r.plan.mode =
       (r.kit.masks.nPre, r.kit.masks.nOwn) := by
-  have hmem : r.plan ∈ ir.planPacking P d := R.rs_plan ▸ List.mem_map_of_mem hr
+  have hmem : r.plan ∈ P.packingOf d := R.rs_plan ▸ List.mem_map_of_mem hr
   have h := desc_maskNums R.Pk D (hc _ hmem)
   rw [hD, edge_of_mem_realizedEdges hr] at h
   exact h
 
 /-- **The masks' own cells are the descriptor's.** -/
 theorem FieldReady.ownSum_eq (R : ir.FieldReady I d P) {D : PackingDesc} (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) :
-    (R.rs.map fun r => r.kit.masks.nOwn).sum = ForkReader.ownN ir d P D := by
+    (hc : MasksCover D (P.packingOf d)) :
+    (R.rs.map fun r => r.kit.masks.nOwn).sum = ForkReader.ownN d P D := by
   rw [ForkReader.ownN, ForkReader.es, ← R.rs_plan, List.map_map]
   congr 1
   refine List.map_congr_left fun r hr => ?_
@@ -168,12 +161,60 @@ theorem FieldReady.ownSum_eq (R : ir.FieldReady I d P) {D : PackingDesc} (hD : R
 
 /-- **The masks' prefix cells are the descriptor's.** -/
 theorem FieldReady.np_eq (R : ir.FieldReady I d P) {D : PackingDesc} (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) :
-    npOf R.Pk R.rs = ForkReader.npN ir d P D := by
+    (hc : MasksCover D (P.packingOf d)) :
+    npOf R.Pk R.rs = ForkReader.npN d P D := by
   rw [npOf, preOff, List.take_length, ForkReader.npN, ForkReader.es, ← R.rs_plan, List.map_map]
   congr 1
   refine List.map_congr_left fun r hr => ?_
   simp only [Function.comp_apply, R.masks_eq hD hc hr]
+
+/-- **The first `n` naturals sum to `n (n − 1) / 2`.** -/
+theorem sum_fin_val (n : ℕ) : ∑ k : Fin n, (k : ℕ) = n * (n - 1) / 2 := by
+  rw [Fin.sum_univ_eq_sum_range (fun k => k) n, Finset.sum_range_id]
+
+/-- **The masks' own cells of the free edges are the numbers'** in characteristic `2`: the free
+squaring chain's at its edge (`MaskKit.bitChainFree`), the descriptor's at every other edge
+(`ForkReader.ownFreeOf`). -/
+theorem FieldReady.ownSumFree_eq (R : ir.FieldReady I d P) {D : PackingDesc}
+    (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d)) (hp : R.Pk.p = 2) :
+    (R.rsFree.map fun r => r.kit.masks.nOwn).sum = ForkReader.ownFreeN d P D := by
+  rw [ForkReader.ownFreeN, ForkReader.es, ← R.rs_plan, List.map_map, List.map_map]
+  congr 1
+  refine List.map_congr_left fun r hr => ?_
+  simp only [Function.comp_apply]
+  by_cases h : r.plan.childDegree = 1 ∧ r.plan.mode = .squaringChain
+  · have e : r.free.kit.masks.nOwn = r.plan.degree + ∑ k : Fin r.plan.degree, (k : ℕ) := by
+      rw [REdge.free, dif_pos ⟨hp, h.1, h.2⟩]
+      rfl
+    rw [e, ForkReader.ownFreeOf, ite_cond_eq_true _ _ (by simp [h]), sum_fin_val]
+  · rw [REdge.free_of_not r (fun h' => h ⟨h'.2.1, h'.2.2⟩), ForkReader.ownFreeOf,
+      ite_cond_eq_false _ _ (by simpa using h), R.masks_eq hD hc hr]
+
+/-- **The masks' prefix cells of the free edges are the numbers'** in characteristic `2`: none at
+the free squaring chain's edge (`MaskKit.bitChainFree`), the descriptor's at every other edge
+(`ForkReader.npFreeOf`). -/
+theorem FieldReady.npFree_eq (R : ir.FieldReady I d P) {D : PackingDesc}
+    (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d)) (hp : R.Pk.p = 2) :
+    npOf R.Pk R.rsFree = ForkReader.npFreeN d P D := by
+  rw [npOf, preOff, List.take_length, ForkReader.npFreeN, ForkReader.es, ← R.rs_plan,
+    List.map_map, List.map_map]
+  congr 1
+  refine List.map_congr_left fun r hr => ?_
+  simp only [Function.comp_apply]
+  by_cases h : r.plan.childDegree = 1 ∧ r.plan.mode = .squaringChain
+  · have e : r.free.kit.masks.nPre = 0 := by
+      rw [REdge.free, dif_pos ⟨hp, h.1, h.2⟩]
+      rfl
+    rw [e, ForkReader.npFreeOf, ite_cond_eq_true _ _ (by simp [h])]
+  · rw [REdge.free_of_not r (fun h' => h ⟨h'.2.1, h'.2.2⟩), ForkReader.npFreeOf,
+      ite_cond_eq_false _ _ (by simpa using h), R.masks_eq hD hc hr]
+
+/-- **The squaring-chain edge's relative degree is the numbers'** (`ForkReader.chainDeg`). -/
+theorem FieldReady.chainDeg_eq (R : ir.FieldReady I d P) :
+    ((R.rsFree[R.chainIdx]?).map fun r => r.plan.degree).getD 0 = ForkReader.chainDeg d P := by
+  rw [ForkReader.chainDeg, ForkReader.es, ← R.rs_plan, FieldReady.chainIdx, List.findIdx_map,
+    List.getElem?_map, List.getElem?_map, Option.map_map, Option.map_map]
+  simp only [Function.comp_def, REdge.plan_free]
 
 end Masks
 
@@ -490,7 +531,7 @@ theorem sortN_eq (l : List ℕ) : sortN l = l.insertionSort (· ≤ ·) := by
     | nil => simp [insN]
     | cons b m ihm =>
       simp only [insN, List.orderedInsert_cons]
-      split <;> simp_all
+      split <;> simp_all [merged_fin]
 
 /-- **The product cells by insertion sort are `cellsL`'s.** -/
 theorem Shape.cellsK_eq (sh : Shape) : sh.cellsK = sh.cellsL := by
@@ -518,10 +559,10 @@ theorem cbatches_idx {Pk : (I (ir.domainField d)).Packing} (hbat : ir.batchesB =
   by_cases hd : (ir.batch b).domain = d
   · have hok : ir.batchOkB d b = true := hd ▸ batchOk_of_batchesB hbat b.2
     obtain ⟨dom, hdom⟩ := Option.isSome_iff_exists.1 (hB' hok).1
-    by_cases hc : (ir.batch b).operands = .columns ∧ ir.merged b = false
-    · simp [hok, hc, hdom, hd]
+    by_cases hc : (ir.batch b).operands = .columns ∧ ir.batches[b].merged = false
+    · simp [hok, hc, hdom, hd, merged_fin]
     · simp only [hok, true_and, hc, ↓reduceDIte, Option.map_none, hd, beq_self_eq_true]
-      split <;> simp_all
+      split <;> simp_all [merged_fin]
   · have hok : ir.batchOkB d b = false := by
       cases h : ir.batchOkB d b
       · rfl
@@ -538,11 +579,11 @@ theorem sumBatches_idx {Pk : (I (ir.domainField d)).Packing} (hbat : ir.batchesB
   by_cases hd : (ir.batch b).domain = d
   · have hok : ir.batchOkB d b = true := hd ▸ batchOk_of_batchesB hbat b.2
     obtain ⟨dom, hdom⟩ := Option.isSome_iff_exists.1 (hB' hok).1
-    by_cases hc : (ir.batch b).operands = .bits ∧ ir.merged b = false
-    · obtain ⟨nodes, hn⟩ := Option.isSome_iff_exists.1 ((hB' hok).2 hc.1).2
-      simp [hok, hc, hdom, hd, hn]
+    by_cases hc : (ir.batch b).operands = .bits ∧ ir.batches[b].merged = false
+    · obtain ⟨nodes, hn⟩ := Option.isSome_iff_exists.1 ((hB' hok).2 hc.1)
+      simp [hok, hc, hdom, hd, hn, merged_fin]
     · simp only [hok, true_and, hc, ↓reduceDIte, Option.map_none, hd, beq_self_eq_true]
-      split <;> simp_all
+      split <;> simp_all [merged_fin]
   · have hok : ir.batchOkB d b = false := by
       cases h : ir.batchOkB d b
       · rfl
@@ -559,10 +600,10 @@ theorem mbatches_idx {Pk : (I (ir.domainField d)).Packing} (hbat : ir.batchesB =
   by_cases hd : (ir.batch b).domain = d
   · have hok : ir.batchOkB d b = true := hd ▸ batchOk_of_batchesB hbat b.2
     obtain ⟨dom, hdom⟩ := Option.isSome_iff_exists.1 (hB' hok).1
-    by_cases hc : ir.merged b = true ∧ (ir.batch b).operands = .columns
-    · simp [hok, hc, hdom, hd]
+    by_cases hc : ir.batches[b].merged = true ∧ (ir.batch b).operands = .columns
+    · simp [hok, hc, hdom, hd, merged_fin]
     · simp only [hok, true_and, hc, ↓reduceDIte, Option.map_none, hd, beq_self_eq_true]
-      split <;> simp_all
+      split <;> simp_all [merged_fin]
   · have hok : ir.batchOkB d b = false := by
       cases h : ir.batchOkB d b
       · rfl
@@ -579,11 +620,11 @@ theorem sumMBatches_idx {Pk : (I (ir.domainField d)).Packing} (hbat : ir.batches
   by_cases hd : (ir.batch b).domain = d
   · have hok : ir.batchOkB d b = true := hd ▸ batchOk_of_batchesB hbat b.2
     obtain ⟨dom, hdom⟩ := Option.isSome_iff_exists.1 (hB' hok).1
-    by_cases hc : ir.merged b = true ∧ (ir.batch b).operands = .bits
-    · obtain ⟨nodes, hn⟩ := Option.isSome_iff_exists.1 ((hB' hok).2 hc.2).2
-      simp [hok, hc, hdom, hd, hn]
+    by_cases hc : ir.batches[b].merged = true ∧ (ir.batch b).operands = .bits
+    · obtain ⟨nodes, hn⟩ := Option.isSome_iff_exists.1 ((hB' hok).2 hc.2)
+      simp [hok, hc, hdom, hd, hn, merged_fin]
     · simp only [hok, true_and, hc, ↓reduceDIte, Option.map_none, hd, beq_self_eq_true]
-      split <;> simp_all
+      split <;> simp_all [merged_fin]
   · have hok : ir.batchOkB d b = false := by
       cases h : ir.batchOkB d b
       · rfl
@@ -617,7 +658,7 @@ monomials are the parts' on their slices, the batch's shape's. -/
 theorem MBatch.card_padMonomials (cb : ir.MBatch I d) :
     (MonoRelation.mergeShape cb.rels).padMonomials.card =
       (ir.relShape (atomAt ir d cb.om) d cb.idx).cells := by
-  have hm := cb.merged
+  have hm := cb.merged_eq
   have hmonos : (ir.relShape (atomAt ir d cb.om) d cb.idx).monos =
       (List.range (ir.batch cb.idx).parts.length).flatMap fun j =>
         (ir.partShape (atomAt ir d cb.om) d cb.idx j).shift
@@ -669,7 +710,7 @@ theorem CBatch.m_eq {om : OperandMap} (cb : ir.CBatch I d om) :
 
 /-- A covered batch's pads are the reader's. -/
 theorem CBatch.card_pad {om : OperandMap} (cb : ir.CBatch I d om) :
-    Fintype.card cb.Pad = @ForkReader.bPads ir (CR) d cb.idx := by
+    Fintype.card (cb.PadAt .products) = @ForkReader.bPads ir (CR) d cb.idx := by
   erw [card_padIdx, Fintype.card_coe, CBatch.m_eq]
   rw [ForkReader.bPads, ForkReader.bE, ← CBatch.k_eq]
 
@@ -692,13 +733,55 @@ theorem MBatch.card_pad (cb : ir.MBatch I d) :
   erw [card_padIdx, Fintype.card_coe, MBatch.m_eq]
   rw [ForkReader.bPads, ForkReader.bE, ← MBatch.k_eq]
 
+/-- **The pads of a batch under the linear terminal**: the `w − 1` skip pads, two per round, the
+`k` operand pads, `p_D` and `p_top`. -/
+theorem card_padIdxLin (w n k : ℕ) :
+    Fintype.card (BatchedZerocheck.PadIdxLin w n k) = (w - 1) + (n * 2 + (k + 2)) := by
+  rw [Fintype.card_congr (BatchedZerocheck.PadIdxLin.equivSum w n k)]
+  simp only [Fintype.card_sum, Fintype.card_prod, Fintype.card_fin, Fintype.card_unit]
+  omega
+
+/-- **A covered batch's pads at the terminal `t` are the batch check's count at `t`**
+(`terminalPads` at the batch's width, rounds, degree, operands and product cells). -/
+theorem CBatch.card_padAt {om : OperandMap} (cb : ir.CBatch I d om) (t : BatchTerminal) :
+    Fintype.card (cb.PadAt t) =
+      terminalPads (ir.batch cb.idx).width (ir.batch cb.idx).rounds (ir.batch cb.idx).degree
+        (ir.relShape (atomAt ir d om) d cb.idx).k (ir.relShape (atomAt ir d om) d cb.idx).cells
+        t := by
+  cases t with
+  | products =>
+    erw [card_padIdx, Fintype.card_coe, Shape.card_padMonomials_rel]
+    simp only [terminalPads, Nat.add_assoc]
+  | linear _ =>
+    rw [Fintype.card_eq_nat_card]
+    change Nat.card (BatchedZerocheck.PadIdxLin _ _ _) = _
+    rw [← Fintype.card_eq_nat_card, card_padIdxLin]
+    rfl
+
+/-- **The batch check's pads are the pad cells of a covered batch at its terminal**: the batch's
+printed pads (`Batch.pads`, held to `Batch.padsAt` by `BatchOk.pads`) are its pads at its terminal
+(`CBatch.PadAt`) and, on bits, the eight pads of the bit rounds (`BitPad`). -/
+theorem CBatch.pads_eq_card {om : OperandMap} (cb : ir.CBatch I d om) :
+    (ir.batch cb.idx).pads = Fintype.card (cb.PadAt (ir.batch cb.idx).terminal) +
+      (if om = .bits then Fintype.card BitPad else 0) := by
+  have hb := ((ir.batchOkB_iff d cb.idx).1 cb.ok).pads
+  have hg : ir.batches[(cb.idx : ℕ)] = ir.batch cb.idx := by
+    simp [batch]
+  have ha : ir.atomOf d cb.idx = atomAt ir d om := by
+    unfold atomOf
+    rw [cb.operands]
+    cases om <;> rfl
+  rw [hg, ha] at hb
+  rw [hb, Batch.padsAt, CBatch.card_padAt, cb.operands]
+  cases om <;> simp [BitPad]
+
 end Batches
 
 /-! ## The size bounds from the numbers -/
 
 section Bounds
 
-variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : Export.Plan}
+variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : ProofParams}
 
 local notation "CR" => CellsReader.ofProgram ir
 
@@ -711,7 +794,7 @@ theorem idx_mem {α : Type} {L : List α} {g : α → ℕ} {M : List ℕ} (h : L
 abbrev entryOf (merged bits : Bool) (b : ℕ) : ForkReader.BatchNums :=
   ⟨merged, bits, (ir.batch b).rounds, (ir.batch b).degree, (ir.batch b).width,
     (ir.batch b).parts.length, @ForkReader.bK ir (CR) d b, @ForkReader.bPads ir (CR) d b,
-    @ForkReader.bM ir (CR) d b, ForkReader.bE ir b⟩
+    @ForkReader.bM ir (CR) d b, ForkReader.bE ir b, (ir.batch b).terminal⟩
 
 theorem batches_eq (D : PackingDesc) :
     (@ForkReader.domainNums ir (CR) d P D).batches =
@@ -731,21 +814,28 @@ theorem forkSizesLe_of (R : ir.FieldReady I d P) (hbat : ir.batchesB = true) (D 
   simp only [ForkReader.DomainNums.sizesB, Bool.and_eq_true, List.all_eq_true, batches_eq,
     List.mem_append, List.mem_map, decide_eq_true_eq] at h
   obtain ⟨hb, hdeg⟩ := h
-  refine ⟨fun i => ?_, fun i => ?_, ⟨fun i => ?_, fun i => ?_⟩, fun r hr => ?_⟩
-  · have := hb _ (Or.inl (Or.inl (Or.inl ⟨_, idx_mem (cbatches_idx hbat hB) i, rfl⟩)))
-    simp only [Bool.not_false, Bool.true_or, and_true] at this
-    exact ⟨this.1.1, this.1.2, (CBatch.k_eq _).trans_le this.2⟩
-  · have := hb _ (Or.inl (Or.inl (Or.inr ⟨_, idx_mem (sumBatches_idx hbat hB) i, rfl⟩)))
-    simp only [Bool.not_true, Bool.false_or] at this
-    exact ⟨this.1.1.1, this.1.1.2, (CBatch.k_eq _).trans_le this.1.2, of_decide_eq_true this.2⟩
-  · have := hb _ (Or.inl (Or.inr ⟨_, idx_mem (mbatches_idx hbat hB) i, rfl⟩))
-    simp only [Bool.not_false, Bool.true_or, and_true] at this
-    exact ⟨this.1.1, this.1.2, (MBatch.k_eq _).trans_le this.2⟩
-  · have := hb _ (Or.inr ⟨_, idx_mem (sumMBatches_idx hbat hB) i, rfl⟩)
-    simp only [Bool.not_true, Bool.false_or] at this
-    exact ⟨this.1.1.1, this.1.1.2, (MBatch.k_eq _).trans_le this.1.2, of_decide_eq_true this.2⟩
-  · have hm : r.plan ∈ ir.planPacking P d := R.rs_plan ▸ List.mem_map_of_mem hr
-    exact hdeg _ (List.mem_map_of_mem (f := PackingEdge.degree) hm)
+  have hc := fun i => hb _ (Or.inl (Or.inl (Or.inl ⟨_, idx_mem (cbatches_idx hbat hB) i, rfl⟩)))
+  have hs := fun i => hb _ (Or.inl (Or.inl (Or.inr ⟨_, idx_mem (sumBatches_idx hbat hB) i, rfl⟩)))
+  have hm := fun i => hb _ (Or.inl (Or.inr ⟨_, idx_mem (mbatches_idx hbat hB) i, rfl⟩))
+  have hsm := fun i => hb _ (Or.inr ⟨_, idx_mem (sumMBatches_idx hbat hB) i, rfl⟩)
+  simp only [Bool.not_false, Bool.true_or, and_true, Bool.not_true, Bool.false_or] at hc hs hm hsm
+  exact {
+    cols_e := fun i => (hc i).1.1
+    cols_D := fun i => (hc i).1.2
+    cols_k := fun i => (CBatch.k_eq _).trans_le (hc i).2
+    bits_e := fun i => (hs i).1.1.1
+    bits_D := fun i => (hs i).1.1.2
+    bits_k := fun i => (CBatch.k_eq _).trans_le (hs i).1.2
+    bits_round := fun i => of_decide_eq_true (hs i).2
+    merged_e := fun i => (hm i).1.1
+    merged_D := fun i => (hm i).1.2
+    merged_k := fun i => (MBatch.k_eq _).trans_le (hm i).2
+    mergedBits_e := fun i => (hsm i).1.1.1
+    mergedBits_D := fun i => (hsm i).1.1.2
+    mergedBits_k := fun i => (MBatch.k_eq _).trans_le (hsm i).1.2
+    mergedBits_round := fun i => of_decide_eq_true (hsm i).2
+    stages := fun r hr => hdeg _ (List.mem_map_of_mem (f := PackingEdge.degree)
+      (R.rs_plan ▸ List.mem_map_of_mem hr : r.plan ∈ P.packingOf d)) }
 
 /-- **A sum over a list's entries through an index map** is the indices' sum. -/
 theorem sum_fin_idx {α : Type} {L : List α} {g : α → ℕ} {M : List ℕ} (h : L.map g = M)
@@ -798,12 +888,12 @@ theorem laterBound_eq (hbat : ir.batchesB = true) : laterBound R.rs = (N).later 
     ForkReader.DomainNums.later, batches_length R hbat hB, circs_length]
   have hdeg : (R.rs.map fun r => r.plan.degree + 1).sum =
       (((N).degrees).map (· + 1)).sum := by
-    change _ = (((ForkReader.es ir d P).map (·.degree)).map (· + 1)).sum
+    change _ = (((ForkReader.es d P).map (·.degree)).map (· + 1)).sum
     rw [ForkReader.es, ← R.rs_plan, List.map_map, List.map_map]
     rfl
   have hc : (N).circuits.length = (ForkReader.circs ir d).length := List.length_map ..
   have hr : (N).rowsOff = ((List.range ir.predicates.length).map
-      (@ForkReader.rowLenOff ir (CR) d (ir.planPacking P d))).sum := rfl
+      (@ForkReader.rowLenOff ir (CR) d (P.packingOf d))).sum := rfl
   rw [hdeg, hc, hr]
 
 theorem circL_sum : ∑ i : Fin (ir.circs d).length, ir.circL d i =
@@ -825,13 +915,53 @@ theorem cellsSum_eq : (N).cellsSum =
     List.map_map]
   rfl
 
+/-- **The Frobenius test of the numbers is the domain's** (`frobB` of its commitment and its
+packing's characteristic, `FieldReady.p_eq`). -/
+theorem frob_eq : (N).frob = frobB R.forms.commitment R.Pk.p := by
+  change frobB (((ir.domains[d]?).map (·.commitment)).getD .products)
+    (ir.field (ir.domainField d)).characteristic = frobB (ir.domains[d]'R.formsOk.domain).commitment R.Pk.p
+  rw [List.getElem?_eq_getElem R.formsOk.domain, R.p_eq]
+  rfl
+
+/-- **The Frobenius response's rows are the numbers'.** -/
+theorem forkFrobRows_eq_nums : forkFrobRows R = (N).frobRows := by
+  change _ = bif (N).frob then 2 else 0
+  rw [frob_eq R, forkFrobRows]
+  cases frobB R.forms.commitment R.Pk.p <;> rfl
+
+/-- **The Frobenius response's squaring relations are the numbers'**
+(`FieldReady.chainDeg_eq`, `sum_fin_val`). -/
+theorem forkFrobRels_eq_nums : forkFrobRels R = (N).frobRels := by
+  change _ = bif (N).frob then
+    ForkReader.chainDeg d P * (ForkReader.chainDeg d P - 1) / 2 else 0
+  rw [frob_eq R, forkFrobRels, R.chainDeg_eq, sum_fin_val]
+  cases frobB R.forms.commitment R.Pk.p <;> rfl
+
+/-- **The masks' own cells of the domain's edges are the numbers'**: the ready data's without the
+Frobenius response (`FieldReady.ownSum_eq`), the free edges' with it
+(`FieldReady.ownSumFree_eq`). -/
+theorem forkOwnSum_eq_nums (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d)) :
+    forkOwnSum R = (N).nOwn := by
+  change _ = bif (N).frob then ForkReader.ownFreeN d P D else ForkReader.ownN d P D
+  rw [frob_eq R]
+  cases hb : frobB R.forms.commitment R.Pk.p
+  · rw [forkOwnSum_of_false hb, R.ownSum_eq hD hc]
+    rfl
+  · rw [forkOwnSum_of_true hb, R.ownSumFree_eq hD hc (frobB_eq_true.1 hb).2]
+    rfl
+
+/-- **The Frobenius response's point's grant is the numbers'** (`forkFrobRels_eq_nums`). -/
+theorem forkFrobGrant_eq_nums :
+    forkFrobGrant R = FieldProof.OpeningTest.elemsGrant (N).frobRels R.cod.fb := by
+  rw [forkFrobGrant, forkFrobRels_eq_nums (D := D) R]
+
 /-- **`forkQBound` is the numbers'.** -/
 theorem forkQBound_eq (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) :
+    (hc : MasksCover D (P.packingOf d)) :
     forkQBound R (ir.circL d) = (N).qBound := by
   have hB := R.batchesOk
   rw [forkQBound, ForkReader.DomainNums.qBound, cellsSum_eq, gtSum_eq, ← circL_sum,
-    card_quadIdx, R.ownSum_eq hD hc]
+    card_quadIdx, forkOwnSum_eq_nums R hD hc]
   have h1 : ∑ i : Fin (ir.cbatches d R.Pk).length,
       (ir.colsBatchAt R.rs Unit (ir.cbatches d R.Pk)[i]).m =
         ((ForkReader.cbs ir d).map (@ForkReader.bM ir (CR) d)).sum :=
@@ -859,61 +989,100 @@ theorem forkQBound_eq (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
 theorem forkLinBound_eq (hbat : ir.batchesB = true) :
     forkLinBound R (ir.circL d) = (N).linBound := by
   rw [forkLinBound, ForkReader.DomainNums.linBound, batches_length R hbat R.batchesOk, gtSum_eq,
-    ← circL_sum, laterBound_eq (D := D) R hbat]
+    ← circL_sum, laterBound_eq (D := D) R hbat, forkFrobRows_eq_nums (D := D) R]
   omega
 
-theorem gpSum_eq : (N).gpSum = ∑ i : Fin (ir.circs d).length, ir.padBound d i := by
-  rw [show ∑ i : Fin (ir.circs d).length, ir.padBound d i = ((ForkReader.circs ir d).map fun c =>
-      ForkReader.circL ir c * (4 * ForkReader.circW ir c + 3)).sum from ?_]
+/-- **The GKR form of the numbers is the domain's.** -/
+theorem gkr_eq : (N).gkr = R.forms.gkr := by
+  change ((ir.domains[d]?).map (·.gkr)).getD .twoHand = (ir.domains[d]'R.formsOk.domain).gkr
+  rw [List.getElem?_eq_getElem R.formsOk.domain]
+  rfl
+
+/-- **The nonzero-reader test of the numbers is the domain's** (`FieldReady.readsNonzeroB`,
+`DomainNums.readsNonzero`): the GKR form (`gkr_eq`), and the unmerged covered batches' terminals
+(`cbatches_idx`, `sumBatches_idx`, `FieldReady.forms_batch`); a merged batch reads no nonzero
+reader. -/
+theorem readsNonzeroB_eq (hbat : ir.batchesB = true) : R.readsNonzeroB = (N).readsNonzero := by
+  have hB := R.batchesOk
+  have hm : ∀ (bits : Bool) (l : List ℕ), (l.map (entryOf (ir := ir) (d := d) true bits)).any
+      (fun b => !b.merged && b.terminal != .products) = false := fun _ l => by simp
+  rw [FieldReady.readsNonzeroB, ForkReader.DomainNums.readsNonzero, gkr_eq (D := D) R,
+    batches_eq, List.any_append, List.any_append, List.any_append, hm, hm,
+    ← cbatches_idx hbat hB, ← sumBatches_idx hbat hB, List.any_map, List.any_map, List.any_map,
+    List.any_map]
+  simp only [Bool.or_false, Bool.or_assoc, Function.comp_def, R.forms_batch]
+  rfl
+
+theorem gpSum_eq : (N).gpSum = ∑ i : Fin (ir.circs d).length, ir.gkrPadBound d i R.forms.gkr := by
+  rw [← gkr_eq (D := D) R]
+  rw [show ∑ i : Fin (ir.circs d).length, ir.gkrPadBound d i (N).gkr = ((ForkReader.circs ir d).map
+      fun c => (N).gkr.padsWithin (ForkReader.circW ir c) (ForkReader.circL ir c)).sum from ?_]
   · change ((ForkReader.circs ir d).map (fun c => (ForkReader.circW ir c, ForkReader.circL ir c))
-      |>.map fun c => c.2 * (4 * c.1 + 3)).sum = _
+      |>.map fun c => (N).gkr.padsWithin c.1 c.2).sum = _
     rw [List.map_map]
     rfl
   · rw [← sum_fin_idx (circs_idx d)]
     refine Finset.sum_congr rfl fun i _ => ?_
-    simp only [padBound, circL, circW, circuitWidth_eq]
+    simp only [gkrPadBound, circL, circW, circuitWidth_eq]
     rfl
 
+/-- **A covered batch's product cells are the reader's.** -/
+theorem CBatch.cells_eq {om : OperandMap} (cb : ir.CBatch I d om) :
+    (ir.relShape (atomAt ir d om) d cb.idx).cells = @ForkReader.bM ir (CR) d cb.idx := by
+  rw [relShape_eq_shapeOf cb.operands, ForkReader.bM, Shape.cells_eq_cellsL, Shape.cellsK_eq]
+
+/-- **A covered batch's pads at the domain's terminal are its numbers'** (`BatchNums.padsAt`;
+`CBatch.card_padAt` at the program's terminal, `FieldReady.forms_batch`). -/
+theorem CBatch.card_padAt_forms {om : OperandMap} (cb : ir.CBatch I d om) (bits : Bool) :
+    Fintype.card (cb.PadAt (R.forms.batch cb.idx)) =
+      (entryOf (ir := ir) (d := d) false bits cb.idx).padsAt := by
+  rw [R.forms_batch, CBatch.card_padAt, CBatch.k_eq, CBatch.cells_eq]
+  rfl
+
+/-- **The pads besides the circuits' are the numbers'**: every unmerged covered batch's at its
+terminal (`CBatch.card_padAt_forms`), every merged batch's (`MBatch.card_pad`) and the Frobenius
+response's cells (`FrobPads.card`). -/
 theorem padsSum_eq (hbat : ir.batchesB = true) :
-    ∑ i : Fin (ir.cbatches d R.Pk).length, Fintype.card ((ir.cbatches d R.Pk)[i]).Pad +
-        ∑ i : Fin (ir.sumBatches d R.Pk).length,
-          (Fintype.card ((ir.sumBatches d R.Pk)[i]).cb.Pad + 8) +
-        ∑ i : Fin (ir.mbatches d R.Pk).length, Fintype.card ((ir.mbatches d R.Pk)[i]).Pad +
-        ∑ i : Fin (ir.sumMBatches d R.Pk).length,
-          (Fintype.card ((ir.sumMBatches d R.Pk)[i]).mb.Pad + 8) = (N).padsSum := by
+    forkPadsOf R = (N).padsSum := by
   have hB := R.batchesOk
-  have h1 := (Finset.sum_congr rfl fun i _ => CBatch.card_pad _).trans
-    (sum_fin_idx (cbatches_idx hbat hB) (@ForkReader.bPads ir (CR) d))
-  have h2 := (Finset.sum_congr rfl fun i _ => congrArg (· + 8) (CBatch.card_pad _)).trans
-    (sum_fin_idx (sumBatches_idx hbat hB) (fun b => @ForkReader.bPads ir (CR) d b + 8))
+  have h1 := (Finset.sum_congr rfl fun i _ => CBatch.card_padAt_forms R _ false).trans
+    (sum_fin_idx (cbatches_idx hbat hB) fun b => (entryOf (ir := ir) (d := d) false false b).padsAt)
+  have h2 := (Finset.sum_congr rfl fun i _ =>
+      congrArg (· + 8) (CBatch.card_padAt_forms R _ true)).trans
+    (sum_fin_idx (sumBatches_idx hbat hB)
+      fun b => (entryOf (ir := ir) (d := d) false true b).padsAt + 8)
   have h3 := (Finset.sum_congr rfl fun i _ => MBatch.card_pad _).trans
     (sum_fin_idx (mbatches_idx hbat hB) (@ForkReader.bPads ir (CR) d))
   have h4 := (Finset.sum_congr rfl fun i _ => congrArg (· + 8) (MBatch.card_pad _)).trans
     (sum_fin_idx (sumMBatches_idx hbat hB) (fun b => @ForkReader.bPads ir (CR) d b + 8))
-  rw [h1, h2, h3, h4]
+  have hf : Fintype.card (FrobPads (frobB R.forms.commitment R.Pk.p)) =
+      bif (N).frob then 2 else 0 := by
+    rw [FrobPads.card, frob_eq R]
+    cases frobB R.forms.commitment R.Pk.p <;> rfl
+  rw [forkPadsOf, h1, h2, h3, h4, hf]
   simp only [ForkReader.DomainNums.padsSum, batches_eq, List.map_append, List.sum_append,
     List.map_map]
   rfl
 
-variable {t : TableauNums}
+variable {f : FigCheck.OpeningFig}
 
-theorem sh_w (ht : R.cert.nums = t) : R.numbers.Sh.w = ForkReader.DomainNums.w t := by
-  subst ht; rfl
-
-theorem sh_N (ht : R.cert.nums = t) : R.cert.Sh.N = t.N := by subst ht; rfl
-
-theorem sh_block (ht : R.cert.nums = t) : R.cert.Sh.block = t.block := by subst ht; rfl
-
-theorem sh_nrep (ht : R.cert.nums = t) : R.cert.Sh.nrep = t.nrep := by subst ht; rfl
-
-/-- **`forkRBound` is the numbers'.** -/
-theorem forkRBound_eq (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) (ht : R.cert.nums = t) :
-    forkRBound R (ir.padBound d) (ir.circL d) = (N).rBound t := by
-  rw [forkRBound, ForkReader.DomainNums.rBound, Ligero.MaskRow.TreeLayout.prefixRows, sh_w R ht,
-    R.np_eq hD hc, padsSum_eq R hbat, ← gpSum_eq, forkQBound_eq R hbat hD hc, R.ownSum_eq hD hc,
-    R.rs_plan, nwOf_eq, root_eq]
+/-- **The witness rows' bound at the pads' bound of the domain's GKR form is the numbers'**, at the opening test's figures `f` (`DomainNums.wBound`). -/
+theorem forkWBound_eq (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
+    (hc : MasksCover D (P.packingOf d)) (hf : R.cert.fig = f) :
+    forkWBound R (fun i => ir.gkrPadBound d i R.forms.gkr) = (N).wBound f := by
+  rw [forkWBound, hf, R.np_eq hD hc, padsSum_eq R hbat, ← gpSum_eq (D := D) R,
+    forkOwnSum_eq_nums R hD hc, R.rs_plan, nwOf_eq, root_eq]
+  simp only [ForkReader.DomainNums.wBound, Nat.add_assoc]
   rfl
+
+/-- **The opening test's reads at the load numbers' bounds are the numbers'**, at the opening test's figures `f` (`OpeningFig.loadElems`,
+`DomainNums.wBound`). -/
+theorem loadElems_eq (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
+    (hc : MasksCover D (P.packingOf d)) (hf : R.cert.fig = f) :
+    R.cert.fig.loadElems (forkWBound R fun i => ir.gkrPadBound d i R.forms.gkr)
+        (forkLinBound R (ir.circL d) + forkQBound R (ir.circL d) * 3) (forkQBound R (ir.circL d)) =
+      f.loadElems ((N).wBound f) ((N).linBound + (N).qBound * 3) (N).qBound := by
+  rw [forkWBound_eq R hbat hD hc hf, forkQBound_eq R hbat hD hc, forkLinBound_eq R hbat, hf]
 
 /-- **`claimCount` is the numbers'.** -/
 theorem claimCount_eq (hbat : ir.batchesB = true) :
@@ -926,14 +1095,14 @@ theorem claimCount_eq (hbat : ir.batchesB = true) :
 
 /-- **`ForkRestNumbers` from the numbers.** -/
 theorem forkRestNumbers_of (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) (ht : R.cert.nums = t) {Lmax : ℕ}
-    (h : (N).restB t Lmax = true) :
-    ForkRestNumbers R (ir.padBound d) (ir.circL d) Lmax := by
+    (hc : MasksCover D (P.packingOf d)) (hf : R.cert.fig = f) {Lmax : ℕ}
+    (h : (N).restB f Lmax = true) :
+    ForkRestNumbers R (fun i => ir.gkrPadBound d i R.forms.gkr) (ir.circL d) Lmax := by
   have hB := R.batchesOk
   simp only [ForkReader.DomainNums.restB, Bool.and_eq_true, List.all_eq_true, batches_eq,
     List.mem_append, List.mem_map, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨hb, hcirc⟩, hl⟩, hr⟩ := h
-  refine ⟨fun i => ?_, fun i => ?_, ⟨fun i => ?_, fun i => ?_⟩, fun i => ?_, ?_, ?_⟩
+  obtain ⟨⟨⟨⟨hb, hcirc⟩, hl⟩, hr⟩, hfr⟩ := h
+  refine ⟨fun i => ?_, fun i => ?_, ⟨fun i => ?_, fun i => ?_⟩, fun i => ?_, ?_, ?_, ?_⟩
   · have := hb _ (Or.inl (Or.inl (Or.inl ⟨_, idx_mem (cbatches_idx hbat hB) i, rfl⟩)))
     rw [show (ir.colsBatchAt R.rs Unit (ir.cbatches d R.Pk)[i]).k = _ from CBatch.k_eq _]
     exact this
@@ -950,32 +1119,33 @@ theorem forkRestNumbers_of (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
   · have hm := idx_mem (circs_idx (ir := ir) d) i
     have := hcirc _ (List.mem_map_of_mem (f := fun c => (ForkReader.circW ir c,
       ForkReader.circL ir c)) hm)
+    show max (ir.circuitWidth (ir.circAt d i)) 2 ≤ Lmax
     rw [circuitWidth_eq]
     exact this
   · rw [laterBound_eq R hbat]
     exact hl
-  · rw [forkRBound_eq R hbat hD hc ht, forkLinBound_eq R hbat, forkQBound_eq R hbat hD hc,
-      sh_w R ht, show R.numbers.Sh.nrep = t.nrep from sh_nrep R ht]
+  · rw [loadElems_eq R hbat hD hc hf]
     exact hr
+  · rw [forkFrobRels_eq_nums R]
+    exact hfr
 
 /-- **`ForkLoadNumbers` from the numbers.** -/
 theorem forkLoadNumbers_of (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) (ht : R.cert.nums = t) {Lmax : ℕ}
-    (h : (N).loadB t Lmax = true) :
-    ForkLoadNumbers R (ir.padBound d) (ir.circL d) Lmax := by
+    (hc : MasksCover D (P.packingOf d)) (hf : R.cert.fig = f) {Lmax : ℕ}
+    (h : (N).loadB f Lmax = true) :
+    ForkLoadNumbers R (fun i => ir.gkrPadBound d i R.forms.gkr) (ir.circL d) Lmax := by
   simp only [ForkReader.DomainNums.loadB, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨b1, b2, b3, b4, b5, b6⟩ := forkRestNumbers_of R hbat hD hc ht h.2
-  exact ⟨b1, b2, b3, b4, (claimCount_eq R hbat).trans_le h.1, b5, b6⟩
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7⟩ := forkRestNumbers_of R hbat hD hc hf h.2
+  exact ⟨b1, b2, b3, b4, (claimCount_eq R hbat).trans_le h.1, b5, b6, b7⟩
 
 /-- **`FitsOk` from the numbers.** -/
 theorem fitsOk_of (hbat : ir.batchesB = true) (hD : R.Pk.desc D = D)
-    (hc : MasksCover D (ir.planPacking P d)) (ht : R.cert.nums = t) {fb Mx Lmax : ℕ}
-    (h : (N).fitsB t fb Mx Lmax = true) : FitsOk R fb Mx Lmax := by
+    (hc : MasksCover D (P.packingOf d)) (hf : R.cert.fig = f) {fb Mx Lmax : ℕ}
+    (h : (N).fitsB f fb Mx Lmax = true) : FitsOk R fb Mx Lmax := by
   simp only [ForkReader.DomainNums.fitsB, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
-  refine ⟨h1, forkSizesLe_of R hbat D h2, h3, by rwa [sh_N R ht], by rwa [sh_block R ht],
-    by rwa [sh_nrep R ht, sh_block R ht], by rwa [sh_nrep R ht],
-    forkLoadNumbers_of R hbat hD hc ht h8⟩
+  obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := h
+  rw [← hf] at h4 h5 h6
+  exact ⟨h1, forkSizesLe_of R hbat D h2, h3, h4, h5, h6, forkLoadNumbers_of R hbat hD hc hf h7⟩
 
 end Bounds
 

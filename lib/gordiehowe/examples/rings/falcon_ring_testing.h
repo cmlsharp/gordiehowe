@@ -50,7 +50,7 @@ Relation<RingStatement<S, Value>, RingWitness<S, Value>> falcon_ring_carrier(
     const CarrierEnv<P> &env, size_t R) {
   using I = RingInputs<S>;
   return compile<I::template Statement, I::template Witness>(
-      carrier_compile_profile(),
+      carrier_compile_profile<P>(),
       [&env](typename CarrierEnv<P>::Sys &cs, RingStatement<S, In> st,
              RingWitness<S, In> w) {
         ring_carrier_relation<P, S>(cs, env, st, w);
@@ -99,7 +99,7 @@ struct FalconRingSystem
     if constexpr (kNative)
       return native_compile_profile<P>();
     else
-      return carrier_compile_profile();
+      return carrier_compile_profile<P>();
   }
   Assignment statement(const std::vector<std::vector<uint64_t>> &ring,
                        const std::vector<uint64_t> &c) const {

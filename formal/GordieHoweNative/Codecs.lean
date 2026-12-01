@@ -108,6 +108,7 @@ deriving instance Decode for IvlSrc
 deriving instance Decode for LinOpStep
 deriving instance Decode for Step
 deriving instance Decode for MacRole
+deriving instance Decode for ModularRole
 deriving instance Decode for CStep
 
 local instance : Decode (List CStep) := printedListDecode CStep

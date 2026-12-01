@@ -284,7 +284,7 @@ field-form `mod_q`s read linearly (`Interp.FieldFormModel`), the domains with ba
 additive bit coordinates (`RealizedProgram.BitsBatchAdditive`), the nodes of the node-typed `Bit` values are
 `{0, 1}` (`Interp.BitNodes`), and the opaque functions have the ranges `orng`
 (`RealizedProgram.OpaqueRanges`). -/
-structure Interp.Model (I : Interp) (P : Plan) (ir : RealizedProgram) (orng : List (ℕ × ℕ)) : Prop where
+structure Interp.Model (I : Interp) (P : ProofParams) (ir : RealizedProgram) (orng : List (ℕ × ℕ)) : Prop where
   /-- The interpretation follows the registry. -/
   registered : I.Registered ir
   /-- The integer readings of the fields are lawful at the plan's prime-subfield nodes. -/
@@ -301,7 +301,7 @@ structure Interp.Model (I : Interp) (P : Plan) (ir : RealizedProgram) (orng : Li
   opaqueModel : ir.OpaqueRanges I orng
 
 /-- **The model's fields decode `0` to `0`** (`Interp.zeroDecodes_of_lawful`). -/
-theorem Interp.Model.zeroDecodes {orng : List (ℕ × ℕ)} {P : Plan} (hM : I.Model P ir orng) :
+theorem Interp.Model.zeroDecodes {orng : List (ℕ × ℕ)} {P : ProofParams} (hM : I.Model P ir orng) :
     ir.ZeroDecodes I :=
   Interp.zeroDecodes_of_lawful hM.registered hM.lawful
 
@@ -309,7 +309,7 @@ theorem Interp.Model.zeroDecodes {orng : List (ℕ × ℕ)} {P : Plan} (hM : I.M
 fields' models (`hM`), the checks of the program (`hs`: names and characteristics; `hp`: the plan's
 prime-subfield nodes; `hb`: the bit nodes; `hop`: the opaque `Bit` values), the MAC model and the
 field-form model. -/
-theorem Interp.Model.of_models {P : Plan} (hM : I.Models primes bits) (hs : I.SpecsMatch ir)
+theorem Interp.Model.of_models {P : ProofParams} (hM : I.Models primes bits) (hs : I.SpecsMatch ir)
     (hp : ir.NodesIn (primeNodesOf P ir) primes) (hb : ir.BitNodesIn bits) (hop : I.OpaqueBit ir)
     (hmac : I.MacModel ir) (hff : I.FieldFormModel ir) : I.Model P ir [] where
   registered := Interp.registered_of_models hM hs

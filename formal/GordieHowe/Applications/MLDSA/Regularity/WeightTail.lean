@@ -246,7 +246,7 @@ theorem expect_inv_sq_oracleAcceptFloor_le_floorInvSqBound_mldsa87 (t0 : RqVec m
 section MLDSA65
 
 /-- The grid `a_0 < … < a_7 = 256 k · 2^24` of the layered tail at ML-DSA-65. -/
-noncomputable def mldsa65TailGrid : ℕ → ℝ
+def mldsa65TailGrid : ℕ → ℝ
   | 0 => 9019430514
   | 1 => 9620725882
   | 2 => 10737417279
@@ -618,7 +618,7 @@ end MLDSA65
 section MLDSA87
 
 /-- The grid `a_0 < … < a_7 = 256 k · 2^24` of the layered tail at ML-DSA-87. -/
-noncomputable def mldsa87TailGrid : ℕ → ℝ
+def mldsa87TailGrid : ℕ → ℝ
   | 0 => 12025907352
   | 1 => 12827634509
   | 2 => 14316556372

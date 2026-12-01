@@ -125,6 +125,13 @@ theorem isCellValue_domain {d u : ℕ} (h : ir.isCellValue d u = true) : (ir.val
   simp only [isCellValue, Bool.and_eq_true, beq_iff_eq] at h
   exact h.1
 
+/-- **A committed cell's value is a committed value or a pad copy.** -/
+theorem isCellValue_kind {d u : ℕ} (h : ir.isCellValue d u = true) :
+    (ir.value u).kind = .priv ∨ ∃ w m, (ir.value u).kind = .padCopy w m := by
+  simp only [isCellValue, Bool.and_eq_true] at h
+  revert h
+  cases (ir.value u).kind <;> simp
+
 /-- A late value of a domain is a value of the domain. -/
 theorem isLateOf_domain {d u : ℕ} (h : ir.isLateOf d u = true) : (ir.value u).domain = d := by
   simp only [isLateOf, Bool.and_eq_true, beq_iff_eq] at h

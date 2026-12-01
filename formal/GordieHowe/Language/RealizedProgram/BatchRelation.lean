@@ -1677,7 +1677,7 @@ realized assignment of the committed assignment read from the cells, no challeng
 value. A batch operand reads only committed values of phase `0`, pad copies and constants, which
 this reading gives as the cells' valuation does (`evalWith_cellValuation_of_atomB`). -/
 def cellReader (d : ℕ) (z : ir.Cell d → (I (ir.domainField d)).K) : ir.Valuation I :=
-  ir.reader ⟨0, ir.bindAsg (ir.ofCells I d z), fun _ _ => 0, 0⟩
+  ir.reader { stmt := 0, asg := ir.bindAsg (ir.ofCells I d z), chal := fun _ _ => 0, late := 0 }
 
 /-- **The value of an operand** at coordinate `i` and a valuation `rd`. -/
 def opValAt (d : ℕ) (rd : ir.Valuation I) (o : BOperand) (i : ℕ) : (I (ir.domainField d)).K :=

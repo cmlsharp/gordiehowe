@@ -647,7 +647,7 @@ end GordieHowe.Ring.MLDSAW1
 namespace GordieHowe.Ring.MLDSAW1
 
 open _root_.MLDSA _root_.MLDSA.Concrete GordieHowe.MLDSA GordieHowe.MLDSA.Spec PMF Finset IOP
-  GordieHowe.SPBCS GordieHowe.QROM
+  GordieHowe.QROM
 open scoped ENNReal BigOperators
 
 attribute [local instance] concreteNTTRingOps
@@ -666,12 +666,5 @@ instance (p : Params) : Fintype (concretePrimitivesKeyGen p).Power2High :=
 
 instance (p : Params) : DecidableEq (concretePrimitivesKeyGen p).Power2High :=
   inferInstanceAs (DecidableEq Rq)
-
-variable {p : Params} [NeZero (bucketCount p)] [Nonempty (MaskBox p)] {Msg : Type} [Fintype Msg]
-  [DecidableEq Msg] {N : ℕ} {βmin : ℚ≥0} {reps tol : ℕ} {k kN kS L e : ℕ} {ι : Type} {τ : SPTerm ι}
-  {Mg : Merges τ} {nr : ι → ℕ} {P : (j : ι) → ProtocolSpec (nr j)}
-  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  [∀ j i, Nonempty ((P j).Challenge i)] {n Q : ℕ}
-
 
 end GordieHowe.Ring.MLDSAW1

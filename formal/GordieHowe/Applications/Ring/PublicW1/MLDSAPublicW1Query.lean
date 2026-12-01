@@ -20,7 +20,7 @@ public import GordieHowe.Applications.Ring.PublicW1.CheckSearch
 
 namespace GordieHowe.Ring.MLDSAW1
 
-open _root_.MLDSA GordieHowe.MLDSA PMF Finset IOP GordieHowe.SPBCS GordieHowe.QROM
+open _root_.MLDSA GordieHowe.MLDSA PMF Finset IOP GordieHowe.QROM
 open scoped ENNReal BigOperators
 
 /-- An average over pairs is the iterated average, for any `Fintype` instance on the pairs. -/
@@ -38,9 +38,7 @@ variable {p : Params} (prims : Primitives p) [NeZero (bucketCount p)] [nttOps : 
 section Main
 
 variable {N : ℕ} {βmin : ℚ≥0} {reps tol : ℕ} {enc : Vector prims.High p.k → BucketVec p}
-  {k kN kS L e : ℕ} {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)] {n Q : ℕ}
+  {k kN kS L e : ℕ} {n Q : ℕ}
 
 
 omit [Fintype Msg] [DecidableEq Msg] [Inhabited prims.Hint] [Fintype prims.Hint]

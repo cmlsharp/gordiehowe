@@ -6,6 +6,7 @@ module
 public import GordieHowe.SPBCS.ZeroKnowledge
 public import GordieHowe.Headline
 public import GordieHowe.Model.IOP.FiatShamirLaw
+public import GordieHowe.Model.NARG.WitnessIndist
 public import GordieHowe.SPBCS.Merkle.LeafHidingAdaptive
 public import GordieHowe.Foundations.ToMathlib.PMFTVJoint
 public import GordieHowe.SPBCS.CompleteAdaptive
@@ -76,6 +77,8 @@ section
 namespace GordieHowe.SPBCS
 
 open GordieHowe.QROM GordieHowe.IOP IOP.SPTerm
+open GordieHowe.NARG (WIChoice WIAdversaryOf wiStep wiRun wiGameWith wiAdvantageWith
+  close_wiGameWith postHist postHistStep wiAdvantageWith_post wiRun_post)
 open scoped ENNReal NNReal BigOperators
 
 variable {k kN kS L e : ℕ}
@@ -222,141 +225,11 @@ theorem map_fst_openedIn (f g : M.Pos → MerkleLeaf kN L) (τ : M.Tree) (ps : L
 
 end Observation
 
-/-! ### The experiment -/
-
 variable (M) in
 /-- **An adaptive multi-theorem witness-indistinguishability adversary** of the composite with
-`Q` proof queries: in round `j` it chooses a statement and two witnesses from its finite choice
-set, both valid, as a function of the whole oracle and the earlier proofs. -/
-structure WIAdversary (rel : Set (X × W)) (Q : ℕ) where
-  /-- The finite choice set. -/
-  choices : Finset (SPBCS.WIChoice X W)
-  /-- Both witnesses of every choice are valid for its statement. -/
-  admissible : ∀ c ∈ choices, (c.stmt, c.wit₀) ∈ rel ∧ (c.stmt, c.wit₁) ∈ rel
-  /-- The choice of round `j` from the oracle and the earlier proofs. -/
-  choose : (j : Fin Q) → (Query k kN kS L → Out k e) → (Fin j → M.NIProof) → SPBCS.WIChoice X W
-  /-- Every choice is in the choice set. -/
-  choose_mem : ∀ j h πs, choose j h πs ∈ choices
-
-section Game
-
-omit [∀ j i, Nonempty ((P j).Challenge i)]
-
-variable (law : (Query k kN kS L → Out k e) → X → W → PMF M.NIProof) {rel : Set (X × W)} {Q : ℕ}
-  (A : M.WIAdversary rel Q)
-
-/-- Round `j` of the experiment with the proof laws `law` (the law of the proof at an oracle, a
-statement and a witness) from the state `s` (the oracle and the earlier proofs), answering
-with the witness `w_{j,1}` when `b`. -/
-noncomputable def wiStep (b : Bool) (j : Fin Q)
-    (s : (Query k kN kS L → Out k e) × (Fin j → M.NIProof)) :
-    PMF ((Query k kN kS L → Out k e) × (Fin (j + 1) → M.NIProof)) :=
-  (law s.1 (A.choose j s.1 s.2).stmt
-      (if b then (A.choose j s.1 s.2).wit₁ else (A.choose j s.1 s.2).wit₀)).map
-    fun π => (s.1, Fin.snoc (α := fun _ => M.NIProof) s.2 π)
-
-/-- The experiment after `j` rounds, round `i` answering with the witness `w_{i,1}` when `bs i`. -/
-noncomputable def wiRun (bs : ℕ → Bool) :
-    (j : ℕ) → j ≤ Q → PMF ((Query k kN kS L → Out k e) × (Fin j → M.NIProof))
-  | 0, _ => (PMF.uniformOfFintype _).map fun h => (h, Fin.elim0)
-  | j + 1, hj => (wiRun bs j (by omega)).bind (wiStep law A (bs j) ⟨j, by omega⟩)
-
-/-- **The witness-indistinguishability experiment** `D_b` (CY24 Definition 33.1.1 at `t = ∞`, for
-many proofs) with the proof laws `law`: the whole oracle and the `Q` proofs, every proof query answered
-with the witness `w_{j,b}`. -/
-noncomputable def wiGameWith (b : Bool) : PMF ((Query k kN kS L → Out k e) × (Fin Q → M.NIProof)) :=
-  wiRun law A (fun _ => b) Q le_rfl
-
-/-- **The advantage of a distinguisher** `D` given the whole oracle and the proofs, with the proof
-laws `law`: the `GordieHowe.gameAdvantage` of the event `D` between the two experiments. -/
-noncomputable def wiAdvantageWith (D : (Query k kN kS L → Out k e) → (Fin Q → M.NIProof) → Prop) : ℝ :=
-  GordieHowe.gameAdvantage (wiGameWith law A false) (wiGameWith law A true) {s | D s.1 s.2}
-
-/-- The oracle of every intermediate state is uniform: proofs are drawn given the oracle. -/
-theorem map_fst_wiRun (bs : ℕ → Bool) : ∀ j (hj : j ≤ Q),
-    (wiRun law A bs j hj).map Prod.fst = PMF.uniformOfFintype _
-  | 0, _ => by rw [wiRun, PMF.map_comp]; exact PMF.map_id _
-  | j + 1, hj => by
-    rw [wiRun, PMF.map_bind]
-    simp_rw [wiStep, PMF.map_comp]
-    rw [← map_fst_wiRun bs j (by omega), ← PMF.bind_pure_comp]
-    congr 1
-    funext s
-    exact PMF.map_const _ _
-
-/-- Two runs whose answer bits agree before round `j` agree after `j` rounds. -/
-theorem wiRun_congr {bs bs' : ℕ → Bool} : ∀ j (hj : j ≤ Q), (∀ i < j, bs i = bs' i) →
-    wiRun law A bs j hj = wiRun law A bs' j hj
-  | 0, _, _ => rfl
-  | j + 1, hj, hb => by
-    rw [wiRun, wiRun, wiRun_congr j (by omega) fun i hi => hb i (by omega), hb j (by omega)]
-
-/-- The average of a function of the oracle under an intermediate state is its uniform average. -/
-theorem tsum_wiRun_mul (bs : ℕ → Bool) (j : ℕ) (hj : j ≤ Q)
-    {f : (Query k kN kS L → Out k e) → ℝ} (hf : ∀ h, 0 ≤ f h) :
-    𝔼[s ~ wiRun law A bs j hj : f s.1] = 𝔼[h ← (Query k kN kS L → Out k e) : f h] :=
-  PMF.tsum_toReal_mul_comp_eq_expect _ Prod.fst (map_fst_wiRun law A bs j hj) hf
-
-/-- **One hybrid step**: two runs whose answer bits differ only at round `i`, where every choice
-of the adversary gives proof laws within `ε h` at the oracle `h`, are within the uniform average
-of `ε` after every later round. -/
-theorem close_wiRun_step {bs bs' : ℕ → Bool} {i : ℕ} (hi : i < Q)
-    (hb : ∀ j, j ≠ i → bs j = bs' j) {ε : (Query k kN kS L → Out k e) → ℝ} (hε0 : ∀ h, 0 ≤ ε h)
-    (hε : ∀ s, wiStep law A (bs i) ⟨i, hi⟩ s ≈[ε s.1] wiStep law A (bs' i) ⟨i, hi⟩ s) :
-    ∀ j (hj : j ≤ Q), i < j →
-      wiRun law A bs j hj ≈[𝔼[h ← (Query k kN kS L → Out k e) : ε h]]
-        wiRun law A bs' j hj
-  | 0, _, h0 => absurd h0 (Nat.not_lt_zero _)
-  | j + 1, hj, hij => by
-    rcases Nat.lt_succ_iff_lt_or_eq.1 hij with hij | rfl
-    · rw [wiRun, wiRun, hb j (by omega)]
-      exact (PMF.tvDist_bind_right_le _ _ _).trans (close_wiRun_step hi hb hε0 hε j (by omega) hij)
-    · rw [wiRun, wiRun, wiRun_congr law A i (by omega) fun j hj => hb j (by omega)]
-      refine (PMF.tvDist_bind_left_le' _ _ _).trans ?_
-      rw [← tsum_wiRun_mul law A bs' i (by omega) hε0]
-      exact PMF.tsum_toReal_mul_le_tsum_toReal_mul _ (fun s => PMF.tvDist_nonneg _ _) hε
-        (fun s => Finset.single_le_sum (fun h _ => hε0 h) (Finset.mem_univ s.1))
-
-/-- **The hybrid argument**: if at every oracle `h` and every choice of the adversary the proof
-laws of the two witnesses are within `ε h`, the experiments answering with the first and with the
-second witnesses are within `Q · 𝔼[h ← Oracle : ε h]`. -/
-theorem close_wiGameWith {ε : (Query k kN kS L → Out k e) → ℝ} (hε0 : ∀ h, 0 ≤ ε h)
-    (hε : ∀ h c, c ∈ A.choices →
-      law h c.stmt c.wit₀ ≈[ε h] law h c.stmt c.wit₁) :
-    wiGameWith law A false ≈[Q * 𝔼[h ← (Query k kN kS L → Out k e) : ε h]]
-      wiGameWith law A true := by
-  let hyb : ℕ → PMF ((Query k kN kS L → Out k e) × (Fin Q → M.NIProof)) := fun i =>
-    wiRun law A (fun j => decide (j < i)) Q le_rfl
-  have h0 : hyb 0 = wiGameWith law A false :=
-    wiRun_congr law A Q le_rfl fun j _ => by simp
-  have hQ : hyb Q = wiGameWith law A true :=
-    wiRun_congr law A Q le_rfl fun j hj => by simp [hj]
-  have hstep : ∀ i (hi : i < Q), hyb i ≈[𝔼[h ← (Query k kN kS L → Out k e) : ε h]] hyb (i + 1) := by
-    intro i hi
-    have hb : ∀ j, j ≠ i → decide (j < i) = decide (j < i + 1) := fun j hj => by
-      rcases Nat.lt_or_ge j i with h | h
-      · simp [h, Nat.lt_succ_of_lt h]
-      · simp [not_lt.2 h, show ¬ j < i + 1 by omega]
-    have hmem : ∀ s : (Query k kN kS L → Out k e) × (Fin i → M.NIProof),
-        A.choose ⟨i, hi⟩ s.1 s.2 ∈ A.choices := fun s => A.choose_mem _ _ _
-    refine close_wiRun_step law A hi hb hε0 (fun s => ?_) Q le_rfl hi
-    simp only [lt_irrefl, decide_false, Nat.lt_succ_self, decide_true]
-    exact (PMF.tvDist_map_le _ _ _).trans (hε s.1 _ (hmem s))
-  have hfwd : ∀ i ≤ Q, hyb 0 ≈[i * 𝔼[h ← (Query k kN kS L → Out k e) : ε h]] hyb i := by
-    intro i
-    induction i with
-    | zero => exact fun _ => by simp
-    | succ i ih =>
-      intro hi
-      refine (PMF.tvDist_triangle _ (hyb i) _).trans ?_
-      have := ih (by omega)
-      have := hstep i (by omega)
-      push_cast
-      linarith
-  rw [← h0, ← hQ]
-  exact hfwd Q le_rfl
-
-end Game
+`Q` proof queries (`NARG.WIAdversaryOf` at the oracle `Query → Out` and the composite's proofs). -/
+abbrev WIAdversary (rel : Set (X × W)) (Q : ℕ) : Type :=
+  WIAdversaryOf (Query k kN kS L → Out k e) M.NIProof rel Q
 
 /-! ### Unconditional witness indistinguishability -/
 
@@ -395,8 +268,8 @@ theorem wiError_mono (δ : ℝ≥0) {c c' : ℕ} (h : c ≤ c') : M.wiError δ c
 omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **The expected error of one proof query**, maximized over the choices: twice the leaf term,
 and a per-choice distance `F` whose expected maximum is bounded by the salt bound (`hF`). -/
-theorem expect_sup'_errors_le_of {δ : ℝ≥0} {choices : Finset (SPBCS.WIChoice X W)}
-    (hne : choices.Nonempty) (F : (Query k kN kS L → Out k e) → SPBCS.WIChoice X W → ℝ)
+theorem expect_sup'_errors_le_of {δ : ℝ≥0} {choices : Finset (WIChoice X W)}
+    (hne : choices.Nonempty) (F : (Query k kN kS L → Out k e) → WIChoice X W → ℝ)
     (hF : 𝔼 h : Query k kN kS L → Out k e, choices.sup' hne (F h) ≤
       min 1 (2 * δ + M.overrun.toReal + (SPBCS.keyCollision (t.size n) k).toReal) +
         SPBCS.saltTerm kS choices.card) :
@@ -434,7 +307,7 @@ maximum of `F` over the choices bounded by the salt bound (`hF`), the advantage 
 distinguisher is at most `Q · wiError δ |choices|`. -/
 theorem wiAdvantageWith_le_of {law : (Query k kN kS L → Out k e) → X → W → PMF M.NIProof}
     {rel : Set (X × W)} {δ : ℝ≥0} {Q : ℕ}
-    (A : M.WIAdversary rel Q) (F : (Query k kN kS L → Out k e) → SPBCS.WIChoice X W → ℝ)
+    (A : M.WIAdversary rel Q) (F : (Query k kN kS L → Out k e) → WIChoice X W → ℝ)
     (hF0 : ∀ h c, 0 ≤ F h c)
     (hlaw : ∀ h, ∀ c ∈ A.choices, law h c.stmt c.wit₀ ≈[2 * (Fintype.card M.Pos *
       SPBCS.leafDist h) + F h c] law h c.stmt c.wit₁)
@@ -492,7 +365,7 @@ variable (prv : CausalProver P t X) (x : X) (σ : FiatShamirSalt kS)
 
 /-- **The writes of a write function at the challenges `ρ`**: the write of every prover round of
 every leaf at the causal prover's message at `ρ`. -/
-noncomputable def skeletonW (wr : M.WriteFn) (ρ : Chs P t) : M.Writes :=
+def skeletonW (wr : M.WriteFn) (ρ : Chs P t) : M.Writes :=
   fun p i => wr p i (prv.run x ρ p i.1)
 
 end FixedPoint
@@ -627,6 +500,8 @@ end
 namespace GordieHowe.SPBCS
 
 open GordieHowe.QROM GordieHowe.IOP IOP.SPTerm
+open GordieHowe.NARG (WIChoice WIAdversaryOf wiStep wiRun wiGameWith wiAdvantageWith
+  close_wiGameWith postHist postHistStep wiAdvantageWith_post wiRun_post)
 open GordieHowe.QROM (replaceSlice)
 open scoped ENNReal NNReal BigOperators
 
@@ -1410,15 +1285,15 @@ variable (E Qs) {R : Type} [Fintype R] [Nonempty R] (prv : W → R → CausalPro
   {rel : Set (X × W)} {Q : ℕ} (A : M.WIAdversary rel Q)
 
 /-- **The witness-indistinguishability experiment of the spBCS compiler** `D_b`
-(`SPBCS.wiGameWith` at the merge proof laws `proofLaw`). -/
+(`NARG.wiGameWith` at the merge proof laws `proofLaw`). -/
 noncomputable def wiGame (b : Bool) :
     PMF ((Query k kN kS L → Out k e) × (Fin Q → M.NIProof)) :=
-  SPBCS.wiGameWith (fun h x w => proofLaw E Qs h x (prv w)) A b
+  NARG.wiGameWith (fun h x w => proofLaw E Qs h x (prv w)) A b
 
 /-- **The advantage of a distinguisher** `D` against the spBCS compiler, given the whole oracle
-and the proofs (`SPBCS.wiAdvantageWith` at the merge proof laws `proofLaw`). -/
+and the proofs (`NARG.wiAdvantageWith` at the merge proof laws `proofLaw`). -/
 noncomputable def wiAdvantage (D : (Query k kN kS L → Out k e) → (Fin Q → M.NIProof) → Prop) : ℝ :=
-  SPBCS.wiAdvantageWith (fun h x w => proofLaw E Qs h x (prv w)) A D
+  NARG.wiAdvantageWith (fun h x w => proofLaw E Qs h x (prv w)) A D
 
 end Game
 

@@ -521,6 +521,11 @@ def partLen (d b j : ℕ) : ℕ := ((ir.partSides d b j).map fun s => ir.exprLen
 flag is set. -/
 def merged (b : ℕ) : Bool := (ir.batch b).merged
 
+/-- **At a batch in range, `merged` reads the batch's flag.** -/
+theorem merged_fin (b : Fin ir.batches.length) : ir.merged b = ir.batches[b].merged := by
+  simp only [merged, batch, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem b.2,
+    Option.getD_some, Fin.getElem_fin]
+
 /-- **The shape of batch `b`'s relation at the batch forms `bp`**: `relShape` from the parts'
 predicates' shapes (`relShape_eq_batchShape`). -/
 def batchShape (bp : Expr → Option (List BMono)) (d b : ℕ) : Shape :=

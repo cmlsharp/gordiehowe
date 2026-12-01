@@ -6,7 +6,7 @@ module
 public import GordieHowe.Applications.Ring.RingForgerSplit
 public import GordieHowe.Applications.Ring.RingForgerChain
 public import GordieHowe.Model.Quantum.Interactive.ThenProgOut
-public import GordieHowe.Applications.Ring.SPBCSSplit
+public import GordieHowe.Applications.Ring.ArgumentSplit
 
 @[expose] public section
 
@@ -81,7 +81,12 @@ variable [Fintype T.PK] [DecidableEq T.PK] [Fintype RMsg] [DecidableEq RMsg] [Fi
 
 variable (B PS adm) in
 /-- **The relayed forger followed by the program `P` on its output**: at most
-`t + Q · (qPub + PS.q) + q` queries (the relayed adversary has width `1`). -/
+`t + Q · (qPub + PS.q) + q` queries (the relayed adversary has width `1`).
+
+Running time: that of `relayedForger` (its paragraph), then the program `P` on its output with at
+most `q` queries (`QueryBoundedAdversary.thenProgOut`): at most `t + Q · (qPub + PS.q) + q` queries.
+The bound `t + Q * (B.qPub + PS.q) + q` is the result type's. The local computation is argued here,
+not proved in Lean. -/
 noncomputable abbrev relayedForgerThen
     (A : InsiderAdversary (ofBase B PS adm) n (OracleView.queriesOnly X Y) t) (pks : Fin n → B.PK)
     (i₁ : Fin n) (Q : ℕ) (ρ : Fin Q → PS.Coins) :
@@ -237,7 +242,7 @@ theorem tsum_le_extRun_split (hC : PS.CompiledBySplit sp V) {cl : X₀ → PS.Pr
       simProb (outEquiv k e) (extRun (outEquiv k e) A
           (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
           (muRelayAt O keys i₂)
-          (SPBCS.QROM.expansionVia V fun v => splitClaim cl c₀ (extForgery v)) V.kq d₀ tab)
+          (NARG.QROM.expansionVia V fun v => splitClaim cl c₀ (extForgery v)) V.kq d₀ tab)
         (fun v D => splitTest sp hC cl c₀ ω keys Q' v ∧
           NARG.ExtractsAt rel ext (V.stmt (splitClaim cl c₀ (extForgery v))) D) +
         V.knowledgeError β (t' + V.kq) := by
@@ -388,7 +393,7 @@ theorem forgeSum_le_extRun_split {O : SignOracle B.core} [Fintype O.SMsg] [Decid
                 simProb (outEquiv k e) (extRun (outEquiv k e) (((𝒜 keys ρ).restrictAt sp ω).alg a)
                     (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q')
                     (muRelayAt O keys i₂)
-                    (SPBCS.QROM.expansionVia V fun (v : ExtReg (((𝒜 keys ρ).alg a).restrictAt sp 0)
+                    (NARG.QROM.expansionVia V fun (v : ExtReg (((𝒜 keys ρ).alg a).restrictAt sp 0)
                       (inertChallenger (Bits m) (XOut k e) (MURequest O n) Q') (MURequest O n)
                         (MUResponse B.core)) => splitClaim cl c₀ (extForgery v)) V.kq
                     (splitDefault Q' (B.pk (keys 0)) i₂ (((𝒜 keys ρ).alg a).restrictAt sp 0))
@@ -464,7 +469,7 @@ theorem insiderForgeProb_le_extRun_split (hbind : B.BindsRing) (hB : B.ReadsOnly
                   (splitAlg sp B PS adm P q hP A (fun i => B.pk (keys i)) i₁ Q ρ ω a)
                   (inertChallenger (Bits m) (XOut k e) (MURequest (SignOracle.ring B) n) Q')
                   (muRelayAt (SignOracle.ring B) keys i₂)
-                  (SPBCS.QROM.expansionVia V fun (v : ExtReg
+                  (NARG.QROM.expansionVia V fun (v : ExtReg
                     (((relayedForgerThen B PS adm P q hP A (fun i => B.pk (keys i)) i₁ Q ρ).alg
                       a).restrictAt sp 0)
                     (inertChallenger (Bits m) (XOut k e) (MURequest (SignOracle.ring B) n) Q')

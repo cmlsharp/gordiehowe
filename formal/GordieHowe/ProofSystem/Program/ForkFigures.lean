@@ -20,13 +20,13 @@ domain proofs (`GordieHowe.RealizedProgram.ProofSystem.fieldBranches`), stated t
 (`GordieHowe.RealizedProgram.FieldReady`) and of the program's circuits only. Those numbers are closed terms at a
 configuration, so its figures are checked by `decide`.
 
-* **The domain's numbers**: the tableau's leaves `N`, code dimension, repetitions and opened columns
-  are the certificate's (`fieldFork_N`, `fieldFork_k`, `fieldFork_nrep`, `fieldFork_t`); the
+* **The domain's numbers**: the join's opening test has the certificate's leaves `N` and opened
+  columns (`fieldFork_N`, `fieldFork_t`); the
   circuits' shapes are the program's (`circW`, `circL`) under the circuits'
   correspondence (`CircuitsEnforce`, a field of the proof system proved from the GKR certificates;
   `shape_circAt`).
 * **The size bounds** (`FitsOk`, decidable; `ForkFits.ofOk`): the arrays at most `Mx` elements, a
-  GKR message and the tableau's writes within `2^20` bytes, the challenge reads at most `Lmax`
+  GKR message and the opening test's writes within `2^20` bytes, the challenge reads at most `Lmax`
   (`ForkLoadNumbers` at the circuits' shapes); every domain's (`ForkNumbers`).
 * **The transcript's facts** (`fieldForkTranscript_bounds`, `fieldForkTranscriptWith_bounds`)
   and the figures of the composite read through a map (`fieldIop_*`, `fieldIopWith_*`).
@@ -70,54 +70,20 @@ open scoped NNReal
 
 section Domain
 
-variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : Export.Plan}
+variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : ProofParams}
   (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) (R : ir.FieldReady I d P)
-
-/-- The tableau's leaves are the certificate's code length. -/
-theorem fieldFork_N : (ir.fieldFork src R).join.N = R.cert.Sh.N := rfl
-
-/-- The tableau's code dimension is the certificate's message block. -/
-theorem fieldFork_k : (ir.fieldFork src R).join.code.k = R.cert.Sh.block := rfl
-
-/-- The tableau's low-degree repetitions are the certificate's. -/
-theorem fieldFork_nrep : (ir.fieldFork src R).join.cp.nrep = R.cert.Sh.nrep :=
-  Ligero.MaskRow.TreeLayout.Numbers.nrep_setup ..
-
-/-- The tableau's opened columns are the certificate's query count. -/
-theorem fieldFork_t : (ir.fieldFork src R).join.cp.t = R.cert.Sh.nreq :=
-  Ligero.MaskRow.TreeLayout.Numbers.t_setup ..
-
-variable (ir) in
-/-- **The width bound of circuit `i` of domain `d`** (`circuitWidth`). -/
-abbrev circW (d : ℕ) (i : Fin (ir.circs d).length) : ℕ := ir.circuitWidth (ir.circAt d i)
-
-variable (ir) in
-/-- **The layers of circuit `i` of domain `d`.** -/
-abbrev circL (d : ℕ) (i : Fin (ir.circs d).length) : ℕ := (ir.circuit (ir.circAt d i)).layers
-
-variable {src} in
-/-- **Circuit `i` of domain `d` has the program's shape** given the circuits'
-correspondence `T` (`CircuitsEnforce.shape`). -/
-theorem shape_circAt (T : ir.CircuitsEnforce I src) (i : Fin (ir.circs d).length) :
-    (ir.circSource d src i).ShapeAtMost (ir.circW d i) (ir.circL d i) :=
-  (shapeAtMost_circSource src i).2 (T.shape _)
-
-variable (ir) in
-/-- **The pads' bound of domain `d`'s circuits**: `layers · (4 · width + 3)`
-(`ShapeAtMost.card_padIdx_le`). -/
-abbrev padBound (d : ℕ) (i : Fin (ir.circs d).length) : ℕ := ir.circL d i * (4 * ir.circW d i + 3)
 
 /-- **The size bounds of domain `d`'s forked proof, as numbers** (decidable): an array of `Mx`
 elements fits, the arrays have at most `Mx` elements (`ForkSizesLe`), a GKR message fits, the
-tableau's writes fit (`LigeroFits` at the certificate), the tableau has a low-degree repetition,
-and the challenge reads have at most `Lmax` elements at the circuits' shapes (`ForkLoadNumbers`). -/
+opening test's writes fit (`OpeningFig.writeBytes`, `commitWriteBytes`), its leaves have the
+numbers' bound (`OpeningFig.leafOk`),
+and the challenge reads have at most `Lmax` elements at the circuits' shapes (`ForkLoadNumbers` at
+the pads' bound of the domain's GKR form, `gkrPadBound`). -/
 def FitsOk (fb Mx Lmax : ℕ) : Prop :=
-  9 + Mx * fb ≤ 2 ^ 20 ∧ ForkSizesLe R Mx ∧ 2 * (1 + fb) ≤ 2 ^ 20 ∧
-    (9 + R.cert.Sh.N * fb) + (9 + R.cert.Sh.N * fb) ≤ 2 ^ 20 ∧
-    (9 + R.cert.Sh.block * fb) + ((9 + (2 * R.cert.Sh.block - 1) * fb) +
-      (9 + (2 * R.cert.Sh.block - 1) * fb)) ≤ 2 ^ 20 ∧
-    9 + R.cert.Sh.nrep * R.cert.Sh.block * fb ≤ 2 ^ 20 ∧ 0 < R.cert.Sh.nrep ∧
-    ForkLoadNumbers R (ir.padBound d) (ir.circL d) Lmax
+  9 + Mx * fb ≤ 2 ^ 20 ∧ ForkSizesLe R Mx ∧ 9 + 2 * fb ≤ 2 ^ 20 ∧
+    R.cert.fig.writeBytes fb ≤ 2 ^ 20 ∧ R.cert.fig.commitWriteBytes fb ≤ 2 ^ 20 ∧
+        R.cert.fig.leafOk = true ∧
+    ForkLoadNumbers R (fun i => ir.gkrPadBound d i R.forms.gkr) (ir.circL d) Lmax
 
 instance (fb Mx Lmax : ℕ) : Decidable (FitsOk R fb Mx Lmax) := by
   unfold FitsOk
@@ -126,141 +92,47 @@ instance (fb Mx Lmax : ℕ) : Decidable (FitsOk R fb Mx Lmax) := by
 variable {src R} in
 /-- **The size bounds of domain `d`'s forked proof from its numbers** (`FitsOk`), the circuits'
 shapes given the circuits' correspondence `T` (`CircuitsEnforce`). -/
-def ForkFits.ofOk (T : ir.CircuitsEnforce I src)
-    (cod : FieldCodec (I (ir.domainField d))) (Mx Lmax : ℕ) (h : FitsOk R cod.fb Mx Lmax)
-    (grants : ForkGrants := {}) : ForkFits src R cod where
+def ForkFits.ofOk (T : ir.CircuitsEnforce I src) (Mx Lmax : ℕ) (h : FitsOk R R.cod.fb Mx Lmax)
+    (grants : ForkGrants := {}) : ForkFits src R where
   Mx := Mx
   mx := h.1
   sizes := h.2.1
   gkr := h.2.2.1
-  ligero := ⟨h.2.2.2.1, h.2.2.2.2.1, by rw [fieldFork_nrep, fieldFork_k]; exact h.2.2.2.2.2.1⟩
+  writes := h.2.2.2.1
+  commitWrites := h.2.2.2.2.1
   Lmax := Lmax
-  loads := forkLoadSizesLe_of src R (fun i => (shape_circAt T i).card_padIdx_le)
-    (fun i => (shape_circAt T i).tail_depth) (fun i => (shape_circAt T i).outDim_le)
-    h.2.2.2.2.2.2.2
+  loads := forkLoadSizesLe_of src R (fun _ => le_rfl) (fun _ => le_rfl)
+    (fun i => (shape_circAt T i).outDim_le) h.2.2.2.2.2.2
   grants := grants
 
 variable {src R} in
 /-- **The reads other than the first combination's from their numbers** (`ForkRestNumbers` at the
 circuits' shapes), given the circuits' correspondence `T` (`CircuitsEnforce`). -/
 theorem forkRestSizesLe_ofOk (T : ir.CircuitsEnforce I src) {Lmax : ℕ}
-    (h : ForkRestNumbers R (ir.padBound d) (ir.circL d) Lmax) : ForkRestSizesLe src R Lmax :=
-  forkRestSizesLe_of src R (fun i => (shape_circAt T i).card_padIdx_le)
-    (fun i => (shape_circAt T i).tail_depth) (fun i => (shape_circAt T i).outDim_le) h
+    (h : ForkRestNumbers R (fun i => ir.gkrPadBound d i R.forms.gkr) (ir.circL d) Lmax) :
+    ForkRestSizesLe src R Lmax :=
+  forkRestSizesLe_of src R (fun _ => le_rfl) (fun _ => le_rfl)
+    (fun i => (shape_circAt T i).outDim_le) h
 
-/-- **The rounds of domain `d`'s branches and join at the circuits' shapes**: `forkRoundsConst`
-and `(2 + 4 · width) · layers + 1` per circuit. -/
-noncomputable def forkRoundsAt : ℕ :=
-  forkRoundsConst R + ∑ i, ((2 + 4 * ir.circW d i) * ir.circL d i + 1)
+/-- **The rounds of domain `d`'s branches and join at the circuits' shapes**: the covered
+batches' (`forkBatchRounds`), every circuit's GKR moves' bound at the GKR form
+(`GkrForm.movesWithin` at its width bound and layers), the join's at most `2 · #edges`, the
+Frobenius response's moves (`forkFrobRows`) and the opening test's proof phase
+(`OpeningFig.nProof`). -/
+def forkRoundsAt : ℕ :=
+  forkBatchRounds R + ∑ i, R.forms.gkr.movesWithin (ir.circW d i) (ir.circL d i) +
+    (2 * R.rs.length + forkFrobRows R + R.cert.fig.nProof)
 
 variable {src} in
-/-- **The rounds of domain `d`'s branches and join** are at most `forkRoundsAt` given the
-circuits' correspondence `T` (`CircuitsEnforce`; `fieldFork_rounds`). -/
+/-- **The rounds of domain `d`'s branches and join** are at most `forkRoundsAt`, given the
+circuits' correspondence `T` (`CircuitsEnforce`; `fieldForkShapeOf_rounds`,
+`ShapeAtMost.movesAt_le`). -/
 theorem fieldFork_rounds_le_at (T : ir.CircuitsEnforce I src) :
-    ∑ b, (ir.fieldForkShape src R).bn b + (ir.fieldForkShape src R).jn ≤ forkRoundsAt R := by
-  exact (fieldFork_rounds src R).trans
-    (Nat.add_le_add_left (Finset.sum_le_sum fun i _ => (shape_circAt T i).circuitLength_le) _)
-
-/-- **The load bound of domain `d`** at the reader `rd` and `Lmax` reads: `forkLoad`, from the
-certificate. -/
-theorem forkLoad_eq (rd : CReader (I (ir.domainField d)).K) (Lmax : ℕ) :
-    forkLoad src R rd Lmax =
-      (rd.load.nsmul Lmax).max ⟨R.cert.Sh.nreq, Rejection.byteLen R.cert.Sh.N⟩ := by
-  unfold forkLoad
-  rw [fieldFork_t]
-  rfl
-
-/-! ### The round charges as numerators over the field's size -/
-
-variable (ir) in
-/-- **The numerator of a covered batch's phase error** (`cbError`): its rounds, `degree · (width −
-1)`, `(degree + 1) · rounds` and `1`. -/
-def batchNum (b : ℕ) : ℕ :=
-  (ir.batch b).rounds + (ir.batch b).degree * ((ir.batch b).width - 1) +
-    ((ir.batch b).degree + 1) * (ir.batch b).rounds + 1
-
-variable (ir) in
-/-- **The numerator of a covered merged batch's phase error** (`mbError`): its merging challenge's
-`parts − 1` and `batchNum`. -/
-def mergedNum (b : ℕ) : ℕ := ((ir.batch b).parts.length - 1) + ir.batchNum b
-
-variable (ir) in
-/-- **The numerator of domain `d`'s covered batches' phase errors** (`batchesError`). -/
-def batchesNum (d : ℕ) (Pk : (I (ir.domainField d)).Packing) : ℕ :=
-  ((ir.cbatches d Pk).map fun cb => ir.batchNum cb.idx).sum +
-    ((ir.sumBatches d Pk).map fun sb => ir.batchNum sb.cb.idx + 2 * 4).sum +
-    ((ir.mbatches d Pk).map fun cb => ir.mergedNum cb.idx).sum +
-    ((ir.sumMBatches d Pk).map fun sb => ir.mergedNum sb.mb.idx + 2 * 4).sum
-
-/-- A covered batch's phase error is `batchNum` over the field's size. -/
-theorem cbError_eq {om : OperandMap} (cb : ir.CBatch I d om) :
-    ir.cbError cb = (ir.batchNum cb.idx : ℝ≥0) / Fintype.card (I (ir.domainField d)).K := by
-  unfold cbError batchNum
-  push_cast
-  simp only [add_div]
-
-/-- A covered merged batch's phase error is `mergedNum` over the field's size. -/
-theorem mbError_eq (cb : ir.MBatch I d) :
-    ir.mbError cb = (ir.mergedNum cb.idx : ℝ≥0) / Fintype.card (I (ir.domainField d)).K := by
-  unfold mbError mergedNum batchNum
-  push_cast
-  simp only [add_div]
-
-/-- A covered batch on bits has phase error `batchNum + 8` over the field's
-size. -/
-theorem sbError_eq (sb : ir.SCBatch I d) :
-    ir.sbError sb = ((ir.batchNum sb.cb.idx + 2 * 4 : ℕ) : ℝ≥0) /
-      Fintype.card (I (ir.domainField d)).K := by
-  unfold sbError
-  rw [cbError_eq, Nat.cast_add, add_div]
-
-/-- A covered merged batch on bits has phase error `mergedNum + 8` over the field's
-size. -/
-theorem smbError_eq (sb : ir.SMBatch I d) :
-    ir.smbError sb = ((ir.mergedNum sb.mb.idx + 2 * 4 : ℕ) : ℝ≥0) /
-      Fintype.card (I (ir.domainField d)).K := by
-  unfold smbError
-  rw [mbError_eq, Nat.cast_add, add_div]
-
-/-- **Domain `d`'s covered batches' phase errors** are `batchesNum` over the field's size. -/
-theorem batchesError_eq (Pk : (I (ir.domainField d)).Packing) :
-    ir.batchesError d Pk = (ir.batchesNum d Pk : ℝ≥0) / Fintype.card (I (ir.domainField d)).K := by
-  have key : ∀ {α : Type} (l : List α) (g : α → ℕ) (f : α → ℝ≥0),
-      (∀ x, f x = (g x : ℝ≥0) / Fintype.card (I (ir.domainField d)).K) →
-      (l.map f).sum = ((l.map g).sum : ℝ≥0) / Fintype.card (I (ir.domainField d)).K := by
-    intro α l g f h
-    induction l with
-    | nil => simp
-    | cons a l ih => simp [h, ih, add_div]
-  unfold batchesError batchesNum
-  rw [key _ _ _ cbError_eq, key _ _ _ sbError_eq, key _ _ _ mbError_eq, key _ _ _ smbError_eq]
-  push_cast
-  simp only [add_div]
-
-/-- **The round charges of domain `d` from numerators**: on a field of `c` elements, every charge
-other than the tableau's (commit, test, column, given) is a numerator over `c` (`batchesNum`,
-`max 3 (2 · gkrWidth)` for a GKR round, the edges' one each) within `num / 2^e`. -/
-theorem FieldRoundsLe.of_num {c num e : ℕ}
-    (hK : Fintype.card (I (ir.domainField d)).K = c)
-    (hcommit : R.numbers.bounds.commit ≤ (num : ℝ≥0) / 2 ^ e)
-    (htest : R.numbers.bounds.test ≤ (num : ℝ≥0) / 2 ^ e)
-    (hcolumn : R.numbers.bounds.column +
-      (if npOf R.Pk R.rs = 0 then 0 else
-        Ligero.SubfieldTest.jointSubfieldError R.numbers.Sh.block R.numbers.Sh.N R.numbers.Sh.nreq) ≤
-      (num : ℝ≥0) / 2 ^ e)
-    (hb : ir.batchesNum d R.Pk * 2 ^ e ≤ num * c)
-    (hg : max 3 (2 * ir.gkrWidth d) * 2 ^ e ≤ num * c)
-    (hr : R.rs.length * 2 ^ e ≤ num * c) :
-    ir.FieldRoundsLe R ((num : ℝ≥0) / 2 ^ e) := by
-  have hc : 0 < c := hK ▸ Fintype.card_pos
-  refine ⟨hcommit, ?_, ?_, ?_, htest, hcolumn⟩
-  · rw [batchesError_eq, hK]
-    exact ratio_le_dyadic hc hb
-  · unfold gkrRoundError
-    rw [hK]
-    exact ratio_le_dyadic hc hg
-  · rw [hK]
-    exact ratio_le_dyadic hc hr
+    ∑ b, (fieldForkShapeOf src R _ rfl).bn b + (fieldForkShapeOf src R _ rfl).jn ≤
+      forkRoundsAt R :=
+  (fieldForkShapeOf_rounds src R _ rfl).trans
+    (Nat.add_le_add_right (Nat.add_le_add_left
+      (Finset.sum_le_sum fun i _ => (shape_circAt T i).movesAt_le _) _) _)
 
 end Domain
 
@@ -301,41 +173,211 @@ theorem chalError_roundError (ε₀ : ℕ → ℝ≥0) (j : ℕ) :
     rw [show ir.rounds.get (chalIdx (I := I) h).1 = .chal j from ir.get_pos _]
   · rfl
 
-variable (ir) in
-/-- **The terms of phase `k + 1`'s error as fractions**: per challenge, the source error `src j`
-of a source challenge and the realization's `Σ n / (c − tmax)` on `c = cf f` field elements. -/
-def phaseTerms (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (k : Fin ir.phases) : List (ℕ × ℕ) :=
-  (ir.chalList k).flatMap fun j =>
-    (if ir.IsSourceChal j.1 then [src j.1] else []) ++
-      [(((ir.realErrorTerms j.1).map Prod.fst).sum, cf (ir.chalField j.1) - ir.tmaxOf j.1)]
+/-- **A phase's round errors bound one of its source challenges' errors**: for a source challenge
+`j`, the sum of `Π_P₀`'s round errors over the challenges of phase `k + 1` is at least `ε₀ j` if `j`
+is of the phase. -/
+theorem single_le_sum_chalError (ε₀ : ℕ → ℝ≥0) (k : Fin ir.phases) {j : ℕ}
+    (hj : ir.IsSourceChal j) :
+    (if (ir.challenge j).phase = k + 1 then ε₀ j else 0) ≤
+      ∑ jj : ir.ChalAt k, ir.chalError I (ir.roundError I ε₀) jj.1 := by
+  split_ifs with hp
+  · have hterm : ir.chalError I (ir.roundError I ε₀) (⟨⟨j, hj.1⟩, hp⟩ : ir.ChalAt k).1 = ε₀ j := by
+      rw [chalError_roundError, if_pos hj]
+    rw [← hterm]
+    exact Finset.single_le_sum (f := fun jj : ir.ChalAt k =>
+      ir.chalError I (ir.roundError I ε₀) jj.1) (fun _ _ => zero_le) (Finset.mem_univ _)
+  · exact zero_le
+
+/-- **A phase's round errors bound two of its source challenges' errors**: for distinct source
+challenges `j`, `j'`, the sum of `Π_P₀`'s round errors over the challenges of phase `k + 1` is at
+least `ε₀ j` if `j` is of the phase, plus `ε₀ j'` if `j'` is. -/
+theorem pair_le_sum_chalError (ε₀ : ℕ → ℝ≥0) (k : Fin ir.phases) {j j' : ℕ}
+    (hj : ir.IsSourceChal j) (hj' : ir.IsSourceChal j') (hne : j ≠ j') :
+    (if (ir.challenge j).phase = k + 1 then ε₀ j else 0) +
+        (if (ir.challenge j').phase = k + 1 then ε₀ j' else 0) ≤
+      ∑ jj : ir.ChalAt k, ir.chalError I (ir.roundError I ε₀) jj.1 := by
+  classical
+  -- The term of a source challenge of the phase.
+  have hterm : ∀ {m : ℕ} (hm : ir.IsSourceChal m) (hp : (ir.challenge m).phase = k + 1),
+      ir.chalError I (ir.roundError I ε₀) (⟨⟨m, hm.1⟩, hp⟩ : ir.ChalAt k).1 = ε₀ m := by
+    intro m hm hp
+    rw [chalError_roundError, if_pos hm]
+  have hone : ∀ {m : ℕ} (hm : ir.IsSourceChal m) (hp : (ir.challenge m).phase = k + 1),
+      ε₀ m ≤ ∑ jj : ir.ChalAt k, ir.chalError I (ir.roundError I ε₀) jj.1 := by
+    intro m hm hp
+    simpa only [if_pos hp] using single_le_sum_chalError (I := I) ε₀ k hm
+  by_cases hp : (ir.challenge j).phase = k + 1 <;> by_cases hp' : (ir.challenge j').phase = k + 1
+  · rw [if_pos hp, if_pos hp']
+    let a : ir.ChalAt k := ⟨⟨j, hj.1⟩, hp⟩
+    let b : ir.ChalAt k := ⟨⟨j', hj'.1⟩, hp'⟩
+    have hab : a ≠ b := fun h => hne (congrArg (fun x : ir.ChalAt k => (x.1 : ℕ)) h)
+    calc ε₀ j + ε₀ j' = ∑ x ∈ ({a, b} : Finset (ir.ChalAt k)),
+          ir.chalError I (ir.roundError I ε₀) x.1 := by
+          rw [Finset.sum_pair hab, hterm hj hp, hterm hj' hp']
+      _ ≤ _ := Finset.sum_le_sum_of_subset (Finset.subset_univ _)
+  · rw [if_pos hp, if_neg hp', add_zero]
+    exact hone hj hp
+  · rw [if_neg hp, if_pos hp', zero_add]
+    exact hone hj' hp'
+  · rw [if_neg hp, if_neg hp', add_zero]
+    exact zero_le
+
+/-- **A phase's round errors bound a set of its source challenges' errors**: for a finite set `s` of
+source challenges, the sum over `s` of `ε₀ j` at the challenges of phase `k + 1` is at most the sum
+of `Π_P₀`'s round errors over the challenges of that phase (the general form of
+`pair_le_sum_chalError`). -/
+theorem sum_le_sum_chalError (ε₀ : ℕ → ℝ≥0) (k : Fin ir.phases) (s : Finset ℕ)
+    (hs : ∀ j ∈ s, ir.IsSourceChal j) :
+    ∑ j ∈ s, (if (ir.challenge j).phase = k + 1 then ε₀ j else 0) ≤
+      ∑ jj : ir.ChalAt k, ir.chalError I (ir.roundError I ε₀) jj.1 := by
+  classical
+  rw [← Finset.sum_filter]
+  -- The challenges of `s` of the phase are the images of challenges of the phase.
+  let T : Finset (ir.ChalAt k) := Finset.univ.filter fun jj => (jj.1 : ℕ) ∈ s
+  have hT : ∑ jj ∈ T, ir.chalError I (ir.roundError I ε₀) jj.1 =
+      ∑ j ∈ s.filter (fun j => (ir.challenge j).phase = k + 1), ε₀ j := by
+    refine Finset.sum_bij (fun jj _ => (jj.1 : ℕ)) ?_ ?_ ?_ ?_
+    · intro jj hjj
+      simp only [T, Finset.mem_filter, Finset.mem_univ, true_and] at hjj
+      exact Finset.mem_filter.2 ⟨hjj, jj.2⟩
+    · intro a _ b _ h
+      exact Subtype.ext (Fin.ext h)
+    · intro j hj
+      obtain ⟨hjs, hp⟩ := Finset.mem_filter.1 hj
+      exact ⟨⟨⟨j, (hs j hjs).1⟩, hp⟩, Finset.mem_filter.2 ⟨Finset.mem_univ _, hjs⟩, rfl⟩
+    · intro jj hjj
+      simp only [T, Finset.mem_filter, Finset.mem_univ, true_and] at hjj
+      rw [chalError_roundError, if_pos (hs _ hjj)]
+  rw [← hT]
+  exact Finset.sum_le_sum_of_subset (Finset.subset_univ _)
+
+/-- **An event of one source challenge of a phase is bounded over the phase's tuple** by its
+probability over that challenge: for events obeying the challenge-use rule (`huse`,
+`ChallengeUseAt`), if the event of the source challenge `j` of phase `k + 1` has probability at
+most `ε` over `j` in every environment (`hb`), then over the uniform tuple of the phase's
+challenges it has probability at most `ε` in the environment of the layout's transcript. With the
+tuple's other coordinates fixed, the environment is the one at the tuple with `j` set
+(`envOf_transcriptOf_setChal`, `roundOf_setChal_update`), equal up to `j` to it
+(`Env.EqUpTo`). -/
+theorem probUniform_phase_event_le (ev : ℕ → ir.Env I → Prop) (huse : ChallengeUseAt ir I ev)
+    {k : Fin ir.phases} {j : ℕ} (hj : ir.IsSourceChal j) (hk : (ir.challenge j).phase = k + 1)
+    {ε : ℝ≥0} (hb : ∀ e : ir.Env I, Pr[c ← ir.ChalVal I j : ev j (e.setChal j c)] ≤ ε)
+    (x : ir.Valuation I) (a : ir.Assignment I) (r : (ir.layout I).Run) :
+    Pr[c ← (∀ jj : ir.ChalAt k, ir.ChalVal I jj.1) :
+        ev j (ir.envOf I x (ir.transcriptOf I a (r.setChal k c)))] ≤ ε := by
+  classical
+  let jj : ir.ChalAt k := ⟨⟨j, hj.1⟩, hk⟩
+  refine IOP.probUniform_pi_le_of_update (β := fun jj : ir.ChalAt k => ir.ChalVal I jj.1) jj _
+    fun f => le_trans (le_of_eq ?_) (hb (ir.envOf I x (ir.transcriptOf I a (r.setChal k f))))
+  -- The rounds other than `j`'s do not read the coordinate `jj`.
+  have hrd : ∀ (v : ir.ChalVal I j) {rd : Round}, rd ≠ .chal j →
+      ir.roundAt I (ir.transcriptOf I a (r.setChal k (Function.update f jj v))) rd =
+        ir.roundAt I (ir.transcriptOf I a (r.setChal k f)) rd := by
+    intro v rd hne
+    rw [roundAt_transcriptOf, roundAt_transcriptOf,
+      roundOf_setChal_update a r f jj v (f jj) hne, Function.update_eq_self]
+  congr 1
+  funext v
+  refine propext (huse j ⟨rfl, ?_, fun j' _ => ?_, fun w _ => ?_, fun _ _ _ => rfl⟩)
+  · exact congrArg (fun o => Option.getD o ⟨0, 0⟩) (hrd v (rd := .commit) (by simp))
+  · funext i
+    by_cases hjj : j' = j
+    · subst hjj
+      simp only [Env.setChal, Function.update_self]
+      by_cases hi : i < (ir.challenge j').size
+      · rw [dif_pos hi, envOf_transcriptOf_setChal x a r _ (jj := jj) hj hi, Function.update_self]
+      · rw [dif_neg hi]
+        simp only [envOf, roundAt_transcriptOf, if_pos (ir.chal_mem_rounds.2 hj), dif_neg hi]
+    · rw [show ((ir.envOf I x (ir.transcriptOf I a (r.setChal k f))).setChal j v).chal j' =
+          (ir.envOf I x (ir.transcriptOf I a (r.setChal k f))).chal j' from
+          Function.update_of_ne hjj _ _]
+      simp only [envOf, hrd v (show Round.chal j' ≠ .chal j from fun e => hjj (Round.chal.inj e))]
+  · funext i
+    simp only [Env.setChal, envOf, hrd v (show Round.late (ir.value w).phase ≠ .chal j from
+      fun e => Round.noConfusion e)]
+
+variable (ir I) in
+/-- **The generated bound of the source error at `j`**: the generated fraction `src j`, and at a
+challenge with a redraw its numerator over `|K| − U` squared (the term of `doubledSq`), `K` the
+challenge's field and `U` the largest number of values the doubled challenges of its phase and
+field avoid (`FigCheck.doubledU`). At a program with no doubled source challenge
+(`NoDoubledSource`) every source challenge's bound is its generated fraction
+(`sourceBound_of_none`). -/
+noncomputable def sourceBound (src : ℕ → ℕ × ℕ) (j : ℕ) : ℝ≥0 :=
+  match ir.redrawOf j with
+  | none => ((src j).1 : ℝ≥0) / (src j).2
+  | some _ => (((src j).1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K -
+      FigCheck.doubledU ir ((ir.challenge j).phase - 1) (ir.chalField j) : ℕ)) ^ 2
+
+/-- **Without a redraw, the source bound is the generated fraction.** -/
+theorem sourceBound_of_none {src : ℕ → ℕ × ℕ} {j : ℕ} (h : ir.redrawOf j = none) :
+    ir.sourceBound I src j = ((src j).1 : ℝ≥0) / (src j).2 := by
+  rw [sourceBound, h]
+
+/-- **A zero numerator gives a zero source bound.** -/
+theorem sourceBound_of_zero {src : ℕ → ℕ × ℕ} {j : ℕ} (h : (src j).1 = 0) :
+    ir.sourceBound I src j = 0 := by
+  unfold sourceBound
+  split <;> simp [h]
 
 variable (ir) in
-/-- **Every phase's error within `num / 2^e`, as numbers** (decidable): the terms' denominators are
-positive and their sum (`fracSum`) is within the dyadic. -/
-def PhaseErrorsOk (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) : Prop :=
-  ∀ k, (∀ p ∈ ir.phaseTerms cf src k, 0 < p.2) ∧
+/-- **The terms of phase `k + 1`'s figure as fractions** (`phaseFigure`): per challenge drawn once,
+the source error `src j` of a source challenge and the realization's `Σ n / (c − tmax)` on
+`c = cf f` field elements; no term for a doubled challenge or a redraw; per field `f` with a
+doubled challenge in the phase, one unit `1 / cf f`. -/
+def phaseTerms (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (k : Fin ir.phases) : List (ℕ × ℕ) :=
+  ((ir.chalList k).flatMap fun j =>
+    if FigCheck.inRedrawPairN ir j.1 = true then [] else
+      (if ir.IsSourceChal j.1 then [src j.1] else []) ++
+        [(((ir.realErrorTerms j.1).map Prod.fst).sum, cf (ir.chalField j.1) - ir.tmaxOf j.1)]) ++
+    (FigCheck.doubledFields ir k).map fun f => (1, cf f)
+
+variable (ir) in
+/-- **Every phase's figure within `num / 2^e`, as numbers** (decidable): the redraws' check
+(`FigCheck.doubledOkB`, the units' precondition), a redraw that is a source challenge has the
+source error `0` (`FigCheck.redrawSourcesB`), and per phase the terms' denominators are positive
+and their sum (`fracSum`) is within the dyadic. -/
+structure PhaseErrorsOk (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) : Prop where
+  /-- The redraws' check: the doubled challenges of a field and phase fit one unit. -/
+  doubled : FigCheck.doubledOkB ir cf src = true
+  /-- A redraw that is a source challenge has the source error `0`. -/
+  redrawSources : FigCheck.redrawSourcesB ir src = true
+  /-- Every phase's terms have positive denominators and sum to at most `num / 2^e`. -/
+  phases : ∀ k, (∀ p ∈ ir.phaseTerms cf src k, 0 < p.2) ∧
     (fracSum (ir.phaseTerms cf src k)).1 * 2 ^ e ≤ num * (fracSum (ir.phaseTerms cf src k)).2
 
-instance (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) : Decidable (ir.PhaseErrorsOk cf src num e) := by
-  unfold PhaseErrorsOk
-  infer_instance
+variable (ir) in
+/-- **`PhaseErrorsOk` as one conjunction**, for its decision. -/
+theorem phaseErrorsOk_iff (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) :
+    ir.PhaseErrorsOk cf src num e ↔
+      FigCheck.doubledOkB ir cf src = true ∧ FigCheck.redrawSourcesB ir src = true ∧
+        ∀ k, (∀ p ∈ ir.phaseTerms cf src k, 0 < p.2) ∧
+          (fracSum (ir.phaseTerms cf src k)).1 * 2 ^ e ≤
+            num * (fracSum (ir.phaseTerms cf src k)).2 :=
+  ⟨fun h => ⟨h.doubled, h.redrawSources, h.phases⟩, fun ⟨h1, h2, h3⟩ => ⟨h1, h2, h3⟩⟩
 
-/-- **Phase `k + 1`'s error is at most `num / 2^e`** (`phaseError`): field `f` has `cf f`
-elements, every source challenge's error `ε₀ j` is at most `src j` as a fraction, and the phase's
-terms have positive denominators and sum to at most `num / 2^e`. -/
-theorem phaseError_le_at (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ → ℕ × ℕ} {num e : ℕ}
+instance (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) :
+    Decidable (ir.PhaseErrorsOk cf src num e) :=
+  decidable_of_iff _ (phaseErrorsOk_iff ir cf src num e).symm
+
+/-- **Phase `k + 1`'s figure is at most `num / 2^e`** (`phaseFigure`): field `f` has `cf f`
+elements, every source challenge's error `ε₀ j` is at most its source bound (`sourceBound`), and
+the phase's terms have positive denominators and sum to at most `num / 2^e`. -/
+theorem phaseFigure_le_at (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ → ℕ × ℕ} {num e : ℕ}
     (hcard : ∀ f, Fintype.card (I f).K = cf f)
-    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ ((src j).1 : ℝ≥0) / (src j).2)
+    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ ir.sourceBound I src j)
     (k : Fin ir.phases) (hpos : ∀ p ∈ ir.phaseTerms cf src k, 0 < p.2)
     (hle : (fracSum (ir.phaseTerms cf src k)).1 * 2 ^ e ≤
       num * (fracSum (ir.phaseTerms cf src k)).2) :
-    ir.phaseError I (ir.roundError I ε₀) k ≤ (num : ℝ≥0) / 2 ^ e := by
+    ir.phaseFigure I (ir.roundError I ε₀) k ≤ (num : ℝ≥0) / 2 ^ e := by
   obtain ⟨hden, hsum⟩ := fracSum_eq _ hpos
-  have hl : ir.phaseError I (ir.roundError I ε₀) k =
+  have hl : ir.phaseFigure I (ir.roundError I ε₀) k =
       ((ir.chalList k).map fun j : ir.ChalAt k =>
-        ir.chalError I (ir.roundError I ε₀) j.1 + ir.realError I j.1).sum := by
-    unfold phaseError
-    rw [← List.sum_toFinset _ (chalList_nodup k)]
+        if FigCheck.inRedrawPairN ir j.1 = true then 0
+        else ir.chalError I (ir.roundError I ε₀) j.1 + ir.realError I j.1).sum +
+        ir.doubledUnits I k := by
+    rw [phaseFigure, ← List.sum_toFinset _ (chalList_nodup k)]
+    refine congrArg (· + _) ?_
     congr 1
     exact (Finset.eq_univ_of_forall fun j => List.mem_toFinset.2 (mem_chalList k j)).symm
   rw [hl]
@@ -347,27 +389,39 @@ theorem phaseError_le_at (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ
       induction L with
       | nil => rfl
       | cons x L ih => rw [List.flatMap_cons, List.map_append, List.sum_append, ih]; rfl
-    unfold phaseTerms
-    rw [key]
-    refine List.sum_le_sum fun j _ => ?_
-    rw [chalError_roundError, realError_eq, hcard]
-    split_ifs with hj
-    · simp only [List.singleton_append, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
-        add_zero]
-      exact add_le_add (hsrc _ hj) le_rfl
-    · simp
+    rw [phaseTerms, List.map_append, List.sum_append, key]
+    refine add_le_add (List.sum_le_sum fun j _ => ?_) (le_of_eq ?_)
+    · split_ifs with hd hj
+      · simp
+      · have hn : ir.redrawOf j.1 = none := by
+          simp only [FigCheck.inRedrawPairN, Bool.or_eq_true, not_or, Bool.not_eq_true,
+            Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hd
+          exact hd.1
+        rw [chalError_roundError, realError_eq hn, hcard, if_pos hj]
+        simp only [List.singleton_append, List.map_cons, List.map_nil, List.sum_cons,
+          List.sum_nil, add_zero]
+        exact add_le_add ((hsrc _ hj).trans_eq (sourceBound_of_none hn)) le_rfl
+      · have hn : ir.redrawOf j.1 = none := by
+          simp only [FigCheck.inRedrawPairN, Bool.or_eq_true, not_or, Bool.not_eq_true,
+            Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hd
+          exact hd.1
+        rw [chalError_roundError, realError_eq hn, hcard, if_neg hj]
+        simp
+    · rw [doubledUnits, List.map_map]
+      refine congrArg List.sum (List.map_congr_left fun f _ => ?_)
+      simp only [Function.comp_apply, hcard, Nat.cast_one]
   · rw [div_le_div_iff₀ (by exact_mod_cast hden) (by positivity)]
     exact_mod_cast hle
 
-/-- **Every phase's error is at most `num / 2^e`** (`phaseError`): field `f` has `cf f` elements,
-every source challenge's error `ε₀ j` is at most `src j` as a fraction, and the
-phases' terms pass `PhaseErrorsOk`. -/
-theorem phaseError_le_of (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ → ℕ × ℕ} {num e : ℕ}
+/-- **Every phase's figure is at most `num / 2^e`** (`phaseFigure`): field `f` has `cf f`
+elements, every source challenge's error `ε₀ j` is at most its source bound (`sourceBound`), and
+the phases' terms pass `PhaseErrorsOk`. -/
+theorem phaseFigure_le_of (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ → ℕ × ℕ} {num e : ℕ}
     (hcard : ∀ f, Fintype.card (I f).K = cf f)
-    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ ((src j).1 : ℝ≥0) / (src j).2)
+    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ ir.sourceBound I src j)
     (h : ir.PhaseErrorsOk cf src num e) (k : Fin ir.phases) :
-    ir.phaseError I (ir.roundError I ε₀) k ≤ (num : ℝ≥0) / 2 ^ e :=
-  phaseError_le_at ε₀ hcard hsrc k (h k).1 (h k).2
+    ir.phaseFigure I (ir.roundError I ε₀) k ≤ (num : ℝ≥0) / 2 ^ e :=
+  phaseFigure_le_at ε₀ hcard hsrc k (h.phases k).1 (h.phases k).2
 
 end PhaseErrors
 
@@ -455,26 +509,25 @@ end Readers
 
 section Domains
 
-variable {ir : RealizedProgram} {I : Interp} {P : Export.Plan}
+variable {ir : RealizedProgram} {I : Interp} {P : ProofParams}
 
 variable (R : ∀ d : Fin ir.domains.length, ir.FieldReady I d P)
 
 /-- **The rounds of the composite at the circuits' shapes**: the commitment round, two commit
 rounds per domain, two rounds per phase, and every domain's branches and join (`forkRoundsAt`). -/
-noncomputable def forkRoundsTotal : ℕ :=
+def forkRoundsTotal : ℕ :=
   1 + (2 * ir.domains.length + 2 * ir.phases) + ∑ d, forkRoundsAt (R d)
 
-/-- **The numbers of the forked domains of a configuration**: every domain's field codec, its
-largest array `Mx` and its largest challenge read `Lmax`, with their size bounds (`FitsOk`). -/
+/-- **The numbers of the forked domains of a configuration**: every domain's largest array `Mx`
+and its largest challenge read `Lmax`, with their size bounds (`FitsOk`) at the domain's field codec
+(`FieldReady.cod`). -/
 structure ForkNumbers where
-  /-- The codec of domain `d`'s field. -/
-  cod : ∀ d : Fin ir.domains.length, FieldCodec (I (ir.domainField d))
   /-- The largest array of domain `d`. -/
   Mx : Fin ir.domains.length → ℕ
   /-- The largest challenge read of domain `d`. -/
   Lmax : Fin ir.domains.length → ℕ
   /-- The size bounds. -/
-  ok : ∀ d, FitsOk (R d) (cod d).fb (Mx d) (Lmax d)
+  ok : ∀ d, FitsOk (R d) (R d).cod.fb (Mx d) (Lmax d)
   /-- The stream grants of domain `d`'s join (none by default). -/
   grants : Fin ir.domains.length → ForkGrants := fun _ => {}
 
@@ -483,21 +536,13 @@ variable {R} (Nm : ForkNumbers R)
 /-- **The size bounds of every domain** (`ForkFits.ofOk`) given the circuits' correspondence `T`
 (`CircuitsEnforce`). -/
 def ForkNumbers.fits {src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c}
-    (T : ir.CircuitsEnforce I src) (d : Fin ir.domains.length) : ForkFits src (R d) (Nm.cod d) :=
-  ForkFits.ofOk T (Nm.cod d) (Nm.Mx d) (Nm.Lmax d) (Nm.ok d) (Nm.grants d)
+    (T : ir.CircuitsEnforce I src) (d : Fin ir.domains.length) : ForkFits src (R d) :=
+  ForkFits.ofOk T (Nm.Mx d) (Nm.Lmax d) (Nm.ok d) (Nm.grants d)
 
-/-- **The load bound of domain `d` at the numbers' reads** (`forkLoad`), a closed term. -/
-theorem ForkNumbers.forkLoad_fits {src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c}
-    (T : ir.CircuitsEnforce I src) (d : Fin ir.domains.length) :
-    forkLoad src (R d) (Nm.cod d).rd (Nm.fits T d).Lmax =
-      ((Nm.cod d).rd.load.nsmul (Nm.Lmax d)).max
-        ⟨(R d).cert.Sh.nreq, Rejection.byteLen (R d).cert.Sh.N⟩ :=
-  forkLoad_eq _ _ _ _
-
-/-- **The bytes of a serialized column of domain `d`**: `nrep + Lmax` field elements and two mask
-entries. -/
+/-- **The bytes of a serialized column of domain `d`** at `Lmax` reads
+(`OpeningFig.leafBytesWithin`). -/
 def ForkNumbers.leafBytes (d : Fin ir.domains.length) : ℕ :=
-  (9 + ((R d).cert.Sh.nrep + Nm.Lmax d) * (Nm.cod d).fb) + ((1 + (Nm.cod d).fb) + (1 + (Nm.cod d).fb))
+  (R d).cert.fig.leafBytesWithin (R d).cod.fb (Nm.Lmax d)
 
 /-- **The bounds of a transcript's figures** (decidable): at most `2^8` domains of at most `2^8`
 branches, columns of at most `2^40` bytes, at most `maxRounds` rounds, and fields' readers that
@@ -505,24 +550,24 @@ grant nothing. -/
 def ForkNumbers.BoundsOk : Prop :=
   ir.domains.length ≤ 2 ^ 8 ∧ (∀ d : Fin ir.domains.length, ir.nBranch d (R d).Pk ≤ 2 ^ 8) ∧
     (∀ d, Nm.leafBytes d ≤ 2 ^ 40) ∧ forkRoundsTotal R ≤ maxRounds ∧
-    ∀ d, (Nm.cod d).rd.grant = 0
+    ∀ d, (R d).cod.rd.grant = 0
 
-noncomputable instance : Decidable Nm.BoundsOk := by
+instance : Decidable Nm.BoundsOk := by
   unfold ForkNumbers.BoundsOk
   infer_instance
 
 variable (R) in
 /-- **The figures of the composite as numbers** (decidable, `ProofSystem.IOP.Figures`). -/
 def FiguresOk (rounds N nq kq D pos : ℕ) : Prop :=
-  forkRoundsTotal R ≤ rounds ∧ (∀ d : Fin ir.domains.length, (R d).cert.Sh.N ≤ N) ∧
-    ∑ d, (R d).cert.Sh.nreq ≤ nq ∧
+  forkRoundsTotal R ≤ rounds ∧ (∀ d : Fin ir.domains.length, (R d).cert.fig.leaves ≤ N) ∧
+    ∑ d, (R d).cert.fig.queries ≤ nq ∧
     2 * rounds + ∑ d : Fin ir.domains.length, ir.nBranch d (R d).Pk +
       nq * (1 + Nat.log 2 (2 * N)) ≤ kq ∧
     max 2 (forkRoundsTotal R * ir.domains.length) +
       (Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk) + 1 ≤ D ∧
-    ∑ d, (R d).cert.Sh.N = pos
+    ∑ d, (R d).cert.fig.leaves = pos
 
-noncomputable instance (rounds N nq kq D pos : ℕ) :
+instance (rounds N nq kq D pos : ℕ) :
     Decidable (FiguresOk R rounds N nq kq D pos) := by
   unfold FiguresOk
   infer_instance
@@ -531,7 +576,7 @@ end Domains
 
 namespace ProofSystem
 
-variable {P : Export.Plan} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
+variable {P : ProofParams} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
   {R : ∀ d : Fin ir.domains.length, ir.FieldReady I d P} {W : Type}
   {rel : Set (ir.Valuation I × W)}
   (Lw : Lowering (ir.layout I) (Constraint.guard (ir.stmtOk I) (Constraint.ofRel rel))
@@ -548,7 +593,8 @@ theorem fieldIopBase_rounds_le :
     ∑ q : (B.fieldIopBase (R := R) Lw).shape.term.Leaf, (B.fieldIopBase Lw).rounds q.label ≤
       forkRoundsTotal R := by
   rw [IOP.sum_rounds]
-  have hnc : ∀ d, ((B.fieldIopBase (R := R) Lw).circuit d).nc = 2 := fun d => forkJoin_nc B.src (R d)
+  have hnc : ∀ d, ((B.fieldIopBase (R := R) Lw).circuit d).nc = 2 := fun d =>
+    nc_fieldForkShapeOf B.src (R d) _ rfl
   have happ : (B.fieldIopBase (R := R) Lw).app.n = 2 * ir.phases := rfl
   have h1 : ∑ d, ((B.fieldIopBase (R := R) Lw).circuit d).nc + (B.fieldIopBase (R := R) Lw).app.n =
       2 * ir.domains.length + 2 * ir.phases := by
@@ -569,22 +615,23 @@ by `chk`): both keep the domains, their oracles and the application phase's roun
 
 /-- **Domain `d`'s tree has the certificate's `N` leaves.** -/
 theorem fieldIop_nLeaves (d : Fin ir.domains.length) :
-    ((B.fieldIop R Lw f).oracle d).nLeaves = (R d).cert.Sh.N :=
-  forkJoin_nLeaves B.src (R d)
+    ((B.fieldIop R Lw f).oracle d).nLeaves = (R d).cert.fig.leaves :=
+  nLeaves_fieldForkOracleOf B.src (R d) _ rfl
 
 /-- **Domain `d`'s verdict reads the certificate's `nreq` columns.** -/
 theorem fieldIop_queries (d : Fin ir.domains.length)
     (ch : ((B.fieldIop R Lw f).circuit d).join.Challenges) :
-    (((B.fieldIop R Lw f).oracle d).queries ch).card = (R d).cert.Sh.nreq :=
-  (forkJoin_card_queries B.src (R d) ch.right).trans (fieldFork_t B.src (R d))
+    (((B.fieldIop R Lw f).oracle d).queries ch).card = (R d).cert.fig.queries :=
+  card_queries_fieldForkOracleOf B.src (R d) _ rfl ch
 
 /-- **The queried leaves are at most the domains' opened columns.** -/
 theorem fieldIop_queryList_le (ch) :
-    ((B.fieldIop R Lw f).queryList ch).length ≤ ∑ d, (R d).cert.Sh.nreq :=
+    ((B.fieldIop R Lw f).queryList ch).length ≤ ∑ d, (R d).cert.fig.queries :=
   (B.fieldIop R Lw f).length_queryList_le (fun d ch => (B.fieldIop_queries Lw f d ch).le) ch
 
 /-- **The positions are the domains' columns.** -/
-theorem fieldIop_pos : ∑ d, ((B.fieldIop R Lw f).oracle d).nLeaves = ∑ d, (R d).cert.Sh.N :=
+theorem fieldIop_pos :
+    ∑ d, ((B.fieldIop R Lw f).oracle d).nLeaves = ∑ d, (R d).cert.fig.leaves :=
   Finset.sum_congr rfl fun d _ => B.fieldIop_nLeaves Lw f d
 
 /-- **The verifier's query count** (as `Configuration.GrantedFacts.kq_ge` states it), from the
@@ -592,37 +639,42 @@ domains' branches (`nBranch`). -/
 theorem fieldIop_kq_ge {r nq N kq : ℕ}
     (h : 2 * r + ∑ d : Fin ir.domains.length, ir.nBranch d (R d).Pk +
       nq * (1 + Nat.log 2 (2 * N)) ≤ kq) :
-    2 * r + ∑ d, (B.fieldIop R Lw f).shape.nb d + nq * (1 + Nat.log 2 (2 * N)) ≤ kq :=
-  h
+    2 * r + ∑ d, (B.fieldIop R Lw f).shape.nb d + nq * (1 + Nat.log 2 (2 * N)) ≤ kq := by
+  rwa [show ∑ d, (B.fieldIop R Lw f).shape.nb d = ∑ d : Fin ir.domains.length, ir.nBranch d (R d).Pk
+    from Finset.sum_congr rfl fun d _ => nb_fieldForkShapeOf B.src (R d) _ rfl]
 
 /-- **Domain `d`'s tree has the certificate's `N` leaves** (with a statement check). -/
-theorem fieldIopWith_nLeaves (chk : Stmt → Bool) (d : Fin ir.domains.length) :
-    ((B.fieldIopWith R Lw f chk).oracle d).nLeaves = (R d).cert.Sh.N :=
-  forkJoin_nLeaves B.src (R d)
+theorem fieldIopWith_nLeaves (chk : Stmt → Bool) (d : Fin ir.domains.length)
+    :
+    ((B.fieldIopWith R Lw f chk).oracle d).nLeaves = (R d).cert.fig.leaves :=
+  nLeaves_fieldForkOracleOf B.src (R d) _ rfl
 
 /-- **Domain `d`'s verdict reads the certificate's `nreq` columns** (with a statement check). -/
 theorem fieldIopWith_queries (chk : Stmt → Bool) (d : Fin ir.domains.length)
+   
     (ch : ((B.fieldIopWith R Lw f chk).circuit d).join.Challenges) :
-    (((B.fieldIopWith R Lw f chk).oracle d).queries ch).card = (R d).cert.Sh.nreq :=
-  (forkJoin_card_queries B.src (R d) ch.right).trans (fieldFork_t B.src (R d))
+    (((B.fieldIopWith R Lw f chk).oracle d).queries ch).card = (R d).cert.fig.queries :=
+  card_queries_fieldForkOracleOf B.src (R d) _ rfl ch
 
 /-- **The queried leaves are at most the domains' opened columns** (with a statement check). -/
 theorem fieldIopWith_queryList_le (chk : Stmt → Bool) (ch) :
-    ((B.fieldIopWith R Lw f chk).queryList ch).length ≤ ∑ d, (R d).cert.Sh.nreq :=
+    ((B.fieldIopWith R Lw f chk).queryList ch).length ≤ ∑ d, (R d).cert.fig.queries :=
   (B.fieldIopWith R Lw f chk).length_queryList_le
     (fun d ch => (B.fieldIopWith_queries Lw f chk d ch).le) ch
 
 /-- **The positions are the domains' columns** (with a statement check). -/
 theorem fieldIopWith_pos (chk : Stmt → Bool) :
-    ∑ d, ((B.fieldIopWith R Lw f chk).oracle d).nLeaves = ∑ d, (R d).cert.Sh.N :=
+    ∑ d, ((B.fieldIopWith R Lw f chk).oracle d).nLeaves = ∑ d, (R d).cert.fig.leaves :=
   Finset.sum_congr rfl fun d _ => B.fieldIopWith_nLeaves Lw f chk d
 
 /-- **The verifier's query count** (with a statement check). -/
 theorem fieldIopWith_kq_ge (chk : Stmt → Bool) {r nq N kq : ℕ}
     (h : 2 * r + ∑ d : Fin ir.domains.length, ir.nBranch d (R d).Pk +
       nq * (1 + Nat.log 2 (2 * N)) ≤ kq) :
-    2 * r + ∑ d, (B.fieldIopWith R Lw f chk).shape.nb d + nq * (1 + Nat.log 2 (2 * N)) ≤ kq :=
-  h
+    2 * r + ∑ d, (B.fieldIopWith R Lw f chk).shape.nb d + nq * (1 + Nat.log 2 (2 * N)) ≤ kq := by
+  rwa [show ∑ d, (B.fieldIopWith R Lw f chk).shape.nb d =
+      ∑ d : Fin ir.domains.length, ir.nBranch d (R d).Pk
+    from Finset.sum_congr rfl fun d _ => nb_fieldForkShapeOf B.src (R d) _ rfl]
 
 /-- **The rounds of the composite read through `f`** are the composite's (`IOP.sum_rounds`). -/
 theorem fieldIop_rounds_le :
@@ -652,7 +704,8 @@ theorem fieldIop_digests_le {D : ℕ}
   unfold ProofSystemTranscript.digests
   have hr := Nat.mul_le_mul_right ir.domains.length (B.fieldIop_rounds_le Lw f)
   have hnb : (Finset.univ.sup (B.fieldIop R Lw f).shape.nb) =
-      Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk := rfl
+      Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk :=
+    Finset.sup_congr rfl fun d _ => nb_fieldForkShapeOf B.src (R d) _ rfl
   rw [hnb]
   change max 2 (_ * ir.domains.length) + _ + 1 ≤ _
   omega
@@ -668,23 +721,20 @@ theorem fieldIopWith_digests_le (chk : Stmt → Bool) {D : ℕ}
   unfold ProofSystemTranscript.digests
   have hr := Nat.mul_le_mul_right ir.domains.length (B.fieldIopWith_rounds_le Lw f chk)
   have hnb : (Finset.univ.sup (B.fieldIopWith R Lw f chk).shape.nb) =
-      Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk := rfl
+      Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk :=
+    Finset.sup_congr rfl fun d _ => nb_fieldForkShapeOf B.src (R d) _ rfl
   rw [hnb]
   change max 2 (_ * ir.domains.length) + _ + 1 ≤ _
   omega
 
 /-- **The bytes of a serialized column of domain `d`** are at most `leafBytes`
-(`length_ser_forkLeafCodec_le`, the data rows within `Lmax`). -/
+(`length_ser_forkLeafCodecOf_le`, the opening test's figure within `Lmax`). -/
 theorem forkLeaf_le_leafBytes (Nm : ForkNumbers R)
-    (d : Fin ir.domains.length) (c : (ir.fieldForkOracle B.src (R d)).Leaf) :
-    ((forkLeafCodec B.src (R d) (Nm.cod d).FB).ser c).length ≤ Nm.leafBytes d := by
-  refine (length_ser_forkLeafCodec_le B.src (R d) (Nm.cod d).FB c).trans ?_
-  have hR := (Nm.fits B.enforce d).loads.R_le
-    ((fieldFork_nrep B.src (R d)).symm ▸ (Nm.ok d).2.2.2.2.2.2.1)
-  unfold ForkNumbers.leafBytes
-  rw [fieldFork_nrep]
-  have := Nat.mul_le_mul_right (Nm.cod d).fb (Nat.add_le_add_left hR (R d).cert.Sh.nrep)
-  exact Nat.add_le_add_right (Nat.add_le_add_left this 9) _
+    (d : Fin ir.domains.length) (c : (fieldForkOracleOf B.src (R d) _ rfl).Leaf) :
+    ((forkLeafCodecOf B.src (R d) (R d).cod.FB _ rfl).ser c).length ≤
+      Nm.leafBytes d := by
+  exact length_ser_forkLeafCodecOf_le B.src (R d) B.enforce
+    (Nm.fits B.enforce d).loads.2.2.2.2.2.2.1 (Nm.ok d).2.2.2.2.2.1 (R d).cod.FB _ rfl c
 
 /-- **The facts the setting is built from**, for the transcript on the generic per-field domain
 proofs at the numbers `Nm` (`fieldForkTranscript`): the statement's writes, the label, the digest
@@ -698,7 +748,7 @@ theorem fieldForkTranscript_bounds (Nm : ForkNumbers R)
     (hpre : ∀ x, (stmt.ser x).length ≤ 2 ^ 20) (hlabel : label.length ≤ 2 ^ 10)
     (hk : k ≤ 2 ^ 10) (hk0 : 0 < k) (hname : ∀ a, (name a).length ≤ 2 ^ 10)
     (hok : Nm.BoundsOk) {mg : ℕ} (hmg : mg = fieldForkGrant R Nm.grants appReaders) :
-    (B.fieldForkTranscript R Lw f Nm.cod (Nm.fits B.enforce) label k stmt name appWrites
+    (B.fieldForkTranscript R Lw f (Nm.fits B.enforce) label k stmt name appWrites
       appReaders mg).Bounds where
   pre_le := hpre
   label_le := hlabel
@@ -706,11 +756,11 @@ theorem fieldForkTranscript_bounds (Nm : ForkNumbers R)
   k_pos := hk0
   leaf_le d c := (B.forkLeaf_le_leafBytes Nm d c).trans (hok.2.2.1 d)
   m_le := hok.1
-  nb_le d := hok.2.1 d
+  nb_le d := (nb_fieldForkShapeOf B.src (R d) _ rfl).trans_le (hok.2.1 d)
   name_le := hname
   n_le := (B.fieldIop_rounds_le Lw f).trans hok.2.2.2.1
-  maxGrant_eq := (B.sup_fieldForkTranscript_maxGrant R Lw f Nm.cod (Nm.fits B.enforce) hok.2.2.2.2).trans
-    hmg.symm
+  maxGrant_le := (B.sup_fieldForkTranscript_maxGrant R Lw f (Nm.fits B.enforce)
+    hok.2.2.2.2).trans hmg.symm.le
 
 /-- **The facts the setting is built from**, for the transcript of the composite read through `f`
 and checked by `chk` (as `fieldForkTranscript_bounds`). -/
@@ -723,7 +773,7 @@ theorem fieldForkTranscriptWith_bounds (Nm : ForkNumbers R)
     (hpre : ∀ x, (stmt.ser x).length ≤ 2 ^ 20) (hlabel : label.length ≤ 2 ^ 10)
     (hk : k ≤ 2 ^ 10) (hk0 : 0 < k) (hname : ∀ a, (name a).length ≤ 2 ^ 10)
     (hok : Nm.BoundsOk) {mg : ℕ} (hmg : mg = fieldForkGrant R Nm.grants appReaders) :
-    (B.fieldForkTranscriptWith R Lw f Nm.cod (Nm.fits B.enforce) chk label k stmt name appWrites
+    (B.fieldForkTranscriptWith R Lw f (Nm.fits B.enforce) chk label k stmt name appWrites
       appReaders mg).Bounds where
   pre_le := hpre
   label_le := hlabel
@@ -731,11 +781,11 @@ theorem fieldForkTranscriptWith_bounds (Nm : ForkNumbers R)
   k_pos := hk0
   leaf_le d c := (B.forkLeaf_le_leafBytes Nm d c).trans (hok.2.2.1 d)
   m_le := hok.1
-  nb_le d := hok.2.1 d
+  nb_le d := (nb_fieldForkShapeOf B.src (R d) _ rfl).trans_le (hok.2.1 d)
   name_le := hname
   n_le := (B.fieldIopWith_rounds_le Lw f chk).trans hok.2.2.2.1
-  maxGrant_eq := (B.sup_fieldForkTranscriptWith_maxGrant R Lw f Nm.cod (Nm.fits B.enforce)
-    hok.2.2.2.2).trans hmg.symm
+  maxGrant_le := (B.sup_fieldForkTranscriptWith_maxGrant R Lw f (Nm.fits B.enforce)
+    hok.2.2.2.2).trans hmg.symm.le
 
 /-- **The figures of the composite read through `f`** from their numbers (`FiguresOk`) under the
 circuits' correspondence (`CircuitsEnforce`). -/
@@ -754,7 +804,8 @@ theorem fieldIopWith_figures (chk : Stmt → Bool)
     (B.fieldIopWith R Lw f chk).Figures rounds N nq kq D pos where
   rounds_le := (B.fieldIopWith_rounds_le Lw f chk).trans h.1
   leaves_le d := (B.fieldIopWith_nLeaves Lw f chk d).trans_le (h.2.1 d)
-  queries_le ch := (B.fieldIopWith_queryList_le Lw f chk ch).trans h.2.2.1
+  queries_le ch :=
+    (B.fieldIopWith_queryList_le Lw f chk ch).trans h.2.2.1
   kq_ge := B.fieldIopWith_kq_ge Lw f chk h.2.2.2.1
   digests_le := B.fieldIopWith_digests_le Lw f chk h.2.2.2.2.1
   pos_eq := (B.fieldIopWith_pos Lw f chk).trans h.2.2.2.2.2

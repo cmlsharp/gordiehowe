@@ -42,7 +42,7 @@ claims to rows on the words (`GordieHowe/ProofSystem/RingSwitching/PackingStage.
 namespace GordieHowe
 
 open IOP IOP.ProtocolSpec
-open GKR.Schedule (one oneValue)
+open IOP (one oneValue)
 open scoped NNReal
 
 /-! ### Levels of logical coordinates -/
@@ -193,6 +193,13 @@ def Sound.congr {M : MaskedReduction F ι Pub Wit cells Z nc} {view : (ι → F)
   reduction := S.reduction
   claim_iff p w := (S.claim_iff p w).trans (h p w)
   claimOut_iff := S.claimOut_iff
+
+/-- **Soundness at an equal logical assignment**: the same reduction and errors, the claims read
+at `view'`. -/
+def Sound.congrView {M : MaskedReduction F ι Pub Wit cells Z nc} {view view' : (ι → F) → Z → F}
+    {sat : Pub → Wit → Prop} {ε : M.spec.ChallengeIdx → ℝ≥0} (h : view = view')
+    (S : M.Sound view sat ε) : M.Sound view' sat ε :=
+  h ▸ S
 
 /-! ### Closing: claims on the cells become rows -/
 
@@ -391,7 +398,7 @@ theorem sum_combineError (M : MaskedReduction F ι Pub Wit cells Z nc) (ε : M.s
     ∑ i, M.combineError ε i = ∑ i, ε i + 1 / Fintype.card F := by
   refine (sum_appendError (P₁ := M.spec) (P₂ := one .V_to_P (Fin nc → F)) ε _).trans ?_
   congr 1
-  rw [Fintype.sum_equiv (GKR.Schedule.verifierIndex (Fin nc → F)) _
+  rw [Fintype.sum_equiv (IOP.verifierIndex (Fin nc → F)) _
     (fun _ => (1 : ℝ≥0) / Fintype.card F) fun _ => rfl]
   simp
 

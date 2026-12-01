@@ -3,7 +3,7 @@
 
 module
 
-public import GordieHowe.Language.Realizations.RealizeMac
+public import GordieHowe.Language.Realizations.ModularMacBridge
 public import GordieHowe.Foundations.Probability.ChallengeEventCount
 public import GordieHowe.Headline
 
@@ -16,14 +16,13 @@ The paper's lemma on the MAC of a cross-field `equal` (`lem:core-mac`): (1) the 
 fields whose masked MACs give the same target agree, or the key is a root of the nonzero binding
 polynomial `G`; (2) a nonzero `G` has the key as a root with probability at most `nch/2^w`.
 
-* Part (1) in the field `GF(2^w)` is `MAC.binding`; at a realized program it is
-  `GordieHowe.RealizedProgram.crossHolds_or_macBad` (the `x` domain hosts the MAC) and
-  `GordieHowe.RealizedProgram.crossHolds_or_macBad_twoTail` (no domain hosts it), which read each side's masked MAC
-  from its tail (the integer accumulator modulo `2`). This file restates those two with their
-  hypotheses bundled: the facts about the program, its model and the environment (`MacFacts`),
-  the predicate's shape (`CrossAt`) and the tails (`MacTailsHold`, `MacHHoldsAtKey`,
-  `NonCrossHold`).
-* Part (2) is `MAC.probUniform_bindingEvent_le`.
+* Part (1) in the field `GF(2^w)` is `MAC.binding`; at every key form over the two sides of a
+  MAC it is `MacKeyForm.binding`; at a realized program it is
+  `GordieHowe.RealizedProgram.crossHolds_or_macBad`, one statement over the three tails (hosted,
+  two-tail, modular): the cross-field `equal` holds or the key form's bad event holds at the
+  key's coordinates (`MacBad`).
+* Part (2) is `MAC.probUniform_bindingEvent_le`, and at every key form
+  `MacKeyForm.probUniform_bad_le`.
 -/
 
 namespace GordieHowe
@@ -49,85 +48,92 @@ attribute [headline] MAC.binding
 
 namespace RealizedProgram
 
-variable {ir : RealizedProgram} {I : Interp} {primeNodes : ℕ → List String}
-
-variable (ir I primeNodes) in
-/-- **The facts the MAC's soundness reads** about the program `ir`, its interpretation `I` and the
-environment `e`: well-formedness, registration and lawfulness of the interpretation, the MAC model
-(`Interp.MacModel`, a property of the model), and the leaf and shift facts of the environment's
-reader. -/
-structure MacFacts (e : ir.Env I) : Prop where
-  /-- The program is well formed. -/
-  wf : ir.WellFormed
-  /-- The interpretation registers the program's fields. -/
-  registered : I.Registered ir
-  /-- The interpretation is lawful. -/
-  lawful : I.Lawful ir primeNodes
-  /-- The MAC model. -/
-  model : I.MacModel ir
-  /-- The leaf facts of the reader. -/
-  leaf : ir.LeafFacts (ir.reader e)
-  /-- The shift facts of the reader. -/
-  shift : ir.ShiftFacts (ir.reader e)
+variable {ir : RealizedProgram} {I : Interp} {primeNodes : ℕ → List String} {e : ir.Env I}
+  {pid : ℕ} {c : CrossPred}
 
 variable (ir) in
-/-- **Predicate `pid` is the cross-field `equal` `x = y`** of kind `k` with the MAC realization
-`real`. -/
-structure CrossAt (pid dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) (k : CrossKind)
-    (real : MacRealization) : Prop where
-  /-- The predicate exists. -/
-  lt : pid < ir.predicates.length
-  /-- Its body is the cross-field `equal`. -/
-  body : (ir.predicate pid).body = .cross dx x dy y k real
+/-- **What the MAC's soundness reads of the environment, by the tail.** Hosted: `y` and the blind
+read bits, one tail predicate holds, and the H half holds at the key vector where there is no H
+predicate (`HostedTailHolds`). Two-tail: per field, one tail predicate of its check holds, its
+operand reads bits in the field, and at odd characteristic its operand and blind read bits on the
+integers too (`TwoTailHolds`, `MacSideHolds`). Modular: `y` reads bits, the quotient message's
+coordinates are below the quotient's modulus and the H half holds at the key vector where there is
+no H predicate (`ModularTailHolds`). The field `equal`s the soundness reads (the H predicate, the
+modular rows, the carries' type predicate) are `ValueFacts`. -/
+def MacTailHolds (e : ir.Env I) (pid : ℕ) (c : CrossPred) : Prop :=
+  match c.real.tail with
+  | .hosted t => ir.HostedTailHolds e pid c t
+  | .twoTail t => ir.TwoTailHolds e pid c t
+  | .modular t => ir.ModularTailHolds e c t
 
-variable (ir) in
-/-- **The MAC's tail predicates hold** in the environment `e`. -/
-def MacTailsHold (e : ir.Env I) (pid dy : ℕ) (y : Expr) (real : MacRealization) : Prop :=
-  ∀ t < ir.predicates.length, ir.macTailB pid dy y real t = true →
-    ir.HoldsWith (ir.reader e) (ir.predicate t).body
-
-variable (ir) in
-/-- **The H half holds at the key where the compiler states it by its own circuit** (no H
-predicate `<mac>.H`). -/
-def MacHHoldsAtKey (e : ir.Env I) (dx : ℕ) (x : Expr) (real : MacRealization) : Prop :=
-  real.hPredicate = none → ir.MacHHoldsAt (ir.reader e) dx x real (castElt (e.chal real.key 0))
-
-variable (ir) in
-/-- **Every predicate other than a cross-field `equal` holds** in the environment `e`. -/
-def NonCrossHold (e : ir.Env I) : Prop :=
-  ∀ t < ir.predicates.length,
-    (∀ dx' x' dy' y' k' real', (ir.predicate t).body ≠ .cross dx' x' dy' y' k' real') →
-      ir.HoldsWith (ir.reader e) (ir.predicate t).body
-
-/-- **Paper `lem:core-mac`, part (1), at a realized program, hosted MAC** (`crossHolds_or_macBad`):
-for a cross-field `equal` whose `x` domain hosts the MAC (`MacShapeOk`), where the MAC's tails hold
-and the H half holds, either the cross-field `equal` holds (in the compiler's contract, `HoldsWith`)
-or the key is a root of the MAC's binding polynomial (`macEvent`). -/
+/-- **A realized cross-field `equal` holds, or the key is bad** (paper lemma on the MAC, part 1,
+at a realized program): for a cross-field `equal` realized at its tail (`MacRealizable`), where
+the tail's predicates and bits hold (`MacTailHolds`), the cross-field `equal` holds or the key
+form's bad event holds at the key's coordinates (`MacBad`). -/
 @[headline]
-theorem crossHolds_or_macBad_of {e : ir.Env I} (hF : MacFacts ir I primeNodes e) {pid dx : ℕ}
-    {x : Expr} {dy : ℕ} {y : Expr} {k : CrossKind} {real : MacRealization}
-    (hc : ir.CrossAt pid dx x dy y k real) (hok : ir.MacShapeOk primeNodes pid dx x dy y k real)
-    (htail : ir.MacTailsHold e pid dy y real) (hH : ir.MacHHoldsAtKey e dx x real) :
-    ir.HoldsWith (ir.reader e) (.cross dx x dy y k real) ∨
-      (ir.macEvent e dx x dy y real).BadAt (castElt (e.chal real.key 0)) :=
-  crossHolds_or_macBad hF.wf hF.registered hF.lawful hF.model e hF.leaf hF.shift hc.lt hc.body hok
-    htail hH
+theorem crossHolds_or_macBad (F : ir.MacFacts I primeNodes) (hV : ir.ValueFacts (ir.reader e))
+    (hc : ir.CrossAt pid c) (hok : ir.MacRealizable pid c)
+    (hT : ir.MacTailHolds e pid c) :
+    ir.HoldsWith (ir.reader e) (.cross c) ∨ ir.MacBad e c (macKeyCoords e c.real) := by
+  unfold MacRealizable at hok
+  unfold MacTailHolds at hT
+  split at hok
+  · rename_i t ht
+    simp only [ht] at hT
+    rcases (hok.sidesCheck F hV hc hT).agree_or_bad with hag | hbad
+    · have hch := hag.chunks
+      rw [macSides_hosted e ht] at hch
+      exact .inl (hok.toMacHosted.holds_of_chunks F hc hok.char hT.yBits (hT.macFieldOk F) hch)
+    · exact .inr hbad
+  · rename_i t ht
+    simp only [ht] at hT
+    obtain ⟨q, hqB, -⟩ := hT.y.tail
+    rcases (hok.sidesCheck F hc hT).agree_or_bad with hag | hbad
+    · have hch := hag.chunks
+      rw [macSides_twoTail e ht] at hch
+      exact .inl (hok.toMacTwoCore.holds_of_chunks F hc hT.x.bits hT.y.bits
+        (macFieldOk_of_sideTail F (sideTailB_lt hqB) hqB) hch)
+    · exact .inr hbad
+  · rename_i t ht
+    simp only [ht] at hT
+    rcases (hok.sidesCheck F hV hc hT).agree_or_bad with hag | hbad
+    · have hch := hag.chunks
+      rw [macSides_modular e ht] at hch
+      exact .inl (hok.toMacHosted.holds_of_chunks F hc hok.char_gt_two hT.yBits
+        ⟨_, hok.macFieldOk F hc⟩ hch)
+    · exact .inr hbad
 
-/-- **Paper `lem:core-mac`, part (1), at a realized program, MAC hosted by no domain**
-(`crossHolds_or_macBad_twoTail`): for a cross-field `equal` with blinds `bx` and `b` whose MAC no
-domain hosts (`MacTwoTailOk`), where every predicate other than a cross-field `equal` holds, either
-the cross-field `equal` holds (in the compiler's contract) or the key is a root of the MAC's binding
-polynomial (`macEvent`). -/
-@[headline]
-theorem crossHolds_or_macBad_twoTail_of {e : ir.Env I} (hF : MacFacts ir I primeNodes e)
-    {pid dx : ℕ} {x : Expr} {dy : ℕ} {y : Expr} {k : CrossKind} {real : MacRealization} {bx b : ℕ}
-    (hc : ir.CrossAt pid dx x dy y k real) (hbx : real.blindX = some bx)
-    (hbl : real.blind = some b) (hok : ir.MacTwoTailOk primeNodes pid dx x dy y k real bx b)
-    (hnc : ir.NonCrossHold e) :
-    ir.HoldsWith (ir.reader e) (.cross dx x dy y k real) ∨
-      (ir.macEvent e dx x dy y real).BadAt (castElt (e.chal real.key 0)) :=
-  crossHolds_or_macBad_twoTail hF.wf hF.registered hF.lawful hF.model e hF.leaf hF.shift hc.lt
-    hc.body hbx hbl hok hnc
+/-! ### The hypotheses' producers -/
+
+/-- **`MacRealizable` at the hosted tail.** -/
+theorem MacRealizable.of_hosted {t : HostedTail} (ht : c.real.tail = .hosted t)
+    (h : ir.MacHostedOk pid c t) : ir.MacRealizable pid c := by
+  unfold MacRealizable; rw [ht]; exact h
+
+/-- **`MacRealizable` at the two-tail.** -/
+theorem MacRealizable.of_twoTail {t : TwoTail} (ht : c.real.tail = .twoTail t)
+    (h : ir.MacTwoTailOk pid c t) : ir.MacRealizable pid c := by
+  unfold MacRealizable; rw [ht]; exact h
+
+/-- **`MacRealizable` at the modular tail.** -/
+theorem MacRealizable.of_modular {t : ModularTail} (ht : c.real.tail = .modular t)
+    (h : ir.MacModularCore pid c t) : ir.MacRealizable pid c := by
+  unfold MacRealizable; rw [ht]; exact h
+
+/-- **`MacTailHolds` at the hosted tail.** -/
+theorem MacTailHolds.of_hosted {t : HostedTail} (ht : c.real.tail = .hosted t)
+    (h : ir.HostedTailHolds e pid c t) : ir.MacTailHolds e pid c := by
+  unfold MacTailHolds; rw [ht]; exact h
+
+/-- **`MacTailHolds` at the two-tail.** -/
+theorem MacTailHolds.of_twoTail {t : TwoTail} (ht : c.real.tail = .twoTail t)
+    (h : ir.TwoTailHolds e pid c t) : ir.MacTailHolds e pid c := by
+  unfold MacTailHolds; rw [ht]; exact h
+
+/-- **`MacTailHolds` at the modular tail.** -/
+theorem MacTailHolds.of_modular {t : ModularTail} (ht : c.real.tail = .modular t)
+    (h : ir.ModularTailHolds e c t) : ir.MacTailHolds e pid c := by
+  unfold MacTailHolds; rw [ht]; exact h
 
 end RealizedProgram
 

@@ -31,16 +31,16 @@ structure SourceValues (H S : Type) where
 
 /-- **Read the algebraic witness component named by a slot.** -/
 @[expose] def SourceValues.algebra {H S : Type} (s : SourceValues H S) : Nat → Nat → Nat
-  | 0, j => s.crossing j
-  | 1, j => s.s2 j
-  | 2, j => s.s1 j
-  | 3, j => s.magnitudes j
-  | 4, j => s.squareDigits j
-  | 5, j => s.columnCarries j
-  | 6, j => s.batchDigits j
-  | 7, j => s.batchCarries j
-  | 8, j => s.finalDigits j
-  | 9, j => s.finalCarries j
+  | AlgebraSlot.cA, j => s.crossing j
+  | AlgebraSlot.s2, j => s.s2 j
+  | AlgebraSlot.s1, j => s.s1 j
+  | AlgebraSlot.a, j => s.magnitudes j
+  | AlgebraSlot.sq, j => s.squareDigits j
+  | AlgebraSlot.cc, j => s.columnCarries j
+  | AlgebraSlot.nd, j => s.batchDigits j
+  | AlgebraSlot.nc, j => s.batchCarries j
+  | AlgebraSlot.D, j => s.finalDigits j
+  | AlgebraSlot.Dc, j => s.finalCarries j
   | _, _ => 0
 
 /-- **Interpret a role in the value's field.** Statement values are supplied by the statement;
@@ -50,9 +50,9 @@ unknown roles and slots contribute zero. The interpretation reads no program syn
     SourceRole → Nat → Nat → (I field).K
   | .hashWord, slot, j => castElt (s.hash.meaning .hashWord slot j)
   | .hashBit, slot, j => castElt (s.hash.meaning .hashBit slot j)
-  | .selection, 0, j => castElt (s.rawSamples j)
-  | .selection, 1, j => castElt (a := selectField) (s.counts j)
-  | .selection, 2, j => castElt (a := selectField) (s.full j)
+  | .selection, SelectionSlot.raw, j => castElt (s.rawSamples j)
+  | .selection, SelectionSlot.count, j => castElt (a := selectField) (s.counts j)
+  | .selection, SelectionSlot.full, j => castElt (a := selectField) (s.full j)
   | .aWitness, slot, j => castElt (a := 1) (s.algebra slot j : (I 1).K)
   | _, _, _ => 0
 

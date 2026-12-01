@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 
 import all GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Program
-import all GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Plan
+import all GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Params
 @[expose] public section
 
 /-!

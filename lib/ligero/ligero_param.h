@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: LigeroMode (list radius, split masks, LDT repetitions), Hash-templated sizes and layout, extra piece rows, chunked column_hash
+// Modified 2026 by Chad Sharp and Paul Grubbs: LigeroMode (list radius, split masks, LDT repetitions), Hash-templated sizes and layout, extra piece rows, chunked column_hash, the polynomial opening test (LigeroMasking::kPolynomial), its public tables per tableau and the evaluation test (LigeroMode::poly_evaluation)
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_PARAM_H_
 #define PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_PARAM_H_
@@ -20,13 +20,19 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 #include "algebra/blas.h"
 #include "merkle/merkle_commitment.h"
 #include "merkle/merkle_tree.h"
+#include "util/parallel.h"
 #include "util/ceildiv.h"
 #include "util/crypto.h"
 #include "util/panic.h"
@@ -128,7 +134,133 @@ namespace proofs {
 //     the piece rows.  Y is the evaluation point, normalized by the affine map
 //     that sends the first two block points to 0 and 1 (the identity where
 //     those points are 0 and 1).  Needs 2 NREQ <= BLOCK.
-enum class LigeroMasking { kUntested, kSplit };
+//   kPolynomial: the polynomial opening test, a different tableau and test
+//     (see "The polynomial opening test" below).  Needs LIST_RADIUS.
+enum class LigeroMasking { kUntested, kSplit, kPolynomial };
+
+// The polynomial opening test (LigeroMasking::kPolynomial).
+//
+// Row positions.  A row has BLOCK_ENC = BLOCK + N positions: the logical
+// positions [0, BLOCK), never opened, then the N leaves at positions
+// [BLOCK, BLOCK + N).  There is no extension region: DBLOCK, the position of
+// the first leaf, is BLOCK.  Y_i is the evaluation point of position i under
+// the affine map that sends the points of positions 0 and 1 to 0 and 1
+// (LigeroCommon::split_points); a polynomial "in Y" below is a polynomial in
+// the evaluation point of the same degree.
+//
+// Committed rows, k = BLOCK, t = NREQ, s = POLY_S, h = HBLOCK = (k + 1) / 2,
+// rho = LDT_REPS:
+//
+//   IFSTAR + j  rho rows  a uniform polynomial of degree < k + s
+//   IU          1 row     a uniform polynomial of degree < k
+//   IM          1 row     degree < k, uniform at [0, k) but for the sum of
+//                         its values at [t, k), which is zero
+//   IW ...      NWROW     [t uniform | k - t witnesses], degree < k; a row
+//                         wholly below the subfield boundary has subfield
+//                         blinding
+//   IQ ...      2 NQTRIPLES  the left rows then the right rows:
+//                         [t uniform | h - t operand copies], encoded from
+//                         its h values, degree < h
+//
+// A triple's output row is not committed: it is the pointwise product of
+// its left and right rows (degree <= 2h - 2 < k).  Every committed row that
+// holds a witness holds t blinding cells (LigeroParam::sanity checks the
+// dimensions).
+//
+// The batched rows of a repetition, in order: IU, IM, the witness rows, the
+// left rows, the right rows, the output rows; NLDT = 2 + NWROW +
+// 3 NQTRIPLES of them.
+//
+// Protocol (LigeroProver, LigeroVerifier):
+//   1. after the commitment (ldt_commit): V -> P the batching challenge,
+//      rho x NLDT x (s + 1) elements, B_i the polynomial in Y with the s + 1
+//      coefficients of batched row i (constant term first); P -> V per
+//      repetition H = fstar + sum_i B_i W_i, as its k + s values at
+//      positions [0, k + s);
+//   2. at the end (prove): V -> P alphal, one element per linear
+//      constraint, and alphaq, three per quadratic constraint; P -> V
+//      Z = sum_i C_i W_i + V u + z_R m over the witness, left, right and
+//      output rows i, where C_i is the polynomial of degree < k that is 0 at
+//      positions [0, t) and row i of the inner-product vector A at [t, k), V
+//      is the monic polynomial in Y of degree k that vanishes at the logical
+//      positions, and z_R the polynomial of degree < k that is 0 at [0, t)
+//      and 1 at [t, k).  Z has degree < 2k, is 0 at positions [0, t), and
+//      its values at [t, k) sum to <b, alphal>; it is sent as its values at
+//      positions [t, k - 1) and [k, 2k), 2k - t - 1 elements;
+//   3. V -> P t distinct leaves; P -> V the entries there of the committed
+//      rows but the rows fstar and u (m, the witness, left and right rows),
+//      the leaves' nonces and the Merkle path.
+// The verifier sets Z to 0 at [0, t) and to <b, alphal> minus the sent
+// values of [t, k - 1) at position k - 1.  At each opened leaf it computes
+// the output rows' entries as the products of their left and right
+// entries, then the entry of u from Z's equation there,
+//   u = (Z - z_R m - sum_i C_i W_i) / V
+// (V is nonzero at a leaf), then each repetition's entry of fstar from H's,
+//   fstar = H - sum_i B_i W_i   over the batched rows i, u and m among them,
+// and checks the Merkle path of the columns so completed: the sent entries
+// with the computed ones at the rows fstar and u, in the leaf's encoding.
+// The two equations hold on the completed column by construction, so the
+// path is what binds them to the commitment; a proof is accepted exactly
+// when the proof with those entries written out passes the Merkle check
+// and both equations at every opened leaf.
+//
+// The evaluation test (LigeroMode::poly_evaluation; one repetition and a
+// tableau without products).  The linear response Z is replaced by a
+// sumcheck over the witness positions of a row and one row combination E of
+// degree < k, the one response in which the rows are combined after H.  The tableau
+// is the polynomial test's, with the rows IU and IM two mask rows R and R'
+// of k uniform cells each (no sum condition): fstar 0, R 1, R' 2, the
+// witness rows from 3, and NLDT = 2 + NWROW batched rows (R, R', the
+// witness rows).
+//
+// The cube.  kappa = k - t = W positions, NK = ceil(log2 kappa) variables;
+// position m < kappa is the logical position t + m of a row, so the t
+// blinding positions [0, t) of every row, the mask rows among them, are no
+// positions of the cube.  T_i[m] is row i's value at the logical position
+// t + m, and zero for kappa <= m < 2^NK.  The weights, as multilinear
+// polynomials on the cube: R has the constant 1; R' has Lambda(x) = x_1 +
+// ... + x_NK, the number of one bits of the position, as an element of K;
+// witness row i has gamma_i on the whole cube plus rho c_i, c_i row i of
+// the inner-product vector A (zero from kappa on).  The layout requires
+// kappa = 2^NK or kappa >= 2^(NK - 1) + 2.  The second part of the protocol
+// becomes
+//   2a. V -> P, in one message, gamma (one element per witness row), then
+//       alphal.
+//   2b. P -> V sigma = sum_m R[t + m] + sum_m ones(m) R'[t + m] +
+//       sum_i gamma_i sum_m T_i[m];  V -> P rho.  The claim is
+//       rho <b, alphal> + sigma.
+//   2c. NK rounds of the sumcheck of
+//         sum_m ( T_R[m] + ones(m) T_R'[m] +
+//                 sum_i (gamma_i + rho c_i[m]) T_i[m] )
+//       over m in {0,1}^NK, the HIGH bit of m bound first: P -> V the
+//       round polynomial's coefficients c0 and c2 (c1 is the claim minus
+//       2 c0 + c2); V -> P r_j.  When kappa is no power of two the first
+//       round's challenge is uniform in K without 1 (LigeroTranscript::
+//       gen_eval_first), and that round's error is 2 / (|K| - 1); every
+//       other challenge is uniform in K.
+//   2d. P -> V E = R + Lambda(r) R' + sum_i (gamma_i + rho MLE(c_i)(r)) W_i
+//       as its k values at the logical positions (all k: none is left for
+//       the verifier to derive).  No verifier message follows the last
+//       round's challenge but the leaves.
+//   3.  V -> P t distinct leaves; P -> V the entries there of the
+//       committed rows but fstar and R.
+// A witness row's coefficient in E is gamma_i + rho MLE(c_i)(r): gamma_i's
+// part of the weight is the constant on the whole cube, whose multilinear
+// extension is gamma_i at every point (on the positions [0, kappa) only it
+// would not be).  The verifier computes b[m] = eq(r, m) (m < kappa),
+// Lambda(r) = sum_j r_j and each coefficient gamma_i + rho <b, c_i> itself,
+// checks <b, E[t..k)> against the last round's value, and at each opened
+// leaf computes R's entry from E's equation,
+//   R = E - Lambda(r) R' - sum_i (gamma_i + rho MLE(c_i)(r)) W_i
+// (R's coefficient is the constant 1: no division), then fstar's from H,
+// and checks the Merkle path of the columns so completed.  A proof is
+// accepted exactly when the proof with the two rows' entries written out
+// passes the Merkle check and both equations at every opened leaf.
+// Y_DOT holds sigma, the rounds' two coefficients each, then E: 1 + 2 NK +
+// BLOCK elements.  The cutoff of the column round is k + 2s + 1
+// (compiler/ligero_choice.h).  The masking has the blinding cells outside
+// the cube; this file states its dimensions (LigeroParam::check_evaluation)
+// and no hiding claim.
 
 // Options of the protocol, all off by default (the original protocol).
 //
@@ -146,11 +278,80 @@ enum class LigeroMasking { kUntested, kSplit };
 //     coefficient 1 in repetition j only; the other rows follow in their
 //     rho = 1 order.  The verifier checks every repetition at every opened
 //     column.  The commit-round error is (B / (|K| - 1))^rho.
+//   POLY_BLOCK, POLY_S: with kPolynomial, the row dimension k (BLOCK;
+//     BLOCK_ENC is then k + N, whatever RATEINV) and the batching degree s;
+//     LDT_REPS is the repetitions rho of the batching round.  Unread
+//     otherwise.
+//   POLY_EVALUATION: with kPolynomial, the evaluation test (see "The
+//     evaluation test" above).  Needs LDT_REPS = 1 and no products.
+//   SALT_BYTES: the length of a leaf's salt (its Merkle nonce,
+//     merkle/merkle_commitment.h), at most two digests; 0 is two digests.
 struct LigeroMode {
   bool list_radius = false;
   LigeroMasking masking = LigeroMasking::kUntested;
   size_t ldt_reps = 1;
+  size_t poly_block = 0;
+  size_t poly_s = 0;
+  size_t salt_bytes = 0;
+  bool poly_evaluation = false;
   bool split() const { return masking == LigeroMasking::kSplit; }
+  bool polynomial() const { return masking == LigeroMasking::kPolynomial; }
+  bool evaluation() const { return polynomial() && poly_evaluation; }
+};
+
+// The expected number of digests of the compressed Merkle path
+// (merkle/merkle_tree.h) of T distinct uniform leaves among N: over the
+// tree's sibling pairs (c, c'), the probability that no opened leaf lies
+// under c and one does under c', (N - m_c)_T / (N)_T - (N - m_c - m_c')_T /
+// (N)_T with m_x the leaves under x.  The tree is the heap of 2N nodes,
+// leaf i at N + i and the parent of node i at i / 2.
+inline double merkle_frontier_expected(size_t n, size_t t) {
+  if (n == 0 || t == 0 || t > n) return 0;
+  // Remembered for the process: a size search asks for the same (N, T)
+  // across repetitions and domains.
+  static std::mutex mu;
+  static std::map<std::pair<size_t, size_t>, double> memo;
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    const auto it = memo.find({n, t});
+    if (it != memo.end()) return it->second;
+  }
+  std::vector<uint32_t> m(2 * n, 1);
+  for (size_t i = n - 1; i >= 1; --i) m[i] = m[2 * i] + m[2 * i + 1];
+  const double lgn = std::lgamma(double(n) + 1) - std::lgamma(double(n - t) + 1);
+  // (N - x)_T / (N)_T.
+  auto none = [&](size_t x) -> double {
+    if (n - x < t) return 0;
+    return std::exp(std::lgamma(double(n - x) + 1) -
+                    std::lgamma(double(n - x - t) + 1) - lgn);
+  };
+  double e = 0;
+  for (size_t i = 1; i < n; ++i) {
+    const size_t a = m[2 * i], b = m[2 * i + 1];
+    const double both = none(a + b);
+    e += (none(a) - both) + (none(b) - both);
+  }
+  std::lock_guard<std::mutex> lock(mu);
+  memo.emplace(std::make_pair(n, t), e);
+  return e;
+}
+
+// The polynomial opening test's public tables of one tableau
+// (LigeroCommon::polynomial_tables): functions of the parameters, the field
+// and the encoder alone, the same for every proof.
+//   Y     the point of every position [0, BLOCK_ENC) (subfield_points)
+//   YK    Y^BLOCK at every position
+//   V     at every position, the monic polynomial in Y of degree BLOCK that
+//         vanishes at the logical positions (zero there)
+//   ZR    at every position, the polynomial of degree < BLOCK that is 0 at
+//         [0, R) and 1 at [R, BLOCK)
+//   VINV  1 / V at the positions [BLOCK, BLOCK + POLY_S)
+//   DINV  1 / (Y_{BLOCK + i} - Y_{BLOCK + j}) at [i POLY_S + j], j < i <
+//         POLY_S: the denominators of the Newton form on those positions
+template <class Field>
+struct LigeroPolynomialTables {
+  using Elt = typename Field::Elt;
+  std::vector<Elt> y, yk, v, zr, vinv, dinv;
 };
 
 // Hash is the protocol hash policy (util/crypto.h); it sizes the Merkle
@@ -158,6 +359,18 @@ struct LigeroMode {
 template <class Field, class Hash = UpstreamHash>
 struct LigeroParam {
   using Elt = typename Field::Elt;
+
+  // The polynomial opening test's public tables, built by the first prover
+  // or verifier that reads them (LigeroCommon::polynomial_tables) and
+  // shared by the copies of the parameters: a parameter object and its
+  // copies serve one field and one encoder.  Null until a constructor that
+  // lays the tableau out has run under kPolynomial (a LayoutOnly object
+  // has none).
+  struct TableCache {
+    std::once_flag once;
+    LigeroPolynomialTables<Field> tables;
+  };
+  std::shared_ptr<TableCache> table_cache;
 
   // parameters passed by the user
   size_t nw;       // total number of witnesses
@@ -169,18 +382,38 @@ struct LigeroParam {
   // computed parameters
   size_t block_enc;   // total number of elts per row
   size_t block;       // number of elts per block
-  size_t dblock;      // 2 * BLOCK - 1
+  size_t dblock;      // the position of the first leaf: 2 * BLOCK - 1, or
+                      // BLOCK with kPolynomial
   size_t block_ext;   // BLOCK_ENC - DBLOCK (number of leaves in the
                       // Merkle tree).
   size_t r;           // number of random elts in a witness block
   size_t w;           // number of witnesses in a witness block
   size_t nwrow;       // number of witness rows
   size_t nqtriples;   // number of triples of quadratic-check rows
-  size_t nwqrow;      // nwqrow + nqtriples
+  size_t wq;          // quadratic constraints per triple: W, or
+                      // HBLOCK - R with kPolynomial
+  size_t hblock;      // kPolynomial: the dimension (BLOCK + 1) / 2 of the
+                      // left and right rows (0 otherwise)
+  size_t nwqrow;      // rows of the inner-product vector: nwrow + 3 *
+                      // nqtriples
   size_t npiece;      // split-mask piece rows (6 with kSplit, else 0)
-  size_t nldt;        // rows in the low-degree test: nwqrow + npiece
+  size_t nldt;        // rows in the low-degree test: nwqrow + npiece;
+                      // kPolynomial: the batched rows of a repetition,
+                      // 2 + nwqrow
   size_t nrow;        // total number of rows (nldt + the LDT_REPS rows
-                      // ILDT_j, and IDOT and IQUAD with untested masks)
+                      // ILDT_j, and IDOT and IQUAD with untested masks);
+                      // kPolynomial: the committed rows, LDT_REPS + 2 +
+                      // nwrow + 2 * nqtriples
+  // The evaluation test (0 without it): the sumcheck's rounds NK =
+  // ceil(log2 W), the cube being the W = BLOCK - R witness positions.
+  // NY_DOT is then 1 + 2 NK + BLOCK: sigma, the rounds' two coefficients
+  // each, and E.
+  size_t nk = 0;
+  // The lengths of the proof's responses (LigeroProof), in elements: one
+  // repetition's y_ldt, then y_dot, y_quad_0 and y_quad_2.  kPolynomial:
+  // one repetition's H (BLOCK + POLY_S), Z's sent values (2 BLOCK - R - 1),
+  // and none.
+  size_t ny_ldt, ny_dot, ny_quad_0, ny_quad_2;
   size_t mc_pathlen;  // length of a Merkle-tree proof
                       // with BLOCK_ENC-BLOCK leaves
 
@@ -191,6 +424,11 @@ struct LigeroParam {
   size_t iw;     // first witness row
   size_t iq;     // first quadratic row
   size_t ipiece; // first piece row (kSplit; IDOT's A, C, B, IQUAD's A, C, B)
+  // kPolynomial: IFSTAR_j = ildt + j, then the rows u and m (R and R'
+  // under the evaluation test); iw and iq as above, iq the first left row
+  // and iq + nqtriples the first right row.
+  size_t iu;
+  size_t im;
 
   // Deprecated version of the constructor attempts to optimize the block_enc
   // parameter. This optimization can now be performed offline and stored as
@@ -216,6 +454,18 @@ struct LigeroParam {
     sanity();
   }
 
+  // The parameters before any layout, for a size search that calls
+  // layout() itself (each call lays the parameters out again; a search
+  // reads the estimate and the row counts, and builds the tableau's
+  // parameters with the constructor below).
+  struct LayoutOnly {};
+  LigeroParam(LayoutOnly, size_t nw, size_t nq, size_t rateinv, size_t nreq,
+              LigeroMode mode)
+      : nw(nw), nq(nq), rateinv(rateinv), nreq(nreq), mode(mode),
+        block_enc(0) {
+    r = nreq;
+  }
+
   // Constructor that accepts a pre-computed block_enc.
   LigeroParam(size_t nw, size_t nq, size_t rateinv, size_t nreq,
               size_t be, LigeroMode mode = {})
@@ -224,6 +474,44 @@ struct LigeroParam {
     r = nreq;
     check(layout(block_enc) < SIZE_MAX, "block_enc too large");
     sanity();
+  }
+
+  // The row's positions have distinct evaluation points in F: BLOCK_ENC is
+  // at most the field's Reed-Solomon domain (Field::max_rs_domain: the
+  // characteristic of a prime field or of an extension's base field, the
+  // subfield's size in GF(2^k), the 2-power subgroup for Goldilocks), which
+  // the layout cannot test itself (it has the field's type, not the
+  // field). The code is Reed-Solomon, and the tests' column rounds count
+  // distinct points, only within it. The prover checks it before it lays
+  // out a tableau, the verifier refuses parameters without it, and the
+  // compiler refuses a domain without it.
+  static constexpr char kPointsError[] =
+      "Ligero layout: the row is longer than the field's distinct evaluation "
+      "points";
+  bool points_ok(const Field& F) const {
+    return block_enc <= F.max_rs_domain();
+  }
+  void check_points(const Field& F) const {
+    proofs::check(points_ok(F), kPointsError);
+  }
+
+  // The committed rows whose opened entries the proof holds: all of them,
+  // or with kPolynomial all but the first LDT_REPS + 1, the rows fstar and
+  // u, whose entries the verifier computes.  Under the evaluation test the
+  // row IU is the mask row R, computed from E.
+  size_t solved_rows() const {
+    if (!mode.polynomial()) return 0;
+    return mode.ldt_reps + 1;
+  }
+  // The evaluation test's gamma: one element per witness row (none
+  // without the test).
+  size_t ngamma() const { return mode.evaluation() ? nwrow : 0; }
+  size_t sent_rows() const { return nrow - solved_rows(); }
+
+  // The length of a leaf's salt: the mode's, two digests by default.
+  size_t salt_bytes() const {
+    return mode.salt_bytes != 0 ? mode.salt_bytes
+                                : BasicMerkleNonce<Hash>::kLength;
   }
 
   // Return an estimate of the proof size.
@@ -240,7 +528,9 @@ struct LigeroParam {
     // anyway.
     constexpr size_t max_lg_size = 28;
     constexpr size_t max_size = static_cast<size_t>(1) << max_lg_size;
+    if (mode.polynomial()) return layout_polynomial(e, max_size);
     block_enc = e;
+    hblock = 0;
 
     // Coarse static screen on the Reed-Solomon evaluation domain.
     //
@@ -315,6 +605,7 @@ struct LigeroParam {
 
     nwrow = ceildiv(nw, w);
     nqtriples = ceildiv(nq, w);
+    wq = w;
 
     nwqrow = nwrow + 3 * nqtriples;
     npiece = mode.split() ? 6 : 0;
@@ -331,6 +622,11 @@ struct LigeroParam {
     }
 
     mc_pathlen = merkle_commitment_len(block_ext);
+
+    ny_ldt = block;
+    ny_dot = dblock;
+    ny_quad_0 = r;
+    ny_quad_2 = dblock - block;
 
     /* proof+commitment size.  */
     // Compute the size in uint64_t instead of size_t since
@@ -370,9 +666,216 @@ struct LigeroParam {
     return static_cast<size_t>(sz);
   }
 
+  // layout() of the polynomial opening test (LigeroMasking::kPolynomial) at
+  // the row length E = BLOCK + N, BLOCK = mode.poly_block.  The estimate:
+  // the root; the responses, LDT_REPS (BLOCK + POLY_S) + 2 BLOCK - R - 1
+  // elements, or LDT_REPS (BLOCK + POLY_S) + 1 + 2 NK + BLOCK under the
+  // evaluation test; the opened entries of the committed rows but fstar and
+  // u (sent_rows), at the subfield's
+  // width (the caller corrects the rows outside the subfield, as for the
+  // other maskings); the nonces at their length (salt_bytes()); and the
+  // compressed Merkle path at its expected number of digests with its
+  // 4-byte count.
+  size_t layout_polynomial(size_t e, size_t max_size) {
+    block_enc = e;
+    size_t subfield_bits = 8 * Field::kSubFieldBytes;
+    if (subfield_bits < 8 * sizeof(size_t) &&
+        block_enc >= (static_cast<size_t>(1) << subfield_bits)) {
+      return SIZE_MAX;
+    }
+    block = mode.poly_block;
+    if (!mode.list_radius || mode.ldt_reps == 0 || block < 2 ||
+        block_enc >= max_size || mode.poly_s >= max_size || r == 0 ||
+        r >= block) {
+      return SIZE_MAX;
+    }
+    // The evaluation test: one repetition of the batching round, and no
+    // products.
+    const bool eval = mode.poly_evaluation;
+    if (eval && (mode.ldt_reps != 1 || nq != 0)) {
+      return SIZE_MAX;
+    }
+    w = block - r;
+    hblock = (block + 1) / 2;
+    // The leaves start at position BLOCK.
+    dblock = block;
+    if (block_enc <= block) {
+      return SIZE_MAX;
+    }
+    block_ext = block_enc - dblock;
+    // H is sent at positions [0, BLOCK + POLY_S) and Z at [0, 2 BLOCK); the
+    // opened leaves are distinct.
+    if (block_ext < block || block_ext < mode.poly_s || block_ext < nreq) {
+      return SIZE_MAX;
+    }
+    nk = 0;
+    if (eval) {
+      // The cube is the W witness positions: W = 2^NK or W >= 2^(NK - 1) + 2.
+      if (!evaluation_cube_ok(w)) {
+        return SIZE_MAX;
+      }
+      nk = evaluation_rounds(w);
+    }
+    nwrow = ceildiv(nw, w);
+    if (nq > 0) {
+      // A left or right row holds R blinding cells and HBLOCK - R operands.
+      if (hblock <= r) {
+        return SIZE_MAX;
+      }
+      wq = hblock - r;
+      nqtriples = ceildiv(nq, wq);
+    } else {
+      wq = w;
+      nqtriples = 0;
+    }
+    nwqrow = nwrow + 3 * nqtriples;
+    npiece = 0;
+    nldt = 2 + nwqrow;
+    nrow = mode.ldt_reps + 2 + nwrow + 2 * nqtriples;
+    if (nrow >= max_size / block_enc || nldt >= max_size / (mode.poly_s + 1)) {
+      return SIZE_MAX;
+    }
+    mc_pathlen = merkle_commitment_len(block_ext);
+    ny_ldt = block + mode.poly_s;
+    ny_dot = eval ? 1 + 2 * nk + block : 2 * block - r - 1;
+    ny_quad_0 = 0;
+    ny_quad_2 = 0;
+
+    uint64_t sz = 0;
+    // commitment
+    sz += Hash::kDigestSize;
+    // H, every repetition, and Z (or sigma, the rounds and E)
+    sz += (static_cast<uint64_t>(mode.ldt_reps) * ny_ldt + ny_dot) *
+          static_cast<uint64_t>(Field::kBytes);
+    // nonces
+    sz += static_cast<uint64_t>(nreq) * static_cast<uint64_t>(salt_bytes());
+    // req, every element in the subfield
+    sz += static_cast<uint64_t>(sent_rows()) * static_cast<uint64_t>(nreq) *
+          static_cast<uint64_t>(Field::kSubFieldBytes);
+    // the Merkle path
+    sz += 4 + static_cast<uint64_t>(std::llround(
+                  merkle_frontier_expected(block_ext, nreq) *
+                  static_cast<double>(Hash::kDigestSize)));
+    sz = std::min<uint64_t>(sz, SIZE_MAX);
+    return static_cast<size_t>(sz);
+  }
+
+  // The polynomial opening test's mask rows, checked when the parameters
+  // are laid out, by the prover before it lays out a tableau and by the
+  // verifier: the rows fstar (one per repetition), u and m are pairwise
+  // distinct rows, the first rows of the
+  // tableau, and every row that holds a witness (the witness rows from IW,
+  // the left and right rows from IQ) comes after them.  So u and m are two
+  // rows, and no witness cell lies in a mask row: the prover fills a mask
+  // row with elements drawn from the whole field for that row alone
+  // (LigeroProver::layout_polynomial_masks; m's are then shifted at one
+  // position so that its values at [R, BLOCK) sum to zero).
+  void check_polynomial_masks() const {
+    proofs::check(mode.polynomial(), "check_polynomial_masks: the test");
+    proofs::check(ildt == 0, "polynomial test: fstar is the first row");
+    proofs::check(iu == mode.ldt_reps,
+                  "polynomial test: u is a mask row of its own");
+    proofs::check(im == iu + 1 && im != iu,
+                  "polynomial test: m is a mask row of its own");
+    proofs::check(iw == im + 1 && iq == iw + nwrow,
+                  "polynomial test: the witness rows follow the mask rows");
+  }
+
+  // The evaluation test's cube of KAPPA positions: its variables
+  // ceil(log2 KAPPA), and whether the layout admits it: KAPPA >= 2, and
+  // KAPPA a power of two or at least 2^(NK - 1) + 2 (so one more than a
+  // power of two is refused).  FIRST_RESTRICTED: KAPPA is no power of two,
+  // and the first round's challenge is drawn from K without 1.
+  static size_t evaluation_rounds(size_t kappa) {
+    size_t n = 0;
+    while ((static_cast<size_t>(1) << n) < kappa) ++n;
+    return n;
+  }
+  static bool evaluation_cube_ok(size_t kappa) {
+    if (kappa < 2) return false;
+    const size_t n = evaluation_rounds(kappa);
+    return kappa == (static_cast<size_t>(1) << n) ||
+           kappa >= (static_cast<size_t>(1) << (n - 1)) + 2;
+  }
+  bool evaluation_first_restricted() const {
+    return mode.evaluation() && w != (static_cast<size_t>(1) << nk);
+  }
+
+  // The dimensions of the evaluation test, checked when the parameters are
+  // laid out, by the prover before it lays out a tableau and by the
+  // verifier (nothing without the evaluation test):
+  //   - one repetition of the batching round, and every row of E (R, R'
+  //     and the witness rows) a batched row of H with its own polynomial;
+  //   - no products;
+  //   - the two mask rows R (the row IU) and R' (the row IM) are distinct
+  //     rows of BLOCK cells each, after fstar and before every witness row;
+  //   - the cube is the W = BLOCK - R positions after the R blinding
+  //     positions of every row (R = NREQ), NK = ceil(log2 W) rounds, and W
+  //     is a power of two or at least 2^(NK - 1) + 2 (so W >= 2 NK);
+  //   - E has BLOCK values (the logical positions only), after sigma and
+  //     the rounds' two coefficients each;
+  //   - gamma has one element per witness row;
+  //   - the rows whose opened entries are computed are fstar and R;
+  //   - the cutoff of the column round, BLOCK + 2 POLY_S + 1 (compiler/
+  //     ligero_choice.h), is at most the number of leaves: the round's
+  //     bound counts sets of that many columns.
+  static constexpr char kCutoffError[] =
+      "evaluation test: the cutoff k + 2s + 1 exceeds the leaves";
+  void check_evaluation() const {
+    if (!mode.evaluation()) {
+      proofs::check(!mode.poly_evaluation,
+                    "evaluation test: needs the polynomial test");
+      proofs::check(nk == 0, "polynomial test: no evaluation test");
+      return;
+    }
+    proofs::check(mode.ldt_reps == 1,
+                  "evaluation test: one repetition of the batching round");
+    proofs::check(nq == 0 && nqtriples == 0, "evaluation test: no products");
+    proofs::check(ildt == 0 && iu == 1 && im == 2 && iu != im && iw == 3,
+                  "evaluation test: two mask rows of their own");
+    proofs::check(r == nreq && r + w == block,
+                  "evaluation test: the blinding cells are outside the cube");
+    proofs::check(evaluation_cube_ok(w) && nk == evaluation_rounds(w) &&
+                      w >= 2 * nk,
+                  "evaluation test: the cube and its rounds");
+    proofs::check(ny_dot == 1 + 2 * nk + block,
+                  "evaluation test: the length of sigma, the rounds and E");
+    proofs::check(nldt == 2 + nwrow && ngamma() == nwrow,
+                  "evaluation test: one batching polynomial per row of E "
+                  "and one gamma per witness row");
+    proofs::check(solved_rows() == 2 && sent_rows() == 1 + nwrow,
+                  "evaluation test: the sent rows");
+    proofs::check(block + 2 * mode.poly_s + 1 <= block_ext, kCutoffError);
+  }
+
  private:
   void sanity() {
     proofs::check(block_enc > block, "block_enc > block");
+    proofs::check(mode.salt_bytes <= BasicMerkleNonce<Hash>::kLength,
+                  "a leaf's salt is at most two digests");
+    if (mode.polynomial()) {
+      // Every committed row that holds a witness holds NREQ blinding cells:
+      // a witness row is [R | W] of dimension BLOCK and a left or right row
+      // [R | WQ] of dimension HBLOCK, with R = NREQ.
+      proofs::check(r == nreq && r + w == block && w >= 1,
+                    "polynomial test: a witness row's blinding cells");
+      proofs::check(nq == 0 || (r + wq == hblock && wq >= 1),
+                    "polynomial test: an operand row's blinding cells");
+      proofs::check(2 * hblock <= block + 1,
+                    "polynomial test: an output row's degree");
+      ildt = 0;
+      iu = mode.ldt_reps;
+      im = iu + 1;
+      iw = im + 1;
+      iq = iw + nwrow;
+      idot = iquad = ipiece = SIZE_MAX;
+      proofs::check(nrow == iq + 2 * nqtriples, "nrow == iq + 2 nqtriples");
+      check_polynomial_masks();
+      check_evaluation();
+      table_cache = std::make_shared<TableCache>();
+      return;
+    }
+    iu = im = SIZE_MAX;
     proofs::check(!mode.split() || mode.list_radius,
                   "split masks need list-radius Ligero");
     proofs::check(mode.ldt_reps >= 1 &&
@@ -411,10 +914,10 @@ struct LigeroProof {
         nreq(p->nreq),
         mc_pathlen(p->mc_pathlen),
         ldt_reps(p->mode.ldt_reps),
-        y_ldt(p->mode.ldt_reps * p->block),
-        y_dot(p->dblock),
-        y_quad_0(p->r),
-        y_quad_2(p->dblock - p->block),
+        y_ldt(p->mode.ldt_reps * p->ny_ldt),
+        y_dot(p->ny_dot),
+        y_quad_0(p->ny_quad_0),
+        y_quad_2(p->ny_quad_2),
         req(p->nrow * p->nreq),
         merkle(p->nreq) {}
 
@@ -428,13 +931,19 @@ struct LigeroProof {
   size_t mc_pathlen;
   size_t ldt_reps;
 
+  // The responses, of the parameters' lengths (LigeroParam::ny_ldt, ny_dot,
+  // ny_quad_0, ny_quad_2).  With LigeroMasking::kPolynomial y_ldt holds the
+  // repetitions' H, y_dot the sent values of Z, and the other two nothing.
   // [ldt_reps, block]: the responses, repetition-major
   std::vector<Elt> y_ldt;
   std::vector<Elt> y_dot;     // [dblock]
   std::vector<Elt> y_quad_0;  // [r] first part of y_quad.
   // The middle part [w] of y_quad is zero and not transmitted.
   std::vector<Elt> y_quad_2;  // [dblock - block] last part of y_quad
-  std::vector<Elt> req;       // [nrow, nreq]
+  // [nrow, nreq].  With kPolynomial the entries of the rows fstar and u
+  // (the first LigeroParam::solved_rows() rows) are no part of the proof:
+  // the serialization leaves them out and the verifier computes them.
+  std::vector<Elt> req;
   BasicMerkleProof<Hash> merkle;
 
   Elt &req_at(size_t i, size_t j) { return req[i * nreq + j]; }
@@ -492,22 +1001,25 @@ class LigeroCommon {
     Elt *Ay = Ax + (p.nqtriples * p.w);
     Elt *Az = Ay + (p.nqtriples * p.w);
 
+    // Triple i holds the constraints [i WQ, (i + 1) WQ) at the first WQ
+    // entries of its rows (WQ = W but with LigeroMasking::kPolynomial).
     for (size_t i = 0; i < p.nqtriples; ++i) {
-      for (size_t j = 0; j < p.w && j + i * p.w < p.nq; ++j) {
-        // index into [_ , W] arrays
+      for (size_t j = 0; j < p.wq && j + i * p.wq < p.nq; ++j) {
+        // the constraint, and its index into the [_ , W] arrays
+        size_t ic = j + i * p.wq;
         size_t iw = j + i * p.w;
-        const auto *l = &lqc[iw];
+        const auto *l = &lqc[ic];
         check(l->x < p.nw, "l->x < p.nw");
         check(l->y < p.nw, "l->y < p.nw");
         check(l->z < p.nw, "l->z < p.nw");
-        F.add(Ax[iw], alphaq[iw][0]);
-        F.sub(A[l->x], alphaq[iw][0]);
+        F.add(Ax[iw], alphaq[ic][0]);
+        F.sub(A[l->x], alphaq[ic][0]);
 
-        F.add(Ay[iw], alphaq[iw][1]);
-        F.sub(A[l->y], alphaq[iw][1]);
+        F.add(Ay[iw], alphaq[ic][1]);
+        F.sub(A[l->y], alphaq[ic][1]);
 
-        F.add(Az[iw], alphaq[iw][2]);
-        F.sub(A[l->z], alphaq[iw][2]);
+        F.add(Az[iw], alphaq[ic][2]);
+        F.sub(A[l->z], alphaq[ic][2]);
       }
     }
   }
@@ -538,6 +1050,18 @@ class LigeroCommon {
     return y;
   }
 
+  // split_points for the polynomial opening test, which multiplies by the
+  // points as subfield elements (mul_point): every point lies there.
+  template <class Hash, class InterpolatorFactory>
+  static std::vector<Elt> subfield_points(
+      const LigeroParam<Field, Hash> &p,
+      const InterpolatorFactory &interpolator, const Field &F) {
+    std::vector<Elt> y = split_points(p, interpolator, F);
+    for (const Elt &x : y)
+      check(F.in_subfield(x), "an evaluation point outside the subfield");
+    return y;
+  }
+
   static Elt power(Elt x, size_t e, const Field &F) {
     Elt r = F.one();
     while (e > 0) {
@@ -546,6 +1070,161 @@ class LigeroCommon {
       e >>= 1;
     }
     return r;
+  }
+
+  // X Y for Y in the field's subfield, where the evaluation points lie. An
+  // extension of a prime field holds its elements as coordinate vectors
+  // over it, a subfield element being its first coordinate alone, and
+  // multiplies by one coordinate faster than by an element; the other
+  // fields multiply as ever.
+  static Elt mul_point(const Elt &x, const Elt &y, const Field &F) {
+    if constexpr (requires { F.mulf(x, y.e[0]); }) {
+      return F.mulf(x, y.e[0]);
+    } else if constexpr (requires { F.mulf(x, y.re); }) {
+      return F.mulf(x, y.re);
+    } else {
+      return F.mulf(x, y);
+    }
+  }
+
+  // Y^E for Y in the subfield.
+  static Elt point_power(const Elt &y, size_t e, const Field &F) {
+    Elt r = F.one(), x = y;
+    while (e > 0) {
+      if (e & 1) r = mul_point(r, x, F);
+      x = mul_point(x, x, F);
+      e >>= 1;
+    }
+    return r;
+  }
+
+  // The value at the point Y (of the subfield) of the polynomial with the
+  // N coefficients C, constant term first.
+  static Elt horner(const Elt c[/*n*/], size_t n, const Elt &y,
+                    const Field &F) {
+    Elt r = F.zero();
+    for (size_t i = n; i-- > 0;) {
+      r = mul_point(r, y, F);
+      F.add(r, c[i]);
+    }
+    return r;
+  }
+
+  // The evaluation test: eq(R, m) for m < 2^NK, where R[0] is the challenge
+  // of the HIGH bit of m (bit NK - 1) and R[NK - 1] that of bit 0:
+  // prod_j (bit NK - 1 - j of m ? R[j] : 1 - R[j]).
+  static std::vector<Elt> eq_table(const Elt r[/*nk*/], size_t nk,
+                                   const Field &F) {
+    std::vector<Elt> b(static_cast<size_t>(1) << nk);
+    b[0] = F.one();
+    // After the challenges R[j], ..., R[nk - 1] the table holds the low
+    // nk - j bits; each earlier challenge adds the next higher bit.
+    for (size_t j = nk; j-- > 0;) {
+      const size_t n = static_cast<size_t>(1) << (nk - 1 - j);
+      for (size_t m = 0; m < n; ++m) {
+        const Elt hi = F.mulf(b[m], r[j]);
+        b[m + n] = hi;
+        b[m] = F.subf(b[m], hi);
+      }
+    }
+    return b;
+  }
+
+  // The polynomial opening test's public polynomials at the positions
+  // [0, M), M >= BLOCK, with Y = split_points (at least M of them): LOW,
+  // the polynomial of degree < BLOCK that agrees with Y^BLOCK at the
+  // logical positions, from which V, the monic polynomial in Y of degree
+  // BLOCK that vanishes there, is Y^BLOCK - LOW (vanishing); and z_R, the
+  // polynomial of degree < BLOCK that is 0 at [0, R) and 1 at [R, BLOCK).
+  template <class Hash, class InterpolatorFactory>
+  static void public_polynomials(std::vector<Elt> &low, std::vector<Elt> &zr,
+                                 size_t m, const std::vector<Elt> &y,
+                                 const LigeroParam<Field, Hash> &p,
+                                 const InterpolatorFactory &interpolator,
+                                 const Field &F) {
+    check(m >= p.block && y.size() >= m, "public_polynomials: positions");
+    const auto interp = interpolator.make(p.block, m);
+    low.assign(m, F.zero());
+    for (size_t i = 0; i < p.block; ++i)
+      low[i] = point_power(y[i], p.block, F);
+    interp->interpolate(low.data());
+    zr.assign(m, F.zero());
+    for (size_t i = p.r; i < p.block; ++i) zr[i] = F.one();
+    interp->interpolate(zr.data());
+  }
+
+  // The polynomial opening test's public tables of P
+  // (LigeroPolynomialTables): P's own, built on the first call and shared
+  // with P's copies, or, for parameters without a cache, built here.
+  template <class Hash, class InterpolatorFactory>
+  static std::shared_ptr<const LigeroPolynomialTables<Field>> polynomial_tables(
+      const LigeroParam<Field, Hash> &p,
+      const InterpolatorFactory &interpolator, const Field &F) {
+    auto fill = [&](LigeroPolynomialTables<Field> &t) {
+      const size_t n = p.block_enc, k = p.block, s = p.mode.poly_s;
+      // The points of the logical positions and of the leaves lie in the
+      // subfield (subfield_points) and are pairwise distinct: the code is
+      // Reed-Solomon, a subfield row's entries are subfield values at every
+      // position, and V vanishes at no leaf.
+      t.y = subfield_points(p, interpolator, F);
+      {
+        std::vector<std::array<uint8_t, Field::kBytes>> key(n);
+        for (size_t i = 0; i < n; ++i) F.to_bytes_field(key[i].data(), t.y[i]);
+        std::sort(key.begin(), key.end());
+        check(std::adjacent_find(key.begin(), key.end()) == key.end(),
+              "two positions with one evaluation point");
+      }
+      t.yk.resize(n);
+      parallel::for_each(n, parallel::grain_for(n, parallel::kChunks),
+                         [&](size_t i) { t.yk[i] = point_power(t.y[i], k, F); });
+      std::vector<Elt> low;
+      public_polynomials(low, t.zr, n, t.y, p, interpolator, F);
+      t.v.assign(n, F.zero());
+      for (size_t i = k; i < n; ++i) {
+        t.v[i] = F.subf(t.yk[i], low[i]);
+        check(t.v[i] != F.zero(), "V vanishes at a leaf");
+      }
+      t.vinv.resize(s);
+      t.dinv.assign(s * s, F.zero());
+      for (size_t i = 0; i < s; ++i) {
+        t.vinv[i] = F.invertf(t.v[k + i]);
+        for (size_t j = 0; j < i; ++j)
+          t.dinv[i * s + j] = F.invertf(F.subf(t.y[k + i], t.y[k + j]));
+      }
+    };
+    if (p.table_cache == nullptr) {
+      auto t = std::make_shared<LigeroPolynomialTables<Field>>();
+      fill(*t);
+      return t;
+    }
+    std::call_once(p.table_cache->once, [&] { fill(p.table_cache->tables); });
+    return std::shared_ptr<const LigeroPolynomialTables<Field>>(
+        p.table_cache, &p.table_cache->tables);
+  }
+
+  // The values at the points Y (of the subfield, N of them) of the
+  // polynomial with the S1 coefficients C, constant term first, into E:
+  // Horner's rule with each step run across the points, so that the
+  // multiplications of a step do not wait on one another.
+  static void horner_points(Elt e[/*n*/], const Elt c[/*s1*/], size_t s1,
+                            const Elt y[/*n*/], size_t n, const Field &F) {
+    for (size_t j = 0; j < n; ++j) e[j] = c[s1 - 1];
+    for (size_t i = s1 - 1; i-- > 0;) {
+      for (size_t j = 0; j < n; ++j) {
+        e[j] = mul_point(e[j], y[j], F);
+        F.add(e[j], c[i]);
+      }
+    }
+  }
+
+  // V at position I (public_polynomials' LOW and Y): zero at a logical
+  // position.
+  template <class Hash>
+  static Elt vanishing(const std::vector<Elt> &low, const std::vector<Elt> &y,
+                       size_t i, const LigeroParam<Field, Hash> &p,
+                       const Field &F) {
+    if (i < p.block) return F.zero();
+    return F.subf(point_power(y[i], p.block, F), low[i]);
   }
 
   // The shifts of the pieces C and B at the point Y: lo = Y^(BLOCK - NREQ)

@@ -75,41 +75,9 @@ noncomputable def sourceExec (R : certified.Ready) :
     R.facts.boundNoCopy R.roles R.oneNodes conditions.model.bitNodes (conditions.noFieldForm rfl)
   let val := fun i : MLDSA44.HonestInput =>
     Native.sourceVal (program := program)
-      ({
-  z := fun j => if h : j < 1024 then
-    ((MLDSA44.NativeAlgebraCircuit.flat
-      (MLDSA44.NativeAlgebraCircuit.Honest.zCentered i.y.z) (fmz j h) : Int) : RealizedProgram.fq6.K) else 0
-  hint := fun j => if h : j < 1024 then MLDSA44.NativeAlgebraCircuit.flat (nativeA RealizedProgram.fq6 i).h (fm j h) else 0
-  challenge := fun j => if h : j < 512 then
-    (nativeA RealizedProgram.fq6 i).cA ⟨j / 2, by change j / 2 < 256; omega⟩ ⟨j % 2, by omega⟩ else 0
-  w := fun j => if h : j < 1024 then MLDSA44.NativeAlgebraCircuit.flat (nativeA RealizedProgram.fq6 i).w (fm j h) else 0
-  w1 := fun j => if h : j < 6144 then MLDSA44.NativeAlgebraCircuit.outputBits (nativeA RealizedProgram.fq6 i).w1A
-    ⟨j / 6, by change j / 6 < 4 * 256; omega⟩ ⟨j % 6, by change j % 6 < 6; omega⟩ else 0
-  nonpositive := fun j => if h : j < 1024 then MLDSA44.NativeAlgebraCircuit.flat (nativeA RealizedProgram.fq6 i).np (fm j h) else 0
-  offset := fun j => if h : j < 1024 then ((offN i (fm j h) : Nat) : RealizedProgram.fq6.K) else 0
-  slack := fun j => if h : j < 1024 then ((slN i (fm j h) : Nat) : RealizedProgram.fq6.K) else 0
-} : AlgebraSourceValues RealizedProgram.fq6.K)
-      (⟨(honestData (K := RealizedProgram.gf128.K) i.y).buf,
-  (fun j => ((flagNat i.L j : Nat) : RealizedProgram.gf128.K)),
-  packWord (honestData (K := RealizedProgram.gf128.K) i.y).w1,
-  packWord (honestData (K := RealizedProgram.gf128.K) i.y).mu,
-  (fun p t j => if hp : p < 10 then if ht : t < 24 then
-    stateWords HField.packing
-      (iterRounds ((honestData (K := RealizedProgram.gf128.K) i.y).states ⟨p, hp⟩) (t + 1)) j
-    else 0 else 0)⟩ : HashSourceValues RealizedProgram.gf128.K)
-      ({
-  selected := jF RealizedProgram.gf128 i
-  threshold := packWord (FH := RealizedProgram.gf128) (lowF RealizedProgram.gf128 i)
-  readValue := fun n => if h : n < 39 then ((honestMemW program RealizedProgram.fq6 RealizedProgram.gf128 i).read ⟨n, h⟩).value else 0
-  readOrigin := fun n => if h : n < 234 then
-    ((honestMemW program RealizedProgram.fq6 RealizedProgram.gf128 i).read ⟨n / 6, by change n / 6 < 39; omega⟩).origin ⟨n % 6, by omega⟩ else 0
-  encoded := fun n => if h : n < 256 then (honestMemW program RealizedProgram.fq6 RealizedProgram.gf128 i).cEnc ⟨n, h⟩ else 0
-  finalOrigin := fun n => if h : n < 256 then (honestMemW program RealizedProgram.fq6 RealizedProgram.gf128 i).finalOrigin ⟨n, h⟩ else 0
-  unit := fun n => if h : n < 39 then
-    MemoryShuffle.unit (samM program RealizedProgram.fq6 RealizedProgram.gf128).Θ ((honestMemW program RealizedProgram.fq6 RealizedProgram.gf128 i).signs ⟨n, h⟩) else 0
-  origin := fun n => if h : n < 39 then
-    (samM program RealizedProgram.fq6 RealizedProgram.gf128).originOf ((honestMemW program RealizedProgram.fq6 RealizedProgram.gf128 i).read ⟨n, h⟩).origin else 0
-} : SelectionSourceValues RealizedProgram.gf128.K)
+      (honestAlgebraInputs RealizedProgram.fq6 i)
+      (honestHashInputs program RealizedProgram.gf128 i.y)
+      (honestSelectionInputs program RealizedProgram.fq6 RealizedProgram.gf128 i)
       Generated.MLDSA44.Native.ROMParams.SourceRoles.classifier
   E.withValues val R.facts.committed.sourceValid R.facts.committed.srcNoMessage
     (fun x y _ c => agreeOnSourceVals_execEnv_of_values x _ _ (E.late y c) c
@@ -168,7 +136,7 @@ theorem frontendFacts : frontend.Facts :=
 
 instantiate_config GordieHowe.MLDSA44.Native.ROMParams
   from [GordieHowe.Configuration.CertifiedHonest, GordieHowe.Configuration.CertifiedFront]
-  folding [keyRel] certified source frontend
+  folding [keyRel] (cp := certified) (src := source) (F := frontend)
 
 open Generated.MLDSA44.Native.ROMParams (data packingsOk checked) in
 open RealizedProgram (figErrorSum) in
@@ -178,7 +146,7 @@ the bound by `errorSumN_le`. -/
 theorem errorSumOk :
     figErrorSum certified.ready certified.sourceErrors certified.figures.errorExp ≤ 182217060 :=
   (le_of_eq (ProgramData.figErrorSum_eq_errorSumN data packingsOk checked.figures
-    conditions.toCoreConditions data.figures.figures.errorExp)).trans errorSumN_le
+    conditions.toCoreConditions data.figs.errorExp)).trans errorSumN_le
 
 /-! ## The configuration -/
 
@@ -205,9 +173,28 @@ def honestOfRel : configuration.HonestOf where
   stmtOfHonest_honestOf _ _ _ := rfl
 
 instantiate_config GordieHowe.MLDSA44.Native.ROMParams
-  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.ZeroKnowledgeROM,
+  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.SimExtractionROM,
+    GordieHowe.Configuration.ZeroKnowledgeROM,
     GordieHowe.Configuration.AdaptiveCompleteness,
-    GordieHowe.Configuration.PaperRelation] folding [keyRel] configuration configurationFacts
-    honestOfRel at proofSystem
+    GordieHowe.Configuration.PaperRelation] folding [keyRel]
+    (C : RealizedProgram.ProofSystem Generated.MLDSA44.Native.ROMParams.Params.params
+      Generated.MLDSA44.Native.ROMParams.Program.program
+      Generated.MLDSA44.Native.ROMParams.interp) =>
+    (R := configuration) (F := configurationFacts) (B := honestOfRel) (C := C)
+    (S := Configuration.Common.setting configuration configurationFacts C)
+    (Pf := (Configuration.Common.argument
+      (Configuration.Common.setting configuration configurationFacts C)).NIProof)
+    (E := Configuration.Common.extractor configuration configurationFacts C)
+    (knowledgeFacts :=
+      Configuration.KnowledgeFacts.published configuration configurationFacts C rfl)
+    (completenessFacts :=
+      Configuration.CompletenessFacts.published configuration configurationFacts C rfl)
+    (privacyFacts :=
+      Configuration.PrivacyFacts.published configuration configurationFacts C rfl)
+    (simExtractionFacts :=
+      Configuration.SimExtractionFacts.published configuration configurationFacts C rfl)
+    (simExtractionROMFacts :=
+      Configuration.SimExtractionROMFacts.published configuration configurationFacts C rfl)
+    at proofSystem
 
 end GordieHowe.MLDSA44.Native.ROMParams

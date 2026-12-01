@@ -57,7 +57,7 @@ variable (B PS adm) in
 /-- **The joint-security game's reply to a request** at the users' key coins `keys`, the oracle `H` and
 the request's coins `c`: as `ringReply`, and the base signer's ordinary signature for an ordinary
 signing request. -/
-noncomputable def ringReplyStd (keys : Fin n → B.KeyCoins) (H : X → Y) (c : B.Coins × PS.Coins) :
+def ringReplyStd (keys : Fin n → B.KeyCoins) (H : X → Y) (c : B.Coins × PS.Coins) :
     RReq B PS adm n (baseSide B PS adm) → Option (RResp B PS adm (baseSide B PS adm))
   | .corrupt i => some (.keyCoins (keys i))
   | .sign s R m => if (ofBase B PS adm).pk (keys s) ∈ R.1 then
@@ -201,7 +201,7 @@ variable (B PS adm) in
 corruption asked as it is; a ring-signing request by a member of a supported ring relayed by
 `relayRingSignStd`; the other ring-signing requests refused without a request; an ordinary
 signing request asked as the signing request on `inr bm`, its signature passed on. -/
-noncomputable def forgerProgStd (pks : Fin n → B.PK) :
+def forgerProgStd (pks : Fin n → B.PK) :
     NumReq B PS adm n (baseSide B PS adm) → OracleProg (X ⊕ MURequest (SignOracle.ringStd B) n)
       (Y ⊕ Option (MUResponse B.core)) (Option (RResp B PS adm (baseSide B PS adm)))
   | (_, .corrupt i) => (askResp (.corrupt i)).mapOutput fun
@@ -216,7 +216,7 @@ variable (B PS adm) in
 /-- **The relay of the joint-security game's numbered requests to the multi-user challenger**: the
 programs `forgerProgStd pks`, one main request and `qPub + PS.q` queries per request, the idle
 request the public key of user `i₁`. -/
-noncomputable def forgerRelayStd (pks : Fin n → B.PK) (i₁ : Fin n) :
+def forgerRelayStd (pks : Fin n → B.PK) (i₁ : Fin n) :
     MultiRelay X Y (NumReq B PS adm n (baseSide B PS adm)) (RResp B PS adm (baseSide B PS adm))
       (MURequest (SignOracle.ringStd B) n) (MUResponse B.core) where
   prog := MultiRelay.plainProg (forgerProgStd B PS adm pks)
@@ -492,7 +492,11 @@ variable [Fintype X] [DecidableEq X] [Nonempty X] [Inhabited X] [Fintype Y] [Dec
 variable (B PS adm) in
 /-- **The relayed forger of the joint-security game** at the users' public keys `pks` and the prover's
 coins `ρ`: the adversary absorbed through `numRelay Q ρ`, relayed to the multi-user challenger by
-`forgerRelayStd pks i₁` (`relayedForgerVia`). At most `t + Q · (qPub + PS.q)` queries. -/
+`forgerRelayStd pks i₁` (`relayedForgerVia`). At most `t + Q · (qPub + PS.q)` queries.
+
+Running time: that of `relayedForgerVia` (its paragraph) at the relay `forgerRelayStd pks i₁`: at
+most `t + Q · (qPub + PS.q)` queries. The bound `t + Q * (B.qPub + PS.q)` is the result type's. The
+local computation is argued here, not proved in Lean. -/
 noncomputable def relayedForgerStd (A : JointAdversary B PS adm n
     (OracleView.queriesOnly X Y) t) (pks : Fin n → B.PK) (i₁ : Fin n) (Q : ℕ)
     (ρ : Fin Q → PS.Coins) :

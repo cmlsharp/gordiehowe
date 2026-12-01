@@ -143,7 +143,7 @@ variable {Req Resp Req₁ Resp₁ Ot : Type} [Fintype Req] [DecidableEq Req] [Fi
 
 /-- **The replies used against the bridge algorithm for a table `tab` at the base component `ω`**:
 as `Signature.bridgeRepliesTab`, with the replies `muReplyAt` off the answer steps. -/
-noncomputable def bridgeRepliesTabAt (ω : Bits m → Y₁) (keys : Fin n → B.KeyCoins) (Q' : ℕ)
+def bridgeRepliesTabAt (ω : Bits m → Y₁) (keys : Fin n → B.KeyCoins) (Q' : ℕ)
     (c : Fin Q' → O.Coins) (tab : A.OuterTab (MURequest O n) (MUResponse B.core)) :
     ℕ → List (MURequest O n) → MURequest O n → Option (MUResponse B.core) := fun k prev q =>
   if answerSlot A C₁ k = none then muReplyAt sp O ω keys Q' c (ReqQueryAlg.countND d₂ prev) q
@@ -470,7 +470,11 @@ variable [Fintype Y] [Nonempty Y] [Fintype Y₁] [DecidableEq Y₁] [Nonempty Y�
     (ExtReg (A pks p) (C₁ pks p) (MURequest O n) (MUResponse B.core)) kq ×
       DB (Bits m) Bd → B.PK × B.BMsg × B.BSig)
 
-/-- The bridge algorithm of the extraction run of `A pks p`. -/
+/-- The bridge algorithm of the extraction run of `A pks p`.
+
+Running time: that of `Quantum.bridgeAlg` (its paragraph) at `A pks p`, `C₁ pks p`, `F pks p` and `E
+pks p` with `kq` queries. Its number of steps is the result type's (`ReqQueryAlg`). The local
+computation is argued here, not proved in Lean. -/
 noncomputable abbrev addsBridge (pks : Fin n → B.PK) (p : Aux pks) :
     ReqQueryAlg (Bits m) (BitStr I J) (MURequest O n) (MUResponse B.core)
       (bT (A pks p) (C₁ pks p) (F pks p) kq)
@@ -499,7 +503,8 @@ measured database. It makes `slotQ (Pb pks p).nb (bT + 1)` queries (one per addi
 
 Running time: that of `ReqQueryAlg.advQ` (its paragraph) on the bridge algorithm with the
 additions `Pb pks p`, the draw of `p` and the readout `g`; polynomial when the bridge, the
-additions and `g` are. This running time is argued here, not proved in Lean. -/
+additions and `g` are. Its query count is proved by `queries_advQ`; the bound `t'` is the result
+type's (`MUAdversary`), with `ht`. The local computation is argued here, not proved in Lean. -/
 noncomputable def tableForgerAdds
     (Pb : ∀ pks p, StepAdds (QueryReg (addsBridge O e Aux A C₁ F d₂ E kq d₀ pks p).W 1 (Bits m)
       (BitStr I J)) (Fin (bT (A pks p) (C₁ pks p) (F pks p) kq + 1)) (Bits m) Y₁)
@@ -849,7 +854,11 @@ variable [Fintype Y] [Nonempty Y] [Fintype Y₁] [DecidableEq Y₁] [Nonempty Y�
     (ExtReg ((A pks p).restrictAt sp 0) (C₁ pks p) (MURequest O n) (MUResponse B.core)) kq ×
       DB (Bits m) Bd → B.PK × B.BMsg × B.BSig)
 
-/-- The bridge algorithm of the extraction run of `A pks p` read at the zero base component. -/
+/-- The bridge algorithm of the extraction run of `A pks p` read at the zero base component.
+
+Running time: that of `Quantum.bridgeAlg` (its paragraph) at `(A pks p).restrictAt sp 0`, `C₁ pks
+p`, `F pks p` and `E pks p` with `kq` queries. Its number of steps is the result type's
+(`ReqQueryAlg`). The local computation is argued here, not proved in Lean. -/
 noncomputable abbrev splitBridge (pks : Fin n → B.PK) (p : Aux pks) :
     ReqQueryAlg (Bits m) (BitStr I J) (MURequest O n) (MUResponse B.core)
       (bT ((A pks p).restrictAt sp 0) (C₁ pks p) (F pks p) kq)
@@ -874,8 +883,10 @@ queries to the oracle (`ReqQueryAlg.advQ`), and outputs `g pks p` of the output 
 database: `tableForgerAdds` at the drops of the base parts (`bridgeDropData`). It makes `bT + 1`
 queries, at most `t'` (`ht`).
 
-Running time: that of `tableForgerAdds` (its paragraph) at `bridgeDropData`. This running time is
-argued here, not proved in Lean. -/
+Running time: that of `tableForgerAdds` (its paragraph) at `bridgeDropData`; the restricted
+adversary `(A pks p).restrictAt sp 0` is run once, its other occurrences in the arguments are the
+data of the drops. The bound `t'` is the result type's (`MUAdversary`), with `ht`. The local
+computation is argued here, not proved in Lean. -/
 noncomputable def tableForgerSplit (t' : ℕ)
     (ht : ∀ pks p, bT ((A pks p).restrictAt sp 0) (C₁ pks p) (F pks p) kq + 1 ≤ t') :
     MUAdversary O n (OracleView.queriesOnly (Bits m) Y) t' :=

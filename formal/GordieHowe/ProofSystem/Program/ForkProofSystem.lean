@@ -67,7 +67,7 @@ end
 
 namespace ProofSystem
 
-variable {P : Export.Plan} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
+variable {P : ProofParams} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
 
 /-- **The forked domain proofs of a proof system** (module docstring): for every domain, a forked
 circuit proof of the domain proof's relation and the reading of its oracle message. Their soundness
@@ -100,22 +100,20 @@ variable {W : Type} {rel : Set (ir.Valuation I × W)} {proj : ir.Valuation I →
 soundness theorem's lowering (`ProofSystem.lowering`). Replaced by `iopOf` at
 `ProofSystem.soundLowering`; kept for the configuration template and Ring. -/
 abbrev FieldBranches.soundIOP
-    (h : RBRKnowledgeSound rel (ir.sourceVerifier I) (ir.sourceExtractor I proj) S ε)
-    (hend : ∀ i, ir.rounds.get i.1 = .final → ε i = 0) :
+    (hS : ir.SourceSound I rel proj S ε) :
     IOP (ir.Valuation I) (ir.Valuation I → W) (relOf rel) :=
-  F.iopOf (B.lowering ⟨_, h, hend⟩)
+  F.iopOf (B.lowering hS.rbr)
 
 /-- **The soundness of the forked soundness IOP**: the forked domain proofs' soundness `FS` and the
 phases' errors at their challenge rounds (`eventBound_lowering`). Replaced by
 `FieldBranches.soundAt`; kept for the configuration template and Ring. -/
 noncomputable def FieldBranches.soundIOPSound (FS : F.Sound)
-    (h : RBRKnowledgeSound rel (ir.sourceVerifier I) (ir.sourceExtractor I proj) S ε)
-    (hend : ∀ i, ir.rounds.get i.1 = .final → ε i = 0) :
-    (F.soundIOP h hend).Sound where
+    (hS : ir.SourceSound I rel proj S ε) :
+    (F.soundIOP hS).Sound where
   circuit := FS
   εapp := (ir.layout I).error (ir.phaseError I ε)
   eventBound := Phased.eventBound_toAppPhase _
-    (Lowering.eventBound_toPhased (Lowering.eventBound_check (B.eventBound_lowering h hend)))
+    (Lowering.eventBound_toPhased (Lowering.eventBound_check (B.eventBound_lowering hS)))
 
 /-- **The protocol with forked domains**: the multi-circuit IOP with forked domains at the
 protocol's lowering (`ProofSystem.baseLowering`, no event and no soundness data). Its rounds are run as
@@ -177,7 +175,7 @@ def FieldBranches.causalExtractor [Inhabited W] (proj : ir.Valuation I → ir.As
 /-- **The extractor at the soundness lowering is the causal extractor at `proj`.** -/
 theorem FieldBranches.extractor_soundAt [Inhabited W] (hS : ir.SourceSound I rel proj S ε) :
     (F.iopOf (B.soundLowering hS)).extractor.mapWit (fun x g => g x) = F.causalExtractor proj := by
-  rw [F.extractor_iopOf_congr _ _ (B.lowering_proj hS.sourceRbr)]
+  rw [F.extractor_iopOf_congr _ _ (B.lowering_proj hS.rbr)]
   rfl
 
 /-- **The round errors of the proof system in its series–parallel order** at the forked domain
@@ -203,7 +201,8 @@ given as forked circuit proofs `F` with soundness `FS`, the protocol runs as the
 then the domains side by side, each its branches side by side followed by its join part. If the
 source protocol `Π_P₀` is round-by-round knowledge sound for `rel` at the extractor reading the
 statement and the phase-`0` values (`RealizedProgram.sourceExtractor proj`), with state function `S` and
-errors `ε` that vanish at `γ_end` (`hS`, `SourceSound`), then the protocol's verifier
+its events of each phase within the sum of `ε` over the phase's challenge rounds, `ε` vanishing at
+`γ_end` (`hS`, `SourceSound`), then the protocol's verifier
 (`FieldBranches.verifier`) is causally round-by-round knowledge sound for `rel` at the causal
 extractor at `proj` (`FieldBranches.causalExtractor`), with every challenge's own error
 (`FieldBranches.roundError`): the forked domain proofs' errors at their commit rounds, branches and

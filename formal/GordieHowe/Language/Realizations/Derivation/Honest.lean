@@ -390,7 +390,8 @@ theorem exists_of_citesIvlB {sh : List SharedEntry} {d : ℕ} {x : Expr} :
 /-- **Completeness of the realized program, from valid derivations**: in a sampled environment
 whose bound values read their expressions (`hB`) and where the value ranges `sr` hold (`hS`), where
 the program holds, every group's histograms count its needles, the two-sided lookups' digits are
-below their bases and the MACs' tags are honest, the realized program holds. -/
+below their bases, the MACs' tags are honest and the range messages' coordinates are bounded
+(`RangesBounded`, `ranges_layoutEnv` at the layout's environment), the realized program holds. -/
 theorem realizedAt_of_honest_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ)} {D : Derivations}
     (hv : ir.DerivationsValid primeNodes sr D) (hI : I.Registered ir)
     (hL : I.Lawful ir primeNodes) {e : ir.Env I} (he : Env.Sampled ir e)
@@ -398,7 +399,7 @@ theorem realizedAt_of_honest_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
     (hm : ir.MacsHonest e)
     (hS : ∀ vN ∈ sr, ∀ i < (ir.value vN.1).size,
       ∃ n < vN.2, ir.reader e vN.1 i = ((n : ℕ) : (I (ir.valueField vN.1)).K))
-    (hB : ir.BoundReads (ir.reader e)) :
+    (hB : ir.BoundReads (ir.reader e)) (hR : ir.RangesBounded e) :
     ir.RealizedAt e := by
   have hpreds : ∀ q < ir.predicates.length, ir.HoldsWith (ir.reader e) (ir.predicate q).body :=
     fun q hq => hsat.preds _ (predicate_mem hq)
@@ -421,7 +422,10 @@ theorem realizedAt_of_honest_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
     rw [hf] at this
     exact ⟨lo, hi, this⟩
   refine ⟨fun p hp _ => hsat.preds p hp, fun p hp d lhs rhs real hb => ?_, fun t ht g hg => ?_,
-    hsat.types, fun p hp _ _ _ _ _ _ hb hn hx => (hm.tag p hp _ _ _ _ _ _ hb hn).hosted hx⟩
+    fun t ht g hg j hj => ?_, hsat.types, fun p hp c hb hn =>
+      (hm.tag p hp c hb (MacRealization.namesH_eq_false_of_ownH hn)).trans
+        (tagGen_of_hosted (MacRealization.hosted_of_ownH hn) _),
+    hR⟩
   · obtain ⟨pid, hpid, rfl⟩ := exists_index_of_mem hp
     have hmc := hv.mods pid hpid
     have hb' : (ir.predicate pid).body = .mod d 0 lhs rhs real := hb
@@ -448,6 +452,23 @@ theorem realizedAt_of_honest_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
       exact rangeArgument_complete le_rfl
         (IntLift.finCast_injective (((hv.tables t ht).tmax hr).trans (hv.tables t ht).char.le))
         (alpha_notMem_tableValues (hv.tables t ht) hr hI he)
+        ((needlesIn_iff_inTable hr _ g).1 hin') fun j => congrFun hc j
+    · simp only [hrows] at hc ⊢
+      exact committedArgument_complete _ hin' fun j => congrFun hc j
+    · simp only [hrows] at hc ⊢
+      exact committedArgument_complete _ hin' fun j => congrFun hc j
+  · have := charP_field hI (hv.tables t ht).field
+    have hin' := hin t ht g hg
+    have hc := hh t ht g hg
+    unfold LogupHolds logupAt
+    unfold honestCounts at hc
+    rcases hrows : (ir.table t).rows with T | cols | e'
+    · have hr := isRange_of_rows hrows
+      simp only [hrows] at hc ⊢
+      exact rangeArgument_complete le_rfl
+        (IntLift.finCast_injective (((hv.tables t ht).tmax hr).trans (hv.tables t ht).char.le))
+        (redraw_notMem_tableValues (hv.tables t ht) hr hI he
+          (hv.redraws.each _ (hv.tables t ht).alpha.1 _ hj))
         ((needlesIn_iff_inTable hr _ g).1 hin') fun j => congrFun hc j
     · simp only [hrows] at hc ⊢
       exact committedArgument_complete _ hin' fun j => congrFun hc j

@@ -90,8 +90,10 @@ void mldsa_emulated_relation(
     typename MLDSAInputs<S>::template Witness<In> w, size_t max_bytes,
     PackingAblation packing = PackingAblation::kNone) {
   using HF = typename Env<P>::HF;
-  auto ap = domain_profile<P>(env.af, env.rsa.factory());
-  auto hp = domain_profile<P>(env.hf, env.rsh);
+  auto ap = domain_profile<P>(env.af, env.rsa.factory(),
+                              P::kFormat.lattice_emulated.odd);
+  auto hp =
+      domain_profile<P>(env.hf, env.rsh, P::kFormat.lattice_emulated.hash);
   apply_packing_ablation(ap, packing);
   apply_packing_ablation(hp, packing);
   auto &A = cs.domain(ap, "A");
@@ -118,6 +120,7 @@ void mldsa_emulated_relation(
   if constexpr (std::is_same_v<S, MLDSA44>) {
     auto shapes = mldsa_emulated_shape_inputs(cs);
     shapes.phase_count = true;
+    shapes.naming = mldsa_emulated_names();
     shapes.embeddings.push_back(mldsa_emulated_native_embedding());
     mldsa_source_roles<S>(cs, shapes, SourceFamily::kPossession,
       mu_layout(st.ctx.dims().at(0), max_bytes).buffer() / 136, st.ctx.dims().at(0),

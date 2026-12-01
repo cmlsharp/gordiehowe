@@ -218,7 +218,7 @@ theorem exp_le_expect_acceptWeight {ι C : Type*} [Fintype ι] [DecidableEq ι] 
     _ ≤ _ := Finset.expect_le_expect fun c _ => hpt c
 
 /-- **The squared norm of `t₀`**: `‖t₀‖₂² = ∑_{j,i} t₀,j,i²` over the centered coefficients. -/
-noncomputable def t0SqNorm {k : ℕ} (t0 : RqVec k) : ℝ :=
+def t0SqNorm {k : ℕ} (t0 : RqVec k) : ℝ :=
   ∑ x : Fin k × Fin ringDegree, (centeredVec t0 x.1 x.2 : ℝ) ^ 2
 
 variable [nttOps : NTTRingOps] [NTTRingLaws nttOps]

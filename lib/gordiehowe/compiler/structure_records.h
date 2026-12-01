@@ -105,7 +105,10 @@ void fill_mac_sites(const BasicCompiledSystem<S> &cs, const ProgramData &,
     const bool hosted = c.mac.blind_x == ir::kNone;
     if (c.origin.kind != ir::Origin::kCross || first + (hosted ? 0 : 1) >= macs.size())
       throw std::runtime_error("structure records: MAC '" + c.name + "' has no plan record");
-    std::vector<std::string> tails = {macs[first].tail};
+    // A modular tail's rows stand where the published tail's assert_mod
+    // does.
+    std::vector<std::string> tails = {macs[first].modular ? macs[first].rows
+                                                          : macs[first].tail};
     if (!hosted) tails.push_back(macs[first + 1].tail);
     StructureRecords::Gadget g;
     g.kind = StructureRecords::GadgetKind::macSite;

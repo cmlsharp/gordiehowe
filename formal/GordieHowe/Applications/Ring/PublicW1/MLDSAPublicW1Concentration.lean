@@ -28,7 +28,7 @@ namespace GordieHowe.Ring.MLDSAW1
 
 open _root_.MLDSA GordieHowe.MLDSA GordieHowe.MLDSA.Regularity PMF Finset
 open scoped ENNReal BigOperators
-open IOP GordieHowe.SPBCS GordieHowe.QROM
+open IOP GordieHowe.QROM
 
 /-! ### The variance proxies at fixed users' coins -/
 

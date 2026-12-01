@@ -178,6 +178,16 @@ structure Sound (M : MaskedRowReduction F ι Pub Wit cells) (sat : Pub → Wit �
   claimOut_iff : ∀ p w tr,
     reduction.claimOut ⟨p, w⟩ tr ↔ RowsHold (M.linear p tr) M.products (cells w)
 
+/-- **Soundness for a weaker relation**: a masked row reduction sound for `s₁` is sound, with the
+same errors, for any `s₂` that `s₁` implies (`ClaimReduction.weakenClaim`). -/
+def Sound.weaken {M : MaskedRowReduction F ι Pub Wit cells} {s₁ s₂ : Pub → Wit → Prop}
+    {ε : M.spec.ChallengeIdx → ℝ≥0} (S : M.Sound s₁ ε) (h : ∀ p w, s₁ p w → s₂ p w) :
+    M.Sound s₂ ε where
+  reduction := S.reduction.weakenClaim (fun c => s₂ c.pub c.wit)
+    fun c hc => h c.pub c.wit ((S.claim_iff c.pub c.wit).1 hc)
+  claim_iff _ _ := Iff.rfl
+  claimOut_iff := S.claimOut_iff
+
 /-- **The context of a masked row reduction's rows**: the public input and the full transcript, on which
 the verifier computes the affine rows (`rowsAt`). -/
 structure Context (M : MaskedRowReduction F ι Pub Wit cells) where

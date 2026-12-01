@@ -193,7 +193,7 @@ variable [NeZero n]
 variable (O) in
 /-- **The adversary `A` of the game of `S` as one of the game of `S.withVerify v`**: `A` relabelled
 through the identical requests and replies (`GameAdversary.relabel`). -/
-noncomputable abbrev UnforgeAdversary.withVerify (A : UnforgeAdversary S n O V t) :
+abbrev UnforgeAdversary.withVerify (A : UnforgeAdversary S n O V t) :
     UnforgeAdversary (S.withVerify v) n (O.withVerify v) V t :=
   GameAdversary.relabel (withVerifyReq v O n) (withVerifyResp v O) A
 

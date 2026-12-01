@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Data
 public import GordieHowe.Applications.Program.Conditions
 
 import all GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Program
-import all GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Plan
+import all GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Params
 @[expose] public section
 
 /-!
@@ -27,8 +27,8 @@ namespace GordieHowe.Generated.MLDSA44.Ring.Carrier.QROMParams
 
 open GordieHowe RealizedProgram
 
-/-- **The tableaus check.** -/
-theorem tableausOk : data.TableausOk := by
+/-- **The parameters check.** -/
+theorem paramsOk : ParamsOk data.program data.params := by
   decide +kernel
 
 /-- **The field table is the program's.** -/

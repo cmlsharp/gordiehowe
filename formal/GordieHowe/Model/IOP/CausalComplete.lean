@@ -361,6 +361,22 @@ theorem CausalComplete.par {k : Comp} {rel₁ rel₂ : Set (Stmt × Wit)}
   · rw [add_comm, ENNReal.coe_add]
     exact add_le_add_left (h₁ x w hw.1) _
 
+/-- **Independent parts, completeness at errors of the statement**: `CausalComplete.par` with the
+errors of each statement added. -/
+theorem CausalCompleteStmt.par {k : Comp} {rel₁ rel₂ : Set (Stmt × Wit)}
+    {V₁ : Stmt → FullTr P a → Bool}
+    {V₂ : Stmt → FullTr P b → Bool} {honest₁ : Wit → CausalProver P a Stmt}
+    {honest₂ : Wit → CausalProver P b Stmt} {δ₁ δ₂ : Stmt → ℝ≥0}
+    (h₁ : CausalCompleteStmt rel₁ V₁ honest₁ δ₁) (h₂ : CausalCompleteStmt rel₂ V₂ honest₂ δ₂) :
+    CausalCompleteStmt (rel₁ ∩ rel₂)
+      (fun x (f : FullTr P (node k a b)) => V₁ x f.left && V₂ x f.right)
+      (fun w => (honest₁ w).par (honest₂ w)) fun x => δ₁ x + δ₂ x := by
+  intro x w hw
+  exact CausalComplete.par (k := k) (rel₁ := {p | p ∈ rel₁ ∧ p.1 = x})
+    (rel₂ := {p | p ∈ rel₂ ∧ p.1 = x}) (δ₁ := δ₁ x) (δ₂ := δ₂ x)
+    (fun _ _ h => by obtain ⟨h, rfl⟩ := h; exact h₁ _ _ h)
+    (fun _ _ h => by obtain ⟨h, rfl⟩ := h; exact h₂ _ _ h) x w ⟨⟨hw.1, rfl⟩, ⟨hw.2, rfl⟩⟩
+
 /-- **Completeness of `m` composites** side by side or one after the other, none reading
 another's transcripts: errors add, for the intersection of the relations at the conjunction of
 the verifiers. -/

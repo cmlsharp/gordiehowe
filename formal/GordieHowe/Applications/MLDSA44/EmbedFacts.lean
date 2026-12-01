@@ -4,7 +4,7 @@
 module
 
 public import GordieHowe.Language.RealizedProgram.Embed
-public import GordieHowe.Applications.MLDSA44.HPreds
+public import GordieHowe.Applications.MLDSA44.Names.NativeFacts
 
 @[expose] public section
 

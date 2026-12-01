@@ -11,6 +11,7 @@ public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.Frontend.Basic
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.QROMParams.Frontend.Embed
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.QROMParams.Frontend.RelationFacts
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.QROMParams.Frontend.Table
+public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Names
 public import GordieHoweCerts.Applications.MLDSA44.Native.QROMParams.Frontend.Basic
 public import GordieHoweCerts.Applications.MLDSA44.Native.QROMParams.Frontend.Shape
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Certified
@@ -22,30 +23,31 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Certified
 
 The program facts of the native ML-DSA-44 ring program's frontend at the QROM parameters
 (`GordieHowe.Generated.MLDSA44.Ring.Native.QROMParams.Program.program`), decided here:
-`MldsaRingStmt` (`ring.keys` value `52`, `ring.mu` value `53`; the frontend does not read `ring.tr`,
-value `51`), `MldsaRingFront` (`member.mu` `56`, `h` `60`, `hint.w1` `64`, domain `H`'s `mu` `69`
-and `w1` `71`, the crossing `mac.equal` of the shared expressions `513` and `50`), and the native
-program's `MldsaAAlgebra`, `MldsaHSample`, `MldsaHHashCore`, `MldsaHConsts` and `MldsaHConstsSelect`
-at the native program the ring holds. With the native frontend's hash view
-(`MLDSA44.hashViewCore`) and SampleInBall's view (`MLDSA44.sampleView`, at the
-native program at the QROM parameters), `source_rbr_knowledge_soundness` is the frontend's
-round-by-round knowledge soundness of `Π_P₀` (`Ring.Native.rbr_of_views`).
+`MldsaRingStmt` (`ring.keys`, `ring.mu`; the frontend does not read `ring.tr`), `MldsaRingFront`
+(`member.mu`, `h`, `hint.w1`, domain `H`'s `mu` and `w1`, the crossing `mac.equal` of the shared
+expressions `mac.equal.shape.left` and `mac.equal.shape.right`), and the native program's
+`MldsaAAlgebra`, `MldsaHSample`, `MldsaHHashCore`, `MldsaHConsts` and `MldsaHConstsSelect` at the
+native program the ring holds. With the native frontend's hash view (`MLDSA44.hashViewCore`) and
+SampleInBall's view (`MLDSA44.sampleView`, at the native program at the QROM parameters),
+`source_rbr_knowledge_soundness` is the frontend's round-by-round knowledge soundness of `Π_P₀`
+(`Ring.Native.rbr_of_views`).
 -/
 
 namespace GordieHowe.MLDSA44.Ring.Native.QROMParams
 
 open Generated.MLDSA44.Ring.Native.QROMParams.Program RealizedProgram IOP
 open Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts
+open Generated.MLDSA44.Ring.Native.QROMParams.Names (names)
 
 
-/-- The native ML-DSA ring program at the ROM parameters has the statement values' facts. -/
+/-- The native ML-DSA ring program at the QROM parameters has the statement values' facts. -/
 instance : MldsaRingStmt program where
-  keys := 52
-  mu := 53
   keysKind := Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.value_ring_2ekeys_kind
   muKind := Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.value_ring_2emu_kind
-  fields := ⟨RealizedProgram.valueShape_field Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.value_ring_2ekeys_header.2,
-    RealizedProgram.valueShape_field Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.value_ring_2emu_header.2⟩
+  fields := ⟨RealizedProgram.valueShape_field
+      Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.value_ring_2ekeys_header.2,
+    RealizedProgram.valueShape_field
+      Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.value_ring_2emu_header.2⟩
   keys_ne := by decide
 
 /-- The native program the ring holds has domain `A`'s facts. -/
@@ -70,17 +72,22 @@ instance : MLDSA44.MldsaHConstsSelect (MldsaRingEmbed.nat program)
     RealizedProgram.gf256 :=
   inferInstanceAs (MLDSA44.MldsaHConstsSelect nat RealizedProgram.gf256)
 
-/-! The crossing's index maps: `x` reads `μ ‖ w1` below `6656`, then the support and the sign of
-each coefficient alternately; `y` reads its parts in order. -/
+/-! The crossing's index maps (`mac.equal`'s): `x` reads `μ ‖ w1` below `6656`, then the support and
+the sign of each coefficient alternately; `y` reads its parts in order. -/
 
-theorem idx164_lo' : ∀ a < 104, ∀ b < 64, idx164.entry (64 * a + b) = 64 * a + b := by
+theorem macEqualLeftIdx_lo' : ∀ a < 104, ∀ b < 64,
+    names.macEqualLeftIdx.entry (64 * a + b) = 64 * a + b := by
   decide +kernel
-theorem idx164_lo : ∀ t < 6656, idx164.entry t = t := fun t ht => by
-  have h := idx164_lo' (t / 64) (by omega) (t % 64) (by omega)
+theorem macEqualLeftIdx_lo : ∀ t < 6656, names.macEqualLeftIdx.entry t = t := fun t ht => by
+  have h := macEqualLeftIdx_lo' (t / 64) (by omega) (t % 64) (by omega)
   rwa [Nat.div_add_mod] at h
-theorem idx164_even : ∀ k < 256, idx164.entry (6656 + 2 * k) = 6656 + k := by decide +kernel
-theorem idx164_odd : ∀ k < 256, idx164.entry (6656 + (2 * k + 1)) = 6912 + k := by decide +kernel
-theorem idx107_eq : idx107 = [(0, 1, 7168)] := by decide +kernel
+theorem macEqualLeftIdx_even : ∀ k < 256,
+    names.macEqualLeftIdx.entry (6656 + 2 * k) = 6656 + k := by
+  decide +kernel
+theorem macEqualLeftIdx_odd : ∀ k < 256,
+    names.macEqualLeftIdx.entry (6656 + (2 * k + 1)) = 6912 + k := by
+  decide +kernel
+theorem macEqualRightIdx_eq : names.macEqualRightIdx = [(0, 1, 7168)] := by decide +kernel
 
 /-- A checked node-typed source header. -/
 private theorem typedCell {v : ℕ} {h : ValueShape}
@@ -91,72 +98,90 @@ private theorem typedCell {v : ℕ} {h : ValueShape}
   ⟨hh.1, (valueShape_role hh.2).trans hr, (valueShape_typeSource hh.2).trans ht⟩
 
 -- The `decide +kernel` checks of this instance decide closed goals about literals: the named
--- generated facts (`…_kind`, `expr_…_eq`, `idx…_eq`) are rewritten into them first.
+-- generated facts (`…_kind`, `expr_…_eq`, the index maps' entries) are rewritten into them first.
 /-- The native ML-DSA ring program at the QROM parameters has the frontend's facts. -/
 instance : MldsaRingFront program where
-  muA := 56
-  hA := 60
-  w1A := 66
-  muH := 71
-  w1H := 73
-  muBoolPred := 10
-  crossPred := 248
-  crossH := 553
-  crossA := 90
   shape := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   domains := ⟨Generated.MLDSA44.Ring.Native.QROMParams.conditions.fieldTable.domainField_eq 0 (by decide),
     Generated.MLDSA44.Ring.Native.QROMParams.conditions.fieldTable.domainField_eq 1 (by decide)⟩
   ltCross := ⟨by decide, expr_lt_of_ne_default (by
-    rw [expr_mac_2eequal_2eshape_2eleft_eq]
+    rw [Generated.MLDSA44.Ring.Native.QROMParams.Names.macEqualLeft_val,
+      expr_mac_2eequal_2eshape_2eleft_eq]
     decide)⟩
-  expr0 := Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.expr_member_2eselect_2eshape_2eleft_2efirst_2esecond_2esecond_2efirst_2efirst_2efirst_2eshared_2efirst_2esecond_2efirst_2efirst_eq
-  expr1 := Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.expr_member_2eselect_2eshape_2eleft_2efirst_2esecond_2esecond_2efirst_2efirst_2efirst_eq
+  recordLt := ⟨by rw [exprs_length]; decide, by rw [exprs_length]; decide⟩
+  exprMuPadded :=
+    Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.expr_member_2eselect_2eshape_2eleft_2efirst_2esecond_2esecond_2efirst_2efirst_2efirst_2eshared_2efirst_2esecond_2efirst_2efirst_eq
+  exprRecord :=
+    Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.expr_member_2eselect_2eshape_2eleft_2efirst_2esecond_2esecond_2efirst_2efirst_2efirst_eq
   muSize := RealizedProgram.valueShape_size Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.value_member_2emu_header.2
   muBool := by
     obtain ⟨t, ht⟩ := predicate_member_2emu_2eboolean_body
     refine ⟨?_, predicate_member_2emu_2eboolean_role.1,
       program.inSource_of_type predicate_member_2emu_2eboolean_role.2
         (valueShape_role value_member_2emu_header.2)⟩
-    rw [ht]
+    rw [Generated.MLDSA44.Ring.Native.QROMParams.Names.memberMuBoolean_val, ht]
     rfl
   cross := ⟨Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.predicate_mac_2eequal_role.1,
     program.inSource_of_source Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.predicate_mac_2eequal_role.2,
-    Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.predicate_mac_2eequal_body⟩
-  exprH := ⟨idx164, Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.expr_mac_2eequal_2eshape_2eleft_eq, idx164_lo, idx164_even, idx164_odd⟩
-  exprA := ⟨idx107, Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.expr_mac_2eequal_2eshape_2eright_eq, fun t ht => by rw [idx107_eq, IndexMap.entry_step_one ht, Nat.zero_add]⟩
+    ⟨_, Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.predicate_mac_2eequal_body⟩⟩
+  exprH := ⟨names.macEqualLeftIdx,
+    Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.expr_mac_2eequal_2eshape_2eleft_eq,
+    macEqualLeftIdx_lo, macEqualLeftIdx_even, macEqualLeftIdx_odd⟩
+  exprA := ⟨names.macEqualRightIdx,
+    Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.expr_mac_2eequal_2eshape_2eright_eq,
+    fun t ht => by rw [macEqualRightIdx_eq, IndexMap.entry_step_one ht, Nat.zero_add]⟩
   lens := by
-    have hk : program.expr 553 ≠ default := by
-      rw [expr_mac_2eequal_2eshape_2eleft_eq, idx164_eq]
+    have hk : program.expr names.macEqualLeft ≠ default := by
+      rw [Generated.MLDSA44.Ring.Native.QROMParams.Names.macEqualLeft_val,
+        expr_mac_2eequal_2eshape_2eleft_eq]
       decide +kernel
     refine ⟨?_, valueShape_size value_mu_header.2, valueShape_size value_w1_header.2, ?_, ?_,
       valueShape_size value_hint_2ew1_header.2⟩
     · rw [exprLen_ref Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed.refsOrdered
-          (expr_lt_of_ne_default hk), expr_mac_2eequal_2eshape_2eleft_eq, exprLen_reindex, idx164_eq]
+          (expr_lt_of_ne_default hk),
+        Generated.MLDSA44.Ring.Native.QROMParams.Names.macEqualLeft_val,
+        expr_mac_2eequal_2eshape_2eleft_eq,
+        exprLen_reindex]
       decide +kernel
-    · have hk' : program.expr 551 ≠ default := by
-        rw [expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2efirst_eq]
+    · have hk' : program.expr names.macEqualSupport ≠ default := by
+        rw [Generated.MLDSA44.Ring.Native.QROMParams.Names.macEqualSupport_val,
+          expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2efirst_eq]
         decide +kernel
-      change program.exprLen (.ref 551) = 256
+      change program.exprLen (.ref names.macEqualSupport) = 256
       rw [exprLen_ref Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed.refsOrdered
-          (expr_lt_of_ne_default hk'), expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2efirst_eq,
+          (expr_lt_of_ne_default hk'),
+        Generated.MLDSA44.Ring.Native.QROMParams.Names.macEqualSupport_val,
+        expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2efirst_eq,
         exprLen_add, exprLen_leaf]
       exact valueShape_size value_h2c_2esample_2emem_2ec_5fenc_header.2
-    · have hk' : program.expr 550 ≠ default := by
-        rw [expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2esecond_2eshared_eq]
+    · have hk' : program.expr names.macEqualSignShared ≠ default := by
+        rw [Generated.MLDSA44.Ring.Native.QROMParams.Names.macEqualSignShared_val,
+          expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2esecond_2eshared_eq]
         decide +kernel
-      have hk'' : program.expr 552 ≠ default := by
-        rw [expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2esecond_eq]
+      have hk'' : program.expr names.macEqualSign ≠ default := by
+        rw [Generated.MLDSA44.Ring.Native.QROMParams.Names.macEqualSign_val,
+          expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2esecond_eq]
         decide +kernel
-      change program.exprLen (.ref 552) = 256
-      rw [exprLen_ref Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed.refsOrdered (expr_lt_of_ne_default hk''), expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2esecond_eq,
-        exprLen_ref Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed.refsOrdered (expr_lt_of_ne_default hk'), expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2esecond_2eshared_eq]
+      change program.exprLen (.ref names.macEqualSign) = 256
+      rw [exprLen_ref Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed.refsOrdered
+          (expr_lt_of_ne_default hk''),
+        Generated.MLDSA44.Ring.Native.QROMParams.Names.macEqualSign_val,
+        expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2esecond_eq,
+        exprLen_ref Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed.refsOrdered
+          (expr_lt_of_ne_default (by
+            rwa [Generated.MLDSA44.Ring.Native.QROMParams.Names.macEqualSignShared_val] at hk')),
+        expr_mac_2eequal_2eshape_2eleft_2eshared_2efirst_2esecond_2esecond_2esecond_2eshared_eq]
       rw [exprLen_add, exprLen_mul, exprLen_leaf]
       exact valueShape_size value_h2c_2esample_2emem_2ec_5fenc_header.2
-  bitViews := ⟨by simp only [isBitView, value_mu_kind], by simp only [isBitView, value_w1_kind]⟩
+  bitViews := ⟨by simp only [isBitView, Generated.MLDSA44.Ring.Native.QROMParams.Names.mu_val,
+                    value_mu_kind],
+    by simp only [isBitView, Generated.MLDSA44.Ring.Native.QROMParams.Names.w1_val, value_w1_kind]⟩
   vals := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   typedCore := by
     intro v hv
-    simp only [MLDSA44.hTypedCore, List.mem_cons, List.not_mem_nil, or_false] at hv
+    replace hv : v ∈ Generated.MLDSA44.Native.QROMParams.Names.names.hTypedCoreValues := hv
+    simp only [Generated.MLDSA44.Native.QROMParams.Names.hTypedCoreValues_val, List.mem_cons,
+        List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · exact typedCell value_h2c_2esample_2eselect_2ej_header
     · exact typedCell value_h2c_2esample_2emem_2eread_5fvalue_header
@@ -165,12 +190,12 @@ instance : MldsaRingFront program where
     · exact typedCell value_h2c_2esample_2emem_2efinal_5forigin_header
     · exact typedCell value_h2c_2esample_2emem_2eunit_header
     · exact typedCell value_h2c_2esample_2emem_2eorigin_header
-  sibOff := 2
   chalSucc := chal2
   chal0 := by
     rw [program.isSourceChal_iff_mem_sourceChallengeIds Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed,
       source_challenges]
     decide +kernel
+  gammaLt := by decide
   chalR := ⟨by
     rw [program.isSourceChal_iff_mem_sourceChallengeIds Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed,
       source_challenges]
@@ -189,22 +214,26 @@ instance : MldsaRingFront program where
     rw [program.isSourceChal_iff_mem_sourceChallengeIds Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed,
       source_challenges] at hj
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hj
-    change j = 0 ∨ j = 1 ∨ ∃ j', j = j' + 2
+    simp only [Generated.MLDSA44.Ring.Native.QROMParams.Names.memberTableGamma_val,
+      Generated.MLDSA44.Ring.Native.QROMParams.Names.signatureRChal_val,
+      Generated.MLDSA44.Ring.Native.QROMParams.Names.nativeChallenges_val]
     rcases hj with rfl | rfl | rfl | rfl
     · exact .inl rfl
     · exact .inr (.inl rfl)
-    · exact .inr (.inr ⟨0, rfl⟩)
-    · exact .inr (.inr ⟨1, rfl⟩)
+    all_goals exact .inr (.inr ⟨_, (Nat.sub_add_cancel (by decide)).symm⟩)
   chalIff j := by
-    change program.IsSourceChal (j + 2) ↔ nat.IsSourceChal j
-    rw [program.isSourceChal_iff_mem_sourceChallengeIds Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed,
+    show program.IsSourceChal (j + names.nativeChallenges.base) ↔ nat.IsSourceChal j
+    rw [Generated.MLDSA44.Ring.Native.QROMParams.Names.nativeChallenges_val,
+      program.isSourceChal_iff_mem_sourceChallengeIds
+        Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed,
       nat.isSourceChal_iff_mem_sourceChallengeIds Generated.MLDSA44.Native.QROMParams.conditions.wellFormed,
       source_challenges, Generated.MLDSA44.Native.QROMParams.ShapeFacts.source_challenges]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     omega
   chalShape j hj := by
-    change nat.IsSourceChal j at hj
-    rw [nat.isSourceChal_iff_mem_sourceChallengeIds Generated.MLDSA44.Native.QROMParams.conditions.wellFormed,
+    replace hj : nat.IsSourceChal j := hj
+    rw [nat.isSourceChal_iff_mem_sourceChallengeIds
+        Generated.MLDSA44.Native.QROMParams.conditions.wellFormed,
       Generated.MLDSA44.Native.QROMParams.ShapeFacts.source_challenges] at hj
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hj
     rcases hj with rfl | rfl
@@ -234,7 +263,7 @@ open Generated.MLDSA44.Native.QROMParams (interp)
 (`Ring.Native.rbr_of_views` at the native frontend's `sampleView` and `hashViewCore`): the
 relation `Ring.Native.rel`, the extractor `Ring.Native.extractor` and the errors
 `Ring.Native.ringEps` (`5143/|F_q^11|` at `member.table.gamma`, SampleInBall's `264/2^256` and
-`295/2^256` at the ring's challenges `1`, `2`). -/
+`295/2^256` at the ring's images of the native challenges). -/
 theorem source_rbr_knowledge_soundness :
     RBRKnowledgeSound (rel (program := program) (F0 := RealizedProgram.fq11)
         (FH := RealizedProgram.gf256)) (program.sourceVerifier interp) extractor

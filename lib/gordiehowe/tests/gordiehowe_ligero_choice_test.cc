@@ -528,5 +528,268 @@ TEST(GordieHoweLigeroChoice, ChoiceMatchesTheEnumeration) {
   }
 }
 
+// The polynomial opening test's parameters (choose_polynomial) on the
+// tableaus of the ECDSA mDL and the emulated ML-DSA-44 and Falcon-512
+// proofs of possession: the batching degree, the cutoff, the bound on the
+// systems and the opened columns, with the rounds' bits to two decimals,
+// as an exact-arithmetic evaluation of the same rule gives them.
+struct PolynomialRow {
+  const char *name;
+  size_t N, k;
+  FieldOrder order;
+  size_t half, reps;
+  bool subfield_rows;
+  size_t s, a, L, t;
+  double batching, column;
+};
+
+TEST(GordieHoweLigeroChoice, PolynomialTest) {
+  const FieldOrder gf256 = FieldOrder::power(2, 256);
+  const FieldOrder gf128 = FieldOrder::power(2, 128);
+  const FieldOrder gold4 = FieldOrder::power(kGoldilocks, 4);
+  const FieldOrder gold2 = FieldOrder::power(kGoldilocks, 2);
+  const std::vector<PolynomialRow> rows = {
+      {"mDL H", 4069, 339, gf128, 227, 1, true, 14, 1221, 2192, 65, 116.90,
+       114.72},
+      {"mDL A", 1367, 341, p256(), 227, 1, false, 4, 690, 1217, 109, 163.44,
+       114.38},
+      {"ML-DSA H", 3392, 282, gf128, 227, 1, true, 12, 1018, 1371, 65, 117.58,
+       115.08},
+      {"ML-DSA A", 2560, 512, gold2, 227, 1, true, 15, 1177, 4412, 99, 115.89,
+       114.46},
+      {"ML-DSA H, two repetitions", 3392, 282, gf128, 227, 2, true, 11, 1014,
+       5742, 64, 123.63, 113.65},
+      {"mDL H at 2^-127", 4069, 339, gf128, 254, 1, true, 14, 2352, 1, 157,
+       128.00, 127.54},
+      {"mDL H at 2^-127, two repetitions", 4069, 339, gf128, 254, 2, true, 14,
+       1221, 2192, 72, 233.80, 127.29},
+      {"mDL A at 2^-127", 1367, 341, p256(), 254, 1, false, 4, 690, 1217, 121,
+       163.44, 127.88},
+      {"H wide", 4069, 339, gf256, 472, 1, true, 7, 1197, 6599, 130, 243.31,
+       237.14},
+      {"A wide", 3072, 512, gold4, 472, 1, true, 8, 1273, 1445, 177, 245.50,
+       236.24},
+  };
+  for (const PolynomialRow &r : rows) {
+    const auto c = choose_polynomial(r.N, r.k, r.order, r.half,
+                                     r.subfield_rows, true, r.reps);
+    ASSERT_TRUE(c.has_value()) << r.name;
+    EXPECT_EQ(c->masking, LigeroMasking::kPolynomial) << r.name;
+    EXPECT_EQ(c->s, r.s) << r.name;
+    EXPECT_EQ(c->A, r.a) << r.name;
+    EXPECT_EQ(c->l, r.L) << r.name;
+    EXPECT_EQ(c->t, r.t) << r.name;
+    EXPECT_EQ(c->reps, r.reps) << r.name;
+    EXPECT_NEAR(c->commit, r.batching, 0.006) << r.name;
+    EXPECT_NEAR(c->column, r.column, 0.006) << r.name;
+    // Every round meets the target, and the cutoff has room for Z's
+    // identity (2k + s) and for the decoding radius (k + 2s + 1), above the
+    // Johnson cutoff of the systems' overlap.
+    const double bits = double(r.half) / 2;
+    EXPECT_GE(c->commit, bits) << r.name;
+    EXPECT_GE(c->test, bits) << r.name;
+    EXPECT_GE(c->column, bits) << r.name;
+    EXPECT_GE(c->A, 2 * r.k + c->s) << r.name;
+    EXPECT_GE(c->A, r.k + 2 * c->s + 1) << r.name;
+    EXPECT_GT(uint64_t(c->A) * c->A, uint64_t(r.N) * (r.k + 2 * c->s - 1))
+        << r.name;
+    EXPECT_LE(c->A, r.N) << r.name;
+    // With products the opened columns stay below the operand rows'
+    // dimension.
+    EXPECT_LT(c->t, (r.k + 1) / 2) << r.name;
+  }
+}
+
+// The polynomial test's rule in the target: a stricter target never opens
+// fewer columns; one column fewer misses the target; a tableau too short
+// for the cutoff 2k + s, or a field below the target, has no parameters;
+// and a target GOAL_NUM/|K| is solved exactly.
+TEST(GordieHoweLigeroChoice, PolynomialTestTargets) {
+  namespace d = polynomial_choice_detail;
+  const FieldOrder gf128 = FieldOrder::power(2, 128);
+  const FieldOrder gold2 = FieldOrder::power(kGoldilocks, 2);
+  size_t last = 0;
+  for (size_t half = 160; half <= 250; half += 9) {
+    const auto c = choose_polynomial(2560, 512, gold2, half, true, true, 2);
+    ASSERT_TRUE(c.has_value()) << half;
+    EXPECT_GE(c->t, last) << half;
+    last = c->t;
+    // The column round at t - 1 exceeds the target: t is the least.
+    const d::Goal goal{half, 0, &gold2};
+    auto column_ok = [&](size_t t) {
+      return goal.meets(d::binomial(c->A - 1, t)
+                            .plus(d::binomial(512 - 1 + c->s, t)),
+                        d::binomial(2560, t), 1);
+    };
+    EXPECT_TRUE(column_ok(c->t)) << half;
+    EXPECT_FALSE(column_ok(c->t - 1)) << half;
+  }
+  // N < 2k + s.
+  EXPECT_FALSE(choose_polynomial(1024, 512, gold2, 227, true, true));
+  // 1 / |K| above the target.
+  EXPECT_FALSE(choose_polynomial(4069, 339, gf128, 258, true, true, 2));
+  // Without products t may pass the operand rows' dimension.
+  const FieldOrder gf256 = FieldOrder::power(2, 256);
+  const auto wide = choose_polynomial(1500, 339, gf256, 472, true, false);
+  ASSERT_TRUE(wide.has_value());
+  EXPECT_EQ(wide->t, 201u);
+  EXPECT_GE(wide->t, (339 + 1) / 2);
+  EXPECT_FALSE(choose_polynomial(1500, 339, gf256, 472, true, true));
+  // The target 2532/|K| (2^-116.69): between the choices at 2^-116.5 and
+  // 2^-117.
+  const auto num = choose_polynomial(4069, 339, gf128, 227, true, true, 2,
+                                     2532);
+  const auto lo = choose_polynomial(4069, 339, gf128, 233, true, true, 2);
+  const auto hi = choose_polynomial(4069, 339, gf128, 234, true, true, 2);
+  ASSERT_TRUE(num && lo && hi);
+  EXPECT_EQ(lo->t, 66u);
+  EXPECT_EQ(hi->t, 67u);
+  EXPECT_EQ(num->t, 67u);
+  EXPECT_GE(num->column, 128 - std::log2(2532.0));
+  // The binomials and the systems' bound.
+  EXPECT_EQ(d::binomial(10, 3).limbs, FieldOrder::of_u64(120).limbs);
+  EXPECT_EQ(d::binomial(5, 6).limbs, FieldOrder::of_u64(0).limbs);
+  EXPECT_NEAR(d::binomial(4069, 368).log2_wide(), 1776.44, 0.5);
+  EXPECT_EQ(d::system_bound(4069, 1221, 339 + 2 * 14 - 1), 2192u);
+}
+
+// The cells an encoder computes for a row: the convolution encoder's
+// transform length (the least power of two that holds the row), the row
+// itself for the others.
+// The evaluation test (choose_polynomial's EVALUATION) on the V2 tableaus:
+// the cutoff is k + 2s + 1, s the least whose mu meets the target, and the
+// opened columns the ones the review of the test computed with exact
+// binomials (32 and 31 in the 128-bit binary domains, 56 in F_p256, 50 in
+// Goldilocks^2, 83 in Goldilocks^4 and 61 in GF(2^256)); t is the least;
+// the cube k - t is a power of two or at least 2^(nu - 1) + 2, and the
+// first round is the restricted one where it is no power of two.
+TEST(GordieHoweLigeroChoice, EvaluationTest) {
+  const FieldOrder gf256 = FieldOrder::power(2, 256);
+  const FieldOrder gf128 = FieldOrder::power(2, 128);
+  const FieldOrder gold4 = FieldOrder::power(kGoldilocks, 4);
+  const FieldOrder gold2 = FieldOrder::power(kGoldilocks, 2);
+  struct Row {
+    const char *name;
+    size_t N, k;
+    FieldOrder order;
+    size_t half;
+    size_t t, nu;
+  };
+  const std::vector<Row> rows = {
+      {"mDL H", 4115, 316, gf128, 227, 32, 9},
+      {"mDL A", 1367, 341, p256(), 227, 56, 9},
+      {"ML-DSA H", 3227, 248, gf128, 227, 32, 8},
+      {"ML-DSA A", 2560, 512, gold2, 227, 50, 9},
+      {"Falcon H", 3259, 232, gf128, 227, 31, 8},
+      {"A wide", 3584, 512, gold4, 472, 83, 9},
+      {"H wide", 3462, 247, gf256, 472, 61, 8},
+  };
+  namespace d = polynomial_choice_detail;
+  auto pow2 = [](size_t x) { return x != 0 && (x & (x - 1)) == 0; };
+  for (const Row &r : rows) {
+    const auto c =
+        choose_polynomial(r.N, r.k, r.order, r.half, true, false, 1, 0, true);
+    ASSERT_TRUE(c.has_value()) << r.name;
+    EXPECT_TRUE(c->evaluation) << r.name;
+    EXPECT_EQ(c->A, r.k + 2 * c->s + 1) << r.name;
+    EXPECT_EQ(c->l, 0u) << r.name;
+    EXPECT_EQ(c->t, r.t) << r.name;
+    // s is the least whose mu meets the target.
+    {
+      const d::Goal g{r.half, 0, &r.order};
+      EXPECT_TRUE(g.meets(d::binomial(r.N, r.k + 2 * c->s + 1),
+                          r.order.pow(c->s + 1), 1))
+          << r.name;
+      if (c->s > 0)
+        EXPECT_FALSE(g.meets(d::binomial(r.N, r.k + 2 * c->s - 1),
+                             r.order.pow(c->s), 1))
+            << r.name;
+    }
+    const size_t kappa = r.k - c->t;
+    EXPECT_EQ(c->eval_rounds, r.nu) << r.name;
+    EXPECT_TRUE(pow2(kappa) || kappa >= (size_t{1} << (r.nu - 1)) + 2)
+        << r.name;
+    EXPECT_EQ(c->eval_first_restricted, !pow2(kappa)) << r.name;
+    // The largest round between the batching and the columns is the first
+    // sumcheck round's 2 / (|K| - 1).
+    EXPECT_NEAR(c->test, r.order.log2() - 1, 1e-9) << r.name;
+    const double bits = double(r.half) / 2;
+    EXPECT_GE(c->commit, bits) << r.name;
+    EXPECT_GE(c->test, bits) << r.name;
+    EXPECT_GE(c->column, bits) << r.name;
+    const d::Goal goal{r.half, 0, &r.order};
+    auto column_ok = [&](size_t t) {
+      const FieldOrder x = d::binomial(c->A - 1, t).plus(
+          d::binomial(r.k - 1 + c->s, t));
+      return goal.meets(x, d::binomial(r.N, t), 1);
+    };
+    EXPECT_TRUE(column_ok(c->t)) << r.name;
+    EXPECT_FALSE(column_ok(c->t - 1)) << r.name;
+  }
+  // Only at one repetition and without products; a tableau shorter than
+  // the cutoff.
+  EXPECT_FALSE(choose_polynomial(4115, 316, gf128, 227, true, false, 2, 0,
+                                 true));
+  EXPECT_FALSE(choose_polynomial(4115, 316, gf128, 227, true, true, 1, 0,
+                                 true));
+  EXPECT_FALSE(choose_polynomial(330, 316, gf128, 227, true, false, 1, 0,
+                                 true));
+  // A cube that would be one more than a power of two takes one more
+  // column: over the row dimensions around the mDL's, every choice has an
+  // admitted cube, t is the least column count or one more, and it is one
+  // more exactly where the least leaves 2^j + 1 positions.
+  size_t bumped = 0;
+  for (size_t k = 280; k <= 330; ++k) {
+    const auto c =
+        choose_polynomial(4115, k, gf128, 227, true, false, 1, 0, true);
+    ASSERT_TRUE(c.has_value()) << k;
+    const d::Goal goal{227, 0, &gf128};
+    auto column_ok = [&](size_t t) {
+      const FieldOrder x = d::binomial(c->A - 1, t).plus(
+          d::binomial(k - 1 + c->s, t));
+      return goal.meets(x, d::binomial(4115, t), 1);
+    };
+    size_t least = c->t;
+    while (least > 1 && column_ok(least - 1)) --least;
+    const size_t kappa = k - c->t;
+    size_t nu = 0;
+    while ((size_t{1} << nu) < kappa) ++nu;
+    EXPECT_TRUE(pow2(kappa) || kappa >= (size_t{1} << (nu - 1)) + 2) << k;
+    EXPECT_EQ(c->eval_rounds, nu) << k;
+    if (pow2(k - least - 1)) {
+      EXPECT_EQ(c->t, least + 1) << k;
+      EXPECT_TRUE(pow2(kappa)) << k;
+      EXPECT_FALSE(c->eval_first_restricted) << k;
+      ++bumped;
+    } else {
+      EXPECT_EQ(c->t, least) << k;
+    }
+  }
+  EXPECT_GE(bumped, 1u);
+}
+
+TEST(LigeroChoice, EncodedCells) {
+  using compiler::BlockGrid;
+  using compiler::encoded_cells;
+  EXPECT_EQ(encoded_cells(BlockGrid::kPowerOfTwo, 1708), 2048u);
+  EXPECT_EQ(encoded_cells(BlockGrid::kPowerOfTwo, 2048), 2048u);
+  EXPECT_EQ(encoded_cells(BlockGrid::kPowerOfTwo, 2049), 4096u);
+  EXPECT_EQ(encoded_cells(BlockGrid::kPowerOfTwo, 1), 1u);
+  for (const BlockGrid g : {BlockGrid::kPowerOfTwoBlock, BlockGrid::kGeometric8,
+                            BlockGrid::kGeometric16})
+    EXPECT_EQ(encoded_cells(g, 1708), 1708u);
+  // On the power-of-two grid a tableau's row at any inverse rate fits its
+  // block_enc's transform: the rate moves k against N at one transform
+  // length.
+  for (const size_t e : {size_t(2048), size_t(4096)})
+    for (size_t rate = 4; rate <= 16; ++rate) {
+      const auto nk = compiler::tableau_of(e, rate);
+      ASSERT_TRUE(nk.has_value());
+      EXPECT_EQ(encoded_cells(BlockGrid::kPowerOfTwo, nk->first + nk->second),
+                e);
+      EXPECT_EQ(nk->first / nk->second, rate);
+    }
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::compiler

@@ -17,7 +17,7 @@ domains read:
 * **Reads before a challenge**: a value read before challenge `j` reads alike in two environments
   that agree on what is fixed before `j` (`reader_eq_of_readsBefore`), so the needles, the
   histograms, the table rows and the MAC events read alike off the challenge
-  (`groupNeedles_congr`, `histRead_congr`, `tableRow_congr`, `groupEvent_congr`, `macEvent_congr`).
+  (`groupNeedles_congr`, `histRead_congr`, `tableRow_congr`, `groupEvent_congr`, `macSides_congr`).
 * **The realized assignment** (`GordieHowe.RealizedProgram.bindAsg`): a value bound to its digits
   reads its expression, from the committed values and constants (`reader_bindAsg_of_boundOk`,
   `GordieHowe.RealizedProgram.BoundOk`).
@@ -39,28 +39,28 @@ variable {ir : RealizedProgram} {I : Interp}
 
 /-- **A value read before challenge `j` reads alike** in two environments that agree on the
 statement, the committed assignment, the challenges other than `j` drawn no later than `j`, and the
-late values of the phases before `j`'s. -/
+late values and the range messages of the phases before `j`'s. -/
 theorem reader_eq_of_readsBefore {j v : ℕ} (hr : ir.ReadsBefore j v) {e e' : ir.Env I}
     (hs : e.stmt = e'.stmt) (ha : e.asg = e'.asg)
     (hc : ∀ c, c ≠ j → ir.ChalBefore c j → e.chal c = e'.chal c)
-    (hl : ∀ u, (ir.value u).phase < (ir.challenge j).phase → e.late u = e'.late u) :
+    (hl : ∀ u, (ir.value u).phase < (ir.challenge j).phase → e.late u = e'.late u)
+    (hm : ∀ m, m < ir.rangeMessages.length →
+      (ir.rangeMessage m).phase < (ir.challenge j).phase → e.ranges m = e'.ranges m) :
     ir.reader e v = ir.reader e' v :=
   read_congr _ v
-    { stmt := hs
-      asg := ha
-      chal := fun c hcr => (hr _ hcr).elim fun hne hb => hc c hne hb
-      late := fun u hur => hl u (hr _ hur) }
+    (.of_fields hs ha (fun c hcr => (hr _ hcr).elim fun hne hb => hc c hne hb)
+      (fun u hur => hl u (hr _ hur)) fun m hmr => hm m (hr _ hmr).1 (hr _ hmr).2)
 
 /-- **Two environments that agree up to `j` read a value read before `j` alike.** -/
 theorem reader_eq_of_eqUpTo {j v : ℕ} (hr : ir.ReadsBefore j v) {e e' : ir.Env I}
     (h : Env.EqUpTo j e e') : ir.reader e v = ir.reader e' v :=
-  reader_eq_of_readsBefore hr h.stmt h.asg (fun c _ hb => h.chal c hb) h.late
+  reader_eq_of_readsBefore hr h.stmt h.asg (fun c _ hb => h.chal c hb) h.late h.ranges
 
 /-- **Setting challenge `j` leaves a value read before `j` unchanged.** -/
 theorem reader_setChal {j v : ℕ} (hr : ir.ReadsBefore j v) (e : ir.Env I) (c : ir.ChalVal I j) :
     ir.reader (e.setChal j c) v = ir.reader e v :=
   reader_eq_of_readsBefore hr rfl rfl (fun _ hne _ => Function.update_of_ne hne _ _)
-    fun _ _ => rfl
+    (fun _ _ => rfl) fun _ _ _ => rfl
 
 /-- **A group's needles depend only on its members' values.** -/
 theorem groupNeedles_congr {rd rd' : ir.Valuation I} {f t g : ℕ}
@@ -114,23 +114,30 @@ theorem groupEvent_congr {t g : ℕ} (ht : ir.TableOk t) (hg : g < ir.groupCount
 
 variable {primeNodes : ℕ → List String} {L : ℕ → ℕ → Option Ivl}
 
-/-- **A MAC's binding event is the same in two environments** that agree on the committed
-assignment (the tag's pad) and on the values its operands and its blinds read. -/
-theorem macEvent_congr {e e' : ir.Env I} {dx dy : ℕ} {x y : Expr} {real : MacRealization}
-    (ha : e.asg = e'.asg) (hx : ∀ v ∈ ir.exprNodes x, ir.reader e v = ir.reader e' v)
-    (hy : ∀ v ∈ ir.exprNodes y, ir.reader e v = ir.reader e' v)
-    (hb : ir.reader e (real.blind.getD 0) = ir.reader e' (real.blind.getD 0))
-    (hbx : ∀ bx ∈ real.blindX, ir.reader e bx = ir.reader e' bx) :
-    ir.macEvent e dx x dy y real = ir.macEvent e' dx x dy y real := by
-  have hX : ∀ f, ir.evalE (ir.reader e) f x = ir.evalE (ir.reader e') f x := fun _ => evalE_congr hx
-  have hY : ∀ f, ir.evalE (ir.reader e) f y = ir.evalE (ir.reader e') f y := fun _ => evalE_congr hy
-  unfold macEvent
+/-- **A MAC's sides are the same in two environments** that agree on the committed assignment
+(the tag's pad) and on the values its operands, its blinds and its cells read. -/
+theorem macSides_congr {e e' : ir.Env I} {c : CrossPred} (ha : e.asg = e'.asg)
+    (hx : ∀ v ∈ ir.exprNodes c.x, ir.reader e v = ir.reader e' v)
+    (hy : ∀ v ∈ ir.exprNodes c.y, ir.reader e v = ir.reader e' v)
+    (hb : ∀ b ∈ c.real.tail.blinds, ir.reader e b = ir.reader e' b)
+    (hcl : ∀ t, c.real.tail = .modular t → ir.reader e t.cells = ir.reader e' t.cells) :
+    ir.macSides e c = ir.macSides e' c := by
+  have hX : ∀ f, ir.evalE (ir.reader e) f c.x = ir.evalE (ir.reader e') f c.x :=
+    fun _ => evalE_congr hx
+  have hY : ∀ f, ir.evalE (ir.reader e) f c.y = ir.evalE (ir.reader e') f c.y :=
+    fun _ => evalE_congr hy
+  unfold macSides
   split
-  · unfold macChunkH macChunkA macBlindTag evalPad evalWith
-    rw [hX, hY, hb, ha]
-  · rename_i bx hbx'
-    unfold macChunkA macBlindTag evalPad evalWith
-    rw [hX, hY, hb, hbx bx hbx']
+  · rename_i t ht
+    unfold chunksH chunksA macChunkH macChunkA macBlindTag macTagPad evalPad evalWith
+    rw [hX, hY, hb t.blind (by simp [ht, TailRealization.blinds]), ha]
+  · rename_i t ht
+    unfold chunksA macChunkA macBlindTag evalPad evalWith
+    rw [hX, hY, hb t.blind (by simp [ht, TailRealization.blinds]),
+      hb t.blindX (by simp [ht, TailRealization.blinds])]
+  · rename_i t ht
+    unfold chunksH chunksA macChunkH macChunkA macTagPad modularParTag evalPad evalWith
+    rw [hX, hY, hcl t ht, ha]
 
 /-! ## Values bound to their digits -/
 
@@ -283,6 +290,19 @@ theorem layoutEnv_eqUpTo {x : ir.Valuation I} {a : ir.Assignment I} {k : Fin ir.
     funext i
     have hp : (ir.value u).phase < k + 1 := by rw [← jj.2]; exact hu
     simp only [layoutEnv, msgRead_eq_of_lt h.msg hp]
+  ranges m _ hm := by
+    have hp : (ir.rangeMessage m).phase < k + 1 := by rw [← jj.2]; exact hm
+    simp only [layoutEnv, rangeRead_eq_of_lt h.msg hp]
+
+/-- **The layout's environments of two runs that agree through phase `k` agree through the phase
+of each of its challenges.** -/
+theorem layoutEnv_eqThroughPhase {x : ir.Valuation I} {a : ir.Assignment I} {k : Fin ir.phases}
+    {r r' : (ir.layout I).Run} (h : r.EqThrough k r') (jj : ir.ChalAt k) :
+    Env.EqThroughPhase jj.1 (ir.layoutEnv I x a r) (ir.layoutEnv I x a r') where
+  toEqUpTo := layoutEnv_eqUpTo h jj
+  phase j' hj' := by
+    have hp : (ir.challenge j').phase ≤ k + 1 := by rw [← jj.2]; omega
+    exact chalRead_eq_of_le h.chal hp
 
 /-- **Updating one challenge of a phase sets it in the layout's environment.** -/
 theorem layoutEnv_setChal_update (x : ir.Valuation I) (a : ir.Assignment I)

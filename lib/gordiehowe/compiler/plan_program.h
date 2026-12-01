@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "gordiehowe/compiler/description_fields.h"
 #include "gordiehowe/compiler/ghc_derivs.h"
 #include "gordiehowe/compiler/lowering.h"
 #include "gordiehowe/compiler/plan_export.h"
@@ -128,6 +129,8 @@ struct ProgramData {
   std::vector<size_t> chal_owners;
   // The messages' value ids, in order.
   std::vector<size_t> messages;
+  // The number of range messages.
+  size_t range_messages = 0;
   // Each domain's field in the program's field list (Lean `domainField`).
   std::vector<size_t> domain_fields;
   std::string text;
@@ -168,12 +171,15 @@ inline ProgramData data_of(const ir::Program &p, std::string text) {
   ProgramData out;
   static const char *kinds[] = {"priv",      "input", "opaque",  "expr",
                                 "constant",  "challenge", "late", "bits",
-                                "padCopy",   "message", "bound"};
+                                "padCopy",   "message", "bound",
+                                "rangeMessage"};
   auto read = [](const ir::Read &r) {
     ProgramRead o;
-    o.kind = r.kind == ir::Read::kChal   ? ProgramRead::kChal
-             : r.kind == ir::Read::kLate ? ProgramRead::kLate
-                                         : ProgramRead::kPad;
+    o.kind = r.kind == ir::Read::kChal       ? ProgramRead::kChal
+             : r.kind == ir::Read::kLate     ? ProgramRead::kLate
+             : r.kind == ir::Read::kPad      ? ProgramRead::kPad
+             : r.kind == ir::Read::kRange    ? ProgramRead::kRange
+                                             : ProgramRead::kRangePad;
     o.id = r.id;
     return o;
   };
@@ -272,6 +278,7 @@ inline ProgramData data_of(const ir::Program &p, std::string text) {
     out.chal_owners.push_back(sz(c.owner));
   }
   for (const auto &m : p.messages) out.messages.push_back(m.value);
+  out.range_messages = p.range_messages.size();
   for (const auto &d : p.domains) out.domain_fields.push_back(d.field);
   out.index_maps = p.index_maps;
   out.text = std::move(text);
@@ -302,6 +309,10 @@ ir::Certificates export_certificates(const BasicCompiledSystem<S> &cs,
 template <class S>
 ProgramData build_program(const BasicCompiledSystem<S> &cs,
                           const ExportMeta &meta) {
+  // A part of the V2 format the export does not cover refuses the program,
+  // naming it, before anything else reads the system.
+  if (const std::string why = v2_system_unsupported(cs); !why.empty())
+    plan_export_internal::export_fail(why);
   ResolvedSourceMetadata metadata;
   const ir::Certificates c = export_certificates(cs, &metadata);
   const ir::Program &p = cs.program();
@@ -336,6 +347,8 @@ inline std::vector<std::string> program_errors(const ProgramData &p) {
   const size_t nv = p.values.size(), np = p.predicates.size();
   auto is_late = [&](size_t v) { return v < nv && p.values[v].kind == "late"; };
   auto read_ok = [&](const ProgramRead &r) {
+    if (r.kind == ProgramRead::kRange || r.kind == ProgramRead::kRangePad)
+      return r.id < p.range_messages;
     return r.kind == ProgramRead::kChal ? r.id < p.challenges.size()
                                         : is_late(r.id);
   };
@@ -835,9 +848,11 @@ inline std::vector<std::string> index_map_errors(const ProgramData &p) {
 // defined once, and its values and shared expressions in place; the
 // values' and predicates' names are the program's in order; each
 // definition's and each value's and expression's delimiters balance
-// outside string literals; no unquoted `.opaque` and no negative literal.
+// outside string literals; no unquoted `.opaque` and no negative literal;
+// every record literal is a description record's under the fields' rules
+// (description_fields.h's description_errors).
 inline std::vector<std::string> module_errors(const ProgramData &p) {
-  std::vector<std::string> err;
+  std::vector<std::string> err = description_errors(p.text);
   const std::string &t = p.text;
   // Delimiters of BODY (definition or list entry WHAT), outside string
   // literals; no negative literal, no unquoted `.opaque`.

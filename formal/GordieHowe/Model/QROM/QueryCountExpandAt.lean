@@ -499,7 +499,7 @@ theorem expandAt_pad (s : ℕ) {k : ℕ} (hk : k < t + K)
 /-- **The per-branch count of the inserted expansion** (`QueryCount`, our construction): if every
 branch of `𝒜` queries at no more than `b` of its steps and every query of `𝒜` from step `sp` on is
 a record, every branch of `expandAt e' E K 𝒜 sp κ` queries at no more than `b + K`. -/
-noncomputable def QueryCount.expandAt : QueryCount e (QROM.expandAt e' E K 𝒜 sp κ) (b + K) where
+def QueryCount.expandAt : QueryCount e (QROM.expandAt e' E K 𝒜 sp κ) (b + K) where
   C := atC K e' E sp κ h
   G := atG K e' E sp κ h
   Inv := atInv K e' E sp κ h

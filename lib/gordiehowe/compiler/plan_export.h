@@ -60,10 +60,12 @@
 #include <vector>
 
 #include "algebra/fp_goldilocks.h"
+#include "params/param_sets.h"
 #include "gordiehowe/core.h"
 #include "gordiehowe/domain.h"
 #include "gordiehowe/compiler/field_registry.h"
 #include "gordiehowe/compiler/range.h"
+#include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/system.h"
 #include "util/crypto.h"
 
@@ -74,6 +76,19 @@ namespace proofs::gordiehowe::compiler {
 inline constexpr char kLeanLicenseHeader[] =
     "-- Copyright 2026 Chad Sharp and Paul Grubbs\n"
     "-- SPDX-License-Identifier: Apache-2.0\n\n";
+
+// The number of the description format the generated program and
+// parameters modules are written in: the Lean library's description records
+// (the realized program's and the parameters') at this number. Each of the
+// two modules states it in one line after its imports (lean_format_line),
+// which the Lean checks against its own number before it reads the
+// literal: a module written for another format fails there, with that
+// message. A change of any printed description record changes the number,
+// here and in the Lean.
+inline constexpr unsigned kLeanDescriptionFormat = 4;
+inline std::string lean_format_line() {
+  return "gh_format " + std::to_string(kLeanDescriptionFormat) + "\n\n";
+}
 
 // The options every exported Lean module sets after its docstring: the
 // elaborator's recursion depth for the long list literals of the data
@@ -92,11 +107,15 @@ inline constexpr char kLeanModuleOptions[] =
 // is the Lean configuration name without the root
 // (`MLDSA44.Native.ROMParams`); empty, it is lean_config_name(config,
 // profile). It names the modules only: the plan's contents and digest do
-// not read it.
+// not read it. FIGURES: whether the export states its configuration's
+// figures (plan_proofs.h's figure_inputs); a ring-owned embedding source
+// (examples/rings/ring_sources.h), whose program no configuration proves
+// alone, states none.
 struct ExportMeta {
   std::string config, profile, cpp_commit, run_id;
   size_t msg_len = 0, ctx_len = 0;
   std::string lean_name;
+  bool figures = true;
 };
 
 namespace plan_export_internal {
@@ -116,12 +135,13 @@ inline std::string camel(const std::string &kebab) {
 }
 }  // namespace plan_export_internal
 
-// The Lean parameter set of PROFILE: ROMParams for the classical profiles
-// (narrow, narrow-fp128), QROMParams for the post-quantum one (wide), and
-// <Profile>Params for a test's own profile (`test`: TestParams).
+// The Lean parameter set of PROFILE: a field profile's own
+// (params/param_sets.h's kLeanParamSet: ROMParams for narrow and
+// narrow-fp128, QROMParams for wide), and <Profile>Params for a test's own
+// profile (`test`: TestParams).
 inline std::string lean_param_set(const std::string &profile) {
-  if (profile == "narrow" || profile == "narrow-fp128") return "ROMParams";
-  if (profile == "wide") return "QROMParams";
+  const std::string named = param_sets::lean_param_set(profile);
+  if (!named.empty()) return named;
   return plan_export_internal::camel(profile) + "Params";
 }
 
@@ -365,6 +385,9 @@ namespace plan_export_internal {
 struct Term {
   enum Kind { kAtom, kObj, kList } kind = kAtom;
   std::string atom;
+  // An object's prefix: the constructor it is the argument of (`.eval `,
+  // `some `), with its space; empty for a plain structure.
+  std::string tag;
   std::vector<std::pair<std::string, Term>> fields;
   std::vector<Term> items;
 
@@ -400,7 +423,7 @@ struct Term {
       case kAtom:
         return atom;
       case kObj: {
-        std::string s = "{ ";
+        std::string s = tag + "{ ";
         for (size_t i = 0; i < fields.size(); ++i)
           s += (i ? ", " : "") + fields[i].first + " := " +
                fields[i].second.flat();
@@ -421,11 +444,13 @@ struct Term {
     const std::string pad(col, ' ');
     std::string s;
     if (kind == kObj) {
-      s = "{ ";
+      const std::string in(tag.size(), ' ');
+      s = tag + "{ ";
       for (size_t i = 0; i < fields.size(); ++i) {
-        if (i) s += ",\n" + pad + "  ";
+        if (i) s += ",\n" + pad + in + "  ";
         const std::string head = fields[i].first + " := ";
-        s += head + fields[i].second.render(col + 2 + head.size());
+        s += head +
+             fields[i].second.render(col + tag.size() + 2 + head.size());
       }
       return s + " }";
     }
@@ -754,6 +779,10 @@ class Exporter : Lowering {
 
   std::string run() {
     const auto &N = cs_.nodes();
+    // A part of the V2 format the export does not cover refuses the plan,
+    // naming it.
+    if (const std::string why = v2_system_unsupported(cs_); !why.empty())
+      export_fail(why);
     // Domains first: the requests' tables index into the tables list.
     Term domains = Term::list();
     for (size_t d = 0; d < cs_.num_domains(); ++d)
@@ -798,6 +827,23 @@ class Exporter : Lowering {
            }));
     if (!cs_.records().filtered_permutations.empty())
       plan.f("filteredPermutations", filtered_permutations());
+    // The V2 proof format's parts of the system (absent: the published
+    // form): the seal (transcript_fork.h), as the field `sealing` (`seal`
+    // is a command keyword of Lean), and the canonical column coding.
+    if (cs_.sealed()) {
+      Term seal = Term::obj();
+      seal.tag = ".sealed ";
+      seal.f("digestBytes", std::to_string(S::Hash::kDigestSize))
+          .f("version", std::to_string(fork::kSealVersion))
+          .f("joinLabel", str(fork::kJoinLabel))
+          .f("sealLabel", str(fork::kSealLabel));
+      Term joins = Term::list();
+      for (size_t d = 0; d < cs_.num_domains(); ++d)
+        joins.push(Term::a(str(cs_.domain(d).name)));
+      seal.f("joins", joins);
+      plan.f("sealing", seal);
+    }
+    if (cs_.canonical_columns()) plan.f("canonicalColumns", "true");
     plan.f("challenges", challenges())
         .f("messages", list_of(cs_.messages(), [&](size_t x) {
              Term m = Term::obj();
@@ -944,6 +990,7 @@ class Exporter : Lowering {
           .f("r", std::to_string(p.r))
           .f("nrow", std::to_string(p.nrow))
           .f("masking", !p.list_radius ? ".uniqueDecoding"
+                        : p.polynomial ? ".polynomial"
                         : p.split      ? ".split"
                                        : ".listRadius");
       // The low-degree test's repetitions, written only when more than one
@@ -1001,6 +1048,9 @@ class Exporter : Lowering {
                           .f("layers", std::to_string(p.layers))
                           .f("wires", std::to_string(p.wires))
                           .f("quadTerms", std::to_string(p.quad_terms)));
+      const V2DomainRecord v2 = cs_.compiled_domain(di).v2_record();
+      check(v2.batches.size() == p.batches.size(),
+            "plan export: one batch record per batch");
       Term batches = list_of(p.batches, [&](const DomainPlan::Batch &b) {
         Term t = Term::obj();
         t.f("name", str(b.name))
@@ -1014,6 +1064,8 @@ class Exporter : Lowering {
             .f("rounds", std::to_string(b.rounds))
             .f("pads", std::to_string(b.pads));
         if (b.parts.size() > 1) t.f("mergeGroup", "some " + str(b.name));
+        // The V2 format's batch record (absent: the published forms).
+        v2_batch_fields(t, v2.batches.at(size_t(&b - p.batches.data())));
         if (!b.calls.empty())
           t.f("calls", list_of(b.calls, [&](const std::pair<size_t, size_t> &c) {
             return Term::a("(" + str(N.at(c.first).name) + ", " +
@@ -1066,6 +1118,20 @@ class Exporter : Lowering {
                 if (!x.batch.empty()) e.f("batch", str(x.batch));
                 return e;
               }));
+      // The V2 proof format (v2_export.h); a domain of the published
+      // format has none of these fields.
+      if (v2_format(v2)) {
+        if (v2.eval.on) out.f("openingTest", v2_eval_term<Term>(v2.eval));
+        if (v2.single.on)
+          out.f("gkrForm", v2_single_hand_term<Term>(v2.single));
+        if (v2.product_free)
+          out.f("commitment", v2_product_free_term<Term>(v2));
+        if (v2.target_half != 0) out.f("roundTarget", v2_target_term<Term>(v2));
+        out.f("ownRounds", v2_rounds_term<Term>(v2.own_rounds));
+      }
+      // The gadgets of the domain drawn more than once (absent: none).
+      if (Term st = strengthened(cs_.domain(di).name); !st.items.empty())
+        out.f("strengthened", st);
       if (!p.bit_checks.empty())
         out.f("bitChecks",
               list_of(p.bit_checks, [&](const DomainPlan::BitCheck &c) {
@@ -1361,14 +1427,65 @@ class Exporter : Lowering {
     return "";
   }
 
+  // The round target's second draws among the gadgets of domain DOMAIN
+  // (PlanRecords::strengthened, compiler/round_target.h), one record per
+  // gadget: its name, the challenges of its first copy and the pairs of a
+  // challenge of its first copy with the challenge of its second (each
+  // another challenge node of the program, drawn at the same challenge
+  // point of the phase).
+  Term strengthened(const std::string &domain) const {
+    const auto &N = cs_.nodes();
+    Term l = Term::list();
+    for (const auto &st : cs_.records().strengthened) {
+      if (st.challenges.empty() || st.challenges.size() != st.redraws.size())
+        export_fail("the gadget '" + st.gadget +
+                    "' is drawn again with no challenge of its own");
+      std::string dom;
+      for (size_t i = 0; i < st.challenges.size(); ++i) {
+        size_t id = N.size();
+        for (size_t x = 0; x < N.size(); ++x)
+          if (N[x].kind == Kind::kChallenge && N[x].name == st.challenges[i])
+            id = x;
+        if (id == N.size())
+          export_fail("the gadget '" + st.gadget + "' is drawn again at '" +
+                      st.challenges[i] + "', which is no challenge");
+        std::string at;
+        for (size_t d = 0; d < cs_.num_domains(); ++d)
+          if (cs_.domain(d).field_id == N[id].field &&
+              cs_.domain(d).fobj == N[id].fobj) {
+            at = cs_.domain(d).name;
+            break;
+          }
+        if (i == 0)
+          dom = at;
+        else if (at != dom)
+          export_fail("the gadget '" + st.gadget +
+                      "' is drawn again at challenges of two domains");
+      }
+      if (dom != domain) continue;
+      Term chals = Term::list(), pairs = Term::list();
+      for (size_t i = 0; i < st.challenges.size(); ++i) {
+        chals.push(Term::a(str(st.challenges[i])));
+        pairs.push(Term::a("(" + str(st.challenges[i]) + ", " +
+                           str(st.redraws[i]) + ")"));
+      }
+      l.push(Term::obj()
+                 .f("gadget", str(st.gadget))
+                 .f("challenges", chals)
+                 .f("redraws", pairs));
+    }
+    return l;
+  }
+
   Term macs() const {
     const auto &rec = cs_.records();
     return list_of(rec.macs, [&](const PlanRecords::Mac &m) {
       // The tail: the assert_mod the MAC lowering recorded, its quotient's
-      // form, digits and limb bounds.
-      const PlanRecords::Mod *grouped = grouped_of(m.tail);
-      const PlanRecords::Mod *q = quotient_of(m.tail);
-      if (q == nullptr || q->form == PlanRecords::Mod::kField)
+      // form, digits and limb bounds; or the tail by modular masking.
+      const PlanRecords::Mod *grouped =
+          m.modular ? nullptr : grouped_of(m.tail);
+      const PlanRecords::Mod *q = m.modular ? nullptr : quotient_of(m.tail);
+      if (!m.modular && (q == nullptr || q->form == PlanRecords::Mod::kField))
         export_fail("MAC '" + m.name + "': its tail '" + m.tail +
                     "' has no quotient");
       Term t = Term::obj();
@@ -1376,41 +1493,59 @@ class Exporter : Lowering {
           .f("tagDomain", str(m.tag_domain))
           .f("accDomain", str(m.acc_domain))
           .f("width", std::to_string(m.width))
-          .f("nch", std::to_string(m.nch))
-          .f("taps", list_of(m.taps, [](size_t x) {
+          .f("nch", std::to_string(m.nch));
+      // The chunk keys: the powers of one key (the default, not written) or
+      // independent keys, one challenge of nch coordinates charged 1
+      // (compiler/mac.h, the round target).
+      for (const auto &mk : rec.mac_keys)
+        if (mk.name == m.name && mk.independent) t.f("keys", ".independent");
+      t.f("taps", list_of(m.taps, [](size_t x) {
                return Term::a(std::to_string(x));
              }))
           .f("convMax", std::to_string(m.conv_max))
           .f("accMax", nat(m.acc_max));
       Bound n_low = 0, n_high = 0;
-      switch (q->form) {
-        case PlanRecords::Mod::kConstant:
-          t.f("tail", ".constant");
-          break;
-        case PlanRecords::Mod::kBitQuotient:
-          t.f("tail", ".bit");
-          n_high = 2;
-          break;
-        case PlanRecords::Mod::kOneDigit:
-          t.f("tail", ".oneDigit");
-          n_high = q->qmax + 1;
-          break;
-        default: {
-          // acc = m low + m B high: the limb radix m B, as bits when a power
-          // of two; low and high are the quotient's two digits.
-          if (q->k != 2)
-            export_fail("MAC '" + m.name + "': its tail quotient has " +
-                        std::to_string(q->k) + " digits, not low and high");
-          const Bound mb = bound_mul(q->m, q->radix);
-          size_t e = 0;
-          while ((Bound(1) << e) < mb) ++e;
-          if ((Bound(1) << e) == mb)
-            t.f("radixBits", std::to_string(e));
-          else
-            t.f("radix", nat(mb));
-          t.f("tail", ".digits").f("tailDigits", std::to_string(q->k));
-          n_low = q->radix;
-          n_high = q->top;
+      if (m.modular &&
+          (m.blind == SIZE_MAX || m.quotient == SIZE_MAX ||
+           m.carry == SIZE_MAX || m.rows.empty()))
+        export_fail("MAC '" + m.name + "': its modular tail records no "
+                    "cells, quotient, carries or rows");
+      if (m.modular) {
+        // The tail by modular masking. The Lean plan's form has no fields
+        // (`MacTail.modular`): the program's MAC realization names the
+        // cells, the quotient, the carries and the rows. Its accumulation's
+        // bound is the record's accMax, written for every tail.
+        t.f("tail", ".modular");
+      } else {
+        switch (q->form) {
+          case PlanRecords::Mod::kConstant:
+            t.f("tail", ".constant");
+            break;
+          case PlanRecords::Mod::kBitQuotient:
+            t.f("tail", ".bit");
+            n_high = 2;
+            break;
+          case PlanRecords::Mod::kOneDigit:
+            t.f("tail", ".oneDigit");
+            n_high = q->qmax + 1;
+            break;
+          default: {
+            // acc = m low + m B high: the limb radix m B, as bits when a power
+            // of two; low and high are the quotient's two digits.
+            if (q->k != 2)
+              export_fail("MAC '" + m.name + "': its tail quotient has " +
+                          std::to_string(q->k) + " digits, not low and high");
+            const Bound mb = bound_mul(q->m, q->radix);
+            size_t e = 0;
+            while ((Bound(1) << e) < mb) ++e;
+            if ((Bound(1) << e) == mb)
+              t.f("radixBits", std::to_string(e));
+            else
+              t.f("radix", nat(mb));
+            t.f("tail", ".digits").f("tailDigits", std::to_string(q->k));
+            n_low = q->radix;
+            n_high = q->top;
+          }
         }
       }
       if (!m.members.empty())

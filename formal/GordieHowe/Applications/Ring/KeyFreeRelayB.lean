@@ -213,7 +213,7 @@ variable (sp B F S) in
 key-free relay over base reads (`kfRelayOn`) of the signer `sgnB` and the statement program `stpB`,
 its base reads the side reads of `ω` (`KFReads.viaSide`); one oracle read, `qOut + qSt` side
 reads, a pad sub-slot, exactly one main request. -/
-noncomputable def kfRelaySide (ω : X → Y₁)
+def kfRelaySide (ω : X → Y₁)
     (idle : MURequest (SignOracle.none B.core) n ⊕ R) :
     AssignRelay X Y (Req B PS adm n) (Resp B PS adm) (MURequest (SignOracle.none B.core) n ⊕ R)
       (MUResponse B.core ⊕ Pf) X Y₁ :=

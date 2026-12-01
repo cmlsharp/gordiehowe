@@ -178,7 +178,7 @@ deriving DecidableEq
   right_inv _ := rfl
 
 /-- **The ring statements are finite** for finite keys, messages and public values. -/
-noncomputable instance {PK Msg Pub : Type} [Fintype PK] [DecidableEq PK] [Fintype Msg] [Fintype Pub]
+instance {PK Msg Pub : Type} [Fintype PK] [DecidableEq PK] [Fintype Msg] [Fintype Pub]
     {N : ℕ} : Fintype (RingStmtOf PK Msg Pub N) :=
   Fintype.ofEquiv _ (RingStmtOf.equivProd PK Msg Pub N).symm
 

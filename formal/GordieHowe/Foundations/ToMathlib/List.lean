@@ -6,13 +6,15 @@ module
 public import Mathlib.Algebra.BigOperators.Fin
 public import Mathlib.Algebra.BigOperators.Group.Finset.Piecewise
 public import Mathlib.LinearAlgebra.Pi
+public import Mathlib.Algebra.Order.BigOperators.Group.Finset
 
 @[expose] public section
 
 /-!
 # Folding multiplication over `List.finRange` as a product
 
-Candidate for upstreaming; see Mathlib's `List.prod_ofFn`.
+Candidate for upstreaming; see Mathlib's `List.prod_ofFn`. Also: a filtered sum within the sum
+of its fibres over a list of keys (`List.sum_map_filter_le_sum_fibres`).
 -/
 
 /-- Applying a list of module homomorphisms at a point distributes over
@@ -114,3 +116,33 @@ theorem List.take_succ_finRange {N n : ℕ} (hn : n < N) :
     (List.finRange N).take (n + 1) = (List.finRange N).take n ++ [⟨n, hn⟩] := by
   rw [List.take_succ_eq_append_getElem (by simpa using hn), List.getElem_finRange]
   rfl
+
+/-- **A filtered sum is at most the sum over a list of keys of its fibres**: for a list `L`
+without repetition and a key `φ x` in `F` of every entry passing `P`, the sum of `g` over the
+entries passing `P` is at most the sum over `F` of the sums over the entries passing `P` with key
+`b` (equal when `F` has no repetition). -/
+theorem List.sum_map_filter_le_sum_fibres {α β M : Type*} [DecidableEq α] [DecidableEq β]
+    [AddCommMonoid M] [PartialOrder M] [IsOrderedAddMonoid M] [CanonicallyOrderedAdd M]
+    {L : List α} (hL : L.Nodup) (P : α → Bool) (φ : α → β) (g : α → M) {F : List β}
+    (hF : ∀ x ∈ L, P x = true → φ x ∈ F) :
+    ((L.filter P).map g).sum ≤
+      (F.map fun b => ((L.filter fun x => P x && φ x == b).map g).sum).sum := by
+  have hinner : ∀ b, ((L.filter fun x => P x && φ x == b).map g).sum =
+      ∑ x ∈ (L.filter P).toFinset with φ x = b, g x := by
+    intro b
+    rw [← List.sum_toFinset _ (hL.filter _)]
+    congr 1
+    ext x
+    simp only [List.mem_toFinset, List.mem_filter, Bool.and_eq_true, beq_iff_eq,
+      Finset.mem_filter]
+    tauto
+  rw [← List.sum_toFinset _ (hL.filter P), ← Finset.sum_fiberwise_of_maps_to
+    (t := F.toFinset) (g := φ) (fun x hx => by
+      obtain ⟨hx, hp⟩ := List.mem_filter.1 (List.mem_toFinset.1 hx)
+      exact List.mem_toFinset.2 (hF x hx hp)), Finset.sum_list_map_count]
+  refine Finset.sum_le_sum fun b hb => ?_
+  rw [← hinner]
+  obtain ⟨m, hm⟩ : ∃ m, F.count b = m + 1 :=
+    ⟨F.count b - 1, (Nat.succ_pred_eq_of_pos (List.count_pos_iff.2 (List.mem_toFinset.1 hb))).symm⟩
+  rw [hm, succ_nsmul]
+  exact le_add_self

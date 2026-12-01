@@ -5,6 +5,8 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
+gh_format 4
+
 @[expose] public section
 
 /-!
@@ -500,35 +502,35 @@ def «p.norm.top» : Predicate :=
 
 /-- A predicate of the program. -/
 def «p.norm.column0» : Predicate :=
-  { name := "norm.column0", body := .mod 0 0 (.mul (.ref 43) (.ref 43)) (.add (.ref 44) (.scale (.const 64) (.ref 45))) { form := .integer, lhsLo := 0, lhsHi := 3969, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], bounds := [], grouped := none, target := some (.batch 1), span := some 12287 }, reads := [], degree := [], role := .source }
+  { name := "norm.column0", body := .mod 0 0 (.mul (.ref 43) (.ref 43)) (.add (.ref 44) (.scale (.const 64) (.ref 45))) { form := .integer, lhsLo := 0, lhsHi := 3969, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], grouped := none, target := some (.batch 1), span := some 12287 }, reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.column1» : Predicate :=
-  { name := "norm.column1", body := .mod 0 0 (.add (.scale (.const 2) (.mul (.ref 43) (.ref 46))) (.ref 47)) (.add (.ref 48) (.scale (.const 64) (.ref 49))) { form := .integer, lhsLo := 0, lhsHi := 8129, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], bounds := [], grouped := none, target := some (.batch 2), span := some 12287 }, reads := [], degree := [], role := .source }
+  { name := "norm.column1", body := .mod 0 0 (.add (.scale (.const 2) (.mul (.ref 43) (.ref 46))) (.ref 47)) (.add (.ref 48) (.scale (.const 64) (.ref 49))) { form := .integer, lhsLo := 0, lhsHi := 8129, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], grouped := none, target := some (.batch 2), span := some 12287 }, reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.column2» : Predicate :=
-  { name := "norm.column2", body := .mod 0 0 (.add (.add (.scale (.const 2) (.mul (.ref 43) (.ref 50))) (.mul (.ref 46) (.ref 46))) (.ref 51)) (.add (.ref 52) (.scale (.const 64) (.ref 53))) { form := .integer, lhsLo := 0, lhsHi := 12098, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], bounds := [], grouped := none, target := some (.batch 3), span := some 12287 }, reads := [], degree := [], role := .source }
+  { name := "norm.column2", body := .mod 0 0 (.add (.add (.scale (.const 2) (.mul (.ref 43) (.ref 50))) (.mul (.ref 46) (.ref 46))) (.ref 51)) (.add (.ref 52) (.scale (.const 64) (.ref 53))) { form := .integer, lhsLo := 0, lhsHi := 12098, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], grouped := none, target := some (.batch 3), span := some 12287 }, reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.column3» : Predicate :=
-  { name := "norm.column3", body := .mod 0 0 (.add (.scale (.const 2) (.mul (.ref 46) (.ref 50))) (.ref 54)) (.add (.ref 55) (.scale (.const 64) (.ref 56))) { form := .integer, lhsLo := 0, lhsHi := 8129, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], bounds := [], grouped := none, target := some (.batch 2), span := some 12287 }, reads := [], degree := [], role := .source }
+  { name := "norm.column3", body := .mod 0 0 (.add (.scale (.const 2) (.mul (.ref 46) (.ref 50))) (.ref 54)) (.add (.ref 55) (.scale (.const 64) (.ref 56))) { form := .integer, lhsLo := 0, lhsHi := 8129, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], grouped := none, target := some (.batch 2), span := some 12287 }, reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.column4» : Predicate :=
-  { name := "norm.column4", body := .mod 0 0 (.add (.mul (.ref 50) (.ref 50)) (.ref 57)) (.add (.ref 58) (.scale (.const 64) (.ref 59))) { form := .integer, lhsLo := 0, lhsHi := 4160, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], bounds := [], grouped := none, target := some (.batch 1), span := some 12287 }, reads := [], degree := [], role := .source }
+  { name := "norm.column4", body := .mod 0 0 (.add (.mul (.ref 50) (.ref 50)) (.ref 57)) (.add (.ref 58) (.scale (.const 64) (.ref 59))) { form := .integer, lhsLo := 0, lhsHi := 4160, rhsLo := 0, rhsHi := 12287, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], grouped := none, target := some (.batch 1), span := some 12287 }, reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.column5» : Predicate :=
-  { name := "norm.column5", body := .mod 0 0 (.ref 60) (.ref 61) { form := .integer, lhsLo := 0, lhsHi := 191, rhsLo := 0, rhsHi := 63, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], bounds := [], grouped := none, target := some .affine, span := some 191 }, reads := [], degree := [], role := .source }
+  { name := "norm.column5", body := .mod 0 0 (.ref 60) (.ref 61) { form := .integer, lhsLo := 0, lhsHi := 191, rhsLo := 0, rhsHi := 63, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], grouped := none, target := some .affine, span := some 191 }, reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.normalize» : Predicate :=
-  { name := "norm.normalize", body := .mod 0 0 (.add (.add (.ref 62) (.apply (.batched 102 (.sum 63)) (.ref 63))) (.ref 64)) (.add (.leaf 15) (.scale (.const 64) (.ref 65))) { form := .integer, lhsLo := 0, lhsHi := 4095, rhsLo := 0, rhsHi := 4095, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], bounds := [], grouped := none, target := some .affine, span := some 4095 }, reads := [], degree := [], role := .source }
+  { name := "norm.normalize", body := .mod 0 0 (.add (.add (.ref 62) (.apply (.batched 102 (.sum 63)) (.ref 63))) (.ref 64)) (.add (.leaf 15) (.scale (.const 64) (.ref 65))) { form := .integer, lhsLo := 0, lhsHi := 4095, rhsLo := 0, rhsHi := 4095, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], grouped := none, target := some .affine, span := some 4095 }, reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.complement» : Predicate :=
-  { name := "norm.complement", body := .mod 0 0 (.add (.add (.ref 66) (.leaf 17)) (.ref 67)) (.add (.leaf 19) (.scale (.const 64) (.leaf 18))) { form := .integer, lhsLo := 0, lhsHi := 127, rhsLo := 0, rhsHi := 117, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], bounds := [], grouped := none, target := some .affine, span := some 127 }, reads := [], degree := [], role := .source }
+  { name := "norm.complement", body := .mod 0 0 (.add (.add (.ref 66) (.leaf 17)) (.ref 67)) (.add (.leaf 19) (.scale (.const 64) (.leaf 18))) { form := .integer, lhsLo := 0, lhsHi := 127, rhsLo := 0, rhsHi := 117, quotientLo := 0, qmax := 0, quotient := none, digits := [], radix := 0, ranges := [], grouped := none, target := some .affine, span := some 127 }, reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.range.enc.slack.reconstruct» : Predicate :=
@@ -552,46 +554,46 @@ def «p.enc.b.boolean» : Predicate :=
 
 /-- A predicate of the program. -/
 def «p.norm.a» : Predicate :=
-  { name := "norm.a", body := .mem 0 [.leaf 12] (.range 64) (.lookup { table := 0, group := 0, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 12], honest := 64, max := 64, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "norm.a", body := .mem 0 [.leaf 12] (.range 64) (.lookup { table := 0, group := 0, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 12] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.sq» : Predicate :=
-  { name := "norm.sq", body := .mem 0 [.leaf 13] (.range 64) (.lookup { table := 0, group := 0, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 13], honest := 64, max := 64, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "norm.sq", body := .mem 0 [.leaf 13] (.range 64) (.lookup { table := 0, group := 0, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 13] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.cc» : Predicate :=
-  { name := "norm.cc", body := .mem 0 [.leaf 14] (.range 189) (.lookup { table := 1, group := 0, kind := .direct, digits := 1, base := 189, digitValues := [], second := [], needles := [.leaf 14], honest := 189, max := 192, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "norm.cc", body := .mem 0 [.leaf 14] (.range 189) (.lookup { table := 1, group := 0, kind := .direct, digits := 1, base := 189, digitValues := [], second := [], needles := [.leaf 14] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.nd» : Predicate :=
-  { name := "norm.nd", body := .mem 0 [.leaf 15] (.range 64) (.lookup { table := 0, group := 2, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 15], honest := 64, max := 64, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "norm.nd", body := .mem 0 [.leaf 15] (.range 64) (.lookup { table := 0, group := 2, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 15] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.nc» : Predicate :=
-  { name := "norm.nc", body := .mem 0 [.leaf 16] (.range 64) (.lookup { table := 0, group := 2, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 16], honest := 64, max := 64, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "norm.nc", body := .mem 0 [.leaf 16] (.range 64) (.lookup { table := 0, group := 2, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 16] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.norm.D» : Predicate :=
-  { name := "norm.D", body := .mem 0 [.leaf 17] (.range 64) (.lookup { table := 0, group := 2, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 17], honest := 64, max := 64, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "norm.D", body := .mem 0 [.leaf 17] (.range 64) (.lookup { table := 0, group := 2, kind := .direct, digits := 1, base := 64, digitValues := [], second := [], needles := [.leaf 17] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.enc.high» : Predicate :=
-  { name := "enc.high", body := .mem 0 [.ref 68] (.range 16) (.lookup { table := 0, group := 2, kind := .complement, digits := 1, base := 64, digitValues := [], second := [], needles := [.ref 72], honest := 16, max := 16, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "enc.high", body := .mem 0 [.ref 68] (.range 16) (.lookup { table := 0, group := 2, kind := .complement, digits := 1, base := 64, digitValues := [], second := [], needles := [.ref 72] }), reads := [], degree := [], role := .source }
 
 /-- A predicate of the program. -/
 def «p.enc.slack» : Predicate :=
-  { name := "enc.slack", body := .mem 0 [.add (.scale (.const 12288) (.apply (.sum 512) (.ref 68))) (.leaf 20)] (.range 393) (.lookup { table := 0, group := 2, kind := .twoSided, digits := 2, base := 64, digitValues := [27, 28], second := [29, 30], needles := [.leaf 27, .leaf 28, .leaf 29, .leaf 30], honest := 393, max := 393, scale := 0, shift := 0 }), reads := [], degree := [], role := .source }
+  { name := "enc.slack", body := .mem 0 [.add (.scale (.const 12288) (.apply (.sum 512) (.ref 68))) (.leaf 20)] (.range 393) (.lookup { table := 0, group := 2, kind := .twoSided, digits := 2, base := 64, digitValues := [27, 28], second := [29, 30], needles := [.leaf 27, .leaf 28, .leaf 29, .leaf 30] }), reads := [], degree := [], role := .source }
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [14, 15, 16, 0, 1], entries := [.typeCheck 14, .typeCheck 15, .typeCheck 16, .pred 0, .pred 1, .realization (.logup 0 0), .realization (.logup 0 1), .realization (.logup 0 2), .realization (.logup 1 0), .realization (.logup 1 1)], inputs := [.pub 4 1 512, .pub 21 513 512, .pub 22 1025 64, .pub 23 1089 512, .pub 24 1601 512, .pub 25 2113 1, .pub 26 2114 512, .pub 37 2626 1, .realizationPub (.weights 0) 2627 64, .realizationPub (.weights 1) 2691 189, .committed 5 2880 512, .committed 6 3392 6, .committed 8 3398 512, .committed 9 3910 512, .committed 10 4422 511, .committed 12 4933 3072, .committed 13 8005 6144, .committed 14 14149 5120, .committed 15 19269 102, .committed 16 19371 85, .committed 17 19456 6, .committed 18 19462 6, .committed 27 19468 1, .committed 28 19469 1, .committed 29 19470 1, .committed 30 19471 1, .committed 32 19472 64, .committed 33 19536 64, .committed 34 19600 64, .committed 35 19664 189, .committed 36 19853 189, .batchPads 0 20042 24, .batchPads 1 20066 24, .batchPads 2 20090 25, .batchPads 3 20115 25], publicInputs := 2880, inputCount := 20140, layers := 14, wires := 76135, terms := 99974 }
+  { name := "A", domain := 0, predicates := [14, 15, 16, 0, 1], entries := [.typeCheck 14, .typeCheck 15, .typeCheck 16, .pred 0, .pred 1, .realization (.logup 0 0 none), .realization (.logup 0 1 none), .realization (.logup 0 2 none), .realization (.logup 1 0 none), .realization (.logup 1 1 none)], inputs := [.pub 4 1 512, .pub 21 513 512, .pub 22 1025 64, .pub 23 1089 512, .pub 24 1601 512, .pub 25 2113 1, .pub 26 2114 512, .pub 37 2626 1, .realizationPub (.weights 0 none) 2627 64, .realizationPub (.weights 1 none) 2691 189, .committed 5 2880 512, .committed 6 3392 6, .committed 8 3398 512, .committed 9 3910 512, .committed 10 4422 511, .committed 12 4933 3072, .committed 13 8005 6144, .committed 14 14149 5120, .committed 15 19269 102, .committed 16 19371 85, .committed 17 19456 6, .committed 18 19462 6, .committed 27 19468 1, .committed 28 19469 1, .committed 29 19470 1, .committed 30 19471 1, .committed 32 19472 64, .committed 33 19536 64, .committed 34 19600 64, .committed 35 19664 189, .committed 36 19853 189, .batchPads 0 20042 24, .batchPads 1 20066 24, .batchPads 2 20090 25, .batchPads 3 20115 25], publicInputs := 2880, inputCount := 20140, layers := 14, wires := 76135 }
 
 /-- The realized program of `falcon-ring-native-narrow`. Sealed: importers see the name, not the body; only the modules that check the program import it with `import all`. -/
 @[no_expose, irreducible] def program : RealizedProgram :=
   { phases := 1,
-    statement := { msgLen := 0, ctxLen := 0, checks := [{ member := "ring", offset := 0, bytes := 65536, check := "falcon_ring_key_u16le", args := [512, 12289] }, { member := "c", offset := 65536, bytes := 1024, check := "falcon_challenge_canonical", args := [12289] }] },
+    statement := { checks := [{ member := "ring", offset := 0, bytes := 65536, check := "falcon_ring_key_u16le", args := [512, 12289] }, { member := "c", offset := 65536, bytes := 1024, check := "falcon_challenge_canonical", args := [12289] }] },
     fields := [{ name := "F_q^9", characteristic := 12289, degree := 9 }],
-    domains := [{ name := "A", field := 0 }],
+    domains := [{ name := "A", field := 0, gkr := .twoHand, commitment := .products, opening := .ligero }],
     values := [
       ({ name := "const0", domain := 0, shape := [1], kind := .constant (ConstRuns.expand [(1, 1)]), type := .field, role := .source }),
       ({ name := "const1", domain := 0, shape := [1], kind := .constant (ConstRuns.expand [(0, 1)]), type := .field, role := .source }),
@@ -732,12 +734,16 @@ def «c.A» : Circuit :=
       «p.norm.D»,
       «p.enc.high»,
       «p.enc.slack»],
-    tables := [{ name := "A.64", domain := 0, rows := .range 64, alpha := 2, groups := [{ capacity := 4096, staticMult := some 32, lateMult := none, merged := false, members := [(17, 0, 0, 3072), (18, 0, 0, 1024)] }, { capacity := 4096, staticMult := some 33, lateMult := none, merged := false, members := [(18, 0, 1024, 4096)] }, { capacity := 4096, staticMult := some 34, lateMult := none, merged := false, members := [(18, 0, 5120, 1024), (20, 0, 0, 102), (21, 0, 0, 85), (22, 0, 0, 6), (23, 0, 0, 512), (24, 0, 0, 1), (24, 1, 0, 1), (24, 2, 0, 1), (24, 3, 0, 1)] }] }, { name := "A.189", domain := 0, rows := .range 189, alpha := 2, groups := [{ capacity := 4096, staticMult := some 35, lateMult := none, merged := false, members := [(19, 0, 0, 4096)] }, { capacity := 4096, staticMult := some 36, lateMult := none, merged := false, members := [(19, 0, 4096, 1024)] }] }],
+    tables := [{ name := "A.64", domain := 0, rows := .range 64, alpha := 2, groups := [{ staticMult := some 32, lateMult := none, members := [(17, 0, 0, 3072), (18, 0, 0, 1024)] }, { staticMult := some 33, lateMult := none, members := [(18, 0, 1024, 4096)] }, { staticMult := some 34, lateMult := none, members := [(18, 0, 5120, 1024), (20, 0, 0, 102), (21, 0, 0, 85), (22, 0, 0, 6), (23, 0, 0, 512), (24, 0, 0, 1), (24, 1, 0, 1), (24, 2, 0, 1), (24, 3, 0, 1)] }] }, { name := "A.189", domain := 0, rows := .range 189, alpha := 2, groups := [{ staticMult := some 35, lateMult := none, members := [(19, 0, 0, 4096)] }, { staticMult := some 36, lateMult := none, members := [(19, 0, 4096, 1024)] }] }],
     challenges := [{ name := "member.ring.gamma", field := 0, phase := 1, size := 1, sampler := .full, role := .source }, { name := "signature.r", field := 0, phase := 1, size := 1, sampler := .full, role := .source }, { name := "alpha:A", field := 0, phase := 1, size := 1, sampler := (.fieldMinusTables (.range 189)), role := .realization 17 }],
     messages := [],
-    batches := [{ name := "norm.center", domain := 0, operands := .columns, degree := 2, instances := 1024, width := 4, rounds := 8, pads := 24, skipDomain := "integers", parts := [2] }, { name := "norm.column0", domain := 0, operands := .columns, degree := 2, instances := 2048, width := 4, rounds := 9, pads := 24, skipDomain := "integers", parts := [4, 8] }, { name := "norm.column1", domain := 0, operands := .columns, degree := 2, instances := 2048, width := 4, rounds := 9, pads := 25, skipDomain := "integers", parts := [5, 7] }, { name := "norm.column2", domain := 0, operands := .columns, degree := 2, instances := 1024, width := 4, rounds := 8, pads := 25, skipDomain := "integers", parts := [6] }],
+    batches := [{ name := "norm.center", domain := 0, operands := .columns, degree := 2, instances := 1024, width := 4, rounds := 8, pads := 24, skipDomain := "integers", parts := [2], merged := false, terminal := .products }, { name := "norm.column0", domain := 0, operands := .columns, degree := 2, instances := 2048, width := 4, rounds := 9, pads := 24, skipDomain := "integers", parts := [4, 8], merged := false, terminal := .products }, { name := "norm.column1", domain := 0, operands := .columns, degree := 2, instances := 2048, width := 4, rounds := 9, pads := 25, skipDomain := "integers", parts := [5, 7], merged := false, terminal := .products }, { name := "norm.column2", domain := 0, operands := .columns, degree := 2, instances := 1024, width := 4, rounds := 8, pads := 25, skipDomain := "integers", parts := [6], merged := false, terminal := .products }],
     circuits := [
       «c.A»],
-    realizationCircuits := [((.logup 0 0), 0), ((.logup 0 1), 0), ((.logup 0 2), 0), ((.logup 1 0), 0), ((.logup 1 1), 0)] }
+    realizationCircuits := [((.logup 0 0 none), 0), ((.logup 0 1 none), 0), ((.logup 0 2 none), 0), ((.logup 1 0 none), 0), ((.logup 1 1 none), 0)],
+    convs := [],
+    rangeMessages := [],
+    redraws := [],
+    sealing := .unsealed }
 
 end GordieHowe.Generated.Falcon512.Ring.Native.ROMParams.Program

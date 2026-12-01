@@ -4,6 +4,8 @@
 module
 
 public import GordieHowe.Language.Realizations.MAC
+public import GordieHowe.Language.Realizations.MACKeys
+public import GordieHowe.Language.Realizations.ModularMac
 public import GordieHowe.Language.Realizations.CommittedLookup
 public import GordieHowe.Language.RealizedProgram.Protocol
 public import GordieHoweNative.Language.Realizations.Realized
@@ -38,12 +40,11 @@ the same committed assignment. This file states that constraint and its events.
   realized assignment (`GordieHowe.RealizedProgram.bindAsg`: a value bound to its digits read through them).
 * **The events** (`GordieHowe.RealizedProgram.RealEvent`): at a table's challenge `α`, `α` is a root of the lookup
   polynomial of one of the table's groups (`GordieHowe.RealizedProgram.LookupEvent`, `Range.lookupEvent`,
-  `Range.committedEvent`); at a MAC's
-  key, the key is a root of the MAC's binding polynomial (`GordieHowe.RealizedProgram.MacEvent`, `GordieHowe.RealizedProgram.macEvent`:
-  the H operand's chunks and the tag's pad against the A operand's chunks and the blind where the
-  `x` domain hosts the MAC; the two operands' chunks and their blinds where no domain hosts it).
+  `Range.committedEvent`); at a MAC's key, the key form's bad event at the MAC's two sides
+  (`GordieHowe.RealizedProgram.MacEvent`, `GordieHowe.RealizedProgram.MacBad`,
+  `GordieHowe.RealizedProgram.macSides`: per tail, each side's chunks with its pad).
   Their error at challenge `j` is `GordieHowe.RealizedProgram.realError`, a sum over the groups at `j` of
-  `(N_g + T − 1)/(|F| − tmax)` and over the MACs keyed by `j` of `chunks/(|F| − tmax)`
+  `(N_g + T − 1)/(|F| − tmax)` and over the MACs keyed by `j` of their key form's numerator over `|F| − tmax`
   (`GordieHowe.RealizedProgram.realErrorTerms`).
 * **Sampled environments** (`GordieHowe.RealizedProgram.Env.Sampled`): every challenge coordinate is a value of its
   sampler, as in the layout's environments (`GordieHowe.RealizedProgram.layoutEnv_sampled`); the lookup challenge then
@@ -151,9 +152,12 @@ def logupAt (rd : ir.Valuation I) (t g : ℕ) (α : (I (ir.chalField (ir.alphaOf
 /-! ## The realized semantics -/
 
 /-- **The LogUp identity of group `g` of table `t`** in the environment `e` (`logupAt`), `α`
-coordinate `0` of the table's challenge. -/
-def LogupHolds (e : ir.Env I) (t g : ℕ) : Prop :=
-  ir.logupAt (ir.reader e) t g (e.chal (ir.alphaOf t) 0) = true
+coordinate `0` of the table's challenge (`redraw = none`) or of the challenge `j` of its second draw
+(`redraw = some j`), read in the table's challenge's field. -/
+def LogupHolds (e : ir.Env I) (t g : ℕ) (redraw : Option ℕ) : Prop :=
+  ir.logupAt (ir.reader e) t g (match redraw with
+    | none => e.chal (ir.alphaOf t) 0
+    | some j => castElt (e.chal j 0)) = true
 
 /-! ## The MAC of a cross-field `equal` -/
 
@@ -169,13 +173,39 @@ field `f`: `Σ_{i<w} g^i · x[c w + i]`, `g` the field's polynomial generator (t
 def macChunkH (rd : ir.Valuation I) (f dx : ℕ) (x : Expr) (w c : ℕ) : (I f).K :=
   ∑ i : Fin w, (I f).decode 2 ^ (i : ℕ) * castElt (ir.evalPad rd dx x (c * w + i))
 
-/-- **The H half of the MAC** of a cross-field `equal` (`<mac>.H`, compiler/mac.h) with H operand
-`x` in domain `dx`, at the reader `rd` and the key's value `β`: the tag `U` is
-`Σ_c β^(c+1) · chunk_c(X_H)`. -/
-def MacHHoldsAt (rd : ir.Valuation I) (dx : ℕ) (x : Expr) (real : MacRealization)
-    (β : (I real.macField).K) : Prop :=
-  (castElt (rd real.tag 0) : (I real.macField).K) =
-    ∑ c : Fin real.chunks, β ^ ((c : ℕ) + 1) * ir.macChunkH rd real.macField dx x real.width c
+variable (I) in
+/-- **The bits of a MAC field's element**, as the interpretation reads them: bit `j` of its integer
+reading (`toNat`). -/
+def macUnpack (real : MacRealization) : (I real.macField).K → Fin real.width → Bool :=
+  fun z j => ((I real.macField).toNat z).testBit j
+
+variable {ir} in
+/-- **The `A`-side bits of a MAC's operand** `y` (domain `dy`) at the reader `rd`: chunk `c`'s
+bit `j` is `1` where coordinate `c · width + j` of `y` padded by zeros (`evalPad`) is `1`, `0`
+elsewhere (`ModularMac.natBits`). -/
+def macOperandBits (rd : ir.Valuation I) (dy : ℕ) (y : Expr) (real : MacRealization) :
+    Fin real.chunks → Fin real.width → ℕ :=
+  ModularMac.natBits fun c j => ir.evalPad rd dy y (c * real.width + j)
+
+variable {ir} in
+/-- **The tag's pad of a MAC** in the environment `e`: coordinate `0` of the committed pad of the
+tag, in the MAC field. -/
+def macTagPad (e : ir.Env I) (real : MacRealization) : (I real.macField).K :=
+  castElt (e.asg.pad real.tag 0)
+
+/-- **The hosted sum of a MAC** of a cross-field `equal` with H operand `x` in domain `dx`, at the
+reader `rd` and the key vector `ρ`: `Σ_c ρ_c · chunk_c(X_H)` (`macChunkH`), the tag of a MAC that
+`x`'s domain hosts (`MacHHoldsAt`, `tagGen`). -/
+def macHostedSum (rd : ir.Valuation I) (dx : ℕ) (x : Expr) (real : MacRealization)
+    (ρ : Fin real.chunks → (I real.macField).K) : (I real.macField).K :=
+  ∑ c : Fin real.chunks, ρ c * ir.macChunkH rd real.macField dx x real.width c
+
+/-- **The H half of the MAC** of the cross-field `equal` `c` (`<mac>.H`, compiler/mac.h) at the
+reader `rd` and the key vector `ρ`: the tag `U` is the hosted sum `Σ_c ρ_c · chunk_c(X_H)`
+(`macHostedSum`). -/
+def MacHHoldsAt (rd : ir.Valuation I) (c : CrossPred)
+    (ρ : Fin c.real.chunks → (I c.real.macField).K) : Prop :=
+  (castElt (rd c.real.tag 0) : (I c.real.macField).K) = ir.macHostedSum rd c.dx c.x c.real ρ
 
 /-- **Chunk `c` of the A operand** `y` (domain `dy`) of a cross-field `equal`, its coordinates equal
 to `1` read into the MAC field `f`: `Σ_{i<w} g^i · [y[c w + i] = 1]`, `y` padded by zeros past its
@@ -183,63 +213,210 @@ length (`evalPad`). -/
 def macChunkA (rd : ir.Valuation I) (f dy : ℕ) (y : Expr) (w c : ℕ) : (I f).K :=
   ∑ i : Fin w, (I f).decode 2 ^ (i : ℕ) * if ir.evalPad rd dy y (c * w + i) = 1 then 1 else 0
 
-/-- **The tag of a MAC that no domain hosts** (compiler/mac.h, `mac_odd`), with `x` operand `x` in
-domain `dx`, at the reader `rd` and the key's value `β`: the tag `U` is `Σ_c β^(c+1) · chunk_c(X_A)`,
-the chunks of the coordinates of `x` equal to `1` (`macChunkA`). Its message is `T = U + P`, `P` the
-tag's pad, and both blinds are the pad copy `polynomialBits` of `P`. -/
-def MacTwoTagAt (rd : ir.Valuation I) (dx : ℕ) (x : Expr) (real : MacRealization)
-    (β : (I real.macField).K) : Prop :=
-  (castElt (rd real.tag 0) : (I real.macField).K) =
-    ∑ c : Fin real.chunks, β ^ ((c : ℕ) + 1) * ir.macChunkA rd real.macField dx x real.width c
+/-- **A MAC realization whose H half the compiler states by its own circuit is hosted.** -/
+theorem _root_.GordieHowe.RealizedProgram.MacRealization.hosted_of_ownH
+    {r : MacRealization} (h : r.ownH = true) : r.hosted = true := by
+  simp only [MacRealization.ownH, Bool.and_eq_true] at h
+  exact h.2
 
-/-- **The honest tag of a MAC**: the H half (`MacHHoldsAt`) where `x`'s domain hosts the MAC
-(`blindX = none`), the tag of the `x` side's chunks (`MacTwoTagAt`) where no domain does. -/
-def MacTagAt (rd : ir.Valuation I) (dx : ℕ) (x : Expr) (real : MacRealization)
-    (β : (I real.macField).K) : Prop :=
-  match real.blindX with
-  | none => ir.MacHHoldsAt rd dx x real β
-  | some _ => ir.MacTwoTagAt rd dx x real β
+/-- **A MAC realization whose H half the compiler states by its own circuit names no H
+predicate.** -/
+theorem _root_.GordieHowe.RealizedProgram.MacRealization.namesH_eq_false_of_ownH
+    {r : MacRealization} (h : r.ownH = true) : r.namesH = false := by
+  simp only [MacRealization.ownH, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+  simp [MacRealization.namesH, h.1]
+
+/-- **The tag of a MAC** at its tail `p`, the reader `rd` and the key vector `ρ`
+(compiler/mac.h): `Σ_c ρ_c · chunk_c(X_H)` (`MacHHoldsAt`) where `x`'s domain hosts the MAC, at
+the hosted and at the modular tail (whose tag's message is this sum plus the tag's pad,
+`modularTagMsg`); `Σ_c ρ_c · chunk_c(X_A)`, the chunks of the coordinates of `x` equal to `1`
+(compiler/mac.h, `mac_odd`: `U = Σ_c chunk_c(X_A) r_c`; its message is `T = U + P`, `P` the tag's
+pad, and both blinds are the pad copy `polynomialBits` of `P`), where no domain does. -/
+def tagGen (rd : ir.Valuation I) (dx : ℕ) (x : Expr) (real : MacRealization)
+    (p : TailRealization) (ρ : Fin real.chunks → (I real.macField).K) : (I real.macField).K :=
+  match p with
+  | .hosted _ => ir.macHostedSum rd dx x real ρ
+  | .twoTail _ => ∑ c : Fin real.chunks, ρ c * ir.macChunkA rd real.macField dx x real.width c
+  | .modular _ => ir.macHostedSum rd dx x real ρ
 
 variable {ir} in
-/-- **A hosted MAC's honest tag is its H half.** -/
-theorem MacTagAt.hosted {rd : ir.Valuation I} {dx : ℕ} {x : Expr} {real : MacRealization}
-    {β : (I real.macField).K} (h : ir.MacTagAt rd dx x real β) (hx : real.blindX = none) :
-    ir.MacHHoldsAt rd dx x real β := by
-  unfold MacTagAt at h
-  rw [hx] at h
-  exact h
+/-- **The hosted arm of `tagGen` is the hosted sum** (`macHostedSum`). -/
+theorem tagGen_of_hosted {rd : ir.Valuation I} {dx : ℕ} {x : Expr} {real : MacRealization}
+    {p : TailRealization} (h : p.hostedByX = true) (ρ : Fin real.chunks → (I real.macField).K) :
+    ir.tagGen rd dx x real p ρ = ir.macHostedSum rd dx x real ρ := by
+  cases p <;> simp_all [tagGen, TailRealization.hostedByX]
 
-/-- **The blind's tag**: the coordinates of the blind `b` equal to `1` read into the MAC field `f`,
-`Σ_{i<w} g^i · [b_i = 1]`. -/
-def macBlindTag (rd : ir.Valuation I) (f b w : ℕ) : (I f).K :=
-  ∑ i : Fin w, (I f).decode 2 ^ (i : ℕ) * if rd b i = 1 then 1 else 0
+variable {ir} in
+/-- **The arm of `tagGen` where no domain hosts the MAC is the `x` side's chunks.** -/
+theorem tagGen_of_not_hosted {rd : ir.Valuation I} {dx : ℕ} {x : Expr} {real : MacRealization}
+    {p : TailRealization} (h : p.hostedByX = false) (ρ : Fin real.chunks → (I real.macField).K) :
+    ir.tagGen rd dx x real p ρ =
+      ∑ c : Fin real.chunks, ρ c * ir.macChunkA rd real.macField dx x real.width c := by
+  cases p <;> simp_all [tagGen, TailRealization.hostedByX]
 
-/-- **The binding event of a cross-field `equal`'s MAC** in the environment `e`: the MAC polynomial
-of the two operands' chunks and the two blinds is nonzero (`MAC.bindingEvent`, of degree
-`chunks`). Where `x`'s domain hosts the MAC (no `x`-side blind), the `x` side is the H operand's
-chunks with the tag's pad; between two domains neither of which hosts it (`blindX = some bx`), the
-`x` side is the coordinates of `x` equal to `1` with the blind `bx`'s tag, as the `y` side. -/
-noncomputable def macEvent (e : ir.Env I) (dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr)
-    (real : MacRealization) : ChallengeEvent (I real.macField).K :=
-  match real.blindX with
-  | none =>
-    MAC.bindingEvent
-      (fun c : Fin real.chunks => ir.macChunkH (ir.reader e) real.macField dx x real.width c)
-      (fun c => ir.macChunkA (ir.reader e) real.macField dy y real.width c)
-      (castElt (e.asg.pad real.tag 0))
-      (ir.macBlindTag (ir.reader e) real.macField (real.blind.getD 0) real.width)
-  | some bx =>
-    MAC.bindingEvent
-      (fun c : Fin real.chunks => ir.macChunkA (ir.reader e) real.macField dx x real.width c)
-      (fun c => ir.macChunkA (ir.reader e) real.macField dy y real.width c)
-      (ir.macBlindTag (ir.reader e) real.macField bx real.width)
-      (ir.macBlindTag (ir.reader e) real.macField (real.blind.getD 0) real.width)
+variable {ir} in
+/-- **The blind's tag of a MAC** in the environment `e`: the coordinates of the blind `b` equal to
+`1` read into the MAC field, `Σ_{i<w} g^i · [b_i = 1]`. -/
+def macBlindTag (e : ir.Env I) (real : MacRealization) (b : ℕ) : (I real.macField).K :=
+  ∑ i : Fin real.width, (I real.macField).decode 2 ^ (i : ℕ) *
+    if ir.reader e b i = 1 then 1 else 0
+
+variable {ir} in
+/-- **The key coordinates of a MAC** in `e`: the coordinates of its key challenge, in the MAC
+field. -/
+def macKeyCoords (e : ir.Env I) (real : MacRealization) :
+    Fin (real.keys.keySize real.chunks) → (I real.macField).K :=
+  fun i => castElt (e.chal real.key i)
+
+/-- **The key vector of a MAC** in `e`: its key form's weights at its key coordinates
+(`MacKeyForm.keyVec`). -/
+def macKeyVec (e : ir.Env I) (real : MacRealization) : Fin real.chunks → (I real.macField).K :=
+  real.keys.keyVec real.chunks (macKeyCoords e real)
+
+variable {ir} in
+/-- **The key vector of a MAC of power keys is the ladder of its key's coordinate `0`.** -/
+theorem macKeyVec_powers (e : ir.Env I) {real : MacRealization} (h : real.keys = .powers) :
+    ir.macKeyVec e real = MAC.ladder real.chunks (castElt (e.chal real.key 0)) := by
+  unfold macKeyVec macKeyCoords
+  revert h
+  generalize real.keys = F
+  rintro rfl
+  rfl
+
+variable {ir} in
+/-- **The key vector of a MAC of independent keys is its key's coordinates.** -/
+theorem macKeyVec_independent (e : ir.Env I) {real : MacRealization}
+    (h : real.keys = .independent) :
+    ir.macKeyVec e real = fun c : Fin real.chunks =>
+      (castElt (e.chal real.key c) : (I real.macField).K) := by
+  unfold macKeyVec macKeyCoords
+  revert h
+  generalize real.keys = F
+  rintro rfl
+  rfl
+
+/-- **The `x` operand's chunks of the cross-field `equal` `c`** in `e`, in the MAC field
+(`macChunkH`). -/
+def chunksH (e : ir.Env I) (c : CrossPred) : Fin c.real.chunks → (I c.real.macField).K :=
+  fun i => ir.macChunkH (ir.reader e) c.real.macField c.dx c.x c.real.width i
+
+/-- **The chunks of the operand `z` of domain `d`** of the MAC `real` in `e`, its coordinates
+equal to `1` read into the MAC field (`macChunkA`). -/
+def chunksA (e : ir.Env I) (d : ℕ) (z : Expr) (real : MacRealization) :
+    Fin real.chunks → (I real.macField).K :=
+  fun i => ir.macChunkA (ir.reader e) real.macField d z real.width i
+
+variable {ir} in
+/-- **The tag's message of a MAC** in `e`, in the MAC field: coordinate `0` of the tag's late
+value plus its pad. -/
+def macTagMsg (e : ir.Env I) (real : MacRealization) : (I real.macField).K :=
+  castElt (e.late real.tag 0 + e.asg.pad real.tag 0)
+
+/-- **The packed parities of a modular tail's cells** in `e`, in the MAC field:
+`Σ_i g^i · par(accMax, cell_i)` (`ModularMac.par`), `g` the decoding of `2`, the cells read in
+`y`'s field. -/
+def modularParTag (e : ir.Env I) (c : CrossPred) (t : ModularTail) : (I c.real.macField).K :=
+  ∑ i : Fin c.real.width, (I c.real.macField).decode 2 ^ (i : ℕ) *
+    ((ModularMac.par t.accMax
+      (castElt (ir.reader e t.cells i) : (I (ir.domainField c.dy)).K) : ℕ) :
+        (I c.real.macField).K)
+
+/-- **The two sides of the MAC of `c`** in `e`. Hosted and modular: the `x` side is the hash
+operand's chunks with the tag's pad. Two-tail: each side is its operand's chunks with its
+blind's tag. The `y` pad is the blind's tag (hosted, two-tail) or the packed parities of the
+cells (modular). -/
+def macSides (e : ir.Env I) (c : CrossPred) : MacSides (I c.real.macField).K c.real.chunks :=
+  match c.real.tail with
+  | .hosted t => ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.real, macTagPad e c.real,
+      macBlindTag e c.real t.blind⟩
+  | .twoTail t => ⟨ir.chunksA e c.dx c.x c.real, ir.chunksA e c.dy c.y c.real,
+      macBlindTag e c.real t.blindX, macBlindTag e c.real t.blind⟩
+  | .modular t => ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.real, macTagPad e c.real,
+      ir.modularParTag e c t⟩
+
+variable {ir} in
+/-- **The sides of a hosted MAC**: the hash operand's chunks with the tag's pad, `y`'s chunks with
+the blind's tag. -/
+theorem macSides_hosted (e : ir.Env I) {c : CrossPred} {t : HostedTail}
+    (ht : c.real.tail = .hosted t) :
+    ir.macSides e c = ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.real, macTagPad e c.real,
+      macBlindTag e c.real t.blind⟩ := by
+  rw [macSides, ht]
+
+variable {ir} in
+/-- **The sides of a two-tail MAC**: each operand's chunks with its blind's tag. -/
+theorem macSides_twoTail (e : ir.Env I) {c : CrossPred} {t : TwoTail}
+    (ht : c.real.tail = .twoTail t) :
+    ir.macSides e c = ⟨ir.chunksA e c.dx c.x c.real, ir.chunksA e c.dy c.y c.real,
+      macBlindTag e c.real t.blindX, macBlindTag e c.real t.blind⟩ := by
+  rw [macSides, ht]
+
+variable {ir} in
+/-- **The sides of a modular MAC**: the hash operand's chunks with the tag's pad, `y`'s chunks with
+the packed parities of the cells. -/
+theorem macSides_modular (e : ir.Env I) {c : CrossPred} {t : ModularTail}
+    (ht : c.real.tail = .modular t) :
+    ir.macSides e c = ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.real, macTagPad e c.real,
+      ir.modularParTag e c t⟩ := by
+  rw [macSides, ht]
+
+/-- **Both sides' checks hold** in `e`: each side's masked MAC at the key vector is the tag's
+message. -/
+def MacSidesCheck (e : ir.Env I) (c : CrossPred) : Prop :=
+  (ir.macSides e c).CheckAt (ir.macKeyVec e c.real) (macTagMsg e c.real)
+
+/-- **The bad event of the MAC of `c`** in `e` at the key coordinates `κ`: the key form's bad
+event at the MAC's sides. -/
+def MacBad (e : ir.Env I) (c : CrossPred)
+    (κ : Fin (c.real.keys.keySize c.real.chunks) → (I c.real.macField).K) : Prop :=
+  c.real.keys.Bad (ir.macSides e c) κ
+
+/-- **Predicate `pid` is the cross-field `equal` `c`.** -/
+structure CrossAt (pid : ℕ) (c : CrossPred) : Prop where
+  /-- The predicate exists. -/
+  lt : pid < ir.predicates.length
+  /-- Its body is the cross-field `equal`. -/
+  body : (ir.predicate pid).body = .cross c
+
+/-- **The MAC event of predicate `p` at the challenge `j`**: `p` is a cross-field `equal` keyed
+by `j` whose bad event holds at the coordinates of `j`. -/
+def MacEventOf (j p : ℕ) (e : ir.Env I) : Prop :=
+  ∃ c, ir.CrossAt p c ∧ c.real.key = j ∧ ir.MacBad e c (macKeyCoords e c.real)
+
+/-- **The MAC event at the challenge `j`.** -/
+def MacEvent (j : ℕ) (e : ir.Env I) : Prop := ∃ p, ir.MacEventOf j p e
+
+/-- **The range messages' coordinates are bounded in the environment `e`**: coordinate `i` of
+every range message `m` is at most its `half` (a range message's coordinates are the integers
+below `half + 1`, `RangeMessage.half`). -/
+def RangesBounded (e : ir.Env I) : Prop :=
+  ∀ m < ir.rangeMessages.length, ∀ i < (ir.rangeMessage m).size,
+    e.ranges m i ≤ (ir.rangeMessage m).half
+
+/-- **The layout's environment bounds the range messages' coordinates**: it reads them from the
+run's range messages (`rangeRead`), each coordinate a natural below `half + 1`. -/
+theorem ranges_layoutEnv (x : ir.Valuation I) (a : ir.Assignment I) (r : (ir.layout I).Run) :
+    ir.RangesBounded (ir.layoutEnv I x a r) := by
+  intro m hm i hi
+  change ir.rangeRead I r m i ≤ _
+  unfold rangeRead
+  split
+  · rename_i h
+    have heq : ir.rangeMessage m = ir.rangeMessages.get ⟨m, h.1⟩ := by
+      simp [rangeMessage, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h.1]
+    rw [heq]
+    exact Nat.le_of_lt_succ
+      ((show ir.RangeMask ⟨⟨m, h.1⟩, h.2.1⟩ from r.msg (Sum.inr ⟨⟨m, h.1⟩, h.2.1⟩)) ⟨i, h.2.2⟩).isLt
+  · exact Nat.zero_le _
 
 /-- **The realized program holds in the environment `e`**: every field `equal` holds, every
-`mod_0` has its field equation, every table group's LogUp identity holds, every node-typed value
-lies in its type, and the H half of every hosted cross-field `equal` the compiler states by its own
-circuit holds (`MacHHoldsAt` at the key, coordinate `0`; an `<mac>.H` predicate is a field
-`equal`; a MAC that no domain hosts, `blindX = some _`, has no H half). -/
+`mod_0` has its field equation, every table group's LogUp identity holds (at the second draw too,
+for a table whose challenge has a redraw), every node-typed value lies in its type, the H half of
+every hosted cross-field `equal` the compiler states by its own circuit holds (`MacHHoldsAt` at the
+key vector `macKeyVec`; an `<mac>.H` predicate is a field `equal`; a MAC that no domain hosts (the
+two-tail) has no H half; `MacRealization.ownH`), and
+the range messages' coordinates are bounded (`RangesBounded`, which the layout's environment
+satisfies, `ranges_layoutEnv`). -/
 structure RealizedAt (e : ir.Env I) : Prop where
   /-- Every field `equal` holds. -/
   equal : ∀ p ∈ ir.predicates, p.body.isEqual = true → ir.HoldsAt e p.body
@@ -247,13 +424,18 @@ structure RealizedAt (e : ir.Env I) : Prop where
   integer : ∀ p ∈ ir.predicates, ∀ d lhs rhs real, p.body = .mod d 0 lhs rhs real →
     ∀ i < ir.exprLen lhs, ir.evalWith (ir.reader e) d lhs i = ir.evalWith (ir.reader e) d rhs i
   /-- Every group's LogUp identity holds. -/
-  logup : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ir.LogupHolds e t g
+  logup : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ir.LogupHolds e t g none
+  /-- Every group of a table whose challenge is drawn twice has its LogUp identity at the second
+  draw. -/
+  redraw : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ∀ j,
+    ir.redrawOf (ir.alphaOf t) = some j → ir.LogupHolds e t g (some j)
   /-- Every node-typed value lies in its type. -/
   types : ir.TypesHold e
   /-- The H half of every hosted cross-field `equal` without an `<mac>.H` predicate holds. -/
-  macH : ∀ p ∈ ir.predicates, ∀ dx x dy y k real, p.body = .cross dx x dy y k real →
-    real.hPredicate = none → real.blindX = none →
-      ir.MacHHoldsAt (ir.reader e) dx x real (castElt (e.chal real.key 0))
+  macH : ∀ p ∈ ir.predicates, ∀ c, p.body = .cross c → c.real.ownH = true →
+    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)
+  /-- Every range message's coordinates are at most its `half`. -/
+  ranges : ir.RangesBounded e
 
 variable (I) in
 /-- **The realized program as a constraint of the layout**: `RealizedAt` at the layout's
@@ -264,60 +446,36 @@ def Realized : (ir.layout I).Constraint (ir.Valuation I) (ir.Assignment I) :=
 /-! ## The events -/
 
 /-- **The lookup event at challenge `j`** in the environment `e`: `j` is the challenge of a table
-one of whose groups has `α` (coordinate `0` of `j`) as a root of its lookup polynomial. -/
+one of whose groups has `α` (coordinate `0` of `j`) as a root of its lookup polynomial, and, where
+`j` has a redraw `j'` (`redrawOf`), coordinate `0` of `j'` too (the group fails at both draws). -/
 def LookupEvent (j : ℕ) (e : ir.Env I) : Prop :=
   ∃ t < ir.tables.length, ir.alphaOf t = j ∧ ∃ g < ir.groupCountOf t,
-    (ir.groupEvent (ir.reader e) (ir.chalField j) t g).BadAt (e.chal j 0)
-
-/-- **The MAC event at challenge `j`** in the environment `e`: `j` is the key of a cross-field
-`equal` whose binding event (`macEvent`) has coordinate `0` of `j` as a root. -/
-def MacEvent (j : ℕ) (e : ir.Env I) : Prop :=
-  ∃ p < ir.predicates.length, ∃ dx x dy y k real,
-    (ir.predicate p).body = .cross dx x dy y k real ∧ real.key = j ∧
-      (ir.macEvent e dx x dy y real).BadAt (castElt (e.chal j 0))
+    (ir.groupEvent (ir.reader e) (ir.chalField j) t g).BadAt (e.chal j 0) ∧
+      ∀ j', ir.redrawOf j = some j' →
+        (ir.groupEvent (ir.reader e) (ir.chalField j) t g).BadAt (castElt (e.chal j' 0))
 
 /-- **The realization event at challenge `j`**: the lookup event or the MAC event at `j`. -/
 def RealEvent (j : ℕ) (e : ir.Env I) : Prop :=
   ir.LookupEvent j e ∨ ir.MacEvent j e
 
-/-- **The groups at challenge `j`**: the pairs `(t, g)` of a table `t` with challenge `j` and one
-of its groups `g`. -/
-def realGroups (j : ℕ) : List (ℕ × ℕ) :=
-  ((List.range ir.tables.length).filter fun t => ir.alphaOf t = j).flatMap fun t =>
-    (List.range (ir.groupCountOf t)).map fun g => (t, g)
-
-/-- **The chunk count of predicate `p`'s MAC when keyed by challenge `j`**: for a cross-field
-`equal` whose key is `j`, its chunk count. -/
-def macChunksOf (j p : ℕ) : Option ℕ :=
-  match (ir.predicate p).body with
-  | .cross _ _ _ _ _ real => if real.key = j then some real.chunks else none
-  | _ => none
-
-/-- **The chunk counts of the MACs keyed by challenge `j`**: one per cross-field `equal` whose key
-is `j`. -/
-def macChunksAt (j : ℕ) : List ℕ :=
-  (List.range ir.predicates.length).filterMap (ir.macChunksOf j)
-
-/-- **The error terms at challenge `j`**: per group at `j`, its lookup polynomial's degree bound
-`N_g + T − 1` (`N_g` needles, `T` rows: the range `[0, T)` or another table's) and the number
-`tmax` of values `j` avoids; per MAC keyed by `j`, its binding polynomial's degree `chunks`
-(`macChunksAt`). -/
-def realErrorTerms (j : ℕ) : List (ℕ × ℕ) :=
-  (ir.realGroups j).map (fun tg => (ir.groupCount tg.1 tg.2 + ir.tableSize tg.1 - 1, ir.tmaxOf j)) ++
-    (ir.macChunksAt j).map fun n => (n, ir.tmaxOf j)
-
 variable (I) in
 /-- **The error at challenge `j`**: the sum over the error terms `(n, u)` of `n / (|F| − u)`, `F`
-the field of `j`. -/
+the field of `j`; at a challenge with a redraw (`redrawOf`), whose event needs both draws, the sum
+of the terms' squares. -/
 noncomputable def realError (j : ℕ) : ℝ≥0 :=
-  ((ir.realErrorTerms j).map fun nu =>
-    ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ))).sum
+  match ir.redrawOf j with
+  | none => ((ir.realErrorTerms j).map fun nu =>
+      ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ))).sum
+  | some _ => ((ir.realErrorTerms j).map fun nu =>
+      ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ)) ^ 2).sum
 
-/-- **The error at challenge `j`** is the groups' degree bounds over `|F| − tmax`. -/
-theorem realError_eq (j : ℕ) :
+variable {ir} in
+/-- **The error at a challenge drawn once** is the groups' degree bounds over `|F| − tmax`. -/
+theorem realError_eq {j : ℕ} (hj : ir.redrawOf j = none) :
     ir.realError I j =
       (((ir.realErrorTerms j).map Prod.fst).sum : ℝ≥0) /
         (Fintype.card (I (ir.chalField j)).K - ir.tmaxOf j : ℕ) := by
+  rw [realError, hj]
   have key : ∀ L : List (ℕ × ℕ), (∀ nu ∈ L, nu.2 = ir.tmaxOf j) →
       (L.map fun nu => ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ))).sum =
         ((L.map Prod.fst).sum : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - ir.tmaxOf j : ℕ) := by
@@ -330,6 +488,19 @@ theorem realError_eq (j : ℕ) :
   refine key _ fun nu hnu => ?_
   simp only [realErrorTerms, List.mem_append, List.mem_map] at hnu
   rcases hnu with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+
+variable {ir} in
+/-- **The error at a doubled challenge** is the sum of its terms' squares. -/
+theorem realError_of_redraw {j j' : ℕ} (hj : ir.redrawOf j = some j') :
+    ir.realError I j = ((ir.realErrorTerms j).map fun nu =>
+      ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ)) ^ 2).sum := by
+  rw [realError, hj]
+
+variable {ir} in
+/-- **A challenge without error terms has no error.** -/
+theorem realError_of_nil {j : ℕ} (h : ir.realErrorTerms j = []) : ir.realError I j = 0 := by
+  rw [realError]
+  split <;> simp [h]
 
 /-! ## Sampled environments -/
 

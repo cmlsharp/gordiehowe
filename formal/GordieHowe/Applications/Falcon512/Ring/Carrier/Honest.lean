@@ -722,7 +722,7 @@ theorem psi_mem_carrier : (I 0).decode (FalconRingMember.psi program) ∈ (I 0).
 variable (program I PN) in
 /-- **The execution of a Falcon ring carrier's source program** (`sourceExecutionOf` at the carriers'
 predicates `source_holds_carrier`). -/
-noncomputable def carrierSourceExecution (hI : I.Registered program) (hL : I.Lawful program PN)
+def carrierSourceExecution (hI : I.Registered program) (hL : I.Lawful program PN)
     {Gn : RealizedProgram.Gens} (R : program.CommittedFacts I Gn)
     (hbc : program.BoundNoCopy) {L : List (ℕ × String)} {S : RealizedProgram.Structure}
     (hR : program.HonestRoles L S) (hO : OneNodes I L) (hbit : I.BitNodes program)

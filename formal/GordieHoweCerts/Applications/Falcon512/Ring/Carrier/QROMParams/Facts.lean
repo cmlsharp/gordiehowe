@@ -49,7 +49,8 @@ record `key.spectrum`, the rows `statement.ring`, the natural-order transform of
 @[expose] instance : FalconRingPowers program where
   toTableSelect := TableSelect.ofSelections (ir := program) (cs := Generated.Falcon512.Ring.Carrier.QROMParams.selections)
     Generated.Falcon512.Ring.Carrier.QROMParams.core.wellFormed
-    Generated.Falcon512.Ring.Carrier.QROMParams.checked.selections ⟨0, by decide⟩
+    Generated.Falcon512.Ring.Carrier.QROMParams.checked.selections ⟨0, by decide⟩ 0
+    (by decide)
 
 /-- The selection's identifiers. -/
 instance : FalconRingSelect program := ⟨⟨rfl, rfl, rfl, rfl, rfl⟩⟩
@@ -271,16 +272,6 @@ instance : FalconCarrierBase program where
 
 /-! ## Honest source and completion facts -/
 
-/-- Generated node-typed values receive committed cells from the completion check. -/
-private theorem generatedCell {v owner : Nat} {header : ValueShape}
-    (hh : v < program.values.length ∧ program.valueShape v = header)
-    (ht : header.typeSource = .node) (hp : header.phase = 0)
-    (hr : header.role = .realization owner) : program.privCellB v = true := by
-  have hc := realTypeB_of_completionB Generated.Falcon512.Ring.Carrier.QROMParams.conditions.completion hh.1
-  exact privCellB_of_realTypeB program hc ((valueShape_typeSource hh.2).trans ht)
-    (program.not_IsLate_of_phase_zero ((valueShape_phase hh.2).trans hp))
-    (program.not_IsSourceValue_of_realization ((valueShape_role hh.2).trans hr))
-
 /-- The finite role schema is unchanged; cell ownership comes from checked facts. -/
 instance : FalconRingRoleFacts program where
   roles := by decide +kernel
@@ -296,14 +287,30 @@ instance : FalconRingRoleFacts program where
     · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv value_signature_2eQ_header.1 value_signature_2eQ_kind
     · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv value_magnitudes_2emag2_header.1 value_magnitudes_2emag2_kind
     · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv value_encoding_2elow2_header.1 value_encoding_2elow2_kind
-    · exact generatedCell value_range_2esignature_2eequation_2eq_2ed0_header rfl rfl rfl
-    · exact generatedCell value_range_2esignature_2eequation_2eq_2ed1_header rfl rfl rfl
-    · exact generatedCell value_range_2esignature_2eequation_2eq_2ed2_header rfl rfl rfl
-    · exact generatedCell value_range_2emagnitudes_2emag1_2ed0_header rfl rfl rfl
-    · exact generatedCell value_range_2emagnitudes_2emag1_2ed1_header rfl rfl rfl
-    · exact generatedCell value_range_2enorm_2ebound_2ed0_header rfl rfl rfl
-    · exact generatedCell value_range_2enorm_2ebound_2ed1_header rfl rfl rfl
-    · exact generatedCell value_range_2enorm_2ebound_2ed2_header rfl rfl rfl
+    · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv
+        value_range_2esignature_2eequation_2eq_2ed0_header.1
+        value_range_2esignature_2eequation_2eq_2ed0_kind
+    · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv
+        value_range_2esignature_2eequation_2eq_2ed1_header.1
+        value_range_2esignature_2eequation_2eq_2ed1_kind
+    · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv
+        value_range_2esignature_2eequation_2eq_2ed2_header.1
+        value_range_2esignature_2eequation_2eq_2ed2_kind
+    · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv
+        value_range_2emagnitudes_2emag1_2ed0_header.1
+        value_range_2emagnitudes_2emag1_2ed0_kind
+    · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv
+        value_range_2emagnitudes_2emag1_2ed1_header.1
+        value_range_2emagnitudes_2emag1_2ed1_kind
+    · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv
+        value_range_2enorm_2ebound_2ed0_header.1
+        value_range_2enorm_2ebound_2ed0_kind
+    · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv
+        value_range_2enorm_2ebound_2ed1_header.1
+        value_range_2enorm_2ebound_2ed1_kind
+    · exact Generated.Falcon512.Ring.Carrier.QROMParams.conditions.wellFormed.privCellB_of_kind_priv
+        value_range_2enorm_2ebound_2ed2_header.1
+        value_range_2enorm_2ebound_2ed2_kind
 
 /-- The source strategy reads the complete checked statement and cell summaries. -/
 instance : FalconRingSource program where
@@ -323,7 +330,7 @@ instance : FalconRingSource program where
       rw [cross_predicates] at hm
       exact List.not_mem_nil hm
     cases hb : (program.predicate q).body with
-    | cross _ _ _ _ _ _ => exact False.elim (hn (by rw [hb]; rfl))
+    | cross c => obtain ⟨_, _, _, _, _, _⟩ := c; exact False.elim (hn (by rw [hb]; rfl))
     | equal _ _ _ _ | mem _ _ _ _ | mod _ _ _ _ _ => rfl
   cells := by
     intro v hv hc

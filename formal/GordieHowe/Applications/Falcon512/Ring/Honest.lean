@@ -106,11 +106,11 @@ variable (w : NormIn)
 
 /-- **The magnitude of `s2`'s coefficient `j`**. -/
 -- spec-side
-noncomputable def mag2 (j : ℕ) : ℕ := if j < 512 then w.mag (512 + j) else 0
+def mag2 (j : ℕ) : ℕ := if j < 512 then w.mag (512 + j) else 0
 
 /-- **The magnitude of `s1`'s coefficient `j`**. -/
 -- spec-side
-noncomputable def mag1 (j : ℕ) : ℕ := if j < 512 then w.mag j else 0
+def mag1 (j : ℕ) : ℕ := if j < 512 then w.mag j else 0
 
 /-- **The carriers' quotient offset** `q · 6291457`: `−q · qlo` at the lower end
 `qlo = −6291457` of the signature equation's quotient, a multiple of `q` above every negative
@@ -121,25 +121,25 @@ abbrev bias : ℕ := 77315715073
 (`Emulated.Rows.honestQuotient` at the carriers' offset: `(bias + c − h s2 − s1) / q`, the
 quotient `Q` of `c − s1 − h s2 = q (qlo + Q)`). -/
 -- spec-side
-noncomputable def quot (j : ℕ) : ℕ :=
+def quot (j : ℕ) : ℕ :=
   if h : j < 512 then Emulated.Rows.honestQuotient 12289 bias
     (EmulatedAlgebraCircuit.keyCoeffs w.h) w.c (Falcon512.EmulatedAlgebraCircuit.Honest.s₁Coeffs (P := falcon512) w.h w.c w.s2)
     (Falcon512.EmulatedAlgebraCircuit.Honest.s₂Coeffs (P := falcon512) w.s2) ⟨j, h⟩ else 0
 
 /-- **The encoding budget's value**: `50176 − Σ mag2 + Σ (mag2 mod 128)`. -/
 -- spec-side
-noncomputable def budget : ℕ := 50176 - ∑ i : Fin 512, (mag2 w i - mag2 w i % 128)
+def budget : ℕ := 50176 - ∑ i : Fin 512, (mag2 w i - mag2 w i % 128)
 
 /-- **The squared norm**: `Σ mag1² + Σ mag2²`. -/
 -- spec-side
-noncomputable def squares : ℕ := ∑ i : Fin 512, mag1 w i ^ 2 + ∑ i : Fin 512, mag2 w i ^ 2
+def squares : ℕ := ∑ i : Fin 512, mag1 w i ^ 2 + ∑ i : Fin 512, mag2 w i ^ 2
 
 /-- **The carriers' high half of `h · s2`** (`signature.Q`, `falcon_ring.h`'s
 `carrier_signature_relation`): coefficient `j < 511` of the high half of the product of the key and
 `s2` over the naturals, `Σ_{i + k = 512 + j} h_i s2_k` (below `p`, so the field's high half,
 `Ops.high`). -/
 -- spec-side
-noncomputable def high (j : ℕ) : ℕ :=
+def high (j : ℕ) : ℕ :=
   if j < 511 then ∑ i : Fin 512, ∑ k : Fin 512,
     if (i : ℕ) + k = j + 512 then (Falcon512.coeff w.h i).val * w.nS2 k else 0 else 0
 
@@ -151,13 +151,13 @@ end Carrier
 (`signature.Q`, `falcon_ring.h`'s `native_signature_relation`): coefficient `j < 511` of the high
 half of `h · s2`, `Σ_{i + k = 512 + j} h_i s2_k`, reduced mod `q`. -/
 -- spec-side
-noncomputable def nativeQuotN (w : NormIn) (j : ℕ) : ℕ :=
+def nativeQuotN (w : NormIn) (j : ℕ) : ℕ :=
   if j < 511 then (∑ i : Fin 512, ∑ k : Fin 512,
     if (i : ℕ) + k = j + 512 then (Falcon512.coeff w.h i).val * w.nS2 k else 0) % 12289 else 0
 
 /-- **The honest naturals of a role** at a signature. -/
 -- spec-side
-noncomputable def NatRole.natOf : NatRole → NormIn → ℕ → ℕ
+def NatRole.natOf : NatRole → NormIn → ℕ → ℕ
   | .s2, w => w.nS2
   | .s1, w => w.nS1
   | .a, w => w.nA
@@ -209,7 +209,7 @@ variable (program) in
 /-- **The honest spectrum**: the natural-order transform of the signer's key at the program's
 root. -/
 -- spec-side
-noncomputable def specK (y : RingIn G) (j : ℕ) : (I 0).K :=
+def specK (y : RingIn G) (j : ℕ) : (I 0).K :=
   Ops.nttNatural 512 ((I 0).decode (FalconRingMember.psi program))
     (fun c => ((keyEntry y.x (y.w.idx * 512 + c) : ℕ) : (I 0).K)) j
 
@@ -223,7 +223,7 @@ naturals (for the native rings one negacyclic product and `O(1024)` digit operat
 carriers one negacyclic product and the quotients). This running time is argued here, not proved in
 Lean. -/
 -- spec-side
-noncomputable def honestVal (y : RingIn G) (v j : ℕ) : (I (program.valueField v)).K :=
+def honestVal (y : RingIn G) (v j : ℕ) : (I (program.valueField v)).K :=
   match roleOf program v with
   | some .spec => castElt (a := 0) (if j < 512 then specK program y j else 0)
   | some .bit => castElt (a := 0) ((y.w.idx / 2 ^ j % 2 : ℕ) : (I 0).K)
@@ -318,7 +318,7 @@ theorem leaf_nat_env {v : ℕ} {r : NatRole}
     program.evalE (program.reader env) 0 (.leaf v) j =
       ((r.natOf y.normIn j : ℕ) : (I 0).K) := by
   rw [RealizedProgram.evalE_leaf, reader_env y (mem_roleTable_nat hr) hj, honestVal_nat y hr]
-  exact castElt_castElt_zero hf _
+  exact castElt_castElt_of_eq hf.symm _
 
 /-- **The honest index bits** read as bits. -/
 theorem leafIdx_env {i : ℕ} (hi : i < 6) :
@@ -326,7 +326,7 @@ theorem leafIdx_env {i : ℕ} (hi : i < 6) :
       ((y.w.idx / 2 ^ i % 2 : ℕ) : (I 0).K) := by
   rw [RealizedProgram.evalE_leaf, reader_env y (r := .bit) (by simp [roleTable])
     (by rw [(FalconRingMember.sizes (program := program)).1]; exact hi), honestVal_bit]
-  exact castElt_castElt_zero ((FalconRingMember.fields (program := program)) _ (by simp)) _
+  exact castElt_castElt_of_eq ((FalconRingMember.fields (program := program)) _ (by simp)).symm _
 
 theorem bitsOf_env {i : ℕ} (hi : i < 6) : bitsOf env i = y.w.idx / 2 ^ i % 2 := by
   unfold bitsOf
@@ -355,7 +355,8 @@ theorem specOf_env {t : ℕ} (ht : t < 512) : specOf env t = specK program y t :
   unfold specOf
   rw [RealizedProgram.evalE_leaf, reader_env y (r := .spec) (by simp [roleTable])
     (by rw [(FalconRingMember.sizes (program := program)).2.1]; exact ht), honestVal_spec,
-    castElt_castElt_zero ((FalconRingMember.fields (program := program)) _ (by simp)), if_pos ht]
+    castElt_castElt_of_eq ((FalconRingMember.fields (program := program)) _ (by simp)).symm,
+    if_pos ht]
 
 /-- **`member.signer` holds on the honest values**: the spectrum's fingerprint is the signer's
 digest (`evalE_memberLhs`). -/
@@ -458,7 +459,7 @@ class FalconRingSource : Prop where
     (vN.1 = FalconRingMember.ring program ∨ vN.1 = FalconRingMember.chal program) ∧ 12289 ≤ vN.2
   /-- No cross-field `equal`. -/
   noCross : ∀ q < program.predicates.length, (match (program.predicate q).body with
-    | .cross _ _ _ _ _ _ => false
+    | .cross ⟨_, _, _, _, _, _⟩ => false
     | _ => true) = true
   /-- The committed values: in the node `GF(p^1)` of field `0`. -/
   cells : ∀ v < program.values.length, program.isCellValue (program.value v).domain v = true →
@@ -526,7 +527,7 @@ variable (program I PN) in
 completeness event; the source program accepts where the scheme's source predicates hold (`holds`)
 and, at the honest roles `hR`, its node-typed values lie in their types (`honest_cell_mem`, at the
 root in `GF(p^1)`, `hψ`). -/
-noncomputable def sourceExecutionOf (hψ : (I 0).decode (FalconRingMember.psi program) ∈ (I 0).node "GF(p^1)")
+def sourceExecutionOf (hψ : (I 0).decode (FalconRingMember.psi program) ∈ (I 0).node "GF(p^1)")
     (holds : ∀ (y : RingIn G) c π, ∀ q < program.predicates.length,
       program.inSource (program.predicate q) = true →
         program.HoldsAt (program.srcEnv I (stmtOf (program := program) (I := I) y.x)
@@ -602,17 +603,18 @@ end Generic
 
 section Native
 
-variable (program : RealizedProgram) [FalconNorm program] [FalconNormHonest program]
+variable (program : RealizedProgram) [S : Norm.FalconNormSite program] [FalconNorm program]
+  [FalconNormHonest program]
   [FalconRingPowers program] [FalconRingSelect program] [FalconRingMember program]
   [FalconRingBase program]
 
 /-- **The native values with honest naturals**: the norm's values and the signature equation's
 quotient `signature.Q`. -/
 def nativeRoles : List (ℕ × NatRole) :=
-  [(FalconNorm.s2 program, .s2), (FalconNorm.s1 program, .s1),
-    (FalconNorm.a program, .a), (FalconNorm.sq program, .sq), (FalconNorm.cc program, .cc),
-    (FalconNorm.nd program, .nd), (FalconNorm.nc program, .nc), (FalconNorm.D program, .D),
-    (FalconNorm.Dc program, .Dc), (FalconRandomPoint.q program, .quot)]
+  [((S.normS2 : ℕ), .s2), ((S.normS1 : ℕ), .s1),
+    ((S.normA : ℕ), .a), ((S.normSq : ℕ), .sq), ((S.normCc : ℕ), .cc),
+    ((S.normNd : ℕ), .nd), ((S.normNc : ℕ), .nc), ((S.normD : ℕ), .D),
+    ((S.normDc : ℕ), .Dc), (FalconRandomPoint.q program, .quot)]
 
 variable {program}
 
@@ -628,24 +630,24 @@ predicate is the membership, the signature equation, the index bits' check or on
 and the encoding's. -/
 class FalconRingHonest : Prop where
   /-- The norm's domain is `0`. -/
-  dA_eq : FalconNorm.dA program = 0
+  dA_eq : (S.normDomain : ℕ) = 0
   /-- The norm's field is `0`. -/
-  fA_eq : FalconNorm.fA program = 0
+  fA_eq : (S.normField : ℕ) = 0
   /-- The norm reads the ring's `s2`. -/
-  s2_eq : FalconNorm.s2 program = FalconRingMember.s2 program
+  s2_eq : (S.normS2 : ℕ) = FalconRingMember.s2 program
   /-- The norm reads `signature.s1`. -/
-  s1_eq : FalconNorm.s1 program = FalconRingBase.s1 program
+  s1_eq : (S.normS1 : ℕ) = FalconRingBase.s1 program
   /-- Every source predicate is the membership, the signature equation, the index bits' check or
   one of the norm's and the encoding's. -/
   cover : ∀ q < program.predicates.length, program.inSource (program.predicate q) = true →
     q ∈ [0, FalconRandomPoint.sigPred program, FalconRingMember.idxPred program] ∨
-    q ∈ [FalconNorm.p0 program, FalconNorm.p0 program + 1, FalconNorm.p0 program + 2,
-      FalconNorm.p0 program + 3, FalconNorm.p0 program + 4, FalconNorm.p0 program + 5,
-      FalconNorm.p0 program + 6, FalconNorm.p0 program + 7, FalconNorm.p0 program + 8,
-      FalconNorm.p0 program + 9, FalconNorm.pDc program, FalconNorm.pEncB program,
-      FalconNorm.pRange program, FalconNorm.pRange program + 1, FalconNorm.pRange program + 2,
-      FalconNorm.pRange program + 3, FalconNorm.pRange program + 4, FalconNorm.pRange program + 5,
-      FalconNorm.pHigh program, FalconNorm.pSlack program]
+    q ∈ [(S.normCenter : ℕ), (S.normTop : ℕ), (S.normColumn0 : ℕ),
+      (S.normColumn1 : ℕ), (S.normColumn2 : ℕ), (S.normColumn3 : ℕ),
+      (S.normColumn4 : ℕ), (S.normColumn5 : ℕ), (S.normNormalize : ℕ),
+      (S.normComplement : ℕ), (S.normDcBoolean : ℕ), (S.encodingBBoolean : ℕ),
+      (S.normARange : ℕ), (S.normSqRange : ℕ), (S.normCcRange : ℕ),
+      (S.normNdRange : ℕ), (S.normNcRange : ℕ), (S.normDRange : ℕ),
+      (S.encodingHigh : ℕ), (S.encodingSlack : ℕ)]
 
 variable [FalconRingHonest program] [FalconRingRoleFacts program] {I : Interp}
 
@@ -656,11 +658,11 @@ theorem mem_nativeRoles {v : ℕ} {r : NatRole} (h : (v, r) ∈ nativeRoles prog
 /-- A native role's honest value, cast from the norm's field. -/
 theorem honestVal_native (y : RingIn G) {v : ℕ} {r : NatRole} (h : (v, r) ∈ nativeRoles program)
     (j : ℕ) : honestVal program I y v j =
-      castElt (a := FalconNorm.fA program) ((r.natOf y.normIn j : ℕ) : (I (FalconNorm.fA program)).K) := by
+      castElt (a := S.normField) ((r.natOf y.normIn j : ℕ) : (I (S.normField)).K) := by
   rw [honestVal_nat y (mem_nativeRoles h)]
   have hfA := FalconRingHonest.fA_eq (program := program)
   revert hfA
-  generalize FalconNorm.fA program = a
+  generalize (S.normField : ℕ) = a
   rintro rfl
   rfl
 
@@ -680,7 +682,7 @@ attribute [local instance] ringField_base
 
 section Holds
 
-variable [AField (I 0)] [AField (I (FalconNorm.fA program))]
+variable [AField (I 0)] [AField (I (S.normField))]
   (y : RingIn G) {c : ∀ k, (program.layout I).Ch k} {π : (program.layout I).Pads}
 
 set_option hygiene false in
@@ -806,7 +808,7 @@ end Holds
 /-! ### The native needles -/
 
 variable [FalconRingSource program]
-  [AField (I 0)] [AField (I (FalconNorm.fA program))]
+  [AField (I 0)] [AField (I (S.normField))]
 
 /-- **The native root lies in `F_q`.** -/
 theorem psi_mem_native : (I 0).decode (FalconRingMember.psi program) ∈ (I 0).node "GF(p^1)" := by
@@ -816,7 +818,7 @@ theorem psi_mem_native : (I 0).decode (FalconRingMember.psi program) ∈ (I 0).n
 variable (program I PN) in
 /-- **The execution of a native Falcon ring's source program** (`sourceExecutionOf` at the native
 predicates `source_holds`). -/
-noncomputable def sourceExecution (hI : I.Registered program) (hL : I.Lawful program PN)
+def sourceExecution (hI : I.Registered program) (hL : I.Lawful program PN)
     {Gn : RealizedProgram.Gens} (R : program.CommittedFacts I Gn)
     (hbc : program.BoundNoCopy) {L : List (ℕ × String)} {S : RealizedProgram.Structure}
     (hR : program.HonestRoles L S) (hO : OneNodes I L) (hbit : I.BitNodes program)

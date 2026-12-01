@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Program
-public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Plan
+public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Params
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Structure
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Cert
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Derivs
@@ -12,15 +12,15 @@ public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Honest.Nod
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.GKR.H
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.GKR.A
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.FieldTable
+public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Choices
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Figures
-public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Tableau
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Shapes
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.SourceRoles
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Program
-meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Plan
+meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Params
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Structure
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Cert
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Derivs
@@ -28,8 +28,8 @@ meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.GKR.H
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.GKR.A
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.FieldTable
+meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Choices
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Figures
-meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Tableau
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Shapes
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.SourceRoles
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Data

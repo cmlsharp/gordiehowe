@@ -55,6 +55,28 @@ counts, are fields of the proof system, proved from the checked certificates, an
 them as hypotheses. The extractors' and simulators' running times are argued in their docstrings,
 which `scripts/CostLint.lean` checks for.
 
+`scripts/CostLint.lean` also checks the reductions. A reduction is a definition whose result type
+and one of whose argument types are adversary types, each type reduced to its head constant
+(a listed abbreviation counts as its target). The adversary types are the quantum algorithms
+(`Quantum.Alg`, `IAlg`, `KindAlg`, `AdaptiveIAlg`, `QueryAlg`, `Distinguisher`, `OracleAlg`,
+`MixedAlg`), the classical algorithms and adversaries (`ROM.Alg`, `ROM.Adversary`,
+`ROM.QueryBoundedAdversary`, `ROM.IAlg`, `ROM.NIZK.IAlg`, `ROM.NIZK.Adversary`), the query-bounded
+quantum adversaries and the query algorithms with request points (`Quantum.QueryBoundedAdversary`,
+`Quantum.ReqQueryAlg`), and the adversaries of the simulation-extraction and
+witness-indistinguishability games (`SPBCS.SimExtractionAdversary`,
+`SPBCS.FixedSimExtractionAdversary`, `SPBCS.WIAdversary`). The adversaries of the signature and
+ring-signature games (`Signature.MUAdversary`, `Signature.SUAdversary`,
+`RingSignature.GameAdversary`, `InsiderAdversary`, `UnforgeAdversary`, `JointAdversary`,
+`AnonAdversary`) are functions from the start input into `Quantum.QueryBoundedAdversary` and are
+matched through it. Every reduction has a "Running time" docstring paragraph, and compiled code
+unless it is listed as noncomputable with the reason: for the quantum reductions their states and
+operators are complex matrices, which have no compiled arithmetic; for reductions drawing coins
+from a law, Mathlib's `PMF` has no compiled code. Constructions that give the
+same algorithm in another form (output or request relabellings, model translations, dilations,
+the games as algorithms) are exempt, each with its reason. The lint prints the number of
+reductions matched per adversary type. Adversaries written inline in a statement are not
+declarations and are not seen; the list of adversary types is reviewed by hand.
+
 ### What the C++ and the Lean must agree on
 
 The Lean proves its theorems about the exported programs and its model of the proof system. These
@@ -110,8 +132,8 @@ results that still carry an idealization-dependent term.
   the gate's other certificates. Every module of the library imports a generated one, directly or
   through another, and the default target `GordieHowe` imports none of them
   (`scripts/cert_boundary.py`).
-- `Vendor/`: vendored Lean code from VCVio and ArkLib and its dependencies; `Vendor/README.md`
-  records the provenance file by file.
+- `Vendor/`: vendored Lean code from VCVio, ArkLib and its dependencies, and Longfellow's Polygero
+  library; `Vendor/README.md` records the provenance file by file.
 - `Test/`: `#guard`/`#eval` tests of the ML-DSA specification against OpenSSL and the C++
   reference, and of the executable fields (`scripts/lake.sh build GordieHoweTest`); the tests that
   read exported programs or certificates are the library `GordieHoweCertsTest`.

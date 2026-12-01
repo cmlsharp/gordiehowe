@@ -706,6 +706,15 @@ theorem niSimulator_eq (hsim : VR.FormatBounds B) {Pub : Type} (pub : X → Pub)
   funext x a
   exact M.jointProgOpt_eq Λ VR B hsim _ _ _ _ _ _ _
 
+/-- **The simulator assigns only at the keys of its chain inputs** (`assignsAtKeys_jointProg`,
+through `niSimulator_eq`). Hypothesis: `hk`, a nonzero digest length. -/
+theorem assignsAtKeys_niSimulator (hk : 0 < k) (hsim : VR.FormatBounds B) {Pub : Type}
+    (pub : X → Pub) (Sim : CausalJointSimulator VR.MV Pub) (T : M.Preimages) (x : X)
+    (a : SaltedCoins (FiatShamirSalt kS) (M.JointSimCoins VR Sim T)) :
+    M.AssignsAtKeys ((M.niSimulator Λ VR B hsim pub Sim T).prog x a) ⟨a.salt, x⟩ := by
+  rw [niSimulator_eq]
+  exact M.assignsAtKeys_jointProg Λ VR B hk _ _ _ _ _ _ _
+
 /-- **The simulator of the zero-knowledge games as a counted program on the quantum oracle**:
 `niSimulatorTotal` run through `queryEncoding`.
 

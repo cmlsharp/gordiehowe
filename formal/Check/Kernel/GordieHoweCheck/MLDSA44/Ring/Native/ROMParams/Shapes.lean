@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 
 import all GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Program
-import all GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Plan
+import all GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Params
 import all GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Program
 @[expose] public section
 

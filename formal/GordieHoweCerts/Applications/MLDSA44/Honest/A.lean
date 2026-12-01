@@ -48,7 +48,8 @@ open GordieHowe.Bits
 
 set_option linter.unusedSectionVars false
 
-variable {program : RealizedProgram} [Native.MldsaAAlgebra program] {F0 FH : RealizedProgram.FieldInterp} [QField F0]
+variable {program : RealizedProgram} [N : MldsaNNames program] [Native.MldsaAAlgebra program] {F0 FH
+    : RealizedProgram.FieldInterp} [QField F0]
   [HField FH]
 
 set_option hygiene false in
@@ -57,13 +58,13 @@ local notation "interp" => RealizedProgram.mldsaInterpOf F0 FH
 variable (e : program.Env interp)
 
 /-- **A type check of `A` holds** where its value reads bits. -/
-theorem boolA_of {p v : ℕ} (hc : (program.predicate p).body.boolCheck? = some ⟨0, v⟩)
+theorem boolA_of {p v : ℕ} (hc : (program.predicate p).body.boolCheck? = some ⟨N.domainA, v⟩)
     (h : ∀ i < (program.value v).size, Native.rdA e v i = 0 ∨ Native.rdA e v i = 1) :
     program.HoldsWith (program.reader e) (program.predicate p).body := by
   refine RealizedProgram.holdsWith_of_boolCheck hc fun i hi => ?_
   have h0 := (Native.lensA (program := program)).2.2.2.2.2.2.2.2
-  change program.evalE _ (program.domainField 0) _ i = 0 ∨
-    program.evalE _ (program.domainField 0) _ i = 1
+  change program.evalE _ (program.domainField N.domainA) _ i = 0 ∨
+    program.evalE _ (program.domainField N.domainA) _ i = 1
   rw [h0]
   exact h i hi
 
@@ -71,55 +72,55 @@ theorem boolA_of {p v : ℕ} (hc : (program.predicate p).body.boolCheck? = some 
 bound (the converse of `natBelow_of_mem`). -/
 theorem mem_of_natBelow {rd : program.Valuation interp} {n : ℕ} {r : RealizedProgram.Expr} {real : RealizedProgram.InRealization}
     (h : ∀ i < program.exprLen r, ∃ k < n, program.evalE rd 0 r i = k) :
-    program.HoldsWith rd (.mem 0 [r] (.range n) real) := by
+    program.HoldsWith rd (.mem N.domainA [r] (.range n) real) := by
   intro i hi r' hr'
   simp only [List.mem_singleton] at hr'
   subst hr'
-  have h0 := MldsaACross.domainField0 (program := program)
-  change ∃ k < n, program.evalE rd (program.domainField 0) r' i = k
+  have h0 := MldsaACross.domainA_field (program := program)
+  change ∃ k < n, program.evalE rd (program.domainField N.domainA) r' i = k
   rw [h0]
   exact h i hi
 
 /-- **`norm.z` holds** where `z + 130993` is a natural below `261987`. -/
-theorem norm11_of (h : ∀ i < 1024, ∃ k : ℕ, k < 261987 ∧
-      Native.rdA e 57 i + ((130993 : ℕ) : (interp 0).K) = k) :
-    program.HoldsWith (program.reader e) (program.predicate 11).body := by
-  obtain ⟨_, h11⟩ := Native.pred11 (program := program)
+theorem normZ_of (h : ∀ i < 1024, ∃ k : ℕ, k < 261987 ∧
+      Native.rdA e N.z i + ((130993 : ℕ) : (interp 0).K) = k) :
+    program.HoldsWith (program.reader e) (program.predicate N.normZ).body := by
+  obtain ⟨_, h11⟩ := Native.MldsaAAlgebra.normZ_body (program := program)
   rw [h11]
   refine mem_of_natBelow fun i hi => ?_
   rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_leaf, (Native.lensA (program := program)).1] at hi
   obtain ⟨k, hk, hkv⟩ := h i hi
   refine ⟨k, hk, ?_⟩
   rw [RealizedProgram.evalE_add]
-  change Native.rdA e 57 i + Native.rdA e 61 i = _
-  rw [Native.rdA_62 e hi]
+  change Native.rdA e N.z i + Native.rdA e N.normZOffset i = _
+  rw [Native.rdA_normZOffset e hi]
   exact hkv
 
 /-- **`hint.offset` holds** where the offset is a natural below `512^2`. -/
-theorem offset12_of (h : ∀ i < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e 64 i = k) :
-    program.HoldsWith (program.reader e) (program.predicate 12).body := by
-  obtain ⟨_, h12⟩ := Native.pred12 (program := program)
+theorem hintOffsetRange_of (h : ∀ i < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e N.hintOffset i = k) :
+    program.HoldsWith (program.reader e) (program.predicate N.hintOffsetRange).body := by
+  obtain ⟨_, h12⟩ := Native.MldsaAAlgebra.hintOffsetRange_body (program := program)
   rw [h12]
   refine mem_of_natBelow fun i hi => ?_
   rw [RealizedProgram.exprLen_leaf, (Native.lensA (program := program)).2.2.2.2.2.2.1] at hi
   exact h i hi
 
 /-- **`hint.slack` holds** where the slack is a natural below `512^2`. -/
-theorem slack13_of (h : ∀ i < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e 65 i = k) :
-    program.HoldsWith (program.reader e) (program.predicate 13).body := by
-  obtain ⟨_, h13⟩ := Native.pred13 (program := program)
+theorem hintSlackRange_of (h : ∀ i < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e N.hintSlack i = k) :
+    program.HoldsWith (program.reader e) (program.predicate N.hintSlackRange).body := by
+  obtain ⟨_, h13⟩ := Native.MldsaAAlgebra.hintSlackRange_body (program := program)
   rw [h13]
   refine mem_of_natBelow fun i hi => ?_
   rw [RealizedProgram.exprLen_leaf, (Native.lensA (program := program)).2.2.2.2.2.2.2.1] at hi
   exact h i hi
 
 /-- **`hint_weight.weight` holds** where the hint's sum is a natural below `81`. -/
-theorem weight14_of (h : ∃ k : ℕ, k < 81 ∧ ∑ t : Fin 1024, Native.rdA e 58 t = k) :
-    program.HoldsWith (program.reader e) (program.predicate 14).body := by
-  obtain ⟨_, h14⟩ := Native.pred14 (program := program)
+theorem hintWeight_of (h : ∃ k : ℕ, k < 81 ∧ ∑ t : Fin 1024, Native.rdA e N.h t = k) :
+    program.HoldsWith (program.reader e) (program.predicate N.hintWeight).body := by
+  obtain ⟨_, h14⟩ := Native.MldsaAAlgebra.hintWeight_body (program := program)
   rw [h14]
   refine mem_of_natBelow fun i hi => ?_
-  have hlen : program.exprLen (.apply (.sum 1024) (.leaf 58)) = 1 := by
+  have hlen : program.exprLen (.apply (.sum 1024) (.leaf N.h)) = 1 := by
     simp only [RealizedProgram.exprLen, RealizedProgram.Expr.len, (Native.lensA (program := program)).2.1, RealizedProgram.NamedOp.cols,
       RealizedProgram.NamedOp.rows]
   rw [hlen] at hi
@@ -131,23 +132,27 @@ theorem weight14_of (h : ∃ k : ℕ, k < 81 ∧ ∑ t : Fin 1024, Native.rdA e 
   exact hkv
 
 /-- **`hint.w1_bound` holds** where every coefficient's output bits are bits at most `M − 1`. -/
-theorem w1bound1_of (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m + t) = 0 ∨ Native.rdA e 62 (6 * m + t) = 1)
+theorem hintW1Bound_of (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e N.hintW1 (6 * m + t) = 0 ∨ Native.rdA
+    e N.hintW1 (6 * m + t) = 1)
     (h : ∀ m < 1024, Bits.leConst (Native.bitsA e m) (UseHint.hiCount mldsa44.γ₂ - 1) = 1) :
-    program.HoldsWith (program.reader e) (program.predicate 1).body := by
-  obtain ⟨_, h1⟩ := Native.pred1 (program := program)
+    program.HoldsWith (program.reader e) (program.predicate N.hintW1Bound).body := by
+  obtain ⟨_, h1⟩ := Native.MldsaAAlgebra.hintW1Bound_body (program := program)
   rw [h1]
   intro m hm
   rw [(Native.lensU (program := program)).1] at hm
-  change program.evalE (program.reader e) (program.domainField 0) _ m =
-    program.evalE (program.reader e) (program.domainField 0) _ m
+  change program.evalE (program.reader e) (program.domainField N.domainA) _ m =
+    program.evalE (program.reader e) (program.domainField N.domainA) _ m
   rw [(Native.lensA (program := program)).2.2.2.2.2.2.2.2, RealizedProgram.evalE_logic]
-  change _ = Native.rdA e 2 m
-  rw [Native.rdA_2 e hm]
+  change _ = Native.rdA e N.constOnes1024 m
+  rw [Native.rdA_constOnes1024 e hm]
   simp only [RealizedProgram.LogicOp.eval, List.headD_cons, List.getD_cons_succ, List.getD_cons_zero,
     RealizedProgram.evalE_reindex]
   rw [RealizedProgram.Ops.leqWord, RealizedProgram.Ops.ltWord, RealizedProgram.Ops.ltReduce_congr 6 0 (a' := fun t => Bits.constBit 43 t)
-    (b' := fun t => Native.rdA e 62 (6 * m + t))
-    (fun t ht => by simp only [Nat.zero_add]; rw [Native.idx8_entry hm ht]; exact Native.rdA_1 e ht)
+    (b' := fun t => Native.rdA e N.hintW1 (6 * m + t))
+    (fun t ht =>
+        by
+        simp only [Nat.zero_add]; rw [Native.constBitsBroadcastIdx_entry hm ht]; exact
+          Native.rdA_constBits43 e ht)
     (fun t _ => by rw [Nat.mul_comm]; rfl), ← RealizedProgram.Ops.ltWord, ← RealizedProgram.Ops.leqWord,
     RealizedProgram.Ops.leqWord_eq_leConst (fun t ht => hb m hm t ht) (by decide)]
   have hM : UseHint.hiCount mldsa44.γ₂ - 1 = 43 := by decide
@@ -156,44 +161,56 @@ theorem w1bound1_of (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m + t) =
 
 section UseHint
 
-variable {e} (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m + t) = 0 ∨ Native.rdA e 62 (6 * m + t) = 1)
+variable {e} (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e N.hintW1 (6 * m + t) = 0 ∨ Native.rdA e
+    N.hintW1 (6 * m + t) = 1)
 include hb
 
 /-- **The output bits against a constant's bits** (`evalE_eqWord`), at Boolean output bits. -/
 theorem evalE_eqWord_of {m : ℕ} (hm : m < 1024) {v c : ℕ} (hc : c < 64)
     (hv : ∀ t < 6, Native.rdA e v t = Bits.constBit c t) :
-    program.evalE (program.reader e) 0 (.logic .eq 6 [.leaf 62, .reindex idx8 (.leaf v)]) m =
+    program.evalE (program.reader e) 0 (.logic .eq 6 [.leaf N.hintW1, .reindex
+        N.constBitsBroadcastIdx (.leaf v)]) m =
       Bits.eqConst (Native.bitsA e m) c := by
   rw [RealizedProgram.evalE_logic]
   simp only [RealizedProgram.LogicOp.eval, List.headD_cons, List.getD_cons_succ, List.getD_cons_zero,
     RealizedProgram.evalE_reindex]
-  rw [RealizedProgram.Ops.eqWord, RealizedProgram.Ops.eqReduce_congr 6 0 (a' := fun t => Native.rdA e 62 (6 * m + t))
+  rw [RealizedProgram.Ops.eqWord, RealizedProgram.Ops.eqReduce_congr 6 0 (a' := fun t => Native.rdA
+      e N.hintW1 (6 * m + t))
     (b' := fun t => Bits.constBit c t)
     (fun t _ => by rw [Nat.mul_comm]; rfl)
-    (fun t ht => by simp only [Nat.zero_add]; rw [Native.idx8_entry hm ht]; exact hv t ht), ← RealizedProgram.Ops.eqWord]
+    (fun t ht =>
+        by simp only [Nat.zero_add]; rw [Native.constBitsBroadcastIdx_entry hm ht]; exact hv t ht),
+        ← RealizedProgram.Ops.eqWord]
   exact RealizedProgram.Ops.eqWord_eq_eqConst (fun t ht => hb m hm t ht) hc
 
-theorem evalE_ref4_of {m : ℕ} (hm : m < 1024) :
-    program.evalE (program.reader e) 0 (.ref 4) m = Bits.eqConst (Native.bitsA e m) 0 := by
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by have := (Native.refsA (program := program)); omega),
-    (Native.expr4 (program := program))]
-  exact evalE_eqWord_of hb hm (by decide) fun t ht => Native.rdA_3 e ht
+theorem evalE_useHintIsZero_of {m : ℕ} (hm : m < 1024) :
+    program.evalE (program.reader e) 0 (.ref N.useHintIsZero) m = Bits.eqConst (Native.bitsA e m) 0
+        := by
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+      N.useHintIsZero (by simp)),
+    (Native.MldsaAAlgebra.useHintIsZero_eq (program := program))]
+  exact evalE_eqWord_of hb hm (by decide) fun t ht => Native.rdA_constBits0 e ht
 
-theorem evalE_ref5_of {m : ℕ} (hm : m < 1024) :
-    program.evalE (program.reader e) 0 (.ref 5) m =
-      Native.rdA e 58 m * Native.rdA e 63 m * Bits.eqConst (Native.bitsA e m) 43 := by
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (by have := (Native.refsA (program := program)); omega),
-    (Native.expr5 (program := program)), RealizedProgram.evalE_mul, Native.evalE_ref2,
-    evalE_eqWord_of hb hm (by decide) fun t ht => Native.rdA_1 e ht]
+theorem evalE_useHintIsTop_of {m : ℕ} (hm : m < 1024) :
+    program.evalE (program.reader e) 0 (.ref N.useHintIsTop) m =
+      Native.rdA e N.h m * Native.rdA e N.hintNonpositive m * Bits.eqConst (Native.bitsA e m) 43 :=
+          by
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+      N.useHintIsTop (by simp)),
+    (Native.MldsaAAlgebra.useHintIsTop_eq (program := program)), RealizedProgram.evalE_mul,
+        Native.evalE_useHintHS,
+    evalE_eqWord_of hb hm (by decide) fun t ht => Native.rdA_constBits43 e ht]
 
-theorem evalE_ref6_of {m : ℕ} (hm : m < 1024) :
-    program.evalE (program.reader e) 0 (.ref 6) m =
-      UseHint.endpoint (Native.rdA e 58 m) (Native.rdA e 63 m)
+theorem evalE_useHintEndpoint_of {m : ℕ} (hm : m < 1024) :
+    program.evalE (program.reader e) 0 (.ref N.useHintEndpoint) m =
+      UseHint.endpoint (Native.rdA e N.h m) (Native.rdA e N.hintNonpositive m)
         (UseHint.outputFromBits (UseHint.hiCount mldsa44.γ₂) (Native.bitsA e m)) := by
-  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)),
-    (Native.expr6 (program := program))]
+  rw [RealizedProgram.evalE_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+      N.useHintEndpoint (by simp)),
+    (Native.MldsaAAlgebra.useHintEndpoint_eq (program := program))]
   rw [RealizedProgram.evalE_add, RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_scale_const,
-    Native.evalE_ref2, evalE_ref4_of hb hm, evalE_ref5_of hb hm, Native.decode_fq6 (by norm_num), Native.qm1]
+    Native.evalE_useHintHS, evalE_useHintIsZero_of hb hm, evalE_useHintIsTop_of hb hm,
+        Native.decode_fq6 (by norm_num), Native.qm1]
   have hM : UseHint.hiCount mldsa44.γ₂ - 1 = 43 := by decide
   simp only [UseHint.endpoint, UseHint.outputFromBits, hM]
   unfold Native.rdA
@@ -201,30 +218,33 @@ theorem evalE_ref6_of {m : ℕ} (hm : m < 1024) :
 
 /-- **`hint.decompose` holds** where `w' = 2 γ₂ raw_high + lower + offset` at every coefficient
 (`UseHintHolds.decompose`). -/
-theorem decompose2_of (h : ∀ m < 1024, Native.rdA e 60 m = UseHint.relationResult mldsa44.γ₂
-      (UseHint.hiCount mldsa44.γ₂) (Native.rdA e 58 m) (Native.rdA e 63 m) (Native.rdA e 64 m)
+theorem hintDecompose_of (h : ∀ m < 1024, Native.rdA e N.signatureW m = UseHint.relationResult
+    mldsa44.γ₂
+      (UseHint.hiCount mldsa44.γ₂) (Native.rdA e N.h m) (Native.rdA e N.hintNonpositive m)
+          (Native.rdA e N.hintOffset m)
       (UseHint.outputFromBits (UseHint.hiCount mldsa44.γ₂) (Native.bitsA e m))) :
-    program.HoldsWith (program.reader e) (program.predicate 2).body := by
-  obtain ⟨_, h2⟩ := Native.pred2 (program := program)
+    program.HoldsWith (program.reader e) (program.predicate N.hintDecompose).body := by
+  obtain ⟨_, h2⟩ := Native.MldsaAAlgebra.hintDecompose_body (program := program)
   rw [h2]
   intro m hm
   simp only [RealizedProgram.exprLen_add] at hm
   rw [(Native.lensU (program := program)).2.1] at hm
-  change program.evalE (program.reader e) (program.domainField 0) _ m =
-    program.evalE (program.reader e) (program.domainField 0) _ m
+  change program.evalE (program.reader e) (program.domainField N.domainA) _ m =
+    program.evalE (program.reader e) (program.domainField N.domainA) _ m
   rw [(Native.lensA (program := program)).2.2.2.2.2.2.2.2]
   simp (disch := norm_num) only [RealizedProgram.evalE_add, ↓Native.evalE_negA, Native.evalE_scaleA, RealizedProgram.evalE_mul,
     RealizedProgram.evalE_reindex, Native.evalE_outputValue,
-    Native.evalE_ref2, Native.evalE_ref3, evalE_ref4_of hb hm, evalE_ref5_of hb hm, evalE_ref6_of hb hm,
-    Native.idx9_entry hm]
-  change _ = Native.rdA e 0 m
-  rw [Native.rdA_0]
+    Native.evalE_useHintHS, Native.evalE_useHintHMinusHS, evalE_useHintIsZero_of hb hm,
+        evalE_useHintIsTop_of hb hm, evalE_useHintEndpoint_of hb hm,
+    Native.constBroadcastIdx_entry hm]
+  change _ = Native.rdA e N.constZeros1024 m
+  rw [Native.rdA_constZeros1024]
   have hd := h m hm
   have hM' : UseHint.hiCount 95232 = 44 := by decide
   have hγ : mldsa44.γ₂ = 95232 := rfl
   simp only [UseHint.relationResult, UseHint.rawHigh, UseHint.lower, UseHint.outputFromBits,
     UseHint.endpoint, hM', hγ, Nat.cast_ofNat] at hd ⊢
-  have h4 : Native.rdA e 4 0 = 1 := Native.rdA_4 e
+  have h4 : Native.rdA e N.constOne 0 = 1 := Native.rdA_constOne e
   unfold Native.rdA at h4 hd ⊢
   rw [h4]
   push_cast at hd ⊢
@@ -262,21 +282,28 @@ theorem intOf_of_rdA {v i k : ℕ} (hc : program.isConstant v = false) (hf : pro
   · rw [hrd]
 
 /-- **The endpoint's integer reading is a bit** at Boolean `h`, `s` and output bits. -/
-theorem evalInt_ref6_bool (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m + t) = 0 ∨ Native.rdA e 62 (6 * m + t) = 1)
-    {m : ℕ} (hm : m < 1024) (h59 : Native.rdA e 58 m = 0 ∨ Native.rdA e 58 m = 1)
-    (h64 : Native.rdA e 63 m = 0 ∨ Native.rdA e 63 m = 1) :
-    program.evalIntWith (program.reader e) 0 (.ref 6) m = 0 ∨
-      program.evalIntWith (program.reader e) 0 (.ref 6) m = 1 := by
-  rw [RealizedProgram.evalIntWith_ref (k := 6) MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)),
-    (Native.expr6 (program := program)), RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_mul,
+theorem evalInt_useHintEndpoint_bool (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e N.hintW1 (6 * m + t) =
+    0 ∨ Native.rdA e N.hintW1 (6 * m + t) = 1)
+    {m : ℕ} (hm : m < 1024) (h59 : Native.rdA e N.h m = 0 ∨ Native.rdA e N.h m = 1)
+    (h64 : Native.rdA e N.hintNonpositive m = 0 ∨ Native.rdA e N.hintNonpositive m = 1) :
+    program.evalIntWith (program.reader e) N.domainA (.ref N.useHintEndpoint) m = 0 ∨
+      program.evalIntWith (program.reader e) N.domainA (.ref N.useHintEndpoint) m = 1 := by
+  rw [RealizedProgram.evalIntWith_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+      N.useHintEndpoint (by simp)),
+    (Native.MldsaAAlgebra.useHintEndpoint_eq (program := program)), RealizedProgram.evalIntWith_add,
+        RealizedProgram.evalIntWith_mul,
     RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_scale_const, RealizedProgram.evalIntWith_leaf,
     (Native.lensA (program := program)).2.2.2.2.2.2.2.2, Native.centered_qm1,
-    RealizedProgram.evalIntWith_ref (k := 4) MldsaHCross.refsOrdered _ _ (by have := (Native.refsA (program := program)); omega),
-    (Native.expr4 (program := program)),
-    RealizedProgram.evalIntWith_ref (k := 5) MldsaHCross.refsOrdered _ _ (by have := (Native.refsA (program := program)); omega),
-    (Native.expr5 (program := program)), RealizedProgram.evalIntWith_mul,
-    RealizedProgram.evalIntWith_ref (k := 2) MldsaHCross.refsOrdered _ _ (by have := (Native.refsA (program := program)); omega),
-    (Native.expr2 (program := program)), RealizedProgram.evalIntWith_mul, RealizedProgram.evalIntWith_leaf,
+    RealizedProgram.evalIntWith_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+        N.useHintIsZero (by simp)),
+    (Native.MldsaAAlgebra.useHintIsZero_eq (program := program)),
+    RealizedProgram.evalIntWith_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+        N.useHintIsTop (by simp)),
+    (Native.MldsaAAlgebra.useHintIsTop_eq (program := program)), RealizedProgram.evalIntWith_mul,
+    RealizedProgram.evalIntWith_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+        N.useHintHS (by simp)),
+    (Native.MldsaAAlgebra.useHintHS_eq (program := program)), RealizedProgram.evalIntWith_mul,
+        RealizedProgram.evalIntWith_leaf,
     RealizedProgram.evalIntWith_leaf]
   have hbit : ∀ {v j : ℕ}, program.isConstant v = false → program.valueField v = 0 →
       (Native.rdA e v j = 0 ∨ Native.rdA e v j = 1) →
@@ -293,10 +320,10 @@ theorem evalInt_ref6_bool (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m 
   have i64 := hbit (Native.valsU (program := program)).2.2.1 (Native.valsU (program := program)).2.2.2.2.2.2.2.1 h64
   have hW : ∀ {v : ℕ}, (∀ t < 6, program.intOf (program.reader e) v t = 0 ∨
       program.intOf (program.reader e) v t = 1) →
-      program.evalIntWith (program.reader e) 0
-        (.logic .eq 6 [.leaf 62, .reindex idx8 (.leaf v)]) m = 0 ∨
-      program.evalIntWith (program.reader e) 0
-        (.logic .eq 6 [.leaf 62, .reindex idx8 (.leaf v)]) m = 1 := by
+      program.evalIntWith (program.reader e) N.domainA
+        (.logic .eq 6 [.leaf N.hintW1, .reindex N.constBitsBroadcastIdx (.leaf v)]) m = 0 ∨
+      program.evalIntWith (program.reader e) N.domainA
+        (.logic .eq 6 [.leaf N.hintW1, .reindex N.constBitsBroadcastIdx (.leaf v)]) m = 1 := by
     intro v hv
     rw [RealizedProgram.evalIntWith_logic]
     simp only [RealizedProgram.LogicOp.eval, List.headD_cons, List.getD_cons_succ, List.getD_cons_zero,
@@ -305,18 +332,18 @@ theorem evalInt_ref6_bool (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m 
     · rw [show m * 6 + (0 + t) = 6 * m + t by ring]
       exact hbit (Native.valsU (program := program)).2.1 (Native.valsU (program := program)).2.2.2.2.2.2.1
         (hb m hm t ht)
-    · rw [Nat.zero_add, Native.idx8_entry hm ht]
+    · rw [Nat.zero_add, Native.constBitsBroadcastIdx_entry hm ht]
       exact hv t ht
-  have h3 : ∀ t < 6, program.intOf (program.reader e) 3 t = 0 ∨
-      program.intOf (program.reader e) 3 t = 1 := fun t ht => by
+  have h3 : ∀ t < 6, program.intOf (program.reader e) N.constBits0 t = 0 ∨
+      program.intOf (program.reader e) N.constBits0 t = 1 := fun t ht => by
     left
     rw [Native.intOf_constA _ (Native.constsU (program := program)).2.2.2.2.2.2.1
       (Native.constsU (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       (by rw [(Native.constsU (program := program)).2.2.2.2.2.2.2.1]; interval_cases t <;> decide),
       (Native.constsU (program := program)).2.2.2.2.2.2.2.1]
     interval_cases t <;> rfl
-  have h1 : ∀ t < 6, program.intOf (program.reader e) 1 t = 0 ∨
-      program.intOf (program.reader e) 1 t = 1 := fun t ht => by
+  have h1 : ∀ t < 6, program.intOf (program.reader e) N.constBits43 t = 0 ∨
+      program.intOf (program.reader e) N.constBits43 t = 1 := fun t ht => by
     rw [Native.intOf_constA _ (Native.constsU (program := program)).2.2.1
       (Native.constsU (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.1
       (by rw [(Native.constsU (program := program)).2.2.2.1]; interval_cases t <;> decide),
@@ -327,16 +354,19 @@ theorem evalInt_ref6_bool (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m 
 
 section Interval
 
-variable {e} (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m + t) = 0 ∨ Native.rdA e 62 (6 * m + t) = 1)
-  {m : ℕ} (hm : m < 1024) (h59 : Native.rdA e 58 m = 0 ∨ Native.rdA e 58 m = 1)
-  (h64 : Native.rdA e 63 m = 0 ∨ Native.rdA e 63 m = 1)
+variable {e} (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e N.hintW1 (6 * m + t) = 0 ∨ Native.rdA e
+    N.hintW1 (6 * m + t) = 1)
+  {m : ℕ} (hm : m < 1024) (h59 : Native.rdA e N.h m = 0 ∨ Native.rdA e N.h m = 1)
+  (h64 : Native.rdA e N.hintNonpositive m = 0 ∨ Native.rdA e N.hintNonpositive m = 1)
 
 include h59 h64 in
-theorem cast_evalIntWith_ref2_of :
-    ((program.evalIntWith (program.reader e) 0 (.ref 2) m : ℤ) : (interp 0).K) =
-      Native.rdA e 58 m * Native.rdA e 63 m := by
-  rw [RealizedProgram.evalIntWith_ref MldsaHCross.refsOrdered _ _ (by have := (Native.refsA (program := program)); omega),
-    (Native.expr2 (program := program)), RealizedProgram.evalIntWith_mul, RealizedProgram.evalIntWith_leaf,
+theorem cast_evalIntWith_useHintHS_of :
+    ((program.evalIntWith (program.reader e) N.domainA (.ref N.useHintHS) m : ℤ) : (interp 0).K) =
+      Native.rdA e N.h m * Native.rdA e N.hintNonpositive m := by
+  rw [RealizedProgram.evalIntWith_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+      N.useHintHS (by simp)),
+    (Native.MldsaAAlgebra.useHintHS_eq (program := program)), RealizedProgram.evalIntWith_mul,
+        RealizedProgram.evalIntWith_leaf,
     RealizedProgram.evalIntWith_leaf, Int.cast_mul,
     Native.cast_intOf (Native.valsU (program := program)).1 (Native.valsU (program := program)).2.2.2.2.2.1
       (Native.mem_prime_of_bool h59),
@@ -348,14 +378,15 @@ theorem cast_evalIntWith_eqWord_of {v c : ℕ} (hc : c < 64) (hvc : program.isCo
     (hvf : program.valueField v = 0)
     (hv : ∀ t < 6, 2 * (program.constEntries v).getD t 0 < 8380417 ∧
       (((program.constEntries v).getD t 0 : ℕ) : (interp 0).K) = Bits.constBit c t) :
-    ((program.evalIntWith (program.reader e) 0
-        (.logic .eq 6 [.leaf 62, .reindex idx8 (.leaf v)]) m : ℤ) : (interp 0).K) =
+    ((program.evalIntWith (program.reader e) N.domainA
+        (.logic .eq 6 [.leaf N.hintW1, .reindex N.constBitsBroadcastIdx (.leaf v)]) m : ℤ) : (interp
+            0).K) =
       Bits.eqConst (Native.bitsA e m) c := by
   rw [RealizedProgram.evalIntWith_logic]
   simp only [RealizedProgram.LogicOp.eval, List.headD_cons, List.getD_cons_succ, List.getD_cons_zero,
     RealizedProgram.evalIntWith_reindex, RealizedProgram.evalIntWith_leaf]
   rw [RealizedProgram.Ops.eqWord, ← eq_intCast (Int.castRingHom (interp 0).K), RealizedProgram.Ops.eqReduce_map,
-    RealizedProgram.Ops.eqReduce_congr 6 0 (a' := fun t => Native.rdA e 62 (6 * m + t))
+    RealizedProgram.Ops.eqReduce_congr 6 0 (a' := fun t => Native.rdA e N.hintW1 (6 * m + t))
     (b' := fun t => Bits.constBit c t)
     (fun t ht => by
       simp only [Nat.zero_add, eq_intCast]
@@ -364,33 +395,40 @@ theorem cast_evalIntWith_eqWord_of {v c : ℕ} (hc : c < 64) (hvc : program.isCo
         (Native.mem_prime_of_bool (hb m hm t ht)))
     (fun t ht => by
       simp only [Nat.zero_add, eq_intCast]
-      rw [Native.idx8_entry hm ht, Native.intOf_constA _ hvc hvf (hv t ht).1, Int.cast_natCast]
+      rw [Native.constBitsBroadcastIdx_entry hm ht, Native.intOf_constA _ hvc hvf (hv t ht).1,
+          Int.cast_natCast]
       exact (hv t ht).2), ← RealizedProgram.Ops.eqWord]
   exact RealizedProgram.Ops.eqWord_eq_eqConst (fun t ht => hb m hm t ht) hc
 
 include hb hm h59 h64 in
-theorem cast_evalIntWith_ref6_of :
-    ((program.evalIntWith (program.reader e) 0 (.ref 6) m : ℤ) : (interp 0).K) =
-      UseHint.endpoint (Native.rdA e 58 m) (Native.rdA e 63 m)
+theorem cast_evalIntWith_useHintEndpoint_of :
+    ((program.evalIntWith (program.reader e) N.domainA (.ref N.useHintEndpoint) m : ℤ) : (interp
+        0).K) =
+      UseHint.endpoint (Native.rdA e N.h m) (Native.rdA e N.hintNonpositive m)
         (UseHint.outputFromBits (UseHint.hiCount mldsa44.γ₂) (Native.bitsA e m)) := by
-  have h3 : ∀ t < 6, 2 * (program.constEntries 3).getD t 0 < 8380417 ∧
-      (((program.constEntries 3).getD t 0 : ℕ) : (interp 0).K) = Bits.constBit 0 t := fun t ht => by
+  have h3 : ∀ t < 6, 2 * (program.constEntries N.constBits0).getD t 0 < 8380417 ∧
+      (((program.constEntries N.constBits0).getD t 0 : ℕ) : (interp 0).K) = Bits.constBit 0 t := fun
+          t ht => by
     rw [(Native.constsU (program := program)).2.2.2.2.2.2.2.1]
     interval_cases t <;> simp [Bits.constBit]
-  have h1 : ∀ t < 6, 2 * (program.constEntries 1).getD t 0 < 8380417 ∧
-      (((program.constEntries 1).getD t 0 : ℕ) : (interp 0).K) = Bits.constBit 43 t := fun t ht => by
+  have h1 : ∀ t < 6, 2 * (program.constEntries N.constBits43).getD t 0 < 8380417 ∧
+      (((program.constEntries N.constBits43).getD t 0 : ℕ) : (interp 0).K) = Bits.constBit 43 t :=
+          fun t ht => by
     rw [(Native.constsU (program := program)).2.2.2.1]
     interval_cases t <;> simp [Bits.constBit]
-  rw [RealizedProgram.evalIntWith_ref (k := 6) MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)),
-    (Native.expr6 (program := program)), RealizedProgram.evalIntWith_add,
+  rw [RealizedProgram.evalIntWith_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+      N.useHintEndpoint (by simp)),
+    (Native.MldsaAAlgebra.useHintEndpoint_eq (program := program)), RealizedProgram.evalIntWith_add,
     RealizedProgram.evalIntWith_mul, RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_scale_const,
     RealizedProgram.evalIntWith_leaf, (Native.lensA (program := program)).2.2.2.2.2.2.2.2, Native.centered_qm1,
-    RealizedProgram.evalIntWith_ref (k := 4) MldsaHCross.refsOrdered _ _ (by have := (Native.refsA (program := program)); omega),
-    (Native.expr4 (program := program)),
-    RealizedProgram.evalIntWith_ref (k := 5) MldsaHCross.refsOrdered _ _ (by have := (Native.refsA (program := program)); omega),
-    (Native.expr5 (program := program)), RealizedProgram.evalIntWith_mul]
+    RealizedProgram.evalIntWith_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+        N.useHintIsZero (by simp)),
+    (Native.MldsaAAlgebra.useHintIsZero_eq (program := program)),
+    RealizedProgram.evalIntWith_ref MldsaHCross.refsOrdered _ _ (Native.refsA (program := program)
+        N.useHintIsTop (by simp)),
+    (Native.MldsaAAlgebra.useHintIsTop_eq (program := program)), RealizedProgram.evalIntWith_mul]
   push_cast
-  rw [cast_evalIntWith_ref2_of h59 h64,
+  rw [cast_evalIntWith_useHintHS_of h59 h64,
     cast_evalIntWith_eqWord_of hb hm (by decide) (Native.constsU (program := program)).2.2.2.2.2.2.1
       (Native.constsU (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 h3,
     cast_evalIntWith_eqWord_of hb hm (by decide) (Native.constsU (program := program)).2.2.1
@@ -406,28 +444,31 @@ end Interval
 /-- **`hint.interval` holds** where, at every coefficient, `h`, `s` and the output are bits, the
 offset and the slack are naturals below `512^2` and the interval row holds in the field
 (`UseHintHolds.interval`; the integer equation follows, no side wrapping). -/
-theorem interval3_of (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e 62 (6 * m + t) = 0 ∨ Native.rdA e 62 (6 * m + t) = 1)
-    (h59 : ∀ m < 1024, Native.rdA e 58 m = 0 ∨ Native.rdA e 58 m = 1)
-    (h64 : ∀ m < 1024, Native.rdA e 63 m = 0 ∨ Native.rdA e 63 m = 1)
-    (hoff : ∀ m < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e 64 m = k)
-    (hsl : ∀ m < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e 65 m = k)
-    (h : ∀ m < 1024, UseHint.IntervalEq mldsa44.γ₂ (Native.rdA e 58 m) (Native.rdA e 63 m) (Native.rdA e 64 m)
-      (Native.rdA e 65 m) (UseHint.outputFromBits (UseHint.hiCount mldsa44.γ₂) (Native.bitsA e m))) :
-    program.HoldsWith (program.reader e) (program.predicate 3).body := by
-  obtain ⟨_, h3, -⟩ := Native.pred3 (program := program)
+theorem hintInterval_of (hb : ∀ m < 1024, ∀ t < 6, Native.rdA e N.hintW1 (6 * m + t) = 0 ∨
+    Native.rdA e N.hintW1 (6 * m + t) = 1)
+    (h59 : ∀ m < 1024, Native.rdA e N.h m = 0 ∨ Native.rdA e N.h m = 1)
+    (h64 : ∀ m < 1024, Native.rdA e N.hintNonpositive m = 0 ∨ Native.rdA e N.hintNonpositive m = 1)
+    (hoff : ∀ m < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e N.hintOffset m = k)
+    (hsl : ∀ m < 1024, ∃ k : ℕ, k < 262144 ∧ Native.rdA e N.hintSlack m = k)
+    (h : ∀ m < 1024, UseHint.IntervalEq mldsa44.γ₂ (Native.rdA e N.h m) (Native.rdA e
+        N.hintNonpositive m) (Native.rdA e N.hintOffset m)
+      (Native.rdA e N.hintSlack m) (UseHint.outputFromBits (UseHint.hiCount mldsa44.γ₂)
+          (Native.bitsA e m))) :
+    program.HoldsWith (program.reader e) (program.predicate N.hintInterval).body := by
+  obtain ⟨_, h3, -⟩ := Native.MldsaAAlgebra.hintInterval_body (program := program)
   rw [h3]
   intro m hm
   rw [RealizedProgram.exprLen_add, (Native.lensU (program := program)).2.2] at hm
   obtain ⟨ko, hko, hov⟩ := hoff m hm
   obtain ⟨ks, hks, hsv⟩ := hsl m hm
-  have hE := evalInt_ref6_bool e hb hm (h59 m hm) (h64 m hm)
-  have hcast := cast_evalIntWith_ref6_of hb hm (h59 m hm) (h64 m hm)
+  have hE := evalInt_useHintEndpoint_bool e hb hm (h59 m hm) (h64 m hm)
+  have hcast := cast_evalIntWith_useHintEndpoint_of hb hm (h59 m hm) (h64 m hm)
   have hiv := h m hm
   unfold UseHint.IntervalEq at hiv
   rw [← hcast, hov, hsv] at hiv
   rw [Nat.cast_zero, zero_dvd_iff, sub_eq_zero, RealizedProgram.evalIntWith_add, RealizedProgram.evalIntWith_add,
     RealizedProgram.evalIntWith_leaf, RealizedProgram.evalIntWith_leaf, RealizedProgram.evalIntWith_reindex,
-    RealizedProgram.evalIntWith_leaf, Native.idx9_entry hm,
+    RealizedProgram.evalIntWith_leaf, Native.constBroadcastIdx_entry hm,
     Native.intOf_constA _ (Native.constsU (program := program)).2.2.2.2.2.2.2.2.2.2.1
       (Native.constsU (program := program)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       (by rw [(Native.constsU (program := program)).2.2.2.2.2.2.2.2.2.2.2.1]; decide),
@@ -465,7 +506,7 @@ local notation "φq" => (ZMod.castHom (dvd_refl _root_.MLDSA.modulus) (interp 0)
   _root_.MLDSA.Coeff →+* (interp 0).K)
 
 /-- **The prime field `F_q` in `F_q^6`**, as a subring. -/
-noncomputable abbrev primeS : Subring (interp 0).K := (φq).range
+abbrev primeS : Subring (interp 0).K := (φq).range
 
 theorem natCast_mem_primeS (n : ℕ) : (n : (interp 0).K) ∈ primeS (F0 := F0) (FH := FH) :=
   ⟨n, map_natCast _ n⟩
@@ -514,14 +555,16 @@ theorem zero_of_mem_primeS {x : (interp 0).K} (hx : x ∈ primeS (F0 := F0) (FH 
 /-- **`signature.relation` holds** where the statement's `Â` and `t1` lie in `F_q` and are the key's
 (`KeyOf`), `z` and `w'` are casts of integers, the challenge bits are bits, and `w'` is
 `computeWApprox(Â, c, z, t1)` coefficientwise (the identity `signature_coeff` concludes). -/
-theorem sig0_of {pk : MLDSA44.PublicKey44} (hk : KeyOf pk e.stmt)
-    (h56 : ∀ j < 4096, (RealizedProgram.castElt (b := 0) (program.reader e 55 j) : (interp 0).K) ∈
+theorem signatureRelation_of {pk : MLDSA44.PublicKey44} (hk : KeyOf pk e.stmt)
+    (h56 : ∀ j < 4096, (RealizedProgram.castElt (b := 0) (program.reader e N.keyAHat j) : (interp
+        0).K) ∈
       primeS (F0 := F0) (FH := FH))
-    (h57 : ∀ j < 1024, (RealizedProgram.castElt (b := 0) (program.reader e 56 j) : (interp 0).K) ∈
+    (h57 : ∀ j < 1024, (RealizedProgram.castElt (b := 0) (program.reader e N.keyT1 j) : (interp
+        0).K) ∈
       primeS (F0 := F0) (FH := FH))
-    (hz : ∀ m < 1024, ∃ n : ℤ, (n : (interp 0).K) = Native.rdA e 57 m)
-    (hcb : ∀ s < 512, Native.rdA e 59 s = 0 ∨ Native.rdA e 59 s = 1)
-    (hw : ∀ m < 1024, ∃ n : ℤ, (n : (interp 0).K) = Native.rdA e 60 m)
+    (hz : ∀ m < 1024, ∃ n : ℤ, (n : (interp 0).K) = Native.rdA e N.z m)
+    (hcb : ∀ s < 512, Native.rdA e N.challengeC s = 0 ∨ Native.rdA e N.challengeC s = 1)
+    (hw : ∀ m < 1024, ∃ n : ℤ, (n : (interp 0).K) = Native.rdA e N.signatureW m)
     (hid : ∀ (i : Fin _root_.MLDSA.mldsa44.k) (k : Fin _root_.MLDSA.ringDegree),
       MLDSA44.coeff ((wOf (program.reader e)).get i) k =
         ∑ j : Fin _root_.MLDSA.mldsa44.l, LatticeCrypto.negacyclicConvCoeff
@@ -531,8 +574,8 @@ theorem sig0_of {pk : MLDSA44.PublicKey44} (hk : KeyOf pk e.stmt)
           LatticeCrypto.negacyclicConvCoeff (MLDSA44.coeff (cPolyA (program.reader e)))
             (fun k' => (2 ^ _root_.MLDSA.droppedBits : _root_.MLDSA.Coeff) *
               MLDSA44.coeff (pk.t1.get i) k') k) :
-    program.HoldsWith (program.reader e) (program.predicate 0).body := by
-  obtain ⟨_, h0⟩ := Native.pred0 (program := program)
+    program.HoldsWith (program.reader e) (program.predicate N.signatureRelation).body := by
+  obtain ⟨_, h0⟩ := Native.MldsaAAlgebra.signatureRelation_body (program := program)
   rw [h0]
   intro m hm
   simp only [RealizedProgram.exprLen_add] at hm
@@ -540,35 +583,39 @@ theorem sig0_of {pk : MLDSA44.PublicKey44} (hk : KeyOf pk e.stmt)
   set i : Fin _root_.MLDSA.mldsa44.k := ⟨m / 256, by change m / 256 < 4; omega⟩
   set k : Fin _root_.MLDSA.ringDegree := ⟨m % 256, Nat.mod_lt _ (by norm_num)⟩
   have hmik : m = (i : ℕ) * 256 + k := by simp only [i, k]; omega
-  change program.evalE (program.reader e) (program.domainField 0) _ _ =
-    program.evalE (program.reader e) (program.domainField 0) _ _
+  change program.evalE (program.reader e) (program.domainField N.domainA) _ _ =
+    program.evalE (program.reader e) (program.domainField N.domainA) _ _
   rw [(Native.lensA (program := program)).2.2.2.2.2.2.2.2]
   simp (disch := norm_num) only [RealizedProgram.evalE_add, ↓Native.evalE_negA, Native.evalE_scaleA, Native.evalE_polyMatVec _ hm,
     Native.evalE_polyBroadcast _ hm]
-  change _ = Native.rdA e 0 _
-  rw [Native.rdA_0]
-  have hzS : ∀ j < 1024, program.evalE (program.reader e) 0 (.leaf 57) j ∈ primeS (F0 := F0) (FH := FH) :=
+  change _ = Native.rdA e N.constZeros1024 _
+  rw [Native.rdA_constZeros1024]
+  have hzS : ∀ j < 1024, program.evalE (program.reader e) 0 (.leaf N.z) j ∈ primeS (F0 := F0) (FH :=
+      FH) :=
     fun j hj => by
       obtain ⟨n, hn⟩ := hz j hj
-      change Native.rdA e 57 j ∈ _
+      change Native.rdA e N.z j ∈ _
       rw [← hn]
       exact intCast_mem_primeS n
-  have hbS : ∀ (r : ℕ), r < 2 →
-      (∀ s < 256, program.evalE (program.reader e) 0 (.ref r) s = Native.rdA e 59 (2 * s + r)) →
+  have hbS : ∀ (r o : ℕ), o < 2 →
+      (∀ s < 256, program.evalE (program.reader e) 0 (.ref r) s = Native.rdA e N.challengeC (2 * s +
+          o)) →
       ∀ s < 256, program.evalE (program.reader e) 0 (.ref r) s ∈ primeS (F0 := F0) (FH := FH) :=
-    fun r hr hx s hs => by
+    fun r o ho hx s hs => by
       rw [hx s hs]
-      rcases hcb (2 * s + r) (by omega) with h | h <;> rw [h]
+      rcases hcb (2 * s + o) (by omega) with h | h <;> rw [h]
       · exact Subring.zero_mem _
       · exact Subring.one_mem _
-  have hx0 : ∀ s < 256, program.evalE (program.reader e) 0 (.ref 0) s = Native.rdA e 59 (2 * s + 0) :=
-    fun s hs' => Native.evalE_ref0 e hs'
-  have hx1 : ∀ s < 256, program.evalE (program.reader e) 0 (.ref 1) s = Native.rdA e 59 (2 * s + 1) :=
-    fun s hs' => Native.evalE_ref1 e hs'
+  have hx0 : ∀ s < 256, program.evalE (program.reader e) 0 (.ref N.challengeSupport) s = Native.rdA
+      e N.challengeC (2 * s + 0) :=
+    fun s hs' => Native.evalE_challengeSupport e hs'
+  have hx1 : ∀ s < 256, program.evalE (program.reader e) 0 (.ref N.challengeSign) s = Native.rdA e
+      N.challengeC (2 * s + 1) :=
+    fun s hs' => Native.evalE_challengeSign e hs'
   refine zero_of_mem_primeS ?_ ?_
   · obtain ⟨n, hn⟩ := hw m hm
     refine Subring.add_mem _ (Subring.add_mem _ (Subring.add_mem _ ?_ ?_) ?_) ?_
-    · change Native.rdA e 60 m ∈ _
+    · change Native.rdA e N.signatureW m ∈ _
       rw [← hn]
       exact intCast_mem_primeS n
     · refine Subring.neg_mem _ (Subring.sum_mem _ fun l _ => ?_)
@@ -577,30 +624,32 @@ theorem sig0_of {pk : MLDSA44.PublicKey44} (hk : KeyOf pk e.stmt)
         (fun s hs => inverseNtt_mem_primeS (fun s' hs' => h56 _ (by omega)) s)
         (fun s hs => hzS _ (by omega)) _
     · exact Subring.mul_mem _ (natCast_mem_primeS _) (negacyclic_mem_primeS
-        (fun s hs => h57 _ (by omega)) (hbS 0 (by norm_num) hx0) _)
+        (fun s hs => h57 _ (by omega)) (hbS _ 0 (by norm_num) hx0) _)
     · exact Subring.mul_mem _ (natCast_mem_primeS _) (negacyclic_mem_primeS
-        (fun s hs => h57 _ (by omega)) (hbS 1 (by norm_num) hx1) _)
+        (fun s hs => h57 _ (by omega)) (hbS _ 1 (by norm_num) hx1) _)
   · have hdiv : m / 256 = (i : ℕ) := rfl
     have hmod : m % 256 = (k : ℕ) := rfl
     rw [map_add, map_add, map_add, map_neg, map_sum, Native.coord0_natCast_mul, Native.coord0_natCast_mul, hmod]
     simp only [hdiv]
     simp only [Native.negacyclic_at _ _ k]
     have hz' : ∀ (l : Fin _root_.MLDSA.mldsa44.l) (t : Fin _root_.MLDSA.ringDegree),
-        φq (coord0 (program.evalE (program.reader e) 0 (.leaf 57) (l * 256 + t))) =
-          program.evalE (program.reader e) 0 (.leaf 57) (l * 256 + t) := fun l t =>
+        φq (coord0 (program.evalE (program.reader e) 0 (.leaf N.z) (l * 256 + t))) =
+          program.evalE (program.reader e) 0 (.leaf N.z) (l * 256 + t) := fun l t =>
       eq_of_mem_primeS (hzS _ (Native.flat_lt l t))
-    have hb : ∀ (r : ℕ), r < 2 →
-        (∀ s < 256, program.evalE (program.reader e) 0 (.ref r) s = Native.rdA e 59 (2 * s + r)) →
+    have hb : ∀ (r o : ℕ), o < 2 →
+        (∀ s < 256, program.evalE (program.reader e) 0 (.ref r) s = Native.rdA e N.challengeC (2 * s
+            + o)) →
         ∀ t : Fin _root_.MLDSA.ringDegree,
           φq (coord0 (program.evalE (program.reader e) 0 (.ref r) t)) =
-            program.evalE (program.reader e) 0 (.ref r) t := fun r hr hx t =>
-      eq_of_mem_primeS (hbS r hr hx t t.isLt)
-    rw [Native.coord0_negacyclicConvCoeff _ _ (hb 0 (by norm_num) hx0),
-      Native.coord0_negacyclicConvCoeff _ _ (hb 1 (by norm_num) hx1),
+            program.evalE (program.reader e) 0 (.ref r) t := fun r o ho hx t =>
+      eq_of_mem_primeS (hbS r o ho hx t t.isLt)
+    rw [Native.coord0_negacyclicConvCoeff _ _ (hb _ 0 (by norm_num) hx0),
+      Native.coord0_negacyclicConvCoeff _ _ (hb _ 1 (by norm_num) hx1),
       Finset.sum_congr rfl fun l (_ : l ∈ Finset.univ) => Native.coord0_negacyclicConvCoeff _ _ (hz' l) k]
     have hA : ∀ l : Fin _root_.MLDSA.mldsa44.l, (fun a : Fin _root_.MLDSA.ringDegree =>
         coord0 (RealizedProgram.Ops.inverseNtt 256 ((1753 : ℕ) : (interp 0).K)
-        (fun s => RealizedProgram.castElt (b := 0) (program.reader e 55 (((i : ℕ) * 4 + l) * 256 + s))) a)) =
+        (fun s => RealizedProgram.castElt (b := 0) (program.reader e N.keyAHat (((i : ℕ) * 4 + l) *
+            256 + s))) a)) =
         MLDSA44.coeff (_root_.MLDSA.Concrete.concreteNTTRingOps.fromHat
           (((Native.Rows.aHat pk).get i).get l)) := fun l => by
       funext a
@@ -612,41 +661,44 @@ theorem sig0_of {pk : MLDSA44.PublicKey44} (hk : KeyOf pk e.stmt)
           _root_.MLDSA.Concrete.invNTT (((Native.Rows.aHat pk).get i).get l) from rfl,
         MLDSA44.coeff_apply]
     have hZ : ∀ l : Fin _root_.MLDSA.mldsa44.l, (fun b : Fin _root_.MLDSA.ringDegree =>
-        coord0 (program.evalE (program.reader e) 0 (.leaf 57) (l * 256 + b))) =
+        coord0 (program.evalE (program.reader e) 0 (.leaf N.z) (l * 256 + b))) =
         MLDSA44.coeff ((zOf (program.reader e)).get l) := fun l => by
       funext b
       obtain ⟨n, hn⟩ := hz _ (Native.flat_lt l b)
       rw [Native.coeff_zOf]
-      change coord0 (Native.rdA e 57 _) = NativeAlgebraCircuit.coeffRep (Native.rdA e 57 _)
+      change coord0 (Native.rdA e N.z _) = NativeAlgebraCircuit.coeffRep (Native.rdA e N.z _)
       rw [← hn, Native.coord0_intCast, NativeAlgebraCircuit.coeffRep_eq_intCast rfl]
     have hT : (fun a : Fin _root_.MLDSA.ringDegree =>
-        coord0 (RealizedProgram.castElt (program.reader e 56 ((i : ℕ) * 256 + a)) : (interp 0).K)) =
+        coord0 (RealizedProgram.castElt (program.reader e N.keyT1 ((i : ℕ) * 256 + a)) : (interp
+            0).K)) =
         MLDSA44.coeff (pk.t1.get i) := by
       funext a
       rw [Native.coord0_t1 hk i a]
       rfl
-    have hcb' : ∀ (r : ℕ) (hr : r < 2)
-        (hx : ∀ s < 256, program.evalE (program.reader e) 0 (.ref r) s = Native.rdA e 59 (2 * s + r))
+    have hcb' : ∀ (r o : ℕ) (ho : o < 2)
+        (hx : ∀ s < 256, program.evalE (program.reader e) 0 (.ref r) s = Native.rdA e N.challengeC
+            (2 * s + o))
         (t : Fin _root_.MLDSA.ringDegree),
         coord0 (program.evalE (program.reader e) 0 (.ref r) t) =
-          Native.Rows.bitCoeff (cABits (program.reader e) t ⟨r, hr⟩) := fun r hr hx t => by
+          Native.Rows.bitCoeff (cABits (program.reader e) t ⟨o, ho⟩) := fun r o ho hx t => by
       have ht : (t : ℕ) < 256 := t.isLt
       rw [hx t ht, Native.coord0_bool (hcb _ (by omega))]
       rfl
     have hC0 : (fun t : Fin _root_.MLDSA.ringDegree =>
-        coord0 (program.evalE (program.reader e) 0 (.ref 0) t)) =
+        coord0 (program.evalE (program.reader e) 0 (.ref N.challengeSupport) t)) =
         fun t => Native.Rows.bitCoeff (cABits (program.reader e) t 0) :=
-      funext (hcb' 0 (by norm_num) hx0)
+      funext (hcb' _ 0 (by norm_num) hx0)
     have hC1 : (fun t : Fin _root_.MLDSA.ringDegree =>
-        coord0 (program.evalE (program.reader e) 0 (.ref 1) t)) =
+        coord0 (program.evalE (program.reader e) 0 (.ref N.challengeSign) t)) =
         fun t => Native.Rows.bitCoeff (cABits (program.reader e) t 1) :=
-      funext (hcb' 1 (by norm_num) hx1)
+      funext (hcb' _ 1 (by norm_num) hx1)
     simp only [hA, hZ, hT, hC0, hC1]
     obtain ⟨n, hn⟩ := hw m hm
-    have hW : coord0 (program.evalE (program.reader e) 0 (.leaf 60) m) =
+    have hW : coord0 (program.evalE (program.reader e) 0 (.leaf N.signatureW) m) =
         MLDSA44.coeff ((wOf (program.reader e)).get i) k := by
       rw [Native.coeff_wOf]
-      change coord0 (Native.rdA e 60 m) = NativeAlgebraCircuit.coeffRep (Native.rdA e 60 ((i : ℕ) * 256 + k))
+      change coord0 (Native.rdA e N.signatureW m) = NativeAlgebraCircuit.coeffRep (Native.rdA e
+          N.signatureW ((i : ℕ) * 256 + k))
       rw [← hmik, ← hn, Native.coord0_intCast, NativeAlgebraCircuit.coeffRep_eq_intCast rfl]
     rw [hW]
     have hcoeffC : MLDSA44.coeff (cPolyA (program.reader e)) = fun t =>

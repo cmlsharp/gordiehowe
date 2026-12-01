@@ -66,7 +66,7 @@ theorem toNat_natCast {k : ℕ} (hk : k < pGold) : FA.toNat (k : FA.K) = k := by
   rw [toNat_eq, coord0_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt hk]
 
 /-- **The prime field `F_p` in `FA`.** -/
-noncomputable abbrev φp : ZMod pGold →+* FA.K := ZMod.castHom (dvd_refl pGold) _
+abbrev φp : ZMod pGold →+* FA.K := ZMod.castHom (dvd_refl pGold) _
 
 theorem φp_apply (z : ZMod pGold) : (φp z : FA.K) = ((z.val : ℕ) : FA.K) := by
   conv_lhs => rw [← ZMod.natCast_zmod_val z]

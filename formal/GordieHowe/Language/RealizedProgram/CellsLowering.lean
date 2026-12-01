@@ -31,8 +31,9 @@ records' pointers by `GordieHowe.RealizedProgram.cellsValid_of_placementB`,
 * every group of every lookup table has its LogUp identity as a realization circuit of a GKR
   circuit of a domain, and a value of `α`'s field holds every table's challenge
   (`GordieHowe.RealizedProgram.chalNode`);
-* every value whose type its packing-tree node enforces is a committed value of its domain whose
-  node is its type's subfield (or, for a `Bit` value, a node the model reads as `{0, 1}`,
+* every value whose type its packing-tree node enforces is a committed value or a pad copy of its
+  domain (`GordieHowe.RealizedProgram.isCellValue`) whose node is its type's subfield (or, for a
+  `Bit` value, a node the model reads as `{0, 1}`,
   `Interp.BitNodes`), a bit view of type `Bit`, or a late value of its domain whose pad space is its
   type's node (`GordieHowe.RealizedProgram.typeOwnB`);
 * every entry of every GKR circuit is a predicate of the program, a LogUp identity of a group of a
@@ -100,11 +101,12 @@ def RealizedOwn (p : ℕ) : Prop :=
   | _ => False
 
 /-- **The H half of cross-field `equal` `p` is stated by the compiler's own circuit, with a value
-holding its key**: `p` is a hosted cross-field `equal` (no `x`-side blind) with no `<mac>.H`
-predicate whose key is held by a value of the key's field (`RealizedProgram.chalNode`). -/
+holding its key**: `p` is a cross-field `equal` whose H half the compiler states by its own circuit
+(`MacRealization.ownH`) and whose key is held by a value of the key's field
+(`RealizedProgram.chalNode`). -/
 def MacHNode (p : ℕ) : Prop :=
-  ∃ dx x dy y k real v, (ir.predicate p).body = .cross dx x dy y k real ∧
-    real.hPredicate = none ∧ real.blindX = none ∧ ir.chalNode real.key = some v ∧
+  ∃ dx x dy y k real v, (ir.predicate p).body = .cross ⟨dx, x, dy, y, k, real⟩ ∧
+    real.ownH = true ∧ ir.chalNode real.key = some v ∧
       ir.valueField v = ir.chalField real.key
 
 /-- **An entry of a GKR circuit the honest prover covers**: a Boolean check or a placed predicate of
@@ -115,7 +117,8 @@ def EntryOk : CircuitEntry → Prop
   | .typeCheck p => p < ir.predicates.length
   | .alignment _ => True
   | .pred p => p < ir.predicates.length
-  | .realization (.logup t g) => t < ir.tables.length ∧ g < ir.groupCountOf t
+  | .realization (.logup t g r) =>
+    t < ir.tables.length ∧ g < ir.groupCountOf t ∧ ir.copyOkB t r = true
   | .realization (.macH p) => p < ir.predicates.length ∧ ir.MacHNode p
   | .realization (.named _) => True
   | .realization (.unmodeled _) => True
@@ -128,13 +131,10 @@ def MacHCovered (p : ℕ) : Prop :=
     (ir.circuit c).domain < ir.domains.length ∧
       CircuitEntry.realization (.macH p) ∈ (ir.circuit c).entries
 
-/-- **Value `v`'s type is its cells' base in domain `d`**: a committed value of `d` (kind `priv`)
-typed `Field`, or typed `Sub(E)` at the node `E`. -/
+/-- **Value `v`'s type is its cells' base in domain `d`**: a committed value or a pad copy of `d`
+(`isCellValue`) typed `Field`, typed `Sub(E)` at the node `E`, or typed `Bit` at a node. -/
 def typeAtCellB (d v : ℕ) : Bool :=
   ir.isCellValue d v &&
-    (match (ir.value v).kind with
-      | .priv => true
-      | _ => false) &&
     match (ir.value v).type with
     | .field => true
     | .sub E => (ir.value v).node.map (·.name) == some E
@@ -147,7 +147,7 @@ def bitViewTypeB (v : ℕ) : Bool :=
     | _ => false) && decide ((ir.value v).type = .bit)
 
 /-- **Value `v` is a late value of domain `d` masked over its type's node**: a late value of `d`
-that is no committed value, of type `Sub(E)` with pad space the node `E`. Its message and its pad lie
+that is no committed cell (`isCellValue`), of type `Sub(E)` with pad space the node `E`. Its message and its pad lie
 in `E`, so it does. -/
 def lateTypeB (d v : ℕ) : Bool :=
   ir.isLateOf d v && !ir.isCellValue d v &&
@@ -166,8 +166,8 @@ def typeOwnB (v : ℕ) : Bool :=
 /-- **The program's GKR circuits and affine rows enforce its realized program in its domains** (see
 the module docstring): a domain, every field `equal` and `mod_0` lowered into its domain, every
 group's LogUp identity a realization circuit of a domain with `α` held by a value of its field,
-every node-typed value a committed value at its type's node, and every circuit entry covered by the
-honest prover. Decided at the structure records' pointers (`cellsValid_of_placementB`,
+every node-typed value a committed value or a pad copy (`isCellValue`) at its type's node, and every
+circuit entry covered by the honest prover. Decided at the structure records' pointers (`cellsValid_of_placementB`,
 `GordieHowe/Language/RealizedProgram/Placement.lean`). -/
 structure CellsValid : Prop where
   /-- The program has a domain. -/
@@ -179,12 +179,28 @@ structure CellsValid : Prop where
   /-- Every group's LogUp identity is a realization circuit of a domain. -/
   logup : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ∃ c : Fin ir.circuits.length,
     (ir.circuit c).domain < ir.domains.length ∧
-      CircuitEntry.realization (.logup t g) ∈ (ir.circuit c).entries
+      CircuitEntry.realization (.logup t g none) ∈ (ir.circuit c).entries
+  /-- Every group of a table whose challenge has a redraw `j` has its LogUp identity at `j` as a
+  realization circuit of a domain. -/
+  logupRedraw : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ∀ j,
+    ir.redrawOf (ir.alphaOf t) = some j → ∃ c : Fin ir.circuits.length,
+      (ir.circuit c).domain < ir.domains.length ∧
+        CircuitEntry.realization (.logup t g (some j)) ∈ (ir.circuit c).entries
+  /-- Every second copy's weights block (`.weights t (some j)`) is read: `t` is a table, `j` the
+  redraw of its challenge, and some group's LogUp identity at `j` is an entry of the circuit. -/
+  weightsRedraw : ∀ c < ir.circuits.length, ∀ t j a n,
+    InputBlock.realizationPub (.weights t (some j)) a n ∈ (ir.circuit c).inputs →
+      t < ir.tables.length ∧ ir.redrawOf (ir.alphaOf t) = some j ∧
+        ∃ g < ir.groupCountOf t, CircuitEntry.realization (.logup t g (some j)) ∈
+          (ir.circuit c).entries
   /-- A value of `α`'s field holds every table's challenge. -/
   alpha : ∀ t < ir.tables.length, ∃ v, ir.chalNode (ir.alphaOf t) = some v ∧
     ir.valueField v = ir.chalField (ir.alphaOf t)
-  /-- Every node-typed value is a committed value of its domain at its type's node, a bit view, or a
-  late value masked over its type's node (`typeOwnB`). -/
+  /-- A value of the redraw's field holds the redraw of every table's challenge. -/
+  alphaRedraw : ∀ t < ir.tables.length, ∀ j, ir.redrawOf (ir.alphaOf t) = some j →
+    ∃ v, ir.chalNode j = some v ∧ ir.valueField v = ir.chalField j
+  /-- Every node-typed value is a committed value or a pad copy of its domain (`isCellValue`) at its
+  type's node, a bit view, or a late value masked over its type's node (`typeOwnB`). -/
   types : ∀ v < ir.values.length, (ir.value v).typeSource = .node → ir.typeOwnB v = true
   /-- Every entry of every GKR circuit is covered by the honest prover. -/
   entries : ∀ c < ir.circuits.length, ∀ e ∈ (ir.circuit c).entries, ir.EntryOk e
@@ -223,30 +239,31 @@ theorem realizedAdmits_of_mod {p d : ℕ} {e e' : Expr} {real : ModRealization}
   · exact ⟨h.1, _, h.2⟩
   · cases h
 
-/-- **The H half at an environment's reader is `MacHHoldsAt` at the key**, when a value of the key's
+/-- **The H half at an environment's reader is `MacHHoldsAt` at the key vector** (`macKeyVec`),
+when a value of the key's
 field holds the key. -/
-theorem macHHolds_reader_iff {I : Interp} (e : ir.Env I) {p dx : ℕ} {x : Expr} {dy : ℕ} {y : Expr}
-    {k : CrossKind} {real : MacRealization} {v : ℕ}
-    (hb : (ir.predicate p).body = .cross dx x dy y k real) (hn : real.hPredicate = none)
-    (hv : ir.chalNode real.key = some v) (hf : ir.valueField v = ir.chalField real.key) :
-    ir.MacHHolds (ir.reader e) p ↔
-      ir.MacHHoldsAt (ir.reader e) dx x real (castElt (e.chal real.key 0)) := by
-  simp only [MacHHolds, hb, hn, hv]
-  rw [← ir.reader_chalNode e hv hf, castElt_castElt_eq, if_pos hf]
+theorem macHHolds_reader_iff {I : Interp} (e : ir.Env I) {p : ℕ} {c : CrossPred} {v : ℕ}
+    (hb : (ir.predicate p).body = .cross c) (hn : c.real.ownH = true)
+    (hv : ir.chalNode c.real.key = some v) (hf : ir.valueField v = ir.chalField c.real.key) :
+    ir.MacHHolds (ir.reader e) p ↔ ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real) := by
+  have hκ : (fun i : Fin (c.real.keys.keySize c.real.chunks) =>
+      (castElt (ir.reader e v i) : (I c.real.macField).K)) = macKeyCoords e c.real :=
+    funext fun i => by
+      unfold macKeyCoords
+      rw [← ir.reader_chalNode e hv hf (i := i), castElt_castElt_eq, if_pos hf]
+  simp only [MacHHolds, hb, hn, hv, macKeyVec, hκ]
 
-/-- **A node-typed value decided at its cells** is a committed value of the domain, of kind
-`priv`, whose type is `Field` or its node's subfield. -/
+/-- **A node-typed value decided at its cells** is a committed value or a pad copy of the domain
+(`isCellValue`) whose type is `Field`, its node's subfield, or `Bit` at a node. -/
 theorem typeAtCellB_spec {d v : ℕ} (h : ir.typeAtCellB d v = true) :
-    ir.isCellValue d v = true ∧ (ir.value v).kind = .priv ∧
+    ir.isCellValue d v = true ∧
       ((ir.value v).type = .field ∨
         (∃ nr : NodeRef, (ir.value v).node = some nr ∧ (ir.value v).type = .sub nr.name) ∨
         ∃ nr : NodeRef, (ir.value v).node = some nr ∧ (ir.value v).type = .bit) := by
   unfold typeAtCellB at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨hc, hk⟩, ht⟩ := h
-  refine ⟨hc, ?_, ?_⟩
-  · revert hk
-    cases (ir.value v).kind <;> simp
+  obtain ⟨hc, ht⟩ := h
+  refine ⟨hc, ?_⟩
   · revert ht
     cases hty : (ir.value v).type with
     | field => exact fun _ => .inl rfl
@@ -284,12 +301,12 @@ domains'** (`Local.logup`). -/
 theorem logupHoldsAt_cellValuation_iff (hl : ir.Local treeNodes)
     (a : ∀ d : Fin ir.domains.length, ir.Cell d → (I (ir.domainField d)).K)
     {c : Fin ir.circuits.length} (d : Fin ir.domains.length) (hcd : (ir.circuit c).domain = d)
-    {x : ir.Valuation I} {r : (ir.layout I).Run} {t g : ℕ}
-    (hmem : CircuitEntry.realization (.logup t g) ∈ (ir.circuit c).entries) :
-    ir.LogupHoldsAt (ir.cellValuation I d x r (a d)) t g ↔
-      ir.LogupHoldsAt (ir.reader (ir.layoutEnv I x (ir.bindAsg (ir.ofAllCells I a)) r)) t g :=
+    {x : ir.Valuation I} {r : (ir.layout I).Run} {t g : ℕ} {w : Option ℕ}
+    (hmem : CircuitEntry.realization (.logup t g w) ∈ (ir.circuit c).entries) :
+    ir.LogupHoldsAt (ir.cellValuation I d x r (a d)) t g w ↔
+      ir.LogupHoldsAt (ir.reader (ir.layoutEnv I x (ir.bindAsg (ir.ofAllCells I a)) r)) t g w :=
   logupHoldsAt_congr fun v hv =>
-    cellValuation_eq_reader a d (hcd ▸ hl.logup c c.2 t g hmem v hv)
+    cellValuation_eq_reader a d (hcd ▸ hl.logup c c.2 t g w hmem v hv)
 
 /-- **The H half of a circuit of domain `d` holds at `d`'s cells exactly when at all domains'**
 (`Local.macH`). -/
@@ -360,7 +377,8 @@ realized through its convolutions' realizations (`fieldEq_of_holds_realized`); e
 group's LogUp identity is a realization circuit of a domain (`logupHoldsAt_reader_iff`); every
 node-typed value is a cell of its domain, which lies in its base, its type's node (a `Bit` cell's
 node is `{0, 1}`, `Interp.BitNodes`), a bit view, whose readings are bits, or a late value whose
-message and pad lie in its type's node. `hadd`, `hz`, `hbit`, `hI` and `hL` are properties of the
+message and pad lie in its type's node; the range messages' coordinates are bounded at every layout
+environment (`ranges_layoutEnv`). `hadd`, `hz`, `hbit`, `hI` and `hL` are properties of the
 model; `hwf` is a decided item. -/
 theorem realizedAt_of_holds (hv : ir.CellsValid) (hl : ir.Local treeNodes)
     (hadd : ir.BitsBatchAdditive I) (hz : ir.ZeroDecodes I) (hbit : I.BitNodes ir)
@@ -404,30 +422,45 @@ theorem realizedAt_of_holds (hv : ir.CellsValid) (hl : ir.Local treeNodes)
       (h ⟨_, hcd⟩).circuit ⟨c, rfl⟩
     exact (ir.logupHoldsAt_reader_iff _ hnode hf).1
       ((logupHoldsAt_cellValuation_iff hl a ⟨_, hcd⟩ rfl hc).1 (hcirc _ hc))
-  macH p hp dx x' dy y k real hb hn hbx := by
-    obtain ⟨pid, hpid, rfl⟩ := exists_index_of_mem hp
-    obtain ⟨c, hcd, hc⟩ := hv.macH pid hpid (by simp [PredBody.needsH, hb, hn, hbx])
-    obtain ⟨-, dx', x'', dy', y', k', real', v, hb', hn', -, hv', hf⟩ := hv.entries c c.2 _ hc
-    rw [hb] at hb'
-    cases hb'
+  redraw t ht g hg j hj := by
+    obtain ⟨c, hcd, hc⟩ := hv.logupRedraw t ht g hg j hj
+    obtain ⟨v, hnode, hf⟩ := hv.alphaRedraw t ht j hj
     have hcirc : ir.CircuitHolds I c
         (ir.cellValuation I (ir.circuit c).domain x r (a ⟨_, hcd⟩)) :=
       (h ⟨_, hcd⟩).circuit ⟨c, rfl⟩
+    exact (ir.logupHoldsAt_reader_iff_redraw _ hnode hf).1
+      ((logupHoldsAt_cellValuation_iff hl a ⟨_, hcd⟩ rfl hc).1 (hcirc _ hc))
+  macH p hp c hb hn := by
+    rcases c with ⟨dx, x', dy, y, k, real⟩
+    dsimp only at hn ⊢
+    obtain ⟨pid, hpid, rfl⟩ := exists_index_of_mem hp
+    obtain ⟨cc, hcd, hcc⟩ := hv.macH pid hpid (by simp [PredBody.needsH, hb, hn])
+    obtain ⟨-, dx', x'', dy', y', k', real', v, hb', hn', hv', hf⟩ := hv.entries cc cc.2 _ hcc
+    rw [hb] at hb'
+    cases hb'
+    have hcirc : ir.CircuitHolds I cc
+        (ir.cellValuation I (ir.circuit cc).domain x r (a ⟨_, hcd⟩)) :=
+      (h ⟨_, hcd⟩).circuit ⟨cc, rfl⟩
     exact (macHHolds_reader_iff _ hb hn hv' hf).1
-      ((macHHolds_cellValuation_iff hl a ⟨_, hcd⟩ rfl hc).1 (hcirc _ hc))
+      ((macHHolds_cellValuation_iff hl a ⟨_, hcd⟩ rfl hcc).1 (hcirc _ hcc))
+  ranges := ir.ranges_layoutEnv x _ r
   types v hv' hsrc i hi := by
     have ho := hv.types v hv' hsrc
     simp only [typeOwnB, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at ho
     obtain ⟨hdl, (hcellB | hbv) | hlt⟩ := ho
     · set d : Fin ir.domains.length := ⟨(ir.value v).domain, hdl⟩ with hdef
-      obtain ⟨hcell, hk, hty⟩ := typeAtCellB_spec hcellB
+      obtain ⟨hcell, hty⟩ := typeAtCellB_spec hcellB
       have hkey : CellKey.val v i ∈ ir.cellKeys d := (ir.mem_cellKeys_val).2 ⟨hv', hcell, hi⟩
       have hdom : ir.domainField d = ir.valueField v := (ir.isCellValue_valueField hcell).symm
       have hread : ir.reader (ir.layoutEnv I x (ir.bindAsg (ir.ofAllCells I a)) r) v i =
           castElt (a d ⟨_, hkey⟩) := by
-        rw [reader_of_priv _ hk]
-        simp only [layoutEnv, ir.bindAsg_val_of_isBound (v := v) _ (by rw [hk]; rfl),
-          (asgAgree_ofAllCells a d).val v rfl, ofCells, hkey, ↓reduceDIte]
+        rcases ir.isCellValue_kind hcell with hk | ⟨u, m, hk⟩
+        · rw [reader_of_priv _ hk]
+          simp only [layoutEnv, ir.bindAsg_val_of_isBound (v := v) _ (by rw [hk]; rfl),
+            (asgAgree_ofAllCells a d).val v rfl, ofCells, hkey, ↓reduceDIte]
+        · rw [reader_of_padCopy _ hk]
+          simp only [layoutEnv, ir.bindAsg_val_of_isBound (v := v) _ (by rw [hk]; rfl),
+            (asgAgree_ofAllCells a d).val v rfl, ofCells, hkey, ↓reduceDIte]
       rw [hread]
       have hb := (h d).base ⟨_, hkey⟩
       change a d ⟨_, hkey⟩ ∈ ir.cellBase I d ⟨_, hkey⟩ at hb
@@ -485,7 +518,7 @@ theorem realizedAt_of_holds (hv : ir.CellsValid) (hl : ir.Local treeNodes)
       refine AddSubgroup.sub_mem _ ?_ ?_
       · unfold msgRead
         rw [dif_pos ⟨hv', hlate, hi⟩]
-        exact ((show ir.Mask I v from r.msg ⟨⟨v, hv'⟩, hlate⟩) ⟨i, hi⟩).2
+        exact ((show ir.Mask I v from r.msg (Late.toLabel ⟨⟨v, hv'⟩, hlate⟩)) ⟨i, hi⟩).2
       · have hpad : (ir.bindAsg (ir.ofAllCells I a)).pad v i = castElt (a d ⟨_, hkey⟩) := by
           simp only [bindAsg, (asgAgree_ofAllCells a d).pad v rfl, ofCells, hkey, ↓reduceDIte]
         rw [hpad]

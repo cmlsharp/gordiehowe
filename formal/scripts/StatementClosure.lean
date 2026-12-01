@@ -23,7 +23,7 @@ the assignment reads, the shapes, the source roles, the certificates' DAG, sched
 sealed-data rule a checked witness cannot change a headline's meaning (`certifiedFields`).
 
 Own code, followed: `GordieHowe`, `GordieHoweCerts`, `GordieHoweNative`, `GordieHoweCheck`,
-`LatticeCrypto`, `HashSig` and the vendored `ArkLib` and `CompPoly`.
+`LatticeCrypto`, `HashSig` and the vendored `ArkLib`, `CompPoly` and `Polygero`.
 Every other constant reached (Lean core, Batteries, Mathlib, ...) is listed by name, grouped by
 the root of its module, and not followed.
 
@@ -60,7 +60,7 @@ open Lean Meta Elab Command
 /-- The libraries followed as own code. -/
 def ownRoots : List Name :=
   [`GordieHowe, `GordieHoweCerts, `GordieHoweNative, `GordieHoweCheck, `LatticeCrypto, `HashSig,
-    `ArkLib, `CompPoly]
+    `ArkLib, `CompPoly, `Polygero]
 
 /-- Whether a module belongs to this project (including the vendored libraries). -/
 def ownModule (m : Name) : Bool :=

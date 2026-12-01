@@ -280,7 +280,7 @@ def PredBody.dom : PredBody → ℕ
   | .equal d _ _ _ => d
   | .mem d _ _ _ => d
   | .mod d _ _ _ _ => d
-  | .cross dx _ _ _ _ _ => dx
+  | .cross ⟨dx, _, _, _, _, _⟩ => dx
 
 /-- Whether a value's integer reading is its natural (`intOf`): neither a constant nor bound. -/
 def isPlainKind : Kind → Bool

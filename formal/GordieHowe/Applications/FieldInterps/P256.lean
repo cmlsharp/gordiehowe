@@ -127,6 +127,8 @@ def p256Packing : p256.Packing where
   s0_dvd := one_dvd _
   decS0 := fun x => decidableMemFixedField (K := ZMod P256.p) x
   edge _ _ _ := none
+  edge_residual h := by cases h
+  edge_subfield h := by cases h
   nodeDeg _ := some 1
   node_eq := p256_node_eq
   q := P256.p

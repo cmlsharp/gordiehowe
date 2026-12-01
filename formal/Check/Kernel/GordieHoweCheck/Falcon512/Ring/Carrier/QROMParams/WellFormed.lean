@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 
 import all GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Program
-import all GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Plan
+import all GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Params
 @[expose] public section
 
 /-!

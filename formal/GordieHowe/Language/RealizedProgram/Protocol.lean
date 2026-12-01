@@ -714,26 +714,6 @@ abbrev IsFinalRound (i : (ir.sourceSpec I).ChallengeIdx) : Prop :=
   ir.rounds.get i.1 = .final
 
 variable (I) in
-/-- **`Π_P₀` is round-by-round knowledge sound with errors `ε` that vanish at `γ_end`** (paper
-`def:o-guarantees` (2), `def:rbr`): round-by-round knowledge soundness for `rel` at the extractor
-reading the statement and the phase-`0` values (`RealizedProgram.sourceExtractor proj`) and the
-state function `S`, with errors `ε`, and `ε` is `0` at the final round. -/
-structure SourceSound {W : Type} (rel : Set (ir.Valuation I × W))
-    (proj : ir.Valuation I → ir.Assignment I → W) (S : KnowledgeStateFunction (ir.sourceVerifier I))
-    (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) : Prop where
-  /-- Round-by-round knowledge soundness of `Π_P₀` with errors `ε`. -/
-  rbr : RBRKnowledgeSound rel (ir.sourceVerifier I) (ir.sourceExtractor I proj) S ε
-  /-- The error at `γ_end` is `0`. -/
-  final_zero : ∀ i, ir.IsFinalRound I i → ε i = 0
-
-/-- **A source program sound with errors `ε` is sound with some errors** (`SourceRbr`). -/
-theorem SourceSound.sourceRbr {W : Type} {rel : Set (ir.Valuation I × W)}
-    {proj : ir.Valuation I → ir.Assignment I → W} {S : KnowledgeStateFunction (ir.sourceVerifier I)}
-    {ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0} (hS : ir.SourceSound I rel proj S ε) :
-    ir.SourceRbr I rel proj S :=
-  ⟨ε, hS.rbr, hS.final_zero⟩
-
-variable (I) in
 /-- **The events of `Π_P₀`'s round-by-round knowledge soundness on the layout** (the forward bridge
 of paper `lem:phases`): for round-by-round knowledge soundness of `Π_P₀` for `rel` at the extractor
 reading the statement and the phase-`0` values (`RealizedProgram.sourceExtractor proj`) and the state
@@ -744,7 +724,8 @@ extractor fails and the state flips at a source challenge of phase `k + 1`" on t
 transcript (`RealizedProgram.transcriptOf`). Its challenge-use rule holds because a flip reads only the
 rounds up to its challenge; its soundness is `KnowledgeStateFunction.exists_flip` with
 `sourceVerifier_transcriptOf` (`hs`: the source part is well formed), a flip at `γ_end` being
-excluded by its error `0`. The events' bound is `eventBound_loweringOfRbr`. -/
+excluded by its error `0`. The events' bound is `eventBound_loweringOfRbr`, at a phase bound
+(`SourcePhaseBound`). -/
 def loweringOfRbr {W : Type} {rel : Set (ir.Valuation I × W)} (hs : ir.SourceValid)
     (proj : ir.Valuation I → ir.Assignment I → W) (S : KnowledgeStateFunction (ir.sourceVerifier I))
     (hS : ir.SourceRbr I rel proj S) :
@@ -794,6 +775,23 @@ def loweringOfRbr {W : Type} {rel : Set (ir.Valuation I × W)} (hs : ir.SourceVa
       have hpos := Finset.card_pos.2 ⟨_, hmem⟩
       exact absurd hc (not_le.2 (by exact_mod_cast hpos))
 
+variable (I) in
+/-- **The source events of a phase have probability at most the phase's errors `δ`**: at every
+phase `k + 1`, statement `x`, committed assignment `a` and run `r`, over the phase's challenges the
+probability that the extractor fails (`(x, proj x a) ∉ rel`) and the state `S` flips at a challenge
+round of `Π_P₀` of the phase, on the layout's transcript (`RealizedProgram.transcriptOf`), is at
+most the sum of `δ` over those rounds. The event is `loweringOfRbr`'s at phase `k + 1`
+(`eventBound_loweringOfRbr`). -/
+def SourcePhaseBound {W : Type} (rel : Set (ir.Valuation I × W))
+    (proj : ir.Valuation I → ir.Assignment I → W) (S : KnowledgeStateFunction (ir.sourceVerifier I))
+    (δ : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) : Prop :=
+  ∀ (k : Fin ir.phases) (x : ir.Valuation I) (a : ir.Assignment I) (r : (ir.layout I).Run),
+    Pr[c ← (ir.layout I).Ch k : (x, proj x a) ∉ rel ∧
+      ∃ i : (ir.sourceSpec I).ChallengeIdx, ir.chalPhase I i = k + 1 ∧
+        S.Flips i x (ir.transcriptOf I a (r.setChal k c))] ≤
+      ∑ i ∈ Finset.univ.filter (fun i : (ir.sourceSpec I).ChallengeIdx => ir.chalPhase I i = k + 1),
+        δ i
+
 /-! ## The events' bound -/
 
 /-- **Setting a phase's challenges keeps the other challenges' values** apart from the one set:
@@ -818,6 +816,29 @@ theorem setChal_update_chal_self (r : (ir.layout I).Run) {k : Fin ir.phases}
   subst hk
   obtain rfl : jj' = jj := Subtype.ext (Fin.ext hj)
   rw [Run.setChal_chal_self, Function.update_self]
+
+/-- **The layout's environment reads a source challenge of phase `k + 1` from the phase's tuple**:
+in the environment of the layout's transcript with phase `k + 1`'s challenges set to `c`, coordinate
+`i` of the source challenge `jj` of the phase is coordinate `i` of `c jj`, as a field element. -/
+theorem envOf_transcriptOf_setChal (x : ir.Valuation I) (a : ir.Assignment I)
+    (r : (ir.layout I).Run) {k : Fin ir.phases} (c : (ir.layout I).Ch k) {jj : ir.ChalAt k}
+    (hj : ir.IsSourceChal jj.1) {i : ℕ} (hi : i < (ir.challenge jj.1).size) :
+    (ir.envOf I x (ir.transcriptOf I a (r.setChal k c))).chal jj.1 i =
+      (I (ir.chalField jj.1)).samplerVal _ (c jj ⟨i, hi⟩) := by
+  have key : ∀ (k' : Fin ir.phases) (jj' : ir.ChalAt k'), k' = k → (jj'.1 : ℕ) = jj.1 →
+      HEq ((r.setChal k c).chal k' jj') (c jj) := by
+    rintro k' jj' rfl hj'
+    obtain rfl : jj' = jj := Subtype.ext (Fin.ext hj')
+    rw [Run.setChal_chal_self]
+  have hk : ∀ h, (⟨(ir.challenge jj.1).phase - 1, h⟩ : Fin ir.phases) = k := fun h =>
+    Fin.ext (by simp only [jj.2]; omega)
+  simp only [envOf]
+  rw [roundAt_transcriptOf, if_pos (ir.chal_mem_rounds.2 hj)]
+  simp only [dif_pos hi]
+  rw [roundOf_chal a _ hj]
+  have h2 := key ⟨(ir.challenge jj.1).phase - 1, by have := hj.2.1; have := hj.2.2; omega⟩
+    ⟨⟨jj.1, hj.1⟩, by have := hj.2.1; simp only; omega⟩ (hk _) rfl
+  rw [eq_of_heq h2]
 
 /-- **Updating one challenge changes no other round.** -/
 theorem roundOf_setChal_update (a : ir.Assignment I) (r : (ir.layout I).Run) {k : Fin ir.phases}
@@ -912,23 +933,17 @@ theorem card_flips_le {W : Type} {rel : Set (ir.Valuation I × W)}
         rw [Fintype.card_congr
           (Equiv.cast hT.symm : (ir.sourceSpec I).Challenge i ≃ ir.ChalVal I jj.1)]
 
-variable (I) in
-/-- **The events of `loweringOfRbr` have the phase's errors**: the event at phase `k + 1` has
-probability at most the sum of `ε` over the challenge rounds of that phase (the union bound over
-its challenges, each bounded by `Π_P₀`'s round-by-round error at its round, `card_flips_le`). -/
-theorem eventBound_loweringOfRbr {W : Type} {rel : Set (ir.Valuation I × W)} (hs : ir.SourceValid)
-    (proj : ir.Valuation I → ir.Assignment I → W) (S : KnowledgeStateFunction (ir.sourceVerifier I))
+/-- **Round-by-round knowledge soundness of `Π_P₀` bounds the source events of every phase** by
+its errors: the event at phase `k + 1` has probability at most the sum of `ε` over the challenge
+rounds of that phase (the union bound over its challenges, each bounded by `Π_P₀`'s round-by-round
+error at its round, `card_flips_le`). -/
+theorem sourcePhaseBound_of_rbr {W : Type} {rel : Set (ir.Valuation I × W)}
+    {proj : ir.Valuation I → ir.Assignment I → W} {S : KnowledgeStateFunction (ir.sourceVerifier I)}
     {ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0}
-    (h : RBRKnowledgeSound rel (ir.sourceVerifier I) (ir.sourceExtractor I proj) S ε)
-    (hS : ir.SourceRbr I rel proj S) :
-    (ir.loweringOfRbr I hs proj S hS).EventBound fun k =>
-      ∑ i ∈ Finset.univ.filter (fun i : (ir.sourceSpec I).ChallengeIdx => ir.chalPhase I i = k + 1),
-        ε i := by
+    (h : RBRKnowledgeSound rel (ir.sourceVerifier I) (ir.sourceExtractor I proj) S ε) :
+    ir.SourcePhaseBound I rel proj S ε := by
   classical
   intro k x a r
-  change Pr[c ← (ir.layout I).Ch k : (x, proj x a) ∉ rel ∧
-    ∃ i : (ir.sourceSpec I).ChallengeIdx, ir.chalPhase I i = k + 1 ∧
-      S.Flips i x (ir.transcriptOf I a (r.setChal k c))] ≤ _
   rw [← card_le_iff_probUniform_le]
   by_cases hrel : (x, proj x a) ∈ rel
   · simp [hrel]
@@ -952,6 +967,47 @@ theorem eventBound_loweringOfRbr {W : Type} {rel : Set (ir.Valuation I × W)} (h
         Finset.sum_le_sum fun i hi => card_flips_le h r hrel (Finset.mem_filter.1 hi).2
     _ = (∑ i ∈ s, ε i) * Fintype.card ((ir.layout I).Ch k) := (Finset.sum_mul ..).symm
 
+
+variable (I) in
+/-- **The events of `loweringOfRbr` have the phase's errors**: the event at phase `k + 1` has
+probability at most the sum of `δ` over the challenge rounds of that phase, when the source events
+of every phase are so bounded (`h`, `SourcePhaseBound`; from round-by-round knowledge soundness at
+`δ` by `sourcePhaseBound_of_rbr`). -/
+theorem eventBound_loweringOfRbr {W : Type} {rel : Set (ir.Valuation I × W)} (hs : ir.SourceValid)
+    (proj : ir.Valuation I → ir.Assignment I → W) (S : KnowledgeStateFunction (ir.sourceVerifier I))
+    {δ : (ir.sourceSpec I).ChallengeIdx → ℝ≥0} (h : ir.SourcePhaseBound I rel proj S δ)
+    (hS : ir.SourceRbr I rel proj S) :
+    (ir.loweringOfRbr I hs proj S hS).EventBound fun k =>
+      ∑ i ∈ Finset.univ.filter (fun i : (ir.sourceSpec I).ChallengeIdx => ir.chalPhase I i = k + 1),
+        δ i :=
+  fun k x a r => h k x a r
+
+variable (I) in
+/-- **`Π_P₀` is sound with phase errors `ε` that vanish at `γ_end`**: round-by-round knowledge
+soundness for `rel` at the extractor reading the statement and the phase-`0` values
+(`RealizedProgram.sourceExtractor proj`) and the state function `S` at some errors that are `0` at
+`γ_end` (`SourceRbr`), the source events of every phase within the sum of `ε` over its challenge
+rounds (`SourcePhaseBound`), and `ε` is `0` at the final round. Implied by the paper's
+`def:o-guarantees` (2) at `ε` (`def:rbr`; `SourceSound.of_rbr`). -/
+structure SourceSound {W : Type} (rel : Set (ir.Valuation I × W))
+    (proj : ir.Valuation I → ir.Assignment I → W) (S : KnowledgeStateFunction (ir.sourceVerifier I))
+    (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) : Prop where
+  /-- Round-by-round knowledge soundness of `Π_P₀` at some errors that are `0` at `γ_end`. -/
+  rbr : ir.SourceRbr I rel proj S
+  /-- The source events of every phase are within the phase's errors `ε`. -/
+  phase : ir.SourcePhaseBound I rel proj S ε
+  /-- The error at `γ_end` is `0`. -/
+  final_zero : ∀ i, ir.IsFinalRound I i → ε i = 0
+
+/-- **Round-by-round knowledge soundness of `Π_P₀` with errors `ε` that vanish at `γ_end` gives a
+source program sound with errors `ε`** (`sourcePhaseBound_of_rbr`). -/
+theorem SourceSound.of_rbr {W : Type} {rel : Set (ir.Valuation I × W)}
+    {proj : ir.Valuation I → ir.Assignment I → W} {S : KnowledgeStateFunction (ir.sourceVerifier I)}
+    {ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0}
+    (h : RBRKnowledgeSound rel (ir.sourceVerifier I) (ir.sourceExtractor I proj) S ε)
+    (hend : ∀ i, ir.IsFinalRound I i → ε i = 0) : ir.SourceSound I rel proj S ε :=
+  ⟨⟨ε, h, hend⟩, sourcePhaseBound_of_rbr h, hend⟩
+
 /-! ## From per-challenge events to round-by-round knowledge soundness of `Π_P₀` -/
 
 /-- **Two environments agree on what is fixed when challenge `j` is drawn, and on `j`**: the
@@ -966,6 +1022,16 @@ structure Env.EqUpTo (j : ℕ) (e e' : ir.Env I) : Prop where
   chal : ∀ j', ir.ChalBefore j' j → e.chal j' = e'.chal j'
   /-- The late values of the phases before `j`'s agree. -/
   late : ∀ v, (ir.value v).phase < (ir.challenge j).phase → e.late v = e'.late v
+  /-- The range messages of the phases before `j`'s agree. -/
+  ranges : ∀ m, m < ir.rangeMessages.length →
+    (ir.rangeMessage m).phase < (ir.challenge j).phase → e.ranges m = e'.ranges m
+
+/-- **Two environments agree on what is fixed when challenge `j` is drawn, and on every challenge
+of `j`'s phase**: `Env.EqUpTo j` and every challenge of `j`'s phase (a redraw of `j` is one of
+them). -/
+structure Env.EqThroughPhase (j : ℕ) (e e' : ir.Env I) : Prop extends Env.EqUpTo j e e' where
+  /-- The challenges of `j`'s phase agree. -/
+  phase : ∀ j', (ir.challenge j').phase = (ir.challenge j).phase → e.chal j' = e'.chal j'
 
 variable (ir I) in
 /-- **The challenge-use rule for per-challenge events** on environments: the event at challenge
@@ -985,6 +1051,14 @@ def roundError (ε : ℕ → ℝ≥0) (i : (ir.sourceSpec I).ChallengeIdx) : ℝ
   match ir.rounds.get i.1 with
   | .chal j => ε j
   | _ => 0
+
+variable (I) in
+/-- **The errors of `Π_P₀` from per-challenge errors vanish at `γ_end`**: they are the errors at a
+challenge round, `0` at every other round. -/
+theorem roundError_final (ε : ℕ → ℝ≥0) : ∀ i, ir.IsFinalRound I i → ir.roundError I ε i = 0 := by
+  intro i hi
+  simp only [IsFinalRound] at hi
+  simp only [roundError, hi]
 
 /-- A round `Π_P₀` does not have is in no transcript. -/
 theorem roundAt_of_not_mem {m : Fin (ir.rounds.length + 1)} (tr : (ir.sourceSpec I).Transcript m)
@@ -1090,6 +1164,7 @@ theorem envOf_eqUpTo {m m' : Fin (ir.rounds.length + 1)} (x : ir.Valuation I)
     · have hn : Round.late (ir.value v).phase ∉ ir.rounds := fun e =>
         hk (ir.late_mem_rounds.1 e).1
       rw [roundAt_of_not_mem tr hn, roundAt_of_not_mem tr' hn]
+  ranges _ _ _ := rfl
 
 variable (I) in
 /-- **The state function of per-challenge events** (paper, `def:o-ip`, the state after the
@@ -1147,6 +1222,41 @@ def eventState {W : Type} (rel : Set (ir.Valuation I × W))
     · push Not at hev
       exact .inl (hsound _ (stmtOk_iff.1 hok).1 hsat hev)
 
+/-- **A flip of `eventState` at a challenge round with the extractor failing is the event of the
+round's challenge** in the environment of the prefix through that round: the state is false before
+round `i` and true after it, and the extractor reads the same witness on both. -/
+theorem eventState_flip {W : Type} {rel : Set (ir.Valuation I × W)}
+    {proj : ir.Valuation I → ir.Assignment I → W} {ev : ℕ → ir.Env I → Prop}
+    {huse : ChallengeUseAt ir I ev}
+    {hsound : ∀ e : ir.Env I, ir.StatementOk I e.stmt → ir.SourceSatAt e →
+      (∀ j, ir.IsSourceChal j → ¬ ev j e) → (e.stmt, proj e.stmt e.asg) ∈ rel}
+    {x : ir.Valuation I} {i : (ir.sourceSpec I).ChallengeIdx}
+    {tr : (ir.sourceSpec I).Transcript i.1.castSucc} {c : (ir.sourceSpec I).Type i.1}
+    (hrel : (x, ir.sourceExtractor I proj i.1.castSucc x tr) ∉ rel)
+    (hS : ¬ (ir.eventState I rel proj ev huse hsound).toFun i.1.castSucc x tr)
+    (hS' : (ir.eventState I rel proj ev huse hsound).toFun i.1.succ x
+      ((ir.sourceSpec I).concat tr c)) :
+    ∃ j, ir.rounds.get i.1 = .chal j ∧ ir.IsSourceChal j ∧
+      ev j (ir.envOf I x ((ir.sourceSpec I).concat tr c)) := by
+  have hE : ir.sourceExtractor I proj i.1.succ x ((ir.sourceSpec I).concat tr c) =
+      ir.sourceExtractor I proj i.1.castSucc x tr := by
+    change proj x _ = proj x _
+    rw [roundAt_concat_of_lt tr c (by rw [pos_commit]; exact pos_lt_of_challenge i)]
+  obtain ⟨_, hS'⟩ := hS'
+  rcases hS' with h | ⟨j, hj, hpos, hev⟩
+  · exact absurd (hE ▸ h) hrel
+  · by_cases hji : ir.pos (.chal j) = i.1
+    · refine ⟨j, ?_, hj, hev⟩
+      rw [← ir.get_pos (ir.pos_lt_iff.2 (ir.chal_mem_rounds.2 hj))]
+      exact congrArg _ (Fin.ext hji.symm)
+    · exfalso
+      have hlt : ir.pos (.chal j) < i.1 := by
+        simp only [Fin.val_succ] at hpos
+        omega
+      refine hS ⟨⟨chalIdx hj, by simpa [chalIdx] using hlt⟩, .inr ⟨j, hj, hlt, ?_⟩⟩
+      exact (huse j (envOf_eqUpTo x _ _ hj fun rd hrd =>
+        roundAt_concat_of_lt tr c (by omega))).1 hev
+
 open Classical in
 variable (I) in
 /-- **Per-challenge events give round-by-round knowledge soundness of `Π_P₀`** (the converse bridge,
@@ -1170,30 +1280,6 @@ theorem rbr_of_events {W : Type} (rel : Set (ir.Valuation I × W))
   rw [rbrKnowledgeSound_iff_count]
   intro x i tr
   have hi0 := pos_lt_of_challenge i
-  have hE : ∀ c, ir.sourceExtractor I proj i.1.succ x ((ir.sourceSpec I).concat tr c) =
-      ir.sourceExtractor I proj i.1.castSucc x tr := fun c => by
-    change proj x _ = proj x _
-    rw [roundAt_concat_of_lt tr c (by rw [pos_commit]; exact hi0)]
-  -- A flip at round `i` with the extractor failing is the event of `i`'s challenge.
-  have hflip : ∀ c, (x, ir.sourceExtractor I proj i.1.castSucc x tr) ∉ rel →
-      ¬ (ir.eventState I rel proj ev huse hsound).toFun i.1.castSucc x tr →
-      (ir.eventState I rel proj ev huse hsound).toFun i.1.succ x ((ir.sourceSpec I).concat tr c) →
-      ∃ j, ir.rounds.get i.1 = .chal j ∧ ir.IsSourceChal j ∧
-        ev j (ir.envOf I x ((ir.sourceSpec I).concat tr c)) := by
-    intro c hrel hS ⟨_, hS'⟩
-    rcases hS' with h | ⟨j, hj, hpos, hev⟩
-    · exact absurd ((hE c) ▸ h) hrel
-    · by_cases hji : ir.pos (.chal j) = i.1
-      · refine ⟨j, ?_, hj, hev⟩
-        rw [← ir.get_pos (ir.pos_lt_iff.2 (ir.chal_mem_rounds.2 hj))]
-        exact congrArg _ (Fin.ext hji.symm)
-      · exfalso
-        have hlt : ir.pos (.chal j) < i.1 := by
-          simp only [Fin.val_succ] at hpos
-          omega
-        refine hS ⟨⟨chalIdx hj, by simpa [chalIdx] using hlt⟩, .inr ⟨j, hj, hlt, ?_⟩⟩
-        exact (huse j (envOf_eqUpTo x _ _ hj fun rd hrd =>
-          roundAt_concat_of_lt tr c (by omega))).1 hev
   rcases chal_or_final i with ⟨j, hget, hj⟩ | hget
   · have herr : ir.roundError I ε i = ε j := by
       unfold roundError
@@ -1241,7 +1327,8 @@ theorem rbr_of_events {W : Type} (rel : Set (ir.Valuation I × W))
         · have hn : Round.late (ir.value v).phase ∉ ir.rounds := fun e =>
             hk (ir.late_mem_rounds.1 e).1
           rw [roundAt_of_not_mem _ hn, roundAt_of_not_mem tr hn]
-      exact huse j { stmt := rfl, asg := hasg, chal := hchal, late := hlate }
+      exact huse j
+        { stmt := rfl, asg := hasg, chal := hchal, late := hlate, ranges := fun _ _ _ => rfl }
     have hb := (card_le_iff_probUniform_le _ _ _).2 (hbound j hj (ir.envOf I x tr))
     calc (((Finset.univ.filter fun c : (ir.sourceSpec I).Challenge i =>
             (x, ir.sourceExtractor I proj i.1.castSucc x tr) ∉ rel ∧
@@ -1253,7 +1340,7 @@ theorem rbr_of_events {W : Type} (rel : Set (ir.Valuation I × W))
           refine Nat.cast_le.2 (Finset.card_le_card_of_injOn (fun c => cast hT c) ?_ ?_)
           · intro c hc
             simp only [Finset.coe_filter, Finset.mem_univ, true_and, Set.mem_ofPred_eq] at hc ⊢
-            obtain ⟨j', hget', -, hev⟩ := hflip c hc.1 hc.2.1 hc.2.2
+            obtain ⟨j', hget', -, hev⟩ := eventState_flip hc.1 hc.2.1 hc.2.2
             obtain rfl : j' = j := by rw [hget] at hget'; exact (Round.chal.inj hget').symm
             exact (hset c).1 hev
           · intro c _ c' _ e
@@ -1268,9 +1355,118 @@ theorem rbr_of_events {W : Type} (rel : Set (ir.Valuation I × W))
     rw [herr, zero_mul]
     refine le_of_eq (Nat.cast_eq_zero.2 (Finset.card_eq_zero.2 (Finset.filter_eq_empty_iff.2 ?_)))
     intro c _ hc
-    obtain ⟨j', hget', -, -⟩ := hflip c hc.1 hc.2.1 hc.2.2
+    obtain ⟨j', hget', -, -⟩ := eventState_flip hc.1 hc.2.1 hc.2.2
     rw [hget] at hget'
     cases hget'
+
+end
+
+section
+
+variable (ir : RealizedProgram) (I : Interp)
+
+/-! ## `Π_P₀`'s round errors at the program's challenges -/
+
+/-- **`Π_P₀`'s round error at challenge `j`**: `ε` at the challenge round of `j`
+(`RealizedProgram.chalIdx`), `0` for a challenge that is not a round of `Π_P₀` (a realization
+challenge, or a challenge of no phase). -/
+def chalError (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) (j : ℕ) : ℝ≥0 :=
+  if h : ir.IsSourceChal j then ε (chalIdx (I := I) h) else 0
+
+variable {ir I}
+
+/-- **The phase of the challenge round of source challenge `j`** is `j`'s phase. -/
+theorem chalPhase_chalIdx {j : ℕ} (hj : ir.IsSourceChal j) :
+    ir.chalPhase I (chalIdx (I := I) hj) = (ir.challenge j).phase := by
+  unfold chalPhase
+  rw [show ir.rounds.get (chalIdx (I := I) hj).1 = .chal j from ir.get_pos _]
+
+/-- **`Π_P₀`'s round error vanishes off its challenges.** -/
+theorem chalError_of_not {ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0} {j : ℕ}
+    (hj : ¬ ir.IsSourceChal j) : ir.chalError I ε j = 0 :=
+  dif_neg hj
+
+/-- **The challenge rounds of `Π_P₀` of phase `k + 1` are the phase's source challenges**: the sum
+of `ε` over them is the sum of `chalError ε` over the phase's challenges (`0` at the realization
+challenges). -/
+theorem sum_chalPhase_eq (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) (k : Fin ir.phases) :
+    ∑ i ∈ Finset.univ.filter (fun i : (ir.sourceSpec I).ChallengeIdx => ir.chalPhase I i = k + 1),
+      ε i = ∑ jj : ir.ChalAt k, ir.chalError I ε jj.1 := by
+  classical
+  rw [← Finset.sum_filter_of_ne (p := fun jj : ir.ChalAt k => ir.IsSourceChal jj.1)
+    fun jj _ h => by_contra fun hj => h (chalError_of_not hj)]
+  symm
+  refine Finset.sum_bij (fun jj hjj => chalIdx (I := I) (Finset.mem_filter.1 hjj).2) ?_ ?_ ?_ ?_
+  · intro jj hjj
+    simp only [Finset.mem_filter, Finset.mem_univ, true_and]
+    rw [chalPhase_chalIdx]
+    exact jj.2
+  · intro a ha b hb hab
+    have hpos : ir.pos (.chal a.1) = ir.pos (.chal b.1) :=
+      congrArg (fun i : (ir.sourceSpec I).ChallengeIdx => (i.1 : ℕ)) hab
+    have := ir.pos_injective (ir.chal_mem_rounds.2 (Finset.mem_filter.1 ha).2)
+      (ir.chal_mem_rounds.2 (Finset.mem_filter.1 hb).2) hpos
+    exact Subtype.ext (Fin.ext (Round.chal.inj this))
+  · intro i hi
+    simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hi
+    rcases chal_or_final i with ⟨j, hget, hj⟩ | hget
+    · have hphase : (ir.challenge j).phase = k + 1 := by
+        unfold chalPhase at hi
+        rw [hget] at hi
+        exact hi
+      refine ⟨⟨⟨j, hj.1⟩, hphase⟩, Finset.mem_filter.2 ⟨Finset.mem_univ _, hj⟩, ?_⟩
+      refine Subtype.ext (Fin.ext ?_)
+      change ir.pos (.chal j) = i.1
+      rw [← hget, ir.pos_get]
+    · unfold chalPhase at hi
+      rw [hget] at hi
+      exact absurd hi.symm (Nat.succ_ne_zero _)
+  · intro jj hjj
+    simp only [chalError, (Finset.mem_filter.1 hjj).2, ↓reduceDIte]
+
+
+variable (I) in
+/-- **Per-phase bounds on the events give the source events' phase bound for `eventState`**: for
+events `ev j` on environments obeying the challenge-use rule (`huse`, `ChallengeUseAt`) and the
+soundness condition of `eventState` (`hsound`), if at every phase `k + 1` the probability over the
+phase's challenges that the event of some source challenge of the phase holds in the layout's
+environment is at most the sum over the phase's challenges of `Π_P₀`'s round error `roundError δ`
+at the challenge (`hphase`), then the source events of `eventState` have the phase bound at
+`roundError δ` (`SourcePhaseBound`). A flip with the extractor failing is the event of the round's
+challenge in its prefix's environment (`eventState_flip`), the same in the full environment by
+the challenge-use rule; the sum is `sum_chalPhase_eq`. -/
+theorem sourcePhaseBound_eventState {W : Type} (rel : Set (ir.Valuation I × W))
+    (proj : ir.Valuation I → ir.Assignment I → W) (ev : ℕ → ir.Env I → Prop) (δ : ℕ → ℝ≥0)
+    (huse : ChallengeUseAt ir I ev)
+    (hsound : ∀ e : ir.Env I, ir.StatementOk I e.stmt → ir.SourceSatAt e →
+      (∀ j, ir.IsSourceChal j → ¬ ev j e) → (e.stmt, proj e.stmt e.asg) ∈ rel)
+    (hphase : ∀ (k : Fin ir.phases) (x : ir.Valuation I) (a : ir.Assignment I)
+      (r : (ir.layout I).Run),
+      Pr[c ← (ir.layout I).Ch k : ∃ j, ir.IsSourceChal j ∧ (ir.challenge j).phase = k + 1 ∧
+        ev j (ir.envOf I x (ir.transcriptOf I a (r.setChal k c)))] ≤
+        ∑ jj : ir.ChalAt k, ir.chalError I (ir.roundError I δ) jj.1) :
+    ir.SourcePhaseBound I rel proj (ir.eventState I rel proj ev huse hsound)
+      (ir.roundError I δ) := by
+  intro k x a r
+  rw [sum_chalPhase_eq]
+  refine le_trans ((PMF.uniformOfFintype _).toOuterMeasure.mono fun c hc => ?_) (hphase k x a r)
+  obtain ⟨hrel, i, hi, hf⟩ := hc
+  have hpre : (x, ir.sourceExtractor I proj i.1.castSucc x
+      ((ir.transcriptOf I a (r.setChal k c)).take i.1.castSucc (Fin.le_last _))) ∉ rel := by
+    rw [extractor_take proj x a _ (pos_lt_of_challenge i)]
+    exact hrel
+  have h2 : (ir.eventState I rel proj ev huse hsound).toFun i.1.succ x
+      ((ir.sourceSpec I).concat
+        ((ir.transcriptOf I a (r.setChal k c)).take i.1.castSucc (Fin.le_last _))
+        ((ir.transcriptOf I a (r.setChal k c)) ⟨i.1, by simp⟩)) := by
+    rw [ProtocolSpec.concat_take_castSucc]
+    exact hf.2
+  obtain ⟨j, hget, hj, hev⟩ := eventState_flip hpre hf.1 h2
+  have hp : ir.pos (.chal j) = i.1 := by rw [← hget, pos_get]
+  refine ⟨j, hj, ?_, (huse j (envOf_eqUpTo x _ _ hj fun rd hrd => ?_)).1 hev⟩
+  · unfold chalPhase at hi
+    rwa [hget] at hi
+  · rw [ProtocolSpec.concat_take_castSucc, roundAt_take _ _ (by simp only [Fin.val_succ]; omega)]
 
 end
 

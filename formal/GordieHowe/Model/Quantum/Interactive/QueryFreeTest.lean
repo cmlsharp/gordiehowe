@@ -586,7 +586,7 @@ theorem final_composeBothOut {ksB : KindShape X Y Req Resp} {B : KindAlg ksB O} 
 /-- **The test's channel on the composed registers of `A`**, with the ancilla: the channel on the
 adversary's registers, the identity on the query counter, the challenger's registers, the query
 register and the ancilla. -/
-noncomputable def testOnComposed :
+def testOnComposed :
     KrausMap T.R (ReprogrammedQueryReg (A.toKindAlg.CW C) X Y)
       (ReprogrammedQueryReg (A.toKindAlg.CW C) X Y) :=
   (composedLift C A T.step.toKrausMap).liftAnc

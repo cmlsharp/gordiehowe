@@ -89,7 +89,8 @@ theorem dite_mem_zero {K : Type*} [Field K] {S : AddSubgroup K} {p : Prop} [Deci
 
 end Prime
 
-variable {program : RealizedProgram} [MldsaEAlgebra program] {F0 FH : FieldInterp} [RealizedProgram.PrimeCastField F0 pGold]
+variable {program : RealizedProgram} [MldsaENames program] [MldsaEAlgebra program] {F0 FH :
+    FieldInterp} [RealizedProgram.PrimeCastField F0 pGold]
   [MldsaANodes F0] [HField FH] [MldsaHHonest nat] [MldsaHSample nat] [MldsaHSelHonest nat]
   [MldsaHConsts nat FH] [MLDSA44.MldsaHNativeData FH] [MldsaHNodes FH]
   [hE : MldsaEmulatedHonest program F0 FH]
@@ -103,7 +104,7 @@ def relH : Set (program.Valuation interp × HonestInput) :=
 
 variable (program F0 FH) in
 /-- **The statement of an honest input**: its key's. -/
-noncomputable def stmtH (i : HonestInput) : program.Valuation interp := hE.stmtOfKey i.y.key
+def stmtH (i : HonestInput) : program.Valuation interp := hE.stmtOfKey i.y.key
 
 /-! ## The cells' bases and the node types -/
 
@@ -127,25 +128,28 @@ section Mem
 variable (i : HonestInput)
 
 /-- **Domain `A`'s honest values lie in `F_p`**, at a layout whose values are distinct. -/
-theorem aVal_mem {L' : MldsaELayout} (hnd : (aValues L').Nodup) {v : ℕ} (hv : v ∈ aValues L')
-    (j : ℕ) : aVal F0 L' i v j ∈ (interp 0).node "GF(p^1)" := by
+theorem aVal_mem {L' : MldsaELayout} (hnd : (aValues program L').Nodup) {v : ℕ} (hv : v ∈ aValues
+    program L')
+    (j : ℕ) : aVal program F0 L' i v j ∈ (interp 0).node "GF(p^1)" := by
   have hAC := nativeEC (F0 := F0) i
   have hnat := natCast_mem_prime (F0 := F0) (FH := FH)
   rcases List.mem_append.1 hv with hf | hd
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
+  · rw [MldsaEAlgebra.aFixedCells_eq] at hf
+    simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hf
+    obtain ⟨hc, hw, npc, npw, -, wc⟩ := fixed_ne (program := program)
     rcases hf with rfl | rfl | rfl | rfl
     · by_cases hj : j < 1024
-      · rw [aVal_60 _ i hj]; exact bitA_mem (hAC.hBool _ _)
-      · unfold aVal; rw [if_neg (by decide), if_neg (by decide)]; exact dite_mem_zero hj
+      · rw [aVal_h _ i hj]; exact bitA_mem (hAC.hBool _ _)
+      · unfold aVal; rw [if_neg hc, if_neg hw]; exact dite_mem_zero hj
     · by_cases hj : j < 512
-      · rw [aVal_61 _ i hj]; exact bitA_mem (hAC.cBool _ _)
+      · rw [aVal_challengeC _ i hj]; exact bitA_mem (hAC.cBool _ _)
       · unfold aVal; rw [if_pos rfl]; exact dite_mem_zero hj
     · by_cases hj : j < 6144
-      · rw [aVal_64 _ i hj]; exact bitA_mem (hAC.w1Bool _)
-      · unfold aVal; rw [if_neg (by decide), if_pos rfl]; exact dite_mem_zero hj
+      · rw [aVal_hintW1 _ i hj]; exact bitA_mem (hAC.w1Bool _)
+      · unfold aVal; rw [if_neg wc, if_pos rfl]; exact dite_mem_zero hj
     · by_cases hj : j < 1024
-      · rw [aVal_65 _ i hj]; exact bitA_mem (hAC.npBool _ _)
-      · unfold aVal; rw [if_neg (by decide), if_neg (by decide)]; exact dite_mem_zero hj
+      · rw [aVal_hintNonpositive _ i hj]; exact bitA_mem (hAC.npBool _ _)
+      · unfold aVal; rw [if_neg npc, if_neg npw]; exact dite_mem_zero hj
   · by_cases hj : j < 1024
     · obtain ⟨k, hk⟩ := aVal_digit_natCast (F0 := F0) i hnd hd hj
       rw [hk]
@@ -171,7 +175,7 @@ theorem honest_cell_mem (i : HonestInput) {v : ℕ} (hv : v < program.values.len
       program.valueField v = 1 →
       honestVal program F0 FH i v j ∈ (interp (program.valueField v)).node S' := by
     intro S' u he hm hf
-    have hnA : v ∉ aValues L := fun h => by
+    have hnA : v ∉ aValues program L := fun h => by
       have := (a_cells (program := program) v h).2
       omega
     obtain ⟨huV, hvu⟩ := eOf_spec he
@@ -186,13 +190,21 @@ theorem honest_cell_mem (i : HonestInput) {v : ℕ} (hv : v < program.values.len
       cases hany
     · rw [he, Option.any_some] at hany
       simp only [Bool.or_eq_true, List.contains_iff_mem, decide_eq_true_eq] at hany
-      exact hH he (fun hf' => MLDSA44.hVal_mem_gf16 i hf' hany j) hf
+      have hw : ((MldsaEmbed.natNames (program := program)).wordsOwner? u).isSome ∨
+          u ∈ (MldsaEmbed.natNames (program := program)).hWordCells.map RealizedProgram.Id.val := by
+        rw [MldsaHSelHonest.hWordCells_eq (program := nat)]
+        exact hany
+      exact hH he (fun hf' => MLDSA44.hVal_mem_gf16 i hf' hw j) hf
   · rcases he : eOf program v with _ | u
     · rw [he] at hany
       cases hany
     · rw [he, Option.any_some] at hany
       simp only [List.contains_iff_mem, decide_eq_true_eq] at hany
-      exact hH he (fun hf' => MLDSA44.hVal_mem_bit i hf' hany j) hf
+      have hb : u ∈ (MldsaEmbed.natNames (program := program)).hBitCells.map RealizedProgram.Id.val
+          := by
+        rw [MldsaHSelHonest.hBitCells_eq (program := nat)]
+        exact hany
+      exact hH he (fun hf' => MLDSA44.hVal_mem_bit i hf' hb j) hf
   · unfold honestVal
     rw [if_pos ha]
     exact mem_castElt_of_eq (a := 0) hf.symm (aVal_mem (FH := FH) i a_nodup ha j)
@@ -204,6 +216,7 @@ section Exec
 variable (i : HonestInput) {c : ∀ k, (program.layout interp).Ch k} {π : (program.layout interp).Pads}
   {nodes : List (ℕ × String)} {S : RealizedProgram.Structure}
 
+variable [MldsaHCopies nat] in
 /-- **The source program holds at the source environment of the honest values**: its predicates
 (`source_holds`) and its node-typed values' types (`RealizedProgram.HonestRoles.sourceSatAt` at the
 honest cells' nodes, `honest_cell_mem`). -/
@@ -214,8 +227,8 @@ theorem source_sat (hR : program.HonestRoles nodes S) (hbit : (interp).BitNodes 
     exact source_holds i rfl hq hs
 
 /-- **The source cross-field `equal`s read bits at the source environment of the honest values**:
-every one crosses `ref 527` and `ref 6` (`MldsaEmulatedHonest.crossOperands`), which read bits
-(`cross_bits`). -/
+every one crosses the operands `macEqualLeft` and `macEqualRight`
+(`MldsaEmulatedHonest.crossOperands`), which read bits (`cross_bits`). -/
 theorem source_crossBits :
     program.CrossBitsAt interp
       (program.srcEnv interp (stmtH program F0 FH i) (honestVal program F0 FH i) c π) :=
@@ -224,6 +237,7 @@ theorem source_crossBits :
 
 end Exec
 
+variable [MldsaHCopies nat] in
 variable (program F0 FH) in
 /-- **The execution of an emulated ML-DSA program's source program** (`RealizedProgram.SourceExecution`): at the
 key's statement, the honest values `honestVal` read off by `execOf` (a value bound to its digits
@@ -259,6 +273,7 @@ noncomputable def sourceExecution {Gn : RealizedProgram.Gens} (R : program.Commi
       (by rw [RealizedProgram.srcEnvL_zero]; exact source_crossBits i)
   fieldEqs _ _ _ _ _ := RealizedProgram.fieldEqsAt_of_none hff _
 
+variable [MldsaHCopies nat] in
 /-- **The execution of an emulated ML-DSA program's source program has no completeness error.** -/
 theorem sourceExecution_δ {Gn : RealizedProgram.Gens} (R : program.CommittedFacts interp Gn)
     (hbc : program.BoundNoCopy) {nodes : List (ℕ × String)} {S : RealizedProgram.Structure}

@@ -366,6 +366,13 @@ instance (S : CausalJointSimulator VR.MV Pub) (T : M.Preimages) :
   ⟨⟨Classical.arbitrary _, fun _ => Classical.arbitrary _, fun _ => Classical.arbitrary _,
     fun _ => Classical.arbitrary _⟩⟩
 
+/-- The simulator's coins have decidable equality (classically: the joint simulator's and the
+preimage samplers' coins carry no decision). Salted coins over them decide through `SaltedCoins`'
+instance on top of this one, so the salted simulator coins have one decision instance. -/
+noncomputable instance instDecidableEqJointSimCoins (S : CausalJointSimulator VR.MV Pub)
+    (T : M.Preimages) : DecidableEq (M.JointSimCoins VR S T) :=
+  Classical.decEq _
+
 variable (B : ℕ) [∀ j i, Fintype ((M.comp j).MessageWrite i)]
 
 section Joint
@@ -637,7 +644,7 @@ variable (E : (j : ι) → (M.comp j).Encoder) (prv : CausalProver P t X) (x : X
   (ν : M.Pos → MerkleSalt kN) (σ : FiatShamirSalt kS) (h : Query k kN kS L → Out k e)
 
 /-- The honest leaf digests at the challenges read from the streams `ρ`. -/
-noncomputable def honestDigest (ρ : ChIdx P t → Out k e) (q : M.Pos) : Digest k :=
+def honestDigest (ρ : ChIdx P t → Out k e) (q : M.Pos) : Digest k :=
   MerkleTree.leafDigest h ⟨ν q, (E q.leaf.label).cols q.pos.msg
     (prv.run x (M.chOfStreams ρ) q.leaf q.pos.msg.1) q.pos.tree q.pos.leaf⟩
 
@@ -802,7 +809,7 @@ variable {M} {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Boo
 variable {R : Type} [Fintype R] [Nonempty R] (prv : R → CausalProver P t X)
 
 /-- The leaf digests of `innerD`: honest at the opened positions, the drawn digest elsewhere. -/
-noncomputable def mixDigest (prv₀ : CausalProver P t X) (ν : M.Pos → MerkleSalt kN)
+def mixDigest (prv₀ : CausalProver P t X) (ν : M.Pos → MerkleSalt kN)
     (d : M.Pos → Digest k) (ρ : ChIdx P t → Out k e) (q : M.Pos) : Digest k :=
   if q ∈ VE.posC x (M.chOfStreams ρ) then honestDigest E prv₀ x ν (chainOracle H) ρ q else d q
 
@@ -844,20 +851,20 @@ theorem sum_card_earlier_le :
 end Lazy
 
 /-- The honest column of position `q` at the challenges read from the streams of `d`. -/
-noncomputable def honestCol (prv₀ : CausalProver P t X) (d : StreamDraw k kN kS L e P t)
+def honestCol (prv₀ : CausalProver P t X) (d : StreamDraw k kN kS L e P t)
     (q : M.Pos) : Bytes L :=
   (E q.leaf.label).cols q.pos.msg (prv₀.run x (M.chOfStreams d.streams) q.leaf q.pos.msg.1)
     q.pos.tree q.pos.leaf
 
 /-- The per-position law of `innerL` from a uniform Merkle salt. -/
-noncomputable def lazyLeafLaw (prv₀ : CausalProver P t X) (d : StreamDraw k kN kS L e P t)
+def lazyLeafLaw (prv₀ : CausalProver P t X) (d : StreamDraw k kN kS L e P t)
     (q : M.Pos) (ν : MerkleSalt kN) : MerkleSalt kN × Digest k :=
   if q ∈ VE.posC x (M.chOfStreams d.streams) then
     (ν, MerkleTree.leafDigest (chainOracle H) ⟨ν, honestCol (E := E) x prv₀ d q⟩)
   else (fun _ => 0, MerkleTree.leafDigest (chainOracle H) ⟨ν, honestCol (E := E) x prv₀ d q⟩)
 
 /-- The per-position law of `innerD` from a uniform Merkle salt and digest. -/
-noncomputable def mixLeaf (prv₀ : CausalProver P t X) (d : StreamDraw k kN kS L e P t)
+def mixLeaf (prv₀ : CausalProver P t X) (d : StreamDraw k kN kS L e P t)
     (q : M.Pos) (a : MerkleSalt kN × Digest k) : MerkleSalt kN × Digest k :=
   if q ∈ VE.posC x (M.chOfStreams d.streams) then
     (a.1, MerkleTree.leafDigest (chainOracle H) ⟨a.1, honestCol (E := E) x prv₀ d q⟩)
@@ -1163,7 +1170,7 @@ theorem buildKey_honest_congr (ss : SaltedStatement kS X) {ρ ρ' : ChIdx P t �
 
 /-- **The key equation of the honest streams**: the stream of challenge `c` is the oracle at the
 `xof` input of its built key at the streams `ρ` and the salt. -/
-noncomputable def keyStep (ρ : ChIdx P t → Out k e) : ChIdx P t → Out k e := fun c =>
+def keyStep (ρ : ChIdx P t → Out k e) : ChIdx P t → Out k e := fun c =>
   h (.xof (M.buildKey h ⟨σ, x⟩ ρ (SPBCS.honestWrite' E prv x ρ)
     (SPBCS.honestDigest E prv x ν h ρ) c) σ)
 
@@ -1174,7 +1181,7 @@ theorem rankCausal_keyStep : RankCausal (keyStep E prv x ν σ h) SPBCS.gIdx :=
 
 /-- **The honest streams**: the solution of the key equation, the equation iterated once per
 round. -/
-noncomputable def honestStreams : ChIdx P t → Out k e :=
+def honestStreams : ChIdx P t → Out k e :=
   (keyStep E prv x ν σ h)^[t.size n] fun _ => SPBCS.defaultOut
 
 /-- **The honest stream of challenge `c` is the oracle at the `xof` input of its built key.** -/
@@ -1188,20 +1195,20 @@ theorem eq_honestStreams {ρ : ChIdx P t → Out k e} (hρ : ∀ c, ρ c = keySt
   (rankCausal_keyStep E prv x ν σ h).eq_iterate _ SPBCS.gIdx_lt_size hρ
 
 /-- **The honest chains**: the built chains at the honest streams, writes and leaf digests. -/
-noncomputable def honestBuiltChains : M.Chains :=
+def honestBuiltChains : M.Chains :=
   M.buildChains h (honestStreams E prv x ν σ h)
     (SPBCS.honestWrite' E prv x (honestStreams E prv x ν σ h))
     (SPBCS.honestDigest E prv x ν h (honestStreams E prv x ν σ h))
 
 /-- The honest queried positions: the query phase's positions on the honest chains at the
 challenges read from the honest streams. -/
-noncomputable def honestBuiltPos {V : X → FullTr P t → Bool} (Q : M.IOPQueries V x) : List M.Pos :=
+def honestBuiltPos {V : X → FullTr P t → Bool} (Q : M.IOPQueries V x) : List M.Pos :=
   Q.pos (honestBuiltChains E prv x ν σ h) (M.chOfStreams (honestStreams E prv x ν σ h))
 
 /-- **The honest proof of the spBCS compiler** (paper `prot:generalized-bcs`): the built
 proof at the honest streams, writes and leaf digests, with the honest leaves opened at the queried
 positions. -/
-noncomputable def honestProof {V : X → FullTr P t → Bool} (Q : M.IOPQueries V x) : M.NIProof :=
+def honestProof {V : X → FullTr P t → Bool} (Q : M.IOPQueries V x) : M.NIProof :=
   M.buildProof h σ (SPBCS.honestWrite' E prv x (honestStreams E prv x ν σ h))
     (SPBCS.honestDigest E prv x ν h (honestStreams E prv x ν σ h))
     (SPBCS.honestOpened E prv x ν (honestStreams E prv x ν σ h) (honestBuiltPos E prv x ν σ h Q))
@@ -1614,13 +1621,13 @@ theorem honestDigest_sliceGlue (FX : Digest k → XOut k e) (ρ : ChIdx P t → 
   simp only [SPBCS.honestDigest, MerkleTree.leafDigest, sliceGlue_leaf]
 
 /-- The built chains at the streams `ρX` (quantum-oracle answers). -/
-noncomputable def lazyChains (ρX : ChIdx P t → XOut k e) : M.Chains :=
+def lazyChains (ρX : ChIdx P t → XOut k e) : M.Chains :=
   M.buildChains (chainOracle H) (SPBCS.outs ρX)
     (SPBCS.honestWrite' E prv₀ x (SPBCS.outs ρX))
     (SPBCS.honestDigest E prv₀ x ν (chainOracle H) (SPBCS.outs ρX))
 
 /-- The built chain of leaf `p` at the streams `ρX`. -/
-noncomputable def lazyLeaf (ρX : ChIdx P t → XOut k e) (p : t.Leaf) (r : ℕ) : M.Items p :=
+def lazyLeaf (ρX : ChIdx P t → XOut k e) (p : t.Leaf) (r : ℕ) : M.Items p :=
   M.buildLeaf (chainOracle H) (SPBCS.outs ρX)
     (SPBCS.honestWrite' E prv₀ x (SPBCS.outs ρX))
     (SPBCS.honestDigest E prv₀ x ν (chainOracle H) (SPBCS.outs ρX)) p r

@@ -55,19 +55,20 @@ def groupedNums (fs : List Fact) (d : ℕ) (E' : Expr) (G : GroupedMod) (u : Mac
     | _, _, _, _, _ => none
   | _ => none
 
-/-- **`groupedMod rows ivs`** for predicate `pid` of body `body`, at rank `self`. -/
+/-- **`groupedMod rows ivs`** for predicate `pid` of body `body`, at rank `self`; the units'
+weights at the key form and key `unitsKey?` selects. -/
 def groupedFact (ctx : DerivCtx) (self pid : ℕ) (body : PredBody) (fs : List Fact)
     (rows ivs : List ℕ) : Option Fact :=
   match body with
   | .mod d q E E' real =>
     match real.grouped, macUnits? E with
     | some G, some u =>
-      match G.accumulators with
-      | some (.leaf acc) =>
+      match G.accumulators, ir.unitsKey? pid u.weights with
+      | some (.leaf acc), some (k, key) =>
         match groupedNums fs d E' G u real (ivs.drop G.groups.length) with
         | some (Rb, Nd, N, lob, hib, lo', hi') =>
           if 0 < q ∧ 2 < ir.charOf (ir.domainField d) ∧
-              ir.macUnitsOkB d u G = true ∧
+              ir.macUnitsOkB d k key u G = true ∧
               ir.residuesB d q u G acc = true ∧ ir.finalQuotB d q E' u G real = true ∧
               ir.groupRowsB ctx self d u G acc fs rows ivs = true ∧
               ir.exprLen E ≤ ir.exprLen real.quotExpr ∧
@@ -78,7 +79,7 @@ def groupedFact (ctx : DerivCtx) (self pid : ℕ) (body : PredBody) (fs : List F
             some (.holds pid)
           else none
         | none => none
-      | _ => none
+      | _, _ => none
     | _, _ => none
   | _ => none
 

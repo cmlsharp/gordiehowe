@@ -33,6 +33,7 @@
 
 #include "gordiehowe/examples/falcon/falcon_native_fixture.h"
 #include "gordiehowe/examples/shared/ligero_testing.h"
+#include "gordiehowe/examples/shared/v2_stage_profiles.h"
 
 namespace proofs::gordiehowe::examples::falcon::native {
 namespace {
@@ -370,9 +371,8 @@ TYPED_TEST_P(FalconNative, MalformedKeyFailsVerification) {
 // MAC's H part is an affine realization part of the cross-field equality
 // of degree nch in its key; the tail and its quotient ranges are parts of
 // the realization; the norm's ranges are the source program's.
-TYPED_TEST_P(FalconNative, ProgramExport) {
-  using P = typename TypeParam::Profile;
-  using S = typename TypeParam::Set;
+template <class P, class S>
+void expect_program_export() {
   const Env<P> env;
   FalconNativeSystem<P, S> t(env, 32);
   const auto c = t.compile();
@@ -399,7 +399,12 @@ TYPED_TEST_P(FalconNative, ProgramExport) {
   EXPECT_EQ(h->target, ".affine");
   ASSERT_EQ(h->degree.size(), 1u);
   EXPECT_EQ(p.challenges.at(h->degree[0].first).first, "mac.beta");
-  EXPECT_GT(h->degree[0].second, 1u);
+  // The key's degree in the MAC's H predicate: the chunks' count under the
+  // powers of one key, 1 under independent keys (the V2 formats' key form).
+  if (P::kFormat.independent_mac_keys)
+    EXPECT_EQ(h->degree[0].second, 1u);
+  else
+    EXPECT_GT(h->degree[0].second, 1u);
   ASSERT_NE(pred("mac"), nullptr);
   EXPECT_EQ(p.predicates.at(pred("mac")->owner).name, "mac.equal");
   ASSERT_NE(pred("mac.final.q"), nullptr);
@@ -444,7 +449,7 @@ TYPED_TEST_P(FalconNative, ProgramExport) {
   }
   // The LogUp circuits are written as table groups, never by name.
   EXPECT_EQ(p.text.find("range.lookup:"), std::string::npos);
-  EXPECT_NE(p.text.find(".realization (.logup 0 0)"), std::string::npos);
+  EXPECT_NE(p.text.find(".realization (.logup 0 0 none)"), std::string::npos);
   size_t late = 0;
   for (const auto &v : p.values) late += v.kind == "late";
   EXPECT_EQ(late, p.messages.size());
@@ -478,6 +483,56 @@ TYPED_TEST_P(FalconNative, ProgramExport) {
     }
     EXPECT_FALSE(C.predicates.empty());
   }
+}
+// At a V2 parameter set the application's own per-round target makes the
+// MAC take independent chunk keys and draws the hash-to-point's selection
+// twice (compiler/mac.h, compiler/round_target.h), both of which the
+// program describes: the program of the system the bench builds is built
+// and passes its structural checks, the frontend's named expression paths
+// among them (falcon_hash.h's shape_expr: Falcon-512's walk the selection's
+// predicate h2p.select.route), and the predicates of the gadget drawn twice
+// have the forms they have in the program of the same format at the
+// export's targets (v2_stage_profiles.h's ExportTargets), under which
+// nothing is strengthened: a second copy shares none of the first copy's
+// subexpressions anew. The program checked in full is the one at the
+// export's targets. At a published parameter set the two are one system.
+TYPED_TEST_P(FalconNative, ProgramExport) {
+  using P = typename TypeParam::Profile;
+  using S = typename TypeParam::Set;
+  using Q = typename param_sets::ExportTargets<P>::type;
+  if constexpr (!std::is_same_v<P, Q>) {
+    const Env<P> env;
+    FalconNativeSystem<P, S> t(env, 32);
+    const auto c = t.compile();
+    bool independent = false;
+    for (size_t d = 0; d < c->num_domains(); ++d)
+      for (const auto &mk : c->compiled_domain(d).plan().mac_keys)
+        independent = independent || mk.independent;
+    EXPECT_TRUE(independent);
+    EXPECT_FALSE(c->program().redraws.empty());
+    std::string why;
+    try {
+      const auto p = compiler::build_program(
+          *c, compiler::ExportMeta{std::string(S::kTag) + "-native", P::kId,
+                                   "test", "test", 32});
+      for (const auto &e : compiler::program_errors(p)) ADD_FAILURE() << e;
+      for (const auto &e : compiler::index_map_errors(p)) ADD_FAILURE() << e;
+    } catch (const std::runtime_error &e) {
+      why = e.what();
+    }
+    EXPECT_EQ(why, "");
+    std::vector<std::string> gadgets;
+    for (const auto &st : c->records().strengthened)
+      gadgets.push_back(st.gadget);
+    const Env<Q> env_q;
+    FalconNativeSystem<Q, S> tq(env_q, 32);
+    const auto cq = tq.compile();
+    EXPECT_TRUE(cq->program().redraws.empty());
+    EXPECT_GE(expect_first_copies_unchanged(cq->program(), c->program(),
+                                            gadgets),
+              1u);
+  }
+  expect_program_export<Q, S>();
 }
 
 // Both domains at list radius at the profile's target (the compiler's

@@ -150,7 +150,11 @@ variable [NeZero n]
 variable (B PS adm) in
 /-- **The strongly relayed forger** of an adversary of BKM06 Definition 7 at the users' public keys
 `pks`: the adversary relayed by `strongRelay pks i₁` answering `Q` requests, an adversary of the
-sum of the multi-user challenger and a proof challenger. At most `t + Q · qPub` queries. -/
+sum of the multi-user challenger and a proof challenger. At most `t + Q · qPub` queries.
+
+Running time: `A`'s adversary on `pks` relayed by `strongRelay pks i₁` answering `Q` requests
+(`QueryBoundedAdversary.relay`): at most `t + Q · qPub` queries. The bound `t + Q * B.qPub` is the
+result type's. The local computation is argued here, not proved in Lean. -/
 noncomputable def strongForger
     (A : UnforgeAdversary (ofBase B PS adm) n (SideOracle.none _) (OracleView.queriesOnly X Y) t)
     (pks : Fin n → B.PK) (i₁ : Fin n) (Q : ℕ) :

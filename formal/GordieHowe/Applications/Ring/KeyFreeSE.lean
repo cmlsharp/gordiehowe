@@ -3,6 +3,7 @@
 
 module
 
+public import GordieHowe.Model.NARG.Argument
 public import GordieHowe.Applications.Ring.KeyFreeMain
 public import GordieHowe.Applications.Ring.RingInsider
 public import GordieHowe.Applications.Ring.RingForgerZK
@@ -16,9 +17,10 @@ The simulation-extraction step of the key-free unforgeability route
 (`GordieHowe/Applications/Ring/KeyFreeMain.lean`), with the claim's statement the adversary's
 explicit statement: an adversary `A` with output `(o, x₀)` against the simulated main challenger
 `kfMainSim` (the multi-user challenger without messages and the simulated proof challenger) is an
-adversary of the spBCS simulation-extraction game (`SPBCS.winTestProb`), whose claim is `x₀` with
+adversary of the simulation-extraction game of an argument's claim check
+(`NARG.ClaimCheck.winTestProb`), whose claim is `x₀` with
 the proof `prf o`; a fresh accepted claim is extracted
-(`weak_online_simulation_extractability_qrom`), and the extraction run is that of the table form
+(`NARG.QROM.SimulationSoundExtractableFresh`), and the extraction run is that of the table form
 of `A` with the table of multi-user replies `keyReplyNone keys`.
 
 The relay `seTwoKF` sends each request `r` as the tagged statement `(stmtOf r, r)`: a multi-user
@@ -26,12 +28,11 @@ request as its dummy proof query's statement, a proof query as its statement whe
 in the relation and as the dummy statement `dummyS` otherwise; the relay reads the witness and
 answers a proof query outside the relation by `none`, as the proof challenger does, and a
 public-key request by the public key itself; the corruptions are its only outer requests. The
-simulator of the simulation-extraction game is inert on dummy statements (`inertOnDummy`), which
-are outside the relation (`DummyStmts`).
+simulator of the simulation-extraction game aborts on dummy statements (`NARG.Simulator.abortOn`),
+which are outside the relation (`DummyStmts`).
 
-- `stmtOf`, `seTwoKF`, `seTwoKF_route_injective`, `seTwoKF_outer_eq`, `inertOnDummy`,
-  `DummyStmts`.
-- `relays_kfMainSim_se`: `kfMainSim` relays the simulation-extraction challenger of the inert
+- `stmtOf`, `seTwoKF`, `seTwoKF_route_injective`, `seTwoKF_outer_eq`, `DummyStmts`.
+- `relays_kfMainSim_se`: `kfMainSim` relays the simulation-extraction challenger of the aborting
   simulator by `seTwoKF` at the outer replies `keyReplyNone keys`.
 - `relayList_seTwoKF`, `stmtOf_ne`: the relayed statements, and their freshness from the dummy
   statements' disjointness and the freshness of the proof queries in the relation.
@@ -41,12 +42,12 @@ are outside the relation (`DummyStmts`).
 - `claimOfOutX`, `seAlgKF`, `WinsKF`, `okAtKF`: the claim of an output, the
   simulation-extraction adversary, the key-free win and the query-free test.
 - `seAlgKFS`, `seAlgKF_toShape`: the shape of `seAlgKF`.
-- `accepts_of_acceptedKF`, `winTestProb_mapOut'`.
+- `winTestProb_mapOut'`.
 - `sim_le_winTestProbKF`: the simulated key-free game, averaged over the oracle, is at most the
   simulation-extraction game of `seAlgKF` with the test `okAtKF`.
-- `simAssignsAtKeys_inertOnDummy`, `seAdversaryKF`, `forgerWinsKF`, `extractFreshTestProb_le_KF`.
+- `seAdversaryKF`, `forgerWinsKF`, `extractFreshTestProb_le_KF`.
 - `winTestProb_le_forgerWinsKF`: simulation extraction, the simulation-extraction game at most the
-  forger's win in the extraction run plus `simExtractionError`.
+  forger's win in the extraction run plus the simulation-extraction error.
 - `simProb_extAdv_seAlgKF_eq`: the forger's win as an extraction run of the table form.
 -/
 
@@ -56,7 +57,7 @@ open Quantum Signature QROM
 
 namespace RingSignature.KeyFree
 
-/-! ### The simulation-extraction relay and the simulator inert on dummy statements -/
+/-! ### The simulation-extraction relay and the simulator aborting on dummy statements -/
 
 section Relay
 
@@ -119,21 +120,6 @@ theorem seTwoKF_outer_eq (pks : Fin n → B.PK) {Q c : ℕ} {r} {q : MURequest (
     · simp [seTwoKF, hc] at h
   · simp [seTwoKF] at h
 
-/-- **The simulator answering `p₀` on dummy statements**: on a statement `s` with `isDummy s` it
-returns `p₀` without queries or assignments; on every other statement it runs `S`.
-
-Running time: that of `S`, plus one evaluation of `isDummy`. This running time is argued here, not
-proved in Lean. -/
-def inertOnDummy {X Y St : Type} (isDummy : St → Bool) (S : NARG.Simulator X Y St Proof SC)
-    (p₀ : Proof) : NARG.Simulator X Y St Proof SC where
-  prog s c := if isDummy s then .pure ⟨p₀, []⟩ else S.prog s c
-  coins_nonempty := S.coins_nonempty
-  q := S.q
-  prog_queries s c H := by
-    split_ifs
-    · simp
-    · exact S.prog_queries s c H
-
 /-- **The hypotheses on the dummy statements**: `dummyS` and the statements of the dummy proof
 queries of multi-user requests are dummy statements, and no dummy statement is in the relation. -/
 structure DummyStmts (isDummy : X₀ → Bool) : Prop where
@@ -149,12 +135,12 @@ variable [Fintype SC] [DecidableEq SC] {isDummy : X₀ → Bool}
 omit [Fintype T.PK] [DecidableEq T.PK] [Fintype T.BSig] [DecidableEq T.BSig]
   [Fintype T.KeyCoins] [DecidableEq T.KeyCoins] in
 /-- **The simulated main challenger relays the simulation-extraction challenger** of the simulator
-inert on dummy statements, by the relay `seTwoKF` at the public keys of `keys` and the outer
+aborting on dummy statements, by the relay `seTwoKF` at the public keys of `keys` and the outer
 replies `keyReplyNone keys`: a public-key request is answered by the relay and a corruption by
 `keyReplyNone`, as `keyReplyNone` answers both, while the simulator answers its dummy statement
-inertly; a proof query in the relation is simulated on its statement with the coins of its global
-count in both; a proof query outside the relation gets `none` from the proof challenger, and the
-inert simulator's reply on `dummyS` is replaced by `none`. -/
+without queries; a proof query in the relation is simulated on its statement with the coins of its
+global count in both; a proof query outside the relation gets `none` from the proof challenger, and the
+aborting simulator's reply on `dummyS` is replaced by `none`. -/
 theorem relays_kfMainSim_se (hd : DummyStmts B rel enc dummyS stmtX isDummy)
     (S : NARG.Simulator X Y X₀ Proof SC) (p₀ : Proof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
     (c₁ : (muNone (X := X) (Y := Y) B keys Q).Coins)
@@ -162,7 +148,7 @@ theorem relays_kfMainSim_se (hd : DummyStmts B rel enc dummyS stmtX isDummy)
     ((seTwoKF (Proof := Proof) B rel enc dummyS (B.pk ∘ keys) Q).atC
         fun _ => keyReplyNone B keys).RelaysChallenger
       (kfMainSim B rel (S.comap stmtX) enc keys Q) (c₁, c₂)
-      (simExtChallenger ((inertOnDummy isDummy S p₀).comap (stmtX ∘ Prod.fst)) Q) c₂ where
+      (simExtChallenger ((S.abortOn isDummy p₀).comap (stmtX ∘ Prod.fst)) Q) c₂ where
   Q_eq := rfl
   run_eq hist hist' x G hreq hlen := by
     change hist.length < Q at hlen
@@ -176,7 +162,7 @@ theorem relays_kfMainSim_se (hd : DummyStmts B rel enc dummyS stmtX isDummy)
       simp only [kfMainSim, Challenger.sumDummy, OracleProg.run_mapOutput,
         respond_muChallenger_none B keys Q _ _ _ _ hl, TwoRelay.atC, seTwoKF, hlen,
         ↓reduceIte, simExtChallenger, simExtRespond, hQ', ↓reduceDIte, NARG.Simulator.comap,
-        inertOnDummy, stmtOf, Function.comp_apply, hd.inl]
+        NARG.Simulator.abortOn, stmtOf, Function.comp_apply, hd.inl]
       rcases m with i | ⟨i, sm⟩ | i
       · rfl
       · exact sm.elim
@@ -188,12 +174,12 @@ theorem relays_kfMainSim_se (hd : DummyStmts B rel enc dummyS stmtX isDummy)
           exact hd.not_rel _ (by simpa using h) _ hr
         simp only [kfMainSim, Challenger.sumDummy, OracleProg.run_mapOutput, simChallenger,
           hdl, hlen, ↓reduceDIte, hr, ↓reduceIte, TwoRelay.atC, seTwoKF, simExtChallenger,
-          simExtRespond, hQ', NARG.Simulator.comap, inertOnDummy, stmtOf, Function.comp_apply,
+          simExtRespond, hQ', NARG.Simulator.comap, NARG.Simulator.abortOn, stmtOf, Function.comp_apply,
           hnd, hi,
           Bool.false_eq_true, OracleProg.run_bind, OracleProg.run_pure]
       · simp only [kfMainSim, Challenger.sumDummy, OracleProg.run_mapOutput, simChallenger,
           hdl, hlen, ↓reduceDIte, hr, ↓reduceIte, TwoRelay.atC, seTwoKF, simExtChallenger,
-          simExtRespond, hQ', NARG.Simulator.comap, inertOnDummy, stmtOf, Function.comp_apply,
+          simExtRespond, hQ', NARG.Simulator.comap, NARG.Simulator.abortOn, stmtOf, Function.comp_apply,
           hd.dummyS,
           OracleProg.run_bind, OracleProg.run_pure]
         rfl
@@ -241,7 +227,7 @@ variable [Fintype X] [DecidableEq X] [Fintype Y] [DecidableEq Y] [Nonempty X] [A
   [Inhabited R] [Fintype Proof] [DecidableEq Proof] [DecidableEq Xb] [DecidableEq Yb] {O : Type}
 
 /-- **The adversary against the simulated main challenger is the adversary absorbed through the
-simulation-extraction relay against the simulation-extraction challenger** of the simulator inert
+simulation-extraction relay against the simulation-extraction challenger** of the simulator aborting
 on dummy statements (`relays_kfMainSim_se`, `AdaptiveIAlg.outLaw_absorb`), on every event of the
 adversary's registers, its logs, the relayed logs, the proof part's coins and the final oracle. -/
 theorem outLaw_kfMainSim_se (hd : DummyStmts B rel enc dummyS stmtX isDummy)
@@ -261,17 +247,17 @@ theorem outLaw_kfMainSim_se (hd : DummyStmts B rel enc dummyS stmtX isDummy)
           v.chal.coins.2 (H.reprogram (A.toKindAlg.postAss _ v.chal))} =
       (((A.absorb ((seTwoKF (Proof := Proof) B rel enc dummyS (B.pk ∘ keys) Q).atC
           fun _ => keyReplyNone B keys)).toKindAlg.composeBothOut
-          (simExtChallenger ((inertOnDummy isDummy S p₀).comap (stmtX ∘ Prod.fst)) Q) id).outLaw
+          (simExtChallenger ((S.abortOn isDummy p₀).comap (stmtX ∘ Prod.fst)) Q) id).outLaw
           H).toOuterMeasure
         {o | ∃ v ∈ o, P (A.absorbedAdv ((seTwoKF (Proof := Proof) B rel enc dummyS
           (B.pk ∘ keys) Q).atC
             fun _ => keyReplyNone B keys) v.adv) v.adv.1.1.1.logs v.chal.logs v.chal.coins
           (H.reprogram ((A.absorb ((seTwoKF (Proof := Proof) B rel enc dummyS (B.pk ∘ keys) Q).atC
             fun _ => keyReplyNone B keys)).toKindAlg.postAss
-              (simExtChallenger ((inertOnDummy isDummy S p₀).comap (stmtX ∘ Prod.fst)) Q)
+              (simExtChallenger ((S.abortOn isDummy p₀).comap (stmtX ∘ Prod.fst)) Q)
                 v.chal))} := by
   rw [A.outLaw_absorb (C := kfMainSim B rel (S.comap stmtX) enc keys Q)
-    (C' := simExtChallenger ((inertOnDummy isDummy S p₀).comap (stmtX ∘ Prod.fst)) Q)
+    (C' := simExtChallenger ((S.abortOn isDummy p₀).comap (stmtX ∘ Prod.fst)) Q)
     (muNone (X := X) (Y := Y) B keys Q).coins
     (fun _ => (seTwoKF (Proof := Proof) B rel enc dummyS (B.pk ∘ keys) Q).atC
       fun _ => keyReplyNone B keys)
@@ -317,34 +303,31 @@ end Relay
 
 /-! ### The simulation-extraction adversary and the simulated game -/
 
-section SPBCS
+section Argument
 
-open GordieHowe.SPBCS IOP SPTerm RingSignature.Insider
+open RingSignature.Insider
+open NARG (Claim)
 
-variable {k kN kS L e N n t : ℕ} {Xb Yb : Type} [DecidableEq Xb] [DecidableEq Yb]
+variable {m k e N n t : ℕ} {Xb Yb : Type} [DecidableEq Xb] [DecidableEq Yb]
   {T : Signature.SchemeTypes} {RMsg : Type} [Fintype T.PK] [DecidableEq T.PK]
   [Fintype T.BSig] [DecidableEq T.BSig]
   [Fintype T.KeyCoins] [DecidableEq T.KeyCoins]
   {B : BaseSigner Xb Yb N T RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ : Type} {M : SPBCS Mg P X₀ k kN kS L e} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x} (hb : M.FormatBounds Qs b b)
+  {Qy X₀ Inp Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof]
+  {Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins} (hcov : Ar.CheckCovers)
   {Stmt Wit SC R Frg : Type} [Fintype Stmt] [DecidableEq Stmt] [Inhabited Stmt]
   [Fintype R] [DecidableEq R] [Inhabited R] [Fintype SC] [DecidableEq SC]
   {rel : Stmt → Wit → Prop} [DecidableRel rel]
   {enc : MURequest (SignOracle.none B.core) n ⊕ R → ProofQuery Stmt Wit} {dummyS : Stmt}
-  {isDummy : X₀ → Bool} [Inhabited M.NIProof]
+  {isDummy : X₀ → Bool} [Inhabited Pf]
 
-local notation "Xq" => Bits (queryBits k kN kS L)
+local notation "Xq" => Bits m
 
 local notation "MUR" => MURequest (SignOracle.none B.core) n
 
 /-- **The claim of an output** `(o, x₀)`: the adversary's explicit statement `x₀` with the proof
 `prf o`, the default proof when `o` has none. -/
-def claimOfOutX (prf : Frg → Option M.NIProof) (p : Frg × X₀) : Claim X₀ M.NIProof :=
+def claimOfOutX (prf : Frg → Option Pf) (p : Frg × X₀) : Claim X₀ Pf :=
   ⟨p.2, (prf p.1).getD default⟩
 
 /-- **The adversary of the simulation-extraction step** at the key coins `keys`: the adversary
@@ -354,22 +337,23 @@ once at initialization), its output read as a claim (`claimOfOutX`, the claim's 
 adversary's explicit statement).
 
 Running time: that of `AdaptiveIAlg.absorbTab` (its paragraph) at the relay `seTwoKF` and the table
-`keyReplyNone keys`, plus one evaluation of `prf` on the output. This running time is argued here,
-not proved in Lean. -/
-abbrev seAlgKF (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀)) :=
-  (A.absorbTab (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+`keyReplyNone keys`, plus one evaluation of `prf` on the output. Its query count is its shape's
+(`seAlgKF_toShape`: `AlgShape.absorbTabS` keeps the width, the budget and the post batches). The
+local computation is argued here, not proved in Lean. -/
+abbrev seAlgKF (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀)) :=
+  (A.absorbTab (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
     (fun _ => keyReplyNone B keys)).mapOut (claimOfOutX prf)
 
 /-- **The shape of the simulation-extraction adversary** (`seAlgKF`) of an adversary of shape
 `s`: the shape of the adversary absorbed with the table of the multi-user replies
 (`AlgShape.absorbTabS`). -/
-@[reducible] def seAlgKFS (s : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)) :
-    AlgShape Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) :=
+@[reducible] def seAlgKFS (s : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)) :
+    AlgShape Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) :=
   s.absorbTabS MUR (MUResponse B.core)
 
-theorem seAlgKF_toShape (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀)) :
+theorem seAlgKF_toShape (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀)) :
     (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q A).toShape =
       seAlgKFS (Stmt := Stmt) A.toShape :=
   rfl
@@ -377,82 +361,68 @@ theorem seAlgKF_toShape (prf : Frg → Option M.NIProof) (keys : Fin n → B.Key
 /-- **The win of the key-free route** at the output `p = (o, x₀)`, the logged requests `rs` and
 the oracle `G` (read as bytes): `x₀` passes the check, the compiled verifier accepts the claim of
 `x₀` with the proof of `o`, and the output is fresh (`freshX`) at the first `Q` requests. -/
-def WinsKF (prf : Frg → Option M.NIProof) (checkX : X₀ → Frg → Bool)
+def WinsKF (prf : Frg → Option Pf) (checkX : X₀ → Frg → Bool)
     (freshX : Frg × X₀ → List (MUR ⊕ R) → Prop) (Q : ℕ) (p : Frg × X₀) (rs : List (MUR ⊕ R))
     (G : Xq → Out k e) : Prop :=
-  checkX p.2 p.1 = true ∧ (∃ π ∈ prf p.1, (M.qVerifier Qs b b).Accepted G ⟨p.2, π⟩) ∧
+  checkX p.2 p.1 = true ∧ (∃ π ∈ prf p.1, Ar.verifier.Accepted G ⟨p.2, π⟩) ∧
     freshX p (rs.take Q)
 
 /-- **The test of the simulation-extraction step**: the output carries a proof, its statement
 passes the check, and it is fresh at the first `Q` logged requests. -/
-def okAtKF (prf : Frg → Option M.NIProof) (checkX : X₀ → Frg → Bool)
+def okAtKF (prf : Frg → Option Pf) (checkX : X₀ → Frg → Bool)
     (freshX : Frg × X₀ → List (MUR ⊕ R) → Prop) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀))
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀))
     (w : (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q A).W) :
     Prop :=
   (prf (A.out w.1.work).1).isSome ∧ checkX (A.out w.1.work).2 (A.out w.1.work).1 = true ∧
     freshX (A.out w.1.work) ((Quantum.requests w.1.logs).take Q)
 
-omit [Inhabited M.NIProof] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-include hb in
-/-- **The compiled verifier at its query budget accepts only claims that the spBCS verifier
-accepts** under the oracle read through `outEquiv` and `Query.toBits` (`chainOracle`), for format
-bounds `b` (`RingSignature.Insider.accepts_of_accepted` without the ring context). -/
-theorem accepts_of_acceptedKF {G : Xq → XOut k e} {c : Claim X₀ M.NIProof}
-    (h : (M.qVerifier Qs b b).Accepted (outEquiv k e ∘ G) c) :
-    M.Accepts (chainOracle G) c.stmt c.proof (Qs c.stmt) := by
-  refine (NARG.Verifier.ofOracle_accepted_iff (fun h₁ h₂ c hag hv => ?_)).1 h
-  refine M.accepts_of_agree Qs (fun _ _ _ hv => queries_length_le_of_formatBounds hb hv)
-    (fun i => ?_) hv
-  have := hag i
-  rwa [QROM.Expansion.queries_map] at this
-
-omit [Inhabited M.NIProof] in
+omit [Inhabited Pf] in
 /-- **The simulation-extraction game of an adversary with its output read through a map**,
 through the composition of the adversary before the readout. -/
 theorem winTestProb_mapOut' {X' O : Type} [Fintype X'] [DecidableEq X']
-    {shA : AlgShape Xq (XOut k e) X' (M.Response b)} (A : AdaptiveIAlg shA O) (f : O → Claim X₀ M.NIProof)
+    {shA : AlgShape Xq (XOut k e) X' (Option Proof)} (A : AdaptiveIAlg shA O) (f : O → Claim X₀ Pf)
     {SC' : Type} [Fintype SC'] [DecidableEq SC']
-    (Psim : NARG.Simulator Xq (XOut k e) X' (M.Response b) SC') (Q : ℕ) (fx : X' → X₀)
+    (Psim : NARG.Simulator Xq (XOut k e) X' (Option Proof) SC') (Q : ℕ) (fx : X' → X₀)
     (ok : (A.mapOut f).W → Prop) :
-    winTestProb Qs (A.mapOut f) Psim Q fx ok =
+    Ar.check.winTestProb Ar.enc (A.mapOut f) Psim Q fx ok =
       ((A.toKindAlg.composeBothOut (simExtChallenger Psim Q) id).realLaw
           (outEquiv k e)).toOuterMeasure
         {p | ∃ v, p.out = some v ∧
-          SPBCS.Wins (A.mapOut f).toTPKindAlg Psim Q Qs fx ((outEquiv k e).symm ∘ p.oracle) v ∧
-          ok (SPBCS.advWorkspace (A.mapOut f).toTPKindAlg Psim Q v).1} :=
+          NARG.ClaimCheck.Wins Ar.check Ar.enc (A.mapOut f).toTPKindAlg Psim Q fx ((outEquiv k e).symm ∘ p.oracle) v ∧
+          ok (NARG.QROM.advWorkspace (A.mapOut f).toTPKindAlg Psim Q v).1} :=
   rfl
 
-include hb in
+include hcov in
 /-- **The simulated key-free game is at most the simulation-extraction game with the test
 `okAtKF`** at the key coins `keys` (the key-free route's simulation-extraction step): the
 adversary against the simulated main challenger is its absorption through `seTwoKF` against the
-simulation-extraction challenger of the simulator inert on dummy statements
+simulation-extraction challenger of the simulator aborting on dummy statements
 (`outLaw_kfMainSim_se`, `outLaw_seTwoKF_absorbTab`); a win is a fresh statement of the
 simulation-extraction game (`stmtOf_ne`: dummy statements differ from a checked statement, and
 `freshX` separates the proof queries in the relation), accepted under the final oracle, whose
 statement is the adversary's explicit statement. -/
-theorem sim_le_winTestProbKF (prf : Frg → Option M.NIProof) (checkX : X₀ → Frg → Bool)
+theorem sim_le_winTestProbKF (prf : Frg → Option Pf) (checkX : X₀ → Frg → Bool)
     (freshX : Frg × X₀ → List (MUR ⊕ R) → Prop) (stmtX : Stmt → X₀)
     (hd : DummyStmts B rel enc dummyS stmtX isDummy)
     (hdisj : ∀ x, isDummy x = true → ∀ p : Frg × X₀, checkX p.2 p.1 = true → x ≠ p.2)
     (hfresh : ∀ p rs, freshX p rs → ∀ q, .inr q ∈ rs → rel (enc (.inr q)).stmt (enc (.inr q)).wit →
       stmtX (enc (.inr q)).stmt ≠ p.2)
-    (S : NARG.Simulator Xq (XOut k e) X₀ (M.Response b) SC) (p₀ : M.Response b)
+    (S : NARG.Simulator Xq (XOut k e) X₀ (Option Proof) SC) (p₀ : Option Proof)
     (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀)) :
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀)) :
     ∑' H, PMF.uniformOfFintype (Xq → XOut k e) H *
         ((A.toKindAlg.composeBothOut (kfMainSim B rel (S.comap stmtX) enc keys Q) id).outLaw
           H).toOuterMeasure
-        {o | ∃ v ∈ o, WinsKF (Qs := Qs) (b := b) prf checkX freshX Q (A.out v.adv.workspace.1)
+        {o | ∃ v ∈ o, WinsKF (Ar := Ar) prf checkX freshX Q (A.out v.adv.workspace.1)
           (Quantum.requests v.chal.logs) (outEquiv k e ∘ H.reprogram
             (A.toKindAlg.postAss (kfMainSim B rel (S.comap stmtX) enc keys Q) v.chal))} ≤
-      winTestProb Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A)
-        ((inertOnDummy isDummy S p₀).comap (stmtX ∘ Prod.fst)) Q (stmtX ∘ Prod.fst)
+      Ar.check.winTestProb Ar.enc (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A)
+        ((S.abortOn isDummy p₀).comap (stmtX ∘ Prod.fst)) Q (stmtX ∘ Prod.fst)
         (okAtKF (rel := rel) (enc := enc) (dummyS := dummyS) prf checkX freshX keys Q A) := by
   have hstep := fun H => outLaw_kfMainSim_se B rel enc dummyS stmtX hd S p₀ keys Q A H
     (fun adv lg mlg _ G =>
-      WinsKF (Qs := Qs) (b := b) prf checkX freshX Q (A.out adv.workspace.1) (Quantum.requests lg)
+      WinsKF (Ar := Ar) prf checkX freshX Q (A.out adv.workspace.1) (Quantum.requests lg)
         (outEquiv k e ∘ G) ∧
       ∀ x' ∈ (Quantum.requests mlg).take Q, stmtX x'.1 ≠ (A.out adv.workspace.1).2)
   refine (tsum_congr fun H => congrArg (_ * ·) (Eq.trans ?_ (hstep H))).trans_le ?_
@@ -469,13 +439,14 @@ theorem sim_le_winTestProbKF (prf : Frg → Option M.NIProof) (checkX : X₀ →
   unfold seAlgKF
   erw [winTestProb_mapOut']
   refine le_of_le_of_eq ?_ (Alg.toOuterMeasure_realLaw_eq_tsum _ (outEquiv k e)
-    fun v G => SPBCS.Wins (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
-        A).toTPKindAlg ((inertOnDummy isDummy S p₀).comap (stmtX ∘ Prod.fst)) Q Qs
+    fun v G => NARG.ClaimCheck.Wins Ar.check Ar.enc (seAlgKF (rel := rel) (enc := enc)
+        (dummyS := dummyS) prf keys Q A).toTPKindAlg
+        ((S.abortOn isDummy p₀).comap (stmtX ∘ Prod.fst)) Q
         (stmtX ∘ Prod.fst)
         ((outEquiv k e).symm ∘ G) v ∧
       okAtKF (rel := rel) (enc := enc) (dummyS := dummyS) prf checkX freshX keys Q A
-        (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
-          A).toTPKindAlg ((inertOnDummy isDummy S p₀).comap (stmtX ∘ Prod.fst)) Q v).1).symm
+        (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+          A).toTPKindAlg ((S.abortOn isDummy p₀).comap (stmtX ∘ Prod.fst)) Q v).1).symm
   refine ENNReal.tsum_le_tsum fun H =>
     mul_le_mul_of_nonneg_left (MeasureTheory.measure_mono ?_) zero_le
   rintro o ⟨v, hv, hw, hf⟩
@@ -488,41 +459,31 @@ theorem sim_le_winTestProbKF (prf : Frg → Option M.NIProof) (checkX : X₀ →
   refine ⟨⟨fun x' hx' => ?_, ?_⟩, Option.isSome_iff_exists.2 ⟨π, Option.mem_def.1 hπ⟩, hck, hfr⟩
   · have hq := KindAlg.map_request_history_stateAt (seAlgKF (rel := rel) (enc := enc)
       (dummyS := dummyS) prf keys Q A).toTPKindAlg
-      (simExtChallenger ((inertOnDummy isDummy S p₀).comap (stmtX ∘ Prod.fst)) Q) v.chal
+      (simExtChallenger ((S.abortOn isDummy p₀).comap (stmtX ∘ Prod.fst)) Q) v.chal
       (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A).toTPKindAlg.slots
-    unfold SPBCS.queried at hx'
+    unfold NARG.QROM.queried at hx'
     rw [hq] at hx'
     exact hf x' hx'
-  · have h := accepts_of_acceptedKF hb hacc
-    change M.Accepts _ (claimOfOutX prf _).stmt (claimOfOutX prf _).proof _
-    have hg : ∀ o : Option M.NIProof, o = some π → o.getD default = π :=
+  · have h := hcov _ _ hacc
+    change Ar.check.accepts _ (claimOfOutX prf _).stmt (claimOfOutX prf _).proof
+    have hg : ∀ o : Option Pf, o = some π → o.getD default = π :=
       fun o ho => by rw [ho, Option.getD_some]
     rw [← hg _ hπ] at h
     exact h
 
 /-! ### Simulation extraction -/
 
-omit [Inhabited M.NIProof] [∀ j i, Nonempty ((P j).Challenge i)]
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **The simulator inert on dummy statements assigns only at the keys of its chain inputs** when
-the simulator does. -/
-theorem simAssignsAtKeys_inertOnDummy {C : Type} (isDummy : X₀ → Bool)
-    (Sim : NARG.Simulator Xq (XOut k e) X₀ (M.Response b) (SaltedCoins (FiatShamirSalt kS) C))
-    (p₀ : M.Response b) (hA : M.SimAssignsAtKeys b Sim id) :
-    M.SimAssignsAtKeys b (inertOnDummy isDummy Sim p₀) id := by
-  intro r c G qa hqa
-  simp only [inertOnDummy] at hqa ⊢
-  split_ifs at hqa ⊢ with h
-  · exact nomatch hqa
-  · exact hA r c G qa hqa
-
 /-- **The query-bounded adversary of the simulation-extraction step** at the key coins `keys`:
-`seAlgKF` on each auxiliary value of the `t`-query adversary `A'`. -/
-noncomputable def seAdversaryKF (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins)
+`seAlgKF` on each auxiliary value of the `t`-query adversary `A'`.
+
+Running time: at each auxiliary value that of `seAlgKF` (its paragraph) on the algorithm of `A'`;
+`A'`'s at most `t` queries. The bound `t` is the result type's (`QBSimExtractionAdversary`). The
+local computation is argued here, not proved in Lean. -/
+def seAdversaryKF (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins)
     (Q : ℕ)
-    (A' : QueryBoundedAdversary Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) (Frg × X₀)
+    (A' : QueryBoundedAdversary Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) (Frg × X₀)
       t) :
-    M.QBSimExtractionAdversary b (Stmt × (MUR ⊕ R)) t where
+    QueryBoundedAdversary Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) (Claim X₀ Pf) t where
   Aux := A'.Aux
   aux := A'.aux
   sh a := seAlgKFS (Stmt := Stmt) (A'.sh a)
@@ -531,56 +492,55 @@ noncomputable def seAdversaryKF (prf : Frg → Option M.NIProof) (keys : Fin n �
     (AdaptiveIAlg.absorbTab_tracePreserving _ _ (A'.tracePreserving a) _) _
   withinBudget a := AdaptiveIAlg.mapOut_withinBudget
     (AdaptiveIAlg.absorbTab_withinBudget (A'.alg a)
-      (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) (b :=
+      (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) (b :=
         fun _ => keyReplyNone B keys)
       (fun lg j _ q _ _ => AdaptiveIAlg.tabAt_outerCount_const _ _ _ lg j q)
       (fun _ _ _ h => congrArg Prod.snd h) (A'.withinBudget a)) _
   queries_le a := A'.queries_le a
 
 /-- The shape of `seAdversaryKF` at `a` is `seAlgKFS` of `A'`'s shape. -/
-@[simp] theorem seAdversaryKF_sh (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    (A' : QueryBoundedAdversary Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) (Frg × X₀)
+@[simp] theorem seAdversaryKF_sh (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    (A' : QueryBoundedAdversary Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) (Frg × X₀)
       t) (a : A'.Aux) :
     (seAdversaryKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A').sh a =
       seAlgKFS (Stmt := Stmt) (A'.sh a) :=
   rfl
 
 /-- **The forger's win in one extraction run** of the simulation-extraction step, on the measured
-registers `c` and the database `D`: some witness the database extractor `Ext` returns for the
+registers `c` and the database `D`: some witness the database extractor `ext` returns for the
 adversary's explicit statement `x₀`, read through `wit`, satisfies the goal `Goal` at the output
 and the first `Q` logged requests. -/
 def forgerWinsKF [DecidableEq X₀] {SC' WitK W : Type} [Fintype SC'] [DecidableEq SC']
-    (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀))
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → W)
+    (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀))
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
+    (ext : X₀ → DB Xq (Out k e) → Multiset WitK) (wit : X₀ → WitK → W)
     (Goal : Frg × X₀ → List (MUR ⊕ R) → W → Prop)
-    (c : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A) Psim Q)
+    (c : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A) Psim Q)
     (D : DB Xq (Out k e)) : Prop :=
-  ∃ w ∈ M.dbExtractBits Ext (A.out (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc)
+  ∃ w ∈ ext (A.out (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc)
       (dummyS := dummyS) prf keys Q A).toTPKindAlg Psim Q c).1.1.work).2 D,
-    Goal (A.out (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf
+    Goal (A.out (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf
         keys Q A).toTPKindAlg Psim Q c).1.1.work)
-      ((Quantum.requests (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc)
+      ((Quantum.requests (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc)
         (dummyS := dummyS) prf keys Q A).toTPKindAlg Psim Q c).1.1.logs).take Q)
-      (wit (A.out (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf
+      (wit (A.out (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf
         keys Q A).toTPKindAlg Psim Q c).1.1.work).2 w)
 
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **The forger wins at a disjunction of goals exactly when it wins at one of them.** -/
 theorem forgerWinsKF_or [DecidableEq X₀] {SC' WitK W : Type} [Fintype SC'] [DecidableEq SC']
-    (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀))
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → W)
+    (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀))
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
+    (ext : X₀ → DB Xq (Out k e) → Multiset WitK) (wit : X₀ → WitK → W)
     (G₁ G₂ : Frg × X₀ → List (MUR ⊕ R) → W → Prop)
-    (c : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A) Psim Q)
+    (c : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A) Psim Q)
     (D : DB Xq (Out k e)) :
-    forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim Ext wit
+    forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim ext wit
         (fun p rs w => G₁ p rs w ∨ G₂ p rs w) c D ↔
-      forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim Ext wit G₁ c D ∨
-        forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim Ext wit G₂ c
+      forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim ext wit G₁ c D ∨
+        forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim ext wit G₂ c
           D := by
   unfold forgerWinsKF
   constructor
@@ -591,100 +551,92 @@ theorem forgerWinsKF_or [DecidableEq X₀] {SC' WitK W : Type} [Fintype SC'] [De
     · exact ⟨w, hw, Or.inl h⟩
     · exact ⟨w, hw, Or.inr h⟩
 
-omit [Inhabited M.NIProof] in
+omit [Inhabited Pf] in
 /-- **A fresh extracted witness passing the test is a win of the forger**, when a witness of the
 relation at a checked fresh output gives the goal (`hgoal`). -/
 theorem extractFreshTestProb_le_KF [DecidableEq X₀] {SC' WitK W : Type} [Fintype SC']
-    [DecidableEq SC'] [Inhabited M.NIProof] (prf : Frg → Option M.NIProof)
+    [DecidableEq SC'] [Inhabited Pf] (prf : Frg → Option Pf)
     (checkX : X₀ → Frg → Bool) (freshX : Frg × X₀ → List (MUR ⊕ R) → Prop)
     (keys : Fin n → B.KeyCoins) (Q kq : ℕ)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀))
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
-    (fx : Stmt × (MUR ⊕ R) → X₀) {relK : Set (X₀ × WitK)} (Ext : CausalExtractor P τ X₀ WitK)
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀))
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
+    (fx : Stmt × (MUR ⊕ R) → X₀) {relK : Set (X₀ × WitK)} (ext : X₀ → DB Xq (Out k e) → Multiset WitK)
     (wit : X₀ → WitK → W) (Goal : Frg × X₀ → List (MUR ⊕ R) → W → Prop)
     (hgoal : ∀ p rs w, checkX p.2 p.1 = true → freshX p rs → (p.2, w) ∈ relK →
       Goal p rs (wit p.2 w)) :
-    extractFreshTestProb Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A)
-        Psim Q kq fx relK Ext
+    NARG.ClaimCheck.extractFreshTestProb Ar.check Ar.enc (Ar.pad)
+        (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A) Psim Q kq fx
+        (NARG.ExtractsAt relK (ext))
         (okAtKF (rel := rel) (enc := enc) (dummyS := dummyS) prf checkX freshX keys Q A) ≤
       simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A) Psim Q kq)
-        (forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim Ext wit
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A) Psim Q kq)
+        (forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim ext wit
           Goal) := by
-  refine simProb_mono _ _ fun c D ⟨hx, _, hok⟩ => ?_
-  obtain ⟨w, hw, hrel⟩ := (extractsAt_dbExtractBits_iff M relK Ext).2 hx
+  refine simProb_mono _ _ fun c D ⟨⟨w, hw, hrel⟩, _, hok⟩ => ?_
   exact ⟨w, hw, hgoal _ _ _ hok.2.1 hok.2.2 hrel⟩
 
-include hb in
-/-- **Simulation extraction in the key-free route** (`weak_online_simulation_extractability_qrom`
-with a query-free test, `SPBCS.WeakOnlineSimulationExtractable.unruhSimExtraction_of_queryFreeTest`,
-and `extractFreshTestProb_le_KF`): averaged over the auxiliary input, the simulation-extraction
-game of `seAlgKF` with the test `okAtKF` is at most the forger's win in the extraction run plus
-`simExtractionError`, for a simulator `Sim` assigning only at the keys of its chain inputs, inert
-on the dummy statements. -/
-theorem winTestProb_le_forgerWinsKF [DecidableEq X₀] {C WitK W : Type} [Fintype C]
-    [DecidableEq (SaltedCoins (FiatShamirSalt kS) C)] (prf : Frg → Option M.NIProof)
+/-- **Simulation extraction in the key-free route** (simulation-sound extractability of the
+argument's claim check at the simulator `S`, `hse`, then `extractFreshTestProb_le_KF`): averaged over the
+auxiliary input, the simulation-extraction game of `seAlgKF` against `S` with the test `okAtKF` is
+at most the forger's win in the extraction run with `kq` verifier queries plus the
+simulation-extraction error `εse t Q`. -/
+theorem winTestProb_le_forgerWinsKF [DecidableEq X₀] {SC' WitK W : Type} [Fintype SC']
+    [DecidableEq SC'] (prf : Frg → Option Pf)
     (checkX : X₀ → Frg → Bool) (freshX : Frg × X₀ → List (MUR ⊕ R) → Prop)
     (stmtX : Stmt → X₀) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    (A' : QueryBoundedAdversary Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) (Frg × X₀)
+    (A' : QueryBoundedAdversary Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) (Frg × X₀)
       t)
-    (Sim : NARG.Simulator Xq (XOut k e) X₀ (M.Response b) (SaltedCoins (FiatShamirSalt kS) C))
-    (p₀ : M.Response b) (hA : M.SimAssignsAtKeys b Sim id)
-    {relK : Set (X₀ × WitK)} {Ext : CausalExtractor P τ X₀ WitK} {St : CausalStateFn P τ X₀}
-    {ε : ChIdx P τ → NNReal} (hrbr : CausalRBRKnowledgeSound relK Vr Ext St ε)
+    (S : NARG.Simulator Xq (XOut k e) X₀ (Option Proof) SC') (kq : ℕ)
+    {relK : Set (X₀ × WitK)} {ext : X₀ → DB Xq (Out k e) → Multiset WitK} {εse : ℕ → ℕ → ENNReal}
+    (hse : NARG.QROM.SimulationSoundExtractableFresh Ar.check Ar.enc Ar.pad relK ext kq S εse)
     (wit : X₀ → WitK → W) (Goal : Frg × X₀ → List (MUR ⊕ R) → W → Prop)
     (hgoal : ∀ p rs w, checkX p.2 p.1 = true → freshX p rs → (p.2, w) ∈ relK →
       Goal p rs (wit p.2 w)) :
-    ∑' a, A'.aux a * winTestProb Qs
+    ∑' a, A'.aux a * Ar.check.winTestProb Ar.enc
         (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q (A'.alg a))
-        ((inertOnDummy isDummy Sim p₀).comap (stmtX ∘ Prod.fst)) Q (stmtX ∘ Prod.fst)
+        (S.comap (stmtX ∘ Prod.fst)) Q (stmtX ∘ Prod.fst)
         (okAtKF (rel := rel) (enc := enc) (dummyS := dummyS) prf checkX freshX keys Q
           (A'.alg a)) ≤
       ∑' a, A'.aux a * simProb (outEquiv k e)
-          (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q (A'.alg a))
-            ((inertOnDummy isDummy Sim p₀).comap (stmtX ∘ Prod.fst)) Q (kqOf Mg nr b b))
+          (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q (A'.alg a))
+            (S.comap (stmtX ∘ Prod.fst)) Q kq)
           (forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q (A'.alg a)
-            ((inertOnDummy isDummy Sim p₀).comap (stmtX ∘ Prod.fst)) Ext wit Goal) +
-        M.simExtractionError (kqOf Mg nr b b) (maxError ε) Sim.q t Q := by
-  have hkq : ∀ x h π, M.Accepts h x π (Qs x) → (M.queries x π h (Qs x)).length ≤ kqOf Mg nr b b :=
-    fun _ _ _ hv => queries_length_le_of_formatBounds hb hv
-  have hse := (weak_online_simulation_extractability_qrom (B := b) Qs hkq hrbr
-    (inertOnDummy isDummy Sim p₀)
-    (simAssignsAtKeys_inertOnDummy isDummy Sim p₀ hA)).unruhSimExtraction_of_queryFreeTest hkq
-  exact (hse (Stmt × (MUR ⊕ R)) (stmtX ∘ Prod.fst) t Q
+            (S.comap (stmtX ∘ Prod.fst)) ext wit Goal) +
+        εse t Q :=
+  (hse (Stmt × (MUR ⊕ R)) (stmtX ∘ Prod.fst) t Q
     (seAdversaryKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A')
     fun a => okAtKF (rel := rel) (enc := enc) (dummyS := dummyS) prf checkX freshX keys Q
       (A'.alg a)).trans
     (add_le_add (ENNReal.tsum_le_tsum fun a => mul_le_mul_of_nonneg_left
-      (extractFreshTestProb_le_KF prf checkX freshX keys Q _ (A'.alg a) _ _ Ext wit Goal hgoal)
+      (extractFreshTestProb_le_KF prf checkX freshX keys Q _ (A'.alg a) _ _ ext wit Goal hgoal)
       zero_le) le_rfl)
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **The forger's win as an extraction run of the table form**: the extraction run of the
 simulation-extraction adversary `seAlgKF` (`extAdv`) is the extraction run (`extRun`) of the
 adversary at the table `keyReplyNone keys` through `seTwoKF`, with the expansion and the win read
 through the reinsertion of the table (`insertTabM`) and the default with the table dropped, so
 that only the table holds key coins. -/
 theorem simProb_extAdv_seAlgKF_eq [DecidableEq X₀] {SC' WitK W : Type} [Fintype SC']
-    [DecidableEq SC'] (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀))
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
-    (Ext : CausalExtractor P τ X₀ WitK) (wit : X₀ → WitK → W)
+    [DecidableEq SC'] (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀))
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
+    (ext : X₀ → DB Xq (Out k e) → Multiset WitK) (wit : X₀ → WitK → W)
     (Goal : Frg × X₀ → List (MUR ⊕ R) → W → Prop) (kq : ℕ) :
     simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A) Psim Q kq)
-        (forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim Ext wit
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A) Psim Q kq)
+        (forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim ext wit
           Goal) =
       simProb (outEquiv k e) (extRun (outEquiv k e) A (simExtChallenger Psim Q)
-          (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
-          ⟨fun r => (simExtractionExpansion (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
-            prf keys Q A).toTPKindAlg Psim Q Qs).next (Quantum.AdaptiveIAlg.insertTabM A
-              (simExtChallenger Psim Q) (seTwoKF (Proof := M.Response b) B rel enc dummyS
+          (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
+          ⟨fun r => (NARG.QROM.simExtractionExpansionFor (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+            prf keys Q A).toTPKindAlg Psim Q Ar.enc Ar.pad
+      Ar.check.prog).next (Quantum.AdaptiveIAlg.insertTabM A
+              (simExtChallenger Psim Q) (seTwoKF (Proof := Option Proof) B rel enc dummyS
                 (B.pk ∘ keys) Q)
               (fun _ => keyReplyNone B keys) (claimOfOutX prf) r)⟩
           (kq + Q * Psim.q)
           (Quantum.AdaptiveIAlg.dropTabM A (simExtChallenger Psim Q)
-            (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+            (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
               (fun _ => keyReplyNone B keys)
             (claimOfOutX prf)
             (((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
@@ -692,30 +644,31 @@ theorem simProb_extAdv_seAlgKF_eq [DecidableEq X₀] {SC' WitK W : Type} [Fintyp
               (simExtChallenger Psim Q) id).defaultOut))
           (fun _ => keyReplyNone B keys))
         (fun r D => forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim
-          Ext wit Goal (Quantum.AdaptiveIAlg.insertTabM A (simExtChallenger Psim Q)
-            (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+          ext wit Goal (Quantum.AdaptiveIAlg.insertTabM A (simExtChallenger Psim Q)
+            (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
               (fun _ => keyReplyNone B keys)
             (claimOfOutX prf) r) D) :=
   Quantum.AdaptiveIAlg.simProb_expandAdv_mapOut_cross
-    (A.absorbTab (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+    (A.absorbTab (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
       (fun _ => keyReplyNone B keys)) (claimOfOutX prf) (simExtChallenger Psim Q)
-    (simExtractionExpansion (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
-      A).toTPKindAlg Psim Q Qs)
+    (NARG.QROM.simExtractionExpansionFor (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+      A).toTPKindAlg Psim Q Ar.enc Ar.pad
+      Ar.check.prog)
     (kq + Q * Psim.q)
     (((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A).toTPKindAlg.composeBothOut
       (simExtChallenger Psim Q) id).defaultOut)
-    (forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim Ext wit Goal)
-    (dropTabCW A (simExtChallenger Psim Q) (seTwoKF (Proof := M.Response b) B rel enc dummyS
+    (forgerWinsKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A Psim ext wit Goal)
+    (dropTabCW A (simExtChallenger Psim Q) (seTwoKF (Proof := Option Proof) B rel enc dummyS
       (B.pk ∘ keys) Q)
       (fun _ => keyReplyNone B keys))
     (Quantum.AdaptiveIAlg.insertTabM A (simExtChallenger Psim Q)
-      (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+      (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
         (fun _ => keyReplyNone B keys)
       (claimOfOutX prf))
-    (extOut A (simExtChallenger Psim Q) (seTwoKF (Proof := M.Response b) B rel enc dummyS
+    (extOut A (simExtChallenger Psim Q) (seTwoKF (Proof := Option Proof) B rel enc dummyS
       (B.pk ∘ keys) Q)
       (Quantum.AdaptiveIAlg.dropTabM A (simExtChallenger Psim Q)
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
           (fun _ => keyReplyNone B keys)
         (claimOfOutX prf)
         (((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
@@ -723,11 +676,12 @@ theorem simProb_extAdv_seAlgKF_eq [DecidableEq X₀] {SC' WitK W : Type} [Fintyp
           (simExtChallenger Psim Q) id).defaultOut))
       (fun _ => keyReplyNone B keys))
     (fun o => by cases o <;> rfl)
-    (fun c => SPBCS.simExtractionExpansion_mapOut_next_congr Qs _ (claimOfOutX prf) Psim Q _ c
+    (fun c => NARG.QROM.simExtractionExpansionFor_mapOut_next_congr Ar.enc Ar.pad
+      Ar.check.prog _ (claimOfOutX prf) Psim Q _ c
       rfl rfl)
     (fun _ _ => Iff.rfl)
 
-end SPBCS
+end Argument
 
 end RingSignature.KeyFree
 

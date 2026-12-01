@@ -77,7 +77,7 @@ def histOf (rs : List Req) : List (HistoryEntry Req Resp) :=
 /-- **The oracle in force after the requests `rs`**, for a challenger that reads the history only
 through its requests: each request numbered below `Q` applies its assignments to the oracle in
 force. -/
-noncomputable def oracleByReq (c : C.Coins) (H : X → Y) (rs : List Req) : X → Y :=
+def oracleByReq (c : C.Coins) (H : X → Y) (rs : List Req) : X → Y :=
   (rs.foldl (fun (p : (X → Y) × List Req) req =>
     (if p.2.length < C.Q then p.1.reprogram ((C.respond c (histOf p.2) req).run p.1).assignments
       else p.1, p.2 ++ [req])) (H, [])).1

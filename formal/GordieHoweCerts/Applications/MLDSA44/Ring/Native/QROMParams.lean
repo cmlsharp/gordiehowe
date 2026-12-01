@@ -120,12 +120,13 @@ theorem frontendFacts {msgLen : ℕ} (hmsg : msgLen ≤ 2 ^ 19) : (frontend msgL
     sourceExec_δ, fun y => ⟨y.ringOk_x, rfl⟩⟩
 
 instantiate_config GordieHowe.MLDSA44.Ring.Native.QROMParams
-  from [GordieHowe.Configuration.CertifiedHonest] (msgLen : ℕ) => certified source (frontend msgLen).toFrontend
+  from [GordieHowe.Configuration.CertifiedHonest] (msgLen : ℕ) => (cp := certified) (src := source)
+    (F := (frontend msgLen).toFrontend)
 
 instantiate_config GordieHowe.MLDSA44.Ring.Native.QROMParams
   from [GordieHowe.Configuration.CertifiedFrontWith]
   renaming forkIop → ringIop, forkIopSound → ringIopSound, forkTranscript → ringTranscript
-  folding [ringStmtRel] (msgLen : ℕ) => certified source (frontend msgLen)
+  folding [ringStmtRel] (msgLen : ℕ) => (cp := certified) (src := source) (F := (frontend msgLen))
 
 /-- **The honest strategy's completeness errors are `0`.** -/
 theorem honestStrategy_delta {msgLen : ℕ} : ∑ k, (honestStrategy msgLen).δ k = 0 :=
@@ -179,8 +180,27 @@ theorem configurationFacts : configuration.Facts :=
     (conditions.fullFacts.figures.loads rfl)
 
 instantiate_config GordieHowe.MLDSA44.Ring.Native.QROMParams
-  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.ZeroKnowledgeQROM,
-    GordieHowe.Configuration.AdaptiveCompleteness]
-  folding [ringStmtRel] configuration configurationFacts at proofSystem
+  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.SimExtractionROM,
+    GordieHowe.Configuration.ZeroKnowledgeQROM,
+    GordieHowe.Configuration.AdaptiveCompleteness] folding [ringStmtRel]
+    (C : RealizedProgram.ProofSystem Generated.MLDSA44.Ring.Native.QROMParams.Params.params
+      Generated.MLDSA44.Ring.Native.QROMParams.Program.program
+      Generated.MLDSA44.Ring.Native.QROMParams.interp) =>
+    (R := configuration) (F := configurationFacts) (C := C)
+    (S := Configuration.Common.setting configuration configurationFacts C)
+    (Pf := (Configuration.Common.argument
+      (Configuration.Common.setting configuration configurationFacts C)).NIProof)
+    (E := Configuration.Common.extractor configuration configurationFacts C)
+    (knowledgeFacts :=
+      Configuration.KnowledgeFacts.published configuration configurationFacts C rfl)
+    (completenessFacts :=
+      Configuration.CompletenessFacts.published configuration configurationFacts C rfl)
+    (privacyFacts :=
+      Configuration.PrivacyFacts.published configuration configurationFacts C rfl)
+    (simExtractionFacts :=
+      Configuration.SimExtractionFacts.published configuration configurationFacts C rfl)
+    (simExtractionROMFacts :=
+      Configuration.SimExtractionROMFacts.published configuration configurationFacts C rfl)
+    at proofSystem
 
 end GordieHowe.MLDSA44.Ring.Native.QROMParams

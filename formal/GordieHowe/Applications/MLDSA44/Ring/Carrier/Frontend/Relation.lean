@@ -24,21 +24,21 @@ The ML-DSA-44 ring carriers (`MLDSA44.Ring.Carrier.ROMParams`, `MLDSA44.Ring.Car
 `carrier_relation` in `lib/gordiehowe/examples/rings/mldsa_ring_carrier.h`) check ML-DSA's
 verification equation `w′ = A z − c · 2^d t1` in domain `A` over a Goldilocks extension (of
 characteristic `p = 2^64 − 2^32 + 1`). The selected member's key enters as carrier spectra:
-`member.a_hat` (value `56`) holds, at coordinate `(4 i + j) · 256 + m`, coordinate `m` of the
-scheme-order negacyclic transform at `ψ = psi512` (`GordieHowe.psi512_isPrimitiveRoot`) of `A_ij`'s
-coefficients, and `member.t1` (value `57`) at `256 i + m` that of `2^d t1_i`'s. The congruence
+`member.a_hat` holds, at coordinate `(4 i + j) · 256 + m`, coordinate `m` of the scheme-order
+negacyclic transform at `ψ = psi512` (`GordieHowe.psi512_isPrimitiveRoot`) of `A_ij`'s
+coefficients, and `member.t1` at `256 i + m` that of `2^d t1_i`'s. The congruence
 `w′_i ≡ Σ_j A_ij ⊛ z_j − 2^d t1_i ⊛ c (mod q)` is committed over the integers: the quotient
-`signature.relation.q` (value `65`, `q′ < 2^36`) at the offset `qlo = −134137327`, and the high
-halves `signature.Q` (value `66`, `4 × 255`) of the products by `X^256 + 1`. Each row is one
-identity over the field, checked at one challenge `r` (`signature.r`, value `67`, challenge `1`):
-the source predicates `signature.relation.0 … 3` (predicates `1 … 4`, `rowLhs`),
+`signature.relation.q` (`q′ < 2^36`) at the offset `qlo = −134137327`, and the high halves
+`signature.Q` (`4 × 255`) of the products by `X^256 + 1`. Each row is one identity over the field,
+checked at one challenge `r` (the value and the challenge `signature.r`): the source predicates
+`signature.relation.0 … 3` (`rowLhs`),
 
   `E_i(r) + (r^256 + 1) Q_i(r) + ⟨t̂_i, λ(r)⟩ c(r) − Σ_j ⟨â_ij, λ(r)⟩ z_j(r) = 0`,
 
-`E_i = w′_i − q q′_i − q qlo` (the constant `−q qlo`, value `2`), coefficient vectors read against
-the powers `r^t` (`signature.relation.0.public0`, value `533`) and spectra against the weights
-`λ(r) = 256⁻¹ · Ntt_{ψ⁻¹}(1, r, …, r^255)` in scheme order (`signature.lambda`, value `535`,
-`Ops.eval_inverseNtt`), `c = support − 2 · sign` read off the challenge bits (value `63`).
+`E_i = w′_i − q q′_i − q qlo` (the constant `−q qlo`), coefficient vectors read against the
+powers `r^t` (`signature.relation.0.public0`) and spectra against the weights
+`λ(r) = 256⁻¹ · Ntt_{ψ⁻¹}(1, r, …, r^255)` in scheme order (`signature.lambda`,
+`Ops.eval_inverseNtt`), `c = support − 2 · sign` read off the challenge bits (`challenge.c`).
 
 The rows are the ML-DSA rings' (`GordieHowe/Applications/MLDSA44/Ring/Frontend/RandomPoint.lean`,
 `MldsaRandomPoint`) at the carrier's transform data (`ψ = psi512`, characteristic `p`) and the
@@ -48,19 +48,20 @@ program facts `MldsaCarrierRelation` (decided per program):
 * **The rows at `r`** are the shared layer's (`rowPoly`, `relEvent`, `evalE_rowLhs`,
   `rowPoly_zero`), at the carrier's field facts (`instRandomPointField`) and its first vector
   (`eRow_eq`: `E_i = w′_i − q q′_i − q qlo`).
-* **The readings** `wVals`, `zVals`, `cBits` of `w′` (value `64`), `z` (value `61`) and the
-  challenge bits, and the extracted `wOf`, `zOf`, `cPoly` (the emulated proof of possession's, at
-  the ring's values); the spectra (`SpectraOf pk rd`): the hypothesis that values `56` and `57`
-  hold the scheme-order transforms of `Rows.aKeyOf pk` and `Rows.tKeyOf pk`.
+* **The readings** `wVals`, `zVals`, `cBits` of `w′` (`signature.w`), `z` and the challenge bits
+  (`challenge.c`), and the extracted `wOf`, `zOf`, `cPoly` (the emulated proof of possession's, at
+  the ring's values); the spectra (`SpectraOf pk rd`): the hypothesis that `member.a_hat` and
+  `member.t1` hold the scheme-order transforms of `Rows.aKeyOf pk` and `Rows.tKeyOf pk`.
 * **The integer reading of a row** (`row_int`): where the source program holds and `r` is not in
   the event, a row's polynomial is `0`; split into its negacyclic part and a multiple of
   `X^256 + 1` (`Ops.polyOf_mul_polyOf`, `Ops.polyOf_eq_zero_of_add_mul`), its coefficients
-  vanish in the field. At a key whose spectra values `56` and `57` hold, every coefficient is the
-  cast of an integer (`Ops.intCast_sum_negCoef`): `w′`, `q′`, `z`, `c` and the keys are small
-  integers' casts, and the integer `w′ − q (q′ + qlo) − (Σ_j A_ij ⊛ z_j − t_i ⊛ c)` lies below `p` in
-  absolute value, so it is `0` (`sig_dvd`: `q` divides `w′ − (Σ_j A_ij ⊛ z_j − t_i ⊛ c)`).
+  vanish in the field. At a key whose spectra `member.a_hat` and `member.t1` hold, every
+  coefficient is the cast of an integer (`Ops.intCast_sum_negCoef`): `w′`, `q′`, `z`, `c` and the
+  keys are small integers' casts, and the integer `w′ − q (q′ + qlo) − (Σ_j A_ij ⊛ z_j − t_i ⊛ c)`
+  lies below `p` in absolute value, so it is `0` (`sig_dvd`: `q` divides
+  `w′ − (Σ_j A_ij ⊛ z_j − t_i ⊛ c)`).
 * **The congruence** (`congruent_carrier`): where the source program holds and `r` is not in the
-  event, at a key whose spectra values `56` and `57` hold,
+  event, at a key whose spectra `member.a_hat` and `member.t1` hold,
   `Rows.Congruent (Rows.aKeyOf pk) (Rows.tKeyOf pk)` at the readings, and so
   `w′ = computeWApprox(Â, c, z, t1)` (`algebra_carrier`).
 -/
@@ -76,95 +77,81 @@ attribute [local instance] factPrimeModulus
 
 /-! ## The program facts -/
 
-/-- **The program facts of an ML-DSA ring carrier's signature relation** (decided per program):
-the random-point rows' (`MldsaRandomPoint`) at the carrier's numbering (`ids`: `member.a_hat`
-`56`, `member.t1` `57`, `z` `61`, the challenge bits `63`, `w′` `64`, the high halves
-`signature.Q` `66`, rows `signature.relation.0 … 3` predicates `1 … 4`, `signature.r` challenge
-`1`) and transform data (`consts`: `ψ = psi512`, `256⁻¹`, `ψ⁻¹`, `−1`, `−2` modulo `p`), each row's
-first vector `E_i = w′_i − q q′_i + (−q qlo)` (`rowE_eq`, at the quotient's shared expressions
-`refRQ` and the constant `−q qlo`, value `2`); the challenge bits' type check (`13`); the ranges
-`signature.w` (`17`, `w′` below `2^24`), `signature.relation.q` (`18`, `q′` (value `65`) below a
-bound `B ≤ 2^36`: `645³` at the ROM parameters, `4096³` at the QROM ones) and `norm.z` (`19`,
-`z + 130993` below `261987`), with the offset `norm.z.offset` (value `68`); and the sizes, fields
-and kinds of the values read. -/
-class MldsaCarrierRelation (program : RealizedProgram) extends MldsaRandomPoint program where
-  /-- Row `i`'s quotient `q′`. -/
-  refRQ : Fin 4 → ℕ
-  /-- The numbering the carrier's readings name. -/
-  ids : aHat = 56 ∧ t1 = 57 ∧ z = 61 ∧ c = 63 ∧ w = 64 ∧ q = 66 ∧ rel0 = 1 ∧ rChal = 1
+/-- **The program facts of an ML-DSA ring carrier's signature relation** (decided per program, at
+the carrier's names `MldsaRingCNames`): the random-point rows' (`MldsaRandomPoint`) at the
+carrier's transform data (`consts`: `ψ = psi512`, `256⁻¹`, `ψ⁻¹`, `−1`, `−2` modulo `p`), each
+row's first vector `E_i = w′_i − q q′_i + (−q qlo)` (`rowE_eq`, at the quotient's shared
+expressions `rowQuot` and the constant `−q qlo`); the challenge bits' type check; the ranges
+`signature.w` (`w′` below `2^24`), `signature.relation.q` (the quotient `q′` below a bound
+`B ≤ 2^36`: `645³` at the ROM parameters, `4096³` at the QROM ones) and `norm.z`
+(`z + 130993` below `261987`), with the offset `norm.z.offset`; and the sizes, fields and kinds of
+the values read. -/
+class MldsaCarrierRelation (program : RealizedProgram) [RN : MldsaRingCNames program] extends
+    MldsaRandomPoint program where
   /-- The transform data: `ψ = psi512`, `256⁻¹`, `ψ⁻¹`, `−1` and `−2` modulo `p`. -/
   consts : psi = psi512 ∧ nInv = 18374686475393433601 ∧ psiInv = 4459017075746761332 ∧
     mOne = 18446744069414584320 ∧ mTwo = 18446744069414584319
   /-- Row `i`'s first vector `w′_i − q q′_i + (−q qlo)` (`18446744069406203904 = −q`). -/
-  rowE_eq : ∀ i, rowE i = .add (.add (.ref (refW i))
-    (.scale (.const 18446744069406203904) (.ref (refRQ i)))) (.reindex [(0, 0, 256)] (.leaf 2))
-  /-- The quotient's shared expressions lie below `nRefs`. -/
-  refRQLt : ∀ i, refRQ i < nRefs
+  rowE_eq : ∀ i, rowE i = .add (.add (.ref (RN.rowW i))
+    (.scale (.const 18446744069406203904) (.ref (RN.rowQuot i))))
+    (.reindex [(0, 0, 256)] (.leaf RN.constQQlo))
+  /-- The program has the quotient's shared expressions. -/
+  rowQuotLt : ∀ i, (RN.rowQuot i : ℕ) < program.exprs.length
   /-- Row `i`'s quotient. -/
-  exprRQ : ∀ i : Fin 4, program.expr (refRQ i) = .reindex (rowSlice i) (.leaf 65)
+  exprRQ : ∀ i : Fin 4, program.expr (RN.rowQuot i) =
+    .reindex (rowSlice i) (.leaf RN.signatureRelationQ)
   /-- The constant `−q qlo = 1124126735525359`, of field `0`. -/
-  cqConst : program.isConstant 2 = true ∧ program.valueField 2 = 0 ∧
-    program.constEntries 2 = [1124126735525359]
+  cqConst : program.isConstant RN.constQQlo = true ∧ program.valueField RN.constQQlo = 0 ∧
+    program.constEntries RN.constQQlo = [1124126735525359]
   /-- The challenge's Boolean check and the ranges are source predicates. -/
-  inSource : ∀ p ∈ [13, 17, 18, 19],
+  inSource : ∀ p ∈ [(RN.challengeCBoolean : ℕ), RN.signatureWRange, RN.signatureRelationQRange,
+      RN.normZ],
     p < program.predicates.length ∧ program.inSource (program.predicate p) = true
   /-- `challenge.c.boolean` checks the challenge bits. -/
-  cBool : (program.predicate 13).body.boolCheck? = some ⟨0, 63⟩
+  cBool : (program.predicate RN.challengeCBoolean).body.boolCheck? =
+    some ⟨RN.domainA, RN.challengeC⟩
   /-- `signature.w`: `w′` below `2^24`. -/
-  wRange : ∃ r, (program.predicate 17).body = .mem 0 [.leaf 64] (.range 16777216) r
+  wRange : ∃ r, (program.predicate RN.signatureWRange).body =
+    .mem RN.domainA [.leaf RN.signatureW] (.range 16777216) r
   /-- `signature.relation.q`: the quotient below a bound `B ≤ 2^36`. -/
-  qRange : ∃ r B, (program.predicate 18).body = .mem 0 [.leaf 65] (.range B) r ∧ B ≤ 68719476736
+  qRange : ∃ r B, (program.predicate RN.signatureRelationQRange).body =
+    .mem RN.domainA [.leaf RN.signatureRelationQ] (.range B) r ∧ B ≤ 68719476736
   /-- `norm.z`: `z + 130993` below `261987`. -/
-  zRange : ∃ r, (program.predicate 19).body = .mem 0 [.add (.leaf 61) (.leaf 68)] (.range 261987) r
+  zRange : ∃ r, (program.predicate RN.normZ).body =
+    .mem RN.domainA [.add (.leaf RN.z) (.leaf RN.normZOffset)] (.range 261987) r
   /-- `norm.z.offset` is the constant `130993`. -/
-  offset : program.isConstant 68 = true ∧ program.valueField 68 = 0 ∧
-    program.constEntries 68 = List.replicate 1024 130993
+  offset : program.isConstant RN.normZOffset = true ∧ program.valueField RN.normZOffset = 0 ∧
+    program.constEntries RN.normZOffset = List.replicate 1024 130993
   /-- The sizes of `member.a_hat`, `member.t1`, `z`, the challenge bits, `w′`, the quotient and
   the high halves. -/
-  sizes : (program.value 56).size = 4096 ∧ (program.value 57).size = 1024 ∧
-    (program.value 61).size = 1024 ∧ (program.value 63).size = 512 ∧
-    (program.value 64).size = 1024 ∧ (program.value 65).size = 1024 ∧
-    (program.value 66).size = 1020
+  sizes : (program.value RN.memberAHat).size = 4096 ∧ (program.value RN.memberT1).size = 1024 ∧
+    (program.value RN.z).size = 1024 ∧ (program.value RN.challengeC).size = 512 ∧
+    (program.value RN.signatureW).size = 1024 ∧
+    (program.value RN.signatureRelationQ).size = 1024 ∧ (program.value RN.signatureQ).size = 1020
   /-- The quotient lies in field `0`. -/
-  rqField : program.valueField 65 = 0
+  rqField : program.valueField RN.signatureRelationQ = 0
   /-- `z`, `w′` and the quotient are bound to their digits; the challenge bits are committed. -/
-  kinds : (program.value 61).kind.isBound = true ∧ (program.value 64).kind.isBound = true ∧
-    (program.value 65).kind.isBound = true ∧ (program.value 63).kind = .priv
+  kinds : (program.value RN.z).kind.isBound = true ∧
+    (program.value RN.signatureW).kind.isBound = true ∧
+    (program.value RN.signatureRelationQ).kind.isBound = true ∧
+    (program.value RN.challengeC).kind = .priv
 
 section Ids
 
-variable {program : RealizedProgram} [MldsaCarrierRelation program]
-
-theorem aHat_eq : MldsaRandomPoint.aHat program = 56 := (MldsaCarrierRelation.ids (program := program)).1
-theorem t1_eq : MldsaRandomPoint.t1 program = 57 := (MldsaCarrierRelation.ids (program := program)).2.1
-theorem z_eq : MldsaRandomPoint.z program = 61 := (MldsaCarrierRelation.ids (program := program)).2.2.1
-theorem c_eq : MldsaRandomPoint.c program = 63 :=
-  (MldsaCarrierRelation.ids (program := program)).2.2.2.1
-theorem w_eq : MldsaRandomPoint.w program = 64 :=
-  (MldsaCarrierRelation.ids (program := program)).2.2.2.2.1
-theorem q_eq : MldsaRandomPoint.q program = 66 :=
-  (MldsaCarrierRelation.ids (program := program)).2.2.2.2.2.1
-theorem rel0_eq : MldsaRandomPoint.rel0 program = 1 :=
-  (MldsaCarrierRelation.ids (program := program)).2.2.2.2.2.2.1
-theorem rChal_eq : MldsaRandomPoint.rChal program = 1 :=
-  (MldsaCarrierRelation.ids (program := program)).2.2.2.2.2.2.2
+variable {program : RealizedProgram} [RN : MldsaRingCNames program] [MldsaCarrierRelation program]
 
 /-- **The values the carrier reads are of field `0`**: `z`, the challenge bits, `w′`, the
 quotient and the high halves. -/
-theorem MldsaCarrierRelation.fields : ∀ v ∈ [61, 63, 64, 65, 66], program.valueField v = 0 := by
+theorem MldsaCarrierRelation.fields : ∀ v ∈ [(RN.z : ℕ), RN.challengeC, RN.signatureW,
+    RN.signatureRelationQ, RN.signatureQ], program.valueField v = 0 := by
   intro v hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl | rfl | rfl | rfl
-  · rw [← z_eq (program := program)]; exact MldsaRandomPoint.rowFields _ (by simp)
-  · rw [← c_eq (program := program)]; exact MldsaRandomPoint.rowFields _ (by simp)
-  · rw [← w_eq (program := program)]; exact MldsaRandomPoint.rowFields _ (by simp)
+  · exact MldsaRandomPoint.rowFields _ (by simp)
+  · exact MldsaRandomPoint.rowFields _ (by simp)
+  · exact MldsaRandomPoint.rowFields _ (by simp)
   · exact MldsaCarrierRelation.rqField
-  · rw [← q_eq (program := program)]; exact MldsaRandomPoint.rowFields _ (by simp)
-
-/-- **The challenge `r`** is the carrier's challenge `1`. -/
-theorem rOf_eq {I : RealizedProgram.Interp} (e : program.Env I) : rOf e = castElt (e.chal 1 0) := by
-  unfold rOf
-  rw [rChal_eq]
+  · exact MldsaRandomPoint.rowFields _ (by simp)
 
 end Ids
 
@@ -285,21 +272,21 @@ end Field
 
 section Readings
 
-variable {program : RealizedProgram} {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : MldsaRingCNames program] {I : RealizedProgram.Interp}
 
-/-- **`z`** (value `61`, `4 × 256`), in field `0`. -/
+/-- **`z`** (`4 × 256`), in field `0`. -/
 def zVals (rd : program.Valuation I) (j : Fin _root_.MLDSA.mldsa44.l)
     (k : Fin _root_.MLDSA.ringDegree) : (I 0).K :=
-  program.evalE rd 0 (.leaf 61) ((j : ℕ) * 256 + k)
+  program.evalE rd 0 (.leaf RN.z) ((j : ℕ) * 256 + k)
 
-/-- **`w′`** (value `64`, `signature.w`, `4 × 256`), in field `0`. -/
+/-- **`w′`** (`signature.w`, `4 × 256`), in field `0`. -/
 def wVals (rd : program.Valuation I) (i : Fin _root_.MLDSA.mldsa44.k)
     (k : Fin _root_.MLDSA.ringDegree) : (I 0).K :=
-  program.evalE rd 0 (.leaf 64) ((i : ℕ) * 256 + k)
+  program.evalE rd 0 (.leaf RN.signatureW) ((i : ℕ) * 256 + k)
 
-/-- **The challenge bits** (value `63`, `challenge.c`, `256 × 2`: support, sign). -/
+/-- **The challenge bits** (`challenge.c`, `256 × 2`: support, sign). -/
 def cBits (rd : program.Valuation I) (k : Fin _root_.MLDSA.ringDegree) (s : Fin 2) : (I 0).K :=
-  program.evalE rd 0 (.leaf 63) (2 * k + s)
+  program.evalE rd 0 (.leaf RN.challengeC) (2 * k + s)
 
 /-- **The extracted `z`**: each coefficient the integer its element is (`FieldInterp.coefInt`),
 modulo `q`. -/
@@ -315,29 +302,30 @@ def cPoly (rd : program.Valuation I) : _root_.MLDSA.Rq :=
   MLDSA44.ofCoeff fun k =>
     Native.Rows.bitCoeff (cBits rd k 0) - 2 * Native.Rows.bitCoeff (cBits rd k 1)
 
-/-- **The committed spectra are the transforms of `pk`'s keys**: `member.a_hat` (value `56`) holds,
-at `(4 i + j) · 256 + m`, coordinate `m` of the scheme-order transform at `ψ = psi512` of `A_ij`'s
-coefficients (`Rows.aKeyOf pk`, below `q`), and `member.t1` (value `57`) at `256 i + m` that of
-`2^d t1_i`'s (`Rows.tKeyOf pk`). -/
+/-- **The committed spectra are the transforms of `pk`'s keys**: `member.a_hat` holds, at
+`(4 i + j) · 256 + m`, coordinate `m` of the scheme-order transform at `ψ = psi512` of `A_ij`'s
+coefficients (`Rows.aKeyOf pk`, below `q`), and `member.t1` at `256 i + m` that of `2^d t1_i`'s
+(`Rows.tKeyOf pk`). -/
 structure SpectraOf (pk : Native.Rows.PublicKey) (rd : program.Valuation I) : Prop where
   /-- `member.a_hat` holds the transforms of `A`. -/
-  a : ∀ (i j : Fin 4), ∀ m < 256, program.evalE rd 0 (.leaf 56) (((i : ℕ) * 4 + j) * 256 + m) =
+  a : ∀ (i j : Fin 4), ∀ m < 256, program.evalE rd 0 (.leaf RN.memberAHat)
+    (((i : ℕ) * 4 + j) * 256 + m) =
     Ops.nttScheme 256 (psi512 : (I 0).K) (keyPoly (I 0).K (Emulated.Rows.aKeyOf pk i j)) m
   /-- `member.t1` holds the transforms of `2^d t1`. -/
-  t : ∀ i : Fin 4, ∀ m < 256, program.evalE rd 0 (.leaf 57) ((i : ℕ) * 256 + m) =
+  t : ∀ i : Fin 4, ∀ m < 256, program.evalE rd 0 (.leaf RN.memberT1) ((i : ℕ) * 256 + m) =
     Ops.nttScheme 256 (psi512 : (I 0).K) (keyPoly (I 0).K (Emulated.Rows.tKeyOf pk i)) m
 
 /-- **The naturals of `w′`** (its integer reading). -/
 def wv (rd : program.Valuation I) (i : Fin 4) (k : Fin 256) : ℕ :=
-  (program.intOf rd 64 ((i : ℕ) * 256 + k)).toNat
+  (program.intOf rd RN.signatureW ((i : ℕ) * 256 + k)).toNat
 
 /-- **The shifted naturals of `z`** (`z + (γ₁ − β − 1)`). -/
 def zv (rd : program.Valuation I) (j : Fin 4) (m : Fin 256) : ℕ :=
-  (program.intOf rd 61 ((j : ℕ) * 256 + m) + 130993).toNat
+  (program.intOf rd RN.z ((j : ℕ) * 256 + m) + 130993).toNat
 
 /-- **The challenge polynomial's integers**: `support − 2 · sign` of the bits' integer readings. -/
 def cInt (rd : program.Valuation I) (m : ℕ) : ℤ :=
-  program.intOf rd 63 (2 * m) - 2 * program.intOf rd 63 (2 * m + 1)
+  program.intOf rd RN.challengeC (2 * m) - 2 * program.intOf rd RN.challengeC (2 * m + 1)
 
 end Readings
 
@@ -347,7 +335,8 @@ set_option linter.unusedSectionVars false
 
 section Rows
 
-variable {program : RealizedProgram} [MldsaCarrierRelation program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : MldsaRingCNames program] [MldsaCarrierRelation program]
+  {I : RealizedProgram.Interp}
   [RealizedProgram.PrimeCastField (I 0) pGold]
 
 /-- **The rows' field facts** in domain `A`'s field (`MldsaRandomPointField`): the carrier's
@@ -373,13 +362,14 @@ instance instRandomPointField : MldsaRandomPointField program (I 0) where
 variable (e : program.Env I) (i : Fin 4)
 
 /-- Row `i`'s quotient `q′` at `t`. -/
-def rqRow (t : ℕ) : (I 0).K := program.evalE (program.reader e) 0 (.leaf 65) ((i : ℕ) * 256 + t)
+def rqRow (t : ℕ) : (I 0).K := program.evalE (program.reader e) 0 (.leaf RN.signatureRelationQ)
+    ((i : ℕ) * 256 + t)
 
 variable {e i}
 
 /-- **The constant `−q qlo`** reads `1124126735525359` at every coordinate of its broadcast. -/
 theorem evalE_cq (e : program.Env I) {t : ℕ} (ht : t < 256) :
-    program.evalE (program.reader e) 0 (.reindex [(0, 0, 256)] (.leaf 2)) t =
+    program.evalE (program.reader e) 0 (.reindex [(0, 0, 256)] (.leaf RN.constQQlo)) t =
       ((1124126735525359 : ℕ) : (I 0).K) := by
   obtain ⟨hc, hf, he⟩ := MldsaCarrierRelation.cqConst (program := program)
   rw [evalE_reindex, IndexMap.entry_step_zero ht, evalE_leaf_of_isConstant e hc,
@@ -388,9 +378,10 @@ theorem evalE_cq (e : program.Env I) {t : ℕ} (ht : t < 256) :
 
 omit [RealizedProgram.PrimeCastField (I 0) pGold] in
 theorem evalE_refRQ (rd : program.Valuation I) (i : Fin 4) {t : ℕ} (ht : t < 256) :
-    program.evalE rd 0 (.ref (MldsaCarrierRelation.refRQ program i)) t =
-      program.evalE rd 0 (.leaf 65) ((i : ℕ) * 256 + t) := by
-  rw [evalE_ref' rd (MldsaCarrierRelation.refRQLt i), MldsaCarrierRelation.exprRQ i, evalE_reindex,
+    program.evalE rd 0 (.ref (RN.rowQuot i)) t =
+      program.evalE rd 0 (.leaf RN.signatureRelationQ) ((i : ℕ) * 256 + t) := by
+  rw [evalE_ref' rd (MldsaCarrierRelation.rowQuotLt i), MldsaCarrierRelation.exprRQ i,
+    evalE_reindex,
     rowSlice, IndexMap.entry_step_one ht]
 
 /-- **Row `i`'s first vector** `E_i = w′_i − q q′_i + (−q qlo)` below `256`. -/
@@ -409,26 +400,25 @@ end Rows
 
 section Sound
 
-variable {program : RealizedProgram} [MldsaCarrierRelation program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : MldsaRingCNames program] [MldsaCarrierRelation program]
+  {I : RealizedProgram.Interp}
   [RealizedProgram.PrimeCastField (I 0) pGold]
 
 /-- **A predicate the relation reads holds** where the source program holds. -/
 theorem holds_rel {e : program.Env I} (hs : program.SourceSatAt e) {p : ℕ}
-    (hp : p ∈ [13, 17, 18, 19]) : program.HoldsAt e (program.predicate p).body :=
+    (hp : p ∈ [(RN.challengeCBoolean : ℕ), RN.signatureWRange, RN.signatureRelationQRange,
+      RN.normZ]) : program.HoldsAt e (program.predicate p).body :=
   hs.preds _ (predicate_mem (MldsaCarrierRelation.inSource p hp).1)
     (MldsaCarrierRelation.inSource p hp).2
 
 /-- **A range membership of one record** gives a natural below the bound. -/
 theorem natBelow_of_mem {rd : program.Valuation I} {n : ℕ} {r : Expr} {real : InRealization}
-    (h : program.HoldsWith rd (.mem 0 [r] (.range n) real)) {i : ℕ} (hi : i < program.exprLen r) :
+    (h : program.HoldsWith rd (.mem RN.domainA [r] (.range n) real)) {i : ℕ}
+    (hi : i < program.exprLen r) :
     ∃ k < n, program.evalE rd 0 r i = k := by
-  have hw : ∃ k < n, program.evalE rd (program.domainField 0) r i = k :=
+  have hw : ∃ k < n, program.evalE rd (program.domainField RN.domainA) r i = k :=
     h i hi r (List.mem_singleton_self r)
-  have h0 := MldsaRandomPoint.domainField0 (program := program)
-  revert hw
-  generalize program.domainField 0 = D at h0 ⊢
-  subst h0
-  exact id
+  rwa [MldsaRandomPoint.domainField0 (program := program)] at hw
 
 /-- **The integer reading of a bound value of field `0` whose element is a small integer's cast**
 is the integer. -/
@@ -466,8 +456,8 @@ theorem intOf_of_priv (rd : program.Valuation I) {v i : ℕ} (hp : (program.valu
 
 /-- **`signature.w` bounds `w′`** below `2^24`. -/
 theorem w_range {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi : i < 1024) :
-    ∃ n : ℕ, n < 16777216 ∧ program.evalE (program.reader e) 0 (.leaf 64) i = n := by
-  have h := holds_rel hs (p := 17) (by simp)
+    ∃ n : ℕ, n < 16777216 ∧ program.evalE (program.reader e) 0 (.leaf RN.signatureW) i = n := by
+  have h := holds_rel hs (p := RN.signatureWRange) (by simp)
   obtain ⟨_, hb⟩ := MldsaCarrierRelation.wRange (program := program)
   rw [hb] at h
   obtain ⟨n, hn, hv⟩ := natBelow_of_mem h
@@ -476,8 +466,9 @@ theorem w_range {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi :
 
 /-- **`signature.relation.q` bounds the quotient** below `2^36`. -/
 theorem rq_range {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi : i < 1024) :
-    ∃ n : ℕ, n < 68719476736 ∧ program.evalE (program.reader e) 0 (.leaf 65) i = n := by
-  have h := holds_rel hs (p := 18) (by simp)
+    ∃ n : ℕ, n < 68719476736 ∧ program.evalE (program.reader e) 0 (.leaf RN.signatureRelationQ) i =
+      n := by
+  have h := holds_rel hs (p := RN.signatureRelationQRange) (by simp)
   obtain ⟨_, B, hb, hB⟩ := MldsaCarrierRelation.qRange (program := program)
   rw [hb] at h
   obtain ⟨n, hn, hv⟩ := natBelow_of_mem h
@@ -486,15 +477,15 @@ theorem rq_range {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi 
 
 /-- **`norm.z.offset`** reads `130993`. -/
 theorem rd_offset (e : program.Env I) {i : ℕ} (hi : i < 1024) :
-    program.evalE (program.reader e) 0 (.leaf 68) i = ((130993 : ℕ) : (I 0).K) := by
+    program.evalE (program.reader e) 0 (.leaf RN.normZOffset) i = ((130993 : ℕ) : (I 0).K) := by
   obtain ⟨hc, hf, he⟩ := MldsaCarrierRelation.offset (program := program)
   rw [evalE_leaf_of_isConstant e hc, constRead_of_valueField hf, he, List.getD_eq_getElem?_getD,
     List.getElem?_replicate, if_pos hi, Option.getD_some, decode_lt0 (by norm_num [pGold])]
 
 /-- **`norm.z` bounds `z`**: `z` is the cast of an integer in `[−130993, 130993]`. -/
 theorem z_range {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi : i < 1024) :
-    ∃ z : ℤ, -130993 ≤ z ∧ z ≤ 130993 ∧ program.evalE (program.reader e) 0 (.leaf 61) i = z := by
-  have h := holds_rel hs (p := 19) (by simp)
+    ∃ z : ℤ, -130993 ≤ z ∧ z ≤ 130993 ∧ program.evalE (program.reader e) 0 (.leaf RN.z) i = z := by
+  have h := holds_rel hs (p := RN.normZ) (by simp)
   obtain ⟨_, hb⟩ := MldsaCarrierRelation.zRange (program := program)
   rw [hb] at h
   obtain ⟨n, hn, hv⟩ := natBelow_of_mem h
@@ -519,17 +510,17 @@ theorem intOf_of_natBelow {rd : program.Valuation I} {v i n : ℕ}
 
 /-- **`w′`'s integer reading is a natural below `2^24`** and the integer of its element. -/
 theorem intOf_w {e : program.Env I} (hs : program.SourceSatAt e) (i : Fin 4) (k : Fin 256) :
-    program.intOf (program.reader e) 64 ((i : ℕ) * 256 + k) = wv (program.reader e) i k ∧
-      program.intOf (program.reader e) 64 ((i : ℕ) * 256 + k) =
+    program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + k) = wv (program.reader e) i k ∧
+      program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + k) =
         (I 0).coefInt (wVals (program.reader e) i k) := by
   obtain ⟨n, hn, hv⟩ := w_range hs (show (i : ℕ) * 256 + k < 1024 by omega)
   have hsmall : 2 * |(n : ℤ)| < pGold := by
     rw [abs_of_nonneg (by positivity)]
     norm_num [pGold]
     omega
-  have h : program.intOf (program.reader e) 64 ((i : ℕ) * 256 + k) = n :=
+  have h : program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + k) = n :=
     intOf_of_natBelow (MldsaCarrierRelation.kinds (program := program)).2.1
-      ((MldsaCarrierRelation.fields (program := program)) 64 (by simp)) (by omega) hv
+      ((MldsaCarrierRelation.fields (program := program)) RN.signatureW (by simp)) (by omega) hv
   refine ⟨by rw [wv, h]; simp, ?_⟩
   unfold wVals
   rw [h, hv, show ((n : ℕ) : (I 0).K) = ((n : ℤ) : (I 0).K) from (Int.cast_natCast n).symm,
@@ -538,9 +529,9 @@ theorem intOf_w {e : program.Env I} (hs : program.SourceSatAt e) (i : Fin 4) (k 
 /-- **`z`'s integer reading is its shifted natural less the shift** and the integer of its
 element. -/
 theorem intOf_z {e : program.Env I} (hs : program.SourceSatAt e) (j : Fin 4) (m : Fin 256) :
-    program.intOf (program.reader e) 61 ((j : ℕ) * 256 + m) =
+    program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + m) =
         Emulated.Rows.signedZ (zv (program.reader e)) j m ∧
-      program.intOf (program.reader e) 61 ((j : ℕ) * 256 + m) =
+      program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + m) =
         (I 0).coefInt (zVals (program.reader e) j m) := by
   obtain ⟨z, hlo, hhi, hv⟩ := z_range hs (show (j : ℕ) * 256 + m < 1024 by omega)
   have hsmall : 2 * |z| < pGold := by
@@ -548,9 +539,9 @@ theorem intOf_z {e : program.Env I} (hs : program.SourceSatAt e) (j : Fin 4) (m 
     have hp : ((pGold : ℕ) : ℤ) = 18446744069414584321 := by norm_num [pGold]
     rw [hp]
     linarith
-  have h : program.intOf (program.reader e) 61 ((j : ℕ) * 256 + m) = z :=
+  have h : program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + m) = z :=
     intOf_of_boundInt (MldsaCarrierRelation.kinds (program := program)).1
-      ((MldsaCarrierRelation.fields (program := program)) 61 (by simp)) hsmall hv
+      ((MldsaCarrierRelation.fields (program := program)) RN.z (by simp)) hsmall hv
   refine ⟨?_, ?_⟩
   · have hsh : ((mldsa44.normBound - 1 : ℕ) : ℤ) = 130993 := by decide
     simp only [Emulated.Rows.signedZ, Emulated.Rows.shift, zv, h, hsh]
@@ -560,20 +551,22 @@ theorem intOf_z {e : program.Env I} (hs : program.SourceSatAt e) (j : Fin 4) (m 
 
 /-- **The challenge bits are Boolean** where the source program holds. -/
 theorem cBit_bool {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi : i < 512) :
-    program.evalE (program.reader e) 0 (.leaf 63) i = 0 ∨
-      program.evalE (program.reader e) 0 (.leaf 63) i = 1 := by
-  have h := bool_of_boolCheck MldsaCarrierRelation.cBool (holds_rel hs (p := 13) (by simp))
+    program.evalE (program.reader e) 0 (.leaf RN.challengeC) i = 0 ∨
+      program.evalE (program.reader e) 0 (.leaf RN.challengeC) i = 1 := by
+  have h := bool_of_boolCheck MldsaCarrierRelation.cBool
+    (holds_rel hs (p := RN.challengeCBoolean) (by simp))
     (i := i) (by rw [(MldsaCarrierRelation.sizes (program := program)).2.2.2.1]; exact hi)
   rw [MldsaRandomPoint.domainField0] at h
   exact h
 
 /-- **A challenge bit is its integer reading's cast**, and that reading is `0` or `1`. -/
 theorem cBit_intOf {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (hi : i < 512) :
-    program.evalE (program.reader e) 0 (.leaf 63) i =
-        ((program.intOf (program.reader e) 63 i : ℤ) : (I 0).K) ∧
-      0 ≤ program.intOf (program.reader e) 63 i ∧ program.intOf (program.reader e) 63 i ≤ 1 := by
+    program.evalE (program.reader e) 0 (.leaf RN.challengeC) i =
+        ((program.intOf (program.reader e) RN.challengeC i : ℤ) : (I 0).K) ∧
+      0 ≤ program.intOf (program.reader e) RN.challengeC i ∧
+        program.intOf (program.reader e) RN.challengeC i ≤ 1 := by
   rw [intOf_of_priv _ (MldsaCarrierRelation.kinds (program := program)).2.2.2
-    ((MldsaCarrierRelation.fields (program := program)) 63 (by simp))]
+    ((MldsaCarrierRelation.fields (program := program)) RN.challengeC (by simp))]
   rcases cBit_bool hs hi with h | h <;> rw [h]
   · rw [show (0 : (I 0).K) = ((0 : ℕ) : (I 0).K) from Nat.cast_zero.symm,
       toNat_lt0 (by norm_num [pGold])]
@@ -583,61 +576,68 @@ theorem cBit_intOf {e : program.Env I} (hs : program.SourceSatAt e) {i : ℕ} (h
     simp
 
 /-- **Row `i` over the integers**: where the source program holds and `r` is not in the relation's
-event, at a key whose spectra values `56` and `57` hold, coefficient `k` of row `i` is the integer
-identity `w′ − q q′ + q · 134137327 + Σ_t (t_i)_{k,t} c_t − Σ_j Σ_t (A_ij)_{k,t} z_jt = 0`
-(`(·)_{k,t}` the negacyclic coefficient rows, `Ops.negCoef`): its cast vanishes in the field
-(`rowPoly_zero`, `Ops.polyOf_mul_polyOf`, `Ops.polyOf_eq_zero_of_add_mul`) and it lies below
-`p` in absolute value. -/
+event, at a key whose spectra `member.a_hat` and `member.t1` hold, coefficient `k` of row `i`
+is the integer identity
+`w′ − q q′ + q · 134137327 + Σ_t (t_i)_{k,t} c_t − Σ_j Σ_t (A_ij)_{k,t} z_jt = 0` (`(·)_{k,t}` the
+negacyclic coefficient rows, `Ops.negCoef`): its cast vanishes in the field (`rowPoly_zero`,
+`Ops.polyOf_mul_polyOf`, `Ops.polyOf_eq_zero_of_add_mul`) and it lies below `p` in absolute
+value. -/
 theorem row_int {e : program.Env I} (hs : program.SourceSatAt e)
     (hev : ¬ (relEvent e).BadAt (rOf e)) {pk : Native.Rows.PublicKey}
     (hS : SpectraOf pk (program.reader e)) (i : Fin 4) {k : ℕ} (hk : k < 256) :
-    program.intOf (program.reader e) 64 ((i : ℕ) * 256 + k) -
-      8380417 * program.intOf (program.reader e) 65 ((i : ℕ) * 256 + k) + 1124126735525359 +
+    program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + k) -
+      8380417 * program.intOf (program.reader e) RN.signatureRelationQ ((i : ℕ) * 256 + k) +
+        1124126735525359 +
       ∑ t : Fin 256, Ops.negCoef 256 (keyZ (Emulated.Rows.tKeyOf pk i)) k t *
         cInt (program.reader e) t -
       ∑ j : Fin 4, ∑ t : Fin 256, Ops.negCoef 256 (keyZ (Emulated.Rows.aKeyOf pk i j)) k t *
-        program.intOf (program.reader e) 61 ((j : ℕ) * 256 + t) = 0 := by
+        program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + t) = 0 := by
   have hi4 := i.isLt
   -- the integer readings and their casts
-  have hW : ∀ t < 256, wRow e i t = ((program.intOf (program.reader e) 64 ((i : ℕ) * 256 + t) : ℤ) : (I 0).K) ∧
-      0 ≤ program.intOf (program.reader e) 64 ((i : ℕ) * 256 + t) ∧
-      program.intOf (program.reader e) 64 ((i : ℕ) * 256 + t) < 16777216 := fun t ht => by
+  have hW : ∀ t < 256, wRow e i t = ((program.intOf (program.reader e) RN.signatureW
+    ((i : ℕ) * 256 + t) : ℤ) : (I 0).K) ∧
+      0 ≤ program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + t) ∧
+      program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + t) < 16777216 :=
+        fun t ht => by
     obtain ⟨n, hn, hv⟩ := w_range hs (show (i : ℕ) * 256 + t < 1024 by omega)
     have h := intOf_of_natBelow (MldsaCarrierRelation.kinds (program := program)).2.1
-      ((MldsaCarrierRelation.fields (program := program)) 64 (by simp)) (by omega) hv
+      ((MldsaCarrierRelation.fields (program := program)) RN.signatureW (by simp)) (by omega) hv
     refine ⟨?_, by omega, by omega⟩
     unfold wRow
-    rw [w_eq, h, hv, Int.cast_natCast]
-  have hRQ : ∀ t < 256, rqRow e i t = ((program.intOf (program.reader e) 65 ((i : ℕ) * 256 + t) : ℤ) : (I 0).K) ∧
-      0 ≤ program.intOf (program.reader e) 65 ((i : ℕ) * 256 + t) ∧
-      program.intOf (program.reader e) 65 ((i : ℕ) * 256 + t) < 68719476736 := fun t ht => by
+    rw [h, hv, Int.cast_natCast]
+  have hRQ : ∀ t < 256, rqRow e i t = ((program.intOf (program.reader e) RN.signatureRelationQ
+    ((i : ℕ) * 256 + t) : ℤ) : (I 0).K) ∧
+      0 ≤ program.intOf (program.reader e) RN.signatureRelationQ ((i : ℕ) * 256 + t) ∧
+      program.intOf (program.reader e) RN.signatureRelationQ ((i : ℕ) * 256 + t) < 68719476736 :=
+        fun t ht => by
     obtain ⟨n, hn, hv⟩ := rq_range hs (show (i : ℕ) * 256 + t < 1024 by omega)
     have h := intOf_of_natBelow (MldsaCarrierRelation.kinds (program := program)).2.2.1
-      ((MldsaCarrierRelation.fields (program := program)) 65 (by simp)) (by omega) hv
+      ((MldsaCarrierRelation.fields (program := program)) RN.signatureRelationQ (by simp))
+        (by omega) hv
     refine ⟨?_, by omega, by omega⟩
     unfold rqRow
     rw [h, hv, Int.cast_natCast]
   have hZ : ∀ (j : Fin 4), ∀ t < 256,
-      zRow e j t = ((program.intOf (program.reader e) 61 ((j : ℕ) * 256 + t) : ℤ) : (I 0).K) ∧
-      |program.intOf (program.reader e) 61 ((j : ℕ) * 256 + t)| ≤ 130993 := fun j t ht => by
+      zRow e j t = ((program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + t) : ℤ) : (I 0).K) ∧
+      |program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + t)| ≤ 130993 := fun j t ht => by
     have hj4 := j.isLt
     obtain ⟨z, hlo, hhi, hv⟩ := z_range hs (show (j : ℕ) * 256 + t < 1024 by omega)
-    have h : program.intOf (program.reader e) 61 ((j : ℕ) * 256 + t) = z :=
+    have h : program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + t) = z :=
       intOf_of_boundInt (MldsaCarrierRelation.kinds (program := program)).1
-        ((MldsaCarrierRelation.fields (program := program)) 61 (by simp)) (by
+        ((MldsaCarrierRelation.fields (program := program)) RN.z (by simp)) (by
           have ha : |z| ≤ 130993 := abs_le.mpr ⟨hlo, hhi⟩
           have hp : ((pGold : ℕ) : ℤ) = 18446744069414584321 := by norm_num [pGold]
           rw [hp]
           linarith) hv
     refine ⟨?_, by rw [h]; exact abs_le.mpr ⟨hlo, hhi⟩⟩
     unfold zRow
-    rw [z_eq, h, hv]
+    rw [h, hv]
   have hC : ∀ t < 256, cRow e t = ((cInt (program.reader e) t : ℤ) : (I 0).K) ∧ |cInt (program.reader e) t| ≤ 2 := fun t ht => by
     obtain ⟨h0, a0, b0⟩ := cBit_intOf hs (show 2 * t < 512 by omega)
     obtain ⟨h1, a1, b1⟩ := cBit_intOf hs (show 2 * t + 1 < 512 by omega)
     refine ⟨?_, ?_⟩
     · unfold cRow cInt
-      rw [c_eq, h0, h1]
+      rw [h0, h1]
       push_cast
       ring
     · unfold cInt
@@ -645,20 +645,21 @@ theorem row_int {e : program.Env I} (hs : program.SourceSatAt e)
       constructor <;> omega
   have hT : ∀ s < 256, Ops.inverseNtt 256 ((I 0).decode psi512) (tRow e i) s =
       ((keyZ (Emulated.Rows.tKeyOf pk i) s : ℤ) : (I 0).K) := fun s hs' =>
-    inverseNtt_spectrum (fun m hm => by unfold tRow; rw [t1_eq]; exact hS.t i m hm) hs'
+    inverseNtt_spectrum (fun m hm => by unfold tRow; exact hS.t i m hm) hs'
   have hA : ∀ (j : Fin 4), ∀ s < 256, Ops.inverseNtt 256 ((I 0).decode psi512) (aRow e i j) s =
       ((keyZ (Emulated.Rows.aKeyOf pk i j) s : ℤ) : (I 0).K) := fun j s hs' =>
     inverseNtt_spectrum (fun m hm => by
       unfold aRow
-      rw [aHat_eq, show (i : ℕ) * 1024 + ((j : ℕ) * 256 + m) = ((i : ℕ) * 4 + j) * 256 + m by ring]
+      rw [show (i : ℕ) * 1024 + ((j : ℕ) * 256 + m) = ((i : ℕ) * 4 + j) * 256 + m by ring]
       exact hS.a i j m hm) hs'
   -- the row's polynomial, split
-  set EZ : ℕ → ℤ := fun t => program.intOf (program.reader e) 64 ((i : ℕ) * 256 + t) -
-    8380417 * program.intOf (program.reader e) 65 ((i : ℕ) * 256 + t) + 1124126735525359 with hEZ
+  set EZ : ℕ → ℤ := fun t => program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + t) -
+    8380417 * program.intOf (program.reader e) RN.signatureRelationQ ((i : ℕ) * 256 + t) +
+      1124126735525359 with hEZ
   set TZ : ℕ → ℤ := keyZ (Emulated.Rows.tKeyOf pk i)
   set CZ : ℕ → ℤ := fun t => cInt (program.reader e) t
   set AZ : Fin 4 → ℕ → ℤ := fun j => keyZ (Emulated.Rows.aKeyOf pk i j)
-  set ZZ : Fin 4 → ℕ → ℤ := fun j t => program.intOf (program.reader e) 61 ((j : ℕ) * 256 + t)
+  set ZZ : Fin 4 → ℕ → ℤ := fun j t => program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + t)
   have hE : ∀ t < 256, eRow e i t = ((EZ t : ℤ) : (I 0).K) := fun t ht => by
     rw [eRow_eq e i ht, (hW t ht).1, (hRQ t ht).1, hEZ]
     push_cast
@@ -728,18 +729,19 @@ theorem row_int {e : program.Env I} (hs : program.SourceSatAt e)
   linarith
 
 /-- **The relation's sides differ by a multiple of `q`** where the source program holds and `r` is
-not in the relation's event, at a key whose spectra values `56` and `57` hold (`row_int`: the
-difference is `q (q′ + qlo)`). -/
+not in the relation's event, at a key whose spectra `member.a_hat` and `member.t1` hold
+(`row_int`: the difference is `q (q′ + qlo)`). -/
 theorem sig_dvd {e : program.Env I} (hs : program.SourceSatAt e)
     (hev : ¬ (relEvent e).BadAt (rOf e)) {pk : Native.Rows.PublicKey}
     (hS : SpectraOf pk (program.reader e)) (i : Fin 4) {k : ℕ} (hk : k < 256) :
-    (8380417 : ℤ) ∣ program.intOf (program.reader e) 64 ((i : ℕ) * 256 + k) -
+    (8380417 : ℤ) ∣ program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + k) -
       (∑ j : Fin 4, ∑ t : Fin 256, Ops.negCoef 256 (keyZ (Emulated.Rows.aKeyOf pk i j)) k t *
-        program.intOf (program.reader e) 61 ((j : ℕ) * 256 + t) -
+        program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + t) -
       ∑ t : Fin 256, Ops.negCoef 256 (keyZ (Emulated.Rows.tKeyOf pk i)) k t *
         cInt (program.reader e) t) := by
   have h := row_int hs hev hS i hk
-  exact ⟨program.intOf (program.reader e) 65 ((i : ℕ) * 256 + k) - 134137327, by linarith⟩
+  exact ⟨program.intOf (program.reader e) RN.signatureRelationQ ((i : ℕ) * 256 + k) -
+    134137327, by linarith⟩
 
 /-- **The congruence of an ML-DSA ring carrier** (`Rows.Congruent` at the keys of `pk`):
 `w′ ≡ Σ_j A_ij z_j − c t_i (mod q)` with `c = support − 2 · sign` and `t_i = 2^d t1_i`, where the
@@ -752,22 +754,22 @@ theorem congruent_carrier {e : program.Env I} (hs : program.SourceSatAt e)
       (zv (program.reader e)) (wv (program.reader e)) (fun m => cInt (program.reader e) m) :=
   fun i k => by
   have hd := sig_dvd hs hev hS i k.isLt
-  have h0 : ((program.intOf (program.reader e) 64 ((i : ℕ) * 256 + k) -
+  have h0 : ((program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + k) -
       (∑ j : Fin 4, ∑ t : Fin 256, Ops.negCoef 256 (keyZ (Emulated.Rows.aKeyOf pk i j)) k t *
-        program.intOf (program.reader e) 61 ((j : ℕ) * 256 + t) -
+        program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + t) -
       ∑ t : Fin 256, Ops.negCoef 256 (keyZ (Emulated.Rows.tKeyOf pk i)) k t *
         cInt (program.reader e) t) : ℤ) : _root_.MLDSA.Coeff) = 0 :=
     (ZMod.intCast_zmod_eq_zero_iff_dvd _ _).mpr hd
   have hA : ∀ j : Fin 4,
       ((∑ t : Fin 256, Ops.negCoef 256 (keyZ (Emulated.Rows.aKeyOf pk i j)) k t *
-        program.intOf (program.reader e) 61 ((j : ℕ) * 256 + t) : ℤ) : _root_.MLDSA.Coeff) =
+        program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + t) : ℤ) : _root_.MLDSA.Coeff) =
       LatticeCrypto.negacyclicConvCoeff
         (fun m : Fin 256 => ((Emulated.Rows.aKeyOf pk i j m : ℕ) : _root_.MLDSA.Coeff))
         (fun m => ((Emulated.Rows.signedZ (zv (program.reader e)) j m : ℤ) : _root_.MLDSA.Coeff))
         k := by
     intro j
     refine (Ops.intCast_sum_negCoef (keyZ (Emulated.Rows.aKeyOf pk i j))
-      (fun t => program.intOf (program.reader e) 61 ((j : ℕ) * 256 + t)) k.isLt).trans ?_
+      (fun t => program.intOf (program.reader e) RN.z ((j : ℕ) * 256 + t)) k.isLt).trans ?_
     congr 1
     · funext m
       simp only [keyZ, dif_pos (show (m : ℕ) < 256 from m.isLt), Int.cast_natCast]
@@ -786,7 +788,8 @@ theorem congruent_carrier {e : program.Env I} (hs : program.SourceSatAt e)
     funext m
     simp only [keyZ, dif_pos (show (m : ℕ) < 256 from m.isLt), Int.cast_natCast]
     rfl
-  have hW : ((program.intOf (program.reader e) 64 ((i : ℕ) * 256 + k) : ℤ) : _root_.MLDSA.Coeff) =
+  have hW : ((program.intOf (program.reader e) RN.signatureW ((i : ℕ) * 256 + k) : ℤ) :
+    _root_.MLDSA.Coeff) =
       ((wv (program.reader e) i k : ℕ) : _root_.MLDSA.Coeff) := by
     rw [(intOf_w hs i k).1, Int.cast_natCast]
   rw [Int.cast_sub, Int.cast_sub, Int.cast_sum, hW, hT] at h0
@@ -815,12 +818,13 @@ theorem coeff_cPoly {e : program.Env I} (hs : program.SourceSatAt e) :
   funext k
   have hk : (k : ℕ) < 256 := k.isLt
   have hp := (MldsaCarrierRelation.kinds (program := program)).2.2.2
-  have hf := (MldsaCarrierRelation.fields (program := program)) 63 (by simp)
+  have hf := (MldsaCarrierRelation.fields (program := program)) RN.challengeC (by simp)
   rw [cPoly, MLDSA44.coeff_ofCoeff, cInt, intOf_of_priv _ hp hf, intOf_of_priv _ hp hf]
-  have h0 : cBits (program.reader e) k 0 = program.evalE (program.reader e) 0 (.leaf 63) (2 * k) :=
+  have h0 : cBits (program.reader e) k 0 = program.evalE (program.reader e) 0 (.leaf RN.challengeC)
+    (2 * k) :=
     by simp [cBits]
   have h1 : cBits (program.reader e) k 1 =
-      program.evalE (program.reader e) 0 (.leaf 63) (2 * k + 1) := by simp [cBits]
+      program.evalE (program.reader e) 0 (.leaf RN.challengeC) (2 * k + 1) := by simp [cBits]
   rw [h0, h1, bitCoeff_eq_toNat (cBit_bool hs (by omega)),
     bitCoeff_eq_toNat (cBit_bool hs (by omega))]
   push_cast

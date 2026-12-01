@@ -147,8 +147,9 @@ main challenger's interface. Its output is `A`'s output with the table of the as
 at the end.
 
 Running time: that of `relayAdv` (its paragraph) on `absorbAssignP`: `A`, the patched queries and,
-per answered request, the relay program of `G` with its `qG` reads and one main request. This
-running time is argued here, not proved in Lean. -/
+per answered request, the relay program of `G` with its `qG` reads and one main request. Its
+query count, `width · (budget + post) + Q · qG + Q · qP`, is proved by `absorbAssign_queries`. The
+local computation is argued here, not proved in Lean. -/
 noncomputable def absorbAssign :
     AdaptiveIAlg (shA.absorbAssignS (Req' := Req') (Resp' := Resp') Ys Q G.qG G.qP G.qS)
       (O × (X → Option Y)) :=
@@ -192,7 +193,7 @@ instance instDecidableEqGB : DecidableEq (A.absorbAssignB Req' Resp' Q).toKindAl
 instance : DecidableEq ((A.absorbAssignB Req' Resp' Q).toKindAlg.G × AncReg X Y A.width) :=
   @instDecidableEqProd _ _ (A.instDecidableEqGB (Req' := Req') (Resp' := Resp') Q) inferInstance
 
-noncomputable instance instDecidableEqWP : DecidableEq (A.absorbAssignP Req' Resp'
+instance instDecidableEqWP : DecidableEq (A.absorbAssignP Req' Resp'
     Q).toKindAlg.W :=
   @instDecidableEqProd _ _ (@instDecidableEqProd _ _ (A.absorbAssignB Req' Resp' Q).instDecidableEqW
     inferInstance) inferInstance
@@ -646,7 +647,7 @@ theorem tabReq_absorbAssignP (hS : AssignRelay.SafeAssign C' G)
 
 /-- **The readout of `A` against the outer challenger**: its output, its answered requests, and the
 oracle in force at the end. -/
-noncomputable def assignReadout (C : Challenger X Y Req Resp) (H : X → Y) (v : A.toKindAlg.CW C) :
+def assignReadout (C : Challenger X Y Req Resp) (H : X → Y) (v : A.toKindAlg.CW C) :
     O × List Req × (X → Y) :=
   (A.output C v, (A.history C v).map HistoryEntry.request,
     H.reprogram (A.toKindAlg.postAss C v.chal))
@@ -1039,7 +1040,13 @@ noncomputable def assignLaw (𝒜 : QueryBoundedAdversary X Y Req Resp O t)
 /-- **The `t`-query adversary with an assigning challenger absorbed**: auxiliary input that of `𝒜`
 with side coins drawn from `σ`, and on `(a, s)` the algorithm of `𝒜` at `a` with the challenger
 of the relay `G s` absorbed (`AdaptiveIAlg.absorbAssign`). At most `t + Q · qG + Q · qP` queries,
-for relays with at most `qG` reads and `qP` pad sub-slots per request. -/
+for relays with at most `qG` reads and `qP` pad sub-slots per request.
+
+Running time: one draw of `s` from `σ`, then at `(a, s)` that of `AdaptiveIAlg.absorbAssign` of
+`𝒜`'s algorithm at `a` with the relay `G s` (its paragraph): per answered request the relay program
+with at most `qG` reads and `qP` pad sub-slots, at most `t + Q · qG + Q · qP` queries. The bound `t
++ Q * qG + Q * qP` is the result type's. The local computation is argued here, not proved in Lean.
+-/
 noncomputable def absorbAssign (𝒜 : QueryBoundedAdversary X Y Req Resp O t) {S : Type} (σ : PMF S)
     (G : S → AssignRelay X Y Req Resp Req' Resp' Xs Ys) (qG : ℕ) (hG : ∀ s, (G s).qG ≤ qG)
     (qP : ℕ) (hP : ∀ s, (G s).qP ≤ qP) (Q : ℕ) :
@@ -1129,7 +1136,12 @@ variable {X Y Req Resp O Req' Resp' In Xs Ys : Type} [Fintype X] [DecidableEq X]
 
 /-- **The game adversary with an assigning challenger absorbed**: on each start input `inp`, the
 `t`-query adversary `A inp` with the challenger of the relays `G inp s`, side coins from `σ inp`,
-absorbed (`QueryBoundedAdversary.absorbAssign`). At most `t + Q · qG + Q · qP` queries. -/
+absorbed (`QueryBoundedAdversary.absorbAssign`). At most `t + Q · qG + Q · qP` queries.
+
+Running time: on each start input that of `QueryBoundedAdversary.absorbAssign` of `A inp` with `σ
+inp` and `G inp` (its paragraph): at most `t + Q · qG + Q · qP` queries. The bound `t + Q * qG + Q *
+qP` is the result type's (`GameAdversary`). The local computation is argued here, not proved in
+Lean. -/
 noncomputable def absorbAssign (A : GameAdversary X Y Req Resp In O t) {S : Type} (σ : In → PMF S)
     (G : In → S → AssignRelay X Y Req Resp Req' Resp' Xs Ys) (qG : ℕ)
     (hG : ∀ inp s, (G inp s).qG ≤ qG) (qP : ℕ) (hP : ∀ inp s, (G inp s).qP ≤ qP) (Q : ℕ) :

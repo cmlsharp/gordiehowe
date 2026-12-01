@@ -6,8 +6,8 @@ import GordieHoweTest.GKRRelUnitData
 /-!
 # The range LogUp record of the relational check's family tests
 
-A range LogUp record for circuit `1`'s entry `3` (`.logup 1 0`, 5120 needles), reconstructed by a
-scratch generator from the committed DAG with its three value leaves appended
+A range LogUp record for circuit `1`'s entry `3` (`.logup 1 0 none`, 5120 needles), reconstructed
+by a scratch generator from the committed DAG with its three value leaves appended
 (`GKRRelData/SynthLogup.ghc`), and the mutations of it that the family tests apply.
 -/
 

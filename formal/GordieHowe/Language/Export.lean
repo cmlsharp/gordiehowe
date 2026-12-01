@@ -4,6 +4,7 @@
 module
 
 public import GordieHoweNative.Language.Export
+public import GordieHoweNative.Language.ExportChecks
 
 @[expose] public section
 

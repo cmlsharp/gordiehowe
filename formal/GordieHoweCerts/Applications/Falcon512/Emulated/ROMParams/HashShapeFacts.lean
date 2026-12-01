@@ -4,6 +4,7 @@
 module
 
 public import GordieHoweCerts.Applications.Falcon512.Honest.Hash
+public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Names
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.ShapeFacts
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Core
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.SourceRoles
@@ -14,137 +15,53 @@ public section
 # The Keccak rounds of `Falcon512.Emulated.ROMParams`
 
 The checked round families (`Shapes.family_rounds_0_rows`, the two rounds reading a shared
-expression, and `Shapes.family_rounds_1_rows`, the others) read at `roundRow`: each round's shapes
-and honest word facts, with no reading of the program.
+expression, and `Shapes.family_rounds_1_rows`, the others) read at the program's round rows
+(`FalconHNames.roundRow`): each round's shapes and honest word facts, with no reading of the
+program.
 -/
 
 namespace GordieHowe.Falcon512.Emulated.ROMParams.HashShapeFacts
 open RealizedProgram
 open _root_.GordieHowe.Generated.Falcon512.Emulated.ROMParams
-open Program (program idx0 idx6 idx7 idx8 idx9 idx10 idx11 idx12 idx13)
+open Program (program)
+open Names (names)
 open ShapeFacts
 
-/-- The rounds of permutation `0` are rows of their families (closed data). -/
-private theorem roundRow_mem_0 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨0, by decide⟩ t = true →
-      roundRow ⟨0, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨0, by decide⟩ t = false →
-        roundRow ⟨0, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
+/-- The rows of the rounds reading a shared expression are the family `rounds_0`'s. Closed data:
+one list comparison, no reading of the program. -/
+private theorem refRows_eq : (names.refRows == Shapes.family_rounds_0_rows) = true := by
   decide +kernel
 
-/-- The rounds of permutation `1` are rows of their families (closed data). -/
-private theorem roundRow_mem_1 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨1, by decide⟩ t = true →
-      roundRow ⟨1, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨1, by decide⟩ t = false →
-        roundRow ⟨1, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
+/-- The rows of the rounds reading a value are the family `rounds_1`'s. Closed data: one list
+comparison, no reading of the program. -/
+private theorem leafRows_eq : (names.leafRows == Shapes.family_rounds_1_rows) = true := by
   decide +kernel
 
-/-- The rounds of permutation `2` are rows of their families (closed data). -/
-private theorem roundRow_mem_2 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨2, by decide⟩ t = true →
-      roundRow ⟨2, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨2, by decide⟩ t = false →
-        roundRow ⟨2, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
-  decide +kernel
-
-/-- The rounds of permutation `3` are rows of their families (closed data). -/
-private theorem roundRow_mem_3 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨3, by decide⟩ t = true →
-      roundRow ⟨3, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨3, by decide⟩ t = false →
-        roundRow ⟨3, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
-  decide +kernel
-
-/-- The rounds of permutation `4` are rows of their families (closed data). -/
-private theorem roundRow_mem_4 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨4, by decide⟩ t = true →
-      roundRow ⟨4, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨4, by decide⟩ t = false →
-        roundRow ⟨4, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
-  decide +kernel
-
-/-- The rounds of permutation `5` are rows of their families (closed data). -/
-private theorem roundRow_mem_5 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨5, by decide⟩ t = true →
-      roundRow ⟨5, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨5, by decide⟩ t = false →
-        roundRow ⟨5, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
-  decide +kernel
-
-/-- The rounds of permutation `6` are rows of their families (closed data). -/
-private theorem roundRow_mem_6 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨6, by decide⟩ t = true →
-      roundRow ⟨6, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨6, by decide⟩ t = false →
-        roundRow ⟨6, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
-  decide +kernel
-
-/-- The rounds of permutation `7` are rows of their families (closed data). -/
-private theorem roundRow_mem_7 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨7, by decide⟩ t = true →
-      roundRow ⟨7, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨7, by decide⟩ t = false →
-        roundRow ⟨7, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
-  decide +kernel
-
-/-- The rounds of permutation `8` are rows of their families (closed data). -/
-private theorem roundRow_mem_8 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨8, by decide⟩ t = true →
-      roundRow ⟨8, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨8, by decide⟩ t = false →
-        roundRow ⟨8, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
-  decide +kernel
-
-/-- The rounds of permutation `9` are rows of their families (closed data). -/
-private theorem roundRow_mem_9 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨9, by decide⟩ t = true →
-      roundRow ⟨9, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨9, by decide⟩ t = false →
-        roundRow ⟨9, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
-  decide +kernel
-
-/-- The rounds of permutation `10` are rows of their families (closed data). -/
-private theorem roundRow_mem_10 : ∀ t : Fin 24,
-    (roundSrcIsRef ⟨10, by decide⟩ t = true →
-      roundRow ⟨10, by decide⟩ t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef ⟨10, by decide⟩ t = false →
-        roundRow ⟨10, by decide⟩ t ∈ Shapes.family_rounds_1_rows) := by
-  decide +kernel
-
-/-- **Every round is a row of its family.** Closed data: no reading of the program. One kernel
-check per permutation (`roundRow_mem_0` to `roundRow_mem_10`). -/
+/-- **Every round is a row of its family.** -/
 theorem roundRow_mem : ∀ (p : Fin 11) (t : Fin 24),
-    (roundSrcIsRef p t = true → roundRow p t ∈ Shapes.family_rounds_0_rows) ∧
-      (roundSrcIsRef p t = false → roundRow p t ∈ Shapes.family_rounds_1_rows)
-  | ⟨0, _⟩ => roundRow_mem_0
-  | ⟨1, _⟩ => roundRow_mem_1
-  | ⟨2, _⟩ => roundRow_mem_2
-  | ⟨3, _⟩ => roundRow_mem_3
-  | ⟨4, _⟩ => roundRow_mem_4
-  | ⟨5, _⟩ => roundRow_mem_5
-  | ⟨6, _⟩ => roundRow_mem_6
-  | ⟨7, _⟩ => roundRow_mem_7
-  | ⟨8, _⟩ => roundRow_mem_8
-  | ⟨9, _⟩ => roundRow_mem_9
-  | ⟨10, _⟩ => roundRow_mem_10
+    (names.roundSrcIsRef p t = true → names.roundRow p t ∈ Shapes.family_rounds_0_rows) ∧
+      (names.roundSrcIsRef p t = false → names.roundRow p t ∈ Shapes.family_rounds_1_rows) :=
+  FalconHNames.roundRow_mem_of_rows _ refRows_eq leafRows_eq
 
 /-- **The shapes of the `264` rounds.** -/
 theorem roundShapes (p : Fin 11) (t : Fin 24) :
-    (program.predicate (roundPred p t)).body.roundShape? =
-      some ⟨0, outVal p t, linRef p t, rcLeaf t, 1, 3, idx12, idx13⟩ ∧
-    (program.expr (linRef p t)).linShape? =
-      some ⟨roundSrc p t.castSucc, linRef p t - 1, idx7, idx8, idx9, idx10, idx11⟩ ∧
-    (program.expr (linRef p t - 1)).colShape? = some (roundSrc p t.castSucc, idx6) := by
-  cases h : roundSrcIsRef p t
+    (program.predicate (names.roundPred p t)).body.roundShape? =
+      some ⟨0, names.outVal p t, names.linRef p t, names.rcLeaf t, names.keccakOnesState,
+        names.keccakZerosState, names.keccakChi1Idx, names.keccakChi2Idx⟩ ∧
+    (program.expr (names.linRef p t)).linShape? =
+      some ⟨names.roundSrc p t.castSucc, names.colRef p t, names.keccakLin1Idx,
+        names.keccakLin2Idx, names.keccakLin3Idx, names.keccakLin4Idx, names.keccakLin5Idx⟩ ∧
+    (program.expr (names.colRef p t)).colShape? =
+      some (names.roundSrc p t.castSucc, names.keccakThetaColSumIdx) := by
+  cases h : names.roundSrcIsRef p t
   · have hr := (roundRow_mem p t).2 h
     obtain ⟨_, hb⟩ := family_rounds_1_predicate0_body hr
-    rw [roundSrc_of_not_isRef h]
+    rw [FalconHNames.roundSrc_of_not_isRef _ h]
     exact ⟨PredBody.roundShape?_of_eq hb, Expr.linShape?_of_eq (family_rounds_1_expr0_eq hr),
       Expr.colShape?_of_eq (family_rounds_1_expr1_eq hr)⟩
   · have hr := (roundRow_mem p t).1 h
     obtain ⟨_, hb⟩ := family_rounds_0_predicate0_body hr
-    rw [roundSrc_of_isRef h]
+    rw [FalconHNames.roundSrc_of_isRef _ h]
     exact ⟨PredBody.roundShape?_of_eq hb, Expr.linShape?_of_eq (family_rounds_0_expr0_eq hr),
       Expr.colShape?_of_eq (family_rounds_0_expr1_eq hr)⟩
 
@@ -156,11 +73,11 @@ private theorem expr_lt {k : ℕ} {e : Expr} (h : program.expr k = e) (he : e �
 /-- The rounds are source predicates below the table's length, their shared expressions below the
 expressions' length, their outputs of `1600` coordinates. -/
 theorem round_facts (p : Fin 11) (t : Fin 24) :
-    roundPred p t < program.predicates.length ∧
-      program.inSource (program.predicate (roundPred p t)) = true ∧
-      linRef p t < program.exprs.length ∧ linRef p t - 1 < program.exprs.length ∧
-      1600 ≤ (program.value (outVal p t)).size := by
-  cases h : roundSrcIsRef p t
+    names.roundPred p t < program.predicates.length ∧
+      program.inSource (program.predicate (names.roundPred p t)) = true ∧
+      names.linRef p t < program.exprs.length ∧ names.colRef p t < program.exprs.length ∧
+      1600 ≤ (program.value (names.outVal p t)).size := by
+  cases h : names.roundSrcIsRef p t
   · have hr := (roundRow_mem p t).2 h
     have hrole := family_rounds_1_predicate0_role hr
     exact ⟨hrole.1, program.inSource_of_source hrole.2,
@@ -174,16 +91,19 @@ theorem round_facts (p : Fin 11) (t : Fin 24) :
       expr_lt (family_rounds_0_expr1_eq hr) (by intro hc; cases hc),
       Nat.le_of_eq (valueShape_size (family_rounds_0_value0_header hr).2).symm⟩
 
-/-- **The rounds' words and outputs**: every output is the bit view `idx0` of its committed words. -/
+/-- **The rounds' words and outputs**: every output is the bit view (`roundWordsViewIdx`) of its
+committed words. -/
 theorem word_facts (p : Fin 11) (t : Fin 24) :
-    (program.value (outVal p t)).kind = .bits (wordsVal p t) idx0 ∧
-      (program.value (wordsVal p t)).kind = .priv ∧
-      wordsVal p t < program.values.length ∧ program.IsSourceValue (wordsVal p t) ∧
-      program.valueField (outVal p t) = 0 ∧ program.valueField (wordsVal p t) = 0 ∧
-      (program.value (outVal p t)).size = 1600 ∧ (program.value (wordsVal p t)).size = 100 ∧
-      (program.value (wordsVal p t)).type = .sub "GF(2^16)" ∧
-      (program.value (wordsVal p t)).node.map (·.name) = some "GF(2^16)" := by
-  cases h : roundSrcIsRef p t
+    (program.value (names.outVal p t)).kind =
+        .bits (names.wordsVal p t) names.roundWordsViewIdx ∧
+      (program.value (names.wordsVal p t)).kind = .priv ∧
+      names.wordsVal p t < program.values.length ∧ program.IsSourceValue (names.wordsVal p t) ∧
+      program.valueField (names.outVal p t) = 0 ∧ program.valueField (names.wordsVal p t) = 0 ∧
+      (program.value (names.outVal p t)).size = 1600 ∧
+      (program.value (names.wordsVal p t)).size = 100 ∧
+      (program.value (names.wordsVal p t)).type = .sub "GF(2^16)" ∧
+      (program.value (names.wordsVal p t)).node.map (·.name) = some "GF(2^16)" := by
+  cases h : names.roundSrcIsRef p t
   · have hr := (roundRow_mem p t).2 h
     have ho := family_rounds_1_value0_header hr
     have hw := family_rounds_1_value1_header hr
@@ -201,19 +121,23 @@ theorem word_facts (p : Fin 11) (t : Fin 24) :
 
 /-- **The honest word checks of a round.** -/
 theorem words_checks (p : Fin 11) (t : Fin 24) :
-    program.isBitsB (outVal p t) (wordsVal p t) idx0 = true ∧
-      program.privCellB (wordsVal p t) = true ∧ program.valueField (outVal p t) = 0 ∧
-      program.valueField (wordsVal p t) = 0 ∧ (program.value (outVal p t)).size = 1600 ∧
-      (program.value (wordsVal p t)).size = 100 ∧
-      (program.value (wordsVal p t)).type.nodeName = some "GF(2^16)" := by
+    program.isBitsB (names.outVal p t) (names.wordsVal p t) names.roundWordsViewIdx = true ∧
+      program.privCellB (names.wordsVal p t) = true ∧ program.valueField (names.outVal p t) = 0 ∧
+      program.valueField (names.wordsVal p t) = 0 ∧
+      (program.value (names.outVal p t)).size = 1600 ∧
+      (program.value (names.wordsVal p t)).size = 100 ∧
+      (program.value (names.wordsVal p t)).type.nodeName = some "GF(2^16)" := by
   obtain ⟨hk, hw, hlt, _, hf, hfw, hs, hsw, ht, _⟩ := word_facts p t
   exact ⟨isBitsB_of_kind hk, checked.wellFormed.privCellB_of_kind_priv hlt hw, hf, hfw, hs, hsw,
     valueType_nodeName ht⟩
 
 /-- **Every source role reads a round's words or a named value.** Closed data. -/
 theorem role_value_cases : ∀ r ∈ SourceRoles.roles,
-    (wordsOwner? r.value).isSome = true ∨ r.value ∈ [45, 46, 47, 96, 588, 590, 591, 593, 594, 595,
-      596, 597, 598, 599, 600, 602] := by
+    (names.wordsOwner? r.value).isSome = true ∨ r.value ∈ ([names.nonce, names.message, names.messageInMessage, names.shakeStateWords,
+      names.selectRawWords, names.selectCount, names.selectFull, names.statementHhat,
+      names.keyCoefficients, names.crossingCA, names.s2, names.signatureS1, names.magnitudesMag1,
+      names.magnitudesMag2, names.encodingLow2, names.normSquares] :
+      List RealizedProgram.ValueId).map Id.val := by
   decide +kernel
 
 end GordieHowe.Falcon512.Emulated.ROMParams.HashShapeFacts

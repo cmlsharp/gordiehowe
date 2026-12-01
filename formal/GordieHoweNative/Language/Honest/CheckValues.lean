@@ -78,6 +78,14 @@ def privCellV (v : ℕ) (x : Value) : Bool :=
     decide (v < ir.values.length) && decide (x.domain < ir.domains.length) &&
     cellValueV x.domain x
 
+/-- `modularCellsB v`, on value `v`. -/
+def modularCellsV (v : ℕ) (x : Value) : Bool :=
+  (match x.kind with
+    | .padCopy u m => m == .modularBits && (ir.rangeAfter u).isSome
+    | _ => false) &&
+    decide (v < ir.values.length) && decide (x.domain < ir.domains.length) &&
+    cellValueV x.domain x
+
 /-- `Gens.commOf? G r`, the generators read through the table `GT`. -/
 def commOfT (GT : NatTrie Gen) (r : LookupRealization) : Option (ℕ × ℕ) :=
   r.digitValues.head?.bind fun u => (GT.getD u default).commPos?
@@ -140,7 +148,7 @@ def cellV (_ : ℕ) (x : Value) : Bool :=
 /-- `realTypeB L v`, on value `v`. -/
 def realTypeV (v : ℕ) (x : Value) : Bool :=
   !(x.typeSource == .node) || ir.isLateV x || decide (x.role = .source) ||
-    (ir.privCellV v x && ir.natTypedV L x)
+    ((ir.privCellV v x || ir.modularCellsV v x) && ir.natTypedV L x)
 
 /-- `boundNoCopyB`'s check at value `u`, on value `u`. -/
 def boundNoCopyV (_ : ℕ) (x : Value) : Bool :=

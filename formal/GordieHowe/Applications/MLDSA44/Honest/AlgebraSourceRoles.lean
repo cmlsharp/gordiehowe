@@ -5,6 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.SourceRoles
 public import GordieHowe.Language.RealizedProgram.Semantics
+public import GordieHowe.Applications.MLDSA44.Honest.SourceSlots
 
 public section
 
@@ -24,50 +25,51 @@ structure AlgebraSourceValues (K : Type) where
   offset : Nat → K
   slack : Nat → K
 
-/-- **Interpret the eight declared algebra witness slots.** Other roles and slots contribute zero. -/
+/-- **Interpret the eight fixed algebra witness slots** (`AlgebraSlot`). Other roles and slots
+    contribute zero. -/
 @[expose] def AlgebraSourceValues.meaning {K : Type} [Zero K] (s : AlgebraSourceValues K) :
     SourceRole → Nat → Nat → K
-  | .aWitness, 0, j => s.z j
-  | .aWitness, 1, j => s.hint j
-  | .aWitness, 2, j => s.challenge j
-  | .aWitness, 3, j => s.w j
-  | .aWitness, 4, j => s.w1 j
-  | .aWitness, 5, j => s.nonpositive j
-  | .aWitness, 6, j => s.offset j
-  | .aWitness, 7, j => s.slack j
+  | .aWitness, AlgebraSlot.z, j => s.z j
+  | .aWitness, AlgebraSlot.hint, j => s.hint j
+  | .aWitness, AlgebraSlot.challenge, j => s.challenge j
+  | .aWitness, AlgebraSlot.w, j => s.w j
+  | .aWitness, AlgebraSlot.w1, j => s.w1 j
+  | .aWitness, AlgebraSlot.nonpositive, j => s.nonpositive j
+  | .aWitness, AlgebraSlot.offset, j => s.offset j
+  | .aWitness, AlgebraSlot.slack, j => s.slack j
   | _, _, _ => 0
 
-/-- **Witness slot 0 is the semantic `z` component.** -/
+/-- **Witness slot `AlgebraSlot.z` is the semantic `z` component.** -/
 theorem AlgebraSourceValues.meaning_z {K : Type} [Zero K] (s : AlgebraSourceValues K)
-    (j : Nat) : s.meaning .aWitness 0 j = s.z j := rfl
+    (j : Nat) : s.meaning .aWitness AlgebraSlot.z j = s.z j := rfl
 
-/-- **Witness slot 1 is the semantic `hint` component.** -/
+/-- **Witness slot `AlgebraSlot.hint` is the semantic `hint` component.** -/
 theorem AlgebraSourceValues.meaning_hint {K : Type} [Zero K] (s : AlgebraSourceValues K)
-    (j : Nat) : s.meaning .aWitness 1 j = s.hint j := rfl
+    (j : Nat) : s.meaning .aWitness AlgebraSlot.hint j = s.hint j := rfl
 
-/-- **Witness slot 2 is the semantic `challenge` component.** -/
+/-- **Witness slot `AlgebraSlot.challenge` is the semantic `challenge` component.** -/
 theorem AlgebraSourceValues.meaning_challenge {K : Type} [Zero K] (s : AlgebraSourceValues K)
-    (j : Nat) : s.meaning .aWitness 2 j = s.challenge j := rfl
+    (j : Nat) : s.meaning .aWitness AlgebraSlot.challenge j = s.challenge j := rfl
 
-/-- **Witness slot 3 is the semantic `w` component.** -/
+/-- **Witness slot `AlgebraSlot.w` is the semantic `w` component.** -/
 theorem AlgebraSourceValues.meaning_w {K : Type} [Zero K] (s : AlgebraSourceValues K)
-    (j : Nat) : s.meaning .aWitness 3 j = s.w j := rfl
+    (j : Nat) : s.meaning .aWitness AlgebraSlot.w j = s.w j := rfl
 
-/-- **Witness slot 4 is the semantic `w1` component.** -/
+/-- **Witness slot `AlgebraSlot.w1` is the semantic `w1` component.** -/
 theorem AlgebraSourceValues.meaning_w1 {K : Type} [Zero K] (s : AlgebraSourceValues K)
-    (j : Nat) : s.meaning .aWitness 4 j = s.w1 j := rfl
+    (j : Nat) : s.meaning .aWitness AlgebraSlot.w1 j = s.w1 j := rfl
 
-/-- **Witness slot 5 is the semantic `nonpositive` component.** -/
+/-- **Witness slot `AlgebraSlot.nonpositive` is the semantic `nonpositive` component.** -/
 theorem AlgebraSourceValues.meaning_nonpositive {K : Type} [Zero K] (s : AlgebraSourceValues K)
-    (j : Nat) : s.meaning .aWitness 5 j = s.nonpositive j := rfl
+    (j : Nat) : s.meaning .aWitness AlgebraSlot.nonpositive j = s.nonpositive j := rfl
 
-/-- **Witness slot 6 is the semantic `offset` component.** -/
+/-- **Witness slot `AlgebraSlot.offset` is the semantic `offset` component.** -/
 theorem AlgebraSourceValues.meaning_offset {K : Type} [Zero K] (s : AlgebraSourceValues K)
-    (j : Nat) : s.meaning .aWitness 6 j = s.offset j := rfl
+    (j : Nat) : s.meaning .aWitness AlgebraSlot.offset j = s.offset j := rfl
 
-/-- **Witness slot 7 is the semantic `slack` component.** -/
+/-- **Witness slot `AlgebraSlot.slack` is the semantic `slack` component.** -/
 theorem AlgebraSourceValues.meaning_slack {K : Type} [Zero K] (s : AlgebraSourceValues K)
-    (j : Nat) : s.meaning .aWitness 7 j = s.slack j := rfl
+    (j : Nat) : s.meaning .aWitness AlgebraSlot.slack j = s.slack j := rfl
 
 /-- **Read algebra witness components through the shared source classifier.**
 The role determines the semantic component; the program index is used only for lookup. -/

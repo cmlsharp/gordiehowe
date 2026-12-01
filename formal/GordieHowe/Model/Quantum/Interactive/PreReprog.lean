@@ -261,7 +261,7 @@ variable (C₀ sp pts qp K hqp hK) in
 reading the history only through its requests, and a point program reading the history only
 through its requests whose points, as a function of the requests, satisfy the conditions of
 `RevealedPair` (`pts_subset`, `pts_causal`, `pts_reads`, `pts_le`). -/
-noncomputable def RevealedPair.ofPreReprog {B : Set X} {ε : ℝ}
+def RevealedPair.ofPreReprog {B : Set X} {ε : ℝ}
     {Ω₀ Cn : Type} [Fintype Ω₀] [DecidableEq Ω₀] [Fintype Cn] [DecidableEq Cn]
     (ν : PMF Ω₀) (ζ : PMF Cn) (enc₀ : Ω₀ × (Fin C₀.Q → Cn) → C₀.Coins)
     (coins₀ : C₀.coins = (prodLaw ν (PMF.pi fun _ => ζ)).map enc₀)

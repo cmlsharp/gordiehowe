@@ -26,6 +26,16 @@ gordiehowe_add_test(gordiehowe_ct_test)
 # wide_int.h's fixed-width integers (bounds, intervals, certificates) and
 # ct.h's operations on them.
 gordiehowe_add_test(wide_int_test)
+# mac_tail.h: the arithmetic of the MAC's tail by modular masking.
+gordiehowe_add_test(gordiehowe_mac_tail_test)
+# The selector-free claim of the masked zerocheck's rounds against the
+# prefixed claim (compiler/field_skip.h), at the roots of the eq factors.
+gordiehowe_add_test(gordiehowe_selector_free_test)
+# A merged batch under the linear terminal (compiler/field_skip.h) at the
+# V2 parameter sets, beside the published format.
+gordiehowe_add_test(gordiehowe_merged_terminal_test
+                    SETS gf128_sha256 rom_emu gf256 qrom_emu)
+target_link_libraries(gordiehowe_merged_terminal_test ml_dsa sha3)
 # The transcript forks and joins (transcript_fork.h).
 gordiehowe_add_test(gordiehowe_transcript_fork_test)
 # The task pool's nesting and its waiting callers' help (threads.h).
@@ -51,6 +61,61 @@ target_link_libraries(gordiehowe_commit_test sha3)
 # The protocol hash of each field profile: digest and salt sizes, and a
 # proof under one hash rejected under the other.
 gordiehowe_add_test(gordiehowe_profile_hash_test SETS gf128_sha256 gf128 gf256)
+# A serialized proof's bytes by component (proof_bytes.h).
+gordiehowe_add_test(gordiehowe_proof_bytes_test SETS rom_emu)
+# The opened columns' coding at each parameter set (zk/zk_proof.h's
+# ColumnCoding): the writer's encoding only at the V2 parameters.
+gordiehowe_add_test(gordiehowe_column_coding_test SETS rom_emu qrom_emu)
+target_link_libraries(gordiehowe_column_coding_test ml_dsa sha3)
+# Small systems at the V2 stage A format, exported for a first reader of the
+# plan's V2 records (compiler/v2_export.h).
+gordiehowe_add_test(gordiehowe_v2_small_export_test
+                    SETS gf128_sha256 rom_emu gf256 qrom_emu)
+target_link_libraries(gordiehowe_v2_small_export_test ml_dsa sha3)
+# The seal (CompileProfile::seal) on systems of one, two and three domains
+# at the V2 parameters beside their published siblings.
+gordiehowe_add_test(gordiehowe_seal_test
+                    SETS gf128_sha256 gf256 rom_emu qrom_emu rom_composite
+                    qrom_composite)
+target_link_libraries(gordiehowe_seal_test ml_dsa sha3)
+# The V2 parameters beside their published siblings on the ECDSA mDL, the
+# ML-DSA-44 proofs of possession and the Falcon-512 emulated one.
+gordiehowe_add_test(gordiehowe_v2_profile_test
+                    EXAMPLES mldsa_emulated mldsa_native falcon_emulated
+                    SETS mdoc rom_emu rom_ml_dsa qrom_emu qrom_ml_dsa)
+target_link_libraries(gordiehowe_v2_profile_test ml_dsa sha3 flatsha util
+                      OpenSSL::Crypto)
+# The V2 parameters' front end (the single-hand GKR) on the same systems
+# and on small ones.
+gordiehowe_add_test(gordiehowe_v2_front_end_test
+                    EXAMPLES mldsa_emulated mldsa_native falcon_emulated
+                    SETS mdoc rom_emu rom_ml_dsa qrom_emu qrom_ml_dsa
+                    gf128_sha256 gf256)
+target_link_libraries(gordiehowe_v2_front_end_test ml_dsa sha3 flatsha util
+                      OpenSSL::Crypto)
+# The MAC's tail by modular masking (CompileProfile::mac_modular_tail) on
+# systems of two domains.
+gordiehowe_add_test(gordiehowe_mac_modular_test
+                    SETS rom_emu qrom_emu rom_falcon_native
+                    qrom_falcon_native)
+target_link_libraries(gordiehowe_mac_modular_test ml_dsa sha3)
+# The MAC equality's odd side is Boolean: a prover whose side is no bit
+# vector is rejected by the odd domain's Boolean checks under both tails,
+# and the MAC refuses a side without a Boolean constraint.
+gordiehowe_add_test(gordiehowe_mac_boolean_test SETS rom_emu qrom_emu)
+target_link_libraries(gordiehowe_mac_boolean_test ml_dsa sha3)
+# The round target (compiler/round_target.h): the challenges' second draws,
+# independent MAC keys, skip widths and coordinate points, on a system of
+# two domains at the V2 parameters.
+gordiehowe_add_test(gordiehowe_round_target_test SETS rom_emu qrom_emu)
+target_link_libraries(gordiehowe_round_target_test ml_dsa sha3)
+# The link in the exponent in its exact case (link.h), between the lattice
+# statements' fields: Goldilocks^2 and F_q^6 against GF(2^128), Goldilocks^4
+# and F_q^11 against GF(2^256), on a system of two domains at the V2
+# parameters.
+gordiehowe_add_test(gordiehowe_link_test
+                    SETS rom_emu qrom_emu rom_ml_dsa qrom_ml_dsa)
+target_link_libraries(gordiehowe_link_test ml_dsa sha3)
 # The native norm and encodability gadgets, gadget certificates.
 gordiehowe_add_test(gordiehowe_norm_test SETS fp14_9 falcon20)
 # assert_mod, the MAC lowering and the range groups.

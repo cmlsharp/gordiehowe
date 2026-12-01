@@ -101,7 +101,7 @@ end GordieHowe
 namespace GordieHowe.FieldProof.MaskedReduction
 
 open IOP IOP.ProtocolSpec PackingStage RelativePacking 
-open GKR.Schedule (one oneValue)
+open IOP (one oneValue)
 open scoped NNReal
 
 variable {F ι : Type} [Field F] [Fintype ι] {p m d e ng : ℕ} [ExpChar F p] {Y Z : Type}
@@ -178,7 +178,7 @@ theorem sum_combineFirstError (M : MaskedReduction F ι Pub Wit cells Z (nt + np
     ∑ i, M.combineFirstError ε i = ∑ i, ε i + 1 / Fintype.card F := by
   refine (sum_appendError (P₁ := M.spec) (P₂ := one .V_to_P (Fin nt → F)) ε _).trans ?_
   congr 1
-  rw [Fintype.sum_equiv (GKR.Schedule.verifierIndex (Fin nt → F)) _
+  rw [Fintype.sum_equiv (IOP.verifierIndex (Fin nt → F)) _
     (fun _ => (1 : ℝ≥0) / Fintype.card F) fun _ => rfl]
   simp
 

@@ -24,7 +24,7 @@ paper `def:red-sec` (c).
 namespace GordieHowe
 
 open IOP IOP.ProtocolSpec PackingStage RelativePacking 
-open GKR.Schedule (one)
+open IOP (one)
 
 namespace FieldProof.MaskedReduction
 

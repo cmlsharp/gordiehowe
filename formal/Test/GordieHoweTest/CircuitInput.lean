@@ -23,12 +23,27 @@ and a second committed word `y` (value `2`), whose one circuit has the input blo
 def prog (bs : List InputBlock) : RealizedProgram where
   phases := 0
   fields := [{ name := "GF(2^16)", characteristic := 2, degree := 16 }]
-  domains := [{ name := "A", field := 0 }]
-  values := [{ name := "w", shape := [1], kind := .priv, type := .field },
-    { name := "u", shape := [16], kind := .bits 0 [(0, 0, 1)], type := .bit },
-    { name := "y", shape := [1], kind := .priv, type := .field }]
+  domains := [{ name := "A", field := 0, gkr := .twoHand, commitment := .products,
+                opening := .ligero }]
+  values := [{ name := "w", domain := 0, shape := [1], kind := .priv, type := .field,
+               role := .source },
+    { name := "u", domain := 0, shape := [16], kind := .bits 0 [(0, 0, 1)], type := .bit,
+      role := .source },
+    { name := "y", domain := 0, shape := [1], kind := .priv, type := .field, role := .source }]
+  exprs := []
   predicates := []
-  circuits := [{ name := "A", domain := 0, predicates := [], inputs := bs, inputCount := 18 }]
+  circuits := [{ name := "A", domain := 0, predicates := [], entries := [], inputs := bs,
+                 publicInputs := 1, inputCount := 18, layers := 0, wires := 0 }]
+  statement := { checks := [] }
+  tables := []
+  challenges := []
+  messages := []
+  batches := []
+  realizationCircuits := []
+  convs := []
+  rangeMessages := []
+  redraws := []
+  sealing := .unsealed
 
 /-- The honest layout: `w` committed at input `1`, `u` viewed at inputs `2` to `17`. -/
 def honest : List InputBlock := [.committed 0 1 1, .view 1 2 16]

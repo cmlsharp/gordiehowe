@@ -37,7 +37,7 @@ transcript at each fixed challenge vector (`identDistrib`). Here:
 namespace GordieHowe
 
 open IOP IOP.ProtocolSpec
-open GKR.Schedule (one)
+open IOP (one)
 
 /-- The protocol with no moves has no message types. -/
 instance FieldProof.MaskedRowReduction.noRounds_typeFintype : ∀ i, Fintype (MaskedRowReduction.noRounds.Type i) :=

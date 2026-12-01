@@ -58,8 +58,10 @@ target under the tableau's model and masking. Arithmetic is exact.
 
 The target of a case is its configuration's entry in the targets (a case
 label, or the label without its ring size, e.g. gh-fn-ring-native), else the
-profile's default: 236 bits at the QROM parameters and 113.5 at the ROM
-parameters (domain_profile.h's ligero_target). A GordieHowe domain the
+profile's default (plan_rounds.PROFILES): 236 bits at the QROM parameters
+(wide) and the post-quantum V2 parameters (v2q), and 113.5 at the ROM parameters (narrow)
+and the V2 parameters (v2)
+(domain_profile.h's ligero_target). A GordieHowe domain the
 compiler planned at a fallback (one of its own rounds besides Ligero's exceeds
 2^-113.5; PQ_PARAMS target_fallback) is screened at the target it
 was planned at, target_num/|F| (the largest of those rounds), its other rounds
@@ -72,7 +74,8 @@ parameters, 236 at the QROM parameters). --targets FILE overrides them with JSON
 Inputs: the GordieHowe workers' PQ_PARAMS records
 (lib/bench/bench_hook.h), which carry each domain's Ligero mode
 and masking, and, in archived logs, the legacy baseline cases' PQ_LIGERO
-lines (zk/zk_proof.h); the run's field profile is its PQ_FIELD_PROFILE line.
+lines (zk/zk_proof.h); the run's field profile is its PQ_FIELD_PROFILE line,
+which --profile P, when given, must name.
 Each GordieHowe row records its protocol hash (name, digest, proof-salt and
 leaf-salt bytes) from its PQ_PARAMS records, null in logs that lack it.
 The baselines run from longfellow-baselines, outside run.log, at Longfellow's
@@ -95,9 +98,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plan_rounds as pr  # noqa: E402
 
-DEFAULT_TARGETS = {"wide": {"default": 236}, "narrow": {"default": 113.5}}
+# Per field profile (plan_rounds.PROFILES), the per-round target of its GordieHowe domains.
+DEFAULT_TARGETS = {p: {"default": v["target"]} for p, v in pr.PROFILES.items()}
 # The legacy baselines' per-round target (their own parameters, unchanged).
-BASELINE_TARGETS = {"wide": 236, "narrow": 108}
+BASELINE_TARGETS = {p: v["baseline_target"] for p, v in pr.PROFILES.items()}
 
 BASELINES = ("ml-monolith", "ml-baseline", "fn-base-native", "fn-base-emul")
 GH = (("gh-ml-native", "gh-ml-emulated", "gh-fn-native", "gh-fn-emulated")
@@ -404,7 +408,7 @@ def other_rounds(name, records, tabs, profile, plans):
     """The rounds besides Ligero's of a GordieHowe case (plan_rounds.py), from the plan export
     of its configuration at the run's tableaus, as (rounds, kappa) in bits; or a string saying
     why there are none."""
-    cfg = f"{next(iter(records.values()))['config']}-{profile}"
+    cfg = pr.plan_config(next(iter(records.values()))['config'], profile)
     found = pr.find_plan(plans, cfg, records)
     if isinstance(found, str):
         return found
@@ -429,11 +433,16 @@ def other_rounds(name, records, tabs, profile, plans):
     return {"plan": fname, "rounds": rounds, "kappa": kappa}
 
 
-def screen(log_text, targets_by_profile, plans=None, partial=False):
+def screen(log_text, targets_by_profile, plans=None, partial=False, expect_profile=None):
     profiles = set(re.findall(r"^PQ_FIELD_PROFILE (\S+)", log_text, re.M))
     if len(profiles) != 1:
         raise SystemExit(f"Expected one PQ_FIELD_PROFILE line, got {sorted(profiles)}")
     profile = profiles.pop()
+    if expect_profile is not None and profile != expect_profile:
+        raise SystemExit(f"The run's field profile is {profile}, not {expect_profile}")
+    pr.profile_spec(profile)
+    if profile not in targets_by_profile:
+        raise SystemExit(f"No targets for the field profile {profile}")
     targets = targets_by_profile[profile]
     ligero, params = read_log(log_text)
     cases = {}
@@ -628,17 +637,21 @@ def main(argv):
     if argv == ["--check"]:
         check()
         return
-    usage = ("usage: screen_run.py RUN_LOG [--targets FILE] [--plans DIR] "
+    usage = ("usage: screen_run.py RUN_LOG [--profile P] [--targets FILE] [--plans DIR] "
              "[--partial] | --check")
     if not argv or argv[0].startswith("-"):
         raise SystemExit(usage)
     targets = {p: dict(v) for p, v in DEFAULT_TARGETS.items()}
     plans = {}
     partial = False
+    profile = None
     args = argv[1:]
     while args:
         a = args.pop(0)
-        if a == "--targets" and args:
+        if a == "--profile" and args:
+            profile = args.pop(0)
+            pr.profile_spec(profile)
+        elif a == "--targets" and args:
             for p, v in json.loads(Path(args.pop(0)).read_text()).items():
                 targets.setdefault(p, {}).update(v)
         elif a == "--plans" and args:
@@ -647,7 +660,7 @@ def main(argv):
             partial = True
         else:
             raise SystemExit(usage)
-    out = screen(Path(argv[0]).read_text(), targets, plans, partial)
+    out = screen(Path(argv[0]).read_text(), targets, plans, partial, profile)
     print(json.dumps(out, indent=2))
     failing = [c["case"] for c in out["cases"] if not c["passes"]]
     if failing:

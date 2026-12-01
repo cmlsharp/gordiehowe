@@ -38,7 +38,7 @@ stage-by-stage decoding is the product-basis decoding (`level_view_rename`, from
 namespace GordieHowe
 
 open IOP IOP.ProtocolSpec PackingStage RelativePacking FieldProof
-open GKR.Schedule (one)
+open IOP (one)
 open scoped NNReal
 
 namespace RingSwitching

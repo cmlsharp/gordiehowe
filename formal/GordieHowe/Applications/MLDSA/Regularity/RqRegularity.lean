@@ -36,11 +36,11 @@ open _root_.MLDSA
 variable {k ℓ : ℕ}
 
 /-- The mask polynomial vector of a coefficient vector `z : Fin ℓ × Fin 256 → Coeff`. -/
-noncomputable def maskOf (z : Fin ℓ × Fin ringDegree → Coeff) : Fin ℓ → Rq :=
+def maskOf (z : Fin ℓ × Fin ringDegree → Coeff) : Fin ℓ → Rq :=
   fun b => polyOf fun c => z (b, c)
 
 /-- The slot vector of the mask of `z`: `j ↦ b ↦ ŷ_b(j)`. -/
-noncomputable def maskSlot (z : Fin ℓ × Fin ringDegree → Coeff) : Fin ringDegree → Fin ℓ → Coeff :=
+def maskSlot (z : Fin ℓ × Fin ringDegree → Coeff) : Fin ringDegree → Fin ℓ → Coeff :=
   fun j b => slotVec (maskOf z b) j
 
 theorem maskSlot_apply (z : Fin ℓ × Fin ringDegree → Coeff) (j : Fin ringDegree) (b : Fin ℓ) :
@@ -102,14 +102,14 @@ variable {m : ℕ} [NeZero m] (s₁ : Fin ℓ → Rq) (S : Fin ℓ × Fin ringDe
   (g : Fin k × Fin ringDegree → Fin m → Coeff → ℂ) {L : ℝ}
 
 /-- The masks of a coefficient box. -/
-noncomputable def boxMasks : Finset (Fin ℓ → Rq) := (Fintype.piFinset S).image maskOf
+def boxMasks : Finset (Fin ℓ → Rq) := (Fintype.piFinset S).image maskOf
 
 /-- The normalized cell kernels of a cell family, by row and coefficient. -/
 noncomputable def cellKernels (L : ℝ) : Fin k → Fin ringDegree → Coeff × Coeff → ℝ :=
   fun i c => normKernel (g (i, c)) L
 
 /-- The slot vector of `s₁`. -/
-noncomputable def keySlot : Fin ringDegree → Fin ℓ → Coeff := fun j b => slotVec (s₁ b) j
+def keySlot : Fin ringDegree → Fin ℓ → Coeff := fun j b => slotVec (s₁ b) j
 
 theorem norm_pairKernel_eq (hL : 0 < L) (μ : Fin k → Fin ringDegree → Coeff × Coeff) :
     ‖ZMod.pairKernel (fun v : Fin k × Fin ringDegree → Fin m => fun ic => g ic (v ic))

@@ -501,20 +501,20 @@ theorem AllLoads.mono {P : ProtocolSpec n} {rd : SpecReaders P} {good good' : Lo
     (h : rd.AllLoads good) (hg : ∀ L, good L → good' L) : rd.AllLoads good' := fun i => hg _ (h i)
 
 /-- A challenge round of one message. -/
-def one (C : Type) (r : CReader C) : SpecReaders (GKR.Schedule.one .V_to_P C) := fun _ => r
+def one (C : Type) (r : CReader C) : SpecReaders (IOP.one .V_to_P C) := fun _ => r
 
 theorem one_allLoads {C : Type} (r : CReader C) {good : Load → Prop} (h : good r.load) :
     (one C r).AllLoads good := fun _ => h
 
 /-- A prover round of one message has no challenge round. -/
-def oneP (M : Type) : SpecReaders (GKR.Schedule.one .P_to_V M) :=
-  fun i => absurd i.2 (by simp [GKR.Schedule.one])
+def oneP (M : Type) : SpecReaders (IOP.one .P_to_V M) :=
+  fun i => absurd i.2 (by simp [IOP.one])
 
 theorem oneP_allLoads (M : Type) (good : Load → Prop) : (oneP M).AllLoads good :=
-  fun i => absurd i.2 (by simp [GKR.Schedule.one])
+  fun i => absurd i.2 (by simp [IOP.one])
 
 /-- The empty protocol. -/
-def empty : SpecReaders GKR.Schedule.empty := fun i => i.1.elim0
+def empty : SpecReaders IOP.empty := fun i => i.1.elim0
 
 theorem empty_allLoads (good : Load → Prop) : empty.AllLoads good := fun i => i.1.elim0
 

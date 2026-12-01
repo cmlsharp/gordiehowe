@@ -67,11 +67,11 @@ theorem toReal_standinMass_eq (hp : SigningParams p) (sk : SecretKey p)
 /-! ### The key as a function of `A s₁` -/
 
 /-- The low part `t₀` of `A s₁ + s₂` (FIPS 204 Algorithm 6, `Power2Round`). -/
-noncomputable def t0Of (s₂ : RqVec p.k) (τ : Fin p.k → Rq) : RqVec p.k :=
+def t0Of (s₂ : RqVec p.k) (τ : Fin p.k → Rq) : RqVec p.k :=
   ((concretePrimitives p).power2RoundVec (Vector.ofFn τ + s₂)).2
 
 /-- The secret key `sk₀` with `t₀` recomputed from `A s₁ = τ`. -/
-noncomputable def keyOf (sk₀ : SecretKey p) (τ : Fin p.k → Rq) : SecretKey p :=
+def keyOf (sk₀ : SecretKey p) (τ : Fin p.k → Rq) : SecretKey p :=
   { sk₀ with t0 := t0Of sk₀.s2 τ }
 
 /-- The accepted-cell family of the signer with `SampleInBall = G`: expansion term `t`, key value
@@ -371,7 +371,7 @@ theorem sum_sq_sum_abs_realMass_sub_le [NTTRingLaws nttOps] [Nonempty (MaskBox p
 /-! ### The averaged second moment of the signer's cells -/
 
 /-- The cell size `L = 2(γ₂ - β) - 1` as a real number. -/
-noncomputable def cellSize (p : Params) : ℝ := ((2 * (p.gamma2 - p.beta) - 1 : ℕ) : ℝ)
+def cellSize (p : Params) : ℝ := ((2 * (p.gamma2 - p.beta) - 1 : ℕ) : ℝ)
 
 omit [NeZero (bucketCount p)] nttOps in
 theorem cellSize_pos (hp : SigningParams p) : 0 < cellSize p := by

@@ -104,7 +104,7 @@ def W1Oracles.decidablePredIsPt (O : W1Oracles X Y p prims Msg N reps) : Decidab
 
 /-- **The split of the oracle** into its values at the points of the base signer's oracles and its
 values off them (`Equiv.piEquivPiSubtypeProd`). -/
-noncomputable def W1Oracles.split (O : W1Oracles X Y p prims Msg N reps) :
+def W1Oracles.split (O : W1Oracles X Y p prims Msg N reps) :
     (X → Y) ≃ ({x // O.IsPt x} → Y) × ({x // ¬ O.IsPt x} → Y) :=
   Equiv.piEquivPiSubtypeProd O.IsPt fun _ => Y
 
@@ -456,7 +456,7 @@ theorem anonChallenger_eq_restrChallenger (keys : Fin n → Bytes 32) (b : Bool)
 /-- **The answer of `restrChallenger` to request number `j`** at the ring test `test`: for `j < Q`
 and a valid challenge, the signature of user `b` by the hedged signer on the rings `adm'` with the
 coins `ω j`; `none` otherwise. -/
-noncomputable def restrAns (adm' : KeyRing (PubKey p prims) N → Prop) [DecidablePred adm']
+def restrAns (adm' : KeyRing (PubKey p prims) N → Prop) [DecidablePred adm']
     (keys : Fin n → Bytes 32) (b : Bool) (Q : ℕ) (ω : Fin Q → (Sh).SignCoins) (H : X → Y) (j : ℕ)
     (c : RingSignature.AnonRequest (Sh) n) : Option (Sh).Sig :=
   if h : j < Q then
@@ -488,7 +488,7 @@ noncomputable def freshChallenger (keys : Fin n → Bytes 32) (b : Bool) (Q : �
 /-- **The answer to request number `j`** at the ring test `test` from the other coins `c'` and the
 mask functions `g` of the `Q · k` calls: for `j < Q` and a valid challenge, the fresh scheme's
 signature of user `b` whose call `c` reads the mask function `g (j, c)`; `none` otherwise. -/
-noncomputable def hopAns (keys : Fin n → Bytes 32) (b : Bool) (Q : ℕ)
+def hopAns (keys : Fin n → Bytes 32) (b : Bool) (Q : ℕ)
     (c' : Fin Q → (Fin k → Fin D) × PS.Coins) (j : ℕ)
     (req : RingSignature.AnonRequest (Sh) n) (g : Fin (Q * k) → MaskPt T Msg → Y) (H : X → Y) :
     Option (Sh).Sig :=
@@ -732,7 +732,7 @@ variable {Y₁ Y₂ : Type} [AddGroup Y] [AddGroup Y₁] [AddGroup Y₂] [Fintyp
 /-- **The answer to request number `j` from base components of masks** at the ring test `test`:
 `hopAns` for the fresh scheme on the rings `adm'`, whose call `c` reads the mask function `u ↦ sp⁻¹
 (g (j, c) u, 0)`. -/
-noncomputable def restrHopAns (adm' : KeyRing (PubKey p prims) N → Prop) [DecidablePred adm']
+def restrHopAns (adm' : KeyRing (PubKey p prims) N → Prop) [DecidablePred adm']
     (keys : Fin n → Bytes 32) (b : Bool) (Q : ℕ)
     (c' : Fin Q → (Fin k → Fin D) × PS.Coins) (j : ℕ)
     (req : RingSignature.AnonRequest (Sh) n) (g : Fin (Q * k) → MaskPt T Msg → Y₁) (H : X → Y) :

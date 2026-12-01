@@ -50,10 +50,13 @@ the uniform oracle into its two components (`tsum_uniform_split`).
   relays the challenger of the game at `ω`.
 - `toOuterMeasure_forges_join_le`: at the oracle `join sp ω h`, the game is at most the game at
   `ω` at `h`. `insiderForgeProb_le_tsum_restrictAt`: the step.
-- `Ring.spbcsSplitAt`, `Ring.atBase_spbcsSplitProofSystem`: the split spBCS proof system
-  (`GordieHowe/Applications/Ring/SPBCSSplit.lean`) read at `ω` is the spBCS proof system at the
-  program statements `(stmtProg x).run ω` (`GordieHowe/Applications/Ring/SPBCSComap.lean`), with the
-  same coins and proofs. `Ring.insiderForgeProb_le_tsum_restrictAt_spbcsSplit`: the step for it.
+- `Argument.splitRingAt`, `Argument.atBase_splitRingProofSystem`: the split proof system of an
+  argument (`GordieHowe/Applications/Ring/ArgumentSplit.lean`) read at `ω` is the argument read at
+  the ring statements at the statements `(stmtProg x).run ω` (`Argument.ringProofSystem`,
+  `GordieHowe/Applications/Ring/ArgumentRing.lean`), with the same coins and proofs.
+  `Argument.insiderForgeProb_le_tsum_restrictAt_splitRing`: the step for it.
+- `Argument.CompleteFor.splitRing`: adaptive completeness of the split proof system from the
+  argument's.
 
 The step is an inequality: the relay of the restricted challenger to the game at `ω` gives an
 upper bound (`transcriptLaw_le_absorbSide`). It assumes at least one user (`NeZero n`), so that the
@@ -319,7 +322,13 @@ variable [Fintype T.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype T.Pub] [Decid
 /-- **The adversary at the base component `ω`**: on the users' public keys, the adversary read at
 `ω` (`QueryBoundedAdversary.restrictAt`), with its requests and replies relabelled by
 `unforgeRelayAt` (`QueryBoundedAdversary.absorbSide` with no side coins) and its output mapped by
-`outAt`; an adversary of the game for `ofBase (B.atBase sp ω) PS' adm`. -/
+`outAt`; an adversary of the game for `ofBase (B.atBase sp ω) PS' adm`.
+
+Running time: on each start input that of `QueryBoundedAdversary.restrictAt` of `A inp` at `ω` (its
+paragraph), with the requests and replies relabelled by `unforgeRelayAt`
+(`QueryBoundedAdversary.absorbSide` with the one-point side coins, its paragraph) and one evaluation
+of `outAt` on the output; at most `t` queries. The bound `t` is the result type's
+(`InsiderAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable def InsiderAdversary.restrictAt
     (A : InsiderAdversary (ofBase B PS adm) n (OracleView.queriesOnly X Y) t) :
     InsiderAdversary (ofBase (B.atBase sp ω) PS' adm) n (OracleView.queriesOnly X Y₂) t :=
@@ -568,46 +577,40 @@ end Game
 end RingSignature
 
 
-/-! ### The split spBCS proof system -/
+/-! ### The split proof system of an argument -/
 
-namespace Ring
+namespace NARG.QROM.Argument
 
-open GordieHowe.QROM GordieHowe.SPBCS IOP SPTerm GordieHowe.IOP
+open GordieHowe.QROM GordieHowe.RingSignature GordieHowe.RingSignature.OracleSplit
 
-section SPBCS
+section Split
 
-variable {k kN kS L e N : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁]
+variable {m k e N : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁]
   (sp : OracleSplit Y Y₁ (XOut k e)) {T : Signature.SchemeTypes} {RMsg : Type}
-  {B : BaseSigner (Bits (queryBits k kN kS L)) Y N T RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)] {X₀ Wit₀ : Type}
-  (M : SPBCS Mg P X₀ k kN kS L e) (Λ : SiteLayout Mg) {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] (E : (j : ι) → (M.comp j).Encoder)
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  (hb : M.FormatBounds Qs b b) {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  (honest : Wit₀ → R → CausalProver P τ X₀)
-  (stmtProg : RingSignature.RingStmt B → OracleProg (Bits (queryBits k kN kS L)) Y₁ X₀) (qS : ℕ)
-  (hS : ∀ x, (stmtProg x).QueriesLE qS) (check : RingSignature.RingStmt B → Bool)
-  (input : RingSignature.RingStmt B → RingSignature.RingWit B → Option Wit₀)
+  {B : BaseSigner (Bits m) Y N T RMsg} {Qy X₀ Inp Proof Pf Coins : Type}
+  (A : Argument m k e Qy X₀ Inp Proof Pf Coins)
+  (dec : ∀ h, DecidablePred (A.verifier.Accepted h))
+  (stmtProg : RingStmt B → OracleProg (Bits m) Y₁ X₀) (qS : ℕ)
+  (hS : ∀ x, (stmtProg x).QueriesLE qS) (check : RingStmt B → Bool)
+  (input : RingStmt B → RingWit B → Option Inp)
 
-/-- **The split spBCS proof system at the base component `ω`**: the spBCS proof system read at
-ring statements of the base signer at `ω`, at the program statements `(stmtProg x).run ω`, with
-`check` and `input` read through `atBaseStmt` and `atBaseWit`. -/
-noncomputable abbrev spbcsSplitAt (ω : Bits (queryBits k kN kS L) → Y₁) :
-    ProofSystem (Bits (queryBits k kN kS L)) (XOut k e) (RingSignature.RingStmt (B.atBase sp ω)) (RingSignature.RingWit (B.atBase sp ω))
-      (spbcsPST M b R) :=
-  spbcsComapProofSystem M Λ E hb honest (fun x => (stmtProg (B.atBaseStmt sp ω x)).run ω)
+/-- **The split proof system of an argument at the base component `ω`**: the argument read at ring
+statements of the base signer at `ω` (`Argument.ringProofSystem`), at the statements
+`(stmtProg x).run ω`, with `check` and `input` read through `atBaseStmt` and `atBaseWit`. -/
+abbrev splitRingAt (ω : Bits m → Y₁) :
+    ProofSystem (Bits m) (XOut k e) (RingStmt (B.atBase sp ω)) (RingWit (B.atBase sp ω))
+      (ringPST Proof Coins) :=
+  A.ringProofSystem dec (fun x => (stmtProg (B.atBaseStmt sp ω x)).run ω)
     (fun x => check (B.atBaseStmt sp ω x))
     (fun x w => input (B.atBaseStmt sp ω x) (B.atBaseWit sp ω w))
 
-/-- **The split spBCS proof system read at the base component `ω` is `spbcsSplitAt`**, with the
-same coins and proofs: at `join sp ω h` its prover runs the statement program at `ω` and the
-compiled prover at `h`, and its verifier checks the claim at the program statement
-`(stmtProg x).run ω` against `h`. -/
-noncomputable def atBase_spbcsSplitProofSystem (ω : Bits (queryBits k kN kS L) → Y₁) :
-    (spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input).AtBase sp ω
-      (spbcsSplitAt sp M Λ E hb honest stmtProg check input ω) where
+/-- **The split proof system read at the base component `ω` is `splitRingAt`**, with the same
+coins and proofs: at `join sp ω h` its prover runs the statement program at `ω` and the argument's
+prover at `h`, and its verifier checks the claim at the statement `(stmtProg x).run ω` against
+`h`. -/
+def atBase_splitRingProofSystem (ω : Bits m → Y₁) :
+    (A.splitRingProofSystem sp dec stmtProg qS hS check input).AtBase sp ω
+      (A.splitRingAt sp dec stmtProg check input ω) where
   coinsEquiv := Equiv.refl _
   proofEquiv := Equiv.refl _
   run_prove x w c h := by
@@ -617,53 +620,111 @@ noncomputable def atBase_spbcsSplitProofSystem (ω : Bits (queryBits k kN kS L) 
     rcases hy : input x w with _ | y
     · change (((stmtProg x).mapQuery id fun y => (sp y).1).bind fun x₀ =>
         (input x w).elim (.pure none) fun y =>
-          ((splitNIProver M Λ E hb honest).prog x₀ y c).mapQuery id fun y => (sp y).2).run
+          (A.prover.prog x₀ y c).mapQuery id fun y => (sp y).2).run
           (join sp ω h) = ((input (B.atBaseStmt sp ω ((B.atBaseStmt sp ω).symm x))
             (B.atBaseWit sp ω ((B.atBaseWit sp ω).symm w))).elim (.pure none) fun y =>
-              (splitNIProver M Λ E hb honest).prog
+              A.prover.prog
                 ((stmtProg (B.atBaseStmt sp ω ((B.atBaseStmt sp ω).symm x))).run ω) y c).run h
       rw [hin, hy, OracleProg.run_bind]
       rfl
-    · refine (run_prove_spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input
+    · refine (A.run_prove_splitRingProofSystem sp dec stmtProg qS hS check input
         (join sp ω h) x w hy c).trans ?_
       change _ = ((input (B.atBaseStmt sp ω ((B.atBaseStmt sp ω).symm x))
             (B.atBaseWit sp ω ((B.atBaseWit sp ω).symm w))).elim (.pure none) fun y =>
-              (splitNIProver M Λ E hb honest).prog
+              A.prover.prog
                 ((stmtProg (B.atBaseStmt sp ω ((B.atBaseStmt sp ω).symm x))).run ω) y c).run h
       rw [hin, hy, base_join, prf_join, Equiv.apply_symm_apply]
       rfl
   verify_eq h x π := by
-    refine Bool.eq_iff_iff.2 ((verify_spbcsSplitProofSystem_eq_true_iff sp M Λ E hb honest
+    refine Bool.eq_iff_iff.2 ((A.verify_splitRingProofSystem_eq_true_iff sp dec
       stmtProg qS hS check input (join sp ω h) x π).trans (Iff.trans ?_
-        (verify_spbcsComapProofSystem_eq_true_iff M Λ E hb honest _ _ _ h _ π).symm))
+        (A.verify_ringProofSystem_eq_true_iff dec _ _ _ h _ π).symm))
     rw [base_join, prf_join]
     rfl
 
+/-- **Adaptive completeness of the split proof system from the argument's** (Unruh 2017
+Definition 5, both): for statements passing `check` whose honest input `y` is in `relH` at the
+statement `(stmtProg x).run (base sp H)` whenever `(x, w)` is in the ring relation at `H` (`hin`), a
+program choosing a ring pair on the oracle `H = join sp ω h` is read as one choosing the
+argument's statement and honest input on the second component `h`, its coins the program's and the
+base component `ω` (uniform: `splitEquiv`); the proofs and the verdicts are the argument's at `h`,
+with the same queries. -/
+theorem CompleteFor.splitRing [Fintype Coins] [Nonempty Coins] [Fintype Y] [Nonempty Y]
+    [Fintype Y₁] [Nonempty Y₁] {relH : Set (X₀ × Inp)} {adm : KeyRing B.PK N → Prop}
+    {ε : ℕ → ℝ≥0∞} (hc : A.CompleteFor relH ε)
+    (hin : ∀ H x w, (x, w) ∈ ringRel B adm H → check x = true ∧
+      ∃ y, input x w = some y ∧ ((stmtProg x).run (base sp H), y) ∈ relH) :
+    (A.splitRingProofSystem sp dec stmtProg qS hS check input).CompleteWithin
+      (ringRel B adm) ε := by
+  classical
+  intro T C _ _ G hG
+  let G' : C × (Bits m → Y₁) → OracleProg (Bits m) (XOut k e) (Option (X₀ × Inp)) := fun cω =>
+    ((G cω.1).translate id fun z y => sp.symm (cω.2 z, y)).mapOutput fun o =>
+      o.bind fun p => (input p.1 p.2).map fun y => ((stmtProg p.1).run cω.2, y)
+  have hG' : ∀ cω, (G' cω).QueriesLE T := fun cω h => by
+    simp only [G', OracleProg.trace_mapOutput, OracleProg.trace_translate, List.length_map]
+    exact hG _ _
+  have hrun : ∀ (c : C) (ω : Bits m → Y₁) (h : Bits m → XOut k e),
+      ((G c).translate id fun z y => sp.symm (ω z, y)).run h = (G c).run (join sp ω h) :=
+    fun c ω h => OracleProg.run_translate _ _ _ _
+  let eqv : (Bits m → XOut k e) × (C × (Bits m → Y₁)) × Coins ≃ (Bits m → Y) × C × Coins :=
+    { toFun := fun d => (join sp d.2.1.2 d.1, d.2.1.1, d.2.2)
+      invFun := fun d => (prf sp d.1, (d.2.1, base sp d.1), d.2.2)
+      left_inv := fun d => by simp only [base_join, prf_join]
+      right_inv := fun d => by
+        simp only
+        rw [ext_of_base_prf sp (base_join sp _ _) (prf_join sp _ _)] }
+  rw [← PMF.map_uniformOfFintype_equiv eqv, PMF.toOuterMeasure_map_apply]
+  refine le_trans (PMF.toOuterMeasure_mono _ fun d hd => ?_) (hc.le G' hG')
+  obtain ⟨h, ⟨c, ω⟩, a⟩ := d
+  have hd' := hd.1
+  simp only [Set.mem_preimage, Set.mem_ofPred_eq, eqv, Equiv.coe_fn_mk] at hd' ⊢
+  obtain ⟨p, hp, hrel, hv⟩ := hd'
+  obtain ⟨hck, y, hy, hyrel⟩ := hin _ _ _ hrel
+  have hb : base sp (join sp ω h) = ω := base_join sp ω h
+  refine ⟨((stmtProg p.1).run ω, y), ?_, by rwa [hb] at hyrel, fun hver => ?_⟩
+  · simp only [G', OracleProg.run_mapOutput, hrun, hp, Option.bind_some, hy, Option.map_some]
+  · obtain ⟨q, hq, hacc⟩ := hver
+    have hπ := A.run_prove_splitRingProofSystem sp dec stmtProg qS hS check input (join sp ω h) p.1
+      p.2 hy a
+    rw [hb, prf_join] at hπ
+    have hmem : ∃ c ∈ A.splitClaim stmtProg (base sp (join sp ω h)) p.1
+        (((A.splitRingProofSystem sp dec stmtProg qS hS check input).prove p.1 p.2 a).run
+          (join sp ω h)),
+        A.verifier.Accepted (outEquiv k e ∘ prf sp (join sp ω h)) c := by
+      rw [hπ, hb, prf_join]
+      exact ⟨_, Option.mem_map_of_mem _ hq, hacc⟩
+    have htrue := (A.verify_splitRingProofSystem_eq_true_iff sp dec stmtProg qS hS check input
+      (join sp ω h) p.1 _).2 ⟨hck, hmem⟩
+    rw [hv] at htrue
+    exact Bool.false_ne_true htrue
+
 variable [Fintype T.PK] [DecidableEq T.PK] [Fintype RMsg] [DecidableEq RMsg] [Fintype T.Pub]
   [DecidableEq T.Pub] [Fintype T.KeyCoins] [DecidableEq T.KeyCoins] [Nonempty T.KeyCoins]
-  [Fintype T.Coins] [DecidableEq T.Coins] [Nonempty T.Coins]
+  [Fintype T.Coins] [DecidableEq T.Coins] [Nonempty T.Coins] [Fintype Proof] [DecidableEq Proof]
+  [Fintype Coins] [DecidableEq Coins] [Nonempty Coins]
 
 variable [Fintype Y] [DecidableEq Y] [Nonempty Y] [Fintype Y₁] [DecidableEq Y₁] [Nonempty Y₁]
   {n t : ℕ} [NeZero n] (adm : KeyRing B.PK N → Prop) [DecidablePred adm]
 
-/-- **The unforgeability game with the split spBCS proof system as an average over the base
-component**: for a base signer reading only the base component (`hB`), the forgery probability
-of an adversary of BKM06 Definition 7 for `ofBase B (spbcsSplitProofSystem …) adm` with `Q`
-requests is at most the average over a uniform base component `ω` of the forgery probability of
-the adversary at `ω` in the game for `ofBase (B.atBase sp ω) (spbcsSplitAt … ω) adm`, a ring
-signature with an oracle-free base signer and the spBCS proof system at the program statements
-`(stmtProg x).run ω`. -/
-theorem insiderForgeProb_le_tsum_restrictAt_spbcsSplit (hB : B.ReadsOnly (base sp))
-    (A : InsiderAdversary (ofBase B (spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check
+/-- **The unforgeability game with the split proof system of an argument as an average over the
+base component**: for a base signer reading only the base component (`hB`), the forgery
+probability of an adversary of BKM06 Definition 7 for
+`ofBase B (A.splitRingProofSystem …) adm` with `Q` requests is at most the average over a uniform
+base component `ω` of the forgery probability of the adversary at `ω` in the game for
+`ofBase (B.atBase sp ω) (A.splitRingAt … ω) adm`, a ring signature with an oracle-free base signer
+and the argument read at the statements `(stmtProg x).run ω`. -/
+theorem insiderForgeProb_le_tsum_restrictAt_splitRing (hB : B.ReadsOnly (base sp))
+    (A' : InsiderAdversary (ofBase B (A.splitRingProofSystem sp dec stmtProg qS hS check
       input) adm) n (OracleView.queriesOnly _ _) t) (Q : ℕ) :
-    insiderForgeProb A Q ≤ ∑' ω, PMF.uniformOfFintype (Bits (queryBits k kN kS L) → Y₁) ω *
+    insiderForgeProb A' Q ≤ ∑' ω, PMF.uniformOfFintype (Bits m → Y₁) ω *
       insiderForgeProb (InsiderAdversary.restrictAt
-        (atBase_spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input ω) adm A) Q :=
+        (A.atBase_splitRingProofSystem sp dec stmtProg qS hS check input ω) adm A') Q :=
   insiderForgeProb_le_tsum_restrictAt adm hB
-    (atBase_spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) A Q
+    (A.atBase_splitRingProofSystem sp dec stmtProg qS hS check input) A' Q
 
-end SPBCS
+end Split
 
-end Ring
+end NARG.QROM.Argument
 
 end GordieHowe

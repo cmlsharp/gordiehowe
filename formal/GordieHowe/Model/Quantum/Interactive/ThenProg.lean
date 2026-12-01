@@ -241,7 +241,7 @@ noncomputable def progQ (w : A.W) (T : Fin q → Y)
 
 /-- **Advance the input of pair `0` from `x` to `x'`**, two functions of the workspace that the
 exchange leaves alone (an involution). -/
-noncomputable def swapInput (x x' : A.W → (Fin q → Y) → X) :
+def swapInput (x x' : A.W → (Fin q → Y) → X) :
     Equiv.Perm (DReg (A.W × ProgW X Y q) A.width X Y Req Resp) :=
   Function.Involutive.toPerm
     (fun p => (p.1, Function.update p.2 A.pair0
@@ -305,7 +305,7 @@ noncomputable def thenStep
 
 /-- **The program's result read from a table** `T`: `P w` fed the table, `d w` if it wants more
 answers than the table holds. -/
-noncomputable def progRes (d : A.W → Res) (w : A.W) (T : Fin q → Y) : Res :=
+def progRes (d : A.W → Res) (w : A.W) (T : Fin q → Y) : Res :=
   (OracleProgAns.result (P w) (answers q T q)).getD (d w)
 
 /-- **The shape of the adversary followed by a classical oracle program** (`thenProgWith`): the
@@ -1145,8 +1145,10 @@ open Quantum.OracleProg (ProgW)
 program's result (`false` if it wants more answers than the table holds, which `hP` excludes).
 
 Running time: that of `A`, then `q` queries and `q + 1` basis permutations, each computing one
-query of `P w` (`OracleProg.next` on at most `q` answers) and moving one answer; polynomial when
-`A` and `P` are. This running time is argued here, not proved in Lean. -/
+query of `P w` (`OracleProg.next` on at most `q` answers) and moving one answer, and at the output
+one run of `P w` on the `q` answers (`progRes`); polynomial when `A` and `P` are. Its query count,
+`width · (budget + post) + width · q`, is proved by `thenProg_queries`. The local computation is
+argued here, not proved in Lean. -/
 noncomputable def thenProg (hP : ∀ w, (P w).QueriesLE q) :=
   A.thenProgWith P q hP (A.progRes P q fun _ => false)
 

@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: hash-templated prover with list-radius LDT commit round, split masks, LDT repetitions, parallel row encoding and Merkle build, and a caller's inner-product buffer
+// Modified 2026 by Chad Sharp and Paul Grubbs: hash-templated prover with list-radius LDT commit round, split masks, LDT repetitions, parallel row encoding and Merkle build, a caller's inner-product buffer, the polynomial opening test and its evaluation test
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_PROVER_H_
 #define PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_PROVER_H_
@@ -42,7 +42,9 @@ class LigeroProver {
 
 public:
   explicit LigeroProver(const LigeroParam<Field, Hash> &p)
-      : p_(p), mc_(p.block_enc - p.dblock), tableau_(p.nrow * p.block_enc) {}
+      : p_(p),
+        mc_(p.block_enc - p.dblock, p.salt_bytes()),
+        tableau_(p.nrow * p.block_enc) {}
 
   // The SUBFIELD_BOUNDARY parameter is kind of a hack.
   //
@@ -77,6 +79,11 @@ public:
                       const LigeroQuadraticConstraint lqc[/*nq*/],
                       const InterpolatorFactory &interpolator,
                       RandomEngine &rng, const Field &F) {
+    // One commitment per prover: every row of the tableau is laid out here
+    // and hashed into the one tree whose root the transcript absorbs before
+    // any challenge.
+    check(!committed_, "commit runs once");
+    p_.check_points(F);
     // Paranoid check on the SUBFIELD_BOUNDARY correctness condition
     for (size_t i = 0; i < subfield_boundary; ++i) {
       check(F.in_subfield(W[i]), "element not in subfield");
@@ -99,6 +106,7 @@ public:
       profiling::Scope sc(Field::kCharacteristicTwo ? "bin.ligero.merkle" : "odd.ligero.merkle");
       commitment.root = mc_.commit(updhash, rng);
     }
+    committed_ = true;
   }
 
   // P -> V: the commitment's root.
@@ -128,6 +136,31 @@ public:
   // A test seam (unset for an honest prover): changes the low-degree
   // response before ldt_commit writes it.
   std::function<void(std::vector<Elt> &y_ldt)> tamper_ldt;
+  // Test seams of the polynomial opening test (a cheating prover; unset for
+  // an honest one).  TAMPER_Z changes Z's values at the positions
+  // [0, 2 BLOCK) before prove takes the sent ones from them (and skips the
+  // prover's own check of them).  OMIT_OUTPUT_H and OMIT_OUTPUT_Z leave the
+  // output rows out of H and out of Z.
+  std::function<void(std::vector<Elt> &z)> tamper_z;
+  bool omit_output_h = false;
+  bool omit_output_z = false;
+  // Test seams of the evaluation test (LigeroMode::poly_evaluation; a
+  // cheating prover).  Each changes a message before prove writes it, and
+  // the prover goes on from the changed message.  TAMPER_SIGMA changes
+  // sigma; TAMPER_ROUND the two coefficients C of round J; TAMPER_E the
+  // response E, given the rounds' challenges R.  TAMPER_GAMMA changes the
+  // challenge gamma the prover computes with (sigma, the rounds and E),
+  // not the transcript's.  With any of them set the prover skips its own
+  // check of the last round's value.
+  // EVAL_SWAP runs on the tableau before sigma is computed (BEFORE true)
+  // and again after E is computed (BEFORE false): a prover whose sumcheck
+  // and E are those of other logical cells than the committed rows hold.
+  std::function<void(Elt &sigma)> tamper_sigma;
+  std::function<void(std::vector<Elt> &gamma)> tamper_gamma;
+  std::function<void(size_t j, Elt c[2])> tamper_round;
+  std::function<void(std::vector<Elt> &e, const std::vector<Elt> &r)>
+      tamper_e;
+  std::function<void(std::vector<Elt> &tableau, bool before)> eval_swap;
   // The inner-product vector's storage, when set: a caller's buffer that
   // keeps its capacity from proof to proof
   // (gordiehowe/compiler/prover_scratch.h).
@@ -143,9 +176,22 @@ public:
   void ldt_commit(LigeroProof<Field, Hash> &proof, BasicTranscript<Hash> &ts,
                   const Field &F) {
     check(p_.mode.list_radius, "ldt_commit needs list-radius Ligero");
+    check(committed_, "ldt_commit after the commitment");
     check(!ldt_done_, "ldt_commit runs once");
     profiling::Scope sc(Field::kCharacteristicTwo ? "bin.ligero.ldt" : "odd.ligero.ldt");
     const size_t reps = p_.mode.ldt_reps;
+    if (p_.mode.polynomial()) {
+      // V -> P the batching challenge, then P -> V every repetition's H.
+      const size_t nb = p_.nldt * (p_.mode.poly_s + 1);
+      std::vector<Elt> batch(reps * nb);
+      LigeroTranscript<Field>::gen_batch(batch.data(), p_, ts, F);
+      for (size_t j = 0; j < reps; ++j)
+        batch_proof(&proof.y_ldt[j * p_.ny_ldt], &batch[j * nb], j, F);
+      if (tamper_ldt) tamper_ldt(proof.y_ldt);
+      ts.write(&proof.y_ldt[0], 1, reps * p_.ny_ldt, F);
+      ldt_done_ = true;
+      return;
+    }
     std::vector<Elt> u_ldt(reps * p_.nldt);
 
     // V -> P
@@ -165,6 +211,18 @@ public:
              const LigeroQuadraticConstraint lqc[/*nq*/],
              const InterpolatorFactory &interpolator, const Field &F,
              const Accumulator *accum = nullptr) {
+    check(committed_, "prove after the commitment");
+    if (p_.mode.evaluation()) {
+      check(ldt_done_, "evaluation test: ldt_commit before prove");
+      prove_evaluation(proof, ts, nl, nllterm, llterm, lqc, F, accum);
+      return;
+    }
+    if (p_.mode.polynomial()) {
+      check(ldt_done_, "polynomial test: ldt_commit before prove");
+      prove_polynomial(proof, ts, nl, nllterm, llterm, lqc, interpolator, F,
+                       accum);
+      return;
+    }
     if (p_.mode.list_radius) {
       check(ldt_done_, "list-radius Ligero: ldt_commit before prove");
     } else {
@@ -236,6 +294,294 @@ public:
   }
 
 private:
+  // The polynomial opening test's second part: V -> P alphal and alphaq,
+  // P -> V the sent values of Z, V -> P the leaves, P -> V their opening.
+  void prove_polynomial(LigeroProof<Field, Hash> &proof,
+                        BasicTranscript<Hash> &ts, size_t nl, size_t nllterm,
+                        const LigeroLinearConstraint<Field> llterm[/*nllterm*/],
+                        const LigeroQuadraticConstraint lqc[/*nq*/],
+                        const InterpolatorFactory &interpolator,
+                        const Field &F, const Accumulator *accum) {
+    {
+      std::vector<Elt> alphal(nl);
+      std::vector<std::array<Elt, 3>> alphaq(p_.nq);
+      parallel::Buffer<Elt> own_A;
+      parallel::Buffer<Elt> &A = a_buffer != nullptr ? *a_buffer : own_A;
+      A.assign(p_.nwqrow * p_.w, Elt{});
+
+      // V -> P: alphal and alphaq, one message.
+      LigeroTranscript<Field>::gen_alphal(nl, alphal.data(), ts, F);
+      LigeroTranscript<Field>::gen_alphaq(alphaq.data(), p_, ts, F);
+
+      {
+        profiling::Scope sc(Field::kCharacteristicTwo ? "bin.ligero.rows" : "odd.ligero.rows");
+        LigeroCommon<Field>::inner_product_vector(A.data(), p_, nl, nllterm,
+                                                  llterm, alphal.data(), lqc,
+                                                  alphaq.data(), F);
+        if (accum != nullptr) {
+          (*accum)(A.data(), alphal.data());
+        }
+      }
+
+      profiling::Scope sc(Field::kCharacteristicTwo ? "bin.ligero.dot" : "odd.ligero.dot");
+      std::vector<Elt> z(2 * p_.block);
+      arithmetic_proof(z.data(), A.data(), interpolator, F);
+      if (tamper_z) {
+        tamper_z(z);
+      } else {
+        // Z is zero at the blinding positions.
+        check(Blas<Field>::equal0(p_.r, &z[0], 1, F),
+              "Z is nonzero at a blinding position");
+      }
+      // The sent values: positions [R, BLOCK - 1), then [BLOCK, 2 BLOCK).
+      Blas<Field>::copy(p_.w - 1, &proof.y_dot[0], 1, &z[p_.r], 1);
+      Blas<Field>::copy(p_.block, &proof.y_dot[p_.w - 1], 1, &z[p_.block], 1);
+    }
+
+    // P -> V: Z; the leaves are drawn after it.
+    ts.write(&proof.y_dot[0], 1, p_.ny_dot, F);
+
+    {
+      std::vector<size_t> idx(p_.nreq);
+      // V -> P
+      LigeroTranscript<Field>::gen_idx(idx.data(), p_, ts, F);
+
+      // The last challenge point: abort if any point overran its stream
+      // budget, before opening any column.
+      check(!ts.exhausted(), "Fiat-Shamir challenge stream budget exceeded");
+
+      profiling::Scope sc(Field::kCharacteristicTwo ? "bin.ligero.open" : "odd.ligero.open");
+      compute_req(proof, idx.data());
+
+      mc_.open(proof.merkle, idx.data(), p_.nreq);
+    }
+  }
+
+  // The evaluation test's second part (ligero_param.h, "The evaluation
+  // test"): V -> P gamma and alphal (one message); P -> V sigma; V -> P
+  // rho; NK sumcheck rounds over the witness positions, the high bit first,
+  // each P -> V two coefficients then V -> P r_j; P -> V E; V -> P the
+  // leaves; P -> V their opening.
+  //
+  // The rows of the sumcheck and of E, in order: R (the row IU), R' (the
+  // row IM), the witness rows; row B is the tableau's row IU + B, and
+  // position m of the cube its logical position R + m.  The sums over rows
+  // (sigma, each round's two coefficients, E) run as reduce_rows: one
+  // partial per fixed chunk of rows, summed in chunk order
+  // (util/parallel.h), as H and Z.
+  void prove_evaluation(LigeroProof<Field, Hash> &proof,
+                        BasicTranscript<Hash> &ts, size_t nl, size_t nllterm,
+                        const LigeroLinearConstraint<Field> llterm[/*nllterm*/],
+                        const LigeroQuadraticConstraint lqc[/*nq*/],
+                        const Field &F, const Accumulator *accum) {
+    p_.check_evaluation();
+    const size_t k = p_.block, t = p_.r, kappa = p_.w, nk = p_.nk;
+    const size_t nrows = 2 + p_.nwrow;
+    const size_t half = size_t{1} << (nk - 1);
+    const bool cheating =
+        tamper_sigma || tamper_round || tamper_e || eval_swap || tamper_gamma;
+    std::vector<Elt> alphal(nl);
+    parallel::Buffer<Elt> own_A;
+    parallel::Buffer<Elt> &A = a_buffer != nullptr ? *a_buffer : own_A;
+    A.assign(p_.nwqrow * p_.w, Elt{});
+
+    // V -> P: gamma, drawn after ldt_commit wrote H, then alphal, one
+    // message.
+    std::vector<Elt> gamma(p_.ngamma());
+    LigeroTranscript<Field>::gen_gamma(gamma.data(), p_, ts, F);
+    LigeroTranscript<Field>::gen_alphal(nl, alphal.data(), ts, F);
+    if (tamper_gamma) {
+      tamper_gamma(gamma);
+      check(gamma.size() == p_.ngamma(), "tamper_gamma keeps gamma's length");
+    }
+
+    {
+      profiling::Scope sc(Field::kCharacteristicTwo ? "bin.ligero.rows" : "odd.ligero.rows");
+      LigeroCommon<Field>::inner_product_vector(
+          A.data(), p_, nl, nllterm, llterm, alphal.data(), lqc,
+          static_cast<const std::array<Elt, 3> *>(nullptr), F);
+      if (accum != nullptr) {
+        (*accum)(A.data(), alphal.data());
+      }
+    }
+    if (eval_swap) eval_swap(tableau_, true);
+
+    Elt *const y = proof.y_dot.data();
+    std::vector<Elt> a(nrows), r(nk);
+    {
+      profiling::Scope sc(Field::kCharacteristicTwo ? "bin.ligero.dot" : "odd.ligero.dot");
+      // ones[j] = j, the number of one bits of a position, as an element.
+      std::vector<Elt> ones(nk + 1);
+      ones[0] = F.zero();
+      for (size_t j = 1; j <= nk; ++j) ones[j] = F.addf(ones[j - 1], F.one());
+      auto bits = [](size_t m) { return size_t(__builtin_popcountll(m)); };
+
+      // P -> V: sigma = sum_m R[t + m] + sum_m ones(m) R'[t + m] +
+      // sum_i gamma_i sum_m T_i[m], before rho.
+      Elt sigma = F.zero();
+      reduce_rows(&sigma, 1, nrows, F, [&](size_t b, Elt *v) {
+        const Elt *row = &tableau_at(p_.iu + b, t);
+        if (b >= 2) {
+          Elt sum = F.zero();
+          for (size_t m = 0; m < kappa; ++m) F.add(sum, row[m]);
+          F.add(v[0], F.mulf(gamma[b - 2], sum));
+          return;
+        }
+        for (size_t m = 0; m < kappa; ++m)
+          F.add(v[0], b == 0 ? row[m] : F.mulf(ones[bits(m)], row[m]));
+      });
+      if (tamper_sigma) tamper_sigma(sigma);
+      y[0] = sigma;
+      ts.write(&y[0], 1, 1, F);
+
+      // V -> P: rho.  The witness rows' weights are rho times their rows
+      // of A, in place.
+      Elt rho;
+      LigeroTranscript<Field>::gen_eval_scalar(rho, ts, F);
+      parallel::for_chunks(
+          p_.nwrow, parallel::grain_for(p_.nwrow, parallel::kChunks),
+          [&](size_t b0, size_t e0) {
+            for (size_t i = b0 * p_.w; i < e0 * p_.w; ++i)
+              A[i] = F.mulf(rho, A[i]);
+          });
+
+      // Row B's weight and value at the position M < 2^NK.  The weights of
+      // R and R' are the constant 1 and the bit count on the whole cube; a
+      // witness row's weight is its gamma on the WHOLE cube plus rho times
+      // its row of A, which is zero from KAPPA on; every row's value is
+      // zero from KAPPA on.  (gamma on the positions [0, KAPPA) only would
+      // give E the coefficient gamma MLE([m < KAPPA])(r), not the gamma the
+      // verifier reads.)
+      auto c0 = [&](size_t b, size_t m) -> Elt {
+        if (b == 0) return F.one();
+        if (b == 1) return ones[bits(m)];
+        const Elt g = gamma[b - 2];
+        return m < kappa ? F.addf(g, A[(b - 2) * p_.w + m]) : g;
+      };
+      auto t0 = [&](size_t b, size_t m) -> Elt {
+        return m < kappa ? tableau_at(p_.iu + b, t + m) : F.zero();
+      };
+      // The rows' tables after the rounds so far: [nrows][half], row B's
+      // first 2^(NK - j) entries after j rounds (j >= 1).
+      std::vector<Elt> ct(nrows * half), tt(nrows * half);
+      for (size_t j = 0; j < nk; ++j) {
+        // The tables' length after round j's challenge.
+        const size_t h = size_t{1} << (nk - 1 - j);
+        Elt c[2] = {F.zero(), F.zero()};
+        // Round j: each row folds its tables by the challenge of round
+        // j - 1 (none for j = 0), then adds its part of the round
+        // polynomial's coefficients: c0 = sum lo lo', c2 = sum (hi - lo)
+        // (hi' - lo') over the pairs (m, m + h).
+        reduce_rows(c, 2, nrows, F, [&](size_t b, Elt *v) {
+          Elt *cb = &ct[b * half], *tb = &tt[b * half];
+          if (j == 1) {
+            for (size_t m = 0; m < half; ++m) {
+              const Elt cl = c0(b, m), tl = t0(b, m);
+              cb[m] = F.addf(cl, F.mulf(r[0], F.subf(c0(b, m + half), cl)));
+              tb[m] = F.addf(tl, F.mulf(r[0], F.subf(t0(b, m + half), tl)));
+            }
+          } else if (j > 1) {
+            for (size_t m = 0; m < 2 * h; ++m) {
+              cb[m] = F.addf(cb[m], F.mulf(r[j - 1],
+                                           F.subf(cb[m + 2 * h], cb[m])));
+              tb[m] = F.addf(tb[m], F.mulf(r[j - 1],
+                                           F.subf(tb[m + 2 * h], tb[m])));
+            }
+          }
+          for (size_t m = 0; m < h; ++m) {
+            const Elt cl = j == 0 ? c0(b, m) : cb[m];
+            const Elt ch = j == 0 ? c0(b, m + h) : cb[m + h];
+            const Elt tl = j == 0 ? t0(b, m) : tb[m];
+            const Elt th = j == 0 ? t0(b, m + h) : tb[m + h];
+            F.add(v[0], F.mulf(cl, tl));
+            F.add(v[1], F.mulf(F.subf(ch, cl), F.subf(th, tl)));
+          }
+        });
+        if (tamper_round) tamper_round(j, c);
+        y[1 + 2 * j] = c[0];
+        y[2 + 2 * j] = c[1];
+        // P -> V the round's two coefficients, then V -> P r_j: the first
+        // round's from K without 1 when the cube is no power of two.
+        ts.write(&y[1 + 2 * j], 1, 2, F);
+        if (j == 0)
+          LigeroTranscript<Field>::gen_eval_first(
+              r[0], p_.evaluation_first_restricted(), ts, F);
+        else
+          LigeroTranscript<Field>::gen_eval_scalar(r[j], ts, F);
+      }
+      // The last challenge: row B's coefficient a_b in E (its weight at r)
+      // and <eq(r, .), T_b>, whose products sum to the last round's value.
+      Elt last = F.zero();
+      reduce_rows(&last, 1, nrows, F, [&](size_t b, Elt *v) {
+        Elt cl, ch, tl, th;
+        if (nk == 1) {
+          cl = c0(b, 0), ch = c0(b, 1), tl = t0(b, 0), th = t0(b, 1);
+        } else {
+          cl = ct[b * half], ch = ct[b * half + 1];
+          tl = tt[b * half], th = tt[b * half + 1];
+        }
+        a[b] = F.addf(cl, F.mulf(r[nk - 1], F.subf(ch, cl)));
+        const Elt tv = F.addf(tl, F.mulf(r[nk - 1], F.subf(th, tl)));
+        F.add(v[0], F.mulf(a[b], tv));
+      });
+      // R's coefficient is 1 and R''s the sum of the challenges, at every
+      // challenge.
+      Elt lam = F.zero();
+      for (size_t j = 0; j < nk; ++j) F.add(lam, r[j]);
+      check(a[0] == F.one() && a[1] == lam,
+            "evaluation test: the mask rows' coefficients");
+      // A witness row's coefficient is gamma_i + rho <eq(r, .), A_i>, the
+      // verifier's (A holds rho A in place).
+      {
+        const std::vector<Elt> bq =
+            LigeroCommon<Field>::eq_table(r.data(), nk, F);
+        for (size_t i = 0; i < p_.nwrow; ++i)
+          check(a[2 + i] == F.addf(gamma[i],
+                                   Blas<Field>::dot(kappa, bq.data(), 1,
+                                                    &A[i * p_.w], 1, F)),
+                "evaluation test: a witness row's coefficient");
+      }
+
+      // E = sum_b a_b W_b at the logical positions.
+      Elt *const e = &y[1 + 2 * nk];
+      Blas<Field>::clear(k, e, 1, F);
+      reduce_rows(e, k, nrows, F, [&](size_t b, Elt *v) {
+        Blas<Field>::axpy(k, v, 1, a[b], &tableau_at(p_.iu + b, 0), 1, F);
+      });
+      if (tamper_e) {
+        std::vector<Elt> ev(e, e + k);
+        tamper_e(ev, r);
+        check(ev.size() == k, "tamper_e keeps E's length");
+        Blas<Field>::copy(k, e, 1, ev.data(), 1);
+      } else if (!cheating) {
+        // <eq(r, .), E[t..k)> is the last round's value.
+        const std::vector<Elt> bq =
+            LigeroCommon<Field>::eq_table(r.data(), nk, F);
+        check(Blas<Field>::dot(kappa, bq.data(), 1, &e[t], 1, F) == last,
+              "evaluation test: E against the last round's value");
+      }
+    }
+    if (eval_swap) eval_swap(tableau_, false);
+
+    // P -> V: E; the leaves are drawn after it.
+    ts.write(&y[1 + 2 * nk], 1, k, F);
+
+    {
+      std::vector<size_t> idx(p_.nreq);
+      // V -> P
+      LigeroTranscript<Field>::gen_idx(idx.data(), p_, ts, F);
+
+      // The last challenge point: abort if any point overran its stream
+      // budget, before opening any column.
+      check(!ts.exhausted(), "Fiat-Shamir challenge stream budget exceeded");
+
+      profiling::Scope sc(Field::kCharacteristicTwo ? "bin.ligero.open" : "odd.ligero.open");
+      compute_req(proof, idx.data());
+
+      mc_.open(proof.merkle, idx.data(), p_.nreq);
+    }
+  }
+
   Elt &tableau_at(size_t i, size_t j) {
     size_t ld = p_.block_enc;
     return tableau_[i * ld + j];
@@ -473,10 +819,100 @@ private:
     }
   }
 
+  // The polynomial opening test's mask rows, in the order fstar_0, ...,
+  // fstar_{LDT_REPS - 1}, u, m (R and R' under the evaluation test).  A
+  // row fstar is
+  // f + Y^BLOCK g for f uniform of degree < BLOCK (its values at
+  // [0, BLOCK)) and g uniform of degree < POLY_S (its coefficients in Y):
+  // uniform among the polynomials of degree < BLOCK + POLY_S.
+  void layout_polynomial_masks(const InterpolatorFactory &interpolator,
+                               RandomEngine &rng, const Field &F) {
+    const auto interp = interpolator.make(p_.block, p_.block_enc);
+    const size_t s = p_.mode.poly_s;
+    for (size_t j = 0; j < p_.mode.ldt_reps; ++j) {
+      const size_t row = p_.ildt + j;
+      random_row(row, p_.block, rng, F);
+      interp->interpolate(&tableau_at(row, 0));
+      std::vector<Elt> g(s);
+      for (size_t i = 0; i < s; ++i) g[i] = rng.elt(F);
+      if (s == 0) continue;
+      const Elt *ypts = tab_->y.data(), *yk = tab_->yk.data();
+      parallel::for_each(
+          p_.block_enc, parallel::grain_for(p_.block_enc, parallel::kChunks),
+          [&](size_t i) {
+            F.add(tableau_at(row, i),
+                  LigeroCommon<Field>::mul_point(
+                      LigeroCommon<Field>::horner(g.data(), s, ypts[i], F),
+                      yk[i], F));
+          });
+    }
+
+    // u: uniform of degree < BLOCK.
+    random_row(p_.iu, p_.block, rng, F);
+    interp->interpolate(&tableau_at(p_.iu, 0));
+
+    // m: uniform of degree < BLOCK with its witness positions summing to 0.
+    // Under the evaluation test the rows IU and IM are the mask rows R and
+    // R': BLOCK uniform cells each, drawn for that row alone, with no
+    // condition.
+    random_row(p_.im, p_.block, rng, F);
+    if (!p_.mode.evaluation()) {
+      Elt sum = Blas<Field>::dot1(p_.w, &tableau_at(p_.im, p_.r), 1, F);
+      F.sub(tableau_at(p_.im, p_.r), sum);
+    }
+    interp->interpolate(&tableau_at(p_.im, 0));
+  }
+
+  // The polynomial opening test's left and right rows: triple i's left row
+  // [RANDOM[R], the constraints' W[x]] and right row [RANDOM[R], the
+  // constraints' W[y]], HBLOCK elements each, extended as polynomials of
+  // degree < HBLOCK.
+  void layout_operand_rows(const Elt W[/*nw*/],
+                           const LigeroQuadraticConstraint lqc[/*nq*/],
+                           const InterpolatorFactory &interpolator,
+                           RandomEngine &rng, const Field &F) {
+    if (p_.nqtriples == 0) return;
+    size_t iql = p_.iq;
+    size_t iqr = iql + p_.nqtriples;
+    for (size_t i = 0; i < p_.nqtriples; ++i) {
+      random_row(iql + i, p_.r, rng, F);
+      random_row(iqr + i, p_.r, rng, F);
+      Blas<Field>::clear(p_.wq, &tableau_at(iql + i, p_.r), 1, F);
+      Blas<Field>::clear(p_.wq, &tableau_at(iqr + i, p_.r), 1, F);
+      for (size_t j = 0; j < p_.wq && j + i * p_.wq < p_.nq; ++j) {
+        const auto *l = &lqc[j + i * p_.wq];
+        check(l->x < p_.nw, "l->x < p_.nw");
+        check(l->y < p_.nw, "l->y < p_.nw");
+        check(l->z < p_.nw, "l->z < p_.nw");
+        check(W[l->z] == F.mulf(W[l->x], W[l->y]),
+              "invalid quadratic constraints");
+        tableau_at(iql + i, j + p_.r) = W[l->x];
+        tableau_at(iqr + i, j + p_.r) = W[l->y];
+      }
+    }
+    interpolate_rows(iql, 2 * p_.nqtriples, p_.hblock, interpolator);
+  }
+
   void layout(const Elt W[/*nw*/], size_t subfield_boundary,
               const LigeroQuadraticConstraint lqc[/*nq*/],
               const InterpolatorFactory &interpolator, RandomEngine &rng,
               const Field &F) {
+    // The tableau's rows are written here, before the tree, and read after.
+    check(!committed_, "the tableau is laid out before the commitment");
+    if (p_.mode.polynomial()) {
+      // Every witness row holds R = NREQ blinding cells (the witness rows
+      // of layout_witness_rows, the operand rows of layout_operand_rows).
+      check(p_.r == p_.nreq, "polynomial test: blinding cells per row");
+      // The mask rows are rows of their own before every witness row, and
+      // the evaluation test's dimensions.
+      p_.check_polynomial_masks();
+      p_.check_evaluation();
+      tab_ = LigeroCommon<Field>::polynomial_tables(p_, interpolator, F);
+      layout_polynomial_masks(interpolator, rng, F);
+      layout_witness_rows(W, subfield_boundary, interpolator, rng, F);
+      layout_operand_rows(W, lqc, interpolator, rng, F);
+      return;
+    }
     layout_blinding_rows(interpolator, rng, F);
     layout_witness_rows(W, subfield_boundary, interpolator, rng, F);
     layout_quadratic_rows(W, lqc, interpolator, rng, F);
@@ -524,6 +960,64 @@ private:
     reduce_rows(y, p_.block, p_.nldt, F, [&](size_t i, Elt *v) {
       Blas<Field>::axpy(p_.block, v, 1, u_ldt[i], &tableau_at(i + p_.iw, 0), 1,
                         F);
+    });
+  }
+
+  // The polynomial opening test: row B of the rows u, m, the witness, left,
+  // right and output rows (the batched rows of a repetition) at
+  // position J, for a row of the tableau its entry and for an output row
+  // the product of its triple's left and right entries.
+  Elt batched_at(size_t b, size_t j, const Field &F) {
+    const size_t committed = 2 + p_.nwrow + 2 * p_.nqtriples;
+    if (b < committed) return tableau_at(p_.iu + b, j);
+    const size_t i = b - committed;
+    return F.mulf(tableau_at(p_.iq + i, j),
+                  tableau_at(p_.iq + p_.nqtriples + i, j));
+  }
+
+  // Repetition REP's H at the positions [0, BLOCK + POLY_S): its row fstar
+  // with coefficient 1, and each batched row times its polynomial of
+  // BATCH (POLY_S + 1 coefficients in Y per row).
+  void batch_proof(Elt y[/*block + poly_s*/],
+                   const Elt batch[/*nldt, poly_s + 1*/], size_t rep,
+                   const Field &F) {
+    const size_t n = p_.ny_ldt, s1 = p_.mode.poly_s + 1;
+    Blas<Field>::copy(n, y, 1, &tableau_at(p_.ildt + rep, 0), 1);
+    const size_t rows = omit_output_h ? p_.nldt - p_.nqtriples : p_.nldt;
+    const Elt *ypts = tab_->y.data();
+    reduce_rows(y, n, rows, F, [&](size_t b, Elt *v) {
+      // The row's polynomial at every position, then times the row.
+      std::vector<Elt> e(n);
+      LigeroCommon<Field>::horner_points(e.data(), &batch[b * s1], s1, ypts,
+                                         n, F);
+      for (size_t j = 0; j < n; ++j)
+        F.add(v[j], F.mulf(e[j], batched_at(b, j, F)));
+    });
+  }
+
+  // The polynomial opening test's Z at the positions [0, 2 BLOCK): each
+  // row of A as the polynomial of degree < BLOCK that is zero at the
+  // blinding positions, times its row (a witness, left, right or output
+  // row), plus V u + z_R m.
+  void arithmetic_proof(Elt z[/*2 block*/], const Elt A[/*nwqrow, w*/],
+                        const InterpolatorFactory &interpolator,
+                        const Field &F) {
+    const size_t n = 2 * p_.block;
+    const Elt *vv = tab_->v.data(), *zr = tab_->zr.data();
+    for (size_t j = 0; j < n; ++j) {
+      z[j] = F.mulf(vv[j], tableau_at(p_.iu, j));
+      F.add(z[j], F.mulf(zr[j], tableau_at(p_.im, j)));
+    }
+    // One interpolator for every chunk (interpolate is const).
+    const auto interpA = interpolator.make(p_.block, n);
+    const size_t rows = omit_output_z ? p_.nwqrow - p_.nqtriples : p_.nwqrow;
+    reduce_rows(z, n, rows, F, [&](size_t i, Elt *acc) {
+      std::vector<Elt> Aext(n);
+      LigeroCommon<Field>::layout_Aext(&Aext[0], p_, i, &A[0], F);
+      interpA->interpolate(&Aext[0]);
+      // Row i of A is batched row 2 + i.
+      for (size_t j = 0; j < n; ++j)
+        F.add(acc[j], F.mulf(Aext[j], batched_at(2 + i, j, F)));
     });
   }
 
@@ -601,9 +1095,15 @@ private:
   const LigeroParam<Field, Hash> p_; /* safer to make copy */
   BasicMerkleCommitment<Hash> mc_;
   std::vector<Elt> tableau_ /*[nrow, block_enc]*/;
+  // The commitment's tree is built (commit_compute), and the commit round
+  // has run (ldt_commit).
+  bool committed_ = false;
   bool ldt_done_ = false;
   // Split masks: the dot-product and quadratic masks at [0, DBLOCK).
   std::vector<Elt> masks_[2];
+  // The polynomial opening test: the tableau's public tables
+  // (LigeroCommon::polynomial_tables).
+  std::shared_ptr<const LigeroPolynomialTables<Field>> tab_;
 };
 } // namespace proofs
 

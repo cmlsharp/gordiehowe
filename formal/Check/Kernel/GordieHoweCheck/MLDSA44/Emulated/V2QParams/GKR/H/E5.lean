@@ -1,0 +1,18 @@
+-- Copyright 2026 Chad Sharp and Paul Grubbs
+-- SPDX-License-Identifier: Apache-2.0
+
+module
+
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.GKR.H
+meta import GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.GKR.H
+import all GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.Program
+
+@[expose] public section
+
+/-! The relational check of entry 5 of the GKR circuit of domain H (generated; do not edit). -/
+
+namespace GordieHowe.Generated.MLDSA44.Emulated.V2QParams.GKR.H
+
+check_entry cert ar 5 [0, 0, 13, 2, 1, 1]
+
+end GordieHowe.Generated.MLDSA44.Emulated.V2QParams.GKR.H

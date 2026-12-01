@@ -983,7 +983,7 @@ TEST(GordieHowe, OddCharacteristicBatches) {
 // and has the same sumcheck rounds. The Lean model sends gamma in the
 // zerocheck point's verifier move (MergedAffineBatch.fusedIp), and its
 // figures count a merged batch's rounds as an unmerged one's
-// (DomainFig.rounds, plan_proofs.h program_figures).
+// (DomainFig.rounds).
 TEST(GordieHowe, MergedBatchChallengePoints) {
   const AF &af = env().af;
   constexpr size_t m = 37;

@@ -126,14 +126,14 @@ variable {V Anc R : Type} [Fintype V] [DecidableEq V] [Fintype Anc] [Fintype R]
 
 /-- **A Kraus map of `Q`'s registers on the expansion's registers**: tensored with the identity
 on the stash and the answer slots. -/
-noncomputable def liftKraus (K : KrausMap R (QueryReg V 1 X Y) (QueryReg V 1 X Y)) :
+def liftKraus (K : KrausMap R (QueryReg V 1 X Y) (QueryReg V 1 X Y)) :
     KrausMap R (ExpBasis (X := X) (Y := Y) k V) (ExpBasis (X := X) (Y := Y) k V) :=
   (K.tensorId ((X × Y) × (Fin k → Y))).relabel (registerSplit k V).symm
 
 /-- **The Kraus maps of the expanded adversary**: `Q`'s Kraus maps lifted to the expansion's
 registers for the first `t` steps; the last one followed by `expPerm 0`; then the basis
 permutations `expPerm (i − t)`. -/
-noncomputable def expKraus {t : ℕ} (K : Fin (t + 1) → KrausMap R (QueryReg V 1 X Y)
+def expKraus {t : ℕ} (K : Fin (t + 1) → KrausMap R (QueryReg V 1 X Y)
       (QueryReg V 1 X Y)) (o : V → C) (i : Fin (t + k + 1)) :
     KrausMap (Option R) (ExpBasis (X := X) (Y := Y) k V) (ExpBasis (X := X) (Y := Y) k V) :=
   if h : (i : ℕ) < t then (liftKraus k (K ⟨i, by omega⟩)).optionSome
@@ -370,7 +370,7 @@ theorem supported_init_expand :
 from the system part of its work register: the system is the expansion register over `V`, the
 Kraus maps are `expKraus`, and the ancilla is clean before step `n` when it is clean for `Q`
 before step `min n (t + 1)`. -/
-noncomputable def expandDilation :
+def expandDilation :
     (expandAdv e' E k Q).Dilation (ExpansionRegister (X := X) (Y := Y) k V) Anc (Option R) where
   equiv := expAncSplit k D.equiv
   kraus := expKraus e' E k D.kraus o

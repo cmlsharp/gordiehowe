@@ -64,7 +64,8 @@ def ReadsIn (d v : ℕ) : Prop := ∀ u ∈ ir.asgReads ir.fuel v, (ir.value u).
 
 /-- **The values the LogUp identity of group `g` of table `t` reads** (`logupNodesWith` at the
 value holding each challenge, `chalNode`). -/
-def logupNodes (t g : ℕ) : List ℕ := ir.logupNodesWith ir.chalNode t g
+def logupNodes (t g : ℕ) (redraw : Option ℕ) : List ℕ :=
+  ir.logupNodesWith ir.chalNode t g redraw
 
 /-- **The values the H half of cross-field `equal` `p` reads** (`macHNodesWith` at `chalNode`). -/
 def macHNodes (p : ℕ) : List ℕ := ir.macHNodesWith ir.chalNode p
@@ -251,9 +252,9 @@ theorem placedHolds_congr {rd rd' : ir.Valuation I} {b : PredBody}
   | cross => exact holdsWith_congr h
 
 /-- **A LogUp identity's truth depends only on the values it reads** (`RealizedProgram.logupNodes`). -/
-theorem logupHoldsAt_congr {rd rd' : ir.Valuation I} {t g : ℕ}
-    (h : ∀ v ∈ ir.logupNodes t g, rd v = rd' v) :
-    ir.LogupHoldsAt rd t g ↔ ir.LogupHoldsAt rd' t g := by
+theorem logupHoldsAt_congr {rd rd' : ir.Valuation I} {t g : ℕ} {w : Option ℕ}
+    (h : ∀ v ∈ ir.logupNodes t g w, rd v = rd' v) :
+    ir.LogupHoldsAt rd t g w ↔ ir.LogupHoldsAt rd' t g w := by
   unfold LogupHoldsAt
   split
   · rename_i v hv
@@ -305,16 +306,18 @@ theorem macHHolds_congr {rd rd' : ir.Valuation I} {p : ℕ}
   unfold MacHHolds
   unfold macHNodes macHNodesWith at h
   split
-  · rename_i dx x dy y k real hb
+  · rename_i c hb
     rw [hb] at h
-    simp only at h
+    rcases c with ⟨dx, x, dy, y, k, real⟩
+    dsimp only at h ⊢
     split
     · rename_i v _ hv
       rw [hv] at h
       have hx : ∀ i, ir.evalWith rd dx x i = ir.evalWith rd' dx x i := fun i =>
         congrFun (evalE_congr (f := ir.domainField dx) fun u hu =>
           h u (by simp [hu])) i
-      simp only [MacHHoldsAt, macChunkH, evalPad, hx, h v (by simp), h real.tag (by simp)]
+      simp only [MacHHoldsAt, macHostedSum, macChunkH, evalPad, hx, h v (by simp),
+        h real.tag (by simp)]
     · exact Iff.rfl
     · exact Iff.rfl
   · exact Iff.rfl
@@ -334,9 +337,9 @@ structure Local (treeNodes : ℕ → List String) : Prop where
       CircuitEntry.typeCheck p ∈ (ir.circuit c).entries) →
     (ir.predicate p).body.domain? = some (ir.circuit c).domain
   /-- Every LogUp identity reads only its circuit's domain. -/
-  logup : ∀ c < ir.circuits.length, ∀ t g,
-    CircuitEntry.realization (.logup t g) ∈ (ir.circuit c).entries →
-    ∀ v ∈ ir.logupNodes t g, ir.ReadsIn (ir.circuit c).domain v
+  logup : ∀ c < ir.circuits.length, ∀ t g r,
+    CircuitEntry.realization (.logup t g r) ∈ (ir.circuit c).entries →
+    ∀ v ∈ ir.logupNodes t g r, ir.ReadsIn (ir.circuit c).domain v
   /-- Every H half of a cross-field `equal` reads only its circuit's domain. -/
   macH : ∀ c < ir.circuits.length, ∀ p,
     CircuitEntry.realization (.macH p) ∈ (ir.circuit c).entries →
@@ -456,7 +459,7 @@ predicate is of `d`, a LogUp identity reads only `d`. -/
 def entryLocalWithB (ch : ℕ → Option ℕ) (d : ℕ) : CircuitEntry → Bool
   | .pred p => (ir.predicate p).body.domain? == some d
   | .typeCheck p => (ir.predicate p).body.domain? == some d
-  | .realization (.logup t g) => (ir.logupNodesWith ch t g).all (ir.readsInB d)
+  | .realization (.logup t g r) => (ir.logupNodesWith ch t g r).all (ir.readsInB d)
   | .realization (.macH p) => (ir.macHNodesWith ch p).all (ir.readsInB d)
   | _ => true
 
@@ -500,7 +503,7 @@ theorem Local.of_localB (hwf : ir.WellFormed) {treeNodes : ℕ → List String}
     (h : ir.localB treeNodes = true) : ir.Local treeNodes := by
   simp only [localB, localWithB, Bool.and_eq_true, allIdx_iff, zero_add, List.all_eq_true] at h
   obtain ⟨⟨⟨hp, hc⟩, hb⟩, hv⟩ := h
-  refine ⟨fun p hpm d hd v hvm => ?_, fun c hcl p hmem => ?_, fun c hcl t g hmem v hvm => ?_,
+  refine ⟨fun p hpm d hd v hvm => ?_, fun c hcl p hmem => ?_, fun c hcl t g r hmem v hvm => ?_,
     fun c hcl p hmem v hvm => ?_, fun b hbl p hpm => ?_, fun c hcl blk hblk u hu => ?_,
     fun v hvl hlate s hs => ?_⟩
   · have h1 := hp p hpm

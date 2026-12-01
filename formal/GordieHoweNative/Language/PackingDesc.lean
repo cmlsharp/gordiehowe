@@ -4,6 +4,7 @@
 module
 
 public import GordieHoweNative.Language.Export
+public import GordieHoweNative.Language.ProofParams
 
 /-!
 # GordieHowe: the packing descriptor of a field
@@ -76,7 +77,7 @@ def maskNums (D : PackingDesc) (m k : Nat) (mode : Export.PackingMode) : Nat × 
 
 /-- **Every plan edge has a mask query** in the descriptor. The numbers at those keys are
 validated separately by `FieldInterp.Packing.desc`. -/
-def masksCoverB (D : PackingDesc) (es : List Export.PackingEdge) : Bool :=
+def masksCoverB (D : PackingDesc) (es : List GordieHowe.PackingEdge) : Bool :=
   es.all fun e => (D.masks.find? fun x =>
     x.1 == e.childDegree && x.2.1 == e.degree && x.2.2.1 == e.mode).isSome
 

@@ -4,17 +4,24 @@
 // GordieHowe: the default profile of a domain from its field and the
 // parameter set P (params/param_sets.h). The examples declare their
 // domains' fields and Reed-Solomon factories. Everything else of a
-// domain's profile is a function of the field and of whether P is the ROM
-// parameters or the QROM parameters:
+// domain's profile is a function of the field and of P's targets and rates
+// (P::kTargets, P::kRates):
 //
-//   target      the per-round Ligero target, 2^-113.5 at the ROM
-//               parameters and 2^-236 at the QROM parameters
-//               (compiler/ligero_choice.h): the compiler chooses
+//   target      the per-round Ligero target, P::kTargets' (2^-113.5 at
+//               the ROM parameters and 2^-236 at the QROM parameters;
+//               compiler/ligero_choice.h): the compiler chooses
 //               block_enc, the opened columns, the masking and the
 //               agreement threshold for the tableau it builds
-//   rate        per field, the largest inverse rate whose summed prover
-//               and verifier time is within 5% of the field's fastest
-//               (the values are in domain_profile below)
+//   test        the opening test of the tableau, P::kFormat's: the
+//               polynomial opening test at the V2 parameters
+//               (DomainProfile::polynomial_test), whose tableau search
+//               ranges over the inverse rates up to P::kTableauSearch's
+//               under its prover-work guard
+//   leaf salts  P::kFormat's length in digests of P's hash (two at the
+//               ROM and QROM parameters)
+//   rate        per field family, P::kRates' inverse rate (the largest
+//               whose summed prover and verifier time is within 5% of the
+//               field's fastest)
 //   block grid  the block_enc values the field's encoder admits: a
 //               geometric grid below 2^16 over GF(2^k), a
 //               power-of-two block over Goldilocks and Fp128 (their
@@ -31,6 +38,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -43,14 +52,79 @@
 
 namespace proofs::gordiehowe::examples {
 
-// Whether P is the QROM parameter set.
-template <class P>
-inline constexpr bool kPostQuantumProfile = P::kPostQuantum;
-
+// The per-round Ligero target of the parameter set P.
 template <class P>
 constexpr compiler::LigeroTarget ligero_target() {
-  return kPostQuantumProfile<P> ? compiler::LigeroTarget::kPostQuantum
-                                : compiler::LigeroTarget::kClassical;
+  return compiler::LigeroTarget{P::kTargets.ligero_half,
+                                P::kTargets.own_round_fallback};
+}
+
+// Measurement: the per-round target the environment variable
+// GH_ROUND_TARGET names, in half bits (252: every round of every domain at
+// most 2^-126), or as "n<k>" the ladder's last rung, k over the challenge
+// set ("n2": every round at most 2 / (M - 1), M the smallest field of the
+// system's domains; LigeroTarget::set_num), for the parameter sets of the
+// V2 format; none when it is
+// unset or empty. Such a target has no fallback: the compiler strengthens
+// the front-end rounds to it (compiler/round_target.h, compiled_domain.h)
+// and plans the tableau at it, or the compile fails. It is read at each
+// call, so a test may set it between two systems.
+inline std::optional<compiler::LigeroTarget> round_target_override() {
+  const char *e = std::getenv("GH_ROUND_TARGET");
+  if (e == nullptr || *e == 0) return std::nullopt;
+  if (*e == 'n') {
+    const unsigned long num = std::strtoul(e + 1, nullptr, 10);
+    if (num == 0 || num > 65535)
+      fail("GH_ROUND_TARGET: n<k>, k over the challenge set, k from 1 to "
+           "65535");
+    return compiler::LigeroTarget{0, false, uint16_t(num)};
+  }
+  const unsigned long half = std::strtoul(e, nullptr, 10);
+  if (half == 0 || half > 4096)
+    fail("GH_ROUND_TARGET: a per-round target in half bits, 1 to 4096, or "
+         "n<k>");
+  return compiler::LigeroTarget{uint16_t(half), false};
+}
+
+// The per-round target of a domain of parameter set P: the application's
+// APP_HALF, in half bits and without a fallback, when it names one (the
+// tracked applications', param_sets.h's ProofFormat); else the set's; or,
+// in the V2 format, the measurement's override.
+template <class P>
+compiler::LigeroTarget domain_target(uint16_t app_half = 0) {
+  if (P::kFormat.single_hand)
+    if (const auto t = round_target_override()) return *t;
+  if (app_half != 0) return compiler::LigeroTarget{app_half, false};
+  return ligero_target<P>();
+}
+
+// Measurement: the strengthening policy the environment variables
+// GH_ALLOW_SECOND_LOOKUP ("0" or "1") and GH_MIN_SKIP_WIDTH (a power of
+// two) name for the parameter sets of the V2 format, each in place of the
+// set's when it is set and not empty. Read at each call.
+inline std::optional<bool> allow_second_lookup_override() {
+  const char *e = std::getenv("GH_ALLOW_SECOND_LOOKUP");
+  if (e == nullptr || *e == 0) return std::nullopt;
+  return std::string(e) != "0";
+}
+inline std::optional<unsigned> min_skip_width_override() {
+  const char *e = std::getenv("GH_MIN_SKIP_WIDTH");
+  if (e == nullptr || *e == 0) return std::nullopt;
+  const unsigned long w = std::strtoul(e, nullptr, 10);
+  if (w == 0 || w > 16 || (w & (w - 1)) != 0)
+    fail("GH_MIN_SKIP_WIDTH: a skip width, a power of two from 1 to 16");
+  return unsigned(w);
+}
+
+// Measurement: the claim form of the batches' zerochecks that the
+// environment variable GH_SELECTOR_FREE names ("0": the prefixed claim,
+// otherwise the selector-free one; compiler/field_skip.h) for the parameter
+// sets of the V2 format, in place of the set's when it is set and not
+// empty. Read at each call.
+inline std::optional<bool> selector_free_override() {
+  const char *e = std::getenv("GH_SELECTOR_FREE");
+  if (e == nullptr || *e == 0) return std::nullopt;
+  return std::string(e) != "0";
 }
 
 namespace domain_profile_detail {
@@ -71,52 +145,93 @@ constexpr uint64_t extension_q() {
 
 }  // namespace domain_profile_detail
 
-// The default profile of a domain over F with the encoder RSF in profile P.
+// The default profile of a domain over F with the encoder RSF in profile
+// P; APP is the application's per-round target and strengthening policy
+// for the domain (param_sets.h's DomainRounds; zero: the set's).
 template <class P, class F, class RSF>
-DomainProfile<F, RSF, typename P::ProtocolHash> domain_profile(const F &f,
-                                                               const RSF &rsf) {
+DomainProfile<F, RSF, typename P::ProtocolHash> domain_profile(
+    const F &f, const RSF &rsf, const param_sets::DomainRounds &app) {
   namespace d = domain_profile_detail;
   using compiler::BlockGrid;
   DomainProfile<F, RSF, typename P::ProtocolHash> p;
   p.f = &f;
   p.rsf = &rsf;
   p.rates = param_sets::placement_rates<F>();
-  p.target = ligero_target<P>();
+  uint16_t app_half = app.target_half;
+  // A domain over the set's Falcon native field whose application names no
+  // target takes that field's where the set names one.
+  if constexpr (std::is_same_v<F, typename P::FalconNativeField>) {
+    if (app_half == 0) app_half = P::kFormat.falcon_native_field_target_half;
+  }
+  p.target = domain_target<P>(app_half);
+  p.allow_second_lookup =
+      P::kFormat.allow_second_lookup || app.allow_second_lookup;
+  p.min_skip_width = app.min_skip_width != 0 ? app.min_skip_width
+                                             : P::kFormat.min_skip_width;
+  if (P::kFormat.single_hand) {
+    if (const auto a = allow_second_lookup_override())
+      p.allow_second_lookup = *a;
+    if (const auto w = min_skip_width_override()) p.min_skip_width = *w;
+  }
+  p.polynomial_test = P::kFormat.polynomial_test;
+  p.evaluation_test = P::kFormat.evaluation_test;
+  p.rate_max = P::kTableauSearch.rate_max;
+  p.work_percent = P::kTableauSearch.work_percent;
+  p.saving_percent = P::kTableauSearch.saving_percent;
+  p.saving_per_work_percent = P::kTableauSearch.saving_per_work_percent;
+  // Two digests is the commitment's default length (0).
+  p.leaf_salt_bytes = P::kFormat.leaf_salt_digests == 2
+                          ? 0
+                          : P::kFormat.leaf_salt_digests *
+                                P::ProtocolHash::kDigestSize;
+  p.single_hand = P::kFormat.single_hand;
+  p.product_free = P::kFormat.product_free;
+  p.selector_free = P::kFormat.selector_free;
+  if (P::kFormat.single_hand)
+    if (const auto sf = selector_free_override()) p.selector_free = *sf;
   p.has_subfield = true;
-  constexpr bool pq = kPostQuantumProfile<P>;
+  constexpr param_sets::Rates rates = P::kRates;
   constexpr uint64_t q = d::extension_q<F>();
   if constexpr (F::kCharacteristicTwo) {
     p.field_name = "GF(2^" + std::to_string(F::kBits) + ")";
     p.prime = Space::kPrime;
-    p.rate = 12;
+    p.rate = rates.binary;
     p.block_grid = BlockGrid::kGeometric16;
   } else if constexpr (d::kGoldilocks<F>) {
     p.field_name = "Goldilocks^" + std::to_string(F::kBytes / 8);
     p.prime = Space::kSubfield;
-    p.rate = pq ? 6 : 5;
+    p.rate = rates.goldilocks;
     p.block_grid = BlockGrid::kPowerOfTwoBlock;
   } else if constexpr (q != 0) {
     p.field_name = "F_q^" + std::to_string(ExtensionTraits<F>::degree);
     p.prime = Space::kSubfield;
-    // F_q^6 and F_q^11 (ML-DSA, q = 8380417) 9; F_q^9 5 and F_q^20 12
-    // (Falcon, q = 12289).
-    p.rate = q == 12289 ? (pq ? 12 : 5) : 9;
+    // F_q^6 and F_q^11 (ML-DSA, q = 8380417); F_q^9 and F_q^20 (Falcon,
+    // q = 12289).
+    p.rate = q == 12289 ? rates.falcon : rates.mldsa;
     p.block_grid = BlockGrid::kGeometric8;
     p.max_block_enc = q == 12289 ? 4096 : 8192;
   } else if constexpr (std::is_same_v<F, Fp256Base>) {
     p.field_name = "F_p256";
     p.prime = Space::kField;
-    p.rate = pq ? 6 : 4;
+    p.rate = rates.p256;
     p.block_grid = BlockGrid::kPowerOfTwo;
   } else if constexpr (std::is_same_v<F, Fp128<>>) {
     p.field_name = "Fp128";
     p.prime = Space::kField;
-    p.rate = 4;
+    p.rate = rates.fp128;
     p.block_grid = BlockGrid::kPowerOfTwoBlock;
   } else {
     static_assert(sizeof(F) == 0, "domain_profile: no default for this field");
   }
   return p;
+}
+
+// The same with the application's per-round target APP_HALF in half bits
+// (0: the set's) under the set's policy.
+template <class P, class F, class RSF>
+DomainProfile<F, RSF, typename P::ProtocolHash> domain_profile(
+    const F &f, const RSF &rsf, uint16_t app_half = 0) {
+  return domain_profile<P>(f, rsf, param_sets::DomainRounds{app_half});
 }
 
 }  // namespace proofs::gordiehowe::examples

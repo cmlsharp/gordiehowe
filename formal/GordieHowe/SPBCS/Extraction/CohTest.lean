@@ -2252,7 +2252,7 @@ variable {V TR : Type} [Fintype V] [DecidableEq V] [Fintype TR]
 
 /-- **A map of the core registers on the expansion's registers with the halting flag and the
 database**, the identity on the flag, the stash, the answer slots and the database. -/
-noncomputable def flagLift (K : KrausMap TR (QueryReg V 1 (Bits m) (BitStr I J))
+def flagLift (K : KrausMap TR (QueryReg V 1 (Bits m) (BitStr I J))
       (QueryReg V 1 (Bits m) (BitStr I J))) (t : ℕ) :
     KrausMap TR (SimRegister (ExpansionRegister (X := Bits m) (Y := BitStr I J) k (V × Bool)) I J m t)
       (SimRegister (ExpansionRegister (X := Bits m) (Y := BitStr I J) k (V × Bool)) I J m t) :=

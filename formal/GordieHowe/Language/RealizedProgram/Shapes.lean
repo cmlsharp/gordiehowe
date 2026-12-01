@@ -157,7 +157,7 @@ theorem kindConstant_sound {v : ℕ} {entries : List ℕ}
   cases (ir.value v).kind <;> simp [Kind.isConstantB]
 
 /-- A checked pad-copy target and map determine its kind. -/
-theorem kindPadCopy_sound {v w : ℕ} {map : String}
+theorem kindPadCopy_sound {v w : ℕ} {map : PadCopyMap}
     (h : (kindPadCopy v w map).check ir = true) :
     (ir.value v).kind = .padCopy w map := by
   rw [check, valueT_eq] at h
@@ -255,18 +255,17 @@ theorem memParts_sound {p d : ℕ} {records : List Expr} {set : InSet}
   rintro ⟨⟨rfl, hr⟩, rfl⟩
   exact ⟨r, by rw [Expr.eq_of_beqList hr]⟩
 
-/-- **`crossParts p dx x dy y kind`**: predicate `p` is the cross-field equality of `x` in domain
-`dx` and `y` in domain `dy`, of kind `kind`. -/
-theorem crossParts_sound {p dx dy : ℕ} {x y : Expr} {kind : CrossKind}
-    (h : (crossParts p dx x dy y kind).check ir = true) :
-    ∃ c, (ir.predicate p).body = .cross dx x dy y kind c := by
+/-- **`crossParts p c`**: predicate `p` is the cross-field equality `c`. -/
+theorem crossParts_sound {p : ℕ} {c : CrossPred} (h : (crossParts p c).check ir = true) :
+    (ir.predicate p).body = .cross c := by
   rw [check, predicateT_eq] at h
   revert h
-  rcases (ir.predicate p).body with _ | _ | _ | ⟨dx', x', dy', y', k, c⟩ <;>
-    simp only [PredBody.isCrossB, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
+  obtain ⟨dx, x, dy, y, ⟨w⟩, real⟩ := c
+  rcases (ir.predicate p).body with _ | _ | _ | ⟨⟨dx', x', dy', y', ⟨w'⟩, r⟩⟩ <;>
+    simp only [PredBody.isCrossB, Bool.and_eq_true, beq_iff_eq,
       Bool.false_eq_true, false_implies]
-  rintro ⟨⟨⟨⟨rfl, hx⟩, rfl⟩, hy⟩, rfl⟩
-  exact ⟨c, by rw [Expr.eq_of_beq hx, Expr.eq_of_beq hy]⟩
+  rintro ⟨⟨⟨⟨⟨rfl, hx⟩, rfl⟩, hy⟩, rfl⟩, hr⟩
+  rw [Expr.eq_of_beq hx, Expr.eq_of_beq hy, MacRealization.eq_of_beq hr]
 
 /-- **Structurally equal optional expressions are equal.** -/
 theorem _root_.GordieHowe.RealizedProgram.Expr.eq_of_beqOpt :
@@ -337,7 +336,7 @@ def Holds (ir : RealizedProgram) : ShapeClaim → Prop
   | .equalHeader p header => (ir.predicate p).equalHeader = header
   | .equalParts p d lhs rhs => ∃ t, (ir.predicate p).body = .equal d lhs rhs t
   | .memParts p d records set => ∃ r, (ir.predicate p).body = .mem d records set r
-  | .crossParts p dx x dy y kind => ∃ c, (ir.predicate p).body = .cross dx x dy y kind c
+  | .crossParts p c => (ir.predicate p).body = .cross c
   | .modParts p d q lhs rhs form quotient quotientLo qmax =>
     ∃ real, (ir.predicate p).body = .mod d q lhs rhs real ∧ real.form = form ∧
       real.quotient = quotient ∧ real.quotientLo = quotientLo ∧ real.qmax = qmax
@@ -381,7 +380,7 @@ theorem holds_of_check : ∀ {c : ShapeClaim}, c.check ir = true → c.Holds ir
   | .equalHeader _ _, h => equalHeader_sound h
   | .equalParts _ _ _ _, h => equalParts_sound h
   | .memParts _ _ _ _, h => memParts_sound h
-  | .crossParts _ _ _ _ _ _, h => crossParts_sound h
+  | .crossParts _ _, h => crossParts_sound h
   | .modParts _ _ _ _ _ _ _ _ _, h => modParts_sound h
   | .family _ _, h => nomatch h
 
@@ -510,7 +509,7 @@ theorem kindConstant {v : ℕ} {entries : List ℕ}
   h.at_ hk
 
 /-- A pad-copy kind, from its checked claim. -/
-theorem kindPadCopy {v w : ℕ} {map : String}
+theorem kindPadCopy {v w : ℕ} {map : PadCopyMap}
     (hk : cs[k]? = some (.kindPadCopy v w map)) :
     (ir.value v).kind = .padCopy w map := h.at_ hk
 
@@ -572,9 +571,8 @@ theorem memParts {p d : ℕ} {records : List Expr} {set : InSet}
   h.at_ hk
 
 /-- **A cross-field equality**, the claim at position `k`. -/
-theorem crossParts {p dx dy : ℕ} {x y : Expr} {kind : CrossKind}
-    (hk : cs[k]? = some (.crossParts p dx x dy y kind)) :
-    ∃ c, (ir.predicate p).body = .cross dx x dy y kind c :=
+theorem crossParts {p : ℕ} {c : CrossPred} (hk : cs[k]? = some (.crossParts p c)) :
+    (ir.predicate p).body = .cross c :=
   h.at_ hk
 
 /-- **A congruence**, the claim at position `k`. -/

@@ -164,9 +164,9 @@ noncomputable def squaringEdgeKit [DecidableEq K] (hK : Fintype.card K = p ^ n) 
   basis := hβ.stageBasis hK (ne_zero_of_card_eq_pow hK) (one_lt_of_card_eq_pow hK)
     (by rwa [one_mul])
   top_eq := rfl
-  masks := by
-    subst h2
-    exact MaskKit.bitChain
+  masks :=
+    haveI : ExpChar K 2 := h2 ▸ ‹ExpChar K p›
+    MaskKit.bitChain.castChar h2.symm
 
 /-- **The coordinates of the bit edge** are the coefficients in its basis. -/
 theorem squaringEdgeKit_coord [DecidableEq K] (hK : Fintype.card K = p ^ n) (h2 : p = 2)
@@ -174,6 +174,17 @@ theorem squaringEdgeKit_coord [DecidableEq K] (hK : Fintype.card K = p ^ n) (h2 
     (c : Fin d → fixedField K p 1) (j : Fin d) :
     (squaringEdgeKit (S0 := S0) hK h2 hd hβ).basis.coord (∑ i, β i * (c i : K)) j = c j :=
   hβ.coord_stageBasis _ _ _ _ c j
+
+/-- **The subfield edge has the trivial residual condition.** -/
+theorem subfieldEdgeKit_residualFree [DecidableEq K] (hK : Fintype.card K = p ^ n) {s0 m d : ℕ}
+    (hmd : m * d ∣ n) (hs0 : s0 ∣ m) : (subfieldEdgeKit hK hmd hs0).ResidualFree :=
+  fun _ _ _ => trivial
+
+/-- **The bit edge has the trivial residual condition.** -/
+theorem squaringEdgeKit_residualFree [DecidableEq K] (hK : Fintype.card K = p ^ n)
+    (h2 : p = 2) {S0 : Subfield K} {d : ℕ} (hd : d ∣ n) {β : Fin d → K}
+    (hβ : StageIndependent p 1 d β) : (squaringEdgeKit (S0 := S0) hK h2 hd hβ).ResidualFree :=
+  fun _ _ _ => trivial
 
 end Edges
 
@@ -258,6 +269,34 @@ theorem genericNodeDeg_eq_some_iff (hK : Fintype.card F.K = p ^ n) (s : String) 
     simp only [reduceCtorEq, false_iff]
     exact fun hm => h ⟨m, hm⟩
 
+/-- **The generic edges have the trivial residual condition** (`EdgeKit.ResidualFree`). -/
+theorem genericEdges_residualFree (hK : Fintype.card F.K = p ^ n) (bb : F.BitBases p)
+    {m d : ℕ} {mode : PackingMode} {E : EdgeKit F.K p (fixedField F.K p s0) m d}
+    (hE : genericEdges F s0 hK bb m d mode = some E) : E.ResidualFree := by
+  cases mode with
+  | subfieldMasks =>
+    simp only [genericEdges] at hE
+    split_ifs at hE with h
+    cases hE
+    exact subfieldEdgeKit_residualFree hK h.1 h.2
+  | squaringChain =>
+    rcases m with _ | _ | m
+    · simp [genericEdges] at hE
+    · simp only [genericEdges] at hE
+      split_ifs at hE with h
+      obtain ⟨β, -, rfl⟩ := Option.map_eq_some_iff.mp hE
+      exact squaringEdgeKit_residualFree hK h.1 h.2 β.2
+    · simp [genericEdges] at hE
+
+/-- **The generic edges with subfield masks commit no product triple** (`MaskKit.ProductFree`). -/
+theorem genericEdges_productFree (hK : Fintype.card F.K = p ^ n) (bb : F.BitBases p)
+    {m d : ℕ} {E : EdgeKit F.K p (fixedField F.K p s0) m d}
+    (hE : genericEdges F s0 hK bb m d .subfieldMasks = some E) : E.masks.ProductFree := by
+  simp only [genericEdges] at hE
+  split_ifs at hE with h
+  cases hE
+  exact fun _ _ => inferInstanceAs (IsEmpty Empty)
+
 /-- **The generic member of the packing class** of a field of `p^n` elements with masking subfield
 `F_{p^s0}` (`s0 ∣ n`), `q ≤ p^s0` evaluation points, the bit bases `bb` and additive bit
 coordinates (see the module docstring). Noncomputable: it shows that the class is not a
@@ -273,6 +312,8 @@ noncomputable def FieldInterp.genericPacking (hK : Fintype.card F.K = p ^ n) (hs
   s0_dvd := hs0
   decS0 := Classical.decPred _
   edge := genericEdges F s0 hK bb
+  edge_residual := genericEdges_residualFree hK bb
+  edge_subfield := genericEdges_productFree hK bb
   nodeDeg := genericNodeDeg F (p := p) (n := n)
   node_eq s m h := ((genericNodeDeg_eq_some_iff hK s m).mp h).2
   q := q

@@ -13,8 +13,8 @@ public import GordieHowe.Applications.Configuration.ZKBits
 The paper's bit security of an error bound `err(t)` against adversaries with `t` hash queries is
 `λ(err) = min over t ≥ 1 of log₂ (t / min(1, err(t)))` (`sec:eval-params`), so `λ(err) ≥ λ` holds
 exactly when `min(1, err(t)) ≤ t · 2^-λ` for every `t ≥ 1`. The extraction errors of a
-configuration are `extractionErrorROMTyped C t` (at most `knowledgeErrorROM (t + kq)`,
-`extractionErrorROMTyped_le`) and `extractionErrorQROM C t` (at most
+configuration are `extractionErrorROM C t` (at most `knowledgeErrorROMAtFigures (t + kq)`,
+`extractionErrorROM_le_atFigures`) and `extractionErrorQROM C t` (at most
 `knowledgeErrorQROMAtFigures (t + kq)`, `extractionErrorQROM_le_atFigures`), the errors of
 `knowledge_soundness_rom_at`, `soundness_rom_at`, `knowledge_soundness_qrom_at` and
 `soundness_qrom_at` against `t`-query adversaries (the first at most the paper's `errks^C(t)`, the
@@ -22,20 +22,20 @@ second at most the paper's `errks(t)`, both charging the verifier's `kq` queries
 adversary's).
 This module bounds them in that form:
 
-* `GordieHowe.Configuration.knowledgeBudgetROMTyped`,
+* `GordieHowe.Configuration.knowledgeBudgetROM`,
   `GordieHowe.Configuration.knowledgeBudgetQROM`: the per-query budgets of the errors below a
   query count `U` at least `2^λ`;
-* `GordieHowe.Configuration.SoundnessBits.knowledgeErrorROMTyped_le_bits`,
+* `GordieHowe.Configuration.SoundnessBits.knowledgeErrorROM_le_bits`,
   `GordieHowe.Configuration.SoundnessBits.knowledgeErrorQROM_le_bits`: if `2^λ ≤ U` and the budget
-  at `U` is at most `2^-λ`, then the extraction errors `extractionErrorROMTyped C` (when the proof
+  at `U` is at most `2^-λ`, then the extraction errors `extractionErrorROM C` (when the proof
   system's IOP has at most `m` domains) and `extractionErrorQROM C` (through
   `extractionErrorQROMAtFigures_le_bits`) have bit security at least `λ`
   (`GordieHowe.Configuration.BitSecurityAtLeast`: `min(1, err t) ≤ t · 2^-λ` for every `t ≥ 1`).
   Above `2^λ` queries the bound `t · 2^-λ` exceeds `1`; below, the error divided by `t` is at most
   the budget;
-* `GordieHowe.Configuration.knowledgeBudgetROMTyped_le_two_rpow`,
+* `GordieHowe.Configuration.knowledgeBudgetROM_le_two_rpow`,
   `GordieHowe.Configuration.knowledgeBudgetQROM_le_two_rpow`: the budget below `2^s` from its
-  value at the figures (`ReadsFigures`, and for the typed budget the configuration's `errorSum`)
+  value at the figures (`ReadsFigures`, and for the classical budget the configuration's `errorSum`)
   bounded by a dyadic ratio `M / 2^E`.
 -/
 
@@ -66,11 +66,11 @@ section
 
 variable (R : Configuration)
 
-/-- **The classical knowledge budget of the typed error below `U` queries**, at a bound `m` on the
+/-- **The classical knowledge budget below `U` queries**, at a bound `m` on the
 domains: `(2 · errorMax + errorSum)/2^errorExp + (1 + kq)(max 2 m + 1)(U + kq)/2^(8k)`. For
-`1 ≤ t ≤ U`, `extractionErrorROMTyped C t ≤ t ·` this budget when the proof system's IOP has at
-most `m` domains (`knowledgeErrorROMTyped_le_bits`). -/
-noncomputable def knowledgeBudgetROMTyped (U m : ℕ) : ℝ :=
+`1 ≤ t ≤ U`, `extractionErrorROM C t ≤ t ·` this budget when the proof system's IOP has at
+most `m` domains (`knowledgeErrorROM_le_bits`). -/
+noncomputable def knowledgeBudgetROM (U m : ℕ) : ℝ :=
   (2 * (R.errorMax : ℝ) + R.errorSum) / 2 ^ R.errorExp +
     (1 + R.kq) * ((max 2 m + 1) * (U + R.kq)) / 2 ^ (8 * R.k)
 
@@ -136,18 +136,18 @@ theorem le_of_mul_two_rpow_lt {lam : ℝ} {U t : ℕ} (hU : (2 : ℝ) ^ lam ≤ 
     rwa [h2, one_mul] at this
   exact h3.le.trans hU
 
-/-- **The bit security of knowledge soundness in the ROM at the typed error** (the errors of
+/-- **The bit security of knowledge soundness in the ROM** (the errors of
 `knowledge_soundness_rom_at` and `soundness_rom_at`): if the proof system's IOP has at most `m`
-domains, `λ · 100 = e`, `2^e ≤ U^100` and the typed budget at `U` and `m` is at most `2^-λ`, then
-for every `t ≥ 1` hash queries, `min(1, extractionErrorROMTyped C t) ≤ t · 2^-λ`: below `2^λ`
+domains, `λ · 100 = e`, `2^e ≤ U^100` and the budget at `U` and `m` is at most `2^-λ`, then
+for every `t ≥ 1` hash queries, `min(1, extractionErrorROM C t) ≤ t · 2^-λ`: below `2^λ`
 queries, `t · errorMax + errorSum + errorMax ≤ t (2 · errorMax + errorSum)` and
 `(t + kq)² ≤ t (1 + kq)(U + kq)`. -/
-theorem knowledgeErrorROMTyped_le_bits (C : R.ProofSystem) {U e m : ℕ} {lam : ℝ}
+theorem knowledgeErrorROM_le_bits (C : R.ProofSystem) {U e m : ℕ} {lam : ℝ}
     (hm : (R.iop C).m ≤ m) (hs : lam * 100 = e) (hU : 2 ^ e ≤ U ^ 100)
-    (hB : R.knowledgeBudgetROMTyped U m ≤ 2 ^ (-lam)) :
-    BitSecurityAtLeast (extractionErrorROMTyped R F C) lam := by
+    (hB : R.knowledgeBudgetROM U m ≤ 2 ^ (-lam)) :
+    BitSecurityAtLeast (extractionErrorROM R F C) lam := by
   intro t ht
-  have hmono : extractionErrorROMTyped R F C t ≤ SPBCS.knowledgeErrorROMTyped R.k t R.kq m
+  have hmono : extractionErrorROM R F C t ≤ SPBCS.knowledgeErrorROMTyped R.k t R.kq m
       ((R.errorMax : ℝ≥0) / 2 ^ R.errorExp) ((R.errorSum : ℝ≥0) / 2 ^ R.errorExp) :=
     knowledgeErrorROMTyped_mono hm le_rfl le_rfl
   have hfin := knowledgeErrorROMTyped_ne_top R.k t R.kq m
@@ -193,7 +193,7 @@ theorem knowledgeErrorROMTyped_le_bits (C : R.ProofSystem) {U e m : ℕ} {lam : 
     _ ≤ t * ((2 * (R.errorMax : ℝ) + R.errorSum) / 2 ^ R.errorExp) +
           t * ((1 + R.kq) * ((max 2 m + 1) * (U + R.kq)) / 2 ^ (8 * R.k)) :=
         add_le_add hround hcoll
-    _ = t * R.knowledgeBudgetROMTyped U m := by rw [knowledgeBudgetROMTyped]; ring
+    _ = t * R.knowledgeBudgetROM U m := by rw [knowledgeBudgetROM]; ring
     _ ≤ t * 2 ^ (-lam) := mul_le_mul_of_nonneg_left hB (by positivity)
 
 /-- **The bit security of the paper's quantum extraction error**: if `λ · 100 = e`,
@@ -251,17 +251,17 @@ section Numerals
 
 variable {R : Configuration} {kS : ℕ} {f : RealizedProgram.ProgramFigures}
 
-/-- **The typed classical knowledge budget below a real power of two**, from its value at the
+/-- **The classical knowledge budget below a real power of two**, from its value at the
 figures `f` (`ReadsFigures`) and the configuration's `errorSum = es`, bounded by a dyadic ratio
 `M / 2^E`, with `s · 100 = −e` and `M^100 · 2^e ≤ (2^E)^100` (`real_le_two_rpow_of_le_ratio`). -/
-theorem knowledgeBudgetROMTyped_le_two_rpow (hR : R.ReadsFigures kS f) {es : ℕ}
+theorem knowledgeBudgetROM_le_two_rpow (hR : R.ReadsFigures kS f) {es : ℕ}
     (hes : R.errorSum = es) {U m M E e : ℕ} {s : ℝ}
     (hs : s * 100 = -(e : ℝ))
     (hx : (2 * (f.errorMax : ℝ) + es) / 2 ^ f.errorExp +
       (1 + f.kq) * ((max 2 m + 1) * (U + f.kq)) / 2 ^ (8 * f.k) ≤ M / 2 ^ E)
-    (h : M ^ 100 * 2 ^ e ≤ (2 ^ E) ^ 100) : R.knowledgeBudgetROMTyped U m ≤ 2 ^ s := by
+    (h : M ^ 100 * 2 ^ e ≤ (2 ^ E) ^ 100) : R.knowledgeBudgetROM U m ≤ 2 ^ s := by
   refine real_le_two_rpow_of_le_ratio (n := 100) (by norm_num) (by exact_mod_cast hs) ?_ h
-  rw [knowledgeBudgetROMTyped, hR.kq_eq, hR.errorMax_eq, hR.errorExp_eq, hR.k_eq, hes]
+  rw [knowledgeBudgetROM, hR.kq_eq, hR.errorMax_eq, hR.errorExp_eq, hR.k_eq, hes]
   exact hx
 
 /-- **The quantum knowledge budget below a real power of two**, from its value at the figures

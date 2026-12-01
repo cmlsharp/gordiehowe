@@ -254,7 +254,7 @@ theorem precompPerm_cohPrecompPermQ_of_ge {i : Fin (A'.depth + k + 1)} (h : ¬ (
 
 /-- **The lifts of `β` on the registers of the expanded coherent run of `A'`**, written out:
 `cohLiftQAt` at the steps of `A'`, the identity after them. -/
-noncomputable def cohDropAt (i : Fin (A'.depth + k + 1)) :
+def cohDropAt (i : Fin (A'.depth + k + 1)) :
     Equiv.Perm (QueryReg (expandAdv e E' k (A'.toQueryAlgCoh.mapOut g)).W 1 (Bits m) (BitStr I J)) :=
   if h : (i : ℕ) < A'.depth + 1 then cohLiftQAt e E' k A' g (β ⟨i, h⟩) else 1
 

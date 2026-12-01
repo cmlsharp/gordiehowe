@@ -260,7 +260,16 @@ noncomputable def stepQ : ℕ → (QState (DD (I := I) (J := J) (m := m) G Y) �
 
 /-- **The simulating distinguisher with real queries**: workspace `WD`, one query register, per
 step `k` of `G` a request slot and `nb k` query slots (the kind read from the phase), the initial
-vector `initD`, the steps `stepQ`. -/
+vector `initD`, the steps `stepQ`.
+
+Running time: for each of the `t + 1` steps `k` of `G` (`stepQ`): one request slot with the
+permutations `setReqD`, `storeD` and `writeD`; `P.nb k` query slots, each loading or unloading a
+query point by a permutation (`loadD`); then `G`'s unitary `k` and, for `k < t`, one simulated query
+`simQuery` (CMS19 section 3.6: a Hadamard transform, the compressed oracle on a database of at most
+`t` entries, a Hadamard transform). `simQuery` is defined as an operator on the simulation register,
+with no stated implementation, so its cost is counted here as one step. Its slots, `slotTotal P.nb`,
+are the result type's (`Distinguisher`). The local computation is argued here, not proved in Lean.
+-/
 noncomputable def coSimQ : Distinguisher (WD (I := I) (J := J) (m := m) G) (Bits m) Y Req Resp 1
     (slotTotal P.nb) where
   kind w := w.2
@@ -1239,7 +1248,12 @@ abbrev outQ (w : WD (I := I) (J := J) (m := m) G) : O × DB (Bits m) B :=
   (G.out w.1.1.1.1, slotsDB e w.1.1.2)
 
 /-- **The simulating adversary with real queries**: the distinguisher `coSimQ` as an adversary
-with run-time kinds, the budget `Σ nb` (`slotQ nb (t + 1)`), the output `outQ`. -/
+with run-time kinds, the budget `Σ nb` (`slotQ nb (t + 1)`), the output `outQ`.
+
+Running time: that of `coSimQ` (its paragraph) as an adversary with run-time kinds
+(`Distinguisher.toAdaptive`) with the budget `slotQ P.nb (t + 1)`, its output `G`'s output and the
+database of the slots (`outQ`). Its query count is proved by `queries_advQ`. The local computation
+is argued here, not proved in Lean. -/
 noncomputable abbrev advQ :=
   (coSimQ e P).toAdaptive Nat.one_pos (slotQ P.nb (t + 1)) (outQ e G)
 
@@ -1375,7 +1389,11 @@ theorem withPerm_noAdds : (G.withPerm fun k => (noAdds G Y).perm H k) = G :=
 
 variable (G Y) in
 /-- **The simulating adversary**: the simulating distinguisher without query points as an adversary,
-a request slot per step of `G` and no query. -/
+a request slot per step of `G` and no query.
+
+Running time: that of `advQ` (its paragraph) without query points: `t + 1` request slots, `t`
+simulated queries and no oracle query. Its query count, `0`, is proved by `coSimAdv_queries`. The
+local computation is argued here, not proved in Lean. -/
 noncomputable abbrev coSimAdv :=
   advQ e (noAdds G Y)
 

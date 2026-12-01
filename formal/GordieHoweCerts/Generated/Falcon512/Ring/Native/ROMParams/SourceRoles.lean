@@ -29,35 +29,35 @@ open RealizedProgram
 @[expose] def roles : List SourceRoleEntry := [
   ⟨3, .stmtMember, 0, 0, none⟩,
   ⟨4, .stmtMember, 1, 0, none⟩,
-  ⟨5, .ringSigma, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨6, .selection, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨8, .aWitness, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨9, .aWitness, 1, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨10, .aWitness, 9, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨12, .aWitness, 2, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨13, .aWitness, 3, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨14, .aWitness, 4, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨15, .aWitness, 5, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨16, .aWitness, 6, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨17, .aWitness, 7, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨18, .aWitness, 8, 0, some ⟨"GF(p^1)", 0⟩⟩]
+  ⟨5, .ringSigma, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨6, .selection, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨8, .aWitness, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨9, .aWitness, 1, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨10, .aWitness, 9, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨12, .aWitness, 2, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨13, .aWitness, 3, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨14, .aWitness, 4, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨15, .aWitness, 5, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨16, .aWitness, 6, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨17, .aWitness, 7, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨18, .aWitness, 8, 0, some ⟨"GF(p^1)"⟩⟩]
 
 /-- **The role assignments' construction equation.** -/
 theorem roles_eq : roles = [
   ⟨3, .stmtMember, 0, 0, none⟩,
   ⟨4, .stmtMember, 1, 0, none⟩,
-  ⟨5, .ringSigma, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨6, .selection, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨8, .aWitness, 0, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨9, .aWitness, 1, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨10, .aWitness, 9, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨12, .aWitness, 2, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨13, .aWitness, 3, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨14, .aWitness, 4, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨15, .aWitness, 5, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨16, .aWitness, 6, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨17, .aWitness, 7, 0, some ⟨"GF(p^1)", 0⟩⟩,
-  ⟨18, .aWitness, 8, 0, some ⟨"GF(p^1)", 0⟩⟩] := rfl
+  ⟨5, .ringSigma, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨6, .selection, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨8, .aWitness, 0, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨9, .aWitness, 1, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨10, .aWitness, 9, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨12, .aWitness, 2, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨13, .aWitness, 3, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨14, .aWitness, 4, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨15, .aWitness, 5, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨16, .aWitness, 6, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨17, .aWitness, 7, 0, some ⟨"GF(p^1)"⟩⟩,
+  ⟨18, .aWitness, 8, 0, some ⟨"GF(p^1)"⟩⟩] := rfl
 
 /-- **The shared classifier**, constructed once from the source-role assignments. -/
 @[expose] def classifier : SourceRoleClassifier := sourceRoleClassifier roles

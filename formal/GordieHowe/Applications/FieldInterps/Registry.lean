@@ -136,17 +136,90 @@ theorem FieldKey.codeHom : (k : FieldKey) → k.interp.CodeHom k.code
   | .gold4 => gold4_codeHom.withPrime gold4Code_primeOn
   | .p256 => p256_codeHom.withPrime p256Code_primeOn
 
+/-- **The C++ reader of a key's field.** -/
+def FieldKey.reader : (k : FieldKey) → SPBCS.CReader k.interp.K
+  | .gf128 => SPBCS.CReader.gf2_128
+  | .gf256 => SPBCS.CReader.gf2_256
+  | .fq6 => SPBCS.CReader.mldsaNative
+  | .fq9 => SPBCS.CReader.falconNative
+  | .fq11 => SPBCS.CReader.mldsaNative11
+  | .fq20 => SPBCS.CReader.falconNative20
+  | .gold2 => SPBCS.CReader.goldilocksExt2
+  | .gold4 => SPBCS.CReader.goldilocksExt4
+  | .p256 => SPBCS.CReader.p256
+
+/-- **A key's reader has the load of the numerals** (`FieldKey.loadN`). -/
+theorem FieldKey.reader_load (k : FieldKey) :
+    k.reader.load.draws = k.loadN.1 ∧ k.reader.load.bytes = k.loadN.2 := by
+  cases k
+  · exact ⟨rfl, rfl⟩
+  · exact ⟨rfl, rfl⟩
+  · change SPBCS.CReader.mldsaNative.load.draws = 6 ∧ SPBCS.CReader.mldsaNative.load.bytes = 3
+    decide +kernel
+  · change SPBCS.CReader.falconNative.load.draws = 9 ∧ SPBCS.CReader.falconNative.load.bytes = 2
+    decide +kernel
+  · change SPBCS.CReader.mldsaNative11.load.draws = 11 ∧
+      SPBCS.CReader.mldsaNative11.load.bytes = 3
+    decide +kernel
+  · change SPBCS.CReader.falconNative20.load.draws = 20 ∧
+      SPBCS.CReader.falconNative20.load.bytes = 2
+    decide +kernel
+  · change SPBCS.CReader.goldilocksExt2.load.draws = 2 ∧
+      SPBCS.CReader.goldilocksExt2.load.bytes = 8
+    decide +kernel
+  · change SPBCS.CReader.goldilocksExt4.load.draws = 4 ∧
+      SPBCS.CReader.goldilocksExt4.load.bytes = 8
+    decide +kernel
+  · change SPBCS.CReader.p256.load.draws = 1 ∧ SPBCS.CReader.p256.load.bytes = 32
+    rw [SPBCS.CReader.p256_load]
+    exact ⟨rfl, rfl⟩
+
+/-- **Every key's reader serves the nonzero elements**: the load condition outside `{0}`
+(`FieldProof.OutsideLoadOk`), from the reader's draws and bytes and the field's size. -/
+theorem FieldKey.nonzeroOk (k : FieldKey) : FieldProof.OutsideLoadOk k.reader [0] := by
+  refine FieldProof.OutsideLoadOk.of_length_le (n := 1) le_rfl ?_
+  have hs : k.interp.spec = k.specN := by cases k <;> rfl
+  rw [k.reader_load.1, k.reader_load.2, k.model.card, hs]
+  cases k <;> decide +kernel
+
+/-- **Every key's reader grants no stream bytes.** -/
+theorem FieldKey.reader_grant : (k : FieldKey) → k.reader.grant = 0
+  | .gf128 => by change SPBCS.CReader.gf2_128.grant = 0; decide +kernel
+  | .gf256 => by change SPBCS.CReader.gf2_256.grant = 0; decide +kernel
+  | .fq6 => by change SPBCS.CReader.mldsaNative.grant = 0; decide +kernel
+  | .fq9 => by change SPBCS.CReader.falconNative.grant = 0; decide +kernel
+  | .fq11 => by change SPBCS.CReader.mldsaNative11.grant = 0; decide +kernel
+  | .fq20 => by change SPBCS.CReader.falconNative20.grant = 0; decide +kernel
+  | .gold2 => by change SPBCS.CReader.goldilocksExt2.grant = 0; decide +kernel
+  | .gold4 => by change SPBCS.CReader.goldilocksExt4.grant = 0; decide +kernel
+  | .p256 => by change SPBCS.CReader.p256.grant = 0; decide +kernel
+
 /-- **The C++ byte codec and reader of a key's field.** -/
 def FieldKey.codec : (k : FieldKey) → FieldCodec k.interp
-  | .gf128 => ⟨16, SPBCS.Codec.FieldBytes.gf2_128, SPBCS.CReader.gf2_128⟩
-  | .gf256 => ⟨32, SPBCS.Codec.FieldBytes.gf2_256, SPBCS.CReader.gf2_256⟩
-  | .fq6 => ⟨18, SPBCS.Codec.FieldBytes.mldsaNative, SPBCS.CReader.mldsaNative⟩
-  | .fq9 => ⟨18, SPBCS.Codec.FieldBytes.falconNative, SPBCS.CReader.falconNative⟩
-  | .fq11 => ⟨32, SPBCS.Codec.FieldBytes.mldsaNative11, SPBCS.CReader.mldsaNative11⟩
-  | .fq20 => ⟨35, SPBCS.Codec.FieldBytes.falconNative20, SPBCS.CReader.falconNative20⟩
-  | .gold2 => ⟨16, SPBCS.Codec.FieldBytes.goldilocksExt2, SPBCS.CReader.goldilocksExt2⟩
-  | .gold4 => ⟨32, SPBCS.Codec.FieldBytes.goldilocksExt4, SPBCS.CReader.goldilocksExt4⟩
-  | .p256 => ⟨32, SPBCS.Codec.FieldBytes.p256, SPBCS.CReader.p256⟩
+  | .gf128 =>
+    ⟨16, SPBCS.Codec.FieldBytes.gf2_128, FieldKey.reader .gf128,
+      FieldKey.reader_grant .gf128, FieldKey.nonzeroOk .gf128⟩
+  | .gf256 =>
+    ⟨32, SPBCS.Codec.FieldBytes.gf2_256, FieldKey.reader .gf256,
+      FieldKey.reader_grant .gf256, FieldKey.nonzeroOk .gf256⟩
+  | .fq6 => ⟨18, SPBCS.Codec.FieldBytes.mldsaNative, FieldKey.reader .fq6,
+      FieldKey.reader_grant .fq6, FieldKey.nonzeroOk .fq6⟩
+  | .fq9 => ⟨18, SPBCS.Codec.FieldBytes.falconNative, FieldKey.reader .fq9,
+      FieldKey.reader_grant .fq9, FieldKey.nonzeroOk .fq9⟩
+  | .fq11 =>
+    ⟨32, SPBCS.Codec.FieldBytes.mldsaNative11, FieldKey.reader .fq11,
+      FieldKey.reader_grant .fq11, FieldKey.nonzeroOk .fq11⟩
+  | .fq20 =>
+    ⟨35, SPBCS.Codec.FieldBytes.falconNative20, FieldKey.reader .fq20,
+      FieldKey.reader_grant .fq20, FieldKey.nonzeroOk .fq20⟩
+  | .gold2 =>
+    ⟨16, SPBCS.Codec.FieldBytes.goldilocksExt2, FieldKey.reader .gold2,
+      FieldKey.reader_grant .gold2, FieldKey.nonzeroOk .gold2⟩
+  | .gold4 =>
+    ⟨32, SPBCS.Codec.FieldBytes.goldilocksExt4, FieldKey.reader .gold4,
+      FieldKey.reader_grant .gold4, FieldKey.nonzeroOk .gold4⟩
+  | .p256 => ⟨32, SPBCS.Codec.FieldBytes.p256, FieldKey.reader .p256,
+      FieldKey.reader_grant .p256, FieldKey.nonzeroOk .p256⟩
 
 /-- **The branch name of a key's field**: the C++ field name. -/
 def FieldKey.name : FieldKey → String
@@ -250,28 +323,7 @@ theorem load_eq (f : ℕ) :
   have key : ∀ k : FieldKey,
       k.codec.rd.load.draws = k.loadN.1 ∧ k.codec.rd.load.bytes = k.loadN.2 := by
     intro k
-    cases k
-    · exact ⟨rfl, rfl⟩
-    · exact ⟨rfl, rfl⟩
-    · change SPBCS.CReader.mldsaNative.load.draws = 6 ∧ SPBCS.CReader.mldsaNative.load.bytes = 3
-      decide +kernel
-    · change SPBCS.CReader.falconNative.load.draws = 9 ∧ SPBCS.CReader.falconNative.load.bytes = 2
-      decide +kernel
-    · change SPBCS.CReader.mldsaNative11.load.draws = 11 ∧
-        SPBCS.CReader.mldsaNative11.load.bytes = 3
-      decide +kernel
-    · change SPBCS.CReader.falconNative20.load.draws = 20 ∧
-        SPBCS.CReader.falconNative20.load.bytes = 2
-      decide +kernel
-    · change SPBCS.CReader.goldilocksExt2.load.draws = 2 ∧
-        SPBCS.CReader.goldilocksExt2.load.bytes = 8
-      decide +kernel
-    · change SPBCS.CReader.goldilocksExt4.load.draws = 4 ∧
-        SPBCS.CReader.goldilocksExt4.load.bytes = 8
-      decide +kernel
-    · change SPBCS.CReader.p256.load.draws = 1 ∧ SPBCS.CReader.p256.load.bytes = 32
-      rw [SPBCS.CReader.p256_load]
-      exact ⟨rfl, rfl⟩
+    cases k <;> exact FieldKey.reader_load _
   cases D with
   | one k o => exact key k
   | two k0 k1 o => cases f with
@@ -282,16 +334,8 @@ theorem load_eq (f : ℕ) :
 theorem grant_eq (f : ℕ) : (D.reader f).grant = D.grantN f := by
   have key : ∀ k : FieldKey, k.codec.rd.grant = k.grantN := by
     intro k
-    cases k
-    · change SPBCS.CReader.gf2_128.grant = 0; decide +kernel
-    · change SPBCS.CReader.gf2_256.grant = 0; decide +kernel
-    · change SPBCS.CReader.mldsaNative.grant = 0; decide +kernel
-    · change SPBCS.CReader.falconNative.grant = 0; decide +kernel
-    · change SPBCS.CReader.mldsaNative11.grant = 0; decide +kernel
-    · change SPBCS.CReader.falconNative20.grant = 0; decide +kernel
-    · change SPBCS.CReader.goldilocksExt2.grant = 0; decide +kernel
-    · change SPBCS.CReader.goldilocksExt4.grant = 0; decide +kernel
-    · change SPBCS.CReader.p256.grant = 0; decide +kernel
+    rw [k.codec.grant_eq]
+    cases k <;> rfl
   cases D with
   | one k o => exact key k
   | two k0 k1 o => cases f with

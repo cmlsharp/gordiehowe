@@ -804,26 +804,22 @@ namespace RingSignature.KeyFree
 
 section ExtractBlock
 
-open GordieHowe.SPBCS IOP SPTerm
+open NARG (Claim)
 
-variable {k kN kS L e N n : ℕ} {Xb Yb : Type} [DecidableEq Xb] [DecidableEq Yb]
+variable {m k e N n : ℕ} {Xb Yb : Type} [DecidableEq Xb] [DecidableEq Yb]
   {T : Signature.SchemeTypes} {RMsg : Type} [Fintype T.PK] [DecidableEq T.PK]
   [Fintype T.BSig] [DecidableEq T.BSig]
   [Fintype T.KeyCoins] [DecidableEq T.KeyCoins]
   {B : BaseSigner Xb Yb N T RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ : Type} {M : SPBCS Mg P X₀ k kN kS L e} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
+  {Qy X₀ Inp Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof]
+  {Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins}
   {Stmt Wit R Frg : Type} [Fintype Stmt] [DecidableEq Stmt] [Inhabited Stmt]
   [Fintype R] [DecidableEq R] [Inhabited R]
   {rel : Stmt → Wit → Prop} [DecidableRel rel]
   {enc : MURequest (SignOracle.none B.core) n ⊕ R → ProofQuery Stmt Wit} {dummyS : Stmt}
-  [Inhabited M.NIProof] {SC' : Type} [Fintype SC'] [DecidableEq SC']
+  [Inhabited Pf] {SC' : Type} [Fintype SC'] [DecidableEq SC']
 
-local notation "Xq" => Bits (queryBits k kN kS L)
+local notation "Xq" => Bits m
 
 local notation "MUR" => MURequest (SignOracle.none B.core) n
 
@@ -832,15 +828,15 @@ local notation "MUR" => MURequest (SignOracle.none B.core) n
 /-- **The final witness swap of the extraction run's registers** of `seAlgKF`: `finalSwap` at the
 relay `seTwoKF`, the table `keyReplyNone keys`, the output `claimOfOutX prf` and the simulation
 challenger, with the swap `σR` of the proof queries on the requests. -/
-noncomputable def kfFinalSwap (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀))
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
+noncomputable def kfFinalSwap (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀))
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
     (σW : Equiv.Perm A.W) (σR : Equiv.Perm R)
     (J : A.W → Option ℕ) :
-    Equiv.Perm (SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
+    Equiv.Perm (NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
         keys Q A)
       Psim Q) :=
-  AdaptiveIAlg.finalSwap (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) σW
+  AdaptiveIAlg.finalSwap (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) σW
     (Equiv.sumCongr (Equiv.refl _) σR) J
     ((Equiv.refl Stmt).prodCongr (Equiv.sumCongr (Equiv.refl _) σR)) (fun _ => keyReplyNone B keys)
     (claimOfOutX prf) (simExtChallenger Psim Q)
@@ -848,37 +844,37 @@ noncomputable def kfFinalSwap (prf : Frg → Option M.NIProof) (keys : Fin n →
 
 
 /-- **The final witness swap keeps the claim** when `σW` keeps the claim of `A`'s output. -/
-theorem advOut_kfFinalSwap {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+theorem advOut_kfFinalSwap {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     {σW : Equiv.Perm A.W} {σR : Equiv.Perm R} {J : A.W → Option ℕ}
     (hout : ∀ w, claimOfOutX prf (A.out (σW w)) = claimOfOutX prf (A.out w))
-    (c : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
+    (c : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
         A) Psim Q) :
-    SPBCS.advOut (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
+    NARG.QROM.advOut (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
         A).toTPKindAlg
         Psim Q (kfFinalSwap prf keys Q A Psim σW σR J c) =
-      SPBCS.advOut (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
+      NARG.QROM.advOut (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
           A).toTPKindAlg
         Psim Q c :=
   hout c.adv.1.1.1.1.work
 
 /-- **The final witness swap keeps the simulator's query inputs.** -/
-theorem simQueryInputs_kfFinalSwap {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q :
+theorem simQueryInputs_kfFinalSwap {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q :
     ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     {σW : Equiv.Perm A.W} {σR : Equiv.Perm R}
     {J : A.W → Option ℕ}
-    (c : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
+    (c : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
         A) Psim Q) :
-    SPBCS.simQueryInputs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
+    NARG.QROM.simQueryInputs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
         keys Q
         A).toTPKindAlg Psim Q (kfFinalSwap prf keys Q A Psim σW σR J c) =
-      SPBCS.simQueryInputs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
+      NARG.QROM.simQueryInputs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
           keys Q
         A).toTPKindAlg Psim Q c := by
-  unfold SPBCS.simQueryInputs
+  unfold NARG.QROM.simQueryInputs
   refine congrArg (List.flatMap · _) (funext fun j => ?_)
   change (if ((logFam _ c.chal.logs) j).isSome ∧ (requestsBefore (logFam _ c.chal.logs) j).length <
       Q
@@ -888,55 +884,56 @@ theorem simQueryInputs_kfFinalSwap {prf : Frg → Option M.NIProof} {keys : Fin 
 
 /-- **The final witness swap keeps the final assignments**, for a simulator that does not see the
 swap of the tagged statements. -/
-theorem finalAss_kfFinalSwap {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+theorem finalAss_kfFinalSwap {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     {σW : Equiv.Perm A.W} {σR : Equiv.Perm R} {J : A.W → Option ℕ}
     (hPsim : ∀ x c, Psim.prog (((Equiv.refl Stmt).prodCongr (Equiv.sumCongr (Equiv.refl _) σR)) x)
       c = Psim.prog x c)
-    (c : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
+    (c : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
         A) Psim Q) :
-    SPBCS.finalAss (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
+    NARG.QROM.finalAss (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
         A).toTPKindAlg Psim Q (kfFinalSwap prf keys Q A Psim σW σR J c) =
-      SPBCS.finalAss (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
+      NARG.QROM.finalAss (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
         A).toTPKindAlg Psim Q c :=
   KindAlg.postAss_chalSw (simExtChallenger_swapInv Psim Q hPsim) (KindAlg.swFam_slotSw _) c.chal
 
 /-- **The extraction queries do not see the final witness swap** (`extractionProg`): the claim,
 the final assignments and the simulator's query inputs are kept. -/
-theorem simExtractionExpansion_next_kfFinalSwap {prf : Frg → Option M.NIProof} {keys : Fin n →
+theorem simExtractionExpansion_next_kfFinalSwap {prf : Frg → Option Pf} {keys : Fin n →
     B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     {σW : Equiv.Perm A.W} {σR : Equiv.Perm R}
     {J : A.W → Option ℕ}
     (hout : ∀ w, claimOfOutX prf (A.out (σW w)) = claimOfOutX prf (A.out w))
     (hPsim : ∀ x c, Psim.prog (((Equiv.refl Stmt).prodCongr (Equiv.sumCongr (Equiv.refl _) σR)) x)
       c = Psim.prog x c)
-    (c : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
+    (c : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
       A) Psim Q) :
-    (simExtractionExpansion (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt)
-        prf keys Q A).toTPKindAlg Psim Q Qs).next (kfFinalSwap prf keys Q A Psim σW σR J c) =
-      (simExtractionExpansion (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt)
-        prf keys Q A).toTPKindAlg Psim Q Qs).next c := by
-  have hP : extractionProg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt)
-        prf keys Q A).toTPKindAlg Psim Q Qs (kfFinalSwap prf keys Q A Psim σW σR J c) =
-      extractionProg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt)
-        prf keys Q A).toTPKindAlg Psim Q Qs c := by
-    unfold extractionProg finalAnswer assBytes
+    (NARG.QROM.simExtractionExpansionFor (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt)
+        prf keys Q A).toTPKindAlg Psim Q Ar.enc Ar.pad Ar.check.prog).next (kfFinalSwap prf keys Q A Psim σW σR J c) =
+      (NARG.QROM.simExtractionExpansionFor (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt)
+        prf keys Q A).toTPKindAlg Psim Q Ar.enc Ar.pad Ar.check.prog).next c := by
+  have hP : NARG.QROM.extractionProgFor (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+        (Stmt := Stmt) prf keys Q A).toTPKindAlg Psim Q Ar.enc Ar.check.prog
+        (kfFinalSwap prf keys Q A Psim σW σR J c) =
+      NARG.QROM.extractionProgFor (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+        (Stmt := Stmt) prf keys Q A).toTPKindAlg Psim Q Ar.enc Ar.check.prog c := by
+    unfold NARG.QROM.extractionProgFor NARG.QROM.finalAnswer NARG.QROM.assBytes
     rw [advOut_kfFinalSwap hout, finalAss_kfFinalSwap hPsim, simQueryInputs_kfFinalSwap]
-  simp only [simExtractionExpansion, OracleProg.toExpansion]
-  rw [hP]
+  simp only [NARG.QROM.simExtractionExpansionFor, OracleProg.toExpansion]
+  exact congrArg (fun p ans => OracleProg.next Ar.pad p ans) hP
 
 /-- **The outcomes of the extraction run of an adversary `Ag` of the simulation-extraction game**:
 the expanded tuple of the measured registers and the database, the registers written out from
-`Ag`'s workspace, width and slots (`SPBCS.Reg`), so that the type does not mention `Ag`'s
+`Ag`'s workspace, width and slots (`NARG.QROM.Reg`), so that the type does not mention `Ag`'s
 steps. -/
-abbrev KFOutcome {shAg : AlgShape Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b)} (Ag : AdaptiveIAlg shAg (Claim X₀ M.NIProof)) (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b)
+abbrev KFOutcome {shAg : AlgShape Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof)} (Ag : AdaptiveIAlg shAg (Claim X₀ Pf)) (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof)
         SC')
     (Q kq : ℕ) : Type :=
   BaseGame.Tuple Xq (Out k e)
-    (CWork Ag.CntW Ag.width Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b)
+    (CWork Ag.CntW Ag.width Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof)
       Ag.slots (simExtChallenger Psim Q).q (simExtChallenger Psim Q).Coins) (kq + Q * Psim.q) ×
     DB Xq (Out k e)
 
@@ -947,31 +944,31 @@ laws of the extraction runs (`simPMF` of `extAdv`) cast along `KFOutcome Agᵢ =
 (`PMF.map_cast_congr`). With `Ω` the outcomes of a shape term, the two outcome types are compared
 with `Ω` alone, never with each other. -/
 theorem simPMF_congr_shape
-    {shAg : AlgShape Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b)}
-    {Ag₁ Ag₂ : AdaptiveIAlg shAg (Claim X₀ M.NIProof)}
+    {shAg : AlgShape Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof)}
+    {Ag₁ Ag₂ : AdaptiveIAlg shAg (Claim X₀ Pf)}
     (h : Ag₁ = Ag₂)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (Q kq : ℕ)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (Q kq : ℕ)
     {Ω : Type} (hΩ₁ : KFOutcome Ag₁ Psim Q kq = Ω) (hΩ₂ : KFOutcome Ag₂ Psim Q kq = Ω) :
-    (simPMF (outEquiv k e) (extAdv Qs Ag₁ Psim Q kq)).map (cast hΩ₁) =
-      (simPMF (outEquiv k e) (extAdv Qs Ag₂ Psim Q kq)).map (cast hΩ₂) :=
+    (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad Ag₁ Psim Q kq)).map (cast hΩ₁) =
+      (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad Ag₂ Psim Q kq)).map (cast hΩ₂) :=
   PMF.map_cast_congr (α := fun Ag => KFOutcome Ag Psim Q kq)
-    (fun Ag => simPMF (outEquiv k e) (extAdv Qs Ag Psim Q kq)) h hΩ₁ hΩ₂
+    (fun Ag => simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad Ag Psim Q kq)) h hΩ₁ hΩ₂
 
 /-- **The label of an outcome of `seAlgKF`**: `ℓ` at `A`'s workspace in the final registers. -/
-noncomputable def kfLabel {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+noncomputable def kfLabel {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     {Lb : Type} (ℓ : A.W → Option Lb) {kq : ℕ}
     (ω : KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
       A) Psim Q kq) : Option Lb :=
-  ℓ (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
+  ℓ (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
     keys Q A).toTPKindAlg Psim Q ω.1.out).1.1.work
 
 /-- **The final witness swap of an outcome of `seAlgKF`**: `kfFinalSwap` on the final registers,
 the queries, the answers and the database kept. -/
-noncomputable def kfSwapOut {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+noncomputable def kfSwapOut {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     (σW : Equiv.Perm A.W) (σR : Equiv.Perm R) (J : A.W → Option ℕ)
     {kq : ℕ} (ω : KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt)
       prf keys Q A) Psim Q kq) :
@@ -986,14 +983,14 @@ omit [Fintype T.PK] [DecidableEq T.PK] [Fintype T.BSig] [DecidableEq T.BSig]
 /-- **The extraction queries of an adversary with other Kraus maps** are those of the
 adversary: the expansion reads the output, the final assignments and the logs, not the steps. -/
 theorem simExtractionExpansion_withStep_next
-    {shAg : AlgShape Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b)} (Ag : AdaptiveIAlg shAg (Claim X₀ M.NIProof))
+    {shAg : AlgShape Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof)} (Ag : AdaptiveIAlg shAg (Claim X₀ Pf))
     (st : StepIdx Ag.slots Ag.post → KrausMap Ag.R
-      (DReg Ag.W Ag.width Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b))
-      (DReg Ag.W Ag.width Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b)))
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (Q : ℕ)
-    (c : SPBCS.Reg (SC := SC') Ag Psim Q) :
-    (simExtractionExpansion (Ag.withStep st).toTPKindAlg Psim Q Qs).next c =
-      (simExtractionExpansion Ag.toTPKindAlg Psim Q Qs).next c :=
+      (DReg Ag.W Ag.width Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof))
+      (DReg Ag.W Ag.width Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof)))
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (Q : ℕ)
+    (c : NARG.QROM.Reg (SC := SC') Ag Psim Q) :
+    (NARG.QROM.simExtractionExpansionFor (Ag.withStep st).toTPKindAlg Psim Q Ar.enc Ar.pad Ar.check.prog).next c =
+      (NARG.QROM.simExtractionExpansionFor Ag.toTPKindAlg Psim Q Ar.enc Ar.pad Ar.check.prog).next c :=
   rfl
 
 /-- **The hypotheses of the block layers of the key-free adversary**: the block hypotheses of `A`
@@ -1003,16 +1000,16 @@ requests away from it fixed by `sw`; trace-preserving `A` and `A.withStep st'`; 
 statements of the proof queries and whether their witnesses are in the relation, and the blank
 tagged statement; a simulator that does not see the swap of the tagged statements; and `σW`
 keeping the claim of `A`'s output. -/
-structure KFSwapBlock (prf : Frg → Option M.NIProof)
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (A : AdaptiveIAlg shA (Frg × X₀))
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
+structure KFSwapBlock (prf : Frg → Option Pf)
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (A : AdaptiveIAlg shA (Frg × X₀))
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
     {Lb : Type} [DecidableEq Lb]
     (st' : StepIdx A.slots A.post → KrausMap A.R (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b)))
+      (MUResponse B.core ⊕ Option Proof)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
+      (MUResponse B.core ⊕ Option Proof)))
     (ℓ : A.W → Option Lb) (r : Lb)
-    (G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b)))
-    (G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b)))
+    (G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof)))
+    (G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof)))
     (σW : Equiv.Perm A.W) (σR : Equiv.Perm R) (J : A.W → Option ℕ) : Prop where
   /-- The block hypotheses along the witness swap. -/
   blockRel : A.BlockRel st' ℓ G G' G₀ G₀'
@@ -1054,59 +1051,59 @@ structure KFSwapBlock (prf : Frg → Option M.NIProof)
 h2-form): under `KFSwapBlock`, every event of the extraction run whose outcomes have label
 `some r` and that the final witness swap keeps has the same probability for `A.withStep st'` and
 for `A`. -/
-theorem toOuterMeasure_extLaw_withStep_eq {prf : Frg → Option M.NIProof} {keys : Fin n →
+theorem toOuterMeasure_extLaw_withStep_eq {prf : Frg → Option Pf} {keys : Fin n →
     B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     {Lb : Type} [DecidableEq Lb]
     {st' : StepIdx A.slots A.post → KrausMap A.R (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b))}
+      (MUResponse B.core ⊕ Option Proof)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
+      (MUResponse B.core ⊕ Option Proof))}
     {ℓ : A.W → Option Lb} {r : Lb}
-    {G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b))}
-    {G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b))}
+    {G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof))}
+    {G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof))}
     {σW : Equiv.Perm A.W} {σR : Equiv.Perm R} {J : A.W → Option ℕ}
     (h : KFSwapBlock (rel := rel) (enc := enc) prf A Psim st' ℓ r G G' G₀ G₀' σW σR J) (kq : ℕ)
     (S : Set (KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
       keys Q A) Psim Q kq))
     (hS : ∀ ω ∈ S, kfLabel ℓ ω = some r)
     (hSτ : ∀ ω, kfSwapOut σW σR J ω ∈ S ↔ ω ∈ S) :
-    (simPMF (outEquiv k e) (extAdv Qs ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+    (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
       (Stmt := Stmt) prf keys Q A).withStep (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q
       kq)).toOuterMeasure S =
-      (simPMF (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+      (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
         (Stmt := Stmt) prf keys Q A) Psim Q kq)).toOuterMeasure S := by
   have hA₂ := AdaptiveIAlg.mapOut_tracePreserving
-    (A.absorbTab_tracePreserving (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+    (A.absorbTab_tracePreserving (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
       h.tp (fun _ => keyReplyNone B keys)) (claimOfOutX prf)
   have hA₂' := AdaptiveIAlg.mapOut_tracePreserving
     ((A.withStep st').absorbTab_tracePreserving
-      (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) h.tp'
+      (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) h.tp'
       (fun _ => keyReplyNone B keys)) (claimOfOutX prf)
-  have hF := seTwoKF_swapInv (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q h.stmt_eq
+  have hF := seTwoKF_swapInv (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q h.stmt_eq
     h.rel_iff h.default_eq
   have hR := ((AdaptiveIAlg.BlockRel.absorbTabLog h.blockRel h.closed h.closed' hF h.slot
     (fun _ => keyReplyNone B keys)).mapOut (claimOfOutX prf)).toTP hA₂ hA₂'
   have hSH := AdaptiveIAlg.swapHyps_absorbTab h.blockRel h.blockNone h.closed h.closed' hF h.slot
     h.fixAway h.tp h.tp' (fun _ => keyReplyNone B keys) (claimOfOutX prf)
   have hlaw := AdaptiveIAlg.simLaw_expand_withStep_eq_of_swapHyps (outEquiv k e)
-    (simExtractionExpansion (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
-      (Stmt := Stmt) prf keys Q A).toTPKindAlg Psim Q Qs) (kq + Q * Psim.q)
+    (NARG.QROM.simExtractionExpansionFor (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+      (Stmt := Stmt) prf keys Q A).toTPKindAlg Psim Q Ar.enc Ar.pad Ar.check.prog) (kq + Q * Psim.q)
     (simExtChallenger_swapInv Psim Q h.sim) hSH
-    hR.init_supp hR.init_supp' hR.init_eq (simExtractionExpansion ((seAlgKF (rel := rel) (enc :=
+    hR.init_supp hR.init_supp' hR.init_eq (NARG.QROM.simExtractionExpansionFor ((seAlgKF (rel := rel) (enc :=
         enc) (dummyS := dummyS)
       (Stmt := Stmt) prf keys Q A).withStep (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st')).toTPKindAlg
-      Psim Q Qs) (simExtractionExpansion_withStep_next (seAlgKF (rel := rel) (enc := enc)
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st')).toTPKindAlg
+      Psim Q Ar.enc Ar.pad Ar.check.prog) (simExtractionExpansion_withStep_next (seAlgKF (rel := rel) (enc := enc)
         (dummyS := dummyS) (Stmt := Stmt) prf keys Q A) (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st') Psim Q)
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st') Psim Q)
     (fun c => simExtractionExpansion_next_kfFinalSwap h.out h.sim c) S hS hSτ
-  have e1 := simLaw_eq_toOuterMeasure_simPMF (outEquiv k e) (extAdv Qs ((seAlgKF (rel := rel)
+  have e1 := simLaw_eq_toOuterMeasure_simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad ((seAlgKF (rel := rel)
     (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q A).withStep
         (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q kq) S
-  have e2 := simLaw_eq_toOuterMeasure_simPMF (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel)
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q kq) S
+  have e2 := simLaw_eq_toOuterMeasure_simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel)
     (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q A) Psim Q kq) S
   rw [← e1, ← e2]
   convert hlaw using 2
@@ -1117,87 +1114,87 @@ theorem toOuterMeasure_extLaw_withStep_eq {prf : Frg → Option M.NIProof} {keys
 (the h1-form): under `KFSwapBlock`, the event `S` of the outcomes with label `some r` has the
 same probability
 for `A.withStep st'` and for `A`. -/
-theorem toOuterMeasure_extLaw_withStep_label {prf : Frg → Option M.NIProof} {keys : Fin n →
+theorem toOuterMeasure_extLaw_withStep_label {prf : Frg → Option Pf} {keys : Fin n →
     B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     {Lb : Type} [DecidableEq Lb]
     {st' : StepIdx A.slots A.post → KrausMap A.R (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b))}
+      (MUResponse B.core ⊕ Option Proof)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
+      (MUResponse B.core ⊕ Option Proof))}
     {ℓ : A.W → Option Lb} {r : Lb}
-    {G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b))}
-    {G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b))}
+    {G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof))}
+    {G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof))}
     {σW : Equiv.Perm A.W} {σR : Equiv.Perm R} {J : A.W → Option ℕ}
     (h : KFSwapBlock (rel := rel) (enc := enc) prf A Psim st' ℓ r G G' G₀ G₀' σW σR J) (kq : ℕ)
     (S : Set (KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
       keys Q A) Psim Q kq))
     (r₁ : Lb) (hS : ∀ ω, ω ∈ S ↔ kfLabel ℓ ω = some r₁) :
-    (simPMF (outEquiv k e) (extAdv Qs ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+    (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
       (Stmt := Stmt) prf keys Q A).withStep (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q
       kq)).toOuterMeasure S =
-      (simPMF (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+      (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
         (Stmt := Stmt) prf keys Q A) Psim Q kq)).toOuterMeasure S := by
   have hA₂ := AdaptiveIAlg.mapOut_tracePreserving
-    (A.absorbTab_tracePreserving (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+    (A.absorbTab_tracePreserving (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
       h.tp (fun _ => keyReplyNone B keys)) (claimOfOutX prf)
   have hA₂' := AdaptiveIAlg.mapOut_tracePreserving
     ((A.withStep st').absorbTab_tracePreserving
-      (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) h.tp'
+      (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) h.tp'
       (fun _ => keyReplyNone B keys)) (claimOfOutX prf)
-  have hF := seTwoKF_swapInv (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q h.stmt_eq
+  have hF := seTwoKF_swapInv (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q h.stmt_eq
     h.rel_iff h.default_eq
   have hR := ((AdaptiveIAlg.BlockRel.absorbTabLog h.blockRel h.closed h.closed' hF h.slot
     (fun _ => keyReplyNone B keys)).mapOut (claimOfOutX prf)).toTP hA₂ hA₂'
   have hSH := AdaptiveIAlg.swapHyps_absorbTab h.blockRel h.blockNone h.closed h.closed' hF h.slot
     h.fixAway h.tp h.tp' (fun _ => keyReplyNone B keys) (claimOfOutX prf)
   have hlaw := AdaptiveIAlg.simLaw_expand_withStep_mass_of_swapHyps (outEquiv k e)
-    (simExtractionExpansion (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
-      (Stmt := Stmt) prf keys Q A).toTPKindAlg Psim Q Qs) (kq + Q * Psim.q)
+    (NARG.QROM.simExtractionExpansionFor (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+      (Stmt := Stmt) prf keys Q A).toTPKindAlg Psim Q Ar.enc Ar.pad Ar.check.prog) (kq + Q * Psim.q)
     (simExtChallenger_swapInv Psim Q h.sim) hSH
-    hR.init_supp hR.init_supp' hR.init_eq (simExtractionExpansion ((seAlgKF (rel := rel)
+    hR.init_supp hR.init_supp' hR.init_eq (NARG.QROM.simExtractionExpansionFor ((seAlgKF (rel := rel)
       (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q A).withStep
         (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st')).toTPKindAlg
-      Psim Q Qs) (simExtractionExpansion_withStep_next (seAlgKF (rel := rel) (enc := enc)
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st')).toTPKindAlg
+      Psim Q Ar.enc Ar.pad Ar.check.prog) (simExtractionExpansion_withStep_next (seAlgKF (rel := rel) (enc := enc)
         (dummyS := dummyS) (Stmt := Stmt) prf keys Q A) (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st') Psim Q)
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st') Psim Q)
     r₁ S hS
-  have e1 := simLaw_eq_toOuterMeasure_simPMF (outEquiv k e) (extAdv Qs ((seAlgKF (rel := rel)
+  have e1 := simLaw_eq_toOuterMeasure_simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad ((seAlgKF (rel := rel)
     (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q A).withStep
         (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q kq)
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q kq)
     S
-  have e2 := simLaw_eq_toOuterMeasure_simPMF (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel)
+  have e2 := simLaw_eq_toOuterMeasure_simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel)
     (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q A) Psim Q kq)
     S
   rw [← e1, ← e2]
   convert hlaw using 2
 
 /-- **The claim of an outcome of `seAlgKF`**, read from its final registers. -/
-noncomputable def kfClaim {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'} {kq : ℕ}
+noncomputable def kfClaim {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'} {kq : ℕ}
     (ω : KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
-        A) Psim Q kq) : Claim X₀ M.NIProof :=
-  SPBCS.advOut (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
+        A) Psim Q kq) : Claim X₀ Pf :=
+  NARG.QROM.advOut (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
       A).toTPKindAlg Psim Q ω.1.out
 
 /-- **The main logs of an outcome of `seAlgKF`**: `A`'s logged requests in its final registers. -/
-noncomputable def kfMainLogs {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'} {kq : ℕ}
+noncomputable def kfMainLogs {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'} {kq : ℕ}
     (ω : KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
         A) Psim Q kq) : LogReg (MUR ⊕ R) A.slots :=
-  (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys
+  (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys
       Q A).toTPKindAlg Psim Q ω.1.out).1.1.logs
 
 /-- **An event reading only the claim, the database and the corruptions among the first `Q` main
 requests** of an outcome of `seAlgKF`. -/
-def ReadsClaimDB {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'} {kq : ℕ}
+def ReadsClaimDB {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'} {kq : ℕ}
     (Fr : KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
         A) Psim Q kq → Prop) : Prop :=
   ∀ ω ω', kfClaim ω = kfClaim ω' → ω.2 = ω'.2 →
@@ -1206,9 +1203,9 @@ def ReadsClaimDB {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} 
     (Fr ω ↔ Fr ω')
 
 /-- **The final witness swap keeps the label** when `σW` does. -/
-theorem kfLabel_kfSwapOut {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'} {kq : ℕ} {Lb :
+theorem kfLabel_kfSwapOut {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'} {kq : ℕ} {Lb :
         Type} {ℓ : A.W → Option Lb}
     {σW : Equiv.Perm A.W} {σR : Equiv.Perm R} {J : A.W → Option ℕ} (hℓ : ∀ w, ℓ (σW w) = ℓ w)
     (ω : KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Q
@@ -1216,9 +1213,9 @@ theorem kfLabel_kfSwapOut {prf : Frg → Option M.NIProof} {keys : Fin n → B.K
   hℓ _
 
 /-- **The final witness swap keeps the claim** when `σW` keeps the claim of `A`'s output. -/
-theorem kfClaim_kfSwapOut {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'} {kq : ℕ} {σW :
+theorem kfClaim_kfSwapOut {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'} {kq : ℕ} {σW :
         Equiv.Perm A.W} {σR : Equiv.Perm R}
     {J : A.W → Option ℕ}
     (hout : ∀ w, claimOfOutX prf (A.out (σW w)) = claimOfOutX prf (A.out w))
@@ -1228,16 +1225,16 @@ theorem kfClaim_kfSwapOut {prf : Frg → Option M.NIProof} {keys : Fin n → B.K
 
 /-- **The final witness swap keeps the multi-user requests among the first `Q` main requests**:
 the swap of the proof queries fixes every multi-user request. -/
-theorem mem_kfMainLogs_kfSwapOut {prf : Frg → Option M.NIProof} {keys : Fin n → B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'} {kq : ℕ} {σW :
+theorem mem_kfMainLogs_kfSwapOut {prf : Frg → Option Pf} {keys : Fin n → B.KeyCoins} {Q : ℕ}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'} {kq : ℕ} {σW :
         Equiv.Perm A.W} {σR : Equiv.Perm R}
     {J : A.W → Option ℕ} (ω : KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt
         := Stmt) prf keys Q A) Psim Q kq) (x : MUR) :
     (Sum.inl x : MUR ⊕ R) ∈ (requests (kfMainLogs (kfSwapOut σW σR J ω))).take Q ↔
       (Sum.inl x : MUR ⊕ R) ∈ (requests (kfMainLogs ω)).take Q :=
   AdaptiveIAlg.mem_take_requests_logFam
-    (fun i : Fin A.slots => swIf (J (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS
+    (fun i : Fin A.slots => swIf (J (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS
         := dummyS) (Stmt := Stmt) prf keys Q A).toTPKindAlg Psim Q ω.1.out).1.1.work = some (i : ℕ))
       (Equiv.sumCongr (Equiv.refl _) σR)) (kfMainLogs ω) (fun i => by unfold swIf; split_ifs <;>
           rfl)
@@ -1249,17 +1246,17 @@ theorem mem_kfMainLogs_kfSwapOut {prf : Frg → Option M.NIProof} {keys : Fin n 
 with label `some r` and a property `Fr` reading only the claim, the database and the corruptions
 among the first `Q` main requests (`ReadsClaimDB`) has the same probability for `A.withStep st'`
 and for `A`. -/
-theorem toOuterMeasure_extLaw_withStep_label_and {prf : Frg → Option M.NIProof} {keys : Fin n →
+theorem toOuterMeasure_extLaw_withStep_label_and {prf : Frg → Option Pf} {keys : Fin n →
     B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     {Lb : Type} [DecidableEq Lb]
     {st' : StepIdx A.slots A.post → KrausMap A.R (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b))}
+      (MUResponse B.core ⊕ Option Proof)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
+      (MUResponse B.core ⊕ Option Proof))}
     {ℓ : A.W → Option Lb} {r : Lb}
-    {G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b))}
-    {G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b))}
+    {G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof))}
+    {G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof))}
     {σW : Equiv.Perm A.W} {σR : Equiv.Perm R} {J : A.W → Option ℕ}
     (h : KFSwapBlock (rel := rel) (enc := enc) prf A Psim st' ℓ r G G' G₀ G₀' σW σR J) (kq : ℕ)
     (Fr : KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
@@ -1267,11 +1264,11 @@ theorem toOuterMeasure_extLaw_withStep_label_and {prf : Frg → Option M.NIProof
     (S : Set (KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
       keys Q A) Psim Q kq))
     (hS : ∀ ω, ω ∈ S ↔ kfLabel ℓ ω = some r ∧ Fr ω) :
-    (simPMF (outEquiv k e) (extAdv Qs ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+    (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
       (Stmt := Stmt) prf keys Q A).withStep (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q
       kq)).toOuterMeasure S =
-      (simPMF (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+      (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
         (Stmt := Stmt) prf keys Q A) Psim Q kq)).toOuterMeasure S := by
   have hℓ : ∀ w, ℓ (σW w) = ℓ w := fun w => h.blockRel.label_eq 0 (w, Sum.inr default, none)
   refine toOuterMeasure_extLaw_withStep_eq h kq S (fun ω hω => ((hS ω).1 hω).1) fun ω => ?_
@@ -1285,18 +1282,18 @@ theorem toOuterMeasure_extLaw_withStep_label_and {prf : Frg → Option M.NIProof
 `A` and `A.withStep st'`, the event `S` of the outcomes with label `some r₁` has the same
 probability for `A.withStep st'` and for `A` (`toOuterMeasure_extLaw_withStep_label` at the
 identity swap, on the block `none` of the label read through `some`). -/
-theorem toOuterMeasure_extLaw_withStep_label_of_blockNone {prf : Frg → Option M.NIProof} {keys :
+theorem toOuterMeasure_extLaw_withStep_label_of_blockNone {prf : Frg → Option Pf} {keys :
     Fin n →
     B.KeyCoins} {Q : ℕ}
-    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} {A : AdaptiveIAlg shA (Frg × X₀)}
-    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC'}
+    {shA : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} {A : AdaptiveIAlg shA (Frg × X₀)}
+    {Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC'}
     {Lb : Type} [DecidableEq Lb]
     {st' : StepIdx A.slots A.post → KrausMap A.R (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
-      (MUResponse B.core ⊕ M.Response b))}
+      (MUResponse B.core ⊕ Option Proof)) (DReg A.W A.width Xq (XOut k e) (MUR ⊕ R)
+      (MUResponse B.core ⊕ Option Proof))}
     {ℓ : A.W → Option Lb}
-    {G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b))}
-    {G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ M.Response b))}
+    {G G' : ℕ → Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof))}
+    {G₀ G₀' : Set (A.W × (MUR ⊕ R) × Option (MUResponse B.core ⊕ Option Proof))}
     (hN : A.BlockNone st' ℓ G G' G₀ G₀')
     (closed : ∀ idx w q a a', (w, q, a) ∈ AdaptiveIAlg.idxSet G G₀ idx →
       (w, q, a') ∈ AdaptiveIAlg.idxSet G G₀ idx)
@@ -1306,11 +1303,11 @@ theorem toOuterMeasure_extLaw_withStep_label_of_blockNone {prf : Frg → Option 
     (S : Set (KFOutcome (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf
       keys Q A) Psim Q kq))
     (r₁ : Lb) (hS : ∀ ω, ω ∈ S ↔ kfLabel ℓ ω = some r₁) :
-    (simPMF (outEquiv k e) (extAdv Qs ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+    (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
       (Stmt := Stmt) prf keys Q A).withStep (AdaptiveIAlg.absorbTabStep A
-        (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q
+        (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q) st')) Psim Q
       kq)).toOuterMeasure S =
-      (simPMF (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+      (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
         (Stmt := Stmt) prf keys Q A) Psim Q kq)).toOuterMeasure S  := by
   have hσ : ∀ x : Stmt × (MUR ⊕ R),
       ((Equiv.refl Stmt).prodCongr (Equiv.sumCongr (Equiv.refl _) (Equiv.refl R))) x = x := by

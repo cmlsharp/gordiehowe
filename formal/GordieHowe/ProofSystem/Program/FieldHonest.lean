@@ -5,6 +5,8 @@ module
 
 public import GordieHowe.ProofSystem.Program.FieldHonestTree
 public import GordieHowe.ProofSystem.Program.FieldDomain
+public import GordieHowe.ProofSystem.GKR.SingleHand.Honest
+public import GordieHowe.Foundations.ToMathlib.FinGetElem
 
 @[expose] public section
 
@@ -21,6 +23,8 @@ completeness (`CircuitsAccept`):
 -/
 
 namespace GordieHowe.RealizedProgram
+
+open scoped GordieHowe.FinGetElem
 
 open Export PEdge
 
@@ -198,7 +202,7 @@ end Filler
 section HonestClaim
 
 variable (ir : RealizedProgram) {I : Interp} {d : ℕ}
-  (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c)
+  (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) (F : ir.FitForms d)
   {Pk : (I (ir.domainField d)).Packing} (rs : List (REdge (I (ir.domainField d)) Pk))
 
 variable (d) in
@@ -210,15 +214,15 @@ def HonestDom (p : ir.DomainPub I) (a : ir.Cell d → (I (ir.domainField d)).K) 
 /-- **The honest logical assignment** of the cells `a`: the logical assignment of the honest
 committed cells with zero masks and pads. -/
 def fieldHonestLog (a : ir.Cell d → (I (ir.domainField d)).K) :
-    ir.FLog src Pk rs → (I (ir.domainField d)).K :=
-  (ir.treeLevel d rs (ir.ClaimPads d src Pk)).view
-    (ir.treeHonestCells d rs (ir.ClaimPads d src Pk) a 0 0 0)
+    ir.FLog src F Pk rs → (I (ir.domainField d)).K :=
+  (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view
+    (ir.treeHonestCells d rs (ir.ClaimPads d src F Pk) a 0 0 0)
 
-variable {ir src rs}
+variable {ir src F rs}
 
 theorem treeCells_fieldHonestLog (hok : ir.ClaimOk rs) {a : ir.Cell d → (I (ir.domainField d)).K}
     (hbase : ∀ k, a k ∈ ir.cellBase I d k) :
-    ir.treeCells rs (ir.ClaimPads d src Pk) (ir.fieldHonestLog src rs a) = a :=
+    ir.treeCells rs (ir.ClaimPads d src F Pk) (ir.fieldHonestLog src F rs a) = a :=
   treeDecode_treeHonestCells hok.tree hok.place hbase 0 0 0
 
 theorem colsBatchOkB_of (cb : ir.CBatch I d .columns) : ir.colsBatchOkB d cb.idx = true := by
@@ -254,9 +258,11 @@ theorem circSource_satisfied (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src
     (i : Fin (ir.circs d).length) (p : ir.DomainPub I) {a : ir.Cell d → (I (ir.domainField d)).K}
     (h : ir.HonestDom d p a) :
     (ir.circSource d src i).Satisfied
-      ((ir.treeInputForms rs (ir.ClaimPads d src Pk) (ir.circAt d i) (src (ir.circAt d i)).d).input p
-        (ir.fieldHonestLog src rs a)) := by
-  have hdec := treeDecode_treeHonestCells (Pads := ir.ClaimPads d src Pk) hok.tree hok.place h.1.base 0 0 0
+      ((ir.treeInputForms rs (ir.ClaimPads d src F Pk) (ir.circAt d i) (src (ir.circAt d
+          i)).d).input p
+        (ir.fieldHonestLog src F rs a)) := by
+  have hdec := treeDecode_treeHonestCells (Pads := ir.ClaimPads d src F Pk) hok.tree hok.place
+      h.1.base 0 0 0
   refine satisfied_cast_of_accept TA (circAt_domain i) (hok.inputs _ (List.getElem_mem _)) hok.views
     hok.tree hok.place hok.realized p _ (fun j hk => ?_) ?_
   · rw [hdec]
@@ -264,128 +270,217 @@ theorem circSource_satisfied (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src
   · rw [hdec]
     exact h.1.circuit ⟨ir.circAt d i, circAt_domain i⟩
 
-variable (ir src rs) in
-/-- **The simulator of the `i`-th circuit's GKR** (`GKR.LayeredCircuit.maskedSim`).
+/-! ### The branches' simulators and honest provers
 
-Running time: that of `GKR.LayeredCircuit.maskedSim`, linear in the GKR transcript. This running
-time is argued here, not proved in Lean. -/
-def gkrSim (i : Fin (ir.circs d).length) : (ir.gkrIP src rs i).Sim :=
-  GKR.LayeredCircuit.maskedSim (ir.circSource d src i) (ir.circNodes d src i)
-    (ir.treeInputForms rs (ir.ClaimPads d src Pk) (ir.circAt d i) (src (ir.circAt d i)).d)
-    (ir.gkrPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
+Each branch's simulator, honest prover and commitment are the protocol's at the forms `F`
+(`BatchedZerocheck.AffineBatch.simAt`, `honestAt`, `commitsAt`; `GKR.LayeredCircuit.simAt`,
+`honestAt`, `commitsAt`), on bits followed by the coordinate sumcheck's. -/
 
-variable (ir src rs) in
-/-- **The honest GKR of the `i`-th circuit** at the honest logical assignment
-(`GKR.LayeredCircuit.maskedHonest`, `circSource_satisfied`), simulated by `gkrSim`. -/
+variable (ir src F rs) in
+/-- **The simulator of the `i`-th circuit's GKR** at the GKR form (`GKR.LayeredCircuit.simAt`).
+
+Running time: that of `GKR.LayeredCircuit.simAt` at the GKR form, linear in the GKR transcript.
+This running time is argued here, not proved in Lean. -/
+def gkrSim (i : Fin (ir.circs d).length) : (ir.gkrIP src F rs i).Sim :=
+  (ir.circSource d src i).simAt (ir.circNodes d src i) (ir.treeInputForms rs (ir.ClaimPads d src F
+      Pk) (ir.circAt d i) (src (ir.circAt d i)).d) F.gkr (ir.gkrPadCell src F rs i)
+    (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
+
+variable (ir src F rs) in
+/-- **The honest GKR of the `i`-th circuit** at the honest logical assignment, at the GKR form
+(`GKR.LayeredCircuit.honestAt`, for sources that have what the form needs, `HandOk`; the honest
+assignment satisfies every circuit, `circSource_satisfied`), simulated by `gkrSim`. -/
 def gkrHonest (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src)
-    (i : Fin (ir.circs d).length) :
-    (ir.gkrIP src rs i).Honest (ir.treeLevel d rs (ir.ClaimPads d src Pk)).view
-      (ir.Cell d → (I (ir.domainField d)).K) (ir.HonestDom d) (ir.gkrSim src rs i) :=
-  (GKR.LayeredCircuit.maskedHonest (ir.circSource d src i) (ir.circNodes d src i)
-    (ir.treeInputForms rs (ir.ClaimPads d src Pk) (ir.circAt d i) (src (ir.circAt d i)).d)
-    (ir.gkrPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))).comap
-    (fun _ a => ir.fieldHonestLog src rs a) fun p a h => circSource_satisfied hok TA i p h
+    (hu : ∀ i, (ir.circSource d src i).HandOk F.gkr) (i : Fin (ir.circs d).length) :
+    (ir.gkrIP src F rs i).Honest (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view
+      (ir.Cell d → (I (ir.domainField d)).K) (ir.HonestDom d) (ir.gkrSim src F rs i) :=
+  ((ir.circSource d src i).honestAt (ir.circNodes d src i) (ir.treeInputForms rs (ir.ClaimPads d
+      src F Pk) (ir.circAt d i) (src (ir.circAt d i)).d) F.gkr (hu i)
+      (ir.gkrPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).comap
+    (fun _ a => ir.fieldHonestLog src F rs a) fun p _ h => circSource_satisfied hok TA i p h
 
-variable (ir src rs) in
-/-- **The simulator of branch `j`**: the batch's (`BatchedZerocheck.AffineBatch.sim`,
-`BatchedZerocheck.MergedAffineBatch.fusedSim`), with the bit sumcheck on bits (`bitSim`), or every circuit's
-GKR simulator in order (`gkrSim`).
+variable (ir src F rs) in
+/-- **The honest covered batch on bits** at its terminal (`BatchedZerocheck.AffineBatch.honestAt`),
+then the honest bit rounds at the bit layout's values of the honest logical assignment
+(`FieldProof.MaskedReduction.Honest.coordSumcheck`), on assignments where the batch holds. -/
+noncomputable def sumHonest (i : Fin (ir.sumBatches d Pk).length) :
+    (ir.sumIP src F rs i).Honest (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view
+      (ir.FLog src F Pk rs → (I (ir.domainField d)).K)
+      (fun p z =>
+        (ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).Holds p z)
+      (FieldProof.MaskedReduction.Sim.coordSumcheck
+        (ir.bitLayoutAt src F rs (ir.sumBitPadCell src F rs i)
+          ((ir.sumBatches d Pk)[i]).nodes)
+        ((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).simAt
+          (ir.DomainPub I) (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) (F.fits _)
+          (ir.sumBatchPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk)))) :=
+  ((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).honestAt
+      (ir.DomainPub I) (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) (F.fits _)
+      (ir.sumBatchPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).coordSumcheck
+    (ir.bitLayoutAt src F rs (ir.sumBitPadCell src F rs i) ((ir.sumBatches d Pk)[i]).nodes)
+    fun _ z _ => (ir.bitLayoutAt src F rs (ir.sumBitPadCell src F rs i)
+          ((ir.sumBatches d Pk)[i]).nodes).values z
+
+variable (ir src F rs) in
+/-- **How the cells commit the honest covered batch on bits** (`sumHonest`): the batch's
+commitment at its terminal (`AffineBatch.commitsAt`), then the bit rounds' at the bit layout's
+coordinates, which do not read the batch's pads (`FieldProof.Part.Commits.coordSumcheck`). -/
+noncomputable def sumCommits (i : Fin (ir.sumBatches d Pk).length) :
+    FieldProof.Part.Commits (ir.sumHonest src F rs i)
+      (Sum.elim (ir.sumBatchPadCell src F rs i) fun r : BitPad =>
+        (ir.bitLayoutAt src F rs (ir.sumBitPadCell src F rs i)
+          ((ir.sumBatches d Pk)[i]).nodes).pad r.1 r.2) :=
+  ((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).commitsAt
+      (Pub := ir.DomainPub I) (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) (F.fits _)
+      (ir.sumBatchPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).coordSumcheck
+    (ir.bitLayoutAt src F rs (ir.sumBitPadCell src F rs i) ((ir.sumBatches d Pk)[i]).nodes) _
+    (fun _ z => (ir.bitLayoutAt src F rs (ir.sumBitPadCell src F rs i)
+          ((ir.sumBatches d Pk)[i]).nodes).values z) fun _ _ _ => rfl
+
+variable (ir src F rs) in
+/-- **The honest covered merged batch on bits**: the honest merged batch with `(γ, ρ)` in one
+verifier message (`BatchedZerocheck.MergedAffineBatch.fusedHonest`), then the honest bit rounds at
+the bit layout's values of the honest logical assignment
+(`FieldProof.MaskedReduction.Honest.coordSumcheck`), on assignments where the batch holds. -/
+noncomputable def sumMergedHonest (i : Fin (ir.sumMBatches d Pk).length) :
+    (ir.sumMergedIP src F rs i).Honest (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view
+      (ir.FLog src F Pk rs → (I (ir.domainField d)).K)
+      (fun p z =>
+        (ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumMBatches d Pk)[i]).mb).Holds p z)
+      (FieldProof.MaskedReduction.Sim.coordSumcheck
+        (ir.bitLayoutAt src F rs (fun r => ir.sumMergedPadCell src F rs i (.inr r))
+          ((ir.sumMBatches d Pk)[i]).nodes)
+        ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumMBatches d Pk)[i]).mb).fusedSim
+          (ir.DomainPub I) (fun q => ir.sumMergedPadCell src F rs i (.inl q))
+          (ir.treeLevel d rs (ir.ClaimPads d src F Pk)))) :=
+  ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumMBatches d Pk)[i]).mb).fusedHonest
+      (ir.DomainPub I) (fun q => ir.sumMergedPadCell src F rs i (.inl q))
+      (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).coordSumcheck
+    (ir.bitLayoutAt src F rs (fun r => ir.sumMergedPadCell src F rs i (.inr r))
+        ((ir.sumMBatches d Pk)[i]).nodes)
+    fun _ z _ => (ir.bitLayoutAt src F rs (fun r => ir.sumMergedPadCell src F rs i (.inr r))
+          ((ir.sumMBatches d Pk)[i]).nodes).values z
+
+variable (ir src F rs) in
+/-- **How the cells commit the honest covered merged batch on bits** (`sumMergedHonest`): the
+merged batch's commitment (`MergedAffineBatch.fusedCommits`), then the bit rounds' at the bit
+layout's coordinates (`FieldProof.Part.Commits.coordSumcheck`). -/
+noncomputable def sumMergedCommits (i : Fin (ir.sumMBatches d Pk).length) :
+    FieldProof.Part.Commits (ir.sumMergedHonest src F rs i)
+      (Sum.elim (fun q => ir.sumMergedPadCell src F rs i (.inl q)) fun r : BitPad =>
+        (ir.bitLayoutAt src F rs (fun r => ir.sumMergedPadCell src F rs i (.inr r))
+        ((ir.sumMBatches d Pk)[i]).nodes).pad r.1 r.2) :=
+  ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumMBatches d Pk)[i]).mb).fusedCommits
+      (Pub := ir.DomainPub I) (fun q => ir.sumMergedPadCell src F rs i (.inl q))
+      (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).coordSumcheck
+    (ir.bitLayoutAt src F rs (fun r => ir.sumMergedPadCell src F rs i (.inr r))
+        ((ir.sumMBatches d Pk)[i]).nodes) _
+    (fun _ z => (ir.bitLayoutAt src F rs (fun r => ir.sumMergedPadCell src F rs i (.inr r))
+          ((ir.sumMBatches d Pk)[i]).nodes).values z) fun _ _ _ => rfl
+
+variable (ir src F rs) in
+/-- **The simulator of branch `j`**: the batch's at its terminal
+(`BatchedZerocheck.AffineBatch.simAt`, `BatchedZerocheck.MergedAffineBatch.fusedSim`), with the
+bit rounds' on bits (`FieldProof.MaskedReduction.Sim.coordSumcheck`), or every circuit's GKR
+simulator in order (`gkrSim`).
 
 Running time: one run of the branch's simulators (their docstrings). This running time is argued
 here, not proved in Lean. -/
-def branchSim : (j : ir.BranchIdx d Pk) → (ir.branchIP src rs j).Sim
+def branchSim : (j : ir.BranchIdx d Pk) → (ir.branchIP src F rs j).Sim
   | .inl (.inl (.inl i)) =>
-    (ir.colsBatchAt rs (ir.ClaimPads d src Pk) (ir.cbatches d Pk)[i]).sim
-      (ir.DomainPub I) (ir.colsPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
+    (ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).simAt (ir.DomainPub I)
+      (F.batch (ir.cbatches d Pk)[i].idx) (F.fits _) (ir.colsPadCell src F rs i) (ir.treeLevel d
+          rs (ir.ClaimPads d src F Pk))
   | .inl (.inl (.inr i)) =>
-    (ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).bitSim
-      (ir.DomainPub I) (fun q : ((ir.sumBatches d Pk)[i]).cb.Pad => ir.sumPadCell src rs i (.inl q))
-      (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-      (ir.bitLayoutAt src rs (fun r => ir.sumPadCell src rs i (.inr r))
-        ((ir.sumBatches d Pk)[i]).nodes)
+    FieldProof.MaskedReduction.Sim.coordSumcheck
+      (ir.bitLayoutAt src F rs (ir.sumBitPadCell src F rs i) ((ir.sumBatches d Pk)[i]).nodes)
+      ((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).simAt
+        (ir.DomainPub I) (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) (F.fits _)
+        (ir.sumBatchPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk)))
   | .inl (.inr (.inl i)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) (ir.mbatches d Pk)[i]).fusedSim
-      (ir.DomainPub I) (ir.mergedPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
+    (ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) (ir.mbatches d Pk)[i]).fusedSim (ir.DomainPub I)
+      (ir.mergedPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
   | .inl (.inr (.inr i)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).bitSim
-      (ir.DomainPub I) (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src rs i (.inl q))
-      (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-      (ir.bitLayoutAt src rs (fun r => ir.sumMergedPadCell src rs i (.inr r))
+    FieldProof.MaskedReduction.Sim.coordSumcheck
+      (ir.bitLayoutAt src F rs (fun r => ir.sumMergedPadCell src F rs i (.inr r))
         ((ir.sumMBatches d Pk)[i]).nodes)
-  | .inr _ => FieldProof.MaskedReduction.Sim.ofList (M := ir.gkrIP src rs) (ncOf := fun _ => 1)
-      (ir.gkrSim src rs) (List.finRange _)
+      ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumMBatches d Pk)[i]).mb).fusedSim
+        (ir.DomainPub I) (fun q => ir.sumMergedPadCell src F rs i (.inl q))
+        (ir.treeLevel d rs (ir.ClaimPads d src F Pk)))
+  | .inr _ =>
+    FieldProof.MaskedReduction.Sim.ofList (M := ir.gkrIP src F rs) (ncOf := fun _ => 1)
+      (ir.gkrSim src F rs) (List.finRange _)
 
-variable (ir src rs) in
+variable (ir src F rs) in
 /-- **The honest masked reduction of branch `j`** on the honest domain (`HonestDom`) at the honest logical
-assignment (`fieldHonestLog`): the honest batch (`BatchedZerocheck.AffineBatch.honest`,
-`BatchedZerocheck.MergedAffineBatch.fusedHonest`) where the domain's batched relation holds on the cells
-(`colsBatchAt_holds_iff`, `bitsBatchAt_holds_iff`, `mergedBatchAt_holds_iff`,
-`mergedBatchAt_holds_iff_bits`), with the bit sumcheck on bits (`bitHonest`), or the honest GKR of
-every circuit (`GKR.LayeredCircuit.maskedHonest`) through `CircuitsAccept`; simulated by
-`branchSim`. -/
-noncomputable def branchHonest (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src) :
-    (j : ir.BranchIdx d Pk) → (ir.branchIP src rs j).Honest
-      (ir.treeLevel d rs (ir.ClaimPads d src Pk)).view (ir.Cell d → (I (ir.domainField d)).K)
-      (ir.HonestDom d) (ir.branchSim src rs j)
+assignment (`fieldHonestLog`): the honest batch at its terminal
+(`BatchedZerocheck.AffineBatch.honestAt`, `BatchedZerocheck.MergedAffineBatch.fusedHonest`) where
+the domain's batched relation holds on the cells (`colsBatchAt_holds_iff`, `bitsBatchAt_holds_iff`,
+`mergedBatchAt_holds_iff`, `mergedBatchAt_holds_iff_bits`), with the honest bit rounds on bits
+(`sumHonest`, `sumMergedHonest`), or the honest GKR of every circuit at the GKR form (`gkrHonest`)
+through `CircuitsAccept`; simulated by `branchSim`. -/
+noncomputable def branchHonest (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src)
+    (hu : ∀ i, (ir.circSource d src i).HandOk F.gkr) :
+    (j : ir.BranchIdx d Pk) → (ir.branchIP src F rs j).Honest
+      (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view (ir.Cell d → (I (ir.domainField d)).K)
+      (ir.HonestDom d) (ir.branchSim src F rs j)
   | .inl (.inl (.inl i)) =>
-    ((ir.colsBatchAt rs (ir.ClaimPads d src Pk) (ir.cbatches d Pk)[i]).honest
-      (ir.DomainPub I) (ir.colsPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))).comap
-      (fun _ a => ir.fieldHonestLog src rs a) fun p a h => by
-        refine (ir.colsBatchAt_holds_iff rs (ir.ClaimPads d src Pk) _ p _).2 ?_
+    ((ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).honestAt (ir.DomainPub I)
+      (F.batch (ir.cbatches d Pk)[i].idx) (F.fits _) (ir.colsPadCell src F rs i) (ir.treeLevel d
+          rs (ir.ClaimPads d src F Pk))).comap
+      (fun _ a => ir.fieldHonestLog src F rs a) fun p a h => by
+        refine (ir.colsBatchAt_holds_iff rs (ir.ClaimPads d src F Pk) _ p _).2 ?_
         rw [treeCells_fieldHonestLog hok h.1.base]
         exact h.1.batch (.inl ⟨_, colsBatchOkB_of _⟩)
   | .inl (.inl (.inr i)) =>
-    ((ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).bitHonest
-      (ir.DomainPub I) (fun q : ((ir.sumBatches d Pk)[i]).cb.Pad => ir.sumPadCell src rs i (.inl q))
-      (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-      (ir.bitLayoutAt src rs (fun r => ir.sumPadCell src rs i (.inr r))
-        ((ir.sumBatches d Pk)[i]).nodes)).comap
-      (fun _ a => ir.fieldHonestLog src rs a) fun p a h => by
-        refine (ir.bitsBatchAt_holds_iff rs (ir.ClaimPads d src Pk) hok.tree hok.place hok.realized
+    (ir.sumHonest src F rs i).comap
+      (fun _ a => ir.fieldHonestLog src F rs a) fun p a h => by
+        refine (ir.bitsBatchAt_holds_iff rs (ir.ClaimPads d src F Pk) hok.tree hok.place
+            hok.realized
           hok.views _ (bitsBatchOkB_of _) p _).2 ?_
         rw [treeDecode_treeHonestCells hok.tree hok.place h.1.base 0 0 0]
         exact h.1.batch (.inr ⟨_, bitsBatchOkB_of _, Pk.bitsAdditive⟩)
   | .inl (.inr (.inl i)) =>
-    ((ir.mergedBatchAt rs (ir.ClaimPads d src Pk) (ir.mbatches d Pk)[i]).fusedHonest
-      (ir.DomainPub I) (ir.mergedPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))).comap
-      (fun _ a => ir.fieldHonestLog src rs a) fun p a h => by
+    ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) (ir.mbatches d Pk)[i]).fusedHonest
+      (ir.DomainPub I) (ir.mergedPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F
+          Pk))).comap
+      (fun _ a => ir.fieldHonestLog src F rs a) fun p a h => by
         have hom : ((ir.mbatches d Pk)[i]).om = .columns := om_of_mem_mbatches (List.getElem_mem _)
-        refine (ir.mergedBatchAt_holds_iff rs (ir.ClaimPads d src Pk) _ hom p _).2 ?_
+        refine (ir.mergedBatchAt_holds_iff rs (ir.ClaimPads d src F Pk) _ hom p _).2 ?_
         rw [treeCells_fieldHonestLog hok h.1.base]
         exact h.1.batch (.inl ⟨_, MBatch.colsOkB _ hom⟩)
   | .inl (.inr (.inr i)) =>
-    ((ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).bitHonest
-      (ir.DomainPub I) (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src rs i (.inl q))
-      (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-      (ir.bitLayoutAt src rs (fun r => ir.sumMergedPadCell src rs i (.inr r))
-        ((ir.sumMBatches d Pk)[i]).nodes)).comap
-      (fun _ a => ir.fieldHonestLog src rs a) fun p a h => by
-        refine (ir.mergedBatchAt_holds_iff_bits rs (ir.ClaimPads d src Pk) hok.tree hok.place
+    (ir.sumMergedHonest src F rs i).comap
+      (fun _ a => ir.fieldHonestLog src F rs a) fun p a h => by
+        refine (ir.mergedBatchAt_holds_iff_bits rs (ir.ClaimPads d src F Pk) hok.tree hok.place
           hok.realized hok.views _ ((ir.sumMBatches d Pk)[i]).bits p _).2 ?_
         rw [treeDecode_treeHonestCells hok.tree hok.place h.1.base 0 0 0]
         exact h.1.batch (.inr ⟨_, MBatch.bitsOkB _ ((ir.sumMBatches d Pk)[i]).bits, Pk.bitsAdditive⟩)
-  | .inr _ => FieldProof.MaskedReduction.Honest.ofList (M := ir.gkrIP src rs) (ncOf := fun _ => 1)
-      (ir.gkrHonest src rs hok TA) (List.finRange _)
+  | .inr _ => FieldProof.MaskedReduction.Honest.ofList (M := ir.gkrIP src F rs) (ncOf := fun _ => 1)
+      (ir.gkrHonest src F rs hok TA hu) (List.finRange _)
 
-variable (ir src rs) in
+variable (ir src F rs) in
 /-- **The rows' commitment**: committed cells whose cells are the honest cells and whose bits are
 the honest logical assignment's. -/
 def RowsCommit (p : ir.DomainPub I) (a : ir.Cell d → (I (ir.domainField d)).K)
-    (w : ir.FCell src Pk rs → (I (ir.domainField d)).K) : Prop :=
-  ir.treeCells rs (ir.ClaimPads d src Pk) ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view w) = a ∧
-    ir.treeCellBits rs (ir.ClaimPads d src Pk) ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view w) =
-      ir.treeCellBits rs (ir.ClaimPads d src Pk) (ir.fieldHonestLog src rs a)
+    (w : ir.FCell src F Pk rs → (I (ir.domainField d)).K) : Prop :=
+  ir.treeCells rs (ir.ClaimPads d src F Pk) ((ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view w)
+      = a ∧
+    ir.treeCellBits rs (ir.ClaimPads d src F Pk) ((ir.treeLevel d rs (ir.ClaimPads d src F
+        Pk)).view w) =
+      ir.treeCellBits rs (ir.ClaimPads d src F Pk) (ir.fieldHonestLog src F rs a)
 
 /-- **The honest rows and quadratic triples hold**: committed cells satisfying the rows'
 commitment satisfy every affine row (`affineRow`), every row on views (`viewValuation_treeBits` at
 the honest committed cells) and every quadratic triple (at the root cells, `treeDecode_root`). -/
 theorem rows_of_honest (hok : ir.ClaimOk rs) (p : ir.DomainPub I)
     (a : ir.Cell d → (I (ir.domainField d)).K) (h : ir.HonestDom d p a)
-    (w : ir.FCell src Pk rs → (I (ir.domainField d)).K) (hw : ir.RowsCommit src rs p a w) :
-    (∀ c, (ir.rowClaims src rs p c).eval ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view w) = 0) ∧
-      Ligero.Routing.SourceProducts (ir.quadProducts src rs) w := by
-  set x0 := ir.treeHonestCells d rs (ir.ClaimPads d src Pk) a 0 0 0 with hx0
-  have hdec : ir.treeDecode d rs (ir.ClaimPads d src Pk) x0 = a :=
+    (w : ir.FCell src F Pk rs → (I (ir.domainField d)).K) (hw : ir.RowsCommit src F rs p a w) :
+    (∀ c, (ir.rowClaims src F rs p c).eval ((ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view w)
+        = 0) ∧
+      Ligero.Routing.SourceProducts (ir.quadProducts src F rs) w := by
+  set x0 := ir.treeHonestCells d rs (ir.ClaimPads d src F Pk) a 0 0 0 with hx0
+  have hdec : ir.treeDecode d rs (ir.ClaimPads d src F Pk) x0 = a :=
     treeDecode_treeHonestCells hok.tree hok.place h.1.base 0 0 0
   refine ⟨fun c => ?_, fun q => ?_⟩
   · simp only [rowClaims]
@@ -393,31 +488,34 @@ theorem rows_of_honest (hok : ir.ClaimOk rs) (p : ir.DomainPub I)
     rcases q with q | q
     · simp only [rowForm, eval_affineOn, LinearMap.comp_apply]
       change (ir.affineRow I d q).form p.stmt p.run
-        (ir.treeCells rs (ir.ClaimPads d src Pk) ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view w)) +
+        (ir.treeCells rs (ir.ClaimPads d src F Pk) ((ir.treeLevel d rs (ir.ClaimPads d src F
+            Pk)).view w)) +
           (ir.affineRow I d q).const p.stmt p.run = 0
       rw [hw.1]
       exact h.1.affine q
     · simp only [rowForm, eval_affineOn, LinearMap.comp_apply]
       change (ir.viewRow I d q).Holds p.stmt
-        (Sum.elim (ir.treeCells rs (ir.ClaimPads d src Pk) ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view w))
-          (ir.treeCellBits rs (ir.ClaimPads d src Pk) ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view w)))
+        (Sum.elim (ir.treeCells rs (ir.ClaimPads d src F Pk) ((ir.treeLevel d rs (ir.ClaimPads d
+            src F Pk)).view w))
+          (ir.treeCellBits rs (ir.ClaimPads d src F Pk) ((ir.treeLevel d rs (ir.ClaimPads d src F
+              Pk)).view w)))
         p.run
       rw [hw.1, hw.2]
       change (ir.viewRow I d q).Holds p.stmt
-        (Sum.elim a (ir.treeBits d rs (ir.ClaimPads d src Pk) x0)) p.run
+        (Sum.elim a (ir.treeBits d rs (ir.ClaimPads d src F Pk) x0)) p.run
       have h0 := h.1.viewRow q
       change (ir.viewRow I d q).Holds p.stmt (Sum.elim a (ir.cellBits I d a)) p.run at h0
       rw [AffineRow.Holds, viewRow_eval] at h0
       unfold viewDiff at h0
       have hE : ∀ e, ir.viewExprOk d e = true →
           ir.evalWith (ir.viewValuation I d p.stmt p.run
-            (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src Pk) x0)
-              (ir.treeBits d rs (ir.ClaimPads d src Pk) x0))) d e =
+            (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x0)
+              (ir.treeBits d rs (ir.ClaimPads d src F Pk) x0))) d e =
           ir.evalWith (ir.viewValuation I d p.stmt p.run
-            (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src Pk) x0)
-              (ir.cellBits I d (ir.treeDecode d rs (ir.ClaimPads d src Pk) x0)))) d e :=
+            (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x0)
+              (ir.cellBits I d (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x0)))) d e :=
         fun e he => evalE_congr fun v hv =>
-          ir.viewValuation_treeBits rs (ir.ClaimPads d src Pk) hok.tree hok.place hok.realized
+          ir.viewValuation_treeBits rs (ir.ClaimPads d src F Pk) hok.tree hok.place hok.realized
             hok.views x0 p.stmt p.run (viewValueOk_of_mem he hv)
       have hsd := viewExprOk_sides q.1.2
       rw [AffineRow.Holds, viewRow_eval]
@@ -429,7 +527,7 @@ theorem rows_of_honest (hok : ir.ClaimOk rs) (p : ir.DomainPub I)
     obtain ⟨-, ha, hb, hc⟩ := quadLeaves_spec hl
     obtain ⟨hka, hkb, hkc⟩ := hok.quads ⟨⟨⟨pi, hpi⟩, hq⟩, i⟩ a' b' c' hl
     have hroot : ∀ v, ir.quadCellB d v = true → ∀ (hk : CellKey.val v i ∈ ir.cellKeys d),
-        w (ir.quadCell src rs (.val v i)) = ir.cellLin I d (.val v i) a := fun v hv hk => by
+        w (ir.quadCell src F rs (.val v i)) = ir.cellLin I d (.val v i) a := fun v hv hk => by
       have hn : ir.cellNode (rs.map REdge.plan) (CellKey.val v i) = none := by
         simp only [quadCellB, Bool.and_eq_true, Option.isNone_iff_eq_none] at hv
         simp only [cellNode, cellName, hv.1.2, Option.map_none, Option.bind_none]
@@ -443,38 +541,46 @@ theorem rows_of_honest (hok : ir.ClaimOk rs) (p : ir.DomainPub I)
     rw [hroot a' ha hka, hroot b' hb hkb, hroot c' hc hkc]
     exact hquad
 
-variable (ir src rs) in
+variable (ir src F rs) in
 /-- **The honest rows and quadratic triples** (`rows_of_honest`). -/
 def rowsHonest (hok : ir.ClaimOk rs) :
-    (FieldProof.MaskedReduction.staticProducts (cells := id) (ir.rowClaims src rs) (ir.quadProducts src rs)).Honest
-      (ir.treeLevel d rs (ir.ClaimPads d src Pk)).view (ir.Cell d → (I (ir.domainField d)).K)
+    (FieldProof.MaskedReduction.staticProducts (cells := id) (ir.rowClaims src F rs)
+        (ir.quadProducts src F rs)).Honest
+      (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view (ir.Cell d → (I (ir.domainField d)).K)
       (ir.HonestDom d)
-      (FieldProof.MaskedReduction.Sim.staticProducts (ir.rowClaims src rs) (ir.quadProducts src rs)) :=
-  FieldProof.MaskedReduction.Honest.staticProducts (ir.RowsCommit src rs) fun p a h w hw => rows_of_honest hok p a h w hw
+      (FieldProof.MaskedReduction.Sim.staticProducts (ir.rowClaims src F rs) (ir.quadProducts src
+          F rs)) :=
+  FieldProof.MaskedReduction.Honest.staticProducts (ir.RowsCommit src F rs) fun p a h w hw =>
+      rows_of_honest hok p a h w hw
 
-variable (ir src rs) in
+variable (ir src F rs) in
 /-- **The simulator of domain `d`'s masked reduction**: every branch's simulator in order
 (`branchSim`), then the rows' (no rounds).
 
 Running time: the branches' simulators' and the concatenations. This running time is argued here,
 not proved in Lean. -/
-def fieldClaimSim : (ir.fieldMaskedReduction src rs).Sim :=
-  (FieldProof.MaskedReduction.Sim.ofList (M := fun b => ir.branchIP src rs (ir.branchEquiv d Pk b))
+def fieldClaimSim : (ir.fieldMaskedReduction src F rs).Sim :=
+  (FieldProof.MaskedReduction.Sim.ofList (M := fun b => ir.branchIP src F rs (ir.branchEquiv d Pk
+      b))
       (ncOf := fun b => ir.branchNc d Pk (ir.branchEquiv d Pk b))
-      (fun b => ir.branchSim src rs (ir.branchEquiv d Pk b)) (List.finRange _)).append
-    (FieldProof.MaskedReduction.Sim.staticProducts (ir.rowClaims src rs) (ir.quadProducts src rs))
+      (fun b => ir.branchSim src F rs (ir.branchEquiv d Pk b)) (List.finRange _)).append
+    (FieldProof.MaskedReduction.Sim.staticProducts (ir.rowClaims src F rs) (ir.quadProducts src F
+        rs))
 
-variable (ir src rs) in
+variable (ir src F rs) in
 /-- **The honest masked reduction of domain `d`** on the tree's logical assignment: every branch's honest
 masked reduction in order (`branchHonest`), then the honest rows (`rowsHonest`); simulated by
 `fieldClaimSim`. -/
-noncomputable def fieldClaimHonestLv (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src) :
-    (ir.fieldMaskedReduction src rs).Honest (ir.treeLevel d rs (ir.ClaimPads d src Pk)).view
-      (ir.Cell d → (I (ir.domainField d)).K) (ir.HonestDom d) (ir.fieldClaimSim src rs) :=
-  (FieldProof.MaskedReduction.Honest.ofList (M := fun b => ir.branchIP src rs (ir.branchEquiv d Pk b))
+noncomputable def fieldClaimHonestLv (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src)
+    (hu : ∀ i, (ir.circSource d src i).HandOk F.gkr) :
+    (ir.fieldMaskedReduction src F rs).Honest (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view
+      (ir.Cell d → (I (ir.domainField d)).K) (ir.HonestDom d) (ir.fieldClaimSim src F rs) :=
+  (FieldProof.MaskedReduction.Honest.ofList (M := fun b => ir.branchIP src F rs (ir.branchEquiv d
+      Pk b))
       (ncOf := fun b => ir.branchNc d Pk (ir.branchEquiv d Pk b))
-      (fun b => ir.branchHonest src rs hok TA (ir.branchEquiv d Pk b)) (List.finRange _)).append
-    ((ir.rowsHonest src rs hok).comap (fun _ x => x.input) fun _ _ h => h)
+      (fun b => ir.branchHonest src F rs hok TA hu (ir.branchEquiv d Pk b)) (List.finRange
+          _)).append
+    ((ir.rowsHonest src F rs hok).comap (fun _ x => x.input) fun _ _ h => h)
 
 /-! ### The honest committed cells and their commitment -/
 
@@ -577,23 +683,29 @@ theorem treeInput_congr {Pads : Type} {c dd : ℕ} (p : ir.DomainPub I)
       · exact congrFun h2 (k, j)
   · rfl
 
-variable (ir src rs) in
+variable (ir src F rs) in
 /-- **The branches' pads.** -/
-abbrev BranchPads (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src) : Type :=
-  (b : Fin (ir.nBranch d Pk)) → (ir.branchHonest src rs hok TA (ir.branchEquiv d Pk b)).Pads
+abbrev BranchPads (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src)
+    (hu : ∀ i, (ir.circSource d src i).HandOk F.gkr) : Type :=
+  (b : Fin (ir.nBranch d Pk)) → (ir.branchHonest src F rs hok TA hu (ir.branchEquiv d Pk b)).Pads
 
 /-- **The pads of branch `j`** among the branches' pads (`branchEquiv`). -/
-def padsOfIdx {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src} (bp : ir.BranchPads src rs hok TA)
-    (j : ir.BranchIdx d Pk) : (ir.branchHonest src rs hok TA j).Pads :=
-  cast (congrArg (fun j => (ir.branchHonest src rs hok TA j).Pads) ((ir.branchEquiv d Pk).apply_symm_apply j))
+def padsOfIdx {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
+    {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr} (bp : ir.BranchPads src F rs
+    hok TA hu)
+    (j : ir.BranchIdx d Pk) : (ir.branchHonest src F rs hok TA hu j).Pads :=
+  cast (congrArg (fun j => (ir.branchHonest src F rs hok TA hu j).Pads) ((ir.branchEquiv d
+      Pk).apply_symm_apply j))
     (bp ((ir.branchEquiv d Pk).symm j))
 
 theorem padsOfIdx_branch {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
-    (bp : ir.BranchPads src rs hok TA) (b : Fin (ir.nBranch d Pk)) :
+    {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
+    (bp : ir.BranchPads src F rs hok TA hu) (b : Fin (ir.nBranch d Pk)) :
     padsOfIdx bp (ir.branchEquiv d Pk b) = bp b := by
   have key : ∀ b' (hb : b' = b)
-      (h : (ir.branchHonest src rs hok TA (ir.branchEquiv d Pk b')).Pads =
-        (ir.branchHonest src rs hok TA (ir.branchEquiv d Pk b)).Pads), cast h (bp b') = bp b := by
+      (h : (ir.branchHonest src F rs hok TA hu (ir.branchEquiv d Pk b')).Pads =
+        (ir.branchHonest src F rs hok TA hu (ir.branchEquiv d Pk b)).Pads),
+      cast h (bp b') = bp b := by
     intro b' hb
     subst hb
     intro h
@@ -601,100 +713,139 @@ theorem padsOfIdx_branch {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
   exact key _ ((ir.branchEquiv d Pk).symm_apply_apply b) _
 
 /-- **The honest values of the masked reduction's pad cells**: each batch's pads (`padValue`), each
-circuit's (`GKR.LayeredCircuit.padValues`). -/
+circuit's (`GKR.LayeredCircuit.padValues`), and `fv` at the Frobenius response's cells. -/
 def claimPadVal {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
-    (bp : ir.BranchPads src rs hok TA) : ir.ClaimPads d src Pk → (I (ir.domainField d)).K
+    {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
+    (bp : ir.BranchPads src F rs hok TA hu)
+    (fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K) :
+    ir.ClaimPads d src F Pk → (I (ir.domainField d)).K
   | .inl (.inl (.inl ⟨i, q⟩)) =>
-    (ir.colsBatchAt rs (ir.ClaimPads d src Pk) (ir.cbatches d Pk)[i]).padValue
-      (padsOfIdx bp (.inl (.inl (.inl i)))) q
-  | .inl (.inl (.inr ⟨i, .inl q⟩)) =>
-    (ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).padValue
-      (padsOfIdx bp (.inl (.inl (.inr i)))).1 q
-  | .inl (.inl (.inr ⟨i, .inr r⟩)) =>
-    (padsOfIdx bp (.inl (.inl (.inr i)))).2 r.1 r.2
+    ((ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).commitsAt
+      (Pub := ir.DomainPub I) (F.batch (ir.cbatches d Pk)[i].idx) (F.fits _)
+      (ir.colsPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).padValue
+          (padsOfIdx bp (.inl (.inl (.inl i)))) q
+  | .inl (.inl (.inr ⟨i, q⟩)) =>
+    Sum.elim (((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).commitsAt
+        (Pub := ir.DomainPub I) (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) (F.fits _)
+        (ir.sumBatchPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).padValue
+          (padsOfIdx bp (.inl (.inl (.inr i)))).1)
+      (fun r => (padsOfIdx bp (.inl (.inl (.inr i)))).2 r.1 r.2) q
   | .inl (.inr (.inl ⟨i, q⟩)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) (ir.mbatches d Pk)[i]).padValue
+    (ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) (ir.mbatches d Pk)[i]).padValue
       (padsOfIdx bp (.inl (.inr (.inl i)))) q
   | .inl (.inr (.inr ⟨i, .inl q⟩)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).padValue
+    (ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumMBatches d Pk)[i]).mb).padValue
       (padsOfIdx bp (.inl (.inr (.inr i)))).1 q
-  | .inl (.inr (.inr ⟨i, .inr r⟩)) =>
-    (padsOfIdx bp (.inl (.inr (.inr i)))).2 r.1 r.2
-  | .inr ⟨i, q⟩ =>
-    GKR.LayeredCircuit.padValues (ir.circSource d src i)
-      (FieldProof.MaskedReduction.Honest.ofListPads (M := ir.gkrIP src rs) (ncOf := fun _ => 1)
-        (ir.gkrHonest src rs hok TA) (List.finRange _) (padsOfIdx bp (.inr ())) i
-        (List.mem_finRange i)) q
+  | .inl (.inr (.inr ⟨i, .inr r⟩)) => (padsOfIdx bp (.inl (.inr (.inr i)))).2 r.1 r.2
+  | .inr (.inl ⟨i, q⟩) =>
+    ((ir.circSource d src i).commitsAt (ir.circNodes d src i) (ir.treeInputForms rs (ir.ClaimPads
+        d src F Pk) (ir.circAt d i) (src (ir.circAt d i)).d) F.gkr (hu i)
+      (ir.gkrPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).padValue
+      (FieldProof.MaskedReduction.Honest.ofListPads (M := ir.gkrIP src F rs) (ncOf := fun _ => 1)
+          (ir.gkrHonest src F rs hok TA hu) (List.finRange _) (padsOfIdx bp (.inr ())) i
+          (List.mem_finRange i)) q
+  | .inr (.inr f) => fv f
 
 /-- **The honest committed cells of domain `d`** at the cells `a`, the branches' pads `bp` and the
 masks' pads `mp`: the prefix and mask cells hold the masks' values (`maskVal`), the pad cells the
-branches' pad values (`claimPadVal`). -/
+branches' pad values and the Frobenius response's cells `fv` (`claimPadVal`). -/
 def fieldHonestCells {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
-    (a : ir.Cell d → (I (ir.domainField d)).K) (bp : ir.BranchPads src rs hok TA)
-    (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))) :
-    ir.FCell src Pk rs → (I (ir.domainField d)).K :=
-  ir.treeHonestCells d rs (ir.ClaimPads d src Pk) a
-    (fun j => (maskVal (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) mp (.inl j)).getD 0)
-    (fun o => (maskVal (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) mp (.inr (.inr (.mask o)))).getD 0)
-    (claimPadVal bp)
+    {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
+    (a : ir.Cell d → (I (ir.domainField d)).K) (bp : ir.BranchPads src F rs hok TA hu)
+    (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
+    (fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K) :
+    ir.FCell src F Pk rs → (I (ir.domainField d)).K :=
+  ir.treeHonestCells d rs (ir.ClaimPads d src F Pk) a
+    (fun j => (maskVal (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) mp (.inl j)).getD 0)
+    (fun o => (maskVal (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) mp (.inr (.inr (.mask
+        o)))).getD 0)
+    (claimPadVal bp fv)
+
+/-- **The honest committed cells at a mask cell do not depend on the Frobenius cells' values.** -/
+theorem fieldHonestCells_mask {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
+    {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
+    (a : ir.Cell d → (I (ir.domainField d)).K) (bp : ir.BranchPads src F rs hok TA hu)
+    (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
+    (fv fv' : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K) (o : MaskOwn Pk rs) :
+    ir.fieldHonestCells a bp mp fv (.inr (.inr (.mask o))) =
+      ir.fieldHonestCells a bp mp fv' (.inr (.inr (.mask o))) :=
+  rfl
+
+/-- **The honest committed cells at a pad cell hold the pad's value** (`claimPadVal`). -/
+theorem fieldHonestCells_pad {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
+    {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
+    (a : ir.Cell d → (I (ir.domainField d)).K) (bp : ir.BranchPads src F rs hok TA hu)
+    (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
+    (fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K)
+    (q : ir.ClaimPads d src F Pk) :
+    ir.fieldHonestCells a bp mp fv (.inr (.inr (.pad q))) = claimPadVal bp fv q := by
+  simp only [fieldHonestCells, treeHonestCells]
+  rfl
 
 /-- **The honest committed cells' cells and bits are the honest logical assignment's**
 (`honestView_place`). -/
 theorem fieldHonestCells_place {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
+    {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
     {a : ir.Cell d → (I (ir.domainField d)).K} (hbase : ∀ k, a k ∈ ir.cellBase I d k)
-    (bp : ir.BranchPads src rs hok TA) (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))) :
-    ir.treeCells rs (ir.ClaimPads d src Pk)
-        ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view (ir.fieldHonestCells a bp mp)) =
-      ir.treeCells rs (ir.ClaimPads d src Pk) (ir.fieldHonestLog src rs a) ∧
-    ir.treeCellBits rs (ir.ClaimPads d src Pk)
-        ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view (ir.fieldHonestCells a bp mp)) =
-      ir.treeCellBits rs (ir.ClaimPads d src Pk) (ir.fieldHonestLog src rs a) := by
-  obtain ⟨h1, h2⟩ := honestView_place (Pads := ir.ClaimPads d src Pk) hok.tree hok.place hbase _ 0 _ 0 _ 0
+    (bp : ir.BranchPads src F rs hok TA hu)
+    (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
+    {fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K} :
+    ir.treeCells rs (ir.ClaimPads d src F Pk)
+        ((ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view (ir.fieldHonestCells a bp mp fv)) =
+      ir.treeCells rs (ir.ClaimPads d src F Pk) (ir.fieldHonestLog src F rs a) ∧
+    ir.treeCellBits rs (ir.ClaimPads d src F Pk)
+        ((ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view (ir.fieldHonestCells a bp mp fv)) =
+      ir.treeCellBits rs (ir.ClaimPads d src F Pk) (ir.fieldHonestLog src F rs a) := by
+  obtain ⟨h1, h2⟩ := honestView_place (Pads := ir.ClaimPads d src F Pk) hok.tree hok.place hbase _
+      0 _ 0 _ 0
   exact ⟨funext fun k => h1 k, funext fun kj => h2 kj.1 kj.2⟩
 
 /-- **The honest committed cells commit every branch** at its pads: the pad cells hold the pad
 values, and the operands and the circuits' inputs read the honest cells and bits
 (`colsBatchAt_ops_congr`, `bitsBatchAt_ops_congr`, `mergedBatchAt_ops_congr`, `treeInput_congr`). -/
-theorem branch_commits (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src) (p : ir.DomainPub I)
+theorem branch_commits (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src)
+    (hu : ∀ i, (ir.circSource d src i).HandOk F.gkr) (p : ir.DomainPub I)
     {a : ir.Cell d → (I (ir.domainField d)).K} (hbase : ∀ k, a k ∈ ir.cellBase I d k)
-    (bp : ir.BranchPads src rs hok TA) (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))) :
-    ∀ j, (ir.branchHonest src rs hok TA j).Commits p a (padsOfIdx bp j) (ir.fieldHonestCells a bp mp)
+    (bp : ir.BranchPads src F rs hok TA hu)
+    (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
+    (fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K) :
+    ∀ j, (ir.branchHonest src F rs hok TA hu j).Commits p a (padsOfIdx bp j) (ir.fieldHonestCells a
+        bp mp fv)
   | .inl (.inl (.inl i)) =>
-    BatchedZerocheck.AffineBatch.commits_of _ _ _ p _ _ _
+    ((ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).commitsAt
+      (Pub := ir.DomainPub I) (F.batch (ir.cbatches d Pk)[i].idx) (F.fits _)
+      (ir.colsPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).commits p _ _ _
       (colsBatchAt_ops_congr _ p (fieldHonestCells_place hbase bp mp).1) (funext fun _ => rfl)
   | .inl (.inl (.inr i)) =>
-    (ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).bitCommits_of
-      (fun q : ((ir.sumBatches d Pk)[i]).cb.Pad => ir.sumPadCell src rs i (.inl q))
-      (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-      (ir.bitLayoutAt src rs (fun r => ir.sumPadCell src rs i (.inr r)) ((ir.sumBatches d Pk)[i]).nodes)
-      p (ir.fieldHonestLog src rs a) (padsOfIdx bp (.inl (.inl (.inr i)))).1
-      (padsOfIdx bp (.inl (.inl (.inr i)))).2 (ir.fieldHonestCells a bp mp)
-      (BatchedZerocheck.AffineBatch.commits_of _ _ _ p _ _ _
-        (bitsBatchAt_ops_congr hok _ p ((treeDecode_treeHonestCells hok.tree hok.place hbase _ _ _).trans
-          (treeDecode_treeHonestCells hok.tree hok.place hbase 0 0 0).symm)) (funext fun _ => rfl))
-      ⟨fun _ _ => rfl, funext fun q => funext fun b =>
-        congrFun (fieldHonestCells_place hbase bp mp).2 (ir.bitWord d q, Fin.cast (by norm_num) b)⟩
+    (ir.sumCommits src F rs i).commits p _ _ _
+      ⟨bitsBatchAt_ops_congr hok _ p ((treeDecode_treeHonestCells hok.tree hok.place hbase _ _
+          _).trans (treeDecode_treeHonestCells hok.tree hok.place hbase 0 0 0).symm),
+        funext fun q => funext fun b =>
+          congrFun (fieldHonestCells_place hbase bp mp).2 (ir.bitWord d q, Fin.cast (by norm_num)
+              b)⟩
+      (funext fun q => by cases q <;> rfl)
   | .inl (.inr (.inl i)) =>
-    BatchedZerocheck.MergedAffineBatch.fusedCommits_of _ _ _ p _ _ _
-      (mergedBatchAt_ops_congr hok _ p ((treeDecode_treeHonestCells hok.tree hok.place hbase _ _ _).trans
-        (treeDecode_treeHonestCells hok.tree hok.place hbase 0 0 0).symm)) (funext fun _ => rfl)
+    ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) (ir.mbatches d Pk)[i]).fusedCommits
+      (Pub := ir.DomainPub I) (ir.mergedPadCell src F rs i)
+      (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).commits p _ _ _
+      (mergedBatchAt_ops_congr hok _ p ((treeDecode_treeHonestCells hok.tree hok.place hbase _ _
+        _).trans (treeDecode_treeHonestCells hok.tree hok.place hbase 0 0 0).symm))
+      (funext fun _ => rfl)
   | .inl (.inr (.inr i)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).bitCommits_of
-      (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src rs i (.inl q))
-      (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-      (ir.bitLayoutAt src rs (fun r => ir.sumMergedPadCell src rs i (.inr r))
-        ((ir.sumMBatches d Pk)[i]).nodes)
-      p (ir.fieldHonestLog src rs a) (padsOfIdx bp (.inl (.inr (.inr i)))).1
-      (padsOfIdx bp (.inl (.inr (.inr i)))).2 (ir.fieldHonestCells a bp mp)
-      (BatchedZerocheck.MergedAffineBatch.fusedCommits_of _ _ _ p _ _ _
-        (mergedBatchAt_ops_congr hok _ p ((treeDecode_treeHonestCells hok.tree hok.place hbase _ _ _).trans
-          (treeDecode_treeHonestCells hok.tree hok.place hbase 0 0 0).symm)) (funext fun _ => rfl))
-      ⟨fun _ _ => rfl, funext fun q => funext fun b =>
-        congrFun (fieldHonestCells_place hbase bp mp).2 (ir.bitWord d q, Fin.cast (by norm_num) b)⟩
+    (ir.sumMergedCommits src F rs i).commits p _ _ _
+      ⟨mergedBatchAt_ops_congr hok _ p ((treeDecode_treeHonestCells hok.tree hok.place hbase _ _
+          _).trans (treeDecode_treeHonestCells hok.tree hok.place hbase 0 0 0).symm),
+        funext fun q => funext fun b =>
+          congrFun (fieldHonestCells_place hbase bp mp).2 (ir.bitWord d q, Fin.cast (by norm_num)
+              b)⟩
+      (funext fun q => by cases q <;> rfl)
   | .inr _ => by
     refine (FieldProof.MaskedReduction.Honest.commits_ofList_iff _ _ (List.nodup_finRange _) p a _ _).2 fun i _ => ?_
-    exact ⟨funext fun _ => rfl, treeInput_congr p (fieldHonestCells_place hbase bp mp).1
-      (fieldHonestCells_place hbase bp mp).2⟩
+    exact ((ir.circSource d src i).commitsAt (ir.circNodes d src i) (ir.treeInputForms rs
+        (ir.ClaimPads d src F Pk) (ir.circAt d i) (src (ir.circAt d i)).d) F.gkr (hu i)
+      (ir.gkrPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).commits p _ _ _
+      (treeInput_congr p (fieldHonestCells_place hbase bp mp).1 (fieldHonestCells_place hbase bp
+          mp).2) (funext fun _ => rfl)
 
 end HonestClaim
 
@@ -702,45 +853,63 @@ end HonestClaim
 
 section Proof
 
-variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : Export.Plan}
+variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : ProofParams}
   (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) (R : ir.FieldReady I d P)
   (TA : ir.CircuitsAccept I src)
 
-/-- **The tree domain's logical assignment is the tree's** (`path_level_eq`). -/
-theorem fieldDomain_view :
-    (ir.fieldDomain src R).path.level.view = (ir.treeLevel d R.rs (ir.ClaimPads d src R.Pk)).view :=
-  congrArg Level.view (path_level_eq _ 0 _ _ 0 _ Fin.elim0)
+include TA in
+/-- **The circuits' sources have what the honest GKR at the domain's forms needs**: nothing at the
+two-hand form; one assertion term per gate at the single-hand form, which the circuits' acceptance
+gives (`CircuitsAccept.uniqueSingleHand`, `handOk_circSource`). -/
+theorem handOk_forms (i : Fin (ir.circs d).length) : (ir.circSource d src i).HandOk R.forms.gkr :=
+  ir.handOk_circSource src TA.uniqueSingleHand R.formsOk.domain i
 
-/-- **The honest masked reduction of domain `d`'s tree domain** (`fieldClaimHonestLv`), its committed
-cells' words the honest logical assignment's. -/
+/-! ### The honest data at any realized edges
+
+The honest masked reduction, the masks and the committed cells of domain `d` at realized edges
+`rs` with their checks `hok`: the ready data's (`R.rs`, the tree domain) or the product-free
+domain's (`FieldReady.rsFree`). -/
+
+section On
+
+variable (rs : List (REdge (I (ir.domainField d)) R.Pk)) (hok : ir.ClaimOk rs)
+
+/-- **The honest masked reduction of domain `d`** at the realized edges `rs`
+(`fieldClaimHonestLv`), its committed cells' words the honest logical assignment's. -/
 noncomputable def fieldClaimHonest :
-    (ir.fieldMaskedReduction src R.rs).Honest (ir.fieldDomain src R).path.level.view
-      (ir.Cell d → (I (ir.domainField d)).K) (ir.HonestDom d) (ir.fieldClaimSim src R.rs) :=
-  ((ir.fieldClaimHonestLv src R.rs R.claimOk TA).withCommits fun _ a _ w =>
-    ∀ z, (ir.fieldDomain src R).path.IsWord z →
-      (ir.treeLevel d R.rs (ir.ClaimPads d src R.Pk)).view w z = ir.fieldHonestLog src R.rs a z).congrView
-    (fieldDomain_view src R).symm
+    (ir.fieldMaskedReduction src R.forms rs).Honest (treeOn src R rs hok).path.level.view
+      (ir.Cell d → (I (ir.domainField d)).K) (ir.HonestDom d) (ir.fieldClaimSim src R.forms rs) :=
+  ((ir.fieldClaimHonestLv src R.forms rs hok TA (handOk_forms src R TA)).withCommits fun _ a _ w =>
+    ∀ z, (treeOn src R rs hok).path.IsWord z →
+      (ir.treeLevel d rs (ir.ClaimPads d src R.forms R.Pk)).view w z =
+        ir.fieldHonestLog src R.forms rs a z).congrView
+    (treeOn_view src R rs hok).symm
 
-theorem fieldClaimHonest_val_word : ∀ p a π w, (fieldClaimHonest src R TA).Commits p a π w →
-    ∀ z, (ir.fieldDomain src R).path.IsWord z →
-      (ir.fieldDomain src R).path.level.view w z = ir.fieldHonestLog src R.rs a z := fun _p _x _π _w hw z hz => by
-  rw [fieldDomain_view]
-  exact hw.2 z hz
+theorem fieldClaimHonest_val_word : ∀ p a π w, (fieldClaimHonest src R TA rs hok).Commits p a π w →
+    ∀ z, (treeOn src R rs hok).path.IsWord z →
+      (treeOn src R rs hok).path.level.view w z = ir.fieldHonestLog src R.forms rs a z :=
+  fun _p _x _π _w hw z hz => by
+    rw [treeOn_view]
+    exact hw.2 z hz
 
 /-- **The branches' pads among the masked reduction's pads.** -/
-noncomputable def listBranchPads (π : (fieldClaimHonest src R TA).Pads) :
-    ir.BranchPads src R.rs R.claimOk TA := fun b =>
-  FieldProof.MaskedReduction.Honest.ofListPads (M := fun b => ir.branchIP src R.rs (ir.branchEquiv d R.Pk b))
+noncomputable def listBranchPads (π : (fieldClaimHonest src R TA rs hok).Pads) :
+    ir.BranchPads src R.forms rs hok TA (handOk_forms src R TA) := fun b =>
+  FieldProof.MaskedReduction.Honest.ofListPads (M := fun b => ir.branchIP src R.forms rs
+      (ir.branchEquiv d R.Pk b))
     (ncOf := fun b => ir.branchNc d R.Pk (ir.branchEquiv d R.Pk b))
-    (fun b => ir.branchHonest src R.rs R.claimOk TA (ir.branchEquiv d R.Pk b)) (List.finRange _) π.1 b
+    (fun b => ir.branchHonest src R.forms rs hok TA (handOk_forms src R TA) (ir.branchEquiv
+        d R.Pk b))
+        (List.finRange _) π.1 b
     (List.mem_finRange b)
 
 /-- **The honest committed cells hold the masks' values at the mask cells.** -/
 theorem fieldHonestCells_maskVal {a : ir.Cell d → (I (ir.domainField d)).K}
-    (bp : ir.BranchPads src R.rs R.claimOk TA)
-    (mp : MaskPads (ir.fieldEdges d R.Pk R.rs (ir.ClaimPads d src R.Pk))) :
-    ∀ i v, maskVal (ir.fieldEdges d R.Pk R.rs (ir.ClaimPads d src R.Pk)) mp i = some v →
-      ir.fieldHonestCells a bp mp i = v := by
+    (bp : ir.BranchPads src R.forms rs hok TA (handOk_forms src R TA))
+    (mp : MaskPads (ir.fieldEdges d R.Pk rs (ir.ClaimPads d src R.forms R.Pk)))
+    {fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K} :
+    ∀ i v, maskVal (ir.fieldEdges d R.Pk rs (ir.ClaimPads d src R.forms R.Pk)) mp i = some v →
+      ir.fieldHonestCells a bp mp fv i = v := by
   intro i v hv
   obtain ⟨e, he, -, c, hc, -⟩ := exists_of_maskVal _ mp i v hv
   rcases c with j | o
@@ -753,71 +922,114 @@ theorem fieldHonestCells_maskVal {a : ir.Cell d → (I (ir.domainField d)).K}
     subst hi
     simp only [fieldHonestCells, treeHonestCells, cellVal, treeRootAt, treeBase, hv, Option.getD_some]
 
-/-- **The simulator data of domain `d`'s tree domain** (`RingSwitching.TreeFieldProof.SimData`): the masked
-reduction's simulator (`fieldClaimSim`) and the tree layout's Ligero hiding data. -/
-def fieldSimData : (ir.fieldDomain src R).SimData where
-  maskedReduction := ir.fieldClaimSim src R.rs
-  ligero := (ir.fieldTreeOf src R).layoutHiding R.numbers (ir.fieldMaskedReduction src R.rs)
-    (routes_path _ 0 _ _ _ _ (readsOnly_fieldMaskedReduction src R.rs))
+/-- **The kits' honest masks** of domain `d`'s tree at the realized edges `rs`
+(`PEdge.maskHonest`). -/
+abbrev masksOn :=
+  maskHonest (ir.spareCell d R.Pk rs (ir.ClaimPads d src R.forms R.Pk)) 0
+    (ir.fieldEdges d R.Pk rs (ir.ClaimPads d src R.forms R.Pk)) (ir.claimCount (d := d) (Pk := R.Pk))
+    (claimReads rs)
+
+/-- **The honest run's pads split** into the masked reduction's and the masks' (`PEdge.splitPads`). -/
+noncomputable abbrev splitOn
+    (π : ((treeOn src R rs hok).path.honestRun
+      (routes_path _ 0 _ _ _ _ (readsOnly_fieldMaskedReduction src R.forms rs))
+      (fieldClaimHonest src R TA rs hok) (masksOn src R rs)
+      (fun _ a _ => ir.fieldHonestLog src R.forms rs a)
+      (fieldClaimHonest_val_word src R TA rs hok)).Pads) :=
+  splitPads (ir.spareCell d R.Pk rs (ir.ClaimPads d src R.forms R.Pk)) 0
+    (ir.fieldEdges d R.Pk rs (ir.ClaimPads d src R.forms R.Pk)) (ir.claimCount (d := d) (Pk := R.Pk))
+    (claimReads rs)
+    (routes_path _ 0 _ _ _ _ (readsOnly_fieldMaskedReduction src R.forms rs))
+    (fieldClaimHonest src R TA rs hok) (fun _ a _ => ir.fieldHonestLog src R.forms rs a)
+    (fieldClaimHonest_val_word src R TA rs hok) π
+
+/-- **The honest committed cells of domain `d`** at the realized edges `rs`, the honest run's
+pads `π` and the Frobenius response's cells' values `fv` (`fieldHonestCells` at `splitOn`). -/
+noncomputable def honestCellsOn
+    (fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K)
+    (a : ir.Cell d → (I (ir.domainField d)).K)
+    (π : ((treeOn src R rs hok).path.honestRun
+      (routes_path _ 0 _ _ _ _ (readsOnly_fieldMaskedReduction src R.forms rs))
+      (fieldClaimHonest src R TA rs hok) (masksOn src R rs)
+      (fun _ a _ => ir.fieldHonestLog src R.forms rs a)
+      (fieldClaimHonest_val_word src R TA rs hok)).Pads) :
+    ir.FCell src R.forms R.Pk rs → (I (ir.domainField d)).K :=
+  ir.fieldHonestCells a (listBranchPads src R TA rs hok (splitOn src R TA rs hok π).1)
+    (splitOn src R TA rs hok π).2 fv
+
+/-- **The honest committed cells commit the honest run** on the honest domain, at any values of
+the Frobenius response's cells: every branch (`branch_commits`), the rows
+(`fieldHonestCells_place`), the words (`honestView_word`) and the masks
+(`PEdge.maskCommits_of_maskVal`). -/
+theorem commits_honestCellsOn
+    (fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K)
+    (p : ir.DomainPub I) (a : ir.Cell d → (I (ir.domainField d)).K) π
+    (h : ir.HonestDom d p a) :
+    ((treeOn src R rs hok).path.honestRun
+      (routes_path _ 0 _ _ _ _ (readsOnly_fieldMaskedReduction src R.forms rs))
+      (fieldClaimHonest src R TA rs hok) (masksOn src R rs)
+      (fun _ a _ => ir.fieldHonestLog src R.forms rs a)
+      (fieldClaimHonest_val_word src R TA rs hok)).Commits p a π
+        (honestCellsOn src R TA rs hok fv a π) := by
+  have hbase := h.1.base
+  set sp := splitOn src R TA rs hok π with hsp
+  refine (commits_honestRun_iff _ 0 _ _ _ _ _ _ _ p a π _).2 ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
+  · refine (FieldProof.MaskedReduction.Honest.commits_ofList_iff _ _ (List.nodup_finRange _) p a
+      _ _).2 fun b _ => ?_
+    have hc := branch_commits hok TA (handOk_forms src R TA) p hbase
+      (listBranchPads src R TA rs hok sp.1) sp.2 fv (ir.branchEquiv d R.Pk b)
+    rw [padsOfIdx_branch] at hc
+    exact hc
+  · exact ⟨(fieldHonestCells_place hbase _ _).1.trans (treeCells_fieldHonestLog hok hbase),
+      (fieldHonestCells_place hbase _ _).2⟩
+  · intro z hz
+    exact honestView_word (Pads := ir.ClaimPads d src R.forms R.Pk) hok.tree hok.place hbase _ 0
+        _ 0 _ 0 _ _ z hz
+  · exact maskCommits_of_maskVal _ _ (maskCellsDistinct_fieldEdges rs) _
+      (fieldHonestCells_maskVal src R TA rs hok _ _)
+
+end On
+
+variable (hF : frobB R.forms.commitment R.Pk.p = false)
+
+/-- **The simulator data of domain `d`'s tree domain** (`RingSwitching.TreeFieldProof.SimData`): the
+masked reduction's simulator (`fieldClaimSim`) and the opening test's simulator at the domain's
+numbers (`OpeningNumbers.sim`). -/
+def fieldSimData : (ir.fieldDomain src R hF).SimData where
+  maskedReduction := ir.fieldClaimSim src R.forms R.rs
+  opening := R.numbers.sim _ _ _ _ _ _ (R.treeFree src hF)
 
 /-- **The simulator data of domain `d`'s circuit proof** (`RingSwitching.TreeFieldProof.sim` at
 `fieldSimData`). -/
-def fieldSim : (ir.fieldProof src R).proof.Sim :=
-  (ir.fieldDomain src R).sim (ir.fieldRelation src R) (fieldSimData src R)
+def fieldSim : (ir.fieldProof src R hF).proof.Sim :=
+  (ir.fieldDomain src R hF).sim (ir.fieldRelation src R hF) (fieldSimData src R hF)
 
-/-- **The honest data of domain `d`'s tree domain** (`RingSwitching.TreeFieldProof.HonestData`) on the honest domain
-(`HonestDom`): the honest masked reduction (`fieldClaimHonest`), the kits' honest masks
-(`PEdge.maskHonest`), the honest logical assignment as the words' values (`fieldHonestLog`), the tree
-layout's Ligero honest prover, and the honest committed cells (`fieldHonestCells`) at the masked reduction's
-and the masks' pads (`PEdge.splitPads`): they commit every branch (`branch_commits`), the rows
-(`fieldHonestCells_place`), the words (`honestView_word`) and the masks
-(`PEdge.maskCommits_of_maskVal`), and their prefix cells lie in `S0`. -/
+/-- **The honest data of domain `d`'s tree domain** (`RingSwitching.TreeFieldProof.HonestData`) on
+the honest domain (`HonestDom`): the honest masked reduction (`fieldClaimHonest`), the kits' honest
+masks (`masksOn`), the honest logical assignment as the words' values (`fieldHonestLog`), and the
+honest committed cells (`honestCellsOn`, no Frobenius cell at the forms the check admits), which
+commit the honest run (`commits_honestCellsOn`). -/
 noncomputable def fieldHonestData :
-    (ir.fieldDomain src R).HonestData (ir.fieldRelation src R) (fieldSimData src R)
+    (ir.fieldDomain src R hF).HonestData (ir.fieldRelation src R hF) (fieldSimData src R hF)
       (ir.Cell d → (I (ir.domainField d)).K) (ir.HonestDom d) where
-  maskedReduction := fieldClaimHonest src R TA
-  masks := maskHonest (ir.spareCell d R.Pk R.rs (ir.ClaimPads d src R.Pk)) 0
-    (ir.fieldEdges d R.Pk R.rs (ir.ClaimPads d src R.Pk)) (ir.claimCount (d := d) (Pk := R.Pk))
-        (claimReads R.rs)
-  val _ a _ := ir.fieldHonestLog src R.rs a
-  val_word := fieldClaimHonest_val_word src R TA
-  cells a π :=
-    ir.fieldHonestCells a
-      (listBranchPads src R TA (splitPads (ir.spareCell d R.Pk R.rs (ir.ClaimPads d src R.Pk)) 0
-        (ir.fieldEdges d R.Pk R.rs (ir.ClaimPads d src R.Pk)) (ir.claimCount (d := d) (Pk := R.Pk))
-        (claimReads R.rs)
-        (routes_path _ 0 _ _ _ _ (readsOnly_fieldMaskedReduction src R.rs)) (fieldClaimHonest src R TA) (fun _ a _ => ir.fieldHonestLog src R.rs a)
-        (fieldClaimHonest_val_word src R TA) π).1)
-      (splitPads (ir.spareCell d R.Pk R.rs (ir.ClaimPads d src R.Pk)) 0
-        (ir.fieldEdges d R.Pk R.rs (ir.ClaimPads d src R.Pk)) (ir.claimCount (d := d) (Pk := R.Pk))
-        (claimReads R.rs)
-        (routes_path _ 0 _ _ _ _ (readsOnly_fieldMaskedReduction src R.rs)) (fieldClaimHonest src R TA) (fun _ a _ => ir.fieldHonestLog src R.rs a)
-        (fieldClaimHonest_val_word src R TA) π).2
-  commits p a π h := by
-    have hok := R.claimOk
-    have hbase := h.1.base
-    set sp := splitPads (ir.spareCell d R.Pk R.rs (ir.ClaimPads d src R.Pk)) 0
-      (ir.fieldEdges d R.Pk R.rs (ir.ClaimPads d src R.Pk)) (ir.claimCount (d := d) (Pk := R.Pk))
-        (claimReads R.rs)
-      (routes_path _ 0 _ _ _ _ (readsOnly_fieldMaskedReduction src R.rs)) (fieldClaimHonest src R TA) (fun _ a _ => ir.fieldHonestLog src R.rs a)
-      (fieldClaimHonest_val_word src R TA) π with hsp
-    refine (commits_honestRun_iff _ 0 _ _ _ _ _ _ _ p a π _).2 ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
-    · refine (FieldProof.MaskedReduction.Honest.commits_ofList_iff _ _ (List.nodup_finRange _) p a _ _).2 fun b _ => ?_
-      have hc := branch_commits hok TA p hbase (listBranchPads src R TA sp.1) sp.2
-        (ir.branchEquiv d R.Pk b)
-      rw [padsOfIdx_branch] at hc
-      exact hc
-    · exact ⟨(fieldHonestCells_place hbase _ _).1.trans (treeCells_fieldHonestLog hok hbase),
-        (fieldHonestCells_place hbase _ _).2⟩
-    · intro z hz
-      exact honestView_word (Pads := ir.ClaimPads d src R.Pk) hok.tree hok.place hbase _ 0 _ 0 _ 0 _ _ z hz
-    · exact maskCommits_of_maskVal _ _ (maskCellsDistinct_fieldEdges R.rs) _
-        (fieldHonestCells_maskVal src R TA _ _)
+  maskedReduction := fieldClaimHonest src R TA R.rs R.claimOk
+  masks := masksOn src R R.rs
+  val _ a _ := ir.fieldHonestLog src R.forms R.rs a
+  val_word := fieldClaimHonest_val_word src R TA R.rs R.claimOk
+  cells := honestCellsOn src R TA R.rs R.claimOk fun _ => 0
+  commits p a π h := commits_honestCellsOn src R TA R.rs R.claimOk _ p a π h
+
+/-- **The opening test's honest prover for domain `d`'s honest data**: the honest prover at the
+domain's numbers (`OpeningNumbers.honest`), for which the honest committed cells are admissible,
+their prefix cells in `S0` (`OpeningNumbers.admissible`). -/
+noncomputable def fieldHonestOpening : (fieldHonestData src R TA hF).Opening where
+  cpHonest := R.numbers.honest _ _ _ _ _ _ (R.treeFree src hF)
   admissible p a π h := by
-    refine TreeSpec.admissible_layoutDomain _ _ _ _ fun j => ?_
-    change ir.fieldHonestCells a _ _ (.inl j) ∈ R.Pk.S0
+    refine R.numbers.admissible (R.treeFree src hF) fun j => ?_
+    dsimp only [fieldHonestData]
+    change ir.fieldHonestCells a _ _ _ (.inl j) ∈ R.Pk.S0
     simp only [fieldHonestCells, treeHonestCells, cellVal, treeRootAt, treeBase]
-    cases hv : maskVal (ir.fieldEdges d R.Pk R.rs (ir.ClaimPads d src R.Pk)) _ (.inl j) with
+    cases hv : maskVal (ir.fieldEdges d R.Pk R.rs (ir.ClaimPads d src R.forms R.Pk)) _ (.inl j) with
     | none => exact R.Pk.S0.zero_mem
     | some v =>
       obtain ⟨e, he, πe, c, hc, rfl⟩ := exists_of_maskVal (h := hv) ..
@@ -826,6 +1038,26 @@ noncomputable def fieldHonestData :
       · obtain ⟨o', ho'⟩ := fieldEdges_maskOwn he o
         exact absurd (hc.symm.trans ho') (by simp)
 
+/-- **The honest prover of domain `d`'s circuit proof** at the realized edges `rs` and the closed
+domain `C` (`GordieHowe.DomainProof.Honest`), at an honest predicate `hpred` giving the domain's
+predicate (`hh`): the cells with filler `0` as the honest input (`zeroFiller`,
+`holds_zeroFiller`), the closed domain's honest prover at the honest data `Hd`. -/
+noncomputable def fieldHonestOn (rs : List (REdge (I (ir.domainField d)) R.Pk)) (hok : ir.ClaimOk rs)
+    {closed : FieldProof.MaskedRowReduction (I (ir.domainField d)).K
+      (ir.FCell src R.forms R.Pk rs) (ir.DomainPub I)
+      (ir.FCell src R.forms R.Pk rs → (I (ir.domainField d)).K) id}
+    (C : RingSwitching.ClosedDomain (I (ir.domainField d)).K (ir.FCell src R.forms R.Pk rs)
+      (ir.DomainPub I) closed) {SD : C.SimData}
+    (Hd : C.HonestData SD (ir.Cell d → (I (ir.domainField d)).K) (ir.HonestDom d))
+    {hpred : (ir.layout I).Constraint (ir.Valuation I) (ir.domainOf I d).Cells}
+    (hh : ∀ x a r, hpred x a r → (ir.domainOf I d).Holds x a r) :
+    (fieldProofOn src R rs hok C).Honest hpred (C.sim (fieldRelationOn src R rs hok C) SD) where
+  In := ir.Cell d → (I (ir.domainField d)).K
+  dom p a := ir.HonestDom d p a
+  encode := zeroFiller
+  dom_of x a r h := ⟨holds_zeroFiller (hh x a r h), fillerZero_zeroFiller a⟩
+  circuit := C.honest (fieldRelationOn src R rs hok C) Hd
+
 /-- **The honest prover of domain `d`'s circuit proof** (`GordieHowe.DomainProof.Honest`) at an
 honest predicate `hpred` giving the domain's predicate (`hh`): the cells with filler `0` as the
 honest input (`zeroFiller`, `holds_zeroFiller`), the tree domain's honest prover at the honest data
@@ -833,12 +1065,10 @@ honest input (`zeroFiller`, `holds_zeroFiller`), the tree domain's honest prover
 proof system proved from the GKR certificates). -/
 noncomputable def fieldHonest {hpred : (ir.layout I).Constraint (ir.Valuation I) (ir.domainOf I d).Cells}
     (hh : ∀ x a r, hpred x a r → (ir.domainOf I d).Holds x a r) :
-    (ir.fieldProof src R).Honest hpred (fieldSim src R) where
-  In := ir.Cell d → (I (ir.domainField d)).K
-  dom p a := ir.HonestDom d p a
-  encode := zeroFiller
-  dom_of x a r h := ⟨holds_zeroFiller (hh x a r h), fillerZero_zeroFiller a⟩
-  circuit := (ir.fieldDomain src R).honest (fieldHonestData src R TA)
+    (ir.fieldProof src R hF).Honest hpred (fieldSim src R hF) :=
+  fieldHonestOn src R R.rs R.claimOk (ir.fieldDomain src R hF).toClosed
+    (RingSwitching.TreeFieldProof.HonestData.toClosed _ (fieldHonestData src R TA hF)
+      (fieldHonestOpening src R TA hF)) hh
 
 end Proof
 

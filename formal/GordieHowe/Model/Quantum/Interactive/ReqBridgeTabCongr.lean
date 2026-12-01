@@ -145,7 +145,7 @@ def tabPOf (u : A.OuterTab Req₂ Resp₂) :
 
 /-- **The swap of the table register between `t` and `t'`** on the workspace of the
 trace-preserving form. -/
-noncomputable def tabWOf (u : A.OuterTab Req₂ Resp₂) : Equiv.Perm (A.absorbTab F u).toTPKindAlg.W :=
+def tabWOf (u : A.OuterTab Req₂ Resp₂) : Equiv.Perm (A.absorbTab F u).toTPKindAlg.W :=
   Equiv.prodCongr (Equiv.prodCongr (Equiv.refl (A.AbsW (Resp' := Resp₁)))
     (Equiv.swap t t')) (Equiv.refl (Fin (A.budget + 2)))
 

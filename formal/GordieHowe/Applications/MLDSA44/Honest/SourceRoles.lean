@@ -5,6 +5,8 @@ module
 
 public import GordieHowe.Language.RealizedProgram.SourceRoles
 public import GordieHowe.Language.RealizedProgram.Semantics
+public import GordieHowe.Language.RealizedProgram.Names
+public import GordieHowe.Applications.MLDSA44.Honest.SourceSlots
 
 public section
 
@@ -13,24 +15,31 @@ namespace GordieHowe.MLDSA44
 open RealizedProgram
 
 /-- **The computational components of an ML-DSA hash witness.**
-Round words are indexed by permutation, round and word coordinate, independently of program IDs. -/
+Round words are indexed by permutation, round and word coordinate, independently of program IDs;
+the program's word slots of the rounds (`roundSlots`, a grid of the source-role table's slots,
+row = permutation) say which slot reads which round. -/
 structure HashSourceValues (K : Type) where
   buffer : Nat → K
   flags : Nat → K
   w1 : Nat → K
   mu : Nat → K
   rounds : Nat → Nat → Nat → K
+  /-- The rounds' word slots (`MldsaNRoleSlots.hashRoundSlots`). -/
+  roundSlots : IdGrid .roleSlot
 
-/-- **Interpret hash-role slots.** Bit slots zero and one are the message buffer and flags;
-word slots zero and one are `w1` and `mu`. Subsequent word slots enumerate the 24 rounds of each
-permutation. Other tags and bit slots contribute zero. -/
+/-- **Interpret hash-role slots.** The fixed bit slots (`HashSlot.buffer`, `HashSlot.flags`) are
+the message buffer and flags; the fixed word slots (`HashSlot.w1`, `HashSlot.mu`) are `w1` and `mu`.
+Any other word slot reads the round whose slot it is (`IdGrid.owner?` of `roundSlots`). Other tags
+and bit slots contribute zero. -/
 @[expose] def HashSourceValues.meaning {K : Type} [Zero K] (s : HashSourceValues K) :
     SourceRole → Nat → Nat → K
-  | .hashBit, 0, j => s.buffer j
-  | .hashBit, 1, j => s.flags j
-  | .hashWord, 0, j => s.w1 j
-  | .hashWord, 1, j => s.mu j
-  | .hashWord, slot + 2, j => s.rounds (slot / 24) (slot % 24) j
+  | .hashBit, HashSlot.buffer, j => s.buffer j
+  | .hashBit, HashSlot.flags, j => s.flags j
+  | .hashWord, HashSlot.w1, j => s.w1 j
+  | .hashWord, HashSlot.mu, j => s.mu j
+  | .hashWord, slot, j => match s.roundSlots.owner? slot with
+    | some (p, t) => s.rounds p t j
+    | none => 0
   | _, _, _ => 0
 
 /-- **Read hash witness values through an already constructed source classifier.**
@@ -55,13 +64,13 @@ theorem HashSourceValues.valuation_of_none {program : RealizedProgram} {I : Inte
     s.valuation (program := program) classifier v j = 0 := by
   simp only [valuation, h]
 
-/-- **The round-word slot reads the declared permutation and round.** -/
+/-- **A round's word slot reads the round**: a slot other than `w1`'s and `mu`'s that
+`roundSlots` assigns to round `t` of permutation `p`. -/
 theorem HashSourceValues.meaning_round {K : Type} [Zero K] (s : HashSourceValues K)
-    (p t j : Nat) (ht : t < 24) :
-    s.meaning .hashWord (2 + 24 * p + t) j = s.rounds p t j := by
-  have hs : 2 + 24 * p + t = (24 * p + t) + 2 := by omega
-  rw [hs]
-  simp only [meaning]
-  congr 1 <;> omega
+    {slot p t : Nat} (j : Nat) (hw1 : slot ≠ HashSlot.w1) (hmu : slot ≠ HashSlot.mu)
+    (h : s.roundSlots.owner? slot = some (p, t)) :
+    s.meaning .hashWord slot j = s.rounds p t j := by
+  unfold meaning
+  split <;> simp_all [HashSlot.w1, HashSlot.mu]
 
 end GordieHowe.MLDSA44

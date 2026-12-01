@@ -44,6 +44,30 @@ bool prove_verify(const T &t, const typename T::Sys::Compiled &c,
   }
 }
 
+// Whether the verifier rejects the proof of a prover that changes its
+// values by TAMPER and runs without its own type checks
+// (ProveOptions::tamper_unchecked), so that a Bit that is no bit reaches
+// the commitment. False when the prover forms no proof.
+template <class T>
+bool verifier_rejects(const T &t, const typename T::Sys::Compiled &c,
+                      const std::vector<uint64_t> &v,
+                      std::function<void(size_t, typename T::Value &)> tamper) {
+  auto prep = c.prepare(typename T::Sys::Assignment{});
+  typename T::Sys::ProveOptions opt;
+  opt.tamper = std::move(tamper);
+  opt.tamper_unchecked = true;
+  opt.require_satisfied = false;
+  SecureRandomEngine rng;
+  std::vector<uint8_t> proof;
+  try {
+    proof = prep.prove(t.witness(v), rng, opt);
+  } catch (const std::runtime_error &e) {
+    std::printf("VERIFIER_REJECTS_NO_PROOF %s\n", e.what());
+    return false;
+  }
+  return !prep.verify(proof);
+}
+
 TYPED_TEST(CrossingTest, HonestAndRejected) {
   using T = CrossingSystem<TypeParam>;
   using Value = typename T::Value;
@@ -115,6 +139,22 @@ TYPED_TEST(CrossingTest, HonestAndRejected) {
           b.at(2 * kW + 1) = af.zero();
         },
         true));
+    // The same bits from a prover without its own type checks: the proof
+    // exists and the verifier rejects it (A's Boolean checks, in the
+    // circuit and in the batch). Integer 2 with bit 1 set and bit 0 clear
+    // keeps its value, so the integer relation in A holds.
+    {
+      auto w = v;
+      w[2] = 2;
+      EXPECT_TRUE(verifier_rejects<T>(
+          t, *c, w, [&af, bits](size_t at, Value &x) {
+            if (at != bits) return;
+            auto &b = std::get<AV>(x);
+            b.at(2 * kW + 0) = af.of_scalar(2);
+            b.at(2 * kW + 1) = af.zero();
+          }));
+      EXPECT_FALSE(verifier_rejects<T>(t, *c, w, [](size_t, Value &) {}));
+    }
   }
 }
 

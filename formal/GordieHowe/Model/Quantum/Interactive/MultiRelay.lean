@@ -343,7 +343,7 @@ variable [Nonempty X] [Nonempty Y]
 /-- **The dilated trace-preserving form has a budget of `budget` query slots**: the invariant of
 `dilBudget`, where a branch may also have ended; an ended branch requests, so it makes no query
 of its own. -/
-noncomputable def dilTPBudget : ((A.toTPKindAlg true).unitOut.dilate ()).Budget A.budget where
+def dilTPBudget : ((A.toTPKindAlg true).unitOut.dilate ()).Budget A.budget where
   inv k c := {w | MixedAlg.Clean (k + 1) w.2.2 ∧ (w.2.1 = true ∨ (w.1.2 = A.ended ∨
     (A.wcnt w.1 = c + (if A.kind w.1.1 then 0 else 1) ∧ A.wcnt w.1 ≤ A.budget)))}
   init hm := by
@@ -587,7 +587,7 @@ omit [Inhabited X] in
 built in steps: one instance search for it exceeds the default size limit of instance search. The
 adversary's instance (`instFintypeRelayDW`) is this one at its shape, so the adversary and its shape
 (`AlgShape.relayAdvS`) read the same instance. -/
-noncomputable instance _root_.GordieHowe.Quantum.AlgShape.instFintypeRelayDWS
+instance _root_.GordieHowe.Quantum.AlgShape.instFintypeRelayDWS
     (s : AlgShape X Y Req Resp) : Fintype s.tpKindS.DW :=
   haveI : Fintype (GameReg s.tpKindS.W s.width X Y Req Resp s.slots × Bool) := inferInstance
   haveI : Fintype (MixedAlg.Anc (GameReg s.tpKindS.W s.width X Y Req Resp s.slots × Bool)
@@ -597,7 +597,7 @@ noncomputable instance _root_.GordieHowe.Quantum.AlgShape.instFintypeRelayDWS
 omit [Inhabited X] in
 /-- The workspace the relay is built over, at a shape (the dilated workspace with the post flag), is
 finite (`AlgShape.instFintypeRelayDWS`). -/
-noncomputable instance _root_.GordieHowe.Quantum.AlgShape.instFintypeRelayBaseS
+instance _root_.GordieHowe.Quantum.AlgShape.instFintypeRelayBaseS
     (s : AlgShape X Y Req Resp) : Fintype (s.tpKindS.DW × Bool) :=
   haveI := s.instFintypeRelayDWS
   inferInstance
@@ -616,13 +616,13 @@ noncomputable instance _root_.GordieHowe.Quantum.AlgShape.instDecidableEqRelayBa
 omit [Inhabited X] in
 /-- The workspace the relay is built over is finite (`AlgShape.instFintypeRelayBaseS` at `A`'s
 shape). -/
-noncomputable instance instFintypeRelayBase : Fintype ((A.toTPKindAlg true).unitOut.DW × Bool) :=
+instance instFintypeRelayBase : Fintype ((A.toTPKindAlg true).unitOut.DW × Bool) :=
   A.toShape.instFintypeRelayBaseS
 
 omit [Inhabited X] in
 /-- The dilated workspace of the trace-preserving form is finite (`AlgShape.instFintypeRelayDWS`
 at `A`'s shape). -/
-noncomputable instance instFintypeRelayDW : Fintype (A.toTPKindAlg true).unitOut.DW :=
+instance instFintypeRelayDW : Fintype (A.toTPKindAlg true).unitOut.DW :=
   A.toShape.instFintypeRelayDWS
 
 omit [Inhabited X] in
@@ -700,9 +700,10 @@ the registers of the dilated trace-preserving form with the post flag, of width 
 relayed distinguisher as an adversary with run-time kinds (`Distinguisher.toAdaptive`, width `1`,
 budget `relayBudget`), completed to abort over-budget calls (`abortAlg`).
 
-Running time: that of `relayD` (`Distinguisher.relay`), with the query counter of
-`Distinguisher.toAdaptive` and the abort on an over-budget call. This running time is argued
-here, not proved in Lean. -/
+Running time: that of `relayD` (`Distinguisher.relay`, its paragraph), with the query counter of
+`Distinguisher.toAdaptive` and the abort on an over-budget call. Its query count,
+`width · (budget + post) + Q · qR + Q · qP`, is proved by `relayAdv_queries`. The local
+computation is argued here, not proved in Lean. -/
 noncomputable def relayAdv (out' : A.RelayWS F → O') :
     AdaptiveIAlg (shA.relayAdvS (Req' := Req') (Resp' := Resp') Ys F.K F.qR F.qP F.qS Q) O' :=
   ((A.relayD F Q).toAdaptive Nat.one_pos (A.relayBudget F Q) out').abortAlg
@@ -1008,7 +1009,12 @@ variable {X Y Req Resp O Req' Resp' : Type} [Fintype X] [DecidableEq X] [Fintype
 /-- **The relayed adversary of a `t`-query adversary** (the class `def:adversary`): the relay
 (`AdaptiveIAlg.relayAdv`) of each of its algorithms, answering `Q` requests by the programs `F`,
 outputting the adversary's output. It makes at most `t + Q · qR + Q · qP` queries on every
-branch. -/
+branch.
+
+Running time: at each auxiliary value that of `AdaptiveIAlg.relayAdv` of `𝒜`'s algorithm (its
+paragraph): `𝒜`'s steps with each of its `Q` answered requests relayed by the programs `F`, at most
+`t + Q · F.qR + Q · F.qP` queries. The bound `t + Q * F.qR + Q * F.qP` is the result type's. The
+local computation is argued here, not proved in Lean. -/
 noncomputable def relay (𝒜 : QueryBoundedAdversary X Y Req Resp O t)
     (F : MultiRelay X Y Req Resp Req' Resp' Xs Ys) (Q : ℕ) :
     QueryBoundedAdversary X Y Req' Resp' O (t + Q * F.qR + Q * F.qP) where
@@ -1084,7 +1090,12 @@ variable {X Y Req Resp O Req' Resp' In : Type} [Fintype X] [DecidableEq X] [Fint
 /-- **The relayed game adversary**: on each start input `inp`, the relay
 (`QueryBoundedAdversary.relay`) of `A inp` by the programs `F inp`, answering `Q` requests, each
 with at most `qR` oracle queries and `qP` pad sub-slots. It makes at most `t + Q · qR + Q · qP`
-queries on every branch. -/
+queries on every branch.
+
+Running time: on each start input that of `QueryBoundedAdversary.relay` of `A inp` by `F inp` (its
+paragraph), answering `Q` requests: at most `t + Q · qR + Q · qP` queries. The bound `t + Q * qR + Q
+* qP` is the result type's (`GameAdversary`). The local computation is argued here, not proved in
+Lean. -/
 noncomputable def relay (A : GameAdversary X Y Req Resp In O t)
     (F : In → MultiRelay X Y Req Resp Req' Resp' Xs Ys) (qR : ℕ)
     (hF : ∀ inp, (F inp).qR ≤ qR) (qP : ℕ) (hP : ∀ inp, (F inp).qP ≤ qP) (Q : ℕ) :

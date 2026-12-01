@@ -19,13 +19,12 @@ domain `A`'s `algVal`), the source predicates and node types at the source envir
 (`source_sat`, `source_crossBits`) and the execution (`sourceExecution`) at the program's honest
 roles (`GordieHowe.RealizedProgram.HonestRoles`), from which
 `GordieHowe.RealizedProgram.HonestStrategy.ofCompletionReady` builds the honest strategy. Generic in the program
-(`FalconHonestFull`: the crossing's operands, the predicates' and the committed cells' classes,
-decided per program) and the fields.
+(`FalconHonestFull`: the crossing's operands, the realization's predicates and the committed cells'
+classes, decided per program) and the fields.
 -/
 
 namespace GordieHowe.Falcon512.Native
 
-open Generated.Falcon512.Native.ROMParams.Program hiding program
 open GordieHowe.Bits RealizedProgram
 open Norm (FalconNorm FalconNormHonest NormIn)
 
@@ -65,21 +64,17 @@ def HonestIn.ofRel (pk : _root_.Falcon.PublicKey _root_.Falcon.Concrete.params51
 
 set_option linter.unusedSectionVars false
 
-variable {program : RealizedProgram} [FalconACore program] [Norm.FalconNorm program] [Norm.FalconNormHonest program] [FalconAHonest program] {FH FA : FieldInterp} [HField FH]
-  [AField FA] [FalconHBase program]
+variable {program : RealizedProgram} [N : FalconNNames program] [FalconNNamesFacts program]
+  [FalconACore program] [Norm.FalconNorm program] [Norm.FalconNormHonest program]
+  [FalconAHonest program] {FH FA : FieldInterp} [HField FH] [AField FA] [FalconHBase program]
 
 set_option hygiene false in
 local notation "interp" => falconInterpOf FH FA
-
-set_option hygiene false in
-local notation "vS" => FalconNormHonest.vS program
 
 variable (program FH FA) in
 /-- **The honest relation**: the statement is the input's key's (`stmtOf`). -/
 def relH : Set (program.Valuation interp × HonestIn) :=
   {p | p.1 = stmtOf p.2.y.pk}
-
-instance (v : ℕ) : Decidable (IsHashValue v) := by unfold IsHashValue; infer_instance
 
 variable [FalconHHonest program] [FalconHSelHonest program] [FalconHConsts program FH]
   [FalconSelField program FH FA]
@@ -92,28 +87,28 @@ Running time: computing these values takes eleven Keccak-f permutations, one neg
 constant number of digit operations per coefficient. This running time is argued here, not proved in
 Lean. -/
 -- spec-side
-noncomputable def honestVal (i : HonestIn) (v j : ℕ) : (interp (program.valueField v)).K :=
-  if IsHashValue v then hashVal i.y v j
-  else if v ∈ [588, 590, 591] then selVal program FH FA i.y v j
+def honestVal (i : HonestIn) (v j : ℕ) : (interp (program.valueField v)).K :=
+  if IsHashValue (program := program) v then hashVal i.y v j
+  else if v ∈ SelCells program then selVal program FH FA i.y v j
   else if v ∈ NormValues program then algVal program i.y v j
   else 0
 
-/-- **The selection's and the norm's values are none of the hash's.** -/
-class FalconHValues (program : RealizedProgram) [FalconACore program] [Norm.FalconNorm program] [Norm.FalconNormHonest program] [FalconAHonest program] : Prop where
-  not_hash_sel : ∀ v ∈ [588, 590, 591], ¬ IsHashValue v
-  not_hash_norm : ∀ v ∈ NormValues program, ¬ IsHashValue v ∧ v ∉ [588, 590, 591]
+/-- **The norm's values are none of the hash's and none of the selection's.** -/
+class FalconHValues (program : RealizedProgram) [N : FalconNNames program] : Prop where
+  not_hash_norm : ∀ v ∈ NormValues program, ¬ IsHashValue (program := program) v ∧
+    v ∉ SelCells program
 
 variable [FalconHValues program]
 
-theorem honestVal_hash (i : HonestIn) : ∀ v, IsHashValue v →
+theorem honestVal_hash (i : HonestIn) : ∀ v, IsHashValue (program := program) v →
     honestVal program FH FA i v = hashVal i.y v :=
   fun v hv => funext fun j => by unfold honestVal; rw [if_pos hv]
 
-theorem honestVal_sel (i : HonestIn) : ∀ v ∈ [588, 590, 591],
+theorem honestVal_sel (i : HonestIn) : ∀ v ∈ SelCells program,
     honestVal program FH FA i v = selVal program FH FA i.y v :=
   fun v hv => funext fun j => by
     unfold honestVal
-    rw [if_neg (FalconHValues.not_hash_sel (program := program) v hv), if_pos hv]
+    rw [if_neg (FalconHNamesFacts.selCells_notHash (program := program) v hv), if_pos hv]
 
 theorem honestVal_norm (i : HonestIn) : ∀ v ∈ NormValues program,
     honestVal program FH FA i v = algVal program i.y v :=
@@ -126,46 +121,35 @@ theorem honestVal_norm (i : HonestIn) : ∀ v ∈ NormValues program,
 /-! ## The program facts -/
 
 variable (program) in
-/-- **The source predicates of domain `A` and the crossing**, with the field-form signature
-equation's row: the selection's four, the norm's, the signature's, the encoding's, the crossing's
-type check, the norm's carries' check, the parity, the digit ranges, `mac.equal`. -/
-def aPreds : List ℕ :=
-  [270, 271, 272, 273, FalconNorm.p0 program, FalconNorm.p0 program + 1, FalconNorm.p0 program + 2,
-    FalconNorm.p0 program + 3, FalconNorm.p0 program + 4, FalconNorm.p0 program + 5,
-    FalconNorm.p0 program + 6, FalconNorm.p0 program + 7, FalconNorm.p0 program + 8,
-    FalconNorm.p0 program + 9,
-    FalconAHonest.pSigE program,
-    FalconAHonest.pCA program, FalconNorm.pDc program, FalconNorm.pEncB program,
-    FalconNorm.pRange program, FalconNorm.pRange program + 1, FalconNorm.pRange program + 2,
-    FalconNorm.pRange program + 3, FalconNorm.pRange program + 4, FalconNorm.pRange program + 5,
-    FalconNorm.pHigh program, FalconNorm.pSlack program, FalconAAlg.pSig program,
-    FalconAHonest.pMac program]
-
-variable (program) in
-/-- **The program facts of the honest strategy** (each program instantiates them by `decide`): the
-statement bound `hhat < q`, the operands of every cross-field `equal` (`x_H = 589`, `y_A = 594`),
-the covering of the source predicates and the field-form row (`src_cover`) and the committed
-source cells' classes. The program-wide facts every honest strategy reads are the honest roles
+/-- **The program facts of the honest strategy** (each program instantiates them from its generated
+facts): the statement bound `hhat < q`, the operands of every cross-field `equal` (the selection's
+raw view and `c_A`), the realization's predicates (no source predicates, and no field-form row but
+the signature equation's), one draw of the selection, and the committed source cells' classes. The
+program-wide facts every honest strategy reads are the honest roles
 (`RealizedProgram.HonestRoles`). -/
 class FalconHonestFull (PN : outParam (ℕ → List String)) where
-  /-- The program's one statement bound: the key's entries `hhat` (value `593`) below `q`. -/
-  bounds : program.declaredRanges = [(593, 12289)] := by decide +kernel
-  /-- Every cross-field `equal` crosses the raw view `589` of domain `H` and `c_A` (`594`) of
-  domain `A`. -/
-  crossOperands : program.crossOperandsB 0 (.leaf 589) 1 (.leaf 594) = true
-  /-- Every source predicate and field-form row is the hash's or of `aPreds`. -/
-  src_cover : ∀ q < program.predicates.length,
-    (program.inSource (program.predicate q) = true ∨ program.fieldRowRealB q = true) →
-      q < 270 ∨ q ∈ aPreds program
+  /-- The program's one statement bound: the key's entries `statement.hhat` below `q`. -/
+  bounds : program.declaredRanges = [((N.statementHhat : ℕ), 12289)]
+  /-- Every cross-field `equal` crosses the raw view of domain `H` and `c_A` of domain `A`. -/
+  crossOperands : program.crossOperandsB 0 (.leaf N.selectRaw) 1 (.leaf N.crossingCA) = true
+  /-- The realization's predicates are no source predicates, and none but the signature equation's
+  realized row is a field-form row. -/
+  realPreds : ∀ q ∈ N.realizationPreds.map Id.val, q ≠ N.signatureEquationRealized →
+    program.inSource (program.predicate q) = false ∧ program.fieldRowRealB q = false
+  /-- The program draws the selection's challenge once (the V1 profiles). -/
+  secondDrawPreds_nil : N.secondDrawPreds = []
+  /-- The program's number of predicates. -/
+  predicates_length : program.predicates.length = N.predicateCount
   /-- The statement's one member check: the key below `q`. -/
   checks_list : program.statement.checks = [⟨"hhat", 0, 1024, "falcon_key_canonical", [12289]⟩]
   /-- The committed source cells' classes. -/
   cell_classes : (List.range program.values.length).all (fun v =>
     !program.privCellB v || !decide (program.IsSourceValue v) ||
       (program.valueField v == 0 && (program.value v).node.map (·.name) == some "GF(2^16)" &&
-        (v == 96 || (wordsOwner? v).isSome || v == 588 || v == 590)) ||
+        (v == N.shakeStateWords || (N.wordsOwner? v).isSome || v == N.selectRawWords ||
+          v == N.selectCount)) ||
       (program.valueField v == 0 && (program.value v).node.map (·.name) == some "bit" &&
-        [45, 46, 47, 591].contains v) ||
+        [(N.nonce : ℕ), N.message, N.messageInMessage, N.selectFull].contains v) ||
       (program.valueField v == 1 && (program.value v).node.map (·.name) == some "GF(p^1)" &&
         (NormValues program).contains v)) = true
 
@@ -195,41 +179,43 @@ theorem source_holds (hv : i.y.Valid) (hx : x = stmtOf i.y.pk) {q : ℕ}
   have hsel := honestVal_sel (program := program) (FH := FH) (FA := FA) i
   have hn := honestVal_norm (program := program) (FH := FH) (FA := FA) i
   have hk : keyOf x = some i.y.pk := by rw [hx]; exact keyOf_stmtOf _
-  rcases FalconHonestFull.src_cover (program := program) (PN := PN) q hq hs with h246 | hA
-  · exact shake_holds_honest i.hL hh h246
-  obtain ⟨s1, s2, s3, s4⟩ := select_holds (x := x) (c := c) (π := π) i.hL hv hh hsel
-  have hN := norm_honest (x := x) (c := c) (π := π) hv hn
-  simp only [aPreds, List.mem_cons, List.not_mem_nil, or_false] at hA
-  rcases hA with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · exact s1
-  · exact s2
-  · exact s3
-  · exact s4
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact sig265_honest hv hx hn
-  · exact cABool_honest hn
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact hN _ (by simp)
-  · exact sig284_honest hv hk hn
+  by_cases hE : q = N.signatureEquationRealized
+  · subst hE
+    exact sigE_honest hv hx hn
+  rcases FalconHNamesFacts.preds_cover (program := program) q
+      ((FalconHonestFull.predicates_length (program := program) (PN := PN)) ▸ hq) with
+      hH | hS | rfl | hR | hA | hD
+  · exact shake_holds_honest i.hL hh hH
+  · obtain ⟨s1, s2, s3, s4⟩ := select_holds (x := x) (c := c) (π := π) i.hL hv hh hsel
+    rw [FalconHNamesFacts.selectPreds_eq (program := program)] at hS
+    simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hS
+    rcases hS with rfl | rfl | rfl | rfl
+    · exact s1
+    · exact s2
+    · exact s3
+    · exact s4
   · exact cross_honest hsel hn
+  · obtain ⟨h1, h2⟩ := FalconHonestFull.realPreds (program := program) (PN := PN) q hR hE
+    rcases hs with hs | hs
+    · rw [h1] at hs; cases hs
+    · rw [h2] at hs; cases hs
+  · by_cases hC : q = N.crossingCABoolean
+    · subst hC
+      exact cABool_honest hn
+    by_cases hSig : q = N.signatureEquationSource
+    · subst hSig
+      exact sig_honest hv hk hn
+    have hN := norm_honest (x := x) (c := c) (π := π) hv hn
+    rw [FalconNNamesFacts.aSourcePreds_eq (program := program)] at hA
+    simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hA
+    rcases hA with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    all_goals first
+      | exact absurd rfl hC
+      | exact absurd rfl hSig
+      | exact hN _ (by simp)
+  · rw [FalconHonestFull.secondDrawPreds_nil (program := program) (PN := PN)] at hD
+    simp only [List.map_nil, List.not_mem_nil] at hD
 
 end Holds
 
@@ -241,36 +227,36 @@ section Mac
 variable (i : HonestIn) {x : program.Valuation interp} {c : ∀ k, (program.layout interp).Ch k}
   {π : (program.layout interp).Pads}
 
-/-- **The crossing's operands read bits** at the honest values: the raw view `589` in domain `H`
-and `c_A` (`594`) in domain `A`. -/
+/-- **The crossing's operands read bits** at the honest values: the selection's raw view in domain
+`H` and `c_A` in domain `A`. -/
 theorem cross_bits :
-    (∀ j < program.exprLen (.leaf 589),
+    (∀ j < program.exprLen (.leaf N.selectRaw),
       program.evalWith (program.reader (program.srcEnv interp x (honestVal program FH FA i) c π)) 0
-        (.leaf 589) j = 0 ∨
+        (.leaf N.selectRaw) j = 0 ∨
       program.evalWith (program.reader (program.srcEnv interp x (honestVal program FH FA i) c π)) 0
-        (.leaf 589) j = 1) ∧
-    ∀ j < program.exprLen (.leaf 594),
+        (.leaf N.selectRaw) j = 1) ∧
+    ∀ j < program.exprLen (.leaf N.crossingCA),
       program.evalWith (program.reader (program.srcEnv interp x (honestVal program FH FA i) c π)) 1
-        (.leaf 594) j = 0 ∨
+        (.leaf N.crossingCA) j = 0 ∨
       program.evalWith (program.reader (program.srcEnv interp x (honestVal program FH FA i) c π)) 1
-        (.leaf 594) j = 1 := by
+        (.leaf N.crossingCA) j = 1 := by
   have hsel := honestVal_sel (program := program) (FH := FH) (FA := FA) i
   have hn := honestVal_norm (program := program) (FH := FH) (FA := FA) i
-  have hsz : program.exprLen (.leaf 589) = 8192 := by
+  have hsz : program.exprLen (.leaf N.selectRaw) = 8192 := by
     rw [RealizedProgram.exprLen_leaf]; exact (FalconACore.raw_facts (program := program)).2.1
-  have hszy : program.exprLen (.leaf 594) = 8192 := by
+  have hszy : program.exprLen (.leaf N.crossingCA) = 8192 := by
     rw [RealizedProgram.exprLen_leaf]; exact FalconAHonest.sizes_H (program := program)
   refine ⟨fun j hj => ?_, fun j hj => ?_⟩
   · rw [hsz] at hj
     unfold RealizedProgram.evalWith
     rw [FalconHBase.domainField0 (program := program)]
     rw [raw_honest hsel hj]
-    rcases (show hNat program i.y 594 j = 0 ∨ hNat program i.y 594 j = 1 by
-      have := hNat594_lt (program := program) (y := i.y) j; omega) with h0 | h0 <;> rw [h0] <;> simp
+    rcases (show hNat program i.y N.crossingCA j = 0 ∨ hNat program i.y N.crossingCA j = 1 by
+      have := hNat_cA_lt (program := program) (y := i.y) j; omega) with h0 | h0 <;> rw [h0] <;> simp
   · rw [hszy] at hj
     unfold RealizedProgram.evalWith
     rw [FalconACore.domainField1 (program := program)]
-    exact rdA594_bool hn hj
+    exact rdA_cA_bool hn hj
 
 end Mac
 
@@ -320,8 +306,8 @@ omit hfull in
 /-- The selection's labels lie in `GF(2^16)` of the selection's field. -/
 theorem gf16_mem_gpow (k : ℕ) :
     ((selF (program := program) (FH := FH) (FA := FA)).g ^ k :
-        (interp (SelectShape.field program selShape)).K) ∈
-      (interp (SelectShape.field program selShape)).node "GF(2^16)" :=
+        (interp (SelectShape.field program N.selShape)).K) ∈
+      (interp (SelectShape.field program N.selShape)).node "GF(2^16)" :=
   (HField.node16 (FH := SelField program FH FA) _).2
     (Subring.pow_mem _ (HField.g_mem (FH := SelField program FH FA)) k)
 
@@ -330,8 +316,8 @@ theorem bit_mem {z : (interp 0).K} (hz : z = 0 ∨ z = 1) : z ∈ (interp 0).nod
   (HField.nodeBit (FH := FH) z).2 hz
 
 omit hfull in
-theorem bit_mem_sel {z : (interp (SelectShape.field program selShape)).K} (hz : z = 0 ∨ z = 1) :
-    z ∈ (interp (SelectShape.field program selShape)).node "bit" :=
+theorem bit_mem_sel {z : (interp (SelectShape.field program N.selShape)).K} (hz : z = 0 ∨ z = 1) :
+    z ∈ (interp (SelectShape.field program N.selShape)).node "bit" :=
   (HField.nodeBit (FH := SelField program FH FA) z).2 hz
 
 /-- **An honest committed source cell lies in its value's node.** -/
@@ -343,65 +329,52 @@ theorem honest_cell_mem (i : HonestIn) {v : ℕ} (hv : v < program.values.length
     (List.mem_range.2 hv)
   simp only [hp, hsrc, decide_true, Bool.not_true, Bool.false_or, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq,
     hS, Option.some.injEq, List.contains_iff_mem] at hcl
-  have zero0 : ∀ T, (0 : (interp 0).K) ∈ (interp 0).node T := fun T => zero_mem _
   have hsf := selField (program := program)
   rcases hcl with (⟨⟨hf, rfl⟩, hw⟩ | ⟨⟨hf, rfl⟩, hb⟩) | ⟨⟨hf, rfl⟩, ha⟩
-  · have hw' : (v = 96 ∨ (wordsOwner? v).isSome) ∨ v = 588 ∨ v = 590 := by tauto
-    rcases hw' with hh | hs
-    · have hH : IsHashValue v := by unfold IsHashValue; tauto
-      rw [honestVal_hash i v hH]
-      have h45 : v ≠ 45 ∧ v ≠ 46 ∧ v ≠ 47 := by
-        obtain ⟨-, w45, w46, w47, -⟩ := wordsOwner_checks
-        refine ⟨?_, ?_, ?_⟩ <;> rintro rfl <;> rcases hh with h | h <;> simp_all
-      unfold hashVal
-      rw [if_neg h45.1, if_neg h45.2.1, if_neg h45.2.2]
-      split_ifs with h96
-      · exact mem_castElt_of_eq (a := 0) hf.symm (by unfold stateWords; exact gf16_mem_pack _)
-      · split
-        · exact mem_castElt_of_eq (a := 0) hf.symm (by unfold stateWords; exact gf16_mem_pack _)
-        · exact zero_mem _
-    · rw [honestVal_sel i v (by rcases hs with rfl | rfl <;> simp)]
-      unfold selVal
-      rcases hs with rfl | rfl
-      · rw [if_pos rfl]
-        exact mem_castElt_of_eq (a := 0) hf.symm (gf16_mem_pack _)
-      · rw [if_neg (by norm_num), if_pos rfl]
-        refine mem_castElt_of_eq (a := SelectShape.field program selShape) (hsf.trans hf.symm) ?_
-        by_cases hj : j < 717
-        · simp only [hj, ↓reduceDIte]
-          unfold hRoute SelectFirstCutoff.Model.honestRoute
-          exact gf16_mem_gpow _
-        · simp only [hj, ↓reduceDIte]
-          exact zero_mem _
+  · have hw' : v = N.shakeStateWords ∨ (N.wordsOwner? v).isSome ∨ v = N.selectRawWords ∨
+        v = N.selectCount := by tauto
+    rcases hw' with h96 | hown | hraw | hcnt
+    · subst h96
+      rw [honestVal_hash i _ (Or.inr (Or.inr (Or.inr (Or.inl rfl)))), hashVal_state]
+      exact mem_castElt_of_eq (a := 0) hf.symm (by unfold stateWords; exact gf16_mem_pack _)
+    · obtain ⟨⟨p, t⟩, hpt⟩ := Option.isSome_iff_exists.1 hown
+      have hwv := FalconHNames.wordsVal_of_wordsOwner? N.toFalconHNames hpt
+      subst hwv
+      rw [honestVal_hash i _ (Or.inr (Or.inr (Or.inr (Or.inr hown)))), hashVal_round]
+      exact mem_castElt_of_eq (a := 0) hf.symm (by unfold stateWords; exact gf16_mem_pack _)
+    · subst hraw
+      rw [honestVal_sel i _ (by simp [SelCells]), selVal_raw]
+      exact mem_castElt_of_eq (a := 0) hf.symm (gf16_mem_pack _)
+    · subst hcnt
+      rw [honestVal_sel i _ (by simp [SelCells]), selVal_count]
+      refine mem_castElt_of_eq (a := SelectShape.field program N.selShape) (hsf.trans hf.symm) ?_
+      by_cases hj : j < 717
+      · simp only [hj, ↓reduceDIte]
+        unfold hRoute SelectFirstCutoff.Model.honestRoute
+        exact gf16_mem_gpow _
+      · simp only [hj, ↓reduceDIte]
+        exact zero_mem _
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
-    rcases hb with rfl | rfl | rfl | rfl
-    · rw [honestVal_hash i 45 (Or.inl rfl)]
-      unfold hashVal
-      rw [if_pos rfl]
+    rcases hb with hb | hb | hb | hb <;> subst hb
+    · rw [honestVal_hash i _ (Or.inl rfl), hashVal_nonce]
       by_cases hj : j < 320
       · simp only [hj, ↓reduceDIte]
         exact mem_castElt_of_eq (a := 0) hf.symm (bit_mem (hBlock_bool _ _))
       · simp only [hj, ↓reduceDIte]
         exact zero_mem _
-    · rw [honestVal_hash i 46 (Or.inr (Or.inl rfl))]
-      unfold hashVal
-      rw [if_neg (by norm_num), if_pos rfl]
+    · rw [honestVal_hash i _ (Or.inr (Or.inl rfl)), hashVal_message]
       by_cases hj : j < 768
       · simp only [hj, ↓reduceDIte]
         exact mem_castElt_of_eq (a := 0) hf.symm (bit_mem (hBlock_bool _ _))
       · simp only [hj, ↓reduceDIte]
         exact zero_mem _
-    · rw [honestVal_hash i 47 (Or.inr (Or.inr (Or.inl rfl)))]
-      unfold hashVal
-      rw [if_neg (by norm_num), if_neg (by norm_num), if_pos rfl]
+    · rw [honestVal_hash i _ (Or.inr (Or.inr (Or.inl rfl))), hashVal_flags]
       refine mem_castElt_of_eq (a := 0) hf.symm (bit_mem ?_)
       split_ifs
       · exact Or.inr rfl
       · exact Or.inl rfl
-    · rw [honestVal_sel i 591 (by simp)]
-      unfold selVal
-      rw [if_neg (by norm_num), if_neg (by norm_num), if_pos rfl]
-      refine mem_castElt_of_eq (a := SelectShape.field program selShape) (hsf.trans hf.symm) ?_
+    · rw [honestVal_sel i _ (by simp [SelCells]), selVal_full]
+      refine mem_castElt_of_eq (a := SelectShape.field program N.selShape) (hsf.trans hf.symm) ?_
       by_cases hj : j < 205
       · simp only [hj, ↓reduceDIte]
         refine bit_mem_sel ?_
@@ -423,7 +396,7 @@ theorem checks_stmtOf (pk : PublicKey) :
   intro m hm
   rw [FalconHonestFull.checks_list (program := program), List.mem_singleton] at hm
   subst hm
-  have hv : program.memberValue? "hhat" = some 593 := FalconACore.hhatValue
+  have hv : program.memberValue? "hhat" = some N.statementHhat := FalconACore.hhatValue
   have hq : (MemberCheck.mk "hhat" 0 1024 "falcon_key_canonical" [12289]).entryBound? = some 12289 :=
     by decide
   unfold RealizedProgram.MemberHolds
@@ -488,7 +461,7 @@ key's statement, the honest values `honestVal` read off by `execOf`, no late val
 event. The source program accepts (`source_sat` at the honest roles `hR`, `source_crossBits`) and
 the field-form `mod_q`'s field equation holds (its row `signature.equation`, at the pointer the
 honest roles check, a predicate `source_holds` covers). -/
-noncomputable def sourceExecution (hwf : program.WellFormed) (hI : Interp.Registered interp program)
+def sourceExecution (hwf : program.WellFormed) (hI : Interp.Registered interp program)
     (hL : Interp.Lawful interp program PN) {Gn : RealizedProgram.Gens} (R : program.CommittedFacts interp Gn)
     (hbc : program.BoundNoCopy) {L : List (ℕ × String)} {S : RealizedProgram.Structure}
     (hR : program.HonestRoles L S) (hO : OneNodes interp L) (hbit : (interp).BitNodes program) :

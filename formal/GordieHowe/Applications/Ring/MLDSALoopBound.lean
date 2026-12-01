@@ -24,7 +24,8 @@ left symbolic; the theorems that use them carry the terms in their bounds.
   the largest refusal probability over all messages. `refuseAvgWithin_mldsaRefuseAvg`: the base
   signer `mldsaBaseSigner p prims T bmsg` has averaged refusal rate `RefuseAvgWithin adm` at this
   term, for every base message `bmsg` and set `adm` of supported rings (the base signer reads no
-  oracle and the ring only through the base message).
+  oracle and the ring only through the base message); `refuseAvgWithin_toNNReal_mldsaRefuseAvg`:
+  the same at the term read in `ℝ≥0`.
 - `mldsaRefuseMsg p prims T bmsg`: **the per-message refusal term**. For every ring size `r`,
   signer position and ring message `m`, the refusal probability of the signer at the base message
   `bmsg R m` of the ring `R` of `r` honest members, averaged over the members' uniform key seeds;
@@ -156,6 +157,18 @@ theorem refuseAvgWithin_mldsaRefuseAvg (T : ℕ)
   refine ENNReal.tsum_le_tsum fun seed => mul_le_mul_of_nonneg_left ?_ zero_le
   exact iSup_le fun _ => iSup_le fun R => iSup_le fun _ => iSup_le fun _ => iSup_le fun m =>
     le_iSup_of_le (bmsg R m).toList le_rfl
+
+variable (p prims) in
+/-- **The ML-DSA base signer has averaged refusal rate `mldsaRefuseAvg` read in `ℝ≥0`**
+(`refuseAvgWithin_mldsaRefuseAvg`; the rate is finite, at most `1` by `mldsaRefuseAvg_le_one`). -/
+theorem refuseAvgWithin_toNNReal_mldsaRefuseAvg (T : ℕ)
+    (bmsg : KeyRing (PublicKey p prims) N → RMsg → Bytes len)
+    (adm : KeyRing (PublicKey p prims) N → Prop) :
+    (mldsaBaseSigner (X := X) (Y := Y) p prims T bmsg).RefuseAvgWithin adm
+      ((mldsaRefuseAvg p prims T).toNNReal : ℝ≥0∞) := by
+  rw [ENNReal.coe_toNNReal
+    (ne_top_of_le_ne_top ENNReal.one_ne_top (mldsaRefuseAvg_le_one p prims T))]
+  exact refuseAvgWithin_mldsaRefuseAvg p prims T bmsg adm
 
 variable (p prims) in
 /-- **The ML-DSA base signer has refusal rate `mldsaRefuseMsg`** (`RefuseWithin`) at every base

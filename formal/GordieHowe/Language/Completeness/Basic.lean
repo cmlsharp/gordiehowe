@@ -94,16 +94,21 @@ theorem genCommitted_of_source (G : Gens) (x s : ir.Valuation I) {v : ℕ}
   simp only [genCommitted, hv, ite_true]
 
 variable (ir) in
-/-- **The late generators' values read from the source environment** `e`: a MAC tag (`tagGen`, at
-coordinate `0`), the accumulators (`accNat`) and the quotient digits (`digitNat`) of a grouped
-`mod_q`, the accumulator (`digitsAccNat`) and the lower digits (`lowDigitNat`) of an ungrouped
-digit-form `mod_q`; `0` for any other generator. -/
+/-- **The late generators' values read from the source environment** `e`: a MAC tag (at
+coordinate `0`, the tag being one coordinate: `tagGen` at the key vector `macKeyVec` at the
+realization's tail), the
+accumulators (`accNat`) and the quotient digits (`digitNat`) of a grouped `mod_q`, the accumulator
+(`digitsAccNat`) and the lower digits (`lowDigitNat`) of an ungrouped digit-form `mod_q`, the
+carries of a modular tail (`modularCarryNat`, at the coordinates below the MAC's width, the
+carries' size by the record check); `0` for any other generator. The function takes a raw
+coordinate for every generator: the tag's arms and the carries' arm are `0` past the value's
+coordinates (`i = 0` for the one-coordinate tag, `i < width` for the carries). -/
 def genSrcOf (G : Gens) (e : ir.Env I) (v i : ℕ) : (I (ir.valueField v)).K :=
   match G.at v with
   | .tag p =>
     match (ir.predicate p).body with
-    | .cross dx x _ _ _ real =>
-      if i = 0 then castElt (ir.tagGen (ir.reader e) dx x real (castElt (e.chal real.key 0)))
+    | .cross ⟨dx, x, _, _, _, real⟩ =>
+      if i = 0 then castElt (ir.tagGen (ir.reader e) dx x real real.tail (ir.macKeyVec e real))
       else 0
     | _ => 0
   | .acc p =>
@@ -129,6 +134,12 @@ def genSrcOf (G : Gens) (e : ir.Env I) (v i : ℕ) : (I (ir.valueField v)).K :=
     | .mod d q L _ real =>
       (ir.lowDigitNat (ir.reader e) d q L real.radix j i : (I (ir.valueField v)).K)
     | _ => 0
+  | .carry p =>
+    match ir.modularSiteOf? p with
+    | some s =>
+      if h : i < s.real.width then (ir.modularCarryNat e s ⟨i, h⟩ : (I (ir.valueField v)).K)
+      else 0
+    | none => 0
   | _ => 0
 
 variable (ir) in

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -27,6 +28,7 @@
 #include "gordiehowe/examples/mldsa/mldsa_builders.h"
 #include "gordiehowe/examples/mldsa/mldsa_native.h"
 #include "gordiehowe/compiler/plan_export.h"
+#include "gordiehowe/compiler/plan_proofs.h"
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/examples/shared/system_testing.h"
 #include "random/secure_random_engine.h"
@@ -270,6 +272,34 @@ template <class P>
 ir::Program export_program() {
   return with_export_system<P>(
       [](const auto &c, size_t, size_t) { return c.program(); });
+}
+
+// The full export of profile P (export_plan's: the plan, the program and
+// every proof module) for an export of a program that holds its parts (the
+// embedding claims' source, plan_proofs.h): PROGRAM, the realized program
+// the holder's claims read, and STAGING, the directory the export was
+// written to. place() moves the files below the holder's root DIR once the
+// holder's own export has been written, so that a refused holder export
+// leaves no file of either behind.
+struct StagedNativeExport {
+  ir::Program program;
+  std::string staging;
+  void place(const std::string &dir) const {
+    namespace fs = std::filesystem;
+    fs::create_directories(dir);
+    fs::copy(staging, dir, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    fs::remove_all(staging);
+  }
+};
+template <class P>
+StagedNativeExport export_native_staged(const std::string &staging, const std::string &commit,
+                                        const std::string &run_id) {
+  std::filesystem::remove_all(staging);
+  return with_export_system<P>([&](const auto &c, size_t msg, size_t ctx) {
+    const compiler::ExportMeta meta{"mldsa-native", P::kId, commit, run_id, msg, ctx};
+    write_plan(c, staging, meta);
+    return StagedNativeExport{c.program(), staging};
+  });
 }
 
 }  // namespace proofs::gordiehowe::examples::mldsa::support

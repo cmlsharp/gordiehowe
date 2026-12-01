@@ -42,7 +42,7 @@ open scoped BigOperators ENNReal ComplexOrder
 namespace GordieHowe.Quantum
 
 /-- **A mixed state from a unit vector**: the projector onto it. -/
-noncomputable def MState.ofVec {ι : Type*} [Fintype ι] (ψ : QState ι) (hψ : ‖ψ‖ = 1) :
+def MState.ofVec {ι : Type*} [Fintype ι] (ψ : QState ι) (hψ : ‖ψ‖ = 1) :
     MState ι where
   mat := proj ψ
   posSemidef := posSemidef_vecMulVec_self_star _

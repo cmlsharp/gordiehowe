@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.Falcon512.Native.QROMParams.Data
 public import GordieHowe.Applications.Program.Conditions
 
 import all GordieHoweCerts.Generated.Falcon512.Native.QROMParams.Program
-import all GordieHoweCerts.Generated.Falcon512.Native.QROMParams.Plan
+import all GordieHoweCerts.Generated.Falcon512.Native.QROMParams.Params
 @[expose] public section
 
 /-!
@@ -27,8 +27,8 @@ namespace GordieHowe.Generated.Falcon512.Native.QROMParams
 
 open GordieHowe RealizedProgram
 
-/-- **The tableaus check.** -/
-theorem tableausOk : data.TableausOk := by
+/-- **The parameters check.** -/
+theorem paramsOk : ParamsOk data.program data.params := by
   decide +kernel
 
 /-- **The field table is the program's.** -/

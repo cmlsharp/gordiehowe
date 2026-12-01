@@ -45,7 +45,8 @@ structural (`StageRouting`, fixed by the instance, as the C++ selection is by th
 every edge, the root's children included, by the nodes each claim reads (`PEdge.path`). The
 generic domain proof over a `GordieHowe.RingSwitching.Tree` is
 `GordieHowe/ProofSystem/RingSwitching/TreeDomain.lean`; the planner's class of trees is
-`GordieHowe/Language/Export/PackingTree.lean`. Composed bit views (`TreeRows::Formed`) are not modeled; no
+`GordieHowe/ProofSystem/RingSwitching/TreeSpec.lean`.
+Composed bit views (`TreeRows::Formed`) are not modeled; no
 domain's tree uses them.
 -/
 
@@ -173,6 +174,15 @@ theorem sum_runError : {Z : Type} → {nc : ℕ} → (P : Tree F p ι Z nc) →
     rw [FieldProof.MaskedReduction.sum_routedStageError, combinations]
     push_cast
     ring
+
+/-- **Each of the run's errors is at most their sum**: the masked reduction's errors and `1/|F|`
+per combination (`sum_runError`). -/
+theorem runError_le_sum {Z : Type} {nc : ℕ} (P : Tree F p ι Z nc)
+    (M : FieldProof.MaskedReduction F ι Pub Wit cells Z nc) (ε : M.spec.ChallengeIdx → ℝ≥0)
+    (i : (P.run M).spec.ChallengeIdx) :
+    P.runError M ε i ≤ ∑ i, ε i + P.combinations / Fintype.card F :=
+  (Finset.single_le_sum (f := P.runError M ε) (fun _ _ => zero_le) (Finset.mem_univ i)).trans
+    (P.sum_runError M ε).le
 
 /-- **Soundness of the run** (the paper's `thm:tree`, part (1)): from the masked reduction's soundness at
 the path's logical assignment and the routing obligations, the run is sound at the cells for "every

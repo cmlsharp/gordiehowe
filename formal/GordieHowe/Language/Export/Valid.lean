@@ -5,6 +5,7 @@ module
 
 public import GordieHowe.Language.Export
 public import GordieHoweNative.Language.Export.Valid
+public import GordieHoweNative.Language.RealizedProgram.Valid
 public import GordieHowe.ProofSystem.Ligero.RelativeLayout
 public import GordieHowe.ProofSystem.Ligero.MaskRow.Layout
 public import GordieHowe.ProofSystem.Program.Transcript.Format
@@ -38,7 +39,14 @@ The conditions at `Plan.schemaVersion = 3`:
 * `Plan.LigeroShapesValid`: each domain's Ligero numbers satisfy the layout facts;
 * `Plan.TranscriptFits`: the extended Fiat–Shamir points follow the stream rule and the
   transcript's sizes fit the setting's bounds;
-* `Plan.MessageSpacesValid`: every late message's spaces are nodes of its domain's tree.
+* `Plan.MessageSpacesValid`: every late message's spaces are nodes of its domain's tree;
+* `Plan.DomainNamesDistinct`, `Plan.RequestNamesDistinct`: the domain names and the request names
+  are distinct, so a lookup by name returns the entry of that name (`Plan.domain_of_mem`,
+  `Plan.request_of_mem`);
+* `Plan.DomainNamesPresent`: every domain name the conditions resolve is a domain's;
+* `Plan.MACNamesDistinct`: the MAC names are distinct and each names at most one modular equality.
+
+The name conditions have one test, `Plan.namesOkB` (`Plan.namesOkB_iff`).
 
 `GordieHowe.RealizedProgram.ChallengeOrder`, `GordieHowe.RealizedProgram.PadOrderValid`, `GordieHowe.RealizedProgram.TypeSources` and
 `GordieHowe.RealizedProgram.TargetsAdmit` read the value table and the predicates of the realized program (`GordieHowe.RealizedProgram`,
@@ -68,17 +76,122 @@ conditions that read the floor trust it. The C++ exporter writes the characteris
 def Domain.floor (d : Domain) : Nat :=
   if d.characteristicFloor = 0 then d.field.characteristic else d.characteristicFloor
 
-/-- The characteristic of the field of domain `name`; `0` when there is no such domain, so every
-condition `x < P.charOf name` fails. -/
-def Plan.charOf (P : Plan) (name : String) : Nat :=
-  ((P.domain name).map (·.field.characteristic)).getD 0
+/-- The characteristic of the field of domain `name`; `none` when there is no such domain, and
+every condition that reads it is then false. -/
+def Plan.charOf (P : Plan) (name : String) : Option Nat :=
+  (P.domain name).map (·.field.characteristic)
 
-/-- The characteristic floor of domain `name`; `0` when there is no such domain. -/
-def Plan.floorOf (P : Plan) (name : String) : Nat := ((P.domain name).map Domain.floor).getD 0
+/-- The characteristic floor of domain `name`; `none` when there is no such domain, and every
+condition that reads it is then false. -/
+def Plan.floorOf (P : Plan) (name : String) : Option Nat := (P.domain name).map Domain.floor
 
 /-- The established bound of the range request named `name`. -/
 def Plan.bound? (P : Plan) (name : String) : Option Nat :=
   (P.request name).map (·.realization.bound)
+
+/-- **The names `l` are distinct** exactly when their test passes. -/
+theorem namesDistinctB_iff : ∀ l : List String, namesDistinctB l = true ↔ l.Nodup
+  | [] => by simp [namesDistinctB]
+  | a :: l => by simp [namesDistinctB, namesDistinctB_iff l, List.nodup_cons]
+
+/-- **A lookup by a name that occurs once** returns the entry of that name: in a list whose names
+`f` are distinct, the first entry named `f a` is `a`. -/
+theorem find?_name_of_nodup {α : Type} (f : α → String) :
+    ∀ {l : List α}, (l.map f).Nodup → ∀ {a : α}, a ∈ l →
+      l.find? (fun x => decide (f x = f a)) = some a
+  | [], _, _, ha => by simp at ha
+  | b :: l, hn, a, ha => by
+    rw [List.map_cons, List.nodup_cons] at hn
+    rcases List.mem_cons.1 ha with rfl | ha
+    · simp
+    · have hne : f b ≠ f a := fun he => hn.1 (he ▸ List.mem_map_of_mem ha)
+      rw [List.find?_cons_of_neg (by simpa using hne)]
+      exact find?_name_of_nodup f hn.2 ha
+
+/-- **The domain names are distinct.** -/
+def Plan.DomainNamesDistinct (P : Plan) : Prop := (P.domains.map (·.name)).Nodup
+
+theorem Plan.domainNamesDistinctB_iff (P : Plan) :
+    P.domainNamesDistinctB = true ↔ P.DomainNamesDistinct :=
+  namesDistinctB_iff _
+
+instance (P : Plan) : Decidable P.DomainNamesDistinct :=
+  decidable_of_iff _ P.domainNamesDistinctB_iff
+
+/-- **The request names are distinct.** -/
+def Plan.RequestNamesDistinct (P : Plan) : Prop := (P.requests.map (·.name)).Nodup
+
+theorem Plan.requestNamesDistinctB_iff (P : Plan) :
+    P.requestNamesDistinctB = true ↔ P.RequestNamesDistinct :=
+  namesDistinctB_iff _
+
+instance (P : Plan) : Decidable P.RequestNamesDistinct :=
+  decidable_of_iff _ P.requestNamesDistinctB_iff
+
+/-- **Under distinct domain names, a domain is the one its name looks up.** -/
+theorem Plan.domain_of_mem {P : Plan} (h : P.DomainNamesDistinct) {d : Domain}
+    (hd : d ∈ P.domains) {name : String} (hn : d.name = name) : P.domain name = some d := by
+  subst hn
+  exact find?_name_of_nodup (f := Domain.name) (l := P.domains) h hd
+
+/-- **Under distinct request names, a request is the one its name looks up.** -/
+theorem Plan.request_of_mem {P : Plan} (h : P.RequestNamesDistinct) {r : Request}
+    (hr : r ∈ P.requests) {name : String} (hn : r.name = name) : P.request name = some r := by
+  subst hn
+  exact find?_name_of_nodup (f := Request.name) (l := P.requests) h hr
+
+/-- **Under distinct domain names, a domain's characteristic is the one its name reads.** -/
+theorem Plan.charOf_of_mem {P : Plan} (h : P.DomainNamesDistinct) {d : Domain}
+    (hd : d ∈ P.domains) {name : String} (hn : d.name = name) :
+    P.charOf name = some d.field.characteristic := by
+  simp [Plan.charOf, P.domain_of_mem h hd hn]
+
+/-- **Under distinct domain names, a domain's characteristic floor is the one its name reads.** -/
+theorem Plan.floorOf_of_mem {P : Plan} (h : P.DomainNamesDistinct) {d : Domain}
+    (hd : d ∈ P.domains) {name : String} (hn : d.name = name) :
+    P.floorOf name = some d.floor := by
+  simp [Plan.floorOf, P.domain_of_mem h hd hn]
+
+/-- **Every domain name the plan's conditions resolve is a domain's**: the domain of every
+table, the accumulator domain of every MAC record, and the domain of every modular equality, late
+message and filtered permutation. -/
+structure Plan.DomainNamesPresent (P : Plan) : Prop where
+  /-- Every table's domain is present. -/
+  tables : ∀ t ∈ P.tables, (P.domain t.domain).isSome
+  /-- Every MAC record's accumulator domain is present. -/
+  macs : ∀ m ∈ P.macs, (P.domain m.accDomain).isSome
+  /-- Every modular equality's domain is present. -/
+  modEqualities : ∀ e ∈ P.modEqualities, (P.domain e.domain).isSome
+  /-- Every late message's domain is present. -/
+  messages : ∀ m ∈ P.messages, (P.domain m.domain).isSome
+  /-- Every filtered permutation's domain is present. -/
+  filteredPermutations : ∀ f ∈ P.filteredPermutations, (P.domain f.domain).isSome
+
+theorem Plan.domainNamesPresentB_iff (P : Plan) :
+    P.domainNamesPresentB = true ↔ P.DomainNamesPresent := by
+  simp only [Plan.domainNamesPresentB, Bool.and_eq_true, List.all_eq_true]
+  exact ⟨fun ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ => ⟨h1, h2, h3, h4, h5⟩,
+    fun h => ⟨⟨⟨⟨h.tables, h.macs⟩, h.modEqualities⟩, h.messages⟩, h.filteredPermutations⟩⟩
+
+instance (P : Plan) : Decidable P.DomainNamesPresent :=
+  decidable_of_iff _ P.domainNamesPresentB_iff
+
+/-- **The MAC names are distinct, and each names at most one modular equality**, the MAC's tail
+(`ModEquality.Lowered` skips the form check of an equality that has a MAC's name). -/
+structure Plan.MACNamesDistinct (P : Plan) : Prop where
+  /-- The MAC names are distinct. -/
+  distinct : (P.macs.map (·.name)).Nodup
+  /-- Each MAC name names at most one modular equality. -/
+  tail : ∀ m ∈ P.macs, P.modEqualities.countP (·.name == m.name) ≤ 1
+
+theorem Plan.macNamesDistinctB_iff (P : Plan) :
+    P.macNamesDistinctB = true ↔ P.MACNamesDistinct := by
+  simp only [Plan.macNamesDistinctB, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
+    namesDistinctB_iff]
+  exact ⟨fun h => ⟨h.1, h.2⟩, fun h => ⟨h.distinct, h.tail⟩⟩
+
+instance (P : Plan) : Decidable P.MACNamesDistinct :=
+  decidable_of_iff _ P.macNamesDistinctB_iff
 
 /-! ## The packing trees -/
 
@@ -166,6 +279,17 @@ theorem Table.fits_iff (p : Nat) (t : Table) : t.Fits p ↔
 
 instance (p : Nat) (t : Table) : Decidable (t.Fits p) := decidable_of_iff _ (t.fits_iff p).symm
 
+/-- **A lookup group fits its domain**: its domain exists and the group fits the characteristic of
+the domain's field (`Table.Fits`). -/
+def Table.FitsIn (P : Plan) (t : Table) : Prop :=
+  match P.charOf t.domain with
+  | some p => t.Fits p
+  | none => False
+
+instance (P : Plan) (t : Table) : Decidable (t.FitsIn P) := by
+  unfold Table.FitsIn
+  split <;> infer_instance
+
 /-- **A request's late needles lie in its group's late support**: a request with late needles names
 a group of its domain whose late support covers its honest bound. -/
 def Plan.LateSupported (P : Plan) (r : Request) : Prop :=
@@ -180,12 +304,12 @@ instance (P : Plan) (r : Request) : Decidable (P.LateSupported r) := by
 request with late needles lies in its group's late support. -/
 structure Plan.LookupsFit (P : Plan) : Prop where
   /-- Every group fits its domain's characteristic. -/
-  tables : ∀ t ∈ P.tables, t.Fits (P.charOf t.domain)
+  tables : ∀ t ∈ P.tables, t.FitsIn P
   /-- Every late request lies in its group's late support. -/
   late : ∀ r ∈ P.requests, P.LateSupported r
 
 theorem Plan.lookupsFit_iff (P : Plan) : P.LookupsFit ↔
-    (∀ t ∈ P.tables, t.Fits (P.charOf t.domain)) ∧ ∀ r ∈ P.requests, P.LateSupported r :=
+    (∀ t ∈ P.tables, t.FitsIn P) ∧ ∀ r ∈ P.requests, P.LateSupported r :=
   ⟨fun h => ⟨h.tables, h.late⟩, fun h => ⟨h.1, h.2⟩⟩
 
 instance (P : Plan) : Decidable P.LookupsFit := decidable_of_iff _ P.lookupsFit_iff.symm
@@ -302,8 +426,11 @@ def MAC.SingleValid (P : Plan) (m : MAC) : Prop :=
       match P.bound? (m.name ++ ".nowrap") with
       | none => False
       | some w =>
-        m.accMax = m.nch * m.convMax + 1 ∧ m.radixValue = 2 * m.nLow ∧
-          (SingleMACNumbers.mk (P.floorOf m.accDomain) m.nLow m.accMax l h w).Valid
+        match P.floorOf m.accDomain with
+        | none => False
+        | some p =>
+          m.accMax = m.nch * m.convMax + 1 ∧ m.radixValue = 2 * m.nLow ∧
+            (SingleMACNumbers.mk p m.nLow m.accMax l h w).Valid
 
 instance (P : Plan) (m : MAC) : Decidable (m.SingleValid P) := by
   unfold MAC.SingleValid
@@ -311,7 +438,9 @@ instance (P : Plan) (m : MAC) : Decidable (m.SingleValid P) := by
   · infer_instance
   · split
     · infer_instance
-    · split <;> infer_instance
+    · split
+      · infer_instance
+      · split <;> infer_instance
 
 /-- **Chunk runs start at `pos` and follow each other**: each run `(first, count)` starts where
 the previous one ends. -/
@@ -378,13 +507,17 @@ def MAC.GroupedValid (P : Plan) (m : MAC) : Prop :=
     match P.request (m.name ++ ".final.q") with
     | none => False
     | some f =>
-      m.GroupedBounds (P.charOf m.accDomain) d.realization.bound f.realization.bound f.max
+      match P.charOf m.accDomain with
+      | none => False
+      | some p => m.GroupedBounds p d.realization.bound f.realization.bound f.max
 
 instance (P : Plan) (m : MAC) : Decidable (m.GroupedValid P) := by
   unfold MAC.GroupedValid
   split
   · infer_instance
-  · split <;> infer_instance
+  · split
+    · infer_instance
+    · split <;> infer_instance
 
 /-- **The conditions of a single-group MAC equality with one derived quotient digit** for the
 record `m` at the integer bound `p` (the characteristic floor of its accumulator domain), the
@@ -429,11 +562,16 @@ accumulator domain with its established bound and maximum. -/
 def MAC.OneDigitValid (P : Plan) (m : MAC) : Prop :=
   match P.request (m.name ++ ".q") with
   | none => False
-  | some d => m.OneDigitBounds (P.floorOf m.accDomain) d.realization.bound d.max
+  | some d =>
+    match P.floorOf m.accDomain with
+    | none => False
+    | some p => m.OneDigitBounds p d.realization.bound d.max
 
 instance (P : Plan) (m : MAC) : Decidable (m.OneDigitValid P) := by
   unfold MAC.OneDigitValid
-  split <;> infer_instance
+  split
+  · infer_instance
+  · split <;> infer_instance
 
 /-- **A MAC record has a lowering whose plan conditions hold**: the single-group form with two
 quotient digits (`MAC.SingleValid`), the single-group form with one derived quotient digit (the
@@ -448,6 +586,19 @@ def MAC.Lowerable (P : Plan) (m : MAC) : Prop :=
 instance (P : Plan) (m : MAC) : Decidable (m.Lowerable P) := by
   unfold MAC.Lowerable
   infer_instance
+
+/-- **The plan conditions of a modular-tail MAC record**: one group, the modular tail, a positive
+accumulator bound `accMax`, and the characteristic of its accumulator domain (a domain of the plan)
+at least the threshold `4 (accMax / 2 + 1) + accMax - 1`. -/
+def MAC.ModularValid (P : Plan) (m : MAC) : Prop :=
+  m.groups = 1 ∧ m.tail = .modular ∧ 0 < m.accMax ∧
+    match P.charOf m.accDomain with
+    | some p => 4 * (m.accMax / 2 + 1) + m.accMax - 1 ≤ p
+    | none => False
+
+instance (P : Plan) (m : MAC) : Decidable (m.ModularValid P) := by
+  unfold MAC.ModularValid
+  cases P.charOf m.accDomain <;> dsimp only <;> infer_instance
 
 /-- **The quotient's lower end** `qlo = ⌈lo / m⌉` of a modular equality. -/
 def ModEquality.qlo (e : ModEquality) : Int := -((-e.intervalLo) / (e.modulus : Int))
@@ -525,11 +676,13 @@ instance (p : Nat) (N : Option (List Nat)) (e : ModEquality) : Decidable (e.Form
 established bounds of its digit requests. -/
 def ModEquality.Lowered (P : Plan) (e : ModEquality) : Prop :=
   e.name ∈ P.macs.map (·.name) ∨
-    e.FormValid (P.charOf e.domain) (e.digitRequests.mapM P.bound?)
+    match P.charOf e.domain with
+    | some p => e.FormValid p (e.digitRequests.mapM P.bound?)
+    | none => False
 
 instance (P : Plan) (e : ModEquality) : Decidable (e.Lowered P) := by
   unfold ModEquality.Lowered
-  infer_instance
+  cases P.charOf e.domain <;> dsimp only <;> infer_instance
 
 /-! ## The range requests by pointer
 
@@ -601,9 +754,12 @@ def MAC.SingleValidAt (P : Plan) (m : MAC) (ptrs : List Nat) : Prop :=
       match P.requestVia ptrs 2 (m.name ++ ".nowrap") with
       | none => False
       | some w =>
-        m.accMax = m.nch * m.convMax + 1 ∧ m.radixValue = 2 * m.nLow ∧
-          (SingleMACNumbers.mk (P.floorOf m.accDomain) m.nLow m.accMax l.realization.bound
-            h.realization.bound w.realization.bound).Valid
+        match P.floorOf m.accDomain with
+        | none => False
+        | some p =>
+          m.accMax = m.nch * m.convMax + 1 ∧ m.radixValue = 2 * m.nLow ∧
+            (SingleMACNumbers.mk p m.nLow m.accMax l.realization.bound
+              h.realization.bound w.realization.bound).Valid
 
 instance (P : Plan) (m : MAC) (ptrs : List Nat) : Decidable (m.SingleValidAt P ptrs) := by
   unfold MAC.SingleValidAt
@@ -611,7 +767,9 @@ instance (P : Plan) (m : MAC) (ptrs : List Nat) : Decidable (m.SingleValidAt P p
   · infer_instance
   · split
     · infer_instance
-    · split <;> infer_instance
+    · split
+      · infer_instance
+      · split <;> infer_instance
 
 theorem MAC.singleValid_of_at {P : Plan} {m : MAC} {ptrs : List Nat}
     (h : m.SingleValidAt P ptrs) : m.SingleValid P := by
@@ -637,13 +795,17 @@ def MAC.GroupedValidAt (P : Plan) (m : MAC) (ptrs : List Nat) : Prop :=
     match P.requestVia ptrs 1 (m.name ++ ".final.q") with
     | none => False
     | some f =>
-      m.GroupedBounds (P.charOf m.accDomain) d.realization.bound f.realization.bound f.max
+      match P.charOf m.accDomain with
+      | none => False
+      | some p => m.GroupedBounds p d.realization.bound f.realization.bound f.max
 
 instance (P : Plan) (m : MAC) (ptrs : List Nat) : Decidable (m.GroupedValidAt P ptrs) := by
   unfold MAC.GroupedValidAt
   split
   · infer_instance
-  · split <;> infer_instance
+  · split
+    · infer_instance
+    · split <;> infer_instance
 
 theorem MAC.groupedValid_of_at {P : Plan} {m : MAC} {ptrs : List Nat}
     (h : m.GroupedValidAt P ptrs) : m.GroupedValid P := by
@@ -661,11 +823,16 @@ theorem MAC.groupedValid_of_at {P : Plan} {m : MAC} {ptrs : List Nat}
 def MAC.OneDigitValidAt (P : Plan) (m : MAC) (ptrs : List Nat) : Prop :=
   match P.requestVia ptrs 0 (m.name ++ ".q") with
   | none => False
-  | some d => m.OneDigitBounds (P.floorOf m.accDomain) d.realization.bound d.max
+  | some d =>
+    match P.floorOf m.accDomain with
+    | none => False
+    | some p => m.OneDigitBounds p d.realization.bound d.max
 
 instance (P : Plan) (m : MAC) (ptrs : List Nat) : Decidable (m.OneDigitValidAt P ptrs) := by
   unfold MAC.OneDigitValidAt
-  split <;> infer_instance
+  split
+  · infer_instance
+  · split <;> infer_instance
 
 theorem MAC.oneDigitValid_of_at {P : Plan} {m : MAC} {ptrs : List Nat}
     (h : m.OneDigitValidAt P ptrs) : m.OneDigitValid P := by
@@ -725,11 +892,13 @@ theorem Plan.mapM_bound_of_boundsVia {P : Plan} :
 /-- **`ModEquality.Lowered` at the pointers `ptrs`** of its digit requests. -/
 def ModEquality.LoweredAt (P : Plan) (e : ModEquality) (ptrs : List Nat) : Prop :=
   e.name ∈ P.macs.map (·.name) ∨
-    e.FormValid (P.charOf e.domain) (P.boundsVia ptrs e.digitRequests)
+    match P.charOf e.domain with
+    | some p => e.FormValid p (P.boundsVia ptrs e.digitRequests)
+    | none => False
 
 instance (P : Plan) (e : ModEquality) (ptrs : List Nat) : Decidable (e.LoweredAt P ptrs) := by
   unfold ModEquality.LoweredAt
-  infer_instance
+  cases P.charOf e.domain <;> dsimp only <;> infer_instance
 
 /-- **A form valid at no bounds is valid at any**, unless it reads them (the digit forms). -/
 theorem ModEquality.formValid_of_none {p : Nat} {e : ModEquality} (N : Option (List Nat))
@@ -742,14 +911,21 @@ theorem ModEquality.lowered_of_at {P : Plan} {e : ModEquality} {ptrs : List Nat}
   rcases h with h | h
   · exact .inl h
   · refine .inr ?_
-    cases hb : P.boundsVia ptrs e.digitRequests with
+    cases hp : P.charOf e.domain with
     | none =>
-      rw [hb] at h
-      exact formValid_of_none _ h
-    | some N =>
-      rw [hb] at h
-      rw [Plan.mapM_bound_of_boundsVia hb]
-      exact h
+      rw [hp] at h
+      exact h.elim
+    | some p =>
+      rw [hp] at h
+      dsimp only at h ⊢
+      cases hb : P.boundsVia ptrs e.digitRequests with
+      | none =>
+        rw [hb] at h
+        exact formValid_of_none _ h
+      | some N =>
+        rw [hb] at h
+        rw [Plan.mapM_bound_of_boundsVia hb]
+        exact h
 
 /-- **A filtered permutation's windows do not wrap** (`end - first + L ≤ ord(α)` at
 `ord(α) = 2^bits - 1`): in the exported fields `last - first + 2 · len ≤ 2^bits - 1`
@@ -1022,12 +1198,31 @@ structure Plan.Valid (P : Plan) : Prop where
   transcript : P.TranscriptFits
   /-- The message spaces are valid. -/
   messages : P.MessageSpacesValid
+  /-- The domain names are distinct. -/
+  domainNames : P.DomainNamesDistinct
+  /-- The request names are distinct. -/
+  requestNames : P.RequestNamesDistinct
+  /-- Every resolved domain name is a domain's. -/
+  domainsPresent : P.DomainNamesPresent
+  /-- The MAC names are distinct, each naming at most one modular equality. -/
+  macNames : P.MACNamesDistinct
 
 theorem Plan.valid_iff (P : Plan) : P.Valid ↔
     P.PackingAdmissible ∧ P.FieldsDecode ∧ P.LookupsFit ∧ P.NoWrapHolds ∧
-      P.LigeroShapesValid ∧ P.TranscriptFits ∧ P.MessageSpacesValid :=
-  ⟨fun h => ⟨h.packing, h.fields, h.lookups, h.noWrap, h.ligero, h.transcript, h.messages⟩,
-    fun ⟨h1, h2, h3, h4, h5, h6, h7⟩ => ⟨h1, h2, h3, h4, h5, h6, h7⟩⟩
+      P.LigeroShapesValid ∧ P.TranscriptFits ∧ P.MessageSpacesValid ∧ P.DomainNamesDistinct ∧
+      P.RequestNamesDistinct ∧ P.DomainNamesPresent ∧ P.MACNamesDistinct :=
+  ⟨fun h => ⟨h.packing, h.fields, h.lookups, h.noWrap, h.ligero, h.transcript, h.messages,
+      h.domainNames, h.requestNames, h.domainsPresent, h.macNames⟩,
+    fun ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ =>
+      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩⟩
+
+/-- **The plan's names resolve uniquely** exactly when their test passes (`Plan.namesOkB`): the
+four name conditions of `Plan.Valid`. -/
+theorem Plan.namesOkB_iff (P : Plan) : P.namesOkB = true ↔
+    P.DomainNamesDistinct ∧ P.RequestNamesDistinct ∧ P.DomainNamesPresent ∧
+      P.MACNamesDistinct := by
+  simp only [Plan.namesOkB, Bool.and_eq_true, P.domainNamesDistinctB_iff,
+    P.requestNamesDistinctB_iff, P.domainNamesPresentB_iff, P.macNamesDistinctB_iff, and_assoc]
 
 instance (P : Plan) : Decidable P.Valid := decidable_of_iff _ P.valid_iff.symm
 

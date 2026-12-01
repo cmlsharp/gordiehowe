@@ -5,6 +5,8 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Embed
 public import GordieHowe.Applications.MLDSA44.EmbedFacts
+public import GordieHowe.Applications.MLDSA44.Names.Emulated
+public import GordieHowe.Applications.MLDSA44.Names.NativeRoles
 public import GordieHoweCerts.Applications.MLDSA44.Frontend.Basic
 
 @[expose] public section
@@ -15,16 +17,17 @@ public import GordieHoweCerts.Applications.MLDSA44.Frontend.Basic
 An ML-DSA-44 ring carrier (`MLDSA44.Ring.Carrier.ROMParams`, `MLDSA44.Ring.Carrier.QROMParams`;
 C++ `lib/gordiehowe/examples/rings/mldsa_ring_carrier.h`) holds two parts of the ML-DSA-44
 proof-of-possession programs at the same parameters, each up to a renaming of value,
-shared-expression and challenge identifiers; the carrier's challenge `j + 2` is the proof of
-possession's challenge `j` (the carrier draws the member table's challenge and the signature
-relation's `r` first).
+shared-expression and challenge identifiers; the carrier's challenge `j + base` is the proof of
+possession's challenge `j`, `base` the first such challenge's image (the carrier draws the member
+table's challenge and the signature relation's `r` first).
 
 * **Domain `H`'s core of the native program** (`MLDSA44.Native.ROMParams`,
-  `MLDSA44.Native.QROMParams`; `lib/gordiehowe/examples/mldsa/mldsa_native.h`), under its renaming: native
-  predicates `48 … 270` (the Keccak rounds of `c̃'`, SampleInBall's stream, the selection and the
-  memory check) are carrier predicates `26 … 248`, renamed source predicates. The native `μ`
-  (values `119`, `120`) is renamed to the carrier's committed `μ` (`mu.words`, `mu`, values `73`,
-  `74`); the native part reading `μ` from `tr` and the message (predicates `18 … 47`) is not held.
+  `MLDSA44.Native.QROMParams`; `lib/gordiehowe/examples/mldsa/mldsa_native.h`), under its renaming:
+  the
+  native core's run (`corePreds`: the Keccak rounds of `c̃'`, SampleInBall's stream, the selection
+  and the memory check) is a run of carrier predicates, renamed source predicates. The native `μ`
+  (`muOutWords`, `muOut`) is renamed to the carrier's committed `μ` (`mu.words`, `mu`); the native
+  part reading `μ` from `tr` and the message (the run `muPreds`) is not held.
   So the native frontend's core (`GordieHowe.MLDSA44.HSatCore`) holds in the
   carrier's environment read as the native program's (`hSatCore`).
 * **Domain `A`'s gadgets of the emulated program** (`MLDSA44.Emulated.ROMParams`,
@@ -50,26 +53,29 @@ namespace GordieHowe.MLDSA44.Ring.Carrier
 
 /-! ## Domain `H`: the native program's core -/
 
-/-- **The native values the frontends read by their identifiers**: `w1` (`70`), `μ` (`120`), the
-extracted challenge's `457`, the core's typed values. -/
-def readValsH : List ℕ := [70, 120, 457, 556, 560, 561, 562, 563, 564, 565]
-
-/-- **The native shared expressions the frontends read by their identifiers**: H's decoded
-challenge's sign and support (`522 … 524`), which the carrier's crossing reads in its own operand. -/
-def readExprsH : List ℕ := [522, 523, 524]
-
 /-- **A carrier holds the native program's domain `H` core**: the embedding under its renaming `σ`
 of the part's values `V` and shared expressions `R` (`RealizedProgram.Embedding`), each read from
-the carrier's checked embedding data; native predicate `k` of the core (`48 … 270`) is carrier
-predicate `pred k`, renamed and a source predicate; the values the core reads by their node types
-(`GordieHowe.MLDSA44.hTypedCore`) are renamed to node-typed source values; the renamed challenges
-have the native ones' phases, two later. Each carrier instantiates it from its data,
-naming its native program (`nat`), and decides the facts about the data the frontends read: the
+the carrier's checked embedding data; native predicate `k` of the core (`MldsaNNames.corePreds`) is
+carrier predicate `pred k`, renamed and a source predicate; the values the core reads by their node
+types (`MldsaNNames.hTypedCoreValues`) are renamed to node-typed source values; the renamed
+challenges
+have the native ones' phases, in order. Each carrier instantiates it from its data,
+naming its native program (`nat`), its names (`natNames`) and its rounds' word slots
+(`natRoleSlots`), and decides the facts about the data the frontends read: the
 values and shared expressions they read by identifier are held (`readV`, `readR`), and `pred` is the
 data's pairing of held predicates (`held`, `pred_held`). -/
 class CarrierHEmbed (program : RealizedProgram) where
   /-- The native program. -/
   nat : RealizedProgram
+  /-- The native program's names. -/
+  natNames : MldsaNNames nat
+  /-- How the native program's runs and lists split. -/
+  natFacts : @MldsaNNamesFacts nat natNames
+  /-- The native program's source-role slots of the rounds' words, which the carrier's
+  source-role table gives the renamed words. -/
+  natRoleSlots : MldsaNRoleSlots nat
+  /-- The rounds' word slots are a grid of `10` permutations of `24` rounds. -/
+  natRoleSlotsFacts : @MldsaNRoleSlotsFacts nat natRoleSlots
   /-- The renaming. -/
   σ : RealizedProgram.Renaming
   /-- The part's values. -/
@@ -81,51 +87,69 @@ class CarrierHEmbed (program : RealizedProgram) where
   /-- The embedding. -/
   embedding : nat.Embedding program σ V R
   /-- Native predicate `k` of domain `H`'s core is carrier predicate `pred k`. -/
-  hPredCorr : ∀ k, corePredLo ≤ k → k ≤ hPredHi →
+  hPredCorr : ∀ k, (natNames.corePreds.lo : ℕ) ≤ k → k ≤ natNames.corePreds.hi →
     nat.equalCorrB program σ V R (nat.predicate k).body
       (program.predicate (pred k)).body = true ∧
       pred k < program.predicates.length ∧ program.inSource (program.predicate (pred k)) = true
   /-- The core's typed values are renamed to node-typed source values. -/
-  typedCorr : ∀ v ∈ MLDSA44.hTypedCore, v ∈ V ∧ σ.val v < program.values.length ∧
+  typedCorr : ∀ v ∈ natNames.hTypedCoreValues, (v : ℕ) ∈ V ∧ σ.val v < program.values.length ∧
     program.IsSourceValue (σ.val v) ∧ (program.value (σ.val v)).typeSource = .node
   /-- The renamed challenges have the native ones' phases. -/
   chalPhase : ∀ j, (program.challenge (σ.chal j)).phase = (nat.challenge j).phase
-  /-- The native challenge `j` is the carrier's `j + 2` (the carrier draws the member table's
-  challenge and the signature relation's `r` first). -/
-  chal2 : ∀ j, σ.chal j = j + 2
-  /-- The values the frontends read by identifier are held. -/
-  readV : ∀ v ∈ readValsH, v ∈ V
-  /-- The shared expressions the frontends read by identifier are held. -/
-  readR : ∀ k ∈ readExprsH, k ∈ R
+  /-- The challenge renaming keeps the order and is injective. -/
+  chalStrict : StrictMono σ.chal
+  /-- The values the frontends read by identifier are held: `w1`, `μ`, the extracted challenge and
+  the core's typed values. -/
+  readV : ∀ v ∈ natNames.w1 :: natNames.muOut :: natNames.cTildeOut :: natNames.hTypedCoreValues,
+    (v : ℕ) ∈ V
+  /-- The shared expressions the frontends read by identifier (H's decoded challenge's sign, its
+  support, the sign's alias) are held. -/
+  readR : ∀ k ∈ [natNames.decodedSign, natNames.decodedSupport, natNames.decodedSignAlias], (k : ℕ)
+      ∈ R
   /-- The held pairs (native predicate, carrier predicate) of the data. -/
   held : List (ℕ × ℕ)
   /-- `pred` pairs each held native predicate with its carrier predicate. -/
   pred_held : ∀ p ∈ held, pred p.1 = p.2
 
+attribute [instance] CarrierHEmbed.natNames CarrierHEmbed.natFacts CarrierHEmbed.natRoleSlots
+    CarrierHEmbed.natRoleSlotsFacts
+
 /-! ## Domain `A`: the emulated program's gadgets -/
 
-/-- **Domain `A`'s gadget predicates** of the emulated program: the hint's `w1` bound,
-decomposition and interval (`0`, `1`, `2`), the norm range's top row (`5`), the Booleanities of
-`h`, `c`, the hint's `w1` and nonpositive flags (`6 … 9`), the ranges of `w'`, `z`, the hint's
-offset and slack (`11 … 14`), the hint weight (`15`). -/
-def aPreds : List ℕ := [0, 1, 2, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15]
+/-- **Domain `A`'s gadget predicates whose carrier predicates are source predicates**, at the
+emulated program's names: the hint's `w1` bound, decomposition and interval, the Booleanities of
+`h`, `c`, the hint's `w1` and nonpositive flags, the ranges of `w'`, `z`, the hint's offset and
+slack, the hint weight (the predicates of `Emulated.EASat`). -/
+def aSource {emu : RealizedProgram} (N : Emulated.MldsaENames emu) : List RealizedProgram.PredId :=
+  [N.hintW1Bound, N.hintDecompose, N.hintInterval, N.hBoolean, N.challengeCBoolean, N.hintW1Boolean,
+    N.hintNonpositiveBoolean, N.signatureWRange, N.normZ, N.hintOffsetRange, N.hintSlackRange,
+    N.hintWeight]
 
-/-- **Domain `A`'s gadget predicates whose carrier predicates are source predicates**: `aPreds`
-without the norm range's top row (`5`, a realization). -/
-def aSource : List ℕ := [0, 1, 2, 6, 7, 8, 9, 11, 12, 13, 14, 15]
+/-- **Domain `A`'s gadget predicates** of the emulated program: the norm range's top row (a
+realization in the carrier) and `aSource`. -/
+def aPreds {emu : RealizedProgram} (N : Emulated.MldsaENames emu) : List RealizedProgram.PredId :=
+  N.rangeNormZTop :: aSource N
+
+/-- The gadget predicates `aSource` are among `aPreds`. -/
+theorem mem_aPreds_of_mem_aSource {emu : RealizedProgram} {N : Emulated.MldsaENames emu}
+    {k : RealizedProgram.PredId} (hk : k ∈ aSource N) : k ∈ aPreds N :=
+  List.mem_cons_of_mem _ hk
 
 /-- **A carrier holds the emulated program's domain `A` gadgets**: the embedding under its renaming
 `σ` of the part's values `V` and shared expressions `R` (`RealizedProgram.Embedding`), each read
 from the carrier's checked embedding data; emulated predicate `k` of `aPreds` is carrier predicate
 `pred k`, renamed (`RealizedProgram.bodyCorrB`), a source predicate for `k ∈ aSource`; the renamed
 challenges have the emulated ones' phases, in order and distinct. Each carrier instantiates it
-from its data, naming its emulated program (`emu`), and decides the facts about the data the
+from its data, naming its emulated program (`emu`) and its names (`emuNames`), and decides the facts
+about the data the
 frontends read: the emulated `z`, `h`, `challenge.c`, `w′` and `hint.w1` are held (`readV`), and
 `pred` is the data's pairing of held predicates (`held`, `pred_held`). Where the carrier reads the
 held values is the carrier frontend's (`MldsaCarrierFront.valsA`). -/
 class CarrierAEmbed (program : RealizedProgram) where
   /-- The emulated program. -/
   emu : RealizedProgram
+  /-- The emulated program's names. -/
+  emuNames : Emulated.MldsaENames emu
   /-- The renaming. -/
   σ : RealizedProgram.Renaming
   /-- The part's values. -/
@@ -137,21 +161,24 @@ class CarrierAEmbed (program : RealizedProgram) where
   /-- The embedding. -/
   embedding : emu.Embedding program σ V R
   /-- Emulated predicate `k` of domain `A`'s gadgets is carrier predicate `pred k`. -/
-  aPredCorr : ∀ k ∈ aPreds,
+  aPredCorr : ∀ k ∈ aPreds emuNames,
     emu.bodyCorrB program σ V R (emu.predicate k).body
       (program.predicate (pred k)).body = true ∧ pred k < program.predicates.length
   /-- The carrier predicates of `aSource` are source predicates. -/
-  aSourceCorr : ∀ k ∈ aSource, program.inSource (program.predicate (pred k)) = true
+  aSourceCorr : ∀ k ∈ aSource emuNames, program.inSource (program.predicate (pred k)) = true
   /-- The renamed challenges have the emulated ones' phases. -/
   chalPhase : ∀ j, (program.challenge (σ.chal j)).phase = (emu.challenge j).phase
   /-- The challenge renaming keeps the order and is injective. -/
   chalStrict : StrictMono σ.chal
   /-- `z`, `h`, `challenge.c`, `w′` and `hint.w1` are held. -/
-  readV : ∀ v ∈ [58, 59, 60, 61, 63], v ∈ V
+  readV : ∀ v ∈ [emuNames.z, emuNames.h, emuNames.challengeC, emuNames.signatureW, emuNames.hintW1],
+    (v : ℕ) ∈ V
   /-- The held pairs (emulated predicate, carrier predicate) of the data. -/
   held : List (ℕ × ℕ)
   /-- `pred` pairs each held emulated predicate with its carrier predicate. -/
   pred_held : ∀ p ∈ held, pred p.1 = p.2
+
+attribute [instance] CarrierAEmbed.emuNames
 
 set_option linter.unusedSectionVars false
 
@@ -181,9 +208,11 @@ theorem readerH_pull (e : program.Env I) {v : ℕ} (hv : v ∈ hV) (i : ℕ) :
   RealizedProgram.reader_pullEnv CarrierHEmbed.embedding e hv i
 
 /-- **Domain `H`'s core holds** in the environment read as the native program's, where the carrier
-source program holds: native predicates `48 … 270`. -/
+source program holds: the native predicates of the core's run (`MldsaNNames.corePreds`). -/
 theorem hPreds_pull {e : program.Env I} (hs : program.SourceSatAt e) :
-    ∀ k, corePredLo ≤ k → k ≤ hPredHi → (nat).HoldsAt (pullH e) ((nat).predicate k).body := by
+    ∀ k, ((CarrierHEmbed.natNames (program := program)).corePreds.lo : ℕ) ≤ k →
+      k ≤ (CarrierHEmbed.natNames (program := program)).corePreds.hi →
+      (nat).HoldsAt (pullH e) ((nat).predicate k).body := by
   intro k h1 h2
   obtain ⟨hc, hl, hsrc⟩ := CarrierHEmbed.hPredCorr (program := program) k h1 h2
   exact (RealizedProgram.holdsAt_pullEnv CarrierHEmbed.embedding e hc).1
@@ -195,13 +224,13 @@ theorem eqUpToH_pull {j : ℕ} {e₁ e₂ : program.Env I}
     (h : RealizedProgram.Env.EqUpTo ((σH).chal j) e₁ e₂) :
     RealizedProgram.Env.EqUpTo j (pullH e₁) (pullH e₂) :=
   RealizedProgram.eqUpTo_pullEnv CarrierHEmbed.embedding CarrierHEmbed.chalPhase
-    (fun a b h => by rw [CarrierHEmbed.chal2, CarrierHEmbed.chal2]; omega) h
+    CarrierHEmbed.chalStrict.monotone h
 
 variable {F0 FH : RealizedProgram.FieldInterp}
 
 /-- **The native frontend's domain `H` core holds** (`GordieHowe.MLDSA44.HSatCore`)
 in the environment read as the native program's, where the carrier source program holds: the
-predicates `48 … 270` (`hPreds_pull`) and the typed values `hTypedCore` in their node types. -/
+predicates of the core's run (`hPreds_pull`) and the core's typed values in their node types. -/
 theorem hSatCore {e : program.Env (RealizedProgram.mldsaInterpOf F0 FH)}
     (hs : program.SourceSatAt e) : MLDSA44.HSatCore (pullH e) where
   preds := hPreds_pull hs
@@ -251,10 +280,10 @@ carrier source program holds: the emulated predicates `aSource` (the hint's `w1`
 decomposition and interval, the Booleanities of `h`, `c` and the hint's flags, the ranges of `w'`,
 `z`, the hint's offset and slack, the hint weight). -/
 theorem aSat {e : program.Env I} (hs : program.SourceSatAt e) :
-    ∀ k ∈ aSource, (emu).HoldsAt (pullA e) ((emu).predicate k).body := by
+    ∀ k ∈ aSource (CarrierAEmbed.emuNames (program := program)),
+      (emu).HoldsAt (pullA e) ((emu).predicate k).body := by
   intro k hk
-  have hkA : k ∈ aPreds := (by decide : ∀ k ∈ aSource, k ∈ aPreds) k hk
-  obtain ⟨hc, hl⟩ := CarrierAEmbed.aPredCorr (program := program) k hkA
+  obtain ⟨hc, hl⟩ := CarrierAEmbed.aPredCorr (program := program) k (mem_aPreds_of_mem_aSource hk)
   exact (RealizedProgram.holdsAt_pullEnv_body CarrierAEmbed.embedding e hc).1
     (hs.preds _ (RealizedProgram.predicate_mem hl) (CarrierAEmbed.aSourceCorr k hk))
 

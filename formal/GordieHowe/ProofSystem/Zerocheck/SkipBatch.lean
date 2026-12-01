@@ -398,7 +398,7 @@ structure Sat (Q : Relation K k D) (M : OperandMap dom Pub V n k) (pc : PadCells
 /-- **The output of the batch's masked reduction** is the pads' products and the masked verifier's
 deferred equations on the pads read from the cells. -/
 theorem outHolds_iff (M : OperandMap dom Pub V n k) (pc : PadCells ι e D n k Rel.Cell)
-    (Lv : Level K ι V) (p : Pub) (tr : Full K e D n k GKR.Schedule.empty) (x : ι → K) :
+    (Lv : Level K ι V) (p : Pub) (tr : Full K e D n k IOP.empty) (x : ι → K) :
     (maskedReduction dom he Rel Pub M pc Lv).OutHolds Lv.view p tr x ↔
       ProductHolds Rel.toPadTriples (pc.read he x) ∧
         Deferred Rel dom (M.ops p (Lv.view x)) (challenges tr) (messages he tr)
@@ -424,7 +424,7 @@ theorem outHolds_iff (M : OperandMap dom Pub V n k) (pc : PadCells ι e D n k Re
 by the pads read from the cells, and the pads' products. -/
 theorem accepts_of_outHolds {Rel : SkipRelation K k D} {Q : Relation K k D} (hX : Rel.Computes Q)
     {M : OperandMap dom Pub V n k} {pc : PadCells ι e D n k Rel.Cell}
-    {Lv : Level K ι V} {p : Pub} {tr : Full K e D n k GKR.Schedule.empty} {x : ι → K}
+    {Lv : Level K ι V} {p : Pub} {tr : Full K e D n k IOP.empty} {x : ι → K}
     (h : (maskedReduction dom he Rel Pub M pc Lv).OutHolds Lv.view p tr x) :
     ProductHolds Rel.toPadTriples (pc.read he x) ∧
       Accepts Q (M.ops p (Lv.view x)) dom (challenges tr)
@@ -438,7 +438,7 @@ round, `1/|K|`). `NeZero D`: a relation has degree at least one (a parameter con
 noncomputable def maskedReductionSound [NeZero D] {Q : Relation K k D} (hX : Rel.Computes Q)
     (M : OperandMap dom Pub V n k) (pc : PadCells ι e D n k Rel.Cell) (Lv : Level K ι V) :
     (maskedReduction dom he Rel Pub M pc Lv).Sound Lv.view (fun p x => Sat dom he Rel Q M pc Lv p x)
-      (error K e D n k GKR.Schedule.empty w) where
+      (error K e D n k IOP.empty w) where
   reduction := reduction he (fun _ => Q) dom
     (fun c : FieldProof.MaskedRowReduction.Instance Pub (ι → K) => M.ops c.pub (Lv.view c.wit))
     (fun c => pc.readMsg he c.wit)
@@ -561,7 +561,7 @@ end MaskedReduction
 
 section Merged
 
-open GKR.Schedule (one oneValue)
+open IOP (one oneValue)
 
 variable {ι C V : Type} {e D w n k np : ℕ} (dom : SkipPoints K w D)
   (he : (D - 1) * (w - 1) = e) (Rs : Fin np → MonoRelation K k D) [Fintype C] [Encodable C]
@@ -668,7 +668,7 @@ noncomputable def mergedPhaseReduction [NeZero D] (M : OperandMap dom Pub V n k)
     (pc : PadCells ι e D n k C) (Lv : Level K ι V) :
     ClaimReduction (spec K e D n k)
       (AppendContext (FieldProof.MaskedRowReduction.Instance Pub (ι → K)) (one .V_to_P K))
-      (error K e D n k GKR.Schedule.empty w) :=
+      (error K e D n k IOP.empty w) :=
   reduction he (fun c => (MonoRelation.merge Rs (oneValue c.transcript)).toRelation) dom
     (fun c => M.ops c.ctx.pub (Lv.view c.ctx.wit)) (fun c => pc.readMsg he c.ctx.wit)
     (fun c => ProductHolds L.toPadTriples (pc.read he c.ctx.wit))
@@ -694,7 +694,7 @@ noncomputable def mergedMaskedReductionSound [NeZero D] (M : OperandMap dom Pub 
     (mergedMaskedReduction dom he Rs L Pub M pc Lv).Sound Lv.view
       (fun p x => MergedSat dom he Rs L M pc Lv p x)
       (ProtocolSpec.appendError (fun _ => ((np - 1 : ℕ) : ℝ≥0) / Fintype.card K)
-        (error K e D n k GKR.Schedule.empty w)) where
+        (error K e D n k IOP.empty w)) where
   reduction :=
     (gammaReduction Rs (fun c : FieldProof.MaskedRowReduction.Instance Pub (ι → K) => M.ops c.pub (Lv.view c.wit))
         (fun c => ProductHolds L.toPadTriples (pc.read he c.wit))).seq
@@ -708,13 +708,13 @@ omit [Field K] [DecidableEq K] in
 theorem mergedError_sum (w : ℕ) :
     ∑ i, ProtocolSpec.appendError (P₁ := one .V_to_P K)
         (fun _ => ((np - 1 : ℕ) : ℝ≥0) / Fintype.card K)
-        (error K e D n k GKR.Schedule.empty w) i =
+        (error K e D n k IOP.empty w) i =
       ((np - 1 : ℕ) : ℝ≥0) / Fintype.card K + ((n : ℝ≥0) / Fintype.card K +
         ((D * (w - 1) : ℕ) : ℝ≥0) / Fintype.card K + ((D + 1 : ℕ) : ℝ≥0) * n / Fintype.card K +
           1 / Fintype.card K) := by
   rw [ProtocolSpec.sum_appendError, error_sum]
   congr 1
-  rw [Fintype.sum_equiv (GKR.Schedule.verifierIndex K) _
+  rw [Fintype.sum_equiv (IOP.verifierIndex K) _
     (fun _ => ((np - 1 : ℕ) : ℝ≥0) / Fintype.card K) fun _ => rfl]
   simp
 
@@ -774,13 +774,13 @@ end Merged
 
 section Uniform
 
-open GKR.Schedule (one)
+open IOP (one)
 open HashCircuit.Skip (alt altFamily oneMsg oneChal)
 
 /-- The message types of the alternating rounds are finite. -/
 instance alt_typeFintype {M C : Type} [Fintype M] [Fintype C] :
     (k : ℕ) → ∀ i, Fintype ((alt M C k).Type i)
-  | 0 => GKR.Schedule.empty_typeFintype
+  | 0 => IOP.empty_typeFintype
   | k + 1 =>
     letI := alt_typeFintype (M := M) (C := C) k
     inferInstanceAs (∀ i, Fintype ((one .P_to_V M ++ (one .V_to_P C ++ alt M C k)).Type i))
@@ -788,7 +788,7 @@ instance alt_typeFintype {M C : Type} [Fintype M] [Fintype C] :
 /-- The message types of the alternating rounds are nonempty. -/
 instance alt_typeNonempty {M C : Type} [Nonempty M] [Nonempty C] :
     (k : ℕ) → ∀ i, Nonempty ((alt M C k).Type i)
-  | 0 => GKR.Schedule.empty_typeNonempty
+  | 0 => IOP.empty_typeNonempty
   | k + 1 =>
     haveI := alt_typeNonempty (M := M) (C := C) k
     inferInstanceAs (∀ i, Nonempty ((one .P_to_V M ++ (one .V_to_P C ++ alt M C k)).Type i))
@@ -818,32 +818,32 @@ variable {e D w n k : ℕ}
 /-- The message types of the batch phase followed by `R` are finite when those of `R` are. -/
 instance phase_typeFintype [Fintype K] {mR : ℕ} {R : ProtocolSpec mR}
     [∀ i, Fintype (R.Type i)] : ∀ i, Fintype ((phase K e D n k R).Type i) :=
-  @ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype
-    (@ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype
-      (@ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype
+  @ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype
+    (@ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype
+      (@ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype
         (@ProtocolSpec.appendTypeFintype _ _ _ _ (alt_typeFintype n)
-          (@ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype
-            (@ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype inferInstance)))))
+          (@ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype
+            (@ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype inferInstance)))))
 
 /-- The message types of the batch phase followed by `R` are nonempty when those of `R` are. -/
 instance phase_typeNonempty {mR : ℕ} {R : ProtocolSpec mR} [∀ i, Nonempty (R.Type i)] :
     ∀ i, Nonempty ((phase K e D n k R).Type i) :=
   haveI : Nonempty K := ⟨0⟩
-  @ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
-    (@ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
-      (@ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
+  @ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
+    (@ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
+      (@ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
         (@ProtocolSpec.appendTypeNonempty _ _ _ _ (alt_typeNonempty n)
-          (@ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
-            (@ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
+          (@ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
+            (@ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
               inferInstance)))))
 
 /-- The message types of the batch phase are finite. -/
 instance spec_typeFintype [Fintype K] : ∀ i, Fintype ((spec K e D n k).Type i) :=
-  phase_typeFintype (R := GKR.Schedule.empty)
+  phase_typeFintype (R := IOP.empty)
 
 /-- The message types of the batch phase are nonempty. -/
 instance spec_typeNonempty : ∀ i, Nonempty ((spec K e D n k).Type i) :=
-  phase_typeNonempty (R := GKR.Schedule.empty)
+  phase_typeNonempty (R := IOP.empty)
 
 /-- The values of the batch phase in the order it sends them: nothing for `ρ`, the skip values,
 nothing for `r`, the round coefficients, the terminal claims, nothing for `u`. -/

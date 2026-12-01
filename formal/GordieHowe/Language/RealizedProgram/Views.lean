@@ -553,12 +553,11 @@ structure BatchOk (d b : ℕ) : Prop where
   /-- The instances fit the rows. -/
   rows : (ir.batch b).operands.lane * (ir.batch b).instances ≤
     2 ^ (ir.batch b).rounds * (ir.batch b).width
-  /-- The pads are the masked skip's at the batch's relation, and on bits the bit sumcheck's two
-  per round of its `4` rounds over the bit index of a `GF(2^16)` word. -/
-  pads : (ir.batch b).pads = ((ir.batch b).degree - 1) * ((ir.batch b).width - 1) +
-    ((ir.batch b).rounds * (ir.batch b).degree +
-      ((ir.relShape (ir.atomOf d b) d b).k + (ir.relShape (ir.atomOf d b) d b).cells)) +
-    (if (ir.batch b).operands = .bits then 2 * 4 else 0)
+  /-- The pads are the zerocheck's at the batch's terminal and relation (`Batch.padsAt`), and on
+  bits the bit sumcheck's two per round of its `4` rounds over the bit index of a `GF(2^16)`
+  word. -/
+  pads : (ir.batches[b]'lt).pads = (ir.batches[b]'lt).padsAt (ir.relShape (ir.atomOf d b) d b).k
+    (ir.relShape (ir.atomOf d b) d b).cells
 
 variable (ir) in
 /-- **`BatchOk`, decided.** -/
@@ -576,10 +575,8 @@ def batchOkB (d b : ℕ) : Bool :=
     decide (ir.partsLen d b ≤ (ir.batch b).operands.lane * (ir.batch b).instances) &&
     decide ((ir.batch b).operands.lane * (ir.batch b).instances ≤
       2 ^ (ir.batch b).rounds * (ir.batch b).width) &&
-    decide ((ir.batch b).pads = ((ir.batch b).degree - 1) * ((ir.batch b).width - 1) +
-      ((ir.batch b).rounds * (ir.batch b).degree +
-        ((ir.batchShape (ir.formsOf d b) d b).k + (ir.batchShape (ir.formsOf d b) d b).cells)) +
-      (if (ir.batch b).operands = .bits then 2 * 4 else 0))
+    ir.batchPadsOkB b (ir.batchShape (ir.formsOf d b) d b).k
+      (ir.batchShape (ir.formsOf d b) d b).cells
 
 /-- **A batch passing the batch check is a batch of the domain.** -/
 theorem batchOkB_iff (d b : ℕ) : ir.batchOkB d b = true ↔ ir.BatchOk d b := by
@@ -589,10 +586,10 @@ theorem batchOkB_iff (d b : ℕ) : ir.batchOkB d b = true ↔ ir.BatchOk d b := 
   constructor
   · rintro ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h7'⟩, h8⟩, h9⟩, h10⟩, h11⟩
     refine ⟨h1, h2, h3, fun hm => h4.resolve_left (by simp [hm]), h5, fun hb => h6.resolve_left
-      (by simp [hb]), h7, h7', h8, h9, h10, h11⟩
+      (by simp [hb]), h7, h7', h8, h9, h10, (ir.batchPadsOkB_iff h1).1 h11⟩
   · intro h
     refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h.lt, h.domain⟩, h.partsOk⟩, ?_⟩, h.degree⟩, ?_⟩, h.skipName⟩, h.skip⟩,
-      h.width⟩, h.instances⟩, h.rows⟩, h.pads⟩
+      h.width⟩, h.instances⟩, h.rows⟩, (ir.batchPadsOkB_iff h.lt).2 h.pads⟩
     · cases hm : ir.merged b
       · exact .inl rfl
       · exact .inr (h.merged hm)
@@ -651,10 +648,12 @@ variable (I) in
 cells (through the realized assignment), the bit views from the cells' bits (`bitValuation`), the
 statement from the statement's coordinates; no challenge and no late value. -/
 def bitsReader (d : ℕ) (z : ir.BitsVar d → (I (ir.domainField d)).K) : ir.Valuation I :=
-  ir.bitValuation I d
-    (ir.reader ⟨fun v i => castElt (z (.inr (.inr (v, i)))),
-      ir.bindAsg (ir.ofCells I d (z ∘ Sum.inl)), fun _ _ => 0, 0⟩)
-    (z ∘ Sum.inr ∘ Sum.inl)
+  let e : ir.Env I :=
+    { stmt := fun v i => castElt (z (.inr (.inr (v, i))))
+      asg := ir.bindAsg (ir.ofCells I d (z ∘ Sum.inl))
+      chal := fun _ _ => 0
+      late := 0 }
+  ir.bitValuation I d (ir.reader e) (z ∘ Sum.inr ∘ Sum.inl)
 
 /-- A statement value read by the reader of an environment: the statement's coordinate. -/
 theorem reader_of_input (e : ir.Env I) {v : ℕ} (hk : (ir.value v).kind = .pub .input) :

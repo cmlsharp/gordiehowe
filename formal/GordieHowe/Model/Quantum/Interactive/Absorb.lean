@@ -662,8 +662,13 @@ its law is the law of `absorbAssign` at `AssignRelay.ofSide`, up to removing the
 requests.
 
 Running time: that of `A`, plus, at each slot, the computation of `route` and of `answer` on
-classical registers and a constant number of register exchanges. This running time is argued
-here, not proved in Lean. -/
+classical registers and a constant number of register exchanges. Each of `setPerm`, `answerPerm`
+and `clearPerm` at slot `k` reads the number of earlier requests as the length of
+`requestsBefore` of the copy of the logs, a list built by a left-nested append, at a number of
+list operations quadratic in `A.slots` per call; only its length is used. With three calls per
+slot, the scans cost a number of list operations cubic in `A.slots` over the run.
+Its query count is its shape's (`absorb_toShape`: `AlgShape.absorbS` keeps the width, the budget
+and the post batches). The local computation is argued here, not proved in Lean. -/
 abbrev absorb : AdaptiveIAlg (shA.absorbS (Req' := Req') (Resp' := Resp')) O where
   kind w := A.kind w.work
   init := shA.absorbInit A.init
@@ -716,7 +721,7 @@ def withCnt (π : Equiv.Perm (DReg (A.AbsW (Resp' := Resp')) A.width X Y Req' Re
 /-- **The adversary's step `k` with its query counter, on the absorbed registers**: the
 adversary's step tensored with the identity, then for `k < slots` the projection onto the
 branches within the budget and the counter advanced on the query branches. -/
-noncomputable def cntStep (k : StepIdx A.slots A.post) :
+def cntStep (k : StepIdx A.slots A.post) :
     KrausMap A.R (DReg (A.absorb F).CntW A.width X Y Req' Resp')
       (DReg (A.absorb F).CntW A.width X Y Req' Resp') :=
   if (k : ℕ) < A.slots then
@@ -900,7 +905,7 @@ def gamePerm (π : Equiv.Perm (DReg (A.AbsW (Resp' := Resp')) A.width X Y Req' R
   splitLogs.symm.permCongr ((A.withCnt F π).prodCongr (Equiv.refl (LogReg Req' A.slots)))
 
 /-- The adversary's step with its counter on the absorbed game registers. -/
-noncomputable def gameCntStep (k : StepIdx A.slots A.post) :
+def gameCntStep (k : StepIdx A.slots A.post) :
     KrausMap A.R (A.absorb F).toKindAlg.G (A.absorb F).toKindAlg.G :=
   ((A.cntStep F k).tensorId (LogReg Req' A.slots)).reindex splitLogs.symm
 

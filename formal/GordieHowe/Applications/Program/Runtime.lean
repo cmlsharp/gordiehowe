@@ -44,8 +44,8 @@ variable (r : RuntimeInputs)
 /-- The facts used by the proof system. GKR certificates remain a separate witness. -/
 structure CoreFacts : Prop where
   ready : r.ReadyFacts
-  checks : r.program.Checks r.plan []
-  model : r.interp.Model r.plan r.program []
+  checks : r.program.Checks r.params []
+  model : r.interp.Model r.params r.program []
   hdom : ∀ c < r.program.circuits.length,
     (r.program.circuit c).domain < r.program.domains.length
 
@@ -59,24 +59,26 @@ structure FullFacts (c : CompletionInputs) : Prop extends r.CoreFacts where
 ready data. -/
 @[expose] def proofSystemOf (parts : SourceParts)
     (hc : Nonempty (r.program.ProgramCerts r.interp parts)) (h : r.CoreFacts) :
-    r.program.ProofSystem r.plan r.interp :=
+    r.program.ProofSystem r.params r.interp :=
   ProgramCerts.proofSystem parts hc h.checks h.model (r.ready h.ready) h.hdom
     (fun _ => r.fieldTable.interp.packing_nodes _)
 
 /-- **The certified data of a program** (`RealizedProgram.CertifiedProgram`). -/
 @[expose] def certified (c : CompletionInputs) (h : r.FullFacts c) :
-    CertifiedProgram r.plan r.program r.interp where
+    CertifiedProgram r.params r.program r.interp where
   ready := r.ready h.ready
-  figures := r.figures.figures
+  figures := r.figs
   numbers := r.numbers h.ready h.figures.fits
-  sourceErrors := r.figures.sourceErrors
+  sourceErrors := r.sourceErrors
   samplerReaders := r.samplerReaders h.figures.readers
   chalLoadMax := r.chalLoadMax
   chalLoad_le := chalLoad_stdReaders_le_std r.fieldReader r.fieldTable.interp.card
     h.figures.readers
   restRead := r.restRead
-  grantMax := r.figures.grantMax
+  grantMax := r.grantMax h.ready h.figures.fits h.figures.readers
   figuresOk := h.figures.check
+  sources := h.figures.sources
+  sealing := h.figures.sealing
   fieldCard := r.fieldTable.interp.card
   fieldBytes := r.fieldBytes
   msgB_le := h.figures.msg
@@ -147,7 +149,7 @@ theorem hdom (h : CoreConditions d) :
   exact T.circuitDomain_lt c hc
 
 /-- **The checks of the proof system** (`RealizedProgram.Checks`). -/
-theorem checks (h : CoreConditions d) : d.program.Checks d.plan [] :=
+theorem checks (h : CoreConditions d) : d.program.Checks d.params [] :=
   ⟨⟨h.wellFormed, h.order, h.pads⟩, h.derivable, h.source, h.cells, h.locality⟩
 
 /-- **The facts the proof system reads**, from the core conditions. -/

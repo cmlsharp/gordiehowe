@@ -101,7 +101,7 @@ def lensOkA : PredBody → Bool
   | .equal _ e e' _ => ir.lenV A.lenAt e == ir.lenV A.lenAt e'
   | .mem _ _ _ _ => true
   | .mod _ _ e e' _ => ir.lenV A.lenAt e == ir.lenV A.lenAt e'
-  | .cross _ x _ y _ _ => ir.lenV A.lenAt x == ir.lenV A.lenAt y
+  | .cross ⟨_, x, _, y, _, _⟩ => ir.lenV A.lenAt x == ir.lenV A.lenAt y
 
 /-- `predOkA`, at the reader and the annotation's reads. -/
 def predOkA (ne : ℕ) (b : PredBody) : Bool :=

@@ -108,8 +108,8 @@ noncomputable def completenessError (εc : ℝ≥0∞) : ℝ≥0∞ := εc + M.o
 
 /-- **The completeness error of the compiled argument against a prover with `q` queries** at the
 completeness error `εc` of the IOP: `completenessError εc` plus the salt-collision term
-`q / 2^(8 kS)`, the error of the ring signatures compiled by spBCS
-(`Ring.completeWithin_ofBase_spbcs`). -/
+`q / 2^(8 kS)`, the adaptive completeness error of the spBCS argument
+(`SPBCS.completeFor_toArgument`). -/
 noncomputable def ringCompletenessError (εc : ℝ≥0∞) (q : ℕ) : ℝ≥0∞ :=
   M.completenessError εc + (q : ℝ≥0∞) / 2 ^ (8 * kS)
 

@@ -25,6 +25,14 @@ printf 'x' > "$dir/Check/Native/GordieHoweCheck/P/ROMParams.lean"
 printf 'x' > "$dir/Check/Kernel/GordieHoweCheck/P/ROMParams/Leaf.lean"
 """
 
+CHOICES = """printf %s '{text}' > "$dir/GordieHoweCerts/Generated/P/ROMParams/Choices.lean"
+"""
+FAKE_PRINTER = """#!/bin/sh
+# The fake printer (ROOT OUT): logs its arguments and directory, writes the figures.
+echo "$PWD $*" >> "$(dirname "$0")/printer.log"
+printf 'printed %s\\n' "$1" > "$2"
+"""
+
 
 class RegenerateTests(unittest.TestCase):
     def setUp(self):
@@ -81,6 +89,54 @@ class RegenerateTests(unittest.TestCase):
         self.assertEqual(plan.read_text(), GOOD)
         self.assertFalse(stale.exists())
 
+    def with_choices(self):
+        """An export with figure choices: its Choices module beside its plan."""
+        self.fake(WRITE_ALL.format(text=GOOD) + CHOICES.format(text=GOOD))
+
+    def fake_printer(self):
+        """A printer that writes `printed <module>` as the figures."""
+        path = self.root / "printer"
+        path.write_text(FAKE_PRINTER)
+        path.chmod(0o755)
+        return (str(path),)
+
+    def test_printed_figures_are_kept_without_the_printer(self):
+        self.with_choices()
+        self.assertEqual(self.run_it()[0], 0)
+        figures = self.formal / "GordieHoweCerts/Generated/P/ROMParams/Figures.lean"
+        figures.write_text("printed earlier")
+        self.assertEqual(self.run_it(check=True)[0], 0)
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual(figures.read_text(), "printed earlier")
+
+    def test_printer_writes_then_checks_the_figures(self):
+        self.with_choices()
+        printer = self.fake_printer()
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = re_exports.regenerate(self.build, self.formal, case_list=[("narrow", "fake", ())],
+                                           programs=PROGRAMS, jobs=1, figures=True, printer=printer)
+        self.assertEqual(status, 0)
+        figures = self.formal / "GordieHoweCerts/Generated/P/ROMParams/Figures.lean"
+        self.assertEqual(figures.read_text(), "printed GordieHoweCerts.Generated.P.ROMParams\n")
+        # Run from formal/ with the module and the output path.
+        self.assertEqual((self.root / "printer.log").read_text().splitlines()[0],
+                         f"{self.formal} GordieHoweCerts.Generated.P.ROMParams "
+                         f"{self.formal}/GordieHoweCerts/Generated/P/ROMParams/Figures.lean")
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = re_exports.regenerate(self.build, self.formal, case_list=[("narrow", "fake", ())],
+                                           programs=PROGRAMS, check=True, jobs=1, figures=True,
+                                           printer=printer)
+        self.assertEqual(status, 0)
+        figures.write_text("edited")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            status = re_exports.regenerate(self.build, self.formal, case_list=[("narrow", "fake", ())],
+                                           programs=PROGRAMS, check=True, jobs=1, figures=True,
+                                           printer=printer)
+        self.assertEqual(status, 1)
+        self.assertIn("differs (printed): GordieHoweCerts/Generated/P/ROMParams/Figures.lean",
+                      out.getvalue())
+        self.assertEqual(figures.read_text(), "edited")
+
     def test_wrong_provenance_is_rejected_without_masking(self):
         self.fake(WRITE_ALL.format(text="- C++ commit: `abc123`\n"))
         with self.assertRaisesRegex(RuntimeError, "C\\+\\+ commit abc123"):
@@ -121,6 +177,30 @@ class RegenerateTests(unittest.TestCase):
         generated = formal / "GordieHoweCerts/Generated"
         programs = {p.parent.relative_to(generated).as_posix() for p in generated.rglob("Plan.lean")}
         self.assertEqual(programs, set(re_exports.PROGRAMS))
+
+
+class TestDataTests(unittest.TestCase):
+    def test_module_prefix_is_rewritten_in_lean_files_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            export = Path(folder)
+            for program in re_exports.TEST_DATA:
+                base = export / re_exports.GENERATED / program / "QROMParams"
+                for name in re_exports.TEST_DATA_FILES:
+                    (base / name).parent.mkdir(parents=True, exist_ok=True)
+                    (base / name).write_text(
+                        f"import GordieHoweCerts.Generated.{program}.QROMParams.Program\n"
+                        f"namespace GordieHowe.Generated.{program}.QROMParams\n")
+            found = re_exports.test_data_files(export)
+            self.assertEqual(len(found), 14 * 14)
+            self.assertNotIn("Test/GordieHoweTest/Data/ModOperator/Plan.lean", found)
+            lean = found["Test/GordieHoweTest/Data/ModOperator/Data.lean"].decode()
+            self.assertIn("import GordieHoweTest.Data.ModOperator.Program\n", lean)
+            self.assertIn("namespace GordieHowe.Generated.ModOperator.QROMParams\n", lean)
+            ghc = found["Test/GordieHoweTest/Data/ModOperator/Cert.ghc"].decode()
+            self.assertIn("GordieHoweCerts.Generated.ModOperator.QROMParams.Program", ghc)
+            (export / re_exports.GENERATED / "ModOperator/QROMParams/Params.lean").unlink()
+            with self.assertRaises(RuntimeError):
+                re_exports.test_data_files(export)
 
 
 if __name__ == "__main__":

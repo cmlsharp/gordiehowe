@@ -131,7 +131,7 @@ variable (prims : Primitives p) [NeZero (bucketCount p)] [nttOps : NTTRingOps] {
 /-- **The base signer of the ring publishing `w₁` with the ring loop as a rejection form**: one
 attempt is one call of the standard signer (`stdProg` at one nonce), the check is the public ring
 check, the keep decision `w1Keep` with a keep coin on `Fin D`. -/
-@[reducible] noncomputable def w1Rejection :
+@[reducible] def w1Rejection :
     Rejection (w1BaseSigner prims O βmin tol enc (ringLoop prims src O βmin k D) bmsg) where
   StdCoins := src.Rnd
   KeepCoins := Fin D

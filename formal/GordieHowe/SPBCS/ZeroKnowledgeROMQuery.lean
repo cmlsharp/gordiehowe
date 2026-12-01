@@ -330,7 +330,7 @@ variable {M} [∀ j i, Nonempty ((P j).Challenge i)] {E : (j : ι) → (M.comp j
 with the Merkle salts `ν`, built from the streams `ρ` on the oracle `O`, with the digest of each
 position not opened at the challenges of `ρ` read from the value `dY` of the position, and each
 stream at the `xof` input of its merge key. -/
-noncomputable def leafRun (O : Bits (queryBits k kN kS L) → XOut k e) (x : X)
+def leafRun (O : Bits (queryBits k kN kS L) → XOut k e) (x : X)
     (prv : CausalProver P t X) (σ : FiatShamirSalt kS) (ρ : ChIdx P t → Out k e)
     (ν : M.Pos → MerkleSalt kN) (dY : M.Pos → XOut k e) :
     NARG.SimOutput (Bits (queryBits k kN kS L)) (XOut k e) (M.Response B) :=
@@ -346,7 +346,7 @@ noncomputable def leafRun (O : Bits (queryBits k kN kS L) → XOut k e) (x : X)
 proof query's statement and the causal prover `honest` at the proof query's witness; the hidden positions
 are those not opened at the challenges of the streams; the leaf input of a position with a salt is
 the `leaf` query of that salt and the position's honest column. -/
-noncomputable def leafKernel :
+def leafKernel :
     ROM.NIZK.LeafKernel (Bits (queryBits k kN kS L)) (XOut k e) X Wit (M.Response B)
       (SPBCS.LeafMain k kS e P t R) M.Pos (MerkleSalt kN) where
   run req O m ν dY := leafRun VE B O req.stmt (honest req.wit m.iop) m.salt m.streams ν dY
@@ -429,7 +429,7 @@ theorem leafKernel_laws :
 
 /-- **The lazily sampled merge reply** as a kernel on salted coins: the honest-digest kernel of
 `leafKernel` through `lazyEquiv`. -/
-noncomputable def lazyKernel :
+def lazyKernel :
     ROM.NIZK.Kernel (Bits (queryBits k kN kS L)) (XOut k e) X Wit (M.Response B)
       (SaltedCoins (FiatShamirSalt kS) (M.LazyCoins R)) :=
   fun req O c => (leafKernel VE B honest).kL req O (M.lazyEquiv R c)

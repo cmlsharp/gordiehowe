@@ -71,6 +71,10 @@ inductive CStep where
   /-- The derivation's predicate is the row `C = read` of the committed reading of the spectrally
   realized convolution `k` of `RealizedProgram.convs`, whose honest facts check (`specHonestCB`). -/
   | specC (k : ℕ)
+  /-- The derivation's predicate plays role `role` (`modularRoleAtB`) at the MAC site with the
+  modular tail, site `1` of the `macSite` structure record `g` (`macSiteAt`), whose facts check
+  (`modularMacCB`). -/
+  | modularRow (g : ℕ) (role : ModularRole)
   deriving Repr, Inhabited
 
 /-- **The completeness derivations of a program**: one per predicate (aligned with the
@@ -149,12 +153,18 @@ def CReader.cstepFact (ir : RealizedProgram) [r : CReader] (primeNodes : ℕ →
   | .twoTail g i =>
     match ir.macSiteAt S g i with
     | some st =>
-      if r.site .two g i = true ∧ pid = ir.twoTail st then some (.holds pid) else none
+      if r.site .two g i = true ∧ pid = st.tail then some (.holds pid) else none
     | none => none
   | .specC k =>
     if (ir.convs[k]?.bind fun c => c.committed.map Prod.snd) = some pid ∧
         ir.specHonestCB primeNodes S G k = true ∧ PReader.noGenPredB ir pr.body = true
     then some (.holds pid) else none
+  | .modularRow g role =>
+    match ir.macSiteAt S g 1 with
+    | some st =>
+      if r.site .modular g 1 = true ∧ ir.modularRoleAtB st role pid = true
+      then some (.holds pid) else none
+    | none => none
 
 /-- **The conclusion of a step** of the completeness derivation of predicate `pid` (`pr`, zipped
 with the derivations) at rank `self`, with packed ranks `P`, from the facts `fs` of the earlier

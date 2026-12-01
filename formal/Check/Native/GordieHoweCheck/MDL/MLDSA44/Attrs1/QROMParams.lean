@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Program
-public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Plan
+public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Params
 public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Structure
 public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Cert
 public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Derivs
@@ -12,12 +12,11 @@ public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Honest.Nod
 public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.GKR.H
 public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.GKR.A
 public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.FieldTable
-public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Tableau
 public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Program
-meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Plan
+meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Params
 meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Structure
 meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Cert
 meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Derivs
@@ -25,7 +24,6 @@ meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.GKR.H
 meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.GKR.A
 meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.FieldTable
-meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Tableau
 meta import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Data
 meta import GordieHowe.Language.ProgramCheck
 meta import GordieHowe.Language.Realizations.Circuit.LoadNative

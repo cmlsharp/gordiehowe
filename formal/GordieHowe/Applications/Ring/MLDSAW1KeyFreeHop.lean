@@ -106,7 +106,7 @@ variable (Of) in
 /-- **The points of the attempts of a signing request** (module docstring), at the users' key
 coins `keys` and the signing coins `c` of request number `|hist|`: none for other requests, for
 requests numbered `Q` or later, and for signers outside the ring. -/
-noncomputable def w1Pts (keys : Fin n → (Sf).KeyCoins) {Q : ℕ} (c : Fin Q → (Sf).SignCoins)
+def w1Pts (keys : Fin n → (Sf).KeyCoins) {Q : ℕ} (c : Fin Q → (Sf).SignCoins)
     (hist : List (HistoryEntry (UnforgeRequest (S := Sf) n Of) (UnforgeResponse (S := Sf) Of)))
     (req : UnforgeRequest (S := Sf) n Of) : OracleProg X Y (Finset X) :=
   if h : hist.length < Q then

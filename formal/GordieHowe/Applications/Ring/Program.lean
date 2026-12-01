@@ -4,7 +4,6 @@
 module
 
 public import GordieHowe.Applications.Ring.Anonymity
-public import GordieHowe.Applications.Ring.Completeness
 public import GordieHowe.ProofSystem.Program.EndToEnd
 
 @[expose] public section
@@ -19,10 +18,10 @@ public import GordieHowe.ProofSystem.Program.EndToEnd
 
 namespace GordieHowe.Ring
 
-open IOP GordieHowe.SPBCS GordieHowe.QROM Quantum RealizedProgram RealizedProgram.ProofSystem
+open IOP GordieHowe.QROM Quantum RealizedProgram RealizedProgram.ProofSystem
 open scoped NNReal ENNReal
 
-variable {Pl : Export.Plan} {ir : RealizedProgram} {I : RealizedProgram.Interp}
+variable {Pl : ProofParams} {ir : RealizedProgram} {I : RealizedProgram.Interp}
   {B : ir.ProofSystem Pl I}
 
 /-- **The hypotheses of the plan-level theorem in the series–parallel order** (the paper's
@@ -67,18 +66,22 @@ variable {F : B.FieldBranches} {W : Type} {rel : Set (ir.Valuation I × W)}
   {proj : ir.Valuation I → ir.Assignment I → W} {Inp : Type} {relH : Set (ir.Valuation I × Inp)}
   {errc : ℝ≥0} (G : ProgramHypotheses F rel proj relH errc)
 
+/-- **The source program sound with the source errors** (`SourceSound.of_rbr`). -/
+theorem sourceSound : ir.SourceSound I rel proj G.stateFn G.sourceError :=
+  .of_rbr G.source_rbr G.sourceError_final
+
 /-- The lowering of the soundness theorem (`ProofSystem.lowering`). -/
 abbrev lowering :=
-  B.lowering ⟨_, G.source_rbr, G.sourceError_final⟩
+  B.lowering G.sourceSound.rbr
 
 /-- **The multi-circuit IOP with forked domains of the soundness theorem**
 (`FieldBranches.soundIOP`). -/
 abbrev iop : RealizedProgram.ProofSystem.IOP (ir.Valuation I) (ir.Valuation I → W) (relOf rel) :=
-  F.soundIOP G.source_rbr G.sourceError_final
+  F.soundIOP G.sourceSound
 
 /-- Its soundness (`FieldBranches.soundIOPSound`). -/
 noncomputable abbrev iopSound : G.iop.Sound :=
-  F.soundIOPSound G.forkSound G.source_rbr G.sourceError_final
+  F.soundIOPSound G.forkSound G.sourceSound
 
 /-- **The round errors of the program in the series–parallel order** (`IOP.Sound.error`): the
 errors of Theorem 5.2's causal round-by-round knowledge soundness

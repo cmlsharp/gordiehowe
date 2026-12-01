@@ -54,15 +54,15 @@ open IOP RealizedProgram RealizedProgram.ProofSystem RealizedProgram.ProofSystem
   GordieHowe.SPBCS SPBCS.Configurations GordieHowe.QROM
 open scoped NNReal ENNReal
 
-variable {P : Export.Plan} {ir : RealizedProgram} {I : Interp}
+variable {P : ProofParams} {ir : RealizedProgram} {I : Interp}
 
 attribute [config_record] RealizedProgram.CertifiedProgram ProgramData RuntimeInputs CompletionInputs
-  FiguresData
+  FiguresData ProgramFigures
 
-/-- **The source program's soundness at a certified program** (module docstring): round-by-round
-knowledge soundness of `Π_P₀` for `rel` at the extractor reading the statement and the phase-`0`
-values through `proj`, the state function `S` and the errors `ε` at the source challenges
-(`roundError eps`), which vanish at `γ_end` and are within the generated fractions; and the honest
+/-- **The source program's soundness at a certified program** (module docstring): `Π_P₀` sound for
+`rel` at the extractor reading the statement and the phase-`0` values through `proj` and the state
+function `S` (`RealizedProgram.SourceSound`), with the errors `ε` at the source challenges
+(`roundError eps`), which are within the generated fractions; and the honest
 nodes contain `1`. The state function is a parameter, so that the statements read it as the
 application states it (it contains the frontend's soundness proofs). -/
 @[config_record]
@@ -74,13 +74,11 @@ structure SourceFront (cp : CertifiedProgram P ir I) (W : Type)
   proj : ir.Valuation I → ir.Assignment I → W
   /-- The source challenges' errors. -/
   eps : ℕ → ℝ≥0
-  /-- Round-by-round knowledge soundness of `Π_P₀`. -/
-  sound : RBRKnowledgeSound rel (ir.sourceVerifier I) (ir.sourceExtractor I proj) S
-    (ir.roundError I eps)
-  /-- The errors vanish at `γ_end`. -/
-  final : ∀ i, ir.rounds.get i.1 = .final → ir.roundError I eps i = 0
-  /-- The errors are within the generated fractions. -/
-  eps_le : ∀ j, ir.IsSourceChal j → eps j ≤ ((cp.sourceErrors j).1 : ℝ≥0) / (cp.sourceErrors j).2
+  /-- `Π_P₀` is sound with the errors at the source challenges (`RealizedProgram.SourceSound`). -/
+  sound : ir.SourceSound I rel proj S (ir.roundError I eps)
+  /-- The errors are within the generated bounds (`sourceBound`): the generated fraction, and at a
+  doubled source challenge its numerator over `|K| − U` squared. -/
+  eps_le : ∀ j, ir.IsSourceChal j → eps j ≤ ir.sourceBound I cp.sourceErrors j
   /-- The honest nodes contain `1`. -/
   oneNodes : OneNodes I cp.nodes
 
@@ -150,13 +148,38 @@ structure FrontendWith.Facts (F : FrontendWith cp src Stmt W' HonestIn) : Prop w
   /-- An honest input's statement passes the check and is honest. -/
   stmtOfHonest_mem : ∀ y, F.ok (F.stmtOfHonest y) = true ∧ (F.stmtOf (F.stmtOfHonest y), y) ∈ F.relH
 
-/-- **The source program sound with the frontend's errors** (`RealizedProgram.SourceSound`): `Π_P₀`
-is round-by-round knowledge sound for `src.rel` at the extractor reading `src.proj`, with state
-function `S` and errors `roundError src.eps` (`SourceFront.sound`), which vanish at `γ_end`
-(`SourceFront.final`). -/
+/-- **Source errors within the generated fractions are within the source bounds** (`sourceBound`)
+at a certified program whose figures say no source challenge is doubled
+(`le_sourceBound_of_noDoubled`): the field `SourceFront.eps_le` from the generated fractions. -/
+theorem SourceFront.eps_le_of_frac (cp : CertifiedProgram P ir I)
+    (hd : cp.figures.doubledSources = false) {eps : ℕ → ℝ≥0}
+    (heps : ∀ j, ir.IsSourceChal j → eps j ≤ ((cp.sourceErrors j).1 : ℝ≥0) / (cp.sourceErrors j).2)
+    (j : ℕ) (hj : ir.IsSourceChal j) : eps j ≤ ir.sourceBound I cp.sourceErrors j :=
+  le_sourceBound_of_noDoubled (cp.sources hd) hj (heps j hj)
+
+/-- **Source errors within the generated fractions, squared at a doubled challenge, are within
+the source bounds** (`sourceBound`): at a source challenge with no redraw the error is within its
+generated fraction (`sourceBound_of_none`); at a doubled source challenge it is within the square
+of its numerator over the field's size, which is within the source bound under the figures'
+redraw check (`le_sourceBound_of_doubled`, `PhaseErrorsOk.doubled`). The field `SourceFront.eps_le`
+at a program with doubled source challenges. -/
+theorem SourceFront.eps_le_of_frac_sq (cp : CertifiedProgram P ir I) {eps : ℕ → ℝ≥0}
+    (heps : ∀ j, ir.IsSourceChal j → ir.redrawOf j = none →
+      eps j ≤ ((cp.sourceErrors j).1 : ℝ≥0) / (cp.sourceErrors j).2)
+    (hsq : ∀ j j', ir.IsSourceChal j → ir.redrawOf j = some j' →
+      eps j ≤ (((cp.sourceErrors j).1 : ℝ≥0) / Fintype.card (I (ir.chalField j)).K) ^ 2)
+    (j : ℕ) (hj : ir.IsSourceChal j) : eps j ≤ ir.sourceBound I cp.sourceErrors j := by
+  cases hr : ir.redrawOf j with
+  | none => rw [sourceBound_of_none hr]; exact heps j hj hr
+  | some j' =>
+    exact le_sourceBound_of_doubled cp.figuresOk.phases.doubled cp.fieldCard hj hr
+      (hsq j j' hj hr)
+
+/-- **The source program sound with the frontend's errors** (`RealizedProgram.SourceSound`,
+`SourceFront.sound`). -/
 theorem SourceFront.sourceSound (src : SourceFront cp W S) :
     ir.SourceSound I src.rel src.proj S (ir.roundError I src.eps) :=
-  ⟨src.sound, src.final⟩
+  src.sound
 
 /-! ## The source family -/
 
@@ -168,7 +191,7 @@ variable (cp : CertifiedProgram P ir I) (src : SourceFront cp W S)
 (`RealizedProgram.ProofSystem.lowering`). -/
 @[config_template]
 abbrev forkLowering (C : ir.ProofSystem P I) :=
-  (C.withFieldProofs cp.ready).lowering ⟨_, src.sound, src.final⟩
+  (C.withFieldProofs cp.ready).lowering src.sound.rbr
 
 /-- **The ready data of the honest strategy** (`RealizedProgram.CompletionReady.ofGenerated`): the
 generated facts and the honest nodes, which contain `1`. -/
@@ -279,8 +302,8 @@ abbrev forkIop (C : ir.ProofSystem P I) :
 `RealizedProgram.ProofSystem.IOP.Sound.comap`). -/
 @[config_template]
 noncomputable abbrev forkIopSound (C : ir.ProofSystem P I) : (forkIop cp src F C).Sound :=
-  ((C.fieldBranches cp.ready).soundIOPSound (C.fieldBranchesSound cp.ready) src.sound
-    src.final).comap F.stmtOf
+  ((C.fieldBranches cp.ready).soundIOPSound (C.fieldBranchesSound cp.ready) src.sound).comap
+    F.stmtOf
 
 /-- **The C++ series–parallel transcript** (`RealizedProgram.ProofSystem.fieldForkTranscript`):
 the label, the generated digest length, the statement's writes, every branch named by its domain's
@@ -288,7 +311,7 @@ field, the phases' codecs (`RealizedProgram.appWrites`) and readers (`RealizedPr
 every domain's at the generated numbers, and the largest grant of a round. -/
 @[config_template]
 abbrev forkTranscript (C : ir.ProofSystem P I) : ProofSystemTranscript (forkIop cp src F C) :=
-  C.fieldForkTranscript cp.ready (CertifiedSource.forkLowering cp src C) F.stmtOf cp.numbers.cod
+  C.fieldForkTranscript cp.ready (CertifiedSource.forkLowering cp src C) F.stmtOf
     (cp.numbers.fits C.enforce) F.label cp.figures.k F.codec (fun a => cp.branchName a.1)
     (ir.appWrites cp.fieldBytes cp.msgB_le)
     (ir.appReaders cp.samplerReaders (fun _ => cp.chalLoadMax) cp.chalLoad_le) cp.grantMax
@@ -307,9 +330,10 @@ charges and every phase's error (`RealizedProgram.ProgramFigures.Check.fieldRoun
 theorem maxRoundError_le [Inhabited W] (C : ir.ProofSystem P I) :
     maxError (CertifiedFront.forkIopSound cp src F C).error ≤
       (cp.figures.errorMax : ℝ≥0) / 2 ^ cp.figures.errorExp :=
-  maxError_le_iff.2 (C.fieldForkError_le cp.ready F.stmtOf src.sound src.final
-    (cp.figuresOk.fieldRoundsLe cp.fieldCard)
-    (fun _ => cp.figuresOk.phaseError_le cp.fieldCard src.eps src.eps_le _))
+  maxError_le_iff.2 (C.fieldForkError_le cp.ready F.stmtOf src.sound
+    (fun d => cp.figuresOk.fieldRoundsLe cp.fieldCard C.enforce d)
+    (fun _ => cp.figuresOk.phaseError_le C.checks.realization.redrawsOk cp.fieldCard src.eps
+      src.eps_le _))
 
 /-- **The round errors of the series–parallel composite sum to at most `figErrorSum / 2^errorExp`**
 (`RealizedProgram.ProofSystem.fieldForkError_sum_le`): every domain's summed round charges and every
@@ -320,13 +344,15 @@ theorem sumRoundError_le [Inhabited W] (C : ir.ProofSystem P I) :
     ∑ c, (CertifiedFront.forkIopSound cp src F C).error c ≤
       (figErrorSum cp.ready cp.sourceErrors cp.figures.errorExp : ℝ≥0) /
         2 ^ cp.figures.errorExp := by
-  refine (C.fieldForkError_sum_le cp.ready F.stmtOf src.sound src.final).trans ?_
+  refine (C.fieldForkError_sum_le cp.ready F.stmtOf src.sound).trans ?_
   rw [figErrorSum, Nat.cast_add, add_div, Nat.cast_sum, Finset.sum_div, Nat.cast_sum,
     Finset.sum_div]
-  refine add_le_add (Finset.sum_le_sum fun d _ => cp.figuresOk.fieldSumBound_le cp.fieldCard d) ?_
+  refine add_le_add
+    (Finset.sum_le_sum fun d _ => cp.figuresOk.fieldSumBound_le cp.fieldCard C.enforce d) ?_
   change ∑ j, (ir.layout I).error (ir.phaseError I (ir.roundError I src.eps)) j ≤ _
   refine ((ir.layout I).sum_error _).trans_le (Finset.sum_le_sum fun k _ => ?_)
-  exact cp.figuresOk.phaseError_le_ceil cp.fieldCard src.eps src.eps_le k
+  exact cp.figuresOk.phaseError_le_ceil C.checks.realization.redrawsOk cp.fieldCard src.eps
+    src.eps_le k
 
 /-- **The round errors sum to at most `rounds · errorMax / 2^errorExp`**: at most `rounds`
 challenges (`SPBCS.ProofSystemTranscript.card_chIdx_le`, the figures' `rounds_le`), each at most
@@ -376,15 +402,15 @@ abbrev forkIop (C : ir.ProofSystem P I) :
 `RealizedProgram.ProofSystem.IOP.Sound.comapWith`). -/
 @[config_template]
 noncomputable abbrev forkIopSound (C : ir.ProofSystem P I) : (forkIop cp src F C).Sound :=
-  ((C.fieldBranches cp.ready).soundIOPSound (C.fieldBranchesSound cp.ready) src.sound
-    src.final).comapWith F.stmtOf F.ok
+  ((C.fieldBranches cp.ready).soundIOPSound (C.fieldBranchesSound cp.ready) src.sound).comapWith
+    F.stmtOf F.ok
 
 /-- **The C++ series–parallel transcript at the checked statements**
 (`RealizedProgram.ProofSystem.fieldForkTranscriptWith`, as `CertifiedFront.forkTranscript`). -/
 @[config_template]
 abbrev forkTranscript (C : ir.ProofSystem P I) : ProofSystemTranscript (forkIop cp src F C) :=
   C.fieldForkTranscriptWith cp.ready (CertifiedSource.forkLowering cp src C) F.stmtOf
-    cp.numbers.cod (cp.numbers.fits C.enforce) F.ok F.label cp.figures.k F.codec
+    (cp.numbers.fits C.enforce) F.ok F.label cp.figures.k F.codec
     (fun a => cp.branchName a.1) (ir.appWrites cp.fieldBytes cp.msgB_le)
     (ir.appReaders cp.samplerReaders (fun _ => cp.chalLoadMax) cp.chalLoad_le) cp.grantMax
 
@@ -400,9 +426,10 @@ abbrev ringHonestRel {Inp : Type} (relH : Set (ir.Valuation I × Inp)) : Set (St
 theorem maxRoundError_le [Inhabited W] (C : ir.ProofSystem P I) :
     maxError (CertifiedFrontWith.forkIopSound cp src F C).error ≤
       (cp.figures.errorMax : ℝ≥0) / 2 ^ cp.figures.errorExp :=
-  maxError_le_iff.2 (C.fieldForkErrorWith_le cp.ready F.stmtOf src.sound src.final
-    (cp.figuresOk.fieldRoundsLe cp.fieldCard)
-    (fun _ => cp.figuresOk.phaseError_le cp.fieldCard src.eps src.eps_le _))
+  maxError_le_iff.2 (C.fieldForkErrorWith_le cp.ready F.stmtOf src.sound
+    (fun d => cp.figuresOk.fieldRoundsLe cp.fieldCard C.enforce d)
+    (fun _ => cp.figuresOk.phaseError_le C.checks.realization.redrawsOk cp.fieldCard src.eps
+      src.eps_le _))
 
 /-- **The round errors of the series–parallel composite sum to at most `figErrorSum / 2^errorExp`**
 (`RealizedProgram.ProofSystem.fieldForkErrorWith_sum_le`): every domain's summed round charges
@@ -413,13 +440,15 @@ theorem sumRoundError_le [Inhabited W] (C : ir.ProofSystem P I) :
     ∑ c, (CertifiedFrontWith.forkIopSound cp src F C).error c ≤
       (figErrorSum cp.ready cp.sourceErrors cp.figures.errorExp : ℝ≥0) /
         2 ^ cp.figures.errorExp := by
-  refine (C.fieldForkErrorWith_sum_le cp.ready F.stmtOf src.sound src.final).trans ?_
+  refine (C.fieldForkErrorWith_sum_le cp.ready F.stmtOf src.sound).trans ?_
   rw [figErrorSum, Nat.cast_add, add_div, Nat.cast_sum, Finset.sum_div, Nat.cast_sum,
     Finset.sum_div]
-  refine add_le_add (Finset.sum_le_sum fun d _ => cp.figuresOk.fieldSumBound_le cp.fieldCard d) ?_
+  refine add_le_add
+    (Finset.sum_le_sum fun d _ => cp.figuresOk.fieldSumBound_le cp.fieldCard C.enforce d) ?_
   change ∑ j, (ir.layout I).error (ir.phaseError I (ir.roundError I src.eps)) j ≤ _
   refine ((ir.layout I).sum_error _).trans_le (Finset.sum_le_sum fun k _ => ?_)
-  exact cp.figuresOk.phaseError_le_ceil cp.fieldCard src.eps src.eps_le k
+  exact cp.figuresOk.phaseError_le_ceil C.checks.realization.redrawsOk cp.fieldCard src.eps
+    src.eps_le k
 
 /-- **The round errors sum to at most `rounds · errorMax / 2^errorExp`**: at most `rounds`
 challenges (`SPBCS.ProofSystemTranscript.card_chIdx_le`, the figures' `rounds_le`), each at most
@@ -472,7 +501,9 @@ structure ParamSet where
 soundness data and transcript (`CertifiedFront`), `kS`-byte salts, the relation and the
 witness map, the honest prover on the generic per-field domain proofs at a strategy, the honest
 strategy and the generated figures, at the parameter set `ps` (its salt length `kS` and quantum query
-cap `qQ`) and the classical query cap `2^64`. -/
+cap `qQ`) and the classical query cap `2^64`, and the seal form of the figures (the program's,
+`CertifiedProgram.sealing`), which names the
+configuration's argument. -/
 @[expose] noncomputable def ofCertified [DecidableEq Stmt] [Inhabited W]
     (cp : CertifiedProgram P ir I) (src : SourceFront cp W S)
     (F : Frontend cp src Stmt W' HonestIn) (ps : ParamSet)
@@ -515,6 +546,7 @@ cap `qQ`) and the classical query cap `2^64`. -/
   qR := 2 ^ 64
   pos := cp.figures.pos
   k := cp.figures.k
+  sealing := cp.figures.sealing
 
 /-- **The configuration of a certified program at a frontend with a statement check**
 (`ofCertified` with `CertifiedFrontWith`). -/
@@ -560,6 +592,7 @@ cap `qQ`) and the classical query cap `2^64`. -/
   qR := 2 ^ 64
   pos := cp.figures.pos
   k := cp.figures.k
+  sealing := cp.figures.sealing
 
 /-! ## The facts -/
 

@@ -3,7 +3,7 @@
 
 module
 
-public import GordieHowe.ProofSystem.GKR.Schedule
+public import GordieHowe.Model.IOP.OneMove
 public import GordieHowe.Model.IOP.ClaimReduction
 public import GordieHowe.Model.IOP.CompletenessAppend
 
@@ -30,7 +30,7 @@ transcripts up to the bijection `fuseEquiv`, and the same challenge vectors (`un
 
 namespace GordieHowe.IOP
 
-open ProtocolSpec GKR.Schedule
+open ProtocolSpec
 open scoped NNReal
 
 variable {m : ℕ} (A B : Type) (Q : ProtocolSpec m)

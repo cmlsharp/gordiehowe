@@ -48,12 +48,10 @@ variable {p : Params} (prims : Primitives p) [NeZero (bucketCount p)] [nttOps : 
 
 section KeepFromFamily
 
-open IOP GordieHowe.SPBCS
+open IOP
 
 variable {N : ℕ} {βmin : ℚ≥0} {reps tol : ℕ} {enc : Vector prims.High p.k → BucketVec p}
-  {k kN kS L e : ℕ} {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)] {n Q : ℕ}
+  {k kN kS L e : ℕ} {n Q : ℕ}
 
 /-- **The keep level** at the cut-off `β_min`, the defect budget `s` and the threshold fraction
 `θ`: half the signer's level `K β_min` times `θ` times the least mass `(1 - s) |V|` of a ring of
@@ -116,7 +114,7 @@ theorem expect3_le_of_mix {α β γ δ : Type*} [Fintype α] [Fintype β] [Finty
 /-! ### The hedged headlines -/
 
 open _root_.MLDSA _root_.MLDSA.Concrete GordieHowe.MLDSA GordieHowe.MLDSA.Spec
-  GordieHowe.MLDSA.Regularity IOP GordieHowe.SPBCS GordieHowe.QROM
+  GordieHowe.MLDSA.Regularity IOP GordieHowe.QROM
 open LatticeCrypto TransformOps
 
 attribute [local instance] concreteNTTRingOps

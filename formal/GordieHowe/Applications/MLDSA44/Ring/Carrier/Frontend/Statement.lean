@@ -71,14 +71,15 @@ theorem keyEntry_lt (pk : PublicKey) (s : ℕ) : keyEntry pk s < 8380417 := by
   · exact lt_of_lt_of_eq (MLDSA44.KeyNTT.vals_lt _ _) rfl
   · exact Nat.zero_lt_succ _
 
-variable {program : RealizedProgram} [MldsaRingStmt program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : MldsaRingNames program] [MldsaRingStmt program]
+  {I : RealizedProgram.Interp}
   {len : ℕ}
 
 set_option hygiene false in
-local notation "vK" => MldsaRingStmt.keys program
+local notation "vK" => (RN.ringKeys : ℕ)
 
 set_option hygiene false in
-local notation "vM" => MldsaRingStmt.mu program
+local notation "vM" => (RN.ringMu : ℕ)
 
 /-- **The program's statement of a ring statement**: coordinate `5120 j + s` of `ring.keys` is
 entry `s` of the carrier row of the key at position `j`, coordinate `24 j + l` of `ring.mu` limb
@@ -106,12 +107,12 @@ structure RowsOf (x : RStmt len) (v : program.Valuation I) : Prop where
 theorem rowsOf_stmtOf (x : RStmt len) : RowsOf x (stmtOf (program := program) (I := I) x) where
   keys j _ s hs := by
     unfold stmtOf
-    rw [if_pos rfl, Native.castElt_castElt_field0 MldsaRingStmt.fields.1,
+    rw [if_pos rfl, RealizedProgram.castElt_castElt_of_eq MldsaRingStmt.fields.1.symm,
       show (j * 5120 + s) / 5120 = j by omega, show (j * 5120 + s) % 5120 = s by omega]
   mu j _ l hl := by
     unfold stmtOf
     rw [if_neg MldsaRingStmt.keys_ne.symm, if_pos rfl,
-      Native.castElt_castElt_field0 MldsaRingStmt.fields.2,
+      RealizedProgram.castElt_castElt_of_eq MldsaRingStmt.fields.2.symm,
       show (j * 24 + l) / 24 = j by omega, show (j * 24 + l) % 24 = l by omega]
 
 end GordieHowe.MLDSA44.Ring.Carrier

@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Data
 public import GordieHowe.Applications.Program.Conditions
 
 import all GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Program
-import all GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Plan
+import all GordieHoweCerts.Generated.MDL.MLDSA44.Attrs1.QROMParams.Params
 @[expose] public section
 
 /-!
@@ -27,8 +27,8 @@ namespace GordieHowe.Generated.MDL.MLDSA44.Attrs1.QROMParams
 
 open GordieHowe RealizedProgram
 
-/-- **The tableaus check.** -/
-theorem tableausOk : data.TableausOk := by
+/-- **The parameters check.** -/
+theorem paramsOk : ParamsOk data.program data.params := by
   decide +kernel
 
 /-- **The field table is the program's.** -/

@@ -56,44 +56,45 @@ theorem reader_honestEnvC_genSrcOf {v : ℕ} (hv : v < ir.values.length) (hl : i
     exact absurd h (hhist t g)
   · rfl
 
+/-- **The honest carries are the honest carries of their modular site** at the source environment
+(`modularCarryNat`): the carries' generated value, their generator the carries of the modular
+tail of predicate `p`. -/
+theorem reader_honestEnvC_carry {p v : ℕ} {s : ModularSite} (hs : ir.modularSiteOf? p = some s)
+    (hgen : G.at v = .carry p) (hv : v < ir.values.length) (hl : ir.IsLate v)
+    (hns : ¬ ir.IsSourceValue v) (hsz : (ir.value v).size = s.real.width) (i : Fin s.real.width) :
+    ir.reader HE v i = (ir.modularCarryNat SE s i : (I (ir.valueField v)).K) := by
+  rw [reader_honestEnvC_genSrcOf hG stmtOf val SL y c π hv hl hns
+    (by rw [hgen]; exact fun _ _ h => Gen.noConfusion h) (by rw [hsz]; exact i.2)]
+  simp only [genSrcOf, hgen, hs, i.2, dite_true]
+
 /-- **Values reading no late value read alike** at the source environment and the honest
 environment (`reader_honestEnvC_srcEnvL_of_noGen`). -/
 theorem reader_srcEnvL_eq_honestEnvC {N : List ℕ} (hN : ∀ w ∈ N, ir.NoLateRead w) :
     ∀ w ∈ N, ir.reader SE w = ir.reader HE w := fun w hw =>
   (reader_honestEnvC_srcEnvL_of_noGen hG stmtOf val SL y c π (hN w hw).noGen).symm
 
-/-- **The honest tag is the MAC's honest tag** (`MacTagAt`) at the honest
-environment: the tag's generated value (`tagGen`, its generator the tag of the cross-field `equal`
-`pid`) at the source environment, which reads the `x` operand alike (`hx`: it reads no late
-value). -/
+/-- **The honest tag is the MAC's tag generator** (`tagGen`) at the honest
+environment, at the MAC's tail `p`: the tag's generated value (`tagGen`, its generator
+the tag of the cross-field `equal` `pid`) at the source environment, which reads the `x` operand
+alike (`hx`: it reads no late value). -/
 theorem macTagC_honest {pid dx : ℕ} {x : Expr} {dy : ℕ} {y' : Expr} {k : CrossKind}
-    {real : MacRealization} (hb : (ir.predicate pid).body = .cross dx x dy y' k real)
+    {real : MacRealization} (hb : (ir.predicate pid).body = .cross ⟨dx, x, dy, y', k, real⟩)
+    {p : TailRealization} (hpt : real.tail = p)
     (htagB : ir.macTagB real = true) (hgen : G.at real.tag = .tag pid)
     (hns : ¬ ir.IsSourceValue real.tag) (hlate : ir.IsLate real.tag)
     (hx : ∀ v ∈ ir.exprNodes x, ir.NoLateRead v) :
-    ir.MacTagAt (ir.reader HE) dx x real (castElt ((HE).chal real.key 0)) := by
+    (castElt (ir.reader HE real.tag 0) : (I real.macField).K) =
+      ir.tagGen (ir.reader HE) dx x real p (ir.macKeyVec HE real) := by
   have htag := htagB
   unfold macTagB at htag
   simp only [Bool.and_eq_true, decide_eq_true_eq] at htag
   obtain ⟨⟨⟨htl, htagf⟩, htsz⟩, -⟩ := htag
-  have htg : (castElt (ir.reader HE real.tag 0) : (I real.macField).K) =
-      ir.tagGen (ir.reader HE) dx x real (castElt ((HE).chal real.key 0)) := by
-    rw [reader_honestEnvC_genSrcOf hG stmtOf val SL y c π htl hlate hns
-      (by rw [hgen]; exact fun _ _ h => Gen.noConfusion h) htsz]
-    simp only [genSrcOf, hgen, hb, ite_true]
-    rw [castElt_castElt_of_eq htagf.symm,
-      tagGen_congr (rd' := ir.reader HE) (reader_srcEnvL_eq_honestEnvC hG stmtOf val SL y c π hx)]
-    rfl
-  unfold MacTagAt
-  split
-  · rename_i hbx
-    unfold MacHHoldsAt
-    rw [htg]
-    simp only [tagGen, hbx]
-  · rename_i bx hbx
-    unfold MacTwoTagAt
-    rw [htg]
-    simp only [tagGen, hbx]
+  rw [reader_honestEnvC_genSrcOf hG stmtOf val SL y c π htl hlate hns
+    (by rw [hgen]; exact fun _ _ h => Gen.noConfusion h) htsz]
+  simp only [genSrcOf, hgen, hb, hpt, ite_true]
+  rw [castElt_castElt_of_eq htagf.symm,
+    tagGen_congr (rd' := ir.reader HE) (reader_srcEnvL_eq_honestEnvC hG stmtOf val SL y c π hx)]
+  rfl
 
 /-- **The honest accumulator of an ungrouped digit-form `mod_q`** at the honest environment: its generated value (`digitsAccNat`, its generator the accumulator of
 the `mod_q` `t`) at the source environment, which reads the left side alike (`hL`: it reads no late
@@ -133,7 +134,7 @@ theorem reader_accC_honest {t d q : ℕ} {L R : Expr} {real : ModRealization} {G
     {u : MacUnits} {acc : ℕ} (hb : (ir.predicate t).body = .mod d q L R real)
     (hG' : real.grouped = some Gm) (hu : macUnits? L = some u) (hgen : G.at acc = .acc t)
     (hns : ¬ ir.IsSourceValue acc) (hlt : acc < ir.values.length) (hlate : ir.IsLate acc)
-    (hf : ir.valueField acc = ir.domainField d) (hr : ir.NoLateRead u.powers)
+    (hf : ir.valueField acc = ir.domainField d) (hr : ir.NoLateRead u.weights)
     (hy : ∀ v ∈ ir.exprNodes u.operand, ir.NoLateRead v) {n : ℕ} (hn : n < (ir.value acc).size) :
     (castElt (ir.reader HE acc n) : (I (ir.domainField d)).K) =
       (ir.accNat (ir.reader HE) d u Gm n : (I (ir.domainField d)).K) := by
@@ -141,7 +142,7 @@ theorem reader_accC_honest {t d q : ℕ} {L R : Expr} {real : ModRealization} {G
     (by rw [hgen]; exact fun _ _ h => Gen.noConfusion h) hn]
   simp only [genSrcOf, hgen, hb, hG', hu,
     accNat_congr (rd' := ir.reader HE)
-      (reader_srcEnvL_eq_honestEnvC hG stmtOf val SL y c π (N := [u.powers])
+      (reader_srcEnvL_eq_honestEnvC hG stmtOf val SL y c π (N := [u.weights])
         (by simpa using hr) _ (List.mem_singleton_self _))
       (reader_srcEnvL_eq_honestEnvC hG stmtOf val SL y c π hy)]
   exact castElt_natCast hf _
@@ -152,7 +153,7 @@ theorem reader_quotDigitC_honest {t d q : ℕ} {L R : Expr} {real : ModRealizati
     {Gm : GroupedMod} {u : MacUnits} {gq : ℕ} (hb : (ir.predicate t).body = .mod d q L R real)
     (hG' : real.grouped = some Gm) (hu : macUnits? L = some u) (hgen : G.at gq = .quotDigit t)
     (hns : ¬ ir.IsSourceValue gq) (hlt : gq < ir.values.length) (hlate : ir.IsLate gq)
-    (hf : ir.valueField gq = ir.domainField d) (hr : ir.NoLateRead u.powers)
+    (hf : ir.valueField gq = ir.domainField d) (hr : ir.NoLateRead u.weights)
     (hy : ∀ v ∈ ir.exprNodes u.operand, ir.NoLateRead v) {n : ℕ} (hn : n < (ir.value gq).size) :
     (castElt (ir.reader HE gq n) : (I (ir.domainField d)).K) =
       (ir.digitNat (ir.reader HE) d q u Gm n : (I (ir.domainField d)).K) := by
@@ -160,7 +161,7 @@ theorem reader_quotDigitC_honest {t d q : ℕ} {L R : Expr} {real : ModRealizati
     (by rw [hgen]; exact fun _ _ h => Gen.noConfusion h) hn]
   simp only [genSrcOf, hgen, hb, hG', hu,
     digitNat_congr (rd' := ir.reader HE)
-      (reader_srcEnvL_eq_honestEnvC hG stmtOf val SL y c π (N := [u.powers])
+      (reader_srcEnvL_eq_honestEnvC hG stmtOf val SL y c π (N := [u.weights])
         (by simpa using hr) _ (List.mem_singleton_self _))
       (reader_srcEnvL_eq_honestEnvC hG stmtOf val SL y c π hy)]
   exact castElt_natCast hf _
@@ -193,7 +194,7 @@ structure MacBaseC (S : Structure) (G : Gens) where
   /-- Its MAC realization. -/
   real : MacRealization
   hpid : pid < ir.predicates.length
-  hb : (ir.predicate pid).body = .cross dx x cdy cy k real
+  hb : (ir.predicate pid).body = .cross ⟨dx, x, cdy, cy, k, real⟩
   /-- The check's domain. -/
   dy : ℕ
   /-- The check's operand. -/
@@ -227,8 +228,8 @@ structure MacBaseC (S : Structure) (G : Gens) where
   xNoLate : ∀ v ∈ ir.exprNodes x, ir.NoLateRead v
   cyNoLate : ∀ v ∈ ir.exprNodes cy, ir.NoLateRead v
   yNoLate : ∀ v ∈ ir.exprNodes u.operand, ir.NoLateRead v
-  powNoLate : ir.NoLateRead u.powers
-  blindCopy : (ir.value sb).kind = .padCopy real.tag "polynomialBits"
+  weightsNoLate : ir.NoLateRead u.weights
+  blindCopy : (ir.value sb).kind = .padCopy real.tag .polynomialBits
   macChar : ir.charOf real.macField = 2
 
 
@@ -241,7 +242,8 @@ variable {G : Gens} (M : ir.MacBaseC primeNodes S G)
 theorem side_eq : (M.dy = M.cdy ∧
       ir.zeroPadB (ir.domainField M.dy) (M.real.chunks * M.real.width) M.y M.cy = true) ∨
     (M.dy = M.dx ∧ M.y = M.x) := by
-  rcases M.hside with ⟨-, h1, h2, -⟩ | ⟨b, -, -, -, -, -, h1, h2⟩ | ⟨bx, -, -, h, -, -, h1, h2⟩
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
   · exact .inl ⟨h1, h1 ▸ h2⟩
   · exact .inr ⟨h1, h2⟩
   · refine .inl ⟨h1, ?_⟩
@@ -279,8 +281,8 @@ theorem ybits_of {rd : ir.Valuation I} (hwf : ir.WellFormed) (hI : I.Registered 
 
 /-- **The check's domain has characteristic above `2`.** -/
 theorem char : 2 < ir.charOf (ir.domainField M.dy) := by
-  rcases M.hside with ⟨hok, h1, -, -⟩ | ⟨b, -, -, -, -, hs, h1, -⟩ |
-    ⟨bx, -, -, -, -, hs, h1, -⟩
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
   · rw [h1]
     exact hok.char
   · rw [h1]
@@ -290,32 +292,38 @@ theorem char : 2 < ir.charOf (ir.domainField M.dy) := by
 
 /-- **The chunk width is positive.** -/
 theorem pos : 0 < M.real.width := by
-  rcases M.hside with ⟨hok, -⟩ | ⟨b, -, -, h, -⟩ | ⟨bx, -, -, h, -⟩
-  exacts [hok.pos, h.pos, h.pos]
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
+  exacts [hok.widthPos, h.widthPos, h.widthPos]
 
 /-- **The MAC field is a field of the program.** -/
 theorem field : M.real.macField < ir.fields.length := by
-  rcases M.hside with ⟨hok, -⟩ | ⟨b, -, -, h, -⟩ | ⟨bx, -, -, h, -⟩
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
   exacts [hok.field, h.field, h.field]
 
 /-- **The tag** (`macTagB`). -/
 theorem tag : ir.macTagB M.real = true := by
-  rcases M.hside with ⟨hok, -⟩ | ⟨b, -, -, h, -⟩ | ⟨bx, -, -, h, -⟩
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
   exacts [hok.tag, h.tag, h.tag]
 
 /-- **The cross-field `equal` compares bits.** -/
 theorem width : M.k.width = 1 := by
-  rcases M.hside with ⟨hok, -⟩ | ⟨b, -, -, h, -⟩ | ⟨bx, -, -, h, -⟩
-  exacts [hok.width, h.width, h.width]
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
+  exacts [hok.bits, h.bits, h.bits]
 
 /-- **The `x` operand has at most `chunks · width` coordinates.** -/
 theorem lenX : ir.exprLen M.x ≤ M.real.chunks * M.real.width := by
-  rcases M.hside with ⟨hok, -⟩ | ⟨b, -, -, h, -⟩ | ⟨bx, -, -, h, -⟩
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
   exacts [hok.lenX, h.lenX.le, h.lenX.le]
 
 /-- **The check's operand has `chunks · width` coordinates.** -/
 theorem lenY : ir.exprLen M.y = M.real.chunks * M.real.width := by
-  rcases M.hside with ⟨hok, -, h2, -⟩ | ⟨b, -, -, h, -, -, -, h2⟩ | ⟨bx, -, -, h, -, -, -, h2⟩
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
   · exact (zeroPadB_len h2).1
   · rw [h2]
     exact h.lenX
@@ -324,35 +332,36 @@ theorem lenY : ir.exprLen M.y = M.real.chunks * M.real.width := by
 
 /-- **The check's blind** (`macBlindCoreB`). -/
 theorem blindAt : ir.macBlindCoreB M.dy M.sb M.real = true := by
-  rcases M.hside with ⟨-, h1, -, -, hbl⟩ | ⟨b, -, -, -, -, hs, h1, -⟩ |
-    ⟨bx, -, -, -, -, hs, h1, -⟩
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
   · rw [h1]
-    exact hbl
+    exact hbc
   · rw [h1]
     exact macBlindCoreB_of_at hs.blind
   · rw [h1]
     exact macBlindCoreB_of_at hs.blind
 
 /-- **The check's blind is one of the MAC's blinds.** -/
-theorem blind_mem : M.sb ∈ M.real.blind.toList ++ M.real.blindX.toList := by
-  rcases M.hside with ⟨-, -, -, hbl, -⟩ | ⟨b, hbx, -⟩ | ⟨bx, -, hbl, -⟩
-  · exact List.mem_append_left _ (by rw [hbl]; simp)
-  · exact List.mem_append_right _ (by rw [hbx]; simp)
-  · exact List.mem_append_left _ (by rw [hbl]; simp)
+theorem blind_mem : M.sb ∈ M.real.tail.blinds := by
+  rcases M.hside with ⟨_, hok, h1, h2, hbl, hbc⟩ | ⟨_, hbx, h, hc, hs, h1, h2⟩ |
+    ⟨_, hbx, h, hc, hs, h1, h2⟩
+  · simp [(show M.real.tail = _ from hok.tail), TailRealization.blinds, hbl]
+  · simp [(show M.real.tail = _ from h.tail), TailRealization.blinds, hbx]
+  · simp [(show M.real.tail = _ from h.tail), TailRealization.blinds, hbx]
 
-/-- **A MAC with an H predicate is hosted** (`MacTwoCore.noH`). -/
-theorem hok_of_hPred {q : ℕ} (hq : M.real.hPredicate = some q) :
-    ir.MacHostedCore M.pid M.dx M.x M.cdy M.cy M.k M.real := by
-  rcases M.hside with ⟨hok, -⟩ | ⟨b, -, -, h, -⟩ | ⟨bx, -, -, h, -⟩
-  · exact hok
-  · rw [h.noH] at hq
-    cases hq
-  · rw [h.noH] at hq
-    cases hq
+/-- **A MAC with an H predicate is hosted** (`MacTwoCore.noH`), at its tail `p`; the H
+predicate is the realization's. -/
+theorem hok_of_hPred {q : ℕ} (hq : M.real.hPredIs q = true) :
+    ∃ p, ir.MacHostedCore M.pid ⟨M.dx, M.x, M.cdy, M.cy, M.k, M.real⟩ p ∧
+      M.real.hPredicate = some q := by
+  rcases M.hside with ⟨p, hok, -⟩ | ⟨p, -, h, -⟩ | ⟨p, -, h, -⟩
+  · exact ⟨p, hok, by simpa [MacRealization.hPredIs] using hq⟩
+  · simp [MacRealization.hPredIs, (show M.real.hPredicate = none from h.noH)] at hq
+  · simp [MacRealization.hPredIs, (show M.real.hPredicate = none from h.noH)] at hq
 
 /-- **The tail's units are the check's**: the blind, the operand, the chunk width and the chunks. -/
 theorem units : M.u.blind = M.sb ∧ M.u.operand = M.y ∧ M.u.width = M.real.width ∧
-    M.u.chunks = M.real.chunks ∧ ir.powersB M.u.powers M.real.key M.real.chunks M.real.macField = true := by
+    M.u.chunks = M.real.chunks ∧ ir.macWeightsB M.u.weights M.real = true := by
   have htB := M.htB
   unfold macTailAtB at htB
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at htB
@@ -373,12 +382,12 @@ theorem units : M.u.blind = M.sb ∧ M.u.operand = M.y ∧ M.u.width = M.real.wi
   · cases htB
 
 /-- **The tail's blind is one of the MAC's blinds.** -/
-theorem ublind_mem : M.u.blind ∈ M.real.blind.toList ++ M.real.blindX.toList := by
+theorem ublind_mem : M.u.blind ∈ M.real.tail.blinds := by
   rw [M.units.1]
   exact M.blind_mem
 
 /-- **The tail's blind is the tag's pad copy.** -/
-theorem blindKind : (ir.value M.u.blind).kind = .padCopy M.real.tag "polynomialBits" := by
+theorem blindKind : (ir.value M.u.blind).kind = .padCopy M.real.tag .polynomialBits := by
   rw [M.units.1]
   exact M.blindCopy
 
@@ -393,7 +402,7 @@ holds, the `x` operand and the check's operand read bits, and the check's operan
 is its indicator. -/
 structure Source (rd : ir.Valuation I) : Prop where
   /-- The cross-field `equal` holds. -/
-  cross : ir.HoldsWith rd (.cross M.dx M.x M.cdy M.cy M.k M.real)
+  cross : ir.HoldsWith rd (.cross ⟨M.dx, M.x, M.cdy, M.cy, M.k, M.real⟩)
   /-- The `x` operand reads bits. -/
   xbits : ∀ i < ir.exprLen M.x, ir.evalWith rd M.dx M.x i = 0 ∨ ir.evalWith rd M.dx M.x i = 1
   /-- The check's operand reads bits. -/
@@ -437,8 +446,9 @@ theorem Source.x_iff {rd : ir.Valuation I} (hwf : ir.WellFormed) (hL : I.Lawful 
   · simp
 
 /-- **The honest tag is the MAC of the chunks of the check's operand**: where the tag is honest
-(`MacTagAt`) and the source facts hold, `castElt U = Σ_c β^(c+1) · chunk_c(z)`, the chunks of the
-coordinates of the check's operand `z` equal to `1`. Where `x`'s domain hosts the MAC, the H operand
+(its tag generator `tagGen` at the key vector `ρ`) and the source facts hold, `castElt U = Σ_c ρ_c · chunk_c(z)`,
+the chunks of the coordinates of the check's operand `z` equal to `1`. Where `x`'s domain hosts
+the MAC, the H operand
 read into the MAC field is its indicator (`macChunkH_eq_macChunkA`), which is the check's
 (`Source.x_iff`); where no domain hosts it, the tag is the `x` operand's chunks, which are the
 chunks of the check's operand or agree with them. -/
@@ -446,9 +456,11 @@ theorem Source.sideTag {rd : ir.Valuation I} (hwf : ir.WellFormed) (hI : I.Regis
     (hL : I.Lawful ir primeNodes)
     (hK : ∀ v es, (ir.value v).kind = .constant es → ∀ i,
       rd v i = (I (ir.valueField v)).decode (es.getD i 0))
-    (hS : M.Source rd) {β : (I M.real.macField).K} (hT : ir.MacTagAt rd M.dx M.x M.real β) :
+    (hS : M.Source rd) {ρ : Fin M.real.chunks → (I M.real.macField).K}
+    (hT : ∀ p, M.real.tail = p →
+      (castElt (rd M.real.tag 0) : (I M.real.macField).K) = ir.tagGen rd M.dx M.x M.real p ρ) :
     (castElt (rd M.real.tag 0) : (I M.real.macField).K) =
-      ∑ c : Fin M.real.chunks, β ^ ((c : ℕ) + 1) *
+      ∑ c : Fin M.real.chunks, ρ c *
         ir.macChunkA rd M.real.macField M.dy M.y M.real.width c := by
   have hpo := hwf.predicates _ (predicate_mem M.hpid)
   rw [M.hb] at hpo
@@ -488,25 +500,20 @@ theorem Source.sideTag {rd : ir.Valuation I} (hwf : ir.WellFormed) (hI : I.Regis
       · rw [evalPad_of_le (Nat.le_of_not_lt hj),
           evalPad_of_le (by rw [hlc]; exact Nat.le_of_not_lt hj)]
         simp
-  rcases M.hside with ⟨hok, h1, h2, -⟩ | ⟨b, hbx, -, -, -, -, h1, h2⟩ |
-    ⟨bx, hbx, -, h, hcx', -, h1, h2⟩
-  · have hH := hT.hosted hok.noBlindX
-    unfold MacHHoldsAt at hH
-    rw [hH]
+  rcases M.hside with ⟨p, hok, h1, h2, -⟩ | ⟨p, -, h, -, -, h1, h2⟩ |
+    ⟨p, -, h, hcx', -, h1, h2⟩
+  · rw [hT _ rfl, tagGen_of_hosted
+      (by simp [(show M.real.tail = _ from hok.tail), TailRealization.hostedByX])]
     have hcx : 1 < ir.charOf (ir.domainField M.dx) := by
-      rw [hok.hField, M.macChar]
+      rw [hok.hostField, M.macChar]
       norm_num
     have hP := padsTo_of_zeroPadB hwf.refsOrdered hI hL hK hcyF (by have := hcy h1; omega) h2
     refine Finset.sum_congr rfl fun c _ => ?_
-    rw [macChunkH_eq_macChunkA hok.hField fun i => hxp _, hcongr h1 hP hok.lenY hcx c]
-  · unfold MacTagAt at hT
-    rw [hbx] at hT
-    unfold MacTwoTagAt at hT
-    rw [hT, h1, h2]
-  · unfold MacTagAt at hT
-    rw [hbx] at hT
-    unfold MacTwoTagAt at hT
-    rw [hT]
+    rw [macChunkH_eq_macChunkA hok.hostField fun i => hxp _, hcongr h1 hP hok.lenY hcx c]
+  · rw [hT _ rfl, tagGen_of_not_hosted
+      (by simp [(show M.real.tail = _ from h.tail), TailRealization.hostedByX]), h1, h2]
+  · rw [hT _ rfl, tagGen_of_not_hosted
+      (by simp [(show M.real.tail = _ from h.tail), TailRealization.hostedByX])]
     refine Finset.sum_congr rfl fun c _ => ?_
     congr 1
     have hP : ir.PadsTo rd M.cdy M.y M.cy (M.real.chunks * M.real.width) := by
@@ -552,7 +559,8 @@ theorem tail_honest (hB : ir.BlindsArePadCopies) (hS : M.Source (ir.reader (ir.h
   have hbl0 := M.blindAt
   exact tail_holds_of_honest hwf hI hL hM _ M.char M.pos M.field M.tag hbl0 M.lenY M.ht M.htB
     (hS.sideTag M hwf hI hL (fun _ _ hk i => reader_of_constant _ hk i)
-      (macTagC_honest hgen stmtOf val SL y c π M.hb M.tag M.tagGen M.tagNotSource M.tagLate M.xNoLate))
+      fun _ hp => macTagC_honest hgen stmtOf val SL y c π M.hb hp M.tag M.tagGen M.tagNotSource
+        M.tagLate M.xNoLate)
     M.blindCopy
     (macBlinds_honestEnv hB (stmtOf y) (val y) _ c π _ (predicate_mem M.hpid) _ _ _ _ _ _ M.hb M.sb
       M.blind_mem)
@@ -705,7 +713,7 @@ theorem lhs_int (hw : 0 < M.u.width)
     (hfit : 2 * M.u.width < ir.charOf (ir.domainField M.dy)) {i : ℕ}
     (hi : i < M.u.width) :
     ir.evalIntWith HE M.dy M.L i = ir.intOf HE M.u.blind i +
-      ∑ c' ∈ Finset.range M.u.chunks, ir.chunkTerm HE M.dy M.u.powers M.u.width M.u.taps
+      ∑ c' ∈ Finset.range M.u.chunks, ir.chunkTerm HE M.dy M.u.weights M.u.width M.u.taps
         M.u.operand i c' hw := by
   rw [eq_of_macUnits? M.hu]
   exact evalIntWith_macUnits hwf hI hL _ (M.dy_lt hwf) M.char M.u hw hfit hi
@@ -721,7 +729,7 @@ theorem lhs_bounds (hw : 0 < M.u.width)
   obtain ⟨bI, hb1, hbint, -⟩ := M.blind_honest hgen stmtOf val SL y c π hwf hL hB hi
   rw [M.lhs_int hgen stmtOf val SL y c π hwf hI hL hw hfit hi, hbint]
   have hmem := fun c' (hc' : c' ∈ Finset.range M.u.chunks) =>
-    chunkTerm_mem HE (d := M.dy) (r := M.u.powers) (taps := M.u.taps) (y := M.u.operand) hw i c'
+    chunkTerm_mem HE (d := M.dy) (r := M.u.weights) (taps := M.u.taps) (y := M.u.operand) hw i c'
       fun j => by
       have hlen : c' * M.u.width + j < ir.exprLen M.y := by
         rw [M.lenY, ← M.units.2.2.1, ← M.units.2.2.2.1]
@@ -731,7 +739,7 @@ theorem lhs_bounds (hw : 0 < M.u.width)
       rw [M.units.2.1]
       exact hS.yint01 M hlen
   have h0 := Finset.sum_nonneg fun c' hc' => (hmem c' hc').1
-  have hle : ∑ c' ∈ Finset.range M.u.chunks, ir.chunkTerm HE M.dy M.u.powers M.u.width M.u.taps
+  have hle : ∑ c' ∈ Finset.range M.u.chunks, ir.chunkTerm HE M.dy M.u.weights M.u.width M.u.taps
       M.u.operand i c' hw ≤ ∑ _c ∈ Finset.range M.u.chunks,
         (Conv.convMax M.u.width M.u.taps.toFinset : ℤ) :=
     Finset.sum_le_sum fun c' hc' => (hmem c' hc').2
@@ -784,7 +792,7 @@ local notation "HE" =>
   ir.reader (ir.honestEnv I (stmtOf y) (val y) (ir.genLateOf I hgen stmtOf val SL y) c π)
 
 /-- **The left side's honest integer reading as a natural**, at coordinate `i`. -/
-noncomputable abbrev lhsNat (i : ℕ) : ℕ := (ir.evalIntWith HE M.dy M.L i).toNat
+abbrev lhsNat (i : ℕ) : ℕ := (ir.evalIntWith HE M.dy M.L i).toNat
 
 include hwf hI hL in
 /-- **The honest left side's integer reading is its natural.** -/
@@ -898,7 +906,7 @@ def Role (b : PredBody) : Prop :=
     (∃ d N r, b = .mem d [.leaf M.low] (.range N) (.lookup r)) ∨
     (∃ d D N r, b = .mem d [D] (.range N) (.lookup r) ∧ D.beq M.top = true) ∨
     (∃ d D N r, b = .mem d [D] (.range N) r ∧ D.beq M.wrapExpr = true) ∨
-    ∃ hp, M.real.hPredicate = some hp ∧ b = (ir.predicate hp).body
+    ∃ hp, M.real.hPredIs hp = true ∧ b = (ir.predicate hp).body
 
 variable {Inp : Type} (hgen : ir.CGenFacts I G) (stmtOf val : Inp → ir.Valuation I) (SL : ir.SrcLate I Inp) (y : Inp)
   (c : ∀ k, (ir.layout I).Ch k) (π : (ir.layout I).Pads)
@@ -991,14 +999,14 @@ theorem role_holds (hB : ir.BlindsArePadCopies)
     rw [hdecomp]
     push_cast
     ring
-  · have hok := M.hok_of_hPred hq
+  · obtain ⟨p, hok, hq⟩ := M.hok_of_hPred hq
     have hhalf := hok.half
     unfold macHalfB at hhalf
     rw [hq] at hhalf
     rw [h]
-    exact hPred_holds_of_macHHolds hwf.refsOrdered hI hL _ hhalf hok.hField hok.field hok.tag hpow2 htag1
-      ((macTagC_honest hgen stmtOf val SL y c π M.hb hok.tag M.tagGen M.tagNotSource M.tagLate
-        M.xNoLate).hosted hok.noBlindX)
+    exact hPred_holds_of_macHHolds hwf.refsOrdered hI hL _ hhalf hok.hostField hok.field hok.tag hpow2 htag1
+      ((macTagC_honest hgen stmtOf val SL y c π M.hb hok.tail hok.tag M.tagGen M.tagNotSource
+        M.tagLate M.xNoLate).trans (tagGen_of_hosted rfl _))
 
 end DigitsMacC
 
@@ -1008,13 +1016,15 @@ variable {G : Gens} (M : ir.DigitsMacC primeNodes S G) {Inp : Type} (hgen : ir.C
   (stmtOf val : Inp → ir.Valuation I) (SL : ir.SrcLate I Inp) (y : Inp)
   (c : ∀ k, (ir.layout I).Ch k) (π : (ir.layout I).Pads)
 
-/-- **The MAC's honest tag** (`MacTagAt`; `macTagC_honest`) at the honest environment of the
+/-- **The MAC's honest tag** (`tagGen`; `macTagC_honest`) at the honest environment of the
 certificate. -/
-theorem macTag_honest :
-    ir.MacTagAt (ir.reader (ir.honestEnv I (stmtOf y) (val y) (ir.genLateOf I hgen stmtOf val SL y)
-      c π)) M.dx M.x M.real (castElt ((ir.honestEnv I (stmtOf y) (val y)
-        (ir.genLateOf I hgen stmtOf val SL y) c π).chal M.real.key 0)) :=
-  macTagC_honest hgen stmtOf val SL y c π M.hb M.tag M.tagGen M.tagNotSource M.tagLate M.xNoLate
+theorem macTag_honest {p : TailRealization} (hp : M.real.tail = p) :
+    (castElt (ir.reader (ir.honestEnv I (stmtOf y) (val y) (ir.genLateOf I hgen stmtOf val SL y)
+      c π) M.real.tag 0) : (I M.real.macField).K) =
+      ir.tagGen (ir.reader (ir.honestEnv I (stmtOf y) (val y) (ir.genLateOf I hgen stmtOf val SL y)
+        c π)) M.dx M.x M.real p (ir.macKeyVec (ir.honestEnv I (stmtOf y) (val y)
+          (ir.genLateOf I hgen stmtOf val SL y) c π) M.real) :=
+  macTagC_honest hgen stmtOf val SL y c π M.hb hp M.tag M.tagGen M.tagNotSource M.tagLate M.xNoLate
 
 end DigitsMacC
 
@@ -1061,7 +1071,7 @@ local notation "HE" =>
   ir.reader (ir.honestEnv I (stmtOf y) (val y) (ir.genLateOf I hgen stmtOf val SL y) c π)
 
 /-- **The left side's honest integer reading as a natural**, at coordinate `i`. -/
-noncomputable abbrev lhsNat (i : ℕ) : ℕ := (ir.evalIntWith HE M.dy M.L i).toNat
+abbrev lhsNat (i : ℕ) : ℕ := (ir.evalIntWith HE M.dy M.L i).toNat
 
 include hwf hI hL in
 /-- **The honest left side's integer reading is its natural.** -/
@@ -1177,7 +1187,7 @@ def Role (b : PredBody) : Prop :=
       ir.constAll z 0 (ir.exprLen M.L) (ir.domainField M.dy) = true ∧
       accTerms (ir.charOf (ir.domainField M.dy)) M.acc Lr M.L = true) ∨
     (∃ d D N r, b = .mem d [D] (.range N) (.lookup r) ∧ D.beq M.realT.quotExpr = true) ∨
-    ∃ hp, M.real.hPredicate = some hp ∧ b = (ir.predicate hp).body
+    ∃ hp, M.real.hPredIs hp = true ∧ b = (ir.predicate hp).body
 
 variable {Inp : Type} (hgen : ir.CGenFacts I G) (stmtOf val : Inp → ir.Valuation I)
   (SL : ir.SrcLate I Inp) (y : Inp) (c : ∀ k, (ir.layout I).Ch k) (π : (ir.layout I).Pads)
@@ -1230,21 +1240,22 @@ theorem role_holds (hB : ir.BlindsArePadCopies)
       lt_of_le_of_lt (Nat.div_le_div_right (M.lhsNat_le hgen stmtOf val SL y c π hwf hI hL hB hS hi'))
         hN,
       M.quot_honest hgen stmtOf val SL y c π hwf hI hL hM hB hS hi'⟩
-  · have hok := M.hok_of_hPred hq
+  · obtain ⟨p, hok, hq⟩ := M.hok_of_hPred hq
     have hhalf := hok.half
     unfold macHalfB at hhalf
     rw [hq] at hhalf
     rw [h]
-    exact hPred_holds_of_macHHolds hwf.refsOrdered hI hL _ hhalf hok.hField hok.field hok.tag hpow2 htag1
-      ((macTagC_honest hgen stmtOf val SL y c π M.hb hok.tag M.tagGen M.tagNotSource M.tagLate
-        M.xNoLate).hosted hok.noBlindX)
+    exact hPred_holds_of_macHHolds hwf.refsOrdered hI hL _ hhalf hok.hostField hok.field hok.tag hpow2 htag1
+      ((macTagC_honest hgen stmtOf val SL y c π M.hb hok.tail hok.tag M.tagGen M.tagNotSource
+        M.tagLate M.xNoLate).trans (tagGen_of_hosted rfl _))
 
-/-- **The MAC's honest tag** (`MacTagAt`; `macTagC_honest`) at the honest environment of the
+/-- **The MAC's honest tag** (`tagGen`; `macTagC_honest`) at the honest environment of the
 certificate. -/
-theorem macTag_honest :
-    ir.MacTagAt HE M.dx M.x M.real (castElt ((ir.honestEnv I (stmtOf y) (val y)
-        (ir.genLateOf I hgen stmtOf val SL y) c π).chal M.real.key 0)) :=
-  macTagC_honest hgen stmtOf val SL y c π M.hb M.tag M.tagGen M.tagNotSource M.tagLate M.xNoLate
+theorem macTag_honest {p : TailRealization} (hp : M.real.tail = p) :
+    (castElt (HE M.real.tag 0) : (I M.real.macField).K) =
+      ir.tagGen HE M.dx M.x M.real p (ir.macKeyVec (ir.honestEnv I (stmtOf y) (val y)
+        (ir.genLateOf I hgen stmtOf val SL y) c π) M.real) :=
+  macTagC_honest hgen stmtOf val SL y c π M.hb hp M.tag M.tagGen M.tagNotSource M.tagLate M.xNoLate
 
 end OneDigitMacC
 
@@ -1259,7 +1270,7 @@ values of their domain's field and no source values; the digits fit (`fit`: a gr
 room (`digitsRoom`, `finalRoom`). Data and properties of the program, decided per program. -/
 structure GroupedMacC (S : Structure) (G : Gens) extends ir.MacBaseC primeNodes S G where
   /-- The grouped form's core (`groupedCoreB`). -/
-  core : ir.groupedCoreB dy 2 L R realT = true
+  core : ir.groupedCoreB dy 2 real.keys real.key L R realT = true
   /-- The final quotient bounded by its first exported range (`groupedQuotRangeB`). -/
   quotRange : ir.groupedQuotRangeB dy L realT = true
   /-- The grouping. -/
@@ -1297,7 +1308,7 @@ variable {G : Gens} (M : ir.GroupedMacC primeNodes S G)
 
 /-- **The parts of the tail's grouped core** (`groupedCoreB`): well-formed
 units, the residues and the derived final quotient. -/
-theorem shape : ir.macUnitsOkB M.dy M.u M.Gm = true ∧
+theorem shape : ir.macUnitsOkB M.dy M.real.keys M.real.key M.u M.Gm = true ∧
     ir.residuesB M.dy 2 M.u M.Gm M.acc = true ∧ ir.finalQuotB M.dy 2 M.R M.u M.Gm M.realT = true := by
   have h := M.core
   unfold groupedCoreB at h
@@ -1379,7 +1390,7 @@ the operand's integer readings are bits (`Source.yint01`). -/
 theorem groupAcc_honest (hS : M.Source HE) (hw : 0 < M.u.width) {fc : ℕ × ℕ}
     (hfc : fc ∈ M.Gm.groups) (i : ℕ) :
     ((ir.groupAcc HE M.dy M.u fc i : ℕ) : ℤ) = ∑ c' ∈ Finset.range fc.2,
-        ir.chunkTerm HE M.dy M.u.powers M.u.width M.u.taps M.u.operand i (fc.1 - 1 + c') hw ∧
+        ir.chunkTerm HE M.dy M.u.weights M.u.width M.u.taps M.u.operand i (fc.1 - 1 + c') hw ∧
       ir.groupAcc HE M.dy M.u fc i ≤ fc.2 * Conv.convMax M.u.width M.u.taps.toFinset :=
   groupAcc_eq _ hw fc i fun c' hc' j => by
     have hlen : (fc.1 - 1 + c') * M.u.width + j < ir.exprLen M.y := by
@@ -1398,14 +1409,14 @@ theorem acc_honest (hS : M.Source HE) {g i : ℕ} (hg : g < M.Gm.groups.length) 
     (hw : 0 < M.u.width) :
     (castElt (HE M.acc (g * M.u.width + i)) : (I (ir.domainField M.dy)).K) =
       ((∑ c' ∈ Finset.range (M.Gm.groups.getD g default).2,
-        ir.chunkTerm HE M.dy M.u.powers M.u.width M.u.taps
+        ir.chunkTerm HE M.dy M.u.weights M.u.width M.u.taps
           M.u.operand i ((M.Gm.groups.getD g default).1 - 1 + c') hw : ℤ) :
           (I (ir.domainField M.dy)).K) := by
   have hn : g * M.u.width + i < (ir.value M.acc).size := by
     rw [M.acc_size]
     nlinarith
   rw [reader_accC_honest hgen stmtOf val SL y c π M.hbt M.hG M.hu M.accGen M.accNotSource M.accLt
-    M.accLate M.accField M.powNoLate M.yNoLate hn]
+    M.accLate M.accField M.weightsNoLate M.yNoLate hn]
   have hdiv : (g * M.u.width + i) / M.u.width = g := by
     rw [Nat.add_comm, Nat.add_mul_div_right _ _ hw, Nat.div_eq_of_lt hi, zero_add]
   have hmod : (g * M.u.width + i) % M.u.width = i := by
@@ -1462,7 +1473,7 @@ theorem residues_honest (hS : M.Source HE) {j : ℕ} (hj : j < M.Gm.groups.lengt
   refine residue_honest hwf hI hL _ hdy M.char (by norm_num) M.shape.2.1
     (ir.accNat HE M.dy M.u M.Gm) hj ?_ ?_ (M.accNat_fit hgen stmtOf val SL y c π hS hj hw0)
   · exact reader_accC_honest hgen stmtOf val SL y c π M.hbt M.hG M.hu M.accGen M.accNotSource
-      M.accLt M.accLate M.accField M.powNoLate M.yNoLate (by rw [M.acc_size]; exact hj)
+      M.accLt M.accLate M.accField M.weightsNoLate M.yNoLate (by rw [M.acc_size]; exact hj)
   · intro gq' hgq' l hl
     rw [M.hD] at hgq'
     cases hgq'
@@ -1473,7 +1484,7 @@ theorem residues_honest (hS : M.Source HE) {j : ℕ} (hj : j < M.Gm.groups.lengt
       calc _ < (j + 1) * M.Gm.digitCount := this
         _ ≤ _ := Nat.mul_le_mul_right _ hj
     rw [reader_quotDigitC_honest hgen stmtOf val SL y c π M.hbt M.hG M.hu M.gqGen M.gqNotSource
-      M.gqLt M.gqLate M.gqField M.powNoLate M.yNoLate hn]
+      M.gqLt M.gqLate M.gqField M.weightsNoLate M.yNoLate hn]
     have hdiv : (j * M.Gm.digitCount + l) / M.Gm.digitCount = j := by
       rw [Nat.add_comm, Nat.add_mul_div_right _ _ hk, Nat.div_eq_of_lt hl, zero_add]
     have hmod : (j * M.Gm.digitCount + l) % M.Gm.digitCount = l := by
@@ -1518,7 +1529,7 @@ theorem digitsLookup_honest {p : Predicate} (hp : p ∈ ir.predicates) {d N : �
   · exact (Nat.mod_lt _ hT).trans_le hN
   · simp only [evalWith, evalE_leaf]
     exact reader_quotDigitC_honest hgen stmtOf val SL y c π M.hbt M.hG M.hu M.gqGen M.gqNotSource
-      M.gqLt M.gqLate M.gqField M.powNoLate M.yNoLate hi'
+      M.gqLt M.gqLate M.gqField M.weightsNoLate M.yNoLate hi'
 
 variable (hM : I.MacModel ir)
 
@@ -1648,7 +1659,7 @@ def Role (b : PredBody) : Prop :=
       R₂.beq M.Gm.residues = true ∧ R₃.beq M.Gm.residues = true) ∨
     (∃ d N r, b = .mem d [.leaf M.gq] (.range N) (.lookup r)) ∨
     (∃ d D N r, b = .mem d [D] (.range N) (.lookup r) ∧ D.beq M.realT.quotExpr = true) ∨
-    ∃ hp, M.real.hPredicate = some hp ∧ b = (ir.predicate hp).body
+    ∃ hp, M.real.hPredIs hp = true ∧ b = (ir.predicate hp).body
 
 variable {Inp : Type} (hgen : ir.CGenFacts I G) (stmtOf val : Inp → ir.Valuation I)
   (SL : ir.SrcLate I Inp) (y : Inp) (c : ∀ k, (ir.layout I).Ch k) (π : (ir.layout I).Pads)
@@ -1675,21 +1686,22 @@ theorem role_holds (hB : ir.BlindsArePadCopies)
     exact M.residueCheck_honest hgen stmtOf val SL y c π hwf hI hL hS rfl h1 h2 h3
   · exact M.digitsLookup_honest hgen stmtOf val SL y c π hp h
   · exact M.finalLookup_honest hgen stmtOf val SL y c π hwf hI hL hM hB hS hp h hD
-  · have hok := M.hok_of_hPred hq
+  · obtain ⟨p, hok, hq⟩ := M.hok_of_hPred hq
     have hhalf := hok.half
     unfold macHalfB at hhalf
     rw [hq] at hhalf
     rw [h]
-    exact hPred_holds_of_macHHolds hwf.refsOrdered hI hL _ hhalf hok.hField hok.field hok.tag hpow2 htag1
-      ((macTagC_honest hgen stmtOf val SL y c π M.hb hok.tag M.tagGen M.tagNotSource M.tagLate
-        M.xNoLate).hosted hok.noBlindX)
+    exact hPred_holds_of_macHHolds hwf.refsOrdered hI hL _ hhalf hok.hostField hok.field hok.tag hpow2 htag1
+      ((macTagC_honest hgen stmtOf val SL y c π M.hb hok.tail hok.tag M.tagGen M.tagNotSource
+        M.tagLate M.xNoLate).trans (tagGen_of_hosted rfl _))
 
-/-- **The MAC's honest tag** (`MacTagAt`; `macTagC_honest`) at the honest environment of the
+/-- **The MAC's honest tag** (`tagGen`; `macTagC_honest`) at the honest environment of the
 certificate. -/
-theorem macTag_honest :
-    ir.MacTagAt HE M.dx M.x M.real (castElt ((ir.honestEnv I (stmtOf y) (val y)
-        (ir.genLateOf I hgen stmtOf val SL y) c π).chal M.real.key 0)) :=
-  macTagC_honest hgen stmtOf val SL y c π M.hb M.tag M.tagGen M.tagNotSource M.tagLate M.xNoLate
+theorem macTag_honest {p : TailRealization} (hp : M.real.tail = p) :
+    (castElt (HE M.real.tag 0) : (I M.real.macField).K) =
+      ir.tagGen HE M.dx M.x M.real p (ir.macKeyVec (ir.honestEnv I (stmtOf y) (val y)
+        (ir.genLateOf I hgen stmtOf val SL y) c π) M.real) :=
+  macTagC_honest hgen stmtOf val SL y c π M.hb hp M.tag M.tagGen M.tagNotSource M.tagLate M.xNoLate
 
 end GroupedMacC
 

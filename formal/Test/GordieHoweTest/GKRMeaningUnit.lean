@@ -24,12 +24,26 @@ open GordieHowe GordieHowe.RealizedProgram
 def tiny : RealizedProgram where
   phases := 1
   fields := [{ name := "F97", characteristic := 97, degree := 1 }]
-  domains := [{ name := "A", field := 0 }]
-  values := [{ name := "x", shape := [1], kind := .priv, type := .field },
-    { name := "y", shape := [1], kind := .priv, type := .field },
-    { name := "zero", shape := [1], kind := .constant [0], type := .field }]
+  domains := [{ name := "A", field := 0, gkr := .twoHand, commitment := .products,
+                opening := .ligero }]
+  values := [{ name := "x", domain := 0, shape := [1], kind := .priv, type := .field,
+               role := .source },
+    { name := "y", domain := 0, shape := [1], kind := .priv, type := .field, role := .source },
+    { name := "zero", domain := 0, shape := [1], kind := .constant [0], type := .field,
+      role := .source }]
   exprs := [.add (.leaf 0) (.leaf 1), .mul (.ref 0) (.ref 0)]
   predicates := []
+  statement := { checks := [] }
+  tables := []
+  challenges := []
+  messages := []
+  batches := []
+  circuits := []
+  realizationCircuits := []
+  convs := []
+  rangeMessages := []
+  redraws := []
+  sealing := .unsealed
 
 /-- Accepted with no unfold: `s · (s + x) = s · s + x · s`, the shared expression `s` an atom. -/
 example : tiny.nfUnitEqB 0 97 96 (.mul (.ref 0) (.add (.ref 0) (.leaf 0)))

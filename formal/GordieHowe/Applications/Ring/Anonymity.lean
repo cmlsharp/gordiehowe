@@ -4,35 +4,30 @@
 module
 
 public import GordieHowe.Applications.Ring.Scheme
-public import GordieHowe.SPBCS.WitnessIndist
+public import GordieHowe.Model.NARG.WitnessIndist
 public import GordieHowe.Foundations.ToMathlib.PMFCoupling
 public import GordieHowe.Headline
 
 @[expose] public section
 
 /-!
-# Rounds with public outputs and witness indistinguishability
+# Rounds with public outputs
 
-Rounds in which a signer outputs a public value and a proof compiled by spBCS
-(`GordieHowe/SPBCS/Basic.lean`; the proof is the compiled honest proof `GordieHowe.SPBCS.proofLaw`,
-`GordieHowe/SPBCS/WitnessIndist.lean`), or refuses, and spBCS witness indistinguishability for
-them. The anonymity hypothesis `PubWI` of the ring signatures (`AnonCoupling.lean`) and the
-anonymity game of the model (`GordieHowe/Model/RingSignature/Anonymity.lean`) are stated with these
-rounds.
+Rounds in which a signer outputs a public value and a proof drawn from a proof law (the law of a
+proof at an oracle, a statement and a witness), or refuses. The anonymity hypothesis `PubWI` of the
+ring signatures (`AnonCoupling.lean`) and the anonymity game of the model
+(`GordieHowe/Model/RingSignature/Anonymity.lean`) are stated with these rounds.
 
 - `PubHist`, `roundLaw`, `pubStep`, `pubRun`: the history of public values and proofs, one round,
   and the run of `Q` rounds against a selector of the statements and witnesses.
 - `tvDist_pubRun_le`: two runs whose selectors agree except on a bad event are within its
   probability (identical until bad).
-- `HistChoices`, `replay`, `map_wiRun_replay`, `gameAdvantage_pubRun_le`: rounds whose choices are
-  functions of the history are a run of the witness-indistinguishability game of spBCS
-  (`SPBCS.witnessIndistinguishable`), through a recomputed history that discards the proofs of
-  refused rounds; the two experiments are within `Q · wiError δ (Q · C)`.
+- `PMF.sum_toReal_uniformOfFintype_mul`: a sum weighted by the uniform law is the average.
 -/
 
 namespace GordieHowe.Ring
 
-open IOP GordieHowe.SPBCS GordieHowe.QROM
+open IOP GordieHowe.QROM
 open scoped NNReal ENNReal BigOperators
 
 /-! ### Rounds with public outputs -/
@@ -116,133 +111,6 @@ theorem tvDist_pubRun_le (sel sel' : Selector Ω X W Pub Pf Q) :
     exact (add_le_add hstep ((PMF.tvDist_bind_right_le _ _ _).trans hih)).trans_eq (add_comm _ _)
 
 end PubRun
-
-/-! ### Selectors from two-witness choices, and witness indistinguishability -/
-
-section ReplayWI
-
-variable {k kN kS L e : ℕ} {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)}
-  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  [∀ j i, Nonempty ((P j).Challenge i)] {X W Pub : Type} {M : SPBCS Mg P X k kN kS L e}
-  (pubOf : X → Pub) {Q : ℕ}
-
-/-- **Two-witness choices from the history**: in round `j`, from the oracle and the history of
-public values and proofs, a statement and two witnesses, or `none` for a refused round. -/
-abbrev HistChoices (M : SPBCS Mg P X k kN kS L e) (W Pub : Type) (Q : ℕ) : Type :=
-  (j : Fin Q) → (Query k kN kS L → Out k e) → PubHist Pub M.NIProof j →
-    Option (SPBCS.WIChoice X W)
-
-variable (F : HistChoices M W Pub Q)
-
-/-- **The history recomputed from the proofs**: round `i` is refused when the choice of round `i`
-from the earlier recomputed history is `none`, and otherwise holds the public value of the chosen
-statement with the proof of round `i`. -/
-def replay : (j : ℕ) → j ≤ Q → (Query k kN kS L → Out k e) → (Fin j → M.NIProof) →
-    PubHist Pub M.NIProof j
-  | 0, _, _, _ => Fin.elim0
-  | j + 1, hj, h, πs =>
-    Fin.snoc (α := fun _ => Option (Pub × M.NIProof)) (replay j (by omega) h (Fin.init πs))
-      ((F ⟨j, by omega⟩ h (replay j (by omega) h (Fin.init πs))).map fun c =>
-        (pubOf c.stmt, πs (Fin.last j)))
-
-theorem replay_succ_snoc (j : ℕ) (hj : j + 1 ≤ Q) (h : Query k kN kS L → Out k e)
-    (πs : Fin j → M.NIProof) (π : M.NIProof) :
-    replay pubOf F (j + 1) hj h (Fin.snoc (α := fun _ => M.NIProof) πs π) =
-      Fin.snoc (α := fun _ => Option (Pub × M.NIProof)) (replay pubOf F j (by omega) h πs)
-        ((F ⟨j, by omega⟩ h (replay pubOf F j (by omega) h πs)).map fun c => (pubOf c.stmt, π)) := by
-  rw [replay, Fin.init_snoc, Fin.snoc_last]
-
-/-- **The witness-indistinguishability adversary of two-witness choices from the history**, with
-a finite set `S` of admissible choices containing every choice and a choice `c₀ ∈ S` for the
-refused rounds, whose proofs the recomputed history discards. -/
-def HistChoices.toWIAdversary {rel : Set (X × W)} (S : Finset (SPBCS.WIChoice X W))
-    (hS : ∀ c ∈ S, (c.stmt, c.wit₀) ∈ rel ∧ (c.stmt, c.wit₁) ∈ rel) {c₀ : SPBCS.WIChoice X W}
-    (hc₀ : c₀ ∈ S) (hF : ∀ j h hist c, F j h hist = some c → c ∈ S) : M.WIAdversary rel Q where
-  choices := S
-  admissible := hS
-  choose j h πs := (F j h (replay pubOf F j j.2.le h πs)).getD c₀
-  choose_mem j h πs := by
-    cases hc : F j h (replay pubOf F j j.2.le h πs) with
-    | none => exact hc₀
-    | some c => exact hF _ _ _ _ hc
-
-/-- The selector answering round `j` with the second witness when `bs j`, refusing the rounds whose
-choice is `none`. -/
-def HistChoices.selector (bs : ℕ → Bool) : Selector (Query k kN kS L → Out k e) X W Pub M.NIProof Q :=
-  fun j h hist => (F j h hist).map fun c => (c.stmt, if bs j then c.wit₁ else c.wit₀)
-
-variable {F}
-
-/-- **The witness-indistinguishability experiment with its history recomputed** is the experiment
-with public outputs of the selector. -/
-theorem map_wiRun_replay (law : (Query k kN kS L → Out k e) → X → W → PMF M.NIProof)
-    {rel : Set (X × W)} {S : Finset (SPBCS.WIChoice X W)}
-    {hS : ∀ c ∈ S, (c.stmt, c.wit₀) ∈ rel ∧ (c.stmt, c.wit₁) ∈ rel} {c₀ : SPBCS.WIChoice X W}
-    {hc₀ : c₀ ∈ S} {hF : ∀ j h hist c, F j h hist = some c → c ∈ S} (bs : ℕ → Bool) :
-    ∀ j (hj : j ≤ Q), (SPBCS.wiRun law (F.toWIAdversary pubOf S hS hc₀ hF) bs j hj).map
-        (fun s => (s.1, replay pubOf F j hj s.1 s.2)) =
-      pubRun law pubOf (F.selector bs) j hj
-  | 0, _ => by
-    rw [SPBCS.wiRun, pubRun, PMF.map_comp]
-    congr 1
-  | j + 1, hj => by
-    rw [SPBCS.wiRun, pubRun, ← map_wiRun_replay law (hS := hS) (hc₀ := hc₀) (hF := hF) bs j
-      (by omega), PMF.map_bind, PMF.bind_map]
-    congr 1
-    funext s
-    simp only [Function.comp_apply, SPBCS.wiStep, pubStep, PMF.map_comp, HistChoices.selector,
-      HistChoices.toWIAdversary]
-    simp only [Function.comp_def, replay_succ_snoc]
-    cases hc : F ⟨j, by omega⟩ s.1 (replay pubOf F j (by omega) s.1 s.2) with
-    | none =>
-      simp only [Option.map_none, Option.getD_none, roundLaw, PMF.pure_map]
-      exact PMF.map_const _ _
-    | some c =>
-      simp only [Option.map_some, roundLaw, PMF.map_comp, Function.comp_def]
-      rfl
-
-/-- **Witness indistinguishability with public outputs**: for the spBCS compilation `M` whose
-honest prover has honest-verifier zero knowledge at error `δ` for `rel` (`h`), and two-witness
-choices from the history in a finite admissible set `S` (every choice not `none` is in `S`), the
-experiments with public outputs answering every round with the first and with the second witness
-are distinguished by any event of the oracle and the history with advantage at most
-`Q · wiError δ |S|`. Refused rounds are the same in the two experiments; if `S` is empty every
-round is refused and the experiments agree. -/
-theorem gameAdvantage_pubRun_le {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P τ → Bool}
-    {Qs : ∀ x, M.IOPQueries V x} {R : Type} [Fintype R] [Nonempty R]
-    {honest : W → R → CausalProver P τ X} {rel : Set (X × W)} {PubZ : Type} {pubZ : X → PubZ}
-    (Rv : M.Reveal E Qs) {sim : CausalJointSimulator Rv.MV PubZ} {δ : ℝ≥0}
-    (h : CausalHVZK Rv.MV rel honest pubZ sim δ) (S : Finset (SPBCS.WIChoice X W))
-    (hS : ∀ c ∈ S, (c.stmt, c.wit₀) ∈ rel ∧ (c.stmt, c.wit₁) ∈ rel)
-    (hF : ∀ j h hist c, F j h hist = some c → c ∈ S)
-    (D : (Query k kN kS L → Out k e) → PubHist Pub M.NIProof Q → Prop) :
-    GordieHowe.gameAdvantage
-      (pubRun (fun h x w => proofLaw E Qs h x (honest w)) pubOf (F.selector fun _ => false) Q le_rfl)
-      (pubRun (fun h x w => proofLaw E Qs h x (honest w)) pubOf (F.selector fun _ => true) Q le_rfl)
-      {s | D s.1 s.2} ≤ Q * M.wiError δ S.card := by
-  rcases S.eq_empty_or_nonempty with hS0 | ⟨c₀, hc₀⟩
-  · have hnone : ∀ j h hist, F j h hist = none := fun j h hist => by
-      cases hc : F j h hist with
-      | none => rfl
-      | some c => exact absurd (hF j h hist c hc) (by simp [hS0])
-    have hsel : F.selector (fun _ => false) = F.selector fun _ => true := by
-      funext j h hist
-      simp [HistChoices.selector, hnone]
-    rw [hsel]
-    unfold GordieHowe.gameAdvantage GordieHowe.advantage
-    rw [sub_self, abs_zero]
-    exact mul_nonneg (Nat.cast_nonneg _) (SPBCS.wiError_nonneg δ _)
-  rw [← map_wiRun_replay pubOf _ (hS := hS) (hc₀ := hc₀) (hF := hF),
-    ← map_wiRun_replay pubOf _ (hS := hS) (hc₀ := hc₀) (hF := hF)]
-  have hadv := SPBCS.witnessIndistinguishable Rv (SPBCS.obsClose_of_causalHVZK Rv h) Q S.card
-    (F.toWIAdversary pubOf S hS hc₀ hF) le_rfl (fun h πs => D h (replay pubOf F Q le_rfl h πs))
-  unfold SPBCS.wiAdvantage SPBCS.wiAdvantageWith SPBCS.wiGameWith at hadv
-  unfold GordieHowe.gameAdvantage at hadv ⊢
-  simp only [PMF.toOuterMeasure_map_apply] at ⊢
-  exact hadv
-
-end ReplayWI
 
 /-! ### A uniform average -/
 

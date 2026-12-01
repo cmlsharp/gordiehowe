@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.Language.Honest.Basic
+public import GordieHowe.Language.Realizations.ModularMac
 public import GordieHoweNative.Language.Honest.Source
 
 @[expose] public section
@@ -14,8 +15,8 @@ public import GordieHoweNative.Language.Honest.Source
 The honest late values the realization generates (compiler/mac.h, compiler/mod.h, the LogUp
 tables), as functions of the honest committed values, the challenges and the pads:
 
-* **the tag of a MAC** (`GordieHowe.RealizedProgram.tagGen`): `U = Σ_c β^(c+1) · chunk_c(X_H)`, the MAC of the H
-  operand at the key (`MacHHoldsAt`);
+* **the tag of a MAC** (`GordieHowe.RealizedProgram.tagGen`): `U = Σ_c r_c · chunk_c(X_H)`, the MAC
+  of the H operand at the key vector (`MacHHoldsAt`);
 * **the accumulators of a grouped `mod_q`** (`GordieHowe.RealizedProgram.accNat`): per group and output coordinate,
   the sum of the integer convolutions of the group's chunks (`chunkTerm`);
 * **the quotient digits of a grouped `mod_q`** (`GordieHowe.RealizedProgram.digitNat`): the base-`T` digits of the
@@ -50,23 +51,228 @@ section
 
 variable {ir : RealizedProgram} {I : Interp}
 
-/-! ## The generators -/
+/-! ## The honest values of a modular tail
 
-/-- **The tag of a MAC** at the reader `rd` and the key's value `β` (`MacTagAt`):
-`Σ_c β^(c+1) · chunk_c(X_H)` (`MacHHoldsAt`) where `x`'s domain hosts the MAC;
-`Σ_c β^(c+1) · chunk_c(X_A)`, the chunks of the coordinates of `x` equal to `1` (`MacTwoTagAt`;
-compiler/mac.h, `mac_odd`: `U = Σ_c chunk_c(X_A) r_c`), where no domain does. -/
-def tagGen (rd : ir.Valuation I) (dx : ℕ) (x : Expr) (real : MacRealization)
-    (β : (I real.macField).K) : (I real.macField).K :=
-  match real.blindX with
-  | none => ∑ c : Fin real.chunks, β ^ ((c : ℕ) + 1) * ir.macChunkH rd real.macField dx x real.width c
-  | some _ =>
-    ∑ c : Fin real.chunks, β ^ ((c : ℕ) + 1) * ir.macChunkA rd real.macField dx x real.width c
+The honest tag, quotient and carries of a modular tail (`ModularMac.honestQuotientU`,
+`ModularMac.honestCarryU`) over the program: the bits of the MAC field's elements are those of
+their integer reading (`macUnpack`), the key vector is `macKeyVec`, the operand's bits are the
+`0`/`1` reading of `y` padded by zeros (`macOperandBits`), the tag's pad is the committed pad of the
+tag (`macTagPad`) and the tag's message is the hosted sum plus that pad (`modularTagMsg`). -/
+
+/-- **The tag's message of a modular tail** in the environment `e`: the hosted sum at the key
+vector (`macHostedSum` at `macKeyVec`) plus the tag's pad (`macTagPad`). -/
+def modularTagMsg (e : ir.Env I) (dx : ℕ) (x : Expr) (real : MacRealization) :
+    (I real.macField).K :=
+  ir.macHostedSum (ir.reader e) dx x real (ir.macKeyVec e real) + ir.macTagPad e real
+
+/-- **The quotient's pad read back from the cells** of the modular site `s` in the environment
+`e`: coordinate `i` is `(c_i - B_i) / 2` modulo `qbar accMax`, `c_i` the integer reading of cell
+`i` and `B_i` bit `i` of the tag's pad. -/
+def modularCellPad (e : ir.Env I) (s : ModularSite) :
+    Fin s.real.width → Fin (ModularMac.qbar s.tail.accMax) := fun i =>
+  ⟨(((I (ir.valueField s.tail.cells)).toNat (ir.reader e s.tail.cells i) -
+      ModularMac.bitsU (macUnpack I s.real) (ir.macTagPad e s.real) i) / 2) %
+      ModularMac.qbar s.tail.accMax, Nat.mod_lt _ (Nat.succ_pos _)⟩
+
+/-- **The cells give back the quotient's pad** where they are honest (`ModularMac.honestCellsU` at
+the pad `ρ`) and every `2 ρ_i + 1` is below the cells' characteristic (from the record check,
+`ModularTailOk.two_mul_add_one_lt_char`): the integer reading of a cell is then `B_i + 2 ρ_i`. -/
+theorem modularCellPad_eq {primeNodes : ℕ → List String} (hI : I.Lawful ir primeNodes)
+    {e : ir.Env I} {s : ModularSite} (hf : ir.valueField s.tail.cells < ir.fields.length)
+    {ρ : Fin s.real.width → Fin (ModularMac.qbar s.tail.accMax)}
+    (hρ : ∀ i, 2 * (ρ i : ℕ) + 1 < ir.charOf (ir.valueField s.tail.cells))
+    (hc : ∀ i : Fin s.real.width, ir.reader e s.tail.cells i =
+      ModularMac.honestCellsU (macUnpack I s.real) (ir.macTagPad e s.real) ρ i) :
+    ir.modularCellPad e s = ρ := by
+  funext i
+  apply Fin.ext
+  have hcast : ir.reader e s.tail.cells i =
+      ((ModularMac.bitsU (macUnpack I s.real) (ir.macTagPad e s.real) i + 2 * (ρ i : ℕ) : ℕ) :
+        (I (ir.valueField s.tail.cells)).K) := by
+    rw [hc i]
+    simp only [ModularMac.honestCellsU, ModularMac.bitsU]
+    split <;> push_cast <;> ring
+  have hb : ModularMac.bitsU (macUnpack I s.real) (ir.macTagPad e s.real) i ≤ 1 := by
+    unfold ModularMac.bitsU; split <;> omega
+  have hlt := (ρ i).2
+  have hk : ModularMac.bitsU (macUnpack I s.real) (ir.macTagPad e s.real) i + 2 * (ρ i : ℕ) <
+      ir.charOf (ir.valueField s.tail.cells) := by
+    have := hρ i
+    omega
+  have hn := hI.toNat_natCast _ hf _ hk
+  simp only [modularCellPad, hcast, hn]
+  rw [Nat.add_sub_cancel_left, Nat.mul_div_cancel_left _ (by norm_num : 0 < 2)]
+  exact Nat.mod_eq_of_lt hlt
+
+/-- **The quotient's honest value before its pad** at the modular site `s` in the environment
+`e`, coordinate `i`: the half-sum `(u_i + B_i - T_i) / 2` (`ModularMac.halfSumU` at the pad `0`),
+`u` the accumulator of the operand's bits at the key vector with the rows' taps, `B` the tag's pad
+and `T` the tag's message. -/
+def modularQuotientNat (e : ir.Env I) (s : ModularSite) (i : Fin s.real.width) : ℕ :=
+  ModularMac.halfSumU s.tail.taps.toFinset (macUnpack I s.real) (a := s.tail.accMax)
+    (ir.macKeyVec e s.real) (ir.macOperandBits (ir.reader e) s.dy s.y s.real)
+    (ir.macTagPad e s.real) (ir.modularTagMsg e s.dx s.x s.real) 0 i
+
+/-- **The honest carry** of the modular site `s` in the environment `e`, coordinate `i`
+(`ModularMac.honestCarryU`, the quotient's pad read from the cells, `modularCellPad`). -/
+def modularCarryNat (e : ir.Env I) (s : ModularSite) (i : Fin s.real.width) : ℕ :=
+  ModularMac.honestCarryU s.tail.taps.toFinset (macUnpack I s.real) (ir.macKeyVec e s.real)
+    (ir.macOperandBits (ir.reader e) s.dy s.y s.real) (ir.macTagPad e s.real)
+    (ir.modularTagMsg e s.dx s.x s.real) (ir.modularCellPad e s) i
+
+/-- **A chunk of the H operand is the packing of its coordinates** (`MAC.pack`) in a basis of the
+MAC field whose element `i` is the `i`-th power of the field's polynomial generator. -/
+theorem macChunkH_eq_pack {rd : ir.Valuation I} {f dx : ℕ} {x : Expr} {w : ℕ}
+    (B : _root_.GordieHowe.MACBasis w (I f).K)
+    (he : ∀ i : Fin w, B.e i = (I f).decode 2 ^ (i : ℕ))
+    (c : ℕ) :
+    ir.macChunkH rd f dx x w c = _root_.GordieHowe.MAC.pack B
+      (fun i => (castElt (ir.evalPad rd dx x (c * w + i)) : (I f).K)) := by
+  simp only [macChunkH, _root_.GordieHowe.MAC.pack, he]
+  exact Finset.sum_congr rfl fun i _ => mul_comm _ _
+
+/-- **The hosted sum reads only its `x` operand.** -/
+theorem macHostedSum_congr {rd rd' : ir.Valuation I} {dx : ℕ} {x : Expr} {real : MacRealization}
+    (hx : ∀ v ∈ ir.exprNodes x, rd v = rd' v) :
+    ir.macHostedSum rd dx x real = ir.macHostedSum rd' dx x real := by
+  funext ρ
+  simp only [macHostedSum, macChunkH, evalPad, evalWith, evalE_congr hx]
+
+/-- **The honest carries read only the operands, the cells, the key and the tag's pad.** -/
+theorem modularCarryNat_congr {e e' : ir.Env I} {s : ModularSite}
+    (hx : ∀ w ∈ ir.exprNodes s.x, ir.reader e w = ir.reader e' w)
+    (hy : ∀ w ∈ ir.exprNodes s.y, ir.reader e w = ir.reader e' w)
+    (hc : ir.reader e s.tail.cells = ir.reader e' s.tail.cells)
+    (hk : e.chal s.real.key = e'.chal s.real.key)
+    (hp : e.asg.pad s.real.tag = e'.asg.pad s.real.tag) :
+    ir.modularCarryNat e s = ir.modularCarryNat e' s := by
+  have hkv : ir.macKeyVec e s.real = ir.macKeyVec e' s.real := by
+    unfold macKeyVec macKeyCoords
+    rw [hk]
+  have htp : ir.macTagPad e s.real = ir.macTagPad e' s.real := by simp only [macTagPad, hp]
+  have hob : ir.macOperandBits (ir.reader e) s.dy s.y s.real =
+      ir.macOperandBits (ir.reader e') s.dy s.y s.real := by
+    simp only [macOperandBits, evalPad, evalWith, evalE_congr hy]
+  have hsum := macHostedSum_congr (dx := s.dx) (real := s.real) hx
+  have hcp : ir.modularCellPad e s = ir.modularCellPad e' s := by
+    funext i
+    simp only [modularCellPad, hc, htp]
+  have htm : ir.modularTagMsg e s.dx s.x s.real = ir.modularTagMsg e' s.dx s.x s.real := by
+    simp only [modularTagMsg, hsum, hkv, htp]
+  funext i
+  unfold modularCarryNat
+  rw [hkv, htp, hob, hcp, htm]
+
+/-- **The quotient's honest value reads only the operands, the key and the tag's pad.** -/
+theorem modularQuotientNat_congr {e e' : ir.Env I} {s : ModularSite}
+    (hx : ∀ w ∈ ir.exprNodes s.x, ir.reader e w = ir.reader e' w)
+    (hy : ∀ w ∈ ir.exprNodes s.y, ir.reader e w = ir.reader e' w)
+    (hk : e.chal s.real.key = e'.chal s.real.key)
+    (hp : e.asg.pad s.real.tag = e'.asg.pad s.real.tag) :
+    ir.modularQuotientNat e s = ir.modularQuotientNat e' s := by
+  have hkv : ir.macKeyVec e s.real = ir.macKeyVec e' s.real := by
+    unfold macKeyVec macKeyCoords
+    rw [hk]
+  have htp : ir.macTagPad e s.real = ir.macTagPad e' s.real := by simp only [macTagPad, hp]
+  have hob : ir.macOperandBits (ir.reader e) s.dy s.y s.real =
+      ir.macOperandBits (ir.reader e') s.dy s.y s.real := by
+    simp only [macOperandBits, evalPad, evalWith, evalE_congr hy]
+  have hsum := macHostedSum_congr (dx := s.dx) (real := s.real) hx
+  have htm : ir.modularTagMsg e s.dx s.x s.real = ir.modularTagMsg e' s.dx s.x s.real := by
+    simp only [modularTagMsg, hsum, hkv, htp]
+  funext i
+  unfold modularQuotientNat
+  rw [hkv, htp, hob, htm]
+
+variable (ir) in
+/-- **The tag's message is the masked MAC** at the modular site `s` in the environment `e` and
+the basis `B` of the MAC field: the tag's message (`modularTagMsg`) is the sum over the key
+vector's entries of the entry times the packing in `B` of the operand's chunk's bits, plus the
+tag's pad. -/
+def ModularTagMasked (e : ir.Env I) (s : ModularSite)
+    (B : _root_.GordieHowe.MACBasis s.real.width (I s.real.macField).K) : Prop :=
+  ir.modularTagMsg e s.dx s.x s.real = ∑ k, ir.macKeyVec e s.real k *
+    _root_.GordieHowe.MAC.pack B (fun b =>
+      if ir.evalPad (ir.reader e) s.dy s.y (k * s.real.width + b) = 1 then 1 else 0) +
+    ir.macTagPad e s.real
+
+/-- **The honest carries are at most `1`** (`ModularMac.honest_ranges`) at a basis `Bs` of the
+MAC field with the rows' taps that unpacks as the integer reading (`hU`), the record's `accMax`
+the tail's bound (`ha`), and the tag's message the masked MAC of the operand's chunks at the key
+vector (`htg`, `ModularTagMasked`). -/
+theorem modularCarryNat_le_one {e : ir.Env I} {s : ModularSite} [CharP (I s.real.macField).K 2]
+    (Bs : Conv.ConvBasis s.real.width s.tail.taps.toFinset (I s.real.macField).K)
+    (hU : ∀ x j, Bs.unpack x j = macUnpack I s.real x j)
+    (ha : s.tail.accMax = ModularMac.accMax s.real.width s.real.chunks s.tail.taps.toFinset)
+    (htg : ir.ModularTagMasked e s Bs.toMACBasis)
+    (i : Fin s.real.width) : ir.modularCarryNat e s i ≤ 1 := by
+  unfold modularCarryNat macOperandBits
+  rw [ModularMac.honestCarryU_eq hU, (htg : ir.modularTagMsg e s.dx s.x s.real = _)]
+  exact (ModularMac.honest_ranges Bs ha _ _ _ _ i).2.2
+
+/-- **The honest cells are the tag's pad's bits plus twice the quotient's pad**
+(`ModularMac.honestCellsU`): the pad copy `padCopy tag modularBits` at the pads `π`, where a
+range message follows the tag, the tag lies in the MAC field, and `ρ` is that message's pad. -/
+theorem padCopyVal_modular_eq_honestCellsU {π : (ir.layout I).Pads} {s : ModularSite}
+    (hr : (ir.rangeAfter s.real.tag).isSome) (hf : ir.valueField s.real.tag = s.real.macField)
+    {ρ : Fin s.real.width → Fin (ModularMac.qbar s.tail.accMax)}
+    (hρ : ∀ i : Fin s.real.width, ir.rangePadAfter I π s.real.tag i = ρ i) (i : Fin s.real.width) :
+    ir.padCopyVal I π s.tail.cells s.real.tag .modularBits i =
+      ModularMac.honestCellsU (macUnpack I s.real)
+        (castElt (ir.padsOf I π s.real.tag 0) : (I s.real.macField).K) ρ i := by
+  have key : ∀ {a b : ℕ} (h : a = b) (z : (I a).K), (I b).toNat (castElt z) = (I a).toNat z := by
+    intro a b h z; subst h; simp
+  have hb : macUnpack I s.real (castElt (ir.padsOf I π s.real.tag 0)) i =
+      ((I (ir.valueField s.real.tag)).toNat (ir.padsOf I π s.real.tag 0)).testBit i := by
+    simp only [macUnpack, key hf]
+  simp only [padCopyVal, hr, beq_self_eq_true, Bool.true_and, ite_true, ModularMac.honestCellsU,
+    hρ, Interp.padCopyBit, hb, FieldInterp.ofBool]
+
+/-- **A natural at most `1` is a Boolean** in any ring: `x · x = x`. -/
+theorem natCast_mul_self_of_le_one {R : Type*} [Semiring R] {n : ℕ} (h : n ≤ 1) :
+    (n : R) * n = n := by
+  interval_cases n <;> simp
+
+/-- **The carries' Boolean gate holds at the honest carries** under the hypotheses of
+`modularCarryNat_le_one`, in any field `K`. -/
+theorem modularCarry_bool {e : ir.Env I} {s : ModularSite} [CharP (I s.real.macField).K 2]
+    (Bs : Conv.ConvBasis s.real.width s.tail.taps.toFinset (I s.real.macField).K)
+    (hU : ∀ x j, Bs.unpack x j = macUnpack I s.real x j)
+    (ha : s.tail.accMax = ModularMac.accMax s.real.width s.real.chunks s.tail.taps.toFinset)
+    (htg : ir.ModularTagMasked e s Bs.toMACBasis)
+    {K : Type*} [Field K] (i : Fin s.real.width) :
+    (ir.modularCarryNat e s i : K) * ir.modularCarryNat e s i = ir.modularCarryNat e s i :=
+  natCast_mul_self_of_le_one (modularCarryNat_le_one Bs hU ha htg i)
+
+/-- **The honest relations of a modular tail** in the environment `e` at the modular site `s` and
+the quotient's pad `ρ`: the tag is the hosted sum at the key vector (`MacHHoldsAt`; its message is
+that plus the tag's pad, `modularTagMsg`); the cells are the tag's pad's bits plus twice `ρ`
+(`ModularMac.honestCellsU`); the quotient message is the honest quotient (`honestQuotientU`); the
+carries are the honest carries (`honestCarryU`). -/
+structure ModularHonestAt (e : ir.Env I) (s : ModularSite)
+    (ρ : Fin s.real.width → Fin (ModularMac.qbar s.tail.accMax)) : Prop where
+  /-- The tag is the hosted sum at the key vector. -/
+  tag : (castElt (ir.reader e s.real.tag 0) : (I s.real.macField).K) =
+    ir.macHostedSum (ir.reader e) s.dx s.x s.real (ir.macKeyVec e s.real)
+  /-- The cells are the tag's pad's bits plus twice the quotient's pad. -/
+  cells : ∀ i : Fin s.real.width, ir.reader e s.tail.cells i =
+    ModularMac.honestCellsU (macUnpack I s.real) (ir.macTagPad e s.real) ρ i
+  /-- The quotient message is the honest quotient. -/
+  quotient : ∀ i : Fin s.real.width, e.ranges s.tail.quotient i =
+    (ModularMac.honestQuotientU s.tail.taps.toFinset (macUnpack I s.real)
+      (ir.macKeyVec e s.real) (ir.macOperandBits (ir.reader e) s.dy s.y s.real)
+      (ir.macTagPad e s.real) (ir.modularTagMsg e s.dx s.x s.real) ρ i : ℕ)
+  /-- The carries are the honest carries. -/
+  carries : ∀ i : Fin s.real.width, ir.reader e s.tail.carries i =
+    ((ModularMac.honestCarryU s.tail.taps.toFinset (macUnpack I s.real)
+      (ir.macKeyVec e s.real) (ir.macOperandBits (ir.reader e) s.dy s.y s.real)
+      (ir.macTagPad e s.real) (ir.modularTagMsg e s.dx s.x s.real) ρ i : ℕ) :
+        (I (ir.valueField s.tail.carries)).K)
 
 /-- **The integer convolution of chunk `c`** at output coordinate `i` of the MAC unit form `u` in
 domain `d` (`chunkTerm`, `0` for an empty chunk width). -/
 def unitTerm (rd : ir.Valuation I) (d : ℕ) (u : MacUnits) (i c : ℕ) : ℤ :=
-  if hw : 0 < u.width then ir.chunkTerm rd d u.powers u.width u.taps u.operand i c hw else 0
+  if hw : 0 < u.width then ir.chunkTerm rd d u.weights u.width u.taps u.operand i c hw else 0
 
 /-- **The accumulator of group `fc = (first, count)`** at output coordinate `i`: the sum of the
 integer convolutions of its chunks `[first − 1, first − 1 + count)`, as a natural. -/
@@ -155,6 +361,15 @@ theorem srcEnvL_zero (x val : ir.Valuation I) (c : ∀ k, (ir.layout I).Ch k) (�
   rw [h0]
   rfl
 
+/-- **The source environment's tag pad is the tag's pad** (`padsOf`), where the tag's domain is a
+domain of the program with a pad cell at coordinate `0`. -/
+theorem macTagPad_srcEnvL (x val L : ir.Valuation I) (c : ∀ k, (ir.layout I).Ch k)
+    (π : (ir.layout I).Pads) {real : MacRealization}
+    (hd : (ir.value real.tag).domain < ir.domains.length)
+    (hk : CellKey.pad real.tag 0 ∈ ir.cellKeys (ir.value real.tag).domain) :
+    ir.macTagPad (ir.srcEnvL I x val L c π) real = castElt (ir.padsOf I π real.tag 0) := by
+  simp only [macTagPad, srcEnvL, srcEnv, bindAsg, honestAsg_pad hd hk]
+
 /-! ## The honest late values -/
 
 variable (ir I) in
@@ -196,8 +411,9 @@ theorem reader_targetBits_int (hwf : ir.WellFormed) (hL : I.Lawful ir primeNodes
     hL.toNat_natCast _ (htbf ▸ domainField_lt hwf hd) bt (by rw [htbf]; simp only [charOf] at h2; omega)]
 
 /-- **A MAC check over a field's tail holds at the honest values** (compiler/mac.h; the converse of
-`crossHolds_or_macBad`): where the tag is the MAC of the chunks of the check's operand (`hT`:
-`Σ_c β^(c+1) · chunk_c(z)`, the chunks of the coordinates of the check's operand equal to `1`), the
+`crossHolds_or_macBad`): where the tag is the MAC of the chunks of the check's operand at the key
+vector (`hT`: `Σ_c r_c · chunk_c(z)`, `macKeyVec`; the chunks of the coordinates of the check's
+operand equal to `1`), the
 check's blind is the polynomial-basis bits of the tag's pad (`hbl`) and the check's operand's
 integer reading is its indicator (`hyint`), each bit of the target (the tag's message) is the parity
 of the tail's integer left side: the blind plus the integer convolutions
@@ -211,9 +427,9 @@ theorem tail_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
     (hlenY : ir.exprLen y = real.chunks * real.width) {t : ℕ} (ht : t < ir.predicates.length)
     (htB : ir.macTailAtB pid dy y bl real t = true)
     (hT : (castElt (ir.reader e real.tag 0) : (I real.macField).K) =
-      ∑ c : Fin real.chunks, (castElt (e.chal real.key 0) : (I real.macField).K) ^ ((c : ℕ) + 1) *
+      ∑ c : Fin real.chunks, ir.macKeyVec e real c *
         ir.macChunkA (ir.reader e) real.macField dy y real.width c)
-    (hbk : (ir.value bl).kind = .padCopy real.tag "polynomialBits")
+    (hbk : (ir.value bl).kind = .padCopy real.tag .polynomialBits)
     (hbl : ∀ i < real.width, ir.reader e bl i =
       if ((I (ir.valueField real.tag)).toNat (e.asg.pad real.tag 0)).testBit i then 1 else 0)
     (hdy : dy < ir.domains.length)
@@ -244,10 +460,7 @@ theorem tail_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
     split at hcm
     · simp only [decide_eq_true_eq] at hcm
       obtain ⟨hMF, htf⟩ := hM.mod t ht _ _ _ _ _ _ _ _ _ hbt
-      have hrf : ir.valueField r = real.macField := by
-        unfold powersB at hpow
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hpow
-        exact hpow.1.1.2
+      have hrf : ir.valueField r = real.macField := valueField_of_macWeightsB hpow
       rw [hrf] at hMF
       have := hMF.charTwo
       obtain ⟨B, hunp, heB⟩ := hMF.basis
@@ -258,7 +471,6 @@ theorem tail_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
       rw [hbt]
       set L : Expr := .add (.leaf b) (.apply (.macConv r real.width real.chunks taps) y) with hLdef
       set rd := ir.reader e with hrd
-      set β : (I real.macField).K := castElt (e.chal real.key 0) with hβ
       set Tval : (I real.macField).K := castElt (e.late real.tag 0 + e.asg.pad real.tag 0)
         with hTv
       set PH : (I real.macField).K := castElt (e.asg.pad real.tag 0) with hPH
@@ -266,11 +478,11 @@ theorem tail_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
         (0, fun j => ir.evalWith rd dy (.leaf b) j, fun c j => ir.evalWith rd dy y (c * real.width + j))
         with hW
       have hrb : ∀ c : Fin real.chunks, NamedOp.macRb ir rd r real.width c =
-          Conv.bitsNat B.toMACBasis (β ^ ((c : ℕ) + 1)) := by
+          Conv.bitsNat B.toMACBasis (ir.macKeyVec e real c) := by
         intro c
         funext j
-        have hpw := reader_powers hL e hmf (by rw [hch2]; omega) hpow c.2
-        rw [← hrd, ← hβ] at hpw
+        have hpw := reader_macWeights hL e hmf (by rw [hch2]; omega) hpow c
+        rw [← hrd] at hpw
         simp only [NamedOp.macRb, Conv.bitsNat, hunp, ← hpw, toNat_castElt_of_eq hrf]
       -- the blind reads the pad's bits
       have hbval : ∀ j : Fin real.width, ir.evalWith rd dy (.leaf b) j =
@@ -282,7 +494,7 @@ theorem tail_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
         · exact castElt_one_of_eq hbf
         · exact castElt_zero
       have hacc : ∀ m : Fin real.width, ir.evalIntWith rd dy L m =
-          (MACRows.accumulatorNat taps.toFinset B.toMACBasis β W m : ℤ) := by
+          (MACRows.accumulatorNat taps.toFinset B.toMACBasis (ir.macKeyVec e real) W m : ℤ) := by
         intro m
         have hbm : ir.intOf rd b m = if ir.evalWith rd dy (.leaf b) m = 1 then 1 else 0 := by
           have hbk' := hbk
@@ -318,7 +530,7 @@ theorem tail_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
           rw [hrb c, hyc c j]
           split_ifs <;> simp
       -- the masked MAC of the check's operand in domain `A` is the target
-      have hmac : MACRows.maskedMAC B.toMACBasis β W = Tval := by
+      have hmac : MACRows.maskedMAC B.toMACBasis (ir.macKeyVec e real) W = Tval := by
         have hpad : MAC.pack B.toMACBasis (fun j => if MACRows.pmac W j = 1 then 1 else 0) = PH := by
           conv_rhs => rw [← B.toMACBasis.pack_unpack PH]
           unfold MAC.pack
@@ -332,7 +544,7 @@ theorem tail_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
           · rw [if_pos h, if_pos rfl, if_pos h, one_mul]
           · rw [if_neg h, if_neg zero_ne_one, if_neg h, zero_mul]
         have hlate : rd real.tag 0 = e.late real.tag 0 := by rw [hrd, reader_of_late e htagk]
-        unfold MACRows.maskedMAC MAC.sharedWitnessMAC MAC.ladder
+        unfold MACRows.maskedMAC MAC.sharedWitnessMAC
         rw [hpad, hTv, castElt_add, ← hlate, hT, hPH]
         congr 1
         refine Finset.sum_congr rfl fun c _ => ?_
@@ -343,7 +555,7 @@ theorem tail_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
         refine Finset.sum_congr rfl fun i _ => ?_
         rw [heB, mul_comm, evalPad_of_lt (by rw [hlenY]; have := c.2; have := i.2; nlinarith)]
         rfl
-      have hpar := MACRows.unpack_maskedMAC B β W
+      have hpar := MACRows.unpack_maskedMAC B (ir.macKeyVec e real) W
       rw [hmac] at hpar
       refine holdsWith_mod_iff.2 ?_
       intro m hm
@@ -354,7 +566,7 @@ theorem tail_holds_of_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
       rw [hint, hacc ⟨m, hm'⟩]
       have hp := congrFun hpar ⟨m, hm'⟩
       rw [hunp, hTv, toNat_castElt_of_eq htagf] at hp
-      set A := MACRows.accumulatorNat taps.toFinset B.toMACBasis β W ⟨m, hm'⟩
+      set A := MACRows.accumulatorNat taps.toFinset B.toMACBasis (ir.macKeyVec e real) W ⟨m, hm'⟩
       have hb' : bt = 1 ↔ A % 2 = 1 := by
         rw [hbtiff, hp, decide_eq_true_iff]
       rcases Nat.mod_two_eq_zero_or_one A with h0 | h1
@@ -395,22 +607,18 @@ chunks' convolutions (`chunkTerm`) and the operand's readings are the casts of i
 theorem groupRow_holds (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawful ir primeNodes)
     (e : ir.Env I) {d acc g : ℕ} {u : MacUnits} {G : GroupedMod} {fc : ℕ × ℕ} {b : PredBody}
     (hd : d < ir.domains.length) (h2 : 2 < ir.charOf (ir.domainField d)) (hw : 0 < u.width)
-    (hpow : ir.macPowersB u.powers u.chunks = true) (hfit : fc.1 - 1 + fc.2 ≤ u.chunks)
+    {k : MacKeyForm} {key : ℕ} (hwt : ir.macUnitWeightsB k key u.weights u.chunks = true)
+    (hfit : fc.1 - 1 + fc.2 ≤ u.chunks)
     (hrow : ir.groupRowB L d u G acc g fc b = true)
     (hacc : ∀ i < u.width, (castElt (ir.reader e acc (g * u.width + i)) :
       (I (ir.domainField d)).K) = ((∑ c ∈ Finset.range fc.2,
-        ir.chunkTerm (ir.reader e) d u.powers u.width u.taps u.operand i (fc.1 - 1 + c) hw : ℤ) :
+        ir.chunkTerm (ir.reader e) d u.weights u.width u.taps u.operand i (fc.1 - 1 + c) hw : ℤ) :
           (I (ir.domainField d)).K))
     (hy : ∀ j < u.chunks * u.width, ir.evalWith (ir.reader e) d u.operand j =
       ((ir.evalIntWith (ir.reader e) d u.operand j : ℤ) : (I (ir.domainField d)).K)) :
     ir.HoldsWith (ir.reader e) b := by
   obtain ⟨-, hcharF, -, hdec⟩ := modData hwf hI hL hd h2
   have hdF := domainField_lt hwf hd
-  obtain ⟨key, hkey⟩ := exists_powersB_of_macPowersB hpow
-  have hpow' := hpow
-  unfold macPowersB at hpow'
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hpow'
-  obtain ⟨⟨hrfl, hr1⟩, -⟩ := hpow'
   unfold groupRowB at hrow
   split at hrow
   · rename_i d' ia acc' c rg w' cnt taps' ys z tgt
@@ -446,7 +654,7 @@ theorem groupRow_holds (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawf
           (Conv.matrix u.taps.toFinset (NamedOp.macRb ir rd rg u.width c')
             ⟨i % u.width, Nat.mod_lt _ hw⟩ j : (I (ir.domainField d)).K) *
             ir.evalE rd (ir.domainField d) ys (i / u.width * (fc.2 * u.width) + (c' * u.width + j)) =
-          ((∑ c ∈ Finset.range fc.2, ir.chunkTerm rd d u.powers u.width u.taps u.operand i
+          ((∑ c ∈ Finset.range fc.2, ir.chunkTerm rd d u.weights u.width u.taps u.operand i
             (fc.1 - 1 + c) hw : ℤ) : (I (ir.domainField d)).K) := by
         rw [← Fin.sum_univ_eq_sum_range]
         push_cast
@@ -459,7 +667,7 @@ theorem groupRow_holds (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawf
           have := j.2
           nlinarith
         rw [Nat.div_eq_of_lt hi, zero_mul, zero_add,
-          macRb_subPowers hL e hrfl hr1 hkey hsub c'.2 (by omega),
+          macRb_subWeights hL e hwt hsub c'.2 (by omega),
           ← evalE_deref hwf.refsOrdered rd _ ys, hderef]
         change _ * ir.evalE rd _ _ (iy.entry _) = _
         rw [IndexMap.entry_of_runList hiy hlt]
@@ -606,13 +814,14 @@ theorem finalQuot_honest (hwf : ir.WellFormed) (hI : I.Registered ir)
 /-! ## The honest environment and the source environment -/
 
 /-- **Readings agree where the late values read agree**: two environments with the same statement,
-committed assignment and challenges read a value alike when they agree on the late values it reads
-(`read_congr`). -/
+committed assignment and challenges read a value alike when they agree on the late values and the
+range messages it reads (`read_congr`). -/
 theorem reader_eq_of_late {e e' : ir.Env I} (hs : e.stmt = e'.stmt) (ha : e.asg = e'.asg)
     (hc : e.chal = e'.chal) {v : ℕ}
+    (hm : ∀ m, Read.range m ∈ ir.nodeReads ir.fuel v → e.ranges m = e'.ranges m)
     (hl : ∀ u, Read.late u ∈ ir.nodeReads ir.fuel v → e.late u = e'.late u) :
     ir.reader e v = ir.reader e' v :=
-  read_congr _ v ⟨hs, ha, fun c _ => congrFun hc c, hl⟩
+  read_congr _ v (.of_fields hs ha (fun c _ => congrFun hc c) hl hm)
 
 /-- **The honest environment reads `0` off the late values' coordinates.** -/
 theorem honestEnv_late_zero {x val : ir.Valuation I}
@@ -623,56 +832,65 @@ theorem honestEnv_late_zero {x val : ir.Valuation I}
   simp only [honestEnv, layoutEnv]
   rw [if_neg h]
 
-/-- **No late value of the program is read**, in the sense the honest and source environments
-agree: every late read of `v` names no late value of the program. -/
-def NoLateRead (v : ℕ) : Prop :=
-  ∀ u, Read.late u ∈ ir.nodeReads ir.fuel v → ¬ (u < ir.values.length ∧ ir.IsLate u)
+/-- **No late value of the program and no range message is read**, in the sense the honest and
+source environments agree: every late read of `v` names no late value of the program, and `v`
+reads no range message (the honest environment carries the honest run's range messages, the source
+environment none). -/
+structure NoLateRead (v : ℕ) : Prop where
+  /-- No late read names a late value of the program. -/
+  late : ∀ u, Read.late u ∈ ir.nodeReads ir.fuel v → ¬ (u < ir.values.length ∧ ir.IsLate u)
+  /-- No range message is read. -/
+  range : ∀ m, Read.range m ∉ ir.nodeReads ir.fuel v
 
 variable (ir) in
 /-- **Value `w` reads no generated late value**: every late value of the program it reads is a
-source value. -/
-def NoGenRead (w : ℕ) : Prop :=
-  ∀ u, Read.late u ∈ ir.nodeReads ir.fuel w → u < ir.values.length → ir.IsLate u →
+source value, and it reads no range message (a range message is generated). -/
+structure NoGenRead (w : ℕ) : Prop where
+  /-- Every late value of the program read is a source value. -/
+  late : ∀ u, Read.late u ∈ ir.nodeReads ir.fuel w → u < ir.values.length → ir.IsLate u →
     ir.IsSourceValue u
+  /-- No range message is read. -/
+  range : ∀ m, Read.range m ∉ ir.nodeReads ir.fuel w
 
 /-- **A value reading no late value of the program reads no generated late value.** -/
 theorem NoLateRead.noGen {v : ℕ} (h : ir.NoLateRead v) : ir.NoGenRead v :=
-  fun u hu hlt hl => absurd ⟨hlt, hl⟩ (h u hu)
+  ⟨fun u hu hlt hl => absurd ⟨hlt, hl⟩ (h.late u hu), h.range⟩
 
-/-- **The integer convolutions read only the powers and the operand.** -/
+/-- **The integer convolutions read only the weights and the operand.** -/
 theorem unitTerm_congr {rd rd' : ir.Valuation I} {d : ℕ} {u : MacUnits}
-    (hr : rd u.powers = rd' u.powers) (hy : ∀ v ∈ ir.exprNodes u.operand, rd v = rd' v)
+    (hr : rd u.weights = rd' u.weights) (hy : ∀ v ∈ ir.exprNodes u.operand, rd v = rd' v)
     (i c : ℕ) : ir.unitTerm rd d u i c = ir.unitTerm rd' d u i c := by
   unfold unitTerm
   split
-  · have hrb : NamedOp.macRb ir rd u.powers u.width = NamedOp.macRb ir rd' u.powers u.width := by
+  · have hrb : NamedOp.macRb ir rd u.weights u.width = NamedOp.macRb ir rd' u.weights u.width := by
       funext c j
       unfold NamedOp.macRb
       rw [hr]
     simp only [chunkTerm, hrb, evalIntWith_congr hy]
   · rfl
 
-/-- **The accumulators read only the powers and the operand.** -/
+/-- **The accumulators read only the weights and the operand.** -/
 theorem accNat_congr {rd rd' : ir.Valuation I} {d : ℕ} {u : MacUnits} {G : GroupedMod}
-    (hr : rd u.powers = rd' u.powers) (hy : ∀ v ∈ ir.exprNodes u.operand, rd v = rd' v)
+    (hr : rd u.weights = rd' u.weights) (hy : ∀ v ∈ ir.exprNodes u.operand, rd v = rd' v)
     (n : ℕ) : ir.accNat rd d u G n = ir.accNat rd' d u G n := by
   simp only [accNat, groupAcc, unitTerm_congr hr hy]
 
-/-- **The quotient digits read only the powers and the operand.** -/
+/-- **The quotient digits read only the weights and the operand.** -/
 theorem digitNat_congr {rd rd' : ir.Valuation I} {d q : ℕ} {u : MacUnits} {G : GroupedMod}
-    (hr : rd u.powers = rd' u.powers) (hy : ∀ v ∈ ir.exprNodes u.operand, rd v = rd' v)
+    (hr : rd u.weights = rd' u.weights) (hy : ∀ v ∈ ir.exprNodes u.operand, rd v = rd' v)
     (n : ℕ) : ir.digitNat rd d q u G n = ir.digitNat rd' d q u G n := by
   simp only [digitNat, accNat_congr hr hy]
 
 /-- **The tag reads only its `x` operand.** -/
 theorem tagGen_congr {rd rd' : ir.Valuation I} {dx : ℕ} {x : Expr} {real : MacRealization}
-    (hx : ∀ v ∈ ir.exprNodes x, rd v = rd' v) (β : (I real.macField).K) :
-    ir.tagGen rd dx x real β = ir.tagGen rd' dx x real β := by
-  unfold tagGen
-  split
-  · simp only [macChunkH, evalPad, evalWith, evalE_congr hx]
-  · simp only [macChunkA, evalPad, evalWith, evalE_congr hx]
+    (hx : ∀ v ∈ ir.exprNodes x, rd v = rd' v) (p : TailRealization)
+    (ρ : Fin real.chunks → (I real.macField).K) :
+    ir.tagGen rd dx x real p ρ = ir.tagGen rd' dx x real p ρ := by
+  cases p
+  · simp only [tagGen, macHostedSum, macChunkH, evalPad, evalWith, evalE_congr hx]
+  · simp only [tagGen, macChunkA, evalPad, evalWith, evalE_congr hx]
     rfl
+  · simp only [tagGen, macHostedSum, macChunkH, evalPad, evalWith, evalE_congr hx]
 
 /-- **A late value node has kind `late`.** -/
 theorem kind_of_isLate {v : ℕ} (h : ir.IsLate v) : (ir.value v).kind = .late := by
@@ -684,7 +902,8 @@ theorem kind_of_isLate {v : ℕ} (h : ir.IsLate v) : (ir.value v).kind = .late :
 
 variable (ir primeNodes) in
 /-- **A MAC check over a field, checked by one tail** (compiler/mac.h), at domain `sd`, operand `sz`
-and blind `sb`: where `x`'s domain hosts the MAC (`MacHostedCore`), the check over `y`'s field with the
+and blind `sb`: where `x`'s domain hosts the MAC (`MacHostedCore`), the
+check over `y`'s field with the
 blind `blind` (`macBlindCoreB`); where no domain hosts it (`MacTwoCore`, the other operand's
 domain of characteristic above `1`; `mac_odd`: one tail per field, each a
 `mod_2` in a domain of odd characteristic, `MacOddFieldOk`), the check over `x`'s field with the
@@ -693,28 +912,32 @@ the structure records `S` (`srcLeafIvl`). A
 hosted MAC's check reads `y` padded by zeros to `chunks · width` coordinates (`zeroPadB`). -/
 def MacFieldCheck (S : Structure) (pid dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) (k : CrossKind)
     (real : MacRealization) (sd : ℕ) (sz : Expr) (sb : ℕ) : Prop :=
-  (ir.MacHostedCore pid dx x dy y k real ∧ sd = dy ∧
+  (∃ p : HostedTail, ir.MacHostedCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ sd = dy ∧
       ir.zeroPadB (ir.domainField dy) (real.chunks * real.width) sz y = true ∧
-      real.blind = some sb ∧ ir.macBlindCoreB dy sb real = true) ∨
-    (∃ b, real.blindX = some sb ∧ real.blind = some b ∧
-      ir.MacTwoCore pid x y k real ∧ 1 < ir.charOf (ir.domainField dy) ∧
+      p.blind = sb ∧ ir.macBlindCoreB dy sb real = true) ∨
+    (∃ p : TwoTail, p.blindX = sb ∧
+      ir.MacTwoCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ 1 < ir.charOf (ir.domainField dy) ∧
         ir.MacOddFieldOk (ir.srcLeafIvl primeNodes S) pid dx x sb real ∧ sd = dx ∧ sz = x) ∨
-    ∃ bx, real.blindX = some bx ∧ real.blind = some sb ∧
-      ir.MacTwoCore pid x y k real ∧ 1 < ir.charOf (ir.domainField dx) ∧
+    ∃ p : TwoTail, p.blind = sb ∧
+      ir.MacTwoCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ 1 < ir.charOf (ir.domainField dx) ∧
         ir.MacOddFieldOk (ir.srcLeafIvl primeNodes S) pid dy y sb real ∧ sd = dy ∧ sz = y
 
 /-- **The H predicate holds at an honest tag** (`macHPredB`; the converse of `macHHolds_of_pred`):
-in characteristic `2`, where the tag is `Σ_c β^(c+1) · chunk_c(X_H)` (`MacHHoldsAt`), the predicate
-`U + Σ_c r_c · Σ_i X_H[c w + i] · g_i = 0` holds, with `r_c = β^(c+1)` (`reader_powers`) and the
+in characteristic `2`, where the tag is `Σ_c r_c · chunk_c(X_H)` at the key vector (`MacHHoldsAt`,
+`macKeyVec`), the predicate `U + Σ_c r_c · Σ_i X_H[c w + i] · g_i = 0` holds, with `r_c` the
+weights the predicate reads (`reader_macWeights`) and the
 constants `g_i` decoding to the generator's powers (`hpow2`). -/
-theorem hPred_holds_of_macHHolds (ho : ir.RefsOrdered) (hI : I.Registered ir) (hL : I.Lawful ir primeNodes)
-    (e : ir.Env I) {pid dx : ℕ} {x : Expr} {real : MacRealization} {p : ℕ}
-    (hp : ir.macHPredB pid dx x real p = true) (hfx : ir.domainField dx = real.macField)
-    (hmf : real.macField < ir.fields.length) (htag : ir.macTagB real = true)
-    (hpow2 : ∀ j < real.width, (I real.macField).decode (2 ^ j) = (I real.macField).decode 2 ^ j)
-    (htag1 : (ir.value real.tag).size = 1)
-    (hH : ir.MacHHoldsAt (ir.reader e) dx x real (castElt (e.chal real.key 0))) :
+theorem hPred_holds_of_macHHolds (ho : ir.RefsOrdered) (hI : I.Registered ir)
+    (hL : I.Lawful ir primeNodes) (e : ir.Env I) {pid : ℕ} {c : CrossPred} {p : ℕ}
+    (hp : ir.macHPredB pid c p = true) (hfx : ir.domainField c.dx = c.real.macField)
+    (hmf : c.real.macField < ir.fields.length) (htag : ir.macTagB c.real = true)
+    (hpow2 : ∀ j < c.real.width,
+      (I c.real.macField).decode (2 ^ j) = (I c.real.macField).decode 2 ^ j)
+    (htag1 : (ir.value c.real.tag).size = 1)
+    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)) :
     ir.HoldsWith (ir.reader e) (ir.predicate p).body := by
+  rcases c with ⟨dx, x, dy, y, k, real⟩
+  dsimp only at hfx hmf htag hpow2 htag1 hp hH ⊢
   unfold macHPredB at hp
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hp
   obtain ⟨⟨⟨hpl, -⟩, hch2⟩, hp⟩ := hp
@@ -726,7 +949,13 @@ theorem hPred_holds_of_macHHolds (ho : ir.RefsOrdered) (hI : I.Registered ir) (h
     rw [hb]
     have hpx := padsTo_of_zeroPadB ho hI hL (fun _ _ hk i => reader_of_constant e hk i) (hfx ▸ hmf)
       (by rw [hfx, hch2]; omega) hx
-    have hH' := (macHHoldsAt_of_padsTo hpx).2 hH
+    have hH' : (castElt (ir.reader e real.tag 0) : (I real.macField).K) =
+        ∑ c : Fin real.chunks, ir.macKeyVec e real c *
+          ir.macChunkH (ir.reader e) real.macField dx x' real.width c := by
+      have h0 := hH
+      unfold MacHHoldsAt macHostedSum at h0
+      simp only [← macChunkH_of_padsTo hpx] at h0
+      exact h0
     unfold macTagB at htag
     simp only [Bool.and_eq_true, decide_eq_true_eq] at htag
     obtain ⟨⟨⟨-, htagf⟩, htsz⟩, -⟩ := htag
@@ -758,10 +987,10 @@ theorem hPred_holds_of_macHHolds (ho : ir.RefsOrdered) (hI : I.Registered ir) (h
     have hsum : (∑ c : Fin real.chunks, (castElt (ir.reader e r c) : (I real.macField).K) *
         ∑ t : Fin real.width, ir.evalE (ir.reader e) real.macField x' (c * real.width + t) *
           ir.evalE (ir.reader e) real.macField G (c * real.width + t)) =
-        ∑ c : Fin real.chunks, (castElt (e.chal real.key 0) : (I real.macField).K) ^ ((c : ℕ) + 1) *
+        ∑ c : Fin real.chunks, ir.macKeyVec e real c *
           ir.macChunkH (ir.reader e) real.macField dx x' real.width c := by
       refine Finset.sum_congr rfl fun c _ => ?_
-      rw [reader_powers hL e hmf (by omega) hpow c.2]
+      rw [reader_macWeights hL e hmf (by omega) hpow c]
       congr 1
       simp only [macChunkH]
       refine Finset.sum_congr rfl fun t _ => ?_
@@ -800,19 +1029,19 @@ theorem groupAcc_eq (rd : ir.Valuation I) {d : ℕ} {u : MacUnits} (hw : 0 < u.w
       ir.evalIntWith rd d u.operand ((fc.1 - 1 + c) * u.width + j) = 0 ∨
         ir.evalIntWith rd d u.operand ((fc.1 - 1 + c) * u.width + j) = 1) :
     ((ir.groupAcc rd d u fc i : ℕ) : ℤ) = ∑ c ∈ Finset.range fc.2,
-        ir.chunkTerm rd d u.powers u.width u.taps u.operand i (fc.1 - 1 + c) hw ∧
+        ir.chunkTerm rd d u.weights u.width u.taps u.operand i (fc.1 - 1 + c) hw ∧
       ir.groupAcc rd d u fc i ≤ fc.2 * Conv.convMax u.width u.taps.toFinset := by
   have hmem := fun c (hc : c ∈ Finset.range fc.2) =>
-    chunkTerm_mem rd (r := u.powers) (taps := u.taps) hw i (fc.1 - 1 + c)
+    chunkTerm_mem rd (r := u.weights) (taps := u.taps) hw i (fc.1 - 1 + c)
       (hy c (Finset.mem_range.1 hc))
   have hsum : ∑ c ∈ Finset.range fc.2, ir.unitTerm rd d u i (fc.1 - 1 + c) =
-      ∑ c ∈ Finset.range fc.2, ir.chunkTerm rd d u.powers u.width u.taps u.operand i
+      ∑ c ∈ Finset.range fc.2, ir.chunkTerm rd d u.weights u.width u.taps u.operand i
         (fc.1 - 1 + c) hw := by
     refine Finset.sum_congr rfl fun c _ => ?_
     simp only [unitTerm, dif_pos hw]
-  have h0 : 0 ≤ ∑ c ∈ Finset.range fc.2, ir.chunkTerm rd d u.powers u.width u.taps u.operand i
+  have h0 : 0 ≤ ∑ c ∈ Finset.range fc.2, ir.chunkTerm rd d u.weights u.width u.taps u.operand i
       (fc.1 - 1 + c) hw := Finset.sum_nonneg fun c hc => (hmem c hc).1
-  have hle : ∑ c ∈ Finset.range fc.2, ir.chunkTerm rd d u.powers u.width u.taps u.operand i
+  have hle : ∑ c ∈ Finset.range fc.2, ir.chunkTerm rd d u.weights u.width u.taps u.operand i
       (fc.1 - 1 + c) hw ≤ ∑ _c ∈ Finset.range fc.2, (Conv.convMax u.width u.taps.toFinset : ℤ) :=
     Finset.sum_le_sum fun c hc => (hmem c hc).2
   simp only [Finset.sum_const, Finset.card_range, nsmul_eq_mul] at hle
@@ -846,10 +1075,10 @@ theorem macChunkA_congr {rd : ir.Valuation I} {f d d' : ℕ} {z z' : Expr} {w c 
 /-! ## What the generated values read -/
 
 /-- **Readings agree where the environments agree on what is read**: two environments with the
-same statement read a value alike when they agree on the challenges and the late values it reads
-(`nodeReads`; a message also reads its late value's pad) and on the committed values it reads
-(`valReads`). -/
-theorem read_congr_vals {e e' : ir.Env I} (hs : e.stmt = e'.stmt) :
+same statement and the same range messages read a value alike when they agree on the challenges
+and the late values it reads (`nodeReads`; a message also reads its late value's pad) and on the
+committed values it reads (`valReads`). -/
+theorem read_congr_vals {e e' : ir.Env I} (hs : e.stmt = e'.stmt) (hr : e.ranges = e'.ranges) :
     ∀ n v, (∀ c, Read.chal c ∈ ir.nodeReads n v → e.chal c = e'.chal c) →
       (∀ u, Read.late u ∈ ir.nodeReads n v → e.late u = e'.late u ∧
         ((∃ w, (ir.value w).kind = .message u) → e.asg.pad u = e'.asg.pad u)) →
@@ -877,17 +1106,18 @@ theorem read_congr_vals {e e' : ir.Env I} (hs : e.stmt = e'.stmt) :
       · have hargs : args.map (fun u j => (I (ir.valueField u)).toNat (ir.read e n u j)) =
             args.map (fun u j => (I (ir.valueField u)).toNat (ir.read e' n u j)) :=
           List.map_congr_left fun u hu => by
-            rw [read_congr_vals hs n u (fun c h => hc c (List.mem_flatMap.2 ⟨u, hu, h⟩))
+            rw [read_congr_vals hs hr n u (fun c h => hc c (List.mem_flatMap.2 ⟨u, hu, h⟩))
               (fun w h => hl w (List.mem_flatMap.2 ⟨u, hu, h⟩))
               (fun w h => ha w (List.mem_flatMap.2 ⟨u, hu, h⟩))]
         rw [hargs]
     case pub.expr =>
       simp only [read, hk]
       exact congrFun (evalE_congr fun u hu =>
-        read_congr_vals hs n u (fun c h => hc c (List.mem_flatMap.2 ⟨u, hu, h⟩))
+        read_congr_vals hs hr n u (fun c h => hc c (List.mem_flatMap.2 ⟨u, hu, h⟩))
           (fun w h => hl w (List.mem_flatMap.2 ⟨u, hu, h⟩))
           (fun w h => ha w (List.mem_flatMap.2 ⟨u, hu, h⟩))) i
-    case bits => simp only [read, hk, bitView, read_congr_vals hs n w hc hl ha]
+    case bits => simp only [read, hk, bitView, read_congr_vals hs hr n w hc hl ha]
+    case rangeMessage => simp only [read, hk, hr]
     all_goals simp only [read, hk]
 
 /-- **A value read whole is bound to its digits or read from the committed assignment**
@@ -912,28 +1142,75 @@ theorem isBound_or_mem_asgReads : ∀ {n v u : ℕ}, u ∈ ir.valReads n v →
     all_goals simp at h
 
 /-- **Readings agree where the environments agree on what is read**: two environments with the same
-statement read a value alike when they agree on the challenges and the late values it reads
-(`nodeReads`), on the committed assignment's values it reads (`asgReads`), and on the pads of the
-late values it reads (a message reads its value plus its pad). -/
-theorem read_congr_asg {e e' : ir.Env I} (hs : e.stmt = e'.stmt)
+statement and the same range messages read a value alike when they agree on the challenges and
+the late values it reads (`nodeReads`), on the committed assignment's values it reads
+(`asgReads`), and on the pads of the late values it reads (a message reads its value plus its
+pad). -/
+theorem read_congr_asg {e e' : ir.Env I} (hs : e.stmt = e'.stmt) (hr : e.ranges = e'.ranges)
     (hbnd : ∀ u, (ir.value u).kind.isBound = true → e.asg.val u = e'.asg.val u) :
     ∀ n v, (∀ c, Read.chal c ∈ ir.nodeReads n v → e.chal c = e'.chal c) →
       (∀ u, Read.late u ∈ ir.nodeReads n v → e.late u = e'.late u ∧
         ((∃ w, (ir.value w).kind = .message u) → e.asg.pad u = e'.asg.pad u)) →
       (∀ u ∈ ir.asgReads n v, e.asg.val u = e'.asg.val u) →
       ir.read e n v = ir.read e' n v := fun n v hc hl ha =>
-  read_congr_vals hs n v hc hl fun u hu => (isBound_or_mem_asgReads hu).elim (hbnd u) (ha u)
+  read_congr_vals hs hr n v hc hl fun u hu => (isBound_or_mem_asgReads hu).elim (hbnd u) (ha u)
+
+variable (ir) in
+/-- **A copy's range read is listed in `rs`**: a pad copy `padCopy w' m` under `modularBits`
+reads the pad of the range message after `w'` (`rangeAfter`), which `rs` lists
+(`Read.rangePad`). -/
+def CopyRangeRead (rs : List Read) (w' : ℕ) (m : PadCopyMap) : Prop :=
+  m = .modularBits → ∀ r, ir.rangeAfter w' = some r → Read.rangePad r ∈ rs
+
+/-- **A program without range messages passes every copy's range read check.** -/
+theorem copyRangeReadB_of_nil (h0 : ir.rangeMessages = []) (rs : List Read) (w' : ℕ)
+    (m : PadCopyMap) : copyRangeReadB ir rs w' m = true := by
+  simp [copyRangeReadB, rangeAfter_eq_none_of_nil ir h0]
+
+/-- **`CopyRangeRead` holds where its check does.** -/
+theorem copyRangeRead_of_B {rs : List Read} {w' : ℕ} {m : PadCopyMap}
+    (h : copyRangeReadB ir rs w' m = true) : ir.CopyRangeRead rs w' m := by
+  rintro rfl r hr
+  simpa [copyRangeReadB, hr] using h
+
+/-- **A pad copy depends on the pads only through the copied pad and, under `modularBits`, the
+range pad after it.** -/
+theorem padCopyVal_congr {π π' : (ir.layout I).Pads} {v u : ℕ} {m : PadCopyMap}
+    (hp : ir.padsOf I π u = ir.padsOf I π' u)
+    (hr : m = .modularBits → ir.rangePadAfter I π u = ir.rangePadAfter I π' u) :
+    ir.padCopyVal I π v u m = ir.padCopyVal I π' v u m := by
+  funext i
+  by_cases hm : m = .modularBits
+  · simp only [padCopyVal, hp, hr hm]
+  · simp only [padCopyVal_of_ne ir I hm, hp]
+
+/-- **The range pad after `u` depends only on the range pads `rs` lists**, where a `modularBits`
+copy of `u` lists its range read (`CopyRangeRead`). -/
+theorem rangePadAfter_congr_of_mem {rs : List Read} {π π' : (ir.layout I).Pads} {u : ℕ}
+    (hq : ∀ r : ir.RangeMsg, Read.rangePad r.1.1 ∈ rs → π (Sum.inr r) = π' (Sum.inr r))
+    (hc : ir.CopyRangeRead rs u PadCopyMap.modularBits) :
+    ir.rangePadAfter I π u = ir.rangePadAfter I π' u := by
+  funext i
+  unfold rangePadAfter
+  split
+  · rename_i r hr
+    split
+    · rename_i h
+      rw [hq ⟨r, h.1⟩ (hc rfl r hr)]
+    · rfl
+  · rfl
 
 /-- **The honest assignment's committed values depend on the pads only through the pad copies.** -/
 theorem honestAsg_val_congr (val : ir.Valuation I) {π π' : (ir.layout I).Pads} {u : ℕ}
-    (h : ∀ w m, (ir.value u).kind = .padCopy w m → ir.padsOf I π w = ir.padsOf I π' w) :
+    (h : ∀ w m, (ir.value u).kind = .padCopy w m → ir.padsOf I π w = ir.padsOf I π' w ∧
+      (m = .modularBits → ir.rangePadAfter I π w = ir.rangePadAfter I π' w)) :
     (ir.honestAsg I val π).val u = (ir.honestAsg I val π').val u := by
   have hc : ir.copyVal I val π u = ir.copyVal I val π' u := by
     funext i
     unfold copyVal
     split
     · rename_i w m hk
-      rw [h w m hk]
+      rw [padCopyVal_congr (h w m hk).1 (h w m hk).2]
     · rfl
   funext i
   simp only [honestAsg, ofAllCells, honestCells, ofCells, toCells]
@@ -963,7 +1240,8 @@ theorem honestAsg_val_congr_of_not (val : ir.Valuation I) (π π' : (ir.layout I
 
 /-- **The source environment with late values `L` reads a value alike at two challenge and pad
 vectors** agreeing on the challenges it reads, on the late values it reads (`L`, `L'`) and the pads
-of those its messages read, and on the pads its pad copies copy; the values bound to their digits
+of those its messages read, and on the pads its pad copies copy (with the range pads after them
+under `modularBits`); the values bound to their digits
 read no pad copy (`hbound`). -/
 theorem reader_srcLate_congr (x val : ir.Valuation I) {c c' : ∀ k, (ir.layout I).Ch k}
     {π π' : (ir.layout I).Pads} (L L' : ir.Valuation I)
@@ -973,7 +1251,8 @@ theorem reader_srcLate_congr (x val : ir.Valuation I) {c c' : ∀ k, (ir.layout 
     (hl : ∀ u, Read.late u ∈ ir.nodeReads ir.fuel v → L u = L' u ∧
       ((∃ w, (ir.value w).kind = .message u) → ir.padsOf I π u = ir.padsOf I π' u))
     (ha : ∀ u ∈ ir.asgReads ir.fuel v, ∀ w m, (ir.value u).kind = .padCopy w m →
-      ir.padsOf I π w = ir.padsOf I π' w) :
+      ir.padsOf I π w = ir.padsOf I π' w ∧
+        (m = .modularBits → ir.rangePadAfter I π w = ir.rangePadAfter I π' w)) :
     ir.reader { ir.srcEnv I x val c π with late := L } v =
       ir.reader { ir.srcEnv I x val c' π' with late := L' } v := by
   have hbnd : ∀ u, (ir.value u).kind.isBound = true →
@@ -993,7 +1272,7 @@ theorem reader_srcLate_congr (x val : ir.Valuation I) {c c' : ∀ k, (ir.layout 
       revert hu hne
       cases (ir.value u).kind <;> simp_all [Kind.isBound]
   refine read_congr_asg (e := { ir.srcEnv I x val c π with late := L })
-    (e' := { ir.srcEnv I x val c' π' with late := L' }) rfl hbnd ir.fuel v
+    (e' := { ir.srcEnv I x val c' π' with late := L' }) rfl rfl hbnd ir.fuel v
     (fun j hj => hc j hj) (fun u hu => ⟨(hl u hu).1, fun hm => ?_⟩) fun u hu => ?_
   · simp only [srcEnv, bindAsg]
     exact honestAsg_pad_congr val ((hl u hu).2 hm)
@@ -1008,13 +1287,14 @@ theorem reader_srcLate_congr (x val : ir.Valuation I) {c c' : ∀ k, (ir.layout 
 
 variable (ir) in
 /-- **What value `w` reads at the source environment is listed in `rs`**: its challenges, the pads
-of the late values its messages read, the pads its pad copies copy, and the challenges of the
-source late values it reads. -/
+of the late values its messages read, the pads its pad copies copy (with the range pads of
+`modularBits` copies, `CopyRangeRead`), and the challenges of the source late values it reads. -/
 def SrcCovered (rs : List Read) (w : ℕ) : Prop :=
   (∀ j, Read.chal j ∈ ir.nodeReads ir.fuel w → Read.chal j ∈ rs) ∧
   (∀ u, Read.late u ∈ ir.nodeReads ir.fuel w → (∃ m, (ir.value m).kind = .message u) →
     Read.pad u ∈ rs) ∧
-  (∀ u ∈ ir.asgReads ir.fuel w, ∀ w' m, (ir.value u).kind = .padCopy w' m → Read.pad w' ∈ rs) ∧
+  (∀ u ∈ ir.asgReads ir.fuel w, ∀ w' m, (ir.value u).kind = .padCopy w' m →
+    Read.pad w' ∈ rs ∧ ir.CopyRangeRead rs w' m) ∧
   (∀ u, Read.late u ∈ ir.nodeReads ir.fuel w → ir.IsSourceValue u →
     ∀ j, Read.chal j ∈ (ir.value u).reads → Read.chal j ∈ rs)
 
@@ -1035,17 +1315,21 @@ theorem padsOf_congr_of_mem {rs : List Read} {π π' : (ir.layout I).Pads}
   · rfl
 
 /-- **The source environment reads a covered value alike** at two challenge and pad vectors
-agreeing on what `rs` lists, when the late values agree where it reads them. -/
+agreeing on what `rs` lists (challenges, pads and range pads), when the late values agree where it
+reads them. -/
 theorem reader_srcLate_covered (hb : ir.BoundNoCopy) (x val : ir.Valuation I) {rs : List Read}
     {c c' : ∀ k, (ir.layout I).Ch k} {π π' : (ir.layout I).Pads}
     (hc : ∀ j, Read.chal j ∈ rs → ir.chalRead I c j = ir.chalRead I c' j)
-    (hp : ∀ u : ir.Late, Read.pad u.1 ∈ rs → π u = π' u) (L L' : ir.Valuation I) {w : ℕ}
-    (hw : ir.SrcCovered rs w) (hL : ∀ u, Read.late u ∈ ir.nodeReads ir.fuel w → L u = L' u) :
+    (hp : ∀ u : ir.Late, Read.pad u.1 ∈ rs → π u = π' u)
+    (hq : ∀ r : ir.RangeMsg, Read.rangePad r.1.1 ∈ rs → π (Sum.inr r) = π' (Sum.inr r))
+    (L L' : ir.Valuation I) {w : ℕ} (hw : ir.SrcCovered rs w)
+    (hL : ∀ u, Read.late u ∈ ir.nodeReads ir.fuel w → L u = L' u) :
     ir.reader { ir.srcEnv I x val c π with late := L } w =
       ir.reader { ir.srcEnv I x val c' π' with late := L' } w :=
   reader_srcLate_congr x val L L' hb (fun j hj => hc j (hw.1 j hj))
     (fun u hu => ⟨hL u hu, fun hm => padsOf_congr_of_mem hp (hw.2.1 u hu hm)⟩)
-    fun u hu w' m hk => padsOf_congr_of_mem hp (hw.2.2.1 u hu w' m hk)
+    fun u hu w' m hk => ⟨padsOf_congr_of_mem hp (hw.2.2.1 u hu w' m hk).1, fun hm =>
+      rangePadAfter_congr_of_mem hq (hm ▸ (hw.2.2.1 u hu w' m hk).2)⟩
 
 variable (ir) in
 /-- **Two choices of the source program's late values agree** at each source late value whose
@@ -1141,16 +1425,18 @@ theorem noLateReadB_eq (v : ℕ) :
     ir.noLateReadB v = (ir.readsT.getD v []).all fun r =>
       match r with
       | .late u => !decide (u < ir.values.length ∧ ir.IsLate u)
+      | .range _ => false
       | _ => true :=
   rfl
 
 theorem noLateRead_of_B (hwf : ir.WellFormed) {v : ℕ} (h : ir.noLateReadB v = true) :
     ir.NoLateRead v := by
-  intro u hu
-  have hm := (mem_readsT hwf v _).1 hu
-  have := List.all_eq_true.1 h _ hm
-  simp only [Bool.not_eq_true', decide_eq_false_iff_not] at this
-  exact this
+  refine ⟨fun u hu => ?_, fun m hm => ?_⟩
+  · have := List.all_eq_true.1 h _ ((mem_readsT hwf v _).1 hu)
+    simp only [Bool.not_eq_true', decide_eq_false_iff_not] at this
+    exact this
+  · have := List.all_eq_true.1 h _ ((mem_readsT hwf v _).1 hm)
+    simp at this
 
 /-- **`srcCoveredB` at the program**, through the program's reads tables. -/
 theorem srcCoveredB_eq (MT : NatTrie ℕ) (rs : List Read) (w : ℕ) :
@@ -1163,10 +1449,12 @@ theorem srcCoveredB_eq (MT : NatTrie ℕ) (rs : List Read) (w : ℕ) :
               match r with
               | .chal j => rs.contains (.chal j)
               | _ => true)
-        | .pad _ => true) &&
+        | .pad _ => true
+        | .range _ => true
+        | .rangePad _ => true) &&
       (ir.asgReadsT.getD w []).all fun u =>
         match (ir.value u).kind with
-        | .padCopy w' _ => rs.contains (.pad w')
+        | .padCopy w' m => rs.contains (.pad w') && copyRangeReadB ir rs w' m
         | _ => true) :=
   rfl
 
@@ -1182,8 +1470,8 @@ theorem srcCovered_of_B (hwf : ir.WellFormed) {MT : NatTrie ℕ} (hMT : ir.Messa
       List.contains_iff_mem] at this
     exact this.1
   · have := ha u ((mem_asgReadsT hwf hw u).1 hu)
-    simp only [hk, List.contains_iff_mem] at this
-    exact this
+    simp only [hk, Bool.and_eq_true, List.contains_iff_mem] at this
+    exact ⟨this.1, copyRangeRead_of_B this.2⟩
   · have := hr _ ((mem_readsT hwf w _).1 hu)
     simp only [Bool.and_eq_true, hs, decide_true, Bool.not_true, Bool.false_or,
       List.all_eq_true] at this
@@ -1232,7 +1520,7 @@ theorem finalRoom_of_B {Q : Expr} {dy groups : ℕ} (h : ir.finalRoomB Q dy grou
     decide_eq_true_eq] at this
   exact this
 
-theorem kind_of_isPadCopyB {v w : ℕ} {m : String} (h : ir.isPadCopyB v w m = true) :
+theorem kind_of_isPadCopyB {v w : ℕ} {m : PadCopyMap} (h : ir.isPadCopyB v w m = true) :
     (ir.value v).kind = .padCopy w m := by
   unfold isPadCopyB at h
   split at h
@@ -1351,27 +1639,49 @@ theorem ReadsCells.reader_bits {f : ℕ} {e : ir.Env I} {val : ir.Valuation I}
 /-- **The source environment reads a pad copy as its map of the pad**, at a coordinate with a
 cell. -/
 theorem reader_srcEnv_padCopy (x val : ir.Valuation I) (c : ∀ k, (ir.layout I).Ch k)
-    (π : (ir.layout I).Pads) {v u i : ℕ} {m : String} (hk : (ir.value v).kind = .padCopy u m)
+    (π : (ir.layout I).Pads) {v u i : ℕ} {m : PadCopyMap} (hk : (ir.value v).kind = .padCopy u m)
     (hd : (ir.value v).domain < ir.domains.length)
     (hc : CellKey.val v i ∈ ir.cellKeys (ir.value v).domain) :
-    ir.reader (ir.srcEnv I x val c π) v i =
-      (I (ir.valueField v)).ofBool (I.padCopyBit m (ir.padsOf I π u 0) i) := by
+    ir.reader (ir.srcEnv I x val c π) v i = ir.padCopyVal I π v u m i := by
   rw [reader_of_padCopy _ hk]
   simp only [srcEnv]
   rw [bindAsg_val_of_isBound (h := by rw [hk]; rfl), honestAsg_val hd hc]
   simp only [copyVal, hk]
 
-/-- **The source environment with late values reads a pad copy as the copied pad's bits**
+/-- **The source environment with late values reads a pad copy as its value** (`padCopyVal`)
 (`reader_srcEnv_padCopy`). -/
 theorem reader_srcEnvL_padCopy (x val L : ir.Valuation I) (c : ∀ k, (ir.layout I).Ch k)
-    (π : (ir.layout I).Pads) {v u i : ℕ} {m : String} (hk : (ir.value v).kind = .padCopy u m)
+    (π : (ir.layout I).Pads) {v u i : ℕ} {m : PadCopyMap} (hk : (ir.value v).kind = .padCopy u m)
     (hd : (ir.value v).domain < ir.domains.length)
     (hc : CellKey.val v i ∈ ir.cellKeys (ir.value v).domain) :
     ir.reader (ir.srcEnvL I x val L c π) v i =
-      (I (ir.valueField v)).ofBool (I.padCopyBit m (ir.padsOf I π u 0) i) := by
+      ir.padCopyVal I π v u m i := by
   have h' := reader_srcEnv_padCopy x val c π hk hd hc
   rw [reader_of_padCopy _ hk] at h' ⊢
   exact h'
+
+/-- **The source environment with late values reads a checked two-pad copy as a natural**: the
+pad's bit plus twice the range message's pad (`padCopyVal`). -/
+theorem reader_srcEnvL_of_modularCellsB (x val L : ir.Valuation I) (c : ∀ k, (ir.layout I).Ch k)
+    (π : (ir.layout I).Pads) {v i : ℕ} (h : ir.modularCellsB v = true)
+    (hi : i < (ir.value v).size) :
+    ∃ n : ℕ, ir.reader (ir.srcEnvL I x val L c π) v i = (n : (I (ir.valueField v)).K) := by
+  unfold modularCellsB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨hk, hv⟩, hd⟩, hc⟩ := h
+  split at hk
+  · rename_i u m hkind
+    simp only [Bool.and_eq_true, beq_iff_eq] at hk
+    obtain ⟨rfl, hr⟩ := hk
+    rw [reader_srcEnvL_padCopy x val L c π hkind hd ((ir.mem_cellKeys_val).2 ⟨hv, hc, hi⟩)]
+    refine ⟨(I.padCopyBit PadCopyMap.polynomialBits (ir.padsOf I π u 0) i).toNat +
+      2 * ir.rangePadAfter I π u i, ?_⟩
+    simp only [padCopyVal, hr, beq_self_eq_true, Bool.true_and, ite_true, Nat.cast_add,
+      Nat.cast_mul, Nat.cast_ofNat]
+    congr 1
+    cases I.padCopyBit PadCopyMap.polynomialBits (ir.padsOf I π u 0) i <;>
+      simp [FieldInterp.ofBool]
+  · cases hk
 
 end
 

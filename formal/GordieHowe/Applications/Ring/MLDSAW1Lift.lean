@@ -54,7 +54,7 @@ variable {X Y : Type} {p : Params} {T : ℕ} {Msg : Type} [NeZero (bucketCount p
 variable (p) in
 /-- **The rejection form of the concrete base signer**: `w1Rejection` at the concrete primitives
 and the hedged mask source. -/
-noncomputable abbrev w1ConcreteRejection : Rejection (w1ConcreteBase p O M βmin tol k D bmsg) :=
+abbrev w1ConcreteRejection : Rejection (w1ConcreteBase p O M βmin tol k D bmsg) :=
   w1Rejection (concretePrimitivesKeyGen p) (MaskSource.hedged M) O βmin tol k D (concreteEnc p)
     bmsg
 

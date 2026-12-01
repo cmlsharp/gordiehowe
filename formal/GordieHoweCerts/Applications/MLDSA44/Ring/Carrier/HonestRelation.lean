@@ -12,11 +12,11 @@ public import GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.HonestMember
 
 The signature relation of an ML-DSA-44 ring carrier (`carrier_relation` in
 `lib/gordiehowe/examples/rings/mldsa_ring_carrier.h`) commits the quotient `q′`
-(`signature.relation.q`, value `65`, bound to its digits) of `w′ − (Σ_j A_ij ⊛ z_j − 2^d t1_i ⊛ c)`
-by `q` at the offset `qlo = −134137327`, and the high halves `Q` (`signature.Q`, value `66`) of the
-rows' products by `X^256 + 1`; its rows `signature.relation.0 … 3` (predicates `1 … 4`) are the row
-polynomials `E_i + (X^256 + 1) Q_i + T_i c − Σ_j A_ij z_j` read at `r`. At the source environment of
-the honest values:
+(`signature.relation.q`, bound to its digits) of `w′ − (Σ_j A_ij ⊛ z_j − 2^d t1_i ⊛ c)` by `q` at
+the offset `qlo = −134137327`, and the high halves `Q` (`signature.Q`) of the rows' products by
+`X^256 + 1`; its rows `signature.relation.0 … 3` are the row polynomials
+`E_i + (X^256 + 1) Q_i + T_i c − Σ_j A_ij z_j` read at `r`. At the source environment of the
+honest values:
 
 * **The honest integer** (`sigZ_dvd`, `sigZ_bounds`): `sigZ` is a multiple of `q` (the honest `w′`
   is `computeWApprox(Â, c, z, t1)`, `Emulated.Rows.congruent_of_computeWApprox`) within
@@ -24,10 +24,11 @@ the honest values:
 * **The honest readings** (`spectraOf_honest`, `rd_w`, `rd_z`, `rd_c`, `rd_q`, `rd_Q`): the spectra
   are the signer's key's transforms; `w′` reads `wNR`, `z` the centered response, the challenge
   bits the challenge's support and sign, the quotient `quotN`, the high halves `qHonC`.
-* **The predicates** (`sig_row`, `qRange_holds`): row `rel0 + i`'s polynomial is `0`: the
-  products split into negacyclic and high halves (`Ops.polyOf_mul_polyOf`), the honest high halves
-  cancel theirs, and the negacyclic part, the casts of integers (`Ops.intCast_sum_negCoef`), cancels
-  `E_i = w′_i − q (q′_i + qlo)`, the cast of `w′ − sigZ`; the quotient lies in its range.
+* **The predicates** (`sig_row`, `qRange_holds`): row `signature.relation.i`'s polynomial is
+  `0`: the products split into negacyclic and high halves (`Ops.polyOf_mul_polyOf`), the honest
+  high halves cancel theirs, and the negacyclic part, the casts of integers
+  (`Ops.intCast_sum_negCoef`), cancels `E_i = w′_i − q (q′_i + qlo)`, the cast of `w′ − sigZ`; the
+  quotient lies in its range.
 -/
 
 namespace GordieHowe.MLDSA44.Ring.Carrier
@@ -46,20 +47,25 @@ variable {msgLen : ℕ}
 
 /-! ## The program facts -/
 
-/-- **The program facts of a carrier's quotient** (decided per carrier): `signature.relation.q`
-(predicate `18`) bounds the quotient (value `65`) below some `B > qmax = 268274655`; the quotient
-lies in field `0` with `1024` coordinates. -/
-class MldsaCarrierQuot (program : RealizedProgram) where
-  /-- `signature.relation.q`, the quotient's range. -/
-  qPred : ℕ
+set_option hygiene false in
+local notation "NN" => CarrierHEmbed.natNames (program := program)
+
+set_option hygiene false in
+local notation "EN" => CarrierAEmbed.emuNames (program := program)
+
+/-- **The program facts of a carrier's quotient** (decided per carrier, at its names):
+`signature.relation.q` bounds the quotient `signature.relation.q` below some `B > qmax = 268274655`;
+the quotient lies in field `0` with `1024` coordinates. -/
+class MldsaCarrierQuot (program : RealizedProgram) [RN : MldsaRingCNames program] : Prop where
   /-- `signature.relation.q` bounds the quotient. -/
-  qRange : ∃ r B, (program.predicate qPred).body = .mem 0 [.leaf 65] (.range B) r ∧ 268274655 < B
+  qRange : ∃ r B, (program.predicate RN.signatureRelationQRange).body =
+    .mem RN.domainA [.leaf RN.signatureRelationQ] (.range B) r ∧ 268274655 < B
   /-- The quotient lies in field `0`. -/
-  field65 : program.valueField 65 = 0
+  qField : program.valueField RN.signatureRelationQ = 0
   /-- The quotient has `1024` coordinates. -/
-  size65 : (program.value 65).size = 1024
+  qSize : (program.value RN.signatureRelationQ).size = 1024
   /-- The quotient is a value of the program. -/
-  lt65 : 65 < program.values.length
+  qLt : (RN.signatureRelationQ : ℕ) < program.values.length
 
 /-! ## Digits -/
 
@@ -259,7 +265,8 @@ end HonestInt
 
 section HonestSig
 
-variable {program : RealizedProgram} [CarrierHEmbed program] [CarrierAEmbed program]
+variable {program : RealizedProgram} [RN : MldsaRingCNames program] [CarrierHEmbed program]
+  [CarrierAEmbed program]
   [MldsaEAlgebra (CarrierAEmbed.emu program)] [MldsaCarrierHonest program]
   [MldsaCarrierRelation program] [MldsaRingStmt program] [TableSelect program]
   [MldsaCarrierFront program] [MldsaCarrierSelect program] [MldsaCarrierQuot program]
@@ -275,7 +282,7 @@ set_option hygiene false in
 local notation "emu" => CarrierAEmbed.emu program
 
 set_option hygiene false in
-local notation "qD" => MldsaCarrierHonest.qD program
+local notation "qD" => quotDigits program
 
 variable [MldsaHHonest nat] [MldsaHShuffle nat] [MldsaHSelHonest nat] [MldsaHConsts nat FH]
   [MLDSA44.MldsaHNativeData FH]
@@ -331,29 +338,33 @@ theorem spectraOf_honest : SpectraOf y.key RD where
 
 /-- **`w′` reads the honest `w′`** (through domain `A`'s renaming). -/
 theorem rd_w {m : ℕ} (hm : m < 1024) :
-    program.evalE RD 0 (.leaf 64) m = ((wNR y (fm m hm) : ℕ) : (interp 0).K) := by
-  have h := evalE_pullA E (f := 0) (v := 61) (CarrierAEmbed.readV 61 (by decide)) m
-  rw [MldsaCarrierFront.valsA.2.2.2.1, w_eq] at h
+    program.evalE RD 0 (.leaf RN.signatureW) m = ((wNR y (fm m hm) : ℕ) : (interp 0).K) := by
+  have h := evalE_pullA E (f := 0) (v := (EN).signatureW) (CarrierAEmbed.readV (EN).signatureW
+      (by simp)) m
+  rw [MldsaCarrierFront.valsA.2.2.2.1] at h
   rw [← h]
-  exact rdAE_61 (readsAE_pullA y x c π) hm
+  exact rdAE_signatureW (readsAE_pullA y x c π) hm
 
 /-- **`z` reads the centered response.** -/
 theorem rd_z {m : ℕ} (hm : m < 1024) :
-    program.evalE RD 0 (.leaf 61) m = ((flat (zCentered y.z) (fmz m hm) : ℤ) : (interp 0).K) := by
-  have h := evalE_pullA E (f := 0) (v := 58) (CarrierAEmbed.readV 58 (by decide)) m
-  rw [MldsaCarrierFront.valsA.1, z_eq] at h
+    program.evalE RD 0 (.leaf RN.z) m = ((flat (zCentered y.z) (fmz m hm) : ℤ) : (interp 0).K) := by
+  have h := evalE_pullA E (f := 0) (v := (EN).z) (CarrierAEmbed.readV (EN).z (by simp)) m
+  rw [MldsaCarrierFront.valsA.1] at h
   rw [← h]
-  exact rdAE_58 (readsAE_pullA y x c π) hm
+  exact rdAE_z (readsAE_pullA y x c π) hm
 
 /-- **The challenge bits read the challenge's support and sign.** -/
 theorem rd_c {s : ℕ} (hs : s < 512) :
-    program.evalE RD 0 (.leaf 63) s = cA y (interp 0).K ⟨s / 2, by change s / 2 < 256; omega⟩
+    program.evalE RD 0 (.leaf RN.challengeC) s =
+      cA y (interp 0).K ⟨s / 2, by change s / 2 < 256; omega⟩
       ⟨s % 2, by omega⟩ := by
-  have h := evalE_pullA E (f := 0) (v := 60) (CarrierAEmbed.readV 60 (by decide)) s
-  rw [MldsaCarrierFront.valsA.2.2.1, c_eq] at h
+  have h := evalE_pullA E (f := 0) (v := (EN).challengeC) (CarrierAEmbed.readV (EN).challengeC
+      (by simp)) s
+  rw [MldsaCarrierFront.valsA.2.2.1] at h
   rw [← h]
-  exact (rdAE_fixed (readsAE_pullA y x c π) (v := 60) (by simp)
-    (by rw [MldsaEmulatedHonest.size61 (program := emu)]; exact hs)).trans (aValE_60 y _ _ hs)
+  exact (rdAE_fixed (readsAE_pullA y x c π) (v := (EN).challengeC) (by simp)
+    (by rw [MldsaEmulatedHonest.challengeC_size (program := emu)]; exact hs)).trans
+        (aValE_challengeC y _ _ hs)
 
 theorem toNat0_ite (p : Prop) [Decidable p] :
     (interp 0).toNat (if p then (1 : (interp 0).K) else 0) = if p then 1 else 0 := by
@@ -362,7 +373,8 @@ theorem toNat0_ite (p : Prop) [Decidable p] :
   · exact_mod_cast toNat_lt0 (I := interp) (k := 0) (by norm_num [pGold])
 
 theorem rd_c_bool {s : ℕ} (hs : s < 512) :
-    program.evalE RD 0 (.leaf 63) s = 0 ∨ program.evalE RD 0 (.leaf 63) s = 1 := by
+    program.evalE RD 0 (.leaf RN.challengeC) s = 0 ∨
+      program.evalE RD 0 (.leaf RN.challengeC) s = 1 := by
   rw [rd_c y x c π hs]
   unfold cA
   rcases Nat.mod_two_eq_zero_or_one s with h | h
@@ -373,9 +385,9 @@ theorem rd_c_bool {s : ℕ} (hs : s < 512) :
 
 /-- **`w′`'s integer reading** is the honest `w′`. -/
 theorem intOf_wH {m : ℕ} (hm : m < 1024) :
-    program.intOf RD 64 m = (wNR y (fm m hm) : ℤ) := by
+    program.intOf RD RN.signatureW m = (wNR y (fm m hm) : ℤ) := by
   refine intOf_of_boundInt (MldsaCarrierRelation.kinds (program := program)).2.1
-    ((MldsaCarrierRelation.fields (program := program)) 64 (by simp)) ?_
+    ((MldsaCarrierRelation.fields (program := program)) RN.signatureW (by simp)) ?_
     (by rw [rd_w y x c π hm, Int.cast_natCast])
   have := wNR_lt y (fm m hm)
   rw [abs_of_nonneg (by positivity)]
@@ -384,9 +396,9 @@ theorem intOf_wH {m : ℕ} (hm : m < 1024) :
 
 /-- **`z`'s integer reading** is the centered response. -/
 theorem intOf_zH {m : ℕ} (hm : m < 1024) :
-    program.intOf RD 61 m = flat (zCentered y.z) (fmz m hm) := by
+    program.intOf RD RN.z m = flat (zCentered y.z) (fmz m hm) := by
   refine intOf_of_boundInt (MldsaCarrierRelation.kinds (program := program)).1
-    ((MldsaCarrierRelation.fields (program := program)) 61 (by simp)) ?_
+    ((MldsaCarrierRelation.fields (program := program)) RN.z (by simp)) ?_
     (rd_z y x c π hm)
   have h := zCentered_abs_le y (finProdFinEquiv.symm (fmz m hm)).1 (finProdFinEquiv.symm (fmz m hm)).2
   unfold flat
@@ -406,7 +418,7 @@ theorem cInt_honest {t : ℕ} (ht : t < 256) : cInt RD t = cZ y t := by
   have e4 : (⟨(2 * t + 1) % 2, by omega⟩ : Fin 2) = 1 := Fin.ext (by simp only; omega)
   have hv : ∀ s (hs : s < 512) (n : ℕ), cA y (interp 0).K ⟨s / 2, by change s / 2 < 256; omega⟩
       ⟨s % 2, by omega⟩ = ((n : ℕ) : (interp 0).K) →
-      program.evalE RD 0 (.leaf 63) s = ((n : ℕ) : (interp 0).K) :=
+      program.evalE RD 0 (.leaf RN.challengeC) s = ((n : ℕ) : (interp 0).K) :=
     fun s hs n h => (rd_c y x c π hs).trans h
   have h3 : y.c (⟨t, ht⟩ : Fin MLDSA44.Native.Params.N) = 0 ∨
       y.c (⟨t, ht⟩ : Fin MLDSA44.Native.Params.N) = 1 ∨
@@ -414,7 +426,7 @@ theorem cInt_honest {t : ℕ} (ht : t < 256) : cInt RD t = cZ y t := by
     MLDSA44.PoP.challenge_ternary _ _ _
   unfold cInt
   have hp := (MldsaCarrierRelation.kinds (program := program)).2.2.2
-  have hf := (MldsaCarrierRelation.fields (program := program)) 63 (by simp)
+  have hf := (MldsaCarrierRelation.fields (program := program)) RN.challengeC (by simp)
   rw [intOf_of_priv _ hp hf, intOf_of_priv _ hp hf, cZ, dif_pos ht]
   rcases h3 with h | h | h
   · have h' : y.c ⟨t, ht⟩ = 0 := h
@@ -435,29 +447,31 @@ theorem cInt_honest {t : ℕ} (ht : t < 256) : cInt RD t = cZ y t := by
 
 /-- **The quotient's integer reading and value**: the honest quotient. -/
 theorem rd_q {j : ℕ} (hj : j < 1024) :
-    program.evalE RD 0 (.leaf 65) j = ((quotN y j : ℕ) : (interp 0).K) := by
-  have hf := MldsaCarrierQuot.field65 (program := program)
-  rw [evalE_leaf, reader_bindAsg_of_boundOk MldsaCarrierHonest.bound rfl MldsaCarrierQuot.lt65
-    MldsaCarrierHonest.kind65]
+    program.evalE RD 0 (.leaf RN.signatureRelationQ) j = ((quotN y j : ℕ) : (interp 0).K) := by
+  have hf := MldsaCarrierQuot.qField (program := program)
+  rw [evalE_leaf, reader_bindAsg_of_boundOk MldsaCarrierHonest.bound rfl MldsaCarrierQuot.qLt
+    MldsaCarrierHonest.qKind]
   have key : program.evalE RD 0 (qD).expr j = ((quotN y j : ℕ) : (interp 0).K) := by
     refine evalE_digits0 MldsaCarrierHonest.qFits (Nat.lt_succ_of_le (quotN_le y j)) _ j
       fun s hs => ?_
-    have hv : (qD).ids[s] ∈ [56, 57, 58, 59, 66] ++ (qD).ids :=
+    have hv : (qD).ids[s] ∈ [(RN.memberAHat : ℕ), RN.memberT1, RN.memberMu, RN.memberSelectIndex,
+      RN.signatureQ] ++ (qD).ids :=
       List.mem_append_right _ (List.getElem_mem hs)
     rw [evalE_member y x c π hv (by rw [MldsaCarrierHonest.qSizes _ (List.getElem_mem hs)]; exact hj),
       (honestVal_member y j).2.2.2.2.2 _ (List.getElem_mem hs),
       DigitLayout.digit_getElem (List.nodup_append.1 MldsaCarrierHonest.member_nodup).2.1]
   rw [← key]
   revert hf
-  generalize program.valueField 65 = a
+  generalize program.valueField RN.signatureRelationQ = a
   rintro rfl
   rfl
 
-theorem intOf_q {j : ℕ} (hj : j < 1024) : program.intOf RD 65 j = (quotN y j : ℤ) := by
-  have hb : (program.value 65).kind.isBound = true := by
-    rw [MldsaCarrierHonest.kind65]
+theorem intOf_q {j : ℕ} (hj : j < 1024) : program.intOf RD RN.signatureRelationQ j =
+    (quotN y j : ℤ) := by
+  have hb : (program.value RN.signatureRelationQ).kind.isBound = true := by
+    rw [MldsaCarrierHonest.qKind]
     rfl
-  refine intOf_of_boundInt hb MldsaCarrierQuot.field65 ?_ (by rw [rd_q y x c π hj, Int.cast_natCast])
+  refine intOf_of_boundInt hb MldsaCarrierQuot.qField ?_ (by rw [rd_q y x c π hj, Int.cast_natCast])
   have := quotN_le y j
   rw [abs_of_nonneg (by positivity)]
   norm_num [pGold]
@@ -471,7 +485,7 @@ omit [MldsaCarrierQuot program] [MLDSA44.MldsaHNativeData FH]
   [MldsaEmulatedHonest emu F0 FH] in
 /-- **The high halves read `qHonC`**: row `t / 255` at `t % 255`. -/
 theorem rd_Q {i : Fin 4} {s : ℕ} (hs : s < 255) :
-    program.evalE RD 0 (.leaf 66) ((i : ℕ) * 255 + s) = qHonC y (interp 0).K i s := by
+    program.evalE RD 0 (.leaf RN.signatureQ) ((i : ℕ) * 255 + s) = qHonC y (interp 0).K i s := by
   have hi := i.isLt
   have hlt : (i : ℕ) * 255 + s < 1020 := by omega
   rw [evalE_member y x c π (by simp)
@@ -482,9 +496,10 @@ theorem rd_Q {i : Fin 4} {s : ℕ} (hs : s < 255) :
 
 /-- **A challenge bit is its integer reading's cast** at the honest values. -/
 theorem rd_c_cast {s : ℕ} (hs : s < 512) :
-    program.evalE RD 0 (.leaf 63) s = ((program.intOf RD 63 s : ℤ) : (interp 0).K) := by
+    program.evalE RD 0 (.leaf RN.challengeC) s =
+      ((program.intOf RD RN.challengeC s : ℤ) : (interp 0).K) := by
   rw [intOf_of_priv _ (MldsaCarrierRelation.kinds (program := program)).2.2.2
-    ((MldsaCarrierRelation.fields (program := program)) 63 (by simp))]
+    ((MldsaCarrierRelation.fields (program := program)) RN.challengeC (by simp))]
   rcases rd_c_bool y x c π hs with h | h <;> rw [h]
   · rw [show (0 : (interp 0).K) = ((0 : ℕ) : (interp 0).K) from Nat.cast_zero.symm,
       toNat_lt0 (by norm_num [pGold])]
@@ -500,7 +515,7 @@ The committed spectra invert to the signer's keys (`inverseNtt_spectrum`), the p
 `Σ_j A_ij ⊛ z_j − t_i ⊛ c` over the integers' casts (`Ops.intCast_sum_negCoef`), cancels
 `E_i = w′_i − q (q′_i + qlo)`, which is the cast of `w′ − sigZ` (`quotN_eq`, `sigZ_dvd`). -/
 theorem sig_row (i : Fin 4) :
-    program.HoldsAt E (program.predicate (MldsaRandomPoint.rel0 program + i)).body := by
+    program.HoldsAt E (program.predicate (RN.signatureRelation.get i)).body := by
   haveI : RealizedProgram.PrimeCastField (interp 0) pGold :=
     inferInstanceAs (RealizedProgram.PrimeCastField F0 pGold)
   haveI : MldsaRandomPointField program (interp 0) := instRandomPointField
@@ -518,30 +533,31 @@ theorem sig_row (i : Fin 4) :
   set Zf : Fin 4 → ℕ → (interp 0).K := fun j s => ((ZZ j s : ℤ) : (interp 0).K)
   -- the honest readings
   have hT : ∀ s < 256, Ops.inverseNtt 256 ((interp 0).decode psi512) (tRow E i) s = Tf s :=
-    fun s hs' => inverseNtt_spectrum (fun m hm => by unfold tRow; rw [t1_eq]; exact hS.t i m hm) hs'
+    fun s hs' => inverseNtt_spectrum (fun m hm => by unfold tRow; exact hS.t i m hm) hs'
   have hA : ∀ (j : Fin 4), ∀ s < 256,
       Ops.inverseNtt 256 ((interp 0).decode psi512) (aRow E i j) s = Af j s := fun j s hs' =>
     inverseNtt_spectrum (fun m hm => by
       unfold aRow
-      rw [aHat_eq, ← hS.a i j m hm, show (i : ℕ) * 1024 + ((j : ℕ) * 256 + m) = ((i : ℕ) * 4 + j) * 256 + m by
+      rw [← hS.a i j m hm,
+        show (i : ℕ) * 1024 + ((j : ℕ) * 256 + m) = ((i : ℕ) * 4 + j) * 256 + m by
         ring]) hs'
   have hZ : ∀ (j : Fin 4), ∀ s < 256, zRow E j s = Zf j s := fun j s hs' => by
     have hj := j.isLt
     have hm : (j : ℕ) * 256 + s < 1024 := by omega
     unfold zRow
-    rw [z_eq, rd_z y x c π hm, Emulated.fmz_eq j ⟨s, hs'⟩ (by simp only; omega),
+    rw [rd_z y x c π hm, Emulated.fmz_eq j ⟨s, hs'⟩ (by simp only; omega),
       MLDSA44.NativeAlgebraCircuit.flat_apply]
     simp only [Zf, ZZ, zZ, dif_pos hs']
   have hC : ∀ s < 256, cRow E s = Cf s := fun s hs' => by
     unfold cRow
-    rw [c_eq, rd_c_cast y x c π (by omega), rd_c_cast y x c π (by omega)]
+    rw [rd_c_cast y x c π (by omega), rd_c_cast y x c π (by omega)]
     simp only [Cf, CZ, ← cInt_honest y x c π hs', cInt]
     push_cast
     ring
   have hQ : ∀ s < 255, qRow E i s =
       (∑ j : Fin 4, Ops.high 256 (Af j) (Zf j) s) - Ops.high 256 Tf Cf s := fun s hs' => by
     unfold qRow
-    rw [q_eq, rd_Q y x c π hs']
+    rw [rd_Q y x c π hs']
     rfl
   have hE : ∀ s < 256, eRow E i s =
       ((∑ j : Fin 4, ∑ t : Fin 256, Ops.negCoef 256 (AZ j) s t * ZZ j t -
@@ -554,7 +570,7 @@ theorem sig_row (i : Fin 4) :
           ∑ t : Fin 256, Ops.negCoef 256 TZ s t * CZ t) := rfl
     rw [eRow_eq E i hs']
     unfold wRow rqRow
-    rw [w_eq, rd_w y x c π hm, rd_q y x c π hm, Emulated.fm_eq i ⟨s, hs'⟩ (by simp only; omega)]
+    rw [rd_w y x c π hm, rd_q y x c π hm, Emulated.fm_eq i ⟨s, hs'⟩ (by simp only; omega)]
     have hq : (8380417 : ℤ) * (quotN y ((i : ℕ) * 256 + s) : ℤ) =
         sigZ y i ⟨s, hs'⟩ + 1124126735525359 := by
       rw [hQn, mul_add, Int.mul_ediv_cancel' hdv]; norm_num
@@ -599,13 +615,13 @@ theorem sig_row (i : Fin 4) :
 
 /-- **`signature.relation.q` holds**: the honest quotient lies below the range's bound. -/
 theorem qRange_holds :
-    program.HoldsAt E (program.predicate (MldsaCarrierQuot.qPred program)).body := by
+    program.HoldsAt E (program.predicate RN.signatureRelationQRange).body := by
   obtain ⟨r, B, hb, hB⟩ := MldsaCarrierQuot.qRange (program := program)
   rw [HoldsAt, hb]
   intro i hi e he
   rw [List.mem_singleton] at he
   subst he
-  simp only [List.headD_cons, exprLen_leaf, MldsaCarrierQuot.size65] at hi
+  simp only [List.headD_cons, exprLen_leaf, MldsaCarrierQuot.qSize] at hi
   refine ⟨quotN y i, lt_of_le_of_lt (quotN_le y i) hB, ?_⟩
   unfold evalWith
   rw [MldsaRandomPoint.domainField0]

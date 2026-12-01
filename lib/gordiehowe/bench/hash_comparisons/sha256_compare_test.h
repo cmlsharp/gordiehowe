@@ -142,7 +142,7 @@ double ud_bits(Tableau tb, size_t t, size_t field_bits) {
 // 2^-108 at the ROM parameters, 2^-236 at the QROM parameters.
 template <class P>
 constexpr double baseline_target() {
-  return P::kPostQuantum ? 236 : 108;
+  return P::kTargets.baseline_bits;
 }
 // The GordieHowe columns' per-round target, the profile's.
 template <class P>

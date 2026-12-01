@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 #include "gordiehowe/examples/mldsa/mldsa_params.h"
 #include "gordiehowe/system.h"
@@ -18,6 +19,37 @@
 namespace proofs::gordiehowe::examples::mldsa {
 
 enum class SourceFamily { kPossession, kRingNative, kRingCarrier };
+
+// The source-role table's fixed witness slots, one per witness component,
+// the same in every ML-DSA-44 possession program: the role format the
+// library names once (Lean GordieHowe/Applications/MLDSA44/Honest/
+// SourceSlots.lean, `HashSlot`, `AlgebraSlot`, `SelectionSlot`), checked
+// against the compiled table by the export (named_shapes.h's
+// resolve_role_slots). Entry 3 is `μ`'s word slot, which the rounds' word
+// slots lie above.
+inline std::vector<FixedSourceSlot> mldsa_fixed_source_slots() {
+  return {{"msg", SourceRole::kHashBit, 0, "HashSlot.buffer"},
+          {"msg.in_message", SourceRole::kHashBit, 1, "HashSlot.flags"},
+          {"w1.words", SourceRole::kHashWord, 0, "HashSlot.w1"},
+          {"h2c.mu.out.words", SourceRole::kHashWord, 1, "HashSlot.mu"},
+          {"z", SourceRole::kAWitness, 0, "AlgebraSlot.z"},
+          {"h", SourceRole::kAWitness, 1, "AlgebraSlot.hint"},
+          {"challenge.c", SourceRole::kAWitness, 2, "AlgebraSlot.challenge"},
+          {"signature.w", SourceRole::kAWitness, 3, "AlgebraSlot.w"},
+          {"hint.w1", SourceRole::kAWitness, 4, "AlgebraSlot.w1"},
+          {"hint.nonpositive", SourceRole::kAWitness, 5, "AlgebraSlot.nonpositive"},
+          {"hint.offset", SourceRole::kAWitness, 6, "AlgebraSlot.offset"},
+          {"hint.slack", SourceRole::kAWitness, 7, "AlgebraSlot.slack"},
+          {"h2c.sample.select.j", SourceRole::kSelection, 0, "SelectionSlot.selected"},
+          {"h2c.sample.select.threshold.words", SourceRole::kSelection, 1,
+           "SelectionSlot.threshold"},
+          {"h2c.sample.mem.read_value", SourceRole::kSelection, 2, "SelectionSlot.readValue"},
+          {"h2c.sample.mem.read_origin", SourceRole::kSelection, 3, "SelectionSlot.readOrigin"},
+          {"h2c.sample.mem.c_enc", SourceRole::kSelection, 4, "SelectionSlot.encoded"},
+          {"h2c.sample.mem.final_origin", SourceRole::kSelection, 5, "SelectionSlot.finalOrigin"},
+          {"h2c.sample.mem.unit", SourceRole::kSelection, 6, "SelectionSlot.unit"},
+          {"h2c.sample.mem.origin", SourceRole::kSelection, 7, "SelectionSlot.origin"}};
+}
 
 // Hash-word slots zero and one are w1 and mu. Subsequent slots enumerate
 // permutation rounds. The ring's supplied mu occupies the same input slot as

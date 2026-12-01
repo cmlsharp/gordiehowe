@@ -40,7 +40,7 @@ theorem core : CoreConditions data where
   source := checked.source
   locality := checked.locality
   model := model
-  tableaus := tableausOk
+  params := paramsOk
   fields := .of_descs fieldTableOk checked.fieldDescs packingsOk
     (.of_descs packingsOk checked.tableaus)
   selections := checked.selections

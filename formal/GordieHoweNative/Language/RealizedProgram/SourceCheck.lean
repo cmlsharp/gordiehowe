@@ -68,6 +68,8 @@ def srcReadB : Read → Bool
   | .chal c => ir.chalIsSource c
   | .late u => ir.srcB u
   | .pad _ => false
+  | .range _ => false
+  | .rangePad _ => false
 
 /-- **The source part's four checks** (`SourceValid.of_sourceChecksB`): the challenges' roles, the
 source predicates' values (each expression's through the flags' table `closFlag`), the source values'
@@ -147,6 +149,8 @@ def srcReadB : Read → Bool
   | .chal c => ir.chalIsSource c
   | .late u => r.src u
   | .pad _ => false
+  | .range _ => false
+  | .rangePad _ => false
 
 /-- `valueDepsOf`, at the reader: a public expression's values through the closure table. -/
 def valueDepsOf (x : Value) : List ℕ :=

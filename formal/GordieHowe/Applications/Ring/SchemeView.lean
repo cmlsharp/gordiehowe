@@ -3,7 +3,8 @@
 
 module
 
-public import GordieHowe.Applications.Ring.StmtBase
+public import GordieHowe.Applications.Ring.StmtVerifies
+public import GordieHowe.Applications.Ring.Scheme
 
 @[expose] public section
 

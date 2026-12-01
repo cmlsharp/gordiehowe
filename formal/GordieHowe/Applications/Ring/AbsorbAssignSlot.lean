@@ -285,25 +285,22 @@ namespace RingSignature.KeyFree
 
 section AbsorbAssignKF
 
-open GordieHowe.SPBCS IOP SPTerm Quantum.AdaptiveIAlg Classical
+open Quantum.AdaptiveIAlg Classical
+open NARG (Claim)
 
-variable {k kN kS L e N n : ℕ} {Xb Yb : Type} [DecidableEq Xb] [DecidableEq Yb]
+variable {m k e N n : ℕ} {Xb Yb : Type} [DecidableEq Xb] [DecidableEq Yb]
   {T : Signature.SchemeTypes} {RMsg : Type} [Fintype T.PK] [DecidableEq T.PK]
   [Fintype T.BSig] [DecidableEq T.BSig]
   [Fintype T.KeyCoins] [DecidableEq T.KeyCoins]
   {B : BaseSigner Xb Yb N T RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ : Type} {M : SPBCS Mg P X₀ k kN kS L e} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
+  {Qy X₀ Inp Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof]
   {Stmt Wit R Frg : Type} [Fintype Stmt] [DecidableEq Stmt] [Inhabited Stmt]
   [Fintype R] [DecidableEq R] [Inhabited R]
   {rel : Stmt → Wit → Prop} [DecidableRel rel]
   {enc : MURequest (SignOracle.none B.core) n ⊕ R → ProofQuery Stmt Wit} {dummyS : Stmt}
-  [Inhabited M.NIProof] {SC' : Type} [Fintype SC'] [DecidableEq SC']
+  [Inhabited Pf] {SC' : Type} [Fintype SC'] [DecidableEq SC']
 
-local notation "Xq" => Bits (queryBits k kN kS L)
+local notation "Xq" => Bits m
 
 local notation "MUR" => MURequest (SignOracle.none B.core) n
 
@@ -320,16 +317,16 @@ theorem kfSwapBlock_absorbAssign
     [DecidableEq Ys] [Fintype Req] [DecidableEq Req] [Fintype Resp] [DecidableEq Resp]
     [Inhabited Req] [AddGroup Y] [Nonempty Y]
     {shA : AlgShape Xq Y Req Resp} {A : AdaptiveIAlg shA O}
-    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys} {Q : ℕ}
+    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys} {Q : ℕ}
     {p' : (Req × Fin (Q + 1)) × (Xq → Option Y) → OracleProg ((Xq ⊕ Xs) ⊕ (MUR ⊕ R))
-      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ M.Response b))
-      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)))}
+      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ Option Proof))
+      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)))}
     {Y₁ : Type} [Fintype Y₁] [DecidableEq Y₁] [AddGroup Y₁] {sp : Y ≃+ Y₁ × XOut k e}
     {H₁ : Xq → Y₁} {f : O × (Xq → Option Y) → Frg × X₀} {j : ℕ} {σR : Equiv.Perm R}
-    {swO : Equiv.Perm (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b))}
+    {swO : Equiv.Perm (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof))}
     {r₀ : (Req × Fin (Q + 1)) × (Xq → Option Y)}
-    (prf : Frg → Option M.NIProof)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
+    (prf : Frg → Option Pf)
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
     (h : A.TracePreserving) (hj : j < Q) (hS : (G.relayOf Q).SameShape p')
     (hP : (G.relayOf Q).ProgSwap p' (jTest Q j) (· = r₀) (Equiv.sumCongr (Equiv.refl _) σR) swO)
     (hidle : Equiv.sumCongr (Equiv.refl _) σR (G.relayOf Q).idle = (G.relayOf Q).idle)
@@ -386,22 +383,22 @@ theorem kfSwapBlock_absorbAssign
     sim := sim
     out := fun w => congrArg (claimOfOutX prf) (out_absorbSwW (fun x => (hswO x).2) w) }
 
-variable (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Qk : ℕ)
+variable (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Qk : ℕ)
 
 /-- **The extraction adversary of an adversary with other Kraus maps and another output** is that
 of the adversary with another output with the steps `absorbTabStep` (rfl). -/
 theorem seAlgKF_mapOut_withStep {O₂ : Type}
-    {shAb : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (Ab : AdaptiveIAlg shAb O₂)
+    {shAb : AlgShape Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (Ab : AdaptiveIAlg shAb O₂)
     (st : StepIdx Ab.slots Ab.post → KrausMap Ab.R
-      (DReg Ab.W Ab.width Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b))
-      (DReg Ab.W Ab.width Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)))
+      (DReg Ab.W Ab.width Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof))
+      (DReg Ab.W Ab.width Xq (XOut k e) (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)))
     (g : O₂ → Frg × X₀) :
     seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         ((Ab.withStep st).mapOut g) =
       (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (Ab.mapOut g)).withStep
         (AdaptiveIAlg.absorbTabStep (Ab.mapOut g)
-          (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Qk) st) :=
+          (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Qk) st) :=
   rfl
 
 -- TODO(unbundle-M4): adversaries of two equal shapes are compared by `HEq`
@@ -409,7 +406,7 @@ theorem seAlgKF_mapOut_withStep {O₂ : Type}
 adversaries** at the base part `H₁` and with the output `f`. -/
 theorem seAlgKF_restrictAt_mapOut_heq {Y O : Type} [Fintype Y] [DecidableEq Y] [AddGroup Y]
     {Y₁ : Type} [Fintype Y₁] [DecidableEq Y₁] [AddGroup Y₁]
-    {s₁ s₂ : AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)} (hs : s₁ = s₂)
+    {s₁ s₂ : AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)} (hs : s₁ = s₂)
     {A₁ : AdaptiveIAlg s₁ O} {A₂ : AdaptiveIAlg s₂ O} (h : A₁ ≍ A₂) (sp : Y ≃+ Y₁ × XOut k e)
     (H₁ : Xq → Y₁) (f : O → Frg × X₀) :
     seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
@@ -428,20 +425,20 @@ theorem seAlgKF_absorbAssign_eq_withStep
     [DecidableEq Ys] [Fintype Req] [DecidableEq Req] [Fintype Resp] [DecidableEq Resp]
     [Inhabited Req] [AddGroup Y] [Nonempty Y]
     {shA : AlgShape Xq Y Req Resp} {A : AdaptiveIAlg shA O}
-    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys} {Q : ℕ}
+    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys} {Q : ℕ}
     {p' : (Req × Fin (Q + 1)) × (Xq → Option Y) → OracleProg ((Xq ⊕ Xs) ⊕ (MUR ⊕ R))
-      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ M.Response b))
-      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)))}
+      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ Option Proof))
+      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)))}
     {Y₁ : Type} [Fintype Y₁] [DecidableEq Y₁] [AddGroup Y₁] {sp : Y ≃+ Y₁ × XOut k e}
     {H₁ : Xq → Y₁} {f : O × (Xq → Option Y) → Frg × X₀}
-    {G' : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys}
+    {G' : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys}
     (hG : G'.relayOf Q = (G.relayOf Q).withProg p') (hS : (G.relayOf Q).SameShape p') :
     seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G' Q).restrictAt sp H₁).mapOut f) ≍
       (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)).withStep
         (AdaptiveIAlg.absorbTabStep (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)
-          (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Qk)
+          (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Qk)
           ((A.absorbAssign G Q).restrictStep
             ((A.absorbAssignP _ _ Q).relayStepWith (G.relayOf Q) Q p'
               ((A.absorbAssignP _ _ Q).relayOut (G.relayOf Q))) sp H₁)) := by
@@ -458,7 +455,6 @@ theorem seAlgKF_absorbAssign_eq_withStep
             Q p'
           ((A.absorbAssignP _ _ Q).relayOut (G.relayOf Q))) sp H₁) f)
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
 -- TODO(unbundle-M4): the shapes of the two sides of `seAlgKF_absorbAssign_eq_withStep`, stated with
 -- the same instance arguments so that callers can transport along them
 /-- **The shapes of the two sides of `seAlgKF_absorbAssign_eq_withStep` are equal**
@@ -468,25 +464,25 @@ theorem seAlgKF_absorbAssign_toShape_eq
     [DecidableEq Ys] [Fintype Req] [DecidableEq Req] [Fintype Resp] [DecidableEq Resp]
     [Inhabited Req] [AddGroup Y] [Nonempty Y]
     {shA : AlgShape Xq Y Req Resp} {A : AdaptiveIAlg shA O}
-    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys} {Q : ℕ}
+    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys} {Q : ℕ}
     {p' : (Req × Fin (Q + 1)) × (Xq → Option Y) → OracleProg ((Xq ⊕ Xs) ⊕ (MUR ⊕ R))
-      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ M.Response b))
-      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)))}
+      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ Option Proof))
+      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)))}
     {Y₁ : Type} [Fintype Y₁] [DecidableEq Y₁] [AddGroup Y₁] {sp : Y ≃+ Y₁ × XOut k e}
     {H₁ : Xq → Y₁} {f : O × (Xq → Option Y) → Frg × X₀}
-    {G' : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys}
+    {G' : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys}
     (hG : G'.relayOf Q = (G.relayOf Q).withProg p') :
     (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G' Q).restrictAt sp H₁).mapOut f)).toShape =
       ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)).withStep
         (AdaptiveIAlg.absorbTabStep (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)
-          (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Qk)
+          (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Qk)
           ((A.absorbAssign G Q).restrictStep
             ((A.absorbAssignP _ _ Q).relayStepWith (G.relayOf Q) Q p'
               ((A.absorbAssignP _ _ Q).relayOut (G.relayOf Q))) sp H₁))).toShape :=
-  congrArg (fun s : AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) =>
-    seAlgKFS (Stmt := Stmt) (M := M) (B := B) (s.restrictAtS Y₁ (XOut k e)))
+  congrArg (fun s : AlgShape Xq Y (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) =>
+    seAlgKFS (Stmt := Stmt) (Proof := Proof) (B := B) (s.restrictAtS Y₁ (XOut k e)))
     (AdaptiveIAlg.absorbAssignS_eq_of_relayOf (shA := shA) hG)
 
 /-- **Heterogeneously equal laws give an event of a shared outcome type the same probability**,
@@ -507,22 +503,22 @@ theorem tuple_seAlgKF_absorbAssign_withStep_eq
     [DecidableEq Ys] [Fintype Req] [DecidableEq Req] [Fintype Resp] [DecidableEq Resp]
     [Inhabited Req] [AddGroup Y] [Nonempty Y]
     {shA : AlgShape Xq Y Req Resp} {A : AdaptiveIAlg shA O}
-    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys} {Q : ℕ}
+    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys} {Q : ℕ}
     {p' : (Req × Fin (Q + 1)) × (Xq → Option Y) → OracleProg ((Xq ⊕ Xs) ⊕ (MUR ⊕ R))
-      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ M.Response b))
-      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)))}
+      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ Option Proof))
+      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)))}
     {Y₁ : Type} [Fintype Y₁] [DecidableEq Y₁] [AddGroup Y₁] {sp : Y ≃+ Y₁ × XOut k e}
     {H₁ : Xq → Y₁} {f : O × (Xq → Option Y) → Frg × X₀}
-    {G' : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys}
+    {G' : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys}
     (hG : G'.relayOf Q = (G.relayOf Q).withProg p') (hS : (G.relayOf Q).SameShape p')
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (kq : ℕ) :
-    (BaseGame.Tuple Xq (Out k e) (SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (kq : ℕ) :
+    (BaseGame.Tuple Xq (Out k e) (NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G' Q).restrictAt sp H₁).mapOut f)) Psim Qk) (kq + Qk * Psim.q) ×
       DB Xq (Out k e)) =
-      (BaseGame.Tuple Xq (Out k e) (SPBCS.Reg ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
+      (BaseGame.Tuple Xq (Out k e) (NARG.QROM.Reg ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)).withStep
         (AdaptiveIAlg.absorbTabStep (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)
-          (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Qk)
+          (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Qk)
           ((A.absorbAssign G Q).restrictStep
             ((A.absorbAssignP _ _ Q).relayStepWith (G.relayOf Q) Q p'
               ((A.absorbAssignP _ _ Q).relayOut (G.relayOf Q))) sp H₁))) Psim Qk) (kq + Qk * Psim.q) ×
@@ -541,34 +537,34 @@ theorem toOuterMeasure_simPMF_seAlgKF_absorbAssign_withStep
     [DecidableEq Ys] [Fintype Req] [DecidableEq Req] [Fintype Resp] [DecidableEq Resp]
     [Inhabited Req] [AddGroup Y] [Nonempty Y]
     {shA : AlgShape Xq Y Req Resp} {A : AdaptiveIAlg shA O}
-    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys} {Q : ℕ}
+    {G : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys} {Q : ℕ}
     {p' : (Req × Fin (Q + 1)) × (Xq → Option Y) → OracleProg ((Xq ⊕ Xs) ⊕ (MUR ⊕ R))
-      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ M.Response b))
-      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b)))}
+      ((Y ⊕ Ys) ⊕ Option (MUResponse B.core ⊕ Option Proof))
+      (Option (AssignRelay.RespD Xq Y Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof)))}
     {Y₁ : Type} [Fintype Y₁] [DecidableEq Y₁] [AddGroup Y₁] {sp : Y ≃+ Y₁ × XOut k e}
     {H₁ : Xq → Y₁} {f : O × (Xq → Option Y) → Frg × X₀}
-    {G' : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys}
+    {G' : AssignRelay Xq Y Req Resp (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys}
     (hG : G'.relayOf Q = (G.relayOf Q).withProg p') (hS : (G.relayOf Q).SameShape p')
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (kq : ℕ)
-    {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x} {Ω : Type}
-    (h₂ : (BaseGame.Tuple Xq (Out k e) (SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (kq : ℕ)
+    {Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins} {Ω : Type}
+    (h₂ : (BaseGame.Tuple Xq (Out k e) (NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G' Q).restrictAt sp H₁).mapOut f)) Psim Qk) (kq + Qk * Psim.q) ×
       DB Xq (Out k e)) = Ω)
-    (h' : (BaseGame.Tuple Xq (Out k e) (SPBCS.Reg ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
+    (h' : (BaseGame.Tuple Xq (Out k e) (NARG.QROM.Reg ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)).withStep
         (AdaptiveIAlg.absorbTabStep (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)
-          (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Qk)
+          (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Qk)
           ((A.absorbAssign G Q).restrictStep
             ((A.absorbAssignP _ _ Q).relayStepWith (G.relayOf Q) Q p'
               ((A.absorbAssignP _ _ Q).relayOut (G.relayOf Q))) sp H₁))) Psim Qk) (kq + Qk * Psim.q) ×
       DB Xq (Out k e)) = Ω) (S : Set Ω) {S₂ S' : Set _} (hS₂ : cast h₂ ⁻¹' S = S₂)
     (hS' : cast h' ⁻¹' S = S') :
-    (simPMF (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
+    (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G' Q).restrictAt sp H₁).mapOut f)) Psim Qk kq)).toOuterMeasure S₂ =
-      (simPMF (outEquiv k e) (extAdv Qs ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
+      (simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)).withStep
         (AdaptiveIAlg.absorbTabStep (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)
-          (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Qk)
+          (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Qk)
           ((A.absorbAssign G Q).restrictStep
             ((A.absorbAssignP _ _ Q).relayStepWith (G.relayOf Q) Q p'
               ((A.absorbAssignP _ _ Q).relayOut (G.relayOf Q))) sp H₁))) Psim Qk kq)).toOuterMeasure S' := by
@@ -577,12 +573,12 @@ theorem toOuterMeasure_simPMF_seAlgKF_absorbAssign_withStep
     (Stmt := Stmt) prf keys Qk (A := A) (sp := sp) (H₁ := H₁) (f := f) hG
   have h := seAlgKF_absorbAssign_eq_withStep (rel := rel) (enc := enc) (dummyS := dummyS)
     (Stmt := Stmt) prf keys Qk (A := A) (sp := sp) (H₁ := H₁) (f := f) hG hS
-  have hμ : simPMF (outEquiv k e) (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
+  have hμ : simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G' Q).restrictAt sp H₁).mapOut f)) Psim Qk kq) ≍
-      simPMF (outEquiv k e) (extAdv Qs ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
+      simPMF (outEquiv k e) (Ar.check.extAdv Ar.enc Ar.pad ((seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) (Stmt := Stmt) prf keys Qk
         (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)).withStep
         (AdaptiveIAlg.absorbTabStep (((A.absorbAssign G Q).restrictAt sp H₁).mapOut f)
-          (seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Qk)
+          (seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Qk)
           ((A.absorbAssign G Q).restrictStep
             ((A.absorbAssignP _ _ Q).relayStepWith (G.relayOf Q) Q p'
               ((A.absorbAssignP _ _ Q).relayOut (G.relayOf Q))) sp H₁))) Psim Qk kq) := by

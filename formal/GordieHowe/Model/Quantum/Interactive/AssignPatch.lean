@@ -42,7 +42,7 @@ namespace GordieHowe.Quantum
 /-! ### Product states -/
 
 /-- **The product of two mixed states**: `ρ ⊗ σ`. -/
-noncomputable def MState.tensor {ι κ : Type*} [Fintype ι] [Fintype κ] (ρ : MState ι)
+def MState.tensor {ι κ : Type*} [Fintype ι] [Fintype κ] (ρ : MState ι)
     (σ : MState κ) : MState (ι × κ) where
   mat := ρ.mat ⊗ₖ σ.mat
   posSemidef := ρ.posSemidef.kronecker σ.posSemidef
@@ -299,7 +299,7 @@ theorem _root_.GordieHowe.Quantum.AlgShape.patchInit_eq (s : AlgShape X Y Req Re
 /-- **Step `k` of the patched adversary** at the shape `s`, for the kind `kind`, the steps `step`
 and the table `tb`: `patchAfter k`, `step k`, `patchBefore k`. Sealed; it reads only the kind,
 the steps and the table, and unfolds through `AlgShape.patchStep_eq`. -/
-@[irreducible, no_expose] noncomputable def _root_.GordieHowe.Quantum.AlgShape.patchStep
+@[irreducible, no_expose] def _root_.GordieHowe.Quantum.AlgShape.patchStep
     (s : AlgShape X Y Req Resp) (kind : s.W → Bool)
     (step : StepIdx s.slots s.post →
       KrausMap s.R (DReg s.W s.width X Y Req Resp) (DReg s.W s.width X Y Req Resp))
@@ -326,10 +326,12 @@ output is `out'` of `B`'s workspace; the width, the slots, the post batches and 
 `AlgShape.patchStep`, of `B`'s fields only (`patchTag_init`, `patchTag_step`).
 
 Running time: that of `B`, plus `B.width` clean ancilla pairs and, around each Kraus map, the
-basis permutations `patchBefore` and `patchAfter`: on each branch one evaluation of `tab` on the
-workspace, then the table written into or cleared from the request register (`tagP`), or one
-lookup of the table and one exchange with an ancilla per query pair, with the table entry added
-after the query (`swapP`, `finishP`); polynomial when `B` and `tab` are. This running time is
+basis permutations `patchBefore` and `patchAfter`: on a request branch one evaluation of `tab` on
+the workspace, the table written into or cleared from the request register (`tagP`); on a query
+branch, per query pair, one evaluation of `tab` and one exchange with an ancilla before the query
+(`swapP`), and after it two evaluations of `tab` (one for the exchange, one for the added table
+entry, `finishP`); polynomial when `B` and `tab` are. Its query count is its shape's
+(`AlgShape.patchTagS` keeps the width, the budget and the post batches). The local computation is
 argued here, not proved in Lean. -/
 noncomputable abbrev patchTag (out' : B.W → O') : AdaptiveIAlg shB.patchTagS O' where
   kind w := B.kind w.1

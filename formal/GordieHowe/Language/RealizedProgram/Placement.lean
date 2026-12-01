@@ -208,8 +208,9 @@ def placementE (S : Structure) : Except StructFailure Unit :=
   seqE (guardE (ir.domains.length != 0) ⟨0, 0, .nonempty⟩) <|
   seqE (ir.chalValuesE S) <| seqE ir.batchesE <| seqE (ir.routesE S) <|
   seqE (ir.batchRoutesE S) <|
-  seqE (ir.logupHostsE S) <| seqE (ir.alphasE S) <| seqE (ir.macHostsE S) <|
-  seqE (ir.entriesE S) ir.typesE
+  seqE (ir.logupHostsE S) <| seqE ir.logupRedrawHostsE <| seqE ir.redrawWeightsE <|
+  seqE (ir.alphasE S) <|
+  seqE (ir.macHostsE S) <| seqE (ir.entriesE S) ir.typesE
 
 /-- **`placementE` as a `Bool`.** -/
 def placementB (S : Structure) : Bool := okB (ir.placementE S)
@@ -377,11 +378,11 @@ theorem exists_of_hostAtB {c k : ℕ} {rc : RealCircuit} (h : ir.hostAtB c k rc 
 theorem logup_of_logupHostsE (h : okB (ir.logupHostsE S) = true) :
     ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ∃ c : Fin ir.circuits.length,
       (ir.circuit c).domain < ir.domains.length ∧
-        CircuitEntry.realization (.logup t g) ∈ (ir.circuit c).entries := by
+        CircuitEntry.realization (.logup t g none) ∈ (ir.circuit c).entries := by
   intro t ht g hg
   simp only [logupHostsE, okB_seqE, okB_guardE, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨hkeys, hall⟩ := h
-  have hall' : ∀ x ∈ S.logupHosts, ir.hostAtB x.2.1 x.2.2 (.logup x.1.1 x.1.2) = true := by
+  have hall' : ∀ x ∈ S.logupHosts, ir.hostAtB x.2.1 x.2.2 (.logup x.1.1 x.1.2 none) = true := by
     intro x hx
     obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hx
     have := okB_allE_iff.1 hall k hk
@@ -394,6 +395,47 @@ theorem logup_of_logupHostsE (h : okB (ir.logupHostsE S) = true) :
   rw [hx1] at this
   exact exists_of_hostAtB this
 
+/-- **The second copies' hosts give every group of a table whose challenge has a redraw its LogUp
+identity at the redraw as an entry of a circuit of a domain.** -/
+theorem logupRedraw_of_logupRedrawHostsE (h : okB ir.logupRedrawHostsE = true) :
+    ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ∀ j,
+      ir.redrawOf (ir.alphaOf t) = some j → ∃ c : Fin ir.circuits.length,
+        (ir.circuit c).domain < ir.domains.length ∧
+          CircuitEntry.realization (.logup t g (some j)) ∈ (ir.circuit c).entries := by
+  intro t ht g hg j hj
+  simp only [logupRedrawHostsE, okB_allE_iff, zero_add, okB_guardE] at h
+  have hmem : ((t, g), j) ∈ ir.redrawGroupKeys := by
+    simp only [redrawGroupKeys, List.mem_filterMap, groupKeys, List.mem_flatMap]
+    exact ⟨(t, g), ⟨t, List.mem_range.2 ht, List.mem_map.2 ⟨g, List.mem_range.2 hg, rfl⟩⟩,
+      by simp [hj]⟩
+  obtain ⟨k, hk, hkx⟩ := List.getElem_of_mem hmem
+  have h1 := h k hk
+  rw [hkx] at h1
+  simp only [hostedB, List.any_eq_true, List.mem_range, Bool.and_eq_true, decide_eq_true_eq,
+    List.contains_iff_mem] at h1
+  obtain ⟨c, hc, hd, hm⟩ := h1
+  exact ⟨⟨c, hc⟩, hd, hm⟩
+
+/-- **The second copies' weights blocks, checked, are read** (`CellsValid.weightsRedraw`). -/
+theorem weightsRedraw_of_redrawWeightsE (h : okB ir.redrawWeightsE = true) :
+    ∀ c < ir.circuits.length, ∀ t j a n,
+      InputBlock.realizationPub (.weights t (some j)) a n ∈ (ir.circuit c).inputs →
+        t < ir.tables.length ∧ ir.redrawOf (ir.alphaOf t) = some j ∧
+          ∃ g < ir.groupCountOf t, CircuitEntry.realization (.logup t g (some j)) ∈
+            (ir.circuit c).entries := by
+  intro c hc t j a n hb
+  simp only [redrawWeightsE, okB_allE_iff, zero_add] at h
+  have hcc : ir.circuit c = ir.circuits[c] := by
+    rw [circuit, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hc, Option.getD_some]
+  rw [hcc] at hb ⊢
+  obtain ⟨k, hk, hkx⟩ := List.getElem_of_mem hb
+  have h1 := h c hc k hk
+  rw [okB_guardE, hkx] at h1
+  simp only [redrawWeightsB, copyOkB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
+    List.any_eq_true, List.mem_range, List.contains_iff_mem] at h1
+  obtain ⟨⟨ht, hj⟩, g, hg, hm⟩ := h1
+  exact ⟨ht, hj, g, hg, hm⟩
+
 /-- **The H halves' hosts give every H half that needs one a circuit of a domain.** -/
 theorem macHCovered_of_macHostsE (h : okB (ir.macHostsE S) = true) :
     ∀ p < ir.predicates.length, ir.MacHCovered p := by
@@ -402,20 +444,38 @@ theorem macHCovered_of_macHostsE (h : okB (ir.macHostsE S) = true) :
   rw [okB_guardE] at hx
   exact exists_of_hostAtB hx
 
-/-- **The checked tables' challenges are held by values of their fields.** -/
-theorem alpha_of_alphasE (hch : ir.chalValuesB S = true) (h : okB (ir.alphasE S) = true) :
-    ∀ t < ir.tables.length, ∃ v, ir.chalNode (ir.alphaOf t) = some v ∧
-      ir.valueField v = ir.chalField (ir.alphaOf t) := by
-  intro t ht
-  simp only [alphasE, okB_allE_iff, zero_add, okB_guardE] at h
-  have h1 := h t ht
+/-- **A table's challenge and its redraw are held by values of their fields**, when `alphasE`
+passes. -/
+theorem chal_of_alphasE (hch : ir.chalValuesB S = true) (h : okB (ir.alphasE S) = true)
+    {t : ℕ} (ht : t < ir.tables.length) {j : ℕ}
+    (hj : j = ir.alphaOf t ∨ ir.redrawOf (ir.alphaOf t) = some j) :
+    ∃ v, ir.chalNode j = some v ∧ ir.valueField v = ir.chalField j := by
+  simp only [alphasE, okB_allE_iff, zero_add, okB_guardE, List.all_eq_true] at h
   have ha : ir.alphaOf t = ir.tables[t].alpha := by
     rw [alphaOf, table, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem ht, Option.getD_some]
-  rw [ha, chalNode_eq_chalOf hch]
+  have hm : j ∈ ir.tables[t].alpha :: (ir.redrawOf ir.tables[t].alpha).toList := by
+    rw [← ha]
+    rcases hj with rfl | hj
+    · simp
+    · simp [hj]
+  have h1 := h t ht j hm
+  rw [chalNode_eq_chalOf hch]
   split at h1
   · rename_i v hv
     exact ⟨v, hv, of_decide_eq_true h1⟩
   · cases h1
+
+/-- **The checked tables' challenges are held by values of their fields.** -/
+theorem alpha_of_alphasE (hch : ir.chalValuesB S = true) (h : okB (ir.alphasE S) = true) :
+    ∀ t < ir.tables.length, ∃ v, ir.chalNode (ir.alphaOf t) = some v ∧
+      ir.valueField v = ir.chalField (ir.alphaOf t) := fun t ht =>
+  chal_of_alphasE hch h ht (.inl rfl)
+
+/-- **The checked tables' redraws are held by values of their fields.** -/
+theorem alphaRedraw_of_alphasE (hch : ir.chalValuesB S = true) (h : okB (ir.alphasE S) = true) :
+    ∀ t < ir.tables.length, ∀ j, ir.redrawOf (ir.alphaOf t) = some j →
+      ∃ v, ir.chalNode j = some v ∧ ir.valueField v = ir.chalField j := fun _ ht _ hj =>
+  chal_of_alphasE hch h ht (.inr hj)
 
 /-- **The checked entries are covered** (`EntryOk`). -/
 theorem entryOk_of_entriesE (hch : ir.chalValuesB S = true) (h : okB (ir.entriesE S) = true) :
@@ -440,9 +500,9 @@ theorem entryOk_of_entriesE (hch : ir.chalValuesB S = true) (h : okB (ir.entries
     exact h2
   | realization rc =>
     cases rc with
-    | logup t g =>
+    | logup t g w =>
       simp only [entryOkWithB, Bool.and_eq_true, decide_eq_true_eq] at h2
-      exact h2
+      exact ⟨h2.1.1, h2.1.2, h2.2⟩
     | macH p =>
       simp only [entryOkWithB, Bool.and_eq_true, decide_eq_true_eq] at h2
       refine ⟨h2.1, ?_⟩
@@ -451,9 +511,9 @@ theorem entryOk_of_entriesE (hch : ir.chalValuesB S = true) (h : okB (ir.entries
       split at h3
       · rename_i dx x dy y k real hb
         split at h3
-        · rename_i v hn hbx hv
+        · rename_i v hn hv
           rw [← chalNode_eq_chalOf hch] at hv
-          exact ⟨dx, x, dy, y, k, real, v, hb, hn, hbx, hv, of_decide_eq_true h3⟩
+          exact ⟨dx, x, dy, y, k, real, v, hb, hn, hv, of_decide_eq_true h3⟩
         · cases h3
       · cases h3
     | named _ => trivial
@@ -474,8 +534,10 @@ theorem types_of_typesE (h : okB ir.typesE = true) :
 theorem cellsValid_of_placementB (h : ir.placementB S = true) : ir.CellsValid := by
   simp only [placementB, placementE, okB_seqE, okB_guardE, Bool.and_eq_true, bne_iff_ne,
     ne_eq] at h
-  obtain ⟨h0, hch, hbat, hr, hbr, hl, ha, hm, he, ht⟩ := h
-  exact ⟨h0, own_of_routesE hbat hbr hr, logup_of_logupHostsE hl, alpha_of_alphasE hch ha,
+  obtain ⟨h0, hch, hbat, hr, hbr, hl, hlr, hw, ha, hm, he, ht⟩ := h
+  exact ⟨h0, own_of_routesE hbat hbr hr, logup_of_logupHostsE hl,
+    logupRedraw_of_logupRedrawHostsE hlr, weightsRedraw_of_redrawWeightsE hw,
+    alpha_of_alphasE hch ha, alphaRedraw_of_alphasE hch ha,
     types_of_typesE ht, entryOk_of_entriesE hch he, macHCovered_of_macHostsE hm⟩
 
 end

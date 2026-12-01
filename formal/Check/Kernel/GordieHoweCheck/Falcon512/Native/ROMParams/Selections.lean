@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.Falcon512.Native.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 
 import all GordieHoweCerts.Generated.Falcon512.Native.ROMParams.Program
-import all GordieHoweCerts.Generated.Falcon512.Native.ROMParams.Plan
+import all GordieHoweCerts.Generated.Falcon512.Native.ROMParams.Params
 @[expose] public section
 
 /-!

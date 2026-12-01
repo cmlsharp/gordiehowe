@@ -178,6 +178,11 @@ structure Write (NonOracle : Type) (nTrees k : ℕ) where
   /-- The roots of the trees. -/
   roots : Fin nTrees → QROM.Digest k
 
+/-- **A write with a one-valued non-oracle part and no tree has one value.** -/
+instance Write.instSubsingleton {NonOracle : Type} [Subsingleton NonOracle] (k : ℕ) :
+    Subsingleton (Write NonOracle 0 k) :=
+  ⟨fun ⟨a, ra⟩ ⟨b, rb⟩ => by rw [Subsingleton.elim a b, Subsingleton.elim ra rb]⟩
+
 /-- The writes of a message with no non-oracle part are its roots. -/
 def Write.rootsEquiv (nTrees k : ℕ) : Write Unit nTrees k ≃ (Fin nTrees → QROM.Digest k) where
   toFun w := w.roots

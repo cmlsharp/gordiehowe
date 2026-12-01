@@ -10,7 +10,7 @@ public import GordieHowe.Language.Realizations.RealizeField
 public import GordieHowe.Applications.FieldInterps.Basic
 
 import all GordieHoweCerts.Generated.SHA256.Batched32KiB.ROMParams.Program
-import all GordieHoweCerts.Generated.SHA256.Batched32KiB.ROMParams.Plan
+import all GordieHoweCerts.Generated.SHA256.Batched32KiB.ROMParams.Params
 @[expose] public section
 
 /-!
@@ -31,7 +31,7 @@ namespace GordieHowe.Generated.SHA256.Batched32KiB.ROMParams
 open GordieHowe RealizedProgram
 
 /-- **The model of the interpretation** (`Interp.Model.of_models`, the registry's field models). -/
-theorem model : data.interp.Model data.plan data.program [] :=
+theorem model : data.interp.Model data.params data.program [] :=
   .of_models data.fieldTable.interp.models (by decide +kernel) (by decide +kernel)
     (by decide +kernel) (Interp.opaqueBit_of_lt_two fun _ _ _ => Nat.zero_lt_two)
     (Interp.macModel_of_noTail (by decide +kernel))

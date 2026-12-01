@@ -139,7 +139,7 @@ void check_profile() {
     const falcon::native::Env<P> env;
     auto p = domain_profile<P>(env.af, env.rsa);
     check_reps<typename falcon::native::Env<P>::Sys>(
-        pid + ".falcon", env.af, p, kPostQuantumProfile<P> ? 0 : 1);
+        pid + ".falcon", env.af, p, std::is_same_v<P, param_sets::QROMParams> ? 0 : 1);
   }
 }
 

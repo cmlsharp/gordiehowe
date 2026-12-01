@@ -64,8 +64,8 @@ def cellTypeB (v : ℕ) : Bool :=
 
 /-- `typedClassB`, at the reader. -/
 def typedClassB (v : ℕ) : Bool :=
-  !((r.value v).typeSource == .node) || decide (PReader.IsLate ir v) || privBitsB v ||
-    (privCellB ir v && cellTypeB v)
+  !((r.value v).typeSource == .node) || decide (PReader.IsLate ir v) ||
+    !decide (PReader.IsSourceValue v) || privBitsB v || (privCellB ir v && cellTypeB v)
 
 /-- `valueField`, at the reader. -/
 def valueField (v : ℕ) : ℕ :=

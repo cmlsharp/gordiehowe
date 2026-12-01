@@ -1589,7 +1589,7 @@ instance : DecidableEq (SatY p) := inferInstanceAs (DecidableEq (Fin _ × Fin _ 
 instance : Nonempty (SatY p) :=
   ⟨(⟨0, Fintype.card_pos⟩, ⟨0, Fintype.card_pos⟩, ⟨0, Fintype.card_pos⟩)⟩
 
-noncomputable instance : AddCommGroup (SatY p) :=
+instance : AddCommGroup (SatY p) :=
   haveI : NeZero (Fintype.card (Bytes 64)) := ⟨Fintype.card_ne_zero⟩
   haveI : NeZero (Fintype.card (CommitHashBytes p)) := ⟨Fintype.card_ne_zero⟩
   haveI : NeZero (Fintype.card (MaskBox p)) := ⟨Fintype.card_ne_zero⟩

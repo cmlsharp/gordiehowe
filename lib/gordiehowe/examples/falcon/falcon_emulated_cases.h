@@ -30,6 +30,7 @@
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_FALCON_FALCON_EMULATED_CASES_H_
 
 #include "gordiehowe/examples/falcon/falcon_emulated_fixture.h"
+#include "gordiehowe/examples/shared/v2_stage_profiles.h"
 #include "gordiehowe/threads_testing.h"
 
 namespace proofs::gordiehowe::examples::falcon::emulated {
@@ -53,7 +54,9 @@ TYPED_TEST_P(FalconEmulated, ProveVerifyMatchesHostWitness) {
   X x;
   const HostWitness<P, S> old(x.in);
   const auto &t = x.t;
-  EXPECT_EQ(x.c->phases(), 2u);
+  // The published MAC tail's late digits are looked up after their
+  // messages, in a second phase; the modular tail has no lookup.
+  EXPECT_EQ(x.c->phases(), P::kFormat.mac_modular_tail ? 1u : 2u);
   EXPECT_EQ(x.c->phase(x.id("h2p.select.delta")), 1u);
   EXPECT_EQ(x.c->messages().at(0), x.id("mac.value"));
   // ceil(2K / 136) permutations, 24 round states each, of 100 words (an
@@ -353,6 +356,10 @@ TYPED_TEST_P(FalconEmulated, ProgramExport) {
       *c, compiler::ExportMeta{std::string(S::kTag) + "-emulated", P::kId,
                                "test", "test", 32});
   check_program(prog);
+  // A format with the MAC's tail by modular masking: the program states
+  // the tail of its one MAC (program_testing.h).
+  EXPECT_EQ(expect_modular_tails(c->program()),
+            P::kFormat.mac_modular_tail ? 1u : 0u);
   // The key's coefficients are a function of the key's NTT coordinates:
   // an opaque value whose one argument is the value statement.hhat.
   const compiler::ProgramData::Value *coeffs = nullptr;

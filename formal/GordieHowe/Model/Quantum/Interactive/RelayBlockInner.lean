@@ -346,7 +346,7 @@ theorem keepsReg_cntKrausLead {V : Type*}
 variable (K₁) in
 /-- **The operators of the trace-preserving form without the leading permutation**: `tpRaw` with
 `cntKrausLead` in place of `cntKraus`, without the halting operators. -/
-noncomputable def tpLead (k : StepIdx B.slots B.post) :
+def tpLead (k : StepIdx B.slots B.post) :
     B.R ⊕ (B.R ⊕ Fin (B.budget + 2)) → Matrix B.CReg B.CReg ℂ
   | .inl r => if (k : ℕ) < B.slots then
       (((B.cntKrausLead K₁ k).restrict B.inBudget).permConj (Equiv.refl _) B.tpShift).op r

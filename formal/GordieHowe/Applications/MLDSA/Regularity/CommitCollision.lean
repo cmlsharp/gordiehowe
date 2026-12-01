@@ -130,7 +130,7 @@ theorem card_maskCoeffSubtype {γ₁ : ℕ} (hq : 2 * γ₁ < modulus) :
   rw [Fintype.card_subtype, card_maskCoeff hq]
 
 /-- **The mask box is the box of its coefficients**: `MaskBox p ≃ (Fin ℓ → Fin 256 → MaskCoeff γ₁)`. -/
-noncomputable def maskBoxEquiv (p : Params) :
+def maskBoxEquiv (p : Params) :
     MaskBox p ≃ (Fin p.l → Fin ringDegree → MaskCoeff p.gamma1) where
   toFun y b c := ⟨(y.1.get b).get c, y.2 b c⟩
   invFun f := ⟨Vector.ofFn fun b => polyOf fun c => (f b c).1, fun b c => by

@@ -3,7 +3,9 @@
 
 module
 
-public import GordieHoweCerts.Applications.MLDSA44.Emulated.QROMParams.Frontend.Reads
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.Names
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.NameFacts
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.Reads
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.Frontend.Algebra
 public import GordieHoweCerts.Applications.MLDSA44.Native.QROMParams.Frontend.Shape
 public import GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.Certified
@@ -15,15 +17,17 @@ public import GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.ShapeFacts
 /-!
 # GordieHowe frontend: `MLDSA44.Emulated.QROMParams`
 
-The emulated ML-DSA frontend (`GordieHowe.MLDSA44.Emulated`) at the emulated ML-DSA-44 program at the QROM parameters
-(`GordieHowe.Generated.MLDSA44.Emulated.QROMParams.Program.program`, export `c825eb05`): it holds the native
-program's domain `H` under the renaming of its checked embedding data (`MldsaEmbed`), its program
-facts (`MldsaEMain`,
-`MldsaECross`, `MldsaEAlgebra`) are decided here, domain `A` is Goldilocks⁴ (`GordieHowe.RealizedProgram.PrimeCastField`), domain
-`H` is `GF(2^256)` (`gf256`).
+The emulated ML-DSA frontend (`GordieHowe.MLDSA44.Emulated`) at the emulated ML-DSA-44 program at
+the QROM parameters (`GordieHowe.Generated.MLDSA44.Emulated.QROMParams.Program.program`, export
+`c825eb05`): it holds the native program's domain `H` under the renaming of its checked embedding
+data (`MldsaEmbed`), its program facts (`MldsaEMain`, `MldsaECross`, `MldsaEAlgebra`) are decided
+here, domain `A` is Goldilocks⁴ (`Emulated.instPrimeCastFieldGold4PGold`), domain `H` is
+`GF(2^256)` (`gf256`).
 -/
 
 namespace GordieHowe.MLDSA44.Emulated.QROMParams
+
+open Generated.MLDSA44.Emulated.QROMParams.Names
 
 open Generated.MLDSA44.Emulated.QROMParams.Program (program)
 open Generated.MLDSA44.Emulated.QROMParams (interp)
@@ -50,27 +54,30 @@ theorem embedding : nat.Embedding program σ embedData.V embedData.R :=
   holds.embedding_at rfl rfl rfl
 
 /-- **Native predicate `k` of domain `H` is emulated predicate `heldPred k`**, renamed. -/
-theorem predCorr : ∀ k, hPredLo ≤ k → k ≤ hPredHi →
+theorem predCorr : ∀ k, (Generated.MLDSA44.Native.QROMParams.Names.names.hPreds.lo : ℕ) ≤ k → k ≤
+    Generated.MLDSA44.Native.QROMParams.Names.names.hPreds.hi →
     nat.equalCorrB program σ embedData.V embedData.R (nat.predicate k).body
       (program.predicate (heldPred k)).body = true ∧
       heldPred k < program.predicates.length ∧
       program.inSource (program.predicate (heldPred k)) = true := by
-  have hm : ∀ k ∈ List.range' 18 253, (k, heldPred k) ∈ embedData.equals := by decide +kernel
-  exact fun k h1 h2 => holds.equals_at rfl rfl rfl (hm k (by simp only [corePredLo, hPredLo, hPredHi, List.mem_range'_1] at *; omega))
+  have hm : ∀ k ∈ Generated.MLDSA44.Native.QROMParams.Names.names.hPreds.toList, (k, heldPred k) ∈
+      embedData.equals := by
+    decide +kernel
+  exact fun k h1 h2 => holds.equals_at rfl rfl rfl (hm k (RealizedProgram.IdRange.mem_toList.2 ⟨h1,
+      h2⟩))
 
 /-- **Every held value is one identifier larger** at this program. -/
 theorem shift : ∀ v ∈ embedData.V, σ.val v = v + 1 := by decide +kernel
 
-/-- Where the renaming puts the crossing's operand of domain `H` at this program. -/
-theorem ref525 : σ.ref 525 = 527 := by decide +kernel
-
 /-- **The values the frontend reads by their node types** are renamed to node-typed source
 values. -/
-theorem typedCorr : ∀ v ∈ MLDSA44.hTyped, v ∈ embedData.V ∧
+theorem typedCorr : ∀ v ∈ Generated.MLDSA44.Native.QROMParams.Names.names.hTypedValues, (v : ℕ) ∈
+    embedData.V ∧
     σ.val v < program.values.length ∧ program.IsSourceValue (σ.val v) ∧
     (program.value (σ.val v)).typeSource = .node := by
   intro v hv
-  simp only [MLDSA44.hTyped, List.mem_cons, List.not_mem_nil, or_false] at hv
+  simp only [Generated.MLDSA44.Native.QROMParams.Names.hTypedValues_val, List.mem_cons,
+      List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     refine ⟨by decide +kernel, ?_⟩
@@ -85,9 +92,20 @@ theorem chals_eq : embedData.chals = List.range' 0 (3 + 1) := by decide +kernel
 theorem chalId : ∀ j, σ.chal j = j := fun j =>
   (MLDSA44.renamingAfter_chal_of_range chals_eq j).trans (Nat.add_zero j)
 
+/-- **The renaming keeps the challenges' order.** -/
+theorem chalMono : Monotone σ.chal :=
+  (RealizedProgram.EmbedData.renamingAfter_chal_strictMono (by decide +kernel)).monotone
+
+/-- **The renaming keeps every challenge's phase**: the challenges past the data's list are past
+the emulated program's challenges. -/
+theorem chalPhase : ∀ j, (program.challenge (σ.chal j)).phase = (nat.challenge j).phase :=
+  RealizedProgram.EmbedData.Holds.chalPhase_renamingFrom holds
+    (by rw [Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.challenges_length]; decide +kernel)
+
 /-- **The emulated program at the QROM parameters holds the native program's domain `H`.** -/
 instance : Emulated.MldsaEmbed program where
   nat := nat
+  natNames := Generated.MLDSA44.Native.QROMParams.Names.names.toMldsaNNames
   σ := σ
   V := embedData.V
   R := embedData.R
@@ -95,98 +113,101 @@ instance : Emulated.MldsaEmbed program where
   embedding := embedding
   predCorr := predCorr
   typedCorr := typedCorr
-  chalId := chalId
+  chalId j _ := chalId j
+  chalPhase := chalPhase
+  chalMono := chalMono
   readV := by decide +kernel
   held := embedData.equals
   pred_held := by decide +kernel
 
-/-- Goldilocks⁴ has domain `A`'s field facts. -/
-instance instPrimeCastFieldGold4PGold : RealizedProgram.PrimeCastField RealizedProgram.gold4 pGold where
-  charP := inferInstanceAs (CharP GoldilocksExt4 pGold)
-  char_spec := rfl
-  decode_lt c hc := RealizedProgram.gold4_model.decode_natCast c hc
-  toNat_natCast k hk := by
-    change (goldilocksExt4Coords (k : GoldilocksExt4) 0).val = k
-    rw [goldilocksExt4Coords_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt hk]
-
 /-- The emulated program at the QROM parameters has the composition's facts. -/
 instance : Emulated.MldsaEMain program where
-  chal_phase := by
-    intro j
-    rcases lt_or_ge j 4 with hj | hj
-    · have h := (holds).chalPhase j (by rw [chals_eq, List.length_range']; exact hj)
-      rwa [chalId] at h
-    · have h1 : program.challenges.length = 4 :=
-        Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.challenges_length
-      have h2 : (Emulated.MldsaEmbed.nat program).challenges.length = 4 := 
-        (holds).chalCount.trans (by rw [chals_eq]; rfl)
-      simp only [RealizedProgram.challenge, List.getD_eq_getElem?_getD]
-      rw [List.getElem?_eq_none (by rw [h1]; exact hj), List.getElem?_eq_none (by rw [h2]; exact hj)]
-  isSourceChal_iff := fun {j} => by
-    rw [program.isSourceChal_iff_mem_sourceChallengeIds
-      Generated.MLDSA44.Emulated.QROMParams.conditions.wellFormed,
-      Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.source_challenges]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-  chalFacts := ⟨Reads.chalSize0, Reads.chalSampler0, Reads.chalField0, Reads.chalSize1,
-    Reads.chalSampler1, Reads.chalField1, MLDSA44.Native.QROMParams.Reads.chalField0, MLDSA44.Native.QROMParams.Reads.chalField1⟩
-  kinds59_60 := by shape_decide
-  trFields := ⟨MLDSA44.Native.QROMParams.Reads.field66, Reads.field67⟩
-  trLink := shift 66 (by decide +kernel)
+  isSourceChal_iff := Generated.MLDSA44.Emulated.QROMParams.NameFacts.isSourceChal_iff
+  selectDelta_mem := by decide
+  memDelta_mem := by decide
+  chalFacts := ⟨Generated.MLDSA44.Emulated.QROMParams.Reads.chalSize0,
+      Generated.MLDSA44.Emulated.QROMParams.Reads.chalSampler0,
+      Generated.MLDSA44.Emulated.QROMParams.Reads.chalField0,
+      Generated.MLDSA44.Emulated.QROMParams.Reads.chalSize1,
+    Generated.MLDSA44.Emulated.QROMParams.Reads.chalSampler1,
+        Generated.MLDSA44.Emulated.QROMParams.Reads.chalField1,
+        Generated.MLDSA44.Native.QROMParams.Reads.chalField0,
+        Generated.MLDSA44.Native.QROMParams.Reads.chalField1⟩
+  deltas := ⟨rfl, rfl⟩
+  zh_kinds := by shape_decide
+  trFields := ⟨Generated.MLDSA44.Native.QROMParams.Reads.field66,
+      Generated.MLDSA44.Emulated.QROMParams.Reads.field67⟩
+  trLink := shift Generated.MLDSA44.Native.QROMParams.Names.names.tr (by decide +kernel)
   projReadsN := by
     intro v hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl
-    · exact MLDSA44.Native.QROMParams.Reads.reads67
-    · exact MLDSA44.Native.QROMParams.Reads.reads68
-    · exact MLDSA44.Native.QROMParams.Reads.reads457
+    · exact Generated.MLDSA44.Native.QROMParams.Reads.reads67
+    · exact Generated.MLDSA44.Native.QROMParams.Reads.reads68
+    · exact Generated.MLDSA44.Native.QROMParams.Reads.reads457
 
 /-- The emulated program at the QROM parameters has the crossing's facts. -/
 instance : Emulated.MldsaECross program where
-  expr6 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_mac_2eequal_2eshape_2eright_eq
+  macEqualRight_eq :=
+      Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_mac_2eequal_2eshape_2eright_eq
+  macEqualRightIdx_entry _ ht := RealizedProgram.IndexMap.entry_ofSegs_run_id ht
   refsOrdered := Generated.MLDSA44.Emulated.QROMParams.conditions.wellFormed.refsOrdered
-  crossPred := 275
-  crossData := by
-    rw [show (Emulated.MldsaEmbed.σ program).ref 525 = 527 from ref525]
-    shape_decide
-  cross := by
-    rw [show (Emulated.MldsaEmbed.σ program).ref 525 = 527 from ref525]
-    exact Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_mac_2eequal_body
+  macEqualLeft_ref := by decide +kernel
+  crossData := by shape_decide
+  cross := ⟨_, Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_mac_2eequal_body⟩
 
-/-- **The digit layout of `MLDSA44.Emulated.QROMParams`**: `w'`, `z + 130993`, the offset and the slack in
-two base-`4096` digits each (`577`, `578`; `579`, `580`; `584`, `585`; `586`, `587`); the offset's
-and the slack's bound `2^24`. -/
+/-- **The digit layout of `MLDSA44.Emulated.QROMParams`**: `w'`, `z + 130993`, the offset and the
+slack in digits (`signatureWDigits`, `zDigits`, `hintOffsetDigits`, `hintSlackDigits`), each in the
+digit base from the names (`signatureWBase`, `zBase`, `hintOffsetBase`, `hintSlackBase`); the
+offset's and the slack's bound `names.offsetBound`. -/
 def layout : Emulated.MldsaELayout where
-  w := ⟨4096, [577, 578]⟩
-  z := ⟨4096, [579, 580]⟩
-  offset := ⟨4096, [584, 585]⟩
-  slack := ⟨4096, [586, 587]⟩
-  offsetBound := 16777216
+  w := ⟨names.signatureWBase, names.signatureWDigits.map RealizedProgram.Id.val⟩
+  z := ⟨names.zBase, names.zDigits.map RealizedProgram.Id.val⟩
+  offset := ⟨names.hintOffsetBase, names.hintOffsetDigits.map RealizedProgram.Id.val⟩
+  slack := ⟨names.hintSlackBase, names.hintSlackDigits.map RealizedProgram.Id.val⟩
+  offsetBound := names.offsetBound
 
 /-- The emulated program at the QROM parameters has domain `A`'s facts. -/
 instance : Emulated.MldsaEAlgebra program where
+  domainA_field := by shape_decide
+  domainH_field := by shape_decide
   layout := layout
   offsetBound_lt := by decide
   lenWeight := by shape_decide
   lenSigL := by shape_decide
-  pred0 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2ew1_5fbound_body
-  pred1 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2edecompose_body
-  pred2 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2einterval_body
-  pred11 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_signature_2ew_body
-  pred12 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_norm_2ez_body
-  pred13 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2eoffset_body
-  pred14 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2eslack_body
-  pred15 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_5fweight_2eweight_body
-  pred274 := by
+  hintW1Bound_body :=
+      Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2ew1_5fbound_body
+  hintDecompose_body :=
+      Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2edecompose_body
+  hintInterval_body :=
+      Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2einterval_body
+  signatureWRange_body :=
+      Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_signature_2ew_body
+  normZ_body := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_norm_2ez_body
+  hintOffsetRange_body :=
+      Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2eoffset_body
+  hintSlackRange_body :=
+      Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_2eslack_body
+  hintWeight_body :=
+      Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_hint_5fweight_2eweight_body
+  signatureRelationSource_body := by
     obtain ⟨r, h, -⟩ := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_signature_2erelation_2esource_body
     exact ⟨r, h⟩
-  expr7 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_signature_2erelation_2eshape_2eleft_2efirst_2esecond_2efirst_2efirst_eq
-  expr8 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_signature_2erelation_2eshape_2eleft_2esecond_2efirst_2efirst_eq
-  expr0 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2einterval_2eshape_2eright_2efirst_2eshared_2esecond_2eshared_2efirst_eq
-  expr1 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2edecompose_2eshape_2eleft_2efirst_2eshared_2efirst_2efirst_2esecond_2efirst_2efirst_2efirst_2efirst_2esecond_2efirst_eq
-  expr2 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2einterval_2eshape_2eright_2efirst_2eshared_2efirst_2esecond_eq
-  expr3 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2einterval_2eshape_2eright_2efirst_2eshared_2esecond_eq
-  expr4 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2einterval_2eshape_2eright_2efirst_eq
-  expr5 := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2edecompose_2eshape_2eleft_2efirst_eq
+  challengeSupport_eq := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_signature_2erelation_2eshape_2eleft_2efirst_2esecond_2efirst_2efirst_eq
+  challengeSign_eq := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_signature_2erelation_2eshape_2eleft_2esecond_2efirst_2efirst_eq
+  useHintHS_eq := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2einterval_2eshape_2eright_2efirst_2eshared_2esecond_2eshared_2efirst_eq
+  useHintHMinusHS_eq := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2edecompose_2eshape_2eleft_2efirst_2eshared_2efirst_2efirst_2esecond_2efirst_2efirst_2efirst_2efirst_2esecond_2efirst_eq
+  useHintIsZero_eq := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2einterval_2eshape_2eright_2efirst_2eshared_2efirst_2esecond_eq
+  useHintIsTop_eq := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2einterval_2eshape_2eright_2efirst_2eshared_2esecond_eq
+  useHintEndpoint_eq := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2einterval_2eshape_2eright_2efirst_eq
+  decomposeResidual_eq := Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.expr_hint_2edecompose_2eshape_2eleft_2efirst_eq
+  constBitsBroadcastIdx_eq := by decide +kernel
+  constBroadcastIdx_eq := by decide +kernel
+  challengeSupportIdx_eq := by decide +kernel
+  challengeSignIdx_eq := by decide +kernel
+  aFixedCells_eq := Generated.MLDSA44.Emulated.QROMParams.Names.aFixedCells_eq
+  algebraPreds_eq := Generated.MLDSA44.Emulated.QROMParams.Names.algebraPreds_eq
+  fixed_nodup := aFixedCells_nodup
   inSource_A := by
     shape_decide
   lensA := by
@@ -220,8 +241,9 @@ instance : MLDSA44.MldsaHConsts (Emulated.MldsaEmbed.nat program) RealizedProgra
   inferInstanceAs (MLDSA44.MldsaHConsts nat RealizedProgram.gf256)
 
 /-- **The round errors of SampleInBall's challenges** over `GF(2^256)`: `264/2^256` and
-`295/2^256` (`MLDSA44.sampleEpsOf 256`). -/
-noncomputable def sampleEps (j : ℕ) : NNReal := MLDSA44.sampleEpsOf 256 j
+`295/2^256` at `h2c.sample.select.delta` and `h2c.sample.mem.delta` (`MLDSA44.sampleEpsOf`). -/
+noncomputable def sampleEps (j : ℕ) : NNReal :=
+  MLDSA44.sampleEpsOf names.sampleSelectDelta names.sampleMemDelta 256 j
 
 /-- **The statement holds a key's preprocessing** (`Emulated.KeyOf`). -/
 abbrev KeyOf (pk : MLDSA44.PublicKey44) (x : program.Valuation interp) : Prop :=

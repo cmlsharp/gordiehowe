@@ -5,7 +5,7 @@
 """Extraction, zero-knowledge and bit-security figures of a run_bench.sh run, in the Lean's
 conventions.
 
-Usage: eval_params.py RESULTS_DIR [--plans DIR] [--fork-join] [--json FILE]
+Usage: eval_params.py RESULTS_DIR [--profile P] [--plans DIR] [--fork-join] [--json FILE]
        eval_params.py RESULTS_DIR --lean-figures
 
 Writes the figures as JSON (default RESULTS_DIR/eval_params.json) and prints a Markdown table.
@@ -45,6 +45,17 @@ The figures (each at every query count t; the formulas of PoP/Compiled/FiguresAt
              + U (2^(-4k)/2 + 2^21/2^(8k)))                         FiguresAt.lean:170-177
          at Q = 2^20 requests, maxRounds = 20795 (PoP/Compiled/Setting.lean:52), U the opened
          positions' count sum_d N_d, the overrun 2^-256 and no completeness error.
+         The last term is U times the Lean's leaf bound at 2k-byte leaf salts
+         (SPBCS.leafBound k (2k) 2^40, Merkle/LeafHidingAdaptive.lean: sqrt(2^(8k) / 2^(8 kN)) / 2
+         + sqrt(ln |leaves| / (2 2^(8 kN))) at kN-byte salts), a statistical bound that holds
+         against any number of hash queries. At kN = k it is above 1/2 per position, so a system
+         whose leaf salts are one digest long (a V2 run under kV2LeafSaltDigests = 1)
+         has no figure of this form. For such a system the ZK entry is DESIGNED, not a Lean
+         figure: the leaf bound is replaced by a term bounded in the adversary's hash queries,
+           ZK (kN < 2k)   Q (4t/2^(4k) + Q/2^(8k) + maxRounds^2/2^(8k) + 2^-256 + U t/2^(8 kN))
+         (a query reveals a hidden leaf only at its salt), and "zk_quantum_leaf" gives the
+         same with the leaf term in the form the Lean's proof-salt term has in the QROM,
+         4 U t/2^(4 kN), as a pessimistic placeholder for quantum queries: neither is proved.
   lambda min over t >= 1 of log2(t / min(1, err(t))) (FiguresAt.lean:21-22).
   complete ε + overrun + keyCollision (BCS/ChainVerifier.lean:381-389, the error of
          BCS/Theorems.lean:205-212): ε = 0, the honest programs' completeness error
@@ -53,6 +64,24 @@ The figures (each at every query count t; the formulas of PoP/Compiled/FiguresAt
          over the rounds of the sampler's rejection probability (BCS/Chain/Transcript.lean:213)
          on the k + e + grant stream, from fsstat.json: per transcript the Chernoff bound of
          fs_budget.py summed over the measured points, the largest transcript.
+Beside these, two classical bounds that no Lean theorem states yet (each row's "designed"
+entry and the second table; the figures above are unchanged by them). Both charge a round
+error only to the table entries that can complete a round, the stream entries, and count a
+collision-type term for the others; S is the sum of the verifier's own rounds' errors as
+plan_rounds.py models the rounds (per domain its commit, test and column errors with the
+subfield term, its batches and GKR rounds summed and its combinations; then the phases), D the
+number of domains, c' the collision coefficient 2^16:
+  typed  t kappa + S + kappa + c' (t + kq)^2/2^(8k)        every profile: the verifier's stream
+         entry of round i is charged that round's error, and one more kappa covers the padding
+         stream point. No protocol change.
+  seal   t (kappa + c' t/2^(8k)) + (kq + D + 1)/2^(8k)     profiles whose proofs end with the
+         seal (plan_rounds.PROFILES' seal: v2, v2q): the bound the seal is designed for. Every
+         point the verifier evaluates is on a digest chain to the seal or to a Merkle root, so
+         a point missing from the adversary's table costs 2^(-8k), and the adversary's t
+         entries alone are charged kappa.
+With --fork-join each is also given at the series-parallel coefficient: c' + cP for typed, and
+c' + cP + D for seal (the seal's input carries D more digests).
+
 k is the digest length in bytes; the Lean's setting has a k-byte proof salt and 2k-byte Merkle
 leaf salts (PoP/Compiled/Setting.lean:153-154), which the run's hash must match.
 
@@ -142,24 +171,46 @@ def log2f(x):
 class Model:
     """The figures of one configuration: log2 kappa, kq, U, k, and the collision coefficient."""
 
-    def __init__(self, lk, kq, U, k, coeff=COLLISION):
+    def __init__(self, lk, kq, U, k, coeff=COLLISION, leaf_salt=None):
         self.lk, self.kq, self.U, self.k, self.coeff = lk, kq, U, k, coeff
+        # The Merkle leaf salts' bytes: 2k in the Lean's setting.
+        self.kN = 2 * k if leaf_salt is None else leaf_salt
 
     def rom(self, x):
         """log2 of the ROM error at t = 2^x."""
         lT = lse2(x, math.log2(self.kq))
         return lT + lse2(self.lk, math.log2(self.coeff) + lT - 8 * self.k)
 
+    def rom_typed(self, x, lS):
+        """log2 of the typed ROM error at t = 2^x, lS = log2 S (designed, not a Lean figure):
+        t kappa + S + kappa + c' (t + kq)^2 / 2^(8k)."""
+        lT = lse2(x, math.log2(self.kq))
+        return lse2(x + self.lk, lS, self.lk, math.log2(self.coeff) + 2 * lT - 8 * self.k)
+
+    def rom_sealed(self, x, D):
+        """log2 of the sealed ROM error at t = 2^x with D domains (designed, not a Lean
+        figure): t (kappa + c' t / 2^(8k)) + (kq + D + 1) / 2^(8k)."""
+        return lse2(x + lse2(self.lk, math.log2(self.coeff) + x - 8 * self.k),
+                    math.log2(self.kq + D + 1) - 8 * self.k)
+
     def qrom(self, x):
         lT = lse2(x, math.log2(self.kq))
         return lse2(9 - 4 * self.k,
                     math.log2(6) + 2 * lT + lse2(self.lk, math.log2(self.coeff) + lT - 8 * self.k))
 
-    def zk(self, x, Q=Q_REQ):
+    def zk(self, x, Q=Q_REQ, quantum_leaf=False):
+        """log2 of the zero-knowledge error at t = 2^x: the Lean's with 2k-byte leaf salts,
+        and the designed one (module docstring) with shorter ones, its leaf term U t / 2^(8 kN)
+        or, with QUANTUM_LEAF, 4 U t / 2^(4 kN)."""
         lQ = math.log2(Q)
-        c = lse2(2 * math.log2(MAX_ROUNDS) - 8 * self.k, math.log2(OVERRUN),
-                 math.log2(self.U) + lse2(-4 * self.k - 1, 21 - 8 * self.k))
-        return lQ + lse2(2 + x - 4 * self.k, lQ - 8 * self.k, c)
+        c = lse2(2 * math.log2(MAX_ROUNDS) - 8 * self.k, math.log2(OVERRUN))
+        if self.kN >= 2 * self.k:
+            leaf = math.log2(self.U) + lse2(-4 * self.k - 1, 21 - 8 * self.k)
+        elif quantum_leaf:
+            leaf = 2 + math.log2(self.U) + x - 4 * self.kN
+        else:
+            leaf = math.log2(self.U) + x - 8 * self.kN
+        return lQ + lse2(2 + x - 4 * self.k, lQ - 8 * self.k, c, leaf)
 
 
 def bit_security(lerr):
@@ -201,6 +252,56 @@ def figures(model):
     for name, fn in (("rom", model.rom), ("qrom", model.qrom), ("zk", model.zk)):
         lam, x = bit_security(fn)
         out[name] = {"lambda": round(lam, 4), "log2_t": round(x, 3)}
+    if model.kN < 2 * model.k:
+        # Leaf salts shorter than the Lean's: the ZK entry is the designed one, and a second
+        # entry has the leaf term in the quantum-query form (module docstring).
+        lam, x = bit_security(lambda y: model.zk(y, quantum_leaf=True))
+        out["zk"]["designed"] = True
+        out["zk_quantum_leaf"] = {"lambda": round(lam, 4), "log2_t": round(x, 3),
+                                  "designed": True}
+    return out
+
+
+def verifier_round_sum(errs, ligero):
+    """S, the sum of the verifier's own rounds' errors as plan_rounds.case_errors models the
+    rounds: per domain its commit, test and column errors and the subfield term, and its
+    interactive part's errors (its batches, its GKR rounds summed, its combinations); then the
+    phases. Exact."""
+    S = Fraction(0)
+    for name, dom in errs["domains"].items():
+        lg = ligero[name]
+        S += sum(Fraction(lg[key]) for key in ("commit", "test", "column", "subfield"))
+        S += sum(Fraction(v) for v in dom["ip"].values())
+    for v in errs["phases"].values():
+        S += Fraction(v)
+    return S
+
+
+DESIGNED_NOTE = ("classical bounds no Lean theorem states yet: typed = t kappa + S + kappa + "
+                 "c' (t + kq)^2 / 2^(8k); seal = t (kappa + c' t / 2^(8k)) + (kq + D + 1) / 2^(8k), "
+                 "the bound the seal is designed for")
+
+
+def designed(lk, kq, U, k, S, D, seal, cP=None):
+    """The designed classical figures of one system (module docstring): the typed bound, and for
+    a sealed profile the seal's; with cP (--fork-join) each also at the series-parallel
+    coefficient."""
+    lS = log2f(S)
+
+    def fig(fn):
+        lam, x = bit_security(fn)
+        return {"lambda": round(lam, 4), "log2_t": round(x, 3)}
+    m = Model(lk, kq, U, k)
+    out = {"status": DESIGNED_NOTE, "S_bits": round(-lS, 4),
+           "S_over_kappa": round(2.0 ** (lS - lk), 4), "domains": D, "seal": seal,
+           "seal_term_log2": round(math.log2(kq + D + 1) - 8 * k, 3) if seal else None,
+           "typed_rom": fig(lambda x: m.rom_typed(x, lS)),
+           "sealed_rom": fig(lambda x: m.rom_sealed(x, D)) if seal else None}
+    if cP is not None:
+        mt = Model(lk, kq, U, k, COLLISION + cP)
+        ms = Model(lk, kq, U, k, COLLISION + cP + D)
+        out["fork_join"] = {"typed_rom": fig(lambda x: mt.rom_typed(x, lS)),
+                            "sealed_rom": fig(lambda x: ms.rom_sealed(x, D)) if seal else None}
     return out
 
 
@@ -235,15 +336,18 @@ def field_size(fd, plan_dom):
     return 2 ** (8 * fd["bytes"] - 1)
 
 
-def check_hash(case, h):
+def check_hash(case, h, profile=None):
     k = h["digest_bytes"]
-    # PoP/Compiled/Setting.lean:153-154: proof salt k bytes, Merkle leaf salts 2k bytes.
-    if h["proof_salt_bytes"] != k or h["leaf_salt_bytes"] != 2 * k:
+    # PoP/Compiled/Setting.lean:153-154: proof salt k bytes, Merkle leaf salts 2k bytes. A
+    # profile whose leaf salts may be one digest (plan_rounds.PROFILES' leaf_salt_digests: the
+    # V2 parameters) is outside that setting at k bytes; its ZK entry is then the designed one.
+    digests = pr.profile_spec(profile)["leaf_salt_digests"] if profile is not None else (2,)
+    if h["proof_salt_bytes"] != k or h["leaf_salt_bytes"] not in [d * k for d in digests]:
         raise SystemExit(f"{case}: hash {h} is not the Lean's setting (salt k, leaf salt 2k bytes)")
     return h
 
 
-def hash_of(case, halves, hashes):
+def hash_of(case, halves, hashes, profile=None):
     hs = {json.dumps(e["hash"], sort_keys=True) for e in halves.values()}
     if len(hs) != 1:
         raise SystemExit(f"{case}: its domains record different hashes")
@@ -251,13 +355,14 @@ def hash_of(case, halves, hashes):
     rec = [s["hash"] for s in hashes.get("systems", []) if s.get("case") == case]
     if rec and any(r != h for r in rec):
         raise SystemExit(f"{case}: params.json and hashes.json record different hashes")
-    return check_hash(case, h)
+    return check_hash(case, h, profile)
 
 
 def target_of(profile):
-    """The per-round target of a profile (screen_run.py): 236 at the QROM parameters (profile
-    wide), else 113.5."""
-    return sr.DEFAULT_TARGETS.get(profile, sr.DEFAULT_TARGETS["narrow"])["default"]
+    """The per-round target of a profile (plan_rounds.PROFILES; a variant's, narrow-fp128, is its
+    base's): 236 at the QROM parameters (wide) and at the post-quantum V2 parameters (v2q),
+    113.5 at the ROM parameters (narrow) and at the V2 parameters (v2)."""
+    return pr.profile_spec(profile)["target"]
 
 
 def log_systems(results, hashes):
@@ -280,7 +385,7 @@ def log_systems(results, hashes):
         hs = {json.dumps(x["hash"], sort_keys=True) for x in rec}
         if len(hs) != 1:
             raise SystemExit(f"{config}: hashes.json gives {len(hs)} hashes")
-        return check_hash(config, json.loads(hs.pop()))
+        return check_hash(config, json.loads(hs.pop()), prof)
 
     def ldt_reps(line, config):
         # The plan lines carry no ldt_reps; rebuild it from the tableau's rows
@@ -491,7 +596,7 @@ def evaluate_case(case, halves, plan, prog, fork_join, screen_row=None, report_A
         "challenge_bits": {c: bits(v) for c, v in errs["terms"].items() if v},
         "kappa": {"lean": worst(errs["lean"]), "round_max": worst(errs["rounds"])},
         "completeness": completeness(n, k, fs),
-        **figures(Model(lk, kq, U, k)),
+        **figures(Model(lk, kq, U, k, leaf_salt=h0["hash"]["leaf_salt_bytes"])),
     }
     if screen_row is not None:
         row["kappa"]["screen_ligero_max"] = {"bits": round(screen_row["bits"], 4),
@@ -500,19 +605,19 @@ def evaluate_case(case, halves, plan, prog, fork_join, screen_row=None, report_A
         cP = max(nb)
         fj = figures(Model(lk, kq, U, k, COLLISION + cP))
         row["fork_join"] = {"cP": cP, "kq": kq, "rom": fj["rom"], "qrom": fj["qrom"]}
+    # The designed classical bounds (module docstring), beside the figures above.
+    seal = pr.profile_spec(h0.get("profile") or plan_profile(plan))["seal"]
+    row["designed"] = designed(lk, kq, U, k, verifier_round_sum(errs, ligero), len(halves),
+                               seal, max(nb) if fork_join else None)
     return row
 
 
 def plan_profile(plan):
     """The profile a plan's config ends with (<config>-<profile>)."""
-    cfg = plan["head"]["config"]
-    for prof in ("narrow-fp128", "narrow", "wide"):
-        if cfg.endswith("-" + prof):
-            return prof
-    return None
+    return pr.config_profile(plan["head"]["config"])
 
 
-def evaluate(results, plans_dir=None, fork_join=False):
+def evaluate(results, plans_dir=None, fork_join=False, expect_profile=None):
     profile, commit = read_manifest(results / "manifest.txt")
     params = json.loads((results / "params.json").read_text())
     hashes = json.loads((results / "hashes.json").read_text())
@@ -520,6 +625,8 @@ def evaluate(results, plans_dir=None, fork_join=False):
     if profile is not None and profile != screen["profile"]:
         raise SystemExit(f"manifest profile {profile}, soundness.json {screen['profile']}")
     profile = screen["profile"]
+    if expect_profile is not None and profile != expect_profile:
+        raise SystemExit(f"the run's field profile is {profile}, not {expect_profile}")
     if plans_dir is None:
         plans_dir = results / "lean"
     plans = pr.load_plans(plans_dir)
@@ -532,8 +639,9 @@ def evaluate(results, plans_dir=None, fork_join=False):
     rows, skipped = [], {}
     for case in sorted(by_case):
         halves = by_case[case]
-        hash_of(case, halves, hashes)
-        found = pr.find_plan(plans, f"{next(iter(halves.values()))['config']}-{profile}", halves)
+        hash_of(case, halves, hashes, profile)
+        found = pr.find_plan(plans, pr.plan_config(next(iter(halves.values()))['config'], profile),
+                             halves)
         if isinstance(found, str):
             skipped[case] = found
             continue
@@ -543,7 +651,7 @@ def evaluate(results, plans_dir=None, fork_join=False):
         row["source"] = "params.json"
         rows.append(row)
     for key, prof, recs, AB in log_systems(results, hashes):
-        found = pr.find_plan(plans, f"{key}-{prof}", recs)
+        found = pr.find_plan(plans, pr.plan_config(key, prof), recs)
         if isinstance(found, str):
             skipped[f"{key} ({prof})"] = found
             continue
@@ -559,7 +667,7 @@ def evaluate(results, plans_dir=None, fork_join=False):
         plans_name = str(plans_dir)
     return {"profile": profile, "commit": commit, "plans": plans_name,
             "fsstat": "fsstat.json" if fsstat else None,
-            "headline_model": "rom" if profile == "narrow" else "qrom",
+            "headline_model": pr.profile_spec(profile)["model"],
             "requests": Q_REQ, "fork_join": fork_join, "cases": rows, "skipped": skipped,
             "lean_figures": lean_figures()}
 
@@ -594,10 +702,52 @@ def markdown(out):
         lines += ["", "Not evaluated:"]
         lines += [f"- {c}: {why}" for c, why in out["skipped"].items()]
     lines.append("")
+    if any("designed" in r for r in out["cases"]):
+        lines += designed_markdown(out)
     return "\n".join(lines)
 
 
+def designed_markdown(out):
+    """The second table: the designed classical bounds, labelled as not proved in Lean."""
+    fj = out["fork_join"]
+    lines = ["## Designed classical bounds (not proved in Lean)", "",
+             "Extraction in the ROM under two bounds no Lean theorem states yet, beside the "
+             "table above, whose figures they do not change. typed: t kappa + S + kappa + "
+             "c' (t + kq)^2 / 2^(8k), S the sum of the verifier's own rounds' errors; no protocol "
+             "change. seal: t (kappa + c' t / 2^(8k)) + (kq + D + 1) / 2^(8k), the bound the seal "
+             "is designed for, for the profiles whose proofs end with the seal. lambda as "
+             "above." + (" The fork-join columns take c' + cP (typed) and c' + cP + D (seal)."
+                         if fj else ""), ""]
+    head = "| System | S | S / kappa | D | lambda ROM typed | lambda ROM seal |"
+    if fj:
+        head += " typed fork-join | seal fork-join |"
+    lines += [head, "|" + "---|" * (head.count("|") - 1)]
+
+    def lam(f):
+        return f"{f['lambda']:.2f}" if f is not None else "no seal"
+    for r in out["cases"]:
+        d = r.get("designed")
+        if d is None:
+            continue
+        name = r["case"] + (f" ({r['profile']})" if r.get("profile") not in (None, out["profile"])
+                            else "")
+        cells = [name, f"2^-{d['S_bits']:.3f}", f"{d['S_over_kappa']:.2f}", str(d["domains"]),
+                 lam(d["typed_rom"]), lam(d["sealed_rom"])]
+        if fj:
+            cells += [lam(d["fork_join"]["typed_rom"]), lam(d["fork_join"]["sealed_rom"])]
+        lines.append("| " + " | ".join(cells) + " |")
+    lines.append("")
+    return lines
+
+
 def main(argv):
+    if len(argv) == 4 and argv[0] == "--zk":
+        # The zero-knowledge entries of a system with K-byte digests, U opened positions and
+        # the given leaf salts, with no run.
+        k, U, salt = (int(a) for a in argv[1:])
+        f = figures(Model(-8.0 * k, 1, U, k, leaf_salt=salt))
+        print(json.dumps({key: f[key] for key in f if key.startswith("zk")}))
+        return
     if not argv or argv[0].startswith("-"):
         raise SystemExit(__doc__)
     results = Path(argv[0])
@@ -606,9 +756,13 @@ def main(argv):
         print(json.dumps(lean_figures(), indent=1))
         return
     plans_dir, fork_join, json_out = None, False, results / "eval_params.json"
+    profile = None
     while args:
         a = args.pop(0)
-        if a == "--plans" and args:
+        if a == "--profile" and args:
+            profile = args.pop(0)
+            pr.profile_spec(profile)
+        elif a == "--plans" and args:
             plans_dir = Path(args.pop(0))
         elif a == "--fork-join":
             fork_join = True
@@ -616,7 +770,7 @@ def main(argv):
             json_out = Path(args.pop(0))
         else:
             raise SystemExit(__doc__)
-    out = evaluate(results, plans_dir, fork_join)
+    out = evaluate(results, plans_dir, fork_join, profile)
     json_out.write_text(json.dumps(out, indent=1) + "\n")
     print(markdown(out))
 

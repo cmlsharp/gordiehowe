@@ -8,7 +8,12 @@
 // offsets, with validFrom <= now <= validUntil; and that each requested
 // attribute's item hashes to the digest its window holds and carries the
 // public identifier and value. Unlike v7, every window byte lies inside
-// the message and the windows are pairwise disjoint.
+// the message and the windows are pairwise disjoint. With a context
+// (MdocContext: the presentation's document type and namespace, the V2
+// parameter sets' relation) the MSO also holds the docType entry with the
+// public document type, and each attribute's digest is an entry of the map
+// under the key equal to the public namespace in the valueDigests map
+// (mdoc_digest_walk.h).
 //
 // mdoc_hash_inputs reads the statement and mdoc_hash_domain declares the
 // relation, returning e and the device key (dpkx, dpky) as bits, bit
@@ -21,6 +26,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -28,6 +34,7 @@
 
 #include "circuits/mdoc/mdoc_constants.h"
 #include "gordiehowe/ct.h"
+#include "gordiehowe/examples/mdoc/mdoc_digest_walk.h"
 #include "gordiehowe/expr.h"
 #include "gordiehowe/lib/arith.h"
 #include "gordiehowe/lib/keccak.h"
@@ -155,6 +162,78 @@ auto mdoc_hash_inputs(D &H, const St &st) {
     in.attributes.push_back(at);
   }
   return in;
+}
+
+// The docType entry's key, "docType" as CBOR text.
+inline const std::vector<uint8_t> &doc_type_key() {
+  static const std::vector<uint8_t> v = {0x67, 0x64, 0x6F, 0x63,
+                                         0x54, 0x79, 0x70, 0x65};
+  return v;
+}
+// The CBOR header of a text of LEN bytes (LEN below 2^16).
+inline std::vector<uint8_t> cbor_text_header(size_t len) {
+  if (len >= 65536) fail("cbor_text_header: the length");
+  if (len < 24) return {uint8_t(0x60 + len)};
+  if (len < 256) return {0x78, uint8_t(len)};
+  return {0x79, uint8_t(len >> 8), uint8_t(len)};
+}
+
+// The presentation's context, a record member of a Statement
+// (relation.h): the document type and the namespace of the requested
+// attributes, each the text's bytes, its length fixed per relation by the
+// shape value. A relation whose shape gives a text no byte has no check on
+// it (the published parameter sets' relation: both empty).
+template <template <class> class F>
+struct MdocContext {
+  F<std::vector<uint8_t>> doc_type;
+  F<std::vector<uint8_t>> name_space;
+};
+// The context's statement values in domain H: Bit [8 * length] each, or
+// none for an empty text.
+template <class F>
+struct MdocContextInputs {
+  std::optional<Ref<F, Bit, Public>> doc_type, name_space;
+  // The steps of the walk that binds the digests to the namespace.
+  size_t walk_steps = 0;
+};
+// Domain H's context values, read from the member ctx of the statement
+// ST, with a walk of WALK_STEPS steps. An empty text is not read.
+template <class St, class D>
+auto mdoc_context_inputs(D &H, const St &st, size_t walk_steps) {
+  using F = std::decay_t<decltype(H.field())>;
+  MdocContextInputs<F> in;
+  in.walk_steps = walk_steps;
+  if (st.ctx.doc_type.dims()[0] != 0)
+    in.doc_type = st.ctx.doc_type.bits(H).flat();
+  if (st.ctx.name_space.dims()[0] != 0)
+    in.name_space = st.ctx.name_space.bits(H).flat();
+  return in;
+}
+// What a presentation relation checks beyond v7's relation: the context's
+// texts, of DOC_TYPE and NAME_SPACE bytes (one window per text that is not
+// empty), and, on the prover's input, the range [1, n - 1] of each
+// signature's r and s (SIGNATURE_RANGE; mdoc_builders.h's
+// signature_in_range).
+struct MdocChecks {
+  size_t doc_type = 0, name_space = 0;
+  bool signature_range = false;
+  // The steps of the walk that binds each digest to the namespace
+  // (mdoc_digest_walk.h), with a namespace: the relation's bound on the
+  // items between the valueDigests key and the last disclosed digest.
+  size_t walk_steps = 0;
+  size_t windows() const { return (doc_type != 0) + (name_space != 0); }
+};
+// The walk's steps by default: 1 for the outer map, 2 or 3 per namespace
+// up to the target and one per digest entry before the last disclosed one
+// (the largest test vectors hold 50 digests).
+constexpr size_t kWalkSteps = 96;
+// The checks of a context of texts of DOC_TYPE and NAME_SPACE bytes.
+inline MdocChecks context_checks(size_t doc_type, size_t name_space) {
+  MdocChecks c;
+  c.doc_type = doc_type;
+  c.name_space = name_space;
+  c.walk_steps = name_space != 0 ? kWalkSteps : 0;
+  return c;
 }
 
 namespace mdoc_internal {
@@ -413,15 +492,29 @@ struct MdocHashDomain {
   Ref<F, Bit, Committed> mso;
   // Bit [kItemBytes * 8] and Bit [kSaltedBits] per attribute
   std::vector<Ref<F, Bit, Committed>> items, salted;
+  // The walk's cells, with a namespace in the context.
+  std::optional<digest_walk::Walk<F>> walk;
 };
 
 // In domain H of system CS, v7 mdoc's hash circuit for the statement
 // values IN (mdoc_hash_inputs) and the members of the witness W. The
 // buffer is kCose1Prefix || W's MSO, its length (W's MSO length, a shape
 // value, plus kPrefixBytes) a whole number of SHA-256 blocks.
+//
+// With a context CTX (mdoc_context_inputs) the MSO also holds, after the
+// attributes' windows and disjoint from every other window:
+//   the document type's entry: "docType" as CBOR text, the CBOR text
+//   header of the statement's document type and its bytes, at a private
+//   offset (W's offset kFixedWindows + n);
+//   the namespace's text: the statement's namespace's bytes, at a private
+//   offset (the next), which the walk (mdoc_digest_walk.h) shows to be the
+//   text of a key of the valueDigests map, each attribute's digest window
+//   being the value of an entry of that key's map.
+// A text's length is the relation's (a shape value), so its header is a
+// constant. An empty CTX adds nothing: v7's relation.
 template <class W, class Sys, class DH, class F>
 auto mdoc_hash_domain(Sys &cs, DH &H, const MdocHashInputs<F> &in,
-                    const W &w) {
+                    const W &w, const MdocContextInputs<F> &ctx = {}) {
   using D = std::decay_t<decltype(H)>;
   if (in.attributes.empty()) fail("mdoc_hash_domain: no attribute");
 
@@ -476,18 +569,52 @@ auto mdoc_hash_domain(Sys &cs, DH &H, const MdocHashInputs<F> &in,
                       lib::windows::window_part(dpkx),
                       lib::windows::window_part<F>(dpky_key()),
                       lib::windows::window_part(dpky)}});
+  digest_walk::WalkWindows walked;
+  walked.value_digests = windows.size();
   windows.push_back({{lib::windows::window_part<F>(value_digests_key())}});
-  for (const auto &d : it.digests)
+  for (const auto &d : it.digests) {
+    walked.digests.push_back(windows.size());
     windows.push_back({{lib::windows::window_part<F>(digest_key()),
                         lib::windows::window_part(d)}});
-  lib::windows::match_windows(ws, H, "match", text, offsets, windows);
+  }
+  // The context's windows. The document type's: a constant key and
+  // header, then the statement's bytes.
+  if (ctx.doc_type) {
+    std::vector<uint8_t> key = doc_type_key();
+    const auto header = cbor_text_header(ctx.doc_type->size() / 8);
+    key.insert(key.end(), header.begin(), header.end());
+    windows.push_back({{lib::windows::window_part<F>(key),
+                        lib::windows::window_part(*ctx.doc_type)}});
+  }
+  // The namespace's: the statement's bytes, the text of a key of the
+  // valueDigests map whose head the walk reads, and the walk from the
+  // valueDigests key to each digest's entry in that key's map, its steps
+  // probes of the window match.
+  std::optional<digest_walk::Walk<F>> walk;
+  if (ctx.name_space) {
+    walked.name_space = windows.size();
+    walked.ns_len = ctx.name_space->size() / 8;
+    windows.push_back({{lib::windows::window_part(*ctx.name_space)}});
+    std::vector<size_t> lens;
+    for (const auto &win : windows) lens.push_back(win.length());
+    walk = digest_walk::walk_cells(ws, H, "walk", text, offsets, lens,
+                                   walked, ctx.walk_steps);
+    const auto probes = walk->probes();
+    const auto match = lib::windows::match_windows_at(
+        ws, H, "match", text, offsets, windows, &probes);
+    digest_walk::assert_walk(ws, H, "walk", *walk, match, walked);
+  } else {
+    lib::windows::match_windows(ws, H, "match", text, offsets, windows);
+  }
 
   // validFrom <= now <= validUntil (Memcmp::leq, as v7).
   mdoc_validity(H, from, until, in.now);
 
   // 3: each item against its requested attribute (v7's assert_attribute).
   mdoc_attribute_checks(H, it.items, it.salted, in.attributes);
-  return MdocHashDomain<D, F>{H, e, dpkx, dpky, mso, it.items, it.salted};
+  return MdocHashDomain<D, F>{H,        e,         dpkx, dpky,
+                              mso,      it.items,  it.salted,
+                              walk};
 }
 
 // Domain H's members of a statement and a witness of N_ATTR attributes in
@@ -499,9 +626,16 @@ void shape_hash_statement(St &st, size_t n_attr) {
   st.attr.id_len.resize(n_attr);
   st.attr.value_len.resize(n_attr);
 }
+// The context's texts of a statement, of CHECKS's lengths.
+template <class St>
+void shape_context(St &st, const MdocChecks &checks) {
+  st.ctx.doc_type.resize(checks.doc_type);
+  st.ctx.name_space.resize(checks.name_space);
+}
+// EXTRA_WINDOWS: the context's windows (MdocChecks::windows).
 template <class W>
-void shape_hash_witness(W &w, size_t n_attr) {
-  w.offsets.resize(kFixedWindows + n_attr);
+void shape_hash_witness(W &w, size_t n_attr, size_t extra_windows = 0) {
+  w.offsets.resize(kFixedWindows + n_attr + extra_windows);
   w.items.resize(n_attr);
   w.item_lengths.resize(n_attr);
   w.salted.resize(n_attr);

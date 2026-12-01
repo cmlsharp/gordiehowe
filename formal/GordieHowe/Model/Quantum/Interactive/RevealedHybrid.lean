@@ -351,7 +351,7 @@ variable [DecidablePred (· ∈ B)]
 
 /-- **The tape map of hybrid step `e`**: the tape `((H, (Z, ω)), (g, z))` gives the oracle
 `mixB H g` and the fresh values `Z` with `z` at `e`. -/
-noncomputable def hybTape {e : ℕ} (he : e < C₀.Q)
+def hybTape {e : ℕ} (he : e < C₀.Q)
     (p : ((X → Y) × P.HCoins) × ((X → Y₁) × (X → Y₁))) : (X → Y) × P.HCoins :=
   (mixB sp B p.1.1 p.2.1, (Function.update p.1.2.1 ⟨e, he⟩ p.2.2, p.1.2.2))
 

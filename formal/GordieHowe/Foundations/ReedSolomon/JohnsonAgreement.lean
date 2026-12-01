@@ -57,6 +57,12 @@ degree `< C.k`, and its agreement set is exactly the common agreement set of `(P
 abbrev LineCertificate (C : RSCode F N) (A : ℕ) (B : ℝ) : Prop :=
   ReedSolomon.LineExactAgreementBound (domain C) C.k A B
 
+/-- **A line certificate above the block length holds with no exceptional challenge**: no
+polynomial agrees with a word on more than `N` columns. -/
+theorem lineCertificate_of_lt (C : RSCode F N) {A : ℕ} (hA : N < A) : LineCertificate C A 0 :=
+  fun _ _ => ⟨∅, by simp, fun _ _ _ _ h => absurd h (not_le.2 (lt_of_le_of_lt
+    ((Finset.card_le_univ _).trans_eq (Fintype.card_fin N)) hA))⟩
+
 /-- Every row of `U` agrees with its polynomial in `fs`, of degree `< C.k`, on every column of
 `D`. -/
 structure RowsAgreeOn (C : RSCode F N) (U : Matrix F R N) (D : Finset (Fin N))

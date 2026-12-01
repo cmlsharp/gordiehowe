@@ -6,10 +6,15 @@
 // GordieHowe.Generated.<lean_name>.Program.
 //
 // Definitions for the index maps, the constants' runs and entries, the
-// circuits' aliases, the predicates and the circuits; the values are written
+// predicates and the circuits; the values are written
 // inline in the program's list. Every distinct index map is
 // one definition idx<k>, written as runs and repetitions (IndexMap.ofSegs).
 // A field element is a natural; a negative integer is Int.negSucc.
+//
+// Every field of every record is written, also at the value the Lean
+// structure defaults it to, but the fields of description_fields() that
+// keep a default (each with its rule). The module states the description
+// format (plan_export.h's lean_format_line) after its imports.
 //
 // Certificate printers (data aligned with the program's lists) write their
 // lists with aligned_list: entry i is a fact about element i.
@@ -319,6 +324,10 @@ class Printer {
           return ".chal " + num(r.id);
         case ir::Read::kLate:
           return ".late " + num(r.id);
+        case ir::Read::kRange:
+          return ".range " + num(r.id);
+        case ir::Read::kRangePad:
+          return ".rangePad " + num(r.id);
         default:
           return ".pad " + num(r.id);
       }
@@ -351,14 +360,56 @@ class Printer {
         return "(.gkr " + num(t.id) + ")";
     }
   }
+  // A MAC's realization record (Lean `MacRealization`), on one line, every
+  // field written: the MAC field, the key, its form (`keys := .powers` or
+  // `.independent`), the tag, the H predicate (`some P` when the MAC has an
+  // affine predicate <mac>.H, `none` when the compiler's own circuit states
+  // the H half), the chunks and their width, and the tail: `.hosted {
+  // blind, accumulators }` (x's domain hosts the MAC), `.twoTail { blindX,
+  // blind, accumulators }` (no domain hosts it: a blind per operand's
+  // field) or `.modular { accMax, weights, taps, cells, quotient, carries,
+  // rows }` (the weights' value and the reduction taps are those of the
+  // rows' convolution).
+  static std::string mac_realization(const ir::MacRealization &m) {
+    std::string tail;
+    if (m.modular) {
+      const ir::MacRealization::ModularTail &t = *m.modular;
+      tail = ".modular { accMax := " + t.acc_max + ", weights := " +
+             num(t.weights) + ", taps := " +
+             list_of(t.taps, [](size_t x) { return num(x); }) + ", cells := " +
+             num(t.cells) + ", quotient := " + num(t.message) + ", carries := " +
+             num(t.carries) + ", rows := " + num(t.rows) + " }";
+    } else if (m.blind_x == kNone) {
+      tail = ".hosted { blind := " + num(m.blind) + ", accumulators := " +
+             ids(m.accumulators) + " }";
+    } else {
+      tail = ".twoTail { blindX := " + num(m.blind_x) + ", blind := " +
+             num(m.blind) + ", accumulators := " + ids(m.accumulators) + " }";
+    }
+    return "{ macField := " + num(m.mac_field) + ", key := " + num(m.key) +
+           ", keys := " + (m.independent ? ".independent" : ".powers") +
+           ", tag := " + num(m.tag) + ", hPredicate := " +
+           (m.h_predicate == kNone ? std::string("none") : "some " + num(m.h_predicate)) +
+           ", chunks := " + num(m.chunks) + ", width := " + num(m.width) +
+           ", tail := " + tail + " }";
+  }
   static std::string real(const ir::RealRef &r) {
     switch (r.kind) {
+      // The redraw is always written: `none` for a first copy (the table's
+      // own challenge), `(some j)` for a second draw's sum and weights,
+      // which name the redraw's challenge (RealRef::redraw).
       case ir::RealRef::kLogup:
-        return "(.logup " + num(r.a) + " " + num(r.b) + ")";
+        return "(.logup " + num(r.a) + " " + num(r.b) +
+               (r.redraw == kNone ? std::string(" none")
+                                  : " (some " + num(r.redraw) + ")") +
+               ")";
       case ir::RealRef::kMacH:
         return "(.macH " + num(r.a) + ")";
       case ir::RealRef::kWeights:
-        return "(.weights " + num(r.a) + ")";
+        return "(.weights " + num(r.a) +
+               (r.redraw == kNone ? std::string(" none")
+                                  : " (some " + num(r.redraw) + ")") +
+               ")";
       default:
         return "(.unmodeled " + num(r.a) + ")";
     }
@@ -405,14 +456,20 @@ class Printer {
         k = ".bits " + num(v.ref) + " idx" + num(v.select);
         break;
       case K::kPadCopy:
-        k = ".padCopy " + num(v.ref) + " \"polynomialBits\"";
+        k = ".padCopy " + num(v.ref) +
+            (v.modular_bits ? " .modularBits" : " .polynomialBits");
         break;
       case K::kMessage:
         k = ".message " + num(v.ref);
         break;
+      case K::kRangeMessage:
+        k = ".rangeMessage " + num(v.ref);
+        break;
     }
+    // A value of a field no domain commits names the field beside the
+    // domain 0 (the record's `domain` has no default).
     const std::string where = v.domain == kNone
-                                  ? "field := some " + num(v.field)
+                                  ? "domain := 0, field := some " + num(v.field)
                                   : "domain := " + num(v.domain);
     const std::string type = v.type == ir::VType::kBit   ? ".bit"
                              : v.type == ir::VType::kSub ? ".sub " + str(v.sub)
@@ -456,11 +513,6 @@ class Printer {
     for (size_t i = 0; i < m.digits.size(); ++i)
       digits += (i ? ", " : "") + expr(m.digits[i]);
     digits += "]";
-    std::string bounds = "[";
-    for (size_t i = 0; i < m.bounds.size(); ++i)
-      bounds += (i ? ", (" : "(") + m.bounds[i][0] + ", " + m.bounds[i][1] +
-                ", " + m.bounds[i][2] + ")";
-    bounds += "]";
     std::string grouped = "none";
     if (m.grouped) {
       const ir::GroupedMod &g = *m.grouped;
@@ -482,8 +534,7 @@ class Printer {
            (m.quotient == kNone ? std::string("none")
                                 : "some (" + expr(m.quotient) + ")") +
            ", digits := " + digits + ", radix := " + m.radix +
-           ", ranges := " + ids(m.ranges) + ", bounds := " + bounds +
-           ", grouped := " + grouped;
+           ", ranges := " + ids(m.ranges) + ", grouped := " + grouped;
     if (m.target) out += ", target := some " + target(*m.target);
     if (!m.span.empty()) out += ", span := some " + m.span;
     return out + " }";
@@ -491,7 +542,10 @@ class Printer {
 
   // The text of a cross-field equality's kind (Lean `CrossKind`): the
   // default, width 1.
-  static std::string cross_kind(const ir::Predicate &) { return "{}"; }
+  // What a cross-field equal states (Lean `CrossKind`): the same bits.
+  static std::string cross_kind(const ir::Predicate &q) {
+    return "{ width := " + num(q.width) + " }";
+  }
 
   std::string body(const ir::Predicate &q) {
     if (!q.unmodeled.empty())
@@ -514,13 +568,11 @@ class Printer {
           for (size_t i = 0; i < l.needles.size(); ++i)
             nd += (i ? ", " : "") + expr(l.needles[i]);
           nd += "]";
-          // The schema's scale is 0: no realization scales its needle.
           real = "(.lookup { table := " + num(l.table) + ", group := " +
                  num(l.group) + ", kind := ." + kinds[int(l.kind)] +
                  ", digits := " + num(l.digits) + ", base := " + l.base +
                  ", digitValues := " + ids(l.digit_values) + ", second := " +
-                 ids(l.second) + ", needles := " + nd + ", honest := " +
-                 l.honest + ", max := " + l.max + ", scale := 0, shift := 0 })";
+                 ids(l.second) + ", needles := " + nd + " })";
         }
         const std::string set = q.set != kNone
                                     ? "(.expr (" + expr(q.set) + "))"
@@ -530,23 +582,18 @@ class Printer {
       case ir::Predicate::kMod:
         return ".mod " + d + " " + q.q + " " + paren(expr(q.lhs)) + " " +
                paren(expr(q.rhs)) + " " + mod_real(q.mod);
-      case ir::Predicate::kCross: {
-        const ir::MacRealization &m = q.mac;
-        return ".cross " + d + " " + paren(expr(q.lhs)) + " " + num(q.dy) + " " +
-               paren(expr(q.rhs)) + " " + cross_kind(q) + " { macField := " + num(m.mac_field) +
-               ", key := " + num(m.key) +
-               (m.blind_x == kNone ? std::string()
-                                   : ", blindX := some " + num(m.blind_x)) +
-               ", blind := some " + num(m.blind) + ", tag := " + num(m.tag) +
-               ", hPredicate := " +
-               (m.h_predicate == kNone ? std::string("none")
-                                       : "some " + num(m.h_predicate)) +
-               ", chunks := " + num(m.chunks) + ", width := " + num(m.width) +
-               ", accumulators := " + ids(m.accumulators) +
-               ", quotientDigits := " + ids(m.quotient_digits) + " }";
-      }
+      case ir::Predicate::kCross:
+        return ".cross " + cross(q);
     }
     return "";
+  }
+
+  // A cross-field equal's record (Lean `CrossPred`): the operands with
+  // their domains, the kind and the MAC's realization.
+  std::string cross(const ir::Predicate &q) {
+    return "{ dx := " + num(q.domain) + ", x := " + expr(q.lhs) + ", dy := " +
+           num(q.dy) + ", y := " + expr(q.rhs) + ", kind := " + cross_kind(q) +
+           ", real := " + mac_realization(q.mac) + " }";
   }
 
   std::string predicate(const ir::Predicate &q) {
@@ -569,9 +616,8 @@ class Printer {
       for (const auto &m : x.members)
         ms += (ms.empty() ? "(" : ", (") + num(m[0]) + ", " + num(m[1]) + ", " +
               num(m[2]) + ", " + num(m[3]) + ")";
-      g += (k ? ", " : "") + std::string("{ capacity := ") + num(x.capacity) +
-           ", staticMult := " + opt(x.static_mult) + ", lateMult := " +
-           opt(x.late_mult) + ", merged := " + (x.merged ? "true" : "false") +
+      g += (k ? ", " : "") + std::string("{ staticMult := ") +
+           opt(x.static_mult) + ", lateMult := " + opt(x.late_mult) +
            ", members := [" + ms + "] }";
     }
     const std::string rows = t.rows_expr != kNone
@@ -602,8 +648,10 @@ class Printer {
            ", sampler := " + sampler(c) + ", role := " + role + " }";
   }
   static std::string message(const ir::Message &m) {
-    const std::string where = m.domain == kNone ? "field := some " + num(m.field)
-                                                : "domain := " + num(m.domain);
+    // As for a value: the field beside the domain 0.
+    const std::string where = m.domain == kNone
+                                  ? "domain := 0, field := some " + num(m.field)
+                                  : "domain := " + num(m.domain);
     return "{ value := " + num(m.value) + ", " + where + ", phase := " +
            num(m.phase) + ", size := " + num(m.size) + ", space := " +
            space(m.space) + ", subfieldMessage := " +
@@ -616,14 +664,16 @@ class Printer {
            ", degree := " + num(b.degree) + ", instances := " +
            num(b.instances) + ", width := " + num(b.width) + ", rounds := " +
            num(b.rounds) + ", pads := " + num(b.pads) +
-           // The bit-index sumcheck (compiler/bit_phase.h; the Lean's
-           // Batch.bitSumcheck, default false): only when the batch has it.
-           (b.bit_sumcheck ? ", bitSumcheck := true" : "") +
-           // A merged batch (Lean's Batch.merged, default false): only when
-           // the batch merges its parts.
-           (b.merged ? ", merged := true" : "") + ", skipDomain := " +
-           (b.char2 ? "\"gf256\"" : "\"integers\"") + ", parts := " +
-           ids(b.parts) + " }";
+           ", skipDomain := " + (b.char2 ? "\"gf256\"" : "\"integers\"") +
+           ", parts := " + ids(b.parts) +
+           // Whether the batch merges its parts, and its terminal: the
+           // products' or the linear one (field_skip.h), the latter with
+           // its point form: drawn by coordinates or as one message.
+           ", merged := " + (b.merged ? "true" : "false") + ", terminal := " +
+           (!b.linear_terminal      ? ".products"
+            : b.coordinate_points ? ".linear .coordinates"
+                                  : ".linear .oneMessage") +
+           " }";
   }
   std::string circuit(const ir::Circuit &c) {
     std::string ents;
@@ -654,47 +704,11 @@ class Printer {
       t += num(b.at) + " " + num(b.n);
       ins += (ins.empty() ? "" : ", ") + t;
     }
-    // The packed runs and their viewed words, when the circuit has them.
-    std::string runs;
-    if (!c.packed_runs.empty()) {
-      std::string rs, as;
-      for (const auto &[at, n] : c.packed_runs)
-        rs += (rs.empty() ? "" : ", ") + ("(" + num(at) + ", " + num(n) + ")");
-      auto alias = [](const ir::ViewAlias &a, bool raw) {
-        auto n = [&](size_t x) { return raw ? "(nat_lit " + num(x) + ")" : num(x); };
-        return "(" + n(a.at) + ", " + n(a.word) + ", " + n(a.degree) + ")";
-      };
-      if (runs_sink_ == nullptr || c.aliases.size() <= kRunsPart) {
-        for (const auto &a : c.aliases) as += (as.empty() ? "" : ", ") + alias(a, false);
-        as = "[" + as + "]";
-      } else {
-        // Many aliases: definitions `circAliasesN` of at most kRunsPart
-        // each, in raw literals, chained by their tails (chained_chunks;
-        // one literal of thousands of entries exceeds the elaborator's
-        // recursion depth).
-        const size_t n = (c.aliases.size() + kRunsPart - 1) / kRunsPart;
-        const size_t first = alias_defs_;
-        alias_defs_ += n;
-        auto name = [first](size_t i) { return "circAliases" + std::to_string(first + i); };
-        *runs_sink_ += chained_chunks(n, name, [&](size_t k, const std::string &nm,
-                                                   const std::string &tail) {
-          std::string xs;
-          for (size_t i = k * kRunsPart; i < std::min(c.aliases.size(), (k + 1) * kRunsPart); ++i)
-            xs += (xs.empty() ? "" : ", ") + alias(c.aliases[i], true);
-          return "/-- Aliases of a circuit of the program. -/\ndef " + nm +
-                 " : List (Nat × Nat × Nat) :=\n  " +
-                 (tail.empty() ? "[" + xs + "]" : "%[" + xs + " | " + tail + "]") + "\n\n";
-        });
-        as = name(0);
-      }
-      runs = ", packedRuns := [" + rs + "], aliases := " + as;
-    }
     return "{ name := " + str(c.name) + ", domain := " + num(c.domain) +
            ", predicates := " + ids(c.predicates) + ", entries := [" + ents +
            "], inputs := [" + ins + "], publicInputs := " + num(c.public_inputs) +
            ", inputCount := " + num(c.input_count) + ", layers := " +
-           num(c.layers) + ", wires := " + num(c.wires) + ", terms := " +
-           num(c.terms) + runs + " }";
+           num(c.layers) + ", wires := " + num(c.wires) + " }";
   }
 
   // Long constants' runs as definitions of their own: with a sink, a
@@ -835,7 +849,6 @@ class Printer {
 
   const ir::Program &p_;
   std::string *runs_sink_ = nullptr;
-  size_t alias_defs_ = 0;
   size_t runs_defs_ = 0;
   size_t entries_defs_ = 0;
   std::vector<std::string> text_;
@@ -1309,8 +1322,7 @@ inline std::string print_program(const ir::Program &p, const ExportMeta &meta,
     reals += (i ? ", " : "") + std::string("(") +
              Printer::real(p.realization_circuits[i].first) + ", " +
              num(p.realization_circuits[i].second) + ")";
-  // The spectrally realized convolutions, when there are any (Lean
-  // `RealizedProgram.convs`, default []).
+  // The spectrally realized convolutions (Lean `RealizedProgram.convs`).
   std::string convs;
   for (size_t i = 0; i < p.convs.size(); ++i) {
     const ir::SpectralConv &c = p.convs[i];
@@ -1322,18 +1334,22 @@ inline std::string print_program(const ir::Program &p, const ExportMeta &meta,
              (c.committed == kNone
                   ? std::string()
                   : ", committed := some (" + num(c.committed) + ", " + num(c.row) + ")") +
-             (c.direct ? ", direct := true, squares := " +
+             ", direct := " + (c.direct ? "true" : "false") +
+             (c.direct ? ", squares := " +
                              list_of(c.squares, [](bool sq) {
                                return std::string(sq ? "true" : "false");
                              })
                        : std::string()) +
              " }";
   }
-  if (!convs.empty()) convs = ",\n    convs := [" + convs + "]";
   std::string doms;
   for (size_t d = 0; d < p.domains.size(); ++d)
     doms += (d ? ", " : "") + std::string("{ name := ") + str(p.domains[d].name) +
-            ", field := " + num(p.domains[d].field) + " }";
+            ", field := " + num(p.domains[d].field) + ", gkr := " +
+            (p.domains[d].single_hand ? ".singleHand" : ".twoHand") +
+            ", commitment := " +
+            (p.domains[d].product_free ? ".productFree" : ".products") +
+            ", opening := " + (p.domains[d].eval ? ".eval" : ".ligero") + " }";
   std::string fl;
   for (size_t i = 0; i < p.fields.size(); ++i)
     fl += (i ? ", " : "") + std::string("{ name := ") + str(p.fields[i].name) +
@@ -1345,6 +1361,7 @@ inline std::string print_program(const ir::Program &p, const ExportMeta &meta,
   o += kLeanLicenseHeader;
   o += "module\n\n"
        "public import GordieHowe.Language.RealizedProgram.Encoding\n\n";
+  o += lean_format_line();
   o += "@[expose] public section\n\n";
   o += "/-!\n# GordieHowe realized program: " + meta.config + "-" +
        meta.profile + "\n\n";
@@ -1425,6 +1442,23 @@ inline std::string print_program(const ir::Program &p, const ExportMeta &meta,
   auto field = [](const std::string &l) {
     return !l.empty() && l[0] == '\x01' ? l.substr(1) : "[" + l + "]";
   };
+  // The range messages (Lean `RealizedProgram.rangeMessages`), after the
+  // convolutions: per message its name, phase, size, largest coordinate,
+  // the late value it follows and its reads.
+  std::string ranges;
+  for (const ir::RangeMessage &m : p.range_messages) {
+    ranges += (ranges.empty() ? "" : ", ") + std::string("{ name := ") +
+              str(m.name) + ", phase := " + num(m.phase) + ", size := " +
+              num(m.size) + ", half := " + m.half + ", after := " +
+              num(m.after) + ", reads := " + pr.reads(m.reads) + " }";
+  }
+  // The second draws (Lean `RealizedProgram.redraws`), then the sealing:
+  // the program's last fields.
+  std::string redraws;
+  for (const auto &[c, c2] : p.redraws)
+    redraws += (redraws.empty() ? "" : ", ") + std::string("(") + num(c) +
+               ", " + num(c2) + ")";
+
   const std::string values = field(names("values", "Value", nvalues));
   const std::string exprs = field(names("exprs", "Expr", nexprs));
   const std::string preds = field(names("predicates", "Predicate", npreds));
@@ -1439,19 +1473,21 @@ inline std::string print_program(const ir::Program &p, const ExportMeta &meta,
               ", bytes := " + num(c.bytes) + ", check := " + str(c.check) +
               ", args := [" + args + "] }";
   }
-  if (!checks.empty()) checks = ", checks := [" + checks + "]";
+
   o += "/-- The realized program of `" + meta.config + "-" + meta.profile +
        "`. Sealed: importers see the name, not the body; only the modules that check the "
        "program import it with `import all`. -/\n@[no_expose, irreducible] def program : "
        "RealizedProgram :=\n  { phases := " +
-       num(p.phases) + ",\n    statement := { msgLen := " + num(meta.msg_len) +
-       ", ctxLen := " + num(meta.ctx_len) + checks + " },\n    fields := [" +
+       num(p.phases) + ",\n    statement := { checks := [" + checks +
+       "] },\n    fields := [" +
        fl + "],\n    domains := [" + doms + "],\n    values := " + values +
        ",\n    exprs := " + exprs + ",\n    predicates := " + preds +
        ",\n    tables := [" + tables + "],\n    challenges := [" + chals +
        "],\n    messages := [" + msgs + "],\n    batches := [" + bts +
        "],\n    circuits := " + circs + ",\n    realizationCircuits := [" +
-       reals + "]" + convs + " }\n\nend " + prog_ns + "\n";
+       reals + "],\n    convs := [" + convs + "],\n    rangeMessages := [" +
+       ranges + "],\n    redraws := [" + redraws + "],\n    sealing := " +
+       (p.sealed ? ".sealed" : ".unsealed") + " }\n\nend " + prog_ns + "\n";
   return o;
 }
 

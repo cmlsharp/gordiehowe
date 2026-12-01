@@ -28,6 +28,8 @@ merged batch has the rounds of an unmerged one.
 * **The bit sumcheck** (`bitIp`): `fusedIp`, then the masked sumcheck over the bit-index variables
   of the words, with its soundness (`bitSumcheckSound`), honest prover (`bitHonest`) and zero
   knowledge (`bitHvzk`).
+Merged batches are not modelled under the linear terminal: only the product terminal is
+(`Zerocheck/LinearTerminal/AffineBatchLin.lean` has the linear form of one relation).
 -/
 
 namespace GordieHowe.BatchedZerocheck
@@ -161,7 +163,7 @@ def fusedSim (e : B.Pad → ι) (Lv : Level K ι V) : (B.fusedIp Pub e Lv).Sim :
 /-- **Paper `lem:batch` (2)**: the honest batch masked reduction with `(γ, ρ)` in one verifier message,
 on assignments where the batch holds (`MaskedReduction.Honest.fuse` of `honest`), simulated by
 `fusedSim`. -/
-noncomputable def fusedHonest (e : B.Pad → ι) (Lv : Level K ι V) :
+def fusedHonest (e : B.Pad → ι) (Lv : Level K ι V) :
     (B.fusedIp Pub e Lv).Honest Lv.view (V → K) (fun p z => B.Holds p z) (B.fusedSim Pub e Lv) :=
   FieldProof.MaskedReduction.Honest.fuse (B.ip_specIs e Lv) (B.honest Pub e Lv)
 
@@ -175,23 +177,23 @@ theorem fusedCommits_of (e : B.Pad → ι) (Lv : Level K ι V) (p : Pub) (z : V 
 /-- The message types of the fused batch's masked reduction are finite. -/
 instance fusedIp_typeFintype (e : B.Pad → ι) (Lv : Level K ι V) :
     ∀ i, Fintype ((B.fusedIp Pub e Lv).spec.Type i) :=
-  @ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype
-    (@ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype
-      (@ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype
+  @ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype
+    (@ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype
+      (@ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype
         (@ProtocolSpec.appendTypeFintype _ _ _ _ (alt_typeFintype B.n)
-          (@ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype
-            (@ProtocolSpec.appendTypeFintype _ _ _ _ GKR.Schedule.one_typeFintype inferInstance)))))
+          (@ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype
+            (@ProtocolSpec.appendTypeFintype _ _ _ _ IOP.one_typeFintype inferInstance)))))
 
 /-- The message types of the fused batch's masked reduction are nonempty. -/
 instance fusedIp_typeNonempty (e : B.Pad → ι) (Lv : Level K ι V) :
     ∀ i, Nonempty ((B.fusedIp Pub e Lv).spec.Type i) :=
   haveI : Nonempty K := ⟨0⟩
-  @ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
-    (@ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
-      (@ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
+  @ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
+    (@ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
+      (@ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
         (@ProtocolSpec.appendTypeNonempty _ _ _ _ (alt_typeNonempty B.n)
-          (@ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
-            (@ProtocolSpec.appendTypeNonempty _ _ _ _ GKR.Schedule.one_typeNonempty
+          (@ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
+            (@ProtocolSpec.appendTypeNonempty _ _ _ _ IOP.one_typeNonempty
               inferInstance)))))
 
 /-- The fused batch's simulator is bijective (`MaskedReduction.Honest.SimBijective.fuse` of
@@ -259,7 +261,7 @@ variable (Pub) in
 /-- **The honest merged batch with the bit sumcheck**, on assignments where the batch holds: the
 honest fused merged batch (`fusedHonest`), then the honest bit rounds at the assignment's bits,
 simulated by `bitSim`. -/
-noncomputable def bitHonest (e : B.Pad → ι) (Lv : Level K ι V) (L : BitLayout K ι V m nw) :
+def bitHonest (e : B.Pad → ι) (Lv : Level K ι V) (L : BitLayout K ι V m nw) :
     (B.bitIp Pub e Lv L).Honest Lv.view (V → K) (fun p z => B.Holds p z) (B.bitSim Pub e Lv L) :=
   (B.fusedHonest Pub e Lv).bitSumcheck L fun _ z => L.values z
 

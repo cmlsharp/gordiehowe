@@ -370,7 +370,7 @@ theorem permTail_restN {m : ℕ} (hm : m < T.slots + T.post) :
     exact T.permTail_advQueries C _
 
 /-- **The piece whose first query interval starts at `n`**, if any. -/
-noncomputable def preStepAt (n : ℕ) : Option (StepIdx T.slots T.post) :=
+def preStepAt (n : ℕ) : Option (StepIdx T.slots T.post) :=
   if h : ∃ k : StepIdx T.slots T.post, T.segStart C k = n then some (Fin.find _ h) else none
 
 theorem preStepAt_segStart (k : StepIdx T.slots T.post) :

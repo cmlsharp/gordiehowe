@@ -124,7 +124,7 @@ variable (ir : RealizedProgram) [r : LReader]
 def entryLocalWithB (ch : ℕ → Option ℕ) (d : ℕ) : CircuitEntry → Bool
   | .pred p => (r.predicate p).body.domain? == some d
   | .typeCheck p => (r.predicate p).body.domain? == some d
-  | .realization (.logup t g) => (ir.logupNodesWith ch t g).all (r.readsIn d)
+  | .realization (.logup t g w) => (ir.logupNodesWith ch t g w).all (r.readsIn d)
   | .realization (.macH p) => (ir.macHNodesWith ch p).all (r.readsIn d)
   | _ => true
 

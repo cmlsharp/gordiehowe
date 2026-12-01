@@ -9,6 +9,7 @@ public import GordieHowe.ProofSystem.Program.Headlines
 public import GordieHowe.Applications.Configuration.Certified
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.HonestFull
 public import GordieHoweCerts.Applications.MLDSA44.Honest.SampleInBall
+public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.NameFacts
 
 @[expose] public section
 
@@ -19,18 +20,19 @@ The frontend's round-by-round knowledge soundness of `Π_P₀` at the ML-DSA-44 
 (`GordieHowe.MLDSA44.Ring.Carrier.QROMParams.source_rbr_knowledge_soundness`: the relation
 `GordieHowe.MLDSA44.Ring.Carrier.rel` at every checked ring statement whose rows the statement
 holds, the extractor `GordieHowe.MLDSA44.Ring.Carrier.extractor`, the errors `sourceEps`:
-`5143/|Goldilocks^4|` at `member.table.gamma`, `2040/|Goldilocks^4|` at `signature.r`, SampleInBall's `264/2^256` and `295/2^256` at
-the ring's challenges `2` and `3`), composed with the proof system
+`5143/|Goldilocks^4|` at `member.table.gamma`, `2040/|Goldilocks^4|` at `signature.r`,
+SampleInBall's `264/2^256` and `295/2^256` at the ring's images of the native challenges), composed
+with the proof system
 (`GordieHowe.RealizedProgram.ProofSystem.FieldBranches.causal_rbr_knowledge_soundness` at the forked
-domains of `proofSystem`) in `iop_rbr_knowledge_soundness`. Circuit enforcement
-follows from the generated certificates.
+domains of `proofSystem`) in `iop_rbr_knowledge_soundness`. Circuit enforcement follows from the
+generated certificates.
 -/
 
 namespace GordieHowe.MLDSA44.Ring.Carrier.QROMParams
 
 open RealizedProgram RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP
 open Generated.MLDSA44.Ring.Carrier.QROMParams.Program (program)
-open Generated.MLDSA44.Ring.Carrier.QROMParams (interp ready ProofSystems certified sourceErrors)
+open Generated.MLDSA44.Ring.Carrier.QROMParams (interp ready ProofSystems certified choices)
 open scoped NNReal
 
 /-- **The proof system of `MLDSA44.Ring.Carrier.QROMParams`**
@@ -41,39 +43,54 @@ abbrev proofSystem : ProofSystems :=
   Generated.MLDSA44.Ring.Carrier.QROMParams.proofSystem
 
 /-- **The round errors of `Π_P₀`'s challenges** (`Carrier.ringEps` at SampleInBall's view
-`MLDSA44.sampleView`): `5143/|Goldilocks^4|` at `member.table.gamma` (challenge `0`),
-`2040/|Goldilocks^4|` at `signature.r` (challenge `1`), `264/2^256` and `295/2^256` at the ring's
-challenges `2` and `3`. -/
+`MLDSA44.sampleView`): `5143/|Goldilocks^4|` at `member.table.gamma`, `2040/|Goldilocks^4|` at
+`signature.r`, `264/2^256` and `295/2^256` at the ring's images of the native challenges. -/
 noncomputable abbrev sourceEps : ℕ → ℝ≥0 :=
   Carrier.ringEps (program := program) (F0 := RealizedProgram.gold4) (FH := RealizedProgram.gf256)
     MLDSA44.sampleView
 
-/-- **`Π_P₀`'s round errors vanish at `γ_end`**: they are the view's errors at a challenge round,
-`0` at every other round. -/
-theorem sourceError_final (ε : ℕ → ℝ≥0) :
-    ∀ i, program.rounds.get i.1 = .final → program.roundError interp ε i = 0 := by
-  intro i hi
-  simp only [RealizedProgram.roundError, hi]
-
-/-- **The source challenges' errors are within their fractions** (`sourceErrors`). -/
-theorem sourceEps_le (j : ℕ) (_ : program.IsSourceChal j) :
-    sourceEps j ≤ ((sourceErrors j).1 : ℝ≥0) / (sourceErrors j).2 := by
+/-- **The source challenges' errors are within their fractions** (`FigureChoices.src`). -/
+theorem sourceEps_le (j : ℕ) (hj : program.IsSourceChal j) :
+    sourceEps j ≤ ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
   have hc : Fintype.card (interp 0).K = pGold ^ 4 := by convert goldilocksExt4_card <;> rfl
-  rcases j with _ | _ | _ | _ | j
+  rcases MldsaCarrierFront.chalCases j hj with rfl | rfl | ⟨j, rfl⟩
   · change ((5143 : ℕ) : ℝ≥0) / Fintype.card (interp 0).K ≤ _
     rw [hc]
-    simp only [sourceErrors, ↓reduceIte]
+    simp only [FigureChoices.src, choices,
+      Generated.MLDSA44.Ring.Carrier.QROMParams.Names.memberTableGamma_val, List.getD_cons_zero,
+      List.getD_cons_succ, ↓reduceIte]
     norm_num [pGold]
   · change ((2040 : ℕ) : ℝ≥0) / Fintype.card (interp 0).K ≤ _
     rw [hc]
-    simp only [sourceErrors, ↓reduceIte]
+    simp only [FigureChoices.src, choices,
+      Generated.MLDSA44.Ring.Carrier.QROMParams.Names.signatureRChal_val, List.getD_cons_zero,
+      List.getD_cons_succ, ↓reduceIte]
     norm_num [pGold]
-  · change MLDSA44.sampleEpsOf 256 0 ≤ _
-    norm_num [MLDSA44.sampleEpsOf, sourceErrors]
-  · change MLDSA44.sampleEpsOf 256 1 ≤ _
-    norm_num [MLDSA44.sampleEpsOf, sourceErrors]
-  · change MLDSA44.sampleEpsOf 256 (j + 2) ≤ _
-    simp [MLDSA44.sampleEpsOf]
+  · have hn := (MldsaCarrierFront.chalIff j).1 hj
+    replace hn : nat.IsSourceChal j := hn
+    rw [Generated.MLDSA44.Native.QROMParams.NameFacts.isSourceChal_iff] at hn
+    simp only [Generated.MLDSA44.Native.QROMParams.Names.sourceChallenges_val, List.map_cons,
+      List.map_nil, List.mem_cons,
+      List.not_mem_nil, or_false] at hn
+    rcases hn with rfl | rfl
+    · change MLDSA44.sampleEpsOf Generated.MLDSA44.Native.QROMParams.Names.names.sampleSelectDelta
+        Generated.MLDSA44.Native.QROMParams.Names.names.sampleMemDelta 256
+        Generated.MLDSA44.Native.QROMParams.Names.names.sampleSelectDelta ≤ _
+      norm_num [MLDSA44.sampleEpsOf,
+        Generated.MLDSA44.Native.QROMParams.Names.sampleSelectDelta_val,
+        Generated.MLDSA44.Native.QROMParams.Names.sampleMemDelta_val,
+        Generated.MLDSA44.Ring.Carrier.QROMParams.Names.nativeChallenges_val, FigureChoices.src,
+        choices,
+        List.getD_cons_zero, List.getD_cons_succ]
+    · change MLDSA44.sampleEpsOf Generated.MLDSA44.Native.QROMParams.Names.names.sampleSelectDelta
+        Generated.MLDSA44.Native.QROMParams.Names.names.sampleMemDelta 256
+        Generated.MLDSA44.Native.QROMParams.Names.names.sampleMemDelta ≤ _
+      norm_num [MLDSA44.sampleEpsOf,
+        Generated.MLDSA44.Native.QROMParams.Names.sampleSelectDelta_val,
+        Generated.MLDSA44.Native.QROMParams.Names.sampleMemDelta_val,
+        Generated.MLDSA44.Ring.Carrier.QROMParams.Names.nativeChallenges_val, FigureChoices.src,
+        choices,
+        List.getD_cons_zero, List.getD_cons_succ]
 
 /-- **The source program's soundness of `MLDSA44.Ring.Carrier.QROMParams`** (`Configuration.SourceFront`): the frontend's
 round-by-round knowledge soundness (`source_rbr_knowledge_soundness`) at the source challenges'
@@ -82,14 +99,13 @@ noncomputable def source :=
   ({ rel := Carrier.rel (program := program) (F0 := RealizedProgram.gold4) (FH := RealizedProgram.gf256),
      proj := proj,
      eps := sourceEps,
-     sound := source_rbr_knowledge_soundness,
-     final := sourceError_final sourceEps,
-     eps_le := sourceEps_le,
+     sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp sourceEps),
+     eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl sourceEps_le,
      oneNodes := Carrier.oneNodes } :
     Configuration.SourceFront certified Native.RingW _)
 
 instantiate_config GordieHowe.MLDSA44.Ring.Carrier.QROMParams
   from [GordieHowe.Configuration.CertifiedSource] renaming forkLowering → ringLowering
-  certified source at proofSystem
+  (cp := certified) (src := source) at proofSystem
 
 end GordieHowe.MLDSA44.Ring.Carrier.QROMParams

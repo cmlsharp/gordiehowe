@@ -112,10 +112,24 @@ def lateReadOrderedV (x : Value) : Read → Bool
   | .chal c => decide ((ir.challenge c).phase ≤ x.phase)
   | .late _ => false
   | .pad _ => true
+  | .range _ => false
+  | .rangePad _ => true
 
 theorem lateReadOrderedV_iff (v : ℕ) (rd : Read) :
     ir.lateReadOrderedV (ir.value v) rd = true ↔ ir.LateReadOrdered v rd := by
   cases rd <;> simp [lateReadOrderedV, LateReadOrdered]
+
+/-- **`RangeReadOrdered r rd`**. -/
+def rangeReadOrderedB (r : Fin ir.rangeMessages.length) : Read → Bool
+  | .chal c => decide ((ir.challenge c).phase ≤ (ir.rangeMessages.get r).phase)
+  | .late _ => false
+  | .pad _ => true
+  | .range _ => false
+  | .rangePad _ => true
+
+theorem rangeReadOrderedB_iff (r : Fin ir.rangeMessages.length) (rd : Read) :
+    ir.rangeReadOrderedB r rd = true ↔ ir.RangeReadOrdered r rd := by
+  cases rd <;> simp [rangeReadOrderedB, RangeReadOrdered]
 
 /-- **`PredReadOrdered c rd`**, through the table. -/
 def predReadOrderedT (c : ℕ) : Read → Bool
@@ -123,6 +137,9 @@ def predReadOrderedT (c : ℕ) : Read → Bool
   | .late u => (ir.valueT u).reads.contains (.chal c) ||
       decide ((ir.valueT u).phase < (ir.challenge c).phase)
   | .pad _ => true
+  | .range r => decide (r < ir.rangeMessages.length ∧
+      (ir.rangeMessage r).phase < (ir.challenge c).phase)
+  | .rangePad _ => true
 
 theorem predReadOrderedT_iff (c : ℕ) (rd : Read) :
     ir.predReadOrderedT c rd = true ↔ ir.PredReadOrdered c rd := by
@@ -154,33 +171,42 @@ def bodyOrderedT (rds : List Read) : PredBody → Bool
   | .equal _ _ _ _ => true
   | .mem _ _ _ real => ir.inRealOrderedT rds real
   | .mod _ _ _ _ _ => true
-  | .cross _ _ _ _ _ real =>
+  | .cross ⟨_, _, _, _, _, real⟩ =>
       decide ((ir.challenge real.key).phase ≤ (ir.valueT real.tag).phase) &&
-        real.accumulators.all fun u => decide ((ir.challenge real.key).phase ≤ (ir.valueT u).phase)
+        match real.tail with
+        | .hosted t =>
+          t.accumulators.all fun u => decide ((ir.challenge real.key).phase ≤ (ir.valueT u).phase)
+        | .twoTail t =>
+          t.accumulators.all fun u => decide ((ir.challenge real.key).phase ≤ (ir.valueT u).phase)
+        | .modular _ => true
 
 theorem bodyOrderedT_iff (rds : List Read) (b : PredBody) :
     ir.bodyOrderedT rds b = true ↔ ir.BodyOrdered rds b := by
-  rcases b with _ | ⟨_, _, _, real⟩ | _ | _
+  rcases b with _ | ⟨_, _, _, real⟩ | _ | ⟨_, _, _, _, _, real⟩
   · simp [bodyOrderedT, BodyOrdered]
   · cases real <;>
       simp [bodyOrderedT, BodyOrdered, inRealOrderedT, InRealOrdered, valueT_eq, and_assoc, or_imp,
         forall_and]
   · simp [bodyOrderedT, BodyOrdered]
-  · simp [bodyOrderedT, BodyOrdered, valueT_eq]
+  · rcases ht : real.tail with t | t | t <;>
+      simp [bodyOrderedT, BodyOrdered, TailOrdered, valueT_eq, ht]
 
 /-- **`ChallengeOrder`**: the late values' reads in one pass over the values, the predicates' reads
 and realizations in one pass over the predicates. -/
 def orderB : Bool :=
   allIdx (fun _ x => !x.kind.isLate || x.reads.all (ir.lateReadOrderedV x)) ir.values 0 &&
     ir.predicates.all (fun p => (List.range ir.challenges.length).all (ir.predReadsOrderedT p)) &&
-    ir.predicates.all (fun p => ir.bodyOrderedT p.reads p.body)
+    ir.predicates.all (fun p => ir.bodyOrderedT p.reads p.body) &&
+    (List.finRange ir.rangeMessages.length).all fun r =>
+      (ir.rangeMessages.get r).reads.all (ir.rangeReadOrderedB r)
 
 /-- **`orderB` is `ChallengeOrder`.** -/
 theorem orderB_iff : ir.orderB = true ↔ ir.ChallengeOrder := by
   rw [challengeOrder_iff]
   simp only [orderB, Bool.and_eq_true, List.all_eq_true, allIdx_values_iff, List.mem_range,
     Bool.or_eq_true, Bool.not_eq_true', predReadsOrderedT_iff, bodyOrderedT_iff, and_assoc,
-    lateReadOrderedV_iff, isLateNode, LateReadsOrdered, RealizationOrdered]
+    lateReadOrderedV_iff, isLateNode, LateReadsOrdered, RealizationOrdered, rangeReadOrderedB_iff,
+    RangeReadsOrdered, List.mem_finRange, true_implies]
   refine and_congr (forall₂_congr fun v _ => ?_) Iff.rfl
   cases (ir.value v).kind.isLate <;> simp
 
@@ -197,16 +223,56 @@ theorem padBeforeT_iff (v u : ℕ) : ir.padBeforeT v u = true ↔
   simp only [padBeforeT, Bool.and_eq_true, decide_eq_true_eq, valueT_eq, isLateV_iff,
     msgBeforeT_iff, isPadRealized_eq, and_assoc]
 
-/-- **`PadOrderValid`**, in one pass over the values. -/
+/-- **A pad `u` read by range message `r` comes before it** (`RangePadsBefore`'s condition). -/
+def rangePadBeforeT (r : Fin ir.rangeMessages.length) (u : ℕ) : Bool :=
+  decide (u < ir.values.length) && ir.isLateV (ir.valueT u) && (ir.valueT u).isPadRealizedB &&
+    decide (ir.RangeMsgBeforeId u r)
+
+theorem rangePadBeforeT_iff (r : Fin ir.rangeMessages.length) (u : ℕ) :
+    ir.rangePadBeforeT r u = true ↔
+      u < ir.values.length ∧ ir.IsLate u ∧ ir.isPadRealized u = true ∧ ir.RangeMsgBeforeId u r := by
+  simp only [rangePadBeforeT, Bool.and_eq_true, decide_eq_true_eq, valueT_eq, isLateV_iff,
+    isPadRealized_eq, and_assoc]
+
+/-- **A range message `r` whose pad late value `v` reads comes before it** (`RangePadReadsBefore`'s
+condition), on value `v`. -/
+def rangeBeforeV (v : ℕ) (x : Value) (r : ℕ) : Bool :=
+  decide (r < ir.rangeMessages.length) && (decide ((ir.rangeMessage r).phase < x.phase) ||
+    decide ((ir.rangeMessage r).phase = x.phase) && decide ((ir.rangeMessage r).after < v))
+
+theorem rangeBeforeV_iff (v r : ℕ) :
+    ir.rangeBeforeV v (ir.value v) r = true ↔ ir.RangeBeforeMsgId r v := by
+  simp only [rangeBeforeV, RangeBeforeMsgId, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+
+/-- **`PadOrderValid`**, in one pass over the values and one over the range messages. -/
 def padsB : Bool :=
-  allIdx (fun v x => !x.kind.isLate || (Read.pads x.reads).all (ir.padBeforeT v)) ir.values 0
+  allIdx (fun v x => !x.kind.isLate || (Read.pads x.reads).all (ir.padBeforeT v) &&
+      (Read.rangePads x.reads).all (ir.rangeBeforeV v x)) ir.values 0 &&
+    (List.finRange ir.rangeMessages.length).all fun r =>
+      (Read.pads (ir.rangeMessages.get r).reads).all (ir.rangePadBeforeT r) &&
+        (Read.rangePads (ir.rangeMessages.get r).reads).isEmpty
 
 /-- **`padsB` is `PadOrderValid`.** -/
 theorem padsB_iff : ir.padsB = true ↔ ir.PadOrderValid := by
-  simp only [padsB, PadOrderValid, PadsBefore, allIdx_values_iff, Bool.or_eq_true,
-    Bool.not_eq_true', List.all_eq_true, padBeforeT_iff, isLateNode]
+  simp only [padsB, PadOrderValid, PadsBefore, RangePadReadsBefore, allIdx_values_iff,
+    Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true, padBeforeT_iff, rangeBeforeV_iff,
+    isLateNode, Bool.and_eq_true, RangePadsBefore, rangePadBeforeT_iff, List.isEmpty_iff,
+    List.mem_finRange, true_implies]
+  refine and_congr (forall₂_congr fun v _ => ?_) Iff.rfl
+  cases (ir.value v).kind.isLate <;> simp
+
+/-- **`NoRangePadReads`**, in one pass over the values. -/
+def noRangePadReadsB : Bool :=
+  allIdx (fun _ x => !x.kind.isLate || (Read.rangePads x.reads).isEmpty) ir.values 0
+
+/-- **`noRangePadReadsB` is `NoRangePadReads`.** -/
+theorem noRangePadReadsB_iff : ir.noRangePadReadsB = true ↔ ir.NoRangePadReads := by
+  simp only [noRangePadReadsB, NoRangePadReads, allIdx_values_iff, Bool.or_eq_true,
+    Bool.not_eq_true', List.isEmpty_iff, isLateNode]
   refine forall₂_congr fun v _ => ?_
   cases (ir.value v).kind.isLate <;> simp
+
+instance : Decidable ir.NoRangePadReads := decidable_of_iff _ ir.noRangePadReadsB_iff
 
 /-- **`PadRealized`**, in one pass over the values. -/
 def padRealizedB : Bool :=

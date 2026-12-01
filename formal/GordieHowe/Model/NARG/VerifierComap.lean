@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.Model.NARG.QROM
+public import GordieHowe.Model.NARG.ROM
 
 @[expose] public section
 
@@ -25,6 +26,11 @@ map `wit` reaches from `rel₀` at checked statements, at the same database boun
 - `NARG.QROM.Verifier.KnowledgeBound.comap`: the knowledge bound of the read verifier, the
   extractor's witnesses at `stmt x` mapped by `wit x`; `knowledgeError_comap`: the knowledge error
   is `V`'s.
+- `NARG.Verifier.strengthen V f Acc`: the verifier on claims read through `f` deciding by `Acc`;
+  `accepted_of_accepted_strengthen`. `NARG.QROM.Verifier.KnowledgeBound.strengthen` and
+  `NARG.ROM.Verifier.JointBound.strengthen`: a knowledge bound (QROM) or joint bound (ROM) of `V`
+  is one of the strengthened verifier when `Acc` implies `V`'s decision; the ROM transfer runs the
+  algorithm with its output mapped by `f` (`ROM.Alg.log_append_comap`).
 -/
 
 namespace GordieHowe
@@ -85,7 +91,80 @@ theorem mem_game_of_mem_game_comap {o : QROM.BaseGame.Tuple A B (Stmt × Cl) V.k
   obtain ⟨hq, hc, hs, ha⟩ := ho
   exact ⟨⟨hq, ha⟩, hc, hs⟩
 
+/-- **A verifier on claims read through `f` that accepts less**: the queries of `V` on `f c`,
+accepted on answers when `Acc` holds, the statement of `f c`. -/
+def strengthen {Cl' : Type} (V : Verifier A B Cl Stmt₀) (f : Cl' → Cl)
+    (Acc : Cl' → (Fin V.kq → B) → Prop) : Verifier A B Cl' Stmt₀ where
+  kq := V.kq
+  expansion := V.expansion.comap f
+  AcceptsOn := Acc
+  stmt c := V.stmt (f c)
+
+/-- **A tuple of the base game of the strengthened verifier** gives one of `V`'s at the claim
+read through `f`. -/
+theorem mem_game_of_mem_game_strengthen {Cl' : Type} {f : Cl' → Cl}
+    {Acc : Cl' → (Fin V.kq → B) → Prop} (hAcc : ∀ c a, Acc c a → V.AcceptsOn (f c) a)
+    {o : QROM.BaseGame.Tuple A B Cl' V.kq} (ho : o ∈ (V.strengthen f Acc).game) :
+    (⟨o.queries, o.answers, f o.out⟩ : QROM.BaseGame.Tuple A B Cl V.kq) ∈ V.game :=
+  ⟨ho.1, hAcc _ _ ho.2⟩
+
+/-- **The strengthened verifier accepts only what `V` accepts at the claim read through `f`**,
+when `Acc` implies `V`'s decision on `f c`. -/
+theorem accepted_of_accepted_strengthen {Cl' : Type} {f : Cl' → Cl}
+    {Acc : Cl' → (Fin V.kq → B) → Prop} (hAcc : ∀ c a, Acc c a → V.AcceptsOn (f c) a)
+    {h : A → B} {c : Cl'} (hc : (V.strengthen f Acc).Accepted h c) : V.Accepted h (f c) := by
+  have hans : (V.strengthen f Acc).answers h c = V.answers h (f c) :=
+    funext fun i => congrArg h (V.expansion.queries_comap f h c i)
+  exact hAcc c _ (hans ▸ hc)
+
 end NARG.Verifier
+
+namespace ROM.Alg
+
+variable {A B C C' : Type*} {t : ℕ}
+
+/-- **Appending the expansion read through `f`** makes the queries of appending the expansion to
+the algorithm with its output mapped by `f`. -/
+theorem queries_append_comap (𝒜 : Alg A B C' t) (X : QROM.Expansion A B C) (f : C' → C)
+    (kq : ℕ) (h : A → B) :
+    (𝒜.append (X.comap f) kq).queries h (t + kq) =
+      ((𝒜.mapOut f).append X kq).queries h (t + kq) := by
+  rw [queries_append_add, queries_append_add, Alg.queries_mapOut, Alg.output_mapOut,
+    QROM.Expansion.run_comap]
+
+/-- **Appending the expansion read through `f`** gives the log of appending the expansion to the
+algorithm with its output mapped by `f`. -/
+theorem log_append_comap [DecidableEq A] (𝒜 : Alg A B C' t) (X : QROM.Expansion A B C)
+    (f : C' → C) (kq : ℕ) (h : A → B) :
+    (𝒜.append (X.comap f) kq).log h (t + kq) = ((𝒜.mapOut f).append X kq).log h (t + kq) := by
+  rw [log, log, queries_append_comap]
+
+end ROM.Alg
+
+namespace NARG.ROM.Verifier
+
+open GordieHowe.QROM
+open scoped ENNReal
+
+variable {A B Cl Cl' Stmt Wit : Type} [Fintype A] [DecidableEq A] [Fintype B] [Nonempty B]
+  {V : Verifier A B Cl Stmt} {rel : Set (Stmt × Wit)} {ext : Stmt → DB A B → Multiset Wit}
+  {β : ℕ → ℝ≥0∞}
+
+/-- **The joint knowledge bound of a strengthened verifier**: a joint bound of `V` is one of
+`V.strengthen f Acc` when `Acc` implies `V`'s decision on `f c`, through the algorithm with its
+output mapped by `f`. -/
+theorem JointBound.strengthen (hV : V.JointBound rel ext β) (f : Cl' → Cl)
+    {Acc : Cl' → (Fin V.kq → B) → Prop} (hAcc : ∀ c a, Acc c a → V.AcceptsOn (f c) a) :
+    JointBound (NARG.Verifier.strengthen V f Acc) rel ext β :=
+  fun {t} (𝒜 : GordieHowe.ROM.Alg A B Cl' t) =>
+  (QROM.probUniform_mono fun h hh => by
+    refine ⟨?_, ?_⟩
+    · rw [GordieHowe.ROM.Alg.output_mapOut]
+      exact NARG.Verifier.accepted_of_accepted_strengthen V hAcc hh.1
+    · rw [GordieHowe.ROM.Alg.output_mapOut, ← GordieHowe.ROM.Alg.log_append_comap]
+      exact hh.2).trans (hV (𝒜.mapOut f))
+
+end NARG.ROM.Verifier
 
 namespace NARG.QROM.Verifier
 
@@ -121,6 +200,24 @@ def KnowledgeBound.comap (K : V.KnowledgeBound rel₀ ext₀ β) (stmt : Stmt �
 /-- **The knowledge error of the read verifier is `V`'s**: it has `V`'s queries. -/
 theorem knowledgeError_comap (stmt : Stmt → Stmt₀) (check : Stmt → Bool) (b : ℕ) :
     knowledgeError (NARG.Verifier.comap V stmt check) β b = V.knowledgeError β b :=
+  rfl
+
+/-- **The knowledge bound of a strengthened verifier**: a knowledge bound `K` of `V` is one of
+`V.strengthen f Acc` when `Acc` implies `V`'s decision on `f c`, with `K`'s bad databases and
+database bound. -/
+def KnowledgeBound.strengthen {Cl' : Type} (K : V.KnowledgeBound rel₀ ext₀ β) (f : Cl' → Cl)
+    (Acc : Cl' → (Fin V.kq → Out k e) → Prop) (hAcc : ∀ c a, Acc c a → V.AcceptsOn (f c) a) :
+    KnowledgeBound (NARG.Verifier.strengthen V f Acc) rel₀ ext₀ β where
+  bad := K.bad
+  mem_of_game _ ho D hD :=
+    K.mem_of_game _ (NARG.Verifier.mem_game_of_mem_game_strengthen V hAcc ho) D hD
+  dbProb_le 𝒜 hb := K.dbProb_le 𝒜 hb
+  mono := K.mono
+
+/-- **The knowledge error of a strengthened verifier is `V`'s**: it has `V`'s queries. -/
+theorem knowledgeError_strengthen {Cl' : Type} (f : Cl' → Cl)
+    (Acc : Cl' → (Fin V.kq → Out k e) → Prop) (b : ℕ) :
+    knowledgeError (NARG.Verifier.strengthen V f Acc) β b = V.knowledgeError β b :=
   rfl
 
 end NARG.QROM.Verifier

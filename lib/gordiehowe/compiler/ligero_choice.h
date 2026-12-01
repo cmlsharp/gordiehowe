@@ -60,6 +60,9 @@
 // takes the one of the smaller predicted proof, split masks on a tie
 // (split masks need 2t <= k).
 //
+// The polynomial opening test (LigeroMasking::kPolynomial, ligero/
+// ligero_param.h) has its own rounds and rule, choose_polynomial below.
+//
 // The column round is compared in long double: each falling-factorial ratio
 // is a product of t <= N factors below one, with relative error far below
 // the factor (A/N or 1 + t/A) between neighbouring t or A. The commit and
@@ -165,6 +168,44 @@ struct FieldOrder {
     }
     return r;
   }
+  // *this + o.
+  FieldOrder plus(const FieldOrder &o) const {
+    FieldOrder r;
+    const size_t n = std::max(limbs.size(), o.limbs.size());
+    unsigned __int128 carry = 0;
+    for (size_t i = 0; i < n; ++i) {
+      carry += i < limbs.size() ? limbs[i] : 0;
+      carry += i < o.limbs.size() ? o.limbs[i] : 0;
+      r.limbs.push_back(uint64_t(carry));
+      carry >>= 64;
+    }
+    if (carry != 0) r.limbs.push_back(uint64_t(carry));
+    return r;
+  }
+  // floor(*this / x), x > 0.
+  FieldOrder div_small(uint64_t x) const {
+    FieldOrder r;
+    r.limbs.assign(limbs.size(), 0);
+    unsigned __int128 rem = 0;
+    for (size_t i = limbs.size(); i-- > 0;) {
+      const unsigned __int128 v = (rem << 64) | limbs[i];
+      r.limbs[i] = uint64_t(v / x);
+      rem = v % x;
+    }
+    while (r.limbs.size() > 1 && r.limbs.back() == 0) r.limbs.pop_back();
+    return r;
+  }
+  // log2 of a number of any size (log2() above overflows past 2^1024): from
+  // its top 128 bits.
+  double log2_wide() const {
+    size_t top = limbs.size();
+    while (top > 0 && limbs[top - 1] == 0) --top;
+    if (top == 0) return -INFINITY;
+    const double hi = double(limbs[top - 1]);
+    const double lo = top >= 2 ? double(limbs[top - 2]) : 0;
+    return std::log2(hi * 18446744073709551616.0 + lo) +
+           64.0 * (double(top) - 2);
+  }
   // *this <= o.
   bool le(const FieldOrder &o) const {
     const size_t n = std::max(limbs.size(), o.limbs.size());
@@ -174,6 +215,26 @@ struct FieldOrder {
       if (a != b) return a < b;
     }
     return true;
+  }
+  // The number in decimal.
+  std::string decimal() const {
+    FieldOrder x = *this;
+    std::string out;
+    auto zero = [](const FieldOrder &y) {
+      for (uint64_t l : y.limbs)
+        if (l != 0) return false;
+      return true;
+    };
+    while (!zero(x)) {
+      unsigned __int128 rem = 0;
+      for (size_t i = x.limbs.size(); i-- > 0;) {
+        const unsigned __int128 v = (rem << 64) | x.limbs[i];
+        x.limbs[i] = uint64_t(v / 10);
+        rem = v % 10;
+      }
+      out.insert(out.begin(), char('0' + int(rem)));
+    }
+    return out.empty() ? "0" : out;
   }
 };
 
@@ -202,6 +263,29 @@ inline uint64_t power_budget(const FieldOrder &x, size_t half, size_t reps) {
   return lo;
 }
 
+// Whether an event of probability at most N / (|K| - U) at one draw has
+// probability at most 1 / |K| at two independent draws, by the sufficient
+// condition N^2 + 2 U <= |K|: (N / (|K| - U))^2 <= 1 / |K| is N^2 |K| <=
+// (|K| - U)^2, and (|K| - U)^2 >= |K|^2 - 2 U |K|. N sums the numerators of
+// the challenges drawn twice in one phase and U is the largest set one of
+// them avoids: sum_i (n_i / (|K| - U_i))^2 <= (N / (|K| - U))^2. A challenge
+// drawn more than twice is bounded by its first two draws.
+inline bool pair_within_unit(const FieldOrder &order, uint64_t n, uint64_t u) {
+  return FieldOrder::of_u64(n)
+      .times(n)
+      .plus(FieldOrder::of_u64(u).times(2))
+      .le(order);
+}
+
+// Whether N / (|K| - U) <= (N + 1) / |K|, that is (N + 1) U <= |K|: an
+// event of numerator N for a challenge drawn outside a set of U elements,
+// read as a numerator over |K|.
+inline bool excluded_within_unit(const FieldOrder &order, uint64_t n,
+                                 uint64_t u) {
+  if (n == UINT64_MAX) return false;
+  return FieldOrder::of_u64(n + 1).times(u).le(order);
+}
+
 // The largest B (at most UINT64_MAX) with (B / (|K| - 1))^REPS <= G / |K|,
 // exactly: B^REPS |K| <= G (|K| - 1)^REPS (the commit budget at the target
 // G/|K| of a fallback domain, compiled_domain.h's choose_tableau).
@@ -222,6 +306,60 @@ inline uint64_t ratio_budget(const FieldOrder &order, uint64_t g,
   }
   return lo;
 }
+
+// A per-round target eps as an exact number: a half-bit rung 2^-(HALF / 2)
+// when NUM is zero, and the rational NUM / DEN otherwise (the last rung, "NUM
+// over the challenge set": DEN is one less than the smallest field among a
+// system's domains, DomainImpl::round_goal, and HALF then names the largest
+// half-bit rung that is no smaller, for the estimates that read half bits).
+// A round of error X / Y, X bad challenges of a challenge set of Y, meets
+// the target when X / Y <= eps, compared in integers.
+struct RoundGoal {
+  size_t half = 0;
+  uint64_t num = 0;
+  FieldOrder den;
+  // (X / Y)^POWER <= eps.
+  bool meets(const FieldOrder &x, const FieldOrder &y, size_t power) const {
+    // X^POWER DEN <= NUM Y^POWER.
+    if (num != 0) return x.pow(power).times(den).le(y.pow(power).times(num));
+    // X^(2 POWER) 2^HALF <= Y^(2 POWER).
+    return x.pow(2 * power).shl(half).le(y.pow(2 * power));
+  }
+  // The largest B (at most UINT64_MAX) with B / SET <= eps: the numerator a
+  // round over a challenge set of SET elements may have.
+  uint64_t budget(const FieldOrder &set) const {
+    if (num == 0) return power_budget(set, half, 1);
+    auto ok = [&](uint64_t b) { return meets(FieldOrder::of_u64(b), set, 1); };
+    uint64_t lo = 0, hi = UINT64_MAX;
+    if (ok(hi)) return hi;
+    while (hi - lo > 1) {
+      const uint64_t mid = lo + (hi - lo) / 2;
+      if (ok(mid))
+        lo = mid;
+      else
+        hi = mid;
+    }
+    return lo;
+  }
+  // The largest h with 2^-(h / 2) >= NUM / DEN: NUM^2 2^h <= DEN^2.
+  static size_t half_below(uint64_t num, const FieldOrder &den) {
+    const FieldOrder n2 = FieldOrder::of_u64(num).pow(2), d2 = den.pow(2);
+    size_t h = 0;
+    while (n2.shl(h + 1).le(d2)) ++h;
+    return h;
+  }
+  // -log2 eps.
+  double bits() const {
+    return num == 0 ? double(half) / 2 : den.log2() - std::log2(double(num));
+  }
+  std::string str() const {
+    if (num == 0)
+      return "2^-" + std::to_string(half / 2) + (half % 2 ? ".5" : "");
+    return std::to_string(num) + "/(M - 1), M the smallest field of the "
+           "system's domains (" + std::to_string(num) + "/" + den.decimal() +
+           ")";
+  }
+};
 
 // The commit round's budget at REPS repetitions and the target 2^-s: the
 // largest count B with B^REPS 2^s <= (|K| - 1)^REPS, i.e. (B / (|K| -
@@ -265,6 +403,23 @@ struct LigeroChoice {
   size_t A = 0, a = 0, l = 0;
   LineCertificate cert;
   double commit = 0, test = 0, column = 0;
+  // The polynomial opening test (masking kPolynomial, choose_polynomial):
+  // the batching degree S; A is then the agreement cutoff and L the bound
+  // on the systems of capacity at least A, REPS the batching round's
+  // repetitions, CERT unused, and COMMIT, TEST and COLUMN the batching, the
+  // constraint and the column round's -log2.
+  size_t s = 0;
+  // The evaluation test (LigeroMode::poly_evaluation): one repetition, no
+  // bound on the systems (L = 0), A the cutoff k + 2s + 1, COMMIT the
+  // batching round's -log2 (mu alone), TEST that of the largest of the
+  // rounds between the batching and the column round (EVAL_ROUNDS sumcheck
+  // rounds over the k - t witness positions, the first at 2 / (|K| - 1)
+  // when EVAL_FIRST_RESTRICTED, k - t no power of two, and the others at
+  // 2 / |K|; gamma with alphal at 2 / |K|, rho at 1 / |K|), and COLUMN the
+  // column round's.
+  bool evaluation = false;
+  size_t eval_rounds = 0;
+  bool eval_first_restricted = false;
 };
 
 namespace ligero_choice_detail {
@@ -749,20 +904,47 @@ inline std::optional<LigeroChoice> solve(const Tableau &tb) {
 
 }  // namespace ligero_choice_detail
 
-// The per-round target of a domain, in half bits: per-round errors at most
-// 2^-(half / 2). The classical parameters' is 2^-113.5 (227), the
-// post-quantum ones' 2^-236 (472). kClassicalFallback, 2^-108 (216), is the
-// level of the parameter tables' classical rows. A domain one of whose own rounds
-// besides Ligero's exceeds 2^-113.5 is planned at the largest of them
-// (compiled_domain.h's choose_tableau).
-enum class LigeroTarget : uint16_t {
-  kClassical = 227,
-  kPostQuantum = 472,
-  kClassicalFallback = 216
+// The per-round target of a domain: HALF, in half bits (per-round errors at
+// most 2^-(half / 2)), and OWN_ROUND_FALLBACK, whether a domain one of
+// whose own rounds besides Ligero's exceeds the target is planned at the
+// largest of them (compiled_domain.h's choose_tableau); without it such a
+// domain is a compile error. A parameter set names its target
+// (params/param_sets.h's Targets, examples/shared/domain_profile.h). The
+// classical parameters' is kClassical, 2^-113.5 (227) with the fallback,
+// the post-quantum ones' kPostQuantum, 2^-236 (472) without.
+// kClassicalFallback, 2^-108 (216), is the level of the parameter tables'
+// classical rows.
+//
+// SET_NUM, when nonzero, is the last rung of the ladder in place of HALF
+// (which is then 0): per-round errors at most SET_NUM / (M - 1), M the
+// order of the smallest field among the system's domains, "SET_NUM over
+// the challenge set" (RoundGoal; a round of SET_NUM bad challenges in the
+// smallest field meets it whether its challenge is drawn from the field or
+// from the field without one element). It has no fallback, and the domain
+// takes the evaluation test. In a key or digest it is named beside the
+// half bits.
+struct LigeroTarget {
+  uint16_t half = 0;
+  bool own_round_fallback = false;
+  uint16_t set_num = 0;
+  friend constexpr bool operator==(const LigeroTarget &,
+                                   const LigeroTarget &) = default;
+  static const LigeroTarget kClassical, kPostQuantum, kClassicalFallback;
 };
+inline constexpr LigeroTarget LigeroTarget::kClassical{227, true};
+inline constexpr LigeroTarget LigeroTarget::kPostQuantum{472, false};
+inline constexpr LigeroTarget LigeroTarget::kClassicalFallback{216, false};
 // The target's half bits, and its bits.
-constexpr size_t target_half(LigeroTarget t) { return size_t(t); }
-constexpr double target_bits(LigeroTarget t) { return double(size_t(t)) / 2; }
+constexpr size_t target_half(LigeroTarget t) { return t.half; }
+constexpr double target_bits(LigeroTarget t) { return double(t.half) / 2; }
+// Whether a key or digest names T's fallback beside its half bits: the
+// targets at 2^-113.5 have always had the fallback and no other target
+// has, so their keys and digests (the ROM and QROM parameter sets') hold
+// the half bits alone; a target that differs from that rule is named in
+// full.
+constexpr bool target_names_fallback(LigeroTarget t) {
+  return t.own_round_fallback != (t.half == 227);
+}
 
 // The parameters of the tableau (N, k) over a field of order ORDER at the
 // target, with or without subfield rows (the column round's s), at REPS
@@ -822,6 +1004,334 @@ inline std::optional<LigeroChoice> choose_ligero(size_t N, size_t k,
                                                  size_t reps = 1) {
   return choose_ligero_half(N, k, order, target_half(target), subfield_rows,
                             reps);
+}
+
+// The parameters of the polynomial opening test (LigeroMasking::
+// kPolynomial) of the tableau (N, k): N leaves, rows of dimension k.
+//
+// Its rounds, each a set of bad verifier messages of bounded density given
+// the transcript before it, with q = |K|, the batching degree s, the
+// overlap l = k + 2s - 1, an agreement cutoff a and rho repetitions:
+//
+//   batching    (mu + L_a / q)^rho     mu = C(N, k + 2s + 1) / q^(s + 1)
+//                                      L_a = floor(N (a - l) / (a^2 - N l))
+//   constraint  1 / q
+//   column      (C(a - 1, t) + pf C(k - 1 + s, t)) / C(N, t)
+//               pf = 1 when the tableau has subfield rows
+//
+// with a >= max(k + 2s + 1, 2k + s) and a^2 > N l. mu bounds the batching
+// challenges under which a set of k + 2s + 1 columns is consistent beyond
+// its rank; L_a bounds the systems of capacity at least a (sets assigned to
+// different systems meet in at most l columns: the Johnson bound for set
+// systems), each consistent with a batching challenge with probability at
+// most 1 / q unless every row is a codeword on it; the constraint round is
+// one affine equation in alphal and alphaq; a proof that is accepted
+// otherwise opens t leaves inside a set of fewer than a columns, or inside
+// the at most k - 1 + s where a subfield row's polynomial outside the
+// subfield takes subfield values. The cutoff 2k + s is what the identity
+// for Z needs (degree < 2k, s columns outside the system), with or without
+// products.
+//
+// The rule, at the target eps (2^-(HALF/2), or GOAL_NUM/|K| when nonzero, or
+// GOAL_NUM / GOAL_DEN when GOAL_DEN is given), every comparison exact:
+//   1. s is the least s with (2 mu(s))^rho <= eps;
+//   2. a is the least a >= max(k + 2s + 1, 2k + s, isqrt(N l) + 1) with
+//      (mu + L_a / q)^rho <= eps; and 1 / q <= eps;
+//   3. t is the least t with the column round at most eps, below the
+//      operand rows' dimension (k + 1) / 2 when the tableau has products
+//      and below k otherwise.
+// None when a step has no solution (in particular when N < 2k + s).
+//
+// With the evaluation test (EVALUATION; LigeroMode::poly_evaluation, at
+// one repetition and a tableau without products: the response Z of degree
+// < 2k is replaced by a sumcheck over the kappa = k - t witness positions
+// and one row combination E of degree < k, whose witness rows' coefficients
+// gamma_i + rho MLE(c_i)(r) carry a challenge gamma of one element per
+// witness row drawn with alphal after H) the rounds are, with
+// nu = ceil(log2 kappa),
+//
+//   batching    mu = C(N, k + 2s + 1) / q^(s + 1)
+//   test        2 / q      (gamma and alphal, one message)
+//   rho         1 / q
+//   round 1     2 / (q - 1) when kappa is no power of two (its challenge is
+//               drawn from K without 1), 2 / q otherwise
+//   rounds 2..  2 / q      each of the other nu - 1 rounds
+//   column      (C(a - 1, t) + pf C(k - 1 + s, t)) / C(N, t)
+//
+// with a = k + 2s + 1: no bound on the systems and no Johnson condition; E
+// has degree < k (two responses E agree on at most k - 1 columns, and s
+// defect columns: fewer than a).
+//
+// These charges rest on an argument by cases that the commitment, the
+// batching challenge and H fix before gamma is drawn: either the committed
+// rows are near the code on H's agreement set, and the constraint, rho and
+// sumcheck rounds are charged as listed (the evaluation argument), or they
+// are not, and gamma, rho and each sumcheck round can each make one fixed
+// nonzero polynomial in the challenges vanish (the proximity argument, a
+// single hyperplane of numerator 1). Each round's error is the larger of
+// the two cases', not their sum, which the list's entries bound. The case
+// split is machine-checked in the Lean (C22). Without that argument the
+// sumcheck rounds would be charged 3 / q. The rule:
+//   1. s is the least s with mu(s) <= eps;  2 / (q - 1) <= eps;
+//   2. a = k + 2s + 1, at most N;
+//   3. t the least t with the column round at most eps, at most k - 2, and
+//      one more when k - t would be one more than a power of two (the
+//      layout takes a cube that is a power of two or at least 2^(nu - 1) +
+//      2; k - t - 1 is then a power of two, and a larger t only lowers the
+//      column round).
+// TEST is the largest of the rounds between the batching and the columns:
+// round 1's.
+namespace polynomial_choice_detail {
+
+// The target eps as a predicate on a ratio X / Y: (X / Y)^POWER <= eps.
+// GOAL_NUM / |K| when GOAL_NUM is nonzero, or GOAL_NUM / DEN when DEN is
+// given (RoundGoal's rational rung), else 2^-(HALF / 2).
+struct Goal {
+  size_t half = 0;
+  uint64_t goal_num = 0;
+  const FieldOrder *order = nullptr;
+  const FieldOrder *den = nullptr;
+  bool meets(const FieldOrder &x, const FieldOrder &y, size_t power) const {
+    if (goal_num != 0) {
+      // X^POWER DEN <= GOAL_NUM Y^POWER, DEN = |K| unless given.
+      return x.pow(power)
+          .times(den != nullptr ? *den : *order)
+          .le(y.pow(power).times(goal_num));
+    }
+    // X^(2 POWER) 2^HALF <= Y^(2 POWER).
+    return x.pow(2 * power).shl(half).le(y.pow(2 * power));
+  }
+};
+
+// C(n, r).
+inline FieldOrder binomial(size_t n, size_t r) {
+  FieldOrder c = FieldOrder::of_u64(1);
+  if (r > n) return FieldOrder::of_u64(0);
+  r = std::min(r, n - r);
+  for (size_t i = 1; i <= r; ++i) c = c.times(n - r + i).div_small(i);
+  return c;
+}
+
+// floor(N (a - l) / (a^2 - N l)) for a^2 > N l and a >= l.
+inline uint64_t system_bound(size_t N, size_t a, size_t l) {
+  const unsigned __int128 a2 = (unsigned __int128)a * a,
+                          nl = (unsigned __int128)N * l;
+  return uint64_t((unsigned __int128)N * (a - l) / (a2 - nl));
+}
+
+}  // namespace polynomial_choice_detail
+
+inline std::optional<LigeroChoice> choose_polynomial(size_t N, size_t k,
+                                                     const FieldOrder &order,
+                                                     size_t half,
+                                                     bool subfield_rows,
+                                                     bool products,
+                                                     size_t reps = 1,
+                                                     uint64_t goal_num = 0,
+                                                     bool evaluation = false,
+                                                     const FieldOrder *goal_den =
+                                                         nullptr) {
+  namespace d = polynomial_choice_detail;
+  using Key = std::tuple<size_t, size_t, std::vector<uint64_t>, size_t, bool,
+                         bool, size_t, uint64_t, bool,
+                         std::vector<uint64_t>>;
+  static std::mutex mu_cache;
+  static std::map<Key, std::optional<LigeroChoice>> cache;
+  const Key key{N, k, order.limbs, half, subfield_rows, products, reps,
+                goal_num, evaluation,
+                goal_den != nullptr ? goal_den->limbs
+                                    : std::vector<uint64_t>{}};
+  {
+    std::lock_guard<std::mutex> g(mu_cache);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+  }
+  auto solve = [&]() -> std::optional<LigeroChoice> {
+    if (k < 2 || N < k || reps == 0) return std::nullopt;
+    const d::Goal goal{half, goal_num, &order, goal_den};
+    const FieldOrder one = FieldOrder::of_u64(1);
+    // The evaluation test: one repetition, no products.
+    if (evaluation && (reps != 1 || products)) return std::nullopt;
+    // Its first round may be the restricted one, 2 / (q - 1).
+    if (evaluation &&
+        !goal.meets(FieldOrder::of_u64(2), order.minus_one(), 1))
+      return std::nullopt;
+    // The constraint round, or under the evaluation test the round of
+    // gamma and alphal.
+    const uint64_t test_num = evaluation ? 2 : 1;
+    if (!goal.meets(FieldOrder::of_u64(test_num), order, 1))
+      return std::nullopt;
+    // 1. The batching degree: C = C(N, k + 2s + 1), QS = q^s.  Under the
+    // evaluation test mu itself meets the target.
+    size_t s = 0;
+    FieldOrder c = d::binomial(N, k + 1);
+    FieldOrder qs = one;
+    while (true) {
+      if (k + 2 * s + 1 > N) return std::nullopt;
+      if (goal.meets(c.times(evaluation ? 1 : 2), qs.times(order), reps))
+        break;
+      // C(N, r + 2) from C(N, r), r = k + 2s + 1.
+      const size_t r = k + 2 * s + 1;
+      if (r + 2 > N) return std::nullopt;
+      c = c.times(N - r).div_small(r + 1).times(N - r - 1).div_small(r + 2);
+      qs = qs.times(order);
+      ++s;
+    }
+    const FieldOrder qs1 = qs.times(order);
+    size_t a = 0;
+    uint64_t L = 0;
+    if (evaluation) {
+      // 2. The cutoff, with no bound on the systems.
+      a = k + 2 * s + 1;
+      if (a > N) return std::nullopt;
+    } else {
+    // 2. The cutoff. The batching round at a list bound L is
+    // (C + L q^s) / q^(s + 1): the largest L that meets the target, then
+    // the least a whose bound is at most it (the bound falls as a grows).
+    auto batching_ok = [&](uint64_t L) {
+      return goal.meets(c.plus(qs.times(L)), qs1, reps);
+    };
+    if (!batching_ok(1)) return std::nullopt;
+    uint64_t l_lo = 1, l_hi = UINT64_MAX;
+    if (!batching_ok(l_hi)) {
+      while (l_hi - l_lo > 1) {
+        const uint64_t mid = l_lo + (l_hi - l_lo) / 2;
+        if (batching_ok(mid))
+          l_lo = mid;
+        else
+          l_hi = mid;
+      }
+    } else {
+      l_lo = l_hi;
+    }
+    const uint64_t l_max = l_lo;
+    const size_t l = k + 2 * s - 1;
+    size_t a_lo = std::max({k + 2 * s + 1, 2 * k + s,
+                            ligero_choice_detail::isqrt(uint64_t(N) * l) + 1});
+    if (a_lo > N) return std::nullopt;
+    if (d::system_bound(N, N, l) > l_max) return std::nullopt;
+    size_t a_hi = N;
+    while (a_lo < a_hi) {
+      const size_t mid = a_lo + (a_hi - a_lo) / 2;
+      if (d::system_bound(N, mid, l) <= l_max)
+        a_hi = mid;
+      else
+        a_lo = mid + 1;
+    }
+    a = a_lo;
+    L = d::system_bound(N, a, l);
+    }
+    // 3. The opened columns.
+    const size_t h = (k + 1) / 2;
+    const size_t t_top =
+        std::min(evaluation ? k - 2 : products ? h - 1 : k - 1, N);
+    auto column_num = [&](size_t t) {
+      FieldOrder x = d::binomial(a - 1, t);
+      if (subfield_rows) x = x.plus(d::binomial(k - 1 + s, t));
+      return x;
+    };
+    auto column_ok = [&](size_t t) {
+      return goal.meets(column_num(t), d::binomial(N, t), 1);
+    };
+    if (t_top < 1 || !column_ok(t_top)) return std::nullopt;
+    size_t t_lo = 1, t_hi = t_top;
+    while (t_lo < t_hi) {
+      const size_t mid = (t_lo + t_hi) / 2;
+      if (column_ok(mid))
+        t_hi = mid;
+      else
+        t_lo = mid + 1;
+    }
+    size_t t = t_lo;
+    // The evaluation test's cube of k - t positions: one more than a power
+    // of two is not admitted; one more column makes it a power of two.
+    size_t nk = 0;
+    bool restricted = false;
+    if (evaluation) {
+      auto pow2 = [](size_t x) { return x != 0 && (x & (x - 1)) == 0; };
+      if (k - t >= 3 && pow2(k - t - 1)) {
+        if (t + 1 > t_top) return std::nullopt;
+        ++t;
+      }
+      while ((size_t{1} << nk) < k - t) ++nk;
+      restricted = !pow2(k - t);
+    }
+    LigeroChoice r;
+    r.N = N;
+    r.k = k;
+    r.t = t;
+    r.masking = LigeroMasking::kPolynomial;
+    r.reps = reps;
+    r.A = a;
+    r.a = 0;
+    r.l = size_t(L);
+    r.s = s;
+    r.half = half;
+    r.evaluation = evaluation;
+    r.eval_rounds = nk;
+    r.eval_first_restricted = restricted;
+    const double lq = order.log2();
+    r.commit = double(reps) * (double(s + 1) * lq -
+                               c.plus(qs.times(L)).log2_wide());
+    r.test = restricted ? order.minus_one().log2() - 1
+                        : lq - std::log2(double(test_num));
+    r.column = d::binomial(N, t).log2_wide() - column_num(t).log2_wide();
+    return r;
+  };
+  const std::optional<LigeroChoice> r = solve();
+  std::lock_guard<std::mutex> g(mu_cache);
+  cache.emplace(key, r);
+  return r;
+}
+
+// The evaluation test's numbers as functions of the four the parameters
+// module states, (N, K, S, T): the leaves, the block, the batching degree
+// and the opened columns (Lean `EvalNums`). The first that the layout's or
+// the choice's own number contradicts, by name, or "": the row length
+// BLOCK_ENC = N + K; the cutoff A = K + 2 S + 1; the cube KAPPA = K - T; the
+// blinding cells BLINDING = T; the rounds NU = ceil(log2 KAPPA); the first
+// round RESTRICTED iff KAPPA is no power of two; and the relations 0 < T,
+// T + 2 <= K, KAPPA = 2^NU or 2^(NU - 1) + 2 <= KAPPA, A <= N.
+inline std::string eval_definition_error(size_t N, size_t k, size_t s, size_t t,
+                                         size_t block_enc, size_t a,
+                                         size_t kappa, size_t nu,
+                                         bool restricted, size_t blinding) {
+  auto num = [](size_t x) { return std::to_string(x); };
+  auto differs = [&](const char *name, size_t derived, size_t own) {
+    return std::string(name) + " is " + num(own) + ", not " + num(derived) +
+           " as derived from (N, k, s, t) = (" + num(N) + ", " + num(k) + ", " +
+           num(s) + ", " + num(t) + ")";
+  };
+  if (block_enc != N + k) return differs("blockEnc", N + k, block_enc);
+  if (a != k + 2 * s + 1) return differs("a", k + 2 * s + 1, a);
+  if (t > k || kappa != k - t) return differs("kappa", t > k ? 0 : k - t, kappa);
+  if (blinding != t) return differs("blinding", t, blinding);
+  size_t clog = 0;
+  while ((size_t{1} << clog) < kappa) ++clog;
+  if (nu != clog) return differs("nu", clog, nu);
+  const bool power = kappa == (size_t{1} << nu);
+  if (restricted != !power)
+    return differs("first (1: outside [1])", power ? 0 : 1, restricted ? 1 : 0);
+  if (t == 0) return "0 < t fails";
+  if (t + 2 > k) return "t + 2 <= k fails at t = " + num(t) + ", k = " + num(k);
+  if (!power && (nu == 0 || (size_t{1} << (nu - 1)) + 2 > kappa))
+    return "kappa = 2^nu or 2^(nu - 1) + 2 <= kappa fails at kappa = " +
+           num(kappa);
+  if (a > N) return "a <= N fails at a = " + num(a) + ", N = " + num(N);
+  return "";
+}
+
+// The column round's subfield term (choose_polynomial's SUBFIELD_ROWS, the
+// profile's declaration that the tableau may have subfield rows) against
+// the tableau's PREFIX_ROWS, the rows the subfield test reads. Declared
+// with no prefix row, the term is charged over no row: the round is
+// over-charged, which is admitted. Undeclared with prefix rows, the term
+// would be missing from the round: refused, by name. "" otherwise.
+inline std::string subfield_term_error(bool subfield_rows, size_t prefix_rows) {
+  if (subfield_rows || prefix_rows == 0) return "";
+  return "the column round counts no subfield term (the profile declares no "
+         "subfield) over a tableau with " + std::to_string(prefix_rows) +
+         " prefix rows";
 }
 
 // The order of the field F: p^d from its protocol field id, or the
@@ -887,6 +1397,17 @@ inline std::vector<size_t> block_candidates(BlockGrid grid, size_t rate,
     }
   }
   return out;
+}
+
+// The cells the encoder of GRID computes for a row of ROW positions: the
+// row's, or for the convolution encoder of F_p256 (kPowerOfTwo) the length
+// of its transform, the least power of two that is at least ROW
+// (algebra/convolution.h's choose_padding).
+inline size_t encoded_cells(BlockGrid grid, size_t row) {
+  if (grid != BlockGrid::kPowerOfTwo) return row;
+  size_t p = 1;
+  while (p < row) p *= 2;
+  return p;
 }
 
 // (N, k) of block_enc E at RATE (ligero_param.h): k = (E + 1)/(rate + 2),

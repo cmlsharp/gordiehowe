@@ -170,6 +170,37 @@ TEST(PqMdoc, CrossingTamperRejected) {
         return;
       }
   })) << "a non-Boolean A bit";
+  // The same bits from a prover without its own type checks
+  // (ProveOptions::tamper_unchecked): the proof exists, and the verifier
+  // rejects it.
+  {
+    auto prep = b.c->prepare(b.sys->statement(x.statement));
+    typename PqMdocSystem<ROMParams>::Sys::ProveOptions opt;
+    opt.tamper = [&](size_t at, auto &v) {
+      if (at != a_bits) return;
+      auto &w = std::get<AV>(v);
+      for (size_t k = 0; k < 256; ++k)
+        if (w.at(k * 23 + 1) == af.one() && w.at(k * 23) == af.zero()) {
+          w.at(k * 23) = af.of_scalar(2);
+          w.at(k * 23 + 1) = af.zero();
+          return;
+        }
+    };
+    opt.tamper_unchecked = true;
+    opt.require_satisfied = false;
+    SecureRandomEngine rng;
+    std::vector<uint8_t> proof;
+    std::string threw;
+    try {
+      proof = prep.prove(b.sys->witness(x.data), rng, opt);
+    } catch (const std::runtime_error &e) {
+      threw = e.what();
+    }
+    EXPECT_EQ(threw, "") << "the prover formed no proof";
+    if (threw.empty())
+      EXPECT_FALSE(prep.verify(proof))
+          << "a non-Boolean A bit, at the verifier";
+  }
   // A selected A_hat coefficient changed in H (A copies it: the crossing
   // holds, the selection does not).
   const size_t raw = id("device.expand_a.select.7.raw");

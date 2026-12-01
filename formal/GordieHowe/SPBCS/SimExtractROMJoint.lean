@@ -25,21 +25,26 @@ simulation condition with error `0` and the extraction condition with the classi
 - `SEProg.mapOut`, `SEProg.Result.mapOut`, `run_compose_mapOut`, `trace_compose_mapOut`;
   `ROM.IAlg.mapOut`, `ROM.IAlg.toSEProg_mapOut`, `ROM.QueryBoundedAdversary.mapOut`: relabelling
   the adversary's output, which changes neither the queries nor the simulation oracle's answers.
-- `GordieHowe.SPBCS.SimExtractionAdversaryROM`: the classical adversaries of the game with output in `O` (a
-  claim and an auxiliary output in `Z`).
-- `romGameAux`: the game of such an adversary as one classical program against the base oracle:
-  the composed run with the simulation oracle (`SEProg.compose`), then the verifier's queries.
-- `SimExtractionAdversaryROM.simLaw`: the law of the simulated execution's output (claim,
-  auxiliary output, queried statements) and verdict, over a uniform base oracle.
-- `SimExtractionAdversaryROM.extractionRun`, `extractionLaw`: the extractor's execution, which
+- `ClaimCheck.romGameAux`: the game of an adversary with output a claim and an auxiliary output in
+  `Z`, at a claim check `cv` (`ClaimCheck`), as one classical program against the base oracle: the
+  composed run with the simulation oracle (`SEProg.compose`), then `cv`'s queries.
+- `ClaimCheck.simLawROM`: the law of the simulated execution's output (claim, auxiliary output,
+  queried statements) and `cv`'s verdict, over a uniform base oracle.
+- `ClaimCheck.extractionRunROM`, `ClaimCheck.extractionLawROM`: the extractor's execution, which
   lazily samples the base oracle at the game's queries (`ROM.Alg.lazyRun`), answers the assigned
   inputs from the assignment list as the game does, and reads the output from the answers; the
   extractor `dbExtract` reads the table of the lazy run.
-- `GordieHowe.SPBCS.WeakOnlineSimExtractsROM`, `GordieHowe.SPBCS.WeakOnlineSimulationExtractableROM`: the two conditions of
-  `def:bcs-se` in the ROM, the oracle simulation condition as the equality of the two laws at every
-  value of the adversary's and the simulator's coins.
-- `GordieHowe.SPBCS.weak_online_simulation_extractability_rom` (paper `thm:bcs-se`(2)): the spBCS compiler
-  satisfies them at error `simExtractionErrorROM kq (maxError ε) q`.
+- `ClaimCheck.WeakOnlineSimExtractsROM`, `ClaimCheck.WeakOnlineSimulationExtractableROM`: the two
+  conditions of `def:bcs-se` in the ROM at `cv`, the oracle simulation condition as the equality of
+  the two laws at every value of the adversary's and the simulator's coins;
+  `GordieHowe.SPBCS.WeakOnlineSimExtractsROM` and
+  `GordieHowe.SPBCS.WeakOnlineSimulationExtractableROM` are them at the spBCS verifier
+  (`claimCheck`).
+- `ClaimCheck.weak_online_simulation_extractability_rom_of`: every claim check refining the spBCS
+  verifier (`ClaimCheck.Refines`; the sealed verifier `claimCheckSealed` is one) satisfies them at
+  the classical knowledge error, for a simulator program with any responses;
+  `GordieHowe.SPBCS.weak_online_simulation_extractability_rom` (paper `thm:bcs-se`(2)) is the
+  spBCS compiler's instance at error `simExtractionErrorROM kq (maxError ε) q`.
 -/
 
 namespace GordieHowe.OracleProg
@@ -92,12 +97,40 @@ def mapOut (f : C → C') : SEProg A B Req Resp C → SEProg A B Req Resp C'
   | .query a k => .query a fun b => mapOut f (k b)
   | .request r k => .request r fun o => mapOut f (k o)
 
+/-- **Relabelling the output keeps the query bound.** -/
+theorem QueryBound.mapOut (g : C → C') {p : SEProg A B Req Resp C} {n : ℕ}
+    (hp : p.QueryBound n) : (p.mapOut g).QueryBound n := by
+  induction hp with
+  | done o n => exact .done _ n
+  | query a k n _ ih => exact .query a _ n ih
+  | request r k n _ ih => exact .request r _ n ih
+
 /-- **The result of a composed run with its output relabelled by `f`.** -/
 def Result.mapOut (f : C → C') (res : Result A B Req C) : Result A B Req C' :=
   ⟨f res.out, res.ass, res.queried⟩
 
 variable [DecidableEq A] {SC : Type} (Sim : Req → SC → OracleProg A B (NARG.SimOutput A B Resp))
   {Q : ℕ} (c : Fin Q → SC) (f : C → C') (h : A → B)
+
+/-- **The composed run with the output mapped.** -/
+theorem compose_mapOut (g : C → C') :
+    ∀ (p : SEProg A B Req Resp C) (ass : List (Assignment A B)) (i : ℕ) (qs : List Req),
+      compose Sim c (p.mapOut g) ass i qs =
+        (compose Sim c p ass i qs).mapOutput fun res => ⟨g res.out, res.ass, res.queried⟩
+  | .done o, _, _, _ => rfl
+  | .query a k, ass, i, qs => by
+    simp only [mapOut, compose, OracleProg.mapOutput, OracleProg.bind]
+    congr 1
+    funext b
+    exact compose_mapOut g (k _) ass i qs
+  | .request r k, ass, i, qs => by
+    simp only [mapOut, compose]
+    split_ifs with hi
+    · rw [OracleProg.mapOutput, OracleProg.bind_assoc]
+      congr 1
+      funext so
+      exact compose_mapOut g (k _) _ _ _
+    · exact compose_mapOut g (k none) ass i qs
 
 /-- **The composed run of a relabelled tree** has the relabelled result. -/
 theorem run_compose_mapOut : ∀ (p : SEProg A B Req Resp C) ass i qs,
@@ -207,51 +240,46 @@ variable {ι : Type} {t : SPTerm ι} {Mg : Merges t} {k kN kS L e : ℕ} {n : ι
   {P : (j : ι) → ProtocolSpec (n j)} [∀ j i, Fintype ((P j).Challenge i)]
   [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)] {X : Type}
 
-section
+section Generic
 
-variable (M : SPBCS Mg P X k kN kS L e) (B : ℕ) [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-
-variable {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) {X' Z : Type} {C : Type}
+variable {X' Z : Type} {C Pf Rs : Type} (cv : ClaimCheck k kN kS L e X Pf)
   (sp : X' → SaltedCoins (FiatShamirSalt kS) C →
-    OracleProg (Query k kN kS L) (Out k e) (NARG.SimOutput (Query k kN kS L) (Out k e) (M.Response B)))
+    OracleProg (Query k kN kS L) (Out k e) (NARG.SimOutput (Query k kN kS L) (Out k e) Rs))
   {Q : ℕ} (c : Fin Q → SaltedCoins (FiatShamirSalt kS) C)
 
-/-- **The game of an adversary tree with an auxiliary output, as a classical program**: the
-composed run with the simulation oracle, then the spBCS verifier's queries on the claim under
-the final oracle. -/
-noncomputable def romGameAux
-    (p : SEProg (Query k kN kS L) (Out k e) X' (M.Response B) (Claim X M.NIProof × Z)) :
+/-- **The game of an adversary tree with an auxiliary output at the claim check `cv`, as a
+classical program**: the composed run with the simulation oracle, then `cv`'s queries on the claim
+under the final oracle. -/
+def ClaimCheck.romGameAux
+    (p : SEProg (Query k kN kS L) (Out k e) X' Rs (Claim X Pf × Z)) :
     OracleProg (Query k kN kS L) (Out k e)
-      (SEProg.Result (Query k kN kS L) (Out k e) X' (Claim X M.NIProof × Z)) :=
+      (SEProg.Result (Query k kN kS L) (Out k e) X' (Claim X Pf × Z)) :=
   (SEProg.compose sp c p [] 0 []).bind fun res =>
-    (SEProg.inForce res.ass (M.queryProg res.out.1.stmt res.out.1.proof (Qs res.out.1.stmt))).bind
-      fun _ => .pure res
+    (SEProg.inForce res.ass (cv.prog res.out.1.stmt res.out.1.proof)).bind fun _ => .pure res
 
 /-- **The output and verdict of a composed run's result** against the base oracle `O`: the claim,
-the auxiliary output and the queried statements, and whether the spBCS verifier accepts
-the claim under the final oracle `O` reprogrammed by the run's assignments; `none` when there is
-no result. -/
-def outcomeOf (O : Query k kN kS L → Out k e) :
-    Option (SEProg.Result (Query k kN kS L) (Out k e) X' (Claim X M.NIProof × Z)) →
-      NARG.VerifiedOutput (SimExtractionView (Claim X M.NIProof) Z X')
+the auxiliary output and the queried statements, and whether the claim check `cv` accepts the claim
+under the final oracle `O` reprogrammed by the run's assignments; `none` when there is no
+result. -/
+def ClaimCheck.outcomeOf (O : Query k kN kS L → Out k e) :
+    Option (SEProg.Result (Query k kN kS L) (Out k e) X' (Claim X Pf × Z)) →
+      NARG.VerifiedOutput (SimExtractionView (Claim X Pf) Z X')
   | some res => ⟨some ⟨res.out.1, res.out.2, res.queried⟩,
-      M.Accepts (O.reprogram res.ass) res.out.1.stmt res.out.1.proof (Qs res.out.1.stmt)⟩
+      cv.accepts (O.reprogram res.ass) res.out.1.stmt res.out.1.proof⟩
   | none => ⟨none, False⟩
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-variable {M B Qs sp c} in
+variable {cv sp c} in
 /-- **The game of a tree makes the queries of the game of the tree without its auxiliary
 output.** -/
-theorem trace_romGameAux
-    (p : SEProg (Query k kN kS L) (Out k e) X' (M.Response B) (Claim X M.NIProof × Z))
+theorem ClaimCheck.trace_romGameAux
+    (p : SEProg (Query k kN kS L) (Out k e) X' Rs (Claim X Pf × Z))
     (h : Query k kN kS L → Out k e) :
-    (M.romGameAux B Qs sp c p).trace h = (M.romGame B Qs sp c (p.mapOut Prod.fst)).trace h := by
-  simp only [romGameAux, romGame, OracleProg.trace_bind, OracleProg.trace_pure,
-    SEProg.trace_compose_mapOut]
+    (cv.romGameAux sp c p).trace h = (cv.romGame sp c (p.mapOut Prod.fst)).trace h := by
+  simp only [ClaimCheck.romGameAux, ClaimCheck.romGame, OracleProg.trace_bind,
+    OracleProg.trace_pure, SEProg.trace_compose_mapOut]
   rw [SEProg.run_compose_mapOut]
   rfl
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 /-- **The queries of a program padded to `K` queries** (`OracleProg.toExpansion` after the trivial
 algorithm `SPBCS.baseAlg`) are the program's padded trace. -/
 theorem queries_baseAlg_append {R : Type} (G : OracleProg (Query k kN kS L) (Out k e) R)
@@ -262,130 +290,357 @@ theorem queries_baseAlg_append {R : Type} (G : OracleProg (Query k kN kS L) (Out
   rw [ROM.Alg.queries_append_add]
   exact (Expansion.run_eq_of_next _ h _ (G.paddedTrace_eq_next h pad) K)
 
-namespace SimExtractionAdversaryROM
+variable {tq : ℕ}
+  (𝒜 : ROM.QueryBoundedAdversary (Query k kN kS L) (Out k e) X' (Option Rs) (Claim X Pf × Z) tq)
 
-variable {M B} {tq : ℕ} (𝒜 : M.SimExtractionAdversaryROM B X' (Claim X M.NIProof × Z) tq)
-
-/-- **The adversary without its auxiliary output**, an adversary of
-`SPBCS.weak_online_simulation_extractability_rom_basic`. -/
-abbrev claims : M.SimExtractionAdversaryROM B X' (Claim X M.NIProof) tq :=
-  𝒜.mapOut Prod.fst
-
-omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-theorem claims_prog (r : 𝒜.Coins) :
-    𝒜.claims.prog r = (𝒜.prog r).mapOut Prod.fst :=
+/-- **The adversary's tree at the coins `r` without its auxiliary output** is its tree at those
+coins with the output relabelled. -/
+theorem _root_.GordieHowe.ROM.QueryBoundedAdversary.alg_mapOut_fst (r : 𝒜.Coins) :
+    ((𝒜.mapOut Prod.fst).alg r).toSEProg tq = ((𝒜.alg r).toSEProg tq).mapOut Prod.fst :=
   (𝒜.alg r).toSEProg_mapOut Prod.fst tq
 
 variable [DecidableEq X]
 
-/-- **The simulated execution** (`def:bcs-se`) at the adversary's coins `r` and the simulator's
-coins `c`: over a uniform base oracle `h`, the law of the claim, the auxiliary output, the
-queried statements and the verdict of the spBCS verifier under the final oracle `h`
-reprogrammed by the simulator's assignments, in the composed run of the adversary with the
-simulation oracle (`SEProg.compose`; its output and final oracle are those of the interactive run,
+/-- **The simulated execution** (`def:bcs-se`) at the claim check `cv`, the adversary's coins `r`
+and the simulator's coins `c`: over a uniform base oracle `h`, the law of the claim, the auxiliary
+output, the queried statements and the verdict of `cv` under the final oracle `h` reprogrammed by
+the simulator's assignments, in the composed run of the adversary with the simulation oracle
+(`SEProg.compose`; its output and final oracle are those of the interactive run,
 `ROM.IAlg.out_compose_toSEProg`, `ROM.IAlg.reprogram_compose_toSEProg`). -/
-noncomputable def simLaw (r : 𝒜.Coins) :
-    PMF (NARG.VerifiedOutput (SimExtractionView (Claim X M.NIProof) Z X')) :=
+noncomputable def ClaimCheck.simLawROM (r : 𝒜.Coins) :
+    PMF (NARG.VerifiedOutput (SimExtractionView (Claim X Pf) Z X')) :=
   (PMF.uniformOfFintype (Query k kN kS L → Out k e)).map fun h =>
-    M.outcomeOf Qs h (some ((SEProg.compose sp c (𝒜.prog r) [] 0 []).run h))
+    cv.outcomeOf h (some ((SEProg.compose sp c ((𝒜.alg r).toSEProg tq) [] 0 []).run h))
 
 /-- **The game at the coins `r` as a classical `K`-query algorithm**: the game's queries padded to
-`K` (`OracleProg.toExpansion`), as in `gameLog`. -/
-noncomputable abbrev gameAlg (r : 𝒜.Coins) (K : ℕ) :
+`K` (`OracleProg.toExpansion`), as in `ClaimCheck.gameLog`. -/
+abbrev ClaimCheck.gameAlgROM (r : 𝒜.Coins) (K : ℕ) :
     ROM.Alg (Query k kN kS L) (Out k e) Unit (0 + K) :=
   (SPBCS.baseAlg (k := k) (kN := kN) (kS := kS) (L := L) (e := e)).append
-    (OracleProg.toExpansion (fun _ : Unit => M.romGameAux B Qs sp c (𝒜.prog r))
+    (OracleProg.toExpansion (fun _ : Unit => cv.romGameAux sp c ((𝒜.alg r).toSEProg tq))
       (.xof (fun _ => 0) fun _ => 0)) K
 
 /-- **The extractor's execution** (`def:bcs-se`) at the adversary's coins `r` and the simulator's
 coins `c`, with a table of `K` queries: the extractor answers the queries of the game (the
-adversary's, the simulator's and the verifier's, each assigned input from the assignment list as
+adversary's, the simulator's and the claim check's, each assigned input from the assignment list as
 the game does) by lazy sampling, recording the queries and answers in a table, and the unqueried
 points are then filled with uniform values (`ROM.Alg.lazyRun`). The extractor `dbExtract` reads the
 table.
 
 Running time: the game's `K` queries, each answered by a table lookup or one uniform sample, and the
-game's own computation (the adversary, `Q` runs of the simulator and the verifier); polynomial when
-these are. The filling is not part of the extractor's computation: it only gives the oracle that
-answers any later query, so every point is answered lazily on demand. This running time is argued
-here, not proved in Lean. -/
-noncomputable abbrev extractionRun (r : 𝒜.Coins) (K : ℕ) :
+game's own computation (the adversary, `Q` runs of the simulator and the claim check); polynomial
+when these are. The filling is not part of the extractor's computation: it only gives the oracle
+that answers any later query, so every point is answered lazily on demand. This running time is
+argued here, not proved in Lean. -/
+noncomputable abbrev ClaimCheck.extractionRunROM (r : 𝒜.Coins) (K : ℕ) :
     PMF (ROM.Alg.LazyState (Query k kN kS L) (Out k e) × (Query k kN kS L → Out k e)) :=
-  (𝒜.gameAlg Qs sp c r K).lazyRun (0 + K)
+  (cv.gameAlgROM sp c 𝒜 r K).lazyRun (0 + K)
 
 /-- **The outcome of the extractor's execution**: the claim, the auxiliary output and the queried
 statements read from the answers of the lazy run (`OracleProg.runAnswers` of the composed run), and
 the verdict under the filled oracle reprogrammed by the run's assignments. -/
-def extractionOutcome (r : 𝒜.Coins)
+def ClaimCheck.extractionOutcomeROM (r : 𝒜.Coins)
     (p : ROM.Alg.LazyState (Query k kN kS L) (Out k e) × (Query k kN kS L → Out k e)) :
-    NARG.VerifiedOutput (SimExtractionView (Claim X M.NIProof) Z X') :=
-  M.outcomeOf Qs p.2 ((SEProg.compose sp c (𝒜.prog r) [] 0 []).runAnswers p.1.ans)
+    NARG.VerifiedOutput (SimExtractionView (Claim X Pf) Z X') :=
+  cv.outcomeOf p.2 ((SEProg.compose sp c ((𝒜.alg r).toSEProg tq) [] 0 []).runAnswers p.1.ans)
 
 /-- **The law of the outcome of the extractor's execution** at the coins `r` and `c`. -/
-noncomputable def extractionLaw (r : 𝒜.Coins) (K : ℕ) :
-    PMF (NARG.VerifiedOutput (SimExtractionView (Claim X M.NIProof) Z X')) :=
-  (𝒜.extractionRun Qs sp c r K).map (𝒜.extractionOutcome Qs sp c r)
+noncomputable def ClaimCheck.extractionLawROM (r : 𝒜.Coins) (K : ℕ) :
+    PMF (NARG.VerifiedOutput (SimExtractionView (Claim X Pf) Z X')) :=
+  (cv.extractionRunROM sp c 𝒜 r K).map (cv.extractionOutcomeROM sp c 𝒜 r)
+
+variable (M : SPBCS Mg P X k kN kS L e)
 
 /-- **The extractor's execution wins without extraction**: its outcome is a statement none of the
-proof queries was, with a proof the verifier accepts, and `dbExtract` at `E` returns no witness for the
-statement from the table. -/
-def WinsNotExtracts (fx : X' → X) {Wit : Type} (rel : Set (X × Wit))
+proof queries was, with a proof the claim check accepts, and `dbExtract` at `E` returns no witness
+for the statement from the table. -/
+def ClaimCheck.WinsNotExtractsROM (fx : X' → X) {Wit : Type} (rel : Set (X × Wit))
     (E : CausalExtractor P t X Wit) (r : 𝒜.Coins)
     (p : ROM.Alg.LazyState (Query k kN kS L) (Out k e) × (Query k kN kS L → Out k e)) : Prop :=
-  ∃ v ∈ (𝒜.extractionOutcome Qs sp c r p).out, (∀ x' ∈ v.queried, fx x' ≠ v.claim.stmt) ∧
-    (𝒜.extractionOutcome Qs sp c r p).accepted ∧ p.1.log ∉ M.extracts rel E v.claim.stmt
+  ∃ v ∈ (cv.extractionOutcomeROM sp c 𝒜 r p).out, (∀ x' ∈ v.queried, fx x' ≠ v.claim.stmt) ∧
+    (cv.extractionOutcomeROM sp c 𝒜 r p).accepted ∧ p.1.log ∉ M.extracts rel E v.claim.stmt
 
 variable [Fintype C] [Nonempty C]
 
 /-- **The probability that the extractor's execution wins without extraction**, over the
 adversary's coins, the simulator's uniform coins and the lazy run, with a table of `K` queries. -/
-noncomputable def extractionWinsNotExtracts (fx : X' → X) {Wit : Type} (rel : Set (X × Wit))
-    (E : CausalExtractor P t X Wit) (Q K : ℕ) : ℝ≥0∞ :=
+noncomputable def ClaimCheck.extractionWinsNotExtractsROM (fx : X' → X) {Wit : Type}
+    (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit) (Q K : ℕ) : ℝ≥0∞ :=
   ∑' c : Fin Q → SaltedCoins (FiatShamirSalt kS) C, PMF.uniformOfFintype _ c *
-    ∑' r, 𝒜.coins r * (𝒜.extractionRun Qs sp c r K).toOuterMeasure
-      {p | 𝒜.WinsNotExtracts Qs sp c fx rel E r p}
-
-end SimExtractionAdversaryROM
+    ∑' r, 𝒜.coins r * (cv.extractionRunROM sp c 𝒜 r K).toOuterMeasure
+      {p | cv.WinsNotExtractsROM sp c 𝒜 M fx rel E r p}
 
 /-! ### The two conditions -/
 
-variable {M B} [DecidableEq X] [Fintype C] [Nonempty C]
-
-/-- **Weak online simulation extractability in the ROM at one adversary** (the paper's
-`def:bcs-se` in the ROM), with the classical simulator program `sp` answering `Q` proof queries, the
-database extractor `dbExtract` at `E` reading a table of `tq + Q q + kq` queries:
+/-- **Weak online simulation extractability in the ROM at one adversary and the claim check `cv`**
+(the paper's `def:bcs-se` in the ROM), with the classical simulator program `sp` answering `Q`
+proof queries, the database extractor `dbExtract` at `E` reading a table of `tq + Q q + kq` queries:
 
 * `extractionLaw_eq` (the oracle simulation condition, with error `0`): at every value of the
   adversary's coins and the simulator's coins, the extractor's execution has the simulated
   execution's law of the claim, the auxiliary output, the queried statements and the verdict;
 * `winsNotExtracts_le` (the extraction condition): averaged over the adversary's coins and the
   simulator's uniform coins, the extractor's execution outputs a statement none of the proof queries
-  was with a proof the verifier accepts while `dbExtract` returns no witness, with probability at
-  most `ε`. -/
-structure WeakOnlineSimExtractsROM {tq : ℕ} (𝒜 : M.SimExtractionAdversaryROM B X' (Claim X M.NIProof × Z) tq)
-    (Q kq q : ℕ) (fx : X' → X) {Wit : Type} (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit)
-    (ε : ℝ≥0∞) : Prop where
+  was with a proof `cv` accepts while `dbExtract` returns no witness, with probability at most
+  `ε`. -/
+structure ClaimCheck.WeakOnlineSimExtractsROM (Q kq q : ℕ) (fx : X' → X) {Wit : Type}
+    (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit) (ε : ℝ≥0∞) : Prop where
   /-- The oracle simulation condition. -/
   extractionLaw_eq : ∀ (c : Fin Q → SaltedCoins (FiatShamirSalt kS) C) r,
-    𝒜.extractionLaw Qs sp c r (tq + Q * q + kq) = 𝒜.simLaw Qs sp c r
+    cv.extractionLawROM sp c 𝒜 r (tq + Q * q + kq) = cv.simLawROM sp c 𝒜 r
   /-- The extraction condition. -/
-  winsNotExtracts_le : 𝒜.extractionWinsNotExtracts Qs sp fx rel E Q (tq + Q * q + kq) ≤ ε
+  winsNotExtracts_le : cv.extractionWinsNotExtractsROM sp 𝒜 M fx rel E Q (tq + Q * q + kq) ≤ ε
 
-variable (M B) in
+/-- **Weak online simulation extractability in the ROM at the claim check `cv`** (the paper's
+`def:bcs-se` in the ROM; `ClaimCheck.WeakOnlineSimExtractsROM`): for every type of queried
+statements read through `fx`, every type `Z` of auxiliary outputs and every query-bounded classical
+adversary with at most `tq` queries whose first `Q` proof queries are answered by the classical
+simulator program `Sim`, with `q` the per-proof-query budget of the query table, the extractor's
+execution of the database extractor `dbExtract` at `E` has the simulated execution's law of the
+output and the verdict of `cv`, and wins without extraction with probability at most `ε tq Q`. -/
+def ClaimCheck.WeakOnlineSimulationExtractableROM {Wit : Type} (rel : Set (X × Wit))
+    (E : CausalExtractor P t X Wit) (kq : ℕ)
+    (Sim : X → SaltedCoins (FiatShamirSalt kS) C →
+      OracleProg (Query k kN kS L) (Out k e) (NARG.SimOutput (Query k kN kS L) (Out k e) Rs))
+    (q : ℕ) (ε : ℕ → ℕ → ℝ≥0∞) : Prop :=
+  ∀ (X' Z : Type) (fx : X' → X) (tq Q : ℕ)
+    (𝒜 : ROM.QueryBoundedAdversary (Query k kN kS L) (Out k e) X' (Option Rs) (Claim X Pf × Z) tq),
+    cv.WeakOnlineSimExtractsROM (fun r a => Sim (fx r) a) 𝒜 M Q kq q fx rel E (ε tq Q)
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+variable {cv M} in
+/-- **A larger error bound.** -/
+theorem ClaimCheck.WeakOnlineSimulationExtractableROM.mono {Wit : Type} {rel : Set (X × Wit)}
+    {E : CausalExtractor P t X Wit} {kq : ℕ}
+    {Sim : X → SaltedCoins (FiatShamirSalt kS) C →
+      OracleProg (Query k kN kS L) (Out k e) (NARG.SimOutput (Query k kN kS L) (Out k e) Rs)}
+    {q : ℕ} {ε ε' : ℕ → ℕ → ℝ≥0∞} (hse : cv.WeakOnlineSimulationExtractableROM M rel E kq Sim q ε)
+    (hε : ∀ tq Q, ε tq Q ≤ ε' tq Q) :
+    cv.WeakOnlineSimulationExtractableROM M rel E kq Sim q ε' :=
+  fun X' Z fx tq Q 𝒜 =>
+    let h := hse X' Z fx tq Q 𝒜
+    ⟨h.extractionLaw_eq, h.winsNotExtracts_le.trans (hε tq Q)⟩
+
+/-! ### Every claim check refining the spBCS verifier satisfies them -/
+
+variable {cv sp c 𝒜 M} (r : 𝒜.Coins) (K : ℕ) (h : Query k kN kS L → Out k e)
+
+omit [DecidableEq X] [Fintype C] [Nonempty C] in
+/-- **The table of the extractor's execution is the game's query table** of the adversary without
+its auxiliary output (`ClaimCheck.gameLog`). -/
+theorem ClaimCheck.log_stateOf_gameAlgROM :
+    ((cv.gameAlgROM sp c 𝒜 r K).stateOf h (0 + K)).log =
+      cv.gameLog sp c (((𝒜.mapOut Prod.fst).alg r).toSEProg tq) K h := by
+  change ROM.logOf h ((cv.gameAlgROM sp c 𝒜 r K).queries h (0 + K)) =
+    ROM.logOf h (((SPBCS.baseAlg (k := k) (kN := kN) (kS := kS) (L := L) (e := e)).append
+      (OracleProg.toExpansion
+        (fun _ : Unit => cv.romGame sp c (((𝒜.mapOut Prod.fst).alg r).toSEProg tq))
+        (.xof (fun _ => 0) fun _ => 0)) K).queries h (0 + K))
+  rw [queries_baseAlg_append, queries_baseAlg_append, 𝒜.alg_mapOut_fst r]
+  congr 2
+  funext i
+  simp only [OracleProg.paddedTrace, ClaimCheck.trace_romGameAux]
+
+omit [DecidableEq X] [Fintype C] [Nonempty C] in
+/-- **On a table long enough for the composed run, the extractor's execution reads the composed
+run's result from its answers.** -/
+theorem ClaimCheck.extractionOutcomeROM_stateOf
+    (hK : ((SEProg.compose sp c ((𝒜.alg r).toSEProg tq) [] 0 []).trace h).length ≤ K) :
+    cv.extractionOutcomeROM sp c 𝒜 r ((cv.gameAlgROM sp c 𝒜 r K).stateOf h (0 + K), h) =
+      cv.outcomeOf h (some ((SEProg.compose sp c ((𝒜.alg r).toSEProg tq) [] 0 []).run h)) := by
+  have hpre := OracleProg.prefix_map_paddedTrace h (.xof (fun _ => 0) fun _ => 0)
+    (cv.romGameAux sp c ((𝒜.alg r).toSEProg tq))
+    (by rw [ClaimCheck.romGameAux, OracleProg.trace_bind]) hK
+  have hans : ((cv.gameAlgROM sp c 𝒜 r K).stateOf h (0 + K)).ans =
+      ((List.range K).map ((cv.romGameAux sp c ((𝒜.alg r).toSEProg tq)).paddedTrace h
+        (.xof (fun _ => 0) fun _ => 0))).map h := by
+    change ((cv.gameAlgROM sp c 𝒜 r K).queries h (0 + K)).map h = _
+    rw [queries_baseAlg_append]
+  rw [ClaimCheck.extractionOutcomeROM, hans, OracleProg.runAnswers_of_prefix h _ (hpre.map h)]
+
+variable {q : ℕ} (hqs : ∀ r a G, ((sp r a).trace G).length ≤ q) {kq : ℕ}
+include hqs
+
+omit [DecidableEq X] [Fintype C] [Nonempty C] in
+/-- **The composed run makes at most `tq + Q q + kq` queries** (at most `tq + Q q`,
+`SEProg.length_trace_compose`). -/
+theorem length_trace_compose_alg_le :
+    ((SEProg.compose sp c ((𝒜.alg r).toSEProg tq) [] 0 []).trace h).length ≤ tq + Q * q + kq := by
+  have := SEProg.length_trace_compose sp c hqs ((𝒜.alg r).toSEProg tq) tq
+    ((𝒜.alg r).queryBound_toSEProg tq) [] 0 [] h (Nat.zero_le _)
+  rw [Nat.sub_zero] at this
+  omega
+
+omit [DecidableEq X] [Fintype C] [Nonempty C] in
+/-- **The oracle simulation condition, with error `0`**: the extractor's execution has the
+simulated execution's law of the output and the verdict (lazy sampling, `ROM.Alg.lazyRun_eq`). -/
+theorem ClaimCheck.extractionLawROM_eq_simLawROM :
+    cv.extractionLawROM sp c 𝒜 r (tq + Q * q + kq) = cv.simLawROM sp c 𝒜 r := by
+  rw [ClaimCheck.extractionLawROM, ClaimCheck.extractionRunROM, ROM.Alg.lazyRun_eq, PMF.map_comp,
+    ClaimCheck.simLawROM]
+  congr 1
+  funext h
+  exact ClaimCheck.extractionOutcomeROM_stateOf r _ h (length_trace_compose_alg_le r h hqs)
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] [Fintype C] [Nonempty C] in
+/-- **A win without extraction in the extractor's execution** is a win of the adversary without
+its auxiliary output, against the base oracle at which the lazy run is taken, whose query table
+the extractor fails on. -/
+theorem ClaimCheck.winsROM_of_winsNotExtractsROM {fx : X' → X} {Wit : Type}
+    {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit}
+    (hw : cv.WinsNotExtractsROM sp c 𝒜 M fx rel E r
+      ((cv.gameAlgROM sp c 𝒜 r (tq + Q * q + kq)).stateOf h (0 + (tq + Q * q + kq)), h)) :
+    cv.WinsROM fx sp c (((𝒜.mapOut Prod.fst).alg r).toSEProg tq) h ∧
+      cv.gameLog sp c (((𝒜.mapOut Prod.fst).alg r).toSEProg tq) (tq + Q * q + kq) h ∉
+        M.extracts rel E
+          (romResultOf sp c (((𝒜.mapOut Prod.fst).alg r).toSEProg tq) h).out.stmt := by
+  obtain ⟨v, hv, hfresh, hacc, hlog⟩ := hw
+  rw [ClaimCheck.extractionOutcomeROM_stateOf r _ h (length_trace_compose_alg_le r h hqs)]
+    at hv hacc
+  obtain rfl := Option.some_inj.1 hv.symm
+  rw [ClaimCheck.log_stateOf_gameAlgROM] at hlog
+  have hres : romResultOf sp c (((𝒜.mapOut Prod.fst).alg r).toSEProg tq) h =
+      ((SEProg.compose sp c ((𝒜.alg r).toSEProg tq) [] 0 []).run h).mapOut Prod.fst := by
+    rw [romResultOf, 𝒜.alg_mapOut_fst r, SEProg.run_compose_mapOut]
+  refine ⟨⟨?_, ?_⟩, ?_⟩
+  · rw [hres]
+    exact hfresh
+  · rw [hres]
+    exact hacc
+  · rw [hres]
+    exact hlog
+
+variable {fx : X' → X} (hA : ∀ r a, M.AssignsAtKeys (sp r a) ⟨a.salt, fx r⟩) {Wit : Type}
+  {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit} {St : CausalStateFn P t X}
+  {ε : ChIdx P t → ℝ≥0}
+  {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+  (hrbr : CausalRBRKnowledgeSound rel V E St ε) {u : Pf → M.NIProof} (hcv : cv.Refines Qs u)
+  (hkq : cv.QueriesAtMost kq)
+include hA hrbr hcv hkq
+
+/-- **The extraction condition at a flip bound** (`hF`, as in `prob_log_bad_union_le_of`): the
+extractor's execution wins without extraction with probability at most
+`knowledgeErrorROM k (tq + Q q + kq) cD cP (maxError ε)`, at every value of the
+simulator's coins (`SPBCS.ClaimCheck.weak_online_simulation_extractability_rom_basic_of` for the
+adversary without its auxiliary output), so also averaged over them. -/
+theorem ClaimCheck.extractionWinsNotExtractsROM_le_of (cD cP : ℕ)
+    (hF : ∀ tq, condFlip (M.bad rel E St) digestCollisionᶜ tq ≤
+      maxError ε + (((max 2 cD + cP) * tq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) :
+    cv.extractionWinsNotExtractsROM sp 𝒜 M fx rel E Q (tq + Q * q + kq) ≤
+      knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) := by
+  have key : ∀ c : Fin Q → SaltedCoins (FiatShamirSalt kS) C,
+      ∑' r, 𝒜.coins r * (cv.extractionRunROM sp c 𝒜 r (tq + Q * q + kq)).toOuterMeasure
+        {p | cv.WinsNotExtractsROM sp c 𝒜 M fx rel E r p} ≤
+        knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) := fun c => by
+    refine le_trans (ENNReal.tsum_le_tsum fun r => mul_le_mul_of_nonneg_left ?_ zero_le)
+      (cv.weak_online_simulation_extractability_rom_basic_of (c := c) hcv hA hqs hrbr cD cP hF hkq
+        (𝒜.mapOut Prod.fst))
+    rw [ClaimCheck.extractionRunROM, ROM.Alg.lazyRun_eq, PMF.toOuterMeasure_map_apply]
+    exact MeasureTheory.measure_mono fun h hh =>
+      ClaimCheck.winsROM_of_winsNotExtractsROM r h hqs hh
+  calc cv.extractionWinsNotExtractsROM sp 𝒜 M fx rel E Q (tq + Q * q + kq)
+      ≤ ∑' c : Fin Q → SaltedCoins (FiatShamirSalt kS) C, PMF.uniformOfFintype _ c *
+          knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) :=
+        ENNReal.tsum_le_tsum fun c => mul_le_mul_of_nonneg_left (key c) zero_le
+    _ = knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) := by
+        rw [ENNReal.tsum_mul_right, PMF.tsum_coe, one_mul]
+
+/-- **Weak online simulation extractability in the ROM at one adversary, a claim check refining the
+spBCS verifier and a flip bound** (`ClaimCheck.WeakOnlineSimExtractsROM`), with oracle simulation
+error `0` and extraction error `knowledgeErrorROM k (tq + Q q + kq) cD cP (maxError ε)`. -/
+theorem ClaimCheck.weakOnlineSimExtractsROM_of (cD cP : ℕ)
+    (hF : ∀ tq, condFlip (M.bad rel E St) digestCollisionᶜ tq ≤
+      maxError ε + (((max 2 cD + cP) * tq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) :
+    cv.WeakOnlineSimExtractsROM sp 𝒜 M Q kq q fx rel E
+      (knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε)) :=
+  ⟨fun _ r => ClaimCheck.extractionLawROM_eq_simLawROM r hqs,
+    ClaimCheck.extractionWinsNotExtractsROM_le_of hqs hA hrbr hcv hkq cD cP hF⟩
+
+end Generic
+
+variable {V : X → FullTr P t → Bool} {C Pf Rs : Type} [Fintype C] [Nonempty C] [DecidableEq X]
+
+/-- **At a flip bound** (`hF`, as in `prob_log_bad_union_le_of`). **Weak online simulation
+extractability in the classical random-oracle model at a claim check refining the spBCS verifier**
+(paper `thm:bcs-se`(2); `def:bcs-se` in the ROM, `ClaimCheck.WeakOnlineSimulationExtractableROM`):
+for a claim check `cv` refining the spBCS verifier on `Qs` (`hcv`) whose accepting runs make at
+most `kq` queries (`hkq`), a composite causally round-by-round knowledge sound at the causal
+extractor `E` with errors `ε` (`hrbr`), and a classical simulator program `Sim`, with any
+responses, that assigns only at the keys of its chain inputs (`hA`) and makes at most `q` queries
+(`hqs`), with uniform coins for each proof query: against every query-bounded classical adversary
+with an auxiliary output, the extractor's execution (lazy sampling of the game's queries, the
+database extractor `dbExtract` on its table) has the simulated execution's law of the claim, the
+auxiliary output, the queried statements and the verdict of `cv`, at every value of the
+adversary's and the simulator's coins (oracle simulation error `0`), and wins without extraction
+with probability at most `knowledgeErrorROM k (tq + Q q + kq) cD cP (maxError ε)`. -/
+theorem ClaimCheck.weak_online_simulation_extractability_rom_of {M : SPBCS Mg P X k kN kS L e}
+    {Qs : ∀ x, M.IOPQueries V x} {cv : ClaimCheck k kN kS L e X Pf} {u : Pf → M.NIProof}
+    (hcv : cv.Refines Qs u)
+    {Sim : X → SaltedCoins (FiatShamirSalt kS) C →
+      OracleProg (Query k kN kS L) (Out k e) (NARG.SimOutput (Query k kN kS L) (Out k e) Rs)}
+    (hA : ∀ x a, M.AssignsAtKeys (Sim x a) ⟨a.salt, x⟩) {q : ℕ}
+    (hqs : ∀ x a G, ((Sim x a).trace G).length ≤ q) {Wit : Type} {rel : Set (X × Wit)}
+    {E : CausalExtractor P t X Wit} {St : CausalStateFn P t X} {ε : ChIdx P t → ℝ≥0}
+    (hrbr : CausalRBRKnowledgeSound rel V E St ε) (cD cP : ℕ)
+    (hF : ∀ tq, condFlip (M.bad rel E St) digestCollisionᶜ tq ≤
+      maxError ε + (((max 2 cD + cP) * tq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) {kq : ℕ}
+    (hkq : cv.QueriesAtMost kq) :
+    cv.WeakOnlineSimulationExtractableROM M rel E kq Sim q
+      (fun tq Q => knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε)) :=
+  fun _ _ fx _ _ 𝒜 => ClaimCheck.weakOnlineSimExtractsROM_of (cv := cv) (𝒜 := 𝒜)
+    (fun r a G => hqs (fx r) a G) (fun r a => hA (fx r) a) hrbr hcv hkq cD cP hF
+
+/-- **Weak online simulation extractability in the classical random-oracle model at a claim check
+refining the spBCS verifier, at the slot constant**
+(`ClaimCheck.weak_online_simulation_extractability_rom_of` at `condFlip_bad_le_slot`): the classical
+knowledge error with the collision coefficient `max 2 T + 1`, `T` the Merkle trees. -/
+theorem ClaimCheck.weak_online_simulation_extractability_rom_slot {M : SPBCS Mg P X k kN kS L e}
+    {Qs : ∀ x, M.IOPQueries V x} {cv : ClaimCheck k kN kS L e X Pf} {u : Pf → M.NIProof}
+    (hcv : cv.Refines Qs u)
+    {Sim : X → SaltedCoins (FiatShamirSalt kS) C →
+      OracleProg (Query k kN kS L) (Out k e) (NARG.SimOutput (Query k kN kS L) (Out k e) Rs)}
+    (hA : ∀ x a, M.AssignsAtKeys (Sim x a) ⟨a.salt, x⟩) {q : ℕ}
+    (hqs : ∀ x a G, ((Sim x a).trace G).length ≤ q) {Wit : Type} {rel : Set (X × Wit)}
+    {E : CausalExtractor P t X Wit} {St : CausalStateFn P t X} {ε : ChIdx P t → ℝ≥0}
+    (hrbr : CausalRBRKnowledgeSound rel V E St ε) {kq : ℕ} (hkq : cv.QueriesAtMost kq) :
+    cv.WeakOnlineSimulationExtractableROM M rel E kq Sim q
+      (fun tq Q => knowledgeErrorROM k (tq + Q * q + kq) (Fintype.card M.TreeSig) 0 (maxError ε)) :=
+  ClaimCheck.weak_online_simulation_extractability_rom_of hcv hA hqs hrbr _ 0
+    (fun tq => by
+      simpa only [Nat.add_zero] using M.condFlip_bad_le_slot rel E St hrbr (tq := tq)) hkq
+
+section
+
+variable (M : SPBCS Mg P X k kN kS L e) (B : ℕ) (Qs : ∀ x, M.IOPQueries V x) {X' Z : Type}
+
+variable {M B} in
+/-- **Weak online simulation extractability in the ROM at one adversary** at the spBCS verifier
+(`ClaimCheck.WeakOnlineSimExtractsROM` at `claimCheck`). -/
+abbrev WeakOnlineSimExtractsROM
+    (sp : X' → SaltedCoins (FiatShamirSalt kS) C →
+      OracleProg (Query k kN kS L) (Out k e)
+        (NARG.SimOutput (Query k kN kS L) (Out k e) (M.Response B)))
+    {tq : ℕ} (𝒜 : M.SimExtractionAdversaryROM B X' (Claim X M.NIProof × Z) tq)
+    (Q kq q : ℕ) (fx : X' → X) {Wit : Type} (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit)
+    (ε : ℝ≥0∞) : Prop :=
+  (M.claimCheck Qs).WeakOnlineSimExtractsROM sp 𝒜 M Q kq q fx rel E ε
+
 /-- **Weak online simulation extractability of the spBCS compiler in the ROM** (the paper's
-`def:bcs-se` in the ROM; `WeakOnlineSimExtractsROM`): for every type of queried statements read
-through `fx`, every type `Z` of auxiliary outputs and every query-bounded classical adversary with
-at most `tq` queries whose first `Q` proof queries are answered by the classical simulator program `Sim`
-(making at most `q` queries per proof query), the extractor's execution of the database extractor
-`dbExtract` at `E` has the simulated execution's law of the output and the verdict, and wins
-without extraction with probability at most `ε tq Q`. -/
-def WeakOnlineSimulationExtractableROM {Wit : Type} (rel : Set (X × Wit))
+`def:bcs-se` in the ROM; `ClaimCheck.WeakOnlineSimulationExtractableROM` at the spBCS verifier):
+for every type of queried statements read through `fx`, every type `Z` of auxiliary outputs and
+every query-bounded classical adversary with at most `tq` queries whose first `Q` proof queries are
+answered by the classical simulator program `Sim`, with `q` the per-proof-query budget of the query
+table, the extractor's execution of the database extractor `dbExtract` at `E` has the simulated
+execution's law of the output and the verdict, and wins without extraction with probability at
+most `ε tq Q`. -/
+abbrev WeakOnlineSimulationExtractableROM {Wit : Type} (rel : Set (X × Wit))
     (E : CausalExtractor P t X Wit) (kq : ℕ)
     (Sim : X → SaltedCoins (FiatShamirSalt kS) C →
       OracleProg (Query k kN kS L) (Out k e) (NARG.SimOutput (Query k kN kS L) (Out k e) (M.Response B)))
     (q : ℕ) (ε : ℕ → ℕ → ℝ≥0∞) : Prop :=
-  ∀ (X' Z : Type) (fx : X' → X) (tq Q : ℕ) (𝒜 : M.SimExtractionAdversaryROM B X' (Claim X M.NIProof × Z) tq),
-    WeakOnlineSimExtractsROM Qs (fun r a => Sim (fx r) a) 𝒜 Q kq q fx rel E (ε tq Q)
+  (M.claimCheck Qs).WeakOnlineSimulationExtractableROM M rel E kq Sim q ε
+
+variable {M B Qs}
 
 /-- **A larger error bound.** -/
 theorem WeakOnlineSimulationExtractableROM.mono {Wit : Type} {rel : Set (X × Wit)}
@@ -395,196 +650,9 @@ theorem WeakOnlineSimulationExtractableROM.mono {Wit : Type} {rel : Set (X × Wi
     {q : ℕ} {ε ε' : ℕ → ℕ → ℝ≥0∞} (hse : M.WeakOnlineSimulationExtractableROM B Qs rel E kq Sim q ε)
     (hε : ∀ tq Q, ε tq Q ≤ ε' tq Q) :
     M.WeakOnlineSimulationExtractableROM B Qs rel E kq Sim q ε' :=
-  fun X' Z fx tq Q 𝒜 =>
-    let h := hse X' Z fx tq Q 𝒜
-    ⟨h.extractionLaw_eq, h.winsNotExtracts_le.trans (hε tq Q)⟩
+  ClaimCheck.WeakOnlineSimulationExtractableROM.mono hse hε
 
-/-! ### The spBCS compiler satisfies them -/
-
-namespace SimExtractionAdversaryROM
-
-variable {Qs} {sp} {fx : X' → X} {tq : ℕ} (𝒜 : M.SimExtractionAdversaryROM B X' (Claim X M.NIProof × Z) tq)
-  (c : Fin Q → SaltedCoins (FiatShamirSalt kS) C) (r : 𝒜.Coins) (K : ℕ)
-  (h : Query k kN kS L → Out k e)
-
-omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-  [DecidableEq X] [Fintype C] [Nonempty C] in
-/-- **The table of the extractor's execution is the game's query table** of the adversary without
-its auxiliary output (`gameLog`). -/
-theorem log_stateOf_gameAlg :
-    ((𝒜.gameAlg Qs sp c r K).stateOf h (0 + K)).log = M.gameLog B Qs sp c (𝒜.claims.prog r) K h := by
-  change ROM.logOf h ((𝒜.gameAlg Qs sp c r K).queries h (0 + K)) =
-    ROM.logOf h (((SPBCS.baseAlg (k := k) (kN := kN) (kS := kS) (L := L) (e := e)).append
-      (OracleProg.toExpansion (fun _ : Unit => M.romGame B Qs sp c (𝒜.claims.prog r))
-        (.xof (fun _ => 0) fun _ => 0)) K).queries h (0 + K))
-  rw [queries_baseAlg_append, queries_baseAlg_append, 𝒜.claims_prog r]
-  congr 2
-  funext i
-  simp only [OracleProg.paddedTrace, trace_romGameAux]
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] [DecidableEq X] [Fintype C] [Nonempty C] in
-/-- **On a table long enough for the composed run, the extractor's execution reads the composed
-run's result from its answers.** -/
-theorem extractionOutcome_stateOf
-    (hK : ((SEProg.compose sp c (𝒜.prog r) [] 0 []).trace h).length ≤ K) :
-    𝒜.extractionOutcome Qs sp c r ((𝒜.gameAlg Qs sp c r K).stateOf h (0 + K), h) =
-      M.outcomeOf Qs h (some ((SEProg.compose sp c (𝒜.prog r) [] 0 []).run h)) := by
-  have hpre := OracleProg.prefix_map_paddedTrace h (.xof (fun _ => 0) fun _ => 0)
-    (M.romGameAux B Qs sp c (𝒜.prog r)) (by rw [romGameAux, OracleProg.trace_bind]) hK
-  have hans : ((𝒜.gameAlg Qs sp c r K).stateOf h (0 + K)).ans =
-      ((List.range K).map ((M.romGameAux B Qs sp c (𝒜.prog r)).paddedTrace h
-        (.xof (fun _ => 0) fun _ => 0))).map h := by
-    change ((𝒜.gameAlg Qs sp c r K).queries h (0 + K)).map h = _
-    rw [queries_baseAlg_append]
-  rw [extractionOutcome, hans, OracleProg.runAnswers_of_prefix h _ (hpre.map h)]
-
-variable {q : ℕ} (hqs : ∀ r a G, ((sp r a).trace G).length ≤ q) {kq : ℕ}
-include hqs
-
-omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-  [DecidableEq X] [Fintype C] [Nonempty C] in
-/-- **The composed run makes at most `tq + Q q` queries.** -/
-theorem length_trace_compose_prog :
-    ((SEProg.compose sp c (𝒜.prog r) [] 0 []).trace h).length ≤ tq + Q * q + kq := by
-  have := SEProg.length_trace_compose sp c hqs (𝒜.prog r) tq ((𝒜.alg r).queryBound_toSEProg tq)
-    [] 0 [] h (Nat.zero_le _)
-  rw [Nat.sub_zero] at this
-  omega
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] [DecidableEq X] [Fintype C] [Nonempty C] in
-/-- **The oracle simulation condition, with error `0`**: the extractor's execution has the
-simulated execution's law of the output and the verdict (lazy sampling, `ROM.Alg.lazyRun_eq`). -/
-theorem extractionLaw_eq_simLaw :
-    𝒜.extractionLaw Qs sp c r (tq + Q * q + kq) = 𝒜.simLaw Qs sp c r := by
-  rw [extractionLaw, extractionRun, ROM.Alg.lazyRun_eq, PMF.map_comp, simLaw]
-  congr 1
-  funext h
-  exact 𝒜.extractionOutcome_stateOf c r _ h (𝒜.length_trace_compose_prog c r h hqs)
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype C] [Nonempty C] in
-/-- **A win without extraction in the extractor's execution** is a win of the adversary without
-its auxiliary output, against the base oracle at which the lazy run is taken, whose query table
-the extractor fails on. -/
-theorem winsROM_of_winsNotExtracts {Wit : Type} {rel : Set (X × Wit)}
-    {E : CausalExtractor P t X Wit}
-    (hw : 𝒜.WinsNotExtracts Qs sp c fx rel E r
-      ((𝒜.gameAlg Qs sp c r (tq + Q * q + kq)).stateOf h (0 + (tq + Q * q + kq)), h)) :
-    M.WinsROM B Qs fx sp c (𝒜.claims.prog r) h ∧
-      M.gameLog B Qs sp c (𝒜.claims.prog r) (tq + Q * q + kq) h ∉
-        M.extracts rel E (M.romResult B sp c (𝒜.claims.prog r) h).out.stmt := by
-  obtain ⟨v, hv, hfresh, hacc, hlog⟩ := hw
-  rw [𝒜.extractionOutcome_stateOf c r _ h (𝒜.length_trace_compose_prog c r h hqs)] at hv hacc
-  obtain rfl := Option.some_inj.1 hv.symm
-  rw [log_stateOf_gameAlg] at hlog
-  have hres : M.romResult B sp c (𝒜.claims.prog r) h =
-      ((SEProg.compose sp c (𝒜.prog r) [] 0 []).run h).mapOut Prod.fst := by
-    rw [romResult, 𝒜.claims_prog r, SEProg.run_compose_mapOut]
-  refine ⟨⟨?_, ?_⟩, ?_⟩
-  · rw [hres]
-    exact hfresh
-  · rw [hres]
-    exact hacc
-  · rw [hres]
-    exact hlog
-
-variable (hA : ∀ r a, M.AssignsAtKeys (sp r a) ⟨a.salt, fx r⟩) {Wit : Type}
-  {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit} {St : CausalStateFn P t X}
-  {ε : ChIdx P t → ℝ≥0} (hrbr : CausalRBRKnowledgeSound rel V E St ε)
-  (hkq : M.QueriesAtMost Qs kq)
-include hA hrbr hkq
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **The extraction condition at a flip bound** (`hF`, as in `prob_log_bad_union_le_of`): the
-extractor's execution wins without extraction with probability at most
-`knowledgeErrorROM k (tq + Q q + kq) cD cP (maxError ε)`, at every value of the
-simulator's coins (`SPBCS.weak_online_simulation_extractability_rom_basic` for the adversary
-without its auxiliary
-output), so also averaged over them. -/
-theorem winsNotExtracts_le_of (cD cP : ℕ)
-    (hF : ∀ tq, condFlip (M.bad rel E St) digestCollisionᶜ tq ≤
-      maxError ε + (((max 2 cD + cP) * tq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) :
-    𝒜.extractionWinsNotExtracts Qs sp fx rel E Q (tq + Q * q + kq) ≤
-      knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) := by
-  have key : ∀ c : Fin Q → SaltedCoins (FiatShamirSalt kS) C,
-      ∑' r, 𝒜.coins r * (𝒜.extractionRun Qs sp c r (tq + Q * q + kq)).toOuterMeasure
-        {p | 𝒜.WinsNotExtracts Qs sp c fx rel E r p} ≤
-        knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) := fun c => by
-    refine le_trans (ENNReal.tsum_le_tsum fun r => mul_le_mul_of_nonneg_left ?_ zero_le)
-      (SPBCS.weak_online_simulation_extractability_rom_basic_of (Qs := Qs) (fx := fx) hA hqs hrbr
-        cD cP hF hkq c 𝒜.claims)
-    rw [extractionRun, ROM.Alg.lazyRun_eq, PMF.toOuterMeasure_map_apply]
-    exact MeasureTheory.measure_mono fun h hh =>
-      𝒜.winsROM_of_winsNotExtracts c r h hqs hh
-  calc 𝒜.extractionWinsNotExtracts Qs sp fx rel E Q (tq + Q * q + kq)
-      ≤ ∑' c : Fin Q → SaltedCoins (FiatShamirSalt kS) C, PMF.uniformOfFintype _ c *
-          knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) :=
-        ENNReal.tsum_le_tsum fun c => mul_le_mul_of_nonneg_left (key c) zero_le
-    _ = knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) := by
-        rw [ENNReal.tsum_mul_right, PMF.tsum_coe, one_mul]
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **Weak online simulation extractability in the ROM at one adversary and a flip bound**
-(`WeakOnlineSimExtractsROM`), with oracle simulation error `0` and extraction error
-`simExtractionErrorROM kq (maxError ε) q tq Q`. -/
-theorem weakOnlineSimExtractsROM_of (cD cP : ℕ)
-    (hF : ∀ tq, condFlip (M.bad rel E St) digestCollisionᶜ tq ≤
-      maxError ε + (((max 2 cD + cP) * tq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) :
-    WeakOnlineSimExtractsROM Qs sp 𝒜 Q kq q fx rel E
-      (knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε)) :=
-  ⟨fun c r => 𝒜.extractionLaw_eq_simLaw c r hqs, 𝒜.winsNotExtracts_le_of hqs hA hrbr hkq cD cP hF⟩
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **The extraction condition**: the extractor's execution wins without extraction with
-probability at most `simExtractionErrorROM kq (maxError ε) q tq Q`, at every value of the
-simulator's coins (`SPBCS.weak_online_simulation_extractability_rom_basic` for the adversary without its auxiliary
-output), so also averaged over them. -/
-theorem winsNotExtracts_le :
-    𝒜.extractionWinsNotExtracts Qs sp fx rel E Q (tq + Q * q + kq) ≤
-      M.simExtractionErrorROM kq (maxError ε) q tq Q :=
-  𝒜.winsNotExtracts_le_of hqs hA hrbr hkq _ _ (fun _ => M.condFlip_bad_le rel E St hrbr)
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **Weak online simulation extractability in the ROM at one adversary**
-(`WeakOnlineSimExtractsROM`), with oracle simulation error `0` and extraction error
-`simExtractionErrorROM kq (maxError ε) q tq Q`. -/
-theorem weakOnlineSimExtractsROM :
-    WeakOnlineSimExtractsROM Qs sp 𝒜 Q kq q fx rel E (M.simExtractionErrorROM kq (maxError ε) q tq Q) :=
-  ⟨fun c r => 𝒜.extractionLaw_eq_simLaw c r hqs, 𝒜.winsNotExtracts_le hqs hA hrbr hkq⟩
-
-end SimExtractionAdversaryROM
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **At a flip bound** (`hF`, as in `prob_log_bad_union_le_of`). **Weak online simulation
-extractability of the spBCS compiler in the classical random-oracle model** (paper `thm:bcs-se`(2);
-`def:bcs-se` in the ROM,
-`WeakOnlineSimulationExtractableROM`): for a composite causally round-by-round knowledge sound at
-the causal extractor `E` with errors `ε` (`hrbr`), query phases whose accepting runs make at most
-`kq` verifier queries (`hkq`), and a classical simulator program `Sim` that assigns only at the keys
-of its chain inputs (`hA`) and makes at most `q` queries (`hqs`), with uniform coins for each
-proof query: against every query-bounded classical adversary with an auxiliary output, the
-extractor's
-execution (lazy sampling of the game's queries, the database extractor `dbExtract` on its table)
-has the simulated execution's law of the claim, the auxiliary output, the queried statements and
-the verdict, at every value of the adversary's and the simulator's coins (oracle simulation error
-`0`), and wins without extraction with probability at most `simExtractionErrorROM kq (maxError ε)
-q tq Q`, the classical knowledge error with merges at `tq + Q q + kq` queries. -/
-theorem weak_online_simulation_extractability_rom_of
-    {Sim : X → SaltedCoins (FiatShamirSalt kS) C →
-      OracleProg (Query k kN kS L) (Out k e)
-        (NARG.SimOutput (Query k kN kS L) (Out k e) (M.Response B))}
-    (hA : ∀ x a, M.AssignsAtKeys (Sim x a) ⟨a.salt, x⟩) {q : ℕ}
-    (hqs : ∀ x a G, ((Sim x a).trace G).length ≤ q) {Wit : Type} {rel : Set (X × Wit)}
-    {E : CausalExtractor P t X Wit} {St : CausalStateFn P t X} {ε : ChIdx P t → ℝ≥0}
-    (hrbr : CausalRBRKnowledgeSound rel V E St ε) (cD cP : ℕ)
-    (hF : ∀ tq, condFlip (M.bad rel E St) digestCollisionᶜ tq ≤
-      maxError ε + (((max 2 cD + cP) * tq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) {kq : ℕ}
-    (hkq : M.QueriesAtMost Qs kq) :
-    M.WeakOnlineSimulationExtractableROM B Qs rel E kq Sim q
-      (fun tq Q => knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε)) :=
-  fun _ _ fx _ _ 𝒜 => 𝒜.weakOnlineSimExtractsROM_of (fun r a G => hqs (fx r) a G)
-    (fun r a => hA (fx r) a) hrbr hkq cD cP hF
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+omit [DecidableEq X] in
 /-- **Weak online simulation extractability of the spBCS compiler in the classical
 random-oracle model** (paper `thm:bcs-se`(2); `def:bcs-se` in the ROM,
 `WeakOnlineSimulationExtractableROM`): for a composite causally round-by-round knowledge sound at
@@ -598,7 +666,9 @@ the verdict, at every value of the adversary's and the simulator's coins (oracle
 `0`), and wins without extraction with probability at most `simExtractionErrorROM kq (maxError ε)
 q tq Q`, the classical knowledge error with merges at `tq + Q q + kq` queries. -/
 @[headline]
-theorem weak_online_simulation_extractability_rom
+theorem weak_online_simulation_extractability_rom {M : SPBCS Mg P X k kN kS L e} {B : ℕ}
+    {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) {C : Type} [DecidableEq X]
+    [Fintype C] [Nonempty C]
     {Sim : X → SaltedCoins (FiatShamirSalt kS) C →
       OracleProg (Query k kN kS L) (Out k e) (NARG.SimOutput (Query k kN kS L) (Out k e) (M.Response B))}
     (hA : ∀ x a, M.AssignsAtKeys (Sim x a) ⟨a.salt, x⟩) {q : ℕ}
@@ -608,14 +678,14 @@ theorem weak_online_simulation_extractability_rom
     (hkq : M.QueriesAtMost Qs kq) :
     M.WeakOnlineSimulationExtractableROM B Qs rel E kq Sim q
       (M.simExtractionErrorROM kq (maxError ε) q) :=
-  weak_online_simulation_extractability_rom_of (hA := hA) (hqs := hqs) (hrbr := hrbr)
-    (hF := fun _ => M.condFlip_bad_le rel E St hrbr) (hkq := hkq)
+  ClaimCheck.weak_online_simulation_extractability_rom_of (cv := M.claimCheck Qs)
+    ⟨fun _ _ _ hv => hv, fun _ _ => rfl⟩ hA hqs hrbr _ _ (fun _ => M.condFlip_bad_le rel E St hrbr)
+    fun x h π hv => hkq x h π hv
 
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 /-- **Weak online simulation extractability of the spBCS compiler in the classical random-oracle
-model at the slot constant** (`weak_online_simulation_extractability_rom_of` at
-`condFlip_bad_le_slot`): the classical knowledge error with the collision coefficient
-`max 2 T + 1`, `T` the Merkle trees. -/
+model at the slot constant** (`ClaimCheck.weak_online_simulation_extractability_rom_slot` at the
+spBCS verifier): the classical knowledge error with the collision coefficient `max 2 T + 1`, `T`
+the Merkle trees. -/
 theorem weak_online_simulation_extractability_rom_slot
     {Sim : X → SaltedCoins (FiatShamirSalt kS) C →
       OracleProg (Query k kN kS L) (Out k e)
@@ -627,9 +697,8 @@ theorem weak_online_simulation_extractability_rom_slot
     (hkq : M.QueriesAtMost Qs kq) :
     M.WeakOnlineSimulationExtractableROM B Qs rel E kq Sim q
       (fun tq Q => knowledgeErrorROM k (tq + Q * q + kq) (Fintype.card M.TreeSig) 0 (maxError ε)) :=
-  weak_online_simulation_extractability_rom_of (hA := hA) (hqs := hqs) (hrbr := hrbr) (cP := 0)
-    (hF := fun tq => by
-      simpa only [Nat.add_zero] using M.condFlip_bad_le_slot rel E St hrbr (tq := tq)) (hkq := hkq)
+  ClaimCheck.weak_online_simulation_extractability_rom_slot (cv := M.claimCheck Qs)
+    ⟨fun _ _ _ hv => hv, fun _ _ => rfl⟩ hA hqs hrbr fun x h π hv => hkq x h π hv
 
 end
 

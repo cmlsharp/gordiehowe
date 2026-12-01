@@ -367,7 +367,7 @@ theorem permOp_precompPerm_relabel (i : Fin (t + 1)) (φ : QState (QueryReg V 1 
     Equiv.apply_symm_apply]
 
 /-- **The precomposed algorithm is a dilation** with the Kraus maps read after `π`. -/
-noncomputable def Dilation.precomp : (precompSteps D π).Dilation V Anc R where
+def Dilation.precomp : (precompSteps D π).Dilation V Anc R where
   equiv := D.equiv
   kraus i := (D.kraus i).permConj (π i) 1
   clean := D.clean

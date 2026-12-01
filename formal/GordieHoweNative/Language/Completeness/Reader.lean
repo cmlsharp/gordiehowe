@@ -34,8 +34,8 @@ namespace GordieHowe.RealizedProgram
 open Export
 
 /-- **A check of a MAC site** whose verdict the completeness checker shares: its MAC facts, tail
-facts and interval facts, the MAC check over a field of characteristic `2`, and the ungrouped and
-one-digit tails' facts. -/
+facts and interval facts, the MAC check over a field of characteristic `2`, the ungrouped and
+one-digit tails' facts, and the modular tail's facts. -/
 inductive SiteCheck where
   | base
   | tail
@@ -43,9 +43,12 @@ inductive SiteCheck where
   | two
   | digits
   | oneDigit
+  /-- The modular tail's facts (`modularMacCB`). -/
+  | modular
 
 /-- **The checks of a MAC site, in order** (`SiteCheck.idx`). -/
-@[expose] def SiteCheck.all : List SiteCheck := [.base, .tail, .ivl, .two, .digits, .oneDigit]
+@[expose] def SiteCheck.all : List SiteCheck := [.base, .tail, .ivl, .two, .digits, .oneDigit,
+  .modular]
 
 /-- **The position of a check in `SiteCheck.all`.** -/
 @[expose] def SiteCheck.idx : SiteCheck → ℕ
@@ -55,17 +58,19 @@ inductive SiteCheck where
   | .two => 3
   | .digits => 4
   | .oneDigit => 5
+  | .modular => 6
 
 /-- **Check `k` at MAC site `st`**, at the nodes `primeNodes`, the structure records `S` and the
 generators `G`. -/
 @[expose] def SiteCheck.eval (ir : RealizedProgram) (primeNodes : ℕ → List String) (S : Structure)
-    (G : Gens) : SiteCheck → MacSite → Bool
+    (G : Gens) : SiteCheck → ir.MacSite → Bool
   | .base, st => ir.macBaseCB primeNodes S G st
   | .tail, st => ir.macTailCB G st
   | .ivl, st => ir.macIvlB primeNodes S st
   | .two, st => ir.twoMacCB primeNodes G st
   | .digits, st => ir.digitsMacCB G st
   | .oneDigit, st => ir.oneDigitMacCB G st
+  | .modular, st => ir.modularMacCB primeNodes S G st
 
 /-- **Check `k` at site `i` of `macSite` record `g`** (`macSiteAt`); `false` without a site. -/
 @[expose] def siteCheckAt (ir : RealizedProgram) (primeNodes : ℕ → List String) (S : Structure)
@@ -78,15 +83,17 @@ generators `G`. -/
 facts through the reader (`PReader.macBaseB`, `PReader.digitsMacB`, `PReader.macIvlAtB`), the
 other checks at the program (`SiteCheck.eval`). -/
 @[expose] def SiteCheck.evalR (ir : RealizedProgram) [r : PReader] (primeNodes : ℕ → List String) (S : Structure)
-    (G : Gens) : SiteCheck → MacSite → Bool
+    (G : Gens) : SiteCheck → ir.MacSite → Bool
   | .base, st => PReader.macBaseB ir primeNodes S G st
   | .tail, st =>
     if (ir.macTailParts st).real.grouped.isSome then ir.groupedMacCB G st
     else if (ir.macTailParts st).real.isOneDigitTail then ir.oneDigitMacCB G st
     else PReader.digitsMacB ir G st
   | .ivl, st => PReader.macIvlAtB (ir.srcLeafIvl primeNodes S) ir st
+  | .two, st => ir.twoMacCB primeNodes G st
   | .digits, st => PReader.digitsMacB ir G st
-  | k, st => k.eval ir primeNodes S G st
+  | .oneDigit, st => ir.oneDigitMacCB G st
+  | .modular, st => ir.modularMacCB primeNodes S G st
 
 /-- **Check `k` at site `i` of `macSite` record `g`** (`siteCheckAt`), at a program reader. -/
 @[expose] def siteCheckAtR (ir : RealizedProgram) [r : PReader] (primeNodes : ℕ → List String) (S : Structure)
@@ -187,7 +194,7 @@ honest-quotient facts (the shared verdict `commMod`), `pr` is its field equation
 tail of the MAC of site `st`**, site `i` of record `g` (`mixedMemberCB`), as a check at a
 certificate reader: the site's MAC and interval facts (shared verdicts), and the needle is the lower
 or the top digit of an ungrouped digit tail or the quotient of a one-digit tail. -/
-@[expose] def mixedMemberCB (g i t v : ℕ) (st : MacSite) (m : Member) : Bool :=
+@[expose] def mixedMemberCB (g i t v : ℕ) (st : ir.MacSite) (m : Member) : Bool :=
   r.site .base g i && r.site .ivl g i &&
     ((r.site .digits g i && ir.lateMemberAtB st t v m &&
         decide (ir.macTopMax st < (r.value v).size)) ||

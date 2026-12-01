@@ -88,7 +88,12 @@ variable (sp B PS adm) in
 /-- **The multi-user forger of the joint-security split chain**: `tableForgerSplit` at the joint-security
 relayed forger followed by `P`, the inert challenger, the relay `muTwoRelay` with the key of user
 `0` known, the expansion and default of the extraction run, and the forgery read by
-`splitReadout`. -/
+`splitReadout`.
+
+Running time: that of `tableForgerSplit` (its paragraph) at the joint-security relayed forger
+followed by `P` (`splitStdAdv`), the inert challenger, the relay `muTwoRelay`, the expansion
+`splitExp` and the readout `splitReadout`: at most `t'` queries. The bound `t'` is the result type's
+(`MUAdversary`), with `ht`. The local computation is argued here, not proved in Lean. -/
 noncomputable abbrev splitStdForger
     (P : KeyRing B.PK N × B.Msg × (B.Pub × PS.Proof) → OracleProg (Bits m) Y X₀) (q : ℕ)
     (hP : ∀ o, (P o).QueriesLE q)
@@ -181,7 +186,12 @@ variable (sp B PS adm) in
 /-- **The multi-user forger of the joint-security split chain under a schedule bound**:
 `splitStdForger` at the adversary embedded into `max n 2` users (`embedAdversary`), the relayed
 forger playing user `0` and the bridge's relay requesting the public key of user `1`, with
-`splitQ'` requests and queries. -/
+`splitQ'` requests and queries.
+
+Running time: that of `splitStdForger` (its paragraph) at the adversary embedded into `max n 2`
+users (`embedAdversary`), with `splitQ'` queries. The bound `splitQ' V Q q S w P' (1 + (B.qPub +
+PS.q))` is the result type's (`MUAdversary`). The local computation is argued here, not proved in
+Lean. -/
 noncomputable abbrev splitStdMUForger
     (P : KeyRing B.PK N × B.Msg × (B.Pub × PS.Proof) → OracleProg (Bits m) Y X₀) (q : ℕ)
     (hP : ∀ o, (P o).QueriesLE q)

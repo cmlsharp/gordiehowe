@@ -56,51 +56,57 @@ set_option hygiene false in
 local notation "predMap" => MldsaRingEmbed.pred program
 
 set_option hygiene false in
-local notation "vA" => MldsaRandomPoint.aHat program
+local notation "vA" => (RN.memberAHat : ℕ)
 
 set_option hygiene false in
-local notation "vT" => MldsaRandomPoint.t1 program
+local notation "vT" => (RN.memberT1 : ℕ)
 
 set_option hygiene false in
 local notation "vI" => (TableSelect.shape program).idx
 
 set_option hygiene false in
-local notation "vMu" => MldsaRingFront.muA program
+local notation "vMu" => (RN.memberMu : ℕ)
 
 set_option hygiene false in
-local notation "vQ" => MldsaRandomPoint.q program
+local notation "vQ" => (RN.signatureQ : ℕ)
+
+set_option hygiene false in
+local notation "NN" => MldsaRingEmbed.natNames (program := program)
 
 /-- **Value `u` of the native program is a word of domain `H`'s core** (`GF(2^16)`): a core round's
 words, `w1`'s or `μ`'s words, the threshold words or a memory cell. -/
-def natGF16B (u : ℕ) : Bool := coreHashB u || [557, 560, 562, 563, 564, 565].contains u
-
-/-- **The realization's predicates of a native ring program**: `mac.A`, the norm range's top row,
-the MAC blind's Booleanity, the MAC's low, high and no-wrap rows and its tail `mac`. -/
-def realizationPreds : List ℕ := [8, 9, 16, 21, 22, 23, 247]
+def natGF16B {prog : RealizedProgram} (N : MldsaNNames prog) (u : ℕ) : Bool :=
+  coreHashB N u || ([N.selectThresholdWords, N.memReadValue, N.memCEnc, N.memFinalOrigin, N.memUnit,
+    N.memOrigin].map RealizedProgram.Id.val).contains u
 
 /-- **The program facts of a native ML-DSA-44 ring program's execution** (decided per program):
-`249` predicates, the source predicates (the realization's `8`, `9`, `16`, `21 … 23`, `247` are
-none), the table's predicates `0` and `11`, no statement check or bound, the committed source
-values' classes and the node-typed values'. -/
-class MldsaRingExec (program : RealizedProgram) [MldsaRingEmbed program] [MldsaRingRelation program]
+the source predicates (the realization's predicates, `MldsaRingNames.realizationPreds`, are none),
+the table's predicates `member.select` and `member.select.index.boolean`, no statement check or
+bound, the committed source values' classes and the node-typed values'. -/
+class MldsaRingExec (program : RealizedProgram) [RN : MldsaRingNNames program]
+    [MldsaRingEmbed program] [MldsaRingRelation program]
     [MldsaRingStmt program] [TableSelect program] [MldsaRingFront program]
     [MldsaRingHonest program] : Prop where
   /-- The program is well formed. -/
   wf : program.WellFormed
   /-- The realization's predicates are no source predicates. -/
-  nonSource : ∀ q ∈ realizationPreds, program.inSource (program.predicate q) = false
+  nonSource : ∀ q ∈ RN.realizationPreds.map RealizedProgram.Id.val,
+    program.inSource (program.predicate q) = false
   /-- **Every predicate is a held one, one of the ring program's own or a realization's**: the
-  ring predicate of a held native predicate of domain `H`'s core (`corePredLo … hPredHi`) or of
-  `aSource`; the
+  ring predicate of a held native predicate of domain `H`'s core (`MldsaNNames.corePreds`), of
+  domain `A`'s gadget source predicates (`MldsaNNames.aGadgetSourcePreds`) or of SampleInBall's
+  second draw (`MldsaNNames.secondDrawPreds`); the
   table's selection, the signature relation's four rows, `member.mu`'s Booleanity, the index
-  bits' check or the crossing; or one of `realizationPreds`. -/
+  bits' check or the crossing; or one of the realization's. -/
   coverage : ∀ q < program.predicates.length,
-    (∃ p ∈ MldsaRingEmbed.held program, p.2 = q ∧ ((corePredLo ≤ p.1 ∧ p.1 ≤ hPredHi) ∨ p.1 ∈ aSource)) ∨
-      q ∈ [(TableSelect.shape program).pred, MldsaRandomPoint.rel0 program,
-        MldsaRandomPoint.rel0 program + 1, MldsaRandomPoint.rel0 program + 2,
-        MldsaRandomPoint.rel0 program + 3, MldsaRingFront.muBoolPred program,
-        (TableSelect.shape program).idxPred, MldsaRingFront.crossPred program] ∨
-      q ∈ realizationPreds
+    (∃ p ∈ MldsaRingEmbed.held program, p.2 = q ∧
+      ((((NN).corePreds.lo : ℕ) ≤ p.1 ∧ p.1 ≤ (NN).corePreds.hi) ∨
+        (∃ k ∈ (NN).aGadgetSourcePreds, p.1 = k) ∨ ∃ k ∈ (NN).secondDrawPreds, p.1 = k)) ∨
+      q ∈ [(TableSelect.shape program).pred, (RN.signatureRelation.get 0 : ℕ),
+        (RN.signatureRelation.get 1 : ℕ), (RN.signatureRelation.get 2 : ℕ),
+        (RN.signatureRelation.get 3 : ℕ), (RN.memberMuBoolean : ℕ),
+        (TableSelect.shape program).idxPred, (RN.macEqual : ℕ)] ∨
+      q ∈ RN.realizationPreds.map RealizedProgram.Id.val
   /-- The statement has no member checks. -/
   checks : program.statement.checks = []
   /-- The program declares no statement bound. -/
@@ -112,20 +118,24 @@ class MldsaRingExec (program : RealizedProgram) [MldsaRingEmbed program] [MldsaR
         (program.value v).node.map (·.name) == some "GF(p^1)") ||
       (decide (MldsaRingHonest.inv program v ∈ ringV) &&
         (σ).val (MldsaRingHonest.inv program v) == v &&
-        ((Native.AValues.contains (MldsaRingHonest.inv program v) && program.valueField v == 0 &&
+        (((Native.AValues nat).contains (MldsaRingHonest.inv program v) && program.valueField v == 0
+            &&
             (program.value v).node.map (·.name) == some "GF(p^1)") ||
-          (natGF16B (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
+          (natGF16B (MldsaRingEmbed.natNames (program := program))
+              (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
             (program.value v).node.map (·.name) == some "GF(2^16)") ||
-          ([556, 561].contains (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
+          (([(MldsaRingEmbed.natNames (program := program)).selectJ, (MldsaRingEmbed.natNames
+              (program := program)).memReadOrigin].map RealizedProgram.Id.val).contains
+              (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
             (program.value v).node.map (·.name) == some "bit")))) = true
 
 /-! ## The honest values in their nodes -/
 
 section Nodes
 
-variable {program : RealizedProgram} [MldsaHHonest program] [MldsaHShuffle program]
-  [MldsaHSelHonest program] {F0 FH : FieldInterp} [HField FH] [MldsaHConsts program FH]
-  [MldsaHNativeData FH] [MldsaHNodes FH] (y : RingIn msgLen)
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaHHonest program]
+  [MldsaHShuffle program] [MldsaHSelHonest program] {F0 FH : FieldInterp} [HField FH]
+  [MldsaHConsts program FH] [MldsaHNativeData FH] [MldsaHNodes FH] (y : RingIn msgLen)
 
 set_option hygiene false in
 local notation "interp" => mldsaInterpOf F0 FH
@@ -133,7 +143,8 @@ local notation "interp" => mldsaInterpOf F0 FH
 -- Depth 1024 needed (fails at 512): unfolding the field interpretation `interp 1`.
 set_option maxRecDepth 1024 in
 /-- **SampleInBall's honest memory cells lie in `GF(2^16)`.** -/
-theorem memFR_mem {v : ℕ} (n : ℕ) (hv : v ∈ [560, 562, 563, 564, 565]) :
+theorem memFR_mem {v : ℕ} (n : ℕ) (hv : v ∈ [(N.memReadValue : ℕ), N.memCEnc, N.memFinalOrigin,
+    N.memUnit, N.memOrigin]) :
     memFR program F0 FH y v n ∈ (interp 1).node "GF(2^16)" := by
   have hθ := (samM program F0 FH).θ_mem
   have zero : (0 : (interp 1).K) ∈ (interp 1).node "GF(2^16)" := zero_mem _
@@ -141,21 +152,24 @@ theorem memFR_mem {v : ℕ} (n : ℕ) (hv : v ∈ [560, 562, 563, 564, 565]) :
     rw [samM_field]
     exact MldsaHNodes.node_of_sel
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-  unfold memFR honestMemWR
   rcases hv with rfl | rfl | rfl | rfl | rfl
-  · rw [if_pos rfl]
+  · rw [memFR_read_value]
+    unfold honestMemWR
     split_ifs
     · exact sel _ (MemoryShuffle.honestWit_read_value_mem _ _ _ _ hθ _)
     · exact zero
-  · rw [if_neg (by decide), if_neg (by decide), if_pos rfl]
+  · rw [memFR_encoded]
+    unfold honestMemWR
     split_ifs
     · exact sel _ (MemoryShuffle.honestWit_cEnc_mem _ _ _ _ hθ _)
     · exact zero
-  · rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_pos rfl]
+  · rw [memFR_final_origin]
+    unfold honestMemWR
     split_ifs
     · exact sel _ (MemoryShuffle.honestWit_finalOrigin_mem _ _ _ _ _)
     · exact zero
-  · rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_neg (by decide), if_pos rfl]
+  · rw [memFR_unit]
+    unfold honestMemWR
     split_ifs
     · refine sel _ ?_
       unfold MemoryShuffle.unit
@@ -166,8 +180,8 @@ theorem memFR_mem {v : ℕ} (n : ℕ) (hv : v ∈ [560, 562, 563, 564, 565]) :
       · exact Subfield.one_mem _
       · exact Subfield.zero_mem _
     · exact zero
-  · rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_neg (by decide),
-      if_neg (by decide), if_pos rfl]
+  · rw [memFR_origin]
+    unfold honestMemWR
     split_ifs
     · refine sel _ ?_
       unfold SampleInBall.originOf SelectionField.embedBits
@@ -177,18 +191,20 @@ theorem memFR_mem {v : ℕ} (n : ℕ) (hv : v ∈ [560, 562, 563, 564, 565]) :
 
 /-- **The core's honest words lie in `GF(2^16)`**: the core rounds' words, `w1`'s and `μ`'s
 words, the threshold words and the memory cells. -/
-theorem hValCore_mem_gf16 {u : ℕ} (hf : program.valueField u = 1) (hu : natGF16B u = true)
+theorem hValCore_mem_gf16 {u : ℕ} (hf : program.valueField u = 1) (hu : natGF16B N u = true)
     (j : ℕ) : hValCore program F0 FH y u j ∈ (interp (program.valueField u)).node "GF(2^16)" := by
-  obtain ⟨n7, n8, nm⟩ := h_classes
+  obtain ⟨n7, n8, nm⟩ := MldsaHSelHonest.cells_notHash (program := program)
+  obtain ⟨n87, ns⟩ := MldsaHSelHonest.selCells_ne (program := program)
   have pack := MldsaHNodes.pack_mem (FH := FH)
   unfold natGF16B at hu
   simp only [Bool.or_eq_true, List.contains_iff_mem] at hu
   rcases hu with hc | hm
-  · have hH : MLDSA44.IsHashValue u := by
+  · have hH : MLDSA44.IsHashValue (program := program) u := by
       rcases coreHashB_cases hc with rfl | rfl | ⟨p, -, t, rfl⟩
       · unfold MLDSA44.IsHashValue; simp
       · unfold MLDSA44.IsHashValue; simp
-      · unfold MLDSA44.IsHashValue; simp [wordsOwner_checks.1 p t]
+      · unfold MLDSA44.IsHashValue
+        simp [(MldsaHHonest.wordsOwner_checks (program := program)).1 p t]
     unfold hValCore hashValCore
     rw [if_pos hH]
     split_ifs
@@ -197,26 +213,28 @@ theorem hValCore_mem_gf16 {u : ℕ} (hf : program.valueField u = 1) (hu : natGF1
     · split
       · exact mem_castElt_of_eqH (a := 1) hf.symm (pack _)
       · exact zero_mem _
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+  · simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hm
     rcases hm with rfl | hm
     · unfold hValCore
-      rw [if_neg n8, if_neg (by decide), if_pos rfl]
+      rw [if_neg n8, if_neg n87, if_pos rfl]
       exact mem_castElt_of_eqH (a := 1) hf.symm (pack _)
-    · have hm' : u ∈ [560, 561, 562, 563, 564, 565] := by
+    · have hm' : u ∈ [(N.memReadValue : ℕ), N.memReadOrigin, N.memCEnc, N.memFinalOrigin,
+          N.memUnit, N.memOrigin] := by
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hm ⊢
-        omega
+        tauto
       unfold hValCore
-      rw [if_neg (nm u hm'), if_neg (by rintro rfl; simp at hm),
-        if_neg (by rintro rfl; simp at hm), if_pos hm']
+      rw [if_neg (nm u hm'), if_neg (ns u hm').1, if_neg (ns u hm').2, if_pos hm']
       exact mem_castElt_of_eqH (a := 1) hf.symm (memFR_mem y j (by
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hm ⊢
-        omega))
+        tauto))
 
 /-- **The core's honest bits lie in the node `bit`**: the selected bytes' bits and the read
 origins' bits. -/
-theorem hValCore_mem_bit {u : ℕ} (hf : program.valueField u = 1) (hu : u ∈ [556, 561]) (j : ℕ) :
+theorem hValCore_mem_bit {u : ℕ} (hf : program.valueField u = 1)
+    (hu : u ∈ [(N.selectJ : ℕ), N.memReadOrigin]) (j : ℕ) :
     hValCore program F0 FH y u j ∈ (interp (program.valueField u)).node "bit" := by
-  obtain ⟨n7, -, nm⟩ := h_classes
+  obtain ⟨n7, -, nm⟩ := MldsaHSelHonest.cells_notHash (program := program)
+  obtain ⟨-, ns⟩ := MldsaHSelHonest.selCells_ne (program := program)
   have bit : ∀ z : (interp 1).K, z = 0 ∨ z = 1 → z ∈ (interp 1).node "bit" :=
     fun z h => (MldsaHNodes.bit_iff (FH := FH) z).2 h
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
@@ -228,11 +246,12 @@ theorem hValCore_mem_bit {u : ℕ} (hf : program.valueField u = 1) (hu : u ∈ [
     split_ifs
     · exact constBit_bool _ _
     · exact Or.inl rfl
-  · unfold hValCore
-    rw [if_neg (nm 561 (by simp)), if_neg (by decide), if_neg (by decide), if_pos (by simp)]
+  · have hm : (N.memReadOrigin : ℕ) ∈ [(N.memReadValue : ℕ), N.memReadOrigin, N.memCEnc,
+        N.memFinalOrigin, N.memUnit, N.memOrigin] := by simp
+    unfold hValCore
+    rw [if_neg (nm _ hm), if_neg (ns _ hm).1, if_neg (ns _ hm).2, if_pos hm]
     refine mem_castElt_of_eqH (a := 1) hf.symm (bit _ ?_)
-    unfold memFR
-    rw [if_neg (by decide), if_pos rfl]
+    rw [memFR_read_origin]
     split_ifs
     · unfold honestMemWR
       exact honestWit_origin_bool _ _ _ _ _ _
@@ -247,49 +266,41 @@ variable {F0 FH : FieldInterp} [QField F0] (y : RingIn msgLen)
 set_option hygiene false in
 local notation "interp" => mldsaInterpOf F0 FH
 
-/-- **Domain `A`'s honest values lie in `F_q`.** -/
-theorem aValR_mem {u : ℕ} (hu : u ∈ Native.AValues) (j : ℕ) :
-    aValR y F0.K u j ∈ (interp 0).node "GF(p^1)" := by
+/-- **Domain `A`'s honest values lie in `F_q`**, at every value (by the cell's role). -/
+theorem aValR_mem (program : RealizedProgram) [MldsaNNames program] (u j : ℕ) :
+    aValR y program F0.K u j ∈ (interp 0).node "GF(p^1)" := by
   have natm := Native.natCast_mem_prime (F0 := F0) (FH := FH)
   have bitA := fun {z : (interp 0).K} (h : z = 0 ∨ z = 1) => Native.bitA_mem (F0 := F0) (FH := FH) h
-  by_cases h59 : u = 59
-  · subst h59
-    by_cases hj : j < 512
-    · rw [aValR_59 y _ hj]
-      unfold cA
+  have zero : (0 : (interp 0).K) ∈ (interp 0).node "GF(p^1)" := zero_mem _
+  unfold aValR
+  split
+  · split_ifs with hj
+    · unfold cA
       rcases Nat.mod_two_eq_zero_or_one j with h | h
       · simp only [h, Fin.zero_eta, Matrix.cons_val_zero]
         exact bitA (MLDSA44.Native.ternaryBits_bool _).1
       · simp only [h, Fin.mk_one, Matrix.cons_val_one, Matrix.head_cons, Matrix.cons_val_zero]
         exact bitA (MLDSA44.Native.ternaryBits_bool _).2
-    · unfold aValR; rw [if_pos rfl]; exact Native.dite_mem_zero hj
-  by_cases h62 : u = 62
-  · subst h62
-    by_cases hj : j < 6144
-    · rw [aValR_62 y _ hj]
-      unfold outputBits w1A
+    · exact zero
+  · split_ifs
+    · unfold outputBits w1A
       exact bitA (Falcon512.HashCircuit.wiresOfByteVec_allBool _ _)
-    · unfold aValR; rw [if_neg (by decide), if_pos rfl]; exact Native.dite_mem_zero hj
-  by_cases hj : j < 1024
-  · simp only [Native.AValues, List.mem_cons, List.not_mem_nil, or_false] at hu
-    have d := aValR_digits y F0.K hj
-    rcases hu with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-    · rw [aValR_58 y _ hj]; exact natm _
-    · exact absurd rfl h59
-    · rw [aValR_60 y _ hj]; exact natm _
-    · exact absurd rfl h62
-    · rw [aValR_63 y _ hj]
-      change ((MLDSA44.useHintSign _ _).toNat : F0.K) ∈ _
+    · exact zero
+  · split_ifs
+    · exact natm _
+    · exact zero
+  · split_ifs
+    · exact natm _
+    · exact zero
+  · split_ifs
+    · change ((MLDSA44.useHintSign _ _).toNat : F0.K) ∈ _
       exact natm _
-    · rw [d.1]; exact natm _
-    · rw [d.2.1]; exact natm _
-    · rw [d.2.2.1]; exact natm _
-    · rw [d.2.2.2.1]; exact natm _
-    · rw [d.2.2.2.2.1]; exact natm _
-    · rw [d.2.2.2.2.2]; exact natm _
-  · unfold aValR
-    rw [if_neg h59, if_neg h62]
-    exact Native.dite_mem_zero hj
+    · exact zero
+  all_goals first
+    | exact zero
+    | (split_ifs
+       · exact natm _
+       · exact zero)
 
 end ANodes
 
@@ -297,7 +308,8 @@ end ANodes
 
 section Exec
 
-variable {program : RealizedProgram} [MldsaRingEmbed program] [MldsaRingRelation program]
+variable {program : RealizedProgram} [RN : MldsaRingNNames program] [MldsaRingEmbed program]
+  [MldsaRingRelation program]
   [MldsaRingStmt program] [TableSelect program] [MldsaRingFront program] [MldsaRingHonest program]
   [MldsaRingExec program]
   {F0 FH : FieldInterp} [QField F0] [HField FH] [Native.MldsaAAlgebra nat] [hN : Native.MldsaNativeHonest nat F0 FH]
@@ -340,17 +352,13 @@ theorem honest_cell_mem (y : RingIn msgLen) {v : ℕ} (hv : v < program.values.l
     · refine Native.mem_castElt_of_eq hfu.symm ?_
       unfold natVal
       rw [if_pos hA]
-      exact Native.mem_castElt_of_eq (hf.symm.trans hfu) (aValR_mem y hA j)
-    · have hnA : u ∉ Native.AValues := fun h => by
-        have := (Native.MldsaNativeHonest.a_cells (program := nat) u h).2
-        omega
+      exact Native.mem_castElt_of_eq (hf.symm.trans hfu) (aValR_mem y nat u j)
+    · have hnA : u ∉ Native.AValues nat := not_aValues_of_field (hfu.symm.trans hf)
       refine Native.mem_castElt_of_eq hfu.symm ?_
       unfold natVal
       rw [if_neg hnA]
       exact hValCore_mem_gf16 y (hfu.symm.trans hf) hG j
-    · have hnA : u ∉ Native.AValues := fun h => by
-        have := (Native.MldsaNativeHonest.a_cells (program := nat) u h).2
-        omega
+    · have hnA : u ∉ Native.AValues nat := not_aValues_of_field (hfu.symm.trans hf)
       refine Native.mem_castElt_of_eq hfu.symm ?_
       unfold natVal
       rw [if_neg hnA]
@@ -358,7 +366,8 @@ theorem honest_cell_mem (y : RingIn msgLen) {v : ℕ} (hv : v < program.values.l
 
 /-- **Every source predicate holds** at the source environment of the honest values, at a
 statement holding the ring's rows: domain `A`'s gadgets and domain `H`'s core through the
-renaming, the member's checks, the signature relation and the crossing; the realization's
+renaming, SampleInBall's second draw through the renaming, the member's checks, the signature
+relation and the crossing; the realization's
 predicates are no source predicates (`MldsaRingExec.coverage`, `MldsaRingExec.nonSource`). -/
 theorem source_holds (y : RingIn msgLen) (x : program.Valuation interp)
     (c : ∀ k, (program.layout interp).Ch k) (π : (program.layout interp).Pads)
@@ -366,11 +375,15 @@ theorem source_holds (y : RingIn msgLen) (x : program.Valuation interp)
     (hs : program.inSource (program.predicate q) = true) :
     program.HoldsAt (program.srcEnv interp x (honestVal program F0 FH y) c π)
       (program.predicate q).body := by
-  rcases MldsaRingExec.coverage (program := program) q hq with ⟨p, hp, rfl, hk | hk⟩ | ho | hr
+  rcases MldsaRingExec.coverage (program := program) q hq with ⟨p, hp, rfl, hk | hk | hk⟩ | ho | hr
   · rw [← MldsaRingEmbed.pred_held p hp]
     exact core_holds y x c π hk.1 hk.2
-  · rw [← MldsaRingEmbed.pred_held p hp]
+  · obtain ⟨k, hk, hpk⟩ := hk
+    rw [← MldsaRingEmbed.pred_held p hp, hpk]
     exact aSource_holds y x c π hk
+  · obtain ⟨k, hk, hpk⟩ := hk
+    rw [← MldsaRingEmbed.pred_held p hp, hpk]
+    exact copy_holds y x c π hk
   rotate_left
   · rw [MldsaRingExec.nonSource q hr] at hs
     cases hs
@@ -386,8 +399,8 @@ theorem source_holds (y : RingIn msgLen) (x : program.Valuation interp)
   · exact cross_holds y x c π
 
 /-- **The source cross-field `equal`s read bits** at the source environment of the honest
-values: every one crosses `ref 513` and `ref 50` (`MldsaRingHonest.crossOperands`), which read bits
-(`crossBits_honest`). -/
+values: every one crosses `mac.equal`'s operands (`MldsaRingHonest.crossOperands`), which read
+bits (`crossBits_honest`). -/
 theorem source_crossBits (y : RingIn msgLen) (x : program.Valuation interp)
     (c : ∀ k, (program.layout interp).Ch k) (π : (program.layout interp).Pads) :
     program.CrossBitsAt interp (program.srcEnv interp x (honestVal program F0 FH y) c π) := by
@@ -398,7 +411,7 @@ theorem source_crossBits (y : RingIn msgLen) (x : program.Valuation interp)
     unfold evalWith
     rw [MldsaRingFront.domains.2]
     exact hxb i hi
-  · rw [MldsaRingHonest.len50] at hi
+  · rw [MldsaRingHonest.lenRight] at hi
     unfold evalWith
     rw [MldsaRingFront.domains.1]
     exact hyb i hi

@@ -69,8 +69,7 @@ def Predicate.equalHeader (p : Predicate) : Predicate.EqualHeader :=
 * `equalHeader p h`: the equality predicate has metadata header `h`;
 * `equalParts p d lhs rhs`: predicate `p` is the field equality `lhs = rhs` in domain `d`;
 * `memParts p d records set`: predicate `p` is the lookup of `records` in `set` in domain `d`;
-* `crossParts p dx x dy y kind`: predicate `p` is the cross-field equality of `x` in domain `dx`
-  and `y` in domain `dy`, of kind `kind`;
+* `crossParts p c`: predicate `p` is the cross-field equality `c` (`CrossPred`);
 * `modParts p d q lhs rhs form quotient quotientLo qmax`: predicate `p` is the congruence
   `lhs ≡ rhs (mod q)` in domain `d`, its realization of form `form`, derived quotient `quotient`,
   quotient's lower end `quotientLo` and range `qmax`;
@@ -87,7 +86,7 @@ inductive ShapeClaim where
   /-- Every private cell in this field is a source value. -/
   | privateFieldSources (field : ℕ)
   /-- A pad copy names a late value and its map, without other value data. -/
-  | kindPadCopy (v w : ℕ) (map : String)
+  | kindPadCopy (v w : ℕ) (map : PadCopyMap)
   /-- The complete list of source-role challenge indices. -/
   | sourceChallenges (ids : List ℕ)
   /-- The scalar parts of a full-field challenge at a valid index. -/
@@ -138,8 +137,8 @@ inductive ShapeClaim where
   | equalParts (p d : ℕ) (lhs rhs : Expr)
   /-- Predicate `p` is the lookup of `records` in `set` in domain `d`. -/
   | memParts (p d : ℕ) (records : List Expr) (set : InSet)
-  /-- Predicate `p` is the cross-field equality of `x` in domain `dx` and `y` in domain `dy`. -/
-  | crossParts (p dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) (kind : CrossKind)
+  /-- Predicate `p` is the cross-field equality `c`. -/
+  | crossParts (p : ℕ) (c : CrossPred)
   /-- Predicate `p` is the congruence `lhs ≡ rhs (mod q)` in domain `d`, with the given parts of
   its realization. -/
   | modParts (p d q : ℕ) (lhs rhs : Expr) (form : ModForm) (quotient : Option Expr)
@@ -194,7 +193,7 @@ def Kind.isConstantB (entries : List ℕ) : Kind → Bool
   | _ => false
 
 /-- Whether a kind is the specified pad copy. -/
-def Kind.isPadCopyB (w : ℕ) (map : String) : Kind → Bool
+def Kind.isPadCopyB (w : ℕ) (map : PadCopyMap) : Kind → Bool
   | .padCopy w' map' => w' == w && map' == map
   | _ => false
 
@@ -248,10 +247,11 @@ def PredBody.isMemB (d : ℕ) (records : List Expr) (set : InSet) : PredBody →
   | .mem d' rs s _ => d' == d && Expr.beqList rs records && decide (s = set)
   | _ => false
 
-/-- **Whether a body is the cross-field equality of `x` in domain `dx` and `y` in domain `dy`, of
-kind `kind`.** -/
-def PredBody.isCrossB (dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) (kind : CrossKind) : PredBody → Bool
-  | .cross dx' x' dy' y' k _ => dx' == dx && x'.beq x && dy' == dy && y'.beq y && decide (k = kind)
+/-- **Whether a body is the cross-field equality `c`.** -/
+def PredBody.isCrossB (c : CrossPred) : PredBody → Bool
+  | .cross c' =>
+    c'.dx == c.dx && c'.x.beq c.x && c'.dy == c.dy && c'.y.beq c.y &&
+      c'.kind.width == c.kind.width && c'.real.beq c.real
   | _ => false
 
 /-- **Whether a body is the congruence `lhs ≡ rhs (mod q)` in domain `d`** with the given parts of
@@ -312,7 +312,7 @@ def ShapeClaim.check : ShapeClaim → Bool
   | .equalHeader p header => decide ((ir.predicateT p).equalHeader = header)
   | .equalParts p d lhs rhs => (ir.predicateT p).body.isEqualB d lhs rhs
   | .memParts p d records set => (ir.predicateT p).body.isMemB d records set
-  | .crossParts p dx x dy y kind => (ir.predicateT p).body.isCrossB dx x dy y kind
+  | .crossParts p c => (ir.predicateT p).body.isCrossB c
   | .modParts p d q lhs rhs form quotient quotientLo qmax =>
     (ir.predicateT p).body.isModB d q lhs rhs form quotient quotientLo qmax
   | .family _ _ => false

@@ -11,8 +11,10 @@ import GordieHoweTest.StructureLookups
 import GordieHoweTest.StructurePlacement
 import GordieHoweTest.StructurePlacementRSA
 import GordieHoweTest.StructureNames
+import GordieHoweTest.NamesDecide
 import GordieHoweTest.ProgramCerts
 import GordieHoweTest.SelectionCheck
+import GordieHoweTest.PlanReader
 
 /-! The tests that read exported programs, plans or certificates (`GordieHoweCerts/Generated/`). Their
 modules keep the `GordieHoweTest` names; this root collects them apart from `GordieHoweTest`, so

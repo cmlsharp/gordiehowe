@@ -4,7 +4,7 @@
 module
 
 public import GordieHowe.Applications.Falcon512.Ring.Native.System.Algebra
-public import GordieHowe.Applications.Ring.StmtCodec
+public import GordieHowe.Applications.Ring.Instance.StmtCodec
 public import GordieHowe.Foundations.Probability.RangeGroups
 public import GordieHowe.Applications.Falcon512.Native.System.Source
 public import GordieHowe.Applications.Falcon512.Ring.Native.System.Params

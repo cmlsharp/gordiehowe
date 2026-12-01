@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.ProofSystem.FieldProof.MaskedReduction
+public import GordieHowe.Model.IOP.PartCharges
 
 @[expose] public section
 
@@ -153,6 +154,17 @@ theorem ofListError_le {ε : (b : β) → (M b).spec.ChallengeIdx → ℝ≥0} {
   | [] => fun i => i.1.elim0
   | b :: l => appendError_le (h b) (ofListError_le h l)
 
+variable {M} in
+/-- **Every masked reduction's errors within its charges give the list's errors within the
+charges in sequence** (`IOP.PartCharges.join`, `IOP.PartCharges.Bounds.append`). -/
+theorem bounds_ofListError {ε : (b : β) → (M b).spec.ChallengeIdx → ℝ≥0}
+    {C : β → IOP.PartCharges ℝ≥0} (h : ∀ b, (C b).Bounds (ε b)) :
+    (l : List β) → (IOP.PartCharges.join (l.map C)).Bounds (ofListError M ε l)
+  | [] => ⟨fun i => i.1.elim0, (Finset.sum_eq_zero fun i _ => i.1.elim0).trans_le zero_le⟩
+  | b :: l => by
+    rw [List.map_cons, IOP.PartCharges.join_cons]
+    exact (h b).append (bounds_ofListError h l)
+
 variable {M}
 
 /-- **Soundness of a list of masked reductions**: the conjunction of the relations (`ListSat`), each round
@@ -250,5 +262,45 @@ theorem outHolds_ofList_iff (view : (ι → F) → Z → F) (p : Pub)
     rw [outHolds_ofList_iff view p trs x l, List.forall_mem_cons]
 
 end FieldProof.MaskedReduction
+
+/-! ## A list of masked reductions -/
+
+section List
+
+variable {F : Type} {ι : Type} {PubT : Type} {WitT : Type} {Zc : Type} [Field F] [Fintype ι]
+  {cells : WitT → ι → F} {β : Type}
+  {ncOf : β → ℕ} {M : (b : β) → FieldProof.MaskedReduction F ι PubT WitT cells Zc (ncOf b)} {B : ℕ}
+
+/-- **The rounds of a list of masked reductions** are its entries'. -/
+theorem ofList_n : (l : List β) → (FieldProof.MaskedReduction.ofList M l).n =
+    (l.map fun b => (M b).n).sum
+  | [] => rfl
+  | b :: l => by
+    change (M b).n + (FieldProof.MaskedReduction.ofList M l).n = _
+    rw [ofList_n l, List.map_cons, List.sum_cons]
+
+/-- **The linear rows of a list of masked reductions** are its entries'. -/
+theorem ofList_card_Lin : (l : List β) →
+    Fintype.card (FieldProof.MaskedReduction.ofList M l).Lin =
+      (l.map fun b => Fintype.card (M b).Lin).sum
+  | [] => by
+    change Fintype.card Empty = 0
+    simp
+  | b :: l => by
+    change Fintype.card ((M b).Lin ⊕ (FieldProof.MaskedReduction.ofList M l).Lin) = _
+    rw [Fintype.card_sum, ofList_card_Lin l, List.map_cons, List.sum_cons]
+
+/-- **The product triples of a list of masked reductions** are its entries'. -/
+theorem ofList_card_Q : (l : List β) →
+    Fintype.card (FieldProof.MaskedReduction.ofList M l).Q =
+      (l.map fun b => Fintype.card (M b).Q).sum
+  | [] => by
+    change Fintype.card Empty = 0
+    simp
+  | b :: l => by
+    change Fintype.card ((M b).Q ⊕ (FieldProof.MaskedReduction.ofList M l).Q) = _
+    rw [Fintype.card_sum, ofList_card_Q l, List.map_cons, List.sum_cons]
+
+end List
 
 end GordieHowe

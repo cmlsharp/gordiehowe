@@ -181,7 +181,7 @@ variable (K n : ℕ)
 context `ctx kp.1 p` on `bmsg p`, with attempt `j` on the oracle's standard coins `cs j` and the
 keep coin `ks j` (refused unless `adm kp.1 p`); a base message `bm` is answered by the standard
 signer with the standard coins `cs 0`, for itself. -/
-noncomputable def keepOracle (hK : 0 < K) : SignOracle B where
+def keepOracle (hK : 0 < K) : SignOracle B where
   SMsg := (P × (Fin K → C.KeepCoins)) ⊕ B.BMsg
   Coins := Fin K → C.StdCoins
   q := C.qCheck + K * (C.qStd + C.qKeep)
@@ -711,7 +711,14 @@ algorithm of `A` with its requests absorbed through `msgRelay (f s)`
 relayed by the programs `relay` at `pks` (`QueryBoundedAdversary.relay`), answering `Q` requests,
 with `K` standard requests and `qCheck + K · qKeep` queries per request, the idle request the
 public key of user `i₀`. It makes at most `t + Q · (qCheck + K · qKeep)` queries on every
-branch. -/
+branch.
+
+Running time: one uniform draw of the side coins `s : Fin Q → Fin K → C.KeepCoins`, then `A`'s
+adversary on `pks` with its requests absorbed through `msgRelay (f s)`
+(`QueryBoundedAdversary.absorbSide`) and relayed by `C.relay` (`QueryBoundedAdversary.relay`), each
+of the `Q` requests answered by `K` standard requests and at most `qCheck + K · qKeep` queries; at
+most `t + Q · (qCheck + K · qKeep)` queries. The bound `t + Q * (C.qCheck + K * C.qKeep)` is the
+result type's (`MUAdversary`). The local computation is argued here, not proved in Lean. -/
 noncomputable def liftAdversary (hK : 0 < K) (i₀ : Fin n) {O : SignOracle B} [Fintype O.SMsg]
     [DecidableEq O.SMsg] (Q : ℕ)
     (f : (Fin Q → Fin K → C.KeepCoins) → ℕ → O.SMsg → (C.keepOracle K hK).SMsg)
@@ -724,7 +731,11 @@ noncomputable def liftAdversary (hK : 0 < K) (i₀ : Fin n) {O : SignOracle B} [
       (C.relay K n hK inp.1 i₀) Q
 
 /-- **The relayed multi-user adversary along the classifier `π`** (`liftAdversary` along
-`keepMsg π`). -/
+`keepMsg π`).
+
+Running time: that of `liftAdversary` (its paragraph) at the message maps `C.keepMsg hK π`. The
+bound `t + Q * (C.qCheck + K * C.qKeep)` is the result type's (`MUAdversary`). The local computation
+is argued here, not proved in Lean. -/
 noncomputable def relayAdversary (hK : 0 < K) (i₀ : Fin n) {O : SignOracle B} [Fintype O.SMsg]
     [DecidableEq O.SMsg] {π : O.SMsg → P ⊕ B.BMsg} (hπ : Function.Injective π)
     (A : MUAdversary O n V t) (Q : ℕ) :

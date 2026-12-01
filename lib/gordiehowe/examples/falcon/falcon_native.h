@@ -25,6 +25,7 @@
 #include "gordiehowe/core.h"
 #include "gordiehowe/examples/falcon/falcon_emulated.h"
 #include "gordiehowe/examples/falcon/falcon_hash.h"
+#include "gordiehowe/examples/falcon/falcon_names.h"
 #include "gordiehowe/examples/falcon/falcon_params.h"
 #include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/lib/norm.h"
@@ -251,6 +252,8 @@ inline void native_shape_inputs(const Scope &cs) {
   cs.shape_value("signature.equation.realized.constant.right",
       {Root::kPredicateRight, "signature.equation.realized", {}});
   request_value("signature.equation.realized.constant.right");
+  // The naming schema (falcon_names.h).
+  inputs.naming = examples::falcon::falcon_native_names();
   cs.shape_inputs(inputs);
 }
 
@@ -263,10 +266,13 @@ template <class P, class S>
 void falcon_native_relation(typename Env<P>::Sys &cs, const Env<P> &env,
                             FalconStatement<S, In> st, FalconWitness<S, In> w,
                             size_t max_bytes) {
+  // The set's entry of the application's targets (Falcon-512, Falcon-1024).
+  const param_sets::ApplicationRounds &rounds =
+      P::kFormat.falcon_native[S::kN == 512 ? 0 : 1];
   const auto hash = examples::falcon::falcon_hash_domain<S>(
-      cs, domain_profile<P>(env.hf, env.rsh), w.nonce, w.message,
+      cs, domain_profile<P>(env.hf, env.rsh, rounds.hash), w.nonce, w.message,
       w.msg_length, max_bytes);
-  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa), "A");
+  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa, rounds.odd), "A");
   const auto key = examples::falcon::emulated::falcon_key(A, st.hhat);
   const auto c_A =
       examples::falcon::emulated::crossing(cs.scope("crossing"), A, hash.c_H);

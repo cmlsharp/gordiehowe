@@ -169,7 +169,17 @@ variable [Fintype T.PK] [DecidableEq T.PK] [Fintype T.BSig] [DecidableEq T.BSig]
 auxiliary input `a` from `aux pks`, runs the compressed-oracle simulation of the query algorithm
 with request points `G pks a` with its request points sent to the multi-user challenger
 (`ReqQueryAlg.coSimAdv`), and outputs `g pks a` of the simulated algorithm's output and the measured
-database. It makes no oracle query and does not read the table. -/
+database. It makes no oracle query and does not read the table.
+
+Running time: on the public keys `pks`, one draw of `a` from `aux pks`, then `ReqQueryAlg.coSimAdv`
+of `G pks a`: for each of the `t pks a + 1` steps of `G pks a` its unitary, one request to the
+multi-user challenger with the reply written back, and, after all but the last, one simulated query
+`simQuery` (CMS19 section 3.6: a Hadamard transform, the compressed oracle on a database of at most
+`t pks a` entries, a Hadamard transform), then `g pks a` on the output and the measured database; no
+oracle query. `simQuery` is defined as an operator on the simulation register, with no stated
+implementation, so its cost is counted here as one step. The bound `0` on oracle queries is the
+result type's (`MUAdversary`); the `t pks a + 1` requests are `G pks a`'s steps, its type's index.
+The local computation is argued here, not proved in Lean. -/
 noncomputable def coSimMU (Aux : (Fin n → B.PK) → Type) (aux : ∀ pks, PMF (Aux pks))
     (t : ∀ pks, Aux pks → ℕ) (Ot : ∀ pks, Aux pks → Type)
     (G : ∀ pks a, ReqQueryAlg (Bits m) (BitStr I J) (MURequest O n) (MUResponse B.core) (t pks a)

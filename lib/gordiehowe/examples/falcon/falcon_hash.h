@@ -214,6 +214,21 @@ inline void falcon_hash_shape_inputs(const Scope &cs) {
       {Root::kPredicateLeft, "h2p.shake.blocks.r21", {{Edge::kSecond}, {Edge::kSecond}}});
   cs.shape_value("h2p.shake.blocks.r23.constant.left.second.second",
       {Root::kPredicateLeft, "h2p.shake.blocks.r23", {{Edge::kSecond}, {Edge::kSecond}}});
+  // Rounds 20 and 22 read the deduplicated constants of rounds 6 and 5; the
+  // naming schema reads each at its own round (falcon_names.h). Not shape
+  // requests: they name no new shape fact.
+  cs.shape_value("h2p.shake.blocks.r20.constant.left.second.second",
+      {Root::kPredicateLeft, "h2p.shake.blocks.r20", {{Edge::kSecond}, {Edge::kSecond}}});
+  cs.shape_value("h2p.shake.blocks.r22.constant.left.second.second",
+      {Root::kPredicateLeft, "h2p.shake.blocks.r22", {{Edge::kSecond}, {Edge::kSecond}}});
+  // The selection's own readings of the constants one (the route's
+  // unselected sample) and zero (the route's right side), which the padding
+  // reads too; the naming schema's `selectOne`, `selectZero`.
+  cs.shape_value("h2p.select.route.constant.left.first.first.third.first",
+      {Root::kPredicateLeft, "h2p.select.route",
+       {{Edge::kFirst}, {Edge::kFirst}, {Edge::kThird}, {Edge::kFirst}}});
+  cs.shape_value("h2p.select.route.constant.right",
+      {Root::kPredicateRight, "h2p.select.route", {}});
   cs.shape_value("h2p.shake.padding.min.constant.left.second",
       {Root::kPredicateLeft, "h2p.shake.padding.min", {{Edge::kSecond}}});
   cs.shape_value("h2p.shake.padding.monotone.constant.right",
@@ -353,6 +368,12 @@ inline void falcon_hash_shape_inputs(const Scope &cs) {
   request_value("h2p.select.done.constant.right");
   request_value("h2p.select.route.constant.left.second.first.second.second.first.first.second.first");
   request_value("h2p.select.route.constant.left.second.first.second.first");
+  // The second draw of the selection's challenge (a program drawing it
+  // twice; absent elsewhere): its value, whose shape facts the naming
+  // schema's redraw reads, and the route's copy.
+  request_value("h2p.select#2.delta");
+  inputs.predicates.push_back("h2p.select#2.route");
+  inputs.optional = {"h2p.select#2.delta", "h2p.select#2.route"};
   cs.shape_inputs(inputs);
 }
 

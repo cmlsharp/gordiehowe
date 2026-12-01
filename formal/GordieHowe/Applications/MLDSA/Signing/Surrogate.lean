@@ -85,7 +85,7 @@ theorem card_piFinset_filter_card_le {ι α : Type*} [Fintype ι] [DecidableEq �
 (the Poisson-binomial distribution, Y. H. Wang, *On the number of successes in independent
 trials*, Statistica Sinica 3 (1993), eq. (1.1)), written as the sum over the sets `S` of
 successful trials with `|S| ≤ ω` of `∏_{i ∈ S} p_i · ∏_{i ∉ S} (1 - p_i)`. -/
-noncomputable def poissonBinomialCdf {ι : Type*} [Fintype ι] [DecidableEq ι] (p : ι → ℝ)
+def poissonBinomialCdf {ι : Type*} [Fintype ι] [DecidableEq ι] (p : ι → ℝ)
     (ω : ℕ) : ℝ :=
   ∑ S ∈ univ.filter (fun S : Finset ι => S.card ≤ ω), ∏ i, if i ∈ S then p i else 1 - p i
 

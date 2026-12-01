@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Program
-public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Plan
+public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Params
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Structure
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Cert
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Derivs
@@ -12,13 +12,13 @@ public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Honest.Nodes
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.GKR.H
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.GKR.A
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.FieldTable
+public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Choices
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Figures
-public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Tableau
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Program
-meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Plan
+meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Params
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Structure
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Cert
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Derivs
@@ -26,8 +26,8 @@ meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Honest.Nodes
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.GKR.H
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.GKR.A
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.FieldTable
+meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Choices
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Figures
-meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Tableau
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Data
 meta import GordieHowe.Language.ProgramCheck
 meta import GordieHowe.Language.Realizations.Circuit.LoadNative

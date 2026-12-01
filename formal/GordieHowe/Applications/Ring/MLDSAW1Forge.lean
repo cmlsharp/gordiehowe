@@ -5,6 +5,9 @@ module
 
 public import GordieHowe.Applications.Ring.MLDSAW1Unforgeability
 public import GordieHowe.Applications.Ring.RingForgerSplitChain
+public import GordieHowe.Model.IOP.CausalSound
+public import GordieHowe.Model.QROM.QueryBits
+public import GordieHowe.Model.QROM.Instability
 
 @[expose] public section
 
@@ -14,15 +17,15 @@ public import GordieHowe.Applications.Ring.RingForgerSplitChain
 The bound up to the extraction runs (`insiderForgeProb_le_extRun_split`,
 `GordieHowe/Applications/Ring/RingForgerSplitChain.lean`) takes a program `P` computing the program
 statement of a forgery at the base component of the oracle (`hPst`) and claims factoring through the
-program statement (`hcl`). For the proof system `w1PS` of
+program statement (`hcl`). For the proof system `w1ArgPS` of
 `GordieHowe/Applications/Ring/MLDSAW1Unforgeability.lean`:
 
 - `w1ForgeStmtProg`: the program statement `w1StmtProg` of the forgery's ring statement, its
   queries read through the base component; `w1ForgeStmtProg_queries`: at most `2N` queries;
-  `run_w1ForgeStmtProg_join`: at the oracle `join sp ω h` it is the compiled program statement at
-  `ω`.
-- `w1Claim`: the claim of a program statement and a proof; `claim_w1PS`: the claims of `w1PS`
-  factor through the program statement.
+  `run_w1ForgeStmtProg_join`: at the oracle `join sp ω h` it is the proof system's program
+  statement at `ω`.
+- `w1Claim`: the claim of a program statement and a proof; `claim_w1ArgPS`: the claims of
+  `w1ArgPS` factor through the program statement.
 - `causalRBRKnowledgeSound_reject`: the round-by-round knowledge soundness hypothesis of the
   knowledge bound is satisfiable for every relation (the verifier rejecting every transcript).
 - `oneMsgSpec`, `oneMsgVerifier`, `oneMsgExtractor`, `causalRBRKnowledgeSound_oneMsg`,
@@ -34,52 +37,46 @@ program statement (`hcl`). For the proof system `w1PS` of
 namespace GordieHowe.Ring.MLDSAW1
 
 open _root_.MLDSA GordieHowe.MLDSA GordieHowe.RingSignature GordieHowe.RingSignature.OracleSplit
-open Quantum GordieHowe.QROM GordieHowe.SPBCS IOP SPTerm GordieHowe.IOP
+open Quantum GordieHowe.QROM IOP SPTerm GordieHowe.IOP
 open scoped ENNReal
 
-variable {k kN kS L e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁]
+variable {m k e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁]
   (sp : OracleSplit Y Y₁ (XOut k e)) {p : Params} (prims : Primitives p) {Msg : Type} {N reps : ℕ}
   [NeZero (bucketCount p)] [nttOps : NTTRingOps] [Fintype prims.Power2High]
   [DecidableEq prims.Power2High] [Fintype prims.Hint] [DecidableEq prims.Hint] [Fintype Msg]
-  [DecidableEq Msg] (O : W1Oracles (Bits (queryBits k kN kS L)) Y p prims Msg N reps)
+  [DecidableEq Msg] (O : W1Oracles (Bits m) Y p prims Msg N reps)
   (βmin : ℚ≥0) (tol : ℕ) (enc : Vector prims.High p.k → BucketVec p)
-  {CLp : Type} [Fintype CLp] [DecidableEq CLp] [Nonempty CLp] (Lp : W1Loop (Bits (queryBits k kN kS L)) Y p prims Msg N CLp) {RMsg : Type} [Fintype RMsg]
+  {CLp : Type} [Fintype CLp] [DecidableEq CLp] [Nonempty CLp]
+  (Lp : W1Loop (Bits m) Y p prims Msg N CLp) {RMsg : Type} [Fintype RMsg]
   [DecidableEq RMsg] (bmsg : KeyRing (PubKey p prims) N → RMsg → Msg)
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  (M : SPBCS Mg P (W1ExpStmt prims RMsg N) k kN kS L e) (Λ : SiteLayout Mg)
-  {b : ℕ} [∀ j i, Fintype ((M.comp j).MessageWrite i)] (E : (j : ι) → (M.comp j).Encoder)
-  {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  (hb : M.FormatBounds Qs b b) {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
-  (honest : RingSignature.RingWit (w1BaseSigner prims O βmin tol enc Lp bmsg) → R →
-    CausalProver P τ (W1ExpStmt prims RMsg N))
+  {Qy Proof Pf Coins : Type}
+  (Ar : NARG.QROM.Argument m k e Qy (W1ExpStmt prims RMsg N)
+    (RingSignature.RingWitOf (FIPSSignature p prims)) Proof Pf Coins)
+  (dec : ∀ h, DecidablePred (Ar.verifier.Accepted h))
 
 /-- **The program statement of a forgery**: `w1StmtProg` at the forgery's ring statement
 `(R, m, w₁)`, its queries answered by the base component of the oracle. -/
 def w1ForgeStmtProg
-    (o : KeyRing (PubKey p prims) N × RMsg × (BucketVec p × M.Response b)) :
-    OracleProg (Bits (queryBits k kN kS L)) Y (W1ExpStmt prims RMsg N) :=
+    (o : KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Option Proof)) :
+    OracleProg (Bits m) Y (W1ExpStmt prims RMsg N) :=
   (w1StmtProg sp prims O bmsg ⟨o.1, o.2.1, o.2.2.1⟩).mapQuery id fun y => (sp y).1
 
-omit [NeZero (bucketCount p)] [∀ j i, Nonempty ((P j).Challenge i)]
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+omit [NeZero (bucketCount p)] in
 /-- The program statement of a forgery is read by at most `2N` queries. -/
 theorem w1ForgeStmtProg_queries
-    (o : KeyRing (PubKey p prims) N × RMsg × (BucketVec p × M.Response b)) :
-    (w1ForgeStmtProg sp prims O bmsg M o).QueriesLE (2 * N) := fun H => by
+    (o : KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Option Proof)) :
+    (w1ForgeStmtProg sp prims O bmsg o).QueriesLE (2 * N) := fun H => by
   rw [w1ForgeStmtProg, OracleProg.length_trace_mapQuery]
   exact w1StmtProg_queries sp prims O bmsg _ _
 
-omit [NeZero (bucketCount p)]
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
-/-- **At the oracle with base component `ω` the program statement of a forgery is the compiled
-program statement at `ω`.** -/
+omit [NeZero (bucketCount p)] in
+/-- **At the oracle with base component `ω` the program statement of a forgery is the program
+statement of the proof system at `ω`.** -/
 theorem run_w1ForgeStmtProg_join
-    (o : KeyRing (PubKey p prims) N × RMsg × (BucketVec p × M.Response b))
-    (ω : Bits (queryBits k kN kS L) → Y₁) (h : Bits (queryBits k kN kS L) → XOut k e) :
-    (w1ForgeStmtProg sp prims O bmsg M o).run (join sp ω h) =
-      (compiledBySplit_spbcsSplitProofSystem sp M Λ E hb honest
+    (o : KeyRing (PubKey p prims) N × RMsg × (BucketVec p × Option Proof))
+    (ω : Bits m → Y₁) (h : Bits m → XOut k e) :
+    (w1ForgeStmtProg sp prims O bmsg o).run (join sp ω h) =
+      (Ar.compiledBySplit_splitRingProofSystem sp dec (B := w1BaseSigner prims O βmin tol enc Lp bmsg)
         (w1StmtProg sp prims O bmsg) (2 * N)
         (w1StmtProg_queries sp prims O bmsg) (fun _ => true)
         fun _ w => some w).stmtAt ω ⟨o.1, o.2.1, o.2.2.1⟩ := by
@@ -88,25 +85,24 @@ theorem run_w1ForgeStmtProg_join
   rw [hω]
   rfl
 
-variable {Λ E hb honest}
+variable {dec}
 
-/-- **The claim of a program statement `x₀` and a proof** `π`: `(x₀, π)`, none for the missing
+/-- **The claim of a program statement `x₀` and a proof** `π`: `(x₀, toPf π)`, none for the missing
 proof. -/
-def w1Claim (x₀ : W1ExpStmt prims RMsg N) (π : M.Response b) :
-    Option (Claim (W1ExpStmt prims RMsg N) M.NIProof) :=
-  π.map fun q => ⟨x₀, q.1⟩
+def w1Claim (x₀ : W1ExpStmt prims RMsg N) (π : Option Proof) :
+    Option (NARG.Claim (W1ExpStmt prims RMsg N) Pf) :=
+  π.map fun q => ⟨x₀, Ar.toPf q⟩
 
-omit [NeZero (bucketCount p)]
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fintype R] [DecidableEq R] [Nonempty R] in
-/-- **The claims of `w1PS` factor through the program statement.** -/
-theorem claim_w1PS (ω : Bits (queryBits k kN kS L) → Y₁)
-    (x : RingSignature.RingStmt (w1BaseSigner prims O βmin tol enc Lp bmsg)) (π : M.Response b) :
-    (compiledBySplit_spbcsSplitProofSystem sp M Λ E hb honest
+omit [NeZero (bucketCount p)] in
+/-- **The claims of `w1ArgPS` factor through the program statement.** -/
+theorem claim_w1ArgPS (ω : Bits m → Y₁)
+    (x : RingSignature.RingStmt (w1BaseSigner prims O βmin tol enc Lp bmsg)) (π : Option Proof) :
+    (Ar.compiledBySplit_splitRingProofSystem sp dec
         (w1StmtProg sp prims O bmsg) (2 * N)
         (w1StmtProg_queries sp prims O bmsg) (fun _ => true)
         fun _ w => some w).claim ω x π =
-      w1Claim prims M
-        ((compiledBySplit_spbcsSplitProofSystem sp M Λ E hb honest
+      w1Claim prims Ar
+        ((Ar.compiledBySplit_splitRingProofSystem sp dec
           (w1StmtProg sp prims O bmsg) (2 * N)
           (w1StmtProg_queries sp prims O bmsg) (fun _ => true)
           fun _ w => some w).stmtAt ω x) π :=

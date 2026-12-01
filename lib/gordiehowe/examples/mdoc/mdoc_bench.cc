@@ -1,8 +1,10 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
 
-// Plain mdoc's bench executable (mdoc.h, ROM parameters only):
-// mdoc_bench COMMAND [FLAG...].
+// Plain mdoc's bench executable (mdoc.h): mdoc_bench COMMAND [FLAG...].
+// serve and bench run at the profiles with an ECDSA domain (the ROM
+// parameters, the default, and the V2 parameters); the other commands at
+// the ROM parameters only.
 //   serve        a report_bench worker (bench_hook.h, bench/harness.h) of
 //                the list-radius build at --attrs attributes and --blocks
 //                SHA-256 blocks of MSO buffer (default v7's 40), or with
@@ -55,31 +57,62 @@ void apply_flags(const bench::Flags &f) {
                             P::kId + " only");
 }
 
+// The serve and bench commands' common flags, and FN(Q{}) at the profile Q
+// they select: --profile's when given (one with an ECDSA domain,
+// mdoc_testing.h's MdocParams), the ROM parameters otherwise.
+template <class Fn>
+void with_mdoc_profile(const bench::Flags &f, Fn fn) {
+  std::string id = bench::apply_common_flags(f);
+  if (!f.given("profile")) id = P::kId;
+  if (!param_sets::has_ecdsa_field(id)) {
+    std::string ids;
+    for (const std::string &i : param_sets::profile_ids())
+      if (param_sets::has_ecdsa_field(i)) ids += (ids.empty() ? "" : ", ") + i;
+    throw bench::UsageError("plain mdoc runs at --profile " + ids + " only");
+  }
+  param_sets::with_profile(id, [&](auto q) {
+    using Q = decltype(q);
+    if constexpr (MdocParams<Q>) fn(q);
+  });
+}
+
 void add_system_flags(bench::Flags &f) {
   f.flag("attrs", "1", "the attributes")
       .flag("blocks", std::to_string(examples::mdoc::kBlocks),
             "the MSO buffer's SHA-256 blocks")
-      .toggle("no-device", "the device-signature ablation (mdoc-nodevice)");
+      .toggle("no-device", "the device-signature ablation (mdoc-nodevice)")
+      .toggle("no-doc-type", "without the document type's check (a "
+                             "measurement at the V2 parameters)")
+      .toggle("no-namespace", "without the namespace's check (a "
+                              "measurement at the V2 parameters)");
   ablation::add_flag(f);
 }
 
-// The list-radius build the flags select, compiled, and handed to FN with
-// its statement, witness and setup record.
-template <class Fn>
+// The list-radius build the flags select at the parameter set Q, compiled,
+// and handed to FN with its statement, witness and setup record.
+template <MdocParams Q, class Fn>
 void with_system(const bench::Flags &f, Fn fn) {
   const size_t n = f.num("attrs");
   const size_t blocks = f.num("blocks");
   const bool device = !f.on("no-device");
   const std::string which = ablation::from_flag(f.str("ablation"));
-  const Instance x = instance_of(bench_case(3, n), blocks);
+  // The parameter set's relation: with the context's checks at the V2
+  // parameters (mdoc_testing.h's kPresentationChecks).
+  // --no-doc-type and --no-namespace: the measurement's ablations, each
+  // without one of the context's checks.
+  const Instance x0 = instance_of(bench_case(3, n), blocks);
+  examples::mdoc::MdocChecks checks = checks_for<Q>(x0.statement);
+  if (f.on("no-doc-type")) checks.doc_type = 0;
+  if (f.on("no-namespace")) checks.name_space = 0;
+  const Instance x = located(x0, checks);
   const std::string config =
       ablation::config(device ? "mdoc" : "mdoc-nodevice", which);
-  hook::Setup su{config.c_str(), P::kId};
+  hook::Setup su{config.c_str(), Q::kId};
   auto t0 = Clock::now();
   const auto bp = ablation::build(
       [&](const examples::BuildOptions &o) {
         return std::make_unique<Built>(
-            build_list_radius(n, blocks, device, o));
+            build_list_radius<Q>(n, blocks, device, o, checks));
       },
       [](const Built &v) -> const Compiled & { return *v.c; }, t0, which);
   const Built &b = *bp;
@@ -90,21 +123,23 @@ void with_system(const bench::Flags &f, Fn fn) {
 }
 
 int serve(const bench::Flags &f) {
-  apply_flags(f);
   const hook::Options opts = hook::hook_options(f);
-  with_system(f, [&](const auto &c, const auto &st, auto w,
-                     const hook::Setup &su) {
-    hook::serve(c, st, w, su, opts);
+  with_mdoc_profile(f, [&](auto q) {
+    with_system<decltype(q)>(f, [&](const auto &c, const auto &st, auto w,
+                                    const hook::Setup &su) {
+      hook::serve(c, st, w, su, opts);
+    });
   });
   return 0;
 }
 int bench_system(const bench::Flags &f) {
-  apply_flags(f);
   const hook::Options opts = hook::hook_options(f);
   bool ok = false;
-  with_system(f, [&](const auto &c, const auto &st, auto w,
-                     const hook::Setup &su) {
-    ok = hook::run(c, st, w, su, opts, f.num("reps"));
+  with_mdoc_profile(f, [&](auto q) {
+    with_system<decltype(q)>(f, [&](const auto &c, const auto &st, auto w,
+                                    const hook::Setup &su) {
+      ok = hook::run(c, st, w, su, opts, f.num("reps"));
+    });
   });
   return ok ? 0 : 1;
 }
@@ -260,7 +295,7 @@ int main(int argc, char **argv) {
   namespace hook = proofs::gordiehowe::examples::bench_hook;
   using proofs::bench::Flags;
   return proofs::bench::run_commands(
-      argc, argv, "Plain mdoc's benches (ROM parameters).",
+      argc, argv, "Plain mdoc's benches.",
       {{"serve", "a report_bench worker",
         [](Flags &f) {
           hook::add_serve_flags(f);

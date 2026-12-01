@@ -33,7 +33,13 @@
 // Each "run" is one proof:
 //   GH_RUN witness=MS assemble=MS late=MS bytes=N setup_p=MS setup_v=MS
 //          verify_parse=MS <domain>_bytes=N ... [split]
-// precedes the protocol's PQ_RESULT. witness is the witness generation from
+// precedes the protocol's PQ_RESULT, and after it one line gives the
+// proof's bytes by component (gordiehowe/proof_bytes.h, which lists its
+// terms):
+//   GH_PROOF_BYTES bytes=N seed=N late=N late_p<k>=N ... seal=N other=0
+//                  <domain>_bytes=N <domain>_root=N ...
+// (printed by the prover itself under the proof_bytes diagnostic switch,
+// by the hook otherwise). witness is the witness generation from
 // the instance: assemble, the private inputs' assignment from the
 // example's instance (its witness() call), plus the phase-0 generators
 // (ProveTimes::witness). late is the later phases' generators (LogUp values
@@ -177,6 +183,12 @@ class Obj {
   Obj &boolean(const char *k, bool v) { return raw(k, v ? "true" : "false"); }
   Obj &null(const char *k) { return raw(k, "null"); }
   Obj &obj(const char *k, const Obj &v) { return raw(k, v.dump()); }
+  // An array of objects.
+  Obj &objs(const char *k, const std::vector<Obj> &v) {
+    std::string a = "[";
+    for (size_t i = 0; i < v.size(); ++i) a += (i ? "," : "") + v[i].dump();
+    return raw(k, a + "]");
+  }
   std::string dump() const { return "{" + body_ + "}"; }
 
  private:
@@ -191,13 +203,15 @@ class Obj {
 // proof's salt (its seed, random/transcript.h), each Merkle leaf's salt
 // (merkle/merkle_commitment.h) and the stream bytes e a challenge point may
 // read beyond the first k (kFSStreamExtraBytes, random/transcript.h).
+// LEAF_SALT_BYTES is the commitments' salt length (DomainPlan::
+// leaf_salt_bytes), two digests by default.
 template <class Hash>
-Obj hash_record() {
+Obj hash_record(size_t leaf_salt_bytes = BasicMerkleNonce<Hash>::kLength) {
   Obj h;
   h.str("name", Hash::kName)
       .num("digest_bytes", Hash::kDigestSize)
       .num("proof_salt_bytes", BasicProofSeed<Hash>::kLength)
-      .num("leaf_salt_bytes", BasicMerkleNonce<Hash>::kLength)
+      .num("leaf_salt_bytes", leaf_salt_bytes)
       .num("fs_stream_extra_bytes", kFSStreamExtraBytes);
   return h;
 }
@@ -206,12 +220,13 @@ Obj hash_record() {
 // in the field profile PROFILE, whose protocol hash is HASH.
 template <class Hash>
 void print_hash(const std::string &config, const char *profile,
-                size_t ring = 0) {
+                size_t ring = 0,
+                size_t leaf_salt_bytes = BasicMerkleNonce<Hash>::kLength) {
   Obj e;
   e.str("config", config)
       .str("profile", profile)
       .num("ring", ring)
-      .obj("hash", hash_record<Hash>());
+      .obj("hash", hash_record<Hash>(leaf_salt_bytes));
   std::printf("PQ_HASH %s\n", e.dump().c_str());
   std::fflush(stdout);
 }
@@ -220,11 +235,13 @@ void print_hash(const std::string &config, const char *profile,
 // The schema's transcript, mac, application and skip objects are null, with
 // their reasons. The options object records kOptimizations and the
 // extension packing the records have always named, "both".
+// SYSTEM_REACH_HALF is the least of the domains' reach_half (report only:
+// the highest per-round target the system reaches under its policy).
 inline std::string params_entry(const DomainPlan &p, const std::string &half,
                                 const Setup &su, const Obj &hash,
-                                const Options &opts) {
+                                const Options &opts,
+                                size_t system_reach_half = 0) {
   const OptimizationOptions o = kOptimizations;
-  const bool qrom = std::string(su.profile) == param_sets::QROMParams::kId;
   Obj options, field, ligero, circuit, half_params, reasons, e;
   options.str("preset", o.preset_name())
       .boolean("unit_coefficients", o.unit_coefficients)
@@ -254,13 +271,44 @@ inline std::string params_entry(const DomainPlan &p, const std::string &half,
       .num("nw", p.nw)
       .num("nq", p.nq)
       .boolean("list_radius", p.list_radius)
-      .str("masking", p.split ? "split" : "standard")
+      .str("masking",
+           p.polynomial ? "polynomial" : p.split ? "split" : "standard")
       .num("ldt_reps", p.ldt_reps)
       .bits("target", p.target)
       .boolean("target_fallback", p.target_fallback)
       .num("target_num", p.target_num)
       .num("A", p.agreement)
       .num("exceptions", p.exceptions);
+  // The polynomial opening test: the batching degree, the bound on the
+  // systems of capacity at least the cutoff A, and the rounds' bits.
+  // Under the evaluation test (evaluation_test true) no bound on the
+  // systems enters (systems 0), batching_bits is the rank term alone and
+  // constraint_bits is the round of gamma and alphal, 2 / |K|.
+  if (p.polynomial)
+    ligero.num("s", p.batch_degree)
+        .num("systems", p.systems)
+        .boolean("evaluation_test", p.evaluation)
+        .num("eval_rounds", p.eval_rounds)
+        .num("eval_cube", p.evaluation ? p.k - p.t : 0)
+        .boolean("eval_first_restricted", p.eval_first_restricted)
+        .bits("batching_bits", p.commit_bits)
+        .bits("constraint_bits", p.test_bits)
+        .bits("column_bits", p.column_bits);
+  // The evaluation test's rounds between the batching and the columns,
+  // each a verifier message of its own: beta with alphal (2 / |K|), rho
+  // (1 / |K|), the first sumcheck round (2 / (|K| - 1) when
+  // eval_first_restricted, else 2 / |K|; constraint_bits) and the other
+  // eval_rounds - 1 rounds (2 / |K| each).
+  if (p.polynomial && p.evaluation) {
+    const double lq = p.eval_first_restricted
+                          ? p.test_bits + 1 +
+                                std::log2(1 + std::exp2(-(p.test_bits + 1)))
+                          : p.test_bits + 1;
+    ligero.bits("beta_alphal_bits", lq - 1)
+        .bits("rho_bits", lq)
+        .bits("first_round_bits", p.test_bits)
+        .bits("sumcheck_round_bits", lq - 1);
+  }
   circuit.num("ninputs", p.ninputs)
       .num("npub_in", p.npub)
       .num("committed", p.ninputs - p.npub)
@@ -270,6 +318,117 @@ inline std::string params_entry(const DomainPlan &p, const std::string &half,
       .num("nquadratic", p.quad_triples)
       .num("batches", p.batches.size());
   half_params.obj("field", field).obj("ligero", ligero).obj("circuit", circuit);
+  // The V2 parameters' front end: the domain's own rounds besides the
+  // opening test's (DomainPlan::own_rounds), COUNT rounds of error NUM /
+  // |K| + NONZERO / (|K| - 1) each. The published parameters' records have
+  // no such object.
+  if (p.single_hand || p.product_free) {
+    std::vector<Obj> rounds;
+    for (const auto &r : p.own_rounds) {
+      Obj o;
+      o.str("name", r.name)
+          .num("count", r.count)
+          .num("num", r.num)
+          .num("nonzero", r.nonzero);
+      rounds.push_back(o);
+    }
+    // The round target's record (DomainPlan::round_target_num): the
+    // target's numerator over |K| (0: none); round_target, the target as
+    // an exact number (half_bits: the rung 2^-(half_bits / 2) when num is
+    // 0; else num / den, den in decimal, the last rung) with the numerator
+    // it allows a round over |K| (over_field) and over |K| - 1
+    // (over_nonzero); each bounded challenge with
+    // its numerator at one draw and its independent draws, each MAC keyed
+    // in the domain with its key form, and each batch's degree, skip width,
+    // zerocheck variables and point form.
+    std::vector<Obj> challenges, macs, batches;
+    for (const auto &c : p.challenges) {
+      Obj o;
+      o.str("label", c.label)
+          .num("phase", c.phase)
+          .num("num", c.num)
+          .num("excluded", c.excluded)
+          .num("copies", c.copies);
+      challenges.push_back(o);
+    }
+    for (const auto &m : p.mac_keys) {
+      Obj o;
+      o.str("name", m.name)
+          .num("nch", m.nch)
+          .boolean("independent_keys", m.independent);
+      macs.push_back(o);
+    }
+    for (const auto &b : p.batches) {
+      Obj o;
+      o.str("name", b.name)
+          .num("degree", b.degree)
+          .num("width", b.width)
+          .num("rounds", b.rounds)
+          .num("parts", b.parts.size())
+          .num("bit_phase", b.bit_phase)
+          .boolean("linear_terminal", b.linear_terminal)
+          .boolean("coordinate_points", b.coordinate_points)
+          .boolean("selector_free", b.selector_free);
+      batches.push_back(o);
+    }
+    // The evaluation test's rounds between the batching and the columns
+    // (DomainPlan::opening_rounds), in the own rounds' form; none under
+    // another opening test.
+    std::vector<Obj> opening;
+    for (const auto &r : p.opening_rounds) {
+      Obj o;
+      o.str("name", r.name)
+          .num("count", r.count)
+          .num("num", r.num)
+          .num("nonzero", r.nonzero);
+      opening.push_back(o);
+    }
+    Obj fe;
+    fe.boolean("single_hand", p.single_hand)
+        .boolean("product_free", p.product_free)
+        .boolean("frobenius", p.frobenius)
+        .objs("own_rounds", rounds)
+        .objs("opening_rounds", opening)
+        .obj("policy", Obj()
+                           .boolean("allow_second_lookup", p.allow_second_lookup)
+                           .num("min_skip_width", p.min_skip_width))
+        .obj("reachable", Obj()
+                              .num("half_bits", p.reach_half)
+                              .num("num", p.reach_num)
+                              .str("round", p.reach_round)
+                              .boolean("restricted", p.reach_restricted)
+                              .num("system_half_bits", system_reach_half))
+        .num("round_target_num", p.round_target_num)
+        .obj("round_target",
+             Obj()
+                 .num("half_bits", p.round_target_half)
+                 .num("num", p.round_target_set_num)
+                 .str("den", p.round_target_den)
+                 .num("over_field", p.round_target_num)
+                 .num("over_nonzero", p.round_target_nonzero))
+        .objs("challenges", challenges)
+        .objs("macs", macs)
+        .objs("batches", batches);
+    // The link in the exponent, on the domains that are a side of one
+    // (DomainPlan::link).
+    if (p.link.odd || p.link.binary)
+      fe.obj("link",
+             Obj()
+                 .str("role", p.link.odd ? "odd" : "binary")
+                 .boolean("exact", p.link.exact)
+                 .num("shared_bits", p.link.shared)
+                 .num("trees", p.link.trees)
+                 .num("mask_bits", p.link.mask_bits)
+                 .num("quotient_bits", p.link.qbits)
+                 .num("circuit_inputs", p.link.circuit_inputs)
+                 .num("circuit_public", p.link.circuit_public)
+                 .num("circuit_layers", p.link.layers)
+                 .num("circuit_rounds", p.link.rounds)
+                 .num("circuit_pads", p.link.pads)
+                 .num("circuit_messages", p.link.messages)
+                 .num("circuit_terms", p.link.terms));
+    half_params.obj("front_end", fe);
+  }
   if (opts.commit.empty()) reasons.str("commit", "PQ_COMMIT unset");
   for (const char *k : {"transcript", "mac", "application", "skip"})
     reasons.str(k, "not dumped by the GordieHowe bench hook");
@@ -279,8 +438,7 @@ inline std::string params_entry(const DomainPlan &p, const std::string &half,
     e.null("commit");
   e.str("construction", "gordiehowe")
       .str("profile", su.profile)
-      .str("profile_name",
-           qrom ? param_sets::QROMParams::kName : param_sets::ROMParams::kName)
+      .str("profile_name", param_sets::profile_name(su.profile))
       .str("config", su.config)
       .str("half", half)
       .num("ring", su.ring)
@@ -414,14 +572,72 @@ void print_params(const BasicCompiledSystem<S> &cs, const Setup &su,
               su.config, su.profile, su.ring, su.build, su.compile, prepare,
               setup, kinds[int(cs.cache().kind)], cache_bytes);
   if (opts.report) std::printf("%s\n", cs.report().c_str());
+  // Measurement: under GH_V2_LAYERS, one GH_V2_LAYER line per layer of
+  // each domain's single-hand GKR (v2_record.h): its rounds, wires,
+  // outputs, terms, assertion terms, the gates with an assertion term and
+  // the most assertion terms on one gate; and one GH_V2_BATCH line per
+  // batch: its shape, its pads' places and its relation's monomials at
+  // gamma = 1 (c* a coefficient other than 1 and -1).
+  if (const char *e = std::getenv("GH_V2_LAYERS"); e != nullptr && *e != 0)
+    for (size_t d = 0; d < cs.num_domains(); ++d) {
+      const V2DomainRecord r = cs.compiled_domain(d).v2_record();
+      std::printf("GH_V2_GKR config=%s profile=%s domain=%s single_hand=%d "
+                  "layers=%zu\n",
+                  su.config, su.profile, cs.domain(d).name.c_str(),
+                  int(r.single.on), r.single.layers.size());
+      for (const auto &b : r.batches) {
+        std::string q;
+        for (const auto &[cls, ops] : b.monomials) {
+          q += cls == 1 ? "+" : cls == -1 ? "-" : "+c*";
+          for (size_t i = 0; i < ops.size(); ++i)
+            q += (i ? "*x" : "x") + std::to_string(ops[i]);
+        }
+        std::printf("GH_V2_BATCH config=%s profile=%s domain=%s batch=%s "
+                    "operands=%zu degree=%zu rounds=%zu width=%zu parts=%zu "
+                    "bit_phase_rounds=%zu linear_terminal=%d pads=%zu "
+                    "pad_input=%zu skip_pads=%zu terminal_pad=%zu d_pad=%zu "
+                    "top_pad=%zu top_pads=%zu selector_free=%d "
+                    "linear_monomial=%d quadratic_monomial=%d "
+                    "relation=%s\n",
+                    su.config, su.profile, cs.domain(d).name.c_str(),
+                    b.name.c_str(), b.operands, b.degree, b.rounds, b.width,
+                    b.parts, b.bit_phase_rounds, int(b.linear_terminal),
+                    b.pads, b.pad_input, b.skip_pads, b.terminal_pad, b.d_pad,
+                    b.top_pad, b.top_pads, int(b.selector_free),
+                    int(b.linear_monomial),
+                    int(b.quadratic_monomial), q.c_str());
+      }
+      for (size_t ly = 0; ly < r.single.layers.size(); ++ly) {
+        const auto &l = r.single.layers[ly];
+        std::printf("GH_V2_LAYER config=%s profile=%s domain=%s layer=%zu "
+                    "logw=%zu wires=%zu outputs=%zu terms=%zu assertions=%zu "
+                    "assertion_gates=%zu max_gate_assertions=%zu\n",
+                    su.config, su.profile, cs.domain(d).name.c_str(), ly,
+                    l.logw, l.wires, l.outputs, l.terms, l.assertions,
+                    l.assertion_gates, l.max_gate_assertions);
+      }
+    }
   std::printf("GH_DOMAINS%s\n", domain_fields(cs).c_str());
   print_per_chunk_macs(cs.report(), su.config, su.profile);
-  print_hash<typename S::Hash>(su.config, su.profile, su.ring);
+  // Every domain of a system has its profile's salt length.
+  print_hash<typename S::Hash>(
+      su.config, su.profile, su.ring,
+      cs.num_domains() > 0 ? cs.compiled_domain(0).plan().leaf_salt_bytes
+                           : BasicMerkleNonce<typename S::Hash>::kLength);
   if (opts.params) {
+    // Report only: the highest per-round target every domain reaches under
+    // its strengthening policy.
+    size_t system_reach = 0;
     for (size_t d = 0; d < cs.num_domains(); ++d) {
+      const size_t h = cs.compiled_domain(d).plan().reach_half;
+      if (h != 0 && (system_reach == 0 || h < system_reach)) system_reach = h;
+    }
+    for (size_t d = 0; d < cs.num_domains(); ++d) {
+      const auto plan = cs.compiled_domain(d).plan();
       const std::string entry =
-          params_entry(cs.compiled_domain(d).plan(), cs.domain(d).name, su,
-                       hash_record<typename S::Hash>(), opts);
+          params_entry(plan, cs.domain(d).name, su,
+                       hash_record<typename S::Hash>(plan.leaf_salt_bytes),
+                       opts, system_reach);
       std::printf("PQ_PARAMS %s\n", entry.c_str());
     }
     print_batches(cs, su);
@@ -561,6 +777,8 @@ bench::RunResult prove_once(const BasicCompiledSystem<S> &cs,
   BasicProveOptions<S> opt;
   opt.times = &pt;
   opt.domain_bytes = &sections;
+  ProofBytes parts;
+  opt.proof_bytes = &parts;
   bench::RunResult r;
   double setup_p = 0, setup_v = 0;
   std::vector<std::pair<size_t, double>> nodes_p, nodes_v;
@@ -591,6 +809,9 @@ bench::RunResult prove_once(const BasicCompiledSystem<S> &cs,
                                    r.verify_ms)
                           .c_str());
   std::printf("\n");
+  // Under the proof_bytes switch the prover has printed the line.
+  if (!diagnostics::options().proof_bytes)
+    std::printf("%s\n", parts.line().c_str());
   if (split != nullptr) {
     const auto cls = ring_classes(cs, *split);
     const double prover = assemble + pt.witness + r.commit_ms + r.prove_ms;

@@ -37,6 +37,8 @@ round-by-round knowledge soundness, `MultiCircuitIOP.comap stmtOf`). The transcr
 
 namespace GordieHowe.MLDSA44.Emulated.ROMParams
 
+open Generated.MLDSA44.Emulated.ROMParams.Names
+
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP RelativePacking GordieHowe.SPBCS GordieHowe.QROM SPBCS.Configurations
 open Generated.MLDSA44.Emulated.ROMParams.Program (program)
 open Generated.MLDSA44.Emulated.ROMParams (interp ProofSystems)
@@ -71,20 +73,20 @@ def aCol (n : ℕ) : Fin 4 := ⟨n / 256 % 4, Nat.mod_lt _ (by decide)⟩
 /-- The coefficient index of a coordinate of `key.a`. -/
 def aIdx (n : ℕ) : Fin 256 := ⟨n % 256, Nat.mod_lt _ (by norm_num)⟩
 
-/-- **The statement values of a key and a matrix**: `key.a` (value `56`) the coefficients of
-`A = NTT⁻¹(aHat)` below `q` (`KeyNTT.vals`), `key.t1` (value `57`) the coefficients of `t1`, `tr`
-(value `67`) the bits of `H(pk)` (`MLDSA44.PoP.Compose.trOf`), every other statement coordinate
+/-- **The statement values of a key and a matrix**: `key.a` (`names.keyA`) the coefficients of
+`A = NTT⁻¹(aHat)` below `q` (`KeyNTT.vals`), `key.t1` (`names.keyT1`) the coefficients of `t1`, `tr`
+(`names.tr`) the bits of `H(pk)` (`MLDSA44.PoP.Compose.trOf`), every other statement coordinate
 `0`. -/
 def stmtOfKeyWith (pk : MLDSA44.PublicKey44)
     (aHat : _root_.MLDSA.TqMatrix _root_.MLDSA.mldsa44.k _root_.MLDSA.mldsa44.l) :
     program.Valuation interp := fun v i =>
-  if h : v = 56 ∧ i < 4096 then
+  if h : v = names.keyA ∧ i < 4096 then
     RealizedProgram.castElt (a := 0) ((KeyNTT.vals (_root_.MLDSA.Concrete.invNTT
       ((aHat.get (aRow i h.2)).get (aCol i))) (aIdx i) : ℕ) : (interp 0).K)
-  else if h : v = 57 ∧ i < 1024 then
+  else if h : v = names.keyT1 ∧ i < 1024 then
     RealizedProgram.castElt (a := 0) ((((pk.t1.get (⟨i / 256, by change i / 256 < 4; omega⟩ :
       Fin _root_.MLDSA.mldsa44.k)).get (aIdx i)).val : ℕ) : (interp 0).K)
-  else if h : v = 67 ∧ i < 512 then
+  else if h : v = names.tr ∧ i < 512 then
     RealizedProgram.castElt (a := 1) (Bits.constBit (K := (interp 1).K)
       (MLDSA44.PoP.Compose.trOf pk ⟨i / 8, by omega⟩).toNat (i % 8))
   else 0
@@ -130,7 +132,8 @@ theorem keyOf_stmtOfKey (pk : MLDSA44.PublicKey44) : KeyOf pk (stmtOfKey pk) whe
     have hn : (i : ℕ) * 256 + k < 1024 := by omega
     rw [RealizedProgram.evalE_leaf]
     unfold stmtOfKey stmtOfKeyWith
-    rw [dif_neg (by omega), dif_pos ⟨rfl, hn⟩, castElt_castElt (by shape_decide)]
+    rw [dif_neg (fun h => absurd h.1 (by decide)), dif_pos ⟨rfl, hn⟩, castElt_castElt
+        (by shape_decide)]
     have hi : (⟨((i : ℕ) * 256 + k) / 256, by change _ < 4; omega⟩ :
         Fin _root_.MLDSA.mldsa44.k) = i := Fin.ext (by simp; omega)
     have hk : aIdx ((i : ℕ) * 256 + k) = k := Fin.ext (by simp only [aIdx]; omega)
@@ -142,7 +145,8 @@ theorem keyOf_stmtOfKey (pk : MLDSA44.PublicKey44) : KeyOf pk (stmtOfKey pk) whe
     unfold Falcon512.HashCircuit.wiresOfByteVec
     rw [RealizedProgram.evalE_leaf]
     unfold stmtOfKey stmtOfKeyWith
-    rw [dif_neg (by omega), dif_neg (by omega), dif_pos ⟨rfl, by omega⟩,
+    rw [dif_neg (fun h => absurd h.1 (by decide)), dif_neg (fun h => absurd h.1 (by decide)),
+        dif_pos ⟨rfl, by omega⟩,
       castElt_castElt (by shape_decide)]
 
 /-- **A statement's values hold its decoded key's preprocessing** (`KeyOf`). -/
@@ -150,11 +154,13 @@ theorem keyOf_stmtOf (s : KeyStmt) : KeyOf (MLDSA44.pkDecode44 s.1.key) (stmtOf 
   rw [stmtOf_eq]
   exact keyOf_stmtOfKey _
 
-/-- The declared statement bounds: `key.a` (value `56`) below `q` and `key.t1` (value `57`) below
+/-- The declared statement bounds: `key.a` (`names.keyA`) below `q` and `key.t1` (`names.keyT1`)
+    below
 `2^10`, of `4096` and `1024` coordinates in field `0`. -/
-theorem rangeValues : program.declaredRanges = [(56, 8380417), (57, 1024)] ∧
-    True ∧ (program.value 56).size = 4096 ∧
-    (program.value 57).size = 1024 ∧ program.valueField 56 = 0 ∧ program.valueField 57 = 0 := by
+theorem rangeValues : program.declaredRanges = [((names.keyA : ℕ), 8380417), ((names.keyT1 : ℕ),
+    1024)] ∧
+    True ∧ (program.value names.keyA).size = 4096 ∧ (program.value names.keyT1).size = 1024 ∧
+    program.valueField names.keyA = 0 ∧ program.valueField names.keyT1 = 0 := by
   refine ⟨Generated.MLDSA44.Emulated.ROMParams.ShapeFacts.statement_ranges, trivial, ?_⟩
   shape_decide
 
@@ -172,12 +178,12 @@ theorem stmtBounded_stmtOf (s : KeyStmt) : program.StmtBounded interp (stmtOf s)
       (((MLDSA44.expandABounded _root_.MLDSA.mldsa44 (MLDSA44.pkDecode44 s.1.key).rho).get
         (aRow i hi)).get (aCol i))) (aIdx i), ?_⟩
     rw [RealizedProgram.stmtRead_of_isStmtLeaf _ (by shape_decide)]
-    show stmtOfKeyWith _ (MLDSA44.expandABounded _ _) 56 i = _
+    show stmtOfKeyWith _ (MLDSA44.expandABounded _ _) names.keyA i = _
     unfold stmtOfKeyWith
     rw [dif_pos ⟨rfl, hi⟩]
     have hf := rangeValues.2.2.2.2.1
     revert hf
-    generalize program.valueField 56 = a
+    generalize program.valueField names.keyA = a
     rintro rfl
     rfl
   · intro i hi
@@ -185,12 +191,12 @@ theorem stmtBounded_stmtOf (s : KeyStmt) : program.StmtBounded interp (stmtOf s)
     refine ⟨_, MLDSA44.pkDecode44_t1_lt s.1.key ⟨i / 256, by change i / 256 < 4; omega⟩ (aIdx i),
       ?_⟩
     rw [RealizedProgram.stmtRead_of_isStmtLeaf _ (by shape_decide)]
-    show stmtOfKeyWith _ (MLDSA44.expandABounded _ _) 57 i = _
+    show stmtOfKeyWith _ (MLDSA44.expandABounded _ _) names.keyT1 i = _
     unfold stmtOfKeyWith
-    rw [dif_neg (show ¬ ((57 : ℕ) = 56 ∧ i < 4096) by omega), dif_pos ⟨rfl, hi⟩]
+    rw [dif_neg (fun h => absurd h.1 (by decide)), dif_pos ⟨rfl, hi⟩]
     have hf := rangeValues.2.2.2.2.2
     revert hf
-    generalize program.valueField 57 = a
+    generalize program.valueField names.keyT1 = a
     rintro rfl
     rfl
 

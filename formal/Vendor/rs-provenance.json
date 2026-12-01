@@ -4,7 +4,8 @@
     "CompPoly": "df591bb8c6745126d1d72f5243faae3022b0432a",
     "VCVio": "d7089e46d69e07640fa23b5ae6b1b966f1d4b949",
     "PolyFun": "3710d71b28404a151b8d1f0ce080ea448778dec0",
-    "cslib": "990e65a685bed413f43b139db900a36ad5322a10"
+    "cslib": "990e65a685bed413f43b139db900a36ad5322a10",
+    "longfellow-zk": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae"
   },
   "note": "Each file records its repository and commit. Files outside the Johnson MCA closure keep the earlier subset's commits (ArkLib 0b5b67c6, CompPoly 7e3683ba).",
   "files": {
@@ -2277,6 +2278,181 @@
       "source_sha256": "4c2993b62d3047bd867d7610defe162e5e10ebec0c3c1d4ee6cb0b98f1b42ddd",
       "adapted": false,
       "vendored_sha256": "4c2993b62d3047bd867d7610defe162e5e10ebec0c3c1d4ee6cb0b98f1b42ddd"
+    },
+    "Polygero.Algebra.Code": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "98dc277a16f8df2ee62e1fc02f9fd48480da66d84104856cef36ceb87b496398",
+      "adapted": true,
+      "vendored_sha256": "4cbac585c12be3d66f49b433fb0b19b83ce5fcf422ff80eddd9a86efa61363bc"
+    },
+    "Polygero.Algebra.Explosion": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "121a0217beb738a57971f7a1aeb0b420547535eab98f0944db33c78b475d5624",
+      "adapted": true,
+      "vendored_sha256": "082af7f8dc2f96c5de44785185589a8e4553dd25ab35ca9f55e6b41240200798"
+    },
+    "Polygero.Algebra.PolynomialChallenges.AffineInstance": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "af4f932d65110f5afd2c43bfb71eeda961947cd0fe531c1e8f36b13a2642e446",
+      "adapted": true,
+      "vendored_sha256": "95ae99c6108ebe461b848c32386859735d9ab1c96739bc7bae3e57a9f593ba47"
+    },
+    "Polygero.Algebra.PolynomialChallenges.Basic": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "bcc868cbd011682030e64b824a896de0e3c91487984a288ca211842ce156f0e3",
+      "adapted": true,
+      "vendored_sha256": "2e75cb945b41c3256111aaec66c1ca034136e631fe778797e9e396f027e43e21"
+    },
+    "Polygero.Algebra.PolynomialChallenges.CanonicalCore": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "464cadfc5dc433ffc07feefe6dff038d65211a834fd5add28f84e9992096f990",
+      "adapted": true,
+      "vendored_sha256": "83c05b188da3188fee77852490abc59f96c1f614bcec9436f1987560f945d450"
+    },
+    "Polygero.Algebra.PolynomialChallenges.Consistency": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "5b1901341aa2c22c4032ab0a49950632257c768e7f403d6a3a814c6a8c43dca6",
+      "adapted": true,
+      "vendored_sha256": "d138efaaa258d63ab852c1e4959ba6c42e50c80f5eb44d58e38638f99dba381c"
+    },
+    "Polygero.Algebra.PolynomialChallenges.ConsistencyClosure": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "9e2dbe8f2828135cec0b35be151b00fa207ff122e97a7c646284e522b05f8054",
+      "adapted": true,
+      "vendored_sha256": "3aeb6b16660b35e6754313976224b8a1e4b3e05c0fc15fa0221945c25f389d3b"
+    },
+    "Polygero.Algebra.PolynomialChallenges.CoreOverlap": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "3cd8fbfc026c13782193476d2b7153fa1aaf67f16b24a29a8caaafd5b1713213",
+      "adapted": true,
+      "vendored_sha256": "90ffb81eaa1f91a70d502fd467db6a088e33957de1a3f4890c5449d3ad0d53fe"
+    },
+    "Polygero.Algebra.PolynomialChallenges.CountingCore": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "b41422f1028cb7dfb7cf9f84df0a4c0b04a20b657700e2bf415ec69bc31b9334",
+      "adapted": true,
+      "vendored_sha256": "0da257d25cec3a3104e799b0b6510c3872d9eec5173e8191db7146a0b1cb0159"
+    },
+    "Polygero.Algebra.PolynomialChallenges.CutoffChallenges": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "683864c43b9c55f28c699b3ba881a327902f31952627ebd42e24f8cd937565f7",
+      "adapted": true,
+      "vendored_sha256": "0e4331810609534c35c67920aab75935bca46111ebdfded2c0b69eb15787a8e8"
+    },
+    "Polygero.Algebra.PolynomialChallenges.DegreeLowering": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "cdb2b1c9f1bae214b62db5d7965d7efecee4d6eb4a16b68af0dad0551f8183f5",
+      "adapted": true,
+      "vendored_sha256": "8692622a181129e9af9e1a861fc5f85d70e4548fcd28c04b374e8d7db800576f"
+    },
+    "Polygero.Algebra.PolynomialChallenges.PolynomialClosure": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "d5bb7b91836d15819a3d35276a7cb08e8b4a7bd472172f7c8882ee93ad952d22",
+      "adapted": true,
+      "vendored_sha256": "0bea5f12f520be354d1bfc8f9230d555b3d42af23c31420041a35534c80d93a7"
+    },
+    "Polygero.Algebra.PolynomialChallenges.RankSelection": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "14081299517a98a759b93634d6d03fe514c68510653d5fa7eddc607d2699db9f",
+      "adapted": true,
+      "vendored_sha256": "75f5a007c0424bf25a157f6790d96237932cd41ae7b8c19ce8da1a989a6af0b3"
+    },
+    "Polygero.Algebra.PolynomialChallenges.ReducedSystems": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "dc208d927383c3642bc7701f1481c35f91a058414ca3b9dd35111459a633fe3f",
+      "adapted": true,
+      "vendored_sha256": "b5cf43e6db9c756439660eb9d103b0651975415961a06258427093142953554b"
+    },
+    "Polygero.Algebra.PolynomialChallenges.RowConsistency": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "0600c48d9dfa256f3c273b338934f6d3f505f343d9962546618118688d54938f",
+      "adapted": true,
+      "vendored_sha256": "d59d7550e97dcf7d6f3d7aa5032f3fe0f5548bd74cd30ddf074c9646662acff8"
+    },
+    "Polygero.Algebra.PolynomialChallenges.SelectedColumns": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "7cffd7ed9cb766e344cdda5f4b78f2d2c2dd721fafca13e8963811f071249f21",
+      "adapted": true,
+      "vendored_sha256": "8e1973fc03472a551d07df27490bcaa40b74e46e19e3d4a169828e96a9a61a7a"
+    },
+    "Polygero.Algebra.PolynomialChallenges.Shift.Growth": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "866eef6f2d33e17c0c4d19bac8ca7a17a27964e065f9e34d410aaaef3e020259",
+      "adapted": true,
+      "vendored_sha256": "f0c1ceb5539a8dd639db4a44c0689c91b31036456ecc0b706d006f2b4268759c"
+    },
+    "Polygero.Algebra.PolynomialChallenges.Shift.Residual": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "5504a721a442ca9aa30972b3c0dd76459c32d0e0d04fadd874fb24d08321951f",
+      "adapted": true,
+      "vendored_sha256": "9c5a2e868c93448a4c738d2938aa9dc95f78d3a73916bbb26d0ef834b9493a21"
+    },
+    "Polygero.Algebra.PolynomialChallenges.Shift.ResidualGrowth": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "40105166a4ba9a8d1c35c1f6cdd50efc89fa354b2f31fcdef61d3edeb7a43eee",
+      "adapted": true,
+      "vendored_sha256": "5ab5b1bfe9e39141b923db3f070082b8affdbd1094b9c59ba7970eedd82384be"
+    },
+    "Polygero.Algebra.PolynomialChallenges.Shift.Restriction": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "37b39d95526a4cd016f0826fee32024c4601e9265f009906d54451b302611d6a",
+      "adapted": true,
+      "vendored_sha256": "f4efd15bbe2e21f1ea958151f9c0b3b4f8263fcae164f065475f8a1d985abcab"
+    },
+    "Polygero.Algebra.PolynomialChallenges.Shift.Support": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "41c1d802e81dc8184b2475df98991f8099a5cf39dc756b51f3172a4fd0d27b7f",
+      "adapted": true,
+      "vendored_sha256": "26f49a22d29559e864ce9989c178e5a5dd398d165d46826870127a02677d9117"
+    },
+    "Polygero.Algebra.PolynomialChallenges.Shift.Words": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "1c4e66bf28f10f20aa60c8f294ea43ad0549471c20b69978510409b7743f02a8",
+      "adapted": true,
+      "vendored_sha256": "9381493b9b6b629e94cbcb9bc7c4991aecdd27c88101b157f9496dbc32826a13"
+    },
+    "Polygero.Algebra.PolynomialChallenges.SystemCapacity": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "13d842d850e56b08e5fcafd2e74ca400e7f01cf6cb2cc986917f25f42867e569",
+      "adapted": true,
+      "vendored_sha256": "b7cd72ff0f4b8e7f8dbb130fa0ecc87ad73cdaa1dbbea9ea08cb21d8075a6f10"
+    },
+    "Polygero.Algebra.ProximityGap": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "8ad3f5565850e8bde4f1e81f9f7ce45748f043838d9971433bf8c4442be1337d",
+      "adapted": true,
+      "vendored_sha256": "373de36012f665ad60b1bff6cf987ca40677a6c566d6156d49e65e8f3131a7ff"
+    },
+    "Polygero.Local.FullConsistency": {
+      "repo": "longfellow-zk",
+      "commit": "f3e77e225cc469a5a289cfa785fda7fff99ce8ae",
+      "source_sha256": "b55af5bde3044b2b3291597e8812155d6d751b66ec54de4536f1ec568eb45319",
+      "adapted": true,
+      "vendored_sha256": "a7aaf8057f3f407fb68af767f5a177869b69f7f5ea15e15fe2c5dbba34b28396"
     }
   }
 }

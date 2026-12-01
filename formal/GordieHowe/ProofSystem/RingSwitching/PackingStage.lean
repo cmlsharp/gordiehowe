@@ -50,7 +50,7 @@ reduction's plus `1/|K|` (`sum_stageError`).
 namespace GordieHowe
 
 open IOP IOP.ProtocolSpec PackingStage RelativePacking
-open GKR.Schedule (one oneValue)
+open IOP (one oneValue)
 open scoped NNReal
 
 variable {F ι : Type} [Field F] [Fintype ι] {p m d e ng : ℕ} [ExpChar F p]
@@ -583,7 +583,7 @@ end GordieHowe
 namespace GordieHowe.FieldProof.MaskedReduction
 
 open IOP IOP.ProtocolSpec PackingStage RelativePacking 
-open GKR.Schedule (one oneValue)
+open IOP (one oneValue)
 open scoped NNReal
 
 variable {F ι : Type} [Field F] [Fintype ι] {p m d e ng : ℕ} [ExpChar F p] {Y : Type}

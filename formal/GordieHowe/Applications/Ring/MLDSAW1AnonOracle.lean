@@ -56,7 +56,7 @@ section Primitives
 /-- **The concrete primitives with `SampleInBall`, `ExpandS` and `ExpandA` random oracles**:
 `SampleInBall = G_B` onto `B_τ` and `ExpandS = G_S` onto the coefficient arrays of `η`-bounded
 secrets (`oraclePrimitives`), and `ExpandA = G_A` (`withExpandA`). -/
-noncomputable abbrev randomOraclePrimitives (GB : CommitHashBytes p → ChallengeBall p.tau)
+abbrev randomOraclePrimitives (GB : CommitHashBytes p → ChallengeBall p.tau)
     (GS : Bytes 64 → SecretCoeffs p) (GA : Bytes 32 → TqMatrix p.k p.l) : Primitives p :=
   withExpandA (oraclePrimitives GB GS) GA
 

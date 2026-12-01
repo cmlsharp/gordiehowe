@@ -7,6 +7,7 @@ public import GordieHowe.Applications.MLDSA44.Ring.Native.Frontend.Relation
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Program
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Certified
+public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Names
 
 @[expose] public section
 
@@ -26,6 +27,7 @@ namespace GordieHowe.MLDSA44.Ring.Native.QROMParams
 
 open Generated.MLDSA44.Ring.Native.QROMParams.Program (program)
 open Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts Generated.MLDSA44.Ring.Native.QROMParams RealizedProgram
+open Generated.MLDSA44.Ring.Native.QROMParams.Names (names)
 
 
 /-- A prime-typed source value of field `0` from its checked shape. -/
@@ -47,37 +49,7 @@ theorem exprOfTable {k : ℕ} (hk : k < Shapes.exprTable.length) :
 
 /-- The native ML-DSA-44 ring program at the QROM parameters has the signature relation's facts. -/
 instance : MldsaRingRelation program where
-  aHat := 54
-  t1 := 55
-  z := 59
-  c := 61
-  w := 62
-  q := 63
-  zOff := 65
-  cPred := 13
-  normPred := 17
-  rel0 := 1
-  r := 64
-  rChal := 1
-  one := 1
-  zero1 := 0
-  pw := 530
-  lam := 532
-  rn := 531
-  pwRef := 45
-  r128Ref := 44
-  refW := ![30, 64, 71, 78]
-  refQ := ![46, 65, 72, 79]
-  refT := ![48, 66, 73, 80]
-  refA := ![![52, 55, 58, 61], ![67, 68, 69, 70], ![74, 75, 76, 77], ![81, 82, 83, 84]]
-  refZrow := ![53, 56, 59, 62]
-  refZ := ![54, 57, 60, 63]
-  refPW1 := 47
-  refCR := 51
-  refSup := 49
-  refSign := 50
-  nRefs := 85
-  rowE := fun i => .ref (![30, 64, 71, 78] i)
+  rowE i := .ref (names.rowW i)
   psi := 1753
   nInv := 8347681
   psiInv := 731434
@@ -94,8 +66,7 @@ instance : MldsaRingRelation program where
     · exact ⟨predicate_signature_2erelation_2e3_role.1, program.inSource_of_source predicate_signature_2erelation_2e3_role.2⟩
   domainField0 := Generated.MLDSA44.Ring.Native.QROMParams.conditions.fieldTable.domainField_eq 0 (by decide)
   refsOrdered := Generated.MLDSA44.Ring.Native.QROMParams.conditions.wellFormed.refsOrdered
-  refsLt := ⟨by rw [exprs_length]; decide, by decide, by decide, by decide, by decide, by decide,
-    by decide, by decide⟩
+  refsLt := by rw [exprs_length]; decide
   rows := fun i => by
     fin_cases i
     exacts [predicate_signature_2erelation_2e0_body, predicate_signature_2erelation_2e1_body,
@@ -135,7 +106,7 @@ instance : MldsaRingRelation program where
     · exact ⟨predicate_norm_2ez_role.1, program.inSource_of_source predicate_norm_2ez_role.2⟩
   cBool := by
     obtain ⟨t, ht⟩ := predicate_challenge_2ec_2eboolean_body
-    rw [ht]
+    rw [Generated.MLDSA44.Ring.Native.QROMParams.Names.challengeCBoolean_val, ht]
     rfl
   norm := predicate_norm_2ez_body
   offConst := ⟨isConstant_of_kind value_norm_2ez_2eoffset_kind,
@@ -165,7 +136,8 @@ instance : MldsaRingRelation program where
   qPriv := value_signature_2eQ_kind
   rPow :=
     { consts := ⟨isConstant_of_kind value_hint_2edecompose_2eshape_2eone_kind,
-        by rw [constEntries_of_kind value_hint_2edecompose_2eshape_2eone_kind]; rfl⟩
+        by rw [Generated.MLDSA44.Ring.Native.QROMParams.Names.constOne_val,
+             constEntries_of_kind value_hint_2edecompose_2eshape_2eone_kind]; rfl⟩
       kind := value_signature_2er_kind
       chalField := challenge_signature_2er_full.2.2.1
       fields := ⟨valueShape_field value_hint_2edecompose_2eshape_2eone_header.2,

@@ -48,24 +48,64 @@ variable {ir : RealizedProgram} {I : Interp}
 
 variable (ir I) in
 /-- **The late values of phase `k + 1`**, in identifier order. -/
-def lateList (k : Fin ir.phases) :
+def lateLabels (k : Fin ir.phases) :
     List {l : (ir.layout I).Late // (ir.layout I).phase l = k} :=
   (List.finRange ir.values.length).filterMap fun v : Fin ir.values.length =>
-    if h : ir.IsLate v ∧ (ir.value v).phase - 1 = k then some ⟨⟨v, h.1⟩, Fin.ext h.2⟩ else none
+    if h : ir.IsLate v ∧ (ir.value v).phase - 1 = k then
+      some ⟨Late.toLabel ⟨v, h.1⟩, Fin.ext h.2⟩
+    else none
+
+variable (ir I) in
+/-- **The range messages of phase `k + 1`**, in identifier order. -/
+def rangeLabels (k : Fin ir.phases) :
+    List {l : (ir.layout I).Late // (ir.layout I).phase l = k} :=
+  (List.finRange ir.rangeMessages.length).filterMap fun r : Fin ir.rangeMessages.length =>
+    if h : (1 ≤ (ir.rangeMessages.get r).phase ∧ (ir.rangeMessages.get r).phase ≤ ir.phases) ∧
+        (ir.rangeMessages.get r).phase - 1 = k then
+      some ⟨Sum.inr ⟨r, h.1⟩, Fin.ext h.2⟩
+    else none
+
+variable (ir I) in
+/-- **The labels of phase `k + 1`**: its late values in identifier order, then its range
+messages in identifier order. -/
+def lateList (k : Fin ir.phases) :
+    List {l : (ir.layout I).Late // (ir.layout I).phase l = k} :=
+  ir.lateLabels I k ++ ir.rangeLabels I k
 
 theorem lateList_nodup (k : Fin ir.phases) : (ir.lateList I k).Nodup := by
-  refine List.Nodup.filterMap (fun a a' b ha ha' => ?_) (List.nodup_finRange _)
-  simp only [Option.mem_def] at ha ha'
-  split_ifs at ha ha' with h h'
-  obtain rfl := Option.some_inj.1 ha
-  exact (congrArg (fun l => l.1.1) (Option.some_inj.1 ha')).symm
+  refine List.Nodup.append ?_ ?_ ?_
+  · refine List.Nodup.filterMap (fun a a' b ha ha' => ?_) (List.nodup_finRange _)
+    simp only [Option.mem_def] at ha ha'
+    split_ifs at ha ha' with h h'
+    obtain rfl := Option.some_inj.1 ha
+    have := congrArg Subtype.val (Option.some_inj.1 ha')
+    exact (congrArg (fun l : ir.Late => l.1) (Sum.inl_injective this)).symm
+  · refine List.Nodup.filterMap (fun a a' b ha ha' => ?_) (List.nodup_finRange _)
+    simp only [Option.mem_def] at ha ha'
+    split_ifs at ha ha' with h h'
+    obtain rfl := Option.some_inj.1 ha
+    have := congrArg Subtype.val (Option.some_inj.1 ha')
+    exact (congrArg (fun r : ir.RangeMsg => r.1) (Sum.inr_injective this)).symm
+  · intro a ha hb
+    obtain ⟨v, -, hv⟩ := List.mem_filterMap.1 ha
+    obtain ⟨r, -, hr⟩ := List.mem_filterMap.1 hb
+    split_ifs at hv hr
+    have := (Option.some_inj.1 hv).trans (Option.some_inj.1 hr).symm
+    exact Sum.inl_ne_inr (congrArg Subtype.val this)
 
 theorem mem_lateList (k : Fin ir.phases) (l : {l : (ir.layout I).Late // (ir.layout I).phase l = k}) :
     l ∈ ir.lateList I k := by
-  refine List.mem_filterMap.2 ⟨l.1.1, List.mem_finRange _, ?_⟩
-  have h : ir.IsLate l.1.1 ∧ (ir.value l.1.1).phase - 1 = k := ⟨l.1.2, congrArg Fin.val l.2⟩
-  simp only [h, and_self, dite_true]
-  rfl
+  obtain ⟨l | r, hl⟩ := l
+  · refine List.mem_append_left _ (List.mem_filterMap.2 ⟨l.1, List.mem_finRange _, ?_⟩)
+    have h : ir.IsLate l.1 ∧ (ir.value l.1).phase - 1 = k := ⟨l.2, congrArg Fin.val hl⟩
+    simp only [h, and_self, dite_true]
+    rfl
+  · refine List.mem_append_right _ (List.mem_filterMap.2 ⟨r.1, List.mem_finRange _, ?_⟩)
+    have h : (1 ≤ (ir.rangeMessages.get r.1).phase ∧
+        (ir.rangeMessages.get r.1).phase ≤ ir.phases) ∧
+        (ir.rangeMessages.get r.1).phase - 1 = k := ⟨r.2, congrArg Fin.val hl⟩
+    simp only [h, and_self, dite_true]
+    rfl
 
 variable (I) in
 /-- **The bytes of the fields' elements**: `fb f` bytes for an element of field `f`. -/
@@ -84,22 +124,60 @@ def maskCodec (v : ℕ) : WriteCodec (ir.Mask I v) :=
   WriteCodec.fieldArray ((FB.bytes (ir.valueField v)).ofSubgroup
     ((I (ir.valueField v)).space (ir.value v).padSpace)) (ir.value v).size
 
+/-- A natural number is below `256` to the power of its base-`256` length. -/
+theorem lt_pow_byteLength (n : ℕ) : n < 256 ^ byteLength n := by
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    rw [byteLength]
+    split_ifs with h
+    · simpa using h
+    · have := ih (n / 256) (by omega)
+      rw [pow_succ]
+      omega
+
+/-- The coordinates of range message `m` are below `256` to the power of its bytes. -/
+theorem lt_pow_rangeBytes (m : RangeMessage) : m.half + 1 ≤ 256 ^ m.bytes :=
+  (lt_pow_byteLength m.half).trans_le
+    (Nat.pow_le_pow_right (by norm_num) (le_max_right _ _))
+
 variable (ir) in
-/-- **The codec of phase `k + 1`'s message**: the phase's late values in identifier order
-(`lateList`), each by `maskCodec`. -/
+/-- **The codec of range message `r`'s message**: an array of `size` integers below `half + 1`,
+each as its `RangeMessage.bytes` little-endian base-`256` digits; a string whose value is not below
+`half + 1` does not parse. -/
+def rangeCodec (r : ir.RangeMsg) : WriteCodec (ir.RangeMask r) :=
+  WriteCodec.fieldArray (fb := (ir.rangeMsg r).bytes)
+    (Codec.FieldBytes.ofEquiv (Equiv.refl (Fin ((ir.rangeMsg r).half + 1)))
+      (lt_pow_rangeBytes _)) (ir.rangeMsg r).size
+
+variable (ir) in
+/-- **The codec of a label's message**: `maskCodec` for a late value, `rangeCodec` for a range
+message. -/
+def labelCodec : (l : (ir.layout I).Late) → WriteCodec ((ir.layout I).Mask l)
+  | .inl l => ir.maskCodec FB l.1
+  | .inr r => ir.rangeCodec r
+
+variable (ir) in
+/-- **The codec of phase `k + 1`'s message**: the phase's labels in the order of `lateList`, each
+by `labelCodec`. -/
 def msgCodec (k : Fin ir.phases) : WriteCodec ((ir.layout I).PhaseMsg k) :=
   WriteCodec.piList (ir.lateList I k) (lateList_nodup k) (mem_lateList k)
-    fun l => ir.maskCodec FB l.1.1
+    fun l => ir.labelCodec FB l.1
 
 variable (ir) in
-/-- **The bound of phase `k + 1`'s message**: `9` bytes, and per late value `9` bytes and its
-elements' bytes. -/
-def msgB (k : Fin ir.phases) : ℕ :=
-  9 + ((ir.lateList I k).map fun l =>
-    9 + (ir.value l.1.1).size * FB.fb (ir.valueField l.1.1)).sum
+/-- **The bound of a label's message**: `9` bytes and its elements' bytes. -/
+def labelB : (ir.layout I).Late → ℕ
+  | .inl l => 9 + (ir.value l.1).size * FB.fb (ir.valueField l.1)
+  | .inr r => 9 + (ir.rangeMsg r).size * (ir.rangeMsg r).bytes
 
-theorem msgCodec_B (k : Fin ir.phases) : (ir.msgCodec FB k).B = ir.msgB FB k :=
-  WriteCodec.piList_B _ _ _ _
+variable (ir) in
+/-- **The bound of phase `k + 1`'s message**: `9` bytes and its labels' bounds (`labelB`). -/
+def msgB (k : Fin ir.phases) : ℕ :=
+  9 + ((ir.lateList I k).map fun l => ir.labelB FB l.1).sum
+
+theorem msgCodec_B (k : Fin ir.phases) : (ir.msgCodec FB k).B = ir.msgB FB k := by
+  rw [msgCodec, WriteCodec.piList_B, msgB]
+  refine congrArg (9 + ·) (congrArg List.sum (List.map_congr_left fun l _ => ?_))
+  rcases l with ⟨l | r, _⟩ <;> rfl
 
 variable (ir) in
 /-- **The codecs of the phases** (`PhaseLayout.writes` at `msgCodec`), each message at most `B`
@@ -171,7 +249,7 @@ theorem appReaders_allLoads (L : Fin ir.phases → Load)
 
 namespace ProofSystem
 
-variable {P : Export.Plan} (B : ir.ProofSystem P I) {W : Type} {rel : Set (ir.Valuation I × W)}
+variable {P : ProofParams} (B : ir.ProofSystem P I) {W : Type} {rel : Set (ir.Valuation I × W)}
   (Lw : Lowering (ir.layout I) (Constraint.guard (ir.stmtOk I) (Constraint.ofRel rel))
     (GordieHowe.Domain.lowered B.domains))
 

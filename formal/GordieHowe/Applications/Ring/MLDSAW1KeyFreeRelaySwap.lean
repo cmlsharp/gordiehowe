@@ -181,7 +181,7 @@ attribute [local instance] admDecF
 
 /-- **The signature of the proof requests tagged `t₀` moved by `swσ`**; other proof requests
 kept. -/
-noncomputable def w1ProofSw (t₀ : RingSignature.Insider.Req Bf PSf adm n × Fin (Q + 1))
+def w1ProofSw (t₀ : RingSignature.Insider.Req Bf PSf adm n × Fin (Q + 1))
     (swσ : Equiv.Perm (FIPSSignature p prims)) :
     Equiv.Perm (W1BStmt prims RMsg N ×
       (RingSignature.Insider.Req Bf PSf adm n × Fin (Q + 1)) × FIPSSignature p prims) where
@@ -196,7 +196,7 @@ noncomputable def w1ProofSw (t₀ : RingSignature.Insider.Req Bf PSf adm n × Fi
 
 /-- **The main requests with the signature of the proof requests tagged `t₀` moved by `swσ`**:
 the corruptions, key requests and dummy requests kept. -/
-noncomputable def w1MainSw (t₀ : RingSignature.Insider.Req Bf PSf adm n × Fin (Q + 1))
+def w1MainSw (t₀ : RingSignature.Insider.Req Bf PSf adm n × Fin (Q + 1))
     (swσ : Equiv.Perm (FIPSSignature p prims)) :
     Equiv.Perm (MURequest (SignOracle.none (Bf).core) n ⊕
       W1Rq prims O Mo βmin tol enc k D bmsg PS adm n Q) :=

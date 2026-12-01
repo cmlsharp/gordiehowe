@@ -199,8 +199,11 @@ through the identity relay (`absorb`), whose output is `A`'s output with the rec
 request and reply of the logged slots, in slot order (`records` of the copy of the logs and the
 store). The width, the slots, the post batches, the budget and the kinds are `A`'s.
 
-Running time: that of `A`, plus a constant number of register exchanges per slot. This running time
-is argued here, not proved in Lean. -/
+Running time: that of `A`, plus a constant number of register exchanges per slot (the identity
+relay reads neither the request count nor the slot), and the `A.slots` recorded pairs read once
+at the output (`records`). Its query count is `A`'s (`recordReplies_width`,
+`recordReplies_budget`, `recordReplies_post`). The local computation is argued here, not proved in
+Lean. -/
 def recordReplies :
     AdaptiveIAlg (shA.absorbS (Req' := Req) (Resp' := Resp)) (O × List (Req × Option Resp)) where
   kind := (A.absorb (SideRelay.idRelay Req Resp)).kind
@@ -298,8 +301,10 @@ variable {X Y Req Resp O : Type} [Fintype X] [DecidableEq X] [Fintype Y] [Decida
 and on each value `a` the algorithm `recordReplies (𝒜.alg a)`, with `𝒜`'s width, slots, post
 batches and budget, so at most `t` queries on every branch.
 
-Running time: that of `𝒜`, plus a constant number of register exchanges per slot. This running
-time is argued here, not proved in Lean. -/
+Running time: at each auxiliary value that of `AdaptiveIAlg.recordReplies` of `𝒜`'s algorithm
+(its paragraph): `𝒜`'s steps, a constant number of register exchanges per slot and the recorded
+pairs read at the output. The bound `t` is the result type's. The local computation is argued
+here, not proved in Lean. -/
 def recordReplies : QueryBoundedAdversary X Y Req Resp (O × List (Req × Option Resp)) t where
   Aux := 𝒜.Aux
   aux := 𝒜.aux
@@ -363,7 +368,11 @@ variable {X Y Req Resp In O : Type} [Fintype X] [DecidableEq X] [Fintype Y] [Dec
   [AddGroup Y] [Nonempty Y] {t : ℕ}
 
 /-- **The game adversary that records the replies it receives**: on each start input, the
-`t`-query adversary `QueryBoundedAdversary.recordReplies`. -/
+`t`-query adversary `QueryBoundedAdversary.recordReplies`.
+
+Running time: on each start input that of `QueryBoundedAdversary.recordReplies` of `A inp` (its
+paragraph). The bound `t` is the result type's (`GameAdversary`). The local computation is argued
+here, not proved in Lean. -/
 def recordReplies (A : GameAdversary X Y Req Resp In O t) :
     GameAdversary X Y Req Resp In (O × List (Req × Option Resp)) t :=
   fun inp => (A inp).recordReplies

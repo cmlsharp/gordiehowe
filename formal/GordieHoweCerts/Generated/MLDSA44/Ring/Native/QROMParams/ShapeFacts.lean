@@ -127,7 +127,7 @@ theorem value_h2c_2ec_5ftilde_2eout_kind :
 
 /-- **Value `520`'s kind** (`mac.blind`). -/
 theorem value_mac_2eblind_kind :
-    (Program.program.value 520).kind = .padCopy 523 "polynomialBits" :=
+    (Program.program.value 520).kind = .padCopy 523 .polynomialBits :=
   ShapesCheck.shapesHold.kindPadCopy (k := 19) rfl
 
 /-- **Value `65`'s kind** (`norm.z.offset`). -/
@@ -2477,7 +2477,7 @@ theorem predicate_norm_2ez_body :
 
 /-- **Predicate `248`'s body** (`mac.equal`). -/
 theorem predicate_mac_2eequal_body :
-    ∃ c, (Program.program.predicate 248).body = .cross 1 (.ref 553) 0 (.ref 90) {} c :=
+    (Program.program.predicate 248).body = .cross { dx := 1, x := .ref 553, dy := 0, y := .ref 90, kind := { width := 1 }, real := { macField := 1, key := 4, keys := .powers, tag := 523, hPredicate := none, chunks := 28, width := 256, tail := .hosted { blind := 520, accumulators := [526] } } } :=
   ShapesCheck.shapesHold.crossParts (k := 489) rfl
 
 /-- **Predicate `8`'s body** (`mac.A`). -/

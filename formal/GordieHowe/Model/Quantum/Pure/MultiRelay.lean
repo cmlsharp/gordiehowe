@@ -1441,8 +1441,11 @@ Running time: that of `D`, and for each of its slots a block of `relaySlots n m 
 each a step of a relay program of `F` (at most `F.K` main requests, `F.qR` oracle queries, `F.qS`
 side reads and `F.qP` pad sub-slots per relayed request, each side read one evaluation of
 `F.side`), with the classical records of the relayed requests and the budget and request
-counters; polynomial when `D`, the relay programs and the side function are. This running time is
-argued here, not proved in Lean. -/
+counters; polynomial when `D`, the relay programs and the side function are. Each step reads the
+list of records (`MultiRelay.recList`, at most `Q` entries) three times in `ctrlStep`, once for
+the start test, once for its length and once for the step number. Its slots,
+`relaySlots n m F`, are the result type's. The local computation is argued here, not proved in
+Lean. -/
 noncomputable def relay : Distinguisher (RelayW (DReg W n X Y Req Resp) Req Resp' X Y m
     (relaySlots n m F) (Fin F.qS → Ys)) X Y Req' Resp' 1 (relaySlots n m F) where
   kind w := (F.actAt n b Q w.record w.store w.side w.time).isAsk

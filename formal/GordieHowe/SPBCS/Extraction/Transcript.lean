@@ -7,6 +7,7 @@ public import GordieHowe.SPBCS.Merkle.Extract
 public import GordieHowe.Model.IOP.RBR
 public import GordieHowe.SPBCS.Extraction.Position
 public import Mathlib.Logic.Equiv.Fin.Basic
+public import GordieHowe.Model.NARG.Claim
 
 @[expose] public section
 
@@ -375,13 +376,8 @@ theorem prob_digest_eq_le {m : ℕ} {j j' : Fin m} (hjj : j ≠ j') :
   simp only [Finset.mem_singleton, Finset.card_singleton, Nat.cast_one] at this
   simpa [piFinTwoEquiv] using this.le
 
-/-- **A claim**: a statement and a proof of it, the output of an adversary against the compiled
-verifier. -/
-structure Claim (Stmt Proof : Type) where
-  /-- The statement. -/
-  stmt : Stmt
-  /-- The proof. -/
-  proof : Proof
+-- The claims of an adversary against the compiled verifier (`GordieHowe.NARG.Claim`).
+export GordieHowe.NARG (Claim Claim.mk Claim.stmt Claim.proof)
 
 /-! ### The default answer and the key-collision term -/
 

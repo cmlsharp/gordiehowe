@@ -73,41 +73,9 @@ noncomputable def sourceExec (R : certified.Ready) :
     R.facts.boundNoCopy R.roles R.oneNodes conditions.model.bitNodes (conditions.noFieldForm rfl)
   let val := fun i : MLDSA44.HonestInput =>
     Native.sourceVal (program := program)
-      ({
-  z := fun j => if h : j < 1024 then
-    ((MLDSA44.NativeAlgebraCircuit.flat
-      (MLDSA44.NativeAlgebraCircuit.Honest.zCentered i.y.z) (fmz j h) : Int) : RealizedProgram.fq11.K) else 0
-  hint := fun j => if h : j < 1024 then MLDSA44.NativeAlgebraCircuit.flat (nativeA RealizedProgram.fq11 i).h (fm j h) else 0
-  challenge := fun j => if h : j < 512 then
-    (nativeA RealizedProgram.fq11 i).cA ⟨j / 2, by change j / 2 < 256; omega⟩ ⟨j % 2, by omega⟩ else 0
-  w := fun j => if h : j < 1024 then MLDSA44.NativeAlgebraCircuit.flat (nativeA RealizedProgram.fq11 i).w (fm j h) else 0
-  w1 := fun j => if h : j < 6144 then MLDSA44.NativeAlgebraCircuit.outputBits (nativeA RealizedProgram.fq11 i).w1A
-    ⟨j / 6, by change j / 6 < 4 * 256; omega⟩ ⟨j % 6, by change j % 6 < 6; omega⟩ else 0
-  nonpositive := fun j => if h : j < 1024 then MLDSA44.NativeAlgebraCircuit.flat (nativeA RealizedProgram.fq11 i).np (fm j h) else 0
-  offset := fun j => if h : j < 1024 then ((offN i (fm j h) : Nat) : RealizedProgram.fq11.K) else 0
-  slack := fun j => if h : j < 1024 then ((slN i (fm j h) : Nat) : RealizedProgram.fq11.K) else 0
-} : AlgebraSourceValues RealizedProgram.fq11.K)
-      (⟨(honestData (K := RealizedProgram.gf256.K) i.y).buf,
-  (fun j => ((flagNat i.L j : Nat) : RealizedProgram.gf256.K)),
-  packWord (honestData (K := RealizedProgram.gf256.K) i.y).w1,
-  packWord (honestData (K := RealizedProgram.gf256.K) i.y).mu,
-  (fun p t j => if hp : p < 10 then if ht : t < 24 then
-    stateWords HField.packing
-      (iterRounds ((honestData (K := RealizedProgram.gf256.K) i.y).states ⟨p, hp⟩) (t + 1)) j
-    else 0 else 0)⟩ : HashSourceValues RealizedProgram.gf256.K)
-      ({
-  selected := jF RealizedProgram.gf256 i
-  threshold := packWord (FH := RealizedProgram.gf256) (lowF RealizedProgram.gf256 i)
-  readValue := fun n => if h : n < 39 then ((honestMemW program RealizedProgram.fq11 RealizedProgram.gf256 i).read ⟨n, h⟩).value else 0
-  readOrigin := fun n => if h : n < 234 then
-    ((honestMemW program RealizedProgram.fq11 RealizedProgram.gf256 i).read ⟨n / 6, by change n / 6 < 39; omega⟩).origin ⟨n % 6, by omega⟩ else 0
-  encoded := fun n => if h : n < 256 then (honestMemW program RealizedProgram.fq11 RealizedProgram.gf256 i).cEnc ⟨n, h⟩ else 0
-  finalOrigin := fun n => if h : n < 256 then (honestMemW program RealizedProgram.fq11 RealizedProgram.gf256 i).finalOrigin ⟨n, h⟩ else 0
-  unit := fun n => if h : n < 39 then
-    MemoryShuffle.unit (samM program RealizedProgram.fq11 RealizedProgram.gf256).Θ ((honestMemW program RealizedProgram.fq11 RealizedProgram.gf256 i).signs ⟨n, h⟩) else 0
-  origin := fun n => if h : n < 39 then
-    (samM program RealizedProgram.fq11 RealizedProgram.gf256).originOf ((honestMemW program RealizedProgram.fq11 RealizedProgram.gf256 i).read ⟨n, h⟩).origin else 0
-} : SelectionSourceValues RealizedProgram.gf256.K)
+      (honestAlgebraInputs RealizedProgram.fq11 i)
+      (honestHashInputs program RealizedProgram.gf256 i.y)
+      (honestSelectionInputs program RealizedProgram.fq11 RealizedProgram.gf256 i)
       Generated.MLDSA44.Native.QROMParams.SourceRoles.classifier
   E.withValues val R.facts.committed.sourceValid R.facts.committed.srcNoMessage
     (fun x y _ c => agreeOnSourceVals_execEnv_of_values x _ _ (E.late y c) c
@@ -157,7 +125,7 @@ theorem frontendFacts : frontend.Facts :=
 
 instantiate_config GordieHowe.MLDSA44.Native.QROMParams
   from [GordieHowe.Configuration.CertifiedHonest, GordieHowe.Configuration.CertifiedFront]
-  folding [keyRel] certified source frontend
+  folding [keyRel] (cp := certified) (src := source) (F := frontend)
 
 /-! ## The configuration -/
 
@@ -182,9 +150,28 @@ def honestOfRel : configuration.HonestOf where
   stmtOfHonest_honestOf _ _ _ := rfl
 
 instantiate_config GordieHowe.MLDSA44.Native.QROMParams
-  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.ZeroKnowledgeQROM,
+  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.SimExtractionROM,
+    GordieHowe.Configuration.ZeroKnowledgeQROM,
     GordieHowe.Configuration.AdaptiveCompleteness,
-    GordieHowe.Configuration.PaperRelation] folding [keyRel] configuration configurationFacts
-    honestOfRel at proofSystem
+    GordieHowe.Configuration.PaperRelation] folding [keyRel]
+    (C : RealizedProgram.ProofSystem Generated.MLDSA44.Native.QROMParams.Params.params
+      Generated.MLDSA44.Native.QROMParams.Program.program
+      Generated.MLDSA44.Native.QROMParams.interp) =>
+    (R := configuration) (F := configurationFacts) (B := honestOfRel) (C := C)
+    (S := Configuration.Common.setting configuration configurationFacts C)
+    (Pf := (Configuration.Common.argument
+      (Configuration.Common.setting configuration configurationFacts C)).NIProof)
+    (E := Configuration.Common.extractor configuration configurationFacts C)
+    (knowledgeFacts :=
+      Configuration.KnowledgeFacts.published configuration configurationFacts C rfl)
+    (completenessFacts :=
+      Configuration.CompletenessFacts.published configuration configurationFacts C rfl)
+    (privacyFacts :=
+      Configuration.PrivacyFacts.published configuration configurationFacts C rfl)
+    (simExtractionFacts :=
+      Configuration.SimExtractionFacts.published configuration configurationFacts C rfl)
+    (simExtractionROMFacts :=
+      Configuration.SimExtractionROMFacts.published configuration configurationFacts C rfl)
+    at proofSystem
 
 end GordieHowe.MLDSA44.Native.QROMParams

@@ -159,8 +159,7 @@ def registry : List (Name × Witness) :=
   [(`GordieHowe.Ring.MLDSAW1.RingCheck, .witness
       [`GordieHowe.Ring.MLDSAW1.RingCheck.sampled]),
    (`GordieHowe.RingSignature.ProofSystem.RingExtractor, .witness
-      [`GordieHowe.Ring.StmtVerifiesRing.ringExtractor,
-       `GordieHowe.IOP.RBRKnowledgeExtractor.ringExtractor]),
+      [`GordieHowe.Ring.StmtVerifiesRing.ringExtractor]),
    (`GordieHowe.IOP.RBRKnowledgeExtractor, .witness
       [`GordieHowe.RealizedProgram.ProofSystem.IOP.Sound.rbrExtractor]),
    (`GordieHowe.RingSignature.Insider.RingArgument, .witness
@@ -171,8 +170,6 @@ def registry : List (Name × Witness) :=
       [`GordieHowe.RingSignature.BaseSigner.AnonCoupling.trivial]),
    (`GordieHowe.RingSignature.BaseSigner.RefuseKeyWithin, .witness
       [`GordieHowe.RingSignature.BaseSigner.refuseKeyWithin_one]),
-   (`GordieHowe.IOP.CausalProver.CompleteWithin, .witness
-      [`GordieHowe.IOP.CausalProver.completeWithin_one]),
    (`GordieHowe.RingSignature.BaseSigner.CorrectWithin, .witness
       [`GordieHowe.RingSignature.BaseSigner.correctWithin_one,
        `GordieHowe.RingSignature.BaseSigner.uniformSig_correctWithin,
@@ -220,14 +217,14 @@ def registry : List (Name × Witness) :=
        `GordieHowe.MLDSA44.Ring.bindsRing_bindingMsg,
        `GordieHowe.Ring.exists_bindsRing_mldsaBaseSigner]),
    (`GordieHowe.RingSignature.ProofSystem.CompleteWithin, .witness
-      [`GordieHowe.Ring.spbcsProofSystem_completeWithin,
-       `GordieHowe.Ring.spbcsComapProofSystem_completeWithin,
+      [`GordieHowe.NARG.QROM.Argument.CompleteFor.comap,
+       `GordieHowe.Ring.MLDSAW1.completeWithin_w1ArgPS,
        `GordieHowe.RingSignature.ProofSystem.acceptAll_completeWithin]),
    (`GordieHowe.RingSignature.RingRel, .witness
       [`GordieHowe.RingSignature.ringRel_of_mem_ringRelAll]),
    (`GordieHowe.Ring.PubWI, .witness
-      [`GordieHowe.Ring.StmtVerifiesRing.pubWI_proofSystem,
-       `GordieHowe.Ring.pubWI_spbcsComapProofSystem,
+      [`GordieHowe.NARG.QROM.Argument.pubWI_ringProofSystem,
+       `GordieHowe.Ring.MLDSAW1.pubWI_w1ArgPS, `GordieHowe.Ring.MLDSAW1.pubWI_w1PS,
        `GordieHowe.Ring.MLDSAW1.pubWI_acceptAll, `GordieHowe.Ring.PubWI.of_forall_not_mem]),
    (`GordieHowe.Ring.MLDSAW1.W1Oracles.UniformSplit, .witness
       [`GordieHowe.Ring.MLDSAW1.uniformSplit_sumOracles_satY]),
@@ -255,7 +252,8 @@ def registry : List (Name × Witness) :=
        `GordieHowe.MLDSA.MaskOracle.readsFst_viaBase]),
    (`GordieHowe.RingSignature.ProofSystem.ReadsOff, .witness
       [`GordieHowe.RingSignature.ProofSystem.ReadsSnd.readsOff,
-       `GordieHowe.RingSignature.ProofSystem.readsOff_acceptAll]),
+       `GordieHowe.RingSignature.ProofSystem.readsOff_acceptAll,
+       `GordieHowe.Ring.MLDSAW1.readsOff_w1ArgPS, `GordieHowe.Ring.MLDSAW1.readsOff_w1PS]),
    (`GordieHowe.RingSignature.ProofSystem.ReadsSnd, .witness
       [`GordieHowe.RingSignature.ProofSystem.readsSnd_viaPrf]),
    (`GordieHowe.RingSignature.OracleView.ReadsOff, .witness
@@ -300,6 +298,10 @@ def registry : List (Name × Witness) :=
       [`GordieHowe.Ring.falconBaseSigner_ringSignsStd, `GordieHowe.Ring.mldsaBaseSigner_ringSignsStd]),
    (`GordieHowe.RingSignature.GameAdversary.ScheduleLE, .witness
       [`GordieHowe.RingSignature.GameAdversary.exists_scheduleLE]),
+   (`GordieHowe.NARG.QROM.RingArgumentFacts, .witness
+      [`GordieHowe.SPBCS.ringArgumentFacts_toArgument,
+       `GordieHowe.SPBCS.ProofSystemTranscript.ringArgumentFacts,
+       `GordieHowe.Ring.StmtVerifiesRing.ringArgumentFacts]),
    (`GordieHowe.RingSignature.Insider.ZKRingHyps, .witness
       [`GordieHowe.Ring.StmtVerifiesRing.zkRingHyps,
        `GordieHowe.RingSignature.Insider.zkRingHyps_id]),

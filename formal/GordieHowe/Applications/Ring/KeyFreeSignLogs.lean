@@ -188,28 +188,25 @@ end Asks
 
 /-! ### The extraction run -/
 
-section SPBCS
+section Argument
 
-open GordieHowe.SPBCS IOP SPTerm RingSignature.Insider
+open RingSignature.Insider
+open NARG (Claim)
 
-variable {k kN kS L e N n t : ℕ} {Xb Yb : Type} [DecidableEq Xb] [DecidableEq Yb]
+variable {m k e N n t : ℕ} {Xb Yb : Type} [DecidableEq Xb] [DecidableEq Yb]
   {TS : Signature.SchemeTypes} {RMsg : Type} [Fintype TS.PK] [DecidableEq TS.PK]
   [Fintype TS.BSig] [DecidableEq TS.BSig]
   [Fintype TS.KeyCoins] [DecidableEq TS.KeyCoins]
   {B : BaseSigner Xb Yb N TS RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ : Type} {M : SPBCS Mg P X₀ k kN kS L e} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x} (hb : M.FormatBounds Qs b b)
+  {Qy X₀ Inp Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof]
+  {Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins}
   {Stmt Wit SC R Frg : Type} [Fintype Stmt] [DecidableEq Stmt] [Inhabited Stmt]
   [Fintype R] [DecidableEq R] [Inhabited R] [Fintype SC] [DecidableEq SC]
   {rel : Stmt → Wit → Prop} [DecidableRel rel]
   {enc : MURequest (SignOracle.none B.core) n ⊕ R → ProofQuery Stmt Wit} {dummyS : Stmt}
-  {isDummy : X₀ → Bool} [Inhabited M.NIProof]
+  {isDummy : X₀ → Bool} [Inhabited Pf]
 
-local notation "Xq" => Bits (queryBits k kN kS L)
+local notation "Xq" => Bits m
 
 local notation "MUR" => MURequest (SignOracle.none B.core) n
 
@@ -222,19 +219,18 @@ variable {Y Y₁ Req₀ Resp₀ : Type} [Fintype Y] [DecidableEq Y] [Fintype Y�
 of the simulation-extraction run of `seAlgKF` for `A₀` with the assigning relay `G` absorbed at
 the base component `ω`. -/
 noncomputable def kfRecord {SC' : Type} [Fintype SC'] [DecidableEq SC'] [DecidableEq X₀]
-    (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
     {shA₀ : AlgShape Xq Y Req₀ Resp₀} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
     {Xs Ys : Type} [AddGroup Ys] [Fintype Ys] [DecidableEq Ys]
-    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys)
+    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys)
     (sp : Y ≃+ Y₁ × XOut k e) (ω : Xq → Y₁)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
-    (c : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
+    (c : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
       (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q) :=
-  MultiRelay.recList (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
+  MultiRelay.recList (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS)
     prf keys Q (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)).toTPKindAlg Psim Q
       c).1.1.work.1.1.record
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **The logged requests of the key-free extraction run** (module docstring): for an adversary
 `A₀` with the assigning relay `G` absorbed (`absorbAssign`) at the base component `ω` of the split
 `sp`, its output's first part kept, every main request of whose programs has the property `P`
@@ -243,28 +239,28 @@ of the simulation-extraction run of `seAlgKF` has at most the probability of `Ev
 logged request `r'` satisfying `p` in `P` and one the relay's program of an entry `r` of the final
 record (`kfRecord`) can make. -/
 theorem simProb_seAlgKF_asks {SC' : Type} [Fintype SC'] [DecidableEq SC'] [DecidableEq X₀]
-    (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
     {shA₀ : AlgShape Xq Y Req₀ Resp₀} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
     {Xs Ys : Type} [AddGroup Ys] [Fintype Ys] [DecidableEq Ys]
-    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys)
+    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys)
     (sp : Y ≃+ Y₁ × XOut k e) (ω : Xq → Y₁)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
     (kq : ℕ)
-    (Ev : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+    (Ev : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
       (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q → DB Xq (Out k e) → Prop)
     (Pa : MUR ⊕ R → Prop)
-    (hP : ∀ T c r, MultiRelay.AsksIn (MUResponse B.core ⊕ M.Response b)
+    (hP : ∀ T c r, MultiRelay.AsksIn (MUResponse B.core ⊕ Option Proof)
       (elimSide G.side (G.prog T c r)) Pa)
     (p : MUR ⊕ R → Bool) (hpd : p default = false) (hpi : p G.idle = false) :
     simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
           (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         Ev ≤
       simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
           (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         fun c D => Ev c D ∧
-          ∀ r' ∈ Quantum.requests (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc)
+          ∀ r' ∈ Quantum.requests (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc)
             (dummyS := dummyS) prf keys Q
             (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)).toTPKindAlg Psim Q
               c).1.1.logs, p r' = true → Pa r' ∧
@@ -272,7 +268,7 @@ theorem simProb_seAlgKF_asks {SC' : Type} [Fintype SC'] [DecidableEq SC'] [Decid
               Psim c).getD i none = some r ∧ (G.relayOf Q).CanAsk r r' := by
   have hR := (((A₀.absorbAssignP _ _ Q).relayAdv_logInvRaw_ask (G.relayOf Q) Q
     ((A₀.absorbAssignP _ _ Q).relayOut (G.relayOf Q)) p hpd hpi).restrictAt sp ω).mapOut Prod.fst
-  have hT := hR.logInv (F := seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+  have hT := hR.logInv (F := seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
     (AdaptiveIAlg.mapOut_tracePreserving (AdaptiveIAlg.tracePreserving_restrictAt sp ω _
       (AdaptiveIAlg.absorbAssign_tracePreserving A₀ G Q)) _) (fun _ => keyReplyNone B keys)
   -- TODO(unbundle-M4): `set` abstracting `Z` in `hR`/`hT` unfolds the composed shapes; `let`
@@ -282,7 +278,7 @@ theorem simProb_seAlgKF_asks {SC' : Type} [Fintype SC'] [DecidableEq SC'] [Decid
     hT.wsInv (claimOfOutX prf)
   refine (AdaptiveIAlg.simProb_expandAdv_wsInv (Z := Z)
     (C₁ := simExtChallenger Psim Q) (outEquiv k e)
-    (simExtractionExpansion Z.toTPKindAlg Psim Q Qs) (kq + Q * Psim.q)
+    (NARG.QROM.simExtractionExpansionFor Z.toTPKindAlg Psim Q Ar.enc Ar.pad Ar.check.prog) (kq + Q * Psim.q)
     (·.getD (Z.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).defaultOut) hS
     _).trans
     (simProb_mono _ _ fun c D h => ⟨h.1, fun r' hr' hp => ?_⟩)
@@ -292,29 +288,28 @@ theorem simProb_seAlgKF_asks {SC' : Type} [Fintype SC'] [DecidableEq SC'] [Decid
   exact ⟨MultiRelay.canAsk_of_asksIn_elimSide _
     (AssignRelay.asksIn_relayOf_elimSide G Q (P := fun _ _ _ => Pa) hP rr) hc, i, rr, hi, hc⟩
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **The relay's final record is tagged in the key-free extraction run**: for a trace-preserving
 adversary `A₀` with the assigning relay `G` absorbed at the base component `ω`, and a relayed
 request number `j < Q`, an event `Ev` of the simulation-extraction run of `seAlgKF` has at most
 the probability of `Ev` with the requests of the final record (`kfRecord`) of number `j`
 (`jTest Q j`) all equal. -/
 theorem simProb_seAlgKF_jTagged {SC' : Type} [Fintype SC'] [DecidableEq SC'] [DecidableEq X₀]
-    (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
     {shA₀ : AlgShape Xq Y Req₀ Resp₀} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀)) (hA : A₀.TracePreserving)
     {Xs Ys : Type} [AddGroup Ys] [Fintype Ys] [DecidableEq Ys]
-    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys)
+    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys)
     (sp : Y ≃+ Y₁ × XOut k e) (ω : Xq → Y₁)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
     (kq : ℕ)
-    (Ev : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+    (Ev : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
       (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q → DB Xq (Out k e) → Prop)
     {j : ℕ} (hj : j < Q) :
     simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
           (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         Ev ≤
       simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
           (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         fun c D => Ev c D ∧
           ∀ (i i' : ℕ) r r',
@@ -324,13 +319,13 @@ theorem simProb_seAlgKF_jTagged {SC' : Type} [Fintype SC'] [DecidableEq SC'] [De
               c)[i']? = some (some r') →
             AdaptiveIAlg.jTest (X := Xq) (Y := Y) (Req := Req₀) Q j r = true →
             AdaptiveIAlg.jTest (X := Xq) (Y := Y) (Req := Req₀) Q j r' = true → r = r' := by
-  have hsupp := A₀.innerSupp_pureD (Req' := MUR ⊕ R) (Resp' := MUResponse B.core ⊕ M.Response b) Q j
+  have hsupp := A₀.innerSupp_pureD (Req' := MUR ⊕ R) (Resp' := MUResponse B.core ⊕ Option Proof) Q j
     hA hj
   have hR := (((A₀.absorbAssignP _ _ Q).relayAdv_logInvRaw_good (G.relayOf Q) Q
     ((A₀.absorbAssignP _ _ Q).relayOut (G.relayOf Q)) (AdaptiveIAlg.jTest Q j)
     (A₀.innerGin _ _ Q j) (by convert hsupp)).restrictAt sp ω).mapOut
     Prod.fst
-  have hT := hR.logInv (F := seTwoKF (Proof := M.Response b) B rel enc dummyS (B.pk ∘ keys) Q)
+  have hT := hR.logInv (F := seTwoKF (Proof := Option Proof) B rel enc dummyS (B.pk ∘ keys) Q)
     (AdaptiveIAlg.mapOut_tracePreserving (AdaptiveIAlg.tracePreserving_restrictAt sp ω _
       (AdaptiveIAlg.absorbAssign_tracePreserving A₀ G Q)) _) (fun _ => keyReplyNone B keys)
   -- TODO(unbundle-M4): `set` abstracting `Z` in `hR`/`hT` unfolds the composed shapes; `let`
@@ -340,7 +335,7 @@ theorem simProb_seAlgKF_jTagged {SC' : Type} [Fintype SC'] [DecidableEq SC'] [De
     hT.wsInv (claimOfOutX prf)
   refine (AdaptiveIAlg.simProb_expandAdv_wsInv (Z := Z)
     (C₁ := simExtChallenger Psim Q) (outEquiv k e)
-    (simExtractionExpansion Z.toTPKindAlg Psim Q Qs) (kq + Q * Psim.q)
+    (NARG.QROM.simExtractionExpansionFor Z.toTPKindAlg Psim Q Ar.enc Ar.pad Ar.check.prog) (kq + Q * Psim.q)
     (·.getD (Z.toTPKindAlg.composeBothOut (simExtChallenger Psim Q) id).defaultOut) hS
     _).trans
     (simProb_mono _ _ fun c D h => ⟨h.1, ?_⟩)
@@ -370,39 +365,38 @@ theorem firstJ_eq_of_allEq {Req : Type} {J : Req → Bool} {es : List (Option Re
 /-- **The request of slot `j`** of a register of the key-free extraction run: the first request of
 number `j` (`jTest Q j`) of the relay's final record (`kfRecord`). -/
 noncomputable def slotRequest {SC' : Type} [Fintype SC'] [DecidableEq SC'] [DecidableEq X₀]
-    (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins) (Q : ℕ)
+    (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins) (Q : ℕ)
     {shA₀ : AlgShape Xq Y Req₀ Resp₀} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
     {Xs Ys : Type} [AddGroup Ys] [Fintype Ys] [DecidableEq Ys]
-    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys)
+    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys)
     (sp : Y ≃+ Y₁ × XOut k e) (ω : Xq → Y₁)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC') (j : ℕ)
-    (c : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC') (j : ℕ)
+    (c : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
       (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q) :
     Option ((Req₀ × Fin (Q + 1)) × (Xq → Option Y)) :=
   MultiRelay.firstJ (AdaptiveIAlg.jTest (X := Xq) (Y := Y) (Req := Req₀) Q j)
     (kfRecord (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A₀ G sp ω Psim c)
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **Every recorded request of number `j` is the request of slot `j`** in the key-free extraction
 run (`simProb_seAlgKF_jTagged`): an event `Ev` of the run has at most the probability of `Ev`
 with every request of number `j` of the final record equal to `slotRequest j`. -/
 theorem simProb_seAlgKF_slotRequest {SC' : Type} [Fintype SC'] [DecidableEq SC']
-    [DecidableEq X₀] (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins)
+    [DecidableEq X₀] (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins)
     (Q : ℕ) {shA₀ : AlgShape Xq Y Req₀ Resp₀} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀)) (hA : A₀.TracePreserving)
     {Xs Ys : Type} [AddGroup Ys] [Fintype Ys] [DecidableEq Ys]
-    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys)
+    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys)
     (sp : Y ≃+ Y₁ × XOut k e) (ω : Xq → Y₁)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
     (kq : ℕ)
-    (Ev : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+    (Ev : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
       (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q → DB Xq (Out k e) → Prop)
     {j : ℕ} (hj : j < Q) :
     simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
           (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         Ev ≤
       simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
           (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         fun c D => Ev c D ∧
           ∀ (i : ℕ) r,
@@ -411,10 +405,9 @@ theorem simProb_seAlgKF_slotRequest {SC' : Type} [Fintype SC'] [DecidableEq SC']
             AdaptiveIAlg.jTest (X := Xq) (Y := Y) (Req := Req₀) Q j r = true →
             slotRequest (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A₀ G sp ω Psim j
               c = some r :=
-  (simProb_seAlgKF_jTagged (Qs := Qs) prf keys Q A₀ hA G sp ω Psim kq Ev hj).trans
+  (simProb_seAlgKF_jTagged (Ar := Ar) prf keys Q A₀ hA G sp ω Psim kq Ev hj).trans
     (simProb_mono _ _ fun _ _ h => ⟨h.1, fun _ _ hi hr => firstJ_eq_of_allEq h.2 hi hr⟩)
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **Every logged request satisfying `p` is asked by the request of a slot** in the key-free
 extraction run (`simProb_seAlgKF_asks` with `simProb_seAlgKF_slotRequest` at every slot): for a
 trace-preserving adversary `A₀` and a test `p` that the blank and the idle requests fail (`hpd`,
@@ -422,39 +415,39 @@ trace-preserving adversary `A₀` and a test `p` that the blank and the idle req
 (`hp`), an event `Ev` of the run has at most the probability of `Ev` with every logged request
 satisfying `p` asked by the request of a slot `j`, numbered `j`. -/
 theorem simProb_seAlgKF_slotAsks {SC' : Type} [Fintype SC'] [DecidableEq SC']
-    [DecidableEq X₀] (prf : Frg → Option M.NIProof) (keys : Fin n → B.KeyCoins)
+    [DecidableEq X₀] (prf : Frg → Option Pf) (keys : Fin n → B.KeyCoins)
     (Q : ℕ) {shA₀ : AlgShape Xq Y Req₀ Resp₀} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀)) (hA : A₀.TracePreserving)
     {Xs Ys : Type} [AddGroup Ys] [Fintype Ys] [DecidableEq Ys]
-    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ M.Response b) Xs Ys)
+    (G : AssignRelay Xq Y Req₀ Resp₀ (MUR ⊕ R) (MUResponse B.core ⊕ Option Proof) Xs Ys)
     (sp : Y ≃+ Y₁ × XOut k e) (ω : Xq → Y₁)
-    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (M.Response b) SC')
+    (Psim : NARG.Simulator Xq (XOut k e) (Stmt × (MUR ⊕ R)) (Option Proof) SC')
     (kq : ℕ)
-    (Ev : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+    (Ev : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
       (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q → DB Xq (Out k e) → Prop)
     (p : MUR ⊕ R → Bool) (hpd : p default = false) (hpi : p G.idle = false)
     (hp : ∀ r r', (G.relayOf Q).CanAsk r r' → p r' = true → (r.1.2 : ℕ) < Q ∧ r ≠ default) :
     simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
           (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         Ev ≤
       simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
           (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         fun c D => Ev c D ∧
-          ∀ r' ∈ Quantum.requests (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc)
+          ∀ r' ∈ Quantum.requests (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc)
             (dummyS := dummyS) prf keys Q
             (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)).toTPKindAlg Psim Q
               c).1.1.logs, p r' = true →
             ∃ j : Fin Q, ∃ r, slotRequest (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
               A₀ G sp ω Psim j c = some r ∧ (r.1.2 : ℕ) = j ∧ (G.relayOf Q).CanAsk r r' := by
   -- the slot lemma at every slot below `m`, by induction on `m`
-  have hall : ∀ m (Ev' : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf
+  have hall : ∀ m (Ev' : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf
       keys Q (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q →
         DB Xq (Out k e) → Prop), simProb (outEquiv k e)
-      (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+      (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
         (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq) Ev' ≤
       simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
           (((A₀.absorbAssign G Q).restrictAt sp ω).mapOut Prod.fst)) Psim Q kq)
         fun c D => Ev' c D ∧ ∀ j < min m Q, ∀ (i : ℕ) r,
           (kfRecord (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q A₀ G sp ω Psim
@@ -467,7 +460,7 @@ theorem simProb_seAlgKF_slotAsks {SC' : Type} [Fintype SC'] [DecidableEq SC']
     | zero => exact simProb_mono _ _ fun _ _ h => ⟨h, fun j hj => absurd hj (by omega)⟩
     | succ m ih =>
       by_cases hm : m < Q
-      · refine ih.trans ((simProb_seAlgKF_slotRequest (Qs := Qs) prf keys Q A₀ hA G sp ω Psim kq
+      · refine ih.trans ((simProb_seAlgKF_slotRequest (Ar := Ar) prf keys Q A₀ hA G sp ω Psim kq
           _ hm).trans (simProb_mono _ _ fun _ _ h => ⟨h.1.1, fun j hj => ?_⟩))
         rcases Nat.lt_or_ge j (min m Q) with hj' | hj'
         · exact h.1.2 j hj'
@@ -475,7 +468,7 @@ theorem simProb_seAlgKF_slotAsks {SC' : Type} [Fintype SC'] [DecidableEq SC']
           subst this
           exact h.2
       · exact ih.trans (simProb_mono _ _ fun _ _ h => ⟨h.1, fun j hj => h.2 j (by omega)⟩)
-  refine (simProb_seAlgKF_asks (Qs := Qs) prf keys Q A₀ G sp ω Psim kq _ (fun _ => True)
+  refine (simProb_seAlgKF_asks (Ar := Ar) prf keys Q A₀ G sp ω Psim kq _ (fun _ => True)
     (fun _ _ _ _ _ _ => trivial) p hpd hpi).trans ((hall Q _).trans
       (simProb_mono _ _ fun c D h => ⟨h.1.1, fun r' hr' hpr => ?_⟩))
   obtain ⟨-, i, r, hi, hc⟩ := h.1.2 r' hr' hpr
@@ -492,36 +485,31 @@ theorem simProb_seAlgKF_slotAsks {SC' : Type} [Fintype SC'] [DecidableEq SC']
     simp [AdaptiveIAlg.jTest, hne]
   exact ⟨⟨r.1.2, hlt⟩, r, h.2 _ (by simpa using hlt) i r hi' hJ, rfl, hc⟩
 
-end SPBCS
+end Argument
 
 /-! ### Through the key-free relay at the base component -/
 
 section Chain
 
-open GordieHowe.SPBCS IOP SPTerm
+open NARG (Claim)
 
-variable {k kN kS L e N n : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y]
+variable {m k e N n : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁] [Fintype Y]
   [DecidableEq Y] [Nonempty Y] [Fintype Y₁] [DecidableEq Y₁]
   {sp : OracleSplit Y Y₁ (XOut k e)} {TS : Signature.SchemeTypes} {RMsg : Type} [Fintype TS.PK]
   [DecidableEq TS.PK]
   [Fintype TS.BSig]
   [DecidableEq TS.BSig] [Fintype TS.KeyCoins]
   [DecidableEq TS.KeyCoins]
-  {B : BaseSigner (Bits (queryBits k kN kS L)) Y N TS RMsg}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {X₀ Wit₀ : Type} {M : SPBCS Mg P X₀ k kN kS L e} {Λ : SiteLayout Mg} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] {E : (j : ι) → (M.comp j).Encoder}
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  {R : Type} [Fintype R] [DecidableEq R] [Nonempty R] {honest : Wit₀ → R → CausalProver P τ X₀}
+  {B : BaseSigner (Bits m) Y N TS RMsg}
+  {Qy X₀ Inp Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof]
+  {Ar : NARG.QROM.Argument m k e Qy X₀ Inp Proof Pf Coins}
+  {dec : ∀ h, DecidablePred (Ar.verifier.Accepted h)}
   {Stmt Wit Rq Frg : Type} {rel : Stmt → Wit → Prop}
   {enc : MURequest (SignOracle.none B.core) n ⊕ Rq → ProofQuery Stmt Wit}
   [DecidableEq X₀] [Fintype Stmt] [DecidableEq Stmt] [Inhabited Stmt]
   [Fintype Rq] [DecidableEq Rq] [Inhabited Rq]
-  [DecidableRel rel] [Inhabited M.NIProof] {dummyS : Stmt}
+  [DecidableRel rel] [Inhabited Pf] {dummyS : Stmt}
 
-omit [Fintype R] [DecidableEq R] [Nonempty R] in
 /-- **The logged requests of the key-free extraction run through the relay at the base
 component** (`simProb_seAlgKF_asks` with `asksIn_kfRelaySide_signed`): for an adversary with
 the key-free relay in side-read mode `kfRelaySide ω` absorbed at the base component `ω`, its
@@ -529,67 +517,67 @@ output's first part kept, and a test `p` that
 the blank and idle requests, the dummies `dummyR` and the corruptions fail, an event `Ev` of
 the simulation-extraction run of `seAlgKF` has at most the probability of `Ev` with every
 logged request satisfying `p` a signed request (`KFSignedAsk`). -/
-theorem simProb_seAlgKF_kfSigned (hb : M.FormatBounds Qs b b)
-    (stmtProg : RingStmt B → OracleProg (Bits (queryBits k kN kS L)) Y₁ X₀) (qS : ℕ)
+theorem simProb_seAlgKF_kfSigned
+    (stmtProg : RingStmt B → OracleProg (Bits m) Y₁ X₀) (qS : ℕ)
     (hS : ∀ x, (stmtProg x).QueriesLE qS) (check : RingStmt B → Bool)
-    (input : RingStmt B → RingWit B → Option Wit₀) {adm : KeyRing B.PK N → Prop}
+    (input : RingStmt B → RingWit B → Option Inp) {adm : KeyRing B.PK N → Prop}
     [DecidablePred adm]
     [Fintype
-      (Req B (Ring.spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) adm n)]
+      (Req B (Ar.splitRingProofSystem sp dec stmtProg qS hS check input) adm n)]
     [DecidableEq
-      (Req B (Ring.spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) adm n)]
+      (Req B (Ar.splitRingProofSystem sp dec stmtProg qS hS check input) adm n)]
     [Fintype
-      (Resp B (Ring.spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) adm)]
+      (Resp B (Ar.splitRingProofSystem sp dec stmtProg qS hS check input) adm)]
     [DecidableEq
-      (Resp B (Ring.spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) adm)]
+      (Resp B (Ar.splitRingProofSystem sp dec stmtProg qS hS check input) adm)]
     [Inhabited
-      (Req B (Ring.spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) adm n)]
+      (Req B (Ar.splitRingProofSystem sp dec stmtProg qS hS check input) adm n)]
     {SC Pb : Type} (pks : Fin n → B.PK)
     {ksign : B.PK → KeyRing B.PK N → ℕ → B.Msg → SC →
-      OracleProg (Bits (queryBits k kN kS L)) Y
-        (Option (B.Pub × B.BSig × List (Assignment (Bits (queryBits k kN kS L)) Y)))}
-    (F : KFSignFactors sp Pb ksign) (stmtPω : (Bits (queryBits k kN kS L) → Y₁) → RingStmt B → X₀)
+      OracleProg (Bits m) Y
+        (Option (B.Pub × B.BSig × List (Assignment (Bits m) Y)))}
+    (F : KFSignFactors sp Pb ksign) (stmtPω : (Bits m → Y₁) → RingStmt B → X₀)
     [Inhabited B.Pub] (S : KFStmt stmtPω)
     (toR : X₀ →
-      Req B (Ring.spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) adm n × ℕ →
+      Req B (Ar.splitRingProofSystem sp dec stmtProg qS hS check input) adm n × ℕ →
       B.BSig → Rq)
     (dummyR :
-      Req B (Ring.spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) adm n × ℕ →
+      Req B (Ar.splitRingProofSystem sp dec stmtProg qS hS check input) adm n × ℕ →
       Rq)
     {Q : ℕ} (sc : Fin Q → SC)
-    (idle : MURequest (SignOracle.none B.core) n ⊕ Rq) (ω : Bits (queryBits k kN kS L) → Y₁)
-    {SC' : Type} [Fintype SC'] [DecidableEq SC'] (prf : Frg → Option M.NIProof)
+    (idle : MURequest (SignOracle.none B.core) n ⊕ Rq) (ω : Bits m → Y₁)
+    {SC' : Type} [Fintype SC'] [DecidableEq SC'] (prf : Frg → Option Pf)
     (keys : Fin n → B.KeyCoins)
-    {shA₀ : AlgShape (Bits (queryBits k kN kS L)) Y (Req B (Ring.spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) adm n) (Resp B (Ring.spbcsSplitProofSystem sp M Λ E hb honest stmtProg qS hS check input) adm)} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
-    (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e)
-      (Stmt × (MURequest (SignOracle.none B.core) n ⊕ Rq)) (M.Response b) SC')
+    {shA₀ : AlgShape (Bits m) Y (Req B (Ar.splitRingProofSystem sp dec stmtProg qS hS check input) adm n) (Resp B (Ar.splitRingProofSystem sp dec stmtProg qS hS check input) adm)} (A₀ : AdaptiveIAlg shA₀ (Frg × X₀))
+    (Psim : NARG.Simulator (Bits m) (XOut k e)
+      (Stmt × (MURequest (SignOracle.none B.core) n ⊕ Rq)) (Option Proof) SC')
     (kq : ℕ)
-    (Ev : SPBCS.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
-      (((A₀.absorbAssign (Resp' := MUResponse B.core ⊕ M.Response b)
+    (Ev : NARG.QROM.Reg (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+      (((A₀.absorbAssign (Resp' := MUResponse B.core ⊕ Option Proof)
         (kfRelaySide sp B pks F S toR dummyR sc ω idle) Q).restrictAt sp ω).mapOut Prod.fst))
-      Psim Q → DB (Bits (queryBits k kN kS L)) (Out k e) → Prop)
+      Psim Q → DB (Bits m) (Out k e) → Prop)
     (p : MURequest (SignOracle.none B.core) n ⊕ Rq → Bool) (hpd : p default = false)
     (hpi : p idle = false) (hpdum : ∀ r, p (.inr (dummyR r)) = false)
     (hpc : ∀ i, p (.inl (.corrupt i)) = false) :
     simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
-          (((A₀.absorbAssign (Resp' := MUResponse B.core ⊕ M.Response b)
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+          (((A₀.absorbAssign (Resp' := MUResponse B.core ⊕ Option Proof)
             (kfRelaySide sp B pks F S toR dummyR sc ω idle) Q).restrictAt
             sp ω).mapOut Prod.fst)) Psim Q kq)
         Ev ≤
       simProb (outEquiv k e)
-        (extAdv Qs (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
-          (((A₀.absorbAssign (Resp' := MUResponse B.core ⊕ M.Response b)
+        (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := enc) (dummyS := dummyS) prf keys Q
+          (((A₀.absorbAssign (Resp' := MUResponse B.core ⊕ Option Proof)
             (kfRelaySide sp B pks F S toR dummyR sc ω idle) Q).restrictAt
             sp ω).mapOut Prod.fst)) Psim Q kq)
         fun c D => Ev c D ∧
-          ∀ r' ∈ Quantum.requests (SPBCS.advWorkspace (seAlgKF (rel := rel) (enc := enc)
+          ∀ r' ∈ Quantum.requests (NARG.QROM.advWorkspace (seAlgKF (rel := rel) (enc := enc)
             (dummyS := dummyS) prf keys Q
-            (((A₀.absorbAssign (Resp' := MUResponse B.core ⊕ M.Response b)
+            (((A₀.absorbAssign (Resp' := MUResponse B.core ⊕ Option Proof)
             (kfRelaySide sp B pks F S toR dummyR sc ω idle) Q).restrictAt
               sp ω).mapOut Prod.fst)).toTPKindAlg Psim Q c).1.1.logs, p r' = true →
             KFSignedAsk sp B pks F stmtPω toR sc ω r' := by
-  have hP : ∀ T c r, MultiRelay.AsksIn (MUResponse B.core ⊕ M.Response b)
+  have hP : ∀ T c r, MultiRelay.AsksIn (MUResponse B.core ⊕ Option Proof)
       (elimSide (kfRelaySide sp B pks F S toR dummyR sc ω idle).side
         ((kfRelaySide sp B pks F S toR dummyR sc ω idle).prog T c r))
       fun r' => p r' = true → KFSignedAsk sp B pks F stmtPω toR sc ω r' := by
@@ -600,7 +588,7 @@ theorem simProb_seAlgKF_kfSigned (hb : M.FormatBounds Qs b b)
     · subst h'
       rcases r <;> simp [reqOf, hpc, hpdum] at hp
     · exact ⟨T, c, r, h'⟩
-  have h1 := simProb_seAlgKF_asks (Qs := Qs) (rel := rel) (enc := enc) (dummyS := dummyS)
+  have h1 := simProb_seAlgKF_asks (Ar := Ar) (rel := rel) (enc := enc) (dummyS := dummyS)
     (prf := prf) (keys := keys) (Q := Q) (A₀ := A₀)
     (G := kfRelaySide sp B pks F S toR dummyR sc ω idle)
     (sp := sp) (ω := ω) (Psim := Psim) (kq := kq) (Ev := Ev)

@@ -355,6 +355,82 @@ TEST(GordieHoweBatchMerge, RowsHoldAndChallengePoints) {
   }
 }
 
+// The selector-free claim (MaskedFieldSkip::selector_free) reaches a merged
+// batch's skip, which reduce builds per proof from gamma: under the flag
+// the prover's messages are the same and the verifier's terminal check row
+// is the prefixed row divided by one scalar that is not one (the product of
+// the rounds' eq factors), term for term; the other rows are the same.
+// Both rows hold on the honest witness. The flag is in the kernel's
+// description. A batch of one relation behaves the same way.
+TEST(GordieHoweBatchMerge, SelectorFreeReachesTheMergedSkip) {
+  const HF &f = env().hf;
+  constexpr size_t n = 37;
+  const Lanes ln(n);
+  for (unsigned w : {1u, 16u})
+    for (bool linear : {false, true})
+      for (const auto &kinds : std::vector<std::vector<std::string>>{
+               {"chi"}, {"chi", "and-xor"}, {"chi", "xor", "and-xor"}}) {
+        SCOPED_TRACE("width " + std::to_string(w) + " parts " +
+                     std::to_string(kinds.size()) +
+                     (linear ? " linear terminal" : ""));
+        using Kernel = BatchKernel<HF, SHA384>;
+        const Kernel off(f, merged_of(kinds, n, w), w, false, linear);
+        Kernel on(f, merged_of(kinds, n, w), w, false, linear);
+        on.set_selector_free(true);
+        EXPECT_FALSE(off.selector_free());
+        EXPECT_TRUE(on.selector_free());
+        EXPECT_EQ(on.relations(), kinds.size());
+        std::vector<uint8_t> d_off, d_on;
+        off.describe(d_off);
+        on.describe(d_on);
+        EXPECT_NE(d_off, d_on);
+        const Vec words = part_words(kinds, ln, f);
+        std::vector<HElt> pads(off.pads());
+        SecureRandomEngine rng;
+        off.fill_pads(pads.data(), rng);
+        // The prover's messages under either flag.
+        std::vector<HElt> msgs, msgs_on;
+        {
+          auto tp = transcript("selector-free-merged");
+          (void)off.reduce(tp, msgs, words.size(), &words, pads.data(), {});
+          auto tq = transcript("selector-free-merged");
+          (void)on.reduce(tq, msgs_on, words.size(), &words, pads.data(), {});
+        }
+        EXPECT_EQ(msgs, msgs_on);
+        auto t0 = transcript("selector-free-merged");
+        auto t1 = transcript("selector-free-merged");
+        const auto r0 =
+            off.reduce(t0, msgs, words.size(), nullptr, nullptr, {});
+        const auto r1 = on.reduce(t1, msgs, words.size(), nullptr, nullptr, {});
+        ASSERT_EQ(r0.b.size(), r1.b.size());
+        ASSERT_EQ(r0.a.size(), r1.a.size());
+        ASSERT_FALSE(r1.b[0] == f.zero());
+        // The scalar: the terminal rows' right-hand sides' ratio.
+        const HElt c = f.mulf(r0.b[0], f.invertf(r1.b[0]));
+        EXPECT_FALSE(c == f.one());
+        EXPECT_FALSE(c == f.zero());
+        for (size_t i = 0; i < r0.a.size(); ++i) {
+          ASSERT_EQ(r0.a[i].c, r1.a[i].c);
+          ASSERT_EQ(r0.a[i].w, r1.a[i].w);
+          if (r0.a[i].c == 0)
+            EXPECT_TRUE(r0.a[i].k == f.mulf(c, r1.a[i].k)) << "term " << i;
+          else
+            EXPECT_TRUE(r0.a[i].k == r1.a[i].k) << "term " << i;
+        }
+        for (size_t r = 1; r < r0.b.size(); ++r)
+          EXPECT_TRUE(r0.b[r] == r1.b[r]) << "row " << r;
+        // The terminal rows on the honest words and pads.
+        Vec wit = words;
+        wit.insert(wit.end(), pads.begin(), pads.end());
+        for (const auto *rows : {&r0, &r1}) {
+          HElt lhs = f.zero();
+          for (const auto &t : rows->a)
+            if (t.c == 0) f.add(lhs, f.mulf(t.k, wit[t.w]));
+          EXPECT_TRUE(lhs == rows->b[0]);
+        }
+      }
+}
+
 // ----------------------------------------------------- the system level --
 
 // Tables X, Y, Z (random) and C, S, P, and the relations chi (X, Y, C),

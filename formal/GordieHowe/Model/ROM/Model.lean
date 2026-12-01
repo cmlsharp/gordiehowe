@@ -192,6 +192,27 @@ def queryAt (i : ℕ) : A := 𝒜.next ((𝒜.queries h i).map h)
 
 theorem queries_succ (i : ℕ) : 𝒜.queries h (i + 1) = 𝒜.queries h i ++ [𝒜.queryAt h i] := rfl
 
+/-- **The first `i` queries are a prefix of the first `j`** for `i ≤ j`. -/
+theorem queries_prefix {i j : ℕ} (hij : i ≤ j) : 𝒜.queries h i <+: 𝒜.queries h j := by
+  induction j, hij using Nat.le_induction with
+  | base => exact List.prefix_refl _
+  | succ j _ ih => exact ih.trans (by rw [queries_succ]; exact List.prefix_append _ _)
+
+/-- **The answers before step `i` are a prefix of the answers before step `j`.** -/
+theorem take_map_queries {i j : ℕ} (hij : i ≤ j) :
+    ((𝒜.queries h j).map h).take i = (𝒜.queries h i).map h := by
+  obtain ⟨l, hl⟩ := 𝒜.queries_prefix h hij
+  rw [← hl, List.map_append, List.take_left' (by simp)]
+
+/-- **The answer at an earlier step**: entry `i` of the answers before step `j > i` is the answer
+to query `i`. -/
+theorem getElem?_map_queries {i j : ℕ} (hij : i < j) :
+    ((𝒜.queries h j).map h)[i]? = some (h (𝒜.queryAt h i)) := by
+  obtain ⟨l, hl⟩ := 𝒜.queries_prefix h (Nat.succ_le_of_lt hij)
+  rw [← hl, queries_succ, List.map_append, List.map_append, List.append_assoc,
+    List.getElem?_append_right (by simp)]
+  simp
+
 /-- **The output of `𝒜` against `h`**: `out` of the answers to its `t` queries. -/
 def output : C := 𝒜.out ((𝒜.queries h t).map h)
 
@@ -248,32 +269,39 @@ theorem resample_involutive : Function.Involutive (𝒜.resample j) := by
     simp only [resample, hq, ite_false, hq', hs, Function.update_idem, Function.update_eq_self,
       Function.update_self]
 
-/-- **One step moves the log into `R`** with probability at most the average over oracles `h` of
-a weight `w h` that bounds the flip of the log by the step's query whenever that query is fresh
-and the log is not in `R`: a query already in the log adds nothing, and the answer to a fresh
-query is uniform and independent of the run so far (`resample`). -/
-theorem prob_step_le_avg [Fintype A] [Fintype B] [Nonempty B] {R : Set (DB A B)}
-    (w : (A → B) → ℝ≥0∞)
-    (hw : ∀ h, 𝒜.queryAt h j ∉ 𝒜.queries h j → 𝒜.log h j ∉ R →
+/-- **One step moves the log into `R` at an unguarded fresh query** with probability at most the
+average over oracles `h` of a weight `w h` that bounds the flip of the log by the step's query
+whenever that query is fresh, the guard `G` fails on the answers before the step, and the log is
+not in `R`: a query already in the log adds nothing, and the answer to a fresh query is uniform
+and independent of the run so far, the guard included (`resample`). -/
+theorem prob_step_le_avg_unguarded [Fintype A] [Fintype B] [Nonempty B] {R : Set (DB A B)}
+    (G : List B → Prop) (w : (A → B) → ℝ≥0∞)
+    (hw : ∀ h, 𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G ((𝒜.queries h j).map h) → 𝒜.log h j ∉ R →
       Pr[y ← B : (𝒜.log h j).extend (𝒜.queryAt h j) y ∈ R] ≤ w h) :
-    Pr[h ← (A → B) : 𝒜.log h j ∉ R ∧ 𝒜.log h (j + 1) ∈ R] ≤
+    Pr[h ← (A → B) : 𝒜.log h j ∉ R ∧ 𝒜.log h (j + 1) ∈ R ∧
+        (𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G ((𝒜.queries h j).map h))] ≤
       (∑ h, w h) / Fintype.card (A → B) := by
   classical
-  set F : (A → B) → Prop := fun h => 𝒜.log h j ∉ R ∧ 𝒜.log h (j + 1) ∈ R
-  set G : (A → B) × B → Prop := fun p =>
-    𝒜.queryAt p.1 j ∉ 𝒜.queries p.1 j ∧ 𝒜.log p.1 j ∉ R ∧
+  set F : (A → B) → Prop := fun h => 𝒜.log h j ∉ R ∧ 𝒜.log h (j + 1) ∈ R ∧
+    (𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G ((𝒜.queries h j).map h))
+  set G' : (A → B) × B → Prop := fun p =>
+    𝒜.queryAt p.1 j ∉ 𝒜.queries p.1 j ∧ ¬ G ((𝒜.queries p.1 j).map p.1) ∧ 𝒜.log p.1 j ∉ R ∧
       (𝒜.log p.1 j).extend (𝒜.queryAt p.1 j) p.2 ∈ R
-  have hFG : ∀ p, F (𝒜.resample j p).1 → G p := by
+  have hFG : ∀ p, F (𝒜.resample j p).1 → G' p := by
     rintro ⟨h, y⟩ hF
     by_cases hq : 𝒜.queryAt h j ∈ 𝒜.queries h j
     · simp only [resample, hq, ite_true, F] at hF
       have h1 : 𝒜.log h (j + 1) = 𝒜.log h j := logOf_append_of_mem hq
-      exact absurd (h1 ▸ hF.2) hF.1
+      exact absurd (h1 ▸ hF.2.1) hF.1
     · simp only [resample, hq, ite_false, F] at hF
       have hs : 𝒜.queries (Function.update h (𝒜.queryAt h j) y) j = 𝒜.queries h j :=
         queries_update y hq
       have hq' : 𝒜.queryAt (Function.update h (𝒜.queryAt h j) y) j = 𝒜.queryAt h j :=
         queryAt_update y hq
+      have hmap : (𝒜.queries h j).map (Function.update h (𝒜.queryAt h j) y) =
+          (𝒜.queries h j).map h :=
+        List.map_congr_left fun x hx =>
+          Function.update_of_ne (fun (e : x = 𝒜.queryAt h j) => hq (e ▸ hx)) _ _
       have e1 : 𝒜.log (Function.update h (𝒜.queryAt h j) y) j = 𝒜.log h j := by
         change logOf _ (𝒜.queries _ j) = logOf h (𝒜.queries h j)
         rw [hs, logOf_update hq]
@@ -281,21 +309,68 @@ theorem prob_step_le_avg [Fintype A] [Fintype B] [Nonempty B] {R : Set (DB A B)}
           (𝒜.log h j).extend (𝒜.queryAt h j) y := by
         change logOf _ (𝒜.queries _ j ++ [𝒜.queryAt _ j]) = (logOf h (𝒜.queries h j)).extend _ y
         rw [hs, hq', logOf_append, logOf_update hq, Function.update_self]
-      rw [e1, e2] at hF
-      exact ⟨hq, hF.1, hF.2⟩
-  have hstep : ∀ h, Pr[y ← B : G (h, y)] ≤ w h := by
+      rw [e1, e2, hs, hq', hmap] at hF
+      exact ⟨hq, hF.2.2 hq, hF.1, hF.2.1⟩
+  have hstep : ∀ h, Pr[y ← B : G' (h, y)] ≤ w h := by
     intro h
-    by_cases hG : 𝒜.queryAt h j ∉ 𝒜.queries h j ∧ 𝒜.log h j ∉ R
-    · exact (QROM.probUniform_mono fun y hy => hy.2.2).trans (hw h hG.1 hG.2)
-    · exact le_of_eq_of_le (probUniform_eq_zero fun y hy => hG ⟨hy.1, hy.2.1⟩) zero_le
+    by_cases hG : 𝒜.queryAt h j ∉ 𝒜.queries h j ∧ ¬ G ((𝒜.queries h j).map h) ∧ 𝒜.log h j ∉ R
+    · exact (QROM.probUniform_mono fun y hy => hy.2.2.2).trans (hw h hG.1 hG.2.1 hG.2.2)
+    · exact le_of_eq_of_le (probUniform_eq_zero fun y hy => hG ⟨hy.1, hy.2.1, hy.2.2.1⟩) zero_le
   let e : (A → B) × B ≃ (A → B) × B := (resample_involutive 𝒜 j).toPerm _
   calc Pr[h ← (A → B) : F h]
       = Pr[p ← (A → B) × B : F p.1] := (QROM.probUniform_prod_fst F).symm
     _ = Pr[p ← (A → B) × B : F (e p).1] := (QROM.probUniform_equiv e fun p => F p.1).symm
-    _ ≤ Pr[p ← (A → B) × B : G p] := QROM.probUniform_mono hFG
-    _ = Pr[p ← B × (A → B) : G (Equiv.prodComm B (A → B) p)] :=
-        (QROM.probUniform_equiv (Equiv.prodComm B (A → B)) G).symm
+    _ ≤ Pr[p ← (A → B) × B : G' p] := QROM.probUniform_mono hFG
+    _ = Pr[p ← B × (A → B) : G' (Equiv.prodComm B (A → B) p)] :=
+        (QROM.probUniform_equiv (Equiv.prodComm B (A → B)) G').symm
     _ ≤ _ := QROM.probUniform_prod_le_avg _ w fun h => hstep h
+
+/-- **One step moves the log into `R`** with probability at most the average over oracles `h` of
+a weight `w h` that bounds the flip of the log by the step's query whenever that query is fresh
+and the log is not in `R` (`prob_step_le_avg_unguarded` at the guard that never holds). -/
+theorem prob_step_le_avg [Fintype A] [Fintype B] [Nonempty B] {R : Set (DB A B)}
+    (w : (A → B) → ℝ≥0∞)
+    (hw : ∀ h, 𝒜.queryAt h j ∉ 𝒜.queries h j → 𝒜.log h j ∉ R →
+      Pr[y ← B : (𝒜.log h j).extend (𝒜.queryAt h j) y ∈ R] ≤ w h) :
+    Pr[h ← (A → B) : 𝒜.log h j ∉ R ∧ 𝒜.log h (j + 1) ∈ R] ≤
+      (∑ h, w h) / Fintype.card (A → B) :=
+  (QROM.probUniform_mono fun _ hh => ⟨hh.1, hh.2, fun _ hG => hG⟩).trans
+    (𝒜.prob_step_le_avg_unguarded j (fun _ => False) w fun h hq _ hD => hw h hq hD)
+
+/-- **A property of the answer to a fresh query** has probability at most `β` when, for every
+oracle at which the query is fresh, its probability at a uniform answer is at most `β`, and the
+property reads the oracle only away from the step's query (`hP`): the answer to a fresh query is
+uniform and independent of the run so far (`resample`). -/
+theorem prob_fresh_le [Fintype A] [Fintype B] [Nonempty B] (Pj : (A → B) → B → Prop)
+    (hP : ∀ h y, 𝒜.queryAt h j ∉ 𝒜.queries h j →
+      Pj (Function.update h (𝒜.queryAt h j) y) = Pj h)
+    {β : ℝ≥0∞} (hβ : ∀ h, 𝒜.queryAt h j ∉ 𝒜.queries h j → Pr[y ← B : Pj h y] ≤ β) :
+    Pr[h ← (A → B) : 𝒜.queryAt h j ∉ 𝒜.queries h j ∧ Pj h (h (𝒜.queryAt h j))] ≤ β := by
+  classical
+  set F : (A → B) → Prop := fun h => 𝒜.queryAt h j ∉ 𝒜.queries h j ∧ Pj h (h (𝒜.queryAt h j))
+  set G' : (A → B) × B → Prop := fun p => 𝒜.queryAt p.1 j ∉ 𝒜.queries p.1 j ∧ Pj p.1 p.2
+  have hFG : ∀ p, F (𝒜.resample j p).1 → G' p := by
+    rintro ⟨h, y⟩ hF
+    by_cases hq : 𝒜.queryAt h j ∈ 𝒜.queries h j
+    · simp only [resample, hq, ite_true, F, not_true_eq_false, false_and] at hF
+    · simp only [resample, hq, ite_false, F] at hF
+      rw [queries_update y hq, queryAt_update y hq, hP h y hq, Function.update_self] at hF
+      exact ⟨hq, hF.2⟩
+  have hstep : ∀ h, Pr[y ← B : G' (h, y)] ≤ β := by
+    intro h
+    by_cases hq : 𝒜.queryAt h j ∉ 𝒜.queries h j
+    · exact (QROM.probUniform_mono fun y hy => hy.2).trans (hβ h hq)
+    · exact le_of_eq_of_le (probUniform_eq_zero fun y hy => hq hy.1) zero_le
+  let e : (A → B) × B ≃ (A → B) × B := (resample_involutive 𝒜 j).toPerm _
+  calc Pr[h ← (A → B) : F h]
+      = Pr[p ← (A → B) × B : F p.1] := (QROM.probUniform_prod_fst F).symm
+    _ = Pr[p ← (A → B) × B : F (e p).1] := (QROM.probUniform_equiv e fun p => F p.1).symm
+    _ ≤ Pr[p ← (A → B) × B : G' p] := QROM.probUniform_mono hFG
+    _ = Pr[p ← B × (A → B) : G' (Equiv.prodComm B (A → B) p)] :=
+        (QROM.probUniform_equiv (Equiv.prodComm B (A → B)) G').symm
+    _ ≤ (∑ _h : A → B, β) / Fintype.card (A → B) :=
+        QROM.probUniform_prod_le_avg _ (fun _ => β) fun h => hstep h
+    _ = β := QROM.sum_const_div_card β
 
 /-- A fresh query at a log of size below `t` outside `R` moves it into `R` with probability at
 most `flip(R̄ → R, t)`. -/
@@ -321,41 +396,72 @@ theorem exists_step_of {P : ℕ → Prop} (h0 : ¬ P 0) :
       exact ⟨j, by omega, h⟩
     · exact ⟨n, by omega, hP, hn⟩
 
+/-- **The weighted union bound with a guard**: for a property `R` that the empty database does not
+have, if the flip of the log at each step `j < t` by a fresh query at which the guard `G j` fails
+on the answers before the step is at most `w j h`, the log of a `t`-query algorithm lies in `R`
+while no fresh query is made at a guarded step with probability at most the average over oracles
+of `∑ j, w j h` (`prob_step_le_avg_unguarded` at each step, summed). -/
+theorem prob_log_mem_unguarded_le_avg [Fintype A] [Fintype B] [Nonempty B] {R : Set (DB A B)}
+    (hR : (∅ : DB A B) ∉ R) (G : ℕ → List B → Prop) (w : ℕ → (A → B) → ℝ≥0∞)
+    (hw : ∀ j < t, ∀ h, 𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G j ((𝒜.queries h j).map h) →
+      𝒜.log h j ∉ R → Pr[y ← B : (𝒜.log h j).extend (𝒜.queryAt h j) y ∈ R] ≤ w j h) :
+    Pr[h ← (A → B) : 𝒜.log h t ∈ R ∧
+        ∀ j < t, 𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G j ((𝒜.queries h j).map h)] ≤
+      (∑ h, ∑ j : Fin t, w j h) / Fintype.card (A → B) := by
+  calc Pr[h ← (A → B) : 𝒜.log h t ∈ R ∧
+        ∀ j < t, 𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G j ((𝒜.queries h j).map h)]
+      ≤ Pr[h ← (A → B) : ∃ j : Fin t, 𝒜.log h j ∉ R ∧ 𝒜.log h (j + 1) ∈ R ∧
+          (𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G j ((𝒜.queries h j).map h))] :=
+        QROM.probUniform_mono fun h hh => by
+          obtain ⟨j, hj, h1, h2⟩ := exists_step_of (P := fun i => 𝒜.log h i ∈ R)
+            (by rw [log_zero]; exact hR) hh.1
+          exact ⟨⟨j, hj⟩, h1, h2, hh.2 j hj⟩
+    _ ≤ ∑ j : Fin t, Pr[h ← (A → B) : 𝒜.log h j ∉ R ∧ 𝒜.log h (j + 1) ∈ R ∧
+          (𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G j ((𝒜.queries h j).map h))] :=
+        probUniform_exists_le _
+    _ ≤ ∑ j : Fin t, (∑ h, w j h) / Fintype.card (A → B) :=
+        Finset.sum_le_sum fun j _ => 𝒜.prob_step_le_avg_unguarded j (G j) (w j) (hw j j.2)
+    _ = _ := by
+        simp only [ENNReal.div_eq_inv_mul, ← Finset.mul_sum]
+        rw [Finset.sum_comm]
+
 /-- **The weighted union bound**: for a property `R` that the empty database does not have, if
 the flip of the log at each step `j < t` by a fresh query is at most `w j h`, the log of a
 `t`-query algorithm lies in `R` with probability at most the average over oracles of
-`∑ j, w j h` (`prob_step_le_avg` at each step, summed). -/
+`∑ j, w j h` (`prob_log_mem_unguarded_le_avg` at the guard that never holds). -/
 theorem prob_log_mem_le_avg [Fintype A] [Fintype B] [Nonempty B] {R : Set (DB A B)}
     (hR : (∅ : DB A B) ∉ R) (w : ℕ → (A → B) → ℝ≥0∞)
     (hw : ∀ j < t, ∀ h, 𝒜.queryAt h j ∉ 𝒜.queries h j → 𝒜.log h j ∉ R →
       Pr[y ← B : (𝒜.log h j).extend (𝒜.queryAt h j) y ∈ R] ≤ w j h) :
     Pr[h ← (A → B) : 𝒜.log h t ∈ R] ≤
-      (∑ h, ∑ j : Fin t, w j h) / Fintype.card (A → B) := by
-  calc Pr[h ← (A → B) : 𝒜.log h t ∈ R]
-      ≤ Pr[h ← (A → B) : ∃ j : Fin t, 𝒜.log h j ∉ R ∧ 𝒜.log h (j + 1) ∈ R] :=
-        QROM.probUniform_mono fun h hh => by
-          obtain ⟨j, hj, h1, h2⟩ := exists_step_of (P := fun i => 𝒜.log h i ∈ R)
-            (by rw [log_zero]; exact hR) hh
-          exact ⟨⟨j, hj⟩, h1, h2⟩
-    _ ≤ ∑ j : Fin t, Pr[h ← (A → B) : 𝒜.log h j ∉ R ∧ 𝒜.log h (j + 1) ∈ R] :=
-        probUniform_exists_le _
-    _ ≤ ∑ j : Fin t, (∑ h, w j h) / Fintype.card (A → B) :=
-        Finset.sum_le_sum fun j _ => 𝒜.prob_step_le_avg j (w j) (hw j j.2)
-    _ = _ := by
-        simp only [ENNReal.div_eq_inv_mul, ← Finset.mul_sum]
-        rw [Finset.sum_comm]
+      (∑ h, ∑ j : Fin t, w j h) / Fintype.card (A → B) :=
+  (QROM.probUniform_mono fun _ hh => ⟨hh, fun _ _ _ hG => hG⟩).trans
+    (𝒜.prob_log_mem_unguarded_le_avg hR (fun _ _ => False) w fun j hj h hq _ hD => hw j hj h hq hD)
+
+/-- **The weighted union bound with a guard at a bound per oracle**: `Pr[log ∈ R` while no fresh
+query is made at a guarded step`] ≤ β` when the weights of every oracle sum to at most `β`. -/
+theorem prob_log_mem_unguarded_le [Fintype A] [Fintype B] [Nonempty B] {R : Set (DB A B)}
+    (hR : (∅ : DB A B) ∉ R) (G : ℕ → List B → Prop) (w : ℕ → (A → B) → ℝ≥0∞)
+    (hw : ∀ j < t, ∀ h, 𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G j ((𝒜.queries h j).map h) →
+      𝒜.log h j ∉ R → Pr[y ← B : (𝒜.log h j).extend (𝒜.queryAt h j) y ∈ R] ≤ w j h)
+    {β : ℝ≥0∞} (hβ : ∀ h, ∑ j : Fin t, w j h ≤ β) :
+    Pr[h ← (A → B) : 𝒜.log h t ∈ R ∧
+      ∀ j < t, 𝒜.queryAt h j ∉ 𝒜.queries h j → ¬ G j ((𝒜.queries h j).map h)] ≤ β :=
+  (𝒜.prob_log_mem_unguarded_le_avg hR G w hw).trans <|
+    (ENNReal.div_le_div_right (Finset.sum_le_sum fun h _ => hβ h) _).trans_eq
+      (QROM.sum_const_div_card β)
 
 /-- **The weighted union bound at a bound per oracle**: `Pr[log ∈ R] ≤ β` when the weights of
-every oracle sum to at most `β`. -/
+every oracle sum to at most `β` (`prob_log_mem_unguarded_le` at the guard that never holds). -/
 theorem prob_log_mem_le_of_weight [Fintype A] [Fintype B] [Nonempty B] {R : Set (DB A B)}
     (hR : (∅ : DB A B) ∉ R) (w : ℕ → (A → B) → ℝ≥0∞)
     (hw : ∀ j < t, ∀ h, 𝒜.queryAt h j ∉ 𝒜.queries h j → 𝒜.log h j ∉ R →
       Pr[y ← B : (𝒜.log h j).extend (𝒜.queryAt h j) y ∈ R] ≤ w j h)
     {β : ℝ≥0∞} (hβ : ∀ h, ∑ j : Fin t, w j h ≤ β) :
     Pr[h ← (A → B) : 𝒜.log h t ∈ R] ≤ β :=
-  (𝒜.prob_log_mem_le_avg hR w hw).trans <|
-    (ENNReal.div_le_div_right (Finset.sum_le_sum fun h _ => hβ h) _).trans_eq
-      (QROM.sum_const_div_card β)
+  (QROM.probUniform_mono fun _ hh => ⟨hh, fun _ _ _ hG => hG⟩).trans
+    (𝒜.prob_log_mem_unguarded_le hR (fun _ _ => False) w
+      (fun j hj h hq _ hD => hw j hj h hq hD) hβ)
 
 /-- **The classical measured-database bound**: for a property `R` that the empty database does
 not have, the log of a `t`-query algorithm lies in `R` with probability at most
@@ -422,8 +528,10 @@ variable {A B C : Type*} {t : ℕ}
 Proposition 8.11, p. 42), and outputs `𝒜`'s output.
 
 Running time: that of `𝒜`, then the `kq` queries of `X`, each input computed by `X` from `𝒜`'s
-output and the earlier answers; polynomial when `𝒜` and `X` are. This running time is argued here,
-not proved in Lean. -/
+output and the earlier answers. `𝒜`'s output function is evaluated on its first `t` answers at
+each of the `kq` queries of `X` and once more for the output, `kq + 1` evaluations; polynomial
+when `𝒜` and `X` are. The bound `t + kq` is the result type's. The local computation is argued
+here, not proved in Lean. -/
 def append (𝒜 : Alg A B C t) (X : Expansion A B C) (kq : ℕ) : Alg A B C (t + kq) where
   next ans := if ans.length < t then 𝒜.next ans else X.next (𝒜.out (ans.take t)) (ans.drop t)
   out ans := 𝒜.out (ans.take t)

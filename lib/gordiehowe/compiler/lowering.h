@@ -72,6 +72,24 @@ class Lowering {
     d.g_->nodes.at(p.id).zero_pad = true;
     return p;
   }
+  // A zero pad of an integer message (Node::msg_range): the late value it
+  // masks is sent in the clear as an integer below RANGE, in two bytes,
+  // which the verifier's reader refuses at RANGE or above. The MAC's
+  // modular tail declares one, for its quotients (mac.h).
+  template <class Sys, class F>
+  static Ref<F, AnyType, Committed> range_message_pad(Sys &s, Domain<F> &d,
+                                                      Type space, size_t n,
+                                                      uint32_t range) {
+    if constexpr (F::kCharacteristicTwo)
+      fail("an integer message in characteristic 2");
+    if (range < 1 || range > kMacTailMaxModulus)
+      fail("an integer message's range is between 1 and 2^16");
+    auto p = s.pad(d, space, n);
+    Node &nd = d.g_->nodes.at(p.id);
+    nd.zero_pad = true;
+    nd.msg_range = range;
+    return p;
+  }
   // A pad that masks no message (Node::key_pad): uniform prover
   // randomness, drawn with the other pads, that constraints and generators
   // read directly, named NM. Only the per-chunk MAC ablation declares one,
@@ -85,6 +103,16 @@ class Lowering {
     nd.key_pad = true;
     nd.name = std::move(nm);
     return p;
+  }
+  // The link in the exponent (mac.h's link): its odd domain's spec, and
+  // its binary domain's circuit.
+  template <class F>
+  static void link_spec(Domain<F> &d, std::shared_ptr<const LinkSpec<F>> l) {
+    d.link_ = std::move(l);
+  }
+  template <class F>
+  static void link_tree(Domain<F> &d, std::shared_ptr<const LinkTree<F>> t) {
+    d.link_tree_ = std::move(t);
   }
   template <class F, class T, class P>
   static MaskedBy masked_by(Ref<F, T, P> p) {

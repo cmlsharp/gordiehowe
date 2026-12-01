@@ -796,7 +796,7 @@ theorem expKraus_op_congr_rc {V R : Type} [Fintype V] [DecidableEq V] [Fintype R
   · rfl
 
 /-- **The overlaps of the rows of block `r` from two columns** under a Kraus map. -/
-noncomputable def rowGram {ι R L : Type*} [Fintype ι] [DecidableEq ι] [Fintype R] [DecidableEq L]
+def rowGram {ι R L : Type*} [Fintype ι] [DecidableEq ι] [Fintype R] [DecidableEq L]
     (ℓ : ι → Option L) (r : L) (K : KrausMap R ι ι) (c d : ι) : ℂ :=
   ∑ k', ∑ a ∈ Finset.univ.filter (fun a => ℓ a = some r), K.op k' a c * star (K.op k' a d)
 

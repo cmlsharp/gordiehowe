@@ -75,7 +75,7 @@ variable {p : Params} [nttOps : NTTRingOps]
 
 /-- **The ct₀ indicator of `c·t₀`**: `1` if `‖c·t₀‖∞ < γ₂` (FIPS 204 Algorithm 7 line 28), else
 `0`. -/
-noncomputable def ct0Indicator (γ₂ : ℕ) {k : ℕ} (c : Rq) (t0 : RqVec k) : ℝ :=
+def ct0Indicator (γ₂ : ℕ) {k : ℕ} (c : Rq) (t0 : RqVec k) : ℝ :=
   if ∀ x, |centeredCoeffs (c • t0) x| < γ₂ then 1 else 0
 
 /-- The ct₀ indicator is nonnegative. -/
@@ -656,7 +656,7 @@ section Layers
 attribute [local instance] concreteNTTRingOps
 
 /-- The grid of layer `0` (values of `‖t₀‖₂²`; the last is `256 k 4096²`). -/
-noncomputable def mldsa44Grid0 : ℕ → ℝ
+def mldsa44Grid0 : ℕ → ℝ
   | 0 => 5841155523
   | 1 => 5927054868
   | 2 => 5970004541
@@ -707,7 +707,7 @@ noncomputable def mldsa44LayerTerm0 : ℕ → ℝ
   | _ => 0
 
 /-- The grid of layer `1` (values of `‖t₀‖₂²`; the last is `256 k 4096²`). -/
-noncomputable def mldsa44Grid1 : ℕ → ℝ
+def mldsa44Grid1 : ℕ → ℝ
   | 0 => 8675833938
   | 1 => 17179869184
   | _ => 17179869184
@@ -730,7 +730,7 @@ noncomputable def mldsa44LayerTerm1 : ℕ → ℝ
   | _ => 0
 
 /-- The grid of layer `2` (values of `‖t₀‖₂²`; the last is `256 k 4096²`). -/
-noncomputable def mldsa44Grid2 : ℕ → ℝ
+def mldsa44Grid2 : ℕ → ℝ
   | 0 => 7215545057
   | 1 => 7344394076
   | 2 => 7602092114
@@ -740,7 +740,7 @@ noncomputable def mldsa44Grid2 : ℕ → ℝ
   | _ => 17179869184
 
 /-- The level bounds `U_i` of layer `2`. -/
-noncomputable def mldsa44Level2 : ℕ → ℝ
+def mldsa44Level2 : ℕ → ℝ
   | 0 => (1107433173 * 10 ^ 35)
   | 1 => (1261304599 * 10 ^ 35)
   | 2 => (1681700153 * 10 ^ 35)

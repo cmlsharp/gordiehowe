@@ -19,7 +19,7 @@ ring's profile constants): the membership table's transform root
 (`psi`), and the Ligero codes of domain A at the ROM parameters at two low-degree repetitions, one for
 `Falcon512.Native.ROMParams` (`GordieHowe.Falcon512.Ring.Native.Params.aNativeROMShape`) and one for `Falcon512.Ring.Native.ROMParams`
 (`GordieHowe.Falcon512.Ring.Native.Params.aRingROMShape`), with their line certificates (`GordieHowe.Falcon512.Ring.Native.Params.aNativeROMMaskTest`, `GordieHowe.Falcon512.Ring.Native.Params.aRingROMMaskTest`). The round bounds are the library's, at the certificates'
-fractions (`GordieHowe.RealizedProgram.FieldRoundsLe.of_ok`). The notes below
+fractions (`GordieHowe.RealizedProgram.FieldRoundsLeOf.of_ok`). The notes below
 record the C++'s range plan, phase layout, domain A and its packing tree, which the generated
 plan data carries (`GordieHoweCerts/Generated/Falcon512/Ring/Native/QROMParams/Plan.lean`,
 `GordieHoweCerts/Generated/Falcon512/Ring/Native/ROMParams/Plan.lean`). The system has one domain, `A`, and no MAC: the
@@ -131,7 +131,9 @@ abbrev aNativeROMExceptions : ℕ := 34023420758
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (5, 90, 2369)` at two
 low-degree repetitions. -/
 def aNativeROMShape : Ligero.Relative.Shape :=
-  ⟨aNativeROMRate, aNativeROMT, aNativeROMBlockEnc, aNativeROMReps, aNativeROMT⟩
+  { rate := aNativeROMRate, nreq := aNativeROMT, blockEnc := aNativeROMBlockEnc,
+    nrep := aNativeROMReps, r := aNativeROMT,
+    rule := .ligero }
 
 /-- The message length is `338`. -/
 theorem aNativeROMK_eq : aNativeROMK = 338 := rfl
@@ -185,7 +187,9 @@ abbrev aRingROMExceptions : ℕ := 51456804230
 /-- **The Ligero numbers of the tableau**: `(rate, t, block_enc) = (5, 89, 2105)` at two
 low-degree repetitions. -/
 def aRingROMShape : Ligero.Relative.Shape :=
-  ⟨aRingROMRate, aRingROMT, aRingROMBlockEnc, aRingROMReps, aRingROMT⟩
+  { rate := aRingROMRate, nreq := aRingROMT, blockEnc := aRingROMBlockEnc,
+    nrep := aRingROMReps, r := aRingROMT,
+    rule := .ligero }
 
 /-- The message length is `300`. -/
 theorem aRingROMK_eq : aRingROMK = 300 := rfl

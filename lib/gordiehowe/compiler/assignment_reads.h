@@ -70,6 +70,7 @@ class AssignmentReads {
         case ir::Value::kConstant:
         case ir::Value::kChallenge:
         case ir::Value::kMessage:
+        case ir::Value::kRangeMessage:
           break;
         default:
           throw std::runtime_error("assignment reads: unknown value kind");

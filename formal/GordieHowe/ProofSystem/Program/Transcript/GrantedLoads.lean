@@ -151,7 +151,7 @@ theorem maxGrant_one (C : Type) (r : CReader C) : (one C r).maxGrant = r.grant :
   le_antisymm (maxGrant_le_iff.2 (AllGranted.one r le_rfl)) (grant_le_maxGrant (one C r) ⟨0, rfl⟩)
 
 theorem Ungranted.oneP (M : Type) : (oneP M).Ungranted :=
-  fun i => absurd i.2 (by simp [GKR.Schedule.one])
+  fun i => absurd i.2 (by simp [IOP.one])
 
 theorem Ungranted.empty : empty.Ungranted := fun i => i.1.elim0
 

@@ -5,18 +5,22 @@ module
 
 public import GordieHowe.Language.Realizations.Realize
 public import GordieHoweNative.Language.Realizations.Derivation.Events
+public import GordieHowe.Language.Realizations.Redraws
+public import GordieHowe.Foundations.Probability.UniformProduct
 
 @[expose] public section
 
 /-!
 # GordieHowe: the realization events from the structural checks alone
 
-The challenge-use rule and the error bound of the realization events (`RealEvent`) read only the
-tables (`TableOk`) and the MACs' realizations (`MacRealizable`: key, tag, blind, reads before the
-key), not the recognized shapes of the other predicates. `GordieHowe.RealizedProgram.EventsOk`
-states exactly those; the theorems here (`challengeUseAt_realEvent_ev`,
-`probUniform_realEvent_le_ev`) read only it, so the derivations' validity (`DerivationsValid`)
-gives them.
+The challenge-use rule and the error bounds of the realization events (`RealEvent`) read only the
+tables (`TableOk`), the MACs' interval-free shapes (`macCoreOkB`: key, tag, blinds, reads before
+the key), the redraws' conditions (`RedrawsOk`) and the doubled lookups' reads before their phase
+(`DoubledReadsEarly`), not the recognized shapes of the other predicates.
+`GordieHowe.RealizedProgram.EventsOk` states exactly those; the theorems here
+(`realEvent_congr_ev`, `probUniform_realEvent_le_ev` at a challenge drawn once,
+`probUniform_realEvent_pair_le` over both draws of a doubled challenge) read only it, so the
+derivations' validity (`DerivationsValid`) gives them.
 
 The definitions are in `GordieHoweNative/Language/Realizations/Derivation/Events.lean`
 (the compiled library `GordieHoweNative`); this module has their lemmas.
@@ -31,243 +35,231 @@ section
 
 variable {ir : RealizedProgram} {I : Interp} {primeNodes : ℕ → List String}
 
-/-- **An interval-free MAC shape gives the key, the reads before it and a blind.** -/
-theorem macCoreOkB_facts {p dx dy : ℕ} {x y : Expr} {k : CrossKind} {real : MacRealization}
-    (h : ir.macCoreOkB p (.cross dx x dy y k real) = true) :
-    ir.macKeyB p real = true ∧ ir.macReadsBeforeB x y real = true ∧ ∃ b, real.blind = some b := by
-  simp only [macCoreOkB] at h
+/-- **An interval-free MAC shape gives the conditions every MAC meets** (`MacCommon`), by the
+cores' soundness (`MacHostedCore.of_B`, `MacTwoCore.of_B`, `MacModularCore.of_B`). -/
+theorem MacCommon.of_coreOkB {p : ℕ} {c : CrossPred} (h : ir.macCoreOkB p c = true) :
+    ir.MacCommon p c := by
+  unfold macCoreOkB at h
   split at h
-  · rename_i b hbx hbl
-    have c := MacHostedCore.of_B h
-    exact ⟨c.key, c.before, b, hbl⟩
-  · rename_i bx b hbx hbl
-    have c := MacTwoCore.of_B h
-    exact ⟨c.key, c.before, b, hbl⟩
-  · cases h
-
-/-- **A covered MAC realization has the interval-free shape.** -/
-theorem macCoreOkB_of_realizable {p dx dy : ℕ} {x y : Expr} {k : CrossKind}
-    {real : MacRealization} (h : ir.MacRealizable primeNodes p dx x dy y k real) :
-    ir.macCoreOkB p (.cross dx x dy y k real) = true := by
-  unfold MacRealizable at h
-  simp only [macCoreOkB]
-  split at h
-  · rename_i hbx
-    obtain ⟨b, hbl⟩ : ∃ b, real.blind = some b := by
-      obtain ⟨_, -, hb, -⟩ := h.ivls
-      unfold macBlindB at hb
-      revert hb
-      cases real.blind with
-      | none => simp
-      | some b => exact fun _ => ⟨b, rfl⟩
-    rw [hbx, hbl]
-    exact macHostedCoreB_of_core h.core
-  · rename_i bx b hbx hbl
-    rw [hbx, hbl]
-    exact macTwoCoreB_of_core h.core
-  · exact h.elim
-
-/-- **The values an interval-free MAC shape reads are read before its key.** -/
-theorem readsBefore_of_macCore (hwf : ir.WellFormed) {pid dx dy : ℕ} {x y : Expr}
-    {k : CrossKind} {real : MacRealization} (hpid : pid < ir.predicates.length)
-    (hb : (ir.predicate pid).body = .cross dx x dy y k real)
-    (hok : ir.macCoreOkB pid (.cross dx x dy y k real) = true) :
-    (∀ v ∈ ir.exprNodes x, ir.ReadsBefore real.key v) ∧
-      (∀ v ∈ ir.exprNodes y, ir.ReadsBefore real.key v) ∧
-      ir.ReadsBefore real.key (real.blind.getD 0) ∧
-      ∀ bx ∈ real.blindX, ir.ReadsBefore real.key bx := by
-  have href := hwf.bodyRefsOk (predicate_mem hpid)
-  rw [hb] at href
-  have hrx : ∀ k ∈ x.refs, k < ir.exprs.length := href (dx, x) (by simp [PredBody.exprs])
-  have hry : ∀ k ∈ y.refs, k < ir.exprs.length := href (dy, y) (by simp [PredBody.exprs])
-  obtain ⟨-, hbe, b, hbl⟩ := macCoreOkB_facts hok
-  simp only [macReadsBeforeB, List.all_eq_true, List.mem_append] at hbe
-  refine ⟨fun v hv => ?_, fun v hv => ?_, ?_, fun bx hbx => ?_⟩
-  · exact (readsBeforeB_iff hwf _ v).1
-      (hbe v (.inl (.inl (.inl ((mem_nodesOf hwf.refsOrdered hrx v).2 hv)))))
-  · exact (readsBeforeB_iff hwf _ v).1
-      (hbe v (.inl (.inl (.inr ((mem_nodesOf hwf.refsOrdered hry v).2 hv)))))
-  · rw [hbl]
-    exact (readsBeforeB_iff hwf _ b).1 (hbe b (.inl (.inr (by simp [hbl]))))
-  · exact (readsBeforeB_iff hwf _ bx).1 (hbe bx (.inr (Option.mem_toList.2 hbx)))
+  · rename_i t ht
+    exact (MacHostedCore.of_B ht h).toMacCommon
+  · rename_i t ht
+    exact (MacTwoCore.of_B ht h).toMacCommon
+  · rename_i t ht
+    exact (MacModularCore.of_B ht h).toMacCommon
 
 variable (ir) in
-/-- **The structural checks the realization events read**: every table is valid and every
-cross-field `equal` has an interval-free MAC shape (`macCoreOkB`: key, tag, lengths, reads before
-the key, field, blind). -/
-structure EventsOk (primeNodes : ℕ → List String) : Prop where
+/-- **The structural checks the realization events read**: every table is valid, every
+cross-field `equal` has an interval-free MAC shape, the redraws are well formed (`RedrawsOk`) and
+the doubled lookups read only what is fixed before their phase (`DoubledReadsEarly`). -/
+structure EventsOk : Prop where
   /-- Every table is valid. -/
   tables : ∀ t < ir.tables.length, ir.TableOk t
   /-- Every cross-field `equal` has an interval-free MAC shape. -/
-  macs : ∀ p < ir.predicates.length, ∀ dx x dy y k real,
-    (ir.predicate p).body = .cross dx x dy y k real → ir.macCoreOkB p (.cross dx x dy y k real) = true
+  macs : ∀ p c, ir.CrossAt p c → ir.macCoreOkB p c = true
+  /-- The redraws are well formed. -/
+  redraws : ir.RedrawsOk
+  /-- The doubled lookups read only what is fixed before their phase. -/
+  early : ir.DoubledReadsEarly
 
-theorem EventsOk.macKey (hv : ir.EventsOk primeNodes) {p : ℕ} (hp : p < ir.predicates.length)
-    {dx : ℕ} {x : Expr} {dy : ℕ} {y : Expr} {k : CrossKind} {real : MacRealization}
-    (hb : (ir.predicate p).body = .cross dx x dy y k real) : ir.macKeyB p real = true :=
-  (macCoreOkB_facts (hv.macs p hp _ _ _ _ _ _ hb)).1
+/-- **A MAC's key is checked** (`EventsOk`, `macKeyB`). -/
+theorem EventsOk.macKey (hv : ir.EventsOk) {p : ℕ} {c : CrossPred} (hc : ir.CrossAt p c) :
+    ir.macKeyB p c.real = true :=
+  (MacCommon.of_coreOkB (hv.macs p c hc)).key
 
-/-- **Two environments that agree up to a MAC's key have the same binding event**
-(`EventsOk`). -/
-theorem macEvent_eq_of_eqUpTo_ev (hwf : ir.WellFormed) (hv : ir.EventsOk primeNodes)
-    {pid dx dy : ℕ} {x y : Expr} {k : CrossKind} {real : MacRealization}
-    (hpid : pid < ir.predicates.length) (hb : (ir.predicate pid).body = .cross dx x dy y k real)
-    {e e' : ir.Env I} (h : Env.EqUpTo real.key e e') :
-    ir.macEvent e dx x dy y real = ir.macEvent e' dx x dy y real := by
-  obtain ⟨hx, hy, hbl, hbx⟩ := readsBefore_of_macCore hwf hpid hb (hv.macs pid hpid _ _ _ _ _ _ hb)
-  exact macEvent_congr h.asg (fun v hv => reader_eq_of_eqUpTo (hx v hv) h)
-    (fun v hv => reader_eq_of_eqUpTo (hy v hv) h) (reader_eq_of_eqUpTo hbl h)
-    fun b hb => reader_eq_of_eqUpTo (hbx b hb) h
+/-- **A MAC's operands meet the operand conditions** (`EventsOk`, `MacOperands.of_B`). -/
+theorem EventsOk.macOperands (hwf : ir.WellFormed) (hv : ir.EventsOk) {p : ℕ} {c : CrossPred}
+    (hc : ir.CrossAt p c) : ir.MacOperands c.x c.y c.real :=
+  MacOperands.of_B hwf hc (MacCommon.of_coreOkB (hv.macs p c hc)).operands
 
-/-- **Setting a MAC's key leaves its binding event unchanged** (`EventsOk`). -/
-theorem macEvent_setChal_ev (hwf : ir.WellFormed) (hv : ir.EventsOk primeNodes)
-    {pid dx dy : ℕ} {x y : Expr} {k : CrossKind} {real : MacRealization}
-    (hpid : pid < ir.predicates.length) (hb : (ir.predicate pid).body = .cross dx x dy y k real)
-    (e : ir.Env I) (c : ir.ChalVal I real.key) :
-    ir.macEvent (e.setChal real.key c) dx x dy y real = ir.macEvent e dx x dy y real := by
-  obtain ⟨hx, hy, hbl, hbx⟩ := readsBefore_of_macCore hwf hpid hb (hv.macs pid hpid _ _ _ _ _ _ hb)
-  exact macEvent_congr rfl (fun v hv => reader_setChal (hx v hv) e c)
-    (fun v hv => reader_setChal (hy v hv) e c) (reader_setChal hbl e c)
-    fun b hb => reader_setChal (hbx b hb) e c
+/-- **The blinds of a MAC's tail read only what is fixed before its key** (`EventsOk`). -/
+theorem EventsOk.blindsBefore (hwf : ir.WellFormed) (hv : ir.EventsOk) {p : ℕ} {c : CrossPred}
+    (hc : ir.CrossAt p c) : ∀ b ∈ c.real.tail.blinds, ir.ReadsBefore c.real.key b := by
+  intro b hb
+  exact (readsBeforeB_iff hwf _ b).1 ((MacCommon.of_coreOkB (hv.macs p c hc)).blinds b hb)
 
 /-- **A table's challenge keys no MAC** (`EventsOk`): a table's challenge is drawn avoiding
 the table (`TableOk.sampler`), a MAC's key from the whole field (`macKeyB`). -/
-theorem not_macEvent_alpha_ev (hv : ir.EventsOk primeNodes) {t : ℕ} (ht : t < ir.tables.length)
-    (e : ir.Env I) : ¬ ir.MacEvent (ir.alphaOf t) e := fun ⟨p, hp, dx, x, dy, y, k, real, hb, hk, _⟩ => by
-  have h1 := hv.macKey hp hb
-  simp only [macKeyB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h1
+theorem not_macEvent_alpha_ev (hv : ir.EventsOk) {t : ℕ} (ht : t < ir.tables.length)
+    (e : ir.Env I) : ¬ ir.MacEvent (ir.alphaOf t) e := by
+  rintro ⟨p, c, hc, hk, -⟩
   have h2 := (hv.tables t ht).sampler
-  rw [← hk, h1.1.1.2] at h2
+  rw [← hk, (macKeyOk_of_macKeyB (hv.macKey hc)).sampler] at h2
   cases h2
 
 /-- **A realization event's challenge is a challenge of a phase the program has**
 (`EventsOk`): a table's challenge (`TableOk.alpha`) or a MAC's key (`macKeyB`). -/
-theorem isPhaseChal_of_realEvent_ev (hv : ir.EventsOk primeNodes) {j : ℕ} {e : ir.Env I}
+theorem isPhaseChal_of_realEvent_ev (hv : ir.EventsOk) {j : ℕ} {e : ir.Env I}
     (h : ir.RealEvent j e) : ir.IsPhaseChal j := by
-  rcases h with ⟨t, ht, rfl, -⟩ | ⟨p, hp, dx, x, dy, y, k, real, hb, rfl, -⟩
+  rcases h with ⟨t, ht, rfl, -⟩ | ⟨p, c, hc, rfl, -⟩
   · exact (hv.tables t ht).alpha
-  · have h1 := hv.macKey hp hb
-    simp only [macKeyB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h1
-    exact h1.1.1.1.1
+  · exact (macKeyOk_of_macKeyB (hv.macKey hc)).phase
+
+/-- **The sides of a MAC read only the committed assignment and what is fixed before its key**:
+its operands and blinds read before the key (`MacOperands`, `EventsOk.blindsBefore`), and a
+modular tail's cells are a pad copy, read from the assignment. -/
+theorem macSides_congr_of_core (hwf : ir.WellFormed) {pid : ℕ} {c : CrossPred}
+    (hok : ir.macCoreOkB pid c = true) (hc : ir.CrossAt pid c) {e e' : ir.Env I}
+    (ha : e.asg = e'.asg) (hr : ∀ v, ir.ReadsBefore c.real.key v → ir.reader e v = ir.reader e' v) :
+    ir.macSides e c = ir.macSides e' c := by
+  have hops := MacOperands.of_B hwf hc (MacCommon.of_coreOkB hok).operands
+  refine macSides_congr ha (fun v hv => hr v (hops.readsX v hv))
+    (fun v hv => hr v (hops.readsY v hv))
+    (fun b hb => hr b ((readsBeforeB_iff hwf _ b).1 ((MacCommon.of_coreOkB hok).blinds b hb)))
+    fun t ht => ?_
+  have hk : (ir.value t.cells).kind = .padCopy c.real.tag .modularBits := by
+    unfold macCoreOkB at hok
+    rw [ht] at hok
+    exact (MacModularCore.of_B ht hok).tailOk.cellsKind
+  funext i
+  simp only [reader, fuel, read, hk, ha]
+
+/-- **The sides of a MAC are fixed before its key.** -/
+theorem macSides_eq_of_eqUpTo (hwf : ir.WellFormed) {pid : ℕ} {c : CrossPred}
+    (hok : ir.macCoreOkB pid c = true) (hc : ir.CrossAt pid c) {e e' : ir.Env I}
+    (h : Env.EqUpTo c.real.key e e') : ir.macSides e c = ir.macSides e' c := by
+  exact macSides_congr_of_core hwf hok hc h.asg fun v hv => reader_eq_of_eqUpTo hv h
 
 /-- **The challenge-use rule for the realization events** (`EventsOk`): the event at `j`
-reads only the needles and histograms of the groups at `j`, all read before `j`, the binding events
-of the MACs keyed by `j`, read before `j` (`macEvent_eq_of_eqUpTo_ev`), and `j`'s coordinate `0`. -/
-theorem challengeUseAt_realEvent_ev (hwf : ir.WellFormed) (hv : ir.EventsOk primeNodes) :
-    ChallengeUseAt ir I ir.RealEvent := by
-  intro j e e' h
+reads only the needles and histograms of the groups at `j`, all read before `j`, the sides of
+the MACs keyed by `j`, fixed before `j` (`macSides_eq_of_eqUpTo`), `j`'s coordinates and those of
+its redraw, a challenge of `j`'s phase (`RedrawOk.phase`). -/
+theorem realEvent_congr_ev (hwf : ir.WellFormed) (hv : ir.EventsOk) {j : ℕ} {e e' : ir.Env I}
+    (h : Env.EqThroughPhase j e e') : ir.RealEvent j e ↔ ir.RealEvent j e' := by
   unfold RealEvent
   refine or_congr ?_ ?_
   · unfold LookupEvent
     refine exists_congr fun t => and_congr_right fun ht => and_congr_right fun hj => ?_
     subst hj
     refine exists_congr fun g => and_congr_right fun hg => ?_
-    rw [groupEvent_congr (hv.tables t ht) hg _ fun v hr => reader_eq_of_eqUpTo hr h,
+    rw [groupEvent_congr (hv.tables t ht) hg _ fun v hr => reader_eq_of_eqUpTo hr h.toEqUpTo,
       h.chal _ (Or.inr ⟨rfl, le_rfl⟩)]
-  · unfold MacEvent
-    refine exists_congr fun p => and_congr_right fun hp => ?_
-    refine exists_congr fun dx => exists_congr fun x => exists_congr fun dy => exists_congr
-      fun y => exists_congr fun k => exists_congr fun real => ?_
-    refine and_congr_right fun hb => and_congr_right fun hk => ?_
+    refine and_congr_right fun _ => forall_congr' fun j' => imp_congr_right fun hj' => ?_
+    rw [h.phase j' (hv.redraws.each _ (hv.tables t ht).alpha.1 j' hj').phase]
+  · unfold MacEvent MacEventOf
+    refine exists_congr fun p => exists_congr fun c => and_congr_right fun hc =>
+      and_congr_right fun hk => ?_
     subst hk
-    rw [macEvent_eq_of_eqUpTo_ev hwf hv hp hb h, h.chal _ (Or.inr ⟨rfl, le_rfl⟩)]
+    unfold MacBad macKeyCoords
+    rw [h.chal _ (Or.inr ⟨rfl, le_rfl⟩), macSides_eq_of_eqUpTo hwf (hv.macs p c hc) hc h.toEqUpTo]
 
-/-- **The MAC event of one predicate at challenge `j` has probability at most its chunks over
-`|F|`** (`EventsOk`): for a cross-field `equal` keyed by `j`, its binding polynomial is
-fixed before the key (`macEvent_setChal_ev`), of degree `chunks`, and the key is uniform in the MAC
-field, the field of `j` (`probUniform_macBad_le`); for any other predicate the event is empty. -/
-theorem probUniform_macEventOf_le_ev (hwf : ir.WellFormed) (hv : ir.EventsOk primeNodes)
-    {j p : ℕ} (hp : p < ir.predicates.length) (e : ir.Env I) :
-    Pr[c ← ir.ChalVal I j : ∃ dx x dy y k real,
-        (ir.predicate p).body = .cross dx x dy y k real ∧ real.key = j ∧
-          (ir.macEvent (e.setChal j c) dx x dy y real).BadAt (castElt ((e.setChal j c).chal j 0))] ≤
-      ((((ir.macChunksOf j p).getD 0 : ℕ) : ℝ≥0) / Fintype.card (I (ir.chalField j)).K : ℝ≥0) := by
-  have hempty : ∀ (P : ir.ChalVal I j → Prop), (∀ c, ¬ P c) → ∀ b : ℝ≥0,
-      Pr[c ← ir.ChalVal I j : P c] ≤ (b : ℝ≥0∞) := fun P hP b => by
-    have : {c : ir.ChalVal I j | P c} = ∅ := Set.eq_empty_iff_forall_notMem.2 hP
+/-- **A predicate keyed by no MAC at `j` has no MAC event at `j`.** -/
+theorem not_macEventOf_of_none {j p : ℕ} (hn : ir.macNumeratorOf j p = none) {e : ir.Env I} :
+    ¬ ir.MacEventOf j p e := by
+  rintro ⟨c, hc, hk, -⟩
+  unfold macNumeratorOf at hn
+  rw [hc.body] at hn
+  simp [hk] at hn
+
+/-- **The MAC event of a predicate has probability at most its numerator over the field**, over
+its key. -/
+theorem probUniform_macEventOf_le (hwf : ir.WellFormed) (hv : ir.EventsOk) {j p n : ℕ}
+    (hn : ir.macNumeratorOf j p = some n) (e : ir.Env I) :
+    Pr[κ ← ir.ChalVal I j : ir.MacEventOf j p (e.setChal j κ)] ≤
+      ((n / Fintype.card (I (ir.chalField j)).K : ℝ≥0) : ℝ≥0∞) := by
+  have hempty : ∀ (P : ir.ChalVal I j → Prop), (∀ κ, ¬ P κ) → ∀ b : ℝ≥0,
+      Pr[κ ← ir.ChalVal I j : P κ] ≤ (b : ℝ≥0∞) := fun P hP b => by
+    have : {κ : ir.ChalVal I j | P κ} = ∅ := Set.eq_empty_iff_forall_notMem.2 hP
     simp [probUniform, this]
-  by_cases hc : ∃ dx x dy y k real, (ir.predicate p).body = .cross dx x dy y k real ∧ real.key = j
-  · obtain ⟨dx, x, dy, y, k, real, hb, rfl⟩ := hc
-    have hok := hv.macKey hp hb
-    have hkf : ir.chalField real.key = real.macField := by
-      have h1 := hok
-      simp only [macKeyB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h1
-      exact h1.1.2
-    have hiff : ∀ c : ir.ChalVal I real.key,
-        (∃ dx' x' dy' y' k' real', (ir.predicate p).body = .cross dx' x' dy' y' k' real' ∧
-          real'.key = real.key ∧ (ir.macEvent (e.setChal real.key c) dx' x' dy' y' real').BadAt
-            (castElt ((e.setChal real.key c).chal real.key 0))) ↔
-          (ir.macEvent e dx x dy y real).BadAt (castElt ((e.setChal real.key c).chal real.key 0)) := by
-      intro c
+  by_cases hp : p < ir.predicates.length
+  swap
+  · exact hempty _ (fun κ ⟨c, hc, _⟩ => hp hc.lt) _
+  unfold macNumeratorOf at hn
+  split at hn
+  · rename_i c hb
+    split_ifs at hn with hk
+    obtain rfl := Option.some.inj hn
+    subst hk
+    have hc : ir.CrossAt p c := ⟨hp, hb⟩
+    have hok := hv.macs p c hc
+    have hko := macKeyOk_of_macKeyB (hv.macKey hc)
+    have hiff : ∀ κ : ir.ChalVal I c.real.key, ir.MacEventOf c.real.key p
+        (e.setChal c.real.key κ) ↔ c.real.keys.Bad (ir.macSides e c)
+          (fun i : Fin (c.real.keys.keySize c.real.chunks) =>
+            (castElt ((I (ir.chalField c.real.key)).samplerVal _
+              (κ ⟨i, by rw [hko.size]; exact i.2⟩)) : (I c.real.macField).K)) := by
+      intro κ
+      have hs : ir.macSides (e.setChal c.real.key κ) c = ir.macSides e c :=
+        macSides_congr_of_core hwf hok hc rfl fun v hv => reader_setChal hv e κ
+      have hco : macKeyCoords (e.setChal c.real.key κ) c.real =
+          fun i : Fin (c.real.keys.keySize c.real.chunks) =>
+            (castElt ((I (ir.chalField c.real.key)).samplerVal _
+              (κ ⟨i, by rw [hko.size]; exact i.2⟩)) : (I c.real.macField).K) := by
+        funext i
+        unfold macKeyCoords
+        rw [setChal_chal_of_lt e κ (by rw [hko.size]; exact i.2)]
       constructor
-      · rintro ⟨dx', x', dy', y', k', real', hb', -, hbad⟩
-        rw [hb] at hb'
-        cases hb'
-        rwa [macEvent_setChal_ev hwf hv hp hb] at hbad
+      · rintro ⟨c', hc', -, hbad⟩
+        have hcc : c' = c := by
+          have := hc'.body
+          rw [hb] at this
+          exact (PredBody.cross.inj this).symm
+        subst hcc
+        unfold MacBad at hbad
+        rwa [hs, hco] at hbad
       · intro hbad
-        exact ⟨dx, x, dy, y, k, real, hb, rfl, by rwa [macEvent_setChal_ev hwf hv hp hb]⟩
-    have hP : (fun c : ir.ChalVal I real.key => ∃ dx' x' dy' y' k' real',
-        (ir.predicate p).body = .cross dx' x' dy' y' k' real' ∧ real'.key = real.key ∧
-          (ir.macEvent (e.setChal real.key c) dx' x' dy' y' real').BadAt
-            (castElt ((e.setChal real.key c).chal real.key 0))) =
-        fun c => (ir.macEvent e dx x dy y real).BadAt
-          (castElt ((e.setChal real.key c).chal real.key 0)) := funext fun c => propext (hiff c)
-    have hval : ((ir.macChunksOf real.key p).getD 0 : ℕ) = real.chunks := by
-      rw [macChunksOf, hb]
-      simp
-    rw [hP, hval]
-    refine (probUniform_macBad_le hok (ir.macEvent e dx x dy y real) e).trans ?_
-    rw [macEvent_deg, Fintype.card_congr (Equiv.cast (congrArg (fun f => (I f).K) hkf))]
-  · push Not at hc
-    exact hempty _ (fun c ⟨dx, x, dy, y, k, real, hb, hk, _⟩ => hc dx x dy y k real hb hk) _
+        refine ⟨c, hc, rfl, ?_⟩
+        unfold MacBad
+        rwa [hs, hco]
+    simp only [hiff]
+    refine (probUniform_fullVec_cast hko.field hko.size hko.sampler
+      (fun r => c.real.keys.Bad (ir.macSides e c) r)).trans_le ?_
+    refine (MacKeyForm.probUniform_bad_le c.real.keys (ir.macSides e c)).trans ?_
+    rw [hko.field]
+  · cases hn
+  · cases hn
+  · cases hn
 
-/-- **The MAC events at challenge `j` have probability at most the chunks of the MACs keyed by `j`
-over `|F|`** (`probUniform_macEventOf_le_ev` and the union bound). -/
-theorem probUniform_macEvent_le_ev (hwf : ir.WellFormed) (hv : ir.EventsOk primeNodes)
-    (j : ℕ) (e : ir.Env I) :
-    Pr[c ← ir.ChalVal I j : ir.MacEvent j (e.setChal j c)] ≤
-      (((((ir.macChunksAt j).sum : ℕ) : ℝ≥0) / Fintype.card (I (ir.chalField j)).K : ℝ≥0) :
+/-- **The MAC events at challenge `j` have probability at most the error numerators of the MACs
+keyed by `j` (`macNumeratorsAt`) over `|F|`** (`probUniform_macEventOf_le` and the union
+bound). -/
+theorem probUniform_macEvent_le (hwf : ir.WellFormed) (hv : ir.EventsOk) (j : ℕ)
+    (e : ir.Env I) :
+    Pr[κ ← ir.ChalVal I j : ir.MacEvent j (e.setChal j κ)] ≤
+      (((((ir.macNumeratorsAt j).sum : ℕ) : ℝ≥0) / Fintype.card (I (ir.chalField j)).K : ℝ≥0) :
         ℝ≥0∞) := by
-  have key : ∀ l : List ℕ, (∀ p ∈ l, p < ir.predicates.length) →
-      Pr[c ← ir.ChalVal I j : ∃ p ∈ l, ∃ dx x dy y k real,
-        (ir.predicate p).body = .cross dx x dy y k real ∧ real.key = j ∧
-          (ir.macEvent (e.setChal j c) dx x dy y real).BadAt (castElt ((e.setChal j c).chal j 0))] ≤
-      ((((l.map fun p => (ir.macChunksOf j p).getD 0).sum : ℕ) : ℝ≥0) /
+  have hempty : ∀ (P : ir.ChalVal I j → Prop), (∀ κ, ¬ P κ) → ∀ b : ℝ≥0,
+      Pr[κ ← ir.ChalVal I j : P κ] ≤ (b : ℝ≥0∞) := fun P hP b => by
+    have : {κ : ir.ChalVal I j | P κ} = ∅ := Set.eq_empty_iff_forall_notMem.2 hP
+    simp [probUniform, this]
+  have hone : ∀ p, Pr[κ ← ir.ChalVal I j : ir.MacEventOf j p (e.setChal j κ)] ≤
+      ((((ir.macNumeratorOf j p).getD 0 : ℕ) : ℝ≥0) / Fintype.card (I (ir.chalField j)).K :
+        ℝ≥0) := by
+    intro p
+    cases hn : ir.macNumeratorOf j p with
+    | none => exact hempty _ (fun κ => not_macEventOf_of_none hn) _
+    | some n => simpa using probUniform_macEventOf_le hwf hv hn e
+  have key : ∀ l : List ℕ,
+      Pr[κ ← ir.ChalVal I j : ∃ p ∈ l, ir.MacEventOf j p (e.setChal j κ)] ≤
+      ((((l.map fun p => (ir.macNumeratorOf j p).getD 0).sum : ℕ) : ℝ≥0) /
         Fintype.card (I (ir.chalField j)).K : ℝ≥0) := by
-    intro l hl
+    intro l
     induction l with
-    | nil =>
-      have : {c : ir.ChalVal I j | ∃ p ∈ ([] : List ℕ), ∃ dx x dy y k real,
-          (ir.predicate p).body = .cross dx x dy y k real ∧ real.key = j ∧
-            (ir.macEvent (e.setChal j c) dx x dy y real).BadAt
-              (castElt ((e.setChal j c).chal j 0))} = ∅ := by simp
-      simp only [probUniform, this, MeasureTheory.measure_empty]
-      exact zero_le
+    | nil => exact hempty _ (fun κ ⟨p, hp, _⟩ => by cases hp) _
     | cons p l ih =>
       simp only [List.mem_cons, exists_eq_or_imp]
-      refine (probUniform_or_le_add
-        (probUniform_macEventOf_le_ev hwf hv (hl p List.mem_cons_self) e)
-        (ih fun q hq => hl q (List.mem_cons_of_mem _ hq))).trans (le_of_eq ?_)
+      refine (probUniform_or_le_add (hone p) ih).trans (le_of_eq ?_)
       rw [List.map_cons, List.sum_cons, Nat.cast_add, add_div]
-  have hev : ∀ c : ir.ChalVal I j, ir.MacEvent j (e.setChal j c) ↔
-      ∃ p ∈ List.range ir.predicates.length, ∃ dx x dy y k real,
-        (ir.predicate p).body = .cross dx x dy y k real ∧ real.key = j ∧
-          (ir.macEvent (e.setChal j c) dx x dy y real).BadAt
-            (castElt ((e.setChal j c).chal j 0)) := by
-    intro c
-    simp only [MacEvent, List.mem_range]
+  have hev : ∀ κ : ir.ChalVal I j, ir.MacEvent j (e.setChal j κ) ↔
+      ∃ p ∈ List.range ir.predicates.length, ir.MacEventOf j p (e.setChal j κ) := by
+    intro κ
+    constructor
+    · rintro ⟨p, hp⟩
+      exact ⟨p, List.mem_range.2 (hp.elim fun _ h => h.1.lt), hp⟩
+    · rintro ⟨p, -, hp⟩
+      exact ⟨p, hp⟩
   simp only [hev]
-  refine (key _ fun p hp => List.mem_range.1 hp).trans (le_of_eq ?_)
-  rw [macChunksAt, sum_filterMap_eq_sum_map_getD]
+  refine (key _).trans (le_of_eq ?_)
+  rw [macNumeratorsAt, sum_filterMap_eq_sum_map_getD]
 
-/-- **The realization event at challenge `j` has probability at most `realError`** over `j`
-(`EventsOk`): at a table's challenge, the lookup polynomials are fixed before `j` is drawn
+/-- **The realization event at a challenge `j` drawn once has probability at most `realError`**
+over `j` (`EventsOk`): at a table's challenge, the lookup polynomials are fixed before `j` is drawn
 and `j` is uniform outside `[0, tmax)` (no MAC is keyed by a table's challenge,
-`not_macEvent_alpha_ev`); at any other challenge, the MACs keyed by `j` have their binding polynomials
-fixed before `j` and `j` is uniform in the MAC field (`probUniform_macEvent_le_ev`). -/
-theorem probUniform_realEvent_le_ev (hwf : ir.WellFormed) (hv : ir.EventsOk primeNodes)
-    (hI : I.Registered ir) (j : ℕ) (e : ir.Env I) :
-    Pr[c ← ir.ChalVal I j : ir.RealEvent j (e.setChal j c)] ≤ ir.realError I j := by
+`not_macEvent_alpha_ev`); at any other challenge, the MACs keyed by `j` have their sides fixed
+before `j` and `j` is uniform in the MAC field (`probUniform_macEvent_le`). -/
+theorem probUniform_realEvent_le_ev (hwf : ir.WellFormed) (hv : ir.EventsOk)
+    (hI : I.Registered ir) {j : ℕ} (hj : ir.redrawOf j = none) (e : ir.Env I) :
+    Pr[κ ← ir.ChalVal I j : ir.RealEvent j (e.setChal j κ)] ≤ ir.realError I j := by
   simp only [RealEvent]
   by_cases hex : ∃ t < ir.tables.length, ir.alphaOf t = j
   · obtain ⟨t₀, ht₀, rfl⟩ := hex
@@ -279,7 +271,8 @@ theorem probUniform_realEvent_le_ev (hwf : ir.WellFormed) (hv : ir.EventsOk prim
               ((e.setChal (ir.alphaOf t₀) c).chal (ir.alphaOf t₀) 0) := by
       intro c
       rw [or_iff_left (not_macEvent_alpha_ev hv ht₀ _)]
-      simp only [LookupEvent, mem_realGroups]
+      simp only [LookupEvent, mem_realGroups, hj, reduceCtorEq, false_imp_iff, implies_true,
+        and_true]
       constructor
       · rintro ⟨t, ht, hj, g, hg, hbad⟩
         refine ⟨(t, g), ⟨ht, hj, hg⟩, ?_⟩
@@ -292,7 +285,7 @@ theorem probUniform_realEvent_le_ev (hwf : ir.WellFormed) (hv : ir.EventsOk prim
           reader_setChal (hj ▸ hr) e c]
     simp only [hev]
     refine (probUniform_exists_logupBad_le (hv.tables t₀ ht₀) hI _ _ e).trans ?_
-    rw [realError_eq]
+    rw [realError_eq hj]
     refine ENNReal.coe_le_coe.2 (div_le_div_of_nonneg_right ?_ zero_le)
     have heq : ((ir.realGroups (ir.alphaOf t₀)).map fun tg =>
         (ir.groupEvent (ir.reader e) (ir.chalField (ir.alphaOf t₀)) tg.1 tg.2).deg).sum =
@@ -312,30 +305,130 @@ theorem probUniform_realEvent_le_ev (hwf : ir.WellFormed) (hv : ir.EventsOk prim
       intro t ⟨ht, hj⟩
       exact absurd hj (hex t ht)
     simp only [hnl, false_or]
-    refine (probUniform_macEvent_le_ev hwf hv j e).trans ?_
-    by_cases hm : ∃ p < ir.predicates.length, ∃ dx x dy y k real,
-        (ir.predicate p).body = .cross dx x dy y k real ∧ real.key = j
-    · obtain ⟨p, hp, dx, x, dy, y, k, real, hb, rfl⟩ := hm
-      have htmax : ir.tmaxOf real.key = 0 := by
-        have h1 := hv.macKey hp hb
-        simp only [macKeyB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h1
-        simp only [tmaxOf, h1.1.1.2]
-      rw [realError_eq, realErrorTerms, hgroups, htmax]
-      have hfst : (ir.macChunksAt real.key).map (Prod.fst ∘ fun n => (n, 0)) =
-          ir.macChunksAt real.key := List.map_id _
+    refine (probUniform_macEvent_le hwf hv j e).trans ?_
+    by_cases hm : ∃ p c, ir.CrossAt p c ∧ c.real.key = j
+    · obtain ⟨p, c, hc, rfl⟩ := hm
+      have htmax : ir.tmaxOf c.real.key = 0 := by
+        simp only [tmaxOf, (macKeyOk_of_macKeyB (hv.macKey hc)).sampler]
+      rw [realError_eq hj, realErrorTerms, hgroups, htmax]
+      have hfst : (ir.macNumeratorsAt c.real.key).map (Prod.fst ∘ fun n => (n, 0)) =
+          ir.macNumeratorsAt c.real.key := List.map_id _
       simp only [List.map_nil, List.nil_append, List.map_map, Nat.sub_zero, hfst]
       exact le_rfl
     · push Not at hm
-      have hnil : ir.macChunksAt j = [] := by
-        simp only [macChunksAt, List.filterMap_eq_nil_iff, List.mem_range]
+      have hnil : ir.macNumeratorsAt j = [] := by
+        simp only [macNumeratorsAt, List.filterMap_eq_nil_iff, List.mem_range]
         intro p hp
-        unfold macChunksOf
+        unfold macNumeratorOf
         split
-        · rename_i dx x dy y k real hb
-          exact if_neg (hm p hp dx x dy y k real hb)
-        · rfl
+        · rename_i c hb
+          exact if_neg (hm p c ⟨hp, hb⟩)
+        all_goals rfl
       rw [hnil]
       simp
+
+/-- **The realization event at a doubled challenge `j` has probability at most `realError`** over
+the two draws `j` and its redraw `j'` (`EventsOk`): a doubled lookup challenge keys no MAC
+(`RedrawsOk.lookupNoMac`), its groups' polynomials read only what is fixed before its phase
+(`DoubledReadsEarly`), and both draws are uniform outside `[0, tmax)`, so each group fails at both
+with probability at most its one-draw bound squared; a doubled source challenge has no
+realization terms and no event (`RedrawsOk.sourceNoRealTerm`). -/
+theorem probUniform_realEvent_pair_le (hwf : ir.WellFormed) (hv : ir.EventsOk)
+    (hI : I.Registered ir) {j j' : ℕ} (hj : ir.redrawOf j = some j') (e : ir.Env I) :
+    Pr[c ← ir.ChalVal I j × ir.ChalVal I j' :
+        ir.RealEvent j ((e.setChal j c.1).setChal j' c.2)] ≤ ir.realError I j := by
+  classical
+  have hjl : j < ir.challenges.length := (hv.redraws.wf.2 _ (redrawOf_mem hj)).1
+  have hok := hv.redraws.each j hjl j' hj
+  have hempty : ∀ (P : ir.ChalVal I j × ir.ChalVal I j' → Prop), (∀ c, ¬ P c) → ∀ b : ℝ≥0,
+      Pr[c ← ir.ChalVal I j × ir.ChalVal I j' : P c] ≤ (b : ℝ≥0∞) := fun P hP b => by
+    have : {c : ir.ChalVal I j × ir.ChalVal I j' | P c} = ∅ := Set.eq_empty_iff_forall_notMem.2 hP
+    simp [probUniform, this]
+  have hnoMac : ir.macNumeratorsAt j = [] → ∀ e' : ir.Env I, ¬ ir.MacEvent j e' := by
+    rintro hnil e' ⟨p, hp⟩
+    have hp' : p < ir.predicates.length := hp.elim fun _ h => h.1.lt
+    refine not_macEventOf_of_none ?_ hp
+    cases hn : ir.macNumeratorOf j p with
+    | none => rfl
+    | some n =>
+      have : n ∈ ir.macNumeratorsAt j := List.mem_filterMap.2 ⟨p, List.mem_range.2 hp', hn⟩
+      simp [hnil] at this
+  cases hs : FigCheck.isSourceChal ir j
+  swap
+  · -- a doubled source challenge has no event
+    have hnil := hv.redraws.sourceNoRealTerm j hjl j' hj hs
+    simp only [realErrorTerms, List.append_eq_nil_iff, List.map_eq_nil_iff] at hnil
+    refine hempty _ (fun c hc => ?_) _
+    rcases hc with ⟨t, ht, hat, -⟩ | hm
+    · exact hv.redraws.sourceNoTable j hjl j' hj hs t ht hat
+    · exact hnoMac hnil.2 _ hm
+  -- a doubled lookup challenge: its table and its groups' polynomials
+  obtain ⟨t₀, ht₀, hat₀⟩ := hv.redraws.lookupTable j hjl j' hj hs
+  have hto := hv.tables t₀ ht₀
+  have hsz : (ir.challenge j).size = 1 := by rw [← hat₀]; exact hto.size
+  have hsA : (ir.challenge j).sampler = .fieldMinusTables (.range (ir.tmaxOf j)) := by
+    rw [← hat₀]; exact hto.sampler
+  have hfl : ir.chalField j < ir.fields.length := by rw [← hat₀]; exact hto.field
+  have hch : ir.tmaxOf j < (ir.field (ir.chalField j)).characteristic := by
+    rw [← hat₀]; exact hto.char
+  have h0 : 0 < (ir.challenge j).size := by rw [hsz]; omega
+  have h0' : 0 < (ir.challenge j').size := by rw [hok.size]; omega
+  have hne : j' ≠ j := fun h => hok.ne h.symm
+  have hsome : (ir.redrawOf j).isSome = true := by rw [hj]; rfl
+  let P : ℕ × ℕ → ChallengeEvent (I (ir.chalField j)).K := fun tg =>
+    ir.groupEvent (ir.reader e) (ir.chalField j) tg.1 tg.2
+  let E₁ : ℕ × ℕ → ir.ChalVal I j → Prop := fun tg x =>
+    (P tg).BadAt ((I (ir.chalField j)).samplerVal _ (x ⟨0, h0⟩))
+  let E₂ : ℕ × ℕ → ir.ChalVal I j' → Prop := fun tg y =>
+    (P tg).BadAt (castElt ((I (ir.chalField j')).samplerVal _ (y ⟨0, h0'⟩)))
+  have hsub : ∀ c : ir.ChalVal I j × ir.ChalVal I j',
+      ir.RealEvent j ((e.setChal j c.1).setChal j' c.2) →
+        ∃ tg ∈ ir.realGroups j, E₁ tg c.1 ∧ E₂ tg c.2 := by
+    rintro c (⟨t, ht, hat, g, hg, h1, h2⟩ | hm)
+    · have hpoly : ir.groupEvent (ir.reader ((e.setChal j c.1).setChal j' c.2)) (ir.chalField j)
+          t g = P (t, g) := by
+        rw [groupEvent_setChal_of_readsEarly hv.early hsome hs ht hat hg hok.phase,
+          groupEvent_setChal_of_readsEarly hv.early hsome hs ht hat hg rfl]
+      have hc1 : ((e.setChal j c.1).setChal j' c.2).chal j 0 =
+          (I (ir.chalField j)).samplerVal _ (c.1 ⟨0, h0⟩) := by
+        simp only [Env.setChal, Function.update_of_ne hne.symm]
+        exact setChal_chal_zero e c.1 h0
+      have hc2 : ((e.setChal j c.1).setChal j' c.2).chal j' 0 =
+          (I (ir.chalField j')).samplerVal _ (c.2 ⟨0, h0'⟩) :=
+        setChal_chal_zero _ c.2 h0'
+      refine ⟨(t, g), mem_realGroups.2 ⟨ht, hat, hg⟩, ?_, ?_⟩
+      · rw [hpoly, hc1] at h1
+        exact h1
+      · have h2' := h2 j' hj
+        rwa [hpoly, hc2] at h2'
+    · exact absurd hm (hnoMac (hv.redraws.lookupNoMac j hjl j' hj hs) _)
+  let ε : ℕ × ℕ → ℝ≥0 := fun tg =>
+    (((P tg).deg : ℕ) : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - ir.tmaxOf j : ℕ)
+  have h₁ : ∀ tg, Pr[x ← ir.ChalVal I j : E₁ tg x] ≤ ε tg := fun tg => by
+    have h := probUniform_exists_badAt_lookupCoord_le (j := j) hI rfl hfl hsA hsz hch [tg] P
+    simpa only [E₁, ε, List.mem_singleton, exists_eq_left, castElt_self, List.map_cons,
+      List.map_nil, List.sum_cons, List.sum_nil, add_zero] using h
+  have h₂ : ∀ tg, Pr[y ← ir.ChalVal I j' : E₂ tg y] ≤ ε tg := fun tg => by
+    have h := probUniform_exists_badAt_lookupCoord_le (j := j') hI hok.field hfl
+      (hok.sampler.trans hsA) hok.size hch [tg] P
+    simpa only [E₂, ε, List.mem_singleton, exists_eq_left, List.map_cons, List.map_nil,
+      List.sum_cons, List.sum_nil, add_zero] using h
+  have key : ∀ l : List (ℕ × ℕ),
+      Pr[c ← ir.ChalVal I j × ir.ChalVal I j' : ∃ tg ∈ l, E₁ tg c.1 ∧ E₂ tg c.2] ≤
+        (((l.map fun tg => ε tg ^ 2).sum : ℝ≥0) : ℝ≥0∞) := by
+    intro l
+    induction l with
+    | nil => exact hempty _ (fun c ⟨tg, htg, _⟩ => by cases htg) _
+    | cons tg l ih =>
+      simp only [List.mem_cons, exists_eq_or_imp, List.map_cons, List.sum_cons]
+      refine probUniform_or_le_add ?_ ih
+      rw [sq]
+      exact probUniform_prod_and_le (h₁ tg) (h₂ tg)
+  refine le_trans (MeasureTheory.measure_mono fun c hc => hsub c hc) ((key _).trans ?_)
+  rw [realError_of_redraw hj, realErrorTerms, hv.redraws.lookupNoMac j hjl j' hj hs,
+    List.map_nil, List.append_nil, List.map_map]
+  refine ENNReal.coe_le_coe.2 (le_of_eq (congrArg List.sum (List.map_congr_left fun tg _ => ?_)))
+  simp only [Function.comp_apply, ε, P, groupEvent_deg]
 
 end
 

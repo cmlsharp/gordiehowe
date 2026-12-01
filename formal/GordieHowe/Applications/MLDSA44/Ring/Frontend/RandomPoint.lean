@@ -6,6 +6,7 @@ module
 public import GordieHowe.Language.Library.Eval
 public import GordieHowe.Language.Library.EvalPoint
 public import GordieHowe.Language.Realizations.RealizeMac
+public import GordieHowe.Applications.MLDSA44.Names.Ring
 
 @[expose] public section
 
@@ -34,8 +35,8 @@ This file is the layer both share, generic in the program (at the program facts
 `MldsaRandomPoint`, each arm's facts extending them), in the field interpretation and in the
 transform data (at the field facts `MldsaRandomPointField`):
 
-* **The program facts** (`MldsaRandomPoint`): the value, predicate, challenge and shared-expression
-  numbering of the rows, the row's first vector `rowE i` (an expression of `256` coordinates
+* **The program facts** (`MldsaRandomPoint`), at the ring's names (`MldsaRingNames`): the row's
+  first vector `rowE i` (an expression of `256` coordinates
   headed by `w_i`'s shared expression), the transform data (`ψ`, `256⁻¹`, `ψ⁻¹`, `−1`, `−2` as
   naturals) and the public values' definitions.
 * **The rows at `r`** (`rowPoly`, `relEvent`, `evalE_rowLhs`, `rowPoly_eq_zero`, `rowPoly_zero`):
@@ -49,7 +50,7 @@ transform data (at the field facts `MldsaRandomPointField`):
 
 namespace GordieHowe.MLDSA44.Ring
 
-open GordieHowe.RealizedProgram (Expr IndexMap)
+open GordieHowe.RealizedProgram (Expr IndexMap ValueId)
 
 /-! ## The relation rows -/
 
@@ -78,72 +79,17 @@ def rowLhs (rE : Expr) (rq rt : ℕ) (ra rz : Fin 4 → ℕ) (rpw1 rcr pw rn lam
     (.scale (.const mOne) (.mul (.apply (.sum 256) (.mul (.ref (ra 2)) (.leaf lam))) (.ref (rz 2)))))
     (.scale (.const mOne) (.mul (.apply (.sum 256) (.mul (.ref (ra 3)) (.leaf lam))) (.ref (rz 3))))
 
-/-- **The program facts of an ML-DSA-44 ring's signature relation at a random point**, every
-value, predicate, challenge and shared expression named by a field: the committed
-`member.a_hat`, `member.t1`, `z`, `challenge.c`, `signature.w` (`w`, the head of each row's first
-vector) and the quotients `signature.Q`; the challenge `signature.r` with the constants `1` and
-`0`; the public values `r^t`, `λ` and `r^256 + 1`; the four rows `signature.relation.0 … 3`
-(predicates `rel0 + i`, source predicates), each row's first vector `rowE i` and the shared
-expressions the rows read; the transform data the program's constants hold (`ψ`, `256⁻¹`,
-`ψ⁻¹`, `−1`, `−2`, read in a field by `MldsaRandomPointField`). Each arm extends them
+/-- **The program facts of an ML-DSA-44 ring's signature relation at a random point**, at the
+ring's names (`MldsaRingNames`: the committed `member.a_hat`, `member.t1`, `z`, `challenge.c`,
+`signature.w` and the quotients `signature.Q`; the challenge `signature.r` with the constants `1`
+and `0`; the public values `r^t`, `λ` and `r^256 + 1`; the four rows `signature.relation.0 … 3`
+and the shared expressions they read): each row's first vector `rowE i`, the transform data the
+program's constants hold (`ψ`, `256⁻¹`, `ψ⁻¹`, `−1`, `−2`, read in a field by
+`MldsaRandomPointField`), and the rows' bodies, kinds, fields and sizes. Each arm extends them
 (`Native.MldsaRingRelation`, `Carrier.MldsaCarrierRelation`) and each program decides them. -/
-class MldsaRandomPoint (program : RealizedProgram) where
-  /-- `member.a_hat`. -/
-  aHat : ℕ
-  /-- `member.t1`. -/
-  t1 : ℕ
-  /-- `z`. -/
-  z : ℕ
-  /-- `challenge.c`. -/
-  c : ℕ
-  /-- `signature.w`. -/
-  w : ℕ
-  /-- `signature.Q`. -/
-  q : ℕ
-  /-- `signature.relation.0`; row `i` is predicate `rel0 + i`. -/
-  rel0 : ℕ
-  /-- `signature.r`. -/
-  r : ℕ
-  /-- `signature.r`'s challenge. -/
-  rChal : ℕ
-  /-- The constant `1` (one coordinate). -/
-  one : ℕ
-  /-- The constant `0` (one coordinate). -/
-  zero1 : ℕ
-  /-- `r^t`, `t < 256`. -/
-  pw : ℕ
-  /-- `λ = 256⁻¹ Ntt_{ψ⁻¹}(1, r, …, r^255)` in scheme order. -/
-  lam : ℕ
-  /-- `r^256 + 1`. -/
-  rn : ℕ
-  /-- The shared expression of `r^t`. -/
-  pwRef : ℕ
-  /-- The shared expression of `r^128`. -/
-  r128Ref : ℕ
+class MldsaRandomPoint (program : RealizedProgram) [RN : MldsaRingNames program] where
   /-- Row `i`'s first vector `E_i` (`256` coordinates, headed by `w_i`'s shared expression). -/
   rowE : Fin 4 → Expr
-  /-- Row `i`'s `w`. -/
-  refW : Fin 4 → ℕ
-  /-- Row `i`'s `Q`. -/
-  refQ : Fin 4 → ℕ
-  /-- Row `i`'s `t̂`. -/
-  refT : Fin 4 → ℕ
-  /-- Block `(i, j)` of `â`. -/
-  refA : Fin 4 → Fin 4 → ℕ
-  /-- `z_j`. -/
-  refZrow : Fin 4 → ℕ
-  /-- `z_j(r)`. -/
-  refZ : Fin 4 → ℕ
-  /-- The first `255` powers. -/
-  refPW1 : ℕ
-  /-- `c(r)`. -/
-  refCR : ℕ
-  /-- The challenge's supports. -/
-  refSup : ℕ
-  /-- The challenge's signs. -/
-  refSign : ℕ
-  /-- A bound on the shared expressions read. -/
-  nRefs : ℕ
   /-- The transform root `ψ`, a primitive `512`-th root of unity (not a program constant). -/
   psi : ℕ
   /-- The constant `256⁻¹`. -/
@@ -154,84 +100,93 @@ class MldsaRandomPoint (program : RealizedProgram) where
   mOne : ℕ
   /-- The constant `−2`. -/
   mTwo : ℕ
-  /-- Domain `0` has field `0`. -/
-  domainField0 : program.domainField 0 = 0
+  /-- Domain `A` has field `0`. -/
+  domainField0 : program.domainField RN.domainA = 0
   /-- Shared expressions refer only to earlier ones. -/
   refsOrdered : program.RefsOrdered
-  /-- The shared expressions read lie below `nRefs`, which the program has. -/
-  refsLt : nRefs ≤ program.exprs.length ∧
-    (∀ i, refW i < nRefs ∧ refQ i < nRefs ∧ refT i < nRefs ∧ refZrow i < nRefs ∧ refZ i < nRefs ∧
-      ∀ j, refA i j < nRefs) ∧
-    refPW1 < nRefs ∧ refCR < nRefs ∧ refSup < nRefs ∧ refSign < nRefs ∧ pwRef < nRefs ∧
-    r128Ref < nRefs
+  /-- The program has the shared expressions the rows read. -/
+  refsLt : (∀ i, (RN.rowW i : ℕ) < program.exprs.length ∧ (RN.rowQ i : ℕ) < program.exprs.length ∧
+      (RN.rowT i : ℕ) < program.exprs.length ∧ (RN.rowZRow i : ℕ) < program.exprs.length ∧
+      (RN.rowZ i : ℕ) < program.exprs.length ∧ ∀ j, (RN.rowA i j : ℕ) < program.exprs.length) ∧
+    (RN.powersHeadRef : ℕ) < program.exprs.length ∧
+      (RN.challengeEvalRef : ℕ) < program.exprs.length ∧
+    (RN.challengeSupportRef : ℕ) < program.exprs.length ∧
+    (RN.challengeSignRef : ℕ) < program.exprs.length ∧ (RN.powersRef : ℕ) < program.exprs.length ∧
+    (RN.power128Ref : ℕ) < program.exprs.length
   /-- `signature.relation.i` is row `i`. -/
-  rows : ∀ i : Fin 4, ∃ t, (program.predicate (rel0 + i)).body =
-    .equal 0 (rowLhs (rowE i) (refQ i) (refT i) (refA i) refZ refPW1 refCR pw rn lam mOne)
-      (.leaf zero1) t
+  rows : ∀ i : Fin 4, ∃ t, (program.predicate (RN.signatureRelation.get i)).body =
+    .equal RN.domainA (rowLhs (rowE i) (RN.rowQ i) (RN.rowT i) (fun j => RN.rowA i j)
+      (fun j => RN.rowZ j) RN.powersHeadRef RN.challengeEvalRef RN.signatureRelationPublic0
+      RN.signatureRelationPublic1 RN.signatureLambda mOne) (.leaf RN.constZero) t
   /-- The rows are source predicates. -/
-  rowSource : ∀ i : Fin 4, rel0 + i < program.predicates.length ∧
-    program.inSource (program.predicate (rel0 + i)) = true
+  rowSource : ∀ i : Fin 4, (RN.signatureRelation.get i : ℕ) < program.predicates.length ∧
+    program.inSource (program.predicate (RN.signatureRelation.get i)) = true
   /-- Row `i`'s first vector has the length of `w_i`'s shared expression. -/
-  rowELen : ∀ i, program.exprLen (rowE i) = program.exprLen (.ref (refW i))
+  rowELen : ∀ i, program.exprLen (rowE i) = program.exprLen (.ref (RN.rowW i))
   /-- Row `i`'s `w`. -/
-  exprW : ∀ i : Fin 4, program.expr (refW i) = .reindex (rowSlice i) (.leaf w)
+  exprW : ∀ i : Fin 4, program.expr (RN.rowW i) = .reindex (rowSlice i) (.leaf RN.signatureW)
   /-- Row `i`'s `Q`. -/
-  exprQ : ∀ i : Fin 4, program.expr (refQ i) = .reindex (qSlice i) (.leaf q)
+  exprQ : ∀ i : Fin 4, program.expr (RN.rowQ i) = .reindex (qSlice i) (.leaf RN.signatureQ)
   /-- Row `i`'s `t̂`. -/
-  exprT : ∀ i : Fin 4, program.expr (refT i) = .reindex (rowSlice i) (.leaf t1)
+  exprT : ∀ i : Fin 4, program.expr (RN.rowT i) = .reindex (rowSlice i) (.leaf RN.memberT1)
   /-- Block `(i, j)` of `â`. -/
-  exprA : ∀ i j : Fin 4, program.expr (refA i j) = .reindex (aSlice i j) (.leaf aHat)
+  exprA : ∀ i j : Fin 4, program.expr (RN.rowA i j) = .reindex (aSlice i j) (.leaf RN.memberAHat)
   /-- `z_j`. -/
-  exprZrow : ∀ j : Fin 4, program.expr (refZrow j) = .reindex (rowSlice j) (.leaf z)
+  exprZrow : ∀ j : Fin 4, program.expr (RN.rowZRow j) = .reindex (rowSlice j) (.leaf RN.z)
   /-- `z_j(r)`. -/
-  exprZ : ∀ j : Fin 4, program.expr (refZ j) = .apply (.sum 256) (.mul (.ref (refZrow j)) (.leaf pw))
+  exprZ : ∀ j : Fin 4, program.expr (RN.rowZ j) =
+    .apply (.sum 256) (.mul (.ref (RN.rowZRow j)) (.leaf RN.signatureRelationPublic0))
   /-- The first `255` powers. -/
-  exprPW1 : program.expr refPW1 = .reindex [(0, 1, 255)] (.leaf pw)
+  exprPW1 : program.expr RN.powersHeadRef = .reindex [(0, 1, 255)]
+    (.leaf RN.signatureRelationPublic0)
   /-- The challenge's supports. -/
-  exprSup : program.expr refSup = .reindex [(0, 2, 256)] (.leaf c)
+  exprSup : program.expr RN.challengeSupportRef = .reindex [(0, 2, 256)] (.leaf RN.challengeC)
   /-- The challenge's signs. -/
-  exprSign : program.expr refSign = .reindex [(1, 2, 256)] (.leaf c)
+  exprSign : program.expr RN.challengeSignRef = .reindex [(1, 2, 256)] (.leaf RN.challengeC)
   /-- `c(r)`: `Σ_t (support − 2 · sign)_t r^t`. -/
-  exprCR : program.expr refCR = .apply (.sum 256)
-    (.mul (.add (.ref refSup) (.scale (.const mTwo) (.ref refSign))) (.leaf pw))
+  exprCR : program.expr RN.challengeEvalRef = .apply (.sum 256)
+    (.mul (.add (.ref RN.challengeSupportRef) (.scale (.const mTwo) (.ref RN.challengeSignRef)))
+      (.leaf RN.signatureRelationPublic0))
   /-- The zero constant of one coordinate, of field `0`. -/
-  zeroConst : program.isConstant zero1 = true ∧ program.valueField zero1 = 0 ∧
-    program.constEntries zero1 = [0]
+  zeroConst : program.isConstant RN.constZero = true ∧ program.valueField RN.constZero = 0 ∧
+    program.constEntries RN.constZero = [0]
   /-- The values the rows read are of field `0`. -/
-  rowFields : ∀ v ∈ [w, z, c, q, pw, lam, rn], program.valueField v = 0
+  rowFields : ∀ v ∈ ([RN.signatureW, RN.z, RN.challengeC, RN.signatureQ,
+    RN.signatureRelationPublic0,
+    RN.signatureLambda, RN.signatureRelationPublic1] : List ValueId), program.valueField v = 0
   /-- `signature.r` and the constant `1`. -/
-  rPow : RealizedProgram.ChalPowers program one r rChal 0
+  rPow : RealizedProgram.ChalPowers program RN.constOne RN.signatureR RN.signatureRChal 0
   /-- `signature.r` is one coordinate drawn from the field. -/
-  chalR : (program.challenge rChal).size = 1 ∧ (program.challenge rChal).sampler = .full
+  chalR : (program.challenge RN.signatureRChal).size = 1 ∧
+    (program.challenge RN.signatureRChal).sampler = .full
   /-- `r^t`'s definition. -/
-  pwKind : (program.value pw).kind = .pub (.expr (.ref pwRef))
+  pwKind : (program.value RN.signatureRelationPublic0).kind = .pub (.expr (.ref RN.powersRef))
   /-- `λ`'s definition. -/
-  lamKind : (program.value lam).kind =
-    .pub (.expr (.scale (.const nInv) (.apply (.ntt 256 psiInv .scheme) (.ref pwRef))))
+  lamKind : (program.value RN.signatureLambda).kind =
+    .pub (.expr (.scale (.const nInv) (.apply (.ntt 256 psiInv .scheme) (.ref RN.powersRef))))
   /-- `r^256 + 1`'s definition. -/
-  rnKind : (program.value rn).kind =
-    .pub (.expr (.add (.mul (.ref r128Ref) (.ref r128Ref)) (.leaf one)))
+  rnKind : (program.value RN.signatureRelationPublic1).kind =
+    .pub (.expr (.add (.mul (.ref RN.power128Ref) (.ref RN.power128Ref)) (.leaf RN.constOne)))
   /-- `r^t`, `t < 256`, by the symbolic-power matcher. -/
-  powPw : program.powSym ⟨RealizedProgram.onePub one r, none⟩ RealizedProgram.powFuel (.ref pwRef) =
-    some (List.range 256)
+  powPw : program.powSym ⟨RealizedProgram.onePub RN.constOne RN.signatureR, none⟩
+    RealizedProgram.powFuel (.ref RN.powersRef) = some (List.range 256)
   /-- `r^128`. -/
-  pow128 : program.powSym ⟨RealizedProgram.onePub one r, none⟩ RealizedProgram.powFuel
-    (.ref r128Ref) = some [128]
+  pow128 : program.powSym ⟨RealizedProgram.onePub RN.constOne RN.signatureR, none⟩
+    RealizedProgram.powFuel (.ref RN.power128Ref) = some [128]
 
 /-- **The left side of row `i`** of a program (`signature.relation.i`). -/
-abbrev MldsaRandomPoint.lhs (program : RealizedProgram) [MldsaRandomPoint program] (i : Fin 4) :
-    Expr :=
-  rowLhs (MldsaRandomPoint.rowE program i) (MldsaRandomPoint.refQ program i)
-    (MldsaRandomPoint.refT program i) (MldsaRandomPoint.refA program i)
-    (MldsaRandomPoint.refZ program) (MldsaRandomPoint.refPW1 program)
-    (MldsaRandomPoint.refCR program) (MldsaRandomPoint.pw program) (MldsaRandomPoint.rn program)
-    (MldsaRandomPoint.lam program) (MldsaRandomPoint.mOne program)
+abbrev MldsaRandomPoint.lhs (program : RealizedProgram) [RN : MldsaRingNames program]
+    [MldsaRandomPoint program] (i : Fin 4) : Expr :=
+  rowLhs (MldsaRandomPoint.rowE program i) (RN.rowQ i) (RN.rowT i) (fun j => RN.rowA i j)
+    (fun j => RN.rowZ j) RN.powersHeadRef RN.challengeEvalRef RN.signatureRelationPublic0
+    RN.signatureRelationPublic1 RN.signatureLambda (MldsaRandomPoint.mOne program)
 
 /-- **The field facts of the rows** in a field interpretation: `1`, `0`, `−1` and `−2` decode to
 themselves, the program's `256⁻¹` and `ψ⁻¹` to the inverses of `256` and of `ψ`, which is a
 primitive `512`-th root of unity, and `256 ≠ 0`. Each arm gives them in its fields (native:
 characteristic `q`, `ψ = 1753`; carrier: characteristic `p`, `ψ = psi512`). -/
-class MldsaRandomPointField (program : RealizedProgram) [MldsaRandomPoint program]
+class MldsaRandomPointField (program : RealizedProgram) [MldsaRingNames program]
+    [MldsaRandomPoint program]
     (F : RealizedProgram.FieldInterp) : Prop where
   /-- `1` decodes to `1`. -/
   decode_one : F.decode 1 = 1
@@ -257,11 +212,12 @@ set_option linter.unusedSectionVars false
 
 section Rows
 
-variable {program : RealizedProgram} [MldsaRandomPoint program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : MldsaRingNames program] [MldsaRandomPoint program]
+  {I : RealizedProgram.Interp}
 
 /-- **The challenge `r`** (`signature.r`) read in field `0`. -/
 def rOf (e : program.Env I) : (I 0).K :=
-  RealizedProgram.castElt (e.chal (MldsaRandomPoint.rChal program) 0)
+  RealizedProgram.castElt (e.chal RN.signatureRChal 0)
 
 variable (e : program.Env I) (i : Fin 4)
 
@@ -269,24 +225,24 @@ variable (e : program.Env I) (i : Fin 4)
 def eRow (t : ℕ) : (I 0).K := program.evalE (program.reader e) 0 (MldsaRandomPoint.rowE program i) t
 /-- Row `i`'s `w` at `t`. -/
 def wRow (t : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.w program)) ((i : ℕ) * 256 + t)
+  program.evalE (program.reader e) 0 (.leaf RN.signatureW) ((i : ℕ) * 256 + t)
 /-- Row `i`'s `Q` at `t`. -/
 def qRow (t : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.q program)) ((i : ℕ) * 255 + t)
+  program.evalE (program.reader e) 0 (.leaf RN.signatureQ) ((i : ℕ) * 255 + t)
 /-- Row `i`'s `t̂` at `k`. -/
 def tRow (k : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.t1 program)) ((i : ℕ) * 256 + k)
+  program.evalE (program.reader e) 0 (.leaf RN.memberT1) ((i : ℕ) * 256 + k)
 /-- Block `(i, j)` of `â` at `k`. -/
 def aRow (j : Fin 4) (k : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.aHat program))
+  program.evalE (program.reader e) 0 (.leaf RN.memberAHat)
     ((i : ℕ) * 1024 + ((j : ℕ) * 256 + k))
 /-- `z_j` at `t`. -/
 def zRow (j : Fin 4) (t : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.z program)) ((j : ℕ) * 256 + t)
+  program.evalE (program.reader e) 0 (.leaf RN.z) ((j : ℕ) * 256 + t)
 /-- The challenge polynomial's coefficient `t`: `support − 2 · sign`. -/
 def cRow (t : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.c program)) (2 * t) -
-    2 * program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.c program)) (2 * t + 1)
+  program.evalE (program.reader e) 0 (.leaf RN.challengeC) (2 * t) -
+    2 * program.evalE (program.reader e) 0 (.leaf RN.challengeC) (2 * t + 1)
 
 variable {e i}
 
@@ -327,8 +283,8 @@ theorem rowPoly_eq_zero {e : program.Env I} (i : Fin 4) (h : (rowPoly e i).eval 
 (below `256`) and committed `â`, `t̂`, `z`, `c`, `Q` read alike have one event. -/
 theorem relEvent_congr_of {e e' : program.Env I}
     (hE : ∀ (i : Fin 4), ∀ t < 256, eRow e i t = eRow e' i t)
-    (hrd : ∀ v ∈ [MldsaRandomPoint.aHat program, MldsaRandomPoint.t1 program,
-      MldsaRandomPoint.z program, MldsaRandomPoint.c program, MldsaRandomPoint.q program], ∀ t,
+    (hrd : ∀ v ∈ [(RN.memberAHat : ℕ), (RN.memberT1 : ℕ),
+      (RN.z : ℕ), (RN.challengeC : ℕ), (RN.signatureQ : ℕ)], ∀ t,
       program.evalE (program.reader e) 0 (.leaf v) t =
         program.evalE (program.reader e') 0 (.leaf v) t) :
     relEvent e = relEvent e' := by
@@ -336,9 +292,9 @@ theorem relEvent_congr_of {e e' : program.Env I}
     unfold rowPoly
     rw [RealizedProgram.Ops.polyOf_congr (hE i)]
     unfold qRow tRow aRow zRow cRow
-    simp only [hrd (MldsaRandomPoint.aHat program) (by simp),
-      hrd (MldsaRandomPoint.t1 program) (by simp), hrd (MldsaRandomPoint.z program) (by simp),
-      hrd (MldsaRandomPoint.c program) (by simp), hrd (MldsaRandomPoint.q program) (by simp)]
+    simp only [hrd RN.memberAHat (by simp),
+      hrd RN.memberT1 (by simp), hrd RN.z (by simp),
+      hrd RN.challengeC (by simp), hrd RN.signatureQ (by simp)]
   exact ChallengeEvent.prodNonzero_congr (funext hrow)
 
 end Rows
@@ -347,7 +303,8 @@ end Rows
 
 section Field
 
-variable {program : RealizedProgram} [MldsaRandomPoint program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : MldsaRingNames program] [MldsaRandomPoint program]
+  {I : RealizedProgram.Interp}
   [MldsaRandomPointField program (I 0)]
 
 /-- `ψ^256 = −1`. -/
@@ -357,33 +314,30 @@ theorem psi_pow : ((I 0).decode (MldsaRandomPoint.psi program)) ^ 256 = -1 :=
 
 omit [MldsaRandomPointField program (I 0)] in
 /-- **A shared expression of the relation** reads its definition. -/
-theorem evalE_ref' (rd : program.Valuation I) {r : ℕ} (hr : r < MldsaRandomPoint.nRefs program) :
+theorem evalE_ref' (rd : program.Valuation I) {r : ℕ} (hr : r < program.exprs.length) :
     program.evalE rd 0 (.ref r) = program.evalE rd 0 (program.expr r) :=
-  RealizedProgram.evalE_ref MldsaRandomPoint.refsOrdered rd 0
-    (lt_of_lt_of_le hr (MldsaRandomPoint.refsLt (program := program)).1)
+  RealizedProgram.evalE_ref MldsaRandomPoint.refsOrdered rd 0 hr
 
 theorem exprs_pos : 0 < program.exprs.length :=
-  lt_of_le_of_lt (Nat.zero_le _) (lt_of_lt_of_le
-    (MldsaRandomPoint.refsLt (program := program)).2.2.1
-    (MldsaRandomPoint.refsLt (program := program)).1)
+  lt_of_le_of_lt (Nat.zero_le _) (MldsaRandomPoint.refsLt (program := program)).2.1
 
 /-- **The powers of `r`**, one level down: `r^t`. -/
 theorem evalE_pwRef (e : program.Env I) {t : ℕ} (ht : t < 256) :
     program.evalE (program.read e program.values.length) 0
-      (.ref (MldsaRandomPoint.pwRef program)) t = rOf e ^ t :=
+      (.ref RN.powersRef) t = rOf e ^ t :=
   (MldsaRandomPoint.rPow (program := program)).evalE_range (I := I)
     (MldsaRandomPointField.decode_one (program := program)) MldsaRandomPoint.refsOrdered exprs_pos e
     MldsaRandomPoint.powPw ht
 
 /-- **The powers of `r`** (`signature.relation.0.public0`): `r^t`. -/
 theorem evalE_pw (e : program.Env I) {t : ℕ} (ht : t < 256) :
-    program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.pw program)) t = rOf e ^ t := by
+    program.evalE (program.reader e) 0 (.leaf RN.signatureRelationPublic0) t = rOf e ^ t := by
   rw [RealizedProgram.evalE_leaf_pubExpr e MldsaRandomPoint.pwKind
     ((MldsaRandomPoint.rowFields (program := program)) _ (by simp)), evalE_pwRef e ht]
 
 /-- **`r^256 + 1`** (`signature.relation.0.public1`). -/
 theorem evalE_rn (e : program.Env I) :
-    program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.rn program)) 0 =
+    program.evalE (program.reader e) 0 (.leaf RN.signatureRelationPublic1) 0 =
       rOf e ^ 256 + 1 := by
   rw [RealizedProgram.evalE_leaf_pubExpr e MldsaRandomPoint.rnKind
     ((MldsaRandomPoint.rowFields (program := program)) _ (by simp)),
@@ -395,7 +349,7 @@ theorem evalE_rn (e : program.Env I) :
 /-- **The interpolation weights** (`signature.lambda`): `256⁻¹ Ntt_{ψ⁻¹}(1, r, …, r^255)` in
 scheme order. -/
 theorem evalE_lam (e : program.Env I) {t : ℕ} (ht : t < 256) :
-    program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.lam program)) t =
+    program.evalE (program.reader e) 0 (.leaf RN.signatureLambda) t =
       ((256 : ℕ) : (I 0).K)⁻¹ * RealizedProgram.Ops.nttScheme 256
         ((I 0).decode (MldsaRandomPoint.psi program))⁻¹ (fun s => rOf e ^ s) t := by
   rw [RealizedProgram.evalE_leaf_pubExpr e MldsaRandomPoint.lamKind
@@ -408,7 +362,7 @@ theorem evalE_lam (e : program.Env I) {t : ℕ} (ht : t < 256) :
 
 /-- The zero constant (one coordinate) reads `0` in field `0`. -/
 theorem evalE_zero1 (e : program.Env I) :
-    program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.zero1 program)) 0 = 0 :=
+    program.evalE (program.reader e) 0 (.leaf RN.constZero) 0 = 0 :=
   RealizedProgram.evalE_zeroConst e (MldsaRandomPoint.zeroConst (program := program)).1
     (MldsaRandomPoint.zeroConst (program := program)).2.1
     (MldsaRandomPoint.zeroConst (program := program)).2.2
@@ -416,59 +370,59 @@ theorem evalE_zero1 (e : program.Env I) :
 
 omit [MldsaRandomPointField program (I 0)] in
 theorem evalE_refW (rd : program.Valuation I) (i : Fin 4) {t : ℕ} (ht : t < 256) :
-    program.evalE rd 0 (.ref (MldsaRandomPoint.refW program i)) t =
-      program.evalE rd 0 (.leaf (MldsaRandomPoint.w program)) ((i : ℕ) * 256 + t) := by
-  rw [evalE_ref' rd ((MldsaRandomPoint.refsLt (program := program)).2.1 i).1,
+    program.evalE rd 0 (.ref (RN.rowW i)) t =
+      program.evalE rd 0 (.leaf RN.signatureW) ((i : ℕ) * 256 + t) := by
+  rw [evalE_ref' rd ((MldsaRandomPoint.refsLt (program := program)).1 i).1,
     MldsaRandomPoint.exprW i, RealizedProgram.evalE_reindex, rowSlice,
     RealizedProgram.IndexMap.entry_step_one ht]
 
 omit [MldsaRandomPointField program (I 0)] in
 theorem evalE_refQ (rd : program.Valuation I) (i : Fin 4) {t : ℕ} (ht : t < 255) :
-    program.evalE rd 0 (.ref (MldsaRandomPoint.refQ program i)) t =
-      program.evalE rd 0 (.leaf (MldsaRandomPoint.q program)) ((i : ℕ) * 255 + t) := by
-  rw [evalE_ref' rd ((MldsaRandomPoint.refsLt (program := program)).2.1 i).2.1,
+    program.evalE rd 0 (.ref (RN.rowQ i)) t =
+      program.evalE rd 0 (.leaf RN.signatureQ) ((i : ℕ) * 255 + t) := by
+  rw [evalE_ref' rd ((MldsaRandomPoint.refsLt (program := program)).1 i).2.1,
     MldsaRandomPoint.exprQ i, RealizedProgram.evalE_reindex, qSlice,
     RealizedProgram.IndexMap.entry_step_one ht]
 
 omit [MldsaRandomPointField program (I 0)] in
 theorem evalE_refT (rd : program.Valuation I) (i : Fin 4) {t : ℕ} (ht : t < 256) :
-    program.evalE rd 0 (.ref (MldsaRandomPoint.refT program i)) t =
-      program.evalE rd 0 (.leaf (MldsaRandomPoint.t1 program)) ((i : ℕ) * 256 + t) := by
-  rw [evalE_ref' rd ((MldsaRandomPoint.refsLt (program := program)).2.1 i).2.2.1,
+    program.evalE rd 0 (.ref (RN.rowT i)) t =
+      program.evalE rd 0 (.leaf RN.memberT1) ((i : ℕ) * 256 + t) := by
+  rw [evalE_ref' rd ((MldsaRandomPoint.refsLt (program := program)).1 i).2.2.1,
     MldsaRandomPoint.exprT i, RealizedProgram.evalE_reindex, rowSlice,
     RealizedProgram.IndexMap.entry_step_one ht]
 
 omit [MldsaRandomPointField program (I 0)] in
 theorem evalE_refA (rd : program.Valuation I) (i j : Fin 4) {t : ℕ} (ht : t < 256) :
-    program.evalE rd 0 (.ref (MldsaRandomPoint.refA program i j)) t =
-      program.evalE rd 0 (.leaf (MldsaRandomPoint.aHat program))
+    program.evalE rd 0 (.ref (RN.rowA i j)) t =
+      program.evalE rd 0 (.leaf RN.memberAHat)
         ((i : ℕ) * 1024 + ((j : ℕ) * 256 + t)) := by
-  rw [evalE_ref' rd (((MldsaRandomPoint.refsLt (program := program)).2.1 i).2.2.2.2.2 j),
+  rw [evalE_ref' rd (((MldsaRandomPoint.refsLt (program := program)).1 i).2.2.2.2.2 j),
     MldsaRandomPoint.exprA i j, RealizedProgram.evalE_reindex, aSlice,
     RealizedProgram.IndexMap.entry_step_one ht, Nat.add_assoc]
 
 theorem evalE_refZ (e : program.Env I) (j : Fin 4) :
-    program.evalE (program.reader e) 0 (.ref (MldsaRandomPoint.refZ program j)) 0 =
+    program.evalE (program.reader e) 0 (.ref (RN.rowZ j)) 0 =
       ∑ t : Fin 256, zRow e j t * rOf e ^ (t : ℕ) := by
-  rw [evalE_ref' _ ((MldsaRandomPoint.refsLt (program := program)).2.1 j).2.2.2.2.1,
+  rw [evalE_ref' _ ((MldsaRandomPoint.refsLt (program := program)).1 j).2.2.2.2.1,
     MldsaRandomPoint.exprZ j, RealizedProgram.evalE_apply_sum]
   refine Finset.sum_congr rfl fun t _ => ?_
   rw [zero_mul, zero_add, RealizedProgram.evalE_mul,
-    evalE_ref' _ ((MldsaRandomPoint.refsLt (program := program)).2.1 j).2.2.2.1,
+    evalE_ref' _ ((MldsaRandomPoint.refsLt (program := program)).1 j).2.2.2.1,
     MldsaRandomPoint.exprZrow j, RealizedProgram.evalE_reindex, rowSlice,
     RealizedProgram.IndexMap.entry_step_one t.isLt, evalE_pw e t.isLt]
   rfl
 
 theorem evalE_refCR (e : program.Env I) :
-    program.evalE (program.reader e) 0 (.ref (MldsaRandomPoint.refCR program)) 0 =
+    program.evalE (program.reader e) 0 (.ref RN.challengeEvalRef) 0 =
       ∑ t : Fin 256, cRow e t * rOf e ^ (t : ℕ) := by
-  rw [evalE_ref' _ (MldsaRandomPoint.refsLt (program := program)).2.2.2.1,
+  rw [evalE_ref' _ (MldsaRandomPoint.refsLt (program := program)).2.2.1,
     MldsaRandomPoint.exprCR, RealizedProgram.evalE_apply_sum]
   refine Finset.sum_congr rfl fun t _ => ?_
   rw [zero_mul, zero_add, RealizedProgram.evalE_mul, RealizedProgram.evalE_add,
     RealizedProgram.evalE_scale_const, MldsaRandomPointField.decode_mTwo,
+    evalE_ref' _ (MldsaRandomPoint.refsLt (program := program)).2.2.2.1,
     evalE_ref' _ (MldsaRandomPoint.refsLt (program := program)).2.2.2.2.1,
-    evalE_ref' _ (MldsaRandomPoint.refsLt (program := program)).2.2.2.2.2.1,
     MldsaRandomPoint.exprSup, MldsaRandomPoint.exprSign, RealizedProgram.evalE_reindex,
     RealizedProgram.evalE_reindex, RealizedProgram.IndexMap.entry_single t.isLt,
     RealizedProgram.IndexMap.entry_single t.isLt, evalE_pw e t.isLt]
@@ -479,8 +433,8 @@ theorem evalE_refCR (e : program.Env I) :
   ring
 
 theorem evalE_refPW1 (e : program.Env I) {t : ℕ} (ht : t < 255) :
-    program.evalE (program.reader e) 0 (.ref (MldsaRandomPoint.refPW1 program)) t = rOf e ^ t := by
-  rw [evalE_ref' _ (MldsaRandomPoint.refsLt (program := program)).2.2.1,
+    program.evalE (program.reader e) 0 (.ref RN.powersHeadRef) t = rOf e ^ t := by
+  rw [evalE_ref' _ (MldsaRandomPoint.refsLt (program := program)).2.1,
     MldsaRandomPoint.exprPW1, RealizedProgram.evalE_reindex,
     RealizedProgram.IndexMap.entry_step_one ht, Nat.zero_add, evalE_pw e (by omega)]
 
@@ -501,23 +455,23 @@ theorem evalE_rowLhs (e : program.Env I) (i : Fin 4) :
     evalE_refZ, evalE_refCR]
   have hE : ∀ t : Fin 256,
       program.evalE (program.reader e) 0 (MldsaRandomPoint.rowE program i) t *
-      program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.pw program)) t =
+      program.evalE (program.reader e) 0 (.leaf RN.signatureRelationPublic0) t =
       eRow e i t * rOf e ^ (t : ℕ) := fun t => by
     rw [evalE_pw e t.isLt]; rfl
   have hQ : ∀ t : Fin 255,
-      program.evalE (program.reader e) 0 (.ref (MldsaRandomPoint.refQ program i)) t *
-      program.evalE (program.reader e) 0 (.ref (MldsaRandomPoint.refPW1 program)) t =
+      program.evalE (program.reader e) 0 (.ref (RN.rowQ i)) t *
+      program.evalE (program.reader e) 0 (.ref RN.powersHeadRef) t =
       qRow e i t * rOf e ^ (t : ℕ) := fun t => by
     rw [evalE_refQ _ i t.isLt, evalE_refPW1 e t.isLt]; rfl
   have hT : ∀ t : Fin 256,
-      program.evalE (program.reader e) 0 (.ref (MldsaRandomPoint.refT program i)) t *
-      program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.lam program)) t =
+      program.evalE (program.reader e) 0 (.ref (RN.rowT i)) t *
+      program.evalE (program.reader e) 0 (.leaf RN.signatureLambda) t =
       tRow e i t * (((256 : ℕ) : (I 0).K)⁻¹ *
         nttScheme 256 ((I 0).decode (MldsaRandomPoint.psi program))⁻¹ (fun s => rOf e ^ s) t) :=
     fun t => by rw [evalE_refT _ i t.isLt, evalE_lam e t.isLt]; rfl
   have hA : ∀ (j : Fin 4) (t : Fin 256),
-      program.evalE (program.reader e) 0 (.ref (MldsaRandomPoint.refA program i j)) t *
-      program.evalE (program.reader e) 0 (.leaf (MldsaRandomPoint.lam program)) t =
+      program.evalE (program.reader e) 0 (.ref (RN.rowA i j)) t *
+      program.evalE (program.reader e) 0 (.leaf RN.signatureLambda) t =
       aRow e i j t * (((256 : ℕ) : (I 0).K)⁻¹ *
         nttScheme 256 ((I 0).decode (MldsaRandomPoint.psi program))⁻¹ (fun s => rOf e ^ s) t) :=
     fun j t => by rw [evalE_refA _ i j t.isLt, evalE_lam e t.isLt]; rfl
@@ -530,9 +484,8 @@ theorem exprLen_lhs (i : Fin 4) : program.exprLen (MldsaRandomPoint.lhs program 
     RealizedProgram.exprLen_add, RealizedProgram.exprLen_add, RealizedProgram.exprLen_add,
     RealizedProgram.exprLen_add, RealizedProgram.exprLen_apply, RealizedProgram.exprLen_mul,
     MldsaRandomPoint.rowELen i,
-    RealizedProgram.exprLen_ref MldsaRandomPoint.refsOrdered (lt_of_lt_of_le
-      ((MldsaRandomPoint.refsLt (program := program)).2.1 i).1
-      (MldsaRandomPoint.refsLt (program := program)).1),
+    RealizedProgram.exprLen_ref MldsaRandomPoint.refsOrdered
+      ((MldsaRandomPoint.refsLt (program := program)).1 i).1,
     MldsaRandomPoint.exprW i, RealizedProgram.exprLen_reindex]
   simp [rowSlice, RealizedProgram.NamedOp.rows, RealizedProgram.NamedOp.cols,
     RealizedProgram.IndexMap.size]
@@ -540,13 +493,13 @@ theorem exprLen_lhs (i : Fin 4) : program.exprLen (MldsaRandomPoint.lhs program 
 /-- **Row `i` holds exactly where its polynomial vanishes at `r`** (`signature.relation.i`, one
 coordinate: its left side is the polynomial at `r`, its right side the zero constant). -/
 theorem holdsAt_row_iff (e : program.Env I) (i : Fin 4) :
-    program.HoldsAt e (program.predicate (MldsaRandomPoint.rel0 program + i)).body ↔
+    program.HoldsAt e (program.predicate (RN.signatureRelation.get i)).body ↔
       (rowPoly e i).eval (rOf e) = 0 := by
   obtain ⟨t, hb⟩ := MldsaRandomPoint.rows (program := program) i
   rw [RealizedProgram.HoldsAt, hb]
   show (∀ k < program.exprLen (MldsaRandomPoint.lhs program i),
-      program.evalWith (program.reader e) 0 (MldsaRandomPoint.lhs program i) k =
-        program.evalWith (program.reader e) 0 (.leaf (MldsaRandomPoint.zero1 program)) k) ↔ _
+      program.evalWith (program.reader e) RN.domainA (MldsaRandomPoint.lhs program i) k =
+        program.evalWith (program.reader e) RN.domainA (.leaf RN.constZero) k) ↔ _
   rw [exprLen_lhs]
   constructor
   · intro h
@@ -561,7 +514,7 @@ theorem holdsAt_row_iff (e : program.Env I) (i : Fin 4) :
 omit [MldsaRandomPointField program (I 0)] in
 /-- **A row holds** where the source program holds (`signature.relation.i`). -/
 theorem holds_row {e : program.Env I} (hs : program.SourceSatAt e) (i : Fin 4) :
-    program.HoldsAt e (program.predicate (MldsaRandomPoint.rel0 program + i)).body :=
+    program.HoldsAt e (program.predicate (RN.signatureRelation.get i)).body :=
   hs.preds _ (RealizedProgram.predicate_mem (MldsaRandomPoint.rowSource (program := program) i).1)
     (MldsaRandomPoint.rowSource (program := program) i).2
 

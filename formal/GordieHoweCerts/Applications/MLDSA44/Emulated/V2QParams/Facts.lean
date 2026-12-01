@@ -1,0 +1,185 @@
+-- Copyright 2026 Chad Sharp and Paul Grubbs
+-- SPDX-License-Identifier: Apache-2.0
+
+module
+
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.HonestFields
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.SourceRoleFacts
+public import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.SourceRoleFacts
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.DigitFacts
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.Certified
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.HonestFull
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Setting
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Frontend.Basic
+public import GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Honest
+
+@[expose] public section
+
+/-!
+# GordieHowe: the checked honest facts of `MLDSA44.Emulated.V2QParams`
+
+The program's instance of the honest strategy's class (`MldsaEmulatedHonest`) at its digit layout
+(`GordieHowe.MLDSA44.Emulated.V2QParams.layout`), on the tables of
+`GordieHowe.Generated.MLDSA44.Emulated.V2QParams.Program.program`: the crossing `mac.equal` and the
+operands of every cross-field `equal`, the statement's values and the committed source cells'
+classes. These read the program's gadgets by index; the program-wide facts the honest strategy
+reads are its honest roles (`GordieHowe.ProgramConditions.roles`). The bound values' facts come
+from the realization condition (`GordieHowe.CoreConditions.derivable`, `DerivationsValid.bound`).
+-/
+
+namespace GordieHowe.MLDSA44.Emulated.V2QParams.Honest
+
+open Generated.MLDSA44.Emulated.V2QParams.Names
+
+open RealizedProgram
+open Generated.MLDSA44.Emulated.V2QParams (interp)
+open Generated.MLDSA44.Emulated.V2QParams (conditions)
+
+/-- **The realized program.** -/
+abbrev Pg : RealizedProgram := Generated.MLDSA44.Emulated.V2QParams.Program.program
+
+/-- **The plan's prime-subfield nodes.** -/
+abbrev PN : ℕ → List String :=
+  primeNodesOf Generated.MLDSA44.Emulated.V2QParams.Params.params
+    Generated.MLDSA44.Emulated.V2QParams.Program.program
+
+/-- **The MAC realization** of `mac.equal`. -/
+def macReal : MacRealization :=
+  match (Pg.predicate (Emulated.MldsaENames.macEqual Pg)).body with
+  | .cross ⟨_, _, _, _, _, r⟩ => r
+  | _ => default
+
+/-- The native program's domain `H` honest facts at the emulated program's native program. -/
+instance : MLDSA44.MldsaHHonest (Emulated.MldsaEmbed.nat Pg) :=
+  inferInstanceAs (MLDSA44.MldsaHHonest Generated.MLDSA44.Native.V2QParams.Program.program)
+
+/-- The native program's selection facts at the emulated program's native program. -/
+instance : MLDSA44.MldsaHSelHonest (Emulated.MldsaEmbed.nat Pg) :=
+  inferInstanceAs (MLDSA44.MldsaHSelHonest Generated.MLDSA44.Native.V2QParams.Program.program)
+
+/-- The native program's second-draw bodies at the emulated program's native program. -/
+instance : MLDSA44.MldsaHCopies (Emulated.MldsaEmbed.nat Pg) :=
+  inferInstanceAs (MLDSA44.MldsaHCopies Generated.MLDSA44.Native.V2QParams.Program.program)
+
+/-! ## The program's instance of the honest strategy's class -/
+
+/-- Each digit of the layout is a committed cell with the witness's size and field. -/
+theorem digit_cells {u : ℕ} (hu : u ∈ V2QParams.layout.digitValues) :
+    Pg.privCellB u = true ∧ (Pg.value u).size = 1024 ∧ Pg.valueField u = 0 := by
+  have hw : u ∈ Generated.MLDSA44.Emulated.V2QParams.Names.names.signatureWDigits.map
+      RealizedProgram.Id.val ∨
+      u ∈ Generated.MLDSA44.Emulated.V2QParams.Names.names.zDigits.map RealizedProgram.Id.val ∨
+      u ∈ Generated.MLDSA44.Emulated.V2QParams.Names.names.hintOffsetDigits.map
+          RealizedProgram.Id.val ∨
+      u ∈ Generated.MLDSA44.Emulated.V2QParams.Names.names.hintSlackDigits.map
+          RealizedProgram.Id.val := by
+    simpa only [Emulated.MldsaELayout.digitValues, V2QParams.layout, List.mem_append, or_assoc]
+        using hu
+  rcases hw with h | h | h | h
+  · exact DigitFacts.w_cells h
+  · exact DigitFacts.z_cells h
+  · exact DigitFacts.offset_cells h
+  · exact DigitFacts.slack_cells h
+
+/-- **Every source-role row is of a class** (`Emulated.cellRowClass`), decided over the
+generated rows. -/
+theorem cellRows : Generated.MLDSA44.Emulated.V2QParams.SourceRoles.roles.all
+    (fun r => decide (Emulated.cellRowClass Pg r)) = true := by
+  rw [Generated.MLDSA44.Emulated.V2QParams.SourceRoles.roles_eq]
+  decide +kernel
+
+end GordieHowe.MLDSA44.Emulated.V2QParams.Honest
+
+namespace GordieHowe.MLDSA44.Emulated.V2QParams
+
+open Generated.MLDSA44.Emulated.V2QParams.Names
+
+open RealizedProgram
+open Generated.MLDSA44.Emulated.V2QParams (interp)
+open Generated.MLDSA44.Emulated.V2QParams (conditions)
+open Honest
+
+/-- **The statement of an honest input**: its key and context, whose `ExpandA` finishes within the
+byte budget since its signature verifies. -/
+def keyStmtOf (i : MLDSA44.HonestInput) : KeyStmt :=
+  ⟨i.y.pk, i.valid.verify.expandA⟩
+
+/-- **`MLDSA44.Emulated.V2QParams`'s facts of the honest strategy** (`MldsaEmulatedHonest`),
+supplied by checked facts. -/
+noncomputable instance honest :
+    Emulated.MldsaEmulatedHonest Pg RealizedProgram.gold4 gf256 where
+  stmtOfKey := stmtOfKey
+  PN := PN
+  bound := conditions.derivable.elim fun _ hD => hD.bound
+  keyOf := keyOf_stmtOfKey
+  stmt_tr := Emulated.stmtOfKey_tr
+  hCells := Generated.MLDSA44.Native.V2QParams.SourceRoleFacts.rolesOk.privCells_embedded
+    Generated.MLDSA44.Native.V2QParams.ShapeFacts.value_w1_2ewords_private_field_sources
+    (by rw [Generated.MLDSA44.Native.V2QParams.SourceRoles.roles_eq]; decide +kernel)
+    Pg embedding conditions.wellFormed
+  eOf_val := by decide +kernel
+  a_nodup := by decide +kernel
+  a_cells := Emulated.a_cells_of conditions.wellFormed
+    (by
+      rw [aFixedCells_eq]
+      intro v hv
+      simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl | rfl | rfl
+      · exact ⟨Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_h_header.1,
+          Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_h_kind, by shape_decide⟩
+      · exact ⟨Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_challenge_2ec_header.1,
+          Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_challenge_2ec_kind, by shape_decide⟩
+      · exact ⟨Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_hint_2ew1_header.1,
+          Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_hint_2ew1_kind, by shape_decide⟩
+      · exact ⟨Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_hint_2enonpositive_header.1,
+          Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_hint_2enonpositive_kind,
+          by shape_decide⟩)
+    (fun _ h => ⟨(digit_cells h).1, (digit_cells h).2.2⟩)
+  z_kind := Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_z_kind
+  signatureW_kind := Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_signature_2ew_kind
+  hintOffset_kind := Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_hint_2eoffset_kind
+  hintSlack_kind := Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_hint_2eslack_kind
+  boundVals := by shape_decide
+  digitSizes := fun _ h => (digit_cells h).2.1
+  h_size := by shape_decide
+  challengeC_size := by shape_decide
+  hintW1_size := by shape_decide
+  hintNonpositive_size := by shape_decide
+  wFits := ⟨by decide, by decide, by decide⟩
+  zFits := ⟨by decide, by decide, by decide⟩
+  offsetFits := ⟨by decide, by decide, by decide⟩
+  slackFits := ⟨by decide, by decide, by decide⟩
+  offsetRoom := by decide
+  wellFormed := conditions.wellFormed
+  registered := conditions.model.registered
+  lawful := conditions.model.lawful
+  macModel := conditions.model.macModel
+  bounded i := stmtOf_eq (keyStmtOf i) ▸ stmtBounded_stmtOf (keyStmtOf i)
+  checks := Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.statement_checks
+  realPreds := Emulated.realPreds_of fun _ hq =>
+    (Generated.MLDSA44.Emulated.V2QParams.NameFacts.realizationPreds_mem_iff.1 hq).2
+  coverage := Emulated.coverage_of
+    -- Every held pair's native predicate is domain `H`'s or the second draw's, decided once as a
+    -- list.
+    (by decide +kernel)
+    -- Every predicate is a held pair's target or one of the program's own, decided per predicate.
+    (by
+      rw [Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.predicates_length]
+      decide +kernel)
+  len6 := by shape_decide
+  macReal := macReal
+  hb := Emulated.hb_of fun _ h => by simp only [macReal, h]
+  crossOperands := Emulated.crossOperands_of
+    Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.cross_predicates
+  cell_classes := Emulated.cell_classes_of
+    Generated.MLDSA44.Emulated.V2QParams.SourceRoleFacts.rolesOk
+    cellRows
+    (Emulated.stmtBound_not_priv Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_z_kind
+      Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_signature_2ew_kind
+      Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_hint_2eoffset_kind
+      Generated.MLDSA44.Emulated.V2QParams.ShapeFacts.value_hint_2eslack_kind)
+  secondDrawCorr p hp h := by
+    rw [← Emulated.MldsaEmbed.pred_held p hp]
+    exact (Emulated.MldsaERedraw.secondDrawCorr (program := Pg) p.1 h).1
+
+end GordieHowe.MLDSA44.Emulated.V2QParams

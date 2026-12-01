@@ -590,11 +590,8 @@ def readsStep (r : ℕ → List Read) (v : ℕ) (x : Value) : List Read :=
   match x.kind with
   | .pub (.expr e) => insertAll [] ((ir.nodesOf e).flatMap r)
   | .pub (.opaque _ args) => insertAll [] (args.flatMap r)
-  | .challenge c => [.chal c]
-  | .late => [.late v]
   | .bits w _ => r w
-  | .message u => [.late u]
-  | _ => []
+  | k => k.ownReads v
 
 /-- **The table of what each value reads from the run** (`nodeReads`). -/
 def readsT : NatTrie (List Read) := memo ir.readsStep [] ir.values
@@ -642,6 +639,8 @@ def kindOkB (v : ℕ) : Kind → Bool
     decide (u < v) && (ir.valueT u).kind.isLate && decide (ir.valueFieldT u = ir.valueFieldT v)
   | .bound e =>
     ir.exprOkB (ir.valueFieldT v) e && ir.closAll Expr.directNodes (· < ir.values.length) e
+  | .rangeMessage r =>
+    decide (r < ir.rangeMessages.length) && decide ((ir.valueT v).size = (ir.rangeMessage r).size)
   | k => decide (ir.KindOk v k)
 
 /-- **The values a predicate reads**, through the table (with repetitions). -/
@@ -755,6 +754,7 @@ def isCircuitInputT (S : CircuitSets) (v : ℕ) : Kind → Bool
   | .padCopy _ _ => natMem S.committed v
   | .message _ => natMem S.pub v
   | .bound _ => true
+  | .rangeMessage _ => natMem S.pub v
 
 /-- **`isCircuitInputT` at a circuit's sets, by scans of its input blocks** (`isCircuitInputT_circuitSets`):
 compiled code reads a circuit's inputs this way, building no set. -/
@@ -768,6 +768,7 @@ def isCircuitInputL (C : Circuit) (v : ℕ) : Kind → Bool
   | .padCopy _ _ => C.inputs.any (·.isCommittedOf v)
   | .message _ => C.inputs.any (·.isPubOf v)
   | .bound _ => true
+  | .rangeMessage _ => C.inputs.any (·.isPubOf v)
 
 theorem isCircuitInputT_circuitSets (C : Circuit) (v : ℕ) (k : Kind) :
     isCircuitInputT (circuitSets C) v k = isCircuitInputL C v k := by

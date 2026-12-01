@@ -6,6 +6,7 @@ module
 public import GordieHowe.ProofSystem.Program.FieldClaim
 public import GordieHowe.Language.RealizedProgram.Locality
 public import GordieHowe.ProofSystem.RingSwitching.PlanTree
+public import GordieHowe.Foundations.ToMathlib.FinGetElem
 
 @[expose] public section
 
@@ -37,6 +38,8 @@ batch's form rows its tables' node).
 -/
 
 namespace GordieHowe.RealizedProgram
+
+open scoped GordieHowe.FinGetElem
 
 open Export PEdge
 
@@ -151,7 +154,8 @@ end
 section
 
 variable {ir : RealizedProgram} {I : Interp} {d : ℕ}
-  (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) {Pk : (I (ir.domainField d)).Packing}
+  (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) (F : ir.FitForms d)
+  {Pk : (I (ir.domainField d)).Packing}
   (rs : List (REdge (I (ir.domainField d)) Pk))
 
 /-- **The coefficient of `affineOn`** at a variable is the linear form at its unit vector. -/
@@ -179,8 +183,8 @@ def rowNodes (q : ir.Row d) : Finset ℕ :=
 
 /-- **An affine row reads only cells and its nodes.** -/
 theorem readsOnly_rowForm (p : ir.DomainPub I) (q : ir.Row d) :
-    (ir.rowForm src rs p (.inl q)).ReadsOnly
-      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) (rowNodes rs q)) := by
+    (ir.rowForm src F rs p (.inl q)).ReadsOnly
+      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) (rowNodes rs q)) := by
   intro z hz n hn
   have hsum : ∀ (c : ir.Cell d → (I (ir.domainField d)).K) (v : ir.Cell d → (I (ir.domainField d)).K),
       (∑ k, c k • LinearMap.proj (R := (I (ir.domainField d)).K)
@@ -191,11 +195,11 @@ theorem readsOnly_rowForm (p : ir.DomainPub I) (q : ir.Row d) :
   change (∑ k, _ • LinearMap.proj k) _ ≠ 0 at hz
   rw [hsum] at hz
   obtain ⟨k, -, hk⟩ := Finset.exists_ne_zero_of_sum_ne_zero hz
-  have hpk : ir.place d rs (ir.ClaimPads d src Pk) k = z := by
+  have hpk : ir.place d rs (ir.ClaimPads d src F Pk) k = z := by
     by_contra hne
     apply hk
     change _ * Pi.single (M := fun _ => (I (ir.domainField d)).K) z 1
-      (ir.place d rs (ir.ClaimPads d src Pk) k) = 0
+      (ir.place d rs (ir.ClaimPads d src F Pk) k) = 0
     rw [Pi.single_apply, if_neg hne, mul_zero]
   have hdiff : ¬ ∀ w ∈ ir.rowReadsVals q, k.1.value ≠ some w := fun hall => by
     apply hk
@@ -329,12 +333,13 @@ theorem readsOnly_treeInputForms (Pads : Type) [Fintype Pads] [DecidableEq Pads]
     · exact AffineForm.ReadsOnly.zero
   · exact AffineForm.ReadsOnly.zero
 
-/-- **The input claim of the `i`-th circuit reads only cells and its input blocks' nodes.** -/
+/-- **The input claim of the `i`-th circuit reads only cells and its input blocks' nodes**
+(`GKR.LayeredCircuit.readsOnly_maskedReductionAt`). -/
 theorem readsOnly_gkrIP (i : Fin (ir.circs d).length) :
-    (ir.gkrIP src rs i).ReadsOnly fun _ =>
-      InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))
+    (ir.gkrIP src F rs i).ReadsOnly fun _ =>
+      InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
         (ir.gkrNodes (rs.map REdge.plan) (ir.circAt d i)) :=
-  GKR.LayeredCircuit.readsOnly_maskedReduction _ _ _ _ _
+  GKR.LayeredCircuit.readsOnly_maskedReductionAt _ _ _ _ _ _
     (readsOnly_treeInputForms rs _ _ _) fun j => by
       change InNodes 0 _ _ ((PEdge.path _ 0 _ 0 Fin.elim0).level.cell j)
       rw [level_cell]
@@ -507,8 +512,8 @@ theorem opValAt_cellReader_single {o : BOperand} (ho : ∀ e ∈ o.exprs, ir.ato
 
 /-- **A covered batch on columns reads only cells and its operands' leaves' nodes.** -/
 theorem readsOnly_colsForm (cb : ir.CBatch I d .columns) (p : ir.DomainPub I) (t o) :
-    ((ir.colsBatchAt rs (ir.ClaimPads d src Pk) cb).form p t o).ReadsOnly
-      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))
+    ((ir.colsBatchAt rs (ir.ClaimPads d src F Pk) cb).form p t o).ReadsOnly
+      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
         (ir.batchNodes (rs.map REdge.plan) ir.atomB d cb.idx)) := by
   refine readsOnly_cellsGrad rs _ (fun k hk n hn => ?_) _
   by_contra hN
@@ -522,8 +527,8 @@ theorem readsOnly_colsForm (cb : ir.CBatch I d .columns) (p : ir.DomainPub I) (t
 /-- **A covered merged batch on columns reads only cells and its operands' leaves' nodes.** -/
 theorem readsOnly_mergedColsForm (b : Fin ir.batches.length) (p : ir.DomainPub I) {t o : ℕ}
     (ho : o < (ir.relShape ir.atomB d b).k) (hb : ir.PartsOk ir.atomB d b) :
-    (ir.mergedForm rs (ir.ClaimPads d src Pk) b p t o .columns).ReadsOnly
-      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))
+    (ir.mergedForm rs (ir.ClaimPads d src F Pk) b p t o .columns).ReadsOnly
+      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
         (ir.batchNodes (rs.map REdge.plan) ir.atomB d b)) := by
   refine readsOnly_cellsGrad rs _ (fun k hk n hn => ?_) _
   by_contra hN
@@ -638,8 +643,8 @@ theorem opValAt_bitsReader_single (Pads : Type) [Fintype Pads] [DecidableEq Pads
 
 /-- **A covered batch on bits reads only cells and its operands' leaves' nodes.** -/
 theorem readsOnly_bitsForm (cb : ir.CBatch I d .bits) (p : ir.DomainPub I) (t o) :
-    ((ir.bitsBatchAt rs (ir.ClaimPads d src Pk) cb).form p t o).ReadsOnly
-      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))
+    ((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) cb).form p t o).ReadsOnly
+      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
         (ir.batchNodes (rs.map REdge.plan) (ir.bitsAtomB d) d cb.idx)) := by
   refine readsOnly_logGrad rs _ (fun z hz => ?_) _
   by_contra hN
@@ -651,8 +656,8 @@ theorem readsOnly_bitsForm (cb : ir.CBatch I d .bits) (p : ir.DomainPub I) (t o)
 /-- **A covered merged batch on bits reads only cells and its operands' leaves' nodes.** -/
 theorem readsOnly_mergedBitsForm (b : Fin ir.batches.length) (p : ir.DomainPub I) {t o : ℕ}
     (ho : o < (ir.relShape (ir.bitsAtomB d) d b).k) (hb : ir.PartsOk (ir.bitsAtomB d) d b) :
-    (ir.mergedForm rs (ir.ClaimPads d src Pk) b p t o .bits).ReadsOnly
-      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))
+    (ir.mergedForm rs (ir.ClaimPads d src F Pk) b p t o .bits).ReadsOnly
+      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
         (ir.batchNodes (rs.map REdge.plan) (ir.bitsAtomB d) d b)) := by
   refine readsOnly_logGrad rs _ (fun z hz => ?_) _
   by_contra hN
@@ -723,8 +728,8 @@ theorem viewValuation_congr {z z' : ir.Cell d ⊕ (ir.Cell d × Fin 16) → (I (
 
 /-- **A row on views reads only cells and its nodes.** -/
 theorem readsOnly_viewRowForm (p : ir.DomainPub I) (q : ir.ViewRow d) :
-    (ir.rowForm src rs p (.inr q)).ReadsOnly
-      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) (viewRowNodes rs q)) := by
+    (ir.rowForm src F rs p (.inr q)).ReadsOnly
+      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) (viewRowNodes rs q)) := by
   intro z hz n hn
   by_contra hN
   apply hz
@@ -757,7 +762,7 @@ theorem readsOnly_viewRowForm (p : ir.DomainPub I) (q : ir.ViewRow d) :
     rw [e1, e2]
   rcases s with k | ⟨k, j⟩
   · -- a cell
-    by_cases hpk : ir.place d rs (ir.ClaimPads d src Pk) k = z
+    by_cases hpk : ir.place d rs (ir.ClaimPads d src F Pk) k = z
     · rw [hcongr fun u hu => viewValuation_congr _ _ (fun w sel hk k' j kk hkk => by
           simp) fun hnb k' w hw hk' => by
           by_cases hkk : k = k'
@@ -774,10 +779,10 @@ theorem readsOnly_viewRowForm (p : ir.DomainPub I) (q : ir.ViewRow d) :
           · simp [hkk]]
       rw [sub_self, zero_mul]
     · change _ * Pi.single (M := fun _ => (I (ir.domainField d)).K) z 1
-        (ir.place d rs (ir.ClaimPads d src Pk) k) = 0
+        (ir.place d rs (ir.ClaimPads d src F Pk) k) = 0
       rw [Pi.single_apply, if_neg hpk, mul_zero]
   · -- a bit
-    by_cases hpk : ir.viewPlace d rs (ir.ClaimPads d src Pk) k j = z
+    by_cases hpk : ir.viewPlace d rs (ir.ClaimPads d src F Pk) k j = z
     · rw [hcongr fun u hu => viewValuation_congr _ _ (fun w sel hk k' j' kk hkk => by
           by_cases he : (Sum.inr (k, j) : ir.Cell d ⊕ (ir.Cell d × Fin 16)) = .inr (k', j')
           · exfalso
@@ -795,7 +800,7 @@ theorem readsOnly_viewRowForm (p : ir.DomainPub I) (q : ir.ViewRow d) :
           · simp [he]) fun _ k' w _ _ => by simp]
       rw [sub_self, zero_mul]
     · change _ * Pi.single (M := fun _ => (I (ir.domainField d)).K) z 1
-        (ir.viewPlace d rs (ir.ClaimPads d src Pk) k j) = 0
+        (ir.viewPlace d rs (ir.ClaimPads d src F Pk) k j) = 0
       rw [Pi.single_apply, if_neg hpk, mul_zero]
 
 /-- **A cell's coordinate in the tree's level reads no node.** -/
@@ -807,35 +812,35 @@ theorem inNodes_treeLevel_cell (Pads : Type) [Fintype Pads] {N : Finset ℕ}
   exact inNodes_cellIn _ _ _ _
 
 /-- **The bits of a word in the bit layout are at one node, or all cells.** -/
-theorem inNodes_bitLayout {N : Finset ℕ} (pad : BitPad → ir.FCell src Pk rs)
+theorem inNodes_bitLayout {N : Finset ℕ} (pad : BitPad → ir.FCell src F Pk rs)
     (nodes : Sumcheck.Nodes (I (ir.domainField d)).K) (q : Fin (ir.cellKeys d).length) (b b')
-    (h : InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) N
-      ((ir.bitLayoutAt src rs pad nodes).coord q b')) :
-    InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) N
-      ((ir.bitLayoutAt src rs pad nodes).coord q b) := fun n hn => h n (by
+    (h : InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) N
+      ((ir.bitLayoutAt src F rs pad nodes).coord q b')) :
+    InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) N
+      ((ir.bitLayoutAt src F rs pad nodes).coord q b) := fun n hn => h n (by
   change nodeOf 0 _ (ir.viewPlace d rs _ _ _) = some n at hn ⊢
   rwa [nodeOf_viewPlace_eq] at hn)
 
 /-- **A covered merged batch reads only cells and its operands' leaves' nodes**, on columns. -/
 theorem readsOnly_mergedForm_cols (cb : ir.MBatch I d) (hom : cb.om = .columns)
     (p : ir.DomainPub I) (t o) :
-    ((ir.mergedBatchAt rs (ir.ClaimPads d src Pk) cb).form p t o).ReadsOnly
-      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))
+    ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) cb).form p t o).ReadsOnly
+      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
         (ir.batchNodes (rs.map REdge.plan) ir.atomB d cb.idx)) := by
   obtain ⟨idx, ok, om, hops, hm, dom⟩ := cb
   subst hom
-  exact readsOnly_mergedColsForm src rs idx p o.2
+  exact readsOnly_mergedColsForm src F rs idx p o.2
     (MBatch.partsOk (cb := ⟨idx, ok, .columns, hops, hm, dom⟩))
 
 /-- **A covered merged batch reads only cells and its operands' leaves' nodes**, on bits. -/
 theorem readsOnly_mergedForm_bits (cb : ir.MBatch I d) (hom : cb.om = .bits)
     (p : ir.DomainPub I) (t o) :
-    ((ir.mergedBatchAt rs (ir.ClaimPads d src Pk) cb).form p t o).ReadsOnly
-      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))
+    ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) cb).form p t o).ReadsOnly
+      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
         (ir.batchNodes (rs.map REdge.plan) (ir.bitsAtomB d) d cb.idx)) := by
   obtain ⟨idx, ok, om, hops, hm, dom⟩ := cb
   subst hom
-  exact readsOnly_mergedBitsForm src rs idx p o.2
+  exact readsOnly_mergedBitsForm src F rs idx p o.2
     (MBatch.partsOk (cb := ⟨idx, ok, .bits, hops, hm, dom⟩))
 
 /-- **The nodes the claims of branch `j` read**: a batch's, its operands' leaves' nodes
@@ -850,29 +855,45 @@ def branchReads : (j : ir.BranchIdx d Pk) → Fin (ir.branchNc d Pk j) → Finse
   | .inr _ => FieldProof.MaskedReduction.ofListFamily (ncOf := fun _ => 1)
       (fun i _ => ir.gkrNodes (rs.map REdge.plan) (ir.circAt d i)) (List.finRange _)
 
+/-- **The `i`-th covered batch on columns' claim reads only cells and its operands' leaves'
+nodes** (`BatchedZerocheck.AffineBatch.readsOnly_ipAt`). -/
+theorem readsOnly_colsIP (i : Fin (ir.cbatches d Pk).length) :
+    (ir.colsIP src F rs i).ReadsOnly fun _ =>
+      InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
+        (ir.batchNodes (rs.map REdge.plan) ir.atomB d (ir.cbatches d Pk)[i].idx) :=
+  BatchedZerocheck.AffineBatch.readsOnly_ipAt _ _ _ _ _
+    (fun p t o => readsOnly_colsForm src F rs _ p t o) (inNodes_treeLevel_cell rs _)
+
+/-- **The `i`-th covered batch on bits' claim reads only cells and its operands' leaves' nodes**
+(`BatchedZerocheck.AffineBatch.readsOnly_ipAt`, then the bit rounds). -/
+theorem readsOnly_sumIP (i : Fin (ir.sumBatches d Pk).length) :
+    (ir.sumIP src F rs i).ReadsOnly fun _ =>
+      InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
+        (ir.batchNodes (rs.map REdge.plan) (ir.bitsAtomB d) d ((ir.sumBatches d Pk)[i]).cb.idx) :=
+  FieldProof.MaskedReduction.ReadsOnly.coordSumcheck
+    (BatchedZerocheck.AffineBatch.readsOnly_ipAt _ _ _ _ _
+      (fun p t o => readsOnly_bitsForm src F rs _ p t o) (inNodes_treeLevel_cell rs _))
+    (fun _ _ => inNodes_treeLevel_cell rs _ _)
+    (fun q b b' h => inNodes_bitLayout src F rs _ _ q b b' h)
+
 /-- **Every branch's claims read only cells and their nodes.** -/
 theorem readsOnly_branchIP : (j : ir.BranchIdx d Pk) →
-    (ir.branchIP src rs j).ReadsOnly
-      (fun c => InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) (branchReads rs j c))
-  | .inl (.inl (.inl i)) => BatchedZerocheck.AffineBatch.readsOnly_ip _ _ _ _
-      (fun p t o => readsOnly_colsForm src rs _ p t o) (inNodes_treeLevel_cell rs _)
-  | .inl (.inl (.inr i)) => FieldProof.MaskedReduction.ReadsOnly.coordSumcheck
-      (BatchedZerocheck.AffineBatch.readsOnly_ip _ _ _ _
-        (fun p t o => readsOnly_bitsForm src rs _ p t o) (inNodes_treeLevel_cell rs _))
-      (fun _ _ => inNodes_treeLevel_cell rs _ _)
-      (fun q b b' h => inNodes_bitLayout src rs _ _ q b b' h)
+    (ir.branchIP src F rs j).ReadsOnly
+      (fun c => InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) (branchReads rs j c))
+  | .inl (.inl (.inl i)) => readsOnly_colsIP src F rs i
+  | .inl (.inl (.inr i)) => readsOnly_sumIP src F rs i
   | .inl (.inr (.inl i)) => BatchedZerocheck.MergedAffineBatch.readsOnly_fusedIp _ _ _ _
-      (fun p t o => readsOnly_mergedForm_cols src rs _
+      (fun p t o => readsOnly_mergedForm_cols src F rs _
         (om_of_mem_mbatches (List.getElem_mem _)) p t o) (inNodes_treeLevel_cell rs _)
   | .inl (.inr (.inr i)) => FieldProof.MaskedReduction.ReadsOnly.coordSumcheck
       (BatchedZerocheck.MergedAffineBatch.readsOnly_fusedIp _ _ _ _
-        (fun p t o => readsOnly_mergedForm_bits src rs _ ((ir.sumMBatches d Pk)[i]).bits p t o)
+        (fun p t o => readsOnly_mergedForm_bits src F rs _ ((ir.sumMBatches d Pk)[i]).bits p t o)
         (inNodes_treeLevel_cell rs _))
       (fun _ _ => inNodes_treeLevel_cell rs _ _)
-      (fun q b b' h => inNodes_bitLayout src rs _ _ q b b' h)
+      (fun q b b' h => inNodes_bitLayout src F rs _ _ q b b' h)
   | .inr _ => FieldProof.MaskedReduction.ReadsOnly.ofList
-      (S := fun N => InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) N)
-      (fun i => readsOnly_gkrIP src rs i) _
+      (S := fun N => InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) N)
+      (fun i => readsOnly_gkrIP src F rs i) _
 
 /-- **The nodes of a row of domain `d`**: an affine row's (`rowNodes`), a row on views'
 (`viewRowNodes`). -/
@@ -882,14 +903,14 @@ def rowIdxNodes : ir.RowIdx d → Finset ℕ
 
 /-- **Every row reads only cells and its nodes.** -/
 theorem readsOnly_rowClaims (p : ir.DomainPub I) (q : Fin (Fintype.card (ir.RowIdx d))) :
-    (ir.rowClaims src rs p q).ReadsOnly
-      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk))
+    (ir.rowClaims src F rs p q).ReadsOnly
+      (InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk))
         (rowIdxNodes rs ((Encodable.fintypeEquivFin (α := ir.RowIdx d)).symm q))) := by
   unfold rowClaims
   generalize (Encodable.fintypeEquivFin (α := ir.RowIdx d)).symm q = t
   rcases t with q | q
-  · exact readsOnly_rowForm src rs p q
-  · exact readsOnly_viewRowForm src rs p q
+  · exact readsOnly_rowForm src F rs p q
+  · exact readsOnly_viewRowForm src F rs p q
 
 /-- **The nodes each claim of domain `d`'s masked reduction reads**: each branch's
 (`branchReads`: every node for a batch's claim, its input blocks' for a circuit's), each row's
@@ -902,14 +923,14 @@ def claimReads : Fin (ir.claimCount (d := d) (Pk := Pk)) → Finset ℕ :=
 
 /-- **Every claim of domain `d`'s masked reduction reads only cells and its nodes.** -/
 theorem readsOnly_fieldMaskedReduction :
-    (ir.fieldMaskedReduction src rs).ReadsOnly
-      (fun c => InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) (claimReads rs c)) := by
+    (ir.fieldMaskedReduction src F rs).ReadsOnly
+      (fun c => InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) (claimReads rs c)) := by
   have hb := FieldProof.MaskedReduction.ReadsOnly.ofList
-    (S := fun N => InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src Pk)) N)
-    (fun b => readsOnly_branchIP src rs (ir.branchEquiv d Pk b)) (List.finRange _)
-  have hr := FieldProof.MaskedReduction.readsOnly_staticProducts (Wit := ir.FCell src Pk rs →
-      (I (ir.domainField d)).K) (cells := id) (products := ir.quadProducts src rs)
-    (readsOnly_rowClaims src rs)
+    (S := fun N => InNodes 0 (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) N)
+    (fun b => readsOnly_branchIP src F rs (ir.branchEquiv d Pk b)) (List.finRange _)
+  have hr := FieldProof.MaskedReduction.readsOnly_staticProducts (Wit := ir.FCell src F Pk rs →
+      (I (ir.domainField d)).K) (cells := id) (products := ir.quadProducts src F rs)
+    (readsOnly_rowClaims src F rs)
   refine (hb.append hr).mono fun c z hz => ?_
   refine Fin.addCases (fun c hz => ?_) (fun c hz => ?_) c hz
   · rw [Fin.append_left] at hz
@@ -996,6 +1017,35 @@ def laterBound : ℕ :=
   ((List.finRange (ir.nBranch d Pk)).map fun b => ir.branchNc d Pk (ir.branchEquiv d Pk b)).sum +
     (Finset.univ.filter fun q : ir.RowIdx d => 0 ∉ rowIdxNodes rs q).card +
     (rs.map fun r => r.plan.degree + 1).sum
+
+variable {rs} in
+/-- **The nodes a branch's claims read depend on the edges' plans only.** -/
+theorem branchReads_congr {rs' : List (REdge (I (ir.domainField d)) Pk)}
+    (h : rs.map REdge.plan = rs'.map REdge.plan) : branchReads rs = branchReads rs' := by
+  funext j
+  rcases j with ((i | i) | (i | i)) | i <;> simp only [branchReads, h] <;> rfl
+
+variable {rs} in
+/-- **The nodes a row reads depend on the edges' plans only.** -/
+theorem rowIdxNodes_congr {rs' : List (REdge (I (ir.domainField d)) Pk)}
+    (h : rs.map REdge.plan = rs'.map REdge.plan) : rowIdxNodes rs = rowIdxNodes rs' := by
+  funext q
+  rcases q with q | q <;> simp only [rowIdxNodes, rowNodes, viewRowNodes, h]
+
+variable {rs} in
+/-- **The nodes the claims read depend on the edges' plans only.** -/
+theorem claimReads_congr {rs' : List (REdge (I (ir.domainField d)) Pk)}
+    (h : rs.map REdge.plan = rs'.map REdge.plan) : claimReads rs = claimReads rs' := by
+  simp only [claimReads, branchReads_congr h, rowIdxNodes_congr h]
+
+variable {rs} in
+/-- **`laterBound` depends on the edges' plans only.** -/
+theorem laterBound_congr {rs' : List (REdge (I (ir.domainField d)) Pk)}
+    (h : rs.map REdge.plan = rs'.map REdge.plan) : laterBound rs = laterBound rs' := by
+  have hd : (rs.map fun r => r.plan.degree + 1) = rs'.map fun r => r.plan.degree + 1 := by
+    have := congrArg (List.map fun e : PackingEdge => e.degree + 1) h
+    simpa only [List.map_map, Function.comp_def] using this
+  simp only [laterBound, rowIdxNodes_congr h, hd]
 
 /-- **The claims that do not read the first edge's child** are at most those of `laterBound`. -/
 theorem card_passing_le :

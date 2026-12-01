@@ -12,12 +12,12 @@ public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.HonestCross
 /-!
 # GordieHowe: the crossing of the ML-DSA-44 ring carriers at the honest values
 
-The crossing `mac.equal` (predicate `250`; `lib/gordiehowe/examples/rings/mldsa_ring.h`,
-`ring_crossing`, merged with domain `H`'s copies of `μ` and `w1` by the MAC lowering) at the
-source environment of the honest values: domain `H`'s operand (the shared expression `558`:
-`μ ‖ w1 ‖` the decoded support and sign alternately, read through domain `H`'s renaming at the
-core's honest values) and domain `A`'s (`95`: `member.mu ‖ hint.w1 ‖ challenge.c`) read the same
-bits (`xH_*`, `yA_*`), so `mac.equal` holds (`cross_holds`) and both operands read bits
+The crossing `mac.equal` (`lib/gordiehowe/examples/rings/mldsa_ring.h`, `ring_crossing`, merged
+with domain `H`'s copies of `μ` and `w1` by the MAC lowering) at the source environment of the
+honest values: domain `H`'s operand (the shared expression `mac.equal.shape.left`: `μ ‖ w1 ‖` the
+decoded support and sign alternately, read through domain `H`'s renaming at the core's honest
+values) and domain `A`'s (`mac.equal.shape.right`: `member.mu ‖ hint.w1 ‖ challenge.c`) read the
+same bits (`xH_*`, `yA_*`), so `mac.equal` holds (`cross_holds`) and both operands read bits
 (`crossBits_honest`).
 -/
 
@@ -48,7 +48,14 @@ set_option linter.unusedSectionVars false
 
 variable {msgLen : ℕ}
 
-variable {program : RealizedProgram} [CarrierHEmbed program] [CarrierAEmbed program]
+set_option hygiene false in
+local notation "NN" => CarrierHEmbed.natNames (program := program)
+
+set_option hygiene false in
+local notation "EN" => CarrierAEmbed.emuNames (program := program)
+
+variable {program : RealizedProgram} [RN : MldsaRingCNames program] [CarrierHEmbed program]
+  [CarrierAEmbed program]
   [MldsaEAlgebra (CarrierAEmbed.emu program)] [MldsaCarrierHonest program]
   [MldsaCarrierRelation program] [MldsaRingStmt program] [TableSelect program]
   [MldsaCarrierFront program] [MldsaCarrierSelect program] [MldsaCarrierQuot program]
@@ -83,13 +90,15 @@ local notation "RD" => program.reader E
 /-! ## Domain `H`'s operand -/
 
 theorem xH_mu {t : ℕ} (ht : t < 512) :
-    program.evalE RD 1 (.leaf ((CarrierHEmbed.σ program).val 120)) t = muBitsR (K := (interp 1).K) y t := by
-  rw [← evalE_pullH E (CarrierHEmbed.readV (program := program) 120 (by decide)) t]
+    program.evalE RD 1 (.leaf ((CarrierHEmbed.σ program).val (NN).muOut)) t = muBitsR (K := (interp
+        1).K) y t := by
+  rw [← evalE_pullH E (CarrierHEmbed.readV (program := program) (NN).muOut (by simp)) t]
   exact evalE_mu_honest y (readsCells_pullH y x c π) (valH_hash y) ht
 
 theorem xH_w1 {t : ℕ} (ht : t < 6144) :
-    program.evalE RD 1 (.leaf ((CarrierHEmbed.σ program).val 70)) t = w1BitsR (K := (interp 1).K) y t := by
-  rw [← evalE_pullH E (CarrierHEmbed.readV (program := program) 70 (by decide)) t]
+    program.evalE RD 1 (.leaf ((CarrierHEmbed.σ program).val (NN).w1)) t = w1BitsR (K := (interp
+        1).K) y t := by
+  rw [← evalE_pullH E (CarrierHEmbed.readV (program := program) (NN).w1 (by simp)) t]
   exact evalE_w1_honest y (readsCells_pullH y x c π) (valH_hash y) ht
 
 theorem chalPair_pullH (k : Fin 256) :
@@ -98,29 +107,30 @@ theorem chalPair_pullH (k : Fin 256) :
   chalPair_core y (readsCells_pullH y x c π) (valH_mem y) k
 
 theorem xH_sup {k : ℕ} (hk : k < 256) :
-    program.evalE RD 1 (.ref ((CarrierHEmbed.σ program).ref 523)) k =
+    program.evalE RD 1 (.ref ((CarrierHEmbed.σ program).ref (NN).decodedSupport)) k =
       (HashCircuit.ternaryBits (K := (interp 1).K) (y.c ⟨k, hk⟩)).1 := by
-  rw [← evalE_ref_pullH E (CarrierHEmbed.readR (program := program) 523 (by decide)) k]
+  rw [← evalE_ref_pullH E (CarrierHEmbed.readR (program := program) (NN).decodedSupport (by simp))
+      k]
   exact congrArg Prod.fst (chalPair_pullH y x c π ⟨k, hk⟩)
 
 theorem xH_sgn {k : ℕ} (hk : k < 256) :
-    program.evalE RD 1 (.ref 557) k =
+    program.evalE RD 1 (.ref RN.macEqualSign) k =
       (HashCircuit.ternaryBits (K := (interp 1).K) (y.c ⟨k, hk⟩)).2 := by
   rw [RealizedProgram.evalE_ref MldsaRandomPoint.refsOrdered _ _
-      (by have := MldsaCarrierFront.lt558 (program := program); omega), MldsaCarrierFront.expr557,
-    ← evalE_ref_pullH E (CarrierHEmbed.readR (program := program) 522 (by decide)) k]
+      MldsaCarrierFront.exprsLt.2.2.2.1, MldsaCarrierFront.exprSign,
+    ← evalE_ref_pullH E (CarrierHEmbed.readR (program := program) (NN).decodedSign (by simp)) k]
   exact congrArg Prod.snd (chalPair_pullH y x c π ⟨k, hk⟩)
 
 /-! ## Domain `A`'s operand -/
 
 theorem yA_w1 {t : ℕ} (ht : t < 6144) :
-    program.evalE RD 0 (.leaf (MldsaCarrierFront.w1A program)) t = constBit (w1NatR y (t / 8)) (t % 8) := by
-  have h := evalE_pullA E (f := 0) (v := 63) (CarrierAEmbed.readV 63 (by decide)) t
+    program.evalE RD 0 (.leaf RN.hintW1) t = constBit (w1NatR y (t / 8)) (t % 8) := by
+  have h := evalE_pullA E (f := 0) (v := (EN).hintW1) (CarrierAEmbed.readV (EN).hintW1 (by simp)) t
   rw [MldsaCarrierFront.valsA.2.2.2.2] at h
   rw [← h]
-  refine (rdAE_fixed (readsAE_pullA y x c π) (v := 63) (by simp)
-    (by rw [MldsaEmulatedHonest.size64 (program := emu)]; exact ht)).trans ?_
-  rw [aValE_63 y _ _ ht]
+  refine (rdAE_fixed (readsAE_pullA y x c π) (v := (EN).hintW1) (by simp)
+    (by rw [MldsaEmulatedHonest.hintW1_size (program := emu)]; exact ht)).trans ?_
+  rw [aValE_hintW1 y _ _ ht]
   unfold outputBits w1A w1NatR Falcon512.HashCircuit.wiresOfByteVec
   rw [dif_pos (by omega)]
   simp only [show mldsa44.r1_bits * (t / 6) + t % 6 = t by change 6 * (t / 6) + t % 6 = t; omega]
@@ -159,7 +169,7 @@ theorem tern2_A0 (z : ℤ) : (interp 0).toNat (HashCircuit.ternaryBits (K := (in
 
 /-- **The challenge bits at a coefficient**: the support and the sign of the challenge. -/
 theorem yA_c {k : ℕ} (hk : k < 256) (s : Fin 2) :
-    program.evalE RD 0 (.leaf 63) (2 * k + s) = cA y (interp 0).K ⟨k, hk⟩ s := by
+    program.evalE RD 0 (.leaf RN.challengeC) (2 * k + s) = cA y (interp 0).K ⟨k, hk⟩ s := by
   have hs2 := s.isLt
   rw [rd_c y x c π (by omega)]
   congr 1
@@ -168,22 +178,26 @@ theorem yA_c {k : ℕ} (hk : k < 256) (s : Fin 2) :
 
 /-- **`mac.equal` holds** at the honest values. -/
 theorem cross_holds :
-    program.HoldsAt E (program.predicate (MldsaCarrierFront.crossPred program)).body := by
+    program.HoldsAt E (program.predicate RN.macEqual).body := by
   obtain ⟨-, -, cc, hc⟩ := MldsaCarrierFront.cross (program := program)
   rw [HoldsAt, hc]
-  change (∀ i < program.exprLen (.ref 558),
-      (interp (program.domainField 0)).toNat (program.evalE RD (program.domainField 0) (.ref 95) i) <
+  change (∀ i < program.exprLen (.ref RN.macEqualLeft),
+      (interp (program.domainField RN.domainA)).toNat
+        (program.evalE RD (program.domainField RN.domainA) (.ref RN.macEqualRight) i) <
         2 ^ 1) ∧
-    ((∀ i < program.exprLen (.ref 558),
-      (interp (program.domainField 1)).toNat (program.evalE RD (program.domainField 1) (.ref 558) i) <
+    ((∀ i < program.exprLen (.ref RN.macEqualLeft),
+      (interp (program.domainField RN.domainH)).toNat
+        (program.evalE RD (program.domainField RN.domainH) (.ref RN.macEqualLeft) i) <
         2 ^ 1) →
-      ∀ i < program.exprLen (.ref 558),
-        (interp (program.domainField 1)).toNat (program.evalE RD (program.domainField 1) (.ref 558) i) =
-        (interp (program.domainField 0)).toNat (program.evalE RD (program.domainField 0) (.ref 95) i))
+      ∀ i < program.exprLen (.ref RN.macEqualLeft),
+        (interp (program.domainField RN.domainH)).toNat
+          (program.evalE RD (program.domainField RN.domainH) (.ref RN.macEqualLeft) i) =
+        (interp (program.domainField RN.domainA)).toNat
+          (program.evalE RD (program.domainField RN.domainA) (.ref RN.macEqualRight) i))
   rw [MldsaCarrierFront.domains.2, MldsaCarrierFront.domains.1, MldsaCarrierFront.lens.1]
-  have key : ∀ i < 7168, (interp 1).toNat (program.evalE RD 1 (.ref 558) i) =
-      (interp 0).toNat (program.evalE RD 0 (.ref 95) i) ∧
-      (interp 0).toNat (program.evalE RD 0 (.ref 95) i) < 2 := by
+  have key : ∀ i < 7168, (interp 1).toNat (program.evalE RD 1 (.ref RN.macEqualLeft) i) =
+      (interp 0).toNat (program.evalE RD 0 (.ref RN.macEqualRight) i) ∧
+      (interp 0).toNat (program.evalE RD 0 (.ref RN.macEqualRight) i) < 2 := by
     intro i hi
     by_cases h1 : i < 512
     · rw [x_mu RD h1, y_mu RD h1, xH_mu y x c π h1, evalE_mu y x c π h1]
@@ -216,8 +230,10 @@ theorem cross_holds :
 
 /-- **The crossing's operands read bits** at the honest values. -/
 theorem crossBits_honest :
-    (∀ i < 7168, program.evalE RD 1 (.ref 558) i = 0 ∨ program.evalE RD 1 (.ref 558) i = 1) ∧
-      ∀ i < 7168, program.evalE RD 0 (.ref 95) i = 0 ∨ program.evalE RD 0 (.ref 95) i = 1 := by
+    (∀ i < 7168, program.evalE RD 1 (.ref RN.macEqualLeft) i = 0 ∨
+      program.evalE RD 1 (.ref RN.macEqualLeft) i = 1) ∧
+      ∀ i < 7168, program.evalE RD 0 (.ref RN.macEqualRight) i = 0 ∨
+        program.evalE RD 0 (.ref RN.macEqualRight) i = 1 := by
   refine ⟨fun i hi => ?_, fun i hi => ?_⟩
   · by_cases h1 : i < 512
     · rw [x_mu RD h1, xH_mu y x c π h1]

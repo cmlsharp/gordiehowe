@@ -26,7 +26,8 @@ def failOf {α : Type} : Except StructFailure α → Option StructFailure
   | .error f => some f
 
 /-- A site as a triple, to compare. -/
-def triple (st : Option MacSite) : Option (ℕ × Bool × ℕ) := st.map fun s => (s.pid, s.xSide, s.tail)
+def triple {ir : RealizedProgram} (st : Option ir.MacSite) : Option (ℕ × Bool × ℕ) :=
+  st.map fun s => (s.pid, s.xSide, s.tail)
 
 namespace Falcon
 
@@ -35,7 +36,7 @@ open GordieHowe.Generated.Falcon512.Native.ROMParams
 /-- The program. -/
 abbrev ir : RealizedProgram := Program.program
 /-- The plan's prime-subfield nodes. -/
-abbrev N := primeNodesOf Plan.plan Program.program
+abbrev N := primeNodesOf Params.params Program.program
 /-- The exported structure records. -/
 abbrev S : Structure := Structure.records
 
@@ -47,7 +48,7 @@ example : ir.completionB N Honest.nodes S Cert.gens Cert.cderivs = true :=
 example : triple (ir.macSiteAt S 0 1) = some (309, false, 307) := by decide +kernel
 
 /-- The site exported. -/
-def st : MacSite := ⟨309, false, 307⟩
+def st : ir.MacSite := (ir.macSiteAt S 0 1).get (by decide +kernel)
 
 /-- The record has its kind's slots. -/
 example : ir.macSiteB 0 (S.gadgets.getD 0 default) = true := by decide +kernel
@@ -90,6 +91,16 @@ def withField : Structure := { S with gadgets := S.gadgets ++ [fieldRecord] }
 
 example : triple (ir.macSiteAt withField 1 1) = none := by decide +kernel
 example : failOf (ir.macSiteAtE withField 1 1) = some ⟨1, 0, .notMacSite⟩ := by decide +kernel
+
+/-- A `macSite` record whose first predicate is the tail `307` (a `mod_2`), not a cross-field
+`equal`. -/
+def notCrossRecord : Gadget := { kind := .macSite, preds := [307, 308], values := [], params := [] }
+
+/-- The exported records (two) with that `macSite` record appended (index 2). -/
+def withNotCross : Structure := { S with gadgets := S.gadgets ++ [notCrossRecord] }
+
+example : triple (ir.macSiteAt withNotCross 2 1) = none := by decide +kernel
+example : failOf (ir.macSiteAtE withNotCross 2 1) = some ⟨2, 0, .notCross⟩ := by decide +kernel
 /-- No record at the pointer, no site at slot `0`, none at slot `2` of a hosted MAC. -/
 example : failOf (ir.macSiteAtE S 5 1) = some ⟨5, 0, .noRecord⟩ := by decide +kernel
 example : failOf (ir.macSiteAtE S 0 0) = some ⟨0, 0, .noSlot⟩ := by decide +kernel
@@ -123,7 +134,7 @@ open GordieHowe.Generated.MLDSA44.Native.ROMParams
 /-- The program. -/
 abbrev ir : RealizedProgram := Program.program
 /-- The plan's prime-subfield nodes. -/
-abbrev N := primeNodesOf Plan.plan Program.program
+abbrev N := primeNodesOf Params.params Program.program
 /-- The exported structure records. -/
 abbrev S : Structure := Structure.records
 
@@ -131,7 +142,7 @@ abbrev S : Structure := Structure.records
 example : triple (ir.macSiteAt Structure.records 0 1) = some (272, false, 271) := by decide +kernel
 
 /-- The site exported. -/
-def st : MacSite := ⟨272, false, 271⟩
+def st : ir.MacSite := (ir.macSiteAt S 0 1).get (by decide +kernel)
 
 /-- The ten roles on a digit tail: the tail, the accumulator row `mac.A` (4), the lookups
 `mac.low` (15) and `mac.high` (16) and the no-wrap range (17) hold; no H predicate and none of the
@@ -151,7 +162,7 @@ open GordieHowe.Generated.RSA2048.Goldilocks2.Msg2KiB.ROMParams
 /-- The program. -/
 abbrev ir : RealizedProgram := Program.program
 /-- The plan's prime-subfield nodes. -/
-abbrev N := primeNodesOf Plan.plan Program.program
+abbrev N := primeNodesOf Params.params Program.program
 /-- The exported structure records. -/
 abbrev S : Structure := Structure.records
 
@@ -159,7 +170,7 @@ abbrev S : Structure := Structure.records
 example : triple (ir.macSiteAt Structure.records 0 1) = some (739, false, 738) := by decide +kernel
 
 /-- The site exported. -/
-def st : MacSite := ⟨739, false, 738⟩
+def st : ir.MacSite := (ir.macSiteAt S 0 1).get (by decide +kernel)
 
 /-- The ten roles on a one-digit tail: the tail, the H predicate `mac.H` (727), the accumulator row
 `mac.A` (731) and the quotient lookup `mac.q` (737) hold; none of the grouped or digit tails'

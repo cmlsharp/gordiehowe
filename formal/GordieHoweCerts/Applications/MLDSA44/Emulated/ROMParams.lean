@@ -110,7 +110,7 @@ theorem frontendFacts : frontend.Facts :=
 
 instantiate_config GordieHowe.MLDSA44.Emulated.ROMParams
   from [GordieHowe.Configuration.CertifiedHonest, GordieHowe.Configuration.CertifiedFront]
-  folding [keyRel] certified source frontend
+  folding [keyRel] (cp := certified) (src := source) (F := frontend)
 
 open Generated.MLDSA44.Emulated.ROMParams (data packingsOk checked) in
 open RealizedProgram (figErrorSum) in
@@ -120,7 +120,7 @@ the bound by `errorSumN_le`. -/
 theorem errorSumOk :
     figErrorSum certified.ready certified.sourceErrors certified.figures.errorExp ≤ 158982165 :=
   (le_of_eq (ProgramData.figErrorSum_eq_errorSumN data packingsOk checked.figures
-    conditions.toCoreConditions data.figures.figures.errorExp)).trans errorSumN_le
+    conditions.toCoreConditions data.figs.errorExp)).trans errorSumN_le
 
 /-! ## The configuration -/
 
@@ -147,10 +147,29 @@ def honestOfRel : configuration.HonestOf where
   stmtOfHonest_honestOf _ _ _ := rfl
 
 instantiate_config GordieHowe.MLDSA44.Emulated.ROMParams
-  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.ZeroKnowledgeROM,
+  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.SimExtractionROM,
+    GordieHowe.Configuration.ZeroKnowledgeROM,
     GordieHowe.Configuration.AdaptiveCompleteness,
-    GordieHowe.Configuration.PaperRelation] folding [keyRel] configuration configurationFacts
-    honestOfRel at proofSystem
+    GordieHowe.Configuration.PaperRelation] folding [keyRel]
+    (C : RealizedProgram.ProofSystem Generated.MLDSA44.Emulated.ROMParams.Params.params
+      Generated.MLDSA44.Emulated.ROMParams.Program.program
+      Generated.MLDSA44.Emulated.ROMParams.interp) =>
+    (R := configuration) (F := configurationFacts) (B := honestOfRel) (C := C)
+    (S := Configuration.Common.setting configuration configurationFacts C)
+    (Pf := (Configuration.Common.argument
+      (Configuration.Common.setting configuration configurationFacts C)).NIProof)
+    (E := Configuration.Common.extractor configuration configurationFacts C)
+    (knowledgeFacts :=
+      Configuration.KnowledgeFacts.published configuration configurationFacts C rfl)
+    (completenessFacts :=
+      Configuration.CompletenessFacts.published configuration configurationFacts C rfl)
+    (privacyFacts :=
+      Configuration.PrivacyFacts.published configuration configurationFacts C rfl)
+    (simExtractionFacts :=
+      Configuration.SimExtractionFacts.published configuration configurationFacts C rfl)
+    (simExtractionROMFacts :=
+      Configuration.SimExtractionROMFacts.published configuration configurationFacts C rfl)
+    at proofSystem
 
 /-! ## The printed instances
 

@@ -68,44 +68,41 @@ open GordieHowe.RealizedProgram (Expr IndexMap)
 
 /-! ## The program facts -/
 
-/-- **The program facts of a native ML-DSA-44 ring program's signature relation**: the
-random-point rows' (`MldsaRandomPoint`) at the native transform data (`ψ = 1753`, `256⁻¹ = 8347681`,
-`ψ⁻¹ = 731434`, `−1 = 8380416`, `−2 = 8380415` in `F_q`) with each row's first vector the
-committed `signature.w` (`rowE i = w_i`'s shared expression); the challenge bits' Boolean check
-(`cPred`), `norm.z` (`normPred`, with the offset `zOff`) and the prime-typed source values
-`member.a_hat`, `member.t1`, `signature.w`. Each program decides them. -/
-class MldsaRingRelation (program : RealizedProgram) extends MldsaRandomPoint program where
-  /-- `norm.z.offset`. -/
-  zOff : ℕ
-  /-- `challenge.c.boolean`. -/
-  cPred : ℕ
-  /-- `norm.z`. -/
-  normPred : ℕ
+/-- **The program facts of a native ML-DSA-44 ring program's signature relation**, at the ring's
+names: the random-point rows' (`MldsaRandomPoint`) at the native transform data (`ψ = 1753`,
+`256⁻¹ = 8347681`, `ψ⁻¹ = 731434`, `−1 = 8380416`, `−2 = 8380415` in `F_q`) with each row's first
+vector the committed `signature.w` (`rowE i = w_i`'s shared expression); the challenge bits'
+Boolean check (`challenge.c.boolean`), `norm.z` (with the offset `norm.z.offset`) and the
+prime-typed source values `member.a_hat`, `member.t1`, `signature.w`. Each program decides them.
+-/
+class MldsaRingRelation (program : RealizedProgram) [RN : MldsaRingNames program] extends
+    MldsaRandomPoint program where
   /-- The transform data: `ψ = 1753` (FIPS 204's `ζ`), `256⁻¹`, `ψ⁻¹`, `−1` and `−2` in `F_q`. -/
   consts : psi = 1753 ∧ nInv = 8347681 ∧ psiInv = 731434 ∧ mOne = 8380416 ∧ mTwo = 8380415
   /-- Row `i`'s first vector is `w_i`. -/
-  rowE_eq : ∀ i, rowE i = .ref (refW i)
+  rowE_eq : ∀ i, rowE i = .ref (RN.rowW i)
   /-- The challenge's Boolean check and `norm.z` are source predicates. -/
-  inSource : ∀ p ∈ [cPred, normPred],
+  inSource : ∀ p ∈ [(RN.challengeCBoolean : ℕ), RN.normZ],
     p < program.predicates.length ∧ program.inSource (program.predicate p) = true
   /-- `challenge.c.boolean` checks the challenge bits. -/
-  cBool : (program.predicate cPred).body.boolCheck? = some ⟨0, c⟩
+  cBool : (program.predicate RN.challengeCBoolean).body.boolCheck? =
+    some ⟨RN.domainA, RN.challengeC⟩
   /-- `norm.z`: `z + 130993` is a natural below `261987`. -/
-  norm : ∃ t, (program.predicate normPred).body =
-    .mem 0 [.add (.leaf z) (.leaf zOff)] (.range 261987) t
+  norm : ∃ t, (program.predicate RN.normZ).body =
+    .mem RN.domainA [.add (.leaf RN.z) (.leaf RN.normZOffset)] (.range 261987) t
   /-- `norm.z.offset` is the constant `130993` of field `0`. -/
-  offConst : program.isConstant zOff = true ∧ program.valueField zOff = 0 ∧
-    program.constEntries zOff = List.replicate 1024 130993
+  offConst : program.isConstant RN.normZOffset = true ∧ program.valueField RN.normZOffset = 0 ∧
+    program.constEntries RN.normZOffset = List.replicate 1024 130993
   /-- `member.a_hat`, `member.t1` and `signature.w` are prime-typed source values of field `0`. -/
-  primeVals : ∀ v ∈ [aHat, t1, w], v < program.values.length ∧ program.IsSourceValue v ∧
-    (program.value v).typeSource = .node ∧ (program.value v).type = .sub "GF(p^1)" ∧
-    program.valueField v = 0
+  primeVals : ∀ v ∈ [(RN.memberAHat : ℕ), RN.memberT1, RN.signatureW], v < program.values.length ∧
+    program.IsSourceValue v ∧ (program.value v).typeSource = .node ∧
+    (program.value v).type = .sub "GF(p^1)" ∧ program.valueField v = 0
   /-- The sizes of the values read. -/
-  sizes : (program.value aHat).size = 4096 ∧ (program.value t1).size = 1024 ∧
-    (program.value w).size = 1024 ∧ (program.value z).size = 1024 ∧
-    (program.value c).size = 512 ∧ (program.value q).size = 1020
+  sizes : (program.value RN.memberAHat).size = 4096 ∧ (program.value RN.memberT1).size = 1024 ∧
+    (program.value RN.signatureW).size = 1024 ∧ (program.value RN.z).size = 1024 ∧
+    (program.value RN.challengeC).size = 512 ∧ (program.value RN.signatureQ).size = 1020
   /-- `signature.Q` is committed. -/
-  qPriv : (program.value q).kind = .priv
+  qPriv : (program.value RN.signatureQ).kind = .priv
 
 
 /-! ## Polynomial algebra in `ZMod q` -/
@@ -114,7 +111,7 @@ section Algebra
 
 /-- **Coefficient `k` of the NTT** as an additive map (`NTTEval.ntt_get`: the value at
 `ζ^(2·brv8(k)+1)`). -/
-noncomputable def nttCoeffHom (k : Fin _root_.MLDSA.ringDegree) :
+def nttCoeffHom (k : Fin _root_.MLDSA.ringDegree) :
     _root_.MLDSA.Rq →+ _root_.MLDSA.Coeff where
   toFun f := (_root_.MLDSA.Concrete.ntt f).coeffs.get k
   map_zero' := by
@@ -181,25 +178,26 @@ end Algebra
 
 set_option linter.unusedSectionVars false
 
-variable {program : RealizedProgram} [MldsaRingRelation program] {F0 FH : RealizedProgram.FieldInterp}
+variable {program : RealizedProgram} [RN : MldsaRingNames program] [MldsaRingRelation program]
+  {F0 FH : RealizedProgram.FieldInterp}
 
 set_option hygiene false in
 local notation "interp" => RealizedProgram.mldsaInterpOf F0 FH
 
 set_option hygiene false in
-local notation "vA" => MldsaRandomPoint.aHat program
+local notation "vA" => (RN.memberAHat : ℕ)
 
 set_option hygiene false in
-local notation "vT" => MldsaRandomPoint.t1 program
+local notation "vT" => (RN.memberT1 : ℕ)
 
 set_option hygiene false in
-local notation "vZ" => MldsaRandomPoint.z program
+local notation "vZ" => (RN.z : ℕ)
 
 set_option hygiene false in
-local notation "vC" => MldsaRandomPoint.c program
+local notation "vC" => (RN.challengeC : ℕ)
 
 set_option hygiene false in
-local notation "vW" => MldsaRandomPoint.w program
+local notation "vW" => (RN.signatureW : ℕ)
 
 /-- **`w`** (`signature.w`, `4 × 256` of domain `A`), read in field `0`. -/
 def wVals (rd : program.Valuation interp) (i : Fin _root_.MLDSA.mldsa44.k)
@@ -353,7 +351,7 @@ relation's event): at frequency `k < 256`,
 vanishes at `r` (`holdsAt_row_iff`), so it is `0` (`rowPoly_eq_zero`), and at the roots of
 `X^256 + 1` it reads the transforms (`row_spectral`). -/
 theorem row_field {e : program.Env interp} (i : Fin 4)
-    (h : program.HoldsAt e (program.predicate (MldsaRandomPoint.rel0 program + i)).body)
+    (h : program.HoldsAt e (program.predicate (RN.signatureRelation.get i)).body)
     (hev : ¬ (relEvent e).BadAt (rOf e)) {k : ℕ} (hk : k < 256) :
     RealizedProgram.Ops.nttScheme 256 ((interp 0).decode 1753)
         (fun t => program.evalE (program.reader e) 0 (.leaf vW) ((i : ℕ) * 256 + t)) k =
@@ -417,7 +415,7 @@ theorem natCast_eq_φq (n : ℕ) : ((n : ℕ) : (interp 0).K) = φq (n : _root_.
 /-- **Row `i` in `ZMod q`**: the constant coordinate of `row_field`, where the committed `â` and
 `t̂` of row `i` are the casts of `a i j k` and `tHat i k`. -/
 theorem row_coord0 {e : program.Env interp} (i : Fin 4)
-    (h : program.HoldsAt e (program.predicate (MldsaRandomPoint.rel0 program + i)).body)
+    (h : program.HoldsAt e (program.predicate (RN.signatureRelation.get i)).body)
     (hev : ¬ (relEvent e).BadAt (rOf e))
     {a : Fin 4 → Fin 4 → Fin 256 → ℕ} {tHat : Fin 4 → Fin 256 → ℕ}
     (hA : ∀ j k, aHatVals (program.reader e) i j k = ((a i j k : ℕ) : (interp 0).K))
@@ -463,7 +461,7 @@ theorem row_coord0 {e : program.Env interp} (i : Fin 4)
 
 /-- **A source predicate of the relation holds** where the source program holds. -/
 theorem holds_of_mem {e : program.Env interp} (hs : program.SourceSatAt e) {p : ℕ}
-    (hp : p ∈ [MldsaRingRelation.cPred program, MldsaRingRelation.normPred program]) :
+    (hp : p ∈ [(RN.challengeCBoolean : ℕ), RN.normZ]) :
     program.HoldsAt e (program.predicate p).body := by
   obtain ⟨hlt, hsrc⟩ := MldsaRingRelation.inSource _ hp
   exact hs.preds _ (RealizedProgram.predicate_mem hlt) hsrc
@@ -504,14 +502,14 @@ theorem w_int {e : program.Env interp} (hs : program.SourceSatAt e) {m : ℕ} (h
 theorem z_int {e : program.Env interp} (hs : program.SourceSatAt e) {m : ℕ} (hm : m < 1024) :
     ∃ n : ℤ, (n : (interp 0).K) = program.evalE (program.reader e) 0 (.leaf vZ) m := by
   obtain ⟨t, hb⟩ := MldsaRingRelation.norm (program := program)
-  have h := holds_of_mem hs (p := MldsaRingRelation.normPred program) (by simp)
+  have h := holds_of_mem hs (p := RN.normZ) (by simp)
   rw [hb] at h
-  have hlen : m < program.exprLen (.add (.leaf vZ) (.leaf (MldsaRingRelation.zOff program))) := by
+  have hlen : m < program.exprLen (.add (.leaf vZ) (.leaf RN.normZOffset)) := by
     rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_leaf,
       (MldsaRingRelation.sizes (program := program)).2.2.2.1]
     exact hm
-  obtain ⟨k, -, hk⟩ : ∃ k : ℕ, k < 261987 ∧ program.evalWith (program.reader e) 0
-      (.add (.leaf vZ) (.leaf (MldsaRingRelation.zOff program))) m = k :=
+  obtain ⟨k, -, hk⟩ : ∃ k : ℕ, k < 261987 ∧ program.evalWith (program.reader e) RN.domainA
+      (.add (.leaf vZ) (.leaf RN.normZOffset)) m = k :=
     h m hlen _ (List.mem_singleton_self _)
   unfold RealizedProgram.evalWith at hk
   rw [MldsaRandomPoint.domainField0 (program := program), RealizedProgram.evalE_add] at hk
@@ -529,7 +527,7 @@ theorem c_bool {e : program.Env interp} (hs : program.SourceSatAt e) {m : ℕ} (
     program.evalE (program.reader e) 0 (.leaf vC) m = 0 ∨
       program.evalE (program.reader e) 0 (.leaf vC) m = 1 := by
   have h := RealizedProgram.bool_of_boolCheck MldsaRingRelation.cBool
-    (holds_of_mem hs (p := MldsaRingRelation.cPred program) (by simp))
+    (holds_of_mem hs (p := RN.challengeCBoolean) (by simp))
     (i := m) (by rw [(MldsaRingRelation.sizes (program := program)).2.2.2.2.1]; exact hm)
   rwa [MldsaRandomPoint.domainField0 (program := program)] at h
 

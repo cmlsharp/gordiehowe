@@ -41,7 +41,7 @@ abbrev ExpSim (W : Type) (s : ℕ) :=
 
 /-- **The fresh registers appended on the simulated run**: the stash `(default, 0)` and the answer
 slots `0` beside the work register `W`. -/
-noncomputable def appendS (v : QState (SimRegister W I J m s)) :
+def appendS (v : QState (SimRegister W I J m s)) :
     QState (ExpSim (I := I) (J := J) (m := m) K W s) :=
   WithLp.toLp 2 fun b => v ((b.1.1.1, b.1.2), b.2) * if b.1.1.2 = fresh K then 1 else 0
 
@@ -501,7 +501,7 @@ theorem expand_pad (s : ℕ) {k : ℕ} (hk : k < t + K)
 branch of `𝒜` queries at no more than `b` of its steps, every branch of the expanded adversary
 `expandAdv e' E K 𝒜` queries at no more than `b + K`: `𝒜`'s records for its queries, and the
 expansion's `K` queries on every branch. -/
-noncomputable def QueryCount.expandAdv : QueryCount e (QROM.expandAdv e' E K 𝒜) (b + K) where
+def QueryCount.expandAdv : QueryCount e (QROM.expandAdv e' E K 𝒜) (b + K) where
   C := expandC K e' E h
   G := expandG K e' E h
   Inv := expandInv K e' E h

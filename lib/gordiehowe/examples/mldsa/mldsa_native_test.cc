@@ -554,5 +554,55 @@ void expect_ablation(const std::string &which) {
 TEST(MLDSANativeAblation, MacAblation) { expect_ablation("nomac"); }
 TEST(MLDSANativeAblation, MaskTestAblation) { expect_ablation("untested"); }
 
+// The export of the native statement at a shipped V2 profile P (the whole
+// V2 format at the application's own target): into GH_V2_EXPORT_DIR's
+// DIR/, or a temporary directory. Prints the plan's path, or why the
+// export is refused, and the tails of the program's MACs.
+template <class P>
+void shipped_profile_export(const std::string &dir) {
+  const char *e = std::getenv("GH_V2_EXPORT_DIR");
+  const std::string root =
+      (e != nullptr && *e != 0 ? std::string(e)
+                               : ::testing::TempDir() + "gh_v2_export") +
+      "/" + dir;
+  auto env_or = [](const char *name) {
+    const char *x = std::getenv(name);
+    return std::string(x != nullptr && *x != 0 ? x : "test");
+  };
+  std::string path, why;
+  try {
+    path = support::export_plan<P>(root, env_or("GH_V2_EXPORT_COMMIT"),
+                                   env_or("GH_V2_EXPORT_RUN"));
+  } catch (const std::exception &x) {
+    why = x.what();
+  }
+  size_t modular = 0, published = 0;
+  for (const ir::Predicate &q : support::export_program<P>().predicates)
+    if (q.body == ir::Predicate::kCross) ++(q.mac.modular ? modular : published);
+  std::printf("GH_V2_EXPORT profile=%s config=mldsa-native %s%s modular_tails=%zu "
+              "published_tails=%zu\n",
+              P::kId, why.empty() ? "plan=" : "refused=",
+              why.empty() ? path.substr(root.size() + 1).c_str() : why.c_str(),
+              modular, published);
+  // The site's completeness steps: its rows and its carries' Boolean
+  // predicate (program_testing.h).
+  support::with_export_system<P>([](const auto &c, size_t, size_t) {
+    EXPECT_EQ(expect_modular_steps(c), 2u);
+    return 0;
+  });
+  // The export writes every module; the one MAC ends in the modular tail.
+  EXPECT_EQ(why, "");
+  EXPECT_EQ(modular, 1u);
+  EXPECT_EQ(published, 0u);
+}
+TEST(MLDSANativeV2, ShippedProfileExport) {
+  shipped_profile_export<param_sets::V2Params>("v2-native");
+}
+// At the quantum profile the round target has the batch draw its zerocheck
+// point one coordinate per challenge point.
+TEST(MLDSANativeV2, ShippedProfileExportV2Q) {
+  shipped_profile_export<param_sets::V2QParams>("v2q-native");
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::examples::mldsa

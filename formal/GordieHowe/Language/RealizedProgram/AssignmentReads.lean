@@ -39,7 +39,7 @@ theorem assignmentReadsB_complete (ir : RealizedProgram) :
 
 /-- Successfully checked rows preserve the complete descriptor field check. -/
 theorem fieldWithAssignmentReadsB_eq_canonical (ir : RealizedProgram)
-    (rows : List (List Nat)) (domain : Nat) (plan : Export.Plan) (pack : PackingDesc)
+    (rows : List (List Nat)) (domain : Nat) (plan : ProofParams) (pack : PackingDesc)
     (h : assignmentReadsB ir rows = true) :
     fieldWithAssignmentReadsB ir rows domain plan pack = ir.fieldOkBD domain plan pack := by
   rw [fieldWithAssignmentReadsB_eq, assignmentReadsB_table ir rows h]
@@ -63,7 +63,7 @@ theorem localWithAssignmentReadsB_eq_canonical (ir : RealizedProgram)
 /-- The shared compiled check is exactly one row-validity guard conjoined with
 all canonical Fields/Locality consumers, including rejection for arbitrary invalid
 rows. There is no acyclicity, well-formedness, or backward-reference premise. -/
-theorem assignmentFactsBC_eq (ir : RealizedProgram) (plan : Export.Plan)
+theorem assignmentFactsBC_eq (ir : RealizedProgram) (plan : ProofParams)
     (records : Structure) (domains : List Nat) (packing : Nat → PackingDesc)
     (tree : Nat → List String) (rows : List (List Nat)) :
     assignmentFactsBC ir plan records domains packing tree rows =

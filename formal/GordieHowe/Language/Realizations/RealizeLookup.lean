@@ -293,32 +293,74 @@ theorem alpha_notMem_tableValues {t : ℕ} (hv : ir.TableOk t) (hr : ir.IsRange 
   exact fun h => samplerVal_notMem_tableValues hv.sampler hv.char x
     (tableValues_mono (hv.tmax hr) h)
 
-/-- **A group's LogUp identity**: its needles are rows of the table, or `α` is a root of its lookup
-polynomial: for a range by `Range.rangeArgument_sound`, `α` outside the table values; for any
-other table (committed columns, an expression's coordinates) by `Range.committedArgument_sound`, at every `α` (the paper's `lem:logup-point`,
-parts (1) and (3)). -/
-theorem needlesIn_or_logupBad {t g : ℕ} (hv : ir.TableOk t)
-    (hg : g < ir.groupCountOf t) (hI : I.Registered ir) {e : ir.Env I} (he : Env.Sampled ir e)
-    (h : ir.LogupHolds e t g) :
-    ir.NeedlesIn (ir.reader e) t g ∨
-      (ir.groupEvent (ir.reader e) (ir.chalField (ir.alphaOf t)) t g).BadAt
-        (e.chal (ir.alphaOf t) 0) := by
+/-- **A second draw of a range table's challenge lies outside the table values**, read in the
+challenge's field, where it is drawn as `α` is (`RedrawOk`). -/
+theorem redraw_notMem_tableValues {t j : ℕ} (hv : ir.TableOk t) (hr : ir.IsRange t)
+    (hI : I.Registered ir) {e : ir.Env I} (he : Env.Sampled ir e)
+    (hj : ir.RedrawOk (ir.alphaOf t) j) :
+    (castElt (e.chal j 0) : (I (ir.chalField (ir.alphaOf t))).K) ∉
+      tableValues (ir.tableSize t) := by
   have := charP_field hI hv.field
-  have hsize : (ir.groupNeedles (ir.reader e) (ir.chalField (ir.alphaOf t)) t g).length <
+  obtain ⟨x, hx⟩ := he _ hj.phaseChal 0 (by rw [hj.size]; omega)
+  rw [hx]
+  clear hx
+  have hs := hj.sampler.trans hv.sampler
+  revert x
+  generalize (ir.challenge j).sampler = s at hs
+  have hf := hj.field
+  generalize ir.chalField j = f at hf
+  subst hf
+  intro x
+  rw [castElt_self]
+  exact fun h => samplerVal_notMem_tableValues hs hv.char x (tableValues_mono (hv.tmax hr) h)
+
+/-- **A group's LogUp identity at a point `α`**: its needles are rows of the table, or `α` is a
+root of its lookup polynomial: for a range by `Range.rangeArgument_sound`, `α` outside the table
+values (`hα`); for any other table (committed columns, an expression's coordinates) by
+`Range.committedArgument_sound`, at every `α` (the paper's `lem:logup-point`, parts (1) and
+(3)). -/
+theorem needlesIn_or_logupBad_at {t g : ℕ} (hv : ir.TableOk t)
+    (hg : g < ir.groupCountOf t) (hI : I.Registered ir) (rd : ir.Valuation I)
+    {α : (I (ir.chalField (ir.alphaOf t))).K}
+    (hα : ir.IsRange t → α ∉ tableValues (ir.tableSize t)) (h : ir.logupAt rd t g α = true) :
+    ir.NeedlesIn rd t g ∨ (ir.groupEvent rd (ir.chalField (ir.alphaOf t)) t g).BadAt α := by
+  have := charP_field hI hv.field
+  have hsize : (ir.groupNeedles rd (ir.chalField (ir.alphaOf t)) t g).length <
       (ir.field (ir.chalField (ir.alphaOf t))).characteristic := by
     rw [length_groupNeedles]
     exact (hv.groups g hg).size
-  unfold LogupHolds logupAt at h
+  unfold logupAt at h
   unfold groupEvent
   rcases hrows : (ir.table t).rows with T | cols | e'
   · simp only [hrows] at h ⊢
     rw [needlesIn_iff_inTable (isRange_of_rows hrows)]
-    exact rangeArgument_sound hsize le_rfl
-      (alpha_notMem_tableValues hv (isRange_of_rows hrows) hI he) h
+    exact rangeArgument_sound hsize le_rfl (hα (isRange_of_rows hrows)) h
   · simp only [hrows] at h ⊢
     exact committedArgument_sound hsize h
   · simp only [hrows] at h ⊢
     exact committedArgument_sound hsize h
+
+/-- **A group's LogUp identity**: its needles are rows of the table, or `α` is a root of its
+lookup polynomial (`needlesIn_or_logupBad_at`; a range's `α` avoids its values,
+`alpha_notMem_tableValues`). -/
+theorem needlesIn_or_logupBad {t g : ℕ} (hv : ir.TableOk t)
+    (hg : g < ir.groupCountOf t) (hI : I.Registered ir) {e : ir.Env I} (he : Env.Sampled ir e)
+    (h : ir.LogupHolds e t g none) :
+    ir.NeedlesIn (ir.reader e) t g ∨
+      (ir.groupEvent (ir.reader e) (ir.chalField (ir.alphaOf t)) t g).BadAt
+        (e.chal (ir.alphaOf t) 0) :=
+  needlesIn_or_logupBad_at hv hg hI _ (fun hr => alpha_notMem_tableValues hv hr hI he) h
+
+/-- **A group's LogUp identity at the second draw `j` of its table's challenge**: its needles are
+rows of the table, or coordinate `0` of `j` is a root of its lookup polynomial
+(`needlesIn_or_logupBad_at`; the redraw avoids a range's values, `redraw_notMem_tableValues`). -/
+theorem needlesIn_or_logupBad_redraw {t g j : ℕ} (hv : ir.TableOk t)
+    (hg : g < ir.groupCountOf t) (hI : I.Registered ir) {e : ir.Env I} (he : Env.Sampled ir e)
+    (hj : ir.RedrawOk (ir.alphaOf t) j) (h : ir.LogupHolds e t g (some j)) :
+    ir.NeedlesIn (ir.reader e) t g ∨
+      (ir.groupEvent (ir.reader e) (ir.chalField (ir.alphaOf t)) t g).BadAt
+        (castElt (e.chal j 0)) :=
+  needlesIn_or_logupBad_at hv hg hI _ (fun hr => redraw_notMem_tableValues hv hr hI he hj) h
 
 /-! ## The bad `α` -/
 
@@ -340,6 +382,25 @@ theorem probUniform_exists_logupBad_le {t : ℕ} (hv : ir.TableOk t)
   have h := probUniform_exists_badAt_compl_le (excluded (I (ir.chalField (ir.alphaOf t))).K
     (ir.tmaxOf (ir.alphaOf t))) l ev
   rwa [card_excluded_of_lt_char hv.char] at h
+
+/-- **An event at coordinate `0` of a challenge drawn outside `[0, T)`**, read through a cast
+into an equal field identifier `F`: some event of the list `l` is bad with probability at most the
+sum of their degrees over `|K| − T`, for `T` below the characteristic. -/
+theorem probUniform_exists_badAt_lookupCoord_le (hI : I.Registered ir) {j F T : ℕ}
+    (hF : ir.chalField j = F) (hFl : F < ir.fields.length)
+    (hs : (ir.challenge j).sampler = .fieldMinusTables (.range T))
+    (hsz : (ir.challenge j).size = 1) (hT : T < (ir.field F).characteristic) {ι : Type}
+    (l : List ι) (ev : ι → ChallengeEvent (I F).K) :
+    Pr[x ← ir.ChalVal I j : ∃ i ∈ l, (ev i).BadAt
+        (castElt ((I (ir.chalField j)).samplerVal _ (x ⟨0, by omega⟩)))] ≤
+      (((((l.map fun i => (ev i).deg).sum : ℕ) : ℝ≥0) /
+        (Fintype.card (I F).K - T : ℕ) : ℝ≥0) : ℝ≥0∞) := by
+  rw [probUniform_lookupCoord hsz (by omega) hs (fun a => ∃ i ∈ l, (ev i).BadAt (castElt a))]
+  subst hF
+  have := charP_field hI hFl
+  simp only [castElt_self]
+  have h := probUniform_exists_badAt_compl_le (excluded (I (ir.chalField j)).K T) l ev
+  rwa [card_excluded_of_lt_char hT] at h
 
 /-! ## Direct lookups -/
 

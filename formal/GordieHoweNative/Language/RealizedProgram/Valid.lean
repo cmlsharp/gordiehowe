@@ -238,7 +238,7 @@ def PredBody.exprs : PredBody → List (ℕ × Expr)
   | .equal d e e' _ => [(d, e), (d, e')]
   | .mem d records set _ => (records ++ set.exprs).map ((d, ·))
   | .mod d _ e e' _ => [(d, e), (d, e')]
-  | .cross dx x dy y _ _ => [(dx, x), (dy, y)]
+  | .cross ⟨dx, x, dy, y, _, _⟩ => [(dx, x), (dy, y)]
 
 section
 
@@ -260,18 +260,34 @@ def exprNodes (e : Expr) : List ℕ := ir.closure Expr.directNodes e
 
 /-- **What value `v` reads from the run**, with `n` levels of values read by values (as
 `RealizedProgram.read`): a challenge value its challenge, a late value itself, a message its late
-value, a public expression, an opaque value or a bit view what the values they read read. -/
+value, a range message's public value its range message, a public expression, an opaque value or
+a bit view what the values they read read. -/
 def nodeReads : ℕ → ℕ → List Read
   | 0, _ => []
   | n + 1, v =>
     match (ir.value v).kind with
     | .pub (.expr e) => (ir.exprNodes e).flatMap (nodeReads n)
     | .pub (.opaque _ args) => args.flatMap (nodeReads n)
-    | .challenge c => [.chal c]
-    | .late => [.late v]
     | .bits w _ => nodeReads n w
-    | .message u => [.late u]
-    | _ => []
+    | k => k.ownReads v
+
+/-- **No value reads a pad of a late value** (`Kind.pad_not_mem_ownReads`): a pad is part of the
+committed assignment, not a read of the run. -/
+theorem pad_not_mem_nodeReads (n v u : ℕ) : Read.pad u ∉ ir.nodeReads n v := by
+  induction n generalizing v with
+  | zero => simp [nodeReads]
+  | succ n ih =>
+    simp only [nodeReads]
+    split <;> simp_all [List.mem_flatMap, Kind.pad_not_mem_ownReads]
+
+/-- **No value reads a range message's pad** (`Kind.rangePad_not_mem_ownReads`): the environment
+does not carry it. -/
+theorem rangePad_not_mem_nodeReads (n v r : ℕ) : Read.rangePad r ∉ ir.nodeReads n v := by
+  induction n generalizing v with
+  | zero => simp [nodeReads]
+  | succ n ih =>
+    simp only [nodeReads]
+    split <;> simp_all [List.mem_flatMap, Kind.rangePad_not_mem_ownReads]
 
 /-- **The values the table of a lookup reads**: its columns for a table of columns, the values its
 expression reads for a table of an expression's coordinates. -/
@@ -387,7 +403,8 @@ late value (the copy is committed: it reads no value); a message's late value is
 smaller identifier, in its field; a bound value's expression is well formed in the value's field
 and reads only values of the program (its digits may come after it: the realized program reads a
 bound value as its expression at the committed assignment, `RealizedProgram.bindAsg`, never through
-the value order). -/
+the value order); a range message's public value names a range message of the program and has its
+size. -/
 def KindOk (v : ℕ) : Kind → Prop
   | .priv => True
   | .pub d => ir.PubDefOk v d
@@ -400,6 +417,7 @@ def KindOk (v : ℕ) : Kind → Prop
   | .padCopy u _ => ir.isLateNode u = true
   | .message u => u < v ∧ ir.isLateNode u = true ∧ ir.valueField u = ir.valueField v
   | .bound e => ir.ExprOk (ir.valueField v) e ∧ ∀ u ∈ ir.exprNodes e, u < ir.values.length
+  | .rangeMessage r => r < ir.rangeMessages.length ∧ (ir.value v).size = (ir.rangeMessage r).size
 
 instance (v : ℕ) (k : Kind) : Decidable (ir.KindOk v k) := by
   cases k <;> unfold KindOk <;> infer_instance
@@ -1114,7 +1132,7 @@ def PredBody.target : PredBody → Option Target
   | .equal _ _ _ t => some t
   | .mem _ _ _ _ => none
   | .mod _ _ _ _ real => real.target
-  | .cross _ _ _ _ _ _ => none
+  | .cross ⟨_, _, _, _, _, _⟩ => none
 
 /-- **The end of an input layout** read from input `pos`: the input after the last block when every
 block starts where the previous one ends, none otherwise. -/

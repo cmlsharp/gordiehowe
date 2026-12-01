@@ -29,7 +29,7 @@ theorem circuitLength_eq {d : ℕ} (C : Circuit F d) :
   induction C with
   | input => rfl
   | layer Q tail ih =>
-    simp only [Schedule.circuitLength, Schedule.roundLength_eq, ih,
+    simp only [Schedule.circuitLength, IOP.roundLength_eq, ih,
       Circuit.depth, dimensions]
     ring
 

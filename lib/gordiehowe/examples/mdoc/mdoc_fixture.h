@@ -28,24 +28,34 @@ struct Built {
   std::unique_ptr<MdocSystem> sys;
   const Compiled *c = nullptr;
 };
+// CP: the compile profile (default: the ROM parameters',
+// compile_profile()).
 Built build(const HProfile &hp, const AProfile &ap, size_t n,
             size_t blocks = examples::mdoc::kBlocks,
             bool device_signature = true,
-            const examples::BuildOptions &options = {}) {
+            const examples::BuildOptions &options = {},
+            const CompileProfile *cp = nullptr,
+            const examples::mdoc::MdocChecks &checks = {}) {
   Built b;
-  b.sys = std::make_unique<MdocSystem>(hp, ap, n, blocks, device_signature,
-                                       options);
+  b.sys = std::make_unique<MdocSystem>(
+      hp, ap, n, blocks, device_signature, options,
+      cp != nullptr ? *cp : compile_profile(device_signature), checks);
   b.c = &b.sys->compiled();
   return b;
 }
-// The list-radius build: both domains at the compiler's choice for the
-// classical target (domain_profile.h), the MSO buffer BLOCKS SHA-256 blocks;
-// DEVICE_SIGNATURE false is the device-signature ablation.
+// The list-radius build of the parameter set Q: both domains at the
+// compiler's choice for Q's target (domain_profile.h), the MSO buffer
+// BLOCKS SHA-256 blocks; DEVICE_SIGNATURE false is the device-signature
+// ablation; CHECKS the context's checks (mdoc_testing.h's checks_for<Q>
+// gives the parameter set's).
+template <MdocParams Q = P>
 Built build_list_radius(size_t n, size_t blocks = examples::mdoc::kBlocks,
                         bool device_signature = true,
-                        const examples::BuildOptions &options = {}) {
-  return build(list_h_profile(), list_a_profile(), n, blocks,
-               device_signature, options);
+                        const examples::BuildOptions &options = {},
+                        const examples::mdoc::MdocChecks &checks = {}) {
+  const CompileProfile cp = compile_profile<Q>(device_signature);
+  return build(list_h_profile<Q>(), list_a_profile<Q>(), n, blocks,
+               device_signature, options, &cp, checks);
 }
 
 // Domain D's plan as one line of the bench's records.

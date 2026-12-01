@@ -5,6 +5,7 @@ module
 
 public import GordieHowe.Language.Realizations.Circuit.RelFamilySound
 public import GordieHowe.Language.Realizations.Circuit.RelMeaning
+public import GordieHowe.ProofSystem.GKR.SingleHand.CertificateChecks
 
 @[expose] public section
 
@@ -249,7 +250,7 @@ theorem circuitHolds_of_circuitCertB (hM : ir.DerivModel I primeNodes)
     rw [hIB]
     rw [hIB] at hT
     refine entryHolds_of_famHead hM hC hF.table hAr hF.chal hone hD hT
-      (fun b t a T' hb ha hT' j hj => ?_) hfam hs hf
+      (fun b t w a T' hb ha hT' j hj => ?_) hfam hs hf
     have hq : a + j < (ir.circuit c).publicInputs := by omega
     have hqi : a + j < (ir.circuit c).inputCount := lt_of_lt_of_le hq hL.pubLe
     have h2 : a + j < 2 ^ d := lt_of_lt_of_le hqi hfit
@@ -282,7 +283,8 @@ theorem circuitHolds_of_circuitCertB (hM : ir.DerivModel I primeNodes)
 /-- **The program's circuits enforce their entries** (`circuitsEnforce_of_certs`): every circuit's
 certificate checks, its field meets its codes, every bound value reads committed values and
 constants (`hbd`), and every source is the bridge's circuit of its certificate, of input dimension
-at most its circuit's width (`hd`). -/
+at most its circuit's width (`hd`); a passing certificate's header checks one assertion term per
+gate (`HeaderFacts.unique`). -/
 theorem circuitsEnforce_of_certs (hM : ir.DerivModel I primeNodes)
     (hbd : ∀ w < ir.values.length, ir.BoundOk w)
     (hL : ∀ c, ir.InputLayoutOk c) (cd : ℕ → CircuitData) (ar : ℕ → CodeArith)
@@ -293,12 +295,17 @@ theorem circuitsEnforce_of_certs (hM : ir.DerivModel I primeNodes)
     (hS : ∀ c : Fin ir.circuits.length, (src c).S = CertificateBridge.toSource (cd c).layered
       (cd c).w ((cd c).consts.decode (I (ir.circField c)).decode) (src c).d) :
     ir.CircuitsEnforce I src := by
-  refine ⟨fun c x r v hpub hP hsat => ?_, fun c => ?_⟩
+  refine ⟨fun c x r v hpub hP hsat => ?_, fun c => ?_, fun c _ _ _ => ?_⟩
   · rw [hS c] at hsat
     exact circuitHolds_of_circuitCertB hM hbd (hL c) (hC c c.2) (h c c.2) (src c).hfit hpub hP hsat
   · have hc := h c c.2
     simp only [circuitCertB, Bool.and_eq_true] at hc
     rw [hS c]
     exact toSource_shape (headerFacts_of_headerB hc.1).shape (hd c)
+  · have hc := h c c.2
+    simp only [circuitCertB, Bool.and_eq_true] at hc
+    rw [hS c]
+    exact CertificateBridge.allUniqueAssertions_toSource _ _ _ _
+      ((CertificateBridge.uniqueAssertsB_iff _ _).1 (headerFacts_of_headerB hc.1).unique)
 
 end GordieHowe.RealizedProgram

@@ -412,14 +412,107 @@ instance : DecidableEq ir.Late := Subtype.instDecidableEq
 abbrev Mask (v : ℕ) : Type :=
   Fin (ir.value v).size → (I (ir.valueField v)).space (ir.value v).padSpace
 
+/-! ## The labels: late values and range messages -/
+
+/-- **The range messages**: those of a phase of the program, in identifier order. -/
+def RangeMsg : Type := {r : Fin ir.rangeMessages.length //
+  1 ≤ (ir.rangeMessages.get r).phase ∧ (ir.rangeMessages.get r).phase ≤ ir.phases}
+
+instance : Fintype ir.RangeMsg := Subtype.fintype _
+
+instance : DecidableEq ir.RangeMsg := Subtype.instDecidableEq
+
+/-- **Range message `r`**. -/
+def rangeMsg (r : ir.RangeMsg) : RangeMessage := ir.rangeMessages.get r.1
+
+/-- **The masking group of range message `r`**: `Fin (half + 1)`, that is `ZMod (half + 1)`,
+coordinatewise. -/
+def RangeMask (r : ir.RangeMsg) : Type := Fin (ir.rangeMsg r).size → Fin ((ir.rangeMsg r).half + 1)
+
+instance rangeMaskAddCommGroup (r : ir.RangeMsg) : AddCommGroup (ir.RangeMask r) :=
+  Pi.addCommGroup
+
+instance rangeMaskFintype (r : ir.RangeMsg) : Fintype (ir.RangeMask r) := Pi.instFintype
+
+instance rangeMaskDecEq (r : ir.RangeMsg) : DecidableEq (ir.RangeMask r) :=
+  Fintype.decidablePiFintype
+
+/-- **The labels of the layout**: the late values and the range messages. -/
+def Label : Type := ir.Late ⊕ ir.RangeMsg
+
+/-- **The position of a label in the message order**: late value `v` at `(v, 0)`, range message
+`r` at `(after, r + 1)`, right after the late value it follows. -/
+def Label.key : ir.Label → ℕ ×ₗ ℕ
+  | .inl l => toLex ((l.1 : ℕ), 0)
+  | .inr r => toLex ((ir.rangeMsg r).after, (r.1 : ℕ) + 1)
+
+theorem Label.key_injective : Function.Injective (Label.key ir) := by
+  rintro (l | r) (l' | r') h <;>
+    simp only [Label.key, EmbeddingLike.apply_eq_iff_eq, Prod.mk.injEq] at h
+  · exact congrArg Sum.inl (Subtype.ext (Fin.ext h.1))
+  · omega
+  · omega
+  · exact congrArg Sum.inr (Subtype.ext (Fin.ext (by omega)))
+
+instance : Fintype ir.Label := inferInstanceAs (Fintype (_ ⊕ _))
+
+instance : LinearOrder ir.Label := LinearOrder.lift' (Label.key ir) (Label.key_injective ir)
+
+variable {ir} in
+/-- **The label of a late value.** -/
+@[coe] def Late.toLabel (l : ir.Late) : ir.Label := Sum.inl l
+
+instance : Coe ir.Late ir.Label := ⟨Late.toLabel⟩
+
+/-- **The masking space of a label**: `Mask` for a late value, `RangeMask` for a range message. -/
+def LabelMask : ir.Label → Type
+  | .inl l => ir.Mask I l.1
+  | .inr r => ir.RangeMask r
+
+/-- The group of a late value's mask. -/
+abbrev lateMaskAddCommGroup (l : ir.Late) : AddCommGroup (ir.Mask I l.1) := Pi.addCommGroup
+
+/-- The finiteness of a late value's mask. -/
+abbrev lateMaskFintype (l : ir.Late) : Fintype (ir.Mask I l.1) := Pi.instFintype
+
+/-- The decidable equality of a late value's mask. -/
+abbrev lateMaskDecEq (l : ir.Late) : DecidableEq (ir.Mask I l.1) := Fintype.decidablePiFintype
+
+instance labelMaskAddCommGroup (l : ir.Label) : AddCommGroup (ir.LabelMask I l) :=
+  Sum.rec (motive := fun l => AddCommGroup (ir.LabelMask I l)) (ir.lateMaskAddCommGroup I)
+    (ir.rangeMaskAddCommGroup) l
+
+instance labelMaskFintype (l : ir.Label) : Fintype (ir.LabelMask I l) :=
+  Sum.rec (motive := fun l => Fintype (ir.LabelMask I l)) (ir.lateMaskFintype I)
+    (ir.rangeMaskFintype) l
+
+instance labelMaskDecEq (l : ir.Label) : DecidableEq (ir.LabelMask I l) :=
+  Sum.rec (motive := fun l => DecidableEq (ir.LabelMask I l)) (ir.lateMaskDecEq I)
+    (ir.rangeMaskDecEq) l
+
+/-- **What a label's honest value reads**: a late value's exported reads, a range message's
+reads. -/
+def Label.reads : ir.Label → List Read
+  | .inl l => (ir.value l.1).reads
+  | .inr r => (ir.rangeMsg r).reads
+
+/-- **The phase index of a label**: phase `k + 1` gives index `k`. -/
+def Label.phase : ir.Label → Fin ir.phases
+  | .inl l => ⟨(ir.value l.1).phase - 1, by have := l.2; unfold IsLate at this; omega⟩
+  | .inr r => ⟨(ir.rangeMsg r).phase - 1, by have := r.2; unfold rangeMsg; omega⟩
+
 /-- **The layout of the program**: index `k` is phase `k + 1`; its challenge is the product of
-the phase's challenges; the late values are the late value nodes with their pad spaces. -/
+the phase's challenges; the labels are the late value nodes with their pad spaces and the range
+messages with their groups `Fin (half + 1)`, in the order of their positions (`Label.key`). -/
 abbrev layout : ProofSystem.PhaseLayout ir.phases where
   Ch k := ∀ j : ir.ChalAt k, ir.ChalVal I j.1
   chNonempty _ := ⟨fun _ _ => default⟩
-  Late := ir.Late
-  phase l := ⟨(ir.value l.1).phase - 1, by have := l.2; unfold IsLate at this; omega⟩
-  Mask l := ir.Mask I l.1
+  Late := ir.Label
+  phase := Label.phase ir
+  Mask := ir.LabelMask I
+
+/-- A late value is a label of the layout. -/
+instance : Coe ir.Late (ir.layout I).Late := ⟨Late.toLabel⟩
 
 /-- **Coordinate `i` of challenge `j`** at the challenges `c`; `0` for a challenge of a phase the
 program does not have or a coordinate past its size. -/
@@ -435,7 +528,16 @@ def chalRead (c : ∀ k, (ir.layout I).Ch k) (j i : ℕ) : (I (ir.chalField j)).
 value of the layout or `i` is out of range. -/
 def msgRead (r : (ir.layout I).Run) (v i : ℕ) : (I (ir.valueField v)).K :=
   if h : v < ir.values.length ∧ ir.IsLate v ∧ i < (ir.value v).size then
-    (show ir.Mask I v from r.msg ⟨⟨v, h.1⟩, h.2.1⟩) ⟨i, h.2.2⟩
+    (show ir.Mask I v from r.msg (Late.toLabel ⟨⟨v, h.1⟩, h.2.1⟩)) ⟨i, h.2.2⟩
+  else 0
+
+/-- **The message of range message `m`** at coordinate `i` in the run `r`, a natural below its
+`half + 1`; `0` when `m` is not a range message of a phase of the layout or `i` is out of range. -/
+def rangeRead (r : (ir.layout I).Run) (m i : ℕ) : ℕ :=
+  if h : ∃ hm : m < ir.rangeMessages.length, (1 ≤ (ir.rangeMessages.get ⟨m, hm⟩).phase ∧
+      (ir.rangeMessages.get ⟨m, hm⟩).phase ≤ ir.phases) ∧
+      i < (ir.rangeMessages.get ⟨m, hm⟩).size then
+    ((show ir.RangeMask ⟨⟨m, h.1⟩, h.2.1⟩ from r.msg (Sum.inr ⟨⟨m, h.1⟩, h.2.1⟩)) ⟨i, h.2.2⟩ : ℕ)
   else 0
 
 /-! ## Assignments and environments -/
@@ -453,7 +555,8 @@ structure Assignment where
   pad : ir.Valuation I
 
 /-- **An environment**: the statement, the committed assignment, coordinate `i` of challenge `j`
-(`chal j i`), and the late values. -/
+(`chal j i`), the late values, and coordinate `i` of range message `m` (`ranges m i`, a natural;
+`0` unless set, as only the layout's environment `layoutEnv` sets it). -/
 structure Env where
   /-- The statement. -/
   stmt : ir.Valuation I
@@ -463,10 +566,33 @@ structure Env where
   chal : ∀ j : ℕ, ℕ → (I (ir.chalField j)).K
   /-- The late values. -/
   late : ir.Valuation I
+  /-- The range messages' coordinates. -/
+  ranges : ℕ → ℕ → ℕ := fun _ _ => 0
+
+/-- **The type of what a read reads from an environment**: the coordinates of challenge `c`, of
+late value `v`, or of the pad of late value `v`; the coordinates of range message `r` (naturals);
+nothing (`Unit`) for a range message's pad, which the environment does not carry. -/
+def ReadVal : Read → Type
+  | .chal c => ℕ → (I (ir.chalField c)).K
+  | .late v => ℕ → (I (ir.valueField v)).K
+  | .pad v => ℕ → (I (ir.valueField v)).K
+  | .range _ => ℕ → ℕ
+  | .rangePad _ => Unit
+
+variable {ir I} in
+/-- **What a read reads from the environment `e`**: the challenge, the late value, or the pad (of
+the committed assignment), the range message's coordinates; nothing for a range message's pad. -/
+def Env.readVal (e : ir.Env I) : (rd : Read) → ir.ReadVal I rd
+  | .chal c => e.chal c
+  | .late v => e.late v
+  | .pad v => e.asg.pad v
+  | .range r => e.ranges r
+  | .rangePad _ => ()
 
 /-- **The environment of the realized program on the layout** at the statement `x`, the committed
-assignment `a` and the run `r`: the challenges of the run, and late value `v` read as its message
-minus its pad (`0` past the late values' coordinates). -/
+assignment `a` and the run `r`: the challenges of the run, late value `v` read as its message
+minus its pad (`0` past the late values' coordinates), and range message `m` read as its message
+(`rangeRead`). -/
 def layoutEnv (x : ir.Valuation I) (a : ir.Assignment I) (r : (ir.layout I).Run) : ir.Env I where
   stmt := x
   asg := a
@@ -475,6 +601,7 @@ def layoutEnv (x : ir.Valuation I) (a : ir.Assignment I) (r : (ir.layout I).Run)
     if v < ir.values.length ∧ ir.IsLate v ∧ i < (ir.value v).size then
       ir.msgRead I r v i - a.pad v i
     else 0
+  ranges := ir.rangeRead I r
 
 /-! ## Shared expressions -/
 
@@ -521,9 +648,29 @@ def read (e : ir.Env I) : ℕ → ∀ v : ℕ, ℕ → (I (ir.valueField v)).K
     | .padCopy _ _ => e.asg.val v i
     | .message u => castElt (e.late u i + e.asg.pad u i)
     | .bound _ => e.asg.val v i
+    | .rangeMessage r => ((e.ranges r i : ℕ) : (I (ir.valueField v)).K)
 
 /-- **The reader of the environment** `e`: every value read at the program's fuel. -/
 def reader (e : ir.Env I) : ir.Valuation I := ir.read e ir.fuel
+
+/-- **No value of a kind other than `rangeMessage` reads the range messages' coordinates**: where
+no value is a range message's public value, reading at any fuel ignores `Env.ranges`. -/
+theorem read_ranges (h : ∀ v r, (ir.value v).kind ≠ .rangeMessage r) (e : ir.Env I)
+    (ρ : ℕ → ℕ → ℕ) (n : ℕ) : ir.read { e with ranges := ρ } n = ir.read e n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext v i
+    cases hk : (ir.value v).kind with
+    | rangeMessage r => exact absurd hk (h v r)
+    | pub d => cases d <;> simp only [read, hk, ih]
+    | _ => simp only [read, hk, ih]
+
+/-- **The reader ignores the range messages' coordinates** where no value is a range message's
+public value. -/
+theorem reader_ranges (h : ∀ v r, (ir.value v).kind ≠ .rangeMessage r) (e : ir.Env I)
+    (ρ : ℕ → ℕ → ℕ) : ir.reader { e with ranges := ρ } = ir.reader e :=
+  read_ranges (h := h) (e := e) (ρ := ρ) (n := ir.fuel)
 
 section ReaderAt
 
@@ -542,7 +689,7 @@ theorem reader_of_bound (e : ir.Env I) {v : ℕ} {x : Expr}
   simp only [reader, fuel, read, hk]
 
 /-- **A pad copy reads the committed assignment.** -/
-theorem reader_of_padCopy (e : ir.Env I) {v u : ℕ} {m : String}
+theorem reader_of_padCopy (e : ir.Env I) {v u : ℕ} {m : PadCopyMap}
     (hk : (ir.value v).kind = .padCopy u m) : ir.reader e v = e.asg.val v := by
   funext i
   simp [reader, fuel, read, hk]
@@ -552,6 +699,12 @@ theorem reader_of_late (e : ir.Env I) {v : ℕ} (hk : (ir.value v).kind = .late)
     ir.reader e v = e.late v := by
   funext i
   simp [reader, fuel, read, hk]
+
+/-- **A range message's value reads the environment's range-message coordinates.** -/
+theorem reader_of_rangeMessage (e : ir.Env I) {v m : ℕ} (hk : (ir.value v).kind = .rangeMessage m) :
+    ir.reader e v = fun i => ((e.ranges m i : ℕ) : (I (ir.valueField v)).K) := by
+  funext i
+  simp only [reader, fuel, read, hk]
 
 /-- **A constant reads its entries.** -/
 theorem reader_of_constant (e : ir.Env I) {v : ℕ} {es : List ℕ}
@@ -664,7 +817,7 @@ def HoldsWith (rd : ir.Valuation I) : PredBody → Prop
       ∀ i < ir.exprLen (records.headD default), ir.InSetWith rd d records i set
   | .mod d q e e' _ =>
       ∀ i < ir.exprLen e, (q : ℤ) ∣ ir.evalIntWith rd d e i - ir.evalIntWith rd d e' i
-  | .cross dx ex dy ey k _ =>
+  | .cross ⟨dx, ex, dy, ey, k, _⟩ =>
       (∀ i < ir.exprLen ex, (I (ir.domainField dy)).toNat (ir.evalWith rd dy ey i) < 2 ^ k.width) ∧
         ((∀ i < ir.exprLen ex, (I (ir.domainField dx)).toNat (ir.evalWith rd dx ex i) < 2 ^ k.width) →
           ∀ i < ir.exprLen ex, (I (ir.domainField dx)).toNat (ir.evalWith rd dx ex i) =

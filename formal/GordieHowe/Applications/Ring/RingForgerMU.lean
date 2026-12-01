@@ -64,7 +64,7 @@ variable (B PS adm) in
 request's coins `c` (the base signer's and the prover's): the key coins of a corrupted user, the
 ring signature of a member's request (`ofBase`'s signer; a refusal passed on), and `none` for a
 non-member. -/
-noncomputable def ringReply (keys : Fin n → B.KeyCoins) (H : X → Y) (c : B.Coins × PS.Coins) :
+def ringReply (keys : Fin n → B.KeyCoins) (H : X → Y) (c : B.Coins × PS.Coins) :
     RReq B PS adm n (SideOracle.none _) → Option (RResp B PS adm (SideOracle.none _))
   | .corrupt i => some (.keyCoins (keys i))
   | .sign s R m => if (ofBase B PS adm).pk (keys s) ∈ R.1 then
@@ -207,7 +207,7 @@ variable (B PS adm) in
 /-- **The relay program of a request with its prover's coins**, with the users' public keys `pks`:
 a corruption asked as it is; a ring-signing request by a member of a supported ring relayed by
 `relayRingSign`; the other ring-signing requests refused without a request. -/
-noncomputable def forgerProg (pks : Fin n → B.PK) :
+def forgerProg (pks : Fin n → B.PK) :
     NumReq B PS adm n (SideOracle.none _) → OracleProg (X ⊕ MURequest (SignOracle.ring B) n)
       (Y ⊕ Option (MUResponse B.core)) (Option (RResp B PS adm (SideOracle.none _)))
   | (_, .corrupt i) => (askResp (.corrupt i)).mapOutput fun
@@ -220,7 +220,7 @@ variable (B PS adm) in
 /-- **The relay of the numbered requests to the multi-user challenger**: the programs
 `forgerProg pks`, one main request and `qPub + PS.q` queries per request, the idle request the
 public key of user `i₁`. -/
-noncomputable def forgerRelay (pks : Fin n → B.PK) (i₁ : Fin n) :
+def forgerRelay (pks : Fin n → B.PK) (i₁ : Fin n) :
     MultiRelay X Y (NumReq B PS adm n (SideOracle.none _)) (RResp B PS adm (SideOracle.none _))
       (MURequest (SignOracle.ring B) n)
       (MUResponse B.core) where
@@ -491,7 +491,13 @@ omit [Fintype T.BSig] [DecidableEq T.BSig] [Fintype T.Coins] [DecidableEq T.Coin
 /-- **The relayed forger through a relay** `F` of an adversary of the unforgeability game with the
 side oracle `SO`, at the users' public keys `pks` and the prover's coins `ρ`: the adversary
 absorbed through `numRelay Q ρ`, relayed by `F` answering `Q` requests. At most
-`t + Q · F.qR` queries (`F` has no side reads, so no pad sub-slots). -/
+`t + Q · F.qR` queries (`F` has no side reads, so no pad sub-slots).
+
+Running time: `A`'s adversary on `pks` absorbed through `numRelay Q ρ`
+(`QueryBoundedAdversary.absorbQB`) and relayed by `F` answering `Q` requests
+(`QueryBoundedAdversary.relay`), each with at most `F.qR` queries: at most `t + Q · F.qR` queries.
+The bound `t + Q * F.qR` is the result type's. The local computation is argued here, not proved in
+Lean. -/
 noncomputable def relayedForgerVia {SO : SideOracle (ofBase B PS adm)} [Fintype SO.BMsg]
     [DecidableEq SO.BMsg] [Fintype SO.BSig] [DecidableEq SO.BSig] {Req' Resp' : Type}
     [Fintype Req'] [DecidableEq Req'] [Fintype Resp'] [DecidableEq Resp'] [Inhabited Req']
@@ -507,7 +513,11 @@ variable (B PS adm) in
 /-- **The relayed forger** of an adversary of BKM06 Definition 7 at the users' public keys `pks`
 and the prover's coins `ρ`: the adversary absorbed through `numRelay Q ρ`, relayed to the
 multi-user challenger by `forgerRelay pks i₁` (`relayedForgerVia`). At most
-`t + Q · (qPub + PS.q)` queries. -/
+`t + Q · (qPub + PS.q)` queries.
+
+Running time: that of `relayedForgerVia` (its paragraph) at the relay `forgerRelay pks i₁`: at most
+`t + Q · (qPub + PS.q)` queries. The bound `t + Q * (B.qPub + PS.q)` is the result type's. The local
+computation is argued here, not proved in Lean. -/
 noncomputable def relayedForger (A : InsiderAdversary (ofBase B PS adm) n
     (OracleView.queriesOnly X Y) t) (pks : Fin n → B.PK) (i₁ : Fin n) (Q : ℕ)
     (ρ : Fin Q → PS.Coins) :

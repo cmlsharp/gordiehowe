@@ -20,7 +20,8 @@ configuration. `scripts/HeadlineTrust.lean` fails an application headline (the t
 with a compiler-trust hypothesis among its binders, and `scripts/HeadlineAxioms.lean` reports each
 headline's compiler-trust axioms. The
 closure follows `GordieHowe`, `GordieHoweNative`, `GordieHoweCheck`, `LatticeCrypto`, `HashSig`
-and the vendored `ArkLib` and `CompPoly`; every other constant reached (Lean core, Batteries, Mathlib) is listed
+and the vendored `ArkLib`, `CompPoly` and `Polygero`; every other constant reached (Lean core,
+Batteries, Mathlib) is listed
 by name after the line `# ==== external constants`, as `# external<TAB><module root><TAB><name>`,
 and not followed.
 
@@ -88,7 +89,8 @@ inductive reached: the hash of its type alone beside its fingerprint, to match a
 records the hash of the type alone. The ledger tools ignore these lines.
 
 A declaration renaming does not void its audits. `renames.tsv` lists the renames of the last
-renaming pass (`<old>\t<new>`, under a header line naming the pass); the closure's optional fourth
+renaming pass (`<old>\t<new>`; lines starting with `#`, such as a header naming the pass, are
+ignored, and the file may have none); the closure's optional fourth
 column is the fingerprint with every renamed constant replaced by its old
 name. `scripts/carry_audits.py <tag> --write` moves each ledger entry whose normalized fingerprint
 equals the recorded one to the new name, appends `; renamed <tag>` to its reference and records

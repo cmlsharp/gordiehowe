@@ -228,7 +228,7 @@ theorem alt_ext (M C : Type) : (k : ℕ) → {tr tr' : (alt M C k).Transcript (F
 
 end Ext
 
-/-! ### One-move phases at `GKR.Schedule.one` -/
+/-! ### One-move phases at `IOP.one` -/
 
 /-- A fixed prover message, at the spec `one .P_to_V Msg` the skip phase is written in. -/
 def oneMsg {Msg : Type} (msg : Msg) : CausalTranscript (one .P_to_V Msg) :=

@@ -99,7 +99,7 @@ section ReadsFigures
 
 open RealizedProgram
 
-variable {P : Export.Plan} {ir : RealizedProgram} {I : Interp}
+variable {P : ProofParams} {ir : RealizedProgram} {I : Interp}
   {cp : CertifiedProgram P ir I} {W : Type}
   {S : KnowledgeStateFunction (ir.sourceVerifier I)} {src : SourceFront cp W S}
   {Stmt W' HonestIn : Type} [DecidableEq Stmt] [Inhabited W] {ps : ParamSet}
@@ -199,7 +199,7 @@ the ROM budget is at most `2^-λ`, then for every `t ≥ 1` hash queries and `Q 
 proof queries, `zkErrorROM 0 t Q ≤ Q · t · 2^-λ`. At `Q = 1` the paper's `λ(errzk^C)` is at least
 `λ`. -/
 theorem zkErrorROM_le_bits (C : R.ProofSystem) {lam : ℝ} (hB : R.zkBudgetROM ≤ 2 ^ (-lam)) :
-    ZKBitSecurityAtLeast ((argument R F C).zkErrorROM 0) lam := by
+    ZKBitSecurityAtLeast ((argument (setting R F C)).zkErrorROM 0) lam := by
   intro t Q ht hQ
   have hreq := request_terms_le R F C
   have hQ0 : (0 : ℝ) ≤ Q := Nat.cast_nonneg Q
@@ -244,7 +244,7 @@ theorem zkErrorROM_le_bits (C : R.ProofSystem) {lam : ℝ} (hB : R.zkBudgetROM �
 `t ≥ 1` hash queries and `Q ≤ proofQueryCap` proof queries, `zkError 0 t Q ≤ Q · t · 2^-λ`. At
 `Q = 1` the paper's `λ(errzk)` is at least `λ`. -/
 theorem zkError_le_bits (C : R.ProofSystem) {lam : ℝ} (hB : R.zkBudget ≤ 2 ^ (-lam)) :
-    ZKBitSecurityAtLeast ((argument R F C).zkError 0) lam := by
+    ZKBitSecurityAtLeast ((argument (setting R F C)).zkError 0) lam := by
   intro t Q ht hQ
   have hreq := request_terms_le R F C
   have hQ0 : (0 : ℝ) ≤ Q := Nat.cast_nonneg Q

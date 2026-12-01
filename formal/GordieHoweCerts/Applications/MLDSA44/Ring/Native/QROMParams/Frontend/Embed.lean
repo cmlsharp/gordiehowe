@@ -9,6 +9,8 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.ShapeFact
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Program
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Certified
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Certified
+public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Names
+public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Names
 public import GordieHowe.Language.Realizations.CircuitInput
 
 @[expose] public section
@@ -25,6 +27,7 @@ its checked embedding data (`Ring.Native.MldsaRingEmbed`).
 namespace GordieHowe.MLDSA44.Ring.Native.QROMParams
 
 open Generated.MLDSA44.Ring.Native.QROMParams.Program (program)
+open Generated.MLDSA44.Ring.Native.QROMParams.Names (names)
 
 /-- The native ML-DSA program at the QROM parameters, whose parts the ring program holds. -/
 abbrev nat : RealizedProgram := Generated.MLDSA44.Native.QROMParams.Program.program
@@ -49,56 +52,81 @@ theorem embedding : nat.Embedding program σ embedData.V embedData.R :=
 
 /-- **Native predicate `k` of domain `H`'s core is ring predicate `heldPred k`**, renamed, a source
 predicate. -/
-theorem hPredCorr : ∀ k, corePredLo ≤ k → k ≤ hPredHi →
+theorem hPredCorr : ∀ k, (Generated.MLDSA44.Native.QROMParams.Names.names.corePreds.lo : ℕ) ≤ k → k
+    ≤ Generated.MLDSA44.Native.QROMParams.Names.names.corePreds.hi →
     nat.equalCorrB program σ embedData.V embedData.R (nat.predicate k).body
       (program.predicate (heldPred k)).body = true ∧
       heldPred k < program.predicates.length ∧
       program.inSource (program.predicate (heldPred k)) = true := by
-  have hl : ∀ k ∈ List.range' 48 223, (k, heldPred k) ∈ embedData.equals := by decide +kernel
-  intro k h48 h270
-  exact holds.equals_at rfl rfl rfl (hl k (by simp only [corePredLo, hPredLo, hPredHi, List.mem_range'_1] at *; omega))
+  have hl : ∀ k ∈ Generated.MLDSA44.Native.QROMParams.Names.names.corePreds.toList, (k, heldPred k)
+      ∈ embedData.equals := by
+    decide +kernel
+  intro k hlo hhi
+  exact holds.equals_at rfl rfl rfl (hl k (RealizedProgram.IdRange.mem_toList.2 ⟨hlo, hhi⟩))
 
 /-- **Native predicate `k` of domain `A`'s gadgets is ring predicate `heldPred k`**, renamed. -/
-theorem aPredCorr : ∀ k ∈ aPreds,
+theorem aPredCorr : ∀ k ∈ Generated.MLDSA44.Native.QROMParams.Names.names.ringAPreds,
     nat.bodyCorrB program σ embedData.V embedData.R (nat.predicate k).body
       (program.predicate (heldPred k)).body = true ∧ heldPred k < program.predicates.length := by
-  have hl : ∀ k ∈ aPreds, (k, heldPred k) ∈ embedData.bodies := by decide +kernel
+  have hl : ∀ k ∈ Generated.MLDSA44.Native.QROMParams.Names.names.ringAPreds, ((k : ℕ), heldPred k)
+      ∈ embedData.bodies := by decide +kernel
   exact fun k hk => holds.bodies_at rfl rfl rfl (hl k hk)
 
-/-- **The ring predicates of `aSource` are source predicates.** -/
-theorem aSourceCorr : ∀ k ∈ aSource, program.inSource (program.predicate (heldPred k)) = true := by
-  have hl : ∀ k ∈ aSource, heldPred k ∈ embedData.sources := by decide +kernel
+/-- **The ring predicates of domain `A`'s gadget source predicates are source predicates.** -/
+theorem aSourceCorr : ∀ k ∈ Generated.MLDSA44.Native.QROMParams.Names.names.aGadgetSourcePreds,
+    program.inSource (program.predicate (heldPred k)) = true := by
+  have hl : ∀ k ∈ Generated.MLDSA44.Native.QROMParams.Names.names.aGadgetSourcePreds, heldPred k ∈
+      embedData.sources := by decide +kernel
   exact fun k hk => holds.sources _ (hl k hk)
 
-/-- The embedData's challenge images increase: `2 … 5`. -/
-theorem chals_eq : embedData.chals = List.range' 2 (3 + 1) := by decide +kernel
+/-- The embedData's challenge images are the ring's native challenges, in order. -/
+theorem chals_eq : embedData.chals =
+    List.range' (names.nativeChallenges.base : ℕ) names.nativeChallenges.count := by
+  decide +kernel
 
-/-- **The native challenge `j` is the ring program's `j + 2`** (the ring draws the member table's
-`γ` and the relation's `r` first). -/
-theorem chal2 : ∀ j, σ.chal j = j + 2 := MLDSA44.renamingAfter_chal_of_range chals_eq
+/-- **The native challenge `j` is the ring program's `j + base`**, `base` the first native
+challenge's image (the ring draws the member table's `γ` and the relation's `r` first). -/
+theorem chal2 : ∀ j, σ.chal j = j + names.nativeChallenges.base :=
+  MLDSA44.renamingAfter_chal_of_range chals_eq
 
-/-- **The ring program's challenge `j + 2` has the native challenge `j`'s phase.** -/
+/-- **The ring program's renamed challenge has the native challenge `j`'s phase.** -/
 theorem chalPhase : ∀ j, (program.challenge (σ.chal j)).phase = (nat.challenge j).phase := by
   intro j
-  rcases lt_or_ge j 4 with hj | hj
+  have hb := Generated.MLDSA44.Ring.Native.QROMParams.Names.nativeChallenges_val
+  have hc := Generated.MLDSA44.Ring.Native.QROMParams.Names.nativeChallenges_count
+  rcases lt_or_ge j names.nativeChallenges.count with hj | hj
   · exact holds.chalPhase j (by rw [chals_eq, List.length_range']; exact hj)
   · rw [chal2]
-    have h2 : nat.challenges.length = 4 := holds.chalCount.trans (by rw [chals_eq]; rfl)
+    have h2 : nat.challenges.length = names.nativeChallenges.count :=
+      holds.chalCount.trans (by rw [chals_eq, List.length_range'])
     have h1 : program.challenges.length = 6 :=
       Generated.MLDSA44.Ring.Native.QROMParams.ShapeFacts.challenges_length
     simp only [RealizedProgram.challenge, List.getD_eq_getElem?_getD]
     rw [List.getElem?_eq_none (by rw [h1]; omega), List.getElem?_eq_none (by rw [h2]; exact hj)]
 
+/-- **Domain `A`'s gadget source predicates are among the ring's domain-`A` predicates.** -/
+theorem aGadgetSource_sub :
+    ∀ k ∈ Generated.MLDSA44.Native.QROMParams.Names.names.aGadgetSourcePreds,
+      k ∈ Generated.MLDSA44.Native.QROMParams.Names.names.ringAPreds := by
+  simp [Generated.MLDSA44.Native.QROMParams.Names.aGadgetSourcePreds_val,
+    Generated.MLDSA44.Native.QROMParams.Names.ringAPreds_val]
+
 /-- **The ring program at the QROM parameters holds the native program's parts.** -/
 instance : MldsaRingEmbed program where
   nat := nat
+  natNames := Generated.MLDSA44.Native.QROMParams.Names.names.toMldsaNNames
+  natFacts := Generated.MLDSA44.Native.QROMParams.Names.facts
+  natRoleSlots := Generated.MLDSA44.Native.QROMParams.Names.roleSlots
+  natRoleSlotsFacts := Generated.MLDSA44.Native.QROMParams.Names.roleSlotsFacts
   σ := σ
   V := embedData.V
   R := embedData.R
   pred := heldPred
   embedding := embedding
   hPredCorr := hPredCorr
-  aPredCorr := aPredCorr
+  copyCorr k hk := by
+    simp [Generated.MLDSA44.Native.QROMParams.Names.secondDrawPreds_val] at hk
+  aPredCorr k hk := aPredCorr k (aGadgetSource_sub k hk)
   aSourceCorr := aSourceCorr
   chalPhase := chalPhase
   chalMono := (embedData.renamingAfter_chal_strictMono (by rw [chals_eq]; decide)).monotone

@@ -18,6 +18,11 @@ d5e6be77336933d50bf7f25a954f8ec273eb51ce:
     source and a summary of the changes.
   - comparisons/longfellow/upstream: Longfellow itself, as a git submodule
     at the same commit.
+  - formal/Vendor/Polygero/: Lean files derived from formal/polygero of the
+    same project (https://github.com/longfellow-zk/longfellow-zk, commit
+    f3e77e22), Copyright 2025 Google LLC, Apache License 2.0
+    (formal/Vendor/Polygero-LICENSE), modified by Chad Sharp and Paul
+    Grubbs. formal/Vendor/README.md lists every file and its changes.
 
 third_party/longfellow/licensing.json classifies every source file as
 ours, vendored, modified, derived or third-party.

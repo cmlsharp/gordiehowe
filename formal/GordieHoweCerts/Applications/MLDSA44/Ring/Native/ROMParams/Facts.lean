@@ -26,6 +26,7 @@ namespace GordieHowe.MLDSA44.Ring.Native.ROMParams
 
 open Generated.MLDSA44.Ring.Native.ROMParams.Program RealizedProgram
 open Generated.MLDSA44.Ring.Native.ROMParams.ShapeFacts
+open Generated.MLDSA44.Ring.Native.ROMParams.Names (names)
 
 
 /-- The native program the ring holds has the honest hash's facts. -/
@@ -63,15 +64,23 @@ instance : MldsaRingHonest program where
     change ∀ u ∈ embedData.V, heldInv σ embedData.V (σ.val u) = u
     decide +kernel
   member_ne := by
-    change ∀ u ∈ embedData.V, ∀ v ∈ [54, 55, 56, 57, 63], σ.val u ≠ v
+    change ∀ u ∈ embedData.V, ∀ v ∈ [(names.memberAHat : ℕ), names.memberT1, names.memberMu,
+      names.memberSelectIndex, names.signatureQ], σ.val u ≠ v
     decide +kernel
   member_nodup := by
-    change ([54, 55, 56, 57, 63] : List ℕ).Nodup
+    change ([(names.memberAHat : ℕ), names.memberT1, names.memberMu, names.memberSelectIndex,
+      names.signatureQ] : List ℕ).Nodup
     decide
   memberCells := by
     intro v hv
-    change v ∈ [54, 55, 56, 57, 63] at hv
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+    change v ∈ [(names.memberAHat : ℕ), names.memberT1, names.memberMu, names.memberSelectIndex,
+      names.signatureQ] at hv
+    simp only [Generated.MLDSA44.Ring.Native.ROMParams.Names.memberAHat_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.memberT1_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.memberMu_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.memberSelectIndex_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.signatureQ_val, List.mem_cons, List.not_mem_nil,
+      or_false] at hv
     have hc := Generated.MLDSA44.Ring.Native.ROMParams.conditions.wellFormed
     rcases hv with rfl | rfl | rfl | rfl | rfl
     · exact ⟨hc.privCellB_of_kind_priv value_member_2ea_5fhat_header.1 value_member_2ea_5fhat_kind,
@@ -87,33 +96,51 @@ instance : MldsaRingHonest program where
         valueShape_field value_signature_2eQ_header.2⟩
   privCell := fun _ hu h => privCell_held hu h
   coreV := by
-    change (69 ∈ embedData.V ∧ 119 ∈ embedData.V) ∧ ∀ p : Fin 10, (p : ℕ) ≠ 0 → ∀ t : Fin 24,
-      wordsVal p t ∈ embedData.V
+    change ((Generated.MLDSA44.Native.ROMParams.Names.names.w1Words : ℕ) ∈ embedData.V ∧
+        (Generated.MLDSA44.Native.ROMParams.Names.names.muOutWords : ℕ) ∈ embedData.V) ∧
+      ∀ p : Fin 10, (p : ℕ) ≠ 0 → ∀ t : Fin 24,
+          Generated.MLDSA44.Native.ROMParams.Names.names.wordsVal p t ∈ embedData.V
     decide +kernel
   selV := by
-    change ∀ u ∈ [556, 557, 560, 561, 562, 563, 564, 565], u ∈ embedData.V
+    change ∀ u ∈ [Generated.MLDSA44.Native.ROMParams.Names.names.selectJ,
+        Generated.MLDSA44.Native.ROMParams.Names.names.selectThresholdWords,
+        Generated.MLDSA44.Native.ROMParams.Names.names.memReadValue,
+      Generated.MLDSA44.Native.ROMParams.Names.names.memReadOrigin,
+          Generated.MLDSA44.Native.ROMParams.Names.names.memCEnc,
+          Generated.MLDSA44.Native.ROMParams.Names.names.memFinalOrigin,
+          Generated.MLDSA44.Native.ROMParams.Names.names.memUnit,
+      Generated.MLDSA44.Native.ROMParams.Names.names.memOrigin], (u : ℕ) ∈ embedData.V
     decide +kernel
   aV := by
-    change ∀ u ∈ MLDSA44.Native.AValues ++ [57, 64, 65], u ∈ embedData.V
+    change ∀ u ∈ MLDSA44.Native.AValues nat ++ [(Generated.MLDSA44.Native.ROMParams.Names.names.z :
+        ℕ), Generated.MLDSA44.Native.ROMParams.Names.names.hintOffset,
+        Generated.MLDSA44.Native.ROMParams.Names.names.hintSlack],
+      u ∈ embedData.V
     decide +kernel
   boundExprs := by
-    change ([57, 64, 65] : List ℕ).all (fun u => match (nat.value u).kind with
+    change ([(Generated.MLDSA44.Native.ROMParams.Names.names.z : ℕ),
+        Generated.MLDSA44.Native.ROMParams.Names.names.hintOffset,
+        Generated.MLDSA44.Native.ROMParams.Names.names.hintSlack] : List ℕ).all (fun u =>
+      match (nat.value u).kind with
       | .bound E => E.opsFree && E.directNodes.all (· ∈ embedData.V) && E.refs.isEmpty
       | _ => true) = true
     simp only [List.all_cons, List.all_nil, Bool.and_true,
+        Generated.MLDSA44.Native.ROMParams.Names.z_val,
+      Generated.MLDSA44.Native.ROMParams.Names.hintOffset_val,
+          Generated.MLDSA44.Native.ROMParams.Names.hintSlack_val,
       Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_z_kind,
       Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_hint_2eoffset_kind,
       Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_hint_2eslack_kind]
     decide +kernel
-  len50 := by
-    change program.exprLen (.ref 90) = 7168
-    have hk : program.expr 90 ≠ default := by
-      rw [expr_mac_2eequal_2eshape_2eright_eq]
-      decide
+  lenRight := by
+    have hk : program.expr names.macEqualRight ≠ default := by
+      rw [Generated.MLDSA44.Ring.Native.ROMParams.Names.macEqualRight_val,
+        expr_mac_2eequal_2eshape_2eright_eq]
+      decide +kernel
     rw [exprLen_ref Generated.MLDSA44.Ring.Native.ROMParams.conditions.wellFormed.refsOrdered
-        (expr_lt_of_ne_default hk),
-      expr_mac_2eequal_2eshape_2eright_eq, exprLen_reindex, idx107_eq]
-    decide
+        (expr_lt_of_ne_default hk), Generated.MLDSA44.Ring.Native.ROMParams.Names.macEqualRight_val,
+      expr_mac_2eequal_2eshape_2eright_eq, exprLen_reindex]
+    decide +kernel
   crossOperands := by
     apply crossOperandsB_of_operands
     intro p hp dx x dy y k real hb
@@ -123,17 +150,19 @@ instance : MldsaRingHonest program where
     rw [cross_predicates] at hm
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
     subst q
-    obtain ⟨r, hr⟩ := predicate_mac_2eequal_body
+    obtain ⟨r, hr⟩ := PredBody.exists_real_of_eq_cross predicate_mac_2eequal_body
     rw [hqp, hb] at hr
     cases hr
     exact ⟨rfl, rfl, rfl, rfl⟩
   bound := Generated.MLDSA44.Ring.Native.ROMParams.conditions.derivable.elim fun _ hD => hD.bound
 
 /-- The realization's predicates are no source predicates. -/
-theorem nonSource : ∀ q ∈ realizationPreds,
+theorem nonSource : ∀ q ∈ names.realizationPreds.map RealizedProgram.Id.val,
     program.inSource (program.predicate q) = false := by
   intro q hq
-  simp only [realizationPreds, List.mem_cons, List.not_mem_nil, or_false] at hq
+  simp only [Generated.MLDSA44.Ring.Native.ROMParams.Names.realizationPreds_val, List.map_cons,
+    List.map_nil, List.mem_cons,
+    List.not_mem_nil, or_false] at hq
   rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact program.inSource_of_realization predicate_mac_2eA_role.2
   · exact program.inSource_of_realization predicate_range_2enorm_2ez_2etop_role.2
@@ -148,28 +177,51 @@ theorem nonSource : ∀ q ∈ realizationPreds,
 table. -/
 theorem cell_classes : (List.range program.values.length).all (fun v =>
     !program.privCellB v || !decide (program.IsSourceValue v) ||
-      ([MldsaRandomPoint.aHat program, MldsaRandomPoint.t1 program, MldsaRingFront.muA program,
-          (TableSelect.shape program).idx, MldsaRandomPoint.q program].contains v && program.valueField v == 0 &&
+      ([(names.memberAHat : ℕ), (names.memberT1 : ℕ), (names.memberMu : ℕ),
+          (TableSelect.shape program).idx, (names.signatureQ : ℕ)].contains v &&
+            program.valueField v == 0 &&
         (program.value v).node.map (·.name) == some "GF(p^1)") ||
       (decide (MldsaRingHonest.inv program v ∈ MldsaRingEmbed.V program) &&
         (MldsaRingEmbed.σ program).val (MldsaRingHonest.inv program v) == v &&
-        ((MLDSA44.Native.AValues.contains (MldsaRingHonest.inv program v) && program.valueField v == 0 &&
+        (((MLDSA44.Native.AValues (MldsaRingEmbed.nat program)).contains (MldsaRingHonest.inv
+            program v) &&
+            program.valueField v == 0 &&
             (program.value v).node.map (·.name) == some "GF(p^1)") ||
-          (natGF16B (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
+          (natGF16B (MldsaRingEmbed.natNames (program := program))
+              (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
             (program.value v).node.map (·.name) == some "GF(2^16)") ||
-          ([556, 561].contains (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
+          (([(MldsaRingEmbed.natNames (program := program)).selectJ, (MldsaRingEmbed.natNames
+              (program := program)).memReadOrigin].map RealizedProgram.Id.val).contains
+              (MldsaRingHonest.inv program v) && program.valueField v == 1 &&
             (program.value v).node.map (·.name) == some "bit")))) = true := by
   refine cell_classes_of_rows
     Generated.MLDSA44.Ring.Native.ROMParams.SourceRoleFacts.rolesOk
-    (skip := [51, 52, 53, 59, 68, 69, 528, 529]) (val := σ.val) (inv := heldInv σ embedData.V)
+    (skip := [(names.ringTr : ℕ), names.ringKeys, names.ringMu, names.z, names.hintOffset,
+      names.hintSlack,
+      names.memberTablePowers, names.memberTableDigests]) (val := σ.val)
+        (inv := heldInv σ embedData.V)
     (held := heldB σ embedData.V) ?_ rfl (fun _ h => mem_of_heldB h) ?_
   · change Generated.MLDSA44.Ring.Native.ROMParams.SourceRoles.roles.all
-      (rowB [51, 52, 53, 59, 68, 69, 528, 529] [54, 55, 56, 57, 63] σ.val
+      (rowB Generated.MLDSA44.Native.ROMParams.Names.names.toMldsaNNames
+          Generated.MLDSA44.Native.ROMParams.Names.roleSlots
+            [(names.ringTr : ℕ), names.ringKeys, names.ringMu, names.z, names.hintOffset,
+            names.hintSlack,
+      names.memberTablePowers, names.memberTableDigests]
+          [(names.memberAHat : ℕ), names.memberT1, names.memberMu, names.memberSelectIndex,
+            names.signatureQ] σ.val
         (heldInv σ embedData.V) (heldB σ embedData.V)) = true
     rw [Generated.MLDSA44.Ring.Native.ROMParams.SourceRoles.roles_eq]
     decide +kernel
   · intro v hv
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+    simp only [Generated.MLDSA44.Ring.Native.ROMParams.Names.ringTr_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.ringKeys_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.ringMu_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.z_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.hintOffset_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.hintSlack_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.memberTablePowers_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.memberTableDigests_val,
+      List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · rw [value_ring_2etr_kind]; simp
     · rw [value_ring_2ekeys_kind]; simp
@@ -201,15 +253,26 @@ theorem role_coordinates {msgLen : ℕ} (y : RingIn msgLen) {v j : ℕ}
       program.execOf (mldsaInterpOf RealizedProgram.fq6 RealizedProgram.gf128)
         (honestVal program RealizedProgram.fq6 RealizedProgram.gf128 y) v j := by
   refine role_source_coordinates y Generated.MLDSA44.Ring.Native.ROMParams.SourceRoleFacts.rolesOk
-    (skip := [51, 52, 53, 528, 529]) (val := σ.val) (inv := heldInv σ embedData.V)
+    (skip := [(names.ringTr : ℕ), names.ringKeys, names.ringMu, names.memberTablePowers,
+      names.memberTableDigests]) (val := σ.val) (inv := heldInv σ embedData.V)
     (held := heldB σ embedData.V) ?_ rfl (fun _ h => mem_of_heldB h) ?_ hs hc hpad
   · change Generated.MLDSA44.Ring.Native.ROMParams.SourceRoles.roles.all
-      (roleRowB [51, 52, 53, 528, 529] 54 55 56 57 63 σ.val (heldInv σ embedData.V)
+      (roleRowB Generated.MLDSA44.Native.ROMParams.Names.names.toMldsaNNames
+          Generated.MLDSA44.Native.ROMParams.Names.roleSlots
+            [(names.ringTr : ℕ), names.ringKeys, names.ringMu, names.memberTablePowers,
+      names.memberTableDigests]
+          names.memberAHat names.memberT1 names.memberMu names.memberSelectIndex names.signatureQ
+            σ.val (heldInv σ embedData.V)
         (heldB σ embedData.V)) = true
     rw [Generated.MLDSA44.Ring.Native.ROMParams.SourceRoles.roles_eq]
     decide +kernel
   · intro v hv
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+    simp only [Generated.MLDSA44.Ring.Native.ROMParams.Names.ringTr_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.ringKeys_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.ringMu_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.memberTablePowers_val,
+      Generated.MLDSA44.Ring.Native.ROMParams.Names.memberTableDigests_val,
+      List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl
     · rw [value_ring_2etr_kind]; simp [Kind.isBound]
     · rw [value_ring_2ekeys_kind]; simp [Kind.isBound]

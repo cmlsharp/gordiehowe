@@ -8,8 +8,13 @@
 // and index bits (PlanRecords::TableSelection). Its certificate (Lean
 // `RealizedProgram.SelCert`, formal/GordieHoweNative/Language/Realizations/
 // SelectionCheck.lean) is that predicate and the gadget's identifiers in the
-// realized program (Lean `TableShape`), which the program check confirms
-// (`TableShape.selectB`, `selLinkB`): read here off the realized predicate
+// realized program (Lean `TableShape`: the identifiers every copy of the
+// selection shares, then `copyIds`, one `CopyIds` per copy with the copy's
+// challenge, its gamma, powers, digests and predicate), which the program
+// check confirms at every copy (`TableShape.selectB`, `selLinkB`).
+// select_row draws its table's gamma once, so a selection has one copy,
+// whose gamma is its challenge's value. The identifiers are read here off
+// the realized predicate
 //
 //   equal dom (T + mOne * F) zero,
 //
@@ -195,15 +200,18 @@ inline std::vector<std::string> table_selection_certs(
              std::to_string(l.offset) + ", " + l.psi + "⟩";
     }
     map += "]";
+    // The shared identifiers in the order of `TableShape`'s fields, then the
+    // one copy's (`CopyIds`: chal, gamma, pow, dig, pred).
     out.push_back("⟨" + std::to_string(q) + ", { dom := " + std::to_string(Q.domain) +
                   ", one := " + std::to_string(*one) + ", zero := " + std::to_string(zero) +
-                  ", mOne := " + m_one + ", gamma := " + std::to_string(*gamma) +
-                  ", chal := " + std::to_string(chal) + ", pow := " + std::to_string(*pow) +
-                  ", dig := " + std::to_string(*dig) + ", idx := " + std::to_string(*idx) +
-                  ", pred := " + std::to_string(q) + ", idxPred := " + std::to_string(idx_pred) +
-                  ", record := " + record + ", map := " + map + ", parts := " + parts +
-                  ", rows := " + std::to_string(rec.rows) + ", bits := " +
-                  std::to_string(rec.bits) + " }⟩");
+                  ", mOne := " + m_one + ", idx := " + std::to_string(*idx) +
+                  ", idxPred := " +
+                  std::to_string(idx_pred) + ", record := " + record + ", map := " + map +
+                  ", parts := " + parts + ", rows := " + std::to_string(rec.rows) +
+                  ", bits := " + std::to_string(rec.bits) + ", copyIds := [{ chal := " +
+                  std::to_string(chal) + ", gamma := " + std::to_string(*gamma) +
+                  ", pow := " + std::to_string(*pow) + ", dig := " +
+                  std::to_string(*dig) + ", pred := " + std::to_string(q) + " }] }⟩");
   }
   return out;
 }

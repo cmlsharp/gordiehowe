@@ -12,7 +12,8 @@ public import GordieHoweCerts.Applications.MLDSA44.Honest.SampleInBall
 # GordieHowe: domain `H`'s core at the honest values of an ML-DSA-44 ring input
 
 The native ML-DSA-44 ring programs hold the native ML-DSA program's domain `H` core (its
-predicates `48 … 270`: the seven Keccak-f permutations of `c̃' = H(μ ‖ w1Encode(w1))`, the two of
+predicates of the core's run `MldsaNNames.corePreds`: the seven Keccak-f permutations of `c̃' = H(μ
+‖ w1Encode(w1))`, the two of
 SampleInBall's stream `H(c̃')`, SampleInBall's selection and memory check) with `μ` committed
 (`GordieHowe.MLDSA44.Ring.Native.MldsaRingEmbed`). This file gives the honest values of that core
 at a ring input (`GordieHowe.MLDSA44.Ring.RingIn`), read at the native program's value identifiers,
@@ -37,14 +38,12 @@ signer's key).
   read at the round predicates only.
 * **SampleInBall** (`select_core`, `mem_core`): the selection and the memory check at the honest
   cells; **the decoded challenge** (`chalPair_core`) is the ring input's challenge.
-* **The core** (`hPreds_core`): every predicate `48 … 270`.
+* **The core** (`hPreds_core`): every predicate of the core's run.
 -/
 
 namespace GordieHowe.MLDSA44.Ring.Native
 
-open Generated.MLDSA44.Native.ROMParams.Program
 open GordieHowe.Bits GordieHowe.Keccak GordieHowe.KeccakTrace RealizedProgram
-open MLDSA44.Native.ROMParams
 
 set_option linter.unusedSectionVars false
 
@@ -101,7 +100,7 @@ def candNatR (k : Fin 264) : ℕ := streamR y ⟨8 + k, by omega⟩
 
 /-- **The honest low threshold bits**, flat: bit `b` of position `k` at `6 k + b`. -/
 -- spec-side
-noncomputable def lowFR (n : ℕ) : K :=
+def lowFR (n : ℕ) : K :=
   if h : n < 1584 then constBit (SelectFirstTau.honestThr 39 (candNatR y) ⟨n / 6, by omega⟩) (n % 6)
   else 0
 
@@ -117,7 +116,8 @@ end Data
 
 section Values
 
-variable {program : RealizedProgram} [MldsaHHonest program] [MldsaHShuffle program]
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaHHonest program] [MldsaHShuffle
+    program]
   [MldsaHSelHonest program] {F0 FH : FieldInterp} [HField FH] [MldsaHConsts program FH]
   (y : RingIn msgLen)
 
@@ -128,9 +128,9 @@ local notation "interp" => mldsaInterpOf F0 FH
 bits packed, the rounds' words the packed states of the honest trace; `0` elsewhere. -/
 -- spec-side
 noncomputable def hashValCore (v i : ℕ) : (interp (program.valueField v)).K :=
-  if v = 69 then castElt (a := 1) (packWord (FH := FH) (w1BitsR y) i)
-  else if v = 119 then castElt (a := 1) (packWord (FH := FH) (muBitsR y) i)
-  else match wordsOwner? v with
+  if v = N.w1Words then castElt (a := 1) (packWord (FH := FH) (w1BitsR y) i)
+  else if v = N.muOutWords then castElt (a := 1) (packWord (FH := FH) (muBitsR y) i)
+  else match N.wordsOwner? v with
     | some pt => castElt (a := 1) (stateWords HField.packing
         (iterRounds ((dataR (K := FH.K) y).states pt.1) ((pt.2 : ℕ) + 1)) i)
     | none => 0
@@ -155,43 +155,95 @@ variable (program F0 FH) in
 /-- **The honest memory trace** of SampleInBall's shuffle (`MemoryShuffle.honestWit`) on the
 input's positions and the stream's signs. -/
 -- spec-side
-noncomputable def honestMemWR :
+def honestMemWR :
     MemoryShuffle.Wit (interp 1).K (samM program F0 FH).N (samM program F0 FH).τ :=
   MemoryShuffle.honestWit (samM program F0 FH).field (samM program F0 FH).Θ (posNR program F0 FH y)
     (sgBR program F0 FH y)
 
 variable (program F0 FH) in
-/-- **The honest cells of SampleInBall's memory check**, flat per value (`560`–`565`): the read
-values, the read origins' bits, the final cells, the final origins, the units, the origins. -/
+/-- **The honest cells of SampleInBall's memory check**, flat per value (the six memory cells): the
+read values, the read origins' bits, the final cells, the final origins, the units, the origins. -/
 -- spec-side
-noncomputable def memFR (v n : ℕ) : (interp 1).K :=
-  if v = 560 then (if h : n < 39 then ((honestMemWR program F0 FH y).read ⟨n, h⟩).value else 0)
-  else if v = 561 then
+def memFR (v n : ℕ) : (interp 1).K :=
+  if v = N.memReadValue then
+    (if h : n < 39 then ((honestMemWR program F0 FH y).read ⟨n, h⟩).value else 0)
+  else if v = N.memReadOrigin then
     (if h : n < 234 then ((honestMemWR program F0 FH y).read ⟨n / 6, by change n / 6 < 39; omega⟩).origin
       ⟨n % 6, by omega⟩ else 0)
-  else if v = 562 then (if h : n < 256 then (honestMemWR program F0 FH y).cEnc ⟨n, h⟩ else 0)
-  else if v = 563 then (if h : n < 256 then (honestMemWR program F0 FH y).finalOrigin ⟨n, h⟩ else 0)
-  else if v = 564 then (if h : n < 39 then
+  else if v = N.memCEnc then (if h : n < 256 then (honestMemWR program F0 FH y).cEnc ⟨n, h⟩ else 0)
+  else if v = N.memFinalOrigin then
+    (if h : n < 256 then (honestMemWR program F0 FH y).finalOrigin ⟨n, h⟩ else 0)
+  else if v = N.memUnit then (if h : n < 39 then
       MemoryShuffle.unit (samM program F0 FH).Θ ((honestMemWR program F0 FH y).signs ⟨n, h⟩)
       else 0)
-  else if v = 565 then (if h : n < 39 then (samM program F0 FH).originOf
+  else if v = N.memOrigin then (if h : n < 39 then (samM program F0 FH).originOf
       ((honestMemWR program F0 FH y).read ⟨n, h⟩).origin else 0)
   else 0
 
+/-- **The read values' cells read the honest trace's read values.** -/
+theorem memFR_read_value (n : ℕ) :
+    memFR program F0 FH y N.memReadValue n =
+      (if h : n < 39 then ((honestMemWR program F0 FH y).read ⟨n, h⟩).value else 0) := by
+  have hne := MldsaHSelHonest.memCells_ne (program := program)
+  simp only [memFR, hne, ↓reduceIte]
+
+/-- **The read origins' cells read the honest trace's read origins' bits.** -/
+theorem memFR_read_origin (n : ℕ) :
+    memFR program F0 FH y N.memReadOrigin n =
+      (if h : n < 234 then ((honestMemWR program F0 FH y).read ⟨n / 6,
+          by change n / 6 < 39; omega⟩).origin
+        ⟨n % 6, by omega⟩ else 0) := by
+  have hne := MldsaHSelHonest.memCells_ne (program := program)
+  simp only [memFR, hne, ↓reduceIte]
+
+/-- **The final cells read the honest trace's final cells.** -/
+theorem memFR_encoded (n : ℕ) :
+    memFR program F0 FH y N.memCEnc n =
+      (if h : n < 256 then (honestMemWR program F0 FH y).cEnc ⟨n, h⟩ else 0) := by
+  have hne := MldsaHSelHonest.memCells_ne (program := program)
+  simp only [memFR, hne, ↓reduceIte]
+
+/-- **The final origins' cells read the honest trace's final origins.** -/
+theorem memFR_final_origin (n : ℕ) :
+    memFR program F0 FH y N.memFinalOrigin n =
+      (if h : n < 256 then (honestMemWR program F0 FH y).finalOrigin ⟨n, h⟩ else 0) := by
+  have hne := MldsaHSelHonest.memCells_ne (program := program)
+  simp only [memFR, hne, ↓reduceIte]
+
+/-- **The units' cells read the honest trace's units.** -/
+theorem memFR_unit (n : ℕ) :
+    memFR program F0 FH y N.memUnit n =
+      (if h : n < 39 then
+        MemoryShuffle.unit (samM program F0 FH).Θ ((honestMemWR program F0 FH y).signs ⟨n, h⟩)
+        else 0) := by
+  have hne := MldsaHSelHonest.memCells_ne (program := program)
+  simp only [memFR, hne, ↓reduceIte]
+
+/-- **The origins' cells read the honest trace's origins.** -/
+theorem memFR_origin (n : ℕ) :
+    memFR program F0 FH y N.memOrigin n =
+      (if h : n < 39 then (samM program F0 FH).originOf
+        ((honestMemWR program F0 FH y).read ⟨n, h⟩).origin else 0) := by
+  have hne := MldsaHSelHonest.memCells_ne (program := program)
+  simp only [memFR, hne, ↓reduceIte]
+
 variable (program F0 FH) in
 /-- **The honest committed values of domain `H`'s core** at a ring input: the hash's
-(`hashValCore`), the selected bytes' bits (`556`), the threshold words (`557`) and the memory
-cells (`560`–`565`); `0` elsewhere.
+(`hashValCore`), the selected bytes' bits (`selectJ`), the threshold words
+(`selectThresholdWords`) and the memory cells; `0` elsewhere.
 
 Running time: nine Keccak-f permutations (the core trace), `16` packing sums per word, one
 SHAKE256 call of `272` bytes and SampleInBall's honest memory trace (`39` steps over `256` cells).
 This running time is argued here, not proved in Lean. -/
 -- spec-side
 noncomputable def hValCore (v j : ℕ) : (interp (program.valueField v)).K :=
-  if IsHashValue v then hashValCore (program := program) (F0 := F0) (FH := FH) y v j
-  else if v = 556 then castElt (a := 1) (jFR (K := FH.K) y j)
-  else if v = 557 then castElt (a := 1) (packWord (FH := FH) (lowFR (K := FH.K) y) j)
-  else if v ∈ [560, 561, 562, 563, 564, 565] then castElt (a := 1) (memFR program F0 FH y v j)
+  if IsHashValue (program := program) v then hashValCore (program := program) (F0 := F0) (FH := FH)
+      y v j
+  else if v = N.selectJ then castElt (a := 1) (jFR (K := FH.K) y j)
+  else if v = N.selectThresholdWords then castElt (a := 1) (packWord (FH := FH) (lowFR (K := FH.K)
+      y) j)
+  else if v ∈ [(N.memReadValue : ℕ), N.memReadOrigin, N.memCEnc, N.memFinalOrigin, N.memUnit,
+      N.memOrigin] then castElt (a := 1) (memFR program F0 FH y v j)
   else 0
 
 end Values
@@ -200,14 +252,15 @@ end Values
 
 /-- **Value `v` is a committed hash value of domain `H`'s core**: `w1`'s or `μ`'s words, or the
 words of a round of permutations `1 … 9`. -/
-def coreHashB (v : ℕ) : Bool :=
-  v == 69 || v == 119 || match wordsOwner? v with
+def coreHashB {prog : RealizedProgram} (N : MldsaNNames prog) (v : ℕ) : Bool :=
+  v == (N.w1Words : ℕ) || v == (N.muOutWords : ℕ) || match N.wordsOwner? v with
     | some pt => (pt.1 : ℕ) != 0
     | none => false
 
 section Rounds
 
-variable {program : RealizedProgram} [MldsaHHonest program] {F0 FH : FieldInterp} [HField FH]
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaHHonest program] {F0 FH :
+    FieldInterp} [HField FH]
   [MldsaHConstsSelect program FH]
 
 set_option hygiene false in
@@ -216,7 +269,7 @@ local notation "interp" => mldsaInterpOf F0 FH
 /-- **The committed words of permutation `p` are the packed states of the trace `S`**: round `t`
 holds the words of its output `iterRounds (S p) (t + 1)`. -/
 def WordsAt (val : program.Valuation interp) (S : Fin 10 → State FH.K) (p : Fin 10) : Prop :=
-  ∀ t : Fin 24, ∀ i < 100, val (wordsVal p t) i =
+  ∀ t : Fin 24, ∀ i < 100, val (N.wordsVal p t) i =
     castElt (a := 1) (stateWords HField.packing (iterRounds (S p) ((t : ℕ) + 1)) i)
 
 variable {e : program.Env interp} {val : program.Valuation interp}
@@ -227,7 +280,7 @@ include hr
 /-- **Round `t`'s output reads the trace** at an environment reading permutation `p`'s words. -/
 theorem stateOf_outAt {p : Fin 10} (hS : ∀ x y, AllBool (S p x y)) (hw : WordsAt val S p)
     (t : Fin 24) :
-    stateOf (program.evalE (program.reader e) 1 (.leaf (outVal p t))) =
+    stateOf (program.evalE (program.reader e) 1 (.leaf (N.outVal p t))) =
       iterRounds (S p) ((t : ℕ) + 1) := by
   obtain ⟨hb, hpw, hfv, hfw, hsv, hsw, hn⟩ := MldsaHHonest.words_checks (program := program) p t
   funext x' y' z
@@ -238,18 +291,18 @@ theorem stateOf_outAt {p : Fin 10} (hS : ∀ x y, AllBool (S p x y)) (hw : Words
 /-- **Round `t`'s input reads the trace** at an environment reading permutation `p`'s words,
 given the permutation's input. -/
 theorem stateOf_srcAt {p : Fin 10} (hS : ∀ x y, AllBool (S p x y)) (hw : WordsAt val S p)
-    (hin : stateOf (program.evalE (program.reader e) 1 (.ref (linRef p 0 - 2))) = S p)
+    (hin : stateOf (program.evalE (program.reader e) 1 (.ref (N.roundInput p))) = S p)
     (t : Fin 24) :
-    stateOf (program.evalE (program.reader e) 1 (roundSrc p t.castSucc).expr) =
+    stateOf (program.evalE (program.reader e) 1 (N.roundSrc p t.castSucc).expr) =
       iterRounds (S p) t := by
   by_cases ht : (t : ℕ) = 0
-  · have h : roundSrc p t.castSucc = .ref (linRef p 0 - 2) := by
-      unfold roundSrc
+  · have h : N.roundSrc p t.castSucc = .ref (N.roundInput p) := by
+      unfold MldsaNNames.roundSrc
       simp [ht]
     rw [h, ht]
     exact hin
-  · have h : roundSrc p t.castSucc = .leaf (outVal p ((t : ℕ) - 1)) := by
-      unfold roundSrc
+  · have h : N.roundSrc p t.castSucc = .leaf (N.outVal p ((t : ℕ) - 1)) := by
+      unfold MldsaNNames.roundSrc
       simp only [Fin.val_castSucc, ht, ite_false]
     rw [h]
     have := stateOf_outAt hr hS hw ⟨t - 1, by omega⟩
@@ -262,26 +315,26 @@ theorem stateOf_srcAt {p : Fin 10} (hS : ∀ x y, AllBool (S p x y)) (hw : Words
 /-- **The round predicates of permutation `p` hold** at an environment reading its words, given
 its input (the converse of the frontend's `permRelation_of`). -/
 theorem round_holdsAt {p : Fin 10} (hS : ∀ x y, AllBool (S p x y)) (hw : WordsAt val S p)
-    (hin : stateOf (program.evalE (program.reader e) 1 (.ref (linRef p 0 - 2))) = S p)
+    (hin : stateOf (program.evalE (program.reader e) 1 (.ref (N.roundInput p))) = S p)
     (t : Fin 24) :
-    program.HoldsWith (program.reader e) (program.predicate (roundPred p t)).body := by
+    program.HoldsWith (program.reader e) (program.predicate (N.roundPred p t)).body := by
   obtain ⟨hb, hlin, hcol⟩ := (roundShapes (program := program)) p t
   obtain ⟨-, -, hL, hC, -⟩ := (round_facts (program := program)) p t
-  have hsize : (program.value (outVal p t)).size ≤ 1600 :=
+  have hsize : (program.value (N.outVal p t)).size ≤ 1600 :=
     (MldsaHHonest.words_checks (program := program) p t).2.2.2.2.1.le
-  have key : ∀ D, program.domainField 1 = D →
-      (∀ j < 1600, program.evalE (program.reader e) D (.leaf 10) j = 1) →
-      (∀ j < 1600, program.evalE (program.reader e) D (.leaf 12) j = 0) →
-      (∀ x' y' z', program.evalE (program.reader e) D (.leaf (rcLeaf t)) (keccakIdx x' y' z') =
+  have key : ∀ D, program.domainField N.domainH = D →
+      (∀ j < 1600, program.evalE (program.reader e) D (.leaf N.keccakOnesState) j = 1) →
+      (∀ j < 1600, program.evalE (program.reader e) D (.leaf N.keccakZerosState) j = 0) →
+      (∀ x' y' z', program.evalE (program.reader e) D (.leaf (N.rcLeaf t)) (keccakIdx x' y' z') =
         iotaVec t (x', y', z')) →
-      RoundRelation t (stateOf (program.evalE (program.reader e) D (roundSrc p t.castSucc).expr))
-        (stateOf (program.evalE (program.reader e) D (.leaf (outVal p t)))) →
-      program.HoldsWith (program.reader e) (program.predicate (roundPred p t)).body := by
+      RoundRelation t (stateOf (program.evalE (program.reader e) D (N.roundSrc p t.castSucc).expr))
+        (stateOf (program.evalE (program.reader e) D (.leaf (N.outVal p t)))) →
+      program.HoldsWith (program.reader e) (program.predicate (N.roundPred p t)).body := by
     intro D hD hones hzeros hrc hrel
     subst hD
     exact @holdsWith_of_shapes program interp MldsaHCross.refsOrdered _ _ _ _ _ t
       charP_domainH hb hlin hcol hL hC keccakMaps hsize hones hzeros hrc hrel
-  refine key 1 MldsaHCross.domainField1 (fun j hj => evalE_ones _ hj)
+  refine key 1 MldsaHCross.domainH_field (fun j hj => evalE_ones _ hj)
     (fun j hj => evalE_zeros _ hj) (evalE_rc _ t) ?_
   rw [stateOf_srcAt hr hS hw hin, stateOf_outAt hr hS hw]
   refine (roundRelation_iff (iterRounds_allBool hS _)).2 ?_
@@ -294,20 +347,20 @@ variable {D : HashData FH.K}
 /-- **Round `t`'s output reads the trace**, coordinatewise. -/
 theorem evalE_outAt (hD : D.Bool) {p : Fin 10} (hw : WordsAt val D.states p) (t : Fin 24) {j : ℕ}
     (hj : j < 1600) :
-    program.evalE (program.reader e) 1 (.leaf (outVal p t)) j =
+    program.evalE (program.reader e) 1 (.leaf (N.outVal p t)) j =
       stateBit (iterRounds (D.states p) ((t : ℕ) + 1)) j := by
   obtain ⟨hb, hpw, hfv, hfw, hsv, hsw, hn⟩ := MldsaHHonest.words_checks (program := program) p t
   exact evalE_words hr (iterRounds_allBool (D.states_bool hD p) _) hb hpw hfv hfw hsv hsw hn
     (hw t) hj
 
 omit hr in
-/-- **`c̃'`'s padded input** (`ref 66`) reads `ctIn` where `μ` and `w1` read the data's. -/
-theorem evalE_ref66_core
-    (hmu : ∀ j < 512, program.evalE (program.reader e) 1 (.leaf 120) j = D.mu j)
-    (hw1 : ∀ j < 6144, program.evalE (program.reader e) 1 (.leaf 70) j = D.w1 j)
+/-- **`c̃'`'s padded input** (`cTildeInput`) reads `ctIn` where `μ` and `w1` read the data's. -/
+theorem evalE_cTildeInput_core
+    (hmu : ∀ j < 512, program.evalE (program.reader e) 1 (.leaf N.muOut) j = D.mu j)
+    (hw1 : ∀ j < 6144, program.evalE (program.reader e) 1 (.leaf N.w1) j = D.w1 j)
     {j : ℕ} (hj : j < 7616) :
-    program.evalE (program.reader e) 1 (.ref 66) j = D.ctIn j := by
-  rw [evalE_ref66 _ hj]
+    program.evalE (program.reader e) 1 (.ref N.cTildeInput) j = D.ctIn j := by
+  rw [evalE_cTildeInput _ hj]
   unfold HashData.ctIn
   split_ifs with h1 h2
   · exact hmu j h1
@@ -318,10 +371,10 @@ theorem evalE_ref66_core
 /-- **The inputs of permutations `1 … 9` read the trace** at an environment reading the core's
 words and `μ`'s and `w1`'s bits. -/
 theorem stateOf_in_core (hD : D.Bool)
-    (hmu : ∀ j < 512, program.evalE (program.reader e) 1 (.leaf 120) j = D.mu j)
-    (hw1 : ∀ j < 6144, program.evalE (program.reader e) 1 (.leaf 70) j = D.w1 j)
+    (hmu : ∀ j < 512, program.evalE (program.reader e) 1 (.leaf N.muOut) j = D.mu j)
+    (hw1 : ∀ j < 6144, program.evalE (program.reader e) 1 (.leaf N.w1) j = D.w1 j)
     (hw : ∀ p : Fin 10, (p : ℕ) ≠ 0 → WordsAt val D.states p) (p : Fin 10) (hp : (p : ℕ) ≠ 0) :
-    stateOf (program.evalE (program.reader e) 1 (.ref (linRef p 0 - 2))) = D.states p := by
+    stateOf (program.evalE (program.reader e) 1 (.ref (N.roundInput p))) = D.states p := by
   have hpl := p.isLt
   rcases Nat.lt_or_ge (p : ℕ) 2 with h2 | h2
   · have hp1 : p = 1 := Fin.ext (by omega)
@@ -330,9 +383,9 @@ theorem stateOf_in_core (hD : D.Bool)
     simp only [show (1 : ℕ) ≠ 0 by omega, ite_false, show (1 : ℕ) ≤ 7 by omega, ite_true]
     unfold HashData.ctState
     refine stateOf_congr fun j hj => ?_
-    rw [show linRef 1 0 - 2 = 67 from rfl, evalE_ref67 _ hj]
+    rw [N.roundInput_cTilde0, evalE_cTildeAbsorbed0 _ hj]
     split_ifs with h
-    · exact evalE_ref66_core hmu hw1 (by omega)
+    · exact evalE_cTildeInput_core hmu hw1 (by omega)
     · rfl
   rcases Nat.lt_or_ge (p : ℕ) 8 with h8 | h8
   · have hs : D.states p = D.ctState ((p : ℕ) - 1) := by
@@ -345,12 +398,13 @@ theorem stateOf_in_core (hD : D.Bool)
     simp only [HashData.ctState]
     refine stateOf_congr fun j hj => ?_
     rw [evalE_blk _ h2 (by omega) hj]
-    have ho : outVal ((p : ℕ) - 1) 23 = outVal (⟨(p : ℕ) - 1, by omega⟩ : Fin 10) (23 : Fin 24) :=
+    have ho : N.outVal ((p : ℕ) - 1) 23 = N.outVal (⟨(p : ℕ) - 1, by omega⟩ : Fin 10) (23 : Fin 24)
+        :=
       rfl
     rw [ho, evalE_outAt hr hD (hw _ (by simp only; omega)) _ hj, hs']
     congr 1
     split_ifs with h
-    · rw [evalE_ref66_core hmu hw1 (by omega)]
+    · rw [evalE_cTildeInput_core hmu hw1 (by omega)]
       congr 1
       omega
     · rfl
@@ -361,9 +415,11 @@ theorem stateOf_in_core (hD : D.Bool)
     simp only [show (8 : ℕ) ≠ 0 by omega, ite_false, show ¬ (8 : ℕ) ≤ 7 by omega, ite_true,
       HashData.sbState]
     refine stateOf_congr fun j hj => ?_
-    rw [show linRef 8 0 - 2 = 410 from rfl, evalE_ref410 _ hj]
+    rw [N.roundInput_sib, evalE_sibAbsorbed _ hj]
     split_ifs with h1 h2
-    · rw [evalE_458 _ h2, show (456 : ℕ) = outVal (7 : Fin 10) (23 : Fin 24) from rfl,
+    · rw [evalE_cTildeOut _ h2, show (N.cTildeR167Value : ℕ) = N.outVal (7 : Fin 10) (23 : Fin 24)
+        from
+          MldsaHHashCore.cTildeR167Value_outVal.symm,
         evalE_outAt hr hD (hw 7 (by decide)) _ hj]
       simp only [HashData.states, show ((7 : Fin 10) : ℕ) = 7 from rfl]
       rfl
@@ -378,8 +434,9 @@ theorem stateOf_in_core (hD : D.Bool)
     rw [hst]
     funext x' y' z
     simp only [stateOf]
-    rw [show linRef 9 0 - 2 = 459 from rfl, evalE_ref459 _ (keccakIdx_lt x' y' z),
-      show (505 : ℕ) = outVal (8 : Fin 10) (23 : Fin 24) from rfl,
+    rw [N.roundInput_sibSqueeze, evalE_sibSqueezeInput _ (keccakIdx_lt x' y' z),
+      show (N.sibR23Value : ℕ) = N.outVal (8 : Fin 10) (23 : Fin 24) from
+        MldsaHHashCore.sibR23Value_outVal.symm,
       evalE_outAt hr hD (hw 8 (by decide)) _ (keccakIdx_lt x' y' z), stateBit_keccakIdx]
     simp only [HashData.states, show ((8 : Fin 10) : ℕ) = 8 from rfl]
     simp
@@ -387,11 +444,11 @@ theorem stateOf_in_core (hD : D.Bool)
 /-- **The round predicates of permutations `1 … 9` hold** at an environment reading the core's
 honest words and `μ`'s and `w1`'s bits. -/
 theorem rounds_core (hD : D.Bool)
-    (hmu : ∀ j < 512, program.evalE (program.reader e) 1 (.leaf 120) j = D.mu j)
-    (hw1 : ∀ j < 6144, program.evalE (program.reader e) 1 (.leaf 70) j = D.w1 j)
+    (hmu : ∀ j < 512, program.evalE (program.reader e) 1 (.leaf N.muOut) j = D.mu j)
+    (hw1 : ∀ j < 6144, program.evalE (program.reader e) 1 (.leaf N.w1) j = D.w1 j)
     (hw : ∀ p : Fin 10, (p : ℕ) ≠ 0 → WordsAt val D.states p) (p : Fin 10) (hp : (p : ℕ) ≠ 0)
     (t : Fin 24) :
-    program.HoldsWith (program.reader e) (program.predicate (roundPred p t)).body :=
+    program.HoldsWith (program.reader e) (program.predicate (N.roundPred p t)).body :=
   round_holdsAt hr (D.states_bool hD p) (hw p hp) (stateOf_in_core hr hD hmu hw1 hw p hp) t
 
 end Rounds
@@ -400,7 +457,8 @@ end Rounds
 
 section Outputs
 
-variable {program : RealizedProgram} [MldsaHHonest program] {F0 FH : FieldInterp} [HField FH]
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaHHonest program] {F0 FH :
+    FieldInterp} [HField FH]
   [MldsaHConstsSelect program FH]
 
 set_option hygiene false in
@@ -408,7 +466,8 @@ local notation "interp" => mldsaInterpOf F0 FH
 
 /-- **The round predicates of permutations `1 … 9` hold.** -/
 def RoundsCore (e : program.Env interp) : Prop :=
-  ∀ p : Fin 10, (p : ℕ) ≠ 0 → ∀ t : Fin 24, program.HoldsAt e (program.predicate (roundPred p t)).body
+  ∀ p : Fin 10, (p : ℕ) ≠ 0 → ∀ t : Fin 24, program.HoldsAt e (program.predicate (N.roundPred p
+      t)).body
 
 variable {e : program.Env interp} (hround : RoundsCore e)
 include hround
@@ -448,7 +507,8 @@ theorem sbOut_sound_rounds (o : Fin 272) :
       xofFin Shake256.SpongeSpec.shake256.xof
         (Shake256.inputBytes (Falcon512.HashCircuit.byteWires (cTildeBits (program.reader e)))) 272 o := by
   refine Shake256.squeezeOut_sound
-    (Falcon512.HashCircuit.byteWires_allBool fun t => leaf_bool e (kind458 (program := program)) _)
+    (Falcon512.HashCircuit.byteWires_allBool fun t => leaf_bool e (cTildeOut_kind (program :=
+        program)) _)
     (fun j h => ?_) o
   have hj : (j : ℕ) < 2 := lt_of_lt_of_eq j.isLt numBlocks_sib
   have key : ∀ m : ℕ, (hm : m < 2) →
@@ -467,7 +527,8 @@ theorem sbOut_sound_rounds (o : Fin 272) :
     · rw [if_neg (by norm_num), dif_pos ⟨by norm_num, by rw [numBlocks_sib]; norm_num⟩,
         permStates_zero]
       refine stateOf_congr fun i hi => ?_
-      rw [show linRef ⟨8 + 1, by omega⟩ 0 - 2 = 459 from rfl, evalE_ref459 e hi]
+      rw [show N.roundInput ⟨8 + 1, by omega⟩ = N.sibSqueezeInput from N.roundInput_sibSqueeze,
+        evalE_sibSqueezeInput e hi, ← MldsaHHashCore.sibR23Value_outVal]
       rfl
   obtain ⟨hin, hf⟩ := key j hj
   change Shake256.Encodes (sbFin e j) _
@@ -523,7 +584,8 @@ theorem honestWit_origin_bool {K : Type*} [Field K] [DecidableEq K] {S N τ : �
 
 section Honest
 
-variable {program : RealizedProgram} [MldsaHHonest program] [MldsaHShuffle program]
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaHHonest program] [MldsaHShuffle
+    program]
   [MldsaHSelHonest program] {F0 FH : FieldInterp} [HField FH] [MldsaHConsts program FH]
   (y : RingIn msgLen)
 
@@ -533,7 +595,7 @@ local notation "interp" => mldsaInterpOf F0 FH
 /-- **The stream's bytes are bits** (bit views). -/
 theorem sibByte_bool (e : program.Env interp) (o : Fin (264 + 8)) :
     AllBool (sibByte (program.reader e) o) := fun b => by
-  obtain ⟨-, -, -, k4, -, -, k7, -⟩ := view_kinds (program := program)
+  obtain ⟨-, -, -, k4, -, -, k7, -⟩ := MldsaHHashCore.view_kinds (program := program)
   unfold sibByte Falcon512.HashCircuit.byteWires sibBits
   dsimp only
   split_ifs
@@ -541,7 +603,8 @@ theorem sibByte_bool (e : program.Env interp) (o : Fin (264 + 8)) :
   · exact leaf_bool e k7 _
 
 variable {e : program.Env interp} {val : program.Valuation interp} (hr : program.ReadsCells 1 e val)
-  (hh : ∀ v, coreHashB v = true → val v = hashValCore (program := program) (F0 := F0) (FH := FH) y v)
+  (hh : ∀ v, coreHashB N v = true → val v = hashValCore (program := program) (F0 := F0) (FH := FH) y
+      v)
 
 set_option hygiene false in
 local notation "RD" => program.reader e
@@ -552,16 +615,16 @@ omit hr in
 /-- **The core's committed trace words are the honest data's packed trace.** -/
 theorem wordsAt_honest (p : Fin 10) (hp : (p : ℕ) ≠ 0) : WordsAt val (dataR (K := FH.K) y).states p := by
   intro t i _
-  obtain ⟨hw, -, -, h70, h120⟩ := wordsOwner_checks
-  have h1 : wordsVal p t ≠ 69 := fun h => by
+  obtain ⟨hw, -, -, h70, h120⟩ := MldsaHHonest.wordsOwner_checks (program := program)
+  have h1 : (N.wordsVal p t : ℕ) ≠ N.w1Words := fun h => by
     have := hw p t
     rw [h, h70] at this
     cases this
-  have h2 : wordsVal p t ≠ 119 := fun h => by
+  have h2 : (N.wordsVal p t : ℕ) ≠ N.muOutWords := fun h => by
     have := hw p t
     rw [h, h120] at this
     cases this
-  have hc : coreHashB (wordsVal p t) = true := by
+  have hc : coreHashB N (N.wordsVal p t) = true := by
     unfold coreHashB
     rw [hw p t]
     simp [hp]
@@ -569,24 +632,24 @@ theorem wordsAt_honest (p : Fin 10) (hp : (p : ℕ) ≠ 0) : WordsAt val (dataR 
   unfold hashValCore
   rw [if_neg h1, if_neg h2, hw p t]
 
-/-- **`μ`'s bits read the ring input's `μ`** (the bit view `120` of `μ`'s words `119`). -/
+/-- **`μ`'s bits read the ring input's `μ`** (the bit view `muOut` of `μ`'s words). -/
 theorem evalE_mu_honest {j : ℕ} (hj : j < 512) :
-    program.evalE RD 1 (.leaf 120) j = muBitsR (K := FH.K) y j := by
-  obtain ⟨hb, hw, hfv, hfw, hsv, hsw, hn, hsel, he⟩ := MldsaHHonest.view121 (program := program)
+    program.evalE RD 1 (.leaf N.muOut) j = muBitsR (K := FH.K) y j := by
+  obtain ⟨hb, hw, hfv, hfw, hsv, hsw, hn, hsel, he⟩ := MldsaHHonest.muOut_view (program := program)
   refine evalE_bitview hr (fun j => (dataR_bool (K := FH.K) y).mu j) hb hw hfv hfw (by rw [hsv])
     hsw hn hsel he (fun i _ => ?_) (by omega)
-  rw [hh 119 (by decide)]
+  rw [hh N.muOutWords (by simp [coreHashB])]
   unfold hashValCore
-  rw [if_neg (by decide), if_pos rfl]
+  rw [if_neg (MldsaHHonest.hashInputs_ne (program := program)).2.2.2.2.2, if_pos rfl]
   rfl
 
-/-- **`w1`'s bits read `w1Encode(w1)`** (the bit view `70` of `w1`'s words `69`). -/
+/-- **`w1`'s bits read `w1Encode(w1)`** (the bit view `w1` of `w1`'s words). -/
 theorem evalE_w1_honest {j : ℕ} (hj : j < 6144) :
-    program.evalE RD 1 (.leaf 70) j = w1BitsR (K := FH.K) y j := by
-  obtain ⟨hb, hw, hfv, hfw, hsv, hsw, hn, hsel, he⟩ := MldsaHHonest.view71 (program := program)
+    program.evalE RD 1 (.leaf N.w1) j = w1BitsR (K := FH.K) y j := by
+  obtain ⟨hb, hw, hfv, hfw, hsv, hsw, hn, hsel, he⟩ := MldsaHHonest.w1_view (program := program)
   refine evalE_bitview hr (fun j => (dataR_bool (K := FH.K) y).w1 j) hb hw hfv hfw (by rw [hsv])
     hsw hn hsel he (fun i _ => ?_) (by omega)
-  rw [hh 69 (by decide)]
+  rw [hh N.w1Words (by simp [coreHashB])]
   unfold hashValCore
   rw [if_pos rfl]
   rfl
@@ -610,7 +673,7 @@ theorem inputBytes_mu_honest :
       have hb8 := b.isLt
       have e1 : (8 * i + (b : ℕ)) / 8 = i := by omega
       have e2 : (8 * i + (b : ℕ)) % 8 = b := by omega
-      change program.evalE (program.reader e) 1 (.leaf 120) (8 * i + b) = _
+      change program.evalE (program.reader e) 1 (.leaf N.muOut) (8 * i + b) = _
       rw [evalE_mu_honest y hr hh (by omega)]
       unfold muBitsR
       rw [dif_pos (by omega)]
@@ -636,7 +699,7 @@ theorem inputBytes_w1_honest :
     have hb8 := b.isLt
     have e1 : (8 * i + (b : ℕ)) / 8 = i := by omega
     have e2 : (8 * i + (b : ℕ)) % 8 = b := by omega
-    change program.evalE (program.reader e) 1 (.leaf 70) (8 * i + b) = _
+    change program.evalE (program.reader e) 1 (.leaf N.w1) (8 * i + b) = _
     rw [evalE_w1_honest y hr hh (by omega)]
     unfold w1BitsR
     rw [e1, e2]
@@ -663,13 +726,13 @@ theorem natOfBits_candBits (k : Fin 264) : natOfBits (candBits RD k) = candNatR 
   exact h
 
 /-- **The selected bytes read the input's positions.** -/
-theorem jBits_honest (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K := FH.K) y n)
+theorem jBits_honest (hJ : ∀ n < 312, castElt (b := 1) (val N.selectJ n) = jFR (K := FH.K) y n)
     (t : Fin 39) (b : Fin 8) : jBits RD t b = constBit (y.positions t) b := by
   obtain ⟨-, -, -, -, -, -, -, -, -, hp7, hf7, hs7⟩ := MldsaHSelHonest.sel_cells (program := program)
   have ht := t.isLt
   have hb := b.isLt
   unfold jBits
-  rw [evalE_leaf, hr hp7 hf7 (by rw [hs7]; omega), h557 _ (by omega)]
+  rw [evalE_leaf, hr hp7 hf7 (by rw [hs7]; omega), hJ _ (by omega)]
   unfold jFR
   rw [dif_pos (by omega)]
   congr 2
@@ -677,24 +740,24 @@ theorem jBits_honest (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K 
   · omega
 
 /-- **The selected bytes are the positions as naturals.** -/
-theorem natOfBits_jBits (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K := FH.K) y n)
+theorem natOfBits_jBits (hJ : ∀ n < 312, castElt (b := 1) (val N.selectJ n) = jFR (K := FH.K) y n)
     (t : Fin 39) : natOfBits (jBits RD t) = y.positions t := by
   rw [show jBits RD t = fun b : Fin 8 => constBit (K := (interp 1).K) (y.positions t) b from
-    funext (jBits_honest y hr hh h557 t), natOfBits_constBit, Nat.mod_eq_of_lt]
+    funext (jBits_honest y hr hh hJ t), natOfBits_constBit, Nat.mod_eq_of_lt]
   have ha := MLDSA44.acceptedCandidates_le mldsa44 y.positions_eq t
   have hb : (t : ℕ) < 39 := t.isLt
   change y.positions t ≤ 256 - 39 + (t : ℕ) at ha
   change y.positions t < 256
   omega
 
-/-- **SampleInBall's selection predicates hold at the honest values**: the selected bytes the
-input's positions (`jFR`) and the threshold words the honest low threshold bits packed (`lowFR`);
-the stream is `SHAKE256(c̃)` (`sibStream_honest`), whose candidates the positions are the first
-accepted ones (`RingIn.positions_eq`). -/
-theorem select_core (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K := FH.K) y n)
-    (h558 : ∀ w < 99, castElt (b := 1) (val 557 w) = packWord (FH := FH) (lowFR (K := FH.K) y) w)
-    {q : ℕ} (hq : q ∈ [264, 265, 266]) :
-    program.HoldsWith RD (program.predicate q).body := by
+/-- **SampleInBall's selection runs at the honest values, at every challenge value** `δ`: the
+selected bytes the input's positions (`jFR`) and the threshold words the honest low threshold bits
+packed (`lowFR`); the stream is `SHAKE256(c̃)` (`sibStream_honest`), whose candidates the positions
+are the first accepted ones (`RingIn.positions_eq`). -/
+theorem selectRun_core (hJ : ∀ n < 312, castElt (b := 1) (val N.selectJ n) = jFR (K := FH.K) y n)
+    (hT : ∀ w < 99, castElt (b := 1) (val N.selectThresholdWords w) =
+      packWord (FH := FH) (lowFR (K := FH.K) y) w) (δ : (interp 1).K) :
+    SelectFirstTau.run selF 39 (candBits RD) (jBits RD) (lowThr RD) δ = true := by
   obtain ⟨hb9, hp8, hf9, hf8, hs9, hs8, hn8, hsel, he, -⟩ := MldsaHSelHonest.sel_cells (program := program)
   have hcb : ∀ k, AllBool (candBits RD k) := fun k => sibByte_bool _ _
   have hcn : (fun k => natOfBits (candBits RD k)) = candNatR y :=
@@ -710,21 +773,44 @@ theorem select_core (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K :
       · exact constBit_bool _ _
       · exact Or.inl rfl
     rw [evalE_bitview hr hbool hb9 hp8 hf9 hf8 (by rw [hs9]) hs8 hn8 hsel he
-      (fun w hw => by rw [← castElt_castElt_of_eq (I := interp) hf8 (val 557 w)]; exact congrArg _ (h558 w hw)) (by omega)]
+      (fun w hw => by
+        rw [← castElt_castElt_of_eq (I := interp) hf8 (val N.selectThresholdWords w)]
+        exact congrArg _ (hT w hw)) (by omega)]
     unfold lowFR SelectFirstTau.honestLow
     rw [dif_pos (by omega), hcn]
     congr 2
     · exact Fin.ext (show (6 * (k : ℕ) + b) / 6 = k by omega)
     · omega
-  have hrun : SelectFirstTau.run selF 39 (candBits RD) (jBits RD) (lowThr RD) (selDelta RD) = true := by
-    rw [hlow]
-    refine SelectFirstTau.complete selF (by norm_num) (by decide) hcb
-      (fun t b => by rw [jBits_honest y hr hh h557]; exact constBit_bool _ _) ?_ _
-    rw [hcn, funext (natOfBits_jBits y hr hh h557)]
-    have h := y.positions_eq
-    rw [SelectFirstTau.acceptedCandidates_eq] at h
-    exact h
-  exact select_holds_of_run _ hrun hq
+  rw [hlow]
+  refine SelectFirstTau.complete selF (by norm_num) (by decide) hcb
+    (fun t b => by rw [jBits_honest y hr hh hJ]; exact constBit_bool _ _) ?_ δ
+  rw [hcn, funext (natOfBits_jBits y hr hh hJ)]
+  have h := y.positions_eq
+  rw [SelectFirstTau.acceptedCandidates_eq] at h
+  exact h
+
+/-- **SampleInBall's selection predicates hold at the honest values** (`selectRun_core` at the
+selection's challenge). -/
+theorem select_core (hJ : ∀ n < 312, castElt (b := 1) (val N.selectJ n) = jFR (K := FH.K) y n)
+    (hT : ∀ w < 99, castElt (b := 1) (val N.selectThresholdWords w) =
+      packWord (FH := FH) (lowFR (K := FH.K) y) w)
+    {q : PredId} (hq : q ∈ [N.selectStart, N.selectStep, N.selectRoute]) :
+    program.HoldsWith RD (program.predicate q).body :=
+  select_holds_of_run _ (selectRun_core y hr hh hJ hT _) hq
+
+/-- **The selected positions' fingerprint check passes at the honest values at every challenge
+value** `δ` (`selectRun_core`). -/
+theorem selectFingerprint_core
+    (hJ : ∀ n < 312, castElt (b := 1) (val N.selectJ n) = jFR (K := FH.K) y n)
+    (hT : ∀ w < 99, castElt (b := 1) (val N.selectThresholdWords w) =
+      packWord (FH := FH) (lowFR (K := FH.K) y) w) (δ : (interp 1).K) :
+    SelectFirstTau.fingerprintOk selF 39 (candBits RD) (jBits RD) (thrBits RD) δ = true := by
+  have h := selectRun_core y hr hh hJ hT δ
+  have hthr : (fun k => SelectFirstTau.decode 39 (lowThr RD k)) = thrBits RD :=
+    funext fun k => (thrBits_eq _ k).symm
+  unfold SelectFirstTau.run at h
+  simp only [hthr, Bool.and_eq_true] at h
+  exact h.1.2
 
 /-- **The signs are the ring input's stream's sign bits.** -/
 theorem signs_honest (t : Fin (samM program F0 FH).τ) :
@@ -753,15 +839,16 @@ theorem signs_honest (t : Fin (samM program F0 FH).τ) :
 
 -- Depth 1024 needed (fails at 512): unfolding the field interpretation `interp 1`.
 set_option maxRecDepth 1024 in
-/-- **SampleInBall's memory check predicates hold at the honest values**: the selected bytes, and
-the memory cells the honest trace's (`memFR`). -/
-theorem mem_core (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K := FH.K) y n)
-    (hm : ∀ v, v ∈ [560, 561, 562, 563, 564, 565] → ∀ n < (program.value v).size,
-      castElt (b := 1) (val v n) = memFR program F0 FH y v n)
-    {q : ℕ} (hq : q ∈ [267, 268, 269, 270]) :
-    program.HoldsWith RD (program.predicate q).body := by
+/-- **SampleInBall's lowered memory cells are the honest trace's, which shuffles honestly**, at
+the honest values: the selected bytes, and the memory cells the honest trace's (`memFR`). -/
+theorem memLowered_core (hJ : ∀ n < 312, castElt (b := 1) (val N.selectJ n) = jFR (K := FH.K) y n)
+    (hm : ∀ v, v ∈ [(N.memReadValue : ℕ), N.memReadOrigin, N.memCEnc, N.memFinalOrigin, N.memUnit,
+      N.memOrigin] → ∀ n < (program.value v).size,
+      castElt (b := 1) (val v n) = memFR program F0 FH y v n) :
+    samLowered e = (samM program F0 FH).honestCells e ∧ (samM program F0 FH).HonestShuffles e := by
   obtain ⟨hcell, h1, h2, h3, h4, h5, h6⟩ := MldsaHSelHonest.mem_cells (program := program)
-  have rd : ∀ v, v ∈ [560, 561, 562, 563, 564, 565] → ∀ n < (program.value v).size,
+  have rd : ∀ v, v ∈ [(N.memReadValue : ℕ), N.memReadOrigin, N.memCEnc, N.memFinalOrigin, N.memUnit,
+      N.memOrigin] → ∀ n < (program.value v).size,
       program.evalE RD 1 (.leaf v) n = memFR program F0 FH y v n := fun v hv n hn => by
     rw [evalE_leaf, hr (hcell v hv).1 (hcell v hv).2 hn]
     exact hm v hv n hn
@@ -775,7 +862,7 @@ theorem mem_core (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K := F
   have hP : (fun t => natOfBits ((samM program F0 FH).positions e t)) = posNR program F0 FH y := by
     funext t
     rw [samM_positions]
-    exact natOfBits_jBits y hr hh h557 (Fin.cast (samM_τR program F0 FH) t)
+    exact natOfBits_jBits y hr hh hJ (Fin.cast (samM_τR program F0 FH) t)
   have hTr : (samM program F0 FH).honestTrace e = honestMemWR program F0 FH y := by
     unfold SampleInBall.honestTrace honestMemWR SampleInBall.signBools
     rw [hP, hB]
@@ -785,45 +872,31 @@ theorem mem_core (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K := F
     refine ⟨rfl, funext fun t => ?_, funext fun t => funext fun b => ?_, funext fun k => ?_,
       funext fun k => ?_, funext fun t => ?_, funext fun t => ?_⟩
     · have ht : (t : ℕ) < 39 := t.isLt
-      rw [rd 560 (by simp) t (by rw [h1]; exact ht)]
-      unfold memFR
-      rw [if_pos rfl, dif_pos ht]
+      rw [rd N.memReadValue (by simp) t (by rw [h1]; exact ht), memFR_read_value, dif_pos ht]
     · have ht : (t : ℕ) < 39 := t.isLt
       have hb : (b : ℕ) < 6 := b.isLt
-      rw [rd 561 (by simp) _ (by rw [h2]; omega)]
-      unfold memFR
-      rw [if_neg (by decide), if_pos rfl, dif_pos (by omega)]
+      rw [rd N.memReadOrigin (by simp) _ (by rw [h2]; omega), memFR_read_origin, dif_pos (by omega)]
       have e1 : (⟨(6 * (t : ℕ) + b) / 6, by change _ < 39; omega⟩ : Fin (samM program F0 FH).τ) = t :=
         Fin.ext (by simp only; omega)
       have e2 : (⟨(6 * (t : ℕ) + b) % 6, by omega⟩ : Fin 6) = b := Fin.ext (by simp only; omega)
       rw [e1, e2]
     · have hk : (k : ℕ) < 256 := k.isLt
-      rw [rd 562 (by simp) k (by rw [h3]; exact hk)]
-      unfold memFR
-      rw [if_neg (by decide), if_neg (by decide), if_pos rfl, dif_pos hk]
+      rw [rd N.memCEnc (by simp) k (by rw [h3]; exact hk), memFR_encoded, dif_pos hk]
     · have hk : (k : ℕ) < 256 := k.isLt
-      rw [rd 563 (by simp) k (by rw [h4]; exact hk)]
-      unfold memFR
-      rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_pos rfl, dif_pos hk]
+      rw [rd N.memFinalOrigin (by simp) k (by rw [h4]; exact hk), memFR_final_origin, dif_pos hk]
     · have ht : (t : ℕ) < 39 := t.isLt
-      rw [rd 564 (by simp) t (by rw [h5]; exact ht)]
-      unfold memFR
-      rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_neg (by decide), if_pos rfl,
-        dif_pos ht]
+      rw [rd N.memUnit (by simp) t (by rw [h5]; exact ht), memFR_unit, dif_pos ht]
       change _ = MemoryShuffle.unit _ ((samM program F0 FH).signs e t)
       rw [hsg t]
       rfl
     · have ht : (t : ℕ) < 39 := t.isLt
-      rw [rd 565 (by simp) t (by rw [h6]; exact ht)]
-      unfold memFR
-      rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_neg (by decide),
-        if_neg (by decide), if_pos rfl, dif_pos ht]
+      rw [rd N.memOrigin (by simp) t (by rw [h6]; exact ht), memFR_origin, dif_pos ht]
   have hpz : SampleInBall.Positioned 256 ((samM program F0 FH).positions e)
       ((samM program F0 FH).signs e) := by
     refine ⟨fun t b => ?_, fun t => ?_, fun t => ?_⟩
-    · rw [samM_positions, jBits_honest y hr hh h557 t b]
+    · rw [samM_positions, jBits_honest y hr hh hJ t b]
       exact constBit_bool _ _
-    · rw [samM_positions, natOfBits_jBits y hr hh h557 t]
+    · rw [samM_positions, natOfBits_jBits y hr hh hJ t]
       exact hlt t
     · rw [hsg t]
       cases sgBR program F0 FH y t
@@ -835,22 +908,41 @@ theorem mem_core (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K := F
     rw [samLowered_base] at hd
     have hk : (k : ℕ) < 256 := k.isLt
     have hce : (samLowered e).cEnc k = (honestMemWR program F0 FH y).cEnc k := by
-      rw [samLowered_cEnc, rd 562 (by simp) k (by rw [h3]; exact hk)]
-      unfold memFR
-      rw [if_neg (by decide), if_neg (by decide), if_pos rfl, dif_pos hk]
+      rw [samLowered_cEnc, rd N.memCEnc (by simp) k (by rw [h3]; exact hk), memFR_encoded, dif_pos
+          hk]
     have hsh : (samM program F0 FH).shuffle e =
         MemoryShuffle.shuffle _ _ (posNR program F0 FH y) (sgBR program F0 FH y) := by
       unfold SampleInBall.shuffle SampleInBall.shuffleOf
       rw [hP, hB]
     rw [hd, hce, honestMemWR, honestWit_cEnc, hsh]
-  refine mem_holds_of_checks (program := program) (F0 := F0) (FH := FH) e ?_ (fun t ht b hb => ?_) hq
-  · rw [hL]
-    exact SampleInBall.checks_honestCells _ hS _
-  · rw [rd 561 (by simp) _ (by rw [h2]; omega)]
-    unfold memFR
-    rw [if_neg (by decide), if_pos rfl, dif_pos (by omega)]
-    unfold honestMemWR
-    exact honestWit_origin_bool _ _ _ _ _ _
+  exact ⟨hL, hS⟩
+
+/-- **SampleInBall's memory check passes at the honest values at every challenge value** `δ`
+(`memLowered_core`, `SampleInBall.checks_honestCells`). -/
+theorem memChecks_core (hJ : ∀ n < 312, castElt (b := 1) (val N.selectJ n) = jFR (K := FH.K) y n)
+    (hm : ∀ v, v ∈ [(N.memReadValue : ℕ), N.memReadOrigin, N.memCEnc, N.memFinalOrigin, N.memUnit,
+      N.memOrigin] → ∀ n < (program.value v).size,
+      castElt (b := 1) (val v n) = memFR program F0 FH y v n)
+    (δ : (interp 1).K) : (samM program F0 FH).Checks (samLowered e) δ := by
+  obtain ⟨hL, hS⟩ := memLowered_core y hr hh hJ hm
+  rw [hL]
+  exact SampleInBall.checks_honestCells _ hS δ
+
+/-- **SampleInBall's memory check predicates hold at the honest values** (`memChecks_core` at the
+memory check's challenge; the read origins are bits). -/
+theorem mem_core (hJ : ∀ n < 312, castElt (b := 1) (val N.selectJ n) = jFR (K := FH.K) y n)
+    (hm : ∀ v, v ∈ [(N.memReadValue : ℕ), N.memReadOrigin, N.memCEnc, N.memFinalOrigin, N.memUnit,
+      N.memOrigin] → ∀ n < (program.value v).size,
+      castElt (b := 1) (val v n) = memFR program F0 FH y v n)
+    {q : PredId} (hq : q ∈ [N.memUnitPred, N.memOriginPred, N.memPermutation, N.memFresh]) :
+    program.HoldsWith RD (program.predicate q).body := by
+  obtain ⟨hcell, -, h2, -, -, -, -⟩ := MldsaHSelHonest.mem_cells (program := program)
+  refine mem_holds_of_checks (program := program) (F0 := F0) (FH := FH) e
+    (memChecks_core y hr hh hJ hm _) (fun t ht b hb => ?_) hq
+  rw [evalE_leaf, hr (hcell _ (by simp)).1 (hcell _ (by simp)).2 (by rw [h2]; omega),
+    hm _ (by simp) _ (by rw [h2]; omega), memFR_read_origin, dif_pos (by omega)]
+  unfold honestMemWR
+  exact honestWit_origin_bool _ _ _ _ _ _
 
 end Honest
 
@@ -858,9 +950,10 @@ end Honest
 
 section Core
 
-variable {program : RealizedProgram} [MldsaHHonest program] [MldsaHShuffle program]
-  [MldsaHSelHonest program] {F0 FH : FieldInterp} [HField FH] [MldsaHConsts program FH]
-  [MldsaHNativeData FH] (y : RingIn msgLen)
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaHHonest program] [MldsaHShuffle
+    program]
+  [MldsaHSelHonest program] [MldsaNNamesFacts program] {F0 FH : FieldInterp} [HField FH]
+  [MldsaHConsts program FH] [MldsaHNativeData FH] (y : RingIn msgLen)
 
 set_option hygiene false in
 local notation "interp" => mldsaInterpOf F0 FH
@@ -874,10 +967,13 @@ theorem honestMemWR_cEnc (k : ℕ) (hk : k < 256) :
   rfl
 
 variable {e : program.Env interp} {val : program.Valuation interp} (hr : program.ReadsCells 1 e val)
-  (hh : ∀ v, coreHashB v = true → val v = hashValCore (program := program) (F0 := F0) (FH := FH) y v)
-  (h557 : ∀ n < 312, castElt (b := 1) (val 556 n) = jFR (K := FH.K) y n)
-  (h558 : ∀ w < 99, castElt (b := 1) (val 557 w) = packWord (FH := FH) (lowFR (K := FH.K) y) w)
-  (hm : ∀ v, v ∈ [560, 561, 562, 563, 564, 565] → ∀ n < (program.value v).size,
+  (hh : ∀ v, coreHashB N v = true → val v = hashValCore (program := program) (F0 := F0) (FH := FH) y
+      v)
+  (hJ : ∀ n < 312, castElt (b := 1) (val N.selectJ n) = jFR (K := FH.K) y n)
+  (hT : ∀ w < 99, castElt (b := 1) (val N.selectThresholdWords w) =
+      packWord (FH := FH) (lowFR (K := FH.K) y) w)
+  (hm : ∀ v, v ∈ [(N.memReadValue : ℕ), N.memReadOrigin, N.memCEnc, N.memFinalOrigin, N.memUnit,
+      N.memOrigin] → ∀ n < (program.value v).size,
     castElt (b := 1) (val v n) = memFR program F0 FH y v n)
 
 set_option hygiene false in
@@ -888,30 +984,47 @@ include hr hm in
 theorem chalPair_core (k : Fin 256) :
     chalPair RD k = HashCircuit.ternaryBits (K := (interp 1).K) (y.c (Fin.cast cdeg k)) := by
   obtain ⟨hcell, -, -, h3, -⟩ := MldsaHSelHonest.mem_cells (program := program)
-  rw [chalPair_eq, evalE_leaf, hr (hcell 562 (by simp)).1 (hcell 562 (by simp)).2
-    (by rw [h3]; exact k.isLt), hm 562 (by simp) k (by rw [h3]; exact k.isLt)]
-  unfold memFR
-  rw [if_neg (by decide), if_neg (by decide), if_pos rfl, dif_pos k.isLt, honestMemWR_cEnc]
+  have hc : (N.memCEnc : ℕ) ∈ [(N.memReadValue : ℕ), N.memReadOrigin, N.memCEnc, N.memFinalOrigin,
+      N.memUnit, N.memOrigin] := by simp
+  rw [chalPair_eq, evalE_leaf, hr (hcell _ hc).1 (hcell _ hc).2 (by rw [h3]; exact k.isLt),
+    hm _ hc k (by rw [h3]; exact k.isLt), memFR_encoded, dif_pos k.isLt, honestMemWR_cEnc]
   exact MemoryShuffle.decodeTernary_encode _ _ (c_ternaryR y _)
 
-include hr hh h557 h558 hm in
-/-- **Domain `H`'s core holds at the honest values**: the predicates `48 … 270` (the rounds of
-`c̃'` and of the stream, SampleInBall's selection and memory check). -/
-theorem hPreds_core {q : ℕ} (h48 : corePredLo ≤ q) (h270 : q ≤ hPredHi) :
+include hr hh hJ hT hm in
+/-- **Domain `H`'s core holds at the honest values**: the predicates of the core's run
+(`MldsaNNames.corePreds`: the rounds of `c̃'` and of the stream, SampleInBall's selection and memory
+check). -/
+theorem hPreds_core {q : ℕ} (h1 : (N.corePreds.lo : ℕ) ≤ q) (h2 : q ≤ N.corePreds.hi) :
     program.HoldsWith RD (program.predicate q).body := by
-  unfold corePredLo at h48
-  unfold hPredHi at h270
-  by_cases h : q < 264
-  · have := rounds_honest y hr hh ⟨(q - 48) / 24 + 1, by omega⟩ (by simp) ⟨(q - 48) % 24, by omega⟩
-    have hq : roundPred ⟨(q - 48) / 24 + 1, by omega⟩ ⟨(q - 48) % 24, by omega⟩ = q := by
-      unfold roundPred
-      simp only [show (q - 48) / 24 + 1 ≠ 0 by omega, if_false]
-      omega
-    rw [hq] at this
-    exact this
-  by_cases hs : q < 267
-  · exact select_core y hr hh h557 h558 (by simp only [List.mem_cons, List.not_mem_nil, or_false]; omega)
-  · exact mem_core y hr hh h557 hm (by simp only [List.mem_cons, List.not_mem_nil, or_false]; omega)
+  obtain ⟨hl, hu⟩ := MldsaNNamesFacts.hPreds_of_core h1 h2
+  have hlo := MldsaNNamesFacts.corePreds_lo (program := program)
+  have hq : q ∈ N.hPreds.toList := RealizedProgram.IdRange.mem_toList.2 ⟨hl, hu⟩
+  rw [MldsaHSelHonest.hPreds_toList] at hq
+  simp only [List.mem_append, List.mem_map, List.mem_flatMap, List.mem_finRange, true_and] at hq
+  rcases hq with ((⟨t, rfl⟩ | ⟨a, ha, rfl⟩) | ⟨p, t, rfl⟩) | ⟨a, ha, rfl⟩
+  · have := roundPred_mu (program := program) t
+    omega
+  · have := MldsaHHashMu.muPadPreds_mu (program := program) a ha
+    omega
+  · exact rounds_honest y hr hh p.succ (by simp) t
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact select_core y hr hh hJ hT (by simp)
+    · exact select_core y hr hh hJ hT (by simp)
+    · exact select_core y hr hh hJ hT (by simp)
+    · exact mem_core y hr hh hJ hm (by simp)
+    · exact mem_core y hr hh hJ hm (by simp)
+    · exact mem_core y hr hh hJ hm (by simp)
+    · exact mem_core y hr hh hJ hm (by simp)
+
+include hr hh hJ hT hm in
+/-- **The second SampleInBall draw's predicates hold at the honest values** (`MldsaHCopies`): a
+route by `selectFingerprint_core`, a memory check by `memChecks_core`, each at its copy's value. -/
+theorem copies_core [MldsaHCopies program] {q : PredId} (hq : q ∈ N.secondDrawPreds) :
+    program.HoldsWith RD (program.predicate q).body := by
+  rcases MldsaHCopies.copy_body q hq with ⟨v, hb⟩ | ⟨v, hb⟩
+  · exact selectRoute_of e hb (selectFingerprint_core y hr hh hJ hT _)
+  · exact memPermutation_of e hb (memChecks_core y hr hh hJ hm _).perm
 
 end Core
 

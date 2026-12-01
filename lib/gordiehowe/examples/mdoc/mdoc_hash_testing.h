@@ -181,6 +181,8 @@ struct HashStatement {
   F<std::array<uint8_t, 32>> want_e;
   F<std::array<uint8_t, 32>> want_dpkx;
   F<std::array<uint8_t, 32>> want_dpky;
+  // The document type and the namespace (empty in v7's relation).
+  examples::mdoc::MdocContext<F> ctx;
 };
 // The test system's witness: domain H's members.
 template <template <class> class F>
@@ -195,12 +197,15 @@ struct HashWitness {
 
 // Domain H's relation in domain H of profile P, and the stand-in for
 // domain A: the crossing values equal the statement's expected ones.
-inline void hash_relation(Sys &cs, const HashStatement<In> &st,
-                          const HashWitness<In> &w,
-                          const Profile &p) {
+// WALK_STEPS: the walk's steps (mdoc_hash.h's MdocChecks). Returns domain
+// H's values.
+inline auto hash_relation(Sys &cs, const HashStatement<In> &st,
+                          const HashWitness<In> &w, const Profile &p,
+                          size_t walk_steps) {
   auto &H = cs.domain(p, "H");
   const auto in = examples::mdoc::mdoc_hash_inputs(H, st);
-  const auto hashed = examples::mdoc::mdoc_hash_domain(cs, H, in, w);
+  const auto ctx = examples::mdoc::mdoc_context_inputs(H, st, walk_steps);
+  const auto hashed = examples::mdoc::mdoc_hash_domain(cs, H, in, w, ctx);
   const auto want_e = st.want_e.bits(H).flat();
   const auto want_dpkx = st.want_dpkx.bits(H).flat();
   const auto want_dpky = st.want_dpky.bits(H).flat();
@@ -208,42 +213,59 @@ inline void hash_relation(Sys &cs, const HashStatement<In> &st,
   const Expr<HF, Bit> want = want_e;
   assert_equal(got.concat(hashed.dpkx).concat(hashed.dpky),
                want.concat(want_dpkx).concat(want_dpky), "crossing");
+  return hashed;
 }
 
 // The relation for N_ATTR attributes, with the assignments of host values
 // for the tests and benchmarks that drive the prover directly.
 struct MdocHashSystem {
+  // The walk's cells, when the relation has one (mdoc_digest_walk.h).
+  std::optional<examples::mdoc::digest_walk::Walk<HF>> walk;
   Relation<HashStatement<Value>, HashWitness<Value>> rel;
   Sys &cs;
 
-  MdocHashSystem(const Profile &p, size_t n_attr)
+  // CHECKS: the context's checks (none is v7's relation).
+  examples::mdoc::MdocChecks checks;
+  MdocHashSystem(const Profile &p, size_t n_attr,
+                 const examples::mdoc::MdocChecks &checks = {})
       : rel(compile<HashStatement, HashWitness>(
             CompileProfile{},
-            [&p](Sys &cs, HashStatement<In> st, HashWitness<In> w) {
-              hash_relation(cs, st, w, p);
+            [this, &p, &checks](Sys &cs, HashStatement<In> st,
+                                HashWitness<In> w) {
+              walk = hash_relation(cs, st, w, p, checks.walk_steps).walk;
             },
-            "gh-mdoc-hash", shape_statement(n_attr), shape_witness(n_attr))),
-        cs(rel.typed<Sys>().system()) {}
+            "gh-mdoc-hash", shape_statement(n_attr, checks),
+            shape_witness(n_attr, checks))),
+        cs(rel.typed<Sys>().system()),
+        checks(checks) {}
 
-  static HashStatement<Value> shape_statement(size_t n_attr) {
+  static HashStatement<Value> shape_statement(
+      size_t n_attr, const examples::mdoc::MdocChecks &checks) {
     HashStatement<Value> st{};
     examples::mdoc::shape_hash_statement(st, n_attr);
+    examples::mdoc::shape_context(st, checks);
     return st;
   }
-  static HashWitness<Value> shape_witness(size_t n_attr) {
+  static HashWitness<Value> shape_witness(
+      size_t n_attr, const examples::mdoc::MdocChecks &checks) {
     HashWitness<Value> w{};
-    examples::mdoc::shape_hash_witness(w, n_attr);
+    examples::mdoc::shape_hash_witness(w, n_attr, checks.windows());
     return w;
   }
   const Sys::Compiled &compiled() const { return rel.typed<Sys>().compiled(); }
+  // DOC_TYPE and NAME_SPACE: the context's texts, read when the relation
+  // checks them.
   Assignment statement(const Case &c, const Witness &w,
-                       const uint8_t *now = nullptr) const {
+                       const uint8_t *now = nullptr,
+                       const std::vector<uint8_t> &doc_type = {},
+                       const std::vector<uint8_t> &name_space = {}) const {
     const uint8_t *nw = now != nullptr ? now : mdoc_tests[c.doc].now;
     std::vector<examples::mdoc::MdocAttributeStatement> attrs;
     for (const auto &a : c.attrs) attrs.push_back(statement_of(a));
     HashStatement<Value> st{};
     examples::mdoc::set_hash_statement(
         st, std::vector<uint8_t>(nw, nw + examples::mdoc::kDateBytes), attrs);
+    examples::mdoc::set_context(st, checks, doc_type, name_space);
     check(w.e.size() == 32 && w.dpkx.size() == 32 && w.dpky.size() == 32,
           "MdocHashSystem: the crossing values");
     std::copy(w.e.begin(), w.e.end(), st.want_e.begin());

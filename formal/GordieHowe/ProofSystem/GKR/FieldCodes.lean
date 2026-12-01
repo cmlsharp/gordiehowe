@@ -387,7 +387,7 @@ theorem BinCode.hom (B : BinCode) {f : (ZMod 2)[X]} (R : Rep B.E f) (hk : B.E.n 
 
 /-- **The facts of a representation with wider digits**: the same tap polynomial and degree, digits
 of `E'.k ≥ E.k` bits, the tap natural and mask at the new width. -/
-noncomputable def Rep.widen {E : Exec} {f : (ZMod 2)[X]} (R : Rep E f) (E' : Exec) (hn : E'.n = E.n)
+def Rep.widen {E : Exec} {f : (ZMod 2)[X]} (R : Rep E f) (E' : Exec) (hn : E'.n = E.n)
     (hk : E.k ≤ E'.k) (htap : E'.tapN = R.tap.eval (2 ^ E'.k))
     (hmask : E'.mask = Nat.ones E'.k E'.n) : Rep E' f where
   tap := R.tap

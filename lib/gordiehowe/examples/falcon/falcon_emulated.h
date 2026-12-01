@@ -28,6 +28,7 @@
 #include "gordiehowe/core.h"
 #include "gordiehowe/examples/falcon/falcon_emulated_witness.h"
 #include "gordiehowe/examples/falcon/falcon_hash.h"
+#include "gordiehowe/examples/falcon/falcon_names.h"
 #include "gordiehowe/examples/falcon/falcon_params.h"
 #include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/ops/operators.h"
@@ -273,6 +274,8 @@ inline void emulated_shape_inputs(const Scope &cs) {
   role("norm.squares", SourceRole::kAWitness, 6);
   cs.source_role("statement.hhat", SourceRole::kStmtMember, 0);
   cs.source_role("key.coefficients", SourceRole::kStmtMember, 1);
+  // The naming schema (falcon_names.h).
+  inputs.naming = examples::falcon::falcon_emulated_names();
   cs.shape_inputs(inputs);
 }
 
@@ -282,9 +285,12 @@ void falcon_emulated_relation(typename Env<P>::Sys &cs, const Env<P> &env,
                               FalconWitness<S, In> w, size_t max_bytes) {
   using AF = typename Env<P>::AF;
   const auto hash = examples::falcon::falcon_hash_domain<S>(
-      cs, domain_profile<P>(env.hf, env.rsh), w.nonce, w.message,
-      w.msg_length, max_bytes);
-  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory()), "A");
+      cs,
+      domain_profile<P>(env.hf, env.rsh, P::kFormat.lattice_emulated.hash),
+      w.nonce, w.message, w.msg_length, max_bytes);
+  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory(),
+                                        P::kFormat.lattice_emulated.odd),
+                      "A");
   const auto key = falcon_key(A, st.hhat);
   const auto h =
       decode_key<S, std::decay_t<decltype(A)>, AF>(cs.scope("key"), A, key);
@@ -296,7 +302,8 @@ void falcon_emulated_relation(typename Env<P>::Sys &cs, const Env<P> &env,
   assert_encoding_budget<S>(cs.scope("encoding"), A, mag.mag2);
   assert_norm<S>(cs.scope("norm"), A, mag.mag1, mag.mag2);
   if constexpr (S::kN == 512) {
-    if (max_bytes == 32) emulated_shape_inputs(cs);
+    if (max_bytes == 32)
+      emulated_shape_inputs(cs);
   }
 }
 

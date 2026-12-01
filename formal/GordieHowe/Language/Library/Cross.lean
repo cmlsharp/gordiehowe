@@ -41,12 +41,12 @@ structure CrossLeaves where
 
 /-- **A cross-field `equal` of two leaves, of width `1`**, read off a predicate body. -/
 def PredBody.crossLeaves? : PredBody → Option CrossLeaves
-  | .cross dx (.leaf x) dy (.leaf y) k _ => if k.width = 1 then some ⟨dx, x, dy, y⟩ else none
+  | .cross ⟨dx, (.leaf x), dy, (.leaf y), k, _⟩ => if k.width = 1 then some ⟨dx, x, dy, y⟩ else none
   | _ => none
 
 /-- **The body of a matched cross-field `equal`.** -/
 theorem PredBody.eq_of_crossLeaves? {b : PredBody} {s : CrossLeaves} (h : b.crossLeaves? = some s) :
-    ∃ real, b = .cross s.dx (.leaf s.x) s.dy (.leaf s.y) {} real := by
+    ∃ real, b = .cross ⟨s.dx, (.leaf s.x), s.dy, (.leaf s.y), { width := 1 }, real⟩ := by
   unfold crossLeaves? at h
   split at h
   · rename_i dx x dy y k real

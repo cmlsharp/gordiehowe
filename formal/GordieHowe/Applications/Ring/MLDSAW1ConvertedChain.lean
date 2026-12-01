@@ -106,7 +106,7 @@ theorem sum_inv_card_mul_commitPointMax :
 variable (prims O M βmin tol enc k D bmsg PS adm) in
 /-- **The adversary against the fresh scheme**: an adversary of BKM06 Definition 7 against the
 hedged scheme, its requests and responses relabelled (`GameAdversary.relabel`). -/
-noncomputable abbrev w1FreshAdv {t : ℕ}
+abbrev w1FreshAdv {t : ℕ}
     (A : InsiderAdversary (Sh) n (OracleView.queriesOnly X Y) t) :
     InsiderAdversary (Sf) n (OracleView.queriesOnly X Y) t :=
   GameAdversary.relabel (unfReqEquiv (sideHopNone prims O M βmin tol enc k D bmsg PS adm) n)

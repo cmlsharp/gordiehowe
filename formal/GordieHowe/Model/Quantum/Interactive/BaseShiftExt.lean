@@ -485,7 +485,7 @@ section Writes
 variable (d₂ : Req₂) (D : A.BaseW Y₁) (ω : Bits m → Y₁)
 
 /-- The composition's registers with the adversary's workspace replaced by `x`. -/
-noncomputable def setWorkC (c : (bridgeCompose A C₁ F).V) (x : A.W) : (bridgeCompose A C₁ F).V :=
+def setWorkC (c : (bridgeCompose A C₁ F).V) (x : A.W) : (bridgeCompose A C₁ F).V :=
   (⟨(((A.tpWsLens (RegLens.self A.W)).set c.1.adv.1.1 x, c.1.adv.1.2), c.1.adv.2),
     c.1.chal⟩, c.2)
 
@@ -726,7 +726,7 @@ theorem addsDrop_cases (P : A.AddsW Y₁) (tab : A.OuterTab Req₂ Resp₂) (n :
   · exact Or.inr ⟨p.1, p.2, rfl⟩
 
 /-- The composed registers with the adversary's workspace replaced. -/
-noncomputable def setWorkV {tab : A.OuterTab Req₂ Resp₂}
+def setWorkV {tab : A.OuterTab Req₂ Resp₂}
     (p : ReprogrammedQueryReg (((A.absorbTab F tab).toTPKindAlg).CW C₁) (Bits m) (BitStr I J))
     (x : A.W) :
     ReprogrammedQueryReg (((A.absorbTab F tab).toTPKindAlg).CW C₁) (Bits m) (BitStr I J) :=

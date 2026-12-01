@@ -25,7 +25,7 @@ built from, read by its setting with merges (`GordieHowe/ProofSystem/Program/Tra
   messages, of every branch's and of every join part's messages, the leaf codecs and the challenge
   readers of the same parts, and the largest grant of a round (`maxGrant`, a declared number);
   `GordieHowe.SPBCS.ProofSystemTranscript.Bounds`: the facts the settings are built from, among
-  them that the declared largest grant is the readers' (`Bounds.maxGrant_eq`).
+  them that the declared largest grant is at least the readers' (`Bounds.maxGrant_le`).
 - The readers of every component (`readers`), the C++ stream length of every round (`stream`),
   within `k + fsExtraBytes + maxGrant` (`stream_le`).
 - Length budgets: the writes before round 0 (`length_saltedCodec_le`), the
@@ -81,7 +81,7 @@ structure ProofSystemTranscript where
   branchReaders : ∀ d b, SpecReaders ((C.circuit d).branch b)
   /-- The challenge readers of every join part. -/
   joinReaders : ∀ d, SpecReaders (C.circuit d).join
-  /-- The largest grant of a round (`Bounds.maxGrant_eq`). -/
+  /-- A bound on the largest grant of a round (`Bounds.maxGrant_le`). -/
   maxGrant : ℕ
 
 /-- **A bound on the series–parallel knowledge error**: at most `2^16` verifier queries, the digests
@@ -126,7 +126,7 @@ variable {C : RealizedProgram.ProofSystem.IOP Stmt W rel}
 /-- **The facts the settings are built from**: statement writes of at most `2^20` bytes, a
 label, a digest and branch names of at most `2^10` bytes, leaves of at most `2^40` bytes, at most
 `2^8` domains of at most `2^8` branches each, at most `maxRounds` rounds in all, and the declared
-largest grant the readers' largest grant. -/
+largest grant at least the readers' largest grant. -/
 structure Bounds (T : ProofSystemTranscript C) : Prop where
   /-- The statement writes have at most `2^20` bytes. -/
   pre_le : ∀ x, (T.stmt.ser x).length ≤ 2 ^ 20
@@ -146,9 +146,9 @@ structure Bounds (T : ProofSystemTranscript C) : Prop where
   name_le : ∀ a, (T.name a).length ≤ 2 ^ 10
   /-- There are at most `maxRounds` rounds in all. -/
   n_le : ∑ q : C.shape.term.Leaf, C.rounds q.label ≤ Configurations.maxRounds
-  /-- The declared largest grant is the largest grant of a round of any component. -/
-  maxGrant_eq : Finset.univ.sup (fun q : C.term.Leaf =>
-    (C.readersOf T.commitReaders T.appReaders T.branchReaders T.joinReaders q.label).maxGrant) =
+  /-- The declared largest grant is at least the largest grant of a round of any component. -/
+  maxGrant_le : Finset.univ.sup (fun q : C.term.Leaf =>
+    (C.readersOf T.commitReaders T.appReaders T.branchReaders T.joinReaders q.label).maxGrant) ≤
       T.maxGrant
 
 variable (T : ProofSystemTranscript C)
@@ -169,7 +169,7 @@ theorem grant_le (hb : T.Bounds) (j : C.shape.Idx) : (T.readers j).maxGrant ≤ 
   have h := Finset.le_sup (f := fun q : C.term.Leaf => (T.readers q.label).maxGrant)
     (Finset.mem_univ (RealizedProgram.ProofSystem.IOP.Shape.leafOf (S := C.shape) j))
   rw [RealizedProgram.ProofSystem.IOP.Shape.label_leafOf] at h
-  exact h.trans hb.maxGrant_eq.le
+  exact h.trans hb.maxGrant_le
 
 /-- **Every round's stream fits in `k + fsExtraBytes + maxGrant` bytes.** -/
 theorem stream_le (hb : T.Bounds) (j : C.shape.Idx) (i : (C.P j).ChallengeIdx) :

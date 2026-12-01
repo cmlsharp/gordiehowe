@@ -356,9 +356,15 @@ theorem nonempty_niProof [Nonempty (FullTr P t)] : Nonempty F.model.NIProof :=
   ⟨F.proofOf (fun _ => 0) (Classical.arbitrary _)⟩
 
 /-- The non-oracle part read off an entry of a message's view. -/
-def nonOracleOfEntry {p : t.Leaf} {i : (P p.label).MessageIdx} :
-    Option (CausalIOPViews.Ans I p i) → Option ((I.comp p.label).NonOracle i)
+def nonOracleOfEntry {N : Type} {m : ℕ} {Lf : Fin m → Type} :
+    Option (EntryValue N m Lf) → Option N
   | some (.nonOracle a) => some a
+  | _ => none
+
+/-- The tree and the leaf read off an entry of a message's view. -/
+def entryLeaf {N : Type} {m : ℕ} {Lf : Fin m → Type} :
+    Option (EntryValue N m Lf) → Option (Σ τ : Fin m, Lf τ)
+  | some (.leaf τ v) => some ⟨τ, v⟩
   | _ => none
 
 /-- **The writes read off a view**, as functions of the roots: each message's non-oracle part from

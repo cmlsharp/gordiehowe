@@ -82,7 +82,7 @@ realization circuit. -/
 def entryNodesM : CircuitEntry → List ℕ
   | .pred p => ir.predNodesM (ir.predicate p).body
   | .typeCheck p => ir.predNodesM (ir.predicate p).body
-  | .realization (.logup t g) => ir.logupNodes t g
+  | .realization (.logup t g r) => ir.logupNodes t g r
   | .realization (.macH p) => ir.macHNodes p
   | _ => []
 
@@ -150,7 +150,7 @@ committed assignment). -/
 def entryNodesC : CircuitEntry → List ℕ
   | .pred p => ir.predNodesM (ir.predicate p).body
   | .typeCheck p => ir.predNodesM (ir.predicate p).body
-  | .realization (.logup t g) => ir.logupNodesWith (fun _ => none) t g
+  | .realization (.logup t g r) => ir.logupNodesWith (fun _ => none) t g r
   | .realization (.macH p) => ir.macHNodesWith (fun _ => none) p
   | _ => []
 
@@ -227,7 +227,7 @@ theorem mem_entryNodesM_of_C {e : CircuitEntry} {v : ℕ} (h : v ∈ ir.entryNod
   cases e with
   | realization rc =>
     cases rc with
-    | logup t g =>
+    | logup t g w =>
       simp only [entryNodesM, entryNodesC, logupNodes, logupNodesWith, List.mem_append,
         Option.toList_none, List.not_mem_nil, false_or] at h ⊢
       rcases h with ((h | h) | h) | h
@@ -250,7 +250,7 @@ theorem mem_entryNodesC_or_chal {e : CircuitEntry} {v : ℕ} (h : v ∈ ir.entry
   cases e with
   | realization rc =>
     cases rc with
-    | logup t g =>
+    | logup t g w =>
       simp only [entryNodesM, entryNodesC, logupNodes, logupNodesWith, List.mem_append,
         Option.mem_toList, Option.toList_none, List.not_mem_nil, false_or] at h ⊢
       rcases h with (((h | h) | h) | h) | h
@@ -633,7 +633,7 @@ theorem entryHolds_congr {ir : RealizedProgram} {I : Interp} (hwf : ir.WellForme
   | alignment _ => exact Iff.rfl
   | realization rc =>
     cases rc with
-    | logup t g => exact logupHoldsAt_congr h
+    | logup t g w => exact logupHoldsAt_congr h
     | macH q => exact macHHolds_congr h
     | named _ => exact Iff.rfl
     | unmodeled _ => exact Iff.rfl

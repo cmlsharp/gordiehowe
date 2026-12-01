@@ -17,12 +17,14 @@
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "bench/bench_hook.h"
 #include "bench/cli.h"
 #include "gordiehowe/examples/mldsa/mldsa_bench_flags.h"
 #include "gordiehowe/examples/mldsa/mldsa_emulated_testing.h"
 #include "gordiehowe/examples/rings/mldsa_ring_fixture.h"
+#include "gordiehowe/examples/rings/ring_sources.h"
 
 namespace proofs::gordiehowe::examples::mldsa {
 namespace {
@@ -83,28 +85,18 @@ auto systems(const bench::Flags &f) {
 int export_plans(const bench::Flags &f) {
   const std::string profile = bench::apply_common_flags(f);
   const std::string dir = hook::export_dir(f);
-  const auto &ex = ml_dsa::GetMlDsa44BenchmarkExample();
   const size_t R = f.num("ring-size");
   param_sets::with_profile(profile, [&](auto p) {
     using P = decltype(p);
-    // The programs whose parts the arms hold, as their own exports write
-    // them (mldsa_shape_inputs.h's embeddings).
-    const ir::Program native = support::export_program<P>();
-    const ir::Program emulated = emulated::support::export_program<P>();
-    auto one = [&](auto arm, const compiler::EmbeddingSources &sources) {
-      using Arm = decltype(arm);
-      const typename Arm::E e;
-      typename Arm::T t(e, R, ex.msg.size(), ex.ctx.size());
-      const auto c = t.compile();
-      const compiler::ExportMeta meta{Arm::kConfig,     P::kId,
-                                      f.str("commit"),  f.str("run-id"),
-                                      ex.msg.size(),    ex.ctx.size()};
-      const std::string path = write_plan(*c, dir, meta, sources);
-      std::printf("GH_EXPORT_PLAN arm=%s profile=%s path=%s\n", Arm::kName,
-                  P::kId, path.c_str());
-    };
-    one(NativeArm<P>{}, {{"mldsa-native", &native}});
-    one(CarrierArm<P>{}, {{"mldsa-native", &native}, {"mldsa-emulated", &emulated}});
+    // Each arm with the single-signature programs whose parts it holds at
+    // its own policy, and their exports where the ring owns them
+    // (ring_sources.h).
+    const std::vector<std::string> paths =
+        export_rings<P>(dir, f.str("commit"), f.str("run-id"), R).plans;
+    const char *arms[] = {"native", "carrier"};
+    for (size_t i = 0; i < paths.size(); ++i)
+      std::printf("GH_EXPORT_PLAN arm=%s profile=%s path=%s\n", arms[i], P::kId,
+                  paths[i].c_str());
   });
   return 0;
 }

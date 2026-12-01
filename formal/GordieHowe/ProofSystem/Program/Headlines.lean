@@ -46,12 +46,13 @@ open scoped NNReal
 
 namespace ProofSystem
 
-variable {P : Export.Plan} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
+variable {P : ProofParams} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
 
 /-- **The plan-level theorem, soundness** (the paper's `thm:backend` (2)): if the
 source protocol `Π_P₀` is round-by-round knowledge sound for `rel` at the extractor reading the
 statement and the phase-`0` values (`RealizedProgram.sourceExtractor proj`), with state function `S` and
-errors `ε` that vanish at `γ_end` (`hS`, `SourceSound`), then the proof system's protocol is round-by-round knowledge
+its events of each phase within the sum of `ε` over the phase's challenge rounds, `ε` vanishing at
+`γ_end` (`hS`, `SourceSound`), then the proof system's protocol is round-by-round knowledge
 sound for `rel` (the verifier rejects a statement outside the declared bounds, `RealizedProgram.stmtOk`) at
 the proof system's extractor (`extractor proj`: `proj` at the realized assignment of the committed
 cells), with the round errors `roundError BS ε`: every domain proof's errors (its soundness `BS`) at its rounds, and at the

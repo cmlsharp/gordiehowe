@@ -34,14 +34,14 @@ theorem assignmentReadsB_nil (ir : RealizedProgram) :
 /-- Field checks at a reader using supplied assignment rows. Their equivalence
 with the canonical reader requires successful `assignmentReadsB`. -/
 @[expose] def fieldWithAssignmentReadsB (ir : RealizedProgram) (rows : List (List Nat))
-    (domain : Nat) (plan : Export.Plan) (pack : PackingDesc) : Bool :=
+    (domain : Nat) (plan : ProofParams) (pack : PackingDesc) : Bool :=
   let t := memoRowsTable rows 0 .nil
   let r : FReader := { FReader.ofProgram ir with asgReads := fun v => t.getD v [] }
   @FReader.fieldChecksB ir r domain plan (PackReads.ofDesc pack)
 
 /-- Supplied field reads replace only the canonical assignment-read table. -/
 theorem fieldWithAssignmentReadsB_eq (ir : RealizedProgram) (rows : List (List Nat))
-    (domain : Nat) (plan : Export.Plan) (pack : PackingDesc) :
+    (domain : Nat) (plan : ProofParams) (pack : PackingDesc) :
     fieldWithAssignmentReadsB ir rows domain plan pack =
       @FReader.fieldChecksB ir
         { FReader.ofProgram ir with
@@ -79,7 +79,7 @@ theorem localWithAssignmentReadsB_eq (ir : RealizedProgram) (rows : List (List N
 one shared program context. Invalid rows return false before constructing the
 consumer contexts. Every domain in `domains` is checked at its supplied packing
 descriptor; the program's own domains determine the locality context as usual. -/
-@[expose] def assignmentFactsBC (ir : RealizedProgram) (plan : Export.Plan)
+@[expose] def assignmentFactsBC (ir : RealizedProgram) (plan : ProofParams)
     (records : Structure) (domains : List Nat) (packing : Nat → PackingDesc)
     (tree : Nat → List String) (rows : List (List Nat)) : Bool :=
   let cm := memoAuxL (closureStep Expr.directNodes) [] ir.exprs 0 .nil []
@@ -110,7 +110,7 @@ descriptor; the program's own domains determine the locality context as usual. -
 /-- When the supplied rows are the recurrence's exact memo list, the shared
 compiled context gives the same Fields and Locality checks as their canonical
 compiled contexts. This equation does not assume program well-formedness. -/
-theorem assignmentFactsBC_eq_of_rows (ir : RealizedProgram) (plan : Export.Plan)
+theorem assignmentFactsBC_eq_of_rows (ir : RealizedProgram) (plan : ProofParams)
     (records : Structure) (domains : List Nat) (packing : Nat → PackingDesc)
     (tree : Nat → List String) (rows : List (List Nat))
     (hrows : (memoAuxL (asgStepWith ir
@@ -126,7 +126,7 @@ theorem assignmentFactsBC_eq_of_rows (ir : RealizedProgram) (plan : Export.Plan)
   rfl
 
 /-- Invalid supplied rows reject the whole shared Fields/Locality check. -/
-theorem assignmentFactsBC_eq_false (ir : RealizedProgram) (plan : Export.Plan)
+theorem assignmentFactsBC_eq_false (ir : RealizedProgram) (plan : ProofParams)
     (records : Structure) (domains : List Nat) (packing : Nat → PackingDesc)
     (tree : Nat → List String) (rows : List (List Nat))
     (hrows : memoRowsB (asgStepWith ir

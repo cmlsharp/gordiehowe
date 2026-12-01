@@ -116,7 +116,11 @@ variable {X Y Req Resp O Req' Resp' : Type} [Fintype X] [DecidableEq X] [Fintype
 /-- **The adversary with side coins and its requests absorbed**: auxiliary input that of `𝒜` and
 side coins `s` drawn from `σ` independently, and on `(a, s)` the algorithm of `𝒜` at `a` with its
 requests absorbed through `F' s` (`AdaptiveIAlg.absorb`). It has `𝒜`'s width, slots, post batches
-and budget, so at most `t` queries on every branch. -/
+and budget, so at most `t` queries on every branch.
+
+Running time: one draw of `s` from `σ`, then at `(a, s)` that of `AdaptiveIAlg.absorb` of `𝒜`'s
+algorithm at `a` through `F' s` (its paragraph); `𝒜`'s at most `t` queries. The bound `t` is the
+result type's. The local computation is argued here, not proved in Lean. -/
 noncomputable def absorbSide (𝒜 : QueryBoundedAdversary X Y Req Resp O t) {S : Type} (σ : PMF S)
     (F' : S → SideRelay Req Resp Req' Resp') (hinj : ∀ s c, Function.Injective ((F' s).route c)) :
     QueryBoundedAdversary X Y Req' Resp' O t where

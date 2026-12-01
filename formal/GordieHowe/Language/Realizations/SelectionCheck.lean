@@ -16,7 +16,8 @@ public import GordieHoweNative.Language.Realizations.SelectionCheck
 
 The check `selectionsB` (`GordieHoweNative/Language/Realizations/SelectionCheck.lean`) gives the
 table selection of every certificate (`TableSelect.ofCheck`, `TableSelect.ofSelections`): the
-gadget's facts (`TableShape.selectB`) are the fields of `GordieHowe.RealizedProgram.TableSelect`,
+gadget's facts at a copy (`TableShape.selectB`) are the fields of
+`GordieHowe.RealizedProgram.TableSelect`,
 so a frontend reads its selection from the check.
 -/
 
@@ -29,7 +30,7 @@ open scoped NNReal ENNReal
 
 section Gadget
 
-variable {ir : RealizedProgram} {t : TableShape}
+variable {ir : RealizedProgram} {t : TableShape} {s : TableCopy}
 
 theorem isExprB_spec {k : Kind} (h : k.isExprB = true) : ∃ e, k = .pub (.expr e) := by
   revert h
@@ -56,9 +57,9 @@ theorem isFullB_spec {c : Challenge} (h : c.isFullB = true) : c.sampler = .full 
   unfold Challenge.isFullB
   split <;> simp_all
 
-/-- **The gadget's facts a passing certificate states** (`TableShape.selectB`): the fields of
-`TableSelect` at the shape `t`, apart from the shared expressions' order. -/
-structure TableShape.SelectFacts (ir : RealizedProgram) (t : TableShape) : Prop where
+/-- **The gadget's facts a passing copy states** (`TableCopy.selectB`): the fields of
+`TableSelect` at the copy's shape `t`, apart from the shared expressions' order. -/
+structure TableCopy.SelectFacts (ir : RealizedProgram) (t : TableCopy) : Prop where
   exprs_pos : 0 < ir.exprs.length
   values_pos : 0 < ir.values.length
   mapWf : mapWfFrom 0 t.map = true
@@ -86,23 +87,38 @@ structure TableShape.SelectFacts (ir : RealizedProgram) (t : TableShape) : Prop 
   recordReads : ∀ v ∈ ir.exprNodes t.record, ir.nodeReads ir.fuel v = []
   rowReads : ∀ p ∈ t.parts, ir.nodeReads ir.values.length p.1 = []
 
-/-- **`TableShape.selectB` decides the gadget's facts.** -/
-theorem TableShape.selectFacts_of_selectB (h : t.selectB ir = true) : t.SelectFacts ir := by
-  unfold TableShape.selectB TableShape.okB at h
+/-- **`TableCopy.selectB` decides the gadget's facts.** -/
+theorem TableCopy.selectFacts_of_selectB (h : s.selectB ir = true) : s.SelectFacts ir := by
+  unfold TableCopy.selectB TableCopy.okB at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true,
     List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨a1, a2⟩, a3⟩, a4⟩, a5⟩, a6⟩, a7⟩, a8⟩, a9⟩, a10⟩, a11⟩, a12⟩, a13⟩, a14⟩, a15⟩, a16⟩, a17⟩, a18⟩, a19⟩, a20⟩, a21⟩, a22⟩, a23⟩, a24⟩, a25⟩, a26⟩, a27⟩, a28⟩ := h
-  exact ⟨a6, a7, a1, a2, a3, a4, a5, TableShape.powKind_of_exists (isExprB_spec a8),
-    TableShape.digKind_of_exists (isExprB_spec a9), isEqualB_spec a10, a11, ⟨a12, a13, a14, a15⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨a1, a2⟩, a3⟩, a4⟩, a5⟩, a6⟩, a7⟩, a8⟩, a9⟩, a10⟩, a11⟩, a12⟩,
+    a13⟩, a14⟩, a15⟩, a16⟩, a17⟩, a18⟩, a19⟩, a20⟩, a21⟩, a22⟩, a23⟩, a24⟩, a25⟩, a26⟩, a27⟩,
+    a28⟩ := h
+  exact ⟨a6, a7, a1, a2, a3, a4, a5, TableCopy.powKind_of_exists (isExprB_spec a8),
+    TableCopy.digKind_of_exists (isExprB_spec a9), isEqualB_spec a10, a11, ⟨a12, a13, a14, a15⟩,
     isChallengeB_spec a16, ⟨a17, isFullB_spec a18, a19⟩, a20, ⟨a21, a22, a23, a24, a25⟩,
     isPrivB_spec a26, a27, a28⟩
 
-/-- **The table selection a passing certificate states** (`TableShape.selectB`): its gadget's
-facts are the fields of `TableSelect`. -/
-@[instance_reducible] def TableSelect.ofCheck (hwf : ir.WellFormed) (h : t.selectB ir = true) :
-    TableSelect ir :=
-  have F := TableShape.selectFacts_of_selectB h
-  { shape := t
+/-- **A passing copy is a copy of the table.** -/
+theorem TableShape.lt_of_selectB {c : ℕ} (h : t.selectB ir c = true) : c < t.copyIds.length := by
+  unfold TableShape.selectB TableShape.copy? at h
+  split_ifs at h with hc
+  exact hc
+
+/-- **Copy `c` of a table's selection passes**: its copy's check. -/
+theorem TableShape.copy_selectB {c : ℕ} (h : t.selectB ir c = true) :
+    (t.copy ⟨c, t.lt_of_selectB h⟩).selectB ir = true := by
+  unfold TableShape.selectB TableShape.copy? at h
+  rw [dif_pos (t.lt_of_selectB h)] at h
+  exact h
+
+/-- **The table selection a passing certificate states at copy `c`** (`TableShape.selectB`): its
+gadget's facts at the copy (`TableShape.copy`) are the fields of `TableSelect`. -/
+@[instance_reducible] def TableSelect.ofCheck (hwf : ir.WellFormed) (c : ℕ)
+    (h : t.selectB ir c = true) : TableSelect ir :=
+  have F := TableCopy.selectFacts_of_selectB (TableShape.copy_selectB h)
+  { shape := t.copy ⟨c, t.lt_of_selectB h⟩
     refsOrdered := hwf.refsOrdered
     exprs_pos := F.exprs_pos
     values_pos := F.values_pos
@@ -124,23 +140,27 @@ facts are the fields of `TableSelect`. -/
     recordReads := F.recordReads
     rowReads := F.rowReads }
 
-/-- **The certificate's table selection has the certificate's shape.** -/
-theorem TableSelect.ofCheck_shape (hwf : ir.WellFormed) (h : t.selectB ir = true) :
-    @TableSelect.shape ir (TableSelect.ofCheck hwf h) = t := rfl
+/-- **The certificate's table selection at copy `c` has the copy's shape.** -/
+theorem TableSelect.ofCheck_shape (hwf : ir.WellFormed) (c : ℕ) (h : t.selectB ir c = true) :
+    @TableSelect.shape ir (TableSelect.ofCheck hwf c h) = t.copy ⟨c, t.lt_of_selectB h⟩ := rfl
 
 end Gadget
 
-/-- **Every certificate of a passing check states its gadget's facts** (`TableShape.selectB`). -/
+/-- **Every certificate of a passing check states its gadget's facts at every copy**
+(`TableShape.selectB`). -/
 theorem selectB_of_selectionsB {ir : RealizedProgram} {cs : List SelCert}
-    (h : ir.selectionsB cs = true) {c : SelCert} (hc : c ∈ cs) : c.table.selectB ir = true := by
+    (h : ir.selectionsB cs = true) {c : SelCert} (hc : c ∈ cs) {k : ℕ}
+    (hk : k < c.table.copyIds.length) : c.table.selectB ir k = true := by
   unfold selectionsB at h
   rw [List.all_eq_true] at h
-  exact h c hc
+  exact List.all_eq_true.1 (h c hc) k (List.mem_range.2 hk)
 
-/-- **The table selection of certificate `i` of a passing check** (`TableSelect.ofCheck`): a
-frontend's `TableSelect` from the program check, its shape the certificate's. -/
+/-- **The table selection of certificate `i` of a passing check at copy `k`**
+(`TableSelect.ofCheck`): a frontend's `TableSelect` from the program check, its shape the
+certificate's copy `k`. -/
 @[instance_reducible] def TableSelect.ofSelections {ir : RealizedProgram} (hwf : ir.WellFormed)
-    {cs : List SelCert} (h : ir.selectionsB cs = true) (i : Fin cs.length) : TableSelect ir :=
-  TableSelect.ofCheck hwf (selectB_of_selectionsB h (List.get_mem cs i))
+    {cs : List SelCert} (h : ir.selectionsB cs = true) (i : Fin cs.length) (k : ℕ)
+    (hk : k < (cs.get i).table.copyIds.length) : TableSelect ir :=
+  TableSelect.ofCheck hwf k (selectB_of_selectionsB h (List.get_mem cs i) hk)
 
 end GordieHowe.RealizedProgram

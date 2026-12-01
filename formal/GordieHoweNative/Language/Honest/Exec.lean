@@ -55,6 +55,12 @@ def _root_.GordieHowe.RealizedProgram.Kind.isPadCopy : Kind → Bool
   | .padCopy _ _ => true
   | _ => false
 
+/-- **Whether a kind is a pad copy whose coordinates are bits**: a pad copy under any map other
+than `modularBits` (whose coordinates are a bit plus twice a range pad coordinate). -/
+def _root_.GordieHowe.RealizedProgram.Kind.isBitPadCopy : Kind → Bool
+  | .padCopy _ m => m != PadCopyMap.modularBits
+  | _ => false
+
 variable (ir) in
 /-- **The values the honest static histogram reads of member `m`'s needle** in table `t`: for a
 table packed at a value, its records' expression (`memberBase?`); otherwise the needle's values. -/
@@ -132,11 +138,12 @@ def oneDigitQuotAtB (m rid : ℕ) : Bool :=
 
 variable (ir) in
 /-- **Predicate `q` is the Boolean check of a pad copy**, as a check: `v · v = v` in a domain of
-`v`'s field, `v` a pad copy that is a committed cell of its domain. -/
+`v`'s field, `v` a pad copy with bit coordinates (`Kind.isBitPadCopy`) that is a committed cell of
+its domain. -/
 def padCopyBoolB (q : ℕ) : Bool :=
   match (ir.predicate q).body with
   | .equal d (.mul (.leaf a) (.leaf b)) (.leaf v) _ =>
-    a == v && b == v && (ir.value v).kind.isPadCopy && decide (v < ir.values.length) &&
+    a == v && b == v && (ir.value v).kind.isBitPadCopy && decide (v < ir.values.length) &&
       decide ((ir.value v).domain < ir.domains.length) &&
       ir.isCellValue (ir.value v).domain v && decide (ir.domainField d = ir.valueField v)
   | _ => false

@@ -33,8 +33,8 @@ example : (data.interp (data.fieldTable.circuitField 1)).K = gf128.K := by
   with_reducible rfl
 
 /-- T3. -/
-example : CertifiedProgram data.plan data.program data.interp =
-    CertifiedProgram Plan.plan Program.program interp := by
+example : CertifiedProgram data.params data.program data.interp =
+    CertifiedProgram Params.params Program.program interp := by
   with_reducible rfl
 
 section T4
@@ -45,11 +45,11 @@ example : (data.interp.field (data.fieldTable.domainField 0)).Packing = fq6.Pack
 example : (data.interp (data.fieldTable.circuitField 1)).K = gf128.K := by
   with_reducible rfl
 
-example : CertifiedProgram data.plan data.program data.interp =
-    CertifiedProgram Plan.plan Program.program interp := by
+example : CertifiedProgram data.params data.program data.interp =
+    CertifiedProgram Params.params Program.program interp := by
   with_reducible rfl
 
-example : CertifiedProgram Plan.plan Program.program interp :=
+example : CertifiedProgram Params.params Program.program interp :=
   { runtimeInputs.certified completionInputs conditions.fullFacts with ready := ready }
 
 example : ProofSystems :=
@@ -69,10 +69,10 @@ example : ({ data with fieldTable := { data.fieldTable with interp := .two .gf12
     : ProgramData).opaqueSetB = false := by
   decide +kernel
 
-/-- **A wrong `none`**: the plan and the descriptor agree on `none`, but this program's opaque values
-take arguments. `none` would read them as the constant `0`, so the part fails. -/
+/-- **A wrong `none`**: the parameters and the descriptor agree on `none`, but this program's
+opaque values take arguments. `none` would read them as the constant `0`, so the part fails. -/
 example : ({ data with
-    plan := { data.plan with opaqueSet := "none" }
+    params := { data.params with opaqueSet := .none }
     fieldTable := { data.fieldTable with interp := .two .gf128 .gf128 .none } }
     : ProgramData).opaqueSetB = false := by
   decide +kernel

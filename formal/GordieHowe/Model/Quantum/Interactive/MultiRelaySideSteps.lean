@@ -121,7 +121,7 @@ theorem relay_step_zero_withSide' (s : Xs → Ys) (k : Fin (relaySlots n m F + 1
   rw [h4, h5, D.ctrlStep_withSide F b Q s]
 
 /-- The side additions conjugated before the step, as a list of additions. -/
-noncomputable abbrev relayPreC : StepAdds RR Unit (Option Xs) Ys :=
+abbrev relayPreC : StepAdds RR Unit (Option Xs) Ys :=
   (sideAdds F b Q).conj (prePerm F b Q).symm
 
 omit [Fintype W] [DecidableEq W] [Fintype X] [Fintype Y] [DecidableEq Y] [Fintype Req]
@@ -137,7 +137,7 @@ theorem relayPreNb_lt {k : Fin (relaySlots n m F + 1)}
 
 /-- **The side additions before each step of the relayed distinguisher** (`relayPreC`, none at
 step `0`). -/
-noncomputable def relayPreStepAdds : StepAdds RR (Fin (relaySlots n m F + 1)) (Option Xs) Ys where
+def relayPreStepAdds : StepAdds RR (Fin (relaySlots n m F + 1)) (Option Xs) Ys where
   nb k := if (k : ℕ) = 0 then 0 else (relayPreC (W := W) (n := n) (m := m) F b Q).nb ()
   L _ i := (relayPreC (W := W) (n := n) (m := m) F b Q).L ()
     ⟨i, (relayPreNb_lt (W := W) (n := n) (m := m) F b Q i).2⟩

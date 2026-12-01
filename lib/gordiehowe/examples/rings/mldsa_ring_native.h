@@ -133,8 +133,12 @@ void mldsa_ring_native_relation(
     typename MLDSARingInputs<S>::template Statement<In> st,
     typename MLDSARingInputs<S>::template Witness<In> w) {
   using AF = typename Env<P>::AF;
-  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa), "A");
-  auto &H = cs.domain(domain_profile<P>(env.hf, env.rsh), "H");
+  // The set's entry of the native ring's targets (ML-DSA-44, -65, -87, by
+  // the rows of the matrix).
+  const param_sets::ApplicationRounds &rounds =
+      P::kFormat.mldsa_ring_native[S::kK == 4 ? 0 : S::kK == 6 ? 1 : 2];
+  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa, rounds.odd), "A");
+  auto &H = cs.domain(domain_profile<P>(env.hf, env.rsh, rounds.hash), "H");
   const auto rows =
       ring_rows<S>(cs.scope("ring"), H, A, st,
                    computes(std::string(S::kId) + "_native_key_row",
@@ -154,6 +158,7 @@ void mldsa_ring_native_relation(
   if constexpr (std::is_same_v<S, MLDSA44>) {
     auto shapes = mldsa_ring_native_shape_inputs(cs);
     shapes.phase_count = true;
+    shapes.naming = mldsa_ring_names(/*carrier=*/false);
     // The evaluation relation's public values (their definitions are
     // checked facts) and the table of shared expressions through the last
     // row's last column, which the frontend reads by evaluation.

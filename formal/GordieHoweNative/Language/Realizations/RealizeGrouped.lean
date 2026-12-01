@@ -37,7 +37,7 @@ def groupRowCoreB (d : ℕ) (u : MacUnits) (G : GroupedMod) (acc g : ℕ) (fc : 
       (.apply (.macConv rg w cnt taps) Yv))) (.leaf z) _ =>
     d' == d && acc' == acc && c + 1 == ir.charOf (ir.domainField d) && w == u.width &&
       cnt == fc.2 && taps == u.taps && ia.toList == runList (g * u.width) u.width &&
-      ir.subPowersB rg u.powers (fc.1 - 1) fc.2 &&
+      ir.subWeightsB rg u.weights (fc.1 - 1) fc.2 &&
       (match ir.deref Yv with
         | .reindex iy y' => y'.beq u.operand &&
           iy.toList == runList ((fc.1 - 1) * u.width) (fc.2 * u.width)

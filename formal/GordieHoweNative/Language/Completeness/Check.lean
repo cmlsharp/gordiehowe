@@ -67,34 +67,38 @@ def digitLookupCE (G : Gens) (q : ℕ) : Except StructFailure Unit :=
 /-- `digitLookupCE`'s verdict. -/
 def digitLookupCB (G : Gens) (q : ℕ) : Bool := Twin.okB (ir.digitLookupCE G q)
 
-variable (primeNodes : ℕ → List String) in
-/-- **A MAC site's facts**: the MAC check over a field of characteristic `2` where the site's
-domain has it, else the MAC, tail and interval facts. -/
-def siteCB (S : Structure) (G : Gens) (st : MacSite) : Bool :=
-  if ir.charOf (ir.domainField (ir.siteDom st)) = 2 then ir.twoMacCB primeNodes G st
-  else ir.macBaseCB primeNodes S G st && ir.macTailCB G st && ir.macIvlB primeNodes S st
+/-- **The facts of site `i` of `macSite` record `g` whose tail has a blind** (`fieldSiteCB` at
+the site `st`), as the shared verdicts of a certificate reader. -/
+def CReader.fieldSiteCB (ir : RealizedProgram) [r : CReader] (g i : ℕ) (st : ir.MacSite) : Bool :=
+  if ir.charOf (ir.domainField (st.dom)) = 2 then r.site .two g i
+  else r.site .base g i && r.site .tail g i && r.site .ivl g i
 
 /-- **The facts of site `i` of `macSite` record `g`** (`siteCB` at the site `st`), as the shared
-verdicts of a certificate reader. -/
-def CReader.siteCB (ir : RealizedProgram) [r : CReader] (g i : ℕ) (st : MacSite) : Bool :=
-  if ir.charOf (ir.domainField (ir.siteDom st)) = 2 then r.site .two g i
-  else r.site .base g i && r.site .tail g i && r.site .ivl g i
+verdicts of a certificate reader, by the tail. -/
+def CReader.siteCB (ir : RealizedProgram) [r : CReader] (g i : ℕ) (st : ir.MacSite) : Bool :=
+  match st.cross.real.tail with
+  | .hosted _ => CReader.fieldSiteCB ir g i st
+  | .twoTail _ => CReader.fieldSiteCB ir g i st
+  | .modular _ => r.site .modular g i
 
 /-- **A cross-field `equal` `q` has a checked site** (`CompletionFacts.macs`), at a certificate
 reader: its `macSite` record (the record whose first predicate is `q`, `Structure.gadgetAt`) has a
-`y`-side site (`ySlot`) of `q` whose facts check (`CReader.siteCB`). -/
+`y`-side site (`CrossPred.ySlot`) of `q` whose facts check (`CReader.siteCB`); any other
+predicate has no MAC. -/
 def CReader.macCB (ir : RealizedProgram) [r : CReader] (S : Structure) (q : ℕ) : Bool :=
-  !ir.isCrossB q ||
+  match (ir.predicateT q).body with
+  | .cross c =>
     match S.gadgetAt.get? q with
     | some g =>
-      match ir.macSiteAt S g (ir.ySlot q) with
-      | some st => st.pid == q && CReader.siteCB ir g (ir.ySlot q) st
+      match ir.macSiteAt S g c.ySlot with
+      | some st => st.pid == q && CReader.siteCB ir g c.ySlot st
       | none => false
     | none => false
+  | .equal .. | .mem .. | .mod .. => true
 
 variable (primeNodes : ℕ → List String) in
 /-- **A cross-field `equal` `q` has a checked site** (`CompletionFacts.macs`; `CReader.macCB` at
-the program): its `macSite` record has a `y`-side site (`ySlot`) of `q` whose facts check
+the program): its `macSite` record has a `y`-side site (`CrossPred.ySlot`) of `q` whose facts check
 (`siteCB`). -/
 def macCB (S : Structure) (G : Gens) (q : ℕ) : Bool :=
   @CReader.macCB ir (CReader.ofProgram ir primeNodes S G) S q
@@ -122,6 +126,7 @@ def PReader.needlesLateCB (ir : RealizedProgram) [r : PReader] (G : Gens) (t g :
         match rd with
         | .late u => decide (u < r.nValues ∧ PReader.IsLate ir u) &&
           decide (∀ t' g', G.at u ≠ .lateHist t' g')
+        | .range _ => false
         | _ => true
 
 /-- **The needles of group `g` of table `t` read only late values of the program that are generated
@@ -259,12 +264,24 @@ def PReader.typedNoLateL (ir : RealizedProgram) [r : PReader] (_ : ℕ) (x : Val
     rs.all fun rd =>
       match rd with
       | .late u => !(decide (u < r.nValues) && ir.isLateV (r.value u))
+      | .range _ => false
       | _ => true
 
 /-- `typedNoLateV v x`, on the reads `rs` of value `v` (`readsL`'s entry, zipped with the values),
 not read through the table (`PReader.typedNoLateL` at the program). -/
 def typedNoLateL (v : ℕ) (x : Value) (rs : List Read) : Bool :=
   @PReader.typedNoLateL ir (PReader.ofProgram ir) v x rs
+
+/-- **Every carry generator sits on the carries of its modular site**, as a check: a value whose
+generator is `.carry p` is the carries of the modular tail of predicate `p` (`modularSiteOf?`). -/
+def carryGensB (G : Gens) : Bool :=
+  allIdx (fun v g =>
+    match g with
+    | .carry p =>
+      match ir.modularSiteOf? p with
+      | some s => s.tail.carries == v
+      | none => false
+    | _ => true) G 0
 
 /-- **The checker of a completeness certificate** at the nodes `L` and the structure records `S`,
 at a certificate reader. -/
@@ -276,7 +293,9 @@ def CReader.completionB (ir : RealizedProgram) [r : CReader] (primeNodes : ℕ �
     allIdx2 (PReader.coveredCV ir (toTrie G) S.messageTab) .none ir.values G 0 &&
     allIdx2 (PReader.typedNoLateL ir) [] ir.values r.readsL 0 && ir.allPredsB ir.blindsB &&
     ir.allGroupsB (PReader.staticGroupNoLateB ir) && CReader.cderivsB ir primeNodes S G D &&
-    allIdx ir.typeRoleV ir.values 0 && ir.messageRecsB S
+    allIdx ir.typeRoleV ir.values 0 && ir.messageRecsB S &&
+    ((List.range ir.values.length).all ir.modularCopyB && ir.rangeTailsB && ir.carryGensB G &&
+      ir.rangeCoveredCB S.messageTab)
 
 /-- **The checker of a completeness certificate** at the nodes `L` and the structure records `S`
 (`CReader.completionB` at the program). -/

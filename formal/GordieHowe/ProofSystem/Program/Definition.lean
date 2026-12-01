@@ -44,8 +44,8 @@ domain proofs (`GordieHowe.RealizedProgram.ProofSystem.enforcement`) as the appl
 * **The protocol** (`GordieHowe.RealizedProgram.ProofSystem.protocol`, `GordieHowe.RealizedProgram.ProofSystem.verifier`, `GordieHowe.RealizedProgram.ProofSystem.iop`): `iopOf` at a lowering
   of `Set.univ` with no event (`GordieHowe.RealizedProgram.ProofSystem.baseLowering`), so it reads no soundness data.
 * **The soundness IOP** (`GordieHowe.RealizedProgram.ProofSystem.soundIOP`): for round-by-round
-  knowledge soundness of `Π_P₀` for `rel` at `RealizedProgram.sourceExtractor proj` with errors that
-  vanish at `γ_end` (`hS`, `GordieHowe.RealizedProgram.SourceSound`), `iopOf` at the
+  knowledge soundness of `Π_P₀` for `rel` at `RealizedProgram.sourceExtractor proj` with phase
+  errors that vanish at `γ_end` (`hS`, `GordieHowe.RealizedProgram.SourceSound`), `iopOf` at the
   lowering of `{(x, g) | (x, g x) ∈ rel}` (`GordieHowe.RealizedProgram.ProofSystem.relOf`, witnesses read from the statement, since
   a lowering's projection reads the committed assignment only) to the domains: the cells lowering
   after the realization step from the source program
@@ -78,7 +78,7 @@ declared statement bounds `declaredRanges`, which the verifier checks, and the o
 source
 part is well formed, the cells checks (the committing domains enforce the realized program), and
 every domain's constraints read only its domain (`RealizedProgram.Local`). -/
-structure Checks (P : Export.Plan) (ir : RealizedProgram) (orng : List (ℕ × ℕ)) : Prop where
+structure Checks (P : ProofParams) (ir : RealizedProgram) (orng : List (ℕ × ℕ)) : Prop where
   /-- The program is valid: well formed, with the challenge and pad orders. -/
   valid : ir.Valid
   /-- `RealizedProgram.Derivable`: the realization step has valid derivations at the value ranges. -/
@@ -171,7 +171,7 @@ interpretation, the GKR sources of the program's circuits with the facts that re
 program (they enforce the circuits' entries, `enforce`, and accept the honest inputs, `accept`), and
 every domain's circuit proof of the domain's predicate. The
 domain proofs' soundness is `ProofSystem.Sound`, apart from this data. -/
-structure ProofSystem (P : Export.Plan) (ir : RealizedProgram) (I : Interp) where
+structure ProofSystem (P : ProofParams) (ir : RealizedProgram) (I : Interp) where
   /-- **The ranges of the opaque functions** that the values' intervals read
   (`RealizedProgram.OpaqueRanges`: `(value, bound)` for opaque values computed from the statement whose
   functions return naturals below the bound, the C++ operators' entry bounds); empty for a program
@@ -192,7 +192,7 @@ structure ProofSystem (P : Export.Plan) (ir : RealizedProgram) (I : Interp) wher
 
 namespace ProofSystem
 
-variable {P : Export.Plan} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
+variable {P : ProofParams} {ir : RealizedProgram} {I : Interp} (B : ir.ProofSystem P I)
 
 /-- **The soundness of a proof system's domain proofs**: every domain proof's soundness (its errors
 and their bounds), a structure over the proof system's data. -/
@@ -399,13 +399,13 @@ theorem lowering_eq (hS : ir.SourceRbr I rel proj S) :
   unfold lowering
   rfl
 
-/-- **The lowering of the soundness theorem at `hS`** (`lowering`): `Π_P₀` round-by-round
-knowledge sound with errors `ε` that vanish at `γ_end` (`SourceSound`). It reads `rel`, `proj` and
+/-- **The lowering of the soundness theorem at `hS`** (`lowering`): `Π_P₀` sound with phase
+errors `ε` that vanish at `γ_end` (`SourceSound`). It reads `rel`, `proj` and
 `S`; `hS` and `ε` enter only its proofs. -/
 abbrev soundLowering (hS : ir.SourceSound I rel proj S ε) :
     Lowering (ir.layout I) (Constraint.guard (ir.stmtOk I) (Constraint.ofRel (relOf rel)))
       (GordieHowe.Domain.lowered B.domains) :=
-  B.lowering hS.sourceRbr
+  B.lowering hS.rbr
 
 /-- **The multi-circuit IOP of the soundness theorem**: `iopOf` at `soundLowering`. -/
 abbrev soundIOP (hS : ir.SourceSound I rel proj S ε) :

@@ -27,33 +27,29 @@ open scoped ENNReal
 namespace GordieHowe.Ring.MLDSAW1
 
 open _root_.MLDSA GordieHowe.MLDSA GordieHowe.RingSignature GordieHowe.RingSignature.OracleSplit
-open GordieHowe.Signature Quantum GordieHowe.QROM GordieHowe.SPBCS IOP SPTerm GordieHowe.IOP
+open GordieHowe.Signature Quantum GordieHowe.QROM
+open NARG (Claim)
 open RingSignature.KeyFree RingSignature.Insider
 open _root_.MLDSA.Concrete GordieHowe.MLDSA.Spec
 
 attribute [local instance] concreteNTTRingOps
 
-variable {p : Params} {T : ℕ} {Msg : Type} {N reps : ℕ} {kh kN kS L e : ℕ}
+variable {p : Params} {T : ℕ} {Msg : Type} {N reps : ℕ} {m kh e : ℕ}
   [NeZero (bucketCount p)] [Fintype Msg] [DecidableEq Msg] {Y : Type} [Fintype Y] [DecidableEq Y]
   [Nonempty Y] [Nonempty (MaskBox p)]
-  {O : W1Oracles (Bits (queryBits kh kN kS L)) Y p (concretePrimitivesKeyGen p) Msg N reps}
-  {Mo : MaskOracle (Bits (queryBits kh kN kS L)) Y p T Msg}
+  {O : W1Oracles (Bits m) Y p (concretePrimitivesKeyGen p) Msg N reps}
+  {Mo : MaskOracle (Bits m) Y p T Msg}
   {βmin : ℚ≥0} {tol : ℕ} {k D : ℕ} [NeZero D] {RMsg : Type} [Fintype RMsg] [DecidableEq RMsg]
   {bmsg : KeyRing (PubKey p (concretePrimitivesKeyGen p)) N → RMsg → Msg}
-  {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] [Fintype TPS.Coins] [DecidableEq TPS.Coins] [Nonempty TPS.Coins] {PS : ProofSystem (Bits (queryBits kh kN kS L)) Y (RingSignature.RingStmt (hedgedBase (concretePrimitivesKeyGen p) O Mo βmin
+  {TPS : PSTypes} [Fintype TPS.Proof] [DecidableEq TPS.Proof] [Fintype TPS.Coins] [DecidableEq TPS.Coins] [Nonempty TPS.Coins] {PS : ProofSystem (Bits m) Y (RingSignature.RingStmt (hedgedBase (concretePrimitivesKeyGen p) O Mo βmin
       tol (concreteEnc p) k D bmsg)) (RingSignature.RingWitOf (FIPSSignature p (concretePrimitivesKeyGen p))) TPS}
   {adm : KeyRing (PubKey p (concretePrimitivesKeyGen p)) N → Prop} [hadm : DecidablePred adm] {n Q : ℕ} [NeZero n]
   {Y₁ Y₂ : Type} [AddGroup Y] [AddGroup Y₁] [AddGroup Y₂] [Fintype Y₁] {Frg : Type}
-  {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
-  {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
-  [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {M : SPBCS Mg P (W1ExpStmt (concretePrimitivesKeyGen p) RMsg N) kh kN kS L e} {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-  {Vr : W1ExpStmt (concretePrimitivesKeyGen p) RMsg N → FullTr P τ → Bool}
+  {Qy Inp Proof Pf Coins : Type} [Fintype Proof] [DecidableEq Proof]
   {Stmt Wit : Type} [Fintype Stmt] [DecidableEq Stmt] [Inhabited Stmt]
-  {rel : Stmt → Wit → Prop} [DecidableRel rel] {dummyS : Stmt} [Inhabited M.NIProof]
+  {rel : Stmt → Wit → Prop} [DecidableRel rel] {dummyS : Stmt} [Inhabited Pf]
 
-local notation "Xq" => Bits (queryBits kh kN kS L)
+local notation "Xq" => Bits m
 local notation "Pc" => concretePrimitivesKeyGen p
 local notation "Bf" => freshBase (concretePrimitivesKeyGen p) O Mo βmin tol (concreteEnc p) k D bmsg
 local notation "Lf" => freshLoop (concretePrimitivesKeyGen p) O Mo βmin k D
@@ -69,23 +65,25 @@ attribute [local instance] admDecF
 witness at the test `ok ξ`, the output and the first `Q` logged requests (`kfCanonOut`) of the
 extraction run of `seAlgKF` for the adversary `A ξ sc ω a` (`simPMF`). -/
 noncomputable def w1SecondRunLaw {SC' : Type} [Fintype SC'] [DecidableEq SC']
-    (Qs : ∀ x, M.IOPQueries Vr x) (kq : ℕ) (penc : (Fin n → _root_.MLDSA.Bytes 32) → MUR ⊕ Rq →
-      ProofQuery Stmt Wit) (prf : Frg → Option M.NIProof)
+    (Ar : NARG.QROM.Argument m kh e Qy (W1ExpStmt (concretePrimitivesKeyGen p) RMsg N) Inp Proof Pf
+      Coins) (kq : ℕ) (penc : (Fin n → _root_.MLDSA.Bytes 32) → MUR ⊕ Rq →
+      ProofQuery Stmt Wit) (prf : Frg → Option Pf)
     {Aux : (Fin n → _root_.MLDSA.Bytes 32) → (Fin Q → KFCoins (p := p) (T := T) k D Y₁) → (Xq → Y₁) → Type}
     (aux : ∀ ξ sc ω, PMF (Aux ξ sc ω))
     {shA : ∀ ξ sc ω, Aux ξ sc ω → AlgShape Xq (XOut kh e) (MUR ⊕ Rq)
-      (MUResponse (Bf).core ⊕ M.Response b)}
+      (MUResponse (Bf).core ⊕ Option Proof)}
     (A : ∀ ξ sc ω (a : Aux ξ sc ω), AdaptiveIAlg (shA ξ sc ω a) (Frg × X₀f))
-    (Psim : NARG.Simulator Xq (XOut kh e) (Stmt × (MUR ⊕ Rq)) (M.Response b) SC')
-    (Ext : CausalExtractor P τ X₀f (RingSignature.RingWitOf (FIPSSignature p (concretePrimitivesKeyGen p))))
+    (Psim : NARG.Simulator Xq (XOut kh e) (Stmt × (MUR ⊕ Rq)) (Option Proof) SC')
+    (extL : X₀f → DB Xq (Out kh e) →
+      List (RingSignature.RingWitOf (FIPSSignature p (concretePrimitivesKeyGen p))))
     (ok : (Fin n → _root_.MLDSA.Bytes 32) → Frg × X₀f → List (MUR ⊕ Rq) → RingSignature.RingWitOf (FIPSSignature p (concretePrimitivesKeyGen p)) → Prop)
     [∀ ξ f rs, DecidablePred (ok ξ f rs)]
     (ξ : Fin n → _root_.MLDSA.Bytes 32) (sc : Fin Q → KFCoins (p := p) (T := T) k D Y₁) (ω : Xq → Y₁) :
     PMF (Option (RingSignature.RingWitOf (FIPSSignature p (concretePrimitivesKeyGen p))) × (Frg × X₀f) × List (MUR ⊕ Rq)) :=
   (aux ξ sc ω).bind fun a =>
-    (simPMF (outEquiv kh e) (extAdv Qs (seAlgKF (rel := rel) (enc := penc ξ) (dummyS := dummyS)
+    (simPMF (outEquiv kh e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := penc ξ) (dummyS := dummyS)
         prf ξ Q (A ξ sc ω a)) Psim Q kq)).map fun x =>
-      kfCanonOut (rel := rel) (enc := penc ξ) (dummyS := dummyS) prf ξ Q (A ξ sc ω a) Psim Ext
+      kfCanonOut (rel := rel) (enc := penc ξ) (dummyS := dummyS) prf ξ Q (A ξ sc ω a) Psim extL
         (fun _ w => w) (ok ξ) x.1.out x.2
 
 omit [Fintype TPS.Proof] [DecidableEq TPS.Proof] [Fintype TPS.Coins] [DecidableEq TPS.Coins]
@@ -100,15 +98,17 @@ parameter set. -/
 theorem tsum_simProb_w1SecondSig_le (sp : Y ≃+ Y₁ × Y₂) (hO : O.ReadsFst sp)
     (hp : p.isApproved) (hdisj : ∀ a b, O.muPt a ≠ O.chPt b) (hmu : Function.Injective O.muPt)
     {SC' : Type} [Fintype SC'] [DecidableEq SC']
-    (Qs : ∀ x, M.IOPQueries Vr x) (kq : ℕ) (penc : (Fin n → _root_.MLDSA.Bytes 32) → MUR ⊕ Rq →
-      ProofQuery Stmt Wit) (prf : Frg → Option M.NIProof)
+    (Ar : NARG.QROM.Argument m kh e Qy (W1ExpStmt (concretePrimitivesKeyGen p) RMsg N) Inp Proof Pf
+      Coins) (kq : ℕ) (penc : (Fin n → _root_.MLDSA.Bytes 32) → MUR ⊕ Rq →
+      ProofQuery Stmt Wit) (prf : Frg → Option Pf)
     {Aux : (Fin n → _root_.MLDSA.Bytes 32) → (Fin Q → KFCoins (p := p) (T := T) k D Y₁) → (Xq → Y₁) → Type}
     (aux : ∀ ξ sc ω, PMF (Aux ξ sc ω))
     {shA : ∀ ξ sc ω, Aux ξ sc ω → AlgShape Xq (XOut kh e) (MUR ⊕ Rq)
-      (MUResponse (Bf).core ⊕ M.Response b)}
+      (MUResponse (Bf).core ⊕ Option Proof)}
     (A : ∀ ξ sc ω (a : Aux ξ sc ω), AdaptiveIAlg (shA ξ sc ω a) (Frg × X₀f))
-    (Psim : NARG.Simulator Xq (XOut kh e) (Stmt × (MUR ⊕ Rq)) (M.Response b) SC')
-    (Ext : CausalExtractor P τ X₀f (RingSignature.RingWitOf (FIPSSignature p (concretePrimitivesKeyGen p))))
+    (Psim : NARG.Simulator Xq (XOut kh e) (Stmt × (MUR ⊕ Rq)) (Option Proof) SC')
+    (extL : X₀f → DB Xq (Out kh e) →
+      List (RingSignature.RingWitOf (FIPSSignature p (concretePrimitivesKeyGen p))))
     (ok : (Fin n → _root_.MLDSA.Bytes 32) → Frg × X₀f → List (MUR ⊕ Rq) → RingSignature.RingWitOf (FIPSSignature p (concretePrimitivesKeyGen p)) → Prop)
     [∀ ξ f rs, DecidablePred (ok ξ f rs)] :
     ∑' ξ, PMF.uniformOfFintype (Fin n → _root_.MLDSA.Bytes 32) ξ *
@@ -117,20 +117,20 @@ theorem tsum_simProb_w1SecondSig_le (sp : Y ≃+ Y₁ × Y₂) (hO : O.ReadsFst 
         ∑' sc, PMF.uniformOfFintype (Fin Q → KFCoins (p := p) (T := T) k D Y₁) sc *
           ∑' ω, PMF.uniformOfFintype (Xq → Y₁) ω *
             ∑' a, aux ξ sc ω a *
-              simProb (outEquiv kh e) (extAdv Qs (seAlgKF (rel := rel) (enc := penc ξ)
+              simProb (outEquiv kh e) (Ar.check.extAdv Ar.enc Ar.pad (seAlgKF (rel := rel) (enc := penc ξ)
                   (dummyS := dummyS) prf ξ Q (A ξ sc ω a)) Psim Q kq)
                 (forgerCanonKF (rel := rel) (enc := penc ξ) (dummyS := dummyS) prf ξ Q
-                  (A ξ sc ω a) Psim Ext (fun _ w => w) (ok ξ)
+                  (A ξ sc ω a) Psim extL (fun _ w => w) (ok ξ)
                   (fun f rs w => ∃ i σe, W1SecondSig sp hO ξ sc ω f rs w i σe))) ξ ≤
       Lattice.keyGenMsisMultiWinProb p Pc (Lattice.msisStrictBoundZ p) (Lattice.msisBoundU p) n
         fun ξ => ((PMF.uniformOfFintype (Fin Q → KFCoins (p := p) (T := T) k D Y₁)).bind fun sc =>
           (PMF.uniformOfFintype (Xq → Y₁)).bind fun ω =>
-            (w1SecondRunLaw (rel := rel) (dummyS := dummyS) Qs kq penc prf aux A Psim Ext ok ξ sc
+            (w1SecondRunLaw (rel := rel) (dummyS := dummyS) Ar kq penc prf aux A Psim extL ok ξ sc
               ω).map fun o => (o.1, sc, ω, o.2.1, o.2.2)).map
           (w1MsisReadout sp hO ξ) := by
   have h := tsum_w1SecondSig_le_keyGenMsisMultiWinProb (X := Xq) sp hO hp hdisj hmu
     (aux := fun _ _ _ => PMF.pure ())
-    (fun ξ sc ω _ => w1SecondRunLaw (rel := rel) (dummyS := dummyS) Qs kq penc prf aux A Psim Ext
+    (fun ξ sc ω _ => w1SecondRunLaw (rel := rel) (dummyS := dummyS) Ar kq penc prf aux A Psim extL
       ok ξ sc ω) id
   simp only [PMF.pure_bind, id] at h
   refine le_trans (le_of_eq ?_) h
@@ -141,8 +141,8 @@ theorem tsum_simProb_w1SecondSig_le (sp : Y ≃+ Y₁ × Y₂) (hO : O.ReadsFst 
     rw [tsum_eq_single () fun a ha => absurd (Subsingleton.elim a ()) ha, PMF.pure_apply_self,
       one_mul, w1SecondRunLaw, PMF.toOuterMeasure_bind_apply]
     refine tsum_congr fun a => congrArg _ ?_
-    refine (simProb_forgerCanonKF_eq (rel := rel) (enc := penc ξ) (dummyS := dummyS) Qs prf ξ Q
-      kq (A ξ sc ω a) Psim Ext (fun _ w => w) (ok ξ) _).trans ?_
+    refine (simProb_forgerCanonKF_eq (rel := rel) (enc := penc ξ) (dummyS := dummyS) Ar prf ξ Q
+      kq (A ξ sc ω a) Psim extL (fun _ w => w) (ok ξ) _).trans ?_
     congr 1
     ext o
     exact ⟨fun ⟨w, hw, i, σe, h⟩ => ⟨w, i, σe, hw, h⟩, fun ⟨w, i, σe, hw, h⟩ => ⟨w, hw, i, σe, h⟩⟩

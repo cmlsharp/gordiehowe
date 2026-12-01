@@ -4,7 +4,8 @@
 module
 
 public import GordieHowe.Applications.Ring.RingUnforgeability
-public import GordieHowe.SPBCS.SimExtractJoint
+public import GordieHowe.Model.QROM.ExpandAdv
+public import GordieHowe.Model.QROM.OutputLaw
 
 @[expose] public section
 
@@ -27,7 +28,7 @@ neither the real law nor the extraction's event.
 
 namespace GordieHowe
 
-open IOP GordieHowe.SPBCS GordieHowe.QROM Quantum
+open IOP GordieHowe.QROM Quantum
 open scoped NNReal ENNReal
 
 namespace Quantum.AdaptiveIAlg
@@ -45,7 +46,7 @@ theorem acceptsTest_le_of_knowledgeBound_default {V : NARG.QROM.Verifier m k e C
     (ok : O' → Prop) (d₀ : O') {t : ℕ} (ht : A.width * (A.budget + A.post) ≤ t) :
     ((A.toKindAlg.composeBothOut C f).realLaw (outEquiv k e)).toOuterMeasure
         {p | ∃ y ∈ p.out, V.Accepted p.oracle (c y) ∧ ok y} ≤
-      simProb (outEquiv k e) (expandAdv (outEquiv k e) (SPBCS.QROM.expansionVia V c) V.kq
+      simProb (outEquiv k e) (expandAdv (outEquiv k e) (NARG.QROM.expansionVia V c) V.kq
           ((A.toTPKindAlg.composeBothOut C f).toQueryAlgCoh.mapOut (·.getD d₀)))
           (fun y D => ok y ∧ NARG.ExtractsAt rel ext (V.stmt (c y)) D) +
         V.knowledgeError β (t + C.Q * C.q + V.kq) := by
@@ -60,7 +61,7 @@ theorem acceptsTest_le_of_knowledgeBound_default {V : NARG.QROM.Verifier m k e C
     MeasureTheory.measure_mono fun p ⟨y, hy, hw⟩ => ⟨y, hy, hw.2, hw.1⟩
   have hpure := B.toOuterMeasure_realLaw_le_coh (outEquiv k e) d₀
     {p | ok p.out ∧ V.Accepted p.oracle (c p.out)}
-  have hacc := SPBCS.QROM.acceptsTest_le_pure_of_queryCount K c ok
+  have hacc := NARG.QROM.acceptsTest_le_pure_of_queryCount K c ok
     (B.toQueryAlgCoh.mapOut (·.getD d₀))
     (AdaptiveIAlg.tpQueryCount (outEquiv k e) A C f (·.getD d₀))
   refine hdom.trans (hle.trans (hpure.trans (hacc.trans (add_le_add le_rfl ?_))))
@@ -79,7 +80,7 @@ theorem acceptsTest_le_of_knowledgeBound_defaultR {V : NARG.QROM.Verifier m k e 
     ∑' H, PMF.uniformOfFintype (Bits m → XOut k e) H *
       ((A.toKindAlg.composeBothOut C id).outLaw H).toOuterMeasure
         {o | ∃ y ∈ o, V.Accepted (outEquiv k e ∘ H) (c y) ∧ ok y} ≤
-      simProb (outEquiv k e) (expandAdv (outEquiv k e) (SPBCS.QROM.expansionVia V c) V.kq
+      simProb (outEquiv k e) (expandAdv (outEquiv k e) (NARG.QROM.expansionVia V c) V.kq
           ((A.toTPKindAlg.composeBothOut C id).toQueryAlgCoh.mapOut (·.getD d₀)))
           (fun y D => ok y ∧ NARG.ExtractsAt rel ext (V.stmt (c y)) D) +
         V.knowledgeError β (t + C.Q * C.q + V.kq) := by
@@ -95,9 +96,9 @@ theorem simProb_expandAdv_mapOut_drop {V : NARG.QROM.Verifier m k e Cl Stmt} {CW
     {t : ℕ} (Qa : QueryAlg (Bits m) (XOut k e) t (Option CW)) (drop : CW → R) (d₀' : CW)
     (g : Option CW → R) (hg : ∀ o, g o = drop (o.getD d₀')) (c : R → Cl) (kq : ℕ)
     (P : R → DB (Bits m) (Out k e) → Prop) :
-    simProb (outEquiv k e) (expandAdv (outEquiv k e) (SPBCS.QROM.expansionVia V (c ∘ drop)) kq
+    simProb (outEquiv k e) (expandAdv (outEquiv k e) (NARG.QROM.expansionVia V (c ∘ drop)) kq
         (Qa.mapOut (·.getD d₀'))) (fun y D => P (drop y) D) =
-      simProb (outEquiv k e) (expandAdv (outEquiv k e) (SPBCS.QROM.expansionVia V c) kq
+      simProb (outEquiv k e) (expandAdv (outEquiv k e) (NARG.QROM.expansionVia V c) kq
         (Qa.mapOut g)) P := by
   have h1 : Qa.mapOut g = (Qa.mapOut (·.getD d₀')).mapOut drop := by
     have : g = drop ∘ (·.getD d₀') := funext hg

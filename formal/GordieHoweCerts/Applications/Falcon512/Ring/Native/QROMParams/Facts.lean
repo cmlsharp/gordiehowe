@@ -48,7 +48,8 @@ record `key.spectrum`, the rows `statement.ring`, the natural-order transform of
 @[expose] instance : FalconRingPowers program where
   toTableSelect := TableSelect.ofSelections (ir := program) (cs := Generated.Falcon512.Ring.Native.QROMParams.selections)
     Generated.Falcon512.Ring.Native.QROMParams.core.wellFormed
-    Generated.Falcon512.Ring.Native.QROMParams.checked.selections ⟨0, by decide⟩
+    Generated.Falcon512.Ring.Native.QROMParams.checked.selections ⟨0, by decide⟩ 0
+    (by decide)
 
 /-- The selection's identifiers. -/
 instance : FalconRingSelect program := ⟨⟨rfl, rfl, rfl, rfl, rfl⟩⟩
@@ -96,7 +97,6 @@ theorem ring_idxBool :
   chal_ne_ring := by decide
   fields := by
     intro v hv
-    change v ∈ [0, 1, 3, 5, 6, 7, 21, 22, 4, 8] at hv
     change program.valueField v = 0
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
@@ -146,7 +146,6 @@ instance : FalconRingBase program where
   const0 := ⟨isConstant_of_kind value_signature_2ezero_kind, by rw [constEntries_of_kind value_signature_2ezero_kind]⟩
   sigFields := by
     intro v hv
-    change v ∈ [1, 10, 23, 24, 25] at hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl
     · exact valueShape_field value_signature_2ezero_header.2
@@ -161,7 +160,6 @@ instance : FalconRingBase program where
     valueShape_size value_signature_2ezero_header.2⟩
   primeVals := by
     intro v hv
-    change v ∈ [8, 9] at hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl
     · exact ⟨value_s2_header.1, valueShape_role value_s2_header.2, valueShape_typeSource value_s2_header.2, value_s2_type.2⟩
@@ -275,63 +273,109 @@ theorem norm_digit_entries : ∀ i < 1024, idx38.entry i = 6 * i ∧ idx39.entry
 
 -- The `decide +kernel` checks of this instance decide closed goals about literals: the named
 -- generated facts (`…_kind`, `expr_…_eq`, `idx…_eq`) are rewritten into them first.
-/-- **The generic norm's identifiers and facts** at the ring's one domain. -/
-@[expose] noncomputable instance : FalconNorm program where
-  dA := 0
-  fA := 0
+-- TODO(ring-names): the ring's generated names replace this record of numerals.
+/-- **The norm site of the ring program** (its norm's names; the ring has no generated names yet,
+so they are given here by number). -/
+instance normSite : Norm.FalconNormSite program where
+  normDomain := ⟨0⟩
+  normField := ⟨0⟩
+  normS2 := ⟨8⟩
+  normS1 := ⟨9⟩
+  normA := ⟨12⟩
+  normSq := ⟨13⟩
+  normCc := ⟨14⟩
+  normNd := ⟨15⟩
+  normNc := ⟨16⟩
+  normD := ⟨17⟩
+  normDc := ⟨18⟩
+  normTarget := ⟨19⟩
+  encodingSlackOffset := ⟨20⟩
+  normZero := ⟨1⟩
+  normCenterZeros := ⟨2⟩
+  encodingHighExpr := ⟨68⟩
+  encodingMidExpr := ⟨70⟩
+  encodingB := ⟨71⟩
+  normDcBoolean := ⟨15⟩
+  encodingBBoolean := ⟨16⟩
+  encodingHigh := ⟨23⟩
+  encodingSlack := ⟨24⟩
+  normCenter := ⟨2⟩
+  normTop := ⟨3⟩
+  normColumn0 := ⟨4⟩
+  normColumn1 := ⟨5⟩
+  normColumn2 := ⟨6⟩
+  normColumn3 := ⟨7⟩
+  normColumn4 := ⟨8⟩
+  normColumn5 := ⟨9⟩
+  normNormalize := ⟨10⟩
+  normComplement := ⟨11⟩
+  normARange := ⟨17⟩
+  normSqRange := ⟨18⟩
+  normCcRange := ⟨19⟩
+  normNdRange := ⟨20⟩
+  normNcRange := ⟨21⟩
+  normDRange := ⟨22⟩
+  normCenterInput := ⟨38⟩
+  normCenterDigit0 := ⟨39⟩
+  normCenterDigit1 := ⟨40⟩
+  normCenterDigit2 := ⟨41⟩
+  normTopCarry := ⟨42⟩
+  normColumn0Left := ⟨43⟩
+  normColumn0Sq := ⟨44⟩
+  normColumn0Cc := ⟨45⟩
+  normColumn1Digit := ⟨46⟩
+  normColumn1Carry := ⟨47⟩
+  normColumn1Sq := ⟨48⟩
+  normColumn1Cc := ⟨49⟩
+  normColumn4Digit := ⟨50⟩
+  normColumn2Carry := ⟨51⟩
+  normColumn2Sq := ⟨52⟩
+  normColumn2Cc := ⟨53⟩
+  normColumn3Carry := ⟨54⟩
+  normColumn3Sq := ⟨55⟩
+  normColumn3Cc := ⟨56⟩
+  normColumn4Carry := ⟨57⟩
+  normColumn4Sq := ⟨58⟩
+  normColumn4Cc := ⟨59⟩
+  normColumn5Left := ⟨60⟩
+  normColumn5Right := ⟨61⟩
+  normNormalizeNd := ⟨62⟩
+  normNormalizeSq := ⟨63⟩
+  normNormalizeNc := ⟨64⟩
+  normNormalizeRight := ⟨65⟩
+  normComplementNd := ⟨66⟩
+  normComplementDc := ⟨67⟩
+  normCenterInputIdx := idx34
+  normDigit0Idx := idx35
+  normDigit1Idx := idx36
+  normDigit2Idx := idx37
+  normTopIdx := idx17
+  normSq0Idx := idx38
+  normCc0Idx := idx39
+  normSq1Idx := idx40
+  normCc1Idx := idx41
+  normSq2Idx := idx42
+  normCc2Idx := idx43
+  normSq3Idx := idx44
+  normCc3Idx := idx45
+  normSq4Idx := idx46
+  normCc4Idx := idx47
+  normSq5Idx := idx48
+  normNdIdx := idx49
+  normSqBatchIdx := idx50
+  normNcIdx := idx51
+  normNcOutIdx := idx52
+  normComplementNdIdx := idx53
+  normDcIdx := idx54
+  encodingHighIdx := idx55
+  encodingMidIdx := idx56
+
+/-- **The generic norm's facts** at the ring's one domain. -/
+@[expose] instance falconNorm : FalconNorm program where
   domainField := domainField0_checked
-  s2 := 8
-  s1 := 9
-  a := 12
-  sq := 13
-  cc := 14
-  nd := 15
-  nc := 16
-  D := 17
-  Dc := 18
-  tgt := 19
-  off := 20
-  z1 := 1
-  z := 2
-  e0 := 38
-  p0 := 2
-  eMax := 71
-  pDc := 15
-  pEncB := 16
-  pRange := 17
-  pHigh := 23
-  pSlack := 24
-  eHigh := 68
-  eMid := 70
-  eB := 71
-  iHigh := idx55
-  iMid := idx56
-  i52 := idx34
-  i54 := idx35
-  i55 := idx36
-  i56 := idx37
-  i57 := idx17
-  i58 := idx38
-  i59 := idx39
-  i60 := idx40
-  i61 := idx41
-  i62 := idx42
-  i63 := idx43
-  i64 := idx44
-  i65 := idx45
-  i66 := idx46
-  i67 := idx47
-  i68 := idx48
-  i69 := idx49
-  i70 := idx50
-  i71 := idx51
-  i72 := idx52
-  i73 := idx53
-  i74 := idx54
   refsOrdered := Generated.Falcon512.Ring.Native.QROMParams.conditions.wellFormed.refsOrdered
   inSource_A := by
     intro v hv
-    change v ∈ [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] at hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · exact ⟨predicate_norm_2ecenter_role.1, program.inSource_of_source predicate_norm_2ecenter_role.2⟩
@@ -405,18 +449,13 @@ theorem norm_digit_entries : ∀ i < 1024, idx38.entry i = 6 * i ∧ idx39.entry
     expr_norm_2ecomplement_2eshape_2eleft_2efirst_2efirst_eq,
     expr_norm_2ecomplement_2eshape_2eleft_2esecond_eq⟩
   exprs_enc := ⟨expr_enc_2eb_2eboolean_2eshape_2eright_2eshared_2esecond_2efirst_eq, expr_enc_2eb_2eboolean_2eshape_2eright_2eshared_2efirst_eq, expr_enc_2eb_2eboolean_2eshape_2eright_eq⟩
-  norm_le := by decide
-  enc_le := by decide
-  idx_enc := by rw [idx55_eq, idx56_eq]; decide +kernel
-  exprs_length := by
-    apply program.expr_lt_of_ne_default
-    rw [expr_enc_2eb_2eboolean_2eshape_2eright_eq]
-    intro h
-    contradiction
+  idx_enc := by
+    change (∀ j < 512, idx55.entry j = 3 * (512 + j) + 2) ∧
+      (∀ j < 512, idx56.entry j = 3 * (512 + j) + 1) ∧ idx55.size = 512 ∧ idx56.size = 512
+    rw [idx55_eq, idx56_eq]; decide +kernel
   sizes_A := ⟨valueShape_size value_s2_header.2, valueShape_size value_signature_2es1_header.2, valueShape_size value_norm_2ea_header.2, valueShape_size value_norm_2esq_header.2, valueShape_size value_norm_2ecc_header.2, valueShape_size value_norm_2end_header.2, valueShape_size value_norm_2enc_header.2, valueShape_size value_norm_2eD_header.2, valueShape_size value_norm_2eDc_header.2, valueShape_size value_member_2ezero_header.2, valueShape_size value_norm_2ecenter_2ezero_header.2⟩
   primeA_all := by
     intro v hv
-    change v ∈ [8, 9, 12, 13, 14, 15, 16, 17] at hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · exact ⟨value_s2_header.1, valueShape_role value_s2_header.2, valueShape_typeSource value_s2_header.2, value_s2_type.2, valueShape_field value_s2_header.2, isConstant_of_priv value_s2_kind⟩
@@ -498,39 +537,39 @@ theorem norm_digit_entries : ∀ i < 1024, idx38.entry i = 6 * i ∧ idx39.entry
     | _ => rfl
   consts_A := by
     refine ⟨isConstant_of_kind value_member_2ezero_kind, valueShape_field value_member_2ezero_header.2, ?_, isConstant_of_kind value_norm_2ecenter_2ezero_kind, valueShape_field value_norm_2ecenter_2ezero_header.2, ?_, isConstant_of_kind value_enc_2eslack_2eoffset_kind, valueShape_field value_enc_2eslack_2eoffset_header.2, ?_⟩
-    · rw [constEntries_of_kind value_member_2ezero_kind]; decide +kernel
-    · rw [constEntries_of_kind value_norm_2ecenter_2ezero_kind]; decide +kernel
-    · rw [constEntries_of_kind value_enc_2eslack_2eoffset_kind]; decide +kernel
-  const41 := ⟨[0], value_member_2ezero_kind, rfl⟩
-  const555 := ⟨valueShape_field value_norm_2etarget_header.2, [38, 16, 53, 1, 2, 0], value_norm_2etarget_kind, by decide⟩
-  i52_entry := fun i hi => (norm_linear_entries i hi).1
-  i54_entry := fun i hi => (norm_linear_entries i hi).2.1
-  i55_entry := fun i hi => (norm_linear_entries i hi).2.2
-  i56_entry := by rw [idx37_eq]; decide +kernel
-  i58_entry := fun i hi => (norm_digit_entries i hi).1
-  i59_entry := fun i hi => (norm_digit_entries i hi).2.1
-  i60_entry := fun i hi => (norm_digit_entries i hi).2.2.1
-  i61_entry := fun i hi => (norm_digit_entries i hi).2.2.2.1
-  i62_entry := fun i hi => (norm_digit_entries i hi).2.2.2.2.1
-  i63_entry := fun i hi => (norm_digit_entries i hi).2.2.2.2.2
-  i64_entry := by rw [idx44_eq]; decide +kernel
-  i65_entry := by rw [idx45_eq]; decide +kernel
-  i66_entry := by rw [idx46_eq]; decide +kernel
-  i67_entry := by rw [idx47_eq]; decide +kernel
-  i68_entry := by rw [idx48_eq]; decide +kernel
-  i52_size := by rw [idx34_eq]; decide +kernel
-  i54_size := by rw [idx35_eq]; decide +kernel
-  i55_size := by rw [idx36_eq]; decide +kernel
-  i56_size := by rw [idx37_eq]; decide +kernel
-  i67_size := by rw [idx47_eq]; decide +kernel
-  i69_entry := by rw [idx49_eq]; decide +kernel
-  i71_entry := by rw [idx51_eq]; decide +kernel
-  i72_entry := by rw [idx52_eq]; decide +kernel
-  i73_entry := by rw [idx53_eq]; decide +kernel
-  i74_entry := by rw [idx54_eq]; decide +kernel
-  i57_entry := by rw [idx17_eq]; decide +kernel
-  i70_entry := norm_i70_entry
-  idx_sizes := by rw [idx49_eq, idx50_eq, idx51_eq, idx52_eq, idx53_eq, idx54_eq]; decide +kernel
+    · erw [constEntries_of_kind value_member_2ezero_kind]; decide +kernel
+    · erw [constEntries_of_kind value_norm_2ecenter_2ezero_kind]; decide +kernel
+    · erw [constEntries_of_kind value_enc_2eslack_2eoffset_kind]; decide +kernel
+  normZero_const := ⟨[0], value_member_2ezero_kind, rfl⟩
+  normTarget_digits := ⟨valueShape_field value_norm_2etarget_header.2, [38, 16, 53, 1, 2, 0], value_norm_2etarget_kind, by decide⟩
+  normCenterInputIdx_entry := fun i hi => (norm_linear_entries i hi).1
+  normDigit0Idx_entry := fun i hi => (norm_linear_entries i hi).2.1
+  normDigit1Idx_entry := fun i hi => (norm_linear_entries i hi).2.2
+  normDigit2Idx_entry := by delta normSite; rw [idx37_eq]; decide +kernel
+  normSq0Idx_entry := fun i hi => (norm_digit_entries i hi).1
+  normCc0Idx_entry := fun i hi => (norm_digit_entries i hi).2.1
+  normSq1Idx_entry := fun i hi => (norm_digit_entries i hi).2.2.1
+  normCc1Idx_entry := fun i hi => (norm_digit_entries i hi).2.2.2.1
+  normSq2Idx_entry := fun i hi => (norm_digit_entries i hi).2.2.2.2.1
+  normCc2Idx_entry := fun i hi => (norm_digit_entries i hi).2.2.2.2.2
+  normSq3Idx_entry := by delta normSite; rw [idx44_eq]; decide +kernel
+  normCc3Idx_entry := by delta normSite; rw [idx45_eq]; decide +kernel
+  normSq4Idx_entry := by delta normSite; rw [idx46_eq]; decide +kernel
+  normCc4Idx_entry := by delta normSite; rw [idx47_eq]; decide +kernel
+  normSq5Idx_entry := by delta normSite; rw [idx48_eq]; decide +kernel
+  normCenterInputIdx_size := by delta normSite; rw [idx34_eq]; decide +kernel
+  normDigit0Idx_size := by delta normSite; rw [idx35_eq]; decide +kernel
+  normDigit1Idx_size := by delta normSite; rw [idx36_eq]; decide +kernel
+  normDigit2Idx_size := by delta normSite; rw [idx37_eq]; decide +kernel
+  normCc4Idx_size := by delta normSite; rw [idx47_eq]; decide +kernel
+  normNdIdx_entry := by delta normSite; rw [idx49_eq]; decide +kernel
+  normNcIdx_entry := by delta normSite; rw [idx51_eq]; decide +kernel
+  normNcOutIdx_entry := by delta normSite; rw [idx52_eq]; decide +kernel
+  normComplementNdIdx_entry := by delta normSite; rw [idx53_eq]; decide +kernel
+  normDcIdx_entry := by delta normSite; rw [idx54_eq]; decide +kernel
+  normTopIdx_entry := by delta normSite; rw [idx17_eq]; decide +kernel
+  normSqBatchIdx_entry := norm_i70_entry
+  idx_sizes := by delta normSite; rw [idx49_eq, idx50_eq, idx51_eq, idx52_eq, idx53_eq, idx54_eq]; decide +kernel
 
 
 /-- The honest norm's source cells are private by their checked kinds. -/
@@ -613,7 +652,7 @@ instance : FalconRingSource program where
       rw [cross_predicates] at hm
       exact List.not_mem_nil hm
     cases hb : (program.predicate q).body with
-    | cross _ _ _ _ _ _ => exact False.elim (hn (by rw [hb]; rfl))
+    | cross c => obtain ⟨_, _, _, _, _, _⟩ := c; exact False.elim (hn (by rw [hb]; rfl))
     | equal _ _ _ _ | mem _ _ _ _ | mod _ _ _ _ _ => rfl
   cells := by
     intro v hv hc

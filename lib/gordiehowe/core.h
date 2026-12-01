@@ -36,6 +36,7 @@
 
 #include "gf2k/gf2_128.h"
 #include "gf2k/gf2_256.h"
+#include "gordiehowe/mac_tail.h"
 #include "gordiehowe/subfield.h"
 #include "gordiehowe/source_metadata.h"
 #include "gordiehowe/wide_int.h"
@@ -634,6 +635,41 @@ struct FieldValues {
       }
     }
   }
+  // The codec of an integer message below RANGE (Node::msg_range; RANGE at
+  // most 2^16): two bytes, the low one first. The writer refuses a value
+  // that is no integer below RANGE; the reader refuses two bytes that hold
+  // RANGE or more, so no other message is accepted.
+  static constexpr size_t kRangeBytes = 2;
+  static void encode_range(const F &f, std::vector<uint8_t> &out, const V &v,
+                           uint32_t range) {
+    if constexpr (F::kCharacteristicTwo) {
+      fail("an integer message in characteristic 2");
+    } else {
+      uint64_t ok = 1;
+      for (const Elt &x : v) {
+        const NatInt n = nat_of_ct(f, x, ok);
+        ok &= ct::lt128(n, NatInt(range));
+        out.push_back(uint8_t(uint64_t(n) & 0xff));
+        out.push_back(uint8_t((uint64_t(n) >> 8) & 0xff));
+      }
+      if (!ok)
+        throw std::runtime_error("an integer message is not below its "
+                                 "range " + std::to_string(range));
+    }
+  }
+  static std::optional<V> decode_range(const F &f, ReadBuffer &rb, size_t n,
+                                       uint32_t range) {
+    V r(n);
+    for (auto &x : r) {
+      uint8_t b[kRangeBytes];
+      if (!rb.have(kRangeBytes)) return std::nullopt;
+      rb.next(kRangeBytes, b);
+      const uint32_t y = uint32_t(b[0]) | (uint32_t(b[1]) << 8);
+      if (y >= range) return std::nullopt;
+      x = f.of_scalar(uint64_t(y));
+    }
+    return r;
+  }
   // A message in the subfield of stored degree D decodes to an element of
   // that subfield by construction, and a non-canonical encoding (a
   // coordinate at or above p, or a bit above the degree in characteristic
@@ -899,6 +935,9 @@ class ValueReader {
   // packed bits, by node id. A value changed after its generator ran (a
   // test's tamper) is dropped, so a program reads it from its elements.
   mutable PackedBitsMap packed_bits;
+  // The prover's random engine, for the pad copies that draw (a PadMap
+  // with randomized()); null in a verifier's run.
+  RandomEngine *rng = nullptr;
 
   // The elements of node ID, which lies in field F.
   template <class F>
@@ -1047,6 +1086,12 @@ struct Node {
   // constraints and generators read directly (the MAC's key shares). The
   // core draws it with the other pads, from the prover's random engine.
   bool key_pad = false;
+  // A zero pad of an integer message (Lowering::range_message_pad; the
+  // MAC's modular tail declares one): when nonzero, the late value it
+  // masks is sent as an integer below MSG_RANGE in two bytes, and the
+  // verifier rejects a proof whose two bytes hold MSG_RANGE or more. At
+  // most 2^16.
+  uint32_t msg_range = 0;
   // Pad copies: the map keeps the pad's masking space as the copy's type
   // (compile() resolves it), and the map acts within one field.
   bool copy_keeps_space = false, copy_same_field = false;
@@ -1207,6 +1252,18 @@ struct PlanRecords {
       Bound bound = 0;
     };
     std::vector<Group> groups;
+    // The tail by modular masking (mac.h's tail_modular) in place of the
+    // assert_mod: TAIL is empty and BLIND the cells c = B + 2 rho. The
+    // quotient's late value (sent as an integer message below the modulus,
+    // with no pad cell), its public message, the carries, the name of the
+    // affine rows, and the rows' two sides as the lowering read them
+    // (Lin<F> of A's field, type-erased): MACConv(r)(X_A) and
+    // 2 Qbar carry + bits(T) - cells + 2 M. The sides are null when a test
+    // left rows out (CompileProfile::test_mac_tail_dropped_rows).
+    bool modular = false;
+    size_t quotient = SIZE_MAX, quotient_message = SIZE_MAX, carry = SIZE_MAX;
+    std::string rows;
+    std::shared_ptr<const void> rows_lhs, rows_rhs;
   };
   // One assert_mod gadget (mod.h). FORM: the field equality, a constant,
   // a Bit, one derived digit or K digits in radix B (top derived below
@@ -1343,10 +1400,15 @@ struct PlanRecords {
   // N + T - 1, without the tables' T that DEGREE adds to read it over
   // |K|); unset, the event's numerator is DEGREE over |K|. EXACT / |K|
   // never exceeds the Lean's error of the challenge.
+  // COPIES is the number of independent draws of the challenge's gadget
+  // (compiler/round_target.h: 1, the challenge alone; above 1, the
+  // challenges LABEL, LABEL#2, ..., each with its own copy of the gadget's
+  // checks on the same committed values).
   struct Charge {
     std::string label;
     Bound degree = 0;
     std::optional<Bound> exact = std::nullopt;
+    unsigned copies = 1;
   };
   // A statement member's check (relation.h's In::check): the member's name
   // (a record's member dotted), its canonical bytes [offset, offset +
@@ -1357,6 +1419,16 @@ struct PlanRecords {
     size_t offset = 0, bytes = 0;
     std::vector<uint64_t> args;
   };
+  // A link in the exponent (mac.h's link; link.h): its label, the odd
+  // domain A and the binary domain H by index, the shared bits, its trees
+  // and whether it is exact (no rescaling).
+  struct Link {
+    std::string name;
+    size_t a_domain = 0, h_domain = 0;
+    size_t shared = 0, trees = 0;
+    bool exact = false;
+  };
+  std::vector<Link> links;
   std::vector<Mac> macs;
   std::vector<Mod> mods;
   std::vector<ModEq> mod_equalities;
@@ -1384,6 +1456,34 @@ struct PlanRecords {
   std::vector<Permutation> permutations;
   std::vector<FilteredPermutation> filtered_permutations;
   std::vector<Charge> charges;
+  // The round target's choices among a system's challenges
+  // (compiler/round_target.h): each gadget drawn again, with the challenges
+  // of its first copy, the challenges of its later copies (copy by copy, in
+  // the first copy's order), its copies, and the sum of its challenges'
+  // numerators at one draw.
+  struct Strengthened {
+    std::string gadget;
+    std::vector<std::string> challenges, redraws;
+    unsigned copies = 1;
+    Bound numerator = 0;
+  };
+  std::vector<Strengthened> strengthened;
+  // The parts a lookup's second draw declares again (range.h's amplifier):
+  // the first copy's weights table or group circuit FIRST, the second
+  // copy's SECOND, and the second draw's challenge REDRAW, by name.
+  struct LookupCopy {
+    std::string first, second, redraw;
+  };
+  std::vector<LookupCopy> lookup_copies;
+  // Each MAC's key form (compiler/mac.h): its name, the binary domain of
+  // its key, its chunks, and whether its chunk keys are independent
+  // challenge elements (charged 1) or the powers of one key (charged NCH).
+  struct MacKeys {
+    std::string name, domain;
+    size_t nch = 0;
+    bool independent = false;
+  };
+  std::vector<MacKeys> mac_keys;
   std::vector<MemberCheck> member_checks;
   // A convolution the conv lowering (compiler/conv.h) realizes by the
   // spectral batch BATCH: the source conv node CONV
@@ -2750,18 +2850,35 @@ struct MacBasis {
 };
 inline const MacBasis kMacBasisGF2_256{256, {10, 5, 2, 0}};
 
-// The security a compile profile targets. It sets the field of a MAC
-// between two odd domains, which the program does not list and no domain
-// commits: GF(2^128) when classical, GF(2^256) when post-quantum.
-enum class Security { kClassical, kPostQuantum };
-
 // The compile profile: the policies of the lowering passes.
 struct CompileProfile {
   std::string name = "default";
   uint32_t version = 1;
   RangePolicy range;
   std::vector<MacBasis> mac_bases = {kMacBasisGF2_256};
-  Security security = Security::kPostQuantum;
+  // The parameter set's label (params/param_sets.h's kDigestLabel): when
+  // not empty it enters the compile cache's key and the system digest, so
+  // that a parameter set's plans and proofs are its own even where its
+  // values are another's. The ROM and QROM parameter sets' is empty.
+  std::string param_set;
+  // The verifier takes the opened columns' run coding in the writer's
+  // encoding only (zk/zk_proof.h's ColumnCoding::kCanonical), and rejects
+  // every other encoding of the same values. When set it enters the
+  // compile cache's key and the system digest. Off in the ROM and QROM
+  // parameter sets, whose verifier takes the published reader's encodings.
+  bool canonical_columns = false;
+  // The proof ends with the seal: after every domain's branch of the
+  // transcript has finished, the branches join the main transcript, which
+  // absorbs the seal's label, and its digest is the proof's last
+  // digest-size bytes (transcript_fork.h). The verifier computes the same
+  // digest and rejects a proof whose last bytes differ. When set it enters
+  // the compile cache's key and the system digest. Off in the ROM and QROM
+  // parameter sets.
+  bool seal = false;
+  // The width in bits of the field of a MAC between two odd domains, which
+  // the program does not list and no domain commits: 128 (GF(2^128)) or
+  // 256 (GF(2^256)).
+  size_t odd_mac_field_bits = 256;
   // The MAC ablation, a measurement control (benchmarks: gh-*-nomac), as
   // Longfellow's MAC ablation removes its MACs (longfellow-baselines
   // mdoc-v7-mac-ablation): the equalities across two domains lower to
@@ -2782,10 +2899,61 @@ struct CompileProfile {
   // challenge polynomial has zero chunks). Not combined with
   // unsound_no_mac.
   bool unsound_per_chunk_mac = false;
+  // The MAC's tail by modular masking (compiler/mac.h's tail_modular,
+  // mac_tail.h): the odd side of an equality between a binary and an odd
+  // domain commits one cell per tag bit before the key, and after it sends
+  // the quotient as an integer below the public modulus in two bytes and
+  // the carry as a late Bit, in place of the blind copy, the accumulators,
+  // their quotient digits and the digits' lookups. Taken by a MAC between
+  // a binary and an odd domain that mac_tail_fits admits: the odd field's
+  // characteristic is at least mac_tail_min_characteristic(acc_max) and
+  // the modulus fits two bytes (the compile report says which tail each
+  // MAC takes). Any other keeps the published tail, and so does every MAC
+  // between two odd domains, on both sides (mac.h's mac_odd). When set it
+  // enters the compile cache's key and the system digest. Off in the ROM
+  // and QROM parameter sets.
+  bool mac_modular_tail = false;
+  // Tests only: the tag bits whose affine row the modular tail leaves out,
+  // an unsound system that shows the rows are what binds the carries. It
+  // enters the compile cache's key and the system digest.
+  std::vector<size_t> test_mac_tail_dropped_rows;
+  // Tests only: the MAC takes an odd side that carries no Boolean
+  // constraint (a bit_from_unchecked value, which the MAC otherwise
+  // refuses: mac.h's mac_only), an unsound system that shows the Boolean
+  // checks of the odd side are what rejects a side that is no bit vector.
+  // When set it enters the compile cache's key and the system digest.
+  bool test_mac_unchecked_bits = false;
+  // Tests only: the range lowering declares one more circuit per domain
+  // with a lookup, named test.reader:<domain>, which asserts nothing and
+  // reads the lookup challenge (1) or the first table's weights (2): a
+  // reader of the first draw that a second draw does not rebuild
+  // (range.h's lookup_redraw_obstacle refuses the second draw). When set
+  // it enters the compile cache's key and the system digest.
+  unsigned test_lookup_reader = 0;
+  // The key form of the MAC between a binary domain and an odd domain
+  // (mac.h's mac_only): independent chunk keys, one challenge of as many
+  // elements as the MAC has chunks, charged 1 / |K|; unset, the powers of
+  // one key, charged (chunks) / |K|. The V2 formats set it; the published
+  // ones do not. A MAC's key form enters the compile cache's key and the
+  // system digest with the MAC (the lowering's summary), so a system
+  // without such a MAC is the same system under either setting. A MAC of
+  // one chunk keeps the powers' form under the flag (one key either way).
+  // A system lowered with one setting cannot be lowered again with the
+  // other (system.h).
+  bool independent_mac_keys = false;
+  // An equality between a binary domain over GF(2^128) or GF(2^256) and an
+  // odd domain lowers to the link in the exponent (link.h; mac.h's link)
+  // in place of the MAC, for the sides the link can take (whole private Bit
+  // values of the odd domain that only circuit constraints need read): the
+  // odd domain does not commit those bits, its input claim on them is sent
+  // masked, and a second GKR instance of the binary domain checks it by
+  // product trees. The other sides keep the MAC. A system with a link
+  // takes the linked schedule (system.h). A per-application setting, as the
+  // per-round target is; when set it enters the compile cache's key and
+  // the system digest.
+  bool exponent_link = false;
   // The width in bits of the MAC field between two odd domains.
-  size_t odd_mac_bits() const {
-    return security == Security::kClassical ? 128 : 256;
-  }
+  size_t odd_mac_bits() const { return odd_mac_field_bits; }
 };
 
 namespace compiler {
@@ -2879,8 +3047,88 @@ class PadMap {
     return m;
   }
 
+  // The canonical integers of the coordinates of each element of the odd
+  // field FS over its prime field (its serialization: COORDS coordinates,
+  // STRIDE bits apart, each a canonical little-endian integer), BITS bits
+  // per coordinate, least significant first, as 0/1 elements of the binary
+  // field FD: a Bit vector. The link's mask bits (link.h) are this map of
+  // its mask R.
+  static PadMap canonical_bits(const FS &fs, const FD &fd, size_t bits,
+                               size_t coords, size_t stride) {
+    static_assert(!FS::kCharacteristicTwo, "canonical_bits: an odd field");
+    static_assert(FD::kCharacteristicTwo,
+                  "canonical_bits: into a binary field");
+    if (coords == 0 || bits > stride ||
+        (coords - 1) * stride + bits > 8 * FS::kBytes)
+      throw CompileError("PadMap::canonical_bits: the coordinates' bits");
+    PadMap m("canonical_bits");
+    put_u64(m.params_, bits);
+    put_u64(m.params_, coords);
+    put_u64(m.params_, stride);
+    m.type_ = Type{Base::kBit};
+    m.out_n_ = [bits, coords](size_t n) { return n * coords * bits; };
+    const FS *ps = &fs;
+    const FD *pf = &fd;
+    m.apply_ = [ps, pf, bits, coords, stride](const In &x) {
+      Out y;
+      y.reserve(x.size() * coords * bits);
+      for (const auto &e : x) {
+        uint8_t b[FS::kBytes];
+        ps->to_bytes_field(b, e);
+        for (size_t c = 0; c < coords; ++c)
+          for (size_t i = 0; i < bits; ++i) {
+            const size_t at = c * stride + i;
+            y.push_back(ct::bit_elt(*pf, uint64_t(b[at / 8] >> (at % 8))));
+          }
+      }
+      return y;
+    };
+    return m;
+  }
+
+  // The cells of the MAC's modular tail (mac_tail.h): per coefficient B
+  // of each element of the binary field FS (the polynomial basis, as
+  // polynomial_bits), the element B + 2 rho of FD's prime field with rho
+  // exactly uniform in [0, QBAR), fresh per coefficient: uniform_below's
+  // rejection sampling on 16 bits of the prover's random engine per draw,
+  // at most kMacTailMaxDraws draws a coefficient (past them the draw is a
+  // std::runtime_error and the prover fails: probability below 2^-288 a
+  // coefficient). A value of TYPE (the designated subfield, or the field
+  // where it is prime), under no check. The map draws (randomized()), so
+  // the core fills it with draw().
+  static PadMap masked_bits(const FD &fd, uint32_t qbar, Type type) {
+    static_assert(FS::kCharacteristicTwo, "masked_bits: a binary field");
+    static_assert(!FD::kCharacteristicTwo, "masked_bits: into an odd field");
+    if (qbar < 1 || qbar > kMacTailMaxModulus)
+      throw CompileError("PadMap::masked_bits: a modulus of two bytes");
+    PadMap m("masked_bits");
+    put_u64(m.params_, FS::kBits);
+    put_u64(m.params_, qbar);
+    m.type_ = type;
+    m.out_n_ = [](size_t n) { return n * FS::kBits; };
+    const FD *pf = &fd;
+    m.draw_ = [pf, qbar](const In &x, RandomEngine &rng) {
+      Out y;
+      y.reserve(x.size() * FS::kBits);
+      for (const auto &e : x)
+        for (size_t i = 0; i < FS::kBits; ++i) {
+          const uint64_t rho = uniform_below(qbar, [&rng] {
+            uint8_t b[2];
+            rng.bytes(b, 2);
+            return uint16_t(b[0] | (uint16_t(b[1]) << 8));
+          });
+          y.push_back(pf->of_scalar(uint64_t(e[i]) + 2 * rho));
+        }
+      return y;
+    };
+    return m;
+  }
+
   const std::string &name() const { return name_; }
   const std::vector<uint8_t> &params() const { return params_; }
+  // Whether the map draws from the prover's random engine (draw()).
+  bool randomized() const { return draw_ != nullptr; }
+  Out draw(const In &x, RandomEngine &rng) const { return draw_(x, rng); }
   size_t out_n(size_t in_n) const { return out_n_(in_n); }
   bool keeps_space() const { return keeps_space_; }
   bool same_field() const { return same_field_; }
@@ -2901,6 +3149,7 @@ class PadMap {
   Type type_{Base::kField};
   std::function<size_t(size_t)> out_n_;
   std::function<Out(const In &)> apply_;
+  std::function<Out(const In &, RandomEngine &)> draw_;
 };
 
 // The identity of a public computation's function, for the system digest:

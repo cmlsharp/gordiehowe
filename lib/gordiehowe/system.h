@@ -25,6 +25,11 @@
 //               Ligero opening over the GKR, batch, affine and quadratic
 //               rows
 //
+// A system with a link in the exponent (CompileProfile::exponent_link;
+// link.h) takes the linked schedule (kLinkScheduleVersion below): every
+// domain's reductions on the domain fork, a join, and every domain's
+// opening on a second fork.
+//
 // Threading (threads.h) is one knob for every construction:
 // ProveOptions::multithreaded and verify's MULTITHREADED argument, both
 // defaulting to GH_THREADS=multi. Multi-threaded runs the domains'
@@ -85,6 +90,25 @@
 
 namespace proofs::gordiehowe {
 
+// The schedule of a system with a link in the exponent (link.h), which
+// its digest names (transcript_fork.h's linked schedule). After the phases
+// the main transcript forks into the domains' branches (d, 0), on which
+// every domain runs its reductions alone (DomainProverBase::reduce), in
+// parallel: its batches and its GKR on the branches of its nested fork. The
+// GKR branch of the link's odd domain A goes on, after A's sumcheck, with
+// the link's step (eta, mu, the rescalings of the rescaled case, the masked
+// quotients) and then the sumcheck of the link's circuit, a second GKR
+// instance of the binary domain H, in H's field: H's public values of the
+// link are a function of A's GKR branch up to that sumcheck, and H's own
+// branches run beside A's. The domains' branches then join the main
+// transcript in domain order, which forks again into the branches (d, 1),
+// on which every domain runs its opening (DomainProverBase::open: its
+// rows, on H with the link circuit's, its packing stages and its opening
+// test), in parallel. The seal, when the system has one, joins the second
+// fork's branches. Every challenge of an opening so follows every domain's
+// reductions, the link's messages among them.
+inline constexpr uint64_t kLinkScheduleVersion = 2;
+
 template <class S>
 class BasicCompiledSystem;
 
@@ -123,6 +147,8 @@ template <class S>
 class ConvLowering;
 template <class S>
 class PublicExprLowering;
+template <class S>
+class RoundTargetLowering;
 }  // namespace compiler
 
 namespace internal {
@@ -471,10 +497,24 @@ inline void print_proof_digest(const std::vector<uint8_t> &proof) {
 template <class S>
 struct BasicProveOptions {
   std::function<void(size_t id, typename S::Value &value)> tamper;
+  // Tests only: a value TAMPER changed, and every private input, skips
+  // the prover's check of its declared type, so that a cheating prover can
+  // hold a Bit that is no bit; the verifier must reject its proof.
+  bool tamper_unchecked = false;
+  // Tests only: sees each public computation the prover makes, after it
+  // is checked (a cheating prover that reads a value computed from a
+  // challenge, as a MAC's chunk keys). It changes no value and no proof.
+  std::function<void(size_t id, const typename S::Value &value)> observe;
+  // Tests only: changes the messages of the link in the exponent before
+  // they are absorbed (LinkRun::tamper).
+  std::function<void(std::vector<uint8_t> &mu, std::vector<uint8_t> &advice)>
+      link_tamper;
   ProveTimes *times = nullptr;
   // Receives the bytes of each domain's section of the serialized proof
   // (its batch messages and ZK proof), in domain order.
   std::vector<size_t> *domain_bytes = nullptr;
+  // Receives the serialized proof's bytes by component (proof_bytes.h).
+  ProofBytes *proof_bytes = nullptr;
   // Changes batch B of domain D's zerocheck messages (the alternative of
   // D's field) before they are absorbed. Later rounds are not recomputed,
   // so this is a tampered message, not an adaptive cheater.
@@ -635,6 +675,11 @@ class BasicCompiledSystem {
   const ir::Program &program() const { return *program_; }
   const std::string &profile_name() const { return profile_name_; }
   uint32_t profile_version() const { return profile_version_; }
+  // Whether the system's proofs end with the seal (CompileProfile::seal),
+  // and whether its verifier takes the opened columns in the writer's
+  // encoding only (CompileProfile::canonical_columns).
+  bool sealed() const { return seal_; }
+  bool canonical_columns() const { return canonical_columns_; }
   Space message_space(size_t id) const { return msg_space(id); }
   uint16_t message_degree(size_t id) const { return msg_degree(id); }
   size_t message_bytes(size_t id) const { return msg_bytes(id); }
@@ -743,11 +788,20 @@ class BasicCompiledSystem {
     if (n.domain < 0) return n.pad_space;
     return domains_[n.domain]->resolve(n.pad_space);
   }
+  // The range of an integer message (its pad's Node::msg_range), 0 for a
+  // message in a field or subfield codec.
+  uint32_t msg_range(size_t x) const {
+    return nodes_[static_cast<size_t>(plan_.pad_of[x])].msg_range;
+  }
   size_t msg_bytes(size_t x) const {
     const Space s = msg_space(x);
     const uint16_t d = msg_degree(x);
-    return nodes_[x].n * with_field<S>(nodes_[x], [s, d](const auto &f) {
-             return FieldValues<std::decay_t<decltype(f)>>::codec_bytes(s, d);
+    const uint32_t range = msg_range(x);
+    return nodes_[x].n *
+           with_field<S>(nodes_[x], [s, d, range](const auto &f) {
+             using F = std::decay_t<decltype(f)>;
+             return range != 0 ? FieldValues<F>::kRangeBytes
+                               : FieldValues<F>::codec_bytes(s, d);
            });
   }
 
@@ -764,6 +818,10 @@ class BasicCompiledSystem {
   PlanRecords records_;
   std::string profile_name_;
   uint32_t profile_version_ = 0;
+  // The compile profile's proof format (CompileProfile::canonical_columns
+  // and ::seal).
+  bool canonical_columns_ = false;
+  bool seal_ = false;
   std::vector<size_t> public_inputs_;
   CacheOutcome cache_;
   // The realized program the domains were built from.
@@ -847,6 +905,8 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   if (s.lowered_with()) {
     cs.profile_name_ = s.lowered_with()->name;
     cs.profile_version_ = s.lowered_with()->version;
+    cs.canonical_columns_ = s.lowered_with()->canonical_columns;
+    cs.seal_ = s.lowered_with()->seal;
   }
   for (const auto &d : s.domains()) cs.domains_.push_back(d.get());
   std::vector<Node> &N = cs.nodes_;
@@ -1067,6 +1127,26 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     std::map<std::string, size_t> label;
     for (size_t id = 0; id < n0; ++id)
       if (N[id].kind == Kind::kChallenge) label[N[id].name] = id;
+    // The gadgets drawn again (PlanRecords::strengthened): a first copy's
+    // challenge is charged with its copies; a later copy's challenge has no
+    // charge of its own, and its computed bound is the first copy's (the
+    // same checks on the same values).
+    std::map<std::string, unsigned> copies;
+    std::map<std::string, std::string> redraw_of;
+    for (const auto &st : cs.records_.strengthened)
+      for (size_t i = 0; i < st.challenges.size(); ++i) {
+        copies[st.challenges[i]] = st.copies;
+        redraw_of[st.redraws[i]] = st.challenges[i];
+      }
+    for (const auto &[c, deg] : computed) {
+      const auto it = redraw_of.find(N[c].name);
+      if (it == redraw_of.end()) continue;
+      const auto first = computed.find(label.at(it->second));
+      if (first == computed.end() || first->second != deg)
+        fail("challenge '" + N[c].name + "', a second draw of '" +
+             it->second + "', has the degree bound " + bound_str(deg) +
+             ", which is not the first draw's");
+    }
     for (const auto &ch : cs.records_.charges) {
       auto it = label.find(ch.label);
       if (it != label.end() && !realization_challenge(N[it->second])) {
@@ -1076,7 +1156,11 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       charges.push_back(ch);
     }
     for (const auto &[c, deg] : computed) {
-      charges.push_back({N[c].name, deg});
+      if (redraw_of.count(N[c].name) != 0) continue;
+      PlanRecords::Charge charge{N[c].name, deg};
+      if (const auto it = copies.find(N[c].name); it != copies.end())
+        charge.copies = it->second;
+      charges.push_back(charge);
       degree_lines +=
           "  degree bound " + N[c].name + ": " + bound_str(deg) + " from " +
           std::to_string(readers[c]) + " predicate" +
@@ -1235,9 +1319,105 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       auto it = challenge.find(ch.label);
       if (it == challenge.end()) continue;
       const Node &n = N[it->second];
-      cs.plan_.charges.push_back({ch.label, phase[it->second], n.field,
-                                  n.fobj, ch.exact.value_or(ch.degree)});
+      // The set a challenge avoids is at most the part of its degree that
+      // is not its exact numerator (the range lookups' tables).
+      cs.plan_.charges.push_back(
+          {ch.label, phase[it->second], n.field, n.fobj,
+           ch.exact.value_or(ch.degree), ch.copies,
+           ch.exact ? ch.degree - *ch.exact : Bound(0)});
     }
+    cs.plan_.mac_keys = cs.records_.mac_keys;
+    // Report only (CompilePlan::reach): per field, the least numerator its
+    // phases reach when every amplifier is drawn twice, and when every one
+    // but the costly ones is. A challenge of an amplifier, or one already
+    // drawn twice, counts in the phase's one unit; a MAC key counts 1 (the
+    // charge of independent chunk keys, which a format with
+    // CompileProfile::independent_mac_keys has; under a format without it
+    // the key's charge is its chunks and this report states what the
+    // format would reach with the flag); every other challenge its
+    // numerator (one more when it avoids a set).
+    {
+      std::map<std::string, bool> amplified;
+      for (const auto &a : s.amplifiers())
+        for (size_t c : a.challenges) amplified[N[c].name] = a.costly;
+      // The key of the MAC <name> is the challenge <name>.beta.
+      std::set<std::string> mac_key;
+      for (const auto &m : cs.records_.mac_keys)
+        mac_key.insert(m.name + ".beta");
+      struct Sum {
+        Bound fixed = 0, costly = 0;
+        bool cheap = false;
+        Bound worst_fixed = 0, worst_costly = 0;
+        std::string fixed_label, costly_label;
+      };
+      std::map<std::tuple<size_t, const void *, size_t>, Sum> sums;
+      for (const auto &c : cs.plan_.charges) {
+        Sum &u = sums[{c.field, c.fobj, c.phase}];
+        // A later copy's challenge is named after the first copy's.
+        const std::string base = c.label.substr(0, c.label.find('#'));
+        const auto am = amplified.find(base);
+        const Bound n =
+            bound_add(c.exact, Bound(c.excluded != Bound(0) ? 1 : 0));
+        if (am != amplified.end() && am->second) {
+          if (base != c.label) continue;
+          u.costly = bound_add(u.costly, n);
+          if (n > u.worst_costly) {
+            u.worst_costly = n;
+            u.costly_label = c.label;
+          }
+        } else if (am != amplified.end() || c.copies > 1) {
+          u.cheap = true;
+        } else {
+          const Bound m = mac_key.count(c.label) != 0 ? Bound(1) : n;
+          u.fixed = bound_add(u.fixed, m);
+          if (m > u.worst_fixed) {
+            u.worst_fixed = m;
+            u.fixed_label = c.label;
+          }
+        }
+      }
+      std::map<std::pair<size_t, const void *>, CompilePlan::PhaseReach> reach;
+      for (const auto &[key, u] : sums) {
+        const size_t ph = std::get<2>(key);
+        auto name = [&](const std::string &label, const Bound &n) {
+          return "phase " + std::to_string(ph) +
+                 (label.empty()
+                      ? std::string(", its challenges at two draws")
+                      : ", the challenge '" + label + "' of numerator " +
+                            bound_str(n));
+        };
+        const Bound unit(1);
+        const bool any = u.cheap || u.costly > Bound(0);
+        const Bound all = bound_add(u.fixed, any ? unit : Bound(0));
+        const Bound cheap =
+            bound_add(bound_add(u.fixed, u.costly), u.cheap ? unit : Bound(0));
+        CompilePlan::PhaseReach &r = reach[{std::get<0>(key), std::get<1>(key)}];
+        r.field = std::get<0>(key);
+        r.fobj = std::get<1>(key);
+        if (all > r.floor_all) {
+          r.floor_all = all;
+          r.round_all = name(u.fixed_label, u.worst_fixed);
+        }
+        if (cheap > r.floor_cheap) {
+          r.floor_cheap = cheap;
+          r.round_cheap = u.worst_costly > u.worst_fixed
+                              ? name(u.costly_label, u.worst_costly)
+                              : name(u.fixed_label, u.worst_fixed);
+        }
+      }
+      for (const auto &[key, r] : reach) cs.plan_.reach.push_back(r);
+    }
+    // A later copy's challenges are drawn in the first copy's phase: the
+    // copies are one verifier message.
+    for (const auto &st : cs.records_.strengthened)
+      for (size_t i = 0; i < st.challenges.size(); ++i) {
+        const auto a = challenge.find(st.challenges[i]);
+        const auto b = challenge.find(st.redraws[i]);
+        if (a == challenge.end() || b == challenge.end() ||
+            phase[a->second] != phase[b->second])
+          fail("challenge '" + st.redraws[i] + "', a second draw of '" +
+               st.challenges[i] + "', is not drawn in its phase");
+      }
   }
   for (const DomainBase<S> *d : cs.domains_)
     for (size_t x : d->bound_ids()) {
@@ -1288,6 +1468,46 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     put_str(k, cs.label_);
     put_str(k, s.lowered_with() ? s.lowered_with()->name : std::string());
     put_u64(k, s.lowered_with() ? s.lowered_with()->version : 0);
+    // The parameter set's label, when the compile profile has one.
+    if (s.lowered_with() && !s.lowered_with()->param_set.empty()) {
+      put_str(k, "profile.param_set");
+      put_str(k, s.lowered_with()->param_set);
+    }
+    // The proof format's departures from the published one, each by name
+    // when the compile profile sets it.
+    if (cs.canonical_columns_) put_str(k, "profile.canonical_columns");
+    if (cs.seal_) {
+      put_str(k, "profile.seal");
+      put_u64(k, fork::kSealVersion);
+    }
+    if (s.lowered_with() && s.lowered_with()->mac_modular_tail) {
+      put_str(k, "profile.mac_modular_tail");
+      put_u64(k, s.lowered_with()->test_mac_tail_dropped_rows.size());
+      for (size_t i : s.lowered_with()->test_mac_tail_dropped_rows)
+        put_u64(k, i);
+    }
+    // The round target's choices among the challenges (round_target.h,
+    // mac.h), each by name when there is one: a gadget's copies and a MAC's
+    // independent keys. (The batches' widths and point forms follow from
+    // the domains' targets, which the domains' keys hold.)
+    for (const auto &st : cs.records_.strengthened) {
+      put_str(k, "round-target.copies");
+      put_str(k, st.gadget);
+      put_u64(k, st.copies);
+    }
+    for (const auto &mk : cs.records_.mac_keys)
+      if (mk.independent) {
+        put_str(k, "round-target.independent-keys");
+        put_str(k, mk.name);
+      }
+    if (s.lowered_with() && s.lowered_with()->exponent_link)
+      put_str(k, "profile.exponent_link");
+    if (s.lowered_with() && s.lowered_with()->test_mac_unchecked_bits)
+      put_str(k, "profile.test_mac_unchecked_bits");
+    if (s.lowered_with() && s.lowered_with()->test_lookup_reader != 0) {
+      put_str(k, "profile.test_lookup_reader");
+      put_u64(k, s.lowered_with()->test_lookup_reader);
+    }
     // The options that force the decisions the entry stores: the placement
     // pins, the Ligero choice's forced repetitions (all domains', and by
     // domain) and masking, and the packing tree's forced chains.
@@ -1300,6 +1520,21 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     }
     put_u64(k, options.ligero_masking ? 1 + uint64_t(*options.ligero_masking)
                                       : 0);
+    // The tableau search's forced rates, when any is set.
+    if (options.tableau_rate != 0 || !options.domain_tableau_rate.empty()) {
+      put_str(k, "options.tableau_rate");
+      put_u64(k, options.tableau_rate);
+      put_u64(k, options.domain_tableau_rate.size());
+      for (const auto &[nm, rate] : options.domain_tableau_rate) {
+        put_str(k, nm);
+        put_u64(k, rate);
+      }
+    }
+    // The forced choice of the evaluation test, when set.
+    if (options.evaluation_test != 0) {
+      put_str(k, "options.evaluation_test");
+      put_u64(k, options.evaluation_test);
+    }
     put_u64(k, options.forced_chains.size());
     for (const auto &[edge, chain] : options.forced_chains) {
       put_u64(k, edge.first);
@@ -1332,7 +1567,8 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
                      (n.cached ? 16 : 0) | (n.expression ? 32 : 0) |
                      (n.realization ? 64 : 0) |
                      (n.stmt_bound != 0 ? 128 : 0) | (n.zero_pad ? 256 : 0) |
-                     (n.key_pad ? 512 : 0));
+                     (n.key_pad ? 512 : 0) | (n.msg_range != 0 ? 1024 : 0));
+      if (n.msg_range != 0) put_u64(k, n.msg_range);
       // A statement bound, only when declared: a system without one keeps
       // its digest.
       if (n.stmt_bound != 0) {
@@ -1600,7 +1836,10 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       put_u64(descr, static_cast<uint64_t>(n.pad_space) |
                          (static_cast<uint64_t>(n.pad_degree) << 8) |
                          (n.zero_pad ? uint64_t(1) << 24 : 0) |
-                         (n.key_pad ? uint64_t(1) << 25 : 0));
+                         (n.key_pad ? uint64_t(1) << 25 : 0) |
+                         (n.msg_range != 0 ? uint64_t(1) << 26 : 0));
+      // An integer message's range, only when declared.
+      if (n.msg_range != 0) put_u64(descr, n.msg_range);
       put_u64(descr, n.deps.size());
       for (size_t d : n.deps) put_u64(descr, d);
       put_u64(descr, n.tests.size());
@@ -1623,6 +1862,38 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     // The compile profile and each lowering's description.
     put_str(descr, s.lowered_with() ? s.lowered_with()->name : std::string());
     put_u64(descr, s.lowered_with() ? s.lowered_with()->version : 0);
+    // The parameter set's label, when the compile profile has one.
+    if (s.lowered_with() && !s.lowered_with()->param_set.empty()) {
+      put_str(descr, "profile.param_set");
+      put_str(descr, s.lowered_with()->param_set);
+    }
+    // The proof format's departures from the published one, each by name
+    // when the compile profile sets it.
+    if (cs.canonical_columns_) put_str(descr, "profile.canonical_columns");
+    if (cs.seal_) {
+      put_str(descr, "profile.seal");
+      put_u64(descr, fork::kSealVersion);
+    }
+    if (s.lowered_with() && s.lowered_with()->mac_modular_tail) {
+      put_str(descr, "profile.mac_modular_tail");
+      put_u64(descr, s.lowered_with()->test_mac_tail_dropped_rows.size());
+      for (size_t i : s.lowered_with()->test_mac_tail_dropped_rows)
+        put_u64(descr, i);
+    }
+    // The link in the exponent, with the schedule a linked system takes
+    // (kLinkScheduleVersion).
+    if (s.lowered_with() && s.lowered_with()->exponent_link) {
+      put_str(descr, "profile.exponent_link");
+      put_u64(descr, kLinkScheduleVersion);
+    }
+    // Tests only: the MAC without its requirement of a Boolean constraint
+    // on the odd side.
+    if (s.lowered_with() && s.lowered_with()->test_mac_unchecked_bits)
+      put_str(descr, "profile.test_mac_unchecked_bits");
+    if (s.lowered_with() && s.lowered_with()->test_lookup_reader != 0) {
+      put_str(descr, "profile.test_lookup_reader");
+      put_u64(descr, s.lowered_with()->test_lookup_reader);
+    }
     put_u64(descr, s.summaries().size());
     for (const auto &[nm, sum] : s.summaries()) {
       put_str(descr, nm);
@@ -1702,6 +1973,24 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     for (const auto &l : sum.report) o << "    " << l << "\n";
   }
   for (const auto &c : cs.compiled_) o << c->report();
+  // Report only: the highest per-round target every domain reaches under
+  // its strengthening policy (DomainPlan::reach_half), and the domain and
+  // round that bind it.
+  {
+    size_t best = 0;
+    std::string where;
+    for (size_t i = 0; i < cs.compiled_.size(); ++i) {
+      const DomainPlan p = cs.compiled_[i]->plan();
+      if (p.reach_half == 0 || (best != 0 && p.reach_half >= best)) continue;
+      best = p.reach_half;
+      where = "domain " + cs.domains_[i]->name + ", " + p.reach_round + " (" +
+              std::to_string(p.reach_num) + "/|K|)";
+    }
+    if (best != 0)
+      o << "  highest per-round target the system reaches under its "
+           "strengthening policy: 2^-"
+        << double(best) / 2 << ", bound by " << where << "\n";
+  }
   // Node lines grouped by scope: the root's, then each scope's in
   // declaration order (a node belongs to the longest scope prefixing its
   // name).
@@ -1800,8 +2089,8 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
 
 // Lowers S in place under the profile P, once per system, and compiles it
 // with OPTIONS. A second call with the same profile (name, version,
-// unsound_no_mac, unsound_per_chunk_mac) reuses the lowered system; a
-// different profile is a CompileError.
+// unsound_no_mac, unsound_per_chunk_mac, canonical_columns, seal) reuses
+// the lowered system; a different profile is a CompileError.
 template <class Hash, class... Fs>
 std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     BasicConstraintSystem<Hash, Fs...> &s, const CompileProfile &p,
@@ -1825,6 +2114,40 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
            (s.profile_->unsound_per_chunk_mac ? "with" : "without") +
            " the per-chunk MAC ablation; it cannot be lowered again " +
            (p.unsound_per_chunk_mac ? "with" : "without") + " it");
+    if (s.profile_->canonical_columns != p.canonical_columns)
+      fail("system " + s.system_name() + " was lowered " +
+           (s.profile_->canonical_columns ? "with" : "without") +
+           " the canonical coding of the opened columns; it cannot be "
+           "lowered again " +
+           (p.canonical_columns ? "with" : "without") + " it");
+    if (s.profile_->seal != p.seal)
+      fail("system " + s.system_name() + " was lowered " +
+           (s.profile_->seal ? "with" : "without") +
+           " the seal; it cannot be lowered again " +
+           (p.seal ? "with" : "without") + " it");
+    if (s.profile_->mac_modular_tail != p.mac_modular_tail ||
+        s.profile_->test_mac_tail_dropped_rows != p.test_mac_tail_dropped_rows)
+      fail("system " + s.system_name() + " was lowered " +
+           (s.profile_->mac_modular_tail ? "with" : "without") +
+           " the MAC's modular tail; it cannot be lowered again " +
+           (p.mac_modular_tail ? "with" : "without") + " it");
+    if (s.profile_->exponent_link != p.exponent_link)
+      fail("system " + s.system_name() + " was lowered " +
+           (s.profile_->exponent_link ? "with" : "without") +
+           " the link in the exponent; it cannot be lowered again " +
+           (p.exponent_link ? "with" : "without") + " it");
+    if (s.profile_->test_mac_unchecked_bits != p.test_mac_unchecked_bits)
+      fail("system " + s.system_name() + " was lowered " +
+           (s.profile_->test_mac_unchecked_bits ? "without" : "with") +
+           " the MAC's requirement of a Boolean constraint; it cannot be "
+           "lowered again " +
+           (p.test_mac_unchecked_bits ? "without" : "with") + " it");
+    if (s.profile_->independent_mac_keys != p.independent_mac_keys)
+      fail("system " + s.system_name() + " was lowered " +
+           (s.profile_->independent_mac_keys ? "with" : "without") +
+           " independent MAC keys by its profile; it cannot be lowered "
+           "again " +
+           (p.independent_mac_keys ? "with" : "without") + " them");
     size_t req = 0;
     for (const auto &d : s.domains()) req += d->pending_requests();
     if (req != 0 || s.pending_equalities() != 0)
@@ -1861,6 +2184,22 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
         if (l == &conv && !conv.ran()) continue;
         if (l == &public_expr && !public_expr.ran()) continue;
         s.summaries_.push_back({l->name(), l->summary()});
+      }
+      // The round target's pass over the phase challenges
+      // (compiler/round_target.h), after every lowering: a system it leaves
+      // as it is records nothing of it.
+      {
+        compiler::RoundTargetLowering<S> round_target;
+        s.lowering_ = round_target.name();
+        const size_t first = s.graph().nodes.size();
+        GH_COMPILE_REGION(round_target.name());
+        round_target.rewrite(b);
+        s.lowering_.clear();
+        if (round_target.ran()) {
+          s.mutable_graph().records.lowered.push_back(
+              {round_target.name(), first, s.graph().nodes.size()});
+          s.summaries_.push_back({round_target.name(), round_target.summary()});
+        }
       }
     } catch (const CompileError &e) {
       s.lowering_.clear();
@@ -2087,6 +2426,8 @@ class BasicPrepared {
     for (const auto &[id, x] : statement_) v.v[id] = x;
     for (const auto &[id, b] : bytes_) v.bytes[id] = b;
     for (const auto &[id, x] : cached_) v.held[id] = x;
+    // The pad copies that draw (PadMap::randomized) read the engine.
+    v.rng = &rng;
 
     // Pads, then phase-0 values.
     for (size_t id = 0; id < N.size(); ++id)
@@ -2132,7 +2473,12 @@ class BasicPrepared {
       const Value *x = priv.find(id);
       if (x == nullptr) throw std::runtime_error("missing private input");
       v.v[id] = *x;
-      check_value(id, v.v[id]);
+      // Tests only (tamper_unchecked): a private input that is not of its
+      // declared type reaches the commitment.
+      if (opt.tamper_unchecked)
+        check_size(id, v.v[id]);
+      else
+        check_value(id, v.v[id]);
     }
     if (profiling::generator_times)
       profiling::generator_times->add("<private inputs>", "input", ms(ti));
@@ -2233,7 +2579,17 @@ class BasicPrepared {
     const auto sub = fork::domains(tp, field_names());
     const auto shape = profile_shape();
     std::vector<uint8_t> proved(provers.size(), 0);
-    internal::run_tasks(pool.get(), provers.size(), [&](size_t d) {
+    // A link in the exponent takes the linked schedule
+    // (kLinkScheduleVersion): the reductions on this fork, a join, and the
+    // openings on a second fork.
+    LinkRun<S> link_run;
+    const bool linked = !cs_.records().links.empty();
+    if (linked) {
+      link_run.tamper = opt.link_tamper;
+      link_run.require_satisfied = opt.require_satisfied;
+      for (auto &p : provers) p->link(&link_run);
+    }
+    const auto reduce_domain = [&](size_t d) {
       typename DomainProverBase<S>::BatchTamper bt;
       if (opt.batch_tamper)
         bt = [&opt, d](size_t b, Value &m) { opt.batch_tamper(d, b, m); };
@@ -2241,37 +2597,99 @@ class BasicPrepared {
       if (opt.batch_words)
         bw = [&opt, d](size_t b, Value &m) { opt.batch_words(d, b, m); };
       const std::string fname = cs_.domains_[d]->field_name();
-      profiling::Session ses("gh.prove.post", fname.c_str(), shape[d].first,
-                              shape[d].second);
+      profiling::Session ses(linked ? "gh.prove.reduce" : "gh.prove.post",
+                              fname.c_str(), shape[d].first, shape[d].second);
       const auto td = Clock::now();
-      proved[d] = provers[d]->prove(v, *sub[d], opt.require_satisfied, bt, bw,
-                                    opt.bit_phase_swap_round, pool.get());
+      proved[d] = linked ? provers[d]->reduce(v, *sub[d], opt.require_satisfied,
+                                              bt, bw, opt.bit_phase_swap_round,
+                                              pool.get())
+                         : provers[d]->prove(v, *sub[d], opt.require_satisfied,
+                                             bt, bw, opt.bit_phase_swap_round,
+                                             pool.get());
       times.domain_prove[d] += ms(td);
-    });
+    };
+    internal::run_tasks(pool.get(), provers.size(), reduce_domain);
     for (uint8_t ok : proved)
       if (!ok) throw std::runtime_error("prover: a domain failed to prove");
+    std::vector<std::unique_ptr<Transcript>> open_sub;
+    if (linked) {
+      fork::join_domains(tp, sub);
+      open_sub = fork::domains(tp, field_names(), 1);
+      internal::run_tasks(pool.get(), provers.size(), [&](size_t d) {
+        const std::string fname = cs_.domains_[d]->field_name();
+        profiling::Session ses("gh.prove.open", fname.c_str(), shape[d].first,
+                                shape[d].second);
+        const auto td = Clock::now();
+        proved[d] = provers[d]->open(v, *open_sub[d]);
+        times.domain_prove[d] += ms(td);
+      });
+    }
+    for (uint8_t ok : proved)
+      if (!ok) throw std::runtime_error("prover: a domain failed to prove");    for (uint8_t ok : proved)
+      if (!ok) throw std::runtime_error("prover: a domain failed to prove");
+    // The seal (transcript_fork.h), on this thread once every domain's
+    // branch has finished: the branches join the main transcript in domain
+    // order, and its digest after the seal's label ends the proof.
+    uint8_t seal[Hash::kDigestSize] = {};
+    if (cs_.seal_) {
+      if (linked)
+        fork::seal(tp, open_sub, seal, 1);
+      else
+        fork::seal(tp, sub, seal);
+      if (tp.exhausted())
+        throw std::runtime_error(
+            "prover: a challenge read past its stream budget");
+    }
     sec.reset();
     sec.emplace("gh.p.serialize", "main", 0, 0);
 
+    // The proof's bytes by component (proof_bytes.h), each counted as it
+    // is written.
+    ProofBytes pb;
     std::vector<uint8_t> out(seed.bytes, seed.bytes + sizeof(seed.bytes));
+    pb.seed = out.size();
+    pb.late.assign(cs_.K_ + 1, 0);
     for (size_t x : cs_.messages_) {
+      const size_t before = out.size();
       const Space sp = cs_.msg_space(x);
       const uint16_t dg = cs_.msg_degree(x);
+      const uint32_t range = cs_.msg_range(x);
       with_field<S>(N[x], [&](const auto &f) {
         using F = std::decay_t<decltype(f)>;
-        FieldValues<F>::encode(f, out, S::template get<F>(v.msg[x]), sp, dg);
+        if (range != 0)
+          FieldValues<F>::encode_range(f, out, S::template get<F>(v.msg[x]),
+                                       range);
+        else
+          FieldValues<F>::encode(f, out, S::template get<F>(v.msg[x]), sp,
+                                 dg);
       });
+      pb.late.at(cs_.plan_.phase.at(x)) += out.size() - before;
     }
     if (opt.domain_bytes != nullptr) opt.domain_bytes->clear();
-    for (auto &p : provers) {
+    pb.domains.resize(provers.size());
+    for (size_t d = 0; d < provers.size(); ++d) {
       const size_t before = out.size();
-      p->write(out);
+      pb.domains[d].name = cs_.domains_[d]->name;
+      provers[d]->write(out, &pb.domains[d]);
+      check(pb.domains[d].total() == out.size() - before,
+            "a domain's section and its components' bytes");
       if (opt.domain_bytes != nullptr)
         opt.domain_bytes->push_back(out.size() - before);
     }
+    if (cs_.seal_) {
+      out.insert(out.end(), seal, seal + sizeof(seal));
+      pb.seal = sizeof(seal);
+    }
+    pb.bytes = out.size();
+    check(pb.total() == pb.bytes, "the proof and its components' bytes");
     times.prove += ms(t0);
     if (opt.times != nullptr) *opt.times = times;
+    if (opt.proof_bytes != nullptr) *opt.proof_bytes = pb;
     if (opt.fixed_seed) internal::print_proof_digest(out);
+    if (diagnostics::options().proof_bytes) {
+      std::printf("%s\n", pb.line().c_str());
+      std::fflush(stdout);
+    }
     return out;
   }
 
@@ -2299,9 +2717,14 @@ class BasicPrepared {
     for (size_t x : cs_.messages_) {
       const Space sp = cs_.msg_space(x);
       const uint16_t dg = cs_.msg_degree(x);
+      // An integer message's reader refuses a value at its range or above
+      // (FieldValues::decode_range).
+      const uint32_t range = cs_.msg_range(x);
       const bool ok = with_field<S>(N[x], [&](const auto &f) {
         using F = std::decay_t<decltype(f)>;
-        auto t = FieldValues<F>::decode(f, rb, N[x].n, sp, dg);
+        auto t = range != 0
+                     ? FieldValues<F>::decode_range(f, rb, N[x].n, range)
+                     : FieldValues<F>::decode(f, rb, N[x].n, sp, dg);
         if (!t) return false;
         v.msg[x] = S::template wrap<F>(std::move(*t));
         return true;
@@ -2312,8 +2735,17 @@ class BasicPrepared {
     std::vector<std::unique_ptr<DomainVerifierBase<S>>> vs;
     for (const auto &c : cs_.compiled_) vs.push_back(c->verifier());
     const auto t_sections = Clock::now();
+    const ColumnCoding coding = cs_.canonical_columns_
+                                    ? ColumnCoding::kCanonical
+                                    : ColumnCoding::kPublished;
     for (auto &d : vs)
-      if (!d->read(rb)) return false;
+      if (!d->read(rb, coding)) return false;
+    // The seal, the last bytes of a sealed system's proof.
+    uint8_t sent_seal[Hash::kDigestSize] = {};
+    if (cs_.seal_) {
+      if (!rb.have(sizeof(sent_seal))) return false;
+      rb.next(sizeof(sent_seal), sent_seal);
+    }
     if (rb.remaining() != 0) return false;
     parse += ms(t_sections);
 
@@ -2355,18 +2787,53 @@ class BasicPrepared {
     const auto shape = profile_shape();
     std::vector<uint8_t> verified(vs.size(), 0);
     std::vector<double> post(vs.size(), 0);
+    // A link in the exponent takes the linked schedule, as the prover's:
+    // the reductions' replay on this fork, a join, and the openings on a
+    // second fork.
+    LinkRun<S> link_run;
+    const bool linked = !cs_.records().links.empty();
+    if (linked)
+      for (auto &d : vs) d->link(&link_run);
     internal::run_tasks(pool.get(), vs.size(), [&](size_t d) {
       // The profiler: the domain's scopes, on whichever thread runs it.
-      profiling::Session ses("gh.verify.post", names[d].c_str(),
-                              shape[d].first, shape[d].second);
+      profiling::Session ses(linked ? "gh.verify.reduce" : "gh.verify.post",
+                              names[d].c_str(), shape[d].first,
+                              shape[d].second);
       const auto td = Clock::now();
-      verified[d] = vs[d]->verify(v, *sub[d], pool.get());
+      if (linked)
+        vs[d]->reduce(v, *sub[d], pool.get());
+      else
+        verified[d] = vs[d]->verify(v, *sub[d], pool.get());
       post[d] = ms(td);
     });
+    std::vector<std::unique_ptr<Transcript>> open_sub;
+    if (linked) {
+      fork::join_domains(tv, sub);
+      open_sub = fork::domains(tv, names, 1);
+      internal::run_tasks(pool.get(), vs.size(), [&](size_t d) {
+        profiling::Session ses("gh.verify.open", names[d].c_str(),
+                                shape[d].first, shape[d].second);
+        const auto td = Clock::now();
+        verified[d] = vs[d]->open(v, *open_sub[d]);
+        post[d] += ms(td);
+      });
+    }
     bool ok = true;
     for (size_t d = 0; d < vs.size(); ++d) {
       ok = ok && verified[d] != 0;
       dt[d] += post[d];
+    }
+    // The seal, as the prover computes it: the proof's is this one, and no
+    // branch read past its stream budget. Every byte is compared.
+    if (cs_.seal_) {
+      uint8_t seal[Hash::kDigestSize] = {};
+      if (linked)
+        fork::seal(tv, open_sub, seal, 1);
+      else
+        fork::seal(tv, sub, seal);
+      uint8_t diff = 0;
+      for (size_t i = 0; i < sizeof(seal); ++i) diff |= seal[i] ^ sent_seal[i];
+      ok = ok && diff == 0 && !tv.exhausted();
     }
     if (times != nullptr) {
       times->domain = std::move(dt);
@@ -2445,10 +2912,14 @@ class BasicPrepared {
 
   // A challenge stream with a test prefix (set_challenge_prefix):
   // the prefix's bytes, then the stream's.
-  class PrefixedStream : public RandomEngine {
+  class PrefixedStream : public RandomEngine, public BoundedStream {
    public:
     PrefixedStream(const std::vector<uint8_t> &prefix, RandomEngine &rest)
         : prefix_(prefix), rest_(rest) {}
+    // The stream's bound is the transcript's.
+    bool stream_exhausted() const override {
+      return stream_bound_exhausted(rest_);
+    }
     void bytes(uint8_t *buf, size_t n) override {
       for (size_t i = 0; i < n; ++i) {
         if (at_ < prefix_.size()) {
@@ -2535,6 +3006,7 @@ class BasicPrepared {
           if (!typed)
             throw std::runtime_error("public computation '" + n.name +
                                      "' is not of its declared type");
+          if (prover && opt.observe) opt.observe(id, v.v[id]);
           break;
         }
         case Kind::kPublicMessage:
@@ -2566,7 +3038,9 @@ class BasicPrepared {
               // Later programs read the changed value from its elements.
               v.packed_bits.erase(id);
             }
-            if (profiling::generator_times) {
+            if (opt.tamper && opt.tamper_unchecked) {
+              check_size(id, v.v[id]);
+            } else if (profiling::generator_times) {
               const auto tc = profiling::Clock::now();
               check_value(id, v.v[id]);
               profiling::generator_times->add("<type checks>", "check",
@@ -2678,6 +3152,7 @@ BasicPrepared<S> BasicCompiledSystem<S>::prepare(
 #include "gordiehowe/compiler/public_expr.h"      // IWYU pragma: export
 #include "gordiehowe/compiler/conv.h"             // IWYU pragma: export
 #include "gordiehowe/compiler/range.h"            // IWYU pragma: export
+#include "gordiehowe/compiler/round_target.h"     // IWYU pragma: export
 
 // The realized program's builder, which reads the compiled system.
 #include "gordiehowe/compiler/program_builder.h"

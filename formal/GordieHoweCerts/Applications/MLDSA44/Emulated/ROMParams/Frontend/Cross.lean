@@ -22,15 +22,13 @@ open Generated.MLDSA44.Emulated.ROMParams.Program
 
 /-- The emulated program at the ROM parameters has the crossing's facts. -/
 instance : Emulated.MldsaECross program where
-  expr6 := Generated.MLDSA44.Emulated.ROMParams.ShapeFacts.expr_mac_2eequal_2eshape_2eright_eq
+  macEqualRight_eq :=
+      Generated.MLDSA44.Emulated.ROMParams.ShapeFacts.expr_mac_2eequal_2eshape_2eright_eq
+  macEqualRightIdx_entry _ ht := RealizedProgram.IndexMap.entry_ofSegs_run_id ht
   refsOrdered := Generated.MLDSA44.Emulated.ROMParams.conditions.wellFormed.refsOrdered
-  crossPred := 275
-  crossData := by
-    rw [show (Emulated.MldsaEmbed.σ program).ref 525 = 527 from ref525]
-    shape_decide
-  cross := by
-    rw [show (Emulated.MldsaEmbed.σ program).ref 525 = 527 from ref525]
-    exact Generated.MLDSA44.Emulated.ROMParams.ShapeFacts.predicate_mac_2eequal_body
+  macEqualLeft_ref := by decide +kernel
+  crossData := by shape_decide
+  cross := ⟨_, Generated.MLDSA44.Emulated.ROMParams.ShapeFacts.predicate_mac_2eequal_body⟩
 
 /-- **`mac.equal` gives the crossing** (`Emulated.crossSound`). -/
 theorem crossSound : CrossSound := Emulated.crossSound

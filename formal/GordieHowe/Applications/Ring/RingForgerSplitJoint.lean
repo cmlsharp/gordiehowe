@@ -48,7 +48,12 @@ variable [Fintype T.PK] [DecidableEq T.PK] [Fintype RMsg] [DecidableEq RMsg] [Fi
 
 variable (B PS adm) in
 /-- **The relayed forger of the joint-security game followed by the program `P` on its output**: at most
-`t + Q · (qPub + PS.q) + q` queries. -/
+`t + Q · (qPub + PS.q) + q` queries.
+
+Running time: that of `relayedForgerStd` (its paragraph), then the program `P` on its output with at
+most `q` queries (`QueryBoundedAdversary.thenProgOut`): at most `t + Q · (qPub + PS.q) + q` queries.
+The bound `t + Q * (B.qPub + PS.q) + q` is the result type's. The local computation is argued here,
+not proved in Lean. -/
 noncomputable abbrev relayedForgerStdThen
     (A : JointAdversary B PS adm n (OracleView.queriesOnly X Y) t) (pks : Fin n → B.PK)
     (i₁ : Fin n) (Q : ℕ) (ρ : Fin Q → PS.Coins) :
@@ -151,7 +156,7 @@ theorem jointForgeProb_le_extRun_split (hbind : B.BindsRing) (hB : B.ReadsOnly (
                     ρ).restrictAt sp ω).alg a)
                   (inertChallenger (Bits m) (XOut k e) (MURequest (SignOracle.ringStd B) n) Q')
                   (muRelayAt (SignOracle.ringStd B) keys i₂)
-                  (SPBCS.QROM.expansionVia V fun (v : ExtReg
+                  (NARG.QROM.expansionVia V fun (v : ExtReg
                     (((relayedForgerStdThen B PS adm P q hP A (fun i => B.pk (keys i)) i₁ Q
                       ρ).alg a).restrictAt sp 0)
                     (inertChallenger (Bits m) (XOut k e) (MURequest (SignOracle.ringStd B) n) Q')

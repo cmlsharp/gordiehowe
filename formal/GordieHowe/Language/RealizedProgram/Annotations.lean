@@ -507,7 +507,8 @@ theorem lensOkB_of_A (h : ir.exprAnnOkB a = true) {b : PredBody} (hb : ir.BodyRe
     have hb2 := hb (d, e') (by simp [PredBody.exprs])
     simp only [lensOkA, lensOkB] at hA ⊢
     rwa [← lenV_lenAt h hb1, ← lenV_lenAt h hb2]
-  | cross dx x dy y k r =>
+  | cross c =>
+    obtain ⟨dx, x, dy, y, k, r⟩ := c
     simp only [BodyRefsOk, PredBody.exprs, List.mem_cons, List.not_mem_nil, or_false,
       forall_eq_or_imp, forall_eq] at hb
     simp only [lensOkA, lensOkB] at hA ⊢
@@ -615,7 +616,7 @@ theorem bodyAdmittedB_of_A (hl : ir.exprAnnOkB a = true) (hd : ir.degZeroOkB a =
     cases real.target with
     | none => exact fun _ => rfl
     | some t => exact fun h2 => targetAdmitsB_of_A hl hd hc hb1 hb2 t h2
-  | cross _ _ _ _ _ _ => rfl
+  | cross c => obtain ⟨_, _, _, _, _, _⟩ := c; rfl
 
 variable (S) in
 /-- **`targetsB` from `targetsA`, with checked annotations and closures.** -/

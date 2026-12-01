@@ -322,6 +322,14 @@ theorem appendError_le {δ : ℝ≥0} (h₁ : ∀ j, ε₁ j ≤ δ) (h₂ : ∀
   rcases challengeIdxEquiv i with j | j
   exacts [h₁ j, h₂ j]
 
+variable {ε₁ ε₂} in
+/-- A property of both protocols' errors holds at every error of the appended protocol. -/
+theorem appendError_of {p : ℝ≥0 → Prop} (h₁ : ∀ j, p (ε₁ j)) (h₂ : ∀ j, p (ε₂ j))
+    (i : (P₁ ++ P₂).ChallengeIdx) : p (appendError ε₁ ε₂ i) := by
+  unfold appendError
+  rcases challengeIdxEquiv i with j | j
+  exacts [h₁ j, h₂ j]
+
 /-- The largest error of an appended protocol is the larger of the two protocols' largest. -/
 theorem maxError_appendError :
     maxError (appendError ε₁ ε₂) = max (maxError ε₁) (maxError ε₂) :=

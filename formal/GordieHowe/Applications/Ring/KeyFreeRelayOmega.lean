@@ -68,7 +68,7 @@ variable {N n : ℕ} {TS : Signature.SchemeTypes} {RMsg : Type} [DecidableEq TS.
 by a member of a supported ring below `Q`, the public part and the signature `F.out` at `ωT ω T`;
 on one, a read of the oracle at the kept point, the published value, the signature and the
 assignments from the second component read; `none` otherwise. -/
-noncomputable def sigPω (ω : X → Y₁) (T : X → Option Y) (c : ℕ) :
+def sigPω (ω : X → Y₁) (T : X → Option Y) (c : ℕ) :
     Req B PS adm n → OracleProg X Y (Option (B.Pub × B.BSig × List (Assignment X Y)))
   | .sign s Rg m =>
     if h : c < Q ∧ pks s ∈ Rg.1 ∧ adm Rg then

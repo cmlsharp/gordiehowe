@@ -96,7 +96,7 @@ variable {X Y O : Type} [Fintype X] [Fintype Y] [DecidableEq X] [DecidableEq Y]
 dilation (`haltRelabel` splits it off), then keep the block at halting flag `false`, the block
 on which the run of `A` lives (`ffBlock_halting_stage`). Both maps are trace non-increasing and
 completely positive, so they do not increase trace distance. -/
-noncomputable def pureToMixed :
+def pureToMixed :
     Matrix (QueryReg A.toQueryAlgCoh.W 1 X Y) (QueryReg A.toQueryAlgCoh.W 1 X Y) ℂ →ₗ[ℂ]
       Matrix (QueryReg A.V 1 X Y) (QueryReg A.V 1 X Y) ℂ where
   toFun M := KrausMap.ffBlock (ptraceAlong (haltRelabel A.V A.HaltAnc X Y).symm M)

@@ -89,7 +89,7 @@ def PredBody.domain? : PredBody → Option ℕ
   | .equal d .. => some d
   | .mem d .. => some d
   | .mod d .. => some d
-  | .cross .. => none
+  | .cross _ => none
 
 /-- **The value of an input block**: a public, committed, pad or view block's; none for a
 realization input, filler or batch pads. -/
@@ -114,10 +114,11 @@ def tableNodes (t : ℕ) : List ℕ :=
   | .expr e' => ir.exprNodes e'
 
 /-- **The values the LogUp identity of group `g` of table `t` reads, the challenges' values
-read through `ch`**: the value holding the table's challenge, the values of its members' needles,
-its histograms, and the values its rows read (`tableNodes`). -/
-def logupNodesWith (ch : ℕ → Option ℕ) (t g : ℕ) : List ℕ :=
-  (ch (ir.alphaOf t)).toList ++
+read through `ch`**: the value holding the challenge of the copy (`copyChal`: the table's challenge,
+or the challenge of its second draw), the values of its members' needles, its histograms, and the
+values its rows read (`tableNodes`). -/
+def logupNodesWith (ch : ℕ → Option ℕ) (t g : ℕ) (redraw : Option ℕ) : List ℕ :=
+  (ch (ir.copyChal t redraw)).toList ++
     (ir.members t g).flatMap (fun m => ir.exprNodes (ir.needleExpr m.pred m.needle)) ++
     (ir.groupOf t g).staticMult.toList ++ (ir.groupOf t g).lateMult.toList ++
     ir.tableNodes t
@@ -126,7 +127,7 @@ def logupNodesWith (ch : ℕ → Option ℕ) (t g : ℕ) : List ℕ :=
 `ch`** (`MacHHolds`): the value holding the key, the tag, the values of the H operand. -/
 def macHNodesWith (ch : ℕ → Option ℕ) (p : ℕ) : List ℕ :=
   match (ir.predicate p).body with
-  | .cross _ x _ _ _ real => (ch real.key).toList ++ real.tag :: ir.exprNodes x
+  | .cross ⟨_, x, _, _, _, real⟩ => (ch real.key).toList ++ real.tag :: ir.exprNodes x
   | _ => []
 
 /-- **The values outside domain `d`**, as a bit set (`failBits`), for `inDomB`. -/

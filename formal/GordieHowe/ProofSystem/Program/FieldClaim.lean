@@ -8,6 +8,15 @@ public import GordieHowe.Language.RealizedProgram.ViewsLemmas
 public import GordieHowe.ProofSystem.Zerocheck.MergedAffineBatchFused
 public import GordieHowe.ProofSystem.GKR.MaskedReduction
 public import GordieHowe.ProofSystem.FieldProof.MaskedReductionList
+public import GordieHowe.ProofSystem.Program.DomainForms
+public import GordieHowe.ProofSystem.GKR.SingleHand.MaskedReduction
+public import GordieHowe.ProofSystem.GKR.SingleHand.Charges
+public import GordieHowe.ProofSystem.FieldProof.NonzeroChallenge
+public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.AffineBatchLin
+public import GordieHowe.ProofSystem.Zerocheck.BatchAt
+public import GordieHowe.ProofSystem.GKR.HandAt
+public import GordieHowe.ProofSystem.Zerocheck.CoordSumcheckCharges
+public import GordieHowe.Foundations.ToMathlib.FinGetElem
 
 @[expose] public section
 
@@ -33,24 +42,25 @@ number of batches and GKR circuits:
   coordinates (`GordieHowe.RealizedProgram.bitsBatchAt`, `GordieHowe.RealizedProgram.mergedForm`;
   an operand on bits the operand at the decoded cells, their bits (`viewPlace`) and the statement
   (`treeLift`)), its masked reduction followed by the masked sumcheck over the `4` bit-index variables of
-  the domain's `GF(2^16)` cells (`GordieHowe.BatchedZerocheck.AffineBatch.bitIp`,
-  `GordieHowe.BatchedZerocheck.MergedAffineBatch.bitIp`, at the layout `bitLayoutAt`), error
+  the domain's `GF(2^16)` cells (`GordieHowe.FieldProof.MaskedReduction.coordSumcheck` at the
+  layout `bitLayoutAt`), error
   `2/|K|` per bit round and `8` more pads (`BitPad`). Every batch on bits takes the bit sumcheck;
-  the batch check of the domain (`BatchesOk`) requires the export's `Batch.bitSumcheck` on it;
+  the batch check of the domain (`BatchesOk`) states it;
 * **the pads** (`GordieHowe.RealizedProgram.ClaimPads`): the batches' pads and the GKR circuits' pads, root own cells
   of the tree layout;
 * **the GKR circuits** (`GordieHowe.RealizedProgram.circs`): every circuit of `d`, its source and nodes read in `d`'s
   field (`circSource`, `circNodes`), its input claim on the tree's coordinates
-  (`GordieHowe.GKR.LayeredCircuit.maskedReduction` at `treeInputForms`);
+  (`GordieHowe.GKR.LayeredCircuit.maskedReductionAt` at `treeInputForms`);
 * **the rows** (`GordieHowe.RealizedProgram.rowClaims`): the affine rows on the decoded cells and the rows on views on
   the decoded cells and their bits, fixed claims;
 * **the masked reduction** (`GordieHowe.RealizedProgram.fieldMaskedReduction`): the batches in order, then the circuits, then the rows
-  (`MaskedReduction.ofList`, `MaskedReduction.append`, `MaskedReduction.static`); its soundness (`fieldClaimSound`) for
-  the conjunction of the batches', the circuits' and the rows' relations, with the batches' and the
-  circuits' errors (`fieldClaimError`).
+  (`MaskedReduction.ofList`, `MaskedReduction.append`, `MaskedReduction.static`); its part
+  (`GordieHowe.RealizedProgram.fieldPart`): soundness for `FieldSat` at the part's errors.
 -/
 
 namespace GordieHowe.RealizedProgram
+
+open scoped GordieHowe.FinGetElem
 
 open Export PEdge BatchedZerocheck IOP Sumcheck.FieldSkip
 open Sumcheck.FieldSkip (SkipPoints)
@@ -76,8 +86,8 @@ structure CBatch (om : OperandMap) where
   ok : ir.batchOkB d idx = true
   /-- Its operand map. -/
   operands : (ir.batch idx).operands = om
-  /-- No merging challenge. -/
-  unmerged : ir.merged idx = false
+  /-- No merging challenge, read in range. -/
+  unmerged : ir.batches[idx].merged = false
   /-- The skip domain. -/
   dom : SkipPoints (I (ir.domainField d)).K (ir.batch idx).width (ir.batch idx).degree
 
@@ -86,7 +96,8 @@ variable {I} in
 domains. The covered batches on bits are `sumBatches`. -/
 def cbatches (Pk : (I (ir.domainField d)).Packing) : List (ir.CBatch I d .columns) :=
   (List.finRange ir.batches.length).filterMap fun b : Fin ir.batches.length =>
-    if h : ir.batchOkB d b = true ∧ (ir.batch b).operands = .columns ∧ ir.merged b = false then
+    if h : ir.batchOkB d b = true ∧
+        (ir.batch b).operands = .columns ∧ ir.batches[b].merged = false then
       (Pk.skip (ir.batch b).width (ir.batch b).degree).map fun dom => ⟨b, h.1, h.2.1, h.2.2, dom⟩
     else none
 
@@ -103,7 +114,8 @@ variable {I} in
 skip domains and interpolation nodes. -/
 def sumBatches (Pk : (I (ir.domainField d)).Packing) : List (ir.SCBatch I d) :=
   (List.finRange ir.batches.length).filterMap fun b : Fin ir.batches.length =>
-    if h : ir.batchOkB d b = true ∧ (ir.batch b).operands = .bits ∧ ir.merged b = false then
+    if h : ir.batchOkB d b = true ∧
+        (ir.batch b).operands = .bits ∧ ir.batches[b].merged = false then
       (Pk.skip (ir.batch b).width (ir.batch b).degree).bind fun dom =>
         Pk.nodes.map fun nodes => ⟨⟨b, h.1, h.2.1, h.2.2, dom⟩, nodes⟩
     else none
@@ -119,8 +131,8 @@ structure MBatch where
   om : OperandMap
   /-- Its operands are on `om`. -/
   operands : (ir.batch idx).operands = om
-  /-- Its merging challenge. -/
-  merged : ir.merged idx = true
+  /-- Its merging challenge, read in range. -/
+  merged : ir.batches[idx].merged = true
   /-- The skip domain. -/
   dom : SkipPoints (I (ir.domainField d)).K (ir.batch idx).width (ir.batch idx).degree
 
@@ -129,7 +141,8 @@ variable {I} in
 skip domains. The covered merged batches on bits are `sumMBatches`. -/
 def mbatches (Pk : (I (ir.domainField d)).Packing) : List (ir.MBatch I d) :=
   (List.finRange ir.batches.length).filterMap fun b : Fin ir.batches.length =>
-    if h : ir.batchOkB d b = true ∧ ir.merged b = true ∧ (ir.batch b).operands = .columns then
+    if h : ir.batchOkB d b = true ∧
+        ir.batches[b].merged = true ∧ (ir.batch b).operands = .columns then
       (Pk.skip (ir.batch b).width (ir.batch b).degree).map fun dom =>
         ⟨b, h.1, .columns, h.2.2, h.2.1, dom⟩
     else none
@@ -159,7 +172,7 @@ variable {I} in
 skip domains and interpolation nodes. -/
 def sumMBatches (Pk : (I (ir.domainField d)).Packing) : List (ir.SMBatch I d) :=
   (List.finRange ir.batches.length).filterMap fun b : Fin ir.batches.length =>
-    if h : ir.batchOkB d b = true ∧ ir.merged b = true ∧ (ir.batch b).operands = .bits then
+    if h : ir.batchOkB d b = true ∧ ir.batches[b].merged = true ∧ (ir.batch b).operands = .bits then
       (Pk.skip (ir.batch b).width (ir.batch b).degree).bind fun dom =>
         Pk.nodes.map fun nodes => ⟨⟨b, h.1, _, rfl, h.2.1, dom⟩, h.2.2, nodes⟩
     else none
@@ -167,6 +180,19 @@ def sumMBatches (Pk : (I (ir.domainField d)).Packing) : List (ir.SMBatch I d) :=
 variable {ir I d}
 
 theorem MBatch.batchOk (cb : ir.MBatch I d) : ir.BatchOk d cb.idx := (ir.batchOkB_iff d _).1 cb.ok
+
+/-- **A covered merged batch merges its parts, read by default**: the batch relation's default read
+`ir.merged cb.idx` equals the in-range flag the covered batch holds (`merged_fin`). The batch
+relation reads `ir.batch cb.idx`, the default batch (`Inhabited Batch`) out of range. -/
+theorem MBatch.merged_eq (cb : ir.MBatch I d) : ir.merged cb.idx = true :=
+  (ir.merged_fin cb.idx).trans cb.merged
+
+/-- **A covered batch does not merge its parts, read by default**: the batch relation's default
+read `ir.merged cb.idx` equals the in-range flag the covered batch holds (`merged_fin`). The batch
+relation reads `ir.batch cb.idx`, the default batch (`Inhabited Batch`) out of range. -/
+theorem CBatch.unmerged_eq {om : OperandMap} (cb : ir.CBatch I d om) :
+    ir.merged cb.idx = false :=
+  (ir.merged_fin cb.idx).trans cb.unmerged
 
 /-- A covered merged batch on columns passes the check on columns. -/
 theorem MBatch.colsOkB (cb : ir.MBatch I d) (hom : cb.om = .columns) :
@@ -189,7 +215,7 @@ instances (`BatchOk.instances`, merged), which fit the rows. -/
 theorem MBatch.fits (cb : ir.MBatch I d) :
     ir.partLen d cb.idx 0 ≤ 2 ^ (ir.batch cb.idx).rounds * (ir.batch cb.idx).width := by
   have hi := cb.batchOk.instances
-  rw [partsLen, if_pos cb.merged] at hi
+  rw [partsLen, if_pos cb.merged_eq] at hi
   exact hi.trans cb.batchOk.rows
 
 /-- **Relation `q` of a covered merged batch**: part `q`'s shape on its slice (`sliceShape`). -/
@@ -197,7 +223,7 @@ abbrev MBatch.rels (cb : ir.MBatch I d) (q : Fin (ir.batch cb.idx).parts.length)
     MonoRelation (I (ir.domainField d)).K (ir.relShape (atomAt ir d cb.om) d cb.idx).k
       (ir.batch cb.idx).degree :=
   (ir.sliceShape (atomAt ir d cb.om) d cb.idx q).rel I (ir.domainField d) _
-    (cb.partsOk.sliceShape_ok cb.merged q.2)
+    (cb.partsOk.sliceShape_ok cb.merged_eq q.2)
 
 /-- **The pads of a covered merged batch** (`BatchedZerocheck.MergedAffineBatch.Pad`). -/
 abbrev MBatch.Pad (cb : ir.MBatch I d) : Type :=
@@ -220,7 +246,7 @@ theorem CBatch.fits {om : OperandMap} (cb : ir.CBatch I d om) :
     ∑ j : Fin (ir.batch cb.idx).parts.length, ir.partLen d cb.idx j ≤
       2 ^ (ir.batch cb.idx).rounds * (ir.batch cb.idx).width := by
   have hi := cb.batchOk.instances
-  rw [partsLen_of_unmerged cb.unmerged] at hi
+  rw [partsLen_of_unmerged cb.unmerged_eq] at hi
   exact hi.trans cb.batchOk.rows
 
 /-- **The relation of a covered batch** (`Shape.rel` at the batch's shape). -/
@@ -229,19 +255,17 @@ abbrev CBatch.rel {om : OperandMap} (cb : ir.CBatch I d om) :
       (ir.batch cb.idx).degree :=
   (ir.relShape (atomAt ir d om) d cb.idx).rel I (ir.domainField d) _ cb.partsOk.relShape_ok
 
-/-- **The pads of a covered batch** (the masked skip's, `BatchedZerocheck.AffineBatch.Pad`). -/
-abbrev CBatch.Pad {om : OperandMap} (cb : ir.CBatch I d om) : Type :=
-  PadIdx (((ir.batch cb.idx).degree - 1) * ((ir.batch cb.idx).width - 1)) (ir.batch cb.idx).degree
-    (ir.batch cb.idx).rounds (ir.relShape (atomAt ir d om) d cb.idx).k cb.rel.ChainCell
+/-- **The pads of a covered batch at the terminal `t`**: the library's pads
+(`BatchedZerocheck.PadIdxAt`) at the batch's degree, width, rounds, operands and product cells. -/
+abbrev CBatch.PadAt {om : OperandMap} (cb : ir.CBatch I d om) (t : BatchTerminal) : Type :=
+  PadIdxAt t (ir.batch cb.idx).degree (ir.batch cb.idx).width (ir.batch cb.idx).rounds
+    (ir.relShape (atomAt ir d om) d cb.idx).k cb.rel.ChainCell
 
 /-- **The pads of the bit rounds**: two per round of the `4` rounds over the bit index of a
 `GF(2^16)` word. The program layer fixes `m = 4`: its bit views are `16` bits per cell
 (`viewPlace`, `treeCellBits` on `Fin 16`), so the designated word subfield is `GF(2^16)`; the bit
 sumcheck itself (`FieldProof.MaskedReduction.bitSumcheck`) is generic in `m`. -/
 abbrev BitPad : Type := Fin 4 × Fin 2
-
-/-- **The pads of a covered batch on bits**: the batch's, then the bit rounds'. -/
-abbrev SCBatch.Pad (sb : ir.SCBatch I d) : Type := sb.cb.Pad ⊕ BitPad
 
 /-- **The pads of a covered merged batch on bits**: the merged batch's, then the bit rounds'. -/
 abbrev SMBatch.Pad (sb : ir.SMBatch I d) : Type := sb.mb.Pad ⊕ BitPad
@@ -257,7 +281,7 @@ theorem circs_domain {c : Fin ir.circuits.length} (h : c ∈ ir.circs d) : (ir.c
   simp only [circs, List.mem_filter, beq_iff_eq] at h
   exact h.2
 
-variable (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c)
+variable (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) (F : ir.FitForms d)
 
 variable (d) in
 /-- The `i`-th circuit of domain `d`. -/
@@ -292,42 +316,136 @@ theorem shapeAtMost_circSource (i : Fin (ir.circs d).length) {w l : ℕ} :
     (ir.circSource d src i).ShapeAtMost w l ↔ (src (ir.circAt d i)).S.ShapeAtMost w l :=
   shapeAtMost_cast_source src (circAt_domain i)
 
+theorem allUniqueAssertions_cast_source {c : Fin ir.circuits.length} {d' : ℕ}
+    (h : (ir.circuit c).domain = d') :
+    GKR.SingleHand.AllUniqueAssertions (cast (congrArg (fun e => GordieHowe.GKR.LayeredCircuit
+      (I (ir.domainField e)).K (src c).d) h) (src c).S).circuit ↔
+      GKR.SingleHand.AllUniqueAssertions (src c).S.circuit := by
+  subst h
+  rfl
+
+/-- **A circuit's source read in the domain's field has one assertion term per gate** exactly
+when the source has. -/
+theorem allUniqueAssertions_circSource (i : Fin (ir.circs d).length) :
+    GKR.SingleHand.AllUniqueAssertions (ir.circSource d src i).circuit ↔
+      GKR.SingleHand.AllUniqueAssertions (src (ir.circAt d i)).S.circuit :=
+  allUniqueAssertions_cast_source src (circAt_domain i)
+
+/-- **The circuits of a declared domain have what the GKR at the declared form needs** when the
+source of every circuit of a domain declared single-hand has one assertion term per gate
+(`CircuitsAccept.uniqueSingleHand`, `CircuitsEnforce.uniqueSingleHand`): nothing at the two-hand
+form; at the single-hand form, one assertion term per gate. -/
+theorem handOk_circSource
+    (hu : ∀ (c : Fin ir.circuits.length) (x : DomainDecl),
+      ir.domains[(ir.circuit c).domain]? = some x → x.gkr = .singleHand →
+        GKR.SingleHand.AllUniqueAssertions (src c).S.circuit)
+    (hd : d < ir.domains.length) (i : Fin (ir.circs d).length) :
+    (ir.circSource d src i).HandOk ir.domains[d].gkr := by
+  cases hg : ir.domains[d].gkr with
+  | twoHand => exact .twoHand
+  | singleHand =>
+    refine .singleHand ((allUniqueAssertions_circSource src i).2
+      (hu (ir.circAt d i) ir.domains[d] ?_ hg))
+    rw [circAt_domain i, List.getElem?_eq_getElem hd]
+
+/-- **The domain has the Frobenius response exactly under the product-free commitment in
+characteristic `2`.** -/
+theorem frobB_eq_true {c : StageCommitment} {p : ℕ} :
+    frobB c p = true ↔ c = .productFree ∧ p = 2 := by
+  cases c <;> simp [frobB]
+
+/-- **The Frobenius response's cells** where the domain has it (`frobB`): the mask `r` and the
+cell `b`, honestly `r ^ 2`; none otherwise. -/
+def FrobPads : Bool → Type
+  | true => Fin 2
+  | false => Empty
+
+/-- The Frobenius response's cells are finite. -/
+instance FrobPads.instFintype : (b : Bool) → Fintype (FrobPads b)
+  | true => inferInstanceAs (Fintype (Fin 2))
+  | false => inferInstanceAs (Fintype Empty)
+
+/-- The Frobenius response's cells have decidable equality. -/
+instance FrobPads.instDecidableEq : (b : Bool) → DecidableEq (FrobPads b)
+  | true => inferInstanceAs (DecidableEq (Fin 2))
+  | false => inferInstanceAs (DecidableEq Empty)
+
+/-- The Frobenius response's cells are encoded as their index. -/
+instance FrobPads.instEncodable : (b : Bool) → Encodable (FrobPads b)
+  | true => inferInstanceAs (Encodable (Fin 2))
+  | false => inferInstanceAs (Encodable Empty)
+
+/-- **The Frobenius response's cell `j`** where the domain has it. -/
+def FrobPads.cell : (b : Bool) → b = true → Fin 2 → FrobPads b
+  | true, _, j => j
+
+/-- **The honest values of the Frobenius response's cells** where the domain has it: the mask `r`
+and its square. -/
+def FrobPads.vals {K : Type} [Monoid K] : (b : Bool) → b = true → K → FrobPads b → K
+  | true, _, r => ![r, r ^ 2]
+
+/-- The honest value of the Frobenius response's cell `j`. -/
+@[simp] theorem FrobPads.vals_cell {K : Type} [Monoid K] (b : Bool) (hb : b = true) (r : K)
+    (j : Fin 2) : FrobPads.vals b hb r (FrobPads.cell b hb j) = ![r, r ^ 2] j := by
+  subst hb
+  rfl
+
+/-- At the commitment with product cells there is no Frobenius cell. -/
+instance FrobPads.isEmpty_products (p : ℕ) : IsEmpty (FrobPads (frobB .products p)) :=
+  inferInstanceAs (IsEmpty Empty)
+
+/-- The number of the Frobenius response's cells: two where the domain has it. -/
+theorem FrobPads.card (b : Bool) : Fintype.card (FrobPads b) = if b then 2 else 0 := by
+  cases b <;> rfl
+
+/-- **A covered batch fits the terminal the forms `F` name for it** (`FitForms.fit`: a covered
+batch is a batch of domain `d`, `BatchOk.domain`). -/
+theorem FitForms.fits (F : ir.FitForms d) {om : OperandMap} (cb : ir.CBatch I d om) :
+    (F.batch cb.idx).Fits (ir.batch cb.idx).degree :=
+  F.fit cb.idx cb.batchOk.domain
+
 variable (d) {Pk : (I (ir.domainField d)).Packing} in
-/-- **The pads of domain `d`'s masked reduction**: every covered batch's, every circuit's. -/
+/-- **The pads of domain `d`'s proof** under the forms `F`: every covered batch's at its
+terminal (`CBatch.PadAt` at the forms' terminal), every circuit's at the GKR form
+(`GKR.LayeredCircuit.PadsAt`), and the Frobenius response's two cells where the domain has one
+(`FrobPads` at `frobB`: the product-free commitment in characteristic `2`). -/
 abbrev ClaimPads (Pk : (I (ir.domainField d)).Packing) : Type :=
-  (((Σ i : Fin (ir.cbatches d Pk).length, ((ir.cbatches d Pk)[i]).Pad) ⊕
-      (Σ i : Fin (ir.sumBatches d Pk).length, ((ir.sumBatches d Pk)[i]).Pad)) ⊕
+  (((Σ i : Fin (ir.cbatches d Pk).length,
+        (ir.cbatches d Pk)[i].PadAt (F.batch (ir.cbatches d Pk)[i].idx)) ⊕
+      (Σ i : Fin (ir.sumBatches d Pk).length,
+        ((ir.sumBatches d Pk)[i]).cb.PadAt (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) ⊕ BitPad)) ⊕
     ((Σ i : Fin (ir.mbatches d Pk).length, ((ir.mbatches d Pk)[i]).Pad) ⊕
       (Σ i : Fin (ir.sumMBatches d Pk).length, ((ir.sumMBatches d Pk)[i]).Pad))) ⊕
-    (Σ i : Fin (ir.circs d).length, (ir.circSource d src i).PadIdx)
+    ((Σ i : Fin (ir.circs d).length, (ir.circSource d src i).PadsAt F.gkr) ⊕
+      FrobPads (frobB F.commitment Pk.p))
 
-instance (Pk : (I (ir.domainField d)).Packing) : Fintype (ir.ClaimPads d src Pk) := by
+instance (Pk : (I (ir.domainField d)).Packing) : Fintype (ir.ClaimPads d src F Pk) := by
   unfold ClaimPads
   infer_instance
 
 /-- The masked reduction's pads are encoded as the sum of the batches' and the circuits' pads. -/
-instance (Pk : (I (ir.domainField d)).Packing) : Encodable (ir.ClaimPads d src Pk) := by
+instance (Pk : (I (ir.domainField d)).Packing) : Encodable (ir.ClaimPads d src F Pk) := by
   unfold ClaimPads
   infer_instance
 
-instance (Pk : (I (ir.domainField d)).Packing) : DecidableEq (ir.ClaimPads d src Pk) := by
-  haveI h1 : ∀ (om : OperandMap) (cb : ir.CBatch I d om), DecidableEq cb.Pad := fun _ _ => inferInstance
-  haveI h2 : ∀ i, DecidableEq (ir.circSource d src i).PadIdx := fun _ => inferInstance
+instance instDecidableEqClaimPads (Pk : (I (ir.domainField d)).Packing) :
+    DecidableEq (ir.ClaimPads d src F Pk) := by
   haveI h3 : ∀ cb : ir.MBatch I d, DecidableEq cb.Pad := fun _ => inferInstance
-  haveI h4 : ∀ sb : ir.SCBatch I d, DecidableEq sb.Pad := fun sb =>
-    @instDecidableEqSum _ _ (h1 _ sb.cb) inferInstance
   haveI h5 : ∀ sb : ir.SMBatch I d, DecidableEq sb.Pad := fun sb =>
     @instDecidableEqSum _ _ (h3 sb.mb) inferInstance
-  haveI : DecidableEq (Σ i : Fin (ir.cbatches d Pk).length, ((ir.cbatches d Pk)[i]).Pad) :=
+  haveI : DecidableEq (Σ i : Fin (ir.cbatches d Pk).length,
+      (ir.cbatches d Pk)[i].PadAt (F.batch (ir.cbatches d Pk)[i].idx)) :=
     inferInstance
-  haveI : DecidableEq (Σ i : Fin (ir.sumBatches d Pk).length, ((ir.sumBatches d Pk)[i]).Pad) :=
+  haveI : DecidableEq (Σ i : Fin (ir.sumBatches d Pk).length,
+      ((ir.sumBatches d Pk)[i]).cb.PadAt (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) ⊕ BitPad) :=
     inferInstance
   haveI : DecidableEq (Σ i : Fin (ir.mbatches d Pk).length, ((ir.mbatches d Pk)[i]).Pad) :=
     inferInstance
   haveI : DecidableEq (Σ i : Fin (ir.sumMBatches d Pk).length, ((ir.sumMBatches d Pk)[i]).Pad) :=
     inferInstance
-  haveI : DecidableEq (Σ i : Fin (ir.circs d).length, (ir.circSource d src i).PadIdx) :=
+  haveI : DecidableEq (Σ i : Fin (ir.circs d).length, (ir.circSource d src i).PadsAt F.gkr) :=
     inferInstance
+  haveI := FrobPads.instDecidableEq (frobB F.commitment Pk.p)
   unfold ClaimPads
   infer_instance
 
@@ -476,36 +594,78 @@ def mergedBatchAt (cb : ir.MBatch I d) :
   width_ne := Nat.pos_iff_ne_zero.1 cb.batchOk.width
   degree_ne := Nat.pos_iff_ne_zero.1 cb.batchOk.degree
 
+section PadFree
+
+variable (P Q : Type) [Fintype P] [DecidableEq P] [Encodable P] [Fintype Q] [DecidableEq Q]
+  [Encodable Q]
+
+omit [DecidableEq P] [DecidableEq Q] in
+/-- **A covered batch's sizes do not read the pads**: its skip message's length `e`, its degree
+`D` and its terminal claims' count `k` are the same at any two pad types. -/
+theorem colsBatchAt_e (cb : ir.CBatch I d .columns) :
+    (ir.colsBatchAt rs P cb).e = (ir.colsBatchAt rs Q cb).e := rfl
+
+omit [DecidableEq P] [DecidableEq Q] in
+theorem colsBatchAt_D (cb : ir.CBatch I d .columns) :
+    (ir.colsBatchAt rs P cb).D = (ir.colsBatchAt rs Q cb).D := rfl
+
+omit [DecidableEq P] [DecidableEq Q] in
+theorem colsBatchAt_k (cb : ir.CBatch I d .columns) :
+    (ir.colsBatchAt rs P cb).k = (ir.colsBatchAt rs Q cb).k := rfl
+
+theorem bitsBatchAt_e (cb : ir.CBatch I d .bits) :
+    (ir.bitsBatchAt rs P cb).e = (ir.bitsBatchAt rs Q cb).e := rfl
+
+theorem bitsBatchAt_D (cb : ir.CBatch I d .bits) :
+    (ir.bitsBatchAt rs P cb).D = (ir.bitsBatchAt rs Q cb).D := rfl
+
+theorem bitsBatchAt_k (cb : ir.CBatch I d .bits) :
+    (ir.bitsBatchAt rs P cb).k = (ir.bitsBatchAt rs Q cb).k := rfl
+
+end PadFree
+
 /-! ## The masked reduction -/
 
 section Claim
 
 variable (Pk) in
 /-- **The committed cells of domain `d`** with the masked reduction's pads. -/
-abbrev FCell : Type := ir.TreeCell d Pk rs (ir.ClaimPads d src Pk)
+abbrev FCell : Type := ir.TreeCell d Pk rs (ir.ClaimPads d src F Pk)
 
 variable (Pk) in
 /-- **The logical coordinates of domain `d`'s tree** with the masked reduction's pads. -/
-abbrev FLog : Type := ir.TLog d rs (ir.ClaimPads d src Pk)
+abbrev FLog : Type := ir.TLog d rs (ir.ClaimPads d src F Pk)
 
 /-- The pad cells of the `i`-th covered batch on columns. -/
-def colsPadCell (i : Fin (ir.cbatches d Pk).length) (q : ((ir.cbatches d Pk)[i]).Pad) :
-    ir.FCell src Pk rs :=
+def colsPadCell (i : Fin (ir.cbatches d Pk).length)
+    (q : (ir.cbatches d Pk)[i].PadAt (F.batch (ir.cbatches d Pk)[i].idx)) :
+    ir.FCell src F Pk rs :=
   .inr (.inr (.pad (.inl (.inl (.inl ⟨i, q⟩)))))
 
 /-- The pad cells of the `i`-th covered batch on bits. -/
-def sumPadCell (i : Fin (ir.sumBatches d Pk).length) (q : ((ir.sumBatches d Pk)[i]).Pad) :
-    ir.FCell src Pk rs :=
+def sumPadCell (i : Fin (ir.sumBatches d Pk).length)
+    (q : ((ir.sumBatches d Pk)[i]).cb.PadAt (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) ⊕ BitPad) :
+    ir.FCell src F Pk rs :=
   .inr (.inr (.pad (.inl (.inl (.inr ⟨i, q⟩)))))
+
+/-- The pad cells of the `i`-th covered batch on bits' batch phase. -/
+def sumBatchPadCell (i : Fin (ir.sumBatches d Pk).length)
+    (q : ((ir.sumBatches d Pk)[i]).cb.PadAt (F.batch ((ir.sumBatches d Pk)[i]).cb.idx)) :
+    ir.FCell src F Pk rs :=
+  ir.sumPadCell src F rs i (.inl q)
+
+/-- The pad cells of the `i`-th covered batch on bits' bit rounds. -/
+def sumBitPadCell (i : Fin (ir.sumBatches d Pk).length) (r : BitPad) : ir.FCell src F Pk rs :=
+  ir.sumPadCell src F rs i (.inr r)
 
 /-- The pad cells of the `i`-th covered merged batch on columns. -/
 def mergedPadCell (i : Fin (ir.mbatches d Pk).length) (q : ((ir.mbatches d Pk)[i]).Pad) :
-    ir.FCell src Pk rs :=
+    ir.FCell src F Pk rs :=
   .inr (.inr (.pad (.inl (.inr (.inl ⟨i, q⟩)))))
 
 /-- The pad cells of the `i`-th covered merged batch on bits. -/
 def sumMergedPadCell (i : Fin (ir.sumMBatches d Pk).length) (q : ((ir.sumMBatches d Pk)[i]).Pad) :
-    ir.FCell src Pk rs :=
+    ir.FCell src F Pk rs :=
   .inr (.inr (.pad (.inl (.inr (.inr ⟨i, q⟩)))))
 
 variable (d) in
@@ -517,61 +677,118 @@ def bitWord (q : Fin (ir.cellKeys d).length) : ir.Cell d :=
 nodes `nodes`: bit `b` of word `q` is bit `b` of the `q`-th cell (`viewPlace`, the spare coordinate
 for a cell with no view child). The weights are the opening claim's coefficients, so the layout
 need not be injective. -/
-def bitLayoutAt (pad : BitPad → ir.FCell src Pk rs)
+def bitLayoutAt (pad : BitPad → ir.FCell src F Pk rs)
     (nodes : Sumcheck.Nodes (I (ir.domainField d)).K) :
-    BitLayout (I (ir.domainField d)).K (ir.FCell src Pk rs) (ir.FLog src Pk rs) 4
+    BitLayout (I (ir.domainField d)).K (ir.FCell src F Pk rs) (ir.FLog src F Pk rs) 4
       (ir.cellKeys d).length where
-  coord q b := ir.viewPlace d rs (ir.ClaimPads d src Pk) (ir.bitWord d q) (Fin.cast (by norm_num) b)
+  coord q b := ir.viewPlace d rs (ir.ClaimPads d src F Pk) (ir.bitWord d q) (Fin.cast (by
+      norm_num) b)
   pad r j := pad (r, j)
   nodes := nodes
 
 /-- The pad cells of the `i`-th circuit. -/
-def gkrPadCell (i : Fin (ir.circs d).length) (q : (ir.circSource d src i).PadIdx) :
-    ir.FCell src Pk rs :=
-  .inr (.inr (.pad (.inr ⟨i, q⟩)))
+def gkrPadCell (i : Fin (ir.circs d).length) (q : (ir.circSource d src i).PadsAt F.gkr) :
+    ir.FCell src F Pk rs :=
+  .inr (.inr (.pad (.inr (.inl ⟨i, q⟩))))
 
-/-- **The masked reduction of the `i`-th covered batch on columns** (`BatchedZerocheck.AffineBatch.ip`). -/
+/-! ### The branches and their parts
+
+Each branch's masked reduction is a protocol's at the forms `F`, read through the protocol's
+dispatcher on the form (`BatchedZerocheck.AffineBatch.ipAt`,
+`GKR.LayeredCircuit.maskedReductionAt`), and its part the protocol's part
+(`BatchedZerocheck.AffineBatch.partAt`, `BatchedZerocheck.MergedAffineBatch.fusedPart`,
+`GKR.LayeredCircuit.partAt`; `FieldProof.Part.coordSumcheck` on bits, `FieldProof.Part.ofList` for
+the circuits in sequence). -/
+
+/-- **The masked reduction of the `i`-th covered batch on columns** at the terminal the forms name
+for it (`BatchedZerocheck.AffineBatch.ipAt`). -/
 def colsIP (i : Fin (ir.cbatches d Pk).length) :
-    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src Pk rs) (ir.DomainPub I)
-      (ir.FCell src Pk rs → (I (ir.domainField d)).K) id (ir.FLog src Pk rs) 1 :=
-  (ir.colsBatchAt rs (ir.ClaimPads d src Pk) (ir.cbatches d Pk)[i]).ip (ir.DomainPub I)
-    (ir.colsPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
+    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src F Pk rs) (ir.DomainPub I)
+      (ir.FCell src F Pk rs → (I (ir.domainField d)).K) id (ir.FLog src F Pk rs) 1 :=
+  (ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).ipAt (ir.DomainPub I)
+    (F.batch (ir.cbatches d Pk)[i].idx) (F.fits _) (ir.colsPadCell src F rs i)
+    (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
 
-/-- **The masked reduction of the `i`-th covered batch on bits**
-(`BatchedZerocheck.AffineBatch.bitIp`). -/
+/-- **The masked reduction of the `i`-th covered batch on bits** at the terminal the forms name
+for it (`BatchedZerocheck.AffineBatch.ipAt`), then the bit rounds
+(`FieldProof.MaskedReduction.coordSumcheck`). -/
 def sumIP (i : Fin (ir.sumBatches d Pk).length) :
-    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src Pk rs) (ir.DomainPub I)
-      (ir.FCell src Pk rs → (I (ir.domainField d)).K) id (ir.FLog src Pk rs) 1 :=
-  (ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).bitIp (ir.DomainPub I)
-    (fun q : ((ir.sumBatches d Pk)[i]).cb.Pad => ir.sumPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-    (ir.bitLayoutAt src rs (fun r => ir.sumPadCell src rs i (.inr r)) ((ir.sumBatches d Pk)[i]).nodes)
+    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src F Pk rs) (ir.DomainPub I)
+      (ir.FCell src F Pk rs → (I (ir.domainField d)).K) id (ir.FLog src F Pk rs) 1 :=
+  ((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).ipAt
+      (ir.DomainPub I) (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) (F.fits _)
+      (ir.sumBatchPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).coordSumcheck
+    (ir.bitLayoutAt src F rs (ir.sumBitPadCell src F rs i) ((ir.sumBatches d Pk)[i]).nodes)
+    (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
 
 /-- **The masked reduction of the `i`-th covered merged batch on columns**, the merging challenge and
 the zerocheck point in one verifier move (`BatchedZerocheck.MergedAffineBatch.fusedIp`). -/
 def mergedIP (i : Fin (ir.mbatches d Pk).length) :
-    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src Pk rs) (ir.DomainPub I)
-      (ir.FCell src Pk rs → (I (ir.domainField d)).K) id (ir.FLog src Pk rs) 1 :=
-  (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) (ir.mbatches d Pk)[i]).fusedIp (ir.DomainPub I)
-    (ir.mergedPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
+    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src F Pk rs) (ir.DomainPub I)
+      (ir.FCell src F Pk rs → (I (ir.domainField d)).K) id (ir.FLog src F Pk rs) 1 :=
+  (ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) (ir.mbatches d Pk)[i]).fusedIp (ir.DomainPub I)
+    (ir.mergedPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
 
-/-- **The masked reduction of the `i`-th covered merged batch on bits**
-(`BatchedZerocheck.MergedAffineBatch.bitIp`). -/
+/-- **The masked reduction of the `i`-th covered merged batch on bits**: the merged batch's with
+`(γ, ρ)` in one verifier move (`BatchedZerocheck.MergedAffineBatch.fusedIp`), then the bit rounds
+(`FieldProof.MaskedReduction.coordSumcheck`). -/
 def sumMergedIP (i : Fin (ir.sumMBatches d Pk).length) :
-    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src Pk rs) (ir.DomainPub I)
-      (ir.FCell src Pk rs → (I (ir.domainField d)).K) id (ir.FLog src Pk rs) 1 :=
-  (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).bitIp (ir.DomainPub I)
-    (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-    (ir.bitLayoutAt src rs (fun r => ir.sumMergedPadCell src rs i (.inr r))
+    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src F Pk rs) (ir.DomainPub I)
+      (ir.FCell src F Pk rs → (I (ir.domainField d)).K) id (ir.FLog src F Pk rs) 1 :=
+  ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumMBatches d Pk)[i]).mb).fusedIp
+      (ir.DomainPub I)
+      (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src F rs i (.inl q))
+      (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).coordSumcheck
+    (ir.bitLayoutAt src F rs (fun r => ir.sumMergedPadCell src F rs i (.inr r))
       ((ir.sumMBatches d Pk)[i]).nodes)
+    (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
 
-/-- **The masked reduction of the `i`-th circuit** (`GKR.LayeredCircuit.maskedReduction` at the input forms on the tree's
-coordinates). -/
+/-- **The masked reduction of the `i`-th circuit** at the GKR form, at the input forms on the
+tree's coordinates (`GKR.LayeredCircuit.maskedReductionAt`). -/
 def gkrIP (i : Fin (ir.circs d).length) :
-    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src Pk rs) (ir.DomainPub I)
-      (ir.FCell src Pk rs → (I (ir.domainField d)).K) id (ir.FLog src Pk rs) 1 :=
-  GKR.LayeredCircuit.maskedReduction (ir.circSource d src i) (ir.circNodes d src i)
-    (ir.treeInputForms rs (ir.ClaimPads d src Pk) (ir.circAt d i) (src (ir.circAt d i)).d)
-    (ir.gkrPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
+    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src F Pk rs) (ir.DomainPub I)
+      (ir.FCell src F Pk rs → (I (ir.domainField d)).K) id (ir.FLog src F Pk rs) 1 :=
+  (ir.circSource d src i).maskedReductionAt (ir.circNodes d src i)
+    (ir.treeInputForms rs (ir.ClaimPads d src F Pk) (ir.circAt d i) (src (ir.circAt d i)).d) F.gkr
+    (ir.gkrPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
+
+/-- **The `i`-th covered batch on columns as a part**, at the terminal the forms name for it
+(`BatchedZerocheck.AffineBatch.partAt`). -/
+noncomputable def colsPart (i : Fin (ir.cbatches d Pk).length) :
+    FieldProof.Part (ir.colsIP src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view :=
+  (ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).partAt
+    (F.batch (ir.cbatches d Pk)[i].idx) (F.fits _) (ir.colsPadCell src F rs i)
+    (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
+
+/-- **The `i`-th covered batch on bits as a part**: the batch at its terminal
+(`BatchedZerocheck.AffineBatch.partAt`), then the bit rounds at its bit layout
+(`FieldProof.Part.coordSumcheck`). -/
+noncomputable def sumPart (i : Fin (ir.sumBatches d Pk).length) :
+    FieldProof.Part (ir.sumIP src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view :=
+  ((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).partAt
+      (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) (F.fits _) (ir.sumBatchPadCell src F rs i)
+      (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).coordSumcheck
+    (ir.bitLayoutAt src F rs (ir.sumBitPadCell src F rs i) ((ir.sumBatches d Pk)[i]).nodes)
+
+/-- **The `i`-th circuit's GKR at the GKR form as a part** (`GKR.LayeredCircuit.partAt`). -/
+noncomputable def gkrPart (i : Fin (ir.circs d).length) :
+    FieldProof.Part (ir.gkrIP src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view :=
+  (ir.circSource d src i).partAt (ir.circNodes d src i)
+    (ir.treeInputForms rs (ir.ClaimPads d src F Pk) (ir.circAt d i) (src (ir.circAt d i)).d) F.gkr
+    (ir.gkrPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
+
+/-- **GKR's branch's relation gives the `i`-th circuit's source satisfied on its input**
+(`GKR.LayeredCircuit.partAt_satisfied`). -/
+theorem gkrPart_satisfied (i : Fin (ir.circs d).length) {p : ir.DomainPub I}
+    {x : ir.FCell src F Pk rs → (I (ir.domainField d)).K}
+    (h : FieldProof.MaskedReduction.ListSat (fun i => (ir.gkrPart src F rs i).sat)
+      (List.finRange _) p x) :
+    (ir.circSource d src i).Satisfied
+      ((ir.treeInputForms rs (ir.ClaimPads d src F Pk) (ir.circAt d i) (src (ir.circAt d
+          i)).d).input
+        p ((ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view x)) :=
+  GKR.LayeredCircuit.partAt_satisfied _ _ _ _ _ _
+    ((FieldProof.MaskedReduction.listSat_iff _ _ p x).1 h i (List.mem_finRange i))
 
 variable (ir d) in
 /-- **The rows of domain `d`**: its affine rows and its rows on views. -/
@@ -580,30 +797,30 @@ abbrev RowIdx : Type := ir.Row d ⊕ ir.ViewRow d
 /-- **A row of domain `d` on the tree's coordinates** at the public input `p`: an affine row on the
 cells, a row on views on the cells and their bits. -/
 def rowForm (p : ir.DomainPub I) :
-    ir.RowIdx d → AffineForm (I (ir.domainField d)).K (ir.FLog src Pk rs)
+    ir.RowIdx d → AffineForm (I (ir.domainField d)).K (ir.FLog src F Pk rs)
   | .inl q => affineOn ((ir.affineRow I d q).form p.stmt p.run ∘ₗ
-      ir.treeCellsLin rs (ir.ClaimPads d src Pk)) ((ir.affineRow I d q).const p.stmt p.run)
+      ir.treeCellsLin rs (ir.ClaimPads d src F Pk)) ((ir.affineRow I d q).const p.stmt p.run)
   | .inr q => affineOn ((ir.viewRow I d q).form p.stmt p.run ∘ₗ
-      ir.treeViewLin rs (ir.ClaimPads d src Pk)) ((ir.viewRow I d q).const p.stmt p.run)
+      ir.treeViewLin rs (ir.ClaimPads d src F Pk)) ((ir.viewRow I d q).const p.stmt p.run)
 
 /-- **The rows of domain `d` as fixed claims.** -/
 def rowClaims (p : ir.DomainPub I) (q : Fin (Fintype.card (ir.RowIdx d))) :
-    AffineForm (I (ir.domainField d)).K (ir.FLog src Pk rs) :=
-  ir.rowForm src rs p ((Encodable.fintypeEquivFin (α := ir.RowIdx d)).symm q)
+    AffineForm (I (ir.domainField d)).K (ir.FLog src F Pk rs) :=
+  ir.rowForm src F rs p ((Encodable.fintypeEquivFin (α := ir.RowIdx d)).symm q)
 
 /-- **The committed cell of a quadratic triple's cell key**: its root cell (the spare cell off the
 root cells). -/
-def quadCell (k : CellKey) : ir.FCell src Pk rs :=
+def quadCell (k : CellKey) : ir.FCell src F Pk rs :=
   if h : k ∈ ir.cellKeys d ∧ ir.cellNode (rs.map REdge.plan) k = none then
     .inr (.inr (.cell ⟨⟨k, h.1⟩, h.2⟩))
-  else ir.spareCell d Pk rs (ir.ClaimPads d src Pk)
+  else ir.spareCell d Pk rs (ir.ClaimPads d src F Pk)
 
 /-- **The quadratic triples of domain `d` as Ligero's product triples** on the root cells. -/
-def quadProducts : Ligero.Routing.ProductLayout (ir.FCell src Pk rs) (ir.QuadIdx d) where
+def quadProducts : Ligero.Routing.ProductLayout (ir.FCell src F Pk rs) (ir.QuadIdx d) where
   source q j :=
     match ir.quadLeaves d q.1.1 with
-    | some (a, b, c) => ir.quadCell src rs (.val (![a, b, c] j) q.2)
-    | none => ir.spareCell d Pk rs (ir.ClaimPads d src Pk)
+    | some (a, b, c) => ir.quadCell src F rs (.val (![a, b, c] j) q.2)
+    | none => ir.spareCell d Pk rs (ir.ClaimPads d src F Pk)
 
 variable (d Pk) in
 /-- **The branches of domain `d`'s masked reduction** (`lib/gordiehowe/transcript_fork.h`, the nested
@@ -634,71 +851,31 @@ def branchNc : ir.BranchIdx d Pk → ℕ
 
 /-- **The masked reduction of branch `j`**: the batch's, or the circuits' GKR in sequence. -/
 def branchIP : (j : ir.BranchIdx d Pk) →
-    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src Pk rs) (ir.DomainPub I)
-      (ir.FCell src Pk rs → (I (ir.domainField d)).K) id (ir.FLog src Pk rs) (ir.branchNc d Pk j)
-  | .inl (.inl (.inl i)) => ir.colsIP src rs i
-  | .inl (.inl (.inr i)) => ir.sumIP src rs i
-  | .inl (.inr (.inl i)) => ir.mergedIP src rs i
-  | .inl (.inr (.inr i)) => ir.sumMergedIP src rs i
-  | .inr _ => FieldProof.MaskedReduction.ofList (ncOf := fun _ => 1) (ir.gkrIP src rs) (List.finRange _)
+    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src F Pk rs) (ir.DomainPub I)
+      (ir.FCell src F Pk rs → (I (ir.domainField d)).K) id (ir.FLog src F Pk rs) (ir.branchNc d Pk
+          j)
+  | .inl (.inl (.inl i)) => ir.colsIP src F rs i
+  | .inl (.inl (.inr i)) => ir.sumIP src F rs i
+  | .inl (.inr (.inl i)) => ir.mergedIP src F rs i
+  | .inl (.inr (.inr i)) => ir.sumMergedIP src F rs i
+  | .inr _ => FieldProof.MaskedReduction.ofList (ncOf := fun _ => 1) (ir.gkrIP src F rs)
+      (List.finRange _)
 
-/-- **The relation of branch `j`**: the batch's (`BatchedZerocheck.AffineBatch.Sat`,
-`BatchedZerocheck.MergedAffineBatch.Sat`), or every circuit's source satisfied on its input. -/
-def branchSat : ir.BranchIdx d Pk → ir.DomainPub I →
-    (ir.FCell src Pk rs → (I (ir.domainField d)).K) → Prop
-  | .inl (.inl (.inl i)) =>
-    (ir.colsBatchAt rs (ir.ClaimPads d src Pk) (ir.cbatches d Pk)[i]).Sat
-      (ir.colsPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-  | .inl (.inl (.inr i)) =>
-    (ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).Sat
-      (fun q : ((ir.sumBatches d Pk)[i]).cb.Pad => ir.sumPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
+/-- **The part of branch `j`**: the batch's, or the circuits' GKR in sequence. -/
+noncomputable def branchPart : (j : ir.BranchIdx d Pk) →
+    FieldProof.Part (ir.branchIP src F rs j) (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view
+  | .inl (.inl (.inl i)) => ir.colsPart src F rs i
+  | .inl (.inl (.inr i)) => ir.sumPart src F rs i
   | .inl (.inr (.inl i)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) (ir.mbatches d Pk)[i]).Sat
-      (ir.mergedPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
+    (ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) (ir.mbatches d Pk)[i]).fusedPart
+      (ir.mergedPadCell src F rs i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))
   | .inl (.inr (.inr i)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).Sat
-      (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-  | .inr _ => FieldProof.MaskedReduction.ListSat (fun i p x => (ir.circSource d src i).Satisfied
-      ((ir.treeInputForms rs (ir.ClaimPads d src Pk) (ir.circAt d i) (src (ir.circAt d i)).d).input
-        p ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view x))) (List.finRange _)
-
-/-- **The round errors of branch `j`**: its batch's, or each circuit's. -/
-noncomputable def branchError : (j : ir.BranchIdx d Pk) →
-    (ir.branchIP src rs j).spec.ChallengeIdx → ℝ≥0
-  | .inl (.inl (.inl i)) =>
-    (ir.colsBatchAt rs (ir.ClaimPads d src Pk) (ir.cbatches d Pk)[i]).error
-  | .inl (.inl (.inr i)) =>
-    (ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).bitError 4
-  | .inl (.inr (.inl i)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) (ir.mbatches d Pk)[i]).fusedError
-  | .inl (.inr (.inr i)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).bitError 4
-  | .inr _ => FieldProof.MaskedReduction.ofListError (ncOf := fun _ => 1) (ir.gkrIP src rs)
-      (fun i => (ir.circSource d src i).error (ir.circNodes d src i)) (List.finRange _)
-
-/-- **Soundness of branch `j`** (`BatchedZerocheck.AffineBatch.sound`, `BatchedZerocheck.MergedAffineBatch.fusedSound`,
-`GKR.LayeredCircuit.maskedSound` in sequence). -/
-noncomputable def branchSound : (j : ir.BranchIdx d Pk) →
-    (ir.branchIP src rs j).Sound (ir.treeLevel d rs (ir.ClaimPads d src Pk)).view (ir.branchSat src rs j) (ir.branchError src rs j)
-  | .inl (.inl (.inl i)) =>
-    (ir.colsBatchAt rs (ir.ClaimPads d src Pk) (ir.cbatches d Pk)[i]).sound
-      (ir.colsPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-  | .inl (.inl (.inr i)) =>
-    (ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).bitSumcheckSound
-      (fun q : ((ir.sumBatches d Pk)[i]).cb.Pad => ir.sumPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-      (ir.bitLayoutAt src rs (fun r => ir.sumPadCell src rs i (.inr r)) ((ir.sumBatches d Pk)[i]).nodes)
-  | .inl (.inr (.inl i)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) (ir.mbatches d Pk)[i]).fusedSound
-      (ir.mergedPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-  | .inl (.inr (.inr i)) =>
-    (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).bitSumcheckSound
-      (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-      (ir.bitLayoutAt src rs (fun r => ir.sumMergedPadCell src rs i (.inr r))
+    ((ir.mergedBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumMBatches d Pk)[i]).mb).fusedPart
+        (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src F rs i (.inl q))
+        (ir.treeLevel d rs (ir.ClaimPads d src F Pk))).coordSumcheck
+      (ir.bitLayoutAt src F rs (fun r => ir.sumMergedPadCell src F rs i (.inr r))
         ((ir.sumMBatches d Pk)[i]).nodes)
-  | .inr _ => FieldProof.MaskedReduction.Sound.ofList (M := ir.gkrIP src rs) (ncOf := fun _ => 1)
-      (fun i => GKR.LayeredCircuit.maskedSound (ir.circSource d src i) (ir.circNodes d src i)
-        (ir.treeInputForms rs (ir.ClaimPads d src Pk) (ir.circAt d i) (src (ir.circAt d i)).d)
-        (ir.gkrPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk))) (List.finRange _)
+  | .inr _ => FieldProof.Part.ofList (fun i => ir.gkrPart src F rs i) (List.finRange _)
 
 /-- **The claim count of domain `d`'s masked reduction**: the branches', then the rows. -/
 abbrev claimCount : ℕ :=
@@ -708,100 +885,68 @@ abbrev claimCount : ℕ :=
 /-- **The masked reduction of domain `d`** (see the module docstring): the branches in order
 (`branchEquiv`), then the rows and the quadratic triples. -/
 def fieldMaskedReduction :
-    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src Pk rs) (ir.DomainPub I)
-      (ir.FCell src Pk rs → (I (ir.domainField d)).K) id (ir.FLog src Pk rs)
+    FieldProof.MaskedReduction (I (ir.domainField d)).K (ir.FCell src F Pk rs) (ir.DomainPub I)
+      (ir.FCell src F Pk rs → (I (ir.domainField d)).K) id (ir.FLog src F Pk rs)
       (ir.claimCount (d := d) (Pk := Pk)) :=
   (FieldProof.MaskedReduction.ofList (ncOf := fun b => ir.branchNc d Pk (ir.branchEquiv d Pk b))
-    (fun b => ir.branchIP src rs (ir.branchEquiv d Pk b)) (List.finRange _)).append
-    (FieldProof.MaskedReduction.staticProducts (ir.rowClaims src rs) (ir.quadProducts src rs))
+    (fun b => ir.branchIP src F rs (ir.branchEquiv d Pk b)) (List.finRange _)).append
+    (FieldProof.MaskedReduction.staticProducts (ir.rowClaims src F rs) (ir.quadProducts src F rs))
 
-/-- **The relation domain `d`'s masked reduction proves** on the committed cells: every covered batch's
-(`BatchedZerocheck.AffineBatch.Sat`), every circuit's source satisfied on its input, every row. -/
-structure FieldSat (p : ir.DomainPub I) (x : ir.FCell src Pk rs → (I (ir.domainField d)).K) :
+/-- **The relation domain `d`'s masked reduction proves** on the committed cells: every branch's
+relation (`branchPart`), every row, every quadratic triple. -/
+structure FieldSat (p : ir.DomainPub I) (x : ir.FCell src F Pk rs → (I (ir.domainField d)).K) :
     Prop where
-  /-- Every covered batch on columns. -/
-  cols : ∀ i, (ir.colsBatchAt rs (ir.ClaimPads d src Pk) (ir.cbatches d Pk)[i]).Sat
-    (ir.colsPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk)) p x
-  /-- Every covered batch on bits. -/
-  sumBits : ∀ i, (ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).Sat
-    (fun q : ((ir.sumBatches d Pk)[i]).cb.Pad => ir.sumPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk)) p x
-  /-- Every covered merged batch on columns. -/
-  merged : ∀ i, (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) (ir.mbatches d Pk)[i]).Sat
-    (ir.mergedPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk)) p x
-  /-- Every covered merged batch on bits. -/
-  sumMerged : ∀ i, (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).Sat
-    (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk)) p x
-  /-- Every circuit's source is satisfied on its input. -/
-  gkr : ∀ i, (ir.circSource d src i).Satisfied
-    ((ir.treeInputForms rs (ir.ClaimPads d src Pk) (ir.circAt d i) (src (ir.circAt d i)).d).input p
-      ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view x))
+  /-- Every branch's relation. -/
+  branches : ∀ j, (ir.branchPart src F rs j).sat p x
   /-- Every row. -/
-  rows : ∀ q, (ir.rowClaims src rs p q).eval ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view x) = 0
+  rows : ∀ q, (ir.rowClaims src F rs p q).eval ((ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view
+      x) = 0
   /-- Every quadratic triple. -/
-  quads : Ligero.Routing.SourceProducts (ir.quadProducts src rs) x
+  quads : Ligero.Routing.SourceProducts (ir.quadProducts src F rs) x
 
-/-- **Every branch's relation** is `FieldSat`'s batches and circuits. -/
-theorem forall_branchSat_iff (p : ir.DomainPub I) (x : ir.FCell src Pk rs → (I (ir.domainField d)).K) :
-    (∀ b, ir.branchSat src rs (ir.branchEquiv d Pk b) p x) ↔
-      ((∀ i, (ir.colsBatchAt rs (ir.ClaimPads d src Pk) (ir.cbatches d Pk)[i]).Sat
-        (ir.colsPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk)) p x) ∧
-      (∀ i, (ir.bitsBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumBatches d Pk)[i]).cb).Sat
-        (fun q : ((ir.sumBatches d Pk)[i]).cb.Pad => ir.sumPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk)) p x) ∧
-      (∀ i, (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) (ir.mbatches d Pk)[i]).Sat
-        (ir.mergedPadCell src rs i) (ir.treeLevel d rs (ir.ClaimPads d src Pk)) p x) ∧
-      (∀ i, (ir.mergedBatchAt rs (ir.ClaimPads d src Pk) ((ir.sumMBatches d Pk)[i]).mb).Sat
-        (fun q : ((ir.sumMBatches d Pk)[i]).mb.Pad => ir.sumMergedPadCell src rs i (.inl q)) (ir.treeLevel d rs (ir.ClaimPads d src Pk))
-          p x)) ∧
-      ∀ i, (ir.circSource d src i).Satisfied
-        ((ir.treeInputForms rs (ir.ClaimPads d src Pk) (ir.circAt d i) (src (ir.circAt d i)).d).input p
-          ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view x)) := by
-  have he : (∀ b, ir.branchSat src rs (ir.branchEquiv d Pk b) p x) ↔
-      ∀ j, ir.branchSat src rs j p x := by
-    refine ⟨fun h j => ?_, fun h b => h _⟩
-    have := h ((ir.branchEquiv d Pk).symm j)
-    rwa [Equiv.apply_symm_apply] at this
-  rw [he, Sum.forall, Sum.forall, Sum.forall, Sum.forall]
-  simp only [branchSat, FieldProof.MaskedReduction.listSat_iff, List.mem_finRange, true_implies]
-  constructor
-  · rintro ⟨⟨⟨hc, hsb⟩, hm, hsm⟩, hg⟩
-    exact ⟨⟨hc, hsb, hm, hsm⟩, hg ()⟩
-  · rintro ⟨⟨hc, hsb, hm, hsm⟩, hg⟩
-    exact ⟨⟨⟨hc, hsb⟩, hm, hsm⟩, fun _ => hg⟩
+/-- **`FieldSat` from the branches in `Fin` order** (`branchEquiv`), the rows and the quadratic
+triples. -/
+theorem FieldSat.of_branches {p : ir.DomainPub I}
+    {x : ir.FCell src F Pk rs → (I (ir.domainField d)).K}
+    (hb : ∀ b, (ir.branchPart src F rs (ir.branchEquiv d Pk b)).sat p x)
+    (hr : ∀ q, (ir.rowClaims src F rs p q).eval
+      ((ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view x) = 0)
+    (hq : Ligero.Routing.SourceProducts (ir.quadProducts src F rs) x) :
+    ir.FieldSat src F rs p x := by
+  refine ⟨fun j => ?_, hr, hq⟩
+  have hj := hb ((ir.branchEquiv d Pk).symm j)
+  rwa [Equiv.apply_symm_apply] at hj
 
-/-- **The round errors of domain `d`'s masked reduction**: each branch's, none for the rows. -/
-noncomputable def fieldClaimError : (ir.fieldMaskedReduction src rs).spec.ChallengeIdx → ℝ≥0 :=
-  ProtocolSpec.appendError
-    (FieldProof.MaskedReduction.ofListError (ncOf := fun b => ir.branchNc d Pk (ir.branchEquiv d Pk b))
-      (fun b => ir.branchIP src rs (ir.branchEquiv d Pk b))
-      (fun b => ir.branchError src rs (ir.branchEquiv d Pk b)) (List.finRange _))
-    fun i => i.1.elim0
+/-- **The relations of the domain's parts in order are `FieldSat`**: every branch's part's relation
+in the order of `branchEquiv`, then every row and every quadratic triple. -/
+theorem fieldSat_iff (p : ir.DomainPub I) (x : ir.FCell src F Pk rs → (I (ir.domainField d)).K) :
+    (FieldProof.MaskedReduction.ListSat
+        (fun b => (ir.branchPart src F rs (ir.branchEquiv d Pk b)).sat) (List.finRange _) p x ∧
+      ((∀ q, (ir.rowClaims src F rs p q).eval
+          ((ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view (id x)) = 0) ∧
+        Ligero.Routing.SourceProducts (ir.quadProducts src F rs) (id x))) ↔
+      ir.FieldSat src F rs p x := by
+  rw [FieldProof.MaskedReduction.listSat_iff]
+  simp only [List.mem_finRange, true_implies, id]
+  exact ⟨fun h => .of_branches src F rs h.1 h.2.1 h.2.2,
+    fun h => ⟨fun b => h.branches _, h.rows, h.quads⟩⟩
 
-/-- **Soundness of domain `d`'s masked reduction** for `FieldSat` with `fieldClaimError`: the branches'
-(`branchSound`) and the rows' (`MaskedReduction.Sound.staticProducts`) in sequence. -/
-noncomputable def fieldClaimSound :
-    (ir.fieldMaskedReduction src rs).Sound (ir.treeLevel d rs (ir.ClaimPads d src Pk)).view (ir.FieldSat src rs) (ir.fieldClaimError src rs) :=
-  ((FieldProof.MaskedReduction.Sound.ofList (M := fun b => ir.branchIP src rs (ir.branchEquiv d Pk b))
-      (ncOf := fun b => ir.branchNc d Pk (ir.branchEquiv d Pk b))
-      (fun b => ir.branchSound src rs (ir.branchEquiv d Pk b)) (List.finRange _)).append
-    (FieldProof.MaskedReduction.Sound.staticProducts (sat := fun p x => (∀ q, (ir.rowClaims src rs p q).eval
-        ((ir.treeLevel d rs (ir.ClaimPads d src Pk)).view x) = 0) ∧ Ligero.Routing.SourceProducts (ir.quadProducts src rs) x)
-      fun _ _ => Iff.rfl)).congr
-    fun p x => by
-      rw [FieldProof.MaskedReduction.listSat_iff]
-      simp only [List.mem_finRange, true_implies]
-      rw [forall_branchSat_iff]
-      exact ⟨fun h => ⟨h.1.1.1, h.1.1.2.1, h.1.1.2.2.1, h.1.1.2.2.2, h.1.2, h.2.1, h.2.2⟩,
-        fun h => ⟨⟨⟨h.cols, h.sumBits, h.merged, h.sumMerged⟩, h.gkr⟩, h.rows, h.quads⟩⟩
+/-- **The part of domain `d`'s masked reduction**: the branches in order (`branchEquiv`), then the
+rows and the quadratic triples (`FieldProof.Part.staticProducts`), proving `FieldSat`. -/
+noncomputable def fieldPart :
+    FieldProof.Part (ir.fieldMaskedReduction src F rs)
+      (ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view :=
+  ((FieldProof.Part.ofList (fun b => ir.branchPart src F rs (ir.branchEquiv d Pk b))
+      (List.finRange _)).append
+    (FieldProof.Part.staticProducts (cells := id) (ir.rowClaims src F rs)
+      (ir.quadProducts src F rs))).congr
+    (ir.fieldSat_iff src F rs)
 
-/-- **The phase error of a covered batch** (`BatchedZerocheck.AffineBatch.error_sum`): `n/|K|`,
-`D(w − 1)/|K|`, `(D + 1)n/|K|` and `1/|K|` at its rounds `n`, width `w` and degree `D`. -/
+/-- **The phase error of a covered batch** (`BatchedZerocheck.phaseError` at its degree, width and
+rounds). -/
 noncomputable def cbError {om : OperandMap} (cb : ir.CBatch I d om) : ℝ≥0 :=
-  ((ir.batch cb.idx).rounds : ℝ≥0) / Fintype.card (I (ir.domainField d)).K +
-    (((ir.batch cb.idx).degree * ((ir.batch cb.idx).width - 1) : ℕ) : ℝ≥0) /
-      Fintype.card (I (ir.domainField d)).K +
-      (((ir.batch cb.idx).degree + 1 : ℕ) : ℝ≥0) * (ir.batch cb.idx).rounds /
-        Fintype.card (I (ir.domainField d)).K +
-        1 / Fintype.card (I (ir.domainField d)).K
+  phaseError (I (ir.domainField d)).K (ir.batch cb.idx).degree (ir.batch cb.idx).width
+    (ir.batch cb.idx).rounds
 
 /-- A sum over the positions of a list is the sum over its entries. -/
 theorem sum_map_finRange_getElem {α : Type} (l : List α) (f : α → ℝ≥0) :
@@ -832,13 +977,145 @@ the `4` bit rounds. -/
 noncomputable def smbError (sb : ir.SMBatch I d) : ℝ≥0 :=
   mbError sb.mb + ((2 * 4 : ℕ) : ℝ≥0) / Fintype.card (I (ir.domainField d)).K
 
+/-- **How a batch at the terminal `t` is charged among the covered batches**, with its own charges
+`c`: at the product terminal the sum of `c` joins the batches charged together (the first
+component), at the linear terminal `c` is its own entry (the second). -/
+noncomputable def BatchTerminal.share :
+    BatchTerminal → PartCharges ℝ≥0 → ℝ≥0 × List (PartCharges ℝ≥0)
+  | .products, c => (c.sumList.sum, [])
+  | .linear _, c => (0, [c])
+
+/-- **A batch's share keeps its charges' sum**: the part charged together and its own entries. -/
+theorem BatchTerminal.sum_share (t : BatchTerminal) (c : PartCharges ℝ≥0) :
+    (t.share c).1 + ((t.share c).2.map fun c => c.sumList.sum).sum = c.sumList.sum := by
+  cases t <;> simp [BatchTerminal.share]
+
+/-- **Each error of a part is within its share at the terminal `t`**: at most the sum charged
+together, or at most one of its own entries' charges for the largest error. -/
+theorem BatchTerminal.error_le_share {𝕜 κ Pb Wt Lg : Type} [Field 𝕜] [Fintype κ]
+    {cells : Wt → κ → 𝕜} {nc : ℕ} {M : FieldProof.MaskedReduction 𝕜 κ Pb Wt cells Lg nc}
+    {view : (κ → 𝕜) → Lg → 𝕜} (P : FieldProof.Part M view) (t : BatchTerminal)
+    (k : M.spec.ChallengeIdx) :
+    P.error k ≤ (t.share P.charges).1 ∨
+      ∃ x ∈ PartCharges.maxOf (t.share P.charges).2, P.error k ≤ x := by
+  cases t with
+  | products => exact .inl ((P.error_le_sum k).trans P.bounds.sum_le)
+  | linear _ =>
+    obtain ⟨x, hx, hk⟩ := P.bounds.max_le k
+    exact .inr ⟨x, PartCharges.mem_maxOf (List.mem_singleton_self _) hx, hk⟩
+
+/-- **Shares of a list of batches keep their charges' sums.** -/
+theorem BatchTerminal.sum_shares {α : Type} (l : List α) (t : α → BatchTerminal)
+    (c : α → PartCharges ℝ≥0) :
+    (l.map fun a => (c a).sumList.sum).sum = (l.map fun a => ((t a).share (c a)).1).sum +
+      ((l.flatMap fun a => ((t a).share (c a)).2).map fun c => c.sumList.sum).sum := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    rw [List.map_cons, List.sum_cons, ih, ← (t a).sum_share (c a), List.map_cons, List.sum_cons,
+      List.flatMap_cons, List.map_append, List.sum_append]
+    ring
+
+/-- **The charges of a covered batch** at the forms `F`: the batch's at its terminal
+(`BatchedZerocheck.chargesAt` at its degree, width and rounds; its part's,
+`AffineBatch.charges_partAt`). -/
+noncomputable def cbCharges {om : OperandMap} (cb : ir.CBatch I d om) : PartCharges ℝ≥0 :=
+  chargesAt (I (ir.domainField d)).K (F.batch cb.idx) (ir.batch cb.idx).degree
+    (ir.batch cb.idx).width (ir.batch cb.idx).rounds
+
+/-- **The charges of a covered batch on bits** at the forms `F`: the batch's (`cbCharges`), then
+the bit rounds' (`FieldProof.Part.coordSumcheck`). -/
+noncomputable def sbCharges (sb : ir.SCBatch I d) : PartCharges ℝ≥0 :=
+  (ir.cbCharges F sb.cb).append
+    (FieldProof.MaskedReduction.coordSumcheckCharges (I (ir.domainField d)).K 4)
+
 variable (d Pk) in
-/-- **The covered batches' phase errors of domain `d`**, summed: `cbError` of every covered batch
-on columns, `sbError` of every covered batch on bits, `mbError` of every covered merged batch on
-columns and `smbError` of every covered merged batch on bits. -/
+/-- **The covered batches of domain `d` charged together**: the shares charged together of the
+covered batches at their terminals (`BatchTerminal.share` of `cbCharges`, `sbCharges`) and the
+phase errors of every covered merged batch (`mbError`, `smbError`), summed. -/
 noncomputable def batchesError : ℝ≥0 :=
-  ((ir.cbatches d Pk).map cbError).sum + ((ir.sumBatches d Pk).map sbError).sum +
+  ((ir.cbatches d Pk).map fun cb => ((F.batch cb.idx).share (ir.cbCharges F cb)).1).sum +
+    ((ir.sumBatches d Pk).map fun sb => ((F.batch sb.cb.idx).share (ir.sbCharges F sb)).1).sum +
     ((ir.mbatches d Pk).map mbError).sum + ((ir.sumMBatches d Pk).map smbError).sum
+
+variable (d Pk) in
+/-- **The charges of the covered batches of domain `d`**: the batches charged together
+(`batchesError`), then each covered batch's own entries at its terminal (`BatchTerminal.share`). -/
+noncomputable def batchCharges : List (IOP.PartCharges ℝ≥0) :=
+  .pair (ir.batchesError d F Pk) (ir.batchesError d F Pk) ::
+    (((ir.cbatches d Pk).flatMap fun cb => ((F.batch cb.idx).share (ir.cbCharges F cb)).2) ++
+      (ir.sumBatches d Pk).flatMap fun sb => ((F.batch sb.cb.idx).share (ir.sbCharges F sb)).2)
+
+theorem batchesError_mem_batchCharges {x : ℝ≥0} (hx : x ∈ [ir.batchesError d F Pk]) :
+    x ∈ PartCharges.maxOf (ir.batchCharges d F Pk) :=
+  PartCharges.mem_maxOf (c := .pair (ir.batchesError d F Pk) (ir.batchesError d F Pk))
+    (List.mem_cons_self ..) hx
+
+theorem cbShare_le_batchesError {cb : ir.CBatch I d .columns} (hm : cb ∈ ir.cbatches d Pk) :
+    ((F.batch cb.idx).share (ir.cbCharges F cb)).1 ≤ ir.batchesError d F Pk :=
+  (List.le_sum_of_mem (List.mem_map_of_mem
+    (f := fun cb => ((F.batch cb.idx).share (ir.cbCharges F cb)).1) hm)).trans
+    (le_self_add.trans (le_self_add.trans le_self_add))
+
+theorem sbShare_le_batchesError {sb : ir.SCBatch I d} (hm : sb ∈ ir.sumBatches d Pk) :
+    ((F.batch sb.cb.idx).share (ir.sbCharges F sb)).1 ≤ ir.batchesError d F Pk :=
+  (List.le_sum_of_mem (List.mem_map_of_mem
+    (f := fun sb => ((F.batch sb.cb.idx).share (ir.sbCharges F sb)).1) hm)).trans
+    (le_add_self.trans (le_self_add.trans le_self_add))
+
+theorem mbError_le_batchesError {mb : ir.MBatch I d} (hm : mb ∈ ir.mbatches d Pk) :
+    mbError mb ≤ ir.batchesError d F Pk :=
+  (List.le_sum_of_mem (List.mem_map.2 ⟨mb, hm, rfl⟩)).trans (le_add_self.trans le_self_add)
+
+theorem smbError_le_batchesError {sb : ir.SMBatch I d} (hm : sb ∈ ir.sumMBatches d Pk) :
+    smbError sb ≤ ir.batchesError d F Pk :=
+  (List.le_sum_of_mem (List.mem_map.2 ⟨sb, hm, rfl⟩)).trans le_add_self
+
+/-- **The `i`-th covered batch on columns as a part has its charges** (`cbCharges`). -/
+theorem colsPart_charges (i : Fin (ir.cbatches d Pk).length) :
+    (ir.colsPart src F rs i).charges = ir.cbCharges F (ir.cbatches d Pk)[i] :=
+  AffineBatch.charges_partAt _ _ _ _ _
+
+/-- **The `i`-th covered batch on bits as a part has its charges** (`sbCharges`). -/
+theorem sumPart_charges (i : Fin (ir.sumBatches d Pk).length) :
+    (ir.sumPart src F rs i).charges = ir.sbCharges F (ir.sumBatches d Pk)[i] := by
+  have h := congrArg (fun c => c.append
+      (FieldProof.MaskedReduction.coordSumcheckCharges (I (ir.domainField d)).K 4))
+    ((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).charges_partAt
+      (F.batch ((ir.sumBatches d Pk)[i]).cb.idx) (F.fits _) (ir.sumBatchPadCell src F rs i)
+      (ir.treeLevel d rs (ir.ClaimPads d src F Pk)))
+  exact h
+
+/-- **Each error of the `i`-th covered batch on columns is within the batches' charges**: its
+share charged together is a summand of `batchesError`, its own entries are entries of
+`batchCharges` (`BatchTerminal.error_le_share`). -/
+theorem colsPart_error_le (i : Fin (ir.cbatches d Pk).length) (k) :
+    ∃ c ∈ PartCharges.maxOf (ir.batchCharges d F Pk), (ir.colsPart src F rs i).error k ≤ c := by
+  have hm : (ir.cbatches d Pk)[i] ∈ ir.cbatches d Pk := List.getElem_mem _
+  rcases BatchTerminal.error_le_share (ir.colsPart src F rs i)
+    (F.batch (ir.cbatches d Pk)[i].idx) k with h | ⟨x, hx, h⟩
+  · rw [colsPart_charges] at h
+    exact ⟨_, ir.batchesError_mem_batchCharges F (List.mem_singleton_self _), h.trans
+      (ir.cbShare_le_batchesError F hm)⟩
+  · rw [colsPart_charges] at hx
+    obtain ⟨c, hc, hx⟩ := List.mem_flatMap.1 hx
+    exact ⟨x, PartCharges.mem_maxOf (List.mem_cons_of_mem _ (List.mem_append_left _
+      (List.mem_flatMap.2 ⟨_, hm, hc⟩))) hx, h⟩
+
+/-- **Each error of the `i`-th covered batch on bits is within the batches' charges** (as
+`colsPart_error_le`). -/
+theorem sumPart_error_le (i : Fin (ir.sumBatches d Pk).length) (k) :
+    ∃ c ∈ PartCharges.maxOf (ir.batchCharges d F Pk), (ir.sumPart src F rs i).error k ≤ c := by
+  have hm : (ir.sumBatches d Pk)[i] ∈ ir.sumBatches d Pk := List.getElem_mem _
+  rcases BatchTerminal.error_le_share (ir.sumPart src F rs i)
+    (F.batch (ir.sumBatches d Pk)[i].cb.idx) k with h | ⟨x, hx, h⟩
+  · rw [sumPart_charges] at h
+    exact ⟨_, ir.batchesError_mem_batchCharges F (List.mem_singleton_self _), h.trans
+      (ir.sbShare_le_batchesError F hm)⟩
+  · rw [sumPart_charges] at hx
+    obtain ⟨c, hc, hx⟩ := List.mem_flatMap.1 hx
+    exact ⟨x, PartCharges.mem_maxOf (List.mem_cons_of_mem _ (List.mem_append_right _
+      (List.mem_flatMap.2 ⟨_, hm, hc⟩))) hx, h⟩
 
 variable (ir d) in
 /-- **The GKR width of domain `d`**: the largest width bound (`circuitWidth`) of its circuits, `0`
@@ -868,18 +1145,6 @@ correspondence's shapes (`CircuitsEnforce.shape`), and every later GKR challenge
 noncomputable def gkrRoundError : ℝ≥0 :=
   ((max 3 (2 * ir.gkrWidth d) : ℕ) : ℝ≥0) / Fintype.card (I (ir.domainField d)).K
 
-/-- **Every round of GKR's branch is at most `gkrRoundError`** under the circuits' correspondence's
-shapes (`CircuitsEnforce.shape`): each circuit's rounds
-(`GordieHowe.GKR.LayeredCircuit.ShapeAtMost.error_le`) in sequence
-(`MaskedReduction.ofListError_le`). -/
-theorem gkrBranchError_le (T : ir.CircuitsEnforce I src) (u : Unit) (k) :
-    ir.branchError src rs (.inr u) k ≤ ir.gkrRoundError I d :=
-  FieldProof.MaskedReduction.ofListError_le (fun i j => by
-    have hw : max 3 (2 * ir.circuitWidth (ir.circAt d i)) ≤ max 3 (2 * ir.gkrWidth d) :=
-      max_le_max le_rfl (Nat.mul_le_mul_left 2 (ir.circuitWidth_le_gkrWidth i))
-    exact (((shapeAtMost_circSource src i).2 (T.shape _)).error_le (ir.circNodes d src i) j).trans
-      (div_le_div_of_nonneg_right (by exact_mod_cast hw) (by positivity))) _ k
-
 variable (I d) in
 /-- **The summed error bound of GKR's branch of domain `d`**: `shapeBudget (w, L) / |K|` summed over
 the domain's circuits, at each circuit's width bound `w` (`circuitWidth`) and layers `L`. -/
@@ -900,77 +1165,116 @@ theorem gkrSumError_eq :
     ir.gkrSumError I d = (ir.gkrShapeNum d : ℝ≥0) / Fintype.card (I (ir.domainField d)).K := by
   rw [gkrSumError, gkrShapeNum, Nat.cast_sum, Finset.sum_div]
 
-/-- **GKR's branch's errors sum to at most `gkrSumError`** under the circuits' correspondence's
-shapes (`CircuitsEnforce.shape`): each circuit's within its shape budget
-(`GordieHowe.GKR.LayeredCircuit.ShapeAtMost.error_sum_le`), in sequence
-(`MaskedReduction.sum_ofListError`). -/
-theorem sum_gkrBranchError_le (T : ir.CircuitsEnforce I src) (u : Unit) :
-    ∑ k, ir.branchError src rs (.inr u) k ≤ ir.gkrSumError I d := by
-  refine (FieldProof.MaskedReduction.sum_ofListError (ncOf := fun _ => 1) (ir.gkrIP src rs)
-    (fun i => (ir.circSource d src i).error (ir.circNodes d src i)) (List.finRange _)).trans_le ?_
-  rw [gkrSumError, Fin.sum_univ_def]
-  exact List.sum_le_sum fun i _ =>
-    ((shapeAtMost_circSource src i).2 (T.shape _)).error_sum_le (ir.circNodes d src i)
+variable (ir I d) in
+/-- **The charges of GKR of domain `d` at the form `g`**: at the two-hand GKR a round's charge
+`gkrRoundError` for the largest error and the summed shape budgets `gkrSumError` for the sum; at
+the single-hand GKR the circuits' charges in order (`GKR.SingleHand.charges`, nonzero terminal
+challenges). -/
+noncomputable def gkrCharges : GkrForm → IOP.PartCharges ℝ≥0
+  | .twoHand => .pair (ir.gkrRoundError I d) (ir.gkrSumError I d)
+  | .singleHand => .join ((List.finRange (ir.circs d).length).map fun i =>
+      GKR.SingleHand.charges (I (ir.domainField d)).K
+        (FieldProof.NonzeroCh (I (ir.domainField d)).K) (ir.circSource d src i))
 
-/-- **The branches' errors of domain `d` sum to at most** the covered batches' phase errors
-(`batchesError`, exactly: `AffineBatch.error_sum`, `AffineBatch.bitError_sum`,
+/-- **The errors of GKR's branch are within GKR's charges** (`gkrCharges`) under the circuits'
+correspondence's shapes (`CircuitsEnforce.shape`): at the two-hand GKR every round within
+`gkrRoundError` (`GKR.LayeredCircuit.ShapeAtMost.error_le`, `MaskedReduction.ofListError_le`) and
+the sum within `gkrSumError` (`ShapeAtMost.error_sum_le`, `MaskedReduction.sum_ofListError`); at
+the single-hand GKR the circuits' parts' own charges in sequence (`FieldProof.Part.ofList`). -/
+theorem gkrCharges_bounds (T : ir.CircuitsEnforce I src) (u : Unit) :
+    (ir.gkrCharges I d src F.gkr).Bounds (ir.branchPart src F rs (.inr u)).error := by
+  have key : ∀ (g : GkrForm) (pad : ∀ i, (ir.circSource d src i).PadsAt g → ir.FCell src F Pk rs),
+      (ir.gkrCharges I d src g).Bounds (FieldProof.Part.ofList (fun i =>
+        (ir.circSource d src i).partAt (ir.circNodes d src i)
+          (ir.treeInputForms rs (ir.ClaimPads d src F Pk) (ir.circAt d i) (src (ir.circAt d i)).d)
+          g (pad i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))) (List.finRange _)).error := by
+    intro g pad
+    cases g with
+    | twoHand =>
+      refine IOP.PartCharges.bounds_pair
+        (FieldProof.MaskedReduction.ofListError_le (fun i j => ?_) _) ?_
+      · have hS := (shapeAtMost_circSource src i).2 (T.shape (ir.circAt d i))
+        have hw : max 3 (2 * ir.circuitWidth (ir.circAt d i)) ≤ max 3 (2 * ir.gkrWidth d) :=
+          max_le_max le_rfl (Nat.mul_le_mul_left 2 (ir.circuitWidth_le_gkrWidth i))
+        exact (hS.error_le (ir.circNodes d src i) j).trans
+          (div_le_div_of_nonneg_right (by exact_mod_cast hw) (by positivity))
+      · refine (le_of_eq (FieldProof.MaskedReduction.sum_ofListError _ _ _)).trans ?_
+        rw [gkrSumError, Fin.sum_univ_def]
+        exact List.sum_le_sum fun i _ =>
+          ((shapeAtMost_circSource src i).2 (T.shape (ir.circAt d i))).error_sum_le
+            (ir.circNodes d src i)
+    | singleHand =>
+      exact (FieldProof.Part.ofList (fun i => (ir.circSource d src i).partAt (ir.circNodes d src i)
+        (ir.treeInputForms rs (ir.ClaimPads d src F Pk) (ir.circAt d i) (src (ir.circAt d i)).d)
+        .singleHand (pad i) (ir.treeLevel d rs (ir.ClaimPads d src F Pk))) (List.finRange _)).bounds
+  exact key F.gkr (ir.gkrPadCell src F rs)
+
+/-- **Every round of branch `j` is at most `δ`** when the batches' charges (`batchCharges`) and
+GKR's charges for the largest error (`gkrCharges`) are: a batch branch's round within one of the
+batches' charges (`colsPart_error_le`, `sumPart_error_le`, the merged batches' summed errors), a
+round of GKR's branch within one of GKR's charges (`gkrCharges_bounds`). -/
+theorem branchError_le (T : ir.CircuitsEnforce I src) {δ : ℝ≥0}
+    (hb : ∀ c ∈ PartCharges.maxOf (ir.batchCharges d F Pk), c ≤ δ)
+    (hg : ∀ c ∈ (ir.gkrCharges I d src F.gkr).maxList, c ≤ δ) (j : ir.BranchIdx d Pk) (k) :
+    (ir.branchPart src F rs j).error k ≤ δ := by
+  rcases j with ((i | i) | i | i) | u
+  · obtain ⟨c, hc, hk⟩ := ir.colsPart_error_le src F rs i k
+    exact hk.trans (hb c hc)
+  · obtain ⟨c, hc, hk⟩ := ir.sumPart_error_le src F rs i k
+    exact hk.trans (hb c hc)
+  · exact (FieldProof.Part.error_le_sum _ k).trans ((MergedAffineBatch.sum_fusedError _).trans_le
+      ((ir.mbError_le_batchesError F (List.getElem_mem _)).trans
+        (hb _ (ir.batchesError_mem_batchCharges F (List.mem_singleton_self _)))))
+  · exact (FieldProof.Part.error_le_sum _ k).trans ((MergedAffineBatch.bitError_sum _).trans_le
+      ((ir.smbError_le_batchesError F (List.getElem_mem _)).trans
+        (hb _ (ir.batchesError_mem_batchCharges F (List.mem_singleton_self _)))))
+  · obtain ⟨x, hx, hk⟩ := (ir.gkrCharges_bounds src F rs T u).max_le k
+    exact hk.trans (hg x hx)
+
+/-- **The branches' errors of domain `d` sum to at most** the batches' charges for the sum
+(`batchCharges`: each covered batch within its charges, `colsPart_charges`, `sumPart_charges`,
+split by its share, `BatchTerminal.sum_shares`; the merged batches exactly,
 `MergedAffineBatch.sum_fusedError`, `MergedAffineBatch.bitError_sum`) and GKR's
-(`sum_gkrBranchError_le`). -/
+(`gkrCharges_bounds`). -/
 theorem sum_branchError_le (T : ir.CircuitsEnforce I src) :
-    ∑ b, ∑ k, ir.branchError src rs (ir.branchEquiv d Pk b) k ≤
-      ir.batchesError d Pk + ir.gkrSumError I d := by
+    ∑ b, ∑ k, (ir.branchPart src F rs (ir.branchEquiv d Pk b)).error k ≤
+      (PartCharges.sumOf (ir.batchCharges d F Pk)).sum +
+        (ir.gkrCharges I d src F.gkr).sumList.sum := by
   have hl : ∀ {α : Type} (l : List α) (f : α → ℝ≥0),
       ∑ i : Fin l.length, f l[i] = (l.map f).sum := fun l f => by
     rw [Fin.sum_univ_def]
     exact sum_map_finRange_getElem l f
-  rw [Fintype.sum_equiv (ir.branchEquiv d Pk) _ (fun j => ∑ k, ir.branchError src rs j k)
-      fun _ => rfl, Fintype.sum_sum_type, Fintype.sum_sum_type, Fintype.sum_sum_type,
+  rw [Fintype.sum_equiv (ir.branchEquiv d Pk) _
+      (fun j => ∑ k, (ir.branchPart src F rs j).error k) fun _ => rfl,
+    Fintype.sum_sum_type, Fintype.sum_sum_type, Fintype.sum_sum_type,
     Fintype.sum_sum_type, Fintype.sum_unique (ι := Unit)]
-  have e1 : ∀ i, ∑ k, ir.branchError src rs (.inl (.inl (.inl i))) k =
-      cbError (ir.cbatches d Pk)[i] := fun i => AffineBatch.error_sum _
-  have e2 : ∀ i, ∑ k, ir.branchError src rs (.inl (.inl (.inr i))) k =
-      sbError (ir.sumBatches d Pk)[i] := fun i => AffineBatch.bitError_sum _
-  have e3 : ∀ i, ∑ k, ir.branchError src rs (.inl (.inr (.inl i))) k =
-      mbError (ir.mbatches d Pk)[i] := fun i => MergedAffineBatch.sum_fusedError _
-  have e4 : ∀ i, ∑ k, ir.branchError src rs (.inl (.inr (.inr i))) k =
-      smbError (ir.sumMBatches d Pk)[i] := fun i => MergedAffineBatch.bitError_sum _
-  rw [Finset.sum_congr rfl fun i _ => e1 i, Finset.sum_congr rfl fun i _ => e2 i,
-    Finset.sum_congr rfl fun i _ => e3 i, Finset.sum_congr rfl fun i _ => e4 i, hl, hl, hl, hl,
-    batchesError, ← add_assoc]
-  exact add_le_add le_rfl (ir.sum_gkrBranchError_le src rs T ())
-
-/-- **Every round of branch `j` is at most `δ`** when the covered batches' phase errors together are
-(`batchesError`) and a GKR round's charge is (`gkrRoundError`): a batch branch's round within its
-batch's summed phase error (`AffineBatch.error_sum`, `MergedAffineBatch.sum_fusedError`), a round of GKR's
-branch within `gkrRoundError` (`gkrBranchError_le`). -/
-theorem branchError_le (T : ir.CircuitsEnforce I src) {δ : ℝ≥0} (hb : ir.batchesError d Pk ≤ δ)
-    (hg : ir.gkrRoundError I d ≤ δ) (j : ir.BranchIdx d Pk) (k) : ir.branchError src rs j k ≤ δ := by
-  have entry : ∀ {α : Type} (l : List α) (f : α → ℝ≥0) (i : Fin l.length),
-      f l[i] ≤ (l.map f).sum := fun l f i =>
-    List.le_sum_of_mem (List.mem_map.mpr ⟨l[i], List.getElem_mem _, rfl⟩)
-  have single : ir.branchError src rs j k ≤ ∑ i, ir.branchError src rs j i :=
-    Finset.single_le_sum (f := ir.branchError src rs j) (fun _ _ => zero_le) (Finset.mem_univ k)
-  unfold batchesError at hb
-  rcases j with ((i | i) | i | i) | u
-  · have e : ∑ k, ir.branchError src rs (.inl (.inl (.inl i))) k =
-        cbError (ir.cbatches d Pk)[i] := AffineBatch.error_sum _
-    rw [e] at single
-    exact single.trans ((entry _ _ i).trans ((le_self_add.trans (le_self_add.trans
-      le_self_add)).trans hb))
-  · have e : ∑ k, ir.branchError src rs (.inl (.inl (.inr i))) k =
-        sbError (ir.sumBatches d Pk)[i] := AffineBatch.bitError_sum _
-    rw [e] at single
-    exact single.trans ((entry _ _ i).trans ((le_add_self.trans (le_self_add.trans
-      le_self_add)).trans hb))
-  · have e : ∑ k, ir.branchError src rs (.inl (.inr (.inl i))) k = mbError (ir.mbatches d Pk)[i] :=
-      MergedAffineBatch.sum_fusedError _
-    rw [e] at single
-    exact single.trans ((entry _ _ i).trans ((le_add_self.trans le_self_add).trans hb))
-  · have e : ∑ k, ir.branchError src rs (.inl (.inr (.inr i))) k =
-        smbError (ir.sumMBatches d Pk)[i] := MergedAffineBatch.bitError_sum _
-    rw [e] at single
-    exact single.trans ((entry _ _ i).trans (le_add_self.trans hb))
-  · exact (ir.gkrBranchError_le src rs T u k).trans hg
+  have h1 : ∑ i, ∑ k, (ir.branchPart src F rs (.inl (.inl (.inl i)))).error k ≤
+      ((ir.cbatches d Pk).map fun cb => (ir.cbCharges F cb).sumList.sum).sum :=
+    (Finset.sum_le_sum fun i (_ : i ∈ Finset.univ) => by
+      rw [← colsPart_charges src]
+      exact (ir.colsPart src F rs i).bounds.sum_le).trans_eq
+      (hl (ir.cbatches d Pk) fun cb => (ir.cbCharges F cb).sumList.sum)
+  have h2 : ∑ i, ∑ k, (ir.branchPart src F rs (.inl (.inl (.inr i)))).error k ≤
+      ((ir.sumBatches d Pk).map fun sb => (ir.sbCharges F sb).sumList.sum).sum :=
+    (Finset.sum_le_sum fun i (_ : i ∈ Finset.univ) => by
+      rw [← sumPart_charges src]
+      exact (ir.sumPart src F rs i).bounds.sum_le).trans_eq
+      (hl (ir.sumBatches d Pk) fun sb => (ir.sbCharges F sb).sumList.sum)
+  have e3 : ∑ i, ∑ k, (ir.branchPart src F rs (.inl (.inr (.inl i)))).error k =
+      ((ir.mbatches d Pk).map mbError).sum :=
+    (Finset.sum_congr rfl fun i _ => MergedAffineBatch.sum_fusedError _).trans
+      (hl (ir.mbatches d Pk) mbError)
+  have e4 : ∑ i, ∑ k, (ir.branchPart src F rs (.inl (.inr (.inr i)))).error k =
+      ((ir.sumMBatches d Pk).map smbError).sum :=
+    (Finset.sum_congr rfl fun i _ => MergedAffineBatch.bitError_sum _).trans
+      (hl (ir.sumMBatches d Pk) smbError)
+  have hg := (ir.gkrCharges_bounds src F rs T ()).sum_le
+  rw [BatchTerminal.sum_shares _ (fun cb => F.batch cb.idx)] at h1
+  rw [BatchTerminal.sum_shares _ (fun sb => F.batch sb.cb.idx)] at h2
+  rw [e3, e4, PartCharges.sum_sumOf, batchCharges, List.map_cons, List.sum_cons,
+    PartCharges.sum_pair, List.map_append, List.sum_append, batchesError]
+  calc _ ≤ _ := add_le_add (add_le_add (add_le_add h1 h2) le_rfl) hg
+    _ = _ := by ring
 
 end Claim
 
@@ -1010,13 +1314,14 @@ theorem mergedBatchAt_rel_eval (cb : ir.MBatch I d) (p : ir.DomainPub I)
       (ir.partShape (atomAt ir d cb.om) d cb.idx q).evalAt (fun o =>
         val ((ir.partOperands (atomAt ir d cb.om) d cb.idx q).getD o default)) := by
   have hb := cb.partsOk
-  have hok := hb.sliceShape_ok cb.merged q.2
+  have hok := hb.sliceShape_ok cb.merged_eq q.2
   have hlt : ∀ o < (ir.partShape (atomAt ir d cb.om) d cb.idx q).k,
       o + ir.partOffset (atomAt ir d cb.om) d cb.idx q <
         (ir.relShape (atomAt ir d cb.om) d cb.idx).k := fun o ho => by
-    have h2 := partOffset_mono (atom := atomAt ir d cb.om) (d := d) cb.merged (Nat.succ_le_of_lt q.2)
-    rw [partOffset_succ cb.merged] at h2
-    rw [relShape_k_of_merged cb.merged]
+    have h2 := partOffset_mono (atom := atomAt ir d cb.om) (d := d) cb.merged_eq
+      (Nat.succ_le_of_lt q.2)
+    rw [partOffset_succ cb.merged_eq] at h2
+    rw [relShape_k_of_merged cb.merged_eq]
     omega
   refine (Shape.eval_rel _ hok _).trans ?_
   unfold Shape.evalFin
@@ -1026,7 +1331,7 @@ theorem mergedBatchAt_rel_eval (cb : ir.MBatch I d) (p : ir.DomainPub I)
   rw [dif_pos (show o + ir.partOffset (atomAt ir d cb.om) d cb.idx q <
     (ir.sliceShape (atomAt ir d cb.om) d cb.idx q).k from hlt o hko)]
   refine (hform _).trans ?_
-  exact sum_instOperand_slice cb.merged (fun _ op => val op) (fun _ => hval) q hko
+  exact sum_instOperand_slice cb.merged_eq (fun _ op => val op) (fun _ => hval) q hko
 
 /-- **An operand of a covered merged batch on columns** is the parts' operands summed at the cells
 of the coordinates (`isAff_mergedOpAt`). -/
@@ -1052,7 +1357,7 @@ theorem mergedBatchAt_holds_iff (cb : ir.MBatch I d) (hom : cb.om = .columns) (p
   have hb := partsOk_of_cols (cb.colsOkB hom)
   have hat : atomAt ir d cb.om = ir.atomB := by rw [hom]
   have hlen : ∀ q : Fin (ir.batch cb.idx).parts.length, ir.partLen d cb.idx q = ir.partLen d cb.idx 0 :=
-    fun q => cb.partsOk.lens cb.merged q q.2
+    fun q => cb.partsOk.lens cb.merged_eq q q.2
   have hrel : ∀ q t, ((ir.mergedBatchAt rs Pads cb).rels q).eval
       (fun o => ((ir.mergedBatchAt rs Pads cb).form p t o).eval z) =
         (ir.partShape ir.atomB d cb.idx q).evalAt (fun o =>
@@ -1224,7 +1529,7 @@ theorem mergedBatchAt_holds_iff_bits (ht : TreeOk (rs.map REdge.plan) Pk.n)
         (ir.treeDecode d rs Pads x) := by
   have hat : atomAt ir d cb.om = ir.bitsAtomB d := by rw [hom]
   have hlen : ∀ q : Fin (ir.batch cb.idx).parts.length, ir.partLen d cb.idx q = ir.partLen d cb.idx 0 :=
-    fun q => cb.partsOk.lens cb.merged q q.2
+    fun q => cb.partsOk.lens cb.merged_eq q q.2
   have hrel : ∀ q t, ((ir.mergedBatchAt rs Pads cb).rels q).eval
       (fun o => ((ir.mergedBatchAt rs Pads cb).form p t o).eval ((ir.treeLevel d rs Pads).view x)) =
         (ir.partShape (ir.bitsAtomB d) d cb.idx q).evalAt (fun o =>
@@ -1276,12 +1581,12 @@ section Holds
 variable (d) in
 /-- **The covered batches are realized** (a check on the program and the field): every batch of
 `d` passing the batch check, merged or not, on columns or on bits, has a skip domain in the field,
-and every one on bits has the export's `Batch.bitSumcheck` set (the C++ runs the bit sumcheck on
-it) and the field's interpolation nodes for its bit rounds. -/
+and every one on bits has the field's interpolation nodes for its bit rounds (every batch on bits
+takes the bit sumcheck). -/
 def BatchesOk (Pk : (I (ir.domainField d)).Packing) : Prop :=
   ∀ b : Fin ir.batches.length, ir.batchOkB d b = true →
     (Pk.skip (ir.batch b).width (ir.batch b).degree).isSome ∧
-      ((ir.batch b).operands = .bits → (ir.batch b).bitSumcheck = true ∧ Pk.nodes.isSome)
+      ((ir.batch b).operands = .bits → Pk.nodes.isSome)
 
 variable (d) in
 /-- **The covered batches are realized, as a test**: every batch of the domain `d` (a batch passing
@@ -1291,7 +1596,7 @@ batch check, which the cells check establishes (`RealizedProgram.CellsValid`). -
 def batchesOkB (Pk : (I (ir.domainField d)).Packing) : Bool :=
   (List.finRange ir.batches.length).all fun b =>
     (ir.batch b).domain != d || ((Pk.skip (ir.batch b).width (ir.batch b).degree).isSome &&
-      (!decide ((ir.batch b).operands = .bits) || ((ir.batch b).bitSumcheck && Pk.nodes.isSome)))
+      (!decide ((ir.batch b).operands = .bits) || Pk.nodes.isSome))
 
 theorem BatchesOk.of_batchesOkB {Pk : (I (ir.domainField d)).Packing}
     (h : ir.batchesOkB d Pk = true) : ir.BatchesOk d Pk := by
@@ -1304,7 +1609,7 @@ theorem BatchesOk.of_batchesOkB {Pk : (I (ir.domainField d)).Packing}
 /-- **A covered batch on columns is listed** among `cbatches`. -/
 theorem exists_cbatch {Pk : (I (ir.domainField d)).Packing} (hB : ir.BatchesOk d Pk)
     {b : Fin ir.batches.length} (hb : ir.batchOkB d b = true)
-    (hom : (ir.batch b).operands = .columns) (hm : ir.merged b = false) :
+    (hom : (ir.batch b).operands = .columns) (hm : ir.batches[b].merged = false) :
     ∃ i : Fin (ir.cbatches d Pk).length, ((ir.cbatches d Pk)[i]).idx = b := by
   obtain ⟨dom, hdom⟩ := Option.isSome_iff_exists.1 (hB b hb).1
   have hmem : (⟨b, hb, hom, hm, dom⟩ : ir.CBatch I d .columns) ∈ ir.cbatches d Pk := by
@@ -1315,7 +1620,7 @@ theorem exists_cbatch {Pk : (I (ir.domainField d)).Packing} (hB : ir.BatchesOk d
 
 /-- **A covered merged batch on columns is listed** among `mbatches`. -/
 theorem exists_mbatch {Pk : (I (ir.domainField d)).Packing} (hB : ir.BatchesOk d Pk)
-    {b : Fin ir.batches.length} (hb : ir.batchOkB d b = true) (hm : ir.merged b = true)
+    {b : Fin ir.batches.length} (hb : ir.batchOkB d b = true) (hm : ir.batches[b].merged = true)
     (hom : (ir.batch b).operands = .columns) :
     ∃ i : Fin (ir.mbatches d Pk).length, ((ir.mbatches d Pk)[i]).idx = b := by
   obtain ⟨dom, hdom⟩ := Option.isSome_iff_exists.1 (hB b hb).1
@@ -1328,10 +1633,10 @@ theorem exists_mbatch {Pk : (I (ir.domainField d)).Packing} (hB : ir.BatchesOk d
 /-- **A covered batch on bits is listed** among `sumBatches`. -/
 theorem exists_sbatch {Pk : (I (ir.domainField d)).Packing} (hB : ir.BatchesOk d Pk)
     {b : Fin ir.batches.length} (hb : ir.batchOkB d b = true)
-    (hom : (ir.batch b).operands = .bits) (hm : ir.merged b = false) :
+    (hom : (ir.batch b).operands = .bits) (hm : ir.batches[b].merged = false) :
     ∃ i : Fin (ir.sumBatches d Pk).length, ((ir.sumBatches d Pk)[i]).cb.idx = b := by
   obtain ⟨dom, hdom⟩ := Option.isSome_iff_exists.1 (hB b hb).1
-  obtain ⟨nodes, hnodes⟩ := Option.isSome_iff_exists.1 ((hB b hb).2 hom).2
+  obtain ⟨nodes, hnodes⟩ := Option.isSome_iff_exists.1 ((hB b hb).2 hom)
   have hmem : (⟨⟨b, hb, hom, hm, dom⟩, nodes⟩ : ir.SCBatch I d) ∈ ir.sumBatches d Pk := by
     refine List.mem_filterMap.2 ⟨b, List.mem_finRange b, ?_⟩
     simp only [hb, hom, hm, and_self, ↓reduceDIte, hdom, hnodes, Option.bind_some,
@@ -1341,11 +1646,11 @@ theorem exists_sbatch {Pk : (I (ir.domainField d)).Packing} (hB : ir.BatchesOk d
 
 /-- **A covered merged batch on bits is listed** among `sumMBatches`. -/
 theorem exists_smbatch {Pk : (I (ir.domainField d)).Packing} (hB : ir.BatchesOk d Pk)
-    {b : Fin ir.batches.length} (hb : ir.batchOkB d b = true) (hm : ir.merged b = true)
+    {b : Fin ir.batches.length} (hb : ir.batchOkB d b = true) (hm : ir.batches[b].merged = true)
     (hom : (ir.batch b).operands = .bits) :
     ∃ i : Fin (ir.sumMBatches d Pk).length, ((ir.sumMBatches d Pk)[i]).mb.idx = b := by
   obtain ⟨dom, hdom⟩ := Option.isSome_iff_exists.1 (hB b hb).1
-  obtain ⟨nodes, hnodes⟩ := Option.isSome_iff_exists.1 ((hB b hb).2 hom).2
+  obtain ⟨nodes, hnodes⟩ := Option.isSome_iff_exists.1 ((hB b hb).2 hom)
   have hmem : (⟨⟨b, hb, _, rfl, hm, dom⟩, hom, nodes⟩ : ir.SMBatch I d) ∈ ir.sumMBatches d Pk := by
     refine List.mem_filterMap.2 ⟨b, List.mem_finRange b, ?_⟩
     simp only [hb, hm, hom, and_self, ↓reduceDIte, hdom, hnodes, Option.bind_some,
@@ -1420,8 +1725,8 @@ circuit's meaning (`circuitHolds_of_castSat`);
 every affine row and row on views (`rowForm`); every covered batch, on columns
 (`colsBatchAt_holds_iff`) and on bits (`bitsBatchAt_holds_iff`). -/
 theorem holds_of_fieldSat (h : ir.ClaimOk rs) (T : ir.CircuitsEnforce I src) (p : ir.DomainPub I)
-    (x : ir.FCell src Pk rs → (I (ir.domainField d)).K) (hs : ir.FieldSat src rs p x) :
-    (ir.domainOf I d).Holds p.stmt (ir.treeDecode d rs (ir.ClaimPads d src Pk) x) p.run where
+    (x : ir.FCell src F Pk rs → (I (ir.domainField d)).K) (hs : ir.FieldSat src F rs p x) :
+    (ir.domainOf I d).Holds p.stmt (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x) p.run where
   base := treeDecode_mem ir h.tree h.place x
   circuit c := by
     obtain ⟨c, hc⟩ := c
@@ -1429,7 +1734,8 @@ theorem holds_of_fieldSat (h : ir.ClaimOk rs) (T : ir.CircuitsEnforce I src) (p 
       simp only [circs, List.mem_filter, List.mem_finRange, hc, beq_self_eq_true, and_self]
     obtain ⟨i, hi, he⟩ := List.mem_iff_getElem.1 hmem
     have := ir.circuitHolds_of_castSat src T (circAt_domain ⟨i, hi⟩) (h.inputs _ (List.getElem_mem hi))
-      h.views h.tree h.place h.realized h.wf p x (hs.gkr ⟨i, hi⟩)
+      h.views h.tree h.place h.realized h.wf p x
+      (ir.gkrPart_satisfied src F rs ⟨i, hi⟩ (hs.branches (.inr ())))
     change ir.CircuitHolds I c _
     simp only [circAt, Fin.getElem_fin, he] at this
     exact this
@@ -1443,8 +1749,8 @@ theorem holds_of_fieldSat (h : ir.ClaimOk rs) (T : ir.CircuitsEnforce I src) (p 
     obtain ⟨-, ha, hb, hc⟩ := quadLeaves_spec hl
     obtain ⟨hka, hkb, hkc⟩ := h.quads ⟨⟨⟨p, hp⟩, hq⟩, i⟩ a b c hl
     have hroot : ∀ v, ir.quadCellB d v = true → ∀ (hk : CellKey.val v i ∈ ir.cellKeys d),
-        ir.cellLin I d (.val v i) (ir.treeDecode d rs (ir.ClaimPads d src Pk) x) =
-          x (ir.quadCell src rs (.val v i)) := fun v hv hk => by
+        ir.cellLin I d (.val v i) (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x) =
+          x (ir.quadCell src F rs (.val v i)) := fun v hv hk => by
       have hn : ir.cellNode (rs.map REdge.plan) (CellKey.val v i) = none := by
         simp only [quadCellB, Bool.and_eq_true, Option.isNone_iff_eq_none] at hv
         simp only [cellNode, cellName, hv.1.2, Option.map_none, Option.bind_none]
@@ -1459,51 +1765,55 @@ theorem holds_of_fieldSat (h : ir.ClaimOk rs) (T : ir.CircuitsEnforce I src) (p 
   batch b := by
     rcases b with ⟨b, hb⟩ | ⟨b, hb, -⟩
     · obtain ⟨hok, hom⟩ := colsBatchOk hb
-      cases hm : ir.merged b
+      cases hm : ir.batches[b].merged
       · obtain ⟨i, hi⟩ := exists_cbatch h.batches ((ir.batchOkB_iff d b).2 hok) hom hm
-        have := (ir.colsBatchAt_holds_iff rs (ir.ClaimPads d src Pk) _ p _).1 (hs.cols i).holds
+        have := (ir.colsBatchAt_holds_iff rs (ir.ClaimPads d src F Pk) _ p _).1
+          (AffineBatch.partAt_holds _ _ _ _ _ (hs.branches (.inl (.inl (.inl i)))))
         rw [hi] at this
         exact this
       · obtain ⟨i, hi⟩ := exists_mbatch h.batches ((ir.batchOkB_iff d b).2 hok) hm hom
         have hc : ((ir.mbatches d Pk)[i]).om = .columns := om_of_mem_mbatches (List.getElem_mem _)
-        have := (ir.mergedBatchAt_holds_iff rs (ir.ClaimPads d src Pk) _ hc p _).1 (hs.merged i).holds
+        have := (ir.mergedBatchAt_holds_iff rs (ir.ClaimPads d src F Pk) _ hc p _).1 (hs.branches
+            (.inl (.inr (.inl i)))).holds
         rw [hi] at this
         exact this
     · obtain ⟨hok, hom⟩ := bitsBatchOk hb
-      cases hm : ir.merged b
+      cases hm : ir.batches[b].merged
       · obtain ⟨i, hi⟩ := exists_sbatch h.batches ((ir.batchOkB_iff d b).2 hok) hom hm
-        have := (ir.bitsBatchAt_holds_iff rs (ir.ClaimPads d src Pk) h.tree h.place h.realized
-          h.views _ (hi ▸ hb) p x).1 (hs.sumBits i).holds
+        have := (ir.bitsBatchAt_holds_iff rs (ir.ClaimPads d src F Pk) h.tree h.place h.realized
+          h.views _ (hi ▸ hb) p x).1
+          (AffineBatch.partAt_holds _ _ _ _ _ (hs.branches (.inl (.inl (.inr i)))))
         revert this
         generalize ((ir.sumBatches d Pk)[i]).cb.idx = b' at hi
         subst hi
         intro this
         exact this
       · obtain ⟨i, hi⟩ := exists_smbatch h.batches ((ir.batchOkB_iff d b).2 hok) hm hom
-        have := (ir.mergedBatchAt_holds_iff_bits rs (ir.ClaimPads d src Pk) h.tree h.place
-          h.realized h.views _ ((ir.sumMBatches d Pk)[i]).bits p x).1 (hs.sumMerged i).holds
+        have := (ir.mergedBatchAt_holds_iff_bits rs (ir.ClaimPads d src F Pk) h.tree h.place
+          h.realized h.views _ ((ir.sumMBatches d Pk)[i]).bits p x).1 (hs.branches (.inl (.inr
+              (.inr i)))).holds
         subst hi
         exact this
   viewRow q := by
     change ir.ViewRow d at q
-    show (ir.viewRow I d q).Holds p.stmt (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src Pk) x)
-      (ir.cellBits I d (ir.treeDecode d rs (ir.ClaimPads d src Pk) x))) p.run
+    show (ir.viewRow I d q).Holds p.stmt (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x)
+      (ir.cellBits I d (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x))) p.run
     have hq := hs.rows (Encodable.fintypeEquivFin (α := ir.RowIdx d) (.inr q))
     simp only [rowClaims, Equiv.symm_apply_apply, rowForm, eval_affineOn, LinearMap.comp_apply] at hq
     have h' : ir.viewDiff I d p.stmt p.run q.1.1 q.2
-        (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src Pk) x)
-          (ir.treeBits d rs (ir.ClaimPads d src Pk) x)) = 0 := by
+        (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x)
+          (ir.treeBits d rs (ir.ClaimPads d src F Pk) x)) = 0 := by
       rw [← viewRow_eval q p.stmt p.run]
       exact hq
     have hE : ∀ e, ir.viewExprOk d e = true →
         ir.evalWith (ir.viewValuation I d p.stmt p.run
-          (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src Pk) x)
-            (ir.treeBits d rs (ir.ClaimPads d src Pk) x))) d e =
+          (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x)
+            (ir.treeBits d rs (ir.ClaimPads d src F Pk) x))) d e =
         ir.evalWith (ir.viewValuation I d p.stmt p.run
-          (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src Pk) x)
-            (ir.cellBits I d (ir.treeDecode d rs (ir.ClaimPads d src Pk) x)))) d e :=
+          (Sum.elim (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x)
+            (ir.cellBits I d (ir.treeDecode d rs (ir.ClaimPads d src F Pk) x)))) d e :=
       fun e he => evalE_congr fun v hv =>
-        ir.viewValuation_treeBits rs (ir.ClaimPads d src Pk) h.tree h.place h.realized h.views x
+        ir.viewValuation_treeBits rs (ir.ClaimPads d src F Pk) h.tree h.place h.realized h.views x
           p.stmt p.run (viewValueOk_of_mem he hv)
     have hsd := viewExprOk_sides q.1.2
     unfold viewDiff at h'

@@ -7,7 +7,7 @@ public import GordieHoweCerts.Generated.SHA256.Batched8Blocks.ROMParams.Data
 public import GordieHowe.Applications.Program.Conditions
 
 import all GordieHoweCerts.Generated.SHA256.Batched8Blocks.ROMParams.Program
-import all GordieHoweCerts.Generated.SHA256.Batched8Blocks.ROMParams.Plan
+import all GordieHoweCerts.Generated.SHA256.Batched8Blocks.ROMParams.Params
 @[expose] public section
 
 /-!
@@ -27,8 +27,8 @@ namespace GordieHowe.Generated.SHA256.Batched8Blocks.ROMParams
 
 open GordieHowe RealizedProgram
 
-/-- **The tableaus check.** -/
-theorem tableausOk : data.TableausOk := by
+/-- **The parameters check.** -/
+theorem paramsOk : ParamsOk data.program data.params := by
   decide +kernel
 
 /-- **The field table is the program's.** -/

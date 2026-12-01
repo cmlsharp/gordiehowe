@@ -196,12 +196,12 @@ theorem recordOf_main {Tp T : X → Option Y} {h : X → Y} {m : Req' → Option
   simp only [recordOf, run_recMain_snd T h m _ r' rest hr, Option.getD_some]
 
 /-- The one main request of a run of the program given the table `Tp`, reading through `T`. -/
-noncomputable def mainOfT (Tp T : X → Option Y) (h : X → Y) (m : Req' → Option Resp') (c : ℕ)
+def mainOfT (Tp T : X → Option Y) (h : X → Y) (m : Req' → Option Resp') (c : ℕ)
     (r : Req) : Req' :=
   (((G.elimProg Tp c r).trace (combineAns (reprogT T h) m)).filterMap Sum.getRight?).headD G.idle
 
 /-- The one main request of a program run, given and reading through the table `T`. -/
-noncomputable abbrev mainOf (T : X → Option Y) (h : X → Y) (m : Req' → Option Resp') (c : ℕ)
+abbrev mainOf (T : X → Option Y) (h : X → Y) (m : Req' → Option Resp') (c : ℕ)
     (r : Req) : Req' :=
   G.mainOfT T T h m c r
 

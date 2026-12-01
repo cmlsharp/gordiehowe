@@ -51,7 +51,8 @@ theorem dite_mem_zero {K : Type*} [Field K] {S : AddSubgroup K} {p : Prop} [Deci
 
 end Prime
 
-variable {program : RealizedProgram} [MldsaAAlgebra program] [MldsaHHonest program] [MldsaHShuffle program]
+variable {program : RealizedProgram} [N : MldsaNNames program] [MldsaAAlgebra program] [MldsaHHonest
+    program] [MldsaHShuffle program]
   [MldsaHSelHonest program] {F0 FH : FieldInterp} [QField F0] [HField FH]
   [MldsaHConsts program FH] [MldsaHNativeData FH] [MldsaHNodes FH]
   [hN : MldsaNativeHonest program F0 FH]
@@ -65,7 +66,7 @@ def relH : Set (program.Valuation interp × MLDSA44.HonestInput) :=
 
 variable (program F0 FH) in
 /-- **The statement of an honest input**: its key's. -/
-noncomputable def stmtH (i : MLDSA44.HonestInput) : program.Valuation interp := hN.stmtOfKey i.y.key
+def stmtH (i : MLDSA44.HonestInput) : program.Valuation interp := hN.stmtOfKey i.y.key
 
 /-! ## The cells' bases and the node types -/
 
@@ -89,38 +90,32 @@ section Mem
 variable (i : MLDSA44.HonestInput)
 
 /-- **Domain `A`'s honest values lie in `F_q`.** -/
-theorem aVal_mem {v : ℕ} (hv : v ∈ AValues) (j : ℕ) : aVal F0 i v j ∈ (interp 0).node "GF(p^1)" := by
+theorem aVal_mem (v j : ℕ) : aVal program F0 i v j ∈ (interp 0).node "GF(p^1)" := by
   have hAC := nativeAC (F0 := F0) i
   have zero : (0 : (interp 0).K) ∈ (interp 0).node "GF(p^1)" := zero_mem _
   have nat := natCast_mem_prime (F0 := F0) (FH := FH)
-  by_cases h60 : v = 59
-  · subst h60
-    by_cases hj : j < 512
-    · rw [aVal_60 i hj]; exact bitA_mem (hAC.cBool _ _)
-    · unfold aVal; rw [if_pos rfl]; exact dite_mem_zero hj
-  by_cases h63 : v = 62
-  · subst h63
-    by_cases hj : j < 6144
-    · rw [aVal_63 i hj]; exact bitA_mem (hAC.w1Bool _)
-    · unfold aVal; rw [if_neg (by decide), if_pos rfl]; exact dite_mem_zero hj
-  by_cases hj : j < 1024
-  · simp only [AValues, List.mem_cons, List.not_mem_nil, or_false] at hv
-    have d := aVal_digits (F0 := F0) i hj
-    rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-    · rw [aVal_59 i hj]; exact bitA_mem (hAC.hBool _ _)
-    · exact absurd rfl h60
-    · rw [aVal_61 i hj]; exact nat _
-    · exact absurd rfl h63
-    · rw [aVal_64 i hj]; exact bitA_mem (hAC.npBool _ _)
-    · rw [d.1]; exact nat _
-    · rw [d.2.1]; exact nat _
-    · rw [d.2.2.1]; exact nat _
-    · rw [d.2.2.2.1]; exact nat _
-    · rw [d.2.2.2.2.1]; exact nat _
-    · rw [d.2.2.2.2.2]; exact nat _
-  · unfold aVal
-    rw [if_neg h60, if_neg h63]
-    exact dite_mem_zero hj
+  unfold aVal
+  split
+  · split
+    · exact bitA_mem (hAC.cBool _ _)
+    · exact zero
+  · split
+    · exact bitA_mem (hAC.w1Bool _)
+    · exact zero
+  · split
+    · exact bitA_mem (hAC.hBool _ _)
+    · exact zero
+  · split
+    · exact nat _
+    · exact zero
+  · split
+    · exact bitA_mem (hAC.npBool _ _)
+    · exact zero
+  all_goals first
+    | exact zero
+    | (split
+       · exact nat _
+       · exact zero)
 
 end Mem
 
@@ -139,7 +134,7 @@ theorem honest_cell_mem (i : MLDSA44.HonestInput) {v : ℕ} (hv : v < program.va
     exact hVal_mem_bit i hf hb j
   · unfold honestVal
     rw [if_pos ha]
-    exact mem_castElt_of_eq (a := 0) hf.symm (aVal_mem (FH := FH) i ha j)
+    exact mem_castElt_of_eq (a := 0) hf.symm (aVal_mem (FH := FH) i v j)
 
 /-! ## The execution of the source program -/
 
@@ -158,7 +153,8 @@ theorem source_sat (hR : program.HonestRoles L S) (hbit : (interp).BitNodes prog
     exact source_holds i rfl hq hs
 
 /-- **The source cross-field `equal`s read bits at the source environment of the honest values**:
-every one crosses `ref 525` and `ref 7` (`MldsaNativeHonest.crossOperands`), which read bits
+every one crosses `N.macEqualLeft` and `N.macEqualRight` (`MldsaNativeHonest.crossOperands`), which
+read bits
 (`cross_bits`). -/
 theorem source_crossBits :
     program.CrossBitsAt interp

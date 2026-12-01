@@ -7,6 +7,7 @@ public import GordieHoweCerts.Applications.MLDSA44.Emulated.Frontend.Embed
 public import GordieHoweCerts.Applications.MLDSA44.Frontend.Sample
 public import GordieHoweCerts.Applications.MLDSA44.Frontend.Hash
 public import GordieHowe.Applications.MLDSA44.Emulated.Rows
+public import GordieHowe.Applications.MLDSA44.Names.Emulated
 
 @[expose] public section
 
@@ -20,9 +21,10 @@ native program's up to a renaming (`GordieHoweCerts/Applications/MLDSA44/Emulate
 SampleInBall's view are the native frontend's, read in the environment read as the native
 program's (`pull`, `nat.reader (pull e)`); domain `A` is Goldilocks², in which every ML-DSA value is an integer:
 
-* **The statement** (`KeyOf`): `key.a` (value `56`, `4 × 4 × 256` coordinates) holds `A = ExpandA(ρ)`
-  in coefficient form (`GordieHowe.MLDSA44.Emulated.Rows.aKeyOf`, the C++ `fill_public_key`), `key.t1` (value
-  `57`) the coefficients of `t1`, each coordinate the cast of the coefficient; `tr` (value `67`) the
+* **The statement** (`KeyOf`): `key.a` (`4 × 4 × 256` coordinates) holds `A = ExpandA(ρ)`
+  in coefficient form (`GordieHowe.MLDSA44.Emulated.Rows.aKeyOf`, the C++ `fill_public_key`),
+  `key.t1`
+  the coefficients of `t1`, each coordinate the cast of the coefficient; `tr` the
   bits of `tr = H(pk)`.
 * **The relation** (`rel`): as the native one, at every key whose preprocessing the statement holds
   and whose `ExpandA` finishes within the byte budget.
@@ -41,28 +43,42 @@ open GordieHowe.Bits IOP
 open scoped NNReal ENNReal
 
 /-- **The program facts of an emulated program and its native program the emulated frontend's
-composition reads** (`MldsaEmbed` and): the challenges' phases, the source challenges, the
+composition reads** (`MldsaEmbed` and): the source challenges, the
 challenges' fields, the kinds of `z` and `h`, the fields of `tr`, and the native values the
 extractor reads reading nothing from the run. Each pair of programs instantiates it by `decide`. -/
-class MldsaEMain (program : RealizedProgram) extends MldsaEmbed program where
-  /-- The emulated program's challenges have the native one's phases. -/
-  chal_phase : ∀ j, (program.challenge j).phase = (nat.challenge j).phase
-  /-- **The source program's challenges are `h2c.sample.select.delta` and `h2c.sample.mem.delta`.** -/
-  isSourceChal_iff : ∀ {j : ℕ}, program.IsSourceChal j ↔ j = 0 ∨ j = 1
+class MldsaEMain (program : RealizedProgram) [N : MldsaENames program] extends MldsaEmbed program
+    where
+  /-- **The source program's challenges are the members of `sourceChallenges`.** -/
+  isSourceChal_iff : ∀ {j : ℕ}, program.IsSourceChal j ↔ j ∈ N.sourceChallenges.map
+      RealizedProgram.Id.val
+  /-- `h2c.sample.select.delta` is a source challenge. -/
+  selectDelta_mem : N.sampleSelectDelta ∈ N.sourceChallenges
+  /-- `h2c.sample.mem.delta` is a source challenge. -/
+  memDelta_mem : N.sampleMemDelta ∈ N.sourceChallenges
   /-- The challenges are one coordinate of `GF(2^128)`, drawn whole, in both programs. -/
-  chalFacts : (program.challenge 0).size = 1 ∧ (program.challenge 0).sampler = .full ∧ program.chalField 0 = 1 ∧ (program.challenge 1).size = 1 ∧ (program.challenge 1).sampler = .full ∧ program.chalField 1 = 1 ∧ nat.chalField 0 = 1 ∧ nat.chalField 1 = 1
+  chalFacts : (program.challenge N.sampleSelectDelta).size = 1 ∧
+    (program.challenge N.sampleSelectDelta).sampler = .full ∧
+    program.chalField N.sampleSelectDelta = 1 ∧ (program.challenge N.sampleMemDelta).size = 1 ∧
+    (program.challenge N.sampleMemDelta).sampler = .full ∧ program.chalField N.sampleMemDelta = 1 ∧
+    nat.chalField N.sampleSelectDelta = 1 ∧ nat.chalField N.sampleMemDelta = 1
+  /-- The native program's SampleInBall challenges are the emulated program's. -/
+  deltas : (natNames.sampleSelectDelta : ℕ) = N.sampleSelectDelta ∧
+    (natNames.sampleMemDelta : ℕ) = N.sampleMemDelta
   /-- The values the extractor reads read nothing from the run, in both programs. -/
-  kinds59_60 : (program.value 58).kind.isBound = true ∧ (program.value 59).kind.isPriv = true
+  zh_kinds : (program.value N.z).kind.isBound = true ∧ (program.value N.h).kind.isPriv = true
   /-- `tr` lies in domain `H`'s field in both programs. -/
-  trFields : nat.valueField 66 = 1 ∧ program.valueField 67 = 1
-  /-- The native `tr` (`66`) is renamed to the emulated `tr` (`67`). -/
-  trLink : (MldsaEmbed.σ program).val 66 = 67
-  /-- The native values the extractor reads read nothing from the run. -/
-  projReadsN : ∀ v ∈ [67, 68, 457], nat.nodeReads nat.fuel v = []
+  trFields : nat.valueField natNames.tr = 1 ∧ program.valueField N.tr = 1
+  /-- The native `tr` is renamed to the emulated `tr`. -/
+  trLink : (MldsaEmbed.σ program).val natNames.tr = N.tr
+  /-- The native values the extractor reads (the message, its flags, `c̃'`) read nothing from the
+  run. -/
+  projReadsN : ∀ v ∈ [natNames.msg, natNames.msgInMessage, natNames.cTildeOut],
+    nat.nodeReads nat.fuel v = []
 
 set_option linter.unusedSectionVars false
 
-variable {program : RealizedProgram} [MldsaEMain program] {F0 FH : RealizedProgram.FieldInterp} [RealizedProgram.PrimeCastField F0 pGold]
+variable {program : RealizedProgram} [N : MldsaENames program] [MldsaEMain program] {F0 FH :
+    RealizedProgram.FieldInterp} [RealizedProgram.PrimeCastField F0 pGold]
   [HField FH]
 
 set_option hygiene false in
@@ -74,6 +90,9 @@ local notation "σ" => MldsaEmbed.σ program
 set_option hygiene false in
 local notation "hV" => MldsaEmbed.V program
 
+set_option hygiene false in
+local notation "NN" => MldsaEmbed.natNames (program := program)
+
 variable [MldsaHHash nat] [MldsaHSample nat] [MldsaHConsts nat FH]
 
 set_option hygiene false in
@@ -81,9 +100,9 @@ local notation "interp" => RealizedProgram.mldsaInterpOf F0 FH
 
 /-! ## The statement -/
 
-/-- **The statement's `tr` bits** (value `67`, `512` bits of domain `H`). -/
+/-- **The statement's `tr` bits** (`tr`, `512` bits of domain `H`). -/
 def trBits (x : program.Valuation interp) : BitWires (interp 1).K (8 * 64) :=
-  fun k => program.evalE x 1 (.leaf 67) k
+  fun k => program.evalE x 1 (.leaf N.tr) k
 
 /-- **The statement holds a key's preprocessing**: `key.a` holds `A = ExpandA(ρ)` in coefficient
 form (`Rows.aKeyOf`), its coordinate `(4 i + j) · 256 + k` the cast of `A_ij`'s
@@ -92,10 +111,11 @@ coefficient `k` below `q` (the operand layout of `polyMatVec`, the C++ `fill_pub
 coefficient `k`; and `tr` the bits of `tr = H(pk)`. -/
 structure KeyOf (pk : MLDSA44.PublicKey44) (x : program.Valuation interp) : Prop where
   /-- `key.a` holds `A`. -/
-  a : ∀ (i j : Fin 4) (k : Fin 256), program.evalE x 0 (.leaf 56) (((i : ℕ) * 4 + j) * 256 + k) =
+  a : ∀ (i j : Fin 4) (k : Fin 256), program.evalE x 0 (.leaf N.keyA) (((i : ℕ) * 4 + j) * 256 + k)
+      =
     ((Rows.aKeyOf pk i j k : ℕ) : (interp 0).K)
   /-- `key.t1` holds `t1`. -/
-  t1 : ∀ (i : Fin 4) (k : Fin 256), program.evalE x 0 (.leaf 57) ((i : ℕ) * 256 + k) =
+  t1 : ∀ (i : Fin 4) (k : Fin 256), program.evalE x 0 (.leaf N.keyT1) ((i : ℕ) * 256 + k) =
     ((((pk.t1.get i).get k).val : ℕ) : (interp 0).K)
   /-- `tr` holds the bits of `H(pk)`. -/
   tr : trBits x = Falcon512.HashCircuit.wiresOfByteVec fun i => (MLDSA44.PoP.Compose.trOf pk i).toNat
@@ -113,20 +133,20 @@ def rel : Set (program.Valuation interp × MLDSA44.VarWitness) :=
 
 /-! ## The readings -/
 
-/-- **`z`** (value `58` of domain `A`, `4 × 256`), in domain `A`'s field. -/
+/-- **`z`** (`z` of domain `A`, `4 × 256`), in domain `A`'s field. -/
 def zVals (rd : program.Valuation interp) (j : Fin _root_.MLDSA.mldsa44.l)
     (k : Fin _root_.MLDSA.ringDegree) : (interp 0).K :=
-  program.evalE rd 0 (.leaf 58) ((j : ℕ) * 256 + k)
+  program.evalE rd 0 (.leaf N.z) ((j : ℕ) * 256 + k)
 
-/-- **The hint `h`** (value `59` of domain `A`, `4 × 256`). -/
+/-- **The hint `h`** (`h` of domain `A`, `4 × 256`). -/
 def hVals (rd : program.Valuation interp) (i : Fin Native.Rows.nRows)
     (k : Fin Native.Rows.deg) : (interp 0).K :=
-  program.evalE rd 0 (.leaf 59) ((i : ℕ) * 256 + k)
+  program.evalE rd 0 (.leaf N.h) ((i : ℕ) * 256 + k)
 
-/-- **`w'`** (value `61` of domain `A`, `4 × 256`). -/
+/-- **`w'`** (`signature.w` of domain `A`, `4 × 256`). -/
 def wVals (rd : program.Valuation interp) (i : Fin _root_.MLDSA.mldsa44.k)
     (k : Fin _root_.MLDSA.ringDegree) : (interp 0).K :=
-  program.evalE rd 0 (.leaf 61) ((i : ℕ) * 256 + k)
+  program.evalE rd 0 (.leaf N.signatureW) ((i : ℕ) * 256 + k)
 
 /-- **The extracted `z`**: each coefficient the integer its element is
 (`FieldInterp.coefInt`, in `(−p/2, p/2)`), modulo `q`. -/
@@ -143,14 +163,14 @@ def sigOf (e : program.Env interp) : ByteArray :=
   _root_.MLDSA.Concrete.sigEncode _root_.MLDSA.mldsa44 (MLDSA44.cTildeOf ((nat).reader (pull e)))
     (zOf (program.reader e)) (MLDSA44.PoP.Native.decodeH (hVals (program.reader e)))
 
-/-- **A's `w1` bits** (value `63`, `hint.w1`, `4 × 256 × 6` bits of domain `A`). -/
+/-- **A's `w1` bits** (`hint.w1`, `4 × 256 × 6` bits of domain `A`). -/
 def w1ABits (rd : program.Valuation interp) : BitWires (interp 0).K (8 * 768) :=
-  fun t => program.evalE rd 0 (.leaf 63) t
+  fun t => program.evalE rd 0 (.leaf N.hintW1) t
 
-/-- **A's challenge bits** (value `60`, `challenge.c`, `256 × 2` bits of domain `A`). -/
+/-- **A's challenge bits** (`challenge.c`, `256 × 2` bits of domain `A`). -/
 def cABits (rd : program.Valuation interp) (k : Fin _root_.MLDSA.ringDegree)
     (s : Fin 2) : (interp 0).K :=
-  program.evalE rd 0 (.leaf 60) (2 * k + s)
+  program.evalE rd 0 (.leaf N.challengeC) (2 * k + s)
 
 /-- **A's challenge polynomial**: `support − 2 · sign` of its challenge bits. -/
 def cPolyA (rd : program.Valuation interp) : _root_.MLDSA.Rq :=
@@ -162,8 +182,11 @@ def cPolyA (rd : program.Valuation interp) : _root_.MLDSA.Rq :=
 /-- **The environment of a statement and a committed assignment** with every challenge and late
 value `0`. -/
 def commitEnv (x : program.Valuation interp) (a : program.Assignment interp) :
-    program.Env interp :=
-  ⟨x, a, fun _ _ => 0, fun _ _ => 0⟩
+    program.Env interp where
+  stmt := x
+  asg := a
+  chal _ _ := 0
+  late _ _ := 0
 
 /-- **The witness extracted from a statement and a committed assignment**: the length the flags
 encode, the message bytes at it and `sigEncode(c̃', z, h)`, read in the environment of the
@@ -241,73 +264,114 @@ environment read as the native program's. -/
 def sampleEvent (j : ℕ) (e : program.Env interp) : Prop :=
   MLDSA44.sampleEvent j (pull e)
 
-/-- The emulated program's challenges have the native one's phases. -/
-theorem chal_phase : ∀ j, (program.challenge j).phase = ((nat).challenge j).phase :=
-  MldsaEMain.chal_phase
+/-- **SampleInBall's challenges are native challenges.** -/
+theorem sampleDelta_lt {j : ℕ} (hj : j = (NN).sampleSelectDelta ∨ j = (NN).sampleMemDelta) :
+    j < (nat).challenges.length := by
+  rcases hj with rfl | rfl
+  · exact (MLDSA44.isSourceChal_select (program := nat)).1
+  · exact (MLDSA44.isSourceChal_mem (program := nat)).1
 
-/-- **The challenge-use rule** (`RealizedProgram.ChallengeUseAt`), through the native one. -/
-theorem sampleEvent_use : RealizedProgram.ChallengeUseAt program interp sampleEvent :=
-  fun _ _ _ h => MLDSA44.sampleEvent_use _
-    (RealizedProgram.eqUpTo_pullEnv MldsaEmbed.embedding
-      (fun j => by rw [MldsaEmbed.chalId]; exact chal_phase (program := program) j)
-      (fun a b hab => by rw [MldsaEmbed.chalId, MldsaEmbed.chalId]; exact hab)
-      (by rw [MldsaEmbed.chalId]; exact h))
+/-- **The challenge-use rule** (`RealizedProgram.ChallengeUseAt`), through the native one: at
+SampleInBall's challenges, which the renaming keeps; elsewhere the event is false. -/
+theorem sampleEvent_use : RealizedProgram.ChallengeUseAt program interp sampleEvent := by
+  intro j e e' h
+  by_cases hj : j = (NN).sampleSelectDelta ∨ j = (NN).sampleMemDelta
+  · refine MLDSA44.sampleEvent_use _
+      (RealizedProgram.eqUpTo_pullEnv MldsaEmbed.embedding MldsaEmbed.chalPhase
+        MldsaEmbed.chalMono ?_)
+    rw [MldsaEmbed.chalId j (sampleDelta_lt hj)]
+    exact h
+  · push Not at hj
+    exact iff_of_false (MLDSA44.not_sampleEvent hj.1 hj.2 _) (MLDSA44.not_sampleEvent hj.1 hj.2 _)
 
-/-- **The source program's challenges are `h2c.sample.select.delta` and `h2c.sample.mem.delta`.** -/
-theorem isSourceChal_iff : ∀ {j : ℕ}, program.IsSourceChal j ↔ j = 0 ∨ j = 1 :=
+/-- **The source program's challenges are the members of `sourceChallenges`.** -/
+theorem isSourceChal_iff :
+    ∀ {j : ℕ}, program.IsSourceChal j ↔ j ∈ N.sourceChallenges.map RealizedProgram.Id.val :=
   MldsaEMain.isSourceChal_iff
 
+/-- **`h2c.sample.select.delta` is a source challenge.** -/
+theorem isSourceChal_select : program.IsSourceChal N.sampleSelectDelta :=
+  isSourceChal_iff.2 (List.mem_map_of_mem MldsaEMain.selectDelta_mem)
+
+/-- **`h2c.sample.mem.delta` is a source challenge.** -/
+theorem isSourceChal_mem : program.IsSourceChal N.sampleMemDelta :=
+  isSourceChal_iff.2 (List.mem_map_of_mem MldsaEMain.memDelta_mem)
+
 /-- The challenges are one coordinate of `GF(2^128)`, drawn whole, in both programs. -/
-theorem chalFacts : (program.challenge 0).size = 1 ∧ (program.challenge 0).sampler = .full ∧ program.chalField 0 = 1 ∧ (program.challenge 1).size = 1 ∧ (program.challenge 1).sampler = .full ∧ program.chalField 1 = 1 ∧ (nat).chalField 0 = 1 ∧ (nat).chalField 1 = 1 :=
+theorem chalFacts : (program.challenge N.sampleSelectDelta).size = 1 ∧
+    (program.challenge N.sampleSelectDelta).sampler = .full ∧
+    program.chalField N.sampleSelectDelta = 1 ∧ (program.challenge N.sampleMemDelta).size = 1 ∧
+    (program.challenge N.sampleMemDelta).sampler = .full ∧ program.chalField N.sampleMemDelta = 1 ∧
+    (nat).chalField N.sampleSelectDelta = 1 ∧ (nat).chalField N.sampleMemDelta = 1 :=
   MldsaEMain.chalFacts
 
 /-- **A challenge of the environment read as the native program's** is the emulated challenge. -/
-theorem pull_chal (e : program.Env interp) {j : ℕ} (hj : j = 0 ∨ j = 1) :
+theorem pull_chal (e : program.Env interp) {j : ℕ} (hj : j = N.sampleSelectDelta ∨ j =
+    N.sampleMemDelta) :
     (RealizedProgram.castElt ((pull e).chal j 0) : (interp 1).K) = RealizedProgram.castElt (e.chal j 0) := by
   have hf : program.chalField j = (nat).chalField j := by
     rcases hj with rfl | rfl
     · rw [(chalFacts (program := program)).2.2.1, (chalFacts (program := program)).2.2.2.2.2.2.1]
     · rw [(chalFacts (program := program)).2.2.2.2.2.1, (chalFacts (program := program)).2.2.2.2.2.2.2]
-  change (RealizedProgram.castElt (RealizedProgram.castElt (e.chal ((σ).chal j) 0)) : (interp 1).K) = _
-  rw [MldsaEmbed.chalId]
-  exact RealizedProgram.castElt_castElt_of_src hf _
+  have hlt : j < (nat).challenges.length := by
+    obtain ⟨hdS, hdM⟩ := MldsaEMain.deltas (program := program)
+    refine sampleDelta_lt ?_
+    rcases hj with rfl | rfl
+    exacts [.inl hdS.symm, .inr hdM.symm]
+  exact pull_chal_of e hlt hf
 
 /-- **The events' probabilities**: at most `264/2^128` and `295/2^128`
 (`RealizedProgram.probUniform_badAt_setChal_le`). -/
 theorem sampleEvent_bound : ∀ j, program.IsSourceChal j → ∀ e : program.Env interp,
     Pr[c ← program.ChalVal interp j : sampleEvent j (e.setChal j c)] ≤
-      MLDSA44.sampleEpsOf (HField.bits FH) j := by
-  intro j hj e
+      MLDSA44.sampleEpsOf N.sampleSelectDelta N.sampleMemDelta (HField.bits FH) j := by
+  intro j _ e
   have hst : ∀ c, (pull (e.setChal j c)).stmt = (pull e).stmt ∧
       (pull (e.setChal j c)).asg = (pull e).asg := fun c => ⟨rfl, rfl⟩
-  rcases (isSourceChal_iff (program := program)).1 hj with rfl | rfl
-  · have hset : ∀ c, sampleEvent 0 (e.setChal 0 c) ↔
-        (MLDSA44.selBadE (pull e)).BadAt (RealizedProgram.castElt ((e.setChal 0 c).chal 0 0)) := fun c => by
-      simp only [sampleEvent, MLDSA44.sampleEvent, true_and, zero_ne_one, false_and,
-        or_false]
-      rw [MLDSA44.selBadE_congr (hst c).1 (hst c).2, pull_chal _ (.inl rfl)]
+  obtain ⟨hdS, hdM⟩ := MldsaEMain.deltas (program := program)
+  have hne : (N.sampleSelectDelta : ℕ) ≠ N.sampleMemDelta := by
+    rw [← hdS, ← hdM]
+    exact MldsaHSample.sampleDeltas_ne (program := nat)
+  by_cases h0 : j = N.sampleSelectDelta
+  · subst h0
+    have hset : ∀ c, sampleEvent N.sampleSelectDelta (e.setChal N.sampleSelectDelta c) ↔
+        (MLDSA44.selBadE (pull e)).BadAt
+          (RealizedProgram.castElt ((e.setChal N.sampleSelectDelta c).chal N.sampleSelectDelta 0))
+              :=
+        fun c => by
+      simp only [sampleEvent, MLDSA44.sampleEvent, hdS, hdM, true_and, hne, false_and, or_false]
+      rw [MLDSA44.selBadE_congr (hst c).1 (hst c).2, pull_chal _ (.inl hdS), hdS]
     simp only [hset]
-    refine (RealizedProgram.probUniform_badAt_setChal_le (j := 0) (chalFacts (program := program)).1 (chalFacts (program := program)).2.1
+    refine (RealizedProgram.probUniform_badAt_setChal_le (j := N.sampleSelectDelta)
+      (chalFacts (program := program)).1 (chalFacts (program := program)).2.1
       (chalFacts (program := program)).2.2.1 (MLDSA44.selBadE (pull e)) e).trans ?_
     have hdeg : (MLDSA44.selBadE (pull e)).deg = 264 := rfl
     have hcard : Fintype.card (interp 1).K = 2 ^ HField.bits FH := HField.card
     rw [hdeg, hcard]
-    simp only [MLDSA44.sampleEpsOf]
+    simp only [MLDSA44.sampleEpsOf_sel]
     norm_num
-  · have hset : ∀ c, sampleEvent 1 (e.setChal 1 c) ↔
-        (MLDSA44.memBadE (pull e)).BadAt (RealizedProgram.castElt ((e.setChal 1 c).chal 1 0)) := fun c => by
-      simp only [sampleEvent, MLDSA44.sampleEvent, one_ne_zero, false_and, false_or,
+  by_cases h1 : j = N.sampleMemDelta
+  · subst h1
+    have hset : ∀ c, sampleEvent N.sampleMemDelta (e.setChal N.sampleMemDelta c) ↔
+        (MLDSA44.memBadE (pull e)).BadAt
+          (RealizedProgram.castElt ((e.setChal N.sampleMemDelta c).chal N.sampleMemDelta 0)) :=
+        fun c => by
+      simp only [sampleEvent, MLDSA44.sampleEvent, hdS, hdM, Ne.symm hne, false_and, false_or,
         true_and]
-      rw [MLDSA44.memBadE_congr (hst c).1 (hst c).2, pull_chal _ (.inr rfl)]
+      rw [MLDSA44.memBadE_congr (hst c).1 (hst c).2, pull_chal _ (.inr hdM), hdM]
     simp only [hset]
-    refine (RealizedProgram.probUniform_badAt_setChal_le (j := 1) (chalFacts (program := program)).2.2.2.1 (chalFacts (program := program)).2.2.2.2.1
+    refine (RealizedProgram.probUniform_badAt_setChal_le (j := N.sampleMemDelta)
+      (chalFacts (program := program)).2.2.2.1 (chalFacts (program := program)).2.2.2.2.1
       (chalFacts (program := program)).2.2.2.2.2.1 (MLDSA44.memBadE (pull e)) e).trans ?_
     have hdeg : (MLDSA44.memBadE (pull e)).deg = 295 :=
       (MLDSA44.samM nat F0 FH).bad_deg _
     have hcard : Fintype.card (interp 1).K = 2 ^ HField.bits FH := HField.card
     rw [hdeg, hcard]
-    simp only [MLDSA44.sampleEpsOf, if_neg one_ne_zero]
+    simp only [MLDSA44.sampleEpsOf, if_neg (Ne.symm hne)]
     norm_num
+  have hno : ∀ c, ¬ sampleEvent j (e.setChal j c) := fun c => MLDSA44.not_sampleEvent
+    (program := nat) (by rw [hdS]; exact h0) (by rw [hdM]; exact h1) (pull (e.setChal j c))
+  simp [IOP.probUniform, hno]
 
 /-! ## The composition's parts -/
 
@@ -317,8 +381,8 @@ theorem trBits_pull (e : program.Env interp) :
   funext k
   simp only [MLDSA44.trBits, trBits, RealizedProgram.evalE_leaf, pull, RealizedProgram.pullEnv,
     if_pos (MldsaEmbed.readV (program := program))]
-  have h1 : (nat).valueField 66 = 1 := (MldsaEMain.trFields (program := program)).1
-  have h2 : program.valueField 67 = 1 := (MldsaEMain.trFields (program := program)).2
+  have h1 : (nat).valueField (NN).tr = 1 := (MldsaEMain.trFields (program := program)).1
+  have h2 : program.valueField N.tr = 1 := (MldsaEMain.trFields (program := program)).2
   rw [MldsaEMain.trLink]
   exact RealizedProgram.castElt_castElt_of_src (h2.trans h1.symm) _
 
@@ -440,8 +504,9 @@ theorem cTilde_eq_hashCommitment {e : program.Env interp} (hs : program.SourceSa
 /-! ## The extractor's readings -/
 
 /-- The values the extractor reads read nothing from the run, in both programs. -/
-theorem kinds59_60 : (program.value 58).kind.isBound = true ∧ (program.value 59).kind.isPriv = true :=
-  MldsaEMain.kinds59_60
+theorem zh_kinds : (program.value N.z).kind.isBound = true ∧ (program.value N.h).kind.isPriv = true
+    :=
+  MldsaEMain.zh_kinds
 
 /-- **A bound or private value reads the committed assignment.** -/
 theorem reader_of_asg (e : program.Env interp) {v : ℕ}
@@ -452,7 +517,8 @@ theorem reader_of_asg (e : program.Env interp) {v : ℕ}
   cases hk : (program.value v).kind <;> simp_all [RealizedProgram.Kind.isBound, RealizedProgram.Kind.isPriv]
 
 /-- The native values the extractor reads read nothing from the run. -/
-theorem projReadsN_nil : ∀ v ∈ [67, 68, 457], (nat).nodeReads (nat).fuel v = [] :=
+theorem projReadsN_nil :
+    ∀ v ∈ [(NN).msg, (NN).msgInMessage, (NN).cTildeOut], (nat).nodeReads (nat).fuel v = [] :=
   MldsaEMain.projReadsN (program := program)
 
 /-- The environment of the statement and the committed assignment, read as the native program's,
@@ -466,46 +532,46 @@ theorem pull_commitEnv {e : program.Env interp} :
 theorem ofFn_proj_message (e : program.Env interp) :
     List.ofFn (proj e.stmt e.asg).2.message =
       List.ofFn (MLDSA44.messageBytes ((nat).reader (pull e))) := by
-  have h : ∀ v ∈ [67, 68, 457], (nat).reader (pull (commitEnv e.stmt e.asg)) v = (nat).reader (pull e) v := fun v hv =>
+  have h : ∀ v ∈ [(NN).msg, (NN).msgInMessage, (NN).cTildeOut],
+      (nat).reader (pull (commitEnv e.stmt e.asg)) v = (nat).reader (pull e) v := fun v hv =>
     RealizedProgram.reader_eq_of_nodeReads_nil (projReadsN_nil v hv) pull_commitEnv.1 pull_commitEnv.2
-  have h68 := h 67 (List.mem_cons_self ..)
-  have h69 := h 68 (List.mem_cons_of_mem _ (List.mem_cons_self ..))
-  exact MLDSA44.ofFn_messageBytes_congr h68 h69
+  have hmsg := h (NN).msg (List.mem_cons_self ..)
+  have hflags := h (NN).msgInMessage (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+  exact MLDSA44.ofFn_messageBytes_congr hmsg hflags
 
 /-- **The extracted signature** is the environment's `sigEncode(c̃', z, h)`. -/
 theorem proj_signature (e : program.Env interp) :
     (proj e.stmt e.asg).2.signature = sigOf e := by
-  have hN : (nat).reader (pull (commitEnv e.stmt e.asg)) 457 = (nat).reader (pull e) 457 :=
-    RealizedProgram.reader_eq_of_nodeReads_nil (projReadsN_nil 457 (by simp)) pull_commitEnv.1
-      pull_commitEnv.2
-  have h59 : program.reader (commitEnv e.stmt e.asg) 58 = program.reader e 58 := by
-    rw [reader_of_asg _ (.inl (kinds59_60 (program := program)).1), reader_of_asg _ (.inl (kinds59_60 (program := program)).1)]
+  have hN : (nat).reader (pull (commitEnv e.stmt e.asg)) (NN).cTildeOut =
+      (nat).reader (pull e) (NN).cTildeOut :=
+    RealizedProgram.reader_eq_of_nodeReads_nil (projReadsN_nil (NN).cTildeOut (by simp))
+      pull_commitEnv.1 pull_commitEnv.2
+  have hz : program.reader (commitEnv e.stmt e.asg) N.z = program.reader e N.z := by
+    rw [reader_of_asg _ (.inl (zh_kinds (program := program)).1),
+      reader_of_asg _ (.inl (zh_kinds (program := program)).1)]
     simp only [commitEnv]
-  have h60 : program.reader (commitEnv e.stmt e.asg) 59 = program.reader e 59 := by
-    rw [reader_of_asg _ (.inr (kinds59_60 (program := program)).2), reader_of_asg _ (.inr (kinds59_60 (program := program)).2)]
+  have hh : program.reader (commitEnv e.stmt e.asg) N.h = program.reader e N.h := by
+    rw [reader_of_asg _ (.inr (zh_kinds (program := program)).2),
+      reader_of_asg _ (.inr (zh_kinds (program := program)).2)]
     simp only [commitEnv]
   change sigOf (commitEnv e.stmt e.asg) = sigOf e
   unfold sigOf MLDSA44.cTildeOf MLDSA44.cTildeBits zOf zVals hVals
-  simp only [RealizedProgram.evalE_leaf, hN, h59, h60]
+  simp only [RealizedProgram.evalE_leaf, hN, hz, hh]
 
 /-! ## The composition -/
 
-/-- **The frontend's composition, the obligations as hypotheses**: where the source program holds
-and no SampleInBall event occurred, the relation holds at the statement and the extracted witness,
-given the crossing and the algebra (the hash view and SampleInBall's view are the native ones read
-through the renaming). -/
-theorem mem_rel_of_source (hx : CrossSound (program := program) (F0 := F0) (FH := FH)) (hA : AlgebraSound (program := program) (F0 := F0) (FH := FH)) {e : program.Env interp}
-    (hs : program.SourceSatAt e) (hno : ∀ j, program.IsSourceChal j → ¬ sampleEvent j e) :
+/-- **The frontend's composition at SampleInBall's conclusion, the obligations as hypotheses**:
+where the source program holds and the fixed-stream `SampleInBall` of the stream read through the
+renaming is H's decoded challenge (`MLDSA44.SampledAt`), the relation holds at the statement and the
+extracted witness, given the crossing and the algebra (the hash view is the native one read through
+the renaming). -/
+theorem mem_rel_of_sampled (hx : CrossSound (program := program) (F0 := F0) (FH := FH))
+    (hA : AlgebraSound (program := program) (F0 := F0) (FH := FH)) {e : program.Env interp}
+    (hs : program.SourceSatAt e) (hsam : MLDSA44.SampledAt ((nat).reader (pull e))) :
     (e.stmt, proj e.stmt e.asg) ∈ rel := by
   intro s hexp hkey
   have hH := hSat hs
   have halg := hA e hs _ hkey
-  have hnoN : ∀ j, (nat).IsSourceChal j → ¬ MLDSA44.sampleEvent j (pull e) := by
-    intro j hj
-    rcases MLDSA44.isSourceChal_iff.1 hj with rfl | rfl
-    · exact hno 0 ((isSourceChal_iff (program := program)).2 (.inl rfl))
-    · exact hno 1 ((isSourceChal_iff (program := program)).2 (.inr rfl))
-  have hsam := MLDSA44.sampledAt hH.core hnoN
   have hcr := hx e hs hsam.sup_lt hsam.sgn_lt
   change MLDSA44.VerifiesBytes _ (List.ofFn s.ctx) (List.ofFn (proj e.stmt e.asg).2.message)
     (proj e.stmt e.asg).2.signature
@@ -525,6 +591,26 @@ theorem mem_rel_of_source (hx : CrossSound (program := program) (F0 := F0) (FH :
       NativeAlgebraCircuit.decodeHint (hVals (program.reader e)) i k
     exact hwt.trans_le halg.hintWeight
 
+/-- **The frontend's composition, the obligations as hypotheses**: where the source program holds
+and no SampleInBall event occurred, the relation holds at the statement and the extracted witness,
+given the crossing and the algebra (the hash view and SampleInBall's view are the native ones read
+through the renaming). -/
+theorem mem_rel_of_source (hx : CrossSound (program := program) (F0 := F0) (FH := FH))
+    (hA : AlgebraSound (program := program) (F0 := F0) (FH := FH)) {e : program.Env interp}
+    (hs : program.SourceSatAt e) (hno : ∀ j, program.IsSourceChal j → ¬ sampleEvent j e) :
+    (e.stmt, proj e.stmt e.asg) ∈ rel := by
+  have hnoN : ∀ j, (nat).IsSourceChal j → ¬ MLDSA44.sampleEvent j (pull e) := by
+    intro j _
+    obtain ⟨hdS, hdM⟩ := MldsaEMain.deltas (program := program)
+    by_cases h0 : j = (NN).sampleSelectDelta
+    · rw [h0, hdS]
+      exact hno _ isSourceChal_select
+    by_cases h1 : j = (NN).sampleMemDelta
+    · rw [h1, hdM]
+      exact hno _ isSourceChal_mem
+    exact MLDSA44.not_sampleEvent h0 h1 _
+  exact mem_rel_of_sampled hx hA hs (MLDSA44.sampledAt (hSat hs).core hnoN)
+
 /-- **The relation from the source program without an event** (`RealizedProgram.rbr_of_events`'
 `hsound`). -/
 theorem sound_of_views (hx : CrossSound (program := program) (F0 := F0) (FH := FH)) (hA : AlgebraSound (program := program) (F0 := F0) (FH := FH)) :
@@ -539,8 +625,10 @@ events at `h2c.sample.select.delta` and `h2c.sample.mem.delta` with errors `264/
 theorem rbr_of_views (hx : CrossSound (program := program) (F0 := F0) (FH := FH)) (hA : AlgebraSound (program := program) (F0 := F0) (FH := FH)) :
     RBRKnowledgeSound rel (program.sourceVerifier interp) extractor
       (program.eventState interp rel proj sampleEvent sampleEvent_use (sound_of_views hx hA))
-      (program.roundError interp (MLDSA44.sampleEpsOf (HField.bits FH))) :=
-  program.rbr_of_events interp rel proj sampleEvent (MLDSA44.sampleEpsOf (HField.bits FH)) sampleEvent_use
+      (program.roundError interp
+        (MLDSA44.sampleEpsOf N.sampleSelectDelta N.sampleMemDelta (HField.bits FH))) :=
+  program.rbr_of_events interp rel proj sampleEvent
+    (MLDSA44.sampleEpsOf N.sampleSelectDelta N.sampleMemDelta (HField.bits FH)) sampleEvent_use
     sampleEvent_bound (sound_of_views hx hA)
 
 end GordieHowe.MLDSA44.Emulated

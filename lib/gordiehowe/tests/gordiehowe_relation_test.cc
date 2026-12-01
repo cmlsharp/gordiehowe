@@ -464,7 +464,7 @@ TEST(GordieHoweRelation, MemberChecksExport) {
   const auto &c = r.rel.typed<Sys>().compiled();
   const compiler::ExportMeta meta{"records", "wide", "c0ffee", "run-0", 0};
   const std::string program = compiler::export_lean_program(c, meta);
-  EXPECT_NE(program.find("statement := { msgLen := 0, ctxLen := 0, checks := "
+  EXPECT_NE(program.find("statement := { checks := "
                          "[{ member := \"attr.len.id\", offset := 13, bytes "
                          ":= 3, check := \"below\", args := [3] }] }"),
             std::string::npos);

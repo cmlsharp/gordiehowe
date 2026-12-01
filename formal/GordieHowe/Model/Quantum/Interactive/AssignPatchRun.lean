@@ -191,7 +191,7 @@ theorem patchTag_toKindAlg_step_apply (k : StepIdx B.slots B.post)
 
 /-- The patched registers with the counter as `B`'s with the counter and the ancillas with the
 table register. -/
-noncomputable def patchCntSplit : B.PatchCReg tab out' ≃
+def patchCntSplit : B.PatchCReg tab out' ≃
     DReg B.CntW B.width X Y Req Resp ×
         (AncReg X Y B.width × (X → Option Y)) where
   toFun d := ((((AlgShape.CntW.mk d.1.1.work.1 d.1.1.cnt), d.1.2.1.1, d.1.2.2), d.2),
@@ -255,7 +255,7 @@ instance : DecidableEq (DReg B.CntW B.width X Y Req Resp ×
   @instDecidableEqProd _ _ DReg.instDecidableEq inferInstance
 
 /-- The patched game registers as `B`'s registers with the counter and the rest. -/
-noncomputable def patchGameSplit : (B.patchTag tab out').toKindAlg.G ≃
+def patchGameSplit : (B.patchTag tab out').toKindAlg.G ≃
     DReg B.CntW B.width X Y Req Resp ×
       ((AncReg X Y B.width × (X → Option Y)) × LogReg (Req × (X → Option Y)) B.slots) where
   toFun g := ((((AlgShape.CntW.mk g.1.1.work.1 g.1.1.cnt), g.1.2.1.1, g.1.2.2.1), g.2),

@@ -117,18 +117,24 @@ theorem card_treeSig_eq (kS : ℕ) (hb : T.MergeBounds kS) :
       exact C.nTrees_comp_eq_zero i (.inl (C.label_ne_pre hq))
   · simp
 
-/-- **The non-interactive proofs of a setting with merges are inhabited**: the transcript the
-simulator data `SD` assembles at any statement, challenges and coins (`assembleView`, as in
-`simAt`) is a full transcript of the IOP (`Setting.nonempty_niProof`). No witness is needed. -/
-theorem nonempty_niProof (SD : C.SimData) [Nonempty Stmt] (kS : ℕ) (hb : T.MergeBounds kS) :
-    Nonempty (T.setting kS hb).model.NIProof := by
+/-- **The IOP has a full transcript**: the transcript the simulator data `SD` assembles at any
+statement, challenges and coins (`assembleView`, as in `simAt`). No witness is needed. -/
+theorem _root_.GordieHowe.RealizedProgram.ProofSystem.IOP.SimData.nonempty_fullTr (SD : C.SimData)
+    [Nonempty Stmt] : Nonempty (FullTr C.P C.term) := by
   obtain ⟨x⟩ := ‹Nonempty Stmt›
   have ch : Chs C.P C.term := fun _ => Classical.arbitrary _
   have s : SD.app.SimCoins × ∀ d, (SD.sim d).Coins := Classical.arbitrary _
-  have : Nonempty (FullTr C.P C.term) :=
-    ⟨C.assembleView (SD.app.sim x (C.appCh ch) s.1) fun d =>
-      (SD.sim d).sim (C.app.pub d x (SD.app.sim x (C.appCh ch) s.1)) (chN C.m (C.commitCh ch) d)
-        (fun b => C.branchCh d b ch) (C.joinCh d ch) (s.2 d)⟩
+  exact ⟨C.assembleView (SD.app.sim x (C.appCh ch) s.1) fun d =>
+    (SD.sim d).sim (C.app.pub d x (SD.app.sim x (C.appCh ch) s.1)) (chN C.m (C.commitCh ch) d)
+      (fun b => C.branchCh d b ch) (C.joinCh d ch) (s.2 d)⟩
+
+/-- **The non-interactive proofs of a setting with merges are inhabited**: the transcript the
+simulator data `SD` assembles at any statement, challenges and coins (`assembleView`, as in
+`simAt`) is a full transcript of the IOP (`SimData.nonempty_fullTr`, `Setting.nonempty_niProof`). No
+witness is needed. -/
+theorem nonempty_niProof (SD : C.SimData) [Nonempty Stmt] (kS : ℕ) (hb : T.MergeBounds kS) :
+    Nonempty (T.setting kS hb).model.NIProof := by
+  have := SD.nonempty_fullTr
   exact (T.setting kS hb).nonempty_niProof
 
 variable (T) in

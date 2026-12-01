@@ -11,8 +11,8 @@ public import GordieHowe.Model.RingSignature.BaseCompleteness
 /-!
 # Completeness facts of the generic base signers
 
-The hypotheses of the completeness theorems (`GordieHowe/Model/RingSignature/BaseCompleteness.lean`,
-`GordieHowe/Applications/Ring/SPBCSCompleteness.lean`) that hold for the base signers of
+The hypotheses of the completeness theorems (`GordieHowe/Model/RingSignature/BaseCompleteness.lean`)
+that hold for the base signers of
 `GordieHowe/Applications/Ring/BaseSigners.lean` by their definitions.
 
 - `falconBaseSigner_refuseAtWithin`: the Falcon-512 base signer never refuses (`RefuseAtWithin` at

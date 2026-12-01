@@ -144,4 +144,10 @@ theorem IndexMap.ofSegs_eq (segs : List IdxSeg) : IndexMap.ofSegs segs = segs.fl
     IndexMap.ofSegs (s :: segs) = s.expand ++ IndexMap.ofSegs segs := by
   simp only [IndexMap.ofSegs_eq, List.flatMap_cons]
 
+/-- **The identity run**: the index map of one run `(0, 1, c)` sends each coordinate below `c` to
+itself. -/
+theorem IndexMap.entry_ofSegs_run_id {c t : Nat} (ht : t < c) :
+    (IndexMap.ofSegs [.run (0, 1, c)]).entry t = t := by
+  simp [IndexMap.ofSegs_cons, IdxSeg.expand, IndexMap.entry, ht]
+
 end GordieHowe.RealizedProgram

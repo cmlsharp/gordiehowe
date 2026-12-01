@@ -119,11 +119,11 @@ theorem frontendFacts (G : Signer 32) : (frontend G).Facts :=
 
 instantiate_config GordieHowe.Falcon512.Ring.Carrier.ROMParams
   from [GordieHowe.Configuration.CertifiedHonest] (G : Signer 32) =>
-    certified source (frontend G).toFrontend
+    (cp := certified) (src := source) (F := (frontend G).toFrontend)
 
 instantiate_config GordieHowe.Falcon512.Ring.Carrier.ROMParams
   from [GordieHowe.Configuration.CertifiedFrontWith] folding [ringStmtRel]
-  {G : Signer 32} => certified source (frontend G)
+  {G : Signer 32} => (cp := certified) (src := source) (F := (frontend G))
 
 open Generated.Falcon512.Ring.Carrier.ROMParams (data packingsOk checked) in
 open RealizedProgram (figErrorSum) in
@@ -133,7 +133,7 @@ the bound by `errorSumN_le`. -/
 theorem errorSumOk :
     figErrorSum certified.ready certified.sourceErrors certified.figures.errorExp ≤ 84845906 :=
   (le_of_eq (ProgramData.figErrorSum_eq_errorSumN data packingsOk checked.figures
-    conditions.toCoreConditions data.figures.figures.errorExp)).trans errorSumN_le
+    conditions.toCoreConditions data.figs.errorExp)).trans errorSumN_le
 
 /-! ## The configuration -/
 
@@ -152,8 +152,27 @@ theorem configurationFacts (G : Signer 32) : (configuration G).Facts :=
     (hsr := Nat.le_of_ble_eq_true rfl)
 
 instantiate_config GordieHowe.Falcon512.Ring.Carrier.ROMParams
-  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.ZeroKnowledgeROM,
-    GordieHowe.Configuration.AdaptiveCompleteness]
-  folding [ringStmtRel] {G : Signer 32} => (configuration G) (configurationFacts G) at proofSystem
+  from [GordieHowe.Configuration.Common, GordieHowe.Configuration.SimExtractionROM,
+    GordieHowe.Configuration.ZeroKnowledgeROM,
+    GordieHowe.Configuration.AdaptiveCompleteness] folding [ringStmtRel] {G : Signer 32}
+    (C : RealizedProgram.ProofSystem Generated.Falcon512.Ring.Carrier.ROMParams.Params.params
+      Generated.Falcon512.Ring.Carrier.ROMParams.Program.program
+      Generated.Falcon512.Ring.Carrier.ROMParams.interp) =>
+    (R := configuration G) (F := configurationFacts G) (C := C)
+    (S := Configuration.Common.setting (configuration G) (configurationFacts G) C)
+    (Pf := (Configuration.Common.argument
+      (Configuration.Common.setting (configuration G) (configurationFacts G) C)).NIProof)
+    (E := Configuration.Common.extractor (configuration G) (configurationFacts G) C)
+    (knowledgeFacts :=
+      Configuration.KnowledgeFacts.published (configuration G) (configurationFacts G) C rfl)
+    (completenessFacts :=
+      Configuration.CompletenessFacts.published (configuration G) (configurationFacts G) C rfl)
+    (privacyFacts :=
+      Configuration.PrivacyFacts.published (configuration G) (configurationFacts G) C rfl)
+    (simExtractionFacts :=
+      Configuration.SimExtractionFacts.published (configuration G) (configurationFacts G) C rfl)
+    (simExtractionROMFacts :=
+      Configuration.SimExtractionROMFacts.published (configuration G) (configurationFacts G) C rfl)
+    at proofSystem
 
 end GordieHowe.Falcon512.Ring.Carrier.ROMParams

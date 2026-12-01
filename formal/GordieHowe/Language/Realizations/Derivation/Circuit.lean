@@ -134,7 +134,7 @@ theorem entryHolds_of_entryFactB {rd : ir.Valuation I} {en : CircuitEntry} {f : 
       simp only [PlacedHolds, hq, ite_true]
       exact hf
     | mem _ _ _ _ => simp [placedFactB] at hb
-    | cross _ _ _ _ _ _ => simp [placedFactB] at hb
+    | cross c => obtain ⟨_, _, _, _, _, _⟩ := c; simp [placedFactB] at hb
   cases en with
   | typeCheck p => exact placed _ h
   | pred p => exact placed _ h

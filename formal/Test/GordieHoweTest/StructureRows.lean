@@ -28,7 +28,7 @@ def failOf : Except StructFailure Unit → Option StructFailure
 abbrev Pg : RealizedProgram := Program.program
 
 /-- The plan's prime-subfield nodes. -/
-abbrev PN : ℕ → List String := primeNodesOf Plan.plan Program.program
+abbrev PN : ℕ → List String := primeNodesOf Params.params Program.program
 
 /-- The exported records with the gadget records `gs`. -/
 def withGadgets (gs : List Gadget) : Structure := { Structure.records with gadgets := gs }

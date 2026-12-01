@@ -72,8 +72,8 @@ variable (c : ℕ) (ar : CodeArith) (cd : CircuitData)
 /-! ## The range LogUp -/
 
 /-- **A range LogUp entry checks.** -/
-def logupB (k t g : ℕ) (lc : LogupCert) (as : List Assert) : Bool :=
-  okB (ir.logupE c ar cd k t g lc as)
+def logupB (k t g : ℕ) (w : Option ℕ) (lc : LogupCert) (as : List Assert) : Bool :=
+  okB (ir.logupE c ar cd k t g w lc as)
 
 /-! ## The MAC H half -/
 
@@ -81,7 +81,7 @@ def logupB (k t g : ℕ) (lc : LogupCert) (as : List Assert) : Bool :=
 `Σ_{i < w} g^i · X[c w + i]`, `g` the code `2`, its powers by the field's arithmetic. -/
 def macHCuts (p : ℕ) (mc : MacHCert) : List (Wire × TE) :=
   match (ir.predicate p).body with
-  | .cross _ _ _ _ _ real =>
+  | .cross ⟨_, _, _, _, _, real⟩ =>
     let w := real.width
     let G := PTree.ofList (powList ar 2 w 1)
     mc.chunks.zipIdx.map fun q =>

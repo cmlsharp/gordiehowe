@@ -7,6 +7,7 @@ public import Mathlib.Data.Fintype.Pi
 public import Mathlib.Basic.NNReal.Basic
 public import Mathlib.Algebra.BigOperators.Fin
 public import GordieHowe.Foundations.Probability.Probability
+public import GordieHowe.Foundations.Probability.AffineConditionCount
 
 @[expose] public section
 
@@ -398,49 +399,6 @@ theorem rbrKnowledgeSound_iff_count [∀ i, Fintype (P.Challenge i)]
           ε i * Fintype.card (P.Challenge i) := by
   exact forall_congr' fun x => forall_congr' fun i => forall_congr' fun tr =>
     (card_le_iff_probUniform_le (P.Challenge i) _ _).symm
-
-open Finset in
-/-- A counting bound for product types. If for every tuple `f`, at most `a · |β i|`
-values `c` put `Function.update f i c` into `A`, then `A` has at most
-`a · |∀ j, β j|` elements. The statement is about Mathlib objects only and is a
-candidate for `PQ/ToMathlib`. -/
-theorem card_le_of_card_update_le {ι : Type*} [DecidableEq ι] [Fintype ι] {β : ι → Type*}
-    [∀ j, Fintype (β j)] [∀ j, DecidableEq (β j)] (i : ι) {A : Finset (∀ j, β j)} {a : ℝ≥0}
-    (h : ∀ f, (#{c | Function.update f i c ∈ A} : ℝ≥0) ≤ a * Fintype.card (β i)) :
-    (#A : ℝ≥0) ≤ a * Fintype.card (∀ j, β j) := by
-  let r : (∀ j, β j) → ∀ j : {j // j ≠ i}, β j := fun f j => f j
-  rw [card_eq_sum_card_fiberwise (f := r) (t := univ) (by simp)]
-  push_cast
-  have hfib : ∀ g, (#{f ∈ A | r f = g} : ℝ≥0) ≤ a * Fintype.card (β i) := by
-    intro g
-    rcases ({f ∈ A | r f = g} : Finset _).eq_empty_or_nonempty with he | ⟨f₀, hf₀⟩
-    · simp [he]
-    · rw [mem_filter] at hf₀
-      refine le_trans (Nat.cast_le.mpr (card_le_card_of_injOn (fun f => f i) ?_ ?_)) (h f₀)
-      · intro f hf
-        rw [coe_filter, Set.mem_ofPred_eq] at hf
-        simp only [coe_filter, mem_univ, true_and, Set.mem_ofPred_eq]
-        convert hf.1 using 1
-        funext j
-        by_cases hj : j = i
-        · subst hj
-          simp
-        · rw [Function.update_of_ne hj]
-          exact congrFun (hf₀.2.trans hf.2.symm) ⟨j, hj⟩
-      · intro f hf f' hf' heq
-        rw [coe_filter, Set.mem_ofPred_eq] at hf hf'
-        funext j
-        by_cases hj : j = i
-        · subst hj
-          exact heq
-        · exact congrFun (hf.2.trans hf'.2.symm) ⟨j, hj⟩
-  calc ∑ g, (#{f ∈ A | r f = g} : ℝ≥0) ≤ ∑ _g : (∀ j : {j // j ≠ i}, β j), a * Fintype.card (β i) :=
-        sum_le_sum fun g _ => hfib g
-    _ = a * Fintype.card (∀ j, β j) := by
-      rw [sum_const, card_univ, Fintype.card_congr (Equiv.piSplitAt i β), Fintype.card_prod]
-      push_cast
-      rw [nsmul_eq_mul]
-      ring
 
 /-- **Knowledge soundness** with straight-line extractor `E` (read on the full transcript) and
 error `δ` (straightline knowledge soundness, Chiesa–Yogev 2024 Definition 23.1.6, p. 260, at a

@@ -66,7 +66,7 @@ attribute [local instance] admDecF
 
 variable (prims O Mo βmin tol enc k D bmsg) in
 /-- **The statement program at a base component** `ω` (the `stmtPω` of `kfChain_le`). -/
-noncomputable def w1StmtPω (sp : Y ≃+ Y₁ × Y₂) (ω : X → Y₁) (x : RingSignature.RingStmt Bf) : X₀f :=
+def w1StmtPω (sp : Y ≃+ Y₁ × Y₂) (ω : X → Y₁) (x : RingSignature.RingStmt Bf) : X₀f :=
   (w1StmtProg sp prims O bmsg x).run ω
 
 omit [Fintype Msg] [DecidableEq Msg] [Fintype Y] [DecidableEq Y] [Nonempty Y] in

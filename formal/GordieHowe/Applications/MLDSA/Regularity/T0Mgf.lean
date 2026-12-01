@@ -76,7 +76,7 @@ theorem sum_range_max_zero_sq_sub_of_le (N : ℕ) {T : ℝ} (hT : (N : ℝ) ^ 2 
   nlinarith [Nat.cast_nonneg (α := ℝ) k]
 
 /-- The ramp `max 0 (k² − T)` summed over `0 ≤ k < 4096`. -/
-noncomputable def t0RampSum (T : ℝ) : ℝ := ∑ k ∈ range 4096, max 0 ((k : ℝ) ^ 2 - T)
+def t0RampSum (T : ℝ) : ℝ := ∑ k ∈ range 4096, max 0 ((k : ℝ) ^ 2 - T)
 
 /-! The ramp sums at `T = j · 2^21`, `j = −1, …, 9` (cut points `c_j = ⌊√(j · 2^21)⌋`). -/
 

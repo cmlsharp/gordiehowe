@@ -33,21 +33,33 @@ variable {ir : RealizedProgram} {I : Interp}
 /-- **A generator reads only its inputs** (`genInputsOf`). -/
 theorem genSrcOf_congr_inputs {G : Gens} {e e' : ir.Env I} {v : ℕ}
     (hr : ∀ w ∈ (ir.genInputsOf G v).1, ir.reader e w = ir.reader e' w)
-    (hc : ∀ j ∈ (ir.genInputsOf G v).2, e.chal j = e'.chal j) :
+    (hc : ∀ j ∈ (ir.genInputsOf G v).2, e.chal j = e'.chal j)
+    (hp : ∀ u ∈ ir.genPadsOf G v, e.asg.pad u = e'.asg.pad u) :
     ir.genSrcOf G e v = ir.genSrcOf G e' v := by
-  have hcons : ∀ (u : MacUnits), (∀ w ∈ u.powers :: ir.exprNodes u.operand,
+  have hcons : ∀ (u : MacUnits), (∀ w ∈ u.weights :: ir.exprNodes u.operand,
       ir.reader e w = ir.reader e' w) →
-      ir.reader e u.powers = ir.reader e' u.powers ∧
+      ir.reader e u.weights = ir.reader e' u.weights ∧
         ∀ w ∈ ir.exprNodes u.operand, ir.reader e w = ir.reader e' w := fun u h =>
     ⟨h _ (List.mem_cons_self ..), fun w hw => h w (List.mem_cons_of_mem _ hw)⟩
   funext i
   unfold genInputsOf at hr hc
+  unfold genPadsOf at hp
   unfold genSrcOf
-  cases hg : G.at v <;> simp only [hg] at hr hc ⊢
+  cases hg : G.at v <;> simp only [hg] at hr hc hp ⊢
   case tag p =>
     cases hb : (ir.predicate p).body <;> simp only [hb] at hr hc ⊢
-    rename_i x _ _ _ real
-    rw [tagGen_congr (rd' := ir.reader e') hr, hc _ (List.mem_singleton_self _)]
+    rename_i c
+    obtain ⟨dx, x, dy, y, k, real⟩ := c
+    simp only at hr hc ⊢
+    have hκ : macKeyCoords e real = macKeyCoords e' real := by
+      unfold macKeyCoords
+      rw [hc _ (List.mem_singleton_self _)]
+    rw [tagGen_congr (rd' := ir.reader e') hr, macKeyVec, macKeyVec, hκ]
+  case carry p =>
+    cases hs : ir.modularSiteOf? p <;> simp only [hs] at hr hc hp ⊢
+    rename_i s
+    rw [modularCarryNat_congr (fun w hw => hr w (by simp [hw])) (fun w hw => hr w (by simp [hw]))
+      (hr _ (by simp)) (hc _ (List.mem_singleton_self _)) (hp _ (List.mem_singleton_self _))]
   case acc p =>
     cases hb : (ir.predicate p).body <;> simp only [hb] at hr hc ⊢
     rename_i L _ real
@@ -70,11 +82,12 @@ theorem genSrcOf_congr_inputs {G : Gens} {e e' : ir.Env I} {v : ℕ}
     simp only [lowDigitNat, digitsAccNat, evalIntWith_congr hr]
 
 variable (ir) in
-/-- **What the generator of value `v` reads is listed in `rs`** (`genInputsOf`): its challenges, and
-what its values read at the source environment (`SrcCovered`). -/
+/-- **What the generator of value `v` reads is listed in `rs`** (`genInputsOf`, `genPadsOf`): its
+challenges, what its values read at the source environment (`SrcCovered`), and its pads. -/
 def GenCoveredC (G : Gens) (rs : List Read) (v : ℕ) : Prop :=
   (∀ j ∈ (ir.genInputsOf G v).2, Read.chal j ∈ rs) ∧
-    ∀ w ∈ (ir.genInputsOf G v).1, ir.SrcCovered rs w
+    (∀ w ∈ (ir.genInputsOf G v).1, ir.SrcCovered rs w) ∧
+    ∀ u ∈ ir.genPadsOf G v, Read.pad u ∈ rs
 
 variable (ir) in
 /-- **What the late histogram `v` reads is listed in `rs`**: what its needles read at the source
@@ -91,25 +104,63 @@ def GenReadsCoveredC (G : Gens) : Prop :=
   ∀ l : ir.Late, ir.GenCoveredC G (ir.value l.1).reads l.1 ∧
     ir.HistCoveredC G (ir.value l.1).reads l.1
 
+variable (ir) in
+/-- **Every range message's honest value reads only its exported reads**: at a range message with
+a modular site (`rangeSite?`), its reads list the site's key and the tag's pad, and what the site's
+operands read at the source environment (`SrcCovered`). -/
+def RangeCoveredC : Prop :=
+  ∀ r < ir.rangeMessages.length, ∀ s : ir.RangeSite r, ir.rangeSite? r = some s →
+    Read.chal s.site.real.key ∈ (ir.rangeMessage r).reads ∧
+      (∀ w ∈ ir.exprNodes s.site.x ++ ir.exprNodes s.site.y,
+        ir.SrcCovered (ir.rangeMessage r).reads w) ∧
+      Read.pad s.site.real.tag ∈ (ir.rangeMessage r).reads
+
+/-- **Every pad a covered generator reads is allowed by the pad order**: under the generator
+coverage of late value `l` at its exported reads (`GenCoveredC`) and the pad order
+(`PadOrderValid`), every pad the generator reads (`genPadsOf`) is the pad of a pad-realized late
+value of a strictly earlier message. -/
+theorem genPads_padsBefore (hpo : ir.PadOrderValid) {G : Gens} {l : ir.Late}
+    (hc : ir.GenCoveredC G (ir.value l.1).reads l.1) {u : ℕ} (hu : u ∈ ir.genPadsOf G l.1) :
+    u < ir.values.length ∧ ir.IsLate u ∧ ir.isPadRealized u = true ∧ ir.MsgBeforeId u l.1 :=
+  (hpo.1 l.1 l.1.2 l.2.1).1 u (List.mem_filterMap.2 ⟨.pad u, hc.2.2 u hu, rfl⟩)
+
+/-- **The pad a range message's honest value reads is allowed by the pad order**: under the range
+coverage (`RangeCoveredC`) and the pad order (`PadOrderValid`), at a range message `r` with a
+modular site `s`, the tag's pad is the pad of a pad-realized late value sent before `r`, and `r`
+reads no range pad. -/
+theorem rangePads_before (hpo : ir.PadOrderValid) (hrc : ir.RangeCoveredC)
+    {r : Fin ir.rangeMessages.length} {s : ir.RangeSite r} (hs : ir.rangeSite? r = some s) :
+    (s.site.real.tag < ir.values.length ∧ ir.IsLate s.site.real.tag ∧
+      ir.isPadRealized s.site.real.tag = true ∧ ir.RangeMsgBeforeId s.site.real.tag r) ∧
+      Read.rangePads (ir.rangeMessages.get r).reads = [] := by
+  have hpad := (hrc r r.2 s hs).2.2
+  rw [rangeMessage_get] at hpad
+  exact ⟨(hpo.2 r).1 _ (List.mem_filterMap.2 ⟨.pad _, hpad, rfl⟩), (hpo.2 r).2⟩
+
 /-- **A generator reads only what `GenCoveredC` lists**, at the source environment with two choices
 of the source program's late values agreeing where `rs` lists their challenges. -/
 theorem genSrcOf_congr {G : Gens} (hb : ir.BoundNoCopy) (x val : ir.Valuation I) {rs : List Read}
     {c c' : ∀ k, (ir.layout I).Ch k} {π π' : (ir.layout I).Pads}
     (hc : ∀ j, Read.chal j ∈ rs → ir.chalRead I c j = ir.chalRead I c' j)
-    (hp : ∀ u : ir.Late, Read.pad u.1 ∈ rs → π u = π' u) {L L' : ir.Valuation I}
+    (hp : ∀ u : ir.Late, Read.pad u.1 ∈ rs → π u = π' u)
+    (hq : ∀ r : ir.RangeMsg, Read.rangePad r.1.1 ∈ rs → π (Sum.inr r) = π' (Sum.inr r))
+    {L L' : ir.Valuation I}
     (hL : ir.SrcLateAgree rs L L') {v : ℕ} (hv : ir.GenCoveredC G rs v) :
     ir.genSrcOf G (ir.srcEnvL I x val L c π) v = ir.genSrcOf G (ir.srcEnvL I x val L' c' π') v :=
   genSrcOf_congr_inputs
-    (fun w hw => reader_srcLate_covered hb x val hc hp _ _ (hv.2 w hw) fun _ hu =>
-      srcLateOf_congr_covered hL (hv.2 w hw) hu)
-    fun j hj => hc j (hv.1 j hj)
+    (fun w hw => reader_srcLate_covered hb x val hc hp hq _ _ (hv.2.1 w hw) fun _ hu =>
+      srcLateOf_congr_covered hL (hv.2.1 w hw) hu)
+    (fun j hj => hc j (hv.1 j hj))
+    fun u hu => honestAsg_pad_congr val (padsOf_congr_of_mem hp (hv.2.2 u hu))
 
 /-- **The late histograms' environment agrees at a late value** whose source late values agree
 and whose generator reads only what `GenCoveredC` lists. -/
 theorem histEnvOf_late_congr {G : Gens} (hb : ir.BoundNoCopy) (x val : ir.Valuation I)
     {rs : List Read} {c c' : ∀ k, (ir.layout I).Ch k} {π π' : (ir.layout I).Pads}
     (hc : ∀ j, Read.chal j ∈ rs → ir.chalRead I c j = ir.chalRead I c' j)
-    (hp : ∀ u : ir.Late, Read.pad u.1 ∈ rs → π u = π' u) {L L' : ir.Valuation I}
+    (hp : ∀ u : ir.Late, Read.pad u.1 ∈ rs → π u = π' u)
+    (hq : ∀ r : ir.RangeMsg, Read.rangePad r.1.1 ∈ rs → π (Sum.inr r) = π' (Sum.inr r))
+    {L L' : ir.Valuation I}
     (hL : ir.SrcLateAgree rs L L') {u : ℕ} (hs : ir.srcLateOf I L u = ir.srcLateOf I L' u)
     (hg : ir.GenCoveredC G rs u) :
     (ir.histEnvOf G (ir.srcEnvL I x val L c π)).late u =
@@ -123,13 +174,15 @@ theorem histEnvOf_late_congr {G : Gens} (hb : ir.BoundNoCopy) (x val : ir.Valuat
       (if ir.IsSourceValue u then ir.srcLateOf I L' u k
         else ir.genSrcOf G (ir.srcEnvL I x val L' c' π') u k)
       else 0)
-  rw [hs, genSrcOf_congr hb x val hc hp hL hg]
+  rw [hs, genSrcOf_congr hb x val hc hp hq hL hg]
 
 /-- **A generated value reads only what `GenCoveredC` and `HistCoveredC` list.** -/
 theorem genValOf_congr {G : Gens} (hb : ir.BoundNoCopy) (x val : ir.Valuation I) {rs : List Read}
     {c c' : ∀ k, (ir.layout I).Ch k} {π π' : (ir.layout I).Pads}
     (hc : ∀ j, Read.chal j ∈ rs → ir.chalRead I c j = ir.chalRead I c' j)
-    (hp : ∀ u : ir.Late, Read.pad u.1 ∈ rs → π u = π' u) {L L' : ir.Valuation I}
+    (hp : ∀ u : ir.Late, Read.pad u.1 ∈ rs → π u = π' u)
+    (hq : ∀ r : ir.RangeMsg, Read.rangePad r.1.1 ∈ rs → π (Sum.inr r) = π' (Sum.inr r))
+    {L L' : ir.Valuation I}
     (hL : ir.SrcLateAgree rs L L') {v : ℕ} (hv : ir.GenCoveredC G rs v)
     (hh : ir.HistCoveredC G rs v) :
     ir.genValOf G (ir.srcEnvL I x val L c π) v = ir.genValOf G (ir.srcEnvL I x val L' c' π') v := by
@@ -141,27 +194,49 @@ theorem genValOf_congr {G : Gens} (hb : ir.BoundNoCopy) (x val : ir.Valuation I)
     case lateHist t g =>
       rw [histNat_congr (rd := ir.reader (ir.histEnvOf G (ir.srcEnvL I x val L c π)))
         (rd' := ir.reader (ir.histEnvOf G (ir.srcEnvL I x val L' c' π'))) fun m hm w hw =>
-        reader_srcLate_covered hb x val hc hp (ir.histEnvOf G (ir.srcEnvL I x val L c π)).late
+        reader_srcLate_covered hb x val hc hp hq (ir.histEnvOf G (ir.srcEnvL I x val L c π)).late
           (ir.histEnvOf G (ir.srcEnvL I x val L' c' π')).late (hh m hm w hw).1
-          fun u hu => histEnvOf_late_congr hb x val hc hp hL
+          fun u hu => histEnvOf_late_congr hb x val hc hp hq hL
             (srcLateOf_congr_covered hL (hh m hm w hw).1 hu) ((hh m hm w hw).2 u hu)]
-    all_goals rw [genSrcOf_congr hb x val hc hp hL hv]
+    all_goals rw [genSrcOf_congr hb x val hc hp hq hL hv]
   · rfl
 
 /-- **The honest late values of a certificate respect the exported reads** (`RespectsReads`), when
 every generated value reads only its exported reads (`GenReadsCoveredC`). -/
 theorem respectsReads_genLateOf {Inp : Type} {G : Gens} (hG : ir.CGenFacts I G)
-    (hb : ir.BoundNoCopy) (hcov : ir.GenReadsCoveredC G) (stmtOf val : Inp → ir.Valuation I)
-    (SL : ir.SrcLate I Inp) (y : Inp) :
+    (hb : ir.BoundNoCopy) (hcov : ir.GenReadsCoveredC G) (hrc : ir.RangeCoveredC)
+    (stmtOf val : Inp → ir.Valuation I) (SL : ir.SrcLate I Inp) (y : Inp) :
     ir.RespectsReads (ir.genLateOf I hG stmtOf val SL y) := by
-  intro l c c' π π' hc hp
+  intro l c c' π π' hc hp hq
+  rcases l with l | r
+  swap
+  · have hrs : Label.reads ir (Sum.inr r) = (ir.rangeMessage r.1.1).reads := by
+      simp only [Label.reads, rangeMsg, rangeMessage_get]
+    rw [hrs] at hc hp hq
+    have hL : ir.SrcLateAgree (ir.rangeMessage r.1.1).reads (SL.late y c) (SL.late y c') :=
+      fun u hsu hlu hu => SL.respects y u hsu hlu c c' fun j hj => hc j (hu j hj)
+    simp only [genLateOf]
+    cases hs : ir.rangeSite? r.1.1 with
+    | none => rfl
+    | some s =>
+      obtain ⟨hk, hw, hpt⟩ := hrc r.1.1 r.1.2 s hs
+      have hrd : ∀ w ∈ ir.exprNodes s.site.x ++ ir.exprNodes s.site.y,
+          ir.reader (ir.srcEnvL I (stmtOf y) (val y) (SL.late y c) c π) w =
+            ir.reader (ir.srcEnvL I (stmtOf y) (val y) (SL.late y c') c' π') w := fun w hw' =>
+        reader_srcLate_covered hb (stmtOf y) (val y) hc hp hq _ _ (hw w hw') fun _ hu =>
+          srcLateOf_congr_covered hL (hw w hw') hu
+      have hq' := modularQuotientNat_congr (fun w h => hrd w (List.mem_append_left _ h))
+        (fun w h => hrd w (List.mem_append_right _ h)) (hc _ hk)
+        (honestAsg_pad_congr (val y) (padsOf_congr_of_mem hp hpt))
+      funext i
+      exact Fin.ext (by simp only [hq'])
   funext i
   apply Subtype.ext
   by_cases hs : ir.IsSourceValue l.1
-  · simp only [genLateOf, dif_pos hs]
+  · simp only [genLateOf, Late.toLabel, dif_pos hs]
     rw [SL.respects y l.1 hs l.2 c c' hc]
-  · simp only [genLateOf, dif_neg hs]
-    rw [genValOf_congr hb (stmtOf y) (val y) hc hp
+  · simp only [genLateOf, Late.toLabel, dif_neg hs]
+    rw [genValOf_congr hb (stmtOf y) (val y) hc hp hq
       (fun u hsu hlu hu => SL.respects y u hsu hlu c c' fun j hj => hc j (hu j hj))
       (hcov l).1 (hcov l).2]
 
@@ -169,7 +244,8 @@ variable (ir) in
 /-- **`genCoveredCB` at the program.** -/
 theorem genCoveredCB_eq (G : Gens) (MT : NatTrie ℕ) (rs : List Read) (v : ℕ) :
     ir.genCoveredCB G MT rs v = ((ir.genInputsOf G v).2.all (fun j => rs.contains (.chal j)) &&
-      (ir.genInputsOf G v).1.all (ir.srcCoveredB MT rs)) :=
+      (ir.genInputsOf G v).1.all (ir.srcCoveredB MT rs) &&
+      (ir.genPadsOf G v).all (fun u => rs.contains (.pad u))) :=
   rfl
 
 /-- **`GenCoveredC` holds where its check does.** -/
@@ -178,7 +254,7 @@ theorem genCoveredC_of_B (hwf : ir.WellFormed) {MT : NatTrie ℕ} (hMT : ir.Mess
     (h : ir.genCoveredCB G MT rs v = true) : ir.GenCoveredC G rs v := by
   rw [genCoveredCB_eq] at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
-  exact ⟨h.1, fun w hw => srcCovered_of_B hwf hMT (h.2 w hw)⟩
+  exact ⟨h.1.1, fun w hw => srcCovered_of_B hwf hMT (h.1.2 w hw), h.2⟩
 
 variable (ir) in
 /-- **`HistCoveredC`, through the reads tables.** -/
@@ -223,6 +299,34 @@ theorem genReadsCoveredC_of_B (hwf : ir.WellFormed) {MT : NatTrie ℕ} (hMT : ir
   simp only [hl, decide_true, Bool.not_true, Bool.false_or, Bool.and_eq_true] at this
   exact ⟨genCoveredC_of_B hwf hMT this.1, histCoveredC_of_B hwf hMT this.2⟩
 
+variable (ir) in
+/-- **`rangeCoveredCB` at the program.** -/
+theorem rangeCoveredCB_eq (MT : NatTrie ℕ) :
+    ir.rangeCoveredCB MT = (List.range ir.rangeMessages.length).all fun r =>
+      match ir.rangeSite? r with
+      | some s =>
+        (ir.rangeMessage r).reads.contains (.chal s.site.real.key) &&
+          (ir.exprNodes s.site.x ++ ir.exprNodes s.site.y).all
+            (ir.srcCoveredB MT (ir.rangeMessage r).reads) &&
+          (ir.rangeMessage r).reads.contains (.pad s.site.real.tag)
+      | none => true :=
+  rfl
+
+/-- **`RangeCoveredC` holds where its check does.** -/
+theorem rangeCoveredC_of_B (hwf : ir.WellFormed) {MT : NatTrie ℕ} (hMT : ir.MessagesCovered MT)
+    (h : ir.rangeCoveredCB MT = true) : ir.RangeCoveredC := by
+  intro r hr s hs
+  rw [rangeCoveredCB_eq] at h
+  have := List.all_eq_true.1 h r (List.mem_range.2 hr)
+  rw [hs] at this
+  simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at this
+  exact ⟨this.1.1, fun w hw => srcCovered_of_B hwf hMT (this.1.2 w hw), this.2⟩
+
+/-- **A program without range messages passes `rangeCoveredCB`.** -/
+theorem rangeCoveredCB_of_nil (h0 : ir.rangeMessages = []) (MT : NatTrie ℕ) :
+    ir.rangeCoveredCB MT = true := by
+  simp [rangeCoveredCB_eq, h0]
+
 section HonestEnv
 
 variable {Inp : Type} {G : Gens} (hG : ir.CGenFacts I G) (stmtOf val : Inp → ir.Valuation I)
@@ -237,12 +341,13 @@ are late values of the program that are no late histogram: the source program's 
 the generated ones as `genSrcOf`. -/
 theorem reader_honestEnvC_histEnvOf {v : ℕ}
     (hv : ∀ u, Read.late u ∈ ir.nodeReads ir.fuel v →
-      (u < ir.values.length ∧ ir.IsLate u) ∧ ∀ t' g', G.at u ≠ .lateHist t' g') :
+      (u < ir.values.length ∧ ir.IsLate u) ∧ ∀ t' g', G.at u ≠ .lateHist t' g')
+    (hr : ∀ m, Read.range m ∉ ir.nodeReads ir.fuel v) :
     ir.reader HE v =
       ir.reader (ir.histEnvOf G (ir.srcEnvL I (stmtOf y) (val y) (SL.late y c) c π)) v := by
   refine reader_eq_of_late (e := HE)
     (e' := ir.histEnvOf G (ir.srcEnvL I (stmtOf y) (val y) (SL.late y c) c π)) rfl rfl rfl
-    fun u hu => ?_
+    (fun m hm => absurd hm (hr m)) fun u hu => ?_
   obtain ⟨hl, hh⟩ := hv u hu
   by_cases hs : ir.IsSourceValue u
   · rw [honestEnvC_late_eq_src hG stmtOf val SL y c π _ hl.1 hl.2 hs]
@@ -265,7 +370,9 @@ theorem histogramsCount_lateC {t g v : ℕ}
     (hf : ir.valueField v = ir.chalField (ir.alphaOf t))
     (hneedle : ∀ m ∈ ir.members t g, ∀ w ∈ ir.exprNodes (ir.needleExpr m.pred m.needle),
       ∀ u, Read.late u ∈ ir.nodeReads ir.fuel w →
-        (u < ir.values.length ∧ ir.IsLate u) ∧ ∀ t' g', G.at u ≠ .lateHist t' g') :
+        (u < ir.values.length ∧ ir.IsLate u) ∧ ∀ t' g', G.at u ≠ .lateHist t' g')
+    (hneedleR : ∀ m ∈ ir.members t g, ∀ w ∈ ir.exprNodes (ir.needleExpr m.pred m.needle),
+      ∀ r, Read.range r ∉ ir.nodeReads ir.fuel w) :
     Range.combined (ir.staticHist (ir.reader HE) (ir.chalField (ir.alphaOf t)) t g)
         (ir.lateHist (ir.reader HE) (ir.chalField (ir.alphaOf t)) t g) =
       Range.histogram (ir.groupNeedles (ir.reader HE) (ir.chalField (ir.alphaOf t)) t g) := by
@@ -275,7 +382,8 @@ theorem histogramsCount_lateC {t g v : ℕ}
         (ir.reader (ir.histEnvOf G (ir.srcEnvL I (stmtOf y) (val y) (SL.late y c) c π)))
         (ir.chalField (ir.alphaOf t)) t g :=
     groupNeedles_congr fun m hm w hw =>
-      reader_honestEnvC_histEnvOf hG stmtOf val SL y c π fun u hu => hneedle m hm w hw u hu
+      reader_honestEnvC_histEnvOf hG stmtOf val SL y c π (fun u hu => hneedle m hm w hw u hu)
+        (hneedleR m hm w hw)
   funext j
   simp only [Range.combined, staticHist, lateHist, histRead, hstatic, hlate, j.2, dite_eq_left,
     zero_add, Range.histogram]
@@ -301,6 +409,8 @@ theorem histogramsCount_mixedC {t g v s : ℕ}
     (hneedle : ∀ m ∈ ir.members t g, ∀ w ∈ ir.exprNodes (ir.needleExpr m.pred m.needle),
       ∀ u, Read.late u ∈ ir.nodeReads ir.fuel w →
         (u < ir.values.length ∧ ir.IsLate u) ∧ ∀ t' g', G.at u ≠ .lateHist t' g')
+    (hneedleR : ∀ m ∈ ir.members t g, ∀ w ∈ ir.exprNodes (ir.needleExpr m.pred m.needle),
+      ∀ r, Read.range r ∉ ir.nodeReads ir.fuel w)
     (hinj : ∀ a b : ℕ, a < ir.tableSize t → b < ir.tableSize t →
       ((a : ℕ) : (I (ir.chalField (ir.alphaOf t))).K) = (b : ℕ) → a = b)
     (hcount : ∀ j : Fin (ir.tableSize t),
@@ -333,8 +443,9 @@ theorem histogramsCount_mixedC {t g v s : ℕ}
     refine List.flatMap_congr fun m hm => ?_
     unfold memberVals
     rw [evalE_congr (f := f) fun w hw =>
-      reader_honestEnvC_histEnvOf hG stmtOf val SL y c π fun u hu =>
-        hneedle m (List.mem_of_mem_filter hm) w hw u hu]
+      reader_honestEnvC_histEnvOf hG stmtOf val SL y c π
+        (fun u hu => hneedle m (List.mem_of_mem_filter hm) w hw u hu)
+        (hneedleR m (List.mem_of_mem_filter hm) w hw)]
   funext j
   unfold Range.combined staticHist lateHist histRead Range.histogram
   rw [hstat, hlate, dif_pos j.2]

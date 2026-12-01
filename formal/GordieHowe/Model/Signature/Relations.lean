@@ -192,7 +192,12 @@ variable {V : OracleView X Y} {t : ℕ}
 variable (O) in
 /-- **The adversary of the game at `O` embedding an adversary of the game without messages**: on
 the public keys, the relay (`QueryBoundedAdversary.relay`) of `A`'s adversary by `nmaRelay O i₀`,
-answering `Q` requests. It makes the queries of `A`: the relay adds `Q · 0`. -/
+answering `Q` requests. It makes the queries of `A`: the relay adds `Q · 0`.
+
+Running time: on the public keys, `A`'s adversary relayed by `nmaRelay O i₀` answering `Q` requests
+(`QueryBoundedAdversary.relay`), whose programs make no queries: `A`'s at most `t` queries. The
+bound `t` is the result type's (`MUAdversary`). The local computation is argued here, not proved in
+Lean. -/
 noncomputable def nmaEmbed (i₀ : Fin n) (A : MUAdversary (SignOracle.none B) n V t) (Q : ℕ) :
     MUAdversary O n V t := fun inp =>
   letI : Inhabited (MURequest O n) := ⟨.publicKey i₀⟩

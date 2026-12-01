@@ -3,10 +3,10 @@
 
 module
 
-public import GordieHoweCerts.Applications.MLDSA44.Emulated.ROMParams.Frontend.Reads
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Reads
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.Frontend.Embed
 public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Program
-public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Plan
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Params
 public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Certified
 public import GordieHowe.ProofSystem.Program.FieldHonest
 
@@ -44,27 +44,30 @@ theorem embedding : nat.Embedding program σ embedData.V embedData.R :=
   holds.embedding_at rfl rfl rfl
 
 /-- **Native predicate `k` of domain `H` is emulated predicate `heldPred k`**, renamed. -/
-theorem predCorr : ∀ k, hPredLo ≤ k → k ≤ hPredHi →
+theorem predCorr : ∀ k, (Generated.MLDSA44.Native.ROMParams.Names.names.hPreds.lo : ℕ) ≤ k → k ≤
+    Generated.MLDSA44.Native.ROMParams.Names.names.hPreds.hi →
     nat.equalCorrB program σ embedData.V embedData.R (nat.predicate k).body
       (program.predicate (heldPred k)).body = true ∧
       heldPred k < program.predicates.length ∧
       program.inSource (program.predicate (heldPred k)) = true := by
-  have hm : ∀ k ∈ List.range' 18 253, (k, heldPred k) ∈ embedData.equals := by decide +kernel
-  exact fun k h1 h2 => holds.equals_at rfl rfl rfl (hm k (by simp only [corePredLo, hPredLo, hPredHi, List.mem_range'_1] at *; omega))
+  have hm : ∀ k ∈ Generated.MLDSA44.Native.ROMParams.Names.names.hPreds.toList, (k, heldPred k) ∈
+      embedData.equals := by
+    decide +kernel
+  exact fun k h1 h2 => holds.equals_at rfl rfl rfl (hm k (RealizedProgram.IdRange.mem_toList.2 ⟨h1,
+      h2⟩))
 
 /-- **Every held value is one identifier larger** at this program. -/
 theorem shift : ∀ v ∈ embedData.V, σ.val v = v + 1 := by decide +kernel
 
-/-- Where the renaming puts the crossing's operand of domain `H` at this program. -/
-theorem ref525 : σ.ref 525 = 527 := by decide +kernel
-
 /-- **The values the frontend reads by their node types** are renamed to node-typed source
 values. -/
-theorem typedCorr : ∀ v ∈ MLDSA44.hTyped, v ∈ embedData.V ∧
+theorem typedCorr : ∀ v ∈ Generated.MLDSA44.Native.ROMParams.Names.names.hTypedValues, (v : ℕ) ∈
+    embedData.V ∧
     σ.val v < program.values.length ∧ program.IsSourceValue (σ.val v) ∧
     (program.value (σ.val v)).typeSource = .node := by
   intro v hv
-  simp only [MLDSA44.hTyped, List.mem_cons, List.not_mem_nil, or_false] at hv
+  simp only [Generated.MLDSA44.Native.ROMParams.Names.hTypedValues_val, List.mem_cons,
+      List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     refine ⟨by decide +kernel, ?_⟩
@@ -79,9 +82,20 @@ theorem chals_eq : embedData.chals = List.range' 0 (3 + 1) := by decide +kernel
 theorem chalId : ∀ j, σ.chal j = j := fun j =>
   (MLDSA44.renamingAfter_chal_of_range chals_eq j).trans (Nat.add_zero j)
 
+/-- **The renaming keeps the challenges' order.** -/
+theorem chalMono : Monotone σ.chal :=
+  (RealizedProgram.EmbedData.renamingAfter_chal_strictMono (by decide +kernel)).monotone
+
+/-- **The renaming keeps every challenge's phase**: the challenges past the data's list are past
+the emulated program's challenges. -/
+theorem chalPhase : ∀ j, (program.challenge (σ.chal j)).phase = (nat.challenge j).phase :=
+  RealizedProgram.EmbedData.Holds.chalPhase_renamingFrom holds
+    (by rw [Generated.MLDSA44.Emulated.ROMParams.ShapeFacts.challenges_length]; decide +kernel)
+
 /-- **The emulated program at the ROM parameters holds the native program's domain `H`.** -/
 instance : Emulated.MldsaEmbed program where
   nat := nat
+  natNames := Generated.MLDSA44.Native.ROMParams.Names.names.toMldsaNNames
   σ := σ
   V := embedData.V
   R := embedData.R
@@ -89,19 +103,11 @@ instance : Emulated.MldsaEmbed program where
   embedding := embedding
   predCorr := predCorr
   typedCorr := typedCorr
-  chalId := chalId
+  chalId j _ := chalId j
+  chalPhase := chalPhase
+  chalMono := chalMono
   readV := by decide +kernel
   held := embedData.equals
   pred_held := by decide +kernel
-
-/-- Goldilocks² has domain `A`'s field facts. -/
-instance instPrimeCastFieldGold2PGold : RealizedProgram.PrimeCastField RealizedProgram.gold2 pGold where
-  charP := inferInstanceAs (CharP GoldilocksExt2 pGold)
-  char_spec := rfl
-  decode_lt c hc := RealizedProgram.gold2_model.decode_natCast c hc
-  toNat_natCast k hk := by
-    change (goldilocksExt2Coords (k : GoldilocksExt2) 0).val = k
-    rw [goldilocksExt2Coords_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt hk]
-
 
 end GordieHowe.MLDSA44.Emulated.ROMParams

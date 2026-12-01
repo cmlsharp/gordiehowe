@@ -629,9 +629,9 @@ def entries : List Entry := [
     instances := [
       ``GordieHowe.MLDSA44.Emulated.QROMParams.soundness_qrom_at] },
   -- `cfg-knowledge-soundness-rom` and `cfg-soundness-rom`: the named declarations state the
-  -- sharper bound `extractionErrorROMTyped`, with the round errors and the collisions charged by
-  -- classes of queries; the printed sentence at `errks^C(t)` (`extractionErrorROM`) follows by
-  -- `extractionErrorROMTyped_le`.
+  -- sharper bound `extractionErrorROM C`, with the round errors and the collisions charged by
+  -- classes of queries; the printed sentence at `errks^C(t)`, the paper's expression
+  -- `extractionErrorROMAtFigures`, follows by `extractionErrorROM_le_atFigures`.
   { key := "cfg-knowledge-soundness-rom", label := "thm:e2e",
     decl := ``GordieHowe.Configuration.Common.knowledge_soundness_rom_at,
     instances := [
@@ -676,10 +676,11 @@ def entries : List Entry := [
     decl := ``GordieHowe.MLDSA44.Emulated.QROMParams.zero_knowledge_bits_qrom },
   -- `tab:eval-params`, the extraction column: the bit security of knowledge soundness and
   -- soundness for the proof of possession of ML-DSA-44.
-  -- `mldsa-soundness-bits-rom`: the named declaration states the figure 111.90 of the typed
-  -- error `extractionErrorROMTyped`, with the round errors and the collisions charged by classes
-  -- of queries. The printed sentence is about the paper's `errks^C(t)` (`extractionErrorROM`), a
-  -- larger function, and is not a consequence of the named declaration. What the named
+  -- `mldsa-soundness-bits-rom`: the named declaration states the figure 111.90 of the current
+  -- extraction error `extractionErrorROM proofSystem`, with the round errors and the collisions
+  -- charged by classes of queries. The printed sentence is about the paper's `errks^C(t)`
+  -- (`extractionErrorROMAtFigures`), a larger function, and is not a consequence of the named
+  -- declaration. What the named
   -- declarations give is the bound on an adversary's success: with `soundness_rom_at`, at most
   -- `t · 2^{-111.90}`, hence at most the printed `t · 2^{-101.36}`.
   { key := "mldsa-soundness-bits-rom", label := "tab:eval-params",
@@ -696,7 +697,7 @@ def entries : List Entry := [
   -- the collision coefficient `max 2 m + 1`; the printed sentence at `errse^C(t, Q)` follows by
   -- `simExtractionErrorROM_le_atFigures`.
   { key := "cfg-sse-rom", label := "thm:e2e",
-    decl := ``GordieHowe.Configuration.Common.weak_online_simulation_extractability_rom,
+    decl := ``GordieHowe.Configuration.SimExtractionROM.weak_online_simulation_extractability_rom,
     instances := [
       ``GordieHowe.MLDSA44.Emulated.ROMParams.weak_online_simulation_extractability_rom] },
   -- Definitions and lemmas of the background, the relation language, the compiler, the proof
@@ -781,10 +782,13 @@ def entries : List Entry := [
     decl := ``GordieHowe.Conv.convMax },
   { key := "mac-realization", label := "def:mac-record",
     decl := ``GordieHowe.RealizedProgram.MacRealization },
+  -- `mac-cross-hosted` and `mac-cross-unhosted`: one statement over the three tails concludes the
+  -- key form's bad event `MacBad` at the key's coordinates; at power keys `MacBad` is the key a
+  -- root of the binding polynomial of the MAC's sides (`MacKeyForm.Bad`).
   { key := "mac-cross-hosted", label := "lem:core-mac",
-    decl := ``GordieHowe.RealizedProgram.crossHolds_or_macBad_of },
+    decl := ``GordieHowe.RealizedProgram.crossHolds_or_macBad },
   { key := "mac-cross-unhosted", label := "lem:core-mac",
-    decl := ``GordieHowe.RealizedProgram.crossHolds_or_macBad_twoTail_of },
+    decl := ``GordieHowe.RealizedProgram.crossHolds_or_macBad },
   { key := "mac-binding-prob", label := "lem:core-mac",
     decl := ``GordieHowe.MAC.probUniform_bindingEvent_le },
   { key := "mac-binding", label := "lem:poly-mac",

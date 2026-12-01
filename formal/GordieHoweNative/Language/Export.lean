@@ -4,6 +4,7 @@
 module
 
 public import Std
+public import GordieHoweNative.Language.ExportRecords
 
 /-!
 # GordieHowe: the compiled definitions of `GordieHowe.Language.Export`
@@ -90,7 +91,7 @@ inductive PackingMode where
   /-- Subfield masks: subfield-valued masks in the prefix rows, checked by the prefix-row subfield
   test. -/
   | subfieldMasks
-  deriving Repr, DecidableEq
+  deriving Repr, DecidableEq, Inhabited
 
 /-- One edge of a domain's packing tree. -/
 structure PackingEdge where
@@ -124,6 +125,8 @@ inductive MaskingKind where
   | listRadius
   | split
   | uniqueDecoding
+  /-- The tableau of the evaluation opening test (`Domain.openingTest`). -/
+  | polynomial
   deriving Repr, DecidableEq
 
 /-- A domain's Ligero tableau. -/
@@ -177,6 +180,18 @@ structure CircuitStats where
   quadTerms : Nat
   deriving Repr, DecidableEq
 
+/-- **A gadget the compiler draws a second time** (compiler/plan_export.h, `strengthened`): the
+gadget's name, the challenges of its first copy, and each of them paired with the challenge of the
+second copy drawn at the same challenge point of the phase. -/
+structure Strengthened where
+  /-- The gadget. -/
+  gadget : String
+  /-- The challenges of its first copy. -/
+  challenges : List String
+  /-- Each challenge of the first copy with the challenge of the second copy. -/
+  redraws : List (String × String)
+  deriving Repr, DecidableEq
+
 /-- A batched relation. -/
 structure Batch where
   /-- The batch name. -/
@@ -199,6 +214,19 @@ structure Batch where
   mergeGroup : Option String := none
   /-- The calls sharing this batch (name, instances), in instance order; empty for one call. -/
   calls : List (String × Nat) := []
+  /-- The claim update is selector-free (`false`: the prefixed claim). -/
+  selectorFree : Bool := false
+  /-- The terminal. -/
+  terminal : BatchTerminal := .products
+  /-- How the zerocheck point is drawn. -/
+  point : BatchPoint := .oneMessage
+  /-- The bit phase's rounds. -/
+  bitPhaseRounds : Nat := 0
+  /-- The reduction's moves in order (empty: the published form's). A batch with no rounds has
+  no round point move. -/
+  transcript : List Move := []
+  /-- The rounds' charges in transcript order (empty: the published form's). -/
+  charges : List RoundCharge := []
   deriving Repr, DecidableEq
 
 /-- An internal Fiat–Shamir point whose stream the C++ extends (`extend_point_budget_for`): a
@@ -272,6 +300,19 @@ structure Domain where
   bitChecks : List BitCheck := []
   /-- The placement of each predicate group (emitted only when nonempty). -/
   placements : List Placement := []
+  /-- The opening test. -/
+  openingTest : OpeningTestKind := .v1
+  /-- The GKR form. -/
+  gkrForm : GkrForm := .twoHand
+  /-- The commitment form. -/
+  commitment : CommitmentForm := .products
+  /-- The per-round target, if the domain has one. -/
+  roundTarget : Option RoundTarget := none
+  /-- The domain's round charges, grouped by kind (empty: the published form's). -/
+  ownRounds : List RoundCharge := []
+  /-- The gadgets of the domain the compiler draws a second time (`Strengthened`; empty: none).
+  The field records the compiler's choice; no check or theorem reads it yet. -/
+  strengthened : List Strengthened := []
   deriving Repr, DecidableEq
 
 /-! ## The range plan -/
@@ -416,7 +457,38 @@ inductive MacTail where
   | bit
   | oneDigit
   | digits
+  /-- The modular tail: per coordinate a cell, a quotient sent as a range message below the
+  modulus `accMax / 2 + 1`, and a late Bit carry, checked over a field of characteristic at least
+  `4 (accMax / 2 + 1) + accMax - 1`. -/
+  | modular
   deriving Repr, DecidableEq
+
+/-- **Whether the plan reader does not refuse a MAC tail form outright**: every form but
+`modular`. Of the others, the lowering condition (`MAC.Lowerable`) accepts only `digits` and
+`oneDigit`. -/
+def MacTail.readable : MacTail → Bool
+  | .modular => false
+  | _ => true
+
+/-- **The key form of a MAC**: the weights are the powers of one key, or independent keys. -/
+inductive _root_.GordieHowe.MacKeyForm where
+  /-- The weights `κ₀^(c+1)` of one key `κ₀`. -/
+  | powers
+  /-- The weights `κ_c`, one independent key per chunk. -/
+  | independent
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The number of key coordinates** of a MAC over `k` chunks: `1` for `powers`, `k` for
+`independent`. -/
+@[expose] def _root_.GordieHowe.MacKeyForm.keySize : MacKeyForm → Nat → Nat
+  | .powers, _ => 1
+  | .independent, k => k
+
+/-- **The numerator of a MAC's binding error** over `k` chunks: the degree `k` of the binding
+polynomial for `powers`, `1` for `independent`. -/
+@[expose] def _root_.GordieHowe.MacKeyForm.numerator : MacKeyForm → Nat → Nat
+  | .powers, k => k
+  | .independent, _ => 1
 
 /-- A MAC equality. -/
 structure MAC where
@@ -430,6 +502,10 @@ structure MAC where
   width : Nat
   /-- The chunks `nch`. -/
   nch : Nat
+  /-- The key form: the powers of one key, or one independent key per chunk. The plan
+  check `RealizedProgram.MacKeysMatch` compares it with the program's realization; no theorem
+  reads it. -/
+  keys : MacKeyForm := .powers
   /-- The basis taps. -/
   taps : List Nat
   /-- `convMax`. -/
@@ -664,7 +740,7 @@ structure Plan where
   ctxLen : Nat := 0
   /-- The protocol hash. -/
   hash : String
-  /-- The opaque-function set of the program's interpretation (`GordieHowe.OpaqueKey.name`):
+  /-- The opaque-function set of the program's interpretation (a `GordieHowe.OpaqueKey`'s name):
   `none` (every opaque value takes no argument), `targetBits`, `falcon` or `mdoc`. The program's
   check compares it with the field table's interpretation (`ProgramData.opaqueSetB`). -/
   opaqueSet : String := "none"
@@ -694,6 +770,10 @@ structure Plan where
   challenges : List Challenge
   /-- The masked late messages, in message order. -/
   messages : List Message
+  /-- The seal. -/
+  sealing : Seal := .none
+  /-- Opened entries are read in the writer's coding only. -/
+  canonicalColumns : Bool := false
   deriving Repr
 
 /-! ## Lookups

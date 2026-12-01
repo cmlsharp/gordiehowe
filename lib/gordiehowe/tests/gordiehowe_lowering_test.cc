@@ -282,6 +282,49 @@ std::vector<uint8_t> draw_bytes(const AElt &x) {
   return b;
 }
 
+// alpha:<D>'s sampler redraws within its stream's bound only: on a stream of
+// zero draws alone (the table point 0) that is exhausted past four elements,
+// it stops at the read that passes the bound and returns a table point,
+// which decides nothing: system.h's challenges() then reports the challenge,
+// the prover refuses and the verifier rejects. It returns no element of its
+// own making.
+TEST(GordieHoweM3, RangeAlphaStopsAtStreamBound) {
+  class BoundedZeros : public RandomEngine, public BoundedStream {
+   public:
+    explicit BoundedZeros(size_t bound) : bound_(bound) {}
+    void bytes(uint8_t *buf, size_t n) override {
+      read += n;
+      for (size_t i = 0; i < n; ++i) buf[i] = 0;
+    }
+    bool stream_exhausted() const override { return read > bound_; }
+    size_t read = 0;
+
+   private:
+    size_t bound_;
+  };
+  RangeSys r;
+  auto c = compile(r.cs);
+  const AF &f = af();
+  const auto &tab = r.A->range_tables().at(0);
+  const auto &sample = r.cs.graph().gens.at(tab.alpha).sample;
+  ASSERT_TRUE(bool(sample));
+  const ValueStore<Sys::Set> none(r.cs.graph().nodes.size());
+  BoundedZeros z(4 * AF::kBytes);
+  const AElt x = std::get<AV>(sample(z, none)).at(0);
+  EXPECT_TRUE(z.stream_exhausted());
+  EXPECT_GT(z.read, 4 * size_t(AF::kBytes));
+  EXPECT_LE(z.read, 5 * size_t(AF::kBytes));
+  EXPECT_EQ(x, f.zero());
+  EXPECT_TRUE(compiler::range_internal::in_range_table(f, x, 2048));
+  // A transcript past its stream budget is such a stream.
+  using Transcript = BasicTranscript<SHA384>;
+  Transcript ts((uint8_t *)"bound", 5, Transcript::Seed{});
+  EXPECT_FALSE(stream_bound_exhausted(ts));
+  ts.set_stream_budget(8);
+  (void)ts.elt(f);
+  EXPECT_TRUE(stream_bound_exhausted(ts));
+}
+
 // alpha:<D> is uniform outside [0, T_max): a stream whose first two draws
 // are table points 5 and 2047 is drawn a third time, the weights are
 // defined, and the proof verifies.

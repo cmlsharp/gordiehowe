@@ -76,7 +76,7 @@ theorem value_range_2estatic_3aA_2e512_kind :
 
 /-- **Value `567`'s kind** (`mac.blind`). -/
 theorem value_mac_2eblind_kind :
-    (Program.program.value 567).kind = .padCopy 570 "polynomialBits" :=
+    (Program.program.value 567).kind = .padCopy 570 .polynomialBits :=
   ShapesCheck.shapesHold.kindPadCopy (k := 9) rfl
 
 /-- **Value `55`'s kind** (`key.a_hat`). -/
@@ -3018,7 +3018,7 @@ theorem predicate_h2c_2esample_2emem_2efresh_body :
 
 /-- **Predicate `272`'s body** (`mac.equal`). -/
 theorem predicate_mac_2eequal_body :
-    ∃ c, (Program.program.predicate 272).body = .cross 1 (.ref 525) 0 (.ref 7) {} c :=
+    (Program.program.predicate 272).body = .cross { dx := 1, x := .ref 525, dy := 0, y := .ref 7, kind := { width := 1 }, real := { macField := 1, key := 2, keys := .powers, tag := 570, hPredicate := none, chunks := 26, width := 256, tail := .hosted { blind := 567, accumulators := [573] } } } :=
   ShapesCheck.shapesHold.crossParts (k := 597) rfl
 
 /-- **Predicate `4`'s body** (`mac.A`). -/

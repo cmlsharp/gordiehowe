@@ -292,7 +292,7 @@ theorem acceptWeightLower_le_acceptWeight {ι : Type*} [Fintype ι] [DecidableEq
 binomial distribution, W. Feller, *An Introduction to Probability Theory and Its Applications*,
 Vol. I, 3rd ed. (1968), Ch. VI, §2, eq. (2.1)): the Poisson-binomial CDF with every success
 probability `x` (`poissonBinomialCdf_indicator_eq`). -/
-noncomputable def binomialCdf (x : ℝ) (N ω : ℕ) : ℝ :=
+def binomialCdf (x : ℝ) (N ω : ℕ) : ℝ :=
   ∑ j ∈ range (ω + 1), (N.choose j : ℝ) * x ^ j * (1 - x) ^ (N - j)
 
 /-- The binomial probabilities sum to `1`. -/

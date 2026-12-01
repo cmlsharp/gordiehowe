@@ -13,10 +13,11 @@ public import GordieHowe.Language.Realizations.Derivation
 The realization step (`GordieHowe.RealizedProgram.realizeLowering_of_derivs`) with valid derivations
 (`DerivationsValid`) in place of the recognized realization shapes: the same
 lowering data (the projection `bindAsg` and the realization events), its soundness from
-`satAt_or_realEvent_of_derivs`, its challenge-use rule from `challengeUseAt_realEvent_of_derivs`
+`satAt_or_realEvent_of_derivs`, its challenge-use rule from `realEvent_congr_of_derivs`
 and its error bound (`eventBound_realizeLowering_of_derivs`) from
-`probUniform_realEvent_le_of_derivs`. The model reads no field-form linearity (`FieldFormModel`):
-the derivations' rules state their own side conditions.
+`probUniform_realEvent_le_of_derivs` at a challenge drawn once and
+`probUniform_realEvent_pair_le_of_derivs` at a doubled challenge. The model reads no field-form
+linearity (`FieldFormModel`): the derivations' rules state their own side conditions.
 -/
 
 namespace GordieHowe.RealizedProgram
@@ -38,7 +39,7 @@ def realizeLowering_of_derivs (hwf : ir.WellFormed) {orng : List (ℕ × ℕ)} {
   proj a := ir.bindAsg a
   event k x a r := ∃ jj : ir.ChalAt k, ir.RealEvent jj.1 (ir.layoutEnv I x (ir.bindAsg a) r)
   challengeUse x a k r r' h :=
-    exists_congr fun jj => challengeUseAt_realEvent_of_derivs hwf hv jj.1 (layoutEnv_eqUpTo h jj)
+    exists_congr fun jj => realEvent_congr_of_derivs hwf hv (layoutEnv_eqThroughPhase h jj)
   sound x a r h := by
     by_cases hok : ir.stmtOk I x = true
     swap
@@ -55,7 +56,8 @@ def realizeLowering_of_derivs (hwf : ir.WellFormed) {orng : List (ℕ × ℕ)} {
 
 open Classical in
 /-- **The error of the realization step from valid derivations**: at phase `k + 1`, the sum over
-the phase's challenges of `realError`. -/
+the phase's challenges of `realError`. A doubled challenge's event reads its two draws, two
+coordinates of the phase's tuple (`card_le_of_card_update₂_le`). -/
 theorem eventBound_realizeLowering_of_derivs (hwf : ir.WellFormed) {orng : List (ℕ × ℕ)}
     {D : Derivations} (hv : ir.DerivationsValid primeNodes (ir.declaredRanges ++ orng) D)
     (hI : I.Registered ir) (hL : I.Lawful ir primeNodes) (hM : I.MacModel ir)
@@ -66,11 +68,28 @@ theorem eventBound_realizeLowering_of_derivs (hwf : ir.WellFormed) {orng : List 
   change Pr[c ← (ir.layout I).Ch k :
     ∃ jj : ir.ChalAt k, ir.RealEvent jj.1 (ir.layoutEnv I x (ir.bindAsg a) (r.setChal k c))] ≤ _
   refine probUniform_exists_le_sum fun jj => ?_
+  rcases hR : ir.redrawOf jj.1 with _ | j'
+  swap
+  · have hok := hv.redraws.each jj.1 jj.1.2 j' hR
+    let jj' : ir.ChalAt k := ⟨⟨j', hok.phaseChal.1⟩, hok.phase.trans jj.2⟩
+    have hne : jj ≠ jj' := fun h => hok.ne (congrArg (fun x : ir.ChalAt k => (x.1 : ℕ)) h)
+    rw [← card_le_iff_probUniform_le]
+    refine card_le_of_card_update₂_le (β := fun jj : ir.ChalAt k => ir.ChalVal I jj.1) hne
+      fun f => ?_
+    have hb := (card_le_iff_probUniform_le _ _ _).2
+      (probUniform_realEvent_pair_le_of_derivs hwf hv hI hR
+        (ir.layoutEnv I x (ir.bindAsg a) (r.setChal k f)))
+    rw [Fintype.card_prod, Nat.cast_mul] at hb
+    refine le_trans (le_of_eq ?_) hb
+    congr 2
+    ext v
+    simp only [Finset.mem_filter, Finset.mem_univ, true_and, layoutEnv_setChal_update]
+    rfl
   rw [← card_le_iff_probUniform_le]
   refine card_le_of_card_update_le (β := fun jj : ir.ChalAt k => ir.ChalVal I jj.1) jj
     fun f => ?_
   have hb := (card_le_iff_probUniform_le _ _ _).2
-    (probUniform_realEvent_le_of_derivs hwf hv hI jj.1
+    (probUniform_realEvent_le_of_derivs hwf hv hI hR
       (ir.layoutEnv I x (ir.bindAsg a) (r.setChal k f)))
   refine le_trans (le_of_eq ?_) hb
   congr 2

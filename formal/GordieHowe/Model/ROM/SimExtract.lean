@@ -30,10 +30,10 @@ independent of the oracle, and at each step a run-time choice of a query or a pr
   game run on `toSEProg` is the interactive game.
 - `QueryBoundedAdversary.tsum_le` averages the deterministic bound over the coins.
 - `GordieHowe.SPBCS.SimExtractionAdversaryROM`: these adversaries in the game of the spBCS
-  compiler, with their trees (`prog`) and the probability that one
-  wins while the straight-line extractor fails (`winsNotExtracts`,
-  `GordieHowe/SPBCS/SimExtractROM.lean`). `GordieHowe.SPBCS.weak_online_simulation_extractability_rom_basic`
-  (`GordieHowe/SPBCS/SimExtractROM.lean`) bounds them for the spBCS compiler, and
+  compiler, with their trees (`prog`); the probability that one wins while the straight-line
+  extractor fails is `GordieHowe.SPBCS.ClaimCheck.winsNotExtractsROM`, which
+  `GordieHowe.SPBCS.ClaimCheck.weak_online_simulation_extractability_rom_basic_of`
+  (`GordieHowe/SPBCS/SimExtractROM.lean`) bounds for a claim check refining the spBCS verifier, and
   `GordieHowe.SPBCS.KnowledgeGuarantees.simExtractabilityROM` states the headline.
 -/
 

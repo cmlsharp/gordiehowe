@@ -503,21 +503,21 @@ theorem tpRaw_inr_inr (k : StepIdx A.slots A.post) (c : Fin (A.budget + 2)) :
   rfl
 
 /-- The projector onto the registers at the shape `s` whose counter has not ended. -/
-noncomputable def _root_.GordieHowe.Quantum.AlgShape.aliveMask (s : AlgShape X Y Req Resp) :
+def _root_.GordieHowe.Quantum.AlgShape.aliveMask (s : AlgShape X Y Req Resp) :
     Matrix (DReg s.CntW s.width X Y Req Resp) (DReg s.CntW s.width X Y Req Resp) ℂ :=
   Matrix.diagonal fun x => if x.workspace.cnt = s.ended then 0 else 1
 
 /-- The projector onto the adversary's registers whose counter has not ended
 (`AlgShape.aliveMask`). -/
-noncomputable abbrev aliveMask : Matrix A.CReg A.CReg ℂ := shA.aliveMask
+abbrev aliveMask : Matrix A.CReg A.CReg ℂ := shA.aliveMask
 
 /-- The projector onto the registers at the shape `s` whose counter has ended. -/
-noncomputable def _root_.GordieHowe.Quantum.AlgShape.endedMask (s : AlgShape X Y Req Resp) :
+def _root_.GordieHowe.Quantum.AlgShape.endedMask (s : AlgShape X Y Req Resp) :
     Matrix (DReg s.CntW s.width X Y Req Resp) (DReg s.CntW s.width X Y Req Resp) ℂ :=
   Matrix.diagonal fun x => if x.workspace.cnt = s.ended then 1 else 0
 
 /-- The projector onto the adversary's registers whose counter has ended (`AlgShape.endedMask`). -/
-noncomputable abbrev endedMask : Matrix A.CReg A.CReg ℂ := shA.endedMask
+abbrev endedMask : Matrix A.CReg A.CReg ℂ := shA.endedMask
 
 /-- The halting operator at the ended counter value at the shape `s`, the one the frozen form
 replaces. -/

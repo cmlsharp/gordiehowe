@@ -73,12 +73,12 @@ struct ArmProfiles<P, FqArm> {
   // block_enc at most 8192, the native NTT's length over F_q), A's F_q
   // coordinates unpacked under UNPACKED_S0.
   static auto a_profile(const E &env, bool unpacked_s0) {
-    auto ap = domain_profile<P>(env.af, env.rsa);
+    auto ap = domain_profile<P>(env.af, env.rsa, P::kFormat.mldsa_native.odd);
     ap.unpacked_s0 = unpacked_s0;
     return ap;
   }
   static auto h_profile(const E &env) {
-    return domain_profile<P>(env.hf, env.rsh);
+    return domain_profile<P>(env.hf, env.rsh, P::kFormat.mldsa_native.hash);
   }
   static CompileProfile compile_profile() {
     return examples::mldsa::compile_profile<P, MLDSA>();
@@ -93,10 +93,11 @@ struct ArmProfiles<P, GoldilocksArm> {
   static auto a_profile(const E &env, bool unpacked_s0) {
     if (unpacked_s0)
       throw std::runtime_error("pq_mdoc: no unpacked A in the Goldilocks arm");
-    return domain_profile<P>(env.af, env.rsa.factory());
+    return domain_profile<P>(env.af, env.rsa.factory(),
+                             P::kFormat.lattice_emulated.odd);
   }
   static auto h_profile(const E &env) {
-    return domain_profile<P>(env.hf, env.rsh);
+    return domain_profile<P>(env.hf, env.rsh, P::kFormat.lattice_emulated.hash);
   }
   static CompileProfile compile_profile() {
     return examples::mldsa::emulated::compile_profile<P, MLDSA>();

@@ -247,6 +247,7 @@ inline const std::vector<std::pair<const char *, bool diagnostics::Options::*>>
                {"profile_generators", &diagnostics::Options::profile_generators},
                {"eval_time", &diagnostics::Options::eval_time},
                {"ligero_layout", &diagnostics::Options::ligero_layout},
+               {"proof_bytes", &diagnostics::Options::proof_bytes},
                {"range_groups", &diagnostics::Options::range_groups},
                {"compile_report", &diagnostics::Options::compile_report},
                {"compile_times", &diagnostics::Options::compile_times},

@@ -37,7 +37,7 @@ namespace GordieHowe.Falcon512.Emulated.ROMParams
 
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP
 open Generated.Falcon512.Emulated.ROMParams.Program (program)
-open Generated.Falcon512.Emulated.ROMParams (interp ready ProofSystems certified sourceErrors)
+open Generated.Falcon512.Emulated.ROMParams (interp ready ProofSystems certified choices)
 open scoped NNReal
 
 /-- **The proof system of `Falcon512.Emulated.ROMParams`**
@@ -46,13 +46,6 @@ system at the certificates' sources, whose circuits enforce their entries and ac
 inputs by the certificates. -/
 abbrev proofSystem : ProofSystems :=
   Generated.Falcon512.Emulated.ROMParams.proofSystem
-
-/-- **`Π_P₀`'s round errors vanish at `γ_end`**: they are `selectEps` at a challenge round, `0` at
-every other round. -/
-theorem sourceError_final :
-    ∀ i, program.rounds.get i.1 = .final → program.roundError interp (selectEps (FH := RealizedProgram.gf128)) i = 0 := by
-  intro i hi
-  simp only [RealizedProgram.roundError, hi]
 
 /-- **The state function of `Π_P₀`'s round-by-round knowledge soundness** (`RealizedProgram.eventState`)
 at the relation, the extractor's projection and the source challenges' event, the frontend's soundness
@@ -66,17 +59,19 @@ abbrev sourceState :=
 theorem source_rbr_knowledge_soundness :
     RBRKnowledgeSound rel (program.sourceVerifier interp) extractor
       sourceState
-      (program.roundError interp (selectEps (FH := RealizedProgram.gf128))) :=
+      (program.roundError interp (selectEps (program := program) (FH := RealizedProgram.gf128))) :=
   rbr_of_views falconHashView algebraSound
 
-/-- **The source challenges' errors are within their fractions** (`sourceErrors`). -/
+/-- **The source challenges' errors are within their fractions** (`FigureChoices.src`). -/
 theorem sampleEps_le (j : ℕ) (_ : program.IsSourceChal j) :
-    (selectEps (FH := RealizedProgram.gf128)) j ≤ ((sourceErrors j).1 : ℝ≥0) / (sourceErrors j).2 := by
+    (selectEps (program := program) (FH := RealizedProgram.gf128)) j ≤
+      ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
   unfold selectEps
-  simp only [sourceErrors]
-  split_ifs
-  · show (717 : ℝ≥0) / 2 ^ 128 ≤ _
-    norm_num
+  split_ifs with h0
+  · subst h0
+    show (717 : ℝ≥0) / 2 ^ 128 ≤ _
+    norm_num [FigureChoices.src, choices, List.getD_cons_zero, List.getD_cons_succ,
+      Generated.Falcon512.Emulated.ROMParams.Names.selectDelta_val]
   · exact zero_le'
 
 /-- **The source program's soundness of `Falcon512.Emulated.ROMParams`** (`Configuration.SourceFront`): the frontend's
@@ -86,13 +81,12 @@ noncomputable def source : Configuration.SourceFront certified VarWitness
     sourceState where
   rel := rel
   proj := proj
-  eps := (selectEps (FH := RealizedProgram.gf128))
-  sound := source_rbr_knowledge_soundness
-  final := sourceError_final
-  eps_le := sampleEps_le
+  eps := (selectEps (program := program) (FH := RealizedProgram.gf128))
+  sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp _)
+  eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl sampleEps_le
   oneNodes := oneNodes (FH := RealizedProgram.gf128) (FA := RealizedProgram.gold2)
 
 instantiate_config GordieHowe.Falcon512.Emulated.ROMParams
-  from [GordieHowe.Configuration.CertifiedSource] certified source at proofSystem
+  from [GordieHowe.Configuration.CertifiedSource] (cp := certified) (src := source) at proofSystem
 
 end GordieHowe.Falcon512.Emulated.ROMParams

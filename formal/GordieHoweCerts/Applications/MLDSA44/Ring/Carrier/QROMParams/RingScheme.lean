@@ -5,7 +5,9 @@ module
 
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.QROMParams
 public import GordieHowe.Applications.MLDSA44.Ring.RingBase
-public import GordieHowe.Applications.Ring.MLDSARing
+public import GordieHowe.Applications.Ring.Instance.MLDSAScheme
+public import GordieHowe.Applications.Ring.MLDSALoopBound
+public import GordieHowe.Applications.Ring.BaseSignerFacts
 public import GordieHowe.Applications.MLDSA.Regularity.WeightTail44
 
 @[expose] public section
@@ -14,13 +16,14 @@ public import GordieHowe.Applications.MLDSA.Regularity.WeightTail44
 # GordieHowe: the ML-DSA-44 ring signature of `MLDSA44.Ring.Carrier.QROMParams`
 
 The ring signature `ofBase (mldsaBaseSigner mldsa44 P maxAttempts bmsg) PS adm` (BKM06
-Definition 1, `GordieHowe/Applications/Ring/MLDSARing.lean`) at the FIPS 204 signer
+Definition 1, `GordieHowe/Applications/Ring/Instance/MLDSAScheme.lean`) at the FIPS 204 signer
 `P = prims (Spec.expandS mldsa44) (Spec.expandMask mldsa44)` (`fipsPrims`, which is
 `concretePrimitivesFIPS mldsa44` by `GordieHowe.MLDSA44.Ring.prims_fips`), whose proof system `PS`
 is the compiled program of `GordieHoweCerts/Applications/MLDSA44/Ring/Carrier/QROMParams.lean` read at the
 ring statements of the base signer (`GordieHowe.MLDSA44.Ring.ringVerifies` at `schemeVerifies`),
-and its completeness and anonymity headlines, each an instance of a generic theorem of
-`GordieHowe/Applications/Ring/MLDSARing.lean`. The unforgeability headlines are in
+and its completeness and anonymity headlines, each an instance of a generic ring theorem over a
+non-interactive argument at the spBCS argument of the configuration's transcript
+(`GordieHowe/Applications/Ring/Instance/SPBCSTranscript.lean`). The unforgeability headlines are in
 `GordieHoweCerts/Applications/MLDSA44/Ring/Carrier/QROMParams/RingForger.lean`.
 
 The IOP `ringIop msgLen`, its transcript `ringTranscript msgLen` and the honest strategy
@@ -132,7 +135,7 @@ instance (maxAttempts : ℕ) (bmsg : KeyRing FipsKey 64 → RMsg → _root_.MLDS
 
 /-- **The ring statements of the base signer verify its signatures** on the supported rings
 `adm` (`GordieHowe.MLDSA44.Ring.ringVerifies` at `schemeVerifies msgLen`). -/
-noncomputable abbrev ringStmtVerifies (maxAttempts : ℕ)
+abbrev ringStmtVerifies (maxAttempts : ℕ)
     (bmsg : KeyRing FipsKey 64 → RMsg → _root_.MLDSA.Bytes msgLen) :=
   MLDSA44.Ring.ringVerifies (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
     (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)
@@ -173,7 +176,7 @@ noncomputable abbrev bindingScheme (maxAttempts : ℕ) :=
 /-- **The setting of `convertedScheme`**: the configuration's setting with merges
 (`ProofSystemTranscript.setting`) at the converted base messages' length `2 + 32` and `48`-byte
 Fiat–Shamir salts. -/
-noncomputable abbrev convertedSetting :=
+abbrev convertedSetting :=
   (ringTranscript (2 + 32) C).setting 48 (ringMergeBounds C msgLen_le)
 
 /-- **The non-interactive proofs of `convertedSetting`** (`SPBCS.NIProof` of its model, at the
@@ -191,7 +194,7 @@ abbrev convertedPreimages : (convertedSetting C).model.Preimages :=
 
 /-- **The setting of `bindingScheme`**: the configuration's setting with merges at the ring-binding
 base messages' length `2 + ringMsgLen` and `48`-byte Fiat–Shamir salts. -/
-noncomputable abbrev bindingSetting :=
+abbrev bindingSetting :=
   (ringTranscript (2 + ringMsgLen) C).setting 48 (ringMergeBounds C bindingLen_le)
 
 /-! ## The base signer's facts -/
@@ -208,12 +211,13 @@ theorem baseSigner_correctWithin (maxAttempts : ℕ)
 /-! ## The headlines -/
 
 /-- **Completeness of the converted ML-DSA-44 ring signature, averaged over honest rings**
-(`mldsaScheme.completeWithin`): at every number of attempts, `convertedScheme` refuses with
-probability at most the per-message refusal term `mldsaRefuseMsg` at `convertedMsg`
-(`refuseWithin_mldsaRefuseMsg`, left symbolic) and is rejected with probability at most spBCS's
-completeness error `ringCompletenessError` at the honest prover's completeness error `0` and `0`
-oracle queries of the base signer: the base signer has correctness error `0`
-(`baseSigner_correctWithin`) and the honest prover none (`ringHonest_errorBound`). -/
+(`completeWithin_ofBase` at `refuseWithin_mldsaRefuseMsg` and the completeness of the argument read
+at ring statements): at every number of attempts, `convertedScheme` refuses with probability at most
+the per-message refusal term `mldsaRefuseMsg` at `convertedMsg` (`refuseWithin_mldsaRefuseMsg`, left
+symbolic) and is rejected with probability at most spBCS's completeness error
+`ringCompletenessError` at the honest prover's completeness error `0` and `0` oracle queries of the
+base signer: the base signer has correctness error `0` (`baseSigner_correctWithin`) and the honest
+prover none (`ringHonest_errorBound`). -/
 @[headline]
 theorem convertedScheme.completeWithin (maxAttempts : ℕ) :
     (convertedScheme proofSystem maxAttempts).CompleteWithin
@@ -221,21 +225,26 @@ theorem convertedScheme.completeWithin (maxAttempts : ℕ) :
         (convertedMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
           (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
       ((convertedSetting proofSystem).model.ringCompletenessError 0 0) := by
-  have h := mldsaScheme.completeWithin _ _ _ (ringHonest (2 + 32) proofSystem)
-    (ringMergeBounds proofSystem msgLen_le) (ringProofFormat proofSystem msgLen_le)
-    (ringStmtVerifies (2 + 32) proofSystem maxAttempts
-      (convertedMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
-        (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
-    (ringHonest_errorBound _ proofSystem) (baseSigner_correctWithin _ proofSystem maxAttempts _)
+  have h : (convertedScheme proofSystem maxAttempts).CompleteWithin _ _ :=
+    completeWithin_ofBase _ _ _ (refuseWithin_mldsaRefuseMsg _ _ _ _ _)
+      (baseSigner_correctWithin _ proofSystem maxAttempts _)
+      (NARG.QROM.Argument.CompleteFor.comap _ _
+        (ringStmtVerifies (2 + 32) proofSystem maxAttempts
+          (convertedMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
+            (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
+        ((ringTranscript (2 + 32) proofSystem).completeFor_toArgument
+          (ringProofFormat proofSystem msgLen_le) (ringHonest (2 + 32) proofSystem)
+          (ringHonest_errorBound _ proofSystem) _))
   rwa [zero_add, ENNReal.coe_zero] at h
 
 /-- **Completeness of the ring-binding ML-DSA-44 ring signature, averaged over honest rings**
-(`mldsaScheme.completeWithin`): at every number of attempts, `bindingScheme` refuses with
-probability at most the per-message refusal term `mldsaRefuseMsg` at `bindingMsg`
-(`refuseWithin_mldsaRefuseMsg`, left symbolic) and is rejected with probability at most spBCS's
-completeness error `ringCompletenessError` at the honest prover's completeness error `0` and `0`
-oracle queries of the base signer: the base signer has correctness error `0`
-(`baseSigner_correctWithin`) and the honest prover none (`ringHonest_errorBound`). -/
+(`completeWithin_ofBase` at `refuseWithin_mldsaRefuseMsg` and the completeness of the argument read
+at ring statements): at every number of attempts, `bindingScheme` refuses with probability at most
+the per-message refusal term `mldsaRefuseMsg` at `bindingMsg` (`refuseWithin_mldsaRefuseMsg`, left
+symbolic) and is rejected with probability at most spBCS's completeness error
+`ringCompletenessError` at the honest prover's completeness error `0` and `0` oracle queries of the
+base signer: the base signer has correctness error `0` (`baseSigner_correctWithin`) and the honest
+prover none (`ringHonest_errorBound`). -/
 @[headline]
 theorem bindingScheme.completeWithin (maxAttempts : ℕ) :
     (bindingScheme proofSystem maxAttempts).CompleteWithin
@@ -243,16 +252,20 @@ theorem bindingScheme.completeWithin (maxAttempts : ℕ) :
         (bindingMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
           (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
       ((bindingSetting proofSystem).model.ringCompletenessError 0 0) := by
-  have h := mldsaScheme.completeWithin _ _ _ (ringHonest (2 + ringMsgLen) proofSystem)
-    (ringMergeBounds proofSystem bindingLen_le) (ringProofFormat proofSystem bindingLen_le)
-    (ringStmtVerifies (2 + ringMsgLen) proofSystem maxAttempts
-      (bindingMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
-        (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
-    (ringHonest_errorBound _ proofSystem) (baseSigner_correctWithin _ proofSystem maxAttempts _)
+  have h : (bindingScheme proofSystem maxAttempts).CompleteWithin _ _ :=
+    completeWithin_ofBase _ _ _ (refuseWithin_mldsaRefuseMsg _ _ _ _ _)
+      (baseSigner_correctWithin _ proofSystem maxAttempts _)
+      (NARG.QROM.Argument.CompleteFor.comap _ _
+        (ringStmtVerifies (2 + ringMsgLen) proofSystem maxAttempts
+          (bindingMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
+            (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
+        ((ringTranscript (2 + ringMsgLen) proofSystem).completeFor_toArgument
+          (ringProofFormat proofSystem bindingLen_le) (ringHonest (2 + ringMsgLen) proofSystem)
+          (ringHonest_errorBound _ proofSystem) _))
   rwa [zero_add, ENNReal.coe_zero] at h
 
-/-- **Completeness per key of the converted ML-DSA-44 ring signature**
-(`mldsaScheme.completeAtWithin`): at every number of attempts, every key and every supported ring
+/-- **Completeness per key of the converted ML-DSA-44 ring signature** (`completeAtWithin_ofBase` at
+`BaseSigner.refuseAtWithin_one`): at every number of attempts, every key and every supported ring
 holding it, `convertedScheme` refuses with probability at most `1` (`BaseSigner.refuseAtWithin_one`)
 and is rejected with probability at most the base signer's correctness error `0` plus the honest
 prover's completeness error `0`, spBCS's overrun and key-collision terms and `0 / 2^(8 · 48)`. -/
@@ -261,27 +274,45 @@ theorem convertedScheme.completeAtWithin (maxAttempts : ℕ) :
       (0 + (((0 : ℝ≥0) : ℝ≥0∞) +
         (convertedSetting C).model.overrun +
         SPBCS.keyCollision ((ringIop (2 + 32) C).term.size (ringIop (2 + 32) C).rounds)
-          (ringTranscript (2 + 32) C).k + ((0 + 0 : ℕ) : ℝ≥0∞) / 2 ^ (8 * 48))) :=
-  mldsaScheme.completeAtWithin _ _ _ _ _ _ _ (ringHonest_errorBound _ C)
-    (BaseSigner.refuseAtWithin_one _ _) (baseSigner_correctWithin _ C _ _)
+          (ringTranscript (2 + 32) C).k + ((0 + 0 : ℕ) : ℝ≥0∞) / 2 ^ (8 * 48))) := by
+  have h : (convertedScheme C maxAttempts).CompleteAtWithin 1 _ :=
+    completeAtWithin_ofBase _ _ _ (BaseSigner.refuseAtWithin_one _ _)
+      (baseSigner_correctWithin _ C _ _)
+      (NARG.QROM.Argument.CompleteFor.comap _ _
+        (ringStmtVerifies (2 + 32) C maxAttempts
+          (convertedMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
+            (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
+        ((ringTranscript (2 + 32) C).completeFor_toArgument (ringProofFormat C msgLen_le)
+          (ringHonest (2 + 32) C) (ringHonest_errorBound _ C) _))
+  exact h
 
-/-- **Completeness per key of the ring-binding ML-DSA-44 ring signature**
-(`mldsaScheme.completeAtWithin`): as `convertedScheme.completeAtWithin`, for `bindingScheme`. -/
+/-- **Completeness per key of the ring-binding ML-DSA-44 ring signature** (`completeAtWithin_ofBase`
+at `BaseSigner.refuseAtWithin_one`): as `convertedScheme.completeAtWithin`, for `bindingScheme`. -/
 theorem bindingScheme.completeAtWithin (maxAttempts : ℕ) :
     (bindingScheme C maxAttempts).CompleteAtWithin 1
       (0 + (((0 : ℝ≥0) : ℝ≥0∞) +
         (bindingSetting C).model.overrun +
         SPBCS.keyCollision ((ringIop (2 + ringMsgLen) C).term.size (ringIop (2 + ringMsgLen) C).rounds)
-          (ringTranscript (2 + ringMsgLen) C).k + ((0 + 0 : ℕ) : ℝ≥0∞) / 2 ^ (8 * 48))) :=
-  mldsaScheme.completeAtWithin _ _ _ _ _ _ _ (ringHonest_errorBound _ C)
-    (BaseSigner.refuseAtWithin_one _ _) (baseSigner_correctWithin _ C _ _)
+          (ringTranscript (2 + ringMsgLen) C).k + ((0 + 0 : ℕ) : ℝ≥0∞) / 2 ^ (8 * 48))) := by
+  have h : (bindingScheme C maxAttempts).CompleteAtWithin 1 _ :=
+    completeAtWithin_ofBase _ _ _ (BaseSigner.refuseAtWithin_one _ _)
+      (baseSigner_correctWithin _ C _ _)
+      (NARG.QROM.Argument.CompleteFor.comap _ _
+        (ringStmtVerifies (2 + ringMsgLen) C maxAttempts
+          (bindingMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
+            (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
+        ((ringTranscript (2 + ringMsgLen) C).completeFor_toArgument
+          (ringProofFormat C bindingLen_le)
+          (ringHonest (2 + ringMsgLen) C) (ringHonest_errorBound _ C) _))
+  exact h
 
 /-- **Anonymity against full key exposure (BKM06 Definition 4, `Q` adaptive challenges) of the
-converted ML-DSA-44 ring signature** (`mldsaScheme.anonAdvantage_le`): at every number of
-attempts, every anonymity adversary (any oracle view, at most `t` queries) has advantage at most
-`Q · wiError 0 (Q · |AnonRequest|) + Q · n · mldsaRefuseAvg` (the honest prover has no
-completeness error, the base signer has correctness error `0` and refuses with probability at most
-the worst-message refusal term `mldsaRefuseAvg` averaged over the keys,
+converted ML-DSA-44 ring signature** (`anonAdvantage_ofBase_le_of_pubOfCoins_avg` at
+`refuseAvgWithin_toNNReal_mldsaRefuseAvg` and the witness indistinguishability of the argument): at
+every number of attempts, every anonymity adversary (any oracle view, at most `t` queries) has
+advantage at most `Q · wiError 0 (Q · |AnonRequest|) + Q · n · mldsaRefuseAvg` (the honest prover
+has no completeness error, the base signer has correctness error `0` and refuses with probability at
+most the worst-message refusal term `mldsaRefuseAvg` averaged over the keys,
 `refuseAvgWithin_mldsaRefuseAvg`, left symbolic). -/
 @[headline]
 theorem convertedScheme.anonAdvantage_le (maxAttempts : ℕ) {n : ℕ}
@@ -291,13 +322,23 @@ theorem convertedScheme.anonAdvantage_le (maxAttempts : ℕ) {n : ℕ}
       Q * (convertedSetting proofSystem).model.wiError 0
           (Q * Fintype.card (AnonRequest (convertedScheme proofSystem maxAttempts) n)) +
         Q * n * (mldsaRefuseAvg _root_.MLDSA.mldsa44 fipsPrims maxAttempts).toReal :=
-  (mldsaScheme.anonAdvantage_le _ _ _ _ _ _ _ (ringHonest_errorBound _ proofSystem) (εc := 0)
-    (by simpa using baseSigner_correctWithin _ proofSystem maxAttempts _) A Q).trans_eq
-    (by simp only [NNReal.coe_zero, mul_zero, add_zero])
+  (anonAdvantage_ofBase_le_of_pubOfCoins_avg (mldsaBaseSigner_oracleFree _ _ _ _)
+    (NARG.QROM.Argument.pubWI_ringProofSystem _ _
+      (ringStmtVerifies (2 + 32) proofSystem maxAttempts
+        (convertedMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
+          (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
+      ((ringTranscript (2 + 32) proofSystem).witnessIndistinguishable_toArgument
+        (ringProofFormat proofSystem msgLen_le) (ringHonest (2 + 32) proofSystem)
+        (ringHonest_errorBound _ proofSystem) _) (SPBCS.wiError_nonneg 0))
+    (RingScheme.validChallengeBound_le_card _ _) (BaseSigner.pubOfCoins_unique _) (εc := 0)
+    (by simpa using baseSigner_correctWithin _ proofSystem maxAttempts _)
+    (refuseAvgWithin_toNNReal_mldsaRefuseAvg _ _ _ _ _) A Q).trans_eq
+    (by simp only [NNReal.coe_zero, mul_zero, add_zero, ENNReal.coe_toNNReal_eq_toReal])
 
 /-- **Anonymity against full key exposure (BKM06 Definition 4, `Q` adaptive challenges) of the
-ring-binding ML-DSA-44 ring signature** (`mldsaScheme.anonAdvantage_le`): the bound of
-`convertedScheme.anonAdvantage_le` for `bindingScheme`. -/
+ring-binding ML-DSA-44 ring signature** (`anonAdvantage_ofBase_le_of_pubOfCoins_avg` at
+`refuseAvgWithin_toNNReal_mldsaRefuseAvg` and the witness indistinguishability of the argument): the
+bound of `convertedScheme.anonAdvantage_le` for `bindingScheme`. -/
 @[headline]
 theorem bindingScheme.anonAdvantage_le (maxAttempts : ℕ) {n : ℕ}
     {Vw : OracleView _ _} {t : ℕ}
@@ -306,8 +347,17 @@ theorem bindingScheme.anonAdvantage_le (maxAttempts : ℕ) {n : ℕ}
       Q * (bindingSetting proofSystem).model.wiError 0
           (Q * Fintype.card (AnonRequest (bindingScheme proofSystem maxAttempts) n)) +
         Q * n * (mldsaRefuseAvg _root_.MLDSA.mldsa44 fipsPrims maxAttempts).toReal :=
-  (mldsaScheme.anonAdvantage_le _ _ _ _ _ _ _ (ringHonest_errorBound _ proofSystem) (εc := 0)
-    (by simpa using baseSigner_correctWithin _ proofSystem maxAttempts _) A Q).trans_eq
-    (by simp only [NNReal.coe_zero, mul_zero, add_zero])
+  (anonAdvantage_ofBase_le_of_pubOfCoins_avg (mldsaBaseSigner_oracleFree _ _ _ _)
+    (NARG.QROM.Argument.pubWI_ringProofSystem _ _
+      (ringStmtVerifies (2 + ringMsgLen) proofSystem maxAttempts
+        (bindingMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
+          (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
+      ((ringTranscript (2 + ringMsgLen) proofSystem).witnessIndistinguishable_toArgument
+        (ringProofFormat proofSystem bindingLen_le) (ringHonest (2 + ringMsgLen) proofSystem)
+        (ringHonest_errorBound _ proofSystem) _) (SPBCS.wiError_nonneg 0))
+    (RingScheme.validChallengeBound_le_card _ _) (BaseSigner.pubOfCoins_unique _) (εc := 0)
+    (by simpa using baseSigner_correctWithin _ proofSystem maxAttempts _)
+    (refuseAvgWithin_toNNReal_mldsaRefuseAvg _ _ _ _ _) A Q).trans_eq
+    (by simp only [NNReal.coe_zero, mul_zero, add_zero, ENNReal.coe_toNNReal_eq_toReal])
 
 end GordieHowe.MLDSA44.Ring.Carrier.QROMParams

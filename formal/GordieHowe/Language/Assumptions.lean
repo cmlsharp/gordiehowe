@@ -5,6 +5,7 @@ module
 
 public import GordieHowe.Language.Realizations.Realized
 public import GordieHowe.ProofSystem.GKR.SourceCircuit
+public import GordieHowe.ProofSystem.GKR.SingleHand.Layer
 public import GordieHoweNative.Language.Assumptions
 
 @[expose] public section
@@ -151,16 +152,18 @@ for a range, `Range.rangeArgument` on the group's needles and histograms (`Reali
 identity with its denominators cleared (`Range.committedArgument`, the C++
 `assert_log_derivative_committed`, `lib/gordiehowe/compiler/log_derivative.h`), every value read in
 `α`'s field; the same identity as `RealizedProgram.LogupHolds` at an environment's reader
-(`logupHoldsAt_reader_iff`). True when no value holds the challenge. -/
-def LogupHoldsAt (rd : ir.Valuation I) (t g : ℕ) : Prop :=
-  match ir.chalNode (ir.alphaOf t) with
+(`logupHoldsAt_reader_iff`). Copy `redraw` of the identity reads the value holding the challenge
+of that copy (`copyChal`: `α` for `none`, the second draw `j` for `some j`). True when no value
+holds the challenge. -/
+def LogupHoldsAt (rd : ir.Valuation I) (t g : ℕ) (redraw : Option ℕ) : Prop :=
+  match ir.chalNode (ir.copyChal t redraw) with
   | some v => ir.logupAt rd t g (castElt (rd v 0)) = true
   | none => True
 
 /-- **The value holding a challenge reads the challenge.** -/
 theorem reader_chalNode (e : ir.Env I) {j v : ℕ} (hv : ir.chalNode j = some v)
-    (hf : ir.valueField v = ir.chalField j) : (castElt (ir.reader e v 0) : (I (ir.chalField j)).K) =
-      e.chal j 0 := by
+    (hf : ir.valueField v = ir.chalField j) {i : ℕ} :
+    (castElt (ir.reader e v i) : (I (ir.chalField j)).K) = e.chal j i := by
   have hp := List.find?_some hv
   have hk : (ir.value v).kind = .challenge j := by
     revert hp
@@ -172,20 +175,34 @@ theorem reader_chalNode (e : ir.Env I) {j v : ℕ} (hv : ir.chalNode j = some v)
 challenge's field holds the table's challenge. -/
 theorem logupHoldsAt_reader_iff (e : ir.Env I) {t g v : ℕ} (hv : ir.chalNode (ir.alphaOf t) = some v)
     (hf : ir.valueField v = ir.chalField (ir.alphaOf t)) :
-    ir.LogupHoldsAt (ir.reader e) t g ↔ ir.LogupHolds e t g := by
-  simp only [LogupHoldsAt, hv, LogupHolds, reader_chalNode (ir := ir) e hv hf]
+    ir.LogupHoldsAt (ir.reader e) t g none ↔ ir.LogupHolds e t g none := by
+  simp only [LogupHoldsAt, copyChal, Option.getD_none, hv, LogupHolds,
+    reader_chalNode (ir := ir) e hv hf]
+
+/-- **The second copy of the LogUp identity at an environment's reader is
+`RealizedProgram.LogupHolds` at the redraw**, when a value of the redraw's field holds the redraw
+`j`. -/
+theorem logupHoldsAt_reader_iff_redraw (e : ir.Env I) {t g j v : ℕ} (hv : ir.chalNode j = some v)
+    (hf : ir.valueField v = ir.chalField j) :
+    ir.LogupHoldsAt (ir.reader e) t g (some j) ↔ ir.LogupHolds e t g (some j) := by
+  have hc : ∀ {a b c : ℕ} (h : a = b) (x : (I a).K),
+      (castElt (castElt x : (I b).K) : (I c).K) = castElt x := by
+    intro a b c h x; subst h; simp
+  simp only [LogupHoldsAt, copyChal, Option.getD_some, hv, LogupHolds,
+    ← reader_chalNode (ir := ir) e hv hf, hc hf]
 
 /-- **The H half of cross-field `equal` `p` stated by the compiler's own circuit** at `rd`
-(`RealCircuit.macH`, no `<mac>.H` predicate): `MacHHoldsAt` with the key read from the value
-holding it (`chalNode`); false when no value holds the key; true when the H half is a predicate
-(an ordinary `equal`) or `p` is no cross-field `equal`. -/
+(`RealCircuit.macH`, `MacRealization.ownH`): `MacHHoldsAt` at the key vector of the key form
+read from the value holding the key (`chalNode`); false when no value holds the key; true when the
+compiler does not state the H half by its own circuit or `p` is no cross-field `equal`. -/
 def MacHHolds (rd : ir.Valuation I) (p : ℕ) : Prop :=
   match (ir.predicate p).body with
-  | .cross dx x _ _ _ real =>
-    match real.hPredicate, ir.chalNode real.key with
-    | none, some v => ir.MacHHoldsAt rd dx x real (castElt (rd v 0))
-    | none, none => False
-    | some _, _ => True
+  | .cross c =>
+    match c.real.ownH, ir.chalNode c.real.key with
+    | true, some v =>
+      ir.MacHHoldsAt rd c (c.real.keys.keyVec c.real.chunks fun i => castElt (rd v i))
+    | true, none => False
+    | false, _ => True
   | _ => True
 
 /-- **A realization circuit holds** at `rd`: a LogUp identity (`LogupHoldsAt`), the H half of a
@@ -193,7 +210,7 @@ cross-field `equal` (`MacHHolds`). A circuit named only by its C++ name (`RealCi
 modeled (`RealCircuit.unmodeled`) is given no meaning;
 this is the one function that reads them. -/
 def RealHolds (rd : ir.Valuation I) : RealCircuit → Prop
-  | .logup t g => ir.LogupHoldsAt rd t g
+  | .logup t g r => ir.LogupHoldsAt rd t g r
   | .macH p => ir.MacHHolds rd p
   | .named _ => True
   | .unmodeled _ => True
@@ -235,11 +252,12 @@ def CircuitHolds (c : ℕ) (rd : ir.Valuation I) : Prop :=
 /-! ## The public input -/
 
 /-- **A realization input's coordinate `j`** at the run `r`, in circuit `c`'s field: the weight
-`1/(α − j)` of table `t`, `α` the run's challenge of `t` (`0` for an input named only by its C++
-name or read only by an unmodeled circuit). -/
+`1/(α − j)` of table `t`, `α` the run's challenge of the copy (`copyChal`: the table's challenge, or
+the challenge of its second draw) (`0` for an input named only by its C++ name or read only by an
+unmodeled circuit). -/
 def realPubValue (c : ℕ) (r : (ir.layout I).Run) : RealPub → ℕ → (I (ir.circField c)).K
-  | .weights t, j =>
-    (castElt (ir.chalRead I r.chal (ir.table t).alpha 0) - (j : (I (ir.circField c)).K))⁻¹
+  | .weights t w, j =>
+    (castElt (ir.chalRead I r.chal (ir.copyChal t w) 0) - (j : (I (ir.circField c)).K))⁻¹
   | .named _, _ => 0
   | .unmodeled _, _ => 0
 
@@ -334,9 +352,11 @@ statement `x` and run `r`, every input vector `v` whose public inputs are the ve
 decoded words' bits) and that satisfies the source circuit gives the meaning of every entry of `c`
 (`CircuitHolds`) at the valuation decoded from `v` (`inputValuation`); and every source has the
 circuit's shape (`circuitWidth`, the circuit's layers): its output and every layer's inputs have at
-most `2^circuitWidth` wires. The vector is otherwise arbitrary: no Boolean or subfield restriction
-on the private inputs, and no condition on the source circuit beyond its shape (any number of
-assertions per gate, any output dimension within the width). -/
+most `2^circuitWidth` wires; and every circuit of a domain declared single-hand has one assertion
+term per gate (`uniqueSingleHand`), which bounds the single-hand GKR's weights points. The vector is
+otherwise arbitrary: no Boolean or subfield restriction on the private inputs, and no condition on
+the source circuit beyond its shape and, at a single-hand domain, one assertion term per gate (any
+number of assertions per gate at a two-hand domain, any output dimension within the width). -/
 structure CircuitsEnforce (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) : Prop where
   /-- The circuits enforce their entries. -/
   enforce : ∀ (c : Fin ir.circuits.length) (x : ir.Valuation I) (r : (ir.layout I).Run)
@@ -346,6 +366,12 @@ structure CircuitsEnforce (src : ∀ c : Fin ir.circuits.length, ir.CircuitSourc
     (src c).S.Satisfied v → ir.CircuitHolds I c (ir.inputValuation I c x r v)
   /-- The sources have the circuits' shapes. -/
   shape : ∀ c, (src c).S.ShapeAtMost (ir.circuitWidth c) (ir.circuit c).layers
+  /-- **One assertion term per gate at the single-hand form**: the source of every circuit of a
+  domain declared single-hand has one assertion term per gate (as `CircuitsAccept.uniqueSingleHand`;
+  vacuous at two-hand domains). -/
+  uniqueSingleHand : ∀ (c : Fin ir.circuits.length) (x : DomainDecl),
+    ir.domains[(ir.circuit c).domain]? = some x → x.gkr = .singleHand →
+    GKR.SingleHand.AllUniqueAssertions (src c).S.circuit
 
 /-- **Two committed assignments agree off the late values' coordinates**: their pads agree at every
 coordinate that is not a coordinate of a late value. -/
@@ -358,13 +384,20 @@ GKR circuits in `sec:formal-assumptions`): at every committed assignment `a` who
 the late values' coordinates (`PadsAgreeOff` with the zero assignment), wherever every entry of
 circuit `c` holds at the reader of the layout's environment at the realized assignment
 (`bindAsg`), the source accepts the honest input vector (`circuitInput`). The honest prover's
-assignment, read from its cells, meets the premise: a pad cell is a coordinate of a late value. -/
+assignment, read from its cells, meets the premise: a pad cell is a coordinate of a late value.
+Every circuit of a domain declared single-hand has one assertion term per gate
+(`uniqueSingleHand`), which the single-hand GKR's completeness needs. -/
 structure CircuitsAccept (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) : Prop where
   /-- The circuits accept honest inputs. -/
   accept : ∀ (c : Fin ir.circuits.length) (x : ir.Valuation I) (r : (ir.layout I).Run)
     (a : ir.Assignment I), ir.PadsAgreeOff I ⟨0, 0⟩ a →
     ir.CircuitHolds I c (ir.reader (ir.layoutEnv I x (ir.bindAsg a) r)) →
     (src c).S.Satisfied (ir.circuitInput I c x r a)
+  /-- **The single-hand GKR's completeness precondition**: the source of every circuit of a
+  domain declared single-hand has one assertion term per gate. -/
+  uniqueSingleHand : ∀ (c : Fin ir.circuits.length) (x : DomainDecl),
+    ir.domains[(ir.circuit c).domain]? = some x → x.gkr = .singleHand →
+    GKR.SingleHand.AllUniqueAssertions (src c).S.circuit
 
 /-! ## Public values do not read the committed assignment -/
 

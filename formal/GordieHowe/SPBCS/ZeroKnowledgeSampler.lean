@@ -71,29 +71,28 @@ theorem everlastingZeroKnowledge_of_sampler {E : (j : ι) → (M.comp j).Encoder
   have hQ : (0 : ℝ) ≤ Q := Nat.cast_nonneg _
   nlinarith [mul_le_mul_of_nonneg_left hE hQ]
 
-variable (M) in
 open Classical in
-/-- **Zero knowledge of the spBCS compiler at witnesses drawn by a sampler, against
-query-bounded adversaries** (the statement form; `NARG.QROM.EverlastingZeroKnowledge` at every
-finite statement and proof query types): the prover `niProver` at `drawProver honest D.draw`,
-which answers a proof query `u` at the witness `D.draw u r` for fresh coins `r`, against the
-simulator `niSimulator`, both with proofs in the format `B` of the format bounds `hb`, on the proof
-queries of `relU`, with error `ε`. -/
-def ZeroKnowledgeOfSampler {E : (j : ι) → (M.comp j).Encoder}
-    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs)
-    {B : ℕ} (hb : M.FormatBounds Qs B B) {Wit R U : Type} [Fintype R] [Nonempty R]
-    (honest : Wit → R → CausalProver P t X) {Pub : Type} (pub : X → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) (D : WitnessSampler U Wit)
+/-- **Everlasting zero knowledge at every finite type of statements and proof queries**
+(`NARG.QROM.EverlastingZeroKnowledge` of the prover program `Pv`, with uniform coins, against the
+simulator program `Sm`, both read through maps `fx`, `fw` from finite types, on the proof queries
+of `relU`, with error `ε`). At drawn witnesses (`zeroKnowledgeOfSampler`), `Pv` is `niProver` at
+`drawProver honest D.draw`, which answers a proof query `u` at the witness `D.draw u r` for fresh
+coins `r`, and `Sm` is `niSimulator`. -/
+def EverlastingZeroKnowledgeOfFinite {U Proof Coins SimCoins : Type} [Fintype Proof]
+    [DecidableEq Proof]
+    [Fintype Coins] [DecidableEq Coins] [Nonempty Coins] [Fintype SimCoins]
+    [DecidableEq SimCoins] (Pv : NARG.Prover (Query k kN kS L) (Out k e) X U Proof Coins)
+    (Sm : NARG.Simulator (Query k kN kS L) (Out k e) X (Option Proof) SimCoins)
     (relU : Set (X × U)) (ε : ℕ → ℕ → ℝ) : Prop :=
   ∀ (X' W' : Type) [Fintype X'] [DecidableEq X'] [Fintype W'] [DecidableEq W'] (fx : X' → X)
     (fw : W' → U),
     GordieHowe.NARG.QROM.EverlastingZeroKnowledge (fun x u => (fx x, fw u) ∈ relU) queryEncoding
-      ((M.niProver Λ (drawProver honest D.draw) E hb).comap fx fw) (PMF.uniformOfFintype _)
-      ((VE.niSimulator Λ hb pub Sim T).comap fx) ε
+      (Pv.comap fx fw) (PMF.uniformOfFintype _) (Sm.comap fx) ε
 
 open Classical in
 /-- **Zero knowledge of the spBCS compiler at drawn witnesses, in the statement form**
-(`ZeroKnowledgeOfSampler`), at `zkError δ + Q · η` (`everlastingZeroKnowledge_of_sampler`). -/
+(`EverlastingZeroKnowledgeOfFinite`), at `zkError δ + Q · η`
+(`everlastingZeroKnowledge_of_sampler`). -/
 theorem zeroKnowledgeOfSampler {E : (j : ι) → (M.comp j).Encoder}
     {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs)
     {B : ℕ} (hb : M.FormatBounds Qs B B) {Wit R U : Type} [Fintype R] [Nonempty R]
@@ -101,8 +100,8 @@ theorem zeroKnowledgeOfSampler {E : (j : ι) → (M.comp j).Encoder}
     {Sim : CausalJointSimulator VE.MV Pub} (T : M.Preimages) {rel : Set (X × Wit)} {δ : ℝ≥0}
     (D : WitnessSampler U Wit) {relU : Set (X × U)} {η : ℝ≥0} (hD : D.MissesAtMost rel relU η)
     (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) :
-    M.ZeroKnowledgeOfSampler Λ VE hb honest pub Sim T D relU
-      (fun tq Q => M.zkError δ tq Q + Q * η) := by
+    EverlastingZeroKnowledgeOfFinite (M.niProver Λ (drawProver honest D.draw) E hb)
+      (VE.niSimulator Λ hb pub Sim T) relU (fun tq Q => M.zkError δ tq Q + Q * η) := by
   intro X' W' _ _ _ _ fx fw
   apply EverlastingZeroKnowledgePure.everlastingZeroKnowledge
   rw [NARG.Prover.mapOutput_comap, NARG.Prover.encode_comap, NARG.Simulator.encode_comap,

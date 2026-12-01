@@ -12,9 +12,9 @@ public import GordieHoweNative.Language.RealizedProgram.Shapes
 The check the frontends' table selections (`GordieHowe.RealizedProgram.TableSelect`) read, in the
 Mathlib-free library `GordieHoweNative`. The compiler emits one certificate per `select_row`
 (`lib/gordiehowe/lib/table.h`): the selection's fingerprint predicate and the gadget's identifiers
-(`SelCert`). The check confirms each certificate's gadget facts (`TableShape.selectB`: the facts
-`TableSelect` states). Their lemmas are in `GordieHowe/Language/Realizations/SelectionCheck.lean`,
-which imports this module.
+(`SelCert`). The check confirms each certificate's gadget facts at every copy
+(`TableShape.selectB`: the facts `TableSelect` states). Their lemmas are in
+`GordieHowe/Language/Realizations/SelectionCheck.lean`, which imports this module.
 -/
 
 local notation "ℕ" => Nat
@@ -37,9 +37,9 @@ section
 
 variable (ir : RealizedProgram)
 
-namespace TableShape
+namespace TableCopy
 
-variable (t : TableShape)
+variable (t : TableCopy)
 
 /-- **The gadget's facts** (the fields of `GordieHowe.RealizedProgram.TableSelect`): the matchers
 (`okB`), the powers and the digests public expressions, the index bits' check, the selection's two
@@ -66,11 +66,18 @@ def selectB : Bool :=
     (ir.exprNodes t.record).all (fun v => (ir.nodeReads ir.fuel v).isEmpty) &&
     t.parts.all (fun p => (ir.nodeReads ir.values.length p.1).isEmpty)
 
-end TableShape
+end TableCopy
 
-/-- **The program's table selections**: every certificate's gadget facts hold. -/
+/-- **Copy `c` of a table's selection passes** (`TableCopy.selectB` at `t.copy? c`): `c` is one of
+the copies (`c < copyIds.length`). -/
+def TableShape.selectB (t : TableShape) (c : ℕ) : Bool :=
+  match t.copy? c with
+  | some s => s.selectB ir
+  | none => false
+
+/-- **The program's table selections**: every certificate's gadget facts hold at every copy. -/
 def selectionsB (cs : List SelCert) : Bool :=
-  cs.all (fun c => c.table.selectB ir)
+  cs.all fun c => (List.range c.table.copyIds.length).all (c.table.selectB ir)
 
 end
 

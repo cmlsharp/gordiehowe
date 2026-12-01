@@ -3,6 +3,8 @@
 
 module
 
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Names
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.NameFacts
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.ROMParams.Frontend.Embed
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.Frontend.Basic
 public import GordieHoweCerts.Applications.MLDSA44.Frontend.Sample
@@ -22,6 +24,8 @@ composition at this program (`KeyOf`, `rel`, `proj`, `sourceExtractor`, `rbr_of_
 
 namespace GordieHowe.MLDSA44.Emulated.ROMParams
 
+open Generated.MLDSA44.Emulated.ROMParams.Names
+
 open Generated.MLDSA44.Emulated.ROMParams.Program (program)
 open Generated.MLDSA44.Emulated.ROMParams (interp)
 open GordieHowe.Bits IOP
@@ -29,34 +33,29 @@ open scoped NNReal ENNReal
 
 /-- The emulated program at the ROM parameters has the composition's facts. -/
 instance : Emulated.MldsaEMain program where
-  chal_phase := by
-    intro j
-    rcases lt_or_ge j 4 with hj | hj
-    · have h := (holds).chalPhase j (by rw [chals_eq, List.length_range']; exact hj)
-      rwa [chalId] at h
-    · have h1 : program.challenges.length = 4 :=
-        Generated.MLDSA44.Emulated.ROMParams.ShapeFacts.challenges_length
-      have h2 : (Emulated.MldsaEmbed.nat program).challenges.length = 4 := 
-        (holds).chalCount.trans (by rw [chals_eq]; rfl)
-      simp only [RealizedProgram.challenge, List.getD_eq_getElem?_getD]
-      rw [List.getElem?_eq_none (by rw [h1]; exact hj), List.getElem?_eq_none (by rw [h2]; exact hj)]
-  isSourceChal_iff := fun {j} => by
-    rw [program.isSourceChal_iff_mem_sourceChallengeIds
-      Generated.MLDSA44.Emulated.ROMParams.conditions.wellFormed,
-      Generated.MLDSA44.Emulated.ROMParams.ShapeFacts.source_challenges]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-  chalFacts := ⟨Reads.chalSize0, Reads.chalSampler0, Reads.chalField0, Reads.chalSize1,
-    Reads.chalSampler1, Reads.chalField1, MLDSA44.Native.ROMParams.Reads.chalField0, MLDSA44.Native.ROMParams.Reads.chalField1⟩
-  kinds59_60 := by shape_decide
-  trFields := ⟨MLDSA44.Native.ROMParams.Reads.field66, Reads.field67⟩
-  trLink := shift 66 (by decide +kernel)
+  isSourceChal_iff := Generated.MLDSA44.Emulated.ROMParams.NameFacts.isSourceChal_iff
+  selectDelta_mem := by decide
+  memDelta_mem := by decide
+  chalFacts := ⟨Generated.MLDSA44.Emulated.ROMParams.Reads.chalSize0,
+      Generated.MLDSA44.Emulated.ROMParams.Reads.chalSampler0,
+      Generated.MLDSA44.Emulated.ROMParams.Reads.chalField0,
+      Generated.MLDSA44.Emulated.ROMParams.Reads.chalSize1,
+    Generated.MLDSA44.Emulated.ROMParams.Reads.chalSampler1,
+        Generated.MLDSA44.Emulated.ROMParams.Reads.chalField1,
+        Generated.MLDSA44.Native.ROMParams.Reads.chalField0,
+        Generated.MLDSA44.Native.ROMParams.Reads.chalField1⟩
+  deltas := ⟨rfl, rfl⟩
+  zh_kinds := by shape_decide
+  trFields := ⟨Generated.MLDSA44.Native.ROMParams.Reads.field66,
+      Generated.MLDSA44.Emulated.ROMParams.Reads.field67⟩
+  trLink := shift Generated.MLDSA44.Native.ROMParams.Names.names.tr (by decide +kernel)
   projReadsN := by
     intro v hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl
-    · exact MLDSA44.Native.ROMParams.Reads.reads67
-    · exact MLDSA44.Native.ROMParams.Reads.reads68
-    · exact MLDSA44.Native.ROMParams.Reads.reads457
+    · exact Generated.MLDSA44.Native.ROMParams.Reads.reads67
+    · exact Generated.MLDSA44.Native.ROMParams.Reads.reads68
+    · exact Generated.MLDSA44.Native.ROMParams.Reads.reads457
 
 /-- The native program's domain `H` facts at the emulated program's native program. -/
 instance : MLDSA44.MldsaHHash (Emulated.MldsaEmbed.nat program) :=
@@ -117,13 +116,18 @@ theorem sound_of_views (hx : CrossSound) (hA : AlgebraSound) :
       (∀ j, program.IsSourceChal j → ¬ sampleEvent j e) → (e.stmt, proj e.stmt e.asg) ∈ rel :=
   Emulated.sound_of_views hx hA
 
+/-- **The round errors of SampleInBall's challenges** over `GF(2^128)`: `264/2^128` and
+`295/2^128` at `h2c.sample.select.delta` and `h2c.sample.mem.delta` (`MLDSA44.sampleEpsOf`). -/
+noncomputable def sampleEps (j : ℕ) : NNReal :=
+  MLDSA44.sampleEpsOf names.sampleSelectDelta names.sampleMemDelta 128 j
+
 /-- **Round-by-round knowledge soundness of `Π_P₀` for `MLDSA44.Emulated.ROMParams`**, given the
 crossing and the algebra (`Emulated.rbr_of_views`): SampleInBall's events with errors
 `264/2^128` and `295/2^128`. -/
 theorem rbr_of_views (hx : CrossSound) (hA : AlgebraSound) :
     RBRKnowledgeSound rel (program.sourceVerifier interp) sourceExtractor
       (program.eventState interp rel proj sampleEvent sampleEvent_use (sound_of_views hx hA))
-      (program.roundError interp MLDSA44.sampleEps) :=
+      (program.roundError interp sampleEps) :=
   Emulated.rbr_of_views hx hA
 
 end GordieHowe.MLDSA44.Emulated.ROMParams

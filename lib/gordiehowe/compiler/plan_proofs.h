@@ -10,6 +10,8 @@
 //   Cert, Structure, Honest.Nodes, Shapes  the compiler's certificates, the
 //            structure records, the nodes containing `1` and the shapes the
 //            frontends read: data, not trusted;
+//   Names    the application's naming schema at the program (names_module),
+//            when its configuration declares one;
 //   FieldTable, Tableau, Figures, Data  the program's data
 //            (`GordieHowe.ProgramData`), a constructor literal of the
 //            program's named constants (program_data_modules);
@@ -32,9 +34,23 @@
 // of its imports also as `meta` (header): native mode compiles the check in
 // the module's own environment. The modules hold proofs only: the numbers
 // they mention are read from the export (the configuration, its domains, the
-// program's counts) or, for the figures' Chernoff exponent, error bound,
-// largest arrays and grants, from this file's table figure_inputs, so the
+// program's counts) or, for the figure choices (the Chernoff exponent and
+// point, the round errors' exponent, the largest arrays and reads), from
+// this file's table figure_inputs, so the
 // compiler writes its own certificate and no module is edited by hand.
+//
+// A system with a domain of the V2 proof format (v2_export.h: the evaluation
+// test, the single-hand GKR, the product-free commitment) gets the modules
+// whose text does not depend on the forms, each the text a system of the
+// published format gets: FieldTable (excluding field-form `mod_q`s where
+// the compiler's walk of the predicates finds none), Selections, Choices
+// where figure_inputs has a row, Data, the native check, the kernel leaves (the circuits' leaf joins the
+// certificates' own proofs; the tableaus' leaf is the published text: a
+// domain under the evaluation test has no tableau descriptor and the part
+// holds of it), their composition, Pending.Small, Pending.Model, Completion
+// where a configuration reads the figures, Core, Certified and the source
+// roles' and shapes' facts. Its parameters (Params) state the evaluation
+// test's numbers (N, k, s, t) for a domain under that test.
 //
 // proof_modules() lists the modules in write order.
 
@@ -48,6 +64,7 @@
 #include <cstdio>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -102,6 +119,12 @@ struct ProofModuleData {
     // The plan's Ligero numbers (DomainPlan).
     size_t rate = 0, t = 0, block_enc = 0, reps = 1, r = 0, N = 0, k = 0;
     bool split = false;
+    // The polynomial opening test (DomainPlan::polynomial).
+    bool polynomial = false;
+    // Whether the domain is of the V2 proof format (v2_export.h's v2_format:
+    // the evaluation test, the single-hand GKR or the product-free
+    // commitment).
+    bool v2 = false;
     // The agreement threshold and the line certificate there
     // (ligero_choice.h's best_line_exhaustive), when the compiler chose
     // the tableau from a target (agree != 0).
@@ -109,14 +132,17 @@ struct ProofModuleData {
     std::optional<LineCertificate> line;
     // The packing tree's edges, each `m:d:mode` (field_registry.h).
     std::vector<std::string> edges;
-    // What the figures read (figures_module): each batch's operands on
-    // bits and sumcheck rounds, each GKR circuit's width
-    // (`circuitWidth`, ceil log2 of the larger of its wires and inputs)
-    // and layers, and the rows of the first packing stage's and Ligero's
-    // linear test's extended stream points (0: none).
-    std::vector<std::pair<bool, size_t>> batches;
-    std::vector<std::pair<size_t, size_t>> circuits;
-    size_t stage_rows = 0, linear_rows = 0;
+    // The packing tree's edges as the parameters module states them (Lean
+    // `PackingEdge` records), and, for a domain under the evaluation test,
+    // its numbers (Lean `OpeningParams.eval`'s record).
+    std::vector<std::string> packing;
+    std::string eval;
+    // The rows of the first packing stage's extended stream point (0:
+    // none), for its grant (figure_grants).
+    size_t stage_rows = 0;
+    // The stream bytes the verifier grants Ligero's constraint point
+    // (DomainPlan::constraint_grant).
+    size_t constraint_grant = 0;
   };
   std::vector<Domain> domain_data;
   // Each program field's packing descriptor queries (packing_queries_of):
@@ -133,13 +159,21 @@ struct ProofModuleData {
   std::vector<PackingQueries> packing_queries;
   // The program's phases and the protocol hash's digest bytes; each source
   // challenge's index, the plan's degree bound of its event and its
-  // field (figures_module).
+  // field (figure_choices).
   size_t phases = 0, digest_bytes = 0;
+  // The protocol hash's name (the parameters module's `hash`).
+  std::string hash;
+  // Whether the proof ends in the seal (transcript_fork.h; the plan's
+  // `sealing := .sealed`): the join of every domain's branch and the seal's
+  // digest.
+  bool sealed = false;
   struct SourceChallenge {
     size_t index = 0, field = 0;
     std::string degree;
   };
   std::vector<SourceChallenge> source_challenges;
+  // The program's challenges (the source errors' list has one entry each).
+  size_t challenges = 0;
   // Each circuit's domain.
   std::vector<size_t> circuit_domains;
   // Whether an opaque value reads arguments; the field of the MAC's powers
@@ -168,6 +202,34 @@ struct ProofModuleData {
     std::string definition = {}, import_module = {};
   };
   std::vector<ShapeFact> shape_facts;
+  // The application's naming schema at the program (names_module), when
+  // its configuration declares one.
+  ResolvedNaming naming;
+  // The module Reads (reads_module), when the schema names objects to
+  // read: one numeral-keyed rewrite per part of an object the frontends
+  // read (`shape_reads`), its name, statement and proof from the object's
+  // shape facts, and the shape facts' value kinds given `shape_reads`.
+  struct Read {
+    std::string name, statement, proof;
+  };
+  std::vector<Read> reads;
+  std::vector<std::string> reads_kinds;
+  // The shape facts NameFacts reads at each redraw of the schema (in the
+  // order of naming.redraws): its copy's value's kind and header, and its
+  // redraw's full challenge, by name; empty where the redraw names no value
+  // or the export has no shape facts.
+  struct RedrawFacts {
+    std::string kind, header, full;
+  };
+  std::vector<RedrawFacts> redraw_facts;
+  // The scalar challenge fields of the schema whose challenge is drawn
+  // whole (in field order): the field, its challenge's full-sampler shape
+  // fact, and the challenge's field and size, which NameFacts states by name.
+  struct ChalFacts {
+    std::string field, full;
+    size_t chal_field = 0, size = 0;
+  };
+  std::vector<ChalFacts> chal_facts;
 };
 
 namespace plan_proofs_internal {
@@ -185,6 +247,9 @@ inline std::string plural(size_t n, const std::string &one,
 // stands alone). A backticked span is one word, so no line breaks inside
 // one.
 inline std::string wrap(const std::string &text, size_t width = 100) {
+  // A newline in TEXT is a break of its own: each line is wrapped apart.
+  if (const size_t nl = text.find('\n'); nl != std::string::npos)
+    return wrap(text.substr(0, nl), width) + "\n" + wrap(text.substr(nl + 1), width);
   std::vector<std::string> words;
   std::string cur;
   bool tick = false;
@@ -375,15 +440,16 @@ inline std::string and_list(const std::vector<std::string> &xs) {
 }  // namespace plan_proofs_internal
 
 // The proof system's choices for an export (field_registry.h): each
-// field's entry, each domain's tableau descriptor (one of the library's or
-// the compiler's weighted Johnson certificate), the interpretation's
-// descriptor and its Lean term written out, and the model's parts. WHY
-// says what the library lacks when the export has no proof system.
+// field's entry, each domain's opening parameters (opening_params), the
+// interpretation's descriptor and its Lean term written out, and the
+// model's parts. WHY says what the library lacks when the export has no
+// proof system. V2: some domain is of the V2 proof format.
 struct SystemPlan {
   bool ok = false;
+  bool v2 = false;
   std::string why;
   std::vector<const FieldModelEntry *> fields;
-  // Each domain's Lean suffix and tableau descriptor (`GordieHowe.TableauDesc`).
+  // Each domain's Lean suffix and opening parameters (`GordieHowe.OpeningParams`).
   struct Domain {
     std::string suffix, tableau;
   };
@@ -396,6 +462,26 @@ struct SystemPlan {
   // The modules defining the fields and the frontend's opaque functions.
   std::vector<std::string> modules;
 };
+
+// The opening test's parameters of the domain DM, as the parameters module
+// states them (Lean `OpeningParams`): the evaluation test's numbers, a
+// library tableau's key, or the plan's numbers with the compiler's weighted
+// Johnson line certificate (ligero_choice.h). Empty when the compiler has
+// none of the three.
+inline std::string opening_params(const ProofModuleData::Domain &dm) {
+  if (!dm.eval.empty()) return dm.eval;
+  if (const KnownTableau *kt = known_tableau(dm.rate, dm.t, dm.block_enc, dm.reps))
+    return ".library ." + tableau_key(*kt);
+  if (dm.agree != 0 && dm.line && !dm.line->unique_decoding) {
+    const LineCertificate &lc = *dm.line;
+    auto n = [](size_t x) { return std::to_string(x); };
+    return ".johnson { rate := " + n(dm.rate) + ", nreq := " + n(dm.t) + ", blockEnc := " +
+           n(dm.block_enc) + ", nrep := " + n(dm.reps) + ", r := " + n(dm.r) + ", agree := " +
+           n(dm.agree) + ", exceptions := " + n(lc.count) + ", m := " + n(lc.m) + ", B := " +
+           n(lc.bj) + ", H := " + n(lc.h) + " }";
+  }
+  return "";
+}
 
 inline SystemPlan system_plan(const ProofModuleData &d) {
   using plan_proofs_internal::domain_suffix;
@@ -416,25 +502,37 @@ inline SystemPlan system_plan(const ProofModuleData &d) {
     const ProofModuleData::Domain &dm = d.domain_data[i];
     SystemPlan::Domain o;
     o.suffix = domain_suffix(dm.name, i);
+    if (dm.v2) {
+      // The packing edges are the field's, as for the published format; the
+      // opening test's record is the plan's (`openingTest`).
+      for (const std::string &edge : dm.edges)
+        if (dm.field >= sp.fields.size() || !field_has_edge(*sp.fields[dm.field], edge))
+          return fail("domain " + dm.name + "'s packing edge " + edge +
+                      " (child degree, relative degree, masks) has no Lean edge in its field's "
+                      "packing facts");
+      sp.v2 = true;
+      o.tableau = opening_params(dm);
+      if (o.tableau.empty())
+        return fail("domain " + dm.name + " has no opening parameters: neither the "
+                    "evaluation test's numbers nor a tableau the library certifies");
+      sp.domains.push_back(o);
+      continue;
+    }
+    if (dm.polynomial)
+      return fail("domain " + dm.name +
+                  " runs the polynomial opening test, which has no Lean "
+                  "tableau certificate");
     if (!dm.split) return fail("domain " + dm.name + " has untested masks");
     for (const std::string &edge : dm.edges)
       if (dm.field >= sp.fields.size() || !field_has_edge(*sp.fields[dm.field], edge))
         return fail("domain " + dm.name + "'s packing edge " + edge +
                     " (child degree, relative degree, masks) has no Lean edge in its field's "
                     "packing facts");
-    if (const KnownTableau *kt = known_tableau(dm.rate, dm.t, dm.block_enc, dm.reps)) {
-      o.tableau = ".library ." + tableau_key(*kt);
-    } else if (dm.agree != 0 && dm.line && !dm.line->unique_decoding) {
-      const LineCertificate &lc = *dm.line;
-      auto n = [](size_t x) { return std::to_string(x); };
-      o.tableau = ".johnson ⟨" + n(dm.rate) + ", " + n(dm.t) + ", " + n(dm.block_enc) + ", " +
-                  n(dm.reps) + ", " + n(dm.r) + ", " + n(dm.agree) + ", " + n(lc.count) + ", " +
-                  n(lc.m) + ", " + n(lc.bj) + ", " + n(lc.h) + "⟩";
-    } else {
+    o.tableau = opening_params(dm);
+    if (o.tableau.empty())
       return fail("domain " + dm.name +
                   "'s tableau has no library certificate and no weighted Johnson line "
                   "certificate from the compiler");
-    }
     sp.domains.push_back(o);
   }
   sp.frontend = frontend_of(d.meta.config);
@@ -615,8 +713,9 @@ inline std::string data_module_text(const ExportMeta &m, const std::vector<std::
 
 }  // namespace plan_proofs_internal
 
-// The configuration's inputs to its figures: the Chernoff exponent of the
-// loads, the bound on the largest round error `error_max / 2^error_exp`,
+// The configuration's inputs to its figures (its choices; the Lean computes
+// the figures from the program's data and these): the Chernoff exponent of
+// the loads, the exponent `error_exp` of the round errors' dyadic bounds,
 // per domain (by name) the largest array, the largest challenge read, the
 // reads besides its first combination and whether its first packing
 // stage's and Ligero's linear test's extended streams are granted, the
@@ -625,17 +724,15 @@ inline std::string data_module_text(const ExportMeta &m, const std::vector<std::
 // configuration reads the figures (its certified program is
 // `GordieHowe.Certified`; otherwise the program's check certifies the
 // figures and its certified program stays `GordieHowe.CertifiedCore`).
-// They are design choices of the configuration; Lean checks that they pass
-// (figuresOk), and that `error_max` is the largest round error rounded up.
+// They are design choices of the configuration; Lean checks that they pass.
 struct FigureInputs {
   struct Domain {
     const char *name;
     size_t max_array, max_read, rest_read;
-    bool grant_stage = false, grant_linear = false;
+    bool grant_stage = false;
   };
   const char *config;
   size_t chernoff;
-  uint64_t error_max;
   size_t error_exp;
   std::vector<Domain> domains;
   uint64_t z_num = 65, z_den = 64;
@@ -646,41 +743,88 @@ struct FigureInputs {
 // or null when it states no figures.
 inline const FigureInputs *figure_inputs(const std::string &config) {
   static const FigureInputs entries[] = {
-      {"falcon-emulated-narrow", 3730, 43660620, 140,
+      {"falcon-emulated-narrow", 3730, 140,
        {{"H", 16, 563, 563}, {"A", 3, 1158, 1158}}},
-      {"falcon-emulated-wide", 2650, 16484193, 260,
+      {"falcon-emulated-wide", 2650, 260,
        {{"H", 16, 553, 553}, {"A", 4, 1286, 1286}}},
-      {"falcon-native-narrow", 2780, 3586440187, 140,
+      {"falcon-native-narrow", 2780, 140,
        {{"H", 1024, 1250, 1250}, {"A", 1024, 2250, 2250}}},
-      {"falcon-native-wide", 1870, 13358901, 260,
+      {"falcon-native-wide", 1870, 260,
        {{"H", 1024, 1250, 1250}, {"A", 1024, 2950, 200, true}}},
-      {"falcon-ring-carrier-narrow", 4160, 43660620, 140, {{"A", 1024, 600, 600}}},
-      {"falcon-ring-carrier-wide", 3700, 16484193, 260, {{"A", 1024, 600, 600}}},
-      {"falcon-ring-native-narrow", 3600, 3737982985, 140, {{"A", 1024, 1250, 1250}}},
-      {"falcon-ring-native-wide", 4260, 12734825, 260,
-       {{"A", 1024, 1250, 200, true, true}}},
-      {"mldsa-emulated-narrow", 2780, 63455233, 140,
+      {"falcon-ring-carrier-narrow", 4160, 140, {{"A", 1024, 600, 600}}},
+      {"falcon-ring-carrier-wide", 3700, 260, {{"A", 1024, 600, 600}}},
+      {"falcon-ring-native-narrow", 3600, 140, {{"A", 1024, 1250, 1250}}},
+      {"falcon-ring-native-wide", 4260, 260,
+       {{"A", 1024, 1250, 200, true}}},
+      {"mldsa-emulated-narrow", 2780, 140,
        {{"A", 1024, 2400, 2400}, {"H", 1024, 1250, 1250}}},
-      {"mldsa-emulated-wide", 940, 13358901, 260,
+      {"mldsa-emulated-wide", 940, 260,
        {{"A", 1024, 2400, 2400}, {"H", 1024, 1250, 1250}}},
-      {"mldsa-native-narrow", 2800, 69439724, 140,
+      {"mldsa-native-narrow", 2800, 140,
        {{"A", 1024, 2200, 2200}, {"H", 1024, 1250, 1250}}},
-      {"mldsa-native-wide", 990, 13358901, 260,
+      {"mldsa-native-wide", 990, 260,
        {{"A", 1024, 2400, 2400}, {"H", 1024, 1250, 1250}}},
-      {"mldsa-ring-carrier-narrow", 2780, 63455233, 140,
+      {"mldsa-ring-carrier-narrow", 2780, 140,
        {{"A", 1024, 2400, 2400}, {"H", 1024, 1250, 1250}}},
-      {"mldsa-ring-carrier-wide", 940, 16329473, 260,
+      {"mldsa-ring-carrier-wide", 940, 260,
        {{"A", 1024, 2400, 2400}, {"H", 1024, 1250, 1250}}},
-      {"mldsa-ring-native-narrow", 2800, 91940078, 140,
+      {"mldsa-ring-native-narrow", 2800, 140,
        {{"A", 1024, 2200, 2200}, {"H", 1024, 1250, 1250}}},
-      {"mldsa-ring-native-wide", 990, 13358901, 260,
+      {"mldsa-ring-native-wide", 990, 260,
        {{"A", 1024, 2400, 2400}, {"H", 1024, 1250, 1250}}},
+      // ML-DSA-44 emulated at V2 (the shipped profile and the quantum-sized
+      // one). Domain A's rest reads are at most 2120 elements at v2: under
+      // the evaluation test the first round's reader reads 9 bytes per draw,
+      // and (2 Lr, 9) passes `2^-2780` up to 4241 draws. At v2q the root's
+      // stage load (2323 Goldilocks^4 elements, (9292, 8)) fails at 2780
+      // (limit 4818) and passes at the wide sets' 940 (limit 9619).
+      {"mldsa-emulated-v2", 2780, 140,
+       {{"A", 1024, 2400, 2048}, {"H", 1024, 1250, 1250}}},
+      {"mldsa-emulated-v2q", 940, 260,
+       {{"A", 1024, 2400, 2048}, {"H", 1024, 1250, 1250}}},
+      // Falcon-512 emulated at the shipped V2 profile, at the narrow sets'
+      // Chernoff exponent. Domain H's reads grow past the narrow sets' 563
+      // (its rest reads need 799, and pass 2^-3730 at 800); domain A's
+      // claims need its largest read at 1158, and its rest reads are at
+      // most 1024 elements, since at 1158 its rest load (Goldilocks^2)
+      // fails 2^-3730.
+      {"falcon-emulated-v2", 3730, 140,
+       {{"H", 16, 800, 800}, {"A", 3, 1158, 1024}}},
+      // Falcon-512 emulated at the quantum-sized V2 profile, at the wide
+      // sets' Chernoff exponent. Domain H's reads grow past the wide sets'
+      // 553 (its claims and rest reads fail at 553 and pass at 700); domain
+      // A's rest reads are at most 1024 elements, since at 1250 its rest
+      // load (Goldilocks^4) fails 2^-2650.
+      {"falcon-emulated-v2q", 2650, 260,
+       {{"H", 16, 700, 700}, {"A", 4, 1286, 1024}}},
+      // The private rings at V2 and V2Q (64 members): their published
+      // siblings' choices (v2 the narrow ones, v2q the wide ones) but for
+      // domain A's rest reads, whose load fails the siblings' Chernoff
+      // exponents at the siblings' 2200-2400 (ML-DSA) and 600-1250
+      // (Falcon) rest reads. The rows take 1024 (ML-DSA; the rest reads
+      // need at least 800) and 512 (Falcon; at least 350). The Falcon-512
+      // native ring at V2Q keeps its 200 rest reads with the stage grant,
+      // which pass up to 2^-4070 (the sibling's 2^-4260 fails). Each row
+      // passes the Lean program check. A configuration reads the ML-DSA-44
+      // rings' figures; no configuration reads the Falcon-512 rings' yet.
+      {"falcon-ring-carrier-v2", 4160, 140, {{"A", 1024, 600, 512}}, 65, 64, false},
+      {"falcon-ring-carrier-v2q", 3700, 260, {{"A", 1024, 600, 512}}, 65, 64, false},
+      {"falcon-ring-native-v2", 3600, 140, {{"A", 1024, 1250, 512}}, 65, 64, false},
+      {"falcon-ring-native-v2q", 4070, 260, {{"A", 1024, 1250, 200, true}}, 65, 64, false},
+      {"mldsa-ring-carrier-v2", 2780, 140,
+       {{"A", 1024, 2400, 1024}, {"H", 1024, 1250, 1250}}},
+      {"mldsa-ring-carrier-v2q", 940, 260,
+       {{"A", 1024, 2400, 1024}, {"H", 1024, 1250, 1250}}},
+      {"mldsa-ring-native-v2", 2800, 140,
+       {{"A", 1024, 2200, 1024}, {"H", 1024, 1250, 1250}}},
+      {"mldsa-ring-native-v2q", 990, 260,
+       {{"A", 1024, 2400, 1024}, {"H", 1024, 1250, 1250}}},
       // The ECDSA mDL: its range challenges draw 64 bytes per value
       // (P-256's 32-byte reader, twice), past `(65/64)^64 < 2`. At
       // `z = 93/92`, the largest `1 + 1/m` with `z^64 < 2`, its loads pass
       // up to `2^-2896` (domain H's reads bind). No configuration reads its
       // figures yet.
-      {"mdoc-narrow", 2890, 68153926, 140, {{"H", 16, 597, 597}, {"A", 1, 214, 214}},
+      {"mdoc-narrow", 2890, 140, {{"H", 16, 597, 597}, {"A", 1, 214, 214}},
        93, 92, false},
   };
   for (const FigureInputs &e : entries)
@@ -688,50 +832,18 @@ inline const FigureInputs *figure_inputs(const std::string &config) {
   return nullptr;
 }
 
-// The figures the compiler computes for the export D, each the Lean
-// function of its ready data (ProgramFigures.lean): the rounds
-// (`figRounds`: the commitment round, two commit rounds per domain, two
-// rounds per phase, and per domain `2n + 5` per batch on columns and
-// `2n + 13` per batch on bits of n sumcheck rounds, one per circuit,
-// `2 · edges + 3` for the join and `(2 + 4 · width) · layers + 1` per
-// circuit), the leaves of the largest tree, the queried leaves, the
-// verifier's queries, the digests per chain input and the positions.
-struct ProgramFigureValues {
-  size_t rounds = 0, N = 0, nq = 0, kq = 0, D = 0, pos = 0;
-};
-
-inline ProgramFigureValues program_figures(const ProofModuleData &d) {
-  ProgramFigureValues v;
-  const size_t m = d.domain_data.size();
-  size_t rounds = 1 + 2 * m + 2 * d.phases, branches = 0, max_branches = 0;
-  for (const auto &dm : d.domain_data) {
-    for (const auto &[bits, n] : dm.batches) rounds += 2 * n + (bits ? 13 : 5);
-    rounds += dm.circuits.size() + 2 * dm.edges.size() + 3;
-    for (const auto &[w, layers] : dm.circuits) rounds += (2 + 4 * w) * layers + 1;
-    const size_t nb = dm.batches.size() + 1;
-    branches += nb;
-    max_branches = std::max(max_branches, nb);
-    v.N = std::max(v.N, dm.N);
-    v.nq += dm.t;
-    v.pos += dm.N;
-  }
-  v.rounds = rounds;
-  // Nat.log 2 (2N).
-  size_t log2n = 0;
-  for (size_t x = 2 * v.N; x > 1; x /= 2) ++log2n;
-  v.kq = 2 * rounds + branches + v.nq * (1 + log2n);
-  v.D = std::max<size_t>(2, rounds * m) + max_branches + 1;
-  return v;
+// The figures' inputs of the export META: its configuration's
+// (figure_inputs(`<config>-<profile>`)), or null when it states no figures
+// (ExportMeta::figures).
+inline const FigureInputs *figure_inputs(const ExportMeta &meta) {
+  return meta.figures ? figure_inputs(plan_proofs_internal::config(meta)) : nullptr;
 }
 
 // The configuration's grants (figure_inputs): each domain's grant to its
 // first packing stage's and to Ligero's linear test's extended stream, four
-// times the bytes of the plan's stream point's rows (0: none), and the
-// largest.
+// times the bytes of the plan's stream point's rows (0: none).
 struct FigureGrants {
   std::vector<size_t> stage, linear;
-  size_t max = 0;
-  bool any = false;
 };
 
 inline FigureGrants figure_grants(const ProofModuleData &d, const SystemPlan &sp,
@@ -747,27 +859,37 @@ inline FigureGrants figure_grants(const ProofModuleData &d, const SystemPlan &sp
     if (x == nullptr) continue;
     const size_t fb = sp.fields[d.domain_data[i].field]->bytes;
     if (x->grant_stage) g.stage[i] = 4 * d.domain_data[i].stage_rows * fb;
-    if (x->grant_linear) g.linear[i] = 4 * d.domain_data[i].linear_rows * fb;
-    g.max = std::max({g.max, g.stage[i], g.linear[i]});
-    g.any = g.any || g.stage[i] != 0 || g.linear[i] != 0;
+    // The constraint point's grant, at every domain: the verifier's
+    // (DomainPlan::constraint_grant).
+    g.linear[i] = d.domain_data[i].constraint_grant;
   }
   return g;
 }
 
-// The module Figures of the export D, whose configuration states figures
-// (figure_inputs): the figures (`figures`: the compiler's rounds, leaves,
-// queries, verifier queries, digests, positions and digest length, the
-// configuration's Chernoff exponent and round-error bound), the source
-// challenges' error fractions (`sourceErrors`) and the figures' numerals
-// (`figuresData`: the configuration's largest arrays and reads by domain,
-// the grants). Lean checks them (`GordieHowe.ProgramData.FiguresOk`).
-inline ProofModule figures_module(const ProofModuleData &d, const SystemPlan &sp) {
-  using plan_proofs_internal::and_list;
+// The figure choices of the export D, whose configuration states figures
+// (figure_inputs): the Chernoff exponent, the round errors' exponent and the
+// Chernoff point; per domain, in the export's order, the largest array, the
+// largest challenge read, the reads besides the first combination and the
+// stream grants (FigureGrants); and the source errors, one entry per
+// challenge of the program in index order: a source challenge's plan degree
+// bound over its field's size (a redraw's 0: source_challenges_of), every
+// other challenge's (0, 1). The Lean computes the figures from the program's
+// data and these.
+struct FigureChoices {
+  size_t chernoff = 0, error_exp = 0;
+  uint64_t z_num = 0, z_den = 0;
+  std::vector<size_t> max_array, max_read, rest_read;
+  FigureGrants grants;
+  // (numerator, the field size's text `p ^ d`).
+  std::vector<std::pair<std::string, std::string>> source_errors;
+};
+
+inline FigureChoices figure_choices(const ProofModuleData &d, const SystemPlan &sp) {
   using plan_proofs_internal::config;
-  using plan_proofs_internal::theorem;
-  const FigureInputs *in = figure_inputs(config(d.meta));
+  const FigureInputs *in = figure_inputs(d.meta);
   const ExportMeta &m = d.meta;
   const size_t nd = d.domain_data.size();
+  if (in == nullptr) throw std::runtime_error("figures: no inputs for " + config(m));
   if (in->domains.size() != nd)
     throw std::runtime_error("figures: the inputs of " + config(m) + " name " +
                              std::to_string(in->domains.size()) + " domains, the export " +
@@ -775,44 +897,54 @@ inline ProofModule figures_module(const ProofModuleData &d, const SystemPlan &sp
   for (const auto *f : sp.fields)
     if (f->codec == nullptr)
       throw std::runtime_error("figures: a field of " + config(m) + " has no codec");
-  std::vector<const FigureInputs::Domain *> din;
+  FigureChoices c;
+  c.chernoff = in->chernoff;
+  c.error_exp = in->error_exp;
+  c.z_num = in->z_num;
+  c.z_den = in->z_den;
   for (const auto &dm : d.domain_data) {
     const FigureInputs::Domain *x = nullptr;
     for (const auto &y : in->domains)
       if (dm.name == y.name) x = &y;
     if (x == nullptr)
       throw std::runtime_error("figures: no inputs for domain " + dm.name + " of " + config(m));
-    din.push_back(x);
+    c.max_array.push_back(x->max_array);
+    c.max_read.push_back(x->max_read);
+    c.rest_read.push_back(x->rest_read);
   }
-  const ProgramFigureValues v = program_figures(d);
-  const FigureGrants g = figure_grants(d, sp, *in);
+  c.grants = figure_grants(d, sp, *in);
+  c.source_errors.assign(d.challenges, {"0", "1"});
+  for (const auto &x : d.source_challenges) {
+    if (x.index >= d.challenges)
+      throw std::runtime_error("figures: the source challenge " + std::to_string(x.index) +
+                               " of " + config(m) + " is past the program's challenges");
+    c.source_errors[x.index] = {
+        x.degree, d.fields.at(x.field).characteristic + " ^ " +
+                      std::to_string(d.fields.at(x.field).degree)};
+  }
+  return c;
+}
+
+// The module Choices of the export D, whose configuration states figures
+// (figure_inputs): its figure choices (figure_choices) as
+// `GordieHowe.FigureChoices`, every field printed, one grant entry per
+// domain (`{}` where none) and one source error per challenge. The Lean
+// prints the figures from the program's data and these (the printer,
+// scripts/print_figures.sh) into the module Figures.
+inline ProofModule choices_module(const ProofModuleData &d, const SystemPlan &sp) {
+  using plan_proofs_internal::config;
+  using plan_proofs_internal::theorem;
+  const ExportMeta &m = d.meta;
+  const FigureChoices c = figure_choices(d, sp);
+  const size_t nd = d.domain_data.size();
   const std::string root = "GordieHowe.Generated." + lean_name(m);
   auto num = [](uint64_t x) { return std::to_string(x); };
-  // A field's size, `characteristic ^ degree`.
-  auto card = [&](size_t f) {
-    return d.fields[f].characteristic + " ^ " + std::to_string(d.fields[f].degree);
-  };
-  std::vector<std::string> adesc, rdesc, rrdesc, gdesc, sdesc;
-  std::vector<size_t> arr, rd, rrd;
   std::string grants = "[";
   for (size_t i = 0; i < nd; ++i) {
-    adesc.push_back("`" + num(din[i]->max_array) + "`");
-    rdesc.push_back("`" + num(din[i]->max_read) + "`");
-    rrdesc.push_back("`" + num(din[i]->rest_read) + "`");
-    arr.push_back(din[i]->max_array);
-    rd.push_back(din[i]->max_read);
-    rrd.push_back(din[i]->rest_read);
     std::vector<std::string> f;
-    if (g.stage[i] != 0) {
-      f.push_back("stage := fun i => if i = 0 then " + num(g.stage[i]) + " else 0");
-      gdesc.push_back("`" + num(g.stage[i]) + "` bytes to `" + d.domain_data[i].name +
-                      "`'s first packing stage");
-    }
-    if (g.linear[i] != 0) {
-      f.push_back("linear := " + num(g.linear[i]));
-      gdesc.push_back("`" + num(g.linear[i]) + "` bytes to `" + d.domain_data[i].name +
-                      "`'s linear test");
-    }
+    if (c.grants.stage[i] != 0)
+      f.push_back("stage := fun i => if i = 0 then " + num(c.grants.stage[i]) + " else 0");
+    if (c.grants.linear[i] != 0) f.push_back("linear := " + num(c.grants.linear[i]));
     std::string e = "{}";
     if (!f.empty()) {
       e = "{ ";
@@ -822,68 +954,27 @@ inline ProofModule figures_module(const ProofModuleData &d, const SystemPlan &sp
     grants += (i ? ", " : "") + e;
   }
   grants += "]";
-  if (!g.any) grants = "[]";
-  const auto &sc = d.source_challenges;
-  auto frac = [&](const ProofModuleData::SourceChallenge &c) {
-    return "(" + c.degree + ", " + card(c.field) + ")";
-  };
-  for (const auto &c : sc)
-    sdesc.push_back("`" + c.degree + " / " + card(c.field) + "` at challenge `" + num(c.index) +
-                    "`");
+  std::string src = "[";
+  for (size_t j = 0; j < c.source_errors.size(); ++j)
+    src += (j ? ", " : "") + std::string("(") + c.source_errors[j].first + ", " +
+           c.source_errors[j].second + ")";
+  src += "]";
   const std::string doc =
-      "The figures (`figures`): at most `" + num(v.rounds) + "` rounds, trees of at most `" +
-      num(v.N) + "` leaves, `" + num(v.nq) + "` queried leaves, `" + num(v.kq) +
-      "` verifier queries, `" + num(v.D) + "` digests per chain input, `" + num(v.pos) +
-      "` positions, `" + num(d.digest_bytes) + "`-byte digests, every round error at most `" +
-      num(in->error_max) + " / 2^" + num(in->error_exp) +
-      "`, every load passing the Chernoff test `2^-" + num(in->chernoff) + "` at `z = " +
-      num(in->z_num) + " / " + num(in->z_den) + "`; the domains' largest arrays (" + and_list(adesc) +
-      "), largest challenge reads and other reads (" + and_list(rdesc) + "; " +
-      and_list(rrdesc) + "), " + (g.any ? "the grants " + and_list(gdesc) : "no grants") +
-      ", and the source challenges' errors " + (sc.empty() ? "none" : and_list(sdesc)) +
-      ". The rounds, leaves, queries, verifier queries, digests, positions and the digest "
-      "length are the compiler's; the Chernoff exponent and point, the largest arrays and reads, "
-      "the grants and the largest round error's bound are the configuration's inputs. The check "
-      "of the figures is `GordieHowe.ProgramData.FiguresOk`.";
-  std::string body = theorem(
-      "**The figures of the program.**",
-      "def figures : ProgramFigures where\n  rounds := " + num(v.rounds) + "\n  N := " + num(v.N) +
-          "\n  nq := " + num(v.nq) + "\n  kq := " + num(v.kq) + "\n  D := " + num(v.D) +
-          "\n  pos := " + num(v.pos) + "\n  k := " + num(d.digest_bytes) +
-          "\n  errorMax := " + num(in->error_max) + "\n  errorExp := " + num(in->error_exp) +
-          "\n  chernoff := " + num(in->chernoff) + "\n  zNum := " + num(in->z_num) +
-          "\n  zDen := " + num(in->z_den));
-  body += theorem("**The figures as numerals**, for the statements that evaluate them.",
-                  "theorem figures_eq : figures = ⟨" + num(v.rounds) + ", " + num(v.N) + ", " +
-                      num(v.nq) + ", " + num(v.kq) + ", " + num(v.D) + ", " + num(v.pos) + ", " +
-                      num(d.digest_bytes) + ", " + num(in->error_max) + ", " +
-                      num(in->error_exp) + ", " + num(in->chernoff) + ", " + num(in->z_num) +
-                      ", " + num(in->z_den) + "⟩ :=\n  rfl");
-  std::string se;
-  if (sc.empty()) {
-    se = "def sourceErrors (_ : Nat) : Nat × Nat := (0, 1)";
-  } else if (sc.size() == 1) {
-    se = "def sourceErrors (_ : Nat) : Nat × Nat := " + frac(sc[0]);
-  } else {
-    se = "def sourceErrors (j : Nat) : Nat × Nat :=\n  ";
-    for (size_t k = 0; k + 1 < sc.size(); ++k)
-      se += "if j = " + num(sc[k].index) + " then " + frac(sc[k]) + " else ";
-    se += frac(sc.back());
-  }
-  body += theorem("**The error fractions of the source challenges** (the plan's degree bounds of "
-                  "their events over their fields' sizes)" +
-                      std::string(sc.empty() ? ": none" : ": " + and_list(sdesc)) + ".",
-                  se);
-  body += theorem(
-      "**The figures' data.**",
-      "abbrev figuresData : GordieHowe.FiguresData :=\n  { present := true, figures := figures, maxArray := " +
-          plan_proofs_internal::nat_list(arr) + ", maxRead := " +
-          plan_proofs_internal::nat_list(rd) + ",\n    restRead := " +
-          plan_proofs_internal::nat_list(rrd) + ", grants := " + grants +
-          ", grantMax := " + num(g.max) + ", sourceErrors := sourceErrors,\n"
-          "    defaultLoads := " + (g.any ? "false" : "true") + " }");
-  const std::string title = "# The figures of `" + config(m) + "`";
-  return {"Figures", title,
+      "The figure choices of the program: the Chernoff exponent `" + num(c.chernoff) +
+      "` at `z = " + num(c.z_num) + " / " + num(c.z_den) + "`, the round errors' exponent `" +
+      num(c.error_exp) + "`, each domain's largest array, largest challenge read, reads besides "
+      "its first combination and stream grants, and each challenge's source error.";
+  const std::string body = theorem(
+      "**The figure choices.**",
+      "abbrev choices : GordieHowe.FigureChoices :=\n  { errorExp := " + num(c.error_exp) +
+          ", chernoff := " + num(c.chernoff) + ", zNum := " + num(c.z_num) +
+          ", zDen := " + num(c.z_den) + ",\n    maxArray := " +
+          plan_proofs_internal::nat_list(c.max_array) +
+          ", maxRead := " + plan_proofs_internal::nat_list(c.max_read) +
+          ",\n    restRead := " + plan_proofs_internal::nat_list(c.rest_read) +
+          ", grants := " + grants + ",\n    sourceErrors := " + src + " }");
+  const std::string title = "# The figure choices of `" + config(m) + "`";
+  return {"Choices", title,
           plan_proofs_internal::data_module_text(
               m, {plan_proofs_internal::kProgramDataModule}, title, doc, root,
               "RealizedProgram", body)};
@@ -894,7 +985,7 @@ inline ProofModule figures_module(const ProofModuleData &d, const SystemPlan &sp
 // and its check (`programOkB true`) requires them present and checked;
 // otherwise its check requires them absent (`programOkB false`).
 inline bool has_figures(const ProofModuleData &d) {
-  return figure_inputs(plan_proofs_internal::config(d.meta)) != nullptr;
+  return figure_inputs(d.meta) != nullptr;
 }
 
 // Whether the library builds the export's honest strategy and a
@@ -902,7 +993,7 @@ inline bool has_figures(const ProofModuleData &d) {
 // certified program is `GordieHowe.Certified` at its program conditions;
 // otherwise `GordieHowe.CertifiedCore` at its core conditions.
 inline bool certified_program(const ProofModuleData &d) {
-  const FigureInputs *in = figure_inputs(plan_proofs_internal::config(d.meta));
+  const FigureInputs *in = figure_inputs(d.meta);
   return in != nullptr && in->configuration;
 }
 
@@ -946,14 +1037,60 @@ inline const std::vector<CheckPart> &check_parts() {
   return parts;
 }
 
+// The module Params of the export D, when every domain has opening
+// parameters (opening_params; otherwise nullopt): the parameters record the Lean's checks read in place of the plan (Lean
+// `GordieHowe.ProofParams`): the hash, the opaque-function set, and per
+// domain, in the program's order, the packing tree's edges and the opening
+// test's parameters (a library tableau's key, a tableau with the compiler's
+// Johnson line certificate, or the evaluation test's numbers). It states
+// the description format (lean_format_line) after its import.
+inline std::optional<ProofModule> params_module(const ProofModuleData &d) {
+  const ExportMeta &m = d.meta;
+  const std::string cfg = plan_proofs_internal::config(m);
+  const std::string ns = "GordieHowe.Generated." + lean_name(m) + ".Params";
+  std::string names, doms;
+  const size_t nd = d.domain_data.size();
+  for (size_t i = 0; i < nd; ++i) {
+    names += (i == 0 ? "" : nd <= 2 ? " and " : ", ") + std::string("`") +
+             d.domain_data[i].name + "`";
+    const std::string opening = opening_params(d.domain_data[i]);
+    if (opening.empty()) return std::nullopt;
+    std::string edges;
+    for (const std::string &e : d.domain_data[i].packing) edges += (edges.empty() ? "" : ", ") + e;
+    doms += std::string(i ? ",\n" : "") + "      { packing := [" + edges +
+            "],\n        opening := " + opening + " }";
+  }
+  const std::string title = "# The parameters of `" + cfg + "`";
+  std::string o = kLeanLicenseHeader;
+  o += "module\n\npublic import GordieHoweNative.Language.ProofParams\n\n";
+  o += lean_format_line();
+  o += "@[expose] public section\n\n/-!\n" + title + "\n\n";
+  o += "Generated by `lib/gordiehowe/compiler/plan_proofs.h` from the compiled system; do not "
+       "edit.\n\n";
+  o += "- C++ commit: `" + m.cpp_commit + "`\n- bench run: `" + m.run_id + "`\n\n";
+  o += "The hash, the opaque-function set, and for each domain of the program, in the "
+       "program's order,\nthe packing tree's edges and the opening test's parameters. The "
+       "domains: " + names + ".\n-/\n\n";
+  o += "namespace " + ns + "\n\n";
+  o += "/-- The parameters of `" + cfg + "`. Sealed: importers see the name, not the body; only "
+       "the modules that check the parameters import it with `import all`. -/\n"
+       "@[no_expose, irreducible] def params : GordieHowe.ProofParams :=\n  { hash := " +
+       plan_export_internal::str(d.hash) + ",\n    opaqueSet := ." +
+       opaque_set(d.opaque_args, frontend_of(d.meta.config), d.fields.size()) +
+       ",\n    domains := [\n" + doms + "] }\n\nend " + ns + "\n";
+  return ProofModule{"Params", title, o};
+}
+
 // The modules of the program's data and its check (the library core,
 // GordieHowe/Applications/Program), when the library has the export's
 // fields and tableaus (SP):
 //   FieldTable  the interpretation's descriptor, each domain's field and
 //               each circuit's domain (`GordieHowe.FieldTable`);
 //   Tableau     each domain's tableau descriptor (`GordieHowe.TableauDesc`);
-//   Figures     the figures' numerals (`GordieHowe.FiguresData`), for a
-//               configuration with figures (certified_program);
+//   Choices     the figure choices (`GordieHowe.FigureChoices`), for a
+//               configuration with figure inputs (has_figures); the module
+//               Figures, the figures' numerals, is printed by the Lean from
+//               the program's data and these (scripts/print_figures.sh);
 //   Data        the program's data (`GordieHowe.ProgramData`), a constructor
 //               literal of the program's named constants;
 //   GordieHoweCheck.<P>  the program passes its check (`programOk`): one
@@ -965,6 +1102,8 @@ inline const std::vector<CheckPart> &check_parts() {
 //   Certified   the certified program (`GordieHowe.Certified`, or
 //               `GordieHowe.CertifiedCore` with no figures) and its proof
 //               system.
+// A system of the V2 format (SP.v2) gets the modules of a system of the
+// published format, in the same text.
 inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
                                                      const SystemPlan &sp) {
   using plan_proofs_internal::and_list;
@@ -979,11 +1118,16 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
   const std::string root = "GordieHowe.Generated." + lean_name(m);
   const std::string cfg = config(m);
   const size_t nd = d.domain_data.size(), nc = d.circuit_domains.size();
+  // The certified program's templates (Completion and the full Certified)
+  // at either format; the figure choices are any configuration's with
+  // figure inputs.
   const bool full = certified_program(d);
   const bool figs = has_figures(d);
   const std::string figs_arg = figs ? "true" : "false";
   const bool shapes = !d.shape_facts.empty();
-  // The program has no field-form `mod_q` and the honest strategy reads it.
+  // The program has no field-form `mod_q` (proof_module_data's walk of the
+  // predicates; the kernel leaf NoFieldForm checks it again) and the honest
+  // strategy reads it.
   const bool no_field_form = full && !d.field_form;
   auto num = [](size_t x) { return std::to_string(x); };
   auto mod = [&](const std::string &leaf) { return lean_module_name(m, leaf); };
@@ -1053,37 +1197,19 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
                                             "GordieHowe.RealizedProgram.SelCert :=" +
                                                 list + "]"))});
   }
-  // Tableau.
-  {
-    std::vector<std::string> tdesc;
-    std::string list;
-    for (size_t i = 0; i < nd; ++i) {
-      tdesc.push_back("`" + d.domain_data[i].name + "` " + sp.domains[i].tableau);
-      list += (i == 0 ? "\n  [" : ",\n    ") + sp.domains[i].tableau;
-    }
-    const std::string title = "# The tableaus of `" + cfg + "`";
-    const std::string doc =
-        "Each domain's Ligero tableau (`GordieHowe.TableauDesc`): one of the library's, or the "
-        "plan's numbers with the compiler's weighted Johnson line certificate "
-        "(`lib/gordiehowe/compiler/ligero_choice.h`). The domains: " +
-        and_list(tdesc) + ".";
-    out.push_back({"Tableau", title,
-                   data_module_text(m, {kProgramDataModule}, title, doc, root, "",
-                                    theorem("**The tableau of each domain.**",
-                                            "abbrev tableaus : List GordieHowe.TableauDesc :=" +
-                                                list + "]"))});
-  }
   // Figures.
-  if (figs) out.push_back(figures_module(d, sp));
+  if (figs) out.push_back(choices_module(d, sp));
   // Data.
   const std::vector<std::string> circuits = plan_proofs_internal::circuit_modules(d);
   const std::vector<std::string> gkr = plan_proofs_internal::distinct(circuits);
-  std::vector<std::string> data_imports = {mod("Program"), mod("Plan"), mod("Structure"),
+  std::vector<std::string> data_imports = {mod("Program"), mod("Params"), mod("Structure"),
                                            mod("Cert"), mod("Derivs"), mod("Honest.Nodes")};
   for (const std::string &g : gkr) data_imports.push_back(mod(g));
   data_imports.push_back(mod("FieldTable"));
-  if (figs) data_imports.push_back(mod("Figures"));
-  data_imports.push_back(mod("Tableau"));
+  if (figs) {
+    data_imports.push_back(mod("Choices"));
+    data_imports.push_back(mod("Figures"));
+  }
   if (shapes) data_imports.push_back(mod("Shapes"));
   if (!d.source_roles.empty()) data_imports.push_back(mod("SourceRoles"));
   if (!d.selections.empty()) data_imports.push_back(mod("Selections"));
@@ -1095,17 +1221,19 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
     const std::string doc =
         "`data`: the program's `GordieHowe.ProgramData`, a constructor literal of the "
         "program's named constants: its computational inputs (`runtimeInputs`: the program, the "
-        "plan, the field table, the tableaus and the figures" +
-        std::string(figs ? "" : " (none: the configuration states none)") +
+        "parameters, the field\ntable and the figures" +
+        std::string(figs ? " (the choices and the figures the Lean prints from them)"
+                         : " (none: the configuration states none)") +
         "; `completionInputs`: the structure records and the completion certificate), the "
         "hints, " +
         std::string(nc == 0 ? "no GKR certificate" : "the GKR certificates") + " and the shapes.";
     std::string body = theorem(
         "**The computational inputs** of the proof system and the certified data.",
         "abbrev runtimeInputs : GordieHowe.RuntimeInputs :=\n"
-        "  { program := Program.program, plan := Plan.plan, fieldTable := fieldTable,\n"
-        "    tableaus := tableaus, figures := " +
-            std::string(figs ? "figuresData" : "GordieHowe.FiguresData.none") + " }");
+        "  { program := Program.program, params := Params.params, fieldTable := fieldTable,\n"
+        "    figures := " +
+            std::string(figs ? "some { choices := choices, figures := figures }" : "none") +
+            " }");
     body += theorem(
         "**The computational inputs of the honest strategy.**",
         "abbrev completionInputs : GordieHowe.CompletionInputs :=\n"
@@ -1173,9 +1301,9 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
                 "  decide +kernel";
       }
       // The generated programs the part evaluates, each imported with `import all`:
-      // the program and its plan, and for the shapes part the source program of
-      // each embedding claim, which the claim's check reads.
-      std::vector<std::string> sealed = {mod("Program"), mod("Plan")};
+      // the program and its parameters, and for the shapes part the source
+      // program of each embedding claim, which the claim's check reads.
+      std::vector<std::string> sealed = {mod("Program"), mod("Params")};
       if (std::string(p.leaf) == "Shapes")
         for (const auto &f : d.shape_facts)
           if (!f.import_module.empty()) sealed.push_back(f.import_module);
@@ -1233,8 +1361,9 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
   // Pending.Small.
   {
     const std::string title = "# Small conditions of `" + cfg + "`";
-    std::string body = theorem("**The tableaus check.**",
-                               "theorem tableausOk : data.TableausOk := by\n  decide +kernel");
+    std::string body = theorem("**The parameters check.**",
+                               "theorem paramsOk : ParamsOk data.program data.params := by\n"
+                               "  decide +kernel");
     body += theorem("**The field table is the program's.**",
                     "theorem fieldTableOk : data.FieldTableOk :=\n"
                     "  .of_fieldTableB (by decide +kernel)");
@@ -1245,7 +1374,7 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
                    plan_proofs_internal::with_import_all(
                        data_module_text(m, {mod("Data"), kConditionsModule}, title, pending_doc,
                                         root, opens, body),
-                       {mod("Program"), mod("Plan")})});
+                       {mod("Program"), mod("Params")})});
   }
   // Pending.Model.
   {
@@ -1276,11 +1405,11 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
              m, imports, title, pending_doc, root, opens,
              theorem("**The model of the interpretation** (`Interp.Model.of_models`, the "
                      "registry's field models).",
-                     "theorem model : data.interp.Model data.plan data.program [] :=\n"
+                     "theorem model : data.interp.Model data.params data.program [] :=\n"
                      "  .of_models data.fieldTable.interp.models (by decide +kernel) "
                      "(by decide +kernel)\n    (by decide +kernel) (" + sp.opaque_bit +
                          ")\n    (" + mac + ")\n    (" + ff + ")")),
-             {mod("Program"), mod("Plan")})});
+             {mod("Program"), mod("Params")})});
   }
   // The kernel GKR part, composed from the original bounded circuit proofs.
   {
@@ -1333,7 +1462,7 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
                     "  pads := checked.pads\n  derivable := checked.derivable\n"
                     "  cells := checked.cells\n  source := checked.source\n"
                     "  locality := checked.locality\n  model := model\n"
-                    "  tableaus := tableausOk\n"
+                    "  params := paramsOk\n"
                     "  fields := .of_descs fieldTableOk checked.fieldDescs packingsOk\n"
                     "    (.of_descs packingsOk checked.tableaus)\n"
                     "  selections := checked.selections\n"
@@ -1361,7 +1490,7 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
     body += theorem("**The interpretation is the registry's**, at reducible transparency.",
                     "theorem interp_eq : interp = data.interp := by\n  with_reducible rfl");
     body += theorem("**The proof systems of the program** (`RealizedProgram.ProofSystem`).",
-                    "abbrev ProofSystems : Type 1 :=\n  Program.program.ProofSystem Plan.plan interp");
+                    "abbrev ProofSystems : Type 1 :=\n  Program.program.ProofSystem Params.params interp");
     std::string triples = "[";
     for (size_t c = 0; c < nc; ++c) {
       const std::string cert = circuits[c] + ".cert";
@@ -1392,12 +1521,12 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
                       "    shapes := checked.shapes\n    sourceRoles := checked.sourceRoles }");
       body += theorem("**The ready data of the domains** (`GordieHowe.RuntimeInputs.ready`).",
                       "def ready : ∀ d : Fin Program.program.domains.length,\n"
-                      "    Program.program.FieldReady interp d Plan.plan :=\n"
+                      "    Program.program.FieldReady interp d Params.params :=\n"
                       "  runtimeInputs.ready conditions.readyFacts");
       body += theorem("**The certified data of the program** "
                       "(`GordieHowe.RuntimeInputs.certified`), with full GKR certificates "
                       "confined to proofs and its ready data named (`ready`).",
-                      "def certified : CertifiedProgram Plan.plan Program.program interp :=\n"
+                      "def certified : CertifiedProgram Params.params Program.program interp :=\n"
                       "  { runtimeInputs.certified completionInputs conditions.fullFacts with\n"
                       "    ready := ready }");
     }
@@ -1476,8 +1605,10 @@ inline std::vector<ProofModuleData::ShapeFact> shape_facts_of(const ir::Program 
         break;
       }
       case ir::Value::kPadCopy:
-        f.claim = ".kindPadCopy " + num(v) + " " + num(x.ref) + " \"polynomialBits\"";
-        f.statement = lhs + " = .padCopy " + num(x.ref) + " \"polynomialBits\"";
+        f.claim = ".kindPadCopy " + num(v) + " " + num(x.ref) +
+                  (x.modular_bits ? " .modularBits" : " .polynomialBits");
+        f.statement = lhs + " = .padCopy " + num(x.ref) +
+                      (x.modular_bits ? " .modularBits" : " .polynomialBits");
         f.sound = "kindPadCopy";
         break;
       case ir::Value::kPriv:
@@ -1564,12 +1695,11 @@ inline std::vector<ProofModuleData::ShapeFact> shape_facts_of(const ir::Program 
         break;
       }
       case ir::Predicate::kCross: {
-        const std::string x = paren(pr.expr(q.lhs)), y = paren(pr.expr(q.rhs));
-        const std::string kind = Printer::cross_kind(q);
-        f.claim = ".crossParts " + num(k) + " " + d + " " + x + " " + num(q.dy) + " " + y + " " +
-                  kind;
-        f.statement = "∃ c, " + body + " = .cross " + d + " " + x + " " + num(q.dy) + " " + y +
-                      " " + kind + " c";
+        // The claim names the whole record (Lean `CrossPred`), as the
+        // program writes it.
+        const std::string cross = pr.cross(q);
+        f.claim = ".crossParts " + num(k) + " " + cross;
+        f.statement = body + " = .cross " + cross;
         f.sound = "crossParts";
         break;
       }
@@ -1793,11 +1923,13 @@ inline void append_named_shape_metadata(const ir::Program &p, const ResolvedShap
 // The program embeddings PROGRAM declares, each computed from PROGRAM and its
 // source program at META's profile (SOURCES, by configuration;
 // compute_embedding). Each becomes one definition of the Shapes module and
-// one claim; the claim's check reads both programs.
-inline void append_embedding_facts(const ExportMeta &meta,
-                                   const std::vector<ProgramEmbeddingSpec> &specs,
-                                   const ir::Program &program, const EmbeddingSources &sources,
-                                   std::vector<ProofModuleData::ShapeFact> &out) {
+// one claim; the claim's check reads both programs. CHALS (when given)
+// receives each embedding's challenge images (`EmbedData.chals`) by its name.
+inline void append_embedding_facts(
+    const ExportMeta &meta, const std::vector<ProgramEmbeddingSpec> &specs,
+    const ir::Program &program, const EmbeddingSources &sources,
+    std::vector<ProofModuleData::ShapeFact> &out,
+    std::map<std::string, std::vector<size_t>> *chals = nullptr) {
   auto nums = [](const std::vector<size_t> &xs) {
     std::string s = "[";
     for (size_t i = 0; i < xs.size(); ++i) s += (i ? ", " : "") + std::to_string(xs[i]);
@@ -1811,13 +1943,14 @@ inline void append_embedding_facts(const ExportMeta &meta,
   };
   for (const auto &spec : specs) {
     auto it = sources.find(spec.source_config);
-    if (it == sources.end() || it->second == nullptr)
+    if (it == sources.end() || it->second.program == nullptr)
       plan_export_internal::export_fail("the embedding '" + spec.name + "' reads the program of '" +
                                         spec.source_config + "', which the export was not given");
-    const EmbeddingData d = compute_embedding(spec, *it->second, program);
+    const EmbeddingData d = compute_embedding(spec, *it->second.program, program);
+    if (chals != nullptr) (*chals)[spec.name] = d.chals;
     ExportMeta source = meta;
     source.config = spec.source_config;
-    source.lean_name.clear();
+    source.lean_name = it->second.lean_name;
     const std::string def = shape_fact_name("embedding", spec.name, "data");
     ProofModuleData::ShapeFact f;
     f.name = shape_fact_name("embedding", spec.name, "holds");
@@ -2089,7 +2222,7 @@ inline ProofModule source_roles_module(const ProofModuleData &d) {
   std::string entries;
   for (const auto &r : d.source_roles) {
     const std::string node = r.node.empty() ? "none" :
-        "some ⟨" + plan_export_internal::str(r.node) + ", 0⟩";
+        "some ⟨" + plan_export_internal::str(r.node) + "⟩";
     entries += (entries.empty() ? "" : ",\n") + std::string("  ⟨") +
         std::to_string(r.value) + ", " + source_role_tag(r.role) + ", " + std::to_string(r.slot) +
         ", " + std::to_string(r.field) + ", " + node + "⟩";
@@ -2194,6 +2327,444 @@ inline std::vector<ProofModule> shape_check_modules(const ProofModuleData &d) {
   return out;
 }
 
+// The module declaring the attribute `shape_reads`.
+inline constexpr char kShapeReadsModule[] = "GordieHowe.Language.RealizedProgram.ShapeReadsAttr";
+
+// The module Names of the export D: the instance of its application's
+// naming schema (resolve_naming: the schema's V1 extension at a published
+// program) at the program, one field per line in the schema's order, each
+// the position of its source object (`⟨n⟩`, an index map `idxN`, a count, a
+// list, a range, a family, a grid, a vector `Id.vec ![…]` or a matrix
+// `Id.mat ![![…], …]`) or an embedding's data. It imports the
+// schema's module and the program, and the program's Shapes where a field
+// reads an embedding's data; the instance is a plain (reducible)
+// `instance`, so a field read is one δ-step to a numeral. After it, in the
+// simp set `shape_reads`, each field's numbers by `rfl`, read at the
+// instance (`names.<field>`): a scalar's position or a count, a list's
+// members (and its length where it holds a digit run or is the
+// realization's predicates), a range's ends, a family's or grid's base,
+// strides and counts, a vector's or matrix's entries; a range's
+// membership; each list's distinctness by `decide` where its members are
+// distinct; and the instance of the schema's facts class, when it has one.
+// At the redraw extension the instance holds its fields too, and the facts
+// marked REDRAW are stated.
+inline ProofModule names_module(const ProofModuleData &d) {
+  using plan_proofs_internal::config;
+  using plan_proofs_internal::header;
+  using plan_proofs_internal::theorem;
+  const ExportMeta &m = d.meta;
+  const NamingSchema &schema = d.naming.schema;
+  if (d.naming.cls.empty() || d.naming.fields.empty())
+    throw std::runtime_error("names: unresolved naming schema " + schema.schema);
+  for (const ResolvedNamingField &f : d.naming.fields)
+    if (f.term.empty())
+      throw std::runtime_error("names: field '" + f.field + "' unresolved (embedding '" +
+                               f.embedding + "')");
+  std::vector<std::string> imports = {schema.module, kShapeReadsModule,
+                                      lean_module_name(m, "Program")};
+  if (d.naming.reads_shapes) imports.push_back(lean_module_name(m, "Shapes"));
+  const RoleSlotGrid &slots = schema.role_slots;
+  const bool has_slots = !d.naming.slots_term.empty();
+  if (has_slots && slots.module != schema.module) imports.insert(imports.begin() + 1, slots.module);
+  if (!schema.name_facts.empty())
+    imports.insert(imports.begin() + 1, schema.fact_imports.begin(), schema.fact_imports.end());
+  const std::string prog_ns = lean_namespace(m, "Program");
+  const std::string ns = lean_namespace(m, "Names");
+  const std::string title = "# The names of `" + config(m) + "`";
+  std::string o = header(m, imports, title, {},
+                         schema.description + " (`" + d.naming.cls +
+                             "`) at this program: each field the position of its source "
+                             "object, found by name.",
+                         false);
+  o += "namespace " + ns + "\n\nopen RealizedProgram " + prog_ns + "\n\n";
+  std::string fields;
+  for (const ResolvedNamingField &f : d.naming.fields)
+    fields += "\n  " + f.field + " := " + f.term;
+  o += theorem("**The names of `" + config(m) + "`.**",
+               "instance names : " + d.naming.cls + " Program.program where" + fields);
+  // The fields' numbers, one rewrite each, in `shape_decide`'s simp set.
+  auto num = [](size_t n) { return std::to_string(n); };
+  auto ids = [&](const std::vector<size_t> &xs) {
+    std::string s = "[";
+    for (size_t i = 0; i < xs.size(); ++i) s += (i ? ", " : "") + std::string("⟨") + num(xs[i]) + "⟩";
+    return s + "]";
+  };
+  std::string facts;
+  for (const ResolvedNamingField &f : d.naming.fields) {
+    using Shape = ResolvedNamingField::Shape;
+    const std::string read = "names." + f.field;
+    const std::string tag = "@[shape_reads] theorem " + f.field;
+    const std::vector<size_t> &x = f.numbers;
+    switch (f.shape) {
+      case Shape::kOther: break;
+      case Shape::kScalar:
+        facts += tag + "_val : (" + read + " : Nat) = " + num(x.at(0)) + " := rfl\n";
+        break;
+      case Shape::kList: {
+        facts += tag + "_val : " + read + " = " + ids(x) + " := rfl\n";
+        if (f.length || f.realization)
+          facts += tag + "_length : " + read + ".length = " + num(x.size()) + " := rfl\n";
+        // A list with a repeated member has no distinctness fact.
+        if (std::set<size_t>(x.begin(), x.end()).size() == x.size())
+          facts += "theorem " + f.field + "_nodup : (" + read +
+                   ".map RealizedProgram.Id.val).Nodup := by decide\n";
+        break;
+      }
+      case Shape::kRange:
+        facts += tag + "_lo_val : (" + read + ".lo : Nat) = " + num(x.at(0)) + " := rfl\n";
+        facts += tag + "_hi_val : (" + read + ".hi : Nat) = " + num(x.at(1)) + " := rfl\n";
+        facts += "theorem " + f.field + "_mem_iff {k : Nat} : " + read + ".Mem k ↔ " + num(x[0]) +
+                 " ≤ k ∧ k ≤ " + num(x[1]) + " := Iff.rfl\n";
+        break;
+      case Shape::kVector:
+      case Shape::kMatrix:
+        facts += tag + "_val : " + read + " = " + f.term + " := rfl\n";
+        break;
+      case Shape::kFamily:
+      case Shape::kGrid: {
+        facts += tag + "_val : (" + read + ".base : Nat) = " + num(x.at(0)) + " := rfl\n";
+        const std::vector<std::string> parts = f.shape == Shape::kGrid
+            ? std::vector<std::string>{"rowStride", "rows", "stride", "count"}
+            : std::vector<std::string>{"stride", "count"};
+        for (size_t i = 0; i < parts.size(); ++i)
+          facts += tag + "_" + parts[i] + " : " + read + "." + parts[i] + " = " +
+                   num(x.at(i + 1)) + " := rfl\n";
+        break;
+      }
+    }
+  }
+  if (!facts.empty())
+    o += "/-! The numbers of the fields, one rewrite each, in the simp set of `shape_decide` "
+         "(`shape_reads`). -/\n\n" + facts + "\n";
+  if (!schema.facts_class.empty()) {
+    std::string body;
+    for (const auto &[field, proof] : schema.facts) body += "\n  " + field + " := " + proof;
+    o += theorem("**The facts about the names** (`" + schema.facts_class + "`).",
+                 "instance facts : " + schema.facts_class + " Program.program where" + body);
+  }
+  // The facts about the names alone, each decided at the numerals.
+  // `NN.` is the instance as the schema's own class (a V1 extension's parent).
+  const std::string own = d.naming.cls == schema.schema
+      ? "names."
+      : "names.to" + schema.schema.substr(schema.schema.rfind('.') + 1) + ".";
+  const bool v1 = !schema.schema_v1.empty() && d.naming.cls == schema.schema_v1;
+  const bool redraw = !schema.schema_redraw.empty() && d.naming.cls == schema.schema_redraw;
+  for (const NameFact &f : schema.name_facts) {
+    if ((f.v1 && !v1) || (f.redraw && !redraw)) continue;
+    std::string st = f.statement;
+    for (size_t at = st.find("NN."); at != std::string::npos; at = st.find("NN.", at + own.size()))
+      st.replace(at, 3, own);
+    o += theorem(f.doc, "theorem " + f.name + " :\n    " + st + " :=\n  " + f.proof);
+  }
+  // The grid of source-role slots, its numbers and its facts.
+  if (has_slots) {
+    const std::vector<size_t> &x = d.naming.slots_numbers;
+    o += theorem("**The source-role slots of `" + config(m) + "`.**",
+                 "instance roleSlots : " + slots.cls + " Program.program where\n  " + slots.field +
+                     " := " + d.naming.slots_term);
+    const std::string read = "roleSlots." + slots.field;
+    const std::string tag = "@[shape_reads] theorem " + slots.field;
+    std::string nums = tag + "_val : (" + read + ".base : Nat) = " + num(x.at(0)) + " := rfl\n";
+    const char *parts[] = {"rowStride", "rows", "stride", "count"};
+    for (size_t i = 0; i < 4; ++i)
+      nums += tag + "_" + parts[i] + " : " + read + "." + parts[i] + " = " + num(x.at(i + 1)) +
+              " := rfl\n";
+    o += nums + "\n";
+    if (!slots.facts_class.empty()) {
+      std::string body;
+      for (const auto &[field, proof] : slots.facts) body += "\n  " + field + " := " + proof;
+      o += theorem("**The source-role slots are a regular grid** (`" + slots.facts_class + "`).",
+                   "instance roleSlotsFacts : " + slots.facts_class + " Program.program where" +
+                       body);
+    }
+  }
+  return {"Names", title, o + "end " + ns + "\n"};
+}
+
+// The module PredicateRoles of the export D, when its naming schema has the
+// realization's predicates: the roles of the program's predicates and
+// values, in order, as data. The check leaf of the same name proves them
+// the program's.
+inline std::optional<ProofModule> predicate_roles_module(const ProofModuleData &d) {
+  using plan_proofs_internal::config;
+  using plan_proofs_internal::data_module_text;
+  using plan_proofs_internal::theorem;
+  if (d.naming.predicate_roles.empty()) return std::nullopt;
+  const ExportMeta &m = d.meta;
+  auto list = [](const std::vector<std::string> &xs) {
+    std::string s = "[";
+    for (size_t i = 0; i < xs.size(); ++i) s += (i ? ", " : "") + xs[i];
+    return s + "]";
+  };
+  const std::string title = "# The roles of `" + config(m) + "`";
+  return ProofModule{
+      "PredicateRoles", title,
+      data_module_text(
+          m, {lean_module_name(m, "Program")}, title,
+          "The roles of the predicates and the values of `" + lean_namespace(m, "Program") +
+              ".program`, in order, as data (the check leaf `" +
+              check_module_name(m, "PredicateRoles") + "` proves them the program's).",
+          lean_namespace(m, "PredicateRoles"), "RealizedProgram",
+          theorem("**The roles of the program's predicates**, in order.",
+                  "def predicateRoles : List PredRole :=\n  " + list(d.naming.predicate_roles)) +
+              theorem("**The roles of the program's values**, in order.",
+                      "def valueRoles : List ValueRole :=\n  " + list(d.naming.value_roles)))};
+}
+
+// The check leaf PredicateRoles of the export D, in the check source tree
+// ROOT (the same text in both trees): the program's predicates' and values'
+// roles are the lists of the module PredicateRoles, decided by the kernel
+// at the program, which it imports with `import all`.
+inline ProofModule predicate_roles_check_module(const ProofModuleData &d, const char *root) {
+  using plan_proofs_internal::config;
+  using plan_proofs_internal::data_module_text;
+  using plan_proofs_internal::theorem;
+  const ExportMeta &m = d.meta;
+  const std::string title = "# The roles of `" + config(m) + "`, checked";
+  const std::string roles = lean_namespace(m, "PredicateRoles");
+  return {"PredicateRoles", title,
+          plan_proofs_internal::with_import_all(
+              data_module_text(
+                  m, {lean_module_name(m, "PredicateRoles")}, title,
+                  "The roles of the program's predicates and values are the lists `" + roles +
+                      ".predicateRoles` and `" + roles +
+                      ".valueRoles`, decided by the kernel in a module of its own.",
+                  check_module_name(m),
+                  "GordieHowe RealizedProgram GordieHowe.Generated." + lean_name(m),
+                  theorem("**The predicates' roles** are `PredicateRoles.predicateRoles`.",
+                          "theorem predicateRolesOk :\n    (Program.program.predicates.map "
+                          "Predicate.role == PredicateRoles.predicateRoles) = true := by\n"
+                          "  decide +kernel") +
+                      theorem("**The values' roles** are `PredicateRoles.valueRoles`.",
+                              "theorem valueRolesOk :\n    (Program.program.values.map "
+                              "Value.role == PredicateRoles.valueRoles) = true := by\n"
+                              "  decide +kernel")),
+              {lean_module_name(m, "Program")}),
+          root};
+}
+
+// The program's redraws as a Lean list of pairs, `[(1, 4), (0, 5)]`.
+inline std::string redraws_term(const ResolvedNaming &n) {
+  std::string s = "[";
+  for (size_t i = 0; i < n.program_redraws.size(); ++i)
+    s += (i ? ", (" : "(") + std::to_string(n.program_redraws[i].first) + ", " +
+         std::to_string(n.program_redraws[i].second) + ")";
+  return s + "]";
+}
+
+// The check leaf Redraws of the export D, where its naming holds the
+// schema's redraws, in the check source tree ROOT (the same text in both
+// trees): the program's redraws are the list the export read, decided by
+// the kernel at the program, which it imports with `import all`.
+inline ProofModule redraws_check_module(const ProofModuleData &d, const char *root) {
+  using plan_proofs_internal::config;
+  using plan_proofs_internal::data_module_text;
+  using plan_proofs_internal::theorem;
+  const ExportMeta &m = d.meta;
+  const std::string title = "# The redraws of `" + config(m) + "`, checked";
+  return {"Redraws", title,
+          plan_proofs_internal::with_import_all(
+              data_module_text(
+                  m, {lean_module_name(m, "Program")}, title,
+                  "The program's redraws (`RealizedProgram.redraws`: each a challenge and the "
+                  "challenge of its second draw) are the list the export read, decided by the "
+                  "kernel in a module of its own.",
+                  check_module_name(m),
+                  "GordieHowe RealizedProgram GordieHowe.Generated." + lean_name(m),
+                  theorem("**The program's redraws**, in order.",
+                          "theorem redrawsOk :\n    (Program.program.redraws == " +
+                              redraws_term(d.naming) + ") = true := by\n  decide +kernel")),
+              {lean_module_name(m, "Program")}),
+          root};
+}
+
+// The module NameFacts of the export D: the facts at the names that read
+// more than the program's text. The program's source challenges are the
+// members of the schema's source-challenge field (from the program's
+// well-formedness, the checked conditions of the module Core, and its source
+// challenges' shape fact), where the export has the modules Certified and
+// ShapeFacts; the realization's predicates are the members of their field
+// (from the roles' check leaf), where the schema has that field. At the
+// redraw extension: the program's redraws (from their check leaf), each of
+// the schema's redrawn challenges drawn again as its copy, and, where the
+// export has the module ShapeFacts, the copy's value its challenge in its
+// field.
+inline std::optional<ProofModule> name_facts_module(const ProofModuleData &d, bool certified) {
+  using plan_proofs_internal::config;
+  using plan_proofs_internal::header;
+  using plan_proofs_internal::theorem;
+  const ResolvedNamingField *sources = nullptr, *realization = nullptr;
+  for (size_t i = 0; i < d.naming.schema.fields.size(); ++i)
+    if (d.naming.schema.fields[i].form == NamingField::Form::kSourceChallenges && certified)
+      for (const ResolvedNamingField &f : d.naming.fields)
+        if (f.field == d.naming.schema.fields[i].field) sources = &f;
+  for (const ResolvedNamingField &f : d.naming.fields)
+    if (f.realization) realization = &f;
+  const bool redraws = !d.naming.redraws.empty();
+  if (sources == nullptr && realization == nullptr && !redraws) return std::nullopt;
+  // The challenge fields' facts read the shape facts, where the export has them.
+  const bool chals = certified && !d.chal_facts.empty();
+  const ExportMeta &m = d.meta;
+  const std::string ns = lean_namespace(m, "NameFacts");
+  const std::string title = "# The facts at the names of `" + config(m) + "`";
+  std::vector<std::string> imports = {lean_module_name(m, "Names")};
+  if (sources) {
+    imports.push_back(lean_module_name(m, "Core"));
+    imports.push_back(lean_module_name(m, "ShapeFacts"));
+  }
+  if (realization) {
+    imports.push_back(lean_module_name(m, "PredicateRoles"));
+    imports.push_back(check_module_name(m, "PredicateRoles"));
+  }
+  // A redraw's value facts read the shape facts, where the export has them.
+  const bool redraw_values = redraws && certified && d.redraw_facts.size() == d.naming.redraws.size();
+  if (chals && !sources && !redraw_values) imports.push_back(lean_module_name(m, "ShapeFacts"));
+  if (redraws) {
+    if (redraw_values && !sources) imports.push_back(lean_module_name(m, "ShapeFacts"));
+    if (redraw_values) imports.push_back("GordieHowe.Language.RealizedProgram.ValueShape");
+    imports.push_back(check_module_name(m, "Redraws"));
+  }
+  std::string o = header(m, imports, title, {},
+                         "The facts at the names (`" + lean_namespace(m, "Names") +
+                             ".names`) that read the program's checked data.",
+                         false);
+  o += "namespace " + ns + "\n\nopen RealizedProgram " + lean_namespace(m, "Program") + "\n\n";
+  if (sources)
+    o += theorem("**The program's source challenges are the field `" + sources->field +
+                     "`'s members.**",
+                 "theorem isSourceChal_iff {j : Nat} :\n"
+                 "    Program.program.IsSourceChal j ↔\n"
+                 "      j ∈ Names.names." + sources->field + ".map RealizedProgram.Id.val := by\n"
+                 "  rw [Program.program.isSourceChal_iff_mem_sourceChallengeIds checked.wellFormed,\n"
+                 "    ShapeFacts.source_challenges]\n"
+                 "  rfl");
+  if (realization) {
+    const std::string chk = check_module_name(m);
+    const std::string n = std::to_string(d.naming.predicate_roles.size());
+    const std::string f = "Names.names." + realization->field;
+    const std::string vrole = "PredicateRoles.valueRoles.getD v (default : Value).role";
+    o += theorem("**The predicates' roles** are `PredicateRoles.predicateRoles`.",
+                 "theorem predicates_role :\n    Program.program.predicates.map Predicate.role = "
+                 "PredicateRoles.predicateRoles :=\n  eq_of_beq " + chk + ".predicateRolesOk");
+    o += theorem("**The values' roles** are `PredicateRoles.valueRoles`.",
+                 "theorem values_role :\n    Program.program.values.map Value.role = "
+                 "PredicateRoles.valueRoles :=\n  eq_of_beq " + chk + ".valueRolesOk");
+    o += theorem("**Predicate `p`'s role**, from the table.",
+                 "theorem predicate_role (p : Nat) :\n    (Program.program.predicate p).role =\n"
+                 "      PredicateRoles.predicateRoles.getD p (default : Predicate).role := by\n"
+                 "  rw [Program.program.predicate_eq_getD, ← List.getD_map (f := Predicate.role),\n"
+                 "    predicates_role]");
+    o += theorem("**Value `v`'s role**, from the table.",
+                 "theorem value_role (v : Nat) :\n    (Program.program.value v).role = " + vrole +
+                     " := by\n"
+                     "  rw [Program.program.value_eq_getD, ← List.getD_map (f := Value.role), values_role]");
+    o += theorem("**The program's number of predicates.**",
+                 "theorem predicates_length : Program.program.predicates.length = " + n +
+                     " := by\n  rw [← List.length_map Predicate.role, predicates_role]\n  decide +kernel");
+    o += theorem("**Whether a role is the realization's**: of role realization, or the type "
+                 "check of a value that is not a source value.",
+                 "def realizationRole : PredRole → Bool\n"
+                 "  | .realization _ => true\n"
+                 "  | .type v => PredicateRoles.valueRoles.getD v (default : Value).role != .source\n"
+                 "  | .source => false");
+    o += theorem("`realizationRole` decides the realization's roles.",
+                 "theorem realizationRole_iff (r : PredRole) :\n"
+                 "    realizationRole r = true ↔\n"
+                 "      (∃ q, r = .realization q) ∨ ∃ v, r = .type v ∧ " + vrole +
+                     " ≠ .source := by\n"
+                     "  cases r <;> simp [realizationRole]");
+    o += theorem("**The realization's predicates are the field `" + realization->field +
+                     "`'s members.**",
+                 "theorem " + realization->field + "_mem_iff {p : Nat} :\n"
+                 "    p ∈ " + f + ".map Id.val ↔\n"
+                 "      p < Program.program.predicates.length ∧\n"
+                 "        ((∃ q, (Program.program.predicate p).role = .realization q) ∨\n"
+                 "          ∃ v, (Program.program.predicate p).role = .type v ∧\n"
+                 "            (Program.program.value v).role ≠ .source) := by\n"
+                 "  have h : " + f + ".map Id.val = (List.range " + n + ").filter fun p =>\n"
+                 "      realizationRole (PredicateRoles.predicateRoles.getD p "
+                 "(default : Predicate).role) := by\n"
+                 "    decide +kernel\n"
+                 "  simp only [predicates_length, predicate_role, value_role, "
+                 "← realizationRole_iff, h,\n"
+                 "    List.mem_filter, List.mem_range]");
+  }
+  if (redraws) {
+    o += theorem("**The program's redraws**, from their check.",
+                 "theorem redraws_eq : Program.program.redraws = " + redraws_term(d.naming) +
+                     " :=\n  eq_of_beq " + check_module_name(m) + ".redrawsOk");
+    for (size_t i = 0; i < d.naming.redraws.size(); ++i) {
+      const ResolvedRedraw &r = d.naming.redraws[i];
+      const std::string chal = "Names.names." + r.spec.chal, copy = "Names.names." + r.spec.copy;
+      o += theorem("**The challenge `" + r.spec.chal + "` is drawn again as `" + r.spec.copy +
+                       "`.**",
+                   "theorem redrawOf_" + r.spec.chal + " :\n    Program.program.redrawOf " + chal +
+                       " = some (" + copy + " : Nat) := by\n"
+                       "  rw [RealizedProgram.redrawOf, redraws_eq]\n  rfl");
+      if (!redraw_values || r.spec.copy_value.empty()) continue;
+      const ProofModuleData::RedrawFacts &f = d.redraw_facts[i];
+      const std::string value = "Names.names." + r.spec.copy_value;
+      o += theorem("**The value `" + r.spec.copy_value + "` is the challenge `" + r.spec.copy +
+                       "`.**",
+                   "theorem " + r.spec.copy_value + "_kind :\n    (Program.program.value " + value +
+                       ").kind = .challenge " + copy + " :=\n  ShapeFacts." + f.kind);
+      o += theorem("**The challenge `" + r.spec.copy + "` lies in the field of its value.**",
+                   "theorem " + r.spec.copy_value + "_field :\n    Program.program.chalField " +
+                       copy + " = Program.program.valueField " + value + " :=\n  ShapeFacts." +
+                       f.full + ".2.2.1.trans\n    (valueShape_field ShapeFacts." + f.header +
+                       ".2).symm");
+    }
+  }
+  if (chals)
+    for (const ProofModuleData::ChalFacts &c : d.chal_facts) {
+      const std::string chal = "(Program.program.challenge Names.names." + c.field + ")";
+      o += theorem("**The challenge `" + c.field + "` has " + std::to_string(c.size) +
+                       (c.size == 1 ? " coordinate.**" : " coordinates.**"),
+                   "theorem " + c.field + "_size : " + chal + ".size = " +
+                       std::to_string(c.size) + " :=\n  ShapeFacts." + c.full + ".2.2.2");
+      o += theorem("**The challenge `" + c.field + "` is drawn from its whole field.**",
+                   "theorem " + c.field + "_sampler : " + chal + ".sampler = .full :=\n  ShapeFacts." +
+                       c.full + ".2.1");
+      o += theorem("**The challenge `" + c.field + "` lies in field " +
+                       std::to_string(c.chal_field) + ".**",
+                   "theorem " + c.field + "_field :\n    Program.program.chalField Names.names." +
+                       c.field + " = " + std::to_string(c.chal_field) + " :=\n  ShapeFacts." +
+                       c.full + ".2.2.1");
+    }
+  return ProofModule{"NameFacts", title, o + "end " + ns + "\n"};
+}
+
+// The module Reads of the export D, when its naming schema names objects to
+// read (naming_reads_of): one numeral-keyed rewrite per part of an object
+// the frontends read, in `shape_decide`'s simp set (`shape_reads`), each
+// proved from a shape fact, then the values' kind facts given `shape_reads`.
+// It imports the certified program and its shape facts.
+inline std::optional<ProofModule> reads_module(const ProofModuleData &d) {
+  using plan_proofs_internal::config;
+  using plan_proofs_internal::header;
+  if (d.reads.empty()) return std::nullopt;
+  const ExportMeta &m = d.meta;
+  const std::string root = "GordieHowe.Generated." + lean_name(m);
+  const std::string ns = lean_namespace(m, "Reads");
+  const std::string title = "# The reads of `" + config(m) + "`";
+  std::string o = header(m,
+                         {lean_module_name(m, "Certified"), lean_module_name(m, "ShapeFacts"),
+                          "GordieHowe.Language.RealizedProgram.ShapeReads"},
+                         title, {},
+                         "One rewrite per part of a value or predicate the frontends read, each from "
+                         "a checked shape fact, keyed by the object's position. `shape_decide` "
+                         "rewrites a goal over the program with them and decides the closed goal "
+                         "that is left, which reads no program table.",
+                         false);
+  o += "namespace " + ns + "\n\nopen RealizedProgram\nopen " + root + "\nopen " + root +
+       ".Program (program)\nopen ShapeFacts\n\n";
+  for (const ProofModuleData::Read &r : d.reads)
+    o += "@[shape_reads] theorem " + r.name + " : " + r.statement + " :=\n  " + r.proof + "\n\n";
+  for (const std::string &k : d.reads_kinds) o += "attribute [shape_reads] " + k + "\n";
+  if (!d.reads_kinds.empty()) o += "\n";
+  return ProofModule{"Reads", title, o + "end " + ns + "\n"};
+}
+
 // The proof modules of the export D, in write order (a module imports only
 // modules before it, the data modules plan_export.h and plan_program.h write,
 // or the GKR modules emit_tables writes): the certificates, the structure
@@ -2209,12 +2780,36 @@ inline std::vector<ProofModule> proof_modules(const ProofModuleData &d) {
   out.push_back(honest_nodes_module(d));
   if (!d.source_roles.empty()) out.push_back(source_roles_module(d));
   if (!d.shape_facts.empty()) out.push_back(shapes_module(d));
+  if (!d.naming.schema.fields.empty()) out.push_back(names_module(d));
+  // The parameters are written for every configuration whose domains have
+  // opening parameters, also where the library lacks a field or a check.
+  if (std::optional<ProofModule> params = params_module(d)) out.push_back(std::move(*params));
   const SystemPlan sp = system_plan(d);
   if (!sp.ok) return out;
   for (ProofModule &mod : program_data_modules(d, sp)) out.push_back(std::move(mod));
   if (!d.source_roles.empty()) out.push_back(source_role_facts_module(d));
   if (!d.shape_facts.empty())
     for (ProofModule &mod : shape_check_modules(d)) out.push_back(std::move(mod));
+  // The facts at the names that read the certified program and its shapes.
+  auto has = [&](const char *leaf) {
+    return std::any_of(out.begin(), out.end(), [&](const ProofModule &x) { return x.leaf == leaf; });
+  };
+  if (has("Names")) {
+    if (std::optional<ProofModule> roles = predicate_roles_module(d)) {
+      out.push_back(std::move(*roles));
+      out.push_back(predicate_roles_check_module(d, plan_proofs_internal::kKernelCheckRoot));
+      out.push_back(predicate_roles_check_module(d, plan_proofs_internal::kNativeCheckRoot));
+    }
+    if (!d.naming.redraws.empty()) {
+      out.push_back(redraws_check_module(d, plan_proofs_internal::kKernelCheckRoot));
+      out.push_back(redraws_check_module(d, plan_proofs_internal::kNativeCheckRoot));
+    }
+    if (std::optional<ProofModule> facts =
+            name_facts_module(d, has("Certified") && has("ShapeFacts")))
+      out.push_back(std::move(*facts));
+    if (has("Certified") && has("ShapeFacts"))
+      if (std::optional<ProofModule> reads = reads_module(d)) out.push_back(std::move(*reads));
+  }
   return out;
 }
 
@@ -2263,6 +2858,284 @@ void packing_queries_of(const BasicCompiledSystem<S> &cs, ProofModuleData &d) {
   }
 }
 
+// The parameters module's data of the compiled system CS and its realized
+// program's data P (params_module): the fields, each domain's packing and
+// opening test, the hash and whether an opaque function takes arguments.
+template <class S>
+void params_data(const BasicCompiledSystem<S> &cs, const ProgramData &p,
+                 ProofModuleData &d) {
+  for (const auto &f : cs.program().fields)
+    d.fields.push_back({f.name, f.characteristic, f.degree});
+  for (size_t i = 0; i < cs.num_domains(); ++i) {
+    const DomainPlan pl = cs.compiled_domain(i).plan();
+    ProofModuleData::Domain dm;
+    dm.name = cs.domain(i).name;
+    dm.field = i < p.domain_fields.size() ? p.domain_fields[i] : 0;
+    dm.rate = pl.rate;
+    dm.t = pl.t;
+    dm.block_enc = pl.block_enc;
+    dm.reps = pl.ldt_reps;
+    dm.r = pl.r;
+    dm.N = pl.N;
+    dm.k = pl.k;
+    // The plan's masking `.split` (plan_export.h).
+    dm.split = pl.list_radius && pl.split;
+    dm.polynomial = pl.polynomial;
+    dm.v2 = v2_format(cs.compiled_domain(i).v2_record());
+    dm.agree = pl.agreement;
+    if (pl.agreement != 0 && !pl.polynomial)
+      dm.line = ligero_choice_detail::best_line_exhaustive(pl.N, pl.k, pl.agreement);
+    for (const auto &t : pl.tree)
+      if (t.degree != 0)
+        dm.edges.push_back(std::to_string(t.degree) + ":" +
+                           std::to_string(t.parent_degree / t.degree) + ":" +
+                           (t.squaring_chain ? "s" : "m"));
+    {
+      // The packing tree's edges with the nodes' names as the plan writes
+      // them (plan_export.h): the field's own name for its degree, `bit`
+      // for GF(2), GF(2^D) or GF(p^D) otherwise.
+      const bool char2 = cs.program().fields.at(dm.field).characteristic == "2";
+      auto node = [&](size_t D) {
+        if (D == pl.field_degree) return cs.domain(i).field_name();
+        if (char2 && D == 1) return std::string("bit");
+        return std::string(char2 ? "GF(2^" : "GF(p^") + std::to_string(D) + ")";
+      };
+      auto n = [](size_t x) { return std::to_string(x); };
+      for (const auto &t : pl.tree)
+        dm.packing.push_back(
+            "{ child := " + plan_export_internal::str(node(t.degree)) + ", parent := " +
+            plan_export_internal::str(node(t.parent_degree)) + ", mode := " +
+            (t.squaring_chain ? ".squaringChain" : ".subfieldMasks") + ", degree := " +
+            n(t.parent_degree / t.degree) + ", childDegree := " + n(t.degree) + " }");
+      const V2DomainRecord v2 = cs.compiled_domain(i).v2_record();
+      if (v2.eval.on) {
+        // The four numbers the layout fixes; the record's others are
+        // functions of them, which the export holds the plan's against.
+        const auto &e = v2.eval;
+        const std::string why = eval_definition_error(
+            e.N, e.k, e.s, e.t, pl.block_enc, e.a, e.kappa, e.nu,
+            e.first_restricted, e.blinding);
+        if (!why.empty())
+          plan_export_internal::export_fail("domain " + dm.name +
+                                            ": the evaluation test's " + why);
+        dm.eval = ".eval { N := " + n(e.N) + ", k := " + n(e.k) + ", s := " +
+                  n(e.s) + ", t := " + n(e.t) + " }";
+      }
+    }
+    for (const auto &x : pl.stream_points) {
+      if (x.name == "stage:1") dm.stage_rows = x.rows;
+    }
+    dm.constraint_grant = pl.constraint_grant;
+    d.domain_data.push_back(dm);
+  }
+  d.digest_bytes = S::Hash::kDigestSize;
+  d.hash = plan_export_internal::hash_name<typename S::Hash>();
+  for (const auto &v : p.values)
+    if (v.kind == "opaque" && !v.args.empty()) d.opaque_args = true;
+}
+
+// The source challenges of CS with their error fractions' degrees (Lean
+// `sourceErrors`, the figures module), in declaration order: a challenge's
+// degree is the plan's charge recorded under its name, and a redraw's (the
+// second challenge of a pair of the program's redraws) is 0, the Lean's
+// (0, |K|): the round figure charges a redraw nothing, its gadget's error
+// being the first draw's squared.
+template <class S>
+std::vector<ProofModuleData::SourceChallenge> source_challenges_of(
+    const BasicCompiledSystem<S> &cs) {
+  std::vector<ProofModuleData::SourceChallenge> out;
+  const ir::Program &p = cs.program();
+  for (size_t j = 0; j < p.challenges.size(); ++j) {
+    const auto &c = p.challenges[j];
+    if (c.role != ir::Challenge::Role::kSource) continue;
+    Bound degree = 0;
+    bool redraw = false;
+    for (const auto &[first, second] : p.redraws)
+      if (size_t(second) == j) redraw = true;
+    if (!redraw)
+      for (const auto &ch : cs.records().charges)
+        if (ch.label == c.name) degree = ch.degree;
+    out.push_back({j, size_t(c.field), bound_str(degree)});
+  }
+  return out;
+}
+
+// The numeral-keyed rewrites of the module Reads at program P (namespace
+// ROOT of its export) for the objects the naming schema's reads name
+// (NamingSchema::reads), each proved from the shape facts of the requested
+// names IN (an object's first requested name): a value's index, size,
+// field, type source, source-ness (a source value) and type; a shared
+// expression's index and, for LEN_REFS, its length (by `shape_decide`); a
+// predicate's index and source-ness (by its role) and, for BOOL_PREDS, its
+// Boolean check; a value's empty node reads (committed, a bound or a bit view
+// of a committed value); a full challenge's field, size and sampler; a
+// domain's field; the program's numbers of shared expressions, phases (where
+// requested) and predicates. Then each value's kind fact, given
+// `shape_reads`. An error where an object has no requested name or a part
+// has no form here, never a skipped object.
+inline void naming_reads_of(const ir::Program &p, const ResolvedShapeInputs &in,
+                            const ResolvedNaming &n, const std::string &root,
+                            std::vector<ProofModuleData::Read> &out,
+                            std::vector<std::string> &kinds) {
+  using plan_export_internal::str;
+  const NamingReads &spec = n.schema.reads;
+  if (spec.values.empty() && spec.exprs.empty() && spec.preds.empty() && spec.chals.empty() &&
+      spec.domains.empty() && spec.node_reads.empty())
+    return;
+  auto num = [](size_t x) { return std::to_string(x); };
+  auto fail = [](const std::string &m) { throw std::runtime_error("reads: " + m); };
+  // The identifiers the fields FIELDS hold, in increasing order, each once.
+  auto ids_of = [&](const std::vector<std::string> &fields) {
+    std::set<size_t> ids;
+    for (const std::string &f : fields) {
+      bool known = false;
+      for (const NamingField &g : n.schema.fields) known = known || g.field == f;
+      if (!known) fail("no field '" + f + "'");
+      for (const ResolvedNamingField &r : n.fields)
+        if (r.field == f) ids.insert(r.members.begin(), r.members.end());
+    }
+    return std::vector<size_t>(ids.begin(), ids.end());
+  };
+  // The first requested name of each object.
+  auto first_names = [](const std::vector<size_t> &ids, const std::vector<std::string> &names) {
+    std::map<size_t, std::string> m;
+    for (size_t i = 0; i < ids.size(); ++i) m.emplace(ids[i], names.at(i));
+    return m;
+  };
+  const auto vname = first_names(in.values, in.names.values);
+  const auto pname = first_names(in.predicates, in.names.predicates);
+  const auto ename = first_names(in.exprs, in.names.exprs);
+  auto named = [&](const std::map<size_t, std::string> &m, size_t id, const char *kind) {
+    auto it = m.find(id);
+    if (it == m.end()) fail(std::string(kind) + " " + std::to_string(id) + " has no shape facts");
+    return it->second;
+  };
+  auto vfact = [&](size_t v, const char *part) {
+    return shape_fact_name("value", named(vname, v, "value"), part);
+  };
+  auto pfact = [&](size_t q, const char *part) {
+    return shape_fact_name("predicate", named(pname, q, "predicate"), part);
+  };
+  auto add = [&](std::string name, std::string statement, std::string proof) {
+    out.push_back({std::move(name), std::move(statement), std::move(proof)});
+  };
+  structure_records_internal::ivl::Mirror mirror(p);
+  const std::vector<size_t> values = ids_of(spec.values);
+  for (size_t v : values) {
+    if (v >= p.values.size()) fail("value " + num(v) + " outside the program");
+    const ir::Value &x = p.values[v];
+    const std::string i = num(v), h = vfact(v, "header");
+    add("lt" + i, i + " < program.values.length", h + ".1");
+    add("size" + i, "(program.value " + i + ").size = " + num(x.size()),
+        "valueShape_size " + h + ".2");
+    add("field" + i, "program.valueField " + i + " = " + num(mirror.value_field(v)),
+        "valueShape_field " + h + ".2");
+    const std::string ts = x.type_source == ir::Value::TypeSource::kNode ? ".node"
+        : x.type_source == ir::Value::TypeSource::kPred ? ".pred " + num(x.type_pred) : ".none";
+    add("ts" + i, "(program.value " + i + ").typeSource = " + ts,
+        "valueShape_typeSource " + h + ".2");
+    if (x.owner == ir::kNone)
+      add("src" + i, "program.IsSourceValue " + i, "valueShape_role " + h + ".2");
+    const std::string type = x.type == ir::VType::kBit ? ".bit"
+        : x.type == ir::VType::kSub ? ".sub " + str(x.sub) : ".field";
+    add("type" + i, "(program.value " + i + ").type = " + type, vfact(v, "type") + ".2");
+  }
+  const std::vector<size_t> exprs = ids_of(spec.exprs);
+  const std::vector<size_t> bools = ids_of(spec.bool_preds), preds = ids_of(spec.preds);
+  for (size_t q : bools)
+    if (std::find(preds.begin(), preds.end(), q) == preds.end())
+      fail("Boolean check " + num(q) + " is no predicate read");
+  for (size_t q : preds) {
+    if (q >= p.predicates.size()) fail("predicate " + num(q) + " outside the program");
+    const ir::Predicate &x = p.predicates[q];
+    const std::string i = num(q), r = pfact(q, "role");
+    add("plt" + i, i + " < program.predicates.length", r + ".1");
+    const std::string st = "program.inSource (program.predicate " + i + ") = ";
+    switch (x.role) {
+      case ir::Predicate::Role::kSource:
+        add("psrc" + i, st + "true", "program.inSource_of_source " + r + ".2");
+        break;
+      case ir::Predicate::Role::kRealization:
+        add("psrc" + i, st + "false", "program.inSource_of_realization " + r + ".2");
+        break;
+      case ir::Predicate::Role::kType: {
+        const bool source = p.values.at(x.owner).owner == ir::kNone;
+        add("psrc" + i, st + (source ? "true" : "false"),
+            std::string(source ? "program.inSource_of_type " : "program.inSource_of_type_realization ") +
+                r + ".2 (valueShape_role " + vfact(x.owner, "header") + ".2)");
+        break;
+      }
+    }
+    if (std::find(bools.begin(), bools.end(), q) == bools.end()) continue;
+    // Lean PredBody.boolCheck?: `.equal d (.mul (.leaf u) (.leaf u)) (.leaf u)`.
+    const auto &l = p.nodes.at(x.lhs);
+    const auto &rhs = p.nodes.at(x.rhs);
+    if (x.body != ir::Predicate::kEqual || l.op != ir::Expr::kMul ||
+        p.nodes.at(l.a).op != ir::Expr::kLeaf || p.nodes.at(l.b).op != ir::Expr::kLeaf ||
+        rhs.op != ir::Expr::kLeaf || p.nodes.at(l.a).x != rhs.x || p.nodes.at(l.b).x != rhs.x)
+      fail("predicate " + i + " is no Boolean check");
+    add("bool" + i,
+        "(program.predicate " + i + ").body.boolCheck? = some ⟨" + num(x.domain) + ", " +
+            num(rhs.x) + "⟩",
+        "by\n    obtain ⟨t, ht⟩ := " + pfact(q, "body") +
+            "\n    rw [ht]\n    simp [PredBody.boolCheck?]");
+  }
+  for (size_t v : ids_of(spec.node_reads)) {
+    const ir::Value &x = p.values.at(v);
+    std::string proof;
+    if (x.kind == ir::Value::kPriv) proof = "nodeReads_of_priv " + vfact(v, "kind") + " _";
+    else if (x.kind == ir::Value::kBound) proof = "nodeReads_of_bound " + vfact(v, "kind") + " _";
+    else if (x.kind == ir::Value::kBits && p.values.at(x.ref).kind == ir::Value::kPriv)
+      proof = "nodeReads_of_bits_priv " + vfact(v, "kind") + " " + vfact(x.ref, "kind") + " _";
+    else fail("value " + num(v) + "'s node reads have no form here");
+    add("reads" + num(v), "program.nodeReads program.fuel " + num(v) + " = []", proof);
+  }
+  for (size_t k : exprs) {
+    if (k >= p.exprs.size()) fail("shared expression " + num(k) + " outside the program");
+    add("elt" + num(k), num(k) + " < program.exprs.length",
+        "expr_lt_of_ne_default (by rw [" +
+            shape_fact_name("expr", named(ename, k, "shared expression"), "eq") + "]; decide)");
+  }
+  for (size_t d : ids_of(spec.domains)) {
+    if (d >= p.domains.size()) fail("domain " + num(d) + " outside the program");
+    add("domainField" + num(d), "program.domainField " + num(d) + " = " + num(p.domains[d].field),
+        root + ".core.fieldTable.domainField_eq " + num(d) + " (by decide)");
+  }
+  add("exprs_len", "program.exprs.length = " + num(p.exprs.size()), "exprs_length");
+  const std::vector<size_t> chals = ids_of(spec.chals);
+  for (size_t j : chals)
+    if (p.challenges.at(j).sampler != ir::Challenge::Sampler::kFull)
+      fail("challenge " + num(j) + " is not full");
+  auto full = [&](size_t j) { return shape_fact_name("challenge", p.challenges.at(j).name, "full"); };
+  for (size_t j : chals)
+    add("chalField" + num(j), "program.chalField " + num(j) + " = " + num(p.challenges[j].field),
+        full(j) + ".2.2.1");
+  for (size_t j : chals)
+    add("chalSize" + num(j), "(program.challenge " + num(j) + ").size = " + num(p.challenges[j].size),
+        full(j) + ".2.2.2");
+  for (size_t j : chals)
+    add("chalSampler" + num(j), "(program.challenge " + num(j) + ").sampler = .full",
+        full(j) + ".2.1");
+  if (in.names.phase_count) add("phases", "program.phases = " + num(p.phases), "phases_count");
+  add("predicates_len", "program.predicates.length = " + num(p.predicates.size()),
+      "predicates_length");
+  // The lengths, in the fields' order (each proof reads the reads before it).
+  std::vector<size_t> lens;
+  for (const std::string &f : spec.len_refs)
+    for (size_t k : ids_of({f}))
+      if (std::find(lens.begin(), lens.end(), k) == lens.end()) lens.push_back(k);
+  for (size_t k : lens) {
+    if (std::find(exprs.begin(), exprs.end(), k) == exprs.end())
+      fail("the length of shared expression " + num(k) + " reads no index");
+    add("lenRef" + num(k),
+        "program.exprLen (.ref " + num(k) + ") = " + num(p.nodes.at(p.exprs.at(k)).n),
+        "by\n    rw [exprLen_ref " + root + ".core.wellFormed.refsOrdered elt" + num(k) +
+            ", " + shape_fact_name("expr", named(ename, k, "shared expression"), "eq") +
+            "]\n    shape_decide");
+  }
+  for (size_t v : values) kinds.push_back(vfact(v, "kind"));
+}
+
 // The proof modules' data for the compiled system CS and its realized
 // program P (build_program(cs, meta)); SOURCES, the programs at META's
 // profile of the configurations whose parts CS declares it holds
@@ -2301,67 +3174,52 @@ ProofModuleData proof_module_data(const BasicCompiledSystem<S> &cs,
   std::stable_sort(
       d.one_nodes.begin(), d.one_nodes.end(),
       [](const auto &a, const auto &b) { return a.first < b.first; });
-  // The proof system's data.
-  for (const auto &f : cs.program().fields)
-    d.fields.push_back({f.name, f.characteristic, f.degree});
-  for (size_t i = 0; i < cs.num_domains(); ++i) {
-    const DomainPlan pl = cs.compiled_domain(i).plan();
-    ProofModuleData::Domain dm;
-    dm.name = cs.domain(i).name;
-    dm.field = i < p.domain_fields.size() ? p.domain_fields[i] : 0;
-    dm.rate = pl.rate;
-    dm.t = pl.t;
-    dm.block_enc = pl.block_enc;
-    dm.reps = pl.ldt_reps;
-    dm.r = pl.r;
-    dm.N = pl.N;
-    dm.k = pl.k;
-    // The plan's masking `.split` (plan_export.h).
-    dm.split = pl.list_radius && pl.split;
-    dm.agree = pl.agreement;
-    if (pl.agreement != 0)
-      dm.line = ligero_choice_detail::best_line_exhaustive(pl.N, pl.k, pl.agreement);
-    for (const auto &t : pl.tree)
-      if (t.degree != 0)
-        dm.edges.push_back(std::to_string(t.degree) + ":" +
-                           std::to_string(t.parent_degree / t.degree) + ":" +
-                           (t.squaring_chain ? "s" : "m"));
-    for (const auto &b : cs.program().batches)
-      if (b.domain == i) dm.batches.emplace_back(b.bit_operands, b.rounds);
-    for (const auto &c : p.circuits) {
-      if (c.domain != i) continue;
-      const size_t n = std::max(c.wires, c.inputs);
-      size_t w = 0;
-      while ((size_t{1} << w) < n) ++w;
-      dm.circuits.emplace_back(w, c.layers);
-    }
-    for (const auto &x : pl.stream_points) {
-      if (x.name == "stage:1") dm.stage_rows = x.rows;
-      if (x.name == "ligero.alphal") dm.linear_rows = x.rows;
-    }
-    d.domain_data.push_back(dm);
-  }
+  // The parameters' data.
+  params_data(cs, p, d);
   d.phases = cs.program().phases;
-  d.digest_bytes = S::Hash::kDigestSize;
-  for (size_t j = 0; j < cs.program().challenges.size(); ++j) {
-    const auto &c = cs.program().challenges[j];
-    if (c.role != ir::Challenge::Role::kSource) continue;
-    Bound degree = 0;
-    for (const auto &ch : cs.records().charges)
-      if (ch.label == c.name) degree = ch.degree;
-    d.source_challenges.push_back({j, size_t(c.field), bound_str(degree)});
-  }
+  d.sealed = cs.sealed();
+  d.source_challenges = source_challenges_of(cs);
+  d.challenges = cs.program().challenges.size();
   for (const auto &c : p.circuits) d.circuit_domains.push_back(c.domain);
   d.source_roles = p.source_metadata.roles;
+  d.naming = p.source_metadata.naming;
   const auto &named = p.source_metadata.shapes;
   if (!named.values.empty() || !named.predicates.empty() || !named.exprs.empty() ||
       !named.equal_headers.empty() || !named.private_field_sources.empty() ||
       !named.families.empty()) {
     d.shape_facts = named_shape_facts_of(cs.program(), named);
-    append_embedding_facts(meta, named.names.embeddings, cs.program(), sources, d.shape_facts);
+    std::map<std::string, std::vector<size_t>> embedding_chals;
+    append_embedding_facts(meta, named.names.embeddings, cs.program(), sources, d.shape_facts,
+                           &embedding_chals);
+    resolve_embedding_challenges(d.naming, embedding_chals);
+    if (!d.naming.cls.empty())
+      naming_reads_of(cs.program(), named, d.naming, "GordieHowe.Generated." + lean_name(meta),
+                      d.reads, d.reads_kinds);
+    // Each scalar challenge field drawn whole: its challenge's full-sampler
+    // shape fact, by the challenge's name.
+    for (const ResolvedNamingField &f : d.naming.fields) {
+      if (f.kind != NamingField::Kind::kChal || f.shape != ResolvedNamingField::Shape::kScalar)
+        continue;
+      const auto &ch = cs.program().challenges.at(f.numbers.at(0));
+      if (ch.sampler != ir::Challenge::Sampler::kFull) continue;
+      d.chal_facts.push_back({f.field, shape_fact_name("challenge", ch.name, "full"), ch.field,
+                              ch.size});
+    }
+    // Each redraw's copy value's shape facts, by its requested name.
+    for (const ResolvedRedraw &r : d.naming.redraws) {
+      ProofModuleData::RedrawFacts f;
+      if (r.copy_value != SIZE_MAX) {
+        const auto at = std::find(named.values.begin(), named.values.end(), r.copy_value);
+        if (at == named.values.end())
+          throw std::runtime_error("names: the redraw's value " + std::to_string(r.copy_value) +
+                                   " has no shape facts");
+        const std::string &name = named.names.values.at(size_t(at - named.values.begin()));
+        f = {shape_fact_name("value", name, "kind"), shape_fact_name("value", name, "header"),
+             shape_fact_name("challenge", cs.program().challenges.at(r.copy).name, "full")};
+      }
+      d.redraw_facts.push_back(std::move(f));
+    }
   }
-  for (const auto &v : p.values)
-    if (v.kind == "opaque" && !v.args.empty()) d.opaque_args = true;
   for (const auto &q : p.predicates) {
     const size_t at = q.body.find(".macConv ");
     if (at != std::string::npos && d.mac_field == SIZE_MAX) {

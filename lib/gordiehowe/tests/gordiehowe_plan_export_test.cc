@@ -757,7 +757,8 @@ TEST(GordieHowePlanExport, MergedBitBatch) {
   EXPECT_NE(batch.find("operands := .bits"), std::string::npos) << batch;
   EXPECT_NE(batch.find("degree := 2"), std::string::npos) << batch;
   EXPECT_NE(batch.find("merged := true"), std::string::npos) << batch;
-  EXPECT_NE(batch.find("bitSumcheck := true"), std::string::npos) << batch;
+  EXPECT_NE(prog.find("merged := true, terminal := .products }", at), std::string::npos) << prog;
+  EXPECT_EQ(prog.find("bitSumcheck"), std::string::npos);
   const std::string plan = compiler::export_lean_plan(*comp, meta);
   EXPECT_NE(plan.find("mergeGroup := some \"merged\""), std::string::npos)
       << plan;
@@ -902,13 +903,23 @@ TEST(GordieHowePlanExport, IntegerEquality) {
   for (const std::string want :
        {std::string(".mod 0 0 ("), std::string("form := .integer"),
         "lhsLo := 0, lhsHi := " + hi + ", rhsLo := 0, rhsHi := 199",
-        std::string("quotient := none"), std::string("ranges := [], bounds := []"),
+        std::string("quotient := none"), std::string("ranges := [], grouped := "),
         std::string("target := some .affine"), "span := some " + hi})
     EXPECT_NE(sum.find(want), std::string::npos) << want << "\n" << sum;
   EXPECT_EQ(sum.find(".equal"), std::string::npos) << sum;
-  const std::string honest = "honest := 100, max := " + bound_str(m);
-  EXPECT_NE(body("x").find(honest), std::string::npos) << body("x");
-  EXPECT_NE(body("y").find(honest), std::string::npos) << body("y");
+  // The honest bound and the maximum are the realized program's, which the
+  // description does not print.
+  size_t slack = 0;
+  for (const auto &q : comp->program().predicates) {
+    if (q.name != "x" && q.name != "y") continue;
+    ++slack;
+    EXPECT_EQ(q.in.lookup.honest, "100") << q.name;
+    EXPECT_EQ(q.in.lookup.max, bound_str(m)) << q.name;
+  }
+  EXPECT_EQ(slack, 2u);
+  for (const char *nm : {"x", "y"})
+    for (const char *field : {"honest := ", "max := "})
+      EXPECT_EQ(body(nm).find(field), std::string::npos) << body(nm);
 }
 
 // NegacyclicConv's forms: by h with an entry bound, the coefficient form
@@ -1195,6 +1206,85 @@ ir::Expr embedding_node(ir::Expr::Op op, uint64_t x) {
   return e;
 }
 
+// Equal shared expressions are paired in order (embedding.h): the target
+// states the expression x twice (entries 0 and 1, as a gadget's second
+// draw states its first copy's again); a source with one such entry takes
+// the target's first, one with two takes both in order, and one with three
+// is refused.
+TEST(GordieHowePlanExport, EmbeddingEqualSharedExpressionsInOrder) {
+  using E = ir::Expr;
+  // Nodes: the leaf x, then a reference to each shared entry.
+  const std::vector<ir::Expr> nodes = {
+      embedding_node(E::kLeaf, 0), embedding_node(E::kRef, 0),
+      embedding_node(E::kRef, 1), embedding_node(E::kRef, 2)};
+  auto program = [&](size_t entries) {
+    std::vector<std::tuple<std::string, ir::Id, ir::Id>> preds;
+    for (size_t k = 0; k < entries; ++k)
+      preds.push_back({"p" + std::to_string(k), ir::Id(1 + k), 0});
+    return embedding_program({{"x", ""}}, nodes,
+                             std::vector<ir::Id>(entries, 0), preds, {});
+  };
+  const ir::Program target = program(2);
+  auto spec = [](size_t entries) {
+    return ProgramEmbeddingSpec{
+        "part", "source", {{"p0", "p" + std::to_string(entries - 1)}}};
+  };
+  EXPECT_EQ(compiler::compute_embedding(spec(1), program(1), target).refs,
+            (std::vector<size_t>{0}));
+  EXPECT_EQ(compiler::compute_embedding(spec(2), program(2), target).refs,
+            (std::vector<size_t>{0, 1}));
+  std::string why;
+  try {
+    // The target has no p2: the part is the source's three entries, read
+    // through the predicates the target has and one expression besides.
+    ProgramEmbeddingSpec three = spec(2);
+    three.exprs = {{ShapeExprSelector::Root::kPredicateLeft, "p2", {}}};
+    compiler::compute_embedding(three, program(3), target);
+  } catch (const std::runtime_error &e) {
+    why = e.what();
+  }
+  EXPECT_NE(why.find("equal shared expressions here and the source more"),
+            std::string::npos)
+      << why;
+}
+
+// A held equality drawn again is held with its copy (embedding.h): the
+// source draws challenge d (value 1) again as d#2 (value 2) and states
+// p : x = d a second time as p#2 : x = d#2, after q. The run p ... q holds
+// p#2 and its value d#2 too; the run q ... q (p not held) and a program
+// without the redraw do not.
+TEST(GordieHowePlanExport, EmbeddingHoldsSecondDrawCopies) {
+  using E = ir::Expr;
+  ir::Program p = embedding_program(
+      {{"x", ""}, {"d", ""}, {"d#2", ""}},
+      {embedding_node(E::kLeaf, 0), embedding_node(E::kLeaf, 1), embedding_node(E::kLeaf, 2)},
+      {}, {{"p", 0, 1}, {"q", 0, 0}, {"p#2", 0, 2}}, {"d", "d#2"});
+  p.values[1].kind = p.values[2].kind = ir::Value::kChallenge;
+  p.values[1].ref = 0;
+  p.values[2].ref = 1;
+  p.redraws = {{0, 1}};
+  const ProgramEmbeddingSpec run{"part", "source", {{"p", "q"}}};
+  const compiler::EmbeddingData d = compiler::compute_embedding(run, p, p);
+  EXPECT_EQ(d.equals, (std::vector<std::pair<size_t, size_t>>{{0, 0}, {1, 1}, {2, 2}}));
+  EXPECT_EQ(d.values, (std::vector<size_t>{0, 1, 2}));
+  EXPECT_EQ(d.vals, (std::vector<size_t>{0, 1, 2}));
+
+  const ProgramEmbeddingSpec only_q{"part", "source", {{"q", "q"}}};
+  EXPECT_EQ(compiler::compute_embedding(only_q, p, p).equals,
+            (std::vector<std::pair<size_t, size_t>>{{1, 1}}));
+
+  ir::Program once = p;
+  once.redraws.clear();
+  const compiler::EmbeddingData e = compiler::compute_embedding(run, once, once);
+  EXPECT_EQ(e.equals, (std::vector<std::pair<size_t, size_t>>{{0, 0}, {1, 1}}));
+  EXPECT_EQ(e.values, (std::vector<size_t>{0, 1}));
+
+  // A target without the copy refuses the part.
+  ir::Program target = p;
+  target.predicates[2].name = "r";
+  EXPECT_THROW(compiler::compute_embedding(run, p, target), std::runtime_error);
+}
+
 // The source's predicate p reads its shared expression 0 (the value x) and
 // its constant 1; the target holds x at 1, the constant at 2 (after a
 // constant of other entries) and the shared expression at 1, and its own
@@ -1369,7 +1459,7 @@ TEST(GordieHowePlanExport, PadCopyAndNamedPrivateFieldOwnership) {
   compiler::ShapeInputs raw{"test", {0}, {}};
   auto kinds = compiler::shape_facts_of(p, raw);
   ASSERT_EQ(kinds.size(), 1);
-  EXPECT_EQ(kinds[0].claim, ".kindPadCopy 0 7 \"polynomialBits\"");
+  EXPECT_EQ(kinds[0].claim, ".kindPadCopy 0 7 .polynomialBits");
   NamedShapeInputs names;
   names.private_field_sources = {"w1.words"};
   auto resolved = compiler::resolve_shape_inputs(names, {{"mac.blind", 0}, {"w1.words", 1}}, {}, {});
@@ -1663,6 +1753,1240 @@ TEST(GordieHowePlanExport, ApplicationShapeAliasesResolveWithoutChangingProgram)
     EXPECT_EQ(data.shape_facts[i].claim, prior[i].claim);
     EXPECT_EQ(data.shape_facts[i].statement, prior[i].statement);
     EXPECT_EQ(data.shape_facts[i].sound, prior[i].sound);
+  }
+}
+
+// The naming schema (resolve_naming): every kind and form found by name,
+// each identifier checked against the program, the V1 extension at a
+// published program and the shared class at a V2 one, and every missing,
+// ambiguous or malformed field an error.
+TEST(GordieHowePlanExport, NamingSchemaResolvesByName) {
+  using Kind = NamingField::Kind;
+  using Form = NamingField::Form;
+  ir::Program p;
+  p.values.resize(6);
+  p.values[0].name = "w1";
+  p.values[1].name = "c";
+  p.values[2].name = "offset";
+  p.values[2].kind = ir::Value::kConstant;
+  p.values[3].name = "view";
+  p.values[3].kind = ir::Value::kBits;
+  p.values[3].select = 0;
+  p.values[4].name = "r.d0";
+  p.values[5].name = "r.d1";
+  // Value c realizes predicate 7.
+  p.values[1].owner = 7;
+  p.predicates.resize(8);
+  for (size_t i = 0; i < p.predicates.size(); ++i)
+    p.predicates[i].name = "row" + std::to_string(i);
+  // The realization's predicates: row2 (a realization), row5 (the type check
+  // of c, not a source value); row6 checks the type of w1, a source value.
+  p.predicates[2].role = ir::Predicate::Role::kRealization;
+  p.predicates[2].owner = 7;
+  p.predicates[5].role = ir::Predicate::Role::kType;
+  p.predicates[5].owner = 1;
+  p.predicates[6].role = ir::Predicate::Role::kType;
+  p.predicates[6].owner = 0;
+  p.predicates[7].domain = 1;
+  p.predicates[0].lhs = 1;
+  p.nodes.resize(3);
+  p.nodes[0].op = ir::Expr::kLeaf;
+  p.nodes[1].op = ir::Expr::kReindex;
+  p.nodes[1].x = 1;
+  p.nodes[1].a = 0;
+  p.nodes[2].op = ir::Expr::kLeaf;
+  p.exprs = {2, 1};
+  p.index_maps.resize(2);
+  p.challenges.resize(3);
+  p.challenges[0].name = "delta";
+  p.challenges[1].name = "beta";
+  p.challenges[1].role = ir::Challenge::Role::kRealization;
+  p.challenges[2].name = "delta#2";
+  p.domains.resize(2);
+  p.domains[0].name = "A";
+  p.domains[1].name = "H";
+  p.domains[1].field = 1;
+  p.fields.resize(2);
+  p.fields[1].name = "GF(2^128)";
+  p.phases = 2;
+  const compiler::NamedIds values{{"w1", 0}, {"c", 1}, {"offset", 2}, {"norm.offset", 2},
+                                  {"view", 3}, {"r.d0", 4}, {"r.d1", 5}};
+  const compiler::NamedIds predicates{{"row0", 0}, {"row1", 1}, {"row2", 2}, {"row3", 3},
+                                      {"row4", 4}, {"row5", 5}, {"row6", 6}, {"row7", 7},
+                                      {"twice", 4}, {"twice", 0}};
+  const compiler::NamedIds exprs{{"plain", 0}, {"crossing.right", 1}};
+  NamingField selected{"selectedIdx", Kind::kIndexMap};
+  selected.selector = {{ShapeExprSelector::Root::kPredicateLeft, "row0", {}}};
+  NamingField view{"viewIdx", Kind::kIndexMap, {"view"}};
+  view.bits = true;
+  NamingField grid{"grid", Kind::kPred, {"row1", "row2", "row5", "row6"}, Form::kGrid, 2};
+  NamingField held{"held", Kind::kPred, {"row1", "row7", "row3"}, Form::kList};
+  held.v1_members = {"row7"};
+  NamingField mac{"mac", Kind::kPred, {"row7"}};
+  mac.v1 = true;
+  NamingField second{"second", Kind::kPred, {"row4", "absent", "row6"}, Form::kList};
+  second.optional_members = {"absent", "row6"};
+  NamingField a_range{"aRange", Kind::kPred, {"row0"}, Form::kRange};
+  a_range.before = "row3";
+  a_range.domain = "A";
+  NamingSchema schema{"Test.Names", "Test.NamesV1", "Test.Names.Schema", "The test schema",
+      {{"domainH", Kind::kDomain, {"H"}},
+       {"fieldH", Kind::kField, {"H"}},
+       {"w1", Kind::kValue, {"w1"}},
+       {"offset", Kind::kConst, {"norm.offset"}},
+       {"row", Kind::kPred, {"row1"}},
+       {"right", Kind::kExpr, {"crossing.right"}},
+       {"rightIdx", Kind::kIndexMap, {"crossing.right"}},
+       selected,
+       view,
+       {"beta", Kind::kChal, {"beta"}},
+       {"sources", Kind::kChal, {}, Form::kSourceChallenges},
+       {"values", Kind::kValue, {"c", "w1", "c"}, Form::kList},
+       held,
+       {"range", Kind::kPred, {"row1", "row3"}, Form::kRange},
+       {"rounds", Kind::kPred, {"row0", "row2", "row4"}, Form::kFamily},
+       grid,
+       {"phases", Kind::kCount, {"phases"}},
+       {"predicates", Kind::kCount, {"predicates"}},
+       {"embedding", Kind::kEmbedding, {"native.H"}},
+       {"digits", Kind::kValue, {"w1", "r.d*"}, Form::kList},
+       {"realization", Kind::kPred, {}, Form::kRealizationPreds},
+       a_range,
+       second,
+       mac}};
+  auto resolved =
+      compiler::resolve_naming(p, schema, values, predicates, exprs, {"native.H"});
+  EXPECT_EQ(resolved.cls, "Test.NamesV1");
+  EXPECT_TRUE(resolved.reads_shapes);
+  const std::vector<std::string> terms{
+      "⟨1⟩", "⟨1⟩", "⟨0⟩", "⟨2⟩", "⟨1⟩", "⟨1⟩", "idx1", "idx1", "idx0", "⟨1⟩", "[⟨0⟩, ⟨2⟩]",
+      "[⟨1⟩, ⟨0⟩, ⟨1⟩]", "[⟨1⟩, ⟨7⟩, ⟨3⟩]", "⟨⟨1⟩, ⟨3⟩⟩", "⟨⟨0⟩, 2, 3⟩", "⟨⟨1⟩, 4, 2, 1, 2⟩",
+      "2", "8", "Shapes.embedding_native_2eH_data", "[⟨0⟩, ⟨4⟩, ⟨5⟩]", "[⟨2⟩, ⟨5⟩]",
+      "⟨⟨0⟩, ⟨2⟩⟩", "[⟨4⟩, ⟨6⟩]", "⟨7⟩"};
+  ASSERT_EQ(resolved.fields.size(), terms.size());
+  for (size_t i = 0; i < terms.size(); ++i) {
+    EXPECT_EQ(resolved.fields[i].field, schema.fields[i].field);
+    EXPECT_EQ(resolved.fields[i].term, terms[i]) << schema.fields[i].field;
+  }
+  // A digit run's list states its length; the realization's predicates
+  // carry the program's roles.
+  // A count's number is stated like an identifier's.
+  EXPECT_EQ(resolved.fields[16].shape, compiler::ResolvedNamingField::Shape::kScalar);
+  EXPECT_EQ(resolved.fields[16].numbers, std::vector<size_t>{2});
+  EXPECT_TRUE(resolved.fields[19].length);
+  EXPECT_TRUE(resolved.fields[20].realization);
+  EXPECT_EQ(resolved.predicate_roles,
+            (std::vector<std::string>{".source", ".source", ".realization 7", ".source", ".source",
+                                      ".type 1", ".type 0", ".source"}));
+  EXPECT_EQ(resolved.value_roles,
+            (std::vector<std::string>{".source", ".realization 7", ".source", ".source", ".source",
+                                      ".source"}));
+  // At a program of the V2 format: the shared class, no V1 field or member.
+  p.domains[0].single_hand = true;
+  resolved = compiler::resolve_naming(p, schema, values, predicates, exprs, {"native.H"});
+  EXPECT_EQ(resolved.cls, "Test.Names");
+  ASSERT_EQ(resolved.fields.size(), terms.size() - 1);
+  EXPECT_EQ(resolved.fields[12].term, "[⟨1⟩, ⟨3⟩]");
+  // A list with optional members: the members the program has, its length
+  // stated.
+  EXPECT_EQ(resolved.fields[22].term, "[⟨4⟩, ⟨6⟩]");
+  EXPECT_TRUE(resolved.fields[22].length);
+  p.domains[0].single_hand = false;
+  // No schema, no names.
+  EXPECT_TRUE(compiler::resolve_naming(p, {}, values, predicates, exprs).fields.empty());
+  auto fails = [&](NamingField f) {
+    NamingSchema bad{"Test.Names", "", "Test.Names.Schema", "The test schema", {f}};
+    EXPECT_THROW(compiler::resolve_naming(p, bad, values, predicates, exprs, {"native.H"}),
+                 std::runtime_error) << f.field;
+  };
+  fails({"missing", Kind::kValue, {"absent"}});
+  fails({"ambiguous", Kind::kPred, {"twice"}});
+  fails({"notConstant", Kind::kConst, {"w1"}});
+  fails({"noReindex", Kind::kIndexMap, {"plain"}});
+  NamingField not_bits{"notBits", Kind::kIndexMap, {"w1"}};
+  not_bits.bits = true;
+  fails(not_bits);
+  fails({"twoNames", Kind::kValue, {"w1", "c"}});
+  fails({"backwards", Kind::kPred, {"row3", "row1"}, Form::kRange});
+  fails({"irregular", Kind::kPred, {"row0", "row1", "row3"}, Form::kFamily});
+  fails({"decreasing", Kind::kPred, {"row3", "row1"}, Form::kFamily});
+  fails({"ragged", Kind::kPred, {"row1", "row2", "row5"}, Form::kGrid, 2});
+  fails({"offGrid", Kind::kPred, {"row1", "row2", "row5", "row7"}, Form::kGrid, 2});
+  fails({"mapList", Kind::kIndexMap, {"crossing.right"}, Form::kList});
+  fails({"noTable", Kind::kCount, {"absent"}});
+  fails({"noEmbedding", Kind::kEmbedding, {"absent"}});
+  fails({"namedSources", Kind::kChal, {"delta"}, Form::kSourceChallenges});
+  fails({"namedRealization", Kind::kPred, {"row2"}, Form::kRealizationPreds});
+  // A digit run must start at d0 and skip no digit; it is a list of values.
+  fails({"noRun", Kind::kValue, {"w1.d*"}, Form::kList});
+  fails({"runOne", Kind::kValue, {"r.d*"}});
+  // A computed end: of a predicate range, inside its domain.
+  NamingField outside = a_range;
+  outside.field = "outside";
+  outside.domain = "H";
+  fails(outside);
+  // A run reaching domain H's predicate row7... ends before it; one past it
+  // is outside domain A.
+  NamingField crossing{"crossing", Kind::kPred, {"row0"}, Form::kRange};
+  crossing.before = "row7";
+  crossing.domain = "H";
+  fails(crossing);
+  // A V1 field with no V1 extension, a V1 member outside its list.
+  fails(mac);
+  NamingField stray{"stray", Kind::kPred, {"row1"}, Form::kList};
+  stray.v1_members = {"row2"};
+  fails(stray);
+  NamingField stray2{"stray2", Kind::kPred, {"row1"}, Form::kList};
+  stray2.optional_members = {"row2"};
+  fails(stray2);
+  // A required member stays required.
+  NamingField required{"required", Kind::kPred, {"absent", "row1"}, Form::kList};
+  required.optional_members = {"row1"};
+  fails(required);
+  NamingSchema twice{"Test.Names", "", "Test.Names.Schema", "The test schema",
+      {{"w1", Kind::kValue, {"w1"}}, {"w1", Kind::kValue, {"c"}}}};
+  EXPECT_THROW(compiler::resolve_naming(p, twice, values, predicates, exprs),
+               std::runtime_error);
+  NamingSchema anonymous{"", "", "", "", {{"w1", Kind::kValue, {"w1"}}}};
+  EXPECT_THROW(compiler::resolve_naming(p, anonymous, values, predicates, exprs),
+               std::runtime_error);
+}
+
+// A family of shared expressions selected below each named predicate, the
+// grid of source-role slots of named values with the role format's fixed
+// slots, and a fact covering the predicates, each checked.
+TEST(GordieHowePlanExport, NamingMemberSelectorsRoleSlotsAndCover) {
+  using Kind = NamingField::Kind;
+  using Form = NamingField::Form;
+  using Root = ShapeExprSelector::Root;
+  ir::Program p;
+  p.predicates.resize(4);
+  p.nodes.resize(4);
+  for (size_t i = 0; i < 4; ++i) {
+    p.predicates[i].name = "round" + std::to_string(i);
+    // Round i's left side is the shared entry 2i.
+    p.nodes[i].op = ir::Expr::kRef;
+    p.nodes[i].x = 2 * i;
+    p.predicates[i].lhs = i;
+  }
+  p.exprs.assign(8, 0);
+  p.values.resize(6);
+  for (size_t i = 0; i < 6; ++i) p.values[i].name = "v" + std::to_string(i);
+  compiler::NamedIds values, predicates;
+  for (size_t i = 0; i < 6; ++i) values.emplace_back(p.values[i].name, i);
+  for (size_t i = 0; i < 4; ++i) predicates.emplace_back(p.predicates[i].name, i);
+  NamingField sums{"sums", Kind::kExpr, {"round0", "round1", "round2", "round3"}, Form::kGrid, 2};
+  sums.selector = {{Root::kPredicateLeft, "", {}}};
+  NamingSchema schema{"Test.Names", "", "Test.Names.Schema", "The test schema",
+                      {sums,
+                       {"rounds", Kind::kPred, {"round0", "round1"}, Form::kRange},
+                       {"last", Kind::kPred, {"round3"}},
+                       {"others", Kind::kPred, {"round2"}, Form::kList}}};
+  schema.name_facts = {{"cover", "doc", "stmt", "by decide", {"rounds", "last", "others"}}};
+  auto n = compiler::resolve_naming(p, schema, values, predicates, {});
+  ASSERT_EQ(n.fields.size(), 4u);
+  EXPECT_EQ(n.fields[0].term, "⟨⟨0⟩, 4, 2, 2, 2⟩");
+  EXPECT_EQ(n.fields[0].members, (std::vector<size_t>{0, 2, 4, 6}));
+  // A predicate in none of the covering fields fails the export.
+  schema.name_facts[0].covers = {"rounds", "last"};
+  EXPECT_THROW(compiler::resolve_naming(p, schema, values, predicates, {}), std::runtime_error);
+  schema.name_facts[0].covers = {"rounds", "absent"};
+  EXPECT_THROW(compiler::resolve_naming(p, schema, values, predicates, {}), std::runtime_error);
+  // A V1 fact is not checked at a V2 program.
+  schema.name_facts[0].covers = {"rounds", "last"};
+  schema.name_facts[0].v1 = true;
+  p.domains.resize(1);
+  p.domains[0].single_hand = true;
+  EXPECT_NO_THROW(compiler::resolve_naming(p, schema, values, predicates, {}));
+  p.domains.clear();
+  // The facts class's covering fact is checked alike, and needs a facts class.
+  schema.name_facts.clear();
+  schema.facts_cover = {"rounds", "last", "others"};
+  EXPECT_THROW(compiler::resolve_naming(p, schema, values, predicates, {}), std::runtime_error);
+  schema.facts_class = "Test.Names.Facts";
+  EXPECT_NO_THROW(compiler::resolve_naming(p, schema, values, predicates, {}));
+  schema.facts_cover = {"rounds", "last"};
+  EXPECT_THROW(compiler::resolve_naming(p, schema, values, predicates, {}), std::runtime_error);
+  schema.facts_cover = {"rounds", "absent", "others"};
+  EXPECT_THROW(compiler::resolve_naming(p, schema, values, predicates, {}), std::runtime_error);
+  // A member selector names no object of its own and selects expressions only.
+  NamingField named = sums;
+  named.selector[0].name = "round0";
+  NamingSchema bad{"Test.Names", "", "Test.Names.Schema", "The test schema", {named}};
+  EXPECT_THROW(compiler::resolve_naming(p, bad, values, predicates, {}), std::runtime_error);
+  NamingField preds = sums;
+  preds.kind = Kind::kPred;
+  bad.fields = {preds};
+  EXPECT_THROW(compiler::resolve_naming(p, bad, values, predicates, {}), std::runtime_error);
+
+  // The slots: v0 the fixed word slot 1, v2..v5 the grid's words.
+  RoleSlotGrid g{"Test.Slots", "Test.Slots.Module", "slots", 2, SourceRole::kHashWord,
+                 {"v2", "v3", "v4", "v5"}};
+  g.fixed = {{"v0", SourceRole::kHashWord, 1, "Slot.mu"},
+             {"v1", SourceRole::kSelection, 0, "Slot.selected"}};
+  g.above = 0;
+  std::vector<compiler::ResolvedSourceRole> roles{
+      {"v0", 0, SourceRole::kHashWord, 1, 1, ""}, {"v1", 1, SourceRole::kSelection, 0, 1, ""},
+      {"v2", 2, SourceRole::kHashWord, 2, 1, ""}, {"v3", 3, SourceRole::kHashWord, 3, 1, ""},
+      {"v4", 4, SourceRole::kHashWord, 26, 1, ""}, {"v5", 5, SourceRole::kHashWord, 27, 1, ""}};
+  compiler::ResolvedNaming slots;
+  compiler::resolve_role_slots(g, roles, values, slots);
+  EXPECT_EQ(slots.slots_term, "⟨⟨2⟩, 24, 2, 1, 2⟩");
+  EXPECT_EQ(slots.slots_numbers, (std::vector<size_t>{2, 24, 2, 1, 2}));
+  // No source-role table, no slots.
+  compiler::ResolvedNaming none;
+  compiler::resolve_role_slots(g, {}, values, none);
+  EXPECT_TRUE(none.slots_term.empty());
+  auto fails = [&](std::vector<compiler::ResolvedSourceRole> r) {
+    compiler::ResolvedNaming out;
+    EXPECT_THROW(compiler::resolve_role_slots(g, r, values, out), std::runtime_error);
+  };
+  // A fixed slot the table gives another slot or role.
+  auto moved = roles;
+  moved[1].slot = 3;
+  fails(moved);
+  moved = roles;
+  moved[0].role = SourceRole::kHashBit;
+  fails(moved);
+  // A grid slot at or below the fixed slot, of another role, or off the grid.
+  moved = roles;
+  moved[2].slot = 1;
+  fails(moved);
+  moved = roles;
+  moved[3].role = SourceRole::kInput;
+  fails(moved);
+  moved = roles;
+  moved[5].slot = 30;
+  fails(moved);
+  // A grid value with no role.
+  moved = roles;
+  moved.pop_back();
+  fails(moved);
+}
+
+// Vectors and matrices of shared expressions selected below named
+// predicates, a shared expression and a constant by one named selector, and
+// an embedding's challenges' images, each checked.
+TEST(GordieHowePlanExport, NamingVectorsMatricesSelectionsAndEmbeddingChallenges) {
+  using Kind = NamingField::Kind;
+  using Form = NamingField::Form;
+  using Root = ShapeExprSelector::Root;
+  using Edge = ShapeExprSelector::Edge;
+  using Shape = compiler::ResolvedNamingField::Shape;
+  ir::Program p;
+  p.predicates.resize(4);
+  p.nodes.resize(13);
+  // Row i's left side is the sum of the shared entries 2i and 2i + 1.
+  for (size_t i = 0; i < 4; ++i) {
+    p.predicates[i].name = "row" + std::to_string(i);
+    p.predicates[i].lhs = 3 * i;
+    p.nodes[3 * i].op = ir::Expr::kAdd;
+    p.nodes[3 * i].a = 3 * i + 1;
+    p.nodes[3 * i].b = 3 * i + 2;
+    for (size_t k = 0; k < 2; ++k) {
+      p.nodes[3 * i + 1 + k].op = ir::Expr::kRef;
+      p.nodes[3 * i + 1 + k].x = 2 * i + k;
+    }
+  }
+  // Row 0's right side is the constant v0.
+  p.nodes[12].op = ir::Expr::kLeaf;
+  p.nodes[12].x = 0;
+  p.predicates[0].rhs = 12;
+  p.exprs.assign(8, 0);
+  p.values.resize(1);
+  p.values[0].name = "v0";
+  p.values[0].kind = ir::Value::kConstant;
+  compiler::NamedIds values{{"v0", 0}}, predicates;
+  for (size_t i = 0; i < 4; ++i) predicates.emplace_back(p.predicates[i].name, i);
+  const std::vector<std::string> rows = {"row0", "row1", "row2", "row3"};
+  const ShapeExprSelector first{Root::kPredicateLeft, "", {{Edge::kFirst}}};
+  const ShapeExprSelector second{Root::kPredicateLeft, "", {{Edge::kSecond}}};
+  NamingField by_rows{"byRows", Kind::kExpr, rows, Form::kVector};
+  by_rows.selector = {first};
+  NamingField by_cols{"byCols", Kind::kExpr, {"row0"}, Form::kVector};
+  by_cols.selector = {first, second};
+  NamingField matrix{"matrix", Kind::kExpr, rows, Form::kMatrix};
+  matrix.selector = {first, second};
+  NamingField expr{"expr", Kind::kExpr};
+  expr.selector = {{Root::kPredicateLeft, "row1", {{Edge::kSecond}}}};
+  NamingField constant{"constant", Kind::kConst};
+  constant.selector = {{Root::kPredicateRight, "row0", {}}};
+  NamingField chals{"chals", Kind::kChal, {"emb"}, Form::kEmbeddingChallenges};
+  NamingSchema schema{"Test.Names", "", "Test.Names.Schema", "The test schema",
+                      {by_rows, by_cols, matrix, expr, constant, chals}};
+  auto n = compiler::resolve_naming(p, schema, values, predicates, {}, {"emb"});
+  ASSERT_EQ(n.fields.size(), 6u);
+  EXPECT_EQ(n.fields[0].term, "Id.vec ![0, 2, 4, 6]");
+  EXPECT_EQ(n.fields[0].shape, Shape::kVector);
+  EXPECT_EQ(n.fields[1].term, "Id.vec ![0, 1]");
+  EXPECT_EQ(n.fields[2].term, "Id.mat ![![0, 1], ![2, 3], ![4, 5], ![6, 7]]");
+  EXPECT_EQ(n.fields[2].shape, Shape::kMatrix);
+  EXPECT_EQ(n.fields[2].members, (std::vector<size_t>{0, 1, 2, 3, 4, 5, 6, 7}));
+  EXPECT_EQ(n.fields[3].term, "⟨3⟩");
+  EXPECT_EQ(n.fields[4].term, "⟨0⟩");
+  EXPECT_EQ(n.fields[4].kind, Kind::kConst);
+  // The challenges' images wait for the embedding's data, then are a
+  // regular family.
+  EXPECT_EQ(n.fields[5].term, "");
+  EXPECT_EQ(n.fields[5].embedding, "emb");
+  compiler::resolve_embedding_challenges(n, {{"emb", {2, 3, 4, 5}}});
+  EXPECT_EQ(n.fields[5].term, "⟨⟨2⟩, 1, 4⟩");
+  EXPECT_EQ(n.fields[5].numbers, (std::vector<size_t>{2, 1, 4}));
+  EXPECT_EQ(n.fields[5].members, (std::vector<size_t>{2, 3, 4, 5}));
+  auto irregular = compiler::resolve_naming(p, schema, values, predicates, {}, {"emb"});
+  EXPECT_THROW(compiler::resolve_embedding_challenges(irregular, {{"emb", {2, 4, 5}}}),
+               std::runtime_error);
+  EXPECT_THROW(compiler::resolve_embedding_challenges(irregular, {{"other", {2}}}),
+               std::runtime_error);
+  // An embedding the configuration does not declare.
+  EXPECT_THROW(compiler::resolve_naming(p, schema, values, predicates, {}, {"other"}),
+               std::runtime_error);
+  auto fails = [&](const NamingField &f) {
+    NamingSchema bad{"Test.Names", "", "Test.Names.Schema", "The test schema", {f}};
+    EXPECT_THROW(compiler::resolve_naming(p, bad, values, predicates, {}, {"emb"}),
+                 std::runtime_error)
+        << f.field;
+  };
+  // A vector is one name or one selector; its selectors name nothing; it
+  // selects shared expressions.
+  NamingField wide = matrix;
+  wide.form = Form::kVector;
+  fails(wide);
+  NamingField named = by_rows;
+  named.selector[0].name = "row0";
+  fails(named);
+  NamingField preds = by_rows;
+  preds.kind = Kind::kPred;
+  fails(preds);
+  NamingField unselected{"unselected", Kind::kExpr, rows, Form::kMatrix};
+  fails(unselected);
+  // A selected constant must be a constant; a selected field has no names.
+  p.values[0].kind = ir::Value::kBound;
+  fails(constant);
+  p.values[0].kind = ir::Value::kConstant;
+  NamingField both = expr;
+  both.names = {"row1"};
+  fails(both);
+  // A selected expression ends at a shared entry.
+  NamingField inline_tree = expr;
+  inline_tree.selector[0].path.clear();
+  fails(inline_tree);
+}
+
+// A schema's redraw extension: resolved only at a program drawing its
+// redrawn challenges twice, each redraw checked against the program (the
+// pair is the program's, the values hold the two challenges, the copy is
+// its first predicate read at the redraw), never at a published program.
+TEST(GordieHowePlanExport, NamingRedrawExtensionResolvesAndChecks) {
+  using Kind = NamingField::Kind;
+  ir::Program p;
+  p.domains.resize(1);
+  p.domains[0].name = "H";
+  p.domains[0].single_hand = true;
+  p.challenges.resize(3);
+  p.challenges[0].name = "delta";
+  p.challenges[1].name = "delta#2";
+  p.challenges[2].name = "delta#3";
+  p.values.resize(3);
+  p.values[0].name = "d";
+  p.values[0].kind = ir::Value::kChallenge;
+  p.values[0].ref = 0;
+  p.values[1].name = "d#2";
+  p.values[1].kind = ir::Value::kChallenge;
+  p.values[1].ref = 1;
+  p.values[2].name = "x";
+  // check: d + x = x; check#2: d#2 + x = x (the right side shared).
+  p.nodes.resize(7);
+  for (size_t i : {1, 2, 4, 5, 6}) p.nodes[i].op = ir::Expr::kLeaf;
+  p.nodes[0].op = ir::Expr::kAdd;
+  p.nodes[0].a = 1;
+  p.nodes[0].b = 2;
+  p.nodes[3] = p.nodes[0];
+  p.nodes[3].a = 4;
+  p.nodes[3].b = 5;
+  p.nodes[1].x = 0;
+  p.nodes[2].x = 2;
+  p.nodes[4].x = 1;
+  p.nodes[5].x = 2;
+  p.nodes[6].x = 2;
+  p.predicates.resize(2);
+  p.predicates[0].name = "check";
+  p.predicates[0].lhs = 0;
+  p.predicates[0].rhs = 6;
+  p.predicates[1].name = "check#2";
+  p.predicates[1].lhs = 3;
+  p.predicates[1].rhs = 6;
+  p.redraws = {{0, 1}};
+  const compiler::NamedIds values{{"d", 0}, {"d#2", 1}, {"x", 2}};
+  const compiler::NamedIds predicates{{"check", 0}, {"check#2", 1}};
+  auto redraw = [](NamingField f) {
+    f.redraw = true;
+    return f;
+  };
+  NamingSchema schema{"Test.Names", "Test.NamesV1", "Test.Names.Schema", "The test schema",
+                      {{"delta", Kind::kChal, {"delta"}},
+                       {"deltaValue", Kind::kValue, {"d"}},
+                       {"check", Kind::kPred, {"check"}},
+                       redraw({"deltaCopy", Kind::kChal, {"delta#2"}}),
+                       redraw({"deltaCopyValue", Kind::kValue, {"d#2"}}),
+                       redraw({"checkCopy", Kind::kPred, {"check#2"}})}};
+  schema.schema_redraw = "Test.NamesRedraw";
+  schema.redraws = {{"delta", "deltaCopy", "deltaValue", "deltaCopyValue", {{"check", "checkCopy"}}}};
+  auto n = compiler::resolve_naming(p, schema, values, predicates, {});
+  EXPECT_EQ(n.cls, "Test.NamesRedraw");
+  ASSERT_EQ(n.fields.size(), 6u);
+  EXPECT_EQ(n.fields[3].cls, "Test.NamesRedraw");
+  EXPECT_EQ(n.fields[5].term, "⟨1⟩");
+  ASSERT_EQ(n.redraws.size(), 1u);
+  EXPECT_EQ(n.redraws[0].chal, 0u);
+  EXPECT_EQ(n.redraws[0].copy, 1u);
+  EXPECT_EQ(n.redraws[0].value, 0u);
+  EXPECT_EQ(n.redraws[0].copy_value, 1u);
+  EXPECT_EQ(n.redraws[0].preds, (std::vector<std::pair<size_t, size_t>>{{0, 1}}));
+  EXPECT_EQ(n.program_redraws, (std::vector<std::pair<size_t, size_t>>{{0, 1}}));
+  // A program drawing nothing twice: the shared class, no redraw field.
+  ir::Program once = p;
+  once.redraws.clear();
+  n = compiler::resolve_naming(once, schema, values, predicates, {});
+  EXPECT_EQ(n.cls, "Test.Names");
+  EXPECT_EQ(n.fields.size(), 3u);
+  EXPECT_TRUE(n.redraws.empty());
+  EXPECT_TRUE(n.program_redraws.empty());
+  auto fails = [&](const ir::Program &q, const NamingSchema &s) {
+    EXPECT_THROW(compiler::resolve_naming(q, s, values, predicates, {}), std::runtime_error);
+  };
+  // The redraw pair is not the program's.
+  ir::Program bad = p;
+  bad.redraws = {{0, 2}};
+  fails(bad, schema);
+  // A value that is not its challenge, a challenge not drawn whole.
+  bad = p;
+  bad.values[1].ref = 0;
+  fails(bad, schema);
+  bad = p;
+  bad.challenges[1].sampler = ir::Challenge::Sampler::kNode;
+  fails(bad, schema);
+  // The copy reads another leaf, or does not read its draw.
+  bad = p;
+  bad.nodes[5].x = 0;
+  fails(bad, schema);
+  bad = p;
+  bad.nodes[4].x = 0;
+  fails(bad, schema);
+  bad = p;
+  bad.predicates[1].domain = 1;
+  fails(bad, schema);
+  // A coefficient is compared by its content, not its index.
+  ir::Program scaled = p;
+  scaled.coefs.resize(2);
+  scaled.coefs[0].c = scaled.coefs[1].c = "2";
+  scaled.nodes[0].op = scaled.nodes[3].op = ir::Expr::kScale;
+  scaled.nodes[3].x = 1;
+  EXPECT_EQ(compiler::resolve_naming(scaled, schema, values, predicates, {}).redraws.size(), 1u);
+  scaled.coefs[1].c = "3";
+  fails(scaled, schema);
+  // A published program drawing a challenge twice.
+  bad = p;
+  bad.domains[0].single_hand = false;
+  fails(bad, schema);
+  // Some of the schema's redrawn challenges drawn twice, not all.
+  NamingSchema two = schema;
+  two.fields.push_back({"other", Kind::kChal, {"delta#3"}});
+  two.redraws.push_back({"other", "deltaCopy"});
+  fails(p, two);
+  // A redraw extension without redraws, a redraw field without an extension.
+  NamingSchema lone = schema;
+  lone.redraws.clear();
+  fails(p, lone);
+  lone = schema;
+  lone.schema_redraw.clear();
+  lone.redraws.clear();
+  fails(once, lone);
+  // Copies with no values to read.
+  NamingSchema bare = schema;
+  bare.redraws[0].value.clear();
+  bare.redraws[0].copy_value.clear();
+  fails(p, bare);
+  bare.redraws[0].preds.clear();
+  EXPECT_EQ(compiler::resolve_naming(p, bare, values, predicates, {}).redraws.at(0).value,
+            SIZE_MAX);
+  // The redrawn challenge's field the extension's own (the ML-DSA-44 native
+  // ring's): resolved where the program draws it twice, absent otherwise.
+  NamingSchema own = bare;
+  own.fields[0].redraw = true;
+  n = compiler::resolve_naming(p, own, values, predicates, {});
+  EXPECT_EQ(n.cls, "Test.NamesRedraw");
+  ASSERT_EQ(n.fields.size(), 6u);
+  EXPECT_EQ(n.fields[0].cls, "Test.NamesRedraw");
+  ASSERT_EQ(n.redraws.size(), 1u);
+  EXPECT_EQ(n.redraws[0].chal, 0u);
+  EXPECT_EQ(n.redraws[0].copy, 1u);
+  n = compiler::resolve_naming(once, own, values, predicates, {});
+  EXPECT_EQ(n.cls, "Test.Names");
+  EXPECT_EQ(n.fields.size(), 2u);
+  for (const auto &f : n.fields) EXPECT_NE(f.field, "delta");
+  EXPECT_TRUE(n.redraws.empty());
+  // A redrawn challenge's field of the V1 extension.
+  own.fields[0].redraw = false;
+  own.fields[0].v1 = true;
+  fails(p, own);
+}
+
+// A range bound: the one N of the named range predicates, checked.
+TEST(GordieHowePlanExport, NamingRangeBoundReadsTheRangeTable) {
+  using Kind = NamingField::Kind;
+  ir::Program p;
+  p.predicates.resize(3);
+  for (size_t i = 0; i < 3; ++i) {
+    p.predicates[i].name = "r" + std::to_string(i);
+    p.predicates[i].body = ir::Predicate::kMem;
+    p.predicates[i].range = "416025";
+  }
+  p.predicates[2].range = "81";
+  const compiler::NamedIds predicates{{"r0", 0}, {"r1", 1}, {"r2", 2}};
+  NamingSchema schema{"Test.Names", "", "Test.Names.Schema", "The test schema",
+                      {{"bound", Kind::kBound, {"r0", "r1"}}}};
+  const auto n = compiler::resolve_naming(p, schema, {}, predicates, {});
+  ASSERT_EQ(n.fields.size(), 1u);
+  EXPECT_EQ(n.fields[0].term, "416025");
+  EXPECT_EQ(n.fields[0].numbers, std::vector<size_t>{416025});
+  // Two bounds, a predicate that is no range lookup, no predicate named.
+  auto fails = [&](const ir::Program &q, std::vector<std::string> names) {
+    NamingSchema s = schema;
+    s.fields[0].names = std::move(names);
+    EXPECT_THROW(compiler::resolve_naming(q, s, {}, predicates, {}), std::runtime_error);
+  };
+  fails(p, {"r0", "r2"});
+  fails(p, {});
+  ir::Program set = p;
+  set.predicates[1].set = 0;
+  fails(set, {"r0", "r1"});
+}
+
+// A digit base: the one b of the named bound values' digit sums
+// `d_0 + b d_1 + b^2 d_2 + …`, checked.
+TEST(GordieHowePlanExport, NamingDigitBaseReadsTheBoundExpressions) {
+  using Kind = NamingField::Kind;
+  ir::Program p;
+  p.coefs = {{true, "256"}, {true, "65536"}, {true, "645"}, {true, "18446744069414584320"},
+             {true, "416025"}};
+  auto node = [&](ir::Expr e) {
+    p.nodes.push_back(e);
+    return ir::Id(p.nodes.size() - 1);
+  };
+  auto leaf = [&](uint64_t v) { return node({ir::Expr::kLeaf, {}, v}); };
+  auto scale = [&](uint64_t c, ir::Id a) { return node({ir::Expr::kScale, {}, c, a}); };
+  auto add = [&](ir::Id a, ir::Id b) { return node({ir::Expr::kAdd, {}, 0, a, b}); };
+  p.values.resize(6);
+  for (ir::Value &v : p.values) v.kind = ir::Value::kBound;
+  // w = d0 + 256 d1 + 65536 d2; z = d0 + 645 d1 - x; o = d0 + 645 d1.
+  p.values[0].expr = add(add(leaf(10), scale(0, leaf(11))), scale(1, leaf(12)));
+  p.values[1].expr = add(add(leaf(13), scale(2, leaf(14))), scale(3, leaf(9)));
+  p.values[2].expr = add(leaf(15), scale(2, leaf(16)));
+  // A repeated digit, a weight off the powers, a single digit, no bound value.
+  p.values[3].expr = add(leaf(15), scale(2, leaf(15)));
+  p.values[4].expr = add(scale(2, leaf(15)), leaf(16));
+  p.values[5].expr = leaf(15);
+  const compiler::NamedIds values{{"w", 0}, {"z", 1}, {"o", 2}, {"rep", 3}, {"swap", 4},
+                                  {"one", 5}};
+  NamingSchema schema{"Test.Names", "", "Test.Names.Schema", "The test schema",
+                      {{"wBase", Kind::kDigitBase, {"w"}},
+                       {"zBase", Kind::kDigitBase, {"z", "o"}}}};
+  const auto n = compiler::resolve_naming(p, schema, values, {}, {});
+  ASSERT_EQ(n.fields.size(), 2u);
+  EXPECT_EQ(n.fields[0].term, "256");
+  EXPECT_EQ(n.fields[1].term, "645");
+  EXPECT_EQ(n.fields[1].numbers, std::vector<size_t>{645});
+  EXPECT_EQ(n.fields[1].kind, Kind::kDigitBase);
+  auto fails = [&](const ir::Program &q, std::vector<std::string> names) {
+    NamingSchema s = schema;
+    s.fields.resize(1);
+    s.fields[0].names = std::move(names);
+    EXPECT_THROW(compiler::resolve_naming(q, s, values, {}, {}), std::runtime_error);
+  };
+  fails(p, {"w", "z"});
+  fails(p, {"rep"});
+  fails(p, {"swap"});
+  fails(p, {"one"});
+  fails(p, {});
+  ir::Program priv = p;
+  priv.values[0].kind = ir::Value::kPriv;
+  fails(priv, {"w"});
+  // A weight off the powers ends the run: 416025 is no 256^2.
+  ir::Program off = p;
+  off.coefs[1].c = "416025";
+  const auto m = compiler::resolve_naming(off, schema, values, {}, {});
+  EXPECT_EQ(m.fields[0].term, "256");
+}
+
+// Optional shape names: dropped where the program lacks them, resolved
+// where it has them; an optional name no request holds is an error.
+TEST(GordieHowePlanExport, OptionalShapeNamesFollowTheProgram) {
+  const compiler::NamedIds values{{"x", 0}, {"d#2", 3}};
+  const compiler::NamedIds predicates{{"check", 0}};
+  NamedShapeInputs names{{"x", "d#2", "e#2"}, {"check", "check#2"}, {}, {}};
+  names.optional = {"d#2", "e#2", "check#2"};
+  const auto in = compiler::resolve_shape_inputs(names, values, predicates, {});
+  EXPECT_EQ(in.values, (std::vector<size_t>{0, 3}));
+  EXPECT_EQ(in.names.values, (std::vector<std::string>{"x", "d#2"}));
+  EXPECT_EQ(in.predicates, std::vector<size_t>{0});
+  EXPECT_EQ(in.names.predicates, std::vector<std::string>{"check"});
+  NamedShapeInputs stray = names;
+  stray.optional.push_back("unrequested");
+  EXPECT_THROW(compiler::resolve_shape_inputs(stray, values, predicates, {}), std::runtime_error);
+  NamedShapeInputs required = names;
+  required.optional = {"d#2"};
+  EXPECT_THROW(compiler::resolve_shape_inputs(required, values, predicates, {}),
+               std::runtime_error);
+}
+
+// The module Reads: per named object, its numeral-keyed rewrites from its
+// shape facts; the values' kind facts given `shape_reads`.
+TEST(GordieHowePlanExport, NamingReadsFromShapeFacts) {
+  using Kind = NamingField::Kind;
+  ir::Program p;
+  p.domains.resize(1);
+  p.domains[0].name = "A";
+  p.domains[0].field = 0;
+  ir::Value v;
+  v.name = "x";
+  v.shape = {4};
+  v.type = ir::VType::kBit;
+  v.type_source = ir::Value::TypeSource::kPred;
+  v.type_pred = 0;
+  p.values.push_back(v);
+  v.name = "y";
+  v.kind = ir::Value::kBits;
+  v.ref = 0;
+  v.select = 0;
+  v.type = ir::VType::kField;
+  v.type_source = ir::Value::TypeSource::kNone;
+  p.values.push_back(v);
+  p.nodes.resize(3);
+  p.nodes[0].op = ir::Expr::kLeaf;
+  p.nodes[0].x = 0;
+  p.nodes[0].n = 4;
+  p.nodes[1].op = ir::Expr::kMul;
+  p.nodes[1].a = 0;
+  p.nodes[1].b = 0;
+  p.nodes[1].n = 4;
+  p.nodes[2].op = ir::Expr::kRef;
+  p.nodes[2].x = 0;
+  p.exprs = {1};
+  ir::Predicate q;
+  q.name = "x.boolean";
+  q.role = ir::Predicate::Role::kType;
+  q.owner = 0;
+  q.lhs = 1;
+  q.rhs = 0;
+  p.predicates.push_back(q);
+  ir::Challenge c;
+  c.name = "delta";
+  c.field = 0;
+  c.size = 1;
+  p.challenges.push_back(c);
+  compiler::ResolvedShapeInputs in;
+  in.values = {0, 1};
+  in.names.values = {"x", "y"};
+  in.predicates = {0};
+  in.names.predicates = {"x.boolean"};
+  in.exprs = {0};
+  in.names.exprs = {"square"};
+  NamingSchema schema{"Test.Names", "", "Test.Names.Schema", "The test schema",
+                      {{"x", Kind::kValue, {"x"}},
+                       {"xy", Kind::kValue, {"x", "y"}, NamingField::Form::kList},
+                       {"bool", Kind::kPred, {"x.boolean"}},
+                       {"square", Kind::kExpr, {"square"}},
+                       {"delta", Kind::kChal, {"delta"}},
+                       {"domainA", Kind::kDomain, {"A"}}}};
+  schema.reads = {{"x", "xy"}, {"square"}, {"bool"}, {"bool"}, {"xy"}, {"delta"}, {"domainA"},
+                  {"square"}};
+  compiler::ResolvedNaming n;
+  n.schema = schema;
+  n.cls = "Test.Names";
+  using Shape = compiler::ResolvedNamingField::Shape;
+  n.fields = {{"x", "⟨0⟩", "", Shape::kScalar, {0}, false, false, Kind::kValue, {0}},
+              {"xy", "", "", Shape::kList, {0, 1}, false, false, Kind::kValue, {0, 1}},
+              {"bool", "", "", Shape::kScalar, {0}, false, false, Kind::kPred, {0}},
+              {"square", "", "", Shape::kScalar, {0}, false, false, Kind::kExpr, {0}},
+              {"delta", "", "", Shape::kScalar, {0}, false, false, Kind::kChal, {0}},
+              {"domainA", "", "", Shape::kScalar, {0}, false, false, Kind::kDomain, {0}}};
+  std::vector<compiler::ProofModuleData::Read> reads;
+  std::vector<std::string> kinds;
+  compiler::naming_reads_of(p, in, n, "R", reads, kinds);
+  std::map<std::string, std::pair<std::string, std::string>> by;
+  for (const auto &r : reads) by[r.name] = {r.statement, r.proof};
+  EXPECT_EQ(by["lt0"].second, "value_x_header.1");
+  EXPECT_EQ(by["ts0"].first, "(program.value 0).typeSource = .pred 0");
+  EXPECT_EQ(by["type0"].first, "(program.value 0).type = .bit");
+  EXPECT_EQ(by["src1"].second, "valueShape_role value_y_header.2");
+  EXPECT_EQ(by["psrc0"].first, "program.inSource (program.predicate 0) = true");
+  EXPECT_EQ(by["psrc0"].second,
+            "program.inSource_of_type predicate_x_2eboolean_role.2 (valueShape_role "
+            "value_x_header.2)");
+  EXPECT_EQ(by["bool0"].first, "(program.predicate 0).body.boolCheck? = some ⟨0, 0⟩");
+  EXPECT_EQ(by["reads0"].second, "nodeReads_of_priv value_x_kind _");
+  EXPECT_EQ(by["reads1"].second, "nodeReads_of_bits_priv value_y_kind value_x_kind _");
+  EXPECT_EQ(by["elt0"].second, "expr_lt_of_ne_default (by rw [expr_square_eq]; decide)");
+  EXPECT_EQ(by["chalField0"].second, "challenge_delta_full.2.2.1");
+  EXPECT_EQ(by["domainField0"].second, "R.core.fieldTable.domainField_eq 0 (by decide)");
+  EXPECT_EQ(by["lenRef0"].first, "program.exprLen (.ref 0) = 4");
+  EXPECT_EQ(reads.back().name, "lenRef0");
+  EXPECT_EQ(kinds, (std::vector<std::string>{"value_x_kind", "value_y_kind"}));
+  // A value read with no shape facts, a check that is not Boolean.
+  in.values = {0};
+  in.names.values = {"x"};
+  reads.clear();
+  kinds.clear();
+  EXPECT_THROW(compiler::naming_reads_of(p, in, n, "R", reads, kinds), std::runtime_error);
+  in.values = {0, 1};
+  in.names.values = {"x", "y"};
+  p.predicates[0].rhs = 2;
+  EXPECT_THROW(compiler::naming_reads_of(p, in, n, "R", reads, kinds), std::runtime_error);
+}
+
+// The module Names: the schema's instance at the program, its fields in
+// the schema's order, importing the schema's module and the program, and
+// the program's Shapes where a field reads an embedding's data.
+TEST(GordieHowePlanExport, NamesModuleText) {
+  compiler::ProofModuleData d;
+  d.meta = {"mldsa-emulated", "narrow", "EXPORTER_COMMIT", "exports", 0};
+  d.naming.schema = {"GordieHowe.MLDSA44.Emulated.MldsaENames",
+                     "GordieHowe.MLDSA44.Emulated.MldsaENamesV1",
+                     "GordieHowe.Applications.MLDSA44.Names.Emulated",
+                     "The emulated naming schema",
+                     {{"domainA", NamingField::Kind::kDomain, {"A"}},
+                      {"macEqualRightIdx", NamingField::Kind::kIndexMap, {"r"}}}};
+  d.naming.cls = "GordieHowe.MLDSA44.Emulated.MldsaENames";
+  d.naming.fields = {{"domainA", "⟨0⟩"}, {"macEqualRightIdx", "idx8"}};
+  const compiler::ProofModule m = compiler::names_module(d);
+  EXPECT_EQ(m.leaf, "Names");
+  EXPECT_EQ(m.text, std::string(compiler::kLeanLicenseHeader) +
+R"(module
+
+public import GordieHowe.Applications.MLDSA44.Names.Emulated
+public import GordieHowe.Language.RealizedProgram.ShapeReadsAttr
+public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Program
+
+@[expose] public section
+
+/-!
+# The names of `mldsa-emulated-narrow`
+
+Generated by `lib/gordiehowe/compiler/plan_proofs.h` from the compiled system; do not edit.
+
+- C++ commit: `EXPORTER_COMMIT`
+- bench run: `exports`
+
+The emulated naming schema (`GordieHowe.MLDSA44.Emulated.MldsaENames`) at this program: each field
+the position of its source object, found by name.
+-/
+
+namespace GordieHowe.Generated.MLDSA44.Emulated.ROMParams.Names
+
+open RealizedProgram GordieHowe.Generated.MLDSA44.Emulated.ROMParams.Program
+
+/-- **The names of `mldsa-emulated-narrow`.** -/
+instance names : GordieHowe.MLDSA44.Emulated.MldsaENames Program.program where
+  domainA := ⟨0⟩
+  macEqualRightIdx := idx8
+
+end GordieHowe.Generated.MLDSA44.Emulated.ROMParams.Names
+)");
+  // The fields' numbers.
+  using Shape = compiler::ResolvedNamingField::Shape;
+  const std::string C = "GordieHowe.MLDSA44.Emulated.MldsaENames";
+  d.naming.fields = {{"hintW1", "⟨63⟩", C, Shape::kScalar, {63}},
+                     {"macBlind", "⟨568⟩", C + "V1", Shape::kScalar, {568}},
+                     {"zDigits", "[⟨580⟩, ⟨581⟩]", C, Shape::kList, {580, 581}},
+                     {"consts", "[⟨1⟩, ⟨1⟩]", C, Shape::kList, {1, 1}},
+                     {"heldPreds", "⟨⟨20⟩, ⟨272⟩⟩", C, Shape::kRange, {20, 272}},
+                     {"rounds", "⟨⟨18⟩, 1, 24⟩", C, Shape::kFamily, {18, 1, 24}},
+                     {"grid", "⟨⟨48⟩, 24, 9, 1, 24⟩", C, Shape::kGrid, {48, 24, 9, 1, 24}},
+                     {"rowW", "Id.vec ![30, 64]", C, Shape::kVector, {30, 64}},
+                     {"rowA", "Id.mat ![![52, 55], ![67, 68]]", C, Shape::kMatrix,
+                      {52, 55, 67, 68}}};
+  d.naming.fields[2].length = true;
+  const std::string facts = compiler::names_module(d).text;
+  for (const char *line : {
+           "@[shape_reads] theorem hintW1_val : (names.hintW1 : Nat) = 63 := rfl\n",
+           "@[shape_reads] theorem macBlind_val : (names.macBlind : Nat) = 568 := rfl\n",
+           "@[shape_reads] theorem zDigits_val : names.zDigits = [⟨580⟩, ⟨581⟩] := rfl\n",
+           "@[shape_reads] theorem zDigits_length : names.zDigits.length = 2 := rfl\n",
+           "theorem zDigits_nodup : (names.zDigits.map RealizedProgram.Id.val).Nodup := by decide\n",
+           "@[shape_reads] theorem heldPreds_hi_val : (names.heldPreds.hi : Nat) = 272 := rfl\n",
+           "theorem heldPreds_mem_iff {k : Nat} : names.heldPreds.Mem k ↔ 20 ≤ k ∧ k ≤ 272 := "
+           "Iff.rfl\n",
+           "@[shape_reads] theorem rounds_val : (names.rounds.base : Nat) = 18 := rfl\n",
+           "@[shape_reads] theorem grid_rows : names.grid.rows = 9 := rfl\n",
+           "  rowA := Id.mat ![![52, 55], ![67, 68]]\n",
+           "@[shape_reads] theorem rowW_val : names.rowW = Id.vec ![30, 64] := rfl\n",
+           "@[shape_reads] theorem rowA_val : names.rowA = Id.mat ![![52, 55], ![67, 68]] := "
+           "rfl\n"})
+    EXPECT_NE(facts.find(line), std::string::npos) << line;
+  // A field left unresolved (an embedding's challenges without its data)
+  // writes no module.
+  d.naming.fields.push_back({"chals", "", C, Shape::kFamily});
+  d.naming.fields.back().embedding = "native.parts";
+  EXPECT_THROW(compiler::names_module(d), std::runtime_error);
+  d.naming.fields.pop_back();
+  // A list with a repeated member states no distinctness.
+  EXPECT_EQ(facts.find("consts_nodup"), std::string::npos);
+  // A list without a digit run states no length.
+  EXPECT_EQ(facts.find("consts_length"), std::string::npos);
+  // The schema's facts class, instantiated with its proofs.
+  d.naming.schema.facts_class = "GordieHowe.MLDSA44.MldsaNNamesFacts";
+  d.naming.schema.facts = {{"muPreds_lo", "rfl"}, {"muPreds_le", "by decide"}};
+  EXPECT_NE(compiler::names_module(d).text.find(
+                "instance facts : GordieHowe.MLDSA44.MldsaNNamesFacts Program.program where\n"
+                "  muPreds_lo := rfl\n  muPreds_le := by decide\n"),
+            std::string::npos);
+  // The facts about the names alone, and the grid of source-role slots with
+  // its numbers and facts, importing the slots' module.
+  d.naming.schema.name_facts = {{"cells_ne", "**Distinct.**", "(names.a : Nat) ≠ names.b",
+                                 "by decide"},
+                                {"own", "**Own.**", "NN.f names.a = NN.f names.a", "rfl"},
+                                {"published", "**V1.**", "True", "trivial", {}, true}};
+  d.naming.schema.fact_imports = {"Test.Defs"};
+  d.naming.schema.role_slots = {"Test.Slots", "Test.Slots.Module", "slots", 10,
+                                SourceRole::kHashWord};
+  d.naming.schema.role_slots.facts_class = "Test.SlotsFacts";
+  d.naming.schema.role_slots.facts = {{"rows", "rfl"}};
+  d.naming.slots_term = "⟨⟨2⟩, 24, 10, 1, 24⟩";
+  d.naming.slots_numbers = {2, 24, 10, 1, 24};
+  const std::string slots = compiler::names_module(d).text;
+  for (const char *part : {
+           "public import GordieHowe.Applications.MLDSA44.Names.Emulated\n"
+           "public import Test.Defs\n"
+           "public import Test.Slots.Module\n",
+           "/-- **Distinct.** -/\ntheorem cells_ne :\n    (names.a : Nat) ≠ names.b :=\n  by decide\n",
+           "theorem own :\n    names.f names.a = names.f names.a :=\n  rfl\n",
+           "instance roleSlots : Test.Slots Program.program where\n  slots := ⟨⟨2⟩, 24, 10, 1, 24⟩\n",
+           "@[shape_reads] theorem slots_val : (roleSlots.slots.base : Nat) = 2 := rfl\n",
+           "@[shape_reads] theorem slots_count : roleSlots.slots.count = 24 := rfl\n",
+           "instance roleSlotsFacts : Test.SlotsFacts Program.program where\n  rows := rfl\n"})
+    EXPECT_NE(slots.find(part), std::string::npos) << part;
+  // A V1 fact only at the V1 extension, where `NN.` is the parent.
+  EXPECT_EQ(slots.find("theorem published"), std::string::npos);
+  d.naming.cls = "GordieHowe.MLDSA44.Emulated.MldsaENamesV1";
+  const std::string v1 = compiler::names_module(d).text;
+  EXPECT_NE(v1.find("theorem published"), std::string::npos);
+  EXPECT_NE(v1.find("names.toMldsaENames.f names.a"), std::string::npos);
+  d.naming.cls = "GordieHowe.MLDSA44.Emulated.MldsaENames";
+  d.naming.schema.name_facts.clear();
+  d.naming.schema.role_slots = {};
+  d.naming.slots_term.clear();
+  d.naming.schema.facts_class.clear();
+  d.naming.schema.facts.clear();
+  d.naming.reads_shapes = true;
+  EXPECT_NE(compiler::names_module(d).text.find(
+                "public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Program\n"
+                "public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Shapes\n"),
+            std::string::npos);
+  // A schema that did not resolve writes no module.
+  d.naming.cls.clear();
+  EXPECT_THROW(compiler::names_module(d), std::runtime_error);
+}
+
+// The module NameFacts: the program's source challenges are the
+// schema's source-challenge field's members; no module without that field.
+TEST(GordieHowePlanExport, NameFactsModuleText) {
+  compiler::ProofModuleData d;
+  d.meta = {"mldsa-emulated", "narrow", "EXPORTER_COMMIT", "exports", 0};
+  const std::string C = "GordieHowe.MLDSA44.Emulated.MldsaENames";
+  d.naming.schema = {C, C + "V1", "GordieHowe.Applications.MLDSA44.Names.Emulated",
+                     "The emulated naming schema",
+                     {{"sourceChallenges", NamingField::Kind::kChal, {},
+                       NamingField::Form::kSourceChallenges}}};
+  d.naming.cls = C + "V1";
+  d.naming.fields = {{"sourceChallenges", "[⟨0⟩, ⟨1⟩]", C,
+                      compiler::ResolvedNamingField::Shape::kList, {0, 1}}};
+  const auto m = compiler::name_facts_module(d, true);
+  ASSERT_TRUE(m.has_value());
+  EXPECT_EQ(m->leaf, "NameFacts");
+  for (const char *part : {
+           "public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Names\n"
+           "public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Core\n"
+           "public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.ShapeFacts\n",
+           "theorem isSourceChal_iff {j : Nat} :\n"
+           "    Program.program.IsSourceChal j ↔\n"
+           "      j ∈ Names.names.sourceChallenges.map RealizedProgram.Id.val := by\n"
+           "  rw [Program.program.isSourceChal_iff_mem_sourceChallengeIds checked.wellFormed,\n"
+           "    ShapeFacts.source_challenges]\n"
+           "  rfl\n"})
+    EXPECT_NE(m->text.find(part), std::string::npos) << part;
+  // Without the certified program, no source-challenge fact.
+  EXPECT_FALSE(compiler::name_facts_module(d, false).has_value());
+  // The realization's predicates: their membership from the roles' check.
+  d.naming.fields.push_back({"realizationPreds", "[⟨4⟩]", C,
+                             compiler::ResolvedNamingField::Shape::kList, {4}, false, true});
+  d.naming.predicate_roles = {".source", ".realization 4"};
+  d.naming.value_roles = {".source"};
+  const auto r = compiler::name_facts_module(d, false);
+  ASSERT_TRUE(r.has_value());
+  for (const char *part : {
+           "public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.PredicateRoles\n"
+           "public import GordieHoweCheck.MLDSA44.Emulated.ROMParams.PredicateRoles\n",
+           "theorem predicates_length : Program.program.predicates.length = 2 := by\n",
+           "theorem realizationPreds_mem_iff {p : Nat} :\n"})
+    EXPECT_NE(r->text.find(part), std::string::npos) << part;
+  EXPECT_EQ(r->text.find("isSourceChal_iff"), std::string::npos);
+  // The roles' data and check leaf, in both check trees.
+  const auto roles = compiler::predicate_roles_module(d);
+  ASSERT_TRUE(roles.has_value());
+  EXPECT_NE(roles->text.find("def predicateRoles : List PredRole :=\n  [.source, .realization 4]"),
+            std::string::npos);
+  const auto leaf = compiler::predicate_roles_check_module(d, "Check/Kernel");
+  EXPECT_EQ(leaf.root, "Check/Kernel");
+  EXPECT_NE(leaf.text.find("import all GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Program\n"),
+            std::string::npos);
+  d.naming.schema.fields.clear();
+  d.naming.fields.clear();
+  EXPECT_FALSE(compiler::name_facts_module(d, true).has_value());
+}
+
+// At the redraw extension: the instance of the extension, its facts
+// stated; the redraws' facts in NameFacts from the check leaf Redraws (in
+// both check trees) and the copy values' shape facts.
+TEST(GordieHowePlanExport, RedrawNamesAndFactsModuleText) {
+  using Shape = compiler::ResolvedNamingField::Shape;
+  compiler::ProofModuleData d;
+  d.meta = {"mldsa-native", "v2", "EXPORTER_COMMIT", "exports", 0};
+  const std::string C = "GordieHowe.MLDSA44.MldsaNNames";
+  d.naming.schema = {C, C + "V1", "GordieHowe.Applications.MLDSA44.Names.NativeFacts",
+                     "The native naming schema",
+                     {{"sampleSelectDelta", NamingField::Kind::kChal, {"delta"}}}};
+  d.naming.schema.schema_redraw = "GordieHowe.MLDSA44.MldsaNSecondDrawNames";
+  d.naming.schema.name_facts = {
+      {"secondDrawPreds_eq", "**Copies.**", "names.secondDrawPreds = [names.memPermutationCopy]",
+       "by decide", {}, false, true}};
+  d.naming.cls = C;
+  d.naming.fields = {{"sampleSelectDelta", "⟨0⟩", C, Shape::kScalar, {0}}};
+  EXPECT_EQ(compiler::names_module(d).text.find("secondDrawPreds_eq"), std::string::npos);
+  d.naming.cls = d.naming.schema.schema_redraw;
+  d.naming.fields.push_back({"sampleSelectDeltaCopy", "⟨5⟩", d.naming.cls, Shape::kScalar, {5}});
+  const std::string names = compiler::names_module(d).text;
+  for (const char *part : {
+           "instance names : GordieHowe.MLDSA44.MldsaNSecondDrawNames Program.program where\n"
+           "  sampleSelectDelta := ⟨0⟩\n  sampleSelectDeltaCopy := ⟨5⟩\n",
+           "@[shape_reads] theorem sampleSelectDeltaCopy_val : (names.sampleSelectDeltaCopy : Nat) "
+           "= 5 := rfl\n",
+           "theorem secondDrawPreds_eq :\n    names.secondDrawPreds = [names.memPermutationCopy] "
+           ":=\n  by decide\n"})
+    EXPECT_NE(names.find(part), std::string::npos) << part;
+  NamingRedraw spec{"sampleSelectDelta", "sampleSelectDeltaCopy", "sampleSelectDeltaValue",
+                    "sampleSelectDeltaCopyValue", {{"selectRoute", "selectRouteCopy"}}};
+  d.naming.redraws = {{spec, 0, 5, 558, 586, {{263, 269}}}};
+  d.naming.program_redraws = {{1, 4}, {0, 5}};
+  d.redraw_facts = {{"value_d_kind", "value_d_header", "challenge_d_full"}};
+  const auto facts = compiler::name_facts_module(d, true);
+  ASSERT_TRUE(facts.has_value());
+  for (const char *part : {
+           "public import GordieHoweCerts.Generated.MLDSA44.Native.V2Params.Names\n"
+           "public import GordieHoweCerts.Generated.MLDSA44.Native.V2Params.ShapeFacts\n"
+           "public import GordieHowe.Language.RealizedProgram.ValueShape\n"
+           "public import GordieHoweCheck.MLDSA44.Native.V2Params.Redraws\n",
+           "theorem redraws_eq : Program.program.redraws = [(1, 4), (0, 5)] :=\n"
+           "  eq_of_beq GordieHoweCheck.MLDSA44.Native.V2Params.redrawsOk\n",
+           "theorem redrawOf_sampleSelectDelta :\n"
+           "    Program.program.redrawOf Names.names.sampleSelectDelta = "
+           "some (Names.names.sampleSelectDeltaCopy : Nat) := by\n"
+           "  rw [RealizedProgram.redrawOf, redraws_eq]\n  rfl\n",
+           "theorem sampleSelectDeltaCopyValue_kind :\n"
+           "    (Program.program.value Names.names.sampleSelectDeltaCopyValue).kind = "
+           ".challenge Names.names.sampleSelectDeltaCopy :=\n  ShapeFacts.value_d_kind\n",
+           "theorem sampleSelectDeltaCopyValue_field :\n"
+           "    Program.program.chalField Names.names.sampleSelectDeltaCopy = "
+           "Program.program.valueField Names.names.sampleSelectDeltaCopyValue :=\n"
+           "  ShapeFacts.challenge_d_full.2.2.1.trans\n"
+           "    (valueShape_field ShapeFacts.value_d_header.2).symm\n"})
+    EXPECT_NE(facts->text.find(part), std::string::npos) << part;
+  // The challenge fields drawn whole: their size, sampler and field by name.
+  d.chal_facts = {{"sampleSelectDeltaCopy", "challenge_d_full", 1, 1}};
+  const auto chals = compiler::name_facts_module(d, true);
+  ASSERT_TRUE(chals.has_value());
+  for (const char *part : {
+           "theorem sampleSelectDeltaCopy_size : "
+           "(Program.program.challenge Names.names.sampleSelectDeltaCopy).size = 1 :=\n"
+           "  ShapeFacts.challenge_d_full.2.2.2\n",
+           "theorem sampleSelectDeltaCopy_sampler : "
+           "(Program.program.challenge Names.names.sampleSelectDeltaCopy).sampler = .full :=\n"
+           "  ShapeFacts.challenge_d_full.2.1\n",
+           "theorem sampleSelectDeltaCopy_field :\n"
+           "    Program.program.chalField Names.names.sampleSelectDeltaCopy = 1 :=\n"
+           "  ShapeFacts.challenge_d_full.2.2.1\n"})
+    EXPECT_NE(chals->text.find(part), std::string::npos) << part;
+  // Without the shape facts, the redraws alone.
+  const auto bare = compiler::name_facts_module(d, false);
+  ASSERT_TRUE(bare.has_value());
+  EXPECT_NE(bare->text.find("theorem redrawOf_sampleSelectDelta"), std::string::npos);
+  EXPECT_EQ(bare->text.find("_kind"), std::string::npos);
+  EXPECT_EQ(bare->text.find("_size"), std::string::npos);
+  // The check leaf, in both trees.
+  for (const char *root : {"Check/Kernel", "Check/Native"}) {
+    const compiler::ProofModule leaf = compiler::redraws_check_module(d, root);
+    EXPECT_EQ(leaf.leaf, "Redraws");
+    EXPECT_EQ(leaf.root, root);
+    for (const char *part : {
+             "import all GordieHoweCerts.Generated.MLDSA44.Native.V2Params.Program\n",
+             "theorem redrawsOk :\n    (Program.program.redraws == [(1, 4), (0, 5)]) = true := "
+             "by\n  decide +kernel\n"})
+      EXPECT_NE(leaf.text.find(part), std::string::npos) << part;
+  }
+}
+
+// A compiled program's names: aliases and source names resolve through the
+// same tables as the shape inputs, the export lists Names, and declaring a
+// schema changes no other module.
+TEST(GordieHowePlanExport, CompiledProgramNamesResolveAndExport) {
+  using Kind = NamingField::Kind;
+  Env e;
+  auto make = [&](bool naming) {
+    auto sys = std::make_unique<Sys>("named-schema");
+    Sys &cs = *sys;
+    auto &A = cs.domain(e.a_profile(), "A");
+    auto x = A.priv(Subfield{}, "x", 4);
+    auto y = A.priv(Subfield{}, "y", 4);
+    auto z = A.priv(Subfield{}, "z", 4);
+    // Read twice, the square is a shared expression.
+    const auto square = x * x;
+    assert_equal(y, square, "square");
+    assert_equal(z, square, "square.again");
+    cs.shape_value("witness.x", x);
+    cs.shape_expr("witness.square", square);
+    NamedShapeInputs names{{"witness.x"}, {"square"}, {"witness.square"}, {}};
+    if (naming)
+      names.naming = {"Test.Names", "", "Test.Names.Schema", "The test schema",
+                      {{"domainA", Kind::kDomain, {"A"}},
+                       {"x", Kind::kValue, {"witness.x"}},
+                       {"y", Kind::kValue, {"y"}},
+                       {"square", Kind::kPred, {"square"}},
+                       {"squareExpr", Kind::kExpr, {"witness.square"}},
+                       {"predicates", Kind::kCount, {"predicates"}}}};
+    cs.shape_inputs(std::move(names));
+    auto c = compile(cs);
+    return Toy{std::move(sys), std::move(c)};
+  };
+  auto plain = make(false);
+  auto named = make(true);
+  const compiler::ExportMeta meta{"names-toy", "narrow", "EXPORTER_COMMIT", "exports", 0};
+  const ir::Program &prog = named.c->program();
+  const auto p = compiler::build_program(*named.c, meta);
+  const auto &n = p.source_metadata.naming;
+  EXPECT_EQ(n.cls, "Test.Names");
+  ASSERT_EQ(n.fields.size(), 6);
+  auto id = [](const std::string &term) { return std::stoul(term.substr(3, term.size() - 6)); };
+  EXPECT_EQ(prog.domains.at(id(n.fields[0].term)).name, "A");
+  EXPECT_EQ(prog.values.at(id(n.fields[1].term)).name, "x");
+  EXPECT_EQ(prog.values.at(id(n.fields[2].term)).name, "y");
+  EXPECT_EQ(prog.predicates.at(id(n.fields[3].term)).name, "square");
+  EXPECT_EQ(id(n.fields[4].term), p.source_metadata.shapes.exprs.at(0));
+  EXPECT_EQ(n.fields[5].term, std::to_string(prog.predicates.size()));
+  const auto with = compiler::proof_modules(compiler::proof_module_data(*named.c, meta, p));
+  const auto without = compiler::proof_modules(compiler::proof_module_data(
+      *plain.c, meta, compiler::build_program(*plain.c, meta)));
+  ASSERT_EQ(with.size(), without.size() + 1);
+  size_t names_at = with.size();
+  for (size_t i = 0; i < with.size(); ++i)
+    if (with[i].leaf == "Names") names_at = i;
+  ASSERT_LT(names_at, with.size());
+  EXPECT_NE(with[names_at].text.find("instance names : Test.Names Program.program where\n"
+                                     "  domainA := " + n.fields[0].term + "\n"),
+            std::string::npos);
+  for (size_t i = 0, j = 0; i < with.size(); ++i) {
+    if (i == names_at) continue;
+    EXPECT_EQ(with[i].leaf, without[j].leaf);
+    EXPECT_EQ(with[i].text, without[j].text) << with[i].leaf;
+    ++j;
+  }
+}
+
+// The emulated ML-DSA-44 schema: the shared class and its V1 extension,
+// the V1 fields last (formal/GordieHowe/Applications/MLDSA44/Names/Emulated.lean),
+// every field named once.
+TEST(GordieHowePlanExport, MldsaEmulatedNamingSchemaFields) {
+  const NamingSchema s = examples::mldsa::mldsa_emulated_names();
+  EXPECT_EQ(s.schema, "GordieHowe.MLDSA44.Emulated.MldsaENames");
+  EXPECT_EQ(s.schema_v1, "GordieHowe.MLDSA44.Emulated.MldsaENamesV1");
+  EXPECT_EQ(s.module, "GordieHowe.Applications.MLDSA44.Names.Emulated");
+  EXPECT_EQ(s.schema_redraw, "GordieHowe.MLDSA44.Emulated.MldsaESecondDrawNames");
+  ASSERT_EQ(s.redraws.size(), 2u);
+  EXPECT_TRUE(s.redraws[0].value.empty());
+  ASSERT_EQ(s.fields.size(), 100u);
+  std::set<std::string> fields;
+  for (const auto &f : s.fields) fields.insert(f.field);
+  EXPECT_EQ(fields.size(), s.fields.size());
+  EXPECT_EQ(s.fields.front().field, "keyA");
+  // The offsets' range bound, read from both range predicates.
+  EXPECT_EQ(s.fields[87].field, "offsetBound");
+  EXPECT_EQ(s.fields[87].kind, NamingField::Kind::kBound);
+  // The digit runs' bases, read from the bound values' digit sums.
+  EXPECT_EQ(s.fields[88].field, "signatureWBase");
+  EXPECT_EQ(s.fields[91].field, "hintSlackBase");
+  for (size_t i = 88; i < 92; ++i) EXPECT_EQ(s.fields[i].kind, NamingField::Kind::kDigitBase);
+  for (size_t i = 0; i < s.fields.size(); ++i) {
+    EXPECT_EQ(s.fields[i].v1, i >= 92 && i < 98) << i;
+    EXPECT_EQ(s.fields[i].redraw, i >= 98) << i;
+  }
+}
+
+// The ML-DSA-44 ring schemas' second draw: the native ring's extension
+// MldsaRingNSecondDrawNames holds both deltas and their copies, each the
+// extension's own field; the carrier's schema has none.
+TEST(GordieHowePlanExport, MldsaRingNamingSchemaRedraws) {
+  const NamingSchema n = examples::mldsa::mldsa_ring_names(false);
+  EXPECT_EQ(n.schema, "GordieHowe.MLDSA44.Ring.MldsaRingNNames");
+  EXPECT_EQ(n.schema_redraw, "GordieHowe.MLDSA44.Ring.MldsaRingNSecondDrawNames");
+  ASSERT_EQ(n.redraws.size(), 2u);
+  EXPECT_EQ(n.redraws[0].chal, "sampleSelectDelta");
+  EXPECT_EQ(n.redraws[0].copy, "sampleSelectDeltaCopy");
+  EXPECT_EQ(n.redraws[1].chal, "sampleMemDelta");
+  EXPECT_EQ(n.redraws[1].copy, "sampleMemDeltaCopy");
+  for (const auto &r : n.redraws) {
+    EXPECT_TRUE(r.value.empty());
+    EXPECT_TRUE(r.preds.empty());
+  }
+  std::vector<std::string> redrawn;
+  for (const auto &f : n.fields)
+    if (f.redraw) redrawn.push_back(f.field);
+  EXPECT_EQ(redrawn, (std::vector<std::string>{"sampleSelectDelta", "sampleMemDelta",
+                                               "sampleSelectDeltaCopy", "sampleMemDeltaCopy"}));
+  const NamingSchema c = examples::mldsa::mldsa_ring_names(true);
+  EXPECT_TRUE(c.schema_redraw.empty());
+  EXPECT_TRUE(c.redraws.empty());
+  for (const auto &f : c.fields) EXPECT_FALSE(f.redraw) << f.field;
+}
+
+// The native ML-DSA-44 schema: its components' fields, then the V1
+// extension's (formal/GordieHowe/Applications/MLDSA44/Names/Native.lean),
+// every field named once, with the facts class's fields.
+TEST(GordieHowePlanExport, MldsaNativeNamingSchemaFields) {
+  const NamingSchema s = examples::mldsa::mldsa_native_names();
+  EXPECT_EQ(s.schema, "GordieHowe.MLDSA44.MldsaNNames");
+  EXPECT_EQ(s.schema_v1, "GordieHowe.MLDSA44.MldsaNNamesV1");
+  EXPECT_EQ(s.module, "GordieHowe.Applications.MLDSA44.Names.NativeFacts");
+  EXPECT_EQ(s.facts_class, "GordieHowe.MLDSA44.MldsaNNamesFacts");
+  EXPECT_EQ(s.facts.size(), 12u);
+  EXPECT_EQ(s.name_facts.size(), 14u);
+  EXPECT_TRUE(s.name_facts.back().redraw);
+  EXPECT_EQ(s.role_slots.names.size(), 240u);
+  EXPECT_EQ(s.role_slots.fixed[s.role_slots.above].lean, "HashSlot.mu");
+  // The second draw (`MldsaNSecondDrawNames`): both deltas, their values and
+  // the copies of the route and the memory check.
+  EXPECT_EQ(s.schema_redraw, "GordieHowe.MLDSA44.MldsaNSecondDrawNames");
+  ASSERT_EQ(s.redraws.size(), 2u);
+  EXPECT_EQ(s.redraws[1].preds,
+            (std::vector<std::pair<std::string, std::string>>{{"memPermutation", "memPermutationCopy"}}));
+  ASSERT_EQ(s.fields.size(), 298u);
+  std::set<std::string> fields;
+  for (const auto &f : s.fields) fields.insert(f.field);
+  EXPECT_EQ(fields.size(), s.fields.size());
+  EXPECT_EQ(s.fields.front().field, "hTypedMuValues");
+  EXPECT_EQ(s.fields[291].field, "ringAPreds");
+  EXPECT_EQ(s.fields.back().field, "sampleMemDeltaCopyValue");
+  for (size_t i = 0; i < s.fields.size(); ++i) {
+    EXPECT_EQ(s.fields[i].v1, i >= 286 && i < 292) << i;
+    EXPECT_EQ(s.fields[i].redraw, i >= 292) << i;
   }
 }
 
@@ -2020,7 +3344,7 @@ TEST(GordieHowePlanExport, ToyProgram) {
   // predicates of its digits.
   const std::string v = pred("v")->body;
   EXPECT_NE(v.find("kind := .digits"), std::string::npos) << v;
-  EXPECT_NE(v.find("honest := 3000, max := 4194304"), std::string::npos) << v;
+  EXPECT_EQ(v.find("honest := "), std::string::npos) << v;
   EXPECT_EQ(v.find("needles := []"), std::string::npos) << v;
   const std::string tail = pred("mac")->body;
   EXPECT_NE(tail.find("form := .digits"), std::string::npos) << tail;
@@ -2176,15 +3500,15 @@ TEST(GordieHowePlanExport, ToyProofModules) {
         "Facts.SourceValid", "Ready", "Interp", "CertifiedProgram", "Valid.Order", "Valid.Pads"})
     EXPECT_EQ(text.count(leaf), 0u) << leaf;
   if (sys) {
-    for (const char *leaf : {"FieldTable", "Tableau", "Data", "Pending.Small", "Pending.Model",
+    for (const char *leaf : {"FieldTable", "Params", "Data", "Pending.Small", "Pending.Model",
                              "Core", "Certified"})
       EXPECT_EQ(text.count(leaf), 1u) << leaf;
     EXPECT_EQ(text.count("Check/Native:"), 1u);
     EXPECT_EQ(text.count("Check/Kernel:"), 1u);
     EXPECT_EQ(text.count("Check/Kernel:GKR"), 1u);
     EXPECT_EQ(text.count("Pending.Circuits"), 0u);
-    // The toy states no figures: no Figures, no honest strategy's modules.
-    for (const char *leaf : {"Figures", "Pending.Figures", "Completion"})
+    // The toy states no figures: no Choices, no Figures, no honest strategy's modules.
+    for (const char *leaf : {"Choices", "Figures", "Pending.Figures", "Completion"})
       EXPECT_EQ(text.count(leaf), 0u) << leaf;
   }
   auto has = [](const std::string &s, const std::string &x) {
@@ -2335,6 +3659,7 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
     std::map<std::string, std::string> out;
     const compiler::SystemPlan sp = compiler::system_plan(d);
     if (!sp.ok) return out;
+    if (const auto params = compiler::params_module(d)) out["Params"] = params->text;
     for (const auto &m : compiler::program_data_modules(d, sp))
       out[m.root.empty() ? m.leaf : m.root + ":" + m.leaf] = m.text;
     return out;
@@ -2376,7 +3701,7 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
     leaves.push_back(m.root.empty() ? m.leaf : m.root + ":" + m.leaf);
   EXPECT_EQ(leaves,
             (std::vector<std::string>{
-                "FieldTable", "Tableau", "Data", "Check/Native:", "Check/Kernel:WellFormed",
+                "FieldTable", "Data", "Check/Native:", "Check/Kernel:WellFormed",
                 "Check/Kernel:Order", "Check/Kernel:Pads",
                 "Check/Kernel:ExprAnn", "Check/Kernel:Derivs", "Check/Kernel:Cells",
                 "Check/Kernel:Source", "Check/Kernel:AssignmentReads", "Check/Kernel:Locality", "Check/Kernel:Fields",
@@ -2406,24 +3731,39 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   EXPECT_TRUE(has(t["Check/Kernel:AssignmentReads"],
                   "theorem assignmentReadsOk : data.assignmentReadsB = true := by\n"
                   "  decide +kernel\n"));
-  EXPECT_TRUE(has(t["Tableau"], "  [.library .gf128K300R2,\n    .library .falconNativeROMA]\n"))
-      << t["Tableau"];
+  EXPECT_TRUE(has(t["Params"], "    domains := [\n      { packing := [],\n"
+                               "        opening := .library .gf128K300R2 },\n"
+                               "      { packing := [],\n"
+                               "        opening := .library .falconNativeROMA }] }\n"))
+      << t["Params"];
+  for (const auto &x : compiler::description_errors(t["Params"])) ADD_FAILURE() << x;
+  // The parameters state the description format after their one import.
+  EXPECT_TRUE(has(t["Params"], "public import GordieHoweNative.Language.ProofParams\n\n"
+                               "gh_format 4\n\n@[expose] public section\n"))
+      << t["Params"];
+  EXPECT_TRUE(has(t["Params"], "  { hash := \"\",\n    opaqueSet := .falcon,\n"))
+      << t["Params"];
   EXPECT_TRUE(has(t["Data"], "  { inputs := runtimeInputs, completion := completionInputs, "
                              "hints := hints,\n    circuits := [GKR.H.cert, GKR.A.cert],\n"
                              "    shapes := [],\n    sourceRoles := none }\n"))
       << t["Data"];
   EXPECT_TRUE(has(t["Data"], "abbrev runtimeInputs : GordieHowe.RuntimeInputs :=\n"
-                             "  { program := Program.program, plan := Plan.plan, fieldTable := "
-                             "fieldTable,\n    tableaus := tableaus, figures := "
-                             "GordieHowe.FiguresData.none }\n"))
+                             "  { program := Program.program, params := Params.params, "
+                             "fieldTable := fieldTable,\n    figures := none }\n"))
       << t["Data"];
   EXPECT_TRUE(has(t["Data"], "abbrev completionInputs : GordieHowe.CompletionInputs :=\n"));
+  // The data has no compiled code: without the keyword Lean generates code
+  // for the literal, which fails for most programs.
+  EXPECT_TRUE(has(t["Data"], "\nnoncomputable abbrev data : GordieHowe.ProgramData :=\n"))
+      << t["Data"];
+  EXPECT_FALSE(has(t["Data"], "\nabbrev data : "));
   EXPECT_TRUE(has(t["Data"], "  { exprAnn := Cert.exprAnn, derivs := Derivs.derivations,\n"
                              "    assignmentReads := Cert.assignmentReads }\n"))
       << t["Data"];
-  for (const char *x : {"GKR.H\n", "GKR.A\n", "Tableau\n", "FieldTable\n"})
+  for (const char *x : {"GKR.H\n", "GKR.A\n", "Params\n", "FieldTable\n"})
     EXPECT_TRUE(has(t["Data"], g + x)) << x;
   EXPECT_FALSE(has(t["Data"], g + "Figures\n"));
+  EXPECT_FALSE(has(t["Data"], g + "Choices\n"));
   // The check: one compiled run at the unfolded data; for the kernel, a leaf
   // per part and their composition in the shape of programOkB.
   const std::string &native = t["Check/Native:"];
@@ -2441,7 +3781,9 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   EXPECT_TRUE(has(kernel, "and_intro assignmentReadsOk"));
   EXPECT_TRUE(has(kernel, "public import GordieHoweCheck.Sys.Falcon.ROMParams.Shapes\n"));
   EXPECT_TRUE(has(kernel, "public import GordieHoweCheck.Sys.Falcon.ROMParams.Figures\n"));
-  EXPECT_TRUE(has(kernel, "            shapesOk)\n          figuresPartOk)\n        sourceRolesOk)\n      gkrOk)\n    opaqueSetOk\n"));
+  EXPECT_TRUE(has(kernel, "            shapesOk)\n          figuresPartOk)\n        sourceRolesOk)\n      gkrOk)\n    opaqueSetOk\n\nend "));
+  EXPECT_FALSE(has(kernel, "nsealed"));
+  EXPECT_FALSE(has(t["Core"], "unsealed"));
   EXPECT_TRUE(has(kernel, "public import GordieHoweCheck.Sys.Falcon.ROMParams.OpaqueSet\n"));
   EXPECT_TRUE(has(t["Check/Kernel:OpaqueSet"],
                   "theorem opaqueSetOk : data.opaqueSetB = true := by\n  decide +kernel\n"));
@@ -2508,9 +3850,12 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   ml.field_form = false;
   EXPECT_EQ(compiler::system_plan(ml).opaque, "targetBits");
   t = modules(ml);
-  EXPECT_TRUE(has(t["Tableau"], "  [.johnson ⟨9, 74, 3376, 1, 74, 975, 17258473, 8, 24, 163⟩,\n"
-                                "    .library .gf128K282R2]\n"))
-      << t["Tableau"];
+  EXPECT_TRUE(has(t["Params"],
+                  "        opening := .johnson { rate := 9, nreq := 74, blockEnc := 3376, "
+                  "nrep := 1, r := 74, agree := 975, exceptions := 17258473, m := 8, B := 24, "
+                  "H := 163 } },\n"))
+      << t["Params"];
+  EXPECT_TRUE(has(t["Params"], "        opening := .library .gf128K282R2 }] }\n")) << t["Params"];
   EXPECT_TRUE(has(t["Certified"], "  Interp.twoField RealizedProgram.fq6 RealizedProgram.gf128 "
                                   "RealizedProgram.targetBitsFn\n"));
   EXPECT_TRUE(has(t["Pending.Model"], "Interp.opaqueBit_of_lt_two targetBitsFn_lt_two"));
@@ -2524,18 +3869,29 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   mf.phases = 2;
   mf.digest_bytes = 32;
   mf.source_challenges = {{0, 1, "264"}, {1, 1, "295"}};
+  mf.challenges = 3;
   t = modules(mf);
-  for (const char *leaf : {"Figures", "Completion", "Check/Kernel:Figures"})
+  for (const char *leaf : {"Choices", "Completion", "Check/Kernel:Figures"})
     EXPECT_EQ(t.count(leaf), 1u) << leaf;
+  // The figures are the Lean printer's, not the compiler's.
+  EXPECT_EQ(t.count("Figures"), 0u);
   EXPECT_TRUE(has(t["FieldTable"], " noFieldForm := true }\n"));
-  EXPECT_TRUE(has(t["Figures"], "def sourceErrors (j : Nat) : Nat × Nat :=\n  if j = 0 then "
-                                "(264, 2 ^ 128) else (295, 2 ^ 128)\n"));
-  EXPECT_TRUE(has(t["Figures"], "  { present := true, figures := figures, maxArray := [1024, 1024], maxRead := "
-                                "[2200, 1250],\n    restRead := [2200, 1250], grants := [], "
-                                "grantMax := 0, sourceErrors := sourceErrors,\n"
-                                "    defaultLoads := true }\n"))
-      << t["Figures"];
-  EXPECT_TRUE(has(t["Data"], "figures := figuresData"));
+  // Every field printed: one grant per domain (`{}`: none) and one source
+  // error per challenge (the third is no source: (0, 1)).
+  EXPECT_TRUE(has(t["Choices"], "abbrev choices : GordieHowe.FigureChoices :=\n"
+                                "  { errorExp := 140, chernoff := 2800, zNum := 65, zDen := 64,\n"
+                                "    maxArray := [1024, 1024], maxRead := [2200, 1250],\n"
+                                "    restRead := [2200, 1250], grants := [{}, {}],\n"
+                                "    sourceErrors := [(264, 2 ^ 128), (295, 2 ^ 128), (0, 1)] }\n"))
+      << t["Choices"];
+  EXPECT_TRUE(has(t["Choices"], "public import GordieHoweNative.Language.ProgramData\n"))
+      << t["Choices"];
+  EXPECT_TRUE(has(t["Data"], "figures := some { choices := choices, figures := figures } }"))
+      << t["Data"];
+  EXPECT_TRUE(has(t["Data"], "public import GordieHoweCerts.Generated.Sys.MLDSA.ROMParams.Choices\n"))
+      << t["Data"];
+  EXPECT_TRUE(has(t["Data"], "public import GordieHoweCerts.Generated.Sys.MLDSA.ROMParams.Figures\n"))
+      << t["Data"];
   EXPECT_TRUE(has(t["Completion"], "theorem rolesOk : data.RolesOk data.completion :=\n"
                                    "  (programOk_sound data GordieHoweCheck.Sys.MLDSA.ROMParams.programOk).roles\n"));
   EXPECT_TRUE(has(t["Completion"], ".programOk).noFieldForm\n"));
@@ -2549,13 +3905,11 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   EXPECT_TRUE(has(t["Check/Native:"], "theorem programOk : data.programOkB true = true := by\n"));
   EXPECT_TRUE(has(t["Check/Kernel:Figures"],
                   "theorem figuresPartOk : data.figuresPartB true = true := by\n"));
-  EXPECT_TRUE(has(t["Figures"], "  chernoff := 2800\n  zNum := 65\n  zDen := 64\n"))
-      << t["Figures"];
   EXPECT_FALSE(has(mc, "noncomputable"));
   EXPECT_FALSE(has(mc, "def system"));
   EXPECT_TRUE(has(mc, "  runtimeInputs.ready conditions.readyFacts\n"));
   EXPECT_TRUE(has(mc, "theorem conditions : ProgramConditions data :=\n  { core with\n"));
-  EXPECT_TRUE(has(mc, "def certified : CertifiedProgram Plan.plan Program.program interp :=\n"
+  EXPECT_TRUE(has(mc, "def certified : CertifiedProgram Params.params Program.program interp :=\n"
                       "  { runtimeInputs.certified completionInputs conditions.fullFacts with\n"
                       "    ready := ready }\n"));
   EXPECT_TRUE(has(mc, "def proofSystem : ProofSystems :=\n"
@@ -2582,12 +3936,13 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   EXPECT_EQ(compiler::system_plan(sha).opaque, "none");
   t = modules(sha);
   EXPECT_TRUE(has(t["FieldTable"], "{ interp := .one .gf128 .none, domainFields := [0],\n"));
-  EXPECT_TRUE(has(t["Tableau"], "  [.johnson ⟨12, 63, 4096, 2, 63, 1100, " +
-                                    std::to_string(h.line->count) + ", " +
-                                    std::to_string(h.line->m) + ", " +
-                                    std::to_string(h.line->bj) + ", " +
-                                    std::to_string(h.line->h) + "⟩]\n"))
-      << t["Tableau"];
+  EXPECT_TRUE(has(t["Params"],
+                  "        opening := .johnson { rate := 12, nreq := 63, blockEnc := 4096, "
+                  "nrep := 2, r := 63, agree := 1100, exceptions := " +
+                      std::to_string(h.line->count) + ", m := " + std::to_string(h.line->m) +
+                      ", B := " + std::to_string(h.line->bj) + ", H := " +
+                      std::to_string(h.line->h) + " } }] }\n"))
+      << t["Params"];
   EXPECT_TRUE(has(t["Certified"], "  ⟨fun _ => RealizedProgram.gf128, fun _ _ _ => 0⟩\n"));
   EXPECT_TRUE(has(t["Pending.Model"], "Interp.macModel_of_noTail"));
   EXPECT_TRUE(has(t["Data"], "    circuits := [],\n"));
@@ -2671,6 +4026,179 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   EXPECT_FALSE(bad.ok);
   EXPECT_TRUE(has(bad.why, "internal compiler error (please report)"));
   EXPECT_TRUE(has(bad.why, "GF(2^128)"));
+}
+
+// A system with a domain of the V2 proof format gets the modules whose text
+// does not depend on the forms, each with the text of the same system in
+// the published format at a configuration with no figures; its parameters
+// state the evaluation test's numbers. It
+// states no figures where the published format's configuration does.
+TEST(GordieHowePlanExport, V2ProgramDataModules) {
+  using Data = compiler::ProofModuleData;
+  auto modules = [](const Data &d) {
+    std::map<std::string, std::string> out;
+    const compiler::SystemPlan sp = compiler::system_plan(d);
+    if (!sp.ok) return out;
+    if (const auto params = compiler::params_module(d)) out["Params"] = params->text;
+    for (const auto &m : compiler::program_data_modules(d, sp))
+      out[m.root.empty() ? m.leaf : m.root + ":" + m.leaf] = m.text;
+    return out;
+  };
+  auto has = [](const std::string &s, const std::string &x) {
+    return s.find(x) != std::string::npos;
+  };
+  const std::vector<std::string> form = {};
+  const std::string eval = ".eval { N := 1000, k := 141, s := 2, t := 77 }";
+  // The ML-DSA emulated program's shape: two fields, a circuit per domain,
+  // the MAC in the hash field; the published one at the library's tableaus.
+  Data pub;
+  pub.meta = compiler::ExportMeta{"mldsa-emulated", "test", "c0ffee", "run-0", 0, 0,
+                                  "Sys.MLDSA.V2Params"};
+  pub.fields = {{"Goldilocks^2", "18446744069414584321", 2}, {"GF(2^128)", "2", 128}};
+  for (size_t i = 0; i < 2; ++i) {
+    Data::Domain dm;
+    dm.name = i == 0 ? "A" : "H";
+    dm.field = i;
+    dm.rate = i == 0 ? 5 : 12;
+    dm.t = i == 0 ? 96 : 63;
+    dm.r = dm.t;
+    dm.block_enc = i == 0 ? 3583 : 3955;
+    dm.reps = 2;
+    dm.split = true;
+    dm.edges = i == 0 ? std::vector<std::string>{"1:2:m"}
+                      : std::vector<std::string>{"1:16:s", "16:4:m", "64:2:m"};
+    pub.domain_data.push_back(dm);
+  }
+  pub.circuit_domains = {0, 1};
+  pub.opaque_args = true;
+  pub.mac_field = 1;
+  Data::PackingQueries qa, qh;
+  qa.edges = {"1:2:m"};
+  qa.nodes = {{"GF(p^1)", 1}};
+  qa.skips = {{4, 2}};
+  qh.edges = {"1:16:s", "16:4:m", "64:2:m"};
+  qh.nodes = {{"bit", 1}, {"GF(2^16)", 16}};
+  qh.skips = {{16, 2}};
+  pub.packing_queries = {qa, qh};
+  ASSERT_TRUE(compiler::system_plan(pub).ok) << compiler::system_plan(pub).why;
+  EXPECT_FALSE(compiler::system_plan(pub).v2);
+  // The same program with both domains of the V2 format: the evaluation
+  // test's numbers are no tableau of the library and carry no line
+  // certificate.
+  Data v2 = pub;
+  for (auto &dm : v2.domain_data) {
+    dm.v2 = true;
+    dm.eval = eval;
+    dm.polynomial = true;
+    dm.split = false;
+    dm.rate = 4;
+    dm.t = 77;
+    dm.block_enc = 1000;
+    dm.reps = 1;
+  }
+  const compiler::SystemPlan sp = compiler::system_plan(v2);
+  ASSERT_TRUE(sp.ok) << sp.why;
+  EXPECT_TRUE(sp.v2);
+  EXPECT_EQ(sp.interp_desc, ".two .gold2 .gf128 .targetBits");
+  const auto p = modules(pub), q = modules(v2);
+  for (const auto &[key, text] : p) {
+    const bool own = std::find(form.begin(), form.end(), key) != form.end();
+    EXPECT_EQ(q.count(key), own ? 0u : 1u) << key;
+    if (!own && key != "Params" && q.count(key)) EXPECT_EQ(q.at(key), text) << key;
+  }
+  EXPECT_EQ(q.size() + form.size(), p.size());
+  for (const std::string &key : form) EXPECT_EQ(p.count(key), 1u) << key;
+  // The data and the composition name the modules that are not written.
+  const std::string g = "public import GordieHoweCerts.Generated.Sys.MLDSA.V2Params.";
+  const std::string k = "public import GordieHoweCheck.Sys.MLDSA.V2Params.";
+  EXPECT_TRUE(has(q.at("Data"), g + "Params\n"));
+  EXPECT_FALSE(has(q.at("Data"), g + "Tableau\n"));
+  EXPECT_TRUE(has(q.at("Data"), "    figures := none }"));
+  // The parameters: each domain's packing edges and the evaluation test's
+  // numbers; the published ones name the library's tableaus.
+  EXPECT_TRUE(has(q.at("Params"), "        opening := " + eval + " },\n"));
+  EXPECT_TRUE(has(q.at("Params"), "        opening := " + eval + " }] }\n"));
+  EXPECT_FALSE(has(p.at("Params"), ".eval "));
+  for (const auto &x : compiler::description_errors(q.at("Params"))) ADD_FAILURE() << x;
+  // A V2 domain without the evaluation test's numbers, a library tableau or
+  // a line certificate has no parameters: no module, no proof system.
+  Data bare = v2;
+  bare.domain_data[0].eval.clear();
+  EXPECT_FALSE(compiler::params_module(bare).has_value());
+  EXPECT_FALSE(compiler::system_plan(bare).ok);
+  for (const char *leaf : {"Tableaus\n", "Figures\n", "GKR\n", "Fields\n", "OpaqueSet\n"})
+    EXPECT_TRUE(has(q.at("Check/Kernel:"), k + leaf)) << leaf;
+  EXPECT_TRUE(has(q.at("Check/Kernel:"), "theorem programOk : data.programOkB false = true :="));
+  EXPECT_TRUE(has(q.at("Check/Native:"), "theorem programOk : data.programOkB false = true := by"));
+  EXPECT_TRUE(has(q.at("Core"), "theorem checked : CheckedConditions data false :="));
+  EXPECT_TRUE(has(q.at("FieldTable"), "  { interp := .two .gold2 .gf128 .targetBits, "
+                                      "domainFields := [0, 1],\n    circuitDomains := [0, 1],\n"));
+  EXPECT_TRUE(has(q.at("FieldTable"), "noFieldForm := false }\n"));
+  // The proof modules: the data's and the facts' modules follow the
+  // certificates.
+  bool data = false;
+  for (const auto &m : compiler::proof_modules(v2)) data = data || m.leaf == "Data";
+  EXPECT_TRUE(data);
+  // A configuration with figure inputs: the V2 system states its figure
+  // choices as the published format does (the Lean computes the figures at
+  // either format), and the honest strategy's Completion and the full
+  // certified program as the published format does.
+  Data figs = pub, v2figs = v2;
+  figs.meta.profile = v2figs.meta.profile = "narrow";
+  ASSERT_NE(compiler::figure_inputs("mldsa-emulated-narrow"), nullptr);
+  EXPECT_TRUE(compiler::has_figures(v2figs));
+  const auto pf = modules(figs), qf = modules(v2figs);
+  EXPECT_EQ(pf.count("Completion"), 1u);
+  EXPECT_EQ(qf.count("Completion"), 1u);
+  EXPECT_TRUE(has(qf.at("Completion"), "theorem rolesOk : data.RolesOk data.completion :=\n"));
+  for (const char *x : {"theorem conditions : ProgramConditions data :=\n", "def ready : ",
+                        "def certified : CertifiedProgram Params.params Program.program interp"})
+    EXPECT_TRUE(has(qf.at("Certified"), x)) << x;
+  // The V2 field table excludes field-form `mod_q`s as the published one
+  // does: where the certified program is written and the compiler's walk of
+  // the predicates finds none. Without figures (q) it states nothing.
+  ASSERT_FALSE(v2figs.field_form);
+  EXPECT_TRUE(has(qf.at("FieldTable"), "noFieldForm := true }\n"));
+  EXPECT_EQ(qf.at("FieldTable"), pf.at("FieldTable"));
+  EXPECT_TRUE(has(qf.at("Completion"), ".programOk).noFieldForm\n"));
+  // A field-form `mod_q`: the V2 field table states nothing.
+  Data v2ff = v2figs;
+  v2ff.field_form = true;
+  const auto qff = modules(v2ff);
+  EXPECT_TRUE(has(qff.at("FieldTable"), "noFieldForm := false }\n"));
+  EXPECT_EQ(qff.count("Completion"), 1u);
+  EXPECT_EQ(qf.count("Choices"), 1u);
+  EXPECT_EQ(pf.count("Choices"), 1u);
+  EXPECT_EQ(qf.at("Check/Kernel:Tableaus"), pf.at("Check/Kernel:Tableaus"));
+  EXPECT_TRUE(has(pf.at("Check/Kernel:Figures"),
+                  "theorem figuresPartOk : data.figuresPartB true = true := by"));
+  EXPECT_TRUE(has(qf.at("Check/Kernel:Figures"),
+                  "theorem figuresPartOk : data.figuresPartB true = true := by"));
+  // The circuits' kernel leaf is the published one: a certificate per
+  // circuit, from the circuit's own kernel proof.
+  EXPECT_EQ(qf.at("Check/Kernel:GKR"), pf.at("Check/Kernel:GKR"));
+  EXPECT_TRUE(has(qf.at("Check/Kernel:GKR"), "  | 1, _ => exact ⟨"));
+  for (const auto *x : {&pf, &qf})
+    EXPECT_TRUE(has(x->at("Data"), "figures := some { choices := choices, figures := figures } }"));
+  // Its certified program states the full figures statement from the
+  // program check (`FiguresOk.of_descs`).
+  EXPECT_TRUE(has(qf.at("Certified"),
+                  "theorem figuresOk : data.FiguresOk :=\n  .of_descs data packingsOk checked.figures"));
+  // A packing edge the field's packing facts do not realize refuses the
+  // V2 system's modules as the published format's.
+  Data edge = v2;
+  edge.domain_data[1].edges = {"1:16:s", "16:2:m", "32:2:m", "64:2:m"};
+  EXPECT_FALSE(compiler::system_plan(edge).ok);
+  EXPECT_TRUE(has(compiler::system_plan(edge).why, "32:2:m"));
+  // One domain of each format: the parameters state a library tableau and
+  // the evaluation test's numbers.
+  Data mixed = pub;
+  mixed.domain_data[1] = v2.domain_data[1];
+  ASSERT_TRUE(compiler::system_plan(mixed).ok);
+  EXPECT_TRUE(compiler::system_plan(mixed).v2);
+  EXPECT_TRUE(has(modules(mixed).at("Params"), "        opening := .library ."));
+  EXPECT_TRUE(has(modules(mixed).at("Params"), "        opening := " + eval + " }] }\n"));
+  EXPECT_EQ(modules(mixed).at("Data"), q.at("Data"));
 }
 
 // Every field of odd characteristic in the registry names its linear integer reading
@@ -2923,52 +4451,229 @@ end GordieHowe.Generated.MLDSA44.Native.ROMParams.Honest
             std::string::npos);
 }
 
-// The figures the compiler computes (program_figures), each the Lean
-// function of the ready data (ProgramFigures.lean): rounds `figRounds`,
-// leaves, queries, verifier queries `figKq`, digests `figDigests` and
-// positions, on two domains with one batch and one circuit each.
-TEST(GordieHowePlanExport, ProgramFiguresArithmetic) {
-  compiler::ProofModuleData d;
-  d.phases = 2;
-  d.digest_bytes = 32;
-  compiler::ProofModuleData::Domain a, h;
-  a.name = "A";
-  a.N = 2763;
-  a.t = 74;
-  a.edges = {"1:6:m"};
-  a.batches = {{false, 12}};
-  a.circuits = {{17, 16}};
-  h.name = "H";
-  h.N = 3392;
-  h.t = 63;
-  h.edges = {"1:16:s", "16:4:m", "64:2:m", "16:8:m"};
-  h.batches = {{true, 15}};
-  h.circuits = {{17, 15}};
-  d.domain_data = {a, h};
-  const compiler::ProgramFigureValues v = compiler::program_figures(d);
-  // 1 + 2 · 2 + 2 · 2, A: (2 · 12 + 5) + 1 + (2 · 1 + 3) + (2 + 4 · 17) · 16 + 1,
-  // H: (2 · 15 + 13) + 1 + (2 · 4 + 3) + (2 + 4 · 17) · 15 + 1.
-  EXPECT_EQ(v.rounds, 9u + 1156u + 1106u);
-  EXPECT_EQ(v.N, 3392u);
-  EXPECT_EQ(v.nq, 137u);
-  EXPECT_EQ(v.pos, 6155u);
-  // 2 · rounds + two branches per domain + 137 · (1 + log₂ 6784).
-  EXPECT_EQ(v.kq, 2u * 2271u + 4u + 137u * 13u);
-  // max 2 (rounds · 2) + the largest branch count + 1.
-  EXPECT_EQ(v.D, 2u * 2271u + 2u + 1u);
-  // One domain: rounds · 1.
-  d.domain_data = {a};
-  const compiler::ProgramFigureValues w = compiler::program_figures(d);
-  EXPECT_EQ(w.D, w.rounds + 2u + 1u);
+// The description format's number is one constant, printed as the command
+// line of the program's and the parameters' modules.
+TEST(GordieHowePlanExport, DescriptionFormatLine) {
+  EXPECT_EQ(compiler::kLeanDescriptionFormat, 4u);
+  EXPECT_EQ(compiler::lean_format_line(), "gh_format 4\n\n");
+  const Toy toy = toy_system();
+  const compiler::ExportMeta meta{"toy", "wide", "c0ffee", "run-0", 0};
+  const std::string program = compiler::export_lean_program(*toy.c, meta);
+  EXPECT_NE(program.find("public import GordieHowe.Language.RealizedProgram.Encoding\n\n"
+                         "gh_format 4\n\n@[expose] public section\n"),
+            std::string::npos);
+  size_t lines = 0;
+  for (size_t at = program.find("gh_format "); at != std::string::npos;
+       at = program.find("gh_format ", at + 1))
+    ++lines;
+  EXPECT_EQ(lines, 1u);
 }
 
-// The configurations' figure inputs: today's values, and none (no Figures
+// The decision for every field of the description records
+// (description_fields.h against description_schema.h, the Lean types'
+// fields): a field Lean defaults has a printing rule, a rule names a
+// defaulted field, and a record literal is one of a record under the
+// rules. A literal missing a field written always, with a field of no
+// record or with a field never written fails; so does a schema field with
+// no decision.
+TEST(GordieHowePlanExport, DescriptionFieldsHaveDecisions) {
+  for (const auto &x : compiler::description_table_errors()) ADD_FAILURE() << x;
+  EXPECT_EQ(compiler::defaulted_fields().size(), 27u);
+  // Literals of the records, by their field names.
+  using L = std::vector<std::string>;
+  EXPECT_TRUE(compiler::description_literal_of("CrossKind", L{"width"}));
+  EXPECT_FALSE(compiler::description_literal_of("CrossKind", L{}));
+  EXPECT_TRUE(compiler::description_literal_of("TableGroup", L{"staticMult", "lateMult", "members"}));
+  EXPECT_FALSE(compiler::description_literal_of(
+      "TableGroup", L{"staticMult", "lateMult", "merged", "members"}));
+  const L batch = {"name", "domain", "operands", "degree", "instances", "width", "rounds",
+                   "pads", "skipDomain", "parts", "merged", "terminal"};
+  EXPECT_TRUE(compiler::description_literal_of("Batch", batch));
+  for (size_t i = 0; i < batch.size(); ++i) {
+    L less = batch;
+    less.erase(less.begin() + i);
+    EXPECT_FALSE(compiler::description_literal_of("Batch", less)) << batch[i];
+  }
+  // A defaulted field under a condition may be absent; one never written
+  // may not be present.
+  const L message = {"value", "domain", "phase", "size", "space", "subfieldMessage",
+                     "realization", "pad"};
+  EXPECT_TRUE(compiler::description_literal_of("Message", message));
+  L codec = message;
+  codec.push_back("codec");
+  EXPECT_FALSE(compiler::description_literal_of("Message", codec));
+  // The text's literals: comments and strings are skipped, nested literals
+  // are read each on its own.
+  EXPECT_TRUE(compiler::description_errors(
+                  "/-- { a := 1 } -/\ndef x := { name := \"{ b := 2 }\", field := 0, "
+                  "gkr := .twoHand, commitment := .products, opening := .ligero }\n"
+                  "def y := { dx := 0, x := (.ref 1), dy := 1, y := .ref 2, kind := { width "
+                  ":= 1 }, real := { macField := 1, key := 2, keys := .powers, tag := 3, "
+                  "hPredicate := none, chunks := 4, width := 5, tail := .hosted { blind := 6, "
+                  "accumulators := [7] } } }\n")
+                  .empty());
+  const auto missing = compiler::description_errors(
+      "def x := { name := \"A\", field := 0, gkr := .twoHand, opening := .ligero }\n");
+  ASSERT_EQ(missing.size(), 1u);
+  EXPECT_NE(missing[0].find("{ name, field, gkr, opening }"), std::string::npos) << missing[0];
+  EXPECT_EQ(compiler::description_errors("def x := { width := 1, height := 2 }\n").size(), 1u);
+  // The toy's program and its parameters pass.
+  const Toy toy = toy_system();
+  const compiler::ExportMeta meta{"toy", "wide", "c0ffee", "run-0", 0};
+  for (const auto &x :
+       compiler::description_errors(compiler::export_lean_program(*toy.c, meta)))
+    ADD_FAILURE() << x;
+}
+
+// The evaluation test's numbers as functions of (N, k, s, t)
+// (ligero_choice.h's eval_definition_error): the exported counterexample to
+// the rate rule passes (N = 913, k = 56, s = 3, t = 27: row 969, cutoff 63,
+// cube 29, 5 rounds, the first restricted), and each number that departs
+// from its definition, and each relation that fails, is named.
+TEST(GordieHowePlanExport, EvalDefinitions) {
+  auto err = [](size_t N, size_t k, size_t s, size_t t, size_t be, size_t a,
+                size_t kappa, size_t nu, bool restricted, size_t blinding) {
+    return compiler::eval_definition_error(N, k, s, t, be, a, kappa, nu,
+                                           restricted, blinding);
+  };
+  auto names = [](const std::string &e, const char *x) {
+    return e.compare(0, std::string(x).size(), x) == 0;
+  };
+  EXPECT_EQ(err(913, 56, 3, 27, 969, 63, 29, 5, true, 27), "");
+  EXPECT_EQ(err(1024, 128, 5, 64, 1152, 139, 64, 6, false, 64), "");
+  EXPECT_TRUE(names(err(913, 56, 3, 27, 970, 63, 29, 5, true, 27), "blockEnc is 970, not 969"));
+  EXPECT_TRUE(names(err(913, 56, 3, 27, 969, 115, 29, 5, true, 27), "a is 115, not 63"));
+  EXPECT_TRUE(names(err(913, 56, 3, 27, 969, 63, 28, 5, true, 27), "kappa "));
+  EXPECT_TRUE(names(err(913, 56, 3, 27, 969, 63, 29, 5, true, 26), "blinding "));
+  EXPECT_TRUE(names(err(913, 56, 3, 27, 969, 63, 29, 6, true, 27), "nu "));
+  EXPECT_TRUE(names(err(913, 56, 3, 27, 969, 63, 29, 5, false, 27), "first "));
+  EXPECT_TRUE(names(err(1024, 128, 5, 64, 1152, 139, 64, 6, true, 64), "first "));
+  EXPECT_EQ(err(913, 56, 3, 0, 969, 63, 56, 6, true, 0), "0 < t fails");
+  EXPECT_TRUE(names(err(913, 56, 3, 55, 969, 63, 1, 0, false, 55), "t + 2 <= k fails"));
+  // The cube one more than a power of two.
+  EXPECT_TRUE(names(err(913, 56, 3, 23, 969, 63, 33, 6, true, 23), "kappa = 2^nu or "));
+  EXPECT_TRUE(names(err(60, 56, 3, 27, 116, 63, 29, 5, true, 27), "a <= N fails"));
+}
+
+// The column round's subfield term against the tableau's prefix rows
+// (ligero_choice.h's subfield_term_error, which the compiler applies to
+// every domain under a polynomial test): prefix rows without the term are
+// refused by name; the term over no prefix row is admitted (it over-charges
+// the round).
+TEST(GordieHowePlanExport, SubfieldTermAgainstPrefixRows) {
+  EXPECT_EQ(compiler::subfield_term_error(true, 3), "");
+  EXPECT_EQ(compiler::subfield_term_error(true, 0), "");
+  EXPECT_EQ(compiler::subfield_term_error(false, 0), "");
+  const std::string why = compiler::subfield_term_error(false, 3);
+  EXPECT_NE(why.find("counts no subfield term"), std::string::npos) << why;
+  EXPECT_NE(why.find("3 prefix rows"), std::string::npos) << why;
+}
+
+// A MAC's realization record in the program's text (program_printer.h's
+// mac_realization): one line, every field always written; the keys' form
+// right after the key (`.powers` of one key or `.independent`); the H
+// predicate right after the tag, whatever the tail; the tail `.hosted` with
+// the blind and the accumulators, `.twoTail` with the other side's blind
+// before them, or `.modular` with its bound, the weights' vector, the taps
+// and one index each for its cells, quotient, carries and rows.
+TEST(GordieHowePlanExport, MacRealizationText) {
+  using compiler::program_printer_internal::Printer;
+  ir::MacRealization m;
+  m.mac_field = 1;
+  m.key = 2;
+  m.blind = 568;
+  m.tag = 571;
+  m.chunks = 52;
+  m.width = 128;
+  m.accumulators = {574};
+  m.quotient_digits = {575};
+  EXPECT_EQ(Printer::mac_realization(m),
+            "{ macField := 1, key := 2, keys := .powers, tag := 571, hPredicate := none, "
+            "chunks := 52, width := 128, tail := .hosted { blind := 568, "
+            "accumulators := [574] } }");
+  ir::MacRealization k = m;
+  k.independent = true;
+  k.h_predicate = 300;
+  EXPECT_EQ(Printer::mac_realization(k),
+            "{ macField := 1, key := 2, keys := .independent, tag := 571, "
+            "hPredicate := some 300, chunks := 52, width := 128, tail := "
+            ".hosted { blind := 568, accumulators := [574] } }");
+  // Between two odd domains: the other side's blind, after the blind.
+  ir::MacRealization x = m;
+  x.blind_x = 569;
+  EXPECT_EQ(Printer::mac_realization(x),
+            "{ macField := 1, key := 2, keys := .powers, tag := 571, hPredicate := none, "
+            "chunks := 52, width := 128, tail := .twoTail { blindX := 569, blind := 568, "
+            "accumulators := [574] } }");
+  // The tail by modular masking, on a hand-built record: none of the
+  // other tails' fields, and the H predicate as under them.
+  ir::MacRealization t = m;
+  t.independent = true;
+  t.h_predicate = 274;
+  t.modular = ir::MacRealization::ModularTail{"26209", 600, 3, 602, 310, 580, {0, 1, 3}};
+  const std::string text = Printer::mac_realization(t);
+  EXPECT_EQ(text,
+            "{ macField := 1, key := 2, keys := .independent, tag := 571, "
+            "hPredicate := some 274, chunks := 52, width := 128, tail := .modular "
+            "{ accMax := 26209, weights := 580, taps := [0, 1, 3], cells := 600, "
+            "quotient := 3, carries := 602, rows := 310 } }");
+  for (const char *field : {"blind", "accumulators", "quotientDigits", "\n"})
+    EXPECT_EQ(text.find(field), std::string::npos) << field;
+  // The compile cache's bytes carry it.
+  ir::Program p;
+  ir::Predicate q;
+  q.name = "mac.equal";
+  q.body = ir::Predicate::kCross;
+  q.mac = t;
+  p.predicates.push_back(q);
+  // With the tail's range message, the value of its kind and the cells.
+  ir::RangeMessage rm;
+  rm.name = "mac.quotient";
+  rm.phase = 1;
+  rm.size = 128;
+  rm.half = "13104";
+  rm.after = 571;
+  rm.reads = {{ir::Read::kChal, 2}, {ir::Read::kPad, 571}};
+  p.range_messages.push_back(rm);
+  ir::Value pub, cells;
+  pub.name = "mac.quotient.message";
+  pub.kind = ir::Value::kRangeMessage;
+  pub.ref = 0;
+  cells.name = "mac.cells";
+  cells.kind = ir::Value::kPadCopy;
+  cells.ref = 571;
+  cells.modular_bits = true;
+  p.values = {pub, cells};
+  const auto back = ir::read_program(ir::write_program(p));
+  ASSERT_TRUE(back.has_value());
+  ASSERT_EQ(back->predicates.size(), 1u);
+  EXPECT_EQ(Printer::mac_realization(back->predicates[0].mac), text);
+  ASSERT_EQ(back->range_messages.size(), 1u);
+  const ir::RangeMessage &b = back->range_messages[0];
+  EXPECT_EQ(b.name, rm.name);
+  EXPECT_EQ(b.phase, 1u);
+  EXPECT_EQ(b.size, 128u);
+  EXPECT_EQ(b.half, "13104");
+  EXPECT_EQ(b.after, 571u);
+  EXPECT_EQ(b.reads, rm.reads);
+  ASSERT_EQ(back->values.size(), 2u);
+  EXPECT_EQ(back->values[0].kind, ir::Value::kRangeMessage);
+  EXPECT_EQ(back->values[0].ref, 0u);
+  EXPECT_TRUE(back->values[1].modular_bits);
+  Printer pr(*back);
+  EXPECT_NE(pr.value(back->values[0]).find(", kind := .rangeMessage 0, "),
+            std::string::npos);
+  EXPECT_NE(pr.value(back->values[1]).find(", kind := .padCopy 571 .modularBits, "),
+            std::string::npos);
+  EXPECT_EQ(pr.reads(b.reads), "[.chal 2, .pad 571]");
+}
+
+// The configurations' figure inputs: today's values, and none (no Choices
 // module) for a configuration that states no figures.
 TEST(GordieHowePlanExport, FigureInputs) {
   const compiler::FigureInputs *in = compiler::figure_inputs("mldsa-native-narrow");
   ASSERT_NE(in, nullptr);
   EXPECT_EQ(in->chernoff, 2800u);
-  EXPECT_EQ(in->error_max, 69439724u);
   EXPECT_EQ(in->error_exp, 140u);
   ASSERT_EQ(in->domains.size(), 2u);
   EXPECT_EQ(in->domains[0].max_read, 2200u);
@@ -2980,6 +4685,113 @@ TEST(GordieHowePlanExport, FigureInputs) {
   EXPECT_EQ(in->z_den, 64u);
   EXPECT_TRUE(in->configuration);
   EXPECT_EQ(compiler::figure_inputs("toy-wide"), nullptr);
+  // ML-DSA-44 emulated at V2: domain A's rest reads within 2120 (the first
+  // round's 9-byte reader at 2^-2780), and at v2q the wide sets' Chernoff
+  // exponent (the root's stage load fails at 2780).
+  for (const char *cfg : {"mldsa-emulated-v2", "mldsa-emulated-v2q"}) {
+    const compiler::FigureInputs *v = compiler::figure_inputs(cfg);
+    ASSERT_NE(v, nullptr) << cfg;
+    ASSERT_EQ(v->domains.size(), 2u) << cfg;
+    EXPECT_STREQ(v->domains[0].name, "A");
+    EXPECT_EQ(v->domains[0].max_array, 1024u);
+    EXPECT_EQ(v->domains[0].max_read, 2400u);
+    EXPECT_EQ(v->domains[0].rest_read, 2048u);
+    EXPECT_STREQ(v->domains[1].name, "H");
+    EXPECT_EQ(v->domains[1].max_read, 1250u);
+    EXPECT_EQ(v->domains[1].rest_read, 1250u);
+    EXPECT_EQ(v->z_num, 65u);
+    EXPECT_EQ(v->z_den, 64u);
+  }
+  EXPECT_EQ(compiler::figure_inputs("mldsa-emulated-v2")->chernoff, 2780u);
+  EXPECT_EQ(compiler::figure_inputs("mldsa-emulated-v2")->error_exp, 140u);
+  EXPECT_EQ(compiler::figure_inputs("mldsa-emulated-v2q")->chernoff, 940u);
+  EXPECT_EQ(compiler::figure_inputs("mldsa-emulated-v2q")->error_exp, 260u);
+  EXPECT_EQ(compiler::figure_inputs("mldsa-native-v2"), nullptr);
+  // Falcon-512 emulated at v2q: domain H's reads at 700, domain A's rest
+  // reads within 1024 at the wide sets' 2^-2650.
+  const compiler::FigureInputs *fq = compiler::figure_inputs("falcon-emulated-v2q");
+  ASSERT_NE(fq, nullptr);
+  EXPECT_EQ(fq->chernoff, 2650u);
+  EXPECT_EQ(fq->error_exp, 260u);
+  ASSERT_EQ(fq->domains.size(), 2u);
+  EXPECT_STREQ(fq->domains[0].name, "H");
+  EXPECT_EQ(fq->domains[0].max_read, 700u);
+  EXPECT_EQ(fq->domains[0].rest_read, 700u);
+  EXPECT_STREQ(fq->domains[1].name, "A");
+  EXPECT_EQ(fq->domains[1].max_read, 1286u);
+  EXPECT_EQ(fq->domains[1].rest_read, 1024u);
+  // Falcon-512 emulated at v2: domain H's reads at 800, domain A's largest
+  // read at its 1158 claims and its rest reads within 1024 at the narrow
+  // sets' 2^-3730.
+  const compiler::FigureInputs *fv = compiler::figure_inputs("falcon-emulated-v2");
+  ASSERT_NE(fv, nullptr);
+  EXPECT_EQ(fv->chernoff, 3730u);
+  EXPECT_EQ(fv->error_exp, 140u);
+  ASSERT_EQ(fv->domains.size(), 2u);
+  EXPECT_STREQ(fv->domains[0].name, "H");
+  EXPECT_EQ(fv->domains[0].max_array, 16u);
+  EXPECT_EQ(fv->domains[0].max_read, 800u);
+  EXPECT_EQ(fv->domains[0].rest_read, 800u);
+  EXPECT_STREQ(fv->domains[1].name, "A");
+  EXPECT_EQ(fv->domains[1].max_array, 3u);
+  EXPECT_EQ(fv->domains[1].max_read, 1158u);
+  EXPECT_EQ(fv->domains[1].rest_read, 1024u);
+  EXPECT_EQ(fv->z_num, 65u);
+  EXPECT_EQ(fv->z_den, 64u);
+  EXPECT_EQ(compiler::figure_inputs("falcon-native-v2"), nullptr);
+  EXPECT_EQ(compiler::figure_inputs("falcon-native-v2q"), nullptr);
+  // The private rings at V2 and V2Q: domain A's rest reads within 1024
+  // (ML-DSA) and 512 (Falcon), the Falcon-512 native ring at V2Q at 2^-4070;
+  // a configuration reads the ML-DSA-44 rings' figures, none the
+  // Falcon-512 rings'.
+  struct RingRow {
+    const char *config;
+    size_t chernoff, error_exp, rest_read;
+    bool configuration;
+  };
+  for (const RingRow &r : {RingRow{"mldsa-ring-native-v2", 2800, 140, 1024, true},
+                           RingRow{"mldsa-ring-carrier-v2", 2780, 140, 1024, true},
+                           RingRow{"mldsa-ring-native-v2q", 990, 260, 1024, true},
+                           RingRow{"mldsa-ring-carrier-v2q", 940, 260, 1024, true},
+                           RingRow{"falcon-ring-native-v2", 3600, 140, 512, false},
+                           RingRow{"falcon-ring-carrier-v2", 4160, 140, 512, false},
+                           RingRow{"falcon-ring-native-v2q", 4070, 260, 200, false},
+                           RingRow{"falcon-ring-carrier-v2q", 3700, 260, 512, false}}) {
+    const compiler::FigureInputs *x = compiler::figure_inputs(r.config);
+    ASSERT_NE(x, nullptr) << r.config;
+    EXPECT_EQ(x->chernoff, r.chernoff) << r.config;
+    EXPECT_EQ(x->error_exp, r.error_exp) << r.config;
+    EXPECT_STREQ(x->domains[0].name, "A") << r.config;
+    EXPECT_EQ(x->domains[0].rest_read, r.rest_read) << r.config;
+    EXPECT_EQ(x->configuration, r.configuration) << r.config;
+  }
+  // The ML-DSA-44 rings' domains in full: A's largest read at the published
+  // native sets' (2200 at v2, 2400 at v2q; the carrier's 2400 at both), H's
+  // reads at 1250.
+  for (const char *cfg : {"mldsa-ring-native-v2", "mldsa-ring-native-v2q",
+                          "mldsa-ring-carrier-v2", "mldsa-ring-carrier-v2q"}) {
+    const compiler::FigureInputs *v = compiler::figure_inputs(cfg);
+    ASSERT_NE(v, nullptr) << cfg;
+    ASSERT_EQ(v->domains.size(), 2u) << cfg;
+    EXPECT_EQ(v->domains[0].max_array, 1024u) << cfg;
+    EXPECT_FALSE(v->domains[0].grant_stage) << cfg;
+    EXPECT_STREQ(v->domains[1].name, "H") << cfg;
+    EXPECT_EQ(v->domains[1].max_array, 1024u) << cfg;
+    EXPECT_EQ(v->domains[1].max_read, 1250u) << cfg;
+    EXPECT_EQ(v->domains[1].rest_read, 1250u) << cfg;
+    EXPECT_EQ(v->z_num, 65u) << cfg;
+    EXPECT_EQ(v->z_den, 64u) << cfg;
+  }
+  EXPECT_EQ(compiler::figure_inputs("mldsa-ring-native-v2")->domains[0].max_read, 2200u);
+  EXPECT_EQ(compiler::figure_inputs("mldsa-ring-native-v2q")->domains[0].max_read, 2400u);
+  EXPECT_EQ(compiler::figure_inputs("mldsa-ring-carrier-v2")->domains[0].max_read, 2400u);
+  EXPECT_EQ(compiler::figure_inputs("mldsa-ring-carrier-v2q")->domains[0].max_read, 2400u);
+  // An export that states no figures (a ring-owned embedding source) reads
+  // none, whatever its configuration's row.
+  compiler::ExportMeta source{"mldsa-emulated", "v2", "", "", 0, 0};
+  EXPECT_NE(compiler::figure_inputs(source), nullptr);
+  source.figures = false;
+  EXPECT_EQ(compiler::figure_inputs(source), nullptr);
   // The ECDSA mDL states figures that no configuration reads, at a point `z`
   // with `z^64 < 2` (its range challenges draw 64 bytes per value).
   const compiler::FigureInputs *md = compiler::figure_inputs("mdoc-narrow");
@@ -2988,8 +4800,12 @@ TEST(GordieHowePlanExport, FigureInputs) {
   EXPECT_LT(std::pow(double(md->z_num) / double(md->z_den), 64.0), 2.0);
   compiler::ProofModuleData d;
   d.meta = compiler::ExportMeta{"toy", "wide", "c0ffee", "run-0", 0};
-  for (const auto &m : compiler::proof_modules(d)) EXPECT_NE(m.leaf, "Figures");
+  for (const auto &m : compiler::proof_modules(d)) {
+    EXPECT_NE(m.leaf, "Choices");
+    EXPECT_NE(m.leaf, "Figures");
+  }
 }
+
 
 // The packing descriptors: one per field a domain has, at its queries (an
 // edge the field does not realize answered `false`).

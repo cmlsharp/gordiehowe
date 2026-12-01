@@ -34,7 +34,7 @@ namespace GordieHowe.RealizedProgram
 
 open Export ProofSystem SPBCS QROM
 
-variable (P : Export.Plan) (ir : RealizedProgram) (I : Interp)
+variable (P : ProofParams) (ir : RealizedProgram) (I : Interp)
 
 /-- **The certified data of a compiled program** (module docstring). -/
 structure CertifiedProgram where
@@ -59,6 +59,10 @@ structure CertifiedProgram where
   /-- The figures pass their check. -/
   figuresOk : figures.Check numbers sourceErrors samplerReaders chalLoadMax chalLoad_le restRead
     grantMax
+  /-- No source challenge is doubled, when the figures say so. -/
+  sources : figures.doubledSources = false → ir.NoDoubledSource
+  /-- The figures' seal form is the program's. -/
+  sealing : figures.sealing = ir.sealing
   /-- The fields' sizes are their specifications'. -/
   fieldCard : ∀ f, Fintype.card (I f).K = I.specCard f
   /-- The bytes of the fields' elements. -/

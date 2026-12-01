@@ -107,7 +107,7 @@ theorem probUniform_chainOracle (E : (Query k kN kS L → Out k e) → Prop) :
 
 /-- **The Merkle-node inputs** `H(0x02 ‖ left ‖ right)` (`Query.node`), as oracle inputs: the set
 `X0` of the oracle-test gap lemma. -/
-noncomputable def nodeInputs : Finset (Bits (queryBits k kN kS L)) :=
+def nodeInputs : Finset (Bits (queryBits k kN kS L)) :=
   Finset.univ.image fun lr : Digest k × Digest k => Query.toBits (.node lr.1 lr.2 : Query k kN kS L)
 
 theorem nodeInputs_nonempty : (nodeInputs (k := k) (kN := kN) (kS := kS) (L := L)).Nonempty :=
@@ -253,7 +253,7 @@ noncomputable def SimExtractionAdversary.acceptsQTestWith {tq Q tTest : ℕ}
     (𝒜 : M.SimExtractionAdversary B X' tq Q)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
     (fx : X' → X) (T : 𝒜.QTest tTest) : ℝ≥0∞ :=
-  (𝒜.withTest T).acceptsTestWith acc Psim fx T.okWithTest
+  SimExtractionAdversary.acceptsTestWith acc (𝒜.withTest T) Psim fx T.okWithTest
 
 end Wins
 
@@ -281,7 +281,7 @@ structure FixedSimExtractionAdversary (X' : Type) [Fintype X'] [DecidableEq X'] 
 (`Quantum.QueryBoundedAdversary`, the paper's `def:adversary`): at every auxiliary value the
 embedding `IAlg.toAdaptive` (`Quantum.QueryBoundedAdversary.ofIAlg`), with the query count of the
 static schedule. -/
-noncomputable def FixedSimExtractionAdversary.toQueryBounded {tq Q : ℕ}
+def FixedSimExtractionAdversary.toQueryBounded {tq Q : ℕ}
     (𝒜 : M.FixedSimExtractionAdversary B X' tq Q) (h : ∀ a, (𝒜.alg a).TracePreserving) :
     M.QBSimExtractionAdversary B X' tq :=
   QueryBoundedAdversary.ofIAlg 𝒜.aux 𝒜.alg h 𝒜.queries_le
@@ -305,7 +305,7 @@ is `unparsed`).
 
 Running time: that of the prover program (at most `Pv.q` queries), then a constant-time read of
 the response. This running time is argued here, not proved in Lean. -/
-noncomputable def claimProg (x : X) (w : Wit) (c : C) :
+def claimProg (x : X) (w : Wit) (c : C) :
     OracleProg (Bits (queryBits k kN kS L)) (XOut k e) (Claim X M.NIProof) :=
   (Pv.prog x w c).bind fun r => .pure ⟨x, responseProof (π₀ x w c) r⟩
 
@@ -576,7 +576,8 @@ omit [∀ j i, Nonempty ((P j).Challenge i)] in
 theorem oracleTest_acceptsQTestWith_le_one (x : X) (wit : PMF Wit)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
     (fx : X' → X) :
-    ((oracleTestQB M B Pv π₀ law x wit X').toSimExtraction 0).acceptsQTestWith acc Psim fx
+    SimExtractionAdversary.acceptsQTestWith acc
+      ((oracleTestQB M B Pv π₀ law x wit X').toSimExtraction 0) Psim fx
       (oracleTestQBTest Pv π₀ law x wit X') ≤ 1 := by
   show ∑' a, (oracleTestAdversary M B Pv π₀ law x wit X').aux a * winTestProbWith acc _ Psim 0 fx _
     ≤ 1
@@ -595,7 +596,8 @@ theorem oracleTest_acceptsQTestWith_ge {εc : ℝ≥0∞} (x : X) (wit : PMF Wit
       ¬ acc H ((claimProg Pv π₀ x w c).run H)] ≤ εc)
     (Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B) SC)
     (fx : X' → X) :
-    1 - εc ≤ ((oracleTestQB M B Pv π₀ law x wit X').toSimExtraction 0).acceptsQTestWith acc Psim fx
+    1 - εc ≤ SimExtractionAdversary.acceptsQTestWith acc
+      ((oracleTestQB M B Pv π₀ law x wit X').toSimExtraction 0) Psim fx
       (oracleTestQBTest Pv π₀ law x wit X') := by
   have hper : ∀ a, (oracleTestAdversary M B Pv π₀ law x wit X').aux a ≠ 0 →
       1 - εc ≤ winTestProbWith acc ((((oracleTestQB M B Pv π₀ law x wit X').toSimExtraction 0).alg
@@ -665,8 +667,9 @@ theorem oracleTest_eq6_fails_eventually_with {k kN kS L e : ℕ → ℕ}
       nodeInputs (ℓ η))
     {p μ : ℕ → ℝ} (hp : ∀ η, 0 < p η) (hpoly : PolyBounded p) (d : ℕ) (hμ : Negligible μ) :
     ∀ᶠ η in Filter.atTop, Eq6Fails (Ext η).extractAccept
-      (((oracleTestQB (M η) (B η) (Pv η) (π₀ η) (law η) (x η) (wit η) X').toSimExtraction
-          0).acceptsQTestWith (acc η) (Psim η) fx
+      (SimExtractionAdversary.acceptsQTestWith (acc η)
+          ((oracleTestQB (M η) (B η) (Pv η) (π₀ η) (law η) (x η) (wit η) X').toSimExtraction 0)
+          (Psim η) fx
           (oracleTestQBTest (Pv η) (π₀ η) (law η) (x η) (wit η) X')).toReal (p η) d (μ η) := by
   obtain ⟨C', c', hℓ⟩ := hℓ
   have hC' : 0 ≤ C' := by

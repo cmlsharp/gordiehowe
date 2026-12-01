@@ -51,7 +51,7 @@ theorem update_update_update_eq {ι : Type*} [DecidableEq ι] (p : ι → ℝ) {
 
 /-- The CDF of `p` with `u` at `a` and `v` at `b`: at `u, v ∈ {0, 1}` the vertices of the pair
 `{a, b}`. -/
-noncomputable def pairCdf {ι : Type*} [Fintype ι] [DecidableEq ι] (p : ι → ℝ) (a b : ι)
+def pairCdf {ι : Type*} [Fintype ι] [DecidableEq ι] (p : ι → ℝ) (a b : ι)
     (u v : ℝ) (ω : ℕ) : ℝ :=
   poissonBinomialCdf (Function.update (Function.update p a u) b v) ω
 

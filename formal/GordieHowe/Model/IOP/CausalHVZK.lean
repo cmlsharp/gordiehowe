@@ -506,6 +506,24 @@ theorem CausalHVZK.par {k : Comp} {M₁ : CausalViews P a} {M₂ : CausalViews P
         exact (PMF.tvDist_bind_right_le _ _ _).trans (h₁ x w hw.1)
     _ = ((δ₁ + δ₂ : ℝ≥0) : ℝ) := by push_cast; ring
 
+/-- **Independent parts, zero knowledge at errors of the statement**: `CausalHVZK.par` with the
+errors of each statement added. -/
+theorem CausalHVZKStmt.par {k : Comp} {M₁ : CausalViews P a} {M₂ : CausalViews P b}
+    {rel₁ rel₂ : Set (Stmt × Wit)}
+    {honest₁ : Wit → R₁ → CausalProver P a Stmt} {honest₂ : Wit → R₂ → CausalProver P b Stmt}
+    {pub : Stmt → Pub} {S₁ : CausalJointSimulator M₁ Pub} {S₂ : CausalJointSimulator M₂ Pub}
+    {δ₁ δ₂ : Stmt → ℝ≥0}
+    (h₁ : CausalHVZKStmt M₁ rel₁ honest₁ pub S₁ δ₁)
+    (h₂ : CausalHVZKStmt M₂ rel₂ honest₂ pub S₂ δ₂) :
+    CausalHVZKStmt (CausalViews.node (k := k) M₁ M₂) (rel₁ ∩ rel₂)
+      (fun w (ρ : R₁ × R₂) => (honest₁ w ρ.1).par (honest₂ w ρ.2))
+      pub (S₁.par S₂) fun x => δ₁ x + δ₂ x := by
+  intro x w hw
+  exact CausalHVZK.par (k := k) (rel₁ := {p | p ∈ rel₁ ∧ p.1 = x})
+    (rel₂ := {p | p ∈ rel₂ ∧ p.1 = x}) (δ₁ := δ₁ x) (δ₂ := δ₂ x)
+    (fun _ _ h => by obtain ⟨h, rfl⟩ := h; exact h₁ _ _ h)
+    (fun _ _ h => by obtain ⟨h, rfl⟩ := h; exact h₂ _ _ h) x w ⟨⟨hw.1, rfl⟩, ⟨hw.2, rfl⟩⟩
+
 end Node
 
 /-! ### Views built from parts -/
@@ -524,6 +542,14 @@ def CausalViews.ofIOP {j : ι} {StmtC : Type} (I : IOP (P j) StmtC) : CausalView
     | .here _ => I.Ans
   msg
     | .here _ => fun i => (I.msg i).comap Chs.equivLeaf
+
+variable (P) in
+/-- **Every prover message read in full**: the message views of a composite whose verifier reads
+each prover message of each leaf whole. -/
+def CausalViews.plain (t : SPTerm ι) : CausalViews P t where
+  Idx _ _ := Unit
+  Ans p i := (P p.label).Type i.1
+  msg p i := MessageView.plain ((P p.label).Type i.1) (Chs P t)
 
 /-- The composite transcript of a one-component term. -/
 def FullTr.ofLeaf {j : ι} (tr : (P j).Transcript (Fin.last (n j))) : FullTr P (leaf j)
@@ -623,6 +649,18 @@ theorem CausalHVZK.comapCoins {t : SPTerm ι} {M : CausalViews P t} {rel : Set (
     rfl
   rw [heq]
   exact h x w hw
+
+/-- **Zero knowledge at errors of the statement is unchanged by reading the honest coins through
+an equivalence.** -/
+theorem CausalHVZKStmt.comapCoins {t : SPTerm ι} {M : CausalViews P t} {rel : Set (Stmt × Wit)}
+    {R R' : Type} [Fintype R] [Nonempty R] [Fintype R'] [Nonempty R']
+    {honest : Wit → R → CausalProver P t Stmt}
+    {pub : Stmt → Pub} {S : CausalJointSimulator M Pub} {δ : Stmt → ℝ≥0}
+    (h : CausalHVZKStmt M rel honest pub S δ) (e : R' ≃ R) :
+    CausalHVZKStmt M rel (fun w ρ => honest w (e ρ)) pub S δ := by
+  intro x w hw
+  exact CausalHVZK.comapCoins (rel := {p | p ∈ rel ∧ p.1 = x}) (δ := δ x)
+    (fun _ _ h' => by obtain ⟨h', rfl⟩ := h'; exact h _ _ h') e x w ⟨hw, rfl⟩
 
 /-- The coins of `m + 1` components: the first component's and the rest's. -/
 def finSuccPiEquiv {m : ℕ} (R : Fin (m + 1) → Type) :

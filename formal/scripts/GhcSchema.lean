@@ -47,6 +47,7 @@ run_cmd liftTermElabM do
       ``GordieHowe.RealizedProgram.LogicOp, ``GordieHowe.RealizedProgram.Expr,
       ``GordieHowe.RealizedProgram.IvlSrc, ``GordieHowe.RealizedProgram.LinOpStep,
       ``GordieHowe.RealizedProgram.Step, ``GordieHowe.RealizedProgram.MacRole,
+      ``GordieHowe.RealizedProgram.ModularRole,
       ``GordieHowe.RealizedProgram.CStep, ``GordieHowe.RealizedProgram.CDerivations,
       ``GordieHowe.RealizedProgram.RealCircuit, ``GordieHowe.RealizedProgram.Fact,
       ``GordieHowe.RealizedProgram.SharedEntry, ``GordieHowe.RealizedProgram.GadgetKind,

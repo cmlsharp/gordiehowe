@@ -55,7 +55,7 @@ section GKR
 variable {F : Type} [Field F] [Fintype F] (r : CReader F)
 
 /-- The sumcheck rounds of one GKR layer: per round the prover's polynomial, then one element. -/
-def gkrRounds : (k : ℕ) → SpecReaders (GKR.Schedule.rounds F k)
+def gkrRounds : (k : ℕ) → SpecReaders (IOP.rounds F k)
   | 0 => empty
   | k + 1 => oneP (F × F) ++ (one F r ++ gkrRounds k)
 

@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.Frontend.Basic
-public import GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Program
+public import GordieHowe.Applications.MLDSA44.Names.Emulated
 public import GordieHoweCerts.Applications.MLDSA44.Frontend.Cross
 
 @[expose] public section
@@ -12,41 +12,57 @@ public import GordieHoweCerts.Applications.MLDSA44.Frontend.Cross
 /-!
 # GordieHowe frontend: an emulated ML-DSA program, the crossing
 
-The crossing's obligation (`GordieHowe.MLDSA44.Emulated.ROMParams.CrossSound`, `crossSound`): `mac.equal` (predicate
-`crossPred`) is `cross(H, x, A, y)` of width `1` with `x` the native program's shared expression
-`525` renamed (H's `w1` bits, then H's decoded support and sign alternately; read through
+The crossing's obligation (`GordieHowe.MLDSA44.Emulated.ROMParams.CrossSound`, `crossSound`):
+`mac.equal`
+is `cross(H, x, A, y)` of width `1` with `x` (`mac.equal.shape.left`) the native program's shared
+crossing operand (its `mac.equal.shape.left`) renamed (H's `w1` bits, then H's decoded support and
+sign alternately; read through
 the renaming, `GordieHowe.RealizedProgram.evalE_rename`, and the native frontend's `x_lo`, `x_even`, `x_odd`) and `y`
-the shared expression `6` (A's `hint.w1` bits, then A's challenge bits `challenge.c`). The
+(`mac.equal.shape.right`) A's `hint.w1` bits, then A's challenge bits `challenge.c`. The
 compiler's contract (`GordieHowe.RealizedProgram.HoldsWith`) gives the readings' equality where every reading of `x`
 is below `2`.
 -/
 
 namespace GordieHowe.MLDSA44.Emulated
 
-open Generated.MLDSA44.Emulated.ROMParams.Program (idx8)
 open GordieHowe.Bits
 
-/-- **The program facts of an emulated program's crossing** (`MldsaEMain` and): the shared expression
-`6` (A's operand, with the index maps of the program at the ROM parameters), the shared expressions' order, the lengths
-and fields the crossing reads, and `mac.equal` (predicate `crossPred`) a crossing of the native
-operand `525`, renamed, and `6`. Each emulated program instantiates it by `decide`. -/
-class MldsaECross (program : RealizedProgram) extends MldsaEMain program where
-  /-- `expr6`. -/
-  expr6 : program.expr 6 = .reindex idx8 (RealizedProgram.concatR (.leaf 63) [.leaf 60])
+/-- **The program facts of an emulated program's crossing** (`MldsaEMain` and), at the program's
+names (`MldsaENames`): `mac.equal.shape.right` (A's operand) and its index map, the shared
+expressions' order, the lengths and domains the crossing reads, and `mac.equal` a crossing of the
+native crossing operand, renamed to `mac.equal.shape.left`, and `mac.equal.shape.right`. Each
+emulated program instantiates it from its generated facts. -/
+class MldsaECross (program : RealizedProgram) [N : MldsaENames program] extends MldsaEMain program
+    where
+  /-- `mac.equal.shape.right` reads `hint.w1`, then `challenge.c`, through its index map. -/
+  macEqualRight_eq : program.expr N.macEqualRight =
+    .reindex N.macEqualRightIdx (RealizedProgram.concatR (.leaf N.hintW1) [.leaf N.challengeC])
+  /-- `mac.equal.shape.right`'s index map is the identity on its `6656` coordinates. -/
+  macEqualRightIdx_entry : ∀ t < 6656, N.macEqualRightIdx.entry t = t
   /-- The program's shared expressions read only earlier ones. -/
   refsOrdered : program.RefsOrdered
-  /-- `mac.equal`, the crossing. -/
-  crossPred : ℕ
-  /-- The lengths and fields the crossing reads. -/
-  crossData : program.exprLen (.ref ((MldsaEmbed.σ program).ref 525)) = 6656 ∧ program.exprLen (.leaf 63) = 6144 ∧ program.exprLen (.leaf 60) = 512 ∧ program.domainField 1 = 1 ∧ program.domainField 0 = 0 ∧ 6 < program.exprs.length ∧ crossPred < program.predicates.length ∧
-    program.inSource (program.predicate crossPred) = true ∧ (525 : ℕ) ∈ MldsaEmbed.R program
-  /-- `mac.equal` crosses the native operand `525`, renamed, of domain `H` and `6` of domain `A`. -/
-  cross : ∃ c, (program.predicate crossPred).body = .cross 1 (.ref ((MldsaEmbed.σ program).ref 525)) 0 (.ref 6) {} c
+  /-- The renaming puts the native crossing operand (the native `mac.equal.shape.left`) at
+  `mac.equal.shape.left`. -/
+  macEqualLeft_ref : (MldsaEmbed.σ program).ref (MldsaEmbed.natNames (program :=
+      program)).macEqualLeft =
+    N.macEqualLeft
+  /-- The lengths and domains the crossing reads. -/
+  crossData : program.exprLen (.ref N.macEqualLeft) = 6656 ∧ program.exprLen (.leaf N.hintW1) = 6144
+      ∧
+    program.exprLen (.leaf N.challengeC) = 512 ∧ program.domainField N.domainH = 1 ∧
+    program.domainField N.domainA = 0 ∧ (N.macEqualRight : ℕ) < program.exprs.length ∧
+    (N.macEqual : ℕ) < program.predicates.length ∧
+    program.inSource (program.predicate N.macEqual) = true ∧
+    ((MldsaEmbed.natNames (program := program)).macEqualLeft : ℕ) ∈ MldsaEmbed.R program
+  /-- `mac.equal` crosses `mac.equal.shape.left` of domain `H` and `mac.equal.shape.right` of
+  domain `A`. -/
+  cross : ∃ c, (program.predicate N.macEqual).body =
+      .cross ⟨N.domainH, .ref N.macEqualLeft, N.domainA, .ref N.macEqualRight, { width := 1 }, c⟩
 
 set_option linter.unusedSectionVars false
 
-variable {program : RealizedProgram} [MldsaECross program] {F0 FH : RealizedProgram.FieldInterp} [RealizedProgram.PrimeCastField F0 pGold]
-  [HField FH]
+variable {program : RealizedProgram} [N : MldsaENames program] [MldsaECross program]
+  {F0 FH : RealizedProgram.FieldInterp} [RealizedProgram.PrimeCastField F0 pGold] [HField FH]
 
 set_option hygiene false in
 local notation "nat" => MldsaEmbed.nat program
@@ -57,6 +73,9 @@ local notation "σ" => MldsaEmbed.σ program
 set_option hygiene false in
 local notation "hV" => MldsaEmbed.V program
 
+set_option hygiene false in
+local notation "NN" => MldsaEmbed.natNames (program := program)
+
 variable [MldsaHHash nat] [MldsaHSample nat] [MldsaHConsts nat FH]
 
 set_option hygiene false in
@@ -64,35 +83,22 @@ local notation "interp" => RealizedProgram.mldsaInterpOf F0 FH
 
 /-! ## The program's data -/
 
-/-! The program's predicate and shared-expression tables have `276` and `528` entries; the
-identities below read entries of them. -/
-
-section Tables
-
-
-theorem expr6 : program.expr 6 = .reindex idx8 (RealizedProgram.concatR (.leaf 63) [.leaf 60]) :=
-  MldsaECross.expr6
-
-end Tables
+theorem macEqualRight_eq : program.expr N.macEqualRight =
+    .reindex N.macEqualRightIdx (RealizedProgram.concatR (.leaf N.hintW1) [.leaf N.challengeC]) :=
+  MldsaECross.macEqualRight_eq
 
 /-- The program's shared expressions read only earlier ones. -/
 theorem refsOrdered : program.RefsOrdered :=
   MldsaECross.refsOrdered
 
-/-- The lengths and fields the crossing reads. -/
-theorem crossData : program.exprLen (.ref ((σ).ref 525)) = 6656 ∧ program.exprLen (.leaf 63) = 6144 ∧
-    program.exprLen (.leaf 60) = 512 ∧ program.domainField 1 = 1 ∧ program.domainField 0 = 0 ∧
-    6 < program.exprs.length ∧ MldsaECross.crossPred program < program.predicates.length ∧
-    program.inSource (program.predicate (MldsaECross.crossPred program)) = true ∧
-    (525 : ℕ) ∈ MldsaEmbed.R program :=
+/-- The lengths and domains the crossing reads. -/
+theorem crossData : program.exprLen (.ref N.macEqualLeft) = 6656 ∧
+    program.exprLen (.leaf N.hintW1) = 6144 ∧ program.exprLen (.leaf N.challengeC) = 512 ∧
+    program.domainField N.domainH = 1 ∧ program.domainField N.domainA = 0 ∧
+    (N.macEqualRight : ℕ) < program.exprs.length ∧ (N.macEqual : ℕ) < program.predicates.length ∧
+    program.inSource (program.predicate N.macEqual) = true ∧
+    ((NN).macEqualLeft : ℕ) ∈ MldsaEmbed.R program :=
   MldsaECross.crossData
-
-/-! The index map of the crossing: `y` reads its two parts in order. -/
-
-theorem idx8_id' : ∀ a < 104, ∀ b < 64, idx8.entry (64 * a + b) = 64 * a + b := by decide +kernel
-theorem idx8_id : ∀ t < 6656, idx8.entry t = t := fun t ht => by
-  have h := idx8_id' (t / 64) (by omega) (t % 64) (by omega)
-  rwa [Nat.div_add_mod] at h
 
 /-! ## The two operands' coordinates -/
 
@@ -101,30 +107,33 @@ section Operands
 variable (e : program.Env interp)
 
 /-- **`x`** is the native program's crossing operand, read through the renaming. -/
-theorem x_eq (i : ℕ) : program.evalE (program.reader e) 1 (.ref ((σ).ref 525)) i =
-    (nat).evalE ((nat).reader (pull e)) 1 (.ref 525) i :=
-  congrFun (RealizedProgram.evalE_rename MldsaEmbed.embedding e (e := .ref 525) rfl (by simp [RealizedProgram.Expr.directNodes])
+theorem x_eq (i : ℕ) : program.evalE (program.reader e) 1 (.ref N.macEqualLeft) i =
+    (nat).evalE ((nat).reader (pull e)) 1 (.ref (NN).macEqualLeft) i := by
+  rw [← MldsaECross.macEqualLeft_ref]
+  exact congrFun (RealizedProgram.evalE_rename MldsaEmbed.embedding e (e := .ref (NN).macEqualLeft)
+      rfl (by simp [RealizedProgram.Expr.directNodes])
     (by simpa [RealizedProgram.Expr.refs] using (crossData (program := program)).2.2.2.2.2.2.2.2)) i
 
 /-- **`y` below `6144`** is A's `hint.w1` bit. -/
 theorem y_lo {t : ℕ} (ht : t < 6144) :
-    program.evalE (program.reader e) 0 (.ref 6) t = program.evalE (program.reader e) 0 (.leaf 63) t := by
+    program.evalE (program.reader e) 0 (.ref N.macEqualRight) t =
+      program.evalE (program.reader e) 0 (.leaf N.hintW1) t := by
   rw [RealizedProgram.evalE_ref (refsOrdered (program := program)) _ _
-      (crossData (program := program)).2.2.2.2.2.1, (expr6 (program := program)),
+      (crossData (program := program)).2.2.2.2.2.1, (macEqualRight_eq (program := program)),
     RealizedProgram.evalE_wiring_part _ _ _ _ _ (j := 0) (k := t) (by simp)
       (by simp [(crossData (program := program)).2.1, ht])
-      (by simp [idx8_id t (by omega), RealizedProgram.partBase])]
+      (by simp [MldsaECross.macEqualRightIdx_entry t (by omega), RealizedProgram.partBase])]
   rfl
 
 /-- **`y` at `6144 + i`** is A's challenge bit `i`. -/
 theorem y_hi {i : ℕ} (hi : i < 512) :
-    program.evalE (program.reader e) 0 (.ref 6) (6144 + i) =
-      program.evalE (program.reader e) 0 (.leaf 60) i := by
+    program.evalE (program.reader e) 0 (.ref N.macEqualRight) (6144 + i) =
+      program.evalE (program.reader e) 0 (.leaf N.challengeC) i := by
   rw [RealizedProgram.evalE_ref (refsOrdered (program := program)) _ _
-      (crossData (program := program)).2.2.2.2.2.1, (expr6 (program := program)),
+      (crossData (program := program)).2.2.2.2.2.1, (macEqualRight_eq (program := program)),
     RealizedProgram.evalE_wiring_part _ _ _ _ _ (j := 1) (k := i) (by simp)
       (by simp [(crossData (program := program)).2.2.1, hi])
-      (by simp [idx8_id (6144 + i) (by omega), RealizedProgram.partBase,
+      (by simp [MldsaECross.macEqualRightIdx_entry (6144 + i) (by omega), RealizedProgram.partBase,
         (crossData (program := program)).2.1])]
   rfl
 
@@ -136,22 +145,23 @@ end Operands
 and sign are bits: the compiler's contract at its premise, every reading of `x` below `2`. -/
 theorem crossSound : CrossSound (program := program) (F0 := F0) (FH := FH) := by
   intro e hs hsup hsgn
-  have hmac : program.HoldsAt e (program.predicate (MldsaECross.crossPred program)).body :=
+  have hmac : program.HoldsAt e (program.predicate N.macEqual).body :=
     hs.preds _ (RealizedProgram.predicate_mem (crossData (program := program)).2.2.2.2.2.2.1)
       (crossData (program := program)).2.2.2.2.2.2.2.1
   obtain ⟨c, hc⟩ := MldsaECross.cross (program := program)
   rw [hc] at hmac
   obtain ⟨-, hxy⟩ := hmac
-  change (∀ i < program.exprLen (.ref ((σ).ref 525)),
-      (interp (program.domainField 1)).toNat (program.evalE (program.reader e)
-        (program.domainField 1) (.ref ((σ).ref 525)) i) < 2) → ∀ i < program.exprLen (.ref ((σ).ref 525)),
-      (interp (program.domainField 1)).toNat (program.evalE (program.reader e)
-        (program.domainField 1) (.ref ((σ).ref 525)) i) =
-      (interp (program.domainField 0)).toNat (program.evalE (program.reader e)
-        (program.domainField 0) (.ref 6) i) at hxy
+  change (∀ i < program.exprLen (.ref N.macEqualLeft),
+      (interp (program.domainField N.domainH)).toNat (program.evalE (program.reader e)
+        (program.domainField N.domainH) (.ref N.macEqualLeft) i) < 2) →
+      ∀ i < program.exprLen (.ref N.macEqualLeft),
+      (interp (program.domainField N.domainH)).toNat (program.evalE (program.reader e)
+        (program.domainField N.domainH) (.ref N.macEqualLeft) i) =
+      (interp (program.domainField N.domainA)).toNat (program.evalE (program.reader e)
+        (program.domainField N.domainA) (.ref N.macEqualRight) i) at hxy
   rw [(crossData (program := program)).2.2.2.1, (crossData (program := program)).2.2.2.2.1, (crossData (program := program)).1] at hxy
   have hpre : ∀ i < 6656,
-      (interp 1).toNat (program.evalE (program.reader e) 1 (.ref ((σ).ref 525)) i) < 2 := by
+      (interp 1).toNat (program.evalE (program.reader e) 1 (.ref N.macEqualLeft) i) < 2 := by
     intro i hi
     rw [x_eq]
     by_cases hlo : i < 6144

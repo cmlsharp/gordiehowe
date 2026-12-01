@@ -21,8 +21,8 @@ parents, and an uncut product operand that is not a wire is rejected. A cut whos
 its kid's terms is accepted, and rejected with a wrong coefficient in the clone.
 
 Family records (`RelFamily.lean`): a range LogUp record for circuit `1`'s entry `3`
-(`.logup 1 0`, 5120 needles), reconstructed by a scratch generator from the committed DAG with its
-three value leaves appended (`GKRRelData/SynthLogup.ghc`), has its head, its nodes and its first
+(`.logup 1 0 none`, 5120 needles), reconstructed by a scratch generator from the committed DAG with
+its three value leaves appended (`GKRRelData/SynthLogup.ghc`), has its head, its nodes and its first
 family slice accepted, and is rejected with its `α` pointer naming the needles' node or one inner
 node's kids swapped (a span); RSA H's alignment entry is accepted with its filler block and
 rejected with another block. MLDSA44 H's MAC H record (the C++ export) is accepted, and rejected

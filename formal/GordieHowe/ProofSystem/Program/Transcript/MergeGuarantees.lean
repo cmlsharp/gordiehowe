@@ -202,14 +202,14 @@ structure Guarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type}
       (PMF.uniformOfFintype _)
     (T.verifierROM kS hb kq) (fun x π => Claim.mk x π.val) relI fun t =>
       (errc : ℝ≥0∞) + (T.setting kS hb).model.overrun +
-        SPBCS.keyCollision (∑ q : C.shape.term.Leaf, C.rounds q.label) T.k + t / 2 ^ (8 * kS)
+        (T.setting kS hb).model.keyCollisionBound + t / 2 ^ (8 * kS)
   /-- Part (1): completeness in the QROM against adversaries choosing the statement, at uniform
   coins, Merkle salts and salt. -/
   completeQROM : NARG.QROM.Complete queryEncoding
     (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.honest Hc)) (PMF.uniformOfFintype _)
     (T.verifier kS hb kq) (fun x π => Claim.mk x π.val) relI fun t =>
       (errc : ℝ≥0∞) + (T.setting kS hb).model.overrun +
-        SPBCS.keyCollision (∑ q : C.shape.term.Leaf, C.rounds q.label) T.k + 2 * t / 2 ^ (4 * kS)
+        (T.setting kS hb).model.keyCollisionBound + 2 * t / 2 ^ (4 * kS)
   /-- Part (2): knowledge soundness and soundness. -/
   knowledge : T.KnowledgeGuarantees kS hb Sd rel' g hkq
   /-- Part (3): everlasting zero knowledge. -/
@@ -218,9 +218,9 @@ structure Guarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type}
     (RealizedProgram.ProofSystem.IOP.honest Hc) id (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb) relI errc
   /-- Part (4): unconditional witness indistinguishability. -/
   witnessIndist : ∀ (eX : SPBCS.BitEncoding Stmt) (eW : SPBCS.BitEncoding I') (Q ℓ : ℕ),
-    (T.setting kS hb).model.WitnessIndistinguishableOfLength
-      (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.honest Hc))
-        (PMF.uniformOfFintype _) eX eW relI Q ℓ
+    WitnessIndistinguishableOfLength ((T.setting kS hb).model.proverProofLaw
+        (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.honest Hc)) (PMF.uniformOfFintype _))
+      eX eW relI Q ℓ
       (Q * (T.setting kS hb).model.wiError errc (SPBCS.choiceCount ℓ))
 
 open Classical in
@@ -257,14 +257,14 @@ structure CoinGuarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : T
     (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp)) (PMF.uniformOfFintype _)
     (T.verifierROM kS hb kq) (fun x π => Claim.mk x π.val) relJ fun t =>
       (errc : ℝ≥0∞) + (T.setting kS hb).model.overrun +
-        SPBCS.keyCollision (∑ q : C.shape.term.Leaf, C.rounds q.label) T.k + t / 2 ^ (8 * kS)
+        (T.setting kS hb).model.keyCollisionBound + t / 2 ^ (8 * kS)
   /-- Part (1): completeness in the QROM against adversaries choosing the statement, at uniform
   coins `ω`, honest coins, Merkle salts and salt. -/
   completeQROM : NARG.QROM.Complete queryEncoding
     (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp)) (PMF.uniformOfFintype _)
     (T.verifier kS hb kq) (fun x π => Claim.mk x π.val) relJ fun t =>
       (errc : ℝ≥0∞) + (T.setting kS hb).model.overrun +
-        SPBCS.keyCollision (∑ q : C.shape.term.Leaf, C.rounds q.label) T.k + 2 * t / 2 ^ (4 * kS)
+        (T.setting kS hb).model.keyCollisionBound + 2 * t / 2 ^ (4 * kS)
   /-- Part (2): knowledge soundness and soundness. -/
   knowledge : T.KnowledgeGuarantees kS hb Sd rel' g hkq
   /-- Part (3): everlasting zero knowledge. -/
@@ -273,9 +273,10 @@ structure CoinGuarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : T
     (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp) id (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb) relJ errc
   /-- Part (4): unconditional witness indistinguishability. -/
   witnessIndist : ∀ (eX : SPBCS.BitEncoding Stmt) (eW : SPBCS.BitEncoding J) (Q ℓ : ℕ),
-    (T.setting kS hb).model.WitnessIndistinguishableOfLength
-      (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp))
-        (PMF.uniformOfFintype _) eX eW relJ Q ℓ
+    WitnessIndistinguishableOfLength ((T.setting kS hb).model.proverProofLaw
+        (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp))
+        (PMF.uniformOfFintype _))
+      eX eW relJ Q ℓ
       (Q * (T.setting kS hb).model.wiError errc (SPBCS.choiceCount ℓ))
 
 variable {T kS hb}
@@ -389,7 +390,7 @@ theorem guarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type} {
         (T.setting kS hb).viewEncoder hf
         (fun x y hy => ROM.probUniform_prod_le fun c =>
           RealizedProgram.ProofSystem.IOP.completeness_of_errorBound Hc hE c x y hy) kq
-      simp only [SPBCS.completenessError, SPBCS.keyCollisionBound, SPTerm.size_eq_sum] at h
+      simp only [SPBCS.completenessError] at h
       exact h
     completeQROM := by
       have h := (T.setting kS hb).model.complete_qrom _ (T.setting kS hb).encoder
@@ -397,7 +398,7 @@ theorem guarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type} {
         (T.setting kS hb).viewEncoder hf
         (fun x y hy => ROM.probUniform_prod_le fun c =>
           RealizedProgram.ProofSystem.IOP.completeness_of_errorBound Hc hE c x y hy) kq
-      simp only [SPBCS.completenessError, SPBCS.keyCollisionBound, SPTerm.size_eq_sum] at h
+      simp only [SPBCS.completenessError] at h
       exact h
     knowledge := knowledgeGuarantees Sd hg hkq
     zeroKnowledge := hzk
@@ -428,14 +429,14 @@ theorem coinGuarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Typ
         (T.setting kS hb).queries relJ (T.setting kS hb).layout
         (T.setting kS hb).viewEncoder hf
         (fun x y hy => RealizedProgram.ProofSystem.IOP.completeness_coinHonest Hc hE x y hy) kq
-      simp only [SPBCS.completenessError, SPBCS.keyCollisionBound, SPTerm.size_eq_sum] at h
+      simp only [SPBCS.completenessError] at h
       exact h
     completeQROM := by
       have h := (T.setting kS hb).model.complete_qrom _ (T.setting kS hb).encoder
         (T.setting kS hb).queries relJ (T.setting kS hb).layout
         (T.setting kS hb).viewEncoder hf
         (fun x y hy => RealizedProgram.ProofSystem.IOP.completeness_coinHonest Hc hE x y hy) kq
-      simp only [SPBCS.completenessError, SPBCS.keyCollisionBound, SPTerm.size_eq_sum] at h
+      simp only [SPBCS.completenessError] at h
       exact h
     knowledge := knowledgeGuarantees Sd hg hkq
     zeroKnowledge := hzk

@@ -93,10 +93,11 @@ structure CommittedFacts (G : Gens) : Prop where
   /-- The subgroup of every committed cell's node contains `1`. -/
   oneMem : ∀ v < ir.values.length, ir.isCellValue (ir.value v).domain v = true →
     ir.oneMemB I v = true
-  /-- Every node-typed value that is no source value and no late value is a committed cell whose
-  type contains the naturals. -/
+  /-- Every node-typed value that is no source value and no late value is a committed cell or a
+  two-pad copy whose type contains the naturals. -/
   realTypes : ∀ v < ir.values.length, (ir.value v).typeSource = .node → ¬ ir.IsLate v →
-    ¬ ir.IsSourceValue v → ir.privCellB v = true ∧ ir.NatTyped I v
+    ¬ ir.IsSourceValue v → (ir.privCellB v = true ∨ ir.modularCellsB v = true) ∧
+      ir.NatTyped I v
 
 variable (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawful ir primeNodes)
   {G : Gens} (R : ir.CommittedFacts I G) {x s l : ir.Valuation I} {c : ∀ k, (ir.layout I).Ch k}
@@ -152,7 +153,7 @@ theorem reader_srcEnvC_eq_exec1 {w : ℕ}
       ir.reader (ir.execEnv I x (ir.withGens I G x s) 0 (ir.chal0 I)) w := by
   have hn := notMem_nodeReads_of_isEmpty hwf he
   refine read_congr_vals (e := SE)
-    (e' := ir.execEnv I x (ir.withGens I G x s) 0 (ir.chal0 I)) rfl _ w
+    (e' := ir.execEnv I x (ir.withGens I G x s) 0 (ir.chal0 I)) rfl rfl _ w
     (fun c hc => absurd hc (hn _)) (fun u hu => absurd hu (hn _)) fun u hu => ?_
   obtain ⟨hh, hpc⟩ := hv u hu
   rcases hb : (ir.value u).kind.isBound
@@ -328,11 +329,14 @@ theorem srcTypesHold_srcEnvC : ir.SrcTypesHold SE := by
   intro v hv hts hgen i hi
   by_cases hsrc : ir.IsSourceValue v
   · exact hsat.types v hv hsrc hts i hi
-  · obtain ⟨hc, hnat⟩ := R.realTypes v hv hts (fun hl => hsrc (hgen hl)) hsrc
-    rw [reader_srcEnvL_of_privCellB x _ _ c π hc hi]
-    obtain ⟨n, hn⟩ := genCommitted_natCast_of_not_source G x s hsrc i
-    rw [hn]
-    exact hnat.inType n
+  · obtain ⟨hc | hm, hnat⟩ := R.realTypes v hv hts (fun hl => hsrc (hgen hl)) hsrc
+    · rw [reader_srcEnvL_of_privCellB x _ _ c π hc hi]
+      obtain ⟨n, hn⟩ := genCommitted_natCast_of_not_source G x s hsrc i
+      rw [hn]
+      exact hnat.inType n
+    · obtain ⟨n, hn⟩ := reader_srcEnvL_of_modularCellsB x _ _ c π hm hi
+      rw [hn]
+      exact hnat.inType n
 
 include hwf hL R hA in
 /-- **The honest committed values and their pad copies lie in their cells' bases** where the
@@ -365,7 +369,22 @@ theorem honestCellsC_base {d v i : ℕ} (h : CellKey.val v i ∈ ir.cellKeys d) 
     · simpa [FieldInterp.ofBool, castElt_one_of_eq hfd] using h1
   unfold copyVal
   split
-  · exact hbit _
+  · rename_i u m hk
+    by_cases hm : m = .modularBits
+    · unfold padCopyVal
+      split
+      · have key : ∀ {a b : ℕ} (_ : a = b) (x : (I a).K) (y : ℕ),
+            (castElt (x + 2 * (y : (I a).K)) : (I b).K) = castElt x + ((2 * y : ℕ) : (I b).K) := by
+          intro a b h x y
+          subst h
+          simp only [castElt_self]
+          push_cast
+          ring
+        rw [key hfd]
+        exact AddSubgroup.add_mem _ (hbit _) (hnat _)
+      · exact hbit _
+    · rw [padCopyVal_of_ne ir I hm]
+      exact hbit _
   · rename_i hk
     by_cases hsrc : ir.IsSourceValue v
     · rw [genCommitted_of_source G x s hsrc]

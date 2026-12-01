@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -147,7 +148,12 @@ bool proves_across(const Sys::Compiled &a, const Sys::Compiled &b,
                    const CachedSystem &s) {
   SecureRandomEngine rng;
   const auto proof = a.prepare(s.statement()).prove(s.witness(), rng);
-  return b.prepare(s.statement()).verify(proof);
+  // A proof of another format may fail to parse.
+  try {
+    return b.prepare(s.statement()).verify(proof);
+  } catch (const std::runtime_error &) {
+    return false;
+  }
 }
 
 // Under PROFILE: a fresh compile, a stored one and a hit, with one digest,
@@ -266,6 +272,334 @@ TEST(GordieHoweCompileCache, RateRequestsNotStored) {
   EXPECT_NE(c->cache().reason.find("rate request scan"), std::string::npos)
       << c->cache().reason;
   EXPECT_EQ(d.entries(), 0u);
+}
+
+// The polynomial opening test (DomainProfile::polynomial_test): the hit
+// reads its parameters (the batching degree among them) from the entry;
+// the flag enters the key and the digest; forced repetitions are the
+// batching round's.
+TEST(GordieHoweCompileCache, PolynomialTest) {
+  const CacheDir d;
+  Profile p = measured_profile();
+  p.polynomial_test = true;
+  cached_matches_fresh(d, p);
+  CachedSystem s0(p), s1(measured_profile());
+  const auto poly = s0.compile(d.cache());
+  const auto split = s1.compile(d.cache());
+  EXPECT_EQ(poly->cache().kind, Kind::kHit) << poly->cache().reason;
+  EXPECT_EQ(split->cache().kind, Kind::kStored) << split->cache().reason;
+  EXPECT_NE(poly->digest(), split->digest());
+  const DomainPlan a = poly->compiled_domain(0).plan();
+  EXPECT_TRUE(a.polynomial);
+  EXPECT_FALSE(split->compiled_domain(0).plan().polynomial);
+  EXPECT_EQ(a.block_enc, a.k + a.N);
+  EXPECT_GE(a.agreement, 2 * a.k + a.batch_degree);
+  EXPECT_EQ(a.ldt_reps, 1u);
+  EXPECT_FALSE(proves_across(*poly, *split, s0));
+  CompileOptions two;
+  two.ldt_reps = 2;
+  CachedSystem s2(p);
+  const auto c2 = s2.compile(two);
+  EXPECT_EQ(c2->compiled_domain(0).plan().ldt_reps, 2u);
+  EXPECT_NE(c2->digest(), poly->digest());
+  EXPECT_TRUE(proves_across(*c2, *c2, s2));
+  EXPECT_FALSE(proves_across(*c2, *poly, s2));
+}
+
+// The cells the encoder of GRID computes for P's committed rows.
+uint64_t encoded_cells(const DomainPlan &p, compiler::BlockGrid grid) {
+  return uint64_t(p.nrow) * compiler::encoded_cells(grid, p.block_enc);
+}
+
+// The bytes of one proof by C, and its bytes by component.
+size_t proof_size(const Sys::Compiled &c, const CachedSystem &s,
+                  ProofBytes *pb = nullptr) {
+  SecureRandomEngine rng;
+  ProveOptions opt;
+  opt.proof_bytes = pb;
+  return c.prepare(s.statement()).prove(s.witness(), rng, opt).size();
+}
+
+// The polynomial opening test's tableau search over the inverse rates
+// (DomainProfile::rate_max, work_percent, saving_percent): the choice at
+// the profile's rate is the reference; the searched choice has a rate in
+// range, cells within the work guard of the reference's and a proof no
+// larger than the reference's; without the guard (a large work_percent, or
+// a saving_percent of 0) the choice is the smallest proof's; the exchange
+// rate (saving_per_work_percent) refuses candidates whose saving does not
+// cover their added cells; the knobs enter the key; a forced rate
+// (CompileOptions) is taken, by domain name first.
+TEST(GordieHoweCompileCache, TableauRateSearch) {
+  const CacheDir d;
+  Profile base = measured_profile();
+  base.polynomial_test = true;
+  CachedSystem s0(base);
+  const auto ref = s0.compile(d.cache());
+  ASSERT_EQ(ref->cache().kind, Kind::kStored) << ref->cache().reason;
+  const DomainPlan r = ref->compiled_domain(0).plan();
+  EXPECT_EQ(r.rate, base.rate);
+
+  // A rate_max no larger than the rate searches the rate alone: the
+  // reference's entry.
+  Profile same = base;
+  same.rate_max = base.rate;
+  same.work_percent = 150;
+  CachedSystem s_same(same);
+  EXPECT_EQ(s_same.compile(d.cache())->cache().kind, Kind::kHit);
+
+  Profile p = base;
+  p.rate_max = 16;
+  p.work_percent = 110;
+  p.saving_percent = 100;
+  CachedSystem s1(p);
+  const auto c = s1.compile(d.cache());
+  ASSERT_EQ(c->cache().kind, Kind::kStored) << c->cache().reason;
+  const DomainPlan a = c->compiled_domain(0).plan();
+  EXPECT_TRUE(a.polynomial);
+  EXPECT_GE(a.rate, base.rate);
+  EXPECT_LE(a.rate, 16u);
+  EXPECT_EQ(a.block_enc, a.k + a.N);
+  EXPECT_GE(a.commit_bits, a.target);
+  EXPECT_GE(a.column_bits, a.target);
+  EXPECT_LE(100 * encoded_cells(a, base.block_grid),
+            110 * encoded_cells(r, base.block_grid));
+  // The fixed bytes of a proof (its bytes outside the Merkle path, whose
+  // length varies from proof to proof).
+  auto fixed = [](const Sys::Compiled &cc, const CachedSystem &s) {
+    ProofBytes pb;
+    const size_t n = proof_size(cc, s, &pb);
+    return n - pb.domains.at(0).zk.path;
+  };
+  EXPECT_LE(fixed(*c, s1), fixed(*ref, s0));
+  CachedSystem s1b(p);
+  const auto hit = s1b.compile(d.cache());
+  EXPECT_EQ(hit->cache().kind, Kind::kHit) << hit->cache().reason;
+  EXPECT_EQ(hit->digest(), c->digest());
+  EXPECT_TRUE(proves_across(*c, *hit, s1));
+
+  // No work guard, by either knob: one choice, of a proof no larger than
+  // the guarded one's and of at least its cells.
+  Profile wide = p;
+  wide.work_percent = 100000;
+  Profile saving = p;
+  saving.saving_percent = 0;
+  CachedSystem s2(wide), s3(saving);
+  const auto cw = s2.compile(d.cache());
+  const auto cs = s3.compile(d.cache());
+  EXPECT_EQ(cw->cache().kind, Kind::kStored) << cw->cache().reason;
+  EXPECT_EQ(cs->cache().kind, Kind::kStored) << cs->cache().reason;
+  const DomainPlan w = cw->compiled_domain(0).plan();
+  const DomainPlan v = cs->compiled_domain(0).plan();
+  EXPECT_EQ(w.N, v.N);
+  EXPECT_EQ(w.k, v.k);
+  EXPECT_EQ(w.t, v.t);
+  EXPECT_LE(fixed(*cw, s2), fixed(*c, s1));
+  EXPECT_GE(encoded_cells(w, base.block_grid),
+            encoded_cells(a, base.block_grid));
+
+  // A work guard of 1%: only candidates of the reference's cells or fewer.
+  Profile tight = p;
+  tight.work_percent = 1;
+  CachedSystem s4(tight);
+  const DomainPlan t4 = s4.compile(CompileCache{})->compiled_domain(0).plan();
+  EXPECT_EQ(t4.N, r.N);
+  EXPECT_EQ(t4.k, r.k);
+
+  // The exchange rate. An unpayable one (every 1% of cells must buy 100%
+  // of bytes) admits only candidates of the reference's cells or fewer,
+  // whatever the work guard; it enters the key. A rate of zero asks
+  // nothing: the unguarded choice.
+  Profile dear = wide;
+  dear.saving_per_work_percent = 10000;
+  CachedSystem s6(dear);
+  const auto cd = s6.compile(d.cache());
+  EXPECT_EQ(cd->cache().kind, Kind::kStored) << cd->cache().reason;
+  const DomainPlan t6 = cd->compiled_domain(0).plan();
+  EXPECT_LE(encoded_cells(t6, base.block_grid),
+            encoded_cells(r, base.block_grid));
+  EXPECT_LE(fixed(*cd, s6), fixed(*ref, s0));
+  // A payable rate: a choice between the reference and the unguarded
+  // one, in cells and in the fixed bytes of a proof.
+  Profile fair = wide;
+  fair.saving_per_work_percent = 40;
+  CachedSystem s7(fair);
+  const auto cf = s7.compile(CompileCache{});
+  const DomainPlan t7 = cf->compiled_domain(0).plan();
+  EXPECT_LE(encoded_cells(t7, base.block_grid),
+            encoded_cells(w, base.block_grid));
+  EXPECT_LE(fixed(*cf, s7), fixed(*ref, s0));
+  EXPECT_GE(fixed(*cf, s7), fixed(*cw, s2));
+
+  // Forced rates.
+  for (const size_t rate : {size_t(7), size_t(12)}) {
+    CompileOptions o;
+    o.tableau_rate = rate;
+    CachedSystem s(p);
+    const DomainPlan f = s.compile(o)->compiled_domain(0).plan();
+    EXPECT_EQ(f.rate, rate);
+    EXPECT_EQ(f.N, rate * f.k);
+  }
+  CompileOptions by_name;
+  by_name.tableau_rate = 7;
+  by_name.domain_tableau_rate["A"] = 9;
+  by_name.domain_tableau_rate["other"] = 11;
+  CachedSystem s5(p);
+  const auto forced = s5.compile(by_name);
+  EXPECT_EQ(forced->compiled_domain(0).plan().rate, 9u);
+  EXPECT_TRUE(proves_across(*forced, *forced, s5));
+}
+
+// The leaves' salt length (DomainProfile::leaf_salt_bytes): two digests by
+// default and the profile's otherwise, under the polynomial opening test
+// and under split masks; it enters the key and the digest, and a proof at
+// one length is rejected at the other.
+TEST(GordieHoweCompileCache, LeafSaltLength) {
+  const size_t k = SHA384::kDigestSize;
+  for (const bool polynomial : {true, false}) {
+    SCOPED_TRACE(polynomial ? "polynomial test" : "split masks");
+    const CacheDir d;
+    Profile two = measured_profile();
+    two.polynomial_test = polynomial;
+    Profile one = two;
+    one.leaf_salt_bytes = k;
+    CachedSystem s2(two), s1(one);
+    const auto c2 = s2.compile(d.cache());
+    const auto c1 = s1.compile(d.cache());
+    EXPECT_EQ(c2->cache().kind, Kind::kStored) << c2->cache().reason;
+    EXPECT_EQ(c1->cache().kind, Kind::kStored) << c1->cache().reason;
+    EXPECT_NE(c1->digest(), c2->digest());
+    const DomainPlan p2 = c2->compiled_domain(0).plan();
+    const DomainPlan p1 = c1->compiled_domain(0).plan();
+    EXPECT_EQ(p2.leaf_salt_bytes, 2 * k);
+    EXPECT_EQ(p1.leaf_salt_bytes, k);
+    ProofBytes b2, b1;
+    proof_size(*c2, s2, &b2);
+    proof_size(*c1, s1, &b1);
+    EXPECT_EQ(b2.domains.at(0).zk.nonces, p2.t * 2 * k);
+    EXPECT_EQ(b1.domains.at(0).zk.nonces, p1.t * k);
+    EXPECT_TRUE(proves_across(*c1, *c1, s1));
+    EXPECT_TRUE(proves_across(*c2, *c2, s2));
+    EXPECT_FALSE(proves_across(*c1, *c2, s1));
+    EXPECT_FALSE(proves_across(*c2, *c1, s2));
+    CachedSystem again(one);
+    const auto hit = again.compile(d.cache());
+    EXPECT_EQ(hit->cache().kind, Kind::kHit) << hit->cache().reason;
+    EXPECT_EQ(hit->digest(), c1->digest());
+    EXPECT_EQ(hit->compiled_domain(0).plan().leaf_salt_bytes, k);
+  }
+}
+
+// The evaluation test (CompileOptions::evaluation_test = 2, or
+// DomainProfile::evaluation_test): the option enters the key and the
+// digest; the domain takes the evaluation test (one repetition, the cutoff
+// k + 2s + 1, a cube k - t that the layout admits, the response of
+// 1 + 2 nu + k elements in place of Z and no other); its choice is stored
+// and read back; proofs do not pass between it and the test without the
+// option.
+TEST(GordieHoweCompileCache, EvaluationTest) {
+  const CacheDir d;
+  Profile both = measured_profile();
+  both.polynomial_test = true;
+  both.single_hand = true;
+  both.product_free = true;
+  CachedSystem s0(both), s1(both);
+  const auto c0 = s0.compile(d.cache());
+  ASSERT_EQ(c0->cache().kind, Kind::kStored) << c0->cache().reason;
+  const DomainPlan p0 = c0->compiled_domain(0).plan();
+  ASSERT_EQ(p0.nq, 0u);
+  EXPECT_FALSE(p0.evaluation);
+  CompileOptions o;
+  o.cache = d.cache();
+  o.evaluation_test = 2;
+  const auto c1 = gordiehowe::compile(s1.cs, CompileProfile{}, o);
+  ASSERT_EQ(c1->cache().kind, Kind::kStored) << c1->cache().reason;
+  EXPECT_NE(c1->cache().file, c0->cache().file);
+  EXPECT_NE(c1->digest(), c0->digest());
+  const DomainPlan p1 = c1->compiled_domain(0).plan();
+  ASSERT_TRUE(p1.evaluation);
+  EXPECT_EQ(p1.ldt_reps, 1u);
+  EXPECT_EQ(p1.systems, 0u);
+  EXPECT_EQ(p1.agreement, p1.k + 2 * p1.batch_degree + 1);
+  const size_t kappa = p1.k - p1.t;
+  size_t nu = 0;
+  while ((size_t{1} << nu) < kappa) ++nu;
+  const bool pow2 = kappa == (size_t{1} << nu);
+  EXPECT_TRUE(pow2 || kappa >= (size_t{1} << (nu - 1)) + 2);
+  EXPECT_EQ(p1.eval_rounds, nu);
+  EXPECT_EQ(p1.eval_first_restricted, !pow2);
+  EXPECT_GE(p1.commit_bits, p1.target);
+  EXPECT_GE(p1.test_bits, p1.target);
+  EXPECT_GE(p1.column_bits, p1.target);
+  ProofBytes b0, b1;
+  const size_t n0 = proof_size(*c0, s0, &b0);
+  const size_t n1 = proof_size(*c1, s1, &b1);
+  EXPECT_EQ(b1.domains.at(0).zk.y_dot, (1 + 2 * nu + p1.k) * p1.field_bytes);
+  EXPECT_EQ(b1.domains.at(0).zk.y_ldt,
+            (p1.k + p1.batch_degree) * p1.field_bytes);
+  std::printf("EVALUATION_TEST without: N=%zu k=%zu t=%zu rows=%zu "
+              "bytes=%zu; with: N=%zu k=%zu t=%zu rows=%zu cube=%zu "
+              "rounds=%zu bytes=%zu\n",
+              p0.N, p0.k, p0.t, p0.nrow, n0, p1.N,
+              p1.k, p1.t, p1.nrow, kappa, nu, n1);
+  EXPECT_TRUE(proves_across(*c1, *c1, s1));
+  EXPECT_FALSE(proves_across(*c0, *c1, s0));
+  EXPECT_FALSE(proves_across(*c1, *c0, s1));
+  // Read back.
+  {
+    CachedSystem again(both);
+    const auto hit = gordiehowe::compile(again.cs, CompileProfile{}, o);
+    EXPECT_EQ(hit->cache().kind, Kind::kHit) << hit->cache().reason;
+    EXPECT_EQ(hit->digest(), c1->digest());
+    const DomainPlan ph = hit->compiled_domain(0).plan();
+    EXPECT_TRUE(ph.evaluation);
+    EXPECT_EQ(ph.eval_rounds, p1.eval_rounds);
+    EXPECT_EQ(ph.eval_first_restricted, p1.eval_first_restricted);
+    EXPECT_TRUE(proves_across(*c1, *hit, again));
+  }
+  // The profile's knob selects the same test, under its own key.
+  {
+    Profile ev = both;
+    ev.evaluation_test = true;
+    CachedSystem s3(ev);
+    const auto c3 = s3.compile(d.cache());
+    EXPECT_EQ(c3->cache().kind, Kind::kStored) << c3->cache().reason;
+    const DomainPlan p3 = c3->compiled_domain(0).plan();
+    EXPECT_TRUE(p3.evaluation);
+    EXPECT_EQ(p3.k, p1.k);
+    EXPECT_EQ(p3.t, p1.t);
+    EXPECT_TRUE(proves_across(*c3, *c3, s3));
+  }
+  // The option forces the test without it on a profile with the knob,
+  // under a key of its own: the choice is the profile's without the knob.
+  {
+    Profile ev = both;
+    ev.evaluation_test = true;
+    CachedSystem s5(ev);
+    CompileOptions off;
+    off.cache = d.cache();
+    off.evaluation_test = 1;
+    const auto c5 = gordiehowe::compile(s5.cs, CompileProfile{}, off);
+    EXPECT_EQ(c5->cache().kind, Kind::kStored) << c5->cache().reason;
+    const DomainPlan p5 = c5->compiled_domain(0).plan();
+    EXPECT_FALSE(p5.evaluation);
+    EXPECT_TRUE(p5.opening_rounds.empty());
+    EXPECT_EQ(p5.k, p0.k);
+    EXPECT_EQ(p5.t, p0.t);
+    EXPECT_TRUE(proves_across(*c5, *c5, s5));
+  }
+  // The rounds between the batching and the columns, as the plan lists
+  // them: gamma with alphal 2, rho 1, the first round 2 over |K| - 1 when
+  // its challenge is restricted, the other rounds 2 each.
+  {
+    using R = DomainPlan::OpeningRound;
+    std::vector<R> want{{"ligero.eval.gamma", 1, 2, 0},
+                        {"ligero.eval.rho", 1, 1, 0}};
+    want.push_back(pow2 ? R{"ligero.eval.round1", 1, 2, 0}
+                        : R{"ligero.eval.round1", 1, 0, 2});
+    if (nu > 1) want.push_back({"ligero.eval.round", nu - 1, 2, 0});
+    EXPECT_EQ(p1.opening_rounds, want);
+    EXPECT_TRUE(p0.opening_rounds.empty());
+  }
 }
 
 TEST(GordieHoweCompileCache, ProfileChangeMisses) {

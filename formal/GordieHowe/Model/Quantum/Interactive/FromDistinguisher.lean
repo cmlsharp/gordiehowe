@@ -71,7 +71,7 @@ variable {X Y Req Resp O : Type} [Fintype X] [DecidableEq X] [Fintype Y] [Decida
   {ksK : KindShape X Y Req Resp} (K : KindAlg ksK O)
 
 /-- An operator on the adversary's registers, with the identity on the logs. -/
-noncomputable def liftOp (M : Matrix (DReg K.W K.width X Y Req Resp) (DReg K.W K.width X Y Req Resp) ℂ) :
+def liftOp (M : Matrix (DReg K.W K.width X Y Req Resp) (DReg K.W K.width X Y Req Resp) ℂ) :
     Matrix K.G K.G ℂ :=
   (M ⊗ₖ (1 : Matrix (LogReg Req K.slots) (LogReg Req K.slots) ℂ)).submatrix splitLogs splitLogs
 
@@ -167,7 +167,7 @@ variable {W X Y Req A O : Type} [Fintype W] [DecidableEq W] [Fintype X] [Decidab
 
 /-- **The initial state of the adversary of a distinguisher** with initial vector `φ`: the
 projector onto `φ`. Sealed; it unfolds through `toAdaptiveInit_eq`. -/
-@[irreducible, no_expose] noncomputable def toAdaptiveInit (φ : QState (DReg W n X Y Req A))
+@[irreducible, no_expose] def toAdaptiveInit (φ : QState (DReg W n X Y Req A))
     (hφ : ‖φ‖ = 1) : MState (DReg W n X Y Req A) :=
   MState.ofVec φ hφ
 
@@ -349,7 +349,7 @@ theorem toKindAlg_eq_KC : (D.toAdaptive hn q out).toKindAlg = D.KC hn q out :=
   rfl
 
 /-- An operator on the registers with the counter, with the identity on the logs. -/
-noncomputable def liftOpC (M : Matrix (DReg (W × Fin (q + 2)) n X Y Req A)
+def liftOpC (M : Matrix (DReg (W × Fin (q + 2)) n X Y Req A)
     (DReg (W × Fin (q + 2)) n X Y Req A) ℂ) :
     Matrix (GameReg (W × Fin (q + 2)) n X Y Req A m) (GameReg (W × Fin (q + 2)) n X Y Req A m) ℂ :=
   (M ⊗ₖ (1 : Matrix (LogReg Req m) (LogReg Req m) ℂ)).submatrix splitLogs splitLogs
@@ -563,7 +563,7 @@ theorem pushV_addCnt_apply [Fintype W] [Fintype X] [Fintype Y] [Fintype Req] [Fi
   split_ifs <;> simp
 
 /-- The initial vector of the adversary with its counter: `D`'s initial vector, counter `0`. -/
-noncomputable def initC : QState (DReg (W × Fin (q + 2)) n X Y Req A) :=
+def initC : QState (DReg (W × Fin (q + 2)) n X Y Req A) :=
   WithLp.toLp 2 fun d => if d.1.1.2 = 0 then D.init (cntSplitC q d).1 else 0
 
 /-- The initial state of `KC` is the projector onto `initC`. -/
