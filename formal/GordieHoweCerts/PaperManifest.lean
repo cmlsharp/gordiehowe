@@ -70,6 +70,10 @@ public import GordieHowe.ProofSystem.Program.Errors
 public import GordieHowe.Language.Realizations.Realized
 public import GordieHowe.Language.Honest.Exec
 public import GordieHowe.Language.Assumptions
+public import GordieHowe.Language.Realizations.Circuit.RelCompose
+public import GordieHowe.Language.Realizations.Circuit.RelComplete
+public import GordieHowe.SPBCS.Extraction.KnowledgeError
+public import GordieHowe.ProofSystem.Program.Transcript.MergeSetting
 public import GordieHowe.ProofSystem.Program.FieldDomain
 public import GordieHowe.ProofSystem.Program.FieldProofSystem
 public import GordieHowe.ProofSystem.Zerocheck.AffineBatch
@@ -257,11 +261,13 @@ def entries : List Entry := [
   { key := "knowledge-model-state", label := "thm:bcs-ks",
     decl := ``GordieHowe.SPBCS.KnowledgeGuarantees.state_clause_qrom },
   { key := "merge-joint-bound", label := "thm:bcs-ks",
-    decl := ``GordieHowe.SPBCS.jointBound },
+    decl := ``GordieHowe.SPBCS.jointBound_typed },
   { key := "rverifier-online-extracts", label := "thm:bcs-ks",
     decl := ``GordieHowe.SPBCS.ROM.onlineExtracts },
   { key := "merge-online-extracts-r", label := "thm:bcs-ks",
-    decl := ``GordieHowe.SPBCS.onlineExtracts_rom },
+    decl := ``GordieHowe.SPBCS.onlineExtracts_rom_typed },
+  { key := "knowledge-error-rom", label := "thm:bcs-ks",
+    decl := ``GordieHowe.SPBCS.knowledgeErrorROMTyped },
   { key := "qverifier-soundness", label := "thm:bcs-ks",
     decl := ``GordieHowe.SPBCS.QROM.soundness },
   { key := "merge-soundness-q", label := "thm:bcs-ks",
@@ -269,7 +275,7 @@ def entries : List Entry := [
   { key := "rverifier-soundness", label := "thm:bcs-ks",
     decl := ``GordieHowe.SPBCS.ROM.soundness },
   { key := "merge-soundness-r", label := "thm:bcs-ks",
-    decl := ``GordieHowe.SPBCS.soundness_rom },
+    decl := ``GordieHowe.SPBCS.soundness_rom_typed },
   { key := "merge-zk-qrom", label := "thm:bcs-zk",
     decl := ``GordieHowe.SPBCS.everlastingZeroKnowledge_qrom },
   { key := "merge-zk-rom", label := "thm:bcs-zk",
@@ -469,6 +475,10 @@ def entries : List Entry := [
     decl := ``GordieHowe.RealizedProgram.CircuitsEnforce },
   { key := "circuits-accept", label := "sec:formal-assumptions",
     decl := ``GordieHowe.RealizedProgram.CircuitsAccept },
+  { key := "circuits-enforce-certs", label := "sec:formal-assumptions",
+    decl := ``GordieHowe.RealizedProgram.circuitsEnforce_of_certs },
+  { key := "circuits-accept-certs", label := "sec:formal-assumptions",
+    decl := ``GordieHowe.RealizedProgram.circuitsAccept_of_certs },
   -- Ligero: correlated agreement, the lemmas with and without the mask test, and Longfellow's order.
   { key := "johnson-line-certificate", label := "lem:mca-certificate",
     decl := ``GordieHowe.RSCode.lineCertificate_of_surplus },
@@ -570,6 +580,10 @@ def entries : List Entry := [
     decl := ``GordieHowe.SPBCS.ProofSystemTranscript.CoinGuarantees },
   { key := "knowledge-error-eq", label := "thm:e2e",
     decl := ``GordieHowe.SPBCS.knowledgeError_eq },
+  { key := "transcript-knowledge-rom", label := "thm:e2e",
+    decl := ``GordieHowe.SPBCS.ProofSystemTranscript.knowledgeROM_typed },
+  { key := "transcript-soundness-rom", label := "thm:e2e",
+    decl := ``GordieHowe.SPBCS.ProofSystemTranscript.soundnessROM_typed },
   -- `thm:e2e` for the proofs of possession of ML-DSA-44 at the ROM parameters
   -- (`MLDSA44.Emulated.ROMParams`) and the QROM parameters (`MLDSA44.Emulated.QROMParams`),
   -- instances of `e2e`. A template's `instances` are its instances at the parameter set whose model
@@ -629,9 +643,9 @@ def entries : List Entry := [
     instances := [
       ``GordieHowe.MLDSA44.Emulated.QROMParams.soundness_qrom_at] },
   -- `cfg-knowledge-soundness-rom` and `cfg-soundness-rom`: the named declarations state the
-  -- sharper bound `extractionErrorROM C`, with the round errors and the collisions charged by
-  -- classes of queries; the printed sentence at `errks^C(t)`, the paper's expression
-  -- `extractionErrorROMAtFigures`, follows by `extractionErrorROM_le_atFigures`.
+  -- bound `extractionErrorROM C`, with the round errors and the collisions charged by classes of
+  -- queries. It is the printed `errks^C(t)` with the collision coefficient `max 2 m + 1` of the
+  -- proof system's `m` domains, which is at most the printed `c'`.
   { key := "cfg-knowledge-soundness-rom", label := "thm:e2e",
     decl := ``GordieHowe.Configuration.Common.knowledge_soundness_rom_at,
     instances := [
@@ -678,19 +692,13 @@ def entries : List Entry := [
   -- soundness for the proof of possession of ML-DSA-44.
   -- `mldsa-soundness-bits-rom`: the named declaration states the figure 111.90 of the current
   -- extraction error `extractionErrorROM proofSystem`, with the round errors and the collisions
-  -- charged by classes of queries. The printed sentence is about the paper's `errks^C(t)`
-  -- (`extractionErrorROMAtFigures`), a larger function, and is not a consequence of the named
-  -- declaration. What the named
-  -- declarations give is the bound on an adversary's success: with `soundness_rom_at`, at most
-  -- `t · 2^{-111.90}`, hence at most the printed `t · 2^{-101.36}`.
+  -- charged by classes of queries: the printed `errks^C(t)` at the collision coefficient
+  -- `max 2 m + 1`, as the printed row says.
   { key := "mldsa-soundness-bits-rom", label := "tab:eval-params",
     decl := ``GordieHowe.MLDSA44.Emulated.ROMParams.soundness_bits_rom },
   -- `mldsa-soundness-bits-qrom`: the named declaration states the figure 116.87 of the current
   -- extraction error `extractionErrorQROM proofSystem`, with the collision coefficient
-  -- `max 2 m + 1`. The printed sentence is about the paper's `errks(t)`
-  -- (`extractionErrorQROMAtFigures`), a larger function, and is not a consequence of the named
-  -- declaration. What the named declarations give is the bound on an adversary's success: with
-  -- `soundness_qrom_at`, at most `t · 2^{-116.87}`.
+  -- `max 2 m + 1`: the printed `errks(t)` at that coefficient, as the printed row says.
   { key := "mldsa-soundness-bits-qrom", label := "tab:eval-params",
     decl := ``GordieHowe.MLDSA44.Emulated.QROMParams.soundness_bits_qrom },
   -- `cfg-sse-rom`: the named declaration states the sharper bound `simExtractionErrorROM C`, with
@@ -1112,8 +1120,9 @@ def appendixTable : List TableRow := [
       "that Lean's fields follow their specifications, the MAC fields have polynomial bases and " ++
       "the functions computed from the statement have their stated ranges, proved for each " ++
       "configuration" },
-  { statement := "\\Cref{sec:formal-assumptions}, the assumptions on the compiled GKR circuits",
-    lean := "{circuits-enforce}, {circuits-accept}" },
+  { statement := "\\Cref{sec:formal-assumptions}, the properties of the compiled GKR circuits",
+    lean := "{circuits-enforce}, {circuits-accept}, proved from the certificates by " ++
+      "{circuits-enforce-certs}, {circuits-accept-certs}" },
   { statement := "\\Cref{lem:logup-point}",
     lean := "parts (1) and (2): {logup-weighted}, {logup-weighted-complete}; part (3): " ++
       "{logup-committed}, {logup-committed-complete}" },
@@ -1244,7 +1253,9 @@ def appendixTable : List TableRow := [
   { statement := "\\Cref{thm:bcs-main}",
     lean := "{merge-complete-adaptive-qrom}, {merge-complete-adaptive-rom} (part~(1)), " ++
       "{merge-zk-guarantees} (parts~(3) " ++
-      "and~(4)), {merge-knowledge-guarantees} (parts~(2) and~(5)), for every Merkle opening " ++
+      "and~(4)), {merge-knowledge-guarantees} (parts~(2) and~(5); in the ROM, part~(2) with " ++
+      "error \\((t + k_q)(\\errk + c'(t + k_q)/2^{{}8b})\\), and with the error stated here, at a " ++
+      "collision coefficient at most \\(c'\\), in {merge-online-extracts-r}), for every Merkle opening " ++
       "format ({merkle-opening}), among them the authentication paths ({per-leaf-opening})" },
   { statement := "\\Cref{thm:bcs-main}, with the authentication paths of each tree compressed " ++
       "into one multiproof",
@@ -1299,7 +1310,8 @@ def appendixTable : List TableRow := [
       "{merge-knowledge-guarantees} proves" },
   { statement := "\\Cref{thm:bcs-ks}(2)",
     lean := "{merge-online-extracts-r}, from {merge-joint-bound} and " ++
-      "{rverifier-online-extracts}" },
+      "{rverifier-online-extracts}, with a collision coefficient at most the one here " ++
+      "({knowledge-error-rom})" },
   { statement := "\\Cref{thm:bcs-main}(2), soundness",
     lean := "{merge-soundness-q}, from {qverifier-soundness}; " ++
       "{merge-soundness-r}, from {rverifier-soundness}" },
@@ -1330,7 +1342,11 @@ def appendixTable : List TableRow := [
       "guarantees {e2e-coin-guarantees}; for any honest prover, {e2e-coins}; for a " ++
       "deterministic honest prover, {e2e-generic}, with the guarantees {e2e-guarantees}; " ++
       "part~(2) alone, " ++
-      "{e2e-generic-knowledge}; the error of part~(2) in the QROM, {knowledge-error-eq}" },
+      "{e2e-generic-knowledge}; the error of part~(2) in the QROM, {knowledge-error-eq}. The " ++
+      "declarations from {e2e-source} to {e2e-generic-knowledge} state part~(2) in the ROM with " ++
+      "error \\((t + k_q)(\\errk + c'(t + k_q)/2^{{}8b})\\). With the error stated here, at a " ++
+      "collision coefficient at most \\(c'\\), for the arguments of the library's proof systems: " ++
+      "{transcript-knowledge-rom}, {transcript-soundness-rom}" },
   { heading := "End to end, for the proofs of possession of ML-DSA-44 (\\cref{sec:sec-main})" },
   { statement := "\\Cref{thm:e2e}, its hypotheses on \\(\\Prog_0\\): round-by-round knowledge " ++
       "soundness, and completeness with \\(\\errc = 0\\)",
@@ -1346,8 +1362,9 @@ def appendixTable : List TableRow := [
       "of the relation, {cfg-completeness-of-rel}, at the honest input of the pair " ++
       "({cfg-honest-input-of-rel}), valid with no pair excluded ({mldsa-valid-of-witness})" },
   { statement := "\\Cref{thm:e2e}(2), at every \\(t\\), with numerical upper bounds on " ++
-      "\\(\\errk\\) and \\(c'\\) and, in the QROM, on \\(2\\sqrt{k_q/2^{8(b+e)}}\\), and on " ++
-      "\\(k_q\\), with statements the encoded keys at which each call of RejNTTPoly in ExpandA " ++
+      "\\(\\errk\\), on \\(k_q\\), in the ROM on \\(\\sum_{i \\in J_V} \\errk_i\\), and in the QROM " ++
+      "on \\(2\\sqrt{k_q/2^{8(b+e)}}\\), and with a collision coefficient at most \\(c'\\), " ++
+      "with statements the encoded keys at which each call of RejNTTPoly in ExpandA " ++
       "finishes within \\(1008\\) bytes of SHAKE128 output; at any other key no signature verifies",
     lean := "{cfg-knowledge-soundness}, {cfg-soundness}; " ++
       "{cfg-knowledge-soundness-rom}, {cfg-soundness-rom}" },
@@ -1361,9 +1378,10 @@ def appendixTable : List TableRow := [
       "\\(t \\ge 1\\) and \\(Q \\le 2^{{}64}\\), with \\(\\errc = 0\\)",
     lean := "{mldsa-zk-bits-rom}, {mldsa-zk-bits-qrom}" },
   { statement := "\\Cref{tab:eval-params}, the extraction column for ML-DSA-44: " ++
-      "\\(\\min(1, \\errks^{\\mathrm{C}}(t)) \\le t\\, 2^{-101.36}\\) at the ROM parameters and " ++
+      "\\(\\min(1, \\errks^{\\mathrm{C}}(t)) \\le t\\, 2^{-111.90}\\) at the ROM parameters and " ++
       "\\(\\min(1, \\errks(t)) \\le t\\, 2^{-116.87}\\) at the QROM parameters, for every " ++
-      "\\(t \\ge 1\\)",
+      "\\(t \\ge 1\\), for the errors at the collision coefficient \\(\\max(2, m) + 1\\) of the " ++
+      "proof system's \\(m\\) domains, at most \\(c'\\)",
     lean := "{mldsa-soundness-bits-rom}, {mldsa-soundness-bits-qrom}" },
   { statement := "\\Cref{thm:e2e}(4)",
     lean := "{cfg-wi}, on the honest inputs, which every pair of the relation has at its " ++
