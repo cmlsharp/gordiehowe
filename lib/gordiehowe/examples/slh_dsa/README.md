@@ -1,10 +1,10 @@
 # SLH-DSA signature possession
 
-The holder proves knowledge of a valid **pure SLH-DSA-SHAKE-128s** signature under a public 32-byte key. The context and message length are public. The default relation also hides the message. To bind a specific message, use the disclosed-message relation. Both produce one native GordieHowe proof and keep the entire 7,856-byte signature, including its randomizer and tree addresses, private. HashSLH-DSA and the other FIPS parameter sets are outside this implementation. [FIPS 205, §§9–11](https://doi.org/10.6028/NIST.FIPS.205)
+The holder proves knowledge of a valid **pure SLH-DSA-SHAKE-128s** signature under a public 32-byte key. The context and message length are public. The default relation also hides the message. To bind a specific message, use the disclosed-message relation. Both produce one native GordieHowe proof. It hides all 7,856 signature bytes, including the randomizer, and the tree addresses derived during verification. HashSLH-DSA and the other FIPS parameter sets are outside this implementation. [FIPS 205, §§9–11](https://doi.org/10.6028/NIST.FIPS.205)
 
 ## Run
 
-From the repository root, in the pinned development shell:
+Run the following commands from the repository root in the pinned development shell.
 
 ```sh
 cmake -S lib -B build -DCMAKE_BUILD_TYPE=Release
@@ -13,7 +13,7 @@ ctest --test-dir build -R '^SlhDsa\.' --output-on-failure
 build/bench/slh_dsa_bench bench --profile v2q --reps 3
 ```
 
-The file interface takes raw FIPS public-key and signature bytes. For example, for a private 32-byte message and the empty context:
+The file interface takes raw FIPS public-key and signature bytes. These commands use a private 32-byte message and the empty context.
 
 ```sh
 build/bench/slh_dsa_bench prove --profile v2q --key pk.bin --message msg.bin \
@@ -26,7 +26,7 @@ For a nonempty context, pass `--context ctx.bin` on both commands. To disclose t
 
 ## Cost of the relation
 
-The circuit hashes the FIPS pure-mode prefix, context and message with the signature randomizer and public key. It reconstructs all 14 FORS trees and all seven XMSS layers, then checks the last root against the public key. The secret WOTS+ digit selects the point where its signature block enters the chain. All 15 hash positions execute at fixed addresses, including when the digit is 0 or 15. The checksum derives from the previous root. Merkle levels use the same private direction bit for both children. [Verification program](shake128s.h)
+The circuit hashes the FIPS pure-mode prefix, context and message with the signature randomizer and public key. It computes the 14 FORS roots from their selected leaves and authentication paths, verifies all seven XMSS layers, and checks the last root against the public key. The secret WOTS+ digit selects the point where its signature block enters the chain. Each chain executes the same 15 hash steps for every digit. At digit 15, the signature block supplies the endpoint directly. The checksum derives from the previous root. Merkle levels use the same private direction bit for both children. [Verification program](shake128s.h)
 
 | Operation | Keccak-f[1600] permutations |
 |---|---:|
@@ -38,11 +38,24 @@ The circuit hashes the FIPS pure-mode prefix, context and message with the signa
 | XMSS authentication paths | 7 × 9 = 63 |
 | **Total for C = 0, M = 32** | **3,959** |
 
-All 95,016 Keccak rounds in this example use the existing batched round gadget in a single binary domain. The prover needs the encoded signature and message alone as private inputs. It derives the hash states and selections automatically. [Batched Keccak implementation](../../lib/keccak.h)
+The 128s set has seven WOTS+ layers. Applying the same digit-hiding schedule to 128f, with 22 layers, would require 11,550 WOTS+ steps. All 95,016 Keccak rounds in this example use the existing batched round gadget in a single binary domain. Those states contain 19,003,200 raw trace bytes before witness encoding. The prover needs the encoded signature and message alone as private inputs. It derives the hash states and selections automatically. [Batched Keccak implementation](../../lib/keccak.h)
 
 ## Measurements
 
 The benchmark constructs a fresh OpenSSL signature for a private 32-byte message with an empty context. Each trial generates and verifies an ordinary serialized GordieHowe proof. Prover time includes witness generation, commitment and proving. Verifier time includes statement preparation and proof checking. The signing operation and the one-time circuit setup precede the timers.
+
+The table gives medians of three separately randomized proofs per profile on an Apple M2 Pro (one thread, 32 GiB RAM, macOS 15.7.7, Homebrew Clang 21.1.8, OpenSSL 3.6.4, CMake Release). The run on 2026-12-07 used commit `39a8bc81`. CMake used its ARM flags `-mcpu=apple-m1 -march=armv8-a+crypto`. Each profile used one process with the compile cache disabled. Cold setup is graph construction plus compilation. Peak resident memory covers the entire process. Profiles `narrow` and `wide` use V1. The `v2` and `v2q` profiles use V2. The signature suite has FIPS category 1 in every row. [Per-trial timings and sizes](measurements.tsv)
+
+| Profile | Prove (s) | Verify (s) | Proof (bytes) | Cold setup (s) | Peak RSS (GiB) |
+|---|---:|---:|---:|---:|---:|
+| `narrow` | 2.40 | 0.85 | 675,616 | 97 | 11.5 |
+| `wide` | 5.17 | 2.39 | 1,427,800 | 112 | 15.0 |
+| `v2` | 2.77 | 0.68 | 303,024 | 105 | 11.8 |
+| `v2q` | 5.53 | 1.85 | 622,818 | 121 | 12.7 |
+
+On this host, V2 used 45% of the V1 narrow proof bytes and 80% of its verification time. Its median prover time increased by 16%.
+
+For an x86-64 planning estimate, the paper measured V1 `narrow` SHA3 at 61 and 241 permutations on an AMD EPYC 9754. Its one-core (prove, verify) anchor pairs are (52.4, 16.0) and (198.8, 58.3) ms. The corresponding four-core pairs are (20.6, 6.8) and (72.7, 21.6) ms. Extending the measured time difference linearly to 3,959 permutations gives 3.22 s proving and 0.93 s verifying on one core, or 1.15 s and 0.33 s on four cores. This projects the hash portion over a 16.4× increase from the largest measured size. It omits the SLH address, checksum and selection work and any change in memory behavior. [Paper, Table 6](../../../../gordiehowe.pdf)
 
 ## Checks
 
