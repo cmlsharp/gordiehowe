@@ -1,0 +1,242 @@
+--- /dev/null
++++ b/lib/bench/aggregation_counts.h
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: Apache-2.0
++// Operation counts for one single-threaded prepare + verify.
++#pragma once
++#include <cstddef>
++#include <cstdio>
++namespace proofs::aggregation_counts {
++struct Counts {
++  size_t sha256 = 0, sha384 = 0, points = 0, keccak = 0;
++  size_t mul128 = 0, mac128 = 0, mul256 = 0, mac256 = 0;
++  size_t columns = 0, nodes = 0, merkle_blocks = 0;
++  size_t rs_in = 0, rs_out = 0, rs_ops = 0, rs_calls = 0;
++  size_t field_ops() const { return mul128 + mac128 + mul256 + mac256; }
++  void print() const {
++    std::printf("GH_AGG_TRACE sha256=%zu sha384=%zu points=%zu keccak=%zu "
++                "mul128=%zu mac128=%zu mul256=%zu mac256=%zu columns=%zu "
++                "nodes=%zu merkle_blocks=%zu rs_in=%zu rs_out=%zu rs_ops=%zu rs_calls=%zu\n", sha256, sha384, points, keccak,
++                mul128, mac128, mul256, mac256, columns, nodes, merkle_blocks, rs_in, rs_out, rs_ops, rs_calls);
++  }
++};
++inline thread_local Counts *current = nullptr;
++}  // namespace proofs::aggregation_counts
+--- a/lib/bench/bench_hook.h
++++ b/lib/bench/bench_hook.h
+@@ -128,6 +128,8 @@
+ #include "random/transcript.h"
+ #include "random/secure_random_engine.h"
+ #include "util/optimization_options.h"
++
++#include "bench/aggregation_counts.h"
+
+ namespace proofs::gordiehowe::examples::bench_hook {
+
+@@ -789,11 +791,16 @@
+     proof = prep.prove(w, rng, opt);
+   }
+   {
++    check(!opt.multithreaded, "aggregation trace requires GH_THREADS=single");
++    aggregation_counts::Counts trace;
++    aggregation_counts::current = &trace;
+     const auto prep = fresh_prepare(cs, statement, setup_v);
+     nodes_v = prep.setup_node_ms();
+     const auto t0 = Clock::now();
+     r.ok = prep.verify(proof, &vt, opt.multithreaded);
+     r.verify_ms = setup_v + ms_since(t0);
++    aggregation_counts::current = nullptr;
++    trace.print();
+   }
+   r.commit_ms = setup_p + pt.commit;
+   r.prove_ms = pt.prove;
+--- a/lib/gf2k/gf2_128.h
++++ b/lib/gf2k/gf2_128.h
+@@ -29,6 +29,8 @@
+ #include "gf2k/sysdep.h"
+ #include "util/panic.h"
+
++#include "bench/aggregation_counts.h"
++
+ namespace proofs {
+
+ struct BinaryFieldTypeTag {};
+@@ -247,6 +249,7 @@
+     return Elt{gf2_128_add(x.n, y.n)};
+   }
+   Elt mulf(const Elt& x, const Elt& y) const {
++    if (auto *c = aggregation_counts::current) ++c->mul128;
+     return Elt{gf2_128_mul(x.n, y.n)};
+   }
+   Elt negf(const Elt& x) const { return x; }
+@@ -258,6 +261,7 @@
+   void neg(Elt& a) const { /* noop */ }
+   void invert(Elt& a) const { a = invertf(a); }
+   void mac(Accum& a, const Elt& x, const Elt& y) const {
++    if (auto *c = aggregation_counts::current) ++c->mac128;
+     gf2_128_mac(a.acc, x.n, y.n);
+   }
+
+--- a/lib/gf2k/gf2_256.h
++++ b/lib/gf2k/gf2_256.h
+@@ -30,6 +30,8 @@
+ #include "gf2k/sysdep256.h"
+ #include "util/panic.h"
+
++#include "bench/aggregation_counts.h"
++
+ namespace proofs {
+
+ template <size_t subfield_log_bits = 4> class GF2_256 {
+@@ -248,6 +250,7 @@
+     return Elt{gf2_256_add(x.n, y.n)};
+   }
+   Elt mulf(const Elt &x, const Elt &y) const {
++    if (auto *c = aggregation_counts::current) ++c->mul256;
+     if (&x == &y)
+       return Elt{gf2_256_square(x.n)};
+     return Elt{gf2_256_mul(x.n, y.n)};
+@@ -261,6 +264,7 @@
+   void neg(Elt &a) const { /* noop */ }
+   void invert(Elt &a) const { a = invertf(a); }
+   void mac(Accum &a, const Elt &x, const Elt &y) const {
++    if (auto *c = aggregation_counts::current) ++c->mac256;
+     gf2_256_mac(a.acc, x.n, y.n);
+   }
+
+--- a/lib/gf2k/lch14_reed_solomon.h
++++ b/lib/gf2k/lch14_reed_solomon.h
+@@ -24,6 +24,8 @@
+
+ #include "gf2k/lch14.h"
+
++#include "bench/aggregation_counts.h"
++
+ namespace proofs {
+
+ template <class Field>
+@@ -49,6 +51,8 @@
+   // routine fills it for 0 <= i < M
+   // The binary-field encoder does not specialize for subfield-only inputs.
+   void interpolate(Elt y[/*m*/], bool /*subfield_only*/ = false) const {
++    auto *trace = aggregation_counts::current;
++    const size_t before = trace ? trace->field_ops() : 0;
+     // determine the FFT size
+     size_t l = 0;
+     size_t fftn = 1;
+@@ -102,6 +106,12 @@
+         // this is the last iteration
+       }
+     }
++    if (trace) {
++      trace->rs_ops += trace->field_ops() - before;
++      trace->rs_in += n_;
++      trace->rs_out += m_;
++      ++trace->rs_calls;
++    }
+   }
+
+  private:
+--- a/lib/merkle/merkle_commitment.h
++++ b/lib/merkle/merkle_commitment.h
+@@ -28,6 +28,8 @@
+ #include "util/crypto.h"
+ #include "util/panic.h"
+ #include "util/parallel.h"
++
++#include "bench/aggregation_counts.h"
+
+ namespace proofs {
+
+@@ -130,6 +132,8 @@
+                      size_t salt_len = BasicMerkleNonce<Hash>::kLength) {
+     if (salt_len < 1 || salt_len > BasicMerkleNonce<Hash>::kLength)
+       return false;
++    auto *counts = aggregation_counts::current;
++    const size_t before = counts ? counts->sha256 + counts->sha384 : 0;
+     // Assemble the expected leaf values
+     std::vector<Digest> leaves(nreq);
+     parallel::for_each(nreq, parallel::grain_for(nreq, parallel::kChunks),
+@@ -141,8 +145,14 @@
+     });
+
+     BasicMerkleTreeVerifier<Hash> mtv(n, root);
+-    return mtv.verify_compressed_proof(proof.path.data(), proof.path.size(),
+-                                       &leaves[0], pos, nreq);
++    const bool ok = mtv.verify_compressed_proof(proof.path.data(), proof.path.size(),
++                                                &leaves[0], pos, nreq);
++    if (counts) {
++      counts->columns += nreq;
++      counts->nodes += nreq + proof.path.size() - 1;
++      counts->merkle_blocks += counts->sha256 + counts->sha384 - before;
++    }
++    return ok;
+   }
+ };
+
+--- a/lib/random/transcript.h
++++ b/lib/random/transcript.h
+@@ -31,6 +31,8 @@
+ extern "C" {
+ #include "SP800-185.h"  // lib/third_party/xkcp
+ }
++
++#include "bench/aggregation_counts.h"
+
+ namespace proofs {
+
+@@ -78,6 +80,9 @@
+         size_t m, size_t k = 0)
+       : k_(k), read_(0) {
+     check(k <= kMaxHead, "FSXOF: head longer than kMaxHead");
++    // bytepad of the fixed N,S is precomputable. key || seed plus the
++    // delimiter fits in one 136-byte block for both hash profiles.
++    if (auto *c = aggregation_counts::current) { ++c->points; ++c->keccak; }
+     int ret = cSHAKE256_Initialize(
+         &xof_, 0, nullptr, 0,
+         reinterpret_cast<const BitSequence *>(kFSXOFCustomization),
+@@ -121,6 +126,8 @@
+     if (n == 0) {
+       return;
+     }
++    if (auto *c = aggregation_counts::current)
++      c->keccak += (read_ + n - 1) / 136 - (read_ ? (read_ - 1) / 136 : 0);
+     int ret = cSHAKE256_Squeeze(&xof_, out, 8 * n);
+     check(ret == 0, "cSHAKE256_Squeeze failed");
+   }
+--- a/lib/util/crypto.h
++++ b/lib/util/crypto.h
+@@ -33,6 +33,8 @@
+ #include "openssl/sha.h"
+ #include "openssl/evp.h"
+
++#include "bench/aggregation_counts.h"
++
+ namespace proofs {
+
+ constexpr size_t kSHA256DigestSize = 32;
+@@ -52,10 +54,12 @@
+
+   void Update(const uint8_t bytes[/*n*/], size_t n) {
+     check(n < INT_MAX, "n < INT_MAX");
++    if (auto *c = aggregation_counts::current) c->sha256 += (sha_.num + n) / 64;
+     SHA256_Update(&sha_, bytes, n);
+   }
+
+   void DigestData(uint8_t digest[/* kSHA256DigestSize */]) {
++    if (auto *c = aggregation_counts::current) c->sha256 += 1 + (sha_.num >= 56);
+     SHA256_Final(digest, &sha_);
+   }
+   void CopyState(const SHA256& src) { sha_ = src.sha_; }
+@@ -84,9 +88,11 @@
+   SHA384() { SHA384_Init(&ctx_); }
+
+   void Update(const uint8_t bytes[/*n*/], size_t n) {
++    if (auto *c = aggregation_counts::current) c->sha384 += (ctx_.num + n) / 128;
+     SHA384_Update(&ctx_, bytes, n);
+   }
+   void DigestData(uint8_t digest[/* kDigestSize */]) {
++    if (auto *c = aggregation_counts::current) c->sha384 += 1 + (ctx_.num >= 112);
+     SHA384_Final(digest, &ctx_);
+   }
+   void CopyState(const SHA384& src) { ctx_ = src.ctx_; }

@@ -1,0 +1,56 @@
+# GordieHowe folding and payment-proof aggregation
+
+At 256 private-nullifier updates per block, a model calibrated on one Apple M2 Pro core gives **about 4.0 core-seconds per payment for V1 and 2.78 for V2** to prove the specialized verifier relation. Literal verifier replay costs 8.17 and 2.95 respectively. Including a separately priced commitment pass for a compact proof gives planning figures of **5.05 and 3.89 core-seconds per payment**. The measured inputs are actual serialized GH proofs, verifier traces and proving kernels. The aggregate prover, its final verifier and its security reduction are designs. [Constructions for both versions](constructions.md) · [Measurements, equations and reproduction](measurements.md)
+
+## What the payment estimate covers
+
+The linked draft’s 150 SHA-256 compressions, 130 KiB proof and 70 ms wallet prover estimate describe a single private-nullifier update. Its block producer receives that proof plus a separate account authorization. The aggregate covers both. The producer can use the public mempool transcript to prove all verifier executions without learning account secrets. We price one homogeneous update per transaction, one ML-DSA-44 signature, public verification keys and a public 32-byte transaction ID signed under the ledger’s context. A real deployment must specify that encoding. §8 provides no fixed batch size. [Kukreti, Gupta, Kaptchuk and Miers, Fig. 2 and §8, December 6 draft](https://www.cs.umd.edu/~imiers/pdf/pq_zcash_zexe.pdf)
+
+### Measured size and work of one input proof
+
+The calibration circuit really proves a SHA-256 preimage with 150 padded compression blocks. A sequential chain approximates the number of hash gates. The actual update additionally contains Merkle directions, encodings, membership and balance constraints. The table uses seed 41. Each verifier accepts the same proof bytes with and without the counters. Hash counts include leaf and internal hashes, transcript absorption and padding. Keccak counts include transcript-dependent cSHAKE squeezes.
+
+| Input profile | Proof KiB | Native prove / verify, ms | SHA compressions | Keccak-f | Binary field products and MACs | Products inside RS maps | RS maps |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| V1 `narrow` | 128.0 | 41.8 / 11.5 | 2,903 | 151 | 3,681,854 | 2,743,554 | 60 |
+| V2 `v2` | 57.3 | 42.5 / 7.1 | 1,556 | 297 | 1,101,812 | 112,640 | 2 |
+| V1 `wide` | 308.6 | 90.1 / 32.8 | 3,310 | 269 | 2,666,429 | 1,704,756 | 34 |
+| V2 `v2q` | 123.7 | 79.9 / 22.5 | 1,566 | 307 | 1,068,417 | 102,400 | 2 |
+
+The narrow columns use SHA-256 and GF(2¹²⁸). The wide columns use SHA-384 and GF(2²⁵⁶). V1’s per-round targets are 113.5 and 236 bits. V2 uses explicit application targets of 123 and 251 bits. Wide-profile results price the stronger inner parameters. Establishing quantum soundness for the new outer protocol is open. [Profile definitions](../../lib/params/param_sets.h) · [Three seeds of operation counts](traces.csv)
+
+## Producer cost
+
+The baseline runs the original verifier once per transaction inside a single outer proof. The specialized construction groups identical RS interpolation maps across lanes, binds all their inputs and outputs, then proves a single interpolation per call site on a random linear combination. All original signatures, transcript hashes, query indices and Merkle paths still have to check. At batch 256, this substitution removes about 2.17 million priced field products per V1 narrow payment and 89 thousand per V2 payment. A generic recursive compiler that recognizes and shares these same linear maps can recover the saving. If fixed-coefficient RS operations cost only 20% of an independent full-field product, the best of the two modeled classical designs costs **3.95 s/tx for V1 and 2.78 for V2**. The modeled advantage of this specialization then disappears.
+
+| Input and outer profile | Literal s/tx | Specialized s/tx | Sensitivity s/tx | Specialized core-s for 64 / 256 / 1,024 tx | With compact pass s/tx at 256 |
+|---|---:|---:|---:|---:|---:|
+| V1 `narrow` | 8.17 | 3.99 | 2.77–6.08 | 260 / 1,023 / 4,075 | 5.05 |
+| V2 `v2` | 2.95 | 2.78 | 2.21–3.39 | 178 / 711 / 2,844 | 3.89 |
+| V1 `wide` | 16.47 | 11.26 | 7.59–19.11 | 726 / 2,883 / 11,514 | 13.25 |
+| V2 `v2q` | 9.01 | 8.58 | 6.39–12.38 | 549 / 2,196 / 8,783 | 11.71 |
+
+The central scenario prices each RS endpoint as one full-field product, SHA-384 at 2.5 SHA-256 block equivalents, and allows 25% for trace wiring and decoding. The sensitivity columns vary all three assumptions together. These are scenario ranges. The compact-pass column adds the estimated time to encode and commit the proposed outer streams at each profile’s measured GH commitment throughput. The sum intentionally charges some commitment work twice. Different encoders, memory traffic, fixed-coefficient optimization and the final circuit layout can move the result outside these ranges.
+
+The ML-DSA proving proxy contributes 31–83 ms per payment before the 25% allowance. The proxy uses decoded signatures and a private 32-byte message. An aggregator must bind the exact signed bytes, public key and strict signature decoding. If the ledger signs the entire raw proof as additional message bytes, the central specialized estimates rise to **4.97, 3.21, 15.71 and 10.31 s/tx**, respectively, before the compact pass. The block retains the public transaction bodies, nullifiers and any keys required for availability. The specialized prover does not create the wallet proofs again. [Authorization circuit](../../lib/gordiehowe/examples/mldsa/mldsa_emulated.h) · [Cost model](estimate.py)
+
+## Bandwidth and final verification
+
+At 256 transactions the inputs below include each payment proof and its 2,420-byte signature. Keeping the 1,312-byte public keys adds 0.32 MiB to both sides. The compact column models two unmasked code streams with a 16-row fold per stage, full fields, independent authentication paths and an explicit allowance for the arithmetic proof. It is a design budget. No payment aggregate of that size has been produced.
+
+| Profile | Input MiB | Flat GH arithmetic columns alone, MiB | Compact budget at 64 / 256 / 1,024 tx, MiB | Compact KiB/tx at 256 |
+|---|---:|---:|---:|---:|
+| V1 `narrow` | 32.58 | 179.87 | 1.30 / 1.45 / 1.68 | 5.80 |
+| V2 `v2` | 14.93 | 91.64 | 1.30 / 1.45 / 1.68 | 5.80 |
+| V1 `wide` | 77.75 | 729.65 | 3.87 / 4.52 / 5.08 | 18.07 |
+| V2 `v2q` | 31.51 | 349.63 | 3.87 / 4.52 / 5.07 | 18.07 |
+
+The flat layout spends more bandwidth on opened full-width arithmetic cells than the original proofs occupy. That calculation assumes the current binary subfield grid, observed query count and a materialized trace. Reusing wires changes it. A short aggregate requires a different opening layout. At 256 payments the compact budget contains 30,972 SHA-256 path-node hashes plus 1,780 column hashes, or 59,072 SHA-384 path-node hashes plus 3,424 column hashes. Timing those hashes alone on this host gave about 10 ms or 30 ms. Final verification also includes proof decoding, field checks, the terminal code, any auxiliary proof, public-input processing and ledger work. The estimated total encoded traffic is 137 GiB or 274 GiB per block. A streaming or sharded prover is an engineering requirement at this size. [Wire model and assumptions](measurements.md#compact-outer-proof)
+
+## Comparison with the draft’s recursion estimate
+
+The draft’s 0.05–0.5 seconds per transaction is an extrapolation for BinarySpartan/Magnetar on a 12-core machine. BinarySpartan reports 401,000 SHA-256 compressions and 287,000 Keccak permutations per second in large batches on 12 M4 Max performance cores. At those rates, hashing the measured classical V1 or V2 verifier transcript costs about **7.8 or 4.9 ms/tx**. To meet 0.5 s/tx, the rest of a hypothetical backend would need to prove at least **3.1M or 2.0M full-field product equivalents per second** for the specialized relation. To meet 0.05 s/tx those thresholds become **35.7M or 22.5M/s**. Both thresholds give the entire remaining time to arithmetic and thus favor the target. Signature verification, wiring and code switching also consume that time. A 12-core wall-clock speedup and a win over optimized generic recursion remain unmeasured. [Payment draft, §8](https://www.cs.umd.edu/~imiers/pdf/pq_zcash_zexe.pdf) · [BinarySpartan, revised benchmark](https://eprint.iacr.org/2026/1656)
+
+For a second comparison on a common unit, dividing the central compact-pass estimates by twelve gives **0.42 s/tx for V1 and 0.32 s/tx for V2** at perfect throughput scaling on twelve M2-equivalent cores. Hitting 0.5 s/tx would require effective speedups of 10.1× and 7.8× respectively, including commitment traffic. The 0.05 s/tx endpoint would require a faster backend even at perfect twelve-core scaling.
+
+The V1 data justify benchmarking batched interpolation against a constant-linear verifier circuit first. V2 already removes most of that opportunity. In a diagnostic V2 verification, building the SHA batch’s linear forms took 2.66 ms, and accumulating the packing-root coefficients and products took another 2.39 ms, against 0.17 ms for interpolation. These measured host phases identify two concrete circuits to optimize for V2. Their challenge-dependent field work, together with the exact hash transcript, is the largest uncertainty in a comparison against optimized generic recursion. [SHA batch form evaluation](../../lib/gordiehowe/compiler/view_map.h) · [How to reproduce the phase trace](measurements.md#reproduce)

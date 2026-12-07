@@ -1,0 +1,171 @@
+"""Price a batch of issued payment proofs. Times are seconds, sizes are bytes."""
+
+import argparse
+import csv
+from dataclasses import dataclass
+import hashlib
+import math
+from pathlib import Path
+from statistics import median
+from time import perf_counter
+
+
+HERE = Path(__file__).resolve().parent
+PROFILES = ("narrow", "v2", "wide", "v2q")
+
+
+def ceildiv(n, d):
+    return (n + d - 1) // d
+
+
+def read_csv(filename, directory=HERE):
+    with (directory / filename).open() as src:
+        return list(csv.DictReader(src))
+
+
+def kernel(timings, profile, work, count):
+    rows = [r for r in timings if r["profile"] == profile and r["workload"] == work
+            and int(r["count"]) == count and int(r["run"]) > 1]
+    prove = median(sum(float(r[k]) for k in ("witness_ms", "commit_ms", "prove_ms")) for r in rows)
+    return dict(prove=prove / 1000, verify=median(float(r["verify_ms"]) for r in rows) / 1000,
+                commit=median(float(r["commit_ms"]) for r in rows) / 1000,
+                binary=int(rows[0]["binary_cells"]), odd=int(rows[0]["odd_cells"]),
+                encoded=int(rows[0]["binary_encoded_bytes"]))
+
+
+@dataclass
+class Wire:
+    size: int = 0
+    nodes: int = 0
+    leaves: int = 0
+    encoded: int = 0
+    stages: int = 0
+
+
+def folding_wire(cells, width, digest, queries):
+    """One unmasked stream, 16 rows per code switch, inverse rate at least 8."""
+    wire = Wire()
+    while cells > 64:
+        k = ceildiv(cells, 16)
+        height = (8 * k - 1).bit_length()
+        n = 1 << height
+        opened = min(n, queries)
+        # Charge separate authentication paths and full fields on the wire.
+        # Budget two OOD answers per row and 4 degree-two sumcheck rounds.
+        wire.size += digest + (2 * 16 + 4 * 3) * width
+        wire.size += opened * (16 * width + height * digest)
+        wire.encoded += n * 16 * width
+        wire.nodes += opened * height
+        wire.leaves += opened
+        wire.stages += 1
+        cells = k
+    wire.size += cells * width
+    return wire
+
+
+def path_hash_seconds(profile, leaves, nodes):
+    """Representative full-width leaf and two-child hashes, including Python overhead."""
+    wide = profile in ("wide", "v2q")
+    hash_fn = hashlib.sha384 if wide else hashlib.sha256
+    sibling = hash_fn(b"sibling").digest()
+    leaf = bytes(16 * (32 if wide else 16))
+    samples = []
+    for _ in range(5):
+        start = perf_counter()
+        value = sibling
+        for _ in range(leaves):
+            value = hash_fn(value[:1] + leaf).digest()
+        for _ in range(nodes):
+            value = hash_fn(value + sibling).digest()
+        samples.append(perf_counter() - start)
+    return median(samples)
+
+
+def estimate(timings, trace, batch, endpoint, sha384, wiring, extra, rs_cost=1):
+    profile = trace["profile"]
+    wide = profile in ("wide", "v2q")
+    width, digest = (32, 48) if wide else (16, 32)
+    v2 = profile in ("v2", "v2q")
+    t = {k: int(v) for k, v in trace.items() if k not in ("profile", "digest")}
+    leaf = kernel(timings, profile, "sha", 150)
+    sha = kernel(timings, profile, "sha", 512)
+    keccak = kernel(timings, profile, "keccak", 128)
+    field = kernel(timings, profile, "products", 131072)
+    auth = kernel(timings, profile, "auth", 1)
+    h = t["sha256"] + sha384 * t["sha384"]
+    k = t["keccak"] + ceildiv(extra, 136)
+    m = sum(t[key] for key in ("mul128", "mac128", "mul256", "mac256"))
+    io = t["rs_in"] + t["rs_out"]
+    residual = m - t["rs_ops"]
+    literal = residual + rs_cost * t["rs_ops"]
+    # One full interpolation per call site for the batch. Leaving an
+    # expensive-to-project site literal always remains a valid option.
+    projected = min(literal, residual + endpoint * io + rs_cost * t["rs_ops"] / batch)
+    fixed = h * sha["prove"] / 512 + k * keccak["prove"] / 128 + auth["prove"]
+
+    def seconds(products):
+        return leaf["verify"] + wiring * (fixed + products * field["prove"] / 131072)
+
+    # This layout materializes the projected relation at all batch sizes.
+    # Inputs and outputs of the shared map already occur among the endpoints.
+    binary = math.ceil(3 * residual + io + h * sha["binary"] / 512 +
+                       k * keccak["binary"] / 128 + auth["binary"])
+    odd = auth["odd"]
+    queries = math.ceil(((251 if wide else 123) + 8) / -math.log2(0.60))
+    streams = [folding_wire(batch * size, width, digest, queries) for size in (binary, odd)]
+    # Illustrative allowance for all front-end claims, independent of PCS paths.
+    allowance = (128 if wide else 64) * 1024
+    byte_count = sum(s.size for s in streams) + allowance
+    encoded = sum(s.encoded for s in streams)
+    # Effective bytes/s of a measured GH commitment, used for a traffic scenario.
+    bandwidth = field["encoded"] / field["commit"]
+    # Binary, full-width arithmetic column payload at the 150-block rate and
+    # query count. k is an optimistic maximum under the 16-bit domain cap.
+    rate = 14 if v2 else 12
+    k_max = 65535 // (rate + 1) if v2 else 65536 // (rate + 2)
+    payload = ceildiv(batch * (3 * residual + io), k_max - t["columns"])
+    payload *= t["columns"] * width
+    return dict(batch=batch, profile=profile, literal_s=seconds(literal), specialized_s=seconds(projected),
+                effective_products=projected, flat_columns=payload, proposal_bytes=byte_count,
+                nodes=sum(s.nodes for s in streams), leaves=sum(s.leaves for s in streams),
+                encoded_bytes=encoded, traffic_s=encoded / bandwidth, stages=sum(s.stages for s in streams),
+                input_bytes=batch * (t["proof_bytes"] + 2420), queries=queries,
+                binary_cells=binary, odd_cells=odd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--batch", nargs="+", type=int, default=[64, 256, 1024])
+    parser.add_argument("--profile", nargs="+", choices=PROFILES, default=PROFILES)
+    parser.add_argument("--seed", choices=(41, 42, 43), type=int, default=41)
+    parser.add_argument("--endpoint", type=float, default=1, help="product equivalents per RS endpoint")
+    parser.add_argument("--rs-cost", type=float, default=1, help="product equivalents per literal RS field call")
+    parser.add_argument("--sha384", type=float, default=2.5, help="cost in SHA-256 block equivalents")
+    parser.add_argument("--wiring", type=float, default=1.25, help="multiplier on proof kernels")
+    parser.add_argument("--signed-extra-bytes", type=int, default=0, help="additional ML-DSA message bytes")
+    parser.add_argument("--time-paths", action="store_true", help="time the independent path hash counts")
+    parser.add_argument("--data", type=Path, default=HERE, help="directory with timings.csv and traces.csv")
+    args = parser.parse_args()
+    if (min(args.batch) < 1 or min(args.endpoint, args.sha384, args.wiring) <= 0
+            or args.rs_cost < 0 or args.signed_extra_bytes < 0):
+        parser.error("expected positive sizes and costs, and nonnegative extra message bytes")
+    timings, traces = read_csv("timings.csv", args.data), read_csv("traces.csv", args.data)
+    print("profile batch literal_s/tx special_s/tx special_core_s flat_col_MiB "
+          "compact_MiB path_nodes leaves stages encoded_GiB traffic_s input_MiB" +
+          (" path_hash_ms" if args.time_paths else ""))
+    for profile in args.profile:
+        trace = next(r for r in traces if r["profile"] == profile and int(r["seed"]) == args.seed)
+        for n in args.batch:
+            e = estimate(timings, trace, n, args.endpoint, args.sha384, args.wiring,
+                         args.signed_extra_bytes, args.rs_cost)
+            print(profile, n, f"{e['literal_s']:.3f}", f"{e['specialized_s']:.3f}",
+                  f"{n * e['specialized_s']:.1f}", f"{e['flat_columns']/2**20:.2f}",
+                  f"{e['proposal_bytes']/2**20:.2f}", e["nodes"], e["leaves"], e["stages"],
+                  f"{e['encoded_bytes']/2**30:.2f}", f"{e['traffic_s']:.1f}",
+                  f"{e['input_bytes']/2**20:.2f}",
+                  *([f"{1000 * path_hash_seconds(profile, e['leaves'], e['nodes']):.2f}"]
+                    if args.time_paths else []))
+
+
+if __name__ == "__main__":
+    main()

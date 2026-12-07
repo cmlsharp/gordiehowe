@@ -18,3 +18,11 @@ gordiehowe_add_bench(keccak_compare_bench SETS gf128_sha256 gf256)
 target_link_libraries(keccak_compare_bench ml_dsa sha3)
 gordiehowe_add_bench(sha256_compare_bench SETS gf128_sha256 gf256)
 target_link_libraries(sha256_compare_bench flatsha)
+
+# The aggregation study uses the application's full parameter set, including
+# the system-level seal, and lets the planner choose the tableau.
+gordiehowe_add_bench(aggregation_hash_bench SETS gf128_sha256 gf256)
+target_link_libraries(aggregation_hash_bench flatsha)
+gordiehowe_add_bench(aggregation_kernel_bench SETS gf128_sha256 gf256)
+target_link_libraries(aggregation_kernel_bench ml_dsa sha3)
+gordiehowe_add_test(aggregation_projection_test SETS gf128_sha256 gf256)
