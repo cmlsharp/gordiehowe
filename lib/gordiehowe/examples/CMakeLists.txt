@@ -8,6 +8,7 @@
 #   falcon/            Falcon-512 and Falcon-1024 proofs of possession (native
 #                      and emulated)
 #   rings/             ML-DSA-44/65/87, Falcon-512 and Falcon-1024 private rings
+#   slh_dsa/           SLH-DSA-SHAKE-128s signature possession
 #   rsa/               RSA-2048 PKCS#1 v1.5 proof of possession
 #   p256/              P-256 gadgets (ECDSA verification, scalar mult)
 #   mdoc/              the ECDSA mDL (v7 mdoc)
@@ -38,6 +39,7 @@ endmacro()
 
 add_subdirectory(mldsa)
 add_subdirectory(falcon)
+add_subdirectory(slh_dsa)
 add_subdirectory(rings)
 add_subdirectory(p256)
 add_subdirectory(mdoc)
