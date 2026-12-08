@@ -1,0 +1,51 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage[scale=.92]{sourcesanspro}
+\usepackage{microtype,amsmath,booktabs,xcolor}
+\usepackage[letterpaper,left=.82in,right=.82in,top=.65in,bottom=.68in]{geometry}
+\definecolor{ink}{HTML}{193B4A}
+\usepackage[colorlinks=true,urlcolor=ink,pdfencoding=auto,
+ pdftitle={Which payment relation does GordieHowe aggregate?}]{hyperref}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4.5pt plus .3pt minus .3pt}
+\newcommand{\head}[1]{\par\smallskip{\large\sffamily\bfseries\color{ink}#1}\par}
+\newcommand{\ML}{\mathsf{ML\text{-}DSA\text{-}44.Verify}}
+\newcommand{\GH}{\mathsf{GH.Verify}_{\mathrm{V2}}}
+\begin{document}
+{\sffamily\color{ink}Post-quantum Zcash and Zexe\hfill 8 December 2026}\par
+{\huge\bfseries\color{ink}Which payment relation does GordieHowe aggregate?}\par
+Each wallet proves authorization under its current account key. The block producer receives already-issued wallet proofs and proves that the V2 verifier accepts each one. For 256 payments, the classical ROM estimate is \textbf{30.96 MiB to 1.96 MiB}, or \textbf{15.8$\times$ compression}, at \textbf{21.95 core-seconds per payment}.
+
+\head{1. What the wallet proves}
+For the measured proxy the public statement is $(vk,d)$, a 1,312-byte verification key and a 32-byte payment ID. The private witness consists of an 8,279-byte payload $p$ and an authorization $\sigma$. The relation is
+\[
+ d=\mathsf{SHA256}(vk\mathbin\Vert p)
+ \quad\land\quad \ML(vk,d,\sigma,\mathrm{ctx}=\epsilon)=1 .
+\]
+The hash uses 150 padded SHA-256 compressions. The circuit uses the same public $vk$ and $d$ on both sides, with a decoded private signature and bounded SampleInBall. It proves knowledge of a valid authorization. The signature can stay with the wallet prover.
+
+For the intended ledger, replace the preimage check with the draft's account-update relation. The witness opens an account commitment under an admissible ledger root to the revealed account nullifier and current $vk$. The successor preserves the master secret. A Send proves a well-formed output and sufficient balance. An Ingest proves note membership, address ownership, private note-nullifier nonmembership and insertion, and the balance increment. The signer authorizes $d=H_{\rm tx}(\mathrm{Encode}(T))$ for the canonical pre-authorization transaction body $T$, under the network's specified signing context. This encoding must be fixed before wallet proving. The timing proxy measures the hash workload and signature circuit. The complete account-update circuit has yet to be benchmarked. \href{https://www.cs.umd.edu/~imiers/pdf/pq_zcash_zexe.pdf}{[Payment draft, Fig.\ 2 and \S8]} \href{https://doi.org/10.6028/NIST.FIPS.204}{[FIPS 204]}
+
+\head{2. What the block producer proves}
+Fix the wallet program and its V2 ROM verification key $K$. From public, ordered block data derive the exact statement $x_i$ for each of the $B$ active payments, including the key and signed ID. In the benchmark $x_i=(vk_i,d_i)$. The producer's only per-payment witness is the serialized wallet proof $\pi_i$. The outer statement is
+\[
+  \exists\,\pi_0,\ldots,\pi_{B-1}\quad
+  \bigwedge_{i=0}^{B-1} \GH(K,x_i,\pi_i)=1 .
+\]
+The aggregate binds $K$, the network, the count and the order. If the block commits to particular proof bytes, it also checks their digest. Wallet verification covers the signature once. Validators check anchor admissibility, spent or duplicate account nullifiers, and the state transition separately.
+
+\head{3. V2 classical ROM costs}
+\begin{center}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+& \textbf{Proof size} & \textbf{One M2 Pro core} \\
+\midrule
+Measured wallet, payment proxy and signature & 126,828 B (123.86 KiB) & 74.11 ms prove / 21.24 ms verify \\
+Projected aggregate, 256 issued proofs & 2,051,456 B (1.96 MiB) & 93.7 min prove per block \\
+\bottomrule
+\end{tabular}
+\end{center}
+The input is $256\times126{,}828$ bytes. Public transaction bodies and keys stay available on both sides. The producer model assigns 13.38 s per payment to the verifier relation and 8.57 s to compact commitments. Sharing Merkle paths within each outer tree gives a conditional 1.39 MiB estimate at the same query count. These sizes use SHA-256, 128-bit binary and Goldilocks-extension fields, and a non-ZK outer protocol. The compact 16-row code switch still needs an end-to-end ROM soundness analysis.
+\end{document}

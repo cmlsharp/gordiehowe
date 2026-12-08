@@ -45,6 +45,15 @@ An outer proof can be public only if exposing its auxiliary data and verifier
 traces is allowed. Nullifier freshness, duplicate detection, admissible
 roots and state updates are checked separately by validators in this relation.
 
+\paragraph{Authorization inside the wallet.}
+For the signed-wallet variant, $x_i=(vk_i,d_i)$ in the measured circuit.
+The wallet proves $d_i=\mathsf{SHA256}(vk_i\Vert p_i)$ and verification of
+a private ML-DSA-44 signature on $d_i$ under $vk_i$. The block witness
+contains only the ordered proof bytes $(\pi_i)$. Its relation is
+$\exists(\pi_i)\;\forall i<B,\ V_2(\mathcal F,x_i,\pi_i)=1$.
+The producer has neither the payloads nor the signatures. The one-page
+signed-payment note gives the classical ROM costs for this variant.
+
 \section{The batch relation and its GH reduction}
 Put $b=\lceil\log_2 B\rceil$, with $b=0$ for one lane. Derive the extra
 $2^b-B$ lanes deterministically. One option for the full program is to
@@ -211,7 +220,12 @@ passes with probability at most $b/|K|$. Checking at
 every lane point recovers the literal relation by evaluating at Boolean
 points. The local predicates in this statement stand for the pinned inner
 verifier and signature checks. Their complete arithmetization is a separate
-implementation obligation. For relaxed products, a wrong parent makes the
+implementation obligation. The Lean module \texttt{IssuedWalletProof}
+makes this interface explicit. The verifier and ordered statements are
+public. One vector of proof bytes and one trace are fixed before all site
+challenges. A concrete encoder must build a valid trace from accepted bytes
+and recover acceptance of the same bytes from the literal local and site
+checks. For relaxed products, a wrong parent makes the
 folded discrepancy a nonzero polynomial of degree at most two even for an arbitrary fixed $T$.
 There are at most two accepting values of $t$.
 
