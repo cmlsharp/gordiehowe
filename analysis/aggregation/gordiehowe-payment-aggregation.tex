@@ -1,0 +1,234 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage[scale=.92]{sourcesanspro}
+\usepackage{microtype,booktabs,array,amsmath,xcolor,fancyhdr,titlesec}
+\usepackage[letterpaper,top=.75in,bottom=.76in,left=.87in,right=.87in,footskip=.34in]{geometry}
+\definecolor{ink}{HTML}{122F45}
+\definecolor{accent}{HTML}{155D62}
+\usepackage[colorlinks=true,urlcolor=accent,linkcolor=accent,pdfencoding=auto,
+  pdftitle={Folding and aggregating GordieHowe payment proofs}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\small\sffamily\color{ink}GordieHowe \enspace/\enspace Post-quantum payments}
+\fancyfoot[R]{\small\sffamily\color{ink}\thepage}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.2pt plus 0.4pt minus 0.5pt}
+\titleformat{\section}{\Large\sffamily\bfseries\color{ink}}{}{0pt}{}
+\titleformat{\subsection}{\large\sffamily\bfseries\color{ink}}{}{0pt}{}
+\titlespacing*{\section}{0pt}{7pt}{2pt}
+\titlespacing*{\subsection}{0pt}{5pt}{1pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\gh}{GordieHowe}
+\newcommand{\eqp}{\operatorname{eq}}
+\newcommand{\src}[2]{\href{#1}{\textsf{\small[#2]}}}
+\raggedbottom
+
+\begin{document}
+{\sffamily\small\color{accent}Research note \hfill 7 December 2026\par}
+{\huge\bfseries\color{ink}Folding and aggregating GordieHowe payment proofs\par}
+\vspace{2pt}
+
+\textbf{A 256-payment block.}
+For the classical parameters considered in the post-quantum Zcash and Zexe draft,
+the proposed V2 aggregate takes \textbf{14.93 MiB of payment proofs and signatures to
+1.45 MiB}, a projected \textbf{10.3$\times$ compression}. That is 5.80 KiB per
+payment and an estimated \textbf{3.89 single-core seconds per payment}, including
+the compact commitment pass. The wallet proofs and proving kernels were measured.
+The aggregate size and runtime are model results.
+
+\section*{Which version did the payment draft price?}
+Section 8 of Kukreti, Gupta, Kaptchuk and Miers (v0.2, December 6) extrapolates
+from the published SHA-256 benchmarks and cites Sharp and Grubbs, ePrint
+2026/2615, as [SG26]. That identifies its baseline as \textbf{public V1}.
+It estimates 150 SHA-256 compressions for a private-nullifier update, a 130 KiB
+classical proof, 70 ms to prove and 20 ms to verify on one core, and roughly
+320 KiB with quantum-adversary parameters. V2 is the subsequent repository
+construction. \src{https://www.cs.umd.edu/~imiers/pdf/pq_zcash_zexe.pdf}{Payment draft, Fig.~2 and \S8}
+\src{https://eprint.iacr.org/2026/2615}{Public GordieHowe, \S\S5--7}
+
+\begin{center}\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+& \textbf{Wallet profile} & \textbf{Proof (KiB)} & \textbf{Prove (ms)} & \textbf{Verify (ms)}\\
+\midrule
+Classical (ROM) & V1 narrow & 127.97 & 41.81 & 11.50\\
+                & V2        & 57.35 & 42.46 & 7.09\\
+Quantum-adversary parameters & V1 wide & 308.63 & 90.14 & 32.84\\
+(QROM-sized)                 & V2 wide & 123.66 & 79.85 & 22.54\\
+\bottomrule
+\end{tabular}
+\end{center}
+These are like-for-like runs of a 150-compression SHA-256 preimage circuit on one
+Apple M2 Pro thread, with four warm runs per timing and a fixed seed for bytes.
+It approximates the hash workload of the payment. The full update also checks
+Merkle directions, encodings and balances. Switching to V2 saves \textbf{55\% of
+classical proof bytes} and gives \textbf{1.62$\times$ faster verification}.
+Wallet proving time rose by 0.65 ms. For the wide profiles, V2 gives a
+2.50$\times$ smaller proof, 1.46$\times$ faster verification and
+1.13$\times$ faster proving.
+
+\subsection*{What changed between V1 and V2?}
+\textbf{V1.} The compiler groups repeated hash constraints into a batched
+zerocheck and packs small-field values into committed Reed--Solomon rows. The
+layered-circuit reduction carries two child evaluations. The Ligero verifier
+checks low degree, linear combinations and products, and some masked terminal
+checks require committed products of pads. These operations recur in each
+payment verifier that a block producer must prove.
+
+\textbf{V2.} The layered reduction carries one evaluation per layer. Degree-two
+batches can end in linear claims on committed values. An early polynomial
+combination binds the rows before later challenges. A masked evaluation sumcheck
+then gives a second row combination, allowing fewer column openings, and a final
+hash seals the joined transcript. On the classical payment proxy, columns opened
+fell from 63 to 34 and RS interpolation calls from 60 to two. The proxy uses the
+batched SHA path and has no layered-circuit gates itself.
+
+\newpage
+\section*{How can a block producer aggregate issued proofs?}
+Figure 2 of the payment draft requires a proof of the private update and a
+signature under the account key that the proof reveals. The producer receives
+both in the mempool. It proves that, for each entry in the \emph{ordered} block,
+the pinned GH verifier accepted the transaction statement and the ML-DSA-44
+signature verified under the same key on the specified transaction bytes.
+The wallet keeps its witness. Validators retain the public transaction bodies
+and check root admissibility, nullifier freshness and duplicates. The cost model
+assumes a public 32-byte signed transaction identifier and a 2,420-byte signature.
+One classical V2 input proof measured \textbf{58,724 bytes}. Public keys and
+transaction bodies are outside the 10.3$\times$ ratio.
+
+The producer executes every verifier, including its own Fiat--Shamir challenges
+and Merkle checks. A fixed interpolation map $A$ recurs across payments of
+the same shape. Commit its trace endpoints $(X_i,Y_i)$ before drawing
+independent outer challenge coordinates. Their multilinear weights $w_i$ let
+one interpolation check the entire block through the identity
+\[
+  \sum_i w_iY_i=A\!\left(\sum_i w_iX_i\right).
+\]
+If any output coordinate is wrong, its weighted error is a nonzero multilinear
+polynomial in the lane coordinates. A uniform point misses that error with
+probability at most $\lceil\log_2 B\rceil/|K|$ for $B$ lanes over $K$.
+The outer proof binds these endpoints to the values that the original verifiers use.
+
+\begin{center}\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Profile, 256 payments} & \textbf{Literal} & \textbf{Shared maps} &
+\textbf{With compact pass} & \textbf{Block proof}\\
+& \multicolumn{3}{c}{Estimated single-core seconds per payment} & \textbf{(MiB)}\\
+\midrule
+V1 classical       & 8.17 & 3.99 & 5.05 & 1.45\\
+V2 classical       & 2.95 & 2.78 & 3.89 & 1.45\\
+V1 QROM-sized      & 16.47 & 11.26 & 13.25 & 4.52\\
+V2 QROM-sized      & 9.01 & 8.58 & 11.71 & 4.52\\
+\bottomrule
+\end{tabular}
+\end{center}
+Switching from V1 to V2 saves \textbf{23\% of classical producer work} including
+the compact pass. Literal replay prices every verifier in one outer proof.
+Sharing maps roughly halves V1 classical replay work and saves 6\% for V2.
+If a generic backend prices fixed-coefficient RS operations at one fifth of
+a full field multiplication, the modeled classical advantage of sharing vanishes.
+The proof-size gain comes from certifying the whole block once.
+
+\subsection*{Can fresh witnesses share the batched zerocheck?}
+Yes, at the algebraic level. For one fixed GH batch polynomial $Q$, append a
+Boolean payment index $j$ to its existing constraint index $k$. Commit the
+operand tables $a_\ell(j,k)$ before sampling $u,v$. With $\widetilde a_\ell$
+their multilinear extensions and $\eqp$ the multilinear equality selector,
+prove the single masked sumcheck
+\[
+ \sum_{j,k\ \mathrm{Boolean}}\eqp(u,j)\eqp(v,k)\,
+         Q\bigl(\widetilde a_1(j,k),\ldots,\widetilde a_m(j,k)\bigr)=0 .
+\]
+For 256 lanes this adds eight binary variables. Bind the terminal operand
+evaluations back to the same commitments. For $Q=xy-z$, interpolating two
+valid assignments at $t$ produces residual $t(t-1)(x_1-x_0)(y_1-y_0)$.
+Carry this cross term in the relaxed relation. V1 also carries the pad-product
+checks. V2 can use its linear terminal for the degree-two batch. Fresh masks,
+bit and cross-field links, phase ordering and the final decider still matter.
+
+FlashProve supplies the commitment step. Fold rows at a random point, re-encode
+the shorter row and commit to it \emph{before} sampling parent columns. Verify
+their Merkle openings and pass their consistency, mask and out-of-domain claims
+to the child. Repeat to a small explicit check. For issued proofs these tables
+contain verifier traces. For fresh folding they contain masked witness operands.
+\src{https://github.com/anthropics/FlashProve/blob/main/paper/paper.pdf}{FlashProve, Constr.~D.6}
+
+\newpage
+\section*{How small could the block proof get?}
+The outer proof already assumes public inputs and \textbf{zero outer masking
+rows}. The private wallet proofs retain their masks. The first saving is to
+send a shared Merkle authentication path for each outer tree. This changes the
+classical 256-payment budget from 1.45 to \textbf{1.00 MiB} at the same query
+count. The next lever is a longer, lower-rate code. If a sound code-switch
+test tolerates a larger bad-column fraction $\delta$, fewer queries suffice.
+
+\begin{center}\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+& & \multicolumn{2}{c}{\textbf{Classical ROM sizing}} &
+\multicolumn{2}{c}{\textbf{QROM-oriented sizing}}\\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+\textbf{Outer rate / paths} & $\boldsymbol{\delta}$ & \textbf{Block KiB} & \textbf{s/tx} &
+\textbf{Block KiB} & \textbf{s/tx}\\
+\midrule
+$1/8$, separate paths & .40 & 1,486 & 3.89 & 4,626 & 11.71\\
+$1/8$, shared paths   & .40 & 1,027 & 3.89 & 3,160 & 11.71\\
+$1/32$, shared paths  & .47 & 945 & 7.24 & 2,893 & 21.12\\
+$1/32$, list decoding & .75 & \textbf{496} & 7.24 & \textbf{1,474} & 21.12\\
+$1/256$, list decoding & .90 & \textbf{376} & 38.46 & \textbf{1,078} & 108.95\\
+\bottomrule
+\end{tabular}
+\end{center}
+The model folds 16 rows per stage in each of two field groups and allows
+64 KiB (classical) or 128 KiB (wide) for front-end claims.
+The last two rows are \textbf{conditional design targets}. The column-miss
+term is $(1-\delta)^q$. At rate $1/256$ the model uses 40 classical or 78
+wide queries per stage. The proposed distances are inside the RS Johnson
+radius. One must still bound correlated agreement, out-of-domain errors,
+field size, and all rounds of the composed protocol. The prover streams about
+137 GiB for the classical first row and 4.28 TiB for the last. Times extrapolate
+measured commitment bandwidth to a larger encoder. At 30 seconds for the
+\emph{whole block}, those rows would require at least 34 or 329 M2-equivalent
+cores at perfect scaling. Another way to buy bytes is to prove the final
+aggregate verifier recursively in a smaller hash-based backend. A useful
+comparison is leanVM's measured 247 KiB recursion proof for its own signature
+workload. The minimum for GH remains open.
+\src{https://github.com/leanEthereum/leanVM\#recursion}{leanVM recursion benchmark}
+
+\textbf{Security model.} ROM adversaries make classical hash queries. QROM
+adversaries can query in superposition. The payment draft chooses classical
+soundness at acceptance time. Classical profiles use SHA-256 and 128-bit
+binary field elements. The wide profiles use SHA-384 and 256-bit elements.
+The size model budgets 123 or 251 bits for an interactive column-error target,
+plus eight bits for the number of tests. These are inputs to the model.
+An end-to-end QROM claim requires a quantum Fiat--Shamir and extraction bound
+for the new outer protocol as well as suitable inner proofs. Quantum-sized
+parameters alone establish neither. At ideal twelve-core scaling, the classical
+V2 baseline corresponds to 0.32 seconds per payment. Section~8's
+0.05--0.5 seconds is a separate BinarySpartan/Magnetar extrapolation.
+
+\subsection*{Where can GH gain over a generic accumulator?}
+Arc accumulates RS proximity and polynomial constraints. WARP batches
+satisfiability and codeword evaluations over linear codes. Both support
+unbounded depth. For a fixed block, keep GH's packed SHA gates, reuse the
+public wiring and twiddles, and run Boolean skip rounds while the operands
+are still bits. Compare against the same optimized arithmetization in Arc
+and WARP. On V2, building SHA batch forms and packing-root coefficients took
+2.66 and 2.39 ms in a native verifier trace, versus 0.17 ms for interpolation.
+These are the first two targets for specialization. A head-to-head speedup
+has yet to be measured. \src{https://eprint.iacr.org/2024/1731}{Arc}
+\src{https://eprint.iacr.org/2025/753}{WARP}
+
+Other direct comparisons are bounded-depth \emph{Accumulation without
+Homomorphism} and FACS, which uses code switching for linear-time accumulation.
+BaseFold and WHIR supply polynomial-opening techniques. CFW gives a masked
+code-switch protocol for the private-witness setting.
+\src{https://eprint.iacr.org/2024/474}{AWH}
+\src{https://eprint.iacr.org/2025/737}{FICS/FACS}
+\src{https://eprint.iacr.org/2023/1705}{BaseFold}
+\src{https://eprint.iacr.org/2024/1586}{WHIR}
+\src{https://eprint.iacr.org/2026/391}{CFW}
+
+\end{document}

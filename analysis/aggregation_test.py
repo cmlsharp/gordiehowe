@@ -1,5 +1,7 @@
 """Regression checks for the finite-batch payment study."""
 
+from itertools import combinations
+import math
 import unittest
 
 from aggregation import estimate
@@ -24,6 +26,22 @@ class AggregationStudyTest(unittest.TestCase):
         self.assertEqual((wire.stages, wire.leaves, wire.nodes), (1, 64, 384))
         self.assertEqual(wire.encoded, 64 * 16 * 16)
         self.assertEqual(wire.size, 32 + 44 * 16 + 64 * (16 * 16 + 6 * 32) + 5 * 16)
+
+    def test_multiproof_sibling_count(self):
+        for q in range(1, 9):
+            counts = []
+            for chosen in combinations(range(8), q):
+                nodes = set(chosen)
+                siblings = 0
+                for _ in range(3):
+                    siblings += sum((node ^ 1) not in nodes for node in nodes)
+                    nodes = {node // 2 for node in nodes}
+                counts.append(siblings)
+            self.assertEqual(estimate.multiproof_siblings(8, q),
+                             math.ceil(sum(counts) / len(counts)))
+        full = estimate.folding_wire(65, 16, 32, 178, multiproof=True)
+        self.assertEqual(full.nodes, 63)
+        self.assertEqual(full.size, 32 + 44 * 16 + 64 * 16 * 16 + 5 * 16)
 
     def test_batch_cost_includes_shared_transform(self):
         t = estimate.read_csv("timings.csv")

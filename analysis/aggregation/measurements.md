@@ -52,6 +52,8 @@ The proposed backend needs a larger binary evaluation domain, suitable odd-field
 
 ## Reproduce
 
+For a bandwidth–time sweep, compare individual authentication paths with one Merkle multiproof per outer tree. At subtree size \(t\), an empty subtree contributes one digest if its sibling is occupied. With \(n\) leaves and \(q\) distinct uniform openings its probability is \((\binom{n-t}{q}-\binom{n-2t}{q})/\binom{n}{q}\). The model sums over all subtrees and rounds the expectation up once per tree. These are expected wire sizes. The checks in the front end carry a fixed 64 KiB classical or 128 KiB wide allowance. Lower rates increase encoding traffic. Higher disagreement values assume the required correlated-agreement bound for the actual code switch. The Johnson radius alone does not establish that bound. [Cost frontier and ROM/QROM qualifications](gordiehowe-payment-aggregation.pdf)
+
 Run the model from the repository root with Python 3.9 or later. All checked-in CSV files are local measurements.
 
 ```sh
@@ -59,6 +61,8 @@ python3 analysis/aggregation/estimate.py --batch 64 256 1024
 python3 analysis/aggregation/estimate.py --profile narrow v2 --batch 256 --time-paths
 python3 analysis/aggregation/estimate.py --batch 256 --endpoint 2 --sha384 4 --wiring 1.5
 python3 analysis/aggregation/estimate.py --batch 256 --rs-cost 0.2
+python3 analysis/aggregation/estimate.py --profile v2 v2q --batch 256 --multiproof
+python3 analysis/aggregation/estimate.py --profile v2 v2q --batch 256 --multiproof --inverse-rate 256 --disagreement 0.90
 ```
 
 To remeasure in the project’s development shell, build the study commit in two fresh directories. Apply the optional counter patch **only to a second clean worktree**. The new targets and script must be present in both trees. The archive used the same CMake arguments plus Homebrew LLVM/OpenSSL on macOS.
@@ -77,4 +81,4 @@ python3 analysis/aggregation/collect.py --build build --trace-build ../gh-counte
 
 The collector uses `GH_THREADS=single` and sets `GH_ROUND_TARGET=246` or `502` (half bits) for the V2 profiles. The published-format runs use their defaults. Input SHA-256s identify the payment draft (`87ea723fc7ff279e732a4e6834df7caff2e3331de7ce727df4770a1c1fe4a684`) and the repository’s October V1 PDF (`b831ba7e082061a9c91111919be30f50f254716710e5d6793188cb0f1a4ac9e3`). The latter’s abstract matches the public listing. The byte identity of the hosted V1 PDF has not been verified. [Public listing](https://eprint.iacr.org/2026/2615)
 
-The two native projection tests and three model tests pass. On this macOS checkout, `scripts/test_scripts.sh` under Python 3.13 with `TMPDIR=/private/tmp` reports ten failures or errors in the existing evaluation-parameter tests and one in the generated-program inventory. Each also reproduces using the corresponding files from `main` at `3ad527c1`.
+The two native projection tests and four model tests pass. On this macOS checkout, `scripts/test_scripts.sh` under Python 3.13 with `TMPDIR=/private/tmp` reports ten failures or errors in the existing evaluation-parameter tests and one in the generated-program inventory. Each also reproduces using the corresponding files from `main` at `3ad527c1`.

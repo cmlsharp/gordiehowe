@@ -42,20 +42,33 @@ class Wire:
     stages: int = 0
 
 
-def folding_wire(cells, width, digest, queries):
-    """One unmasked stream, 16 rows per code switch, inverse rate at least 8."""
+def multiproof_siblings(n, q):
+    """Expected sibling digests for q uniform distinct leaves of a full binary tree."""
+    total = math.comb(n, q)
+    siblings = 0
+    width = 1
+    while width < n:
+        # An empty subtree contributes its root exactly when its sibling is hit.
+        siblings += (n // width) * (math.comb(n - width, q) - math.comb(n - 2 * width, q))
+        width *= 2
+    return ceildiv(siblings, total)  # Round the expected count up once per tree.
+
+
+def folding_wire(cells, width, digest, queries, inverse_rate=8, multiproof=False):
+    """One unmasked stream with 16 rows per code switch."""
     wire = Wire()
     while cells > 64:
         k = ceildiv(cells, 16)
-        height = (8 * k - 1).bit_length()
+        height = (inverse_rate * k - 1).bit_length()
         n = 1 << height
         opened = min(n, queries)
-        # Charge separate authentication paths and full fields on the wire.
+        siblings = multiproof_siblings(n, opened) if multiproof else opened * height
+        # Charge full fields on the wire and the chosen path representation.
         # Budget two OOD answers per row and 4 degree-two sumcheck rounds.
         wire.size += digest + (2 * 16 + 4 * 3) * width
-        wire.size += opened * (16 * width + height * digest)
+        wire.size += opened * 16 * width + siblings * digest
         wire.encoded += n * 16 * width
-        wire.nodes += opened * height
+        wire.nodes += (siblings + opened - 1) if multiproof else opened * height
         wire.leaves += opened
         wire.stages += 1
         cells = k
@@ -81,7 +94,8 @@ def path_hash_seconds(profile, leaves, nodes):
     return median(samples)
 
 
-def estimate(timings, trace, batch, endpoint, sha384, wiring, extra, rs_cost=1):
+def estimate(timings, trace, batch, endpoint, sha384, wiring, extra, rs_cost=1,
+             *, inverse_rate=8, disagreement=0.4, multiproof=False):
     profile = trace["profile"]
     wide = profile in ("wide", "v2q")
     width, digest = (32, 48) if wide else (16, 32)
@@ -111,8 +125,9 @@ def estimate(timings, trace, batch, endpoint, sha384, wiring, extra, rs_cost=1):
     binary = math.ceil(3 * residual + io + h * sha["binary"] / 512 +
                        k * keccak["binary"] / 128 + auth["binary"])
     odd = auth["odd"]
-    queries = math.ceil(((251 if wide else 123) + 8) / -math.log2(0.60))
-    streams = [folding_wire(batch * size, width, digest, queries) for size in (binary, odd)]
+    queries = math.ceil(((251 if wide else 123) + 8) / -math.log2(1 - disagreement))
+    streams = [folding_wire(batch * size, width, digest, queries, inverse_rate, multiproof)
+               for size in (binary, odd)]
     # Illustrative allowance for all front-end claims, independent of PCS paths.
     allowance = (128 if wide else 64) * 1024
     byte_count = sum(s.size for s in streams) + allowance
@@ -143,26 +158,33 @@ def main():
     parser.add_argument("--sha384", type=float, default=2.5, help="cost in SHA-256 block equivalents")
     parser.add_argument("--wiring", type=float, default=1.25, help="multiplier on proof kernels")
     parser.add_argument("--signed-extra-bytes", type=int, default=0, help="additional ML-DSA message bytes")
-    parser.add_argument("--time-paths", action="store_true", help="time the independent path hash counts")
+    parser.add_argument("--time-paths", action="store_true", help="time the modeled Merkle hash counts")
+    parser.add_argument("--multiproof", action="store_true", help="share siblings within each outer tree")
+    parser.add_argument("--inverse-rate", type=int, default=8, help="minimum encoded length / message length")
+    parser.add_argument("--disagreement", type=float, default=0.4, help="assumed bad-column fraction for the size scenario")
     parser.add_argument("--data", type=Path, default=HERE, help="directory with timings.csv and traces.csv")
     args = parser.parse_args()
     if (min(args.batch) < 1 or min(args.endpoint, args.sha384, args.wiring) <= 0
-            or args.rs_cost < 0 or args.signed_extra_bytes < 0):
-        parser.error("expected positive sizes and costs, and nonnegative extra message bytes")
+            or args.rs_cost < 0 or args.signed_extra_bytes < 0
+            or args.inverse_rate < 2 or not 0 < args.disagreement < 1):
+        parser.error("expected positive sizes and costs, nonnegative RS cost and extra bytes, "
+                     "an inverse rate of at least 2, and disagreement strictly between 0 and 1")
     timings, traces = read_csv("timings.csv", args.data), read_csv("traces.csv", args.data)
     print("profile batch literal_s/tx special_s/tx special_core_s flat_col_MiB "
-          "compact_MiB path_nodes leaves stages encoded_GiB traffic_s input_MiB" +
+          "compact_MiB path_nodes leaves stages encoded_GiB traffic_s input_MiB queries with_commit_s/tx" +
           (" path_hash_ms" if args.time_paths else ""))
     for profile in args.profile:
         trace = next(r for r in traces if r["profile"] == profile and int(r["seed"]) == args.seed)
         for n in args.batch:
             e = estimate(timings, trace, n, args.endpoint, args.sha384, args.wiring,
-                         args.signed_extra_bytes, args.rs_cost)
+                         args.signed_extra_bytes, args.rs_cost, inverse_rate=args.inverse_rate,
+                         disagreement=args.disagreement, multiproof=args.multiproof)
             print(profile, n, f"{e['literal_s']:.3f}", f"{e['specialized_s']:.3f}",
                   f"{n * e['specialized_s']:.1f}", f"{e['flat_columns']/2**20:.2f}",
                   f"{e['proposal_bytes']/2**20:.2f}", e["nodes"], e["leaves"], e["stages"],
                   f"{e['encoded_bytes']/2**30:.2f}", f"{e['traffic_s']:.1f}",
-                  f"{e['input_bytes']/2**20:.2f}",
+                  f"{e['input_bytes']/2**20:.2f}", e["queries"],
+                  f"{e['specialized_s'] + e['traffic_s'] / n:.2f}",
                   *([f"{1000 * path_hash_seconds(profile, e['leaves'], e['nodes']):.2f}"]
                     if args.time_paths else []))
 
