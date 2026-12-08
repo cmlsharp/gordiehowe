@@ -10,17 +10,26 @@
 
 namespace proofs::gordiehowe::examples::signed_payment_bench {
 
+PaymentMode payment_mode(const bench::Flags &flags) {
+  const bool sha3 = flags.on("sha3-payment"), raw = flags.on("compress-parents");
+  const bool batched = flags.on("batch-sha256-paths");
+  if ((sha3 && (batched || raw)) || (batched && raw))
+    throw bench::UsageError("choose one of SHA3, batched SHA-256, or single-compression parents");
+  if (raw) return PaymentMode::kCompressionPaths;
+  if (batched) return PaymentMode::kBatchedSHA256Paths;
+  if (flags.on("path-payment"))
+    return sha3 ? PaymentMode::kSHA3Paths : PaymentMode::kSHA256Paths;
+  return sha3 ? PaymentMode::kSHA3 : PaymentMode::kSHA256;
+}
+
 template <class P> bool payment_bench(const bench::Flags &flags) {
   using Sys = typename emu::Env<P>::Sys;
   emu::Env<P> env;
-  const bool sha3_payment = flags.on("sha3-payment");
-  const bool batched_paths = flags.on("batch-sha256-paths");
-  const bool path_payment = flags.on("path-payment") || batched_paths;
-  if (batched_paths && sha3_payment) throw bench::UsageError("batched SHA-256 paths use SHA-256");
-  const char *name = payment_name(sha3_payment, path_payment, batched_paths);
-  const auto fixture = make_payment(0, sha3_payment, path_payment);
+  const auto mode = payment_mode(flags);
+  const char *name = payment_name(mode);
+  const auto fixture = make_payment(0, mode);
   const auto &[st, w, seed, ex] = fixture;
-  const auto rel = compile_payment<P>(env, fixture, sha3_payment, path_payment, batched_paths);
+  const auto rel = compile_payment<P>(env, fixture, mode);
   const auto &typed = rel.template typed<Sys>();
   const auto statement = typed.statement(st);
   if (flags.on("check-binding")) {
@@ -112,6 +121,7 @@ int main(int argc, char **argv) {
         [](proofs::bench::Flags &f) {
           ex::bench_hook::add_bench_flags(f);
           f.toggle("sha3-payment", "hash the payment preimage with SHA3-256")
+              .toggle("compress-parents", "use one unpadded SHA-256 compression per parent")
               .toggle("batch-sha256-paths", "batch all SHA-256 parent checks of the two paths")
               .toggle("path-payment", "hash two depth-32 Merkle paths into the signed ID")
               .toggle("check-binding",

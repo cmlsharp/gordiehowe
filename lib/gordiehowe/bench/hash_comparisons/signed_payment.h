@@ -18,6 +18,18 @@ using S = mldsa::MLDSA44;
 namespace kc = lib::keccak;
 namespace emu = mldsa::emulated;
 
+enum class PaymentMode {
+  kSHA256, kSHA3, kSHA256Paths, kSHA3Paths, kBatchedSHA256Paths, kCompressionPaths
+};
+
+inline bool uses_sha3(PaymentMode mode) {
+  return mode == PaymentMode::kSHA3 || mode == PaymentMode::kSHA3Paths;
+}
+
+inline bool uses_paths(PaymentMode mode) {
+  return mode != PaymentMode::kSHA256 && mode != PaymentMode::kSHA3;
+}
+
 template <template <class> class F> struct PaymentStatement {
   F<std::array<uint8_t, S::kPkBytes>> pk;
   F<std::array<uint8_t, 32>> id;
@@ -33,7 +45,7 @@ template <template <class> class F> struct PaymentWitness {
 template <class P>
 void signed_payment(typename emu::Env<P>::Sys &cs, emu::Env<P> &env,
                     PaymentStatement<In> st, PaymentWitness<In> w,
-                    bool sha3_payment, bool path_payment, bool batched_paths) {
+                    PaymentMode mode) {
   using F = typename P::HashField;
   auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory(),
                                         P::kFormat.lattice_emulated.odd),
@@ -45,9 +57,13 @@ void signed_payment(typename emu::Env<P>::Sys &cs, emu::Env<P> &env,
   const auto pk_bits = st.pk.bits(H).flat();
   const auto payload = H.priv(w.payload).flat();
   const auto payment_id = [&] {
-    if (batched_paths) return payment_paths::batched_sha256_id<F>(cs, H, pk_bits, payload);
-    if (path_payment) return payment_paths::payment_id<F>(cs, H, pk_bits, payload, sha3_payment);
-    return payment_paths::hash(cs, H, "payment", kc::sponge_input(pk_bits, payload), sha3_payment);
+    if (mode == PaymentMode::kBatchedSHA256Paths)
+      return payment_paths::batched_sha256_id<F>(cs, H, pk_bits, payload);
+    if (uses_paths(mode))
+      return payment_paths::payment_id<F>(cs, H, pk_bits, payload, uses_sha3(mode),
+                                          mode == PaymentMode::kCompressionPaths);
+    return payment_paths::hash(cs, H, "payment", kc::sponge_input(pk_bits, payload),
+                               uses_sha3(mode));
   }();
   assert_equal(payment_id, id, "payment.id");
 
@@ -74,14 +90,19 @@ struct PaymentFixture {
   ml_dsa::MlDsa44SignatureExample example;
 };
 
-inline const char *payment_name(bool sha3_payment, bool path_payment = false,
-                                bool batched_paths = false) {
-  if (batched_paths) return "signed-payment-paths-batched-sha256";
-  if (path_payment) return sha3_payment ? "signed-payment-paths-sha3" : "signed-payment-paths-sha256";
-  return sha3_payment ? "aggregation-signed-payment-sha3" : "aggregation-signed-payment";
+inline const char *payment_name(PaymentMode mode) {
+  switch (mode) {
+    case PaymentMode::kSHA256: return "aggregation-signed-payment";
+    case PaymentMode::kSHA3: return "aggregation-signed-payment-sha3";
+    case PaymentMode::kSHA256Paths: return "signed-payment-paths-sha256";
+    case PaymentMode::kSHA3Paths: return "signed-payment-paths-sha3";
+    case PaymentMode::kBatchedSHA256Paths: return "signed-payment-paths-batched-sha256";
+    case PaymentMode::kCompressionPaths: return "signed-payment-paths-sha256-compression";
+  }
+  fail("unknown payment mode");
 }
 
-inline PaymentFixture make_payment(uint32_t lane, bool sha3_payment, bool path_payment = false) {
+inline PaymentFixture make_payment(uint32_t lane, PaymentMode mode = PaymentMode::kSHA256) {
   PaymentFixture data;
   auto &[st, w, seed, ex] = data;
   std::iota(seed.begin(), seed.end(), 0);
@@ -90,12 +111,12 @@ inline PaymentFixture make_payment(uint32_t lane, bool sha3_payment, bool path_p
   const auto key = mldsa::support::mldsa_key<S>(seed);
   ex.pkey = mldsa::support::mldsa_public<S>(key);
   auto preimage = sha256_compare::workload(150);
-  if (path_payment) preimage.resize(S::kPkBytes + payment_paths::kPayload);
+  if (uses_paths(mode)) preimage.resize(S::kPkBytes + payment_paths::kPayload);
   std::copy(ex.pkey.begin(), ex.pkey.end(), preimage.begin());
-  ex.msg = path_payment
+  ex.msg = uses_paths(mode)
       ? payment_paths::reference(ex.pkey, std::span(preimage).subspan(S::kPkBytes),
-                                 sha3_payment)
-      : payment_paths::digest(preimage, sha3_payment);
+                                 uses_sha3(mode), mode == PaymentMode::kCompressionPaths)
+      : payment_paths::digest(preimage, uses_sha3(mode));
   ex.sig = mldsa::support::mldsa_sign<S>(key, ex.msg, ex.ctx);
   const mldsa::support::Existing<S> decoded(ex);
   check(decoded.ok, "signed payment: reference verification failed");
@@ -109,14 +130,13 @@ inline PaymentFixture make_payment(uint32_t lane, bool sha3_payment, bool path_p
 
 template <class P>
 auto compile_payment(emu::Env<P> &env, const PaymentFixture &example,
-                     bool sha3_payment, bool path_payment = false,
-                     bool batched_paths = false) {
+                     PaymentMode mode = PaymentMode::kSHA256) {
   using Sys = typename emu::Env<P>::Sys;
-  const char *name = payment_name(sha3_payment, path_payment, batched_paths);
+  const char *name = payment_name(mode);
   return compile<PaymentStatement, PaymentWitness>(
       mac_profile<P>(name, P::kFormat.lattice_exponent_link),
       [&](Sys &cs, PaymentStatement<In> statement, PaymentWitness<In> witness) {
-        signed_payment<P>(cs, env, statement, witness, sha3_payment, path_payment, batched_paths);
+        signed_payment<P>(cs, env, statement, witness, mode);
       },
       name, example.statement, example.witness);
 }

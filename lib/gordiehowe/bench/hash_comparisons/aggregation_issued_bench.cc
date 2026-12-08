@@ -48,14 +48,14 @@ int measure_issued(const bench::Flags &flags) {
       b > SIZE_MAX / (1024 * d) || !flags.num("reps"))
     throw bench::UsageError("positive lanes and repetitions, path depth in [2,63]");
   emu::Env<P> wallet_env;
-  const auto rel = compile_payment<P>(wallet_env, make_payment(0, false), false);
+  const auto rel = compile_payment<P>(wallet_env, make_payment(0));
   const auto &wallet = rel.typed<WalletSystem>();
   SecureRandomEngine rng;
   size_t input_bytes = 0;
   std::vector<Bytes> issued;
   std::vector<PaymentStatement<Value>> statements;
   for (uint64_t lane = 0; lane < b; ++lane) {
-    const auto fixture = make_payment(static_cast<uint32_t>(lane), false);
+    const auto fixture = make_payment(static_cast<uint32_t>(lane));
     statements.push_back(fixture.statement);
     auto prepared = wallet.compiled().prepare(wallet.statement(fixture.statement));
     issued.push_back(prepared.prove(wallet.witness(fixture.witness), rng));

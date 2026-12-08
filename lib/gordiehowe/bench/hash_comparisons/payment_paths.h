@@ -31,8 +31,22 @@ inline std::vector<uint8_t> digest(std::span<const uint8_t> data, bool sha3) {
   return out;
 }
 
+// One SHA-256 compression from the standard IV on exactly 64 bytes. The
+// result is the big-endian chaining state. This parent has no prefix or pad.
+inline std::vector<uint8_t> compress_parent(std::span<const uint8_t, 64> block) {
+  uint32_t words[16]{};
+  for (size_t i = 0; i < 64; ++i) words[i / 4] = (words[i / 4] << 8) | block[i];
+  FlatSHA256Witness::BlockWitness out;
+  FlatSHA256Witness::transform_and_witness_block(words, lib::sha256::sha256_internal::kIV,
+                                                  out.outw, out.oute, out.outa, out.h1);
+  std::vector<uint8_t> state(32);
+  for (size_t i = 0; i < 32; ++i)
+    state[i] = static_cast<uint8_t>(out.h1[i / 4] >> (24 - 8 * (i % 4)));
+  return state;
+}
+
 inline std::vector<uint8_t> path_roots(std::span<const uint8_t> payload,
-                                      bool sha3,
+                                      bool sha3, bool raw_parent,
                                       std::vector<uint8_t> *nodes = nullptr) {
   check(payload.size() == kPayload, "payment paths: payload length");
   std::vector<uint8_t> roots;
@@ -45,7 +59,8 @@ inline std::vector<uint8_t> path_roots(std::span<const uint8_t> payload,
       std::array<uint8_t, 1 + 2 * kDigest> node{0x02};
       std::copy(current.begin(), current.end(), node.begin() + 1 + (right ? kDigest : 0));
       std::copy(sibling.begin(), sibling.end(), node.begin() + 1 + (right ? 0 : kDigest));
-      current = digest(node, sha3);
+      current = raw_parent ? compress_parent(std::span(node).subspan<1>())
+                           : digest(node, sha3);
       if (nodes) nodes->insert(nodes->end(), current.begin(), current.end());
     }
     roots.insert(roots.end(), current.begin(), current.end());
@@ -54,10 +69,11 @@ inline std::vector<uint8_t> path_roots(std::span<const uint8_t> payload,
 }
 
 inline std::vector<uint8_t> reference(std::span<const uint8_t> key,
-                                      std::span<const uint8_t> payload, bool sha3) {
+                                      std::span<const uint8_t> payload, bool sha3,
+                                      bool raw_parent) {
   std::vector<uint8_t> final{0x01};
   final.insert(final.end(), key.begin(), key.end());
-  const auto roots = path_roots(payload, sha3);
+  const auto roots = path_roots(payload, sha3, raw_parent);
   final.insert(final.end(), roots.begin(), roots.end());
   return digest(final, sha3);
 }
@@ -85,7 +101,7 @@ Ref<F, Bit, Committed> batched_sha256_id(const Scope &scope, Domain<F> &h,
       depends_on(payload), [field](const std::vector<Elt> &bits) {
         std::vector<uint8_t> outputs;
         const auto bytes = sha::message_bytes(*field, bits);
-        path_roots(bytes, false, &outputs);
+        path_roots(bytes, false, false, &outputs);
         std::vector<Elt> result;
         result.reserve(outputs.size() * 8);
         for (uint8_t byte : outputs)
@@ -111,7 +127,7 @@ Ref<F, Bit, Committed> batched_sha256_id(const Scope &scope, Domain<F> &h,
 
 template <class F>
 Ref<F, Bit, Committed> payment_id(const Scope &scope, Domain<F> &h,
-    const Expr<F, Bit> &key, const Expr<F, Bit> &payload, bool sha3) {
+    const Expr<F, Bit> &key, const Expr<F, Bit> &payload, bool sha3, bool raw_parent) {
   namespace kc = lib::keccak;
   std::vector<Expr<F, Bit>> roots;
   for (size_t path = 0; path < 2; ++path) {
@@ -121,10 +137,16 @@ Ref<F, Bit, Committed> payment_id(const Scope &scope, Domain<F> &h,
       const size_t off = from + 8 * (kDigest + 4 + kDigest * j);
       auto sibling = payload.slice(off, off + 256);
       auto swap = payload[from + 256 + j] & (current ^ sibling);
-      auto msg = kc::sponge_input(kc::constant_bytes({0x02}), current ^ swap,
-                                 sibling ^ swap);
-      current = hash(scope, h, "path" + std::to_string(path) + ".node" +
-                                std::to_string(j), msg, sha3);
+      const auto left = current ^ swap, right = sibling ^ swap;
+      const std::string name = "path" + std::to_string(path) + ".node" + std::to_string(j);
+      if (raw_parent) {
+        namespace si = lib::sha256::sha256_internal;
+        const auto state = si::chain(h, name, left.concat(right), si::unpadded(64));
+        current = state.last.reindex(si::digest_order(1, 0));
+      } else {
+        current = hash(scope, h, name,
+                       kc::sponge_input(kc::constant_bytes({0x02}), left, right), sha3);
+      }
     }
     roots.push_back(current);
   }

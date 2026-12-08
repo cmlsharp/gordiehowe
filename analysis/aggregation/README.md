@@ -8,7 +8,7 @@ At 256 private-nullifier updates per block, a model calibrated on one Apple M2 P
 
 ## Specification and implementation
 
-SHA3-256 gives smaller signed V2 ROM wallet proofs for both payment-hash workloads measured. The two-depth-32-path fixture drops from 127,390 to 121,964 bytes and from 211.19 to 95.22 ms of one-core proving time with the stock path gadgets. [Comparison and alternative SHA-256 layout](inner-signature.md#sha3-256-for-the-payment-id)
+SHA3-256 shrinks the original signed V2 ROM wallet from 126,828 to 121,804 bytes. For two depth-32 paths, the smallest proof uses one raw SHA-256 compression per parent (115,836 bytes). SHA3-256 gives 121,964 bytes and the fastest one-core prover (95.22 ms versus 133.34 ms for raw SHA-256). A tagged and padded SHA-256 parent gives 127,390 bytes. [Payment hash and node encodings](inner-signature.md#sha3-256-for-the-payment-id)
 
 The [issued-wallet prototype](issued-merkle-benchmark.md) verifies a block of 256 actual signed wallets and moves four Merkle nodes per wallet into a common GH proof. At V2 ROM parameters its full packet expands 32,419,360 bytes to 32,582,538 bytes. One core took 15.06 s to produce the packet and 13.38 s to verify it. The [Lean splicing theorem](../../formal/GordieHowe/ProofSystem/Folding/MerklePathCut.lean) covers the Merkle relation.
 
