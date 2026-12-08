@@ -29,8 +29,10 @@ def kernel(timings, profile, work, count):
     prove = median(sum(float(r[k]) for k in ("witness_ms", "commit_ms", "prove_ms")) for r in rows)
     return dict(prove=prove / 1000, verify=median(float(r["verify_ms"]) for r in rows) / 1000,
                 commit=median(float(r["commit_ms"]) for r in rows) / 1000,
-                binary=int(rows[0]["binary_cells"]), odd=int(rows[0]["odd_cells"]),
-                encoded=int(rows[0]["binary_encoded_bytes"]))
+                binary=int(rows[0]["binary_cells"] or 0), odd=int(rows[0]["odd_cells"] or 0),
+                encoded=int(rows[0]["binary_encoded_bytes"] or 0),
+                odd_encoded=int(rows[0].get("odd_encoded_bytes", 0)),
+                binary_queries=int(rows[0].get("binary_queries", 0)))
 
 
 @dataclass
@@ -95,13 +97,20 @@ def path_hash_seconds(profile, leaves, nodes):
 
 
 def estimate(timings, trace, batch, endpoint, sha384, wiring, extra, rs_cost=1,
-             *, inverse_rate=8, disagreement=0.4, multiproof=False):
+             *, inverse_rate=8, disagreement=0.4, multiproof=False, signature="outer",
+             odd_scalar_cost=1):
     profile = trace["profile"]
+    if signature not in ("outer", "inner", "both"):
+        raise ValueError("unknown signature placement")
+    signed = signature != "outer"
+    outer_auth = signature != "inner"
+    if extra and not outer_auth:
+        raise ValueError("the measured inner signature covers a fixed 32-byte ID")
     wide = profile in ("wide", "v2q")
     width, digest = (32, 48) if wide else (16, 32)
     v2 = profile in ("v2", "v2q")
     t = {k: int(v) for k, v in trace.items() if k not in ("profile", "digest")}
-    leaf = kernel(timings, profile, "sha", 150)
+    leaf = kernel(timings, profile, "signed" if signed else "sha", 150)
     sha = kernel(timings, profile, "sha", 512)
     keccak = kernel(timings, profile, "keccak", 128)
     field = kernel(timings, profile, "products", 131072)
@@ -115,16 +124,33 @@ def estimate(timings, trace, batch, endpoint, sha384, wiring, extra, rs_cost=1,
     # One full interpolation per call site for the batch. Leaving an
     # expensive-to-project site literal always remains a valid option.
     projected = min(literal, residual + endpoint * io + rs_cost * t["rs_ops"] / batch)
-    fixed = h * sha["prove"] / 512 + k * keccak["prove"] / 128 + auth["prove"]
+    fixed = h * sha["prove"] / 512 + k * keccak["prove"] / 128
+    if outer_auth:
+        fixed += auth["prove"]
 
-    def seconds(products):
-        return leaf["verify"] + wiring * (fixed + products * field["prove"] / 131072)
+    odd_literal = odd_projected = odd_cells = odd_unit = 0
+    if signed:
+        odd_field = kernel(timings, profile, "odd-products", 131072)
+        odd_unit = odd_field["prove"] / 131072
+        # Base-field twiddles and extension products occupy separate counters.
+        # The projected transform has full-width inputs, even at a base-only site.
+        base_residual = t["odd_base"] - t["odd_rs_base"]
+        odd_io = t["odd_rs_in"] + t["odd_rs_out"]
+        odd_non_rs = t["odd_ext"] + odd_scalar_cost * base_residual
+        odd_literal = odd_non_rs + rs_cost * odd_scalar_cost * t["odd_rs_base"]
+        odd_projected = min(odd_literal, odd_non_rs + endpoint * odd_io +
+                            rs_cost * odd_scalar_cost * t["odd_rs_full_base"] / batch)
+        odd_cells = 3 * (t["odd_ext"] + base_residual) + odd_io
+
+    def seconds(products, odd_products):
+        return leaf["verify"] + wiring * (fixed + products * field["prove"] / 131072 +
+                                           odd_products * odd_unit)
 
     # This layout materializes the projected relation at all batch sizes.
     # Inputs and outputs of the shared map already occur among the endpoints.
     binary = math.ceil(3 * residual + io + h * sha["binary"] / 512 +
-                       k * keccak["binary"] / 128 + auth["binary"])
-    odd = auth["odd"]
+                       k * keccak["binary"] / 128 + (auth["binary"] if outer_auth else 0))
+    odd = odd_cells + (auth["odd"] if outer_auth else 0)
     queries = math.ceil(((251 if wide else 123) + 8) / -math.log2(1 - disagreement))
     streams = [folding_wire(batch * size, width, digest, queries, inverse_rate, multiproof)
                for size in (binary, odd)]
@@ -134,17 +160,21 @@ def estimate(timings, trace, batch, endpoint, sha384, wiring, extra, rs_cost=1,
     encoded = sum(s.encoded for s in streams)
     # Effective bytes/s of a measured GH commitment, used for a traffic scenario.
     bandwidth = field["encoded"] / field["commit"]
+    odd_bandwidth = odd_field["odd_encoded"] / odd_field["commit"] if signed else bandwidth
+    traffic_s = streams[0].encoded / bandwidth + streams[1].encoded / odd_bandwidth
     # Binary, full-width arithmetic column payload at the 150-block rate and
     # query count. k is an optimistic maximum under the 16-bit domain cap.
     rate = 14 if v2 else 12
     k_max = 65535 // (rate + 1) if v2 else 65536 // (rate + 2)
-    payload = ceildiv(batch * (3 * residual + io), k_max - t["columns"])
-    payload *= t["columns"] * width
-    return dict(batch=batch, profile=profile, literal_s=seconds(literal), specialized_s=seconds(projected),
+    binary_queries = leaf["binary_queries"] if signed else t["columns"]
+    payload = ceildiv(batch * (3 * residual + io), k_max - binary_queries)
+    payload *= binary_queries * width
+    return dict(batch=batch, profile=profile, literal_s=seconds(literal, odd_literal),
+                specialized_s=seconds(projected, odd_projected), odd_products=odd_projected,
                 effective_products=projected, flat_columns=payload, proposal_bytes=byte_count,
                 nodes=sum(s.nodes for s in streams), leaves=sum(s.leaves for s in streams),
-                encoded_bytes=encoded, traffic_s=encoded / bandwidth, stages=sum(s.stages for s in streams),
-                input_bytes=batch * (t["proof_bytes"] + 2420), queries=queries,
+                encoded_bytes=encoded, traffic_s=traffic_s, stages=sum(s.stages for s in streams),
+                input_bytes=batch * (t["proof_bytes"] + (2420 if outer_auth else 0)), queries=queries,
                 binary_cells=binary, odd_cells=odd)
 
 
@@ -155,9 +185,14 @@ def main():
     parser.add_argument("--seed", choices=(41, 42, 43), type=int, default=41)
     parser.add_argument("--endpoint", type=float, default=1, help="product equivalents per RS endpoint")
     parser.add_argument("--rs-cost", type=float, default=1, help="product equivalents per literal RS field call")
+    parser.add_argument("--signature", choices=("outer", "inner", "both"), default="outer",
+                        help="where each account authorization is checked")
+    parser.add_argument("--odd-scalar-cost", type=float, default=1,
+                        help="odd extension-product equivalents per base-field multiply")
     parser.add_argument("--sha384", type=float, default=2.5, help="cost in SHA-256 block equivalents")
     parser.add_argument("--wiring", type=float, default=1.25, help="multiplier on proof kernels")
-    parser.add_argument("--signed-extra-bytes", type=int, default=0, help="additional ML-DSA message bytes")
+    parser.add_argument("--signed-extra-bytes", type=int, default=0,
+                        help="additional message bytes for an outer ML-DSA check")
     parser.add_argument("--time-paths", action="store_true", help="time the modeled Merkle hash counts")
     parser.add_argument("--multiproof", action="store_true", help="share siblings within each outer tree")
     parser.add_argument("--inverse-rate", type=int, default=8, help="minimum encoded length / message length")
@@ -165,11 +200,18 @@ def main():
     parser.add_argument("--data", type=Path, default=HERE, help="directory with timings.csv and traces.csv")
     args = parser.parse_args()
     if (min(args.batch) < 1 or min(args.endpoint, args.sha384, args.wiring) <= 0
-            or args.rs_cost < 0 or args.signed_extra_bytes < 0
+            or args.rs_cost < 0 or args.odd_scalar_cost < 0 or args.signed_extra_bytes < 0
             or args.inverse_rate < 2 or not 0 < args.disagreement < 1):
         parser.error("expected positive sizes and costs, nonnegative RS cost and extra bytes, "
                      "an inverse rate of at least 2, and disagreement strictly between 0 and 1")
-    timings, traces = read_csv("timings.csv", args.data), read_csv("traces.csv", args.data)
+    if args.signature == "inner" and args.signed_extra_bytes:
+        parser.error("the measured inner signature covers a fixed 32-byte ID")
+    timings = read_csv("timings.csv", args.data)
+    if args.signature == "outer":
+        traces = read_csv("traces.csv", args.data)
+    else:
+        timings += read_csv("signed-timings.csv", args.data)
+        traces = read_csv("signed-traces.csv", args.data)
     print("profile batch literal_s/tx special_s/tx special_core_s flat_col_MiB "
           "compact_MiB path_nodes leaves stages encoded_GiB traffic_s input_MiB queries with_commit_s/tx" +
           (" path_hash_ms" if args.time_paths else ""))
@@ -178,7 +220,8 @@ def main():
         for n in args.batch:
             e = estimate(timings, trace, n, args.endpoint, args.sha384, args.wiring,
                          args.signed_extra_bytes, args.rs_cost, inverse_rate=args.inverse_rate,
-                         disagreement=args.disagreement, multiproof=args.multiproof)
+                         disagreement=args.disagreement, multiproof=args.multiproof,
+                         signature=args.signature, odd_scalar_cost=args.odd_scalar_cost)
             print(profile, n, f"{e['literal_s']:.3f}", f"{e['specialized_s']:.3f}",
                   f"{n * e['specialized_s']:.1f}", f"{e['flat_columns']/2**20:.2f}",
                   f"{e['proposal_bytes']/2**20:.2f}", e["nodes"], e["leaves"], e["stages"],

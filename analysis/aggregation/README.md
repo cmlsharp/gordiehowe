@@ -2,6 +2,8 @@
 
 The [three-page report](gordiehowe-payment-aggregation.pdf) compares the public V1 draft with repository V2, distinguishes classical from quantum-oracle sizing, and prices smaller block proofs. It includes the measured size of one V2 input proof (58,724 bytes) and the 256-payment projection (14.93 MiB down to 1.45 MiB). [LaTeX source](gordiehowe-payment-aggregation.tex)
 
+Putting ML-DSA-44 verification inside each wallet proof gives a measured 126,828-byte classical V2 wallet proof. For 256 payments the modeled block proof is 1.96 MiB and costs 21.95 core-seconds per payment, or 21.99 with an additional published signature check in the aggregate. [Inner-signature measurements and estimates](inner-signature.md)
+
 At 256 private-nullifier updates per block, a model calibrated on one Apple M2 Pro core gives **about 4.0 core-seconds per payment for V1 and 2.78 for V2** to prove the specialized verifier relation. Literal verifier replay costs 8.17 and 2.95 respectively. Including a separately priced commitment pass for a compact proof gives planning figures of **5.05 and 3.89 core-seconds per payment**. The measured inputs are actual serialized GH proofs, verifier traces and proving kernels. The aggregate prover, its final verifier and its security reduction are designs. [Constructions for both versions](constructions.md) · [Measurements, equations and reproduction](measurements.md)
 
 ## Specification and implementation

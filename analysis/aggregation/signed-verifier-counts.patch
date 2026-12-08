@@ -1,0 +1,130 @@
+--- a/lib/bench/aggregation_counts.h
++++ b/lib/bench/aggregation_counts.h
+@@ -9,13 +9,36 @@
+   size_t mul128 = 0, mac128 = 0, mul256 = 0, mac256 = 0;
+   size_t columns = 0, nodes = 0, merkle_blocks = 0;
+   size_t rs_in = 0, rs_out = 0, rs_ops = 0, rs_calls = 0;
++  size_t odd_base = 0, odd_ext = 0;
++  size_t odd_rs_base = 0, odd_rs_full_base = 0, odd_rs_in = 0, odd_rs_out = 0;
+   size_t field_ops() const { return mul128 + mac128 + mul256 + mac256; }
+   void print() const {
+     std::printf("GH_AGG_TRACE sha256=%zu sha384=%zu points=%zu keccak=%zu "
+                 "mul128=%zu mac128=%zu mul256=%zu mac256=%zu columns=%zu "
+-                "nodes=%zu merkle_blocks=%zu rs_in=%zu rs_out=%zu rs_ops=%zu rs_calls=%zu\n", sha256, sha384, points, keccak,
+-                mul128, mac128, mul256, mac256, columns, nodes, merkle_blocks, rs_in, rs_out, rs_ops, rs_calls);
++                "nodes=%zu merkle_blocks=%zu rs_in=%zu rs_out=%zu rs_ops=%zu rs_calls=%zu "
++                "odd_base=%zu odd_ext=%zu odd_rs_base=%zu odd_rs_full_base=%zu "
++                "odd_rs_in=%zu odd_rs_out=%zu\n", sha256, sha384, points, keccak,
++                mul128, mac128, mul256, mac256, columns, nodes, merkle_blocks, rs_in, rs_out, rs_ops, rs_calls,
++                odd_base, odd_ext, odd_rs_base, odd_rs_full_base, odd_rs_in, odd_rs_out);
+   }
+ };
+ inline thread_local Counts *current = nullptr;
++// The projected inputs are full extension elements even if all original
++// inputs were base-field elements. The extension encoders run one identical
++// base-field transform per coordinate.
++struct OddTransform {
++  Counts *counts = current;
++  size_t before = counts ? counts->odd_base : 0;
++  size_t coordinates;
++  OddTransform(size_t n, size_t m, size_t full_work) : coordinates(full_work) {
++    if (counts) { counts->odd_rs_in += n; counts->odd_rs_out += m; }
++  }
++  ~OddTransform() {
++    if (counts) {
++      const size_t work = counts->odd_base - before;
++      counts->odd_rs_base += work;
++      counts->odd_rs_full_base += work * coordinates;
++    }
++  }
++};
+ }  // namespace proofs::aggregation_counts
+--- a/lib/algebra/fp_goldilocks.h
++++ b/lib/algebra/fp_goldilocks.h
+@@ -14,6 +14,8 @@
+
+ #ifndef PRIVACY_PROOFS_ZK_LIB_ALGEBRA_FP_GOLDILOCKS_H_
+ #define PRIVACY_PROOFS_ZK_LIB_ALGEBRA_FP_GOLDILOCKS_H_
++
++#include "bench/aggregation_counts.h"
+
+ #include <array>
+ #include <cstddef>
+@@ -133,7 +135,10 @@
+
+   void add(Elt& a, const Elt& y) const { a.n = addr(a.n, y.n); }
+   void sub(Elt& a, const Elt& y) const { a.n = subr(a.n, y.n); }
+-  void mul(Elt& a, const Elt& y) const { a.n = mulr(a.n, y.n); }
++  void mul(Elt& a, const Elt& y) const {
++    if (auto *t = aggregation_counts::current) ++t->odd_base;
++    a.n = mulr(a.n, y.n);
++  }
+   void neg(Elt& a) const { a.n = a.n == 0 ? 0 : kP - a.n; }
+   void invert(Elt& a) const { a = invertf(a); }
+   Elt addf(Elt a, const Elt& y) const {
+@@ -311,6 +316,7 @@
+     return Wide{lo, uint64_t(lo < p01)};
+   }
+   void mul(Elt& a, const Elt& y) const {
++    if (auto *t = aggregation_counts::current) ++t->odd_ext;
+     const uint64_t a0 = a.re.n, a1 = a.im.n, b0 = y.re.n, b1 = y.im.n;
+     const Wide re = re_wide(a0, a1, b0, b1);
+     const Wide im = im_wide(a0, a1, b0, b1);
+@@ -318,6 +324,7 @@
+     a.im.n = Fp64G::reduce192(im.lo, im.top);
+   }
+   void mul(Elt& a, const Scalar& y) const {
++    if (auto *t = aggregation_counts::current) ++t->odd_ext;
+     a.re.n = Fp64G::mulr(a.re.n, y.n);
+     a.im.n = Fp64G::mulr(a.im.n, y.n);
+   }
+@@ -379,6 +386,7 @@
+     return Elt{Scalar{re}, Scalar{im}};
+   }
+   void mac(Accum& a, const Elt& x, const Elt& y) const {
++    if (auto *t = aggregation_counts::current) ++t->odd_ext;
+     const uint64_t a0 = x.re.n, a1 = x.im.n, b0 = y.re.n, b1 = y.im.n;
+     wide_add(a.re, a.re_top, re_wide(a0, a1, b0, b1));
+     wide_add(a.im, a.im_top, im_wide(a0, a1, b0, b1));
+@@ -490,6 +498,7 @@
+    public:
+     Encoder(size_t n, size_t m, BasePtr rs) : n_(n), m_(m), rs_(std::move(rs)) {}
+     void interpolate(Fp64G2::Elt y[/*m*/], bool subfield_only = false) const {
++      aggregation_counts::OddTransform span(n_, m_, subfield_only ? 2 : 1);
+       std::vector<Fp64G::Elt> t(m_);
+       for (size_t i = 0; i < n_; ++i) t[i] = y[i].re;
+       rs_->interpolate(t.data());
+--- a/lib/algebra/fp_goldilocks4.h
++++ b/lib/algebra/fp_goldilocks4.h
+@@ -92,6 +92,7 @@
+     return Fp64G::reduce192(lo, top);
+   }
+   Elt mulf(const Elt &a, const Elt &b) const {
++    if (auto *t = aggregation_counts::current) ++t->odd_ext;
+     Elt r;
+     for (size_t k = 0; k < 4; ++k) {
+       Wide l{0, 0}, h{0, 0};
+@@ -104,6 +105,7 @@
+     return r;
+   }
+   Elt mulf(Elt a, Scalar b) const {
++    if (auto *t = aggregation_counts::current) ++t->odd_ext;
+     for (auto &x : a.e)
+       x.n = Fp64G::mulr(x.n, b.n);
+     return a;
+@@ -137,6 +139,7 @@
+     a.hi[i] += a.lo[i] < old;
+   }
+   void mac(Accum &a, const Elt &x, const Elt &y) const {
++    if (auto *t = aggregation_counts::current) ++t->odd_ext;
+     for (size_t i = 0; i < 4; ++i)
+       for (size_t j = 0; j < 4; ++j)
+         wide_add(a, i + j, (unsigned __int128)x.e[i].n * y.e[j].n);
+@@ -245,6 +248,7 @@
+     Encoder(size_t n, size_t m, BasePtr rs)
+         : n_(n), m_(m), rs_(std::move(rs)) {}
+     void interpolate(Fp64G4::Elt *y, bool subfield_only = false) const {
++      aggregation_counts::OddTransform span(n_, m_, subfield_only ? 4 : 1);
+       std::vector<Fp64G::Elt> t(m_);
+       for (size_t k = 0; k < (subfield_only ? 1 : 4); ++k) {
+         for (size_t i = 0; i < n_; ++i)

@@ -57,6 +57,30 @@ class AggregationStudyTest(unittest.TestCase):
         optimized = price(256, 0.2)
         self.assertEqual(optimized["literal_s"], optimized["specialized_s"])
 
+    def test_signed_payment_prices_each_authorization_once(self):
+        timings = estimate.read_csv("timings.csv") + estimate.read_csv("signed-timings.csv")
+        for trace in estimate.read_csv("signed-traces.csv"):
+            if trace["seed"] != "41":
+                continue
+            profile = trace["profile"]
+            with self.subTest(profile=profile):
+                def cost(n, placement):
+                    return estimate.estimate(timings, trace, n, 1, 2.5, 1.25, 0,
+                                             signature=placement)
+
+                one = cost(1, "inner")
+                self.assertEqual(one["literal_s"], one["specialized_s"])
+                inner, both = cost(256, "inner"), cost(256, "both")
+                self.assertGreater(inner["odd_products"], 0)
+                self.assertEqual(inner["input_bytes"], 256 * int(trace["proof_bytes"]))
+                self.assertEqual(both["input_bytes"] - inner["input_bytes"], 256 * 2420)
+                auth = estimate.kernel(timings, profile, "auth", 1)
+                self.assertAlmostEqual(both["specialized_s"] - inner["specialized_s"],
+                                       1.25 * auth["prove"])
+                self.assertEqual(both["odd_cells"] - inner["odd_cells"], auth["odd"])
+                with self.assertRaises(ValueError):
+                    estimate.estimate(timings, trace, 256, 1, 2.5, 1.25, 136, signature="inner")
+
 
 if __name__ == "__main__":
     unittest.main()
