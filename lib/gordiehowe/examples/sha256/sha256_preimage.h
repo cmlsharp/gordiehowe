@@ -48,13 +48,13 @@ template <class F>
 Relation<F> sha256_preimage(const Scope &s, Domain<F> &H, size_t bytes,
                             lib::sha256::Sha256Mode mode) {
   Relation<F> r;
-  r.witness.message = H.priv(Bit{}, "msg", 8 * bytes);
-  r.statement.digest = H.pub(Bit{}, "digest", 256);
+  r.witness.message = s[H].priv(Bit{}, "msg", 8 * bytes);
+  r.statement.digest = s[H].pub(Bit{}, "digest", 256);
   r.hash = lib::sha256::sha256(s, H, "sha", r.witness.message, mode);
   if (mode == lib::sha256::Sha256Mode::kBatched) {
-    assert_equal(r.hash, r.statement.digest, "digest");
+    assert_equal(r.hash, r.statement.digest, s.name("digest"));
   } else {
-    assert_equal(r.hash, r.statement.digest, "digest")
+    assert_equal(r.hash, r.statement.digest, s.name("digest"))
         .pin(Placement::kCircuit);
   }
   return r;

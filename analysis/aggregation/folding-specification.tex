@@ -1,0 +1,259 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage[letterpaper,left=.92in,right=.92in,top=.78in,bottom=.80in]{geometry}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\eq}{\operatorname{eq}}
+\newcommand{\Enc}{\operatorname{Enc}}
+\newcommand{\GH}{\mathsf{GH}}
+\newcommand{\Com}{\mathsf{Com}}
+\newcommand{\bin}{\{0,1\}}
+\newcommand{\link}[2]{\href{#1}{#2}}
+\title{Finite folding and payment-proof aggregation in GordieHowe}
+\author{Protocol specification, revision 1}
+\date{7 December 2026}
+\begin{document}
+\maketitle
+\section{Interfaces and public input}
+Fix a realized program $\mathcal F$, its ordered fields, packing trees,
+phase schedule and parameter profile. Write $R_{\mathcal F}(x,w)$ for its
+relation. Write $V_v(\mathcal F,x,\pi)$ for the actual byte-level verifier of
+version $v$. Pin the proof format separately from the inner field and hash
+parameters. Use public V1 as in \link{https://eprint.iacr.org/2026/2615}{GH
+\S\S5--6} or repository V2 at \texttt{3ad527c1}. Fix the application, proof
+system version, network, transaction serialization, signature context and
+all code domains in the verification key. Public block data are available
+to the verifier. All statements below are finite. Reject an empty batch.
+
+\paragraph{Fresh folding.}
+Public input is an ordered $X=(x_0,\ldots,x_{B-1})$. Witnesses are the
+corresponding $W=(w_i)$. Accept precisely when every $R_{\mathcal F}(x_i,w_i)$
+holds for the extracted witnesses. To require independent identities, include
+their commitments in $x_i$ and check the openings. If every public statement
+is identical, repeating a valid witness satisfies the relation.
+\paragraph{Issued-proof aggregation.}
+Public input is the ordered active transaction bodies $T$, pins and epoch or
+anchor policy. The producer receives $(\pi_i,\sigma_i)$ as auxiliary inputs.
+Compute $(x_i,pk_i,M_i)$ deterministically from $T_i$ by the specified payment
+encoding. For every active $i$ require $V_v(\mathcal F,x_i,\pi_i)=1$, exact
+agreement between the key authenticated by $x_i$ and $pk_i$, and FIPS 204
+ML-DSA-44 verification of $\sigma_i$ on $M_i$ under that key and context.
+Bind exact proof or signature bytes if the block format commits to them.
+Without such commitments the statement asserts existence of accepted bytes.
+An outer proof can be public only if exposing its auxiliary data and verifier
+traces is allowed. Nullifier freshness, duplicate detection, admissible
+roots and state updates are checked separately by validators in this relation.
+
+\section{The batch relation and its GH reduction}
+Put $b=\lceil\log_2 B\rceil$, with $b=0$ for one lane. Derive the extra
+$2^b-B$ lanes deterministically. One option for the full program is to
+repeat the first active statement and witness in the padded slots and bind
+the public copies. Padded slots authorize no additional transactions.
+For an individual batch predicate, zero operands in all unused slots
+suffice since $Q_h(0)=0$. The two padding rules have different scopes.
+
+Use GH Definition D.1. A predicate over $K$ has operand count $n_{\rm op}$,
+polynomials $Q_0,\ldots,Q_{n_Q-1}$ of degree at most $D$, skip width $k$,
+$m$ Boolean row coordinates and $N\leq 2^m k$ active instances per lane.
+Index the joint table in lane-major order by
+\[
+ t=(j2^m+r)k+z,\qquad 0\leq j<2^b,\quad 0\leq r<2^m,\quad 0\leq z<k .
+\]
+At a live entry read the affine forms of instance $rk+z$ on the committed
+cells of lane $j$. Preserve their constant terms and the skip domain.
+Fill an unused operand entry with the zero form, including its constant.
+The combined predicate $\mathcal B^*$ has the same $Q_h,k,D$ and $m+b$
+coordinates. By evaluation on this finite grid,
+\[
+ R_{\rm batch}(\mathcal B^*)\quad\Longleftrightarrow\quad
+ \bigwedge_{j<B} R_{\rm batch}(\mathcal B_j).
+\]
+The equivalence also holds on a dense enumeration of the $BN$ live
+instances, followed by one zero suffix. That arrangement suits the native
+compiler. Only the padded rectangular layout gives a literal lane axis in
+the multilinear extension.
+
+\paragraph{Prove and verify.}
+Commit all phase-0 cells, masks, public copies and the ordered
+statement before any challenges that depend upon them. Run GH Protocol D.6
+on $\mathcal B^*$ with a scalar merging challenge $\varrho\in K$ and
+a row point $\xi\in K^{m+b}$. Set $Q=\sum_h\varrho^h Q_h$ and weight
+each row by $\eq(\xi,(r,j))$. First handle the skip coordinate $z$ on its
+$k$-point domain using GH's skip message and $\tau$. Bind the low row bits
+first, then the lane bits, with one fresh challenge $\nu_i$ per round.
+Run the terminal opening combination $\phi$ and Protocol D.7 when the
+inputs are packed bits. Apply ring switching and the normal final decider
+for every field. All other predicates, public copies, lookups, range and
+cross-field MAC checks of $\mathcal F$ still apply per lane. Compile their
+conjunction once. A one-shot native realization proves this enlarged
+program with the unmodified GH back end. It is a concrete finite-batch
+reference prover and verifier.
+
+\paragraph{Terminals by version.}
+V1 sends masked terminals, checks their polynomial by GH's product cells
+$P_S$ and retains the linear opening plus the pad-product constraints.
+In Lemma 5.8 the substitution $m\mapsto m+b$ adds $b(D+2)/|K|$ to the
+interactive sum of charges, holding other dimensions fixed. Allocate $bD$
+additional coefficient pads for this batch. For V2 degree two, use its
+selector-free recurrence and linear terminal. With terminal values $a$ and
+pads $p$, first send $d=E(a,p)-p_D$, then sample $s\in K^\times$, then
+send $a+sp$. Check $Q(a+sp)-s(d+p_D)-s^2p_{\rm top}$ against the running
+claim, using the version's merged top terms when applicable. The two-root
+bound is $2/(|K|-1)$ for this terminal. Use the product terminal for
+ineligible degrees. Preserve V2's early response $H$, later masked
+evaluation sumcheck, response $E$, column queries, fork/join and final
+seal in their original order.
+
+\paragraph{Merging two relaxed product claims.}
+For one constraint $ab-c=e$, set $\Delta a=a_1-a_0$ and
+$\Delta b=b_1-b_0$. Bind the parent cells, the two residuals, and
+$T=\Delta a\Delta b$ together with its multiplication constraint before
+drawing $t$. Form $a'=(1-t)a_0+ta_1$ and likewise $b',c'$. The new
+residual is $(1-t)e_0+te_1+t(t-1)T$. The decider checks the residual history
+back to zero-error leaves, the origin of $T$, and openings of the very same
+parent and child cells. The per-batch reduction above handles general
+$Q$ without a quadratic relaxation. For two openings, affine interpolation
+of two Merkle roots has no commitment interpretation.
+
+\section{Verifier traces and shared linear maps}
+Start from a fixed circuit for the byte-level issued-proof relation of
+Section 1. For each original verifier preserve its own transcript, rejection
+sampling, hash widths, ordered openings and gathered indices. Replay V1's
+accepted encoding with the application's own canonical block encoding.
+For V2 enforce its canonical decoding, forks, joins and final seal. In the
+authorization circuit check the actual signature decoding, all rejection
+conditions, the public key expansion and exact signed bytes, or check
+public preprocessing independently at the final verifier. Fix bounds and
+a sound fallback for any variable-length expansion. Bind all lengths,
+phase boundaries and type conversions. Literal replay in one ordinary GH
+proof is a reference implementation strategy for either inner version.
+
+For each public map identifier $s$ fix its field, shape, domains, basis and
+linear map $A_s:K^{d_s}\to K^{m_s}$. Each use supplies a committed input
+$X_{s,j}$ and output $Y_{s,j}$ joined by copy constraints to the actual
+verifier trace. For inputs selected later, store the full output or prove the
+gather from it. Partition by the entire map identifier. Pad unused lanes
+with $(0,0)$. Absorb the original statement and both endpoint commitments
+before drawing $u_s\gets K^b$. Define
+\[
+ w_j(u)=\prod_{h=0}^{b-1}
+ \begin{cases}u_h&j_h=1,\\1-u_h&j_h=0.\end{cases}
+ \qquad
+ \sum_j w_j(u_s)Y_{s,j}= A_s\!\left(\sum_jw_j(u_s)X_{s,j}\right).
+\]
+Use GH's normal late phase to enforce the two projections and the single
+map application, including the opening of every coordinate used above.
+Completeness follows by linearity. For an incorrect endpoint fix one
+coordinate with a nonzero residual on a Boolean lane. Its multilinear
+extension has degree at most $b$ and the conditional false-accept
+probability is at most $b/|K|$. For $B=1$ the check is exact. Sum the bound
+over sites and field groups. Performing the original SHA, transcript and
+signature checks is necessary to apply this calculation to a block.
+
+\section{Compact code-switch decider}
+The finite relations above also admit a different commitment back end.
+Instantiation here uses the constrained interleaved-code protocol and
+its decider from \link{https://github.com/anthropics/FlashProve/blob/main/paper/paper.pdf}{FlashProve,
+Constructions D.6--D.7}. Pin the evaluation domains, bases, query counts,
+row counts, OOD checks, exact constraint lists and mask dimensions in the
+verification key. A switch begins with interleaved $\Enc_{D_s}$ rows and a
+list of constraints on the message. The switch performs the following steps.
+\begin{enumerate}
+\item Answer and bind the prescribed out-of-domain evaluations, then batch
+the outstanding linear constraints and run the (masked, if private)
+row sumcheck to derive $\gamma$. Its endpoint defines the folded message
+$f'=\sum_a\eq(\gamma,a)f_a$.
+\item Split $f'$ into the next shape, encode its rows on $D_{s+1}$ and
+commit the child root. Bind the sumcheck endpoint, child shape and child
+root before sampling any parent column. Sample distinct columns by the
+specified public challenge sampler. Authenticate their full cells against
+the parent root using a canonical Merkle multiproof.
+\item Carry for each queried column $c$ the constraint that the evaluation
+on the child data equals $\sum_a\eq(\gamma,a)\Enc_{D_s}(f_a)[c]$. Use the
+parent's evaluation functional on the reassembled child message. Carry
+the OOD constraints, masks and the row-sumcheck endpoint. Equality at the
+same numerical column of two different domains is insufficient. Terminate
+with the explicit base protocol on the remaining message and all claims.
+\end{enumerate}
+For private witnesses retain the masks, independent pad budget and masked
+base case required by that protocol. For publicly revealable verifier
+traces use the unmasked case. Preserve independently authenticated bounds
+and equality of the bit representations shared by the two field groups.
+Use a code domain large enough for each outer stream. The larger domains
+in the cost study exceed GH's current 16-bit encoder. A literal, more
+expensive check for testing is to open the full child message, re-encode
+it on the parent domain and check every authenticated parent column.
+
+\paragraph{Security statements.}
+The ordinary enlarged GH program inherits its pinned backend's hypotheses
+once its compiler relation is justified. The shared-map argument is
+interactive for endpoints fixed before $u_s$. In the compact variant,
+per-stage proximity is conditional on constrained interleaved agreement,
+OOD soundness, binding and the child decider. For $q$ distinct queries a
+fixed set of $d$ disagreeing columns in length $n$ is missed with
+probability $\binom{n-d}{q}/\binom nq\leq(1-d/n)^q$. This does not prove
+that a bad switch has $d$ disagreements. For a ROM proof budget include
+all algebraic charges, proximity and extraction errors, Fiat--Shamir
+grinding and hash binding. QROM additionally needs a quantum-accessible
+Fiat--Shamir/extraction theorem for the actual transcript. The sizes in
+the accompanying payment report price parameter choices. A complete
+concrete compact-protocol security theorem and a ledger-specific
+payment circuit remain research obligations.
+
+\section{Checked components and executable formats}
+The finite lane constructor uses the native dense layout. The Lean theorem
+\texttt{laneBatch\_soundAt} specializes the existing masked reduction at
+either terminal. The projection theorem applies to committed verifier
+traces. An invalid block either fails a literal local
+check or has an incorrect site. With all other site points fixed, the latter
+passes with probability at most $b/|K|$. Checking at
+every lane point recovers the literal relation by evaluating at Boolean
+points. The local predicates in this statement stand for the pinned inner
+verifier and signature checks. Their complete arithmetization is a separate
+implementation obligation. For relaxed products, a wrong parent makes the
+folded discrepancy a nonzero polynomial of degree at most two even for an arbitrary fixed $T$.
+There are at most two accepting values of $t$.
+
+For the terminal switch, let two different degree-$<k$ polynomials be
+evaluated on $n$ distinct parent points. They agree on at most $k-1$.
+If at most $e$ received symbols differ from the parent polynomial, there are
+at most $\binom{k-1+e}{q}$ accepting $q$-subsets for the wrong child.
+For two arbitrary received rows, the GH correlated-line theorem also gives
+a proximity bound. Assume the code's unique-decoding radius, and suppose
+the two rows admit no joint degree-$<k$ explanation outside $e$ columns.
+For a uniform fold $t$ and a disclosed degree-$<k$ child chosen after $t$,
+the probability of passing $q$ distinct random columns is at most
+\[
+    \frac{n}{|K|}+
+    \frac{\binom{n-e-1}{q}}{\binom{n}{q}} .
+\]
+This bound is proved for the interactive two-row switch. For $n=2^{16}$
+and $|K|=2^{128}$ its first term alone is $2^{-112}$. The 16-row
+list-decoding scenarios in the payment report need a different analysis.
+The executable binary-field base case uses GH's systematic LCH14 evaluations
+at indices $0,\ldots,n-1$ on its 16-bit domain. At each column the leaf hash
+absorbs the GH leaf tag followed by all its full-width field elements in row
+order. Internal nodes use GH's ordered node tag and two child digests.
+
+The public terminal starts a GH transcript with label
+\texttt{GordieHowe/public-row-terminal/v1} and a fixed all-zero seed. It
+absorbs the block digest, a header of six little-endian 64-bit integers
+(stage, field bits, rows, $k$, $n$, $q$), and the externally pinned parent
+root as three typed byte strings. It draws the lane point, absorbs the
+explicit child as a typed field array and draws $q$ distinct parent columns
+with GH's sampler. The wire contains the $k$ child elements, one full
+column per query in draw order, and the canonical shared Merkle path.
+The verifier derives all lengths from its verification key, re-encodes
+the child on the parent domain, checks the folded values and authenticates
+every opening against the supplied root. A multi-stage compact proof also
+requires its private or public constraint transport and a larger encoder.
+
+In a native test with four independent 150-compression SHA-256 preimages,
+V1 produced one 229,968-byte proof in 147 ms and V2 one 106,726-byte proof
+in 156 ms on one M2 Pro core. The V2 compiler emitted one quadratic
+zerocheck covering 218,400 instances. These are joint witness proofs.
+Each original payment verifier still runs inside the issued-proof aggregate
+of Section~3. Its end-to-end size and latency are the projections in the
+accompanying report.
+\end{document}

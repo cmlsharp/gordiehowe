@@ -4,6 +4,20 @@ The [three-page report](gordiehowe-payment-aggregation.pdf) compares the public 
 
 At 256 private-nullifier updates per block, a model calibrated on one Apple M2 Pro core gives **about 4.0 core-seconds per payment for V1 and 2.78 for V2** to prove the specialized verifier relation. Literal verifier replay costs 8.17 and 2.95 respectively. Including a separately priced commitment pass for a compact proof gives planning figures of **5.05 and 3.89 core-seconds per payment**. The measured inputs are actual serialized GH proofs, verifier traces and proving kernels. The aggregate prover, its final verifier and its security reduction are designs. [Constructions for both versions](constructions.md) · [Measurements, equations and reproduction](measurements.md)
 
+## Specification and implementation
+
+The [protocol specification](folding-specification.pdf) defines the finite lane relation, V1 and V2 terminal reductions, issued-proof statement, shared verifier maps, and compact code-switch decider in the GH draft's notation. Six [Lean modules](../../formal/GordieHowe/ProofSystem/Folding/) prove the lane reduction, shared projection and verifier-trace bounds, the relaxed product identity, RS column checks, and a proximity bound for a two-row switch within the unique-decoding radius. [LaTeX source](folding-specification.tex)
+
+The [native folding components](../../lib/gordiehowe/folding/) include a finite witness prover front end, a shared-map circuit for committed inputs and outputs, a public reference verifier for typed RS endpoints, and a serialized terminal row opening. The terminal re-encodes a disclosed child on the parent domain and verifies a shared Merkle path. An [issued-proof test](../../lib/gordiehowe/tests/gordiehowe_issued_trace_test.cc) checks the RS endpoints from three independent native payment-proxy proofs under each version. The 256-payment construction still needs an arithmetization of the complete GH and ML-DSA verifier trace, recursive transport of its opening constraints, and a security analysis for the compact parameters.
+
+Four independent 150-compression SHA-256 preimages gave one **106,726-byte V2 proof** in **156.17 ms** to prove and **30.25 ms** to verify, on one M2 Pro thread. V1 gave **229,968 bytes**, **146.61 ms** and **40.71 ms**. These are warm medians for fresh witnesses. The V2 compiler merged 218,400 quadratic instances into a single zerocheck. [Raw timings](fresh-fold.csv)
+
+```sh
+cmake --build build --target gordiehowe_folding_test aggregation_projection_test aggregation_hash_bench -j 2
+ctest --test-dir build -R 'GordieHoweFolding|AggregationProjection' --output-on-failure
+GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_hash_bench bench --profile v2 --blocks 150 --lanes 4 --reps 5 --seed 41 --params
+```
+
 ## What the payment estimate covers
 
 The linked draft’s 150 SHA-256 compressions, 130 KiB proof and 70 ms wallet prover estimate describe a single private-nullifier update. Its block producer receives that proof plus a separate account authorization. The aggregate covers both. The producer can use the public mempool transcript to prove all verifier executions without learning account secrets. We price one homogeneous update per transaction, one ML-DSA-44 signature, public verification keys and a public 32-byte transaction ID signed under the ledger’s context. A real deployment must specify that encoding. §8 provides no fixed batch size. [Kukreti, Gupta, Kaptchuk and Miers, Fig. 2 and §8, December 6 draft](https://www.cs.umd.edu/~imiers/pdf/pq_zcash_zexe.pdf)

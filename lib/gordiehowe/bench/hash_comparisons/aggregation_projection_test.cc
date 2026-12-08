@@ -6,6 +6,7 @@
 #include "gf2k/gf2_128.h"
 #include "gf2k/gf2_256.h"
 #include "gf2k/lch14_reed_solomon.h"
+#include "gordiehowe/folding/public_interpolation.h"
 #include "gtest/gtest.h"
 
 namespace proofs {
@@ -46,6 +47,44 @@ void check_projection() {
 
 TEST(AggregationProjection, Binary128) { check_projection<GF2_128<>>(); }
 TEST(AggregationProjection, Binary256) { check_projection<GF2_256<>>(); }
+
+template <class F, class Hash>
+void check_public_site() {
+  using Elt = typename F::Elt;
+  using Lane = gordiehowe::folding::InterpolationEndpoints<F>;
+  constexpr size_t k = 7, n = 23;
+  F field;
+  BasicDigest<Hash> block{};
+  LCH14ReedSolomon<F> rs(k, n, field);
+  std::vector<std::vector<Elt>> inputs(3, std::vector<Elt>(k));
+  std::vector<std::vector<Elt>> outputs(3, std::vector<Elt>(n));
+  std::vector<Lane> lanes;
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    for (size_t j = 0; j < k; ++j)
+      outputs[i][j] = inputs[i][j] = field.of_scalar(1 + 17 * i + 3 * j);
+    rs.interpolate(outputs[i].data());
+    lanes.push_back({inputs[i], outputs[i]});
+  }
+  auto verify = [&](std::span<const Lane> batch) {
+    return gordiehowe::folding::verify_public_interpolation(field, block, 12, k, n, batch);
+  };
+  EXPECT_TRUE(verify(lanes));
+  EXPECT_TRUE(verify(std::span(lanes).first(1)));
+  EXPECT_FALSE(verify({}));
+  field.add(outputs[0][n-1], field.one());
+  field.add(outputs[1][n-1], field.one());  // A plain sum would cancel these.
+  EXPECT_FALSE(verify(lanes));
+  EXPECT_FALSE(verify(std::span(lanes).first(1)));
+  field.add(outputs[0][n-1], field.one());
+  field.add(outputs[1][n-1], field.one());
+  std::swap(lanes[0].output, lanes[2].output);
+  EXPECT_FALSE(verify(lanes));
+  lanes[0].input = std::span(inputs[0]).first(k-1);
+  EXPECT_FALSE(verify(lanes));
+}
+
+TEST(AggregationProjection, PublicSHA256) { check_public_site<GF2_128<>, SHA256>(); }
+TEST(AggregationProjection, PublicSHA384) { check_public_site<GF2_256<>, SHA384>(); }
 
 }  // namespace
 }  // namespace proofs

@@ -1073,6 +1073,12 @@ public import GordieHowe.ProofSystem.FieldProof.Part
 public import GordieHowe.ProofSystem.FieldProof.PartCodec
 public import GordieHowe.ProofSystem.FieldProof.OutsideReader
 public import GordieHowe.ProofSystem.FieldProof.UniformSim
+public import GordieHowe.ProofSystem.Folding.BinaryProximity
+public import GordieHowe.ProofSystem.Folding.CodeSwitch
+public import GordieHowe.ProofSystem.Folding.LaneBatch
+public import GordieHowe.ProofSystem.Folding.Projection
+public import GordieHowe.ProofSystem.Folding.RelaxedProduct
+public import GordieHowe.ProofSystem.Folding.VerifierTrace
 public import GordieHowe.ProofSystem.GKR.Certificate
 public import GordieHowe.ProofSystem.GKR.CertificateBridge
 public import GordieHowe.ProofSystem.GKR.CertificateComplete
