@@ -52,6 +52,20 @@ void merkle_leaf_begin(Hash &sha, const BasicMerkleNonce<Hash> &nonce,
   sha.Update(nonce.bytes, salt_len);
 }
 
+// A prepared wallet can replay everything except one Merkle authentication.
+// The caller must discharge this obligation against the recorded root.
+enum class MerklePathEncoding { kComplete, kOmitted };
+
+template <class Hash>
+struct PendingMerkleOpening {
+  explicit PendingMerkleOpening(MerklePathEncoding format) : encoding(format) {}
+  MerklePathEncoding encoding;
+  size_t path_offset = 0, sibling_count = 0, tree_size = 0;
+  BasicDigest<Hash> root{};
+  std::vector<size_t> positions;
+  std::vector<BasicDigest<Hash>> leaves, siblings;
+};
+
 template <class Hash = UpstreamHash>
 struct BasicMerkleProof {
   explicit BasicMerkleProof(size_t nreq) : nonce(nreq), path() {}
@@ -59,6 +73,7 @@ struct BasicMerkleProof {
   std::vector<BasicMerkleNonce<Hash>> nonce;  // [nreq]
   // variable size, but < nreq * mt_pathlen
   std::vector<BasicDigest<Hash>> path;
+  PendingMerkleOpening<Hash> *pending = nullptr;
 };
 
 inline size_t merkle_commitment_len(size_t n) { return merkle_tree_len(n); }
@@ -140,6 +155,15 @@ class BasicMerkleCommitmentVerifier {
       sha.DigestData(leaves[r].data);
     });
 
+    if (auto *pending = proof.pending) {
+      if (pending->tree_size || !n || !nreq) return false;
+      pending->tree_size = n;
+      pending->root = root;
+      pending->positions.assign(pos, pos + nreq);
+      pending->leaves = leaves;
+      if (pending->encoding == MerklePathEncoding::kOmitted) return true;
+      pending->siblings = proof.path;
+    }
     BasicMerkleTreeVerifier<Hash> mtv(n, root);
     return mtv.verify_compressed_proof(proof.path.data(), proof.path.size(),
                                        &leaves[0], pos, nreq);

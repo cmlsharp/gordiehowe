@@ -239,7 +239,8 @@ class DomainVerifierBase {
   virtual ~DomainVerifierBase() = default;
   // Reads the domain's section of the proof, the opened columns' runs as
   // CODING takes them (zk/zk_proof.h).
-  virtual bool read(ReadBuffer &rb, ColumnCoding coding) = 0;
+  virtual bool read(ReadBuffer &rb, ColumnCoding coding,
+                    PendingMerkleOpening<typename S::Hash> *pending = nullptr) = 0;
   virtual void recv(Transcript &t) = 0;
   // As DomainProverBase::ldt.
   virtual void ldt(Transcript &t) = 0;

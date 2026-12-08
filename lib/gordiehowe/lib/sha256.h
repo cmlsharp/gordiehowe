@@ -386,13 +386,16 @@ inline void host_block(uint32_t H[8], const uint8_t *block, HostTrace &T) {
     put(Family::kH, H[k]);
   }
 }
-// Every block of the padded message PADDED, from the IV.
-inline HostTrace host_trace(const std::vector<uint8_t> &padded) {
+// A nonzero period starts a new independent padded message at the IV.
+inline HostTrace host_trace(const std::vector<uint8_t> &padded,
+                            size_t restart_every = 0) {
   HostTrace T;
   uint32_t H[8];
-  for (size_t k = 0; k < 8; ++k) H[k] = kIV[k];
-  for (size_t j = 0; j < padded.size() / 64; ++j)
+  for (size_t j = 0; j < padded.size() / 64; ++j) {
+    if (j == 0 || (restart_every && j % restart_every == 0))
+      std::copy(std::begin(kIV), std::end(kIV), H);
     host_block(H, &padded[64 * j], T);
+  }
   return T;
 }
 
@@ -414,7 +417,7 @@ struct Families {
 };
 template <class F>
 Families<F> families(Domain<F> &H, const std::string &name,
-                     const Expr<F, Bit> &m) {
+                     const Expr<F, Bit> &m, size_t restart_every) {
   using Elt = typename F::Elt;
   const F *pf = &H.field();
   const size_t nb = m.dims().at(0);
@@ -434,16 +437,17 @@ Families<F> families(Domain<F> &H, const std::string &name,
     const size_t k = size_t(fi.f), per = fi.rows * fi.parts;
     const auto v = H.priv(
         Bit{}, name + "." + fi.name, shape, depends_on(m),
-        [pf, k, per, nb, j0, j1, all](const std::vector<Elt> &mv) {
+        [pf, k, per, nb, j0, j1, all, restart_every](const std::vector<Elt> &mv) {
           struct Memo {
             uint64_t run = 0;
             const void *at = nullptr;
-            size_t n = 0, nb = 0;
+            size_t n = 0, nb = 0, period = 0;
             HostTrace trace;
           };
           static thread_local Memo memo;
           if (witness_run == 0 || memo.run != witness_run ||
-              memo.at != mv.data() || memo.n != mv.size() || memo.nb != nb) {
+              memo.at != mv.data() || memo.n != mv.size() || memo.nb != nb ||
+              memo.period != restart_every) {
             // The blocks' bytes: word t of block j big-endian at 64 j + 4 t.
             // In chunks of words under a runner (util/parallel.h).
             std::vector<uint8_t> padded(64 * nb);
@@ -460,7 +464,8 @@ Families<F> families(Domain<F> &H, const std::string &name,
                       pd[4 * q + b] = uint8_t(w >> (24 - 8 * b));
                   }
                 });
-            memo.trace = host_trace(padded);
+            memo.trace = host_trace(padded, restart_every);
+            memo.period = restart_every;
             memo.run = witness_run;
             memo.at = mv.data();
             memo.n = mv.size();
@@ -537,10 +542,11 @@ Expr<F, Bit> every_block(const Expr<F, Bit> &x, size_t nb) {
 template <class F>
 Families<F> compress(Domain<F> &H, const std::string &name,
                                 const Expr<F, Bit> &m,
-                                const Expr<F, Bit> &K) {
+                                const Expr<F, Bit> &K,
+                                size_t restart_every = 0) {
   using lib::arith::assert_sum;
   const size_t nb = m.dims().at(0);
-  const Families<F> C = families(H, name, m);
+  const Families<F> C = families(H, name, m, restart_every);
   const Expr<F, Bit> iv =
       constant_words(H, std::vector<uint32_t>(std::begin(kIV), std::end(kIV)))
           .reshape({8, 1, 32});
@@ -550,8 +556,12 @@ Families<F> compress(Domain<F> &H, const std::string &name,
     for (size_t j = 0; j < nb; ++j)
       for (size_t b = 0; b < 32; ++b) by_word.push_back(32 * (8 * j + q) + b);
   const Expr<F, Bit> hw = C.h.reindex(by_word).reshape({8, nb, 32});
-  const Expr<F, Bit> hin =
-      nb == 1 ? iv : Expr<F, Bit>(iv.concat(hw.slice(0, nb - 1, 1), 1));
+  Expr<F, Bit> hin = nb == 1 ? iv : iv.concat(hw.slice(0, nb - 1, 1), 1);
+  if (restart_every && restart_every < nb) {
+    std::vector<size_t> previous(nb);
+    for (size_t j = 0; j < nb; ++j) previous[j] = j % restart_every ? j : 0;
+    hin = hin.reindex(previous, 1);
+  }
   std::vector<Expr<F, Bit>> W;
   for (size_t t = 0; t < 16; ++t) W.push_back(m.at(1, t));
   for (size_t t = 16; t < 64; ++t) {
@@ -615,6 +625,36 @@ Ref<F, Bit, Committed> batched_call(Domain<F> &H, const std::string &name,
   const auto C = chain(H, name, bits, padding(bits.size() / 8));
   return C.last.reindex(digest_order(1, 0)).named(name + ".out");
 }
+// Fixed-length independent messages, one row per message in byte/bit order.
+// All calls share the same vectorized compression constraints. Resetting the
+// IV at each message boundary matters on both the witness and constraint side.
+template <class F>
+Expr<F, Bit> independent_calls(Domain<F> &H, const std::string &name,
+                               const Expr<F, Bit> &messages) {
+  const auto dims = messages.dims();
+  check(dims.size() == 2 && dims[0] && dims[1] && dims[1] % 8 == 0,
+        "SHA-256: independent byte strings");
+  const size_t count = dims[0], bytes = dims[1] / 8;
+  const auto pad = padding(bytes);
+  const size_t period = pad.size() / 64;
+  std::vector<uint64_t> tail;
+  for (size_t i = bytes; i < pad.size(); ++i)
+    for (size_t bit = 0; bit < 8; ++bit)
+      tail.push_back((pad[i].constant >> bit) & 1);
+  const auto ends = H.constant(Bit{}, tail, Shape{1, tail.size()})
+                        .reindex(std::vector<size_t>(count, 0), 0);
+  const auto padded = messages.concat(ends, 1).flat();
+  const auto words = padded_words(H, padded, unpadded(count * pad.size()));
+  const auto K = constant_words(H, std::vector<uint32_t>(std::begin(kK), std::end(kK)));
+  const auto C = compress(H, name, words, K, period);
+  std::vector<size_t> output;
+  for (size_t i = 1; i <= count; ++i) {
+    const auto group = digest_order(count * period, i * period - 1);
+    output.insert(output.end(), group.begin(), group.end());
+  }
+  return C.h.reindex(output).reshape({count, 256});
+}
+
 // A GKR call NAME on message bits BITS: Bit advice of FlatSHA256Witness's
 // block witnesses (per block outw, oute, outa, h1, each word's bits low
 // first) and, per block, FlatSHA256Circuit::assert_transform_block's checks

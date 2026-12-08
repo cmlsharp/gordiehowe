@@ -641,15 +641,17 @@ public:
     // Merkle proofs of length < NREQ are not valid in the zk proof setting.
     if (sz < pr.nreq || sz >= kMaxNumDigests)
       return false; // avoid overflow
-    if (!buf.have(sz * Digest::kLength))
-      return false;
-
     // Sanity check, the proof should never be larger than this.
     // That value should always fit into memory, so this check aims to avoid
     // an exception by resize() if there is not enough memory to resize.
     if (sz > pr.nreq * pr.mc_pathlen)
       return false;
 
+    if (auto *pending = pr.merkle.pending) {
+      pending->sibling_count = sz;
+      if (pending->encoding == MerklePathEncoding::kOmitted) return true;
+    }
+    if (!buf.have(sz * Digest::kLength)) return false;
     pr.merkle.path.resize(sz);
     for (size_t i = 0; i < sz; ++i) {
       read_digest(buf, pr.merkle.path[i]);

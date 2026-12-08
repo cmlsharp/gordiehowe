@@ -28,3 +28,10 @@ target_link_libraries(aggregation_kernel_bench ml_dsa sha3)
 gordiehowe_add_test(aggregation_projection_test SETS gf128_sha256 gf256)
 gordiehowe_add_bench(aggregation_signed_bench SETS rom_emu qrom_emu)
 target_link_libraries(aggregation_signed_bench flatsha ml_dsa sha3 OpenSSL::Crypto)
+gordiehowe_add_bench(aggregation_issued_bench SETS rom_emu gf128_sha256)
+target_link_libraries(aggregation_issued_bench flatsha ml_dsa sha3 OpenSSL::Crypto)
+add_test(NAME GordieHoweIssuedBlock.BindsSignedWallets
+         COMMAND aggregation_issued_bench bench --profile v2 --lanes 2 --depth 4
+                                        --reps 1 --check-binding)
+set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets PROPERTIES
+                     ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")

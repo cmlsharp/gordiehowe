@@ -3327,7 +3327,7 @@
    "path": "lib/merkle/merkle_commitment.h",
    "class": "modified",
    "upstream_source": "lib/merkle/merkle_commitment.h",
-   "summary": "Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks"
+   "summary": "Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, typed Merkle obligations for issued-wallet replay"
   },
   {
    "path": "lib/merkle/merkle_tree.h",
@@ -3867,7 +3867,7 @@
    "path": "lib/zk/zk_proof.h",
    "class": "modified",
    "upstream_source": "lib/zk/zk_proof.h",
-   "summary": "hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report"
+   "summary": "hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report, bounded decoding of an issued-wallet residual"
   },
   {
    "path": "lib/zk/zk_prover.h",

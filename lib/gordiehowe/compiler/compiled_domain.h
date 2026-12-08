@@ -6668,7 +6668,9 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     if (cd.tree_plan().fe.single_hand && cd.tree_plan().gkr)
       zk_.use_single_hand();
   }
-  bool read(ReadBuffer &rb, ColumnCoding coding) override {
+  bool read(ReadBuffer &rb, ColumnCoding coding,
+            PendingMerkleOpening<typename S::Hash> *pending = nullptr) override {
+    zk_.com_proof.merkle.pending = pending;
     auto elt = [&](Elt &x) {
       if (!rb.have(F::kBytes)) return false;
       auto e = f_.of_bytes_field(rb.next(F::kBytes));

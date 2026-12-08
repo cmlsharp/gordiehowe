@@ -19,6 +19,7 @@ gordiehowe_add_test(gordiehowe_batch_test gordiehowe_batch_mac_test.cc
                     SETS gf128_sha256 gold4 gf128_3 qrom_emu gf256)
 target_link_libraries(gordiehowe_batch_test sha3)
 gordiehowe_add_test(gordiehowe_folding_test gordiehowe_issued_trace_test.cc
+                    gordiehowe_merkle_cut_test.cc
                     SETS gf128_sha256 gf256)
 target_link_libraries(gordiehowe_folding_test flatsha)
 # The lowerings (ranges, selection, equalities).

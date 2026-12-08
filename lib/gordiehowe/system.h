@@ -2698,6 +2698,26 @@ class BasicPrepared {
   bool verify(const std::vector<uint8_t> &proof,
               VerifyTimes *times = nullptr,
               bool multithreaded = default_multithreaded()) const {
+    return verify_impl(proof, times, multithreaded, 0, nullptr);
+  }
+
+  // Returns an outstanding Merkle obligation from this exact statement.
+  // In complete mode the ordinary authentication is checked as well.
+  std::optional<PendingMerkleOpening<Hash>> replay_for_merkle_aggregation(
+      const std::vector<uint8_t> &proof, size_t domain,
+      MerklePathEncoding encoding) const {
+    if (!cs_.seal_ || !cs_.canonical_columns_ || domain >= cs_.compiled_.size())
+      return std::nullopt;
+    PendingMerkleOpening<Hash> pending(encoding);
+    if (!verify_impl(proof, nullptr, false, domain, &pending) ||
+        !pending.tree_size) return std::nullopt;
+    return pending;
+  }
+
+ private:
+  bool verify_impl(const std::vector<uint8_t> &proof, VerifyTimes *times,
+                   bool multithreaded, size_t domain,
+                   PendingMerkleOpening<Hash> *pending) const {
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::time_point t0) {
       return std::chrono::duration<double, std::milli>(Clock::now() - t0)
@@ -2738,8 +2758,15 @@ class BasicPrepared {
     const ColumnCoding coding = cs_.canonical_columns_
                                     ? ColumnCoding::kCanonical
                                     : ColumnCoding::kPublished;
-    for (auto &d : vs)
-      if (!d->read(rb, coding)) return false;
+    for (size_t i = 0; i < vs.size(); ++i) {
+      auto *opening = i == domain ? pending : nullptr;
+      if (!vs[i]->read(rb, coding, opening)) return false;
+      if (opening) {
+        opening->path_offset = proof.size() - rb.remaining();
+        if (opening->encoding == MerklePathEncoding::kComplete)
+          opening->path_offset -= opening->sibling_count * Hash::kDigestSize;
+      }
+    }
     // The seal, the last bytes of a sealed system's proof.
     uint8_t sent_seal[Hash::kDigestSize] = {};
     if (cs_.seal_) {

@@ -11,7 +11,7 @@ d = SHA256(vk || payload)
 ML-DSA-44.Verify(vk, d, signature, empty context) = 1
 ```
 
-Both checks use the same circuit inputs. The 1,312-byte key and 8,279-byte private payload give 150 padded SHA-256 compression blocks. This digest models the payment workload. A deployment would bind the current key through the account commitment and prove the note, nullifier and balance constraints in Figure 2. The signed ID must commit to the prescribed transaction body and be available before wallet proving. The benchmark uses pure ML-DSA on the 32-byte ID, with a decoded private signature and the repository's bounded SampleInBall gadget. The relation proves existence of a valid signature. Binding particular published signature bytes would additionally require the wallet relation to commit to their canonical encoding. [Joint circuit](../../lib/gordiehowe/bench/hash_comparisons/aggregation_signed_bench.cc) · [Payment draft, Figure 2 and §8](https://www.cs.umd.edu/~imiers/pdf/pq_zcash_zexe.pdf) · [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204)
+Both checks use the same circuit inputs. The 1,312-byte key and 8,279-byte private payload give 150 padded SHA-256 compression blocks. This digest models the payment workload. A deployment would bind the current key through the account commitment and prove the note, nullifier and balance constraints in Figure 2. The signed ID must commit to the prescribed transaction body and be available before wallet proving. The benchmark uses pure ML-DSA on the 32-byte ID, with a decoded private signature and the repository's bounded SampleInBall gadget. The relation proves existence of a valid signature. Binding particular published signature bytes would additionally require the wallet relation to commit to their canonical encoding. [Joint circuit](../../lib/gordiehowe/bench/hash_comparisons/signed_payment.h) · [Payment draft, Figure 2 and §8](https://www.cs.umd.edu/~imiers/pdf/pq_zcash_zexe.pdf) · [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204)
 
 ## Measured wallet cost
 
@@ -23,6 +23,38 @@ Each entry is one native serialized proof. Timings are warm medians of four runs
 | V2 classical | 57.35 | 41.33 / 7.42 | **123.86** | **74.11 / 21.24** |
 | V1 wide | 308.63 | 83.23 / 29.52 | 683.96 | 182.00 / 87.80 |
 | V2 wide | 123.66 | 79.12 / 22.11 | 260.45 | 167.41 / 59.08 |
+
+## SHA3-256 for the payment ID
+
+The wallet signs the 32-byte output of either hash over exactly the same 9,591-byte key and payload. SHA-256 processes 150 padded compression blocks. SHA3-256 absorbs 71 rate blocks of 136 bytes. ML-DSA-44 uses its ordinary SHAKE operations in both circuits. The V2 proof system uses SHA-256 for its commitments and Fiat–Shamir transcript in both runs.
+
+| Whole signed V2 ROM wallet | SHA-256 payment ID | SHA3-256 payment ID |
+|---|---:|---:|
+| Binary tableau witness cells | 32,200 | 26,121 |
+| Binary GKR wires | 353,174 | 305,174 |
+| Odd-field tableau witness cells | 12,982 | 12,982 |
+| Serialized proof, seed 41 | 126,828 B | 121,804 B |
+| Wallet prover, one M2 Pro core | 74.75 ms | 67.06 ms |
+| Wallet verifier, one M2 Pro core | 20.82 ms | 18.60 ms |
+
+SHA3-256 saves 18.9% of the binary tableau and 4.0% of the whole proof at seed 41. Timings are medians of 12 warm runs per hash, four each for proof seeds 41, 42 and 43, on the same key and payload. Both circuits rejected a changed key, a changed payment ID and an authorization on a different ID. The long-message measurement covers the signed-preimage proxy. The 1.96 MiB block projection below uses SHA-256 wallets. [Raw measurements](payment-hash-comparison.csv) · [Wallet circuit](../../lib/gordiehowe/bench/hash_comparisons/signed_payment.h) · [FIPS 202](https://doi.org/10.6028/NIST.FIPS.202)
+
+Ian's draft counts two depth-32 paths among the work in a private-nullifier update. I also measured a signed wallet with two such paths. Each of its 64 nodes hashes `0x02 || left || right` (65 bytes). The signed ID hashes `0x01 || vk || root0 || root1` (1,377 bytes). The leaf digests, directions and siblings are private. This gives exactly 150 padded SHA-256 compression calls or 75 Keccak permutations with SHA3-256. The fixture isolates the hash workload and signature. Account ownership, balance, and nullifier non-membership and insertion are additional ledger predicates. [Payment draft, §8](https://www.cs.umd.edu/~imiers/pdf/pq_zcash_zexe.pdf) · [Two-path circuit](../../lib/gordiehowe/bench/hash_comparisons/payment_paths.h)
+
+| Two signed paths, V2 ROM | Binary tableau cells | Binary GKR wires | Proof, seed 41 | Prove | Verify |
+|---|---:|---:|---:|---:|---:|
+| SHA-256, chained | 31,999 | 3,090,406 | 127,390 B | 211.19 ms | 83.68 ms |
+| SHA-256, vectorized across all 64 parents | 31,936 | 3,124,710 | 126,796 B | 229.72 ms | 106.96 ms |
+| SHA3-256, chained | 27,050 | 895,846 | **121,964 B** | **95.22 ms** | **30.38 ms** |
+
+The SHA3-256 proof is 3.8% smaller than the smaller SHA-256 proof. Its prover is 2.22× faster and its verifier 2.75× faster than the faster SHA-256 layout. The SHA-256 and SHA3-256 stock layouts use the same node ordering and the repository's batched hash gadgets. The extra SHA-256 layout commits intermediate roots and checks all 64 parent hashes together. Each row uses the same three proof seeds and timing convention as the long-message comparison. All 75 timed proofs across the five configurations verified. The seed-41 binding tests rejected all three altered cases in each configuration. The per-wallet comparison does not price changing the aggregate proof system's own hash. [All runs](payment-hash-comparison.csv)
+
+To reproduce, run the following command for each seed and repeat with `--sha3-payment`. Add `--path-payment` for the two-path workload or use `--batch-sha256-paths` for its vectorized SHA-256 layout.
+
+```sh
+GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_signed_bench bench \
+  --profile v2 --seed 41 --reps 5 --params --check-binding
+```
 
 ## Projected aggregate for 256 payments
 
