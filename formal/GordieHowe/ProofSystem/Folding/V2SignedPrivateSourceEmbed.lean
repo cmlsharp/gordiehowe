@@ -439,9 +439,23 @@ theorem selected_salt_eq
           (V2SignedPrivateNonce.nonceVector hidden hhidden base nonceBits)) j k =
         V2SignedPrivateNonce.nonceVector hidden hhidden base nonceBits
           ⟨64 * j.val + k.val, by have := j.isLt; have := k.isLt; omega⟩ := by
-      rfl
+      change V2SignedPrivateNonce.nonceVector hidden hhidden base nonceBits
+        (finProdFinEquiv (j, k)) = _
+      congr 1
+      apply Fin.ext
+      change k.val + 64 * j.val = 64 * j.val + k.val
+      omega
     rw [hchunk]
-    rw [hselected, hread]
+    rw [hselected]
+    have hidx :
+        (⟨512 * j.val + (8 * k.val + bb.val), by
+          have := hj; have := k.isLt; have := bb.isLt; omega⟩ :
+          Fin (512 * hidden)) =
+        ⟨512 * j.val + 8 * k.val + bb.val, by
+          have := hj; have := k.isLt; have := bb.isLt; omega⟩ :=
+      Fin.ext (by simp only [Fin.val_mk]; omega)
+    rw [hidx] at hread
+    rw [hread]
     simpa only [extractedSalt] using hp.symm
   exact congrArg Fin.val (congrArg BitVec.toFin hbyte)
 
@@ -574,5 +588,18 @@ theorem selected_leaf_of_branch_literal
   exact digest_of_extracted_source R.program t ports trace outputs claimed
     shaFragment htrace hshape hfinal w hliteral.1 hliteral.2.1
     hliteral.2.2.1 v hone hcoord placeholder actual j rf hinput
+
+/-- The `AggregationVerified.knowledge` extractor's relation contains the
+binary source literal used above, for the same decoded committed assignment. -/
+theorem binary_literal_of_extracted_relation
+    {A : SwitchChain.Oracle GoldilocksExt4}
+    {H : SwitchChain.Oracle GF2_256} {b m : ℕ}
+    (L : AggregateNativeScheme.Branch A b m)
+    (R : AggregateNativeScheme.Branch H b m)
+    (w : AggregationVerified.Assignments A H)
+    (hrel : ((), w) ∈ AggregationVerified.relation
+      (AggregateNativeScheme.pair L R)) :
+    AggregateNativeScheme.Literal R (GKRClaims.assignment w.2) :=
+  ((AggregateNativeScheme.extracted_iff L R w).mp hrel).2.1
 
 end GordieHowe.Folding.V2SignedPrivateSourceEmbed
