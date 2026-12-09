@@ -9,6 +9,7 @@
 #include "gordiehowe/folding/signed_wallet_batch_prefix.h"
 #include "gordiehowe/folding/signed_wallet_columns.h"
 #include "gordiehowe/folding/signed_wallet_fixed_fields.h"
+#include "gordiehowe/folding/signed_wallet_h_leaf.h"
 #include "gordiehowe/folding/signed_wallet_layout.h"
 #include "gordiehowe/folding/signed_wallet_opened_columns.h"
 #include "gordiehowe/folding/signed_wallet_responses.h"
@@ -40,7 +41,8 @@ class SignedWalletControlBlock {
       std::span<const ByteVector> headers, const std::vector<uint64_t>& lengths,
       size_t terminal_cells, std::span<const SignedWalletPath> paths = {},
       SignedWalletFieldChecks fields = {}, std::span<const SignedWalletEvaluationInputs> opening = {},
-      const SignedWalletBatchDisclosure* batch_prefix = nullptr) {
+      const SignedWalletBatchDisclosure* batch_prefix = nullptr,
+      std::span<const SignedWalletHLeafClaims> leaves = {}) {
     if (statements.empty() || statements.size() != headers.size() ||
         statements.size() != lengths.size() || terminal_cells < 16) return std::nullopt;
     if (!opening.empty()) {
@@ -133,7 +135,11 @@ class SignedWalletControlBlock {
     });
     if (solve &&
         (!out.odd_solve_.bind(out.program.odd, out.layouts_, packet_starts, out.columns_, opening, next_odd) ||
-         !out.binary_solve_.bind(out.program.binary, out.layouts_, packet_starts, out.columns_, opening, next_cell)))
+         !out.binary_solve_.bind(out.program.binary, out.layouts_, packet_starts, out.columns_, opening, next_cell, leaves)))
+      return std::nullopt;
+    if (!leaves.empty() &&
+        (!solve || !out.leaves_.bind(out.program.binary, out.layouts_, packet_starts,
+                                     out.columns_, out.binary_solve_, leaves, next_cell)))
       return std::nullopt;
     if (fields.responses || fields.columns || fields.fixed_fields)
       out.program.odd.schedule = merkle_switch_schedule(next_odd, terminal_cells);
@@ -182,6 +188,7 @@ class SignedWalletControlBlock {
       return std::nullopt;
     if (!odd_solve_.fill(program.odd, w.odd) || !binary_solve_.fill(program.binary, w.binary))
       return std::nullopt;
+    if (!leaves_.fill(packets, w.binary)) return std::nullopt;
     return w;
   }
 
@@ -256,6 +263,7 @@ class SignedWalletControlBlock {
   SignedWalletSumcheck<GF2_256<>> binary_sumcheck_;
   SignedWalletOpenedColumns<Fp64G4> odd_solve_;
   SignedWalletOpenedColumns<GF2_256<>> binary_solve_;
+  SignedWalletHLeaves leaves_;
   std::vector<SignedWalletLayout> layouts_;
   std::vector<BoundPath> paths_;
 };

@@ -51,10 +51,12 @@ int measure_layout(const bench::Flags& flags) {
     throw bench::UsageError("signed packet controls use --profile v2");
   const size_t lanes = flags.num("lanes"), terminal = flags.num("terminal-cells");
   const size_t depth = flags.num("path-depth");
+  const size_t leaf_count = flags.num("h-leaves");
+  if (leaf_count > 34) throw bench::UsageError("the signed H commitment has 34 queried leaves");
   if (flags.given("proof-out") && !flags.on("prove"))
     throw bench::UsageError("--proof-out requires --prove");
   if ((flags.on("responses") || flags.on("columns") || flags.on("decode") || flags.on("sumcheck") ||
-       flags.on("opened-columns") || flags.on("batch-seeds") || flags.given("batch-prefix")) &&
+       flags.on("opened-columns") || flags.on("batch-seeds") || flags.given("batch-prefix") || leaf_count) &&
       !flags.on("prove")) throw bench::UsageError("field and sumcheck checks require --prove");
   if (depth > 15) throw bench::UsageError("the signed H opening has height at most 15");
   if (!lanes || lanes > UINT32_MAX || terminal < 16)
@@ -63,7 +65,7 @@ int measure_layout(const bench::Flags& flags) {
   if (prefix_mode != "keys" && prefix_mode != "roots" && prefix_mode != "response")
     throw bench::UsageError("--batch-prefix must be keys, roots or response");
   const bool public_prefix = prefix_mode != "keys";
-  const bool batch_seeds = flags.on("batch-seeds") || flags.given("batch-prefix");
+  const bool batch_seeds = flags.on("batch-seeds") || flags.given("batch-prefix") || leaf_count;
   const bool solve = flags.on("opened-columns") || batch_seeds;
   const bool sumcheck = flags.on("sumcheck") || solve, decode = flags.on("decode") || sumcheck;
   const bool response_check = flags.on("responses") || sumcheck;
@@ -76,6 +78,7 @@ int measure_layout(const bench::Flags& flags) {
   std::vector<uint64_t> lengths;
   std::vector<folding::SignedWalletPath> paths;
   std::vector<folding::SignedWalletEvaluationInputs> openings;
+  std::vector<folding::SignedWalletHLeafClaims> h_leaves(leaf_count ? lanes : 0);
   folding::SignedWalletBatchDisclosure disclosure;
   if (public_prefix) {
     if (wallet.compiled().num_domains() != 2 || wallet.compiled().digest().size() != 32) return 1;
@@ -134,6 +137,29 @@ int measure_layout(const bench::Flags& flags) {
             c.batch.clear();
           }
           solve_ports += c.row_coefficients.size() + c.batch.size() + 4*c.positions.size();
+          if (d == 1 && leaf_count) {
+            const auto& claim = (*claims)[d];
+            if (c.positions != claim.positions || claim.leaves.size() != 34 ||
+                c.r.size() != 34*16 || c.fstar.size() != 34*16) return 1;
+            size_t first = 0;
+            if (depth) {
+              const auto cut = folding::plan_merkle_cut(claim, depth);
+              if (!cut || !cut->top) return 1;
+              first = cut->leaf_slot;
+            }
+            std::array<bool,34> hidden{};
+            for (size_t j = 0; j < leaf_count; ++j) {
+              const size_t ordinal = (first+j)%34;
+              hidden[ordinal] = true;
+              h_leaves[i].push_back({ordinal, claim.leaves[ordinal]});
+            }
+            for (auto* values : {&c.r, &c.fstar}) {
+              Bytes visible;
+              for (size_t j = 0; j < hidden.size(); ++j)
+                if (!hidden[j]) visible.insert(visible.end(), values->begin()+16*j, values->begin()+16*(j+1));
+              *values = std::move(visible);
+            }
+          }
           solve_claim += c.r.size() + c.fstar.size();
         }
       }
@@ -162,6 +188,7 @@ int measure_layout(const bench::Flags& flags) {
       folding::split_merkle_path(*claim, *cut, depth, literal);
       const auto checked = folding::check_merkle_remainder<SHA256>(*claim, *cut, depth, literal);
       if (!checked || layout->sibling_offset(1, 0) != claim->path_offset) return 1;
+      if (leaf_count && h_leaves[i].front().digest != checked->leaf) return 1;
       paths.push_back({i, 1, checked->start, checked->leaf, checked->top, cut->hidden_slots});
     }
     total_bytes += packet.size();
@@ -202,7 +229,7 @@ int measure_layout(const bench::Flags& flags) {
   auto make_part = [&] {
     return folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths, terminal,
         paths, {response_check, flags.on("columns") || decode, decode}, openings,
-        public_prefix ? &disclosure : nullptr);
+        public_prefix ? &disclosure : nullptr, h_leaves);
   };
   auto part = make_part();
   if (!part) return 1;
@@ -237,6 +264,21 @@ int measure_layout(const bench::Flags& flags) {
   auto incorrect = *roots;
   incorrect[0].data[0] ^= 1;
   if (folding::verify_quadratic_aggregate(part->block, part->program, *proof, &incorrect)) return 1;
+  if (leaf_count && flags.on("check-binding")) {
+    const auto layout = folding::SignedWalletLayout::from_packet(packets[0]);
+    if (!layout) return 1;
+    const size_t nonce = folding::SignedWalletResponses::response_offset(*layout, true, 0) +
+                         653*16 + 64*h_leaves[0].front().ordinal;
+    packets[0][nonce] ^= 1;
+    if (part->assignment(packets)) return 1;
+    packets[0][nonce] ^= 1;
+    auto& digest = h_leaves.front().front().digest;
+    digest.data[0] ^= 1;
+    const auto other = make_part();
+    if (!other || other->block.outer_pin == part->block.outer_pin || other->assignment(packets) ||
+        folding::verify_quadratic_aggregate(other->block, other->program, *proof, &*roots)) return 1;
+    digest.data[0] ^= 1;
+  }
   if (batch_seeds && flags.on("check-binding")) {
     auto& changed = *openings.front()[0].columns->sampler;
     changed.seed[0] ^= 1;
@@ -269,6 +311,9 @@ int measure_layout(const bench::Flags& flags) {
   if (public_prefix)
     std::printf("ISSUED_BATCH_PREFIX mode=%s derived_keys=%zu\n", prefix_mode.c_str(),
                 lanes*(prefix_mode == "response" ? 2 : 1));
+  if (leaf_count)
+    std::printf("ISSUED_H_LEAVES count=%zu sha_blocks=%zu private_field_bytes=%zu digest_bytes=%zu\n",
+                leaf_count*lanes, 16*leaf_count*lanes, 32*leaf_count*lanes, 32*leaf_count*lanes);
   std::printf("ISSUED_LAYOUT_PROOF lanes=%zu terminal_cells=%zu wallets_bytes=%zu length_bytes=%zu "
               "control_bytes=%zu framed_bytes=%llu path_edges=%zu binary_equations=%zu proof_bytes=%zu "
               "prepare_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f accepted=1\n",
@@ -510,6 +555,7 @@ int main(int argc, char **argv) {
            .toggle("opened-columns", "also prove every omitted R and fstar value against accepted-wallet column claims")
            .toggle("batch-seeds", "regenerate both batches from two public transcript digests and the committed seed")
            .flag("batch-prefix", "keys", "supply the batch keys, disclose roots for A, or disclose the A response for both")
+           .flag("h-leaves", "0", "hash this many complete binary-field wallet leaves, with private reconstructed entries")
            .toggle("check-binding", "test rejection of a changed batch key and inconsistent wallet seeds")
            .toggle("prove", "prove the framing and length controls on the complete two-field packet tape");
      }, gordiehowe::examples::signed_payment_bench::measure_layout}});

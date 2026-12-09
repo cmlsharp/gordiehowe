@@ -1,6 +1,7 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
 #include "gordiehowe/folding/aggregate_merkle_path.h"
+#include "gordiehowe/folding/signed_wallet_h_leaf.h"
 
 #include <array>
 #include <cstdlib>
@@ -116,6 +117,69 @@ TEST(AggregateNativeTrace, OneTaggedParent) {
     out << '\n';
   }
   ASSERT_TRUE(out.good());
+}
+
+TEST(AggregateNativeTrace, CompleteBinaryWalletLeaf) {
+  std::array<uint8_t,64+56*16> source;
+  for (size_t i = 0; i < source.size(); ++i) source[i] = 37*i + 11;
+  Digest digest;
+  SHA256 hash;
+  hash.Update(&kMerkleLeafTag, 1);
+  hash.Update(source.data(), source.size());
+  hash.DigestData(digest.data);
+  AggregateFieldProgram<GF2_256<>> p{};
+  QuadraticSHA256 sha(p);
+  const auto top = emit_signed_wallet_h_leaf(sha, source);
+  const auto& bits = sha.values();
+  const size_t base = 2+8*source.size();
+  ASSERT_EQ(bits.size(), base+p.equations);
+  for (size_t b = 0; b < top.size(); ++b)
+    ASSERT_EQ(bits[top[b]], (digest.data[b/8] >> (b%8)) & 1);
+
+  // Stream contiguous native rows to disk only when a Lean fixture was
+  // requested. Every ordinary test still checks the honest row assignment.
+  const char* path = std::getenv("GH_AGGREGATE_LEAF_TRACE_OUT");
+  std::ofstream out;
+  if (path && *path) {
+    out.open(path);
+    ASSERT_TRUE(out.good());
+    out << "GH_NATIVE_SHA_LEAF_V1\nbase " << base << "\ngates " << p.equations
+        << "\nrows " << p.equations << "\nnonce ";
+    out << std::hex << std::setfill('0');
+    for (size_t i = 0; i < source.size(); ++i) {
+      if (i == 64) out << "\ncolumn ";
+      out << std::setw(2) << unsigned(source[i]);
+    }
+    out << std::dec << "\ntop " << hex(digest) << "\nvalues ";
+    for (const auto bit : bits) out << char('0'+bit);
+    out << "\nwires";
+    for (const auto wire : top) out << ' ' << wire;
+    out << '\n';
+  }
+  const GF2_256<> field;
+  size_t cursor = 0;
+  for (size_t row = 0; row < p.equations; ++row) {
+    const size_t first = cursor;
+    bool value = false;
+    while (cursor < p.corners.size() && p.corners[cursor].equation == row) {
+      const auto& c = p.corners[cursor++];
+      ASSERT_EQ(c.coefficient, field.one());
+      ASSERT_LE(c.left, base+row);
+      ASSERT_LE(c.right, base+row);
+      value ^= bits[c.left] & bits[c.right];
+    }
+    ASSERT_LT(first, cursor);
+    ASSERT_EQ(p.corners[cursor-1].left, base+row);
+    ASSERT_EQ(p.corners[cursor-1].right, 0);
+    ASSERT_FALSE(value);
+    if (out.is_open()) {
+      out << "R " << row << ' ' << cursor-first;
+      for (size_t i = first; i < cursor; ++i) out << ' ' << p.corners[i].left << ' ' << p.corners[i].right;
+      out << '\n';
+    }
+  }
+  ASSERT_EQ(cursor, p.corners.size());
+  if (out.is_open()) ASSERT_TRUE(out.good());
 }
 
 }  // namespace

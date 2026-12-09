@@ -8,6 +8,12 @@
 
 namespace proofs::gordiehowe::folding {
 
+struct SignedWalletHLeaf {
+  size_t ordinal;
+  AggregateDigest digest;
+};
+using SignedWalletHLeafClaims = std::vector<SignedWalletHLeaf>;
+
 // The native batching point starts a fresh XOF. Use the wallet's own field
 // sampler (including Goldilocks rejection) and enforce its exact byte grant.
 template <class I>
@@ -34,8 +40,8 @@ std::optional<std::vector<typename I::Elt>> signed_wallet_batch(
 
 // Reconstruct the two unpublished entries of every authenticated column.
 // The same committed E/H words and parsed sent rows occur in both checks.
-// The benchmark supplies the transcript ports and native leaf entries as
-// public inputs. Grid and interpolation weights follow from positions alone.
+// A leaf hash may consume the reconstructed field cells privately. For other
+// queries, the public claim contains their two native values in query order.
 template <class F>
 class SignedWalletOpenedColumns : public SignedWalletArithmetic<F> {
   using Base = SignedWalletArithmetic<F>;
@@ -100,11 +106,19 @@ class SignedWalletOpenedColumns : public SignedWalletArithmetic<F> {
     return true;
   }
 
+  std::vector<std::array<std::array<size_t,2>,requests>> solved_;
+
  public:
+  const std::array<size_t,2>& slots(size_t lane, size_t ordinal) const {
+    return solved_.at(lane).at(ordinal);  // fstar, R in native leaf order
+  }
+
   bool bind(AggregateFieldProgram<F>& p, std::span<const SignedWalletLayout> layouts,
             std::span<const size_t> packet_bits, const SignedWalletColumns& columns,
-            std::span<const SignedWalletEvaluationInputs> inputs, size_t& next) {
+            std::span<const SignedWalletEvaluationInputs> inputs, size_t& next,
+            std::span<const SignedWalletHLeafClaims> leaves = {}) {
     if (inputs.size() != layouts.size() || packet_bits.size() != inputs.size() ||
+        (!leaves.empty() && (!binary || leaves.size() != layouts.size())) ||
         p.codewords.size() != 2 || inputs.size() > (SIZE_MAX-next)/(s+4*requests)) return false;
     static const Grid grid;
     const auto& inner = grid.inner;
@@ -114,9 +128,19 @@ class SignedWalletOpenedColumns : public SignedWalletArithmetic<F> {
       const auto& e = inputs[lane][binary];
       if (!e.columns) return false;
       const auto& c = *e.columns;
+      std::array<bool,requests> hidden{};
+      size_t disclosed = requests;
+      if (!leaves.empty()) {
+        for (const auto& leaf : leaves[lane]) {
+          if (leaf.ordinal >= requests || hidden[leaf.ordinal]) return false;
+          hidden[leaf.ordinal] = true;
+          --disclosed;
+        }
+      }
+      auto& slots = solved_.emplace_back();
       std::vector<X> coeff, batch, target_r, target_f, challenge;
       if (c.positions.size() != requests || !decode(inner, c.row_coefficients, g, coeff) ||
-          !decode(inner, c.r, requests, target_r) || !decode(inner, c.fstar, requests, target_f) ||
+          !decode(inner, c.r, disclosed, target_r) || !decode(inner, c.fstar, disclosed, target_f) ||
           !decode(inner, e.point, rounds, challenge)) return false;
       if (c.sampler) {
         if (!c.batch.empty()) return false;
@@ -140,6 +164,7 @@ class SignedWalletOpenedColumns : public SignedWalletArithmetic<F> {
         for (size_t j = 0; j < basis.size(); ++j) terms.push_back({first+j, 0, basis[j]});
         upper[i] = this->gate(p, next, terms);
       }
+      size_t target = 0;
       for (size_t j = 0; j < requests; ++j) {
         const size_t pos = k + c.positions[j];
         std::array<size_t,g+1> sent;
@@ -166,8 +191,12 @@ class SignedWalletOpenedColumns : public SignedWalletArithmetic<F> {
           terms.push_back({i ? sent[i-1] : r_slot, 0, wallet_lift(f, inner.negf(v))});
         }
         const size_t f_slot = this->gate(p, next, terms);
-        this->equal(p, r_slot, this->gate(p, next, {{0, 0, wallet_lift(f, target_r[j])}}));
-        this->equal(p, f_slot, this->gate(p, next, {{0, 0, wallet_lift(f, target_f[j])}}));
+        slots[j] = {f_slot, r_slot};
+        if (!hidden[j]) {
+          this->equal(p, r_slot, this->gate(p, next, {{0, 0, wallet_lift(f, target_r[target])}}));
+          this->equal(p, f_slot, this->gate(p, next, {{0, 0, wallet_lift(f, target_f[target])}}));
+          ++target;
+        }
       }
     }
     return true;
