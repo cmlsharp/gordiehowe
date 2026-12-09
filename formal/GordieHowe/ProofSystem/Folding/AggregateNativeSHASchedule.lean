@@ -209,8 +209,9 @@ def initialState : Array Word :=
     constant s.d.toNat, constant s.e.toNat, constant s.f.toNat,
     constant s.g.toNat, constant s.h.toNat]
 
-def compress (iv : Array Word) (block : ℕ) : StateM Builder (Array Word) := do
-  let mut w := messageWords block
+def compressFromWords (iv : Array Word) (block : ℕ)
+    (words : Array Word) : StateM Builder (Array Word) := do
+  let mut w := words
   let mut a := iv[0]!
   let mut b := iv[1]!
   let mut c := iv[2]!
@@ -291,6 +292,9 @@ def compress (iv : Array Word) (block : ℕ) : StateM Builder (Array Word) := do
   let feed : FeedRecord := ⟨block,iv,out,feedStart,result⟩
   set { afterFeed with feeds := afterFeed.feeds.push feed }
   return result
+
+def compress (iv : Array Word) (block : ℕ) : StateM Builder (Array Word) :=
+  compressFromWords iv block (messageWords block)
 
 def parent : StateM Builder (Array Wire) := do
   let after0 ← compress initialState 0
@@ -378,7 +382,8 @@ def MajorityRecord.shapeCheck (r : MajorityRecord) (b : Builder) : Bool :=
   decide (r.Layout b)
 
 /-- Exact helper-to-state wiring of an emitted SHA-256 round. -/
-abbrev RoundRecord.Layout (r : RoundRecord) (b : Builder) : Prop :=
+abbrev RoundRecord.LayoutWith (words : ℕ → Array Word)
+    (r : RoundRecord) (b : Builder) : Prop :=
   let ad := fun i : ℕ => b.adds[r.addStart+i]!
   let sg := fun i : ℕ => b.sigmas[r.sigmaStart+i]!
   let ch := b.choices[r.choiceIndex]!
@@ -403,7 +408,10 @@ abbrev RoundRecord.Layout (r : RoundRecord) (b : Builder) : Prop :=
     (ad 5).out, r.input[4]!, r.input[5]!, r.input[6]!] ∧
   r.constant = AggregateNativeSHASchedule.constant
     ((V2WalletHash.SHA256.constants.get (Fin.ofNat 64 r.index)).toNat) ∧
-  (r.index < 16 → r.word = (messageWords r.block)[r.index]!)
+  (r.index < 16 → r.word = (words r.block)[r.index]!)
+
+abbrev RoundRecord.Layout (r : RoundRecord) (b : Builder) : Prop :=
+  r.LayoutWith messageWords b
 
 def RoundRecord.shapeCheck (r : RoundRecord) (b : Builder) : Bool :=
   decide (r.Layout b)

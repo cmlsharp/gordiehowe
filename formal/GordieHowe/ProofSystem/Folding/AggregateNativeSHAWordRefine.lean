@@ -184,7 +184,7 @@ structure SigmaRows (v : ℕ → GF2_256)
     v (out i) = nativeSigma
       (fun j => bit (bitsOf v x j)) a b c shift i
 
-private theorem sigma_raw_semantics (bits : ℕ → Bool)
+theorem sigma_raw_semantics (bits : ℕ → Bool)
     (h0 : bits 0 = true) (h1 : bits 1 = false)
     (w : Array ℕ) (a b c : Fin 32) (shift : Bool) (i : Fin 32) :
     bit (AggregateNativeSHAEmitter.gateBool bits
