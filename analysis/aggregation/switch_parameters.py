@@ -11,8 +11,12 @@ from estimate import (HERE, bound_packet_wire, ceildiv, estimate, folding_wire,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("narrow", "v2", "wide", "v2q"), default="v2")
+    parser.add_argument("--hash-layout", choices=("packed", "bit-dag"), default="packed",
+                        help="use measured GH hash gates or individually allocated Boolean gates")
     args = parser.parse_args()
     wide = args.profile in ("wide", "v2q")
+    if wide and args.hash_layout == "bit-dag":
+        parser.error("the bit-DAG counter implements SHA-256 and Keccak-f[1600]; wide wallets also use SHA-384")
     digest_bytes, allowance = (48, 128 * 1024) if wide else (32, 64 * 1024)
     original_bytes = 32 if wide else 16
     timings = read_csv("timings.csv", HERE) + read_csv("signed-timings.csv", HERE)
@@ -20,6 +24,15 @@ def main():
                  if row["profile"] == args.profile and row["seed"] == "41")
     batch = 256
     model = estimate(timings, trace, batch, 1, 2.5, 1.25, 0, signature="inner")
+    if args.hash_layout == "bit-dag":
+        from hash_dag_costs import keccak_profile, sha256_profile
+        # The local Option Cell type also allocates a sentinel at each call.
+        sha_cells = 1 + sum(sha256_profile().values())
+        keccak_cells = 1 + sum(keccak_profile().values())
+        products = sum(int(trace[key]) for key in ("mul128", "mac128", "mul256", "mac256"))
+        other = 3 * (products - int(trace["rs_ops"])) + int(trace["rs_in"]) + int(trace["rs_out"])
+        model["binary_cells"] = other + int(trace["sha256"]) * sha_cells + int(trace["keccak"]) * keccak_cells
+        print("allocated cells per SHA-256 compression and Keccak permutation", sha_cells, keccak_cells)
     cells = [batch * model[key] for key in ("binary_cells", "odd_cells")]
     print("stream stage k n e unique_gap roots first_fold_loss_bits")
     domains = []
@@ -66,6 +79,7 @@ def main():
     stage_count = len(bound_domains)
     total_n = sum(bound_domains)
     print("framed stages", stage_count, "far-to-near numerator", 15 * total_n)
+    print("encoded bytes across both streams", sum(bound_domains) * 16 * (2 * original_bytes))
     print("fixed unequal packet tapes: log2 probability at most",
           f"{log2(words - 1) - 16 * original_bytes:.3f}")
     query_bound = Fraction(3, 5) ** model["queries"]

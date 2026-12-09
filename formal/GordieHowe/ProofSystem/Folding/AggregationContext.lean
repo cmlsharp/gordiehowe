@@ -103,6 +103,18 @@ def domain : List Byte := TranscriptEncoding.labelBytes
 
 def input {B : ℕ} (x : Block B) : List Byte := domain ++ fieldsCodec.ser (fields x)
 
+/-- Public inputs available before either root is supplied. The two digests
+are subsequently serialized by the joint commitment write. -/
+def prefixBytes {B : ℕ} (x : Block B) : List Byte :=
+  let pins := (Codec.bstr 1).prod ((Codec.bstr 32).prod (Codec.bstr 32))
+  let body := (Codec.bstr 8).prod ((Codec.list packet).prod
+    ((Codec.bstr 1).prod (Codec.list (Codec.bstr 32))))
+  domain ++ pins.ser (fields x).1 ++ body.ser (fields x).2.1
+
+theorem prefix_then_roots {B : ℕ} (x : Block B) : prefixBytes x ++
+    (Codec.bstr 32).ser x.oddRoot ++ (Codec.bstr 32).ser x.binaryRoot = input x := by
+  simp [prefixBytes,input,fieldsCodec,fields,Codec.prod,List.append_assoc]
+
 theorem input_injective (B : ℕ) : Function.Injective (input (B := B)) :=
   fun _ _ h => fields_injective B (fieldsCodec.ser_injective (List.append_cancel_left h))
 

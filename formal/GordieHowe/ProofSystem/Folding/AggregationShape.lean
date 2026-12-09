@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.ProofSystem.Folding.AggregationProtocol
+public import GordieHowe.Model.IOP.AppendView
 
 @[expose] public section
 
@@ -25,6 +26,14 @@ abbrev Shapes {n : ℕ} (P : ProtocolSpec n) := ∀ i : P.MessageIdx, MessageSha
 
 def plain {n : ℕ} (P : ProtocolSpec n) : Shapes P := fun _ => MessageShape.plain _
 
+def along {M N : Type} (s : MessageShape N) (e : M ≃ N) : MessageShape M where
+  NonOracle := s.NonOracle
+  nTrees := s.nTrees
+  nLeaves := s.nLeaves
+  Leaf := s.Leaf
+  leafDefault := s.leafDefault
+  parts := e.trans s.parts
+
 def append {n m : ℕ} {P : ProtocolSpec n} {Q : ProtocolSpec m}
     (left : Shapes P) (right : Shapes Q) : Shapes (P ++ Q) := by
   intro i
@@ -32,12 +41,10 @@ def append {n m : ℕ} {P : ProtocolSpec n} {Q : ProtocolSpec m}
     MessageShape ((P ++ Q).Type j)) ?_ ?_ i.1 i.2
   · intro j h
     rw [ProtocolSpec.append_dir_castAdd] at h
-    rw [ProtocolSpec.append_Type_castAdd]
-    exact left ⟨j,h⟩
+    exact along (left ⟨j,h⟩) (Equiv.cast (ProtocolSpec.append_Type_castAdd j))
   · intro j h
     rw [ProtocolSpec.append_dir_natAdd] at h
-    rw [ProtocolSpec.append_Type_natAdd]
-    exact right ⟨j,h⟩
+    exact along (right ⟨j,h⟩) (Equiv.cast (ProtocolSpec.append_Type_natAdd j))
 
 def leafField : Fin 2 → Type := Fin.cases GoldilocksExt4 (fun _ => GF2_256)
 

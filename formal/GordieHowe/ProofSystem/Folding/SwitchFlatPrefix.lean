@@ -162,4 +162,157 @@ theorem batchError_congr_heq {a b : State K} (A : Step a) (B : Step b)
   cases ha
   exact batchError_congr A B (eq_of_heq hw)
 
+private theorem step_ext_heq {current : State K} (A B : Step current)
+    (hw : A.weights = B.weights)
+    (hr : A.roundMsg = B.roundMsg)
+    (hp : A.point = B.point)
+    (hc : A.child = B.child)
+    (hl : HEq A.place B.place)
+    (hq : A.queries = B.queries) : A = B := by
+  cases A with
+  | mk wa ra pa ca la qa =>
+    cases B with
+    | mk wb rb pb cb lb qb =>
+      cases hw
+      cases hr
+      cases hp
+      cases hc
+      cases hq
+      exact congrArg (fun l => Step.mk wa ra pa ca l qa) (eq_of_heq hl)
+
+theorem stageStep_eq_of_prefix (f g : Full state d sh)
+    (k : Fin (11*d+2)) (h : SamePrefix state d sh f g k)
+    (s : Fin d) (hs : (stageRound d s 10).val < k.val)
+    (current : State K)
+    (hnum : current.num = claimCount state d sh s)
+    (hN : current.O.n = sh.nodeN state.O.n ⟨s.val, by omega⟩)
+    (hk : current.O.code.k = sh.nodeK s.castSucc) :
+    stageStep state d sh f s current hnum hN hk =
+      stageStep state d sh g s current hnum hN hk := by
+  have hb := weights_eq_of_prefix state d sh f g k h s (by
+    change 11*s.val+1+10 < k.val at hs
+    change 11*s.val+1+0 < k.val
+    omega)
+  have hr : ∀ j : Fin 4,
+      roundMsg state d sh (f (.here PUnit.unit)) s j =
+        roundMsg state d sh (g (.here PUnit.unit)) s j := by
+    intro j
+    apply roundMsg_eq_of_prefix state d sh f g k h s j
+    change 11*s.val+1+(2*j.val+1) < k.val
+    change 11*s.val+1+10 < k.val at hs
+    omega
+  have hp : ∀ j : Fin 4,
+      point state d sh (f (.here PUnit.unit)) s j =
+        point state d sh (g (.here PUnit.unit)) s j := by
+    intro j
+    apply point_eq_of_prefix state d sh f g k h s j
+    change 11*s.val+1+(2*j.val+2) < k.val
+    change 11*s.val+1+10 < k.val at hs
+    omega
+  have hc := childOracle_eq_of_prefix state d sh f g k h s (by
+    change 11*s.val+1+9 < k.val
+    change 11*s.val+1+10 < k.val at hs
+    omega)
+  have hq := queryVal_eq_of_prefix state d sh f g k h s (by
+    change 11*s.val+11 < k.val at hs
+    exact hs)
+  apply step_ext_heq
+  · simp only [stageStep, hb]
+  · simpa only [stageStep] using funext hr
+  · simpa only [stageStep] using funext hp
+  · simpa only [stageStep] using hc
+  · rfl
+  · simp only [stageStep, hq]
+
+/-- Before the query challenge, all fields of a stage step except its
+query subset are fixed, including the complete child table. -/
+theorem stageStep_query_update_eq_of_prefix (f g : Full state d sh)
+    (k : Fin (11*d+2)) (h : SamePrefix state d sh f g k)
+    (s : Fin d) (hs : (stageRound d s 9).val < k.val)
+    (current : State K)
+    (hnum : current.num = claimCount state d sh s)
+    (hN : current.O.n = sh.nodeN state.O.n ⟨s.val, by omega⟩)
+    (hk : current.O.code.k = sh.nodeK s.castSucc)
+    (Q : Finset (Fin current.O.n)) :
+    {stageStep state d sh f s current hnum hN hk with queries := Q} =
+      {stageStep state d sh g s current hnum hN hk with queries := Q} := by
+  have hb := weights_eq_of_prefix state d sh f g k h s (by
+    change 11*s.val+1+9 < k.val at hs
+    change 11*s.val+1+0 < k.val
+    omega)
+  have hr : ∀ j : Fin 4,
+      roundMsg state d sh (f (.here PUnit.unit)) s j =
+        roundMsg state d sh (g (.here PUnit.unit)) s j := by
+    intro j
+    apply roundMsg_eq_of_prefix state d sh f g k h s j
+    change 11*s.val+1+(2*j.val+1) < k.val
+    change 11*s.val+1+9 < k.val at hs
+    omega
+  have hp : ∀ j : Fin 4,
+      point state d sh (f (.here PUnit.unit)) s j =
+        point state d sh (g (.here PUnit.unit)) s j := by
+    intro j
+    apply point_eq_of_prefix state d sh f g k h s j
+    change 11*s.val+1+(2*j.val+2) < k.val
+    change 11*s.val+1+9 < k.val at hs
+    omega
+  have hc := childOracle_eq_of_prefix state d sh f g k h s hs
+  apply step_ext_heq
+  · simp only [stageStep, hb]
+  · simpa only [stageStep] using funext hr
+  · simpa only [stageStep] using funext hp
+  · simpa only [stageStep] using hc
+  · rfl
+  · rfl
+
+/-- Transport the fixed-state stage equality across equal incoming states.
+The public shape proof fields are proposition-valued and hence unique. -/
+theorem stageStep_heq_of_prefix (f g : Full state d sh)
+    (k : Fin (11*d+2)) (h : SamePrefix state d sh f g k)
+    (s : Fin d) (hs : (stageRound d s 10).val < k.val)
+    (a b : State K) (hab : a = b)
+    (hna : a.num = claimCount state d sh s)
+    (hNa : a.O.n = sh.nodeN state.O.n ⟨s.val, by omega⟩)
+    (hka : a.O.code.k = sh.nodeK s.castSucc)
+    (hnb : b.num = claimCount state d sh s)
+    (hNb : b.O.n = sh.nodeN state.O.n ⟨s.val, by omega⟩)
+    (hkb : b.O.code.k = sh.nodeK s.castSucc) :
+    HEq (stageStep state d sh f s a hna hNa hka)
+      (stageStep state d sh g s b hnb hNb hkb) := by
+  cases hab
+  exact heq_of_eq (stageStep_eq_of_prefix state d sh f g k h s hs a hna hNa hka)
+
+theorem out_eq_of_step_heq {a b : State K} (hab : a = b)
+    {A : Step a} {B : Step b} (h : HEq A B) : A.out = B.out := by
+  cases hab
+  have heq : A = B := eq_of_heq h
+  cases heq
+  rfl
+
+theorem queryError_iff_of_step_heq {a b : State K} (hab : a = b)
+    {A : Step a} {B : Step b} (h : HEq A B) :
+    A.QueryError ↔ B.QueryError := by
+  cases hab
+  have heq : A = B := eq_of_heq h
+  cases heq
+  rfl
+
+theorem stageStep_query_update_heq_of_prefix (f g : Full state d sh)
+    (k : Fin (11*d+2)) (h : SamePrefix state d sh f g k)
+    (s : Fin d) (hs : (stageRound d s 9).val < k.val)
+    (a b : State K) (hab : a = b)
+    (hna : a.num = claimCount state d sh s)
+    (hNa : a.O.n = sh.nodeN state.O.n ⟨s.val, by omega⟩)
+    (hka : a.O.code.k = sh.nodeK s.castSucc)
+    (hnb : b.num = claimCount state d sh s)
+    (hNb : b.O.n = sh.nodeN state.O.n ⟨s.val, by omega⟩)
+    (hkb : b.O.code.k = sh.nodeK s.castSucc)
+    (Q : Finset (Fin a.O.n)) :
+    HEq ({stageStep state d sh f s a hna hNa hka with queries := Q} : Step a)
+      ({stageStep state d sh g s b hnb hNb hkb with
+        queries := hab ▸ Q} : Step b) := by
+  cases hab
+  exact heq_of_eq (stageStep_query_update_eq_of_prefix
+    state d sh f g k h s hs a hna hNa hka Q)
+
 end GordieHowe.Folding.SwitchFlatPrefix
