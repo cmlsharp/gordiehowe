@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHAGenericState
+public import GordieHowe.ProofSystem.Folding.AggregateNativeSHALeafTrace
 public import GordieHowe.ProofSystem.Folding.V2SHA256OutputPacking
 
 @[expose] public section
@@ -119,5 +120,60 @@ theorem physical_digest_bit
   let byte : Fin 32 := ⟨i.val/8, by have hi := i.isLt; omega⟩
   rw [prefix_digest nonce rows byte] at hb
   simpa [byte] using hb
+
+theorem checked_fixture_digest_bit
+    (x : AggregateNativeSHALeafTrace.LeafTrace)
+    (hcheck : AggregateNativeSHALeafTrace.check x = true)
+    (hfinal : leafFinalFeedCheck = true)
+    (nonce : Nonce) (rows : Rows)
+    (hslot : ∀ z : Fin (8*(padded nonce rows).size),
+      AggregateNativeSHAEmitter.extractedBits
+        (fun j => AggregateNativeSHAGates.bit (x.trace.value j))
+        (leafSlot z.val) =
+        (BitVec.ofNat 8 (padded nonce rows)[z.val/8].val).getLsbD
+          (z.val%8)) (i : Fin 256) :
+    AggregateNativeSHAEmitter.extractedBits
+      (fun j => AggregateNativeSHAGates.bit (x.trace.value j))
+      (x.digestWires[i.val]!) =
+        (BitVec.ofNat 8
+          (V2WalletHash.SHA256.digest (message nonce rows)
+            ⟨i.val/8, by have hi := i.isLt; omega⟩).val).getLsbD
+          (i.val%8) := by
+  have hs : x.trace.shapeCheck = true ∧
+      x.trace.witnessCheck = true ∧
+      AggregateNativeSHALeafTrace.sourceCheck x = true ∧
+      leafCheck x.trace x.digestWires = true := by
+    have hh : ((x.trace.shapeCheck = true ∧
+        x.trace.witnessCheck = true) ∧
+        AggregateNativeSHALeafTrace.sourceCheck x = true) ∧
+        leafCheck x.trace x.digestWires = true := by
+      simpa only [AggregateNativeSHALeafTrace.check,
+        Bool.and_eq_true] using hcheck
+    exact ⟨hh.1.1.1, hh.1.1.2, hh.1.2, hh.2⟩
+  have hw : ((x.trace.base + x.trace.gateCount ≤ x.trace.values.size ∧
+      x.trace.value 0 = true) ∧ x.trace.value 1 = false) ∧
+      x.trace.rows.all (fun r => !x.trace.rowBool r) = true := by
+    simpa [AggregateNativeSHATrace.Trace.witnessCheck] using hs.2.1
+  have hone : AggregateNativeSHAGates.bit (x.trace.value 0) = 1 := by
+    simp [hw.1.1.2, AggregateNativeSHAGates.bit]
+  have hzero : AggregateNativeSHAGates.bit (x.trace.value 1) = 0 := by
+    simp [hw.1.2, AggregateNativeSHAGates.bit]
+  have hbase : ∀ j < x.trace.base,
+      AggregateNativeSHAGates.bit (x.trace.value j) = 0 ∨
+      AggregateNativeSHAGates.bit (x.trace.value j) = 1 := by
+    intro j _
+    cases x.trace.value j <;> simp [AggregateNativeSHAGates.bit]
+  have hrows : ∀ k : Fin x.trace.gateCount,
+      AggregateNativeSHAEmitter.termSum
+        (fun j => AggregateNativeSHAGates.bit (x.trace.value j))
+        (x.trace.row k.val) = 0 := by
+    intro k
+    have hsize := (x.trace.shapeCheck_sound hs.1).1
+    have hk : k.val < x.trace.rows.size := lt_of_lt_of_le k.isLt hsize
+    simpa [AggregateNativeSHATrace.Trace.row,
+      Array.getElem?_eq_getElem hk] using
+      x.trace.witness_rows hs.2.1 k.val hk
+  exact physical_digest_bit x.trace x.digestWires hs.1 hs.2.2.2
+    hfinal _ hone hzero hbase hrows nonce rows hslot i
 
 end GordieHowe.Folding.AggregateNativeSHALeafPhysical

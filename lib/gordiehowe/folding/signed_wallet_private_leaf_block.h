@@ -58,6 +58,47 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
     return f.subf(y,x);
   }
 
+  // Compare the actual committed corner interval with the native SHA trace
+  // used by the Lean checker, including all 256 public digest equations.
+  // This independent replay runs only when exporting evidence.
+  static bool check_hash_rows(const AggregateFieldProgram<H>& p, const RowEvidence& e,
+                              const AggregateDigest& digest) {
+    AggregateFieldProgram<H> local{};
+    QuadraticSHA256 sha(local);
+    const auto outputs = emit_signed_wallet_h_leaf(sha);
+    const size_t first = e.word_rows.back() + 129;
+    const size_t last = e.canonical_rows.front();
+    if (last < first || last - first != local.equations + outputs.size()) return false;
+    const auto locate = [&](size_t row) {
+      return std::lower_bound(p.corners.begin(), p.corners.end(), row,
+          [](const auto& c, size_t id) { return c.equation < id; });
+    };
+    auto it = locate(first);
+    const auto stop = locate(last);
+    const H field;
+    const auto slot = [&](size_t wire) -> size_t {
+      if (wire == 0) return 0;
+      if (wire == 1) return 1 + p.zero_pad;
+      if (wire < 514) return 1 + e.nonce_cells[wire - 2];
+      return 1 + e.first_word_bit + (wire - 514);
+    };
+    auto consume = [&](size_t row, size_t left, size_t right, const H::Elt& coeff) {
+      if (it == stop || it->equation != row || it->left != left ||
+          it->right != right || it->coefficient != coeff) return false;
+      ++it;
+      return true;
+    };
+    for (const auto& c : local.corners) {
+      if (!consume(first + c.equation, slot(c.left), slot(c.right), c.coefficient)) return false;
+    }
+    for (size_t b = 0; b < outputs.size(); ++b) {
+      const size_t row = first + local.equations + b;
+      if (!consume(row, slot(outputs[b]), 0, field.one())) return false;
+      if (((digest.data[b / 8] >> (b % 8)) & 1) && !consume(row, 0, 0, field.one())) return false;
+    }
+    return it == stop;
+  }
+
   bool bind_one(const SignedWalletLayout& layout, size_t lane, size_t nonce_bit,
                 const SignedWalletHLeaf& claim, const Reconstructed& base,
                 const std::array<X,54>& coeff, std::span<const X> batch, size_t position,
@@ -139,6 +180,7 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
       collect(evidence->affine_rows);
       collect(evidence->word_rows);
       collect(evidence->canonical_rows);
+      if (!check_hash_rows(p, *evidence, claim.digest)) return false;
       for (size_t i = 0; i < slots.size(); ++i) {
         auto corner = first_corner(evidence->word_rows[i]+1);
         for (size_t b = 0; b < 128; ++b) {
