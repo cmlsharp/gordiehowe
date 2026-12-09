@@ -1151,6 +1151,7 @@ public import GordieHowe.ProofSystem.Folding.AggregationVariablePairROM
 public import GordieHowe.ProofSystem.Folding.AggregationVariablePairQROM
 public import GordieHowe.ProofSystem.Folding.AggregationWireHead
 public import GordieHowe.ProofSystem.Folding.AggregationWireSwitchOpening
+public import GordieHowe.ProofSystem.Folding.AggregationWireSwitchStage
 public import GordieHowe.ProofSystem.Folding.AggregationTranscriptVectors
 public import GordieHowe.ProofSystem.Folding.AggregationVerified
 public import GordieHowe.ProofSystem.Folding.AggregationViewAgreement
@@ -1236,6 +1237,7 @@ public import GordieHowe.ProofSystem.Folding.SwitchSPIOP
 public import GordieHowe.ProofSystem.Folding.SwitchTerminal
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalExtract
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalKnowledge
+public import GordieHowe.ProofSystem.Folding.SwitchTerminalOmission
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalProtocol
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalRBR
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalROM

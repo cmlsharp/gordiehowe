@@ -477,4 +477,9 @@ theorem accepted_of_parseNative {K : Type} {fb n : ℕ}
   obtain ⟨hprefix, hcheck⟩ := accepted_of_read FB hv rt hread hroot
   exact ⟨hv, hprefix, hcheck⟩
 
+/-- Small kernel-evaluated order and malformed-position examples. -/
+example : validCheck 8 [0, 3, 5] = true := by decide +kernel
+example : Multiproof.sibNodes 8 [0, 3, 5] = [12, 10, 9, 7] := by decide +kernel
+example : validCheck 8 [3, 3] = false := by decide +kernel
+
 end GordieHowe.Folding.AggregationWireSwitchOpening
