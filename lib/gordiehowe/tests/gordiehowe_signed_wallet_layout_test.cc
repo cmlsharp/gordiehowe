@@ -230,5 +230,52 @@ TEST(SignedWalletLayout, FixedMessageAndScalarEncodingBoundaries) {
   EXPECT_TRUE(part->assignment(packets));
 }
 
+TEST(SignedWalletLayout, OpeningSumchecksBindSigmaAndBothChallengeStreams) {
+  std::vector<ByteVector> packets{fixture()};
+  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  ASSERT_TRUE(layout);
+  const std::vector<ByteVector> headers{layout->header()}, statements(1, ByteVector(1344, 0));
+  const std::vector<uint64_t> lengths{packets[0].size()};
+  std::array<SignedWalletEvaluationInputs,1> inputs;
+  std::array<size_t,2> sigma{};
+  // A local algebraic fixture with zero sigma, round messages, E and targets.
+  // Nonzero challenge coordinates make a change to sigma propagate to the end.
+  for (size_t d = 0; d < 2; ++d) {
+    const size_t n = d ? 10 : 9, k = d ? 653 : 512, l = d ? 11 : 3;
+    auto& ch = inputs[0][d];
+    ch.rho.resize(16);
+    ch.rho[0] = 1;
+    ch.coefficients.resize(16*l);
+    ch.coefficients[0] = 1;
+    ch.targets.resize(16*l);
+    ch.point.resize(16*n);
+    for (size_t j = 0; j < n; ++j) ch.point[16*j] = 2;
+    const size_t e = SignedWalletResponses::response_offset(*layout, d, 0);
+    sigma[d] = e - 16*(1+2*n);
+    std::fill(packets[0].begin()+sigma[d], packets[0].begin()+e+16*k, 0);
+  }
+  auto make = [&] { return SignedWalletControlBlock::make({}, statements, headers, lengths,
+                                                        4096, {}, {}, inputs); };
+  const auto part = make();
+  ASSERT_TRUE(part);
+  const auto w = part->assignment(packets);
+  ASSERT_TRUE(w);
+  EXPECT_TRUE(equations_hold(Fp64G4{}, part->program.odd, w->odd));
+  EXPECT_TRUE(equations_hold(GF2_256<>{}, part->program.binary, w->binary));
+  for (size_t d = 0; d < 2; ++d) {
+    packets[0][sigma[d]] = 1;
+    EXPECT_FALSE(part->assignment(packets));
+    packets[0][sigma[d]] = 0;
+    inputs[0][d].targets[0] = 1;
+    const auto changed = make();
+    ASSERT_TRUE(changed);
+    EXPECT_NE(changed->block.outer_pin, part->block.outer_pin);
+    EXPECT_FALSE(changed->assignment(packets));
+    inputs[0][d].targets[0] = 0;
+  }
+  inputs[0][1].point.pop_back();
+  EXPECT_FALSE(make());
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::folding

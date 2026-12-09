@@ -21,6 +21,7 @@
 
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "merkle/merkle_tree.h"
@@ -52,13 +53,21 @@ void merkle_leaf_begin(Hash &sha, const BasicMerkleNonce<Hash> &nonce,
   sha.Update(nonce.bytes, salt_len);
 }
 
-// A prepared wallet can replay everything except one Merkle authentication.
-// The caller must discharge this obligation against the recorded root.
+// Canonical native field bytes of the evaluation sumcheck's verifier ports.
+// These values can be captured during ordinary replay to compare the
+// aggregation circuit to the same accepted wallet opening.
+struct EvaluationSumcheckInputs {
+  std::vector<uint8_t> rho, coefficients, targets, point;
+};
+
+// A prepared wallet can replay everything except selected authentications.
+// The caller must discharge each obligation against its recorded root.
 enum class MerklePathEncoding { kComplete, kOmitted };
 
 template <class Hash>
 struct PendingMerkleOpening {
   explicit PendingMerkleOpening(MerklePathEncoding format) : encoding(format) {}
+  std::optional<EvaluationSumcheckInputs> evaluation;
   MerklePathEncoding encoding;
   size_t path_offset = 0, sibling_count = 0, tree_size = 0;
   BasicDigest<Hash> root{};

@@ -559,6 +559,17 @@ class LigeroVerifier {
 
     EvaluationChallenges ch;
     evaluation_challenges(p, proof, ts, nl, ch, F);
+    if (auto* pending = proof.merkle.pending; pending && pending->evaluation) {
+      auto encode = [&](const Elt* data, size_t size, std::vector<uint8_t>& out) {
+        out.resize(size * Field::kBytes);
+        for (size_t i = 0; i < size; ++i) F.to_bytes_field(out.data() + i*Field::kBytes, data[i]);
+      };
+      auto& inputs = *pending->evaluation;
+      encode(&ch.rho, 1, inputs.rho);
+      encode(ch.alphal.data(), nl, inputs.coefficients);
+      encode(b, nl, inputs.targets);
+      encode(ch.r.data(), nk, inputs.point);
+    }
     // The last challenge point: reject if any point overran its stream
     // budget.
     if (ts.exhausted()) {

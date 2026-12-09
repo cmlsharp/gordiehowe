@@ -10,6 +10,7 @@
 #include "gordiehowe/folding/signed_wallet_fixed_fields.h"
 #include "gordiehowe/folding/signed_wallet_layout.h"
 #include "gordiehowe/folding/signed_wallet_responses.h"
+#include "gordiehowe/folding/signed_wallet_sumcheck.h"
 
 namespace proofs::gordiehowe::folding {
 
@@ -36,9 +37,13 @@ class SignedWalletControlBlock {
       const AggregateDigest& wallet_pin, std::span<const ByteVector> statements,
       std::span<const ByteVector> headers, const std::vector<uint64_t>& lengths,
       size_t terminal_cells, std::span<const SignedWalletPath> paths = {},
-      SignedWalletFieldChecks fields = {}) {
+      SignedWalletFieldChecks fields = {}, std::span<const SignedWalletEvaluationInputs> opening = {}) {
     if (statements.empty() || statements.size() != headers.size() ||
         statements.size() != lengths.size() || terminal_cells < 16) return std::nullopt;
+    if (!opening.empty()) {
+      if (opening.size() != lengths.size()) return std::nullopt;
+      fields = {.responses=true, .columns=true, .fixed_fields=true};
+    }
     SignedWalletControlBlock out;
     out.block = {2, wallet_pin, {}, 0, {}, {}, lengths};
     // One u32 population count per binary fingerprint coordinate.
@@ -97,6 +102,10 @@ class SignedWalletControlBlock {
     if (fields.fixed_fields &&
         !out.fixed_.bind(out.program.odd, out.layouts_, packet_starts, fields.responses, next_odd))
       return std::nullopt;
+    if (!opening.empty() &&
+        (!out.odd_sumcheck_.bind(out.program.odd, out.layouts_, packet_starts, opening, next_odd) ||
+         !out.binary_sumcheck_.bind(out.program.binary, out.layouts_, packet_starts, opening, next_cell)))
+      return std::nullopt;
     if (fields.responses || fields.columns || fields.fixed_fields)
       out.program.odd.schedule = merkle_switch_schedule(next_odd, terminal_cells);
     if (!paths.empty() || fields.responses || fields.columns)
@@ -139,6 +148,8 @@ class SignedWalletControlBlock {
       }
     }
     if (!responses_.fill(packets, w) || !columns_.fill(packets, w) || !fixed_.fill(packets, w.odd))
+      return std::nullopt;
+    if (!odd_sumcheck_.fill(program.odd, w.odd) || !binary_sumcheck_.fill(program.binary, w.binary))
       return std::nullopt;
     return w;
   }
@@ -210,6 +221,8 @@ class SignedWalletControlBlock {
   SignedWalletResponses responses_;
   SignedWalletColumns columns_;
   SignedWalletFixedFields fixed_;
+  SignedWalletSumcheck<Fp64G4> odd_sumcheck_;
+  SignedWalletSumcheck<GF2_256<>> binary_sumcheck_;
   std::vector<SignedWalletLayout> layouts_;
   std::vector<BoundPath> paths_;
 };

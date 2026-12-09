@@ -52,12 +52,13 @@ int measure_layout(const bench::Flags& flags) {
   const size_t depth = flags.num("path-depth");
   if (flags.given("proof-out") && !flags.on("prove"))
     throw bench::UsageError("--proof-out requires --prove");
-  if ((flags.on("responses") || flags.on("columns") || flags.on("decode")) && !flags.on("prove"))
-    throw bench::UsageError("--responses, --columns and --decode require --prove");
+  if ((flags.on("responses") || flags.on("columns") || flags.on("decode") || flags.on("sumcheck")) &&
+      !flags.on("prove")) throw bench::UsageError("field and sumcheck checks require --prove");
   if (depth > 15) throw bench::UsageError("the signed H opening has height at most 15");
   if (!lanes || lanes > UINT32_MAX || terminal < 16)
     throw bench::UsageError("positive wallet count and at least 16 terminal cells required");
-  const bool response_check = flags.on("responses");
+  const bool sumcheck = flags.on("sumcheck"), decode = flags.on("decode") || sumcheck;
+  const bool response_check = flags.on("responses") || sumcheck;
   issued_rs::Env<P> env;
   const auto relation = compile_payment_with_encoders<P>(env, make_payment(0));
   const auto& wallet = relation.typed<WalletSystem>();
@@ -66,6 +67,9 @@ int measure_layout(const bench::Flags& flags) {
   std::vector<Bytes> public_inputs, headers, packets;
   std::vector<uint64_t> lengths;
   std::vector<folding::SignedWalletPath> paths;
+  std::vector<folding::SignedWalletEvaluationInputs> openings;
+  size_t opening_bytes = 0;
+  double replay_ms = 0;
   std::vector<std::vector<issued_rs::Endpoint<Fp64G2>>> odd(response_check ? lanes : 0);
   std::vector<std::vector<issued_rs::Endpoint<GF2_128<>>>> binary(response_check ? lanes : 0);
   size_t total_bytes = 0, control_bytes = 0;
@@ -80,7 +84,20 @@ int measure_layout(const bench::Flags& flags) {
       env.rsa.current = &odd[i];
       env.rsh.current = &binary[i];
     }
-    if (!local.verify(packet, nullptr, !response_check && default_multithreaded())) return 1;
+    const auto replay_start = Clock::now();
+    if (sumcheck) {
+      const std::array<size_t,2> domains{0,1};
+      auto claims = local.replay_for_merkle_openings(packet, domains, MerklePathEncoding::kComplete, true);
+      if (!claims || claims->size() != 2) return 1;
+      auto& lane = openings.emplace_back();
+      for (size_t d = 0; d < domains.size(); ++d) {
+        if (!(*claims)[d].evaluation) return 1;
+        lane[d] = std::move(*(*claims)[d].evaluation);
+        const auto& e = lane[d];
+        opening_bytes += e.rho.size() + e.coefficients.size() + e.targets.size() + e.point.size();
+      }
+    } else if (!local.verify(packet, nullptr, !response_check && default_multithreaded())) return 1;
+    replay_ms += ms(replay_start);
     env.rsa.current = nullptr;
     env.rsh.current = nullptr;
     const auto layout = folding::SignedWalletLayout::from_packet(packet);
@@ -124,7 +141,7 @@ int measure_layout(const bench::Flags& flags) {
   const auto start = Clock::now();
   const auto pin = wallet_pin(wallet.compiled().digest(), statements);
   auto part = folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths, terminal,
-      paths, {response_check, flags.on("columns") || flags.on("decode"), flags.on("decode")});
+      paths, {response_check, flags.on("columns") || decode, decode}, openings);
   if (!part) return 1;
   auto witness = part->assignment(packets);
   if (!witness) return 1;
@@ -158,13 +175,16 @@ int measure_layout(const bench::Flags& flags) {
   incorrect[0].data[0] ^= 1;
   if (folding::verify_quadratic_aggregate(part->block, part->program, *proof, &incorrect)) return 1;
   issued_rs::save_verified_proof(flags, *proof);
-  if (flags.on("responses"))
+  if (response_check)
     std::printf("ISSUED_PACKET_RS sites=4 elements=%zu odd_equations=%zu binary_equations=%zu\n",
                 2 * (512 + 653) * lanes, part->program.odd.equations, part->program.binary.equations);
-  if (flags.on("columns") || flags.on("decode"))
+  if (flags.on("columns") || decode)
     std::printf("ISSUED_PACKET_COLUMNS odd_elements=%zu binary_elements=%zu odd_equations=%zu binary_equations=%zu\n",
                 1470*lanes, 1836*lanes, part->program.odd.equations, part->program.binary.equations);
-  if (flags.on("decode")) std::printf("ISSUED_PACKET_DECODE lanes=%zu quotient_upper_bound=13104\n", lanes);
+  if (decode) std::printf("ISSUED_PACKET_DECODE lanes=%zu quotient_upper_bound=13104\n", lanes);
+  if (sumcheck)
+    std::printf("ISSUED_OPENING_SUMCHECK lanes=%zu rounds=%zu public_port_bytes=%zu native_replay_ms=%.3f\n",
+                lanes, 19*lanes, opening_bytes, replay_ms);
   std::printf("ISSUED_LAYOUT_PROOF lanes=%zu terminal_cells=%zu wallets_bytes=%zu length_bytes=%zu "
               "control_bytes=%zu framed_bytes=%llu path_edges=%zu binary_equations=%zu proof_bytes=%zu "
               "prepare_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f accepted=1\n",
@@ -396,6 +416,7 @@ int main(int argc, char **argv) {
            .toggle("responses", "bind the four RS codewords to the original 16-byte wallet response elements")
            .toggle("columns", "decode every sent A and H column element on the committed packet tape")
            .toggle("decode", "check the signed wallet's complete byte encoding, including columns and phase ranges")
+           .toggle("sumcheck", "also prove both opening sumchecks against the challenge ports from accepted wallet replay")
            .toggle("prove", "prove the framing and length controls on the complete two-field packet tape");
      }, gordiehowe::examples::signed_payment_bench::measure_layout}});
 }
