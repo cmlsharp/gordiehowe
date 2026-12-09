@@ -103,11 +103,21 @@ The modules are under \path{ProofSystem/Zerocheck/LinearTerminal/}.
 For both paired 32-permutation classical V2 circuits, the exported
 quartic batch has one component, a selector-free terminal, one initial
 field challenge, skip width eight and seventeen multilinear rounds.
-Lean identifies the physical challenge slots for this single-challenge
-variant and proves that each bad event depends only on the transcript
-available at that point. The C++ verifier rejects changed checkpoints,
-public outputs and individual middle coefficients. The compiled pad
-layout and a Fiat--Shamir theorem for the full transcript remain open.
+For the variant that samples the row point in one message, Lean proves
+round-by-round soundness with no assumed challenge counts.
+Writing $q=|K|$, the bounds are $n/q$ for the initial row point,
+$4(w-1)/q$ for the skip, $4/q$ for each of the $n$ rounds,
+$4/(q-1)$ for the terminal and $1/q$ for the final opening.
+For the exported $w=8$, $n=17$ instance their sum is
+$114/q+4/(q-1)$, about $2^{-121.1}$ at $q=2^{128}$.
+The $2^{-123}$ planning target applies to each challenge.
+Lean also derives acceptance from the indexed sparse terminal and
+opening rows, assuming the committed pads occupy the specified cells
+and the dense opening computes the true operand evaluation.
+The C++ verifier rejects changed checkpoints, public outputs and
+individual middle coefficients. Certifying those two bindings on an
+exported circuit and applying Fiat--Shamir to the full quartic
+transcript remain open.
 
 \section{Observed cost}
 Table~\ref{tab:keccak} reports complete proofs and the median time to

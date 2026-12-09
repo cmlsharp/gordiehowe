@@ -557,6 +557,30 @@ private theorem count_skip [Fintype K] [DecidableEq K]
   · congr 1
   · simp only [Sumcheck.FieldSkip.rEvent_deg]
 
+open scoped NNReal Classical in
+theorem count_rho_at [Fintype K] [DecidableEq K]
+    (c : Context K w n k)
+    (tr : (onePhase K w n k).Transcript (Fin.last _)) :
+    ((Finset.univ.filter fun ch : (onePhase K w n k).Challenge (idxRho K w n k) =>
+      bad (idxRho K w n k) c
+        (Function.update tr (idxRho K w n k).1 ch)).card : ℝ≥0) ≤
+      (n / Fintype.card K : ℝ≥0) *
+        Fintype.card ((onePhase K w n k).Challenge (idxRho K w n k)) := by
+  rw [idxRho_raw]
+  exact count_rho c tr
+
+open scoped NNReal Classical in
+theorem count_skip_at [Fintype K] [DecidableEq K]
+    (c : Context K w n k)
+    (tr : (onePhase K w n k).Transcript (Fin.last _)) :
+    ((Finset.univ.filter fun ch : (onePhase K w n k).Challenge (idxSkip K w n k) =>
+      bad (idxSkip K w n k) c
+        (Function.update tr (idxSkip K w n k).1 ch)).card : ℝ≥0) ≤
+      ((4*(w-1) : ℕ) / Fintype.card K : ℝ≥0) *
+        Fintype.card ((onePhase K w n k).Challenge (idxSkip K w n k)) := by
+  rw [idxSkip_raw]
+  exact count_skip c tr
+
 
 open scoped NNReal in
 noncomputable def error [Fintype K] (i : (onePhase K w n k).ChallengeIdx) : ℝ≥0 :=
