@@ -1,0 +1,6 @@
+blocks,gates_per_block,rounds,sumcheck_bytes,median_prove_ms,median_dense_verify_ms,repetitions
+1,23296,0,0,0.409,0.28,7
+2,23296,1,48,0.912,0.453,7
+8,23296,3,144,3.881,1.701,7
+32,23296,5,240,16.728,6.251,7
+64,23296,6,288,34.275,12.511,7

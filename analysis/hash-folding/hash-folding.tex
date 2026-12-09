@@ -1,0 +1,230 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs}
+\usepackage[margin=1in]{geometry}
+\usepackage[hidelinks]{hyperref}
+\title{Quartic Keccak Checkpoints and Block Folding for SHA-256 in GordieHowe}
+\author{}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+Two Keccak rounds define a quartic relation over the binary field used by
+GordieHowe. We implement that relation in both proof formats and obtain a
+prover-time versus proof-size tradeoff on batches of independent permutations.
+A variant that stores just five column parities at the intermediate round
+recovers most of the space savings at much lower cost.
+For SHA-256 we implement Vega's split into independent compression steps and
+a binding circuit, together with a sumcheck over step indices. We measure
+that reduction with a dense opening of the complete witness. Its short
+sumcheck message is one component of a prospective succinct proof.
+\end{abstract}
+
+\section{Checking two Keccak rounds at a time}
+Fix a private 1,600-bit input per permutation and publish each complete output
+in 100 sixteen-bit words. The verifier checks all 24 Keccak-f[1600] rounds.
+Let $L=\pi\rho\theta$ be the binary linear layer and let
+$C_i(b)_j=b_j+(1+b_{j+1})b_{j+2}+\mathrm{RC}_{i,j}$ within each row.
+Writing $R_i=C_i\circ L$, the constraint for a retained state $y$ is
+$y+R_{i+1}(R_i(x))=0$, coordinatewise. Constants are applied before the
+following linear layer. The extension agrees bit-for-bit with the independent
+Keccak reference on the committed inputs and outputs.\cite[\S3]{fips202}
+
+Each second-round $L$ output depends on eleven bits of the first-round
+state. Each of these has an affine term and one product of affine terms in
+$x$. The outer $\chi$ multiplies two such sums, yielding up to $11^2$ quartic
+terms before collecting equal monomials. The original compiler's nonlinear
+axis sum and eight-operand bit-kernel limit prevent it from batching this
+expression directly. Our explicit coordinate maps expose a 69-operand quartic
+and retain one 1,600-bit state per pair. The alternative records the five
+64-bit column parities of $R_i(x)$. An eleven-operand quadratic checks each
+parity, and a nine-operand quartic checks each output. The 24-round baseline,
+parity variant and full quartic commit 2,400, 1,440 and 1,200 sixteen-bit
+state words per permutation, respectively. These counts exclude the common
+input, reduction pads and commitment opening.
+
+\paragraph{Version 1.}
+The masked batch ends by expanding $Q(m-p)$ in the committed operand
+pads. The prover supplies product cells and the commitment enforces their
+multiplications. For a batch of full quartics the compiler allocates
+1,189 such cells. The parity variant takes 19 for its quartic. This fixed
+cost can outweigh the saved state even when many permutations share one
+batch. The generic masked relation and its extraction are in the published
+construction. We tested the compiled quartic plans natively.\cite{gh}
+
+\paragraph{Version 2.}
+The repository's V2 evaluation opening requires a commitment with zero
+product constraints. Its original quadratic terminal has one masked cross
+coefficient. We generalize it as follows. For the $k$ folded operands $x$
+and independent committed masks $p$, write
+\[
+ Q(x+Tp)=Q(x)+\sum_{j=1}^{D-1}c_jT^j+Q_{[D]}(p)T^D .
+\]
+Phase zero commits $p$, independent masks $b_1,\ldots,b_{D-1}$, and a
+claimed leading coefficient $h$. After sumcheck fixes $x$, the prover sends
+$d_j=c_j-b_j$. The verifier draws $r$ uniformly in $K^\times$ and the
+prover sends $m=x+rp$. The existing operand-opening step binds $m-rp$ to
+the same committed trace. For a selector-free terminal claim $v$ the
+verifier checks the following row, which is affine in committed cells.
+\[
+ v = Q(m)-\sum_{j=1}^{D-1}r^j(d_j+b_j)-r^D h .
+\]
+For merged relations, phase zero commits one $h_i$ per component and the
+verifier uses their challenge-weighted sum. A false $v$ gives a nonzero
+constant coefficient in the discrepancy polynomial, regardless of the
+chosen $h_i$ or $b_j$. At most $D$ nonzero challenges can erase the
+discrepancy. Degree four costs three masked middle coefficients, two more
+than the quadratic. The interactive terminal charge becomes
+$4/(|K|-1)$. The skip with width $w$ spends $4(w-1)/|K|$, and a
+selector-free multilinear round spends $4/|K|$. With $|K|=2^{128}$ and a
+$2^{-123}$ target, $w=8$ gives numerator 28. Width 16 gives 60 and fails the
+target. The quadratic still uses width 16.
+
+The Lean modules under \path{ProofSystem/Zerocheck/LinearTerminal/}
+proves the quadratic expansion, a bound of two bad terminal challenges,
+the masked reduction, and its honest-verifier zero-knowledge theorem.
+Its \texttt{quadAlong\_monoRelation} has degree two in its type.
+The new C++ exporter explicitly declines a V2 quartic Lean plan. A full
+security result requires a degree-four causal transcript, HVZK argument,
+certified row layout and Fiat--Shamir composition. The measurements use
+the native verifier, including rejection tests for altered checkpoints,
+public outputs and individual terminal coefficients.
+
+\section{Observed cost}
+Table~\ref{tab:keccak} reports complete proofs and the median time to
+assemble the witness, prepare the public statement, commit and prove.
+The verifier timings and the one- and eight-permutation results appear in
+\path{keccak.csv}. Each of five fixed-seed repetitions produced an accepting
+proof. The build used LLVM~21.1.8 in Release mode on one Apple M2 Pro
+core (arm64, macOS~15, \texttt{GH\_THREADS=single}). Compilation was
+outside the timer. The QROM parameter families use SHA-384 and
+$\mathrm{GF}(2^{256})$. The ROM families use SHA-256 and
+$\mathrm{GF}(2^{128})$. The target for V1 ROM was $2^{-113.5}$, for V2 ROM
+$2^{-123}$, and for the two wide profiles $2^{-236}$. These are circuit
+and IOP profile targets. A QROM theorem for the new transcript would have
+to account separately for oracle-query losses. The workload contains
+independent permutations. Applying its percentage savings to a payment
+aggregate requires measuring the payment verifier itself.
+
+\begin{table}[ht]
+\centering
+\caption{Complete GH proofs for 32 Keccak-f permutations. The paired
+columns retain five middle-state parities or omit the middle state entirely.}
+\label{tab:keccak}
+\begin{tabular}{lrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Every round} & \multicolumn{2}{c}{Five parities}
+ & \multicolumn{2}{c}{Every other state} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Profile & Bytes & Prove (ms) & Bytes & Prove (ms) & Bytes & Prove (ms)\\
+\midrule
+V1 ROM & 92,366 & 22.7 & 80,798 & 29.6 & 92,478 & 274.8 \\
+V2 ROM & 39,714 & 22.2 & 35,570 & 33.5 & 33,184 & 444.1 \\
+V1 QROM & 232,770 & 45.7 & 217,440 & 58.3 & 269,018 & 617.1 \\
+V2 QROM & 85,624 & 48.3 & 77,720 & 58.1 & 73,912 & 606.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At 32 permutations, retaining parities saves 10.4\% of V2 ROM bytes for
+1.51 times the prover time. Dropping the entire midpoint saves 16.4\% for
+20.0 times the prover time. A single permutation grows from 15,790 bytes to
+16,734 or 16,828 bytes, respectively. The initial input commitments and the
+extra quartic messages limit the gains on small batches. The degrees and
+widths in the raw plans distinguish genuine quartic zerochecks from fallback
+GKR circuits. The full and parity variants each have zero GKR layers.
+
+\section{Folding SHA-256 at block boundaries}
+Vega shares a commitment to the padded message blocks $M_i$ and chaining
+values $H_i$ across a binding circuit and identical step circuits. Step
+$i$ enforces $H_{i+1}=\operatorname{Compress}(H_i,M_i)$. The binding
+circuit pins the IV, checks canonical padding and selects the digest
+consumed by the application. Vega's length-hiding variant can continue
+with whole dummy blocks after the canonical end. SplitNeutronNova folds
+the repeated block instances in $\log_2 n$ rounds. SplitSpartan then proves
+the folded step and the core. Vega also reuses witness commitments across
+credential presentations and uses NovaBlindFold for zero knowledge.
+These mechanisms rely on additional commitment properties. Our experiment
+implements the block reduction on GH's own SHA-256 relation.\cite[pp.~4,
+9, Fig.~4--5]{vega}
+
+The SHA-256 checkpoint problem differs algebraically from Keccak. With
+modular addition, bit $k$ of a word incremented by one equals
+$x_k+\prod_{j<k}x_j$. Removing the carries of even this simple
+addition already loses a degree-four bound for $k>4$. GH retains sum
+words and checks their carry recurrences quadratically. Across blocks,
+all 64 compression rounds share one circuit. Each block contributes
+23,296 bit sites: 144 message-schedule additions, 448 round additions,
+128 choose/majority relations and eight feed-forward additions, each on
+32 bits. The compression inputs, outputs, and intermediate trace words
+determine every site's three affine operands. For the binding circuit we
+use fixed public message length and wire the public block index to its
+position in the shared arrays. A variable-length adaptation over a binary
+field needs an indexed Boolean selection gadget. A field sum of one-hot
+bits equal to one only checks odd parity in characteristic two.
+
+Let $A_g,B_g,C_g$ be the multilinear extensions, in the block index, of
+the three bit columns at site $g$. For $n=2^\ell$ blocks, the committed
+trace determines the following sum. The verifier fixes random block and
+site points $\alpha$ and $\beta$ after binding the trace.
+\[
+ \sum_{i\in\{0,1\}^\ell}\mathrm{eq}(\alpha,i)
+   \sum_g\mathrm{eq}(\beta,g)
+       \left(A_g(i)B_g(i)+C_g(i)\right)=0.
+\]
+The degree in each block variable is at most three. In characteristic two
+the prior claim determines the linear coefficient from the quadratic
+and cubic coefficients. The prover sends three elements per round, then
+binds the two sibling rows at a fresh challenge. At the final point the
+verifier evaluates one relaxed compression residual. The code reads every
+original witness to authenticate that opening and discloses its full contents.
+It checks padding, IV, chaining and the public digest independently. The
+non-succinct verifier rules out false individual compression traces even
+if the prover regenerates its sumcheck messages from a damaged witness.
+
+For 32 blocks (2,039 message bytes), the five sumcheck rounds carry 240
+bytes over $\mathrm{GF}(2^{128})$. In seven single-core runs the median
+prover took 16.73\,ms and the dense verifier took 6.25\,ms. At 64 blocks
+the corresponding figures were 288 bytes, 34.28\,ms and 12.51\,ms.
+These runs include deriving the operand views from the native trace,
+transcript hashing and the final dense evaluation on the verifier.
+The host SHA-256 trace generation precedes the timer.
+
+A succinct GH construction must bind the final evaluation to the original
+GH/Ligero rows and to the same boundary words read by the core, including
+the conditional IV resets for independent messages. Merkle roots do not
+provide Vega's additive commitment operation. A common coded table with a
+verified random linear opening is one candidate. Its opening, code
+agreement, folding challenges, and any ZK masking contribute proof bytes
+and soundness error. Our byte counts exclude that outstanding opening.
+For publicly aggregating previously issued proofs, the inner witnesses
+are generally unavailable. This step protocol applies when the aggregate
+prover has the trace of its own SHA-256 verifier computations.
+
+\paragraph{Reproduction.}
+All source and records are on branch \texttt{research/hash-state-folding}.
+Build and test from a configured repository with the following targets.
+\begin{verbatim}
+cmake --build build --target hash_checkpoint_bench hash_checkpoint_test \
+  sha256_block_fold_bench sha256_block_fold_test -j2
+ctest --test-dir build -R 'KeccakQuartic|Sha256BlockFold' --output-on-failure
+python3 analysis/hash-folding/measure.py --build build --output /tmp/gh-hashes
+\end{verbatim}
+\path{keccak-raw.log.gz} contains the plans, profile records, proof sizes,
+proof digests and timings. \path{sha256-raw.log} records every block-fold run.
+
+\begin{thebibliography}{9}
+\bibitem{gh} C.~Sharp and P.~Grubbs.
+\emph{Faster and Smaller Anonymous Credentials from Standardized Signatures}.
+Public draft distributed as \path{gordiehowe.pdf} in this repository.
+\url{https://github.com/cmlsharp/gordiehowe/blob/main/gordiehowe.pdf}.
+\bibitem{fips202} NIST. \emph{SHA-3 Standard: Permutation-Based Hash and
+Extendable-Output Functions}. FIPS PUB 202, 2015.
+\url{https://doi.org/10.6028/NIST.FIPS.202}.
+\bibitem{vega} D.~Kaviani and S.~Setty.
+\emph{Vega: Low-Latency Zero-Knowledge Proofs over Existing Credentials}.
+IACR Cryptology ePrint Archive, report 2025/2094, November 2026 revision.
+\url{https://eprint.iacr.org/2025/2094}.
+\end{thebibliography}
+\end{document}
