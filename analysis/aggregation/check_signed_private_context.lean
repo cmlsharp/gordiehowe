@@ -3,6 +3,7 @@
 
 import GordieHoweCerts.Applications.SignedPayment.PrivateColumnWire
 import GordieHowe.ProofSystem.Folding.V2SignedPrivateEnvelopeDiscover
+import GordieHowe.ProofSystem.Folding.AggregationWireHead
 
 /-! Recover lane layouts from the received block and compare both context
 digests with the independently printed values of the native verifier. -/
@@ -47,4 +48,13 @@ def main (args : List String) : IO Unit := do
   let context := hexDigest (SignedPaymentPrivateColumnContext.walletContext p SignedPaymentRelease.system)
   if wallet != expectedWallet || context != expectedContext then
     throw (IO.userError "native wallet pin or disclosed-prefix context differs")
-  IO.println s!"Matched {p.disclosed.size} disclosed bytes and {statements.size} external statement bytes; outer payload {z.outerProof.length} bytes."
+  -- The compact odd program stores 512 nonce bits per selected leaf and
+  -- one zero pad. Its first code grid has 16 rows. GKR also has a unit slot.
+  let m := 2 * (plan.count.val * plan.hidden.val)
+  let k := (256*m + 1 + 15) / 16
+  let depth := Nat.clog 2 (16*k + 1)
+  let parsed := if fits : m*256 < 2^32 then (AggregationWireHead.reader fits depth).parse z.outerProof else none
+  let some ((head, _), afterGKR) := parsed |
+    throw (IO.userError "invalid outer roots, count message or arithmetic GKR encoding")
+  IO.println s!"Matched {p.disclosed.size} disclosed bytes and {statements.size} external statement bytes. Outer payload {z.outerProof.length} bytes, canonical prefix {z.outerProof.length - afterGKR.length} bytes."
+  IO.println s!"odd_root={hexDigest head.1.1} binary_root={hexDigest head.1.2}"
