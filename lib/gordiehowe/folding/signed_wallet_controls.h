@@ -9,6 +9,7 @@
 #include "gordiehowe/folding/signed_wallet_columns.h"
 #include "gordiehowe/folding/signed_wallet_fixed_fields.h"
 #include "gordiehowe/folding/signed_wallet_layout.h"
+#include "gordiehowe/folding/signed_wallet_opened_columns.h"
 #include "gordiehowe/folding/signed_wallet_responses.h"
 #include "gordiehowe/folding/signed_wallet_sumcheck.h"
 
@@ -106,6 +107,13 @@ class SignedWalletControlBlock {
         (!out.odd_sumcheck_.bind(out.program.odd, out.layouts_, packet_starts, opening, next_odd) ||
          !out.binary_sumcheck_.bind(out.program.binary, out.layouts_, packet_starts, opening, next_cell)))
       return std::nullopt;
+    const bool solve = std::any_of(opening.begin(), opening.end(), [](const auto& lane) {
+      return lane[0].columns.has_value() || lane[1].columns.has_value();
+    });
+    if (solve &&
+        (!out.odd_solve_.bind(out.program.odd, out.layouts_, packet_starts, out.columns_, opening, next_odd) ||
+         !out.binary_solve_.bind(out.program.binary, out.layouts_, packet_starts, out.columns_, opening, next_cell)))
+      return std::nullopt;
     if (fields.responses || fields.columns || fields.fixed_fields)
       out.program.odd.schedule = merkle_switch_schedule(next_odd, terminal_cells);
     if (!paths.empty() || fields.responses || fields.columns)
@@ -150,6 +158,8 @@ class SignedWalletControlBlock {
     if (!responses_.fill(packets, w) || !columns_.fill(packets, w) || !fixed_.fill(packets, w.odd))
       return std::nullopt;
     if (!odd_sumcheck_.fill(program.odd, w.odd) || !binary_sumcheck_.fill(program.binary, w.binary))
+      return std::nullopt;
+    if (!odd_solve_.fill(program.odd, w.odd) || !binary_solve_.fill(program.binary, w.binary))
       return std::nullopt;
     return w;
   }
@@ -223,6 +233,8 @@ class SignedWalletControlBlock {
   SignedWalletFixedFields fixed_;
   SignedWalletSumcheck<Fp64G4> odd_sumcheck_;
   SignedWalletSumcheck<GF2_256<>> binary_sumcheck_;
+  SignedWalletOpenedColumns<Fp64G4> odd_solve_;
+  SignedWalletOpenedColumns<GF2_256<>> binary_solve_;
   std::vector<SignedWalletLayout> layouts_;
   std::vector<BoundPath> paths_;
 };

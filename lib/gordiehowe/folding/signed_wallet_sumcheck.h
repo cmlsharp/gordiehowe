@@ -3,7 +3,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_SIGNED_WALLET_SUMCHECK_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_SIGNED_WALLET_SUMCHECK_H_
 
-#include "gordiehowe/folding/signed_wallet_field_words.h"
+#include "gordiehowe/folding/signed_wallet_arithmetic.h"
 #include "gordiehowe/folding/signed_wallet_responses.h"
 #include "merkle/merkle_commitment.h"
 
@@ -15,13 +15,10 @@ using SignedWalletEvaluationInputs = std::array<EvaluationSumcheckInputs, 2>;
 // replay. Every sigma, round coefficient and systematic E entry is private
 // and read from the original packet. The endpoint folds E in native bit order.
 template <class F>
-class SignedWalletSumcheck {
-  using E = typename F::Elt;
+class SignedWalletSumcheck : public SignedWalletArithmetic<F> {
+  using Base = SignedWalletArithmetic<F>;
+  using Term = typename Base::Term;
   using I = std::conditional_t<F::kCharacteristicTwo, GF2_128<>, Fp64G2>;
-  struct Term { size_t left, right; E weight; };
-  struct Gate { size_t slot, begin, end; };
-  std::vector<Gate> gates_;
-  std::vector<std::pair<size_t,size_t>> equalities_;
 
  public:
   bool bind(AggregateFieldProgram<F>& p, std::span<const SignedWalletLayout> layouts,
@@ -36,15 +33,7 @@ class SignedWalletSumcheck {
     const I inner;
     const auto one = f.one(), negative = f.mone();
     const auto basis = wallet_word_basis(f);
-    auto gate = [&](std::span<const Term> rhs) {
-      const size_t row = p.equations++, begin = p.corners.size(), slot = 1 + next++;
-      for (const auto& t : rhs)
-        if (t.weight != f.zero()) p.corners.push_back({row, t.left, t.right, t.weight});
-      gates_.push_back({slot, begin, p.corners.size()});
-      p.corners.push_back({row, slot, 0, negative});
-      return slot;
-    };
-    auto terms = [&](std::initializer_list<Term> ts) { return gate(std::span(ts.begin(), ts.size())); };
+    auto terms = [&](std::initializer_list<Term> ts) { return this->gate(p, next, ts); };
     for (size_t lane = 0; lane < inputs.size(); ++lane) {
       const auto& in = inputs[lane][binary];
       auto ports = [&](const std::vector<uint8_t>& bytes, size_t n, std::vector<size_t>& slots) {
@@ -67,11 +56,11 @@ class SignedWalletSumcheck {
         expression.clear();
         for (size_t j = 0; j < basis.size(); ++j)
           expression.push_back({1+sigma_bit+128*i+j, 0, basis[j]});
-        messages.push_back(gate(expression));
+        messages.push_back(this->gate(p, next, expression));
       }
       expression.clear();
       for (size_t i = 0; i < targets; ++i) expression.push_back({alpha[i], target[i], one});
-      const size_t dot = gate(expression);
+      const size_t dot = this->gate(p, next, expression);
       size_t claim = terms({{messages[0], 0, one}, {rho[0], dot, one}});
       for (size_t i = 0; i < rounds; ++i) {
         const size_t c0 = messages[1+2*i], c2 = messages[2+2*i];
@@ -91,28 +80,11 @@ class SignedWalletSumcheck {
         }
         values.resize(n);
       }
-      const size_t row = p.equations++;
-      p.corners.push_back({row, claim, 0, one});
-      p.corners.push_back({row, values[0], 0, negative});
-      equalities_.emplace_back(claim,values[0]);
+      this->equal(p, claim, values[0]);
     }
     return true;
   }
 
-  bool fill(const AggregateFieldProgram<F>& p, std::vector<E>& w) const {
-    const F f;
-    auto value = [&](size_t slot) { return slot ? w[slot-1] : f.one(); };
-    for (const auto& gate : gates_) {
-      E sum = f.zero();
-      for (size_t i = gate.begin; i < gate.end; ++i) {
-        const auto& c = p.corners[i];
-        f.add(sum, f.mulf(c.coefficient, f.mulf(value(c.left), value(c.right))));
-      }
-      w[gate.slot-1] = sum;
-    }
-    for (const auto& [a,b] : equalities_) if (value(a) != value(b)) return false;
-    return true;
-  }
 };
 
 }  // namespace proofs::gordiehowe::folding

@@ -559,11 +559,11 @@ class LigeroVerifier {
 
     EvaluationChallenges ch;
     evaluation_challenges(p, proof, ts, nl, ch, F);
+    auto encode = [&](const Elt* data, size_t size, std::vector<uint8_t>& out) {
+      out.resize(size * Field::kBytes);
+      for (size_t i = 0; i < size; ++i) F.to_bytes_field(out.data() + i*Field::kBytes, data[i]);
+    };
     if (auto* pending = proof.merkle.pending; pending && pending->evaluation) {
-      auto encode = [&](const Elt* data, size_t size, std::vector<uint8_t>& out) {
-        out.resize(size * Field::kBytes);
-        for (size_t i = 0; i < size; ++i) F.to_bytes_field(out.data() + i*Field::kBytes, data[i]);
-      };
       auto& inputs = *pending->evaluation;
       encode(&ch.rho, 1, inputs.rho);
       encode(ch.alphal.data(), nl, inputs.coefficients);
@@ -711,6 +711,15 @@ class LigeroVerifier {
     batch_solve(&req[p.ildt * p.nreq], p, proof, ch.idx.data(), batch->data(),
                 all_rows.data(), *tab, yopen, vopen, interpolator, F,
                 ext[1].data());
+    if (auto* pending = proof.merkle.pending;
+        pending && pending->evaluation && pending->evaluation->columns) {
+      auto& inputs = *pending->evaluation->columns;
+      inputs.positions.assign(ch.idx.begin(), ch.idx.end());
+      encode(a.data() + 2, a.size() - 2, inputs.row_coefficients);
+      encode(batch->data(), batch->size(), inputs.batch);
+      encode(rows, p.nreq, inputs.r);
+      encode(req.data() + p.ildt * p.nreq, p.nreq, inputs.fstar);
+    }
 
     {
       profiling::Scope sc(key("bin.v.ligero.merkle", "odd.v.ligero.merkle"));

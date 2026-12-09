@@ -46,7 +46,7 @@ add_test(NAME GordieHoweIssuedBlock.CommittedInterpolation
 add_test(NAME GordieHoweIssuedBlock.PacketLayout
          COMMAND aggregation_issued_bench layout --profile v2 --lanes 2 --seed 41 --path-depth 2)
 add_test(NAME GordieHoweIssuedBlock.PacketFields
-         COMMAND aggregation_issued_bench layout --profile v2 --lanes 1 --seed 41 --prove --sumcheck)
+         COMMAND aggregation_issued_bench layout --profile v2 --lanes 1 --seed 41 --prove --opened-columns)
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.QuadraticSignedWalletPaths
                      GordieHoweIssuedBlock.Interpolation.narrow

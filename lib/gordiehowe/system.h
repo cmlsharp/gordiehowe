@@ -2717,7 +2717,7 @@ class BasicPrepared {
   // caller against the root and query indices returned by this replay.
   std::optional<std::vector<PendingMerkleOpening<Hash>>> replay_for_merkle_openings(
       const std::vector<uint8_t>& proof, std::span<const size_t> domains,
-      MerklePathEncoding encoding, bool capture_evaluation = false) const {
+      MerklePathEncoding encoding, EvaluationCapture capture = EvaluationCapture::kNone) const {
     if (!cs_.seal_ || !cs_.canonical_columns_ || domains.empty() ||
         domains.size() > cs_.compiled_.size()) return std::nullopt;
     std::vector<PendingMerkleOpening<Hash>> openings(domains.size(), PendingMerkleOpening<Hash>(encoding));
@@ -2726,7 +2726,10 @@ class BasicPrepared {
       const size_t d = domains[i];
       if (d >= selected.size() || selected[d]) return std::nullopt;
       selected[d] = &openings[i];
-      if (capture_evaluation) openings[i].evaluation.emplace();
+      if (capture != EvaluationCapture::kNone) {
+        auto& evaluation = openings[i].evaluation.emplace();
+        if (capture == EvaluationCapture::kColumns) evaluation.columns.emplace();
+      }
     }
     if (!verify_impl(proof, nullptr, false, selected)) return std::nullopt;
     for (const auto& opening : openings) if (!opening.tree_size) return std::nullopt;

@@ -277,5 +277,62 @@ TEST(SignedWalletLayout, OpeningSumchecksBindSigmaAndBothChallengeStreams) {
   EXPECT_FALSE(make());
 }
 
+TEST(SignedWalletLayout, ReconstructsOmittedRowsAtUpperAndOtherQueryNodes) {
+  std::vector<ByteVector> packets{fixture()};
+  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  ASSERT_TRUE(layout);
+  const std::vector<ByteVector> headers{layout->header()}, statements(1, ByteVector(1344, 0));
+  const std::vector<uint64_t> lengths{packets[0].size()};
+  std::array<SignedWalletEvaluationInputs,1> inputs;
+  for (size_t d = 0; d < 2; ++d) {
+    const size_t n = d ? 10 : 9, k = d ? 653 : 512, l = d ? 11 : 3;
+    const size_t g = d ? 53 : 29, s = d ? 29 : 17, q = d ? 34 : 49;
+    auto& ch = inputs[0][d];
+    ch.rho.resize(16);
+    ch.coefficients.resize(16*l);
+    ch.targets.resize(16*l);
+    ch.point.resize(16*n);
+    auto& c = ch.columns.emplace();
+    c.row_coefficients.resize(16*g);
+    c.batch.resize(16*(2+g)*(1+s));
+    c.r.resize(16*q);
+    c.fstar.resize(16*q);
+    c.positions.resize(q);
+    std::iota(c.positions.begin(), c.positions.end(), 0);
+    const size_t h = SignedWalletResponses::response_offset(*layout, d, 1);
+    const size_t e = SignedWalletResponses::response_offset(*layout, d, 0);
+    // With zero batch coefficients and E=0,H=1, R=0 and fstar=1 everywhere.
+    std::fill(packets[0].begin()+h, packets[0].begin()+e+16*k, 0);
+    for (size_t i = 0; i < k+s; ++i) packets[0][h+16*i] = 1;
+    for (size_t j = 0; j < q; ++j) c.fstar[16*j] = 1;
+  }
+  auto make = [&] { return SignedWalletControlBlock::make({}, statements, headers, lengths,
+                                                         4096, {}, {}, inputs); };
+  const auto part = make();
+  ASSERT_TRUE(part);
+  const auto w = part->assignment(packets);
+  ASSERT_TRUE(w);
+  EXPECT_TRUE(equations_hold(Fp64G4{}, part->program.odd, w->odd));
+  EXPECT_TRUE(equations_hold(GF2_256<>{}, part->program.binary, w->binary));
+  for (size_t d = 0; d < 2; ++d) {
+    auto& c = *inputs[0][d].columns;
+    const size_t upper = SignedWalletResponses::response_offset(*layout, d, 1) + 16*(d ? 653 : 512);
+    packets[0][upper] = 2;
+    EXPECT_FALSE(part->assignment(packets));
+    packets[0][upper] = 1;
+    for (auto* claim : {&c.r, &c.fstar}) {
+      claim->front() ^= 1;
+      const auto bad = make();
+      ASSERT_TRUE(bad);
+      EXPECT_NE(bad->block.outer_pin, part->block.outer_pin);
+      EXPECT_FALSE(bad->assignment(packets));
+      claim->front() ^= 1;
+    }
+    c.positions[1] = c.positions[0];
+    EXPECT_FALSE(make());
+    c.positions[1] = 1;
+  }
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::folding

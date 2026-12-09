@@ -52,12 +52,14 @@ int measure_layout(const bench::Flags& flags) {
   const size_t depth = flags.num("path-depth");
   if (flags.given("proof-out") && !flags.on("prove"))
     throw bench::UsageError("--proof-out requires --prove");
-  if ((flags.on("responses") || flags.on("columns") || flags.on("decode") || flags.on("sumcheck")) &&
+  if ((flags.on("responses") || flags.on("columns") || flags.on("decode") || flags.on("sumcheck") ||
+       flags.on("opened-columns")) &&
       !flags.on("prove")) throw bench::UsageError("field and sumcheck checks require --prove");
   if (depth > 15) throw bench::UsageError("the signed H opening has height at most 15");
   if (!lanes || lanes > UINT32_MAX || terminal < 16)
     throw bench::UsageError("positive wallet count and at least 16 terminal cells required");
-  const bool sumcheck = flags.on("sumcheck"), decode = flags.on("decode") || sumcheck;
+  const bool solve = flags.on("opened-columns");
+  const bool sumcheck = flags.on("sumcheck") || solve, decode = flags.on("decode") || sumcheck;
   const bool response_check = flags.on("responses") || sumcheck;
   issued_rs::Env<P> env;
   const auto relation = compile_payment_with_encoders<P>(env, make_payment(0));
@@ -68,7 +70,7 @@ int measure_layout(const bench::Flags& flags) {
   std::vector<uint64_t> lengths;
   std::vector<folding::SignedWalletPath> paths;
   std::vector<folding::SignedWalletEvaluationInputs> openings;
-  size_t opening_bytes = 0;
+  size_t opening_bytes = 0, solve_ports = 0, solve_claim = 0;
   double replay_ms = 0;
   std::vector<std::vector<issued_rs::Endpoint<Fp64G2>>> odd(response_check ? lanes : 0);
   std::vector<std::vector<issued_rs::Endpoint<GF2_128<>>>> binary(response_check ? lanes : 0);
@@ -87,7 +89,8 @@ int measure_layout(const bench::Flags& flags) {
     const auto replay_start = Clock::now();
     if (sumcheck) {
       const std::array<size_t,2> domains{0,1};
-      auto claims = local.replay_for_merkle_openings(packet, domains, MerklePathEncoding::kComplete, true);
+      const auto capture = solve ? EvaluationCapture::kColumns : EvaluationCapture::kSumcheck;
+      auto claims = local.replay_for_merkle_openings(packet, domains, MerklePathEncoding::kComplete, capture);
       if (!claims || claims->size() != 2) return 1;
       auto& lane = openings.emplace_back();
       for (size_t d = 0; d < domains.size(); ++d) {
@@ -95,6 +98,12 @@ int measure_layout(const bench::Flags& flags) {
         lane[d] = std::move(*(*claims)[d].evaluation);
         const auto& e = lane[d];
         opening_bytes += e.rho.size() + e.coefficients.size() + e.targets.size() + e.point.size();
+        if (solve) {
+          if (!e.columns) return 1;
+          const auto& c = *e.columns;
+          solve_ports += c.row_coefficients.size() + c.batch.size() + 4*c.positions.size();
+          solve_claim += c.r.size() + c.fstar.size();
+        }
       }
     } else if (!local.verify(packet, nullptr, !response_check && default_multithreaded())) return 1;
     replay_ms += ms(replay_start);
@@ -185,6 +194,10 @@ int measure_layout(const bench::Flags& flags) {
   if (sumcheck)
     std::printf("ISSUED_OPENING_SUMCHECK lanes=%zu rounds=%zu public_port_bytes=%zu native_replay_ms=%.3f\n",
                 lanes, 19*lanes, opening_bytes, replay_ms);
+  if (solve)
+    std::printf("ISSUED_OPENED_COLUMNS lanes=%zu leaves=%zu solved_elements=%zu "
+                "public_port_bytes=%zu output_bytes=%zu\n",
+                lanes, 83*lanes, 166*lanes, solve_ports, solve_claim);
   std::printf("ISSUED_LAYOUT_PROOF lanes=%zu terminal_cells=%zu wallets_bytes=%zu length_bytes=%zu "
               "control_bytes=%zu framed_bytes=%llu path_edges=%zu binary_equations=%zu proof_bytes=%zu "
               "prepare_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f accepted=1\n",
@@ -417,6 +430,7 @@ int main(int argc, char **argv) {
            .toggle("columns", "decode every sent A and H column element on the committed packet tape")
            .toggle("decode", "check the signed wallet's complete byte encoding, including columns and phase ranges")
            .toggle("sumcheck", "also prove both opening sumchecks against the challenge ports from accepted wallet replay")
+           .toggle("opened-columns", "also prove every omitted R and fstar value against accepted-wallet column claims")
            .toggle("prove", "prove the framing and length controls on the complete two-field packet tape");
      }, gordiehowe::examples::signed_payment_bench::measure_layout}});
 }
