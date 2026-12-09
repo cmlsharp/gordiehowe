@@ -182,6 +182,16 @@ uniform point $u\in\F^b$, check, for each site,
 Zero-pad the unused map endpoints. This shares an interpolation across
 wallets and leaves the independent transcript decisions intact.
 
+Each displayed coordinate is affine on the first committed table.
+We therefore append it directly to the first code switch. Only the
+local quadratic verifier checks enter GKR, whose circuit and pad layout
+are fixed before the lane point is sampled. If the switch chooses output
+weights $v$, the weighted check uses
+$\langle v,\bar Y_s\rangle-\langle A_s^\top v,\bar X_s\rangle$,
+where bars denote the lane projection above. The transpose is applied
+once for the block at this site. This avoids a GKR gate for each entry
+of each lane's interpolation matrix.
+
 For V1, apply the projection to each recurring RS extension in the
 low-degree, linear and quadratic tests. Keep the published reader's
 accepted encodings and reconstruct each leaf in its original order.
@@ -507,10 +517,26 @@ constant-one input. \texttt{QuadraticSwitch} proves the extraction bound
 for this circuit. \texttt{ProjectedQuadratics} proves the complete
 interactive error bound after a common projection, enforcing the
 original local equations and all lanes on the decoded message.
+\texttt{ProjectedRootClaims} proves that appending these affine checks
+to the switch enforces the same projected system.
 \texttt{WalletBlockBytes} and \texttt{WalletBitEquality} prove ordered
 packet equality across the two fields. \texttt{WalletPairGame} proves
 interactive extraction of both decoded traces and their common bit tape,
-allowing the second prover to see the entire first transcript. \texttt{SwitchFlatFormat}
+allowing the second prover to see the entire first transcript.
+\texttt{WalletBlockReader} recovers each length-prefixed packet in order and
+checks the final zero padding. \texttt{IssuedAggregationGame} composes this
+reader with both verifier circuits. Its conclusion identifies the actual
+bytes returned by the extractor. The hypotheses specify which quadratic
+equations implement each local verifier.
+
+\texttt{AggregationProtocol} places both roots before the shared challenge
+in a single typed transcript. It proves that a failed extraction on an
+accepting transcript entails a bad projection, a GKR challenge failure,
+or a failure in one of the recursive switches. The projection bound allows
+the aggregator to choose the 256 integer counts after seeing the challenge.
+\texttt{SwitchFlatStageTransport} proves that authenticated columns at all
+depths enforce the equations on the same committed trees.
+\texttt{SwitchFlatFormat}
 fixes the canonical 512-byte column and the exact-size unordered
 Fisher--Yates query reader for every stage. The bridge to a layered-circuit
 certificate, including its pad openings, is in \texttt{UnmaskedGKR}.
@@ -533,6 +559,10 @@ nodes, including on an incorrect low-row tape. \texttt{V2SignedOpeningPair}
 combines the native readers, forked transcript, openings and seal.
 The native pre-gamma transcript is computed from the packet. The arithmetic
 targets and coefficient maps for both domains are separate obligations.
+\texttt{V2IssuedAggregation} specializes the interactive extraction
+theorem to the native signed-wallet verifier, conditional on those two
+reductions and the local circuit realizations. The final seal is checked
+once on the reconstructed wallet transcript.
 \texttt{V2SHA256FlatDigest} proves a finite quadratic digest circuit
 against the wallet's SHA-256 on its padded input bits.
 \texttt{V2CSHAKEAbsorb} proves that its finite circuit produces every

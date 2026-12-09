@@ -3,6 +3,7 @@
 
 module
 
+public import GordieHowe.ProofSystem.Folding.ProjectedRootClaims
 public import GordieHowe.ProofSystem.Folding.SwitchHistory
 public import GordieHowe.ProofSystem.Folding.WalletBitClaims
 public import GordieHowe.Model.IOP.MsgMap
@@ -54,12 +55,12 @@ variable {A : Oracle GoldilocksExt4} {H : Oracle GF2_256} (P : Pair A H b m)
 namespace Pair
 
 abbrev AExec (c : Coins b) (s : Counts m) :=
-  Execution A ((tagged P.odd P.aLoc).system c.2.1) (fun i => AffineForm.var i)
-    (WalletBitClaims.odd c.1 s P.aLoc)
+  Execution A (tagged P.odd P.aLoc).localEquations (fun i => AffineForm.var i)
+    (ProjectedRootClaims.combined (tagged P.odd P.aLoc) c.2.1 (WalletBitClaims.odd c.1 s P.aLoc))
 
 abbrev HExec (c : Coins b) (s : Counts m) :=
-  Execution H ((tagged P.bin P.hLoc).system c.2.2) (fun i => AffineForm.var i)
-    (WalletBitClaims.binary c.1 s P.hLoc)
+  Execution H (tagged P.bin P.hLoc).localEquations (fun i => AffineForm.var i)
+    (ProjectedRootClaims.combined (tagged P.bin P.hLoc) c.2.2 (WalletBitClaims.binary c.1 s P.hLoc))
 
 /-- This relation names the actual fixed decodes. There is a single
 bit tape shared by both of them. -/
@@ -173,10 +174,14 @@ theorem extraction_probability (size : m * 256 < pGold) (δ : ℝ≥0)
   · apply SwitchHistory.both_le_right
     intro h
     apply ((R c h).extraction_with_claims ?_).trans (by exact_mod_cast bh c h)
-    simpa only [branchGood, AffineForm.eval_var] using fun hh => hg ⟨ha,hh⟩
+    rintro ⟨M,hm,hlocal,hextra⟩
+    exact hg ⟨ha,M,hm,(ProjectedRootClaims.checked_iff _ _ _ M).mp
+      ⟨by simpa only [AffineForm.eval_var] using hlocal,hextra⟩⟩
   · apply (SwitchHistory.both_le_left _ _).trans
     apply ((L c).extraction_with_claims ?_).trans (by exact_mod_cast ba c)
-    simpa only [branchGood, AffineForm.eval_var] using ha
+    rintro ⟨M,hm,hlocal,hextra⟩
+    exact ha ⟨M,hm,(ProjectedRootClaims.checked_iff _ _ _ M).mp
+      ⟨by simpa only [AffineForm.eval_var] using hlocal,hextra⟩⟩
 
 end Pair
 

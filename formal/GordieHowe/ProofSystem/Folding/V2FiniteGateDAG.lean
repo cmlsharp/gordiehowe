@@ -61,6 +61,14 @@ theorem honest_embed (roots : Finset (Gate ι)) (bits : ι → Bool)
       V2SHA256GateCore.honest bits g := by
   simp [honest, embed, hg]
 
+theorem inputBits_honest (roots : Finset (Gate ι)) (bits : ι → Bool) :
+    V2SHA256GateCore.inputBits (honest (K := K) roots bits ∘ embed roots) = bits := by
+  funext i
+  rw [V2SHA256GateCore.inputBits, Function.comp_apply,
+    honest_embed roots bits (.input i) (input_mem roots i)]
+  cases h : bits i <;> simp [V2SHA256GateCore.honest,
+    Gate.eval, boolVal, h]
+
 theorem honest_holds (roots : Finset (Gate ι)) (bits : ι → Bool) :
     (circuit (K := K) roots).Holds (honest roots bits) := by
   apply (QuadraticSystem.holds_rename
