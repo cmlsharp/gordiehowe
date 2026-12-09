@@ -90,12 +90,17 @@ displayed relation permits any accepted packet for each statement.
 The benchmark isolates payment hashing and authorization. A full
 shielded update includes additional private paths and balance constraints.
 
-For the long-preimage payment, replacing SHA-256 by SHA3-256 reduced
-the median wallet size from 126,860 to 121,964 bytes and proving time
-from 74.9 to 67.2 ms on one core. Two ordinary Merkle paths also favored
-SHA3-256 (122,348 bytes versus 127,390 for chained SHA-256). A tree
-specified to use a single raw SHA-256 compression per node instead gave
-116,060 bytes. Changing the node function changes the payment relation.
+In a five-trial V2 classical comparison, the long-preimage wallet took
+126,828 bytes with SHA-256, 121,804 with ordinary SHA3-256 and 116,604
+with SHA3 retaining five parities between paired rounds. The respective
+single-core proving times were 81.7, 74.7 and 99.8 ms. For two tagged
+depth-32 Merkle paths, the corresponding sizes were 127,390, 121,964
+and 115,900 bytes. Paired SHA3 verified in 23.6 ms and proved in
+106.8 ms, compared with 31.2 and 101.5 ms for ordinary SHA3. A tree
+specified to use one raw SHA-256 compression per parent gave 115,836
+bytes and 151.5 ms proving. Omitting all intermediate SHA3 states gave
+114,298 bytes at 1.18 s proving. Changing the checkpoint policy preserves
+the digest. Changing the node function changes the payment relation.
 All aggregate estimates below keep the original SHA-256 wallet.
 
 \section{Which GordieHowe version does the payment paper use?}
@@ -169,7 +174,9 @@ leaves the residual $t(t-1)(x_1-x_0)(y_1-y_0)$ in $x(t)y(t)-z(t)$.
 Discarding this residual loses the nonlinear check. V1 retains its mask
 product constraints. V2 may use its linear terminal for degree two.
 A fresh-witness proof needs independent masks wherever folded openings
-reveal private data.
+reveal private data. The paired Keccak construction below supplies a
+degree-four linear terminal for its selector-free V2 batches. The
+weighted lane-selector polynomial must still be charged at its actual degree.
 
 The bounded-depth scheme of B\"unz et al.~\cite{awh} accumulates claims
 using a linear code and Merkle commitments. Arc~\cite{arc} accumulates RS
@@ -187,17 +194,70 @@ SHA-256 compression blocks while a separate
 circuit binds their message words, chaining states, IV, padding and final
 digest. Those bindings are also necessary for a GH adaptation.
 
-In a separate native experiment, a 32-block Vega-style GH compression
-check took 16.73 ms to prove and 6.25 ms to verify. Its 240 bytes of
-sumcheck messages accompany a disclosed trace. The cost of a succinct
-trace opening remains open. Two Keccak rounds compose to degree four
-in the input bits. For 32 permutations
+For 32 SHA-256 blocks the Vega-style GH prover sends 240 bytes in five
+block-index sumcheck rounds. The verifier also receives 96,256 bytes of
+chaining values, message blocks and step witnesses. A second sumcheck
+over the 15 gate-index bits reduces the final obligation to three
+field elements. The two sumchecks and those values occupy 1,008 bytes.
+The implemented verifier authenticates the three values by reading the
+same disclosed trace, bringing the transmitted payload to 97,264 bytes.
+Seven single-core M2 Pro runs gave medians of 26.66 ms to prove and
+7.14 ms to verify this two-axis reduction. A succinct opening must
+bind the three evaluations to the original packed bits. Extraction
+of individual bits is linear over $\mathbb F_2$ and does not commute
+with arbitrary $\mathbb F_{2^{128}}$ scalars.
+
+We implemented such an opening for the public fixed-length SHA-256
+preimage relation. Commit to the trace as sixteen-bit subfield words.
+A bit is the subfield trace of the word times its dual basis element.
+Moving the sixteen Frobenius powers outside the sum reduces a mixed
+bit claim to sixteen linear openings. Two further openings check
+subfield membership. The IV, padding, inter-block chaining and final
+digest are checked against the same words. A recursive opening over
+$\mathbb F_{2^{256}}$ authenticates all eighteen values. At 256 blocks
+the standalone proof occupies 318,208 bytes, versus 770,048 bytes for
+the raw trace and 74,198 bytes for ordinary V2 on the same preimage.
+It takes 1.11 s to prove and 0.35 s to verify on one core. These are
+measurements of a public, unmasked proof. The classical V2 baseline
+uses a 128-bit field. The new composition has no concrete QROM analysis.
+
+Using ordinary V2 to authenticate the folded words improves the result.
+Its existing subfield-row check handles membership, and one native
+evaluation opening authenticates the remaining sixteen forms. At 256
+SHA-256 blocks this variant gives \textbf{65,348 bytes} against stock
+V2's 74,198 bytes, an 11.9\% saving. The single-core medians are
+639 versus 68 ms to prove and 146 versus 13 ms to verify. For 32 blocks
+the comparison is 29,236 versus 33,010 bytes. Both use the 128-bit field
+and the same classical per-round target. The folded front end discloses
+linear measurements, which suits hashing already-issued public proofs.
+These experiments compare equal preimage statements. They do not give a
+measured compression factor for an entire signed-payment aggregate.
+
+Keccak's $\theta,\rho,\pi$ steps are binary linear and its $\chi$ step
+is quadratic. Two complete rounds therefore compose to degree at most
+four in the input bits. The prover can commit to every second state and
+prove the intervening calculation directly. Retaining just the five
+64-bit column parities used by the second $\theta$ avoids repeatedly
+expanding the first $\chi$ across eleven inputs. For 32 permutations
 at V2 classical parameters, keeping five intermediate column parities
 reduced a measured proof from 39,714 to 35,570 bytes and raised proving
 time from 22.20 to 33.51 ms. Omitting the entire intermediate state
 gave 33,184 bytes at 444.09 ms. A single permutation became larger.
-These measurements use an experimental quartic masking terminal whose
-formal verification is separate from the quadratic construction above.
+On a complete SLH-DSA-SHAKE-128s signature-possession proof with 3,959
+permutations, five parities reduced the median size from 317,478 to
+253,846 bytes ($20.0\%$). On one M2 Pro core the prover went from
+2.60 to 4.01 seconds, and the verifier from 656 to 619 ms. The medians
+use five verified proofs per setting at the same V2 classical parameters.
+This workload establishes a tradeoff for SHAKE. The signed payments below
+use SHA-256 for their payload hash.
+The V2 terminal sends three masked coefficients before its nonzero field
+challenge. Lean proves that acceptance of a false claim in the typed
+quartic reduction entails an exceptional challenge in the skip,
+sumcheck, terminal or operand-opening checks. At most four nonzero
+terminal challenges can erase a discrepancy. The masking coupling is
+conditional on a fixed nonzero challenge. A noninteractive security
+claim for the implementation also requires the committed pad layout and
+a Fiat--Shamir analysis of the full quartic transcript.
 
 Folding a single small GH proof faces a different cost. The classical
 V2 hash-only proof is 58,724 bytes. Even using its original 16-byte field,
@@ -904,9 +964,21 @@ ideal switch error is below $2^{-127}$ for fields of size at least
 $2^{255}$. This includes the correlated-fold bound and the other
 field exceptions in each stage. Lean also checks the variable-length
 round encodings, the sorted distinct-column reader and the sparse
-Merkle read positions. A classical compiler theorem for one such chain
-requires a causal extraction premise for its physical verifier.
-The two-field ROM and QROM bounds below use the fixed 178-query reader.
+Merkle read positions. For an arbitrary-depth switch in one field,
+Lean transports sparse-verifier acceptance to the committed tables,
+proves the causal bound using the actual query count at every stage,
+and derives classical ROM knowledge with a verifier-query budget.
+The two-field theorem composes the shared header with GKR and the two
+public-query schedules. Its sparse verifier reads the actual subset in
+each field and encodes each selected column in 512 bytes. Under the
+literal-relation decoder and the displayed round and query budgets,
+the classical and quantum theorems give extraction in this byte format.
+The verifier-query budget uses the sum of the actual column counts
+over both fields and the maximum Merkle tree size. The QROM loss uses
+the maximum certified round error at these counts and a 32-byte digest.
+The 48-byte wide cost scenarios below still require a separate concrete
+instantiation. The signed-wallet specialization additionally reconstructs
+the accepted inner proof files.
 
 \paragraph{ROM and QROM.}
 The classical ROM permits classical queries to the random oracle. The
@@ -985,6 +1057,8 @@ V2 wide, 64-byte field &65.11&8.50&6.65\\
 The paper's data and scripts are in the repository's
 \texttt{analysis/aggregation} directory. The file
 \texttt{issued-merkle-bench.csv} records the native benchmark.
+The hash experiments are on branches \path{research/hash-state-folding},
+\path{research/sha256-packed-fold} and \path{research/slh-quartic-checkpoints}.
 Run the following command in the same directory to reproduce the wire
 figures and inspect every stage's code parameters.
 \begin{verbatim}
@@ -1123,6 +1197,10 @@ streamed the fixed and expansion-eight files and matched the same ordered
 corners and 256 pins against the digest in each public aggregate. This is a
 differential test of the exported bytes. The general Lean theorem
 uses explicit hypotheses identifying those bytes with its program rows.
+On the arithmetic side, the input-row proof identifies 1,934 public
+slots, 24,197 child slots, 30 root-private slots and the zero-padded
+tail. Its terminal row subtracts the same 390 committed pads used by
+the generated GKR circuit.
 
 The completion theorem starts with the public packet and the extracted
 nonce and word bits. At each selected position, the Frobenius check
@@ -1145,9 +1223,21 @@ authentication and the original two-branch seal. The companion theorem
 \texttt{PrivateColumnBlock.accepted\_block} derives that authentication
 from the affine gates, the canonical word and nonce ports, each selected
 SHA digest, and the public multiproof on the ordered digest list. Its
-conclusion covers any batch length. The matching of circuit coefficients
-to the public replay remains an explicit source-level obligation.
-Connecting the full byte verifier to an efficiently sized pair of
+conclusion covers any batch length. For the fixed 178-query and certified
+public-query private-column constructions, the ROM extractor outputs native signed
+wallets accepted for the consecutive 1,344-byte statements in the
+external file. Its QROM counterpart gives online extraction with the
+quantum loss. The experiment fixes the public context before the oracle
+queries. The theorems take certificates of public replay, the Merkle
+checks, and the physical source coefficients. All hidden nonce and
+word values come from the extracted assignment. An independent Lean
+run parsed the 126,006-byte disclosed prefix of a one-wallet file and
+reproduced both SHA-256 context digests at the fixed and expansion-eight
+schedules. A two-wallet run matched 250,840 disclosed bytes and the
+two external statements. Swapping their order changed the wallet pin.
+The file parser identifies the exact suffix handed to the
+native outer verifier. Equating that decoder with the typed Fiat--Shamir
+proof reader remains open. Connecting the full byte verifier to an efficiently sized pair of
 outer circuits is still required for the projected 256-wallet proof.
 
 \begin{thebibliography}{10}
