@@ -1147,6 +1147,8 @@ public import GordieHowe.ProofSystem.Folding.AggregationVariableFieldEvents
 public import GordieHowe.ProofSystem.Folding.AggregationVariableFieldSwitchProof
 public import GordieHowe.ProofSystem.Folding.AggregationVariableFieldProof
 public import GordieHowe.ProofSystem.Folding.AggregationVariablePairSparseSwitch
+public import GordieHowe.ProofSystem.Folding.AggregationVariablePairROM
+public import GordieHowe.ProofSystem.Folding.AggregationVariablePairQROM
 public import GordieHowe.ProofSystem.Folding.AggregationTranscriptVectors
 public import GordieHowe.ProofSystem.Folding.AggregationVerified
 public import GordieHowe.ProofSystem.Folding.AggregationViewAgreement

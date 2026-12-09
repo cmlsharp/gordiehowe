@@ -30,7 +30,7 @@ variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {p a d : ℕ}
   (I : SourceInput.InputForms K (Coordinate O.code.k) Unit p)
   (pad : S.PadIdx → Coordinate O.code.k)
   (sh : ShapeChain K O.code.k d) (q : Fin d → ℕ) (positive : 0 < d)
-  [hcert : Fact (∀ stage, q stage ≤ sh.nodeN O.n ⟨stage.val, by omega⟩)]
+  [hcert : Fact (∀ stage, q stage ≤ sh.nodeN O.n stage.castSucc)]
 
 abbrev BaseSpec (O : Oracle K) (S : LayeredCircuit K p) (a : ℕ)
     (sh : ShapeChain K O.code.k d) (q : Fin d → ℕ) :=
@@ -78,7 +78,7 @@ noncomputable def switchProof
     (fun ct : AppendContext (Context O a) (AggregationFieldProof.front S nodes) => by
       have bound : ∀ stage, q stage ≤ sh.nodeN
           (initial O S nodes I' pad' ct.ctx ct.transcript).O.n
-          ⟨stage.val, by omega⟩ := hcert.out
+          stage.castSucc := hcert.out
       exact @certifiedTailProof K _ _ _
         (initial O S nodes I' pad' ct.ctx ct.transcript)
         d sh q positive ⟨bound⟩)
@@ -99,7 +99,7 @@ theorem proof_verifier (c : Context O a)
       check O S nodes I pad c.extra sh q positive c.root t := by
   have bound : ∀ stage, q stage ≤ sh.nodeN
       (initial O S nodes I pad c t.left).O.n
-      ⟨stage.val, by omega⟩ := hcert.out
+      stage.castSucc := hcert.out
   exact @certified_tail_verifier K _ _ _
     (initial O S nodes I pad c t.left) d sh q positive
     ⟨bound⟩ c.root t.right
