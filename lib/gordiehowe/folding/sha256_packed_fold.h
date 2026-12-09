@@ -11,17 +11,18 @@ namespace proofs::gordiehowe::folding::sha256_step {
 
 // Fixed-length, public-digest SHA-256 preimages. The source commitments
 // carry packed 16-bit words, including each step's input and output state.
-class PackedBlockFold {
+template <class F>
+class BasicPackedBlockFold {
  public:
-  using F = GF2_256<>;
-  using E = F::Elt;
+  using Field = F;
+  using E = typename F::Elt;
   using Fold = BlockFold<F, SHA256>;
   static constexpr size_t kWordBits = F::kSubFieldBits;
   static constexpr size_t kWords = kStepBytes / 2;
   static constexpr size_t kTerminal = 256;
   static_assert(kWordBits == 16);
 
-  explicit PackedBlockFold(const F &field) : f(field), basis_(field) {}
+  explicit BasicPackedBlockFold(const F &field) : f(field), basis_(field) {}
 
   std::optional<ByteVector> prove(std::span<const Step> steps, size_t bytes,
                                   const State &digest) const {
@@ -53,7 +54,7 @@ class PackedBlockFold {
     const auto schedule = merkle_switch_schedule(n * kWords, kTerminal);
     AggregateTranscript ts(label(bytes, digest), 65536);
     AggregateIO io(wire, ts);
-    Fold::JointProof joint;
+    typename Fold::JointProof joint;
     joint.block.resize(std::bit_width(n)-1);
     joint.gate.resize(Fold::kGateRounds);
     return protocol(io, n, bytes, digest, schedule, {}, joint, {}, nullptr);
@@ -168,9 +169,15 @@ class PackedBlockFold {
     return constant;
   }
 
-  bool protocol(AggregateIO &io, size_t n, size_t bytes, const State &digest,
-                const SwitchSchedule &schedule, AggregateDigest root, Fold::JointProof &joint,
-                std::vector<E> words, std::unique_ptr<SwitchCommitment<F>> commitment) const {
+ public:
+  // All opening backends prove these same mixed terminal and boundary
+  // equations. A backend with an authenticated native subfield test can
+  // omit the two explicit membership openings.
+  bool front(AggregateIO &io, size_t n, size_t bytes, const State &digest, size_t cells,
+             AggregateDigest &root, typename Fold::JointProof &joint,
+             std::span<const E> words, bool native_membership,
+             std::vector<SwitchClaim<F>> &claims) const {
+    if (cells < n*kWords || (io.proving() && words.size() != cells)) return false;
     if (!io.root(root)) return false;
     for (auto &round : joint.block) if (!io.array(f, round)) return false;
     for (auto &round : joint.gate) if (!io.array(f, round)) return false;
@@ -182,8 +189,8 @@ class PackedBlockFold {
     const auto mix = challenges(io, 3);
     const size_t binds = 256*n + 256 + (64*n-bytes)*8;
     const auto bind = weights(challenges(io, std::bit_width(binds-1)), binds);
-    const size_t cells = 16 * schedule.front().k;
-    const auto member_point = challenges(io, std::bit_width(cells-1));
+    std::vector<E> member_point;
+    if (!native_membership) member_point = challenges(io, std::bit_width(cells-1));
     if (!io.valid()) return false;
 
     const auto block = weights(block_point, n);
@@ -196,7 +203,7 @@ class PackedBlockFold {
     for (size_t k = 0; k < 3; ++k) f.add(expected, f.mulf(mix[k], joint.opening[k]));
     // The lane weights sum to one on this complete Boolean cube.
     for (auto index : map.constant) f.add(expected, gate_mix[index]);
-    std::vector<SwitchClaim<F>> claims(18, {std::vector<E>(cells, f.zero()), f.zero()});
+    claims.assign(native_membership ? 16 : 18, {std::vector<E>(cells, f.zero()), f.zero()});
     // The three gate weights have the same local shape in every block.
     // Transpose and twist it once, then scale by the twisted block coordinate.
     std::vector<std::array<E,16>> local(kWords);
@@ -227,10 +234,11 @@ class PackedBlockFold {
         for (size_t s = 0; s < word.size(); ++s) claims[s].weights[index] = word[s];
       }
     }
-    claims[16].weights = weights(member_point, cells);
-    auto twisted_point = member_point;
-    for (auto &r : twisted_point) r = inverse_frobenius(r, 16, f);
-    claims[17].weights = weights(twisted_point, cells);
+    if (!native_membership) {
+      claims[16].weights = weights(member_point, cells);
+      for (auto &r : member_point) r = inverse_frobenius(r, 16, f);
+      claims[17].weights = weights(member_point, cells);
+    }
     for (auto &c : claims) {
       if (io.proving())
         for (size_t j = 0; j < cells; ++j)
@@ -239,8 +247,17 @@ class PackedBlockFold {
     }
     E terminal = f.zero();
     for (size_t s = 0; s < 16; ++s) f.add(terminal, frobenius(claims[s].target, s, f));
-    if (terminal != expected || claims[16].target != frobenius(claims[17].target, 16, f))
-      return false;
+    return terminal == expected && (native_membership ||
+        claims[16].target == frobenius(claims[17].target, 16, f));
+  }
+
+ private:
+  bool protocol(AggregateIO &io, size_t n, size_t bytes, const State &digest,
+                const SwitchSchedule &schedule, AggregateDigest root, typename Fold::JointProof &joint,
+                std::vector<E> words, std::unique_ptr<SwitchCommitment<F>> commitment) const {
+    const size_t cells = 16 * schedule.front().k;
+    std::vector<SwitchClaim<F>> claims;
+    if (!front(io, n, bytes, digest, cells, root, joint, words, false, claims)) return false;
     return recursive_switch_with(f, io, schedule, root, claims.size(),
         [&](const auto &u) { return switch_batch(f, claims, u, cells); },
         std::move(words), std::move(commitment), true) && io.finished();
@@ -249,6 +266,8 @@ class PackedBlockFold {
   const F &f;
   PackedBasis<F> basis_;
 };
+
+using PackedBlockFold = BasicPackedBlockFold<GF2_256<>>;
 
 }  // namespace proofs::gordiehowe::folding::sha256_step
 #endif

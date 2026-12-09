@@ -17,10 +17,26 @@ The table gives medians from five proofs per row on one M2 Pro core, macOS 15.7.
 
 At 256 blocks the coded fold is 2.42 times smaller than the raw trace. Stock V2 is another 4.29 times smaller. The sixteen packed forms solve the bit-authentication problem, but the recursive code opening dominates these proof sizes. These runs establish native acceptance and tamper rejection. A Fiat–Shamir knowledge or privacy theorem for this combination remains open. [Positive, negative and padding tests](../../lib/gordiehowe/bench/hash_comparisons/sha256_packed_fold_test.cc)
 
+## Opening the fold with the ordinary V2 commitment
+
+The `evaluation` backend uses the same 128-bit field and V2 evaluation prover as stock GH. Its verifier enforces subfield membership on every witness row, including the padded last row. This removes the two separate membership forms. It absorbs the sixteen trace-dual evaluations into the transcript, samples a fresh mixing vector, and authenticates the resulting linear equation with one ordinary V2 opening. The layout search uses the compiler's exact $2^{-123}$ per-round target and charges the subfield test. The step sumchecks and public linear evaluations remain unmasked. [Native evaluation prover and verifier](../../lib/gordiehowe/folding/sha256_packed_evaluation.h)
+
+| Blocks | Folded V2 bytes | Stock V2 bytes | Folded prove / verify (ms) | Evaluation code (dimension, length, opened columns) |
+|---:|---:|---:|---:|---|
+| 1 | 11,818 | 14,940 | 19.31 / 16.30 | 64, 2,048, 25 |
+| 8 | 18,854 | 21,374 | 35.66 / 20.11 | 128, 4,096, 25 |
+| 32 | 29,236 | 33,010 | 91.13 / 31.35 | 256, 8,192, 26 |
+| 64 | 37,896 | 42,018 | 163.82 / 47.94 | 512, 16,384, 26 |
+| 128 | 48,368 | 54,900 | 313.28 / 83.07 | 512, 16,384, 26 |
+| 256 | 65,348 | 74,198 | 638.77 / 146.39 | 1,024, 32,768, 26 |
+
+At 256 SHA-256 blocks the native opening saves **8,850 bytes (11.9%)**. The folded prover costs 0.64 seconds versus 0.068 seconds for stock V2. Its verifier costs 0.146 seconds versus 0.013 seconds. Each row uses five serialized, independently verified proofs on the same inputs as the first table. The stock construction provides zero knowledge. The folded protocol is intended for public computations, including hashes inside an outer verifier.
+
 ```sh
 cmake --build build --target sha256_packed_fold_test sha256_packed_fold_bench aggregation_hash_bench
 ctest --test-dir build -R 'Sha256PackedFold\.' --output-on-failure
 GH_THREADS=single build/bench/sha256_packed_fold_bench bench --blocks 256 --reps 5
+GH_THREADS=single build/bench/sha256_packed_fold_bench bench --blocks 256 --reps 5 --opening evaluation
 GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_hash_bench bench \
   --profile v2 --seed 41 --blocks 256 --reps 5
 ```

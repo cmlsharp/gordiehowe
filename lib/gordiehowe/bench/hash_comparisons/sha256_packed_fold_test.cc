@@ -1,12 +1,12 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
 #include "gordiehowe/bench/hash_comparisons/sha256_block_fold_fixture.h"
-#include "gordiehowe/folding/sha256_packed_fold.h"
+#include "gordiehowe/folding/sha256_packed_evaluation.h"
 #include "gtest/gtest.h"
 
 namespace proofs::gordiehowe::folding::sha256_step {
 TEST(Sha256PackedFold, CompleteCodedWire) {
-  const PackedBlockFold::F f;
+  const PackedBlockFold::Field f;
   const PackedBlockFold fold(f);
   auto message = fixture(2);
   auto proof = fold.prove(message.steps, message.bytes, message.digest);
@@ -34,7 +34,7 @@ TEST(Sha256PackedFold, CompleteCodedWire) {
 }
 
 TEST(Sha256PackedFold, AffineBindingAndPaddingBoundaries) {
-  const PackedBlockFold::F f;
+  const PackedBlockFold::Field f;
   const PackedBlockFold fold(f);
   for (auto length : {0u, 55u, 56u, 63u, 64u}) {
     const auto m = fixture_bytes(length);
@@ -63,5 +63,33 @@ TEST(Sha256PackedFold, AffineBindingAndPaddingBoundaries) {
   auto broken = m.steps;
   broken.back().trace.fam[size_t(sha::Family::kH)].clear();
   EXPECT_FALSE(fold.prove(broken, m.bytes, m.digest));
+}
+TEST(Sha256PackedFold, NativeV2EvaluationOpening) {
+  const PackedEvaluation::F f;
+  const auto m = fixture_bytes(56);
+  const PackedEvaluation fold(f, m.bytes);
+  const auto proof = fold.prove(m.steps, m.digest);
+  ASSERT_TRUE(proof);
+  ASSERT_TRUE(fold.verify(m.digest, *proof));
+  auto digest = m.digest;
+  digest[0] ^= 1;
+  EXPECT_FALSE(fold.verify(digest, *proof));
+  EXPECT_FALSE(fold.prove(m.steps, digest));
+  auto invalid = m.steps;
+  invalid[0].trace.fam[size_t(sha::Family::kT1p)][7] ^= 4;
+  EXPECT_FALSE(fold.prove(invalid, m.digest));
+  const PackedEvaluation other(f, 57);
+  EXPECT_FALSE(other.verify(m.digest, *proof));
+  auto wire = *proof;
+  for (size_t i : {size_t{0}, size_t{32}, size_t{32+16*48}, size_t{32+17*48},
+                   wire.size()/2, wire.size()-1}) {
+    wire.at(i) ^= 1;
+    EXPECT_FALSE(fold.verify(m.digest, wire)) << i;
+    wire[i] ^= 1;
+  }
+  wire.push_back(0);
+  EXPECT_FALSE(fold.verify(m.digest, wire));
+  wire.resize(proof->size()-1);
+  EXPECT_FALSE(fold.verify(m.digest, wire));
 }
 }  // namespace proofs::gordiehowe::folding::sha256_step
