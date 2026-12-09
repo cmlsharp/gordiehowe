@@ -76,6 +76,14 @@ class LigeroVerifier {
       // holds it), P -> V every repetition's H.  verify() rejects a proof
       // whose H is not LDT_REPS x (BLOCK + POLY_S) values.
       u_ldt.resize(p.mode.ldt_reps * p.nldt * (p.mode.poly_s + 1));
+      if (auto* pending = proof.merkle.pending; pending && pending->evaluation &&
+          pending->evaluation->columns && pending->evaluation->columns->sampler && !ts.point_open()) {
+        auto& sampler = *pending->evaluation->columns->sampler;
+        sampler.key.resize(Hash::kDigestSize);
+        ts.get(sampler.key.data());
+        const auto& seed = ts.seed();
+        sampler.seed.assign(std::begin(seed.bytes), std::end(seed.bytes));
+      }
       LigeroTranscript<Field>::gen_batch(u_ldt.data(), p, ts, F);
       ts.write(proof.y_ldt.data(), 1, proof.y_ldt.size(), F);
       return;

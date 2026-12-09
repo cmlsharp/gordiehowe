@@ -2728,7 +2728,10 @@ class BasicPrepared {
       selected[d] = &openings[i];
       if (capture != EvaluationCapture::kNone) {
         auto& evaluation = openings[i].evaluation.emplace();
-        if (capture == EvaluationCapture::kColumns) evaluation.columns.emplace();
+        if (capture == EvaluationCapture::kColumns || capture == EvaluationCapture::kSeededColumns) {
+          auto& columns = evaluation.columns.emplace();
+          if (capture == EvaluationCapture::kSeededColumns) columns.sampler.emplace();
+        }
       }
     }
     if (!verify_impl(proof, nullptr, false, selected)) return std::nullopt;

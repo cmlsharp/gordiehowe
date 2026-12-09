@@ -8,6 +8,30 @@
 
 namespace proofs::gordiehowe::folding {
 
+// The native batching point starts a fresh XOF. Use the wallet's own field
+// sampler (including Goldilocks rejection) and enforce its exact byte grant.
+template <class I>
+std::optional<std::vector<typename I::Elt>> signed_wallet_batch(
+    const I& inner, const EvaluationBatchSeed& sampler) {
+  constexpr size_t count = I::kCharacteristicTwo ? 55*30 : 31*18;
+  constexpr size_t budget = fs_stream_budget<SHA256>() + 4*I::kBytes*count;
+  if (sampler.key.size() != SHA256::kDigestSize || sampler.seed.size() != SHA256::kDigestSize)
+    return std::nullopt;
+  FSXOF xof(sampler.key.data(), sampler.key.size(), sampler.seed.data(), sampler.seed.size());
+  bool exhausted = false;
+  auto draw = [&](size_t bytes, uint8_t* out) {
+    if (bytes > budget - xof.read()) exhausted = true;
+    if (exhausted) std::fill_n(out, bytes, 0);
+    else xof.bytes(out, bytes);
+  };
+  std::vector<typename I::Elt> coefficients(count);
+  for (auto& x : coefficients) {
+    x = inner.sample(draw);
+    if (exhausted) return std::nullopt;
+  }
+  return coefficients;
+}
+
 // Reconstruct the two unpublished entries of every authenticated column.
 // The same committed E/H words and parsed sent rows occur in both checks.
 // The benchmark supplies the transcript ports and native leaf entries as
@@ -92,9 +116,14 @@ class SignedWalletOpenedColumns : public SignedWalletArithmetic<F> {
       const auto& c = *e.columns;
       std::vector<X> coeff, batch, target_r, target_f, challenge;
       if (c.positions.size() != requests || !decode(inner, c.row_coefficients, g, coeff) ||
-          !decode(inner, c.batch, (2+g)*(s+1), batch) ||
           !decode(inner, c.r, requests, target_r) || !decode(inner, c.fstar, requests, target_f) ||
           !decode(inner, e.point, rounds, challenge)) return false;
+      if (c.sampler) {
+        if (!c.batch.empty()) return false;
+        auto sampled = signed_wallet_batch(inner, *c.sampler);
+        if (!sampled) return false;
+        batch = std::move(*sampled);
+      } else if (!decode(inner, c.batch, (2+g)*(s+1), batch)) return false;
       auto sorted = c.positions;
       std::sort(sorted.begin(), sorted.end());
       if (sorted.back() >= n-k || std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())

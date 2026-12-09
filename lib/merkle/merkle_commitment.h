@@ -56,11 +56,16 @@ void merkle_leaf_begin(Hash &sha, const BasicMerkleNonce<Hash> &nonce,
 // Canonical native field bytes of the evaluation sumcheck's verifier ports.
 // These values can be captured during ordinary replay to compare the
 // aggregation circuit to the same accepted wallet opening.
-enum class EvaluationCapture { kNone, kSumcheck, kColumns };
+enum class EvaluationCapture { kNone, kSumcheck, kColumns, kSeededColumns };
+
+struct EvaluationBatchSeed {
+  std::vector<uint8_t> key, seed;
+};
 
 struct EvaluationColumnInputs {
   std::vector<size_t> positions;
   std::vector<uint8_t> row_coefficients, batch, r, fstar;
+  std::optional<EvaluationBatchSeed> sampler;
 };
 
 struct EvaluationSumcheckInputs {

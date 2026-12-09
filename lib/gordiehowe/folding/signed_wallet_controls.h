@@ -80,6 +80,18 @@ class SignedWalletControlBlock {
       first += 64;
       packet_starts.push_back(first);
       if (!out.layouts_[l].constrain_controls(out.program.binary, first)) return std::nullopt;
+      if (!opening.empty()) {
+        const auto& a = opening[l][0].columns;
+        const auto& hcols = opening[l][1].columns;
+        if ((a && a->sampler) || (hcols && hcols->sampler)) {
+          if (!a || !hcols || !a->sampler || !hcols->sampler ||
+              a->sampler->seed.size() != SignedWalletLayout::kSeedBytes ||
+              a->sampler->seed != hcols->sampler->seed) return std::nullopt;
+          for (size_t j = 0; j < SignedWalletLayout::kSeedBytes*8; ++j)
+            SignedWalletLayout::constrain_bit(out.program.binary, h, first+j,
+                                              (a->sampler->seed[j/8] >> (j%8)) & 1);
+        }
+      }
       first += 8 * lengths[l];
     }
     for (size_t b = first; b < bits; ++b)
