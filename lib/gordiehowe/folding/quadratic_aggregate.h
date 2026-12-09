@@ -3,6 +3,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_QUADRATIC_AGGREGATE_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_QUADRATIC_AGGREGATE_H_
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -24,7 +25,12 @@ struct AggregateProgram {
   AggregateDigest pin() const {
     SHA256 hash;
     const bool has_sites = !odd.sites.empty() || !binary.sites.empty();
-    const std::string_view name = has_sites ? "GH-aggregate-quadratics/2" : "GH-aggregate-quadratics/1";
+    auto has_rs = [](const auto& sites) {
+      return std::any_of(sites.begin(), sites.end(), [](const auto& site) { return site.wallet_rs; });
+    };
+    const bool wallet_rs = has_rs(odd.sites) || has_rs(binary.sites);
+    const std::string_view name = wallet_rs ? "GH-aggregate-quadratics/3" :
+        (has_sites ? "GH-aggregate-quadratics/2" : "GH-aggregate-quadratics/1");
     hash.Update(reinterpret_cast<const uint8_t*>(name.data()), name.size());
     hash.Update8(stream_budget);
     hash.Update8(kSwitchQueries);
@@ -63,6 +69,7 @@ struct AggregateProgram {
       if (has_sites) {
         hash.Update8(p.sites.size());
         for (const auto& site : p.sites) {
+          if (wallet_rs) hash.Update8(site.wallet_rs);
           hash.Update8(site.rows.size());
           for (const auto& row : site.rows) {
             hash.Update8(row.size());
@@ -193,11 +200,16 @@ template <class F>
 void aggregate_linear_site(const F& f, const AggregateLinearSite<F>& site,
                            std::span<const typename F::Elt> lanes,
                            std::span<const typename F::Elt> u, SwitchClaim<F>& out) {
-  std::vector<typename F::Elt> transpose(site.inputs.size(), f.zero());
-  for (size_t j = 0; j < site.outputs.size(); ++j) {
+  for (size_t j = 0; j < site.outputs.size(); ++j)
     aggregate_lane_form(f, lanes, site.outputs[j], u[j], out);
-    for (const auto& [i, weight] : site.rows[j])
-      f.add(transpose[i], f.mulf(u[j], weight));
+  std::vector<typename F::Elt> transpose;
+  if (site.wallet_rs) {
+    transpose = wallet_interpolation_transpose(f, site.inputs.size(), u);
+  } else {
+    transpose.assign(site.inputs.size(), f.zero());
+    for (size_t j = 0; j < site.rows.size(); ++j)
+      for (const auto& [i, weight] : site.rows[j])
+        f.add(transpose[i], f.mulf(u[j], weight));
   }
   for (size_t i = 0; i < transpose.size(); ++i)
     aggregate_lane_form(f, lanes, site.inputs[i], f.negf(transpose[i]), out);

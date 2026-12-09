@@ -1085,6 +1085,7 @@ public import GordieHowe.ProofSystem.Folding.AggregateNativeSHAParent
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHARound
 public import GordieHowe.ProofSystem.Folding.AggregateNativeScheme
 public import GordieHowe.ProofSystem.Folding.AggregateNativeTranspose
+public import GordieHowe.ProofSystem.Folding.AggregateWalletProjection
 public import GordieHowe.ProofSystem.Folding.AggregationCompiled
 public import GordieHowe.ProofSystem.Folding.AggregationCompleteness
 public import GordieHowe.ProofSystem.Folding.AggregationContext
@@ -1137,6 +1138,10 @@ public import GordieHowe.ProofSystem.Folding.QuadraticSwitch
 public import GordieHowe.ProofSystem.Folding.RelaxedProduct
 public import GordieHowe.ProofSystem.Folding.ReplayLocalTable
 public import GordieHowe.ProofSystem.Folding.ReplayReduction
+public import GordieHowe.ProofSystem.Folding.SignedPaymentGkrTranscript
+public import GordieHowe.ProofSystem.Folding.SignedPaymentHBitPhase
+public import GordieHowe.ProofSystem.Folding.SignedPaymentInputMap
+public import GordieHowe.ProofSystem.Folding.SignedPaymentPhasePublic
 public import GordieHowe.ProofSystem.Folding.SwitchBudget
 public import GordieHowe.ProofSystem.Folding.SwitchChain
 public import GordieHowe.ProofSystem.Folding.SwitchCircuitComplete
@@ -1256,6 +1261,7 @@ public import GordieHowe.ProofSystem.Folding.V2WalletWire
 public import GordieHowe.ProofSystem.Folding.V2WalletWireBranches
 public import GordieHowe.ProofSystem.Folding.V2WalletWireEventCircuit
 public import GordieHowe.ProofSystem.Folding.V2WalletWireEventPart
+public import GordieHowe.ProofSystem.Folding.V2WalletWireEventSeed
 public import GordieHowe.ProofSystem.Folding.V2WalletWireEventSlots
 public import GordieHowe.ProofSystem.Folding.V2WalletWireFields
 public import GordieHowe.ProofSystem.Folding.V2WalletWireGkrTrace

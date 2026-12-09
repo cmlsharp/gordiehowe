@@ -152,7 +152,7 @@ theorem roots_lengths (packet : Packet 32) (statement : ByteArray)
         | none => simp [ha, hh, h0, har] at h
         | some aRoot =>
           cases hhr : checkedSlice b (rootOffset 16 hOuter) 32 with
-          | none => simp [ha, hh, h0, har, hhr] at h
+          | none => simp [ha, hh, h0, hhr] at h
           | some hRoot =>
             simp [ha, hh, h0, har, hhr] at h
             obtain ⟨rfl, rfl, rfl⟩ := h

@@ -36,6 +36,12 @@ add_test(NAME GordieHoweIssuedBlock.BindsSignedWallets
 add_test(NAME GordieHoweIssuedBlock.QuadraticSignedWalletPaths
          COMMAND aggregation_issued_bench bench --profile v2 --lanes 2 --depth 2
                                         --reps 1 --seed 41 --quadratic --check-binding)
+foreach(profile IN ITEMS narrow v2)
+  add_test(NAME GordieHoweIssuedBlock.Interpolation.${profile}
+           COMMAND aggregation_issued_bench rs --profile ${profile} --lanes 2 --seed 41 --reps 1)
+endforeach()
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
-                     GordieHoweIssuedBlock.QuadraticSignedWalletPaths PROPERTIES
+                     GordieHoweIssuedBlock.QuadraticSignedWalletPaths
+                     GordieHoweIssuedBlock.Interpolation.narrow
+                     GordieHoweIssuedBlock.Interpolation.v2 PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")

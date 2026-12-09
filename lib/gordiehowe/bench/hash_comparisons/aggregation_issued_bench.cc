@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "bench/cli.h"
+#include "gordiehowe/bench/hash_comparisons/issued_rs_bench.h"
 #include "gordiehowe/bench/hash_comparisons/signed_payment.h"
 #include "gordiehowe/folding/aggregate_merkle_path.h"
 #include "gordiehowe/folding/issued_merkle_block.h"
@@ -157,5 +158,11 @@ int main(int argc, char **argv) {
        f.flag("lanes", "4", "number of wallets").flag("depth", "4", "selected path length")
            .flag("reps", "1", "aggregate repetitions").toggle("check-binding", "run rejection cases")
            .toggle("quadratic", "prove the selected SHA-256 paths with the two-field aggregate");
-     }, gordiehowe::examples::signed_payment_bench::measure_issued}});
+     }, gordiehowe::examples::signed_payment_bench::measure_issued},
+    {"rs", "measure shared interpolation on issued wallet verifier traces",
+     [](bench::Flags& f) {
+       bench::add_common_flags(f);
+       f.flag("lanes", "4", "number of issued wallets")
+           .flag("reps", "3", "interpolation repetitions");
+     }, gordiehowe::examples::signed_payment_bench::issued_rs::run}});
 }

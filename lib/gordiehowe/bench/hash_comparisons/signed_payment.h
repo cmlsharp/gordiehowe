@@ -42,8 +42,8 @@ template <template <class> class F> struct PaymentWitness {
   F<std::array<uint8_t, S::kCTildeBytes>> c_tilde;
 };
 
-template <class P>
-void signed_payment(typename emu::Env<P>::Sys &cs, emu::Env<P> &env,
+template <class P, class Env>
+void signed_payment_with_encoders(typename emu::Env<P>::Sys &cs, Env &env,
                     PaymentStatement<In> st, PaymentWitness<In> w,
                     PaymentMode mode) {
   using F = typename P::HashField;
@@ -128,17 +128,29 @@ inline PaymentFixture make_payment(uint32_t lane, PaymentMode mode = PaymentMode
   return data;
 }
 
-template <class P>
-auto compile_payment(emu::Env<P> &env, const PaymentFixture &example,
+template <class P, class Env>
+auto compile_payment_with_encoders(Env &env, const PaymentFixture &example,
                      PaymentMode mode = PaymentMode::kSHA256) {
   using Sys = typename emu::Env<P>::Sys;
   const char *name = payment_name(mode);
   return compile<PaymentStatement, PaymentWitness>(
       mac_profile<P>(name, P::kFormat.lattice_exponent_link),
       [&](Sys &cs, PaymentStatement<In> statement, PaymentWitness<In> witness) {
-        signed_payment<P>(cs, env, statement, witness, mode);
+        signed_payment_with_encoders<P>(cs, env, statement, witness, mode);
       },
       name, example.statement, example.witness);
+}
+
+template <class P>
+auto compile_payment(emu::Env<P>& env, const PaymentFixture& example,
+                     PaymentMode mode = PaymentMode::kSHA256) {
+  return compile_payment_with_encoders<P>(env, example, mode);
+}
+
+template <class P>
+void signed_payment(typename emu::Env<P>::Sys& cs, emu::Env<P>& env,
+                    PaymentStatement<In> st, PaymentWitness<In> w, PaymentMode mode) {
+  signed_payment_with_encoders<P>(cs, env, st, w, mode);
 }
 
 }  // namespace proofs::gordiehowe::examples::signed_payment_bench

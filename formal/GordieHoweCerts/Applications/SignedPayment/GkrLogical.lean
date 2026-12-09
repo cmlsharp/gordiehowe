@@ -3,7 +3,7 @@
 
 module
 
-public import GordieHoweCerts.Applications.SignedPayment.PhasePublic
+public import GordieHowe.ProofSystem.Folding.SignedPaymentPhasePublic
 public import GordieHoweCerts.Applications.SignedPayment.GkrInput
 public import GordieHowe.ProofSystem.Folding.V2WalletWireRootSigned
 

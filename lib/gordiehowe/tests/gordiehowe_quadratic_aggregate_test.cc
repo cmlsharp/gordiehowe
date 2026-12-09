@@ -147,5 +147,112 @@ TEST_F(QuadraticAggregate, SharedMatrixOnTwoWalletsInBothFields) {
   EXPECT_FALSE(program.valid(block));
 }
 
+Fp64G2::Elt sample_wallet(const Fp64G2& f, size_t i) {
+  const auto& base = f.base_field();
+  return {base.of_scalar(11*i+5), base.of_scalar(7*i*i+19)};
+}
+
+GF2_128<>::Elt sample_wallet(const GF2_128<>& f, size_t i) {
+  return f.of_scalar_field({0xb24c178d526432bfULL*(i+1), 0xe375b902cd681993ULL*(i+3)});
+}
+
+Fp64G4::Elt sample_outer(const Fp64G4& f, size_t i) {
+  auto w = wallet_lift(f, sample_wallet(Fp64G2{}, i));
+  w.e[1] = f.base_field().of_scalar(i*i+13);
+  w.e[3] = f.base_field().of_scalar(9*i+5);
+  return w;
+}
+
+GF2_256<>::Elt sample_outer(const GF2_256<>& f, size_t i) {
+  return f.of_scalar_field({5*i+1, 13*i+3, i*i+17, 0xbe4372ad837cd869ULL*(i+1)});
+}
+
+void wallet_encode(const GF2_128<>& f, size_t k, std::vector<GF2_128<>::Elt>& values) {
+  LCH14ReedSolomon<GF2_128<>>(k, values.size(), f).interpolate(values.data());
+}
+
+void wallet_encode(const Fp64G2& f, size_t k, std::vector<Fp64G2::Elt>& values) {
+  BasicFpReedSolomon<Fp64G2>(f).factory().make(k, values.size())->interpolate(values.data());
+}
+
+template <class Outer, class Inner>
+void check_wallet_adjoint(const Outer& f, const Inner& inner, size_t k, size_t n) {
+  std::vector<typename Inner::Elt> y(n, inner.zero());
+  std::vector<typename Outer::Elt> u(n);
+  for (size_t i = 0; i < k; ++i) y[i] = sample_wallet(inner, i);
+  for (size_t j = 0; j < n; ++j) u[j] = sample_outer(f, j);
+  wallet_encode(inner, k, y);
+  const auto v = wallet_interpolation_transpose(f, k, u);
+  auto lhs = f.zero(), rhs = f.zero();
+  for (size_t j = 0; j < n; ++j) f.add(lhs, f.mulf(u[j], wallet_lift(f, y[j])));
+  for (size_t i = 0; i < k; ++i) f.add(rhs, f.mulf(v[i], wallet_lift(f, y[i])));
+  EXPECT_TRUE(lhs == rhs) << k << " inputs, " << n << " outputs";
+}
+
+TEST(WalletInterpolation, TransposeMatchesSignedWalletEncoders) {
+  const GF2_128<> h;
+  const GF2_256<> wide;
+  const Fp64G2 a;
+  const Fp64G4 quartic;
+  check_wallet_adjoint(wide, h, 653, 9795);
+  check_wallet_adjoint(wide, h, 1305, 9795);
+  check_wallet_adjoint(quartic, a, 512, 3584);
+  check_wallet_adjoint(quartic, a, 1023, 3584);
+  check_wallet_adjoint(wide, h, 1, 1);
+  check_wallet_adjoint(quartic, a, 3, 5);
+}
+
+TEST(WalletInterpolation, SplitAndJoinEveryBinaryBasisBit) {
+  const GF2_128<> inner;
+  const GF2_256<> f;
+  for (size_t i = 0; i < 256; ++i) {
+    std::array<uint64_t, 4> bits{};
+    bits[i/64] = uint64_t{1} << (i%64);
+    const auto w = f.of_scalar_field(bits);
+    auto [a,b] = wallet_split(f, inner, w);
+    EXPECT_TRUE(wallet_join(f, a, b) == w) << i;
+  }
+}
+
+template <class Outer, class Inner>
+void add_wallet_rs_site(const Outer& f, const Inner& inner, AggregateFieldProgram<Outer>& p,
+                        std::vector<typename Outer::Elt>& w) {
+  AggregateLinearSite<Outer> site;
+  site.wallet_rs = true;
+  site.inputs.resize(2);
+  site.outputs.resize(3);
+  for (size_t lane = 0; lane < 2; ++lane) {
+    std::vector<typename Inner::Elt> y{sample_wallet(inner, 2*lane),
+                                      sample_wallet(inner, 2*lane+1), inner.zero()};
+    wallet_encode(inner, 2, y);
+    for (size_t j = 0; j < 3; ++j) {
+      const size_t cell = 517+3*lane+j;
+      w[cell] = wallet_lift(f, y[j]);
+      site.outputs[j].push_back({f.zero(), {{cell, f.one()}}});
+      if (j < 2) site.inputs[j].push_back(site.outputs[j].back());
+    }
+  }
+  p.sites.push_back(std::move(site));
+}
+
+TEST_F(QuadraticAggregate, ProvesWalletInterpolationOnBothGrids) {
+  add_wallet_rs_site(a, Fp64G2{}, program.odd, w.odd);
+  add_wallet_rs_site(h, GF2_128<>{}, program.binary, w.binary);
+  block.outer_pin = program.pin();
+  const auto proof = prove_quadratic_aggregate(block, program, w);
+  ASSERT_TRUE(proof);
+  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *proof));
+  auto bad = w;
+  a.add(bad.odd[522], a.one());
+  EXPECT_FALSE(prove_quadratic_aggregate(block, program, bad));
+  bad = w;
+  h.add(bad.binary[519], h.one());
+  EXPECT_FALSE(prove_quadratic_aggregate(block, program, bad));
+  program.binary.sites[0].wallet_rs = false;
+  program.binary.sites[0].rows.resize(3);
+  block.outer_pin = program.pin();
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof));
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::folding

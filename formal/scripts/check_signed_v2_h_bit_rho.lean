@@ -1,7 +1,7 @@
 -- Copyright 2026 Chad Sharp and Paul Grubbs
 -- SPDX-License-Identifier: Apache-2.0
 
-import GordieHoweCerts.Applications.SignedPayment.HBitPhase
+import GordieHowe.ProofSystem.Folding.SignedPaymentHBitPhase
 
 open GordieHowe.QROM GordieHowe.SPBCS.Enc
 open GordieHowe.Folding.V2WalletWireSystem

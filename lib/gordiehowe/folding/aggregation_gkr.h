@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "gordiehowe/folding/recursive_switch.h"
+#include "gordiehowe/folding/wallet_interpolation.h"
 
 namespace proofs::gordiehowe::folding {
 
@@ -36,6 +37,7 @@ template <class F>
 struct AggregateLinearSite {
   std::vector<std::vector<std::pair<size_t, typename F::Elt>>> rows;
   std::vector<std::vector<AggregateAffine<F>>> inputs, outputs;
+  bool wallet_rs = false;  // The native wallet grid specifies all coefficients.
 };
 
 template <class F>
@@ -83,8 +85,13 @@ struct AggregateFieldProgram {
     };
     if (!valid_forms(maps)) return false;
     for (const auto& site : sites) {
-      if (site.rows.size() != site.outputs.size() ||
-          !valid_forms(site.inputs) || !valid_forms(site.outputs)) return false;
+      if (!valid_forms(site.inputs) || !valid_forms(site.outputs)) return false;
+      if (site.wallet_rs) {
+        if (!site.rows.empty() ||
+            !valid_wallet_interpolation<F>(site.inputs.size(), site.outputs.size())) return false;
+        continue;
+      }
+      if (site.rows.size() != site.outputs.size()) return false;
       for (const auto& row : site.rows)
         for (const auto& [index, weight] : row)
           if (index >= site.inputs.size() || weight == f.zero()) return false;

@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Applications.SignedPayment.GkrRows
-public import GordieHoweCerts.Applications.SignedPayment.InputMap
+public import GordieHowe.ProofSystem.Folding.SignedPaymentInputMap
 
 @[expose] public section
 

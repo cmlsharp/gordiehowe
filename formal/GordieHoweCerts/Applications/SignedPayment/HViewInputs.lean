@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Applications.SignedPayment.HViewMap
-public import GordieHoweCerts.Applications.SignedPayment.HBitPhase
+public import GordieHowe.ProofSystem.Folding.SignedPaymentHBitPhase
 public import GordieHowe.Foundations.Fields.GF2_128Skip
 
 @[expose] public section

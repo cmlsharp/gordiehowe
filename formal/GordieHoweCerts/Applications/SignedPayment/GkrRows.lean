@@ -3,7 +3,7 @@
 
 module
 
-public import GordieHoweCerts.Applications.SignedPayment.GkrTranscript
+public import GordieHowe.ProofSystem.Folding.SignedPaymentGkrTranscript
 public import GordieHoweCerts.Applications.SignedPayment.GkrCircuit
 public import GordieHoweCerts.Applications.SignedPayment.GkrPointPlan
 public import GordieHowe.ProofSystem.FieldProof.OutsideReader

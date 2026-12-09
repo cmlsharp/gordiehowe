@@ -1,4 +1,4 @@
-import GordieHoweCerts.Applications.SignedPayment.PhasePublic
+import GordieHowe.ProofSystem.Folding.SignedPaymentPhasePublic
 open GordieHowe.Folding.SignedPaymentPhasePublic
 open GordieHowe.FieldProof
 open GordieHowe
