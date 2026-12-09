@@ -5,6 +5,7 @@ module
 
 public import GordieHowe.ProofSystem.Folding.V2SignedBatchDigest
 public import GordieHowe.ProofSystem.Folding.V2SHA256FlatDigest
+public import GordieHowe.ProofSystem.Folding.V2WalletWireMainLength
 
 @[expose] public section
 
@@ -74,6 +75,32 @@ def hPreimage (packet : Packet 32) (statement : ByteArray)
     (system : SystemMeta) : Option (List Byte) := do
   let pH ← aPreimage packet statement system
   afterAH packet pH
+
+theorem aPreimage_length (packet : Packet 32) (statement : ByteArray)
+    (system : SystemMeta) (pH : List Byte)
+    (h : aPreimage packet statement system = some pH) :
+    pH.length = 1823 := by
+  unfold aPreimage at h
+  cases hr : roots packet statement system with
+  | none => simp [hr] at h
+  | some triple =>
+    rcases triple with ⟨p0, pA, pH'⟩
+    simp [hr] at h
+    subst pH'
+    exact (V2WalletWireMainLength.roots_lengths packet statement system p0 pA pH hr).2.2
+
+theorem hPreimage_length (packet : Packet 32) (statement : ByteArray)
+    (system : SystemMeta) (pAH : List Byte)
+    (h : hPreimage packet statement system = some pAH) :
+    pAH.length = 10337 := by
+  unfold hPreimage at h
+  cases ha : aPreimage packet statement system with
+  | none => simp [ha] at h
+  | some pH =>
+    have hAH : afterAH packet pH = some pAH := by simpa [ha] using h
+    have hH := aPreimage_length packet statement system pH ha
+    have hd := V2WalletWireMainLength.afterAH_length packet pH pAH hAH
+    omega
 
 theorem aPreimage_physical (packet : Packet 32) (statement : ByteArray)
     (system : SystemMeta) (a h : List Byte) (p0 aRoot hRoot : List Byte)
