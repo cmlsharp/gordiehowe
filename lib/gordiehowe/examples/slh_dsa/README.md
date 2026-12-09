@@ -1,6 +1,6 @@
 # SLH-DSA signature possession
 
-The holder proves knowledge of a valid **pure SLH-DSA-SHAKE-128s** signature under a public 32-byte key. The context and message length are public. The default relation also hides the message. To bind a specific message, use the disclosed-message relation. Both produce one native GordieHowe proof. It hides all 7,856 signature bytes, including the randomizer, and the tree addresses derived during verification. HashSLH-DSA and the other FIPS parameter sets are outside this implementation. [FIPS 205, §§9–11](https://doi.org/10.6028/NIST.FIPS.205)
+The holder proves knowledge of a valid **pure SLH-DSA** signature under a public key. SHA2 and SHAKE each support 128s, 128f, 192s, 192f, 256s and 256f. The default is SHAKE-128s, with a 32-byte public key. The context and message length are public. The default relation also hides the message. To bind a specific message, use the disclosed-message relation. Both produce one native GordieHowe proof. It hides the signature, including the randomizer and tree addresses derived during verification. SHAKE-128s has 7,856 signature bytes. [FIPS 205, §§9–11](https://doi.org/10.6028/NIST.FIPS.205)
 
 ## Run
 
@@ -24,7 +24,9 @@ build/bench/slh_dsa_bench verify --profile v2q --key pk.bin --message-bytes 32 \
 
 For a nonempty context, pass `--context ctx.bin` on both commands. To disclose the message, add `--disclose-message` when proving and pass `--message msg.bin` when verifying. Verification exits successfully only when the proof accepts. The C++ entry points are `Possession<P>` for standalone use and `assert_signature` for an existing binary domain. [Relation and statement API](slh_dsa.h)
 
-## Cost of the relation
+The optional bounded WOTS schedule gives a faster prover for eligible signatures in all twelve parameter sets. The circuit checks the capacity condition privately. [Construction, coverage and measurements](bounded-wots.md)
+
+## Cost of the SHAKE-128s relation
 
 The circuit hashes the FIPS pure-mode prefix, context and message with the signature randomizer and public key. It computes the 14 FORS roots from their selected leaves and authentication paths, verifies all seven XMSS layers, and checks the last root against the public key. The secret WOTS+ digit selects the point where its signature block enters the chain. Each chain executes the same 15 hash steps for every digit. At digit 15, the signature block supplies the endpoint directly. The checksum derives from the previous root. Merkle levels use the same private direction bit for both children. [Verification program](shake128s.h)
 

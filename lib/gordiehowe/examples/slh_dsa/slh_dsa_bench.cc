@@ -18,6 +18,8 @@ using bench::Flags;
 void flags(Flags &f) {
   hook::add_bench_flags(f);
   f.flag("variant", "SLH-DSA-SHAKE-128s", "FIPS 205 parameter set")
+      .toggle("bounded-wots", "use the restricted private WOTS slot capacities")
+      .toggle("private-layer-node", "benchmark an XMSS layer with a private input root")
       .toggle("uncached-seed",
               "benchmark hashing the entire public seed prefix per WOTS chain step")
       .flag("component", "full",
@@ -29,7 +31,12 @@ void run(const Flags &flags, Fn fn) {
   auto start = hook::Clock::now();
   const std::string part = flags.str("component");
   const Parameters suite = parameters(flags.str("variant"));
+  const auto schedule = flags.on("bounded-wots") ? WotsSchedule::Bounded : WotsSchedule::Full;
+  if (flags.on("private-layer-node") && part != "layer")
+    throw bench::UsageError("--private-layer-node requires --component layer");
   if (part == "chain") {
+    if (schedule == WotsSchedule::Bounded)
+      throw bench::UsageError("--bounded-wots requires --component layer or full");
     hook::Setup setup{"slh-dsa-wots-chain", P::kId};
     test::ChainExample<P> t(suite, !flags.on("uncached-seed"));
     setup.build = hook::ms_since(start);
@@ -40,11 +47,13 @@ void run(const Flags &flags, Fn fn) {
   } else if (part == "layer") {
     if (flags.on("uncached-seed"))
       throw bench::UsageError("--uncached-seed requires --component chain");
-    const auto ex = test::signed_example(test::Bytes(32, 0x29), {}, suite);
-    const std::string name = suite.name() + ".xmss";
+    const auto ex = test::benchmark_instance(suite, test::Bytes(32, 0x29), schedule, part == "layer");
+    const std::string name = suite.name() + ".xmss" +
+                             (flags.on("private-layer-node") ? ".private-node" : "") +
+                             (schedule == WotsSchedule::Bounded ? ".bounded" : "");
     hook::Setup setup{name.c_str(), P::kId};
     start = hook::Clock::now();
-    test::LayerExample<P> t(suite, ex);
+    test::LayerExample<P> t(suite, ex, schedule, flags.on("private-layer-node"));
     setup.build = hook::ms_since(start);
     std::fprintf(stderr, "%s keccak=%zu sha256=%zu sha512=%zu\n", name.c_str(), t.keccak,
                  t.sha256, t.sha512);
@@ -55,11 +64,11 @@ void run(const Flags &flags, Fn fn) {
   } else if (part == "full") {
     if (flags.on("uncached-seed"))
       throw bench::UsageError("--uncached-seed requires --component chain");
-    const auto ex = test::signed_example(test::Bytes(32, 0x29), {}, suite);
+    const auto ex = test::benchmark_instance(suite, test::Bytes(32, 0x29), schedule, part == "layer");
     start = hook::Clock::now();
-    const std::string name = suite.name();
+    const std::string name = suite.name() + (schedule == WotsSchedule::Bounded ? ".bounded" : "");
     hook::Setup setup{name.c_str(), P::kId};
-    Possession<P> t(ex.msg.size(), ex.ctx.size(), false, suite);
+    Possession<P> t(ex.msg.size(), ex.ctx.size(), false, suite, schedule);
     setup.build = hook::ms_since(start);
     std::fprintf(stderr, "%s compressions=%zu build_ms=%.1f\n", suite.name().c_str(),
                  t.permutations, setup.build);
@@ -73,6 +82,7 @@ void run(const Flags &flags, Fn fn) {
 }
 void input_flags(Flags &f) {
   f.flag("profile", "v2q", "GordieHowe parameter set")
+      .toggle("bounded-wots", "use the restricted private WOTS slot capacities")
       .flag("variant", "SLH-DSA-SHAKE-128s", "FIPS 205 parameter set")
       .flag("key", "", "raw FIPS public key")
       .flag("context", "", "context file (default empty)")
@@ -109,8 +119,15 @@ int file_command(const Flags &f, bool proving) {
   if (proving && blob.size() != suite.sig_bytes())
     throw bench::UsageError("incorrect signature length for --variant");
   const auto output = proving ? path(f, "out") : std::string{};
+  const auto schedule = f.on("bounded-wots") ? WotsSchedule::Bounded : WotsSchedule::Full;
+  if (proving && schedule == WotsSchedule::Bounded) {
+    bool eligible;
+    if (!test::verifies({key, blob, msg, ctx}, nullptr, suite, schedule, &eligible))
+      throw std::invalid_argument(eligible ? "invalid SLH-DSA signature"
+                                           : "bounded WOTS capacities exceeded; use the full schedule");
+  }
   return param_sets::with_profile(f.str("profile"), [&](auto p) {
-    Possession<decltype(p)> t(len, ctx.size(), disclose, suite);
+    Possession<decltype(p)> t(len, ctx.size(), disclose, suite, schedule);
     const auto c = compile(t.system);
     const test::Bytes empty;
     auto prep = c->prepare(t.statement(key, ctx, disclose ? msg : empty));
@@ -128,19 +145,20 @@ int file_command(const Flags &f, bool proving) {
 }
 int counts_command(const Flags &flags) {
   const size_t len = flags.num("message-bytes");
+  const auto schedule = flags.on("bounded-wots") ? WotsSchedule::Bounded : WotsSchedule::Full;
   std::puts("variant\tsignature_bytes\tkeccak\tsha256\tsha512\tuncached_sha2_blocks");
   for (auto p : kSizes) {
     for (bool sha2 : {false, true}) {
       p.sha2 = sha2;
-      const auto ex = test::signed_example(test::Bytes(len, 0x29), {}, p);
+      const auto ex = test::benchmark_instance(p, test::Bytes(len, 0x29), schedule);
       const auto key = test::Host::bytes(ex.pk), sig = test::Host::bytes(ex.sig),
                  msg = test::Host::bytes(ex.msg);
       auto evaluate = [&](bool cached) {
         test::Host op;
-        const auto root = Verification<test::Host>(op, p, cached)
+        const auto root = Verification<test::Host>(op, p, cached, schedule)
                               .root(key, sig, len ? &msg : nullptr, nullptr)
                               .packed();
-        if (!std::equal(root.begin(), root.end(), ex.pk.begin() + p.n))
+        if (!op.eligible || !std::equal(root.begin(), root.end(), ex.pk.begin() + p.n))
           throw std::logic_error("reference signature verification failed");
         return op;
       };
@@ -161,7 +179,10 @@ int main(int argc, char **argv) {
   return proofs::bench::run_commands(
       argc, argv, "FIPS 205 signature possession.",
       {{"counts", "evaluate all twelve suites and count constrained hash blocks",
-        [](slh::Flags &f) { f.flag("message-bytes", "32", "message length, empty context"); },
+        [](slh::Flags &f) {
+          f.flag("message-bytes", "32", "message length, empty context")
+              .toggle("bounded-wots", "count the restricted private WOTS slot capacities");
+        },
         slh::counts_command},
        {"bench", "prove and verify a fresh OpenSSL signature", slh::flags,
         [](const slh::Flags &f) {

@@ -71,6 +71,14 @@ struct Circuit {
     return out;
   }
   Bits wire(const Bits &v) { return h.priv(prefix + "link." + std::to_string(wires++), v); }
+  Bits wots_wire(const Bits &v) {
+    // Keep short routing controls in packed bit words. The V2 evaluation
+    // opening requires a product-free commitment, including booleanity.
+    const size_t n = v.size();
+    if (n % 16 == 0) return wire(v);
+    return wire(v.concat(bytes({0, 0}).slice(0, 16 - n % 16))).slice(0, n);
+  }
+  void require(const Bits &v) { assert_zero(~v, prefix + "capacity." + std::to_string(wires++)); }
 };
 
 // The program inputs and outputs, usable inside a composite relation. PK,
@@ -79,9 +87,10 @@ struct Circuit {
 template <class F>
 size_t assert_signature(Domain<F> &h, const Expr<F, Bit> &pk, const Expr<F, Bit> &sig,
                         const Expr<F, Bit> *msg, const Expr<F, Bit> *ctx,
-                        const std::string &name = "slh", Parameters params = kShake128s) {
+                        const std::string &name = "slh", Parameters params = kShake128s,
+                        WotsSchedule schedule = WotsSchedule::Full) {
   Circuit<F> op(h, name);
-  const auto root = Verification<Circuit<F>>(op, params).root(pk, sig, msg, ctx);
+  const auto root = Verification<Circuit<F>>(op, params, true, schedule).root(pk, sig, msg, ctx);
   assert_equal(root, pk.slice(8 * params.n, 16 * params.n), name + ".root");
   return op.permutations + op.sha256_blocks + op.sha512_blocks;
 }
@@ -113,9 +122,10 @@ struct Possession {
   size_t permutations;
 
   Possession(size_t msg_bytes, size_t ctx_bytes, bool disclose_message = false,
-             Parameters suite = kShake128s)
+             Parameters suite = kShake128s, WotsSchedule schedule = WotsSchedule::Full)
       : params(checked(suite)),
-        system(params == kShake128s ? "slh-dsa-shake-128s" : params.name()) {
+        system((params == kShake128s ? "slh-dsa-shake-128s" : params.name()) +
+               (schedule == WotsSchedule::Bounded ? ".bounded-wots" : "")) {
     if (msg_bytes > std::numeric_limits<size_t>::max() / 8)
       throw std::invalid_argument("SLH-DSA message length overflow");
     if (ctx_bytes > 255) throw std::invalid_argument("SLH-DSA context exceeds 255 bytes");
@@ -137,7 +147,7 @@ struct Possession {
       }
     }
     permutations = assert_signature(h, Bits(pk), Bits(sig), m ? &*m : nullptr,
-                                    c ? &*c : nullptr, "slh", params);
+                                    c ? &*c : nullptr, "slh", params, schedule);
   }
 
   Assignment statement(std::span<const uint8_t> key, std::span<const uint8_t> ctx,

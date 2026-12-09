@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "gordiehowe/examples/slh_dsa/parameters.h"
+#include "gordiehowe/examples/slh_dsa/wots_schedule.h"
 
 namespace proofs::gordiehowe::examples::slh_dsa {
 
@@ -31,10 +32,12 @@ class Verification {
   using Bits = typename Backend::Bits;
 
  public:
-  explicit Verification(Backend &op, Parameters params = kShake128s, bool cache_seed = true)
+  explicit Verification(Backend &op, Parameters params = kShake128s, bool cache_seed = true,
+                        WotsSchedule schedule = WotsSchedule::Full)
       : op_(op),
         p_(checked(params)),
         cache_seed_(cache_seed),
+        schedule_(schedule),
         zero_(op.bytes(std::vector<uint8_t>(12))) {
     for (uint8_t i = 0; i < p_.chains(); ++i) words_.push_back(op_.bytes({0, 0, 0, i}));
   }
@@ -103,7 +106,27 @@ class Verification {
     const Bits chain_addr = prefix.concat(words_[0]).concat(kp);
     const auto digits = wots_digits(s.node);
     std::vector<Bits> ends;
-    if (p_.sha2 && cache_seed_) {
+    if (schedule_ == WotsSchedule::Bounded) {
+      std::vector<Bits> blocks;
+      for (size_t i = 0; i < p_.chains(); ++i) blocks.push_back(next());
+      const size_t seed_bits = 8 * p_.n;
+      const Bits head = p_.sha2 && cache_seed_
+                            ? chain_addr.slice(seed_bits + 24, seed_bits + 32)
+                                  .concat(chain_addr.slice(seed_bits + 64, seed_bits + 128))
+                                  .concat(chain_addr.slice(seed_bits + 152, seed_bits + 192))
+                            : chain_addr;
+      const Bits prefix = head.concat(zero_.slice(0, 24));
+      ends = BoundedWots<Backend>(op_, p_).run(
+          digits, blocks, [&](size_t step, const auto &labels, const auto &values) {
+            std::vector<Bits> messages;
+            for (size_t i = 0; i < values.size(); ++i)
+              messages.push_back(prefix.concat(labels[i]).concat(words_[step]).concat(values[i]));
+            if (p_.sha2 && cache_seed_) return op_.short_hashes(messages, shared_state(false), p_.n);
+            std::vector<Bits> hashes;
+            for (const auto &msg : messages) hashes.push_back(tweak(msg));
+            return hashes;
+          });
+    } else if (p_.sha2 && cache_seed_) {
       std::vector<Bits> blocks, addresses;
       for (size_t i = 0; i < p_.chains(); ++i) {
         blocks.push_back(next());
@@ -167,6 +190,7 @@ class Verification {
   Backend &op_;
   Parameters p_;
   bool cache_seed_;
+  WotsSchedule schedule_;
   std::optional<Bits> seed_, prefix256_, prefix512_;
   Bits zero_;
   std::vector<Bits> words_;

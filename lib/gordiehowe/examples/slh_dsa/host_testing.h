@@ -82,6 +82,8 @@ using Owned = std::unique_ptr<T, decltype(Free)>;
 struct Host {
   using Bits = BitString;
   size_t permutations = 0, sha256_blocks = 0, sha512_blocks = 0;
+  bool eligible = true;
+  void require(const Bits &v) { eligible &= v.v.at(0) == 1; }
   static Bits bytes(const Bytes &data) {
     Bits b;
     b.v.reserve(data.size() * 8);
@@ -127,6 +129,7 @@ struct Host {
       out.push_back(sha2(msg, false, &prefix).slice(0, length * 8));
     return out;
   }
+  static Bits wots_wire(const Bits &value) { return value; }
   static Bits wire(const Bits &value) { return value; }
 };
 
@@ -168,15 +171,42 @@ inline Instance signed_example(Bytes msg, Bytes context, Parameters p = kShake12
   return in;
 }
 
-inline bool verifies(const Instance &in, size_t *perms = nullptr, Parameters p = kShake128s) {
+inline bool verifies(const Instance &in, size_t *perms = nullptr, Parameters p = kShake128s,
+                     WotsSchedule schedule = WotsSchedule::Full, bool *eligible = nullptr) {
   Host host;
   const auto msg = host.bytes(in.msg), ctx = host.bytes(in.ctx);
-  const auto root = Verification<Host>(host, p).root(host.bytes(in.pk), host.bytes(in.sig),
-                                                     msg.size() ? &msg : nullptr,
-                                                     ctx.size() ? &ctx : nullptr);
+  const auto root = Verification<Host>(host, p, true, schedule)
+                        .root(host.bytes(in.pk), host.bytes(in.sig), msg.size() ? &msg : nullptr,
+                              ctx.size() ? &ctx : nullptr);
   if (perms) *perms = host.permutations + host.sha256_blocks + host.sha512_blocks;
   const auto bytes = root.packed();
-  return std::equal(bytes.begin(), bytes.end(), in.pk.begin() + p.n);
+  if (eligible) *eligible = host.eligible;
+  return host.eligible && std::equal(bytes.begin(), bytes.end(), in.pk.begin() + p.n);
+}
+
+// The benchmark signs fresh instances until the chosen relation applies.
+// Applications that already hold a signature can choose the full circuit.
+inline Instance benchmark_instance(Parameters p, Bytes msg, WotsSchedule schedule,
+                                   bool first_layer_only = false) {
+  for (size_t trial = 0; trial < 32; ++trial) {
+    auto in = signed_example(msg, {}, p);
+    if (schedule == WotsSchedule::Full) return in;
+    if (first_layer_only) {
+      Host host;
+      Verification<Host> verifier(host, p, true, schedule);
+      const auto key = host.bytes(in.pk), sig = host.bytes(in.sig), message = host.bytes(msg);
+      const auto first = verifier.front(key, sig.slice(0, 8 * p.front_bytes()),
+                                        msg.empty() ? nullptr : &message, nullptr);
+      verifier.xmss(key, host.bytes({0, 0, 0, 0}), first,
+                    sig.slice(8 * p.front_bytes(), 8 * (p.front_bytes() + p.layer_bytes())));
+      if (host.eligible) return in;
+    } else {
+      bool eligible;
+      if (verifies(in, nullptr, p, schedule, &eligible)) return in;
+      if (eligible) throw std::logic_error("bounded verifier disagrees with OpenSSL signature");
+    }
+  }
+  throw std::runtime_error("no eligible OpenSSL fixture after 32 samples");
 }
 
 }  // namespace proofs::gordiehowe::examples::slh_dsa::test

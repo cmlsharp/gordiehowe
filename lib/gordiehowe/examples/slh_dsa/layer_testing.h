@@ -21,9 +21,13 @@ struct LayerExample {
   LCH14ReedSolomonFactory<F> rs{field};
   Sys system;
   typename Sys::Assignment statement, witness;
+  Ref<F, Bit, Committed> hidden_node;
+  Ref<F, Bit, Public> endpoint;
   size_t keccak, sha256, sha512;
 
-  LayerExample(Parameters p, const Instance &in) : system(p.name() + ".xmss") {
+  LayerExample(Parameters p, const Instance &in, WotsSchedule schedule = WotsSchedule::Full,
+               bool private_node = false)
+      : system(p.name() + (schedule == WotsSchedule::Bounded ? ".bounded-xmss" : ".xmss")) {
     Host host;
     Verification<Host> reference(host, p);
     const auto key = host.bytes(in.pk), signature = host.bytes(in.sig),
@@ -45,15 +49,21 @@ struct LayerExample {
     auto pub = [&](const std::string &name, const BitString &bits) {
       return assign(h.pub(Bit{}, name, bits.size()), bits, statement);
     };
-    const Bits pk = pub("pk", key), expected = pub("root", last.node);
-    State<Bits> state{pub("node", first.node), pub("tree", first.tree),
-                      pub("leaf", first.leaf)};
+    const Bits pk = pub("pk", key);
+    endpoint = h.pub(Bit{}, "root", last.node.size());
+    assign(endpoint, last.node, statement);
+    const auto node = [&] {
+      if (!private_node) return pub("node", first.node);
+      hidden_node = h.priv(Bit{}, "node", first.node.size());
+      return assign(hidden_node, first.node, witness);
+    }();
+    State<Bits> state{node, pub("tree", first.tree), pub("leaf", first.leaf)};
     const Bits fragment = assign(h.priv(Bit{}, "signature", sig.size()), sig, witness);
     Circuit<F> op(h);
-    Verification<Circuit<F>> program(op, p);
+    Verification<Circuit<F>> program(op, p, true, schedule);
     program.start_seed(pk.slice(0, 8 * p.n));
     const auto out = program.xmss(pk, op.bytes({0, 0, 0, 0}), state, fragment);
-    assert_equal(out.node, expected, "root");
+    assert_equal(out.node, endpoint, "root");
     keccak = op.permutations;
     sha256 = op.sha256_blocks;
     sha512 = op.sha512_blocks;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "gordiehowe/examples/slh_dsa/chain_testing.h"
+#include "gordiehowe/examples/slh_dsa/layer_testing.h"
 #include "gtest/gtest.h"
 #include "params/param_sets.h"
 #include "random/secure_random_engine.h"
@@ -78,6 +79,101 @@ TEST(SlhDsa, AllFipsParameterSetsAgainstOpenSSL) {
       EXPECT_FALSE(verifies(ex, nullptr, p));
     }
   }
+}
+
+TEST(SlhDsa, BoundedSuitesAgainstOpenSSL) {
+  const size_t f_per_layer[] = {393, 543, 693};
+  for (auto p : kSizes) {
+    size_t calls = 0;
+    for (size_t j = 0; j < 15; ++j) calls += wots_capacity(p, j);
+    ASSERT_EQ(calls, f_per_layer[(p.n - 16) / 8]);
+    for (bool sha2 : {false, true}) {
+      p.sha2 = sha2;
+      SCOPED_TRACE(p.name());
+      for (size_t trial = 1;; ++trial) {
+        auto ex = signed_example(Bytes(32, 0x17), {0, 255}, p);
+        size_t full_count, fast_count;
+        ASSERT_TRUE(verifies(ex, &full_count, p));
+        bool eligible;
+        const bool accepted = verifies(ex, &fast_count, p, WotsSchedule::Bounded, &eligible);
+        ASSERT_EQ(accepted, eligible);
+        EXPECT_EQ(full_count - fast_count, p.d * (15 * p.chains() - calls));
+        if (eligible) {
+          ex.sig.back() ^= 1;
+          EXPECT_FALSE(verifies(ex, nullptr, p, WotsSchedule::Bounded));
+          break;
+        }
+        ASSERT_LT(trial, 10u) << "no eligible signature in ten independent trials";
+      }
+    }
+  }
+}
+
+TEST(SlhDsa, BoundedWotsPreservesChainAddressesAndOrder) {
+  for (const size_t suite : {0u, 2u, 4u}) {
+    const auto p = kSizes[suite];
+    for (bool overflow : {false, true}) {
+      Host host;
+      std::vector<BitString> digits, blocks, expected;
+      const auto step = [&](size_t j, const auto &label, const auto &input) {
+        return host.shake(label.concat(host.bytes({uint8_t(j)})).concat(input), p.n);
+      };
+      for (size_t i = 0; i < p.chains(); ++i) {
+        const size_t d = overflow ? 0 : (11 * i + 15) % 16;
+        digits.push_back(host.bytes({uint8_t(d)}).slice(0, 4));
+        blocks.push_back(host.bytes(Bytes(p.n, uint8_t(43 * i + 87))));
+        auto next = blocks.back();
+        for (size_t j = d; j < 15; ++j) next = step(j, host.bytes({uint8_t(i)}), next);
+        expected.push_back(next);
+      }
+      const auto out = BoundedWots<Host>(host, p).run(digits, blocks,
+          [&](size_t j, const auto &labels, const auto &inputs) {
+            std::vector<BitString> values;
+            for (size_t i = 0; i < inputs.size(); ++i)
+              values.push_back(step(j, labels[i], inputs[i]));
+            return values;
+          });
+      EXPECT_EQ(host.eligible, !overflow);
+      if (!overflow)
+        for (size_t i = 0; i < out.size(); ++i) EXPECT_EQ(out[i].v, expected[i].v);
+    }
+  }
+}
+
+// Compile an actual V2 SHAKE XMSS layer. With a zero starting root the
+// 32 message digits all start at zero. Even the exact output of the truncated
+// computation must be rejected because its first public capacity is 13.
+TEST(SlhDsa, DISABLED_BoundedPrivateLayerRejectsOverflow) {
+  using P = param_sets::V2Params;
+  using Sys = ConstraintSystem<P::ProtocolHash, P::HashField>;
+  constexpr auto p = kShake128s;
+  constexpr auto bounded = WotsSchedule::Bounded;
+  const auto in = benchmark_instance(p, Bytes(32, 0x25), bounded, true);
+  LayerExample<P> layer(p, in, bounded, true);
+  const auto compiled = compile(layer.system);
+  const auto prep = compiled->prepare(layer.statement);
+  SecureRandomEngine rng;
+  const auto proof = prep.prove(layer.witness, rng);
+  ASSERT_TRUE(prep.verify(proof));
+  auto damaged = proof;
+  damaged.back() ^= 1;
+  EXPECT_FALSE(prep.verify(damaged));
+  Host host;
+  Verification<Host> ref(host, p, true, bounded);
+  const auto pk = host.bytes(in.pk), sig = host.bytes(in.sig), msg = host.bytes(in.msg);
+  auto first = ref.front(pk, sig.slice(0, 8 * p.front_bytes()), &msg, nullptr);
+  const auto zeros = Bytes(p.n, 0);
+  first.node = host.bytes(zeros);
+  const auto output = ref.xmss(pk, host.bytes({0, 0, 0, 0}), first,
+                               sig.slice(8 * p.front_bytes(), 8 * (p.front_bytes() + p.layer_bytes())));
+  ASSERT_FALSE(host.eligible);
+  layer.statement.set(layer.endpoint, input_bits(layer.field, output.node.packed()));
+  layer.witness.set(layer.hidden_node, input_bits(layer.field, zeros));
+  const auto bad = compiled->prepare(layer.statement);
+  Sys::ProveOptions opts;
+  opts.require_satisfied = false;
+  const auto truncated = bad.prove(layer.witness, rng, opts);
+  EXPECT_FALSE(bad.verify(truncated));
 }
 
 TEST(SlhDsa, ConstrainedSha2BlocksAgainstEVP) {
