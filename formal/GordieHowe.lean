@@ -1252,6 +1252,7 @@ public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Codecs
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Honest
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Point
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Quartic
+public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticDense
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticFull
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticProtocol
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticRBR

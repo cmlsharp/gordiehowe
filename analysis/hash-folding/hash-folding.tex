@@ -111,13 +111,17 @@ $4/(q-1)$ for the terminal and $1/q$ for the final opening.
 For the exported $w=8$, $n=17$ instance their sum is
 $114/q+4/(q-1)$, about $2^{-121.1}$ at $q=2^{128}$.
 The $2^{-123}$ planning target applies to each challenge.
-Lean also derives acceptance from the indexed sparse terminal and
-opening rows, assuming the committed pads occupy the specified cells
-and the dense opening computes the true operand evaluation.
-The C++ verifier rejects changed checkpoints, public outputs and
-individual middle coefficients. Certifying those two bindings on an
-exported circuit and applying Fiat--Shamir to the full quartic
-transcript remain open.
+For field operands Lean derives acceptance from the indexed sparse
+terminal and opening rows, the committed pad addresses and the public
+affine source map. It proves that adding duplicate coefficients at a
+source word preserves the weighted opening. The measured Keccak circuit
+uses packed bit operands. Lean proves the contraction of its sixteen
+Frobenius evaluations with the published dual basis in
+$\mathrm{GF}(2^{128})$. Binding the fused bit map's word addresses
+and weights to the bit-stage opening remains open. The C++ verifier
+rejects changed checkpoints, public outputs and individual middle
+coefficients. A Fiat--Shamir proof for the full quartic transcript
+also remains open.
 
 \section{Observed cost}
 Table~\ref{tab:keccak} reports complete proofs and the median time to
