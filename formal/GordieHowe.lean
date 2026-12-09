@@ -1078,6 +1078,7 @@ public import GordieHowe.ProofSystem.Folding.AdaptiveSwitchProtocol
 public import GordieHowe.ProofSystem.Folding.AggregateNativeGrids
 public import GordieHowe.ProofSystem.Folding.AggregateNativeRows
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHABuffer
+public import GordieHowe.ProofSystem.Folding.AggregateNativeSHABlockRefine
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHAComplete
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHAEmitter
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHAExpansionReplay
@@ -1257,6 +1258,7 @@ public import GordieHowe.ProofSystem.Folding.V2SHA256FlatDigest
 public import GordieHowe.ProofSystem.Folding.V2SHA256FlatNode
 public import GordieHowe.ProofSystem.Folding.V2SHA256GateCore
 public import GordieHowe.ProofSystem.Folding.V2SHA256Midstate
+public import GordieHowe.ProofSystem.Folding.V2SHA256PublicZeroRun
 public import GordieHowe.ProofSystem.Folding.V2SHA256NodeInput
 public import GordieHowe.ProofSystem.Folding.V2SHA256OutputPacking
 public import GordieHowe.ProofSystem.Folding.V2SHA256RoundGates
@@ -1264,8 +1266,11 @@ public import GordieHowe.ProofSystem.Folding.V2SHA256StepCircuit
 public import GordieHowe.ProofSystem.Folding.V2SHA256TwoBlock
 public import GordieHowe.ProofSystem.Folding.V2SHA256WindowCircuit
 public import GordieHowe.ProofSystem.Folding.V2SHA256WordGates
-public import GordieHowe.ProofSystem.Folding.V2SignedOpeningPair
+public import GordieHowe.ProofSystem.Folding.V2SignedBatchDigest
+public import GordieHowe.ProofSystem.Folding.V2SignedBatchPrefix
+public import GordieHowe.ProofSystem.Folding.V2SignedBatchSolve
 public import GordieHowe.ProofSystem.Folding.V2SignedHLinear
+public import GordieHowe.ProofSystem.Folding.V2SignedOpeningPair
 public import GordieHowe.ProofSystem.Folding.V2SignedSolvePart
 public import GordieHowe.ProofSystem.Folding.V2SignedSumcheckPart
 public import GordieHowe.ProofSystem.Folding.V2WalletCryptoActivePacket
@@ -1298,6 +1303,7 @@ public import GordieHowe.ProofSystem.Folding.V2WalletWireMainLength
 public import GordieHowe.ProofSystem.Folding.V2WalletWireNativeTranscript
 public import GordieHowe.ProofSystem.Folding.V2WalletWireOuter
 public import GordieHowe.ProofSystem.Folding.V2WalletWireOuterRows
+public import GordieHowe.ProofSystem.Folding.V2WalletWirePhaseRows
 public import GordieHowe.ProofSystem.Folding.V2WalletWireParseRows
 public import GordieHowe.ProofSystem.Folding.V2WalletWirePointTape
 public import GordieHowe.ProofSystem.Folding.V2WalletWirePhysicalWindow
@@ -1311,6 +1317,7 @@ public import GordieHowe.ProofSystem.Folding.V2WalletWireRoot
 public import GordieHowe.ProofSystem.Folding.V2WalletWireRootSigned
 public import GordieHowe.ProofSystem.Folding.V2WalletWireSharedClose
 public import GordieHowe.ProofSystem.Folding.V2WalletWireSigned
+public import GordieHowe.ProofSystem.Folding.V2WalletWireSignedRows
 public import GordieHowe.ProofSystem.Folding.V2WalletWireSystem
 public import GordieHowe.ProofSystem.Folding.V2WalletWireTranscript
 public import GordieHowe.ProofSystem.Folding.V2WalletXofCircuit

@@ -55,6 +55,24 @@ def rowsValues {K : Type} {fb sb : ℕ}
     {flag : Bool} (rows : List (ColumnRow FB SB flag)) : List K :=
   rows.map ColumnRow.value
 
+theorem ColumnRow.bytes_length {K : Type} {fb sb : ℕ}
+    {FB : Codec.FieldBytes K fb} {SB : SubfieldReader K sb}
+    {flag : Bool} (r : ColumnRow FB SB flag) :
+    r.bytes.length = if flag then sb else fb := by
+  cases r <;> simp [ColumnRow.bytes]
+
+theorem rowsBytes_length {K : Type} {fb sb : ℕ}
+    {FB : Codec.FieldBytes K fb} {SB : SubfieldReader K sb}
+    {flag : Bool} (rows : List (ColumnRow FB SB flag)) :
+    (rowsBytes rows).length = (if flag then sb else fb) * rows.length := by
+  induction rows with
+  | nil => rfl
+  | cons row rows ih =>
+      change (row.bytes ++ rowsBytes rows).length =
+        (if flag then sb else fb) * (rows.length + 1)
+      rw [List.length_append, row.bytes_length, ih]
+      ring
+
 /-- Element parsing succeeds from independent per-row byte and field
 certificates. The result consumes exactly those bytes and nothing else. -/
 theorem readElements_of_rows {K : Type} {fb sb : ℕ}
@@ -117,6 +135,39 @@ def RunRows.values {K : Type} {fb sb maxRun fuel remaining prev : ℕ}
   match R with
   | .done .. => []
   | .step _ rows _ _ _ _ next => rowsValues rows ++ next.values
+
+theorem RunRows.bytes_length {K : Type} {fb sb maxRun fuel remaining prev : ℕ}
+    {FB : Codec.FieldBytes K fb} {SB : SubfieldReader K sb}
+    {flag first : Bool} {rs : List (Fin (2^32))}
+    (R : RunRows FB SB maxRun fuel remaining flag first prev rs) :
+    R.bytes.length = 4 * rs.length +
+      V2WalletWirePublicLayout.runPayloadBytes fb sb flag (rs.map Fin.val) := by
+  induction R with
+  | done => simp [RunRows.bytes, V2WalletWirePublicLayout.runPayloadBytes]
+  | @step fuel remaining flag first prev r rs rows hlen hmax hrem hzero next ih =>
+      change (u32Bytes r ++ rowsBytes rows ++ next.bytes).length =
+        4 * (r :: rs).length +
+          V2WalletWirePublicLayout.runPayloadBytes fb sb flag
+            ((r :: rs).map Fin.val)
+      rw [List.length_append, List.length_append, u32Bytes_length,
+        rowsBytes_length, ih]
+      cases flag <;>
+        simp [V2WalletWirePublicLayout.runPayloadBytes, hlen,
+          Nat.mul_add] <;> ring
+
+theorem RunRows.values_length {K : Type} {fb sb maxRun fuel remaining prev : ℕ}
+    {FB : Codec.FieldBytes K fb} {SB : SubfieldReader K sb}
+    {flag first : Bool} {rs : List (Fin (2^32))}
+    (R : RunRows FB SB maxRun fuel remaining flag first prev rs) :
+    R.values.length = remaining := by
+  induction R with
+  | done => rfl
+  | @step fuel remaining flag first prev r rs rows hlen hmax hrem hzero next ih =>
+      change (rowsValues rows ++ next.values).length = remaining + 1
+      have hv : (rowsValues rows).length = rows.length := by
+        simp [rowsValues]
+      rw [List.length_append, hv, hlen, ih]
+      omega
 
 /-- Native `readRuns` accepts a complete certified run list and leaves its
 caller-supplied tail unchanged. -/

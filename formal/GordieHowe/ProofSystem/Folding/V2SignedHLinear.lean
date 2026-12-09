@@ -19,6 +19,7 @@ from each signed omitted-column source circuit.
 
 namespace GordieHowe.Folding.V2SignedHLinear
 
+open GordieHowe.SPBCS
 open GordieHowe.Folding.V2OpeningHLinear
 open GordieHowe.Folding.V2OpeningSolveHLinear
 open GordieHowe.Folding.V2OpeningSolvePart
@@ -94,5 +95,59 @@ theorem h_source_sound (r : Responses GF2_128 653 29 10)
     ∀ j, (v (.r j), v (.fstar j)) =
       reconstruct V2WalletGrids.hGrid r ch b A sent ix eExt hExt j :=
   source_sound V2WalletGrids.hGrid r ch b A sent ix eExt hExt v hb hv
+
+/-- The computed H correction reaches the exact A Merkle leaf bytes,
+including parsed nonce order, without an H-at-query input port. -/
+theorem a_packet_leaves {cap : ℕ} (I : V2SignedSolvePart.AInput)
+    (sent : Entries GoldilocksExt2 29 49)
+    (hsent : V2AuthenticatedOpening.sentRows (q := 49) 29 I.packet.columns = some sent)
+    (eExt hExt : Fin 3584 → GoldilocksExt2)
+    (v : V2SignedSolvePart.APort → GoldilocksExt2)
+    (hb : BaseBound v V2WalletGrids.aGrid I.challenges I.prior.batch
+      (I.prior.accumulate (fun j => I.challenges.gammaAlpha (Fin.natAdd 29 j)))
+      sent I.ix eExt)
+    (hv : V2SignedSolvePart.aSource.Satisfied (QuadraticLayer.input
+      (linearized V2WalletGrids.aGrid I.packet.responses hExt I.ix v))) :
+    (List.ofFn fun j : Fin 49 => V2AuthenticatedOpening.leaf (cap := cap)
+      Codec.FieldBytes.goldilocksExt2
+      ((Codec.chunks 49 V2WalletWireSigned.aLayout.saltBytes I.packet.nonces) j)
+      (v (.r j), v (.fstar j)) sent j) =
+      V2AuthenticatedOpening.leaves (cap := cap) Codec.FieldBytes.goldilocksExt2
+        I.packet V2WalletGrids.aGrid I.challenges I.prior.batch
+        (I.prior.accumulate (fun j => I.challenges.gammaAlpha (Fin.natAdd 29 j)))
+        sent I.ix eExt hExt := by
+  have hbind := (bound_iff V2WalletGrids.aGrid I.packet.responses I.challenges
+    I.prior.batch
+    (I.prior.accumulate (fun j => I.challenges.gammaAlpha (Fin.natAdd 29 j)))
+    sent I.ix eExt hExt v).mpr hb
+  simpa [linearized] using V2SignedSolvePart.a_packet_leaves (cap := cap) I sent
+    hsent eExt hExt (linearized V2WalletGrids.aGrid I.packet.responses hExt I.ix v)
+    hbind hv
+
+theorem h_packet_leaves {cap : ℕ} (I : V2SignedSolvePart.HInput)
+    (sent : Entries GF2_128 53 34)
+    (hsent : V2AuthenticatedOpening.sentRows (q := 34) 53 I.packet.columns = some sent)
+    (eExt hExt : Fin 9795 → GF2_128)
+    (v : V2SignedSolvePart.HPort → GF2_128)
+    (hb : BaseBound v V2WalletGrids.hGrid I.challenges I.prior.batch
+      (I.prior.accumulate (fun j => I.challenges.gammaAlpha (Fin.natAdd 53 j)))
+      sent I.ix eExt)
+    (hv : V2SignedSolvePart.hSource.Satisfied (QuadraticLayer.input
+      (linearized V2WalletGrids.hGrid I.packet.responses hExt I.ix v))) :
+    (List.ofFn fun j : Fin 34 => V2AuthenticatedOpening.leaf (cap := cap)
+      Codec.FieldBytes.gf2_128
+      ((Codec.chunks 34 V2WalletWireSigned.hLayout.saltBytes I.packet.nonces) j)
+      (v (.r j), v (.fstar j)) sent j) =
+      V2AuthenticatedOpening.leaves (cap := cap) Codec.FieldBytes.gf2_128
+        I.packet V2WalletGrids.hGrid I.challenges I.prior.batch
+        (I.prior.accumulate (fun j => I.challenges.gammaAlpha (Fin.natAdd 53 j)))
+        sent I.ix eExt hExt := by
+  have hbind := (bound_iff V2WalletGrids.hGrid I.packet.responses I.challenges
+    I.prior.batch
+    (I.prior.accumulate (fun j => I.challenges.gammaAlpha (Fin.natAdd 53 j)))
+    sent I.ix eExt hExt v).mpr hb
+  simpa [linearized] using V2SignedSolvePart.h_packet_leaves (cap := cap) I sent
+    hsent eExt hExt (linearized V2WalletGrids.hGrid I.packet.responses hExt I.ix v)
+    hbind hv
 
 end GordieHowe.Folding.V2SignedHLinear

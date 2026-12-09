@@ -452,6 +452,7 @@ def Builder.feedsCheck (b : Builder) : Bool :=
     decide (b.feeds.size = 2 ∧
       (b.feeds[0]!).block = 0 ∧ (b.feeds[1]!).block = 1 ∧
       (b.feeds[0]!).input = initialState ∧
+      (b.rounds[0]!).input = initialState ∧
       (b.feeds[0]!).pre = (b.rounds[63]!).output ∧
       (b.feeds[1]!).input = (b.feeds[0]!).out ∧
       (b.rounds[64]!).input = (b.feeds[0]!).out ∧
@@ -697,6 +698,7 @@ theorem allCheck_feed_chain (t : Trace) (h : allCheck t = true) :
       (replay.2.feeds[0]!).block = 0 ∧
       (replay.2.feeds[1]!).block = 1 ∧
       (replay.2.feeds[0]!).input = initialState ∧
+      (replay.2.rounds[0]!).input = initialState ∧
       (replay.2.feeds[0]!).pre = (replay.2.rounds[63]!).output ∧
       (replay.2.feeds[1]!).input = (replay.2.feeds[0]!).out ∧
       (replay.2.rounds[64]!).input = (replay.2.feeds[0]!).out ∧

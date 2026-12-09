@@ -37,4 +37,9 @@ theorem smallSigma1_eq_reference (x : UInt32) :
         V2WalletHash.SHA256.rotate x 19) ^^^ (x >>> 10)).toBitVec := by
   simp [smallSigma1, V2WalletHash.SHA256.rotate, BitVec.rotateRight_def]
 
+theorem stepBV_eq_reference (s : V2WalletHash.SHA256.State) (word k : UInt32) :
+    stepBV (stateBV s) word.toBitVec k.toBitVec =
+      stateBV (V2WalletHash.SHA256.round s word k) := by
+  simpa [stepBV, stateBV] using roundBV_eq_reference s word k
+
 end GordieHowe.Folding.AggregateNativeSHAStateRefine
