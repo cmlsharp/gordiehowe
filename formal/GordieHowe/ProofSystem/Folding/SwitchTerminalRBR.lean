@@ -20,7 +20,7 @@ widths in the terminal switch are 8, 4, 2, and 1 rows.
 namespace GordieHowe.Folding.SwitchTerminalRBR
 
 open Finset Polynomial RSCode FoldedCodeMLE FoldedCodeLine
-open scoped Classical
+open scoped Classical NNReal
 
 variable {K : Type} [Field K] [Fintype K] {N : ℕ}
 
@@ -41,6 +41,18 @@ theorem scalar_flip_count (C : RSCode K N) (b : ℕ)
   change (univ.filter fun t : K => HasAgreement C (A := N-C.e) (foldHead T t)).card ≤
     2 ^ b * N
   simpa only [hfold, card_bits] using h
+
+open GordieHowe.IOP in
+/-- Prefix-local probability for a fresh scalar, including when the
+candidate polynomial for the next table is selected after that scalar. -/
+theorem scalar_flip_probability (C : RSCode K N) (b : ℕ)
+    (T : Bits (b + 1) → Fin N → K) (hbad : ¬ Good C T) :
+    Pr[t ← K : Good C (foldHead T t)] ≤
+      (2 ^ b * N : ℝ≥0) / Fintype.card K := by
+  classical
+  rw [probUniform_eq_card_div]
+  gcongr
+  exact_mod_cast scalar_flip_count C b T hbad
 
 /-- Prefix tables of the four scalar challenges. The row index matches the
 GH sumcheck's low-half/high-half convention. -/
@@ -217,6 +229,7 @@ theorem typed_query_error_probability {state : SwitchChain.State K}
         state.O.n.choose (min 178 state.O.n) := by
   classical
   rw [probUniform_eq_card_div, typed_query_card]
-  exact div_le_div_right (Nat.cast_le.mpr (typed_query_error_count S))
+  gcongr
+  exact_mod_cast typed_query_error_count S
 
 end GordieHowe.Folding.SwitchTerminalRBR

@@ -156,6 +156,22 @@ def aLayout : Layout :=
 def hLayout : Layout :=
   ⟨0, 653, 29, 10, 0, 0, 34, 64, 54, 15, 32⟩
 
+/-- Native `DomainPlan::stream_points.back` at the evaluation constraint
+point. The plan gives A/H 32/64 total gamma-plus-alphal draws, and grants
+four field widths per draw. `LigeroParam::ngamma = ceil(nw/w)` gives 29/53;
+the remaining linear rows are 3/11. -/
+def aGammaRows : ℕ := 29
+def hGammaRows : ℕ := 53
+def aAlphaRows : ℕ := 3
+def hAlphaRows : ℕ := 11
+def aConstraintGrant : ℕ := 2048
+def hConstraintGrant : ℕ := 4096
+
+example : aGammaRows + aAlphaRows = 32 ∧
+    hGammaRows + hAlphaRows = 64 ∧
+    aConstraintGrant = 4 * 16 * (aGammaRows + aAlphaRows) ∧
+    hConstraintGrant = 4 * 16 * (hGammaRows + hAlphaRows) := by decide
+
 /-- The 16 `GF2_128<>::of_scalar(1 << i)` elements serialized by the
 LLVM-21 native field, represented as little-endian 128-bit polynomial values.
 This fixes the binary column decoder to this exact native initialized basis. -/
@@ -322,6 +338,13 @@ def nativeSeed41StatementSHA256 : String :=
   "694a1d24761218cbdd2f288a8ff0055f539d22d242a7276ec2b26e6100309ccc"
 def nativeSeed41PaymentId : String :=
   "c5b081b243ce9cea2a21313de58ae8f317bc07d99c29913bdbd8e808374924e7"
+
+/-- `analysis/fixtures/signed-v2-seed41.phase-writes` records the exact
+three `FieldValues::absorb` writes in the native seed-41 prover. The script
+`formal/scripts/check_signed_v2_wire.lean` compares it byte-for-byte with
+`phaseTranscriptWrites` on the physical proof's parsed messages. -/
+def nativeSeed41PhaseWritesSHA256 : String :=
+  "5744abede4703b2fb3eae7f8bba906f8e41b6d8a6ab502f387cb19327678690b"
 
 example : nativeSeed41StatementBytes = 1344 := by decide
 

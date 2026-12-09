@@ -268,18 +268,28 @@ def Oracle.decodeMessage [DecidableEq K] (O : Oracle K) : Option (Message K O.co
   (RSCode.decode O.code O.table).map
     (fun cs q i => BerlekampWelch.evalCoeffs (cs i) (O.nodes q))
 
-theorem Chain.decode_satisfies [DecidableEq K] {state : State K} (T : Chain state)
-    (h : T.accepts) (hok : ¬T.badEvent) : ∃ M, state.O.decodeMessage = some M ∧
-      ∀ j, (state.claim j).Holds M := by
-  obtain ⟨fs, hf, hall⟩ := T.extract h hok
-  refine ⟨state.O.message fs, ?_, hall⟩
-  have hco (i) : BerlekampWelch.ofCoeffs (fun q : Fin state.O.code.k => (fs i).coeff q) = fs i :=
+/-- The computed message of a nearby table is the value of its unique row
+polynomials on the message grid. -/
+theorem Oracle.decodeMessage_of_nearby [DecidableEq K] (O : Oracle K) {fs}
+    (hf : Nearby O.code O.table fs) : O.decodeMessage = some (O.message fs) := by
+  have hco (i) : BerlekampWelch.ofCoeffs (fun q : Fin O.code.k => (fs i).coeff q) = fs i :=
     BerlekampWelch.ofCoeffs_coeff (hf.degree i)
-  have hd : RSCode.decode state.O.code state.O.table = some (fun i (q : Fin state.O.code.k) => (fs i).coeff q) :=
+  have hd : RSCode.decode O.code O.table = some (fun i (q : Fin O.code.k) => (fs i).coeff q) :=
     RSCode.decode_eq_some_iff.mpr (by simpa only [hco] using hf)
   simp only [Oracle.decodeMessage, hd, Option.map_some, Option.some.injEq]
   funext q i
   rw [← BerlekampWelch.eval_ofCoeffs, hco]
   rfl
+
+/-- The straight-line candidate depends only on the initial committed table. -/
+theorem State.decode_satisfies [DecidableEq K] {state : State K} (h : state.Valid) :
+    ∃ M, state.O.decodeMessage = some M ∧ ∀ j, (state.claim j).Holds M := by
+  obtain ⟨fs, hf, hall⟩ := h
+  exact ⟨state.O.message fs, state.O.decodeMessage_of_nearby hf, hall⟩
+
+theorem Chain.decode_satisfies [DecidableEq K] {state : State K} (T : Chain state)
+    (h : T.accepts) (hok : ¬T.badEvent) : ∃ M, state.O.decodeMessage = some M ∧
+      ∀ j, (state.claim j).Holds M :=
+  State.decode_satisfies (T.extract h hok)
 
 end GordieHowe.Folding.SwitchChain

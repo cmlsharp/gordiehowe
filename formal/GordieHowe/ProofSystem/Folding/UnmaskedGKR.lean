@@ -76,6 +76,23 @@ def initial (O : SwitchChain.Oracle K) (S : LayeredCircuit K d) (nodes : Sumchec
   num := (1+(S.tail.depth+1))+(S.tail.depth+1)*3
   claim := Fin.addCases (terminalClaims S nodes I pad p tr) (productClaim S pad ab)
 
+/-- Validity of the initial switch claims proves the GKR output claim on
+the same nearby polynomials, including the three public product openings. -/
+theorem valid_output (O : SwitchChain.Oracle K) (S : LayeredCircuit K d) (nodes : Sumcheck.Nodes K)
+    (I : SourceInput.InputForms K (Coordinate O.code.k) Pub d)
+    (pad : S.PadIdx → Coordinate O.code.k) (p : Pub)
+    (tr : (S.interaction nodes).spec.Transcript (Fin.last (S.interaction nodes).n))
+    (ab : Factors S) (hv : (initial O S nodes I pad p tr ab).Valid) :
+    ∃ fs, RSCode.Nearby O.code O.table fs ∧
+      (sourceSound S nodes I pad).reduction.claimOut (p, O.message fs) tr := by
+  obtain ⟨fs, hnear, hclaims⟩ := hv
+  have hl (j) : (terminalClaims S nodes I pad p tr j).Holds (O.message fs) := by
+    simpa only [initial, Fin.addCases_left] using hclaims (Fin.castAdd _ j)
+  have hp (j) : (productClaim S pad ab j).Holds (O.message fs) := by
+    simpa only [initial, Fin.addCases_right] using hclaims (Fin.natAdd _ j)
+  exact ⟨fs, hnear, terminal_implies_source_claimOut S nodes I pad p tr (O.message fs) hl
+    (product_of_openings S pad (O.message fs) ab hp)⟩
+
 /-- The terminal and product claims are checked on the unique decoded
 parent. No separate promise that the GKR products hold is required. -/
 theorem chain_source (O : SwitchChain.Oracle K) (S : LayeredCircuit K d) (nodes : Sumcheck.Nodes K)
@@ -88,13 +105,7 @@ theorem chain_source (O : SwitchChain.Oracle K) (S : LayeredCircuit K d) (nodes 
       NoChallengeFlip (sourceSound S nodes I pad).reduction (p, O.message fs) tr) :
     ∃ fs, RSCode.Nearby O.code O.table fs ∧
       S.Satisfied (I.input p (assignment (O.message fs))) := by
-  obtain ⟨fs, hnear, hclaims⟩ := T.extract ha hg
-  have hl (j) : (terminalClaims S nodes I pad p tr j).Holds (O.message fs) := by
-    simpa only [initial, Fin.addCases_left] using hclaims (Fin.castAdd _ j)
-  have hp (j) : (productClaim S pad ab j).Holds (O.message fs) := by
-    simpa only [initial, Fin.addCases_right] using hclaims (Fin.natAdd _ j)
-  have hout := terminal_implies_source_claimOut S nodes I pad p tr (O.message fs) hl
-    (product_of_openings S pad (O.message fs) ab hp)
+  obtain ⟨fs, hnear, hout⟩ := valid_output O S nodes I pad p tr ab (T.extract ha hg)
   exact ⟨fs, hnear, ((sourceSound S nodes I pad).claim_iff p (O.message fs)).mp
     (claim_of_output_noFlip _ _ tr hout (hgkr fs hnear))⟩
 

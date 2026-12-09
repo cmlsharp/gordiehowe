@@ -42,6 +42,44 @@ def Gate.subterms : Gate ι → Finset (Gate ι)
   | .band x y => insert (.band x y) (x.subterms ∪ y.subterms)
   | .bxor x y => insert (.bxor x y) (x.subterms ∪ y.subterms)
 
+theorem Gate.mem_subterms_self (g : Gate ι) : g ∈ g.subterms := by
+  cases g <;> simp [Gate.subterms]
+
+theorem Gate.mem_subterms_trans (r g e : Gate ι)
+    (hg : g ∈ r.subterms) (he : e ∈ g.subterms) : e ∈ r.subterms := by
+  induction r generalizing g e with
+  | input i =>
+    simp only [Gate.subterms, Finset.mem_singleton] at hg
+    subst g
+    exact he
+  | zero =>
+    simp only [Gate.subterms, Finset.mem_singleton] at hg
+    subst g
+    exact he
+  | one =>
+    simp only [Gate.subterms, Finset.mem_singleton] at hg
+    subst g
+    exact he
+  | inv x ih =>
+    simp only [Gate.subterms, Finset.mem_insert] at hg ⊢
+    rcases hg with rfl | hx
+    · simpa only [Gate.subterms, Finset.mem_insert] using he
+    · exact Or.inr (ih g e hx he)
+  | band x y ihx ihy =>
+    simp only [Gate.subterms, Finset.mem_insert, Finset.mem_union] at hg ⊢
+    rcases hg with rfl | hxy
+    · simpa only [Gate.subterms, Finset.mem_insert, Finset.mem_union] using he
+    · rcases hxy with hx | hy
+      · exact Or.inr (Or.inl (ihx g e hx he))
+      · exact Or.inr (Or.inr (ihy g e hy he))
+  | bxor x y ihx ihy =>
+    simp only [Gate.subterms, Finset.mem_insert, Finset.mem_union] at hg ⊢
+    rcases hg with rfl | hxy
+    · simpa only [Gate.subterms, Finset.mem_insert, Finset.mem_union] using he
+    · rcases hxy with hx | hy
+      · exact Or.inr (Or.inl (ihx g e hx he))
+      · exact Or.inr (Or.inr (ihy g e hy he))
+
 def Gate.eval (bits : ι → Bool) : Gate ι → Bool
   | .input i => bits i
   | .zero => false
@@ -59,6 +97,38 @@ noncomputable def Gate.equation (g : Gate ι) : MvPolynomial (Gate ι) K :=
   | .band x y => X g - X x * X y
   | .bxor x y => X g - (X x + X y - (2 : K) • (X x * X y))
 
+theorem Gate.equation_eval_congr (g : Gate ι) (a b : Gate ι → K)
+    (h : ∀ e ∈ g.subterms, a e = b e) :
+    MvPolynomial.eval a (g.equation (K := K)) =
+      MvPolynomial.eval b (g.equation (K := K)) := by
+  have hg := h g (Gate.mem_subterms_self g)
+  cases g with
+  | input i => simp [Gate.equation, hg]
+  | zero => simp [Gate.equation, hg]
+  | one => simp [Gate.equation, hg]
+  | inv x =>
+    have hx := h x (by
+      simp only [Gate.subterms, Finset.mem_insert]
+      exact Or.inr (Gate.mem_subterms_self x))
+    simp [Gate.equation, hg, hx]
+  | band x y =>
+    have hx := h x (by
+      simp only [Gate.subterms, Finset.mem_insert, Finset.mem_union]
+      exact Or.inr (Or.inl (Gate.mem_subterms_self x)))
+    have hy := h y (by
+      simp only [Gate.subterms, Finset.mem_insert, Finset.mem_union]
+      exact Or.inr (Or.inr (Gate.mem_subterms_self y)))
+    simp [Gate.equation, hg, hx, hy]
+  | bxor x y =>
+    have hx := h x (by
+      simp only [Gate.subterms, Finset.mem_insert, Finset.mem_union]
+      exact Or.inr (Or.inl (Gate.mem_subterms_self x)))
+    have hy := h y (by
+      simp only [Gate.subterms, Finset.mem_insert, Finset.mem_union]
+      exact Or.inr (Or.inr (Gate.mem_subterms_self y)))
+    simp [Gate.equation, hg, hx, hy]
+
+omit [DecidableEq ι] in
 theorem Gate.equation_degree (g : Gate ι) :
     (g.equation (K := K)).totalDegree ≤ 2 := by
   cases g with
@@ -99,6 +169,12 @@ def boolVal (b : Bool) : K := if b then 1 else 0
 gate cell. -/
 def honest (bits : ι → Bool) (g : Gate ι) : K := boolVal (g.eval bits)
 
+omit [DecidableEq ι] in
+theorem inputBits_honest (bits : ι → Bool) :
+    inputBits (honest (K := K) bits) = bits := by
+  funext i
+  cases h : bits i <;> simp [inputBits, honest, Gate.eval, boolVal, h]
+
 theorem honest_holds (root : Gate ι) (bits : ι → Bool) :
     (system (K := K) root).Holds (honest bits) := by
   intro ⟨g, hg⟩
@@ -115,8 +191,7 @@ theorem honest_holds (root : Gate ι) (bits : ι → Bool) :
       simp [system, Gate.equation, honest, boolVal, Gate.eval, hx, hy]
   | bxor x y =>
     cases hx : x.eval bits <;> cases hy : y.eval bits <;>
-      simp [system, Gate.equation, honest, boolVal, Gate.eval, hx, hy,
-        smul_eq_mul] <;> ring
+      simp [system, Gate.equation, honest, boolVal, Gate.eval, hx, hy]; ring
 
 private theorem sound_rec (g : Gate ι) (a : Gate ι → K) :
     (∀ e ∈ g.subterms, MvPolynomial.eval a (e.equation (K := K)) = 0) →
@@ -165,9 +240,9 @@ private theorem sound_rec (g : Gate ι) (a : Gate ι → K) :
     have hy : a y = boolVal (y.eval (inputBits a)) :=
       ihy (fun e he => h e (by simp [Gate.subterms, he]))
     have he := h (.bxor x y) (by simp [Gate.subterms])
-    simp only [Gate.equation, map_sub, map_add, map_smul, map_mul, eval_X] at he
+    simp only [Gate.equation, map_sub, map_add, eval_X] at he
     cases hbx : x.eval (inputBits a) <;> cases hby : y.eval (inputBits a) <;>
-      simp [Gate.eval, boolVal, hx, hy, hbx, hby, smul_eq_mul] at he ⊢ <;>
+      simp [Gate.eval, boolVal, hx, hy, hbx, hby] at he ⊢ <;>
       linear_combination he
 
 /-- Satisfying all finite quadratic gates forces the output to equal the
@@ -178,5 +253,26 @@ theorem sound (root : Gate ι) (a : Gate ι → K)
   apply sound_rec root a
   intro e he
   exact h ⟨e, he⟩
+
+/-- A finite collection of outputs shares one system of gate equations. -/
+noncomputable def systemMany (roots : Finset (Gate ι)) :
+    QuadraticSystem K (Gate ι) where
+  Eq := {g : Gate ι // g ∈ roots.biUnion Gate.subterms}
+  polynomial e := e.1.equation
+  degree e := e.1.equation_degree
+
+theorem honest_holds_many (roots : Finset (Gate ι)) (bits : ι → Bool) :
+    (systemMany (K := K) roots).Holds (honest bits) := by
+  intro ⟨g, hg⟩
+  obtain ⟨r, hr, hgr⟩ := Finset.mem_biUnion.mp hg
+  exact honest_holds (K := K) r bits ⟨g, hgr⟩
+
+theorem sound_many (roots : Finset (Gate ι)) (a : Gate ι → K)
+    (h : (systemMany (K := K) roots).Holds a)
+    (r : Gate ι) (hr : r ∈ roots) :
+    a r = boolVal (r.eval (inputBits a)) := by
+  apply sound_rec r a
+  intro g hg
+  exact h ⟨g, Finset.mem_biUnion.mpr ⟨r, hr, hg⟩⟩
 
 end GordieHowe.Folding.V2SHA256GateCore

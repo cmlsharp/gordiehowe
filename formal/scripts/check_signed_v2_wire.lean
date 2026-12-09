@@ -25,6 +25,10 @@ def main : IO Unit := do
     | some x => pure x
     | none => throw (IO.userError "phase-one transcript expansion")
   expect (absorbed.length == 4139) "three full-width phase transcript writes"
+  let nativeAbsorbed ← IO.FS.readBinFile
+    "../analysis/fixtures/signed-v2-seed41.phase-writes"
+  expect (nativeAbsorbed.data.toList.map UInt8.toFin == absorbed)
+    "phase transcript bytes disagree with native FieldValues::absorb"
   expect (parsed.domains.map List.length == [57784, 67684]) "domain section lengths"
   let statement ← IO.FS.readBinFile "../analysis/fixtures/signed-v2-seed41.statement"
   expect (statement.size == 1344) "native ML-DSA-44 public key and payment ID"
@@ -38,4 +42,4 @@ def main : IO Unit := do
   -- A's path count immediately precedes its 8032 sibling bytes.
   expect ((readNativeSignedProof (replaceBytes bytes 51076 4
     [0, 0, 0, 0])).isNone) "sibling count below nreq"
-  IO.println "signed V2 wire: accepted native proof and rejected four tamperings"
+  IO.println "signed V2 wire: native proof and phase writes match; four tamperings rejected"

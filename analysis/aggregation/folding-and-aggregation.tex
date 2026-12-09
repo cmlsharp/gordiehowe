@@ -6,6 +6,7 @@
 \hypersetup{pdftitle={Folding and Aggregation for GordieHowe}}
 \newtheorem{proposition}{Proposition}
 \newtheorem{lemma}[proposition]{Lemma}
+\newtheorem{theorem}[proposition]{Theorem}
 \newcommand{\F}{\mathbb F}
 \newcommand{\eq}{\operatorname{eq}}
 \newcommand{\Enc}{\operatorname{Enc}}
@@ -203,6 +204,15 @@ The new replay uses the array tags, lengths and write-backs of the
 native verifier. A proof of the abstract transcript alone would leave a
 different hash input at each of these points.
 
+For the signed payment, the odd-field stream has 29 witness rows, three
+linear challenges and 49 column queries on 3,584 evaluation points. The
+binary stream has 53 witness rows, eleven linear challenges and 34 column
+queries on 9,795 points. The row-batching coefficients come from the main
+transcript before each stream writes H. A field branch later authenticates
+its columns and closes the challenge point opened by E. The outer check
+hashes both completed branches in odd-then-binary order and compares the
+result with the original packet's 32-byte seal.
+
 \begin{proposition}
 For a deterministic verifier expressed as a fixed schedule of typed calls,
 honest tapes pass at every point. For a fixed rejected tuple of proof bytes
@@ -216,6 +226,13 @@ local failure or an incorrect output at a fixed site and lane. In the latter
 case some coordinate residual is a nonzero multilinear polynomial of total
 degree at most $b$. The entire verifier can pass only at one of its zeros.
 \end{proof}
+
+The two-field analogue checks the seal on the same replayed states. If a
+fixed pair of tapes gives those states correctly, the genuine seal check
+rejects every false join. Otherwise one fixed erroneous site belongs to
+one of the two fields. With independent lane points, its probability of
+passing is at most $b/\min(|\F_A|,|\F_H|)$. For 256 lanes in the wider
+classical fields this is at most $8/2^{255}$.
 
 \section{A constrained code switch}
 We adapt the row fold and code switch of FlashProve, Constructions D.6--D.7
@@ -253,6 +270,34 @@ unique-decoding correlated-agreement line certificate gives at most $n$
 exceptional scalar values per remaining row. The four affine folds have
 $8,4,2,1$ remaining rows, giving a $15n/|\F|$ upper bound for this event.
 This argument uses the four actual sumcheck challenges.
+
+\begin{theorem}\label{thm:switch}
+In the public-coin oracle protocol, fix the initial table before running
+the outer GH circuit's GKR protocol. Suppose its Berlekamp--Welch decoder
+fails to return an input satisfying that circuit. For any adaptive prover
+and any finite schedule of switches, the acceptance probability is at most
+\[
+  \epsilon_{\rm GKR}+
+  \sum_s\left(\frac{1+8+15n_s}{|\F|}+
+  \frac{\binom{n_s-e_s-1}{q_s}}{\binom{n_s}{q_s}}\right),
+  \qquad q_s=\min(178,n_s).
+\]
+Here $\epsilon_{\rm GKR}$ is the sum of the source circuit's GH round
+errors. The formula covers the classical profile's query count.
+\end{theorem}
+\begin{proof}
+The first term in a switch pays for one false batch of affine claims.
+Each sumcheck message can depend on every earlier challenge. Fixing that
+prefix leaves at most two bad values at its own coordinate. The child
+table and placement can depend on all four coordinates and are fixed
+when the columns are drawn. A valid child implies a valid parent unless
+one of the four charged events occurs. Conditioning at each stage and
+working back from the checked terminal disclosure gives the sum.
+A nearby root has a unique decoded message before GKR starts. Its GKR
+round bounds therefore apply to the same input throughout. Opening three
+coordinates per layer binds the two pad factors and their product to
+that message. This proves the stated bound for the original circuit.
+\end{proof}
 
 \begin{lemma}\label{lem:lower}
 If $2(e+1)+k\le n$, some 16-row word is farther than $e$ columns
@@ -410,7 +455,14 @@ python3 switch_parameters.py --profile v2q
 The Lean modules are in the proof system's \texttt{Folding} directory.
 The fixed-trace theorem is in \texttt{VerifierReplay}. The lower bound is
 in \texttt{SwitchRadius}. For the interactive chain, the honest prover and
-decoder are in \texttt{SwitchHonest} and \texttt{SwitchChain}. The bridge to
+decoder are in \texttt{SwitchHonest} and \texttt{SwitchChain}.
+\texttt{SwitchCircuitGame} proves Theorem~\ref{thm:switch} using the actual
+decoded input, adaptive sumcheck messages and independently drawn queries.
+\texttt{QuadraticLayer} compiles a finite quadratic system into one GKR
+layer with one ordinary corner per nonzero monomial and one public
+constant-one input. \texttt{QuadraticSwitch} proves the extraction bound
+for those original equations on the decoded wires.
+The bridge to
 a layered-circuit certificate, including its pad openings, is in
 \texttt{UnmaskedGKR}. The field embeddings
 and evaluation grids are in \texttt{SwitchFields}. The V2 opening verifier
@@ -420,7 +472,18 @@ columns. Its boundary inputs come from the wallet's earlier reduction
 phases. A native 126,828-byte signed proof and its public statement are
 in \texttt{analysis/fixtures}. The strict Lean wire reader accepts that
 packet and rejects malformed runs, range errors, path lengths and surplus
-bytes. The full compact implementation and its ROM theorem remain open.
+bytes. \texttt{V2WalletGrids} fixes the bit-reversed Goldilocks nodes and
+the binary subfield basis. It proves that the Frobenius test used for
+short binary encodings accepts exactly the 65,536 representable elements.
+\texttt{V2Newton} proves that the divided-difference loop for H and its
+reverse Horner evaluation agree with Lagrange interpolation on those
+nodes, including on an incorrect low-row tape. \texttt{V2SignedOpeningPair}
+combines the native readers, forked transcript, openings and seal.
+The native pre-gamma transcript is computed from the packet. The arithmetic
+targets and coefficient maps for both domains are separate obligations.
+\texttt{V2SHA256FlatDigest} proves a finite quadratic digest circuit
+against the wallet's SHA-256 on its padded input bits. The full compact
+implementation and its ROM theorem remain open.
 
 \begin{thebibliography}{9}
 \bibitem{payments} V.~Kukreti, K.~Gupta, G.~Kaptchuk and I.~Miers.

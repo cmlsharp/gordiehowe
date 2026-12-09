@@ -97,21 +97,15 @@ requires larger domains and a new encoder.
 
 ### Issued V2 verifier front end
 
-The Lean front end now has three bounded pieces. `V2ResponseReplay` decodes the
-native-order, raw canonical H and Z response fields at fixed byte offsets,
-extracts E from Z's suffix, and executes the two ordered degree-`<block`
-extensions. `V2ResponseCells` assigns one finite cell family to the response
-byte bits and both E/H input and output tables. Its `QuadraticSystem` enforces
-Boolean bits, linear byte packing into active input cells, zero inputs on
-inactive lanes, and both projection residuals at **one shared lane point**.
-The proved readout lemmas recover exactly those equations. An explicit honest
-assignment satisfies all its equations; more generally, any ordered proof
-table whose H and Z arrays pass the strict parser has one assignment with both
-sites and the original byte-bit cells tied together. `GKRClaims` converts
-the resulting GKR terminal affine rows to 16-row switch claims and, with the
-separately checked product-pad equations, derives the actual source GKR output
-claim. Its chain theorem reaches the non-linear relation of any checked GH
-layered circuit outside the explicitly identified GKR challenge flips.
+`V2ResponseCells` connects the issued H and Z bytes to the inputs of both
+interpolations. Its quadratic equations enforce Boolean byte bits, native
+field packing, zero inactive lanes and both projection residuals at one shared
+lane point. In the unmasked outer GKR proof, the prover discloses the two
+product factors for each layer before batching. Three linear checks tie both
+factors and their product to coordinates of the same committed message.
+Working backwards through the switch chain then gives the layered circuit's
+source relation outside the identified GKR and switch events.
+[Response cells](../../formal/GordieHowe/ProofSystem/Folding/V2ResponseCells.lean) · [GKR reduction](../../formal/GordieHowe/ProofSystem/Folding/UnmaskedGKR.lean)
 
 The native field-packing instances are now proved. `V2ResponseCells.gf128FieldPack`
 derives every GF(2^128) canonical byte bit from the native `ofCoords` codec and
@@ -125,26 +119,26 @@ tape supplies both fields' actual `w1` and challenge crossing cells; the
 `flattened_copy` theorem gives the bitwise source copy. The MAC lowering and
 its soundness must supply `BitsAgree` for the compiled wallet program.
 
-The remaining front-end bridge has specific inputs. The `ParsedBitAgreement`
-copy relation must be implemented by
-gates reading the **same issued proof bytes** as the strict V2 parser, including
-the full proof prefix, suffix, and variable-length column/path section. The
-V2 index sampler must be tied to the bounded Fiat–Shamir stream and its
-distinct-column order. Finally, the compiled source circuit needs checked
-gates for the remaining sumcheck arithmetic, row reconstruction, H's
-`batch_solve`, Merkle authentication, transcript hash, wallet signatures, and
-all rejection branches. No exported source-to-gate certificate for that whole
-issued-wallet verifier is presently identified. The current cell system proves
-its two interpolation sites and byte packing interface; it does not assert
-native wallet acceptance or a ROM/QROM theorem for the whole outer verifier.
+Both field branches parse one issued wallet packet. The opening replay draws
+its row-batching coefficients on the native transcript, rebuilds both omitted
+rows, selects distinct columns from the bounded cSHAKE stream, authenticates
+the original compressed Merkle paths and checks the joint seal. On every low-row
+tape, Newton interpolation gives the same H values as the polynomial used by
+the projection. For a fixed rejected tuple of 256 wallets and fixed tapes,
+the joint projection contributes at most `8/2^255` with the 32-byte outer
+fields. The statement takes the earlier deterministic domain reductions as
+inputs. A concrete outer wallet circuit still needs their complete arithmetic,
+byte-level connections to the hash gates and a certificate for the resulting
+source circuit. The signed inner circuit verifies ML-DSA once per wallet.
+[Signed openings](../../formal/GordieHowe/ProofSystem/Folding/V2SignedOpeningPair.lean) · [Interpolation proof](../../formal/GordieHowe/ProofSystem/Folding/V2Newton.lean)
 
 The algebraic and finite counting statements are interactive: parent rows are
 bound, `γ` is sampled, child data are bound, and only then are parent columns
 sampled. Fiat–Shamir in the classical ROM needs a reduction for the actual
 transcript, binding hash, query sampler and adversarial grinding. The QROM needs
 a separate quantum-accessible extraction/composition proof; the classical
-counting bounds alone do not provide one. Outer specialization of verifier
-traces may amortize common linear maps across *issued* proofs, but it does not
-change the single-proof column payload above. An outer proof still must enforce
-all verifier and signature checks and bind the same issued bytes required by
-the ledger.
+counting bounds alone do not provide one. Outer specialization amortizes
+common linear maps across issued proofs. For the signed-wallet relation the
+outer prover checks acceptance of each inner proof for its ordered public
+statement. A ledger that requires the exact mempool packets must also bind a
+public digest of those ordered packets.
