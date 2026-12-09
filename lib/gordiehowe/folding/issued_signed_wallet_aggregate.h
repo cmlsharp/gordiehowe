@@ -88,7 +88,9 @@ class BasicIssuedSignedWalletAggregate {
   template <class Prepare>
   std::optional<Circuit> read_part(
       const AggregateDigest& pin, std::span<const ByteVector> statements,
-      const ByteVector& wire, ReadBuffer& in, Prepare& prepare) const {
+      const ByteVector& wire, ReadBuffer& in, Prepare& prepare,
+      std::vector<ByteVector>* placeholders = nullptr,
+      SignedWalletPrivateLeafBlock::RowEvidence* evidence = nullptr) const {
     if (!AggregateProgram::valid_query_rate(inverse_rate_) || !dimensions(statements, hidden_, terminal_) || !in.have(20) ||
         std::memcmp(in.next(8), magic().data(), 8) ||
         u32_of_le(in.next(4)) != statements.size() || u32_of_le(in.next(4)) != hidden_ ||
@@ -166,7 +168,10 @@ class BasicIssuedSignedWalletAggregate {
         } else if (!SignedWalletPublicOpenings::verify(Fp64G2{}, *layout, (*trees)[d], c, {}))
           return std::nullopt;
       }
-      if constexpr (compact) layouts.push_back(std::move(*layout));
+      if constexpr (compact) {
+        layouts.push_back(std::move(*layout));
+        if (placeholders) placeholders->push_back(std::move(packet));
+      }
       else {
         lengths.push_back(length);
         headers.push_back(std::move(header));
@@ -174,7 +179,8 @@ class BasicIssuedSignedWalletAggregate {
     }
     const auto prefix = std::span(wire).first(wire.size()-in.remaining());
     if constexpr (compact)
-      return Circuit::make(context(pin,prefix),statements,layouts,inputs,leaves,baselines,terminal_,inverse_rate_);
+      return Circuit::make(context(pin,prefix),statements,layouts,inputs,leaves,baselines,
+                           terminal_,inverse_rate_,evidence);
     else
       return Circuit::make(context(pin,prefix),statements,headers,lengths,terminal_,
                            {},{},inputs,nullptr,leaves,nullptr,slices,inverse_rate_);
@@ -198,7 +204,8 @@ class BasicIssuedSignedWalletAggregate {
   template <class Prepare>
   std::optional<ByteVector> prove(const AggregateDigest& pin, std::span<const ByteVector> statements,
                                  std::span<const ByteVector> wallets, Prepare prepare,
-                                 Size* sizes = nullptr) const {
+                                 Size* sizes = nullptr, bool check_completion = false,
+                                 SignedWalletPrivateLeafBlock::RowEvidence* evidence = nullptr) const {
     if (!AggregateProgram::valid_query_rate(inverse_rate_) || wallets.size() != statements.size() ||
         !dimensions(statements,hidden_,terminal_))
       return std::nullopt;
@@ -228,10 +235,21 @@ class BasicIssuedSignedWalletAggregate {
         wire.insert(wire.end(),std::begin(claim->leaves[j].data),std::end(claim->leaves[j].data));
     }
     ReadBuffer in(wire);
-    auto part = read_part(pin, statements, wire, in, prepare);
+    std::vector<ByteVector> placeholders;
+    auto part = read_part(pin, statements, wire, in, prepare,
+                          check_completion ? &placeholders : nullptr, evidence);
     if (!part || in.remaining()) return std::nullopt;
     auto w = part->assignment(wallets);
     if (!w) return std::nullopt;
+    if constexpr (compact) {
+      if (check_completion) {
+        const auto complete = part->complete(std::move(placeholders), *w);
+        if (!complete) return std::nullopt;
+        for (size_t i = 0; i < complete->size(); ++i)
+          if ((*complete)[i] != wallets[i] || !prepare(statements[i]).verify((*complete)[i]))
+            return std::nullopt;
+      }
+    }
     const auto proof = prove_quadratic_aggregate(part->block, part->program, std::move(*w));
     if (!proof || proof->size() > UINT32_MAX) return std::nullopt;
     size.outer_bytes = proof->size();

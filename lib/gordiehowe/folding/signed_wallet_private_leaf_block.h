@@ -18,9 +18,21 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
  public:
   struct Reconstructed { X fstar, r; };
   using Baselines = std::vector<std::vector<Reconstructed>>;
+  struct Source { size_t offset = 0; bool short_word = false; };
+  struct RowEvidence {
+    size_t lane, ordinal, nonce_offset, nonce_bit, first_word_bit;
+    std::array<Source,54> sources;
+    std::array<size_t,54> values, inverses, canonical_rows;
+    std::array<size_t,56> slots, word_rows;
+    std::array<size_t,512> nonce_cells;
+    std::array<size_t,2> affine_rows;
+    Reconstructed baseline;
+    std::array<X,54> r_coeff;
+    std::array<X,55> beta;
+    std::vector<std::vector<AggregateCorner<H>>> rows;
+  };
 
  private:
-  struct Source { size_t offset = 0; bool short_word = false; };
   struct Leaf {
     size_t lane, nonce, nonce_bit;
     std::array<Source,54> sources;
@@ -49,7 +61,7 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
   bool bind_one(const SignedWalletLayout& layout, size_t lane, size_t nonce_bit,
                 const SignedWalletHLeaf& claim, const Reconstructed& base,
                 const std::array<X,54>& coeff, std::span<const X> batch, size_t position,
-                const std::vector<H::Elt>& frobenius, size_t& next) {
+                const std::vector<H::Elt>& frobenius, size_t& next, RowEvidence* evidence) {
     const I inner;
     const H h;
     if (claim.ordinal >= 34 || position >= 9142 || batch.size() != 55*30) return false;
@@ -80,22 +92,65 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
       f_terms.push_back({slots[i+2],0,wallet_lift(h,beta[i+1])});
     }
     r_terms.push_back({0,0,wallet_lift(h,r_constant)});
+    if (evidence) evidence->affine_rows[0] = p.equations;
     slots[1] = gate(p,next,r_terms);
     f_terms.push_back({0,0,wallet_lift(h,f_constant)});
     f_terms.push_back({slots[1],0,wallet_lift(h,beta[0])});
+    if (evidence) evidence->affine_rows[1] = p.equations;
     slots[0] = gate(p,next,f_terms);
     const size_t word_bits = next;
-    if (!hashes_.bind_leaf(p,lane,leaf.nonce,nonce_bit,slots,claim.digest,next)) return false;
+    if (!hashes_.bind_leaf(p,lane,leaf.nonce,nonce_bit,slots,claim.digest,next,
+                           evidence ? &evidence->word_rows : nullptr)) return false;
     // For every short serialization x^(2^16) = x. A full serialization
     // has a nonzero difference, witnessed by its multiplicative inverse.
     // Express Frobenius linearly on the same 128 bits used by SHA.
     for (size_t i = 0; i < leaf.sources.size(); ++i) {
       const bool full = !leaf.sources[i].short_word;
       const size_t row = p.equations++, right = full ? 1+leaf.inverses[i] : 0;
+      if (evidence) evidence->canonical_rows[i] = row;
       if (full) p.corners.push_back({row,0,0,h.one()});
       for (size_t b = 0; b < 128; ++b)
         if (frobenius[b] != h.zero())
           p.corners.push_back({row,1+word_bits+128*(i+2)+b,right,frobenius[b]});
+    }
+    if (evidence) {
+      evidence->lane = lane;
+      evidence->ordinal = claim.ordinal;
+      evidence->nonce_offset = leaf.nonce;
+      evidence->nonce_bit = nonce_bit;
+      evidence->first_word_bit = word_bits;
+      evidence->sources = leaf.sources;
+      evidence->values = leaf.values;
+      evidence->inverses = leaf.inverses;
+      evidence->slots = slots;
+      evidence->baseline = base;
+      evidence->r_coeff = coeff;
+      evidence->beta = beta;
+      std::copy_n(p.bit_cells.begin()+nonce_bit,512,evidence->nonce_cells.begin());
+      auto first_corner = [&](size_t row) {
+        return std::lower_bound(p.corners.begin(),p.corners.end(),row,
+            [](const auto& corner, size_t id) { return corner.equation < id; });
+      };
+      auto collect = [&](const auto& ids) {
+        for (const auto id : ids)
+          evidence->rows.emplace_back(first_corner(id), first_corner(id+1));
+      };
+      evidence->rows.clear();
+      collect(evidence->affine_rows);
+      collect(evidence->word_rows);
+      collect(evidence->canonical_rows);
+      for (size_t i = 0; i < slots.size(); ++i) {
+        auto corner = first_corner(evidence->word_rows[i]+1);
+        for (size_t b = 0; b < 128; ++b) {
+          const size_t row = evidence->word_rows[i]+1+b, slot = 1+word_bits+128*i+b;
+          for (const auto right : {slot,size_t{0}}) {
+            if (corner == p.corners.end() || corner->equation != row || corner->left != slot ||
+                corner->right != right || corner->coefficient != h.one()) return false;
+            ++corner;
+          }
+        }
+        if (corner != first_corner(evidence->word_rows[i]+129)) return false;
+      }
     }
     leaves_.push_back(leaf);
     return true;
@@ -108,7 +163,7 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
       const AggregateDigest& context, std::span<const ByteVector> statements,
       std::span<const SignedWalletLayout> layouts, std::span<const SignedWalletEvaluationInputs> inputs,
       std::span<const SignedWalletHLeafClaims> claims, const Baselines& base, size_t terminal,
-      size_t inverse_rate = 0) {
+      size_t inverse_rate = 0, RowEvidence* first_leaf = nullptr) {
     if (statements.empty() || layouts.size() != statements.size() || inputs.size() != layouts.size() ||
         claims.size() != layouts.size() || base.size() != layouts.size() || terminal < 16) return std::nullopt;
     size_t count = 0;
@@ -149,7 +204,8 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
       for (size_t j = 0; j < claims[lane].size(); ++j) {
         const auto& leaf = claims[lane][j];
         if (leaf.ordinal >= 34 || !out.bind_one(layouts[lane],lane,nonce_bit,leaf,base[lane][j],
-                  coeff,*batch,c.positions[leaf.ordinal],frobenius,next)) return std::nullopt;
+                  coeff,*batch,c.positions[leaf.ordinal],frobenius,next,
+                  lane == 0 && j == 0 ? first_leaf : nullptr)) return std::nullopt;
         nonce_bit += 512;
       }
     }
@@ -187,6 +243,40 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
     }
     if (!fill(program.binary,w.binary) || !hashes_.fill(packets,w.binary)) return std::nullopt;
     return w;
+  }
+
+  // Invert the local witness mapping on the verifier's public placeholders.
+  // A knowledge extractor supplies the field assignment. Neither original
+  // wallet bytes nor original hidden columns are inputs to this operation.
+  std::optional<std::vector<ByteVector>> complete(std::vector<ByteVector> packets,
+                                                   const AggregateAssignment& w) const {
+    if (packets.size() != block.statements.size() || w.binary.size() != program.binary.cells())
+      return std::nullopt;
+    const H h;
+    const I inner;
+    for (const auto& leaf : leaves_) {
+      auto& packet = packets[leaf.lane];
+      if (leaf.nonce > packet.size() || 64 > packet.size()-leaf.nonce) return std::nullopt;
+      for (size_t j = 0; j < 64; ++j) {
+        uint8_t byte = 0;
+        for (size_t b = 0; b < 8; ++b) {
+          const auto value = w.binary[program.binary.bit_cells[leaf.nonce_bit+8*j+b]];
+          if (value == h.one()) byte |= uint8_t{1} << b;
+          else if (value != h.zero()) return std::nullopt;
+        }
+        packet[leaf.nonce+j] = byte;
+      }
+      for (size_t i = 0; i < leaf.sources.size(); ++i) {
+        const auto& src = leaf.sources[i];
+        const size_t width = src.short_word ? 2 : 16;
+        if (src.offset > packet.size() || width > packet.size()-src.offset) return std::nullopt;
+        const auto [word, high] = wallet_split(h, inner, w.binary[leaf.values[i]]);
+        if (high != inner.zero() || inner.in_subfield(word) != src.short_word) return std::nullopt;
+        if (src.short_word) inner.to_bytes_subfield(packet.data()+src.offset, word);
+        else inner.to_bytes_field(packet.data()+src.offset, word);
+      }
+    }
+    return packets;
   }
 };
 

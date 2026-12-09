@@ -5,6 +5,7 @@
 #include "bench/cli.h"
 #include "gordiehowe/bench/hash_comparisons/issued_rs_bench.h"
 #include "gordiehowe/bench/hash_comparisons/signed_payment.h"
+#include "gordiehowe/bench/hash_comparisons/signed_private_leaf_export.h"
 #include "gordiehowe/bench/hash_comparisons/signed_padding_bench.h"
 #include "gordiehowe/bench/hash_comparisons/signed_public_openings_bench.h"
 #include "gordiehowe/folding/aggregate_merkle_path.h"
@@ -365,6 +366,8 @@ int measure_private_leaves_as(const bench::Flags& flags) {
   if (!lanes || lanes > UINT32_MAX || !hidden || hidden > 34 || terminal < 16 || terminal > UINT32_MAX || !reps)
     throw bench::UsageError("positive lanes and repetitions, 1 to 34 private leaves, and at least 16 terminal cells required");
   const bool external = flags.given("verify-in");
+  if (flags.given("leaf-rows-out") && (!flags.on("leaf-only") || external))
+    throw bench::UsageError("leaf-rows-out requires a leaf-only producer");
   if (flags.given("statements-in") != external || (external && (flags.given("proof-out") ||
       flags.given("statements-out") || flags.on("check-binding"))))
     throw bench::UsageError("file verification uses --verify-in and --statements-in together");
@@ -414,13 +417,18 @@ int measure_private_leaves_as(const bench::Flags& flags) {
   const auto pin = wallet_pin(wallet.compiled().digest(),statements);
   for (size_t rep = 1; rep <= reps; ++rep) {
     typename Aggregate::Size sizes;
+    std::optional<folding::SignedWalletPrivateLeafBlock::RowEvidence> evidence;
+    if (rep == 1 && flags.given("leaf-rows-out")) evidence.emplace();
     const auto start = Clock::now();
-    auto packet = agg.prove(pin, encoded, wallets, prepare, &sizes);
+    auto packet = agg.prove(pin, encoded, wallets, prepare, &sizes,
+                            rep == 1 && flags.on("check-binding"), evidence ? &*evidence : nullptr);
     if (!packet) return 1;
     const double prove = ms(start);
     const auto verify = Clock::now();
     if (!agg.verify(pin, encoded, *packet, prepare)) return 1;
     const double verify_ms = ms(verify);
+    if (evidence && !export_private_leaf_rows(flags.str("leaf-rows-out"), *evidence))
+      throw bench::UsageError("could not write the first private leaf's native circuit rows");
     if (rep == 1) issued_rs::save_verified_proof(flags,*packet);
     if (rep == 1 && flags.given("statements-out")) {
       std::ofstream out(flags.str("statements-out"),std::ios::binary);
@@ -694,6 +702,7 @@ int main(int argc, char **argv) {
            .flag("rate-denominator", "0", "0 for fixed 178 queries or 2, 4, 8, 16, 32 for per-stage RS query budgets")
            .flag("reps", "1", "repetitions after native wallet issuance")
            .flag("proof-out", "", "save the complete verified aggregate packet")
+           .flag("leaf-rows-out", "", "export the first private column's 112 native arithmetic and encoding rows")
            .flag("statements-out", "", "save the ordered 1344-byte public payment statements")
            .flag("verify-in", "", "verify this aggregate file without issuing or reading any wallet proofs")
            .flag("statements-in", "", "ordered public key and payment ID bytes for file verification")

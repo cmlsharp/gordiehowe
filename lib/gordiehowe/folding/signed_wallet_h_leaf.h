@@ -70,7 +70,7 @@ class SignedWalletHLeaves {
  public:
   bool bind_leaf(Program& p, size_t lane, size_t nonce_offset, size_t nonce_bit,
                  const std::array<size_t,kRows>& slots, const AggregateDigest& digest,
-                 size_t& next) {
+                 size_t& next, std::array<size_t,kRows>* word_rows = nullptr) {
     const H h;
     const auto basis = wallet_word_basis(h);
     if (nonce_bit > p.bit_cells.size() || 8*kNonce > p.bit_cells.size()-nonce_bit) return false;
@@ -82,6 +82,7 @@ class SignedWalletHLeaves {
     if (next >= SIZE_MAX-cells || p.equations > SIZE_MAX-rows) return false;
     for (size_t i = 0; i < kRows; ++i) {
       const size_t first = next + 128*i;
+      if (word_rows) (*word_rows)[i] = p.equations;
       bind_wallet_word(p, h, first, leaf.slots[i]-1, basis);
       for (size_t b = 0; b < 128; ++b) {
         const size_t slot = 1 + first+b, row = p.equations++;
