@@ -35,7 +35,10 @@
 namespace proofs::gordiehowe::compiler {
 
 // The operands a bit-sliced batch with a runtime relation reads at most.
-constexpr unsigned kMaxBitOperands = 8;
+constexpr unsigned kDefaultBitOperands = 8;
+// Explicitly pinned wide polynomials can expose the operands of two Keccak
+// rounds. Automatic placement continues to use the calibrated arity limit.
+constexpr unsigned kMaxBitOperands = 96;
 
 template <class F>
 class RuntimeBooleanSkip {
@@ -389,7 +392,7 @@ class RuntimeBooleanSkip {
     };
     for (; i + 16 <= hi; i += 16) {
       std::array<__m128i, kMaxOperands> v;
-      for (auto &x : v) x = zero;
+      std::fill_n(v.begin(), K, zero);
       for (unsigned b = 0; b < chunks(); ++b) {
         const auto *t = &small[(point * chunks() + b) * 32];
         auto lo = _mm_loadu_si128(reinterpret_cast<const __m128i *>(t));
@@ -432,7 +435,7 @@ class RuntimeBooleanSkip {
     };
     for (; i + 16 <= hi; i += 16) {
       std::array<uint8x16_t, kMaxOperands> v;
-      for (auto &x : v) x = zero;
+      std::fill_n(v.begin(), K, zero);
       for (unsigned b = 0; b < chunks(); ++b) {
         // Both complete 16-byte tables are loaded at public addresses.
         const auto *t = &small[(point * chunks() + b) * 32];

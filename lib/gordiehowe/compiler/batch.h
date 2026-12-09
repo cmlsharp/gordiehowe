@@ -252,7 +252,7 @@ class BatchKernel {
   // The skip polynomial's D (w - 1) + 1 points.
   size_t skip_points() const { return skip_.dom.points(); }
   // Whether the zerocheck ends in the linear terminal (field_skip.h): a
-  // relation of degree 2 under LINEAR_TERMINAL.
+  // relation of degree 2 or 4 under LINEAR_TERMINAL.
   bool linear_terminal() const { return skip_.linear; }
   // The zerocheck's layout and relation at gamma = 1 (read only).
   const Skip &skip() const { return skip_; }
@@ -291,6 +291,7 @@ class BatchKernel {
     }
     if (coordinate_points_) put_str(out, "coordinate-points/v1");
     if (selector_free_) put_str(out, "selector-free/v1");
+    if (skip_.linear && skip_.D == 4) put_str(out, "quartic-linear-terminal/v1");
   }
   std::string report() const {
     std::string r = ops_->report(skip_, pads(), message_elts());
@@ -480,11 +481,11 @@ class BatchKernel {
   }
 
   // The zerocheck messages in transcript order: the skip values, the
-  // rounds, the linear terminal's d when it runs, the terminal values.
+  // rounds, the masked middle coefficients when present, the terminal values.
   std::vector<Elt> flatten(const typename Skip::Proof &p) const {
     std::vector<Elt> out(p.skip.begin(), p.skip.end());
     for (const auto &q : p.rounds) out.insert(out.end(), q.begin(), q.end());
-    if (skip_.linear) out.push_back(p.cross);
+    if (skip_.linear) out.insert(out.end(), p.cross.begin(), p.cross.end());
     out.insert(out.end(), p.terminal.begin(), p.terminal.end());
     return out;
   }
@@ -494,7 +495,11 @@ class BatchKernel {
     p.rounds.assign(skip_.layout.logs, std::vector<Elt>(skip_.D));
     for (auto &q : p.rounds)
       for (auto &x : q) x = v[at++];
-    p.cross = skip_.linear ? v[at++] : f_.zero();
+    p.cross.clear();
+    if (skip_.linear) {
+      p.cross.assign(v.begin() + at, v.begin() + at + skip_.D - 1);
+      at += skip_.D - 1;
+    }
     p.terminal.assign(skip_.K, f_.zero());
     for (auto &x : p.terminal) x = v[at++];
   }

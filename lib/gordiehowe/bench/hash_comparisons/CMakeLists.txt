@@ -35,3 +35,11 @@ add_test(NAME GordieHoweIssuedBlock.BindsSignedWallets
                                         --reps 1 --check-binding)
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")
+
+gordiehowe_add_bench(hash_checkpoint_bench SETS gf128_sha256 gf256)
+target_link_libraries(hash_checkpoint_bench ml_dsa sha3)
+
+gordiehowe_add_test(hash_checkpoint_test SETS gf128_sha256)
+target_link_libraries(hash_checkpoint_test ml_dsa sha3)
+gordiehowe_add_test(sha256_block_fold_test SETS gf128_sha256)
+gordiehowe_add_bench(sha256_block_fold_bench SETS gf128_sha256)

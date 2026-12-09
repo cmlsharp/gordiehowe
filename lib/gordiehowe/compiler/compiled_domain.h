@@ -2473,7 +2473,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       take(Bound(deg + (bp.kernel->selector_free() ? 0 : 1)),
            "batch.round of " + bp.name);
       if (bp.kernel->linear_terminal())
-        take_nz(2, "batch.terminal of " + bp.name);
+        take_nz(deg, "batch.terminal of " + bp.name);
     }
     for (const auto &x : own_rounds().rounds())
       if (x.name.rfind("batch", 0) != 0 && x.name.rfind("phase", 0) != 0)
@@ -2520,7 +2520,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // fit the skip domain, its operand count the evaluator, and its operands
   // are affine views.
   std::string batch_shape_error(const BatchForm<F> &q, BatchEval eval,
-                                unsigned width) const {
+                                unsigned width, bool wide) const {
     const unsigned D = q.degree();
     const size_t pts = size_t(D) * (width - 1) + 1;
     if (F::kCharacteristicTwo && pts > 256)
@@ -2531,7 +2531,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         !characteristic_above(d_.field(), Bound(pts)))
       return "of degree " + std::to_string(D) +
              ": its skip points exceed the characteristic";
-    if (eval == BatchEval::kBitSliced && q.atoms.size() > kMaxBitOperands)
+    if (eval == BatchEval::kBitSliced &&
+        q.atoms.size() > (wide ? kMaxBitOperands : kDefaultBitOperands))
       return "it has " + std::to_string(q.atoms.size()) + " operands";
     // The operands' views, every leaf read as zeros.
     std::string why;
@@ -2607,7 +2608,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   //                 planned at it keeps every round at most the phase's.
   // The front end of the V2 parameters (DomainProfile::single_hand,
   // ::product_free) adds rounds, each one challenge point:
-  //   batch_terminals  the linear terminals of the batches of degree 2
+  //   batch_terminals  the degrees of the batches with linear terminals
   //                    (field_skip.h): 2 per batch over |K| - 1 (a false
   //                    claim passes for at most two nonzero challenges),
   //                    summed with the batches;
@@ -2645,7 +2646,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   //                     selector-free claim (MaskedFieldSkip::
   //                     selector_free: the verifier's claim carries no eq
   //                     factor);
-  //   batch.terminal    the linear terminal: 2 over |K| - 1;
+  //   batch.terminal    the linear terminal: D over |K| - 1;
   //   batch.opening     the challenges u combining the terminal operand
   //                     claims into one opening row: 1 (one linear
   //                     condition on fresh elements);
@@ -2758,7 +2759,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           rounds + deg * (uint64_t(sh.width) - 1) + round_num * rounds + 1;
       r.batches += merge;
       r.batches += 2 * uint64_t(bp.kernel->bit_phase_rounds());
-      if (bp.kernel->linear_terminal()) r.batch_terminals += 2;
+      if (bp.kernel->linear_terminal()) r.batch_terminals += deg;
       ++r.nbatches;
       if (!r.per_round) continue;
       if (bp.kernel->coordinate_points()) {
@@ -2769,7 +2770,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       }
       r.batch_round("batch.skip", 1, deg * (uint64_t(sh.width) - 1), 0);
       r.batch_round("batch.round", rounds, round_num, 0);
-      if (bp.kernel->linear_terminal()) r.batch_round("batch.terminal", 1, 0, 2);
+      if (bp.kernel->linear_terminal()) r.batch_round("batch.terminal", 1, 0, deg);
       r.batch_round("batch.opening", 1, 1, 0);
       r.batch_round("batch.bit", bp.kernel->bit_phase_rounds(), 2, 0);
     }
@@ -4886,7 +4887,8 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
         check(pp.aff.has_value(), "a cached affine placement has a form");
       } else if (pp.where == Placement::kBatch) {
         std::string why;
-        pp.form = batch_form<F>(body, why, 64, /*pad_affine=*/true);
+        pp.form = batch_form<F>(body, why, pp.pin == Placement::kBatch ? 256 : 64,
+                                /*pad_affine=*/true);
         check(pp.form.has_value(), "a cached batch placement has a form");
       }
     }
@@ -4931,7 +4933,9 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
     } else {
       // No affine form (gates on constants that only fold here): an affine
       // polynomial joins a batch in the shape a b + c.
-      auto form = batch_form<F>(body, batch_not, 64, /*pad_affine=*/true);
+      const bool wide = pin == Placement::kBatch;
+      auto form = batch_form<F>(body, batch_not, wide ? 256 : 64,
+                                /*pad_affine=*/true);
       if (!form && degree > 2)
         batch_not = "it is of degree " + std::to_string(degree) + " (" +
                     batch_not + ")";
@@ -4946,7 +4950,7 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
         if (batch_not.empty()) {
           const unsigned w =
               batch_width(eval);
-          batch_not = batch_shape_error(*form, eval, w);
+          batch_not = batch_shape_error(*form, eval, w, wide);
         }
         if (batch_not.empty()) {
           pp.form = std::move(form);
@@ -5134,7 +5138,8 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
     cg.eval = g->eval;
     cg.parts = ks.size();
     cg.operands = q.atoms.size();
-    cg.batch_not = batch_shape_error(q, g->eval, batch_width(g->eval));
+    cg.batch_not = batch_shape_error(q, g->eval, batch_width(g->eval),
+                                     pplan_[ks[0]].pin == Placement::kBatch);
     // A batch without rates takes no part in the choice (placement.h), so
     // its work is not counted.
     if (cg.batch_not.empty() && !rates.or_unit().unit_rates &&

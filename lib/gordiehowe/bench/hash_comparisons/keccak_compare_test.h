@@ -42,6 +42,7 @@
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/examples/keccak/sha3_preimage.h"
 #include "gordiehowe/lib/keccak.h"
+#include "gordiehowe/lib/keccak_pairs.h"
 #include "gordiehowe/system.h"
 #include "gordiehowe/threads_testing.h"
 #include "random/secure_random_engine.h"
@@ -51,6 +52,7 @@ namespace proofs::gordiehowe::examples::keccak_compare {
 namespace {
 
 enum class Mode { kGkr, kBatched };
+enum class Checkpoint { kRound, kPair, kPairParity };
 enum class Preset { kFalcon, kMlDsa, kPerms, kSha3 };
 
 const char *name(Mode m) { return m == Mode::kGkr ? "gkr" : "batched"; }
@@ -267,9 +269,15 @@ class KeccakSystem {
   // count.
   KeccakSystem(const Env<P> &env, Preset preset, Mode mode,
                bool no_skip = false, size_t sha3_bytes = 0,
-               size_t perms = kDefaultPerms)
+               size_t perms = kDefaultPerms,
+               Checkpoint checkpoint = Checkpoint::kRound)
       : env_(env), preset_(preset), mode_(mode), w_(workload(preset)) {
-    auto &H = cs.domain(h_profile(env, no_skip), "H");
+    auto profile = h_profile(env, no_skip);
+    // At 2^-123 in GF(2^128), width 16 gives a quartic skip 60
+    // exceptional points. Width 8 gives 28 and meets the same target.
+    if (checkpoint != Checkpoint::kRound)
+      profile.min_skip_width = std::min(profile.min_skip_width, 8u);
+    auto &H = cs.domain(profile, "H");
     if (preset == Preset::kSha3) {
       check(mode == Mode::kBatched, "the sha3 preset is batched only");
       sha3_bytes_ = sha3_bytes != 0 ? sha3_bytes : sha3_default_bytes(perms);
@@ -288,7 +296,7 @@ class KeccakSystem {
       nwords_ = 100 * nperms_;
       priv_.push_back(H.priv(Bit{}, "states", 1600 * nperms_));
       words_ = H.pub(Field{}, "words", nwords_);
-      declare_perms(H);
+      declare_perms(H, checkpoint);
       return;
     }
     const HostCalls host = host_calls(w_, segment_values(w_));
@@ -444,14 +452,18 @@ class KeccakSystem {
   // its output state read as the 100 16-bit words of its last round state,
   // as sponge() reads a squeezed block.
   template <class D>
-  void declare_perms(D &H) {
+  void declare_perms(D &H, Checkpoint checkpoint) {
     std::vector<Ref<HF, Bit, Committed>> outs;
     std::vector<Coord> at;
     for (size_t p = 0; p < nperms_; ++p) {
       const std::string nm = "keccak.p" + std::to_string(p);
       const Expr<HF, Bit> in(
           priv_[0].slice(1600 * p, 1600 * (p + 1)).reshape(Shape{5, 5, 64}));
-      const auto s = lib::keccak::keccak_f(H, nm, in);
+      const auto s = checkpoint == Checkpoint::kRound
+          ? lib::keccak::keccak_f(H, nm, in)
+          : lib::keccak::keccak_f_pairs(H, nm, in,
+                checkpoint == Checkpoint::kPair ? lib::keccak::PairMode::kFull
+                                               : lib::keccak::PairMode::kParity);
       if (p == 0) {
         tamper_node = cs.graph().nodes.at(s.at(10).id).deps.at(0);
         tamper_at = 7;
