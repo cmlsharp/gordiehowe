@@ -92,6 +92,7 @@ public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnBlock
 public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnContext
 public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnDecode
 public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnKnowledge
+public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnVariableKnowledge
 public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnSource
 public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnWire
 public import GordieHoweCerts.Applications.SignedPayment.Release
@@ -184,6 +185,7 @@ public import GordieHoweCerts.Generated.SHA3.Batched1KiB.ROMParams.Certified
 public import GordieHoweCerts.Generated.SHA3.Batched32KiB.ROMParams.Certified
 public import GordieHoweCerts.Generated.SHA3.Batched8KiB.ROMParams.Certified
 public import GordieHoweCerts.PaperManifest
+public import GordieHoweCerts.Applications.SignedPayment.OddSourcePorts
 
 @[expose] public section
 
