@@ -107,7 +107,8 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
   static std::optional<SignedWalletPrivateLeafBlock> make(
       const AggregateDigest& context, std::span<const ByteVector> statements,
       std::span<const SignedWalletLayout> layouts, std::span<const SignedWalletEvaluationInputs> inputs,
-      std::span<const SignedWalletHLeafClaims> claims, const Baselines& base, size_t terminal) {
+      std::span<const SignedWalletHLeafClaims> claims, const Baselines& base, size_t terminal,
+      size_t inverse_rate = 0) {
     if (statements.empty() || layouts.size() != statements.size() || inputs.size() != layouts.size() ||
         claims.size() != layouts.size() || base.size() != layouts.size() || terminal < 16) return std::nullopt;
     size_t count = 0;
@@ -153,6 +154,7 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
       }
     }
     out.program.binary.schedule = merkle_switch_schedule(next,terminal);
+    if (!out.program.set_query_rate(inverse_rate)) return std::nullopt;
     out.block.outer_pin = out.program.pin();
     return out;
   }

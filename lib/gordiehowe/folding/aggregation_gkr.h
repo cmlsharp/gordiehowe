@@ -75,7 +75,7 @@ struct AggregateFieldProgram {
   }
 
   size_t cells() const { return 16 * schedule.front().k; }
-  bool valid(size_t words, size_t lanes, const F& f) const {
+  bool valid(size_t words, size_t lanes, const F& f, bool radius_queries = false) const {
     if (!valid_schedule<F>(schedule) || zero_pad >= cells() ||
         bit_cells.size() != 256 * words ||
         equations > (std::numeric_limits<size_t>::max() / 2) - bit_cells.size() - 1)
@@ -84,7 +84,8 @@ struct AggregateFieldProgram {
     // each queried stage. The final child is transmitted in full.
     for (size_t i = 0; i + 1 < schedule.size(); ++i) {
       const auto [k, n] = schedule[i];
-      const size_t radius = 2 * n / 5;
+      if (radius_queries && (k > n/2 || n-k < 2)) return false;
+      const size_t radius = radius_queries ? (n-k)/2-1 : 2*n/5;
       if (2 * (radius + 1) + k > n) return false;
     }
     for (auto z : bit_cells) if (z >= cells()) return false;

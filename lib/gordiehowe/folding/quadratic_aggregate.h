@@ -19,6 +19,26 @@ struct AggregateProgram {
   size_t stream_budget;
   AggregateFieldProgram<Fp64G4> odd;
   AggregateFieldProgram<GF2_256<>> binary;
+  bool radius_queries = false;
+
+  static bool valid_query_rate(size_t rate) {
+    return !rate || (std::has_single_bit(rate) && rate >= 2 && rate <= 32);
+  }
+
+  // The message dimensions and terminal disclosure stay fixed. Change only
+  // the grids before computing the public circuit pin.
+  bool set_query_rate(size_t rate) {
+    if (!valid_query_rate(rate)) return false;
+    if (!rate) return !radius_queries;
+    const size_t max_k = std::bit_floor(SIZE_MAX)/rate;
+    for (const auto* schedule : {&odd.schedule, &binary.schedule})
+      if (std::any_of(schedule->begin(), schedule->end(),
+                      [&](const auto& grid) { return grid.k > max_k; })) return false;
+    for (auto* schedule : {&odd.schedule, &binary.schedule})
+      for (auto& grid : *schedule) grid.n = std::max<size_t>(16, std::bit_ceil(rate*grid.k));
+    radius_queries = true;
+    return true;
+  }
 
   // Pin the numeric realization of the public circuits, projection maps,
   // tape layout, grids, and sampler budget. The verifier supplies the program.
@@ -33,6 +53,10 @@ struct AggregateProgram {
     const std::string_view name = codewords ? "GH-aggregate-quadratics/4" :
         wallet_rs ? "GH-aggregate-quadratics/3" :
         (has_sites ? "GH-aggregate-quadratics/2" : "GH-aggregate-quadratics/1");
+    if (radius_queries) {
+      constexpr std::string_view prefix = "GH-aggregate-radius-queries/1";
+      hash.Update(reinterpret_cast<const uint8_t*>(prefix.data()), prefix.size());
+    }
     hash.Update(reinterpret_cast<const uint8_t*>(name.data()), name.size());
     hash.Update8(stream_budget);
     hash.Update8(kSwitchQueries);
@@ -108,7 +132,8 @@ struct AggregateProgram {
         public_block.statements.size() > std::numeric_limits<size_t>::max()/2) return false;
     const size_t lanes = std::bit_ceil(public_block.statements.size());
     const size_t words = public_block.capacity / 32;
-    return odd.valid(words, lanes, Fp64G4{}) && binary.valid(words, lanes, GF2_256<>{}) &&
+    return odd.valid(words, lanes, Fp64G4{}, radius_queries) &&
+           binary.valid(words, lanes, GF2_256<>{}, radius_queries) &&
            public_block.outer_pin == pin();
   }
 };
@@ -260,7 +285,7 @@ bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>
                      AggregateDigest root, GF2_256<>::Elt r, const AggregateCounts& counts,
                      std::span<const typename F::Elt> point,
                      std::vector<typename F::Elt> message,
-                     std::unique_ptr<SwitchCommitment<F>> commitment) {
+                     std::unique_ptr<SwitchCommitment<F>> commitment, bool radius_queries) {
   using E = typename F::Elt;
   auto gkr = aggregate_gkr(f, io, p, message);
   if (!gkr) return false;
@@ -286,7 +311,7 @@ bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>
     return out;
   };
   return recursive_switch_with(f, io, p.schedule, root, *claims, initial,
-                               std::move(message), std::move(commitment));
+                               std::move(message), std::move(commitment), radius_queries);
 }
 
 inline bool run_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& p,
@@ -320,8 +345,8 @@ inline bool run_quadratic_aggregate(const AggregationBlock& block, const Aggrega
   if (!io.valid() || !aggregate_counts(io, p, witness, r, counts)) return false;
   AggregateAssignment empty;
   auto& v = witness ? *witness : empty;
-  return aggregate_field(a, io, p.odd, ar, r, counts, ac, std::move(v.odd), std::move(ca)) &&
-         aggregate_field(h, io, p.binary, hr, r, counts, hc, std::move(v.binary), std::move(ch)) &&
+  return aggregate_field(a, io, p.odd, ar, r, counts, ac, std::move(v.odd), std::move(ca), p.radius_queries) &&
+         aggregate_field(h, io, p.binary, hr, r, counts, hc, std::move(v.binary), std::move(ch), p.radius_queries) &&
          io.finished();
 }
 

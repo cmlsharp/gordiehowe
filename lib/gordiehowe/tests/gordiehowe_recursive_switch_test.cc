@@ -119,6 +119,18 @@ TEST(RecursiveSwitch, SharedSiblingsMatchNativeMerkleWire) {
   EXPECT_FALSE(switch_open(f, out, size.n, commitment.root(), &commitment, {7, 4}, point, targets));
 }
 
+// Independent exact binomial thresholds, including a proposed 256-wallet grid.
+TEST(RecursiveSwitch, DistinctQueryBudget) {
+  EXPECT_EQ(switch_radius_queries(2, 16), 10u);
+  EXPECT_EQ(switch_radius_queries(12, 32), 23u);
+  EXPECT_EQ(switch_radius_queries(127, 1024), 143u);
+  EXPECT_EQ(switch_radius_queries(512, 8192), 143u);
+  EXPECT_EQ(switch_radius_queries(15898637504ULL, uint64_t{1} << 37), 156u);
+  EXPECT_EQ(switch_radius_queries(73942560, uint64_t{1} << 30), 146u);
+  EXPECT_FALSE(switch_radius_queries(0, 16));
+  EXPECT_FALSE(switch_radius_queries(9, 16));
+}
+
 TEST(RecursiveSwitch, SparseChoiceMatchesNativeShuffle) {
   AggregateDigest key{};
   AggregatePoint sparse(key, 10000), dense(key, 10000);

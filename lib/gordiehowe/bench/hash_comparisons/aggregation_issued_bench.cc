@@ -359,6 +359,9 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     throw bench::UsageError("the standalone aggregate uses signed V2 ROM wallets");
   const size_t lanes = flags.num("lanes"), hidden = flags.num("h-leaves");
   const size_t terminal = flags.num("terminal-cells"), reps = flags.num("reps");
+  const size_t rate = flags.num("rate-denominator");
+  if (!folding::AggregateProgram::valid_query_rate(rate))
+    throw bench::UsageError("rate-denominator must be 0, 2, 4, 8, 16 or 32");
   if (!lanes || lanes > UINT32_MAX || !hidden || hidden > 34 || terminal < 16 || terminal > UINT32_MAX || !reps)
     throw bench::UsageError("positive lanes and repetitions, 1 to 34 private leaves, and at least 16 terminal cells required");
   const bool external = flags.given("verify-in");
@@ -379,7 +382,7 @@ int measure_private_leaves_as(const bench::Flags& flags) {
   auto prepare = [&](const Bytes& s) {
     return wallet.compiled().prepare(wallet.statement(statement(s)));
   };
-  const Aggregate agg(hidden, terminal);
+  const Aggregate agg(hidden, terminal, rate);
   if (external) {
     const auto raw = compiler::read_file(flags.str("statements-in"));
     const auto packet = compiler::read_file(flags.str("verify-in"));
@@ -434,7 +437,7 @@ int measure_private_leaves_as(const bench::Flags& flags) {
       if (agg.verify(pin, encoded, *packet, prepare)) return 1;
       encoded[0].back() ^= 1;
       const size_t digest = packet->size()-sizes.outer_bytes-4-32;
-      for (const size_t offset : {size_t{8}, size_t{20}, digest, packet->size()-1}) {
+      for (const size_t offset : {size_t{7}, size_t{8}, size_t{20}, digest, packet->size()-1}) {
         (*packet)[offset] ^= 1;
         if (agg.verify(pin,encoded,*packet,prepare)) return 1;
         (*packet)[offset] ^= 1;
@@ -443,10 +446,10 @@ int measure_private_leaves_as(const bench::Flags& flags) {
       if (agg.verify(pin,encoded,*packet,prepare)) return 1;
       packet->pop_back();
     }
-    std::printf("ISSUED_STANDALONE_LEAVES backend=%s lanes=%zu private_leaves=%zu terminal_cells=%zu "
+    std::printf("ISSUED_STANDALONE_LEAVES backend=%s lanes=%zu private_leaves=%zu terminal_cells=%zu rate_denominator=%zu "
                 "input_bytes=%zu omitted_bytes=%zu digest_bytes=%zu outer_bytes=%zu "
                 "aggregate_bytes=%zu rep=%zu prove_ms=%.3f verify_ms=%.3f accepted=1\n",
-                flags.on("leaf-only") ? "leaf" : "packet", lanes, lanes*hidden, terminal, total, sizes.hidden_bytes, 32*lanes*hidden,
+                flags.on("leaf-only") ? "leaf" : "packet", lanes, lanes*hidden, terminal, rate, total, sizes.hidden_bytes, 32*lanes*hidden,
                 sizes.outer_bytes, packet->size(),rep,prove,verify_ms);
   }
   return 0;
@@ -688,6 +691,7 @@ int main(int argc, char **argv) {
        f.flag("lanes", "1", "number of independently issued wallets")
            .flag("h-leaves", "1", "number of complete private H queries per wallet")
            .flag("terminal-cells", "4096", "maximum cells disclosed at either terminal")
+           .flag("rate-denominator", "0", "0 for fixed 178 queries or 2, 4, 8, 16, 32 for per-stage RS query budgets")
            .flag("reps", "1", "repetitions after native wallet issuance")
            .flag("proof-out", "", "save the complete verified aggregate packet")
            .flag("statements-out", "", "save the ordered 1344-byte public payment statements")

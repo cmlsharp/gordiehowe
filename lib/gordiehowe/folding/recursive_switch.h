@@ -6,10 +6,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
+
+#include <openssl/bn.h>
 
 #include "gordiehowe/folding/aggregation_transcript.h"
 #include "gordiehowe/folding/switch_domain.h"
@@ -20,6 +24,25 @@ namespace proofs::gordiehowe::folding {
 // one child claim for the sumcheck and one for every queried parent column.
 inline constexpr size_t kSwitchRows = 16;
 inline constexpr size_t kSwitchQueries = 178;
+
+// Sample the fewest distinct columns giving the fixed profile's per-stage
+// query charge (3/5)^178. The decoder radius leaves 2(e+1)+k <= n.
+inline std::optional<size_t> switch_radius_queries(size_t k, size_t n) {
+  if (!k || k > n/2 || n-k < 2 || n > std::numeric_limits<BN_ULONG>::max())
+    return std::nullopt;
+  const size_t good = n - (n-k)/2;  // n-e-1
+  using Integer = std::unique_ptr<BIGNUM, decltype(&BN_free)>;
+  Integer miss(BN_new(), BN_free), total(BN_new(), BN_free);
+  if (!miss || !total || !BN_one(miss.get()) || !BN_one(total.get())) return std::nullopt;
+  for (size_t i = 0; i < kSwitchQueries; ++i)
+    if (!BN_mul_word(miss.get(), 5) || !BN_mul_word(total.get(), 3)) return std::nullopt;
+  for (size_t q = 1; q <= good; ++q) {
+    if (!BN_mul_word(miss.get(), good-q+1) || !BN_mul_word(total.get(), n-q+1))
+      return std::nullopt;
+    if (BN_cmp(miss.get(), total.get()) <= 0) return q;
+  }
+  return good+1;
+}
 
 using SwitchSchedule = std::vector<SwitchDomainSize>;
 
@@ -160,7 +183,8 @@ template <class F, class InitialBatch>
 bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& schedule,
                            AggregateDigest root, size_t initial_count, InitialBatch initial,
                            std::vector<typename F::Elt> message,
-                           std::unique_ptr<SwitchCommitment<F>> commitment) {
+                           std::unique_ptr<SwitchCommitment<F>> commitment,
+                           bool radius_queries = false) {
   using E = typename F::Elt;
   if (!valid_schedule<F>(schedule) || io.proving() != bool(commitment)) return false;
   if (io.proving() && (message.size() != 16 * schedule[0].k ||
@@ -228,8 +252,11 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
       }
       if (!io.root(next_root)) return false;
     }
+    const auto queries = radius_queries ? switch_radius_queries(k, n) :
+                                          std::optional{std::min(kSwitchQueries, n)};
+    if (!queries) return false;
     auto positions = io.transcript.draw([&](AggregatePoint& stream) {
-      return stream.subset(n, std::min(kSwitchQueries, n));
+      return stream.subset(n, *queries);
     });
     if (!io.valid()) return false;
     std::vector<E> targets;

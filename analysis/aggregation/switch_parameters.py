@@ -8,6 +8,22 @@ from estimate import (HERE, bound_packet_wire, ceildiv, estimate, folding_wire,
                       packet_binding, read_csv, switch_stages)
 
 
+def radius_queries(k, n, reference_queries):
+    """Least q whose exact miss probability is at most (3/5)^reference_queries."""
+    # This also leaves the extra column required by the C++ schedule check.
+    radius = (n - k) // 2 - 1
+    if radius < 0:
+        raise ValueError("the grid cannot correct one column")
+    good = n - radius - 1
+    miss, total = 5**reference_queries, 3**reference_queries
+    for q in range(1, n + 1):
+        miss *= good - q + 1
+        total *= n - q + 1
+        if miss <= total:
+            return q
+    raise AssertionError("sampling the full grid must detect a disagreement")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("narrow", "v2", "wide", "v2q"), default="v2")
@@ -15,6 +31,8 @@ def main():
                         help="use measured GH hash gates or individually allocated Boolean gates")
     parser.add_argument("--terminal-sweep", action="store_true",
                         help="compare stopping depths in the non-private outer proof")
+    parser.add_argument("--rate-sweep", action="store_true",
+                        help="price public 16-row RS rates with exact distinct-query budgets")
     parser.add_argument("--public-run-layout", action="store_true",
                         help="charge the measured public V2 run controls and all u64 packet lengths")
     parser.add_argument("--public-zero-runs", action="store_true",
@@ -104,6 +122,23 @@ def main():
             size = public_bytes + bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
                                      model["queries"], allowance, count_bytes, True, cap)
             print(cap, *depth, size, f"{model['input_bytes'] / size:.2f}")
+    if args.rate_sweep:
+        print("\nrate_denominator min_queries max_queries expected_shared_bytes ratio encoded_TiB fold_error_log2")
+        def queries(k, n):
+            return radius_queries(k, n, model["queries"])
+        for rate in (2, 4, 8, 16, 32, 64):
+            binary, odd = (list(switch_stages(c, rate, 4096)) for c in bound_cells)
+            # The implemented odd-field grid uses base Goldilocks roots of unity.
+            if any(n > 2**32 for _, n, _ in odd):
+                continue
+            stages = binary + odd
+            opened = [queries(k, n) for k, n, _ in stages]
+            size = public_bytes + bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
+                                      model["queries"], allowance, count_bytes, True, 4096, rate, queries)
+            points = sum(n for _, n, _ in stages)
+            traffic = points * 16 * (2 * original_bytes)
+            print(rate, min(opened), max(opened), size, f"{model['input_bytes'] / size:.2f}",
+                  f"{traffic / 2**40:.2f}", f"{log2(15 * points) - field_bits:.2f}")
     print("framed layouts (n/k/terminal rounding charged)")
     for stream, count in zip(("binary", "odd"), bound_cells):
         stages = list(switch_stages(count))

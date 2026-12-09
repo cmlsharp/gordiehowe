@@ -16,9 +16,14 @@ namespace proofs::gordiehowe::folding {
 template <class Circuit = SignedWalletControlBlock>
 class BasicIssuedSignedWalletAggregate {
   static constexpr bool compact = std::is_same_v<Circuit,SignedWalletPrivateLeafBlock>;
-  static constexpr std::array<uint8_t,8> kMagic{'G','H','S','W','A','G','G',compact ? 2 : 1};
   static constexpr std::array<size_t,2> kDomains{0,1};
-  size_t hidden_, terminal_;
+  size_t hidden_, terminal_, inverse_rate_;
+
+  std::array<uint8_t,8> magic() const {
+    const uint8_t version = inverse_rate_ ? 16 + (compact ? 8 : 0) + std::countr_zero(inverse_rate_)
+                                          : (compact ? 2 : 1);
+    return {'G','H','S','W','A','G','G', version};
+  }
 
   struct Omission { size_t offset, bytes; bool full_word; };
   // Nonces and column values occur in query order inside each native row.
@@ -84,8 +89,8 @@ class BasicIssuedSignedWalletAggregate {
   std::optional<Circuit> read_part(
       const AggregateDigest& pin, std::span<const ByteVector> statements,
       const ByteVector& wire, ReadBuffer& in, Prepare& prepare) const {
-    if (!dimensions(statements, hidden_, terminal_) || !in.have(20) ||
-        std::memcmp(in.next(8), kMagic.data(), 8) ||
+    if (!AggregateProgram::valid_query_rate(inverse_rate_) || !dimensions(statements, hidden_, terminal_) || !in.have(20) ||
+        std::memcmp(in.next(8), magic().data(), 8) ||
         u32_of_le(in.next(4)) != statements.size() || u32_of_le(in.next(4)) != hidden_ ||
         u32_of_le(in.next(4)) != terminal_) return std::nullopt;
     std::vector<ByteVector> headers;
@@ -169,15 +174,15 @@ class BasicIssuedSignedWalletAggregate {
     }
     const auto prefix = std::span(wire).first(wire.size()-in.remaining());
     if constexpr (compact)
-      return Circuit::make(context(pin,prefix),statements,layouts,inputs,leaves,baselines,terminal_);
+      return Circuit::make(context(pin,prefix),statements,layouts,inputs,leaves,baselines,terminal_,inverse_rate_);
     else
       return Circuit::make(context(pin,prefix),statements,headers,lengths,terminal_,
-                           {},{},inputs,nullptr,leaves,nullptr,slices);
+                           {},{},inputs,nullptr,leaves,nullptr,slices,inverse_rate_);
   }
 
  public:
-  BasicIssuedSignedWalletAggregate(size_t hidden_per_wallet, size_t terminal_cells)
-      : hidden_(hidden_per_wallet), terminal_(terminal_cells) {}
+  BasicIssuedSignedWalletAggregate(size_t hidden_per_wallet, size_t terminal_cells, size_t inverse_rate = 0)
+      : hidden_(hidden_per_wallet), terminal_(terminal_cells), inverse_rate_(inverse_rate) {}
 
   struct Size { size_t hidden_bytes = 0, outer_bytes = 0; };
 
@@ -194,9 +199,12 @@ class BasicIssuedSignedWalletAggregate {
   std::optional<ByteVector> prove(const AggregateDigest& pin, std::span<const ByteVector> statements,
                                  std::span<const ByteVector> wallets, Prepare prepare,
                                  Size* sizes = nullptr) const {
-    if (wallets.size() != statements.size() || !dimensions(statements,hidden_,terminal_)) return std::nullopt;
+    if (!AggregateProgram::valid_query_rate(inverse_rate_) || wallets.size() != statements.size() ||
+        !dimensions(statements,hidden_,terminal_))
+      return std::nullopt;
     Size size;
-    ByteVector wire(kMagic.begin(),kMagic.end());
+    const auto tag = magic();
+    ByteVector wire(tag.begin(),tag.end());
     for (const auto value : {wallets.size(), hidden_, terminal_}) append_block_u32(wire, value);
     for (size_t i = 0; i < wallets.size(); ++i) {
       const auto& packet = wallets[i];
