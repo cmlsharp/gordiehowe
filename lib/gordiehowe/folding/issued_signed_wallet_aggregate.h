@@ -260,14 +260,21 @@ class BasicIssuedSignedWalletAggregate {
   }
 
   template <class Prepare>
-  bool verify(const AggregateDigest& pin, std::span<const ByteVector> statements,
-              const ByteVector& wire, Prepare prepare) const {
+  std::optional<Circuit> verified_circuit(const AggregateDigest& pin,
+      std::span<const ByteVector> statements, const ByteVector& wire, Prepare prepare) const {
     ReadBuffer in(wire);
     auto part = read_part(pin, statements, wire, in, prepare);
-    if (!part || !in.have(4)) return false;
+    if (!part || !in.have(4)) return std::nullopt;
     const size_t n = u32_of_le(in.next(4));
-    return n == in.remaining() && verify_quadratic_aggregate(part->block, part->program,
-                                                            std::span(in.next(n),n));
+    if (n != in.remaining() || !verify_quadratic_aggregate(part->block, part->program,
+                                                           std::span(in.next(n), n))) return std::nullopt;
+    return part;
+  }
+
+  template <class Prepare>
+  bool verify(const AggregateDigest& pin, std::span<const ByteVector> statements,
+              const ByteVector& wire, Prepare prepare) const {
+    return verified_circuit(pin, statements, wire, prepare).has_value();
   }
 };
 

@@ -10,6 +10,33 @@
 
 namespace proofs::gordiehowe::examples::signed_payment_bench {
 
+// A streaming export uses the exact pin serialization, so sha256sum on
+// this file gives the program digest accepted by the fresh verifier.
+class AggregateProgramFile {
+ public:
+  explicit AggregateProgramFile(const std::string& path) : out_(path, std::ios::binary) {}
+  void Update(const uint8_t* bytes, size_t size) {
+    hash_.Update(bytes, size);
+    out_.write(reinterpret_cast<const char*>(bytes), size);
+  }
+  void Update8(uint64_t x) {
+    uint8_t bytes[8];
+    u64_to_le(bytes, x);
+    Update(bytes, sizeof(bytes));
+  }
+  bool write(const folding::AggregateProgram& program, const folding::AggregateDigest& expected) {
+    if (!out_) return false;
+    program.write_pin_input(*this);
+    folding::AggregateDigest digest;
+    hash_.DigestData(digest.data);
+    out_.close();
+    return out_.good() && digest == expected;
+  }
+ private:
+  std::ofstream out_;
+  SHA256 hash_;
+};
+
 // The external checker receives row addresses and the raw corners read
 // from the same compiled program that the standalone verifier hashes.
 inline bool export_private_leaf_rows(const std::string& path,

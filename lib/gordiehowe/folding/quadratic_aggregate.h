@@ -40,10 +40,10 @@ struct AggregateProgram {
     return true;
   }
 
-  // Pin the numeric realization of the public circuits, projection maps,
-  // tape layout, grids, and sampler budget. The verifier supplies the program.
-  AggregateDigest pin() const {
-    SHA256 hash;
+  // This is also the canonical byte stream for exporting the verifier's
+  // actual numerical circuits, tape layout, grids, and sampler budget.
+  template <class Sink>
+  void write_pin_input(Sink& hash) const {
     const bool has_sites = !odd.sites.empty() || !binary.sites.empty();
     auto has_rs = [](const auto& sites) {
       return std::any_of(sites.begin(), sites.end(), [](const auto& site) { return site.wallet_rs; });
@@ -120,6 +120,11 @@ struct AggregateProgram {
     };
     field_program(Fp64G4{}, odd);
     field_program(GF2_256<>{}, binary);
+  }
+
+  AggregateDigest pin() const {
+    SHA256 hash;
+    write_pin_input(hash);
     AggregateDigest out;
     hash.DigestData(out.data);
     return out;
