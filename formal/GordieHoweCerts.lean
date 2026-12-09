@@ -93,6 +93,7 @@ public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnContext
 public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnDecode
 public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnKnowledge
 public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnSource
+public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnWire
 public import GordieHoweCerts.Applications.SignedPayment.Release
 public import GordieHoweCerts.Applications.SignedPayment.RootChild
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Certified

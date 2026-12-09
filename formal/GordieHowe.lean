@@ -1370,6 +1370,7 @@ public import GordieHowe.ProofSystem.Folding.V2WalletWireSignedCopy
 public import GordieHowe.ProofSystem.Folding.V2SignedOpeningDisclosure
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogate
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivateEnvelope
+public import GordieHowe.ProofSystem.Folding.V2SignedPrivateEnvelopeHeader
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogateSeal
 public import GordieHowe.ProofSystem.Folding.V2SignedHybridAcceptance
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogateDecode

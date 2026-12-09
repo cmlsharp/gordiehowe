@@ -66,6 +66,15 @@ This index list is ordered by original packet offset, as in `receive`. -/
 def publicSlots (c : Controls) (hidden : ℕ) : List ℕ :=
   (List.range c.packetBytes).filter (fun i => i ∉ hiddenSlots c hidden)
 
+/-- Construct the set once per lane when reading an actual wallet file. -/
+def publicSlotsFast (c : Controls) (hidden : ℕ) : List ℕ :=
+  let omitted := Std.HashSet.ofList (hiddenSlots c hidden)
+  (List.range c.packetBytes).filter fun i => !omitted.contains i
+
+@[csimp] theorem publicSlots_fast : publicSlots = publicSlotsFast := by
+  funext c hidden
+  simp [publicSlots, publicSlotsFast]
+
 structure LanePlan where
   controls : Controls
   valid : Valid controls

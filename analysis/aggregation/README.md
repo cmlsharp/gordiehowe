@@ -121,6 +121,15 @@ Lean constructs a strictly parseable wallet from the public sections and the ext
 
 For the fixed 178-query standalone protocol, the ROM extractor outputs an ordered tuple of wallet bytes accepted by the signed-payment verifier. The QROM theorem gives online extraction for the same relation with its quantum loss. The remaining certificate inputs concern public replay, Merkle paths, physical source rows and their public coefficients. All private payload cells, inverse witnesses and nonce bits come from the decoded assignment. These results cover the selected-column construction measured above. Certification of the full compact circuit in the 256-payment projection remains open. [ROM and QROM wallet extraction](../../formal/GordieHoweCerts/Applications/SignedPayment/PrivateColumnKnowledge.lean) · [Public transcript context](../../formal/GordieHoweCerts/Applications/SignedPayment/PrivateColumnContext.lean) · [Physical byte decoder](../../formal/GordieHowe/ProofSystem/Folding/V2SignedPrivatePinDecode.lean)
 
+The standalone envelope reader binds each recovered wallet to its consecutive 1,344-byte statement in the external file. It reads the claimed leaf digests, reconstructs the public placeholder packet, and passes the exact suffix after the four-byte length to the outer verifier. The knowledge experiment fixes the circuit and its public context before oracle queries. The C++ verifier reads the outer payload as a proof. Connecting that native payload decoder to the typed Fiat–Shamir verifier remains a separate obligation. [Envelope and wallet recovery](../../formal/GordieHoweCerts/Applications/SignedPayment/PrivateColumnWire.lean)
+
+For a seed-41 single-wallet file, substitute the two hexadecimal values from the native verifier’s `ISSUED_PUBLIC_CONTEXT` line. The Lean checker independently reproduced both SHA-256 values from the standalone aggregate and the external statement at the fixed and expansion-eight schedules. [Executable context check](check_signed_private_context.lean)
+
+```sh
+(cd formal && lake env lean --run ../analysis/aggregation/check_signed_private_context.lean \
+  ../block.bin ../payments.bin "$wallet_pin" "$context")
+```
+
 ### Moving public zero blocks out of the outer circuit
 
 The two signed V2 GKR preambles contain 4,266 and 1,061 complete SHA-256 blocks of zeros. The block producer discloses their two incoming chaining states. The verifier computes the outgoing states, while the surrounding circuit must bind each private prefix and continuation to these boundaries. For 256 independently issued wallets, 16,384 bytes covered **1,363,712 SHA-256 compressions**. Replaying the public blocks and FIPS closing bytes took **33.40 ms on one M2 Pro core**, the median of five runs. All 512 challenge digests matched ordinary wallet verification. [Native benchmark](../../lib/gordiehowe/bench/hash_comparisons/signed_padding_bench.h) · [Raw measurements](issued-public-padding.csv)
