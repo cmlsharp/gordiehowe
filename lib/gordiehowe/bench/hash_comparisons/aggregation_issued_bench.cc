@@ -366,8 +366,8 @@ int measure_private_leaves_as(const bench::Flags& flags) {
   if (!lanes || lanes > UINT32_MAX || !hidden || hidden > 34 || terminal < 16 || terminal > UINT32_MAX || !reps)
     throw bench::UsageError("positive lanes and repetitions, 1 to 34 private leaves, and at least 16 terminal cells required");
   const bool external = flags.given("verify-in");
-  if (flags.given("leaf-rows-out") && (!flags.on("leaf-only") || external))
-    throw bench::UsageError("leaf-rows-out requires a leaf-only producer");
+  if (flags.given("leaf-rows-out") && !flags.on("leaf-only"))
+    throw bench::UsageError("leaf-rows-out requires --leaf-only");
   if (flags.given("program-out") && !external)
     throw bench::UsageError("program-out requires a saved aggregate and its ordered statements");
   if (flags.given("statements-in") != external || (external && (flags.given("proof-out") ||
@@ -399,17 +399,26 @@ int measure_private_leaves_as(const bench::Flags& flags) {
       statements.push_back(statement(s));
     }
     const auto pin = wallet_pin(wallet.compiled().digest(),statements);
+    std::optional<folding::SignedWalletPrivateLeafBlock::RowEvidence> rows;
+    if (flags.given("leaf-rows-out")) rows.emplace();
     const auto start = Clock::now();
-    const auto part = agg.verified_circuit(pin,encoded,*packet,prepare);
+    const auto part = agg.verified_circuit(pin,encoded,*packet,prepare,rows ? &*rows : nullptr);
     if (!part) return 1;
     std::printf("ISSUED_FILE_VERIFY lanes=%zu bytes=%zu verify_ms=%.3f accepted=1\n",
                 lanes,packet->size(),ms(start));
+    if (rows && !export_private_leaf_rows(flags.str("leaf-rows-out"), *rows))
+      throw bench::UsageError("could not write the first private leaf's verified circuit rows");
     if (flags.given("program-out")) {
       AggregateProgramFile file(flags.str("program-out"));
       if (!file.write(part->program, part->block.outer_pin))
         throw bench::UsageError("could not save the verified aggregate program pin input");
       std::printf("ISSUED_PROGRAM_PIN sha256=");
       for (const auto byte : part->block.outer_pin.data) std::printf("%02x", unsigned(byte));
+      std::printf("\n");
+      std::printf("ISSUED_PUBLIC_CONTEXT wallet_pin=");
+      for (const auto byte : pin.data) std::printf("%02x", unsigned(byte));
+      std::printf(" context=");
+      for (const auto byte : part->block.wallet_pin.data) std::printf("%02x", unsigned(byte));
       std::printf("\n");
     }
     return 0;
@@ -714,7 +723,7 @@ int main(int argc, char **argv) {
            .flag("rate-denominator", "0", "0 for fixed 178 queries or 2, 4, 8, 16, 32 for per-stage RS query budgets")
            .flag("reps", "1", "repetitions after native wallet issuance")
            .flag("proof-out", "", "save the complete verified aggregate packet")
-           .flag("leaf-rows-out", "", "export the first private column's 112 native arithmetic and encoding rows")
+           .flag("leaf-rows-out", "", "export the first private column's 112 rows from issuance or saved-file verification")
            .flag("statements-out", "", "save the ordered 1344-byte public payment statements")
            .flag("verify-in", "", "verify this aggregate file without issuing or reading any wallet proofs")
            .flag("statements-in", "", "ordered public key and payment ID bytes for file verification")

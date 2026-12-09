@@ -261,13 +261,18 @@ class BasicIssuedSignedWalletAggregate {
 
   template <class Prepare>
   std::optional<Circuit> verified_circuit(const AggregateDigest& pin,
-      std::span<const ByteVector> statements, const ByteVector& wire, Prepare prepare) const {
+      std::span<const ByteVector> statements, const ByteVector& wire, Prepare prepare,
+      SignedWalletPrivateLeafBlock::RowEvidence* evidence = nullptr) const {
+    if (evidence && !compact) return std::nullopt;
+    std::optional<SignedWalletPrivateLeafBlock::RowEvidence> rows;
+    if (evidence) rows.emplace();
     ReadBuffer in(wire);
-    auto part = read_part(pin, statements, wire, in, prepare);
+    auto part = read_part(pin, statements, wire, in, prepare, nullptr, rows ? &*rows : nullptr);
     if (!part || !in.have(4)) return std::nullopt;
     const size_t n = u32_of_le(in.next(4));
     if (n != in.remaining() || !verify_quadratic_aggregate(part->block, part->program,
                                                            std::span(in.next(n), n))) return std::nullopt;
+    if (evidence) *evidence = std::move(*rows);
     return part;
   }
 
