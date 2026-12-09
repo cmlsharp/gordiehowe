@@ -81,6 +81,7 @@ class Instance:
     spaces: list[int]
     bases: list[int]
     lane0: int
+    constants: list[list[int]]
 
 
 def read_params(path: Path):
@@ -128,13 +129,11 @@ def read_params(path: Path):
         for _ in range(t.sources):
             source_spaces.append(r.u())
             bases.append(r.s())
-        for _ in range(t.constants):
-            for _ in range(r.u()):
-                r.u()
+        constants = [[r.u() for _ in range(r.u())] for _ in range(t.constants)]
         lanes = (t.n + 63) // 64
         half = lanes == 1 and t.n <= 32
         first = lane0 - 1 if half and half_open else lane0
-        instances.append(Instance(ti, shift, source_spaces, bases, first))
+        instances.append(Instance(ti, shift, source_spaces, bases, first, constants))
         if shift == 0:
             lane0 += lanes
         half_open = half and shift == 0

@@ -34,7 +34,7 @@ private def expected : List (Nat × Nat) :=
 def main (args : List String) : IO Unit := do
   let paramsPath : String ← requireSome "usage: h_view.lean RAW_PARAMS [INPUTS]" args[0]?
   let inputPath := args[1]?.getD
-    "GordieHoweCerts/Generated/SignedV2Seed41/HView/seed41-inputs.bin"
+    "GordieHoweCerts/Applications/SignedPayment/HViewData/seed41-inputs.bin"
   let raw ← IO.FS.readBinFile paramsPath
   let m ← requireSome "native BitViewMap parameters" (parse raw)
   let input ← IO.FS.readBinFile inputPath

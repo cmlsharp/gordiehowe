@@ -38,6 +38,7 @@ structure Captured where
   prior : List Byte
   rest : List Byte
   closes : Nat
+  closePrefixes : Array (List Byte)
   skip : Option GF2_128
   s : Array GF2_128
   u : Array GF2_128
@@ -66,7 +67,8 @@ def capture (seed : Fin 32 → Byte) : List V2WalletWireBranches.Event → Captu
         state := { state with rho := state.rho.push (← values[0]?) }
       capture seed tail { state with
         prior := state.prior ++ closePoint seed state.prior,
-        closes := state.closes + 1 }
+        closes := state.closes + 1,
+        closePrefixes := state.closePrefixes.push state.prior }
   | .field :: tail, state => do
       let (v, rest) ← takeFin 16 state.rest
       capture seed tail { state with prior := state.prior ++ (tagFieldElem :: List.ofFn v), rest }
@@ -104,22 +106,29 @@ structure Inputs where
   u : Array GF2_128
   eq : Array GF2_128
 
-/-- All four inputs to `HViewMap.probe` from one checked packet. The
-terminal map order is identity for this signed chi relation, as confirmed
-by the source `ViewBitOperands::map_order` and the native trace. -/
-def inputs (packet : Packet 32) (statement : ByteArray)
-    (system : SystemMeta) : Option Inputs := do
+/-- The complete ordered list of H batch point prefixes, tied to the
+physical batch messages and checked against the branch replay. -/
+def capturedFromPacket (packet : Packet 32) (statement : ByteArray)
+    (system : SystemMeta) : Option Captured := do
   let ps ← prefixes packet statement system
   let main ← ps.getLast?
   let domain ← packet.domains[1]?
   let (batch, _) ← messages .H domain
   let start := nestedPrefix main .H 0
   let result ← capture packet.seed hBatchEvents
-    ⟨start, batch, 0, none, #[], #[], #[]⟩
+    ⟨start, batch, 0, #[], none, #[], #[], #[]⟩
   let (expected, rest) ← replay packet.seed hBatchEvents start batch
   if result.prior != expected || result.rest != rest || !rest.isEmpty then none else
-  if result.closes != 26 || result.s.size != 18 ||
-      result.u.size != 3 || result.rho.size != 4 then none else
+  if result.closes != 26 || result.closePrefixes.size != 26 ||
+      result.s.size != 18 || result.u.size != 3 || result.rho.size != 4 then none else
+  pure result
+
+/-- All four inputs to `HViewMap.probe` from one checked packet. The
+terminal map order is identity for this signed chi relation, as confirmed
+by the source `ViewBitOperands::map_order` and the native trace. -/
+def inputs (packet : Packet 32) (statement : ByteArray)
+    (system : SystemMeta) : Option Inputs := do
+  let result ← capturedFromPacket packet statement system
   let r ← result.skip
   let eq := (List.range 16).toArray.map (eqAt result.rho)
   pure ⟨skipBasis r, result.s, result.u, eq⟩

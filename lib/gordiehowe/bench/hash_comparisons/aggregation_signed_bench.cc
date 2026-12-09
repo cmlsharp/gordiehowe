@@ -6,6 +6,7 @@
 
 #include "bench/bench_hook.h"
 #include "gordiehowe/bench/hash_comparisons/signed_payment.h"
+#include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/instances.h"
 
 namespace proofs::gordiehowe::examples::signed_payment_bench {
@@ -111,6 +112,40 @@ int measure(const bench::Flags &flags) {
     return payment_bench<decltype(p)>(flags) ? 0 : 1;
   });
 }
+
+// Export the wallet replay's plan, program, GKR tables and kernel checks.
+int export_wallet(const bench::Flags& flags) {
+  using P = param_sets::V2Params;
+  if (bench::apply_common_flags(flags) != P::kId)
+    throw bench::UsageError("the signed wallet replay fixture uses --profile v2");
+  const auto dir = bench_hook::export_dir(flags);
+  emu::Env<P> env;
+  const auto rel = compile_payment<P>(env, make_payment(0));
+  const auto& cs = rel.typed<emu::Env<P>::Sys>().compiled();
+  compiler::ExportMeta meta{"aggregation-signed-payment", P::kId,
+                            flags.str("commit"), flags.str("run-id"), 0, 0};
+  meta.lean_name = "SignedV2Seed41";
+  const auto plan = compiler::lean_plan_file(dir, meta);
+  compiler::EmitOptions options;
+  options.module_budget_ms = 50000;  // Bound individual Lean checks on the large signed circuit.
+  const auto tables = compiler::emit_tables(cs, meta, options);
+  if (tables.size() != 2) throw std::runtime_error("expected A and H GKR tables");
+  write_module(plan, compiler::export_lean_plan(cs, meta));
+  write_program(cs, dir, meta);
+  const auto base = std::filesystem::path(plan).parent_path();
+  std::filesystem::create_directories(base / "GKR");
+  for (const auto& table : tables) {
+    write_module((base / "GKR" / (table.domain + ".ghc")).string(),
+                 std::string(table.ghc.begin(), table.ghc.end()));
+    for (const auto& [path, body] : table.modules) write_module((base / path).string(), body);
+    for (const auto& [path, body] : table.check_modules) {
+      const auto full = std::filesystem::path(dir) / path;
+      std::filesystem::create_directories(full.parent_path());
+      write_module(full.string(), body);
+    }
+  }
+  return 0;
+}
 } // namespace proofs::gordiehowe::examples::signed_payment_bench
 
 int main(int argc, char **argv) {
@@ -129,5 +164,7 @@ int main(int argc, char **argv) {
               .toggle("odd-products",
                       "calibrate 131072 odd-field products instead");
         },
-        ex::signed_payment_bench::measure}});
+        ex::signed_payment_bench::measure},
+       {"export", "export the signed V2 wallet program and both GKR tables used by Lean",
+        ex::bench_hook::add_export_flags, ex::signed_payment_bench::export_wallet}});
 }

@@ -63,7 +63,7 @@ ROM_ONLY = ("MDL/ECDSA", "RSA2048/Goldilocks2/Msg2KiB", "SHA256/Batched1KiB", "S
             "SHA256/Batched32KiB", "SHA256/Batched64B", "SHA3/Batched32KiB", "SHA3/Batched8KiB")
 PROGRAMS = frozenset(
     [f"{p}/{params}" for p in CONSTRUCTIONS for params in ("ROMParams", "QROMParams")]
-    + [f"{p}/ROMParams" for p in ROM_ONLY])
+    + [f"{p}/ROMParams" for p in ROM_ONLY] + ["SignedV2Seed41"])
 
 RSA_CONFIG = "auto:9:2048:batched:2:narrow"
 
@@ -80,6 +80,7 @@ def cases():
         result.append((profile, "pq_mdoc_bench", ("--attrs", "1")))
     result.append(("narrow", "mdoc_bench", ()))
     result.append(("narrow", "rsa_pkcs1_bench", ("--configs", RSA_CONFIG)))
+    result.append(("v2", "aggregation_signed_bench", ()))
     for profile, sizes in (("narrow", (64, 1024, 2048, 8192, 32768)), ("wide", (8192,))):
         result += [(profile, "sha256_compare_bench", ("--mode", "batched", "--bytes", str(size)))
                    for size in sizes]

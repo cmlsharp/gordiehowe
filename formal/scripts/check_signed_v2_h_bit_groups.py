@@ -14,7 +14,7 @@ from pathlib import Path
 
 RAW_SHA = "e4416144833380b130b9be6deb023edd2f1af956b8260411d8a541e6008597ed"
 DEFAULT = Path(__file__).resolve().parents[1] / (
-    "GordieHoweCerts/Generated/SignedV2Seed41/HView/bit-groups.bin.gz"
+    "GordieHoweCerts/Applications/SignedPayment/HViewData/bit-groups.bin.gz"
 )
 
 

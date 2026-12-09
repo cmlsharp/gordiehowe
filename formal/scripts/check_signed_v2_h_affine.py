@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 DEFAULT = Path(__file__).resolve().parents[1] / (
-    "GordieHoweCerts/Generated/SignedV2Seed41/HView/affine-ops.bin.gz"
+    "GordieHoweCerts/Applications/SignedPayment/HViewData/affine-ops.bin.gz"
 )
 RAW_SHA = "bcf2ae009282f07870b791137d5fe3cecd0b8701db4ba1a405c843213078273a"
 UNIT = 54969562866131847669016652494142573320

@@ -83,7 +83,28 @@
      nw = cw + own;
 --- a/lib/gordiehowe/compiler/compiled_domain.h
 +++ b/lib/gordiehowe/compiler/compiled_domain.h
-@@ -598,6 +598,20 @@
+@@ -468,5 +468,20 @@
+     for (size_t id : b.kernel->public_nodes())
+       pub.values.push_back(id == SIZE_MAX ? nullptr
+                                           : &v.template get<F>(id));
++    if (std::getenv("GH_DUMP_H_BATCH_PUBLICS") && d_.name == "H") {
++      if (FILE *fp = std::fopen("/private/tmp/gh-signed-h-batch-publics.bin", "wb")) {
++        const auto put64 = [fp](uint64_t x) {
++          for (unsigned j = 0; j < 8; ++j) std::fputc((x >> (8*j)) & 255, fp);
++        };
++        put64(pub.values.size());
++        for (size_t i = 0; i < pub.values.size(); ++i) {
++          const auto *xs = pub.values[i];
++          put64(xs == nullptr ? 0 : xs->size());
++          if (xs != nullptr)
++            for (const auto &x : *xs) std::fputc(x == d_.field().one() ? 1 : 0, fp);
++        }
++        std::fclose(fp);
++      }
++    }
+     return pub;
+   }
+@@ -598,6 +613,20 @@
      for (const auto &q : circ_->input_products)
        for (size_t x : q) put_u64(out, x);
      // Every list is length-prefixed, so the description is injective.
@@ -104,7 +125,7 @@
      put_u64(out, rows_.size());
      for (const auto &r : rows_) {
        put_str(out, r.name);
-@@ -629,6 +643,12 @@
+@@ -629,6 +658,12 @@
          }
        }
      }
@@ -117,7 +138,7 @@
      put_u64(out, d_.bound_.size());
      for (const auto &[x, view] : d_.bound_) {
        put_u64(out, x);
-@@ -678,6 +698,19 @@
+@@ -678,6 +713,19 @@
    }
    std::string report() const override {
      std::ostringstream o;
@@ -137,14 +158,51 @@
      const size_t nw = circ_->ninputs - circ_->npub_in;
      // The circuit's wires (every layer's inputs) and quad terms, and the
      // first bytes of its id: equal ids are equal circuits.
-@@ -6668,9 +6701,7 @@
-     if (cd.tree_plan().fe.single_hand && cd.tree_plan().gkr)
-       zk_.use_single_hand();
-   }
--  bool read(ReadBuffer &rb, ColumnCoding coding,
--            PendingMerkleOpening<typename S::Hash> *pending = nullptr) override {
--    zk_.com_proof.merkle.pending = pending;
-+  bool read(ReadBuffer &rb, ColumnCoding coding) override {
-     auto elt = [&](Elt &x) {
-       if (!rb.have(F::kBytes)) return false;
-       auto e = f_.of_bytes_field(rb.next(F::kBytes));
+@@ -1392,7 +1440,47 @@
+     for (const auto &r : runs) {
+       brow.push_back(next);
+       next += r.b.size();
++    }
++    if (std::getenv("GH_DUMP_H_BATCH_ROW") && d_.name == "H" &&
++        !runs.empty() && !runs[0].b.empty()) {
++      if (FILE *fp = std::fopen("/private/tmp/gh-signed-h-batch-row.bin", "wb")) {
++        const auto put64 = [fp](uint64_t x) {
++          for (unsigned j = 0; j < 8; ++j) std::fputc((x >> (8*j)) & 255, fp);
++        };
++        uint8_t b[F::kBytes];
++        f.to_bytes_field(b, runs[0].b[0]);
++        std::fwrite(b, 1, F::kBytes, fp);
++        size_t n = 0;
++        for (const auto &t : runs[0].a) if (t.c == 0) ++n;
++        put64(n);
++        for (const auto &t : runs[0].a) if (t.c == 0) {
++          put64(t.w);
++          f.to_bytes_field(b, t.k);
++          std::fwrite(b, 1, F::kBytes, fp);
++        }
++        std::fclose(fp);
++      }
+     }
++    if (std::getenv("GH_DUMP_H_BATCH_ROW") && d_.name == "H" &&
++        !runs.empty() && runs[0].b.size() > 1) {
++      if (FILE *fp = std::fopen("/private/tmp/gh-signed-h-batch-opening.bin", "wb")) {
++        const auto put64 = [fp](uint64_t x) {
++          for (unsigned j = 0; j < 8; ++j) std::fputc((x >> (8*j)) & 255, fp);
++        };
++        uint8_t b[F::kBytes];
++        f.to_bytes_field(b, runs[0].b[1]);
++        std::fwrite(b, 1, F::kBytes, fp);
++        size_t n = 0;
++        for (const auto &t : runs[0].a) if (t.c == 1) ++n;
++        put64(n);
++        for (const auto &t : runs[0].a) if (t.c == 1) {
++          put64(t.w);
++          f.to_bytes_field(b, t.k);
++          std::fwrite(b, 1, F::kBytes, fp);
++        }
++        std::fclose(fp);
++      }
++    }
+     ExtraRows<F> ex;
+     ex.n = next;
+     ex.b = rhs;

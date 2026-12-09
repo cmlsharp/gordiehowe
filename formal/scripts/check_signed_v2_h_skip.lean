@@ -15,7 +15,7 @@ private def fromBytes (xs : Array UInt8) (offset : Nat) : GF2_128 :=
 
 def main : IO Unit := do
   let input ← IO.FS.readBinFile
-    "GordieHoweCerts/Generated/SignedV2Seed41/HView/seed41-inputs.bin"
+    "GordieHoweCerts/Applications/SignedPayment/HViewData/seed41-inputs.bin"
   let (n, _) ← match readU64 input 0 with
     | some x => pure x
     | none => throw (IO.userError "input header")

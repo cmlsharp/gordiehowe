@@ -28,7 +28,7 @@ def main : IO Unit := do
   let statement ← IO.FS.readBinFile "../analysis/fixtures/signed-v2-seed41.statement"
   let systemBytes ← IO.FS.readBinFile "../analysis/fixtures/signed-v2-seed41.system"
   let native ← IO.FS.readBinFile
-    "GordieHoweCerts/Generated/SignedV2Seed41/HView/seed41-inputs.bin"
+    "GordieHoweCerts/Applications/SignedPayment/HViewData/seed41-inputs.bin"
   let packet ← requireSome "packet" (readNativeSignedProof proof)
   let system ← requireSome "system" (readSystemMeta systemBytes)
   IO.eprintln "H ViewMap: deriving native inputs from packet"

@@ -3542,6 +3542,7 @@ struct EmitOptions {
   std::function<void(void *table, const std::string &domain)> mutate;
   bool mirror = true;
   std::vector<std::string> *errors = nullptr;
+  unsigned module_budget_ms = static_cast<unsigned>(emit_export_internal::kModuleMs);
 };
 
 // The GKR export of every domain of CS whose circuit was emitted here, each
@@ -3775,7 +3776,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       // budget has part modules E<k>/P<j>, each proving a range of its leaf
       // theorems, and its module E<k> composes them.
       const std::vector<EntryPlan> plans =
-          plan_entries(t, rel.node_census(), rel.family_census());
+          plan_entries(t, rel.node_census(), rel.family_census(), opt.module_budget_ms);
       const std::string check_mod = "GordieHoweCheck." + lean_name(meta) + ".GKR." + d.name;
       std::string circuit = head;
       std::string planlog, modlog;
@@ -3875,7 +3876,8 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       // which the leaves evaluate.
       std::vector<size_t> layer_gates;
       for (const auto &l : core.layers) layer_gates.push_back(l.size());
-      const HeaderPlan hp = plan_header(layer_gates, core.asserts.size(), t.nodes.size());
+      const HeaderPlan hp = plan_header(layer_gates, core.asserts.size(), t.nodes.size(),
+                                        opt.module_budget_ms);
       auto hmodule = [&](const std::string &what, const std::string &imports,
                          const std::string &cmd) {
         std::string o = head;

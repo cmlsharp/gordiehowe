@@ -58,6 +58,7 @@ structure Instance where
   spaces : Array Nat
   bases : Array Int
   lane0 : Nat
+  constants : Array (Array UInt64)
   deriving Inhabited
 
 structure Map where
@@ -135,14 +136,20 @@ def readInstance (raw : ByteArray) (templates : Array Template)
     spaces := spaces.push sp
     bases := bases.push (signed64 base)
     pos := next
+  let mut constants := #[]
   for _ in [:t.constants] do
     let (count, next) ← readU64 raw pos
     pos := next
     if pos + 8 * count > raw.size then none else
-    pos := pos + 8 * count
+    let mut lanes := #[]
+    for _ in [:count] do
+      let (value, next) ← readU64 raw pos
+      pos := next
+      lanes := lanes.push (UInt64.ofNat value)
+    constants := constants.push lanes
   let lanes := (t.n + 63) / 64
   let first := if shift = 32 then lane0 - 1 else lane0
-  pure (⟨ti, shift, spaces, bases, first⟩, pos,
+  pure (⟨ti, shift, spaces, bases, first, constants⟩, pos,
     if shift = 0 then lane0 + lanes else lane0)
 
 /-- The exported static map is bounded by its source-known profile shape
@@ -224,6 +231,40 @@ def evalBit (m : Map) (i : Instance) (t : Template)
     values := values.push lanes
   return t.roots.map fun root => values[root]?.getD #[]
 
+/-- `BitViewMap::forward` with table leaves set to zero: only static
+instance lanes, all-ones terms and public spaces contribute. -/
+def constantRoots (m : Map) (i : Instance) (t : Template)
+    (publics : Array (Array UInt64)) : Array (Array UInt64) := Id.run do
+  let mut values : Array (Array UInt64) := #[]
+  for node in t.nodes do
+    let mut lanes := #[]
+    for l in [:node.lanes] do
+      let mut out : UInt64 := 0
+      let lo := node.start[l]?.getD 0
+      let hi := node.start[l+1]?.getD lo
+      for q in [lo:hi] do
+        let term := t.terms[q]!
+        let mut source : UInt64 := 0
+        if term.kind = 0 then
+          if term.lane ≥ 0 then
+            source := ((values[term.src]?.getD #[])[term.lane.toNat]?.getD 0)
+        else if term.kind = 1 then
+          if let some sp := i.spaces[term.src]? then
+            if (m.spaces[sp]?.getD default).kind = 1 then
+              if let some base := i.bases[term.src]? then
+                let pos := base + term.lane
+                if pos ≥ 0 then
+                  source := ((publics[sp]?.getD #[])[pos.toNat]?.getD 0)
+        else if term.kind = 2 then
+          if term.lane ≥ 0 then
+            source := ((i.constants[term.src]?.getD #[])[term.lane.toNat]?.getD 0)
+        else if term.kind = 3 then
+          source := UInt64.ofNat (2 ^ 64 - 1)
+        out := out ^^^ (rotl source term.rot &&& term.mask)
+      lanes := lanes.push out
+    values := values.push lanes
+  return t.roots.map fun root => values[root]?.getD #[]
+
 def eqAt (point : Array GF2_128) (index : Nat) : GF2_128 :=
   Id.run do
     let mut out : GF2_128 := 1
@@ -271,5 +312,30 @@ def probe (m : Map) (lb s u eq : Array GF2_128) (q : Nat) : Option GF2_128 := do
                 bitSum := bitSum + laneWeight * low[(z + i.shift) % 64]!
     out := out + eq[b]! * bitSum
   pure out
+
+/-- The constant in `BitViewMap::word_weights`: for each instance, the
+constant output lanes are weighted by its row and skip point and three
+operand challenges. `publics` is the packed bit-lane vector of the
+compiler's 256 spaces; table spaces must contain empty arrays. -/
+def publicConstant (m : Map) (lb s u : Array GF2_128)
+    (publics : Array (Array UInt64)) : Option GF2_128 := do
+  if lb.size != 16 || s.size != 18 || u.size != 3 ||
+      publics.size != 256 then none else
+  let low : Array GF2_128 := (List.range 64).toArray.map fun z =>
+    eqAt (s.extract 0 2) (z / 16) * lb[z % 16]!
+  let mut result : GF2_128 := 0
+  for i in m.instances do
+    let t := m.templates[i.template]!
+    let roots := constantRoots m i t publics
+    for j in [:3] do
+      let lanes := roots[j]!
+      for l in [:lanes.size] do
+        let mask := lanes[l]! <<< UInt64.ofNat i.shift
+        if mask != 0 then
+          let mut inner : GF2_128 := 0
+          for z in [:64] do
+            if Nat.testBit mask.toNat z then inner := inner + low[z]!
+          result := result + u[j]! * eqAt (s.extract 2 18) (i.lane0+l) * inner
+  pure result
 
 end GordieHowe.Folding.SignedPaymentHViewMap
