@@ -125,4 +125,79 @@ def parentColumns (tr : Tr state d sh q) (s : Fin d) :
         sh.nodeN state.O.n ⟨s.val, by omega⟩ := congrArg (sh.nodeN state.O.n) hi
     exact fun j row => (childColumns state d sh q tr prev hp) (Fin.cast he.symm j) row
 
+theorem parentColumns_zero (tr : Tr state d sh q) (h : 0 < d) :
+    parentColumns state d sh q tr ⟨0, h⟩ =
+      (fun j row => (initialColumns state d sh q tr)
+        (Fin.cast (by simp [ShapeChain.nodeN_zero]) j) row) := by
+  funext j row
+  rfl
+
+theorem parentColumns_next (tr : Tr state d sh q) (s : Fin d)
+    (h : s.val + 1 < d) :
+    parentColumns state d sh q tr ⟨s.val + 1, h⟩ =
+      childColumns state d sh q tr s h := by
+  funext j row
+  rfl
+
+theorem roundMsg_noTrees (s : Fin d) (j : Fin 4) :
+    (component state d sh q).nTrees (roundMsgIndex state d sh q s j) = 0 := by
+  fin_cases j <;>
+    simp [component, CompIOP.ofShape, messageShape, roundMsgIndex,
+      stageRound_ne_zero, stageRound_stage, stageRound_slot, MessageShape.plain]
+
+
+theorem finalMsg_noTrees (s : Fin d) (hlast : s.val + 1 = d) :
+    (component state d sh q).nTrees (finalMsgIndex state d sh q s) = 0 := by
+  simp [component, CompIOP.ofShape, messageShape, finalMsgIndex,
+    stageRound_ne_zero, stageRound_stage, stageRound_slot, hlast,
+    MessageShape.plain]
+
+
+theorem weights_mask
+    (f : FullTr (fun _ : PUnit => spec state d sh q) SwitchFlatSchedule.term)
+    (s : Fin d) :
+    weights state d sh q ((SwitchVariableFlatView.maskFull state d sh q f) (.here PUnit.unit)) s =
+      weights state d sh q (f (.here PUnit.unit)) s := by
+  unfold weights
+  have h := congrFun (SwitchVariableFlatView.maskFull_challenges state d sh q f)
+    ⟨.here PUnit.unit, batchIndex state d sh q s⟩
+  change (SwitchVariableFlatView.maskFull state d sh q f) (.here PUnit.unit)
+      (stageRound d s 0) = f (.here PUnit.unit) (stageRound d s 0) at h
+  exact congrArg (fun m => (batch_type state d sh q s) ▸ m) h
+
+
+theorem point_mask
+    (f : FullTr (fun _ : PUnit => spec state d sh q) SwitchFlatSchedule.term)
+    (s : Fin d) (j : Fin 4) :
+    point state d sh q ((SwitchVariableFlatView.maskFull state d sh q f) (.here PUnit.unit)) s j =
+      point state d sh q (f (.here PUnit.unit)) s j := by
+  unfold point
+  have h := congrFun (SwitchVariableFlatView.maskFull_challenges state d sh q f)
+    ⟨.here PUnit.unit, pointIndex state d sh q s j⟩
+  change (SwitchVariableFlatView.maskFull state d sh q f) (.here PUnit.unit)
+      (stageRound d s ⟨2 * j.val + 2, by omega⟩) =
+    f (.here PUnit.unit) (stageRound d s ⟨2 * j.val + 2, by omega⟩) at h
+  exact congrArg (fun m => (point_type state d sh q s j) ▸ m) h
+
+
+theorem roundMsg_mask
+    (f : FullTr (fun _ : PUnit => spec state d sh q) SwitchFlatSchedule.term)
+    (s : Fin d) (j : Fin 4) :
+    roundMsg state d sh q ((SwitchVariableFlatView.maskFull state d sh q f) (.here PUnit.unit)) s j =
+      roundMsg state d sh q (f (.here PUnit.unit)) s j := by
+  unfold roundMsg
+  exact congrArg (fun m => (roundMsg_type state d sh q s j) ▸ m)
+    (SwitchVariableFlatView.maskFull_plain_message state d sh q f
+      (roundMsgIndex state d sh q s j) (roundMsg_noTrees state d sh q s j))
+
+theorem finalMessage_mask
+    (f : FullTr (fun _ : PUnit => spec state d sh q) SwitchFlatSchedule.term)
+    (s : Fin d) (hlast : s.val + 1 = d) :
+    finalMessage state d sh q ((SwitchVariableFlatView.maskFull state d sh q f) (.here PUnit.unit))
+        s hlast = finalMessage state d sh q (f (.here PUnit.unit)) s hlast := by
+  unfold finalMessage
+  exact congrArg (fun m => (final_type state d sh q s hlast) ▸ m)
+    (SwitchVariableFlatView.maskFull_plain_message state d sh q f
+      (finalMsgIndex state d sh q s) (finalMsg_noTrees state d sh q s hlast))
+
 end GordieHowe.Folding.SwitchVariableFlatRead

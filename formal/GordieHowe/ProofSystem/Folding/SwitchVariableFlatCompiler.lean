@@ -13,9 +13,10 @@ public import GordieHowe.SPBCS.Online
 # Stock compiler boundary for the variable-query flat switch
 
 The byte setting and SPIOP model are concrete at any public q schedule.
-The knowledge theorem below exposes the precise remaining causal RBR
-premise for that variable-q verifier; it does not transfer the fixed-q
-algebraic local-count theorem across different challenge types.
+The generic knowledge theorem below accepts an arbitrary algebraic `check`
+and therefore states its causal RBR premise explicitly. For the actual
+recursive physical verifier, `SwitchVariableFlatROMHandoff.knowledge_rom`
+discharges this premise using stage-local counts on complete commitments.
 -/
 
 namespace GordieHowe.Folding.SwitchVariableFlatCompiler

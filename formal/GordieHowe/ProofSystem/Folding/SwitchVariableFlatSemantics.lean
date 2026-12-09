@@ -76,6 +76,18 @@ theorem childOracle_eq_parentOracle_next
     Fin.ext (by simp)
   simp [childOracle, parentOracle, parentTemplate, hnext, hnz, hp]
 
+theorem childOracle_mask_final (f : Full state d sh q) (s : Fin d)
+    (hlast : s.val + 1 = d) :
+    childOracle state d sh q (SwitchVariableFlatView.maskFull state d sh q f) s =
+      childOracle state d sh q f s := by
+  have hnext : ¬ s.val + 1 < d := by omega
+  unfold childOracle
+  simp only [hnext, dif_neg]
+  congr 1
+  funext row j
+  simp only [SwitchVariableFlatRead.finalMessage_mask state d sh q f s hlast]
+  simp
+
 noncomputable def stageStep
     (f : Full state d sh q) (s : Fin d) (current : State K)
     (hnum : current.num = claimCount state d q s)

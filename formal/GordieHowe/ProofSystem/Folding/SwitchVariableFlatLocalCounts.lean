@@ -86,6 +86,17 @@ theorem stageStep_queries_eq_of_challenge
   rw [hch]
   rfl
 
+theorem queryEquiv_val_transport (s : Fin d) (a b : State K)
+    (hab : a = b)
+    (hNa : a.O.n = sh.nodeN state.O.n ⟨s.val, by omega⟩)
+    (hNb : b.O.n = sh.nodeN state.O.n ⟨s.val, by omega⟩)
+    (ch : (spec state d sh q).Challenge
+      ⟨⟨11*s.val+11, by omega⟩, query_dir state d sh q s⟩) :
+    hab ▸ (queryEquiv state d sh q s a hNa ch).val =
+      (queryEquiv state d sh q s b hNb ch).val := by
+  cases hab
+  rfl
+
 /-- A count of all possible bad exact-size subsets of a fixed full table.
 The error event may have further conditions, but must imply the actual
 `Step.QueryError` for the table fixed before this challenge. -/

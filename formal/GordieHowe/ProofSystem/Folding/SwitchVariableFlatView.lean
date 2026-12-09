@@ -78,6 +78,77 @@ theorem maskFull_message
   simp [maskFull, i.property]
   congr 1
 
+theorem maskFull_plain
+    (f : FullTr (fun _ : PUnit => P state d sh q) T)
+    (i : (P state d sh q).MessageIdx) :
+    ((C state d sh q).parts i
+      (maskFull state d sh q f (.here PUnit.unit) i.1)).nonOracle =
+      ((C state d sh q).parts i (f (.here PUnit.unit) i.1)).nonOracle := by
+  classical
+  rw [maskFull_message state d sh q f i]
+  simp [maskMessage]
+
+theorem maskFull_opened
+    (f : FullTr (fun _ : PUnit => P state d sh q) T)
+    (i : (P state d sh q).MessageIdx)
+    (tree : Fin ((C state d sh q).nTrees i))
+    (leaf : Fin ((C state d sh q).nLeaves i tree))
+    (hp : (⟨.here PUnit.unit, ⟨i, tree, leaf⟩⟩ : CausalPos (t := T)
+      (comp := fun _ => C state d sh q)) ∈ queryPos state d sh q f.challenges) :
+    ((C state d sh q).parts i
+      (maskFull state d sh q f (.here PUnit.unit) i.1)).leaves tree leaf =
+      ((C state d sh q).parts i (f (.here PUnit.unit) i.1)).leaves tree leaf := by
+  classical
+  rw [maskFull_message state d sh q f i]
+  simp [maskMessage, hp]
+
+/-- A column is read directly from the sole authenticated tree assigned to
+its stage. The equality casts merely expose the publicly pinned leaf type
+and leaf count. -/
+def parentColumn
+    (f : FullTr (fun _ : PUnit => P state d sh q) T)
+    (s : Fin d)
+    (j : Fin (sh.nodeN state.O.n ⟨s.val, by omega⟩)) :
+    SwitchSPIOP.Column K :=
+  let i := parentMessage state d sh q s
+  let tree := parentTree state d sh q s
+  let leaf := Fin.cast (parent_leaf_count state d sh q s).symm j
+  (parent_leaf_type state d sh q s).mp
+    (((C state d sh q).parts i (f (.here PUnit.unit) i.1)).leaves tree leaf)
+
+def parentTable
+    (f : FullTr (fun _ : PUnit => P state d sh q) T)
+    (s : Fin d) :
+    Fin 16 → Fin (sh.nodeN state.O.n ⟨s.val, by omega⟩) → K :=
+  fun row j => parentColumn state d sh q f s j row
+
+/-- Every sampled column of the masked verifier table is exactly the
+column of the previously fixed committed table, at arbitrary depth. -/
+theorem parentColumn_mask_on_query
+    (f : FullTr (fun _ : PUnit => P state d sh q) T)
+    (s : Fin d)
+    (j : Fin (sh.nodeN state.O.n ⟨s.val, by omega⟩))
+    (hj : j ∈ (queryVal state d sh q f.challenges s).val) :
+    parentColumn state d sh q (maskFull state d sh q f) s j =
+      parentColumn state d sh q f s j := by
+  unfold parentColumn
+  have hleaf := maskFull_opened state d sh q f
+    (parentMessage state d sh q s) (parentTree state d sh q s)
+    (Fin.cast (parent_leaf_count state d sh q s).symm j)
+    (mem_queryPos state d sh q f.challenges s j hj)
+  exact congrArg (Eq.mp (parent_leaf_type state d sh q s)) hleaf
+
+theorem parentTable_mask_on_query
+    (f : FullTr (fun _ : PUnit => P state d sh q) T)
+    (s : Fin d)
+    (j : Fin (sh.nodeN state.O.n ⟨s.val, by omega⟩))
+    (hj : j ∈ (queryVal state d sh q f.challenges s).val) :
+    (fun row => parentTable state d sh q (maskFull state d sh q f) s row j) =
+      (fun row => parentTable state d sh q f s row j) := by
+  funext row
+  exact congrFun (parentColumn_mask_on_query state d sh q f s j hj) row
+
+
 theorem maskMessage_eq_of_view
     (ch : Chs (fun _ : PUnit => P state d sh q) T)
     (i : (P state d sh q).MessageIdx)
@@ -100,6 +171,29 @@ theorem maskMessage_eq_of_view
         (comp := fun _ => C state d sh q)) ∈ queryPos state d sh q ch
     · simp [maskMessage, hp, hl tree leaf hp]
     · simp [maskMessage, hp]
+
+theorem maskMessage_eq_self_of_no_trees
+    (ch : Chs (fun _ : PUnit => P state d sh q) T)
+    (i : (P state d sh q).MessageIdx)
+    (hn : (C state d sh q).nTrees i = 0)
+    (m : (P state d sh q).Type i.1) :
+    maskMessage state d sh q ch i m = m := by
+  classical
+  apply ((C state d sh q).parts i).injective
+  apply MessageParts.ext
+  · simp [maskMessage]
+  · funext tree leaf
+    exact (Fin.elim0 (Fin.cast hn tree))
+
+theorem maskFull_plain_message
+    (f : FullTr (fun _ : PUnit => P state d sh q) T)
+    (i : (P state d sh q).MessageIdx)
+    (hn : (C state d sh q).nTrees i = 0) :
+    maskFull state d sh q f (.here PUnit.unit) i.1 =
+      f (.here PUnit.unit) i.1 := by
+  rw [maskFull_message state d sh q f i]
+  exact maskMessage_eq_self_of_no_trees state d sh q f.challenges i hn _
+
 
 theorem maskFull_eq_of_views
     {f f' : FullTr (fun _ : PUnit => P state d sh q) T}
