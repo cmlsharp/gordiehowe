@@ -37,15 +37,41 @@ inline std::optional<WalletBytes> read_block_bytes(ReadBuffer &in) {
 }
 
 template <class F, class Outer>
-class IssuedMerkleBlock {
+struct NativeMerklePathProof {
+  static constexpr uint8_t kVersion = 1;
+  const MerklePathCircuit<F>& circuit;
+  const Outer& outer;
+
+  size_t lanes() const { return circuit.lanes; }
+  size_t depth() const { return circuit.depth; }
+  auto digest() const { return outer.digest(); }
+
+  std::optional<WalletBytes> prove(const BasicDigest<SHA256>& context,
+      std::span<const MerkleSubpath<SHA256>> paths, RandomEngine& rng) const {
+    typename Outer::Assignment statement, witness;
+    circuit.set_statement(statement, context, paths);
+    circuit.set_witness(witness, paths);
+    return outer.prepare(statement).prove(witness, rng);
+  }
+
+  bool verify(const BasicDigest<SHA256>& context,
+      std::span<const MerkleSubpath<SHA256>> paths, const WalletBytes& proof) const {
+    typename Outer::Assignment statement;
+    circuit.set_statement(statement, context, paths);
+    return outer.prepare(statement).verify(proof);
+  }
+};
+
+template <class PathProof>
+class IssuedMerklePacket {
   using Digest = BasicDigest<SHA256>;
   using Path = MerkleSubpath<SHA256>;
-  static constexpr std::array<uint8_t, 8> kMagic{'G', 'H', 'I', 'S', 'S', 'U', 'E', 1};
+  static constexpr std::array<uint8_t, 8> kMagic{
+      'G', 'H', 'I', 'S', 'S', 'U', 'E', PathProof::kVersion};
 
  public:
-  IssuedMerkleBlock(const MerklePathCircuit<F> &circuit, const Outer &outer,
-                    size_t inner_domain)
-      : circuit_(circuit), outer_(outer), domain_(inner_domain) {}
+  IssuedMerklePacket(PathProof backend, size_t inner_domain)
+      : backend_(std::move(backend)), domain_(inner_domain) {}
 
   // PIN is the application digest of the wallet VK, network and ordered public
   // statements. prepare(i) reconstructs that exact wallet verifier from them.
@@ -56,7 +82,7 @@ class IssuedMerkleBlock {
     if (!valid_count(wallets.size())) return std::nullopt;
     WalletBytes block(kMagic.begin(), kMagic.end());
     append_block_u32(block, wallets.size());
-    append_block_u32(block, circuit_.depth);
+    append_block_u32(block, backend_.depth());
     std::vector<Path> paths;
     size_t active = 0;
     for (size_t i = 0; i < wallets.size(); ++i) {
@@ -65,10 +91,10 @@ class IssuedMerkleBlock {
           wallet, domain_, MerklePathEncoding::kComplete);
       if (!claim || claim->siblings.size() != claim->sibling_count)
         return std::nullopt;
-      const auto cut = plan_merkle_cut(*claim, circuit_.depth);
+      const auto cut = plan_merkle_cut(*claim, backend_.depth());
       if (!cut) return std::nullopt;
       std::vector<Digest> literal;
-      paths.push_back(split_merkle_path(*claim, *cut, circuit_.depth, literal));
+      paths.push_back(split_merkle_path(*claim, *cut, backend_.depth(), literal));
       active += cut->top != 0;
       const size_t start = claim->path_offset;
       const size_t length = claim->sibling_count * Digest::kLength;
@@ -80,13 +106,11 @@ class IssuedMerkleBlock {
       for (const auto &d : literal)
         block.insert(block.end(), std::begin(d.data), std::end(d.data));
     }
-    typename Outer::Assignment statement, witness;
-    circuit_.set_statement(statement, context(pin, block), paths);
-    circuit_.set_witness(witness, paths);
-    const auto proof = outer_.prepare(statement).prove(witness, rng);
-    append_block_u32(block, proof.size());
-    block.insert(block.end(), proof.begin(), proof.end());
-    if (outer_bytes) *outer_bytes = proof.size();
+    const auto proof = backend_.prove(context(pin, block), paths, rng);
+    if (!proof || proof->size() > UINT32_MAX) return std::nullopt;
+    append_block_u32(block, proof->size());
+    block.insert(block.end(), proof->begin(), proof->end());
+    if (outer_bytes) *outer_bytes = proof->size();
     if (replaced) *replaced = active;
     return block;
   }
@@ -98,7 +122,7 @@ class IssuedMerkleBlock {
     ReadBuffer in(packet);
     if (!in.have(16) || std::memcmp(in.next(8), kMagic.data(), 8) != 0 ||
         u32_of_le(in.next(4)) != count ||
-        u32_of_le(in.next(4)) != circuit_.depth) return false;
+        u32_of_le(in.next(4)) != backend_.depth()) return false;
     std::vector<Path> paths;
     for (size_t i = 0; i < count; ++i) {
       const auto residual = read_block_bytes(in);
@@ -106,29 +130,27 @@ class IssuedMerkleBlock {
       const auto claim = prepare(i).replay_for_merkle_aggregation(
           *residual, domain_, MerklePathEncoding::kOmitted);
       if (!claim) return false;
-      const auto cut = plan_merkle_cut(*claim, circuit_.depth);
+      const auto cut = plan_merkle_cut(*claim, backend_.depth());
       if (!cut) return false;
       const size_t words = cut->path_nodes.size() - cut->hidden_slots.size() +
                            size_t(cut->top != 0);
       if (words > in.remaining() / Digest::kLength) return false;
       std::vector<Digest> literal(words);
       for (auto &d : literal) in.next(Digest::kLength, d.data);
-      auto path = check_merkle_remainder<SHA256>(*claim, *cut, circuit_.depth, literal);
+      auto path = check_merkle_remainder<SHA256>(*claim, *cut, backend_.depth(), literal);
       if (!path) return false;
       paths.push_back(std::move(*path));
     }
     const auto prefix = std::span(packet).first(packet.size() - in.remaining());
     const auto proof = read_block_bytes(in);
     if (!proof || in.remaining()) return false;
-    typename Outer::Assignment statement;
-    circuit_.set_statement(statement, context(pin, prefix), paths);
-    return outer_.prepare(statement).verify(*proof);
+    return backend_.verify(context(pin, prefix), paths, *proof);
   }
 
  private:
   bool valid_count(size_t n) const {
-    return n && n <= UINT32_MAX && n == circuit_.lanes &&
-           circuit_.depth >= 2 && circuit_.depth < std::numeric_limits<size_t>::digits;
+    return n && n <= UINT32_MAX && n == backend_.lanes() &&
+           backend_.depth() >= 2 && backend_.depth() < std::numeric_limits<size_t>::digits;
   }
 
   Digest context(const Digest &pin, std::span<const uint8_t> prefix) const {
@@ -136,7 +158,8 @@ class IssuedMerkleBlock {
     SHA256 h;
     h.Update(reinterpret_cast<const uint8_t *>(label), sizeof(label) - 1);
     h.Update(pin.data, Digest::kLength);
-    h.Update(outer_.digest().data(), outer_.digest().size());
+    const auto vk = backend_.digest();
+    h.Update(vk.data(), vk.size());
     uint8_t index[8];
     u64_to_le(index, domain_);
     h.Update(index, sizeof(index));
@@ -146,9 +169,15 @@ class IssuedMerkleBlock {
     return out;
   }
 
-  const MerklePathCircuit<F> &circuit_;
-  const Outer &outer_;
+  PathProof backend_;
   size_t domain_;
+};
+
+template <class F, class Outer>
+class IssuedMerkleBlock : public IssuedMerklePacket<NativeMerklePathProof<F, Outer>> {
+ public:
+  IssuedMerkleBlock(const MerklePathCircuit<F>& circuit, const Outer& outer, size_t domain)
+      : IssuedMerklePacket<NativeMerklePathProof<F, Outer>>({circuit, outer}, domain) {}
 };
 
 }  // namespace proofs::gordiehowe::folding

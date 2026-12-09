@@ -124,21 +124,40 @@ def hChainRelations : List (Fin 32200 × Fin 32200) :=
 theorem hChainRelations_count : hChainRelations.length = 120 := by
   simp [hChainRelations, hChainPairs_count]
 
+/-- The H bit stage sees 352 row slots, of which exactly 336 touch its
+region. The `TreeRows::stage` challenge budget uses all slots while its
+loop draws only the touching rows. The label is absorbed before this point. -/
+def hStageBefore (packet : Packet 32) (statement : ByteArray)
+    (sys : SystemMeta) : Option (List Byte) := do
+  let ps ← prefixes packet statement sys
+  let main ← ps.getLast?
+  let joined ← joinedSuffix packet main .H
+  pure (main ++ joined ++ bstrWrite hStageLabel)
+
+noncomputable def hStageWeights (packet : Packet 32)
+    (statement : ByteArray) (sys : SystemMeta) :
+    Option (Fin 336 → GF2_128) := do
+  let before ← hStageBefore packet statement sys
+  (Reader.pi fun _ : Fin 336 => CReader.gf2_128.R 229408).sampleOf
+    (fsXof (m := 229408) (SHA256.digest before) packet.seed)
+
+theorem hStageGrant : 229408 = 32 + 206848 + 4 * 16 * 352 := by decide
+
 /-- The root challenge point after both nested branch joins and before
 the physical root measurements. H first routes its sixteen bit-stage
 measurements, as in `TreeRows::verify_rest`. -/
 def rootBefore (packet : Packet 32) (statement : ByteArray)
     (sys : SystemMeta) (side : Domain) : Option (List Byte) := do
-  let ps ← prefixes packet statement sys
-  let main ← ps.getLast?
-  let joined ← joinedSuffix packet main side
   if side = .A then
+    let ps ← prefixes packet statement sys
+    let main ← ps.getLast?
+    let joined ← joinedSuffix packet main .A
     pure (main ++ joined ++ bstrWrite rootLabel)
   else
     let domainBytes ← packet.domains[1]?
     let stageM ← checkedSlice domainBytes 6400 256
     let stageWrite ← arrayWrite 16 stageM
-    let stageLabel := main ++ joined ++ bstrWrite hStageLabel
+    let stageLabel ← hStageBefore packet statement sys
     pure (stageLabel ++ closePoint packet.seed stageLabel ++ stageWrite ++
       bstrWrite rootLabel)
 

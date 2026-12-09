@@ -26,8 +26,8 @@ open scoped Classical
 variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {m b a : ℕ}
   {O : Oracle K} (C : Batch K (Coordinate O.code.k) b) (V : FieldSchedule O C)
 
-noncomputable abbrev state (a : ℕ) := geometry O (fieldSource O C) a
-abbrev FieldAddress := SwitchFlatSchedule.Address (state C a) V.depth V.shapes
+noncomputable abbrev state (a : ℕ) := geometry O V.presentation.source a
+abbrev FieldAddress := SwitchFlatSchedule.Address (state C V a) V.depth V.shapes
 
 noncomputable def columns0 (x : FieldAddress (a := a) C V) (zero : x.1.val = 0) : Fin O.n :=
   ⟨x.2.val,by
@@ -38,7 +38,7 @@ noncomputable def columns0 (x : FieldAddress (a := a) C V) (zero : x.1.val = 0) 
 
 omit [Fintype K] [DecidableEq K] in
 theorem later (x : FieldAddress (a := a) C V) (hz : x.1.val ≠ 0) :
-    (parentMessage (state C a) V.depth V.shapes x.1).1 ≠ 0 := by
+    (parentMessage (state C V a) V.depth V.shapes x.1).1 ≠ 0 := by
   intro he
   have h := congrArg Fin.val he
   simp only [parentMessage,parentRound,hz,ite_false,Fin.val_mk,Fin.val_zero] at h
@@ -47,19 +47,19 @@ theorem later (x : FieldAddress (a := a) C V) (hz : x.1.val ≠ 0) :
 noncomputable def place (x : FieldAddress (a := a) C V) : Fin O.n ⊕ Pos (fieldShapes C V a) :=
   if hz : x.1.val = 0 then .inl (columns0 C V x hz)
   else
-    let s := messageShape (state C a) V.depth V.shapes
-    let p := (SwitchFlatSchedule.pos (state C a) V.depth V.shapes x).pos
+    let s := messageShape (state C V a) V.depth V.shapes
+    let p := (SwitchFlatSchedule.pos (state C V a) V.depth V.shapes x).pos
     let t := AggregationDropPositions.remove s 0 p (later C V x hz)
     .inr (AggregationPositions.right (plain _) (AggregationDropPositions.kept s 0) t)
 
-noncomputable def flatCoins (t : (branchSpec O (fieldSource O C) V.nodes V.shapes (a := a)).Challenges) :
-    Chs (fun _ : PUnit => SwitchFlatSchedule.spec (state C a) V.depth V.shapes) SwitchFlatSchedule.term :=
+noncomputable def flatCoins (t : (branchSpec O V.presentation.source V.nodes V.shapes (a := a)).Challenges) :
+    Chs (fun _ : PUnit => SwitchFlatSchedule.spec (state C V a) V.depth V.shapes) SwitchFlatSchedule.term :=
   fun i => ProtocolSpec.dropChEquiv (s := 0) rfl t.right i.2
 
-noncomputable def set (t : (branchSpec O (fieldSource O C) V.nodes V.shapes (a := a)).Challenges) :=
-  querySet (state C a) V.depth V.shapes (flatCoins C V t)
+noncomputable def set (t : (branchSpec O V.presentation.source V.nodes V.shapes (a := a)).Challenges) :=
+  querySet (state C V a) V.depth V.shapes (flatCoins C V t)
 
-theorem set_size (t : (branchSpec O (fieldSource O C) V.nodes V.shapes (a := a)).Challenges) :
+theorem set_size (t : (branchSpec O V.presentation.source V.nodes V.shapes (a := a)).Challenges) :
     (set C V t).card = ∑ j : Fin V.depth, min 178 (V.shapes.nodeN O.n ⟨j.val,by omega⟩) :=
   querySet_card _ _ _ _
 

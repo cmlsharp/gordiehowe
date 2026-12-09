@@ -99,5 +99,53 @@ TEST_F(QuadraticAggregate, PinsPublicGeometryAndSupportsZeroWords) {
   EXPECT_TRUE(verify_quadratic_aggregate(block, program, *proof));
 }
 
+template <class F>
+void add_two_output_map(const F& f, AggregateFieldProgram<F>& p, std::vector<typename F::Elt>& w) {
+  AggregateLinearSite<F> site;
+  site.rows = {{{0, f.of_scalar_field(3)}, {1, f.one()}},
+               {{0, f.one()}, {1, f.of_scalar_field(7)}}};
+  site.inputs.resize(2);
+  site.outputs.resize(2);
+  for (size_t lane = 0; lane < 2; ++lane) {
+    for (size_t i = 0; i < 2; ++i) {
+      const size_t cell = 517 + 2 * lane + i;
+      w[cell] = f.of_scalar_field(13 + 3 * cell);
+      site.inputs[i].push_back({f.of_scalar_field(i + 1), {{cell, f.one()}}});
+    }
+    for (size_t j = 0; j < 2; ++j) {
+      const size_t cell = 521 + 2 * lane + j;
+      auto value = f.zero();
+      for (const auto& [i, weight] : site.rows[j]) {
+        const auto& form = site.inputs[i][lane];
+        f.add(value, f.mulf(weight, f.addf(form.constant, w[form.terms[0].first])));
+      }
+      const auto offset = f.of_scalar_field(9 + j);
+      w[cell] = f.subf(value, offset);
+      site.outputs[j].push_back({offset, {{cell, f.one()}}});
+    }
+  }
+  p.sites.push_back(std::move(site));
+}
+
+TEST_F(QuadraticAggregate, SharedMatrixOnTwoWalletsInBothFields) {
+  add_two_output_map(a, program.odd, w.odd);
+  add_two_output_map(h, program.binary, w.binary);
+  block.outer_pin = program.pin();
+  const auto proof = prove_quadratic_aggregate(block, program, w);
+  ASSERT_TRUE(proof);
+  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *proof));
+  auto other = w;
+  a.add(other.odd[524], a.one());
+  EXPECT_FALSE(prove_quadratic_aggregate(block, program, other));
+  other = w;
+  h.add(other.binary[519], h.one());
+  EXPECT_FALSE(prove_quadratic_aggregate(block, program, other));
+  std::swap(program.binary.sites[0].rows[0], program.binary.sites[0].rows[1]);
+  block.outer_pin = program.pin();
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof));
+  program.odd.sites[0].rows[0][0].first = 2;
+  EXPECT_FALSE(program.valid(block));
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::folding

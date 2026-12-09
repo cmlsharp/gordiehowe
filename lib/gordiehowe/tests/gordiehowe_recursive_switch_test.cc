@@ -82,6 +82,37 @@ void recursive_case(const F& f) {
 TEST(RecursiveSwitch, OddTwoStageProofAndTampering) { recursive_case(Fp64G4{}); }
 TEST(RecursiveSwitch, BinaryTwoStageProofAndTampering) { recursive_case(GF2_256<>{}); }
 
+TEST(RecursiveSwitch, SharedSiblingsMatchNativeMerkleWire) {
+  const GF2_256<> f;
+  const SwitchDomainSize size{4, 32};
+  SwitchDomain<GF2_256<>> domain(f, size);
+  std::vector<GF2_256<>::Elt> message(16 * size.k);
+  for (size_t j = 0; j < message.size(); ++j) message[j] = f.of_scalar_field(7 * j);
+  SwitchCommitment<GF2_256<>> commitment(f, size, message, domain);
+  BasicMerkleTree<SHA256> reference(size.n);
+  for (size_t j = 0; j < size.n; ++j)
+    reference.set_leaf(j, commitment.leaf(f, commitment.column(j)));
+  ASSERT_TRUE(reference.build_tree() == commitment.root());
+  const std::vector<size_t> positions{0, 1, 2, 17, 30, 31};
+  std::vector<AggregateDigest> siblings;
+  reference.generate_compressed_proof(siblings, positions.data(), positions.size());
+  ByteVector label, wire;
+  AggregateTranscript transcript(label, 64);
+  AggregateIO out(wire, transcript);
+  std::array<GF2_256<>::Elt, 4> point{};
+  std::vector<GF2_256<>::Elt> targets;
+  ASSERT_TRUE(switch_open(f, out, size.n, commitment.root(), &commitment, positions, point, targets));
+  size_t offset = 16 * f.kBytes * positions.size();
+  ASSERT_EQ(wire.size(), offset + 32 * siblings.size());
+  for (const auto& digest : siblings) {
+    EXPECT_TRUE(std::equal(std::begin(digest.data), std::end(digest.data), wire.begin() + offset));
+    offset += 32;
+  }
+  EXPECT_FALSE(switch_open(f, out, size.n, commitment.root(), &commitment, {}, point, targets));
+  EXPECT_FALSE(switch_open(f, out, size.n, commitment.root(), &commitment, {2, 2}, point, targets));
+  EXPECT_FALSE(switch_open(f, out, size.n, commitment.root(), &commitment, {7, 4}, point, targets));
+}
+
 TEST(RecursiveSwitch, SparseChoiceMatchesNativeShuffle) {
   AggregateDigest key{};
   AggregatePoint sparse(key, 10000), dense(key, 10000);
@@ -115,6 +146,34 @@ TEST(RecursiveSwitch, ExhaustedDrawAndPublicHeader) {
     return 0;
   });
   EXPECT_FALSE(tr.valid());
+}
+
+TEST(RecursiveSwitch, MatchesLeanHeaderAndConsecutiveChallenges) {
+  AggregationBlock block{2, {}, {}, 32, {{0xaa}, {0xbb}}, {}, {}};
+  AggregateTranscript transcript(*block.label(), 64);
+  AggregateDigest a{}, h{};
+  for (size_t j = 0; j < 32; ++j) {
+    a.data[j] = j;
+    h.data[j] = 31 - j;
+  }
+  ByteVector wire;
+  AggregateIO io(wire, transcript);
+  ASSERT_TRUE(io.root(a));
+  ASSERT_TRUE(io.root(h));
+  auto draw_hex = [&] {
+    auto raw = transcript.draw([](AggregatePoint& p) {
+      std::array<uint8_t, 32> bytes;
+      p.bytes(bytes.data(), bytes.size());
+      return bytes;
+    });
+    std::array<char, 65> hex{};
+    hex_to_str(hex.data(), raw.data(), raw.size());
+    return std::string(hex.data());
+  };
+  EXPECT_EQ(draw_hex(), "c99da328c66ebbc941a47d03f96b3711c085cb9b3dcbc8b1542cff4acbc14b31");
+  std::array<uint8_t, 2> response{0xde, 0xad};
+  ASSERT_TRUE(io.string(response));
+  EXPECT_EQ(draw_hex(), "008d601c80d1453c19d1ae93a95f210ce5afb02b69a17415fdc9e4861f448f4d");
 }
 
 }  // namespace

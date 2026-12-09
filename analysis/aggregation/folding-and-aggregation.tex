@@ -29,11 +29,14 @@ wire estimate of 2.60 MiB for 30.96 MiB of input proofs, a factor of
 11.93. Sharing Merkle siblings within a stage lowers the expected size
 to 2.01 MiB, a factor of 15.37. Pricing each hash as an explicit Boolean
 circuit gives 3.08 MiB with separate paths and 2.43 MiB with shared paths,
-with substantially more encoding work. Proving time for
-this compact construction remains open. The measured four-hash-per-wallet prototype
-expands the input by 0.50\%. Lean verifies classical random-oracle
-knowledge of the outer protocol for a fixed public instance. Its signed
-payment application requires a circuit realizing the wallet verifier. We
+with substantially more encoding work. We implemented the two-field prover and
+verifier. Applied to two Merkle edges in each of eight issued wallets, the
+prover took 8.48 seconds on one M2 Pro core and produced a 728,992-byte
+outer proof. The complete packet grew because it retained the remaining
+wallet bytes. End-to-end proving time for the projected compression remains
+open. Lean verifies completeness and gives distinct classical and quantum
+random-oracle knowledge bounds for the fixed 32-byte outer protocol. Its signed payment
+application requires a circuit realizing the wallet verifier. We
 give separate results for fresh-witness
 folding, issued-proof aggregation and classical and quantum random-oracle
 parameters.
@@ -58,8 +61,9 @@ intra-block uniqueness and state updates. A proof that takes over these
 checks needs the corresponding state roots and transition relation.
 
 Our signed-wallet benchmark moves authorization inside each wallet. Its
-public input is $(v_i,d_i)$ and its secret inputs include a payload $p_i$
-and a signature on the 32-byte identifier $d_i$. The wallet computes
+public input is the 1,312-byte ML-DSA-44 verification key $v_i$ and a
+32-byte identifier $d_i$. Its secret inputs include an 8,279-byte payload
+$p_i$ and a signature on $d_i$. The wallet computes
 $d_i=\mathrm{SHA256}(v_i\mathbin\Vert p_i)$ and verifies the signature on
 that identifier. The preimage takes 150 SHA-256 compression calls. The
 block producer's entire witness in this variant is the ordered tuple
@@ -76,6 +80,14 @@ particular mempool, the public block must also bind their digests. The
 displayed relation permits any accepted packet for each statement.
 The benchmark isolates payment hashing and authorization. A full
 shielded update includes additional private paths and balance constraints.
+
+For the long-preimage payment, replacing SHA-256 by SHA3-256 reduced
+the median wallet size from 126,860 to 121,964 bytes and proving time
+from 74.9 to 67.2 ms on one core. Two ordinary Merkle paths also favored
+SHA3-256 (122,348 bytes versus 127,390 for chained SHA-256). A tree
+specified to use a single raw SHA-256 compression per node instead gave
+116,060 bytes. Changing the node function changes the payment relation.
+All aggregate estimates below keep the original SHA-256 wallet.
 
 \section{Which GordieHowe version does the payment paper use?}
 Section 8 of the payment paper cites the public draft~\cite{gh} and prices
@@ -464,6 +476,36 @@ Pro core, proved in 15.06 seconds and verified in 13.38 seconds per block.
 Its independently issued inputs totaled 32,419,360 bytes. Variable Merkle
 paths account for the different denominator in Table~\ref{tab:wire}.
 
+\paragraph{Timing the two-field construction on issued wallets.}
+We also ran the new two-field prover itself on two consecutive Merkle
+edges per wallet. Each edge checks the two SHA-256 compressions for the
+tagged 65-byte input. The odd and binary fields commit to the same private
+sibling digests, and the binary circuit derives each parent from the
+ordered children. The native verifier checks the rest of the packet
+against the original wallet commitments. Table~\ref{tab:path} includes
+those checks and public circuit construction in the producer and verifier
+times. Wallet issuance is timed separately. The complete compressed-block
+estimate delegates thousands of additional compression and permutation
+calls per wallet.
+
+\begin{table}[ht]
+\centering
+\caption{Issued signed V2 wallets with two Merkle edges delegated per
+wallet. Bytes are exact. Times are medians of three runs on one Apple
+M2 Pro thread, with the wallet benchmark seed fixed to 41.}
+\label{tab:path}
+\begin{tabular}{rrrrrr}
+\toprule
+Wallets & Input (B) & Outer proof (B) & Packet (B) & Prove (s) & Verify (s)\\
+\midrule
+1 &126,828&494,752&621,572&0.937&0.171\\
+2 &252,504&546,944&799,412&1.968&0.336\\
+4 &506,480&635,520&1,141,908&4.109&0.670\\
+8 &1,013,120&728,992&1,741,908&8.479&1.308\\
+\bottomrule
+\end{tabular}
+\end{table}
+
 One signed wallet costs 9,414 native SHA-256 compressions in this fixture,
 including 2,204 for Merkle verification. The two GKR transcripts append
 273,137 and 67,996 public zero bytes before their first challenge. With
@@ -505,15 +547,27 @@ proof for which extraction from the joint query log fails is at most
 Lean derives $v$ from the round count, the actual two-field query list
 and the maximum Merkle tree size. Thus a concrete security claim must
 state the adversary's query budget as well as the interactive error.
-The
-QROM also permits coherent superposition queries. The measured V2 wide
+The QROM also permits coherent superposition queries. For the very same
+32-byte aggregate, \texttt{AggregationQROM.knowledge} gives online
+extraction against quantum adversaries making $q$ oracle queries and
+receiving no proof-oracle queries. Write $Y$ for the finite response
+space of the hash and challenge stream together. The compiler's bound is
+\[
+  2\sqrt{v/|Y|}+6t^2\left(\kappa+
+        \frac{(\max\{2,D\}+1)t}{2^{256}}\right).
+\]
+For example, at $t=2^{32}$ and a hypothetical $\kappa=2^{-128}$,
+the round-error contribution is $2^{-96}$ classically and
+$6\cdot 2^{-64}$ quantumly. This illustrates why the same proof size
+at a fixed interactive error supports different concrete claims.
+The measured V2 wide
 wallet is 260.45 KiB. The previous wide aggregate wire scenario gave
 6.32 MiB and 66.88 modeled core-seconds per payment. At the earlier
 251-bit round target a 256-bit challenge field again permits only 32
 exceptional first-coordinate values. Lemma~\ref{lem:lower} also applies
-to that profile. A QROM claim needs the actual outer IOP, its query layout
-and its round errors instantiated in a quantum extraction theorem. The
-existing spBCS theorem for GH supplies the compiler framework~\cite{repo}.
+to that profile. The larger-field variant below requires its own field
+arithmetic, codecs, sampler and round-error instantiation in the quantum
+theorem. Both bounds use the spBCS compiler for GH~\cite{repo}.
 
 Table~\ref{tab:profiles} prices the four wallet profiles on the same signed
 relation. For the wide scenarios we double the outer element width to 64
@@ -563,6 +617,15 @@ python3 switch_parameters.py
 python3 switch_parameters.py --profile v2q
 python3 switch_parameters.py --profile v2 --hash-layout bit-dag
 \end{verbatim}
+The file \path{quadratic-issued-paths.csv} records all twelve runs in
+Table~\ref{tab:path}. From the repository root, reproduce the largest
+case with
+\begin{verbatim}
+cmake --build build --target aggregation_issued_bench
+GH_THREADS=single GH_ROUND_TARGET=246 \
+  build/bench/aggregation_issued_bench bench --profile v2 \
+  --quadratic --lanes 8 --depth 2 --seed 41 --reps 3
+\end{verbatim}
 \paragraph{What Lean verifies.}
 The modules are under \texttt{formal/GordieHowe/ProofSystem/Folding}.
 The field-size lower bound is in \texttt{SwitchRadius}.
@@ -573,15 +636,28 @@ choose after that challenge. At each switch, the four scalar draws charge
 respectively $8n,4n,2n,n$ field values at which agreement can first increase.
 The verifier then opens the prescribed columns of the same committed trees.
 Each column encodes sixteen field elements in 512 bytes. A Fisher--Yates
-reader samples an exact-size subset at every stage. These facts instantiate
-the classical compiler in \texttt{AggregationSecurity.knowledge}.
-The result applies to a fixed public instance and bounds the probability
-of acceptance without extraction from the random-oracle log.
+reader samples an exact-size subset at every stage. The compiler uses
+compressed Merkle multiproofs in the descending-parent order of the native
+tree. In \texttt{AggregationVerified.knowledge}, extraction from the
+classical random-oracle log returns both complete field assignments. They
+satisfy the original local equations, all the linear operations in every
+lane, and agree on every packet bit. The companion theorem
+\texttt{compiled\_complete} constructs an online honest prover for both
+branches. It proves perfect acceptance on ideal challenges at every positive
+recursion depth and charges the byte sampler and transcript-key collisions
+when compiling the proof. Two successive challenge writes are checked
+against the executable Lean SHA-256 and cSHAKE256 byte specification.
+The native corner presentation places the public one at slot zero and
+cell $(q,j)$ at $1+16q+j$. Its Lean construction accounts for the
+explicit zero-pad equation and the Boolean equation at every packet
+location. The odd evaluation grid uses the stored Goldilocks root of
+unity and the binary grid enumerates polynomial-basis bit patterns.
 
-For a signed V2 block, \texttt{V2IssuedROM.knowledge} concludes that the
-extractor recovers the ordered bytes of an accepted wallet proof for
-every public payment statement, given quadratic circuits realizing the
-wallet verifier and its pre-opening reductions. Public digests or
+For a signed V2 block, the extracted witness gives the ordered bytes of an
+accepted wallet proof for every public payment statement. This requires
+quadratic circuits realizing the wallet verifier and its pre-opening
+reductions. The modules \texttt{V2IssuedROM} and \texttt{V2IssuedQROM}
+state the respective theorems. Public digests or
 lengths, when supplied, further restrict the recovered packets. The
 byte reader checks lengths, canonical encodings and the final padding.
 The two wallet opening verifiers share a transcript and check the final

@@ -30,6 +30,14 @@ struct AggregateAffine {
   std::vector<std::pair<size_t, typename F::Elt>> terms;
 };
 
+// rows[j] contains the nonzero (input, coefficient) pairs of output j.
+// A form in inputs[i] or outputs[j] is indexed by the public wallet lane.
+template <class F>
+struct AggregateLinearSite {
+  std::vector<std::vector<std::pair<size_t, typename F::Elt>>> rows;
+  std::vector<std::vector<AggregateAffine<F>>> inputs, outputs;
+};
+
 template <class F>
 struct AggregateFieldProgram {
   SwitchSchedule schedule;
@@ -39,6 +47,13 @@ struct AggregateFieldProgram {
   size_t zero_pad;
   // One public map residual per output, with one affine form per lane.
   std::vector<std::vector<AggregateAffine<F>>> maps;
+  std::vector<AggregateLinearSite<F>> sites;
+
+  size_t map_outputs() const {
+    size_t total = maps.size();
+    for (const auto& site : sites) total += site.outputs.size();
+    return total;
+  }
 
   size_t cells() const { return 16 * schedule.front().k; }
   bool valid(size_t words, size_t lanes, const F& f) const {
@@ -57,10 +72,22 @@ struct AggregateFieldProgram {
     for (const auto& t : corners)
       if (t.equation >= equations || t.left > cells() || t.right > cells() ||
           t.coefficient == f.zero()) return false;
-    for (const auto& map : maps) {
-      if (map.size() != lanes) return false;
-      for (const auto& form : map)
-        for (const auto& [j,_] : form.terms) if (j >= cells()) return false;
+    auto valid_forms = [&](const auto& coordinates) {
+      for (const auto& coordinate : coordinates) {
+        if (coordinate.size() != lanes) return false;
+        for (const auto& form : coordinate)
+          for (const auto& [cell, weight] : form.terms)
+            if (cell >= cells()) return false;
+      }
+      return true;
+    };
+    if (!valid_forms(maps)) return false;
+    for (const auto& site : sites) {
+      if (site.rows.size() != site.outputs.size() ||
+          !valid_forms(site.inputs) || !valid_forms(site.outputs)) return false;
+      for (const auto& row : site.rows)
+        for (const auto& [index, weight] : row)
+          if (index >= site.inputs.size() || weight == f.zero()) return false;
     }
     return true;
   }

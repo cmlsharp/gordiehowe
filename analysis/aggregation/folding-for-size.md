@@ -93,6 +93,45 @@ query schedule. The 16-bit binary encoder supports these example first-stage
 domains (`16,384` and `8,192`), while the large outer-aggregation model often
 requires larger domains and a new encoder.
 
+### Signed wallet transcript hash cost
+
+The signed V2 GKR event lists have public write lengths even though their
+field bytes are private. A successful native branch replay has exactly the
+challenge-prefix lengths computed from those event lists. Its first GKR hash
+input contains the inherited private fork prefix, a zero field, and a typed
+public zero byte string. The A and H zero strings are respectively 273,137
+and 67,996 bytes. With the signed fixture's main fork prefix, the first GKR
+hash inputs are 298,750 and 93,603 bytes, so a 64 KiB transcript capacity
+does not cover either branch. Of their complete SHA input blocks, 4,266 and
+1,061 lie wholly inside the zero strings. Their incoming SHA states still
+depend on private transcript bytes. [Checked native length and content
+schedule](../../formal/GordieHowe/ProofSystem/Folding/V2WalletWireLengthSchedule.lean)
+
+The checked event ledger charges a growing prefix's complete blocks once,
+then one or two FIPS close blocks at each challenge, plus the final branch
+digest close. It gives A batch 39 blocks, A GKR 4,736, H batch 67, and H GKR
+1,481. The signed main prefix through the fork contributes 398 complete
+blocks and three earlier close blocks; the A/H root challenge points add 4/16
+blocks. These modeled transcript segments total **6,744 SHA compressions**.
+The native verifier measurement is 7,210 non-Merkle compressions, leaving
+466 from other native roles still to reconcile in a complete packet circuit.
+The measurement's 2,204 Merkle compressions are separate, so none of these
+6,744 are added to its 9,414 total. [Sequential block equations](../../formal/GordieHowe/ProofSystem/Folding/V2SHA256BlockBudget.lean)
+
+A reproducible structural counter for the actual Lean Boolean gate
+constructors finds 144,212 reachable gate equations in one SHA compressor
+and 232,002 in one Keccak-f[1600] permutation. The finite circuit allocates
+one further `Option` sentinel per separately indexed copy, giving 144,213 and
+232,003 cells. Thus the 9,414 measured SHA calls alone would allocate about
+1.358 billion cells in this literal bit-gate layout, before tape routing,
+padding, branch selection, or cSHAKE absorb links. The earlier packed binary
+field estimate uses a different compiler representation and cannot be
+substituted for this count. A connected block-indexed Lean system constrains
+each compressor's 256 start bits to SHA IV or the previous compressor's
+output, with exactly `B × (E + 256)` equations for `B` emitted blocks and
+`E` local SHA gate equations. [Structural counter](hash_dag_costs.py) ·
+[checked state links](../../formal/GordieHowe/ProofSystem/Folding/V2SHA256BlockBudget.lean)
+
 ## Security and deployment scope
 
 ### Issued V2 verifier front end

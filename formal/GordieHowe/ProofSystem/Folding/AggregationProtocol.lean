@@ -26,8 +26,9 @@ open scoped Classical
 variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {b m : ℕ}
 
 structure FieldSchedule (O : Oracle K) (C : Batch K (Coordinate O.code.k) b) where
+  presentation : Presentation C := canonical O C
   nodes : Sumcheck.Nodes K
-  pad : (fieldSource O C).PadIdx → Coordinate O.code.k
+  pad : presentation.source.PadIdx → Coordinate O.code.k
   depth : ℕ
   positive : 0 < depth
   shapes : ShapeChain K O.code.k depth
@@ -47,10 +48,10 @@ def rebase (roots : Roots A H) : Pair (withColumns A roots.1) (withColumns H roo
 
 variable (L : FieldSchedule A (Odd P)) (R : FieldSchedule H (Binary P))
 
-noncomputable def oddSpec := branchSpec A (fieldSource A (Odd P)) L.nodes L.shapes
+noncomputable def oddSpec := branchSpec A L.presentation.source L.nodes L.shapes
   (a := Fintype.card (ProjectedRootClaims.Index (Odd P)) + 256)
 
-noncomputable def binarySpec := branchSpec H (fieldSource H (Binary P)) R.nodes R.shapes
+noncomputable def binarySpec := branchSpec H R.presentation.source R.nodes R.shapes
   (a := Fintype.card (ProjectedRootClaims.Index (Binary P)) + 1)
 
 noncomputable def spec :=
@@ -67,21 +68,21 @@ noncomputable def counts : Counts m := oneValue tr.left.right.right
 noncomputable def check : Bool :=
   checkFieldA && checkFieldH
 where
-  checkFieldA := AggregationFieldProtocol.check A _ L.nodes (inputs A) L.pad
+  checkFieldA := AggregationFieldProtocol.check A L.presentation.source L.nodes L.presentation.inputs L.pad
     (ProjectedRootClaims.combined (Odd P) (draw P L R tr).2.1
       (WalletBitClaims.odd (draw P L R tr).1 (counts P L R tr) P.aLoc))
     L.shapes L.positive (roots P L R tr).1 tr.right.left
-  checkFieldH := AggregationFieldProtocol.check H _ R.nodes (inputs H) R.pad
+  checkFieldH := AggregationFieldProtocol.check H R.presentation.source R.nodes R.presentation.inputs R.pad
     (ProjectedRootClaims.combined (Binary P) (draw P L R tr).2.2
       (WalletBitClaims.binary (draw P L R tr).1 (counts P L R tr) P.hLoc))
     R.shapes R.positive (roots P L R tr).2 tr.right.right
 
 noncomputable def fieldError {O : Oracle K} (C : Batch K (Coordinate O.code.k) b)
     (V : FieldSchedule O C) {n : ℕ} (r : Fin b → K) (openings : Fin n → SwitchLink.Claim K O.code.k 16)
-    (root : Fin O.n → Fin 16 → K) (t : BranchTape O (fieldSource O C) V.nodes V.shapes
+    (root : Fin O.n → Fin 16 → K) (t : BranchTape O V.presentation.source V.nodes V.shapes
       (a := Fintype.card (ProjectedRootClaims.Index C) + n)) : Prop :=
-  gkrBad O _ V.nodes (inputs O) V.pad V.shapes root t ∨
-    bad O _ V.nodes (inputs O) V.pad (ProjectedRootClaims.combined C r openings) V.shapes V.positive root t
+  gkrBad O V.presentation.source V.nodes V.presentation.inputs V.pad V.shapes root t ∨
+    bad O V.presentation.source V.nodes V.presentation.inputs V.pad (ProjectedRootClaims.combined C r openings) V.shapes V.positive root t
 
 noncomputable def oddError : Prop := fieldError (Odd P) L (draw P L R tr).2.1
   (WalletBitClaims.odd (draw P L R tr).1 (counts P L R tr) P.aLoc) (roots P L R tr).1 tr.right.left
@@ -98,8 +99,8 @@ theorem failure_event (ok : check P L R tr = true)
       ∃ s, (rebase P (roots P L R tr)).Good (draw P L R tr) s) ∨
       oddError P L R tr ∨ binaryError P L R tr := by
   obtain ⟨ca,ch⟩ := Bool.and_eq_true_iff.mp ok
-  rcases projected_or_error A L.nodes _ L.shapes _ (Odd P) _ L.pad L.positive _ ca with ha | ea
-  · rcases projected_or_error H R.nodes _ R.shapes _ (Binary P) _ R.pad R.positive _ ch with hh | eh
+  rcases projected_or_error A L.nodes _ L.shapes _ (Odd P) L.presentation _ L.pad L.positive _ ca with ha | ea
+  · rcases projected_or_error H R.nodes _ R.shapes _ (Binary P) R.presentation _ R.pad R.positive _ ch with hh | eh
     · exact Or.inl ⟨failed,_,ha,hh⟩
     · exact Or.inr (Or.inr eh)
   · exact Or.inr (Or.inl ea)

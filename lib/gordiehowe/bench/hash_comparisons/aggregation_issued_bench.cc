@@ -4,6 +4,7 @@
 
 #include "bench/cli.h"
 #include "gordiehowe/bench/hash_comparisons/signed_payment.h"
+#include "gordiehowe/folding/aggregate_merkle_path.h"
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/instances.h"
 
@@ -69,71 +70,80 @@ int measure_issued(const bench::Flags &flags) {
   for (size_t i = 0; i < b; ++i)
     if (!prepare(i).verify(issued[i])) return 1;
   const double literal_ms = ms(start);
+  auto run = [&](const auto& aggregate, double compile_ms) {
+    for (size_t rep = 1; rep <= flags.num("reps"); ++rep) {
+      size_t outer_bytes = 0, used = 0;
+      const auto proving = Clock::now();
+      auto packet = aggregate.prove(pin, issued, prepare, rng, &outer_bytes, &used);
+      if (!packet) return 1;
+      const double produce_ms = ms(proving);
+      const auto verifying = Clock::now();
+      const bool ok = aggregate.verify(pin, statements.size(), *packet, prepare);
+      const double verify_ms = ms(verifying);
+      std::printf("ISSUED_BLOCK outer=%s lanes=%zu depth=%zu rep=%zu wallets_bytes=%zu "
+                  "packet_bytes=%zu outer_bytes=%zu paths=%zu literal_verify_ms=%.3f "
+                  "compile_ms=%.3f produce_ms=%.3f verify_ms=%.3f accepted=%u\n",
+                  flags.on("quadratic") ? "quadratic" : "native", b, d, rep,
+                  input_bytes, packet->size(), outer_bytes, used,
+                  literal_ms, compile_ms, produce_ms, verify_ms, unsigned(ok));
+      std::fflush(stdout);
+      if (!ok) return 1;
+      if (rep != 1 || !flags.on("check-binding")) continue;
+      auto rejected = [&] { return !aggregate.verify(pin, b, *packet, prepare); };
+      auto foreign = pin;
+      foreign.data[0] ^= 1;
+      if (aggregate.verify(foreign, b, *packet, prepare) ||
+          aggregate.verify(pin, b + 1, *packet, prepare)) return 1;
+      if (b > 1) {
+        std::swap(statements.front(), statements.back());
+        if (!rejected()) return 1;
+        std::swap(statements.front(), statements.back());
+      }
+      // The residual must fail ordinary wallet verification. Its parsed count
+      // and replacement root are independently checked by the block verifier.
+      const size_t first_length = u32_of_le(packet->data() + 16);
+      const Bytes residual(packet->begin() + 20, packet->begin() + 20 + first_length);
+      const auto first = prepare(0);
+      if (first.verify(residual)) return 1;
+      const auto claim = first.replay_for_merkle_aggregation(
+          residual, 1, MerklePathEncoding::kOmitted);
+      if (!claim || claim->path_offset < 4) return 1;
+      const auto cut = folding::plan_merkle_cut(*claim, d);
+      if (!cut) return 1;
+      std::vector<size_t> corrupt{16, 20 + first_length - 1, 20 + first_length,
+                                  20 + claim->path_offset - 4, packet->size() - 1};
+      if (cut->top)
+        corrupt.push_back(20 + first_length + (claim->sibling_count - d) * Digest::kLength);
+      for (size_t at : corrupt) {
+        (*packet)[at] ^= 1;
+        if (!rejected()) return 1;
+        (*packet)[at] ^= 1;
+      }
+      packet->push_back(0);
+      if (!rejected()) return 1;
+      packet->resize(packet->size() - 2);
+      if (!rejected()) return 1;
+      issued.front().back() ^= 1;
+      if (aggregate.prove(pin, issued, prepare, rng)) return 1;
+      issued.front().back() ^= 1;
+      std::puts("ISSUED_BINDING passed");
+    }
+    return 0;
+  };
+  if (flags.on("quadratic")) {
+    if (b > UINT32_MAX / 256 / d)
+      throw bench::UsageError("the quadratic sibling tape must fit the u32 count format");
+    const folding::IssuedMerklePacket aggregate(folding::QuadraticMerklePathProof{b, d}, 1);
+    return run(aggregate, 0);  // Public-circuit generation is charged to each prover and verifier.
+  }
   const auto compiling = Clock::now();
   HashEnv<P> env;
   System system("issued-block-merkle-paths");
   auto &domain = system.domain(domain_profile<P>(env.hf, env.rsh), "H");
   folding::MerklePathCircuit<F> relation(domain, b, d);
   auto outer = compile(system, mac_profile<P>("issued-block-merkle-paths"));
-  const double compile_ms = ms(compiling);
   folding::IssuedMerkleBlock<F, System::Compiled> aggregate(relation, *outer, 1);
-  for (size_t rep = 1; rep <= flags.num("reps"); ++rep) {
-    size_t outer_bytes = 0, used = 0;
-    const auto proving = Clock::now();
-    auto packet = aggregate.prove(pin, issued, prepare, rng, &outer_bytes, &used);
-    if (!packet) return 1;
-    const double produce_ms = ms(proving);
-    const auto verifying = Clock::now();
-    const bool ok = aggregate.verify(pin, statements.size(), *packet, prepare);
-    const double verify_ms = ms(verifying);
-    std::printf("ISSUED_BLOCK lanes=%zu depth=%zu rep=%zu wallets_bytes=%zu "
-                "packet_bytes=%zu outer_bytes=%zu paths=%zu literal_verify_ms=%.3f "
-                "compile_ms=%.3f produce_ms=%.3f verify_ms=%.3f accepted=%u\n",
-                b, d, rep, input_bytes, packet->size(), outer_bytes, used,
-                literal_ms, compile_ms, produce_ms, verify_ms, unsigned(ok));
-    std::fflush(stdout);
-    if (!ok) return 1;
-    if (rep != 1 || !flags.on("check-binding")) continue;
-    auto rejected = [&] { return !aggregate.verify(pin, b, *packet, prepare); };
-    auto foreign = pin;
-    foreign.data[0] ^= 1;
-    if (aggregate.verify(foreign, b, *packet, prepare) ||
-        aggregate.verify(pin, b + 1, *packet, prepare)) return 1;
-    if (b > 1) {
-      std::swap(statements.front(), statements.back());
-      if (!rejected()) return 1;
-      std::swap(statements.front(), statements.back());
-    }
-    // The residual must fail ordinary wallet verification. Its parsed count
-    // and replacement root are independently checked by the block verifier.
-    const size_t first_length = u32_of_le(packet->data() + 16);
-    const Bytes residual(packet->begin() + 20, packet->begin() + 20 + first_length);
-    const auto first = prepare(0);
-    if (first.verify(residual)) return 1;
-    const auto claim = first.replay_for_merkle_aggregation(
-        residual, 1, MerklePathEncoding::kOmitted);
-    if (!claim || claim->path_offset < 4) return 1;
-    const auto cut = folding::plan_merkle_cut(*claim, d);
-    if (!cut) return 1;
-    std::vector<size_t> corrupt{16, 20 + first_length - 1, 20 + first_length,
-                                20 + claim->path_offset - 4, packet->size() - 1};
-    if (cut->top)
-      corrupt.push_back(20 + first_length + (claim->sibling_count - d) * Digest::kLength);
-    for (size_t at : corrupt) {
-      (*packet)[at] ^= 1;
-      if (!rejected()) return 1;
-      (*packet)[at] ^= 1;
-    }
-    packet->push_back(0);
-    if (!rejected()) return 1;
-    packet->resize(packet->size() - 2);
-    if (!rejected()) return 1;
-    issued.front().back() ^= 1;
-    if (aggregate.prove(pin, issued, prepare, rng)) return 1;
-    issued.front().back() ^= 1;
-    std::puts("ISSUED_BINDING passed");
-  }
-  return 0;
+  return run(aggregate, ms(compiling));
 }
 }  // namespace
 }  // namespace proofs::gordiehowe::examples::signed_payment_bench
@@ -145,6 +155,7 @@ int main(int argc, char **argv) {
      [](bench::Flags &f) {
        bench::add_common_flags(f);
        f.flag("lanes", "4", "number of wallets").flag("depth", "4", "selected path length")
-           .flag("reps", "1", "aggregate repetitions").toggle("check-binding", "run rejection cases");
+           .flag("reps", "1", "aggregate repetitions").toggle("check-binding", "run rejection cases")
+           .toggle("quadratic", "prove the selected SHA-256 paths with the two-field aggregate");
      }, gordiehowe::examples::signed_payment_bench::measure_issued}});
 }

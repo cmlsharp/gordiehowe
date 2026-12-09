@@ -176,6 +176,31 @@ def firstGkrInput (quadraticBytes : ℕ) (prior : List Byte) : List Byte :=
   prior ++ [tagFieldElem] ++ List.replicate 16 0 ++
     bstrWrite (List.replicate quadraticBytes 0)
 
+theorem firstGkrInput_length (quadraticBytes : ℕ) (prior : List Byte) :
+    (firstGkrInput quadraticBytes prior).length =
+      prior.length + 26 + quadraticBytes := by
+  simp [firstGkrInput, bstrWrite_length]
+  omega
+
+/-- The fixed annotation payload starts 26 bytes after the inherited fork
+prefix: 17 bytes for the zero field and 9 for the typed byte-string header. -/
+theorem firstGkrInput_zero_run (quadraticBytes : ℕ) (prior : List Byte)
+    (j : Fin quadraticBytes) :
+    (firstGkrInput quadraticBytes prior).getD (prior.length + 26 + j.val) 0 = 0 := by
+  have hsplit : firstGkrInput quadraticBytes prior =
+      (prior ++ [tagFieldElem] ++ List.replicate 16 0 ++
+        [tagBstr] ++ le64 quadraticBytes) ++
+        List.replicate quadraticBytes 0 := by
+    simp [firstGkrInput, bstrWrite, List.append_assoc]
+  have hprefix :
+      (prior ++ [tagFieldElem] ++ List.replicate 16 0 ++
+        [tagBstr] ++ le64 quadraticBytes).length = prior.length + 26 := by
+    simp
+  rw [hsplit, List.getD_append_right]
+  · simp [j.isLt]
+  · rw [hprefix]
+    omega
+
 theorem first_close_point (seed : Fin 32 → Byte)
     (tail : List V2WalletWireBranches.Event)
     (prior bytes endTr rest : List Byte) (points : List (List Byte))

@@ -35,8 +35,8 @@ abbrev number (C : Batch K (Coordinate O.code.k) b) (n : ℕ) :=
   Fintype.card (ProjectedRootClaims.Index C) + n
 
 structure Bounds (n : ℕ) where
-  error : (BaseSpec O (fieldSource O C) (number C n) V.shapes).ChallengeIdx → ℝ≥0
-  counts : LocalCounts O (fieldSource O C) V.nodes (inputs O) V.pad V.shapes error
+  error : (BaseSpec O V.presentation.source (number C n) V.shapes).ChallengeIdx → ℝ≥0
+  counts : LocalCounts O V.presentation.source V.nodes V.presentation.inputs V.pad V.shapes error
 
 noncomputable def context (r : Fin b → K) (opening : Fin n → SwitchLink.Claim K O.code.k 16)
     (root : Fin O.n → Fin 16 → K) : Context O (number C n) :=
@@ -44,21 +44,20 @@ noncomputable def context (r : Fin b → K) (opening : Fin n → SwitchLink.Clai
 
 omit [Fintype K] [DecidableEq K] in
 theorem source_satisfied (M : SwitchLink.Message K O.code.k 16) :
-    (fieldSource O C).Satisfied ((inputs O).input () (assignment M)) ↔ C.localEquations.Holds (assignment M) := by
-  rw [inputs,QuadraticSwitch.input_eq,fieldSource,QuadraticLayer.satisfied_iff]
-  simp only [AffineForm.eval_var]
+    V.presentation.source.Satisfied (V.presentation.inputs.input () (assignment M)) ↔ C.localEquations.Holds (assignment M) :=
+  V.presentation.correct _
 
 omit [Fintype K] in
 theorem good_iff (r : Fin b → K) (opening : Fin n → SwitchLink.Claim K O.code.k 16)
     (root : Fin O.n → Fin 16 → K) :
-    good O (fieldSource O C) (inputs O) (context C r opening root) ↔
+    good O V.presentation.source V.presentation.inputs (context C r opening root) ↔
       branchGood (withColumns O root) (C.system r) opening := by
   constructor
   · rintro ⟨M,hd,hs,hc⟩
-    exact ⟨M,hd,(ProjectedRootClaims.checked_iff C r opening M).mp ⟨(source_satisfied C M).mp hs,hc⟩⟩
+    exact ⟨M,hd,(ProjectedRootClaims.checked_iff C r opening M).mp ⟨(source_satisfied C V M).mp hs,hc⟩⟩
   · rintro ⟨M,hd,hs,hc⟩
     obtain ⟨hl,he⟩ := (ProjectedRootClaims.checked_iff C r opening M).mpr ⟨hs,hc⟩
-    exact ⟨M,hd,(source_satisfied C M).mpr hl,he⟩
+    exact ⟨M,hd,(source_satisfied C V M).mpr hl,he⟩
 
 variable {A : Oracle GoldilocksExt4} {H : Oracle GF2_256} (P : Pair A H b m)
   (L : FieldSchedule A (Odd P)) (R : FieldSchedule H (Binary P))
@@ -114,19 +113,19 @@ noncomputable def binaryCtx (x : After A H b m) :=
     (AggregationHeaderPhase.rootAt t (by decide)).2
 
 noncomputable def branchErrors (D : Bounds C V n) :=
-  ProtocolSpec.appendError (P₁ := ((fieldSource O C).interaction V.nodes).spec ++
-      one .P_to_V (UnmaskedGKR.Factors (fieldSource O C)))
-    (P₂ := Tail (geometry O (fieldSource O C) (number C n)) V.depth V.shapes)
-    (ProtocolSpec.appendError (P₂ := one .P_to_V (UnmaskedGKR.Factors (fieldSource O C)))
-      ((fieldSource O C).error V.nodes) (fun _ => 0))
+  ProtocolSpec.appendError (P₁ := (V.presentation.source.interaction V.nodes).spec ++
+      one .P_to_V (UnmaskedGKR.Factors V.presentation.source))
+    (P₂ := Tail (geometry O V.presentation.source (number C n)) V.depth V.shapes)
+    (ProtocolSpec.appendError (P₂ := one .P_to_V (UnmaskedGKR.Factors V.presentation.source))
+      (V.presentation.source.error V.nodes) (fun _ => 0))
     (fun i => D.error (ProtocolSpec.dropChallengeIdx i))
 
 
 noncomputable def leftProof : ClaimProof (oddSpec P L) (After A H b m) (branchErrors (Odd P) L lb) :=
-  (AggregationFieldProof.proof A _ L.nodes (inputs A) L.pad L.shapes L.positive lb.error lb.counts).comap (oddCtx P)
+  (AggregationFieldProof.proof A L.presentation.source L.nodes L.presentation.inputs L.pad L.shapes L.positive lb.error lb.counts).comap (oddCtx P)
 
 noncomputable def rightProof : ClaimProof (binarySpec P R) (After A H b m) (branchErrors (Binary P) R hb) :=
-  (AggregationFieldProof.proof H _ R.nodes (inputs H) R.pad R.shapes R.positive hb.error hb.counts).comap (binaryCtx P)
+  (AggregationFieldProof.proof H R.presentation.source R.nodes R.presentation.inputs R.pad R.shapes R.positive hb.error hb.counts).comap (binaryCtx P)
 
 noncomputable def fields : ClaimProof (oddSpec P L ++ binarySpec P R) (After A H b m)
     (ProtocolSpec.appendError (P₁ := oddSpec P L) (P₂ := binarySpec P R)
@@ -136,17 +135,17 @@ noncomputable def fields : ClaimProof (oddSpec P L ++ binarySpec P R) (After A H
 theorem fields_claim (x : After A H b m) :
     (fields P L R lb hb).claim x ↔ AggregationHeaderPhase.claim P x.transcript := by
   apply and_congr
-  · exact (AggregationFieldProof.proof_claim A _ L.nodes (inputs A) L.pad L.shapes L.positive
-      lb.error lb.counts (oddCtx P x)).trans (good_iff (Odd P) _ _ _)
-  · exact (AggregationFieldProof.proof_claim H _ R.nodes (inputs H) R.pad R.shapes R.positive
-      hb.error hb.counts (binaryCtx P x)).trans (good_iff (Binary P) _ _ _)
+  · exact (AggregationFieldProof.proof_claim A L.presentation.source L.nodes L.presentation.inputs L.pad L.shapes L.positive
+      lb.error lb.counts (oddCtx P x)).trans (good_iff (Odd P) L _ _ _)
+  · exact (AggregationFieldProof.proof_claim H R.presentation.source R.nodes R.presentation.inputs R.pad R.shapes R.positive
+      hb.error hb.counts (binaryCtx P x)).trans (good_iff (Binary P) R _ _ _)
 
 theorem fields_verify (tr : AggregationProtocol.Transcript P L R) :
     (fields P L R lb hb).V ⟨(),tr.left⟩ tr.right = AggregationProtocol.check P L R tr := by
   exact congrArg₂ Bool.and
-    (AggregationFieldProof.proof_verifier A _ L.nodes (inputs A) L.pad L.shapes L.positive
+    (AggregationFieldProof.proof_verifier A L.presentation.source L.nodes L.presentation.inputs L.pad L.shapes L.positive
       lb.error lb.counts (oddCtx P ⟨(),tr.left⟩) tr.right.left)
-    (AggregationFieldProof.proof_verifier H _ R.nodes (inputs H) R.pad R.shapes R.positive
+    (AggregationFieldProof.proof_verifier H R.presentation.source R.nodes R.presentation.inputs R.pad R.shapes R.positive
       hb.error hb.counts (binaryCtx P ⟨(),tr.left⟩) tr.right.right)
 
 variable {W : Type} [Inhabited W] (decode : Roots A H → W) (rel : Set (Unit × W))

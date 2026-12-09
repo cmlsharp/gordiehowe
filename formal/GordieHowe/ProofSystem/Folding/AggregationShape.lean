@@ -75,9 +75,9 @@ def headShapes (A : Oracle GoldilocksExt4) (H : Oracle GF2_256) (b m : ℕ) :
 variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {b m : ℕ}
   {O : Oracle K} (C : Batch K (Coordinate O.code.k) b) (V : FieldSchedule O C)
 
-noncomputable def fieldShapes (a : ℕ) : Shapes (branchSpec O (fieldSource O C) V.nodes V.shapes (a := a)) :=
+noncomputable def fieldShapes (a : ℕ) : Shapes (branchSpec O V.presentation.source V.nodes V.shapes (a := a)) :=
   append (P := (_ ++ one .P_to_V _)) (plain _) (fun i =>
-    messageShape (geometry O (fieldSource O C) a) V.depth V.shapes (ProtocolSpec.dropMsgIdx i))
+    messageShape (geometry O V.presentation.source a) V.depth V.shapes (ProtocolSpec.dropMsgIdx i))
 
 variable {A : Oracle GoldilocksExt4} {H : Oracle GF2_256} (P : Pair A H b m)
   (L : FieldSchedule A (Odd P)) (R : FieldSchedule H (Binary P))

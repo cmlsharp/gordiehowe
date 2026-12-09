@@ -92,13 +92,13 @@ def onePair : (Fin 1 → K × K) ≃ K × K where
   right_inv _ := rfl
 
 noncomputable def front (bytes : Codec.FieldBytes K 32) : Frames (AggregationShape.plain
-    (((fieldSource O C).interaction V.nodes).spec ++ one .P_to_V (UnmaskedGKR.Factors (fieldSource O C)))) :=
+    ((V.presentation.source.interaction V.nodes).spec ++ one .P_to_V (UnmaskedGKR.Factors V.presentation.source))) :=
   plain (SpecWrites.sourceInteraction bytes (B := 73) (by decide) _ V.nodes ++
     SpecWrites.one (B := 73) ((WriteCodec.pairArray bytes).mapEquiv onePair) (by exact le_rfl))
 
 noncomputable def field (a : ℕ) : Frames (fieldShapes C V a) :=
   append (front C V bytes) (fun i => ofSwitch (SwitchFlatFormat.frame
-    (geometry O (fieldSource O C) a) V.depth V.shapes bytes 32 (dropMsgIdx i)))
+    (geometry O V.presentation.source a) V.depth V.shapes bytes 32 (dropMsgIdx i)))
 
 variable {A : Oracle GoldilocksExt4} {H : Oracle GF2_256} (P : Pair A H b m)
   (L : FieldSchedule A (Odd P)) (R : FieldSchedule H (Binary P))

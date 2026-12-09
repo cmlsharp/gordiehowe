@@ -36,8 +36,8 @@ variable (w : Witness P)
 def Valid : Prop :=
   (Odd P).Literal (assignment w.odd) ∧ (Binary P).Literal (assignment w.binary) ∧
   WalletBitClaims.bits P.aLoc w.odd = WalletBitClaims.bits P.hLoc w.binary ∧
-  assignment w.odd ∘ L.pad = (fieldSource A (Odd P)).padValues w.oddPads ∧
-  assignment w.binary ∘ R.pad = (fieldSource H (Binary P)).padValues w.binaryPads
+  assignment w.odd ∘ L.pad = L.presentation.source.padValues w.oddPads ∧
+  assignment w.binary ∘ R.pad = R.presentation.source.padValues w.binaryPads
 
 noncomputable def tables : Roots A H := (AggregationHonestField.encoded A w.odd,AggregationHonestField.encoded H w.binary)
 noncomputable def answer (c : Coins b) := WalletBitEquality.honest c.1 (WalletBitClaims.bits P.aLoc w.odd)
@@ -81,10 +81,10 @@ variable (af : AggregationHonestField.FlatFamily GoldilocksExt4)
   (hf : AggregationHonestField.FlatFamily GF2_256)
 
 noncomputable def aFamily (v : Head (A := A) (H := H) (b := b) (m := m)) : CausalTranscript (oddSpec P L) :=
-  AggregationHonestField.branch af A _ L.nodes (inputs A) L.pad w.odd w.oddPads (aClaims P (coinsAt v) (countsAt v)) L.shapes
+  AggregationHonestField.branch af A L.presentation.source L.nodes L.presentation.inputs L.pad w.odd w.oddPads (aClaims P (coinsAt v) (countsAt v)) L.shapes
 
 noncomputable def hFamily (v : Head (A := A) (H := H) (b := b) (m := m)) : CausalTranscript (binarySpec P R) :=
-  AggregationHonestField.branch hf H _ R.nodes (inputs H) R.pad w.binary w.binaryPads (hClaims P (coinsAt v) (countsAt v)) R.shapes
+  AggregationHonestField.branch hf H R.presentation.source R.nodes R.presentation.inputs R.pad w.binary w.binaryPads (hClaims P (coinsAt v) (countsAt v)) R.shapes
 
 noncomputable def family : CausalTranscript (AggregationProtocol.spec P L R) :=
   (headFamily P w).append fun v => (aFamily P L w af v).append fun _ => hFamily P R w hf v
@@ -107,9 +107,9 @@ theorem accepts (valid : Valid P L R w) (c : (AggregationProtocol.spec P L R).Ch
   change AggregationProtocol.check P L R tr = true
   unfold AggregationProtocol.check AggregationProtocol.check.checkFieldA AggregationProtocol.check.checkFieldH
   rw [Bool.and_eq_true,er,ed,en,ea,ew]
-  exact ⟨AggregationHonestField.accepts af A _ L.nodes (inputs A) L.pad w.odd w.oddPads _ L.shapes L.positive
-      valid.2.2.2.1 ((AggregationKnowledge.source_satisfied (Odd P) w.odd).mpr valid.1.1) opened.1 _,
-    AggregationHonestField.accepts hf H _ R.nodes (inputs H) R.pad w.binary w.binaryPads _ R.shapes R.positive
-      valid.2.2.2.2 ((AggregationKnowledge.source_satisfied (Binary P) w.binary).mpr valid.2.1.1) opened.2 _⟩
+  exact ⟨AggregationHonestField.accepts af A L.presentation.source L.nodes L.presentation.inputs L.pad w.odd w.oddPads _ L.shapes L.positive
+      valid.2.2.2.1 ((AggregationKnowledge.source_satisfied (Odd P) L w.odd).mpr valid.1.1) opened.1 _,
+    AggregationHonestField.accepts hf H R.presentation.source R.nodes R.presentation.inputs R.pad w.binary w.binaryPads _ R.shapes R.positive
+      valid.2.2.2.2 ((AggregationKnowledge.source_satisfied (Binary P) R w.binary).mpr valid.2.1.1) opened.2 _⟩
 
 end GordieHowe.Folding.AggregationHonest

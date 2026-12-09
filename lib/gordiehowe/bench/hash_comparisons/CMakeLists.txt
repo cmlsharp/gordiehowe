@@ -33,5 +33,9 @@ target_link_libraries(aggregation_issued_bench flatsha ml_dsa sha3 OpenSSL::Cryp
 add_test(NAME GordieHoweIssuedBlock.BindsSignedWallets
          COMMAND aggregation_issued_bench bench --profile v2 --lanes 2 --depth 4
                                         --reps 1 --check-binding)
-set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets PROPERTIES
+add_test(NAME GordieHoweIssuedBlock.QuadraticSignedWalletPaths
+         COMMAND aggregation_issued_bench bench --profile v2 --lanes 2 --depth 2
+                                        --reps 1 --seed 41 --quadratic --check-binding)
+set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
+                     GordieHoweIssuedBlock.QuadraticSignedWalletPaths PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")

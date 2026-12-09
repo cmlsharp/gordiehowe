@@ -23,7 +23,8 @@ struct AggregateProgram {
   // tape layout, grids, and sampler budget. The verifier supplies the program.
   AggregateDigest pin() const {
     SHA256 hash;
-    constexpr std::string_view name = "GH-aggregate-quadratics/1";
+    const bool has_sites = !odd.sites.empty() || !binary.sites.empty();
+    const std::string_view name = has_sites ? "GH-aggregate-quadratics/2" : "GH-aggregate-quadratics/1";
     hash.Update(reinterpret_cast<const uint8_t*>(name.data()), name.size());
     hash.Update8(stream_budget);
     hash.Update8(kSwitchQueries);
@@ -44,16 +45,34 @@ struct AggregateProgram {
       hash.Update8(p.zero_pad);
       hash.Update8(p.bit_cells.size());
       for (size_t z : p.bit_cells) hash.Update8(z);
-      hash.Update8(p.maps.size());
-      for (const auto& row : p.maps) {
-        hash.Update8(row.size());
-        for (const auto& form : row) {
-          scalar(form.constant);
-          hash.Update8(form.terms.size());
-          for (const auto& [z, weight] : form.terms) {
-            hash.Update8(z);
-            scalar(weight);
+      auto forms = [&](const auto& coordinates) {
+        hash.Update8(coordinates.size());
+        for (const auto& row : coordinates) {
+          hash.Update8(row.size());
+          for (const auto& form : row) {
+            scalar(form.constant);
+            hash.Update8(form.terms.size());
+            for (const auto& [z, weight] : form.terms) {
+              hash.Update8(z);
+              scalar(weight);
+            }
           }
+        }
+      };
+      forms(p.maps);
+      if (has_sites) {
+        hash.Update8(p.sites.size());
+        for (const auto& site : p.sites) {
+          hash.Update8(site.rows.size());
+          for (const auto& row : site.rows) {
+            hash.Update8(row.size());
+            for (const auto& [index, weight] : row) {
+              hash.Update8(index);
+              scalar(weight);
+            }
+          }
+          forms(site.inputs);
+          forms(site.outputs);
         }
       }
     };
@@ -157,6 +176,34 @@ inline void add_reconciliation(const GF2_256<>& f, const std::vector<size_t>& lo
 }
 
 template <class F>
+void aggregate_lane_form(const F& f, std::span<const typename F::Elt> lanes,
+                         const std::vector<AggregateAffine<F>>& coordinate,
+                         typename F::Elt coefficient, SwitchClaim<F>& out) {
+  for (size_t l = 0; l < lanes.size(); ++l) {
+    const auto scale = f.mulf(coefficient, lanes[l]);
+    const auto& form = coordinate[l];
+    f.sub(out.target, f.mulf(scale, form.constant));
+    for (const auto& [z, weight] : form.terms) f.add(out.weights[z], f.mulf(scale, weight));
+  }
+}
+
+// For Y=A·X check <u,Y>−<Aᵀu,X>. A is applied once for this site;
+// only the lane weights and their public affine forms depend on the wallet.
+template <class F>
+void aggregate_linear_site(const F& f, const AggregateLinearSite<F>& site,
+                           std::span<const typename F::Elt> lanes,
+                           std::span<const typename F::Elt> u, SwitchClaim<F>& out) {
+  std::vector<typename F::Elt> transpose(site.inputs.size(), f.zero());
+  for (size_t j = 0; j < site.outputs.size(); ++j) {
+    aggregate_lane_form(f, lanes, site.outputs[j], u[j], out);
+    for (const auto& [i, weight] : site.rows[j])
+      f.add(transpose[i], f.mulf(u[j], weight));
+  }
+  for (size_t i = 0; i < transpose.size(); ++i)
+    aggregate_lane_form(f, lanes, site.inputs[i], f.negf(transpose[i]), out);
+}
+
+template <class F>
 bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>& p,
                      AggregateDigest root, GF2_256<>::Elt r, const AggregateCounts& counts,
                      std::span<const typename F::Elt> point,
@@ -176,17 +223,16 @@ bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>
     }
     const auto lanes = aggregate_eq(f, point);
     for (const auto& row : p.maps) {
-      for (size_t l = 0; l < lanes.size(); ++l) {
-        const auto scale = f.mulf(u[a], lanes[l]);
-        f.sub(out.target, f.mulf(scale, row[l].constant));
-        for (const auto& [z, w] : row[l].terms) f.add(out.weights[z], f.mulf(scale, w));
-      }
-      ++a;
+      aggregate_lane_form(f, lanes, row, u[a++], out);
+    }
+    for (const auto& site : p.sites) {
+      aggregate_linear_site(f, site, lanes, std::span(u).subspan(a, site.outputs.size()), out);
+      a += site.outputs.size();
     }
     add_reconciliation(f, p.bit_cells, r, counts, std::span(u).subspan(a), out);
     return out;
   };
-  return recursive_switch_with(f, io, p.schedule, root, 5 + p.maps.size() + extra, initial,
+  return recursive_switch_with(f, io, p.schedule, root, 5 + p.map_outputs() + extra, initial,
                                std::move(message), std::move(commitment));
 }
 

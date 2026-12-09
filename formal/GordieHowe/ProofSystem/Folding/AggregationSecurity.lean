@@ -28,9 +28,9 @@ variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {b m : ℕ} {O : Oracl
   (C : Batch K (Coordinate O.code.k) b) (V : FieldSchedule O C)
 
 noncomputable def bounds (n : ℕ) : Bounds C V n where
-  error := SwitchFlatSharpCounts.error (geometry O (fieldSource O C) (number C n)) V.depth V.shapes
+  error := SwitchFlatSharpCounts.error (geometry O V.presentation.source (number C n)) V.depth V.shapes
   counts c t i past := SwitchFlatSharpCounts.count
-    (initial O (fieldSource O C) V.nodes (inputs O) V.pad c t) V.depth V.shapes i past
+    (initial O V.presentation.source V.nodes V.presentation.inputs V.pad c t) V.depth V.shapes i past
 
 variable {A : Oracle GoldilocksExt4} {H : Oracle GF2_256} (P : Pair A H b m)
   (L : FieldSchedule A (Odd P)) (R : FieldSchedule H (Binary P))

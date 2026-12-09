@@ -25,8 +25,16 @@ variable {K : Type} [Field K] {k b n : ℕ}
 
 abbrev Index := (s : Fin C.sites) × Fin (C.site s).outputs
 
+/-- Consecutive output rows of each public map, in insertion order. -/
+noncomputable def indexOrder : Index C ≃ Fin (Fintype.card (Index C)) :=
+  finSigmaFinEquiv.trans (finCongr (by simp [Index]))
+
+theorem indexOrder_val (t : Index C) : (indexOrder C t).val =
+    (∑ i : Fin t.1, (C.site (Fin.castLE t.1.2.le i)).outputs) + t.2 :=
+  finSigmaFinEquiv_apply t
+
 noncomputable def opening (j : Fin (Fintype.card (Index C))) : Claim K k 16 :=
-  let t := (Fintype.equivFin (Index C)).symm j
+  let t := (indexOrder C).symm j
   ofAffine ((C.site t.1).residual r t.2)
 
 noncomputable def combined (extra : Fin n → Claim K k 16) :
@@ -67,12 +75,12 @@ theorem holds_openings (M : Message K k 16) :
   · intro h s
     funext j
     have all (t : Index C) : (ofAffine ((C.site t.1).residual r t.2)).Holds M := by
-      obtain ⟨j,hj⟩ := (Fintype.equivFin (Index C)).symm.surjective t
+      obtain ⟨j,hj⟩ := (indexOrder C).symm.surjective t
       subst t
       exact h j
     simpa only [holds_ofAffine,Site.eval_residual,sub_eq_zero] using all ⟨s,j⟩
   · intro h j
-    let t := (Fintype.equivFin (Index C)).symm j
+    let t := (indexOrder C).symm j
     exact (holds_ofAffine _ M).mpr (by rw [Site.eval_residual, h t.1, sub_self])
 
 theorem checked_iff (extra : Fin n → Claim K k 16) (M : Message K k 16) :

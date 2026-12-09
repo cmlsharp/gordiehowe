@@ -105,6 +105,10 @@ bool switch_open(const F& f, AggregateIO& io, size_t n,
                  std::vector<typename F::Elt>& targets) {
   using E = F::Elt;
   using Node = std::pair<size_t, AggregateDigest>;
+  if (!std::has_single_bit(n) || positions.empty() || positions.back() >= n ||
+      std::adjacent_find(positions.begin(), positions.end(),
+                         [](size_t x, size_t y) { return x >= y; }) != positions.end())
+    return false;
   std::vector<Node> layer;
   for (size_t pos : positions) {
     std::array<E, kSwitchRows> column{};

@@ -28,10 +28,10 @@ variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {b m : ℕ} {O : Oracl
   (C : Batch K (Coordinate O.code.k) b) (V : FieldSchedule O C)
 
 noncomputable def branch (r : CReader K) (a : ℕ) :
-    SpecReaders (branchSpec O (fieldSource O C) V.nodes V.shapes (a := a)) :=
-  (SpecReaders.sourceInteraction r (fieldSource O C) V.nodes ++
-    SpecReaders.oneP (UnmaskedGKR.Factors (fieldSource O C))) ++
-    (SwitchFlatReaders.readers (state C a) V.depth V.shapes r).dropMsg 0
+    SpecReaders (branchSpec O V.presentation.source V.nodes V.shapes (a := a)) :=
+  (SpecReaders.sourceInteraction r V.presentation.source V.nodes ++
+    SpecReaders.oneP (UnmaskedGKR.Factors V.presentation.source)) ++
+    (SwitchFlatReaders.readers (state C V a) V.depth V.shapes r).dropMsg 0
 
 variable {A : Oracle GoldilocksExt4} {H : Oracle GF2_256} (P : Pair A H b m)
   (L : FieldSchedule A (Odd P)) (R : FieldSchedule H (Binary P))
