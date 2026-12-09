@@ -54,12 +54,16 @@ int measure_layout(const bench::Flags& flags) {
   if (flags.given("proof-out") && !flags.on("prove"))
     throw bench::UsageError("--proof-out requires --prove");
   if ((flags.on("responses") || flags.on("columns") || flags.on("decode") || flags.on("sumcheck") ||
-       flags.on("opened-columns") || flags.on("batch-seeds")) &&
+       flags.on("opened-columns") || flags.on("batch-seeds") || flags.given("batch-prefix")) &&
       !flags.on("prove")) throw bench::UsageError("field and sumcheck checks require --prove");
   if (depth > 15) throw bench::UsageError("the signed H opening has height at most 15");
   if (!lanes || lanes > UINT32_MAX || terminal < 16)
     throw bench::UsageError("positive wallet count and at least 16 terminal cells required");
-  const bool batch_seeds = flags.on("batch-seeds");
+  const auto prefix_mode = flags.str("batch-prefix");
+  if (prefix_mode != "keys" && prefix_mode != "roots" && prefix_mode != "response")
+    throw bench::UsageError("--batch-prefix must be keys, roots or response");
+  const bool public_prefix = prefix_mode != "keys";
+  const bool batch_seeds = flags.on("batch-seeds") || flags.given("batch-prefix");
   const bool solve = flags.on("opened-columns") || batch_seeds;
   const bool sumcheck = flags.on("sumcheck") || solve, decode = flags.on("decode") || sumcheck;
   const bool response_check = flags.on("responses") || sumcheck;
@@ -72,6 +76,13 @@ int measure_layout(const bench::Flags& flags) {
   std::vector<uint64_t> lengths;
   std::vector<folding::SignedWalletPath> paths;
   std::vector<folding::SignedWalletEvaluationInputs> openings;
+  folding::SignedWalletBatchDisclosure disclosure;
+  if (public_prefix) {
+    if (wallet.compiled().num_domains() != 2 || wallet.compiled().digest().size() != 32) return 1;
+    for (size_t d = 0; d < 2; ++d)
+      std::copy_n(wallet.compiled().compiled_domain(d).circuit_id(), 32, disclosure.system.begin()+32*d);
+    std::copy_n(wallet.compiled().digest().begin(), 32, disclosure.system.begin()+64);
+  }
   size_t opening_bytes = 0, solve_ports = 0, solve_claim = 0, batch_elements = 0;
   double replay_ms = 0;
   std::vector<std::vector<issued_rs::Endpoint<Fp64G2>>> odd(response_check ? lanes : 0);
@@ -159,6 +170,24 @@ int measure_layout(const bench::Flags& flags) {
       statements.push_back(fixture.statement);
       auto& st = public_inputs.emplace_back(fixture.statement.pk.begin(), fixture.statement.pk.end());
       st.insert(st.end(), fixture.statement.id.begin(), fixture.statement.id.end());
+      if (public_prefix) {
+        auto& lane = disclosure.lanes.emplace_back();
+        for (size_t d = 0; d < 2; ++d) {
+          const size_t offset = parsed->sections()[d].start + (d ? 1008 : 464);
+          std::copy_n(packet.begin()+offset, 32, lane.roots[d].begin());
+        }
+        if (prefix_mode == "response") {
+          const size_t offset = folding::SignedWalletResponses::response_offset(*parsed, false, 1);
+          lane.response.assign(packet.begin()+offset, packet.begin()+offset+529*16);
+        }
+        auto& a = *openings.back()[0].columns->sampler;
+        auto& h = *openings.back()[1].columns->sampler;
+        const auto keys = disclosure.derive(lane, a.seed, st);
+        if (!keys || (*keys)[0] != a.key || (!lane.response.empty() && (*keys)[1] != h.key)) return 1;
+        a.key.clear();
+        if (!lane.response.empty()) h.key.clear();
+        solve_ports += 64 + lane.response.size() - 32*(1 + !lane.response.empty());
+      }
       headers.push_back(header);
       lengths.push_back(packet.size());
       packets.push_back(std::move(packet));
@@ -170,8 +199,12 @@ int measure_layout(const bench::Flags& flags) {
   if (!flags.on("prove")) return 0;
   const auto start = Clock::now();
   const auto pin = wallet_pin(wallet.compiled().digest(), statements);
-  auto part = folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths, terminal,
-      paths, {response_check, flags.on("columns") || decode, decode}, openings);
+  auto make_part = [&] {
+    return folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths, terminal,
+        paths, {response_check, flags.on("columns") || decode, decode}, openings,
+        public_prefix ? &disclosure : nullptr);
+  };
+  auto part = make_part();
   if (!part) return 1;
   auto witness = part->assignment(packets);
   if (!witness) return 1;
@@ -207,12 +240,11 @@ int measure_layout(const bench::Flags& flags) {
   if (batch_seeds && flags.on("check-binding")) {
     auto& changed = *openings.front()[0].columns->sampler;
     changed.seed[0] ^= 1;
-    if (folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths, terminal,
-                                                paths, {}, openings)) return 1;
+    if (make_part()) return 1;
     changed.seed[0] ^= 1;
-    changed.key[0] ^= 1;
-    const auto other = folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths,
-                                                              terminal, paths, {}, openings);
+    if (public_prefix) disclosure.lanes[0].roots[0][0] ^= 1;
+    else changed.key[0] ^= 1;
+    const auto other = make_part();
     if (!other || other->block.outer_pin == part->block.outer_pin ||
         folding::verify_quadratic_aggregate(other->block, other->program, *proof, &*roots)) return 1;
   }
@@ -233,7 +265,10 @@ int measure_layout(const bench::Flags& flags) {
                 lanes, 83*lanes, 166*lanes, solve_ports, solve_claim);
   if (batch_seeds)
     std::printf("ISSUED_BATCH_SEEDS lanes=%zu matched_elements=%zu disclosed_bytes=%zu\n",
-                lanes, batch_elements, 96*lanes);
+                lanes, batch_elements, lanes*(prefix_mode == "response" ? 8560 : public_prefix ? 128 : 96));
+  if (public_prefix)
+    std::printf("ISSUED_BATCH_PREFIX mode=%s derived_keys=%zu\n", prefix_mode.c_str(),
+                lanes*(prefix_mode == "response" ? 2 : 1));
   std::printf("ISSUED_LAYOUT_PROOF lanes=%zu terminal_cells=%zu wallets_bytes=%zu length_bytes=%zu "
               "control_bytes=%zu framed_bytes=%llu path_edges=%zu binary_equations=%zu proof_bytes=%zu "
               "prepare_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f accepted=1\n",
@@ -474,6 +509,7 @@ int main(int argc, char **argv) {
            .toggle("sumcheck", "also prove both opening sumchecks against the challenge ports from accepted wallet replay")
            .toggle("opened-columns", "also prove every omitted R and fstar value against accepted-wallet column claims")
            .toggle("batch-seeds", "regenerate both batches from two public transcript digests and the committed seed")
+           .flag("batch-prefix", "keys", "supply the batch keys, disclose roots for A, or disclose the A response for both")
            .toggle("check-binding", "test rejection of a changed batch key and inconsistent wallet seeds")
            .toggle("prove", "prove the framing and length controls on the complete two-field packet tape");
      }, gordiehowe::examples::signed_payment_bench::measure_layout}});

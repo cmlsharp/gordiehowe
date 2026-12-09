@@ -362,5 +362,32 @@ TEST(SignedWalletLayout, PublicPaddingRestoresTheFullSHA256Length) {
   EXPECT_FALSE(SHA256ZeroRun::at({}, 64, 0, 64));
 }
 
+TEST(SignedWalletLayout, PackedPublicBytesIncludePartialChunksAndUseMappedCells) {
+  AggregateFieldProgram<GF2_256<>> p{};
+  const GF2_256<> f;
+  std::array<uint8_t,35> bytes;
+  for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = 11+37*i;
+  constexpr size_t offset = 5, size = offset+8*bytes.size()+1;
+  for (size_t i = 0; i < size; ++i) p.bit_cells.push_back(size-1-i);
+  std::vector<GF2_256<>::Elt> w(size, f.zero());
+  for (size_t j = 0; j < 8*bytes.size(); ++j)
+    w[p.bit_cells[offset+j]] = (bytes[j/8] >> (j%8)) & 1 ? f.one() : f.zero();
+  ASSERT_TRUE(SignedWalletBatchDisclosure::pin_bytes(p, offset, bytes));
+  ASSERT_EQ(p.equations, 2);
+  EXPECT_TRUE(equations_hold(f, p, w));
+  w[p.bit_cells[offset+8*bytes.size()]] = f.one();
+  EXPECT_TRUE(equations_hold(f, p, w));
+  for (size_t j : {size_t{0}, size_t{255}, 8*bytes.size()-1}) {
+    auto& x = w[p.bit_cells[offset+j]];
+    f.add(x, f.one());
+    EXPECT_FALSE(equations_hold(f, p, w));
+    f.add(x, f.one());
+  }
+  EXPECT_FALSE(SignedWalletBatchDisclosure::pin_bytes(p, offset+2, bytes));
+  const std::array<uint8_t,1> zero{};
+  ASSERT_TRUE(SignedWalletBatchDisclosure::pin_bytes(p, 0, zero));
+  for (const auto& c : p.corners) EXPECT_NE(c.coefficient, f.zero());
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::folding

@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "gordiehowe/folding/aggregate_merkle_path.h"
+#include "gordiehowe/folding/signed_wallet_batch_prefix.h"
 #include "gordiehowe/folding/signed_wallet_columns.h"
 #include "gordiehowe/folding/signed_wallet_fixed_fields.h"
 #include "gordiehowe/folding/signed_wallet_layout.h"
@@ -38,7 +39,8 @@ class SignedWalletControlBlock {
       const AggregateDigest& wallet_pin, std::span<const ByteVector> statements,
       std::span<const ByteVector> headers, const std::vector<uint64_t>& lengths,
       size_t terminal_cells, std::span<const SignedWalletPath> paths = {},
-      SignedWalletFieldChecks fields = {}, std::span<const SignedWalletEvaluationInputs> opening = {}) {
+      SignedWalletFieldChecks fields = {}, std::span<const SignedWalletEvaluationInputs> opening = {},
+      const SignedWalletBatchDisclosure* batch_prefix = nullptr) {
     if (statements.empty() || statements.size() != headers.size() ||
         statements.size() != lengths.size() || terminal_cells < 16) return std::nullopt;
     if (!opening.empty()) {
@@ -96,6 +98,13 @@ class SignedWalletControlBlock {
     }
     for (size_t b = first; b < bits; ++b)
       SignedWalletLayout::constrain_bit(out.program.binary, h, b, false);
+    std::vector<SignedWalletEvaluationInputs> derived;
+    if (batch_prefix) {
+      derived.assign(opening.begin(), opening.end());
+      if (!batch_prefix->bind(out.program.binary, statements, out.layouts_, packet_starts, derived))
+        return std::nullopt;
+      opening = derived;
+    }
     size_t next_cell = bits + 1;
     for (const auto& path : paths) {
       if (path.lane >= lengths.size() ||
