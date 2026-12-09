@@ -353,7 +353,8 @@ int measure_layout(const bench::Flags& flags) {
   return 0;
 }
 
-int measure_private_leaves(const bench::Flags& flags) {
+template <class Aggregate>
+int measure_private_leaves_as(const bench::Flags& flags) {
   if (bench::apply_common_flags(flags) != P::kId)
     throw bench::UsageError("the standalone aggregate uses signed V2 ROM wallets");
   const size_t lanes = flags.num("lanes"), hidden = flags.num("h-leaves");
@@ -378,7 +379,7 @@ int measure_private_leaves(const bench::Flags& flags) {
   auto prepare = [&](const Bytes& s) {
     return wallet.compiled().prepare(wallet.statement(statement(s)));
   };
-  const folding::IssuedSignedWalletAggregate agg(hidden, terminal);
+  const Aggregate agg(hidden, terminal);
   if (external) {
     const auto raw = compiler::read_file(flags.str("statements-in"));
     const auto packet = compiler::read_file(flags.str("verify-in"));
@@ -409,7 +410,7 @@ int measure_private_leaves(const bench::Flags& flags) {
   }
   const auto pin = wallet_pin(wallet.compiled().digest(),statements);
   for (size_t rep = 1; rep <= reps; ++rep) {
-    folding::IssuedSignedWalletAggregate::Size sizes;
+    typename Aggregate::Size sizes;
     const auto start = Clock::now();
     auto packet = agg.prove(pin, encoded, wallets, prepare, &sizes);
     if (!packet) return 1;
@@ -442,13 +443,18 @@ int measure_private_leaves(const bench::Flags& flags) {
       if (agg.verify(pin,encoded,*packet,prepare)) return 1;
       packet->pop_back();
     }
-    std::printf("ISSUED_STANDALONE_LEAVES lanes=%zu private_leaves=%zu terminal_cells=%zu "
+    std::printf("ISSUED_STANDALONE_LEAVES backend=%s lanes=%zu private_leaves=%zu terminal_cells=%zu "
                 "input_bytes=%zu omitted_bytes=%zu digest_bytes=%zu outer_bytes=%zu "
                 "aggregate_bytes=%zu rep=%zu prove_ms=%.3f verify_ms=%.3f accepted=1\n",
-                lanes, lanes*hidden, terminal, total, sizes.hidden_bytes, 32*lanes*hidden,
+                flags.on("leaf-only") ? "leaf" : "packet", lanes, lanes*hidden, terminal, total, sizes.hidden_bytes, 32*lanes*hidden,
                 sizes.outer_bytes, packet->size(),rep,prove,verify_ms);
   }
   return 0;
+}
+
+int measure_private_leaves(const bench::Flags& flags) {
+  return flags.on("leaf-only") ? measure_private_leaves_as<folding::IssuedLeafOnlyAggregate>(flags)
+                               : measure_private_leaves_as<folding::IssuedSignedWalletAggregate>(flags);
 }
 
 int measure_issued(const bench::Flags &flags) {
@@ -687,6 +693,7 @@ int main(int argc, char **argv) {
            .flag("statements-out", "", "save the ordered 1344-byte public payment statements")
            .flag("verify-in", "", "verify this aggregate file without issuing or reading any wallet proofs")
            .flag("statements-in", "", "ordered public key and payment ID bytes for file verification")
+           .toggle("leaf-only", "prove only the hidden binary columns using their difference from native public replay")
            .toggle("check-binding", "check rejection of changes to the public statements and standalone packet");
      }, gordiehowe::examples::signed_payment_bench::measure_private_leaves},
     {"layout", "check public run headers against signed wallets and prove their committed packet layout",

@@ -107,8 +107,10 @@ class SignedWalletOpenedColumns : public SignedWalletArithmetic<F> {
   }
 
   std::vector<std::array<std::array<size_t,2>,requests>> solved_;
+  static const Grid& grid_data() { static const Grid grid; return grid; }
 
  public:
+  static X query_point(size_t position) { return grid_data().y.at(k+position); }
   const std::array<size_t,2>& slots(size_t lane, size_t ordinal) const {
     return solved_.at(lane).at(ordinal);  // fstar, R in native leaf order
   }
@@ -120,7 +122,7 @@ class SignedWalletOpenedColumns : public SignedWalletArithmetic<F> {
     if (inputs.size() != layouts.size() || packet_bits.size() != inputs.size() ||
         (!leaves.empty() && (!binary || leaves.size() != layouts.size())) ||
         p.codewords.size() != 2 || inputs.size() > (SIZE_MAX-next)/(s+4*requests)) return false;
-    static const Grid grid;
+    const auto& grid = grid_data();
     const auto& inner = grid.inner;
     const auto& f = this->f_;
     const auto basis = wallet_word_basis(f);

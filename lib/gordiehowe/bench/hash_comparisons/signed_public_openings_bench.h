@@ -5,6 +5,7 @@
 
 #include "gordiehowe/bench/hash_comparisons/signed_payment.h"
 #include "gordiehowe/folding/signed_wallet_public_openings.h"
+#include "gordiehowe/folding/issued_signed_wallet_aggregate.h"
 
 namespace proofs::gordiehowe::examples::signed_payment_bench {
 
@@ -68,6 +69,17 @@ inline int measure_public_openings(const bench::Flags& flags) {
                 "solved_bytes=%zu positions_bytes=%zu leaves=%zu path_digests=%zu roots=%zu "
                 "rep=%zu replay_ms=%.3f accepted=1\n", lanes, bytes, encoding, field_bytes,
                 position_bytes, 83*lanes, path_digests, 2*lanes, rep, elapsed);
+  }
+  for (const size_t hidden : {1,2,4,8,16,34}) {
+    const folding::IssuedSignedWalletAggregate policy(hidden,4096);
+    size_t prefix = 24;
+    for (const auto& lane : inputs) {
+      const auto size = policy.disclosed_lane_bytes(lane.layout);
+      if (!size) return 1;
+      prefix += *size;
+    }
+    std::printf("ISSUED_PRIVATE_LEAF_FLOOR lanes=%zu hidden_per_wallet=%zu input_bytes=%zu "
+                "public_bytes=%zu max_ratio=%.6f\n",lanes,hidden,bytes,prefix,double(bytes)/prefix);
   }
   return 0;
 }

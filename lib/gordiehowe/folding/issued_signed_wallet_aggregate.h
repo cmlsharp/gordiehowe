@@ -5,6 +5,7 @@
 
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/folding/signed_wallet_controls.h"
+#include "gordiehowe/folding/signed_wallet_private_leaf_block.h"
 
 namespace proofs::gordiehowe::folding {
 
@@ -12,8 +13,10 @@ namespace proofs::gordiehowe::folding {
 // and both compressed paths are authenticated publicly. The verifier receives
 // the ordered statements and this wire only. Native replay computes all
 // transcript ports, evaluates the original GKR reductions and checks the seal.
-class IssuedSignedWalletAggregate {
-  static constexpr std::array<uint8_t,8> kMagic{'G','H','S','W','A','G','G',1};
+template <class Circuit = SignedWalletControlBlock>
+class BasicIssuedSignedWalletAggregate {
+  static constexpr bool compact = std::is_same_v<Circuit,SignedWalletPrivateLeafBlock>;
+  static constexpr std::array<uint8_t,8> kMagic{'G','H','S','W','A','G','G',compact ? 2 : 1};
   static constexpr std::array<size_t,2> kDomains{0,1};
   size_t hidden_, terminal_;
 
@@ -78,7 +81,7 @@ class IssuedSignedWalletAggregate {
   // X for full GF(2^128) entries). Each other query's reconstruction depends
   // only on its own sent column and the shared, fully disclosed responses.
   template <class Prepare>
-  std::optional<SignedWalletControlBlock> read_part(
+  std::optional<Circuit> read_part(
       const AggregateDigest& pin, std::span<const ByteVector> statements,
       const ByteVector& wire, ReadBuffer& in, Prepare& prepare) const {
     if (!dimensions(statements, hidden_, terminal_) || !in.have(20) ||
@@ -90,6 +93,8 @@ class IssuedSignedWalletAggregate {
     std::vector<SignedWalletEvaluationInputs> inputs;
     std::vector<SignedWalletHLeafClaims> leaves;
     std::vector<SignedWalletSlice> slices;
+    std::vector<SignedWalletLayout> layouts;
+    SignedWalletPrivateLeafBlock::Baselines baselines;
     for (size_t lane = 0; lane < statements.size(); ++lane) {
       if (!in.have(8)) return std::nullopt;
       const size_t length = u32_of_le(in.next(4));
@@ -108,7 +113,7 @@ class IssuedSignedWalletAggregate {
         if (first < end) {
           const auto* src = in.next(end-first);
           std::copy_n(src, end-first, packet.begin()+first);
-          slices.push_back({lane, first, std::span(src, end-first)});
+          if constexpr (!compact) slices.push_back({lane, first, std::span(src, end-first)});
         }
         return true;
       };
@@ -142,6 +147,13 @@ class IssuedSignedWalletAggregate {
         c.batch.clear();  // The public sampler reproduces the native batch.
         if (d) {
           if (c.r.size() != 34*16 || c.fstar.size() != 34*16) return std::nullopt;
+          if constexpr (compact) {
+            const GF2_128<> hfield;
+            auto& base = baselines.emplace_back();
+            for (size_t j = 0; j < hidden_; ++j)
+              base.push_back({*hfield.of_bytes_field(c.fstar.data()+16*j),
+                              *hfield.of_bytes_field(c.r.data()+16*j)});
+          }
           c.r.erase(c.r.begin(), c.r.begin()+16*hidden_);
           c.fstar.erase(c.fstar.begin(), c.fstar.begin()+16*hidden_);
           if (!SignedWalletPublicOpenings::verify(GF2_128<>{}, *layout, (*trees)[d], c, private_leaves))
@@ -149,19 +161,34 @@ class IssuedSignedWalletAggregate {
         } else if (!SignedWalletPublicOpenings::verify(Fp64G2{}, *layout, (*trees)[d], c, {}))
           return std::nullopt;
       }
-      lengths.push_back(length);
-      headers.push_back(std::move(header));
+      if constexpr (compact) layouts.push_back(std::move(*layout));
+      else {
+        lengths.push_back(length);
+        headers.push_back(std::move(header));
+      }
     }
     const auto prefix = std::span(wire).first(wire.size()-in.remaining());
-    return SignedWalletControlBlock::make(context(pin,prefix), statements, headers, lengths, terminal_,
-                                          {}, {}, inputs, nullptr, leaves, nullptr, slices);
+    if constexpr (compact)
+      return Circuit::make(context(pin,prefix),statements,layouts,inputs,leaves,baselines,terminal_);
+    else
+      return Circuit::make(context(pin,prefix),statements,headers,lengths,terminal_,
+                           {},{},inputs,nullptr,leaves,nullptr,slices);
   }
 
  public:
-  IssuedSignedWalletAggregate(size_t hidden_per_wallet, size_t terminal_cells)
+  BasicIssuedSignedWalletAggregate(size_t hidden_per_wallet, size_t terminal_cells)
       : hidden_(hidden_per_wallet), terminal_(terminal_cells) {}
 
   struct Size { size_t hidden_bytes = 0, outer_bytes = 0; };
+
+  // Exact prefix length under this policy, before the four-byte proof length
+  // and the outer proof. The block header is 20 additional bytes for all lanes.
+  std::optional<size_t> disclosed_lane_bytes(const SignedWalletLayout& layout) const {
+    if (!hidden_ || hidden_ > 34) return std::nullopt;
+    size_t size = layout.packet_bytes()+8+layout.header().size()+32*hidden_;
+    for (const auto& gap : omissions(layout)) size -= gap.bytes;
+    return size;
+  }
 
   template <class Prepare>
   std::optional<ByteVector> prove(const AggregateDigest& pin, std::span<const ByteVector> statements,
@@ -217,6 +244,9 @@ class IssuedSignedWalletAggregate {
                                                             std::span(in.next(n),n));
   }
 };
+
+using IssuedSignedWalletAggregate = BasicIssuedSignedWalletAggregate<>;
+using IssuedLeafOnlyAggregate = BasicIssuedSignedWalletAggregate<SignedWalletPrivateLeafBlock>;
 
 }  // namespace proofs::gordiehowe::folding
 #endif

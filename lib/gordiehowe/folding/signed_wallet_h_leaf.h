@@ -68,64 +68,74 @@ class SignedWalletHLeaves {
   std::vector<Leaf> leaves_;
 
  public:
+  bool bind_leaf(Program& p, size_t lane, size_t nonce_offset, size_t nonce_bit,
+                 const std::array<size_t,kRows>& slots, const AggregateDigest& digest,
+                 size_t& next) {
+    const H h;
+    const auto basis = wallet_word_basis(h);
+    if (nonce_bit > p.bit_cells.size() || 8*kNonce > p.bit_cells.size()-nonce_bit) return false;
+    for (const auto slot : slots) if (!slot || slot > next) return false;
+    const Leaf leaf{lane, nonce_offset, next, slots, digest};
+    const auto& s = shape();
+    const size_t cells = 128*kRows + s.ends.size();
+    const size_t rows = cells + kRows + 256;
+    if (next >= SIZE_MAX-cells || p.equations > SIZE_MAX-rows) return false;
+    for (size_t i = 0; i < kRows; ++i) {
+      const size_t first = next + 128*i;
+      bind_wallet_word(p, h, first, leaf.slots[i]-1, basis);
+      for (size_t b = 0; b < 128; ++b) {
+        const size_t slot = 1 + first+b, row = p.equations++;
+        p.corners.push_back({row, slot, slot, h.one()});
+        p.corners.push_back({row, slot, 0, h.one()});
+      }
+    }
+    auto slot = [&](size_t wire) -> size_t {
+      if (wire == 0) return 0;
+      if (wire == 1) return 1+p.zero_pad;
+      if (wire < kFirstWord) return 1+p.bit_cells[nonce_bit+wire-2];
+      return 1+next+(wire-kFirstWord);
+    };
+    size_t j = 0;
+    for (size_t gate = 0; gate < s.ends.size(); ++gate) {
+      const size_t row = p.equations++;
+      for (; j < s.ends[gate]; ++j) {
+        const auto [l,r] = s.products[j];
+        p.corners.push_back({row, slot(l), slot(r), h.one()});
+      }
+      p.corners.push_back({row, slot(kFirstGate+gate), 0, h.one()});
+    }
+    for (size_t b = 0; b < 256; ++b) {
+      const size_t row = p.equations++;
+      p.corners.push_back({row, slot(s.digest[b]), 0, h.one()});
+      if ((leaf.digest.data[b/8] >> (b%8)) & 1) p.corners.push_back({row,0,0,h.one()});
+    }
+    next += cells;
+    leaves_.push_back(leaf);
+    return true;
+  }
+
   bool bind(Program& p, std::span<const SignedWalletLayout> layouts,
             std::span<const size_t> starts, const SignedWalletColumns& columns,
             const SignedWalletOpenedColumns<H>& solved,
             std::span<const SignedWalletHLeafClaims> claims, size_t& next) {
     if (claims.empty()) return true;
     if (layouts.size() != claims.size() || starts.size() != layouts.size()) return false;
-    const H h;
-    const auto basis = wallet_word_basis(h);
     for (size_t lane = 0; lane < claims.size(); ++lane) {
       for (const auto& claim : claims[lane]) {
         if (claim.ordinal >= kQueries) return false;
-        const auto& s = shape();
-        const size_t cells = 128*kRows + s.ends.size();
-        const size_t rows = cells + kRows + 256;
-        if (next >= SIZE_MAX-cells || p.equations > SIZE_MAX-rows) return false;
         const size_t nonce = SignedWalletResponses::nonce_offset(layouts[lane], true) + kNonce*claim.ordinal;
         if (nonce + kNonce > layouts[lane].sections()[1].end) return false;
-        Leaf leaf{lane, nonce, next, {}, claim.digest};
+        std::array<size_t,kRows> slots;
         const auto& pair = solved.slots(lane, claim.ordinal);
-        leaf.slots[0] = pair[0];
-        leaf.slots[1] = pair[1];
+        slots[0] = pair[0];
+        slots[1] = pair[1];
         for (size_t i = 2; i < kRows; ++i) {
           const auto cell = columns.cell(true, lane, (i-2)*kQueries + claim.ordinal);
           if (!cell) return false;
-          leaf.slots[i] = 1 + *cell;
+          slots[i] = 1 + *cell;
         }
-        for (size_t i = 0; i < kRows; ++i) {
-          const size_t first = next + 128*i;
-          bind_wallet_word(p, h, first, leaf.slots[i]-1, basis);
-          for (size_t b = 0; b < 128; ++b) {
-            const size_t slot = 1 + first+b, row = p.equations++;
-            p.corners.push_back({row, slot, slot, h.one()});
-            p.corners.push_back({row, slot, 0, h.one()});
-          }
-        }
-        const size_t nonce_bit = starts[lane] + 8*nonce;
-        auto slot = [&](size_t wire) -> size_t {
-          if (wire == 0) return 0;
-          if (wire == 1) return 1+p.zero_pad;
-          if (wire < kFirstWord) return 1+p.bit_cells[nonce_bit+wire-2];
-          return 1+next+(wire-kFirstWord);
-        };
-        size_t j = 0;
-        for (size_t gate = 0; gate < s.ends.size(); ++gate) {
-          const size_t row = p.equations++;
-          for (; j < s.ends[gate]; ++j) {
-            const auto [l,r] = s.products[j];
-            p.corners.push_back({row, slot(l), slot(r), h.one()});
-          }
-          p.corners.push_back({row, slot(kFirstGate+gate), 0, h.one()});
-        }
-        for (size_t b = 0; b < 256; ++b) {
-          const size_t row = p.equations++;
-          p.corners.push_back({row, slot(s.digest[b]), 0, h.one()});
-          if ((claim.digest.data[b/8] >> (b%8)) & 1) p.corners.push_back({row,0,0,h.one()});
-        }
-        next += cells;
-        leaves_.push_back(leaf);
+        if (!bind_leaf(p, lane, nonce, starts[lane]+8*nonce, slots, claim.digest, next))
+          return false;
       }
     }
     return true;

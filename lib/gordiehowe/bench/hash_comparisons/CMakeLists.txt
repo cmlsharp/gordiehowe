@@ -55,6 +55,8 @@ add_test(NAME GordieHoweIssuedBlock.AuthenticatedOpenings
          COMMAND aggregation_issued_bench layout --profile v2 --lanes 1 --seed 41 --prove --public-trees --check-binding)
 add_test(NAME GordieHoweIssuedBlock.StandalonePrivateLeaves
          COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --h-leaves 1 --seed 41 --check-binding)
+add_test(NAME GordieHoweIssuedBlock.StandaloneAffineLeaves
+         COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --h-leaves 1 --seed 41 --leaf-only --check-binding)
 add_test(NAME GordieHoweIssuedBlock.PublicPadding
          COMMAND aggregation_issued_bench padding --profile v2 --lanes 1 --seed 41 --reps 1)
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
@@ -67,6 +69,7 @@ set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.BinaryLeaf
                      GordieHoweIssuedBlock.AuthenticatedOpenings
                      GordieHoweIssuedBlock.StandalonePrivateLeaves
+                     GordieHoweIssuedBlock.StandaloneAffineLeaves
                      GordieHoweIssuedBlock.PublicPadding
                      GordieHoweIssuedBlock.CommittedInterpolation PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")
