@@ -15,8 +15,22 @@ namespace {
 namespace hook = examples::bench_hook;
 using bench::Flags;
 
+void checkpoint_flag(Flags &f) {
+  f.flag("shake-checkpoint", "round", "SHAKE round checkpoints: round, parity, or pair");
+}
+
+ShakePairs checkpoint_mode(const Flags &f, Parameters p) {
+  const auto value = f.str("shake-checkpoint");
+  if (value == "round") return {};
+  if (p.sha2) throw bench::UsageError("paired Keccak rounds require a SHAKE parameter set");
+  if (value == "parity") return lib::keccak::PairMode::kParity;
+  if (value == "pair") return lib::keccak::PairMode::kFull;
+  throw bench::UsageError("--shake-checkpoint must be round, parity, or pair");
+}
+
 void flags(Flags &f) {
   hook::add_bench_flags(f);
+  checkpoint_flag(f);
   f.flag("variant", "SLH-DSA-SHAKE-128s", "FIPS 205 parameter set")
       .toggle("bounded-wots", "use the restricted private WOTS slot capacities")
       .toggle("private-layer-node", "benchmark an XMSS layer with a private input root")
@@ -31,14 +45,16 @@ void run(const Flags &flags, Fn fn) {
   auto start = hook::Clock::now();
   const std::string part = flags.str("component");
   const Parameters suite = parameters(flags.str("variant"));
+  const auto pairs = checkpoint_mode(flags, suite);
   const auto schedule = flags.on("bounded-wots") ? WotsSchedule::Bounded : WotsSchedule::Full;
   if (flags.on("private-layer-node") && part != "layer")
     throw bench::UsageError("--private-layer-node requires --component layer");
   if (part == "chain") {
     if (schedule == WotsSchedule::Bounded)
       throw bench::UsageError("--bounded-wots requires --component layer or full");
-    hook::Setup setup{"slh-dsa-wots-chain", P::kId};
-    test::ChainExample<P> t(suite, !flags.on("uncached-seed"));
+    const std::string name = "slh-dsa-wots-chain" + checkpoint_suffix(pairs);
+    hook::Setup setup{name.c_str(), P::kId};
+    test::ChainExample<P> t(suite, !flags.on("uncached-seed"), pairs);
     setup.build = hook::ms_since(start);
     start = hook::Clock::now();
     auto c = compile(t.system);
@@ -50,10 +66,11 @@ void run(const Flags &flags, Fn fn) {
     const auto ex = test::benchmark_instance(suite, test::Bytes(32, 0x29), schedule, part == "layer");
     const std::string name = suite.name() + ".xmss" +
                              (flags.on("private-layer-node") ? ".private-node" : "") +
-                             (schedule == WotsSchedule::Bounded ? ".bounded" : "");
+                             (schedule == WotsSchedule::Bounded ? ".bounded" : "") +
+                             checkpoint_suffix(pairs);
     hook::Setup setup{name.c_str(), P::kId};
     start = hook::Clock::now();
-    test::LayerExample<P> t(suite, ex, schedule, flags.on("private-layer-node"));
+    test::LayerExample<P> t(suite, ex, schedule, flags.on("private-layer-node"), pairs);
     setup.build = hook::ms_since(start);
     std::fprintf(stderr, "%s keccak=%zu sha256=%zu sha512=%zu\n", name.c_str(), t.keccak,
                  t.sha256, t.sha512);
@@ -66,9 +83,10 @@ void run(const Flags &flags, Fn fn) {
       throw bench::UsageError("--uncached-seed requires --component chain");
     const auto ex = test::benchmark_instance(suite, test::Bytes(32, 0x29), schedule, part == "layer");
     start = hook::Clock::now();
-    const std::string name = suite.name() + (schedule == WotsSchedule::Bounded ? ".bounded" : "");
+    const std::string name = suite.name() + (schedule == WotsSchedule::Bounded ? ".bounded" : "") +
+                             checkpoint_suffix(pairs);
     hook::Setup setup{name.c_str(), P::kId};
-    Possession<P> t(ex.msg.size(), ex.ctx.size(), false, suite, schedule);
+    Possession<P> t(ex.msg.size(), ex.ctx.size(), false, suite, schedule, pairs);
     setup.build = hook::ms_since(start);
     std::fprintf(stderr, "%s compressions=%zu build_ms=%.1f\n", suite.name().c_str(),
                  t.permutations, setup.build);
@@ -81,6 +99,7 @@ void run(const Flags &flags, Fn fn) {
   }
 }
 void input_flags(Flags &f) {
+  checkpoint_flag(f);
   f.flag("profile", "v2q", "GordieHowe parameter set")
       .toggle("bounded-wots", "use the restricted private WOTS slot capacities")
       .flag("variant", "SLH-DSA-SHAKE-128s", "FIPS 205 parameter set")
@@ -105,6 +124,7 @@ test::Bytes read_file(const std::string &filename) {
 
 int file_command(const Flags &f, bool proving) {
   const Parameters suite = parameters(f.str("variant"));
+  const auto pairs = checkpoint_mode(f, suite);
   const auto key = read_file(path(f, "key"));
   if (key.size() != suite.key_bytes())
     throw bench::UsageError("incorrect public key length for --variant");
@@ -127,7 +147,7 @@ int file_command(const Flags &f, bool proving) {
                                            : "bounded WOTS capacities exceeded; use the full schedule");
   }
   return param_sets::with_profile(f.str("profile"), [&](auto p) {
-    Possession<decltype(p)> t(len, ctx.size(), disclose, suite, schedule);
+    Possession<decltype(p)> t(len, ctx.size(), disclose, suite, schedule, pairs);
     const auto c = compile(t.system);
     const test::Bytes empty;
     auto prep = c->prepare(t.statement(key, ctx, disclose ? msg : empty));

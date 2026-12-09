@@ -49,14 +49,14 @@ struct ChainExample {
   Bytes addr, signature;
   unsigned start = 6;
 
-  explicit ChainExample(Parameters p = kShake128s, bool cache_seed = true)
+  explicit ChainExample(Parameters p = kShake128s, bool cache_seed = true, ShakePairs pairs = {})
       : params(p), addr(p.n + 28, 0x19), signature(p.n, 0x53) {
-    auto &h = system.domain(domain_profile<P>(field, rs), "H");
+    auto &h = system.domain(slh_domain_profile<P>(field, rs, pairs), "H");
     prefix = h.pub(Bit{}, "seed-and-address", addr.size() * 8);
     endpoint = h.pub(Bit{}, "endpoint", p.n * 8);
     block = h.priv(Bit{}, "signature-block", p.n * 8);
     digit = h.priv(Bit{}, "digit", 4);
-    Circuit<F> op(h);
+    Circuit<F> op(h, "slh", pairs);
     Verification<Circuit<F>> program(op, p, cache_seed);
     program.start_seed(Expr<F, Bit>(prefix).slice(0, 8 * p.n));
     const auto out = program.chain(prefix, block, digit);

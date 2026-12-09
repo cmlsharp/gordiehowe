@@ -18,9 +18,24 @@
 #include "gordiehowe/examples/slh_dsa/sha2.h"
 #include "gordiehowe/examples/slh_dsa/shake128s.h"
 #include "gordiehowe/lib/keccak.h"
+#include "gordiehowe/lib/keccak_pairs.h"
 #include "gordiehowe/system.h"
 
 namespace proofs::gordiehowe::examples::slh_dsa {
+
+using ShakePairs = std::optional<lib::keccak::PairMode>;
+
+inline std::string checkpoint_suffix(ShakePairs pairs) {
+  if (!pairs) return "";
+  return *pairs == lib::keccak::PairMode::kParity ? ".pair-parity" : ".pair";
+}
+
+template <class P, class F, class RS>
+auto slh_domain_profile(const F &field, const RS &rs, ShakePairs pairs) {
+  auto profile = domain_profile<P>(field, rs);
+  if (pairs) profile.min_skip_width = std::min(profile.min_skip_width, 8u);
+  return profile;
+}
 
 template <class F>
 struct Circuit {
@@ -28,17 +43,20 @@ struct Circuit {
   Domain<F> &h;
   lib::keccak::SpongeBatch<F> batch;
   std::string prefix;
+  ShakePairs pairs;
   std::optional<sha2::Compression<F, uint32_t>> sha256;
   std::optional<sha2::Compression<F, uint64_t>> sha512;
   size_t hashes = 0, permutations = 0, sha256_blocks = 0, sha512_blocks = 0, wires = 0;
-  explicit Circuit(Domain<F> &domain, const std::string &name = "slh")
-      : h(domain), batch(lib::keccak::keccak_batch(h, name + ".keccak")), prefix(name + ".") {}
+  explicit Circuit(Domain<F> &domain, const std::string &name = "slh", ShakePairs mode = {})
+      : h(domain), batch(lib::keccak::keccak_batch(h, name + ".keccak")),
+        prefix(name + "."), pairs(mode) {}
   Bits bytes(const std::vector<uint8_t> &b) {
     return lib::keccak::constant_input(h, lib::keccak::constant_bytes(b));
   }
   Bits shake(const Bits &input, size_t len) {
-    const auto call =
-        lib::keccak::shake256(batch, prefix + "hash." + std::to_string(hashes++), input, len);
+    const auto name = prefix + "hash." + std::to_string(hashes++);
+    const auto call = pairs ? lib::keccak::shake256_pairs(batch, name, input, len, *pairs)
+                            : lib::keccak::shake256(batch, name, input, len);
     permutations += call.perms;
     return Bits(call.out).flat();
   }
@@ -88,8 +106,9 @@ template <class F>
 size_t assert_signature(Domain<F> &h, const Expr<F, Bit> &pk, const Expr<F, Bit> &sig,
                         const Expr<F, Bit> *msg, const Expr<F, Bit> *ctx,
                         const std::string &name = "slh", Parameters params = kShake128s,
-                        WotsSchedule schedule = WotsSchedule::Full) {
-  Circuit<F> op(h, name);
+                        WotsSchedule schedule = WotsSchedule::Full, ShakePairs pairs = {}) {
+  if (params.sha2 && pairs) throw std::invalid_argument("paired Keccak rounds require SHAKE");
+  Circuit<F> op(h, name, pairs);
   const auto root = Verification<Circuit<F>>(op, params, true, schedule).root(pk, sig, msg, ctx);
   assert_equal(root, pk.slice(8 * params.n, 16 * params.n), name + ".root");
   return op.permutations + op.sha256_blocks + op.sha512_blocks;
@@ -122,14 +141,15 @@ struct Possession {
   size_t permutations;
 
   Possession(size_t msg_bytes, size_t ctx_bytes, bool disclose_message = false,
-             Parameters suite = kShake128s, WotsSchedule schedule = WotsSchedule::Full)
+             Parameters suite = kShake128s, WotsSchedule schedule = WotsSchedule::Full,
+             ShakePairs pairs = {})
       : params(checked(suite)),
         system((params == kShake128s ? "slh-dsa-shake-128s" : params.name()) +
-               (schedule == WotsSchedule::Bounded ? ".bounded-wots" : "")) {
+               (schedule == WotsSchedule::Bounded ? ".bounded-wots" : "") + checkpoint_suffix(pairs)) {
     if (msg_bytes > std::numeric_limits<size_t>::max() / 8)
       throw std::invalid_argument("SLH-DSA message length overflow");
     if (ctx_bytes > 255) throw std::invalid_argument("SLH-DSA context exceeds 255 bytes");
-    auto &h = system.domain(domain_profile<P>(field, rs), "H");
+    auto &h = system.domain(slh_domain_profile<P>(field, rs, pairs), "H");
     pk = h.pub(Bit{}, "pk", 8 * params.key_bytes());
     sig = h.priv(Bit{}, "signature", 8 * params.sig_bytes());
     std::optional<Bits> m, c;
@@ -147,7 +167,7 @@ struct Possession {
       }
     }
     permutations = assert_signature(h, Bits(pk), Bits(sig), m ? &*m : nullptr,
-                                    c ? &*c : nullptr, "slh", params, schedule);
+                                    c ? &*c : nullptr, "slh", params, schedule, pairs);
   }
 
   Assignment statement(std::span<const uint8_t> key, std::span<const uint8_t> ctx,

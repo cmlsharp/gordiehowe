@@ -393,7 +393,7 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
     o.round_pads = size_t(sk.D) * sk.layout.logs;
     o.terminal_pad = sk.layout.terminal;
     o.d_pad = sk.linear ? sk.layout.product : 0;
-    o.top_pad = sk.linear ? sk.layout.product + 1 : 0;
+    o.top_pad = sk.linear ? sk.layout.product + sk.D - 1 : 0;
     o.top_pads = sk.linear ? sk.rel.parts() : 0;
     o.bit_pads = 2 * b.bit_phase;
     o.bit_pad = b.bit_phase != 0 ? sk.layout.count : 0;
@@ -427,7 +427,7 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
       o.points.push_back(rounds_of("batch.round", n));
     }
     if (sk.linear) {
-      o.messages.push_back({"batch.terminal.d", 1, 1});
+      o.messages.push_back({"batch.terminal.d", sk.D - 1, 1});
       o.points.push_back(outside_point("batch.terminal", 0));
     }
     o.messages.push_back({"batch.terminal.operands", sk.K, 1});
@@ -460,7 +460,7 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
     }
     charge("batch.skip", 1, uint64_t(sk.D) * (sk.width() - 1), 0);
     charge("batch.round", n, sk.D + (b.selector_free ? 0 : 1), 0);
-    if (sk.linear) charge("batch.terminal", 1, 0, 2);
+    if (sk.linear) charge("batch.terminal", 1, 0, sk.D);
     charge("batch.opening", 1, 1, 0);
     charge("batch.bit", b.bit_phase, 2, 0);
     for (const auto &m : sk.rel.monomials) {
@@ -534,6 +534,9 @@ inline std::string v2_batch_unsupported(const std::string &domain,
   const std::string who =
       "the batch '" + b.name + "' of domain " + domain + " ";
   static const char kSuffix[] = ", which the program export does not model";
+  if (b.linear_terminal && b.degree != 2)
+    return who + "uses the degree-" + std::to_string(b.degree) +
+           " masked terminal" + kSuffix;
   if (b.coordinate_points && !b.linear_terminal)
     return who + "draws its zerocheck point one coordinate per challenge "
                  "point under the product terminal (the rounds "

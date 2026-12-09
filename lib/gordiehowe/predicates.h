@@ -252,9 +252,11 @@ Ref<F, PolyType<X>, Committed> Domain<F>::priv(const std::string &nm,
 template <class F>
 Ref<F, Bit, Committed> Domain<F>::priv(const std::string &nm,
                                        const Expr<F, Bit> &e,
-                                       const HostStep<F> &step) {
+                                       const HostStep<F> &step,
+                                       Placement placement) {
   const auto y = expr_advice(Bit{}, nm + ".value", e.node, &step);
-  assert_equal(y, e, Name(nm));
+  const auto predicate = assert_equal(y, e, Name(nm));
+  if (placement != Placement::kAuto) predicate.pin(placement);
   return y;
 }
 

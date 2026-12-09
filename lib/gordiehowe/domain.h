@@ -744,7 +744,7 @@ struct DomainProfile {
   // constraint on the pads.
   bool single_hand = false;
   // The domain's commitment has no product constraint it can avoid: a
-  // batch of degree 2 ends in the linear terminal (compiler/field_skip.h),
+  // batch of degree 2 or 4 ends in the linear terminal (compiler/field_skip.h),
   // the squaring chains of its packing stages are checked by one Frobenius
   // response (compiler/tree_zk.h), and the placement rule sends no check to
   // quadratic triples. A declared triple (quad) and a batch of degree above
@@ -1241,7 +1241,8 @@ class Domain : public virtual DomainCore {
   // characteristic 2 where E and STEP's base have word-level programs;
   // E's program otherwise. The same value, node and predicate.
   Ref<F, Bit, Committed> priv(const std::string &nm, const Expr<F, Bit> &e,
-                              const HostStep<F> &step);
+                              const HostStep<F> &step,
+                              Placement placement = Placement::kAuto);
   // copy_of(x), copy_of(nm, x) for a Bit value X of another field: this
   // domain's private Bit copy y of X's shape, filled by copying the bits,
   // and the cross-field assert_equal(y, x), this domain's side first (the

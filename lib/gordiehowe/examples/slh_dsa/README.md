@@ -26,6 +26,31 @@ For a nonempty context, pass `--context ctx.bin` on both commands. To disclose t
 
 The optional bounded WOTS schedule gives a faster prover for eligible signatures in all twelve parameter sets. The circuit checks the capacity condition privately. [Construction, coverage and measurements](bounded-wots.md)
 
+### Paired Keccak rounds
+
+For SHAKE variants, `--shake-checkpoint parity` retains the five 64-bit column parities between adjacent Keccak rounds. `--shake-checkpoint pair` omits the entire middle state. Both use a degree-four constraint to verify the second output, support multi-block absorb and squeeze, and preserve the original signature relation. The default `round` retains a full state after every round. Choose the same mode on `bench`, `prove`, and `verify`.
+
+The table gives medians of five accepting proofs for SHAKE-128s, on one Apple M2 Pro core, macOS 15.7.7, 32 GiB RAM, LLVM 21.1.8 Release. All runs use the same V2 classical profile and `GH_ROUND_TARGET=246`, the regular WOTS schedule, and `GH_THREADS=single`. Timings include witness assembly and exclude circuit setup. Memory covers the complete process. [Per-trial measurements](quartic-checkpoints.tsv)
+
+| Relation | Checkpoints | Proof (bytes) | Prove (ms) | Verify (ms) | Peak GiB |
+|---|---|---:|---:|---:|---:|
+| WOTS+ chain, 15 permutations | round | 32,128 | 9.38 | 2.88 | 0.13 |
+| | parity | 29,280 | 14.87 | 3.25 | 0.14 |
+| | pair | 28,064 | 219.82 | 3.70 | 0.33 |
+| Private XMSS layer, 539 permutations | round | 129,894 | 310.12 | 94.40 | 2.28 |
+| | parity | 106,758 | 466.90 | 83.70 | 2.61 |
+| | pair | 98,438 | 8,841.34 | 105.40 | 6.06 |
+| Full possession, 3,959 permutations | round | 317,478 | 2,603.43 | 656.20 | 11.90 |
+| | parity | 253,846 | 4,007.35 | 618.90 | 16.79 |
+
+On the complete signature, five parities save 63,632 bytes (20.0%) and add 1.40 seconds of proving. Verification takes 37 ms less. The full `pair` setting has measurements through one private XMSS layer. Reproduce the full parity row with the following command.
+
+```sh
+GH_THREADS=single GH_ROUND_TARGET=246 build/bench/slh_dsa_bench bench \
+  --profile v2 --variant SLH-DSA-SHAKE-128s --component full \
+  --shake-checkpoint parity --reps 5
+```
+
 ## Cost of the SHAKE-128s relation
 
 The circuit hashes the FIPS pure-mode prefix, context and message with the signature randomizer and public key. It computes the 14 FORS roots from their selected leaves and authentication paths, verifies all seven XMSS layers, and checks the last root against the public key. The secret WOTS+ digit selects the point where its signature block enters the chain. Each chain executes the same 15 hash steps for every digit. At digit 15, the signature block supplies the endpoint directly. The checksum derives from the previous root. Merkle levels use the same private direction bit for both children. [Verification program](shake128s.h)

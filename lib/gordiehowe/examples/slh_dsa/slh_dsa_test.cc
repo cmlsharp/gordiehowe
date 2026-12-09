@@ -241,8 +241,8 @@ TEST(SlhDsa, ConstrainedSha2BlocksAgainstEVP) {
   }
 }
 
-TEST(SlhDsa, PrivateDigitWotsProof) {
-  ChainExample<param_sets::V2Params> t;
+void check_private_wots(ShakePairs pairs) {
+  ChainExample<param_sets::V2Params> t(kShake128s, true, pairs);
   auto c = compile(t.system);
   SecureRandomEngine rng;
   for (unsigned d : {0, 6, 15}) {
@@ -257,6 +257,45 @@ TEST(SlhDsa, PrivateDigitWotsProof) {
     EXPECT_FALSE(c->prepare(st).verify(proof));
     proof.back() ^= 1;
     EXPECT_FALSE(prep.verify(proof));
+  }
+}
+
+TEST(SlhDsa, PrivateDigitWotsProof) { check_private_wots({}); }
+
+TEST(SlhDsa, QuarticPrivateDigitWotsProof) {
+  check_private_wots(lib::keccak::PairMode::kParity);
+  check_private_wots(lib::keccak::PairMode::kFull);
+}
+
+TEST(SlhDsa, QuarticShakeMultipleAbsorbsAndSqueezes) {
+  using P = param_sets::V2Params;
+  using F = P::HashField;
+  using Sys = ConstraintSystem<P::ProtocolHash, F>;
+  F field;
+  LCH14ReedSolomonFactory<F> rs(field);
+  const Bytes msg(137, 0xb6);
+  Host reference;
+  auto expected = reference.shake(reference.bytes(msg), 148).packed();
+  for (auto mode : {lib::keccak::PairMode::kParity, lib::keccak::PairMode::kFull}) {
+    Sys sys{"slh-quartic-shake"};
+    auto &h = sys.domain(slh_domain_profile<P>(field, rs, mode), "H");
+    const auto in = h.priv(Bit{}, "input", 8 * msg.size());
+    const auto out = h.pub(Bit{}, "digest", 8 * expected.size());
+    Circuit<F> op(h, "slh", mode);
+    assert_equal(op.shake(in, expected.size()), out, "matches");
+    ASSERT_EQ(op.permutations, 3u);
+    Sys::Assignment statement, witness;
+    statement.set(out, input_bits(field, expected));
+    witness.set(in, input_bits(field, msg));
+    auto compiled = compile(sys);
+    auto prep = compiled->prepare(statement);
+    SecureRandomEngine rng;
+    auto proof = prep.prove(witness, rng);
+    EXPECT_TRUE(prep.verify(proof));
+    auto bad = expected;
+    bad.back() ^= 1;
+    statement.set(out, input_bits(field, bad));
+    EXPECT_FALSE(compiled->prepare(statement).verify(proof));
   }
 }
 
