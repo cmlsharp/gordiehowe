@@ -101,6 +101,26 @@ structure RoundRecord where
   output : Array Word
   deriving Repr, Inhabited
 
+structure ExpansionRecord where
+  block : ℕ
+  index : ℕ
+  w16 : Word
+  w15 : Word
+  w7 : Word
+  w2 : Word
+  addStart : ℕ
+  sigmaStart : ℕ
+  out : Word
+  deriving Repr, Inhabited
+
+structure FeedRecord where
+  block : ℕ
+  input : Array Word
+  pre : Array Word
+  addStart : ℕ
+  out : Array Word
+  deriving Repr, Inhabited
+
 structure Builder where
   next : ℕ := 258
   rows : Array Row := #[]
@@ -110,6 +130,8 @@ structure Builder where
   choices : Array ChoiceRecord := #[]
   majorities : Array MajorityRecord := #[]
   rounds : Array RoundRecord := #[]
+  expansions : Array ExpansionRecord := #[]
+  feeds : Array FeedRecord := #[]
   deriving Repr
 
 def gate (raw : List Term) : StateM Builder Wire := do
@@ -199,12 +221,23 @@ def compress (iv : Array Word) (block : ℕ) : StateM Builder (Array Word) := do
   let mut h := iv[7]!
   for t in [0:64] do
     if 16 ≤ t then
+      let before ← get
+      let addStart := before.adds.size
+      let sigmaStart := before.sigmas.size
+      let w16 := w[t-16]!
+      let w15 := w[t-15]!
+      let w7 := w[t-7]!
+      let w2 := w[t-2]!
       let s0 ← sigma w[t-15]! 7 18 3 true
       let left ← add w[t-16]! s0
       let s1 ← sigma w[t-2]! 17 19 10 true
       let right ← add w[t-7]! s1
       let word ← add left right
       w := w.push word
+      let after ← get
+      let expansion : ExpansionRecord :=
+        ⟨block,t,w16,w15,w7,w2,addStart,sigmaStart,word⟩
+      set { after with expansions := after.expansions.push expansion }
     let input := #[a,b,c,d,e,f,g,h]
     let before ← get
     let addStart := before.adds.size
@@ -248,10 +281,15 @@ def compress (iv : Array Word) (block : ℕ) : StateM Builder (Array Word) := do
       choiceIndex,majorityIndex,#[a,b,c,d,e,f,g,h]⟩
     set { after with rounds := after.rounds.push round }
   let out := #[a,b,c,d,e,f,g,h]
+  let beforeFeed ← get
+  let feedStart := beforeFeed.adds.size
   let mut result := #[]
   for j in [0:8] do
     let word ← add out[j]! iv[j]!
     result := result.push word
+  let afterFeed ← get
+  let feed : FeedRecord := ⟨block,iv,out,feedStart,result⟩
+  set { afterFeed with feeds := afterFeed.feeds.push feed }
   return result
 
 def parent : StateM Builder (Array Wire) := do
@@ -362,16 +400,71 @@ abbrev RoundRecord.Layout (r : RoundRecord) (b : Builder) : Prop :=
   (ad 5).x = r.input[3]! ∧ (ad 5).y = (ad 3).out ∧
   (ad 6).x = (ad 3).out ∧ (ad 6).y = (ad 4).out ∧
   r.output = #[(ad 6).out, r.input[0]!, r.input[1]!, r.input[2]!,
-    (ad 5).out, r.input[4]!, r.input[5]!, r.input[6]!]
+    (ad 5).out, r.input[4]!, r.input[5]!, r.input[6]!] ∧
+  r.constant = AggregateNativeSHASchedule.constant
+    ((V2WalletHash.SHA256.constants.get (Fin.ofNat 64 r.index)).toNat) ∧
+  (r.index < 16 → r.word = (messageWords r.block)[r.index]!)
 
 def RoundRecord.shapeCheck (r : RoundRecord) (b : Builder) : Bool :=
   decide (r.Layout b)
 
+abbrev ExpansionRecord.Layout (r : ExpansionRecord) (b : Builder) : Prop :=
+  let ad := fun i : ℕ => b.adds[r.addStart+i]!
+  let sg := fun i : ℕ => b.sigmas[r.sigmaStart+i]!
+  r.addStart + 3 ≤ b.adds.size ∧ r.sigmaStart + 2 ≤ b.sigmas.size ∧
+  (sg 0).x = r.w15 ∧ (sg 0).a = 7 ∧ (sg 0).b = 18 ∧
+  (sg 0).c = 3 ∧ (sg 0).shift = true ∧
+  (ad 0).x = r.w16 ∧ (ad 0).y = (sg 0).out ∧
+  (sg 1).x = r.w2 ∧ (sg 1).a = 17 ∧ (sg 1).b = 19 ∧
+  (sg 1).c = 10 ∧ (sg 1).shift = true ∧
+  (ad 1).x = r.w7 ∧ (ad 1).y = (sg 1).out ∧
+  (ad 2).x = (ad 0).out ∧ (ad 2).y = (ad 1).out ∧
+  r.out = (ad 2).out
+
+def ExpansionRecord.shapeCheck (r : ExpansionRecord) (b : Builder) : Bool :=
+  decide (r.Layout b)
+
+def Builder.expansionsCheck (b : Builder) : Bool :=
+  b.expansions.all (fun r => r.shapeCheck b) &&
+    decide (b.expansions.size = 96 ∧ ∀ i : Fin 96,
+      let k := (i.val / 48)*64 + 16 + i.val % 48
+      let e := b.expansions[i.val]!
+      e.block = i.val / 48 ∧ e.index = 16 + i.val % 48 ∧
+      (b.rounds[k]!).word = e.out ∧
+      e.w16 = (b.rounds[k-16]!).word ∧
+      e.w15 = (b.rounds[k-15]!).word ∧
+      e.w7 = (b.rounds[k-7]!).word ∧
+      e.w2 = (b.rounds[k-2]!).word)
+
+abbrev FeedRecord.Layout (r : FeedRecord) (b : Builder) : Prop :=
+  r.input.size = 8 ∧ r.pre.size = 8 ∧ r.out.size = 8 ∧
+  r.addStart + 8 ≤ b.adds.size ∧
+  ∀ i : Fin 8,
+    (b.adds[r.addStart+i.val]!).x = r.pre[i.val]! ∧
+    (b.adds[r.addStart+i.val]!).y = r.input[i.val]! ∧
+    (b.adds[r.addStart+i.val]!).out = r.out[i.val]!
+
+def FeedRecord.shapeCheck (r : FeedRecord) (b : Builder) : Bool :=
+  decide (r.Layout b)
+
+def Builder.feedsCheck (b : Builder) : Bool :=
+  b.feeds.all (fun r => r.shapeCheck b) &&
+    decide (b.feeds.size = 2 ∧
+      (b.feeds[0]!).block = 0 ∧ (b.feeds[1]!).block = 1 ∧
+      (b.feeds[0]!).input = initialState ∧
+      (b.feeds[0]!).pre = (b.rounds[63]!).output ∧
+      (b.feeds[1]!).input = (b.feeds[0]!).out ∧
+      (b.rounds[64]!).input = (b.feeds[0]!).out ∧
+      (b.feeds[1]!).pre = (b.rounds[127]!).output)
+
 def Builder.roundsCheck (b : Builder) : Bool :=
-  b.rounds.all (fun r => r.shapeCheck b) &&
+  ((b.rounds.all (fun r => r.shapeCheck b) &&
     decide (b.rounds.size = 128 ∧ ∀ i : Fin 128,
       (b.rounds[i.val]!).block = i.val / 64 ∧
-      (b.rounds[i.val]!).index = i.val % 64)
+      (b.rounds[i.val]!).index = i.val % 64) &&
+    decide (∀ i : Fin 127, i.val % 64 < 63 →
+      (b.rounds[i.val+1]!).input = (b.rounds[i.val]!).output)) &&
+    b.expansionsCheck) && b.feedsCheck
 
 def Builder.helpersCheck (b : Builder) : Bool :=
   b.sigmas.all (fun r => r.shapeCheck b) &&
@@ -397,20 +490,39 @@ def scheduleCheck (t : Trace) : Bool :=
 def fullCheck (t : Trace) : Bool :=
   scheduleCheck t && replay.2.addsCheck
 
+def finalWireCheck : Bool :=
+  decide (∀ i : Fin 256, replay.1[i.val]! =
+    ((replay.2.feeds[1]!).out[i.val/32]!)[8*(3-(i.val/8)%4)+i.val%8]!)
+
 def allCheck (t : Trace) : Bool :=
-  fullCheck t && replay.2.helpersCheck
+  (fullCheck t && replay.2.helpersCheck) && finalWireCheck
 
 theorem allCheck_full (t : Trace) (h : allCheck t = true) :
     fullCheck t = true := by
   have hh : fullCheck t = true ∧ replay.2.helpersCheck = true := by
-    simpa [allCheck] using h
+    have hp : (fullCheck t = true ∧ replay.2.helpersCheck = true) ∧
+        finalWireCheck = true := by simpa [allCheck] using h
+    exact hp.1
   exact hh.1
 
 theorem allCheck_helpers (t : Trace) (h : allCheck t = true) :
     replay.2.helpersCheck = true := by
   have hh : fullCheck t = true ∧ replay.2.helpersCheck = true := by
-    simpa [allCheck] using h
+    have hp : (fullCheck t = true ∧ replay.2.helpersCheck = true) ∧
+        finalWireCheck = true := by simpa [allCheck] using h
+    exact hp.1
   exact hh.2
+
+theorem allCheck_final_wire (t : Trace) (h : allCheck t = true)
+    (i : Fin 256) :
+    replay.1[i.val]! =
+      ((replay.2.feeds[1]!).out[i.val/32]!)[8*(3-(i.val/8)%4)+i.val%8]! := by
+  have hp : (fullCheck t = true ∧ replay.2.helpersCheck = true) ∧
+      finalWireCheck = true := by simpa [allCheck] using h
+  have hc : ∀ i : Fin 256, replay.1[i.val]! =
+      ((replay.2.feeds[1]!).out[i.val/32]!)[8*(3-(i.val/8)%4)+i.val%8]! := by
+    simpa only [finalWireCheck, decide_eq_true_eq] using hp.2
+  exact hc i
 
 theorem allCheck_sigma_layout (t : Trace) (h : allCheck t = true)
     (j : ℕ) (hj : j < replay.2.sigmas.size) :
@@ -459,15 +571,142 @@ theorem allCheck_round_layout (t : Trace) (h : allCheck t = true)
     simp only [Builder.helpersCheck, Bool.and_eq_true] at hc
     exact hc.2
   have hrounds : replay.2.rounds.all (fun r => r.shapeCheck replay.2) = true := by
-    have hp : replay.2.rounds.all (fun r => r.shapeCheck replay.2) = true ∧
+    have hp : (((replay.2.rounds.all (fun r => r.shapeCheck replay.2) = true ∧
         decide (replay.2.rounds.size = 128 ∧ ∀ i : Fin 128,
           (replay.2.rounds[i.val]!).block = i.val / 64 ∧
-          (replay.2.rounds[i.val]!).index = i.val % 64) = true := by
+          (replay.2.rounds[i.val]!).index = i.val % 64) = true) ∧
+        decide (∀ i : Fin 127, i.val % 64 < 63 →
+          (replay.2.rounds[i.val+1]!).input =
+            (replay.2.rounds[i.val]!).output) = true) ∧
+        replay.2.expansionsCheck = true) ∧ replay.2.feedsCheck = true := by
       simpa [Builder.roundsCheck] using hh
-    exact hp.1
+    exact hp.1.1.1.1
   have hr := Array.all_eq_true.mp hrounds j hj
   simpa only [RoundRecord.shapeCheck, RoundRecord.Layout,
     decide_eq_true_eq] using hr
+
+theorem allCheck_round_next (t : Trace) (h : allCheck t = true)
+    (i : Fin 127) (hi : i.val % 64 < 63) :
+    (replay.2.rounds[i.val+1]!).input =
+      (replay.2.rounds[i.val]!).output := by
+  have hh := allCheck_helpers t h
+  simp only [Builder.helpersCheck, Builder.roundsCheck, Bool.and_eq_true,
+    decide_eq_true_eq] at hh
+  exact hh.2.1.1.2 i hi
+
+theorem allCheck_round_order (t : Trace) (h : allCheck t = true)
+    (i : Fin 128) :
+    (replay.2.rounds[i.val]!).block = i.val / 64 ∧
+    (replay.2.rounds[i.val]!).index = i.val % 64 := by
+  have hh := allCheck_helpers t h
+  simp only [Builder.helpersCheck, Builder.roundsCheck, Bool.and_eq_true,
+    decide_eq_true_eq] at hh
+  exact hh.2.1.1.1.2.2 i
+
+theorem allCheck_round_count (t : Trace) (h : allCheck t = true) :
+    replay.2.rounds.size = 128 := by
+  have hh := allCheck_helpers t h
+  simp only [Builder.helpersCheck, Builder.roundsCheck, Bool.and_eq_true,
+    decide_eq_true_eq] at hh
+  exact hh.2.1.1.1.2.1
+
+theorem allCheck_round_initial_word (t : Trace) (h : allCheck t = true)
+    (j : ℕ) (hj : j < replay.2.rounds.size)
+    (hindex : (replay.2.rounds[j]).index < 16) :
+    (replay.2.rounds[j]).word =
+      (messageWords (replay.2.rounds[j]).block)[(replay.2.rounds[j]).index]! := by
+  have hl := allCheck_round_layout t h j hj
+  rcases hl with ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
+    _,_,_,_,_,_,_,_,_,_,_,_,_,⟨_,hinput⟩⟩
+  exact hinput hindex
+
+theorem allCheck_round_initial_word_bang (t : Trace) (h : allCheck t = true)
+    (i : Fin 128) (hi : i.val % 64 < 16) :
+    (replay.2.rounds[i.val]!).word =
+      (messageWords (i.val / 64))[i.val % 64]! := by
+  have hcount := allCheck_round_count t h
+  have hidx : i.val < replay.2.rounds.size := by
+    rw [hcount]
+    exact i.isLt
+  have hb : replay.2.rounds[i.val] = replay.2.rounds[i.val]! := by
+    rw [Array.getElem_eq_getD default, Array.getElem!_eq_getD]
+  have horder := allCheck_round_order t h i
+  have hindex : (replay.2.rounds[i.val]).index < 16 := by
+    rw [hb, horder.2]
+    exact hi
+  have hw := allCheck_round_initial_word t h i.val hidx hindex
+  rw [hb, horder.1, horder.2] at hw
+  exact hw
+
+theorem allCheck_expansion_layout (t : Trace) (h : allCheck t = true)
+    (j : ℕ) (hj : j < replay.2.expansions.size) :
+    (replay.2.expansions[j]).Layout replay.2 := by
+  have hh := allCheck_helpers t h
+  simp only [Builder.helpersCheck, Builder.roundsCheck, Bool.and_eq_true] at hh
+  have he := hh.2.1.2
+  simp only [Builder.expansionsCheck, Bool.and_eq_true] at he
+  have hj' := Array.all_eq_true.mp he.1 j hj
+  simpa only [ExpansionRecord.shapeCheck, decide_eq_true_eq] using hj'
+
+theorem allCheck_expansion_word (t : Trace) (h : allCheck t = true)
+    (i : Fin 96) :
+    (replay.2.rounds[(i.val / 48)*64 + 16 + i.val % 48]!).word =
+      (replay.2.expansions[i.val]!).out := by
+  have hh := allCheck_helpers t h
+  simp only [Builder.helpersCheck, Builder.roundsCheck, Bool.and_eq_true] at hh
+  have he := hh.2.1.2
+  simp only [Builder.expansionsCheck, Bool.and_eq_true, decide_eq_true_eq] at he
+  exact (he.2.2 i).2.2.1
+
+theorem allCheck_expansion_prior (t : Trace) (h : allCheck t = true)
+    (i : Fin 96) :
+    let k := (i.val / 48)*64 + 16 + i.val % 48
+    let e := replay.2.expansions[i.val]!
+    e.w16 = (replay.2.rounds[k-16]!).word ∧
+    e.w15 = (replay.2.rounds[k-15]!).word ∧
+    e.w7 = (replay.2.rounds[k-7]!).word ∧
+    e.w2 = (replay.2.rounds[k-2]!).word := by
+  have hh := allCheck_helpers t h
+  simp only [Builder.helpersCheck, Builder.roundsCheck, Bool.and_eq_true] at hh
+  have he := hh.2.1.2
+  simp only [Builder.expansionsCheck, Bool.and_eq_true,
+    decide_eq_true_eq] at he
+  exact (he.2.2 i).2.2.2
+
+theorem allCheck_expansion_count (t : Trace) (h : allCheck t = true) :
+    replay.2.expansions.size = 96 := by
+  have hh := allCheck_helpers t h
+  simp only [Builder.helpersCheck, Builder.roundsCheck, Bool.and_eq_true] at hh
+  have he := hh.2.1.2
+  simp only [Builder.expansionsCheck, Bool.and_eq_true,
+    decide_eq_true_eq] at he
+  exact he.2.1
+
+theorem allCheck_feed_layout (t : Trace) (h : allCheck t = true)
+    (j : ℕ) (hj : j < replay.2.feeds.size) :
+    (replay.2.feeds[j]).Layout replay.2 := by
+  have hh := allCheck_helpers t h
+  simp only [Builder.helpersCheck, Builder.roundsCheck, Bool.and_eq_true] at hh
+  have hf := hh.2.2
+  simp only [Builder.feedsCheck, Bool.and_eq_true] at hf
+  have hj' := Array.all_eq_true.mp hf.1 j hj
+  simpa only [FeedRecord.shapeCheck, decide_eq_true_eq] using hj'
+
+theorem allCheck_feed_chain (t : Trace) (h : allCheck t = true) :
+    replay.2.feeds.size = 2 ∧
+      (replay.2.feeds[0]!).block = 0 ∧
+      (replay.2.feeds[1]!).block = 1 ∧
+      (replay.2.feeds[0]!).input = initialState ∧
+      (replay.2.feeds[0]!).pre = (replay.2.rounds[63]!).output ∧
+      (replay.2.feeds[1]!).input = (replay.2.feeds[0]!).out ∧
+      (replay.2.rounds[64]!).input = (replay.2.feeds[0]!).out ∧
+      (replay.2.feeds[1]!).pre = (replay.2.rounds[127]!).output := by
+  have hh := allCheck_helpers t h
+  simp only [Builder.helpersCheck, Builder.roundsCheck, Bool.and_eq_true] at hh
+  have hf := hh.2.2
+  simp only [Builder.feedsCheck, Bool.and_eq_true,
+    decide_eq_true_eq] at hf
+  exact hf.2
 
 theorem fullCheck_schedule (t : Trace) (h : fullCheck t = true) :
     scheduleCheck t = true := by
