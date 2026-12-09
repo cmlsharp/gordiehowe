@@ -38,6 +38,14 @@ class AggregationStudyTest(unittest.TestCase):
         self.assertEqual(wire.encoded, 64 * 16 * 16)
         self.assertEqual(wire.size, 32 + 44 * 16 + 64 * (16 * 16 + 6 * 32) + 5 * 16)
 
+    def test_short_terminal_saves_one_element_only_at_last_stage(self):
+        for cells in (64, 65, 16385):
+            stages = list(estimate.switch_stages(cells))
+            full = estimate.folding_wire(cells, 32, 32, 178)
+            short = estimate.folding_wire(cells, 32, 32, 178, omit_terminal_coordinate=True)
+            self.assertEqual(full.size-short.size, min(stages[-1][1], 178)*32 if stages else 0)
+            self.assertEqual(full.encoded, short.encoded)
+
     def test_multiproof_sibling_count(self):
         for q in range(1, 9):
             counts = []

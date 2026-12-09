@@ -195,12 +195,16 @@ class AggregateCursor {
 
 // The proof carries canonical payloads. Tags and fixed lengths are recovered
 // from the public schedule and absorbed into the Fiat--Shamir transcript.
+enum class TerminalEncoding { kFull, kOmitCoordinate };
+
 class AggregateIO {
  public:
-  AggregateIO(ByteVector& output, AggregateTranscript& transcript)
-      : transcript(transcript), output_(&output), input_({}) {}
-  AggregateIO(std::span<const uint8_t> input, AggregateTranscript& transcript)
-      : transcript(transcript), output_(nullptr), input_(input) {}
+  AggregateIO(ByteVector& output, AggregateTranscript& transcript,
+              TerminalEncoding terminal = TerminalEncoding::kFull)
+      : transcript(transcript), terminal(terminal), output_(&output), input_({}) {}
+  AggregateIO(std::span<const uint8_t> input, AggregateTranscript& transcript,
+              TerminalEncoding terminal = TerminalEncoding::kFull)
+      : transcript(transcript), terminal(terminal), output_(nullptr), input_(input) {}
 
   bool proving() const { return output_ != nullptr; }
   bool finished() const { return ok_ && input_.empty() && transcript.valid(); }
@@ -264,6 +268,7 @@ class AggregateIO {
   }
 
   AggregateTranscript& transcript;
+  const TerminalEncoding terminal;
 
  private:
   ByteVector* output_;

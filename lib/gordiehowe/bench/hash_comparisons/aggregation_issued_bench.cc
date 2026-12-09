@@ -389,7 +389,9 @@ int measure_private_leaves_as(const bench::Flags& flags) {
   auto prepare = [&](const Bytes& s) {
     return wallet.compiled().prepare(wallet.statement(statement(s)));
   };
-  const Aggregate agg(hidden, terminal, rate);
+  const auto encoding = flags.on("omit-terminal-coordinate") ? folding::TerminalEncoding::kOmitCoordinate
+                                                             : folding::TerminalEncoding::kFull;
+  const Aggregate agg(hidden, terminal, rate, encoding);
   if (external) {
     const auto raw = compiler::read_file(flags.str("statements-in"));
     const auto packet = compiler::read_file(flags.str("verify-in"));
@@ -480,9 +482,10 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     }
     std::printf("ISSUED_STANDALONE_LEAVES backend=%s lanes=%zu private_leaves=%zu terminal_cells=%zu rate_denominator=%zu "
                 "input_bytes=%zu omitted_bytes=%zu digest_bytes=%zu outer_bytes=%zu "
-                "aggregate_bytes=%zu rep=%zu prove_ms=%.3f verify_ms=%.3f accepted=1\n",
+                "aggregate_bytes=%zu rep=%zu prove_ms=%.3f verify_ms=%.3f terminal_coordinates=%u accepted=1\n",
                 flags.on("leaf-only") ? "leaf" : "packet", lanes, lanes*hidden, terminal, rate, total, sizes.hidden_bytes, 32*lanes*hidden,
-                sizes.outer_bytes, packet->size(),rep,prove,verify_ms);
+                sizes.outer_bytes, packet->size(),rep,prove,verify_ms,
+                encoding == folding::TerminalEncoding::kOmitCoordinate ? 15U : 16U);
   }
   return 0;
 }
@@ -703,6 +706,7 @@ int main(int argc, char **argv) {
            .flag("terminal-cells", "16", "maximum field cells disclosed at either terminal")
            .flag("proof-out", "", "save the first verified endpoint proof to this path")
            .flag("reps", "3", "measurement repetitions")
+           .toggle("omit-terminal-coordinate", "recover one field element per final sampled column from the disclosed child")
            .toggle("prove-endpoints", "prove the committed interpolation traces of the issued wallets");
      }, gordiehowe::examples::signed_payment_bench::issued_rs::run},
     {"padding", "check the two public SHA-256 continuations against each issued wallet",
@@ -733,6 +737,7 @@ int main(int argc, char **argv) {
            .flag("verify-in", "", "verify this aggregate file without issuing or reading any wallet proofs")
            .flag("statements-in", "", "ordered public key and payment ID bytes for file verification")
            .toggle("leaf-only", "prove only the hidden binary columns using their difference from native public replay")
+           .toggle("omit-terminal-coordinate", "recover one field element per final sampled column from the disclosed child")
            .toggle("check-binding", "check rejection of changes to the public statements and standalone packet");
      }, gordiehowe::examples::signed_payment_bench::measure_private_leaves},
     {"layout", "check public run headers against signed wallets and prove their committed packet layout",

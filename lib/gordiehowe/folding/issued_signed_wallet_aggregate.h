@@ -18,10 +18,12 @@ class BasicIssuedSignedWalletAggregate {
   static constexpr bool compact = std::is_same_v<Circuit,SignedWalletPrivateLeafBlock>;
   static constexpr std::array<size_t,2> kDomains{0,1};
   size_t hidden_, terminal_, inverse_rate_;
+  TerminalEncoding encoding_;
 
   std::array<uint8_t,8> magic() const {
-    const uint8_t version = inverse_rate_ ? 16 + (compact ? 8 : 0) + std::countr_zero(inverse_rate_)
-                                          : (compact ? 2 : 1);
+    uint8_t version = inverse_rate_ ? 16 + (compact ? 8 : 0) + std::countr_zero(inverse_rate_)
+                                    : (compact ? 2 : 1);
+    if (encoding_ == TerminalEncoding::kOmitCoordinate) version |= 0x40;
     return {'G','H','S','W','A','G','G', version};
   }
 
@@ -54,6 +56,12 @@ class BasicIssuedSignedWalletAggregate {
     SHA256 sha;
     sha.Update(reinterpret_cast<const uint8_t*>(label.data()), label.size());
     sha.Update(pin.data, 32);
+    // The verified header distinguishes the two wire encodings. Both decode
+    // to the same committed columns and may transcode an already issued proof.
+    const uint8_t logical_version = prefix[7] & ~uint8_t{0x40};
+    sha.Update(prefix.data(), 7);
+    sha.Update(&logical_version, 1);
+    prefix = prefix.subspan(8);
     // The SHA wrapper accepts one update of at most INT_MAX-1 bytes.
     while (!prefix.empty()) {
       const size_t n = std::min<size_t>(prefix.size(), 1U << 24);
@@ -187,8 +195,9 @@ class BasicIssuedSignedWalletAggregate {
   }
 
  public:
-  BasicIssuedSignedWalletAggregate(size_t hidden_per_wallet, size_t terminal_cells, size_t inverse_rate = 0)
-      : hidden_(hidden_per_wallet), terminal_(terminal_cells), inverse_rate_(inverse_rate) {}
+  BasicIssuedSignedWalletAggregate(size_t hidden_per_wallet, size_t terminal_cells, size_t inverse_rate = 0,
+                                   TerminalEncoding encoding = TerminalEncoding::kFull)
+      : hidden_(hidden_per_wallet), terminal_(terminal_cells), inverse_rate_(inverse_rate), encoding_(encoding) {}
 
   struct Size { size_t hidden_bytes = 0, outer_bytes = 0; };
 
@@ -250,7 +259,7 @@ class BasicIssuedSignedWalletAggregate {
             return std::nullopt;
       }
     }
-    const auto proof = prove_quadratic_aggregate(part->block, part->program, std::move(*w));
+    const auto proof = prove_quadratic_aggregate(part->block, part->program, std::move(*w), encoding_);
     if (!proof || proof->size() > UINT32_MAX) return std::nullopt;
     size.outer_bytes = proof->size();
     append_block_u32(wire, size.outer_bytes);
@@ -271,7 +280,7 @@ class BasicIssuedSignedWalletAggregate {
     if (!part || !in.have(4)) return std::nullopt;
     const size_t n = u32_of_le(in.next(4));
     if (n != in.remaining() || !verify_quadratic_aggregate(part->block, part->program,
-                                                           std::span(in.next(n), n))) return std::nullopt;
+                                                std::span(in.next(n), n), nullptr, encoding_)) return std::nullopt;
     if (evidence) *evidence = std::move(*rows);
     return part;
   }

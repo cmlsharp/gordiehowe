@@ -37,6 +37,8 @@ def main():
                         help="charge the measured public V2 run controls and all u64 packet lengths")
     parser.add_argument("--public-zero-runs", action="store_true",
                         help="disclose two SHA chaining states and verify the signed V2 GKR zero blocks publicly")
+    parser.add_argument("--omit-terminal-coordinate", action="store_true",
+                        help="send fifteen field elements at final switch queries")
     args = parser.parse_args()
     if args.public_run_layout and args.profile != "v2":
         parser.error("the run-control measurement uses the signed V2 ROM wallet format")
@@ -91,7 +93,8 @@ def main():
     print("\nfield_bytes plain_bytes plain_ratio expected_multiproof_bytes expected_ratio")
     for width in (original_bytes, 2 * original_bytes):
         sizes = [checkpoint_bytes + allowance + sum(folding_wire(c, width, digest_bytes, model["queries"],
-                                              multiproof=shared).size for c in cells)
+                                              multiproof=shared, omit_terminal_coordinate=args.omit_terminal_coordinate).size
+                                        for c in cells)
                  for shared in (False, True)]
         print(width, sizes[0], f"{model['input_bytes'] / sizes[0]:.2f}",
               sizes[1], f"{model['input_bytes'] / sizes[1]:.2f}")
@@ -110,7 +113,8 @@ def main():
     print("framed words", words, "bits per copy", bits, "count bytes", count_bytes)
     print("separate_bytes separate_ratio expected_shared_bytes expected_shared_ratio")
     sizes = [public_bytes + bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
-                               model["queries"], allowance, count_bytes, shared)
+                               model["queries"], allowance, count_bytes, shared,
+                               omit_terminal_coordinate=args.omit_terminal_coordinate)
              for shared in (False, True)]
     print(sizes[0], f"{model['input_bytes'] / sizes[0]:.2f}",
           sizes[1], f"{model['input_bytes'] / sizes[1]:.2f}")
@@ -120,7 +124,8 @@ def main():
             depth = [len(list(switch_stages(c, terminal_cells=cap))) for c in bound_cells]
             assert all(depth)
             size = public_bytes + bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
-                                     model["queries"], allowance, count_bytes, True, cap)
+                                     model["queries"], allowance, count_bytes, True, cap,
+                                     omit_terminal_coordinate=args.omit_terminal_coordinate)
             print(cap, *depth, size, f"{model['input_bytes'] / size:.2f}")
     if args.rate_sweep:
         print("\nrate_denominator min_queries max_queries expected_shared_bytes ratio encoded_TiB fold_error_log2")
@@ -134,7 +139,8 @@ def main():
             stages = binary + odd
             opened = [queries(k, n) for k, n, _ in stages]
             size = public_bytes + bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
-                                      model["queries"], allowance, count_bytes, True, 4096, rate, queries)
+                                      model["queries"], allowance, count_bytes, True, 4096, rate, queries,
+                                      omit_terminal_coordinate=args.omit_terminal_coordinate)
             points = sum(n for _, n, _ in stages)
             traffic = points * 16 * (2 * original_bytes)
             print(rate, min(opened), max(opened), size, f"{model['input_bytes'] / size:.2f}",

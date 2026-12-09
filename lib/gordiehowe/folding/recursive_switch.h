@@ -117,6 +117,21 @@ typename F::Elt switch_mle(const F& f, std::span<const typename F::Elt> col,
   return work[0];
 }
 
+// Row bits are consumed high to low. The low branch has coefficient
+// 1-r and is nonzero unless r=1, when the high branch has coefficient one.
+template <class F>
+std::pair<size_t, typename F::Elt> switch_terminal_pivot(
+    const F& f, const std::array<typename F::Elt, 4>& point) {
+  size_t row = 0;
+  auto weight = f.one();
+  for (const auto& r : point) {
+    const bool high = r == f.one();
+    row = 2*row + size_t(high);
+    if (!high) f.mul(weight, f.subf(f.one(), r));
+  }
+  return {row, f.invertf(weight)};
+}
+
 // Read each missing sibling once. Parents are visited in descending heap
 // index, the same wire order as BasicMerkleTree::generate_compressed_proof.
 // Verification holds at most two sparse layers regardless of domain size.
@@ -125,20 +140,34 @@ bool switch_open(const F& f, AggregateIO& io, size_t n,
                  const AggregateDigest& root, const SwitchCommitment<F>* commitment,
                  const std::vector<size_t>& positions,
                  const std::array<typename F::Elt, 4>& point,
-                 std::vector<typename F::Elt>& targets) {
+                 std::vector<typename F::Elt>& targets,
+                 std::span<const typename F::Elt> terminal_values = {}) {
   using E = F::Elt;
   using Node = std::pair<size_t, AggregateDigest>;
   if (!std::has_single_bit(n) || positions.empty() || positions.back() >= n ||
+      (!terminal_values.empty() && terminal_values.size() != positions.size()) ||
       std::adjacent_find(positions.begin(), positions.end(),
                          [](size_t x, size_t y) { return x >= y; }) != positions.end())
     return false;
   std::vector<Node> layer;
+  const bool omit = !terminal_values.empty();
+  const auto pivot = omit ? switch_terminal_pivot(f, point)
+                          : std::pair<size_t, E>{kSwitchRows, f.zero()};
   for (size_t pos : positions) {
     std::array<E, kSwitchRows> column{};
     if (commitment) std::copy_n(commitment->column(pos).begin(), kSwitchRows, column.begin());
-    for (auto& v : column)
-      if (!io.scalar_bytes(f, v, false)) return false;
-    targets.push_back(switch_mle(f, column, point));
+    for (size_t j = 0; j < column.size(); ++j)
+      if (j != pivot.first && !io.scalar_bytes(f, column[j], false)) return false;
+    if (omit) {
+      const E actual = column[pivot.first];
+      column[pivot.first] = f.zero();
+      const E target = terminal_values[layer.size()];
+      column[pivot.first] = f.mulf(f.subf(target, switch_mle(f, column, point)), pivot.second);
+      if (commitment && column[pivot.first] != actual) return false;
+      targets.push_back(target);
+    } else {
+      targets.push_back(switch_mle(f, column, point));
+    }
     layer.emplace_back(n + pos, SwitchCommitment<F>::leaf(f, column));
   }
   while (layer.front().first != 1) {
@@ -259,22 +288,23 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
       return stream.subset(n, *queries);
     });
     if (!io.valid()) return false;
+    const bool omit = last && io.terminal == TerminalEncoding::kOmitCoordinate;
     std::vector<E> targets;
-    if (!switch_open(f, io, n, root, commitment.get(), positions, point, targets)) return false;
-
+    if (!omit && !switch_open(f, io, n, root, commitment.get(), positions, point, targets))
+      return false;
     SwitchDomain<F> parent_domain(f, schedule[stage]);
     if (last) {
       E dot = f.zero();
       for (size_t j = 0; j < k; ++j) f.add(dot, f.mulf(endpoint.weights[j], child[j]));
       if (dot != endpoint.target) return false;
-      for (size_t i = 0; i < positions.size(); ++i) {
-        dot = f.zero();
+      std::vector<E> expected(positions.size(), f.zero());
+      for (size_t i = 0; i < positions.size(); ++i)
         parent_domain.visit_weights(positions[i], [&](size_t j, auto weight) {
-          f.add(dot, f.mulf(child[j], weight));
+          f.add(expected[i], f.mulf(child[j], weight));
         });
-        if (dot != targets[i]) return false;
-      }
-      return true;
+      if (omit && !switch_open(f, io, n, root, commitment.get(), positions, point,
+                               targets, std::span<const E>(expected))) return false;
+      return targets == expected;
     }
     // The next batch follows the query draw. Accumulate each interpolation
     // row immediately so 178 simultaneous copies of the weights are avoided.

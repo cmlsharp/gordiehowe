@@ -67,6 +67,49 @@ TEST_F(QuadraticAggregate, BothFieldsAndTwoSwitchStages) {
   EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof));
 }
 
+TEST_F(QuadraticAggregate, OmitsOneCoordinatePerTerminalQuery) {
+  constexpr auto encoding = TerminalEncoding::kOmitCoordinate;
+  const auto full = prove_quadratic_aggregate(block, program, w);
+  const auto shorter = prove_quadratic_aggregate(block, program, w, encoding);
+  ASSERT_TRUE(full);
+  ASSERT_TRUE(shorter);
+  // Both final domains have 32 columns. All of them are queried.
+  EXPECT_EQ(full->size() - shorter->size(), 2 * 32 * 32);
+  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *shorter, nullptr, encoding));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *shorter));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *full, nullptr, encoding));
+  auto damaged = *shorter;
+  damaged.back() ^= 1;
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, damaged, nullptr, encoding));
+  damaged = *shorter;
+  damaged.push_back(0);
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, damaged, nullptr, encoding));
+}
+
+TEST_F(QuadraticAggregate, TerminalPivotHasInvertibleWeightAtBooleanPoints) {
+  auto check_field = []<class F>(const F& f) {
+    for (size_t bits = 0; bits < 16; ++bits) {
+      std::array<typename F::Elt, 4> point;
+      for (size_t j = 0; j < 4; ++j)
+        point[j] = bits & (8 >> j) ? f.one() : f.zero();
+      auto [index, inverse] = switch_terminal_pivot(f, point);
+      EXPECT_EQ(index, bits);
+      EXPECT_TRUE(inverse == f.one());
+      // Non-Boolean low factors give the same pivot and a nontrivial weight.
+      for (auto& x : point)
+        if (x == f.zero()) x = f.of_scalar_field(2);
+      std::tie(index, inverse) = switch_terminal_pivot(f, point);
+      ASSERT_EQ(index, bits);
+      std::array<typename F::Elt, 16> indicator;
+      indicator.fill(f.zero());
+      indicator[index] = f.one();
+      EXPECT_TRUE(f.mulf(inverse, switch_mle(f, indicator, point)) == f.one());
+    }
+  };
+  check_field(a);
+  check_field(h);
+}
+
 TEST_F(QuadraticAggregate, DistinguishesCommittedTapes) {
   // The differing bit lies in a second packed word, and in neither field
   // appears in the quadratic circuit or the independent local map.

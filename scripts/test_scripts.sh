@@ -26,6 +26,7 @@ for t in "$repo_dir"/analysis/*_test.py; do
   modules+=("${m%.py}")
 done
 run analysis -m unittest "${modules[@]}"
+run analysis/aggregation -m unittest discover -p '*_test.py'
 for t in "$repo_dir"/scripts/*_test.py; do
   run scripts "$(basename "$t")"
 done

@@ -356,23 +356,25 @@ inline bool run_quadratic_aggregate(const AggregationBlock& block, const Aggrega
 }
 
 inline std::optional<ByteVector> prove_quadratic_aggregate(const AggregationBlock& block,
-                                    const AggregateProgram& program, AggregateAssignment witness) {
+    const AggregateProgram& program, AggregateAssignment witness,
+    TerminalEncoding terminal = TerminalEncoding::kFull) {
   auto label = block.label();
   if (!label || !program.valid(block)) return std::nullopt;
   ByteVector wire;
   AggregateTranscript transcript(*label, program.stream_budget);
-  AggregateIO io(wire, transcript);
+  AggregateIO io(wire, transcript, terminal);
   if (!run_quadratic_aggregate(block, program, io, &witness)) return std::nullopt;
   return wire;
 }
 
 inline bool verify_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& program,
                                        std::span<const uint8_t> wire,
-                                       const std::array<AggregateDigest, 2>* expected = nullptr) {
+                                       const std::array<AggregateDigest, 2>* expected = nullptr,
+                                       TerminalEncoding terminal = TerminalEncoding::kFull) {
   auto label = block.label();
   if (!label || !program.valid(block)) return false;
   AggregateTranscript transcript(*label, program.stream_budget);
-  AggregateIO io(wire, transcript);
+  AggregateIO io(wire, transcript, terminal);
   return run_quadratic_aggregate(block, program, io, nullptr, expected);
 }
 

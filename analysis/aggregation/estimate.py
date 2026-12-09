@@ -66,7 +66,7 @@ def switch_stages(cells, inverse_rate=8, terminal_cells=64):
 
 
 def folding_wire(cells, width, digest, queries, inverse_rate=8, multiproof=False,
-                 terminal_cells=64, stage_queries=None):
+                 terminal_cells=64, stage_queries=None, *, omit_terminal_coordinate=False):
     """One unmasked stream with 16 rows per code switch."""
     wire = Wire()
     for k, n, height in switch_stages(cells, inverse_rate, terminal_cells):
@@ -75,7 +75,8 @@ def folding_wire(cells, width, digest, queries, inverse_rate=8, multiproof=False
         # Charge full fields on the wire and the chosen path representation.
         # Budget two OOD answers per row and 4 degree-two sumcheck rounds.
         wire.size += digest + (2 * 16 + 4 * 3) * width
-        wire.size += opened * 16 * width + siblings * digest
+        sent = 15 if omit_terminal_coordinate and k <= terminal_cells else 16
+        wire.size += opened * sent * width + siblings * digest
         wire.encoded += n * 16 * width
         wire.nodes += (siblings + opened - 1) if multiproof else opened * height
         wire.leaves += opened
@@ -96,12 +97,12 @@ def packet_binding(input_bytes, batch, field_bytes):
 
 
 def bound_packet_wire(cells, width, digest, queries, allowance, count_bytes, shared,
-                      terminal_cells=64, inverse_rate=8, stage_queries=None):
+                      terminal_cells=64, inverse_rate=8, stage_queries=None, *, omit_terminal_coordinate=False):
     """Both tables include the framed bits. Disclose the entire last 16-row child."""
     size = allowance + count_bytes
     for count in cells:
         size += folding_wire(count, width, digest, queries, inverse_rate, shared,
-                             terminal_cells, stage_queries).size
+                             terminal_cells, stage_queries, omit_terminal_coordinate=omit_terminal_coordinate).size
         stages = list(switch_stages(count, inverse_rate, terminal_cells))
         terminal = stages[-1][0] if stages else count
         size += (-terminal % 16) * width

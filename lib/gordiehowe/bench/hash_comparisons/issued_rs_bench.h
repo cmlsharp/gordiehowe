@@ -180,25 +180,27 @@ inline int prove_endpoints(folding::AggregationBlock block,
   const auto expected = folding::aggregate_assignment_roots(block, program, cells);
   if (!expected) return 1;
   const double roots_ms = elapsed(start);
+  const auto encoding = flags.on("omit-terminal-coordinate") ? folding::TerminalEncoding::kOmitCoordinate
+                                                             : folding::TerminalEncoding::kFull;
   for (size_t rep = 1; rep <= reps; ++rep) {
     auto witness = rep == reps ? std::move(cells) : cells;
     start = Clock::now();
-    const auto proof = folding::prove_quadratic_aggregate(block, program, std::move(witness));
+    const auto proof = folding::prove_quadratic_aggregate(block, program, std::move(witness), encoding);
     const double prove_ms = elapsed(start);
     if (!proof) return 1;
     start = Clock::now();
-    const bool ok = folding::verify_quadratic_aggregate(block, program, *proof, &*expected);
+    const bool ok = folding::verify_quadratic_aggregate(block, program, *proof, &*expected, encoding);
     const double verify_ms = elapsed(start);
     auto wrong = *expected;
     wrong[1].data[0] ^= 1;
-    if (!ok || folding::verify_quadratic_aggregate(block, program, *proof, &wrong)) return 1;
+    if (!ok || folding::verify_quadratic_aggregate(block, program, *proof, &wrong, encoding)) return 1;
     if (rep == 1) save_verified_proof(flags, *proof);
     std::printf("ISSUED_RS_PROOF version=%u lanes=%zu rep=%zu terminal_cells=%zu wallets_bytes=%zu odd_cells=%zu "
                 "binary_cells=%zu proof_bytes=%zu issue_and_replay_ms=%.3f pack_ms=%.3f "
-                "public_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f accepted=1\n",
+                "public_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f terminal_coordinates=%u accepted=1\n",
                 unsigned(block.version), block.statements.size(), rep, terminal, signed_bytes,
                 program.odd.cells(), program.binary.cells(), proof->size(), issuance_ms, pack_ms,
-                roots_ms, prove_ms, verify_ms);
+                roots_ms, prove_ms, verify_ms, encoding == folding::TerminalEncoding::kOmitCoordinate ? 15U : 16U);
     std::fflush(stdout);
   }
   return 0;
@@ -218,7 +220,7 @@ int run_profile(const bench::Flags& flags) {
   SHA256 hash;
   const bool proving = flags.on("prove-endpoints");
   if (flags.num("terminal-cells") < 16 ||
-      (!proving && (flags.given("terminal-cells") || flags.given("proof-out"))))
+      (!proving && (flags.given("terminal-cells") || flags.given("proof-out") || flags.on("omit-terminal-coordinate"))))
     throw bench::UsageError("terminal and output options require --prove-endpoints and at least 16 terminal cells");
   size_t signed_bytes = 0;
   constexpr uint8_t version = std::is_same_v<P, param_sets::V2Params> ? 2 : 1;
