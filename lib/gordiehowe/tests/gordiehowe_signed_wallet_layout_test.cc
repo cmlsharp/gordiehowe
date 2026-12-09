@@ -5,6 +5,7 @@
 
 #include "gordiehowe/folding/signed_wallet_controls.h"
 #include "gtest/gtest.h"
+#include "zk/zk_proof.h"
 
 namespace proofs::gordiehowe::folding {
 namespace {
@@ -14,13 +15,18 @@ ByteVector fixture() {
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
+template <class F>
+bool equations_hold(const F& f, const AggregateFieldProgram<F>& program,
+                    const std::vector<typename F::Elt>& witness) {
+  std::vector<typename F::Elt> sums(program.equations, f.zero());
+  auto value = [&](size_t slot) { return slot ? witness[slot-1] : f.one(); };
+  for (const auto& c : program.corners)
+    f.add(sums[c.equation], f.mulf(c.coefficient, f.mulf(value(c.left), value(c.right))));
+  return std::all_of(sums.begin(), sums.end(), [&](auto x) { return x == f.zero(); });
+}
+
 bool binary_equations_hold(const SignedWalletControlBlock& block, const AggregateAssignment& witness) {
-  const GF2_256<> h;
-  std::vector<GF2_256<>::Elt> sums(block.program.binary.equations, h.zero());
-  auto value = [&](size_t slot) { return slot ? witness.binary[slot-1] : h.one(); };
-  for (const auto& c : block.program.binary.corners)
-    h.add(sums[c.equation], h.mulf(c.coefficient, h.mulf(value(c.left), value(c.right))));
-  return std::all_of(sums.begin(), sums.end(), [&](auto x) { return x == h.zero(); });
+  return equations_hold(GF2_256<>{}, block.program.binary, witness.binary);
 }
 
 TEST(SignedWalletLayout, NativeControlOffsetsAndBounds) {
@@ -115,6 +121,113 @@ TEST(SignedWalletLayout, HashReadsTheSiblingFromTheOriginalPacket) {
   EXPECT_FALSE(binary_equations_hold(*part, *witness));
   path.slots = {253};
   EXPECT_FALSE(make());
+}
+
+TEST(SignedWalletLayout, NativeResponseCodewordsReadCanonicalPacketElements) {
+  std::vector<ByteVector> packets{fixture()};
+  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  ASSERT_TRUE(layout);
+  const std::vector<ByteVector> statements(1, ByteVector(1344, 0)), headers{layout->header()};
+  const std::vector<uint64_t> lengths{packets[0].size()};
+  const auto part = SignedWalletControlBlock::make({}, statements, headers, lengths, 4096, {}, {.responses=true});
+  ASSERT_TRUE(part);
+  ASSERT_EQ(part->program.odd.codewords.size(), 2);
+  ASSERT_EQ(part->program.binary.codewords.size(), 2);
+  const Fp64G4 a;
+  const GF2_256<> h;
+  const size_t e = SignedWalletResponses::response_offset(*layout, false, 0);
+  const size_t v = SignedWalletResponses::response_offset(*layout, true, 1);
+  EXPECT_EQ(e, 16608);
+  EXPECT_EQ(v, 65912);
+  // p-1 has all high bits set and its low word is zero.
+  u64_to_le(packets[0].data() + e, 0xffffffff00000000ULL);
+  auto witness = part->assignment(packets);
+  ASSERT_TRUE(witness);
+  EXPECT_TRUE(equations_hold(a, part->program.odd, witness->odd));
+  EXPECT_TRUE(equations_hold(h, part->program.binary, witness->binary));
+  const size_t first = part->program.odd.codewords[0].lane_offsets[0];
+  const size_t low_bit = 8*(8 + e);
+  witness->odd[low_bit] = a.one();
+  a.add(witness->odd[first], a.one());
+  // The modular packing equation still holds at p; the canonicality row fails.
+  EXPECT_FALSE(equations_hold(a, part->program.odd, witness->odd));
+  packets[0][e] = 1;
+  EXPECT_FALSE(part->assignment(packets));
+  h.add(witness->binary[8*(8 + v)], h.one());
+  EXPECT_FALSE(equations_hold(h, part->program.binary, witness->binary));
+}
+
+TEST(SignedWalletLayout, ColumnValuesAndFullRunMembershipMatchTheNativeReader) {
+  std::vector<ByteVector> packets{fixture()};
+  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  ASSERT_TRUE(layout);
+  const std::vector<ByteVector> statements(1, ByteVector(1344, 0)), headers{layout->header()};
+  const std::vector<uint64_t> lengths{packets[0].size()};
+  const auto part = SignedWalletControlBlock::make({}, statements, headers, lengths, 4096, {}, {.columns=true});
+  ASSERT_TRUE(part);
+  const auto witness = part->assignment(packets);
+  ASSERT_TRUE(witness);
+  auto compare = [&](const auto& inner, const auto& f, const auto& w, const auto& p, size_t n) {
+    using I = std::decay_t<decltype(inner)>;
+    constexpr size_t d = I::kCharacteristicTwo;
+    const auto& runs = layout->column_runs()[d];
+    const size_t off = runs.front().offset - 4;
+    ReadBuffer reader(packets[0].data() + off, packets[0].size() - off);
+    std::vector<typename I::Elt> native(n);
+    ASSERT_TRUE(ColumnRuns<I>::read(native.data(), n, inner, reader, (1u<<25)-1, ColumnCoding::kCanonical));
+    for (size_t j = 0; j < n; ++j) {
+      const auto pos = part->columns().cell(d, 0, j);
+      ASSERT_TRUE(pos);
+      ASSERT_EQ(w[*pos], wallet_lift(f, native[j]));
+    }
+    EXPECT_FALSE(part->columns().cell(d, 0, n));
+    EXPECT_TRUE(equations_hold(f, p, w));
+    // The full-field zero fits the wire width but must use a short run.
+    auto wrong = packets;
+    std::fill_n(wrong[0].begin() + runs.front().offset, 16, 0);
+    EXPECT_FALSE(part->assignment(wrong));
+    auto bad = w;
+    for (size_t j = 0; j < 128; ++j) bad[8*(8 + runs.front().offset) + j] = f.zero();
+    bad[*part->columns().cell(d, 0, 0)] = f.zero();
+    EXPECT_FALSE(equations_hold(f, p, bad));
+  };
+  compare(Fp64G2{}, Fp64G4{}, witness->odd, part->program.odd, 1470);
+  compare(GF2_128<>{}, GF2_256<>{}, witness->binary, part->program.binary, 1836);
+  auto misplaced = headers;
+  u32_to_le(misplaced[0].data(), 50);
+  u32_to_le(misplaced[0].data() + 8, 1371);
+  EXPECT_TRUE(SignedWalletLayout::from_header(misplaced[0], packets[0].size()));
+  EXPECT_FALSE(SignedWalletControlBlock::make({}, statements, misplaced, lengths, 4096, {}, {.columns=true}));
+}
+
+TEST(SignedWalletLayout, FixedMessageAndScalarEncodingBoundaries) {
+  std::vector<ByteVector> packets{fixture()};
+  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  ASSERT_TRUE(layout);
+  const std::vector<ByteVector> statements(1, ByteVector(1344, 0)), headers{layout->header()};
+  const std::vector<uint64_t> lengths{packets[0].size()};
+  const auto part = SignedWalletControlBlock::make({}, statements, headers, lengths, 4096, {},
+                                                   {.columns=true, .fixed_fields=true});
+  ASSERT_TRUE(part);
+  packets[0][48] = 0x30;
+  packets[0][49] = 0x33;  // 13,104, the largest valid phase quotient.
+  auto witness = part->assignment(packets);
+  ASSERT_TRUE(witness);
+  const Fp64G4 a;
+  EXPECT_TRUE(equations_hold(a, part->program.odd, witness->odd));
+  witness->odd[8*(8+48)] = a.one();  // 13,105 with the old slack.
+  EXPECT_FALSE(equations_hold(a, part->program.odd, witness->odd));
+  ++packets[0][48];
+  EXPECT_FALSE(part->assignment(packets));
+  --packets[0][48];
+  for (const size_t offset : {size_t{304}, size_t{1328}, size_t{1824}, size_t{7840}}) {
+    auto wrong = packets;
+    u64_to_le(wrong[0].data()+offset, 0xffffffff00000001ULL);
+    EXPECT_FALSE(part->assignment(wrong));
+  }
+  // Opaque root bytes are unrestricted at the wire-decoding stage.
+  std::fill_n(packets[0].data() + 1328 + 29*16, 32, 0xff);
+  EXPECT_TRUE(part->assignment(packets));
 }
 
 }  // namespace

@@ -57,6 +57,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -2698,7 +2699,7 @@ class BasicPrepared {
   bool verify(const std::vector<uint8_t> &proof,
               VerifyTimes *times = nullptr,
               bool multithreaded = default_multithreaded()) const {
-    return verify_impl(proof, times, multithreaded, 0, nullptr);
+    return verify_impl(proof, times, multithreaded, {});
   }
 
   // Returns an outstanding Merkle obligation from this exact statement.
@@ -2706,18 +2707,34 @@ class BasicPrepared {
   std::optional<PendingMerkleOpening<Hash>> replay_for_merkle_aggregation(
       const std::vector<uint8_t> &proof, size_t domain,
       MerklePathEncoding encoding) const {
-    if (!cs_.seal_ || !cs_.canonical_columns_ || domain >= cs_.compiled_.size())
-      return std::nullopt;
-    PendingMerkleOpening<Hash> pending(encoding);
-    if (!verify_impl(proof, nullptr, false, domain, &pending) ||
-        !pending.tree_size) return std::nullopt;
-    return pending;
+    auto openings = replay_for_merkle_openings(proof, std::span(&domain, 1), encoding);
+    if (!openings) return std::nullopt;
+    return std::move(openings->front());
+  }
+
+  // Replay every wallet check once and return an obligation for each selected
+  // commitment. In omitted mode every obligation must be authenticated by the
+  // caller against the root and query indices returned by this replay.
+  std::optional<std::vector<PendingMerkleOpening<Hash>>> replay_for_merkle_openings(
+      const std::vector<uint8_t>& proof, std::span<const size_t> domains,
+      MerklePathEncoding encoding) const {
+    if (!cs_.seal_ || !cs_.canonical_columns_ || domains.empty() ||
+        domains.size() > cs_.compiled_.size()) return std::nullopt;
+    std::vector<PendingMerkleOpening<Hash>> openings(domains.size(), PendingMerkleOpening<Hash>(encoding));
+    std::vector<PendingMerkleOpening<Hash>*> selected(cs_.compiled_.size());
+    for (size_t i = 0; i < domains.size(); ++i) {
+      const size_t d = domains[i];
+      if (d >= selected.size() || selected[d]) return std::nullopt;
+      selected[d] = &openings[i];
+    }
+    if (!verify_impl(proof, nullptr, false, selected)) return std::nullopt;
+    for (const auto& opening : openings) if (!opening.tree_size) return std::nullopt;
+    return openings;
   }
 
  private:
   bool verify_impl(const std::vector<uint8_t> &proof, VerifyTimes *times,
-                   bool multithreaded, size_t domain,
-                   PendingMerkleOpening<Hash> *pending) const {
+                   bool multithreaded, std::span<PendingMerkleOpening<Hash>* const> openings) const {
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::time_point t0) {
       return std::chrono::duration<double, std::milli>(Clock::now() - t0)
@@ -2759,7 +2776,7 @@ class BasicPrepared {
                                     ? ColumnCoding::kCanonical
                                     : ColumnCoding::kPublished;
     for (size_t i = 0; i < vs.size(); ++i) {
-      auto *opening = i == domain ? pending : nullptr;
+      auto *opening = openings.empty() ? nullptr : openings[i];
       if (!vs[i]->read(rb, coding, opening)) return false;
       if (opening) {
         opening->path_offset = proof.size() - rb.remaining();

@@ -6,7 +6,10 @@
 #include <numeric>
 
 #include "gordiehowe/folding/aggregate_merkle_path.h"
+#include "gordiehowe/folding/signed_wallet_columns.h"
+#include "gordiehowe/folding/signed_wallet_fixed_fields.h"
 #include "gordiehowe/folding/signed_wallet_layout.h"
+#include "gordiehowe/folding/signed_wallet_responses.h"
 
 namespace proofs::gordiehowe::folding {
 
@@ -19,6 +22,12 @@ struct SignedWalletPath {
   std::vector<size_t> slots;
 };
 
+struct SignedWalletFieldChecks {
+  bool responses = false;
+  bool columns = false;
+  bool fixed_fields = false;
+};
+
 // The issued V2 wallet's complete byte tape, framing and length controls.
 // Optional SHA paths read their sibling bits directly from this same tape.
 class SignedWalletControlBlock {
@@ -26,7 +35,8 @@ class SignedWalletControlBlock {
   static std::optional<SignedWalletControlBlock> make(
       const AggregateDigest& wallet_pin, std::span<const ByteVector> statements,
       std::span<const ByteVector> headers, const std::vector<uint64_t>& lengths,
-      size_t terminal_cells, std::span<const SignedWalletPath> paths = {}) {
+      size_t terminal_cells, std::span<const SignedWalletPath> paths = {},
+      SignedWalletFieldChecks fields = {}) {
     if (statements.empty() || statements.size() != headers.size() ||
         statements.size() != lengths.size() || terminal_cells < 16) return std::nullopt;
     SignedWalletControlBlock out;
@@ -74,7 +84,22 @@ class SignedWalletControlBlock {
           !out.bind_path(path, packet_starts[path.lane], next_cell, terminal_cells))
         return std::nullopt;
     }
-    if (!paths.empty())
+    size_t next_odd = bits + 1;
+    if (fields.responses) {
+      if (!out.responses_.bind(out.program, out.layouts_, packet_starts, next_odd, next_cell))
+        return std::nullopt;
+      const auto ac = out.program.odd.initial_claim_count(), hc = out.program.binary.initial_claim_count();
+      if (!ac || !hc || std::max(*ac, *hc) > SIZE_MAX / 64) return std::nullopt;
+      out.program.stream_budget = std::max(out.program.stream_budget, 64 * std::max(*ac, *hc));
+    }
+    if (fields.columns && !out.columns_.bind(out.program, out.layouts_, packet_starts, next_odd, next_cell))
+      return std::nullopt;
+    if (fields.fixed_fields &&
+        !out.fixed_.bind(out.program.odd, out.layouts_, packet_starts, fields.responses, next_odd))
+      return std::nullopt;
+    if (fields.responses || fields.columns || fields.fixed_fields)
+      out.program.odd.schedule = merkle_switch_schedule(next_odd, terminal_cells);
+    if (!paths.empty() || fields.responses || fields.columns)
       out.program.binary.schedule = merkle_switch_schedule(next_cell, terminal_cells);
     out.block.outer_pin = out.program.pin();
     return out;
@@ -113,11 +138,15 @@ class SignedWalletControlBlock {
         next += count;
       }
     }
+    if (!responses_.fill(packets, w) || !columns_.fill(packets, w) || !fixed_.fill(packets, w.odd))
+      return std::nullopt;
     return w;
   }
 
   AggregationBlock block{};
   AggregateProgram program{};
+
+  const SignedWalletColumns& columns() const { return columns_; }
 
  private:
   struct BoundPath {
@@ -178,6 +207,9 @@ class SignedWalletControlBlock {
   }
 
   SignedWalletControlBlock() = default;
+  SignedWalletResponses responses_;
+  SignedWalletColumns columns_;
+  SignedWalletFixedFields fixed_;
   std::vector<SignedWalletLayout> layouts_;
   std::vector<BoundPath> paths_;
 };

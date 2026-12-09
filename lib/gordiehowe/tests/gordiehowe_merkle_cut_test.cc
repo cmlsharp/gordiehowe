@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gordiehowe/examples/shared/setup.h"
+#include "gordiehowe/folding/merkle_forest_circuit.h"
 #include "gordiehowe/folding/merkle_path_circuit.h"
 #include "gordiehowe/instances.h"
 #include "gtest/gtest.h"
@@ -99,6 +100,65 @@ TEST(GordieHoweMerkleCut, JointHashProofRejectsWrongPrivateEdge) {
     System::ProveOptions opt;
     opt.require_satisfied = valid;
     EXPECT_EQ(prepared.verify(prepared.prove(wit, rng, opt)), valid);
+  }
+}
+
+TEST(GordieHoweMerkleForest, CanonicalOpeningsShareEveryInteriorNode) {
+  std::vector<MerkleForest::Claim> claims{opening(23, {10, 17, 18}), opening(8, {5, 6})};
+  const auto plan = MerkleForest::make(claims);
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->public_ports, 2+3+2);
+  EXPECT_EQ(plan->siblings.size(), claims[0].sibling_count + claims[1].sibling_count);
+  EXPECT_EQ(plan->edges.size(), plan->siblings.size()+5-2);
+  EXPECT_TRUE(plan->witness(claims));
+  claims[0].siblings[0].data[0] ^= 1;
+  EXPECT_FALSE(plan->witness(claims));
+  claims[0].siblings[0].data[0] ^= 1;
+  claims[1].root.data[31] ^= 1;
+  EXPECT_FALSE(plan->witness(claims));
+  claims[1].positions[0] = claims[1].positions[1];
+  EXPECT_FALSE(MerkleForest::make(claims));
+  const std::array dense{opening(2, {0, 1})};
+  const auto tiny = MerkleForest::make(dense);
+  ASSERT_TRUE(tiny);
+  ASSERT_TRUE(tiny->witness(dense));
+  EXPECT_TRUE(tiny->witness(dense)->empty());
+}
+
+TEST(GordieHoweMerkleForest, ProvesEveryNativeParentAndRejectsAnotherSibling) {
+  using P = param_sets::V2Params;
+  using System = ConstraintSystem<SHA256, P::HashField>;
+  std::vector<MerkleForest::Claim> claims{opening(11, {1, 9}), opening(7, {5, 2})};
+  const auto plan = MerkleForest::make(claims);
+  ASSERT_TRUE(plan);
+  auto nodes = plan->witness(claims);
+  ASSERT_TRUE(nodes && !nodes->empty());
+  examples::HashEnv<P> env;
+  System sys("issued-multiproof-test");
+  auto& h = sys.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+  MerkleForestCircuit<P::HashField> circuit(h, *plan);
+  const auto compiled = compile(sys, examples::mac_profile<P>("issued-multiproof-test"));
+  System::Assignment st;
+  Word context{};
+  context.data[19] = 0x93;
+  circuit.statement(st, context, plan->public_values(claims));
+  const auto prepared = compiled->prepare(st);
+  SecureRandomEngine rng;
+  for (bool valid : {true, false}) {
+    if (!valid) (*nodes)[plan->siblings.back().port - plan->public_ports].data[5] ^= 1;
+    System::Assignment w;
+    circuit.witness(w, *nodes);
+    System::ProveOptions options;
+    options.require_satisfied = valid;
+    const auto proof = prepared.prove(w, rng, options);
+    EXPECT_EQ(prepared.verify(proof), valid);
+    if (valid) {
+      Word other = context;
+      other.data[0] ^= 1;
+      System::Assignment different;
+      circuit.statement(different, other, plan->public_values(claims));
+      EXPECT_FALSE(compiled->prepare(different).verify(proof));
+    }
   }
 }
 

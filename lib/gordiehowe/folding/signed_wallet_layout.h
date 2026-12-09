@@ -27,6 +27,10 @@ class SignedWalletLayout {
     size_t start, end;
     bool operator==(const Section&) const = default;
   };
+  struct ColumnRun {
+    size_t offset, count, width;
+    bool subfield;
+  };
 
   static constexpr size_t kSeedBytes = 32, kPhaseBytes = 1296, kSealBytes = 32;
 
@@ -56,6 +60,7 @@ class SignedWalletLayout {
 
   const std::vector<Control>& controls() const { return controls_; }
   const std::array<Section, 2>& sections() const { return sections_; }
+  const std::array<std::vector<ColumnRun>, 2>& column_runs() const { return runs_; }
   size_t packet_bytes() const { return packet_bytes_; }
 
   std::optional<size_t> sibling_offset(size_t domain, size_t slot) const {
@@ -139,7 +144,9 @@ class SignedWalletLayout {
         const auto count = word();
         // Both known row totals are below the native 2^25-1 run limit.
         if (!count || *count > left || (!first && !*count)) return std::nullopt;
-        if (!skip(*count * (full ? size_t{16} : shape.short_width))) return std::nullopt;
+        const size_t width = full ? 16 : shape.short_width;
+        if (*count) layout.runs_[d].push_back({cursor, *count, width, !full});
+        if (!skip(*count * width)) return std::nullopt;
         left -= *count;
         full = !full;
         first = false;
@@ -156,6 +163,7 @@ class SignedWalletLayout {
 
   size_t packet_bytes_ = 0;
   std::array<Section, 2> sections_{};
+  std::array<std::vector<ColumnRun>, 2> runs_;
   std::array<size_t, 2> sibling_counts_{};
   std::vector<Control> controls_;
 };
