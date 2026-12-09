@@ -33,8 +33,13 @@ with substantially more encoding work. We implemented the two-field prover and
 verifier. Applied to two Merkle edges in each of eight issued wallets, the
 prover took 8.48 seconds on one M2 Pro core and produced a 728,992-byte
 outer proof. The complete packet grew because it retained the remaining
-wallet bytes. End-to-end proving time for the projected compression remains
-open. Lean verifies completeness and gives distinct classical and quantum
+wallet bytes. Across 256 signed wallets, an outer proof of all four committed
+interpolation checks occupied 906,144 bytes and took 14.29 seconds to
+produce and 3.82 seconds to verify on one core. The verifier was given
+authenticated trace roots. For the complete wallet relation, the same
+earlier stopping rule gives a projected 2.25 MiB or $13.76\times$ compression
+with explicit Boolean hash circuits. Its end-to-end runtime remains open.
+Lean verifies completeness and gives distinct classical and quantum
 random-oracle knowledge bounds for the fixed 32-byte outer protocol. Its signed payment
 application requires a circuit realizing the wallet verifier. We
 give separate results for fresh-witness
@@ -124,6 +129,14 @@ V2 wide &260.45&167.41&59.08\\
 \bottomrule
 \end{tabular}
 \end{table}
+
+On the signed relation the V1 verifier makes 41 odd-field and 66 binary-field
+interpolations per wallet. The corresponding figures for V2 are two and two.
+For 256 independently issued wallets, the V1 interpolations took 2.418 s
+when evaluated separately and 0.759 s with shared maps. V2 took 96.82 ms
+and 31.51 ms respectively. These are medians of five runs on one M2 Pro core.
+Each shared timing includes projection, the encoder adjoint and comparison
+of the endpoints. Both measurements exclude commitments and wallet issuance.
 
 \section{Folding fresh witnesses}
 An owner of $B$ witnesses for a common program can instead prove their
@@ -518,6 +531,54 @@ reserves 64 KiB for front-end \emph{messages}. An explicit bit circuit
 requires its own cell count. The byte lengths above constrain its hash
 input capacity independently of that wire allowance.
 
+\paragraph{How short can the non-private outer proof be?}
+The block producer can stop the code switch earlier and publish the decoded
+child. At a parent of message dimension $k$, disclosure costs
+$16\lceil k/16\rceil$ field elements. Continuing incurs another commitment
+and a multiproof that may open 178 columns of 16 elements each. Once the
+child is small, direct disclosure saves bytes. The terminal verifier checks
+every outstanding claim against that child. The correctness and extraction
+proofs allow either public stopping depth. A non-private outer proof permits
+this disclosure even when the wallets themselves must be zero-knowledge.
+
+We measured this choice on the four RS maps of 256 signed V2 wallets.
+The public input fixes the ordered payment statements, packet digests and
+two trace roots. The odd and binary roots commit respectively to 1,835,024
+and 5,015,056 cells, including pads. For each wallet and each map, the
+proof asserts that the committed codeword is the prescribed encoding of
+its own systematic prefix. The harness derives the roots from ordinary
+verification of the issued wallets. Binding these roots to the wallet
+transcripts inside a proof would prove an additional part of the payment
+relation.
+
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+Maximum terminal cells per field & Proof (B) & Prove (s) & Verify (s)\\
+\midrule
+16    & 1,089,824 & 13.68 & 3.64\\
+4,096 &   906,144 & 14.29 & 3.82\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The medians cover three runs of each schedule on one M2 Pro core. Issuing
+and replaying the wallets took 25.90--26.78 s, and independently computing
+their public trace roots took 9.32--9.53 s. A standard lossless Zstandard
+frame reduced the 906,144-byte proof to 859,025 bytes on this fixture.
+With two SHA-256 edges delegated in each of eight wallets, the larger
+terminal cap also reduced the outer proof from 728,992 to 545,632 bytes.
+The complete packet in that case occupied 1,558,548 bytes.
+
+For the entire block, applying the 4,096-cell cap to the shared-path
+wire model gives 1,918,976 bytes ($16.92\times$) with the packed hash layout
+and 2,360,448 bytes ($13.76\times$) with explicit Boolean hash circuits at
+ROM parameters. The proposed wider quantum parameter set gives 6,297,904
+bytes ($10.84\times$) with packed hashes. Raising the cap to 65,536 makes
+all three estimates larger. The first encoding already dominates prover
+traffic. These estimates assume the stated circuit layouts and expected
+path sharing. The minimum over other constructions remains open.
+
 For the Boolean rows in Table~\ref{tab:wire} we counted the distinct
 gates reachable from all output bits of a generic compressor or
 permutation, allocating one field cell per gate. One SHA-256 compression
@@ -616,7 +677,12 @@ figures and inspect every stage's code parameters.
 python3 switch_parameters.py
 python3 switch_parameters.py --profile v2q
 python3 switch_parameters.py --profile v2 --hash-layout bit-dag
+python3 switch_parameters.py --terminal-sweep
 \end{verbatim}
+\noindent The file \path{issued-rs-proofs.csv} records the committed
+interpolation experiments. The corresponding benchmark subcommand is
+\texttt{rs --profile v2 --lanes 256 --seed 41 --reps 3}
+\texttt{--prove-endpoints --terminal-cells 4096}.
 The file \path{quadratic-issued-paths.csv} records all twelve runs in
 Table~\ref{tab:path}. From the repository root, reproduce the largest
 case with

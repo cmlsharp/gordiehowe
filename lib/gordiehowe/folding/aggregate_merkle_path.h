@@ -18,14 +18,16 @@
 namespace proofs::gordiehowe::folding {
 
 // Use the rate and four-bit recursion of the wide-field ROM cost model.
-inline SwitchSchedule merkle_switch_schedule(size_t cells) {
+inline SwitchSchedule merkle_switch_schedule(size_t cells, size_t terminal_cells = 16) {
+  check(terminal_cells >= 16, "at least one 16-cell terminal column is required");
   SwitchSchedule stages;
   size_t k = (cells + 15) / 16;
   do {
     stages.push_back({k, std::max<size_t>(16, std::bit_ceil(8 * k))});
     k = (k + 15) / 16;
-  } while (k > 1);
-  stages.push_back({1, 16});
+  } while (k > terminal_cells / 16);
+  // The final child is transmitted as 16*k scalars; its tree is never opened.
+  stages.push_back({k, std::max<size_t>(16, std::bit_ceil(8 * k))});
   return stages;
 }
 
@@ -43,7 +45,7 @@ class AggregateMerklePath {
 
  public:
   AggregateMerklePath(const AggregateDigest& context, std::span<const Path> paths,
-                      size_t depth, bool with_witness)
+                      size_t depth, bool with_witness, size_t terminal_cells = 16)
       : block{2, context, {}, 32 * paths.size() * depth, {}, {}, {}} {
     check(!paths.empty() && depth && depth < std::numeric_limits<size_t>::digits &&
               paths.size() <= UINT32_MAX / 256 / depth, "aggregate Merkle path dimensions");
@@ -71,10 +73,10 @@ class AggregateMerklePath {
       const Bits expected = digest_bits(path.top);
       for (size_t t = 0; t < expected.size(); ++t) assert_equal(current[t], expected[t]);
     }
-    program.binary.schedule = merkle_switch_schedule(values_.size() - 1);
+    program.binary.schedule = merkle_switch_schedule(values_.size() - 1, terminal_cells);
     const size_t bits = program.binary.bit_cells.size();
     program.odd.zero_pad = bits;
-    program.odd.schedule = merkle_switch_schedule(bits + 1);
+    program.odd.schedule = merkle_switch_schedule(bits + 1, terminal_cells);
     program.odd.bit_cells.resize(bits);
     std::iota(program.odd.bit_cells.begin(), program.odd.bit_cells.end(), 0);
     block.outer_pin = program.pin();
@@ -174,17 +176,25 @@ class AggregateMerklePath {
   State compress(const State& iv, std::array<Word, 64>& w) {
     auto [a, b, c, d, e, f, g, h] = iv;
     for (size_t t = 0; t < 64; ++t) {
-      if (t >= 16)
-        w[t] = add(add(w[t - 16], sigma(w[t - 15], 7, 18, 3, true)),
-                   add(w[t - 7], sigma(w[t - 2], 17, 19, 10, true)));
+      if (t >= 16) {
+        const Word s0 = sigma(w[t - 15], 7, 18, 3, true);
+        const Word left = add(w[t - 16], s0);
+        const Word s1 = sigma(w[t - 2], 17, 19, 10, true);
+        const Word right = add(w[t - 7], s1);
+        w[t] = add(left, right);
+      }
       Word ch, maj;
       for (size_t i = 0; i < 32; ++i) {
         ch[i] = gate({{g[i], kOne}, {e[i], f[i]}, {e[i], g[i]}});
         maj[i] = gate({{a[i], b[i]}, {a[i], c[i]}, {b[i], c[i]}});
       }
-      const Word t1 = add(add(h, sigma(e, 6, 11, 25)), add(ch,
-          add(constant(lib::sha256::sha256_internal::kK[t]), w[t])));
-      const Word t2 = add(sigma(a, 2, 13, 22), maj);
+      const Word s1 = sigma(e, 6, 11, 25);
+      const Word h_s1 = add(h, s1);
+      const Word k_w = add(constant(lib::sha256::sha256_internal::kK[t]), w[t]);
+      const Word ch_k_w = add(ch, k_w);
+      const Word t1 = add(h_s1, ch_k_w);
+      const Word s0 = sigma(a, 2, 13, 22);
+      const Word t2 = add(s0, maj);
       h = g;
       g = f;
       f = e;
@@ -233,6 +243,7 @@ class AggregateMerklePath {
 struct QuadraticMerklePathProof {
   static constexpr uint8_t kVersion = 2;
   size_t count, path_depth;
+  size_t terminal_cells = 16;
   size_t lanes() const { return count; }
   size_t depth() const { return path_depth; }
   std::span<const uint8_t> digest() const {
@@ -242,13 +253,13 @@ struct QuadraticMerklePathProof {
 
   std::optional<ByteVector> prove(const AggregateDigest& context,
       std::span<const MerkleSubpath<SHA256>> paths, RandomEngine&) const {
-    AggregateMerklePath circuit(context, paths, path_depth, true);
+    AggregateMerklePath circuit(context, paths, path_depth, true, terminal_cells);
     return prove_quadratic_aggregate(circuit.block, circuit.program, std::move(circuit.assignment));
   }
 
   bool verify(const AggregateDigest& context, std::span<const MerkleSubpath<SHA256>> paths,
               std::span<const uint8_t> proof) const {
-    const AggregateMerklePath circuit(context, paths, path_depth, false);
+    const AggregateMerklePath circuit(context, paths, path_depth, false, terminal_cells);
     return verify_quadratic_aggregate(circuit.block, circuit.program, proof);
   }
 };

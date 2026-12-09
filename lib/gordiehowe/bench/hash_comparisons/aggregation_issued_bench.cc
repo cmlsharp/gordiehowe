@@ -46,6 +46,9 @@ int measure_issued(const bench::Flags &flags) {
   if (bench::apply_common_flags(flags) != P::kId)
     throw bench::UsageError("the signed-wallet aggregate uses --profile v2");
   const size_t b = flags.num("lanes"), d = flags.num("depth");
+  const size_t terminal = flags.num("terminal-cells");
+  if (terminal < 16 || (flags.given("terminal-cells") && !flags.on("quadratic")))
+    throw bench::UsageError("--terminal-cells is a quadratic proof parameter, at least 16");
   if (!b || b > UINT32_MAX || d < 2 || d >= 64 ||
       b > SIZE_MAX / (1024 * d) || !flags.num("reps"))
     throw bench::UsageError("positive lanes and repetitions, path depth in [2,63]");
@@ -134,7 +137,7 @@ int measure_issued(const bench::Flags &flags) {
   if (flags.on("quadratic")) {
     if (b > UINT32_MAX / 256 / d)
       throw bench::UsageError("the quadratic sibling tape must fit the u32 count format");
-    const folding::IssuedMerklePacket aggregate(folding::QuadraticMerklePathProof{b, d}, 1);
+    const folding::IssuedMerklePacket aggregate(folding::QuadraticMerklePathProof{b, d, terminal}, 1);
     return run(aggregate, 0);  // Public-circuit generation is charged to each prover and verifier.
   }
   const auto compiling = Clock::now();
@@ -156,6 +159,7 @@ int main(int argc, char **argv) {
      [](bench::Flags &f) {
        bench::add_common_flags(f);
        f.flag("lanes", "4", "number of wallets").flag("depth", "4", "selected path length")
+           .flag("terminal-cells", "16", "maximum field cells disclosed at either terminal")
            .flag("reps", "1", "aggregate repetitions").toggle("check-binding", "run rejection cases")
            .toggle("quadratic", "prove the selected SHA-256 paths with the two-field aggregate");
      }, gordiehowe::examples::signed_payment_bench::measure_issued},
@@ -163,6 +167,9 @@ int main(int argc, char **argv) {
      [](bench::Flags& f) {
        bench::add_common_flags(f);
        f.flag("lanes", "4", "number of issued wallets")
-           .flag("reps", "3", "interpolation repetitions");
+           .flag("terminal-cells", "16", "maximum field cells disclosed at either terminal")
+           .flag("proof-out", "", "save the first verified endpoint proof to this path")
+           .flag("reps", "3", "measurement repetitions")
+           .toggle("prove-endpoints", "prove the committed interpolation traces of the issued wallets");
      }, gordiehowe::examples::signed_payment_bench::issued_rs::run}});
 }

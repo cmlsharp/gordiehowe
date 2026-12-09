@@ -72,6 +72,21 @@ TEST_F(QuadraticAggregate, DistinguishesCommittedTapes) {
   EXPECT_FALSE(prove_quadratic_aggregate(block, program, w));
 }
 
+TEST_F(QuadraticAggregate, DisclosesLargerTerminalChildren) {
+  auto original = prove_quadratic_aggregate(block, program, w);
+  ASSERT_TRUE(original);
+  program.odd.schedule.pop_back();
+  program.binary.schedule.pop_back();
+  block.outer_pin = program.pin();
+  auto shorter = prove_quadratic_aggregate(block, program, w);
+  ASSERT_TRUE(shorter);
+  EXPECT_LT(shorter->size(), original->size());
+  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *shorter));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *original));
+  shorter->back() ^= 1;
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *shorter));
+}
+
 TEST_F(QuadraticAggregate, EnforcesBooleanLocalAndProjectedConstraints) {
   auto altered = w;
   altered.odd[0] = a.of_scalar(2);
@@ -252,6 +267,52 @@ TEST_F(QuadraticAggregate, ProvesWalletInterpolationOnBothGrids) {
   program.binary.sites[0].rows.resize(3);
   block.outer_pin = program.pin();
   EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof));
+}
+
+template <class F>
+void replace_systematic_site(const F& f, AggregateFieldProgram<F>& p) {
+  const std::array<typename F::Elt, 3> u{
+    sample_outer(f, 8), sample_outer(f, 9), sample_outer(f, 10)};
+  const std::array<typename F::Elt, 2> lanes{sample_outer(f, 11), sample_outer(f, 12)};
+  SwitchClaim<F> sparse{std::vector<typename F::Elt>(p.cells(), f.zero()), f.zero()};
+  auto contiguous = sparse;
+  AggregateWalletCodewords range{2, 3, {517, 520}};
+  aggregate_linear_site(f, p.sites.back(), lanes, u, sparse);
+  aggregate_codewords(f, range, lanes, u, contiguous);
+  EXPECT_TRUE(contiguous.weights == sparse.weights);
+  EXPECT_TRUE(contiguous.target == sparse.target);
+  p.sites.pop_back();
+  p.codewords.push_back(std::move(range));
+}
+
+TEST_F(QuadraticAggregate, CommittedSystematicCodewords) {
+  add_wallet_rs_site(a, Fp64G2{}, program.odd, w.odd);
+  add_wallet_rs_site(h, GF2_128<>{}, program.binary, w.binary);
+  replace_systematic_site(a, program.odd);
+  replace_systematic_site(h, program.binary);
+  block.outer_pin = program.pin();
+  const auto proof = prove_quadratic_aggregate(block, program, w);
+  ASSERT_TRUE(proof);
+  const auto ad = program.odd.schedule.front(), hd = program.binary.schedule.front();
+  std::array<AggregateDigest, 2> roots{
+    SwitchCommitment<Fp64G4>(a, ad, w.odd, SwitchDomain<Fp64G4>(a, ad)).root(),
+    SwitchCommitment<GF2_256<>>(h, hd, w.binary, SwitchDomain<GF2_256<>>(h, hd)).root()};
+  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *proof, &roots));
+  roots[0].data[31] ^= 1;
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof, &roots));
+  auto bad = w;
+  a.add(bad.odd[522], a.one());
+  EXPECT_FALSE(prove_quadratic_aggregate(block, program, bad));
+  std::swap(program.binary.codewords.front().lane_offsets[0],
+            program.binary.codewords.front().lane_offsets[1]);
+  block.outer_pin = program.pin();
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof));
+  program.binary.codewords.front().lane_offsets[1] = SIZE_MAX;
+  block.outer_pin = program.pin();
+  EXPECT_FALSE(program.valid(block));
+  program.binary.codewords.front().lane_offsets.pop_back();
+  block.outer_pin = program.pin();
+  EXPECT_FALSE(program.valid(block));
 }
 
 }  // namespace

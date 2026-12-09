@@ -16,19 +16,38 @@ is `79ed81ddebc7d03f1bf4b07bd9eb8b23380d7d79a9b04beab9f48981fd20905a`.
 The proof fixture SHA-256 is
 `726c025abd9e43616c2cfbf8df59a06df91e8dbedc58738003e49cedebde4d4d`.
 
+`bit-groups.bin.gz` records all 4,809 `TreeLayout::group_at` positions
+and alias flags for the H bit stage. It confirms zero composed views, 635
+aliases, and 4,174 own words. The uncompressed 76,960 bytes have SHA-256
+`e4416144833380b130b9be6deb023edd2f1af956b8260411d8a541e6008597ed`;
+the deterministic 8,524-byte gzip has SHA-256
+`a1984517e749bc585b9d43fc91687cef0cd254c96f809939196b2c057bdc7ff8`.
+
+`affine-ops.bin.gz` records the seven native `Flat` terms in the three H
+affine families, including the complete 256-entry payment gather, 39-entry
+unit gather, and six repeated origin constants. The uncompressed 9,452 bytes
+have SHA-256 `bcf2ae009282f07870b791137d5fe3cecd0b8701db4ba1a405c843213078273a`;
+the deterministic 970-byte gzip has SHA-256
+`ed0d6f53886027984022f5d4c6a70d85fdb2d6d48745b73d65d7398f67942139`.
+
 To regenerate in a temporary checkout, apply
 `formal/scripts/signed_v2_h_view_trace.patch` there and rebuild the signed
 benchmark. From the checkout root, run:
 
 ```sh
-GH_DUMP_H_VIEW_PARAMS=1 GH_DUMP_H_WORD_WEIGHTS=1 \
+GH_DUMP_H_VIEW_PARAMS=1 GH_DUMP_H_WORD_WEIGHTS=1 GH_DUMP_H_BIT_GROUPS=1 \
+GH_DUMP_H_AFFINE=1 \
   build/bench/aggregation_signed_bench bench --profile v2 --seed 41 \
   --serial-commitments --reps 1
 gzip -n -9 -c /private/tmp/gh-signed-h-view-params.bin > params.bin.gz
+gzip -n -9 -c /private/tmp/gh-signed-h-bit-groups.bin > bit-groups.bin.gz
+gzip -n -9 -c /private/tmp/gh-signed-h-affine-ops.bin > affine-ops.bin.gz
 ```
 
 The optional instrumentation patch emits `/private/tmp/gh-signed-h-view-params.bin`
-and `/private/tmp/gh-signed-h-word-weights.bin`; the latter contains the
+`/private/tmp/gh-signed-h-bit-groups.bin`,
+`/private/tmp/gh-signed-h-affine-ops.bin`, and
+`/private/tmp/gh-signed-h-word-weights.bin`; the latter contains the
 four input vectors followed by 247,593 native coefficients. Extract its
 first 880 bytes to reproduce `seed41-inputs.bin`. Check the proof digest
 reported by the benchmark before comparing traces.
@@ -41,6 +60,8 @@ python3 formal/scripts/check_signed_v2_view_weights.py \
   formal/GordieHoweCerts/Generated/SignedV2Seed41/HView/params.bin.gz \
   formal/GordieHoweCerts/Generated/SignedV2Seed41/HView/seed41-inputs.bin \
   0 1 1000 10000 50000 100000 200000 247592
+python3 formal/scripts/check_signed_v2_h_bit_groups.py
+python3 formal/scripts/check_signed_v2_h_affine.py
 ```
 
 The checker reconstructs the dynamic inputs from the physical proof and
@@ -50,8 +71,13 @@ Lean after decompressing the map:
 ```sh
 gzip -dc formal/GordieHoweCerts/Generated/SignedV2Seed41/HView/params.bin.gz \
   > /private/tmp/gh-signed-h-view-params-run.bin
+gzip -dc formal/GordieHoweCerts/Generated/SignedV2Seed41/HView/bit-groups.bin.gz \
+  > /private/tmp/gh-signed-h-bit-groups-run.bin
 cd formal
 lake build GordieHoweCerts.Applications.SignedPayment.HViewMap
 lake env lean --run scripts/check_signed_v2_h_view.lean \
   /private/tmp/gh-signed-h-view-params-run.bin
+lake build GordieHoweCerts.Applications.SignedPayment.HBitStage
+lake env lean --run scripts/check_signed_v2_h_bit_groups.lean \
+  /private/tmp/gh-signed-h-bit-groups-run.bin
 ```

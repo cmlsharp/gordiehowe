@@ -1,0 +1,4 @@
+outer,lanes,depth,rep,wallets_bytes,packet_bytes,outer_bytes,paths,literal_verify_ms,compile_ms,produce_ms,verify_ms,accepted,seed,terminal_cells
+quadratic,8,2,1,1013120,1558548,545632,8,192.007,0.000,8813.755,1360.798,1,41,4096
+quadratic,8,2,2,1013120,1558548,545632,8,192.007,0.000,9067.063,1367.075,1,41,4096
+quadratic,8,2,3,1013120,1558548,545632,8,192.007,0.000,9101.512,1460.443,1,41,4096

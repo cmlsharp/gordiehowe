@@ -29,7 +29,9 @@ struct AggregateProgram {
       return std::any_of(sites.begin(), sites.end(), [](const auto& site) { return site.wallet_rs; });
     };
     const bool wallet_rs = has_rs(odd.sites) || has_rs(binary.sites);
-    const std::string_view name = wallet_rs ? "GH-aggregate-quadratics/3" :
+    const bool codewords = !odd.codewords.empty() || !binary.codewords.empty();
+    const std::string_view name = codewords ? "GH-aggregate-quadratics/4" :
+        wallet_rs ? "GH-aggregate-quadratics/3" :
         (has_sites ? "GH-aggregate-quadratics/2" : "GH-aggregate-quadratics/1");
     hash.Update(reinterpret_cast<const uint8_t*>(name.data()), name.size());
     hash.Update8(stream_budget);
@@ -66,10 +68,10 @@ struct AggregateProgram {
         }
       };
       forms(p.maps);
-      if (has_sites) {
+      if (has_sites || codewords) {
         hash.Update8(p.sites.size());
         for (const auto& site : p.sites) {
-          if (wallet_rs) hash.Update8(site.wallet_rs);
+          if (wallet_rs || codewords) hash.Update8(site.wallet_rs);
           hash.Update8(site.rows.size());
           for (const auto& row : site.rows) {
             hash.Update8(row.size());
@@ -80,6 +82,15 @@ struct AggregateProgram {
           }
           forms(site.inputs);
           forms(site.outputs);
+        }
+      }
+      if (codewords) {
+        hash.Update8(p.codewords.size());
+        for (const auto& site : p.codewords) {
+          hash.Update8(site.k);
+          hash.Update8(site.n);
+          hash.Update8(site.lane_offsets.size());
+          for (size_t off : site.lane_offsets) hash.Update8(off);
         }
       }
     };
@@ -216,6 +227,20 @@ void aggregate_linear_site(const F& f, const AggregateLinearSite<F>& site,
 }
 
 template <class F>
+void aggregate_codewords(const F& f, const AggregateWalletCodewords& site,
+                         std::span<const typename F::Elt> lanes,
+                         std::span<const typename F::Elt> u, SwitchClaim<F>& out) {
+  const auto transpose = wallet_interpolation_transpose(f, site.k, u);
+  std::vector<typename F::Elt> residual(u.begin(), u.end());
+  for (size_t i = 0; i < site.k; ++i) f.sub(residual[i], transpose[i]);
+  for (size_t l = 0; l < lanes.size(); ++l) {
+    const size_t off = site.lane_offsets[l];
+    for (size_t j = 0; j < site.n; ++j)
+      f.add(out.weights[off+j], f.mulf(lanes[l], residual[j]));
+  }
+}
+
+template <class F>
 bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>& p,
                      AggregateDigest root, GF2_256<>::Elt r, const AggregateCounts& counts,
                      std::span<const typename F::Elt> point,
@@ -224,7 +249,8 @@ bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>
   using E = typename F::Elt;
   auto gkr = aggregate_gkr(f, io, p, message);
   if (!gkr) return false;
-  const size_t extra = F::kCharacteristicTwo ? 1 : 256;
+  const auto claims = p.initial_claim_count();
+  if (!claims) return false;
   auto initial = [&](const std::vector<E>& u) {
     SwitchClaim<F> out{std::vector<E>(p.cells(), f.zero()), f.zero()};
     size_t a = 0;
@@ -241,15 +267,20 @@ bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>
       aggregate_linear_site(f, site, lanes, std::span(u).subspan(a, site.outputs.size()), out);
       a += site.outputs.size();
     }
+    for (const auto& site : p.codewords) {
+      aggregate_codewords(f, site, lanes, std::span(u).subspan(a, site.n), out);
+      a += site.n;
+    }
     add_reconciliation(f, p.bit_cells, r, counts, std::span(u).subspan(a), out);
     return out;
   };
-  return recursive_switch_with(f, io, p.schedule, root, 5 + p.map_outputs() + extra, initial,
+  return recursive_switch_with(f, io, p.schedule, root, *claims, initial,
                                std::move(message), std::move(commitment));
 }
 
 inline bool run_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& p,
-                                    AggregateIO& io, AggregateAssignment* witness) {
+                                    AggregateIO& io, AggregateAssignment* witness,
+                                    const std::array<AggregateDigest, 2>* expected = nullptr) {
   Fp64G4 a;
   GF2_256<> h;
   std::unique_ptr<SwitchCommitment<Fp64G4>> ca;
@@ -266,6 +297,7 @@ inline bool run_quadratic_aggregate(const AggregationBlock& block, const Aggrega
     hr = ch->root();
   }
   if (!io.root(ar) || !io.root(hr)) return false;
+  if (expected && (ar != (*expected)[0] || hr != (*expected)[1])) return false;
   const size_t b = std::bit_width(block.statements.size()-1);
   auto [r, ac, hc] = io.transcript.draw([&](AggregatePoint& point) {
     auto fingerprint = point.elt(h);
@@ -294,12 +326,13 @@ inline std::optional<ByteVector> prove_quadratic_aggregate(const AggregationBloc
 }
 
 inline bool verify_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& program,
-                                       std::span<const uint8_t> wire) {
+                                       std::span<const uint8_t> wire,
+                                       const std::array<AggregateDigest, 2>* expected = nullptr) {
   auto label = block.label();
   if (!label || !program.valid(block)) return false;
   AggregateTranscript transcript(*label, program.stream_budget);
   AggregateIO io(wire, transcript);
-  return run_quadratic_aggregate(block, program, io, nullptr);
+  return run_quadratic_aggregate(block, program, io, nullptr, expected);
 }
 
 }  // namespace proofs::gordiehowe::folding

@@ -1081,8 +1081,11 @@ public import GordieHowe.ProofSystem.Folding.AggregateNativeSHABuffer
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHAComplete
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHAEmitter
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHAGates
+public import GordieHowe.ProofSystem.Folding.AggregateNativeSHANormalize
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHAParent
 public import GordieHowe.ProofSystem.Folding.AggregateNativeSHARound
+public import GordieHowe.ProofSystem.Folding.AggregateNativeSHASchedule
+public import GordieHowe.ProofSystem.Folding.AggregateNativeSHATrace
 public import GordieHowe.ProofSystem.Folding.AggregateNativeScheme
 public import GordieHowe.ProofSystem.Folding.AggregateNativeTranspose
 public import GordieHowe.ProofSystem.Folding.AggregateWalletProjection

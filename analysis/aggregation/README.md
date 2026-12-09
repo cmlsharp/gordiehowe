@@ -28,9 +28,24 @@ On 256 independently issued V2 ROM wallets, replaying all four native interpolat
 
 The verifier runs the native encoder on symbolic inputs, then walks its linear operations backwards to apply the transposed map once per site. Each lane weight splits into two elements of the wallet field. Projecting there and lifting the two resulting sums per coordinate reduced the four-site median from 137.46 to 31.51 ms, including the adjoints. Computing the four adjoints took 6.29 ms. Lean proves that reversing a linear operation list supplies exactly the verifier’s coefficients. It also proves that the binary weight decomposition is unique and commutes with the lane sum. [Native encoder adjoint and projection](../../lib/gordiehowe/folding/wallet_interpolation.h) · [Adjoint theorem](../../formal/GordieHowe/ProofSystem/Folding/AggregateNativeTranspose.lean) · [Field projection theorem](../../formal/GordieHowe/ProofSystem/Folding/AggregateWalletProjection.lean)
 
+On the same signed relation, V1 `narrow` ran 41 odd-field and 66 binary-field interpolation sites per wallet. The literal checks took 2,417.92 ms per 256 wallets. Sharing them took 758.79 ms including 130.68 ms for the adjoints. Switching to V2 brings the shared cost for this operation down by 24.1×. Times are medians of five block totals. [V1 measurements](issued-rs-v1-256.csv)
+
 ```sh
 GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_issued_bench rs \
   --profile v2 --lanes 256 --seed 41 --reps 5
+```
+
+### Proving the committed wallet interpolations
+
+The public inputs for this experiment are the ordered wallet statements, packet digests and two independently derived trace roots. Ordinary verification of each issued packet supplies the root data. For each of four sites and each wallet, the outer proof asserts that the committed vector is the native systematic RS encoding of its first `k` cells. The Fiat–Shamir transcript binds the wallet order and the two-field program, and the verifier checks the supplied roots against the first proof messages. Authentication of those roots to the original wallets is performed in the benchmark harness. A complete compressed-payment proof also needs that binding inside its relation. [Native prover and verifier](../../lib/gordiehowe/folding/quadratic_aggregate.h) · [Signed-wallet driver](../../lib/gordiehowe/bench/hash_comparisons/issued_rs_bench.h)
+
+At 256 wallets the two tables held 1,835,024 odd cells and 5,015,056 binary cells including padding. Disclosing 16 terminal cells per field gave a **1,089,824-byte proof**. The prover took **13.68 s** and verification took **3.64 s** on one M2 Pro core, medians of three repetitions at seed 41. Issuing and replaying the 256 wallets took 25.90 s separately, and deriving both public roots took 9.32 s. The process peaked at 6.99 GiB. The original wallets totaled 32,411,264 bytes. The payment compression ratio requires verifying the complete wallet relation. [Recorded proofs](issued-rs-proofs.csv)
+
+Raising the public terminal disclosure cap to 4,096 cells per field shortened the same interpolation proof by **16.85%**, to **906,144 bytes**, with medians of **14.29 s** to prove and **3.82 s** to verify. The two actual disclosures held 464 and 1,232 cells. One Zstandard frame at level 19 reduced this proof to 859,025 bytes. With the same cap, proving the two-wallet V1 interpolation relation took 3.39 s and 729,696 bytes, compared with 89 ms and 360,384 bytes for V2. Applying the cap to the two-edge SHA experiment at eight wallets reduced the outer proof from 728,992 to 545,632 bytes. [Interpolation runs](issued-rs-proofs.csv) · [SHA runs](quadratic-issued-paths-terminal.csv)
+
+```sh
+GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_issued_bench rs \
+  --profile v2 --lanes 256 --seed 41 --reps 3 --prove-endpoints --terminal-cells 4096
 ```
 
 ## Fresh-witness measurements

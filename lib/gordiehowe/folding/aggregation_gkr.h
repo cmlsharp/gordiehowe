@@ -40,6 +40,13 @@ struct AggregateLinearSite {
   bool wallet_rs = false;  // The native wallet grid specifies all coefficients.
 };
 
+// Each systematic wallet codeword occupies n consecutive committed cells.
+// Its first k cells serve as both the input and the systematic output.
+struct AggregateWalletCodewords {
+  size_t k, n;
+  std::vector<size_t> lane_offsets;
+};
+
 template <class F>
 struct AggregateFieldProgram {
   SwitchSchedule schedule;
@@ -50,10 +57,18 @@ struct AggregateFieldProgram {
   // One public map residual per output, with one affine form per lane.
   std::vector<std::vector<AggregateAffine<F>>> maps;
   std::vector<AggregateLinearSite<F>> sites;
+  std::vector<AggregateWalletCodewords> codewords;
 
-  size_t map_outputs() const {
-    size_t total = maps.size();
-    for (const auto& site : sites) total += site.outputs.size();
+  std::optional<size_t> initial_claim_count() const {
+    size_t total = 5 + (F::kCharacteristicTwo ? 1 : 256);
+    auto add = [&](size_t count) {
+      if (count > std::numeric_limits<size_t>::max() - total) return false;
+      total += count;
+      return true;
+    };
+    if (!add(maps.size())) return std::nullopt;
+    for (const auto& site : sites) if (!add(site.outputs.size())) return std::nullopt;
+    for (const auto& site : codewords) if (!add(site.n)) return std::nullopt;
     return total;
   }
 
@@ -83,7 +98,7 @@ struct AggregateFieldProgram {
       }
       return true;
     };
-    if (!valid_forms(maps)) return false;
+    if (!valid_forms(maps) || !initial_claim_count()) return false;
     for (const auto& site : sites) {
       if (!valid_forms(site.inputs) || !valid_forms(site.outputs)) return false;
       if (site.wallet_rs) {
@@ -95,6 +110,11 @@ struct AggregateFieldProgram {
       for (const auto& row : site.rows)
         for (const auto& [index, weight] : row)
           if (index >= site.inputs.size() || weight == f.zero()) return false;
+    }
+    for (const auto& site : codewords) {
+      if (!valid_wallet_interpolation<F>(site.k, site.n) || site.n > cells() ||
+          site.lane_offsets.size() != lanes) return false;
+      for (size_t off : site.lane_offsets) if (off > cells() - site.n) return false;
     }
     return true;
   }

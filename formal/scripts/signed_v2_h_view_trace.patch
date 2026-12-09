@@ -47,3 +47,104 @@
    }
    void bit_phase_tables(const Skip &, const typename Skip::Context &ctx,
                          const std::vector<Elt> &words, std::vector<Elt> &sigma,
+--- a/lib/gordiehowe/compiler/tree_zk.h
++++ b/lib/gordiehowe/compiler/tree_zk.h
+@@ -429,6 +429,31 @@
+                 m + 1 < v.path.size() ? v.at[m + 1] + q
+                                       : input_L.at(v.target);
+         }
++      }
++    }
++    if (std::getenv("GH_DUMP_H_BIT_GROUPS") && bits >= 0 &&
++        region[size_t(bits)].n == 76944) {
++      const Region &rb = region[size_t(bits)];
++      std::fprintf(stderr, "GH_H_BIT_GROUPS off=%zu n=%zu groups=%zu views=%zu\n",
++                   rb.off, rb.n, rb.groups, views.size());
++      if (FILE *fp = std::fopen("/private/tmp/gh-signed-h-bit-groups.bin", "wb")) {
++        const uint64_t count = rb.groups;
++        std::fwrite(&count, sizeof(count), 1, fp);
++        for (size_t g = 0; g < rb.groups; ++g) {
++          const uint64_t at = rb.group_at[g];
++          const uint64_t alias = rb.alias[g];
++          std::fwrite(&at, sizeof(at), 1, fp);
++          std::fwrite(&alias, sizeof(alias), 1, fp);
++        }
++        const uint64_t nv = views.size();
++        std::fwrite(&nv, sizeof(nv), 1, fp);
++        for (const auto &v : views) {
++          const uint64_t group = v.group, degree = v.degree, target = v.target;
++          std::fwrite(&group, sizeof(group), 1, fp);
++          std::fwrite(&degree, sizeof(degree), 1, fp);
++          std::fwrite(&target, sizeof(target), 1, fp);
++        }
++        std::fclose(fp);
+       }
+     }
+     nw = cw + own;
+--- a/lib/gordiehowe/compiler/compiled_domain.h
++++ b/lib/gordiehowe/compiler/compiled_domain.h
+@@ -598,6 +598,20 @@
+     for (const auto &q : circ_->input_products)
+       for (size_t x : q) put_u64(out, x);
+     // Every list is length-prefixed, so the description is injective.
++    if (std::getenv("GH_DUMP_H_AFFINE") && d_.name == "H") {
++      for (const auto &r : rows_) {
++        std::fprintf(stderr, "GH_H_AFFINE name=%s row0=%zu n=%zu terms=%zu\n",
++                     r.name.c_str(), r.row0, r.n, r.terms.size());
++        for (const auto &t : r.terms) {
++          std::fprintf(stderr, "GH_H_AFFINE_TERM src=%zu id=%zu at=%zu in_n=%zu chain=%zu konst=%zu\n",
++                       size_t(t.src), t.id, t.at, t.in_n, t.chain.size(), t.konst.size());
++          for (const auto &op : t.chain)
++            std::fprintf(stderr, "GH_H_AFFINE_OP name=%s rows=%zu cols=%zu params=%zu deps=%zu\n",
++                         op->name.c_str(), op->rows, op->cols, op->params.size(), op->deps.size());
++        }
++      }
++    }
++    const size_t gh_h_rows_begin = out.size();
+     put_u64(out, rows_.size());
+     for (const auto &r : rows_) {
+       put_str(out, r.name);
+@@ -629,6 +643,12 @@
+         }
+       }
+     }
++    if (std::getenv("GH_DUMP_H_AFFINE") && d_.name == "H") {
++      if (FILE *fp = std::fopen("/private/tmp/gh-signed-h-affine-ops.bin", "wb")) {
++        std::fwrite(out.data() + gh_h_rows_begin, 1, out.size() - gh_h_rows_begin, fp);
++        std::fclose(fp);
++      }
++    }
+     put_u64(out, d_.bound_.size());
+     for (const auto &[x, view] : d_.bound_) {
+       put_u64(out, x);
+@@ -678,6 +698,19 @@
+   }
+   std::string report() const override {
+     std::ostringstream o;
++    if (std::getenv("GH_DUMP_INPUT_L") && tplan_) {
++      const auto &positions = tplan_->layout->input_L;
++      o << "GH_INPUT_L count=" << positions.size() << "\n";
++      for (size_t first = 0; first < positions.size();) {
++        const size_t start = positions[first];
++        size_t next = first + 1;
++        while (next < positions.size() &&
++               positions[next] == start + (next - first)) ++next;
++        o << "GH_INPUT_RUN " << first << " " << (next - first) << " " << start
++          << "\n";
++        first = next;
++      }
++    }
+     const size_t nw = circ_->ninputs - circ_->npub_in;
+     // The circuit's wires (every layer's inputs) and quad terms, and the
+     // first bytes of its id: equal ids are equal circuits.
+@@ -6668,9 +6701,7 @@
+     if (cd.tree_plan().fe.single_hand && cd.tree_plan().gkr)
+       zk_.use_single_hand();
+   }
+-  bool read(ReadBuffer &rb, ColumnCoding coding,
+-            PendingMerkleOpening<typename S::Hash> *pending = nullptr) override {
+-    zk_.com_proof.merkle.pending = pending;
++  bool read(ReadBuffer &rb, ColumnCoding coding) override {
+     auto elt = [&](Elt &x) {
+       if (!rb.have(F::kBytes)) return false;
+       auto e = f_.of_bytes_field(rb.next(F::kBytes));

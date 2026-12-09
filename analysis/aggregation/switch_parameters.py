@@ -13,6 +13,8 @@ def main():
     parser.add_argument("--profile", choices=("narrow", "v2", "wide", "v2q"), default="v2")
     parser.add_argument("--hash-layout", choices=("packed", "bit-dag"), default="packed",
                         help="use measured GH hash gates or individually allocated Boolean gates")
+    parser.add_argument("--terminal-sweep", action="store_true",
+                        help="compare stopping depths in the non-private outer proof")
     args = parser.parse_args()
     wide = args.profile in ("wide", "v2q")
     if wide and args.hash_layout == "bit-dag":
@@ -71,6 +73,14 @@ def main():
              for shared in (False, True)]
     print(sizes[0], f"{model['input_bytes'] / sizes[0]:.2f}",
           sizes[1], f"{model['input_bytes'] / sizes[1]:.2f}")
+    if args.terminal_sweep:
+        print("\nterminal_cap binary_stages odd_stages expected_shared_bytes ratio")
+        for cap in (16, 64, 256, 1024, 4096, 16384, 65536):
+            depth = [len(list(switch_stages(c, terminal_cells=cap))) for c in bound_cells]
+            assert all(depth)
+            size = bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
+                                     model["queries"], allowance, count_bytes, True, cap)
+            print(cap, *depth, size, f"{model['input_bytes'] / size:.2f}")
     print("framed layouts (n/k/terminal rounding charged)")
     for stream, count in zip(("binary", "odd"), bound_cells):
         stages = list(switch_stages(count))

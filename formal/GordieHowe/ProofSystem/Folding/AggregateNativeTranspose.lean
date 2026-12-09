@@ -118,4 +118,20 @@ theorem coefficients (T : Tape K k n) (atWire : Fin t → Option (Fin n))
   rw [Finset.sum_eq_single i (fun j _ hj => by simp [Pi.single_eq_of_ne hj]) (by simp)] at h
   simpa [ProjectedRootClaims.transpose] using h
 
+/-- For a contiguous systematic codeword, the first `k` entries of `y`
+also supply the encoder input. Transposing the public encoder moves every
+encoded-output residual to a coefficient of the original `k+t` cells. -/
+theorem systematic_residual_transpose
+    (A : (Fin k → K) →ₗ[K] (Fin (k + t) → K))
+    (u y : Fin (k + t) → K) :
+    (∑ j, u j * (y j - A (fun i => y (Fin.castAdd t i)) j)) =
+      (∑ i : Fin k,
+        (u (Fin.castAdd t i) - ProjectedRootClaims.transpose A u i) *
+          y (Fin.castAdd t i)) +
+      ∑ i : Fin t, u (Fin.natAdd k i) * y (Fin.natAdd k i) := by
+  simp only [mul_sub, Finset.sum_sub_distrib,
+    ProjectedRootClaims.transpose_dot, Fin.sum_univ_add]
+  simp only [sub_mul, Finset.sum_sub_distrib]
+  abel
+
 end GordieHowe.Folding.AggregateNativeTranspose

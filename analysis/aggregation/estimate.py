@@ -56,19 +56,19 @@ def multiproof_siblings(n, q):
     return ceildiv(siblings, total)  # Round the expected count up once per tree.
 
 
-def switch_stages(cells, inverse_rate=8):
+def switch_stages(cells, inverse_rate=8, terminal_cells=64):
     """Yield (message width, encoded length, tree height) at each 16-row switch."""
-    while cells > 64:
+    while cells > terminal_cells:
         k = ceildiv(cells, 16)
         height = (inverse_rate * k - 1).bit_length()
         yield k, 1 << height, height
         cells = k
 
 
-def folding_wire(cells, width, digest, queries, inverse_rate=8, multiproof=False):
+def folding_wire(cells, width, digest, queries, inverse_rate=8, multiproof=False, terminal_cells=64):
     """One unmasked stream with 16 rows per code switch."""
     wire = Wire()
-    for k, n, height in switch_stages(cells, inverse_rate):
+    for k, n, height in switch_stages(cells, inverse_rate, terminal_cells):
         opened = min(n, queries)
         siblings = multiproof_siblings(n, opened) if multiproof else opened * height
         # Charge full fields on the wire and the chosen path representation.
@@ -94,12 +94,12 @@ def packet_binding(input_bytes, batch, field_bytes):
     return words, bits, 8 * field_bytes * count_bytes
 
 
-def bound_packet_wire(cells, width, digest, queries, allowance, count_bytes, shared):
+def bound_packet_wire(cells, width, digest, queries, allowance, count_bytes, shared, terminal_cells=64):
     """Both tables include the framed bits. Disclose the entire last 16-row child."""
     size = allowance + count_bytes
     for count in cells:
-        size += folding_wire(count, width, digest, queries, multiproof=shared).size
-        stages = list(switch_stages(count))
+        size += folding_wire(count, width, digest, queries, multiproof=shared, terminal_cells=terminal_cells).size
+        stages = list(switch_stages(count, terminal_cells=terminal_cells))
         terminal = stages[-1][0] if stages else count
         size += (-terminal % 16) * width
     return size

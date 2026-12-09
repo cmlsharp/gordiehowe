@@ -40,8 +40,12 @@ foreach(profile IN ITEMS narrow v2)
   add_test(NAME GordieHoweIssuedBlock.Interpolation.${profile}
            COMMAND aggregation_issued_bench rs --profile ${profile} --lanes 2 --seed 41 --reps 1)
 endforeach()
+add_test(NAME GordieHoweIssuedBlock.CommittedInterpolation
+         COMMAND aggregation_issued_bench rs --profile v2 --lanes 2 --seed 41 --reps 1
+                                         --prove-endpoints --terminal-cells 4096)
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.QuadraticSignedWalletPaths
                      GordieHoweIssuedBlock.Interpolation.narrow
-                     GordieHoweIssuedBlock.Interpolation.v2 PROPERTIES
+                     GordieHoweIssuedBlock.Interpolation.v2
+                     GordieHoweIssuedBlock.CommittedInterpolation PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")
