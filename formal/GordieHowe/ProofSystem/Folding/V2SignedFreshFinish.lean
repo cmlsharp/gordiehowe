@@ -26,6 +26,50 @@ open GordieHowe.SPBCS GordieHowe.QROM
 abbrev K := GF2_128
 abbrev Sent := Entries K 53 34
 
+theorem columnRow_contains {K' : Type} {fb sb : ℕ}
+    {FB : Codec.FieldBytes K' fb} {SB : V2WalletWire.SubfieldReader K' sb}
+    {flag : Bool} (row : V2WalletWireColumnRS.ColumnRow FB SB flag) :
+    SB.contains row.value = flag := by
+  cases row with
+  | full bytes value decode outside => exact outside
+  | short bytes value decode => exact SB.decode_contains bytes value decode
+
+/-- Every value in a typed run certificate obeys the representation flag
+read from the same run list at that position. -/
+theorem runRows_value_contains {K' : Type} {fb sb maxRun fuel remaining prev : ℕ}
+    {FB : Codec.FieldBytes K' fb} {SB : V2WalletWire.SubfieldReader K' sb}
+    {flag first : Bool} {runs : List (Fin (2^32))}
+    (R : V2WalletWireColumnRS.RunRows FB SB maxRun fuel remaining
+      flag first prev runs) :
+    ∀ (i : ℕ) (tag : Bool), flagAt R i = some tag →
+      ∃ x, R.values[i]? = some x ∧ SB.contains x = tag := by
+  induction R with
+  | done =>
+      intro i tag htag
+      simp [flagAt] at htag
+  | @step fuel remaining flag first prev r rs rows hlen hmax hrem hzero next ih =>
+      intro i tag htag
+      by_cases hi : i < r.val
+      · have hr : i < rows.length := by simpa [hlen] using hi
+        have htag' : tag = flag := by
+          simpa [flagAt, hi] using htag.symm
+        subst tag
+        let row := rows[i]
+        refine ⟨row.value, ?_, columnRow_contains row⟩
+        change (V2WalletWireColumnRS.rowsValues rows ++ next.values)[i]? = some row.value
+        rw [List.getElem?_append_left (by
+          simpa [V2WalletWireColumnRS.rowsValues] using hr)]
+        simp [V2WalletWireColumnRS.rowsValues, row]
+        exact ⟨row, List.getElem?_eq_getElem hr, rfl⟩
+      · have htail : flagAt next (i - r.val) = some tag := by
+          simpa [flagAt, hi] using htag
+        obtain ⟨x, hx, hcontains⟩ := ih (i - r.val) tag htail
+        refine ⟨x, ?_, hcontains⟩
+        change (V2WalletWireColumnRS.rowsValues rows ++ next.values)[i]? = some x
+        rw [List.getElem?_append_right (by
+          simpa [V2WalletWireColumnRS.rowsValues, hlen] using Nat.le_of_not_gt hi)]
+        simpa [V2WalletWireColumnRS.rowsValues, hlen] using hx
+
 /-- The full/short splice preserves every unselected row-major field value,
 and the strict `sentRows` reshape preserves the corresponding native
 54-word column. -/

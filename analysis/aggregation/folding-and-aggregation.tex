@@ -28,8 +28,10 @@ compression). This estimate charges explicit Boolean hash circuits,
 both field copies of the wallet bits, shared Merkle siblings and public
 parsing data. Publishing two SHA-256 chaining states per wallet improves
 the projection to 2,323,808 bytes ($13.97\times$) and cuts the modeled
-codeword writes from 137.07 to 68.80 TiB. The full aggregate has yet to
-be timed.
+codeword writes from 137.07 to 68.80 TiB. Varying the code rate and
+number of sampled columns gives a choice between $10.80\times$ at
+17.20 TiB and $16.65\times$ at 137.60 TiB. The full aggregate has
+yet to be timed.
 
 The implementation proves all four committed interpolation checks of
 256 independently issued wallets in 10.59 seconds on one M2 Pro core.
@@ -37,10 +39,15 @@ The verifier takes 2.12 seconds and receives a 906,144-byte proof and
 authenticated trace roots. We also measure the cost of deriving these
 interpolations from the wallet bytes. A hybrid that verifies the entire
 256-wallet block and delegates four Merkle edges per wallet takes 15.06
-seconds to produce and grows the packet by 0.50\%. We specify both
-fresh-witness folding and issued-proof aggregation for V1 and V2.
+seconds to produce and grows the packet by 0.50\%. A second hybrid
+authenticates a private wallet column by proving two affine corrections
+and one leaf hash. For a single 126,828-byte wallet the fixed schedule takes 1.74 seconds
+to produce a 609,018-byte packet. A variable schedule produces 540,250
+bytes in 1.75 seconds and verifies in 0.57 seconds.
+We give fresh-witness folding and issued-proof aggregation constructions
+for V1 and V2.
 Lean establishes completeness and separate classical and quantum
-random-oracle knowledge bounds for the outer protocol; applying them to
+random-oracle knowledge bounds for the outer protocol. Applying them to
 the compact signed wallet requires circuits realizing its byte verifier.
 \end{abstract}
 
@@ -138,7 +145,7 @@ of the endpoints. Both measurements exclude commitments and wallet issuance.
 \section{Folding fresh witnesses}
 An owner of $B$ witnesses for a common program can instead prove their
 conjunction directly. Set $b=\lceil\log_2 B\rceil$. Bind the ordered
-statements and lane count; pad full-program lanes by repeating slot zero.
+statements and lane count, then pad full-program lanes by repeating slot zero.
 For a GH batch predicate in the notation of Definition D.1 of~\cite{gh},
 keep its operand polynomials $Q_h$, degree $D$ and skip width $k$.
 Append $b$ lane coordinates to the $m$ Boolean row coordinates. Within a
@@ -164,20 +171,27 @@ product constraints. V2 may use its linear terminal for degree two.
 A fresh-witness proof needs independent masks wherever folded openings
 reveal private data.
 
-Arc~\cite{arc} accumulates RS proximity claims. WARP~\cite{warp} combines
+The bounded-depth scheme of B\"unz et al.~\cite{awh} accumulates claims
+using a linear code and Merkle commitments. Arc~\cite{arc} accumulates RS
+proximity up to its list-decoding radius. WARP~\cite{warp} combines
 linear-code evaluations and satisfiability claims for unbounded accumulation.
-For a fixed GH block one can reuse public wiring, interpolation domains,
-and the packed hash predicates. A direct comparison needs identical
-hash circuits and security budgets. Vega~\cite{vega} gives a further
-specialization: fold repeated SHA-256 compression blocks while a separate
+For a fixed GH block, all wallets use the same compiler wiring, interpolation
+domains and packed hash predicates. Sharing the four V2 interpolation maps
+already cuts that component from 96.82 to 31.51 ms for 256 wallets. A
+speedup over an Arc or WARP implementation requires measurements on the
+same wallet relation and security budget. BaseFold~\cite{basefold} folds
+codewords to open multilinear polynomials. To use that primitive for these
+wallets one must also bind the nonlinear constraints and public inputs.
+Vega~\cite{vega} gives a further specialization. It folds repeated
+SHA-256 compression blocks while a separate
 circuit binds their message words, chaining states, IV, padding and final
 digest. Those bindings are also necessary for a GH adaptation.
 
 In a separate native experiment, a 32-block Vega-style GH compression
 check took 16.73 ms to prove and 6.25 ms to verify. Its 240 bytes of
-sumcheck messages accompany a disclosed trace; a succinct trace-opening
-proof remains to be costed. Keccak admits a different optimization:
-two rounds compose to degree four in the input bits. For 32 permutations
+sumcheck messages accompany a disclosed trace. The cost of a succinct
+trace opening remains open. Two Keccak rounds compose to degree four
+in the input bits. For 32 permutations
 at V2 classical parameters, keeping five intermediate column parities
 reduced a measured proof from 39,714 to 35,570 bytes and raised proving
 time from 22.20 to 33.51 ms. Omitting the entire intermediate state
@@ -409,14 +423,14 @@ $r_1,r_2,r_3$.
 
 \section{What compression can a producer obtain?}
 One signed V2 classical wallet occupies exactly 126,828 bytes in the
-size fixture; 256 such proofs occupy 32,467,968 bytes (30.96 MiB).
+size fixture, so 256 such proofs occupy 32,467,968 bytes (30.96 MiB).
 Before reserving separate packet bits, the first binary switch had $k=156{,}449{,}568$,
 $n=2^{31}$ and $e=\lfloor 2n/5\rfloor=858{,}993{,}459$.
 Lemma~\ref{lem:lower} makes the far-to-near event at least
 $2^{-98.32}$ in a 128-bit field. The 123-bit round target in the earlier
 wire estimate therefore requires a change in parameters or a different
-analysis. Column sampling follows this event; the lower bound alone gives
-no lower bound on the probability of forging a wallet.
+analysis. Subsequent column sampling can reject many of these exceptional
+folds, so estimating forgery requires the rest of the protocol.
 
 \begin{table}[ht]
 \centering
@@ -577,8 +591,8 @@ $r$ the next claim is $c_0+r(c-2c_0-c_2+rc_2)$. The circuit evaluates
 the terminal multilinear form by folding the systematic tail of $E$ in
 reverse challenge order. The nine odd-field and ten binary-field rounds
 increased the one-wallet proof by 1,056 bytes to 829,472 bytes.
-Median proving and verification took 4.75 s and 1.04 s; public setup
-took 2.25 s. For two wallets the corresponding single run gave
+Median proving and verification took 4.75 s and 1.04 s, with 2.25 s
+for public setup. For two wallets the corresponding single run gave
 852,320 bytes, 9.08 s and 2.11 s. The verifier receives an additional
 784 bytes per wallet for the challenges, mixing coefficients and targets
 obtained from accepted native replay. Deriving these ports inside the
@@ -603,16 +617,123 @@ wallet. With this change the one-wallet proof occupied 827,328 bytes.
 It took 4.73 s to produce and 1.04 s to verify. The public inputs for
 this experiment include 1,740 bytes of row weights, indices and seed
 data, the 784 bytes of sumcheck ports, and the 2,656 bytes of outputs.
-The full relation must authenticate the two prefix keys and feed the
-reconstructed entries to the leaf hashes. Small differences between
-proof sizes across experiments reflect their Fiat--Shamir queries and
-shared Merkle path lengths.
+The verifier can derive the odd key by disclosing both wallet roots. It
+can derive both keys by additionally disclosing the original 529-element
+odd response. The seed, roots and response occupy 8,560 bytes. Packed
+binary-field equations bind each group of at most 32 disclosed bytes
+to the original Boolean packet cells. With both keys derived, the
+one-wallet proof occupied 828,992 bytes and took 4.69 s to produce and
+1.04 s to verify. Small proof-size differences across these experiments
+reflect their Fiat--Shamir queries and shared Merkle paths.
+
+One complete binary leaf has a one-byte tag, a 64-byte nonce and 56
+field elements of 16 bytes each. The wire encodings used for the leaf
+are full width even when the wallet sent a shorter subfield value. We
+fed the two reconstructed values and 54 sent values to the same
+SHA-256 circuit as the private nonce. The 961-byte message takes 16
+compression blocks and 776,966 quadratic gates. Its public digest
+replaces the two public field outputs. On one wallet the proof was
+837,024 bytes, with median times of 6.29 s to produce and 1.41 s to
+verify. These times include the opening equations and exclude setup.
+
+At the opposite disclosure extreme, the producer can send the two roots
+and both portions of the original packet from the first nonce through
+the last sibling. The verifier expands the native column runs, hashes
+all leaves and checks both compressed multiproofs. For 256 independently
+issued wallets (32,411,264 bytes), the roots and disclosed tails occupied
+18,775,680 bytes. Reconstructed entries accounted for another 679,936
+bytes, and query positions for 84,992 bytes. All 21,248 leaves and 512
+roots checked in 78.92 ms on one core, the median of five runs. The
+measurement covers public verification of the openings. The compact
+estimates instead charge the outer proof for hidden leaf and path work.
+
+\paragraph{A standalone aggregate with private columns.}
+The verifier receives the ordered public keys and payment IDs, the
+aggregate packet and the wallet verification key. For each selected
+binary query, the packet omits its 64-byte nonce and its 54 serialized
+column values. It carries the leaf digest. The surviving data include
+the responses, GKR messages, roots, paths and seal. To replay the
+original verifier, insert zero in each missing subfield slot and the
+binary field generator in each missing full-width slot. These choices
+preserve the run encoding. They occur after the last prover message
+affecting the challenge draws. The verifier derives its own challenges,
+row weights, opening targets and query positions and checks the seal.
+It replaces the leaves at the selected indices with the circuit outputs
+and verifies both original compressed Merkle paths.
+
+For correctness, changing a selected column leaves the responses and
+public reduction fixed. The formulas for $R$ and $f^\star$ at another
+query use only that query's sent values and those shared responses.
+Consequently the native digests at every surviving query equal the
+original ones. At each selected index the outer circuit checks the
+complete leaf from the reconstructed entries. The packet variant binds
+all surviving byte ranges to the same original tape.
+
+With one selected opening the producer removed 914 bytes from one
+126,828-byte signed wallet. The 837,280-byte outer proof and the public
+remainder occupied 963,290 bytes together. Median end-to-end times were
+6.68 s to produce the aggregate and 1.82 s to verify it. A fresh process
+verified the saved file using only the public payment statement. With two
+wallets and one selected opening per wallet the complete wire occupied
+1,130,172 bytes from 252,504 input bytes.
+
+The smaller circuit proves only the hidden query. Write $R_0,f^\star_0$
+for the two native values on its placeholder column, and $\Delta$ for a
+true value minus its placeholder. With $\lambda$ the native point weight,
+$a_i$ the 53 opening row weights and $\beta(y)$ the native batch rows at
+the sampled coordinate $y$, the two new rows enforce
+\begin{align*}
+\Delta R &= -\lambda\,\Delta R' - \textstyle\sum_i a_i\,\Delta W_i,\\
+\Delta f^\star &=
+  -\beta_R(y)\,\Delta R-\beta_{R'}(y)\,\Delta R'
+  -\textstyle\sum_i\beta_i(y)\,\Delta W_i .
+\end{align*}
+Both sides use the same responses and query point, so the native RS
+terms cancel. The circuit checks the 54 sent words against their public
+run types. On the 128 bits supplied to SHA, $x^{2^{16}}-x$ vanishes
+for short words and has a witnessed inverse for full words. It hashes
+the nonce and all 56 canonical words, including the two recovered by
+the equations. The public verifier checks that digest at its original
+index. The ordered statements, surviving bytes and circuit policy enter
+the aggregate transcript.
+
+This circuit reduced the one-wallet outer proof to 483,008 bytes and
+the complete packet to 609,018 bytes. Proving took 1.74 s and verification
+0.59 s, medians of three runs. Independent file verification took 0.63 s.
+For two wallets and one hidden opening each, 252,504 input bytes produced
+779,836 bytes in 3.55 s and verified in 1.19 s. All of these runs use
+the same V2 ROM wallet and 4,096-cell stopping rule. Timings start
+after issuance and compilation of the fixed wallet verification key,
+including on the fresh-process verifier. They give measured
+costs for delegating selected openings. Table~\ref{tab:wire} prices
+the complete verifier circuit.
+
+We also ran the standalone verifier with the variable query budget
+below. On the same wallet, minimum expansion eight produced a
+540,250-byte packet in 1.75 s, verified in 0.57 s. At expansion sixteen
+the packet fell another 224 bytes to 540,026 bytes, while proving
+rose to 2.31 s. Expansion four gave 555,386 bytes in 1.49 s. Each timing
+is the median of three one-core runs. A fresh verifier accepted every
+saved file.
+
+There is a limit to this particular strategy. Hiding all 34 binary
+queries in each of 256 wallets still sends 24,744,600 public bytes,
+including framing and replacement digests. The original block occupied
+32,411,264 bytes. Even a zero-byte outer proof would therefore achieve
+at most $1.31\times$ compression. More broadly, dropping both complete
+opening tails, including all nonces, columns and Merkle siblings in
+both fields, leaves 53,328 native bytes per wallet. At this point the
+upper limit is $2.37\times$. Dropping the four response arrays as well
+leaves 15,312 bytes per wallet, giving an upper limit of $8.27\times$.
+The last two figures give the prover those omissions for free. A
+$10\times$ construction must also compress or prove some of the GKR,
+phase, evaluation-sumcheck or other surviving transcript bytes.
 
 \paragraph{Complete authentication subtrees.}
 We implemented a second experiment that removes every sibling of the
 selected commitment domains from an issued wallet. The verifier derives
 each root, queried position and opened leaf digest by replaying the
-residual wallet. A common GH proof authenticates all parents; each
+residual wallet. In the common GH proof authenticating all parents, each
 interior digest is both the output of its defining hash and an input
 to its parent. On one wallet, authenticating both domains proved 585
 parents and removed 504 siblings. The outer proof occupied 143,382 bytes
@@ -737,8 +858,55 @@ and the 4,096-cell terminal, the model gives 2,323,808 bytes
 to $2^{37}$ columns. Total modeled writes fall from 137.07 to
 68.80 TiB. At 100 GiB/s the latter volume alone takes 11.74 minutes.
 For packed hashes, the same disclosure gives 1,937,920 bytes
-($16.75\times$); the added states slightly increase the wire total for
+($16.75\times$). The added states slightly increase the wire total for
 that layout. These calculations use the measured signed V2 ROM wallet.
+
+We can also change the parent code rate and query budget. On a stage
+with dimensions $(k,n)$, choose $e=\lfloor(n-k)/2\rfloor-1$ and the
+least $q$ for which
+\[
+     \binom{n-e-1}{q}/\binom{n}{q}\ \leq\ (3/5)^{178}.
+\]
+The public grid fixes $q$ before any challenges. This keeps the
+baseline's per-stage missed-column bound. Increasing $n$ also increases
+the correlated-fold term $15n/|\F|$ and the prover's encoded volume.
+The table keeps the 16-row layout, 4,096-cell terminal, both public
+checkpoints and all previously charged wire data.
+
+\begin{center}
+\begin{tabular}{rrrrr}
+\toprule
+Minimum $n/k$ & Stage $q$ range & Aggregate (B) & Compression & Encoded TiB\\
+\midrule
+2  & 197--291 & 3,006,400 & $10.80\times$ & 17.20\\
+4  & 160--188 & 2,249,632 & $14.43\times$ & 34.40\\
+8  & 145--156 & 2,022,624 & $16.05\times$ & 68.80\\
+16 & 138--143 & 1,949,568 & $16.65\times$ & 137.60\\
+32 & 135--137 & 1,944,544 & $16.70\times$ & 275.20\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+For a producer aiming at $10\times$ compression with explicit Boolean
+hashes, the first row uses one quarter of the fixed profile's encoded
+volume. At 100 GiB/s, the writes alone take about 2.94 minutes.
+Finishing them in 30 seconds would require about 587 GiB/s
+across the prover. These are traffic estimates. Doubling the
+encoded volume from 137.60 to 275.20 TiB saves just 5,024 bytes.
+The packed-hash model at minimum $n/k=16$ gives 1,617,216 bytes
+($20.08\times$) and 3.20 TiB of encoded writes. Its compact gate layout
+is an additional assumption. The variable-$q$ schedules use a separate
+transcript domain. For a certified public schedule, Lean proves the
+exact distinct-column sampling bound, including when the prover chooses
+a child after the folding challenges. Lean checks all 36 integer inequalities for the 12 stages at
+each of the $2$, $8$ and $16$ expansion settings. Their aggregate
+ideal switch error is below $2^{-127}$ for fields of size at least
+$2^{255}$. This includes the correlated-fold bound and the other
+field exceptions in each stage. Lean also checks the variable-length
+round encodings, the sorted distinct-column reader and the sparse
+Merkle read positions. A classical compiler theorem for one such chain
+requires a causal extraction premise for its physical verifier.
+The two-field ROM and QROM bounds below use the fixed 178-query reader.
 
 \paragraph{ROM and QROM.}
 The classical ROM permits classical queries to the random oracle. The
@@ -787,9 +955,9 @@ quantum knowledge error does not follow from this table.
 The inner hash also matters for the statement of either theorem. An outer
 circuit can compute the concrete SHA-256 and cSHAKE functions that a wallet
 uses. For that relation, extraction returns bytes accepted by those fixed
-algorithms. Replacing the inner hashes by black-box random oracles changes
-the relation: an arithmetic circuit would need a way to authenticate each
-claimed oracle answer. A security argument that idealizes both layers must
+algorithms. A relation that treats the inner hashes as black-box random
+oracles needs an arithmetic check that authenticates each claimed
+oracle answer. A security argument that idealizes both layers must
 specify how that authentication works and which oracle domains they share.
 Our executable classical wallet hash specification uses the native Merkle
 role bytes, SHA-256 transcript keys and the cSHAKE256 customization
@@ -824,6 +992,8 @@ python3 switch_parameters.py
 python3 switch_parameters.py --profile v2q
 python3 switch_parameters.py --profile v2 --hash-layout bit-dag
 python3 switch_parameters.py --terminal-sweep
+python3 switch_parameters.py --profile v2 --hash-layout bit-dag \
+  --public-zero-runs --public-run-layout --rate-sweep
 \end{verbatim}
 \noindent The file \path{issued-rs-proofs.csv} records the committed
 interpolation experiments. The corresponding benchmark subcommand is
@@ -837,6 +1007,19 @@ cmake --build build --target aggregation_issued_bench
 GH_THREADS=single GH_ROUND_TARGET=246 \
   build/bench/aggregation_issued_bench bench --profile v2 \
   --quadratic --lanes 8 --depth 2 --seed 41 --reps 3
+\end{verbatim}
+The files \path{issued-standalone-leaves.csv} and
+\path{issued-standalone-rates.csv} give complete packet sizes,
+one-core timings and independent file-verification timings.
+With the same environment variables, a rate-sweep case can be
+reproduced in two processes as follows.
+\begin{verbatim}
+build/bench/aggregation_issued_bench private-leaves --profile v2 \
+  --leaf-only --lanes 1 --h-leaves 1 --seed 41 --rate-denominator 8 \
+  --proof-out block.bin --statements-out payments.bin
+build/bench/aggregation_issued_bench private-leaves --profile v2 \
+  --leaf-only --lanes 1 --h-leaves 1 --rate-denominator 8 \
+  --verify-in block.bin --statements-in payments.bin
 \end{verbatim}
 \paragraph{What Lean verifies.}
 The modules are under \texttt{formal/GordieHowe/ProofSystem/Folding}.
@@ -902,12 +1085,72 @@ opening sumchecks for given transcript ports. Its reconstructed
 $R,f^\star$ entries agree with the native leaf lists, the Horner batch
 weights and the upper-node affine correction. A separate theorem
 transports SHA corner equations through substitution of a packet bit
-for a sibling input.
-Connecting the full byte verifier to an efficiently sized pair of
-outer circuits is the outstanding step for an end-to-end compact
-wallet benchmark.
+for a sibling input. The signed copy equations also tie the typed parser
+to packet bits. The 32-byte packed equality uses the executable
+$\F_{2^{256}}$ coordinate codec, including zero padding of the final
+short chunk. The leaf circuit has the native 961-byte message and
+1,024-byte FIPS-padded input. The mixed-opening locality theorem permits
+different nonce and column values exactly at the private queries.
+For the smaller private-column circuit, Lean derives both affine
+corrections, the 128-bit packing equations and the short/full test
+in the actual $\F_{2^{128}}\hookrightarrow\F_{2^{256}}$ embedding.
+An accepted short word lies in the native subfield, and the inverse
+witness for a full word implies that it lies outside. At an unselected
+query, copying the corresponding parsed bytes preserves its native
+entry. The signed hybrid theorem uses the selected rows and the mixed
+Merkle multiproof to recover the stock binary opening check. These
+statements record the source-to-circuit and parser correspondences
+they require. The native harness can serialize the extracted columns
+and nonces back into the publicly reconstructed wallet and verify the
+result using its ordinary verifier.
+The physical SHA theorem covers every satisfying binary-field assignment.
+It derives all 8,192 padded input bits from the 512 nonce bits, the
+7,168 word bits and the fixed SHA literals. The reindexed gate and
+digest equations then identify the public 32-byte digest with the SHA-256
+of these same bytes. On the normalized native fixture, the Lean checker
+replayed every one of the 776,966 gate rows. An independent check passed
+for the final output permutation. On the seed-41 wallet, the native
+exporter also compared all reindexed rows and 256 digest pins against
+the circuit committed by the aggregate. A separate coefficient checker
+reproduced both affine rows, 56 word bindings and 54 subfield guards.
+The fresh file verifier exported the exact byte stream hashed into
+its program digest. An independent reader matched all 784,502 binary
+equations and 3,051,918 ordered corners against their specified
+rows, plus both nonce layouts and the public digest. Changing one
+wire address at corner index $1{,}000{,}000$ caused rejection even after
+recomputing the program digest. An executable Lean reader independently
+streamed the fixed and expansion-eight files and matched the same ordered
+corners and 256 pins against the digest in each public aggregate. This is a
+differential test of the exported bytes. The general Lean theorem
+uses explicit hypotheses identifying those bytes with its program rows.
 
-\begin{thebibliography}{9}
+The completion theorem starts with the public packet and the extracted
+nonce and word bits. At each selected position, the Frobenius check
+gives a unique native two-byte encoding for a short value and certifies
+the full-width encoding otherwise. Splicing those words and nonces
+produces a freshly parsed wallet whose selected hash inputs agree with
+the reconstructed private columns and whose unselected columns agree
+with public replay. For the concrete signed verifier, Lean proves that
+the splice preserves all arithmetic-field targets and coefficients.
+On the binary side it preserves the corresponding targets, coefficients,
+Fiat--Shamir challenges and ordered query indices, even though that
+verifier receives different section bytes. Both replayed openings
+therefore use the original public reductions. The selected columns
+are authenticated by the two affine correction equations, the
+short/full checks, the tagged SHA-256 digest and the public mixed
+Merkle opening. The ordered-block theorem in
+\texttt{SignedPayment.FreshOpening} recovers native acceptance from
+public arithmetic replay, the binary sumcheck endpoint, this column
+authentication and the original two-branch seal. The companion theorem
+\texttt{PrivateColumnBlock.accepted\_block} derives that authentication
+from the affine gates, the canonical word and nonce ports, each selected
+SHA digest, and the public multiproof on the ordered digest list. Its
+conclusion covers any batch length. The matching of circuit coefficients
+to the public replay remains an explicit source-level obligation.
+Connecting the full byte verifier to an efficiently sized pair of
+outer circuits is still required for the projected 256-wallet proof.
+
+\begin{thebibliography}{10}
 \bibitem{payments} V.~Kukreti, K.~Gupta, G.~Kaptchuk and I.~Miers.
 \emph{A note on decomposing Zerocash and Zexe-style protocols for
 post-quantum and post-compromise security}. Version 0.2, December 2026.
@@ -920,6 +1163,13 @@ formalization}. \url{https://github.com/cmlsharp/gordiehowe}.
 \bibitem{arc} B.~B\"unz, P.~Mishra, W.~Nguyen and W.~Wang.
 \emph{Arc: Accumulation for Reed--Solomon Codes}. Cryptology ePrint Archive,
 2024/1731. \url{https://eprint.iacr.org/2024/1731}.
+\bibitem{awh} B.~B\"unz, P.~Mishra, W.~Nguyen and W.~Wang.
+\emph{Accumulation Without Homomorphism}. ITCS 2025.
+\url{https://doi.org/10.4230/LIPIcs.ITCS.2025.23}.
+\bibitem{basefold} H.~Zeilberger, B.~Chen and B.~Fisch.
+\emph{BaseFold: Efficient Field-Agnostic Polynomial Commitment Schemes
+from Foldable Codes}. Cryptology ePrint Archive, 2023/1705.
+\url{https://eprint.iacr.org/2023/1705}.
 \bibitem{warp} B.~B\"unz, A.~Chiesa, G.~Fenzi and W.~Wang.
 \emph{Linear-Time Accumulation Schemes}. Cryptology ePrint Archive,
 2025/753. \url{https://eprint.iacr.org/2025/753}.

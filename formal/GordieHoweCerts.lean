@@ -76,6 +76,7 @@ public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.RingFor
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.RingScheme
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.Theorem
 public import GordieHoweCerts.Applications.SignedPayment.BranchCert
+public import GordieHoweCerts.Applications.SignedPayment.FreshOpening
 public import GordieHoweCerts.Applications.SignedPayment.GkrCircuit
 public import GordieHoweCerts.Applications.SignedPayment.GkrInput
 public import GordieHoweCerts.Applications.SignedPayment.GkrLogical
@@ -87,6 +88,8 @@ public import GordieHoweCerts.Applications.SignedPayment.HBitStagePacket
 public import GordieHoweCerts.Applications.SignedPayment.HProductFromPacket
 public import GordieHoweCerts.Applications.SignedPayment.HViewInputs
 public import GordieHoweCerts.Applications.SignedPayment.HViewMap
+public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnBlock
+public import GordieHoweCerts.Applications.SignedPayment.Release
 public import GordieHoweCerts.Applications.SignedPayment.RootChild
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Certified
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.NameFacts
