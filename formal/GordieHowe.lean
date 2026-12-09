@@ -1150,6 +1150,7 @@ public import GordieHowe.ProofSystem.Folding.AggregationVariablePairSparseSwitch
 public import GordieHowe.ProofSystem.Folding.AggregationVariablePairROM
 public import GordieHowe.ProofSystem.Folding.AggregationVariablePairQROM
 public import GordieHowe.ProofSystem.Folding.AggregationWireHead
+public import GordieHowe.ProofSystem.Folding.AggregationWireSwitchOpening
 public import GordieHowe.ProofSystem.Folding.AggregationTranscriptVectors
 public import GordieHowe.ProofSystem.Folding.AggregationVerified
 public import GordieHowe.ProofSystem.Folding.AggregationViewAgreement

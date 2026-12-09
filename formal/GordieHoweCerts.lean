@@ -186,6 +186,7 @@ public import GordieHoweCerts.Generated.SHA3.Batched1KiB.ROMParams.Certified
 public import GordieHoweCerts.Generated.SHA3.Batched32KiB.ROMParams.Certified
 public import GordieHoweCerts.Generated.SHA3.Batched8KiB.ROMParams.Certified
 public import GordieHoweCerts.PaperManifest
+public import GordieHoweCerts.Applications.SignedPayment.HSourcePorts
 public import GordieHoweCerts.Applications.SignedPayment.OddSourcePorts
 
 @[expose] public section
