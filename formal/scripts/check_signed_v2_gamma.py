@@ -56,7 +56,7 @@ def keccak_f(a: list[int]) -> None:
         a[0] ^= rc
 
 
-def fs_xof(key: bytes, seed: bytes) -> bytes:
+def fs_xof(key: bytes, seed: bytes, length: int = 32) -> bytes:
     label = b"Longfellow-FS-XOF-v1"
     header = bytes((1, 136, 1, 0, 1, 8*len(label))) + label
     payload = header.ljust(136, b"\0") + key + seed
@@ -69,7 +69,12 @@ def fs_xof(key: bytes, seed: bytes) -> bytes:
         for i in range(17):
             a[i] ^= int.from_bytes(block[8*i:8*i+8], "little")
         keccak_f(a)
-    return b"".join(x.to_bytes(8, "little") for x in a)[:32]
+    out = bytearray()
+    while len(out) < length:
+        out.extend(b"".join(x.to_bytes(8, "little") for x in a[:17]))
+        if len(out) < length:
+            keccak_f(a)
+    return bytes(out[:length])
 
 
 def gf128_mul(x: int, y: int) -> int:

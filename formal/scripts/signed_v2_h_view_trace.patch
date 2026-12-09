@@ -1,0 +1,49 @@
+--- a/lib/gordiehowe/compiler/view_batch.h
++++ b/lib/gordiehowe/compiler/view_batch.h
+@@ -130,6 +130,14 @@
+     put_u64(out, width);
+     put_str(out, map_->name());
+     const auto p = map_->params();
++    if (std::getenv("GH_DUMP_H_VIEW_PARAMS") && map_->name() == "payment.w16.p2") {
++      std::fprintf(stderr, "GH_H_VIEW_PARAMS bytes=%zu templates=%zu predicates=%zu lanes=%zu words=%zu\n",
++                   p.size(), map_->templates(), map_->predicates(), map_->lanes(), map_->words());
++      if (FILE *fp = std::fopen("/private/tmp/gh-signed-h-view-params.bin", "wb")) {
++        std::fwrite(p.data(), 1, p.size(), fp);
++        std::fclose(fp);
++      }
++    }
+     put_u64(out, p.size());
+     out.insert(out.end(), p.begin(), p.end());
+   }
+@@ -310,8 +318,29 @@
+   BitForms<F> word_weights(const Skip &, const typename Skip::Context &ctx,
+                            const BatchPublics<F> &pub,
+                            const std::vector<Elt> &eq) const override {
+-    return map_->word_weights(width_, basis_at(ctx), ctx.s, map_order(ctx),
+-                              public_lanes(f_, pub), eq);
++    const auto lb = basis_at(ctx);
++    const auto u = map_order(ctx);
++    auto forms = map_->word_weights(width_, lb, ctx.s, u,
++                                    public_lanes(f_, pub), eq);
++    if (std::getenv("GH_DUMP_H_WORD_WEIGHTS") &&
++        map_->name() == "payment.w16.p2") {
++      std::fprintf(stderr, "GH_H_WORD_WEIGHTS lb=%zu s=%zu u=%zu eq=%zu a=%zu\n",
++                   lb.size(), ctx.s.size(), u.size(), eq.size(), forms.a.size());
++      if (FILE *fp = std::fopen("/private/tmp/gh-signed-h-word-weights.bin", "wb")) {
++        auto put = [&](const std::vector<Elt> &v) {
++          const uint64_t n = v.size();
++          std::fwrite(&n, sizeof(n), 1, fp);
++          for (const Elt &x : v) {
++            uint8_t bytes[F::kBytes];
++            f_.to_bytes_field(bytes, x);
++            std::fwrite(bytes, 1, F::kBytes, fp);
++          }
++        };
++        put(lb); put(ctx.s); put(u); put(eq); put(forms.a);
++        std::fclose(fp);
++      }
++    }
++    return forms;
+   }
+   void bit_phase_tables(const Skip &, const typename Skip::Context &ctx,
+                         const std::vector<Elt> &words, std::vector<Elt> &sigma,

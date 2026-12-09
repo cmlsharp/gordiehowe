@@ -359,11 +359,13 @@ theorem signed_gkr_final_lengths :
 /-- The point list used by the signed verifier is extracted from a real
 successful native branch replay, with its physical field bytes and empty
 remainder. -/
-theorem gkrPoints_replay (packet : V2WalletWireSystem.Packet 32)
+theorem gkrPoints_replay_source (packet : V2WalletWireSystem.Packet 32)
     (main : List Byte) (side : V2WalletWireSigned.Domain)
     (points : List (List Byte))
     (h : gkrPoints packet main side = some points) :
-    ∃ physical endTr,
+    ∃ domainBytes batch physical endTr,
+      packet.domains[if side = .A then 0 else 1]? = some domainBytes ∧
+      messages side domainBytes = some (batch, physical) ∧
       replayPoints packet.seed
         (if side = .A then aGkrEvents else hGkrEvents)
         (nestedPrefix main side 1) physical = some (endTr, [], points) := by
@@ -383,7 +385,20 @@ theorem gkrPoints_replay (packet : V2WalletWireSystem.Packet 32)
         rcases result with ⟨endTr, rest, pts⟩
         simp [hd, hm, hr] at h
         rcases h with ⟨hrest, hpts⟩
-        exact ⟨physical, endTr, by simpa [hrest, hpts] using hr⟩
+        exact ⟨domainBytes, batch, physical, endTr, rfl, hm,
+          by simpa [hrest, hpts] using hr⟩
+
+theorem gkrPoints_replay (packet : V2WalletWireSystem.Packet 32)
+    (main : List Byte) (side : V2WalletWireSigned.Domain)
+    (points : List (List Byte))
+    (h : gkrPoints packet main side = some points) :
+    ∃ physical endTr,
+      replayPoints packet.seed
+        (if side = .A then aGkrEvents else hGkrEvents)
+        (nestedPrefix main side 1) physical = some (endTr, [], points) := by
+  obtain ⟨_, _, physical, endTr, _, _, hr⟩ :=
+    gkrPoints_replay_source packet main side points h
+  exact ⟨physical, endTr, hr⟩
 
 theorem replayBranch_gkrPoints (packet : V2WalletWireSystem.Packet 32)
     (main : List Byte) (side : V2WalletWireSigned.Domain)

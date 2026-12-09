@@ -84,6 +84,9 @@ public import GordieHoweCerts.Applications.SignedPayment.GkrRootPrefix
 public import GordieHoweCerts.Applications.SignedPayment.GkrRows
 public import GordieHoweCerts.Applications.SignedPayment.GkrTranscript
 public import GordieHoweCerts.Applications.SignedPayment.HBitPhase
+public import GordieHoweCerts.Applications.SignedPayment.HProductFromPacket
+public import GordieHoweCerts.Applications.SignedPayment.HViewInputs
+public import GordieHoweCerts.Applications.SignedPayment.HViewMap
 public import GordieHoweCerts.Applications.SignedPayment.InputMap
 public import GordieHoweCerts.Applications.SignedPayment.PhasePublic
 public import GordieHoweCerts.Applications.SignedPayment.RootChild
