@@ -76,3 +76,9 @@ set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.PublicPadding
                      GordieHoweIssuedBlock.CommittedInterpolation PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")
+
+gordiehowe_add_test(sha256_block_fold_test SETS gf128_sha256)
+gordiehowe_add_test(sha256_packed_fold_test SETS gf256)
+target_link_libraries(sha256_packed_fold_test OpenSSL::Crypto)
+gordiehowe_add_bench(sha256_packed_fold_bench SETS gf256)
+target_link_libraries(sha256_packed_fold_bench OpenSSL::Crypto)
