@@ -164,6 +164,9 @@ theorem physical_expansion_eq_reference (t : AggregateNativeSHATrace.Trace)
   exact expansion_eq_reference v _
     (expansion_rows t htrace hall v hone hzero hbase hrows j hj)
 
+def physicalWordNat (v : ℕ → GF2_256) (k : ℕ) : BitVec 32 :=
+  wireBV v (arrayWire (AggregateNativeSHASchedule.replay.2.rounds[k]!).word)
+
 theorem physical_schedule_step (t : AggregateNativeSHATrace.Trace)
     (htrace : t.shapeCheck = true)
     (hall : AggregateNativeSHASchedule.allCheck t = true)
@@ -172,13 +175,10 @@ theorem physical_schedule_step (t : AggregateNativeSHATrace.Trace)
     (hrows : ∀ i : Fin t.gateCount,
       AggregateNativeSHAEmitter.termSum v (t.row i.val) = 0)
     (i : Fin 96) :
-    let b := AggregateNativeSHASchedule.replay.2
     let k := (i.val / 48)*64 + 16 + i.val % 48
-    wireBV v (arrayWire (b.rounds[k]!).word) =
-      (wireBV v (arrayWire (b.rounds[k-16]!).word) +
-        smallSigma0 (wireBV v (arrayWire (b.rounds[k-15]!).word))) +
-      (wireBV v (arrayWire (b.rounds[k-7]!).word) +
-        smallSigma1 (wireBV v (arrayWire (b.rounds[k-2]!).word))) := by
+    physicalWordNat v k =
+      (physicalWordNat v (k-16) + smallSigma0 (physicalWordNat v (k-15))) +
+      (physicalWordNat v (k-7) + smallSigma1 (physicalWordNat v (k-2))) := by
   let b := AggregateNativeSHASchedule.replay.2
   let e := b.expansions[i.val]!
   let k := (i.val / 48)*64 + 16 + i.val % 48
@@ -193,6 +193,7 @@ theorem physical_schedule_step (t : AggregateNativeSHATrace.Trace)
     array_get_bang b.expansions i.val hj
   have hw := AggregateNativeSHASchedule.allCheck_expansion_word t hall i
   have hp := AggregateNativeSHASchedule.allCheck_expansion_prior t hall i
+  dsimp only [physicalWordNat] at ⊢
   dsimp only at h hw hp ⊢
   rw [heq] at h
   simp only [wires] at h
