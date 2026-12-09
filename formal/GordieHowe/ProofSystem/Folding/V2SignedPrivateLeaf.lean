@@ -86,6 +86,19 @@ theorem inputBytes_words (salt : MerkleSalt 64) (rf : K × K)
         (column rf sent j) := by
   simp [inputBytes]
 
+theorem leaf_eq_of_inputBytes {cap : ℕ}
+    (salt : MerkleSalt 64) (rf rf' : K × K)
+    (sent sent' : Sent) (j : Fin 34)
+    (h : inputBytes salt rf sent j = inputBytes salt rf' sent' j) :
+    leaf (cap := cap) Codec.FieldBytes.gf2_128 salt rf sent j =
+      leaf (cap := cap) Codec.FieldBytes.gf2_128 salt rf' sent' j := by
+  have hc : (V2ResponseReplay.rawFieldArray Codec.FieldBytes.gf2_128 56).ser
+      (column rf sent j) =
+      (V2ResponseReplay.rawFieldArray Codec.FieldBytes.gf2_128 56).ser
+      (column rf' sent' j) := by
+    exact List.append_inj_right (by simpa only [inputBytes] using h) rfl
+  simp [leaf, hc]
+
 /-- Each accepted affine correction pair is exactly the native omitted
 row pair when all 54 private words equal the parser's selected column. -/
 theorem rows_iff_native

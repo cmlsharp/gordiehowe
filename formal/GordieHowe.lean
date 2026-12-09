@@ -1276,6 +1276,8 @@ public import GordieHowe.ProofSystem.Folding.V2SignedBatchSolve
 public import GordieHowe.ProofSystem.Folding.V2SignedHLinear
 public import GordieHowe.ProofSystem.Folding.V2SignedOpeningPair
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivateLeaf
+public import GordieHowe.ProofSystem.Folding.V2SignedPrivateOuter
+public import GordieHowe.ProofSystem.Folding.V2SignedPrivateNonce
 public import GordieHowe.ProofSystem.Folding.V2SignedSolvePart
 public import GordieHowe.ProofSystem.Folding.V2SignedSumcheckPart
 public import GordieHowe.ProofSystem.Folding.V2WalletCryptoActivePacket
@@ -1327,6 +1329,9 @@ public import GordieHowe.ProofSystem.Folding.V2WalletWireSignedCopy
 public import GordieHowe.ProofSystem.Folding.V2SignedOpeningDisclosure
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogate
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogateSeal
+public import GordieHowe.ProofSystem.Folding.V2SignedHybridAcceptance
+public import GordieHowe.ProofSystem.Folding.V2SignedSurrogateDecode
+public import GordieHowe.ProofSystem.Folding.V2SignedHybridDecode
 public import GordieHowe.ProofSystem.Folding.V2WalletWireSignedRows
 public import GordieHowe.ProofSystem.Folding.V2WalletWireSystem
 public import GordieHowe.ProofSystem.Folding.V2WalletWireTranscript
