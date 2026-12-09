@@ -12,6 +12,8 @@ For `n`-byte hashes there are `N = 2n + 3` digits per layer, including the three
 
 For each eligible real chain with `d < 15`, its sorted position is strictly below every capacity from step `d` onward. Induction gives the exact FIPS chain value after each such step. Dummy entries have digit 15 and the inverse permutation removes them. The FORS checks, checksum, XMSS paths and final public-key equality are those in the ordinary circuit. The proof is sound for a restricted language of eligible witnesses. Selecting the bounded circuit whenever possible and using the full circuit otherwise discloses that eligibility bit; the transcript covers the remaining witness, including the sort switches and individual digits. A holder who needs to hide eligibility can use the full circuit every time.
 
+For uniformly random independent message digits, the average ordinary algorithm evaluates about 267, 390 or 506 F calls at the three sizes. For a checksum sum `S = Σ(15 − d_i)`, the exact total is `S + 45 − digitsum₁₆(S)`; averaging over independent uniform message digits gives these expectations. The fixed capacities sit between that adaptive cost and the universal worst case.
+
 The following bounds estimate fallback frequency under a model in which the `2n` message nibbles in each layer are independent and uniform. Count the three checksum digits pessimistically, sum the binomial upper tails over the 15 steps, and take a union bound over layers. This yields at most 4.6% / 14.4% for 128s/f, 4.4% / 13.7% for 192s/f and 3.7% / 7.7% for 256s/f. Soundness and the full fallback hold for every message distribution. A repeated XMSS root in a fixed hypertree can correlate eligibility across signatures.
 
 ## Operation counts
@@ -33,10 +35,14 @@ Single-threaded GordieHowe `v2`, Apple M2 Pro, macOS 15.7.7, Release, Homebrew C
 
 | Relation | Schedule | Prove (s) | Verify (s) | Bytes | Cold setup (s) |
 |---|---|---:|---:|---:|---:|
+| SHAKE-128s complete possession | Full | 2.752 | 0.671 | 303,344 | 103.3 |
+| SHAKE-128s complete possession | Bounded | 2.736 | 1.103 | 270,944 | 94.3 |
 | SHAKE-128s private-root layer | Full | 0.329 | 0.097 | 123,024 | 15.7 |
 | SHAKE-128s private-root layer | Bounded | 0.278 | 0.095 | 109,424 | 14.5 |
 | SHA2-128s private-root layer | Full | 1.019 | 0.461 | 100,864 | 34.3 |
 | SHA2-128s private-root layer | Bounded | 0.744 | 0.348 | 90,432 | 53.1 |
+
+For the complete SHAKE-128s relation the proof shrank by 10.7%. Prover times differed by 0.6%, within the observed run-to-run variation. Verification took 64% longer. Peak process RSS was 11.76 GiB for the full schedule and 11.90 GiB for the bounded schedule. Each complete proof hides its 32-byte message, entire signature and the intermediate roots and addresses.
 
 The layer saved 15.5% of SHAKE proving time and 27.0% for SHA2. SHA2 bounded compilation took 18.8 s longer on this shared host. The hash counts alone do not account for sorting, wire commitments or compiler placement. All twelve bounded host verifiers matched independent OpenSSL signatures and rejected a change to the final authentication path. An opt-in native V2 SHAKE layer test accepts a private eligible node, rejects a corrupt proof and rejects a capacity overflow even when its public endpoint exactly matches the truncated computation.
 
