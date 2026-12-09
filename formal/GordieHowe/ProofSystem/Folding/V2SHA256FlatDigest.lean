@@ -228,6 +228,27 @@ noncomputable def fixedDigestCircuit (K : Type) [Field K] (p : Array Byte) :
     QuadraticSystem K (Option (Cell p)) :=
   (finiteCircuit K p).and (fixedByteCircuit K p)
 
+/-- External committed byte-bit cells and the finite SHA gate cells live in
+one variable universe. The link equations let a larger verifier reuse its
+source cells without copying unconstrained SHA inputs. -/
+abbrev LinkedCell (p : Array Byte) := ByteCell p ⊕ Option (Cell p)
+
+noncomputable def inputLinkCircuit (K : Type) [Field K] (p : Array Byte) :
+    QuadraticSystem K (LinkedCell p) where
+  Eq := ByteCell p
+  polynomial z := MvPolynomial.X (Sum.inr (gateCell p (.input z))) -
+    MvPolynomial.X (Sum.inl z)
+  degree z := (MvPolynomial.totalDegree_sub _ _).trans (by simp)
+
+noncomputable def linkedCircuit (K : Type) [Field K] (p : Array Byte) :
+    QuadraticSystem K (LinkedCell p) :=
+  ((finiteCircuit K p).rename Sum.inr).and (inputLinkCircuit K p)
+
+noncomputable def linkedHonest {K : Type} [Field K] (p : Array Byte)
+    (bits : ByteCell p → Bool) : LinkedCell p → K
+  | .inl z => boolVal (bits z)
+  | .inr g => finiteHonest p bits g
+
 theorem fixedByteCircuit_inputBits {K : Type} [Field K] (p : Array Byte)
     (a : Option (Cell p) → K) (h : (fixedByteCircuit K p).Holds a) :
     inputBits (a ∘ gateCell p) = nativeBits p := by
@@ -256,13 +277,13 @@ theorem finiteHonest_holds {K : Type} [Field K] (p : Array Byte)
       intro e he
       exact finiteHonest_gate p bits e
         (equation_subterm_allocated p g hge e he))]
-  exact honest_holds (K := K) p bits ⟨g, hg⟩
+  exact V2SHA256GateCore.honest_holds_many (K := K) (roots p) bits ⟨g, hg⟩
 
 theorem fixedByteCircuit_honest {K : Type} [Field K] (p : Array Byte) :
     (fixedByteCircuit K p).Holds (finiteHonest p (nativeBits p)) := by
   intro z
-  change finiteHonest p (nativeBits p) (gateCell p (.input z)) -
-    boolVal (nativeBits p z) = 0
+  simp only [fixedByteCircuit, MvPolynomial.eval_sub, MvPolynomial.eval_X,
+    MvPolynomial.eval_C]
   rw [finiteHonest_gate p (nativeBits p) (.input z) (input_allocated p z)]
   simp [honest, Gate.eval]
 
@@ -271,6 +292,32 @@ theorem fixedDigestCircuit_honest {K : Type} [Field K] (p : Array Byte) :
   exact (QuadraticSystem.holds_and (finiteCircuit K p) (fixedByteCircuit K p)
     (finiteHonest p (nativeBits p))).mpr
       ⟨finiteHonest_holds p (nativeBits p), fixedByteCircuit_honest p⟩
+
+theorem linkedCircuit_honest {K : Type} [Field K] (p : Array Byte)
+    (bits : ByteCell p → Bool) :
+    (linkedCircuit K p).Holds (linkedHonest p bits) := by
+  apply (QuadraticSystem.holds_and
+    ((finiteCircuit K p).rename Sum.inr) (inputLinkCircuit K p)
+    (linkedHonest p bits)).mpr
+  constructor
+  · apply (QuadraticSystem.holds_rename (finiteCircuit K p) Sum.inr
+      (linkedHonest p bits)).mpr
+    exact finiteHonest_holds p bits
+  · intro z
+    simp only [inputLinkCircuit, MvPolynomial.eval_sub, MvPolynomial.eval_X,
+      linkedHonest]
+    rw [finiteHonest_gate p bits (.input z) (input_allocated p z)]
+    simp [honest, Gate.eval]
+
+theorem linkedCircuit_input_eq {K : Type} [Field K] (p : Array Byte)
+    (a : LinkedCell p → K) (h : (linkedCircuit K p).Holds a)
+    (z : ByteCell p) :
+    a (.inr (gateCell p (.input z))) = a (.inl z) := by
+  have hl := (QuadraticSystem.holds_and
+    ((finiteCircuit K p).rename Sum.inr) (inputLinkCircuit K p) a).mp h
+  have hz := hl.2 z
+  simp only [inputLinkCircuit, MvPolynomial.eval_sub, MvPolynomial.eval_X] at hz
+  exact sub_eq_zero.mp hz
 
 theorem finite_cell_count (p : Array Byte) :
     Fintype.card (Option (Cell p)) = (allocatedCells p).card + 1 := by
@@ -358,6 +405,32 @@ theorem finite_sound_native_digest_bit {K : Type} [Field K] (msg : List Byte)
       (gateCell (SHA256.pad msg).toArray) a).mp h
   exact sound_native_digest_bit msg (a ∘ gateCell (SHA256.pad msg).toArray)
     h' hbytes i j
+
+theorem linkedCircuit_sound_native_digest_bit {K : Type} [Field K]
+    (msg : List Byte)
+    (a : LinkedCell (SHA256.pad msg).toArray → K)
+    (h : (linkedCircuit K (SHA256.pad msg).toArray).Holds a)
+    (hsource : ∀ z : ByteCell (SHA256.pad msg).toArray,
+      a (.inl z) = boolVal (nativeBits (SHA256.pad msg).toArray z))
+    (i : Fin 32) (j : Fin 8) :
+    a (.inr (gateCell (SHA256.pad msg).toArray
+      (V2SHA256OutputPacking.digestGate
+        (symbolicState (SHA256.pad msg).toArray) i j))) =
+      boolVal ((BitVec.ofNat 8 (SHA256.digest msg i).val).getLsbD j.val) := by
+  let p := (SHA256.pad msg).toArray
+  have hc := (QuadraticSystem.holds_and
+    ((finiteCircuit K p).rename Sum.inr) (inputLinkCircuit K p) a).mp h
+  have hf : (finiteCircuit K p).Holds (a ∘ Sum.inr) :=
+    (QuadraticSystem.holds_rename (finiteCircuit K p) Sum.inr a).mp hc.1
+  have hb : inputBits ((a ∘ Sum.inr) ∘ gateCell p) = nativeBits p := by
+    funext z
+    have hz := linkedCircuit_input_eq p a h z
+    have hs := hsource z
+    change a (.inr (gateCell p (.input z))) = a (.inl z) at hz
+    change a (.inl z) = boolVal (nativeBits p z) at hs
+    simp only [inputBits, Function.comp_apply, hz, hs]
+    cases nativeBits p z <;> simp [boolVal]
+  exact finite_sound_native_digest_bit msg (a ∘ Sum.inr) hf hb i j
 
 /-- A satisfying assignment to the finite system with public byte
 constraints has the exact wallet SHA digest. In particular, the 0x80 byte,

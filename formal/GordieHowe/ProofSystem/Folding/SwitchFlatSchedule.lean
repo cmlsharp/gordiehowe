@@ -71,12 +71,12 @@ def childShape {k d : ℕ} : (sh : ShapeChain K k d) →
 theorem childShape_n {k d : ℕ} (initialN : ℕ)
     (sh : ShapeChain K k d) (s : Fin d) :
     (sh.childShape s).n = sh.nodeN initialN s.succ := by
-  induction sh with
+  induction sh generalizing initialN with
   | nil => exact s.elim0
   | cons head tail ih =>
     cases s using Fin.cases with
-    | zero => rfl
-    | succ j => exact ih j
+    | zero => convert (nodeN_zero head.n tail).symm using 1 <;> rfl
+    | succ j => convert ih head.n j using 1 <;> rfl
 
 theorem childShape_k {k d : ℕ} (sh : ShapeChain K k d) (s : Fin d) :
     (sh.childShape s).code.k = sh.nodeK s.succ := by
@@ -84,8 +84,24 @@ theorem childShape_k {k d : ℕ} (sh : ShapeChain K k d) (s : Fin d) :
   | nil => exact s.elim0
   | cons head tail ih =>
     cases s using Fin.cases with
-    | zero => rfl
-    | succ j => exact ih j
+    | zero => convert (nodeK_zero tail).symm using 1 <;> rfl
+    | succ j => convert ih j using 1 <;> rfl
+
+theorem last_child_k {k d : ℕ} (sh : ShapeChain K k d)
+    (s : Fin d) (hlast : s.val + 1 = d) :
+    (sh.childShape s).code.k = sh.finalK := by
+  induction sh with
+  | nil => exact s.elim0
+  | cons head tail ih =>
+    cases s using Fin.cases with
+    | zero =>
+      cases tail with
+      | nil => rfl
+      | cons h t =>
+        simp at hlast
+    | succ j =>
+      simp only [Fin.val_succ] at hlast
+      convert ih j (by omega) using 1 <;> rfl
 
 end ShapeChain
 
@@ -321,6 +337,13 @@ private theorem nLeaves_eq_of_shape_eq {α : Type}
   cases h
   exact hn t
 
+private theorem leafType_eq_of_shape_eq {α β : Type}
+    (S T : MessageShape α) (h : S = T)
+    (ht : ∀ t : Fin T.nTrees, T.Leaf t = β)
+    (t : Fin S.nTrees) : S.Leaf t = β := by
+  cases h
+  exact ht t
+
 theorem root_nLeaves (i : (spec state d sh).MessageIdx)
     (hroot : i.1.val = 0)
     (t : Fin ((component state d sh).nTrees i)) :
@@ -339,6 +362,25 @@ theorem root_nLeaves (i : (spec state d sh).MessageIdx)
     exact dif_pos hroot
   change (messageShape state d sh i).nLeaves t = state.O.n
   exact nLeaves_eq_of_shape_eq _ _ hshape state.O.n (fun _ => rfl) t
+
+theorem root_leaf_type (i : (spec state d sh).MessageIdx)
+    (hroot : i.1.val = 0)
+    (t : Fin ((component state d sh).nTrees i)) :
+    (component state d sh).Leaf i t = SwitchSPIOP.Column K := by
+  have hshape : messageShape state d sh i =
+      { NonOracle := Unit
+        nTrees := 1
+        nLeaves := fun _ => state.O.n
+        Leaf := fun _ => SwitchSPIOP.Column K
+        leafDefault := fun _ _ => 0
+        parts := (Equiv.cast (by
+          have hzero : i.1 = 0 := Fin.ext hroot
+          simp [spec, hzero])).trans
+          (SwitchSPIOP.columnShape (K := K) (N := state.O.n)).parts } := by
+    unfold messageShape
+    exact dif_pos hroot
+  change (messageShape state d sh i).Leaf t = SwitchSPIOP.Column K
+  exact leafType_eq_of_shape_eq _ _ hshape (fun _ => rfl) t
 
 theorem inner_nLeaves (i : (spec state d sh).MessageIdx)
     (hnonzero : i.1.val ≠ 0)
@@ -365,6 +407,31 @@ theorem inner_nLeaves (i : (spec state d sh).MessageIdx)
     simp [hnonzero, hs, hslot, hinner, N]
   change (messageShape state d sh i).nLeaves t = N
   exact nLeaves_eq_of_shape_eq _ _ hshape N (fun _ => rfl) t
+
+theorem inner_leaf_type (i : (spec state d sh).MessageIdx)
+    (hnonzero : i.1.val ≠ 0)
+    (hs : stageOf d i.1 < d)
+    (hslot : slotOf d i.1 = 9)
+    (hinner : stageOf d i.1 + 1 ≠ d)
+    (t : Fin ((component state d sh).nTrees i)) :
+    (component state d sh).Leaf i t = SwitchSPIOP.Column K := by
+  let N := sh.nodeN state.O.n ⟨stageOf d i.1 + 1, by omega⟩
+  have hshape : messageShape state d sh i =
+      { NonOracle := Unit
+        nTrees := 1
+        nLeaves := fun _ => N
+        Leaf := fun _ => SwitchSPIOP.Column K
+        leafDefault := fun _ _ => 0
+        parts := (Equiv.cast (by
+          have hzero : i.1 ≠ 0 := by
+            intro h
+            exact hnonzero (congrArg Fin.val h)
+          simp [spec, hzero, hs, hslot, hinner, N])).trans
+          (SwitchSPIOP.columnShape (K := K) (N := N)).parts } := by
+    unfold messageShape
+    simp [hnonzero, hs, hslot, hinner, N]
+  change (messageShape state d sh i).Leaf t = SwitchSPIOP.Column K
+  exact leafType_eq_of_shape_eq _ _ hshape (fun _ => rfl) t
 
 def parentTree (s : Fin d) :
     Fin ((component state d sh).nTrees (parentMessage state d sh s)) :=
@@ -396,6 +463,25 @@ theorem parent_leaf_count (s : Fin d) :
     change stageOf d (parentRound d s) + 1 = s.val
     have hp := parent_stage d s hz
     omega
+
+theorem parent_leaf_type (s : Fin d) :
+    (component state d sh).Leaf (parentMessage state d sh s)
+      (parentTree state d sh s) = SwitchSPIOP.Column K := by
+  by_cases hz : s.val = 0
+  · have hroot : (parentMessage state d sh s).1.val = 0 := by
+      simp [parentMessage, parentRound, hz]
+    exact root_leaf_type state d sh _ hroot _
+  · have hstage : stageOf d (parentRound d s) < d := by
+      rw [parent_stage d s hz]
+      omega
+    have hslot := parent_slot d s hz
+    have hinner : stageOf d (parentRound d s) + 1 ≠ d := by
+      rw [parent_stage d s hz]
+      omega
+    have hnonzero : (parentRound d s).val ≠ 0 := by
+      simp [parentRound, hz]
+      omega
+    exact inner_leaf_type state d sh _ hnonzero hstage hslot hinner _
 
 /-- The authenticated Merkle position for one stage-tagged column. -/
 def pos (a : Address state d sh) :
@@ -442,5 +528,15 @@ theorem queryPos_length (ch : Chs (fun _ : PUnit => spec state d sh) term) :
     (queryPos state d sh ch).length =
       ∑ s : Fin d, min 178 (sh.nodeN state.O.n ⟨s.val, by omega⟩) := by
   simp [queryPos, querySet_card]
+
+theorem mem_queryPos (ch : Chs (fun _ : PUnit => spec state d sh) term)
+    (s : Fin d)
+    (j : Fin (sh.nodeN state.O.n ⟨s.val, by omega⟩))
+    (hj : j ∈ (queryVal state d sh ch s).val) :
+    pos state d sh ⟨s, j⟩ ∈ queryPos state d sh ch := by
+  unfold queryPos
+  apply List.mem_map.mpr
+  refine ⟨⟨s, j⟩, ?_, rfl⟩
+  simp [querySet, hj]
 
 end GordieHowe.Folding.SwitchFlatSchedule

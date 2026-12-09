@@ -84,6 +84,27 @@ def folding_wire(cells, width, digest, queries, inverse_rate=8, multiproof=False
     return wire
 
 
+def packet_binding(input_bytes, batch, field_bytes):
+    """Frame each packet, pad the final word, and serialize one count per bit."""
+    words = ceildiv(input_bytes + 8 * batch, field_bytes)
+    bits = 8 * field_bytes * words
+    count_bytes = 4 if bits < 2**32 else 8
+    if bits >= 2**64 - 2**32 + 1:
+        raise ValueError("a population count could wrap in the Goldilocks field")
+    return words, bits, 8 * field_bytes * count_bytes
+
+
+def bound_packet_wire(cells, width, digest, queries, allowance, count_bytes, shared):
+    """Both tables include the framed bits. Disclose the entire last 16-row child."""
+    size = allowance + count_bytes
+    for count in cells:
+        size += folding_wire(count, width, digest, queries, multiproof=shared).size
+        stages = list(switch_stages(count))
+        terminal = stages[-1][0] if stages else count
+        size += (-terminal % 16) * width
+    return size
+
+
 def path_hash_seconds(profile, leaves, nodes):
     """Representative full-width leaf and two-child hashes, including Python overhead."""
     wide = profile in ("wide", "v2q")

@@ -8,6 +8,17 @@ from aggregation import estimate
 
 
 class AggregationStudyTest(unittest.TestCase):
+    def test_framed_v2_wire(self):
+        words, bits, counts = estimate.packet_binding(256 * 126828, 256, 32)
+        self.assertEqual((words, bits, counts), (1014688, 259760128, 1024))
+        cells = [256 * n + bits for n in (9778098, 3606722)]
+        self.assertEqual([estimate.bound_packet_wire(cells, 32, 32, 178, 65536, counts, shared)
+                          for shared in (False, True)], [2721856, 2112736])
+        self.assertEqual(estimate.packet_binding(1, 1, 32), (1, 256, 1024))
+        self.assertEqual(estimate.packet_binding(2**29, 1, 32)[2], 2048)
+        with self.assertRaises(ValueError):
+            estimate.packet_binding(2**61, 1, 32)
+
     def test_folded_residual(self):
         # g(x,y,z)=xy-z, with relaxed parents and a genuinely nonzero cross term.
         p = 101

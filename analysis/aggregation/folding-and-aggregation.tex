@@ -23,10 +23,11 @@ learning the wallets' spending witnesses? We specify a reduction that shares
 fixed linear operations across wallet verifiers, followed by a recursive
 Reed--Solomon opening protocol. We give a concrete lower bound on the field
 size needed by its proximity analysis. The bound rules out the round-error
-budget used to price a 1.96 MiB aggregate of signed V2 wallets. Widening the
-outer fields yields a revised wire estimate of 2.52 MiB for 30.96 MiB of
-input proofs, a factor of 12.29. Sharing Merkle siblings within a stage
-lowers the expected size to 1.95 MiB, a factor of 15.87. Proving time for
+budget used to price a 1.96 MiB aggregate of signed V2 wallets. Using larger
+outer fields and counting both committed copies of the packet bits gives a
+wire estimate of 2.60 MiB for 30.96 MiB of input proofs, a factor of
+11.93. Sharing Merkle siblings within a stage lowers the expected size
+to 2.01 MiB, a factor of 15.37. Proving time for
 this compact construction remains open. The measured four-hash-per-wallet prototype
 expands the input by 0.50\%. We give separate results for fresh-witness
 folding, issued-proof aggregation and classical and quantum random-oracle
@@ -234,6 +235,41 @@ one of the two fields. With independent lane points, its probability of
 passing is at most $b/\min(|\F_A|,|\F_H|)$. For 256 lanes in the wider
 classical fields this is at most $8/2^{255}$.
 
+\subsection{Binding the same bytes in both fields}
+The binary and Goldilocks commitments can decode to different bit
+strings. To establish equality, prefix each of the 256 proofs by its
+eight-byte little-endian length, concatenate them in statement order,
+and zero-pad to the public capacity of $m$ 32-byte words. The framing
+is injective at a fixed batch size, including for proofs ending in zero.
+Commit both copies before drawing $\rho\in\F_{2^{256}}$. If $W_j$ is word
+$j$ in the GH polynomial basis, the binary commitment opens the affine
+form $T=\sum_{j=0}^{m-1}\rho^j W_j$.
+
+For binary basis element $e_i$ and output bit $t$, let $s_t$ count the
+set input bits $(j,i)$ for which $\rho^j e_i$ has bit $t$ set. The
+producer discloses all 256 unsigned counts. The odd commitment opens
+256 integer sums at their claimed values. The verifier checks
+$0\le s_t\le256m<p_{\mathrm{Gold}}$ and computes the binary target as
+$\sum_t (s_t\bmod 2)e_t$. The switch batches these affine openings on
+each original commitment. This gives a direct cross-field check without
+rehashing the entire packet inside each verifier circuit.
+
+\begin{proposition}
+For two distinct fixed framed tapes, any choice of response counts
+passes the cross-field equality checks at at most $m-1$ values of $\rho$.
+\end{proposition}
+\begin{proof}
+An accepted odd opening determines each natural count uniquely by the
+range bound. Taking parities gives exactly the polynomial fingerprint
+of its own tape. Two distinct tapes have different word coefficients,
+so equality with the binary fingerprint makes $\rho$ a root of a
+nonzero polynomial of degree at most $m-1$.
+\end{proof}
+The signed V2 fixture uses $m=1{,}014{,}688$ words, including length
+prefixes. The reconciliation error per uniform draw is below $2^{-236}$.
+The counts occupy 1,024 bytes at four bytes each. Computing their public
+weights and opening the resulting forms adds prover and verifier work.
+
 \section{A constrained code switch}
 We adapt the row fold and code switch of FlashProve, Constructions D.6--D.7
 \cite{flash}, and the constrained-code reductions of~\cite{cfw}.
@@ -317,7 +353,7 @@ $r_1,r_2,r_3$.
 \section{What compression can a producer obtain?}
 One signed V2 classical wallet occupies exactly 126,828 bytes in the
 size fixture; 256 such proofs occupy 32,467,968 bytes (30.96 MiB).
-At the first binary switch the cost model has $k=156{,}449{,}568$,
+Before reserving separate packet bits, the first binary switch had $k=156{,}449{,}568$,
 $n=2^{31}$ and $e=\lfloor 2n/5\rfloor=858{,}993{,}459$.
 Lemma~\ref{lem:lower} makes the far-to-near event at least
 $2^{-98.32}$ in a 128-bit field. The 123-bit round target in the earlier
@@ -327,9 +363,9 @@ no lower bound on the probability of forging a wallet.
 
 \begin{table}[ht]
 \centering
-\caption{Wire scenarios for 256 signed V2 classical wallets. Both use
+\caption{Wire scenarios for 256 signed V2 classical wallets. The estimates use
 178 distinct queries (capped at the domain size), SHA-256 paths and a
-64 KiB allowance for the front end. Multiproof sizes use expected sibling
+64 KiB allowance for the other front-end messages. Shared paths use expected sibling
 counts. The measured packet uses a different, partial verifier.}
 \label{tab:wire}
 \small
@@ -338,8 +374,9 @@ counts. The measured packet uses a different, partial verifier.}
 Construction & Aggregate bytes & Input / aggregate\\
 \midrule
 128-bit outer fields, separate paths (earlier scenario) &2,051,456&15.83\\
-256-bit outer fields, separate paths &2,641,248&12.29\\
-256-bit outer fields, shared paths &2,045,600&15.87\\
+256-bit fields, earlier layout, separate paths &2,641,248&12.29\\
+256-bit fields, explicit packet bits, separate paths &2,721,856&11.93\\
+256-bit fields, explicit packet bits, shared paths &2,112,736&15.37\\
 Four Merkle edges per wallet, measured &32,582,538&0.995\\
 \bottomrule
 \end{tabular}
@@ -347,13 +384,18 @@ Four Merkle edges per wallet, measured &32,582,538&0.995\\
 
 The wider-field rows keep the wallets unchanged. They charge 32 bytes
 per outer field element in both field streams and retain the original
-out-of-domain allowance. On the binary side we use GH's polynomial basis
+out-of-domain allowance. The explicit layout charges 259,760,128 additional
+bit cells in each field, the 1,024-byte count disclosure, and full
+16-element rows for both terminal disclosures. This avoids taking credit
+for sharing cells with the native wallet parser. Its first binary and odd
+message widths are 172,684,576 and 73,942,560. Both streams use seven
+switches. On the binary side we use GH's polynomial basis
 for $\F_{2^{256}}$ and fix a root of the wallet's
 $X^{128}+X^7+X^2+X+1$ inside it. On the other side the Goldilocks
 quadratic generator $u$, with $u^2=7$, maps to $v^2$ in
 $\F_p[v]/(v^4-7)$. Both maps are injective and preserve field operations.
 For a field of cardinality $Q$ the sum of the $15n/Q$ fold charges
-over both streams is $42{,}949{,}672{,}320/Q$. With $Q=2^{256}$ this is
+over both streams is $51{,}539{,}607{,}360/Q$. With $Q=2^{256}$ this is
 less than $2^{-220}$. We take the first $2^{31}$ binary polynomial-basis
 bit patterns for the largest evaluation grid. These points are distinct
 and form an additive subspace. The odd grids use power-of-two subgroups
@@ -362,13 +404,13 @@ The existing binary subfield encoder supports $2^{16}$. Wider-domain
 encoding, the wallet-to-circuit correspondence and concrete outer
 Fiat--Shamir extraction remain implementation and proof obligations.
 
-For both streams together, the thirteen stages contribute one batch
+For both streams together, the fourteen stages contribute one batch
 charge and four quadratic sumcheck charges each. When the challenge
 fields each have at least $2^{255}$ elements, the sum of the bounds for
 these three algebraic events and the column queries is at most
 \[
- \frac{42{,}949{,}672{,}320+13(1+4\cdot2)}{2^{255}}
-   +13(3/5)^{178}<2^{-127}.
+ \frac{51{,}539{,}607{,}360+14(1+4\cdot2)}{2^{255}}
+   +14(3/5)^{178}<2^{-127}.
 \]
 This is an ideal-oracle decider budget. The proof of the recursive
 extraction invariant runs backwards from the terminal disclosure to
@@ -390,7 +432,7 @@ The earlier 128-bit model priced verification work at 13.38 core-seconds
 per signed payment and compact commitments at 8.57, giving 93.7 core-minutes
 per block. It used 683 GiB of modeled encoded traffic. Changing fields and
 domain algorithms changes those costs. An end-to-end timing for the
-2.52 MiB design remains open. The implemented partial verifier, on one M2
+2.60 MiB design remains open. The implemented partial verifier, on one M2
 Pro core, proved in 15.06 seconds and verified in 13.38 seconds per block.
 Its independently issued inputs totaled 32,419,360 bytes. Variable Merkle
 paths account for the different denominator in Table~\ref{tab:wire}.
@@ -409,8 +451,9 @@ existing spBCS theorem for GH supplies the compiler framework~\cite{repo}.
 Table~\ref{tab:profiles} prices the four wallet profiles on the same signed
 relation. For the wide scenarios we double the outer element width to 64
 bytes so an outer binary field can contain the 256-bit inner field. These
-rows use 352 distinct queries per stage, 48-byte digests and a 128 KiB
-front-end allowance. They price a candidate for a QROM analysis. A
+rows use 352 distinct queries per stage, 48-byte digests, a 128 KiB
+front-end allowance and a projected 2,048-byte equality response for
+512-bit words. They price a candidate for a QROM analysis. A
 quantum knowledge error does not follow from this table.
 
 The inner hash also matters for the statement of either theorem. An outer
@@ -435,8 +478,8 @@ at a fixed seed. Shared paths use expected multiproof sizes.}
 Wallet and outer setting & Input & Separate paths & Shared paths\\
 \midrule
 V1 classical, 32-byte field &70.23&2.67&2.07\\
-V2 classical, 32-byte field &30.96&2.52&1.95\\
-V1 wide, 64-byte field &170.99&8.77&6.87\\
+V2 classical, 32-byte field &30.96&2.60&2.01\\
+V1 wide, 64-byte field &170.99&8.96&7.03\\
 V2 wide, 64-byte field &65.11&8.50&6.65\\
 \bottomrule
 \end{tabular}
@@ -461,10 +504,19 @@ decoded input, adaptive sumcheck messages and independently drawn queries.
 \texttt{QuadraticLayer} compiles a finite quadratic system into one GKR
 layer with one ordinary corner per nonzero monomial and one public
 constant-one input. \texttt{QuadraticSwitch} proves the extraction bound
-for those original equations on the decoded wires.
-The bridge to
-a layered-circuit certificate, including its pad openings, is in
-\texttt{UnmaskedGKR}. The field embeddings
+for this circuit. \texttt{ProjectedQuadratics} proves the complete
+interactive error bound after a common projection, enforcing the
+original local equations and all lanes on the decoded message.
+\texttt{WalletBlockBytes} and \texttt{WalletBitEquality} prove ordered
+packet equality across the two fields. \texttt{WalletPairGame} proves
+interactive extraction of both decoded traces and their common bit tape,
+allowing the second prover to see the entire first transcript. \texttt{SwitchFlatFormat}
+fixes the canonical 512-byte column and the exact-size unordered
+Fisher--Yates query reader for every stage. The bridge to a layered-circuit
+certificate, including its pad openings, is in \texttt{UnmaskedGKR}.
+\texttt{SwitchCircuitComplete} constructs an accepting honest GKR
+transcript and chain on the encoded source for every choice of coins.
+The field embeddings
 and evaluation grids are in \texttt{SwitchFields}. The V2 opening verifier
 in \texttt{V2OpeningReplay} derives the two map inputs from the packet,
 reconstructs the two omitted rows, and authenticates them at the sampled
@@ -482,7 +534,10 @@ combines the native readers, forked transcript, openings and seal.
 The native pre-gamma transcript is computed from the packet. The arithmetic
 targets and coefficient maps for both domains are separate obligations.
 \texttt{V2SHA256FlatDigest} proves a finite quadratic digest circuit
-against the wallet's SHA-256 on its padded input bits. The full compact
+against the wallet's SHA-256 on its padded input bits.
+\texttt{V2CSHAKEAbsorb} proves that its finite circuit produces every
+requested output bit of the native wallet cSHAKE256 challenge stream.
+The full compact
 implementation and its ROM theorem remain open.
 
 \begin{thebibliography}{9}

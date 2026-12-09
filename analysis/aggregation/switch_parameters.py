@@ -4,7 +4,8 @@ import argparse
 from fractions import Fraction
 from math import log2
 
-from estimate import HERE, estimate, folding_wire, read_csv, switch_stages
+from estimate import (HERE, bound_packet_wire, ceildiv, estimate, folding_wire,
+                      packet_binding, read_csv, switch_stages)
 
 
 def main():
@@ -46,7 +47,27 @@ def main():
         print(f"uniform field of size 2^{bits}: at most 2^({log2(bound):.3f})"
               " for these fold events")
     field_bits = 16 * original_bytes - 1  # also covers the proposed odd extension
-    stage_count = len(domains)
+    words, bits, count_bytes = packet_binding(model["input_bytes"], batch, 2 * original_bytes)
+    bound_cells = [count + bits for count in cells]
+    bound_domains = [n for count in bound_cells for _, n, _ in switch_stages(count)]
+    print("\nfull packet-bit copies in each field, including ordered u64le lengths")
+    print("framed words", words, "bits per copy", bits, "count bytes", count_bytes)
+    print("separate_bytes separate_ratio expected_shared_bytes expected_shared_ratio")
+    sizes = [bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
+                               model["queries"], allowance, count_bytes, shared)
+             for shared in (False, True)]
+    print(sizes[0], f"{model['input_bytes'] / sizes[0]:.2f}",
+          sizes[1], f"{model['input_bytes'] / sizes[1]:.2f}")
+    print("framed layouts (n/k/terminal rounding charged)")
+    for stream, count in zip(("binary", "odd"), bound_cells):
+        stages = list(switch_stages(count))
+        print(stream, "stages", len(stages), "first k,n", stages[0][:2],
+              "final fields", 16 * ceildiv(stages[-1][0], 16))
+    stage_count = len(bound_domains)
+    total_n = sum(bound_domains)
+    print("framed stages", stage_count, "far-to-near numerator", 15 * total_n)
+    print("fixed unequal packet tapes: log2 probability at most",
+          f"{log2(words - 1) - 16 * original_bytes:.3f}")
     query_bound = Fraction(3, 5) ** model["queries"]
     algebraic_bound = Fraction(15 * total_n + 9 * stage_count, 2**field_bits)
     print(f"ideal-decider union bound at |K| >= 2^{field_bits}: "
