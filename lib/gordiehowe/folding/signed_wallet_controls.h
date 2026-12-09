@@ -33,6 +33,11 @@ struct SignedWalletFieldChecks {
   bool fixed_fields = false;
 };
 
+struct SignedWalletSlice {
+  size_t lane, offset;
+  std::span<const uint8_t> bytes;
+};
+
 // The issued V2 wallet's complete byte tape, framing and length controls.
 // Optional SHA paths read their sibling bits directly from this same tape.
 class SignedWalletControlBlock {
@@ -44,7 +49,8 @@ class SignedWalletControlBlock {
       SignedWalletFieldChecks fields = {}, std::span<const SignedWalletEvaluationInputs> opening = {},
       const SignedWalletBatchDisclosure* batch_prefix = nullptr,
       std::span<const SignedWalletHLeafClaims> leaves = {},
-      const SignedWalletPublicOpenings* public_trees = nullptr) {
+      const SignedWalletPublicOpenings* public_trees = nullptr,
+      std::span<const SignedWalletSlice> disclosed = {}) {
     if (statements.empty() || statements.size() != headers.size() ||
         statements.size() != lengths.size() || terminal_cells < 16) return std::nullopt;
     if (!opening.empty()) {
@@ -102,6 +108,12 @@ class SignedWalletControlBlock {
     }
     for (size_t b = first; b < bits; ++b)
       SignedWalletLayout::constrain_bit(out.program.binary, h, b, false);
+    for (const auto& s : disclosed) {
+      if (s.lane >= lengths.size() || s.offset > lengths[s.lane] ||
+          s.bytes.size() > lengths[s.lane]-s.offset ||
+          !SignedWalletBatchDisclosure::pin_bytes(out.program.binary,
+              packet_starts[s.lane]+8*s.offset, s.bytes)) return std::nullopt;
+    }
     std::vector<SignedWalletEvaluationInputs> derived;
     if (batch_prefix) {
       derived.assign(opening.begin(), opening.end());

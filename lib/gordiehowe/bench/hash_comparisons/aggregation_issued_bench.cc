@@ -10,6 +10,7 @@
 #include "gordiehowe/folding/aggregate_merkle_path.h"
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/folding/issued_merkle_forest.h"
+#include "gordiehowe/folding/issued_signed_wallet_aggregate.h"
 #include "gordiehowe/folding/merkle_forest_circuit.h"
 #include "gordiehowe/folding/signed_wallet_controls.h"
 #include "gordiehowe/instances.h"
@@ -352,6 +353,104 @@ int measure_layout(const bench::Flags& flags) {
   return 0;
 }
 
+int measure_private_leaves(const bench::Flags& flags) {
+  if (bench::apply_common_flags(flags) != P::kId)
+    throw bench::UsageError("the standalone aggregate uses signed V2 ROM wallets");
+  const size_t lanes = flags.num("lanes"), hidden = flags.num("h-leaves");
+  const size_t terminal = flags.num("terminal-cells"), reps = flags.num("reps");
+  if (!lanes || lanes > UINT32_MAX || !hidden || hidden > 34 || terminal < 16 || terminal > UINT32_MAX || !reps)
+    throw bench::UsageError("positive lanes and repetitions, 1 to 34 private leaves, and at least 16 terminal cells required");
+  const bool external = flags.given("verify-in");
+  if (flags.given("statements-in") != external || (external && (flags.given("proof-out") ||
+      flags.given("statements-out") || flags.on("check-binding"))))
+    throw bench::UsageError("file verification uses --verify-in and --statements-in together");
+  emu::Env<P> env;
+  const auto relation = compile_payment<P>(env, make_payment(0));
+  const auto& wallet = relation.typed<WalletSystem>();
+  std::vector<PaymentStatement<Value>> statements;
+  std::vector<Bytes> encoded, wallets;
+  auto statement = [](std::span<const uint8_t> s) {
+    PaymentStatement<Value> st;
+    std::copy_n(s.begin(),st.pk.size(),st.pk.begin());
+    std::copy_n(s.begin()+st.pk.size(),st.id.size(),st.id.begin());
+    return st;
+  };
+  auto prepare = [&](const Bytes& s) {
+    return wallet.compiled().prepare(wallet.statement(statement(s)));
+  };
+  const folding::IssuedSignedWalletAggregate agg(hidden, terminal);
+  if (external) {
+    const auto raw = compiler::read_file(flags.str("statements-in"));
+    const auto packet = compiler::read_file(flags.str("verify-in"));
+    constexpr size_t statement_bytes = S::kPkBytes + 32;
+    if (!raw || raw->size() != lanes*statement_bytes || !packet) return 1;
+    for (size_t i = 0; i < lanes; ++i) {
+      const auto s = std::span(*raw).subspan(statement_bytes*i,statement_bytes);
+      encoded.emplace_back(s.begin(),s.end());
+      statements.push_back(statement(s));
+    }
+    const auto pin = wallet_pin(wallet.compiled().digest(),statements);
+    const auto start = Clock::now();
+    if (!agg.verify(pin,encoded,*packet,prepare)) return 1;
+    std::printf("ISSUED_FILE_VERIFY lanes=%zu bytes=%zu verify_ms=%.3f accepted=1\n",
+                lanes,packet->size(),ms(start));
+    return 0;
+  }
+  SecureRandomEngine rng;
+  size_t total = 0;
+  for (size_t i = 0; i < lanes; ++i) {
+    const auto fixture = make_payment(static_cast<uint32_t>(i));
+    statements.push_back(fixture.statement);
+    auto& s = encoded.emplace_back(fixture.statement.pk.begin(),fixture.statement.pk.end());
+    s.insert(s.end(),fixture.statement.id.begin(),fixture.statement.id.end());
+    auto local = wallet.compiled().prepare(wallet.statement(fixture.statement));
+    wallets.push_back(local.prove(wallet.witness(fixture.witness),rng));
+    total += wallets.back().size();
+  }
+  const auto pin = wallet_pin(wallet.compiled().digest(),statements);
+  for (size_t rep = 1; rep <= reps; ++rep) {
+    folding::IssuedSignedWalletAggregate::Size sizes;
+    const auto start = Clock::now();
+    auto packet = agg.prove(pin, encoded, wallets, prepare, &sizes);
+    if (!packet) return 1;
+    const double prove = ms(start);
+    const auto verify = Clock::now();
+    if (!agg.verify(pin, encoded, *packet, prepare)) return 1;
+    const double verify_ms = ms(verify);
+    if (rep == 1) issued_rs::save_verified_proof(flags,*packet);
+    if (rep == 1 && flags.given("statements-out")) {
+      std::ofstream out(flags.str("statements-out"),std::ios::binary);
+      for (const auto& s : encoded) out.write(reinterpret_cast<const char*>(s.data()),s.size());
+      out.close();
+      if (!out) throw bench::UsageError("could not write ordered public payment statements");
+    }
+    if (rep == 1 && flags.on("check-binding")) {
+      // The verifier sees only ordered statement bytes, policy and the wire.
+      auto wrong = pin;
+      wrong.data[0] ^= 1;
+      if (agg.verify(wrong, encoded, *packet, prepare)) return 1;
+      encoded[0].back() ^= 1;
+      if (agg.verify(pin, encoded, *packet, prepare)) return 1;
+      encoded[0].back() ^= 1;
+      const size_t digest = packet->size()-sizes.outer_bytes-4-32;
+      for (const size_t offset : {size_t{8}, size_t{20}, digest, packet->size()-1}) {
+        (*packet)[offset] ^= 1;
+        if (agg.verify(pin,encoded,*packet,prepare)) return 1;
+        (*packet)[offset] ^= 1;
+      }
+      packet->push_back(0);
+      if (agg.verify(pin,encoded,*packet,prepare)) return 1;
+      packet->pop_back();
+    }
+    std::printf("ISSUED_STANDALONE_LEAVES lanes=%zu private_leaves=%zu terminal_cells=%zu "
+                "input_bytes=%zu omitted_bytes=%zu digest_bytes=%zu outer_bytes=%zu "
+                "aggregate_bytes=%zu rep=%zu prove_ms=%.3f verify_ms=%.3f accepted=1\n",
+                lanes, lanes*hidden, terminal, total, sizes.hidden_bytes, 32*lanes*hidden,
+                sizes.outer_bytes, packet->size(),rep,prove,verify_ms);
+  }
+  return 0;
+}
+
 int measure_issued(const bench::Flags &flags) {
   if (bench::apply_common_flags(flags) != P::kId)
     throw bench::UsageError("the signed-wallet aggregate uses --profile v2");
@@ -577,6 +676,19 @@ int main(int argc, char **argv) {
        f.flag("lanes", "1", "number of independently issued wallets")
            .flag("reps", "3", "repetitions of public opening verification");
      }, gordiehowe::examples::signed_payment_bench::measure_public_openings},
+    {"private-leaves", "prove and verify a standalone block of signed wallets with private binary openings",
+     [](bench::Flags& f) {
+       bench::add_common_flags(f);
+       f.flag("lanes", "1", "number of independently issued wallets")
+           .flag("h-leaves", "1", "number of complete private H queries per wallet")
+           .flag("terminal-cells", "4096", "maximum cells disclosed at either terminal")
+           .flag("reps", "1", "repetitions after native wallet issuance")
+           .flag("proof-out", "", "save the complete verified aggregate packet")
+           .flag("statements-out", "", "save the ordered 1344-byte public payment statements")
+           .flag("verify-in", "", "verify this aggregate file without issuing or reading any wallet proofs")
+           .flag("statements-in", "", "ordered public key and payment ID bytes for file verification")
+           .toggle("check-binding", "check rejection of changes to the public statements and standalone packet");
+     }, gordiehowe::examples::signed_payment_bench::measure_private_leaves},
     {"layout", "check public run headers against signed wallets and prove their committed packet layout",
      [](bench::Flags& f) {
        bench::add_common_flags(f);

@@ -84,6 +84,19 @@ With `--h-leaves 1`, the circuit hashes one complete original binary-field openi
 
 With `--public-trees`, the verifier receives both original Merkle roots and the two packet tails starting at the first nonce. It expands canonical short field encodings, hashes all 83 queried leaves and checks both native multiproofs. The outer circuit binds the disclosed bytes to the original packet and checks both omitted values per column. The one-wallet experiment added 73,564 public bytes. With 256 wallets, the verifier authenticated 21,248 leaves against 512 roots in 78.92 ms on one core (median of five). Those wallets occupied 32,411,264 bytes; the roots and tails occupied 18,775,680 bytes. The standalone check also uses 679,936 bytes of reconstructed entries and 84,992 bytes of query positions. This disclosure option has different bandwidth costs from the compact circuit projection. [Aggregate measurements](issued-complete-openings.csv) · [Public replay timings](issued-public-tree-replay.csv)
 
+### Standalone aggregate with private wallet openings
+
+`private-leaves` removes the nonce and sent values of the first requested H columns from each original wallet. From the remaining bytes, the verifier constructs a canonical placeholder column and replays both native reductions, the opening challenges and the seal. Columns at other queries depend only on their own values and the shared public responses. The outer proof supplies the true digests at the private queries, and the verifier checks both original Merkle roots. The verifier reads the aggregate and the ordered public keys and payment IDs. The wire includes every additional digest, length, run header and outer proof byte. [Packet implementation](../../lib/gordiehowe/folding/issued_signed_wallet_aggregate.h)
+
+For one private leaf, the complete packet grew from 126,828 to 963,290 bytes. It removed 914 original bytes and carried a 32-byte leaf digest and an 837,280-byte outer proof. Proving took 6.68 s and verification 1.82 s on one M2 Pro core, the medians of three runs. A second process verified the saved packet in 1.98 s. For two wallets, each with one private leaf, 252,504 input bytes produced 1,130,172 bytes in 13.87 s and verified in 3.73 s. [Wire measurements](issued-standalone-leaves.csv)
+
+```sh
+GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_issued_bench private-leaves \
+  --profile v2 --lanes 1 --h-leaves 1 --seed 41 --proof-out block.bin --statements-out payments.bin
+GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_issued_bench private-leaves \
+  --profile v2 --lanes 1 --h-leaves 1 --verify-in block.bin --statements-in payments.bin
+```
+
 ### Moving public zero blocks out of the outer circuit
 
 The two signed V2 GKR preambles contain 4,266 and 1,061 complete SHA-256 blocks of zeros. The block producer discloses their two incoming chaining states. The verifier computes the outgoing states, while the surrounding circuit must bind each private prefix and continuation to these boundaries. For 256 independently issued wallets, 16,384 bytes covered **1,363,712 SHA-256 compressions**. Replaying the public blocks and FIPS closing bytes took **33.40 ms on one M2 Pro core**, the median of five runs. All 512 challenge digests matched ordinary wallet verification. [Native benchmark](../../lib/gordiehowe/bench/hash_comparisons/signed_padding_bench.h) · [Raw measurements](issued-public-padding.csv)
