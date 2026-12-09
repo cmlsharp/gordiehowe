@@ -1,0 +1,134 @@
+--- a/lib/gordiehowe/domain.h
++++ b/lib/gordiehowe/domain.h
+@@ -1065,4 +1065,7 @@
+   const F &field() const { return *f_; }
++  const std::string &research_node_name(size_t id) const {
++    return g_->nodes.at(id).name;
++  }
+   // The measured cost rates of the domain's profile (placement.h); none
+   // (unmeasured) for a domain without a profile.
+   virtual const compiler::PlacementRates &rates() const {
+--- a/lib/gordiehowe/compiler/compiled_domain.h
++++ b/lib/gordiehowe/compiler/compiled_domain.h
+@@ -598,6 +598,20 @@
+     for (const auto &q : circ_->input_products)
+       for (size_t x : q) put_u64(out, x);
+     // Every list is length-prefixed, so the description is injective.
++    // Research export: the exact static affine IR with its source names.
++    const size_t gh_a_rows_begin = out.size();
++    if (std::getenv("GH_DUMP_A_AFFINE") && d_.name == "A") {
++      for (const auto &r : rows_) {
++        std::fprintf(stderr, "GH_A_AFFINE name=%s row0=%zu n=%zu terms=%zu\n",
++                     r.name.c_str(), r.row0, r.n, r.terms.size());
++        for (const auto &t : r.terms)
++          std::fprintf(stderr, "GH_A_AFFINE_TERM src=%zu id=%zu name=%s at=%zu in_n=%zu chain=%zu konst=%zu\n",
++                       size_t(t.src), t.id,
++                       t.src == Flat::kCell ? "<cell>" :
++                       t.id == SIZE_MAX ? "<constant>" : d_.research_node_name(t.id).c_str(),
++                       t.at, t.in_n, t.chain.size(), t.konst.size());
++      }
++    }
+     put_u64(out, rows_.size());
+     for (const auto &r : rows_) {
+       put_str(out, r.name);
+@@ -629,6 +643,12 @@
+         }
+       }
+     }
++    if (std::getenv("GH_DUMP_A_AFFINE") && d_.name == "A") {
++      if (FILE *fp = std::fopen("/private/tmp/gh-signed-a-affine-ops.bin", "wb")) {
++        std::fwrite(out.data() + gh_a_rows_begin, 1, out.size() - gh_a_rows_begin, fp);
++        std::fclose(fp);
++      }
++    }
+     put_u64(out, d_.bound_.size());
+     for (const auto &[x, view] : d_.bound_) {
+       put_u64(out, x);
+@@ -651,6 +671,19 @@
+       for (size_t t : btables_[i]) put_u64(out, t);
+       put_u64(out, bplan_[i].pad_input);
+       bplan_[i].kernel->describe(out);
++      if (std::getenv("GH_DUMP_A_BATCH_MAP") && d_.name == "A" && i == 0) {
++        std::vector<uint8_t> kernel;
++        bplan_[i].kernel->describe(kernel);
++        if (FILE *fp = std::fopen("/private/tmp/gh-signed-a-batch-kernel.bin", "wb")) {
++          std::fwrite(kernel.data(), 1, kernel.size(), fp);
++          std::fclose(fp);
++        }
++        if (FILE *fp = std::fopen("/private/tmp/gh-signed-a-batch-word-at.bin", "wb")) {
++          for (size_t x : bplan_[i].word_at)
++            for (unsigned j = 0; j < 8; ++j) std::fputc((x >> (8*j)) & 255, fp);
++          std::fclose(fp);
++        }
++      }
+     }
+     if (!d_.preds_.empty()) {
+       // Each predicate: name, kind, placement and expression.
+@@ -1392,6 +1425,41 @@
+     for (const auto &r : runs) {
+       brow.push_back(next);
+       next += r.b.size();
++    }
++    if (std::getenv("GH_DUMP_A_BATCH_ROW") && d_.name == "A" &&
++        !runs.empty() && runs[0].b.size() == 2) {
++      for (size_t row = 0; row < 2; ++row) {
++        const char *path = row == 0 ? "/private/tmp/gh-signed-a-batch-terminal.bin" :
++                                      "/private/tmp/gh-signed-a-batch-opening.bin";
++        if (FILE *fp = std::fopen(path, "wb")) {
++          const auto put64 = [fp](uint64_t x) {
++            for (unsigned j = 0; j < 8; ++j) std::fputc((x >> (8*j)) & 255, fp);
++          };
++          uint8_t b[F::kBytes];
++          f.to_bytes_field(b, runs[0].b[row]);
++          std::fwrite(b, 1, F::kBytes, fp);
++          size_t n = 0;
++          for (const auto &t : runs[0].a) if (t.c == row) ++n;
++          put64(n);
++          for (const auto &t : runs[0].a) if (t.c == row) {
++            put64(t.w);
++            f.to_bytes_field(b, t.k);
++            std::fwrite(b, 1, F::kBytes, fp);
++          }
++          std::fclose(fp);
++        }
++      }
++    }
++    if (std::getenv("GH_DUMP_A_BATCH_FORM") && d_.name == "A" &&
++        !runs.empty() && runs[0].forms && runs[0].forms->a.size() == 8704) {
++      if (FILE *fp = std::fopen("/private/tmp/gh-signed-a-batch-form.bin", "wb")) {
++        uint8_t b[F::kBytes];
++        for (const auto &x : runs[0].forms->a) {
++          f.to_bytes_field(b, x);
++          std::fwrite(b, 1, F::kBytes, fp);
++        }
++        std::fclose(fp);
++      }
+     }
+     ExtraRows<F> ex;
+     ex.n = next;
+--- a/lib/gordiehowe/compiler/tree_zk.h
++++ b/lib/gordiehowe/compiler/tree_zk.h
+@@ -2705,6 +2705,23 @@
+         check(false, "a Frobenius response in an odd-characteristic domain");
+       }
+     }
++    if (std::getenv("GH_DUMP_SIGNED_ROOT_TARGETS")) {
++      const char *path = F::kCharacteristicTwo ?
++          "/private/tmp/gh-signed-h-root-targets.bin" :
++          "/private/tmp/gh-signed-a-root-targets.bin";
++      if (FILE *fp = std::fopen(path, "wb")) {
++        uint8_t b[F::kBytes];
++        f_.to_bytes_field(b, r.target);
++        std::fwrite(b, 1, F::kBytes, fp);
++        for (unsigned j = 0; j < 8; ++j)
++          std::fputc((rhs.size() >> (8*j)) & 255, fp);
++        for (const auto &x : rhs) {
++          f_.to_bytes_field(b, x);
++          std::fwrite(b, 1, F::kBytes, fp);
++        }
++        std::fclose(fp);
++      }
++    }
+     pack.reset();
+     const bool frob = rhs.size() > first;
+     typename LigeroVerifier<F, RSF, Hash>::Accumulator acc =
