@@ -6,10 +6,12 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
 #include "gordiehowe/lib/sha256.h"
+#include "util/serialization.h"
 
 namespace proofs::gordiehowe::folding::sha256_step {
 
@@ -25,6 +27,62 @@ struct Step {
   State in;
   sha::HostTrace trace;
 };
+
+inline constexpr auto kFamilyWords = [] {
+  std::array<size_t, sha::kNumTraceFamilies> widths{};
+  for (const auto &family : sha::kFamilies)
+    widths[size_t(family.f)] = family.rows * family.parts;
+  return widths;
+}();
+inline constexpr size_t kStepBytes = [] {
+  size_t bytes = 64 + 8 * 4;
+  for (size_t width : kFamilyWords) bytes += 4 * width;
+  return bytes;
+}();
+static_assert(kStepBytes == 3008);
+
+// Fixed-shape disclosed witness payload. The public block count and the
+// SHA trace family shapes determine all boundaries, so there are no per-step
+// or per-family length words. This is the canonical raw payload whose size
+// the dense benchmark previously left implicit.
+inline std::vector<uint8_t> disclose_steps(std::span<const Step> steps) {
+  std::vector<uint8_t> out;
+  for (const auto &s : steps) {
+    out.insert(out.end(), s.block.begin(), s.block.end());
+    auto word = [&](uint32_t value) {
+      uint8_t bytes[4];
+      u32_to_le(bytes, value);
+      out.insert(out.end(), bytes, bytes + 4);
+    };
+    for (uint32_t x : s.in) word(x);
+    for (const auto &family : s.trace.fam)
+      for (uint32_t x : family) word(x);
+  }
+  return out;
+}
+
+inline std::optional<std::vector<Step>> read_steps(std::span<const uint8_t> bytes,
+                                                   size_t blocks) {
+  if (blocks != bytes.size() / kStepBytes || bytes.size() % kStepBytes)
+    return std::nullopt;
+  std::vector<Step> result(blocks);
+  auto word = [&] {
+    const uint32_t value = u32_of_le(bytes.data());
+    bytes = bytes.subspan(4);
+    return value;
+  };
+  for (auto &step : result) {
+    std::copy_n(bytes.begin(), step.block.size(), step.block.begin());
+    bytes = bytes.subspan(step.block.size());
+    for (auto &h : step.in) h = word();
+    for (size_t i = 0; i < kFamilyWords.size(); ++i) {
+      auto &family = step.trace.fam[i];
+      family.resize(kFamilyWords[i]);
+      for (auto &value : family) value = word();
+    }
+  }
+  return result;
+}
 
 inline State iv() {
   State h;
@@ -57,10 +115,8 @@ inline bool binding(std::span<const Step> steps, size_t bytes,
   State prev = iv();
   for (const auto &s : steps) {
     if (s.in != prev) return false;
-    for (const auto &type : sha::kFamilies)
-      if (type.blocks != sha::Blocks::kButLast &&
-          s.trace.fam[size_t(type.f)].size() != type.rows * type.parts)
-        return false;
+    for (size_t i = 0; i < kFamilyWords.size(); ++i)
+      if (s.trace.fam[i].size() != kFamilyWords[i]) return false;
     std::copy_n(output(s).begin(), 8, prev.begin());
   }
   if (prev != digest) return false;

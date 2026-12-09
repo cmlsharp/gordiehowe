@@ -75,7 +75,11 @@ def measurements(build, output):
     table(output / "keccak.csv", keccak)
     (output / "keccak-raw.log.gz").write_bytes(
         gzip.compress("".join(logs).encode(), compresslevel=9, mtime=0))
+    sha_measurements(build, output)
 
+
+def sha_measurements(build, output):
+    output.mkdir(exist_ok=True, parents=True)
     rows, logs = [], []
     for n in (1, 2, 8, 32, 64):
         run = subprocess.run([build / "bench/sha256_block_fold_bench", "bench",
@@ -86,8 +90,14 @@ def measurements(build, output):
         rows.append({"blocks": n, "gates_per_block": int(reps[0]["sites"]),
                      "rounds": int(reps[0]["rounds"]),
                      "sumcheck_bytes": int(reps[0]["sumcheck_bytes"]),
+                     "trace_bytes": int(reps[0]["trace_bytes"]),
+                     "joint_bytes": int(reps[0]["joint_bytes"]),
+                     "joint_total_bytes": int(reps[0]["joint_total_bytes"]),
                      "median_prove_ms": statistics.median(numeric(reps, "prover_ms")),
                      "median_dense_verify_ms": statistics.median(numeric(reps, "dense_verify_ms")),
+                     "median_stream_verify_ms": statistics.median(numeric(reps, "stream_verify_ms")),
+                     "median_joint_prover_ms": statistics.median(numeric(reps, "joint_prover_ms")),
+                     "median_joint_dense_verify_ms": statistics.median(numeric(reps, "joint_dense_verify_ms")),
                      "repetitions": len(reps)})
     table(output / "sha256.csv", rows)
     (output / "sha256-raw.log").write_text("".join(logs))
@@ -97,5 +107,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--sha-only", action="store_true",
+                        help="measure only the disclosed and joint SHA-256 folds")
     args = parser.parse_args()
-    measurements(args.build.resolve(), args.output)
+    if args.sha_only:
+        sha_measurements(args.build.resolve(), args.output)
+    else:
+        measurements(args.build.resolve(), args.output)

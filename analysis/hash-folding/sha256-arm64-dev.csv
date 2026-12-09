@@ -1,0 +1,6 @@
+blocks,gates_per_block,rounds,sumcheck_bytes,trace_bytes,joint_bytes,joint_total_bytes,median_prove_ms,median_dense_verify_ms,median_stream_verify_ms,median_joint_prover_ms,median_joint_dense_verify_ms,repetitions
+1,23296,0,0,3008,768,3776,0.445,0.342,0.419,1.243,0.29,7
+2,23296,1,48,6016,816,6832,0.994,0.572,0.652,2.03,0.513,7
+8,23296,3,144,24064,912,24976,4.334,1.988,2.074,6.785,1.841,7
+32,23296,5,240,96256,1008,97264,18.683,7.574,7.758,26.659,7.14,7
+64,23296,6,288,192512,1056,193568,38.999,17.138,15.311,54.82,14.209,7

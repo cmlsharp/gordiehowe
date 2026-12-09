@@ -61,5 +61,35 @@ TEST(KeccakQuartic, V2) {
   round_trip<param_sets::V2Params>(Checkpoint::kPair);
   round_trip<param_sets::V2Params>(Checkpoint::kPairParity);
 }
+
+TEST(KeccakQuartic, ProductFreeDegreeFiveRouting) {
+  using P = param_sets::V2Params;
+  using Sys = Env<P>::Sys;
+  Env<P> env;
+  for (bool force_batch : {false, true}) {
+    Sys system{"degree-five-routing"};
+    auto &h = system.domain(h_profile(env), "H");
+    const auto bits = h.priv(Bit{}, "operands", Shape{5, 128});
+    const auto output = h.pub(Bit{}, "product", 128);
+    const Expr<P::HashField, Bit> x(bits);
+    auto predicate = assert_equal(x.at(0) & x.at(1) & x.at(2) & x.at(3) & x.at(4),
+                                  output, "five-way-selector");
+    if (force_batch) {
+      predicate.pin(Placement::kBatch);
+      EXPECT_THROW(compile(system), CompileError);
+      continue;
+    }
+    auto compiled = compile(system);
+    Sys::Assignment statement, witness;
+    statement.set(output, std::vector(128, env.hf.one()));
+    witness.set(bits, std::vector(5 * 128, env.hf.one()));
+    SecureRandomEngine rng;
+    const auto prepared = compiled->prepare(statement);
+    const auto proof = prepared.prove(witness, rng);
+    EXPECT_TRUE(prepared.verify(proof));
+    statement.set(output, std::vector(128, env.hf.zero()));
+    EXPECT_FALSE(compiled->prepare(statement).verify(proof));
+  }
+}
 }  // namespace
 }  // namespace proofs::gordiehowe::examples::keccak_compare

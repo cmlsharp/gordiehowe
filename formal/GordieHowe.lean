@@ -1251,6 +1251,10 @@ public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Charges
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Codecs
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Honest
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Point
+public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Quartic
+public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticFull
+public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticProtocol
+public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticRounds
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Rounds
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.SelectorFree
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Sound

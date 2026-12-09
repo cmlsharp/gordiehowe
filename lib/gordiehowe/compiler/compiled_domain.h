@@ -2523,6 +2523,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
                                 unsigned width, bool wide) const {
     const unsigned D = q.degree();
     const size_t pts = size_t(D) * (width - 1) + 1;
+    if (d_.p_.product_free && D > 1 && D != 2 && D != 4)
+      return "its degree " + std::to_string(D) +
+             " requires product cells at the terminal";
     if (F::kCharacteristicTwo && pts > 256)
       return "of degree " + std::to_string(D) + ": D (w - 1) + 1 = " +
              std::to_string(pts) +
