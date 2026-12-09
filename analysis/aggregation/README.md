@@ -60,6 +60,37 @@ GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_issued_bench layou
 python3 analysis/aggregation/switch_parameters.py --public-run-layout --hash-layout bit-dag --terminal-sweep
 ```
 
+### Decoding and checking an issued wallet on both field tapes
+
+All 2,330 systematic response elements and 3,306 sent column values come directly from the original committed bytes. The decoder enforces the native column runs, the 128 phase range quotients and canonical Goldilocks limbs. Each of the four codewords agrees with an independent native replay at every evaluation point. The optional opening checks evaluate all 19 sumcheck rounds and the two endpoints against these same responses. [Circuit](../../lib/gordiehowe/folding/signed_wallet_controls.h) · [Lean sumcheck](../../formal/GordieHowe/ProofSystem/Folding/V2OpeningSumcheckPart.lean)
+
+| Checks on one signed V2 wallet | Outer proof | Prove | Verify |
+|---|---:|---:|---:|
+| Four interpolations on the framed wallet | 826,528 B | 4.33 s | 0.95 s |
+| Full decoder and four interpolations | 828,416 B | 4.70 s | 1.03 s |
+| Decoder, interpolations and 19 opening rounds | 829,472 B | 4.75 s | 1.04 s |
+| Above, plus 166 reconstructed entries and two batching keys | 827,328 B | 4.73 s | 1.04 s |
+
+Times are medians of three runs on one M2 Pro core at seed 41 with a 4,096-cell terminal. The proof byte counts exclude public inputs. The opening rounds use 784 bytes per wallet of challenge and target ports from accepted native replay. With the reconstructed columns, the verifier also receives 1,740 bytes of weights, indices and batch seed data, and 2,656 bytes of output claims. Two 32-byte keys and the committed wallet seed reproduce all 35,328 native batching bytes. Preparing the full component program, witness and roots took 2.19 s. With two wallets it produced 849,632 bytes in 9.03 s and verified in 2.05 s. [Decoder measurements](issued-packet-field-checks.csv) · [Opening measurements](issued-packet-openings.csv)
+
+```sh
+GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_issued_bench layout \
+  --profile v2 --lanes 1 --seed 41 --batch-seeds --prove --check-binding
+```
+
+### Moving public zero blocks out of the outer circuit
+
+The two signed V2 GKR preambles contain 4,266 and 1,061 complete SHA-256 blocks of zeros. The block producer discloses their two incoming chaining states. The verifier computes the outgoing states, while the surrounding circuit must bind each private prefix and continuation to these boundaries. For 256 independently issued wallets, 16,384 bytes covered **1,363,712 SHA-256 compressions**. Replaying the public blocks and FIPS closing bytes took **33.40 ms on one M2 Pro core**, the median of five runs. All 512 challenge digests matched ordinary wallet verification. [Native benchmark](../../lib/gordiehowe/bench/hash_comparisons/signed_padding_bench.h) · [Raw measurements](issued-public-padding.csv)
+
+With both states and the public parsing data charged, the explicit-Boolean V2 ROM projection becomes **2,323,808 bytes (13.97×)**. The modeled encoded writes fall from 137.07 to **68.80 TiB**. These figures describe the complete circuit model. The measured 33.40 ms covers only the verifier's public SHA continuations. [Wire model](switch_parameters.py)
+
+```sh
+GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_issued_bench padding \
+  --profile v2 --lanes 256 --reps 5 --seed 41
+python3 analysis/aggregation/switch_parameters.py --public-run-layout --public-zero-runs \
+  --hash-layout bit-dag --terminal-sweep
+```
+
 ## Fresh-witness measurements
 
 Four independent 150-compression SHA-256 preimages gave one **106,726-byte V2 proof** in **156.17 ms** to prove and **30.25 ms** to verify, on one M2 Pro thread. V1 gave **229,968 bytes**, **146.61 ms** and **40.71 ms**. These are warm medians for fresh witnesses. The V2 compiler merged 218,400 quadratic instances into a single zerocheck. [Raw timings](fresh-fold.csv)
@@ -85,7 +116,7 @@ The calibration circuit really proves a SHA-256 preimage with 150 padded compres
 | V1 `wide` | 308.6 | 90.1 / 32.8 | 3,310 | 269 | 2,666,429 | 1,704,756 | 34 |
 | V2 `v2q` | 123.7 | 79.9 / 22.5 | 1,566 | 307 | 1,068,417 | 102,400 | 2 |
 
-The narrow columns use SHA-256 and GF(2¹²⁸). The wide columns use SHA-384 and GF(2²⁵⁶). V1’s per-round targets are 113.5 and 236 bits. V2 uses explicit application targets of 123 and 251 bits. Wide-profile results price the stronger inner parameters. Establishing quantum soundness for the new outer protocol is open. [Profile definitions](../../lib/params/param_sets.h) · [Three seeds of operation counts](traces.csv)
+The narrow columns use SHA-256 and GF(2¹²⁸). The wide columns use SHA-384 and GF(2²⁵⁶). V1’s per-round targets are 113.5 and 236 bits. V2 uses explicit application targets of 123 and 251 bits. Wide-profile results price the stronger inner parameters. Lean gives a separate QROM knowledge theorem for the fixed 32-byte outer protocol. The numerical security of the proposed 48-byte aggregate profile still requires instantiation. [QROM theorem](../../formal/GordieHowe/ProofSystem/Folding/V2IssuedQROM.lean) · [Profile definitions](../../lib/params/param_sets.h) · [Three seeds of operation counts](traces.csv)
 
 ## Producer cost
 

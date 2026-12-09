@@ -336,9 +336,12 @@ public:
   }
 
   // N zero bytes
-  void write0(size_t n) {
+  void write0(size_t n, SHA256ZeroRunCapture* capture = nullptr) {
     tag(TAG_BSTR);
     length(n);
+    if constexpr (requires { sha_.zero_run(n); }) {
+      if (capture) capture->run = sha_.zero_run(n);
+    }
 
     count_write(1 + 8 + n);
     uint8_t data[32] = {};
@@ -346,6 +349,9 @@ public:
       write_untyped(data, 32);
     }
     write_untyped(data, n);
+    if constexpr (Hash::kDigestSize == 32) {
+      if (capture && capture->run) get(capture->native_digest.data());
+    }
   }
 
   // one field element

@@ -81,6 +81,7 @@ template <class Hash>
 struct PendingMerkleOpening {
   explicit PendingMerkleOpening(MerklePathEncoding format) : encoding(format) {}
   std::optional<EvaluationSumcheckInputs> evaluation;
+  std::optional<SHA256ZeroRunCapture> gkr_zeros;
   MerklePathEncoding encoding;
   size_t path_offset = 0, sibling_count = 0, tree_size = 0;
   BasicDigest<Hash> root{};

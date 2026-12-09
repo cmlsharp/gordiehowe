@@ -2627,7 +2627,9 @@ class TreeVerifier {
     Challenge<F> &ch = pr.ch;
     TreeRows<F> &rows = pr.rows;
     profiling::Scope sc(F::kCharacteristicTwo ? "bin.v.gkr" : "odd.v.gkr");
-    ZkCommon<F>::initialize_sumcheck_fiat_shamir(tv, c, f_);
+    auto* pending = zk.com_proof.merkle.pending;
+    ZkCommon<F>::initialize_sumcheck_fiat_shamir(tv, c, f_,
+        pending && pending->gkr_zeros ? &*pending->gkr_zeros : nullptr);
     if (plan_.fe.single_hand) {
       gkr_rows_single(plan_, pub, zk.single_hand,
                       static_cast<const std::vector<Elt> *>(nullptr), tv, rows,

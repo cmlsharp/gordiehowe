@@ -30,6 +30,7 @@
 #include <cstring>
 
 #include "util/panic.h"
+#include "util/sha256_zero_run.h"
 #include "openssl/sha.h"
 #include "openssl/evp.h"
 
@@ -59,6 +60,9 @@ class SHA256 {
     SHA256_Final(digest, &sha_);
   }
   void CopyState(const SHA256& src) { sha_ = src.sha_; }
+  std::optional<SHA256ZeroRun> zero_run(size_t zeros) const {
+    return SHA256ZeroRun::from_prefix(sha_, zeros);
+  }
 
   void Update8(uint64_t x) {
     uint8_t buf[8];

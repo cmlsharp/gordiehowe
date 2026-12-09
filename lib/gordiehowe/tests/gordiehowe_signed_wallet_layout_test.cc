@@ -334,5 +334,33 @@ TEST(SignedWalletLayout, ReconstructsOmittedRowsAtUpperAndOtherQueryNodes) {
   }
 }
 
+TEST(SignedWalletLayout, PublicPaddingRestoresTheFullSHA256Length) {
+  std::array<uint8_t,128> prefix{}, zeros{};
+  for (size_t i = 0; i < prefix.size(); ++i) prefix[i] = i;
+  for (const size_t used : {0, 1, 63, 64, 65}) {
+    for (const size_t count : {0, 1, 55, 56, 63, 64, 128}) {
+      SHA256 h;
+      h.Update(prefix.data(), used);
+      const auto run = h.zero_run(count);
+      if (count < (64 - used%64)%64) {
+        EXPECT_FALSE(run);
+        continue;
+      }
+      ASSERT_TRUE(run);
+      h.Update(zeros.data(), count);
+      SHA256ZeroRun::State digest;
+      h.DigestData(digest.data());
+      EXPECT_EQ(run->challenge_digest(), digest);
+      const auto resumed = SHA256ZeroRun::at(run->advance(), run->aligned_bytes()+64*run->blocks(),
+                                            0, run->tail());
+      ASSERT_TRUE(resumed);
+      EXPECT_EQ(resumed->challenge_digest(), digest);
+    }
+  }
+  EXPECT_FALSE(SHA256ZeroRun::at({}, 1, 0, 0));
+  EXPECT_FALSE(SHA256ZeroRun::at({}, 64, SIZE_MAX, 0));
+  EXPECT_FALSE(SHA256ZeroRun::at({}, 64, 0, 64));
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::folding

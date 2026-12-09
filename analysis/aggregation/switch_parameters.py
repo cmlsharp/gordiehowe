@@ -17,9 +17,13 @@ def main():
                         help="compare stopping depths in the non-private outer proof")
     parser.add_argument("--public-run-layout", action="store_true",
                         help="charge the measured public V2 run controls and all u64 packet lengths")
+    parser.add_argument("--public-zero-runs", action="store_true",
+                        help="disclose two SHA chaining states and verify the signed V2 GKR zero blocks publicly")
     args = parser.parse_args()
     if args.public_run_layout and args.profile != "v2":
         parser.error("the run-control measurement uses the signed V2 ROM wallet format")
+    if args.public_zero_runs and args.profile != "v2":
+        parser.error("the measured zero-block schedules use the signed V2 ROM wallet")
     wide = args.profile in ("wide", "v2q")
     if wide and args.hash_layout == "bit-dag":
         parser.error("the bit-DAG counter implements SHA-256 and Keccak-f[1600]; wide wallets also use SHA-384")
@@ -29,12 +33,18 @@ def main():
     trace = next(row for row in read_csv("signed-traces.csv", HERE)
                  if row["profile"] == args.profile and row["seed"] == "41")
     batch = 256
-    public_bytes = 0
+    checkpoint_bytes = 64 * batch if args.public_zero_runs else 0
+    public_bytes = checkpoint_bytes
     if args.public_run_layout:
         layout = next(row for row in read_csv("issued-packet-layout.csv", HERE)
                       if row["case"] == "headers_only" and int(row["lanes"]) == batch)
-        public_bytes = int(layout["control_bytes"]) + int(layout["length_bytes"])
-        print("charged public run controls and lengths (bytes)", public_bytes)
+        controls = int(layout["control_bytes"]) + int(layout["length_bytes"])
+        public_bytes += controls
+        print("charged public run controls and lengths (bytes)", controls)
+    if args.public_zero_runs:
+        public_blocks = 4266 + 1061
+        trace = {**trace, "sha256": str(int(trace["sha256"]) - public_blocks)}
+        print("public SHA-256 blocks per wallet", public_blocks, "block checkpoint bytes", checkpoint_bytes)
     model = estimate(timings, trace, batch, 1, 2.5, 1.25, 0, signature="inner")
     if args.hash_layout == "bit-dag":
         from hash_dag_costs import keccak_profile, sha256_profile
@@ -45,6 +55,9 @@ def main():
         other = 3 * (products - int(trace["rs_ops"])) + int(trace["rs_in"]) + int(trace["rs_out"])
         model["binary_cells"] = other + int(trace["sha256"]) * sha_cells + int(trace["keccak"]) * keccak_cells
         print("allocated cells per SHA-256 compression and Keccak permutation", sha_cells, keccak_cells)
+    if args.public_zero_runs:
+        # Charge both 256-bit boundaries of each of the two chains.
+        model["binary_cells"] += 4 * 256
     cells = [batch * model[key] for key in ("binary_cells", "odd_cells")]
     print("stream stage k n e unique_gap roots first_fold_loss_bits")
     domains = []
@@ -59,7 +72,7 @@ def main():
                   f"{log2(roots):.3f}" if roots else "n/a")
     print("\nfield_bytes plain_bytes plain_ratio expected_multiproof_bytes expected_ratio")
     for width in (original_bytes, 2 * original_bytes):
-        sizes = [allowance + sum(folding_wire(c, width, digest_bytes, model["queries"],
+        sizes = [checkpoint_bytes + allowance + sum(folding_wire(c, width, digest_bytes, model["queries"],
                                               multiproof=shared).size for c in cells)
                  for shared in (False, True)]
         print(width, sizes[0], f"{model['input_bytes'] / sizes[0]:.2f}",

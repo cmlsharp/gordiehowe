@@ -430,13 +430,14 @@ public:
   template <class Hash>
   static void initialize_sumcheck_fiat_shamir(BasicTranscript<Hash> &ts,
                                               const Circuit<Field> &circuit,
-                                              const Field &F) {
+                                              const Field &F,
+                                              SHA256ZeroRunCapture *capture = nullptr) {
     // Outputs pro-forma:
     ts.write(F.zero(), F);
 
     // Enough zeroes for correlation intractability, one byte
     // per term.
-    ts.write0(circuit.nterms());
+    ts.write0(circuit.nterms(), capture);
   }
 
 private:

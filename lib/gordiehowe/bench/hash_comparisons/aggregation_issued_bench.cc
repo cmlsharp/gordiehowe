@@ -5,6 +5,7 @@
 #include "bench/cli.h"
 #include "gordiehowe/bench/hash_comparisons/issued_rs_bench.h"
 #include "gordiehowe/bench/hash_comparisons/signed_payment.h"
+#include "gordiehowe/bench/hash_comparisons/signed_padding_bench.h"
 #include "gordiehowe/folding/aggregate_merkle_path.h"
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/folding/issued_merkle_forest.h"
@@ -203,6 +204,18 @@ int measure_layout(const bench::Flags& flags) {
   auto incorrect = *roots;
   incorrect[0].data[0] ^= 1;
   if (folding::verify_quadratic_aggregate(part->block, part->program, *proof, &incorrect)) return 1;
+  if (batch_seeds && flags.on("check-binding")) {
+    auto& changed = *openings.front()[0].columns->sampler;
+    changed.seed[0] ^= 1;
+    if (folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths, terminal,
+                                                paths, {}, openings)) return 1;
+    changed.seed[0] ^= 1;
+    changed.key[0] ^= 1;
+    const auto other = folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths,
+                                                              terminal, paths, {}, openings);
+    if (!other || other->block.outer_pin == part->block.outer_pin ||
+        folding::verify_quadratic_aggregate(other->block, other->program, *proof, &*roots)) return 1;
+  }
   issued_rs::save_verified_proof(flags, *proof);
   if (response_check)
     std::printf("ISSUED_PACKET_RS sites=4 elements=%zu odd_equations=%zu binary_equations=%zu\n",
@@ -442,6 +455,12 @@ int main(int argc, char **argv) {
            .flag("reps", "3", "measurement repetitions")
            .toggle("prove-endpoints", "prove the committed interpolation traces of the issued wallets");
      }, gordiehowe::examples::signed_payment_bench::issued_rs::run},
+    {"padding", "check the two public SHA-256 continuations against each issued wallet",
+     [](bench::Flags& f) {
+       bench::add_common_flags(f);
+       f.flag("lanes", "1", "number of independently issued wallets")
+           .flag("reps", "3", "repetitions of the public hash computations");
+     }, gordiehowe::examples::signed_payment_bench::measure_public_padding},
     {"layout", "check public run headers against signed wallets and prove their committed packet layout",
      [](bench::Flags& f) {
        bench::add_common_flags(f);
@@ -455,6 +474,7 @@ int main(int argc, char **argv) {
            .toggle("sumcheck", "also prove both opening sumchecks against the challenge ports from accepted wallet replay")
            .toggle("opened-columns", "also prove every omitted R and fstar value against accepted-wallet column claims")
            .toggle("batch-seeds", "regenerate both batches from two public transcript digests and the committed seed")
+           .toggle("check-binding", "test rejection of a changed batch key and inconsistent wallet seeds")
            .toggle("prove", "prove the framing and length controls on the complete two-field packet tape");
      }, gordiehowe::examples::signed_payment_bench::measure_layout}});
 }
