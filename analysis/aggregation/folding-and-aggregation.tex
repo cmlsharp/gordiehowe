@@ -1,0 +1,407 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,amsthm,booktabs}
+\usepackage[margin=1.15in]{geometry}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Folding and Aggregation for GordieHowe}}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}[proposition]{Lemma}
+\newcommand{\F}{\mathbb F}
+\newcommand{\eq}{\operatorname{eq}}
+\newcommand{\Enc}{\operatorname{Enc}}
+\newcommand{\Verify}{\operatorname{Verify}}
+\title{Folding and Aggregation for GordieHowe}
+\author{}
+\date{December 9, 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+Can a block producer combine 256 already-issued payment proofs without
+learning the wallets' spending witnesses? We specify a reduction that shares
+fixed linear operations across wallet verifiers, followed by a recursive
+Reed--Solomon opening protocol. We give a concrete lower bound on the field
+size needed by its proximity analysis. The bound rules out the round-error
+budget used to price a 1.96 MiB aggregate of signed V2 wallets. Widening the
+outer fields yields a revised wire estimate of 2.52 MiB for 30.96 MiB of
+input proofs, a factor of 12.29. The measured four-hash-per-wallet prototype
+expands the input by 0.50\%. We give separate results for fresh-witness
+folding, issued-proof aggregation and classical and quantum random-oracle
+parameters.
+\end{abstract}
+
+\section{Which payment relation is being aggregated?}
+Kukreti, Gupta, Kaptchuk and Miers~\cite{payments} separate authorization
+from the private update. In their design, a user proves the private update
+and signs under the account key it reveals. A mempool producer receives both.
+For their authorization placement, a block statement fixes an ordered list
+of public inputs $x_i$, keys $v_i$ and signed messages $m_i$. The producer
+proves that for every slot $i$ it has wallet proof bytes $\pi_i$ and a
+signature $\sigma_i$ such that
+\[
+  \Verify_{\mathcal F}(x_i,\pi_i)=1
+  \quad\land\quad
+  \Verify_{\mathrm{ML\text{-}DSA\text{-}44}}(v_i,m_i,\sigma_i)=1.
+\]
+Here $\mathcal F$ fixes the wallet program, version and parameter profile.
+The ledger must also enforce root eligibility, nullifier freshness,
+intra-block uniqueness and state updates. A proof that takes over these
+checks needs the corresponding state roots and transition relation.
+
+Our signed-wallet benchmark moves authorization inside each wallet. Its
+public input is $(v_i,d_i)$ and its secret inputs include a payload $p_i$
+and a signature on the 32-byte identifier $d_i$. The wallet computes
+$d_i=\mathrm{SHA256}(v_i\mathbin\Vert p_i)$ and verifies the signature on
+that identifier. The preimage takes 150 SHA-256 compression calls. The
+block producer's entire witness in this variant is the ordered tuple
+$(\pi_i)_{i<B}$. Its relation is
+\[
+  \mathcal R_{\rm issued}((x_i)_{i<B},(\pi_i)_{i<B})
+       \quad\Longleftrightarrow\quad
+  \bigwedge_{i<B}\Verify_{\mathcal F}(x_i,\pi_i)=1 .
+\]
+The aggregate verifies the signature through acceptance of the inner
+proof. A second signature check would add work without strengthening this
+relation. If the ledger must identify the exact packets received by a
+particular mempool, the public block must also bind their digests. The
+displayed relation permits any accepted packet for each statement.
+The benchmark isolates payment hashing and authorization. A full
+shielded update includes additional private paths and balance constraints.
+
+\section{Which GordieHowe version does the payment paper use?}
+Section 8 of the payment paper cites the public draft~\cite{gh} and prices
+about 150 SHA-256 compressions at 130 KiB and 70/20 ms on one core. This
+identifies its baseline as V1. In V1, the batched zerocheck opens masked
+terminal operands. Enforcing a nonlinear terminal introduces products of
+mask cells. Its Ligero verifier performs separate low-degree and arithmetic
+checks and interpolates several responses.
+
+The repository's V2 layered reduction carries one evaluation per layer.
+An eligible degree-two batch uses a linear terminal on committed cells.
+V2 binds an early polynomial row combination and uses a masked evaluation
+sumcheck to derive another. This reduces the number of columns opened. Its
+transcript joins the field branches and seals the result. On the hash-only
+proxy, classical openings fell from 63 to 34 and RS interpolation calls
+from 60 to two. The hash-only proof fell from 127.97 to 57.35 KiB, with
+verification falling from 11.50 to 7.09 ms. The corresponding proving
+times were 41.81 and 42.46 ms on one Apple M2 Pro core. Table~\ref{tab:wallet}
+uses the larger, signed relation throughout.
+
+\begin{table}[ht]
+\centering
+\caption{Signed wallets, measured on one Apple M2 Pro core. Sizes use the
+same fixed seed. The wide profiles use the wallet's quantum-oracle sizing.}
+\label{tab:wallet}
+\begin{tabular}{lrrr}
+\toprule
+Wallet profile & KiB per proof & Prove (ms) & Verify (ms)\\
+\midrule
+V1 classical &280.93&77.50&32.24\\
+V2 classical &123.86&74.11&21.24\\
+V1 wide &683.96&182.00&87.80\\
+V2 wide &260.45&167.41&59.08\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Folding fresh witnesses}
+An owner of $B$ witnesses for a common program can instead prove their
+conjunction directly. Set $b=\lceil\log_2 B\rceil$. Bind the ordered
+statements and lane count; pad full-program lanes by repeating slot zero.
+For a GH batch predicate in the notation of Definition D.1 of~\cite{gh},
+keep its operand polynomials $Q_h$, degree $D$ and skip width $k$.
+Append $b$ lane coordinates to the $m$ Boolean row coordinates. Within a
+batch, inactive operand positions take the zero affine form, for
+predicates with $Q_h(0)=0$. This gives the conjunction on the Boolean
+grid, including the original public-input and cross-field constraints.
+If an application requires distinct witnesses for literally identical
+statements, it must bind a distinct witness identifier or commitment.
+
+For four fresh witnesses to the 150-compression SHA-256 proxy, a native
+joint proof took 147 ms and 229,968 bytes with V1 and 156 ms and 106,726
+bytes with V2 on one M2 Pro core. In V2 a single quadratic batch covered
+218,400 instances. These runs had all four private preimages available.
+
+Commit each phase before sampling its challenges. Run the skip round on
+its original domain. Run the GH weighted zerocheck over the old row bits
+and then the lane bits. For a degree-$D$ predicate, multiplication by the
+lane equality selector gives individual degree at most $D+1$. For example,
+between two valid product constraints $z_i=x_i y_i$, affine interpolation
+leaves the residual $t(t-1)(x_1-x_0)(y_1-y_0)$ in $x(t)y(t)-z(t)$.
+Discarding this residual loses the nonlinear check. V1 retains its mask
+product constraints. V2 may use its linear terminal for degree two.
+A fresh-witness proof needs independent masks wherever folded openings
+reveal private data.
+
+Arc~\cite{arc} accumulates RS proximity claims. WARP~\cite{warp} combines
+linear-code evaluations and satisfiability claims for unbounded accumulation.
+For a fixed GH block one can reuse public wiring, interpolation domains,
+and the packed hash predicates. A direct comparison needs identical
+hash circuits and security budgets. Vega~\cite{vega} gives a further
+specialization: fold repeated SHA-256 compression blocks while a separate
+circuit binds their message words, chaining states, IV, padding and final
+digest. Those bindings are also necessary for a GH adaptation.
+
+In a separate native experiment, a 32-block Vega-style GH compression
+check took 16.73 ms to prove and 6.25 ms to verify. Its 240 bytes of
+sumcheck messages accompany a disclosed trace; a succinct trace-opening
+proof remains to be costed. Keccak admits a different optimization:
+two rounds compose to degree four in the input bits. For 32 permutations
+at V2 classical parameters, keeping five intermediate column parities
+reduced a measured proof from 39,714 to 35,570 bytes and raised proving
+time from 22.20 to 33.51 ms. Omitting the entire intermediate state
+gave 33,184 bytes at 444.09 ms. A single permutation became larger.
+These measurements use an experimental quartic masking terminal whose
+formal verification is separate from the quadratic construction above.
+
+\section{Aggregating issued proofs}
+In each wallet verifier, identify a public map
+$A_s:\F^{d_s}\to\F^{m_s}$ by its field, basis, domain and call site.
+Retain the deterministic byte parser, Fiat--Shamir states, Merkle
+authentications, gather indices and reject conditions. Replay from the
+original bytes, substituting claimed outputs $Y_{s,i}$ at the designated
+calls. The input $X_{s,i}$ to each call is recomputed from that same
+execution. Commit the traces and the ordered statements first. At a common
+uniform point $u\in\F^b$, check, for each site,
+\[
+  \sum_i \eq(u,i)Y_{s,i}
+    = A_s\!\left(\sum_i\eq(u,i)X_{s,i}\right),\qquad
+  \eq(u,i)=\prod_{h:i_h=1}u_h\prod_{h:i_h=0}(1-u_h).
+\]
+Zero-pad the unused map endpoints. This shares an interpolation across
+wallets and leaves the independent transcript decisions intact.
+
+For V1, apply the projection to each recurring RS extension in the
+low-degree, linear and quadratic tests. Keep the published reader's
+accepted encodings and reconstruct each leaf in its original order.
+For V2's evaluation opening, the two map inputs are E (the last $k$
+entries of Z) and the first $k$ entries of H. Both interpolate on the
+same $k$ nodes. A wallet selects its columns after writing E to its own
+transcript. The outer verifier must also enforce V2's canonical column
+runs, reconstruct its two solved rows, and check each branch and the
+final seal. Linear projection saves work only at the designated map
+calls. It leaves these obligations in the outer circuit.
+
+The byte representation matters even when the two maps are identical.
+The native V2 evaluation verifier writes sigma as a one-element array and
+each sumcheck pair as one two-element array. The existing abstract GH
+evaluation transcript writes a scalar and two separately tagged scalars.
+The new replay uses the array tags, lengths and write-backs of the
+native verifier. A proof of the abstract transcript alone would leave a
+different hash input at each of these points.
+
+\begin{proposition}
+For a deterministic verifier expressed as a fixed schedule of typed calls,
+honest tapes pass at every point. For a fixed rejected tuple of proof bytes
+and fixed tapes, a common point passes every check with probability at most
+$b/|\F|$.
+\end{proposition}
+\begin{proof}
+Induction on the calls shows that exact outputs on all replayed inputs force
+every later state to agree with literal execution. Hence rejection means a
+local failure or an incorrect output at a fixed site and lane. In the latter
+case some coordinate residual is a nonzero multilinear polynomial of total
+degree at most $b$. The entire verifier can pass only at one of its zeros.
+\end{proof}
+
+\section{A constrained code switch}
+We adapt the row fold and code switch of FlashProve, Constructions D.6--D.7
+\cite{flash}, and the constrained-code reductions of~\cite{cfw}.
+For the unmasked outer protocol, commit 16 rows of evaluations of
+degree-$<k$ polynomials on $n$ distinct points $D_j$. Choose a common
+column-error radius $e$ with $2e+k\le n$. A nearby table then has a unique
+decoded message. Publicly revealing an ordinary verifier trace is permissible
+when the aggregator requires no additional privacy for its inputs.
+
+\begin{enumerate}
+\item Batch the outstanding linear claims on the decoded message. Independent
+field coefficients give a $1/|\F|$ false-batch charge. Prove the batched inner
+product by four quadratic sumcheck rounds over the row index. For challenge
+$r\in\F^4$ the folded polynomial is $p=\sum_i\eq(r,i)f_i$.
+\item Place its $k$ message-grid values into fixed slots of the smaller child
+message, fill the padding, encode the child and commit its root. The
+sumcheck endpoint is a linear constraint on the child.
+\item Sample $q$ distinct parent columns after the child commitment. Authenticate
+the complete parent columns. For every selected $j$, carry the constraint that
+the reassembled child evaluates at $D_j$ to the folded parent symbol. Equisized
+numeric indices in the two domains can denote different evaluation points.
+Repeat on the smaller message. Disclose the terminal message and check all
+remaining constraints. A decoder fixed by the commitment must select the
+same child for all subsequent query sets.
+\end{enumerate}
+
+For a nearby parent, the honest folded polynomial differs from the received
+fold on at most $e$ columns. Unique decoding forces any candidate within
+the same radius to coincide with it. The GH sumcheck then implies the
+original linear claim except for at most two bad values in each round.
+If a fixed child disagrees on $d>e$ columns, its probability of passing the
+queries is exactly $\binom{n-d}{q}/\binom{n}{q}$. For a far parent, a
+unique-decoding correlated-agreement line certificate gives at most $n$
+exceptional scalar values per remaining row. The four affine folds have
+$8,4,2,1$ remaining rows, giving a $15n/|\F|$ upper bound for this event.
+This argument uses the four actual sumcheck challenges.
+
+\begin{lemma}\label{lem:lower}
+If $2(e+1)+k\le n$, some 16-row word is farther than $e$ columns
+from every RS table, yet its fold is within $e$ of the zero polynomial
+for at least an $(e+1)/|\F|$ fraction of uniform points in $\F^4$.
+\end{lemma}
+\begin{proof}
+Choose $e+1$ columns $T$. In column $j\in T$ set the first eight
+entries to $-D_j$ and the last eight to $1-D_j$. All other columns
+are zero. The zero table has exactly $e+1$ errors. By unique decoding at
+radius $e+1$, any table within $e$ would itself be the zero table,
+a contradiction. The fold equals $r_0-D_j$ on $T$ and vanishes elsewhere.
+For each distinct $r_0=D_j$ one more column vanishes, independently of
+$r_1,r_2,r_3$.
+\end{proof}
+
+\section{What compression can a producer obtain?}
+One signed V2 classical wallet occupies exactly 126,828 bytes in the
+size fixture; 256 such proofs occupy 32,467,968 bytes (30.96 MiB).
+At the first binary switch the cost model has $k=156{,}449{,}568$,
+$n=2^{31}$ and $e=\lfloor 2n/5\rfloor=858{,}993{,}459$.
+Lemma~\ref{lem:lower} makes the far-to-near event at least
+$2^{-98.32}$ in a 128-bit field. The 123-bit round target in the earlier
+wire estimate therefore requires a change in parameters or a different
+analysis. Column sampling follows this event; the lower bound alone gives
+no lower bound on the probability of forging a wallet.
+
+\begin{table}[ht]
+\centering
+\caption{Wire scenarios for 256 signed V2 classical wallets. Both use
+178 distinct queries (capped at the domain size), SHA-256 paths and a
+64 KiB allowance for the front end. Multiproof sizes use expected sibling
+counts. The measured packet uses a different, partial verifier.}
+\label{tab:wire}
+\small
+\begin{tabular}{lrr}
+\toprule
+Construction & Aggregate bytes & Input / aggregate\\
+\midrule
+128-bit outer fields, separate paths (earlier scenario) &2,051,456&15.83\\
+256-bit outer fields, separate paths &2,641,248&12.29\\
+256-bit outer fields, shared paths &2,045,600&15.87\\
+Four Merkle edges per wallet, measured &32,582,538&0.995\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The wider-field rows keep the wallets unchanged. They charge 32 bytes
+per outer field element in both field streams and retain the original
+out-of-domain allowance. A binary quadratic extension of the inner binary
+field and a degree-four Goldilocks extension provide compatible arithmetic
+shapes. For a field of cardinality $Q$ the sum of the $15n/Q$ fold charges
+over both streams is $42{,}949{,}672{,}320/Q$. With $Q=2^{256}$ this is
+less than $2^{-220}$. The first domain needs $2^{31}$ distinct points;
+the existing binary subfield encoder supports $2^{16}$. Wider-domain
+encoding, the wallet-to-circuit correspondence and concrete outer
+Fiat--Shamir extraction remain implementation and proof obligations.
+
+For both streams together, the thirteen stages contribute one batch
+charge and four quadratic sumcheck charges each. When the challenge
+fields each have at least $2^{255}$ elements, the sum of the bounds for
+these three algebraic events and the column queries is at most
+\[
+ \frac{42{,}949{,}672{,}320+13(1+4\cdot2)}{2^{255}}
+   +13(3/5)^{178}<2^{-127}.
+\]
+This is an ideal-oracle decider budget. The proof of the recursive
+extraction invariant runs backwards from the terminal disclosure to
+the Berlekamp--Welch decoder on the first committed table. In the other
+direction, the honest prover encodes the input and constructs an accepting
+chain for every legal sequence of challenges. An additional reduction
+translates a certified GH circuit's GKR terminal affine equations into
+claims on this same decoded table. Its product-pad equations must also hold.
+Instantiating it on a complete issued-wallet verifier requires a circuit
+for its byte parser, transcript and nonlinear checks.
+
+The earlier 128-bit model priced verification work at 13.38 core-seconds
+per signed payment and compact commitments at 8.57, giving 93.7 core-minutes
+per block. It used 683 GiB of modeled encoded traffic. Changing fields and
+domain algorithms changes those costs. An end-to-end timing for the
+2.52 MiB design remains open. The implemented partial verifier, on one M2
+Pro core, proved in 15.06 seconds and verified in 13.38 seconds per block.
+Its independently issued inputs totaled 32,419,360 bytes. Variable Merkle
+paths account for the different denominator in Table~\ref{tab:wire}.
+
+\paragraph{ROM and QROM.}
+The classical ROM permits classical queries to the random oracle. The
+QROM also permits coherent superposition queries. The measured V2 wide
+wallet is 260.45 KiB. The previous wide aggregate wire scenario gave
+6.32 MiB and 66.88 modeled core-seconds per payment. At the earlier
+251-bit round target a 256-bit challenge field again permits only 32
+exceptional first-coordinate values. Lemma~\ref{lem:lower} also applies
+to that profile. A QROM claim needs the actual outer IOP, its query layout
+and its round errors instantiated in a quantum extraction theorem. The
+existing spBCS theorem for GH supplies the compiler framework~\cite{repo}.
+
+Table~\ref{tab:profiles} prices the four wallet profiles on the same signed
+relation. For the wide scenarios we double the outer element width to 64
+bytes so an outer binary field can contain the 256-bit inner field. These
+rows use 352 distinct queries per stage, 48-byte digests and a 128 KiB
+front-end allowance. They price a candidate for a QROM analysis. A
+quantum knowledge error does not follow from this table.
+
+\begin{table}[ht]
+\centering
+\caption{256 signed wallets, candidate wire sizes in MiB. Input is measured
+at a fixed seed. Shared paths use expected multiproof sizes.}
+\label{tab:profiles}
+\begin{tabular}{lrrr}
+\toprule
+Wallet and outer setting & Input & Separate paths & Shared paths\\
+\midrule
+V1 classical, 32-byte field &70.23&2.67&2.07\\
+V2 classical, 32-byte field &30.96&2.52&1.95\\
+V1 wide, 64-byte field &170.99&8.77&6.87\\
+V2 wide, 64-byte field &65.11&8.50&6.65\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Reproducibility.}
+The paper's data and scripts are in the repository's
+\texttt{analysis/aggregation} directory. The file
+\texttt{issued-merkle-bench.csv} records the native benchmark.
+Run the following command in the same directory to reproduce the wire
+figures and inspect every stage's code parameters.
+\begin{verbatim}
+python3 switch_parameters.py
+python3 switch_parameters.py --profile v2q
+\end{verbatim}
+The Lean modules are in the proof system's \texttt{Folding} directory.
+The fixed-trace theorem is in \texttt{VerifierReplay}. The lower bound is
+in \texttt{SwitchRadius}. For the interactive chain, the honest prover and
+decoder are in \texttt{SwitchHonest} and \texttt{SwitchChain}. The bridge to
+a layered-circuit certificate is in \texttt{GKRClaims}. The byte parser
+and bounded sampler for the two V2 response maps are in
+\texttt{V2ResponseReplay} and \texttt{V2ResponseSampler}.
+
+\begin{thebibliography}{9}
+\bibitem{payments} V.~Kukreti, K.~Gupta, G.~Kaptchuk and I.~Miers.
+\emph{A note on decomposing Zerocash and Zexe-style protocols for
+post-quantum and post-compromise security}. Version 0.2, December 2026.
+\url{https://www.cs.umd.edu/~imiers/pdf/pq_zcash_zexe.pdf}.
+\bibitem{gh} C.~Sharp and P.~Grubbs.
+\emph{Faster and smaller anonymous credentials from standardized signatures}.
+Cryptology ePrint Archive, 2026/2615. \url{https://eprint.iacr.org/2026/2615}.
+\bibitem{repo} GordieHowe authors. \emph{GordieHowe source and Lean
+formalization}. \url{https://github.com/cmlsharp/gordiehowe}.
+\bibitem{arc} B.~B\"unz, P.~Mishra, W.~Nguyen and W.~Wang.
+\emph{Arc: Accumulation for Reed--Solomon Codes}. Cryptology ePrint Archive,
+2024/1731. \url{https://eprint.iacr.org/2024/1731}.
+\bibitem{warp} B.~B\"unz, A.~Chiesa, G.~Fenzi and W.~Wang.
+\emph{Linear-Time Accumulation Schemes}. Cryptology ePrint Archive,
+2025/753. \url{https://eprint.iacr.org/2025/753}.
+\bibitem{vega} D.~Kaviani and S.~Setty. \emph{Vega: Low-Latency
+Zero-Knowledge Proofs over Existing Credentials}. Cryptology ePrint Archive, 2025/2094,
+Section 4. \url{https://eprint.iacr.org/2025/2094}.
+\bibitem{flash} \emph{FlashProve: Hash-Based Proofs of LLM Inference at
+400 Billion Parameters}. Lemma A.24 and Constructions D.6--D.7.
+\url{https://github.com/anthropics/FlashProve/blob/main/paper/paper.pdf}.
+\bibitem{cfw} A.~Chiesa, G.~Fenzi and G.~Weissenberg.
+\emph{Zero-Knowledge IOPPs for Constrained Interleaved Codes}.
+Cryptology ePrint Archive, 2026/391. \url{https://eprint.iacr.org/2026/391}.
+\end{thebibliography}
+\end{document}

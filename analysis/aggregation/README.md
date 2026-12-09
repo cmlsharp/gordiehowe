@@ -1,8 +1,12 @@
 # GordieHowe folding and payment-proof aggregation
 
+The [December 9 article](folding-and-aggregation.pdf) gives the folding protocol and the signed-wallet aggregation relation. The earlier 128-bit compact estimates exceed their proposed round-error budget. A checked 16-row example has at least 858,993,460 exceptional first-coordinate values at the largest signed V2 binary stage. With 32-byte outer fields, 256 V2 ROM wallets occupy 30.96 MiB and the revised **wire estimate is 2.52 MiB (12.29×)** with separate paths. End-to-end proving time for these parameters is open. The measured four-edge Merkle prototype expands by 0.50%. [Article source](folding-and-aggregation.tex) · [Parameter calculation](switch_parameters.py) · [Lean lower bound](../../formal/GordieHowe/ProofSystem/Folding/SwitchRadius.lean)
+
+## Earlier estimates
+
 The [three-page report](gordiehowe-payment-aggregation.pdf) compares the public V1 draft with repository V2, distinguishes classical from quantum-oracle sizing, and prices smaller block proofs. It includes the measured size of one V2 input proof (58,724 bytes) and the 256-payment projection (14.93 MiB down to 1.45 MiB). [LaTeX source](gordiehowe-payment-aggregation.tex)
 
-Putting ML-DSA-44 verification inside each wallet proof gives a measured 126,828-byte classical V2 wallet proof. For 256 payments the modeled block proof is 1.96 MiB and costs 21.95 core-seconds per payment, or 21.99 with an additional published signature check in the aggregate. [Inner-signature measurements and estimates](inner-signature.md)
+Putting ML-DSA-44 verification inside each wallet proof gives a measured 126,828-byte classical V2 wallet proof. The earlier 1.96 MiB and 21.95 core-seconds per payment projections used a 128-bit outer field. The revised separate-path projection is 2.52 MiB, and its end-to-end prover time remains unmeasured. [Inner-signature measurements and parameter correction](inner-signature.md)
 
 At 256 private-nullifier updates per block, a model calibrated on one Apple M2 Pro core gives **about 4.0 core-seconds per payment for V1 and 2.78 for V2** to prove the specialized verifier relation. Literal verifier replay costs 8.17 and 2.95 respectively. Including a separately priced commitment pass for a compact proof gives planning figures of **5.05 and 3.89 core-seconds per payment**. The measured inputs are actual serialized GH proofs, verifier traces and proving kernels. The aggregate prover, its final verifier and its security reduction are designs. [Constructions for both versions](constructions.md) · [Measurements, equations and reproduction](measurements.md)
 

@@ -1,5 +1,7 @@
 # Payment proofs with an inner ML-DSA-44 authorization
 
+**December 9 parameter correction.** The 1.96 MiB classical figure below used a 128-bit outer field. The first signed V2 binary stage has a far-to-near fold event of probability at least about 2⁻⁹⁸ for some committed tables, above the earlier 2⁻¹²³ round target. The updated 32-byte-field scenario gives 2,641,248 bytes with separate paths. Its proving time requires a new measurement. [Article](folding-and-aggregation.pdf) · [Reproducible calculation](switch_parameters.py)
+
 For 256 classical V2 payments, putting the signature check in each wallet proof gives a **126,828-byte measured wallet proof** and a **1.96 MiB projected block proof**. The projected producer cost is **21.95 core-seconds per payment**, or 93.7 minutes for the block on one M2 Pro core. Keeping an explicit signature check in the aggregate as well raises this to **21.99 s per payment**. The original outer-only estimate was 1.45 MiB and 3.89 s per payment. [Original report](gordiehowe-payment-aggregation.pdf)
 
 ## What the wallet proves

@@ -56,13 +56,19 @@ def multiproof_siblings(n, q):
     return ceildiv(siblings, total)  # Round the expected count up once per tree.
 
 
-def folding_wire(cells, width, digest, queries, inverse_rate=8, multiproof=False):
-    """One unmasked stream with 16 rows per code switch."""
-    wire = Wire()
+def switch_stages(cells, inverse_rate=8):
+    """Yield (message width, encoded length, tree height) at each 16-row switch."""
     while cells > 64:
         k = ceildiv(cells, 16)
         height = (inverse_rate * k - 1).bit_length()
-        n = 1 << height
+        yield k, 1 << height, height
+        cells = k
+
+
+def folding_wire(cells, width, digest, queries, inverse_rate=8, multiproof=False):
+    """One unmasked stream with 16 rows per code switch."""
+    wire = Wire()
+    for k, n, height in switch_stages(cells, inverse_rate):
         opened = min(n, queries)
         siblings = multiproof_siblings(n, opened) if multiproof else opened * height
         # Charge full fields on the wire and the chosen path representation.
