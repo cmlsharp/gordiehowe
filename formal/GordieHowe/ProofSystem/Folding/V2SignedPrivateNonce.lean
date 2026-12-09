@@ -98,4 +98,54 @@ theorem fillNonces_bit (c : Controls) (hidden : ℕ)
   rw [fillNonces_at c hidden bits surrogate k hpos]
   exact packedNonces_bit hidden bits k b
 
+/-- The complete typed H nonce array for `V2SignedFreshCompletion.completeH`:
+selected claims receive the newly extracted bits, and the rest retain the
+public surrogate's original typed nonce bytes. -/
+def nonceVector (hidden : ℕ) (hhidden : hidden ≤ 34)
+    (base : Fin (34 * 64) → Byte)
+    (bits : Fin (512 * hidden) → Bool) : Fin (34 * 64) → Byte :=
+  fun i => if hi : i.val < 64 * hidden then
+    packedNonces hidden bits ⟨i.val, hi⟩
+  else base i
+
+theorem nonceVector_selected (hidden : ℕ) (hhidden : hidden ≤ 34)
+    (base : Fin (34 * 64) → Byte)
+    (bits : Fin (512 * hidden) → Bool)
+    (j : Fin 34) (hj : j.val < hidden) (k : Fin 64) :
+    nonceVector hidden hhidden base bits
+      ⟨64 * j.val + k.val, by have := j.isLt; have := k.isLt; omega⟩ =
+    packedNonces hidden bits
+      ⟨64 * j.val + k.val, by have := hj; have := k.isLt; omega⟩ := by
+  simp [nonceVector, show 64 * j.val + k.val < 64 * hidden by
+    have := k.isLt
+    omega]
+
+theorem nonceVector_unselected (hidden : ℕ) (hhidden : hidden ≤ 34)
+    (base : Fin (34 * 64) → Byte)
+    (bits : Fin (512 * hidden) → Bool)
+    (j : Fin 34) (hj : hidden ≤ j.val) (k : Fin 64) :
+    nonceVector hidden hhidden base bits
+      ⟨64 * j.val + k.val, by have := j.isLt; have := k.isLt; omega⟩ =
+    base ⟨64 * j.val + k.val, by have := j.isLt; have := k.isLt; omega⟩ := by
+  simp [nonceVector, show ¬ 64 * j.val + k.val < 64 * hidden by omega]
+
+theorem nonceVector_selected_bit (hidden : ℕ) (hhidden : hidden ≤ 34)
+    (base : Fin (34 * 64) → Byte)
+    (bits : Fin (512 * hidden) → Bool)
+    (j : Fin 34) (hj : j.val < hidden) (k : Fin 64) (b : Fin 8) :
+    (BitVec.ofFin (w := 8)
+      (nonceVector hidden hhidden base bits
+        ⟨64 * j.val + k.val, by have := j.isLt; have := k.isLt; omega⟩)).getLsbD b.val =
+    bits ⟨512 * j.val + 8 * k.val + b.val, by
+      have := hj
+      have := k.isLt
+      have := b.isLt
+      omega⟩ := by
+  rw [nonceVector_selected hidden hhidden base bits j hj k,
+    packedNonces_bit]
+  congr 1
+  apply Fin.ext
+  simp only [Fin.val_mk]
+  omega
+
 end GordieHowe.Folding.V2SignedPrivateNonce
