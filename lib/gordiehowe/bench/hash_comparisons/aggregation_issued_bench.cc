@@ -6,6 +6,7 @@
 #include "gordiehowe/bench/hash_comparisons/issued_rs_bench.h"
 #include "gordiehowe/bench/hash_comparisons/signed_payment.h"
 #include "gordiehowe/bench/hash_comparisons/signed_padding_bench.h"
+#include "gordiehowe/bench/hash_comparisons/signed_public_openings_bench.h"
 #include "gordiehowe/folding/aggregate_merkle_path.h"
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/folding/issued_merkle_forest.h"
@@ -52,11 +53,12 @@ int measure_layout(const bench::Flags& flags) {
   const size_t lanes = flags.num("lanes"), terminal = flags.num("terminal-cells");
   const size_t depth = flags.num("path-depth");
   const size_t leaf_count = flags.num("h-leaves");
+  const bool public_trees = flags.on("public-trees");
   if (leaf_count > 34) throw bench::UsageError("the signed H commitment has 34 queried leaves");
   if (flags.given("proof-out") && !flags.on("prove"))
     throw bench::UsageError("--proof-out requires --prove");
   if ((flags.on("responses") || flags.on("columns") || flags.on("decode") || flags.on("sumcheck") ||
-       flags.on("opened-columns") || flags.on("batch-seeds") || flags.given("batch-prefix") || leaf_count) &&
+       flags.on("opened-columns") || flags.on("batch-seeds") || flags.given("batch-prefix") || leaf_count || public_trees) &&
       !flags.on("prove")) throw bench::UsageError("field and sumcheck checks require --prove");
   if (depth > 15) throw bench::UsageError("the signed H opening has height at most 15");
   if (!lanes || lanes > UINT32_MAX || terminal < 16)
@@ -65,7 +67,7 @@ int measure_layout(const bench::Flags& flags) {
   if (prefix_mode != "keys" && prefix_mode != "roots" && prefix_mode != "response")
     throw bench::UsageError("--batch-prefix must be keys, roots or response");
   const bool public_prefix = prefix_mode != "keys";
-  const bool batch_seeds = flags.on("batch-seeds") || flags.given("batch-prefix") || leaf_count;
+  const bool batch_seeds = flags.on("batch-seeds") || flags.given("batch-prefix") || leaf_count || public_trees;
   const bool solve = flags.on("opened-columns") || batch_seeds;
   const bool sumcheck = flags.on("sumcheck") || solve, decode = flags.on("decode") || sumcheck;
   const bool response_check = flags.on("responses") || sumcheck;
@@ -80,6 +82,8 @@ int measure_layout(const bench::Flags& flags) {
   std::vector<folding::SignedWalletEvaluationInputs> openings;
   std::vector<folding::SignedWalletHLeafClaims> h_leaves(leaf_count ? lanes : 0);
   folding::SignedWalletBatchDisclosure disclosure;
+  folding::SignedWalletPublicOpenings trees;
+  size_t tree_bytes = 0;
   if (public_prefix) {
     if (wallet.compiled().num_domains() != 2 || wallet.compiled().digest().size() != 32) return 1;
     for (size_t d = 0; d < 2; ++d)
@@ -197,6 +201,12 @@ int measure_layout(const bench::Flags& flags) {
       statements.push_back(fixture.statement);
       auto& st = public_inputs.emplace_back(fixture.statement.pk.begin(), fixture.statement.pk.end());
       st.insert(st.end(), fixture.statement.id.begin(), fixture.statement.id.end());
+      if (public_trees) {
+        auto pair = folding::SignedWalletPublicOpenings::read(*parsed, packet);
+        if (!pair) return 1;
+        for (const auto& d : *pair) tree_bytes += d.tail.size() + (public_prefix ? 0 : 32);
+        trees.lanes.push_back(std::move(*pair));
+      }
       if (public_prefix) {
         auto& lane = disclosure.lanes.emplace_back();
         for (size_t d = 0; d < 2; ++d) {
@@ -229,7 +239,7 @@ int measure_layout(const bench::Flags& flags) {
   auto make_part = [&] {
     return folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths, terminal,
         paths, {response_check, flags.on("columns") || decode, decode}, openings,
-        public_prefix ? &disclosure : nullptr, h_leaves);
+        public_prefix ? &disclosure : nullptr, h_leaves, public_trees ? &trees : nullptr);
   };
   auto part = make_part();
   if (!part) return 1;
@@ -267,17 +277,34 @@ int measure_layout(const bench::Flags& flags) {
   if (leaf_count && flags.on("check-binding")) {
     const auto layout = folding::SignedWalletLayout::from_packet(packets[0]);
     if (!layout) return 1;
-    const size_t nonce = folding::SignedWalletResponses::response_offset(*layout, true, 0) +
-                         653*16 + 64*h_leaves[0].front().ordinal;
+    const size_t nonce = folding::SignedWalletResponses::nonce_offset(*layout, true) + 64*h_leaves[0].front().ordinal;
     packets[0][nonce] ^= 1;
     if (part->assignment(packets)) return 1;
     packets[0][nonce] ^= 1;
     auto& digest = h_leaves.front().front().digest;
     digest.data[0] ^= 1;
     const auto other = make_part();
-    if (!other || other->block.outer_pin == part->block.outer_pin || other->assignment(packets) ||
-        folding::verify_quadratic_aggregate(other->block, other->program, *proof, &*roots)) return 1;
+    if (other && (public_trees || other->block.outer_pin == part->block.outer_pin ||
+        other->assignment(packets) || folding::verify_quadratic_aggregate(other->block, other->program, *proof, &*roots))) return 1;
+    if (!other && !public_trees) return 1;
     digest.data[0] ^= 1;
+  }
+  if (public_trees && flags.on("check-binding")) {
+    for (size_t d = 0; d < 2; ++d) {
+      auto& t = trees.lanes.front()[d];
+      auto& c = *openings.front()[d].columns;
+      const size_t first_run = 64*(d ? 34 : 49);
+      for (uint8_t* byte : {&t.root.data[0], &t.tail[first_run], &t.tail.back()}) {
+        *byte ^= 1;
+        if (make_part()) return 1;
+        *byte ^= 1;
+      }
+      if (!c.fstar.empty()) {
+        c.fstar[0] ^= 1;
+        if (make_part()) return 1;
+        c.fstar[0] ^= 1;
+      }
+    }
   }
   if (batch_seeds && flags.on("check-binding")) {
     auto& changed = *openings.front()[0].columns->sampler;
@@ -314,6 +341,9 @@ int measure_layout(const bench::Flags& flags) {
   if (leaf_count)
     std::printf("ISSUED_H_LEAVES count=%zu sha_blocks=%zu private_field_bytes=%zu digest_bytes=%zu\n",
                 leaf_count*lanes, 16*leaf_count*lanes, 32*leaf_count*lanes, 32*leaf_count*lanes);
+  if (public_trees)
+    std::printf("ISSUED_PUBLIC_TREES authenticated_leaves=%zu roots=%zu extra_public_bytes=%zu\n",
+                83*lanes, 2*lanes, tree_bytes);
   std::printf("ISSUED_LAYOUT_PROOF lanes=%zu terminal_cells=%zu wallets_bytes=%zu length_bytes=%zu "
               "control_bytes=%zu framed_bytes=%llu path_edges=%zu binary_equations=%zu proof_bytes=%zu "
               "prepare_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f accepted=1\n",
@@ -541,6 +571,12 @@ int main(int argc, char **argv) {
        f.flag("lanes", "1", "number of independently issued wallets")
            .flag("reps", "3", "repetitions of the public hash computations");
      }, gordiehowe::examples::signed_payment_bench::measure_public_padding},
+    {"openings", "authenticate both complete public Merkle openings from each signed wallet",
+     [](bench::Flags& f) {
+       bench::add_common_flags(f);
+       f.flag("lanes", "1", "number of independently issued wallets")
+           .flag("reps", "3", "repetitions of public opening verification");
+     }, gordiehowe::examples::signed_payment_bench::measure_public_openings},
     {"layout", "check public run headers against signed wallets and prove their committed packet layout",
      [](bench::Flags& f) {
        bench::add_common_flags(f);
@@ -556,6 +592,7 @@ int main(int argc, char **argv) {
            .toggle("batch-seeds", "regenerate both batches from two public transcript digests and the committed seed")
            .flag("batch-prefix", "keys", "supply the batch keys, disclose roots for A, or disclose the A response for both")
            .flag("h-leaves", "0", "hash this many complete binary-field wallet leaves, with private reconstructed entries")
+           .toggle("public-trees", "reconstruct and authenticate both complete multiproofs from disclosed wallet tails")
            .toggle("check-binding", "test rejection of a changed batch key and inconsistent wallet seeds")
            .toggle("prove", "prove the framing and length controls on the complete two-field packet tape");
      }, gordiehowe::examples::signed_payment_bench::measure_layout}});

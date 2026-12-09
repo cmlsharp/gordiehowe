@@ -12,6 +12,7 @@
 #include "gordiehowe/folding/signed_wallet_h_leaf.h"
 #include "gordiehowe/folding/signed_wallet_layout.h"
 #include "gordiehowe/folding/signed_wallet_opened_columns.h"
+#include "gordiehowe/folding/signed_wallet_public_openings.h"
 #include "gordiehowe/folding/signed_wallet_responses.h"
 #include "gordiehowe/folding/signed_wallet_sumcheck.h"
 
@@ -42,7 +43,8 @@ class SignedWalletControlBlock {
       size_t terminal_cells, std::span<const SignedWalletPath> paths = {},
       SignedWalletFieldChecks fields = {}, std::span<const SignedWalletEvaluationInputs> opening = {},
       const SignedWalletBatchDisclosure* batch_prefix = nullptr,
-      std::span<const SignedWalletHLeafClaims> leaves = {}) {
+      std::span<const SignedWalletHLeafClaims> leaves = {},
+      const SignedWalletPublicOpenings* public_trees = nullptr) {
     if (statements.empty() || statements.size() != headers.size() ||
         statements.size() != lengths.size() || terminal_cells < 16) return std::nullopt;
     if (!opening.empty()) {
@@ -141,6 +143,8 @@ class SignedWalletControlBlock {
         (!solve || !out.leaves_.bind(out.program.binary, out.layouts_, packet_starts,
                                      out.columns_, out.binary_solve_, leaves, next_cell)))
       return std::nullopt;
+    if (public_trees && (!solve || !public_trees->bind(out.program.binary, out.layouts_,
+                                                      packet_starts, opening, leaves))) return std::nullopt;
     if (fields.responses || fields.columns || fields.fixed_fields)
       out.program.odd.schedule = merkle_switch_schedule(next_odd, terminal_cells);
     if (!paths.empty() || fields.responses || fields.columns)

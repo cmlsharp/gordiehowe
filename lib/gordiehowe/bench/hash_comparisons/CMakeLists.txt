@@ -51,6 +51,8 @@ add_test(NAME GordieHoweIssuedBlock.PacketBatchPrefix
          COMMAND aggregation_issued_bench layout --profile v2 --lanes 1 --seed 41 --prove --batch-prefix response --check-binding)
 add_test(NAME GordieHoweIssuedBlock.BinaryLeaf
          COMMAND aggregation_issued_bench layout --profile v2 --lanes 1 --seed 41 --prove --h-leaves 1 --path-depth 2 --check-binding)
+add_test(NAME GordieHoweIssuedBlock.AuthenticatedOpenings
+         COMMAND aggregation_issued_bench layout --profile v2 --lanes 1 --seed 41 --prove --public-trees --check-binding)
 add_test(NAME GordieHoweIssuedBlock.PublicPadding
          COMMAND aggregation_issued_bench padding --profile v2 --lanes 1 --seed 41 --reps 1)
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
@@ -61,6 +63,7 @@ set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.PacketFields
                      GordieHoweIssuedBlock.PacketBatchPrefix
                      GordieHoweIssuedBlock.BinaryLeaf
+                     GordieHoweIssuedBlock.AuthenticatedOpenings
                      GordieHoweIssuedBlock.PublicPadding
                      GordieHoweIssuedBlock.CommittedInterpolation PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")

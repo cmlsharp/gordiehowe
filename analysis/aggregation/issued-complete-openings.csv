@@ -1,0 +1,6 @@
+lanes,private_leaves_per_lane,prefix_mode,seed,rep,wallets_bytes,authenticated_leaves,additional_tree_bytes,sumcheck_port_bytes,solve_port_bytes,field_claim_bytes,private_digest_bytes,odd_equations,binary_equations,proof_bytes,prepare_roots_ms,prove_ms,verify_ms,accepted
+1,0,keys,41,1,126828,83,73564,784,1740,2656,0,12616,8849,828992,2136.733,4481.544,973.115,1
+1,0,keys,41,2,126828,83,73564,784,1740,2656,0,12616,8849,828992,2358.961,4691.192,994.785,1
+1,0,keys,41,3,126828,83,73564,784,1740,2656,0,12616,8849,828992,2247.882,4533.647,970.592,1
+1,1,response,41,1,126828,83,73500,784,10204,2624,32,12616,793558,837152,3373.138,6339.564,1497.395,1
+2,0,roots,41,1,252504,166,145848,1568,3544,5312,0,25232,17666,851648,4257.195,8919.841,2042.141,1

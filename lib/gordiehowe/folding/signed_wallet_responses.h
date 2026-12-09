@@ -89,6 +89,10 @@ class SignedWalletResponses {
     return site ? h : h + (binary ? 10912 + 16*(1+2*10) : 8464 + 16*(1+2*9));
   }
 
+  static size_t nonce_offset(const SignedWalletLayout& layout, bool binary) {
+    return response_offset(layout, binary, 0) + 16*(binary ? kBinaryWidth : kOddWidth);
+  }
+
   bool bind(AggregateProgram& program, std::span<const SignedWalletLayout> layouts,
       std::span<const size_t> packet_bits, size_t& next_a, size_t& next_h) {
     return bind_domain(program.odd, Fp64G4{}, layouts, packet_bits, next_a, odd_) &&

@@ -83,8 +83,7 @@ class SignedWalletHLeaves {
         const size_t cells = 128*kRows + s.ends.size();
         const size_t rows = cells + kRows + 256;
         if (next >= SIZE_MAX-cells || p.equations > SIZE_MAX-rows) return false;
-        const size_t nonce = SignedWalletResponses::response_offset(layouts[lane], true, 0) +
-                             653*16 + kNonce*claim.ordinal;
+        const size_t nonce = SignedWalletResponses::nonce_offset(layouts[lane], true) + kNonce*claim.ordinal;
         if (nonce + kNonce > layouts[lane].sections()[1].end) return false;
         Leaf leaf{lane, nonce, next, {}, claim.digest};
         const auto& pair = solved.slots(lane, claim.ordinal);
