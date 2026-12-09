@@ -24,7 +24,9 @@ Reed--Solomon opening protocol. We give a concrete lower bound on the field
 size needed by its proximity analysis. The bound rules out the round-error
 budget used to price a 1.96 MiB aggregate of signed V2 wallets. Widening the
 outer fields yields a revised wire estimate of 2.52 MiB for 30.96 MiB of
-input proofs, a factor of 12.29. The measured four-hash-per-wallet prototype
+input proofs, a factor of 12.29. Sharing Merkle siblings within a stage
+lowers the expected size to 1.95 MiB, a factor of 15.87. Proving time for
+this compact construction remains open. The measured four-hash-per-wallet prototype
 expands the input by 0.50\%. We give separate results for fresh-witness
 folding, issued-proof aggregation and classical and quantum random-oracle
 parameters.
@@ -154,6 +156,13 @@ gave 33,184 bytes at 444.09 ms. A single permutation became larger.
 These measurements use an experimental quartic masking terminal whose
 formal verification is separate from the quadratic construction above.
 
+Folding a single small GH proof faces a different cost. The classical
+V2 hash-only proof is 58,724 bytes. Even using its original 16-byte field,
+opening 178 columns of 16 elements costs 45,568 bytes at the first stage.
+At the wider 32-byte field used below this becomes 91,136 bytes, before
+authentication. The savings in a block come from sharing these queries
+across many wallets.
+
 \section{Aggregating issued proofs}
 In each wallet verifier, identify a public map
 $A_s:\F^{d_s}\to\F^{m_s}$ by its field, basis, domain and call site.
@@ -180,7 +189,11 @@ same $k$ nodes. A wallet selects its columns after writing E to its own
 transcript. The outer verifier must also enforce V2's canonical column
 runs, reconstruct its two solved rows, and check each branch and the
 final seal. Linear projection saves work only at the designated map
-calls. It leaves these obligations in the outer circuit.
+calls. It leaves these obligations in the outer circuit. A wallet call
+with matrix $A$ over the inner field uses the entrywise image of $A$ in
+the outer field. Interpolation commutes with this embedding. Readback
+accepts only outputs in the image of the wallet field. Induction through
+the calls shows that a literal run gives the original wallet decisions.
 
 The byte representation matters even when the two maps are identical.
 The native V2 evaluation verifier writes sigma as a one-element array and
@@ -289,12 +302,18 @@ Four Merkle edges per wallet, measured &32,582,538&0.995\\
 
 The wider-field rows keep the wallets unchanged. They charge 32 bytes
 per outer field element in both field streams and retain the original
-out-of-domain allowance. A binary quadratic extension of the inner binary
-field and a degree-four Goldilocks extension provide compatible arithmetic
-shapes. For a field of cardinality $Q$ the sum of the $15n/Q$ fold charges
+out-of-domain allowance. On the binary side we use GH's polynomial basis
+for $\F_{2^{256}}$ and fix a root of the wallet's
+$X^{128}+X^7+X^2+X+1$ inside it. On the other side the Goldilocks
+quadratic generator $u$, with $u^2=7$, maps to $v^2$ in
+$\F_p[v]/(v^4-7)$. Both maps are injective and preserve field operations.
+For a field of cardinality $Q$ the sum of the $15n/Q$ fold charges
 over both streams is $42{,}949{,}672{,}320/Q$. With $Q=2^{256}$ this is
-less than $2^{-220}$. The first domain needs $2^{31}$ distinct points;
-the existing binary subfield encoder supports $2^{16}$. Wider-domain
+less than $2^{-220}$. We take the first $2^{31}$ binary polynomial-basis
+bit patterns for the largest evaluation grid. These points are distinct
+and form an additive subspace. The odd grids use power-of-two subgroups
+of GH's fixed Goldilocks root of order $2^{32}$.
+The existing binary subfield encoder supports $2^{16}$. Wider-domain
 encoding, the wallet-to-circuit correspondence and concrete outer
 Fiat--Shamir extraction remain implementation and proof obligations.
 
@@ -312,7 +331,13 @@ the Berlekamp--Welch decoder on the first committed table. In the other
 direction, the honest prover encodes the input and constructs an accepting
 chain for every legal sequence of challenges. An additional reduction
 translates a certified GH circuit's GKR terminal affine equations into
-claims on this same decoded table. Its product-pad equations must also hold.
+claims on this same decoded table. For a GKR layer with a pad constraint
+$xy=z$, the non-private outer prover discloses $a,b$ before the first
+batch challenge. The verifier appends the three coordinate claims
+$x=a$, $y=b$, $z=ab$. They all open on that table. This costs two field
+elements per layer and removes a separate assumption about pad products.
+These messages must fit in the modeled front-end allowance along with
+the other GKR traffic.
 Instantiating it on a complete issued-wallet verifier requires a circuit
 for its byte parser, transcript and nonlinear checks.
 
@@ -342,6 +367,18 @@ bytes so an outer binary field can contain the 256-bit inner field. These
 rows use 352 distinct queries per stage, 48-byte digests and a 128 KiB
 front-end allowance. They price a candidate for a QROM analysis. A
 quantum knowledge error does not follow from this table.
+
+The inner hash also matters for the statement of either theorem. An outer
+circuit can compute the concrete SHA-256 and cSHAKE functions that a wallet
+uses. For that relation, extraction returns bytes accepted by those fixed
+algorithms. Replacing the inner hashes by black-box random oracles changes
+the relation: an arithmetic circuit would need a way to authenticate each
+claimed oracle answer. A security argument that idealizes both layers must
+specify how that authentication works and which oracle domains they share.
+Our executable classical wallet hash specification uses the native Merkle
+role bytes, SHA-256 transcript keys and the cSHAKE256 customization
+\texttt{Longfellow-FS-XOF-v1}. The native seeded transcript vectors check
+the key and its challenge stream.
 
 \begin{table}[ht]
 \centering
@@ -374,9 +411,16 @@ The Lean modules are in the proof system's \texttt{Folding} directory.
 The fixed-trace theorem is in \texttt{VerifierReplay}. The lower bound is
 in \texttt{SwitchRadius}. For the interactive chain, the honest prover and
 decoder are in \texttt{SwitchHonest} and \texttt{SwitchChain}. The bridge to
-a layered-circuit certificate is in \texttt{GKRClaims}. The byte parser
-and bounded sampler for the two V2 response maps are in
-\texttt{V2ResponseReplay} and \texttt{V2ResponseSampler}.
+a layered-circuit certificate, including its pad openings, is in
+\texttt{UnmaskedGKR}. The field embeddings
+and evaluation grids are in \texttt{SwitchFields}. The V2 opening verifier
+in \texttt{V2OpeningReplay} derives the two map inputs from the packet,
+reconstructs the two omitted rows, and authenticates them at the sampled
+columns. Its boundary inputs come from the wallet's earlier reduction
+phases. A native 126,828-byte signed proof and its public statement are
+in \texttt{analysis/fixtures}. The strict Lean wire reader accepts that
+packet and rejects malformed runs, range errors, path lengths and surplus
+bytes. The full compact implementation and its ROM theorem remain open.
 
 \begin{thebibliography}{9}
 \bibitem{payments} V.~Kukreti, K.~Gupta, G.~Kaptchuk and I.~Miers.

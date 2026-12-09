@@ -75,6 +75,7 @@ theorem good_weights_card_mul_le (U : Fin R → Fin n → F)
   rw [hsets] at h
   exact h
 
+omit [Fintype F] in
 /-- Outside the exceptional weights, any fixed codeword differs from the fold
 in more than `e` parent columns. -/
 theorem discrepancies_gt (U : Fin R → Fin n → F)
@@ -95,6 +96,7 @@ theorem discrepancies_gt (U : Fin R → Fin n → F)
   rw [hcols]
   exact hle
 
+omit [Fintype F] in
 /-- Conditional query soundness with uniformly sampled distinct columns. -/
 theorem accepting_queries_card_le_of_not_good (U : Fin R → Fin n → F)
     (child : Weights F R → Fin n → F)

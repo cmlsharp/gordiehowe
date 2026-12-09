@@ -42,6 +42,7 @@ def RowsAgree (U : ι → Fin N → F) (P : ι → F[X])
 def fold (U V : ι → Fin N → F) (t : F) : ι → Fin N → F :=
   fun i j => U i j + t * V i j
 
+omit [Fintype F] in
 /-- A scalar exact-agreement certificate lifts to a table with `|ι|` rows.
 Outside at most `Fintype.card ι * B` challenge values, every candidate polynomial vector
 agreeing on a common set `D` splits into two polynomial vectors that each

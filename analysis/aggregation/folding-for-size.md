@@ -104,16 +104,29 @@ extensions. `V2ResponseCells` assigns one finite cell family to the response
 byte bits and both E/H input and output tables. Its `QuadraticSystem` enforces
 Boolean bits, linear byte packing into active input cells, zero inputs on
 inactive lanes, and both projection residuals at **one shared lane point**.
-The proved readout lemmas recover exactly those equations. `GKRClaims` converts
+The proved readout lemmas recover exactly those equations. An explicit honest
+assignment satisfies all its equations; more generally, any ordered proof
+table whose H and Z arrays pass the strict parser has one assignment with both
+sites and the original byte-bit cells tied together. `GKRClaims` converts
 the resulting GKR terminal affine rows to 16-row switch claims and, with the
 separately checked product-pad equations, derives the actual source GKR output
 claim. Its chain theorem reaches the non-linear relation of any checked GH
 layered circuit outside the explicitly identified GKR challenge flips.
 
-The remaining front-end bridge has specific inputs. A native-field packing
-instance must prove that the selected public bit-basis reconstructs each field
-element from `FieldBytes.toBytes`; `V2ResponseCells.FieldPack.decode` states
-exactly that law. The `ParsedBitAgreement` copy relation must be implemented by
+The native field-packing instances are now proved. `V2ResponseCells.gf128FieldPack`
+derives every GF(2^128) canonical byte bit from the native `ofCoords` codec and
+reconstructs the polynomial-basis element. `V2ResponseGold2.fieldPack` derives
+the two canonical Goldilocks² 64-bit coordinates from its actual 16-byte codec
+and reconstructs each coordinate separately. The signed ROM payment's
+cross-field source is also explicit: `V2PaymentCrossing.bitsAgree_iff_shared`
+specializes the GH MAC `BitsAgree` conclusion to its emulated ML-DSA source,
+GF(2^128) H domain, Goldilocks² A domain, and ROM chunking. Its one Boolean
+tape supplies both fields' actual `w1` and challenge crossing cells; the
+`flattened_copy` theorem gives the bitwise source copy. The MAC lowering and
+its soundness must supply `BitsAgree` for the compiled wallet program.
+
+The remaining front-end bridge has specific inputs. The `ParsedBitAgreement`
+copy relation must be implemented by
 gates reading the **same issued proof bytes** as the strict V2 parser, including
 the full proof prefix, suffix, and variable-length column/path section. The
 V2 index sampler must be tied to the bounded Fiat–Shamir stream and its
