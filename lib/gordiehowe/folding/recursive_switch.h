@@ -1,0 +1,282 @@
+// Copyright 2026 Chad Sharp and Paul Grubbs
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_RECURSIVE_SWITCH_H_
+#define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_RECURSIVE_SWITCH_H_
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <memory>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "gordiehowe/folding/aggregation_transcript.h"
+#include "gordiehowe/folding/switch_domain.h"
+
+namespace proofs::gordiehowe::folding {
+
+// A branch starts from an authenticated 16-row table. Each stage produces
+// one child claim for the sumcheck and one for every queried parent column.
+inline constexpr size_t kSwitchRows = 16;
+inline constexpr size_t kSwitchQueries = 178;
+
+using SwitchSchedule = std::vector<SwitchDomainSize>;
+
+template <class F>
+bool valid_schedule(const SwitchSchedule& schedule) {
+  if (schedule.size() < 2) return false;
+  for (size_t j = 0; j < schedule.size(); ++j) {
+    if (!schedule[j].template valid<F>()) return false;
+    if (j && schedule[j].k != (schedule[j-1].k + 15) / 16) return false;
+  }
+  return true;
+}
+
+template <class F>
+struct SwitchClaim {
+  std::vector<typename F::Elt> weights;
+  typename F::Elt target;
+};
+
+template <class F>
+class SwitchCommitment {
+ public:
+  using E = F::Elt;
+  SwitchCommitment(const F& f, SwitchDomainSize size, std::span<const E> message,
+                   const SwitchDomain<F>& domain)
+      : columns_(domain.encode(message)), tree_(size.n) {
+    for (size_t i = 0; i < size.n; ++i) tree_.set_leaf(i, leaf(f, column(i)));
+    root_ = tree_.build_tree();
+  }
+
+  static AggregateDigest leaf(const F& f, std::span<const E> col) {
+    std::array<uint8_t, 1 + kSwitchRows * F::kBytes> payload;
+    payload[0] = kMerkleLeafTag;
+    for (size_t i = 0; i < kSwitchRows; ++i)
+      f.to_bytes_field(payload.data() + 1 + i * F::kBytes, col[i]);
+    SHA256 hash;
+    hash.Update(payload.data(), payload.size());
+    AggregateDigest out;
+    hash.DigestData(out.data);
+    return out;
+  }
+
+  std::span<const E> column(size_t pos) const {
+    return std::span<const E>(columns_).subspan(kSwitchRows * pos, kSwitchRows);
+  }
+  const AggregateDigest& root() const { return root_; }
+  const AggregateDigest& node(size_t i) const { return tree_.layers_[i]; }
+
+ private:
+  std::vector<E> columns_;
+  BasicMerkleTree<SHA256> tree_;
+  AggregateDigest root_;
+};
+
+template <class F>
+typename F::Elt switch_line(const F& f, typename F::Elt lo, typename F::Elt hi,
+                            typename F::Elt r) {
+  return f.addf(lo, f.mulf(r, f.subf(hi, lo)));
+}
+
+template <class F>
+typename F::Elt switch_mle(const F& f, std::span<const typename F::Elt> col,
+                           const std::array<typename F::Elt, 4>& point) {
+  std::array<typename F::Elt, kSwitchRows> work;
+  std::copy_n(col.begin(), kSwitchRows, work.begin());
+  size_t width = kSwitchRows;
+  for (const auto& r : point) {
+    width /= 2;
+    for (size_t j = 0; j < width; ++j)
+      work[j] = switch_line(f, work[j], work[j + width], r);
+  }
+  return work[0];
+}
+
+// Read each missing sibling once. Parents are visited in descending heap
+// index, the same wire order as BasicMerkleTree::generate_compressed_proof.
+// Verification holds at most two sparse layers regardless of domain size.
+template <class F>
+bool switch_open(const F& f, AggregateIO& io, size_t n,
+                 const AggregateDigest& root, const SwitchCommitment<F>* commitment,
+                 const std::vector<size_t>& positions,
+                 const std::array<typename F::Elt, 4>& point,
+                 std::vector<typename F::Elt>& targets) {
+  using E = F::Elt;
+  using Node = std::pair<size_t, AggregateDigest>;
+  std::vector<Node> layer;
+  for (size_t pos : positions) {
+    std::array<E, kSwitchRows> column{};
+    if (commitment) std::copy_n(commitment->column(pos).begin(), kSwitchRows, column.begin());
+    for (auto& v : column)
+      if (!io.scalar_bytes(f, v, false)) return false;
+    targets.push_back(switch_mle(f, column, point));
+    layer.emplace_back(n + pos, SwitchCommitment<F>::leaf(f, column));
+  }
+  while (layer.front().first != 1) {
+    std::vector<Node> parents;
+    for (size_t i = layer.size(); i > 0;) {
+      const auto [node, digest] = layer[--i];
+      AggregateDigest left{}, right{};
+      if ((node & 1) && i && layer[i-1].first == node-1) {
+        right = digest;
+        left = layer[--i].second;
+      } else {
+        AggregateDigest missing{};
+        if (commitment) missing = commitment->node(node ^ 1);
+        if (!io.raw(missing.data)) return false;
+        left = (node & 1) ? missing : digest;
+        right = (node & 1) ? digest : missing;
+      }
+      parents.emplace_back(node / 2, AggregateDigest::hash2(left, right));
+    }
+    std::reverse(parents.begin(), parents.end());
+    layer.swap(parents);
+  }
+  return layer.size() == 1 && layer.front().second == root;
+}
+
+template <class F>
+SwitchClaim<F> switch_batch(const F& f, const std::vector<SwitchClaim<F>>& claims,
+                            const std::vector<typename F::Elt>& u, size_t cells) {
+  SwitchClaim<F> out{std::vector<typename F::Elt>(cells, f.zero()), f.zero()};
+  for (size_t a = 0; a < claims.size(); ++a) {
+    f.add(out.target, f.mulf(u[a], claims[a].target));
+    for (size_t j = 0; j < cells; ++j)
+      f.add(out.weights[j], f.mulf(u[a], claims[a].weights[j]));
+  }
+  return out;
+}
+
+// The first root is already present in the joint commitment write. An
+// intermediate child root or the complete final child precedes every draw
+// of parent columns. The child places cell i at (i / 16, i % 16).
+template <class F, class InitialBatch>
+bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& schedule,
+                           AggregateDigest root, size_t initial_count, InitialBatch initial,
+                           std::vector<typename F::Elt> message,
+                           std::unique_ptr<SwitchCommitment<F>> commitment) {
+  using E = typename F::Elt;
+  if (!valid_schedule<F>(schedule) || io.proving() != bool(commitment)) return false;
+  if (io.proving() && (message.size() != 16 * schedule[0].k ||
+                      !(commitment->root() == root))) return false;
+  auto coefficients = [&](size_t count) {
+    return io.transcript.draw([&](AggregatePoint& stream) {
+      std::vector<E> out(count);
+      stream.elt(out.data(), out.size(), f);
+      return out;
+    });
+  };
+  auto u = coefficients(initial_count);
+  if (!io.valid()) return false;
+  auto combined = initial(u);
+  if (combined.weights.size() != 16 * schedule.front().k) return false;
+  for (size_t stage = 0; stage + 1 < schedule.size(); ++stage) {
+    const auto [k, n] = schedule[stage];
+    const size_t child_k = schedule[stage + 1].k;
+    const bool last = stage + 2 == schedule.size();
+    std::array<E, 4> point;
+    size_t width = 16;
+    for (size_t round = 0; round < 4; ++round) {
+      const size_t half = width / 2;
+      std::array<E, 2> pair{f.zero(), f.zero()};
+      if (io.proving()) {
+        for (size_t q = 0; q < k; ++q) {
+          for (size_t j = 0; j < half; ++j) {
+            size_t lo = 16*q+j, hi = lo+half;
+            f.add(pair[0], f.mulf(combined.weights[lo], message[lo]));
+            f.add(pair[1], f.mulf(f.subf(combined.weights[hi], combined.weights[lo]),
+                                  f.subf(message[hi], message[lo])));
+          }
+        }
+      }
+      if (!io.array(f, pair)) return false;
+      const E r = io.transcript.draw([&](AggregatePoint& stream) { return stream.elt(f); });
+      if (!io.valid()) return false;
+      point[round] = r;
+      E linear = f.subf(f.subf(combined.target, f.addf(pair[0], pair[0])), pair[1]);
+      combined.target = f.addf(pair[0], f.mulf(r, f.addf(linear, f.mulf(r, pair[1]))));
+      for (size_t q = 0; q < k; ++q) {
+        for (size_t j = 0; j < half; ++j) {
+          const size_t lo = 16*q+j, hi = lo+half;
+          combined.weights[lo] = switch_line(f, combined.weights[lo], combined.weights[hi], r);
+          if (io.proving()) message[lo] = switch_line(f, message[lo], message[hi], r);
+        }
+      }
+      width = half;
+    }
+    std::vector<E> child(16 * child_k, f.zero());
+    SwitchClaim<F> endpoint{std::vector<E>(child.size(), f.zero()), combined.target};
+    for (size_t q = 0; q < k; ++q) {
+      endpoint.weights[q] = combined.weights[16*q];
+      if (io.proving()) child[q] = message[16*q];
+    }
+    std::unique_ptr<SwitchCommitment<F>> next;
+    AggregateDigest next_root{};
+    if (last) {
+      if (!io.array(f, child)) return false;
+    } else {
+      if (io.proving()) {
+        SwitchDomain<F> child_domain(f, schedule[stage + 1]);
+        next = std::make_unique<SwitchCommitment<F>>(f, schedule[stage + 1], child, child_domain);
+        next_root = next->root();
+      }
+      if (!io.root(next_root)) return false;
+    }
+    auto positions = io.transcript.draw([&](AggregatePoint& stream) {
+      return stream.subset(n, std::min(kSwitchQueries, n));
+    });
+    if (!io.valid()) return false;
+    std::vector<E> targets;
+    if (!switch_open(f, io, n, root, commitment.get(), positions, point, targets)) return false;
+
+    SwitchDomain<F> parent_domain(f, schedule[stage]);
+    if (last) {
+      E dot = f.zero();
+      for (size_t j = 0; j < k; ++j) f.add(dot, f.mulf(endpoint.weights[j], child[j]));
+      if (dot != endpoint.target) return false;
+      for (size_t i = 0; i < positions.size(); ++i) {
+        auto weights = parent_domain.weights(positions[i]);
+        dot = f.zero();
+        for (size_t j = 0; j < k; ++j) f.add(dot, f.mulf(weights[j], child[j]));
+        if (dot != targets[i]) return false;
+      }
+      return true;
+    }
+    // The next batch follows the query draw. Accumulate each interpolation
+    // row immediately so 178 simultaneous copies of the weights are avoided.
+    u = coefficients(1 + positions.size());
+    if (!io.valid()) return false;
+    combined = std::move(endpoint);
+    f.mul(combined.target, u.front());
+    for (auto& w : combined.weights) f.mul(w, u.front());
+    for (size_t i = 0; i < positions.size(); ++i) {
+      auto weights = parent_domain.weights(positions[i]);
+      f.add(combined.target, f.mulf(u[i+1], targets[i]));
+      for (size_t j = 0; j < k; ++j)
+        f.add(combined.weights[j], f.mulf(u[i+1], weights[j]));
+    }
+    commitment = std::move(next);
+    message = std::move(child);
+    root = next_root;
+  }
+  return false;
+}
+
+template <class F>
+bool recursive_switch(const F& f, AggregateIO& io, const SwitchSchedule& schedule,
+                      AggregateDigest root, const std::vector<SwitchClaim<F>>& claims,
+                      std::vector<typename F::Elt> message = {},
+                      std::unique_ptr<SwitchCommitment<F>> commitment = nullptr) {
+  if (!valid_schedule<F>(schedule)) return false;
+  const size_t cells = 16 * schedule.front().k;
+  for (const auto& c : claims)
+    if (c.weights.size() != cells) return false;
+  return recursive_switch_with(f, io, schedule, root, claims.size(),
+      [&](const auto& u) { return switch_batch(f, claims, u, cells); },
+      std::move(message), std::move(commitment));
+}
+
+}  // namespace proofs::gordiehowe::folding
+#endif

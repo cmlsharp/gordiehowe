@@ -1,0 +1,248 @@
+// Copyright 2026 Chad Sharp and Paul Grubbs
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_QUADRATIC_AGGREGATE_H_
+#define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_QUADRATIC_AGGREGATE_H_
+
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <tuple>
+
+#include "gordiehowe/folding/aggregation_gkr.h"
+
+namespace proofs::gordiehowe::folding {
+
+struct AggregateProgram {
+  size_t stream_budget;
+  AggregateFieldProgram<Fp64G4> odd;
+  AggregateFieldProgram<GF2_256<>> binary;
+
+  // Pin the numeric realization of the public circuits, projection maps,
+  // tape layout, grids, and sampler budget. The verifier supplies the program.
+  AggregateDigest pin() const {
+    SHA256 hash;
+    constexpr std::string_view name = "GH-aggregate-quadratics/1";
+    hash.Update(reinterpret_cast<const uint8_t*>(name.data()), name.size());
+    hash.Update8(stream_budget);
+    hash.Update8(kSwitchQueries);
+    auto field_program = [&]<class F>(const F& f, const AggregateFieldProgram<F>& p) {
+      auto scalar = [&](const typename F::Elt& elt) {
+        std::array<uint8_t, F::kBytes> value;
+        f.to_bytes_field(value.data(), elt);
+        hash.Update(value.data(), value.size());
+      };
+      hash.Update8(p.schedule.size());
+      for (auto s : p.schedule) { hash.Update8(s.k); hash.Update8(s.n); }
+      hash.Update8(p.equations);
+      hash.Update8(p.corners.size());
+      for (const auto& c : p.corners) {
+        hash.Update8(c.equation); hash.Update8(c.left); hash.Update8(c.right);
+        scalar(c.coefficient);
+      }
+      hash.Update8(p.zero_pad);
+      hash.Update8(p.bit_cells.size());
+      for (size_t z : p.bit_cells) hash.Update8(z);
+      hash.Update8(p.maps.size());
+      for (const auto& row : p.maps) {
+        hash.Update8(row.size());
+        for (const auto& form : row) {
+          scalar(form.constant);
+          hash.Update8(form.terms.size());
+          for (const auto& [z, weight] : form.terms) {
+            hash.Update8(z);
+            scalar(weight);
+          }
+        }
+      }
+    };
+    field_program(Fp64G4{}, odd);
+    field_program(GF2_256<>{}, binary);
+    AggregateDigest out;
+    hash.DigestData(out.data);
+    return out;
+  }
+
+  bool valid(const AggregationBlock& public_block) const {
+    if (stream_budget < 32 || public_block.capacity % 32 ||
+        public_block.capacity > std::numeric_limits<uint32_t>::max() / 8 ||
+        public_block.statements.empty() ||
+        public_block.statements.size() > std::numeric_limits<size_t>::max()/2) return false;
+    const size_t lanes = std::bit_ceil(public_block.statements.size());
+    const size_t words = public_block.capacity / 32;
+    return odd.valid(words, lanes, Fp64G4{}) && binary.valid(words, lanes, GF2_256<>{}) &&
+           public_block.outer_pin == pin();
+  }
+};
+
+struct AggregateAssignment {
+  std::vector<Fp64G4::Elt> odd;
+  std::vector<GF2_256<>::Elt> binary;
+};
+
+using AggregateCounts = std::array<uint32_t, 256>;
+
+// Enumerate r^j*x^i in the binary field's polynomial basis.
+template <class Visitor>
+void aggregate_bit_weights(const GF2_256<>& f, GF2_256<>::Elt r, size_t words,
+                           Visitor visit) {
+  auto power = f.one();
+  const auto x = f.of_scalar_field(2);
+  for (size_t j = 0; j < words; ++j) {
+    auto weight = power;
+    for (size_t i = 0; i < 256; ++i) {
+      visit(256*j+i, weight);
+      f.mul(weight, x);
+    }
+    f.mul(power, r);
+  }
+}
+
+inline bool aggregate_counts(AggregateIO& io, const AggregateProgram& program,
+                             const AggregateAssignment* witness, GF2_256<>::Elt r,
+                             AggregateCounts& counts) {
+  const size_t bits = program.odd.bit_cells.size();
+  const Fp64G4 odd;
+  const GF2_256<> binary;
+  if (witness) {
+    aggregate_bit_weights(binary, r, bits/256, [&](size_t z, auto weight) {
+      if (witness->odd[program.odd.bit_cells[z]] != odd.one()) return;
+      const auto limbs = weight.unpack().u64();
+      for (size_t i = 0; i < limbs.size(); ++i)
+        for (uint64_t v = limbs[i]; v; v &= v-1) ++counts[64*i+std::countr_zero(v)];
+    });
+  }
+  std::array<uint8_t, 1024> bytes{};
+  for (size_t t = 0; t < counts.size(); ++t)
+    for (size_t j = 0; j < 4; ++j) bytes[4*t+j] = uint8_t(counts[t] >> (8*j));
+  if (!io.string(bytes)) return false;
+  for (size_t t = 0; t < counts.size(); ++t) {
+    counts[t] = 0;
+    for (size_t j = 0; j < 4; ++j) counts[t] |= uint32_t(bytes[4*t+j]) << (8*j);
+    if (counts[t] > bits) return false;
+  }
+  return true;
+}
+
+inline void add_reconciliation(const Fp64G4& f, const std::vector<size_t>& loc,
+                               GF2_256<>::Elt r, const AggregateCounts& counts,
+                               std::span<const Fp64G4::Elt> u, SwitchClaim<Fp64G4>& out) {
+  // Eight at a time avoids adding individual coordinates of every 256-bit
+  // binary coefficient in the odd field.
+  std::array<std::array<Fp64G4::Elt, 256>, 32> lookup;
+  for (size_t j = 0; j < 32; ++j) {
+    lookup[j][0] = f.zero();
+    for (unsigned v = 1; v < 256; ++v)
+      lookup[j][v] = f.addf(lookup[j][v & (v-1)], u[8*j+std::countr_zero(v)]);
+  }
+  const GF2_256<> binary;
+  aggregate_bit_weights(binary, r, loc.size()/256, [&](size_t z, auto weight) {
+    std::array<uint8_t, 32> bytes;
+    binary.to_bytes_field(bytes.data(), weight);
+    for (size_t j = 0; j < 32; ++j) f.add(out.weights[loc[z]], lookup[j][bytes[j]]);
+  });
+  for (size_t t = 0; t < 256; ++t) f.add(out.target, f.mulf(u[t], f.of_scalar(counts[t])));
+}
+
+inline void add_reconciliation(const GF2_256<>& f, const std::vector<size_t>& loc,
+                               GF2_256<>::Elt r, const AggregateCounts& counts,
+                               std::span<const GF2_256<>::Elt> u, SwitchClaim<GF2_256<>>& out) {
+  aggregate_bit_weights(f, r, loc.size()/256, [&](size_t z, auto weight) {
+    f.add(out.weights[loc[z]], f.mulf(u[0], weight));
+  });
+  std::array<uint8_t, 32> bytes{};
+  for (size_t t = 0; t < 256; ++t) bytes[t/8] |= (counts[t] & 1) << (t%8);
+  f.add(out.target, f.mulf(u[0], *f.of_bytes_field(bytes.data())));
+}
+
+template <class F>
+bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>& p,
+                     AggregateDigest root, GF2_256<>::Elt r, const AggregateCounts& counts,
+                     std::span<const typename F::Elt> point,
+                     std::vector<typename F::Elt> message,
+                     std::unique_ptr<SwitchCommitment<F>> commitment) {
+  using E = typename F::Elt;
+  auto gkr = aggregate_gkr(f, io, p, message);
+  if (!gkr) return false;
+  const size_t extra = F::kCharacteristicTwo ? 1 : 256;
+  auto initial = [&](const std::vector<E>& u) {
+    SwitchClaim<F> out{std::vector<E>(p.cells(), f.zero()), f.zero()};
+    size_t a = 0;
+    for (const auto& row : *gkr) {
+      f.add(out.target, f.mulf(u[a], row.target));
+      for (size_t i = 0; i < p.cells(); ++i) f.add(out.weights[i], f.mulf(u[a], row.weights[i]));
+      ++a;
+    }
+    const auto lanes = aggregate_eq(f, point);
+    for (const auto& row : p.maps) {
+      for (size_t l = 0; l < lanes.size(); ++l) {
+        const auto scale = f.mulf(u[a], lanes[l]);
+        f.sub(out.target, f.mulf(scale, row[l].constant));
+        for (const auto& [z, w] : row[l].terms) f.add(out.weights[z], f.mulf(scale, w));
+      }
+      ++a;
+    }
+    add_reconciliation(f, p.bit_cells, r, counts, std::span(u).subspan(a), out);
+    return out;
+  };
+  return recursive_switch_with(f, io, p.schedule, root, 5 + p.maps.size() + extra, initial,
+                               std::move(message), std::move(commitment));
+}
+
+inline bool run_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& p,
+                                    AggregateIO& io, AggregateAssignment* witness) {
+  Fp64G4 a;
+  GF2_256<> h;
+  std::unique_ptr<SwitchCommitment<Fp64G4>> ca;
+  std::unique_ptr<SwitchCommitment<GF2_256<>>> ch;
+  AggregateDigest ar{}, hr{};
+  if (witness) {
+    if (witness->odd.size() != p.odd.cells() || witness->binary.size() != p.binary.cells())
+      return false;
+    SwitchDomain<Fp64G4> ad(a, p.odd.schedule.front());
+    SwitchDomain<GF2_256<>> hd(h, p.binary.schedule.front());
+    ca = std::make_unique<SwitchCommitment<Fp64G4>>(a,p.odd.schedule.front(),witness->odd,ad);
+    ch = std::make_unique<SwitchCommitment<GF2_256<>>>(h,p.binary.schedule.front(),witness->binary,hd);
+    ar = ca->root();
+    hr = ch->root();
+  }
+  if (!io.root(ar) || !io.root(hr)) return false;
+  const size_t b = std::bit_width(block.statements.size()-1);
+  auto [r, ac, hc] = io.transcript.draw([&](AggregatePoint& point) {
+    auto fingerprint = point.elt(h);
+    auto odd = aggregate_vector(a, point, b);
+    auto binary = aggregate_vector(h, point, b);
+    return std::make_tuple(fingerprint, std::move(odd), std::move(binary));
+  });
+  AggregateCounts counts{};
+  if (!io.valid() || !aggregate_counts(io, p, witness, r, counts)) return false;
+  AggregateAssignment empty;
+  auto& v = witness ? *witness : empty;
+  return aggregate_field(a, io, p.odd, ar, r, counts, ac, std::move(v.odd), std::move(ca)) &&
+         aggregate_field(h, io, p.binary, hr, r, counts, hc, std::move(v.binary), std::move(ch)) &&
+         io.finished();
+}
+
+inline std::optional<ByteVector> prove_quadratic_aggregate(const AggregationBlock& block,
+                                    const AggregateProgram& program, AggregateAssignment witness) {
+  auto label = block.label();
+  if (!label || !program.valid(block)) return std::nullopt;
+  ByteVector wire;
+  AggregateTranscript transcript(*label, program.stream_budget);
+  AggregateIO io(wire, transcript);
+  if (!run_quadratic_aggregate(block, program, io, &witness)) return std::nullopt;
+  return wire;
+}
+
+inline bool verify_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& program,
+                                       std::span<const uint8_t> wire) {
+  auto label = block.label();
+  if (!label || !program.valid(block)) return false;
+  AggregateTranscript transcript(*label, program.stream_budget);
+  AggregateIO io(wire, transcript);
+  return run_quadratic_aggregate(block, program, io, nullptr);
+}
+
+}  // namespace proofs::gordiehowe::folding
+#endif

@@ -1,0 +1,121 @@
+// Copyright 2026 Chad Sharp and Paul Grubbs
+// SPDX-License-Identifier: Apache-2.0
+
+#include "gordiehowe/folding/recursive_switch.h"
+#include "gtest/gtest.h"
+
+namespace proofs::gordiehowe::folding {
+namespace {
+
+template <class F>
+void polynomial_grid(const F& f) {
+  for (size_t k : {1, 2, 3, 4, 7, 10, 16, 19}) {
+    const SwitchDomainSize size{k, 32};
+    SwitchDomain<F> grid(f, size);
+    auto value = [&](size_t q, size_t row) {
+      auto z = grid.point(q), acc = f.zero();
+      for (size_t i = k; i-- > 0;)
+        acc = f.addf(f.mulf(z, acc), f.of_scalar_field((row+1)*(i+1)));
+      return acc;
+    };
+    std::vector<typename F::Elt> message(16*k);
+    for (size_t i = 0; i < message.size(); ++i) message[i] = value(i/16, i%16);
+    auto wire = grid.encode(message);
+    for (size_t q = 0; q < size.n; ++q) {
+      auto weights = grid.weights(q);
+      for (size_t j = 0; j < 16; ++j) {
+        auto sum = f.zero();
+        for (size_t i = 0; i < k; ++i) f.add(sum, f.mulf(weights[i], message[16*i+j]));
+        ASSERT_TRUE(value(q,j) == wire[16*q+j]) << "encoding at " << k << "," << q;
+        ASSERT_TRUE(value(q,j) == sum) << "basis at " << k << "," << q;
+      }
+    }
+  }
+}
+
+TEST(RecursiveSwitch, OddGridMatchesDensePolynomial) { polynomial_grid(Fp64G4{}); }
+TEST(RecursiveSwitch, BinaryGridMatchesDensePolynomial) { polynomial_grid(GF2_256<>{}); }
+
+template <class F>
+void recursive_case(const F& f) {
+  using E = typename F::Elt;
+  SwitchSchedule schedule{{31, 512}, {2, 32}, {1, 16}};
+  SwitchDomain<F> source(f, schedule.front());
+  std::vector<E> message(16 * schedule[0].k);
+  SwitchClaim<F> claim{{}, f.zero()};
+  for (size_t i = 0; i < message.size(); ++i) {
+    message[i] = f.of_scalar_field(7*i + 21);
+    claim.weights.push_back(f.of_scalar_field(5*i + 2));
+    f.add(claim.target, f.mulf(claim.weights.back(), message[i]));
+  }
+  auto table = std::make_unique<SwitchCommitment<F>>(f, schedule[0], message, source);
+  auto root = table->root();
+  ByteVector label{0, 7, 6, 5}, wire;
+  AggregateTranscript tr(label, 16384);
+  tr.root(root);
+  AggregateIO out(wire, tr);
+  ASSERT_TRUE(recursive_switch(f, out, schedule, root, {claim}, message, std::move(table)));
+  ASSERT_TRUE(out.finished());
+  auto verify = [&](std::span<const uint8_t> data, const auto& c, const auto& digest) {
+    AggregateTranscript transcript(label, 16384);
+    transcript.root(digest);
+    AggregateIO in(data, transcript);
+    return recursive_switch(f, in, schedule, digest, {c}) && in.finished();
+  };
+  ASSERT_TRUE(verify(wire, claim, root));
+  auto bad_claim = claim;
+  f.add(bad_claim.target, f.one());
+  EXPECT_FALSE(verify(wire, bad_claim, root));
+  auto bad_root = root;
+  bad_root.data[1] ^= 1;
+  EXPECT_FALSE(verify(wire, claim, bad_root));
+  for (auto index : {size_t{0}, size_t{256}, size_t{288}, wire.size()/2, wire.size()-1}) {
+    wire[index] ^= 1;
+    EXPECT_FALSE(verify(wire, claim, root)) << index;
+    wire[index] ^= 1;
+  }
+  EXPECT_FALSE(verify(std::span(wire).first(wire.size()-1), claim, root));
+  wire.push_back(0);
+  EXPECT_FALSE(verify(wire, claim, root));
+}
+
+TEST(RecursiveSwitch, OddTwoStageProofAndTampering) { recursive_case(Fp64G4{}); }
+TEST(RecursiveSwitch, BinaryTwoStageProofAndTampering) { recursive_case(GF2_256<>{}); }
+
+TEST(RecursiveSwitch, SparseChoiceMatchesNativeShuffle) {
+  AggregateDigest key{};
+  AggregatePoint sparse(key, 10000), dense(key, 10000);
+  for (const size_t n : {1, 32, 256, 513, 70001}) {
+    const size_t k = std::min(n, kSwitchQueries);
+    auto got = sparse.subset(n, k);
+    std::vector<size_t> expected(k);
+    dense.choose(expected.data(), n, k);
+    std::sort(expected.begin(), expected.end());
+    EXPECT_EQ(got, expected);
+  }
+  EXPECT_FALSE(sparse.failed());
+  EXPECT_FALSE(dense.failed());
+}
+
+TEST(RecursiveSwitch, ExhaustedDrawAndPublicHeader) {
+  AggregationBlock block{2, {}, {}, 32, {{0xaa}, {0xbb}}, {}, {}};
+  const auto original = block.label();
+  ASSERT_TRUE(original);
+  block.lengths = std::vector<uint64_t>{1};
+  EXPECT_FALSE(block.label());
+  block.lengths->push_back(1);
+  EXPECT_NE(block.label(), original);
+  block.lengths.reset();
+  std::swap(block.statements[0], block.statements[1]);
+  EXPECT_NE(block.label(), original);
+  AggregateTranscript tr(*original, 32);
+  tr.draw([](AggregatePoint& p) {
+    std::array<uint8_t, 33> bytes;
+    p.bytes(bytes.data(), bytes.size());
+    return 0;
+  });
+  EXPECT_FALSE(tr.valid());
+}
+
+}  // namespace
+}  // namespace proofs::gordiehowe::folding

@@ -1,0 +1,231 @@
+// Copyright 2026 Chad Sharp and Paul Grubbs
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_SWITCH_DOMAIN_H_
+#define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_SWITCH_DOMAIN_H_
+
+#include <algorithm>
+#include <bit>
+#include <cstddef>
+#include <limits>
+#include <span>
+#include <vector>
+
+#include "algebra/fft.h"
+#include "algebra/fp_goldilocks4.h"
+#include "gf2k/gf2_256.h"
+#include "gf2k/lch14_reed_solomon.h"
+#include "gordiehowe/lib/ring_core.h"
+
+namespace proofs::gordiehowe::folding {
+
+struct SwitchDomainSize {
+  size_t k, n;
+
+  template <class F>
+  bool valid() const {
+    return k > 0 && k <= n && std::has_single_bit(n) &&
+           n <= std::numeric_limits<size_t>::max() / (16 * F::kBytes) &&
+           (F::kCharacteristicTwo || n <= (uint64_t{1} << 32));
+  }
+};
+
+// Given the inverse nodal derivatives 1/P'(x_i), compute all L_i(z).
+// Prefix and suffix products also handle a query on an interpolation node.
+template <class F, class Node>
+std::vector<typename F::Elt> lagrange_weights(const F& f, Node node,
+    std::span<const typename F::Elt> inverse, const typename F::Elt& z) {
+  using E = typename F::Elt;
+  std::vector<E> weights(inverse.size());
+  auto product = f.one();
+  for (size_t i = 0; i < inverse.size(); ++i) {
+    weights[i] = f.mulf(product, inverse[i]);
+    f.mul(product, f.subf(z, node(i)));
+  }
+  product = f.one();
+  for (size_t i = inverse.size(); i-- > 0;) {
+    f.mul(weights[i], product);
+    f.mul(product, f.subf(z, node(i)));
+  }
+  return weights;
+}
+
+// The outer binary grid enumerates polynomial-basis bit patterns, including
+// points beyond the wallet encoder's 16-bit subfield.
+class OuterBinaryBasis {
+ public:
+  using F = GF2_256<>;
+  using Elt = F::Elt;
+  static constexpr bool kCharacteristicTwo = true;
+  static constexpr size_t kSubFieldBits = std::numeric_limits<size_t>::digits - 1;
+  explicit OuterBinaryBasis(const F& f) : f_(f) {}
+  Elt beta(size_t j) const { return f_.of_scalar_field(uint64_t{1} << j); }
+  Elt zero() const { return f_.zero(); }
+  Elt addf(Elt a, Elt b) const { return f_.addf(a, b); }
+  Elt mulf(Elt a, Elt b) const { return f_.mulf(a, b); }
+  Elt invertf(Elt a) const { return f_.invertf(a); }
+  void add(Elt& a, Elt b) const { f_.add(a, b); }
+  void sub(Elt& a, Elt b) const { f_.sub(a, b); }
+
+ private:
+  const F& f_;
+};
+
+template <class F> class SwitchDomain;
+
+template <> class SwitchDomain<GF2_256<>> {
+ public:
+  using F = GF2_256<>;
+  using E = F::Elt;
+  SwitchDomain(const F& f, SwitchDomainSize size)
+      : f_(f), size_(size), inverse_(derivatives()) {}
+
+  E point(size_t i) const { return f_.of_scalar_field(i); }
+
+  std::vector<E> weights(size_t pos) const {
+    return lagrange_weights(f_, [this](size_t i) { return point(i); },
+                            inverse_, point(pos));
+  }
+
+  // Input is column-major with sixteen interleaved rows.
+  std::vector<E> encode(std::span<const E> message) const {
+    OuterBinaryBasis basis(f_);
+    LCH14ReedSolomon<OuterBinaryBasis> rs(size_.k, size_.n, basis);
+    std::vector<E> result(16 * size_.n), row(size_.n);
+    for (size_t j = 0; j < 16; ++j) {
+      for (size_t q = 0; q < size_.k; ++q) row[q] = message[16 * q + j];
+      rs.interpolate(row.data());
+      for (size_t q = 0; q < size_.n; ++q) result[16 * q + j] = row[q];
+    }
+    return result;
+  }
+
+ private:
+  // Decompose the first k nodes into aligned additive cosets. A whole
+  // coset contributes L_a(x-offset) to P(x), or the constant derivative
+  // L'_a when x belongs to it. L_{a+1}=L_a*(L_a+L_a(beta_a)).
+  std::vector<E> derivatives() const {
+    const size_t k = size_.k;
+    const size_t bits = std::bit_width(k);
+    std::vector<E> basis(bits), values(k), den(k, f_.one());
+    for (size_t j = 0; j < bits; ++j) basis[j] = point(size_t{1} << j);
+    E slope = f_.one();
+    for (size_t a = 0; a < bits; ++a) {
+      const size_t width = size_t{1} << a;
+      if (k & width) {
+        const size_t start = k & ~(2 * width - 1);
+        values[0] = f_.zero();
+        for (size_t i = 1; i < k; ++i)
+          values[i] = f_.addf(values[i & (i - 1)], basis[std::countr_zero(i)]);
+        for (size_t i = 0; i < k; ++i) {
+          const bool in_coset = i >= start && i - start < width;
+          f_.mul(den[i], in_coset ? slope : f_.addf(values[i], values[start]));
+        }
+      }
+      const E at_basis = basis[a];
+      f_.mul(slope, at_basis);
+      for (auto& v : basis) v = f_.mulf(v, f_.addf(v, at_basis));
+    }
+    return batch_invert(f_, den);
+  }
+
+  const F& f_;
+  SwitchDomainSize size_;
+  std::vector<E> inverse_;
+};
+
+template <> class SwitchDomain<Fp64G4> {
+ public:
+  using F = Fp64G4;
+  using E = F::Elt;
+  using B = Fp64G::Elt;
+
+  SwitchDomain(const F& f, SwitchDomainSize size) : f_(f), size_(size),
+      b_(f.base_field()), omega_(b_.powf(goldilocks_root_2_32(),
+          (uint64_t{1} << 32) / size.n)), nodes_(size.k), inverse_(size.k) {
+    B scale = b_.one(), power = b_.one();
+    std::vector<B> factorial(size.k, b_.one()), den(size.k);
+    for (size_t i = 0; i < size.k; ++i) {
+      nodes_[i] = power;
+      if (i) factorial[i] = b_.mulf(factorial[i - 1], b_.subf(b_.one(), power));
+      b_.mul(power, omega_);
+    }
+    // D_i=(-1)^i w^{i(k-1)-i(i+1)/2} (w;w)_i (w;w)_{k-1-i}.
+    B step = size.k > 1 ? nodes_[size.k - 2] : b_.one();
+    const B inverse_root = b_.invertf(omega_);
+    for (size_t i = 0; i < size.k; ++i) {
+      den[i] = b_.mulf(scale, b_.mulf(factorial[i], factorial[size.k - 1 - i]));
+      scale = b_.negf(b_.mulf(scale, step));
+      b_.mul(step, inverse_root);
+    }
+    const auto inv = batch_invert(b_, den);
+    for (size_t i = 0; i < size.k; ++i) inverse_[i] = f_.of_scalar(inv[i]);
+  }
+
+  E point(size_t i) const { return f_.of_scalar(b_.powf(omega_, i)); }
+
+  std::vector<E> weights(size_t pos) const {
+    return lagrange_weights(f_, [this](size_t i) { return f_.of_scalar(nodes_[i]); },
+                            inverse_, point(pos));
+  }
+
+  // At z=w^j outside the systematic prefix, 1/(z-w^i) equals
+  // w^{-i}/(w^{j-i}-1). Barycentric evaluation is one cyclic convolution
+  // per base-field coordinate, followed by multiplication by P(z).
+  std::vector<E> encode(std::span<const E> message) const {
+    const size_t n = size_.n, k = size_.k;
+    std::vector<E> out(16 * n);
+    std::copy(message.begin(), message.end(), out.begin());
+    if (k == n) return out;
+
+    std::vector<B> steps(n, b_.one()), factorial(n, b_.one());
+    B power = omega_;
+    for (size_t j = 1; j < n; ++j) {
+      steps[j] = b_.subf(power, b_.one());
+      factorial[j] = b_.mulf(factorial[j - 1], steps[j]);
+      b_.mul(power, omega_);
+    }
+    auto kernel = batch_invert(b_, steps);
+    kernel[0] = b_.zero();
+    FFT<Fp64G>::fftf(kernel.data(), n, omega_, n, b_);
+    const auto inv_fac = batch_invert(b_, factorial);
+    B node_product = b_.one();
+    for (const auto& x : nodes_) b_.mul(node_product, x);
+    const B inv_n = b_.invertf(b_.of_scalar(n));
+    b_.mul(node_product, inv_n);
+    std::vector<B> product(n - k);
+    for (size_t j = k; j < n; ++j)
+      product[j-k] = b_.mulf(node_product, b_.mulf(factorial[j], inv_fac[j-k]));
+
+    std::vector<B> coeff(k), work(n);
+    power = b_.one();
+    const B inv_w = b_.invertf(omega_);
+    for (size_t i = 0; i < k; ++i) {
+      coeff[i] = b_.mulf(inverse_[i].e[0], power);
+      b_.mul(power, inv_w);
+    }
+    for (size_t row = 0; row < 16; ++row) {
+      for (size_t limb = 0; limb < 4; ++limb) {
+        for (size_t i = 0; i < k; ++i)
+          work[i] = b_.mulf(coeff[i], message[16 * i + row].e[limb]);
+        std::fill(work.begin() + k, work.end(), b_.zero());
+        FFT<Fp64G>::fftf(work.data(), n, omega_, n, b_);
+        for (size_t j = 0; j < n; ++j) b_.mul(work[j], kernel[j]);
+        FFT<Fp64G>::fftb(work.data(), n, omega_, n, b_);
+        for (size_t j = k; j < n; ++j)
+          out[16 * j + row].e[limb] = b_.mulf(work[j], product[j-k]);
+      }
+    }
+    return out;
+  }
+
+ private:
+  const F& f_;
+  SwitchDomainSize size_;
+  const Fp64G& b_;
+  B omega_;
+  std::vector<B> nodes_;
+  std::vector<E> inverse_;
+};
+
+}  // namespace proofs::gordiehowe::folding
+#endif
