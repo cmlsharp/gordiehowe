@@ -1242,6 +1242,7 @@ public import GordieHowe.ProofSystem.Folding.SwitchTerminalProtocol
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalRBR
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalROM
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalSPIOP
+public import GordieHowe.ProofSystem.Folding.SwitchTerminalWireCodec
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatCompiler
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatCausal
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatAllCounts

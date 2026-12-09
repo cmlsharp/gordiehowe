@@ -4,6 +4,7 @@
 import GordieHoweCerts.Applications.SignedPayment.PrivateColumnWire
 import GordieHowe.ProofSystem.Folding.V2SignedPrivateEnvelopeDiscover
 import GordieHowe.ProofSystem.Folding.AggregationWireHead
+import GordieHowe.ProofSystem.Folding.SwitchTerminalWireCodec
 
 /-! Recover lane layouts from the received block and compare both context
 digests with the independently printed values of the native verifier. -/
@@ -38,8 +39,12 @@ def main (args : List String) : IO Unit := do
     | _ => throw (IO.userError "supply all three of RATE HIDDEN TERMINAL")
   let some policy := readPolicy (statements.size / 1344) rate hidden terminal |
     throw (IO.userError "invalid private-column policy")
+  let some version := raw[7]? | throw (IO.userError "truncated signed aggregate header")
+  -- Bit 6 selects the physical width of terminal columns. The public
+  -- wallet context uses the version of the canonical sixteen-entry packet.
+  let canonical := ByteArray.mk (raw.data.set! 7 (SwitchTerminalWireCodec.logicalVersion version))
   let some (plan, lanes, outer) := V2SignedPrivateEnvelopeDiscover.discoverAll policy
-      (raw.data.toList.map UInt8.toFin) | throw (IO.userError "aggregate envelope or run controls mismatch")
+      (canonical.data.toList.map UInt8.toFin) | throw (IO.userError "aggregate envelope or run controls mismatch")
   let some xs := SignedPaymentPrivateColumnWire.readStatements plan.count.val statements |
     throw (IO.userError "wrong public statement length")
   let z : SignedPaymentPrivateColumnWire.Block := ⟨lanes, outer⟩
