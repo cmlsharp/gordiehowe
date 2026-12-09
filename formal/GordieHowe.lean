@@ -1254,6 +1254,7 @@ public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Point
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Quartic
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticFull
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticProtocol
+public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticRBR
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.QuarticRounds
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.Rounds
 public import GordieHowe.ProofSystem.Zerocheck.LinearTerminal.SelectorFree
