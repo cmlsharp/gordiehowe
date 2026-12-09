@@ -15,6 +15,7 @@
 
 #include "gf2k/lch14_reed_solomon.h"
 #include "gordiehowe/examples/shared/domain_profile.h"
+#include "gordiehowe/examples/slh_dsa/sha2.h"
 #include "gordiehowe/examples/slh_dsa/shake128s.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/system.h"
@@ -27,19 +28,47 @@ struct Circuit {
   Domain<F> &h;
   lib::keccak::SpongeBatch<F> batch;
   std::string prefix;
-  size_t hashes = 0, permutations = 0, wires = 0;
+  std::optional<sha2::Compression<F, uint32_t>> sha256;
+  std::optional<sha2::Compression<F, uint64_t>> sha512;
+  size_t hashes = 0, permutations = 0, sha256_blocks = 0, sha512_blocks = 0, wires = 0;
   explicit Circuit(Domain<F> &domain, const std::string &name = "slh")
-      : h(domain),
-        batch(lib::keccak::keccak_batch(h, name + ".keccak")),
-        prefix(name + ".") {}
+      : h(domain), batch(lib::keccak::keccak_batch(h, name + ".keccak")), prefix(name + ".") {}
   Bits bytes(const std::vector<uint8_t> &b) {
     return lib::keccak::constant_input(h, lib::keccak::constant_bytes(b));
   }
   Bits shake(const Bits &input, size_t len) {
-    const auto call = lib::keccak::shake256(
-        batch, prefix + "hash." + std::to_string(hashes++), input, len);
+    const auto call =
+        lib::keccak::shake256(batch, prefix + "hash." + std::to_string(hashes++), input, len);
     permutations += call.perms;
     return Bits(call.out).flat();
+  }
+  Bits seed_block(const Bits &block, bool wide) {
+    const auto name = prefix + "prefix." + std::to_string(hashes++);
+    if (wide) {
+      if (!sha512) sha512.emplace(h);
+      ++sha512_blocks;
+      return sha512->first(block, name);
+    }
+    if (!sha256) sha256.emplace(h);
+    ++sha256_blocks;
+    return sha256->first(block, name);
+  }
+  Bits sha2(const Bits &input, bool wide, const Bits *state) {
+    const auto name = prefix + "sha2." + std::to_string(hashes++);
+    if (wide) {
+      if (!sha512) sha512.emplace(h);
+      return sha512->digest(input, state, name, sha512_blocks);
+    }
+    if (!sha256) sha256.emplace(h);
+    return sha256->digest(input, state, name, sha256_blocks);
+  }
+  std::vector<Bits> short_hashes(const std::vector<Bits> &messages, const Bits &state,
+                                 size_t length) {
+    if (!sha256) sha256.emplace(h);
+    auto out = sha256->short_digests(
+        messages, state, prefix + "wots." + std::to_string(hashes++), sha256_blocks);
+    for (auto &digest : out) digest = digest.slice(0, 8 * length);
+    return out;
   }
   Bits wire(const Bits &v) { return h.priv(prefix + "link." + std::to_string(wires++), v); }
 };
@@ -50,11 +79,11 @@ struct Circuit {
 template <class F>
 size_t assert_signature(Domain<F> &h, const Expr<F, Bit> &pk, const Expr<F, Bit> &sig,
                         const Expr<F, Bit> *msg, const Expr<F, Bit> *ctx,
-                        const std::string &name = "slh") {
+                        const std::string &name = "slh", Parameters params = kShake128s) {
   Circuit<F> op(h, name);
-  const auto root = Verify128s<Circuit<F>>(op).root(pk, sig, msg, ctx);
-  assert_equal(root, pk.slice(8 * kN, 16 * kN), name + ".root");
-  return op.permutations;
+  const auto root = Verification<Circuit<F>>(op, params).root(pk, sig, msg, ctx);
+  assert_equal(root, pk.slice(8 * params.n, 16 * params.n), name + ".root");
+  return op.permutations + op.sha256_blocks + op.sha512_blocks;
 }
 
 template <class F>
@@ -74,20 +103,25 @@ struct Possession {
   using Bits = Expr<F, Bit>;
   F field;
   LCH14ReedSolomonFactory<F> rs{field};
-  Sys system{"slh-dsa-shake-128s"};
+  Parameters params;
+  Sys system;
   Ref<F, Bit, Public> pk;
   Ref<F, Bit, Committed> sig;
   std::optional<Ref<F, Bit, Public>> context, public_message;
   std::optional<Ref<F, Bit, Committed>> private_message;
+  // Keccak-f permutations or SHA-2 compression blocks, according to the suite.
   size_t permutations;
 
-  Possession(size_t msg_bytes, size_t ctx_bytes, bool disclose_message = false) {
+  Possession(size_t msg_bytes, size_t ctx_bytes, bool disclose_message = false,
+             Parameters suite = kShake128s)
+      : params(checked(suite)),
+        system(params == kShake128s ? "slh-dsa-shake-128s" : params.name()) {
     if (msg_bytes > std::numeric_limits<size_t>::max() / 8)
       throw std::invalid_argument("SLH-DSA message length overflow");
     if (ctx_bytes > 255) throw std::invalid_argument("SLH-DSA context exceeds 255 bytes");
     auto &h = system.domain(domain_profile<P>(field, rs), "H");
-    pk = h.pub(Bit{}, "pk", 8 * kKeyBytes);
-    sig = h.priv(Bit{}, "signature", 8 * kSigBytes);
+    pk = h.pub(Bit{}, "pk", 8 * params.key_bytes());
+    sig = h.priv(Bit{}, "signature", 8 * params.sig_bytes());
     std::optional<Bits> m, c;
     if (ctx_bytes) {
       context = h.pub(Bit{}, "context", 8 * ctx_bytes);
@@ -102,13 +136,14 @@ struct Possession {
         m = Bits(*private_message);
       }
     }
-    permutations =
-        assert_signature(h, Bits(pk), Bits(sig), m ? &*m : nullptr, c ? &*c : nullptr);
+    permutations = assert_signature(h, Bits(pk), Bits(sig), m ? &*m : nullptr,
+                                    c ? &*c : nullptr, "slh", params);
   }
 
   Assignment statement(std::span<const uint8_t> key, std::span<const uint8_t> ctx,
                        std::span<const uint8_t> disclosed = {}) const {
-    if (key.size() != kKeyBytes) throw std::invalid_argument("SLH-DSA public key length");
+    if (key.size() != params.key_bytes())
+      throw std::invalid_argument("SLH-DSA public key length");
     Assignment s;
     s.set(pk, input_bits(field, key));
     set_optional(s, context, ctx);
@@ -118,7 +153,7 @@ struct Possession {
 
   Assignment witness(std::span<const uint8_t> signature,
                      std::span<const uint8_t> hidden = {}) const {
-    if (signature.size() != kSigBytes)
+    if (signature.size() != params.sig_bytes())
       throw std::invalid_argument("SLH-DSA signature length");
     Assignment w;
     w.set(sig, input_bits(field, signature));

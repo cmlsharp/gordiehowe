@@ -18,7 +18,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include "gordiehowe/examples/slh_dsa/shake128s.h"
+#include "gordiehowe/examples/slh_dsa/verification.h"
 
 namespace proofs::gordiehowe::examples::slh_dsa::test {
 
@@ -29,9 +29,7 @@ struct BitString {
   size_t size() const { return v.size(); }
   BitString flat() const { return *this; }
   BitString at(size_t i) const { return {{v.at(i)}}; }
-  BitString slice(size_t a, size_t b) const {
-    return {Bytes(v.begin() + a, v.begin() + b)};
-  }
+  BitString slice(size_t a, size_t b) const { return {Bytes(v.begin() + a, v.begin() + b)}; }
   BitString concat(const BitString &b) const {
     BitString c = *this;
     c.v.insert(c.v.end(), b.v.begin(), b.v.end());
@@ -83,7 +81,7 @@ using Owned = std::unique_ptr<T, decltype(Free)>;
 
 struct Host {
   using Bits = BitString;
-  size_t permutations = 0;
+  size_t permutations = 0, sha256_blocks = 0, sha512_blocks = 0;
   static Bits bytes(const Bytes &data) {
     Bits b;
     b.v.reserve(data.size() * 8);
@@ -102,6 +100,33 @@ struct Host {
           "OpenSSL SHAKE256");
     return bytes(out);
   }
+  Bits seed_block(const Bits &block, bool wide) {
+    ++(wide ? sha512_blocks : sha256_blocks);
+    return block;
+  }
+
+  // EVP evaluates the complete standards-defined message independently of
+  // the circuit's cached compression state. Count the actual circuit blocks.
+  Bits sha2(const Bits &input, bool wide, const Bits *prefix) {
+    const Bytes in = (prefix ? prefix->concat(input) : input).packed();
+    const size_t block = wide ? 128 : 64, length_field = wide ? 16 : 8;
+    const size_t blocks = (input.size() / 8 + 1 + length_field + block - 1) / block;
+    (wide ? sha512_blocks : sha256_blocks) += blocks;
+    Bytes out(wide ? 64 : 32);
+    unsigned len = 0;
+    check(EVP_Digest(in.data(), in.size(), out.data(), &len,
+                     wide ? EVP_sha512() : EVP_sha256(), nullptr) == 1 &&
+              len == out.size(),
+          "OpenSSL SHA-2");
+    return bytes(out);
+  }
+  std::vector<Bits> short_hashes(const std::vector<Bits> &messages, const Bits &prefix,
+                                 size_t length) {
+    std::vector<Bits> out;
+    for (const auto &msg : messages)
+      out.push_back(sha2(msg, false, &prefix).slice(0, length * 8));
+    return out;
+  }
   static Bits wire(const Bits &value) { return value; }
 };
 
@@ -110,15 +135,15 @@ struct Instance {
 };
 
 // OpenSSL 3.5+ creates a fresh key and signs in pure mode, including ctx.
-inline Instance signed_example(Bytes msg, Bytes context) {
-  constexpr char alg[] = "SLH-DSA-SHAKE-128s";
+inline Instance signed_example(Bytes msg, Bytes context, Parameters p = kShake128s) {
+  const std::string alg = p.name();
   Owned<EVP_PKEY_CTX, EVP_PKEY_CTX_free> gen(
-      EVP_PKEY_CTX_new_from_name(nullptr, alg, nullptr), EVP_PKEY_CTX_free);
+      EVP_PKEY_CTX_new_from_name(nullptr, alg.c_str(), nullptr), EVP_PKEY_CTX_free);
   check(gen && EVP_PKEY_keygen_init(gen.get()) == 1, "OpenSSL SLH keygen init");
   EVP_PKEY *raw = nullptr;
   check(EVP_PKEY_generate(gen.get(), &raw) == 1, "OpenSSL SLH keygen");
   Owned<EVP_PKEY, EVP_PKEY_free> key(raw, EVP_PKEY_free);
-  Instance in{Bytes(kKeyBytes), Bytes(kSigBytes), std::move(msg), std::move(context)};
+  Instance in{Bytes(p.key_bytes()), Bytes(p.sig_bytes()), std::move(msg), std::move(context)};
   size_t pk_len = in.pk.size(), sig_len = in.sig.size();
   check(EVP_PKEY_get_raw_public_key(key.get(), in.pk.data(), &pk_len) == 1 &&
             pk_len == in.pk.size(),
@@ -126,33 +151,32 @@ inline Instance signed_example(Bytes msg, Bytes context) {
   Owned<EVP_PKEY_CTX, EVP_PKEY_CTX_free> sign(
       EVP_PKEY_CTX_new_from_pkey(nullptr, key.get(), nullptr), EVP_PKEY_CTX_free);
   Owned<EVP_SIGNATURE, EVP_SIGNATURE_free> method(
-      EVP_SIGNATURE_fetch(nullptr, alg, nullptr), EVP_SIGNATURE_free);
-  check(
-      sign && method && EVP_PKEY_sign_message_init(sign.get(), method.get(), nullptr) == 1,
-      "OpenSSL SLH sign init");
+      EVP_SIGNATURE_fetch(nullptr, alg.c_str(), nullptr), EVP_SIGNATURE_free);
+  check(sign && method && EVP_PKEY_sign_message_init(sign.get(), method.get(), nullptr) == 1,
+        "OpenSSL SLH sign init");
   if (!in.ctx.empty()) {
     OSSL_PARAM params[] = {
-        OSSL_PARAM_construct_octet_string(OSSL_SIGNATURE_PARAM_CONTEXT_STRING,
-                                          in.ctx.data(), in.ctx.size()),
+        OSSL_PARAM_construct_octet_string(OSSL_SIGNATURE_PARAM_CONTEXT_STRING, in.ctx.data(),
+                                          in.ctx.size()),
         OSSL_PARAM_construct_end()};
     check(EVP_PKEY_CTX_set_params(sign.get(), params) == 1, "OpenSSL SLH context");
   }
-  check(EVP_PKEY_sign(sign.get(), in.sig.data(), &sig_len, in.msg.data(), in.msg.size()) ==
-                1 &&
-            sig_len == in.sig.size(),
-        "OpenSSL SLH sign");
+  check(
+      EVP_PKEY_sign(sign.get(), in.sig.data(), &sig_len, in.msg.data(), in.msg.size()) == 1 &&
+          sig_len == in.sig.size(),
+      "OpenSSL SLH sign");
   return in;
 }
 
-inline bool verifies(const Instance &in, size_t *perms = nullptr) {
+inline bool verifies(const Instance &in, size_t *perms = nullptr, Parameters p = kShake128s) {
   Host host;
   const auto msg = host.bytes(in.msg), ctx = host.bytes(in.ctx);
-  const auto root =
-      Verify128s<Host>(host).root(host.bytes(in.pk), host.bytes(in.sig),
-                                  msg.size() ? &msg : nullptr, ctx.size() ? &ctx : nullptr);
-  if (perms) *perms = host.permutations;
+  const auto root = Verification<Host>(host, p).root(host.bytes(in.pk), host.bytes(in.sig),
+                                                     msg.size() ? &msg : nullptr,
+                                                     ctx.size() ? &ctx : nullptr);
+  if (perms) *perms = host.permutations + host.sha256_blocks + host.sha512_blocks;
   const auto bytes = root.packed();
-  return std::equal(bytes.begin(), bytes.end(), in.pk.begin() + kN);
+  return std::equal(bytes.begin(), bytes.end(), in.pk.begin() + p.n);
 }
 
 }  // namespace proofs::gordiehowe::examples::slh_dsa::test
