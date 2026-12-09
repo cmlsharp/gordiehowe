@@ -370,6 +370,8 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     throw bench::UsageError("leaf-rows-out requires --leaf-only");
   if (flags.given("program-out") && !external)
     throw bench::UsageError("program-out requires a saved aggregate and its ordered statements");
+  if (flags.on("print-context") && !external)
+    throw bench::UsageError("print-context requires a saved aggregate and its ordered statements");
   if (flags.given("statements-in") != external || (external && (flags.given("proof-out") ||
       flags.given("statements-out") || flags.on("check-binding"))))
     throw bench::UsageError("file verification uses --verify-in and --statements-in together");
@@ -412,6 +414,8 @@ int measure_private_leaves_as(const bench::Flags& flags) {
       AggregateProgramFile file(flags.str("program-out"));
       if (!file.write(part->program, part->block.outer_pin))
         throw bench::UsageError("could not save the verified aggregate program pin input");
+    }
+    if (flags.on("print-context") || flags.given("program-out")) {
       std::printf("ISSUED_PROGRAM_PIN sha256=");
       for (const auto byte : part->block.outer_pin.data) std::printf("%02x", unsigned(byte));
       std::printf("\n");
@@ -717,6 +721,7 @@ int main(int argc, char **argv) {
      [](bench::Flags& f) {
        bench::add_common_flags(f);
        f.flag("program-out", "", "export the complete pinned program after verifying a saved aggregate")
+           .toggle("print-context", "print the verified program, wallet and disclosed-prefix digests")
            .flag("lanes", "1", "number of independently issued wallets")
            .flag("h-leaves", "1", "number of complete private H queries per wallet")
            .flag("terminal-cells", "4096", "maximum cells disclosed at either terminal")

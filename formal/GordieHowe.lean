@@ -1142,6 +1142,11 @@ public import GordieHowe.ProofSystem.Folding.AggregationSecurity
 public import GordieHowe.ProofSystem.Folding.AggregationShape
 public import GordieHowe.ProofSystem.Folding.AggregationSparseSwitch
 public import GordieHowe.ProofSystem.Folding.AggregationSwitchProof
+public import GordieHowe.ProofSystem.Folding.AggregationVariableFieldProtocol
+public import GordieHowe.ProofSystem.Folding.AggregationVariableFieldEvents
+public import GordieHowe.ProofSystem.Folding.AggregationVariableFieldSwitchProof
+public import GordieHowe.ProofSystem.Folding.AggregationVariableFieldProof
+public import GordieHowe.ProofSystem.Folding.AggregationVariablePairSparseSwitch
 public import GordieHowe.ProofSystem.Folding.AggregationTranscriptVectors
 public import GordieHowe.ProofSystem.Folding.AggregationVerified
 public import GordieHowe.ProofSystem.Folding.AggregationViewAgreement
@@ -1385,6 +1390,7 @@ public import GordieHowe.ProofSystem.Folding.V2SignedOpeningDisclosure
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogate
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivateEnvelope
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivateEnvelopeHeader
+public import GordieHowe.ProofSystem.Folding.V2SignedPrivateEnvelopeDiscover
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogateSeal
 public import GordieHowe.ProofSystem.Folding.V2SignedHybridAcceptance
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogateDecode
