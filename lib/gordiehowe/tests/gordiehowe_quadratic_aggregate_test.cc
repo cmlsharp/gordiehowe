@@ -1,5 +1,7 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
+#include <map>
+#include "gordiehowe/folding/aggregate_wiring.h"
 #include "gordiehowe/folding/quadratic_aggregate.h"
 #include "gtest/gtest.h"
 
@@ -227,6 +229,40 @@ TEST(WalletInterpolation, SplitAndJoinEveryBinaryBasisBit) {
     auto [a,b] = wallet_split(f, inner, w);
     EXPECT_TRUE(wallet_join(f, a, b) == w) << i;
   }
+}
+
+template <class F>
+void check_wiring_folds(const F& f) {
+  using Term = AggregateWiringTerm<typename F::Elt>;
+  std::vector<Term> terms;
+  for (size_t i = 0; i < 89; ++i)
+    terms.push_back({(7*i+11) % 32, (i*i + 3*i) % 32, sample_outer(f, i)});
+  auto literal = terms;
+  std::sort(terms.begin(), terms.end(), aggregate_wiring_order<typename F::Elt>);
+  for (size_t round = 0; round < 5; ++round) {
+    const auto l = sample_outer(f, 2*round+1), r = sample_outer(f, 2*round+2);
+    aggregate_fold_wiring(f, terms, 0, l);
+    aggregate_fold_wiring(f, terms, 1, r);
+    std::map<std::pair<size_t,size_t>, typename F::Elt> sums;
+    for (auto& t : literal) {
+      f.mul(t.weight, (t.left & 1) ? l : f.subf(f.one(),l));
+      f.mul(t.weight, (t.right & 1) ? r : f.subf(f.one(),r));
+      t.left >>= 1;
+      t.right >>= 1;
+      auto cell = sums.try_emplace({t.left, t.right}, f.zero()).first;
+      f.add(cell->second, t.weight);
+    }
+    ASSERT_EQ(terms.size(), sums.size());
+    for (const auto& t : terms) {
+      EXPECT_TRUE(t.weight == sums.at({t.left,t.right}));
+      sums.erase({t.left,t.right});
+    }
+  }
+}
+
+TEST(QuadraticWiring, MergesEqualRemainingMonomialsInBothFields) {
+  check_wiring_folds(Fp64G4{});
+  check_wiring_folds(GF2_256<>{});
 }
 
 template <class Outer, class Inner>

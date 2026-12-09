@@ -55,6 +55,14 @@ struct Env : emu::Env<P> {
 };
 
 using Clock = std::chrono::steady_clock;
+inline void save_verified_proof(const bench::Flags& flags, std::span<const uint8_t> proof) {
+  if (flags.str("proof-out").empty()) return;
+  std::ofstream out(flags.str("proof-out"), std::ios::binary);
+  out.write(reinterpret_cast<const char*>(proof.data()), proof.size());
+  out.close();
+  if (!out) throw bench::UsageError("could not write the verified proof");
+}
+
 inline double elapsed(Clock::time_point t) {
   return std::chrono::duration<double,std::milli>(Clock::now()-t).count();
 }
@@ -148,14 +156,6 @@ bool pack_codewords(const F& f, const std::vector<std::vector<Endpoint<I>>>& tra
   return true;
 }
 
-template <class F>
-folding::AggregateDigest codeword_root(const F& f, const folding::AggregateFieldProgram<F>& p,
-                                       const std::vector<typename F::Elt>& cells) {
-  const auto grid = p.schedule.front();
-  const folding::SwitchDomain<F> domain(f, grid);
-  return folding::SwitchCommitment<F>(f, grid, cells, domain).root();
-}
-
 // The verifier needs independently authenticated roots. Here the ordinary
 // signed-wallet verifier supplies their source traces before the timed proof.
 inline int prove_endpoints(folding::AggregationBlock block,
@@ -177,8 +177,8 @@ inline int prove_endpoints(folding::AggregationBlock block,
   block.outer_pin = program.pin();
   const double pack_ms = elapsed(start);
   start = Clock::now();
-  const std::array<folding::AggregateDigest, 2> expected{
-    codeword_root(a, program.odd, cells.odd), codeword_root(h, program.binary, cells.binary)};
+  const auto expected = folding::aggregate_assignment_roots(block, program, cells);
+  if (!expected) return 1;
   const double roots_ms = elapsed(start);
   for (size_t rep = 1; rep <= reps; ++rep) {
     auto witness = rep == reps ? std::move(cells) : cells;
@@ -187,17 +187,12 @@ inline int prove_endpoints(folding::AggregationBlock block,
     const double prove_ms = elapsed(start);
     if (!proof) return 1;
     start = Clock::now();
-    const bool ok = folding::verify_quadratic_aggregate(block, program, *proof, &expected);
+    const bool ok = folding::verify_quadratic_aggregate(block, program, *proof, &*expected);
     const double verify_ms = elapsed(start);
-    auto wrong = expected;
+    auto wrong = *expected;
     wrong[1].data[0] ^= 1;
     if (!ok || folding::verify_quadratic_aggregate(block, program, *proof, &wrong)) return 1;
-    if (rep == 1 && !flags.str("proof-out").empty()) {
-      std::ofstream out(flags.str("proof-out"), std::ios::binary);
-      out.write(reinterpret_cast<const char*>(proof->data()), proof->size());
-      out.close();
-      if (!out) throw bench::UsageError("could not write the verified endpoint proof");
-    }
+    if (rep == 1) save_verified_proof(flags, *proof);
     std::printf("ISSUED_RS_PROOF version=%u lanes=%zu rep=%zu terminal_cells=%zu wallets_bytes=%zu odd_cells=%zu "
                 "binary_cells=%zu proof_bytes=%zu issue_and_replay_ms=%.3f pack_ms=%.3f "
                 "public_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f accepted=1\n",

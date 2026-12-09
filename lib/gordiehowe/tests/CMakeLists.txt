@@ -22,9 +22,12 @@ gordiehowe_add_test(gordiehowe_folding_test gordiehowe_issued_trace_test.cc
                     gordiehowe_merkle_cut_test.cc
                     gordiehowe_recursive_switch_test.cc
                     gordiehowe_aggregate_native_trace_test.cc
+                    gordiehowe_signed_wallet_layout_test.cc
                     gordiehowe_quadratic_aggregate_test.cc
                     SETS gf128_sha256 gf256)
 target_link_libraries(gordiehowe_folding_test flatsha)
+target_compile_definitions(gordiehowe_folding_test PRIVATE
+  "GH_SIGNED_V2_FIXTURE=\"${CMAKE_SOURCE_DIR}/../analysis/fixtures/signed-v2-seed41.proof\"")
 # The lowerings (ranges, selection, equalities).
 gordiehowe_add_test(gordiehowe_lowering_test
                     gordiehowe_lowering_select_test.cc SETS gold4_gf256)

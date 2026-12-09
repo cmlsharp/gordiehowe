@@ -241,9 +241,10 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
       for (size_t j = 0; j < k; ++j) f.add(dot, f.mulf(endpoint.weights[j], child[j]));
       if (dot != endpoint.target) return false;
       for (size_t i = 0; i < positions.size(); ++i) {
-        auto weights = parent_domain.weights(positions[i]);
         dot = f.zero();
-        for (size_t j = 0; j < k; ++j) f.add(dot, f.mulf(weights[j], child[j]));
+        parent_domain.visit_weights(positions[i], [&](size_t j, auto weight) {
+          f.add(dot, f.mulf(child[j], weight));
+        });
         if (dot != targets[i]) return false;
       }
       return true;
@@ -256,10 +257,10 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
     f.mul(combined.target, u.front());
     for (auto& w : combined.weights) f.mul(w, u.front());
     for (size_t i = 0; i < positions.size(); ++i) {
-      auto weights = parent_domain.weights(positions[i]);
       f.add(combined.target, f.mulf(u[i+1], targets[i]));
-      for (size_t j = 0; j < k; ++j)
-        f.add(combined.weights[j], f.mulf(u[i+1], weights[j]));
+      parent_domain.visit_weights(positions[i], [&](size_t j, auto weight) {
+        f.add(combined.weights[j], f.mulf(u[i+1], weight));
+      });
     }
     commitment = std::move(next);
     message = std::move(child);

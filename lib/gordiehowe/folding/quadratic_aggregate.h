@@ -118,6 +118,21 @@ struct AggregateAssignment {
   std::vector<GF2_256<>::Elt> binary;
 };
 
+// Public roots for applications in which a verifier knows the commitments
+// independently of the proof. Build the trees one at a time.
+inline std::optional<std::array<AggregateDigest, 2>> aggregate_assignment_roots(
+    const AggregationBlock& block, const AggregateProgram& p, const AggregateAssignment& w) {
+  if (!p.valid(block) || w.odd.size() != p.odd.cells() || w.binary.size() != p.binary.cells())
+    return std::nullopt;
+  auto commit = []<class F>(const F& f, const AggregateFieldProgram<F>& field,
+                            const std::vector<typename F::Elt>& cells) {
+    const auto grid = field.schedule.front();
+    const SwitchDomain<F> domain(f, grid);
+    return SwitchCommitment<F>(f, grid, cells, domain).root();
+  };
+  return std::array{commit(Fp64G4{}, p.odd, w.odd), commit(GF2_256<>{}, p.binary, w.binary)};
+}
+
 using AggregateCounts = std::array<uint32_t, 256>;
 
 // Enumerate r^j*x^i in the binary field's polynomial basis.
@@ -252,13 +267,9 @@ bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>
   const auto claims = p.initial_claim_count();
   if (!claims) return false;
   auto initial = [&](const std::vector<E>& u) {
-    SwitchClaim<F> out{std::vector<E>(p.cells(), f.zero()), f.zero()};
-    size_t a = 0;
-    for (const auto& row : *gkr) {
-      f.add(out.target, f.mulf(u[a], row.target));
-      for (size_t i = 0; i < p.cells(); ++i) f.add(out.weights[i], f.mulf(u[a], row.weights[i]));
-      ++a;
-    }
+    constexpr size_t gkr_rows = 5;
+    auto out = std::move(*gkr).batch(f, std::span(u).first(gkr_rows), p.zero_pad);
+    size_t a = gkr_rows;
     const auto lanes = aggregate_eq(f, point);
     for (const auto& row : p.maps) {
       aggregate_lane_form(f, lanes, row, u[a++], out);

@@ -3,6 +3,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_AGGREGATION_GKR_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_AGGREGATION_GKR_H_
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -12,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "gordiehowe/folding/aggregate_wiring.h"
 #include "gordiehowe/folding/recursive_switch.h"
 #include "gordiehowe/folding/wallet_interpolation.h"
 
@@ -143,11 +145,28 @@ std::vector<typename F::Elt> aggregate_vector(const F& f, AggregatePoint& point,
   return out;
 }
 
+// Four of the five terminal rows have a single common nonzero coordinate.
+template <class F>
+struct AggregateGkrClaims {
+  SwitchClaim<F> input;
+  std::array<typename F::Elt, 4> targets, pad_weights;
+
+  SwitchClaim<F> batch(const F& f, std::span<const typename F::Elt> u, size_t pad) && {
+    f.mul(input.target, u[0]);
+    for (auto& weight : input.weights) f.mul(weight, u[0]);
+    for (size_t j = 0; j < targets.size(); ++j) {
+      f.add(input.target, f.mulf(targets[j], u[1+j]));
+      f.add(input.weights[pad], f.mulf(pad_weights[j], u[1+j]));
+    }
+    return std::move(input);
+  }
+};
+
 // Five source rows in the order of UnmaskedGKR.initial. All GKR pads map to
 // one dedicated zero cell, itself an output equation. The verifier retains
 // its contributions to the terminal rows and checks the factor disclosures.
 template <class F>
-std::optional<std::array<SwitchClaim<F>, 5>> aggregate_gkr(
+std::optional<AggregateGkrClaims<F>> aggregate_gkr(
     const F& f, AggregateIO& io, const AggregateFieldProgram<F>& program,
     std::span<const typename F::Elt> message) {
   using E = typename F::Elt;
@@ -166,19 +185,23 @@ std::optional<std::array<SwitchClaim<F>, 5>> aggregate_gkr(
   // The two incoming output points coincide. All source corners have
   // nonzero coefficients, so the beta challenge has no assertion corners.
   for (auto& weight : gate) f.mul(weight, f.addf(f.one(), ab[0]));
-  auto corners = program.corners;
-  corners.push_back({program.equations, 1+program.zero_pad, 0, f.one()});
-  for (size_t z = 0; z < program.bit_cells.size(); ++z) {
-    const size_t slot = 1 + program.bit_cells[z];
-    corners.push_back({program.equations + 1 + z, slot, slot, f.one()});
-    corners.push_back({program.equations + 1 + z, slot, 0, f.negf(f.one())});
-  }
-  std::vector<E> amplitude;
+  auto visit_corners = [&](auto visit) {
+    for (const auto& c : program.corners) visit(c.equation, c.left, c.right, c.coefficient);
+    visit(program.equations, 1+program.zero_pad, 0, f.one());
+    for (size_t z = 0; z < program.bit_cells.size(); ++z) {
+      const size_t slot = 1 + program.bit_cells[z];
+      visit(program.equations + 1 + z, slot, slot, f.one());
+      visit(program.equations + 1 + z, slot, 0, f.negf(f.one()));
+    }
+  };
+  std::vector<AggregateWiringTerm<E>> terms;
   std::array<std::vector<E>, 2> values, points;
   if (io.proving()) {
-    amplitude.reserve(corners.size());
-    for (const auto& t : corners)
-      amplitude.push_back(f.mulf(t.coefficient, gate[t.equation]));
+    terms.reserve(program.corners.size() + 1 + 2*program.bit_cells.size());
+    visit_corners([&](size_t eq, size_t left, size_t right, const E& coefficient) {
+      terms.push_back({left, right, f.mulf(coefficient, gate[eq])});
+    });
+    std::sort(terms.begin(), terms.end(), aggregate_wiring_order<E>);
     values[0].resize(slot_count, f.zero());
     values[0][0] = f.one();
     std::copy(message.begin(), message.end(), values[0].begin()+1);
@@ -194,11 +217,10 @@ std::optional<std::array<SwitchClaim<F>, 5>> aggregate_gkr(
     for (size_t hand : {size_t{0}, size_t{1}}) {
       std::array<E, 2> hp{f.zero(), f.zero()};
       if (io.proving()) {
-        for (size_t t = 0; t < corners.size(); ++t) {
-          const auto& c = corners[t];
-          const size_t index = (hand ? c.right : c.left) >> j;
-          const size_t other = (hand ? c.left : c.right) >> (j + hand);
-          const E base = f.mulf(amplitude[t], values[1-hand][other]);
+        for (const auto& t : terms) {
+          const size_t index = hand ? t.right : t.left;
+          const size_t other = hand ? t.left : t.right;
+          const E base = f.mulf(t.weight, values[1-hand][other]);
           const E low = values[hand][index & ~size_t{1}], high = values[hand][index | 1];
           if (!(index & 1)) f.add(hp[0], f.mulf(base, low));
           const E at_eta = switch_line(f, low, high, eta);
@@ -218,11 +240,7 @@ std::optional<std::array<SwitchClaim<F>, 5>> aggregate_gkr(
       claim = f.addf(f.mulf(l1, claim), f.addf(f.mulf(delta, hp[0]), f.mulf(l2, hp[1])));
       pad_weight = f.addf(f.mulf(l1, pad_weight), f.addf(delta, l2));
       if (io.proving()) {
-        const E complement = f.subf(f.one(), r);
-        for (size_t t = 0; t < corners.size(); ++t) {
-          const size_t index = hand ? corners[t].right : corners[t].left;
-          f.mul(amplitude[t], ((index >> j) & 1) ? r : complement);
-        }
+        aggregate_fold_wiring(f, terms, hand, r);
         auto& v = values[hand];
         for (size_t i = 0; i < v.size()/2; ++i)
           v[i] = switch_line(f, v[2*i], v[2*i+1], r);
@@ -242,27 +260,24 @@ std::optional<std::array<SwitchClaim<F>, 5>> aggregate_gkr(
   auto coefficient = [&](size_t slot) { return f.addf(l[slot], f.mulf(alpha, r[slot])); };
   E wiring = f.zero();
   if (io.proving()) {
-    for (const E& a : amplitude) f.add(wiring, a);
+    for (const auto& t : terms) f.add(wiring, t.weight);
   } else {
     // The verifier knows both terminal points and evaluates the sparse
     // wiring polynomial once, regardless of the number of GKR rounds.
-    for (const auto& c : corners) {
-      const E weight = f.mulf(gate[c.equation], f.mulf(l[c.left], r[c.right]));
-      f.add(wiring, f.mulf(c.coefficient, weight));
-    }
+    visit_corners([&](size_t eq, size_t left, size_t right, const E& coefficient) {
+      const E weight = f.mulf(gate[eq], f.mulf(l[left], r[right]));
+      f.add(wiring, f.mulf(coefficient, weight));
+    });
   }
-  std::array<SwitchClaim<F>, 5> rows;
-  for (auto& row : rows) row.weights.assign(cells, f.zero());
-  rows[0].target = f.subf(f.addf(wc[0], f.mulf(alpha, wc[1])), coefficient(0));
-  for (size_t i = 0; i < cells; ++i) rows[0].weights[i] = coefficient(i+1);
-  f.sub(rows[0].weights[program.zero_pad], f.addf(f.one(), alpha));
-  rows[1].target = f.subf(f.mulf(wiring, f.mulf(wc[0], wc[1])), claim);
-  rows[1].weights[program.zero_pad] = f.subf(pad_weight,
-      f.mulf(wiring, f.addf(f.one(), f.addf(wc[0], wc[1]))));
-  for (size_t i = 2; i < rows.size(); ++i) rows[i].weights[program.zero_pad] = f.one();
-  rows[2].target = factors[0];
-  rows[3].target = factors[1];
-  rows[4].target = f.mulf(factors[0], factors[1]);
+  AggregateGkrClaims<F> rows;
+  rows.input.target = f.subf(f.addf(wc[0], f.mulf(alpha, wc[1])), coefficient(0));
+  rows.input.weights.reserve(cells);
+  for (size_t i = 0; i < cells; ++i) rows.input.weights.push_back(coefficient(i+1));
+  f.sub(rows.input.weights[program.zero_pad], f.addf(f.one(), alpha));
+  rows.targets = {f.subf(f.mulf(wiring, f.mulf(wc[0], wc[1])), claim),
+                  factors[0], factors[1], f.mulf(factors[0], factors[1])};
+  rows.pad_weights = {f.subf(pad_weight, f.mulf(wiring, f.addf(f.one(), f.addf(wc[0], wc[1])))),
+                      f.one(), f.one(), f.one()};
   return rows;
 }
 

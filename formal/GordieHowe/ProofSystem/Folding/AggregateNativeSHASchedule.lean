@@ -45,21 +45,86 @@ def kept (raw : List Term) : Array Term :=
     | none => acc
     | some q => toggle acc q) #[]
 
+structure Call where
+  raw : List Term
+  post : List Term
+  out : Wire
+  rowIndex : Option ℕ
+  deriving Repr, Inhabited
+
+structure AddRecord where
+  x : Word
+  y : Word
+  out : Word
+  carries : Word
+  sumCalls : Array ℕ
+  carryCalls : Array ℕ
+  deriving Repr, Inhabited
+
+structure SigmaRecord where
+  x : Word
+  out : Word
+  a : ℕ
+  b : ℕ
+  c : ℕ
+  shift : Bool
+  calls : Array ℕ
+  deriving Repr, Inhabited
+
+structure ChoiceRecord where
+  e : Word
+  f : Word
+  g : Word
+  out : Word
+  calls : Array ℕ
+  deriving Repr, Inhabited
+
+structure MajorityRecord where
+  a : Word
+  b : Word
+  c : Word
+  out : Word
+  calls : Array ℕ
+  deriving Repr, Inhabited
+
+/-- The helper-record interval and state words of one emitted compression round. -/
+structure RoundRecord where
+  block : ℕ
+  index : ℕ
+  input : Array Word
+  word : Word
+  constant : Word
+  addStart : ℕ
+  sigmaStart : ℕ
+  choiceIndex : ℕ
+  majorityIndex : ℕ
+  output : Array Word
+  deriving Repr, Inhabited
+
 structure Builder where
   next : ℕ := 258
   rows : Array Row := #[]
-  calls : Array (List Term × List Term) := #[]
+  calls : Array Call := #[]
+  adds : Array AddRecord := #[]
+  sigmas : Array SigmaRecord := #[]
+  choices : Array ChoiceRecord := #[]
+  majorities : Array MajorityRecord := #[]
+  rounds : Array RoundRecord := #[]
   deriving Repr
 
 def gate (raw : List Term) : StateM Builder Wire := do
   let ts := kept raw
   let s ← get
-  let s := { s with calls := s.calls.push (raw, ts.toList) }
-  set s
-  if ts.size == 0 then return 1
-  if ts.size == 1 && (ts[0]!).2 == 0 then return (ts[0]!).1
+  if ts.size == 0 then
+    set { s with calls := s.calls.push ⟨raw, ts.toList, 1, none⟩ }
+    return 1
+  if ts.size == 1 && (ts[0]!).2 == 0 then
+    let out := (ts[0]!).1
+    set { s with calls := s.calls.push ⟨raw, ts.toList, out, none⟩ }
+    return out
   let out := s.next
-  set (Builder.mk (out + 1) (s.rows.push (ts.toList ++ [(out,0)])) s.calls)
+  let c : Call := ⟨raw, ts.toList, out, some s.rows.size⟩
+  set { s with next := out + 1, rows := s.rows.push (ts.toList ++ [(out,0)]), calls := s.calls.push c }
   return out
 
 def constant (n : ℕ) : Word :=
@@ -68,21 +133,36 @@ def constant (n : ℕ) : Word :=
 def add (x y : Word) : StateM Builder Word := do
   let mut out := #[]
   let mut carry := 1
+  let mut carries := #[1]
+  let mut sumCalls := #[]
+  let mut carryCalls := #[]
   for i in [0:32] do
     let a := x[i]!
     let b := y[i]!
+    let s ← get
+    sumCalls := sumCalls.push s.calls.size
     let sum ← gate [(a,0),(b,0),(carry,0)]
     out := out.push sum
     if i + 1 < 32 then
+      let s ← get
+      carryCalls := carryCalls.push s.calls.size
       carry ← gate [(a,b),(a,carry),(b,carry)]
+      carries := carries.push carry
+  let s ← get
+  set { s with adds := s.adds.push ⟨x,y,out,carries,sumCalls,carryCalls⟩ }
   return out
 
 def sigma (x : Word) (a b c : ℕ) (shift : Bool) : StateM Builder Word := do
   let mut out := #[]
+  let mut calls := #[]
   for i in [0:32] do
     let last := if shift && 32 ≤ i + c then 1 else x[(i+c)%32]!
+    let s ← get
+    calls := calls.push s.calls.size
     let w ← gate [(x[(i+a)%32]!,0),(x[(i+b)%32]!,0),(last,0)]
     out := out.push w
+  let s ← get
+  set { s with sigmas := s.sigmas.push ⟨x,out,a,b,c,shift,calls⟩ }
   return out
 
 def msgSlot (position : ℕ) : Wire :=
@@ -125,17 +205,32 @@ def compress (iv : Array Word) (block : ℕ) : StateM Builder (Array Word) := do
       let right ← add w[t-7]! s1
       let word ← add left right
       w := w.push word
+    let input := #[a,b,c,d,e,f,g,h]
+    let before ← get
+    let addStart := before.adds.size
+    let sigmaStart := before.sigmas.size
+    let choiceIndex := before.choices.size
+    let majorityIndex := before.majorities.size
     let mut ch := #[]
     let mut maj := #[]
+    let mut chCalls := #[]
+    let mut majCalls := #[]
     for i in [0:32] do
+      let s ← get
+      chCalls := chCalls.push s.calls.size
       let chi ← gate [(g[i]!,0),(e[i]!,f[i]!),(e[i]!,g[i]!)]
       ch := ch.push chi
+      let s ← get
+      majCalls := majCalls.push s.calls.size
       let maji ← gate [(a[i]!,b[i]!),(a[i]!,c[i]!),(b[i]!,c[i]!)]
       maj := maj.push maji
+    let s ← get
+    set { s with choices := s.choices.push ⟨e,f,g,ch,chCalls⟩, majorities := s.majorities.push ⟨a,b,c,maj,majCalls⟩ }
     let s1 ← sigma e 6 11 25 false
     let h_s1 ← add h s1
     let k := (V2WalletHash.SHA256.constants.get (Fin.ofNat 64 t)).toNat
-    let k_w ← add (constant k) w[t]!
+    let kWord := constant k
+    let k_w ← add kWord w[t]!
     let ch_k_w ← add ch k_w
     let t1 ← add h_s1 ch_k_w
     let s0 ← sigma a 2 13 22 false
@@ -148,6 +243,10 @@ def compress (iv : Array Word) (block : ℕ) : StateM Builder (Array Word) := do
     c := b
     b := a
     a ← add t1 t2
+    let after ← get
+    let round : RoundRecord := ⟨block,t,input,w[t]!,kWord,addStart,sigmaStart,
+      choiceIndex,majorityIndex,#[a,b,c,d,e,f,g,h]⟩
+    set { after with rounds := after.rounds.push round }
   let out := #[a,b,c,d,e,f,g,h]
   let mut result := #[]
   for j in [0:8] do
@@ -164,7 +263,120 @@ def parent : StateM Builder (Array Wire) := do
 def replay : Array Wire × Builder := parent.run {}
 
 def Builder.normalCheckAll (b : Builder) : Bool :=
-  b.calls.all fun c => AggregateNativeSHANormalize.normalCheck c.1 c.2
+  b.calls.all fun c => AggregateNativeSHANormalize.normalCheck c.raw c.post
+
+def Call.shapeCheck (c : Call) (t : Trace) : Bool :=
+  match c.rowIndex with
+  | none => decide (c.out < t.base + t.gateCount ∧
+      ((c.post = [] ∧ c.out = 1) ∨ c.post = [(c.out,0)]))
+  | some k => decide (k < t.gateCount ∧ c.out = t.base + k ∧
+      t.row k = c.post ++ [(c.out,0)])
+
+def Builder.callsCheck (b : Builder) (t : Trace) : Bool :=
+  b.calls.all (fun c => c.shapeCheck t)
+
+/-- Structural grouping of the two gate calls for each full-adder bit.
+The final carry is discarded modulo 2^32, as in the C++ `add` function. -/
+abbrev AddRecord.Layout (r : AddRecord) (b : Builder) : Prop :=
+  r.x.size = 32 ∧ r.y.size = 32 ∧ r.out.size = 32 ∧
+    r.carries.size = 32 ∧ r.sumCalls.size = 32 ∧
+    r.carryCalls.size = 31 ∧ r.carries[0]! = 1 ∧
+    (∀ i : Fin 32,
+      r.sumCalls[i.val]! < b.calls.size ∧
+      b.calls[r.sumCalls[i.val]!]!.raw =
+        [(r.x[i.val]!,0),(r.y[i.val]!,0),(r.carries[i.val]!,0)] ∧
+      b.calls[r.sumCalls[i.val]!]!.out = r.out[i.val]!) ∧
+    (∀ i : Fin 31,
+      r.carryCalls[i.val]! < b.calls.size ∧
+      b.calls[r.carryCalls[i.val]!]!.raw =
+        [(r.x[i.val]!,r.y[i.val]!),
+          (r.x[i.val]!,r.carries[i.val]!),
+          (r.y[i.val]!,r.carries[i.val]!)] ∧
+      b.calls[r.carryCalls[i.val]!]!.out = r.carries[i.val+1]!)
+
+def AddRecord.shapeCheck (r : AddRecord) (b : Builder) : Bool :=
+  decide (r.Layout b)
+
+def Builder.addsCheck (b : Builder) : Bool :=
+  b.adds.all (fun r => r.shapeCheck b)
+
+abbrev SigmaRecord.Layout (r : SigmaRecord) (b : Builder) : Prop :=
+  r.x.size = 32 ∧ r.out.size = 32 ∧ r.calls.size = 32 ∧
+  r.a < 32 ∧ r.b < 32 ∧ r.c < 32 ∧
+  ∀ i : Fin 32,
+    r.calls[i.val]! < b.calls.size ∧
+    b.calls[r.calls[i.val]!]!.raw =
+      [(r.x[(i.val+r.a)%32]!,0), (r.x[(i.val+r.b)%32]!,0),
+        (if r.shift && 32 ≤ i.val+r.c then 1 else r.x[(i.val+r.c)%32]!,0)] ∧
+    b.calls[r.calls[i.val]!]!.out = r.out[i.val]!
+
+def SigmaRecord.shapeCheck (r : SigmaRecord) (b : Builder) : Bool :=
+  decide (r.Layout b)
+
+abbrev ChoiceRecord.Layout (r : ChoiceRecord) (b : Builder) : Prop :=
+  r.e.size = 32 ∧ r.f.size = 32 ∧ r.g.size = 32 ∧
+  r.out.size = 32 ∧ r.calls.size = 32 ∧
+  ∀ i : Fin 32,
+    r.calls[i.val]! < b.calls.size ∧
+    b.calls[r.calls[i.val]!]!.raw =
+      [(r.g[i.val]!,0),(r.e[i.val]!,r.f[i.val]!),
+        (r.e[i.val]!,r.g[i.val]!)] ∧
+    b.calls[r.calls[i.val]!]!.out = r.out[i.val]!
+
+def ChoiceRecord.shapeCheck (r : ChoiceRecord) (b : Builder) : Bool :=
+  decide (r.Layout b)
+
+abbrev MajorityRecord.Layout (r : MajorityRecord) (b : Builder) : Prop :=
+  r.a.size = 32 ∧ r.b.size = 32 ∧ r.c.size = 32 ∧
+  r.out.size = 32 ∧ r.calls.size = 32 ∧
+  ∀ i : Fin 32,
+    r.calls[i.val]! < b.calls.size ∧
+    b.calls[r.calls[i.val]!]!.raw =
+      [(r.a[i.val]!,r.b[i.val]!),(r.a[i.val]!,r.c[i.val]!),
+        (r.b[i.val]!,r.c[i.val]!)] ∧
+    b.calls[r.calls[i.val]!]!.out = r.out[i.val]!
+
+def MajorityRecord.shapeCheck (r : MajorityRecord) (b : Builder) : Bool :=
+  decide (r.Layout b)
+
+/-- Exact helper-to-state wiring of an emitted SHA-256 round. -/
+abbrev RoundRecord.Layout (r : RoundRecord) (b : Builder) : Prop :=
+  let ad := fun i : ℕ => b.adds[r.addStart+i]!
+  let sg := fun i : ℕ => b.sigmas[r.sigmaStart+i]!
+  let ch := b.choices[r.choiceIndex]!
+  let mj := b.majorities[r.majorityIndex]!
+  r.input.size = 8 ∧ r.output.size = 8 ∧
+  r.addStart + 7 ≤ b.adds.size ∧ r.sigmaStart + 2 ≤ b.sigmas.size ∧
+  r.choiceIndex < b.choices.size ∧ r.majorityIndex < b.majorities.size ∧
+  (sg 0).x = r.input[4]! ∧ (sg 0).a = 6 ∧ (sg 0).b = 11 ∧
+  (sg 0).c = 25 ∧ (sg 0).shift = false ∧
+  ch.e = r.input[4]! ∧ ch.f = r.input[5]! ∧ ch.g = r.input[6]! ∧
+  mj.a = r.input[0]! ∧ mj.b = r.input[1]! ∧ mj.c = r.input[2]! ∧
+  (ad 0).x = r.input[7]! ∧ (ad 0).y = (sg 0).out ∧
+  (ad 1).x = r.constant ∧ (ad 1).y = r.word ∧
+  (ad 2).x = ch.out ∧ (ad 2).y = (ad 1).out ∧
+  (ad 3).x = (ad 0).out ∧ (ad 3).y = (ad 2).out ∧
+  (sg 1).x = r.input[0]! ∧ (sg 1).a = 2 ∧ (sg 1).b = 13 ∧
+  (sg 1).c = 22 ∧ (sg 1).shift = false ∧
+  (ad 4).x = (sg 1).out ∧ (ad 4).y = mj.out ∧
+  (ad 5).x = r.input[3]! ∧ (ad 5).y = (ad 3).out ∧
+  (ad 6).x = (ad 3).out ∧ (ad 6).y = (ad 4).out ∧
+  r.output = #[(ad 6).out, r.input[0]!, r.input[1]!, r.input[2]!,
+    (ad 5).out, r.input[4]!, r.input[5]!, r.input[6]!]
+
+def RoundRecord.shapeCheck (r : RoundRecord) (b : Builder) : Bool :=
+  decide (r.Layout b)
+
+def Builder.roundsCheck (b : Builder) : Bool :=
+  b.rounds.all (fun r => r.shapeCheck b) &&
+    decide (b.rounds.size = 128 ∧ ∀ i : Fin 128,
+      (b.rounds[i.val]!).block = i.val / 64 ∧
+      (b.rounds[i.val]!).index = i.val % 64)
+
+def Builder.helpersCheck (b : Builder) : Bool :=
+  b.sigmas.all (fun r => r.shapeCheck b) &&
+  b.choices.all (fun r => r.shapeCheck b) &&
+  b.majorities.all (fun r => r.shapeCheck b) && b.roundsCheck
 
 def fixtureLeft : GordieHowe.QROM.Digest 32 :=
   fun i => Fin.ofNat 256 i.val
@@ -177,24 +389,130 @@ def fixtureRight : GordieHowe.QROM.Digest 32 :=
 
 def scheduleCheck (t : Trace) : Bool :=
   let (wires, b) := replay
-  b.normalCheckAll && decide (b.next = t.base + t.gateCount ∧
+  b.normalCheckAll && b.callsCheck t &&
+    decide (b.next = t.base + t.gateCount ∧
     b.rows = (t.rows.toList.take t.gateCount).toArray ∧
     ∀ i : Fin 256, wires[i.val]! = t.digestWire i)
 
+def fullCheck (t : Trace) : Bool :=
+  scheduleCheck t && replay.2.addsCheck
+
+def allCheck (t : Trace) : Bool :=
+  fullCheck t && replay.2.helpersCheck
+
+theorem allCheck_full (t : Trace) (h : allCheck t = true) :
+    fullCheck t = true := by
+  have hh : fullCheck t = true ∧ replay.2.helpersCheck = true := by
+    simpa [allCheck] using h
+  exact hh.1
+
+theorem allCheck_helpers (t : Trace) (h : allCheck t = true) :
+    replay.2.helpersCheck = true := by
+  have hh : fullCheck t = true ∧ replay.2.helpersCheck = true := by
+    simpa [allCheck] using h
+  exact hh.2
+
+theorem allCheck_sigma_layout (t : Trace) (h : allCheck t = true)
+    (j : ℕ) (hj : j < replay.2.sigmas.size) :
+    (replay.2.sigmas[j]).Layout replay.2 := by
+  have hh : (replay.2.sigmas.all (fun r => r.shapeCheck replay.2) = true ∧
+      replay.2.choices.all (fun r => r.shapeCheck replay.2) = true) ∧
+      replay.2.majorities.all (fun r => r.shapeCheck replay.2) = true := by
+    have hc := allCheck_helpers t h
+    simp only [Builder.helpersCheck, Bool.and_eq_true] at hc
+    exact hc.1
+  have hc := Array.all_eq_true.mp hh.1.1 j hj
+  simpa only [SigmaRecord.shapeCheck, SigmaRecord.Layout,
+    decide_eq_true_eq] using hc
+
+theorem allCheck_choice_layout (t : Trace) (h : allCheck t = true)
+    (j : ℕ) (hj : j < replay.2.choices.size) :
+    (replay.2.choices[j]).Layout replay.2 := by
+  have hh : (replay.2.sigmas.all (fun r => r.shapeCheck replay.2) = true ∧
+      replay.2.choices.all (fun r => r.shapeCheck replay.2) = true) ∧
+      replay.2.majorities.all (fun r => r.shapeCheck replay.2) = true := by
+    have hc := allCheck_helpers t h
+    simp only [Builder.helpersCheck, Bool.and_eq_true] at hc
+    exact hc.1
+  have hc := Array.all_eq_true.mp hh.1.2 j hj
+  simpa only [ChoiceRecord.shapeCheck, ChoiceRecord.Layout,
+    decide_eq_true_eq] using hc
+
+theorem allCheck_majority_layout (t : Trace) (h : allCheck t = true)
+    (j : ℕ) (hj : j < replay.2.majorities.size) :
+    (replay.2.majorities[j]).Layout replay.2 := by
+  have hh : (replay.2.sigmas.all (fun r => r.shapeCheck replay.2) = true ∧
+      replay.2.choices.all (fun r => r.shapeCheck replay.2) = true) ∧
+      replay.2.majorities.all (fun r => r.shapeCheck replay.2) = true := by
+    have hc := allCheck_helpers t h
+    simp only [Builder.helpersCheck, Bool.and_eq_true] at hc
+    exact hc.1
+  have hc := Array.all_eq_true.mp hh.2 j hj
+  simpa only [MajorityRecord.shapeCheck, MajorityRecord.Layout,
+    decide_eq_true_eq] using hc
+
+theorem allCheck_round_layout (t : Trace) (h : allCheck t = true)
+    (j : ℕ) (hj : j < replay.2.rounds.size) :
+    (replay.2.rounds[j]).Layout replay.2 := by
+  have hh : replay.2.roundsCheck = true := by
+    have hc := allCheck_helpers t h
+    simp only [Builder.helpersCheck, Bool.and_eq_true] at hc
+    exact hc.2
+  have hrounds : replay.2.rounds.all (fun r => r.shapeCheck replay.2) = true := by
+    have hp : replay.2.rounds.all (fun r => r.shapeCheck replay.2) = true ∧
+        decide (replay.2.rounds.size = 128 ∧ ∀ i : Fin 128,
+          (replay.2.rounds[i.val]!).block = i.val / 64 ∧
+          (replay.2.rounds[i.val]!).index = i.val % 64) = true := by
+      simpa [Builder.roundsCheck] using hh
+    exact hp.1
+  have hr := Array.all_eq_true.mp hrounds j hj
+  simpa only [RoundRecord.shapeCheck, RoundRecord.Layout,
+    decide_eq_true_eq] using hr
+
+theorem fullCheck_schedule (t : Trace) (h : fullCheck t = true) :
+    scheduleCheck t = true := by
+  have hh : scheduleCheck t = true ∧ replay.2.addsCheck = true := by
+    simpa [fullCheck] using h
+  exact hh.1
+
+theorem fullCheck_adds (t : Trace) (h : fullCheck t = true) :
+    replay.2.addsCheck = true := by
+  have hh : scheduleCheck t = true ∧ replay.2.addsCheck = true := by
+    simpa [fullCheck] using h
+  exact hh.2
+
+theorem fullCheck_add_layout (t : Trace) (h : fullCheck t = true)
+    (j : ℕ) (hj : j < replay.2.adds.size) :
+    (replay.2.adds[j]).Layout replay.2 := by
+  have hall := Array.all_eq_true.mp (fullCheck_adds t h) j hj
+  simpa [Builder.addsCheck, AddRecord.shapeCheck] using hall
+
 theorem scheduleCheck_normal (t : Trace) (h : scheduleCheck t = true) :
     replay.2.normalCheckAll = true := by
-  have hh : replay.2.normalCheckAll = true ∧
+  have hh : (replay.2.normalCheckAll = true ∧
+      replay.2.callsCheck t = true) ∧
       (replay.2.next = t.base + t.gateCount ∧
       replay.2.rows = (t.rows.toList.take t.gateCount).toArray ∧
       ∀ i : Fin 256, replay.1[i.val]! = t.digestWire i) := by
     simpa [scheduleCheck] using h
-  exact hh.1
+  exact hh.1.1
+
+theorem scheduleCheck_calls (t : Trace) (h : scheduleCheck t = true) :
+    replay.2.callsCheck t = true := by
+  have hh : (replay.2.normalCheckAll = true ∧
+      replay.2.callsCheck t = true) ∧
+      (replay.2.next = t.base + t.gateCount ∧
+      replay.2.rows = (t.rows.toList.take t.gateCount).toArray ∧
+      ∀ i : Fin 256, replay.1[i.val]! = t.digestWire i) := by
+    simpa [scheduleCheck] using h
+  exact hh.1.2
 
 theorem scheduleCheck_sound (t : Trace) (h : scheduleCheck t = true) :
     replay.2.next = t.base + t.gateCount ∧
     replay.2.rows = (t.rows.toList.take t.gateCount).toArray ∧
     ∀ i : Fin 256, replay.1[i.val]! = t.digestWire i := by
-  have hh : replay.2.normalCheckAll = true ∧
+  have hh : (replay.2.normalCheckAll = true ∧
+      replay.2.callsCheck t = true) ∧
       (replay.2.next = t.base + t.gateCount ∧
       replay.2.rows = (t.rows.toList.take t.gateCount).toArray ∧
       ∀ i : Fin 256, replay.1[i.val]! = t.digestWire i) := by
@@ -205,10 +523,86 @@ theorem schedule_normalization_sound (t : Trace)
     (h : scheduleCheck t = true)
     (k : ℕ) (hk : k < replay.2.calls.size)
     (bits : ℕ → Bool) (h0 : bits 0 = true) (h1 : bits 1 = false) :
-    AggregateNativeSHAEmitter.gateBool bits replay.2.calls[k].1 =
-      AggregateNativeSHAEmitter.gateBool bits replay.2.calls[k].2 := by
+    AggregateNativeSHAEmitter.gateBool bits replay.2.calls[k].raw =
+      AggregateNativeSHAEmitter.gateBool bits replay.2.calls[k].post := by
   have hall := Array.all_eq_true.mp (scheduleCheck_normal t h) k hk
   exact AggregateNativeSHANormalize.normalCheck_sound _ _ hall bits h0 h1
+
+/-- Every replayed call has an authenticated source row at its recorded
+index, or is exactly one of the two native shortcut forms. -/
+theorem schedule_call_shape (t : Trace) (h : scheduleCheck t = true)
+    (k : ℕ) (hk : k < replay.2.calls.size) :
+    (match replay.2.calls[k].rowIndex with
+      | none => replay.2.calls[k].out < t.base + t.gateCount ∧
+          ((replay.2.calls[k].post = [] ∧ replay.2.calls[k].out = 1) ∨
+            replay.2.calls[k].post = [(replay.2.calls[k].out,0)])
+      | some row => row < t.gateCount ∧
+          replay.2.calls[k].out = t.base + row ∧
+          t.row row = replay.2.calls[k].post ++ [(replay.2.calls[k].out,0)]) := by
+  have hc := Array.all_eq_true.mp (scheduleCheck_calls t h) k hk
+  cases hr : replay.2.calls[k].rowIndex <;>
+    simpa [Builder.callsCheck, Call.shapeCheck, hr] using hc
+
+/-- Compositional semantic refinement of *every* replayed native gate call,
+including zero and linear shortcuts. It applies to an arbitrary satisfying
+field assignment, not merely the test witness. -/
+theorem schedule_call_value (t : Trace)
+    (htrace : t.shapeCheck = true) (hschedule : scheduleCheck t = true)
+    (v : ℕ → GF2_256) (hone : v 0 = 1) (hzero : v 1 = 0)
+    (hbase : ∀ j < t.base, v j = 0 ∨ v j = 1)
+    (hrows : ∀ i : Fin t.gateCount,
+      AggregateNativeSHAEmitter.termSum v (t.row i.val) = 0)
+    (k : ℕ) (hk : k < replay.2.calls.size) :
+    v replay.2.calls[k].out = AggregateNativeSHAGates.bit
+      (AggregateNativeSHAEmitter.gateBool
+        (AggregateNativeSHAEmitter.extractedBits v) replay.2.calls[k].raw) := by
+  let c := replay.2.calls[k]
+  let bits := AggregateNativeSHAEmitter.extractedBits v
+  have hb0 : bits 0 = true := by simp [bits, AggregateNativeSHAEmitter.extractedBits, hone]
+  have hb1 : bits 1 = false := by simp [bits, AggregateNativeSHAEmitter.extractedBits, hzero]
+  have hn : AggregateNativeSHAEmitter.gateBool bits c.raw =
+      AggregateNativeSHAEmitter.gateBool bits c.post :=
+    schedule_normalization_sound t hschedule k hk bits hb0 hb1
+  have hall := t.all_outputs_boolean htrace v hone hbase hrows
+  have hc := schedule_call_shape t hschedule k hk
+  cases hr : c.rowIndex with
+  | none =>
+      rw [hr] at hc
+      rcases hc.2 with ⟨he,ho⟩ | hlin
+      · have hraw : AggregateNativeSHAEmitter.gateBool bits c.raw = false := by
+          rw [hn]
+          simp [c, he, AggregateNativeSHAEmitter.gateBool]
+        simpa [c, bits, ho, hraw, hzero, AggregateNativeSHAGates.bit]
+      · have hv := AggregateNativeSHAEmitter.bit_extracted v c.out
+          (hall c.out hc.1)
+        rw [hlin] at hn
+        simpa [c, bits, hlin, AggregateNativeSHAEmitter.gateBool, hb0, hn]
+          using hv.symm
+  | some row =>
+      rw [hr] at hc
+      let i : Fin t.gateCount := ⟨row, hc.1⟩
+      have hpost : t.gate i = c.post := by
+        unfold Trace.gate
+        rw [hc.2.2]
+        exact List.dropLast_concat
+      have hv := t.output_value htrace v hone hbase hrows i
+      have hout : c.out = t.base + i.val := hc.2.1
+      rw [← hout, hpost] at hv
+      simpa [c, bits, hn] using hv
+
+theorem schedule_call_value! (t : Trace)
+    (htrace : t.shapeCheck = true) (hschedule : scheduleCheck t = true)
+    (v : ℕ → GF2_256) (hone : v 0 = 1) (hzero : v 1 = 0)
+    (hbase : ∀ j < t.base, v j = 0 ∨ v j = 1)
+    (hrows : ∀ i : Fin t.gateCount,
+      AggregateNativeSHAEmitter.termSum v (t.row i.val) = 0)
+    (k : ℕ) (hk : k < replay.2.calls.size) :
+    v replay.2.calls[k]!.out = AggregateNativeSHAGates.bit
+      (AggregateNativeSHAEmitter.gateBool
+        (AggregateNativeSHAEmitter.extractedBits v) replay.2.calls[k]!.raw) := by
+  have h := schedule_call_value t htrace hschedule v hone hzero hbase hrows k hk
+  simpa [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?,
+    Array.getElem?_eq_getElem hk] using h
 
 /-- Every field assignment satisfying a checked native trace evaluates the
 independently replayed SHA output wires to the pinned digest bits. The replay

@@ -7,6 +7,7 @@
 #include "gordiehowe/bench/hash_comparisons/signed_payment.h"
 #include "gordiehowe/folding/aggregate_merkle_path.h"
 #include "gordiehowe/folding/issued_merkle_block.h"
+#include "gordiehowe/folding/signed_wallet_controls.h"
 #include "gordiehowe/instances.h"
 
 namespace proofs::gordiehowe::examples::signed_payment_bench {
@@ -40,6 +41,99 @@ Digest wallet_pin(std::span<const uint8_t> program,
   Digest out;
   hash.DigestData(out.data);
   return out;
+}
+
+int measure_layout(const bench::Flags& flags) {
+  if (bench::apply_common_flags(flags) != P::kId)
+    throw bench::UsageError("signed packet controls use --profile v2");
+  const size_t lanes = flags.num("lanes"), terminal = flags.num("terminal-cells");
+  const size_t depth = flags.num("path-depth");
+  if (flags.given("proof-out") && !flags.on("prove"))
+    throw bench::UsageError("--proof-out requires --prove");
+  if (depth > 15) throw bench::UsageError("the signed H opening has height at most 15");
+  if (!lanes || lanes > UINT32_MAX || terminal < 16)
+    throw bench::UsageError("positive wallet count and at least 16 terminal cells required");
+  emu::Env<P> env;
+  const auto relation = compile_payment<P>(env, make_payment(0));
+  const auto& wallet = relation.typed<WalletSystem>();
+  SecureRandomEngine rng;
+  std::vector<PaymentStatement<Value>> statements;
+  std::vector<Bytes> public_inputs, headers, packets;
+  std::vector<uint64_t> lengths;
+  std::vector<folding::SignedWalletPath> paths;
+  size_t total_bytes = 0, control_bytes = 0;
+  for (size_t i = 0; i < lanes; ++i) {
+    const auto fixture = make_payment(static_cast<uint32_t>(i));
+    const auto local = wallet.compiled().prepare(wallet.statement(fixture.statement));
+    std::vector<size_t> section_bytes;
+    WalletSystem::ProveOptions options;
+    options.domain_bytes = &section_bytes;
+    auto packet = local.prove(wallet.witness(fixture.witness), rng, options);
+    if (!local.verify(packet)) return 1;
+    const auto layout = folding::SignedWalletLayout::from_packet(packet);
+    if (!layout || section_bytes.size() != 2) return 1;
+    const auto header = layout->header();
+    const auto parsed = folding::SignedWalletLayout::from_header(header, packet.size());
+    if (!parsed || !parsed->matches_controls(packet)) return 1;
+    for (size_t d = 0; d < section_bytes.size(); ++d) {
+      const auto [start, end] = parsed->sections()[d];
+      if (end - start != section_bytes[d]) return 1;
+    }
+    if (depth) {
+      const auto claim = local.replay_for_merkle_aggregation(packet, 1, MerklePathEncoding::kComplete);
+      if (!claim) return 1;
+      const auto cut = folding::plan_merkle_cut(*claim, depth);
+      if (!cut || !cut->top) {
+        std::fprintf(stderr, "wallet %zu has no isolated depth-%zu path\n", i, depth);
+        return 1;
+      }
+      std::vector<Digest> literal;
+      folding::split_merkle_path(*claim, *cut, depth, literal);
+      const auto checked = folding::check_merkle_remainder<SHA256>(*claim, *cut, depth, literal);
+      if (!checked || layout->sibling_offset(1, 0) != claim->path_offset) return 1;
+      paths.push_back({i, 1, checked->start, checked->leaf, checked->top, cut->hidden_slots});
+    }
+    total_bytes += packet.size();
+    control_bytes += header.size();
+    if (flags.on("prove")) {
+      statements.push_back(fixture.statement);
+      auto& st = public_inputs.emplace_back(fixture.statement.pk.begin(), fixture.statement.pk.end());
+      st.insert(st.end(), fixture.statement.id.begin(), fixture.statement.id.end());
+      headers.push_back(header);
+      lengths.push_back(packet.size());
+      packets.push_back(std::move(packet));
+    }
+  }
+  std::printf("ISSUED_LAYOUT lanes=%zu wallets_bytes=%zu control_bytes=%zu path_edges=%zu accepted=1\n",
+              lanes, total_bytes, control_bytes, paths.size()*depth);
+  std::fflush(stdout);
+  if (!flags.on("prove")) return 0;
+  const auto start = Clock::now();
+  const auto pin = wallet_pin(wallet.compiled().digest(), statements);
+  auto part = folding::SignedWalletControlBlock::make(pin, public_inputs, headers, lengths, terminal, paths);
+  if (!part) return 1;
+  auto witness = part->assignment(packets);
+  if (!witness) return 1;
+  const auto roots = folding::aggregate_assignment_roots(part->block, part->program, *witness);
+  if (!roots) return 1;
+  const double prepare_ms = ms(start);
+  const auto proving = Clock::now();
+  const auto proof = folding::prove_quadratic_aggregate(part->block, part->program, std::move(*witness));
+  if (!proof) return 1;
+  const double prove_ms = ms(proving);
+  const auto verifying = Clock::now();
+  if (!folding::verify_quadratic_aggregate(part->block, part->program, *proof, &*roots)) return 1;
+  const double verify_ms = ms(verifying);
+  auto incorrect = *roots;
+  incorrect[0].data[0] ^= 1;
+  if (folding::verify_quadratic_aggregate(part->block, part->program, *proof, &incorrect)) return 1;
+  issued_rs::save_verified_proof(flags, *proof);
+  std::printf("ISSUED_LAYOUT_PROOF lanes=%zu terminal_cells=%zu wallets_bytes=%zu length_bytes=%zu "
+              "control_bytes=%zu framed_bytes=%llu path_edges=%zu binary_equations=%zu proof_bytes=%zu "
+              "prepare_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f accepted=1\n",
+              lanes, terminal, total_bytes, 8*lanes, control_bytes, static_cast<unsigned long long>(part->block.capacity),
+              paths.size()*depth, part->program.binary.equations, proof->size(), prepare_ms, prove_ms, verify_ms);
+  return 0;
 }
 
 int measure_issued(const bench::Flags &flags) {
@@ -171,5 +265,14 @@ int main(int argc, char **argv) {
            .flag("proof-out", "", "save the first verified endpoint proof to this path")
            .flag("reps", "3", "measurement repetitions")
            .toggle("prove-endpoints", "prove the committed interpolation traces of the issued wallets");
-     }, gordiehowe::examples::signed_payment_bench::issued_rs::run}});
+     }, gordiehowe::examples::signed_payment_bench::issued_rs::run},
+    {"layout", "check public run headers against signed wallets and prove their committed packet layout",
+     [](bench::Flags& f) {
+       bench::add_common_flags(f);
+       f.flag("lanes", "1", "number of issued wallets")
+           .flag("path-depth", "0", "SHA path edges per wallet on the committed packet tape")
+           .flag("proof-out", "", "save the verified packet-layout proof to this path")
+           .flag("terminal-cells", "4096", "maximum field cells disclosed at either terminal")
+           .toggle("prove", "prove the framing and length controls on the complete two-field packet tape");
+     }, gordiehowe::examples::signed_payment_bench::measure_layout}});
 }

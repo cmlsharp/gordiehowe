@@ -112,6 +112,22 @@ theorem gate_row_refines_raw (raw post : List Term)
   rw [hn]
   exact hv
 
+/-- The native zero-wire shortcut is semantically exact. -/
+theorem zero_shortcut (raw : List Term)
+    (hcheck : normalCheck raw [] = true)
+    (bits : ℕ → Bool) (h0 : bits 0 = true) (h1 : bits 1 = false) :
+    gateBool bits raw = bits 1 := by
+  rw [normalCheck_sound raw [] hcheck bits h0 h1]
+  simp [gateBool, h1]
+
+/-- The native one-linear-term shortcut returns the preexisting wire. -/
+theorem linear_shortcut (raw : List Term) (x : ℕ)
+    (hcheck : normalCheck raw [(x,0)] = true)
+    (bits : ℕ → Bool) (h0 : bits 0 = true) (h1 : bits 1 = false) :
+    gateBool bits raw = bits x := by
+  rw [normalCheck_sound raw [(x,0)] hcheck bits h0 h1]
+  simp [gateBool, h0]
+
 /-- The two consecutive rows of the native full adder refine its Boolean
 sum and carry, even when the C++ emitter skips or cancels source terms. -/
 theorem fullAdder_rows (a b carry : ℕ) (sumPost carryPost : List Term)
@@ -140,5 +156,31 @@ theorem fullAdder_rows (a b carry : ℕ) (sumPost carryPost : List Term)
       rw [gateBool_correct, AggregateNativeSHAGates.majority]
       simp [termSum, termValue, add_assoc]
     exact hc.trans hvalue
+
+theorem gateBool_sum (bits : ℕ → Bool) (h0 : bits 0 = true)
+    (a b carry : ℕ) :
+    gateBool bits [(a,0),(b,0),(carry,0)] =
+      ((bits a ^^ bits b) ^^ bits carry) := by
+  cases ha : bits a <;>
+    cases hb : bits b <;>
+    cases hc : bits carry <;>
+    simp [gateBool, h0, ha, hb, hc]
+
+theorem gateBool_carry (bits : ℕ → Bool) (a b carry : ℕ) :
+    gateBool bits [(a,b),(a,carry),(b,carry)] =
+      Bool.atLeastTwo (bits a) (bits b) (bits carry) := by
+  cases ha : bits a <;>
+    cases hb : bits b <;>
+    cases hc : bits carry <;>
+    simp [gateBool, ha, hb, hc, Bool.atLeastTwo]
+
+theorem gateBool_choice (bits : ℕ → Bool) (h0 : bits 0 = true)
+    (e f g : ℕ) :
+    gateBool bits [(g,0),(e,f),(e,g)] =
+      ((bits e && bits f) ^^ ((!bits e) && bits g)) := by
+  cases he : bits e <;>
+    cases hf : bits f <;>
+    cases hg : bits g <;>
+    simp [gateBool, h0, he, hf, hg]
 
 end GordieHowe.Folding.AggregateNativeSHANormalize

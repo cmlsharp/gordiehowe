@@ -86,6 +86,16 @@ template <> class SwitchDomain<GF2_256<>> {
                             inverse_, point(pos));
   }
 
+  template <class Visitor>
+  void visit_weights(size_t pos, Visitor visit) const {
+    if (pos < size_.k) {
+      visit(pos, f_.one());
+      return;
+    }
+    const auto row = weights(pos);
+    for (size_t i = 0; i < row.size(); ++i) visit(i, row[i]);
+  }
+
   // Input is column-major with sixteen interleaved rows.
   std::vector<E> encode(std::span<const E> message) const {
     OuterBinaryBasis basis(f_);
@@ -157,15 +167,28 @@ template <> class SwitchDomain<Fp64G4> {
       scale = b_.negf(b_.mulf(scale, step));
       b_.mul(step, inverse_root);
     }
-    const auto inv = batch_invert(b_, den);
-    for (size_t i = 0; i < size.k; ++i) inverse_[i] = f_.of_scalar(inv[i]);
+    inverse_ = batch_invert(b_, den);
   }
 
   E point(size_t i) const { return f_.of_scalar(b_.powf(omega_, i)); }
 
+  // The interpolation nodes and all public row weights lie in the base
+  // field. A systematic query selects one coordinate directly.
+  template <class Visitor>
+  void visit_weights(size_t pos, Visitor visit) const {
+    if (pos < size_.k) {
+      visit(pos, b_.one());
+      return;
+    }
+    const auto row = lagrange_weights(b_, [this](size_t i) { return nodes_[i]; },
+                                      inverse_, b_.powf(omega_, pos));
+    for (size_t i = 0; i < row.size(); ++i) visit(i, row[i]);
+  }
+
   std::vector<E> weights(size_t pos) const {
-    return lagrange_weights(f_, [this](size_t i) { return f_.of_scalar(nodes_[i]); },
-                            inverse_, point(pos));
+    std::vector<E> out(size_.k, f_.zero());
+    visit_weights(pos, [&](size_t i, B w) { out[i] = f_.of_scalar(w); });
+    return out;
   }
 
   // At z=w^j outside the systematic prefix, 1/(z-w^i) equals
@@ -200,13 +223,17 @@ template <> class SwitchDomain<Fp64G4> {
     power = b_.one();
     const B inv_w = b_.invertf(omega_);
     for (size_t i = 0; i < k; ++i) {
-      coeff[i] = b_.mulf(inverse_[i].e[0], power);
+      coeff[i] = b_.mulf(inverse_[i], power);
       b_.mul(power, inv_w);
     }
     for (size_t row = 0; row < 16; ++row) {
       for (size_t limb = 0; limb < 4; ++limb) {
         for (size_t i = 0; i < k; ++i)
           work[i] = b_.mulf(coeff[i], message[16 * i + row].e[limb]);
+        // Wallet bits and quadratic-subfield endpoints leave whole base
+        // coordinates zero. Their linear codeword is already zero in out.
+        if (std::all_of(work.begin(), work.begin() + k, [&](B x) { return x == b_.zero(); }))
+          continue;
         std::fill(work.begin() + k, work.end(), b_.zero());
         FFT<Fp64G>::fftf(work.data(), n, omega_, n, b_);
         for (size_t j = 0; j < n; ++j) b_.mul(work[j], kernel[j]);
@@ -224,7 +251,7 @@ template <> class SwitchDomain<Fp64G4> {
   const Fp64G& b_;
   B omega_;
   std::vector<B> nodes_;
-  std::vector<E> inverse_;
+  std::vector<B> inverse_;
 };
 
 }  // namespace proofs::gordiehowe::folding

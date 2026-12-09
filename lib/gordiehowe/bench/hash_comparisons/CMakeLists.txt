@@ -43,9 +43,12 @@ endforeach()
 add_test(NAME GordieHoweIssuedBlock.CommittedInterpolation
          COMMAND aggregation_issued_bench rs --profile v2 --lanes 2 --seed 41 --reps 1
                                          --prove-endpoints --terminal-cells 4096)
+add_test(NAME GordieHoweIssuedBlock.PacketLayout
+         COMMAND aggregation_issued_bench layout --profile v2 --lanes 2 --seed 41 --path-depth 2)
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.QuadraticSignedWalletPaths
                      GordieHoweIssuedBlock.Interpolation.narrow
                      GordieHoweIssuedBlock.Interpolation.v2
+                     GordieHoweIssuedBlock.PacketLayout
                      GordieHoweIssuedBlock.CommittedInterpolation PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")

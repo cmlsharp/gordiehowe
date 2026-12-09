@@ -94,6 +94,7 @@ class AggregateMerklePath {
   AggregateProgram program{};
   AggregationBlock block;
   AggregateAssignment assignment;
+  size_t used_binary_cells() const { return values_.size() - 1; }
 
  private:
   static Wire literal(bool b) { return b ? kOne : kZero; }

@@ -34,11 +34,12 @@ verifier. Applied to two Merkle edges in each of eight issued wallets, the
 prover took 8.48 seconds on one M2 Pro core and produced a 728,992-byte
 outer proof. The complete packet grew because it retained the remaining
 wallet bytes. Across 256 signed wallets, an outer proof of all four committed
-interpolation checks occupied 906,144 bytes and took 14.29 seconds to
-produce and 3.82 seconds to verify on one core. The verifier was given
+interpolation checks occupied 906,144 bytes and took 10.59 seconds to
+produce and 2.12 seconds to verify on one core. The verifier was given
 authenticated trace roots. For the complete wallet relation, the same
-earlier stopping rule gives a projected 2.25 MiB or $13.76\times$ compression
-with explicit Boolean hash circuits. Its end-to-end runtime remains open.
+earlier stopping rule gives a projected 2.26 MiB or $13.70\times$ compression
+with explicit Boolean hash circuits and all public parsing controls and
+lengths charged. Its end-to-end runtime remains open.
 Lean verifies completeness and gives distinct classical and quantum
 random-oracle knowledge bounds for the fixed 32-byte outer protocol. Its signed payment
 application requires a circuit realizing the wallet verifier. We
@@ -320,6 +321,16 @@ With these bytes charged separately the compact V2 estimate is
 2,723,904 bytes with independent Merkle paths or 2,114,784 bytes with
 shared siblings.
 
+We also disclosed the original alternating column-run lengths and Merkle
+sibling counts. These eight 32-bit words fixed the domain boundaries in
+each of 256 independently issued V2 ROM packets. The prover constrains
+their bits on the original tape. A sibling input can then refer directly
+to its byte address. The measured overhead was 8,192 bytes across the
+block, or 10,240 bytes including the vector of packet lengths. With both
+charged, the 4,096-cell terminal scenario below projects 1,929,216 bytes
+($16.83\times$) with packed hashes and 2,370,688 bytes ($13.70\times$)
+with explicit Boolean hashes. The denominator is $256\cdot126{,}828$ bytes.
+
 \section{A constrained code switch}
 We adapt the row fold and code switch of FlashProve, Constructions D.6--D.7
 \cite{flash}, and the constrained-code reductions of~\cite{cfw}.
@@ -519,6 +530,23 @@ Wallets & Input (B) & Outer proof (B) & Packet (B) & Prove (s) & Verify (s)\\
 \end{tabular}
 \end{table}
 
+For a separate experiment we committed to the full 126,828-byte original
+packet of one wallet in both fields. Checking their equality, the public
+run words, the length prefix and the final zero padding gave 822,624 bytes.
+After each pair of GKR variable bindings, the prover merged terms with
+the same remaining left and right addresses. This reduced the median
+one-core proving time from 13.52 s to 5.99 s and produced identical proof
+bytes. Adding two tagged SHA-256 edges from the original H opening gave
+829,600 bytes. Using base-field interpolation weights and the sparse
+terminal equations brought the framing proof to 3.64 s. The two-edge
+proof took 4.54 s to produce and 1.03 s to verify. Constructing its
+program, assignment and public roots took 2.22 s separately. The SHA
+gates read the sibling bits directly from the committed packet. These
+checks take the path endpoints and both roots from native wallet replay.
+The same optimization reduced production of the eight-wallet hybrid
+packet with a 4,096-cell terminal from 9.07 s to 3.62 s at unchanged
+size. These timings are medians of three runs on one M2 Pro thread.
+
 One signed wallet costs 9,414 native SHA-256 compressions in this fixture,
 including 2,204 for Merkle verification. The two GKR transcripts append
 273,137 and 67,996 public zero bytes before their first challenge. With
@@ -566,6 +594,12 @@ The medians cover three runs of each schedule on one M2 Pro core. Issuing
 and replaying the wallets took 25.90--26.78 s, and independently computing
 their public trace roots took 9.32--9.53 s. A standard lossless Zstandard
 frame reduced the 906,144-byte proof to 859,025 bytes on this fixture.
+The optimized implementation produced the identical 906,144 bytes in
+10.59 s, verified in 2.12 s, and constructed the public roots in
+7.56 s. The run peaked at 6.24 GiB. Four GKR terminal rows touch only
+the shared pad cell, systematic queries select one coordinate, and the
+odd code's public interpolation weights lie in the Goldilocks base
+field. Exploiting these facts preserves the proof transcript.
 With two SHA-256 edges delegated in each of eight wallets, the larger
 terminal cap also reduced the outer proof from 728,992 to 545,632 bytes.
 The complete packet in that case occupied 1,558,548 bytes.
@@ -736,6 +770,12 @@ interpolation on both domains, and quadratic circuits for SHA-256 and
 the cSHAKE256 challenge stream. These circuits admit hash checkpoints
 bound to their parent states. Lean also checks all 106 generated
 certificate files for the signed wallet's application circuit.
+The signed binary-domain reduction derives its eleven opening targets
+and its 32,200 committed coefficients from the packet, its public
+statement, and the fixed compiler map. A native fixture checks the two
+masked zerocheck rows against this calculation. A separate Lean theorem
+transports SHA corner equations through the substitution of a physical
+packet bit for a sibling input.
 Connecting the full byte verifier to an efficiently sized pair of
 outer circuits is the outstanding step for an end-to-end compact
 wallet benchmark.

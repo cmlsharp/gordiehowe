@@ -14,8 +14,14 @@ void polynomial_grid(const F& f) {
     SwitchDomain<F> grid(f, size);
     auto value = [&](size_t q, size_t row) {
       auto z = grid.point(q), acc = f.zero();
-      for (size_t i = k; i-- > 0;)
-        acc = f.addf(f.mulf(z, acc), f.of_scalar_field((row+1)*(i+1)));
+      for (size_t i = k; i-- > 0;) {
+        auto coefficient = f.of_scalar_field((row+1)*(i+1));
+        if constexpr (std::is_same_v<F, Fp64G4>) {
+          for (size_t limb = 1; limb <= row % 4; ++limb)
+            coefficient.e[limb] = f.base_field().of_scalar((row+1)*(i+1)+limb);
+        }
+        acc = f.addf(f.mulf(z, acc), coefficient);
+      }
       return acc;
     };
     std::vector<typename F::Elt> message(16*k);

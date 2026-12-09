@@ -15,7 +15,11 @@ def main():
                         help="use measured GH hash gates or individually allocated Boolean gates")
     parser.add_argument("--terminal-sweep", action="store_true",
                         help="compare stopping depths in the non-private outer proof")
+    parser.add_argument("--public-run-layout", action="store_true",
+                        help="charge the measured public V2 run controls and all u64 packet lengths")
     args = parser.parse_args()
+    if args.public_run_layout and args.profile != "v2":
+        parser.error("the run-control measurement uses the signed V2 ROM wallet format")
     wide = args.profile in ("wide", "v2q")
     if wide and args.hash_layout == "bit-dag":
         parser.error("the bit-DAG counter implements SHA-256 and Keccak-f[1600]; wide wallets also use SHA-384")
@@ -25,6 +29,12 @@ def main():
     trace = next(row for row in read_csv("signed-traces.csv", HERE)
                  if row["profile"] == args.profile and row["seed"] == "41")
     batch = 256
+    public_bytes = 0
+    if args.public_run_layout:
+        layout = next(row for row in read_csv("issued-packet-layout.csv", HERE)
+                      if row["case"] == "headers_only" and int(row["lanes"]) == batch)
+        public_bytes = int(layout["control_bytes"]) + int(layout["length_bytes"])
+        print("charged public run controls and lengths (bytes)", public_bytes)
     model = estimate(timings, trace, batch, 1, 2.5, 1.25, 0, signature="inner")
     if args.hash_layout == "bit-dag":
         from hash_dag_costs import keccak_profile, sha256_profile
@@ -68,7 +78,7 @@ def main():
     print("\nfull packet-bit copies in each field, including ordered u64le lengths")
     print("framed words", words, "bits per copy", bits, "count bytes", count_bytes)
     print("separate_bytes separate_ratio expected_shared_bytes expected_shared_ratio")
-    sizes = [bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
+    sizes = [public_bytes + bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
                                model["queries"], allowance, count_bytes, shared)
              for shared in (False, True)]
     print(sizes[0], f"{model['input_bytes'] / sizes[0]:.2f}",
@@ -78,7 +88,7 @@ def main():
         for cap in (16, 64, 256, 1024, 4096, 16384, 65536):
             depth = [len(list(switch_stages(c, terminal_cells=cap))) for c in bound_cells]
             assert all(depth)
-            size = bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
+            size = public_bytes + bound_packet_wire(bound_cells, 2 * original_bytes, digest_bytes,
                                      model["queries"], allowance, count_bytes, True, cap)
             print(cap, *depth, size, f"{model['input_bytes'] / size:.2f}")
     print("framed layouts (n/k/terminal rounding charged)")

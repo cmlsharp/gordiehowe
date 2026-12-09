@@ -41,11 +41,23 @@ The public inputs for this experiment are the ordered wallet statements, packet 
 
 At 256 wallets the two tables held 1,835,024 odd cells and 5,015,056 binary cells including padding. Disclosing 16 terminal cells per field gave a **1,089,824-byte proof**. The prover took **13.68 s** and verification took **3.64 s** on one M2 Pro core, medians of three repetitions at seed 41. Issuing and replaying the 256 wallets took 25.90 s separately, and deriving both public roots took 9.32 s. The process peaked at 6.99 GiB. The original wallets totaled 32,411,264 bytes. The payment compression ratio requires verifying the complete wallet relation. [Recorded proofs](issued-rs-proofs.csv)
 
-Raising the public terminal disclosure cap to 4,096 cells per field shortened the same interpolation proof by **16.85%**, to **906,144 bytes**, with medians of **14.29 s** to prove and **3.82 s** to verify. The two actual disclosures held 464 and 1,232 cells. One Zstandard frame at level 19 reduced this proof to 859,025 bytes. With the same cap, proving the two-wallet V1 interpolation relation took 3.39 s and 729,696 bytes, compared with 89 ms and 360,384 bytes for V2. Applying the cap to the two-edge SHA experiment at eight wallets reduced the outer proof from 728,992 to 545,632 bytes. [Interpolation runs](issued-rs-proofs.csv) · [SHA runs](quadratic-issued-paths-terminal.csv)
+Raising the public terminal disclosure cap to 4,096 cells per field shortened the same interpolation proof by **16.85%**, to **906,144 bytes**, with medians of **14.29 s** to prove and **3.82 s** to verify. Using sparse GKR terminal rows and base-field interpolation reduced those medians to **10.59 s** and **2.12 s**. The output matched all 906,144 saved bytes. Preparing the public roots took 7.56 s and the run peaked at 6.24 GiB. The two actual disclosures held 464 and 1,232 cells. One Zstandard frame at level 19 reduced this proof to 859,025 bytes. With the same cap, proving the two-wallet V1 interpolation relation took 3.39 s and 729,696 bytes, compared with 89 ms and 360,384 bytes for V2. Applying the cap to the two-edge SHA experiment at eight wallets reduced the outer proof from 728,992 to 545,632 bytes. [Interpolation runs](issued-rs-proofs.csv) · [SHA runs](quadratic-issued-paths-terminal.csv)
 
 ```sh
 GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_issued_bench rs \
   --profile v2 --lanes 256 --seed 41 --reps 3 --prove-endpoints --terminal-cells 4096
+```
+
+### Reading SHA siblings from the committed wallet
+
+In 256 independently issued V2 wallets, publishing the original column-run lengths and Merkle sibling counts cost 8,192 bytes. Publishing each packet's u64 length cost another 2,048 bytes. These values let the verifier compute the offset of every sibling and constrain the original control words on the same tape. With this 10,240-byte overhead, the 4,096-cell terminal scenario projects **2,370,688 bytes (13.70×)** with explicit Boolean hashes or **1,929,216 bytes (16.83×)** with packed hashes. These ratios use the article's representative input of 256 × 126,828 bytes. The actual 256-wallet header experiment consumed 32,411,264 bytes. [Reproduce the estimate](switch_parameters.py) · [Layout measurements](issued-packet-layout.csv)
+
+For one 126,828-byte wallet, the proof of its two committed bit copies, framing, and public run words occupied 822,624 bytes. Merging like monomials after each pair of GKR variable bindings reduced median proving time from 13.52 s to **5.99 s**. The saved proofs were byte-for-byte identical. Sparse terminal rows and base-field interpolation brought the same framing proof to **3.64 s**. Adding two tagged SHA-256 edges from the wallet's native H opening produced **829,600 bytes in 4.54 s**, with **1.03 s** verification and **2.22 s** to prepare the program, assignment and independent roots. The SHA inputs reference the original sibling bytes directly. The caller supplies both roots and the path endpoints derived by wallet replay. Two wallets with four edges produced 868,896 bytes in 13.69 s, in one run. The eight-wallet hybrid with all surviving checks verified by native GH also improved from 9.07 s to **3.62 s** at the same 1,558,548 packet bytes. [Packet benchmark](issued-packet-layout.csv) · [Hybrid measurements](quadratic-issued-paths-terminal.csv) · [Lean slot substitution](../../formal/GordieHowe/ProofSystem/Folding/AggregateNativeSHAPacket.lean)
+
+```sh
+GH_THREADS=single GH_ROUND_TARGET=246 build/bench/aggregation_issued_bench layout \
+  --profile v2 --lanes 1 --seed 41 --path-depth 2 --prove
+python3 analysis/aggregation/switch_parameters.py --public-run-layout --hash-layout bit-dag --terminal-sweep
 ```
 
 ## Fresh-witness measurements

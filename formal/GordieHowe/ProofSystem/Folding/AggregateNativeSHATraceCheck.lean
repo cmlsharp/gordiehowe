@@ -13,7 +13,7 @@ def main (args : List String) : IO UInt32 := do
     let contents ← IO.FS.readFile path
     match checkText contents with
     | some trace =>
-      if scheduleCheck trace then
+      if allCheck trace then
         IO.println s!"checked {trace.gateCount} SHA gates and {trace.rows.size} raw rows"
         return 0
       else
