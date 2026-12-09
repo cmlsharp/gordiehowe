@@ -1232,11 +1232,14 @@ public import GordieHowe.ProofSystem.Folding.SwitchTerminalRBR
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalROM
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalSPIOP
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatCompiler
+public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatCausal
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatFormat
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatLocalCounts
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatPositions
+public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatPrefix
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatRead
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatReaders
+public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatRecursive
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatSchedule
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatSemantics
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatSetting
@@ -1312,6 +1315,9 @@ public import GordieHowe.ProofSystem.Folding.V2SignedPrivateTraceCheck
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivateCompleted
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivateSourceEmbed
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivateRawBridge
+public import GordieHowe.ProofSystem.Folding.V2SignedPrivatePinDecode
+public import GordieHowe.ProofSystem.Folding.V2SignedPrivatePinDecodeExamples
+public import GordieHowe.ProofSystem.Folding.V2SignedPrivatePinFragment
 public import GordieHowe.ProofSystem.Folding.V2SignedPublicDigestOpening
 public import GordieHowe.ProofSystem.Folding.V2SignedSolvePart
 public import GordieHowe.ProofSystem.Folding.V2SignedSumcheckPart
@@ -1363,6 +1369,7 @@ public import GordieHowe.ProofSystem.Folding.V2WalletWireSigned
 public import GordieHowe.ProofSystem.Folding.V2WalletWireSignedCopy
 public import GordieHowe.ProofSystem.Folding.V2SignedOpeningDisclosure
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogate
+public import GordieHowe.ProofSystem.Folding.V2SignedPrivateEnvelope
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogateSeal
 public import GordieHowe.ProofSystem.Folding.V2SignedHybridAcceptance
 public import GordieHowe.ProofSystem.Folding.V2SignedSurrogateDecode

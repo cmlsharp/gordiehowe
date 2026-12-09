@@ -1,0 +1,130 @@
+-- Copyright 2026 Chad Sharp and Paul Grubbs
+-- SPDX-License-Identifier: Apache-2.0
+
+module
+
+public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatPrefix
+public import GordieHowe.ProofSystem.Folding.SwitchFlatCausal
+
+@[expose] public section
+
+/-! # Rooted causal decoder for variable-query physical transcripts -/
+
+namespace GordieHowe.Folding.SwitchVariableFlatCausal
+
+open GordieHowe.IOP GordieHowe.Folding.SwitchChain
+open GordieHowe.Folding.SwitchTerminal
+open GordieHowe.Folding.SwitchFlatSchedule (ShapeChain term)
+open GordieHowe.Folding.SwitchVariableFlatSchedule
+open Polynomial RSCode
+
+variable {K : Type} [Field K] [DecidableEq K]
+  (state : State K) (d : ℕ)
+  (sh : ShapeChain K state.O.code.k d) (q : Fin d → ℕ)
+
+abbrev P := spec state d sh q
+abbrev T := term
+abbrev Full := FullTr (fun _ : PUnit => P state d sh q) T
+
+def rootColumns (f : Full state d sh q) :
+    SwitchTerminalProtocol.ParentColumns state := by
+  have htype : (P state d sh q).Type 0 =
+      SwitchTerminalProtocol.ParentColumns state := rfl
+  exact htype ▸ f (.here PUnit.unit) ⟨0, by simp⟩
+
+def rootOracle (f : Full state d sh q) : Oracle K :=
+  { state.O with table := fun row j => (rootColumns state d sh q f) j row }
+
+def rootState (f : Full state d sh q) : State K :=
+  { state with O := rootOracle state d sh q f }
+
+omit [DecidableEq K] in theorem rootOracle_eq_parentOracle
+    (f : Full state d sh q) (hpos : 0 < d) :
+    rootOracle state d sh q f =
+      SwitchVariableFlatSemantics.parentOracle state d sh q f ⟨0, hpos⟩ := by
+  rfl
+
+def publicRel : Set (PUnit × SwitchLink.Message K state.O.code.k 16) :=
+  SwitchTerminalKnowledge.publicRel state
+
+omit [DecidableEq K] in theorem challenge_after_root
+    (i : (P state d sh q).ChallengeIdx) : 0 < i.1.val := by
+  by_contra h
+  have hval : i.1.val = 0 := by omega
+  have hz : i.1 = 0 := Fin.ext (by simpa using hval)
+  have hv := i.2
+  rw [hz] at hv
+  simp [P, spec] at hv
+
+def pastRoot (c : ChIdx (fun _ : PUnit => P state d sh q) T)
+    (past : CausalPast (fun _ : PUnit => P state d sh q) c) :
+    SwitchTerminalProtocol.ParentColumns state := by
+  have hpos : 0 < c.idx.1.val := challenge_after_root state d sh q c.idx
+  exact past.own ⟨0, hpos⟩
+
+def pastOracle (c : ChIdx (fun _ : PUnit => P state d sh q) T)
+    (past : CausalPast (fun _ : PUnit => P state d sh q) c) : Oracle K :=
+  { state.O with table := fun row j => (pastRoot state d sh q c past) j row }
+
+/-- Causal decoder of the single root sent before every challenge.
+
+Running time: one Berlekamp--Welch decode of sixteen length-N rows,
+followed by evaluation at the public interpolation nodes. -/
+noncomputable def extractor : CausalExtractor
+    (fun _ : PUnit => P state d sh q) T PUnit
+    (SwitchLink.Message K state.O.code.k 16) where
+  extract c _ past :=
+    (pastOracle state d sh q c past).decodeMessage.getD (fun _ _ => 0)
+
+omit [DecidableEq K] in theorem pastRoot_eq_round0
+    (f : Full state d sh q)
+    (c : ChIdx (fun _ : PUnit => P state d sh q) T) :
+    pastRoot state d sh q c (f.past c) = rootColumns state d sh q f := by
+  cases c with
+  | mk leaf idx =>
+    cases leaf with
+    | here x =>
+      cases x
+      funext j
+      rfl
+
+omit [DecidableEq K] in theorem pastOracle_eq_rootOracle
+    (f : Full state d sh q)
+    (c : ChIdx (fun _ : PUnit => P state d sh q) T) :
+    pastOracle state d sh q c (f.past c) = rootOracle state d sh q f := by
+  unfold pastOracle rootOracle
+  rw [pastRoot_eq_round0 state d sh q f c]
+
+set_option maxHeartbeats 1000000
+
+theorem extractor_rel_of_root_valid
+    (f : Full state d sh q)
+    (hvalid : (rootState state d sh q f).Valid)
+    (c : ChIdx (fun _ : PUnit => P state d sh q) T) :
+    (PUnit.unit, extractor state d sh q c PUnit.unit (f.past c)) ∈
+      publicRel state := by
+  obtain ⟨fs, hnear, hclaims⟩ := hvalid
+  let O := (rootState state d sh q f).O
+  have hco (row) :
+      BerlekampWelch.ofCoeffs (fun q : Fin O.code.k => (fs row).coeff q) = fs row :=
+    BerlekampWelch.ofCoeffs_coeff (hnear.degree row)
+  have hd : RSCode.decode O.code O.table =
+      some (fun row (q : Fin O.code.k) => (fs row).coeff q) :=
+    RSCode.decode_eq_some_iff.mpr (by simpa only [hco] using hnear)
+  have hm : O.decodeMessage = some (O.message fs) := by
+    simp only [Oracle.decodeMessage, hd, Option.map_some, Option.some.injEq]
+    funext q row
+    rw [← BerlekampWelch.eval_ofCoeffs, hco]
+    rfl
+  change ∀ j, (state.claim j).Holds
+    ((pastOracle state d sh q c (f.past c)).decodeMessage.getD (fun _ _ => 0))
+  unfold pastOracle
+  rw [pastRoot_eq_round0 state d sh q f c]
+  change ∀ j, ((rootState state d sh q f).claim j).Holds
+    (((rootState state d sh q f).O).decodeMessage.getD (fun _ _ => 0))
+  change ((rootState state d sh q f).O).decodeMessage =
+    some (((rootState state d sh q f).O).message fs) at hm
+  simp only [hm, Option.getD_some]
+  exact hclaims
+
+end GordieHowe.Folding.SwitchVariableFlatCausal

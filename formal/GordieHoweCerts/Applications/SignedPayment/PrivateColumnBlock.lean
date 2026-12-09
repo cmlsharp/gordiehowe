@@ -72,18 +72,23 @@ noncomputable abbrev hashOracle (cap : ℕ) :=
 def coefficients (i : HInput) :=
   i.prior.accumulate (fun z => i.challenges.gammaAlpha (Fin.natAdd 53 z))
 
-noncomputable def publicRF (w : Wallet) (i : HInput) :=
-  reconstruct V2WalletGrids.hGrid w.binary.responses i.challenges i.prior.batch
-    (coefficients i) (sent w.binary) i.ix (endH (some i)).eExt (endH (some i)).hExt
+noncomputable def replayRF (base : HCert) (i : HInput) :=
+  reconstruct V2WalletGrids.hGrid base.responses i.challenges i.prior.batch
+    (coefficients i) (sent base) i.ix (endH (some i)).eExt (endH (some i)).hExt
+
+noncomputable abbrev publicRF (w : Wallet) (i : HInput) := replayRF w.binary i
 
 noncomputable def queryPoint (i : HInput) (j : Fin 34) :=
   V2WalletGrids.hGrid.y (V2WalletGrids.hGrid.leaf (i.ix j))
 
-noncomputable def publicDigests (w : Wallet) (cap : ℕ) (i : HInput)
+noncomputable def replayDigests (hidden : ℕ) (base : HCert) (cap : ℕ) (i : HInput)
     (claimed : Fin 34 → Digest 32) : List (Digest 32) :=
-  List.ofFn fun j => if V2SignedHybridDecode.selected w.hidden j then claimed j else
+  List.ofFn fun j => if V2SignedHybridDecode.selected hidden j then claimed j else
     hashLeaf (hashOracle cap) (leaf Codec.FieldBytes.gf2_128
-      ((Codec.chunks 34 64 w.binary.nonces) j) (publicRF w i j) (sent w.binary) j)
+      ((Codec.chunks 34 64 base.nonces) j) (replayRF base i j) (sent base) j)
+
+noncomputable abbrev publicDigests (w : Wallet) (cap : ℕ) (i : HInput) :=
+  replayDigests w.hidden w.binary cap i
 
 /-- All lengths, indices and coefficients in the public checks come from
 the loaded surrogate. The two local private conditions are the affine
@@ -135,7 +140,7 @@ theorem authenticated (w : Wallet) (cap : ℕ) (sys : SystemMeta) (params x : By
       publicRF w base z = reconstruct V2WalletGrids.hGrid i.packet.responses i.challenges
         i.prior.batch (coefficients i) (sent w.binary) i.ix (endH (some i)).eExt
           (endH (some i)).hExt z := by
-    simp only [publicRF, resp, hc, hp, hx, hcoef, he, hh]
+    simp only [publicRF, replayRF, resp, hc, hp, hx, hcoef, he, hh]
   have gates (z : Fin 34) (hz : z.val < w.hidden) :
       PayloadGates (publicRF w base z) (rowCoefficients i.challenges (coefficients i))
         (batchCoefficients i.prior.batch (queryPoint i z))
@@ -165,7 +170,7 @@ theorem authenticated (w : Wallet) (cap : ℕ) (sys : SystemMeta) (params x : By
     exact pin.trans (native_leaf_digest (extra := extra + 4 * (53 + 11) * 16)
       checked.capacity _ _ _ _).symm
   · have publicOpening := checked.opening
-    simp only [publicDigests, publicRF, parsed, coefficients, hp, hc, hx, he, hh,
+    simp only [publicDigests, replayDigests, publicRF, replayRF, parsed, coefficients, hp, hc, hx, he, hh,
       V2WalletWireOuterRows.LayoutOf, componentLayout, hLayout] at publicOpening ⊢
     exact publicOpening
 

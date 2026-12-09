@@ -34,6 +34,7 @@ structure RawCorner where
   left : ℕ
   right : ℕ
   coefficient : Fin 32 → GordieHowe.QROM.Byte
+  deriving DecidableEq
 
 def RawCorner.typed (c : RawCorner) : Corner :=
   ⟨c.left, c.right, nativeCodec c.coefficient⟩
