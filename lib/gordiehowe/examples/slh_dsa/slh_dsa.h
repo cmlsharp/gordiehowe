@@ -79,9 +79,10 @@ struct Circuit {
 template <class F>
 size_t assert_signature(Domain<F> &h, const Expr<F, Bit> &pk, const Expr<F, Bit> &sig,
                         const Expr<F, Bit> *msg, const Expr<F, Bit> *ctx,
-                        const std::string &name = "slh", Parameters params = kShake128s) {
+                        const std::string &name = "slh", Parameters params = kShake128s,
+                        WotsLayout layout = WotsLayout::kGrouped) {
   Circuit<F> op(h, name);
-  const auto root = Verification<Circuit<F>>(op, params).root(pk, sig, msg, ctx);
+  const auto root = Verification<Circuit<F>>(op, params, true, layout).root(pk, sig, msg, ctx);
   assert_equal(root, pk.slice(8 * params.n, 16 * params.n), name + ".root");
   return op.permutations + op.sha256_blocks + op.sha512_blocks;
 }
@@ -113,7 +114,7 @@ struct Possession {
   size_t permutations;
 
   Possession(size_t msg_bytes, size_t ctx_bytes, bool disclose_message = false,
-             Parameters suite = kShake128s)
+             Parameters suite = kShake128s, WotsLayout layout = WotsLayout::kGrouped)
       : params(checked(suite)),
         system(params == kShake128s ? "slh-dsa-shake-128s" : params.name()) {
     if (msg_bytes > std::numeric_limits<size_t>::max() / 8)
@@ -137,7 +138,7 @@ struct Possession {
       }
     }
     permutations = assert_signature(h, Bits(pk), Bits(sig), m ? &*m : nullptr,
-                                    c ? &*c : nullptr, "slh", params);
+                                    c ? &*c : nullptr, "slh", params, layout);
   }
 
   Assignment statement(std::span<const uint8_t> key, std::span<const uint8_t> ctx,

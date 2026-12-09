@@ -18,6 +18,7 @@ using bench::Flags;
 void flags(Flags &f) {
   hook::add_bench_flags(f);
   f.flag("variant", "SLH-DSA-SHAKE-128s", "FIPS 205 parameter set")
+      .toggle("scalar-wots", "keep one set of SHA2 predicates per WOTS chain step")
       .toggle("uncached-seed",
               "benchmark hashing the entire public seed prefix per WOTS chain step")
       .flag("component", "full",
@@ -29,6 +30,11 @@ void run(const Flags &flags, Fn fn) {
   auto start = hook::Clock::now();
   const std::string part = flags.str("component");
   const Parameters suite = parameters(flags.str("variant"));
+  const auto layout = flags.on("scalar-wots") ? WotsLayout::kScalar : WotsLayout::kGrouped;
+  if (flags.on("uncached-seed") && (!suite.sha2 || part != "chain"))
+    throw bench::UsageError("--uncached-seed requires SHA2 and --component chain");
+  if (flags.on("scalar-wots") && (!suite.sha2 || part == "chain"))
+    throw bench::UsageError("--scalar-wots requires SHA2 and --component full or layer");
   if (part == "chain") {
     hook::Setup setup{"slh-dsa-wots-chain", P::kId};
     test::ChainExample<P> t(suite, !flags.on("uncached-seed"));
@@ -38,13 +44,11 @@ void run(const Flags &flags, Fn fn) {
     setup.compile = hook::ms_since(start);
     fn(*c, t.statement(), [&] { return t.witness(); }, setup);
   } else if (part == "layer") {
-    if (flags.on("uncached-seed"))
-      throw bench::UsageError("--uncached-seed requires --component chain");
     const auto ex = test::signed_example(test::Bytes(32, 0x29), {}, suite);
     const std::string name = suite.name() + ".xmss";
     hook::Setup setup{name.c_str(), P::kId};
     start = hook::Clock::now();
-    test::LayerExample<P> t(suite, ex);
+    test::LayerExample<P> t(suite, ex, layout);
     setup.build = hook::ms_since(start);
     std::fprintf(stderr, "%s keccak=%zu sha256=%zu sha512=%zu\n", name.c_str(), t.keccak,
                  t.sha256, t.sha512);
@@ -53,13 +57,11 @@ void run(const Flags &flags, Fn fn) {
     setup.compile = hook::ms_since(start);
     fn(*c, t.statement, [&] { return t.witness; }, setup);
   } else if (part == "full") {
-    if (flags.on("uncached-seed"))
-      throw bench::UsageError("--uncached-seed requires --component chain");
     const auto ex = test::signed_example(test::Bytes(32, 0x29), {}, suite);
     start = hook::Clock::now();
     const std::string name = suite.name();
     hook::Setup setup{name.c_str(), P::kId};
-    Possession<P> t(ex.msg.size(), ex.ctx.size(), false, suite);
+    Possession<P> t(ex.msg.size(), ex.ctx.size(), false, suite, layout);
     setup.build = hook::ms_since(start);
     std::fprintf(stderr, "%s compressions=%zu build_ms=%.1f\n", suite.name().c_str(),
                  t.permutations, setup.build);

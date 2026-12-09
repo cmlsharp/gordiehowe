@@ -21,6 +21,8 @@
 
 namespace proofs::gordiehowe::examples::slh_dsa {
 
+enum class WotsLayout { kGrouped, kScalar };
+
 template <class Bits>
 struct State {
   Bits node, tree, leaf;
@@ -31,10 +33,12 @@ class Verification {
   using Bits = typename Backend::Bits;
 
  public:
-  explicit Verification(Backend &op, Parameters params = kShake128s, bool cache_seed = true)
+  explicit Verification(Backend &op, Parameters params = kShake128s, bool cache_seed = true,
+                        WotsLayout layout = WotsLayout::kGrouped)
       : op_(op),
         p_(checked(params)),
         cache_seed_(cache_seed),
+        layout_(layout),
         zero_(op.bytes(std::vector<uint8_t>(12))) {
     for (uint8_t i = 0; i < p_.chains(); ++i) words_.push_back(op_.bytes({0, 0, 0, i}));
   }
@@ -103,7 +107,7 @@ class Verification {
     const Bits chain_addr = prefix.concat(words_[0]).concat(kp);
     const auto digits = wots_digits(s.node);
     std::vector<Bits> ends;
-    if (p_.sha2 && cache_seed_) {
+    if (p_.sha2 && cache_seed_ && layout_ == WotsLayout::kGrouped) {
       std::vector<Bits> blocks, addresses;
       for (size_t i = 0; i < p_.chains(); ++i) {
         blocks.push_back(next());
@@ -167,6 +171,7 @@ class Verification {
   Backend &op_;
   Parameters p_;
   bool cache_seed_;
+  WotsLayout layout_;
   std::optional<Bits> seed_, prefix256_, prefix512_;
   Bits zero_;
   std::vector<Bits> words_;
