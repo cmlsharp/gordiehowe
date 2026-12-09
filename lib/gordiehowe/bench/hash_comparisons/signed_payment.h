@@ -45,14 +45,14 @@ template <template <class> class F> struct PaymentWitness {
 template <class P>
 void signed_payment(typename emu::Env<P>::Sys &cs, emu::Env<P> &env,
                     PaymentStatement<In> st, PaymentWitness<In> w,
-                    PaymentMode mode) {
+                    PaymentMode mode, std::optional<kc::PairMode> checkpoint = {}) {
   using F = typename P::HashField;
   auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory(),
                                         P::kFormat.lattice_emulated.odd),
                       "A");
-  auto &H = cs.domain(
-      domain_profile<P>(env.hf, env.rsh, P::kFormat.lattice_emulated.hash),
-      "H");
+  auto hash_profile = domain_profile<P>(env.hf, env.rsh, P::kFormat.lattice_emulated.hash);
+  if (checkpoint) hash_profile.min_skip_width = std::min(hash_profile.min_skip_width, 8u);
+  auto &H = cs.domain(hash_profile, "H");
   const auto id = st.id.bits(H).flat();
   const auto pk_bits = st.pk.bits(H).flat();
   const auto payload = H.priv(w.payload).flat();
@@ -61,9 +61,9 @@ void signed_payment(typename emu::Env<P>::Sys &cs, emu::Env<P> &env,
       return payment_paths::batched_sha256_id<F>(cs, H, pk_bits, payload);
     if (uses_paths(mode))
       return payment_paths::payment_id<F>(cs, H, pk_bits, payload, uses_sha3(mode),
-                                          mode == PaymentMode::kCompressionPaths);
+                                          mode == PaymentMode::kCompressionPaths, checkpoint);
     return payment_paths::hash(cs, H, "payment", kc::sponge_input(pk_bits, payload),
-                               uses_sha3(mode));
+                               uses_sha3(mode), checkpoint);
   }();
   assert_equal(payment_id, id, "payment.id");
 
@@ -130,13 +130,14 @@ inline PaymentFixture make_payment(uint32_t lane, PaymentMode mode = PaymentMode
 
 template <class P>
 auto compile_payment(emu::Env<P> &env, const PaymentFixture &example,
-                     PaymentMode mode = PaymentMode::kSHA256) {
+                     PaymentMode mode = PaymentMode::kSHA256,
+                     std::optional<kc::PairMode> checkpoint = {}) {
   using Sys = typename emu::Env<P>::Sys;
   const char *name = payment_name(mode);
   return compile<PaymentStatement, PaymentWitness>(
       mac_profile<P>(name, P::kFormat.lattice_exponent_link),
       [&](Sys &cs, PaymentStatement<In> statement, PaymentWitness<In> witness) {
-        signed_payment<P>(cs, env, statement, witness, mode);
+        signed_payment<P>(cs, env, statement, witness, mode, checkpoint);
       },
       name, example.statement, example.witness);
 }

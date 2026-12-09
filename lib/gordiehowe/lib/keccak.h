@@ -342,14 +342,15 @@ SpongeBatch<F> keccak_batch(const ScopedDomain<F> &H, const std::string &name) {
 // the squeezed output, a view of them.
 template <class F>
 struct SpongeCall {
-  // Round r of permutation p is states[24 p + r], NAME.r<24 p + r>.
+  // Committed checkpoints in execution order, ending at round 23.
   std::vector<Ref<F, Bit, Committed>> states;
   Ref<F, Bit, Committed> out;
   size_t msg_bytes = 0, out_bytes = 0, blocks = 0, perms = 0;
   size_t rate = kShake256.rate;
+  size_t states_per_permutation = 24;
   // Permutation P's output state.
   const Ref<F, Bit, Committed> &after(size_t p) const {
-    return states.at(24 * p + 23);
+    return states.at(states_per_permutation * (p + 1) - 1);
   }
 };
 template <class F>
@@ -358,11 +359,11 @@ using Shake256 = SpongeCall<F>;
 // Adds SPEC(MSG) squeezed to OUT_BYTES to batch B as the call NM. RAW: the
 // message is whole padded blocks, one permutation each, no squeeze. WHAT
 // names the gadget in errors.
-template <class F>
-SpongeCall<F> sponge(const SpongeBatch<F> &b, const std::string &nm,
-                     const SpongeSpec &spec, const SpongeInput<F> &msg,
-                     size_t out_bytes, const std::string &what,
-                     bool raw = false) {
+template <class F, class Permutation>
+SpongeCall<F> sponge_with_permutation(const SpongeBatch<F> &b, const std::string &nm,
+                                      const SpongeSpec &spec, const SpongeInput<F> &msg,
+                                      size_t out_bytes, const std::string &what, bool raw,
+                                      size_t checkpoints, Permutation permute) {
   Domain<F> &H = b.domain();
   const std::string name = b.scoped(nm);
   const size_t rate = spec.rate;
@@ -371,6 +372,7 @@ SpongeCall<F> sponge(const SpongeBatch<F> &b, const std::string &nm,
   if (msg.size() % 8 != 0 || (raw ? out_bytes != 0 : out_bytes == 0))
     fail(what + " '" + name + "': the message is not whole bytes");
   SpongeCall<F> sh;
+  sh.states_per_permutation = checkpoints;
   sh.rate = rate;
   sh.msg_bytes = msg.size() / 8;
   sh.out_bytes = out_bytes;
@@ -400,7 +402,7 @@ SpongeCall<F> sponge(const SpongeBatch<F> &b, const std::string &nm,
           padded.slice(8 * rate * p, 8 * rate * (p + 1)).concat(capacity);
       in = state ? Expr<F, Bit>(*state + block) : block;
     }
-    const auto s = keccak_f(H, name, in->reshape(Shape{5, 5, 64}), 1, 24 * p);
+    const auto s = permute(H, name, in->reshape(Shape{5, 5, 64}), p);
     sh.states.insert(sh.states.end(), s.begin(), s.end());
     state = Expr<F, Bit>(s.back()).flat();
   }
@@ -429,6 +431,17 @@ SpongeCall<F> sponge(const SpongeBatch<F> &b, const std::string &nm,
                ? outs[0]
                : gather(outs, at).named(name + ".out");
   return sh;
+}
+
+template <class F>
+SpongeCall<F> sponge(const SpongeBatch<F> &b, const std::string &nm,
+                     const SpongeSpec &spec, const SpongeInput<F> &msg,
+                     size_t out_bytes, const std::string &what,
+                     bool raw = false) {
+  return sponge_with_permutation(b, nm, spec, msg, out_bytes, what, raw, 24,
+      [](auto &domain, const auto &name, const auto &state, size_t p) {
+        return keccak_f(domain, name, state, 1, 24 * p);
+      });
 }
 // SHAKE256(MSG) and SHAKE128(MSG) squeezed to OUT_BYTES, added to batch B.
 template <class F>

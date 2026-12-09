@@ -15,10 +15,13 @@ GordieHowe. We implement that relation in both proof formats and obtain a
 prover-time versus proof-size tradeoff on batches of independent permutations.
 A variant that stores just five column parities at the intermediate round
 recovers most of the space savings at much lower cost.
-For SHA-256 we implement Vega's split into independent compression steps and
-a binding circuit, together with a sumcheck over step indices. We measure
-that reduction with a dense opening of the complete witness. Its short
-sumcheck message is one component of a prospective succinct proof.
+On a complete SLH-DSA-SHAKE-128s signature proof the parity variant
+saves 20.0\% of the bytes and raises single-core proving from 2.60 to
+4.01 seconds. For SHA-256 we implement Vega's split into independent
+compression steps and a binding circuit. Sumchecks over the block and
+gate indices reduce the folded trace to sixteen linear forms on packed
+words. A native V2 opening yields a 65,348-byte proof for 256 blocks,
+11.9\% smaller than ordinary V2, with proving times of 639 and 68 ms.
 \end{abstract}
 
 \section{Checking two Keccak rounds at a time}
@@ -81,15 +84,30 @@ selector-free multilinear round spends $4/|K|$. With $|K|=2^{128}$ and a
 $2^{-123}$ target, $w=8$ gives numerator 28. Width 16 gives 60 and fails the
 target. The quadratic still uses width 16.
 
-The Lean modules under \path{ProofSystem/Zerocheck/LinearTerminal/}
-proves the quadratic expansion, a bound of two bad terminal challenges,
-the masked reduction, and its honest-verifier zero-knowledge theorem.
-Its \texttt{quadAlong\_monoRelation} has degree two in its type.
-The new C++ exporter explicitly declines a V2 quartic Lean plan. A full
-security result requires a degree-four causal transcript, HVZK argument,
-certified row layout and Fiat--Shamir composition. The measurements use
-the native verifier, including rejection tests for altered checkpoints,
-public outputs and individual terminal coefficients.
+Lean derives the five coefficients of the quartic expansion from the
+monomial evaluator used by the prover. For committed pads and previously
+sent middle coefficients, at most four elements of $K^\times$ let a
+false terminal claim pass. The four-message terminal transcript checks
+the affine operand opening. For each fixed $r\ne 0$, the module also
+constructs a bijection on independent uniform pads that preserves the
+visible masked messages when the operand vector changes. Extending this
+last coupling to the entire commitment transcript is a separate step.
+The typed transcript in \texttt{Quartic.full\_sound\_transcript}
+starts at the univariate skip and includes each degree-four sumcheck
+round, all three masked middle coefficients, and the final affine
+operand opening. Acceptance for a false relation forces a bad skip,
+row challenge, terminal challenge or operand opening. The skip polynomial
+has at most $4(w-1)$ bad points and each row round at most four, for
+every fixed preceding transcript satisfying the theorem's hypotheses.
+The modules are under \path{ProofSystem/Zerocheck/LinearTerminal/}.
+For both paired 32-permutation classical V2 circuits, the exported
+quartic batch has one component, a selector-free terminal, one initial
+field challenge, skip width eight and seventeen multilinear rounds.
+Lean identifies the physical challenge slots for this single-challenge
+variant and proves that each bad event depends only on the transcript
+available at that point. The C++ verifier rejects changed checkpoints,
+public outputs and individual middle coefficients. The compiled pad
+layout and a Fiat--Shamir theorem for the full transcript remain open.
 
 \section{Observed cost}
 Table~\ref{tab:keccak} reports complete proofs and the median time to
@@ -134,6 +152,57 @@ At 32 permutations, retaining parities saves 10.4\% of V2 ROM bytes for
 extra quartic messages limit the gains on small batches. The degrees and
 widths in the raw plans distinguish genuine quartic zerochecks from fallback
 GKR circuits. The full and parity variants each have zero GKR layers.
+
+On the complete SLH-DSA-SHAKE-128s possession relation with 3,959
+permutations, five parities reduced the median proof from 317,478 to
+253,846 bytes. Proving rose from 2.60 to 4.01 seconds and verification
+fell from 656 to 619 ms. Peak process memory rose from 11.90 to 16.79 GiB.
+These are five accepting proofs per configuration under the same V2
+classical profile on one M2 Pro core. Omitting the entire middle state
+for one private XMSS layer with 539 permutations saved 24.2\% of bytes,
+but raised proving from 0.31 to 8.84 seconds. The implementation and
+per-trial data are on the \texttt{research/slh-quartic-checkpoints} branch.
+
+\paragraph{Signed SHA3-256 payments.}
+We also issued full V2 ROM wallet proofs under each policy.
+Each wallet checks an ML-DSA-44 signature on its public 32-byte payment
+identifier. Only the computation of that identifier changes. The first
+relation hashes the public verification key and an 8,279-byte private
+payload. The second hashes two tagged depth-32 Merkle paths and then the
+key and their roots. In the paired path circuits each private direction
+selects the child order with one checked 256-bit swap. This gives the
+quartic hash affine inputs and avoids composing it with a quadratic selector.
+
+\begin{table}[ht]
+\centering
+\caption{Complete signed wallet proofs. Medians of five accepting trials
+on one M2 Pro core, V2 classical, $2^{-123}$ per-round target.
+Times in milliseconds include witness generation and public statement preparation.}
+\label{tab:signed}
+\begin{tabular}{lrrrrrr}
+\toprule
+ &\multicolumn{3}{c}{Long preimage}&\multicolumn{3}{c}{Two depth-32 paths}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Payment hash &Bytes&Prove&Verify&Bytes&Prove&Verify\\
+\midrule
+SHA-256 &126,828&81.7&23.0&127,390&241.8&99.7\\
+Raw SHA-256 parent &---&---&---&115,836&151.5&58.6\\
+SHA3, every round &121,804&74.7&20.9&121,964&101.5&31.2\\
+SHA3, five parities &116,604&99.8&20.6&115,900&106.8&23.6\\
+SHA3, no middle state &113,322&1,127.6&25.3&114,298&1,184.2&24.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On the two paths, five parities save 6,064 bytes (5.0\%) over ordinary
+SHA3 and add 5.3 ms to the prover. They bring the proof within 64 bytes
+of a tree using one untagged, unpadded SHA-256 compression per parent.
+Omitting every middle state saves a further 1,602 bytes at about eleven
+times the parity prover's cost. Each SHA3 checkpoint policy proves the
+same standard SHA3 digest. Switching the protocol's node function from
+SHA3 to raw SHA-256 changes the tree and payment identifier. The
+signature gadget continues to use its ordinary hash checks in every row.
+\path{signed-payments.csv} records the individual trials.
 
 \section{Folding SHA-256 at block boundaries}
 Vega shares a commitment to the padded message blocks $M_i$ and chaining
@@ -183,36 +252,140 @@ It checks padding, IV, chaining and the public digest independently. The
 non-succinct verifier rules out false individual compression traces even
 if the prover regenerates its sumcheck messages from a damaged witness.
 
-For 32 blocks (2,039 message bytes), the five sumcheck rounds carry 240
-bytes over $\mathrm{GF}(2^{128})$. In seven single-core runs the median
+For 32 blocks (2,039 message bytes), the five block-index sumcheck rounds
+carry 240 bytes over $\mathrm{GF}(2^{128})$. This is a disclosed-trace
+comparator: the verifier also reads all 728 committed 32-bit words, the
+64-byte padded block and the 32-byte input state per step, or 96,256 bytes
+at 32 blocks before the public digest and sumcheck messages. In seven
+single-core runs the median
 prover took 16.73\,ms and the dense verifier took 6.25\,ms. At 64 blocks
 the corresponding figures were 288 bytes, 34.28\,ms and 12.51\,ms.
 These runs include deriving the operand views from the native trace,
 transcript hashing and the final dense evaluation on the verifier.
 The host SHA-256 trace generation precedes the timer.
 
-A succinct GH construction must bind the final evaluation to the original
-GH/Ligero rows and to the same boundary words read by the core, including
+We also implemented a second, gate-index sumcheck over the 23,296 bit
+sites, padded with zero sites to $2^{15}$. Its degree-three round sends
+three field elements; the joint terminal sends the three MLE values
+$A(z,\gamma),B(z,\gamma),C(z,\gamma)$. The block and gate rounds share
+one transcript bound to the same native trace, padded message, chaining
+states and digest. The current verifier authenticates those three values
+by recomputing their MLE from that disclosed trace. A canonical fixed-shape
+serializer emits the block, input state and all ten trace families per step;
+the public block count and known family shapes determine the boundaries.
+The joint proof serializer emits field elements in block-round, gate-round,
+terminal order. The exact byte counts, excluding the 8-byte public message
+length and 32-byte public digest, are:
+\begin{center}
+\begin{tabular}{r|r|r|r|r}
+blocks & disclosed trace & block-only proof & joint proof & trace + joint\\\hline
+8 & 24,064 & 144 & 912 & 24,976\\
+32 & 96,256 & 240 & 1,008 & 97,264\\
+64 & 192,512 & 288 & 1,056 & 193,568\\
+\end{tabular}
+\end{center}
+The 32-block joint proof has $5\cdot48+15\cdot48+48=1{,}008$ bytes;
+its trace-plus-proof total is larger than the disclosed comparator's
+$96{,}256+240=96{,}496$ bytes. An authenticated GH opening is still absent.
+The standalone verifier reads this single payload using the public message
+length to fix every block, round and field-element boundary. It rejects
+a truncated or extended file, a changed step or terminal, and a changed
+public message length. The benchmark checks a serialized round trip
+outside the timed verification interval.
+Tampering with block rounds, gate rounds, terminal
+values, message padding, or chaining values is covered by the unit tests.
+
+On one Apple M2 Pro Mac mini core with AppleClang 16, CMake Dev ($-O1$)
+and seven repetitions, the eight-block joint prover and dense joint
+verifier had medians 6.785 and 1.841\,ms; at 32 blocks they took 26.659
+and 7.140\,ms. These measurements, recorded in
+\path{sha256-arm64-dev.csv}, are separate from the earlier pinned Linux
+results. An alternate block-major terminal evaluation keeps a fixed
+three-field-value buffer per bit site, but at 32 blocks its 1,118,208-byte
+buffer exceeds the dense 279,552-byte operand matrix and its measured
+verifier median was 7.758\,ms versus 7.574\,ms for the original dense
+check. It is a space comparator for larger block counts, not a speed
+improvement at the measured sizes.
+
+A succinct GH construction must bind the three joint MLE values to the
+original GH/Ligero rows and to the same boundary words read by the core, including
 the conditional IV resets for independent messages. Merkle roots do not
 provide Vega's additive commitment operation. A common coded table with a
-verified random linear opening is one candidate. Its opening, code
-agreement, folding challenges, and any ZK masking contribute proof bytes
-and soundness error. Our byte counts exclude that outstanding opening.
+verified random linear opening is one candidate: after the prover states
+the three terminal values, a fresh random linear combination can ask for
+one authenticated linear opening of their three source expressions. The
+binding circuit must also establish that the committed block inputs,
+SHA-256 trace words and chaining outputs are the values used by the
+application. The existing \texttt{PublicRowCommitment}/\texttt{DisclosedChild}
+API reveals a folded child and checks parent RS columns; it does not
+authenticate the arbitrary bit-basis linear form at the joint terminal.
+Packing 128 Boolean trace bits in one $\mathrm{GF}(2^{128})$ cell does not
+make arbitrary bit extraction $\mathrm{GF}(2^{128})$-linear. An immediate
+one-bit-per-field-cell workaround expands the 32-block 96,256-byte step
+trace to 12,320,768 field bytes before RS redundancy, so reusing that API
+without an additional bit-extraction argument loses the size objective.
+There is a smaller algebraic reduction for GH's sixteen-bit source words.
+Let $S=\mathbb F_{2^{16}}\subset K=\mathbb F_{2^D}$ and let $d_b$ be
+the trace-dual basis to the native word basis. For weights $t_{jb}\in K$
+on bit $b$ of word $W_j\in S$, define $h_{sj}=\sum_b d_b\,
+\mathrm{Frob}^{-s}(t_{jb})$. Expanding the subfield trace gives
+\[
+  \sum_{j,b} t_{jb}\,\mathrm{bit}_b(W_j)
+  =\sum_{s=0}^{15}\left(\sum_j h_{sj}W_j\right)^{2^s}.
+\]
+Thus sixteen ordinary $K$-linear openings suffice for a random combination
+of the three terminal operands, including their public affine constants.
+They must share the trace commitment with the boundary and padding checks.
+A randomized subfield test costs two further linear openings: for new
+weights $u_j$, compare $\sum_j u_jW_j$ with
+$(\sum_j \mathrm{Frob}^{-16}(u_j) W_j)^{2^{16}}$. Equality holds for
+all words in $S$. Multilinear equality weights on a fresh point detect any
+nonzero subfield residual except with probability at most
+$\lceil\log_2 N\rceil/|K|$ for $N$ words. At $D=128$, the eighteen
+claimed values occupy 288 bytes, or 576 bytes at $D=256$. The recursive
+code opening, its authentication, and the binding circuit have additional
+costs. GH already uses the same trace-dual identity in its compiler's
+bit-view adjoint. We implemented this coded opening on branch
+\texttt{research/sha256-packed-fold}. At 32 blocks the complete proof
+occupies 207,104 bytes. At 256 blocks it occupies 318,208 bytes and takes
+1.11 s to prove and 0.35 s to verify on one core. The latter is smaller
+than the 770,048-byte native trace. Ordinary V2 on the same digest is
+74,198 bytes, or $4.29\times$ smaller still. Native V2 uses a 128-bit
+field with its polynomial evaluation commitment. The coded fold uses
+a 256-bit field and authenticates the packed trace with a recursive
+code switch. These are fixed-input, classical-profile comparisons. The
+folded transcript has no end-to-end noninteractive knowledge theorem.
+Reusing V2's native evaluation commitment at the 128-bit parameters
+gives a second implementation. This verifier enforces subfield membership
+on all packed rows and opens the sixteen mixed terminal forms together.
+At 32 blocks its median proof is 29,236 bytes against 33,010 for stock
+V2, and at 256 blocks it is 65,348 bytes against 74,198 (11.9\% smaller).
+The latter requires 639 ms to prove and 146 ms to verify, compared with
+68 and 13 ms for stock V2 on the same digest. The five-trial comparisons
+use one M2 Pro core and the native $2^{-123}$ round target. The public
+fold reveals linear measurements of its source words.
 For publicly aggregating previously issued proofs, the inner witnesses
 are generally unavailable. This step protocol applies when the aggregate
 prover has the trace of its own SHA-256 verifier computations.
 
 \paragraph{Reproduction.}
-All source and records are on branch \texttt{research/hash-state-folding}.
-Build and test from a configured repository with the following targets.
+The quartic circuits, signed-payment trials and dense SHA-256 folds are
+on \path{research/hash-state-folding}. The authenticated packed openings
+and their raw trials are on \path{research/sha256-packed-fold}. From a
+configured checkout of the quartic branch, run the following commands.
 \begin{verbatim}
 cmake --build build --target hash_checkpoint_bench hash_checkpoint_test \
-  sha256_block_fold_bench sha256_block_fold_test -j2
+  sha256_block_fold_bench sha256_block_fold_test aggregation_signed_bench -j2
 ctest --test-dir build -R 'KeccakQuartic|Sha256BlockFold' --output-on-failure
 python3 analysis/hash-folding/measure.py --build build --output /tmp/gh-hashes
+python3 analysis/hash-folding/measure.py --sha-only --build build \
+  --output /tmp/gh-sha
+python3 analysis/hash-folding/measure.py --payment-only --build build \
+  --output /tmp/gh-payments
 \end{verbatim}
 \path{keccak-raw.log.gz} contains the plans, profile records, proof sizes,
-proof digests and timings. \path{sha256-raw.log} records every block-fold run.
+proof digests and timings. \path{sha256-raw.log} records the pinned
+block-only runs; \path{sha256-arm64-dev-raw.log} records the local joint runs.
 
 \begin{thebibliography}{9}
 \bibitem{gh} C.~Sharp and P.~Grubbs.

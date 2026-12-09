@@ -54,6 +54,45 @@ def table(path, rows):
         w.writerows(rows)
 
 
+def payment_measurements(build, output):
+    """Issue and independently verify five signed wallets per circuit."""
+    env = dict(os.environ, GH_THREADS="single", GH_ROUND_TARGET="246")
+    output.mkdir(exist_ok=True, parents=True)
+    rows, logs = [], []
+    for relation in ("preimage", "paths"):
+        modes = [("SHA-256", "round", [])]
+        if relation == "paths":
+            modes.append(("SHA-256-compression", "round", ["--compress-parents"]))
+        modes.extend(("SHA3-256", mode, ["--sha3-payment", "--sha3-checkpoint", mode])
+                     for mode in ("round", "parity", "pair"))
+        for hash_name, mode, flags in modes:
+            opts = ["bench", "--profile", "v2", "--seed", "41", "--reps", "5", *flags]
+            if relation == "paths":
+                opts.append("--path-payment")
+            if mode == "parity":
+                opts.append("--check-binding")
+            run = subprocess.run([build / "bench/aggregation_signed_bench", *opts],
+                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True)
+            if run.returncode:
+                raise RuntimeError(f"failed signed-wallet run: {opts}\n{run.stdout}")
+            logs.append(f"===== {relation} {hash_name} {mode} =====\n{run.stdout}")
+            lines = run.stdout.splitlines()
+            timings = [line.split() for line in lines if line.startswith("PQ_RESULT ")]
+            witness = [float(fields(line)["witness"]) for line in lines
+                       if line.startswith("GH_RUN ")]
+            if len(timings) != 5 or len(witness) != 5 or any(t[5] != "1" for t in timings):
+                raise ValueError(f"incomplete signed-wallet run for {relation} {hash_name} {mode}")
+            for rep, (w, t) in enumerate(zip(witness, timings), 1):
+                rows.append({"relation": relation, "hash": hash_name, "checkpoint": mode,
+                             "trial": rep, "proof_bytes": int(t[4]),
+                             "prover_ms": round(w + float(t[1]) + float(t[2]), 3),
+                             "verify_ms": round(float(t[3]), 3)})
+    table(output / "signed-payments.csv", rows)
+    (output / "signed-payments-raw.log.gz").write_bytes(
+        gzip.compress("".join(logs).encode(), compresslevel=9, mtime=0))
+
+
 def measurements(build, output):
     output.mkdir(exist_ok=True, parents=True)
     keccak, logs = [], []
@@ -107,10 +146,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--sha-only", action="store_true",
-                        help="measure only the disclosed and joint SHA-256 folds")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--sha-only", action="store_true",
+                       help="measure only the disclosed and joint SHA-256 folds")
+    group.add_argument("--payment-only", action="store_true",
+                       help="measure signed V2 wallets with each payment hash and checkpoint policy")
     args = parser.parse_args()
-    if args.sha_only:
+    if args.payment_only:
+        payment_measurements(args.build.resolve(), args.output)
+    elif args.sha_only:
         sha_measurements(args.build.resolve(), args.output)
     else:
         measurements(args.build.resolve(), args.output)

@@ -29,7 +29,14 @@ template <class P> bool payment_bench(const bench::Flags &flags) {
   const char *name = payment_name(mode);
   const auto fixture = make_payment(0, mode);
   const auto &[st, w, seed, ex] = fixture;
-  const auto rel = compile_payment<P>(env, fixture, mode);
+  const auto choice = flags.str("sha3-checkpoint");
+  if (choice != "round" && !uses_sha3(mode))
+    throw bench::UsageError("--sha3-checkpoint requires --sha3-payment");
+  std::optional<kc::PairMode> checkpoint;
+  if (choice == "parity") checkpoint = kc::PairMode::kParity;
+  else if (choice == "pair") checkpoint = kc::PairMode::kFull;
+  else if (choice != "round") throw bench::UsageError("SHA3 checkpoint must be round, parity or pair");
+  const auto rel = compile_payment<P>(env, fixture, mode, checkpoint);
   const auto &typed = rel.template typed<Sys>();
   const auto statement = typed.statement(st);
   if (flags.on("check-binding")) {
@@ -121,6 +128,7 @@ int main(int argc, char **argv) {
         [](proofs::bench::Flags &f) {
           ex::bench_hook::add_bench_flags(f);
           f.toggle("sha3-payment", "hash the payment preimage with SHA3-256")
+              .flag("sha3-checkpoint", "round", "SHA3 checkpoints: round, parity or pair")
               .toggle("compress-parents", "use one unpadded SHA-256 compression per parent")
               .toggle("batch-sha256-paths", "batch all SHA-256 parent checks of the two paths")
               .toggle("path-payment", "hash two depth-32 Merkle paths into the signed ID")

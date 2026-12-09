@@ -7,11 +7,13 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "gordiehowe/lib/keccak.h"
+#include "gordiehowe/lib/keccak_pairs.h"
 #include "gordiehowe/lib/sha256.h"
 
 namespace proofs::gordiehowe::examples::signed_payment_bench {
@@ -80,7 +82,14 @@ inline std::vector<uint8_t> reference(std::span<const uint8_t> key,
 
 template <class F>
 Ref<F, Bit, Committed> hash(const Scope &scope, Domain<F> &h, const std::string &name,
-                            const lib::keccak::SpongeInput<F> &preimage, bool sha3) {
+                            const lib::keccak::SpongeInput<F> &preimage, bool sha3,
+                            std::optional<lib::keccak::PairMode> checkpoint = {}) {
+  namespace kc = lib::keccak;
+  if (checkpoint) {
+    check(sha3, "paired Keccak requires SHA3-256");
+    return kc::sponge_pairs(kc::keccak_batch(h, name + ".keccak"), name, kc::kSha3_256,
+                            preimage, kc::kSha3_256DigestBytes, "sha3_256", *checkpoint).out;
+  }
   return sha3 ? lib::keccak::sha3_256(lib::keccak::keccak_batch(h, name + ".keccak"),
                                      name, preimage).out
               : lib::sha256::sha256(scope, h, name, preimage);
@@ -127,7 +136,8 @@ Ref<F, Bit, Committed> batched_sha256_id(const Scope &scope, Domain<F> &h,
 
 template <class F>
 Ref<F, Bit, Committed> payment_id(const Scope &scope, Domain<F> &h,
-    const Expr<F, Bit> &key, const Expr<F, Bit> &payload, bool sha3, bool raw_parent) {
+    const Expr<F, Bit> &key, const Expr<F, Bit> &payload, bool sha3, bool raw_parent,
+    std::optional<lib::keccak::PairMode> checkpoint = {}) {
   namespace kc = lib::keccak;
   std::vector<Expr<F, Bit>> roots;
   for (size_t path = 0; path < 2; ++path) {
@@ -136,23 +146,26 @@ Ref<F, Bit, Committed> payment_id(const Scope &scope, Domain<F> &h,
     for (size_t j = 0; j < kDepth; ++j) {
       const size_t off = from + 8 * (kDigest + 4 + kDigest * j);
       auto sibling = payload.slice(off, off + 256);
-      auto swap = payload[from + 256 + j] & (current ^ sibling);
-      const auto left = current ^ swap, right = sibling ^ swap;
       const std::string name = "path" + std::to_string(path) + ".node" + std::to_string(j);
+      Expr<F, Bit> swap = payload[from + 256 + j] & (current ^ sibling);
+      // The direction selector is quadratic. Commit its checked result once
+      // to give the paired permutation affine inputs on both sides.
+      if (checkpoint) swap = h.priv(name + ".swap", swap);
+      const auto left = current ^ swap, right = sibling ^ swap;
       if (raw_parent) {
         namespace si = lib::sha256::sha256_internal;
         const auto state = si::chain(h, name, left.concat(right), si::unpadded(64));
         current = state.last.reindex(si::digest_order(1, 0));
       } else {
         current = hash(scope, h, name,
-                       kc::sponge_input(kc::constant_bytes({0x02}), left, right), sha3);
+                       kc::sponge_input(kc::constant_bytes({0x02}), left, right), sha3, checkpoint);
       }
     }
     roots.push_back(current);
   }
   return hash(scope, h, "payment",
               kc::sponge_input(kc::constant_bytes({0x01}), key, roots[0], roots[1]),
-              sha3);
+              sha3, checkpoint);
 }
 
 }  // namespace payment_paths

@@ -87,6 +87,18 @@ std::vector<Ref<F, Bit, Committed>> keccak_f_pairs(Domain<F> &domain,
   return states;
 }
 
+// SHA3 uses suffix 0x06 and SHAKE uses 0x1f. The selected sponge spec
+// controls padding and the same paired permutation handles absorb and squeeze.
+template <class F>
+SpongeCall<F> sponge_pairs(const SpongeBatch<F> &batch, const std::string &name,
+                           const SpongeSpec &spec, const SpongeInput<F> &message,
+                           size_t output_bytes, const char *tag, PairMode mode) {
+  return sponge_with_permutation(batch, name, spec, message, output_bytes, tag, false, 12,
+      [mode](auto &domain, const auto &label, const auto &state, size_t p) {
+        return keccak_f_pairs(domain, label + ".p" + std::to_string(p), state, mode);
+      });
+}
+
 }  // namespace proofs::gordiehowe::lib::keccak
 
 #endif  // PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_LIB_KECCAK_PAIRS_H_
