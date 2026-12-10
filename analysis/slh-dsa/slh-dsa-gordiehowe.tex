@@ -1,0 +1,126 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs}
+\usepackage[margin=1in]{geometry}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Proving possession of an SLH-DSA signature in GordieHowe}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Proving possession of an SLH-DSA signature\\[2pt] in GordieHowe}\par
+\small December 2026
+\end{center}
+
+A device can use GordieHowe (GH) to prove it holds a valid SLH-DSA signature
+while keeping the signature private. For SHAKE-128s, that proof takes
+2.60 seconds on one Apple M2 Pro core. Short signature chains account for
+93\% of the hash calls. The prover conceals where each chain starts by
+evaluating every possible position. We also tried folding an entire
+path into one SHAKE relation. In both paths we measured, proving the fold
+cost more than checking the calls directly.
+
+\subsection*{The statement and the cost of a private chain}
+In our main benchmark the verifier knows the 32-byte public key, the empty
+context, and the length of a 32-byte message. The holder supplies the message
+and its 7,856-byte signature. The circuit runs pure-mode FIPS~205 verification
+and checks that the reconstructed tree root equals the root in the public key.
+This proves possession of a signature on \emph{some} 32-byte message.
+A second interface makes the message public, so a device can bind the proof
+to a specific challenge. A complete credential flow must also bind the
+signing key to the credential. The implementation supports all twelve
+standard SHA2 and SHAKE parameter sets, including both the small-signature
+and fast-signing variants. Their verification circuits were checked against
+OpenSSL signatures.\hfill\href{https://csrc.nist.gov/pubs/fips/205/final}{[FIPS 205]}
+\href{https://github.com/cmlsharp/gordiehowe/blob/c3efb88a/lib/gordiehowe/examples/slh_dsa/README.md}{[circuits]}
+
+The first stage of SLH-DSA, called FORS, recovers a 16-byte value from the
+signature and message digest. Seven layers of Merkle trees (XMSS) authenticate
+that value back to the public key. Each layer uses a one-time signature
+(WOTS+) with 35 short hash chains. A four-bit digit tells an
+ordinary verifier where the signature supplies a chain value. For example,
+digit 11 requires four hashes to reach position 15. Our ordinary circuit
+keeps that digit private. It allocates 15 slots, inserts the signature value
+at the correct slot, and checks the endpoint. Every possible start gives
+the same public circuit. This costs $7\cdot35\cdot15=3{,}675$ Keccak
+permutations. The message digest, FORS verification, endpoint compression
+and tree paths bring the total to 3,959.
+
+GH stores each 1,600-bit Keccak round state in packed words. Much of the
+next state can be reconstructed with XORs and rearrangements. The remaining
+step uses the same quadratic equation at every bit position. GH batches these checks across
+rounds and across SHAKE calls. In the median ordinary trial, witness
+generation took 78 ms, commitment 657 ms, and the remaining proof generation
+1,869 ms. Signing and one-time circuit compilation precede these timers.
+
+\begin{center}
+\begin{tabular}{@{}lrrr@{}}\toprule
+Complete SHAKE-128s possession proof & Bytes & Prove & Verify\\\midrule
+Store every Keccak round & 317,478 & 2.60 s & 656 ms\\
+Store five parities between paired rounds & 253,846 & 4.01 s & 619 ms\\\bottomrule
+\end{tabular}
+\end{center}
+Pairing rounds raises the check from degree two to degree four. Five
+intermediate 64-bit parities make it cheap to reconstruct the linear mixing
+between them. This saves 20\% of the proof for 1.40 additional prover seconds.
+These are five-trial medians with GH V2 classical random-oracle (ROM) parameters.
+An earlier run at the wider parameters intended for the quantum random-oracle
+model (QROM) took 5.53 s and 622,818 bytes.\hfill
+\href{https://github.com/cmlsharp/gordiehowe/blob/c3efb88a/lib/gordiehowe/examples/slh_dsa/quartic-checkpoints.tsv}{[trials]}
+
+\newpage
+\subsection*{Can a whole path share one SHAKE check?}
+We can fold two neighboring SHAKE calls together or fold a whole path.
+Each original output still has to feed
+the correct next input, with its own hash address and SHAKE padding. On a
+Merkle path the private direction chooses the order of the two children.
+On a WOTS+ chain the private digit chooses where the signature block enters.
+
+There is a cost to combining nonlinear checks. Multiplying two combined
+inputs mixes values from different calls. We represent the calls by
+interpolation polynomials and give GH a private correction polynomial for
+each combined product. Its contribution vanishes at every original call
+index. Checking the combined identity therefore enforces each original
+round equation. GH hides the states and corrections. In the experiments below,
+the verifier knows the seed, an address prefix and the final node.
+
+\begin{center}
+\begin{tabular}{@{}llrrr@{}}\toprule
+Path & SHAKE calls per group & Proof bytes & Prove & Verify\\\midrule
+XMSS, 9 levels & Ordinary GH & 25,504 & 5.5 ms & 1.6 ms\\
+ & 2 & 30,064 & 113 ms & 41 ms\\
+ & All 9 & 44,484 & 198 ms & 80 ms\\[2pt]
+WOTS+, 15 slots & Ordinary GH & 32,064 & 8.8 ms & 2.7 ms\\
+ & All 15 & 54,004 & 286 ms & 98 ms\\\bottomrule
+\end{tabular}
+\end{center}
+
+Each row is the median of five real V2 ROM proofs on one core, with circuit
+compilation excluded. The XMSS rows use an M2 Pro and the WOTS+ rows an M1 Max.
+Folding all nine XMSS calls saves eight sets of nonlinear checks but adds
+153,600 bytes of private correction values before GH encodes them. Ordinary
+GH already batches the bit products efficiently. Paying for the corrections
+made the final proof 74\% larger.\hfill
+\href{https://github.com/cmlsharp/gordiehowe/tree/research/slh-shake-path-fold/analysis/slh-dsa}{[path trials and construction]}
+
+\subsection*{Which information can a device afford to disclose?}
+Making the signed message public fixes what the device signed. The WOTS+
+digits come from seven \emph{other} 16-byte values. The first is the FORS
+public key reconstructed from the signature. The next six are XMSS roots.
+If the device discloses those 112 bytes and GH binds them to the verified
+path, a specialized circuit can start each chain at its disclosed digit.
+Under uniform root digits this takes about 1,870 WOTS+ hashes, or
+2,154 permutations for the full signature, a 45.6\% reduction in hash
+count. Prover time for this design is unmeasured. Presentations of the
+same stored signature would reveal the same tuple. Even fresh signatures
+can reuse upper subtree roots under one device key.
+
+We also kept the starts private and sorted eligible chains into shorter
+schedules inside the proof. In a matched run this reduced the count to
+3,035, yet proving still took 2.74 s versus 2.75 s. Routing the secret
+values consumed the saving. For folding, the next experiment is to check
+the corrections from many bit positions together with a masked sumcheck.
+The open question is how cheaply it can bind those corrections to the
+hidden paths.\hfill
+\href{https://github.com/cmlsharp/gordiehowe/blob/c3efb88a/lib/gordiehowe/examples/slh_dsa/bounded-wots.md}{[private routing]}
+\end{document}
