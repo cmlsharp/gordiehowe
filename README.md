@@ -56,8 +56,9 @@ From Longfellow V2:
   serves the checks that previously needed separate responses.
 - **A sumcheck with one evaluation claim per layer,** and a final check that is linear in the
   committed values. The earlier form carried two claims per layer and needed committed products.
-- **A seal.** One final hash over the whole proof, which ties every part of the proof to every
-  other part.
+- **A seal.** A final digest over the closing digests of the transcript's branches, appended to
+  the proof. It removes the sum of all round errors from the classical knowledge bound, so that
+  bound no longer grows with the number of rounds.
 - **A link in the exponent** between values held in two different fields (see
   [Linking the two fields](#linking-the-two-fields)).
 
@@ -220,9 +221,8 @@ theorems:
 
 - **The ML-DSA-44 and Falcon-512 proofs of possession, emulated,** at `v2` and `v2q`: knowledge
   soundness, completeness, everlasting zero knowledge, unconditional witness indistinguishability
-  and weak online simulation extractability, and at `v2q` also Unruh's simulation-sound
-  extractability. At `v2` the theorems are in the random-oracle model, and at `v2q` in the
-  quantum random-oracle model. The knowledge-soundness theorems are stated at the per-round
+  and weak online simulation extractability. At `v2` the theorems are in the random-oracle model,
+  and at `v2q` in the quantum random-oracle model. The knowledge-soundness theorems are stated at the per-round
   errors the compiler exports for each statement.
 - **The ML-DSA-44 ring signatures, native and carrier,** at `v2` and `v2q`: unforgeability,
   anonymity and completeness.

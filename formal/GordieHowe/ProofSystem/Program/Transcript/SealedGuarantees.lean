@@ -176,8 +176,7 @@ include hg
 (`knowledge_of_causalRBR_rom_joint_sealed` at the seal leaf of the sealed composite): an
 algorithm's accepted sealed claim whose query log, followed by the padded sealed expansion, the
 extractor fails on has probability at most `knowledgeErrorROMSealed`, for round errors at most
-`κ`. Its coefficient reads the digests per chain input `(rounds + 1) · m`
-(`digestsPerInput_sealed`) and the `m` trees (`card_treeSig_sealed`). -/
+`κ`. Its coefficient reads the `m` trees (`card_treeSig_sealed`). -/
 theorem sealedKnowledgeROM_joint {κ : ℝ≥0} (hκ : ∀ c, Sd.sealedError c ≤ κ) {kq : ℕ}
     (hkq : T.sealedQueryBudget kS hb kq) {tq : ℕ}
     (𝒜 : ROM.Alg (Query (T.sealedSetting kS hb).k (T.sealedSetting kS hb).kN
@@ -192,8 +191,7 @@ theorem sealedKnowledgeROM_joint {κ : ℝ≥0} (hκ : ∀ c, Sd.sealedError c �
           (T.sealedSetting kS hb).model.extracts rel' (C.sealedExtractor.mapWit g)
             (𝒜.output h).stmt] ≤
       knowledgeErrorROMSealed (T.sealedSetting kS hb).k tq kq
-        (Fintype.card (T.sealedSetting kS hb).model.TreeSig)
-        (T.sealedSetting kS hb).model.senc.digestsPerInput C.sealedMerges.nJ κ :=
+        (Fintype.card (T.sealedSetting kS hb).model.TreeSig) κ :=
   (T.sealedSetting kS hb).model.knowledge_of_causalRBR_rom_joint_sealed rel'
     (C.sealedExtractor.mapWit g) _ C.sealLeaf_sealLeaf (T.sealedSetting kS hb).queries
         (Sd.causal_rbr_sealed.mapWit hg) hκ hkq 𝒜

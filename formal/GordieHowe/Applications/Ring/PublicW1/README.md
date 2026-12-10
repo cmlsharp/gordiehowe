@@ -10,7 +10,8 @@ lemmas about ML-DSA itself that the proof uses (the signer, regularity, weights)
 
 Publishing `w1` lets the verifier compute every member's challenge
 `c_j = SampleInBall(H(µ_j ‖ w1Encode(w1)))` itself, so the statement proved in zero knowledge
-needs no hash evaluation. Published naively, `w1` reveals the signer. The construction below
+needs no hash evaluation. Published naively, `w1` reveals the signer (the leak behind
+[`analysis/nowhereman/`](../../../../../analysis/nowhereman/README.md)). The construction below
 removes the leak by rejection sampling, and the proof bounds what remains.
 
 ## The construction
@@ -55,8 +56,8 @@ The signer uses `ML-DSA.Sign` as a black box. Its cost per signature is about `1
 `ML-DSA.Sign` (for honest rings every `aw_j` is above `β_min`, so only the first factor of the coin
 is below one), one Poisson-binomial evaluation per member per call, and the ring check, which is
 `355` evaluations per member, done once per ring. We estimate the ring check at about 20 s of one
-core for a 1024-member ring at ML-DSA-65, from a measured 0.06 ms per evaluation; no
-implementation exists.
+core for a 1024-member ring at ML-DSA-65, from the 0.06 ms per evaluation measured in the Nowhere
+Man analysis; no implementation exists.
 
 ### The check parameters
 

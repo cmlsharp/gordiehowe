@@ -104,6 +104,7 @@ ProximityGap.RS_jointAgreement_of_goodCoeffs_card_gt	ArkLib.Data.CodingTheory.Pr
 <instance : MldsaRingExec program where wf := Generated.MLDSA44.Ring.N>	GordieHoweCerts.Applications.MLDSA44.Ring.Native.ROMParams.Facts	0.02	4.43	0.00
 ps_exists_p_nonzero	ArkLib.Data.CodingTheory.PolishchukSpielman.Existence	4.40	0.14	2.21
 GordieHowe.MLDSA.Regularity.expect_expect_expect_inv_sq_mldsa44OracleWeight_le	GordieHowe.Applications.MLDSA.Regularity.WeightTail44	4.39	0.12	1.30
+GordieHowe.MLDSA.abs_edgeAcceptProb_const_sub_half_le	GordieHowe.Applications.MLDSA.Signing.EdgeTest	4.37	0.01	0.03
 GordieHowe.MLDSA44.Native.V2CarrierSource.gf16Basis_pow	GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.V2Params.NativeSource.Frontend.Shape	0.03	4.36	0.00
 GordieHowe.MLDSA44.Native.V2Params.gf16Basis_pow	GordieHoweCerts.Applications.MLDSA44.Native.V2Params.Frontend.Shape	0.03	4.36	0.00
 <instance : MldsaRingExec program where wf := Generated.MLDSA44.Ring.N>	GordieHoweCerts.Applications.MLDSA44.Ring.Native.QROMParams.Facts	0.02	4.36	0.00
@@ -1198,6 +1199,7 @@ Code.minDist_div_card_eq_minRelHammingDistCode	ArkLib.Data.CodingTheory.Basic.Re
 ProximityGap.BW_homMatrix_det_updateCol_natDegree_le_of_lt	ArkLib.Data.CodingTheory.ProximityGap.BCIKS20.AffineLines.BWMatrix	0.60	0.01	0.04
 GordieHowe.MLDSA.Regularity.card_admissible_le	GordieHowe.Applications.MLDSA.Regularity.SecondMoment	0.60	0.02	0.12
 GordieHowe.MLDSA.Regularity.mldsa44_tail2_le_1	GordieHowe.Applications.MLDSA.Regularity.WeightTail44	0.60	0.05	0.09
+GordieHowe.MLDSA.abs_mlweRealMean_simulatorTest_sub_half_le_sum	GordieHowe.Applications.MLDSA.Signing.EdgeTest	0.60	0.01	0.04
 GordieHowe.Ring.MLDSAW1.transcriptLawIn_w1C2_eq	GordieHowe.Applications.Ring.MLDSAW1KeyFreeBridge	0.60	0.02	0.03
 GordieHowe.Ring.MLDSAW1.run_w1C2_sign	GordieHowe.Applications.Ring.MLDSAW1KeyFreeStep	0.60	0.02	0.06
 GordieHowe.insiderForgeProb_le_extRun_split	GordieHowe.Applications.Ring.RingForgerSplitChain	0.60	0.05	0.02

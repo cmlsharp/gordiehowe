@@ -73,9 +73,10 @@ def lean_source_figures(cfg, profile):
     name = f"{cfg}-{profile}"
     for fig in sorted(ROOT.glob("formal/*/Generated/**/Figures.lean")):
         text = fig.read_text()
-        if f"# The figures of `{name}`" not in text:
+        plan = fig.with_name("Plan.lean")
+        if not plan.exists() or f'config := "{name}"' not in plan.read_text():
             continue
-        m = re.search(r"theorem figures_eq : figures =\s*⟨([\d,\s]+)⟩", text)
+        m = re.search(r"theorem figures_eq : figures =\s*⟨([\d,\s]+?)(?:,\s*[a-z.][^⟩]*)?⟩", text)
         rounds, _, _, kq, _, U, k, a, E, _, _, _ = (int(x) for x in m.group(1).split(","))
         return a, E, kq, U, k, rounds
     raise KeyError(name)
@@ -164,8 +165,10 @@ class PlanRounds(unittest.TestCase):
         # The checked-in set (scripts/regenerate_exports.py): 8 constructions at both
         # parameter sets, the ECDSA mDL, the post-quantum mDL at both, RSA (one field,
         # Goldilocks2, its one RSA_CONFIG) and the 12 SHA-256 and SHA3-256 systems (SHA3-256
-        # 1 KiB at both parameter sets): 16 + 1 + 2 + 1 + 12.
-        self.assertEqual(n, 32)
+        # 1 KiB at both parameter sets): 16 + 1 + 2 + 1 + 12, and the V2 exports: the emulated
+        # Falcon-512 and the emulated and native ML-DSA-44 at both V2 parameter sets, and the
+        # ML-DSA-44 rings at both with the sources they own: 6 + 9.
+        self.assertEqual(n, 32 + 15)
 
     def test_flat_and_compressed_exports(self):
         # plan_files also reads the flat layout <Name>.lean with <Name>Program.lean (the
@@ -546,6 +549,8 @@ class V2Profile(unittest.TestCase):
         self.assertEqual(v2["profile"], "v2")
         self.assertEqual(v2["headline_model"], "rom")
         self.assertGreater(len(v2["cases"]), 0)
+        # The Lean figures are the repository's, at every parameter set, whatever the run.
+        self.assertEqual(v2.pop("lean_figures"), rom.pop("lean_figures"))
         v2 = json.loads(json.dumps(v2).replace("v2", "narrow"))
         rom = json.loads(json.dumps(rom))
         # The V2 parameters' proofs end with the seal: the designed bounds have the seal's

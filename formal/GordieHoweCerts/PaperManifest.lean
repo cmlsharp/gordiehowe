@@ -790,12 +790,10 @@ def entries : List Entry := [
     decl := ``GordieHowe.Conv.convMax },
   { key := "mac-realization", label := "def:mac-record",
     decl := ``GordieHowe.RealizedProgram.MacRealization },
-  -- `mac-cross-hosted` and `mac-cross-unhosted`: one statement over the three tails concludes the
+  -- `mac-cross`: one statement over the three tails (hosted, two-tail, modular) concludes the
   -- key form's bad event `MacBad` at the key's coordinates; at power keys `MacBad` is the key a
   -- root of the binding polynomial of the MAC's sides (`MacKeyForm.Bad`).
-  { key := "mac-cross-hosted", label := "lem:core-mac",
-    decl := ``GordieHowe.RealizedProgram.crossHolds_or_macBad },
-  { key := "mac-cross-unhosted", label := "lem:core-mac",
+  { key := "mac-cross", label := "lem:core-mac",
     decl := ``GordieHowe.RealizedProgram.crossHolds_or_macBad },
   { key := "mac-binding-prob", label := "lem:core-mac",
     decl := ``GordieHowe.MAC.probUniform_bindingEvent_le },
@@ -1092,7 +1090,7 @@ def appendixTable : List TableRow := [
       "\\(\\pshare(x, y)\\) stating that every entry of \\(y\\) is below \\(2^w\\) and that, " ++
       "if every entry of \\(x\\) is below \\(2^w\\), \\(x\\) and \\(y\\) represent equal " ++
       "naturals",
-    lean := "part~(1): {mac-cross-hosted}, {mac-cross-unhosted}; part~(2): {mac-binding-prob}" },
+    lean := "part~(1): {mac-cross}; part~(2): {mac-binding-prob}" },
   { statement := "\\Cref{def:packing-tree}",
     lean := "{packing-tree}" },
   { statement := "\\Cref{def:plan}",

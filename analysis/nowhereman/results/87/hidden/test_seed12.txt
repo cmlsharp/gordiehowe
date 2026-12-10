@@ -1,0 +1,3 @@
+testhidden keyaware param ML-DSA-87 seed 12 theta 0.9874424632438582 threads 224 secs 212.2 c_mismatch 0
+RESULT alpha_test_hidden N_real 12000000 N_sim 12000000 p_real 0.5020327 p_sim 0.5003070 adv 1.725667e-03 se 2.041e-04 z 8.45
+aux mean_alpha real 0.986843663 sim 0.986823790 diff 1.9873e-05 se 1.840e-06 z 10.80
