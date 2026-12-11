@@ -22,6 +22,8 @@
 
 namespace proofs::gordiehowe::examples::slh_dsa {
 
+enum class WotsLayout { kGrouped, kScalar };
+
 template <class Bits>
 struct State {
   Bits node, tree, leaf;
@@ -33,14 +35,18 @@ class Verification {
 
  public:
   explicit Verification(Backend &op, Parameters params = kShake128s, bool cache_seed = true,
-                        WotsSchedule schedule = WotsSchedule::Full)
+                        WotsSchedule schedule = WotsSchedule::Full,
+                        WotsLayout layout = WotsLayout::kGrouped)
       : op_(op),
         p_(checked(params)),
         cache_seed_(cache_seed),
+        layout_(layout),
         schedule_(schedule),
         zero_(op.bytes(std::vector<uint8_t>(12))) {
     for (uint8_t i = 0; i < p_.chains(); ++i) words_.push_back(op_.bytes({0, 0, 0, i}));
   }
+  Verification(Backend &op, Parameters params, bool cache_seed, WotsLayout layout)
+      : Verification(op, params, cache_seed, WotsSchedule::Full, layout) {}
 
   void start_seed(const Bits &seed) {
     seed_ = seed;
@@ -126,7 +132,7 @@ class Verification {
             for (const auto &msg : messages) hashes.push_back(tweak(msg));
             return hashes;
           });
-    } else if (p_.sha2 && cache_seed_) {
+    } else if (p_.sha2 && cache_seed_ && layout_ == WotsLayout::kGrouped) {
       std::vector<Bits> blocks, addresses;
       for (size_t i = 0; i < p_.chains(); ++i) {
         blocks.push_back(next());
@@ -170,7 +176,7 @@ class Verification {
   Bits chain(const Bits &prefix, const Bits &sig, const Bits &digit) {
     Bits value = sig;
     for (size_t step = 0; step < 15; ++step) {
-      if (step) value = op_.wire(equal_digit(digit, step).mux(sig, value));
+      if (step) value = hashed(equal_digit(digit, step).mux(sig, value));
       value = tweak(prefix.concat(words_[step]).concat(value));
     }
     return op_.wire(equal_digit(digit, 15).mux(sig, value));
@@ -190,6 +196,7 @@ class Verification {
   Backend &op_;
   Parameters p_;
   bool cache_seed_;
+  WotsLayout layout_;
   WotsSchedule schedule_;
   std::optional<Bits> seed_, prefix256_, prefix512_;
   Bits zero_;
@@ -266,23 +273,30 @@ class Verification {
     return x.reindex(ix);
   }
 
-  static Bits join(std::vector<Bits> xs) {
-    // A balanced concatenation also keeps the circuit view depth logarithmic.
-    while (xs.size() > 1) {
-      std::vector<Bits> pairs;
-      for (size_t i = 0; i < xs.size(); i += 2)
-        pairs.push_back(i + 1 < xs.size() ? xs[i].concat(xs[i + 1]) : xs[i]);
-      xs = std::move(pairs);
-    }
-    return xs.at(0);
-  }
+  static Bits join(const std::vector<Bits> &xs) { return concat(xs, 0); }
+
+  // A multiplexed chain value or swapped Merkle node that the next hash
+  // reads. A SHAKE round by round reads it as an expression, and the
+  // degree-cuts lowering commits what the round needs. A SHA-2 compression
+  // reads each message word in many predicates, and the lowering rewrites
+  // a predicate only when it makes a new cut, so the predicates that read
+  // a word another one cut keep its expression (the circuit places them):
+  // there the value is committed (wire). Pairs of Keccak rounds are pinned
+  // to a batch, which the lowering does not cut, so the backend asks for
+  // committed inputs too (commit_hash_inputs). The WOTS endpoints, which
+  // the multi-block T_l absorbs, are committed for the same reason, and so
+  // are the checksum's sums: their carry chains would raise the checksum
+  // chains' hashes to degree 120,962 (SHAKE-128s), which the lowering
+  // leaves to the circuit.
+  Bits hashed(const Bits &x) { return committed_inputs() ? op_.wire(x) : x; }
+  bool committed_inputs() const { return p_.sha2 || op_.commit_hash_inputs(); }
 
   template <class Next>
   Bits path(Bits node, const Bits &index, size_t height, const Bits &prefix, Next &next) {
     for (size_t j = 0; j < height; ++j) {
       const Bits sibling = next();
       // One conditional swap, shared between both child positions.
-      const Bits swap = op_.wire(index.at(j) & (node + sibling));
+      const Bits swap = hashed(index.at(j) & (node + sibling));
       const Bits parent =
           j + 1 == index.size() ? words_[0] : be(index.slice(j + 1, index.size()), 4);
       node = tweak(prefix.concat(words_[j + 1])

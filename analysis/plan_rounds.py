@@ -265,7 +265,7 @@ def program_from_plan(text):
     for i, st in enumerate(starts):
         blk = text[st:(starts[i + 1] if i + 1 < len(starts) else end)]
         bt = re.search(r"batches := \[(.*?)\],\n\s*streamPoints", blk, re.S)
-        for b in re.finditer(r'\{ name := "([^"]+)",(.*?)pads := \d+ \}',
+        for b in re.finditer(r'\{ name := "([^"]+)",(\s*operandField := .*?)pads := \d+\b',
                              bt.group(1) if bt else "", re.S):
             def gb(key, body=b.group(2)):
                 return int(re.search(rf"\b{key} := (\d+)", body).group(1))
@@ -315,8 +315,9 @@ def _parts(record):
 
 def _bit_phase(record):
     """The batch's bit-index sumcheck rounds: 4 (the 4 bit-index variables of a GF(2^16) word)
-    when the program's batch has `bitSumcheck := true` (the Lean's Batch.bitSumcheck), else 0. The plan export does not record it (_plan_bit_phase)."""
-    return 4 if re.search(r"\bbitSumcheck := true\b", record) else 0
+    when the program's batch is on bits (`operands := .bits`, or `bitSumcheck := true` in an
+    older export), else 0. The plan export does not record it (_plan_bit_phase)."""
+    return 4 if re.search(r"\boperands := \.bits\b|\bbitSumcheck := true\b", record) else 0
 
 
 def _plan_bit_phase(record):
@@ -352,7 +353,7 @@ def parse_program(text):
     phases = int(re.search(r"\{ phases := (\d+),", text).group(1))
     fields = [int(c) ** int(d) for c, d in re.findall(
         r'\{ name := "[^"]+", characteristic := (\d+), degree := (\d+) \}', _line(text, "fields"))]
-    domains = [(n, int(f)) for n, f in re.findall(r'\{ name := "(\w+)", field := (\d+) \}',
+    domains = [(n, int(f)) for n, f in re.findall(r'\{ name := "(\w+)", field := (\d+)[ ,]',
                                                      _line(text, "domains"))]
     tables = []
     for it in _items(_line(text, "tables")):

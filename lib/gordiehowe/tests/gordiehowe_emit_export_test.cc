@@ -63,6 +63,12 @@
 //                                      budget splits into contiguous leaf
 //                                      ranges covering every leaf, under
 //                                      budget it does not
+//   GordieHoweEmitExport.ModuleBudget  the module budget is an option
+//                                      (EmitOptions::module_ms): the
+//                                      default's modules again at
+//                                      kModuleMs, part modules under a
+//                                      budget of 1 ms, the data module and
+//                                      the certificate the same
 //   GordieHoweEmitExport.WiringView    a circuit reading a view of two
 //                                      sources with a zero coordinate
 //                                      exports and checks
@@ -692,6 +698,36 @@ TEST(GordieHoweEmitExport, HeaderPlan) {
     EXPECT_EQ(h.modules[j].first, h.modules[j - 1].second);
   // A small circuit's header is one module.
   EXPECT_TRUE(ex::plan_header({10, 5}, 3, 20).modules.empty());
+}
+
+TEST(GordieHoweEmitExport, ModuleBudget) {
+  auto cs = system();
+  auto c = compile(*cs, table_profile());
+  const auto def = tables(*c);
+  compiler::EmitOptions same;
+  same.module_ms = ex::kModuleMs;
+  compiler::EmitOptions small;
+  small.module_ms = 1;
+  const auto at_default = tables(*c, same);
+  const auto split = tables(*c, small);
+  ASSERT_EQ(def.size(), 1u);
+  ASSERT_EQ(at_default.size(), 1u);
+  ASSERT_EQ(split.size(), 1u);
+  EXPECT_EQ(at_default[0].ghc, def[0].ghc);
+  EXPECT_EQ(at_default[0].modules, def[0].modules);
+  EXPECT_EQ(at_default[0].check_modules, def[0].check_modules);
+  // Under 1 ms every entry and the header have part modules; the data
+  // module and the certificate do not depend on the budget.
+  EXPECT_EQ(split[0].ghc, def[0].ghc);
+  EXPECT_EQ(split[0].modules, def[0].modules);
+  EXPECT_GT(split[0].check_modules.size(), def[0].check_modules.size());
+  size_t entry_parts = 0, header_parts = 0;
+  for (const auto &[path, source] : split[0].check_modules) {
+    if (path.find("/E0/P") != std::string::npos) ++entry_parts;
+    if (path.find("/Header/P") != std::string::npos) ++header_parts;
+  }
+  EXPECT_GE(entry_parts, 2u);
+  EXPECT_GE(header_parts, 2u);
 }
 
 TEST(GordieHoweEmitExport, RoundTrip) {

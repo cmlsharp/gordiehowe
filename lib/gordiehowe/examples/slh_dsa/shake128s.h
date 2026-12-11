@@ -22,6 +22,7 @@ class Verify128s {
     Backend &op;
     Bits bytes(const std::vector<uint8_t> &s) { return op.bytes(s); }
     Bits wire(const Bits &s) { return op.wire(s); }
+    bool commit_hash_inputs() const { return op.commit_hash_inputs(); }
     Bits shake(const Bits &s, size_t n) { return op.shake(s, n); }
     Bits seed_block(const Bits &, bool) { throw std::logic_error("SHA2 on SHAKE backend"); }
     Bits sha2(const Bits &, bool, const Bits *) {

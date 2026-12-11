@@ -49,11 +49,16 @@ target_link_libraries(gordiehowe_operators_test ec)
 # One Keccak batch shared by several sponge calls.
 gordiehowe_add_test(gordiehowe_keccak_test SETS gf128_sha256 gf128 gf256)
 target_link_libraries(gordiehowe_keccak_test sha3 xkcp)
-# SHA-256 (sha256.h): the host side, and proofs in both modes (the GKR mode
-# runs Longfellow's flat SHA-256 circuit and witness, flatsha).
+# SHA-2 (sha2.h, sha256.h): the host side, the family's functions, and
+# SHA-256 proofs in both modes (the GKR mode runs Longfellow's flat SHA-256
+# circuit and witness, flatsha).
 gordiehowe_add_test(gordiehowe_sha256_test gordiehowe_sha256_system_test.cc
-                    SETS gf128_sha256 gf256)
+                    gordiehowe_sha2_test.cc SETS gf128_sha256 gf256)
 target_link_libraries(gordiehowe_sha256_test flatsha)
+# Batched forms of sums of products and of many operands, and the degree
+# cuts (compiler/batch_form.h, bit_skip.h, degree_cuts.h).
+gordiehowe_add_test(gordiehowe_batch_cuts_test SETS gf128_sha256 gf256)
+target_link_libraries(gordiehowe_batch_cuts_test flatsha)
 # D.commit: committed values equal to expressions, their witnesses
 # evaluated by the compiler.
 gordiehowe_add_test(gordiehowe_commit_test SETS gf128_sha256 gf256 gold4)

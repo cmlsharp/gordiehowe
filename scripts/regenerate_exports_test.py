@@ -175,8 +175,101 @@ class RegenerateTests(unittest.TestCase):
     def test_listed_programs_match_the_checked_in_tree(self):
         formal = Path(__file__).resolve().parent.parent / "formal"
         generated = formal / "GordieHoweCerts/Generated"
-        programs = {p.parent.relative_to(generated).as_posix() for p in generated.rglob("Plan.lean")}
-        self.assertEqual(programs, set(re_exports.PROGRAMS))
+        plans = {p.parent.relative_to(generated).as_posix() for p in generated.rglob("Plan.lean")}
+        # A program's own sources (a ring's NativeSource) are its files.
+        programs = {p for p in plans
+                    if not any(p.startswith(other + "/") for other in plans)}
+        self.assertEqual(programs, set(re_exports.PROGRAMS) | set(re_exports.V2_PROGRAMS))
+        self.assertFalse(set(re_exports.PROGRAMS) & set(re_exports.V2_PROGRAMS))
+        # Each V2 program's profile is one the steps write.
+        self.assertLessEqual(set(re_exports.V2_PROGRAMS.values()),
+                             {step[0] for step in re_exports.V2_STEPS})
+
+
+FAKE_V2 = """#!/bin/sh
+# The fake V2 export test: writes its profile's root below $GH_V2_EXPORT_DIR.
+base="$GH_V2_EXPORT_DIR/v2/GordieHoweCerts/Generated/P/V2Params"
+mkdir -p "$base" "$GH_V2_EXPORT_DIR/v2/Check/Native/GordieHoweCheck/P"
+printf -- '- C++ commit: `%s`\\n- bench run: `%s`\\n    cppCommit := "%s",\\n{extra}' \\
+  "$GH_V2_EXPORT_COMMIT" "$GH_V2_EXPORT_RUN" "$GH_V2_EXPORT_COMMIT" > "$base/Plan.lean"
+printf x > "$base/Cert.ghc"
+printf x > "$base/A.cert"
+printf x > "$base/A.assertion-order"
+printf -- '- C++ commit: `%s`\\n' "$GH_V2_EXPORT_COMMIT" \\
+  > "$GH_V2_EXPORT_DIR/v2/Check/Native/GordieHoweCheck/P/V2Params.lean"
+"""
+V2_PROGRAMS = {"P/V2Params": "v2"}
+V2_STEPS = (("v2", "p", "tests/fake_v2", "*"),)
+
+
+class V2ProgramTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.build = self.root / "build"
+        self.formal = self.root / "formal"
+        (self.build / "tests").mkdir(parents=True)
+        self.formal.mkdir()
+        self.fake()
+
+    def fake(self, extra=""):
+        path = self.build / "tests" / "fake_v2"
+        path.write_text(FAKE_V2.format(extra=extra))
+        path.chmod(0o755)
+
+    def run_it(self, check=False, commit=None):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            status = re_exports.regenerate_v2_programs(
+                self.build, self.formal, v2_programs=V2_PROGRAMS, steps=V2_STEPS, check=check,
+                jobs=1, commit=commit, others=PROGRAMS)
+        return status, out.getvalue()
+
+    def plan(self):
+        return self.formal / "GordieHoweCerts/Generated/P/V2Params/Plan.lean"
+
+    def test_written_with_the_commit_then_checked_at_the_recorded_commit(self):
+        self.assertEqual(self.run_it(commit="abc123")[0], 0)
+        text = self.plan().read_text()
+        self.assertIn("- C++ commit: `abc123`\n", text)
+        self.assertIn('cppCommit := "abc123",', text)
+        self.assertIn("- bench run: `exports`\n", text)
+        # A V2 program keeps its raw certificates and assertion orders.
+        self.assertTrue((self.plan().parent / "A.cert").is_file())
+        self.assertTrue((self.plan().parent / "A.assertion-order").is_file())
+        self.assertIn("abc123", (self.formal / "Check/Native/GordieHoweCheck/P/V2Params.lean")
+                      .read_text())
+        self.assertEqual(self.run_it(check=True)[0], 0)
+
+    def test_check_compares_every_byte_but_the_commit(self):
+        self.run_it(commit="abc123")
+        self.fake(extra="more")
+        status, output = self.run_it(check=True)
+        self.assertEqual(status, 1)
+        self.assertIn("differs: GordieHoweCerts/Generated/P/V2Params/Plan.lean", output)
+        self.assertNotIn("more", self.plan().read_text())
+
+    def test_a_program_recording_two_commits_fails(self):
+        self.run_it(commit="abc123")
+        self.plan().write_text(self.plan().read_text().replace('"abc123"', '"def456"'))
+        with self.assertRaisesRegex(RuntimeError, "several commits: abc123 def456"):
+            self.run_it(check=True)
+
+    def test_a_step_writing_another_profile_fails(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "writes v2, not v2q"):
+                re_exports.regenerate_v2_programs(
+                    self.build, self.formal, v2_programs={"P/V2Params": "v2q"},
+                    steps=(("v2q", "p", "tests/fake_v2", "*"),), jobs=1, commit="abc123",
+                    others=PROGRAMS)
+        self.assertEqual(re_exports.tracked_files(self.formal), [])
+
+    def test_published_check_leaves_v2_files_to_the_v2_pass(self):
+        self.run_it(commit="abc123")
+        found = {}
+        self.assertEqual(re_exports.compare(self.formal, found, PROGRAMS, frozenset(V2_PROGRAMS)),
+                         ([], [], []))
+        self.assertTrue(re_exports.compare(self.formal, found, PROGRAMS)[2])
 
 
 class TestDataTests(unittest.TestCase):

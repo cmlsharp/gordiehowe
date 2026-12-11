@@ -1664,6 +1664,26 @@ auto Expr<F, T>::concat(const Y &y, size_t axis) const {
   return Expr<F, R>(expr_internal::gather_node<F>(
       {node, std::move(b)}, std::move(v.idx), std::move(v.dims)));
 }
+// PARTS, expressions of one field and type, one after another along AXIS
+// (their other axes agree): NumPy's concatenate as one view of every part,
+// so a long concatenation reads each part through one index map (a chain
+// of x.concat(y) is a view of a view per part).
+template <class F, class T>
+Expr<F, T> concat(const std::vector<Expr<F, T>> &parts, size_t axis = 0) {
+  if (parts.empty()) fail("concat: no parts");
+  if (parts.size() == 1) return parts[0];
+  std::vector<std::vector<size_t>> dims;
+  std::vector<ExprPtr<F>> kids;
+  for (const auto &p : parts) {
+    if (p.node->f != parts[0].node->f)
+      fail("concat: the parts are values of one field");
+    dims.push_back(p.dims());
+    kids.push_back(p.node);
+  }
+  ViewMap v = view_maps::concat(dims, axis);
+  return Expr<F, T>(expr_internal::gather_node<F>(
+      std::move(kids), std::move(v.idx), std::move(v.dims)));
+}
 template <class F, class T>
 template <class B>
 auto Expr<F, T>::from_digits(const B &base) const {

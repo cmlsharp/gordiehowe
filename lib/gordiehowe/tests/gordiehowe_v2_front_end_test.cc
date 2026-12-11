@@ -14,10 +14,10 @@
 //     4 S + 2 L and 4 S + 3 L; the proof's GKR bytes are those elements;
 //   - no domain has a quadratic constraint (nq = 0, no triple): its
 //     tableau's rows are the batching round's masks, the rows u and m and
-//     the witness rows, without operand rows; each batch of degree 2 sends
-//     one element more than its skip values, rounds and terminal values
-//     (the linear terminal's d), and a domain with squaring chains sends
-//     one Frobenius response after its stages' measurements;
+//     the witness rows, without operand rows; each batch of degree D >= 2
+//     sends D - 1 elements more than its skip values, rounds and terminal
+//     values (the linear terminal's d_k), and a domain with squaring chains
+//     sends one Frobenius response after its stages' measurements;
 //   - one seed gives one proof, single-threaded and on the pool, accepted
 //     by both verifiers;
 //   - a proof with a byte changed in each of a domain's GKR messages
@@ -29,8 +29,16 @@
 //     response is another element, is rejected;
 //   - a prover that commits a wrong value (a product bit of H that is no
 //     product, a copied bit of A that differs from H's) and proves without
-//     its own checks is rejected, at both parameter sets.
+//     its own checks is rejected, at both parameter sets;
+//   - the linear terminal at degrees 2 to 5 (compiler/field_skip.h): an
+//     honest terminal row holds on the pads, and one with a coefficient
+//     d_k or a terminal value changed, the challenge taken as zero, or a
+//     witness off the relation does not; a domain with batches of degree 3
+//     and 4 has no product constraint, its honest proof is accepted, and
+//     one with any zerocheck message replaced or a wrong committed value is
+//     rejected.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -123,16 +131,18 @@ void expect_product_free(const C &c) {
     }
     EXPECT_EQ(p.frobenius, chain > 0);
     EXPECT_EQ(p.stage_messages, below_root + (chain > 0 ? 1 : 0));
-    for (const auto &b : p.batches) EXPECT_LE(b.degree, 2u) << b.name;
+    for (const auto &b : p.batches) EXPECT_TRUE(b.linear_terminal) << b.name;
   }
 }
 
 // The elements batch B sends: the skip values, D per round, the linear
-// terminal's d for a relation of degree 2 at the V2 parameters (LINEAR),
-// the terminal values and two per round of its bit phase.
+// terminal's D - 1 coefficients d_k for a relation of degree D >= 2 at the
+// V2 parameters (LINEAR), the terminal values and two per round of its bit
+// phase.
 inline size_t batch_messages(const DomainPlan::Batch &b, bool linear) {
   return (b.degree - 1) * (b.width - 1) + b.degree * b.rounds +
-         (linear && b.degree == 2 ? 1 : 0) + b.arity + 2 * b.bit_phase;
+         (linear && b.degree >= 2 ? b.degree - 1 : 0) + b.arity +
+         2 * b.bit_phase;
 }
 
 // One application's compiled system at a published parameter set (PUB) and
@@ -429,7 +439,7 @@ TEST(V2QFrontEnd, TwoDomainsCheaters) { two_domains<V2QParams>(); }
 // batches round by round (per batch of r zerocheck variables, degree D,
 // width w and p parts: the point r + p - 1, or gamma p - 1 and r
 // coordinates of 1 when drawn by coordinates; the skip D (w - 1); r rounds
-// of D + 1; the linear terminal 2 over |K| - 1; the opening 1; 2 per
+// of D + 1; the linear terminal D over |K| - 1; the opening 1; 2 per
 // bit-phase round), one entry per kind and numerator in the kinds' order;
 // layer 0's weights 1; each later layer's first point 2;
 // each sumcheck round 2; each layer's terminal 2 over |K| - 1; the last
@@ -463,7 +473,7 @@ inline std::vector<DomainPlan::OwnRound> expected_rounds(
       if (k == "batch.skip") put(1, b.degree * (b.width - 1), 0);
       if (k == "batch.round")
         put(b.rounds, b.degree + (b.selector_free ? 0 : 1), 0);
-      if (k == "batch.terminal" && b.degree == 2) put(1, 0, 2);
+      if (k == "batch.terminal" && b.linear_terminal) put(1, 0, b.degree);
       if (k == "batch.opening") put(1, 1, 0);
       if (k == "batch.bit") put(b.bit_phase, 2, 0);
     }
@@ -652,6 +662,203 @@ TEST(V2FrontEnd, LinearTerminalChallenge) {
 TEST(V2QFrontEnd, LinearTerminalChallenge) {
   linear_terminal_challenge<V2QParams>();
 }
+
+// The linear terminal at degree D (compiler/field_skip.h), on
+//   Q = x_0 x_1 ... x_{D-1} + c x_0 x_1 + x_D
+// (c a fixed element; the second monomial only from D = 3, so the middle
+// coefficients mix degrees) over 40 instances at width 4: D - 1
+// coefficients d_k and D - 1 masks; the terminal row holds for an honest
+// proof and fails with any d_k or terminal value changed, with the
+// challenge taken as zero, and for an honest prover on operands of which
+// one instance is off the relation.
+template <class P>
+void linear_terminal_degrees() {
+  using HF = typename P::HashField;
+  using Elt = typename HF::Elt;
+  using Skip = compiler::MaskedFieldSkip<HF>;
+  const HF f;
+  SecureRandomEngine rng;
+  const Elt c = rng.elt(f);
+  for (const unsigned D : {2u, 3u, 4u, 5u}) {
+    SCOPED_TRACE("degree " + std::to_string(D));
+    compiler::FieldRelation<HF> rel;
+    rel.name = "degree-" + std::to_string(D);
+    rel.operands = D + 1;
+    std::vector<unsigned> all(D);
+    for (unsigned t = 0; t < D; ++t) all[t] = t;
+    rel.monomials.push_back({f.one(), all});
+    if (D >= 3) rel.monomials.push_back({c, {0, 1}});
+    rel.monomials.push_back({f.one(), {D}});
+    const size_t n = 40;
+    std::vector<std::vector<Elt>> ops(n, std::vector<Elt>(D + 1));
+    // x_D := -(the other monomials), with x_D = 0 while they are summed.
+    for (auto &o : ops) {
+      for (unsigned t = 0; t < D; ++t) o[t] = rng.elt(f);
+      o[D] = f.negf(rel.eval(f, o.data()));
+      ASSERT_EQ(rel.eval(f, o.data()), f.zero());
+    }
+    Skip skip(f, rel, n, 4, /*linear_terminal=*/true);
+    ASSERT_TRUE(skip.linear);
+    ASSERT_EQ(skip.D, D);
+    EXPECT_TRUE(skip.pad_quadratic.empty());
+    EXPECT_EQ(skip.middles(), size_t(D - 1));
+    EXPECT_EQ(skip.layout.count, skip.layout.product + (D - 1) + 1);
+    EXPECT_EQ(skip.message_elts(), skip.extra() + D * skip.layout.logs +
+                                       (D - 1) + skip.K);
+    std::vector<Elt> pads(skip.layout.count);
+    skip.fill_pads(pads.data(), rng);
+    auto holds = [&](const typename Skip::Proof &proof) {
+      Transcript tv((uint8_t *)"linear-terminal", 15, Transcript::Seed{});
+      const auto ctx = skip.rows_of(proof, tv, 0);
+      Elt lhs = f.zero();
+      for (const auto &t : ctx.a)
+        if (t.c == 0) f.add(lhs, f.mulf(t.k, pads[t.w]));
+      return lhs == ctx.b.at(0);
+    };
+    auto prove = [&](const std::vector<std::vector<Elt>> &o) {
+      Transcript tp((uint8_t *)"linear-terminal", 15, Transcript::Seed{});
+      return skip.prove(o, tp, pads.data());
+    };
+    const auto good = prove(ops);
+    ASSERT_EQ(good.cross.size(), size_t(D - 1));
+    EXPECT_TRUE(holds(good));
+    for (size_t k = 0; k < good.cross.size(); ++k) {
+      auto bad = good;
+      f.add(bad.cross[k], f.one());
+      EXPECT_FALSE(holds(bad)) << "d_" << k + 1;
+    }
+    for (size_t j = 0; j < good.terminal.size(); ++j) {
+      auto bad = good;
+      f.add(bad.terminal[j], f.one());
+      EXPECT_FALSE(holds(bad)) << "terminal value " << j;
+    }
+    skip.test_zero_challenge = true;
+    EXPECT_FALSE(holds(prove(ops)));
+    skip.test_zero_challenge = false;
+    auto off = ops;
+    f.add(off[17][D], f.one());
+    EXPECT_FALSE(holds(prove(off)));
+  }
+}
+TEST(V2FrontEnd, LinearTerminalDegrees) { linear_terminal_degrees<V2Params>(); }
+TEST(V2QFrontEnd, LinearTerminalDegrees) {
+  linear_terminal_degrees<V2QParams>();
+}
+
+// H at a V2 parameter set with GF(2^16) cells x, y, z, u, v, w and two
+// predicates pinned to a field batch: x y z - w (degree 3, "cubic") and x
+// y z u - v (degree 4, "quartic"); every cell 0 or 1. The witness's w
+// (or v) is flipped at FLIP_W (FLIP_V) when that is below the length.
+template <class P>
+struct HigherDegree {
+  using Env = examples::HashEnv<P>;
+  using HF = typename Env::HF;
+  using Sys = ConstraintSystem<typename P::ProtocolHash, HF>;
+  using HV = std::vector<typename HF::Elt>;
+  Env env;
+  Sys cs{"gh-front-end-higher-degree"};
+  Ref<HF, Subfield<>, Committed> x, y, z, u, v, w;
+  size_t len;
+  std::unique_ptr<typename Sys::Compiled> c;
+  explicit HigherDegree(size_t n) : len(n) {
+    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    x = H.priv(Subfield{}, "x", n);
+    y = H.priv(Subfield{}, "y", n);
+    z = H.priv(Subfield{}, "z", n);
+    u = H.priv(Subfield{}, "u", n);
+    v = H.priv(Subfield{}, "v", n);
+    w = H.priv(Subfield{}, "w", n);
+    assert_zero(x * y * z - w, "cubic").pin(Placement::kBatch);
+    assert_zero(x * y * z * u - v, "quartic").pin(Placement::kBatch);
+    c = compile(cs, examples::mac_profile<P>("gh-front-end-test"));
+  }
+  typename Sys::Assignment witness(size_t flip_w = SIZE_MAX,
+                                   size_t flip_v = SIZE_MAX) const {
+    const auto &f = env.hf;
+    HV xv(len), yv(len), zv(len), uv(len), vv(len), wv(len);
+    auto bit = [&](size_t i, size_t m) {
+      return (i * 37) % m < m / 2 + 1 ? f.one() : f.zero();
+    };
+    for (size_t i = 0; i < len; ++i) {
+      xv[i] = bit(i, 3);
+      yv[i] = bit(i + 1, 5);
+      zv[i] = bit(i + 2, 7);
+      uv[i] = bit(i + 3, 11);
+      wv[i] = f.mulf(f.mulf(xv[i], yv[i]), zv[i]);
+      vv[i] = f.mulf(wv[i], uv[i]);
+    }
+    if (flip_w < len) wv[flip_w] = f.addf(wv[flip_w], f.one());
+    if (flip_v < len) vv[flip_v] = f.addf(vv[flip_v], f.one());
+    typename Sys::Assignment a;
+    a.set(x, xv).set(y, yv).set(z, zv).set(u, uv).set(v, vv).set(w, wv);
+    return a;
+  }
+};
+
+template <class P>
+void higher_degree() {
+  const HigherDegree<P> m(96);
+  expect_product_free(*m.c);
+  const DomainPlan p = m.c->compiled_domain(0).plan();
+  std::vector<size_t> degrees;
+  for (const auto &b : p.batches) {
+    EXPECT_TRUE(b.linear_terminal) << b.name;
+    degrees.push_back(b.degree);
+  }
+  std::sort(degrees.begin(), degrees.end());
+  EXPECT_EQ(degrees, (std::vector<size_t>{3, 4})) << m.c->report();
+  const auto prep = m.c->prepare({});
+  const auto w = m.witness();
+  // Each zerocheck message replaced by another.
+  for (size_t b = 0; b < p.batches.size(); ++b) {
+    const size_t n = batch_messages(p.batches[b], true);
+    for (size_t i = 0; i < n; ++i) {
+      typename HigherDegree<P>::Sys::ProveOptions opt;
+      bool changed = false;
+      opt.batch_tamper = [&](size_t dd, size_t bb, auto &msg) {
+        if (dd != 0 || bb != b) return;
+        std::visit(
+            [&](auto &vals) {
+              if (vals.size() != n) return;
+              size_t j = (i + 1) % n;
+              if (vals[i] == vals[j]) j = 0;
+              if (vals[i] == vals[j]) return;
+              vals[i] = vals[j];
+              changed = true;
+            },
+            msg);
+      };
+      SecureRandomEngine rng;
+      const std::vector<uint8_t> bad = prep.prove(w, rng, opt);
+      EXPECT_TRUE(changed) << "batch " << p.batches[b].name;
+      EXPECT_TRUE(rejects(prep, bad))
+          << "batch " << p.batches[b].name << " message " << i;
+    }
+  }
+  // The honest proof is accepted; a witness whose product w (degree 3) or
+  // v (degree 4) is wrong at one of two positions, proved without the
+  // prover's own checks, is rejected.
+  {
+    SecureRandomEngine rng;
+    ASSERT_TRUE(prep.verify(prep.prove(w, rng)));
+  }
+  for (const bool cubic : {true, false}) {
+    for (const size_t at : {size_t(5), size_t(64)}) {
+      const auto bad_w =
+          cubic ? m.witness(at, SIZE_MAX) : m.witness(SIZE_MAX, at);
+      typename HigherDegree<P>::Sys::ProveOptions opt;
+      opt.require_satisfied = false;
+      for (const bool multi : {false, true}) {
+        opt.multithreaded = multi;
+        SecureRandomEngine rng;
+        EXPECT_TRUE(rejects(prep, prep.prove(bad_w, rng, opt), multi))
+            << (cubic ? "cubic" : "quartic") << " at " << at;
+      }
+    }
+  }
+}
+TEST(V2FrontEnd, HigherDegreeBatches) { higher_degree<V2Params>(); }
+TEST(V2QFrontEnd, HigherDegreeBatches) { higher_degree<V2QParams>(); }
 
 }  // namespace
 }  // namespace proofs::gordiehowe::examples
