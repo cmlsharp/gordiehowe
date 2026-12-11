@@ -65,10 +65,38 @@ def Interprets (s : Slots) (v : ℕ → GF2_256)
   (∀ i b, v (s.wordBit i b) = booleanValue (bits i b)) ∧
   (∀ i, v (s.inverseCell i) = inverse i)
 
+/-- Closed public tables computed once by the evaluator. Every row reads the
+same 128 basis powers and Frobenius differences by index. -/
+def basisPowers : Array GF2_256 :=
+  Array.ofFn (fun b : Fin 128 => binaryRoot ^ b.val)
+
+def basisPower (b : Fin 128) : GF2_256 :=
+  basisPowers[b.val]'(by simp [basisPowers])
+
+def frobeniusDiffs : Array GF2_256 :=
+  Array.ofFn (fun b : Fin 128 => outerDelta (basisPower b))
+
+def frobeniusDiff (b : Fin 128) : GF2_256 :=
+  frobeniusDiffs[b.val]'(by simp [frobeniusDiffs])
+
+theorem basisPower_eq (b : Fin 128) :
+    basisPower b = binaryRoot ^ b.val := by
+  simp [basisPower, basisPowers]
+
+theorem frobeniusDiff_eq (b : Fin 128) :
+    frobeniusDiff b = outerDelta (binaryRoot ^ b.val) := by
+  simp [frobeniusDiff, frobeniusDiffs, basisPower_eq]
+
 def wordRow (s : Slots) (i : Fin 56) : List Corner :=
   ⟨s.wordCell i, 0, 1⟩ ::
     List.ofFn (fun b : Fin 128 =>
-      ⟨s.wordBit i b, 0, binaryRoot ^ b.val⟩)
+      ⟨s.wordBit i b, 0, basisPower b⟩)
+
+theorem wordRow_legacy (s : Slots) (i : Fin 56) :
+    wordRow s i = ⟨s.wordCell i, 0, 1⟩ ::
+      List.ofFn (fun b : Fin 128 =>
+        ⟨s.wordBit i b, 0, binaryRoot ^ b.val⟩) := by
+  simp only [wordRow, basisPower_eq]
 
 theorem wordRow_eval (s : Slots) (v : ℕ → GF2_256)
     (bits : PayloadBits) (cells : PayloadCells)
@@ -78,7 +106,7 @@ theorem wordRow_eval (s : Slots) (v : ℕ → GF2_256)
   obtain ⟨hzero, hword, hbit, _⟩ := h
   simp only [rowEval, wordRow, List.map_cons, List.map_ofFn,
     List.sum_cons, List.sum_ofFn, Function.comp_apply, Corner.eval,
-    hzero, hword i, hbit, one_mul, mul_one]
+    hzero, hword i, hbit, one_mul, mul_one, basisPower_eq]
   rw [liftBits_native_powers]
   apply congrArg (cells i + ·)
   apply Finset.sum_congr rfl
@@ -160,11 +188,25 @@ def frobeniusRow (s : Slots) (i : Fin 54) (short : Bool) : List Corner :=
     nonzeroRow (List.ofFn fun b : Fin 128 =>
       ⟨s.wordBit i.succ.succ b,
         if short then 0 else s.inverseCell i,
-        outerDelta (binaryRoot ^ b.val)⟩)
+        frobeniusDiff b⟩)
+
+theorem frobeniusRow_legacy (s : Slots) (i : Fin 54) (short : Bool) :
+    frobeniusRow s i short =
+      (if short then [] else [⟨0, 0, 1⟩]) ++
+        nonzeroRow (List.ofFn fun b : Fin 128 =>
+          ⟨s.wordBit i.succ.succ b,
+            if short then 0 else s.inverseCell i,
+            outerDelta (binaryRoot ^ b.val)⟩) := by
+  simp only [frobeniusRow, frobeniusDiff_eq]
 
 /-- Executable realization of the proved embedding for trace checking. -/
 def binaryLiftExec (x : GF2_128) : GF2_256 :=
-  ∑ i : Fin 128, if gf2_128Unpack x i then binaryRoot ^ i.val else 0
+  ∑ i : Fin 128, if gf2_128Unpack x i then basisPower i else 0
+
+theorem binaryLiftExec_legacy (x : GF2_128) :
+    binaryLiftExec x =
+      ∑ i : Fin 128, if gf2_128Unpack x i then binaryRoot ^ i.val else 0 := by
+  simp only [binaryLiftExec, basisPower_eq]
 
 theorem binaryLiftExec_eq (x : GF2_128) :
     binaryLiftExec x = binaryEmbedding x := by
@@ -172,7 +214,7 @@ theorem binaryLiftExec_eq (x : GF2_128) :
     binaryLiftExec x =
         ∑ i : Fin 128,
           if gf2_128Unpack x i then binaryEmbedding (gf2_128E i) else 0 := by
-            simp only [binaryLiftExec, lifted_basis_native]
+            simp only [binaryLiftExec, basisPower_eq, lifted_basis_native]
     _ = binaryEmbedding
           (∑ i : Fin 128, if gf2_128Unpack x i then gf2_128E i else 0) := by
             rw [map_sum]
@@ -231,11 +273,11 @@ theorem frobeniusRow_eval (s : Slots) (v : ℕ → GF2_256)
   have hterms (right : ℕ) :
       rowEval v (nonzeroRow (List.ofFn fun b : Fin 128 =>
         ⟨s.wordBit i.succ.succ b, right,
-          outerDelta (binaryRoot ^ b.val)⟩)) =
+          frobeniusDiff b⟩)) =
       outerDelta (cells i.succ.succ) * v right := by
     rw [nonzeroRow_eval]
     simp only [rowEval, List.map_ofFn, List.sum_ofFn,
-      Function.comp_apply, Corner.eval, hbit]
+      Function.comp_apply, Corner.eval, hbit, frobeniusDiff_eq]
     calc
       (∑ b : Fin 128,
         outerDelta (binaryRoot ^ b.val) *

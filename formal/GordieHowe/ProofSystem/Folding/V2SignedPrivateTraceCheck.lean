@@ -161,7 +161,7 @@ def Trace.slotsShape (t : Trace) : Slots where
   inverseCell i := 1 + t.sources[i.val]!.inverse
 
 def Trace.placeholder (t : Trace) : Fin 54 → GF2_128 :=
-  fun i => if t.sources[i.val]!.short then 0 else 2
+  fun i => if t.sources[i.val]!.short then 0 else gf2_128Root
 
 def Trace.coefficients (t : Trace) : Fin 54 → GF2_128 :=
   fun i => t.coeff[i.val]!
@@ -184,13 +184,21 @@ def Trace.expected (t : Trace) (i : Fin 112) : ℕ × List Corner :=
     (t.canonicalRows[j.val]!, frobeniusRow s j t.sources[j.val]!.short)
 
 def Trace.shape (t : Trace) : Bool :=
+  decide ((∀ z : Fin 512, t.nonceCells[z.val]! = t.nonceBit + z.val) ∧
+    (∀ i : Fin 54, t.slots[i.val+2]! = 1 + t.sources[i.val]!.value) ∧
+    t.affineRows[1]! = t.affineRows[0]! + 1 ∧
+    (∀ i : Fin 56,
+      t.wordRows[i.val]! = t.affineRows[0]! + 2 + 129 * i.val) ∧
+    (∀ i : Fin 54,
+      t.canonicalRows[i.val]! = t.affineRows[0]! + 784448 + i.val))
+
+/-- The saved seed-41 first-leaf fixture has stronger absolute geometry.
+Fresh lanes use `shape` and bind the lane, ordinal, packet offset, and bit
+start through their public controls and certified program section. -/
+def Trace.fixtureShape (t : Trace) : Bool :=
   decide (t.lane = 0 ∧ t.ordinal = 0 ∧ t.nonceOffset = 87608 ∧
     t.nonceBit = 0 ∧ t.firstWordBit = 622 ∧
-    (∀ z : Fin 512, t.nonceCells[z.val]! = t.nonceBit + z.val) ∧
-    (∀ i : Fin 54, t.slots[i.val+2]! = 1 + t.sources[i.val]!.value) ∧
-    t.affineRows[0]! = 0 ∧ t.affineRows[1]! = 1 ∧
-    (∀ i : Fin 56, t.wordRows[i.val]! = 2 + 129 * i.val) ∧
-    (∀ i : Fin 54, t.canonicalRows[i.val]! = 784448 + i.val))
+    t.affineRows[0]! = 0) && t.shape
 
 def Trace.matches (t : Trace) : Bool :=
   t.shape && decide (∀ i : Fin 112, t.rows[i.val]! = t.expected i)

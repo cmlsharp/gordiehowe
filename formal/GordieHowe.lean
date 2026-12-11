@@ -1163,6 +1163,7 @@ public import GordieHowe.ProofSystem.Folding.FoldedCodeMLE
 public import GordieHowe.ProofSystem.Folding.GKRClaims
 public import GordieHowe.ProofSystem.Folding.InterleavedReduction
 public import GordieHowe.ProofSystem.Folding.IssuedAggregationGame
+public import GordieHowe.ProofSystem.Folding.IssuedPublicReplayPart
 public import GordieHowe.ProofSystem.Folding.IssuedAggregationKnowledge
 public import GordieHowe.ProofSystem.Folding.IssuedWalletProof
 public import GordieHowe.ProofSystem.Folding.LaneBatch
@@ -1233,6 +1234,7 @@ public import GordieHowe.ProofSystem.Folding.SwitchQuerySampler
 public import GordieHowe.ProofSystem.Folding.SwitchRBR
 public import GordieHowe.ProofSystem.Folding.SwitchROM
 public import GordieHowe.ProofSystem.Folding.SwitchRadius
+public import GordieHowe.ProofSystem.Folding.SwitchRowPullback
 public import GordieHowe.ProofSystem.Folding.SwitchSPIOP
 public import GordieHowe.ProofSystem.Folding.SwitchTerminal
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalExtract
@@ -1243,6 +1245,7 @@ public import GordieHowe.ProofSystem.Folding.SwitchTerminalRBR
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalROM
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalSPIOP
 public import GordieHowe.ProofSystem.Folding.SwitchTerminalWireCodec
+public import GordieHowe.ProofSystem.Folding.SwitchTerminalStageHandoff
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatCompiler
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatCausal
 public import GordieHowe.ProofSystem.Folding.SwitchVariableFlatAllCounts
@@ -1342,6 +1345,7 @@ public import GordieHowe.ProofSystem.Folding.V2SignedPrivateCompleted
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivateSourceEmbed
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivateRawBridge
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivatePinDecode
+public import GordieHowe.ProofSystem.Folding.V2SignedPrivateOrderedRows
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivatePinDecodeExamples
 public import GordieHowe.ProofSystem.Folding.V2SignedPrivatePinFragment
 public import GordieHowe.ProofSystem.Folding.V2SignedPublicDigestOpening
