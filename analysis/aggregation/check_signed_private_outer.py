@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 import struct
 import sys
 
+from signed_private_envelope import disclosed_size
 from check_signed_private_leaf_rows import require
 from check_signed_private_program import CORNER, PROGRAM_TAG, RATE_TAG, exact, schedule, word
 from check_outer_algebra import Field, SwitchStage, verify_algebra
@@ -27,66 +28,6 @@ from check_signed_v2_gamma import bstr, fs_xof
 
 U32 = struct.Struct("<I")
 U64 = struct.Struct("<Q")
-
-
-def disclosed_size(packet, count, hidden):
-    """Walk the original wallets' visible run controls to find the outer length."""
-    cursor = 20
-
-    def u32(at):
-        require(at+4 <= len(packet), "truncated wallet control")
-        return U32.unpack_from(packet, at)[0]
-
-    def hidden_words(n):
-        # The first 'hidden' of every 34 consecutive binary queries are private.
-        rows, rest = divmod(n, 34)
-        return rows*hidden + min(rest, hidden)
-
-    for _ in range(count):
-        wallet_bytes, header_bytes = u32(cursor), u32(cursor+4)
-        cursor += 8
-        header = cursor
-        end = cursor + header_bytes
-        require(header_bytes <= 4*(1470+1836+4) and end <= len(packet), "bad wallet run header")
-        cursor = end
-        start = cursor
-        cursor += 32 + 1296  # Wallet seed and first protocol phase.
-        omitted = 0
-
-        def control():
-            nonlocal cursor, header
-            require(header+4 <= end, "missing auxiliary run control")
-            value = u32(header)
-            require(u32(cursor) == value, "wallet and auxiliary run controls differ")
-            header += 4
-            cursor += 4
-            return value
-
-        # Bytes preceding each domain's rows include its GKR proof, responses and nonces.
-        for binary, prefix, queries, rows, short_width, height in (
-                (False, 6512+8464+8496+3136, 49, 30, 8, 13),
-                (True, 6800+10912+10784+2176, 34, 54, 2, 15)):
-            salt_bytes = 64*hidden if binary else 0
-            cursor += prefix - salt_bytes
-            omitted += salt_bytes
-            used, run = 0, 0
-            while used < queries*rows:
-                n = control()
-                require((n or run == 0) and used+n <= queries*rows, "invalid column run")
-                width = short_width if run % 2 else 16
-                private = hidden_words(used+n) - hidden_words(used) if binary else 0
-                cursor += width*(n-private)
-                omitted += width*private
-                used += n
-                run += 1
-            siblings = control()
-            require(queries <= siblings <= queries*height, "invalid wallet sibling count")
-            cursor += 32*siblings
-        cursor += 32  # Wallet seal.
-        require(header == end and cursor-start+omitted == wallet_bytes, "wrong wallet length or controls")
-        cursor += 32*hidden
-        require(cursor <= len(packet), "truncated wallet or replacement digest")
-    return cursor
 
 
 @dataclass

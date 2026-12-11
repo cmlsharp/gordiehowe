@@ -78,10 +78,13 @@ def field_hex(value: str, width: int) -> int:
     return int.from_bytes(bytes.fromhex(value), "little")
 
 
-def check(path: Path, mutate: bool) -> None:
+def check(path: Path, mutate: bool, strict_seed41: bool = False) -> list[list[str]]:
     _, parts = read(path)
     leaf = list(map(int, tagged(parts, 1, "leaf")))
-    require(leaf == [0, 0, 87608, 0, 622], "wrong signed fixture leaf geometry")
+    require(len(leaf) == 5 and min(leaf) >= 0 and leaf[1] < 34 and leaf[3] % 512 == 0,
+            "invalid lane, query or nonce bit position")
+    if strict_seed41:
+        require(leaf == [0, 0, 87608, 0, 622], "wrong signed fixture leaf geometry")
     slots = list(map(int, tagged(parts, 2, "slots")))
     nonce = list(map(int, tagged(parts, 3, "nonce_cells")))
     base = [field_hex(x, 16) for x in tagged(parts, 4, "base")]
@@ -98,11 +101,16 @@ def check(path: Path, mutate: bool) -> None:
     require(len(slots) == 56 and len(nonce) == 512, "wrong slot counts")
     require(len(base) == 2 and len(coeff) == 54 and len(beta) == 55,
             "wrong coefficient counts")
-    require(nonce == list(range(512)), "wrong nonce cell order")
-    require(affine_rows == [0, 1], "wrong affine row IDs")
-    require(word_rows == [2 + 129 * i for i in range(56)], "wrong word row IDs")
-    require(canonical_rows == [784448 + i for i in range(54)],
+    require(nonce == [leaf[3] + i for i in range(512)], "wrong nonce cell order")
+    row_base = (leaf[3] // 512) * 784502
+    require(affine_rows == [row_base, row_base + 1],
+            "wrong affine row IDs")
+    require(word_rows == [affine_rows[0] + 2 + 129 * i for i in range(56)],
+            "wrong word row IDs")
+    require(canonical_rows == [affine_rows[0] + 784448 + i for i in range(54)],
             "wrong canonical row IDs")
+    if strict_seed41:
+        require(affine_rows[0] == 0, "wrong signed fixture first row")
     require(all(slots[i + 2] == sources[i][2] + 1 for i in range(54)),
             "source/slot mismatch")
     require(all(short in (0, 1) for _, short, _, _ in sources), "invalid short flag")
@@ -128,7 +136,8 @@ def check(path: Path, mutate: bool) -> None:
                 + [(0, 0, embed(base[1] ^ mul128(beta[0], base[0])
                                   ^ weighted(beta[1:]), powers)),
                    (slots[1], 0, embed(beta[0], powers)), (slots[0], 0, 1)])
-    expected: list[tuple[int, list[tuple[int, int, int]]]] = [(0, r), (1, f)]
+    expected: list[tuple[int, list[tuple[int, int, int]]]] = [
+        (affine_rows[0], r), (affine_rows[1], f)]
     for i in range(56):
         expected.append((word_rows[i], [(slots[i], 0, 1)] +
                          [(leaf[4] + 1 + 128 * i + b, 0, powers[b]) for b in range(128)]))
@@ -151,15 +160,18 @@ def check(path: Path, mutate: bool) -> None:
             left, right, value = actual[0]
             actual[0] = (left, right, value ^ 1)
         require((actual_row, actual) == (row, corners), f"row {i} mismatch")
-    print("checked 112 native compact H leaf rows and 512 nonce slots")
+    print(f"checked 112 native compact H leaf rows and 512 nonce slots for wallet {leaf[0]}, query {leaf[1]}")
+    return parts
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("--mutate-first-coeff", action="store_true")
+    parser.add_argument("--strict-seed41", action="store_true",
+                        help="also require the saved first-leaf absolute geometry")
     args = parser.parse_args()
     try:
-        check(args.trace, args.mutate_first_coeff)
+        check(args.trace, args.mutate_first_coeff, args.strict_seed41)
     except (ValueError, IndexError) as error:
         parser.exit(1, f"private leaf trace rejected: {error}\n")

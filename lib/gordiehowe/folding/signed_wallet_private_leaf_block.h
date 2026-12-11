@@ -205,7 +205,7 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
       const AggregateDigest& context, std::span<const ByteVector> statements,
       std::span<const SignedWalletLayout> layouts, std::span<const SignedWalletEvaluationInputs> inputs,
       std::span<const SignedWalletHLeafClaims> claims, const Baselines& base, size_t terminal,
-      size_t inverse_rate = 0, RowEvidence* first_leaf = nullptr) {
+      size_t inverse_rate = 0, RowEvidence* evidence = nullptr, size_t evidence_index = 0) {
     if (statements.empty() || layouts.size() != statements.size() || inputs.size() != layouts.size() ||
         claims.size() != layouts.size() || base.size() != layouts.size() || terminal < 16) return std::nullopt;
     size_t count = 0;
@@ -213,6 +213,7 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
       if (lane.empty() || lane.size() > 34 || lane.size() > UINT32_MAX/512-count) return std::nullopt;
       count += lane.size();
     }
+    if (evidence && evidence_index >= count) return std::nullopt;
     SignedWalletPrivateLeafBlock out;
     out.block = {2,context,{},64*count,{statements.begin(),statements.end()},{},{}};
     out.program.stream_budget = 65536;
@@ -247,7 +248,7 @@ class SignedWalletPrivateLeafBlock : private SignedWalletArithmetic<GF2_256<>> {
         const auto& leaf = claims[lane][j];
         if (leaf.ordinal >= 34 || !out.bind_one(layouts[lane],lane,nonce_bit,leaf,base[lane][j],
                   coeff,*batch,c.positions[leaf.ordinal],frobenius,next,
-                  lane == 0 && j == 0 ? first_leaf : nullptr)) return std::nullopt;
+                  nonce_bit / 512 == evidence_index ? evidence : nullptr)) return std::nullopt;
         nonce_bit += 512;
       }
     }

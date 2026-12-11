@@ -5,62 +5,84 @@ from hashlib import sha256
 from check_outer_algebra import Field, SwitchStage, gkr_reduction, switch_pullback, verify_algebra
 from check_signed_private_outer import FieldPlan, GOLD, Point, Replay, disclosed_size
 from check_signed_private_leaf_rows import mul256
-from check_signed_private_program import public_digest
+from check_signed_private_program import public_columns
 from check_switch_terminal import (binary_mul, binary_inverse, check_terminal,
                                    folded_column, odd_inverse, odd_mul,
                                    restore_column, terminal_pivot, terminal_targets)
 
 
+def wallet_lane(hidden, split):
+    full, visible, controls = bytearray(1328), bytearray(1328), bytearray()
+
+    def append(data, include=True):
+        full.extend(data)
+        if include:
+            visible.extend(data)
+
+    def control(n):
+        raw = struct.pack("<I", n)
+        controls.extend(raw)
+        append(raw)
+
+    for binary, prefix, queries, lengths, short in (
+            (False, 26608, 49, [0, 1470], 8),
+            (True, 30672, 34, [split, 37, 1836-split-37], 2)):
+        missing = 64*hidden if binary else 0
+        append(bytes(prefix-missing))
+        append(bytes(missing), False)
+        sent = 0
+        for r, n in enumerate(lengths):
+            control(n)
+            for _ in range(n):
+                append(bytes(short if r % 2 else 16), not binary or sent % 34 >= hidden)
+                sent += 1
+        control(queries)
+        append(bytes(32*queries))
+    append(bytes(32))
+    return struct.pack("<II", len(full), len(controls)) + controls + visible + bytes(32*hidden)
+
+
 class OuterWireTest(unittest.TestCase):
-    def test_public_leaf_pin_is_identical_for_both_terminal_encodings(self):
-        header_bytes, wallet_bytes = 32, 126828
-        position = 28 + header_bytes + wallet_bytes - 914
-        digest = bytes(range(32))
-        packet = bytearray(position + 36)
-        packet[:7] = b"GHSWAGG"
-        struct.pack_into("<5I", packet, 8, 1, 1, 4096, wallet_bytes, header_bytes)
-        packet[position:position+32] = digest
-        for policy, variable in ((2, False), (27, True)):
-            for flag in (0, 0x40):
-                packet[7] = policy | flag
-                self.assertEqual(public_digest(packet, 1, variable), digest)
-            packet[7] = policy | 0x80
-            with self.assertRaisesRegex(ValueError, "wrong aggregate policy"):
-                public_digest(packet, 1, variable)
+    def test_public_leaf_pins_follow_both_wallets_through_each_encoding(self):
+        for hidden in (1, 5):
+            packet = bytearray(20) + wallet_lane(hidden, 17) + wallet_lane(hidden, 41)
+            packet[:7] = b"GHSWAGG"
+            struct.pack_into("<3I", packet, 8, 2, hidden, 4096)
+            packet.extend(struct.pack("<I", 0))
+            first_end = 20 + len(wallet_lane(hidden, 17))
+            for i in range(hidden):
+                packet[first_end-32*(hidden-i):first_end-32*(hidden-i-1)] = bytes([1+i])*32
+                second_digest = len(packet)-4-32*(hidden-i)
+                packet[second_digest:second_digest+32] = bytes([9+i])*32
+            for policy, variable in ((2, False), (27, True)):
+                for flag in (0, 0x40):
+                    packet[7] = policy | flag
+                    count, wallets = public_columns(packet, variable)
+                    self.assertEqual(count, hidden)
+                    self.assertEqual(len(wallets), 2)
+                    for wallet, base in zip(wallets, (1, 9)):
+                        for j in range(hidden):
+                            start = wallet.digest_start + 32*j
+                            self.assertEqual(packet[start:start+32], bytes([base+j])*32)
+                            self.assertEqual(len(wallet.sources[j]), 54)
+                            first_word = wallet.nonce_start + 34*64 + 4
+                            self.assertEqual(wallet.sources[j][0], (first_word + 16*j, False))
+                            if base == 1:
+                                second_word = first_word + 17*16 + 4 + (34+j-17)*2
+                                self.assertEqual(wallet.sources[j][1], (second_word, True))
+                            else:
+                                self.assertEqual(wallet.sources[j][1], (first_word + 16*(34+j), False))
+                packet[7] |= 0x80
+                with self.assertRaisesRegex(ValueError, "wrong aggregate policy"):
+                    public_columns(packet, variable)
+            packet[7] = 2
+            with self.assertRaisesRegex(ValueError, "truncated outer length"):
+                public_columns(packet[:-1], False)
 
     def test_disclosed_size_follows_wallet_run_boundaries(self):
-        def lane(hidden, split):
-            full, visible, controls = bytearray(1328), bytearray(1328), bytearray()
-
-            def append(data, include=True):
-                full.extend(data)
-                if include:
-                    visible.extend(data)
-
-            def control(n):
-                raw = struct.pack("<I", n)
-                controls.extend(raw)
-                append(raw)
-
-            for binary, prefix, queries, lengths, short in (
-                    (False, 26608, 49, [0, 1470], 8),
-                    (True, 30672, 34, [split, 37, 1836-split-37], 2)):
-                missing = 64*hidden if binary else 0
-                append(bytes(prefix-missing))
-                append(bytes(missing), False)
-                sent = 0
-                for r, n in enumerate(lengths):
-                    control(n)
-                    for _ in range(n):
-                        append(bytes(short if r % 2 else 16), not binary or sent % 34 >= hidden)
-                        sent += 1
-                control(queries)
-                append(bytes(32*queries))
-            append(bytes(32))
-            return struct.pack("<II", len(full), len(controls)) + controls + visible + bytes(32*hidden)
 
         for hidden in (1, 5, 34):
-            prefix = bytes(20) + lane(hidden, 17) + lane(hidden, 45)
+            prefix = bytes(20) + wallet_lane(hidden, 17) + wallet_lane(hidden, 45)
             self.assertEqual(disclosed_size(prefix + b"tail", 2, hidden), len(prefix))
             damaged = bytearray(prefix)
             damaged[28] ^= 1

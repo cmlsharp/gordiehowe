@@ -392,8 +392,11 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     throw bench::UsageError("positive lanes and repetitions, 1 to 34 private leaves, and at least 16 terminal cells required");
   const bool verify_file = flags.given("verify-in");
   const bool issued_files = flags.given("wallet-list");
+  const size_t evidence_index = flags.num("leaf-rows-index");
   if (flags.given("leaf-rows-out") && !flags.on("leaf-only"))
     throw bench::UsageError("leaf-rows-out requires --leaf-only");
+  if (flags.given("leaf-rows-index") && !flags.given("leaf-rows-out"))
+    throw bench::UsageError("leaf-rows-index requires --leaf-rows-out");
   if (flags.given("program-out") && !verify_file)
     throw bench::UsageError("program-out requires a saved aggregate and its ordered statements");
   if (flags.on("print-context") && !verify_file)
@@ -426,6 +429,8 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     }
     if (issued_files) wallets = read_issued_wallets(flags.str("wallet-list"), lanes);
   }
+  if (flags.given("leaf-rows-out") && evidence_index / hidden >= lanes)
+    throw bench::UsageError("leaf-rows-index is outside the selected wallet columns");
   emu::Env<P> env;
   const auto relation = compile_issued_payment<P>(env);
   const auto& wallet = relation.typed<WalletSystem>();
@@ -442,12 +447,12 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     std::optional<folding::SignedWalletPrivateLeafBlock::RowEvidence> rows;
     if (flags.given("leaf-rows-out")) rows.emplace();
     const auto start = Clock::now();
-    const auto part = agg.verified_circuit(pin,encoded,*packet,prepare,rows ? &*rows : nullptr);
+    const auto part = agg.verified_circuit(pin,encoded,*packet,prepare,rows ? &*rows : nullptr,evidence_index);
     if (!part) return 1;
     std::printf("ISSUED_FILE_VERIFY lanes=%zu bytes=%zu verify_ms=%.3f accepted=1\n",
                 lanes,packet->size(),ms(start));
     if (rows && !export_private_leaf_rows(flags.str("leaf-rows-out"), *rows))
-      throw bench::UsageError("could not write the first private leaf's verified circuit rows");
+      throw bench::UsageError("could not write the selected private leaf's verified circuit rows");
     if (flags.given("program-out")) {
       AggregateProgramFile file(flags.str("program-out"));
       if (!file.write(part->program, part->block.outer_pin))
@@ -485,14 +490,14 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     if (rep == 1 && flags.given("leaf-rows-out")) evidence.emplace();
     const auto start = Clock::now();
     auto packet = agg.prove(pin, encoded, wallets, prepare, &sizes,
-                            rep == 1 && flags.on("check-binding"), evidence ? &*evidence : nullptr);
+                            rep == 1 && flags.on("check-binding"), evidence ? &*evidence : nullptr, evidence_index);
     if (!packet) return 1;
     const double prove = ms(start);
     const auto verify = Clock::now();
     if (!agg.verify(pin, encoded, *packet, prepare)) return 1;
     const double verify_ms = ms(verify);
     if (evidence && !export_private_leaf_rows(flags.str("leaf-rows-out"), *evidence))
-      throw bench::UsageError("could not write the first private leaf's native circuit rows");
+      throw bench::UsageError("could not write the selected private leaf's native circuit rows");
     if (rep == 1) issued_rs::save_verified_proof(flags,*packet);
     if (rep == 1 && flags.given("statements-out")) {
       std::ofstream out(flags.str("statements-out"),std::ios::binary);
@@ -770,7 +775,8 @@ int main(int argc, char **argv) {
            .flag("rate-denominator", "0", "0 for fixed 178 queries or 2, 4, 8, 16, 32 for per-stage RS query budgets")
            .flag("reps", "1", "repetitions after native wallet issuance")
            .flag("proof-out", "", "save the complete verified aggregate packet")
-           .flag("leaf-rows-out", "", "export the first private column's 112 rows from issuance or saved-file verification")
+           .flag("leaf-rows-out", "", "export a private column's 112 rows from issuance or saved-file verification")
+           .flag("leaf-rows-index", "0", "zero-based private column to export in wallet and query order")
            .flag("statements-out", "", "save the ordered 1344-byte public payment statements")
            .flag("verify-in", "", "verify this aggregate file without issuing or reading any wallet proofs")
            .flag("wallet-list", "", "aggregate existing proofs, one path per line relative to this list")
