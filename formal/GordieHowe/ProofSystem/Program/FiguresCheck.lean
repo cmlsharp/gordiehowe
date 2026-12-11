@@ -341,15 +341,18 @@ theorem nBranch_eq (hbat : ir.batchesB = true) :
 /-- **The covered batches' rounds are the numbers'**, each batch at its terminal. -/
 theorem forkBatchRounds_eq (hbat : ir.batchesB = true) :
     forkBatchRounds R = ((N).batches.map fun b =>
-      (if b.merged then 2 * b.rounds + 5 else BatchedZerocheck.movesAt b.terminal b.rounds) +
+      (if b.merged then 2 * b.rounds + 5
+        else BatchedZerocheck.movesAt b.terminal b.degree b.rounds) +
         (if b.bits then 8 else 0)).sum := by
   have hB := R.batchesOk
   rw [forkBatchRounds]
   simp only [R.forms_batch]
   have h1 := sum_fin_idx (cbatches_idx hbat hB)
-    (fun b => BatchedZerocheck.movesAt (ir.batch b).terminal (ir.batch b).rounds)
+    (fun b => BatchedZerocheck.movesAt (ir.batch b).terminal (ir.batch b).degree
+      (ir.batch b).rounds)
   have h2 := sum_fin_idx (sumBatches_idx hbat hB)
-    (fun b => BatchedZerocheck.movesAt (ir.batch b).terminal (ir.batch b).rounds + 8)
+    (fun b => BatchedZerocheck.movesAt (ir.batch b).terminal (ir.batch b).degree
+      (ir.batch b).rounds + 8)
   have h3 := sum_fin_idx (mbatches_idx hbat hB) (fun b => 2 * (ir.batch b).rounds + 5)
   have h4 := sum_fin_idx (sumMBatches_idx hbat hB) (fun b => 2 * (ir.batch b).rounds + 13)
   erw [h1, h2, h3, h4]
@@ -443,8 +446,8 @@ theorem batchFracsOf_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = 
         (fun cb => (R.forms.batch cb.idx).shareFracs (ir.cbFracs x.q cb)) =
       ((ir.cbatches d R.Pk).map fun cb => (cb.idx : ℕ)).flatMap (fun b =>
         (ir.batch b).terminal.shareFracs fun pt =>
-          BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) (ir.batch b).width (ir.batch b).rounds
-            pt) by
+          BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) (ir.batch b).degree (ir.batch b).width
+            (ir.batch b).rounds pt) by
         rw [List.flatMap_map]
         congr 1
         funext cb
@@ -454,7 +457,7 @@ theorem batchFracsOf_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = 
         (fun sb => (R.forms.batch sb.cb.idx).shareFracs (ir.sbFracs x.q sb)) =
       ((ir.sumBatches d R.Pk).map fun sb => (sb.cb.idx : ℕ)).flatMap (fun b =>
         (ir.batch b).terminal.shareFracs fun pt =>
-          (BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) (ir.batch b).width
+          (BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) (ir.batch b).degree (ir.batch b).width
             (ir.batch b).rounds pt).append (FieldProof.MaskedReduction.coordSumcheckFracs x.q 4)) by
         rw [List.flatMap_map]
         congr 1

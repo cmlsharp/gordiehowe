@@ -121,10 +121,10 @@ end Spec
 
 section Sound
 
-variable {K : Type} [Field K] {k w n : ℕ}
+variable {K : Type} [Field K] {k w n D : ℕ}
 
 /-- The `ρ` event's count: degree `n` over the field size. -/
-theorem card_rhoEvent_le [Fintype K] [DecidableEq K] (R : MonoRelation K k 2)
+theorem card_rhoEvent_le [Fintype K] [DecidableEq K] (R : MonoRelation K k D)
     (ops : Operands K w n k)
     (inst : DecidablePred fun ρ : Fin n → K => (rhoEvent R.toRelation ops).BadAt ρ) :
     ((Finset.univ.filter fun ρ : Fin n → K => (rhoEvent R.toRelation ops).BadAt ρ).card : ℝ≥0) ≤
@@ -138,7 +138,7 @@ theorem card_rhoEvent_le [Fintype K] [DecidableEq K] (R : MonoRelation K k 2)
 
 /-- **The state after `ρ` gives the relation or the `ρ` event**: if the zerocheck's polynomial
 vanishes on the skip domain, the relation holds or `ρ` is a root of the `ρ` event. -/
-theorem holds_or_rhoEvent (dom : SkipPoints K w 2) (R : MonoRelation K k 2)
+theorem holds_or_rhoEvent (dom : SkipPoints K w D) (R : MonoRelation K k D)
     (ops : Operands K w n k) (ρ : Fin n → K)
     (h : ∀ t, (zeroPoly R.toRelation ops dom ρ).eval (dom.pt t) = 0) :
     Holds R.toRelation ops ∨ (rhoEvent R.toRelation ops).BadAt ρ := by
@@ -214,8 +214,8 @@ the errors `pointError`: the `ρ` event at the point in one move, `coordsRed` on
 tables for the coordinates.
 
 Running time: not an algorithm (a reduction of claims). -/
-noncomputable def pointRed [Fintype K] [DecidableEq K] (dom : SkipPoints K w 2)
-    (R : MonoRelation K k 2) {Ctx : Type} (ops : Ctx → Operands K w n k) :
+noncomputable def pointRed [Fintype K] [DecidableEq K] (dom : SkipPoints K w D)
+    (R : MonoRelation K k D) {Ctx : Type} (ops : Ctx → Operands K w n k) :
     (pt : BatchPoint) →
     ClaimReduction.Between (pointSpec K n pt) Ctx (pointError K n pt)
       (fun c => Holds R.toRelation (ops c))

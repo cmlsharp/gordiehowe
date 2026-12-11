@@ -10,23 +10,25 @@ public import GordieHowe.ProofSystem.Zerocheck.QuadRule
 @[expose] public section
 
 /-!
-# The selector-free rounds of a degree-two zerocheck
+# The selector-free rounds of a zerocheck
 
 The rounds of a batch under the selector-free claim update
-(`field_skip.h`, `selector_free`), at degree two. Round `i` sends the coefficients
-`(q₁, q₂)` of the implied polynomial `gImp c ρ_i q = (c − ρ_i (q₁ + q₂)) + q₁ X + q₂ X²`, and the
-verifier's claim becomes `c + (s_i − ρ_i) q₁ + (s_i² − ρ_i) q₂ = gImp(s_i)` (`sfStep`): no factor
+(`field_skip.h`, `selector_free`). At degree `D`, round `i` sends the coefficients
+`q_1, …, q_D` of the implied polynomial `gImp ρ_i c q = (c − ρ_i Σ_d q_d) + Σ_d q_d X^d`, and the
+verifier's claim becomes `c + Σ_d (s_i^d − ρ_i) q_d = gImp(s_i)` (`sfStep`): no factor
 `eq(ρ_i, s_i)`, so the update differs from `EqFactoredDeg.step` in more than the charge.
 
-* `sfRule ρ`: the round as a `Rule` (`resp := gImp`, `read p := (1 − ρ) p(0) + ρ p(1)`),
-  so the round's bad event is `Rule.Bad` and its count `Rule.card_bad_le`, `2/|K|`.
+* `sfRule ρ`: the round as a `Rule` of degree `D` (`resp := gImp`,
+  `read p := (1 − ρ) p(0) + ρ p(1)`), so the round's bad event is `Rule.Bad` and its count
+  `Rule.card_bad_le_of_natDegree_le`, `D/|K|`. The honest message, a true round polynomial's
+  coefficients `1, …, D`, updates the claim read off it to its value (`sfStep_coeff`).
 * `eqSuffix ρ i`: the weight `eq(ρ_{≥i}, ·)` as a polynomial in the variables from `i` on;
   `sfTrueClaim f ρ s i = Σ_b eq(ρ_{≥i}, b) f(s_{<i}, b)` (`H_i`) and `sfTrueRound f ρ s i`, the true
   round polynomial `g_i` (the summand weighted by `eq(ρ_{>i}, ·)`, no factor in variable `i`).
   `H_i = (1 − ρ_i) g_i(0) + ρ_i g_i(1)` and `H_{i+1} = g_i(s_i)`.
 
 Reused: `Sumcheck.Coefficient.trueClaim`, `Sumcheck.Coefficient.trueRound` (on the weighted
-summand), `Sumcheck.Rule` and `Rule.card_bad_le` (`Zerocheck/QuadRule.lean`), and `LayerSumcheck`'s
+summand), `Sumcheck.Rule` and its counts (`Zerocheck/QuadRule.lean`), and `LayerSumcheck`'s
 marginals with `marginal_mul_of_invariant` for the factor `eq(ρ_i, ·)`.
 -/
 
@@ -36,38 +38,76 @@ open Polynomial Sumcheck GKR.LayerSumcheck
 
 variable {K : Type} [Field K]
 
-/-- **The implied round polynomial** of the incoming claim `c` and the coefficients `q`:
-`(c − ρ (q₁ + q₂)) + q₁ X + q₂ X²`. -/
-noncomputable def gImp (ρ c : K) (q : K × K) : K[X] :=
-  C (c - ρ * (q.1 + q.2)) + C q.1 * X + C q.2 * X ^ 2
+/-! ### The selector-free rounds -/
+
+section Degree
+
+variable {D : ℕ}
+
+/-- **The implied round polynomial** of the incoming claim `c` and the coefficients
+`q` (`q d` the coefficient of `X^(d+1)`): `(c − ρ Σ_d q_d) + Σ_d q_d X^(d+1)`. -/
+noncomputable def gImp (ρ c : K) (q : Fin D → K) : K[X] :=
+  C (c - ρ * ∑ d, q d) + ∑ d, C (q d) * X ^ (d.val + 1)
 
 /-- **The selector-free claim update** (`rows_of`, selector-free:
 `claim += Σ_d (s^d − ρ_i) q_{i,d}`). -/
-def sfStep (ρ s c : K) (q : K × K) : K := c + (s - ρ) * q.1 + (s ^ 2 - ρ) * q.2
+def sfStep (ρ s c : K) (q : Fin D → K) : K := c + ∑ d, (s ^ (d.val + 1) - ρ) * q d
 
 /-- The update is the implied polynomial at the challenge. -/
-theorem eval_gImp (ρ c : K) (q : K × K) (s : K) : (gImp ρ c q).eval s = sfStep ρ s c q := by
-  simp only [gImp, sfStep, eval_add, eval_mul, eval_C, eval_X, eval_pow]
+theorem eval_gImp (ρ c : K) (q : Fin D → K) (s : K) :
+    (gImp ρ c q).eval s = sfStep ρ s c q := by
+  have h : ∑ d, (s ^ (d.val + 1) - ρ) * q d = ∑ d, q d * s ^ (d.val + 1) - ρ * ∑ d, q d := by
+    rw [Finset.mul_sum, ← Finset.sum_sub_distrib]
+    exact Finset.sum_congr rfl fun d _ => by ring
+  simp only [gImp, sfStep, eval_add, eval_C, eval_finsetSum, eval_mul, eval_pow, eval_X, h]
   ring
 
-/-- **The implied polynomial reads its claim back** at the ends, weighted by `ρ`, for every
-message. -/
-theorem gImp_ends (ρ c : K) (q : K × K) :
+/-- **The implied polynomial reads its claim back** at the ends, weighted by `ρ`, for
+every message. -/
+theorem gImp_ends (ρ c : K) (q : Fin D → K) :
     (1 - ρ) * (gImp ρ c q).eval 0 + ρ * (gImp ρ c q).eval 1 = c := by
-  simp only [gImp, eval_add, eval_mul, eval_C, eval_X, eval_pow]
+  simp only [gImp, eval_add, eval_C, eval_finsetSum, eval_mul, eval_pow, eval_X, one_pow,
+    mul_one, ne_eq, Nat.add_one_ne_zero, not_false_eq_true, zero_pow, mul_zero,
+    Finset.sum_const_zero, add_zero]
   ring
 
-/-- The implied polynomial has degree at most two. -/
-theorem natDegree_gImp_le (ρ c : K) (q : K × K) : (gImp ρ c q).natDegree ≤ 2 := by
-  unfold gImp
-  refine (natDegree_add_le _ _).trans (max_le ((natDegree_add_le _ _).trans (max_le ?_ ?_)) ?_)
+/-- The implied polynomial has degree at most `D`. -/
+theorem natDegree_gImp_le (ρ c : K) (q : Fin D → K) : (gImp ρ c q).natDegree ≤ D := by
+  refine (natDegree_add_le _ _).trans (max_le ?_ ?_)
   · rw [natDegree_C]
-    norm_num
-  · exact (natDegree_C_mul_le _ _).trans (by rw [natDegree_X]; norm_num)
-  · exact (natDegree_C_mul_le _ _).trans (by rw [natDegree_X_pow])
+    exact Nat.zero_le _
+  · exact natDegree_sum_le_of_forall_le _ _ fun d _ =>
+      (natDegree_C_mul_X_pow_le _ _).trans d.isLt
 
-/-- **The selector-free round as a degree-two rule** at the point coordinate `ρ`. -/
-noncomputable def sfRule (ρ : K) : Rule K (K × K) where
+/-- **The implied polynomial of a polynomial's own coefficients is the polynomial**: for `p` of
+degree at most `D`, the claim `(1 − ρ) p(0) + ρ p(1)` read off `p` and the coefficients
+`p_1, …, p_D` give back `p`. -/
+theorem gImp_coeff (ρ : K) {p : K[X]} (hp : p.natDegree ≤ D) :
+    gImp ρ ((1 - ρ) * p.eval 0 + ρ * p.eval 1) (fun d : Fin D => p.coeff (d.val + 1)) = p := by
+  have h1 : p.eval 1 = p.coeff 0 + ∑ d : Fin D, p.coeff (d.val + 1) := by
+    rw [eval_eq_sum_range' (Nat.lt_succ_of_le hp), Finset.sum_range_succ',
+      ← Fin.sum_univ_eq_sum_range (fun i => p.coeff (i + 1) * 1 ^ (i + 1))]
+    simp only [one_pow, mul_one]
+    ring
+  ext j
+  simp only [gImp, coeff_add, coeff_C, finsetSum_coeff, coeff_C_mul_X_pow, h1,
+    ← coeff_zero_eq_eval_zero]
+  rcases j with _ | j
+  · have h0 : ∀ d : Fin D, (if 0 = d.val + 1 then p.coeff (d.val + 1) else 0) = 0 :=
+      fun d => ite_eq_right (Nat.succ_ne_zero _).symm
+    simp only [h0, Finset.sum_const_zero, ↓reduceIte]
+    ring
+  · simp only [Nat.add_one_ne_zero, ite_false, zero_add, Nat.add_right_cancel_iff]
+    by_cases hj : j < D
+    · rw [Finset.sum_eq_single ⟨j, hj⟩ (fun d _ hd => ite_eq_right_iff.mpr fun h =>
+        absurd (Fin.ext h.symm) hd) (fun h => absurd (Finset.mem_univ _) h), ite_eq_left rfl]
+    · rw [Finset.sum_eq_zero fun d _ => ite_eq_right_iff.mpr fun h => by
+        have := d.isLt
+        omega, coeff_eq_zero_of_natDegree_lt (by omega)]
+
+/-- **The selector-free round as a rule of degree `D`** at the point coordinate
+`ρ`. -/
+noncomputable def sfRule (ρ : K) : Rule K (Fin D → K) D where
   resp c q := gImp ρ c q
   read := (1 - ρ) • (Polynomial.leval (0 : K)).toAddMonoidHom +
     ρ • (Polynomial.leval (1 : K)).toAddMonoidHom
@@ -78,14 +118,25 @@ noncomputable def sfRule (ρ : K) : Rule K (K × K) where
     exact gImp_ends ρ c q
 
 /-- The rule's reading: `(1 − ρ) p(0) + ρ p(1)`. -/
-theorem sfRule_read (ρ : K) (p : K[X]) : (sfRule ρ).read p = (1 - ρ) * p.eval 0 + ρ * p.eval 1 := by
+theorem sfRule_read (ρ : K) (p : K[X]) :
+    (sfRule (D := D) ρ).read p = (1 - ρ) * p.eval 0 + ρ * p.eval 1 := by
   simp only [sfRule, AddMonoidHom.add_apply, AddMonoidHom.smul_apply,
     LinearMap.toAddMonoidHom_coe, Polynomial.leval_apply, smul_eq_mul]
 
-/-- **The claims of the selector-free rounds**: `c₀`, then `sfStep` after each round. -/
-def sfClaims {n : ℕ} (init : K) (ρ : Fin n → K) (q : Fin n → K × K) (s : Fin n → K) :
+/-- **The honest update**: the claim read off a polynomial of degree at most `D`,
+updated with its coefficients `p_1, …, p_D`, is its value at the challenge. -/
+theorem sfStep_coeff (ρ s : K) {p : K[X]} (hp : p.natDegree ≤ D) :
+    sfStep ρ s ((sfRule (D := D) ρ).read p) (fun d : Fin D => p.coeff (d.val + 1)) =
+      p.eval s := by
+  rw [sfRule_read, ← eval_gImp, gImp_coeff ρ hp]
+
+/-- **The claims of the selector-free rounds**: `c₀`, then `sfStep` after each
+round. -/
+def sfClaims {n : ℕ} (init : K) (ρ : Fin n → K) (q : Fin n → Fin D → K) (s : Fin n → K) :
     Fin (n + 1) → K :=
   fun j => Fin.induction (motive := fun _ => K) init (fun i c => sfStep (ρ i) (s i) c (q i)) j
+
+end Degree
 
 /-! ### The true weighted rounds -/
 
@@ -183,17 +234,18 @@ theorem degreeOf_eqSuffix_succ (ρ : Fin n → K) (i : Fin n) :
     · rw [← MvPolynomial.C_1, MvPolynomial.degreeOf_C]
     · simp [MvPolynomial.degreeOf_X, Ne.symm hvi]
 
-/-- The true round polynomial has degree at most two for a summand of degree at most two in
-each variable. -/
-theorem sfTrueRound_natDegree_le (f : MvPolynomial (Fin n) K) (hf : ∀ v, f.degreeOf v ≤ 2)
-    (ρ s : Fin n → K) (i : Fin n) : (sfTrueRound f ρ s i).natDegree ≤ 2 := by
+/-- The true round polynomial has degree at most `D` for a summand of degree at most `D` in each
+variable. -/
+theorem sfTrueRound_natDegree_le {D : ℕ} (f : MvPolynomial (Fin n) K)
+    (hf : ∀ v, f.degreeOf v ≤ D) (ρ s : Fin n → K) (i : Fin n) :
+    (sfTrueRound f ρ s i).natDegree ≤ D := by
   refine (round_degree _ _ _ _).trans ((MvPolynomial.degreeOf_mul_le _ _ _).trans ?_)
   rw [degreeOf_eqSuffix_succ, add_zero]
   exact hf i
 
 /-- **The true claim is read back from the true round.** -/
-theorem sfRule_read_trueRound (f : MvPolynomial (Fin n) K) (ρ s : Fin n → K) (i : Fin n) :
-    (sfRule (ρ i)).read (sfTrueRound f ρ s i) = sfTrueClaim f ρ s i.castSucc := by
+theorem sfRule_read_trueRound {D : ℕ} (f : MvPolynomial (Fin n) K) (ρ s : Fin n → K) (i : Fin n) :
+    (sfRule (D := D) (ρ i)).read (sfTrueRound f ρ s i) = sfTrueClaim f ρ s i.castSucc := by
   have hinv : ∀ v ∈ Sumcheck.Coefficient.suffix n (i.val + 1), ∀ (e : Fin n → K) (a : K),
       MvPolynomial.eval₂ (RingHom.id K) (Function.update e v a) (eqVar (ρ i) i) =
         MvPolynomial.eval₂ (RingHom.id K) e (eqVar (ρ i) i) := fun v hv e a =>

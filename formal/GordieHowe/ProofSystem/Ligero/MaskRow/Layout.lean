@@ -5,6 +5,7 @@ module
 
 public import GordieHowe.ProofSystem.Ligero.RelativeLayout
 public import GordieHowe.ProofSystem.Ligero.MaskRow.Masked
+public import GordieHowe.Foundations.ToMathlib.EncodableOrder
 
 @[expose] public section
 
@@ -334,6 +335,21 @@ def pos : Coord np nw Full ↪ Fin (total Sh np nw Full) where
     · have := b.isLt; omega
     · exact congrArg (Sum.inr ∘ Sum.inr) ((Encodable.fintypeEquivFin (α := Full)).injective
         (Fin.ext (by omega)))
+
+variable {Full} in
+/-- **An encoding-preserving renaming of the root's own cells keeps every committed cell's
+position**: the prefix cells and the words are unchanged and each own cell keeps its place in the
+encoding order (`Encodable.fintypeEquivFin_map`). The commitment's tableau places each cell's value
+at its position, so the renamed cells are committed at the same positions. -/
+theorem pos_map {Full' : Type} [Fintype Full'] [Encodable Full'] (f : Full ≃ Full')
+    (hf : ∀ a, Encodable.encode (f a) = Encodable.encode a) (c : Coord np nw Full) :
+    (pos hv np nw Full' (Sum.map id (Sum.map id f) c)).val = (pos hv np nw Full c).val := by
+  rcases c with j | y | x
+  · rfl
+  · rfl
+  · show prefixRows Sh np * Sh.w + nw + (Encodable.fintypeEquivFin (f x)).val =
+      prefixRows Sh np * Sh.w + nw + (Encodable.fintypeEquivFin x).val
+    rw [Encodable.fintypeEquivFin_map f hf]
 
 variable {np nw Full} in
 /-- The prefix cells are the cells at positions below `⌈np / w⌉ · w`. -/

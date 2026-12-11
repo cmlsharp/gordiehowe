@@ -509,6 +509,7 @@ public import GordieHowe.Foundations.ToMathlib.DegreeLT
 public import GordieHowe.Foundations.ToMathlib.ExchangeableDistinguisher
 public import GordieHowe.Foundations.ToMathlib.PMFSumToReal
 public import GordieHowe.Foundations.ToMathlib.ExpTaylorBounds
+public import GordieHowe.Foundations.ToMathlib.EncodableOrder
 public import GordieHowe.Foundations.ToMathlib.FinFlatten
 public import GordieHowe.Foundations.ToMathlib.FinGetElem
 public import GordieHowe.Foundations.ToMathlib.FixedTrig
@@ -728,6 +729,7 @@ public import GordieHowe.Model.IOP.ExtractorMap
 public import GordieHowe.Model.IOP.FiatShamirLaw
 public import GordieHowe.Model.IOP.FuseChallenges
 public import GordieHowe.Model.IOP.HVZK
+public import GordieHowe.Model.IOP.MsgEquiv
 public import GordieHowe.Model.IOP.MsgMap
 public import GordieHowe.Model.IOP.PadMasked
 public import GordieHowe.Model.IOP.RBR
@@ -1077,6 +1079,8 @@ public import GordieHowe.ProofSystem.FieldProof.MaskedRowReduction
 public import GordieHowe.ProofSystem.FieldProof.NonzeroChallenge
 public import GordieHowe.ProofSystem.FieldProof.Part
 public import GordieHowe.ProofSystem.FieldProof.PartCodec
+public import GordieHowe.ProofSystem.FieldProof.Recell
+public import GordieHowe.ProofSystem.FieldProof.Respec
 public import GordieHowe.ProofSystem.FieldProof.OutsideReader
 public import GordieHowe.ProofSystem.FieldProof.UniformSim
 public import GordieHowe.ProofSystem.GKR.Certificate

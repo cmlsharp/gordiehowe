@@ -174,7 +174,8 @@ GKR form (`GkrForm.movesWithin`), the join's, the Frobenius response's moves (`f
 opening test's proof phase. -/
 @[expose] def rounds : Nat :=
   (x.N.batches.map fun b =>
-      (if b.merged then 2 * b.rounds + 5 else BatchedZerocheck.movesAt b.terminal b.rounds) +
+      (if b.merged then 2 * b.rounds + 5
+        else BatchedZerocheck.movesAt b.terminal b.degree b.rounds) +
         (if b.bits then 8 else 0)).sum +
     (x.N.circuits.map fun c => x.N.gkr.movesWithin c.1 c.2).sum +
     (2 * x.N.degrees.length + x.N.frobRows + x.fig.nProof)
@@ -217,9 +218,9 @@ open GordieHowe.IOP in
 challenges nonzero. -/
 @[expose] def batchLinFracs (b : ForkReader.BatchNums) (pt : BatchPoint) : PartCharges Frac :=
   bif b.bits then
-    (BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) b.width b.rounds pt).append
+    (BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) b.degree b.width b.rounds pt).append
       (FieldProof.MaskedReduction.coordSumcheckFracs x.q 4)
-  else BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) b.width b.rounds pt
+  else BatchedZerocheck.Linear.fracsLin x.q (x.q - 1) b.degree b.width b.rounds pt
 
 open GordieHowe.IOP in
 /-- **The covered batches' fractions** (`batchFracsOf`): the batches charged together, then each

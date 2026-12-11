@@ -45,8 +45,17 @@ GordieHowe.BatchedZerocheck.AffineBatch.sim
 GordieHowe.BatchedZerocheck.AffineBatch.sound
 GordieHowe.BatchedZerocheck.AffineBatch.w
 GordieHowe.BatchedZerocheck.Commits
+GordieHowe.BatchedZerocheck.Linear.PolyAlong
+GordieHowe.BatchedZerocheck.Linear.alongPoly
+GordieHowe.BatchedZerocheck.Linear.lineCoeff
+GordieHowe.BatchedZerocheck.Linear.midTerms
+GordieHowe.BatchedZerocheck.Linear.msgMovesReaders
+GordieHowe.BatchedZerocheck.Linear.msgMovesWrites
 GordieHowe.BatchedZerocheck.Linear.phaseLin_inhabited
 GordieHowe.BatchedZerocheck.Linear.pointSpec_inhabited
+GordieHowe.BatchedZerocheck.Linear.polyAlong_monoRelation
+GordieHowe.BatchedZerocheck.Linear.roundMsg
+GordieHowe.BatchedZerocheck.Linear.roundsChs
 GordieHowe.BatchedZerocheck.MergedAffineBatch
 GordieHowe.BatchedZerocheck.MergedAffineBatch.Cell
 GordieHowe.BatchedZerocheck.MergedAffineBatch.D
@@ -16793,6 +16802,13 @@ GordieHowe.IOP.fusedIdx₀
 GordieHowe.IOP.idx₀
 GordieHowe.IOP.idx₁
 GordieHowe.IOP.instDecidableEqComp
+GordieHowe.IOP.msgMoves
+GordieHowe.IOP.msgMovesOf
+GordieHowe.IOP.msgMovesT
+GordieHowe.IOP.msgMoves_challengeInhabited
+GordieHowe.IOP.msgMoves_decidableEq
+GordieHowe.IOP.msgMoves_fintype
+GordieHowe.IOP.msgMoves_isEmpty
 GordieHowe.IOP.one_P_to_V_inhabited
 GordieHowe.IOP.one_challenge_inhabited
 GordieHowe.IOP.one_challenge_inhabitedOfZero
@@ -23583,6 +23599,7 @@ GordieHowe.SPBCS.WeakOnlineSimulationExtraction.unruhSimExtraction
 GordieHowe.SPBCS.WeakSimExtraction
 GordieHowe.SPBCS.WinsNotExtracts
 GordieHowe.SPBCS.WriteAll
+GordieHowe.SPBCS.WriteCodec.fieldElem_B
 GordieHowe.SPBCS.WriteCodec.piFin
 GordieHowe.SPBCS.WriteCodec.piList
 GordieHowe.SPBCS.WriteFn
@@ -23928,6 +23945,7 @@ GordieHowe.Sumcheck.FieldSkipMasked.FreePads.skip
 GordieHowe.Sumcheck.FieldSkipMasked.FreePads.terminal
 GordieHowe.Sumcheck.FieldSkipMasked.mask
 GordieHowe.Sumcheck.FieldSkipMasked.ofRevealed
+GordieHowe.Sumcheck.Rule.card_bad_le_of_natDegree_le
 GordieHowe.Tableau.fq20K271Agree
 GordieHowe.Tableau.fq20K271BlockEnc
 GordieHowe.Tableau.fq20K271Exceptions

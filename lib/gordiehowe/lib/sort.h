@@ -18,22 +18,34 @@
 // 1) / 2 stages of L / 2 disjoint comparators each. A comparator of rows
 // (lo, hi) exchanges them when key(lo) > key(hi); its direction is public
 // (the network's), so which rows meet and in which order is fixed and no
-// control flow reads the witness. A stage is two committed values for all
-// of its comparators at once:
+// control flow reads the witness. A stage is three committed values for
+// all of its comparators at once:
 //
 //   NM.s<t>.swap  [L / 2]   swap_c = key(lo_c) > key(hi_c), the sum over
 //                           key columns j of lo_j ~hi_j times the
 //                           equality of the columns above j (degree
 //                           2 KEY_BITS, greater below);
-//   NM.s<t>       [L, w]    the rows after the stage: row lo_c is
-//                           lo_c + swap_c (lo_c + hi_c), row hi_c
-//                           hi_c + swap_c (lo_c + hi_c) (XOR; degree 2).
+//   NM.s<t>       [L / 2, w] the exchange delta_c = swap_c (lo_c + hi_c)
+//                           (XOR; degree 2); the rows after the stage are
+//                           the view lo_c + delta_c, hi_c + delta_c;
+//   NM.s<t>.key   [L, KEY_BITS] the key columns of those rows, committed
+//                           so that the next stage's comparisons read
+//                           committed bits (their degree and operands do
+//                           not grow with the stages).
+//
+// Rows no wider than 2 KEY_BITS are committed whole instead, as NM.s<t>
+// [L, w] (no more bits than the delta and the key).
 //
 // A route keeps the comparators and their committed swap bits. route()
 // applies its stages in order to other rows and unroute() in reverse (an
-// exchange is its own inverse), one committed value [L, w'] per stage.
-// Cost: per stage L / 2 swap bits and L w committed bits; the predicates
-// are 2 per stage for the sort, 1 per stage for each route or unroute.
+// exchange is its own inverse), one committed delta [L / 2, w'] per stage.
+// Between stages the rows are views (a column is its input column plus one
+// delta per stage). The rows a sort returns are committed once more, as
+// NM.rows (an affine predicate), so that what reads them reads committed
+// bits; the rows a route or unroute returns stay views, for the caller to
+// commit where its use needs committed bits. Cost: per stage L / 2 swap
+// bits and, for the sort, min(L w / 2 + L KEY_BITS, L w) bits, then L w
+// bits of rows; for a route or unroute L w' / 2 bits per stage.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_LIB_SORT_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_LIB_SORT_H_
@@ -115,10 +127,15 @@ Ref<F, Bit, CircuitOnly> greater(Domain<F> &D, const std::string &nm,
   return D.bit_from_unchecked(nm, concat(terms, 1).sum(1));
 }
 
-// X ([L, w]) after the exchanges of stage S, committed as NM.
+// X ([L, w]) after the exchanges of stage S: the delta committed as NM,
+// the rows a view of X and the delta, their first KEY columns committed as
+// NM.key (none for KEY = 0). Rows no wider than twice their key are
+// committed whole as NM instead (L w bits, no more than the delta's and
+// the key's), the choice made on the public widths.
 template <class F>
-Ref<F, Bit, Committed> exchange(Domain<F> &D, const std::string &nm,
-                                const Expr<F, Bit> &x, const Stage<F> &s) {
+Expr<F, Bit> exchange(Domain<F> &D, const std::string &nm,
+                      const Expr<F, Bit> &x, const Stage<F> &s,
+                      size_t key = 0) {
   const size_t lanes = x.dims()[0], w = x.dims()[1], m = s.lo.size();
   const Expr<F, Bit> lo = x.reindex(s.lo, 0), hi = x.reindex(s.hi, 0);
   // Swap bit c on every column of row c.
@@ -127,7 +144,9 @@ Ref<F, Bit, Committed> exchange(Domain<F> &D, const std::string &nm,
     for (size_t j = 0; j < w; ++j) spread[c * w + j] = c;
   const Expr<F, Bit> sw =
       Expr<F, Bit>(Expr<F, Bit>(s.swap).reindex(spread)).reshape(Shape{m, w});
-  const Expr<F, Bit> delta = sw & (lo ^ hi);
+  const bool whole = key > 0 && w <= 2 * key;
+  const Expr<F, Bit> change = sw & (lo ^ hi);
+  const Expr<F, Bit> delta = whole ? change : Expr<F, Bit>(D.priv(nm, change));
   // Rows lo_c then hi_c, returned to their places.
   std::vector<size_t> back(lanes);
   for (size_t c = 0; c < m; ++c) {
@@ -138,13 +157,19 @@ Ref<F, Bit, Committed> exchange(Domain<F> &D, const std::string &nm,
       std::vector<Expr<F, Bit>>{Expr<F, Bit>(lo ^ delta),
                                 Expr<F, Bit>(hi ^ delta)},
       0);
-  return D.priv(nm, Expr<F, Bit>(both.reindex(back, 0)));
+  const Expr<F, Bit> rows = both.reindex(back, 0);
+  if (whole) return Expr<F, Bit>(D.priv(nm, rows));
+  if (key == 0) return rows;
+  const Expr<F, Bit> keys(D.priv(nm + ".key", Expr<F, Bit>(rows.slice(0, key, 1))));
+  if (key == w) return keys;
+  return concat(std::vector<Expr<F, Bit>>{keys, Expr<F, Bit>(rows.slice(key, w, 1))}, 1);
 }
 
 }  // namespace sort_internal
 
 // ROWS ([n, w] Bit) in ascending order of their first KEY_BITS columns,
-// committed stage by stage as NM.s<t> (above), padded to a power of two.
+// exchanged stage by stage as NM.s<t> (above), padded to a power of two,
+// committed as NM.rows.
 template <class F>
 Sorted<F> sort_by_key(Domain<F> &D, const std::string &nm,
                       const Expr<F, Bit> &rows, size_t key_bits) {
@@ -176,15 +201,18 @@ Sorted<F> sort_by_key(Domain<F> &D, const std::string &nm,
                       Expr<F, Bit>(sort_internal::greater(
                           D, st + ".gt", x.reindex(s.lo, 0),
                           x.reindex(s.hi, 0), key_bits)));
-      x = sort_internal::exchange(D, st, x, s);
+      x = sort_internal::exchange(D, st, x, s, key_bits);
       out.route.stages.push_back(std::move(s));
     }
-  out.rows = x;
+  // Rows committed whole at each stage, or never exchanged, are not
+  // committed again.
+  out.rows = t > 0 && 2 * key_bits < w ? Expr<F, Bit>(D.priv(nm + ".rows", x)) : x;
   return out;
 }
 
 // X ([n, w'] or [L, w'] Bit, zero rows appended) permuted as route R's
-// sort permuted its rows: [L, w'], committed stage by stage as NM.s<t>.
+// sort permuted its rows: [L, w'], exchanged stage by stage as NM.s<t> (a
+// view of the deltas).
 template <class F>
 Expr<F, Bit> route(Domain<F> &D, const std::string &nm, const Route<F> &r,
                    const Expr<F, Bit> &x) {
@@ -196,8 +224,8 @@ Expr<F, Bit> route(Domain<F> &D, const std::string &nm, const Route<F> &r,
   return y;
 }
 // X ([L, w'] Bit, in the order route R's sort produced) returned to the
-// original order, its first R.rows rows: [n, w'], committed stage by stage
-// as NM.s<t>.
+// original order, its first R.rows rows: [n, w'], exchanged stage by stage
+// as NM.s<t> (a view of the deltas).
 template <class F>
 Expr<F, Bit> unroute(Domain<F> &D, const std::string &nm, const Route<F> &r,
                      const Expr<F, Bit> &x) {

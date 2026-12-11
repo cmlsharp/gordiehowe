@@ -733,13 +733,13 @@ theorem MBatch.card_pad (cb : ir.MBatch I d) :
   erw [card_padIdx, Fintype.card_coe, MBatch.m_eq]
   rw [ForkReader.bPads, ForkReader.bE, ← MBatch.k_eq]
 
-/-- **The pads of a batch under the linear terminal**: the `w − 1` skip pads, two per round, the
-`k` operand pads, `p_D` and `p_top`. -/
-theorem card_padIdxLin (w n k : ℕ) :
-    Fintype.card (BatchedZerocheck.PadIdxLin w n k) = (w - 1) + (n * 2 + (k + 2)) := by
-  rw [Fintype.card_congr (BatchedZerocheck.PadIdxLin.equivSum w n k)]
+/-- **The pads of a batch under the linear terminal**: the `(D − 1)(w − 1)` skip pads, `D` per
+round, the `k` operand pads, the `D − 1` masks `p_D` and `p_top`. -/
+theorem card_padIdxLin (D w n k : ℕ) :
+    Fintype.card (BatchedZerocheck.PadIdxLin D w n k) =
+      (D - 1) * (w - 1) + (n * D + (k + ((D - 1) + 1))) := by
+  rw [Fintype.card_congr (BatchedZerocheck.PadIdxLin.equivSum D w n k)]
   simp only [Fintype.card_sum, Fintype.card_prod, Fintype.card_fin, Fintype.card_unit]
-  omega
 
 /-- **A covered batch's pads at the terminal `t` are the batch check's count at `t`**
 (`terminalPads` at the batch's width, rounds, degree, operands and product cells). -/
@@ -754,7 +754,7 @@ theorem CBatch.card_padAt {om : OperandMap} (cb : ir.CBatch I d om) (t : BatchTe
     simp only [terminalPads, Nat.add_assoc]
   | linear _ =>
     rw [Fintype.card_eq_nat_card]
-    change Nat.card (BatchedZerocheck.PadIdxLin _ _ _) = _
+    change Nat.card (BatchedZerocheck.PadIdxLin _ _ _ _) = _
     rw [← Fintype.card_eq_nat_card, card_padIdxLin]
     rfl
 
