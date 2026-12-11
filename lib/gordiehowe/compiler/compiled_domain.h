@@ -2473,7 +2473,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       take(Bound(deg + (bp.kernel->selector_free() ? 0 : 1)),
            "batch.round of " + bp.name);
       if (bp.kernel->linear_terminal())
-        take_nz(2, "batch.terminal of " + bp.name);
+        take_nz(deg, "batch.terminal of " + bp.name);
     }
     for (const auto &x : own_rounds().rounds())
       if (x.name.rfind("batch", 0) != 0 && x.name.rfind("phase", 0) != 0)
@@ -2532,7 +2532,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       return "of degree " + std::to_string(D) +
              ": its skip points exceed the characteristic";
     if (eval == BatchEval::kBitSliced && q.atoms.size() > kMaxBitOperands)
-      return "it has " + std::to_string(q.atoms.size()) + " operands";
+      return "it has " + std::to_string(q.atoms.size()) +
+             " operands, above the bit-sliced kernel's " +
+             std::to_string(kMaxBitOperands);
     // The operands' views, every leaf read as zeros.
     std::string why;
     const LeafResolver none = [this](size_t id,
@@ -2607,10 +2609,10 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   //                 planned at it keeps every round at most the phase's.
   // The front end of the V2 parameters (DomainProfile::single_hand,
   // ::product_free) adds rounds, each one challenge point:
-  //   batch_terminals  the linear terminals of the batches of degree 2
-  //                    (field_skip.h): 2 per batch over |K| - 1 (a false
-  //                    claim passes for at most two nonzero challenges),
-  //                    summed with the batches;
+  //   batch_terminals  the linear terminals of the batches
+  //                    (field_skip.h): D per batch of degree D over |K| -
+  //                    1 (a false claim passes for at most D nonzero
+  //                    challenges), summed with the batches;
   //   gkr_weights      layer 0's first point, the output weights and the
   //                    layer's assertion weights: 1 (one linear condition
   //                    on fresh elements);
@@ -2645,7 +2647,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   //                     selector-free claim (MaskedFieldSkip::
   //                     selector_free: the verifier's claim carries no eq
   //                     factor);
-  //   batch.terminal    the linear terminal: 2 over |K| - 1;
+  //   batch.terminal    the linear terminal: D over |K| - 1;
   //   batch.opening     the challenges u combining the terminal operand
   //                     claims into one opening row: 1 (one linear
   //                     condition on fresh elements);
@@ -2758,7 +2760,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           rounds + deg * (uint64_t(sh.width) - 1) + round_num * rounds + 1;
       r.batches += merge;
       r.batches += 2 * uint64_t(bp.kernel->bit_phase_rounds());
-      if (bp.kernel->linear_terminal()) r.batch_terminals += 2;
+      if (bp.kernel->linear_terminal()) r.batch_terminals += deg;
       ++r.nbatches;
       if (!r.per_round) continue;
       if (bp.kernel->coordinate_points()) {
@@ -2769,7 +2771,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       }
       r.batch_round("batch.skip", 1, deg * (uint64_t(sh.width) - 1), 0);
       r.batch_round("batch.round", rounds, round_num, 0);
-      if (bp.kernel->linear_terminal()) r.batch_round("batch.terminal", 1, 0, 2);
+      if (bp.kernel->linear_terminal())
+        r.batch_round("batch.terminal", 1, 0, deg);
       r.batch_round("batch.opening", 1, 1, 0);
       r.batch_round("batch.bit", bp.kernel->bit_phase_rounds(), 2, 0);
     }
@@ -3611,17 +3614,10 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     best->ip_bits = double(order.log2()) - std::log2(double(own));
     return *best;
   }
-  // The counted bytes of a batch of N instances, K operands and degree D at
-  // skip WIDTH: its messages, and its pads as committed coordinates.
-  double batch_bytes(size_t n, unsigned k, unsigned d, unsigned width) const {
-    FieldRelation<F> rel;
-    rel.operands = k;
-    std::vector<unsigned> m(d);
-    for (unsigned j = 0; j < d; ++j) m[j] = j % k;
-    std::sort(m.begin(), m.end());
-    rel.monomials = {{d_.field().one(), m}};
-    for (unsigned j = 0; j < k; ++j)
-      rel.monomials.push_back({d_.field().one(), {j}});
+  // The counted bytes of a batch of N instances of relation REL at skip
+  // WIDTH: its messages, and its pads as committed coordinates.
+  double batch_bytes(size_t n, const FieldRelation<F> &rel,
+                     unsigned width) const {
     const MaskedFieldSkip<F> sk(d_.field(), rel, n, width,
                                 d_.p_.product_free);
     return double(sk.message_elts() * F::kBytes) +
@@ -4860,9 +4856,6 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
            N[id].type.base == Base::kField && !in_subfield_region(id);
   };
   const PlacementRates &rates = d_.p_.rates;
-  // The largest degree any batch here admits: D (w - 1) + 1 skip points at
-  // the narrowest width a profile measures.
-  constexpr size_t kMaxBatchDegree = 17;
   std::vector<std::optional<TripleForm>> tris(d_.preds_.size());
   std::vector<std::string> batch_nots(d_.preds_.size());
   std::vector<size_t> pending;
@@ -4886,7 +4879,8 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
         check(pp.aff.has_value(), "a cached affine placement has a form");
       } else if (pp.where == Placement::kBatch) {
         std::string why;
-        pp.form = batch_form<F>(body, why, 64, /*pad_affine=*/true);
+        pp.form = batch_form<F>(body, why, kMaxFormMonomials,
+                                /*pad_affine=*/true);
         check(pp.form.has_value(), "a cached batch placement has a form");
       }
     }
@@ -4931,7 +4925,8 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
     } else {
       // No affine form (gates on constants that only fold here): an affine
       // polynomial joins a batch in the shape a b + c.
-      auto form = batch_form<F>(body, batch_not, 64, /*pad_affine=*/true);
+      auto form = batch_form<F>(body, batch_not, kMaxFormMonomials,
+                                /*pad_affine=*/true);
       if (!form && degree > 2)
         batch_not = "it is of degree " + std::to_string(degree) + " (" +
                     batch_not + ")";
@@ -5104,20 +5099,19 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
     g.preds.push_back(k);
     g.n += instances(k);
   }
-  // The costs of a group (or of one predicate without a form).
-  auto check_group = [&](const std::vector<size_t> &ks, const Group *g) {
+  // The costs of a group (or of one predicate without a form) for
+  // choose_placement(rates, cg, PIN). Its circuit's terms are counted last,
+  // predicate by predicate, and only until the choice no longer reads them
+  // (circuit_settled): then CheckGroup::circuit_partial.
+  auto check_group = [&](const std::vector<size_t> &ks, const Group *g,
+                         Placement pin) {
     CheckGroup cg;
-    size_t depth = 0;
     for (size_t k : ks) {
       cg.n += g ? instances(k) : d_.preds_[k].e->n;
-      const auto [t, l] = terms(k);
-      cg.circuit_terms += t;
-      depth = std::max(depth, l);
       if (!tris[k]) cg.triple_not = "not a b - c on full-field cells";
     }
     if (d_.p_.product_free && cg.triple_not.empty())
       cg.triple_not = kProductFree;
-    cg.bytes_circuit = circuit_bytes(depth, cg.circuit_terms);
     cg.bytes_triple = triple_coords() * double(cg.n) * coord_bytes();
     // Only an admissible triple's cost reads the provisional tableau.
     if (cg.triple_not.empty()) {
@@ -5125,8 +5119,22 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
       cg.triple_hash_blocks = triple_hash_blocks(cg.n);
       cg.block_enc = prov_ ? prov_->tableau().block_enc : 0;
     }
+    auto count_circuit = [&] {
+      size_t depth = 0;
+      for (size_t i = 0; i < ks.size(); ++i) {
+        if (circuit_settled(rates, cg, pin)) {
+          cg.circuit_partial = true;
+          break;
+        }
+        const auto [t, l] = terms(ks[i]);
+        cg.circuit_terms += t;
+        depth = std::max(depth, l);
+      }
+      cg.bytes_circuit = circuit_bytes(depth, cg.circuit_terms);
+    };
     if (g == nullptr) {
       cg.batch_not = batch_nots[ks[0]];
+      count_circuit();
       return cg;
     }
     const auto &q = *pplan_[ks[0]].form;
@@ -5148,11 +5156,24 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
       if (g->eval == BatchEval::kBitSliced && prov_)
         cg.work.region = uint64_t(g->word_degree) * prov_->bit_groups();
     }
-    const size_t n = cg.n, K = q.atoms.size();
-    const unsigned D = cg.degree;
-    cg.bytes_batch = [this, n, K, D](unsigned w) {
-      return batch_bytes(n, unsigned(K), D, w);
+    // The relation its bytes are counted on: the forms' monomials (a
+    // merged group's parts side by side, their operands offset), whose
+    // pads grow with the monomials.
+    FieldRelation<F> rel;
+    for (size_t k : g->merged ? ks : std::vector<size_t>{ks[0]}) {
+      const auto &qk = *pplan_[k].form;
+      for (const auto &m : qk.monos) {
+        std::vector<unsigned> ops;
+        for (unsigned j : m.ops) ops.push_back(rel.operands + j);
+        rel.monomials.push_back({d_.field().one(), std::move(ops)});
+      }
+      rel.operands += unsigned(qk.atoms.size());
+    }
+    const size_t n = cg.n;
+    cg.bytes_batch = [this, n, rel = std::move(rel)](unsigned w) {
+      return batch_bytes(n, rel, w);
     };
+    count_circuit();
     return cg;
   };
   auto assign = [&](size_t k, const PlacementChoice &ch, long group) {
@@ -5166,15 +5187,15 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
   // Predicates with a triple and no batched form: triples or the circuit.
   for (size_t k : pending) {
     if (pplan_[k].form) continue;
-    const CheckGroup cg = check_group({k}, nullptr);
+    const CheckGroup cg = check_group({k}, nullptr, Placement::kAuto);
     assign(k, choose_placement(rates, cg, Placement::kAuto), -1);
   }
   // Each group of the rule: one target for all its predicates.
   for (Group &g : autos) {
-    const CheckGroup cg = check_group(g.preds, &g);
     // The measurement hook may force the whole group ("D/group:NAME=T",
     // NAME its first predicate's): an admissible target only.
     Placement gp = forced("group:" + g.name, Placement::kAuto);
+    const CheckGroup cg = check_group(g.preds, &g, gp);
     if ((gp == Placement::kQuadratic && !cg.triple_not.empty()) ||
         (gp == Placement::kBatch && !cg.batch_not.empty()) ||
         gp == Placement::kAffine)
@@ -5205,7 +5226,7 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
       break;
     }
     if (joined) continue;
-    const CheckGroup cg = check_group(g.preds, &g);
+    const CheckGroup cg = check_group(g.preds, &g, Placement::kBatch);
     g.choice = choose_placement(rates, cg, Placement::kBatch);
     g.width = g.choice.width != 0
                   ? g.choice.width
@@ -5490,7 +5511,9 @@ void CompiledDomain<F, RSF, S>::build() {
       parts = {{rel, AffineOperandMap<F>::columns(f, "boolean", 1, g.n)}};
       g.batch_not = field_batch_error(f, parts, 4);
       const size_t n = g.n;
-      g.bytes_batch = [this, n](unsigned w) { return batch_bytes(n, 1, 2, w); };
+      g.bytes_batch = [this, n, rel](unsigned w) {
+        return batch_bytes(n, rel, w);
+      };
       if (!dec && d_.p_.rates.measured() && !provisional_pass() &&
           d_.p_.rates.has_batch(g.eval)) {
         // The batch's work (op_counts.h): its kernel over the counting
@@ -6606,7 +6629,7 @@ class DomainProver final : public DomainProverBase<S> {
     ProverLayers<F> layers(f_);
     layers.require_satisfied = require_satisfied;
     typename ProverLayers<F>::inputs in;
-    auto out = layers.eval_circuit(&in, &c, w2.clone(), f_);
+    auto out = layers.eval_circuit(&in, &c, w2, f_);
     link_tree_done_ = true;
     link_a_.clear();
     link_b_.clear();
@@ -6622,7 +6645,7 @@ class DomainProver final : public DomainProverBase<S> {
     }
     std::vector<Elt> weights;
     SingleHand<F>::prove(c, *lt.ix, in, &W_.v_[lt.pad_input], link_msgs_,
-                         weights, tst, f_, require_satisfied);
+                         weights, tst, f_, require_satisfied, &w2);
     link_row_ = second_gkr_rows(c, *lt.ix, lt.pad_L, lt.input_L, w2,
                                 link_msgs_, &weights, ts, link_a_, link_b_,
                                 f_);

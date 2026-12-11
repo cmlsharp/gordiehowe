@@ -709,7 +709,8 @@ omit [Nonempty (MaskBox p)] in
 /-- **A stand-in commitment law**: for every oracle `G` and every `t₀` with `‖t₀‖∞ ≤ 2^12`,
 `Q G t₀` is the law of `(w₁, c̃)` with density proportional to the acceptance weight
 `t0Weight` (the stand-in score) against the uniform law, whenever the total weight is positive.
-Where it is zero `Q G t₀` is arbitrary. It is a function of `t₀`. -/
+Where it is zero `Q G t₀` is arbitrary. It is a function of `t₀`, as the stand-in law of the edge
+test (`edgeHybridAdv`). -/
 def IsStandinCommitLaw
     (Q : (CommitHashBytes p → ChallengeBall p.tau) → RqVec p.k →
       PMF (BucketVec p × CommitHashBytes p)) : Prop :=

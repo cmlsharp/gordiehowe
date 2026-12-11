@@ -138,6 +138,33 @@ class ProverLayers {
                                              std::unique_ptr<Dense<Field>> W0,
                                              const Field& F) {
     if (in == nullptr || circ == nullptr || W0 == nullptr) return nullptr;
+    check(circ->nl >= 1, "nl >= 1");
+    const Dense<Field>* W = W0.get();
+    in->resize(circ->nl);
+    in->at(circ->nl - 1).swap(W0);
+    return eval_layers(in, circ, W, F);
+  }
+  // The same on input wires W0 the caller keeps: IN->at(L) for L below the
+  // last layer as above, and IN->at(nl - 1) null (W0 is the last layer's
+  // input). For a prover whose rounds do not write the input layer.
+  std::unique_ptr<Dense<Field>> eval_circuit(inputs* in,
+                                             const Circuit<Field>* circ,
+                                             const Dense<Field>& W0,
+                                             const Field& F) {
+    if (in == nullptr || circ == nullptr) return nullptr;
+    check(circ->nl >= 1, "nl >= 1");
+    in->resize(circ->nl);
+    in->at(circ->nl - 1) = nullptr;
+    return eval_layers(in, circ, &W0, F);
+  }
+
+ private:
+  // The layers of CIRCUIT from the last layer's input W: IN->at(L) for L <
+  // nl - 1 allocated here, and the final output returned.
+  std::unique_ptr<Dense<Field>> eval_layers(inputs* in,
+                                            const Circuit<Field>* circ,
+                                            const Dense<Field>* W,
+                                            const Field& F) {
     PerfRegion perf("eval");
     GkrTrace trace(Field::kCharacteristicTwo ? "bin" : "odd");
 
@@ -145,11 +172,6 @@ class ProverLayers {
     size_t nl = circ->nl, nc = circ->nc;
     check(nl >= 1, "nl >= 1");
     check(nc >= 1, "nc >= 1");
-
-    Dense<Field>* W = W0.get();
-
-    in->resize(nl);
-    in->at(nl - 1).swap(W0);
 
     // Allocate memory and evaluate layer on input W and output V
     for (size_t l = nl; l-- > 0;) {
@@ -190,6 +212,8 @@ class ProverLayers {
     perf.report(extra);
     return finalV;
   }
+
+ public:
 
  protected:
   const Field& f_;

@@ -193,9 +193,9 @@ struct V2DomainRecord {
   // places, as offsets in that block, in order: SKIP_PADS for the skip
   // values from offset 0; ROUND_PADS = DEGREE per round (ROUNDS rounds)
   // from offset SKIP_PADS; the OPERANDS terminal pads p_1 .. p_k from
-  // offset TERMINAL_PAD; with the linear terminal p_D at offset D_PAD and
-  // TOP_PADS cells p_top, one per merged relation, from offset TOP_PAD
-  // (D_PAD + 1); then BIT_PADS = 2 per bit-phase round from offset BIT_PAD
+  // offset TERMINAL_PAD; with the linear terminal the D - 1 masks p_D,k
+  // from offset D_PAD and TOP_PADS cells p_top, one per merged relation,
+  // from offset TOP_PAD (D_PAD + D - 1); then BIT_PADS = 2 per bit-phase round from offset BIT_PAD
   // (both 0 without a bit phase).
   // POINTS, MESSAGES: the reduction's challenge points and prover messages,
   // each list in transcript order (v2_batch_fields interleaves them); a

@@ -89,8 +89,12 @@ OpCounts skip_at(const CountingField<F> &cf,
   using Elt = typename F::Elt;
   const size_t instances = kind == SkipKind::kField ? units : units * 64;
   const MaskedFieldSkip<CF> sk(cf, rel, instances, width);
+  // The pads' values do not change the counts: nonzero values below 256,
+  // which every field holds (a form of many monomials has more pads than a
+  // small prime has elements).
   std::vector<Elt> pads(sk.layout.count);
-  for (size_t i = 0; i < pads.size(); ++i) pads[i] = cf.of_scalar(i + 1);
+  for (size_t i = 0; i < pads.size(); ++i)
+    pads[i] = cf.of_scalar(i % 255 + 1);
   static const uint8_t kLabel[] = "gordiehowe.op-counts";
   const BasicProofSeed<Hash> seed{};
   BasicTranscript<Hash> tp(kLabel, sizeof(kLabel) - 1, seed);

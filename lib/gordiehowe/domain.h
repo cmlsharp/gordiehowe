@@ -744,11 +744,11 @@ struct DomainProfile {
   // constraint on the pads.
   bool single_hand = false;
   // The domain's commitment has no product constraint it can avoid: a
-  // batch of degree 2 ends in the linear terminal (compiler/field_skip.h),
-  // the squaring chains of its packing stages are checked by one Frobenius
-  // response (compiler/tree_zk.h), and the placement rule sends no check to
-  // quadratic triples. A declared triple (quad) and a batch of degree above
-  // 2 keep their product constraints.
+  // batch of degree 2 or more ends in the linear terminal
+  // (compiler/field_skip.h), the squaring chains of its packing stages are
+  // checked by one Frobenius response (compiler/tree_zk.h), and the
+  // placement rule sends no check to quadratic triples. A declared triple
+  // (quad) keeps its product constraint.
   bool product_free = false;
   // The batches' zerochecks keep the selector-free claim in their
   // multilinear rounds (compiler/field_skip.h's MaskedFieldSkip::
@@ -1232,16 +1232,19 @@ class Domain : public virtual DomainCore {
   // value (the compiler evaluates E), constrained by assert_equal(y, e),
   // placed as any other predicate. Unlike priv(m) for a Witness member,
   // which leaves the prover free, it adds the equality. Its phase is the
-  // largest among E's leaves. Defined in predicates.h.
+  // largest among E's leaves. PLACEMENT, unless kAuto, pins the equality
+  // (Predicate::pin). Defined in predicates.h.
   template <class X, class = std::enable_if_t<kIsExprArg<X>>>
   Ref<F, PolyType<X>, Committed> priv(const X &e);
   template <class X, class = std::enable_if_t<kIsExprArg<X>>>
-  Ref<F, PolyType<X>, Committed> priv(const std::string &nm, const X &e);
+  Ref<F, PolyType<X>, Committed> priv(const std::string &nm, const X &e,
+                                      Placement placement = Placement::kAuto);
   // priv(nm, e) whose honest witness STEP computes (HostStep), in
   // characteristic 2 where E and STEP's base have word-level programs;
   // E's program otherwise. The same value, node and predicate.
   Ref<F, Bit, Committed> priv(const std::string &nm, const Expr<F, Bit> &e,
-                              const HostStep<F> &step);
+                              const HostStep<F> &step,
+                              Placement placement = Placement::kAuto);
   // copy_of(x), copy_of(nm, x) for a Bit value X of another field: this
   // domain's private Bit copy y of X's shape, filled by copying the bits,
   // and the cross-field assert_equal(y, x), this domain's side first (the

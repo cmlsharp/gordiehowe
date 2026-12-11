@@ -77,6 +77,9 @@ struct PlacementCandidate {
   double us = 0;
   double bytes = 0;
   size_t terms = 0;     // kCircuit: the group's quad terms
+  // kCircuit: US, BYTES and TERMS count some of the group's predicates
+  // only, so each is a lower bound (CheckGroup::circuit_partial).
+  bool partial = false;
   unsigned width = 0;   // kBatch: the skip width
   std::string why_not;  // when not admissible
 };
@@ -102,6 +105,17 @@ struct PlacementChoice {
         continue;
       }
       char b[128];
+      // A circuit priced over none of its predicates: no figure.
+      if (c.where == Placement::kCircuit && c.partial && c.terms == 0) {
+        out += " not priced";
+        continue;
+      }
+      if (c.where == Placement::kCircuit && c.partial) {
+        std::snprintf(b, sizeof(b), " at least %.3f ms (at least %zu terms)",
+                      c.us / 1000, c.terms);
+        out += b;
+        continue;
+      }
       if (c.us > 0 || c.where == Placement::kCircuit) {
         std::snprintf(b, sizeof(b), " %.3f ms", c.us / 1000);
         out += b;
@@ -153,8 +167,11 @@ struct CheckGroup {
   // The compressions the triples' rows add to hashing each of the
   // provisional tableau's columns.
   size_t triple_hash_blocks = 0;
-  // The circuit's quad terms for the whole group.
+  // The circuit's quad terms for the whole group; with CIRCUIT_PARTIAL,
+  // for some of its predicates only (circuit_settled: the choice no longer
+  // reads them), and so too BYTES_CIRCUIT.
   size_t circuit_terms = 0;
+  bool circuit_partial = false;
   // The batch: why not, or "" when admissible.
   std::string batch_not;
   // Counted proof bytes of each target, and the batch's per width (its
@@ -167,6 +184,67 @@ struct CheckGroup {
   size_t cells_circuit = 0, cells_batch = 0;
   bool cells_sub = true;
 };
+
+// The candidates of G under RATES (unit rates already applied): triples,
+// circuit and batch, each admissible or why not, with its cost; a batch's
+// bytes are left to choose_placement. BAT_PRICED: the batch is admissible
+// and RATES price it.
+inline std::vector<PlacementCandidate> placement_candidates(
+    const PlacementRates &rates, const CheckGroup &g, bool &bat_priced) {
+  const double nn = double(g.n);
+  PlacementCandidate tri{Placement::kQuadratic};
+  tri.admissible = g.triple_not.empty();
+  tri.why_not = g.triple_not;
+  tri.us = nn * (rates.triple + rates.triple_b * double(g.block_enc)) +
+           double(g.triple_rows) *
+               (rates.triple_row + rates.triple_row_b * double(g.block_enc)) +
+           double(g.triple_hash_blocks) * rates.triple_hash *
+               double(g.block_enc) +
+           rates.triple_fixed + rates.triple_fixed_b * double(g.block_enc);
+  tri.bytes = g.bytes_triple;
+  const double cell = g.cells_sub ? rates.commit_sub : rates.commit_full;
+  PlacementCandidate circ{Placement::kCircuit};
+  circ.admissible = true;
+  circ.terms = g.circuit_terms;
+  circ.partial = g.circuit_partial;
+  circ.us = double(g.circuit_terms) * rates.gkr_term +
+            double(g.cells_circuit) * cell;
+  circ.bytes = g.bytes_circuit;
+  PlacementCandidate bat{Placement::kBatch};
+  bat.admissible = g.batch_not.empty();
+  bat.why_not = g.batch_not;
+  // Admissible but without rates: a pin may take it, the choice may not.
+  bat_priced = bat.admissible;
+  if (bat.admissible) {
+    bat.width = g.eval == BatchEval::kBitSliced ? 16 : 4;
+    if (rates.unit_rates) {
+      bat.us = 1 + nn * double(g.operands) + double(g.parts - 1) +
+               double(g.cells_batch) * cell;
+    } else if (const auto b = rates.batch_rates(g.eval, g.degree, g.n)) {
+      bat.us = b->cost(g.work) + double(g.cells_batch) * cell;
+    } else {
+      bat_priced = false;
+    }
+  }
+  return {tri, circ, bat};
+}
+
+// Whether choose_placement(MEASURED, G', PIN) is one target for every G'
+// that is G but for a circuit of at least G's circuit terms: PIN decides
+// it, or the provisional pass does, or an admissible target the choice
+// weighs beats the circuit at G's cost (beats_default). The circuit's cost
+// grows with its terms, and the choice among the other targets does not
+// read it, so then the cheapest of those is the choice. The caller may
+// stop counting the circuit's terms once this holds.
+inline bool circuit_settled(const PlacementRates &measured,
+                            const CheckGroup &g, Placement pin) {
+  if (pin != Placement::kAuto || provisional_pass()) return true;
+  bool bat_priced = false;
+  const auto cs = placement_candidates(measured.or_unit(), g, bat_priced);
+  const double circuit = cs[1].us;
+  return (cs[0].admissible && beats_default(cs[0].us, circuit)) ||
+         (bat_priced && beats_default(cs[2].us, circuit));
+}
 
 // The target of G under RATES (unit rates when none are measured): the
 // circuit unless the cheapest admissible target beats it by more than
@@ -186,50 +264,20 @@ inline PlacementChoice choose_placement(const PlacementRates &measured,
     ch.why = "provisional";
     return ch;
   }
-  const double nn = double(g.n);
-  PlacementCandidate tri{Placement::kQuadratic};
-  tri.admissible = g.triple_not.empty();
-  tri.why_not = g.triple_not;
-  tri.us = nn * (rates.triple + rates.triple_b * double(g.block_enc)) +
-           double(g.triple_rows) *
-               (rates.triple_row + rates.triple_row_b * double(g.block_enc)) +
-           double(g.triple_hash_blocks) * rates.triple_hash *
-               double(g.block_enc) +
-           rates.triple_fixed + rates.triple_fixed_b * double(g.block_enc);
-  tri.bytes = g.bytes_triple;
-  const double cell = g.cells_sub ? rates.commit_sub : rates.commit_full;
-  PlacementCandidate circ{Placement::kCircuit};
-  circ.admissible = true;
-  circ.terms = g.circuit_terms;
-  circ.us = double(g.circuit_terms) * rates.gkr_term +
-            double(g.cells_circuit) * cell;
-  circ.bytes = g.bytes_circuit;
-  PlacementCandidate bat{Placement::kBatch};
-  bat.admissible = g.batch_not.empty();
-  bat.why_not = g.batch_not;
-  // Admissible but without rates: a pin may take it, the choice may not.
-  bool bat_priced = bat.admissible;
-  if (bat.admissible) {
-    bat.width = g.eval == BatchEval::kBitSliced ? 16 : 4;
-    if (rates.unit_rates) {
-      bat.us = 1 + nn * double(g.operands) + double(g.parts - 1) +
-               double(g.cells_batch) * cell;
-    } else if (const auto b = rates.batch_rates(g.eval, g.degree, g.n)) {
-      bat.us = b->cost(g.work) + double(g.cells_batch) * cell;
-    } else {
-      bat_priced = false;
-    }
-  }
+  bool bat_priced = false;
+  ch.candidates = placement_candidates(rates, g, bat_priced);
+  PlacementCandidate &bat = ch.candidates[2];
   // A batch's bytes build its skip (MaskedFieldSkip's pad monomials, costly
   // at high degree): only for a batch the choice weighs or a pin takes.
   if (bat.admissible && g.bytes_batch &&
       (bat_priced || pin == Placement::kBatch))
     bat.bytes = g.bytes_batch(bat.width);
-  ch.candidates = {tri, circ, bat};
   if (pin == Placement::kAuto && bat.admissible && !bat_priced) {
-    ch.candidates[2].admissible = false;
-    ch.candidates[2].why_not = "no rates";
+    bat.admissible = false;
+    bat.why_not = "no rates";
   }
+  // A partial circuit's bytes are a lower bound, so a growth over them may
+  // be overstated.
   auto growth = [&](const PlacementCandidate &chosen) {
     double lo = chosen.bytes;
     for (const auto &c : ch.candidates)

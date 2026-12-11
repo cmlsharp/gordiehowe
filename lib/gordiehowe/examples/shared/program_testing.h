@@ -523,12 +523,14 @@ std::string write_program(const C &cs, const std::string &dir,
 // whose parts CS holds (compiler::append_embedding_facts). Returns the
 // plan's path; SYSTEM, when given, receives the export's proof system's
 // choices (compiler::system_plan: whether the program's data and check
-// modules were written, and why not).
+// modules were written, and why not). EMIT: the GKR export's options
+// (compiler::EmitOptions, its module budget among them).
 template <class C>
 std::string write_plan(const C &cs, const std::string &dir,
                        const compiler::ExportMeta &meta,
                        const compiler::EmbeddingSources &sources = {},
-                       compiler::SystemPlan *system = nullptr) {
+                       compiler::SystemPlan *system = nullptr,
+                       const compiler::EmitOptions &emit = {}) {
   const std::string plan = compiler::export_lean_plan(cs, meta);
   const compiler::ProgramData program = compiler::build_program(cs, meta);
   const compiler::ProofModuleData data =
@@ -583,7 +585,7 @@ std::string write_plan(const C &cs, const std::string &dir,
   }
   // The GKR export of each emitted circuit: the binary certificate and its
   // Lean modules.
-  for (auto &ex : compiler::emit_tables(cs, meta)) {
+  for (auto &ex : compiler::emit_tables(cs, meta, emit)) {
     modules.emplace_back((gkr / (ex.domain + ".ghc")).string(),
                          std::string(ex.ghc.begin(), ex.ghc.end()));
     for (auto &[rel, text] : ex.modules)

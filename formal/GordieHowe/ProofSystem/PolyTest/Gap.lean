@@ -4,8 +4,7 @@
 module
 
 public import GordieHowe.ProofSystem.PolyTest.RankBad
-public import Polygero.Algebra.ProximityGap
-public import Polygero.Algebra.PolynomialChallenges.CanonicalCore
+public import GordieHowe.ProofSystem.PolyTest.Locator
 
 @[expose] public section
 
@@ -16,7 +15,8 @@ On a column set `U` of at least `k + 2s + 1` columns where rows `W` have shift c
 most `s` (`PolyTest.shiftCodim`), there is one set `E ⊆ U` of at most `s` columns, fixed by the
 rows and `U`, such that every linear combination of the rows that agrees with a polynomial of
 degree `< k + s` on `k + 2s` columns of `U` agrees with it on all of `U \ E`
-(`exists_exceptional`).
+(`exists_exceptional`). The set `E` is the roots in `U` of the rows' common error locator
+(`GordieHowe.PolyTest.Locator`).
 
 When the rows are not, up to a common set of at most `s` columns, polynomials of degree `< k` on
 `U` (`NearCode`), the coefficient vectors whose combination agrees with such a polynomial on
@@ -40,53 +40,18 @@ most `s` columns of `T` outside which every row is a polynomial of degree `< k`.
 def NearCode (C : RSCode F N) (s : ℕ) (T : Finset (Fin N)) (W : RSCode.Matrix F M N) : Prop :=
   ∃ E ⊆ T, E.card ≤ s ∧ ∀ i, OnCode C (T \ E) (W i)
 
-open RecursivePolygero.Local RecursivePolygero.ProximityGap Bridge in
 /-- **The proximity gap at low shift codimension**: on `U` with at least `k + 2s + 1` columns and
 shift codimension at most `s`, one set `E ⊆ U` of at most `s` columns such that a linear
 combination of the rows agreeing with a polynomial of degree `< k + s` on at least `k + 2s`
-columns of `U` agrees with it on `U \ E`. -/
+columns of `U` agrees with it on `U \ E`. The set `E` is the roots in `U` of the rows' common
+error locator (`exists_locator_of_card`, `exists_exceptional_of_locator`). -/
 theorem exists_exceptional [DecidableEq F] (C : RSCode F N) (s : ℕ) (W : RSCode.Matrix F M N)
     {U : Finset (Fin N)} (hU : C.k + 2 * s + 1 ≤ U.card) (hcod : shiftCodim C s W U ≤ s) :
     ∃ E ⊆ U, E.card ≤ s ∧ ∀ (c : Fin M → F) (p : F[X]), p.degree < (C.k + s : ℕ) →
       C.k + 2 * s ≤ (U.filter fun j => ∑ i, c i * W i j = p.eval (C.D j)).card →
         ∀ j ∈ U \ E, ∑ i, c i * W i j = p.eval (C.D j) := by
-  have hN : C.k + s ≤ N := by
-    have := U.card_le_univ
-    simp only [Fintype.card_fin] at this
-    omega
-  have hδ : fixedConsistencyCodimension (toCode C s hN) W U s ≤ s := by
-    rw [← shiftCodim_eq C s hN]
-    exact hcod
-  have hr := PolynomialClosure.joint_rank (toCode C s hN) W U (by omega)
-  rw [ConsistencyClosure.rank_eq_restriction, PolynomialClosure.jointMap_range,
-    polynomialSpace_restrict] at hr
-  have hx : Function.Injective ((toCode C s hN).node ∘ Shift.column U) :=
-    C.D_injective.comp (Shift.column_injective U)
-  obtain ⟨E', hE', hgap⟩ := dimension_proximity_gap _ hx _ C.k s _ C.k_pos hδ
-    (by omega) hr
-  refine ⟨E'.map ⟨Shift.column U, Shift.column_injective U⟩, ?_, ?_, ?_⟩
-  · intro j hj
-    obtain ⟨i, -, rfl⟩ := Finset.mem_map.mp hj
-    exact Shift.column_mem U i
-  · rw [Finset.card_map]
-    omega
-  · intro c p hp hcnt j hj
-    let B : Fin M → Polynomial.degreeLT F (s + 1) := fun i =>
-      ⟨Polynomial.C (c i), Polynomial.mem_degreeLT.mpr
-        (Polynomial.degree_C_le.trans_lt (by exact_mod_cast Nat.succ_pos s))⟩
-    have h2 := (hgap 0 (Submodule.zero_mem _) B ⟨p, Polynomial.mem_degreeLT.mpr hp⟩).2
-    have hb : ∀ i, (0 + batch ((toCode C s hN).node ∘ Shift.column U)
-        (fun i => Shift.restrict U (W i)) B) i = ∑ l, c l * W l (Shift.column U i) := by
-      intro i
-      simp [batch, B, Shift.restrict]
-    simp only [hb] at h2
-    obtain ⟨hjU, hjE⟩ := Finset.mem_sdiff.mp hj
-    have hi : Shift.column U (U.equivFin ⟨j, hjU⟩) = j := by simp [Shift.column]
-    have hc : C.k + s + fixedConsistencyCodimension (toCode C s hN) W U s ≤
-        (U.filter fun j => ∑ i, c i * W i j = p.eval (C.D j)).card := by omega
-    have := h2 (hc.trans (card_filter_comp_column U _).symm.le)
-      (U.equivFin ⟨j, hjU⟩) (fun hm => hjE (Finset.mem_map.mpr ⟨_, hm, hi⟩))
-    simpa [hi, toCode] using this
+  obtain ⟨χ, hχ, hdeg, P, hP, hW⟩ := exists_locator_of_card C s W hU hcod
+  exact exists_exceptional_of_locator C s W hχ hdeg hP hW
 
 /-- **A proper affine subspace has at most a `1 / |F|` fraction of the points**: the points `x`
 with `L x + v ∈ P`, when some point is not of this kind. -/

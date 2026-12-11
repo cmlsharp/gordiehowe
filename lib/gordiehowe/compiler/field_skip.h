@@ -29,25 +29,36 @@
 //     c' = c + sum_{d=1..D} (s^d - rho_i) (q_d - pad),
 // and the terminal check is claim = Q(m - P). The prover's messages are the
 // same in both forms.
-// The linear terminal (MaskedFieldSkip's LINEAR, for Q of degree 2) has no
-// product cell under a constraint. With x the terminal operand values and p
-// their pads, Q(x + r p) = Q(x) + r E(x, p) + r^2 Q_2(p), Q_2 the part of Q
-// of degree 2. The pads hold a mask p_D, uniform, and p_top, which an
-// honest prover sets to Q_2(p) and no constraint checks. After the rounds
-// the prover sends d = E(x, p) - p_D, receives r uniform in the field
-// without zero, and sends m_j = x_j + r p_j; the terminal check is
-//     claim = eq (Q(m) - r (d + p_D) - r^2 p_top),
+// The linear terminal (MaskedFieldSkip's LINEAR, for Q of any degree D >=
+// 2) has no product cell under a constraint. With x the terminal operand
+// values and p their pads,
+//     Q(x + r p) = Q(x) + sum_{k=1..D-1} r^k E_k(x, p) + r^D Q_D(p),
+// E_k the coefficient of r^k and Q_D the part of Q of degree D. The pads
+// hold D - 1 masks p_D,k, uniform, and p_top, which an honest prover sets
+// to Q_D(p) and no constraint checks. After the rounds the prover sends d_k
+// = E_k(x, p) - p_D,k for k = 1..D-1 (one field element each, in order),
+// receives r uniform in the field without zero, and sends m_j = x_j + r
+// p_j; the terminal check is
+//     claim = eq (Q(m) - sum_{k=1..D-1} r^k (d_k + p_D,k) - r^D p_top),
 // (without the factor eq in the selector-free form), affine in the pads,
-// and the opening reads x_j = m_j - r p_j. A false claim on x passes for at
-// most two nonzero r.
+// and the opening reads x_j = m_j - r p_j. As a polynomial in r the check's
+// difference has constant term Q(x) - claim and its other coefficients
+// fixed before r, so a false claim on x passes for at most D nonzero r.
+// The expansion is an identity of polynomials, in any characteristic, so
+// every degree D >= 2 has the terminal (a relation of degree 1 has no
+// product cell to avoid and keeps its plain terminal). The messages d_k are
+// masked by independent uniform pads and m by r p with r nonzero, as at
+// degree 2.
 // A relation that merges several, Q = sum_i g_i Q_i with scales g_i drawn
 // after the pads are committed (batch.h's MergedOperands: g_i = gamma^i),
 // has one such pad per merged relation, p_top,i, which an honest prover
-// sets to Q_i,2(p), and the check reads r^2 sum_i g_i p_top,i in place of
-// r^2 p_top: Q_2(p) = sum_i g_i Q_i,2(p) depends on the scales, the
-// Q_i,2(p) do not. The constant term of the check's polynomial in r is
-// still claim - Q(x) and its other coefficients are fixed before r, so the
-// bound is the same.
+// sets to Q_i,D(p), and the check reads r^D sum_i g_i p_top,i in place of
+// r^D p_top: Q_D(p) = sum_i g_i Q_i,D(p) depends on the scales, the
+// Q_i,D(p) do not (a merged relation of degree below D has Q_i,D = 0). The
+// E_k depend on the scales too, but the prover sends them after the scales
+// are drawn. The constant term of the check's polynomial in r is still
+// claim - Q(x) and its other coefficients are fixed before r, so the bound
+// is the same.
 // The terminal operand claims, combined with challenges u, are a linear
 // claim on the table's coordinates (the operand map's adjoint), which the
 // domain's packing tree opens: the row
@@ -297,8 +308,8 @@ class MaskedFieldSkip {
   struct Proof {
     std::vector<Elt> skip;                // (D-1)(w-1) values
     std::vector<std::vector<Elt>> rounds;  // D coefficients per round
-    // The linear terminal's d (unread otherwise).
-    Elt cross;
+    // The linear terminal's d_1..d_{D-1} (empty otherwise).
+    std::vector<Elt> cross;
     std::vector<Elt> terminal;            // K values
   };
   struct Layout {
@@ -331,8 +342,9 @@ class MaskedFieldSkip {
   std::vector<LigeroQuadraticConstraint> pad_quadratic;
 
   // The linear terminal (the header's): requested by LINEAR_TERMINAL and
-  // run for a relation of degree 2. Its pads after the terminal's are p_D
-  // (layout.product) and p_top, one per merged relation (rel.parts()).
+  // run for a relation of degree D >= 2. Its pads after the terminal's are
+  // p_D,1..p_D,D-1 (from layout.product, middle_pad) and p_top, one per
+  // merged relation (rel.parts(), from top_pad).
   bool linear = false;
   // A test's cheating prover: it masks its terminal values as if the
   // linear terminal's challenge were zero (m_j = x_j), which the verifier,
@@ -367,7 +379,7 @@ class MaskedFieldSkip {
                   unsigned width, bool linear_terminal = false)
       : f(field), rel(std::move(relation)), K(rel.operands), D(rel.degree()),
         rows(instances) {
-    linear = linear_terminal && D == 2;
+    linear = linear_terminal && D >= 2;
     dom = SkipDomain<F>(f, width, D);
     size_t n = 1;
     while (n * width < rows) {
@@ -377,7 +389,7 @@ class MaskedFieldSkip {
     layout.terminal = extra() + D * layout.logs;
     layout.product = layout.terminal + K;
     if (linear) {
-      layout.count = layout.product + 1 + rel.parts();
+      layout.count = top_pad() + rel.parts();
       return;
     }
     products = pad_monomials();
@@ -394,8 +406,13 @@ class MaskedFieldSkip {
   unsigned width() const { return dom.width(); }
   size_t extra() const { return size_t(D - 1) * (dom.width() - 1); }
   size_t round_pad(size_t i, unsigned d) const { return extra() + D * i + d; }
+  // The linear terminal's coefficients d_1..d_{D-1} (0 without it), their
+  // masks' first pad and the first p_top.
+  size_t middles() const { return linear ? D - 1 : 0; }
+  size_t middle_pad(size_t k = 0) const { return layout.product + k; }
+  size_t top_pad() const { return layout.product + middles(); }
   size_t message_elts() const {
-    return extra() + D * layout.logs + (linear ? 1 : 0) + K;
+    return extra() + D * layout.logs + middles() + K;
   }
   // The rows that may be nonzero, ceil(instances / w) of the 2^logs: the
   // rows after them are the zero padding. Their operands are zero and Q
@@ -414,12 +431,12 @@ class MaskedFieldSkip {
     for (size_t i = 0; i < layout.product; ++i) p[i] = rng.elt(f);
     if (linear) {
       // The pads are filled on the relation at unit scales (a merged
-      // batch's layout skip): p_top,i = Q_i,2(p).
+      // batch's layout skip): p_top,i = Q_i,D(p).
       for (const auto &g : rel.part_scale)
         check(g == f.one(), "the terminal's pads are filled at unit scales");
-      p[layout.product] = rng.elt(f);
+      for (size_t k = 0; k < middles(); ++k) p[middle_pad(k)] = rng.elt(f);
       for (size_t i = 0; i < rel.parts(); ++i)
-        p[layout.product + 1 + i] = top(p + layout.terminal, i);
+        p[top_pad() + i] = top(p + layout.terminal, i);
       return;
     }
     for (size_t i = 0; i < products.size(); ++i) {
@@ -501,11 +518,12 @@ class MaskedFieldSkip {
     }
     for (unsigned j = 0; j < K; ++j) proof.terminal.push_back(o[j][0]);
     if (linear) {
-      // d = E(x, p) - p_D, then m_j = x_j + r p_j.
+      // d_k = E_k(x, p) - p_D,k, then m_j = x_j + r p_j.
       const Elt *const p = pads + layout.terminal;
-      proof.cross =
-          f.subf(cross(proof.terminal.data(), p), pads[layout.product]);
-      ts.write(proof.cross, f);
+      proof.cross = middle(proof.terminal.data(), p);
+      for (size_t k = 0; k < middles(); ++k)
+        f.sub(proof.cross[k], pads[middle_pad(k)]);
+      write_middles(ts, proof.cross);
       Elt r = nonzero_challenge(ts);
       if (test_zero_challenge) r = f.zero();
       for (unsigned j = 0; j < K; ++j)
@@ -724,14 +742,8 @@ class MaskedFieldSkip {
       }
       Expr last = claim;
       if (linear) {
-        // claim - (Q(m) - r (d + p_D) - r^2 p_top) = 0.
-        ts.write(proof.cross, f);
-        const Elt r = nonzero_challenge(ts);
-        ctx.pad_scale = r;
-        f.sub(last.known, f.subf(rel.eval(f, proof.terminal.data()),
-                                 f.mulf(r, proof.cross)));
-        last.terms.push_back({base + layout.product, r});
-        top_terms(last, base, f.mulf(r, r));
+        // claim - (Q(m) - sum_k r^k (d_k + p_D,k) - r^D p_top) = 0.
+        linear_check(proof, ts, ctx, last, base, f.one());
       } else {
         // claim - Q(m - P) = 0.
         ctx.pad_scale = f.one();
@@ -765,16 +777,8 @@ class MaskedFieldSkip {
     }
     Expr last = claim;
     if (linear) {
-      // claim - prefix (Q(m) - r (d + p_D) - r^2 p_top) = 0.
-      ts.write(proof.cross, f);
-      const Elt r = nonzero_challenge(ts);
-      ctx.pad_scale = r;
-      const Elt pr = f.mulf(prefix, r);
-      f.sub(last.known,
-            f.mulf(prefix, f.subf(rel.eval(f, proof.terminal.data()),
-                                  f.mulf(r, proof.cross))));
-      last.terms.push_back({base + layout.product, pr});
-      top_terms(last, base, f.mulf(pr, r));
+      // claim - prefix (Q(m) - sum_k r^k (d_k + p_D,k) - r^D p_top) = 0.
+      linear_check(proof, ts, ctx, last, base, prefix);
     } else {
       // claim - prefix Q(m - P) = 0.
       ctx.pad_scale = f.one();
@@ -857,45 +861,80 @@ class MaskedFieldSkip {
     return Expr{ctx.terminal[j],
                 {{base + layout.terminal + j, f.negf(ctx.pad_scale)}}};
   }
-  // The linear terminal's cross term E(x, p), the coefficient of r in
-  // Q(x + r p): per monomial c x_a x_b, c (x_a p_b + p_a x_b); per monomial
-  // c x_a, c p_a.
-  Elt cross(const Elt *x, const Elt *p) const {
-    Elt e = f.zero();
+  // The linear terminal's middle coefficients E_1(x, p)..E_{D-1}(x, p),
+  // those of r^1..r^{D-1} in Q(x + r p): per monomial c prod_t x_{a_t}, the
+  // coefficients of c prod_t (x_{a_t} + r p_{a_t}), expanded one factor at a
+  // time. A monomial of degree e < D adds to E_1..E_e (its E_e is its own
+  // top part, c prod_t p_{a_t}).
+  std::vector<Elt> middle(const Elt *x, const Elt *p) const {
+    std::vector<Elt> out(middles(), f.zero());
+    // c[k]: the coefficient of r^k of the factors expanded so far.
+    std::vector<Elt> c(D + 1);
     for (const auto &m : rel.monomials) {
-      Elt t;
-      if (m.ops.size() == 1) {
-        t = p[m.ops[0]];
-      } else {
-        check(m.ops.size() == 2, "linear terminal: a relation of degree 2");
-        t = f.addf(f.mulf(x[m.ops[0]], p[m.ops[1]]),
-                   f.mulf(p[m.ops[0]], x[m.ops[1]]));
+      c[0] = m.coeff;
+      size_t e = 0;
+      for (unsigned a : m.ops) {
+        c[e + 1] = f.mulf(c[e], p[a]);
+        for (size_t k = e; k >= 1; --k)
+          c[k] = f.addf(f.mulf(c[k], x[a]), f.mulf(c[k - 1], p[a]));
+        f.mul(c[0], x[a]);
+        ++e;
       }
-      f.add(e, f.mulf(m.coeff, t));
+      for (size_t k = 1; k <= e && k < D; ++k) f.add(out[k - 1], c[k]);
     }
-    return e;
+    return out;
   }
-  // The part of degree 2 of merged relation I (of Q itself when it merges
+  // The part of degree D of merged relation I (of Q itself when it merges
   // none) at the pads, with the relation's coefficients as they are: the
   // honest p_top,i when the scales are one.
   Elt top(const Elt *p, size_t i = 0) const {
     Elt e = f.zero();
     for (size_t k = 0; k < rel.monomials.size(); ++k) {
       const auto &m = rel.monomials[k];
-      if (m.ops.size() != 2) continue;
+      if (m.ops.size() != D) continue;
       if (!rel.part.empty() && rel.part[k] != i) continue;
-      f.add(e, f.mulf(m.coeff, f.mulf(p[m.ops[0]], p[m.ops[1]])));
+      Elt t = m.coeff;
+      for (unsigned a : m.ops) f.mul(t, p[a]);
+      f.add(e, t);
     }
     return e;
   }
 
  private:
+  // The linear terminal's d_1..d_{D-1} into the transcript, one field
+  // element each in order.
+  template <class Hash>
+  void write_middles(BasicTranscript<Hash> &ts,
+                     const std::vector<Elt> &d) const {
+    check(d.size() == middles(), "linear terminal: D - 1 coefficients");
+    for (const Elt &x : d) ts.write(x, f);
+  }
+  // The linear terminal's check on LAST, the claim: replays d and draws r,
+  // then LAST -= PREFIX (Q(m) - sum_k r^k (d_k + p_D,k) - r^D p_top), PREFIX
+  // one in the selector-free form.
+  template <class Hash>
+  void linear_check(const Proof &proof, BasicTranscript<Hash> &ts,
+                    Context &ctx, Expr &last, size_t base,
+                    const Elt &prefix) const {
+    write_middles(ts, proof.cross);
+    const Elt r = nonzero_challenge(ts);
+    ctx.pad_scale = r;
+    f.sub(last.known, f.mulf(prefix, rel.eval(f, proof.terminal.data())));
+    // power: prefix r^k.
+    Elt power = f.mulf(prefix, r);
+    for (size_t k = 0; k < middles(); ++k) {
+      f.add(last.known, f.mulf(power, proof.cross[k]));
+      last.terms.push_back({base + middle_pad(k), power});
+      f.mul(power, r);
+    }
+    top_terms(last, base, power);
+  }
   // The terminal row's terms on the pads p_top,i: COEF times the scale of
   // each merged relation (COEF on the one p_top without a merge).
   void top_terms(Expr &last, size_t base, const Elt &coef) const {
     for (size_t i = 0; i < rel.parts(); ++i)
       last.terms.push_back(
-          {base + layout.product + 1 + i,
+          {base + top_pad() + i,
            rel.part_scale.empty() ? coef : f.mulf(coef, rel.part_scale[i])});
   }
   Elt eq(const Elt &rho, const Elt &x) const {

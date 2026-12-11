@@ -129,6 +129,8 @@ public import GordieHowe.Applications.MLDSA.Regularity.CommitPoint
 public import GordieHowe.Applications.MLDSA.Regularity.Ct0Tail44
 public import GordieHowe.Applications.MLDSA.Regularity.ConcreteCells
 public import GordieHowe.Applications.MLDSA.Regularity.Determinant
+public import GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys
+public import GordieHowe.Applications.MLDSA.Regularity.EdgeTestStatistical
 public import GordieHowe.Applications.MLDSA.Regularity.Envelope
 public import GordieHowe.Applications.MLDSA.Regularity.EnvelopeFive
 public import GordieHowe.Applications.MLDSA.Regularity.EnvelopeSeven
@@ -165,10 +167,12 @@ public import GordieHowe.Applications.MLDSA.SchemeT0
 public import GordieHowe.Applications.MLDSA.Signing.BinomialFloor
 public import GordieHowe.Applications.MLDSA.Signing.BinomialFloorDyadic
 public import GordieHowe.Applications.MLDSA.Signing.ChallengeAbsMoment
+public import GordieHowe.Applications.MLDSA.Signing.ChallengeDistinguisher
 public import GordieHowe.Applications.MLDSA.Signing.ChallengeMoments
 public import GordieHowe.Applications.MLDSA.Signing.ChallengeTail
 public import GordieHowe.Applications.MLDSA.Signing.Counting
 public import GordieHowe.Applications.MLDSA.Signing.Cutoff
+public import GordieHowe.Applications.MLDSA.Signing.EdgeTest
 public import GordieHowe.Applications.MLDSA.Signing.Flatten
 public import GordieHowe.Applications.MLDSA.Signing.Floor
 public import GordieHowe.Applications.MLDSA.Signing.Hedged
@@ -501,6 +505,7 @@ public import GordieHowe.Foundations.ToMathlib.ChordInterpolation
 public import GordieHowe.Foundations.ToMathlib.Concentration
 public import GordieHowe.Foundations.ToMathlib.CountIndicator
 public import GordieHowe.Foundations.ToMathlib.DegreeLT
+public import GordieHowe.Foundations.ToMathlib.ExchangeableDistinguisher
 public import GordieHowe.Foundations.ToMathlib.PMFSumToReal
 public import GordieHowe.Foundations.ToMathlib.ExpTaylorBounds
 public import GordieHowe.Foundations.ToMathlib.FinFlatten
@@ -1138,6 +1143,7 @@ public import GordieHowe.ProofSystem.Ligero.UntestedMaskRow
 public import GordieHowe.ProofSystem.PolyTest.Batch
 public import GordieHowe.ProofSystem.PolyTest.Bridge
 public import GordieHowe.ProofSystem.PolyTest.RankBad
+public import GordieHowe.ProofSystem.PolyTest.Locator
 public import GordieHowe.ProofSystem.PolyTest.Gap
 public import GordieHowe.ProofSystem.PolyTest.Decode
 public import GordieHowe.ProofSystem.PolyTest.Constraint

@@ -1,0 +1,2 @@
+gapc param ML-DSA-87 npairs 400 nchal 200000 threads 224 secs 139.7
+RESULT gapc mean 9.190004e-06 log2 -16.732 se 1.392e-07 z 66.02 adv_model 4.595002e-06 log2_adv -17.732

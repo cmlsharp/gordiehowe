@@ -15,9 +15,9 @@
 
 #include "gf2k/lch14_reed_solomon.h"
 #include "gordiehowe/examples/shared/domain_profile.h"
-#include "gordiehowe/examples/slh_dsa/sha2.h"
 #include "gordiehowe/examples/slh_dsa/shake128s.h"
 #include "gordiehowe/lib/keccak.h"
+#include "gordiehowe/lib/sha2.h"
 #include "gordiehowe/system.h"
 
 namespace proofs::gordiehowe::examples::slh_dsa {
@@ -28,8 +28,6 @@ struct Circuit {
   Domain<F> &h;
   lib::keccak::SpongeBatch<F> batch;
   std::string prefix;
-  std::optional<sha2::Compression<F, uint32_t>> sha256;
-  std::optional<sha2::Compression<F, uint64_t>> sha512;
   size_t hashes = 0, permutations = 0, sha256_blocks = 0, sha512_blocks = 0, wires = 0;
   explicit Circuit(Domain<F> &domain, const std::string &name = "slh")
       : h(domain), batch(lib::keccak::keccak_batch(h, name + ".keccak")), prefix(name + ".") {}
@@ -42,35 +40,55 @@ struct Circuit {
     permutations += call.perms;
     return Bits(call.out).flat();
   }
+  // The chaining value after one whole block from the IV, [8, w].
   Bits seed_block(const Bits &block, bool wide) {
-    const auto name = prefix + "prefix." + std::to_string(hashes++);
-    if (wide) {
-      if (!sha512) sha512.emplace(h);
-      ++sha512_blocks;
-      return sha512->first(block, name);
-    }
-    if (!sha256) sha256.emplace(h);
-    ++sha256_blocks;
-    return sha256->first(block, name);
+    const auto &v = variant(wide);
+    ++blocks(wide);
+    return lib::sha2::chain(h, prefix + "prefix." + std::to_string(hashes++), v, block,
+                            lib::sha2::unpadded(v, block.size() / 8))
+        .last;
   }
+  // The digest of INPUT, from the IV or continuing STATE after one block.
   Bits sha2(const Bits &input, bool wide, const Bits *state) {
-    const auto name = prefix + "sha2." + std::to_string(hashes++);
-    if (wide) {
-      if (!sha512) sha512.emplace(h);
-      return sha512->digest(input, state, name, sha512_blocks);
-    }
-    if (!sha256) sha256.emplace(h);
-    return sha256->digest(input, state, name, sha256_blocks);
+    const auto &v = variant(wide);
+    blocks(wide) += lib::sha2::blocks_of(v, input.size() / 8);
+    const auto start = state ? lib::sha2::continuing(*state) : lib::sha2::from_iv<F>();
+    return lib::sha2::digest(h, prefix + "sha2." + std::to_string(hashes++), v, input, start,
+                             state ? v.block_bytes() : 0);
   }
+  // SHA-256 of equal-length one-block suffixes after the shared STATE, as
+  // lanes of one compression.
   std::vector<Bits> short_hashes(const std::vector<Bits> &messages, const Bits &state,
                                  size_t length) {
-    if (!sha256) sha256.emplace(h);
-    auto out = sha256->short_digests(
-        messages, state, prefix + "wots." + std::to_string(hashes++), sha256_blocks);
-    for (auto &digest : out) digest = digest.slice(0, 8 * length);
-    return out;
+    const auto &v = lib::sha2::kSha256;
+    const size_t n = messages.at(0).size() / 8, block = v.block_bytes();
+    const auto layout = lib::sha2::padding(v, n, block);
+    if (layout.size() != block)
+      throw std::invalid_argument("SLH SHA2 lanes require one-block suffixes");
+    std::vector<uint8_t> tail;
+    for (size_t i = n; i < block; ++i) tail.push_back(layout[i].constant);
+    const Bits pad = bytes(tail);
+    std::vector<Bits> lanes;
+    for (const auto &m : messages) {
+      if (m.size() != 8 * n) throw std::invalid_argument("SLH SHA2 lanes of unequal length");
+      lanes.push_back(m.concat(pad));
+    }
+    const Bits out = lib::sha2::lanes(h, prefix + "wots." + std::to_string(hashes++), v,
+                                      concat(lanes).reshape(Shape{lanes.size(), 8 * block}),
+                                      state);
+    sha256_blocks += lanes.size();
+    std::vector<Bits> digests;
+    for (size_t j = 0; j < lanes.size(); ++j)
+      digests.push_back(out.reindex(lib::sha2::digest_order(v, j)).slice(0, 8 * length));
+    return digests;
   }
   Bits wire(const Bits &v) { return h.priv(prefix + "link." + std::to_string(wires++), v); }
+
+ private:
+  static const lib::sha2::Variant &variant(bool wide) {
+    return wide ? lib::sha2::kSha512 : lib::sha2::kSha256;
+  }
+  size_t &blocks(bool wide) { return wide ? sha512_blocks : sha256_blocks; }
 };
 
 // The program inputs and outputs, usable inside a composite relation. PK,

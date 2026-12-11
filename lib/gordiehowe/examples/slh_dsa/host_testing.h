@@ -72,6 +72,13 @@ struct BitString {
   }
 };
 
+// The parts one after another (the circuit's n-ary concat).
+inline BitString concat(const std::vector<BitString> &parts, size_t = 0) {
+  BitString c;
+  for (const auto &p : parts) c.v.insert(c.v.end(), p.v.begin(), p.v.end());
+  return c;
+}
+
 inline void check(bool ok, const char *operation) {
   if (!ok) throw std::runtime_error(operation);
 }

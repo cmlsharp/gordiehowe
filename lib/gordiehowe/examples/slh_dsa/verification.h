@@ -151,7 +151,7 @@ class Verification {
   Bits chain(const Bits &prefix, const Bits &sig, const Bits &digit) {
     Bits value = sig;
     for (size_t step = 0; step < 15; ++step) {
-      if (step) value = op_.wire(equal_digit(digit, step).mux(sig, value));
+      if (step) value = hashed(equal_digit(digit, step).mux(sig, value));
       value = tweak(prefix.concat(words_[step]).concat(value));
     }
     return op_.wire(equal_digit(digit, 15).mux(sig, value));
@@ -247,23 +247,27 @@ class Verification {
     return x.reindex(ix);
   }
 
-  static Bits join(std::vector<Bits> xs) {
-    // A balanced concatenation also keeps the circuit view depth logarithmic.
-    while (xs.size() > 1) {
-      std::vector<Bits> pairs;
-      for (size_t i = 0; i < xs.size(); i += 2)
-        pairs.push_back(i + 1 < xs.size() ? xs[i].concat(xs[i + 1]) : xs[i]);
-      xs = std::move(pairs);
-    }
-    return xs.at(0);
-  }
+  static Bits join(const std::vector<Bits> &xs) { return concat(xs, 0); }
+
+  // A multiplexed chain value or swapped Merkle node that the next hash
+  // reads. A one-block SHAKE call reads it as an expression, and the
+  // degree-cuts lowering commits what the round needs. A SHA-2 compression
+  // reads each message word in many predicates, and the lowering rewrites
+  // a predicate only when it makes a new cut, so the predicates that read
+  // a word another one cut keep its expression (the circuit places them):
+  // there the value is committed (wire). The WOTS endpoints, which the
+  // multi-block T_l absorbs, are committed for the same reason, and so are
+  // the checksum's sums: their carry chains would raise the checksum
+  // chains' hashes to degree 120,962 (SHAKE-128s), which the lowering
+  // leaves to the circuit.
+  Bits hashed(const Bits &x) { return p_.sha2 ? op_.wire(x) : x; }
 
   template <class Next>
   Bits path(Bits node, const Bits &index, size_t height, const Bits &prefix, Next &next) {
     for (size_t j = 0; j < height; ++j) {
       const Bits sibling = next();
       // One conditional swap, shared between both child positions.
-      const Bits swap = op_.wire(index.at(j) & (node + sibling));
+      const Bits swap = hashed(index.at(j) & (node + sibling));
       const Bits parent =
           j + 1 == index.size() ? words_[0] : be(index.slice(j + 1, index.size()), 4);
       node = tweak(prefix.concat(words_[j + 1])
