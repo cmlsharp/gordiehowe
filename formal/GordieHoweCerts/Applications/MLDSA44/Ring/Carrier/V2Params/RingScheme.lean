@@ -142,13 +142,15 @@ noncomputable abbrev ringDecAt :=
 variable {RMsg : Type} [Fintype RMsg] [DecidableEq RMsg]
 
 /-- **The ML-DSA-44 base signer of the scheme**: the FIPS 204 hedged signer with at most
-`maxAttempts` attempts on the base message `bmsg R m` (`mldsaOnArg` at `fipsPrims`), on the oracle
-of `ringArg msgLen C hmsg`. -/
-noncomputable abbrev baseSigner (maxAttempts : ℕ) (bmsg : KeyRing FipsKey 64 → RMsg → _root_.MLDSA.Bytes msgLen) :=
-  mldsaOnArg _root_.MLDSA.mldsa44 fipsPrims maxAttempts
-    ((configurationAt msgLen).ringQueryBits (configurationAt_facts hmsg) C)
-    ((configurationAt msgLen).ringDigestLen (configurationAt_facts hmsg) C)
-    ((configurationAt msgLen).ringAnswerExtra (configurationAt_facts hmsg) C) bmsg
+`maxAttempts` attempts on the base message `bmsg R m` (`mldsaBaseSigner` at `fipsPrims`, the type
+of `mldsaOnArg`), on the oracle of `ringArg msgLen C hmsg`. The oracle's sizes enter only its type,
+so its code does not read the configuration. -/
+abbrev baseSigner (maxAttempts : ℕ) (bmsg : KeyRing FipsKey 64 → RMsg → _root_.MLDSA.Bytes msgLen) :
+    BaseSigner (Bits ((configurationAt msgLen).ringQueryBits (configurationAt_facts hmsg) C))
+      (XOut ((configurationAt msgLen).ringDigestLen (configurationAt_facts hmsg) C)
+        ((configurationAt msgLen).ringAnswerExtra (configurationAt_facts hmsg) C)) 64
+      (GordieHowe.MLDSA.mldsaSchemeT _root_.MLDSA.mldsa44 fipsPrims msgLen) RMsg :=
+  mldsaBaseSigner _root_.MLDSA.mldsa44 fipsPrims maxAttempts bmsg
 
 /-- **The supported rings of the base signer are decidable** (`adm`). -/
 instance (maxAttempts : ℕ) (bmsg : KeyRing FipsKey 64 → RMsg → _root_.MLDSA.Bytes msgLen) :

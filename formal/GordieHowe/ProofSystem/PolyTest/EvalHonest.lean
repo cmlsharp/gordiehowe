@@ -603,7 +603,7 @@ theorem Hiding.eval_eValues (ctx : Ctx) (x : ι → K) (c : Hd.Coins) (tc : Test
 
 /-- **Completeness of the honest prover**: on admissible cells satisfying the rows, the verifier
 accepts at every coins and every challenge. -/
-theorem Hiding.complete [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁] [DecidableEq Ch₁]
+theorem Hiding.complete [Fintype K] [DecidableEq K] [Fintype Ch₁] [Inhabited Ch₁] [DecidableEq Ch₁]
     (ctx : Ctx) (x : ι → K)
     (hx : FieldProof.CommitProve.Admits Hd.Admissible (rows ctx) products x) (c : Hd.Coins)
     (chc : (S.commitProve rows).commitRounds.Challenges)
@@ -973,7 +973,7 @@ extensions at `r` (`O((R + 1) · 2^ν · ν)`); the round coefficients of the tw
 operations; the leaves by a search over the `t` queried columns at each of the `N` positions.
 The coins are drawn directly, with no enumeration. This running time is argued here, not proved
 in Lean. -/
-def simulate [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁] [DecidableEq Ch₁] (ctx : Ctx)
+def simulate [Fintype K] [DecidableEq K] [Fintype Ch₁] [Inhabited Ch₁] [DecidableEq Ch₁] (ctx : Ctx)
     (chc : (commitSpec K R C.k S.s).Challenges)
     (ch : (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν).Challenges) (sc : Hd.SimCoins) :
     (S.commitProve rows).View :=
@@ -995,7 +995,7 @@ def simulate [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁] [Decid
 
 Running time: one call of `simulate`, whose running time is argued in its docstring; the wrapper
 adds no work. This running time is argued here, not proved in Lean. -/
-def honestSim [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁] [DecidableEq Ch₁] :
+def honestSim [Fintype K] [DecidableEq K] [Fintype Ch₁] [Inhabited Ch₁] [DecidableEq Ch₁] :
     (S.commitProve rows).Sim where
   SimCoins := Hd.SimCoins
   sim c chc ch sc := simulate Hd rows c chc ch sc
@@ -1341,7 +1341,7 @@ theorem view_ext {CP : FieldProof.CommitProve K ι products Ctx rows} {v w : CP.
   rfl
 
 /-- **The simulated leaves of an honest run are the honest leaves.** -/
-theorem Hiding.simulate_leaves [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁]
+theorem Hiding.simulate_leaves [Fintype K] [DecidableEq K] [Fintype Ch₁] [Inhabited Ch₁]
     [DecidableEq Ch₁] (ctx : Ctx) {x : ι → K}
     (hx : FieldProof.CommitProve.Admits Hd.Admissible (rows ctx) products x)
     (chc : (commitSpec K R C.k S.s).Challenges)
@@ -1379,7 +1379,7 @@ theorem Hiding.simulate_leaves [Fintype K] [DecidableEq K] [Fintype Ch₁] [None
     · rfl
 
 /-- **The simulated proof phase of an honest run is the honest proof phase.** -/
-theorem Hiding.simulate_transcript [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁]
+theorem Hiding.simulate_transcript [Fintype K] [DecidableEq K] [Fintype Ch₁] [Inhabited Ch₁]
     [DecidableEq Ch₁] (ctx : Ctx) {x : ι → K}
     (hx : FieldProof.CommitProve.Admits Hd.Admissible (rows ctx) products x)
     (chc : (commitSpec K R C.k S.s).Challenges)
@@ -1421,7 +1421,7 @@ theorem Hiding.simulate_transcript [Fintype K] [DecidableEq K] [Fintype Ch₁] [
     rfl
 
 /-- **The simulator on the coins of an honest run is the honest view.** -/
-theorem Hiding.simulate_simCoinsOf [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁]
+theorem Hiding.simulate_simCoinsOf [Fintype K] [DecidableEq K] [Fintype Ch₁] [Inhabited Ch₁]
     [DecidableEq Ch₁] (ctx : Ctx) {x : ι → K}
     (hx : FieldProof.CommitProve.Admits Hd.Admissible (rows ctx) products x)
     (chc : (commitSpec K R C.k S.s).Challenges)
@@ -1488,7 +1488,7 @@ theorem Hiding.uniform_simCoinsOf [Fintype K] [DecidableEq K] (ctx : Ctx) {x : �
 
 /-- **Perfect hiding**: at every fixed vector of admissible cells satisfying the rows and every
 challenge, the honest view under uniform coins has the simulator's law. -/
-theorem Hiding.hides [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁] [DecidableEq Ch₁]
+theorem Hiding.hides [Fintype K] [DecidableEq K] [Fintype Ch₁] [Inhabited Ch₁] [DecidableEq Ch₁]
     (ctx : Ctx) (x : ι → K)
     (hx : FieldProof.CommitProve.Admits Hd.Admissible (rows ctx) products x)
     (chc : (S.commitProve rows).commitRounds.Challenges)
@@ -1511,7 +1511,7 @@ theorem Hiding.hides [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁
 
 /-- **The honest prover of mode Eval**, simulated by `honestSim`: complete on admissible cells
 satisfying the rows, and perfectly hiding. -/
-noncomputable def honest [Fintype K] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁]
+noncomputable def honest [Fintype K] [DecidableEq K] [Fintype Ch₁] [Inhabited Ch₁]
     [DecidableEq Ch₁] : (S.commitProve rows).Honest (honestSim Hd rows) where
   Coins := Hd.Coins
   commit := Hd.commit

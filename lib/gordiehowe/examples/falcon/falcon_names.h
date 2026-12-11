@@ -498,6 +498,194 @@ inline NamingSchema falcon_emulated_names() {
   return out;
 }
 
+// The Falcon-512 ring naming schemas (Lean `GordieHowe.Falcon512.Ring.FalconRingNNames`
+// and, CARRIER, `FalconRingCNames`, in `GordieHowe/Applications/Falcon512/Names/Ring.lean`),
+// one schema at every profile of the 64-member rings: the program's domain, field and
+// realization (`FalconRingProgramNames`), the member table (`FalconRingTableNames`), the
+// signature equation at the random point (`FalconRingPointNames`), then the native
+// ring's norm and encoding (`FalconNormNames`, the single-signature schema's fields at the
+// ring's names: its encoding under `enc`, its zero constants by selector or alias) or the
+// carrier's algebra (`FalconRingCAlgebraNames`). The ring holds no other program and
+// draws no challenge twice.
+inline NamingSchema falcon_ring_names(bool carrier) {
+  using namespace names_internal;
+  const Edge F = Edge::kFirst;
+  // A shared expression or a constant by one named selector.
+  auto at = [](std::string field, Kind kind, Root root, std::string name, Path path) {
+    NamingField f{std::move(field), kind};
+    f.selector = {{root, std::move(name), std::move(path)}};
+    return f;
+  };
+  std::vector<NamingField> fields = {
+      // FalconRingProgramNames.
+      one("domainA", Kind::kDomain, "A"),
+      one("fieldA", Kind::kField, "A"),
+      NamingField{"realizationPreds", Kind::kPred, {}, Form::kRealizationPreds},
+      // FalconRingTableNames.
+      one("statementRing", Kind::kValue, "statement.ring"),
+      one("statementC", Kind::kValue, "statement.c"),
+      one("keySpectrum", Kind::kValue, "key.spectrum"),
+      one("memberSignerIndex", Kind::kValue, "member.signer.index"),
+      one("memberRingPowers", Kind::kValue, "member.ring.powers"),
+      one("memberRingDigests", Kind::kValue, "member.ring.digests"),
+      one("memberSigner", Kind::kPred, "member.signer"),
+      one("memberSignerIndexBoolean", Kind::kPred, "member.signer.index.boolean"),
+      one("memberRingGamma", Kind::kChal, "member.ring.gamma"),
+      one("memberSelectFold", Kind::kExpr, "member.signer.shape.left.second.first.second.first"),
+      one("memberOne", Kind::kConst, "member.one"),
+      one("memberZero", Kind::kConst, "member.zero"),
+      // FalconRingPointNames.
+      one("s2", Kind::kValue, "s2"),
+      one("signatureS1", Kind::kValue, "signature.s1"),
+      one("signatureQ", Kind::kValue, "signature.Q"),
+      one("signatureR", Kind::kValue, "signature.r"),
+      one("signatureRChal", Kind::kChal, "signature.r"),
+      one("signatureEquationPublic0", Kind::kValue, "signature.equation.public0"),
+      one("signatureLambda", Kind::kValue, "signature.lambda"),
+      one("signatureEquationPublic1", Kind::kValue, "signature.equation.public1"),
+      at("signatureZero", Kind::kConst, Root::kPredicateRight, "signature.equation", {}),
+      one("signatureEquation", Kind::kPred, "signature.equation"),
+      one("powersRef", Kind::kExpr, "signature.equation.public0.shape.definition"),
+      at("power256Ref", Kind::kExpr, Root::kValueDefinition, "signature.equation.public1",
+         {{F}, {F}}),
+  };
+  std::vector<NamingField> own;
+  if (!carrier) {
+    // FalconNormNames, at the ring's names.
+    own = {
+        one("normA", Kind::kValue, "norm.a"),
+        one("normSq", Kind::kValue, "norm.sq"),
+        one("normCc", Kind::kValue, "norm.cc"),
+        one("normNd", Kind::kValue, "norm.nd"),
+        one("normNc", Kind::kValue, "norm.nc"),
+        one("normD", Kind::kValue, "norm.D"),
+        one("normDc", Kind::kValue, "norm.Dc"),
+        one("normTarget", Kind::kValue, "norm.target"),
+        one("encodingSlackOffset", Kind::kValue, "enc.slack.offset"),
+        at("normZero", Kind::kConst, Root::kPredicateRight, "norm.top", {}),
+        one("normCenterZeros", Kind::kConst, "norm.center.zero"),
+        one("normCenter", Kind::kPred, "norm.center"),
+        one("normTop", Kind::kPred, "norm.top"),
+        one("normColumn0", Kind::kPred, "norm.column0"),
+        one("normColumn1", Kind::kPred, "norm.column1"),
+        one("normColumn2", Kind::kPred, "norm.column2"),
+        one("normColumn3", Kind::kPred, "norm.column3"),
+        one("normColumn4", Kind::kPred, "norm.column4"),
+        one("normColumn5", Kind::kPred, "norm.column5"),
+        one("normNormalize", Kind::kPred, "norm.normalize"),
+        one("normComplement", Kind::kPred, "norm.complement"),
+        one("normDcBoolean", Kind::kPred, "norm.Dc.boolean"),
+        one("encodingBBoolean", Kind::kPred, "enc.b.boolean"),
+        one("normARange", Kind::kPred, "norm.a"),
+        one("normSqRange", Kind::kPred, "norm.sq"),
+        one("normCcRange", Kind::kPred, "norm.cc"),
+        one("normNdRange", Kind::kPred, "norm.nd"),
+        one("normNcRange", Kind::kPred, "norm.nc"),
+        one("normDRange", Kind::kPred, "norm.D"),
+        one("encodingHigh", Kind::kPred, "enc.high"),
+        one("encodingSlack", Kind::kPred, "enc.slack"),
+        one("normCenterInput", Kind::kExpr, "norm.center.shape.left.first.first"),
+        one("normCenterDigit0", Kind::kExpr, "norm.center.shape.left.second.first.first.first.first"),
+        one("normCenterDigit1", Kind::kExpr, "norm.center.shape.left.second.first.first.first.second.first"),
+        one("normCenterDigit2", Kind::kExpr, "norm.center.shape.left.second.first.first.second.first"),
+        one("normTopCarry", Kind::kExpr, "norm.top.shape.left"),
+        one("normColumn0Left", Kind::kExpr, "norm.column0.shape.left.first"),
+        one("normColumn0Sq", Kind::kExpr, "norm.column0.shape.right.first"),
+        one("normColumn0Cc", Kind::kExpr, "norm.column0.shape.right.second.first"),
+        one("normColumn1Digit", Kind::kExpr, "norm.column1.shape.left.first.first.second"),
+        one("normColumn1Carry", Kind::kExpr, "norm.column1.shape.left.second"),
+        one("normColumn1Sq", Kind::kExpr, "norm.column1.shape.right.first"),
+        one("normColumn1Cc", Kind::kExpr, "norm.column1.shape.right.second.first"),
+        one("normColumn4Digit", Kind::kExpr, "norm.column4.shape.left.first.first"),
+        one("normColumn2Carry", Kind::kExpr, "norm.column2.shape.left.second"),
+        one("normColumn2Sq", Kind::kExpr, "norm.column2.shape.right.first"),
+        one("normColumn2Cc", Kind::kExpr, "norm.column2.shape.right.second.first"),
+        one("normColumn3Carry", Kind::kExpr, "norm.column3.shape.left.second"),
+        one("normColumn3Sq", Kind::kExpr, "norm.column3.shape.right.first"),
+        one("normColumn3Cc", Kind::kExpr, "norm.column3.shape.right.second.first"),
+        one("normColumn4Carry", Kind::kExpr, "norm.column4.shape.left.second"),
+        one("normColumn4Sq", Kind::kExpr, "norm.column4.shape.right.first"),
+        one("normColumn4Cc", Kind::kExpr, "norm.column4.shape.right.second.first"),
+        one("normColumn5Left", Kind::kExpr, "norm.column5.shape.left"),
+        one("normColumn5Right", Kind::kExpr, "norm.column5.shape.right"),
+        one("normNormalizeNd", Kind::kExpr, "norm.normalize.shape.left.first.first"),
+        one("normNormalizeSq", Kind::kExpr, "norm.normalize.shape.left.first.second.first"),
+        one("normNormalizeNc", Kind::kExpr, "norm.normalize.shape.left.second"),
+        one("normNormalizeRight", Kind::kExpr, "norm.normalize.shape.right.second.first"),
+        one("normComplementNd", Kind::kExpr, "norm.complement.shape.left.first.first"),
+        one("normComplementDc", Kind::kExpr, "norm.complement.shape.left.second"),
+        one("encodingHighExpr", Kind::kExpr, "enc.b.boolean.shape.right.shared.second.first"),
+        one("encodingMidExpr", Kind::kExpr, "enc.b.boolean.shape.right.shared.first"),
+        one("encodingB", Kind::kExpr, "enc.b.boolean.shape.right"),
+        // The norm's index maps, each the head of the named expression it is
+        // read at.
+        one("normCenterInputIdx", Kind::kIndexMap, "norm.center.shape.left.first.first"),
+        one("normDigit0Idx", Kind::kIndexMap, "norm.center.shape.left.second.first.first.first.first"),
+        one("normDigit1Idx", Kind::kIndexMap, "norm.center.shape.left.second.first.first.first.second.first"),
+        one("normDigit2Idx", Kind::kIndexMap, "norm.center.shape.left.second.first.first.second.first"),
+        one("normTopIdx", Kind::kIndexMap, "norm.top.shape.left"),
+        one("normSq0Idx", Kind::kIndexMap, "norm.column0.shape.right.first"),
+        one("normSq1Idx", Kind::kIndexMap, "norm.column1.shape.right.first"),
+        one("normSq2Idx", Kind::kIndexMap, "norm.column2.shape.right.first"),
+        one("normSq3Idx", Kind::kIndexMap, "norm.column3.shape.right.first"),
+        one("normSq4Idx", Kind::kIndexMap, "norm.column4.shape.right.first"),
+        one("normSq5Idx", Kind::kIndexMap, "norm.column5.shape.right"),
+        one("normCc0Idx", Kind::kIndexMap, "norm.column0.shape.right.second.first"),
+        one("normCc1Idx", Kind::kIndexMap, "norm.column1.shape.right.second.first"),
+        one("normCc2Idx", Kind::kIndexMap, "norm.column2.shape.right.second.first"),
+        one("normCc3Idx", Kind::kIndexMap, "norm.column3.shape.right.second.first"),
+        one("normCc4Idx", Kind::kIndexMap, "norm.column4.shape.right.second.first"),
+        one("normNdIdx", Kind::kIndexMap, "norm.normalize.shape.left.first.first"),
+        one("normSqBatchIdx", Kind::kIndexMap, "norm.normalize.shape.left.first.second.first"),
+        one("normNcIdx", Kind::kIndexMap, "norm.normalize.shape.left.second"),
+        one("normNcOutIdx", Kind::kIndexMap, "norm.normalize.shape.right.second.first"),
+        one("normComplementNdIdx", Kind::kIndexMap, "norm.complement.shape.left.first.first"),
+        one("normDcIdx", Kind::kIndexMap, "norm.complement.shape.left.second"),
+        one("encodingHighIdx", Kind::kIndexMap, "enc.b.boolean.shape.right.shared.second.first"),
+        one("encodingMidIdx", Kind::kIndexMap, "enc.b.boolean.shape.right.shared.first"),
+    };
+  } else {
+    // FalconRingCAlgebraNames: the emulated schema's names where the object
+    // is the same, with the bases of the quotient's, the magnitudes' and the
+    // squares' digit sums.
+    own = {
+        one("signatureEquationQ", Kind::kValue, "signature.equation.q"),
+        list("signatureEquationQDigits", Kind::kValue, {"range.signature.equation.q.d*"}),
+        one("signatureEquationQBase", Kind::kDigitBase, "signature.equation.q"),
+        one("magnitudesMag1", Kind::kValue, "magnitudes.mag1"),
+        list("mag1Digits", Kind::kValue, {"range.magnitudes.mag1.d*"}),
+        one("mag1Base", Kind::kDigitBase, "magnitudes.mag1"),
+        one("magnitudesMag2", Kind::kValue, "magnitudes.mag2"),
+        one("encodingLow2", Kind::kValue, "encoding.low2"),
+        one("encodingBudgetOffset", Kind::kValue, "encoding.budget.offset"),
+        one("normSquares", Kind::kValue, "norm.squares"),
+        list("normBoundDigits", Kind::kValue, {"range.norm.bound.d*"}),
+        one("normSquaresBase", Kind::kDigitBase, "norm.squares"),
+        one("signatureEquationOffset", Kind::kConst, "signature.equation.offset"),
+        one("magnitudesModulus", Kind::kConst, "magnitudes.modulus"),
+        one("magnitudesZero", Kind::kConst, "magnitudes.zero"),
+        at("normSumZero", Kind::kConst, Root::kPredicateRight, "norm.sum", {}),
+        one("magnitudesS1", Kind::kPred, "magnitudes.s1"),
+        one("magnitudesS2", Kind::kPred, "magnitudes.s2"),
+        one("normSum", Kind::kPred, "norm.sum"),
+        one("signatureEquationQRange", Kind::kPred, "signature.equation.q"),
+        one("magnitudesMag1Range", Kind::kPred, "magnitudes.mag1"),
+        one("magnitudesMag2Range", Kind::kPred, "magnitudes.mag2"),
+        one("encodingLow2Range", Kind::kPred, "encoding.low2"),
+        one("encodingBudget", Kind::kPred, "encoding.budget"),
+        one("normBound", Kind::kPred, "norm.bound"),
+        one("encodingHigh2", Kind::kPred, "encoding.high2"),
+    };
+  }
+  fields.insert(fields.end(), own.begin(), own.end());
+  return {carrier ? "GordieHowe.Falcon512.Ring.FalconRingCNames"
+                  : "GordieHowe.Falcon512.Ring.FalconRingNNames",
+          "",
+          "GordieHowe.Applications.Falcon512.Names.Ring",
+          carrier ? "The carrier ring naming schema" : "The native ring naming schema",
+          std::move(fields)};
+}
+
 }  // namespace proofs::gordiehowe::examples::falcon
 
 #endif  // PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_FALCON_FALCON_NAMES_H_

@@ -172,6 +172,13 @@ instance alt_nonempty [Nonempty M] [Nonempty C] (k : ℕ) :
   | zero => exact empty_nonempty
   | succ k ih => exact ProtocolSpec.append_challenge_nonempty
 
+/-- The default challenges of `alt M C k`: `0` in every challenge round. -/
+instance alt_challengeInhabited [Zero C] (k : ℕ) :
+    ∀ i : (alt M C k).ChallengeIdx, Inhabited ((alt M C k).Challenge i) := by
+  induction k with
+  | zero => exact empty_inhabited
+  | succ k ih => exact ProtocolSpec.append_challenge_inhabited
+
 end Alt
 
 /-! ### The empty phase -/

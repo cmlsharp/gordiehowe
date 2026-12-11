@@ -72,6 +72,14 @@ instance coords_challengeNonempty [Nonempty F] :
     @ProtocolSpec.append_challenge_nonempty _ _ (one .V_to_P F) (coords F m) one_nonempty
       (coords_challengeNonempty m)
 
+/-- The default challenges of `coords F m`: `0` in every round. -/
+instance coords_challengeInhabited [Zero F] :
+    (m : ℕ) → ∀ i : (coords F m).ChallengeIdx, Inhabited ((coords F m).Challenge i)
+  | 0 => empty_inhabited
+  | m + 1 =>
+    @ProtocolSpec.append_challenge_inhabited _ _ (one .V_to_P F) (coords F m)
+      one_challenge_inhabitedOfZero (coords_challengeInhabited m)
+
 /-- The message types of `coords F m` are finite. -/
 instance coords_typeFintype [Fintype F] : (m : ℕ) → ∀ i, Fintype ((coords F m).Type i)
   | 0 => empty_typeFintype

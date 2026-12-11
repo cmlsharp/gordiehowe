@@ -521,34 +521,54 @@ def badWitnesses : MetaM (List String) := do
 
 /-! ### No idealized objects -/
 
-/-- The constants of the values of the given definitions, unfolded through definitions of the
-`GordieHowe` namespace (theorems contribute nothing). -/
-partial def unfoldClosure (roots : List Name) : MetaM NameSet := do
+/-- The constants a constant's value mentions, for the unfolding below: those of its value when it
+is a definition of the `GordieHowe` namespace, none otherwise (theorems contribute nothing). -/
+def unfoldChildren (env : Environment) (c : Name) : Array Name :=
+  if !(`GordieHowe).isPrefixOf c then #[] else
+  match env.find? c with
+  | some (.defnInfo d) => d.value.getUsedConstants
+  | _ => #[]
+
+/-- The idealized constants (`ideal`) reachable from `roots` through definition values of the
+`GordieHowe` namespace, a constant reaching itself; `memo` holds the constants already done and is
+returned extended. Each definition is read once across all calls, so the cost is the size of the
+union of the roots' closures, not the sum of their sizes (scheme constants share most of theirs).
+Depth first with an explicit stack; kernel-checked definitions mention only earlier constants, so
+the graph is acyclic and a cycle fails. -/
+def idealizedReach (ideal : NameSet) (roots : Array Name) (memo : Std.HashMap Name NameSet) :
+    MetaM (Std.HashMap Name NameSet) := do
   let env ← getEnv
-  let mut seen : NameSet := {}
-  let mut todo := roots
-  while !todo.isEmpty do
-    let c := todo.head!
-    todo := todo.tail!
-    if seen.contains c then continue
-    seen := seen.insert c
-    unless (`GordieHowe).isPrefixOf c do continue
-    let some info := env.find? c | continue
-    let some v := (match info with
-      | .defnInfo d => some d.value
-      | _ => none) | continue
-    for d in v.getUsedConstants do
-      unless seen.contains d do todo := d :: todo
-  return seen
+  let mut memo := memo
+  let mut pending : NameSet := {}
+  let mut stack : Array (Name × Bool) := roots.map (·, false)
+  while !stack.isEmpty do
+    let (c, expanded) := stack.back!
+    stack := stack.pop
+    if memo.contains c then continue
+    let kids := unfoldChildren env c
+    if expanded then
+      let mut r : NameSet := if ideal.contains c then ({} : NameSet).insert c else {}
+      for k in kids do
+        for i in memo.getD k {} do r := r.insert i
+      memo := memo.insert c r
+      pending := pending.erase c
+    else
+      if pending.contains c then throwError "ring lint: definitions reach {c} cyclically"
+      pending := pending.insert c
+      stack := stack.push (c, true)
+      for k in kids do
+        unless memo.contains k do stack := stack.push (k, false)
+  return memo
 
 /-- Headlines whose statement, or the unfolded value of a scheme constant it names, mentions an
 idealized object. -/
 def idealizedViolations : MetaM (List String) := do
   let env ← getEnv
   let mut bad : List String := []
+  let ideal : NameSet := idealized.foldl (fun s (c, _) => s.insert c) {}
   -- `isSchemeConst` once per constant: the headlines share most of their constants
   let mut memo : Std.HashMap Name Bool := {}
-  let mut closures : Std.HashMap Name NameSet := {}
+  let mut reach : Std.HashMap Name NameSet := {}
   for n in (GordieHowe.headlines env).toList do
     let some info := env.find? n | continue
     let cs := info.type.getUsedConstants
@@ -563,16 +583,12 @@ def idealizedViolations : MetaM (List String) := do
         isS ← isSchemeConst c
         memo := memo.insert c isS
       if isS then schemes := schemes.push c
-    -- each scheme constant's closure once: a certified configuration's reaches its certificate data
+    -- the idealized constants each scheme constant's value reaches, every definition read once (a
+    -- certified configuration's value reaches its certificate data)
+    reach ← idealizedReach ideal schemes reach
     let mut cl : NameSet := {}
     for sc in schemes do
-      let mut k : NameSet := {}
-      match closures[sc]? with
-      | some k' => k := k'
-      | none =>
-        k ← unfoldClosure [sc]
-        closures := closures.insert sc k
-      cl := k.foldl (·.insert ·) cl
+      for i in reach.getD sc {} do cl := cl.insert i
     for (c, what) in idealized do
       if cl.contains c && !cs.contains c then
         bad := bad ++ [s!"{n} names a scheme constant defined from {c} ({what})"]

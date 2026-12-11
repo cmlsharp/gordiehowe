@@ -116,6 +116,13 @@ instance evalRounds_nonempty [Nonempty K] [Nonempty Ch₁] :
   | 0 => empty_nonempty
   | _ + 1 => ProtocolSpec.append_challenge_nonempty
 
+/-- The rounds' default challenges. -/
+instance evalRounds_challengeInhabited [Zero K] [Inhabited Ch₁] :
+    (ν : ℕ) → ∀ i : (evalRounds K Ch₁ ν).ChallengeIdx,
+      Inhabited ((evalRounds K Ch₁ ν).Challenge i)
+  | 0 => empty_inhabited
+  | _ + 1 => ProtocolSpec.append_challenge_inhabited
+
 /-- The rounds' entries are inhabited. -/
 instance evalRounds_inhabited [Inhabited K] [Inhabited Ch₁] :
     (ν : ℕ) → ∀ i, Inhabited ((evalRounds K Ch₁ ν).Type i)
@@ -142,16 +149,19 @@ instance proofSpec_decidableEq [DecidableEq K] [DecidableEq Ch₁] :
     (@ProtocolSpec.append_challenge_decidableEq _ _ _ _ (evalRounds_decidableEq K Ch₁ ν)
       (@ProtocolSpec.append_challenge_decidableEq _ _ _ _ one_decidableEq one_decidableEq))
 
-/-- The proof phase's challenge types are nonempty when `t ≤ N`. -/
-theorem proofSpec_nonempty [Nonempty K] [Nonempty Ch₁] (h : t ≤ N) :
+/-- **The proof phase's default challenges** when `t ≤ N`: the first `t` columns as the query
+(`Fin.castLEEmb`), `0` and `Ch₁`'s default elsewhere. -/
+@[reducible] def proofSpecInhabited [Zero K] [Inhabited Ch₁] (h : t ≤ N) :
     ∀ i : (proofSpec K Ch₁ N nW nL k t ν).ChallengeIdx,
-      Nonempty ((proofSpec K Ch₁ N nW nL k t ν).Challenge i) :=
-  haveI : Nonempty (Ligero.Tableau.Query N t) := Ligero.Tableau.Query.nonempty_of_le h
-  @ProtocolSpec.append_challenge_nonempty _ _ _ _
-    (@ProtocolSpec.append_challenge_nonempty _ _ _ _ one_nonempty
-      (@ProtocolSpec.append_challenge_nonempty _ _ _ _ one_P_to_V_nonempty one_nonempty))
-    (@ProtocolSpec.append_challenge_nonempty _ _ _ _ (evalRounds_nonempty K Ch₁ ν)
-      (@ProtocolSpec.append_challenge_nonempty _ _ _ _ one_P_to_V_nonempty one_nonempty))
+      Inhabited ((proofSpec K Ch₁ N nW nL k t ν).Challenge i) :=
+  letI : Inhabited (Ligero.Tableau.Query N t) := ⟨Fin.castLEEmb h⟩
+  @ProtocolSpec.append_challenge_inhabited _ _ _ _
+    (@ProtocolSpec.append_challenge_inhabited _ _ _ _ inferInstance
+      (@ProtocolSpec.append_challenge_inhabited _ _ _ _ one_P_to_V_inhabited
+        inferInstance))
+    (@ProtocolSpec.append_challenge_inhabited _ _ _ _ (evalRounds_challengeInhabited K Ch₁ ν)
+      (@ProtocolSpec.append_challenge_inhabited _ _ _ _ one_P_to_V_inhabited
+        inferInstance))
 
 /-! ### Challenge positions -/
 
@@ -687,7 +697,7 @@ def verdict (c : Input Ctx K N R C.k S.s) (tr : Full K Ch₁ N S.nW nL C.k S.t S
   S.accept rows c (testOf tr) (sigmaOf tr) (rhoOf tr) (msgsOf S.val tr) (pointOf S.val tr)
     (responseOf tr) (queryOf tr)
 
-variable [Fintype Ch₁] [Nonempty Ch₁]
+variable [Fintype Ch₁] [Inhabited Ch₁]
 
 /-- **Mode Eval as a commit-and-prove system** for the rows `rows`: the oracle message and commit
 rounds of `PolyTest.Commit`, the rows decoded on `U` as the extracted cells, and the proof phase
@@ -706,7 +716,7 @@ def commitProve [DecidableEq Ch₁] : FieldProof.CommitProve K ι products Ctx r
   extract := S.extract
   n := (1 + (1 + 1)) + (roundLength S.ν + (1 + 1))
   spec := proofSpec K Ch₁ N S.nW nL C.k S.t S.ν
-  nonempty := proofSpec_nonempty K Ch₁ N S.nW nL C.k S.t S.ν S.t_le
+  inhabited := proofSpecInhabited K Ch₁ N S.nW nL C.k S.t S.ν S.t_le
   V := S.verdict rows
   queries ch := Finset.univ.map (chQuery ch)
   reads c ch O O' r tr htr h := by
@@ -742,7 +752,7 @@ def commitEvent (i : (commitSpec K R C.k S.s).ChallengeIdx) (O : Rows K N R)
     (tr : (commitSpec K R C.k S.s).Transcript i.1.succ) : Prop :=
   Commit.commitEvent C S.s i O tr
 
-omit [Fintype ι] [Fintype Q] [Fintype Lin] [DecidableEq K] [Fintype Ch₁] [Nonempty Ch₁] in
+omit [Fintype ι] [Fintype Q] [Fintype Lin] [DecidableEq K] [Fintype Ch₁] [Inhabited Ch₁] in
 /-- The commit event has probability at most `commitError`. -/
 theorem commitEvent_bound :
     (commitSpec K R C.k S.s).EventBound S.commitEvent fun _ => S.commitError :=
@@ -818,7 +828,7 @@ def RoundBad (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.nW nL) (σ ρ
   (S.Far c ∧ ¬ Fold.Doomed (S.normalTable rows c ch ρ) r j.val ∧
     Fold.Doomed (S.normalTable rows c ch ρ) r (j.val + 1))
 
-omit [Fintype Lin] [Fintype Ch₁] [Nonempty Ch₁] [Fintype K] in
+omit [Fintype Lin] [Fintype Ch₁] [Inhabited Ch₁] [Fintype K] in
 /-- Round `j`'s event reads the messages and challenges through `j` only. -/
 theorem roundBad_congr (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.nW nL) (σ ρ : K)
     {msg msg' : Fin S.ν → K × K} {r r' : Fin S.ν → K} (j : Fin S.ν)
@@ -854,7 +864,7 @@ def bad (i : (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν).ChallengeIdx) (c : Input
     (∀ j, ¬ S.RoundBad rows c (testOf tr) (sigmaOf tr) (rhoOf tr) (msgsOf S.val tr)
       (pointOf S.val tr) j) ∧ S.verdict rows c tr = true))
 
-omit [Fintype Lin] [Fintype Ch₁] [Nonempty Ch₁] in
+omit [Fintype Lin] [Fintype Ch₁] [Inhabited Ch₁] in
 /-- **The normal is a normal of the far combinations** when the claim is false and the rows are
 far: the batching challenge is not rank-bad, so the shift codimension is at most `s`. -/
 theorem isNormal_normal (c : Input Ctx K N R C.k S.s) (hc : ¬ S.Claim rows c) (hF : S.Far c) :
@@ -866,7 +876,7 @@ theorem isNormal_normal (c : Input Ctx K N R C.k S.s) (hc : ¬ S.Claim rows c) (
       (consistent_agreement C c.com.data c.com.fstar (batchOf c.rounds) (h1Of c.rounds))) hF.2
   exact Classical.epsilon_spec ⟨u0, hu0⟩
 
-omit [Fintype Lin] [Fintype Ch₁] [Nonempty Ch₁] [Fintype K] in
+omit [Fintype Lin] [Fintype Ch₁] [Inhabited Ch₁] [Fintype K] in
 /-- **The extension of the normal's combination** is the normal against the data rows'
 coefficients in `E`. -/
 theorem mle_normalTable (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.nW nL) (ρ : K)
@@ -884,7 +894,7 @@ noncomputable def normalSlope (c : Input Ctx K N R C.k S.s) (ch : TestChallenge 
   fun m => ∑ i, S.normal c i *
     CoordSumcheck.zeroExtend S.ν (cWeight (S.linearSystem (rows c.ctx)) ch.2 i.succ) m
 
-omit [Fintype Lin] [Fintype Ch₁] [Nonempty Ch₁] [Fintype K] in
+omit [Fintype Lin] [Fintype Ch₁] [Inhabited Ch₁] [Fintype K] in
 /-- The normal's combination is affine in `ρ`. -/
 theorem normalTable_apply (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.nW nL) (ρ : K)
     (m : Fin (2 ^ S.ν)) :
@@ -893,7 +903,7 @@ theorem normalTable_apply (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.
     ← Finset.sum_add_distrib]
   exact Finset.sum_congr rfl fun i _ => by ring
 
-omit [Fintype Lin] [Fintype Ch₁] [Nonempty Ch₁] [Fintype K] in
+omit [Fintype Lin] [Fintype Ch₁] [Inhabited Ch₁] [Fintype K] in
 /-- The normal's combination at `ρ = 0`: `u_R + u_R′ popcount + Σ_w u_w γ_w`. -/
 theorem normalTable_zero (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.nW nL)
     (m : Fin (2 ^ S.ν)) :
@@ -906,7 +916,7 @@ theorem normalTable_zero (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.n
   rw [Finset.sum_comm]
   simp only [Finset.sum_ite_eq', Finset.mem_univ, if_true]
 
-omit [Fintype Lin] [Fintype Ch₁] [Nonempty Ch₁] in
+omit [Fintype Lin] [Fintype Ch₁] [Inhabited Ch₁] in
 /-- **The test count**: when the claim is false, the bad `(γ, α)` are at most a `1 / |K|`
 fraction (near the code one hyperplane of `α`, far from it one hyperplane of `γ`). -/
 theorem test_count (c : Input Ctx K N R C.k S.s) [DecidablePred (S.TestBad rows c)]
@@ -996,7 +1006,7 @@ theorem test_count (c : Input Ctx K N R C.k S.s) [DecidablePred (S.TestBad rows 
           ring
       _ ≤ q ^ S.nW * q ^ nL := Nat.mul_le_mul_left _ hA
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype ι] [Fintype Q] [Fintype Lin] [Fintype K]
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype ι] [Fintype Q] [Fintype Lin] [Fintype K]
   [DecidableEq K] in
 /-- **The residual link**: on row polynomials `fs`, the `α`-batched constraint weight against the
 cube tables is the `α`-batched target plus the `α`-batched residual. -/
@@ -1028,7 +1038,7 @@ theorem sum_cWeight_tables (L : Ligero.Tableau.LinearSystem (nL := nL) C P) (α 
   conv_rhs => rw [Finset.sum_comm]
   exact Finset.sum_congr rfl fun m _ => Finset.sum_congr rfl fun l _ => by ring
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype Lin] [Fintype K] in
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype Lin] [Fintype K] in
 /-- The true sum is affine in `ρ` with slope the batched constraint weight. -/
 theorem trueSum_eq (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.nW nL) (ρ : K) :
     S.trueSum rows c ch ρ = S.trueSum rows c ch 0 +
@@ -1039,7 +1049,7 @@ theorem trueSum_eq (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.nW nL) 
   simp only [trueSum, weights, zero_mul, add_zero, add_mul, Finset.sum_add_distrib, Finset.mul_sum,
     mul_assoc]
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype Lin] in
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype Lin] in
 /-- **The `ρ` count**: at most one `ρ` is bad (near the code `ρ τ + σ` and the true sum are affine
 in `ρ` with different slopes; far from it the normal's combination is affine in `ρ` and not
 zero at every `ρ`). -/
@@ -1074,7 +1084,7 @@ theorem rho_count (c : Input Ctx K N R C.k S.s) (ch : TestChallenge K S.nW nL) (
       linear_combination (-1 : K) * h
   exact_mod_cast h1
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype Lin] [Fintype K] in
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype Lin] [Fintype K] in
 /-- **The round count**, for challenges drawn from any finite type embedded in `K` (`Ch₁` by
 `val` at the first round, `K` at the others): at most two make round `j` bad (near the code
 `Fold.card_roundBad_le_of_imp`, far from it one, `Fold.card_doomed_step_le`). -/
@@ -1105,7 +1115,7 @@ theorem round_count {C' : Type} [Fintype C'] (e : C' ↪ K) (c : Input Ctx K N R
       (ρ * target (S.linearSystem (rows c.ctx)) ch.2 + σ) msg r j _ fun _ h =>
         h.elim (fun h => h.2) (fun h => absurd h.1 hF)
 
-omit [Fintype Ch₁] [Nonempty Ch₁] in
+omit [Fintype Ch₁] [Inhabited Ch₁] in
 /-- **The final-check and column count**: when the claim is false and no earlier challenge is bad,
 at most a `columnError` fraction of the queries is accepted, whatever the response. Near the
 code, the response `E` is the decoded rows' combination and the final check the true final value;
@@ -1325,14 +1335,14 @@ section Events
 variable {c : Input Ctx K N R C.k S.s}
 
 omit [Fintype ι] [Fintype Q] [Fintype Lin] [Fintype K] [DecidableEq K] [Fintype Ch₁]
-  [Nonempty Ch₁] in
+  [Inhabited Ch₁] in
 /-- Challenges at different moves differ. -/
 theorem idx_ne {i i' : (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν).ChallengeIdx}
     (h : i.1.val ≠ i'.1.val) : i ≠ i' := fun e => h (by rw [e])
 
 variable (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype Lin] [Fintype K] in
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype Lin] [Fintype K] in
 /-- The event at `(γ, α)`: a false claim and a bad `(γ, α)`. -/
 theorem bad_test : S.bad rows (idxTest K Ch₁ N S.nW nL C.k S.t S.ν) c tr ↔
     ¬ S.Claim rows c ∧ S.TestBad rows c (testOf tr) := by
@@ -1343,7 +1353,7 @@ theorem bad_test : S.bad rows (idxTest K Ch₁ N S.nW nL C.k S.t S.ν) c tr ↔
   · exact absurd he (idx_ne S (by simp only [idxTest_val, idxRound_val]; omega))
   · exact absurd he (idx_ne S (by simp only [idxTest_val, idxQuery_val]; omega))
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype Lin] [Fintype K] in
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype Lin] [Fintype K] in
 /-- The event at `ρ`: a false claim and a bad `ρ`. -/
 theorem bad_rho : S.bad rows (idxRho K Ch₁ N S.nW nL C.k S.t S.ν) c tr ↔
     ¬ S.Claim rows c ∧ S.RhoBad rows c (testOf tr) (sigmaOf tr) (rhoOf tr) := by
@@ -1354,7 +1364,7 @@ theorem bad_rho : S.bad rows (idxRho K Ch₁ N S.nW nL C.k S.t S.ν) c tr ↔
   · exact absurd he (idx_ne S (by simp only [idxRho_val, idxRound_val]; omega))
   · exact absurd he (idx_ne S (by simp only [idxRho_val, idxQuery_val]; omega))
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype Lin] [Fintype K] in
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype Lin] [Fintype K] in
 /-- The event at round `j`: a false claim and a bad round `j`. -/
 theorem bad_round (j : Fin S.ν) : S.bad rows (idxRound K Ch₁ N S.nW nL C.k S.t S.ν j) c tr ↔
     ¬ S.Claim rows c ∧ S.RoundBad rows c (testOf tr) (sigmaOf tr) (rhoOf tr) (msgsOf S.val tr)
@@ -1370,7 +1380,7 @@ theorem bad_round (j : Fin S.ν) : S.bad rows (idxRound K Ch₁ N S.nW nL C.k S.
   · exact absurd he (idx_ne S (by
       have := j.isLt; simp only [idxRound_val, idxQuery_val, roundLength_eq]; omega))
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype Lin] [Fintype K] in
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype Lin] [Fintype K] in
 /-- The event at the query: a false claim, no earlier bad challenge, and acceptance. -/
 theorem bad_query : S.bad rows (idxQuery K Ch₁ N S.nW nL C.k S.t S.ν) c tr ↔ ¬ S.Claim rows c ∧
     ¬ S.TestBad rows c (testOf tr) ∧ ¬ S.RhoBad rows c (testOf tr) (sigmaOf tr) (rhoOf tr) ∧
@@ -1386,7 +1396,7 @@ theorem bad_query : S.bad rows (idxQuery K Ch₁ N S.nW nL C.k S.t S.ν) c tr �
 
 variable {tr} {tr' : Full K Ch₁ N S.nW nL C.k S.t S.ν}
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype ι] [Fintype Q] [Fintype Lin] [Fintype K]
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype ι] [Fintype Q] [Fintype Lin] [Fintype K]
   [DecidableEq K] in
 /-- Transcripts agreeing through position `3 + roundLength ν` have the same values, except the
 query. -/
@@ -1404,7 +1414,7 @@ theorem values_congr (h : ∀ p, p.val ≤ 3 + roundLength S.ν → tr p = tr' p
 
 end Events
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype Lin] [Fintype K] in
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype Lin] [Fintype K] in
 /-- **Causality**: the event at each challenge reads only the entries through that challenge. -/
 theorem causal :
     TranscriptEventReduction.Causal (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν) (S.bad rows) := by
@@ -1426,7 +1436,7 @@ theorem causal :
     have hq : queryOf tr = queryOf tr' := by rw [queryOf_eq, queryOf_eq, h _ le_rfl]
     rw [bad_query, bad_query, verdict, verdict, h1, h2, h3, h4, h5, h6, hq]
 
-omit [Fintype Ch₁] [Nonempty Ch₁] [Fintype Lin] [Fintype K] in
+omit [Fintype Ch₁] [Inhabited Ch₁] [Fintype Lin] [Fintype K] in
 /-- **Deterministic soundness**: an accepted transcript gives the claim or an event at some
 challenge. -/
 theorem sound_of_verdict (c : Input Ctx K N R C.k S.s) (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
@@ -1452,7 +1462,7 @@ def upd (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
   Function.update tr i.1 x
 
 omit [Fintype ι] [Fintype Q] [Fintype Lin] [Fintype K] [DecidableEq K] [Fintype Ch₁]
-  [Nonempty Ch₁] in
+  [Inhabited Ch₁] in
 /-- A replaced transcript agrees with the original before the replaced challenge. -/
 theorem upd_agrees (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
     (i : (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν).ChallengeIdx)
@@ -1462,7 +1472,7 @@ theorem upd_agrees (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
 
 variable {S} in
 omit [Fintype ι] [Fintype Q] [Fintype Lin] [Fintype K] [DecidableEq K] [Fintype Ch₁]
-  [Nonempty Ch₁] in
+  [Inhabited Ch₁] in
 /-- The replaced challenge `(γ, α)`. -/
 theorem testOf_upd (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
     (x : (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν).Challenge (idxTest K Ch₁ N S.nW nL C.k S.t S.ν)) :
@@ -1471,7 +1481,7 @@ theorem testOf_upd (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
 
 variable {S} in
 omit [Fintype ι] [Fintype Q] [Fintype Lin] [Fintype K] [DecidableEq K] [Fintype Ch₁]
-  [Nonempty Ch₁] in
+  [Inhabited Ch₁] in
 /-- The replaced challenge `ρ`. -/
 theorem rhoOf_upd (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
     (x : (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν).Challenge (idxRho K Ch₁ N S.nW nL C.k S.t S.ν)) :
@@ -1480,14 +1490,14 @@ theorem rhoOf_upd (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
 
 variable {S} in
 omit [Fintype ι] [Fintype Q] [Fintype Lin] [Fintype K] [DecidableEq K] [Fintype Ch₁]
-  [Nonempty Ch₁] in
+  [Inhabited Ch₁] in
 /-- The replaced column query. -/
 theorem queryOf_upd (tr : Full K Ch₁ N S.nW nL C.k S.t S.ν)
     (x : (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν).Challenge (idxQuery K Ch₁ N S.nW nL C.k S.t S.ν)) :
     queryOf (S.upd tr _ x) = cast (idxQuery_type K Ch₁ N S.nW nL C.k S.t S.ν) x :=
   (queryOf_eq _).trans (congrArg _ (Function.update_self _ _ _))
 
-omit [Nonempty Ch₁] in
+omit [Inhabited Ch₁] in
 /-- **The count at each challenge**: replacing the challenge of round `i` in any full transcript
 makes that round's event true for at most an `error i` fraction of values. -/
 theorem count [DecidableEq Ch₁] (c : Input Ctx K N R C.k S.s)

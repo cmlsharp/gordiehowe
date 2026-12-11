@@ -81,7 +81,7 @@ variable (T kS hb)
 
 /-- **The argument of the setting with merges** with `kq` verifier queries: `SPBCS.toArgument`
 at the setting's layout and encoder, the honest prover of `Hc`, proofs in the format `pB`. -/
-noncomputable abbrev toArgument {pB : ℕ} (hf : T.ProofFormat kS hb pB) {I' : Type}
+abbrev toArgument {pB : ℕ} (hf : T.ProofFormat kS hb pB) {I' : Type}
     {relI : Set (Stmt × I')} {SD : C.SimData} (Hc : C.Honest SD I' relI) (kq : ℕ) :=
   (T.setting kS hb).model.toArgument (T.setting kS hb).layout (T.setting kS hb).encoder hf
     (RealizedProgram.ProofSystem.IOP.honest Hc) kq
@@ -181,7 +181,7 @@ variable (T kS hb)
 /-- **The argument of the sealed setting** with `kq` verifier queries: `SPBCS.toArgumentSealed`
 at the seal leaf, the sealed setting's layout and encoder, the sealed honest prover of `Hc`, proofs
 in the format `pB`. -/
-noncomputable abbrev toArgumentSealed {pB : ℕ} (hf : T.sealedProofFormat kS hb pB) {I' : Type}
+abbrev toArgumentSealed {pB : ℕ} (hf : T.sealedProofFormat kS hb pB) {I' : Type}
     {relI : Set (Stmt × I')} {SD : C.SimData} (Hc : C.Honest SD I' relI) (kq : ℕ) :=
   (T.sealedSetting kS hb).model.toArgumentSealed C.sealLeaf (T.sealedSetting kS hb).layout
     (T.sealedSetting kS hb).encoder hf (sealedHonest Hc) kq

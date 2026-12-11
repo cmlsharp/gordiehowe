@@ -31,7 +31,7 @@ namespace GordieHowe.GKR.LayeredCircuit
 open IOP GKR.SingleHand GKR.Schedule
 
 variable {F ι Z Pub Ch Out : Type} [Field F] [Fintype F] [DecidableEq F] [Fintype ι]
-  [Fintype Ch] [DecidableEq Ch] [Nonempty Ch] [Fintype Out] [DecidableEq Out] {d : ℕ}
+  [Fintype Ch] [DecidableEq Ch] [Inhabited Ch] [Fintype Out] [DecidableEq Out] {d : ℕ}
 
 /-- **The single-hand GKR with its input claim on a level**: the terminal rows of the layers on the
 cells, no product rows, and the input claim on `Z` (pads renamed by `L.cell`).
@@ -71,7 +71,7 @@ theorem readsOnly_maskedReductionSH [DecidableEq ι] [DecidableEq Z] {T : Z → 
     (AffineForm.ReadsOnly.rename (S := fun _ => True)
       (AffineForm.ReadsOnly.of_forall fun _ => trivial) fun i _ => hT i)
 
-omit [Fintype F] [DecidableEq F] [Fintype ι] [DecidableEq Ch] [Nonempty Ch] [DecidableEq Out] in
+omit [Fintype F] [DecidableEq F] [Fintype ι] [DecidableEq Ch] [Inhabited Ch] [DecidableEq Out] in
 /-- The output weights placed by `outIdx`, against the outputs. -/
 theorem sum_outWeights (w : Out → F) (V : Fin (2 ^ S.outDim) → F) :
     ∑ g, (∑ o, if outIdx o = g then w o else 0) * V g = ∑ o, w o * V (outIdx o) := by

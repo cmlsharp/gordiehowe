@@ -86,6 +86,19 @@ instance [Nonempty Challenge] [Nonempty Query]
     subst k
     exact inferInstanceAs (Nonempty Query)
 
+instance [Inhabited Challenge] [Inhabited Query]
+    (i : (spec Aux Challenge Response Query).ChallengeIdx) :
+    Inhabited ((spec Aux Challenge Response Query).Challenge i) := by
+  rcases i with ⟨⟨n, hn⟩, hi⟩
+  match n with
+  | 0 => cases hi
+  | 1 => exact inferInstanceAs (Inhabited Challenge)
+  | 2 => cases hi
+  | k + 3 =>
+    have hk : k = 0 := by omega
+    subst k
+    exact inferInstanceAs (Inhabited Query)
+
 instance : Fintype (spec Aux Challenge Response Query).ChallengeIdx :=
   inferInstanceAs (Fintype (Subtype _))
 

@@ -35,6 +35,7 @@
 #include "gordiehowe/compiler/plan_program.h"
 #include "gordiehowe/compiler/plan_proofs.h"
 #include "gordiehowe/instances.h"
+#include "gordiehowe/examples/falcon/falcon_names.h"
 #include "gordiehowe/examples/mldsa/mldsa_shape_inputs.h"
 #include "gordiehowe/examples/mldsa/mldsa_source_roles.h"
 #include "gordiehowe/examples/shared/domain_profile.h"
@@ -2957,6 +2958,32 @@ TEST(GordieHowePlanExport, MldsaRingNamingSchemaRedraws) {
   for (const auto &f : c.fields) EXPECT_FALSE(f.redraw) << f.field;
 }
 
+// The Falcon-512 ring schemas (formal/GordieHowe/Applications/Falcon512/Names/Ring.lean):
+// the common fields, then the native ring's norm or the carrier's algebra, every field
+// named once, no V1 or second-draw extension.
+TEST(GordieHowePlanExport, FalconRingNamingSchemaFields) {
+  for (const bool carrier : {false, true}) {
+    const NamingSchema s = examples::falcon::falcon_ring_names(carrier);
+    EXPECT_EQ(s.schema, carrier ? "GordieHowe.Falcon512.Ring.FalconRingCNames"
+                                : "GordieHowe.Falcon512.Ring.FalconRingNNames");
+    EXPECT_EQ(s.module, "GordieHowe.Applications.Falcon512.Names.Ring");
+    EXPECT_TRUE(s.schema_v1.empty());
+    EXPECT_TRUE(s.schema_redraw.empty());
+    EXPECT_TRUE(s.redraws.empty());
+    std::set<std::string> fields;
+    for (const auto &f : s.fields) {
+      fields.insert(f.field);
+      EXPECT_FALSE(f.v1 || f.redraw) << f.field;
+    }
+    EXPECT_EQ(fields.size(), s.fields.size());
+    ASSERT_EQ(s.fields.size(), carrier ? 53u : 115u);
+    EXPECT_EQ(s.fields.front().field, "domainA");
+    EXPECT_EQ(s.fields[26].field, "power256Ref");
+    EXPECT_EQ(s.fields[27].field, carrier ? "signatureEquationQ" : "normA");
+    EXPECT_EQ(s.fields.back().field, carrier ? "encodingHigh2" : "encodingMidIdx");
+  }
+}
+
 // The native ML-DSA-44 schema: its components' fields, then the V1
 // extension's (formal/GordieHowe/Applications/MLDSA44/Names/Native.lean),
 // every field named once, with the facts class's fields.
@@ -4742,8 +4769,7 @@ TEST(GordieHowePlanExport, FigureInputs) {
   EXPECT_EQ(compiler::figure_inputs("falcon-native-v2q"), nullptr);
   // The private rings at V2 and V2Q: domain A's rest reads within 1024
   // (ML-DSA) and 512 (Falcon), the Falcon-512 native ring at V2Q at 2^-4070;
-  // a configuration reads the ML-DSA-44 rings' figures, none the
-  // Falcon-512 rings'.
+  // a configuration reads every ring's figures.
   struct RingRow {
     const char *config;
     size_t chernoff, error_exp, rest_read;
@@ -4753,10 +4779,10 @@ TEST(GordieHowePlanExport, FigureInputs) {
                            RingRow{"mldsa-ring-carrier-v2", 2780, 140, 1024, true},
                            RingRow{"mldsa-ring-native-v2q", 990, 260, 1024, true},
                            RingRow{"mldsa-ring-carrier-v2q", 940, 260, 1024, true},
-                           RingRow{"falcon-ring-native-v2", 3600, 140, 512, false},
-                           RingRow{"falcon-ring-carrier-v2", 4160, 140, 512, false},
-                           RingRow{"falcon-ring-native-v2q", 4070, 260, 200, false},
-                           RingRow{"falcon-ring-carrier-v2q", 3700, 260, 512, false}}) {
+                           RingRow{"falcon-ring-native-v2", 3600, 140, 512, true},
+                           RingRow{"falcon-ring-carrier-v2", 4160, 140, 512, true},
+                           RingRow{"falcon-ring-native-v2q", 4070, 260, 200, true},
+                           RingRow{"falcon-ring-carrier-v2q", 3700, 260, 512, true}}) {
     const compiler::FigureInputs *x = compiler::figure_inputs(r.config);
     ASSERT_NE(x, nullptr) << r.config;
     EXPECT_EQ(x->chernoff, r.chernoff) << r.config;
@@ -4783,6 +4809,26 @@ TEST(GordieHowePlanExport, FigureInputs) {
     EXPECT_EQ(v->z_den, 64u) << cfg;
   }
   EXPECT_EQ(compiler::figure_inputs("mldsa-ring-native-v2")->domains[0].max_read, 2200u);
+  // The Falcon-512 rings' one domain A in full: its largest read 1250
+  // (native) and 600 (carrier), the native ring at V2Q with the stage grant.
+  struct FalconRingRow {
+    const char *config;
+    size_t max_read;
+    bool grant_stage;
+  };
+  for (const FalconRingRow &r : {FalconRingRow{"falcon-ring-native-v2", 1250, false},
+                                 FalconRingRow{"falcon-ring-native-v2q", 1250, true},
+                                 FalconRingRow{"falcon-ring-carrier-v2", 600, false},
+                                 FalconRingRow{"falcon-ring-carrier-v2q", 600, false}}) {
+    const compiler::FigureInputs *v = compiler::figure_inputs(r.config);
+    ASSERT_NE(v, nullptr) << r.config;
+    ASSERT_EQ(v->domains.size(), 1u) << r.config;
+    EXPECT_EQ(v->domains[0].max_array, 1024u) << r.config;
+    EXPECT_EQ(v->domains[0].max_read, r.max_read) << r.config;
+    EXPECT_EQ(v->domains[0].grant_stage, r.grant_stage) << r.config;
+    EXPECT_EQ(v->z_num, 65u) << r.config;
+    EXPECT_EQ(v->z_den, 64u) << r.config;
+  }
   EXPECT_EQ(compiler::figure_inputs("mldsa-ring-native-v2q")->domains[0].max_read, 2400u);
   EXPECT_EQ(compiler::figure_inputs("mldsa-ring-carrier-v2")->domains[0].max_read, 2400u);
   EXPECT_EQ(compiler::figure_inputs("mldsa-ring-carrier-v2q")->domains[0].max_read, 2400u);

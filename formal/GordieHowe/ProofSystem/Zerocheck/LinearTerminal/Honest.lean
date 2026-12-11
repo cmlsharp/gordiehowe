@@ -234,7 +234,7 @@ theorem skipClaim_skipValues (ops : Operands K w n k) (hz : Holds R.toRelation o
       skipPoly_honest R.toRelation ops dom hz]
 
 variable {ι V Pub : Type} [Fintype ι] [Fintype K] [DecidableEq K] [Fintype Ch] [DecidableEq Ch]
-  [Nonempty Ch]
+  [Inhabited Ch]
 
 /-- **The cells commit the logical assignment and the batch's pads**: the pad cells hold the free
 pads, `p_top` holds `top R p`, and the operands of the logical assignment are the honest

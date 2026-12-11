@@ -104,7 +104,7 @@ noncomputable def part (e : B.Pad → ι) (Lv : Level K ι V) : Part (B.ip Pub e
     exact bounds_pair_sum B.error
 
 variable {B} in
-variable (hD : B.D = 2) {Ch : Type} [Fintype Ch] [DecidableEq Ch] [Nonempty Ch] (ec : Ch ↪ K)
+variable (hD : B.D = 2) {Ch : Type} [Fintype Ch] [DecidableEq Ch] [Inhabited Ch] (ec : Ch ↪ K)
   (pt : BatchPoint) in
 /-- **The batch at the linear terminal as a part**, its zerocheck point in the form `pt`: the
 batch on the logical assignment, the errors `errorLin`, the charges `chargesLin`. -/

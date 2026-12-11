@@ -312,7 +312,7 @@ abbrev Ctx7 (K Ch Pub ι : Type) (w n k : ℕ) (pt : BatchPoint) :=
   AppendContext (Ctx6 K Ch Pub ι w n pt) (one .P_to_V (Fin k → K))
 
 variable {Ch Pub ι : Type} {w n : ℕ} [Fintype ι] [Fintype K] [DecidableEq K] [Fintype Ch]
-  [DecidableEq Ch] [Nonempty Ch] (e : Ch ↪ K) {V : Type} (dom : SkipPoints K w 2)
+  [DecidableEq Ch] [Inhabited Ch] (e : Ch ↪ K) {V : Type} (dom : SkipPoints K w 2)
   (R : MonoRelation K k 2) {pt : BatchPoint}
   (M : OperandMap dom Pub V n k) (pc : PadCellsLin ι w n k) (Lv : Level K ι V)
 

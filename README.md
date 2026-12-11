@@ -224,13 +224,16 @@ theorems:
   and weak online simulation extractability. At `v2` the theorems are in the random-oracle model,
   and at `v2q` in the quantum random-oracle model. The knowledge-soundness theorems are stated at the per-round
   errors the compiler exports for each statement.
-- **The ML-DSA-44 ring signatures, native and carrier,** at `v2` and `v2q`: unforgeability,
-  anonymity and completeness.
+- **The ML-DSA-44 and Falcon-512 ring signatures, native and carrier,** at `v2` and `v2q`:
+  insider and joint unforgeability, anonymity and completeness.
 
-The other V2 statements have no assembled theorem yet: the native proofs of possession, the
-Falcon-512 ring signatures and the ECDSA mDL presentation. For these, the soundness targets in
-this section are figures computed by the compiler. The mDL at `v2` seals over the fork of the
-link in the exponent, and that seal is not yet proved.
+The other V2 statements have no assembled theorem yet: the native proofs of possession and the
+ECDSA mDL presentation. For these, the soundness targets in this section are figures computed by
+the compiler. The native ML-DSA-44 and Falcon-512 proofs of possession are exported at `v2` and
+`v2q`, and Lean checks their programs and the GKR certificates of their circuits. The mDL at
+`v2` uses a link in the exponent between two of its domains. The V2 export does not yet cover
+this link, so the mDL has no V2 Lean configuration or certificate, and the seal over the link is
+not yet proved.
 
 ## Build and test
 

@@ -48,6 +48,9 @@ bool realize_convs(ConstraintSystemBuilder<S> &b, Domain<F> &d);
 // values (public_expr.h); whether any predicate held one.
 template <class S, class F>
 bool lift_public_exprs(ConstraintSystemBuilder<S> &b, Domain<F> &d);
+template <class S, class F>
+bool cut_degrees(ConstraintSystemBuilder<S> &b, Domain<F> &d,
+                 LoweringSummary &summary);
 
 // Library-internal access to pads, for lowerings: a lowering derives from
 // Lowering and calls these. Application code holds no pad: it cannot
@@ -217,6 +220,13 @@ class Lowering {
   template <class F>
   static const std::string &predicate_name(const Domain<F> &d, size_t k) {
     return d.preds_.at(k).name;
+  }
+  // Predicate K's pin (kAuto when it has none), and whether it is an
+  // assert_true.
+  template <class F>
+  static Placement predicate_pin(const Domain<F> &d, size_t k) {
+    const auto &p = d.preds_.at(k).pin;
+    return p ? *p : Placement::kAuto;
   }
   // Marks the challenge C of D's field as a core realization's: its degree
   // bound is the one its lowering declares, from the error of the
@@ -767,6 +777,33 @@ class PublicExprLowering final : public BasicLowering<S> {
         using F = typename decltype(tag)::type;
         auto *d = dynamic_cast<Domain<F> *>(dc);
         if (d != nullptr && lift_public_exprs<S>(b, *d)) ran_ = true;
+      });
+    }
+  }
+  LoweringSummary summary() const override { return summary_; }
+  bool ran() const { return ran_; }
+
+ private:
+  LoweringSummary summary_;
+  bool ran_ = false;
+};
+
+// The degree cuts (degree_cuts.h): in every predicate that has no batched
+// form, the subexpressions committed that give it and them one, after the
+// public expressions are lifted and before the range lowering. A system
+// without a cut records no summary.
+template <class S>
+class DegreeCutLowering final : public BasicLowering<S> {
+ public:
+  std::string name() const override { return "degree-cuts"; }
+  void rewrite(ConstraintSystemBuilder<S> &b) override {
+    b.set_summary(&summary_);
+    auto &sys = b.system();
+    for (DomainCore *dc : sys.cores_) {
+      S::dispatch(dc->field_id, [&](auto tag) {
+        using F = typename decltype(tag)::type;
+        auto *d = dynamic_cast<Domain<F> *>(dc);
+        if (d != nullptr && cut_degrees<S>(b, *d, summary_)) ran_ = true;
       });
     }
   }

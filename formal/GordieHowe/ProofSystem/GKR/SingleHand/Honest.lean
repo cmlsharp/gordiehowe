@@ -31,7 +31,7 @@ namespace GordieHowe.GKR.LayeredCircuit
 open IOP GKR.SingleHand GKR.Schedule IOP.CausalTranscript
 
 variable {F ι Z Pub Ch Out : Type} [Field F] [Fintype F] [DecidableEq F] [Fintype ι]
-  [Fintype Ch] [DecidableEq Ch] [Nonempty Ch] [Fintype Out] [DecidableEq Out] {d : ℕ}
+  [Fintype Ch] [DecidableEq Ch] [Inhabited Ch] [Fintype Out] [DecidableEq Out] {d : ℕ}
 
 variable (S : LayeredCircuit F d) (e : Ch ↪ F) (outIdx : Out ↪ Fin (2 ^ S.outDim))
   (I : SourceInput.InputForms F Z Pub d) (pad : Fin S.shPads → ι) (L : Level F ι Z)
@@ -56,7 +56,7 @@ structure ClaimCommitsSH (p : Pub) (z : Z → F) (v : Fin S.shFree → F) (x : �
   /-- The logical assignment gives the circuit input of `z`. -/
   input : I.input p (L.view x) = I.input p z
 
-omit [Fintype F] [Fintype Ch] [DecidableEq Ch] [Nonempty Ch] [DecidableEq Out] in
+omit [Fintype F] [Fintype Ch] [DecidableEq Ch] [Inhabited Ch] [DecidableEq Out] in
 /-- The first phase of the honest prover is the first layer's prover. -/
 theorem shProver_left (u : Fin (2 ^ S.tail.inputDim) → F) (v : Fin S.shFree → F)
     (ch : (spec F Ch Out S).Challenges) :
@@ -67,7 +67,7 @@ theorem shProver_left (u : Fin (2 ^ S.tail.inputDim) → F) (v : Fin S.shFree �
   rw [shProver]
   exact append_left _ _ ch
 
-omit [Fintype F] [Fintype Ch] [DecidableEq Ch] [Nonempty Ch] [DecidableEq Out] in
+omit [Fintype F] [Fintype Ch] [DecidableEq Ch] [Inhabited Ch] [DecidableEq Out] in
 /-- After the first layer, the honest prover runs the later layers. -/
 theorem shProver_right (u : Fin (2 ^ S.tail.inputDim) → F) (v : Fin S.shFree → F)
     (ch : (spec F Ch Out S).Challenges) :

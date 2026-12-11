@@ -138,120 +138,137 @@ abbrev mQG : ℕ := 18446744069414572032
 `signature.equation.q` is committed from the lower end `qlo = −6291457`. -/
 abbrev qloG : ℕ := 77315715073
 
+end GordieHowe.Falcon512.Ring
+
+namespace GordieHowe.Falcon512.Ring.FalconRingCNames
+
+open GordieHowe.Falcon512.Ring (mOneG)
+
+variable {program : RealizedProgram} (N : FalconRingCNames program)
+
 /-- **A magnitude equation** `(mag − s)(mag − (q − s)) = 0` of the value `s` at the magnitude
-`mag` (`q` the constant `3`). -/
+`mag`, `q` the constant `magnitudes.modulus`. -/
 def magLhs (mag s : ℕ) : RealizedProgram.Expr :=
   .mul (.add (.leaf mag) (.scale (.const mOneG) (.leaf s)))
     (.add (.leaf mag) (.scale (.const mOneG) (.add (.scale (.const mOneG) (.leaf s))
-      (.reindex [(0, 0, 512)] (.leaf 3)))))
+      (.reindex [(0, 0, 512)] (.leaf N.magnitudesModulus)))))
 
 /-- **The norm's left side** (`norm.sum`): `squares − Σ mag1² − Σ mag2²`. -/
 def normLhs : RealizedProgram.Expr :=
-  .add (.add (.leaf 19) (.scale (.const mOneG) (.apply (.sum 512) (.mul (.leaf 15) (.leaf 15)))))
-    (.scale (.const mOneG) (.apply (.sum 512) (.mul (.leaf 16) (.leaf 16))))
+  .add (.add (.leaf N.normSquares) (.scale (.const mOneG) (.apply (.sum 512)
+      (.mul (.leaf N.magnitudesMag1) (.leaf N.magnitudesMag1)))))
+    (.scale (.const mOneG) (.apply (.sum 512)
+      (.mul (.leaf N.magnitudesMag2) (.leaf N.magnitudesMag2))))
 
 /-- **The encoding budget's expression**: `50176 − Σ mag2 + Σ low2`. -/
 def budgetExpr : RealizedProgram.Expr :=
-  .add (.add (.scale (.const mOneG) (.apply (.sum 512) (.leaf 16))) (.apply (.sum 512) (.leaf 17)))
-    (.leaf 18)
+  .add (.add (.scale (.const mOneG) (.apply (.sum 512) (.leaf N.magnitudesMag2)))
+      (.apply (.sum 512) (.leaf N.encodingLow2)))
+    (.leaf N.encodingBudgetOffset)
 
-/-- **The program facts of a Falcon ring carrier outside the membership** (decided per program):
-the signature equation's at a random point (`FalconRandomPoint`) at the carriers' numbering
-(`sigIds`: the high half `signature.Q` `13`, `signature.r`'s challenge `1`, `signature.equation`
-predicate `1`), transform data (`invConsts`: `512⁻¹` and `ψ⁻¹` modulo `p`) and first vector
-`E = c − s1 − q · equation.q + q · 6291457` (`sigE_eq`); the numbering (`statement.ring` `5`,
-`statement.c` `6`, `key.spectrum` `7`, `s2` `10`, `signature.s1` `11`, the quotient
-`signature.equation.q` `12`, `magnitudes.mag1` `15`, `magnitudes.mag2` `16`, `encoding.low2` `17`,
-the budget offset `18`, `norm.squares` `19`; the constants `0` (`1`), the offset `q · 6291457`
-(`2`), `q` (`3`), the zero row (`4`)); the magnitudes (predicates `2`, `3`), the norm (`4`), the
-ranges (`10` … `15`) and `encoding.high2` (`17`), source predicates; the constants; the fields,
-sizes and kinds of the values read; the statement's checks. -/
-class FalconCarrierBase (program : RealizedProgram) [FalconRingPowers program] [FalconRingSelect program]
-    [FalconRingMember program] extends FalconRandomPoint program where
-  /-- The numbering of the membership's values. -/
-  ids : FalconRingMember.ring program = 5 ∧ FalconRingMember.chal program = 6 ∧
-    FalconRingMember.spec program = 7 ∧ FalconRingMember.s2 program = 10 ∧
-    FalconRingMember.mOne program = mOneG ∧ FalconRingMember.psi program = psiG ∧
-    FalconRingMember.zero program = 1
-  /-- The numbering of the signature equation's high half, challenge and predicate. -/
-  sigIds : q = 13 ∧ rChal = 1 ∧ sigPred = 1
+/-- **The predicates a carrier reads beside the membership and the signature equation**: the
+magnitudes, the norm, the ranges, the budget and `encoding.high2`. -/
+def carrierPreds : List ℕ :=
+  [(N.magnitudesS1 : ℕ), N.magnitudesS2, N.normSum, N.signatureEquationQRange,
+    N.magnitudesMag1Range, N.magnitudesMag2Range, N.encodingLow2Range, N.encodingBudget,
+    N.normBound, N.encodingHigh2]
+
+end GordieHowe.Falcon512.Ring.FalconRingCNames
+
+namespace GordieHowe.Falcon512.Ring
+
+open GordieHowe.Bits IOP Emulated.Params
+open scoped NNReal ENNReal
+
+/-- **The program facts of a Falcon ring carrier outside the membership** (decided per program, at
+the carrier's names `FalconRingCNames`): the signature equation's at a random point
+(`FalconRandomPoint`) with transform data (`ringConsts`: `−1 = p − 1`, `ψ = psiG`; `invConsts`:
+`512⁻¹` and `ψ⁻¹` modulo `p`) and first vector `E = c − s1 − q · equation.q + q · 6291457`
+(`sigE_eq`, the offset `signature.equation.offset`); the magnitudes `magnitudes.s1`,
+`magnitudes.s2`, the norm `norm.sum`, the ranges and `encoding.high2`, source predicates; the
+constants (`magnitudes.modulus` `q`, the zero row `magnitudes.zero`, the budget offset, the norm's
+zero); the fields, sizes and kinds of the values read; the statement's checks. -/
+class FalconCarrierBase (program : RealizedProgram) [RN : FalconRingCNames program]
+    [FalconRingPowers program] [FalconRingSelect program] [FalconRingMember program]
+    extends FalconRandomPoint program where
+  /-- The transform root and `−1`. -/
+  ringConsts : FalconRingMember.mOne program = mOneG ∧ FalconRingMember.psi program = psiG
   /-- `512⁻¹` and `ψ⁻¹` modulo `p`. -/
   invConsts : nInv = 18410715272404008961 ∧ psiInv = 4295002282146690441
-  /-- The first vector `c − s1 − q · equation.q + q · 6291457` (the constant `2`). -/
-  sigE_eq : sigE = .add (.add (.add (.leaf 6) (.scale (.const mOneG) (.leaf 11)))
-    (.scale (.const mQG) (.leaf 12))) (.reindex [(0, 0, 512)] (.leaf 2))
+  /-- The first vector `c − s1 − q · equation.q + q · 6291457`. -/
+  sigE_eq : sigE = .add (.add (.add (.leaf RN.statementC)
+      (.scale (.const mOneG) (.leaf RN.signatureS1)))
+    (.scale (.const mQG) (.leaf RN.signatureEquationQ)))
+    (.reindex [(0, 0, 512)] (.leaf RN.signatureEquationOffset))
   /-- `magnitudes.s1`. -/
-  magS1 : ∃ t, (program.predicate 2).body = .equal 0 (magLhs 15 11) (.leaf 4) t
+  magS1 : ∃ t, (program.predicate RN.magnitudesS1).body =
+    .equal RN.domainA (RN.magLhs RN.magnitudesMag1 RN.signatureS1) (.leaf RN.magnitudesZero) t
   /-- `magnitudes.s2`. -/
-  magS2 : ∃ t, (program.predicate 3).body = .equal 0 (magLhs 16 10) (.leaf 4) t
+  magS2 : ∃ t, (program.predicate RN.magnitudesS2).body =
+    .equal RN.domainA (RN.magLhs RN.magnitudesMag2 RN.s2) (.leaf RN.magnitudesZero) t
   /-- `norm.sum`. -/
-  normSum : ∃ t, (program.predicate 4).body = .equal 0 normLhs (.leaf 1) t
+  normSum : ∃ t, (program.predicate RN.normSum).body =
+    .equal RN.domainA RN.normLhs (.leaf RN.normSumZero) t
   /-- `signature.equation.q`. -/
-  rQuot : ∃ r, (program.predicate 10).body = .mem 0 [.leaf 12] (.range 8589934592) r
+  rQuot : ∃ r, (program.predicate RN.signatureEquationQRange).body =
+    .mem RN.domainA [.leaf RN.signatureEquationQ] (.range 8589934592) r
   /-- `magnitudes.mag1`. -/
-  rMag1 : ∃ r, (program.predicate 11).body = .mem 0 [.leaf 15] (.range 6145) r
+  rMag1 : ∃ r, (program.predicate RN.magnitudesMag1Range).body =
+    .mem RN.domainA [.leaf RN.magnitudesMag1] (.range 6145) r
   /-- `magnitudes.mag2`. -/
-  rMag2 : ∃ r, (program.predicate 12).body = .mem 0 [.leaf 16] (.range 2048) r
+  rMag2 : ∃ r, (program.predicate RN.magnitudesMag2Range).body =
+    .mem RN.domainA [.leaf RN.magnitudesMag2] (.range 2048) r
   /-- `encoding.low2`. -/
-  rLow2 : ∃ r, (program.predicate 13).body = .mem 0 [.leaf 17] (.range 128) r
+  rLow2 : ∃ r, (program.predicate RN.encodingLow2Range).body =
+    .mem RN.domainA [.leaf RN.encodingLow2] (.range 128) r
   /-- `encoding.budget`. -/
-  rBudget : ∃ r, (program.predicate 14).body = .mem 0 [budgetExpr] (.range 50177) r
+  rBudget : ∃ r, (program.predicate RN.encodingBudget).body =
+    .mem RN.domainA [RN.budgetExpr] (.range 50177) r
   /-- `norm.bound`. -/
-  rNorm : ∃ r, (program.predicate 15).body = .mem 0 [.leaf 19] (.range 34034727) r
+  rNorm : ∃ r, (program.predicate RN.normBound).body =
+    .mem RN.domainA [.leaf RN.normSquares] (.range 34034727) r
   /-- `encoding.high2`. -/
-  high2 : ∃ r, (program.predicate 17).body = .mod 0 128 (.leaf 16) (.leaf 17) r
+  high2 : ∃ r, (program.predicate RN.encodingHigh2).body =
+    .mod RN.domainA 128 (.leaf RN.magnitudesMag2) (.leaf RN.encodingLow2) r
   /-- The predicates read beside the signature equation are source predicates. -/
-  inSource : ∀ p ∈ [2, 3, 4, 10, 11, 12, 13, 14, 15, 17],
+  inSource : ∀ p ∈ RN.carrierPreds,
     p < program.predicates.length ∧ program.inSource (program.predicate p) = true
-  /-- The constants: `q`, the zero row, the budget offset. -/
-  consts : program.isConstant 3 = true ∧ (program.constEntries 3).getD 0 0 = 12289 ∧
-    program.isConstant 4 = true ∧ program.constEntries 4 = List.replicate 512 0 ∧
-    program.isConstant 18 = true ∧ (program.constEntries 18).getD 0 0 = 50176
+  /-- The constants: `q`, the zero row, the budget offset, the norm's zero. -/
+  consts : program.isConstant RN.magnitudesModulus = true ∧
+    (program.constEntries RN.magnitudesModulus).getD 0 0 = 12289 ∧
+    program.isConstant RN.magnitudesZero = true ∧
+    program.constEntries RN.magnitudesZero = List.replicate 512 0 ∧
+    program.isConstant RN.encodingBudgetOffset = true ∧
+    (program.constEntries RN.encodingBudgetOffset).getD 0 0 = 50176 ∧
+    program.isConstant RN.normSumZero = true ∧ (program.constEntries RN.normSumZero).getD 0 0 = 0
   /-- The signature equation's offset `q · 6291457`. -/
-  qloConst : program.isConstant 2 = true ∧ (program.constEntries 2).getD 0 0 = qloG
+  qloConst : program.isConstant RN.signatureEquationOffset = true ∧
+    (program.constEntries RN.signatureEquationOffset).getD 0 0 = qloG
   /-- The values read beside the signature equation's are of field `0`. -/
-  fields : ∀ v ∈ [2, 3, 4, 11, 12, 15, 16, 17, 18, 19], program.valueField v = 0
+  fields : ∀ v ∈ [(RN.signatureEquationOffset : ℕ), RN.magnitudesModulus, RN.magnitudesZero,
+    RN.signatureS1, RN.signatureEquationQ, RN.magnitudesMag1, RN.magnitudesMag2, RN.encodingLow2,
+    RN.encodingBudgetOffset, RN.normSquares, RN.normSumZero], program.valueField v = 0
   /-- The sizes of the values read. -/
-  sizes : (program.value 11).size = 512 ∧ (program.value 12).size = 512 ∧
-    (program.value 15).size = 512 ∧ (program.value 16).size = 512 ∧
-    (program.value 17).size = 512 ∧ (program.value 19).size = 1
+  sizes : (program.value RN.signatureS1).size = 512 ∧
+    (program.value RN.signatureEquationQ).size = 512 ∧
+    (program.value RN.magnitudesMag1).size = 512 ∧ (program.value RN.magnitudesMag2).size = 512 ∧
+    (program.value RN.encodingLow2).size = 512 ∧ (program.value RN.normSquares).size = 1
   /-- The sizes of the signature equation's other values: `Q`, `r^t`, `λ`, `r^512 + 1`. -/
-  sigSizes : (program.value 13).size = 511 ∧ (program.value 22).size = 512 ∧
-    (program.value 23).size = 512 ∧ (program.value 24).size = 1
+  sigSizes : (program.value RN.signatureQ).size = 511 ∧
+    (program.value RN.signatureEquationPublic0).size = 512 ∧
+    (program.value RN.signatureLambda).size = 512 ∧
+    (program.value RN.signatureEquationPublic1).size = 1
   /-- `signature.s1`, `magnitudes.mag2` and `encoding.low2` are committed. -/
-  privKinds : (program.value 11).kind = .priv ∧ (program.value 16).kind = .priv ∧
-    (program.value 17).kind = .priv
+  privKinds : (program.value RN.signatureS1).kind = .priv ∧
+    (program.value RN.magnitudesMag2).kind = .priv ∧ (program.value RN.encodingLow2).kind = .priv
   /-- `signature.equation.q` is bound to its digits. -/
-  quotBound : ∃ x, (program.value 12).kind = .bound x
-  /-- The statement's checks bound the keys (value `5`) below `q`. -/
+  quotBound : ∃ x, (program.value RN.signatureEquationQ).kind = .bound x
+  /-- The statement's checks bound the keys (`statement.ring`) below `q`. -/
   ringCheck : ∃ m ∈ program.statement.checks,
-    program.memberValue? m.member = some 5 ∧ m.entryBound? = some 12289
-  /-- The statement's checks bound the challenge (value `6`) below `q`. -/
+    program.memberValue? m.member = some RN.statementRing ∧ m.entryBound? = some 12289
+  /-- The statement's checks bound the challenge (`statement.c`) below `q`. -/
   chalCheck : ∃ m ∈ program.statement.checks,
-    program.memberValue? m.member = some 6 ∧ m.entryBound? = some 12289
-
-section Ids
-
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconCarrierBase program]
-
-/-- **The carriers' challenges**: `member.ring.gamma` (`0`) and `signature.r` (`1`). -/
-theorem isSourceChal_iff_carrier : ∀ j, program.IsSourceChal j ↔ j = 0 ∨ j = 1 := by
-  intro j
-  rw [FalconRandomPoint.isSourceChal_iff, (FalconCarrierBase.sigIds (program := program)).2.1]
-
-/-- **`signature.Q`** (value `13`) is committed. -/
-theorem qPriv_carrier : (program.value 13).kind = .priv := by
-  rw [← (FalconCarrierBase.sigIds (program := program)).1]
-  exact FalconRandomPoint.qPriv
-
-/-- **The challenge `r`** is the carriers' challenge `1`. -/
-theorem rOf_eqC {I : RealizedProgram.Interp} (e : program.Env I) :
-    rOf e = RealizedProgram.castElt (e.chal 1 0) := by
-  unfold rOf
-  rw [(FalconCarrierBase.sigIds (program := program)).2.1]
-
-end Ids
+    program.memberValue? m.member = some RN.statementC ∧ m.entryBound? = some 12289
 
 /-! ## Soundness -/
 
@@ -259,26 +276,29 @@ section Sound
 
 open Native (CoreWit)
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconCarrierBase program] {I : RealizedProgram.Interp} [EField (I 0)]
+variable {program : RealizedProgram} [RN : FalconRingCNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconCarrierBase program]
+  {I : RealizedProgram.Interp} [EField (I 0)]
 
 /-- **A carrier's field facts at its constant `−1`** (`p − 1`). -/
 theorem ringField_carrier : RingField (I 0) (FalconRingMember.mOne program) := by
-  rw [(FalconCarrierBase.ids (program := program)).2.2.2.2.1]
+  rw [(FalconCarrierBase.ringConsts (program := program)).1]
   infer_instance
 
 attribute [local instance] ringField_carrier
 
 /-- **A carrier predicate holds** where the source program holds. -/
 theorem holdsAt_carrier {e : program.Env I} (hs : program.SourceSatAt e) {p : ℕ}
-    (hp : p ∈ [2, 3, 4, 10, 11, 12, 13, 14, 15, 17]) :
+    (hp : p ∈ RN.carrierPreds) :
     program.HoldsAt e (program.predicate p).body :=
   hs.preds _ (RealizedProgram.predicate_mem (FalconCarrierBase.inSource p hp).1)
     (FalconCarrierBase.inSource p hp).2
 
-/-- **A range membership of one record** of domain `0` gives a natural below the bound. -/
-theorem natBelow_mem0 {e : program.Env I} {r : RealizedProgram.Expr} {n : ℕ} {real : RealizedProgram.InRealization}
-    (h : program.HoldsAt e (.mem 0 [r] (.range n) real)) {i : ℕ} (hi : i < program.exprLen r) :
+/-- **A range membership of one record** of domain `A` gives a natural below the bound. -/
+theorem natBelow_mem0 {e : program.Env I} {r : RealizedProgram.Expr} {n : ℕ}
+    {real : RealizedProgram.InRealization}
+    (h : program.HoldsAt e (.mem RN.domainA [r] (.range n) real)) {i : ℕ}
+    (hi : i < program.exprLen r) :
     ∃ k < n, program.evalE (program.reader e) 0 r i = (k : (I 0).K) := by
   have := h i hi
   obtain ⟨k, hk, hkv⟩ := this r (List.mem_singleton_self r)
@@ -287,7 +307,7 @@ theorem natBelow_mem0 {e : program.Env I} {r : RealizedProgram.Expr} {n : ℕ} {
   rw [FalconRingMember.domainField0 (program := program)] at hkv
   exact hkv
 
-/-- **A value of domain `0`** read in field `0`. -/
+/-- **A value of domain `A`** read in field `0`. -/
 abbrev rdC (e : program.Env I) (v i : ℕ) : (I 0).K :=
   program.evalE (program.reader e) 0 (.leaf v) i
 
@@ -299,26 +319,30 @@ theorem rdC_const {e : program.Env I} {v c i : ℕ} (hc : program.isConstant v =
   rw [RealizedProgram.evalE_leaf_of_isConstant e hc, RealizedProgram.constRead_of_valueField hf, he,
     EField.decode_lt _ hcp]
 
-theorem rdC_q (e : program.Env I) : rdC e 3 0 = (12289 : ℕ) := by
+/-- **`magnitudes.modulus`** reads `q`. -/
+theorem rdC_q (e : program.Env I) : rdC e RN.magnitudesModulus 0 = (12289 : ℕ) := by
   obtain ⟨c3, e3, -⟩ := FalconCarrierBase.consts (program := program)
-  exact rdC_const c3 ((FalconCarrierBase.fields (program := program)) 3 (by simp)) e3
+  exact rdC_const c3 ((FalconCarrierBase.fields (program := program)) _ (by simp)) e3
     (by norm_num [pGold])
 
-theorem rdC_off (e : program.Env I) : rdC e 18 0 = (50176 : ℕ) := by
-  obtain ⟨-, -, -, -, c18, e18⟩ := FalconCarrierBase.consts (program := program)
-  exact rdC_const c18 ((FalconCarrierBase.fields (program := program)) 18 (by simp)) e18
+/-- **The budget offset** reads `50176`. -/
+theorem rdC_off (e : program.Env I) : rdC e RN.encodingBudgetOffset 0 = (50176 : ℕ) := by
+  obtain ⟨-, -, -, -, c18, e18, -⟩ := FalconCarrierBase.consts (program := program)
+  exact rdC_const c18 ((FalconCarrierBase.fields (program := program)) _ (by simp)) e18
     (by norm_num [pGold])
 
-theorem rdC_zeros (e : program.Env I) {i : ℕ} (hi : i < 512) : rdC e 4 i = 0 := by
+/-- **The zero row** (`magnitudes.zero`) reads `0`. -/
+theorem rdC_zeros (e : program.Env I) {i : ℕ} (hi : i < 512) : rdC e RN.magnitudesZero i = 0 := by
   obtain ⟨-, -, c4, e4, -⟩ := FalconCarrierBase.consts (program := program)
-  rw [rdC_const c4 ((FalconCarrierBase.fields (program := program)) 4 (by simp)) (c := 0)
+  rw [rdC_const c4 ((FalconCarrierBase.fields (program := program)) _ (by simp)) (c := 0)
     (by rw [e4, List.getD_eq_getElem?_getD, List.getElem?_replicate, if_pos hi]; rfl)
     (by norm_num [pGold]), Nat.cast_zero]
 
 /-- **The signature equation's offset** reads `q · 6291457`. -/
-theorem rdC_qlo (e : program.Env I) : rdC e 2 0 = ((77315715073 : ℕ) : (I 0).K) := by
+theorem rdC_qlo (e : program.Env I) :
+    rdC e RN.signatureEquationOffset 0 = ((77315715073 : ℕ) : (I 0).K) := by
   obtain ⟨c2, e2⟩ := FalconCarrierBase.qloConst (program := program)
-  exact rdC_const c2 ((FalconCarrierBase.fields (program := program)) 2 (by simp)) e2
+  exact rdC_const c2 ((FalconCarrierBase.fields (program := program)) _ (by simp)) e2
     (by norm_num [pGold])
 
 theorem decode_mOneG : (I 0).decode mOneG = -1 := RingField.decode_negOne
@@ -334,10 +358,11 @@ theorem decode_mQG : (I 0).decode mQG = -((12289 : ℕ) : (I 0).K) := by
 
 /-- **A magnitude equation's left side** at coordinate `i < 512`: `(mag − s)(mag − (q − s))`. -/
 theorem evalE_magLhs (e : program.Env I) (mag v : ℕ) {i : ℕ} (hi : i < 512) :
-    program.evalE (program.reader e) 0 (magLhs mag v) i =
+    program.evalE (program.reader e) 0 (RN.magLhs mag v) i =
       (rdC e mag i - rdC e v i) * (rdC e mag i - ((12289 : ℕ) - rdC e v i)) := by
   have hq := rdC_q (program := program) e
-  rw [magLhs, RealizedProgram.evalE_mul, RealizedProgram.evalE_add, RealizedProgram.evalE_add, RealizedProgram.evalE_scale_const,
+  rw [FalconRingCNames.magLhs, RealizedProgram.evalE_mul, RealizedProgram.evalE_add,
+    RealizedProgram.evalE_add, RealizedProgram.evalE_scale_const,
     RealizedProgram.evalE_scale_const, RealizedProgram.evalE_add, RealizedProgram.evalE_scale_const,
     RealizedProgram.evalE_reindex, RealizedProgram.IndexMap.entry_step_zero hi, decode_mOneG]
   unfold rdC at hq ⊢
@@ -347,58 +372,62 @@ theorem evalE_magLhs (e : program.Env I) (mag v : ℕ) {i : ℕ} (hi : i < 512) 
 /-- **The magnitude equations** (`magnitudes.s1`, `magnitudes.s2`): at every coordinate,
 `(mag − s)(mag − (q − s)) = 0`. -/
 theorem mag_eq {e : program.Env I} (hs : program.SourceSatAt e) {p mag v : ℕ}
-    (hp : p ∈ [2, 3, 4, 10, 11, 12, 13, 14, 15, 17])
-    (hb : ∃ t, (program.predicate p).body = .equal 0 (magLhs mag v) (.leaf 4) t)
+    (hp : p ∈ RN.carrierPreds)
+    (hb : ∃ t, (program.predicate p).body =
+      .equal RN.domainA (RN.magLhs mag v) (.leaf RN.magnitudesZero) t)
     (hsz : (program.value mag).size = 512) {i : ℕ} (hi : i < 512) :
     (rdC e mag i - rdC e v i) * (rdC e mag i - ((12289 : ℕ) - rdC e v i)) = 0 := by
   obtain ⟨t, hbd⟩ := hb
   have h := holdsAt_carrier hs hp
   rw [hbd] at h
   have hx := holdsAt_equal0 h i (by
-    rw [magLhs, RealizedProgram.exprLen_mul, RealizedProgram.exprLen_add, RealizedProgram.exprLen_leaf, hsz]
+    rw [FalconRingCNames.magLhs, RealizedProgram.exprLen_mul, RealizedProgram.exprLen_add,
+      RealizedProgram.exprLen_leaf, hsz]
     exact hi)
   rw [evalE_magLhs e mag v hi] at hx
-  change _ = rdC e 4 i at hx
+  change _ = rdC e RN.magnitudesZero i at hx
   rw [rdC_zeros e hi] at hx
   exact hx
 
-/-- The zero constant `1` reads `0`. -/
-theorem rdC_zero1 (e : program.Env I) :
-    program.evalE (program.reader e) 0 (.leaf 1) 0 = 0 := by
-  have h1 := evalE_zero (program := program) e
-  rw [(FalconCarrierBase.ids (program := program)).2.2.2.2.2.2] at h1
-  exact h1
+/-- The norm's zero reads `0`. -/
+theorem rdC_normZero (e : program.Env I) :
+    program.evalE (program.reader e) 0 (.leaf RN.normSumZero) 0 = 0 := by
+  obtain ⟨-, -, -, -, -, -, c1, e1⟩ := FalconCarrierBase.consts (program := program)
+  change rdC e RN.normSumZero 0 = 0
+  rw [rdC_const c1 ((FalconCarrierBase.fields (program := program)) _ (by simp)) e1
+    (by norm_num [pGold]), Nat.cast_zero]
 
 /-- **The norm's left side**: `squares − Σ mag1² − Σ mag2²`. -/
 theorem evalE_normLhs (e : program.Env I) :
-    program.evalE (program.reader e) 0 normLhs 0 = rdC e 19 0 - ∑ i : Fin 512, rdC e 15 i * rdC e 15 i -
-      ∑ i : Fin 512, rdC e 16 i * rdC e 16 i := by
-  rw [normLhs, RealizedProgram.evalE_add, RealizedProgram.evalE_add, RealizedProgram.evalE_scale_const,
-    RealizedProgram.evalE_scale_const, RealizedProgram.evalE_apply_sum, RealizedProgram.evalE_apply_sum, decode_mOneG]
+    program.evalE (program.reader e) 0 RN.normLhs 0 = rdC e RN.normSquares 0 -
+      ∑ i : Fin 512, rdC e RN.magnitudesMag1 i * rdC e RN.magnitudesMag1 i -
+      ∑ i : Fin 512, rdC e RN.magnitudesMag2 i * rdC e RN.magnitudesMag2 i := by
+  rw [FalconRingCNames.normLhs, RealizedProgram.evalE_add, RealizedProgram.evalE_add,
+    RealizedProgram.evalE_scale_const, RealizedProgram.evalE_scale_const,
+    RealizedProgram.evalE_apply_sum, RealizedProgram.evalE_apply_sum, decode_mOneG]
   simp only [Nat.zero_mul, Nat.zero_add, RealizedProgram.evalE_mul]
   unfold rdC
   ring
 
-theorem exprLen_normLhs : program.exprLen normLhs = 1 := by
-  rw [normLhs, RealizedProgram.exprLen_add, RealizedProgram.exprLen_add, RealizedProgram.exprLen_leaf,
-    (FalconCarrierBase.sizes (program := program)).2.2.2.2.2]
+theorem exprLen_normLhs : program.exprLen RN.normLhs = 1 := by
+  rw [FalconRingCNames.normLhs, RealizedProgram.exprLen_add, RealizedProgram.exprLen_add,
+    RealizedProgram.exprLen_leaf, (FalconCarrierBase.sizes (program := program)).2.2.2.2.2]
 
 /-- **The norm's equation** (`norm.sum`): `squares − Σ mag1² − Σ mag2² = 0`. -/
 theorem norm_eq {e : program.Env I} (hs : program.SourceSatAt e) :
-    rdC e 19 0 - ∑ i : Fin 512, rdC e 15 i * rdC e 15 i -
-      ∑ i : Fin 512, rdC e 16 i * rdC e 16 i = 0 := by
+    rdC e RN.normSquares 0 - ∑ i : Fin 512, rdC e RN.magnitudesMag1 i * rdC e RN.magnitudesMag1 i -
+      ∑ i : Fin 512, rdC e RN.magnitudesMag2 i * rdC e RN.magnitudesMag2 i = 0 := by
   obtain ⟨t, hbd⟩ := FalconCarrierBase.normSum (program := program)
-  have h := holdsAt_carrier hs (p := 4) (by simp)
+  have h := holdsAt_carrier hs (p := RN.normSum) (by simp [FalconRingCNames.carrierPreds])
   rw [hbd] at h
   have hx := holdsAt_equal0 h 0 (by rw [exprLen_normLhs]; norm_num)
-  rw [rdC_zero1, evalE_normLhs] at hx
+  rw [rdC_normZero, evalE_normLhs] at hx
   exact hx
 
 /-- **The statement's keys and challenge are below `q`** where the statement passes the checks. -/
 theorem stmt_lt {x : program.Valuation I} (hok : program.StatementOk I x) :
     (∀ i < 32768, (I 0).toNat (ringEntry x i) < 12289) ∧
       ∀ i < 512, (I 0).toNat (chalEntry x i) < 12289 := by
-  obtain ⟨h5, hc6, -, -, -, -, -⟩ := FalconCarrierBase.ids (program := program)
   obtain ⟨m, hm, hv, hq⟩ := FalconCarrierBase.ringCheck (program := program)
   obtain ⟨m', hm', hv', hq'⟩ := FalconCarrierBase.chalCheck (program := program)
   have H := hok m hm
@@ -406,24 +435,18 @@ theorem stmt_lt {x : program.Valuation I} (hok : program.StatementOk I x) :
   unfold RealizedProgram.MemberHolds at H H'
   rw [hv, hq] at H
   rw [hv', hq'] at H'
-  have hf5 : program.valueField 5 = 0 := by
-    have := (FalconRingMember.fields (program := program)) (FalconRingMember.ring program) (by simp)
-    rwa [h5] at this
-  have hf6 : program.valueField 6 = 0 := by
-    have := (FalconRingMember.fields (program := program)) (FalconRingMember.chal program) (by simp)
-    rwa [hc6] at this
-  have hs5 : (program.value 5).size = 32768 := by
-    have := (FalconRingMember.sizes (program := program)).2.2.1
-    rwa [h5] at this
-  have hs6 : (program.value 6).size = 512 := by
-    have := (FalconRingMember.sizes (program := program)).2.2.2.1
-    rwa [hc6] at this
+  have hf5 : program.valueField RN.statementRing = 0 :=
+    (FalconRingMember.fields (program := program)) _ (by simp)
+  have hf6 : program.valueField RN.statementC = 0 :=
+    (FalconRingMember.fields (program := program)) _ (by simp)
+  have hs5 := (FalconRingMember.sizes (program := program)).2.2.1
+  have hs6 := (FalconRingMember.sizes (program := program)).2.2.2.1
   refine ⟨fun i hi => ?_, fun i hi => ?_⟩
   · unfold ringEntry
-    rw [h5, RealizedProgram.toNat_castElt hf5]
+    rw [RealizedProgram.toNat_castElt hf5]
     exact H i (by rw [hs5]; exact hi)
   · unfold chalEntry
-    rw [hc6, RealizedProgram.toNat_castElt hf6]
+    rw [RealizedProgram.toNat_castElt hf6]
     exact H' i (by rw [hs6]; exact hi)
 
 /-- **The coefficients of a ring key with entries below `q`** are the entries read as naturals. -/
@@ -434,10 +457,10 @@ theorem keyCoeffs_ringKey_of_lt {x : program.Valuation I} {r : ℕ}
   simp only [ringKey, EmulatedAlgebraCircuit.keyCoeffs, Falcon512.coeff_ofCoeff, ZMod.val_natCast]
   exact Nat.mod_eq_of_lt (h j)
 
-/-- **A leaf of domain `0` below a bound**, from its range. -/
+/-- **A leaf of domain `A` below a bound**, from its range. -/
 theorem leaf_natBelow {e : program.Env I} (hs : program.SourceSatAt e) {p v n : ℕ}
-    (hp : p ∈ [2, 3, 4, 10, 11, 12, 13, 14, 15, 17])
-    (hb : ∃ r, (program.predicate p).body = .mem 0 [.leaf v] (.range n) r)
+    (hp : p ∈ RN.carrierPreds)
+    (hb : ∃ r, (program.predicate p).body = .mem RN.domainA [.leaf v] (.range n) r)
     {sz : ℕ} (hsz : (program.value v).size = sz) (i : Fin sz) :
     ∃ k < n, rdC e v i = (k : (I 0).K) := by
   obtain ⟨r, hbd⟩ := hb
@@ -463,8 +486,9 @@ end Sound
 
 section Signature
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconCarrierBase program] {I : RealizedProgram.Interp} [EField (I 0)]
+variable {program : RealizedProgram} [RN : FalconRingCNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconCarrierBase program]
+  {I : RealizedProgram.Interp} [EField (I 0)]
 
 open Polynomial RealizedProgram.Ops
 
@@ -481,7 +505,7 @@ theorem decode_psiInvG : (I 0).decode 4295002282146690441 = (psiG : (I 0).K)⁻�
 
 /-- **The carriers' transform root** decodes to `psiG`. -/
 theorem decode_psiC : (I 0).decode (FalconRingMember.psi program) = (psiG : (I 0).K) := by
-  rw [(FalconCarrierBase.ids (program := program)).2.2.2.2.2.1, EField.decode_lt _ (by norm_num [pGold])]
+  rw [(FalconCarrierBase.ringConsts (program := program)).2, EField.decode_lt _ (by norm_num [pGold])]
 
 /-- **The signature equation's field facts** in a carrier's field (`FalconRandomPointField`):
 `−1 = p − 1`, `512⁻¹`, `ψ⁻¹` modulo `p` at the primitive `1024`-th root `ψ = psiG`. -/
@@ -496,20 +520,16 @@ instance instRandomPointFieldCarrier : FalconRandomPointField program (I 0) wher
 
 /-- **The signature equation's left coefficients** `E = c − s1 − q · equation.q + q · 6291457`. -/
 def eqLeft (e : program.Env I) (t : ℕ) : (I 0).K :=
-  chalEntry e.stmt t - rdC e 11 t - ((12289 : ℕ) : (I 0).K) * rdC e 12 t +
-    ((77315715073 : ℕ) : (I 0).K)
+  chalEntry e.stmt t - rdC e RN.signatureS1 t -
+    ((12289 : ℕ) : (I 0).K) * rdC e RN.signatureEquationQ t + ((77315715073 : ℕ) : (I 0).K)
 
 omit [EField (I 0)] in
-/-- **The statement's challenge** (`statement.c`, `6`). -/
+/-- **The statement's challenge** (`statement.c`). -/
 theorem evalE_chalC (e : program.Env I) (t : ℕ) :
-    program.evalE (program.reader e) 0 (.leaf 6) t = chalEntry e.stmt t := by
-  obtain ⟨-, hc6, -⟩ := FalconCarrierBase.ids (program := program)
-  have hk6 : (program.value 6).kind = .pub (.opaque "statement.c" []) := by
-    have := FalconRingMember.chalKind (program := program)
-    rwa [hc6] at this
-  rw [RealizedProgram.evalE_leaf, RealizedProgram.reader_of_opaque_nil e hk6]
-  unfold chalEntry
-  rw [hc6]
+    program.evalE (program.reader e) 0 (.leaf RN.statementC) t = chalEntry e.stmt t := by
+  rw [RealizedProgram.evalE_leaf, RealizedProgram.reader_of_opaque_nil e
+    (FalconRingMember.chalKind (program := program))]
+  rfl
 
 /-- **A carrier's first vector** is `E = c − s1 − q · equation.q + q · 6291457` below `512`. -/
 theorem eOf_eqLeft (e : program.Env I) {t : ℕ} (ht : t < 512) : eOf e t = eqLeft e t := by
@@ -561,8 +581,9 @@ section Relation
 open Native (CoreWit)
 open RealizedProgram.Ops
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconCarrierBase program] {I : RealizedProgram.Interp} [EField (I 0)]
+variable {program : RealizedProgram} [RN : FalconRingCNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconCarrierBase program]
+  {I : RealizedProgram.Interp} [EField (I 0)]
 
 attribute [local instance] ringField_carrier
 
@@ -573,13 +594,13 @@ coefficients are `E = h · s2` in the field (`eOf_eq_negacyclic`). Their constan
 read, whose sides differ by less than `p` (the keys below `q`, `s1`, `s2` at most `q`, the
 quotient below `2^33`): so they are equal, and `c ≡ s1 + h · s2 (mod q)`. -/
 theorem congruent_carrier {e : program.Env I} (hok : program.StatementOk I e.stmt)
-    (hs : program.SourceSatAt e) (hev : ¬ ringEvent 0 e)
+    (hs : program.SourceSatAt e) (hev : ¬ ringEvent RN.memberRingGamma e)
     (hev1 : ¬ (sigEvent e).BadAt (rOf e)) {s1N s2N : Fin 512 → ℕ}
-    (hs1 : ∀ i : Fin 512, rdC e 11 i = (s1N i : (I 0).K) ∧ s1N i ≤ 12289)
+    (hs1 : ∀ i : Fin 512, rdC e RN.signatureS1 i = (s1N i : (I 0).K) ∧ s1N i ≤ 12289)
     (hs2 : ∀ i : Fin 512, s2Of e i = (s2N i : (I 0).K) ∧ s2N i ≤ 12289) :
     Emulated.Rows.Congruent q
       (EmulatedAlgebraCircuit.keyCoeffs (ringKey e.stmt (idxOf e)).h) (chalNat e.stmt) s1N s2N := by
-  obtain ⟨-, -, -, -, -, hpsi, -⟩ := FalconCarrierBase.ids (program := program)
+  obtain ⟨-, hpsi⟩ := FalconCarrierBase.ringConsts (program := program)
   obtain ⟨hring, hchal⟩ := stmt_lt (program := program) hok
   obtain ⟨-, hz12, -⟩ := FalconCarrierBase.sizes (program := program)
   have hh : ∀ j : Fin 512, (I 0).toNat (ringEntry e.stmt (idxOf e * 512 + j)) < 12289 :=
@@ -602,8 +623,8 @@ theorem congruent_carrier {e : program.Env I} (hok : program.StatementOk I e.stm
         (fun j : Fin 512 => (z j : ZMod 12289)) (fun j => (s2N j : ZMod 12289)) i from fun i => H i
   intro i
   -- the quotient read as a natural below `2^33`
-  obtain ⟨k, hk, hkv⟩ := leaf_natBelow (e := e) hs (p := 10) (by simp)
-    FalconCarrierBase.rQuot hz12 i
+  obtain ⟨k, hk, hkv⟩ := leaf_natBelow (e := e) hs (p := RN.signatureEquationQRange)
+    (by simp [FalconRingCNames.carrierPreds]) FalconCarrierBase.rQuot hz12 i
   -- the signature equation's coefficient `i` in the field
   have hE := (eOf_eqLeft e i.isLt).symm.trans (eOf_eq_negacyclic hs hev1 i.isLt)
   rw [decode_psiC, negacyclic, ofFin_of_lt _ i.isLt] at hE
@@ -662,38 +683,39 @@ theorem congruent_carrier {e : program.Env I} (hok : program.StatementOk I e.stm
 (`congruent_carrier`) with the magnitudes, the norm and the encoding budget, by Falcon emulated's
 `algebraSpec_of_congruent`, gives the relation. -/
 theorem mem_rel_of_source_carrier {e : program.Env I} (hok : program.StatementOk I e.stmt)
-    (hs : program.SourceSatAt e) (hev : ¬ ringEvent 0 e)
+    (hs : program.SourceSatAt e) (hev : ¬ ringEvent RN.memberRingGamma e)
     (hev1 : ¬ (sigEvent e).BadAt (rOf e)) :
     (e.stmt, proj e.stmt e.asg) ∈ rel := by
   classical
-  obtain ⟨-, -, -, h10, -, -, -⟩ := FalconCarrierBase.ids (program := program)
   obtain ⟨hz11, -, hz15, hz16, hz17, hz19⟩ := FalconCarrierBase.sizes (program := program)
   obtain ⟨-, hk16, hk17⟩ := FalconCarrierBase.privKinds (program := program)
-  have hf : ∀ v ∈ [2, 3, 4, 11, 12, 15, 16, 17, 18, 19], program.valueField v = 0 :=
-    FalconCarrierBase.fields (program := program)
+  have hf := FalconCarrierBase.fields (program := program)
   -- the ranges
-  choose mag1N hmag1N hmag1C using leaf_natBelow (e := e) hs (p := 11) (by simp)
-    FalconCarrierBase.rMag1 hz15
-  choose mag2N hmag2N hmag2C using leaf_natBelow (e := e) hs (p := 12) (by simp)
-    FalconCarrierBase.rMag2 hz16
-  choose low2N hlow2N hlow2C using leaf_natBelow (e := e) hs (p := 13) (by simp)
-    FalconCarrierBase.rLow2 hz17
-  obtain ⟨sq, hsqN, hsqC⟩ := leaf_natBelow (e := e) hs (p := 15) (by simp)
-    FalconCarrierBase.rNorm hz19 ⟨0, by norm_num⟩
+  choose mag1N hmag1N hmag1C using leaf_natBelow (e := e) hs (p := RN.magnitudesMag1Range)
+    (by simp [FalconRingCNames.carrierPreds]) FalconCarrierBase.rMag1 hz15
+  choose mag2N hmag2N hmag2C using leaf_natBelow (e := e) hs (p := RN.magnitudesMag2Range)
+    (by simp [FalconRingCNames.carrierPreds]) FalconCarrierBase.rMag2 hz16
+  choose low2N hlow2N hlow2C using leaf_natBelow (e := e) hs (p := RN.encodingLow2Range)
+    (by simp [FalconRingCNames.carrierPreds]) FalconCarrierBase.rLow2 hz17
+  obtain ⟨sq, hsqN, hsqC⟩ := leaf_natBelow (e := e) hs (p := RN.normBound)
+    (by simp [FalconRingCNames.carrierPreds]) FalconCarrierBase.rNorm hz19 ⟨0, by norm_num⟩
   -- the magnitudes
-  have hm1 : ∀ i : Fin 512, (rdC e 15 i - rdC e 11 i) * (rdC e 15 i - ((12289 : ℕ) - rdC e 11 i)) = 0 :=
-    fun i => mag_eq hs (p := 2) (by simp) FalconCarrierBase.magS1 hz15 i.isLt
-  have hm2 : ∀ i : Fin 512, (rdC e 16 i - rdC e 10 i) * (rdC e 16 i - ((12289 : ℕ) - rdC e 10 i)) = 0 :=
-    fun i => mag_eq hs (p := 3) (by simp) FalconCarrierBase.magS2 hz16 i.isLt
-  have hs1R : ∀ i : Fin 512, Range.IsNatBelow (12289 + 1) (rdC e 11 i) := fun i =>
+  have hm1 : ∀ i : Fin 512, (rdC e RN.magnitudesMag1 i - rdC e RN.signatureS1 i) *
+      (rdC e RN.magnitudesMag1 i - ((12289 : ℕ) - rdC e RN.signatureS1 i)) = 0 :=
+    fun i => mag_eq hs (p := RN.magnitudesS1) (by simp [FalconRingCNames.carrierPreds])
+      FalconCarrierBase.magS1 hz15 i.isLt
+  have hm2 : ∀ i : Fin 512, (rdC e RN.magnitudesMag2 i - rdC e RN.s2 i) *
+      (rdC e RN.magnitudesMag2 i - ((12289 : ℕ) - rdC e RN.s2 i)) = 0 :=
+    fun i => mag_eq hs (p := RN.magnitudesS2) (by simp [FalconRingCNames.carrierPreds])
+      FalconCarrierBase.magS2 hz16 i.isLt
+  have hs1R : ∀ i : Fin 512, Range.IsNatBelow (12289 + 1) (rdC e RN.signatureS1 i) := fun i =>
     EmulatedNorm.isNatBelow_of_centering ⟨mag1N i, by have := hmag1N i; omega, (hmag1C i).symm⟩ (hm1 i)
-  have hs2R : ∀ i : Fin 512, Range.IsNatBelow (12289 + 1) (rdC e 10 i) := fun i =>
+  have hs2R : ∀ i : Fin 512, Range.IsNatBelow (12289 + 1) (rdC e RN.s2 i) := fun i =>
     EmulatedNorm.isNatBelow_of_centering ⟨mag2N i, by have := hmag2N i; omega, (hmag2C i).symm⟩ (hm2 i)
   choose s1N hs1N hs1C using hs1R
   choose s2N hs2N hs2C using hs2R
   have hs2Of : ∀ i : Fin 512, s2Of e i = (s2N i : (I 0).K) := fun i => by
     unfold s2Of
-    rw [h10]
     exact (hs2C i).symm
   -- the signature congruence
   have hcong := congruent_carrier hok hs hev hev1 (s1N := s1N) (s2N := s2N)
@@ -704,29 +726,30 @@ theorem mem_rel_of_source_carrier {e : program.Env I} (hok : program.StatementOk
   have hlow : ∀ i : Fin 512, low2N i = mag2N i % 128 := by
     intro i
     obtain ⟨r, hbd⟩ := FalconCarrierBase.high2 (program := program)
-    have h := holdsAt_carrier hs (p := 17) (by simp)
+    have h := holdsAt_carrier hs (p := RN.encodingHigh2) (by simp [FalconRingCNames.carrierPreds])
     rw [hbd] at h
     have hd := h i (by rw [RealizedProgram.exprLen_leaf, hz16]; exact i.isLt)
     rw [RealizedProgram.evalIntWith_leaf, RealizedProgram.evalIntWith_leaf,
-      intOf_priv hk16 (hf 16 (by simp)) (hmag2C i) (by have := hmag2N i; norm_num [pGold]; omega),
-      intOf_priv hk17 (hf 17 (by simp)) (hlow2C i) (by have := hlow2N i; norm_num [pGold]; omega)] at hd
+      intOf_priv hk16 (hf _ (by simp)) (hmag2C i) (by have := hmag2N i; norm_num [pGold]; omega),
+      intOf_priv hk17 (hf _ (by simp)) (hlow2C i) (by have := hlow2N i; norm_num [pGold]; omega)] at hd
     obtain ⟨m, hm⟩ := hd
     have := hlow2N i
     omega
   have hbudget : ∑ i : Fin 512, mag2N i / 128 ≤ 392 := by
     obtain ⟨r, hbd⟩ := FalconCarrierBase.rBudget (program := program)
-    have h := holdsAt_carrier hs (p := 14) (by simp)
+    have h := holdsAt_carrier hs (p := RN.encodingBudget) (by simp [FalconRingCNames.carrierPreds])
     rw [hbd] at h
     obtain ⟨b, hb, hbv⟩ := natBelow_mem0 h (i := 0) (by
-      rw [budgetExpr, RealizedProgram.exprLen_add, RealizedProgram.exprLen_add, RealizedProgram.exprLen_scale,
+      rw [FalconRingCNames.budgetExpr, RealizedProgram.exprLen_add, RealizedProgram.exprLen_add, RealizedProgram.exprLen_scale,
         RealizedProgram.exprLen_apply]
       simp [RealizedProgram.NamedOp.rows, RealizedProgram.NamedOp.cols, RealizedProgram.exprLen_leaf, hz16])
-    rw [budgetExpr, RealizedProgram.evalE_add, RealizedProgram.evalE_add, RealizedProgram.evalE_scale_const,
+    rw [FalconRingCNames.budgetExpr, RealizedProgram.evalE_add, RealizedProgram.evalE_add, RealizedProgram.evalE_scale_const,
       RealizedProgram.evalE_apply_sum, RealizedProgram.evalE_apply_sum, decode_mOneG] at hbv
-    change _ + rdC e 18 0 = _ at hbv
+    change _ + rdC e RN.encodingBudgetOffset 0 = _ at hbv
     rw [rdC_off] at hbv
     simp only [Nat.zero_mul, Nat.zero_add] at hbv
-    change -1 * ∑ t : Fin 512, rdC e 16 t + ∑ t : Fin 512, rdC e 17 t + _ = _ at hbv
+    change -1 * ∑ t : Fin 512, rdC e RN.magnitudesMag2 t + ∑ t : Fin 512, rdC e RN.encodingLow2 t +
+      _ = _ at hbv
     simp only [hmag2C, hlow2C] at hbv
     have hcast : (((∑ t : Fin 512, low2N t) + 50176 : ℕ) : (I 0).K) =
         ((b + ∑ t : Fin 512, mag2N t : ℕ) : (I 0).K) := by
@@ -750,8 +773,9 @@ theorem mem_rel_of_source_carrier {e : program.Env I} (hok : program.StatementOk
   -- the algebra
   have hA := Emulated.algebraSpec_of_congruent (F := (I 0).K)
     (h := (ringKey e.stmt (idxOf e)).h) (c := chalNat e.stmt)
-    (s1 := fun i => rdC e 11 i) (s2 := fun i => s2Of e i) (mag1 := fun i => rdC e 15 i)
-    (mag2 := fun i => rdC e 16 i) (norm := rdC e 19 0) (s1N := s1N) (s2N := s2N) (mag2N := mag2N)
+    (s1 := fun i => rdC e RN.signatureS1 i) (s2 := fun i => s2Of e i)
+    (mag1 := fun i => rdC e RN.magnitudesMag1 i) (mag2 := fun i => rdC e RN.magnitudesMag2 i)
+    (norm := rdC e RN.normSquares 0) (s1N := s1N) (s2N := s2N) (mag2N := mag2N)
     (fun i => ⟨Nat.le_of_lt_succ (hs1N i), hs1C i⟩)
     (fun i => ⟨Nat.le_of_lt_succ (hs2N i), (hs2Of i).symm⟩)
     (fun i => ⟨mag1N i, hmag1N i, (hmag1C i).symm⟩)
@@ -759,7 +783,7 @@ theorem mem_rel_of_source_carrier {e : program.Env I} (hok : program.StatementOk
     (fun i => hm1 i)
     (fun i => by
       have := hm2 i
-      have h2 : s2Of e i = rdC e 10 i := by rw [hs2Of i]; exact hs2C i
+      have h2 : s2Of e i = rdC e RN.s2 i := by rw [hs2Of i]; exact hs2C i
       rw [h2]
       exact this)
     (norm_eq hs) ⟨sq, hsqN, hsqC.symm⟩ hbudget hcong
@@ -780,20 +804,19 @@ end Relation
 
 section CarrierEvent
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconCarrierBase program] {I : RealizedProgram.Interp} [EField (I 0)]
+variable {program : RealizedProgram} [RN : FalconRingCNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconCarrierBase program]
+  {I : RealizedProgram.Interp} [EField (I 0)]
 
 omit [EField (I 0)] in
 /-- **A carrier's first vector reads the statement and the assignment.** -/
 theorem eOf_congrC {e e' : program.Env I} (hs : e.stmt = e'.stmt) (ha : e.asg = e'.asg) :
     ∀ t < 512, eOf e t = eOf e' t := fun t _ => by
   obtain ⟨x, hx⟩ := FalconCarrierBase.quotBound (program := program)
-  obtain ⟨-, hc6, -⟩ := FalconCarrierBase.ids (program := program)
-  have hk6 : (program.value 6).kind = .pub (.opaque "statement.c" []) := by
-    have := FalconRingMember.chalKind (program := program)
-    rwa [hc6] at this
+  have hk6 := FalconRingMember.chalKind (program := program)
   have hk11 := (FalconCarrierBase.privKinds (program := program)).1
-  have h2 : ∀ i, program.reader e 2 i = program.reader e' 2 i := by
+  have h2 : ∀ i, program.reader e RN.signatureEquationOffset i =
+      program.reader e' RN.signatureEquationOffset i := by
     obtain ⟨c2, -⟩ := FalconCarrierBase.qloConst (program := program)
     unfold RealizedProgram.isConstant at c2
     split at c2
@@ -809,10 +832,10 @@ theorem eOf_congrC {e e' : program.Env I} (hs : e.stmt = e'.stmt) (ha : e.asg = 
     RealizedProgram.reader_of_priv e hk11, RealizedProgram.reader_of_priv e' hk11,
     RealizedProgram.reader_of_bound e hx, RealizedProgram.reader_of_bound e' hx, hs, ha, h2]
 
-/-- **The carriers' events**: the membership's at `member.ring.gamma` (challenge `0`) and the
-signature equation's at `signature.r` (challenge `1`). -/
+/-- **The carriers' events**: the membership's at `member.ring.gamma` and the signature
+equation's at `signature.r`. -/
 def carrierEvent (j : ℕ) (e : program.Env I) : Prop :=
-  ringEvent j e ∨ (j = 1 ∧ (sigEvent e).BadAt (rOf e))
+  ringEvent j e ∨ (j = RN.signatureRChal ∧ (sigEvent e).BadAt (rOf e))
 
 omit [EField (I 0)] in
 /-- **The challenge-use rule** (`RealizedProgram.ChallengeUseAt`): each event reads the statement,
@@ -821,42 +844,47 @@ theorem carrierEvent_use : RealizedProgram.ChallengeUseAt program I carrierEvent
   intro j e e' h
   unfold carrierEvent
   rw [ringEvent_use j h]
-  by_cases hj : j = 1
+  by_cases hj : j = RN.signatureRChal
   · subst hj
     have hr : rOf e = rOf e' := by
-      rw [rOf_eqC, rOf_eqC, h.chal _ (Or.inr ⟨rfl, le_refl _⟩)]
+      unfold rOf
+      rw [h.chal _ (Or.inr ⟨rfl, le_refl _⟩)]
     rw [sigEvent_congr (eOf_congrC h.stmt h.asg) h.asg, hr]
   · simp [hj]
 
 /-- **The events' errors**: `511/|F|` at `member.ring.gamma`, `1022/|F|` at `signature.r`, `0`
 elsewhere. -/
 noncomputable def carrierEps (I : RealizedProgram.Interp) (j : ℕ) : NNReal :=
-  if j = 0 then 511 / Fintype.card (I 0).K
-  else if j = 1 then 1022 / Fintype.card (I 0).K else 0
+  if j = RN.memberRingGamma then 511 / Fintype.card (I 0).K
+  else if j = RN.signatureRChal then 1022 / Fintype.card (I 0).K else 0
 
 /-- **The events' probabilities** (`RealizedProgram.rbr_of_events`' `hbound`): the membership's
 (`ringEvent_bound`) and the signature equation's, at most `1022/|F|` at `signature.r`
 (`RealizedProgram.probUniform_badAt_setChal_le`, Schwartz–Zippel). -/
 theorem carrierEvent_bound : ∀ j, program.IsSourceChal j → ∀ e : program.Env I,
-    Pr[c ← program.ChalVal I j : carrierEvent j (e.setChal j c)] ≤ (carrierEps I j : ENNReal) := by
+    Pr[c ← program.ChalVal I j : carrierEvent j (e.setChal j c)] ≤
+      (carrierEps (program := program) I j : ENNReal) := by
   intro j hj e
-  rcases (isSourceChal_iff_carrier (program := program) j).1 hj with rfl | rfl
-  · have hset : ∀ c, carrierEvent 0 (e.setChal 0 c) ↔ ringEvent 0 (e.setChal 0 c) := fun c => by
-      simp [carrierEvent]
+  have hne := FalconRandomPoint.rChal_ne (program := program)
+  rcases (FalconRandomPoint.isSourceChal_iff (program := program) j).1 hj with rfl | rfl
+  · have hset : ∀ c, carrierEvent RN.memberRingGamma (e.setChal RN.memberRingGamma c) ↔
+        ringEvent RN.memberRingGamma (e.setChal RN.memberRingGamma c) := fun c => by
+      simp [carrierEvent, Ne.symm hne]
     simp only [hset]
-    refine (ringEvent_bound 0 hj e).trans ?_
+    refine (ringEvent_bound _ hj e).trans ?_
     simp [ringEps, carrierEps]
-  · have hset : ∀ c, carrierEvent 1 (e.setChal 1 c) ↔
-        (sigEvent e).BadAt (RealizedProgram.castElt ((e.setChal 1 c).chal 1 0)) :=
+  · have hset : ∀ c, carrierEvent RN.signatureRChal (e.setChal _ c) ↔
+        (sigEvent e).BadAt (RealizedProgram.castElt
+          ((e.setChal RN.signatureRChal c).chal RN.signatureRChal 0)) :=
       fun c => by
-      simp only [carrierEvent, ringEvent, one_ne_zero, false_and, true_and, false_or]
-      rw [sigEvent_congr (e := e.setChal 1 c) (e' := e) (eOf_congrC rfl rfl) rfl, rOf_eqC]
+      simp only [carrierEvent, ringEvent, hne, false_and, true_and, false_or]
+      rw [sigEvent_congr (e := e.setChal _ c) (e' := e) (eOf_congrC rfl rfl) rfl]
+      rfl
     simp only [hset]
     obtain ⟨hsz, hsm⟩ := FalconRandomPoint.chalR (program := program)
-    have hcf := (FalconRandomPoint.rPow (program := program)).chalField
-    rw [(FalconCarrierBase.sigIds (program := program)).2.1] at hsz hsm hcf
-    refine (RealizedProgram.probUniform_badAt_setChal_le hsz hsm hcf (sigEvent e) e).trans ?_
-    simp [carrierEps, sigEvent]
+    refine (RealizedProgram.probUniform_badAt_setChal_le hsz hsm
+      (FalconRandomPoint.rPow (program := program)).chalField (sigEvent e) e).trans ?_
+    simp [carrierEps, sigEvent, hne]
 
 end CarrierEvent
 
@@ -864,8 +892,9 @@ end CarrierEvent
 
 section Rbr
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconCarrierBase program] {I : RealizedProgram.Interp} [EField (I 0)]
+variable {program : RealizedProgram} [RN : FalconRingCNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconCarrierBase program]
+  {I : RealizedProgram.Interp} [EField (I 0)]
 
 /-- **The relation from the source program without the events** (`RealizedProgram.rbr_of_events`'
 `hsound`). -/
@@ -873,8 +902,8 @@ theorem sound_carrier :
     ∀ e : program.Env I, program.StatementOk I e.stmt → program.SourceSatAt e →
       (∀ j, program.IsSourceChal j → ¬ carrierEvent j e) → (e.stmt, proj e.stmt e.asg) ∈ rel :=
   fun _ hok hs hno => mem_rel_of_source_carrier hok hs
-    (fun hb => hno 0 (FalconRingMember.isSourceChal_zero (program := program)) (Or.inl hb))
-    (fun hb => hno 1 ((isSourceChal_iff_carrier (program := program) 1).2 (Or.inr rfl))
+    (fun hb => hno _ (FalconRingMember.isSourceChal_gamma (program := program)) (Or.inl hb))
+    (fun hb => hno _ ((FalconRandomPoint.isSourceChal_iff (program := program) _).2 (Or.inr rfl))
       (Or.inr ⟨rfl, hb⟩))
 
 /-- **Round-by-round knowledge soundness of `Π_P₀` for a Falcon ring carrier**
@@ -883,8 +912,9 @@ theorem sound_carrier :
 theorem rbr_carrier :
     RBRKnowledgeSound rel (program.sourceVerifier I) extractor
       (program.eventState I rel proj carrierEvent carrierEvent_use sound_carrier)
-      (program.roundError I (carrierEps I)) :=
-  program.rbr_of_events I rel proj carrierEvent (carrierEps I) carrierEvent_use carrierEvent_bound
+      (program.roundError I (carrierEps (program := program) I)) :=
+  program.rbr_of_events I rel proj carrierEvent (carrierEps (program := program) I) carrierEvent_use
+    carrierEvent_bound
     sound_carrier
 
 end Rbr

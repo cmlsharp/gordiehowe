@@ -20,8 +20,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "algebra/blas.h"
@@ -908,6 +910,11 @@ private:
       p_.check_polynomial_masks();
       p_.check_evaluation();
       tab_ = LigeroCommon<Field>::polynomial_tables(p_, interpolator, F);
+      // A polynomial of degree POLY_S at the first LDT_DIRECT positions,
+      // extended to the low-degree response's positions (batch_proof).
+      ldt_direct_ = std::bit_ceil(p_.mode.poly_s + 1);
+      if (ldt_direct_ < p_.ny_ldt)
+        ldt_ext_ = interpolator.make(ldt_direct_, p_.ny_ldt);
       layout_polynomial_masks(interpolator, rng, F);
       layout_witness_rows(W, subfield_boundary, interpolator, rng, F);
       layout_operand_rows(W, lqc, interpolator, rng, F);
@@ -985,11 +992,17 @@ private:
     Blas<Field>::copy(n, y, 1, &tableau_at(p_.ildt + rep, 0), 1);
     const size_t rows = omit_output_h ? p_.nldt - p_.nqtriples : p_.nldt;
     const Elt *ypts = tab_->y.data();
+    // A row's polynomial at the first LDT_DIRECT positions (Horner), then
+    // at the rest by the encoder's extension: the same values as Horner at
+    // all N positions, for about N / LDT_DIRECT times fewer
+    // multiplications.
+    const size_t direct = ldt_ext_ ? ldt_direct_ : n;
     reduce_rows(y, n, rows, F, [&](size_t b, Elt *v) {
       // The row's polynomial at every position, then times the row.
       std::vector<Elt> e(n);
       LigeroCommon<Field>::horner_points(e.data(), &batch[b * s1], s1, ypts,
-                                         n, F);
+                                         direct, F);
+      if (direct < n) ldt_ext_->interpolate(e.data());
       for (size_t j = 0; j < n; ++j)
         F.add(v[j], F.mulf(e[j], batched_at(b, j, F)));
     });
@@ -1104,6 +1117,13 @@ private:
   // The polynomial opening test: the tableau's public tables
   // (LigeroCommon::polynomial_tables).
   std::shared_ptr<const LigeroPolynomialTables<Field>> tab_;
+  // The encoder's extension from LDT_DIRECT positions to NY_LDT (set with
+  // TAB_): the points are the encoder's own (subfield_points), so it
+  // extends a polynomial of degree POLY_S < LDT_DIRECT exactly.
+  // LDT_DIRECT is POLY_S + 1 rounded up to a power of two, a count every
+  // encoder extends from (SubgroupReedSolomon takes no other).
+  size_t ldt_direct_ = 0;
+  decltype(std::declval<const InterpolatorFactory &>().make(0, 0)) ldt_ext_;
 };
 } // namespace proofs
 

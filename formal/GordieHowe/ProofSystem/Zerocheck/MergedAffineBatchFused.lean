@@ -66,6 +66,16 @@ instance tail_nonempty : ∀ i : B.tail.ChallengeIdx, Nonempty (B.tail.Challenge
         (@ProtocolSpec.append_challenge_nonempty _ _ _ _ one_nonempty
           (@ProtocolSpec.append_challenge_nonempty _ _ _ _ one_nonempty inferInstance))))
 
+/-- The default challenges after `(γ, ρ)`. -/
+instance tail_inhabited : ∀ i : B.tail.ChallengeIdx, Inhabited (B.tail.Challenge i) :=
+  @ProtocolSpec.append_challenge_inhabited _ _ _ _ one_P_to_V_inhabited
+    (@ProtocolSpec.append_challenge_inhabited _ _ _ _ inferInstance
+      (@ProtocolSpec.append_challenge_inhabited _ _ _ _
+        (HashCircuit.Skip.alt_challengeInhabited _ _ B.n)
+        (@ProtocolSpec.append_challenge_inhabited _ _ _ _ one_P_to_V_inhabited
+          (@ProtocolSpec.append_challenge_inhabited _ _ _ _ inferInstance
+            inferInstance))))
+
 variable {ι : Type} [Fintype ι] [Fintype K] [DecidableEq K]
 
 /-- The batch's masked reduction is `γ`, then `ρ`, then `tail`. -/

@@ -19,8 +19,14 @@
 //                         stream grant
 //   Rule.Pins             pins override the rates; inadmissible pins are
 //                         CompileErrors
+//   Rule.PrivPins         D.priv(nm, e, where) pins the equality it
+//                         creates: to the circuit or a batch against the
+//                         rates, triples refused on packed cells
 //   Rule.UnitRates        a profile without measured rates costs every
 //                         unit 1
+//   Rule.CircuitSettled   a group's circuit is priced only until the choice
+//                         no longer reads it, and the choice is the one the
+//                         whole circuit's price gives
 //   Rule.ProfileRates     the flagship profiles' fields have rates
 //   Rule.Batched*         a predicate placed in a field batch is proved and
 //                         a wrong witness is rejected
@@ -468,6 +474,79 @@ TEST(Rule, PackedBinary) {
   }
 }
 
+// ------------------------------------------------------ circuit priced --
+// circuit_settled against the whole price: once it holds at T terms, the
+// choice at any larger count is the choice at T.
+TEST(Rule, CircuitSettled) {
+  for (const compiler::PlacementRates &rates :
+       {compiler::PlacementRates{}, synthetic(Placement::kBatch),
+        synthetic(Placement::kQuadratic)}) {
+    compiler::CheckGroup g;
+    g.n = 100;
+    g.operands = 2;
+    g.eval = compiler::BatchEval::kSubfield;
+    g.triple_not = "not a b - c on full-field cells";
+    size_t settled = 0;
+    for (size_t t = 0; t <= 4096; t += 16) {
+      g.circuit_terms = t;
+      if (!compiler::circuit_settled(rates, g, Placement::kAuto)) continue;
+      if (settled == 0) settled = t;
+      const auto at = compiler::choose_placement(rates, g, Placement::kAuto);
+      EXPECT_NE(at.where, Placement::kCircuit);
+      for (size_t more : {t, t + 1, 2 * t, 1000 * t}) {
+        g.circuit_terms = more;
+        EXPECT_EQ(compiler::choose_placement(rates, g, Placement::kAuto).where,
+                  at.where);
+      }
+    }
+    // The unit rates' batch costs 201 against a circuit of T: settled
+    // from 224 terms (201 < 0.9 T).
+    if (!rates.measured() && rates.batch.empty()) EXPECT_EQ(settled, 224u);
+    // A pin settles it before any term.
+    g.circuit_terms = 0;
+    EXPECT_TRUE(compiler::circuit_settled(rates, g, Placement::kCircuit));
+  }
+  // The circuit's own rate: never settled while it is the cheapest.
+  compiler::CheckGroup g;
+  g.n = 100;
+  g.circuit_terms = 1;
+  g.triple_not = "not a b - c on full-field cells";
+  EXPECT_FALSE(compiler::circuit_settled(synthetic(Placement::kCircuit), g,
+                                         Placement::kAuto));
+}
+
+// A group of two predicates of one form: priced until the batch wins, then
+// reported as a lower bound; with the circuit cheap, priced whole.
+TEST(Rule, CircuitPricedUntilSettled) {
+  const MEnv env;
+  const size_t n = 32;
+  {
+    PackedBinary t(env, synthetic(Placement::kBatch), n);
+    assert_zero(t.x * t.y - t.z, "sub.again");
+    const auto c = compile(t.cs);
+    EXPECT_TRUE(has(c, "assert_zero group 'sub' (2 predicates")) << c->report();
+    EXPECT_TRUE(has(c, "field batch (cheapest; ")) << c->report();
+    EXPECT_TRUE(has(c, "circuit at least ")) << c->report();
+    EXPECT_TRUE(proves(c, t.witness(env.hf, n), false));
+    EXPECT_FALSE(proves(c, t.witness(env.hf, n, true), true));
+  }
+  {
+    PackedBinary t(env, synthetic(Placement::kCircuit), n);
+    assert_zero(t.x * t.y - t.z, "sub.again");
+    const auto c = compile(t.cs);
+    EXPECT_TRUE(has(c, "assert_zero group 'sub' (2 predicates")) << c->report();
+    EXPECT_FALSE(has(c, "at least")) << c->report();
+    EXPECT_FALSE(has(c, "not priced")) << c->report();
+  }
+  {
+    // A pinned batch: its circuit is not priced.
+    PackedBinary t(env, synthetic(Placement::kCircuit), n);
+    assert_zero(t.x * t.y - t.z, "sub.pinned").pin(Placement::kBatch);
+    const auto c = compile(t.cs);
+    EXPECT_TRUE(has(c, "circuit not priced")) << c->report();
+  }
+}
+
 // ---------------------------------------------------------------- pins --
 TEST(Rule, Pins) {
   const MEnv env;
@@ -523,6 +602,63 @@ TEST(Rule, Pins) {
     EXPECT_TRUE(has(c, "assert_zero 'tri' n=8: quadratic triples (pinned)"))
         << c->report();
     EXPECT_TRUE(proves(c, t.witness(8), false));
+  }
+}
+
+// D.priv(nm, e, where): the value y of x y, and its equality y = x y pinned
+// to WHERE, on ML-DSA's A (F_q^6) with synthetic rates that make CHEAP
+// cheap.
+struct PrivPin {
+  MSys cs{"gh-placement-priv-pin"};
+  Ref<AF, Subfield<>, Committed> x, y;
+  PrivPin(const MEnv &env, Placement cheap, Placement where, size_t n) {
+    auto p = examples::domain_profile<ROMParams>(env.af, env.rsa);
+    p.rates = synthetic(cheap);
+    auto &A = cs.domain(p, "A");
+    x = A.priv(Subfield{}, "x", n);
+    y = A.priv(Subfield{}, "y", n);
+    A.priv("prod", x * y, where);
+  }
+  MSys::Assignment witness(const AF &f, size_t n) const {
+    AV xv(n), yv(n);
+    for (size_t i = 0; i < n; ++i) {
+      xv[i] = f.of_scalar(i % 7);
+      yv[i] = f.of_scalar(i % 5 + 1);
+    }
+    MSys::Assignment w;
+    w.set(x, xv).set(y, yv);
+    return w;
+  }
+};
+
+TEST(Rule, PrivPins) {
+  const MEnv env;
+  const size_t n = 16;
+  {
+    // Unpinned: the rates choose (here the batch).
+    PrivPin t(env, Placement::kBatch, Placement::kAuto, n);
+    const auto c = compile(t.cs);
+    EXPECT_TRUE(has(c, "'prod' n=16: field batch (")) << c->report();
+    EXPECT_FALSE(has(c, "'prod' n=16: field batch (pinned")) << c->report();
+  }
+  {
+    // Pinned to the circuit although the batch is cheaper.
+    PrivPin t(env, Placement::kBatch, Placement::kCircuit, n);
+    const auto c = compile(t.cs);
+    EXPECT_TRUE(has(c, "'prod' n=16: circuit (pinned)")) << c->report();
+    EXPECT_TRUE(proves(c, t.witness(env.af, n), false));
+  }
+  {
+    // And to a batch although the circuit is cheaper.
+    PrivPin t(env, Placement::kCircuit, Placement::kBatch, n);
+    const auto c = compile(t.cs);
+    EXPECT_TRUE(has(c, "'prod' n=16: field batch (pinned")) << c->report();
+    EXPECT_TRUE(proves(c, t.witness(env.af, n), false));
+  }
+  {
+    // Triples on packed cells: refused, as for any pinned predicate.
+    PrivPin t(env, Placement::kCircuit, Placement::kQuadratic, n);
+    EXPECT_THROW((void)compile(t.cs), CompileError);
   }
 }
 

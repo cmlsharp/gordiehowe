@@ -50,6 +50,7 @@ public import GordieHowe.Applications.Falcon512.Names.Emulated
 public import GordieHowe.Applications.Falcon512.Names.EmulatedFacts
 public import GordieHowe.Applications.Falcon512.Names.Native
 public import GordieHowe.Applications.Falcon512.Names.NativeFacts
+public import GordieHowe.Applications.Falcon512.Names.Ring
 public import GordieHowe.Applications.Falcon512.Names.Roles
 public import GordieHowe.Applications.Falcon512.PoP.Configuration
 public import GordieHowe.Applications.Falcon512.PoP.Relation

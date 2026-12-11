@@ -15,8 +15,12 @@
 //   - multiset equality packed by the challenge gamma (records wider than
 //     [K : E]);
 //   - assert_sum_mod, ch, maj and xor3 (arith.h);
-//   - add_words on a batch of words, and add_bit (arith.h).
+//   - add_words on a batch of words, and add_bit (arith.h);
+//   - rows sorted by a private key (sort.h's sort_by_key), other rows sent
+//     along the same route and back (route, unroute): a wrong sorted row
+//     and a flipped exchange bit are rejected.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -36,6 +40,7 @@
 #include "gordiehowe/lib/interpolate.h"
 #include "gordiehowe/lib/permutation.h"
 #include "gordiehowe/lib/select.h"
+#include "gordiehowe/lib/sort.h"
 #include "gordiehowe/lib/table.h"
 #include "gordiehowe/lib/windows.h"
 #include "gordiehowe/system.h"
@@ -637,6 +642,73 @@ TYPED_TEST(LibraryTest, Add) {
       if (at == id) std::get<V<F>>(x) = value;
     })) << nm;
   }
+}
+
+// ------------------------------------------------------------------ sort --
+
+// Six rows of a 4-bit key and a 3-bit payload, the keys distinct and below
+// the padding's 15, so the sorted rows are the rows in key order followed
+// by two padding rows (key 15, payload 0). A second value of two columns
+// goes along the sort's route (the rows' permutation) and back.
+TYPED_TEST(LibraryTest, SortByKey) {
+  using F = TypeParam;
+  constexpr size_t n = 6, kb = 4, w = 7, L = 8;
+  const std::vector<uint64_t> key = {9, 2, 14, 0, 7, 3},
+                              pay = {1, 6, 5, 2, 7, 4}, other = {3, 0, 2, 1, 3, 2};
+  std::vector<size_t> order(n);
+  for (size_t i = 0; i < n; ++i) order[i] = i;
+  std::sort(order.begin(), order.end(),
+            [&](size_t a, size_t b) { return key[a] < key[b]; });
+  std::vector<uint64_t> rows, sorted, routed;
+  for (size_t i = 0; i < n; ++i) rows.push_back(key[i] | pay[i] << kb);
+  for (size_t i : order) {
+    sorted.push_back(key[i] | pay[i] << kb);
+    routed.push_back(other[i]);
+  }
+  for (size_t i = n; i < L; ++i) {
+    sorted.push_back(15);
+    routed.push_back(0);
+  }
+  Sys<F> cs("gh-library-sort");
+  auto &D = cs.domain(Field<F>::profile(), "D");
+  auto x = D.priv(Bit{}, "rows", Shape{n, w});
+  auto y = D.priv(Bit{}, "other", Shape{n, 2});
+  auto want = D.pub(Bit{}, "sorted", Shape{L, w});
+  auto want_y = D.pub(Bit{}, "routed", Shape{L, 2});
+  const auto s = lib::sort::sort_by_key<F>(D, "sort", x, kb);
+  EXPECT_EQ(s.route.stages.size(), 6u);
+  assert_equal(s.rows, want, "sorted");
+  const Expr<F, Bit> ry = lib::sort::route<F>(D, "route", s.route, y);
+  assert_equal(ry, want_y, "routed");
+  assert_equal(lib::sort::unroute<F>(D, "unroute", s.route, ry), y, "back");
+  auto c = compile(cs);
+  typename Sys<F>::Assignment st, wit;
+  st.set(want, word_bits<F>(sorted, w)).set(want_y, word_bits<F>(routed, 2));
+  wit.set(x, word_bits<F>(rows, w)).set(y, word_bits<F>(other, 2));
+  EXPECT_TRUE(proves<F>(*c, st, wit));
+  // A sorted row the rows do not give.
+  auto bad = sorted;
+  std::swap(bad[1], bad[2]);
+  typename Sys<F>::Assignment st2 = st;
+  st2.set(want, word_bits<F>(bad, w));
+  EXPECT_FALSE(proves<F>(*c, st2, wit, true));
+  // An exchange bit of stage 3 flipped (its committed bits, or the words
+  // that pack them).
+  const auto &sw = s.route.stages[3].swap;
+  const std::string nm = sw.g->nodes.at(sw.id).name;
+  size_t hits = 0;
+  EXPECT_FALSE(proves<F>(*c, st, wit, true, [&](size_t id, auto &v) {
+    const std::string &at = sw.g->nodes.at(id).name;
+    if (at != nm && at != nm + ".words") return;
+    ++hits;
+    auto &e = std::get<V<F>>(v);
+    const auto &f = Field<F>::f();
+    if (at == nm)
+      e.at(0) = e.at(0) == f.one() ? f.zero() : f.one();
+    else
+      f.add(e.at(0), f.beta(0));
+  }));
+  EXPECT_EQ(hits, 1u);
 }
 
 }  // namespace

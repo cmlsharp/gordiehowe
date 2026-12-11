@@ -98,6 +98,18 @@ instance phaseLin_nonempty [Field K] [Nonempty Ch] :
             (@append_challenge_nonempty _ _ _ _ one_nonempty
               (@append_challenge_nonempty _ _ _ _ one_nonempty one_nonempty))))))
 
+/-- The default challenges of the phase. -/
+instance phaseLin_inhabited [Field K] [Inhabited Ch] :
+    ∀ i : (phaseLin K Ch w n k pt).ChallengeIdx, Inhabited ((phaseLin K Ch w n k pt).Challenge i) :=
+  @append_challenge_inhabited _ _ _ _ (pointSpec_inhabited K n pt)
+    (@append_challenge_inhabited _ _ _ _ one_P_to_V_inhabited
+      (@append_challenge_inhabited _ _ _ _ inferInstance
+        (@append_challenge_inhabited _ _ _ _ (rounds_challengeInhabited (F := K) n)
+          (@append_challenge_inhabited _ _ _ _ one_P_to_V_inhabited
+            (@append_challenge_inhabited _ _ _ _ inferInstance
+              (@append_challenge_inhabited _ _ _ _ one_P_to_V_inhabited
+                inferInstance))))))
+
 /-- The message types of the phase are finite. -/
 instance phaseLin_typeFintype [Fintype K] [Fintype Ch] :
     ∀ i, Fintype ((phaseLin K Ch w n k pt).Type i) :=
@@ -223,7 +235,7 @@ def openingClaimLin {pt : BatchPoint} (M : OperandMap dom Pub V n k) (pc : PadCe
       e (rOf tr) • AffineForm.var (Lv.cell (pc.terminal j)))) -
     M.adjoint p (roundsChallenges n (roundsOf tr)) (rsOf tr) (uOf tr)
 
-variable [Fintype ι] [Fintype K] [DecidableEq K] [Fintype Ch] [DecidableEq Ch] [Nonempty Ch]
+variable [Fintype ι] [Fintype K] [DecidableEq K] [Fintype Ch] [DecidableEq Ch] [Inhabited Ch]
   (Pub)
 
 /-- **The batch under the linear terminal as a masked reduction**: the phase, the terminal row on

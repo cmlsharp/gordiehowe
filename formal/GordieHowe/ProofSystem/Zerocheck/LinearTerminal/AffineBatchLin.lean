@@ -123,7 +123,7 @@ def padValueLin (v : FreeLin K B.w B.n B.k) : PadIdxLin B.w B.n B.k → K
   | .pTop => top (B.linRel hD) v.2.2.1
 
 variable {Ch ι : Type} [Fintype ι] [Fintype K] [DecidableEq K] [Fintype Ch] [DecidableEq Ch]
-  [Nonempty Ch] (ec : Ch ↪ K) (pt : BatchPoint) (Pub)
+  [Inhabited Ch] (ec : Ch ↪ K) (pt : BatchPoint) (Pub)
 
 /-- **The batch's masked reduction under the linear terminal** at the pad embedding `e` and the
 level `Lv`. It has no product rows: its relation (`soundLin`) is the batch on the logical

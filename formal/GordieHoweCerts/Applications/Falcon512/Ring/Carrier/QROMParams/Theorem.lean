@@ -47,18 +47,19 @@ relation `Ring.rel`, the extractor `Ring.extractor` and the errors `511/p^4` at
 theorem source_rbr_knowledge_soundness :
     RBRKnowledgeSound Ring.rel (program.sourceVerifier interp) Ring.extractor
       sourceState
-      (program.roundError interp (Ring.carrierEps interp)) :=
+      (program.roundError interp (Ring.carrierEps (program := program) interp)) :=
   Ring.rbr_carrier
 
 /-- **The source challenge's error is within its fraction** (`FigureChoices.src`). -/
 theorem carrierEps_le (j : ℕ) (hj : program.IsSourceChal j) :
-    Ring.carrierEps interp j ≤ ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
+    Ring.carrierEps (program := program) interp j ≤ ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
   have hc : Fintype.card (interp 0).K = pGold ^ 4 := by convert goldilocksExt4_card <;> rfl
-  rcases (Ring.isSourceChal_iff_carrier (program := program) j).1 hj with rfl | rfl
-  · simp only [Ring.carrierEps, if_pos rfl, FigureChoices.src, choices, List.getD_cons_zero,
+  rcases (FalconRandomPoint.isSourceChal_iff (program := program) j).1 hj with rfl | rfl
+  · simp only [Ring.carrierEps, if_pos rfl, Generated.Falcon512.Ring.Carrier.QROMParams.Names.memberRingGamma_val, FigureChoices.src, choices, List.getD_cons_zero,
         List.getD_cons_succ, hc]
     norm_num [pGold]
-  · simp only [Ring.carrierEps, one_ne_zero, if_false, if_pos rfl, FigureChoices.src, choices,
+  · simp only [Ring.carrierEps, Generated.Falcon512.Ring.Carrier.QROMParams.Names.signatureRChal_val, Generated.Falcon512.Ring.Carrier.QROMParams.Names.memberRingGamma_val, one_ne_zero,
+        if_false, if_pos rfl, FigureChoices.src, choices,
         List.getD_cons_zero, List.getD_cons_succ, hc]
     norm_num [pGold]
 
@@ -75,7 +76,7 @@ round-by-round knowledge soundness (`source_rbr_knowledge_soundness`) at the car
 noncomputable def source :=
   ({ rel := Ring.rel,
      proj := Ring.proj,
-     eps := Ring.carrierEps interp,
+     eps := Ring.carrierEps (program := program) interp,
      sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp _),
      eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl carrierEps_le,
      oneNodes := Ring.oneNodes } :

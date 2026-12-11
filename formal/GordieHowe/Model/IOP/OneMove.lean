@@ -200,6 +200,23 @@ instance one_P_to_V_nonempty {Msg : Type} :
 
 instance empty_nonempty (i : empty.ChallengeIdx) : Nonempty (empty.Challenge i) := i.1.elim0
 
+instance one_challenge_inhabited {dir : Direction} {Msg : Type} [Inhabited Msg] :
+    ∀ i : (one dir Msg).ChallengeIdx, Inhabited ((one dir Msg).Challenge i) :=
+  fun _ => inferInstanceAs (Inhabited Msg)
+
+/-- A challenge of a type with a zero (a field, its tuples and products) defaults to `0`. -/
+instance (priority := low) one_challenge_inhabitedOfZero {dir : Direction} {Msg : Type}
+    [Zero Msg] : ∀ i : (one dir Msg).ChallengeIdx, Inhabited ((one dir Msg).Challenge i) :=
+  fun _ => ⟨(0 : Msg)⟩
+
+/-- A prover message round has no challenge, so its challenge types are inhabited
+vacuously. -/
+instance one_P_to_V_inhabited {Msg : Type} :
+    ∀ i : (one .P_to_V Msg).ChallengeIdx, Inhabited ((one .P_to_V Msg).Challenge i) :=
+  fun i => absurd i.2 (by simp [one])
+
+instance empty_inhabited (i : empty.ChallengeIdx) : Inhabited (empty.Challenge i) := i.1.elim0
+
 def appendFintype {a b : ℕ} {A : ProtocolSpec a} {B : ProtocolSpec b}
     (fa : ∀ i, Fintype (A.Challenge i)) (fb : ∀ i, Fintype (B.Challenge i)) :
     ∀ i : (A ++ B).ChallengeIdx, Fintype ((A ++ B).Challenge i) := by

@@ -1866,34 +1866,48 @@ inline ViewMap axis_last(const std::vector<size_t> &d, size_t axis) {
     return jx;
   });
 }
-// A of dims DA and B of dims DB along AXIS: the index is into A's
-// coordinates followed by B's.
-inline ViewMap concat(const std::vector<size_t> &da,
-                      const std::vector<size_t> &db, size_t axis) {
-  if (da.size() != db.size())
-    throw CompileError("concat: the parts' ranks differ");
+// Parts of dims DIMS[0], DIMS[1], ... along AXIS (their other axes
+// agree): the index is into the parts' coordinates, one after another.
+inline ViewMap concat(const std::vector<std::vector<size_t>> &dims,
+                      size_t axis) {
+  if (dims.empty()) throw CompileError("concat: no parts");
+  const auto &da = dims[0];
   check_axis(da, axis, "concat");
-  for (size_t a = 0; a < da.size(); ++a)
-    if (a != axis && da[a] != db[a])
-      throw CompileError("concat: the parts differ on axis " +
-                         std::to_string(a));
   auto out = da;
-  out[axis] += db[axis];
-  const auto sa = strides_of(da), sb = strides_of(db);
-  size_t na = 1;
-  for (size_t x : da) na *= x;
+  out[axis] = 0;
+  // The part and the offset along AXIS of each index of the output axis,
+  // and each part's first coordinate and strides.
+  std::vector<std::pair<size_t, size_t>> along;
+  std::vector<size_t> first;
+  std::vector<std::vector<size_t>> strides;
+  size_t at0 = 0;
+  for (size_t p = 0; p < dims.size(); ++p) {
+    const auto &d = dims[p];
+    if (d.size() != da.size())
+      throw CompileError("concat: the parts' ranks differ");
+    for (size_t a = 0; a < d.size(); ++a)
+      if (a != axis && d[a] != da[a])
+        throw CompileError("concat: the parts differ on axis " +
+                           std::to_string(a));
+    for (size_t i = 0; i < d[axis]; ++i) along.push_back({p, i});
+    out[axis] += d[axis];
+    first.push_back(at0);
+    strides.push_back(strides_of(d));
+    size_t n = 1;
+    for (size_t x : d) n *= x;
+    at0 += n;
+  }
   ViewMap v;
   v.dims = out;
   std::vector<size_t> ix(out.size(), 0);
   size_t total = 1;
   for (size_t x : out) total *= x;
+  v.idx.reserve(total);
   for (size_t k = 0; k < total; ++k) {
-    const bool first = ix[axis] < da[axis];
-    size_t at = first ? 0 : na;
-    for (size_t a = 0; a < out.size(); ++a) {
-      const size_t j = a == axis && !first ? ix[a] - da[axis] : ix[a];
-      at += j * (first ? sa[a] : sb[a]);
-    }
+    const auto [p, i] = along[ix[axis]];
+    size_t at = first[p];
+    for (size_t a = 0; a < out.size(); ++a)
+      at += (a == axis ? i : ix[a]) * strides[p][a];
     v.idx.push_back(at);
     for (size_t a = out.size(); a-- > 0;) {
       if (++ix[a] < out[a]) break;
@@ -1901,6 +1915,12 @@ inline ViewMap concat(const std::vector<size_t> &da,
     }
   }
   return v;
+}
+// A of dims DA and B of dims DB along AXIS: the index is into A's
+// coordinates followed by B's.
+inline ViewMap concat(const std::vector<size_t> &da,
+                      const std::vector<size_t> &db, size_t axis) {
+  return concat(std::vector<std::vector<size_t>>{da, db}, axis);
 }
 }  // namespace view_maps
 

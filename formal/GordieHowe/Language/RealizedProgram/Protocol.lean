@@ -405,6 +405,16 @@ instance (i : (ir.sourceSpec I).ChallengeIdx) : Fintype ((ir.sourceSpec I).Chall
 instance (i : (ir.sourceSpec I).ChallengeIdx) : Nonempty ((ir.sourceSpec I).Challenge i) :=
   ir.roundNonempty I _ i.2
 
+/-- The default challenge of a challenge round. -/
+def roundDefault : (rd : Round) → rd.dir = .V_to_P → ir.RoundTy I rd
+  | .chal _, _ => fun _ => default
+  | .final, _ => ()
+  | .commit, h => nomatch h
+  | .late _, h => nomatch h
+
+instance (i : (ir.sourceSpec I).ChallengeIdx) : Inhabited ((ir.sourceSpec I).Challenge i) :=
+  ⟨ir.roundDefault I _ i.2⟩
+
 /-- **The value of round `rd` in a transcript of the first `m` rounds**, when `rd` is among
 them. -/
 def roundAt {m : Fin (ir.rounds.length + 1)} (tr : (ir.sourceSpec I).Transcript m) (rd : Round) :

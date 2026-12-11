@@ -10,6 +10,7 @@ public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Structu
 public import GordieHowe.Language.RealizedProgram.MemberValues
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Certified
 public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.ShapeFacts
+public import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Names
 
 public section
 
@@ -29,6 +30,7 @@ namespace GordieHowe.Falcon512.Ring.Carrier.ROMParams
 open Generated.Falcon512.Ring.Carrier.ROMParams.Program
 open Generated.Falcon512.Ring.Carrier.ROMParams (interp)
 open Generated.Falcon512.Ring.Carrier.ROMParams.ShapeFacts
+open Generated.Falcon512.Ring.Carrier.ROMParams.Names (names)
 open Ring RealizedProgram
 
 
@@ -39,9 +41,9 @@ instance (n : ℕ) : ExpChar (interp.field n).K pGold :=
 /-- Domain `A`'s field is Goldilocks². -/
 @[expose] instance : EField (interp 0) := inferInstanceAs (EField RealizedProgram.gold2)
 
-/-- Domain zero has the field recorded by the checked field table. -/
-theorem domainField0_checked : program.domainField 0 = 0 :=
-  Generated.Falcon512.Ring.Carrier.ROMParams.conditions.fieldTable.domainField_eq 0 (by decide)
+/-- Domain `A` has the field recorded by the checked field table. -/
+theorem domainField0_checked : program.domainField names.domainA = 0 :=
+  Generated.Falcon512.Ring.Carrier.ROMParams.conditions.fieldTable.domainField_eq _ (by decide)
 
 /-- **The table's selection** (`member.signer`): the program check's certificate
 (`GordieHowe.RealizedProgram.TableSelect.ofSelections` at `Generated.Falcon512.Ring.Carrier.ROMParams.selections`): the
@@ -55,47 +57,28 @@ record `key.spectrum`, the rows `statement.ring`, the natural-order transform of
 /-- The selection's identifiers. -/
 instance : FalconRingSelect program := ⟨⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
-/-- **`member.signer`**: `Σ_k spectrum_k γ^k` less the digest the index bits select is `0`. -/
-theorem carrier_member : ∃ t, (program.predicate 0).body =
-    .equal 0 (memberLhs 7 20 8 mOneG) (.leaf 1) t := predicate_member_2esigner_body
-
-/-- **`member.signer.index.boolean`**: the index bits are bits. -/
-theorem carrier_idxBool :
-    ∃ t, (program.predicate 9).body = .equal 0 (.mul (.leaf 8) (.leaf 8)) (.leaf 8) t :=
-  predicate_member_2esigner_2eindex_2eboolean_body
-
-/-- The membership's facts: the ring `5`, the challenge `6`, the spectrum `7`, `s2` `10`, the powers
-`20`, the zero constant `1`, `ψ = psiG`, `−1 = p − 1`, the index bits' check `9`. -/
+/-- The membership's facts at the names: `ψ = psiG`, `−1 = p − 1`. -/
 @[expose] instance : FalconRingMember program where
-  ring := 5
-  spec := 7
-  pow := 20
-  zero := 1
   psi := psiG
   mOne := mOneG
-  idxPred := 9
-  chal := 6
-  s2 := 10
   domainField0 := domainField0_checked
-  member := carrier_member
-  idxBool := carrier_idxBool
+  member := predicate_member_2esigner_body
+  idxBool := predicate_member_2esigner_2eindex_2eboolean_body
   inSource := by
     intro q hq
-    change q ∈ [0, 9] at hq
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
     rcases hq with rfl | rfl
     · exact ⟨predicate_member_2esigner_role.1, program.inSource_of_source predicate_member_2esigner_role.2⟩
     · exact ⟨predicate_member_2esigner_2eindex_2eboolean_role.1, program.inSource_of_type predicate_member_2esigner_2eindex_2eboolean_role.2 (RealizedProgram.valueShape_role value_member_2esigner_2eindex_header.2)⟩
   consts := by
     exact ⟨RealizedProgram.isConstant_of_kind value_member_2ezero_kind,
-      by change (program.constEntries 1).getD 0 0 = 0; rw [RealizedProgram.constEntries_of_kind value_member_2ezero_kind]; rfl⟩
+      by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.memberZero_val, RealizedProgram.constEntries_of_kind value_member_2ezero_kind]; rfl⟩
   table := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   ringKind := value_statement_2ering_kind
   chalKind := value_statement_2ec_kind
-  chal_ne_ring := by decide
+  chal_ne_ring := by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.statementC_val, Generated.Falcon512.Ring.Carrier.ROMParams.Names.statementRing_val]; decide
   fields := by
     intro v hv
-    change v ∈ [0, 1, 5, 7, 8, 9, 20, 21, 6, 10] at hv
     change program.valueField v = 0
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
@@ -110,54 +93,35 @@ theorem carrier_idxBool :
     · exact RealizedProgram.valueShape_field value_statement_2ec_header.2
     · exact RealizedProgram.valueShape_field value_s2_header.2
   sizes := ⟨RealizedProgram.valueShape_size value_member_2esigner_2eindex_header.2, RealizedProgram.valueShape_size value_key_2espectrum_header.2, RealizedProgram.valueShape_size value_statement_2ering_header.2, RealizedProgram.valueShape_size value_statement_2ec_header.2, RealizedProgram.valueShape_size value_s2_header.2⟩
-  chal0 := ⟨challenge_member_2ering_2egamma_full.2.2.2,
+  chalGamma := ⟨challenge_member_2ering_2egamma_full.2.2.2,
     challenge_member_2ering_2egamma_full.2.1, challenge_member_2ering_2egamma_full.2.2.1⟩
-  isSourceChal_zero := by
+  isSourceChal_gamma := by
     rw [program.isSourceChal_iff_mem_sourceChallengeIds Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed,
-      source_challenges]
+      source_challenges, Generated.Falcon512.Ring.Carrier.ROMParams.Names.memberRingGamma_val]
     simp
   values_length := value_member_2eone_header.1
   privKinds := ⟨value_key_2espectrum_kind, value_member_2esigner_2eindex_kind, value_s2_kind⟩
-
-/-- **`signature.equation`**: the signature equation at `r`. -/
-theorem carrier_sig : ∃ t, (program.predicate 1).body = .equal 0
-    (sigLhs (.add (.add (.add (.leaf 6) (.scale (.const mOneG) (.leaf 11)))
-      (.scale (.const mQG) (.leaf 12))) (.reindex [(0, 0, 512)] (.leaf 2))) 7 10 13 22 23 24 mOneG)
-    (.leaf 1) t :=
-  predicate_signature_2eequation_body
 
 -- The `decide +kernel` checks of this instance decide closed goals about literals: the named
 -- generated facts (`…_kind`, `expr_…_eq`, `idx…_eq`) are rewritten into them first.
 /-- The carrier's facts outside the membership. -/
 instance : FalconCarrierBase program where
-  sigE := .add (.add (.add (.leaf 6) (.scale (.const mOneG) (.leaf 11)))
-    (.scale (.const mQG) (.leaf 12))) (.reindex [(0, 0, 512)] (.leaf 2))
-  q := 13
-  r := 14
-  rChal := 1
-  one := 0
-  zero1 := 1
-  pw := 22
-  lam := 23
-  rn := 24
-  pwRef := 37
-  r256Ref := 36
-  sigPred := 1
+  sigE := .add (.add (.add (.leaf names.statementC) (.scale (.const mOneG) (.leaf names.signatureS1)))
+    (.scale (.const mQG) (.leaf names.signatureEquationQ)))
+    (.reindex [(0, 0, 512)] (.leaf names.signatureEquationOffset))
   nInv := 18410715272404008961
   psiInv := 4295002282146690441
-  ids := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  sigIds := ⟨rfl, rfl, rfl⟩
+  ringConsts := ⟨rfl, rfl⟩
   invConsts := ⟨rfl, rfl⟩
   sigE_eq := rfl
   sigELen := rfl
-  sig := carrier_sig
+  sig := predicate_signature_2eequation_body
   inSourceSig := ⟨predicate_signature_2eequation_role.1,
     program.inSource_of_source predicate_signature_2eequation_role.2⟩
   const0 := ⟨RealizedProgram.isConstant_of_kind value_member_2ezero_kind,
-    by rw [RealizedProgram.constEntries_of_kind value_member_2ezero_kind]⟩
+    by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.signatureZero_val, RealizedProgram.constEntries_of_kind value_member_2ezero_kind]⟩
   sigFields := by
     intro v hv
-    change v ∈ [1, 13, 22, 23, 24] at hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl
     · exact RealizedProgram.valueShape_field value_member_2ezero_header.2
@@ -165,7 +129,7 @@ instance : FalconCarrierBase program where
     · exact RealizedProgram.valueShape_field value_signature_2eequation_2epublic0_header.2
     · exact RealizedProgram.valueShape_field value_signature_2elambda_header.2
     · exact RealizedProgram.valueShape_field value_signature_2eequation_2epublic1_header.2
-  rChal_ne := by decide
+  rChal_ne := by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.signatureRChal_val, Generated.Falcon512.Ring.Carrier.ROMParams.Names.memberRingGamma_val]; decide
   magS1 := predicate_magnitudes_2es1_body
   magS2 := predicate_magnitudes_2es2_body
   normSum := predicate_norm_2esum_body
@@ -180,8 +144,7 @@ instance : FalconCarrierBase program where
     exact ⟨r, h⟩
   inSource := by
     intro q hq
-    change q ∈ [2, 3, 4, 10, 11, 12, 13, 14, 15, 17] at hq
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+    simp only [FalconRingCNames.carrierPreds, List.mem_cons, List.not_mem_nil, or_false] at hq
     rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · exact ⟨predicate_magnitudes_2es1_role.1, program.inSource_of_source predicate_magnitudes_2es1_role.2⟩
     · exact ⟨predicate_magnitudes_2es2_role.1, program.inSource_of_source predicate_magnitudes_2es2_role.2⟩
@@ -195,20 +158,25 @@ instance : FalconCarrierBase program where
     · exact ⟨predicate_encoding_2ehigh2_role.1, program.inSource_of_source predicate_encoding_2ehigh2_role.2⟩
   consts := by
     exact ⟨RealizedProgram.isConstant_of_kind value_magnitudes_2emodulus_kind,
-      by rw [RealizedProgram.constEntries_of_kind value_magnitudes_2emodulus_kind]; decide +kernel,
+      by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.magnitudesModulus_val, RealizedProgram.constEntries_of_kind value_magnitudes_2emodulus_kind]
+         decide +kernel,
       RealizedProgram.isConstant_of_kind value_magnitudes_2ezero_kind,
-      by rw [RealizedProgram.constEntries_of_kind value_magnitudes_2ezero_kind]; decide +kernel,
+      by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.magnitudesZero_val, RealizedProgram.constEntries_of_kind value_magnitudes_2ezero_kind]
+         decide +kernel,
       RealizedProgram.isConstant_of_kind value_encoding_2ebudget_2eoffset_kind,
-      by rw [RealizedProgram.constEntries_of_kind value_encoding_2ebudget_2eoffset_kind]
-         decide +kernel⟩
+      by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.encodingBudgetOffset_val,
+           RealizedProgram.constEntries_of_kind value_encoding_2ebudget_2eoffset_kind]
+         decide +kernel,
+      RealizedProgram.isConstant_of_kind value_member_2ezero_kind,
+      by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.normSumZero_val, RealizedProgram.constEntries_of_kind value_member_2ezero_kind]; rfl⟩
   qloConst := ⟨RealizedProgram.isConstant_of_kind value_signature_2eequation_2eoffset_kind,
-    by rw [RealizedProgram.constEntries_of_kind value_signature_2eequation_2eoffset_kind]; rfl⟩
+    by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.signatureEquationOffset_val,
+      RealizedProgram.constEntries_of_kind value_signature_2eequation_2eoffset_kind]; rfl⟩
   fields := by
     intro v hv
-    change v ∈ [2, 3, 4, 11, 12, 15, 16, 17, 18, 19] at hv
     change program.valueField v = 0
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-    rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · exact RealizedProgram.valueShape_field value_signature_2eequation_2eoffset_header.2
     · exact RealizedProgram.valueShape_field value_magnitudes_2emodulus_header.2
     · exact RealizedProgram.valueShape_field value_magnitudes_2ezero_header.2
@@ -219,6 +187,7 @@ instance : FalconCarrierBase program where
     · exact RealizedProgram.valueShape_field value_encoding_2elow2_header.2
     · exact RealizedProgram.valueShape_field value_encoding_2ebudget_2eoffset_header.2
     · exact RealizedProgram.valueShape_field value_norm_2esquares_header.2
+    · exact RealizedProgram.valueShape_field value_member_2ezero_header.2
   sizes := ⟨RealizedProgram.valueShape_size value_signature_2es1_header.2, RealizedProgram.valueShape_size value_signature_2eequation_2eq_header.2, RealizedProgram.valueShape_size value_magnitudes_2emag1_header.2, RealizedProgram.valueShape_size value_magnitudes_2emag2_header.2, RealizedProgram.valueShape_size value_encoding_2elow2_header.2, RealizedProgram.valueShape_size value_norm_2esquares_header.2⟩
   sigSizes := ⟨RealizedProgram.valueShape_size value_signature_2eQ_header.2,
     RealizedProgram.valueShape_size value_signature_2eequation_2epublic0_header.2,
@@ -245,7 +214,7 @@ instance : FalconCarrierBase program where
       · rw [RealizedProgram.Structure.memberValueTab_eq, Generated.Falcon512.Ring.Carrier.ROMParams.Structure.memberValues_eq]; rfl
   rPow :=
     { consts := ⟨isConstant_of_kind value_member_2eone_kind,
-        by rw [constEntries_of_kind value_member_2eone_kind]; rfl⟩
+        by rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.memberOne_val, constEntries_of_kind value_member_2eone_kind]; rfl⟩
       kind := value_signature_2er_kind
       chalField := challenge_signature_2er_full.2.2.1
       fields := ⟨valueShape_field value_member_2eone_header.2, valueShape_field value_signature_2er_header.2⟩
@@ -254,7 +223,7 @@ instance : FalconCarrierBase program where
   chalR := ⟨challenge_signature_2er_full.2.2.2, challenge_signature_2er_full.2.1⟩
   isSourceChal_iff := fun j => by
     rw [program.isSourceChal_iff_mem_sourceChallengeIds Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed,
-      source_challenges]
+      source_challenges, Generated.Falcon512.Ring.Carrier.ROMParams.Names.memberRingGamma_val, Generated.Falcon512.Ring.Carrier.ROMParams.Names.signatureRChal_val]
     simp
   pwKind := value_signature_2eequation_2epublic0_definition
   lamKind := value_signature_2elambda_definition
@@ -277,40 +246,47 @@ instance : FalconRingRoleFacts program where
   roles := by decide +kernel
   privCell := by
     intro p hp
-    change p ∈ [(7, .spec), (8, .bit), (10, .nat .s2), (11, .nat .s1), (13, .nat .high), (16, .nat .mag2), (17, .nat .low2), (25, .nat (.quotD 0)), (26, .nat (.quotD 1)), (27, .nat (.quotD 2)), (28, .nat (.mag1D 0)), (29, .nat (.mag1D 1)), (38, .nat (.normD 0)), (39, .nat (.normD 1)), (40, .nat (.normD 2))] at hp
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
-    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_key_2espectrum_header.1 value_key_2espectrum_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_member_2esigner_2eindex_header.1 value_member_2esigner_2eindex_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_s2_header.1 value_s2_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_signature_2es1_header.1 value_signature_2es1_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_signature_2eQ_header.1 value_signature_2eQ_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_magnitudes_2emag2_header.1 value_magnitudes_2emag2_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_encoding_2elow2_header.1 value_encoding_2elow2_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
-        value_range_2esignature_2eequation_2eq_2ed0_header.1
-        value_range_2esignature_2eequation_2eq_2ed0_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
-        value_range_2esignature_2eequation_2eq_2ed1_header.1
-        value_range_2esignature_2eequation_2eq_2ed1_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
-        value_range_2esignature_2eequation_2eq_2ed2_header.1
-        value_range_2esignature_2eequation_2eq_2ed2_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
-        value_range_2emagnitudes_2emag1_2ed0_header.1
-        value_range_2emagnitudes_2emag1_2ed0_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
-        value_range_2emagnitudes_2emag1_2ed1_header.1
-        value_range_2emagnitudes_2emag1_2ed1_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
-        value_range_2enorm_2ebound_2ed0_header.1
-        value_range_2enorm_2ebound_2ed0_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
-        value_range_2enorm_2ebound_2ed1_header.1
-        value_range_2enorm_2ebound_2ed1_kind
-    · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
-        value_range_2enorm_2ebound_2ed2_header.1
-        value_range_2enorm_2ebound_2ed2_kind
+    simp only [roleTable, List.mem_append, List.mem_map] at hp
+    rcases hp with hp | ⟨a, ha, rfl⟩
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+      rcases hp with rfl | rfl
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_key_2espectrum_header.1 value_key_2espectrum_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_member_2esigner_2eindex_header.1 value_member_2esigner_2eindex_kind
+    · change a ∈ carrierRoles program at ha
+      rw [carrierRoles, Generated.Falcon512.Ring.Carrier.ROMParams.Names.signatureEquationQDigits_val, Generated.Falcon512.Ring.Carrier.ROMParams.Names.mag1Digits_val,
+        Generated.Falcon512.Ring.Carrier.ROMParams.Names.normBoundDigits_val] at ha
+      simp only [List.mapIdx_cons, List.mapIdx_nil, List.cons_append, List.nil_append,
+        List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_s2_header.1 value_s2_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_signature_2es1_header.1 value_signature_2es1_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_signature_2eQ_header.1 value_signature_2eQ_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_magnitudes_2emag2_header.1 value_magnitudes_2emag2_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv value_encoding_2elow2_header.1 value_encoding_2elow2_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
+          value_range_2esignature_2eequation_2eq_2ed0_header.1
+          value_range_2esignature_2eequation_2eq_2ed0_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
+          value_range_2esignature_2eequation_2eq_2ed1_header.1
+          value_range_2esignature_2eequation_2eq_2ed1_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
+          value_range_2esignature_2eequation_2eq_2ed2_header.1
+          value_range_2esignature_2eequation_2eq_2ed2_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
+          value_range_2emagnitudes_2emag1_2ed0_header.1
+          value_range_2emagnitudes_2emag1_2ed0_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
+          value_range_2emagnitudes_2emag1_2ed1_header.1
+          value_range_2emagnitudes_2emag1_2ed1_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
+          value_range_2enorm_2ebound_2ed0_header.1
+          value_range_2enorm_2ebound_2ed0_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
+          value_range_2enorm_2ebound_2ed1_header.1
+          value_range_2enorm_2ebound_2ed1_kind
+      · exact Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.privCellB_of_kind_priv
+          value_range_2enorm_2ebound_2ed2_header.1
+          value_range_2enorm_2ebound_2ed2_kind
 
 /-- The source strategy reads the complete checked statement and cell summaries. -/
 instance : FalconRingSource program where
@@ -360,19 +336,9 @@ instance : FalconRingSource program where
 /-- The realization fields, sizes and ownership follow from named checked metadata. -/
 instance : FalconCarrierHonest program where
   refsOrdered := Generated.Falcon512.Ring.Carrier.ROMParams.conditions.wellFormed.refsOrdered
-  idx9 := rfl
-  realPreds := by
-    intro q hq
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-    rcases hq with rfl | rfl | rfl | rfl | rfl
-    · exact program.inSource_of_realization predicate_range_2emagnitudes_2emag1_2etop_role.2
-    · exact program.inSource_of_realization predicate_range_2eencoding_2ebudget_2ereconstruct_role.2
-    · exact program.inSource_of_realization predicate_range_2eencoding_2ebudget_2etop_role.2
-    · exact program.inSource_of_realization predicate_range_2enorm_2ebound_2etop_role.2
-    · exact program.inSource_of_realization predicate_encoding_2ehigh2_2eq_role.2
-  quotKind := value_signature_2eequation_2eq_kind
-  mag1Kind := value_magnitudes_2emag1_kind
-  sqKind := value_norm_2esquares_kind
+  quotKind := ⟨_, _, _, rfl, value_signature_2eequation_2eq_kind⟩
+  mag1Kind := ⟨_, _, rfl, value_magnitudes_2emag1_kind⟩
+  sqKind := ⟨_, _, _, rfl, value_norm_2esquares_kind⟩
   fields := by
     intro v hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
@@ -382,8 +348,10 @@ instance : FalconCarrierHonest program where
     · exact valueShape_field value_norm_2esquares_header.2
   roleFields := by
     intro p hp
-    change p ∈ [(10, .s2), (11, .s1), (13, .high), (16, .mag2), (17, .low2), (25, (.quotD 0)), (26, (.quotD 1)), (27, (.quotD 2)), (28, (.mag1D 0)), (29, (.mag1D 1)), (38, (.normD 0)), (39, (.normD 1)), (40, (.normD 2))] at hp
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rw [carrierRoles, Generated.Falcon512.Ring.Carrier.ROMParams.Names.signatureEquationQDigits_val, Generated.Falcon512.Ring.Carrier.ROMParams.Names.mag1Digits_val,
+      Generated.Falcon512.Ring.Carrier.ROMParams.Names.normBoundDigits_val] at hp
+    simp only [List.mapIdx_cons, List.mapIdx_nil, List.cons_append, List.nil_append,
+      List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · exact valueShape_field value_s2_header.2
     · exact valueShape_field value_signature_2es1_header.2
@@ -398,26 +366,52 @@ instance : FalconCarrierHonest program where
     · exact valueShape_field value_range_2enorm_2ebound_2ed0_header.2
     · exact valueShape_field value_range_2enorm_2ebound_2ed1_header.2
     · exact valueShape_field value_range_2enorm_2ebound_2ed2_header.2
-  sizes512 := by
-    intro v hv
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-    rcases hv with rfl | rfl | rfl | rfl | rfl | rfl
-    · exact valueShape_size value_s2_header.2
-    · exact valueShape_size value_range_2esignature_2eequation_2eq_2ed0_header.2
-    · exact valueShape_size value_range_2esignature_2eequation_2eq_2ed1_header.2
-    · exact valueShape_size value_range_2esignature_2eequation_2eq_2ed2_header.2
-    · exact valueShape_size value_range_2emagnitudes_2emag1_2ed0_header.2
-    · exact valueShape_size value_range_2emagnitudes_2emag1_2ed1_header.2
-  sizes1 := by
-    intro v hv
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-    rcases hv with rfl | rfl | rfl
-    · exact valueShape_size value_range_2enorm_2ebound_2ed0_header.2
-    · exact valueShape_size value_range_2enorm_2ebound_2ed1_header.2
-    · exact valueShape_size value_range_2enorm_2ebound_2ed2_header.2
-  lens := by rw [values_length]; decide
+  digitSizes := by
+    refine ⟨fun d hd => ?_, fun d hd => ?_, fun d hd => ?_⟩
+    · rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.signatureEquationQDigits_val] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl | rfl
+      · exact valueShape_size value_range_2esignature_2eequation_2eq_2ed0_header.2
+      · exact valueShape_size value_range_2esignature_2eequation_2eq_2ed1_header.2
+      · exact valueShape_size value_range_2esignature_2eequation_2eq_2ed2_header.2
+    · rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.mag1Digits_val] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · exact valueShape_size value_range_2emagnitudes_2emag1_2ed0_header.2
+      · exact valueShape_size value_range_2emagnitudes_2emag1_2ed1_header.2
+    · rw [Generated.Falcon512.Ring.Carrier.ROMParams.Names.normBoundDigits_val] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl | rfl
+      · exact valueShape_size value_range_2enorm_2ebound_2ed0_header.2
+      · exact valueShape_size value_range_2enorm_2ebound_2ed1_header.2
+      · exact valueShape_size value_range_2enorm_2ebound_2ed2_header.2
+  lens := by refine ⟨?_, ?_, ?_⟩ <;> rw [values_length] <;> decide
   bound := Generated.Falcon512.Ring.Carrier.ROMParams.conditions.derivable.elim fun _ hD => hD.bound
-  cover := predicates_length
+  cover := by
+    intro q hq hs
+    rw [predicates_length] at hq
+    have hreal : ∀ r ∈ names.realizationPreds.map RealizedProgram.Id.val, q ≠ r := by
+      intro r hr h
+      subst h
+      simp only [Generated.Falcon512.Ring.Carrier.ROMParams.Names.realizationPreds_val, List.map_cons, List.map_nil, List.mem_cons,
+        List.not_mem_nil, or_false] at hr
+      rcases hr with rfl | rfl | rfl | rfl | rfl
+      · rw [program.inSource_of_realization predicate_range_2emagnitudes_2emag1_2etop_role.2] at hs
+        contradiction
+      · rw [program.inSource_of_realization
+          predicate_range_2eencoding_2ebudget_2ereconstruct_role.2] at hs
+        contradiction
+      · rw [program.inSource_of_realization predicate_range_2eencoding_2ebudget_2etop_role.2] at hs
+        contradiction
+      · rw [program.inSource_of_realization predicate_range_2enorm_2ebound_2etop_role.2] at hs
+        contradiction
+      · rw [program.inSource_of_realization predicate_encoding_2ehigh2_2eq_role.2] at hs
+        contradiction
+    simp only [Generated.Falcon512.Ring.Carrier.ROMParams.Names.realizationPreds_val, List.map_cons, List.map_nil, List.mem_cons,
+      List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hreal
+    simp only [FalconRingCNames.carrierPreds, shape_reads, List.mem_cons, List.not_mem_nil,
+      or_false]
+    omega
 
 
 end GordieHowe.Falcon512.Ring.Carrier.ROMParams

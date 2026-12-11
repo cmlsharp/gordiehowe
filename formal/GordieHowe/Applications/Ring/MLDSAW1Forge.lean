@@ -163,6 +163,9 @@ instance (i : (oneMsgSpec Wit).ChallengeIdx) : Fintype ((oneMsgSpec Wit).Challen
 instance (i : (oneMsgSpec Wit).ChallengeIdx) : Nonempty ((oneMsgSpec Wit).Challenge i) :=
   ⟨(oneMsgSpec_challengeEquiv i).symm ()⟩
 
+instance (i : (oneMsgSpec Wit).ChallengeIdx) : Inhabited ((oneMsgSpec Wit).Challenge i) :=
+  ⟨(oneMsgSpec_challengeEquiv i).symm ()⟩
+
 instance (i : (oneMsgSpec Wit).ChallengeIdx) : DecidableEq ((oneMsgSpec Wit).Challenge i) :=
   (oneMsgSpec_challengeEquiv i).decidableEq
 

@@ -97,6 +97,15 @@ instance rounds_challengeNonempty : (k : ℕ) →
     inferInstanceAs (∀ i : (one .P_to_V (F × F) ++ (one .V_to_P F ++ rounds F k)).ChallengeIdx,
       Nonempty ((one .P_to_V (F × F) ++ (one .V_to_P F ++ rounds F k)).Challenge i))
 
+/-- The default challenges of the sumcheck phase: `0` in every round. -/
+instance rounds_challengeInhabited : (k : ℕ) →
+    ∀ i : (rounds F k).ChallengeIdx, Inhabited ((rounds F k).Challenge i)
+  | 0 => empty_inhabited
+  | k + 1 =>
+    letI := rounds_challengeInhabited k
+    inferInstanceAs (∀ i : (one .P_to_V (F × F) ++ (one .V_to_P F ++ rounds F k)).ChallengeIdx,
+      Inhabited ((one .P_to_V (F × F) ++ (one .V_to_P F ++ rounds F k)).Challenge i))
+
 end Field
 
 end GordieHowe.IOP

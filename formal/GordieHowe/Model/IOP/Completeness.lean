@@ -207,17 +207,31 @@ theorem run_proverFor (H : Stmt → CausalTranscript P) (default ch : P.Challeng
     (proverFor H default).run x ch = (H x).transcript ch :=
   (runTo_proverFor H default ch x n le_rfl).trans ((H x).run_eq default ch)
 
-/-- **A causal transcript family realized as a prover**: `proverFor` with the future challenges
-filled by a classically chosen value of each challenge type. The value is never read: every run is
-the family's transcript (`run_realize`). A computable realization would need a chosen element of
-every challenge type. -/
-noncomputable def realize [∀ i, Nonempty (P.Challenge i)] (H : Stmt → CausalTranscript P) :
-    Prover P Stmt :=
-  proverFor H fun _ => Classical.arbitrary _
+/-- The online prover of a causal family does not depend on the values filling the future
+challenges. -/
+theorem prover_eq (H : CausalTranscript P) (d d' : P.Challenges) : H.prover d = H.prover d' := by
+  funext i u tr
+  apply H.causal i
+  intro j hj
+  simp only [completeChallenges, dif_pos hj]
 
-theorem run_realize [∀ i, Nonempty (P.Challenge i)] (H : Stmt → CausalTranscript P)
+/-- **A causal transcript family realized as a prover**: `proverFor` with the future challenges
+filled by the `default` value of each challenge type. The value is never read: every run is the
+family's transcript (`run_realize`), and any other filler gives the same prover
+(`proverFor_eq_realize`). -/
+def realize [∀ i, Inhabited (P.Challenge i)] (H : Stmt → CausalTranscript P) : Prover P Stmt :=
+  proverFor H fun _ => default
+
+theorem run_realize [∀ i, Inhabited (P.Challenge i)] (H : Stmt → CausalTranscript P)
     (ch : P.Challenges) (x : Stmt) : (realize H).run x ch = (H x).transcript ch :=
   run_proverFor H _ ch x
+
+/-- Realizing a causal family with any filler of the future challenges gives `realize`. -/
+theorem proverFor_eq_realize [∀ i, Inhabited (P.Challenge i)] (H : Stmt → CausalTranscript P)
+    (d : P.Challenges) : proverFor H d = realize H := by
+  funext i x tr
+  simp only [realize, proverFor]
+  rw [prover_eq (H x) d (fun _ => default)]
 
 end CausalTranscript
 

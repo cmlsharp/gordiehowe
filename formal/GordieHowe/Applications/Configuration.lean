@@ -708,7 +708,7 @@ statement (`coinLaw`), in the format `proofBound` (`ProofSystemTranscript.prover
 prover of every completeness, zero-knowledge and witness-indistinguishability statement of the
 configuration. -/
 @[config_template]
-noncomputable abbrev prover (C : R.ProofSystem) {Inp : Type}
+abbrev prover (C : R.ProofSystem) {Inp : Type}
     {relH : Set (Valuation R F × Inp)} (H : HonestStrategy R F relH) :=
   (R.T C).prover R.kS (F.hb C) (proofFormat R F C)
     (RealizedProgram.ProofSystem.IOP.honest (honestProver R F C H))

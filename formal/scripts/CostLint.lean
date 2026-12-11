@@ -658,28 +658,13 @@ def computabilityFailures (reductions : Array Name) : MetaM (Array (Name × Stri
   return (strict ++ runtime, checked)
 
 /-- The additional-runtime failure ceiling: the number of additional-runtime failures the library
-has, 98. Among them is `RealizedProgram.ProofSystem.IOP.sealedHonest`, the honest prover of the
-sealed composite, which has no compiled code exactly as the honest causal prover
-`RealizedProgram.ProofSystem.IOP.honest` it renames. The user raised the ceiling from 62 to 63 on
-2026-11-19 for `MLDSA44.Emulated.V2Params.prover`, the ML-DSA-44 V2 configuration's honest prover,
-and from 63 to 64 on 2026-11-19 for `MLDSA44.Emulated.V2QParams.prover`, the ML-DSA-44 V2
-configuration's honest prover at the quantum-sized parameters. The user raised it from 64 to 66 on
-2026-11-22 for `GordieHowe.Falcon512.Emulated.V2Params.prover` and
-`GordieHowe.Falcon512.Emulated.V2QParams.prover`, the honest provers of the emulated Falcon-512 V2
-and V2Q configurations. All four have no compiled code as every other application's `prover`;
-making the provers computable is queued. The user raised it from 66 to 82 on 2026-11-28 for the 16
-definitions of the native ML-DSA-44 ring roots at V2 and V2Q, `baseSigner`, `bindingBase`,
-`bindingPS`, `bindingScheme`, `convertedBase`, `convertedScheme`, `prover` and `scheme` of
-`GordieHowe.MLDSA44.Ring.Native.V2Params` and of `GordieHowe.MLDSA44.Ring.Native.V2QParams`: they
-have no compiled code as the same definitions of the V1 ring roots (the base signers and schemes
-read the noncomputable configuration record, the provers are the honest provers). The user raised
-it from 82 to 98 on 2026-11-30 for the same 16 definitions of the ML-DSA-44 ring carrier roots at
-V2 and V2Q, of `GordieHowe.MLDSA44.Ring.Carrier.V2Params` and of
-`GordieHowe.MLDSA44.Ring.Carrier.V2QParams`, for the same reasons; making the provers computable is
-still queued. The ceiling may be lowered as repairs land; raising it is not permitted without the
-user. Extractors, simulators and regressions against the pinned baseline never belong to this
-allowance. -/
-def runtimeFailureCeiling : Nat := 98
+has, 93. They are the applications' honest provers (`prover`), the ring roots' schemes and binding
+proof systems (`scheme`, `convertedScheme`, `bindingScheme`, `bindingPS`), and
+`SPBCS.niProverZKM`, the classical semantics of the spBCS honest prover, which lists its slots with
+`Finset.toList`. The base signers of the ML-DSA-44 and Falcon-512 ring roots at V2 and V2Q compile. The ceiling may
+be lowered as repairs land; raising it is not permitted without the user. Extractors, simulators
+and regressions against the pinned baseline never belong to this allowance. -/
+def runtimeFailureCeiling : Nat := 93
 
 /-- Fail when additional runtime failures exceed the fixed allowance. The explicit limit also
 lets the regression fixture exercise the boundary with a small pair of actual failures. -/

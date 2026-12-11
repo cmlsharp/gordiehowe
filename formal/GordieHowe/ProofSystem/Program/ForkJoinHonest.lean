@@ -98,11 +98,11 @@ def Honest.prefixFamily (y : I) (c : Hc.Coins) (x : Stmt) : CausalTranscript (C.
         Hc.app.prover x y c.pads
 
 /-- The honest prefix prover. -/
-noncomputable def Honest.prefixProver (y : I) (c : Hc.Coins) : Prover (C.P .pre) Stmt :=
+def Honest.prefixProver (y : I) (c : Hc.Coins) : Prover (C.P .pre) Stmt :=
   CausalTranscript.realize (Hc.prefixFamily y c)
 
 /-- **The honest branch `b` of domain `d`** on the domain's statement after the prefix. -/
-noncomputable def Honest.branchProver (d : Fin C.m) (b : Fin (C.circuit d).nb) (y : I)
+def Honest.branchProver (d : Fin C.m) (b : Fin (C.circuit d).nb) (y : I)
     (c : Hc.Coins) : Prover (C.P (.br d b)) C.PostStmt :=
   CausalTranscript.realize (P := (C.circuit d).branch b) fun z =>
     (Hc.circuit d).branch b (C.domainStmt d z).pub (Hc.wit y c.pads d) (c.circuits d)
@@ -110,14 +110,14 @@ noncomputable def Honest.branchProver (d : Fin C.m) (b : Fin (C.circuit d).nb) (
 
 /-- **The honest join part of domain `d`** on the domain's statement and its branches'
 transcripts. -/
-noncomputable def Honest.joinProver (d : Fin C.m) (y : I) (c : Hc.Coins) :
+def Honest.joinProver (d : Fin C.m) (y : I) (c : Hc.Coins) :
     Prover (C.P (.jn d)) (SeqStmt C.PostStmt C.P (C.branchTerm d)) :=
   CausalTranscript.realize (P := (C.circuit d).join) fun z =>
     (Hc.circuit d).join (C.domainStmt d z.1).pub (Hc.wit y c.pads d) (c.circuits d)
       (C.domainStmt d z.1).rounds (C.branchTrs d z.2)
 
 /-- **The honest causal prover** (module docstring). -/
-noncomputable def honest (y : I) (c : Hc.Coins) : CausalProver C.P C.term Stmt :=
+def honest (y : I) (c : Hc.Coins) : CausalProver C.P C.term Stmt :=
   (CausalProver.ofLeaf (P := C.P) (j := .pre) (Hc.prefixProver y c)).seq
     (CausalProver.nodeN .par C.m fun d =>
       (CausalProver.nodeN .par (C.circuit d).nb fun b =>

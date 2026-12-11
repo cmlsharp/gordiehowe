@@ -84,6 +84,12 @@ instance instNonemptySealP [hN : ∀ j (i : (P j).ChallengeIdx), Nonempty ((P j)
   Sum.casesOn (motive := fun j => ∀ i, Nonempty ((sealP P j).Challenge i)) j hN
     fun _ i => ((PartCharges.isEmpty_prover Unit).false i).elim
 
+/-- The sealed components' default challenges (by cases). -/
+instance instInhabitedSealP [hI : ∀ j (i : (P j).ChallengeIdx), Inhabited ((P j).Challenge i)]
+    (j : SealIdx ι) : ∀ i, Inhabited ((sealP P j).Challenge i) :=
+  Sum.casesOn (motive := fun j => ∀ i, Inhabited ((sealP P j).Challenge i)) j hI
+    fun _ i => ((PartCharges.isEmpty_prover Unit).false i).elim
+
 /-- **The seal leaf's prover**: it sends the one message, which carries nothing. -/
 def sealProver (Stmt : Type) : Prover (sealP P (Sum.inr ())) Stmt := fun _ _ _ => ()
 

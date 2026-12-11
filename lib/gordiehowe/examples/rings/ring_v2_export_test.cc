@@ -11,7 +11,8 @@
 //                                   sources, and the native single-signature
 //                                   export where the native ring holds it
 //   RingV2Export.Falcon512{V2,V2Q}  both Falcon-512 rings, sealed with
-//                                   canonical columns
+//                                   canonical columns, with their names
+//                                   (falcon_ring_names)
 // and the embedding sources (ring_sources.h):
 //   RingSources.PublishedShared     at the published profiles every source
 //                                   is the single-signature program
@@ -239,6 +240,27 @@ void falcon_rings() {
                            std::istreambuf_iterator<char>());
     EXPECT_NE(text.find("sealing"), std::string::npos) << plan;
     EXPECT_NE(text.find("canonicalColumns"), std::string::npos) << plan;
+    // The ring's names (falcon_ring_names), its predicates' roles, and the
+    // configured program's honest conditions.
+    const fs::path dir = fs::path(plan).parent_path();
+    const bool carrier = plan.find("/Carrier/") != std::string::npos;
+    std::ifstream nin(dir / "Names.lean");
+    const std::string names((std::istreambuf_iterator<char>(nin)),
+                            std::istreambuf_iterator<char>());
+    std::vector<std::string> parts = {
+        std::string("instance names : GordieHowe.Falcon512.Ring.FalconRing") +
+            (carrier ? "C" : "N") + "Names Program.program where\n",
+        "  memberSelectFold := ⟨", "  power256Ref := ⟨", "  signatureZero := ⟨"};
+    if (carrier)
+      parts.insert(parts.end(), {"  signatureEquationQBase := ", "  normSumZero := ⟨",
+                                 "@[shape_reads] theorem mag1Digits_val"});
+    else
+      parts.insert(parts.end(), {"  encodingSlackOffset := ⟨", "  normZero := ⟨",
+                                 "  encodingMidIdx := idx"});
+    for (const std::string &part : parts)
+      EXPECT_NE(names.find(part), std::string::npos) << dir << ": " << part;
+    for (const char *leaf : {"NameFacts.lean", "PredicateRoles.lean", "Completion.lean"})
+      EXPECT_TRUE(fs::exists(dir / leaf)) << dir << ": " << leaf;
   }
 }
 

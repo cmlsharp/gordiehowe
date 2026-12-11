@@ -97,6 +97,16 @@ instance (i : (ir.paperSpec I).ChallengeIdx) : Fintype ((ir.paperSpec I).Challen
 instance (i : (ir.paperSpec I).ChallengeIdx) : Nonempty ((ir.paperSpec I).Challenge i) :=
   ir.paperNonempty I _ i.2
 
+/-- The default challenge of a challenge round of the paper's `Π_P₀`. -/
+def paperDefault : (rd : Round) → rd.dir = .V_to_P → ir.PaperRoundTy I rd
+  | .chal _, _ => fun _ => default
+  | .final, _ => ()
+  | .commit, h => nomatch h
+  | .late _, h => nomatch h
+
+instance (i : (ir.paperSpec I).ChallengeIdx) : Inhabited ((ir.paperSpec I).Challenge i) :=
+  ⟨ir.paperDefault I _ i.2⟩
+
 /-- **A round's message without its pads**: the committed assignment's values; every other
 message as it is. -/
 def forgetRound : (rd : Round) → ir.RoundTy I rd → ir.PaperRoundTy I rd

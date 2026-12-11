@@ -101,7 +101,7 @@ variable {X₀ W : Type} {rel₀ : Set (X₀ × W)} {C : RealizedProgram.ProofSy
 honest prover `Hc` of `C` (`RealizedProgram.ProofSystem.IOP.honest`) on the honest input of a ring
 witness at the statement `V.stmt x`, proofs in the format `pB`, verification after the check
 `V.check`, acceptance decided by `decAcceptedQ`. -/
-noncomputable abbrev proofSystem :
+abbrev proofSystem :
     RingSignature.ProofSystem (Bits (queryBits TD.k (2 * TD.k) kS (2 ^ 40)))
       (XOut TD.k (Configurations.fsExtraBytes + TD.maxGrant))
       (RingSignature.RingStmt B) (RingSignature.RingWit B)

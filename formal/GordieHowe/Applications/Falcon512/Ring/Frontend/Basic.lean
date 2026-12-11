@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.Applications.Falcon512.Frontend.Norm
+public import GordieHowe.Applications.Falcon512.Names.Ring
 public import GordieHowe.Applications.Falcon512.Ring.Native.System.Composite
 public import GordieHowe.Language.Library.TableSelect
 public import GordieHowe.Language.Library.EvalPoint
@@ -63,15 +64,16 @@ open scoped NNReal ENNReal
 theorems read the powers, the digests and the multiplexer fold. -/
 class FalconRingPowers (program : RealizedProgram) extends RealizedProgram.TableSelect program
 
-/-- **The Falcon ring selection's identifiers** (decided per program): domain `0`, predicate `0`
-(`member.signer`), `6` index bits, `64` rows, challenge `0` (`member.ring.gamma`). -/
-class FalconRingSelect (program : RealizedProgram) [FalconRingPowers program] : Prop where
+/-- **The Falcon ring selection's identifiers** (decided per program): domain `A`, the membership
+`member.signer`, `6` index bits, `64` rows, the challenge `member.ring.gamma`. -/
+class FalconRingSelect (program : RealizedProgram) [RN : FalconRingNames program]
+    [FalconRingPowers program] : Prop where
   /-- The identifiers. -/
-  ids : (RealizedProgram.TableSelect.shape program).dom = 0 ∧
-    (RealizedProgram.TableSelect.shape program).pred = 0 ∧
+  ids : (RealizedProgram.TableSelect.shape program).dom = RN.domainA ∧
+    (RealizedProgram.TableSelect.shape program).pred = RN.memberSigner ∧
     (RealizedProgram.TableSelect.shape program).bits = 6 ∧
     (RealizedProgram.TableSelect.shape program).rows = 64 ∧
-    (RealizedProgram.TableSelect.shape program).chal = 0
+    (RealizedProgram.TableSelect.shape program).chal = RN.memberRingGamma
 
 /-- **The index bits** (`member.signer.index`). -/
 abbrev FalconRingSelect.idx (program : RealizedProgram) [FalconRingPowers program] : ℕ :=
@@ -96,13 +98,14 @@ theorem lowBits_lt {b : ℕ → ℕ} (hb : ∀ i, b i ≤ 1) : ∀ t, lowBits b 
 /-! ## The membership -/
 
 /-- **The membership's left side** (`member.signer`): `Σ_k spectrum_k γ^k` less the digest the
-index bits select, at the spectrum `spec`, the powers `pow`, the index bits `idx` and the constant
-`−1` (`mOne`). -/
-def memberLhs (spec pow idx mOne : ℕ) : RealizedProgram.Expr :=
+index bits select, at the spectrum `spec`, the powers `pow`, the index bits `idx`, the shared
+expression `fold` of the digests the low five bits select (between which the top bit chooses) and
+the constant `−1` (`mOne`). -/
+def memberLhs (spec pow idx fold mOne : ℕ) : RealizedProgram.Expr :=
   .add (.apply (.sum 512) (.mul (.reindex [(0, 1, 512)] (.reindex [(0, 1, 512)] (.leaf spec)))
     (.reindex [(0, 1, 512)] (.leaf pow))))
-    (.scale (.const mOne) (.mux (.reindex [(5, 0, 1)] (.leaf idx)) (.reindex [(1, 0, 1)] (.ref 20))
-      (.reindex [(0, 0, 1)] (.ref 20))))
+    (.scale (.const mOne) (.mux (.reindex [(5, 0, 1)] (.leaf idx)) (.reindex [(1, 0, 1)] (.ref fold))
+      (.reindex [(0, 0, 1)] (.ref fold))))
 
 /-- **The signature equation's left side** (`signature.equation`) of a Falcon ring, one
 coordinate: `Σ_t E_t r^t − (Σ_m spectrum_m λ_m) (Σ_t s2_t r^t) + (r^512 + 1) Σ_t Q_t r^t`, at the
@@ -151,181 +154,153 @@ instance (FA : RealizedProgram.FieldInterp) [AField FA] : RingField FA 12288 whe
   toNat_zero := AField.toNat_zero
   toNat_one := AField.toNat_one
 
-/-- **The program facts of a Falcon ring's membership** (decided per program; the native rings and
-the carrier rings number their values differently): domain `0` of field `0`; the ring
-(`statement.ring`, `ring`), the spectrum (`spec`), the powers (`pow`), the zero constant (`zero`),
-the transform root (`psi`) and the constant `−1` (`mOne`) of the field; the membership
-`member.signer` (predicate `0`) and the index bits' type check (`idxPred`), source predicates; the
-table selection's record, rows and row map; the kinds, fields and sizes of the values read; the
-challenge `γ`. -/
-class FalconRingMember (program : RealizedProgram) [FalconRingPowers program] [FalconRingSelect program]
-    where
-  /-- `statement.ring`. -/
-  ring : ℕ
-  /-- `key.spectrum`. -/
-  spec : ℕ
-  /-- `member.ring.powers`. -/
-  pow : ℕ
-  /-- The zero constant of one coordinate. -/
-  zero : ℕ
+/-- **The program facts of a Falcon ring's membership** (decided per program, at the ring's names
+`FalconRingNames`): domain `A` of field `0`; the transform root (`psi`) and the constant `−1`
+(`mOne`) of the field; the membership `member.signer` and the index bits' type check
+`member.signer.index.boolean`, source predicates; the membership's zero `member.zero`; the table
+selection's record (`key.spectrum`), rows (`statement.ring`) and row map; the kinds, fields and
+sizes of the values read; the challenge `member.ring.gamma`. -/
+class FalconRingMember (program : RealizedProgram) [RN : FalconRingNames program]
+    [FalconRingPowers program] [FalconRingSelect program] where
   /-- The transform root. -/
   psi : ℕ
   /-- The constant `−1` of the field. -/
   mOne : ℕ
-  /-- `member.signer.index.boolean`. -/
-  idxPred : ℕ
-  /-- `statement.c`. -/
-  chal : ℕ
-  /-- `s2`. -/
-  s2 : ℕ
-  /-- Domain `0` has field `0`. -/
-  domainField0 : program.domainField 0 = 0
+  /-- Domain `A` has field `0`. -/
+  domainField0 : program.domainField RN.domainA = 0
   /-- `member.signer`: `Σ_k spectrum_k γ^k` is the selected digest. -/
-  member : ∃ t, (program.predicate 0).body =
-    .equal 0 (memberLhs spec pow (FalconRingSelect.idx program) mOne) (.leaf zero) t
+  member : ∃ t, (program.predicate RN.memberSigner).body =
+    .equal RN.domainA (memberLhs RN.keySpectrum RN.memberRingPowers (FalconRingSelect.idx program)
+      RN.memberSelectFold mOne) (.leaf RN.memberZero) t
   /-- `member.signer.index.boolean`. -/
-  idxBool : ∃ t, (program.predicate idxPred).body = .equal 0
+  idxBool : ∃ t, (program.predicate RN.memberSignerIndexBoolean).body = .equal RN.domainA
     (.mul (.leaf (FalconRingSelect.idx program)) (.leaf (FalconRingSelect.idx program)))
     (.leaf (FalconRingSelect.idx program)) t
   /-- The two predicates are source predicates. -/
-  inSource : ∀ p ∈ [0, idxPred],
+  inSource : ∀ p ∈ [(RN.memberSigner : ℕ), RN.memberSignerIndexBoolean],
     p < program.predicates.length ∧ program.inSource (program.predicate p) = true
   /-- The zero constant. -/
-  consts : program.isConstant zero = true ∧ (program.constEntries zero).getD 0 0 = 0
+  consts : program.isConstant RN.memberZero = true ∧
+    (program.constEntries RN.memberZero).getD 0 0 = 0
   /-- The table selection's identifiers: the record is the spectrum, the rows the ring, the row
   map the natural-order transform of length `512` at `ψ`. -/
-  table : (RealizedProgram.TableSelect.shape program).record = .leaf spec ∧
-    (RealizedProgram.TableSelect.shape program).parts = [(ring, 512)] ∧
+  table : (RealizedProgram.TableSelect.shape program).record = .leaf RN.keySpectrum ∧
+    (RealizedProgram.TableSelect.shape program).parts = [((RN.statementRing : ℕ), 512)] ∧
     (RealizedProgram.TableSelect.shape program).map = [⟨true, true, 512, 0, psi⟩] ∧
-    (RealizedProgram.TableSelect.shape program).zero = zero ∧
+    (RealizedProgram.TableSelect.shape program).zero = RN.memberZero ∧
     (RealizedProgram.TableSelect.shape program).mOne = mOne ∧
-    (RealizedProgram.TableSelect.shape program).idxPred = idxPred ∧
-    (RealizedProgram.TableSelect.shape program).pow = pow
+    (RealizedProgram.TableSelect.shape program).idxPred = RN.memberSignerIndexBoolean ∧
+    (RealizedProgram.TableSelect.shape program).pow = RN.memberRingPowers
   /-- The ring is an opaque statement value with no arguments. -/
-  ringKind : (program.value ring).kind = .pub (.opaque "statement.ring" [])
+  ringKind : (program.value RN.statementRing).kind = .pub (.opaque "statement.ring" [])
   /-- The challenge is an opaque statement value with no arguments. -/
-  chalKind : (program.value chal).kind = .pub (.opaque "statement.c" [])
+  chalKind : (program.value RN.statementC).kind = .pub (.opaque "statement.c" [])
   /-- The challenge and the ring are distinct values. -/
-  chal_ne_ring : chal ≠ ring
+  chal_ne_ring : (RN.statementC : ℕ) ≠ RN.statementRing
   /-- The values read are of field `0`. -/
-  fields : ∀ v ∈ [(RealizedProgram.TableSelect.shape program).one, zero, ring, spec,
-    FalconRingSelect.idx program, (RealizedProgram.TableSelect.shape program).gamma, pow,
-    (RealizedProgram.TableSelect.shape program).dig, chal, s2],
+  fields : ∀ v ∈ [(RealizedProgram.TableSelect.shape program).one, (RN.memberZero : ℕ),
+    RN.statementRing, RN.keySpectrum, FalconRingSelect.idx program,
+    (RealizedProgram.TableSelect.shape program).gamma, RN.memberRingPowers,
+    (RealizedProgram.TableSelect.shape program).dig, RN.statementC, RN.s2],
     program.valueField v = 0
   /-- The sizes of the values read. -/
   sizes : (program.value (FalconRingSelect.idx program)).size = 6 ∧
-    (program.value spec).size = 512 ∧ (program.value ring).size = 32768 ∧
-    (program.value chal).size = 512 ∧ (program.value s2).size = 512
-  /-- Challenge `0` is one full coordinate of field `0`. -/
-  chal0 : (program.challenge 0).size = 1 ∧ (program.challenge 0).sampler = .full ∧
-    program.chalField 0 = 0
+    (program.value RN.keySpectrum).size = 512 ∧ (program.value RN.statementRing).size = 32768 ∧
+    (program.value RN.statementC).size = 512 ∧ (program.value RN.s2).size = 512
+  /-- `member.ring.gamma` is one full coordinate of field `0`. -/
+  chalGamma : (program.challenge RN.memberRingGamma).size = 1 ∧
+    (program.challenge RN.memberRingGamma).sampler = .full ∧
+    program.chalField RN.memberRingGamma = 0
   /-- `member.ring.gamma` is a challenge of the source program (the native rings also draw the
   signature equation's `signature.r`). -/
-  isSourceChal_zero : program.IsSourceChal 0
+  isSourceChal_gamma : program.IsSourceChal RN.memberRingGamma
   /-- The program has values. -/
   values_length : 0 < program.values.length
   /-- The spectrum, the index bits and `s2` are committed. -/
-  privKinds : (program.value spec).kind = .priv ∧
-    (program.value (FalconRingSelect.idx program)).kind = .priv ∧ (program.value s2).kind = .priv
+  privKinds : (program.value RN.keySpectrum).kind = .priv ∧
+    (program.value (FalconRingSelect.idx program)).kind = .priv ∧
+    (program.value RN.s2).kind = .priv
 
 /-- **The program facts of a Falcon ring's signature equation at a random point** (decided per
-program; the native rings and the carriers number their values differently, and both extend
-them, `FalconRingBase`, `FalconCarrierBase`): the equation's first vector `sigE` (`512`
-coordinates, headed by `statement.c`), the high half `signature.Q` (`q`), `signature.r` and its
-challenge, the constants `1` and `0`, the public values `r^t` (`pw`), `λ` (`lam`) and `r^512 + 1`
-(`rn`), the shared expressions of `r^t` and `r^256`; the predicate `signature.equation`, a source
-predicate; the program's `512⁻¹` and `ψ⁻¹` (`nInv`, `psiInv`, read in a field by
-`FalconRandomPointField`); the challenge `signature.r`, a source challenge of one full coordinate;
-the public values' definitions and the powers the symbolic-power matcher reads; the fields and
-kinds of the values read. -/
-class FalconRandomPoint (program : RealizedProgram) [FalconRingPowers program]
-    [FalconRingSelect program] [FalconRingMember program] where
+program, at the ring's names; the native rings and the carriers both extend them, `FalconRingBase`,
+`FalconCarrierBase`): the equation's first vector `sigE` (`512` coordinates, headed by
+`statement.c`), the high half `signature.Q`, `signature.r` and its challenge, the constants
+`member.one` and the equation's zero, the public values `r^t` (`signature.equation.public0`), `λ`
+(`signature.lambda`) and `r^512 + 1` (`signature.equation.public1`), the shared expressions of
+`r^t` and `r^256`; the predicate `signature.equation`, a source predicate; the program's `512⁻¹`
+and `ψ⁻¹` (`nInv`, `psiInv`, read in a field by `FalconRandomPointField`); the challenge
+`signature.r`, a source challenge of one full coordinate; the public values' definitions and the
+powers the symbolic-power matcher reads; the fields and kinds of the values read. -/
+class FalconRandomPoint (program : RealizedProgram) [RN : FalconRingNames program]
+    [FalconRingPowers program] [FalconRingSelect program] [FalconRingMember program] where
   /-- The equation's first vector `E`. -/
   sigE : RealizedProgram.Expr
-  /-- `signature.Q`, the high half of the product by `X^512 + 1`. -/
-  q : ℕ
-  /-- `signature.r`. -/
-  r : ℕ
-  /-- `signature.r`'s challenge. -/
-  rChal : ℕ
-  /-- The constant `1` (one coordinate). -/
-  one : ℕ
-  /-- The constant `0` (one coordinate). -/
-  zero1 : ℕ
-  /-- `r^t`, `t < 512` (`signature.equation.public0`). -/
-  pw : ℕ
-  /-- `λ = 512⁻¹ Ntt_{ψ⁻¹}(1, r, …, r^511)` (`signature.lambda`). -/
-  lam : ℕ
-  /-- `r^512 + 1` (`signature.equation.public1`). -/
-  rn : ℕ
-  /-- The shared expression of `r^t`. -/
-  pwRef : ℕ
-  /-- The shared expression of `r^256`. -/
-  r256Ref : ℕ
-  /-- `signature.equation`. -/
-  sigPred : ℕ
   /-- The constant `512⁻¹`. -/
   nInv : ℕ
   /-- The constant `ψ⁻¹`. -/
   psiInv : ℕ
   /-- `signature.equation`: the signature equation at `r`. -/
-  sig : ∃ t, (program.predicate sigPred).body = .equal 0
-    (sigLhs sigE (FalconRingMember.spec program) (FalconRingMember.s2 program) q pw lam rn
-      (FalconRingMember.mOne program)) (.leaf zero1) t
+  sig : ∃ t, (program.predicate RN.signatureEquation).body = .equal RN.domainA
+    (sigLhs sigE RN.keySpectrum RN.s2 RN.signatureQ RN.signatureEquationPublic0 RN.signatureLambda
+      RN.signatureEquationPublic1 (FalconRingMember.mOne program)) (.leaf RN.signatureZero) t
   /-- The first vector has the length of `statement.c`. -/
-  sigELen : program.exprLen sigE = program.exprLen (.leaf (FalconRingMember.chal program))
+  sigELen : program.exprLen sigE = program.exprLen (.leaf RN.statementC)
   /-- The signature equation is a source predicate. -/
-  inSourceSig : sigPred < program.predicates.length ∧
-    program.inSource (program.predicate sigPred) = true
+  inSourceSig : (RN.signatureEquation : ℕ) < program.predicates.length ∧
+    program.inSource (program.predicate RN.signatureEquation) = true
   /-- The zero constant. -/
-  const0 : program.isConstant zero1 = true ∧ program.constEntries zero1 = [0]
+  const0 : program.isConstant RN.signatureZero = true ∧
+    program.constEntries RN.signatureZero = [0]
   /-- The values read are of field `0`. -/
-  sigFields : ∀ v ∈ [zero1, q, pw, lam, rn], program.valueField v = 0
+  sigFields : ∀ v ∈ [(RN.signatureZero : ℕ), RN.signatureQ, RN.signatureEquationPublic0,
+    RN.signatureLambda, RN.signatureEquationPublic1], program.valueField v = 0
   /-- `Q` is committed. -/
-  qPriv : (program.value q).kind = .priv
+  qPriv : (program.value RN.signatureQ).kind = .priv
   /-- `signature.r` and the constant `1`. -/
-  rPow : RealizedProgram.ChalPowers program one r rChal 0
+  rPow : RealizedProgram.ChalPowers program RN.memberOne RN.signatureR RN.signatureRChal 0
   /-- `signature.r` is one coordinate drawn from the field. -/
-  chalR : (program.challenge rChal).size = 1 ∧ (program.challenge rChal).sampler = .full
-  /-- The source program's challenges are `member.ring.gamma` (`0`) and `signature.r`. -/
-  isSourceChal_iff : ∀ j, program.IsSourceChal j ↔ j = 0 ∨ j = rChal
+  chalR : (program.challenge RN.signatureRChal).size = 1 ∧
+    (program.challenge RN.signatureRChal).sampler = .full
+  /-- The source program's challenges are `member.ring.gamma` and `signature.r`. -/
+  isSourceChal_iff : ∀ j, program.IsSourceChal j ↔ j = RN.memberRingGamma ∨ j = RN.signatureRChal
   /-- The two challenges are distinct. -/
-  rChal_ne : rChal ≠ 0
+  rChal_ne : (RN.signatureRChal : ℕ) ≠ RN.memberRingGamma
   /-- `r^t`'s definition. -/
-  pwKind : (program.value pw).kind = .pub (.expr (.ref pwRef))
+  pwKind : (program.value RN.signatureEquationPublic0).kind = .pub (.expr (.ref RN.powersRef))
   /-- `λ`'s definition. -/
-  lamKind : (program.value lam).kind =
-    .pub (.expr (.scale (.const nInv) (.apply (.ntt 512 psiInv .natural) (.ref pwRef))))
+  lamKind : (program.value RN.signatureLambda).kind =
+    .pub (.expr (.scale (.const nInv) (.apply (.ntt 512 psiInv .natural) (.ref RN.powersRef))))
   /-- `r^512 + 1`'s definition. -/
-  rnKind : (program.value rn).kind =
-    .pub (.expr (.add (.mul (.ref r256Ref) (.ref r256Ref)) (.leaf one)))
+  rnKind : (program.value RN.signatureEquationPublic1).kind =
+    .pub (.expr (.add (.mul (.ref RN.power256Ref) (.ref RN.power256Ref)) (.leaf RN.memberOne)))
   /-- Shared expressions refer only to earlier ones. -/
   refsOrdered : program.RefsOrdered
   /-- The program has shared expressions. -/
   exprs_pos : 0 < program.exprs.length
   /-- `r^t`, `t < 512`, by the symbolic-power matcher. -/
-  powPw : program.powSym ⟨RealizedProgram.onePub one r, none⟩ RealizedProgram.powFuel (.ref pwRef) =
-    some (List.range 512)
+  powPw : program.powSym ⟨RealizedProgram.onePub RN.memberOne RN.signatureR, none⟩
+    RealizedProgram.powFuel (.ref RN.powersRef) = some (List.range 512)
   /-- `r^256`. -/
-  pow256 : program.powSym ⟨RealizedProgram.onePub one r, none⟩ RealizedProgram.powFuel
-    (.ref r256Ref) = some [256]
+  pow256 : program.powSym ⟨RealizedProgram.onePub RN.memberOne RN.signatureR, none⟩
+    RealizedProgram.powFuel (.ref RN.power256Ref) = some [256]
 
 /-- **The signature equation's left side** of a program (`signature.equation`). -/
-abbrev FalconRandomPoint.lhs (program : RealizedProgram) [FalconRingPowers program]
-    [FalconRingSelect program] [FalconRingMember program] [FalconRandomPoint program] :
-    RealizedProgram.Expr :=
-  sigLhs (FalconRandomPoint.sigE program) (FalconRingMember.spec program)
-    (FalconRingMember.s2 program) (FalconRandomPoint.q program) (FalconRandomPoint.pw program)
-    (FalconRandomPoint.lam program) (FalconRandomPoint.rn program) (FalconRingMember.mOne program)
+abbrev FalconRandomPoint.lhs (program : RealizedProgram) [RN : FalconRingNames program]
+    [FalconRingPowers program] [FalconRingSelect program] [FalconRingMember program]
+    [FalconRandomPoint program] : RealizedProgram.Expr :=
+  sigLhs (FalconRandomPoint.sigE program) RN.keySpectrum RN.s2 RN.signatureQ
+    RN.signatureEquationPublic0 RN.signatureLambda RN.signatureEquationPublic1
+    (FalconRingMember.mOne program)
 
 /-- **The field facts of the signature equation at a random point** in a field interpretation:
 the membership's (`RingField` at the program's `−1`), the program's `512⁻¹` and `ψ⁻¹` decoding to
 the inverses of `512` and of the transform root `ψ`, which is a primitive `1024`-th root of unity,
 and `512 ≠ 0`. The native rings (characteristic `q`, `ψ = 10302`) and the carriers
 (characteristic `p`, `ψ = psiG`) each give them. -/
-class FalconRandomPointField (program : RealizedProgram) [FalconRingPowers program]
-    [FalconRingSelect program] [FalconRingMember program] [FalconRandomPoint program]
-    (F : RealizedProgram.FieldInterp) : Prop extends RingField F (FalconRingMember.mOne program) where
+class FalconRandomPointField (program : RealizedProgram) [FalconRingNames program]
+    [FalconRingPowers program] [FalconRingSelect program] [FalconRingMember program]
+    [FalconRandomPoint program] (F : RealizedProgram.FieldInterp) : Prop
+    extends RingField F (FalconRingMember.mOne program) where
   /-- The constant `512⁻¹`. -/
   decode_nInv : F.decode (FalconRandomPoint.nInv program) = ((512 : ℕ) : F.K)⁻¹
   /-- The constant `ψ⁻¹`. -/
@@ -341,33 +316,46 @@ the signature equation's at a random point (`FalconRandomPoint`) with the first 
 `E = c − s1` (`sigE_eq`, at `signature.s1`), the native transform data (`consts`, `invConsts`:
 `−1 = 12288`, `ψ = 10302`, `512⁻¹ = 12265`, `ψ⁻¹ = 8974` in `F_q`); the field, sizes, types and
 kinds of `signature.s1` and the sizes of the equation's values. -/
-class FalconRingBase (program : RealizedProgram) [FalconRingPowers program] [FalconRingSelect program]
-    [FalconRingMember program] extends FalconRandomPoint program where
-  /-- `signature.s1`. -/
-  s1 : ℕ
+class FalconRingBase (program : RealizedProgram) [RN : FalconRingNames program]
+    [FalconRingPowers program] [FalconRingSelect program] [FalconRingMember program]
+    extends FalconRandomPoint program where
   /-- The transform root and `−1`. -/
   consts : FalconRingMember.mOne program = 12288 ∧ FalconRingMember.psi program = 10302
   /-- `512⁻¹` and `ψ⁻¹`. -/
   invConsts : nInv = 12265 ∧ psiInv = 8974
   /-- The first vector is `c − s1` (`12288 = −1`). -/
-  sigE_eq : sigE = .add (.leaf (FalconRingMember.chal program)) (.scale (.const 12288) (.leaf s1))
+  sigE_eq : sigE = .add (.leaf RN.statementC) (.scale (.const 12288) (.leaf RN.signatureS1))
   /-- `signature.s1` is of field `0`. -/
-  s1Field : program.valueField s1 = 0
+  s1Field : program.valueField RN.signatureS1 = 0
   /-- The sizes of the values read. -/
-  sizes : (program.value s1).size = 512 ∧ (program.value q).size = 511 ∧
-    (program.value pw).size = 512 ∧ (program.value lam).size = 512 ∧
-    (program.value rn).size = 1 ∧ (program.value zero1).size = 1
+  sizes : (program.value RN.signatureS1).size = 512 ∧ (program.value RN.signatureQ).size = 511 ∧
+    (program.value RN.signatureEquationPublic0).size = 512 ∧
+    (program.value RN.signatureLambda).size = 512 ∧
+    (program.value RN.signatureEquationPublic1).size = 1 ∧
+    (program.value RN.signatureZero).size = 1
   /-- `s2` and `signature.s1` are prime-typed source values. -/
-  primeVals : ∀ v ∈ [FalconRingMember.s2 program, s1], v < program.values.length ∧
+  primeVals : ∀ v ∈ [(RN.s2 : ℕ), RN.signatureS1], v < program.values.length ∧
     program.IsSourceValue v ∧ (program.value v).typeSource = .node ∧
     (program.value v).type = .sub "GF(p^1)"
   /-- `s1` is committed. -/
-  s1Priv : (program.value s1).kind = .priv
+  s1Priv : (program.value RN.signatureS1).kind = .priv
+
+/-- **A native Falcon ring's norm site** (`Norm.FalconNormSite` at the ring's names): the norm's
+names, domain `A`, its field, `s2` and `signature.s1`. -/
+instance FalconRingNNames.normSite {program : RealizedProgram} [N : FalconRingNNames program] :
+    Norm.FalconNormSite program :=
+  { N.toFalconNormNames with
+    normDomain := N.domainA, normField := N.fieldA, normS2 := N.s2, normS1 := N.signatureS1 }
+
+/-- **A native ring's norm site names its norm by the ring's names.** -/
+theorem FalconRingNNames.normSite_toFalconNormNames {program : RealizedProgram}
+    [N : FalconRingNNames program] :
+    (FalconRingNNames.normSite (program := program)).toFalconNormNames = N.toFalconNormNames := rfl
 
 section Member
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] {I : RealizedProgram.Interp}
 
 set_option hygiene false in
 local notation "vIdx" => FalconRingSelect.idx program
@@ -379,19 +367,19 @@ theorem values_length_succ : ∃ n, program.values.length = n + 1 :=
     omega⟩
 
 /-- **The challenge** `γ` read in field `0`. -/
-def gammaOf (e : program.Env I) : (I 0).K := RealizedProgram.castElt (e.chal 0 0)
+def gammaOf (e : program.Env I) : (I 0).K := RealizedProgram.castElt (e.chal RN.memberRingGamma 0)
 
 /-- **Entry `s` of the ring** (`statement.ring`) of a statement, read in field `0`. -/
 def ringEntry (x : program.Valuation I) (s : ℕ) : (I 0).K :=
-  RealizedProgram.castElt (x (FalconRingMember.ring program) s)
+  RealizedProgram.castElt (x RN.statementRing s)
 
 /-- **The committed spectrum** (`key.spectrum`). -/
 def specOf (e : program.Env I) (t : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (FalconRingMember.spec program)) t
+  program.evalE (program.reader e) 0 (.leaf RN.keySpectrum) t
 
-/-- **A field `equal` of domain `0` holds coordinatewise in field `0`.** -/
+/-- **A field `equal` of domain `A` holds coordinatewise in field `0`.** -/
 theorem holdsAt_equal0 {e : program.Env I} {lhs rhs : RealizedProgram.Expr} {t : RealizedProgram.Target}
-    (h : program.HoldsAt e (.equal 0 lhs rhs t)) :
+    (h : program.HoldsAt e (.equal RN.domainA lhs rhs t)) :
     ∀ i < program.exprLen lhs,
       program.evalE (program.reader e) 0 lhs i = program.evalE (program.reader e) 0 rhs i :=
   (RealizedProgram.holdsWith_equal_iff_of_domainField
@@ -399,13 +387,13 @@ theorem holdsAt_equal0 {e : program.Env I} {lhs rhs : RealizedProgram.Expr} {t :
 
 /-- **A membership predicate holds** where the source program holds. -/
 theorem holdsAt_src {e : program.Env I} (hs : program.SourceSatAt e) {p : ℕ}
-    (hp : p ∈ [0, FalconRingMember.idxPred program]) : program.HoldsAt e (program.predicate p).body :=
+    (hp : p ∈ [(RN.memberSigner : ℕ), RN.memberSignerIndexBoolean]) : program.HoldsAt e (program.predicate p).body :=
   hs.preds _ (RealizedProgram.predicate_mem (FalconRingMember.inSource p hp).1)
     (FalconRingMember.inSource p hp).2
 
 /-- **The membership's predicates hold**: `member.signer` and the index bits' check. -/
 def MemberPreds (e : program.Env I) : Prop :=
-  ∀ p ∈ [0, FalconRingMember.idxPred program], program.HoldsAt e (program.predicate p).body
+  ∀ p ∈ [(RN.memberSigner : ℕ), RN.memberSignerIndexBoolean], program.HoldsAt e (program.predicate p).body
 
 /-- **The membership's predicates hold** where the source program holds. -/
 theorem memberPreds_of_source {e : program.Env I} (hs : program.SourceSatAt e) : MemberPreds e :=
@@ -413,16 +401,16 @@ theorem memberPreds_of_source {e : program.Env I} (hs : program.SourceSatAt e) :
 
 /-- **Entry `i` of the challenge** (`statement.c`) of a statement, read in field `0`. -/
 def chalEntry (x : program.Valuation I) (i : ℕ) : (I 0).K :=
-  RealizedProgram.castElt (x (FalconRingMember.chal program) i)
+  RealizedProgram.castElt (x RN.statementC i)
 
 /-- **`s2`**. -/
 def s2Of (e : program.Env I) (i : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (FalconRingMember.s2 program)) i
+  program.evalE (program.reader e) 0 (.leaf RN.s2) i
 
 variable [RingField (I 0) (FalconRingMember.mOne program)]
 
 theorem read_leafRing (e : program.Env I) (s : ℕ) :
-    program.evalE (program.read e program.values.length) 0 (.leaf (FalconRingMember.ring program)) s =
+    program.evalE (program.read e program.values.length) 0 (.leaf RN.statementRing) s =
       ringEntry e.stmt s := by
   obtain ⟨n, hn⟩ := values_length_succ (program := program)
   rw [RealizedProgram.evalE_leaf, hn]
@@ -441,7 +429,7 @@ def idxOf (e : program.Env I) : ℕ := lowBits (bitsOf e) 5
 theorem bitsOf_spec {e : program.Env I} (hs : MemberPreds e) {i : ℕ} (hi : i < 6) :
     bitsOf e i ≤ 1 ∧ program.evalE (program.reader e) 0 (.leaf vIdx) i = (bitsOf e i : (I 0).K) := by
   obtain ⟨t, hb⟩ := FalconRingMember.idxBool (program := program)
-  have h := hs (FalconRingMember.idxPred program) (by simp)
+  have h := hs RN.memberSignerIndexBoolean (by simp)
   rw [hb] at h
   have hx := holdsAt_equal0 h i (by
     rw [RealizedProgram.exprLen_mul, RealizedProgram.exprLen_leaf, (FalconRingMember.sizes (program := program)).1]
@@ -467,7 +455,8 @@ theorem idxOf_lt (e : program.Env I) (hs : MemberPreds e) : idxOf e < 64 :=
 theorem decode_mOne : (I 0).decode (FalconRingMember.mOne program) = -1 :=
   RingField.decode_negOne
 
-theorem exprLen_memberLhs (spec pow idx mOne : ℕ) : program.exprLen (memberLhs spec pow idx mOne) = 1 := by
+theorem exprLen_memberLhs (spec pow idx fold mOne : ℕ) :
+    program.exprLen (memberLhs spec pow idx fold mOne) = 1 := by
   unfold memberLhs
   rw [RealizedProgram.exprLen_add, RealizedProgram.exprLen_apply, RealizedProgram.exprLen_mul, RealizedProgram.exprLen_reindex]
   simp [RealizedProgram.NamedOp.rows, RealizedProgram.NamedOp.cols]
@@ -533,8 +522,8 @@ of the ring's row at the position the bits name (`idxOf`). -/
 theorem evalE_memberLhs (e : program.Env I)
     (hb : ∀ i < 6, bitsOf e i ≤ 1 ∧
       program.evalE (program.reader e) 0 (.leaf vIdx) i = (bitsOf e i : (I 0).K)) :
-    program.evalE (program.reader e) 0 (memberLhs (FalconRingMember.spec program)
-        (FalconRingMember.pow program) vIdx (FalconRingMember.mOne program)) 0 =
+    program.evalE (program.reader e) 0 (memberLhs RN.keySpectrum RN.memberRingPowers vIdx
+        RN.memberSelectFold (FalconRingMember.mOne program)) 0 =
       ∑ t : Fin 512, specOf e t * gammaOf e ^ (t : ℕ) - ∑ m : Fin 512, gammaOf e ^ (m : ℕ) *
         RealizedProgram.Ops.nttNatural 512 ((I 0).decode (FalconRingMember.psi program))
           (fun c => ringEntry e.stmt (idxOf e * 512 + c)) m := by
@@ -571,7 +560,7 @@ theorem evalE_memberLhs (e : program.Env I)
 
 /-- The zero constant reads `0` in field `0`. -/
 theorem evalE_zero (e : program.Env I) :
-    program.evalE (program.reader e) 0 (.leaf (FalconRingMember.zero program)) 0 = 0 := by
+    program.evalE (program.reader e) 0 (.leaf RN.memberZero) 0 = 0 := by
   obtain ⟨c1, e1⟩ := FalconRingMember.consts (program := program)
   rw [RealizedProgram.evalE_leaf_of_isConstant e c1, RealizedProgram.constRead_of_valueField
     ((FalconRingMember.fields (program := program)) _ (by simp)), e1,
@@ -585,7 +574,7 @@ theorem member_eq {e : program.Env I} (hs : MemberPreds e) :
       RealizedProgram.Ops.nttNatural 512 ((I 0).decode (FalconRingMember.psi program))
         (fun c => ringEntry e.stmt (idxOf e * 512 + c)) m := by
   obtain ⟨t, hb⟩ := FalconRingMember.member (program := program)
-  have h := hs 0 (by simp)
+  have h := hs RN.memberSigner (by simp)
   rw [hb] at h
   have hx := holdsAt_equal0 h 0 (by rw [exprLen_memberLhs]; norm_num)
   rw [evalE_zero, evalE_memberLhs e fun i hi => bitsOf_spec hs hi] at hx
@@ -597,8 +586,8 @@ end Member
 
 section Event
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] {I : RealizedProgram.Interp}
 
 /-- **The transform of the signer's row** of the ring, at frequency `m`. -/
 def keySpec (e : program.Env I) (m : ℕ) : (I 0).K :=
@@ -644,8 +633,9 @@ noncomputable def fpEvent (e : program.Env I) : ChallengeEvent (I 0).K :=
 
 theorem fpEvent_poly (e : program.Env I) : (fpEvent e).poly = fpPoly e := rfl
 
-/-- **The source program's event** at `member.ring.gamma` (challenge `0`). -/
-def ringEvent (j : ℕ) (e : program.Env I) : Prop := j = 0 ∧ (fpEvent e).BadAt (gammaOf e)
+/-- **The source program's event** at `member.ring.gamma`. -/
+def ringEvent (j : ℕ) (e : program.Env I) : Prop :=
+  j = RN.memberRingGamma ∧ (fpEvent e).BadAt (gammaOf e)
 
 theorem specOf_congr {e e' : program.Env I} (ha : e.asg = e'.asg) : specOf e = specOf e' := by
   funext t
@@ -680,33 +670,34 @@ theorem ringEvent_use : RealizedProgram.ChallengeUseAt program I ringEvent := by
   intro j e e' h
   unfold ringEvent
   rw [fpEvent_congr h.stmt h.asg]
-  by_cases hj0 : j = 0
+  by_cases hj0 : j = RN.memberRingGamma
   · subst hj0
     unfold gammaOf
-    rw [h.chal 0 (Or.inr ⟨rfl, le_refl 0⟩)]
+    rw [h.chal _ (Or.inr ⟨rfl, le_refl _⟩)]
   · simp [hj0]
 
 /-- **The event's errors**: `511/|F|` at `member.ring.gamma`, `0` elsewhere. -/
 noncomputable def ringEps (I : RealizedProgram.Interp) (j : ℕ) : NNReal :=
-  if j = 0 then 511 / Fintype.card (I 0).K else 0
+  if j = RN.memberRingGamma then 511 / Fintype.card (I 0).K else 0
 
 /-- **The event's probability** (`RealizedProgram.rbr_of_events`' `hbound`): at most `511/|F|` at
 `member.ring.gamma` (`RealizedProgram.probUniform_badAt_setChal_le`, Schwartz–Zippel). -/
 theorem ringEvent_bound : ∀ j, program.IsSourceChal j → ∀ e : program.Env I,
-    Pr[c ← program.ChalVal I j : ringEvent j (e.setChal j c)] ≤ (ringEps I j : ENNReal) := by
+    Pr[c ← program.ChalVal I j : ringEvent j (e.setChal j c)] ≤ (ringEps (program := program) I j : ENNReal) := by
   intro j _ e
-  by_cases hj0 : j = 0
+  by_cases hj0 : j = RN.memberRingGamma
   swap
   · rw [QROM.probUniform_eq_zero fun _ h => hj0 h.1]
     exact zero_le
   subst hj0
-  have hset : ∀ c, ringEvent 0 (e.setChal 0 c) ↔
-      (fpEvent e).BadAt (RealizedProgram.castElt ((e.setChal 0 c).chal 0 0)) := fun c => by
+  have hset : ∀ c, ringEvent RN.memberRingGamma (e.setChal RN.memberRingGamma c) ↔
+      (fpEvent e).BadAt (RealizedProgram.castElt
+        ((e.setChal RN.memberRingGamma c).chal RN.memberRingGamma 0)) := fun c => by
     simp only [ringEvent, true_and]
-    rw [fpEvent_congr (e := e.setChal 0 c) (e' := e) rfl rfl]
+    rw [fpEvent_congr (e := e.setChal RN.memberRingGamma c) (e' := e) rfl rfl]
     rfl
   simp only [hset]
-  obtain ⟨hsz, hsm, hf⟩ := FalconRingMember.chal0 (program := program)
+  obtain ⟨hsz, hsm, hf⟩ := FalconRingMember.chalGamma (program := program)
   refine (RealizedProgram.probUniform_badAt_setChal_le hsz hsm hf (fpEvent e) e).trans ?_
   simp [ringEps, fpEvent]
 
@@ -715,7 +706,7 @@ variable [RingField (I 0) (FalconRingMember.mOne program)]
 /-- **Without the event, the spectrum is the transform of the signer's row**: the fingerprints
 agree (`member_eq`), so `γ` is a root of the fingerprint's polynomial, which is then `0`. -/
 theorem spec_eq_of_not_event {e : program.Env I} (hs : MemberPreds e)
-    (hev : ¬ ringEvent 0 e) (m : Fin 512) : specOf e m = keySpec e m := by
+    (hev : ¬ ringEvent RN.memberRingGamma e) (m : Fin 512) : specOf e m = keySpec e m := by
   have heval : (fpPoly e).eval (gammaOf e) = 0 := by
     rw [fpPoly, coeffPoly_eval, ← Fin.sum_univ_eq_sum_range
       (fun m => (specOf e m - keySpec e m) * gammaOf e ^ m) 512]
@@ -743,8 +734,8 @@ section Relation
 
 open Native (CoreWit)
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] {I : RealizedProgram.Interp}
 
 /-- **The challenge's coefficients** of a statement (`statement.c`), read as naturals below `q`. -/
 def chalNat (x : program.Valuation I) (i : Fin falcon512.n) : ℕ :=
@@ -772,7 +763,7 @@ This running time is argued here, not proved in Lean. -/
 -- spec-side
 def proj (_x : program.Valuation I) (a : program.Assignment I) : CoreWit :=
   ⟨lowBits (fun i => if i < 6 then (I 0).toNat (RealizedProgram.castElt (a.val (FalconRingSelect.idx program) i)) else 0) 5,
-    Emulated.decodeS2Int fun i => (RealizedProgram.castElt (a.val (FalconRingMember.s2 program) i) : (I 0).K)⟩
+    Emulated.decodeS2Int fun i => (RealizedProgram.castElt (a.val RN.s2 i) : (I 0).K)⟩
 
 /-- **The extractor of `Π_P₀`** (`RealizedProgram.sourceExtractor` at `proj`).
 
@@ -802,8 +793,8 @@ end Relation
 
 section Signature
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconRandomPoint program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconRandomPoint program] {I : RealizedProgram.Interp}
 
 open Polynomial RealizedProgram.Ops
 
@@ -813,11 +804,11 @@ def eOf (e : program.Env I) (i : ℕ) : (I 0).K :=
 
 /-- **`signature.Q`**: the high half of `h · s2` by `X^512 + 1`. -/
 def qOf (e : program.Env I) (i : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.q program)) i
+  program.evalE (program.reader e) 0 (.leaf RN.signatureQ) i
 
 /-- **The challenge `r`** (`signature.r`) read in field `0`. -/
 def rOf (e : program.Env I) : (I 0).K :=
-  RealizedProgram.castElt (e.chal (FalconRandomPoint.rChal program) 0)
+  RealizedProgram.castElt (e.chal RN.signatureRChal 0)
 
 /-- **The signature equation's polynomial** over the field: `E − H · s2 + (X^512 + 1) Q`, `H` the
 polynomial whose natural-order transform at `ψ` is the committed spectrum
@@ -871,20 +862,20 @@ variable [FalconRandomPointField program (I 0)]
 /-- **The powers of `r`**, one level down: `r^t`. -/
 theorem evalE_pwRef (e : program.Env I) {t : ℕ} (ht : t < 512) :
     program.evalE (program.read e program.values.length) 0
-      (.ref (FalconRandomPoint.pwRef program)) t = rOf e ^ t :=
+      (.ref RN.powersRef) t = rOf e ^ t :=
   (FalconRandomPoint.rPow (program := program)).evalE_range (I := I)
     (RingField.decode_one (negOne := FalconRingMember.mOne program))
     FalconRandomPoint.refsOrdered FalconRandomPoint.exprs_pos e FalconRandomPoint.powPw ht
 
 /-- **The powers of `r`** (`signature.equation.public0`): `r^t`. -/
 theorem evalE_pw (e : program.Env I) {t : ℕ} (ht : t < 512) :
-    program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.pw program)) t = rOf e ^ t := by
+    program.evalE (program.reader e) 0 (.leaf RN.signatureEquationPublic0) t = rOf e ^ t := by
   rw [RealizedProgram.evalE_leaf_pubExpr e FalconRandomPoint.pwKind
     ((FalconRandomPoint.sigFields (program := program)) _ (by simp)), evalE_pwRef e ht]
 
 /-- **`r^512 + 1`** (`signature.equation.public1`). -/
 theorem evalE_rn (e : program.Env I) :
-    program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.rn program)) 0 =
+    program.evalE (program.reader e) 0 (.leaf RN.signatureEquationPublic1) 0 =
       rOf e ^ 512 + 1 := by
   rw [RealizedProgram.evalE_leaf_pubExpr e FalconRandomPoint.rnKind
     ((FalconRandomPoint.sigFields (program := program)) _ (by simp)),
@@ -895,7 +886,7 @@ theorem evalE_rn (e : program.Env I) :
 
 /-- **The interpolation weights** (`signature.lambda`): `512⁻¹ Ntt_{ψ⁻¹}(1, r, …, r^511)`. -/
 theorem evalE_lam (e : program.Env I) {t : ℕ} (ht : t < 512) :
-    program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.lam program)) t =
+    program.evalE (program.reader e) 0 (.leaf RN.signatureLambda) t =
       ((512 : ℕ) : (I 0).K)⁻¹ *
         nttNatural 512 ((I 0).decode (FalconRingMember.psi program))⁻¹ (fun s => rOf e ^ s) t := by
   rw [RealizedProgram.evalE_leaf_pubExpr e FalconRandomPoint.lamKind
@@ -908,7 +899,7 @@ theorem evalE_lam (e : program.Env I) {t : ℕ} (ht : t < 512) :
 
 /-- The zero constant (one coordinate) reads `0` in field `0`. -/
 theorem evalE_zero1 (e : program.Env I) :
-    program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.zero1 program)) 0 = 0 :=
+    program.evalE (program.reader e) 0 (.leaf RN.signatureZero) 0 = 0 :=
   RealizedProgram.evalE_zeroConst e (FalconRandomPoint.const0 (program := program)).1
     ((FalconRandomPoint.sigFields (program := program)) _ (by simp))
     (FalconRandomPoint.const0 (program := program)).2
@@ -927,23 +918,23 @@ theorem evalE_sigLhs (e : program.Env I) :
       (sigPoly e).eval (rOf e) := by
   have hA : ∀ t : Fin 512,
       program.evalE (program.reader e) 0 (FalconRandomPoint.sigE program) t *
-      program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.pw program)) t =
+      program.evalE (program.reader e) 0 (.leaf RN.signatureEquationPublic0) t =
       eOf e t * rOf e ^ (t : ℕ) := fun t => by
     rw [evalE_pw e t.isLt]; rfl
   have hB : ∀ t : Fin 512,
-      program.evalE (program.reader e) 0 (.leaf (FalconRingMember.spec program)) t *
-      program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.lam program)) t =
+      program.evalE (program.reader e) 0 (.leaf RN.keySpectrum) t *
+      program.evalE (program.reader e) 0 (.leaf RN.signatureLambda) t =
       specOf e t * (((512 : ℕ) : (I 0).K)⁻¹ *
         nttNatural 512 ((I 0).decode (FalconRingMember.psi program))⁻¹ (fun s => rOf e ^ s) t) :=
     fun t => by rw [evalE_lam e t.isLt]; rfl
   have hC : ∀ t : Fin 512,
-      program.evalE (program.reader e) 0 (.leaf (FalconRingMember.s2 program)) t *
-      program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.pw program)) t =
+      program.evalE (program.reader e) 0 (.leaf RN.s2) t *
+      program.evalE (program.reader e) 0 (.leaf RN.signatureEquationPublic0) t =
       s2Of e t * rOf e ^ (t : ℕ) := fun t => by
     rw [evalE_pw e t.isLt]; rfl
   have hQ : ∀ t : Fin 511,
-      program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.q program)) t *
-      program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.pw program))
+      program.evalE (program.reader e) 0 (.leaf RN.signatureQ) t *
+      program.evalE (program.reader e) 0 (.leaf RN.signatureEquationPublic0)
         (RealizedProgram.IndexMap.entry [(0, 1, 511)] t) = qOf e t * rOf e ^ (t : ℕ) := fun t => by
     rw [RealizedProgram.IndexMap.entry_step_one t.isLt, Nat.zero_add, evalE_pw e (by omega)]; rfl
   unfold sigPoly
@@ -960,14 +951,14 @@ theorem evalE_sigLhs (e : program.Env I) :
 (`signature.equation`, one coordinate: its left side is the polynomial at `r`, its right side the
 zero constant). -/
 theorem holdsAt_sig_iff (e : program.Env I) :
-    program.HoldsAt e (program.predicate (FalconRandomPoint.sigPred program)).body ↔
+    program.HoldsAt e (program.predicate RN.signatureEquation).body ↔
       (sigPoly e).eval (rOf e) = 0 := by
   obtain ⟨t, hb⟩ := FalconRandomPoint.sig (program := program)
   rw [RealizedProgram.HoldsAt, hb, RealizedProgram.holdsWith_equal_iff_of_domainField
     (FalconRingMember.domainField0 (program := program))]
   show (∀ i < program.exprLen (FalconRandomPoint.lhs program),
       program.evalE (program.reader e) 0 (FalconRandomPoint.lhs program) i =
-        program.evalE (program.reader e) 0 (.leaf (FalconRandomPoint.zero1 program)) i) ↔ _
+        program.evalE (program.reader e) 0 (.leaf RN.signatureZero) i) ↔ _
   rw [exprLen_sigLhs]
   constructor
   · intro h
@@ -1039,14 +1030,15 @@ end Signature
 
 section NativeSignature
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconRingBase program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconRingBase program]
+  {I : RealizedProgram.Interp}
 
 open Polynomial RealizedProgram.Ops
 
 /-- **`signature.s1`**. -/
 def s1Of (e : program.Env I) (i : ℕ) : (I 0).K :=
-  program.evalE (program.reader e) 0 (.leaf (FalconRingBase.s1 program)) i
+  program.evalE (program.reader e) 0 (.leaf RN.signatureS1) i
 
 variable [AField (I 0)]
 
@@ -1088,7 +1080,7 @@ instance instRandomPointFieldNative : FalconRandomPointField program (I 0) where
 
 /-- **A native ring's first vector** is `c − s1`. -/
 theorem eOf_eq (e : program.Env I) (t : ℕ) : eOf e t = chalEntry e.stmt t - s1Of e t := by
-  have hc : program.evalE (program.reader e) 0 (.leaf (FalconRingMember.chal program)) t =
+  have hc : program.evalE (program.reader e) 0 (.leaf RN.statementC) t =
       chalEntry e.stmt t := by
     rw [RealizedProgram.evalE_leaf, RealizedProgram.reader_of_opaque_nil e
       (FalconRingMember.chalKind (program := program))]
@@ -1130,15 +1122,16 @@ end NativeSignature
 
 section NativeEvent
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconRingBase program] {I : RealizedProgram.Interp}
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconRingBase program]
+  {I : RealizedProgram.Interp}
 
 variable [AField (I 0)]
 
-/-- **The native ring's events**: the membership's at `member.ring.gamma` (challenge `0`) and the
+/-- **The native ring's events**: the membership's at `member.ring.gamma` and the
 signature equation's at `signature.r`. -/
 def nativeEvent (j : ℕ) (e : program.Env I) : Prop :=
-  ringEvent j e ∨ (j = FalconRandomPoint.rChal program ∧ (sigEvent e).BadAt (rOf e))
+  ringEvent j e ∨ (j = RN.signatureRChal ∧ (sigEvent e).BadAt (rOf e))
 
 omit [AField (I 0)] in
 /-- **The challenge-use rule** (`RealizedProgram.ChallengeUseAt`): each event reads the statement,
@@ -1147,7 +1140,7 @@ theorem nativeEvent_use : RealizedProgram.ChallengeUseAt program I nativeEvent :
   intro j e e' h
   unfold nativeEvent
   rw [ringEvent_use j h]
-  by_cases hj : j = FalconRandomPoint.rChal program
+  by_cases hj : j = RN.signatureRChal
   · subst hj
     have hr : rOf e = rOf e' := by
       unfold rOf
@@ -1158,8 +1151,8 @@ theorem nativeEvent_use : RealizedProgram.ChallengeUseAt program I nativeEvent :
 /-- **The events' errors**: `511/|F|` at `member.ring.gamma`, `1022/|F|` at `signature.r`, `0`
 elsewhere. -/
 noncomputable def nativeEps (I : RealizedProgram.Interp) (j : ℕ) : NNReal :=
-  if j = 0 then 511 / Fintype.card (I 0).K
-  else if j = FalconRandomPoint.rChal program then 1022 / Fintype.card (I 0).K else 0
+  if j = RN.memberRingGamma then 511 / Fintype.card (I 0).K
+  else if j = RN.signatureRChal then 1022 / Fintype.card (I 0).K else 0
 
 /-- **The events' probabilities** (`RealizedProgram.rbr_of_events`' `hbound`): the membership's
 (`ringEvent_bound`) and the signature equation's, at most `1022/|F|` at `signature.r`
@@ -1170,14 +1163,15 @@ theorem nativeEvent_bound : ∀ j, program.IsSourceChal j → ∀ e : program.En
   intro j hj e
   have hne := FalconRandomPoint.rChal_ne (program := program)
   rcases (FalconRandomPoint.isSourceChal_iff (program := program) j).1 hj with rfl | rfl
-  · have hset : ∀ c, nativeEvent 0 (e.setChal 0 c) ↔ ringEvent 0 (e.setChal 0 c) := fun c => by
+  · have hset : ∀ c, nativeEvent RN.memberRingGamma (e.setChal RN.memberRingGamma c) ↔
+        ringEvent RN.memberRingGamma (e.setChal RN.memberRingGamma c) := fun c => by
       simp [nativeEvent, Ne.symm hne]
     simp only [hset]
-    refine (ringEvent_bound 0 hj e).trans ?_
+    refine (ringEvent_bound _ hj e).trans ?_
     simp [ringEps, nativeEps]
-  · have hset : ∀ c, nativeEvent (FalconRandomPoint.rChal program) (e.setChal _ c) ↔
+  · have hset : ∀ c, nativeEvent RN.signatureRChal (e.setChal _ c) ↔
         (sigEvent e).BadAt (RealizedProgram.castElt
-          ((e.setChal (FalconRandomPoint.rChal program) c).chal (FalconRandomPoint.rChal program) 0)) :=
+          ((e.setChal RN.signatureRChal c).chal RN.signatureRChal 0)) :=
       fun c => by
       simp only [nativeEvent, ringEvent, hne, false_and, true_and, false_or]
       rw [sigEvent_congr (e := e.setChal _ c) (e' := e) (eOf_congr rfl rfl) rfl]
@@ -1204,14 +1198,15 @@ open Native (CoreWit keyRecord psiF RingAlgebra SpectralRows)
 open Falcon512.Native (Committed AlgRequests)
 open AField (φq φq_apply coord0_φq_mul)
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconRingBase program] {I : RealizedProgram.Interp} [AField (I 0)]
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconRingBase program]
+  {I : RealizedProgram.Interp} [AField (I 0)]
 
 attribute [local instance] ringField_base
 
 /-- **A prime-typed source value is in the prime subfield** where the source program holds. -/
 theorem prime_of_mem {e : program.Env I} (hs : program.SourceSatAt e) {v : ℕ}
-    (hv : v ∈ [FalconRingMember.s2 program, FalconRingBase.s1 program])
+    (hv : v ∈ [(RN.s2 : ℕ), RN.signatureS1])
     {j : ℕ} (hj : j < 512) :
     program.evalE (program.reader e) 0 (.leaf v) j ∈ (I 0).node "GF(p^1)" := by
   obtain ⟨hvl, hsrc, hts, hty⟩ := FalconRingBase.primeVals (program := program) v hv
@@ -1229,10 +1224,10 @@ theorem prime_of_mem {e : program.Env I} (hs : program.SourceSatAt e) {v : ℕ}
 
 theorem prime_s2 {e : program.Env I} (hs : program.SourceSatAt e) (j : Fin falcon512.n) :
     s2Of e j ∈ (I 0).node "GF(p^1)" := by
-  exact prime_of_mem hs (v := FalconRingMember.s2 program) (by simp) j.isLt
+  exact prime_of_mem hs (v := RN.s2) (by simp) j.isLt
 
 theorem prime_s1 {e : program.Env I} (hs : program.SourceSatAt e) (j : Fin falcon512.n) :
-    s1Of e j ∈ (I 0).node "GF(p^1)" := prime_of_mem hs (v := FalconRingBase.s1 program) (by simp) j.isLt
+    s1Of e j ∈ (I 0).node "GF(p^1)" := prime_of_mem hs (v := RN.signatureS1) (by simp) j.isLt
 
 /-- **The coefficients of a ring key** are the ring's entries read as naturals. -/
 theorem keyCoeffs_ringKey (x : program.Valuation I) (r : ℕ) (j : Fin falcon512.n) :
@@ -1302,8 +1297,8 @@ theorem nttNatural_eq_negSpectrum (x : ℕ → (I 0).K) (k : Fin falcon512.n) :
 projection onto the prime field is the ring's algebra at the signer's key (`RingAlgebra` at
 `ringKey`), and `Native.ringAlgebra_sound` gives the relation. -/
 theorem mem_rel_of_source (hN : NormSound (program := program) (I := I)) {e : program.Env I}
-    (hs : program.SourceSatAt e) (hev : ¬ nativeEvent 0 e)
-    (hev1 : ¬ nativeEvent (FalconRandomPoint.rChal program) e) :
+    (hs : program.SourceSatAt e) (hev : ¬ nativeEvent RN.memberRingGamma e)
+    (hev1 : ¬ nativeEvent RN.signatureRChal e) :
     (e.stmt, proj e.stmt e.asg) ∈ rel := by
   obtain ⟨alg, hs1, hnorm, henc, hreq⟩ := hN e hs
   set pk := ringKey e.stmt (idxOf e) with hpk
@@ -1364,8 +1359,9 @@ end Extract
 
 section Rbr
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconRingBase program] {I : RealizedProgram.Interp} [AField (I 0)]
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconRingBase program]
+  {I : RealizedProgram.Interp} [AField (I 0)]
 
 /-- **The relation from the source program without the events** (`RealizedProgram.rbr_of_events`'
 `hsound`), given the norm's obligation. -/
@@ -1373,7 +1369,7 @@ theorem sound_of_norm (hN : NormSound (program := program) (I := I)) :
     ∀ e : program.Env I, program.StatementOk I e.stmt → program.SourceSatAt e →
       (∀ j, program.IsSourceChal j → ¬ nativeEvent j e) → (e.stmt, proj e.stmt e.asg) ∈ rel :=
   fun _ _ hs hno =>
-    mem_rel_of_source hN hs (hno 0 (FalconRingMember.isSourceChal_zero (program := program)))
+    mem_rel_of_source hN hs (hno _ (FalconRingMember.isSourceChal_gamma (program := program)))
       (hno _ ((FalconRandomPoint.isSourceChal_iff (program := program) _).2 (Or.inr rfl)))
 
 /-- **Round-by-round knowledge soundness of `Π_P₀` for a native Falcon ring**

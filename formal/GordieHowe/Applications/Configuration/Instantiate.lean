@@ -63,8 +63,11 @@ takes it, so a coercion (a configuration's facts to the facts the templates take
 
 A configuration whose record depends on data takes leading binders: `instantiate_config N from [F₁,
 …, Fₘ] (x₁ : X₁) … (xₖ : Xₖ) => (y₁ := a₁) … (yₙ := aₙ)`, with the `aᵢ` mentioning the `xⱼ`. Every
-generated declaration is abstracted over the binders, `N.g x₁ … xₖ := G a₁ … aₙ`, and an earlier
-instance in a statement is applied to the binders, `N.g' x₁ … xₖ x…`. A theorem keeps the binders'
+generated declaration is abstracted over the binders it reads, `N.g x₁ … xₖ := G a₁ … aₙ`: those
+its arguments mention and those the types of later binders it reads mention; it does not take a
+binder it does not read (a bound `hmsg` that only the facts read is no binder of the extractor), so
+a later command names it wherever its template's arguments match. An earlier instance in a
+statement is applied to the binders it takes, `N.g' x₁ … xₖ x…`. A theorem keeps the binders'
 kinds as written (`{x : X}` is implicit); a definition takes them explicitly, since nothing at its
 uses determines them.
 
@@ -607,6 +610,17 @@ def elabInstantiateConfig : CommandElab := fun stx => do
       let bs := bs.filter fun b => match ps? with
         | some c => b != c || (!isThm && usesPs)
         | none => true
+      -- The command's binders the instance reads: those its arguments mention and those the types
+      -- of later binders it reads mention (`msgLen` in the type of `G : Signer msgLen`). An
+      -- instance does not take a binder it does not read, so a later command names it at
+      -- arguments that do not determine that binder.
+      let bs ← do
+        let mut keep : Array Expr := #[]
+        for b in bs.reverse do
+          let used := args.any (·.containsFVar b.fvarId!) ||
+            (← keep.anyM fun k => do return (← inferType k).containsFVar b.fvarId!)
+          if used then keep := keep.push b
+        pure keep.reverse
       -- `at p`: a theorem whose next binder has `p`'s type is stated at `p`, with no binder. Its
       -- value is the instance at a free point, `G a₁ … aₙ : ∀ C, T C` (checked with `C` free, as
       -- without `at`), applied to `p` through `id` at that type, so the kernel compares nothing at

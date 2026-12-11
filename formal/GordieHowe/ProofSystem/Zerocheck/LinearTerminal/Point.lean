@@ -89,6 +89,12 @@ instance pointSpec_nonempty [Nonempty K] : (pt : BatchPoint) →
   | .oneMessage => one_nonempty
   | .coordinates => coords_challengeNonempty K n
 
+/-- The default challenges of the point's moves: `0`. -/
+instance pointSpec_inhabited [Zero K] : (pt : BatchPoint) →
+    ∀ i : (pointSpec K n pt).ChallengeIdx, Inhabited ((pointSpec K n pt).Challenge i)
+  | .oneMessage => one_challenge_inhabitedOfZero
+  | .coordinates => coords_challengeInhabited K n
+
 /-- The message types of the point's moves are finite. -/
 instance pointSpec_typeFintype [Fintype K] :
     (pt : BatchPoint) → ∀ i, Fintype ((pointSpec K n pt).Type i)

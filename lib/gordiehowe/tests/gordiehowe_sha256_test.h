@@ -1,8 +1,9 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
 
-// GordieHowe SHA-256 tests (gordiehowe_sha256*_test.cc, one binary): the
-// messages, the reference digest and the padding they share. Each test file
+// GordieHowe SHA-2 tests (gordiehowe_sha2*_test.cc, one binary): the
+// messages, the reference digest, the padding and the proof environment
+// they share. Each test file
 // has its own copy (anonymous namespace).
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_TESTS_GORDIEHOWE_SHA256_TEST_H_
@@ -11,10 +12,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <random>
+#include <string>
 #include <vector>
 
+#include "gf2k/lch14_reed_solomon.h"
 #include "gordiehowe/lib/sha256.h"
+#include "gordiehowe/system.h"
+#include "params/param_sets.h"
 #include "util/crypto.h"
+#include "gtest/gtest.h"
 
 namespace proofs::gordiehowe {
 namespace {
@@ -60,6 +66,53 @@ inline std::vector<uint8_t> trace_digest(const si::HostTrace &T) {
     for (size_t b = 0; b < 4; ++b)
       out[4 * k + b] = uint8_t(h[h.size() - 8 + k] >> (24 - 8 * b));
   return out;
+}
+
+// The node of the graph REF lies in named NAME.
+template <class R>
+size_t node_named(const R &ref, const std::string &name) {
+  const auto &N = ref.g->nodes;
+  for (size_t id = 0; id < N.size(); ++id)
+    if (N[id].name == name) return id;
+  ADD_FAILURE() << "no node " << name;
+  return 0;
+}
+
+template <class P>
+struct ShaEnv {
+  using HF = typename P::HashField;
+  using PH = typename P::ProtocolHash;
+  using RS = LCH14ReedSolomonFactory<HF>;
+  using Sys = ConstraintSystem<PH, HF>;
+  using Elt = typename HF::Elt;
+  HF f;
+  RS rs{f};
+  DomainProfile<HF, RS, PH> profile() const {
+    DomainProfile<HF, RS, PH> p;
+    p.f = &f;
+    p.rsf = &rs;
+    p.field_name = "GF(2^" + std::to_string(HF::kBits) + ")";
+    p.rate = 4;
+    p.nreq = 64;
+    p.has_subfield = true;
+    p.prime = Space::kPrime;
+    p.rates = param_sets::placement_rates<HF>();
+    return p;
+  }
+  std::vector<Elt> bits(const std::vector<uint8_t> &b) const {
+    std::vector<Elt> v;
+    for (uint8_t x : b)
+      for (size_t i = 0; i < 8; ++i)
+        v.push_back((x >> i) & 1 ? f.one() : f.zero());
+    return v;
+  }
+};
+
+// Checks D against the public digest WANT, pinned to the circuit (so the
+// domain has a GKR kernel).
+template <class R, class W>
+void check_digest(const std::string &name, const R &d, const W &want) {
+  assert_equal(d, want, name).pin(Placement::kCircuit);
 }
 
 }  // namespace

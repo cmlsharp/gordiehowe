@@ -405,7 +405,7 @@ struct Fixture {
       EXPECT_NE(r, f.zero());
       ts.write(&run.msg[at], 1, 2, f);
       at += 2;
-      std::vector<Elt> mm;
+      parallel::Buffer<Elt> mm;
       SH::monomials(ch[ly].z, nw, mm, f);
       for (size_t i = 0; i < nw; ++i) {
         Elt want = f.one();

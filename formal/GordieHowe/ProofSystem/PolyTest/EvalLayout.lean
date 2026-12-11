@@ -142,6 +142,15 @@ instance instNonemptyFirstChallenge [Fintype K] (n : EvalNums) :
     Nonempty (FirstChallenge K n.first) :=
   nonempty_firstChallenge _ ((excludedCount_first_le n).trans_lt Fintype.one_lt_card)
 
+/-- **The default first-round challenge of evaluation numbers**: `0`, a field element, or an
+element other than `1`. -/
+instance instInhabitedFirstChallenge (n : EvalNums) : Inhabited (FirstChallenge K n.first) :=
+  if h : n.kappa = 2 ^ n.nu then
+    ⟨cast (congrArg (FirstChallenge K) (show n.first = .field from if_pos h)).symm (0 : K)⟩
+  else
+    ⟨cast (congrArg (FirstChallenge K) (show n.first = .outside [1] from if_neg h)).symm
+      (⟨0, by simp [outsideSet]⟩ : FieldProof.Outside (outsideSet K [1]))⟩
+
 /-- **No first-round challenge is `1`** when the round excludes `1`. -/
 theorem firstVal_ne_one :
     (f : _root_.GordieHowe.FirstRound) → excludesOne f = true → (c : FirstChallenge K f) →
