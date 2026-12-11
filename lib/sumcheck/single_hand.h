@@ -58,6 +58,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "arrays/dense.h"
@@ -257,7 +258,8 @@ class SingleHand {
                      std::vector<Elt> &weights, const std::vector<Elt> *aux,
                      const Field &F) {
     ch.assign(c.nl, LayerChallenges{});
-    std::vector<Elt> a, rho, mm, qr;
+    std::vector<Elt> a, rho;
+    parallel::Buffer<Elt> mm, qr;
     size_t at = 0;
     for (size_t ly = 0; ly < c.nl; ++ly) {
       const size_t logw = c.l[ly].logw;
@@ -281,15 +283,21 @@ class SingleHand {
       ch[c.nl - 1].alpha = ts.elt(F);
       if (aux == nullptr) combine(a, mm, qr, ch[c.nl - 1].alpha, F);
     }
-    weights = aux != nullptr ? *aux : a;
+    if (aux != nullptr) {
+      weights = *aux;
+    } else {
+      weights = std::move(a);
+    }
   }
 
   // --------------------------------------------------------------------
   // The prover.
   // --------------------------------------------------------------------
   // Proves C on the wires IN (IN[ly] the inputs of layer ly, which the
-  // rounds overwrite) with the pads PADS (pad_size(c), in layout order):
+  // rounds only read) with the pads PADS (pad_size(c), in layout order):
   // the masked messages into MSG and the input weights into WEIGHTS.
+  // INPUT, when given, is the last layer's input in place of IN's (which
+  // is then null: ProverLayers::eval_circuit on a kept input).
   // REQUIRE_SATISFIED checks each layer's claim against its terminal
   // values; a test clears it to prove an unsatisfied circuit.
   template <class Hash>
@@ -297,11 +305,12 @@ class SingleHand {
                     const std::vector<std::unique_ptr<Dense<Field>>> &in,
                     const Elt *pads, std::vector<Elt> &msg,
                     std::vector<Elt> &weights, BasicTranscript<Hash> &ts,
-                    const Field &F, bool require_satisfied = true) {
+                    const Field &F, bool require_satisfied = true,
+                    const Dense<Field> *input = nullptr) {
     msg.clear();
     msg.reserve(message_size(c));
-    std::vector<Elt> a, rho, mm, qr, q, z;
-    parallel::Buffer<Elt> qs, ws;
+    std::vector<Elt> a, rho, z;
+    parallel::Buffer<Elt> mm, qr, q, qs, ws, ws2;
     Elt alpha = F.zero();
     // The previous layer's terminal values; the claim <a, V> is zero on
     // the circuit's outputs.
@@ -311,14 +320,19 @@ class SingleHand {
       draw_weights(ix, ly, ts, &alpha, a, rho, F);
       if (ly > 0) combine(a, mm, qr, alpha, F);
       Elt claim = ly > 0 ? F.addf(A, F.mulf(alpha, B)) : F.zero();
-      check(in.at(ly)->v_.size() >= nw, "single-hand sumcheck: layer wires");
-      Elt *const w = in.at(ly)->v_.data();
+      const Dense<Field> *layer =
+          input != nullptr && ly + 1 == c.nl ? input : in.at(ly).get();
+      check(layer != nullptr && layer->v_.size() >= nw,
+            "single-hand sumcheck: layer wires");
+      const Elt *const w = layer->v_.data();
       bound_hand(c, ix, ly, a, rho, w, q, F);
-      // The rounds. Each array folds from its storage into a scratch of
-      // half the size, and back.
+      // The rounds. Q folds from its storage into a scratch of half the
+      // size, and back; the wires fold out of their layer into two
+      // scratches of a half and a quarter, so the layer is only read.
       if (logw > 0) {
         qs.resize((nw + 1) / 2);
         ws.resize((nw + 1) / 2);
+        ws2.resize((nw + 3) / 4);
       }
       const Elt *qc = q.data(), *wc = w;
       size_t m = nw;
@@ -339,7 +353,7 @@ class SingleHand {
             F.addf(F.mulf(z2, claim), F.mulf(F.subf(F.one(), z2), c0)),
             F.mulf(z[j], c1));
         Elt *const qn = j % 2 == 0 ? qs.data() : q.data();
-        Elt *const wn = j % 2 == 0 ? ws.data() : w;
+        Elt *const wn = j % 2 == 0 ? ws.data() : ws2.data();
         fold(qc, qn, m, z[j], F);
         fold(wc, wn, m, z[j], F);
         qc = qn;
@@ -368,7 +382,7 @@ class SingleHand {
       alpha = ts.elt(F);
       combine(a, mm, qr, alpha, F);
     }
-    weights = a;
+    weights = std::move(a);
   }
 
   // The monomial weights mm[i] = prod_j z_j^(bit_j(i)) for i < N, as the
@@ -379,7 +393,7 @@ class SingleHand {
   // short early steps on one thread and wait for each step's chunks before
   // the next). Field products are exact, so the entries are the doubling's.
   static void monomials(const std::vector<Elt> &z, size_t n,
-                        std::vector<Elt> &mm, const Field &F) {
+                        parallel::Buffer<Elt> &mm, const Field &F) {
     mm.resize(n);
     if (n == 0) return;
     check(z.size() >= 64 || ((n - 1) >> z.size()) == 0,
@@ -444,12 +458,14 @@ class SingleHand {
   // piece per task. A piece writes the entries whose first term it holds;
   // its partial sum of an entry begun in an earlier piece goes to HEAD and
   // is added to the entry afterwards, in piece order. Field sums are exact,
-  // so the result does not depend on the cuts.
+  // so the result does not depend on the cuts. OUT is written once: a
+  // piece also zeroes the entries no term adds into, from its first output
+  // (0 for the first piece) to the next piece's (N after the last).
   static void pass(const Pass &p, const Elt *a, const Elt *rho, const Elt *kv,
-                   const Elt *x, size_t n, std::vector<Elt> &out,
+                   const Elt *x, size_t n, parallel::Buffer<Elt> &out,
                    const Field &F) {
-    out.assign(n, F.zero());
-    const size_t np = p.cuts.size() - 1;
+    out.resize(n);
+    const size_t np = p.cuts.size() - 1, nt = p.terms.size();
     const Term *const t = p.terms.data();
     Elt *const o = out.data();
     std::vector<Elt> head(np, F.zero());
@@ -457,15 +473,21 @@ class SingleHand {
     parallel::for_each(np, 1, [&](size_t pc) {
       size_t i = p.cuts[pc];
       const size_t e = p.cuts[pc + 1];
+      const size_t stop = e < nt ? size_t(t[e].out) : n;
+      size_t next = pc == 0 || i >= nt ? 0 : size_t(t[i].out);
+      const Elt zero = F.zero();
       bool continued = i > 0 && i < e && t[i].out == t[i - 1].out;
       while (i < e) {
         const uint32_t at = t[i].out;
         Accum acc{};
         for (; i < e && t[i].out == at; ++i)
           F.mac(acc, coefficient(t[i], a, rho, kv, F), x[t[i].in]);
+        for (; next < at; ++next) o[next] = zero;
+        next = size_t(at) + 1;
         (continued ? h[pc] : o[at]) = F.reduce(acc);
         continued = false;
       }
+      for (; next < stop; ++next) o[next] = zero;
     });
     for (size_t pc = 1; pc < np; ++pc) {
       const size_t i = p.cuts[pc];
@@ -477,7 +499,8 @@ class SingleHand {
   // q[l] = sum_{t : l_t = l} k_t W[r_t].
   static void bound_hand(const Circuit<Field> &c, const Index &ix, size_t ly,
                          const std::vector<Elt> &a, const std::vector<Elt> &rho,
-                         const Elt *w, std::vector<Elt> &q, const Field &F) {
+                         const Elt *w, parallel::Buffer<Elt> &q,
+                         const Field &F) {
     pass(ix.l[ly].by_l, a.data(), rho.data(),
          c.l[ly].quad->constants().data(), w, size_t(c.l[ly].nw), q, F);
   }
@@ -486,8 +509,8 @@ class SingleHand {
   // qr[r] = sum_{t : r_t = r} k_t mm[l_t].
   static void other_hand(const Circuit<Field> &c, const Index &ix, size_t ly,
                          const std::vector<Elt> &a, const std::vector<Elt> &rho,
-                         const std::vector<Elt> &z, std::vector<Elt> &mm,
-                         std::vector<Elt> &qr, const Field &F) {
+                         const std::vector<Elt> &z, parallel::Buffer<Elt> &mm,
+                         parallel::Buffer<Elt> &qr, const Field &F) {
     const size_t nw = size_t(c.l[ly].nw);
     monomials(z, nw, mm, F);
     pass(ix.l[ly].by_r, a.data(), rho.data(),
@@ -495,8 +518,8 @@ class SingleHand {
   }
 
   // The next layer's weights a = mm + alpha qr.
-  static void combine(std::vector<Elt> &a, const std::vector<Elt> &mm,
-                      const std::vector<Elt> &qr, const Elt &alpha,
+  static void combine(std::vector<Elt> &a, const parallel::Buffer<Elt> &mm,
+                      const parallel::Buffer<Elt> &qr, const Elt &alpha,
                       const Field &F) {
     const size_t n = mm.size();
     a.resize(n);

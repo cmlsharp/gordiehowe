@@ -59,14 +59,14 @@ V2_STEPS = (
     ("v2q-stage-a", "mldsa-emulated", COMBOS, "V2StageCombos.ExportV2QStageA"),
     ("v2-stage-a-tail", "mldsa-emulated", COMBOS,
      "V2StageCombos.ExportStageATail:V2StageCombos.ExportModularTail"),
-    ("v2", "mldsa-emulated", COMBOS,
+    ("v2-export-targets", "mldsa-emulated", COMBOS,
      "V2StageCombos.ExportFullV2:V2StageCombos.ExportModularFullV2"),
     ("v2-export-targets", "mldsa-emulated", COMBOS, "V2StageCombos.ExportModularFullV2OwnTarget"),
     ("v2-stage-a-small", "small", SMALL, "*"),
     ("v2-stage-a", "falcon-emulated", FALCON, "FalconV2Stage.ExportStageA"),
     ("v2-stage-a-tail", "falcon-emulated", FALCON, "FalconV2Stage.ExportStageATail"),
-    ("v2", "falcon-emulated", FALCON, "FalconV2Stage.ExportFullV2"),
-    ("v2-export-targets", "falcon-emulated", FALCON, "FalconV2Stage.ExportFullV2OwnTarget"),
+    ("v2-export-targets", "falcon-emulated", FALCON, "FalconV2Stage.ExportFullV2"),
+    ("v2", "falcon-emulated", FALCON, "FalconV2Stage.ExportFullV2OwnTarget"),
     ("v2-native", "falcon-native", "gordiehowe/examples/falcon/falcon_native_test",
      "FalconNativeV2.ShippedProfileExport"),
     ("v2-native", "mldsa-native", "gordiehowe/examples/mldsa/mldsa_native_test",
@@ -136,8 +136,15 @@ def export_v2(build, steps, parent, commit, run_id, timeout=1800):
     env = clean_env()
     env.update({"GH_V2_EXPORT_DIR": str(parent), "GH_V2_EXPORT_COMMIT": commit,
                 "GH_V2_EXPORT_RUN": run_id})
+    written = {p.name for p in parent.iterdir() if p.is_dir()}
     for profile, application, executable, pattern in steps:
         run([str(build / executable), f"--gtest_filter={pattern}"], env, parent, timeout)
+        written.add(profile)
+        # A step writes its own profile's root (its parameter set's id) or none (a test of the
+        # export only), and no other.
+        stray = sorted(p.name for p in parent.iterdir() if p.is_dir() and p.name not in written)
+        if stray:
+            raise RuntimeError(f"{executable} {pattern}: writes {' '.join(stray)}, not {profile}")
         print(f"exported {application} {profile}", flush=True)
 
 

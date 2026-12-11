@@ -148,6 +148,8 @@ class ConvLowering;
 template <class S>
 class PublicExprLowering;
 template <class S>
+class DegreeCutLowering;
+template <class S>
 class RoundTargetLowering;
 }  // namespace compiler
 
@@ -248,6 +250,8 @@ class BasicConstraintSystem : public SystemCore, public Scope {
   friend class compiler::ConvLowering;
   template <class S>
   friend class compiler::PublicExprLowering;
+  template <class S>
+  friend class compiler::DegreeCutLowering;
   template <class H, class... Gs>
   friend std::unique_ptr<BasicCompiledSystem<FieldSet<H, Gs...>>> compile(
       BasicConstraintSystem<H, Gs...> &s, const CompileProfile &p,
@@ -2166,11 +2170,12 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       compiler::ModLowering<S> int_equal(true);
       compiler::ConvLowering<S> conv;
       compiler::PublicExprLowering<S> public_expr;
+      compiler::DegreeCutLowering<S> cuts;
       compiler::RangeLowering<S> range;
       for (compiler::BasicLowering<S> *l :
            std::initializer_list<compiler::BasicLowering<S> *>{
                &grouped, &mac, &mod, &int_equal, &conv, &public_expr,
-               &range}) {
+               &cuts, &range}) {
         s.lowering_ = l->name();
         const size_t first = s.graph().nodes.size();
         GH_COMPILE_REGION(l->name());
@@ -2183,6 +2188,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
         if (l == &int_equal && !int_equal.ran()) continue;
         if (l == &conv && !conv.ran()) continue;
         if (l == &public_expr && !public_expr.ran()) continue;
+        if (l == &cuts && !cuts.ran()) continue;
         s.summaries_.push_back({l->name(), l->summary()});
       }
       // The round target's pass over the phase challenges
@@ -3150,6 +3156,7 @@ BasicPrepared<S> BasicCompiledSystem<S>::prepare(
 #include "gordiehowe/compiler/mac.h"              // IWYU pragma: export
 #include "gordiehowe/compiler/mod.h"              // IWYU pragma: export
 #include "gordiehowe/compiler/public_expr.h"      // IWYU pragma: export
+#include "gordiehowe/compiler/degree_cuts.h"      // IWYU pragma: export
 #include "gordiehowe/compiler/conv.h"             // IWYU pragma: export
 #include "gordiehowe/compiler/range.h"            // IWYU pragma: export
 #include "gordiehowe/compiler/round_target.h"     // IWYU pragma: export

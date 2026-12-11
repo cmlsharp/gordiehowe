@@ -11,11 +11,13 @@
 #include <openssl/params.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "gordiehowe/examples/slh_dsa/verification.h"
@@ -72,6 +74,13 @@ struct BitString {
   }
 };
 
+// The parts one after another (the circuit's n-ary concat).
+inline BitString concat(const std::vector<BitString> &parts, size_t = 0) {
+  BitString c;
+  for (const auto &p : parts) c.v.insert(c.v.end(), p.v.begin(), p.v.end());
+  return c;
+}
+
 inline void check(bool ok, const char *operation) {
   if (!ok) throw std::runtime_error(operation);
 }
@@ -84,6 +93,39 @@ struct Host {
   size_t permutations = 0, sha256_blocks = 0, sha512_blocks = 0;
   bool eligible = true;
   void require(const Bits &v) { eligible &= v.v.at(0) == 1; }
+  // A sort's order: sorted row k was padded row ORDER[k]; ROWS were real.
+  struct Route {
+    std::vector<size_t> order;
+    size_t rows;
+  };
+  // ROWS sorted by their first KEY_BITS bits (least significant first),
+  // padded to a power of two with all-ones keys, and their route.
+  static std::pair<std::vector<Bits>, Route> sort_rows(const std::vector<Bits> &rows,
+                                                       size_t key_bits) {
+    std::vector<Bits> padded = rows;
+    Bits pad{Bytes(rows.at(0).size(), 0)};
+    std::fill_n(pad.v.begin(), key_bits, 1);
+    padded.resize(std::bit_ceil(rows.size()), pad);
+    const auto key = [&](size_t i) {
+      size_t k = 0;
+      for (size_t b = 0; b < key_bits; ++b) k |= size_t(padded[i].v[b]) << b;
+      return k;
+    };
+    Route route{std::vector<size_t>(padded.size()), rows.size()};
+    for (size_t i = 0; i < padded.size(); ++i) route.order[i] = i;
+    std::stable_sort(route.order.begin(), route.order.end(),
+                     [&](size_t a, size_t b) { return key(a) < key(b); });
+    std::vector<Bits> sorted;
+    for (size_t i : route.order) sorted.push_back(padded[i]);
+    return {sorted, route};
+  }
+  // ROWS in sorted order returned to the original order.
+  static std::vector<Bits> unroute(const Route &route, const std::vector<Bits> &rows) {
+    std::vector<Bits> out(route.order.size());
+    for (size_t k = 0; k < route.order.size(); ++k) out[route.order[k]] = rows.at(k);
+    out.resize(route.rows);
+    return out;
+  }
   static Bits bytes(const Bytes &data) {
     Bits b;
     b.v.reserve(data.size() * 8);
@@ -129,7 +171,6 @@ struct Host {
       out.push_back(sha2(msg, false, &prefix).slice(0, length * 8));
     return out;
   }
-  static Bits wots_wire(const Bits &value) { return value; }
   static Bits wire(const Bits &value) { return value; }
 };
 

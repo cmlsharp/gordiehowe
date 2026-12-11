@@ -217,5 +217,47 @@ TEST(GordieHoweLiveRows, BitRuntime) {
     }
 }
 
+// The runtime kernel above its small register count: twenty operands,
+// Q = sum_j x_2j x_2j+1 + x_19 over GF(2) with x_19 the XOR of the
+// products (the first nine pairs), satisfied by every row.
+TEST(GordieHoweLiveRows, BitRuntimeManyOperands) {
+  using F = GF2_128<>;
+  const F f;
+  constexpr unsigned K = 20;
+  static_assert(K > compiler::kSmallBitOperands);
+  FieldRelation<F> rel{"pairs", K, {}};
+  std::vector<std::vector<unsigned>> monos;
+  for (unsigned j = 0; j + 1 < K - 1; j += 2) {
+    rel.monomials.push_back({f.one(), {j, j + 1}});
+    monos.push_back({j, j + 1});
+  }
+  rel.monomials.push_back({f.one(), {K - 1}});
+  monos.push_back({K - 1});
+  for (unsigned width : {1u, 16u})
+    for (size_t lanes : {21u, 3u}) {
+      std::mt19937_64 g(width * 1000 + lanes);
+      std::vector<uint64_t> in(lanes * K);
+      for (size_t l = 0; l < lanes; ++l) {
+        uint64_t x = 0;
+        for (unsigned j = 0; j + 1 < K - 1; j += 2) {
+          in[K * l + j] = g();
+          in[K * l + j + 1] = g();
+          x ^= in[K * l + j] & in[K * l + j + 1];
+        }
+        in[K * l + K - 1] = x;
+      }
+      const compiler::RuntimeBooleanSkip<F> skip(f, K, monos, width);
+      const MaskedFieldSkip<F> sk(f, rel, lanes * 64, width);
+      size_t n = 0;
+      auto rows = skip.rows(in, n);
+      const compiler::RuntimeBitSkipOperands<F> first(skip, std::move(rows),
+                                                      n);
+      expect_live_rows_match(f, sk, first, lanes * (64 / width),
+                             "runtime of 20 operands, width " +
+                                 std::to_string(width) + ", lanes " +
+                                 std::to_string(lanes));
+    }
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe

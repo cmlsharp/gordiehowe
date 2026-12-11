@@ -34,8 +34,14 @@
 
 namespace proofs::gordiehowe::compiler {
 
-// The operands a bit-sliced batch with a runtime relation reads at most.
-constexpr unsigned kMaxBitOperands = 8;
+// The operands a bit-sliced batch with a runtime relation reads at most:
+// the kernel's capacity, not a placement rule (the placement weighs a
+// batch by its kernel's counted work, which grows with its operands and
+// its monomials' factors). A relation of at most kSmallBitOperands
+// operands runs the kernel with registers for that many; a larger one
+// with registers for kMaxBitOperands.
+constexpr unsigned kSmallBitOperands = 8;
+constexpr unsigned kMaxBitOperands = 128;
 
 template <class F>
 class RuntimeBooleanSkip {
@@ -231,7 +237,7 @@ class RuntimeBooleanSkip {
                  std::vector<parallel::Buffer<Elt>> &op) const {
     const auto tables = basis(0, w, r);
     op.resize(K);
-    std::array<Elt *, kMaxOperands> out{};
+    std::vector<Elt *> out(K);
     for (unsigned j = 0; j < K; ++j) {
       op[j].resize(n);
       out[j] = op[j].data();
@@ -249,7 +255,7 @@ class RuntimeBooleanSkip {
     const unsigned k = K;
     parallel::for_chunks(
         n, parallel::grain_for(n, parallel::kChunks),
-        [&, out, tb, rw, k, nl](size_t lo, size_t hi) {
+        [&, tb, rw, k, nl](size_t lo, size_t hi) {
 #if PROOFS_SKIP_NEON
           const auto *eval = ev;
 #endif
@@ -366,11 +372,23 @@ class RuntimeBooleanSkip {
     return out;
   }
   // Q at skip point POINT of rows LO <= i < HI, into RESULT[i - LO]; BYTES
-  // is the transposition of N rows.
+  // is the transposition of N rows. The kernel with registers for K
+  // operands' values: kSmallBitOperands when K fits, else kMaxOperands.
   void small_residual(const Rows &rows,
                       const parallel::Buffer<uint8_t> &bytes, size_t n,
                       unsigned point, size_t lo, size_t hi,
                       std::vector<uint8_t> &result) const {
+    if (K <= kSmallBitOperands)
+      small_residual_at<kSmallBitOperands>(rows, bytes, n, point, lo, hi,
+                                           result);
+    else
+      small_residual_at<kMaxOperands>(rows, bytes, n, point, lo, hi, result);
+  }
+  template <unsigned Cap>
+  void small_residual_at(const Rows &rows,
+                         const parallel::Buffer<uint8_t> &bytes, size_t n,
+                         unsigned point, size_t lo, size_t hi,
+                         std::vector<uint8_t> &result) const {
     size_t i = lo;
 #if defined(__SSSE3__)
     const auto lowmask = _mm_set1_epi8(15), one = _mm_set1_epi8(1),
@@ -388,8 +406,8 @@ class RuntimeBooleanSkip {
       return product;
     };
     for (; i + 16 <= hi; i += 16) {
-      std::array<__m128i, kMaxOperands> v;
-      for (auto &x : v) x = zero;
+      std::array<__m128i, Cap> v;
+      std::fill_n(v.begin(), K, zero);
       for (unsigned b = 0; b < chunks(); ++b) {
         const auto *t = &small[(point * chunks() + b) * 32];
         auto lo = _mm_loadu_si128(reinterpret_cast<const __m128i *>(t));
@@ -431,8 +449,8 @@ class RuntimeBooleanSkip {
                                   vqtbl1q_u8(rhi, vshrq_n_u8(h, 4))));
     };
     for (; i + 16 <= hi; i += 16) {
-      std::array<uint8x16_t, kMaxOperands> v;
-      for (auto &x : v) x = zero;
+      std::array<uint8x16_t, Cap> v;
+      std::fill_n(v.begin(), K, zero);
       for (unsigned b = 0; b < chunks(); ++b) {
         // Both complete 16-byte tables are loaded at public addresses.
         const auto *t = &small[(point * chunks() + b) * 32];
@@ -451,7 +469,7 @@ class RuntimeBooleanSkip {
     }
 #endif
     for (; i < hi; ++i) {
-      std::array<uint8_t, kMaxOperands> x{};
+      std::array<uint8_t, Cap> x{};
       for (unsigned j = 0; j < K; ++j) x[j] = small_eval(rows[i * K + j], point);
       result[i - lo] = relation(
           x.data(), uint8_t(0),

@@ -1259,19 +1259,39 @@ class BitViewMap {
         for (size_t b = 0; b < W; ++b) sg[b] = pat(cl.id, cl.chunk, cl.shift, b);
       }
     }
-    // G per class, the classes in chunks: each reference's weight and the
-    // XOR of its words' host values, a tile at a time, into bit-plane sums
-    // (bit_planes.h). Every index is public; the host values are data.
+    // G per class, the references in chunks of equal count (a class of
+    // many references spans several chunks, so one large class does not
+    // hold up the rest): each reference's weight and the XOR of its words'
+    // host values, a tile at a time, into bit-plane sums (bit_planes.h). A
+    // class wholly inside a chunk is written there; a chunk's share of a
+    // class it does not hold whole is kept and added afterwards, in chunk
+    // order. Field sums are exact, so G does not depend on the chunks.
+    // Every index is public; the host values are data.
     profiling::Scope gscope("batch.bitphase.accumulate");
     g.assign(nk * W, f.zero());
-    parallel::for_chunks(nk, parallel::grain_for(nk, parallel::kChunks),
-                         [&](size_t k0, size_t k1) {
-      constexpr size_t kTile = BitPlaneSums<F>::kTile;
+    constexpr size_t kTile = BitPlaneSums<F>::kTile;
+    const uint64_t nref = pr.start[nk];
+    const size_t rgrain = std::max<size_t>(
+        kTile, parallel::grain_for(size_t(nref), parallel::kChunks));
+    const size_t nrc = parallel::chunks(size_t(nref), rgrain);
+    // Per chunk, its shares of classes it does not hold whole: (class, W
+    // sums).
+    std::vector<std::vector<std::pair<size_t, std::vector<Elt>>>> shares(nrc);
+    parallel::for_chunks(size_t(nref), rgrain, [&](size_t q0, size_t q1) {
       std::vector<Elt> et(kTile);
       std::vector<uint64_t> tt(kTile);
-      for (size_t k = k0; k < k1; ++k) {
+      auto &mine = shares[q0 / rgrain];
+      // The first class with references at or after Q0.
+      size_t k = size_t(std::upper_bound(pr.start.begin(),
+                                         pr.start.begin() + nk + 1,
+                                         uint64_t(q0)) -
+                        pr.start.begin()) -
+                 1;
+      for (; k < nk && pr.start[k] < q1; ++k) {
+        const uint64_t r0 = std::max<uint64_t>(pr.start[k], q0);
+        const uint64_t r1 = std::min<uint64_t>(pr.start[k + 1], q1);
+        if (r0 >= r1) continue;
         BitPlaneSums<F> acc(f, unsigned(W));
-        const uint64_t r0 = pr.start[k], r1 = pr.start[k + 1];
         for (uint64_t r = r0; r < r1; r += kTile) {
           const size_t n = size_t(std::min<uint64_t>(kTile, r1 - r));
           for (size_t i = 0; i < n; ++i) {
@@ -1284,9 +1304,18 @@ class BitViewMap {
           }
           acc.add(et.data(), tt.data(), n);
         }
-        for (size_t b = 0; b < W; ++b) g[k * W + b] = acc.get(unsigned(b));
+        if (r0 == pr.start[k] && r1 == pr.start[k + 1]) {
+          for (size_t b = 0; b < W; ++b) g[k * W + b] = acc.get(unsigned(b));
+        } else {
+          std::vector<Elt> part(W);
+          for (size_t b = 0; b < W; ++b) part[b] = acc.get(unsigned(b));
+          mine.emplace_back(k, std::move(part));
+        }
       }
     });
+    for (const auto &mine : shares)
+      for (const auto &[k, part] : mine)
+        for (size_t b = 0; b < W; ++b) f.add(g[k * W + b], part[b]);
   }
 
   // The adjoint with NT weights per entry: NT = W the Frobenius twists

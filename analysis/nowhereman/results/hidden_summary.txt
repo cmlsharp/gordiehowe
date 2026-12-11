@@ -1,0 +1,33 @@
+gapc param ML-DSA-44 npairs 400 nchal 200000 threads 224 secs 65.2
+RESULT gapc mean 6.746977e-05 log2 -13.855 se 1.433e-06 z 47.08 adv_model 3.373489e-05 log2_adv -14.855
+selftest ntt ok
+selftest keygen ok: OpenSSL pk/sk equal own FIPS 204 KeyGen and skEncode for 9 seeds; t0 in (-2^12, 2^12]
+selftest pipeline ML-DSA-44: 1000 of 1000 signatures have H(mu||w1Encode(w1)) = c~ (0 mismatch)
+testhidden keyaware param ML-DSA-44 seed 0 theta 0.99084274902793523 threads 224 secs 154.5 c_mismatch 0
+RESULT alpha_test_hidden N_real 12000000 N_sim 12000000 p_real 0.5022084 p_sim 0.5000064 adv 2.202000e-03 se 2.041e-04 z 10.79
+aux mean_alpha real 0.989831528 sim 0.989802802 diff 2.8727e-05 se 2.122e-06 z 13.53
+testhidden keyaware param ML-DSA-44 seed 38 theta 0.97528662226164164 threads 224 secs 76.2 c_mismatch 0
+RESULT alpha_test_hidden N_real 6000000 N_sim 6000000 p_real 0.5056327 p_sim 0.4999360 adv 5.696667e-03 se 2.887e-04 z 19.73
+aux mean_alpha real 0.972464609 sim 0.972229313 diff 2.3530e-04 se 8.456e-06 z 27.83
+gapc param ML-DSA-65 npairs 400 nchal 200000 threads 224 secs 80.5
+RESULT gapc mean 2.448328e-06 log2 -18.640 se 4.182e-08 z 58.55 adv_model 1.224164e-06 log2_adv -19.640
+selftest ntt ok
+selftest keygen ok: OpenSSL pk/sk equal own FIPS 204 KeyGen and skEncode for 9 seeds; t0 in (-2^12, 2^12]
+selftest pipeline ML-DSA-65: 1000 of 1000 signatures have H(mu||w1Encode(w1)) = c~ (0 mismatch)
+testhidden keyaware param ML-DSA-65 seed 0 theta 0.99647282532706283 threads 224 secs 1476.6 c_mismatch 0
+RESULT alpha_test_hidden N_real 100000000 N_sim 100000000 p_real 0.5006382 p_sim 0.5000481 adv 5.900800e-04 se 7.071e-05 z 8.34
+aux mean_alpha real 0.996246944 sim 0.996244872 diff 2.0723e-06 se 1.996e-07 z 10.38
+testhidden keyaware param ML-DSA-65 seed 25 theta 0.99379995855397385 threads 224 secs 596.1 c_mismatch 0
+RESULT alpha_test_hidden N_real 40000000 N_sim 40000000 p_real 0.5016083 p_sim 0.5006717 adv 9.366000e-04 se 1.118e-04 z 8.38
+aux mean_alpha real 0.993383356 sim 0.993376984 diff 6.3715e-06 se 5.804e-07 z 10.98
+gapc param ML-DSA-87 npairs 400 nchal 200000 threads 224 secs 139.7
+RESULT gapc mean 9.190004e-06 log2 -16.732 se 1.392e-07 z 66.02 adv_model 4.595002e-06 log2_adv -17.732
+selftest ntt ok
+selftest keygen ok: OpenSSL pk/sk equal own FIPS 204 KeyGen and skEncode for 9 seeds; t0 in (-2^12, 2^12]
+selftest pipeline ML-DSA-87: 1000 of 1000 signatures have H(mu||w1Encode(w1)) = c~ (0 mismatch)
+testhidden keyaware param ML-DSA-87 seed 0 theta 0.99103742711173892 threads 224 secs 428.5 c_mismatch 0
+RESULT alpha_test_hidden N_real 24000000 N_sim 24000000 p_real 0.5014857 p_sim 0.5000080 adv 1.477708e-03 se 1.443e-04 z 10.24
+aux mean_alpha real 0.990440356 sim 0.990425774 diff 1.4582e-05 se 1.076e-06 z 13.55
+testhidden keyaware param ML-DSA-87 seed 12 theta 0.9874424632438582 threads 224 secs 212.2 c_mismatch 0
+RESULT alpha_test_hidden N_real 12000000 N_sim 12000000 p_real 0.5020327 p_sim 0.5003070 adv 1.725667e-03 se 2.041e-04 z 8.45
+aux mean_alpha real 0.986843663 sim 0.986823790 diff 1.9873e-05 se 1.840e-06 z 10.80
