@@ -102,7 +102,7 @@ def u32 (data : ByteArray) (p : Nat) : Nat := Id.run do
 
 def publicDigest (packet : ByteArray) (shortCount : Nat) (isVariable : Bool) : IO (Array UInt8) := do
   if packet.size < 48 then fail "short public packet"
-  let policy := packet[7]!.toNat
+  let policy := (packet[7]! &&& 0xbf).toNat
   if packet.extract 0 7 != "GHSWAGG".toUTF8 ||
       (if isVariable then !(policy ≥ 25 && policy ≤ 29) else policy != 2) then
     fail "wrong public packet policy"

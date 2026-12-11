@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 
 #include "bench/cli.h"
 #include "gordiehowe/bench/hash_comparisons/issued_rs_bench.h"
@@ -354,30 +356,52 @@ int measure_layout(const bench::Flags& flags) {
   return 0;
 }
 
+// Each line names one raw native proof, in the order of the public statements.
+// Relative paths are resolved beside the list, including paths with spaces.
+std::vector<Bytes> read_issued_wallets(const std::filesystem::path& list, size_t lanes) {
+  std::ifstream in(list);
+  if (!in) throw bench::UsageError("could not open wallet list " + list.string());
+  std::vector<Bytes> wallets;
+  std::string path;
+  while (std::getline(in, path)) {
+    if (!path.empty() && path.back() == '\r') path.pop_back();
+    if (path.empty() || wallets.size() == lanes)
+      throw bench::UsageError("expected one wallet path per public statement");
+    const auto file = list.parent_path() / path;
+    auto proof = compiler::read_file(file.string());
+    if (!proof || proof->empty())
+      throw bench::UsageError("could not read a nonempty wallet proof from " + file.string());
+    wallets.push_back(std::move(*proof));
+  }
+  if (in.bad() || wallets.size() != lanes)
+    throw bench::UsageError("wallet list does not match the ordered statement count");
+  return wallets;
+}
+
 template <class Aggregate>
 int measure_private_leaves_as(const bench::Flags& flags) {
   if (bench::apply_common_flags(flags) != P::kId)
     throw bench::UsageError("the standalone aggregate uses signed V2 ROM wallets");
-  const size_t lanes = flags.num("lanes"), hidden = flags.num("h-leaves");
+  size_t lanes = flags.num("lanes");
+  const size_t hidden = flags.num("h-leaves");
   const size_t terminal = flags.num("terminal-cells"), reps = flags.num("reps");
   const size_t rate = flags.num("rate-denominator");
   if (!folding::AggregateProgram::valid_query_rate(rate))
     throw bench::UsageError("rate-denominator must be 0, 2, 4, 8, 16 or 32");
   if (!lanes || lanes > UINT32_MAX || !hidden || hidden > 34 || terminal < 16 || terminal > UINT32_MAX || !reps)
     throw bench::UsageError("positive lanes and repetitions, 1 to 34 private leaves, and at least 16 terminal cells required");
-  const bool external = flags.given("verify-in");
+  const bool verify_file = flags.given("verify-in");
+  const bool issued_files = flags.given("wallet-list");
   if (flags.given("leaf-rows-out") && !flags.on("leaf-only"))
     throw bench::UsageError("leaf-rows-out requires --leaf-only");
-  if (flags.given("program-out") && !external)
+  if (flags.given("program-out") && !verify_file)
     throw bench::UsageError("program-out requires a saved aggregate and its ordered statements");
-  if (flags.on("print-context") && !external)
+  if (flags.on("print-context") && !verify_file)
     throw bench::UsageError("print-context requires a saved aggregate and its ordered statements");
-  if (flags.given("statements-in") != external || (external && (flags.given("proof-out") ||
-      flags.given("statements-out") || flags.on("check-binding"))))
-    throw bench::UsageError("file verification uses --verify-in and --statements-in together");
-  emu::Env<P> env;
-  const auto relation = compile_payment<P>(env, make_payment(0));
-  const auto& wallet = relation.typed<WalletSystem>();
+  if ((verify_file && issued_files) || flags.given("statements-in") != (verify_file || issued_files))
+    throw bench::UsageError("use --statements-in with exactly one of --wallet-list and --verify-in");
+  if (verify_file && (flags.given("proof-out") || flags.given("statements-out") || flags.on("check-binding")))
+    throw bench::UsageError("proof-out, statements-out and check-binding require a producer");
   std::vector<PaymentStatement<Value>> statements;
   std::vector<Bytes> encoded, wallets;
   auto statement = [](std::span<const uint8_t> s) {
@@ -386,22 +410,34 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     std::copy_n(s.begin()+st.pk.size(),st.id.size(),st.id.begin());
     return st;
   };
+  if (verify_file || issued_files) {
+    constexpr size_t statement_bytes = S::kPkBytes + 32;
+    const auto raw = compiler::read_file(flags.str("statements-in"));
+    if (!raw || raw->empty() || raw->size() % statement_bytes != 0)
+      throw bench::UsageError("expected consecutive 1344-byte public statements");
+    const size_t count = raw->size() / statement_bytes;
+    if (count > UINT32_MAX || (flags.given("lanes") && count != lanes))
+      throw bench::UsageError("statement count does not match the requested block size");
+    lanes = count;
+    for (size_t i = 0; i < lanes; ++i) {
+      const auto s = std::span(*raw).subspan(statement_bytes*i, statement_bytes);
+      encoded.emplace_back(s.begin(), s.end());
+      statements.push_back(statement(s));
+    }
+    if (issued_files) wallets = read_issued_wallets(flags.str("wallet-list"), lanes);
+  }
+  emu::Env<P> env;
+  const auto relation = compile_issued_payment<P>(env);
+  const auto& wallet = relation.typed<WalletSystem>();
   auto prepare = [&](const Bytes& s) {
     return wallet.compiled().prepare(wallet.statement(statement(s)));
   };
   const auto encoding = flags.on("omit-terminal-coordinate") ? folding::TerminalEncoding::kOmitCoordinate
                                                              : folding::TerminalEncoding::kFull;
   const Aggregate agg(hidden, terminal, rate, encoding);
-  if (external) {
-    const auto raw = compiler::read_file(flags.str("statements-in"));
+  if (verify_file) {
     const auto packet = compiler::read_file(flags.str("verify-in"));
-    constexpr size_t statement_bytes = S::kPkBytes + 32;
-    if (!raw || raw->size() != lanes*statement_bytes || !packet) return 1;
-    for (size_t i = 0; i < lanes; ++i) {
-      const auto s = std::span(*raw).subspan(statement_bytes*i,statement_bytes);
-      encoded.emplace_back(s.begin(),s.end());
-      statements.push_back(statement(s));
-    }
+    if (!packet) throw bench::UsageError("could not read the aggregate file");
     const auto pin = wallet_pin(wallet.compiled().digest(),statements);
     std::optional<folding::SignedWalletPrivateLeafBlock::RowEvidence> rows;
     if (flags.given("leaf-rows-out")) rows.emplace();
@@ -429,17 +465,19 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     }
     return 0;
   }
-  SecureRandomEngine rng;
-  size_t total = 0;
-  for (size_t i = 0; i < lanes; ++i) {
-    const auto fixture = make_payment(static_cast<uint32_t>(i));
-    statements.push_back(fixture.statement);
-    auto& s = encoded.emplace_back(fixture.statement.pk.begin(),fixture.statement.pk.end());
-    s.insert(s.end(),fixture.statement.id.begin(),fixture.statement.id.end());
-    auto local = wallet.compiled().prepare(wallet.statement(fixture.statement));
-    wallets.push_back(local.prove(wallet.witness(fixture.witness),rng));
-    total += wallets.back().size();
+  if (!issued_files) {
+    SecureRandomEngine rng;
+    for (size_t i = 0; i < lanes; ++i) {
+      const auto fixture = make_payment(static_cast<uint32_t>(i));
+      statements.push_back(fixture.statement);
+      auto& s = encoded.emplace_back(fixture.statement.pk.begin(),fixture.statement.pk.end());
+      s.insert(s.end(),fixture.statement.id.begin(),fixture.statement.id.end());
+      auto local = wallet.compiled().prepare(wallet.statement(fixture.statement));
+      wallets.push_back(local.prove(wallet.witness(fixture.witness),rng));
+    }
   }
+  size_t total = 0;
+  for (const auto& packet : wallets) total += packet.size();
   const auto pin = wallet_pin(wallet.compiled().digest(),statements);
   for (size_t rep = 1; rep <= reps; ++rep) {
     typename Aggregate::Size sizes;
@@ -735,7 +773,8 @@ int main(int argc, char **argv) {
            .flag("leaf-rows-out", "", "export the first private column's 112 rows from issuance or saved-file verification")
            .flag("statements-out", "", "save the ordered 1344-byte public payment statements")
            .flag("verify-in", "", "verify this aggregate file without issuing or reading any wallet proofs")
-           .flag("statements-in", "", "ordered public key and payment ID bytes for file verification")
+           .flag("wallet-list", "", "aggregate existing proofs, one path per line relative to this list")
+           .flag("statements-in", "", "ordered public key and payment ID bytes for the supplied proofs or aggregate")
            .toggle("leaf-only", "prove only the hidden binary columns using their difference from native public replay")
            .toggle("omit-terminal-coordinate", "recover one field element per final sampled column from the disclosed child")
            .toggle("check-binding", "check rejection of changes to the public statements and standalone packet");

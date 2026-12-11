@@ -61,6 +61,10 @@ add_test(NAME GordieHoweIssuedBlock.StandaloneRadiusQueries
          COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --h-leaves 1 --seed 41 --leaf-only --rate-denominator 4 --check-binding)
 add_test(NAME GordieHoweIssuedBlock.StandaloneShortTerminal
          COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --h-leaves 1 --seed 41 --leaf-only --rate-denominator 8 --omit-terminal-coordinate --check-binding)
+add_test(NAME GordieHoweIssuedBlock.ArchivedWallet
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/aggregation/check_issued_file_input.py
+                 $<TARGET_FILE:aggregation_issued_bench>
+                 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/fixtures/signed-v2-seed41)
 add_test(NAME GordieHoweIssuedBlock.PublicPadding
          COMMAND aggregation_issued_bench padding --profile v2 --lanes 1 --seed 41 --reps 1)
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
@@ -76,6 +80,7 @@ set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.StandaloneAffineLeaves
                      GordieHoweIssuedBlock.StandaloneRadiusQueries
                      GordieHoweIssuedBlock.StandaloneShortTerminal
+                     GordieHoweIssuedBlock.ArchivedWallet
                      GordieHoweIssuedBlock.PublicPadding
                      GordieHoweIssuedBlock.CommittedInterpolation PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")

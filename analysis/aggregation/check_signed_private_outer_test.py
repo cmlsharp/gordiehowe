@@ -2,14 +2,148 @@ import struct
 import unittest
 from hashlib import sha256
 
-from check_signed_private_outer import GOLD, Point, Replay
+from check_outer_algebra import Field, SwitchStage, gkr_reduction, switch_pullback, verify_algebra
+from check_signed_private_outer import FieldPlan, GOLD, Point, Replay, disclosed_size
 from check_signed_private_leaf_rows import mul256
+from check_signed_private_program import public_digest
 from check_switch_terminal import (binary_mul, binary_inverse, check_terminal,
                                    folded_column, odd_inverse, odd_mul,
                                    restore_column, terminal_pivot, terminal_targets)
 
 
 class OuterWireTest(unittest.TestCase):
+    def test_public_leaf_pin_is_identical_for_both_terminal_encodings(self):
+        header_bytes, wallet_bytes = 32, 126828
+        position = 28 + header_bytes + wallet_bytes - 914
+        digest = bytes(range(32))
+        packet = bytearray(position + 36)
+        packet[:7] = b"GHSWAGG"
+        struct.pack_into("<5I", packet, 8, 1, 1, 4096, wallet_bytes, header_bytes)
+        packet[position:position+32] = digest
+        for policy, variable in ((2, False), (27, True)):
+            for flag in (0, 0x40):
+                packet[7] = policy | flag
+                self.assertEqual(public_digest(packet, 1, variable), digest)
+            packet[7] = policy | 0x80
+            with self.assertRaisesRegex(ValueError, "wrong aggregate policy"):
+                public_digest(packet, 1, variable)
+
+    def test_disclosed_size_follows_wallet_run_boundaries(self):
+        def lane(hidden, split):
+            full, visible, controls = bytearray(1328), bytearray(1328), bytearray()
+
+            def append(data, include=True):
+                full.extend(data)
+                if include:
+                    visible.extend(data)
+
+            def control(n):
+                raw = struct.pack("<I", n)
+                controls.extend(raw)
+                append(raw)
+
+            for binary, prefix, queries, lengths, short in (
+                    (False, 26608, 49, [0, 1470], 8),
+                    (True, 30672, 34, [split, 37, 1836-split-37], 2)):
+                missing = 64*hidden if binary else 0
+                append(bytes(prefix-missing))
+                append(bytes(missing), False)
+                sent = 0
+                for r, n in enumerate(lengths):
+                    control(n)
+                    for _ in range(n):
+                        append(bytes(short if r % 2 else 16), not binary or sent % 34 >= hidden)
+                        sent += 1
+                control(queries)
+                append(bytes(32*queries))
+            append(bytes(32))
+            return struct.pack("<II", len(full), len(controls)) + controls + visible + bytes(32*hidden)
+
+        for hidden in (1, 5, 34):
+            prefix = bytes(20) + lane(hidden, 17) + lane(hidden, 45)
+            self.assertEqual(disclosed_size(prefix + b"tail", 2, hidden), len(prefix))
+            damaged = bytearray(prefix)
+            damaged[28] ^= 1
+            with self.assertRaisesRegex(ValueError, "controls differ"):
+                disclosed_size(damaged, 2, hidden)
+            with self.assertRaisesRegex(ValueError, "truncated"):
+                disclosed_size(prefix[:-1], 2, hidden)
+
+    def test_gkr_quadratic_at_nonboolean_points(self):
+        for binary in (False, True):
+            f = Field(binary)
+            scalar = (lambda x: x) if binary else (lambda x: (x, 0, 0, 0))
+            rounds = []
+            target = f.zero
+            for r in map(scalar, [3, 11, 7, 19]):
+                const, quad = scalar(9), scalar(5)
+                lin = f.sub(f.sub(target, f.add(const, const)), quad)
+                def evaluate(x):
+                    return f.add(const, f.mul(x, f.add(lin, f.mul(quad, x))))
+                rounds.append((const, evaluate(f.eta), r))
+                target = evaluate(r)
+            self.assertEqual(gkr_reduction(f, rounds)[0], target)
+
+    def test_switch_pullback_agrees_with_forward_linear_forms(self):
+        for binary in (False, True):
+            f = Field(binary)
+            scalar = (lambda x: x) if binary else (lambda x: (x, 0, 0, 0))
+            first = SwitchStage(5, 16, [(f.zero, f.zero, scalar(r)) for r in (2, 4, 3, 7)],
+                                [1, 8], [], list(map(scalar, [9, 3, 5])))
+            last = SwitchStage(1, 16, [(f.zero, f.zero, scalar(r)) for r in (3, 2, 1, 6)],
+                               [], [], [])
+            vector = list(map(scalar, range(80)))
+            child = list(map(scalar, range(13, 29)))
+            def fold(row, stage):
+                for _, _, r in stage.rounds:
+                    half = len(row)//2
+                    row = [f.add(x, f.mul(r, f.sub(y, x)))
+                           for x, y in zip(row[:half], row[half:])]
+                return row[0]
+            forwarded = [f.zero]*16
+            for j in range(5):
+                basis = [scalar(int(i == j)) for i in range(5)]
+                raw = b"".join(x.to_bytes(32, "little") if binary else struct.pack("<4Q", *x)
+                               for x in basis)
+                query = terminal_targets(5, 16, raw, first.positions, binary)
+                forwarded[j] = f.add(f.mul(first.batch[0], fold(vector[16*j:16*j+16], first)),
+                                     f.dot(first.batch[1:], query))
+            expected = f.mul(fold(forwarded, last), child[0])
+            root, extra = switch_pullback(f, [first, last], child)
+            self.assertEqual(f.add(f.dot(vector, root), extra), expected)
+
+    def test_algebra_rejects_changed_gkr_bit_count_and_nonterminal_claim(self):
+        for binary in (False, True):
+            f = Field(binary)
+            zero, one = f.zero, f.one
+            plan = FieldPlan([(16, 64), (1, 16), (1, 16)], 0, 256, 0,
+                             list(range(256)), memoryview(b""))
+            u = [zero]*(6 if binary else 261)
+            u[1] = u[5] = one
+            gate = [zero]*9
+            rounds = [(zero, zero, one)]*(2*plan.cells.bit_length())
+            switch = [(zero, zero, one)]*4
+            stages = [SwitchStage(16, 64, switch, [1], [zero], [one, one]),
+                      SwitchStage(1, 16, switch, [], [], [])]
+            counts = [0]*256
+
+            def check():
+                verify_algebra(f, plan, 3, counts, gate, [zero, zero], rounds,
+                               [zero, zero], one, [zero, zero], u, stages, [zero]*16)
+
+            check()
+            counts[0] = 1
+            with self.assertRaisesRegex(ValueError, "accumulated switch"):
+                check()
+            counts[0] = 0
+            stages[0].folded[0] = one
+            with self.assertRaisesRegex(ValueError, "accumulated switch"):
+                check()
+            stages[0].folded[0] = zero
+            rounds[-1] = (one, zero, one)
+            with self.assertRaisesRegex(ValueError, "accumulated switch"):
+                check()
+
     def test_sparse_sibling_order(self):
         columns = [bytes([i]) * 512 for i in range(8)]
         tree = {8+i: sha256(b"\x01" + col).digest() for i, col in enumerate(columns)}

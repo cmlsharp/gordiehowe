@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Replay the signed-column outer proof and check its terminal RS openings.
+"""Check a signed-column outer proof against its pinned public program.
 
-The public program supplies both schedules and the GKR sizes. This differential
-replays the Fiat–Shamir transcript, field and subset readers, Merkle openings,
-and both final codes. The native verifier also checks GKR and the accumulated
-sumcheck targets.
+The default replays the transcript, authenticates the openings and checks the
+terminal codes. --check-algebra also checks every GKR and code-switch claim.
 """
 
 import argparse
@@ -18,7 +16,8 @@ import sys
 
 from check_signed_private_leaf_rows import require
 from check_signed_private_program import CORNER, PROGRAM_TAG, RATE_TAG, exact, schedule, word
-from check_switch_terminal import (GOLD, check_terminal, restore_column,
+from check_outer_algebra import Field, SwitchStage, verify_algebra
+from check_switch_terminal import (GOLD, check_terminal, folded_column, restore_column,
                                    terminal_pivot, terminal_targets, values)
 from switch_parameters import radius_queries
 
@@ -30,18 +29,91 @@ U32 = struct.Struct("<I")
 U64 = struct.Struct("<Q")
 
 
+def disclosed_size(packet, count, hidden):
+    """Walk the original wallets' visible run controls to find the outer length."""
+    cursor = 20
+
+    def u32(at):
+        require(at+4 <= len(packet), "truncated wallet control")
+        return U32.unpack_from(packet, at)[0]
+
+    def hidden_words(n):
+        # The first 'hidden' of every 34 consecutive binary queries are private.
+        rows, rest = divmod(n, 34)
+        return rows*hidden + min(rest, hidden)
+
+    for _ in range(count):
+        wallet_bytes, header_bytes = u32(cursor), u32(cursor+4)
+        cursor += 8
+        header = cursor
+        end = cursor + header_bytes
+        require(header_bytes <= 4*(1470+1836+4) and end <= len(packet), "bad wallet run header")
+        cursor = end
+        start = cursor
+        cursor += 32 + 1296  # Wallet seed and first protocol phase.
+        omitted = 0
+
+        def control():
+            nonlocal cursor, header
+            require(header+4 <= end, "missing auxiliary run control")
+            value = u32(header)
+            require(u32(cursor) == value, "wallet and auxiliary run controls differ")
+            header += 4
+            cursor += 4
+            return value
+
+        # Bytes preceding each domain's rows include its GKR proof, responses and nonces.
+        for binary, prefix, queries, rows, short_width, height in (
+                (False, 6512+8464+8496+3136, 49, 30, 8, 13),
+                (True, 6800+10912+10784+2176, 34, 54, 2, 15)):
+            salt_bytes = 64*hidden if binary else 0
+            cursor += prefix - salt_bytes
+            omitted += salt_bytes
+            used, run = 0, 0
+            while used < queries*rows:
+                n = control()
+                require((n or run == 0) and used+n <= queries*rows, "invalid column run")
+                width = short_width if run % 2 else 16
+                private = hidden_words(used+n) - hidden_words(used) if binary else 0
+                cursor += width*(n-private)
+                omitted += width*private
+                used += n
+                run += 1
+            siblings = control()
+            require(queries <= siblings <= queries*height, "invalid wallet sibling count")
+            cursor += 32*siblings
+        cursor += 32  # Wallet seal.
+        require(header == end and cursor-start+omitted == wallet_bytes, "wrong wallet length or controls")
+        cursor += 32*hidden
+        require(cursor <= len(packet), "truncated wallet or replacement digest")
+    return cursor
+
+
 @dataclass
 class FieldPlan:
     grids: list[tuple[int, int]]
     equations: int
     bits: int
+    pad: int
+    locations: list[int]
+    corners: memoryview
+
+    @property
+    def cells(self):
+        return 16 * self.grids[0][0]
 
 
-def program(path, pin, rate, bits):
+def program(path, pin, rate, bits, algebra=False):
     with path.open("rb") as f:
-        digest = sha256()
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
+        if algebra:
+            # Use the exact bytes validated by the pin for all arithmetic checks.
+            data = f.read()
+            digest = sha256(data)
+            f = BytesIO(data)
+        else:
+            digest = sha256()
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
         require(digest.digest() == pin, "program digest differs from the public pin")
         f.seek(0)
         if rate:
@@ -57,12 +129,24 @@ def program(path, pin, rate, bits):
             require(all(c == (k+15)//16 for (k, _), (c, _) in zip(grids, grids[1:])),
                     "wrong child dimension")
             equations, corners = word(f), word(f)
+            if algebra:
+                start = f.tell()
+                raw = memoryview(data)[start:start + CORNER.size * corners]
+                require(len(raw) == CORNER.size * corners, "truncated program corners")
+            else:
+                raw = memoryview(b"")
             f.seek(CORNER.size * corners, 1)
-            word(f)  # The pinned program also identifies the zero-pad slot.
+            pad = word(f)
             require(word(f) == bits, "wrong number of reconciled bits")
-            f.seek(8*bits, 1)
+            if algebra:
+                locations = [word(f) for _ in range(bits)]
+                require(all(i < 16*grids[0][0] for i in locations), "nonce bit lies outside the source table")
+            else:
+                f.seek(U64.size*bits, 1)
+                locations = []
             require(word(f) == 0, "unexpected additional linear maps")
-            fields.append(FieldPlan(grids, equations, bits))
+            require(pad < 16*grids[0][0], "pad lies outside the source table")
+            fields.append(FieldPlan(grids, equations, bits, pad, locations, raw))
         require(not f.read(1), "trailing program bytes")
     return budget, queries, fields
 
@@ -146,7 +230,9 @@ class Replay:
         return data
 
     def field(self, binary):
-        self.transcript.update(b"\x01" + self.elements(1, binary))
+        data = self.elements(1, binary)
+        self.transcript.update(b"\x01" + data)
+        return data
 
     def array(self, n, binary):
         data = self.elements(n, binary)
@@ -194,22 +280,35 @@ class Replay:
         return siblings, columns
 
     def branch(self, plan, root, binary, variable, queries, omit_terminal,
-               convert_terminal=False):
-        depth = (16*plan.grids[0][0]).bit_length()
-        self.draw().fields((plan.equations + plan.bits).bit_length(), binary)
-        self.draw().fields(2, binary)
-        for _ in range(2*depth + 1):
-            self.field(binary)
-            self.field(binary)
-            self.draw().fields(1, binary)
-        self.array(2, binary)
-        self.draw().fields(6 if binary else 261, binary)
+               convert_terminal=False, algebra=None):
+        field = Field(binary)
+
+        def draw(n):
+            return field.decode(self.draw().fields(n, binary))
+
+        def scalars(n):
+            return field.decode(b"".join(self.field(binary) for _ in range(n)))
+
+        gate = draw((plan.equations + plan.bits).bit_length())
+        gate_mix = draw(2)
+        gkr = []
+        for _ in range(2 * plan.cells.bit_length()):
+            h0, h_eta = scalars(2)
+            r, = draw(1)
+            gkr.append((h0, h_eta, r))
+        terminal = scalars(2)
+        alpha, = draw(1)
+        factors = field.decode(self.array(2, binary))
+        initial = draw(6 if binary else 261)
         openings = []
+        stages = []
         for i, ((k, n), (child_k, _)) in enumerate(zip(plan.grids, plan.grids[1:])):
             challenges = []
+            rounds = []
             for _ in range(4):
-                self.array(2, binary)
+                h0, h2 = field.decode(self.array(2, binary))
                 challenges.append(self.draw().fields(1, binary))
+                rounds.append((h0, h2, field.decode(challenges[-1])[0]))
             last = i == len(plan.grids)-2
             if last:
                 child = self.array(16*child_k, binary)
@@ -223,29 +322,44 @@ class Replay:
             siblings, columns = self.opening(n, positions, root, binary, omitted,
                                              convert_terminal and last, challenge_values)
             openings.append((count, siblings))
+            folded = []
+            batch = []
             if last:
                 check_terminal(k, n, child, positions, columns, challenges, binary,
                                targets=omitted[0] if omitted is not None else None)
             else:
                 root = child
-                self.draw().fields(1+count, binary)
+                batch = draw(1+count)
+                if algebra is not None:
+                    pts = [r for _, _, r in rounds]
+                    folded = [folded_column(col, pts, binary) for col in columns]
+            stages.append(SwitchStage(k, n, rounds, positions, folded, batch))
+        if algebra is not None:
+            fingerprint, counts = algebra
+            verify_algebra(field, plan, fingerprint, counts, gate, gate_mix, gkr,
+                           terminal, alpha, factors, initial, stages, field.decode(child))
         return openings
 
 
-def check(program_path, pin, packet_path, statement_path, prefix_size,
-          convert_out=None):
+def check(program_path, pin, packet_path, statement_path, prefix_size=None,
+          convert_out=None, check_algebra=False):
     packet = packet_path.read_bytes()
     public = statement_path.read_bytes()
-    require(20 <= prefix_size <= len(packet)-4 and packet[:7] == b"GHSWAGG", "bad envelope or cut")
+    require(len(packet) >= 24 and packet[:7] == b"GHSWAGG", "bad envelope")
     rates = {2: 0, 25: 2, 26: 4, 27: 8, 28: 16, 29: 32}
     omit_terminal = bool(packet[7] & 0x40)
     require((packet[7] & ~0x40) in rates, "unknown compact signed-wallet format")
     rate = rates[packet[7] & ~0x40]
     count, hidden, terminal = struct.unpack_from("<3I", packet, 8)
-    require(count and len(public) == 1344*count and 0 < hidden <= 34, "bad wallet dimensions")
+    require(count and len(public) == 1344*count and 0 < hidden <= 34 and terminal >= 16,
+            "bad wallet dimensions")
+    discovered = disclosed_size(packet, count, hidden)
+    require(prefix_size is None or discovered == prefix_size, "disclosed prefix differs from supplied cut")
+    prefix_size = discovered
+    require(prefix_size+4 <= len(packet), "missing outer proof length")
     bits = 512*count*hidden
     require(bits < 2**32, "native count message overflow")
-    budget, queries, plans = program(program_path, pin, rate, bits)
+    budget, queries, plans = program(program_path, pin, rate, bits, check_algebra)
     require(all(16*p.grids[-1][0] <= terminal for p in plans), "terminal cap exceeded")
     size = U32.unpack_from(packet, prefix_size)[0]
     payload = packet[prefix_size+4:]
@@ -264,13 +378,14 @@ def check(program_path, pin, packet_path, statement_path, prefix_size,
     replay = Replay(payload, label, budget)
     roots = [replay.string(32), replay.string(32)]
     point = replay.draw()
-    point.fields(1, True)
+    fingerprint = int.from_bytes(point.fields(1, True), "little")
     point.fields((count-1).bit_length(), False)
     point.fields((count-1).bit_length(), True)
-    counts = replay.string(1024)
-    require(all(c <= bits for (c,) in struct.iter_unpack("<I", counts)), "reconciliation count out of range")
+    counts = struct.unpack("<256I", replay.string(1024))
+    require(all(c <= bits for c in counts), "reconciliation count out of range")
+    algebra = (fingerprint, counts) if check_algebra else None
     openings = [replay.branch(plan, root, binary, rate != 0, queries, omit_terminal,
-                              convert_out is not None)
+                              convert_out is not None, algebra)
                 for plan, root, binary in zip(plans, roots, (False, True))]
     require(not replay.wire.read(1), "trailing bytes after binary opening")
     if convert_out is not None:
@@ -302,15 +417,20 @@ if __name__ == "__main__":
     parser.add_argument("pin", type=bytes.fromhex, help="program SHA-256 from a fresh native verifier")
     parser.add_argument("packet", type=Path)
     parser.add_argument("statements", type=Path)
-    parser.add_argument("prefix_bytes", type=int, help="disclosed byte count from the Lean envelope reader")
+    parser.add_argument("prefix_bytes", type=int, nargs="?",
+                        help="optional expected disclosed byte count from the Lean envelope reader")
+    parser.add_argument("--check-algebra", action="store_true",
+                        help="verify the pinned source equations, bit counts and all switch targets")
     parser.add_argument("--convert-out", type=Path,
                         help="write the packet in the other terminal encoding after the transcript, Merkle and terminal checks")
     args = parser.parse_args()
     try:
         size, rounds, openings = check(args.program, args.pin, args.packet,
-                                       args.statements, args.prefix_bytes, args.convert_out)
+                                       args.statements, args.prefix_bytes, args.convert_out, args.check_algebra)
     except (ValueError, OSError, AssertionError) as exc:
         parser.exit(1, f"outer wire check failed: {exc}\n")
     print(f"Parsed {size:,} outer bytes and replayed {rounds} challenge draws.")
+    if args.check_algebra:
+        print("Verified both GKR reductions, bit reconciliation and every accumulated switch target.")
     for name, stages in zip(("odd", "binary"), openings):
         print(f"{name} (columns, transmitted siblings) = {stages}. Passed {stages[-1][0]} terminal RS equations.")

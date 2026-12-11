@@ -22,6 +22,9 @@ enum class PaymentMode {
   kSHA256, kSHA3, kSHA256Paths, kSHA3Paths, kBatchedSHA256Paths, kCompressionPaths
 };
 
+inline constexpr size_t kPaymentHashBlocks = 150;
+inline constexpr size_t kPaymentPreimageBytes = 64 * kPaymentHashBlocks - 9;
+
 inline bool uses_sha3(PaymentMode mode) {
   return mode == PaymentMode::kSHA3 || mode == PaymentMode::kSHA3Paths;
 }
@@ -110,7 +113,7 @@ inline PaymentFixture make_payment(uint32_t lane, PaymentMode mode = PaymentMode
     seed[j] ^= static_cast<uint8_t>(lane >> (8 * j));
   const auto key = mldsa::support::mldsa_key<S>(seed);
   ex.pkey = mldsa::support::mldsa_public<S>(key);
-  auto preimage = sha256_compare::workload(150);
+  auto preimage = sha256_compare::workload(kPaymentHashBlocks, kPaymentPreimageBytes);
   if (uses_paths(mode)) preimage.resize(S::kPkBytes + payment_paths::kPayload);
   std::copy(ex.pkey.begin(), ex.pkey.end(), preimage.begin());
   ex.msg = uses_paths(mode)
@@ -145,6 +148,15 @@ template <class P>
 auto compile_payment(emu::Env<P>& env, const PaymentFixture& example,
                      PaymentMode mode = PaymentMode::kSHA256) {
   return compile_payment_with_encoders<P>(env, example, mode);
+}
+
+// The issued V2 profile only needs the dynamic payload length to compile.
+// A block producer or verifier can build this system before seeing any wallet.
+template <class P>
+auto compile_issued_payment(emu::Env<P>& env) {
+  PaymentFixture shape{};
+  shape.witness.payload.resize(kPaymentPreimageBytes - S::kPkBytes);
+  return compile_payment<P>(env, shape);
 }
 
 template <class P>

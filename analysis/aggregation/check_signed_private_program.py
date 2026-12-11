@@ -45,8 +45,8 @@ def bit_layout(source, nonces):
 
 def public_digest(packet, short_count, variable):
     supported = (0x19, 0x1a, 0x1b, 0x1c, 0x1d) if variable else (2,)
-    leaf.require(packet[:7] == b"GHSWAGG" and packet[7:8] in
-                 [bytes([v]) for v in supported], "wrong aggregate policy")
+    leaf.require(len(packet) >= 28 and packet[:7] == b"GHSWAGG" and
+                 (packet[7] & ~0x40) in supported, "wrong aggregate policy")
     lanes, hidden, terminal, wallet_bytes, metadata = struct.unpack_from("<5I", packet, 8)
     leaf.require((lanes, hidden, terminal, wallet_bytes) == (1, 1, 4096, 126828),
                  "requires the single-leaf seed-41 wallet")
