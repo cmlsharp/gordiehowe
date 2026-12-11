@@ -8,10 +8,11 @@ and its interfaces, proof formats and parameters may change without notice.
 
 ## GordieHowe V2
 
-This branch adds a second version of the proof system. V2 proofs are less than half the size of
-V1 proofs and take less time to produce and to check. V2 is under development: its proof format
-may change, and its security analysis is only partly machine-checked (see
-[Formalization](#formalization)).
+This repository includes a second version of the proof system. V2 proofs are less than half the
+size of V1 proofs and take less time to produce and to check. Its security theorems are machine-checked for the emulated ML-DSA-44 and
+Falcon-512 proofs of possession and for the ML-DSA-44 and Falcon-512 ring signatures, at both V2
+parameter sets. The native proofs of possession and the mDL presentation do not have V2 theorems
+yet (see [Formalization](#formalization)).
 
 V2 is selected by two new parameter sets:
 
@@ -19,8 +20,8 @@ V2 is selected by two new parameter sets:
 - `v2q` uses 256-bit fields and SHA-384. It is sized for up to 127 bits of security in the
   quantum random-oracle model (QROM).
 
-The V1 parameter sets, `narrow` and `wide`, are unchanged on this branch and produce the same
-proofs as before.
+The V1 parameter sets, `narrow` and `wide`, are unchanged by V2 and produce the same proofs as
+before.
 
 Every figure in this section is from one benchmark run on one x86-64 host.
 
@@ -45,9 +46,9 @@ protocol and the differences between the two systems.
 
 GordieHowe began as a fork of [Longfellow](https://github.com/google/longfellow-zk), the
 proof system of Frigo and shelat for mobile driving licence (mDL) presentations. Longfellow has
-since released its own second version, on the `v2` branch of its repository. GordieHowe V2 adopts
-that version's main ideas and combines them with the parts of GordieHowe that Longfellow does not
-have.
+since merged a second version into the main branch of its repository. It is not yet in a tagged
+release. GordieHowe V2 adopts that version's main ideas and combines them with the parts of
+GordieHowe that Longfellow does not have.
 
 From Longfellow V2:
 
@@ -214,7 +215,7 @@ so they keep the MAC.
 ### Formalization
 
 The V1 parameter sets have machine-checked security theorems in Lean, and those are unaffected by
-this branch.
+V2.
 
 The V2 Lean development is in progress. The following V2 statements have machine-checked
 theorems:
