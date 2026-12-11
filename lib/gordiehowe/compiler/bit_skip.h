@@ -34,11 +34,14 @@
 
 namespace proofs::gordiehowe::compiler {
 
-// The operands a bit-sliced batch with a runtime relation reads at most.
-constexpr unsigned kDefaultBitOperands = 8;
-// Explicitly pinned wide polynomials can expose the operands of two Keccak
-// rounds. Automatic placement continues to use the calibrated arity limit.
-constexpr unsigned kMaxBitOperands = 96;
+// The operands a bit-sliced batch with a runtime relation reads at most:
+// the kernel's capacity, not a placement rule (the placement weighs a
+// batch by its kernel's counted work, which grows with its operands and
+// its monomials' factors). A relation of at most kSmallBitOperands
+// operands runs the kernel with registers for that many; a larger one
+// with registers for kMaxBitOperands.
+constexpr unsigned kSmallBitOperands = 8;
+constexpr unsigned kMaxBitOperands = 128;
 
 template <class F>
 class RuntimeBooleanSkip {
@@ -95,15 +98,21 @@ class RuntimeBooleanSkip {
     }
   }
   unsigned width() const { return w; }
+  // The rows per word of rows_into's layout, 64 / w, and its log.
+  size_t per() const { return size_t(64) / w; }
+  unsigned per_log() const { return unsigned(__builtin_ctzll(64 / w)); }
   unsigned extra() const { return (D - 1) * (w - 1); }
 
-  // The rows' storage (util/parallel.h's Buffer: rows writes every row).
+  // The rows' storage (util/parallel.h's Buffer: rows writes every word).
   using Rows = parallel::Buffer<uint64_t>;
   // The zerocheck's rows from operand lanes (lane l, operand j at
-  // LANES[l K + j]): each lane split into 64 / w rows of w bits, padded
-  // with zero rows to a power of two; row i, operand j at [i K + j]. In
-  // chunks of rows under a runner, each chunk writing its rows, the zero
-  // rows' included, so each chunk's thread first touches its own pages.
+  // LANES[l K + j]): each lane holds 64 / w rows of w bits, row i of
+  // operand j in bits (i mod 64 / w) w of word [(i / (64 / w)) K + j]
+  // (row()); padded with zero rows to a power of two. The rows are the
+  // lanes as they are, one word per 64 / w rows: a row per word would take
+  // 64 / w times the lanes' memory. In chunks of words under a runner,
+  // each chunk writing its words, the zero words' included, so each
+  // chunk's thread first touches its own pages.
   Rows rows(const std::vector<uint64_t> &lanes, size_t &nrows) const {
     Rows out;
     rows_into(lanes, nrows, out);
@@ -112,33 +121,27 @@ class RuntimeBooleanSkip {
   // rows into OUT, which keeps its capacity.
   void rows_into(const std::vector<uint64_t> &lanes, size_t &nrows,
                  Rows &out) const {
-    const size_t nl = lanes.size() / K, per = 64 / w, live = nl * per;
+    const size_t nl = lanes.size() / K, live = nl * per();
     size_t n = 1;
     while (n < live) n *= 2;
     nrows = n;
-    out.resize(n * K);
+    const size_t words = (n + per() - 1) / per() * K;
+    out.resize(words);
     uint64_t *const o = out.data();
     const uint64_t *const in = lanes.data();
-    const unsigned k = K;
+    const size_t nw = nl * K;
+    parallel::for_chunks(words, parallel::grain_for(words, parallel::kChunks),
+                         [=](size_t lo, size_t hi) {
+                           const size_t e = std::min(hi, std::max(lo, nw));
+                           std::copy(in + lo, in + e, o + lo);
+                           std::fill(o + e, o + hi, uint64_t(0));
+                         });
+  }
+  // Row I of operand J in ROWS (rows_into's layout).
+  uint64_t row(const uint64_t *rows, size_t i, unsigned j) const {
     const uint64_t mask = w == 64 ? ~uint64_t(0) : (uint64_t(1) << w) - 1;
-    parallel::for_chunks(
-        n, parallel::grain_for(n, parallel::kChunks),
-        [=, this](size_t lo, size_t hi) {
-          const size_t e = std::min(hi, std::max(lo, live));
-          // The lane and bit offset of row LO, then of each next row.
-          size_t l = lo / per;
-          unsigned z = unsigned(lo % per) * w;
-          for (size_t i = lo; i < e; ++i) {
-            for (unsigned j = 0; j < k; ++j)
-              o[i * k + j] = (in[l * k + j] >> z) & mask;
-            z += w;
-            if (z == 64) {
-              z = 0;
-              ++l;
-            }
-          }
-          std::fill(o + e * k, o + hi * k, uint64_t(0));
-        });
+    return (rows[(i >> per_log()) * K + j] >> ((i & (per() - 1)) * w)) &
+           mask;
   }
   // S(x) = sum_i e_i Q(sum_z L_z(x) bit_z(row i)) at the points after the
   // zero domain, unmasked, over the LIVE first of the N rows; the rows
@@ -160,7 +163,7 @@ class RuntimeBooleanSkip {
         for (unsigned b = 0; b < chunks(); ++b)
           for (unsigned j = 0; j < K; ++j)
             bytes[(j * chunks() + b) * n + i] =
-                uint8_t(rows[i * K + j] >> (8 * b));
+                uint8_t(row(rows.data(), i, j) >> (8 * b));
     });
     // Per chunk c and point x, the eight basis accumulators at
     // sums[(c extra() + x) 8 + b].
@@ -234,7 +237,7 @@ class RuntimeBooleanSkip {
                  std::vector<parallel::Buffer<Elt>> &op) const {
     const auto tables = basis(0, w, r);
     op.resize(K);
-    std::array<Elt *, kMaxOperands> out{};
+    std::vector<Elt *> out(K);
     for (unsigned j = 0; j < K; ++j) {
       op[j].resize(n);
       out[j] = op[j].data();
@@ -252,7 +255,7 @@ class RuntimeBooleanSkip {
     const unsigned k = K;
     parallel::for_chunks(
         n, parallel::grain_for(n, parallel::kChunks),
-        [&, out, tb, rw, k, nl](size_t lo, size_t hi) {
+        [&, tb, rw, k, nl](size_t lo, size_t hi) {
 #if PROOFS_SKIP_NEON
           const auto *eval = ev;
 #endif
@@ -265,18 +268,30 @@ class RuntimeBooleanSkip {
             if constexpr (kNeonBytes != 0) {
               for (; i + 16 <= e; i += 16) {
                 alignas(16) uint64_t z[16];
-                for (unsigned q = 0; q < 16; ++q) z[q] = rw[(i + q) * k + j];
+                for (unsigned q = 0; q < 16; ++q) z[q] = row(rw, i + q, j);
                 eval->eval(z, reinterpret_cast<uint8_t *>(o + i));
               }
             }
 #endif
             for (; i < e; ++i)
-              o[i] = large_eval(rw[i * k + j], tb);
+              o[i] = large_eval(row(rw, i, j), tb);
             std::fill(o + e, o + hi, f.zero());
           }
         });
   }
   std::vector<Elt> bit_basis(const Elt &r) const { return basis(0, w, r); }
+  // Rows LO <= i < HI of every operand at TABLES (bit_basis(r)), into
+  // OUT[j][i - LO], as bind_into writes them: zero from row LIVE on.
+  void eval_rows(const Rows &rows, size_t live, const std::vector<Elt> &tables,
+                 size_t lo, size_t hi, Elt *const *out) const {
+    const size_t e = std::min(hi, std::max(lo, live));
+    for (unsigned j = 0; j < K; ++j) {
+      Elt *const o = out[j];
+      for (size_t i = lo; i < e; ++i)
+        o[i - lo] = large_eval(row(rows.data(), i, j), tables.data());
+      std::fill(o + (e - lo), o + (hi - lo), f.zero());
+    }
+  }
 
  private:
   unsigned chunks() const { return (w + 7) / 8; }
@@ -369,11 +384,23 @@ class RuntimeBooleanSkip {
     return out;
   }
   // Q at skip point POINT of rows LO <= i < HI, into RESULT[i - LO]; BYTES
-  // is the transposition of N rows.
+  // is the transposition of N rows. The kernel with registers for K
+  // operands' values: kSmallBitOperands when K fits, else kMaxOperands.
   void small_residual(const Rows &rows,
                       const parallel::Buffer<uint8_t> &bytes, size_t n,
                       unsigned point, size_t lo, size_t hi,
                       std::vector<uint8_t> &result) const {
+    if (K <= kSmallBitOperands)
+      small_residual_at<kSmallBitOperands>(rows, bytes, n, point, lo, hi,
+                                           result);
+    else
+      small_residual_at<kMaxOperands>(rows, bytes, n, point, lo, hi, result);
+  }
+  template <unsigned Cap>
+  void small_residual_at(const Rows &rows,
+                         const parallel::Buffer<uint8_t> &bytes, size_t n,
+                         unsigned point, size_t lo, size_t hi,
+                         std::vector<uint8_t> &result) const {
     size_t i = lo;
 #if defined(__SSSE3__)
     const auto lowmask = _mm_set1_epi8(15), one = _mm_set1_epi8(1),
@@ -391,7 +418,7 @@ class RuntimeBooleanSkip {
       return product;
     };
     for (; i + 16 <= hi; i += 16) {
-      std::array<__m128i, kMaxOperands> v;
+      std::array<__m128i, Cap> v;
       std::fill_n(v.begin(), K, zero);
       for (unsigned b = 0; b < chunks(); ++b) {
         const auto *t = &small[(point * chunks() + b) * 32];
@@ -434,7 +461,7 @@ class RuntimeBooleanSkip {
                                   vqtbl1q_u8(rhi, vshrq_n_u8(h, 4))));
     };
     for (; i + 16 <= hi; i += 16) {
-      std::array<uint8x16_t, kMaxOperands> v;
+      std::array<uint8x16_t, Cap> v;
       std::fill_n(v.begin(), K, zero);
       for (unsigned b = 0; b < chunks(); ++b) {
         // Both complete 16-byte tables are loaded at public addresses.
@@ -454,8 +481,9 @@ class RuntimeBooleanSkip {
     }
 #endif
     for (; i < hi; ++i) {
-      std::array<uint8_t, kMaxOperands> x{};
-      for (unsigned j = 0; j < K; ++j) x[j] = small_eval(rows[i * K + j], point);
+      std::array<uint8_t, Cap> x{};
+      for (unsigned j = 0; j < K; ++j)
+        x[j] = small_eval(row(rows.data(), i, j), point);
       result[i - lo] = relation(
           x.data(), uint8_t(0),
           [&](uint8_t a, uint8_t b) { return small_multiply(a, b); },
@@ -505,6 +533,19 @@ class RuntimeBitSkipOperands final : public SkipOperands<F> {
   void bind_into(const MaskedFieldSkip<F> &sk, const Elt &r,
                  std::vector<Table> &out) const override {
     skip_.bind_into(rows_, n_, sk.live_rows(), r, out);
+  }
+  // Ranges of rows bound on the portable kernels (the NEON bind runs whole
+  // tables).
+  bool binds_rows() const override {
+    return RuntimeBooleanSkip<F>::kNeonBytes == 0;
+  }
+  std::vector<Elt> row_basis(const MaskedFieldSkip<F> &,
+                             const Elt &r) const override {
+    return skip_.bit_basis(r);
+  }
+  void bind_rows(const MaskedFieldSkip<F> &sk, const std::vector<Elt> &basis,
+                 size_t lo, size_t hi, Elt *const *out) const override {
+    skip_.eval_rows(rows_, std::min(n_, sk.live_rows()), basis, lo, hi, out);
   }
 
  private:

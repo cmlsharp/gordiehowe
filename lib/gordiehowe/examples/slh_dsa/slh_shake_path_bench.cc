@@ -90,6 +90,8 @@ struct Inputs {
 struct PathOps : slh::Circuit<F> {
   pf::Fold<F> &fold;
   PathOps(Domain<F> &h, pf::Fold<F> &x) : slh::Circuit<F>(h, "boundary"), fold(x) {}
+  // The fold's first round reads the message as committed bits.
+  bool commit_hash_inputs() const { return true; }
   Bits shake(const Bits &m, size_t len) {
     if (len != 16) throw std::logic_error("unexpected SHAKE output length");
     return fold.hash(m);

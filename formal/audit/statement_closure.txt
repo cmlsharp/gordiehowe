@@ -120,6 +120,8 @@
 # headline	GordieHowe.Ligero.UntestedMaskRow.quad_query_count
 # headline	GordieHowe.MAC.binding
 # headline	GordieHowe.MAC.probUniform_bindingEvent_le
+# headline	GordieHowe.MLDSA.Regularity.oracleEdgeHybridAdv_sub_le_realKeyEdgeAdvantage
+# headline	GordieHowe.MLDSA.challengeAdvantage_standin_eq
 # headline	GordieHowe.MLDSA.keyFloorAt_shapedCutoff
 # headline	GordieHowe.MLDSA.zeroKnowledge_presentations_shaped
 # headline	GordieHowe.MLDSA44.Emulated.QROMParams.completeness
@@ -444,6 +446,8 @@
 # transitive	GordieHowe.Ligero.UntestedMaskRow.quad_query_count	3128108491602118965
 # transitive	GordieHowe.MAC.binding	15159301288324324918
 # transitive	GordieHowe.MAC.probUniform_bindingEvent_le	7189611257267155044
+# transitive	GordieHowe.MLDSA.Regularity.oracleEdgeHybridAdv_sub_le_realKeyEdgeAdvantage	3745864080431201014
+# transitive	GordieHowe.MLDSA.challengeAdvantage_standin_eq	12889928503188722951
 # transitive	GordieHowe.MLDSA.keyFloorAt_shapedCutoff	13076807145961211090
 # transitive	GordieHowe.MLDSA.zeroKnowledge_presentations_shaped	14935872174680033401
 # transitive	GordieHowe.MLDSA44.Emulated.QROMParams.completeness	3705513836567184017
@@ -1854,14 +1858,33 @@ GordieHowe.Applications.MLDSA.Flattened.Target	GordieHowe.MLDSA.Cutoff.sum_shape
 GordieHowe.Applications.MLDSA.Flattened.Target	GordieHowe.MLDSA.KeyFloorAt	657142348336422601
 GordieHowe.Applications.MLDSA.Flattened.Target	GordieHowe.MLDSA.shapedDefect	8335046221567607626
 GordieHowe.Applications.MLDSA.Flattened.Target	GordieHowe.MLDSA.shapedTarget	15910930896682743104
+GordieHowe.Applications.MLDSA.Regularity.AdmissibleBridge	GordieHowe.MLDSA.Regularity.groupZero	8337692897499035471
+GordieHowe.Applications.MLDSA.Regularity.AdmissibleBridge	GordieHowe.MLDSA.Regularity.keyMap	2556164637424234064
 GordieHowe.Applications.MLDSA.Regularity.AdmissibleBridge	GordieHowe.MLDSA.Regularity.polyOf	10688708455346415871
 GordieHowe.Applications.MLDSA.Regularity.CommitCollision	GordieHowe.MLDSA.Regularity.commitCollision	7532762497293786150
 GordieHowe.Applications.MLDSA.Regularity.CommitCollision	GordieHowe.MLDSA.Regularity.commitCollisionBound	10007968028001177290
 GordieHowe.Applications.MLDSA.Regularity.CommitPoint	GordieHowe.MLDSA.Regularity.commitPointAt	4838733034396997768
 GordieHowe.Applications.MLDSA.Regularity.CommitPoint	GordieHowe.MLDSA.Regularity.commitPointMax	10843207265444267182
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.ChallengeOracle	1900326170483517430
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.acceptedCommitLawOf	1362071985797185275
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.oracleEdgeHybridAdv	14094099943507085360
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.oracleEdgeHybridAdv_sub_le_realKeyEdgeAdvantage	2316006574
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.oracleStandinTest	6720028487422281520
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.realKeyEdgeAcceptProb	4632872872607111946
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.realKeyMean	10146465392788285239
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.realPresentationLaw	11912607013573181827
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.secretKeyOfPair	14072163551637994388
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.simulatorEdgeAcceptProb	2487094304599917173
+GordieHowe.Applications.MLDSA.Regularity.EdgeTestRealKeys	GordieHowe.MLDSA.Regularity.standinCommitLaw	16146059228949022256
 GordieHowe.Applications.MLDSA.Regularity.ShiftSpectrum	GordieHowe.MLDSA.Regularity.SpectrumEnvelope	6227694379062068620
 GordieHowe.Applications.MLDSA.Regularity.ShiftSpectrum	GordieHowe.MLDSA.Regularity.keySpec	15179897797918426500
 GordieHowe.Applications.MLDSA.Regularity.ShiftSpectrum	GordieHowe.MLDSA.Regularity.shiftBound	4895043060342594231
+GordieHowe.Applications.MLDSA.Regularity.SignerAccept	GordieHowe.MLDSA.Regularity.concreteWithSampleInBall	11138992022524530729
+GordieHowe.Applications.MLDSA.Regularity.SignerAccept	GordieHowe.MLDSA.Regularity.matOfHat	3272885006839935336
+GordieHowe.Applications.MLDSA.Regularity.SignerRegularity	GordieHowe.MLDSA.Regularity.keyOf	14007832884350681326
+GordieHowe.Applications.MLDSA.Regularity.SignerRegularity	GordieHowe.MLDSA.Regularity.t0Of	15637877344587104832
+GordieHowe.Applications.MLDSA.Regularity.StandinError	GordieHowe.MLDSA.Regularity.matrixKey	12000771257703376350
+GordieHowe.Applications.MLDSA.Regularity.StandinError	GordieHowe.MLDSA.Regularity.oraclePrims	15611501424778807889
 GordieHowe.Applications.MLDSA.Regularity.T0Law	GordieHowe.MLDSA.Regularity.EtaCoeff	14503786790927947968
 GordieHowe.Applications.MLDSA.Regularity.T0Law	GordieHowe.MLDSA.Regularity.SecretCoeffs	1591550361437973191
 GordieHowe.Applications.MLDSA.Regularity.T0Law	GordieHowe.MLDSA.Regularity.secretOfCoeffs	17694812696396228812
@@ -1883,6 +1906,14 @@ GordieHowe.Applications.MLDSA.SchemeT0	GordieHowe.MLDSA.T0Signer.sign_queries	21
 GordieHowe.Applications.MLDSA.SchemeT0	GordieHowe.MLDSA.mldsaT0BaseScheme	701790705964587972
 GordieHowe.Applications.MLDSA.SchemeT0	GordieHowe.MLDSA.mldsaT0SchemeT	9861856913251617696
 GordieHowe.Applications.MLDSA.Signing.BinomialFloor	GordieHowe.MLDSA.binomialCdfQ	13255073086267442614
+GordieHowe.Applications.MLDSA.Signing.ChallengeDistinguisher	GordieHowe.MLDSA.acceptedCommitLaw	12586256101902281407
+GordieHowe.Applications.MLDSA.Signing.ChallengeDistinguisher	GordieHowe.MLDSA.challengeAdvantage_standin_eq	3023537780
+GordieHowe.Applications.MLDSA.Signing.ChallengeDistinguisher	GordieHowe.MLDSA.deviceAcceptProb	1922051835201202814
+GordieHowe.Applications.MLDSA.Signing.ChallengeDistinguisher	GordieHowe.MLDSA.deviceKey	546974717438429055
+GordieHowe.Applications.MLDSA.Signing.ChallengeDistinguisher	GordieHowe.MLDSA.deviceMatrix	5489961876346853370
+GordieHowe.Applications.MLDSA.Signing.ChallengeDistinguisher	GordieHowe.MLDSA.seedLaw	70513065418774615
+GordieHowe.Applications.MLDSA.Signing.ChallengeDistinguisher	GordieHowe.MLDSA.standinGap	17338057621395325686
+GordieHowe.Applications.MLDSA.Signing.ChallengeDistinguisher	GordieHowe.MLDSA.standinScore	11179179886759274596
 GordieHowe.Applications.MLDSA.Signing.ChallengeMoments	GordieHowe.MLDSA.ChallengeBall	10927809405541501013
 GordieHowe.Applications.MLDSA.Signing.Counting	GordieHowe.MLDSA.SigningParams	17717091006163848697
 GordieHowe.Applications.MLDSA.Signing.Cutoff	GordieHowe.MLDSA.Cutoff	7297659696441204551
@@ -1891,6 +1922,25 @@ GordieHowe.Applications.MLDSA.Signing.Cutoff	GordieHowe.MLDSA.Cutoff.mk	14760457
 GordieHowe.Applications.MLDSA.Signing.Cutoff	GordieHowe.MLDSA.Cutoff.shape	15380711876182054633
 GordieHowe.Applications.MLDSA.Signing.Cutoff	GordieHowe.MLDSA.Cutoff.top	14416727380557852632
 GordieHowe.Applications.MLDSA.Signing.Cutoff	GordieHowe.MLDSA.Cutoff.val	16672818437157224289
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.EdgeEvent	9139225403167982622
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.IsEdgeHigh	932404393369544168
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.edgeAcceptProb	13411282679382635195
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.edgeEventProb	2175214577807975209
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.edgeHybridAdv	889028057072931491
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.edgePair	1251564877619253692
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.edgePositions	17305498435262333840
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.edgeSign	3799247458483097235
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.edgeTestFactor	16496589330808855896
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.edgeTestOutput	12825414169712659364
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.edgeTestValue	3871897680454618351
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.instDecidablePredCoeffIsEdgeHigh	5289163180900115021
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.instDecidablePredFinsetCoeffIndexEdgeEvent	6153366863532756700
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.observationTest	13321931762323336135
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.pairComponents	6260181995692904322
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.shiftCorrelation	12339656307341984003
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.standinTest	9877355903486014708
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.t1Of	13480402535964363562
+GordieHowe.Applications.MLDSA.Signing.EdgeTest	GordieHowe.MLDSA.xPow	3488804699378435830
 GordieHowe.Applications.MLDSA.Signing.Flatten	GordieHowe.MLDSA.BucketVec	13591449022180932254
 GordieHowe.Applications.MLDSA.Signing.Flatten	GordieHowe.MLDSA.CoeffIndex	15831368551341005217
 GordieHowe.Applications.MLDSA.Signing.Flatten	GordieHowe.MLDSA.SampleInBallShape	15166544269454734576
@@ -1926,6 +1976,8 @@ GordieHowe.Applications.MLDSA.Signing.Hedged	GordieHowe.MLDSA.MaskSource.mk	3113
 GordieHowe.Applications.MLDSA.Signing.Hedged	GordieHowe.MLDSA.MaskSource.qr	7691880242291303520
 GordieHowe.Applications.MLDSA.Signing.Hedged	GordieHowe.MLDSA.MaskSource.read	11391495884510363388
 GordieHowe.Applications.MLDSA.Signing.Hedged	GordieHowe.MLDSA.stdProg	16493115871624827870
+GordieHowe.Applications.MLDSA.Signing.HybridKeyLaw	GordieHowe.MLDSA.hybridKeyLaw	8102738593252242727
+GordieHowe.Applications.MLDSA.Signing.HybridKeyLaw	GordieHowe.MLDSA.t0Of	5030005130672507716
 GordieHowe.Applications.MLDSA.Signing.Ideal	GordieHowe.MLDSA.InMaskBox	9623091784225697487
 GordieHowe.Applications.MLDSA.Signing.Ideal	GordieHowe.MLDSA.MaskBox	6922065881385513587
 GordieHowe.Applications.MLDSA.Signing.Ideal	GordieHowe.MLDSA.SigningLaws	11791331215595135270
@@ -1949,6 +2001,7 @@ GordieHowe.Applications.MLDSA.Signing.KeyFree	GordieHowe.MLDSA.keyFreeHint	32937
 GordieHowe.Applications.MLDSA.Signing.KeyFree	GordieHowe.MLDSA.keyFreeSig	8212190040394555262
 GordieHowe.Applications.MLDSA.Signing.KeyFree	GordieHowe.MLDSA.keyFreeW1	9650049830732654537
 GordieHowe.Applications.MLDSA.Signing.KeyFree	GordieHowe.MLDSA.keyFreeWApprox	3958076932078678497
+GordieHowe.Applications.MLDSA.Signing.MLWE	GordieHowe.MLDSA.mlweAdvantage	8416843160020817574
 GordieHowe.Applications.MLDSA.Signing.Oracles	GordieHowe.MLDSA.ChOrc	13027708843967575130
 GordieHowe.Applications.MLDSA.Signing.Oracles	GordieHowe.MLDSA.MLDSAOracles	11176182995452236835
 GordieHowe.Applications.MLDSA.Signing.Oracles	GordieHowe.MLDSA.MLDSAOracles.chAns	8277285764511464418
@@ -1983,9 +2036,12 @@ GordieHowe.Applications.MLDSA.Signing.RingSigner	GordieHowe.MLDSA.ringWeightsOf	
 GordieHowe.Applications.MLDSA.Signing.SecondSignature	GordieHowe.MLDSA.secondSigVec	1476598863408288120
 GordieHowe.Applications.MLDSA.Signing.SecondSignature	GordieHowe.MLDSA.sigWApprox	16864869622742922059
 GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.acceptSet	11203045512211465212
+GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.acceptWeight	14090059837382765885
 GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.acceptWeightQ	5321190231189219201
 GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.hintCount	2676800872662892185
+GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.hintProb	17745853628973004931
 GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.hintProbQ	10017592136985580442
+GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.poissonBinomialCdf	10195393641599656690
 GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.poissonBinomialCdfQ	13792741181250302486
 GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.rqVecCoeffEquiv	8660294403839684981
 GordieHowe.Applications.MLDSA.Signing.Surrogate	GordieHowe.MLDSA.rqVecCoeffs	15755989704631102397
@@ -4094,6 +4150,9 @@ GordieHowe.Foundations.ReedSolomon.PolynomialAgreementList	GordieHowe.Polynomial
 GordieHowe.Foundations.ReedSolomon.PolynomialAgreementList	GordieHowe.PolynomialAgreementList.candidates	3938798792039690133
 GordieHowe.Foundations.ReedSolomon.PolynomialAgreementList	GordieHowe.PolynomialAgreementList.coefficientVector	15343204707295574653
 GordieHowe.Foundations.ReedSolomon.PolynomialAgreementList	GordieHowe.PolynomialAgreementList.coefficientVector_injective	2184397230
+GordieHowe.Foundations.ToMathlib.ExchangeableDistinguisher	PMF.exchangeableAcceptProb	4358999016214247588
+GordieHowe.Foundations.ToMathlib.ExchangeableDistinguisher	PMF.exchangeableOutput	12335110107156408838
+GordieHowe.Foundations.ToMathlib.ExchangeableDistinguisher	PMF.scoreGap	17454864277903637839
 GordieHowe.Foundations.ToMathlib.FinsetSingleton	Finset.getSingleton?	9208339371914977683
 GordieHowe.Foundations.ToMathlib.FinsetSingleton	List.Perm.getSingleton?_eq	2073299000
 GordieHowe.Foundations.ToMathlib.FinsetSingleton	List.getSingleton?	11601770138965822733
@@ -4117,11 +4176,15 @@ GordieHowe.Foundations.ToMathlib.PMFOracleQuenched	PMF.RingWeights.wtQ	116466112
 GordieHowe.Foundations.ToMathlib.PMFOracleQuenched	PMF.ringOf	11414456584574928382
 GordieHowe.Foundations.ToMathlib.PMFOracleSingle	PMF.oracleAttempt	10138968885785102709
 GordieHowe.Foundations.ToMathlib.PMFOracleSingle	PMF.oracleConc	1638639802997735150
+GordieHowe.Foundations.ToMathlib.PMFRejection	PMF.acceptProb	17374533145835117699
+GordieHowe.Foundations.ToMathlib.PMFRejection	PMF.acceptProbAt	9491283624222044301
 GordieHowe.Foundations.ToMathlib.PMFRejection	PMF.condSome	5170200838492583823
 GordieHowe.Foundations.ToMathlib.PMFRejection	PMF.flattenKeep	12813355548578067327
 GordieHowe.Foundations.ToMathlib.PMFRejection	PMF.keepOrReject	7345509007029655928
+GordieHowe.Foundations.ToMathlib.PMFRejection	PMF.rejectionAttempt	5426947752229669867
 GordieHowe.Foundations.ToMathlib.PMFTV	PMF.pi	15837435192934129311
 GordieHowe.Foundations.ToMathlib.PMFTV	PMF.tvDist	18081092912900306769
+GordieHowe.Foundations.ToMathlib.SignSymmetry	SignSymmetry.edgeSet	9525274306936883913
 GordieHowe.Foundations.ToMathlib.SortedSum	Fin.extendZero	16991122374832859328
 GordieHowe.Foundations.ToMathlib.SortedSum	Tuple.antitoneSort	4457690966088015301
 GordieHowe.Foundations.ToMathlib.SortedSum	sortedSumBound	6905773249141309633
@@ -5688,6 +5751,11 @@ GordieHowe.Model.Lattice.MLDSA	GordieHowe.Lattice.keyGenMatrix	98985726839806665
 GordieHowe.Model.Lattice.MLDSA	GordieHowe.Lattice.keyGenMsisMultiWinProb	5039289992021985076
 GordieHowe.Model.Lattice.MLDSA	GordieHowe.Lattice.msisBoundU	15458413084987487997
 GordieHowe.Model.Lattice.MLDSA	GordieHowe.Lattice.msisStrictBoundZ	16356215670840986035
+GordieHowe.Model.Lattice.MLWE	GordieHowe.Lattice.MLWEHard	4808347858734678486
+GordieHowe.Model.Lattice.MLWE	GordieHowe.Lattice.UnitTest	4343442199528482635
+GordieHowe.Model.Lattice.MLWE	GordieHowe.Lattice.mlweAdvantage	9820386834491580464
+GordieHowe.Model.Lattice.MLWE	GordieHowe.Lattice.mlweRealMean	17960038864934310731
+GordieHowe.Model.Lattice.MLWE	GordieHowe.Lattice.mlweUniformMean	4353196669928137213
 GordieHowe.Model.Lattice.MSIS	GordieHowe.Lattice.KernelAI	11990231495645860991
 GordieHowe.Model.Lattice.Search	GordieHowe.Lattice.Wins	8634395155654700073
 GordieHowe.Model.Lattice.Search	GordieHowe.Lattice.multiValid	6272689787119274881
@@ -50064,6 +50132,7 @@ LatticeCrypto.MLDSA.Arithmetic	MLDSA.RqVec	15043371756039798114
 LatticeCrypto.MLDSA.Arithmetic	MLDSA.Tq	15398696474202660010
 LatticeCrypto.MLDSA.Arithmetic	MLDSA.TqMatrix	5226730487613638085
 LatticeCrypto.MLDSA.Arithmetic	MLDSA.coeffRing	3927227272567343628
+LatticeCrypto.MLDSA.Arithmetic	MLDSA.instAddCommGroupRq	16599075839976529096
 LatticeCrypto.MLDSA.Arithmetic	MLDSA.instDecidableEqRq	5771312639935497666
 LatticeCrypto.MLDSA.Arithmetic	MLDSA.instNeZeroNatModulus	4150225097
 LatticeCrypto.MLDSA.Arithmetic	MLDSA.negacyclicMul	7712275511082369035
@@ -50244,6 +50313,9 @@ LatticeCrypto.MLDSA.Verify	MLDSA.PublicKey.rho	10145361504075258131
 LatticeCrypto.MLDSA.Verify	MLDSA.PublicKey.t1	13274927889410060041
 LatticeCrypto.MLDSA.Verify	MLDSA.computeWApprox	2877826422753255671
 LatticeCrypto.MLDSA.Verify	MLDSA.fipsVerify	3969245017862440996
+LatticeCrypto.Ring.Core	LatticeCrypto.NegacyclicQuotient	6672743029627262085
+LatticeCrypto.Ring.Core	LatticeCrypto.NegacyclicQuotient.ofBackend	11359439424286681861
+LatticeCrypto.Ring.Core	LatticeCrypto.NegacyclicQuotient.ofPolynomial	7210498115387855055
 LatticeCrypto.Ring.Core	LatticeCrypto.PolyBackend	3115603045253795284
 LatticeCrypto.Ring.Core	LatticeCrypto.PolyBackend.Poly	7355191464058894000
 LatticeCrypto.Ring.Core	LatticeCrypto.PolyBackend.build	10826290985536359168
@@ -50254,8 +50326,10 @@ LatticeCrypto.Ring.Core	LatticeCrypto.PolyBackend.equivPi	2461523251611727432
 LatticeCrypto.Ring.Core	LatticeCrypto.PolyBackend.instFintypePoly	12565444199744077181
 LatticeCrypto.Ring.Core	LatticeCrypto.PolyBackend.mapCoeffs	4542941685764767168
 LatticeCrypto.Ring.Core	LatticeCrypto.PolyBackend.mk	2392509266
+LatticeCrypto.Ring.Core	LatticeCrypto.PolyBackend.toPolynomial	1119513899086382173
 LatticeCrypto.Ring.Core	LatticeCrypto.PolyMatrix	7665803249169690052
 LatticeCrypto.Ring.Core	LatticeCrypto.PolyVec	4503781590020797575
+LatticeCrypto.Ring.Core	LatticeCrypto.negacyclicModulus	18296066474392978991
 LatticeCrypto.Ring.IntegralLift	LatticeCrypto.IntegralLift	1630417292162284305
 LatticeCrypto.Ring.IntegralLift	LatticeCrypto.IntegralLift.mk	3262108208
 LatticeCrypto.Ring.IntegralLift	LatticeCrypto.IntegralLift.toRq	13409855441038390258
@@ -50266,17 +50340,23 @@ LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.Poly	5491193544687945174
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.add	9397276194196565552
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.backend	7182423227876295609
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.degree	7570642767904356615
+LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.instAddCommGroupPoly	14792205690227698608
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.instAddPoly	9601047066741585094
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.instGetElemPolyNatLtDegree	5812311861024138823
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.instMulPoly	9119829955808118949
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.instNegPoly	399867612194624568
+LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.instOnePoly	14120179029427107317
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.instSubPoly	13438655865203824058
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.instZeroPoly	11221247925872140491
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.mk	3580499790
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.mul	28021829962425303
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.neg	4678180184823836895
+LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.one	14075648656686040705
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.sub	5732898627261469036
 LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRing.zero	588505765806188418
+LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRingSemantics	2071640757310829021
+LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRingSemantics.mk	2163502585
+LatticeCrypto.Ring.Kernel	LatticeCrypto.NegacyclicRingSemantics.quotientOf	4248940537990465363
 LatticeCrypto.Ring.Kernel	LatticeCrypto.PolyKernel	16048602264433260188
 LatticeCrypto.Ring.Kernel	LatticeCrypto.PolyKernel.mk	2330072464
 LatticeCrypto.Ring.Kernel	LatticeCrypto.negacyclicConvCoeff	18263153896710765273
@@ -50319,6 +50399,8 @@ LatticeCrypto.Ring.Norms	LatticeCrypto.l2NormSqOf	15606999100044114005
 LatticeCrypto.Ring.Norms	LatticeCrypto.normOpsOfCenteredView	17735587077615138460
 LatticeCrypto.Ring.Norms	LatticeCrypto.zmodCenteredCoeffView	10955746993035744653
 LatticeCrypto.Ring.Norms	LatticeCrypto.zmodPolyNormOps	13464340601164630574
+LatticeCrypto.Ring.SchoolbookCert	LatticeCrypto.vectorNegacyclicRing_instCommRing	6831293159953508993
+LatticeCrypto.Ring.SchoolbookCert	LatticeCrypto.vectorNegacyclicSemantics	972731422128495882
 LatticeCrypto.Ring.Transform	LatticeCrypto.TransformOps	16946142068851725438
 LatticeCrypto.Ring.Transform	LatticeCrypto.TransformOps.Laws	12209403549392295637
 LatticeCrypto.Ring.Transform	LatticeCrypto.TransformOps.coeffMatVecMul	17949141810146148860
@@ -50358,8 +50440,9 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Batteries	List.instNeZeroNatLengthCons
 # external	Batteries	Rat.cast
 # external	Batteries	RatCast.mk
-# library Init: 636
+# library Init: 641
 # external	Init	Add
+# external	Init	Add.add
 # external	Init	Add.mk
 # external	Init	Alternative.toApplicative
 # external	Init	And
@@ -50558,6 +50641,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Init	Int.natAbs
 # external	Init	Int.negSucc
 # external	Init	Int.ofNat
+# external	Init	Int.sign
 # external	Init	Int.toNat
 # external	Init	IntCast.mk
 # external	Init	Inter.inter
@@ -50677,6 +50761,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Init	Nat.ble
 # external	Init	Nat.blt
 # external	Init	Nat.brecOn
+# external	Init	Nat.casesAuxOn
 # external	Init	Nat.casesOn
 # external	Init	Nat.cast
 # external	Init	Nat.ctorIdx
@@ -50738,6 +50823,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Init	Not
 # external	Init	OfNat.ofNat
 # external	Init	OfScientific.ofScientific
+# external	Init	One
 # external	Init	One.mk
 # external	Init	One.ofOfNat1
 # external	Init	One.toOfNat1
@@ -50890,6 +50976,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Init	Zero.mk
 # external	Init	Zero.ofOfNat0
 # external	Init	Zero.toOfNat0
+# external	Init	Zero.zero
 # external	Init	absurd
 # external	Init	autoParam
 # external	Init	bne
@@ -50995,7 +51082,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Init	panicWithPosWithDecl
 # external	Init	rfl
 # external	Init	trivial
-# library Mathlib: 986
+# library Mathlib: 1013
 # external	Mathlib	AddCommGroup
 # external	Mathlib	AddCommGroup.mk
 # external	Mathlib	AddCommGroup.toAddCommMonoid
@@ -51021,9 +51108,11 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	AddGroupWithOne.toIntCast
 # external	Mathlib	AddHom.mk
 # external	Mathlib	AddMonoid.mk
+# external	Mathlib	AddMonoid.toAdd
 # external	Mathlib	AddMonoid.toAddSemigroup
 # external	Mathlib	AddMonoid.toAddZeroClass
 # external	Mathlib	AddMonoid.toNSMul
+# external	Mathlib	AddMonoid.toZero
 # external	Mathlib	AddMonoidAlgebra.algebra
 # external	Mathlib	AddMonoidAlgebra.commRing
 # external	Mathlib	AddMonoidAlgebra.commSemiring
@@ -51053,6 +51142,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	AddSubmonoidClass.toAddCommMonoid
 # external	Mathlib	AddSubsemigroup.mk
 # external	Mathlib	AddTorsor.nonempty
+# external	Mathlib	AddZero
 # external	Mathlib	AddZero.toAdd
 # external	Mathlib	AddZero.toZero
 # external	Mathlib	AddZeroClass.toAddZero
@@ -51301,6 +51391,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	Finset.biUnion
 # external	Mathlib	Finset.card
 # external	Mathlib	Finset.decidableMem
+# external	Mathlib	Finset.decidableNonempty
 # external	Mathlib	Finset.disjSum
 # external	Mathlib	Finset.erase
 # external	Mathlib	Finset.expect
@@ -51378,14 +51469,27 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	Function.instFunLikeEmbedding
 # external	Mathlib	Function.update
 # external	Mathlib	GaloisField.instIsGaloisOfFinite
+# external	Mathlib	HasQuotient.Quotient
 # external	Mathlib	HenselianLocalRing.toIsLocalRing
+# external	Mathlib	Ideal
+# external	Mathlib	Ideal.IsTwoSided
+# external	Mathlib	Ideal.Quotient.instRingQuotient
+# external	Mathlib	Ideal.Quotient.mk
+# external	Mathlib	Ideal.Quotient.one
+# external	Mathlib	Ideal.Quotient.ring
+# external	Mathlib	Ideal.Quotient.semiring
+# external	Mathlib	Ideal.instHasQuotient
+# external	Mathlib	Ideal.instHasQuotient_1
+# external	Mathlib	Ideal.span
 # external	Mathlib	Inner.inner
 # external	Mathlib	InnerProductSpace
 # external	Mathlib	InnerProductSpace.toInner
 # external	Mathlib	InnerProductSpace.toNormedSpace
+# external	Mathlib	Int.castDef
 # external	Mathlib	Int.instAddCommGroup
 # external	Mathlib	Int.instAddCommMonoid
 # external	Mathlib	Int.instAddGroup
+# external	Mathlib	Int.instCommMonoid
 # external	Mathlib	Int.instCommRing
 # external	Mathlib	Int.instMonoid
 # external	Mathlib	Int.instRing
@@ -51606,6 +51710,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	Nat.lt_size_self
 # external	Mathlib	Nat.ofDigits
 # external	Mathlib	Nat.size
+# external	Mathlib	Nat.unaryCast
 # external	Mathlib	NegZeroClass.toNeg
 # external	Mathlib	NegZeroClass.toZero
 # external	Mathlib	NonAssocCommRing.toNonAssocRing
@@ -51702,6 +51807,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	Polynomial.leval
 # external	Mathlib	Polynomial.modByMonic
 # external	Mathlib	Polynomial.module
+# external	Mathlib	Polynomial.monomial
 # external	Mathlib	Polynomial.natDegree
 # external	Mathlib	Polynomial.ofFn
 # external	Mathlib	Polynomial.ofFn_natDegree_lt
@@ -51735,10 +51841,12 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	Real.instAdd
 # external	Mathlib	Real.instAddCommMonoid
 # external	Mathlib	Real.instAddGroup
+# external	Mathlib	Real.instCommMonoid
 # external	Mathlib	Real.instCommSemiring
 # external	Mathlib	Real.instDivInvMonoid
 # external	Mathlib	Real.instField
 # external	Mathlib	Real.instFloorRing
+# external	Mathlib	Real.instIntCast
 # external	Mathlib	Real.instInv
 # external	Mathlib	Real.instLE
 # external	Mathlib	Real.instLT
@@ -51797,6 +51905,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	Semifield.toCommGroupWithZero
 # external	Mathlib	Semifield.toCommSemiring
 # external	Mathlib	Semifield.toDivisionSemiring
+# external	Mathlib	Semigroup.mk
 # external	Mathlib	SemigroupAction.toSMul
 # external	Mathlib	SemilatticeInf.toMin
 # external	Mathlib	SemilatticeInf.toPartialOrder
@@ -51845,7 +51954,9 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	StrictMono
 # external	Mathlib	SubNegMonoid.mk
 # external	Mathlib	SubNegMonoid.toAddMonoid
+# external	Mathlib	SubNegMonoid.toNeg
 # external	Mathlib	SubNegMonoid.toSub
+# external	Mathlib	SubNegMonoid.toZSMul
 # external	Mathlib	SubNegZeroMonoid.toNegZeroClass
 # external	Mathlib	Subfield
 # external	Mathlib	Subfield.inclusion
@@ -51860,6 +51971,8 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	Subfield.toSubring
 # external	Mathlib	SubfieldClass.toSubringClass
 # external	Mathlib	Submodule
+# external	Mathlib	Submodule.Quotient.addCommGroup
+# external	Mathlib	Submodule.Quotient.instZeroQuotient
 # external	Mathlib	Submodule.addCommMonoid
 # external	Mathlib	Submodule.mk
 # external	Mathlib	Submodule.module
@@ -51973,6 +52086,7 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # external	Mathlib	iterateFrobenius
 # external	Mathlib	le_rfl
 # external	Mathlib	lt_of_lt_of_le
+# external	Mathlib	npowRecAuto
 # external	Mathlib	ofLex
 # external	Mathlib	ringChar
 # external	Mathlib	semigroupDvd
@@ -51985,4 +52099,4 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # library VCVio: 2
 # external	VCVio	arrayVectorEquivFin
 # external	VCVio	instFintypeVector
-# total: headlines 324; project declarations 49706 (GordieHowe 12139, GordieHoweCerts 33943, GordieHoweNative 3248, GordieHoweCheck 0, LatticeCrypto 348, HashSig 12, ArkLib 16, CompPoly 0, Polygero 0); external constants 1628 (Batteries 4, Init 636, Mathlib 986, VCVio 2)
+# total: headlines 326; project declarations 49784 (GordieHowe 12203, GordieHoweCerts 33943, GordieHoweNative 3248, GordieHoweCheck 0, LatticeCrypto 362, HashSig 12, ArkLib 16, CompPoly 0, Polygero 0); external constants 1660 (Batteries 4, Init 641, Mathlib 1013, VCVio 2)

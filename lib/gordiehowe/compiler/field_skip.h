@@ -29,18 +29,36 @@
 //     c' = c + sum_{d=1..D} (s^d - rho_i) (q_d - pad),
 // and the terminal check is claim = Q(m - P). The prover's messages are the
 // same in both forms.
-// The product-free terminal admits D=2 and D=4. Let C_j be the
-// coefficient of T^j in Q(x+Tp). The phase-zero pads include random operand
-// masks p, D-1 independent masks b_j and a claimed leading coefficient.
-// The prover sends d_j=C_j-b_j for 0<j<D, receives a uniform nonzero r,
-// then opens m=x+r p. The selector-free terminal checks the affine row
-//   claim = Q(m) - sum_j r^j (d_j + b_j) - r^D top.
-// The prefixed form multiplies the right hand side by its selector. For a
-// merged relation sum_i g_i Q_i whose scales are drawn after commitment,
-// top=sum_i g_i top_i, with one phase-zero top_i per relation. The honest
-// top_i is its degree-D homogeneous part at p. A false claim on the fixed x
-// gives a nonzero constant coefficient, hence at most D nonzero roots.
-// The quadratic transcript retains its original one-element scalar write.
+// The linear terminal (MaskedFieldSkip's LINEAR, for Q of any degree D >=
+// 2) has no product cell under a constraint. With x the terminal operand
+// values and p their pads,
+//     Q(x + r p) = Q(x) + sum_{k=1..D-1} r^k E_k(x, p) + r^D Q_D(p),
+// E_k the coefficient of r^k and Q_D the part of Q of degree D. The pads
+// hold D - 1 masks p_D,k, uniform, and p_top, which an honest prover sets
+// to Q_D(p) and no constraint checks. After the rounds the prover sends d_k
+// = E_k(x, p) - p_D,k for k = 1..D-1 (one field element each, in order),
+// receives r uniform in the field without zero, and sends m_j = x_j + r
+// p_j; the terminal check is
+//     claim = eq (Q(m) - sum_{k=1..D-1} r^k (d_k + p_D,k) - r^D p_top),
+// (without the factor eq in the selector-free form), affine in the pads,
+// and the opening reads x_j = m_j - r p_j. As a polynomial in r the check's
+// difference has constant term Q(x) - claim and its other coefficients
+// fixed before r, so a false claim on x passes for at most D nonzero r.
+// The expansion is an identity of polynomials, in any characteristic, so
+// every degree D >= 2 has the terminal (a relation of degree 1 has no
+// product cell to avoid and keeps its plain terminal). The messages d_k are
+// masked by independent uniform pads and m by r p with r nonzero, as at
+// degree 2.
+// A relation that merges several, Q = sum_i g_i Q_i with scales g_i drawn
+// after the pads are committed (batch.h's MergedOperands: g_i = gamma^i),
+// has one such pad per merged relation, p_top,i, which an honest prover
+// sets to Q_i,D(p), and the check reads r^D sum_i g_i p_top,i in place of
+// r^D p_top: Q_D(p) = sum_i g_i Q_i,D(p) depends on the scales, the
+// Q_i,D(p) do not (a merged relation of degree below D has Q_i,D = 0). The
+// E_k depend on the scales too, but the prover sends them after the scales
+// are drawn. The constant term of the check's polynomial in r is still
+// claim - Q(x) and its other coefficients are fixed before r, so the bound
+// is the same.
 // The terminal operand claims, combined with challenges u, are a linear
 // claim on the table's coordinates (the operand map's adjoint), which the
 // domain's packing tree opens: the row
@@ -223,6 +241,23 @@ class SkipOperands {
     bind_into(sk, r, out);
     return out;
   }
+  // Whether bind_rows binds ranges of rows: the prover then runs the first
+  // round on rows bound tile by tile and binds the tables folded at its
+  // challenge, K tables of 2^logs / 2 entries where bind_into's are of
+  // 2^logs (MaskedFieldSkip::prove).
+  virtual bool binds_rows() const { return false; }
+  // bind_rows' basis at R (the operand type's).
+  virtual std::vector<Elt> row_basis(const MaskedFieldSkip<F> &,
+                                     const Elt &) const {
+    return {};
+  }
+  // Operand j of rows LO <= i < HI with the skip variable bound at R (BASIS
+  // = row_basis(sk, r)), into OUT[j][i - LO], as bind_into writes them.
+  virtual void bind_rows(const MaskedFieldSkip<F> &,
+                         const std::vector<Elt> &, size_t, size_t,
+                         Elt *const *) const {
+    check(false, "bind_rows: not bound by ranges");
+  }
 };
 
 // Field-element operands: OPS[t][j] is operand j of instance t, evaluated
@@ -290,7 +325,8 @@ class MaskedFieldSkip {
   struct Proof {
     std::vector<Elt> skip;                // (D-1)(w-1) values
     std::vector<std::vector<Elt>> rounds;  // D coefficients per round
-    std::vector<Elt> cross;  // masked coefficients of degrees 1 through D-1
+    // The linear terminal's d_1..d_{D-1} (empty otherwise).
+    std::vector<Elt> cross;
     std::vector<Elt> terminal;            // K values
   };
   struct Layout {
@@ -323,8 +359,9 @@ class MaskedFieldSkip {
   std::vector<LigeroQuadraticConstraint> pad_quadratic;
 
   // The linear terminal (the header's): requested by LINEAR_TERMINAL and
-  // run for degrees 2 and 4. The D-1 middle-coefficient masks start at
-  // layout.product and precede the top pad of each merged relation.
+  // run for a relation of degree D >= 2. Its pads after the terminal's are
+  // p_D,1..p_D,D-1 (from layout.product, middle_pad) and p_top, one per
+  // merged relation (rel.parts(), from top_pad).
   bool linear = false;
   // A test's cheating prover: it masks its terminal values as if the
   // linear terminal's challenge were zero (m_j = x_j), which the verifier,
@@ -359,7 +396,7 @@ class MaskedFieldSkip {
                   unsigned width, bool linear_terminal = false)
       : f(field), rel(std::move(relation)), K(rel.operands), D(rel.degree()),
         rows(instances) {
-    linear = linear_terminal && (D == 2 || D == 4);
+    linear = linear_terminal && D >= 2;
     dom = SkipDomain<F>(f, width, D);
     size_t n = 1;
     while (n * width < rows) {
@@ -369,7 +406,7 @@ class MaskedFieldSkip {
     layout.terminal = extra() + D * layout.logs;
     layout.product = layout.terminal + K;
     if (linear) {
-      layout.count = layout.product + D - 1 + rel.parts();
+      layout.count = top_pad() + rel.parts();
       return;
     }
     products = pad_monomials();
@@ -386,8 +423,13 @@ class MaskedFieldSkip {
   unsigned width() const { return dom.width(); }
   size_t extra() const { return size_t(D - 1) * (dom.width() - 1); }
   size_t round_pad(size_t i, unsigned d) const { return extra() + D * i + d; }
+  // The linear terminal's coefficients d_1..d_{D-1} (0 without it), their
+  // masks' first pad and the first p_top.
+  size_t middles() const { return linear ? D - 1 : 0; }
+  size_t middle_pad(size_t k = 0) const { return layout.product + k; }
+  size_t top_pad() const { return layout.product + middles(); }
   size_t message_elts() const {
-    return extra() + D * layout.logs + (linear ? D - 1 : 0) + K;
+    return extra() + D * layout.logs + middles() + K;
   }
   // The rows that may be nonzero, ceil(instances / w) of the 2^logs: the
   // rows after them are the zero padding. Their operands are zero and Q
@@ -409,9 +451,9 @@ class MaskedFieldSkip {
       // batch's layout skip): p_top,i = Q_i,D(p).
       for (const auto &g : rel.part_scale)
         check(g == f.one(), "the terminal's pads are filled at unit scales");
-      for (unsigned j = 0; j < D - 1; ++j) p[layout.product + j] = rng.elt(f);
+      for (size_t k = 0; k < middles(); ++k) p[middle_pad(k)] = rng.elt(f);
       for (size_t i = 0; i < rel.parts(); ++i)
-        p[layout.product + D - 1 + i] = top(p + layout.terminal, i);
+        p[top_pad() + i] = top(p + layout.terminal, i);
       return;
     }
     for (size_t i = 0; i < products.size(); ++i) {
@@ -430,7 +472,11 @@ class MaskedFieldSkip {
   }
 
   // The prover: the first round from OPS (the operand type's evaluation),
-  // then the rounds on the bound operands; messages masked by PADS. The eq
+  // then the rounds on the bound operands; messages masked by PADS. When
+  // OPS binds ranges of rows (SkipOperands::binds_rows), the first
+  // sumcheck round reads rows bound tile by tile and the tables are bound
+  // already folded at its challenge: K tables of 2^logs / 2 entries, never
+  // 2^logs, and the same messages. The eq
   // weights, the bound tables and their fold targets are SCRATCH's when
   // given (prover_scratch.h), this call's own otherwise.
   template <class Hash>
@@ -456,13 +502,7 @@ class MaskedFieldSkip {
     for (auto &v : proof.skip) mask(v);
     ts.write(proof.skip.data(), 1, proof.skip.size(), f);
     const Elt rs = challenge(ts);
-    auto bind_scope = std::make_unique<profiling::Scope>("batch.bind");
     std::vector<Table> &o = buf.bound;
-    ops.bind_into(*this, rs, o);
-    bind_scope.reset();
-    profiling::Scope rounds_scope("batch.rounds");
-    check(o.size() == K, "bound operands");
-    for (const auto &v : o) check(v.size() == n, "bound operand rows");
     // Rounds: e holds eq(rho_{>i}, .) after dropping eq(rho_i, .).
     size_t m = n;
     if (m > 1) {
@@ -474,6 +514,34 @@ class MaskedFieldSkip {
     // The tables' fold targets under a runner (fold).
     std::vector<Table> &targets = buf.fold;
     targets.resize(K);
+    if (m > 1 && ops.binds_rows()) {
+      // The first round on the rows bound tile by tile, then the tables
+      // bound and folded at its challenge in one pass: the same messages
+      // and tables as binding whole tables and folding them.
+      const size_t half = std::min(m / 2, (live + 1) / 2);
+      const std::vector<Elt> basis = ops.row_basis(*this, rs);
+      auto msg_scope =
+          std::make_unique<profiling::Scope>("batch.rounds.message");
+      std::vector<Elt> msg = bound_message(ops, basis, e, half);
+      msg_scope.reset();
+      for (auto &v : msg) mask(v);
+      proof.rounds.push_back(msg);
+      ts.write(msg.data(), 1, msg.size(), f);
+      const Elt s = challenge(ts);
+      {
+        profiling::Scope bind_scope("batch.bind");
+        bind_folded(ops, basis, s, half, m / 2, o);
+      }
+      for (size_t i = 0; i < m / 4; ++i) e[i] = f.addf(e[2 * i], e[2 * i + 1]);
+      live = half;
+      m /= 2;
+    } else {
+      profiling::Scope bind_scope("batch.bind");
+      ops.bind_into(*this, rs, o);
+      check(o.size() == K, "bound operands");
+      for (const auto &v : o) check(v.size() == n, "bound operand rows");
+    }
+    profiling::Scope rounds_scope("batch.rounds");
     while (m > 1) {
       // The pairs that read a live row; the pairs after them are zero.
       const size_t half = std::min(m / 2, (live + 1) / 2);
@@ -493,12 +561,12 @@ class MaskedFieldSkip {
     }
     for (unsigned j = 0; j < K; ++j) proof.terminal.push_back(o[j][0]);
     if (linear) {
-      // Send the masked middle coefficients, then m_j = x_j + r p_j.
+      // d_k = E_k(x, p) - p_D,k, then m_j = x_j + r p_j.
       const Elt *const p = pads + layout.terminal;
       proof.cross = middle(proof.terminal.data(), p);
-      for (size_t j = 0; j < proof.cross.size(); ++j)
-        f.sub(proof.cross[j], pads[layout.product + j]);
-      write_middle(ts, proof.cross);
+      for (size_t k = 0; k < middles(); ++k)
+        f.sub(proof.cross[k], pads[middle_pad(k)]);
+      write_middles(ts, proof.cross);
       Elt r = nonzero_challenge(ts);
       if (test_zero_challenge) r = f.zero();
       for (unsigned j = 0; j < K; ++j)
@@ -550,19 +618,90 @@ class MaskedFieldSkip {
     const size_t grain = parallel::grain_for(half, parallel::kChunks);
     std::vector<std::vector<typename F::Accum>> part(
         parallel::chunks(half, grain), std::vector<typename F::Accum>(D));
+    std::vector<const Elt *> x(K);
+    for (unsigned j = 0; j < K; ++j) x[j] = o[j].data();
     parallel::for_chunks(half, grain, [&](size_t b, size_t en) {
-      auto &acc = part[b / grain];
-      if (D <= 2)
-        quadratic_round_sums(o, e, b, en, acc);
-      else if (D <= 4)
-        round_sums<4>(o, e, b, en, acc);
-      else
-        round_sums<0>(o, e, b, en, acc);
+      pair_sums(x.data(), e.data(), b, en, part[b / grain]);
     });
     std::vector<Elt> msg(D, f.zero());
     for (const auto &acc : part)
       for (unsigned d = 0; d < D; ++d) f.add(msg[d], f.reduce(acc[d]));
     return msg;
+  }
+
+  // The pairs a bound tile holds (bound_message, bind_folded): K tables of
+  // 2 kBindTile entries, 32 KB each in GF(2^128).
+  static constexpr size_t kBindTile = 1024;
+
+  // round_message's message on OPS' rows bound at BASIS tile by tile
+  // (SkipOperands::bind_rows), the pairs i < HALF: the same sums.
+  std::vector<Elt> bound_message(const SkipOperands<F> &ops,
+                                 const std::vector<Elt> &basis,
+                                 const std::vector<Elt> &e,
+                                 size_t half) const {
+    const size_t grain = parallel::grain_for(half, parallel::kChunks);
+    std::vector<std::vector<typename F::Accum>> part(
+        parallel::chunks(half, grain), std::vector<typename F::Accum>(D));
+    parallel::for_chunks(half, grain, [&](size_t b, size_t en) {
+      std::vector<Elt> tile(size_t(K) * 2 * kBindTile);
+      std::vector<Elt *> x(K);
+      for (unsigned j = 0; j < K; ++j) x[j] = tile.data() + j * 2 * kBindTile;
+      for (size_t t = b; t < en; t += kBindTile) {
+        const size_t te = std::min(en, t + kBindTile);
+        ops.bind_rows(*this, basis, 2 * t, 2 * te, x.data());
+        pair_sums(x.data(), e.data() + t, 0, te - t, part[b / grain]);
+      }
+    });
+    std::vector<Elt> msg(D, f.zero());
+    for (const auto &acc : part)
+      for (unsigned d = 0; d < D; ++d) f.add(msg[d], f.reduce(acc[d]));
+    return msg;
+  }
+
+  // OPS' rows bound at BASIS and folded at S into O: K tables of M2
+  // entries, entry i < HALF the fold of rows 2i and 2i + 1 (fold), the
+  // entries from HALF on zero; O's tables keep their capacity.
+  void bind_folded(const SkipOperands<F> &ops, const std::vector<Elt> &basis,
+                   const Elt &s, size_t half, size_t m2,
+                   std::vector<Table> &o) const {
+    o.resize(K);
+    std::vector<Elt *> out(K);
+    for (unsigned j = 0; j < K; ++j) {
+      o[j].resize(m2);
+      out[j] = o[j].data();
+    }
+    parallel::for_chunks(m2, parallel::grain_for(m2, parallel::kChunks),
+                         [&](size_t b, size_t en) {
+      std::vector<Elt> tile(size_t(K) * 2 * kBindTile);
+      std::vector<Elt *> x(K);
+      for (unsigned j = 0; j < K; ++j) x[j] = tile.data() + j * 2 * kBindTile;
+      const size_t fe = std::min(en, std::max(b, half));
+      for (size_t t = b; t < fe; t += kBindTile) {
+        const size_t te = std::min(fe, t + kBindTile);
+        ops.bind_rows(*this, basis, 2 * t, 2 * te, x.data());
+        for (unsigned j = 0; j < K; ++j) {
+          const Elt *const src = x[j];
+          Elt *const dst = out[j] + t;
+          for (size_t i = 0; i < te - t; ++i)
+            dst[i] = f.addf(src[2 * i],
+                            f.mulf(s, f.subf(src[2 * i + 1], src[2 * i])));
+        }
+      }
+      for (unsigned j = 0; j < K; ++j)
+        std::fill(out[j] + fe, out[j] + en, f.zero());
+    });
+  }
+
+  // The sums of the pairs BEGIN <= i < END of operands X (operand j's row
+  // r at X[j][r]) under weights E, into ACC, by the relation's degree.
+  void pair_sums(const Elt *const *x, const Elt *e, size_t begin, size_t end,
+                 std::vector<typename F::Accum> &acc) const {
+    if (D <= 2)
+      quadratic_round_sums(x, e, begin, end, acc);
+    else if (D <= 4)
+      round_sums<4>(x, e, begin, end, acc);
+    else
+      round_sums<0>(x, e, begin, end, acc);
   }
 
   // Folds table V at S over its pairs i < HALF of M2: v_i = v_2i + s
@@ -592,8 +731,7 @@ class MaskedFieldSkip {
 
   // round_sums for Q of degree at most 2: per monomial c x y, q_1 gets
   // c (dx y0 + x0 dy) and q_2 gets c dx dy; per monomial c x, q_1 gets c dx.
-  void quadratic_round_sums(const std::vector<Table> &o,
-                            const std::vector<Elt> &e, size_t begin,
+  void quadratic_round_sums(const Elt *const *o, const Elt *e, size_t begin,
                             size_t end,
                             std::vector<typename F::Accum> &acc) const {
     struct Mono {
@@ -603,8 +741,8 @@ class MaskedFieldSkip {
     };
     std::vector<Mono> ms;
     for (const auto &mono : rel.monomials)
-      ms.push_back({o[mono.ops[0]].data(),
-                    mono.ops.size() > 1 ? o[mono.ops[1]].data() : nullptr,
+      ms.push_back({o[mono.ops[0]],
+                    mono.ops.size() > 1 ? o[mono.ops[1]] : nullptr,
                     mono.coeff == f.one(), mono.coeff});
     for (size_t i = begin; i < end; ++i) {
       Elt q1 = f.zero(), q2 = f.zero();
@@ -636,9 +774,8 @@ class MaskedFieldSkip {
   // (q_0 is not sent). DM > 0 bounds the degree at compile time
   // (fixed-size buffers); DM = 0 is any degree.
   template <unsigned DM>
-  void round_sums(const std::vector<Table> &o,
-                  const std::vector<Elt> &e, size_t begin, size_t end,
-                  std::vector<typename F::Accum> &acc) const {
+  void round_sums(const Elt *const *o, const Elt *e, size_t begin,
+                  size_t end, std::vector<typename F::Accum> &acc) const {
     constexpr size_t kBuf = DM > 0 ? DM + 1 : 1;
     using Buf = std::conditional_t<(DM > 0), std::array<Elt, kBuf>,
                                    std::vector<Elt>>;
@@ -652,7 +789,7 @@ class MaskedFieldSkip {
     std::vector<Mono> ms;
     for (const auto &mono : rel.monomials) {
       Mono mm{{}, mono.coeff == f.one(), mono.coeff};
-      for (unsigned j : mono.ops) mm.x.push_back(o[j].data());
+      for (unsigned j : mono.ops) mm.x.push_back(o[j]);
       ms.push_back(std::move(mm));
     }
     Buf q, p;
@@ -717,7 +854,8 @@ class MaskedFieldSkip {
       }
       Expr last = claim;
       if (linear) {
-        linear_row(proof, ts, ctx, last, base, f.one());
+        // claim - (Q(m) - sum_k r^k (d_k + p_D,k) - r^D p_top) = 0.
+        linear_check(proof, ts, ctx, last, base, f.one());
       } else {
         // claim - Q(m - P) = 0.
         ctx.pad_scale = f.one();
@@ -751,7 +889,8 @@ class MaskedFieldSkip {
     }
     Expr last = claim;
     if (linear) {
-      linear_row(proof, ts, ctx, last, base, prefix);
+      // claim - prefix (Q(m) - sum_k r^k (d_k + p_D,k) - r^D p_top) = 0.
+      linear_check(proof, ts, ctx, last, base, prefix);
     } else {
       // claim - prefix Q(m - P) = 0.
       ctx.pad_scale = f.one();
@@ -834,40 +973,26 @@ class MaskedFieldSkip {
     return Expr{ctx.terminal[j],
                 {{base + layout.terminal + j, f.negf(ctx.pad_scale)}}};
   }
-  // The linear terminal's cross term E(x, p), the coefficient of r in
-  // Q(x + r p): per monomial c x_a x_b, c (x_a p_b + p_a x_b); per monomial
-  // c x_a, c p_a.
-  Elt cross(const Elt *x, const Elt *p) const {
-    Elt e = f.zero();
-    for (const auto &m : rel.monomials) {
-      Elt t;
-      if (m.ops.size() == 1) {
-        t = p[m.ops[0]];
-      } else {
-        check(m.ops.size() == 2, "linear terminal: a relation of degree 2");
-        t = f.addf(f.mulf(x[m.ops[0]], p[m.ops[1]]),
-                   f.mulf(p[m.ops[0]], x[m.ops[1]]));
-      }
-      f.add(e, f.mulf(m.coeff, t));
-    }
-    return e;
-  }
-  // Middle coefficients in Q(x + T p). Keep the quadratic fast path and
-  // its scalar transcript encoding identical to the original terminal.
+  // The linear terminal's middle coefficients E_1(x, p)..E_{D-1}(x, p),
+  // those of r^1..r^{D-1} in Q(x + r p): per monomial c prod_t x_{a_t}, the
+  // coefficients of c prod_t (x_{a_t} + r p_{a_t}), expanded one factor at a
+  // time. A monomial of degree e < D adds to E_1..E_e (its E_e is its own
+  // top part, c prod_t p_{a_t}).
   std::vector<Elt> middle(const Elt *x, const Elt *p) const {
-    if (D == 2) return {cross(x, p)};
-    std::vector<Elt> out(D - 1, f.zero()), coeff(D + 1, f.zero());
+    std::vector<Elt> out(middles(), f.zero());
+    // c[k]: the coefficient of r^k of the factors expanded so far.
+    std::vector<Elt> c(D + 1);
     for (const auto &m : rel.monomials) {
-      coeff[0] = m.coeff;
-      size_t n = 0;
-      for (unsigned k : m.ops) {
-        coeff[n+1] = f.mulf(coeff[n], p[k]);
-        for (size_t j = n; j > 0; --j)
-          coeff[j] = f.addf(f.mulf(coeff[j], x[k]), f.mulf(coeff[j-1], p[k]));
-        f.mul(coeff[0], x[k]);
-        ++n;
+      c[0] = m.coeff;
+      size_t e = 0;
+      for (unsigned a : m.ops) {
+        c[e + 1] = f.mulf(c[e], p[a]);
+        for (size_t k = e; k >= 1; --k)
+          c[k] = f.addf(f.mulf(c[k], x[a]), f.mulf(c[k - 1], p[a]));
+        f.mul(c[0], x[a]);
+        ++e;
       }
-      for (size_t j = 1; j <= n && j < D; ++j) f.add(out[j-1], coeff[j]);
+      for (size_t k = 1; k <= e && k < D; ++k) f.add(out[k - 1], c[k]);
     }
     return out;
   }
@@ -880,45 +1005,48 @@ class MaskedFieldSkip {
       const auto &m = rel.monomials[k];
       if (m.ops.size() != D) continue;
       if (!rel.part.empty() && rel.part[k] != i) continue;
-      Elt term = m.coeff;
-      for (unsigned k : m.ops) f.mul(term, p[k]);
-      f.add(e, term);
+      Elt t = m.coeff;
+      for (unsigned a : m.ops) f.mul(t, p[a]);
+      f.add(e, t);
     }
     return e;
   }
 
  private:
+  // The linear terminal's d_1..d_{D-1} into the transcript, one field
+  // element each in order.
   template <class Hash>
-  void write_middle(BasicTranscript<Hash> &ts, const std::vector<Elt> &v) const {
-    check(v.size() == D - 1, "linear terminal: wrong coefficient count");
-    if (D == 2) ts.write(v[0], f);
-    else ts.write(v.data(), 1, v.size(), f);
+  void write_middles(BasicTranscript<Hash> &ts,
+                     const std::vector<Elt> &d) const {
+    check(d.size() == middles(), "linear terminal: D - 1 coefficients");
+    for (const Elt &x : d) ts.write(x, f);
   }
-
-  // Q(m) = Q(x) + sum_j r^j (d_j + pad_j) + r^D top. The
-  // coefficients and masks are fixed before the nonzero challenge r.
+  // The linear terminal's check on LAST, the claim: replays d and draws r,
+  // then LAST -= PREFIX (Q(m) - sum_k r^k (d_k + p_D,k) - r^D p_top), PREFIX
+  // one in the selector-free form.
   template <class Hash>
-  void linear_row(const Proof &proof, BasicTranscript<Hash> &ts, Context &ctx,
-                  Expr &last, size_t base, const Elt &prefix) const {
-    write_middle(ts, proof.cross);
+  void linear_check(const Proof &proof, BasicTranscript<Hash> &ts,
+                    Context &ctx, Expr &last, size_t base,
+                    const Elt &prefix) const {
+    write_middles(ts, proof.cross);
     const Elt r = nonzero_challenge(ts);
     ctx.pad_scale = r;
-    Elt power = f.mulf(prefix, r);
     f.sub(last.known, f.mulf(prefix, rel.eval(f, proof.terminal.data())));
-    for (size_t j = 0; j < proof.cross.size(); ++j) {
-      f.add(last.known, f.mulf(power, proof.cross[j]));
-      last.terms.push_back({base + layout.product + j, power});
+    // power: prefix r^k.
+    Elt power = f.mulf(prefix, r);
+    for (size_t k = 0; k < middles(); ++k) {
+      f.add(last.known, f.mulf(power, proof.cross[k]));
+      last.terms.push_back({base + middle_pad(k), power});
       f.mul(power, r);
     }
     top_terms(last, base, power);
   }
-
   // The terminal row's terms on the pads p_top,i: COEF times the scale of
   // each merged relation (COEF on the one p_top without a merge).
   void top_terms(Expr &last, size_t base, const Elt &coef) const {
     for (size_t i = 0; i < rel.parts(); ++i)
       last.terms.push_back(
-          {base + layout.product + D - 1 + i,
+          {base + top_pad() + i,
            rel.part_scale.empty() ? coef : f.mulf(coef, rel.part_scale[i])});
   }
   Elt eq(const Elt &rho, const Elt &x) const {

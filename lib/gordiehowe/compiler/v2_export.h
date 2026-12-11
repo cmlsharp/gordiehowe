@@ -392,8 +392,8 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
     o.skip_pads = sk.extra();
     o.round_pads = size_t(sk.D) * sk.layout.logs;
     o.terminal_pad = sk.layout.terminal;
-    o.d_pad = sk.linear ? sk.layout.product : 0;
-    o.top_pad = sk.linear ? sk.layout.product + sk.D - 1 : 0;
+    o.d_pad = sk.linear ? sk.middle_pad() : 0;
+    o.top_pad = sk.linear ? sk.top_pad() : 0;
     o.top_pads = sk.linear ? sk.rel.parts() : 0;
     o.bit_pads = 2 * b.bit_phase;
     o.bit_pad = b.bit_phase != 0 ? sk.layout.count : 0;
@@ -427,7 +427,7 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
       o.points.push_back(rounds_of("batch.round", n));
     }
     if (sk.linear) {
-      o.messages.push_back({"batch.terminal.d", sk.D - 1, 1});
+      o.messages.push_back({"batch.terminal.d", sk.middles(), 1});
       o.points.push_back(outside_point("batch.terminal", 0));
     }
     o.messages.push_back({"batch.terminal.operands", sk.K, 1});
@@ -527,16 +527,18 @@ inline std::string v2_unsupported(const std::vector<std::string> &gaps) {
 // Why the export does not cover batch B of domain DOMAIN, or "". The
 // claim form and the terminal are exported in two combinations, each a
 // format's: the prefixed claim with product cells (the published formats',
-// no field) and the selector-free claim with the linear terminal (the V2
-// format's).
+// no field) and the selector-free claim with the linear terminal at degree
+// 2 (the V2 format's).
 inline std::string v2_batch_unsupported(const std::string &domain,
                                         const V2DomainRecord::BatchShape &b) {
   const std::string who =
       "the batch '" + b.name + "' of domain " + domain + " ";
   static const char kSuffix[] = ", which the program export does not model";
   if (b.linear_terminal && b.degree != 2)
-    return who + "uses the degree-" + std::to_string(b.degree) +
-           " masked terminal" + kSuffix;
+    return who + "ends in the linear terminal at degree " +
+           std::to_string(b.degree) + " (D - 1 = " +
+           std::to_string(b.degree - 1) + " masked coefficients d_k)" +
+           kSuffix;
   if (b.coordinate_points && !b.linear_terminal)
     return who + "draws its zerocheck point one coordinate per challenge "
                  "point under the product terminal (the rounds "

@@ -180,6 +180,11 @@ This regenerates every program's files under `GordieHoweCerts/Generated/` and `C
 exports byte for byte. With `--check` it compares only, and a difference fails. Then rerun
 `scripts/check.sh`.
 
+The checked-in V2 programs (`V2Params`, `V2QParams`) are regenerated the same way from the V2 export
+tests (`scripts/export_application.py`), but record the commit of the C++ source they were exported
+from: written ones record the build's source commit, and `--check` compares every byte but that
+commit, which it takes from the tree.
+
 ## License
 
 Copyright 2026 Chad Sharp and Paul Grubbs, Apache License 2.0 (`../LICENSE`). Vendored code keeps

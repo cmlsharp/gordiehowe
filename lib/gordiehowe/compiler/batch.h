@@ -212,7 +212,7 @@ class BatchKernel {
   // BIT_PHASE: the bit phase (bit_phase.h) after the zerocheck, for bit
   // operands that support it (16-bit table words); others ignore it.
   // LINEAR_TERMINAL: the zerocheck's linear terminal (field_skip.h), run
-  // for a relation of degree 2.
+  // for a relation of degree 2 or more.
   BatchKernel(const F &f, std::shared_ptr<const BatchOperands<F>> ops,
               unsigned width, bool bit_phase = false,
               bool linear_terminal = false)
@@ -252,7 +252,7 @@ class BatchKernel {
   // The skip polynomial's D (w - 1) + 1 points.
   size_t skip_points() const { return skip_.dom.points(); }
   // Whether the zerocheck ends in the linear terminal (field_skip.h): a
-  // relation of degree 2 or 4 under LINEAR_TERMINAL.
+  // relation of degree 2 or more under LINEAR_TERMINAL.
   bool linear_terminal() const { return skip_.linear; }
   // The zerocheck's layout and relation at gamma = 1 (read only).
   const Skip &skip() const { return skip_; }
@@ -291,7 +291,13 @@ class BatchKernel {
     }
     if (coordinate_points_) put_str(out, "coordinate-points/v1");
     if (selector_free_) put_str(out, "selector-free/v1");
-    if (skip_.linear && skip_.D == 4) put_str(out, "quartic-linear-terminal/v1");
+    // A linear terminal of degree above 2 (field_skip.h): its form and
+    // degree. A degree-2 kernel's terminal follows from the domain's
+    // product_free flag, which the domain's key holds.
+    if (skip_.linear && skip_.D > 2) {
+      put_str(out, "linear-terminal/v1");
+      put_u64(out, skip_.D);
+    }
   }
   std::string report() const {
     std::string r = ops_->report(skip_, pads(), message_elts());
@@ -481,11 +487,12 @@ class BatchKernel {
   }
 
   // The zerocheck messages in transcript order: the skip values, the
-  // rounds, the masked middle coefficients when present, the terminal values.
+  // rounds, the linear terminal's d_1..d_{D-1} when it runs, the terminal
+  // values.
   std::vector<Elt> flatten(const typename Skip::Proof &p) const {
     std::vector<Elt> out(p.skip.begin(), p.skip.end());
     for (const auto &q : p.rounds) out.insert(out.end(), q.begin(), q.end());
-    if (skip_.linear) out.insert(out.end(), p.cross.begin(), p.cross.end());
+    out.insert(out.end(), p.cross.begin(), p.cross.end());
     out.insert(out.end(), p.terminal.begin(), p.terminal.end());
     return out;
   }
@@ -495,11 +502,8 @@ class BatchKernel {
     p.rounds.assign(skip_.layout.logs, std::vector<Elt>(skip_.D));
     for (auto &q : p.rounds)
       for (auto &x : q) x = v[at++];
-    p.cross.clear();
-    if (skip_.linear) {
-      p.cross.assign(v.begin() + at, v.begin() + at + skip_.D - 1);
-      at += skip_.D - 1;
-    }
+    p.cross.assign(skip_.middles(), f_.zero());
+    for (auto &x : p.cross) x = v[at++];
     p.terminal.assign(skip_.K, f_.zero());
     for (auto &x : p.terminal) x = v[at++];
   }

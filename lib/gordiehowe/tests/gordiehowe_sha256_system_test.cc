@@ -4,7 +4,8 @@
 // GordieHowe: SHA-256 proofs (sha256.h) in domain H of both PQ profiles,
 // batched and GKR: digests of several lengths, a constant prefix, several
 // calls in one batch (one reading another's digest and a statement value),
-// rejection of a changed table word, carry, message bit, padding bit,
+// two instances of the preimage relation (examples/sha256/sha256_preimage.h)
+// in one domain, each in a scope of its own, rejection of a changed table word, carry, message bit, padding bit,
 // witness bit and digest; and a domain of more affine rows than one
 // challenge point's stream budget holds draws.
 
@@ -17,6 +18,7 @@
 #include "params/param_sets.h"
 #include "params/param_sets_testing.h"
 #include "gf2k/lch14_reed_solomon.h"
+#include "gordiehowe/examples/sha256/sha256_preimage.h"
 #include "gordiehowe/tests/gordiehowe_sha256_test.h"
 #include "gordiehowe/instances.h"
 #include "gordiehowe/system.h"
@@ -26,53 +28,6 @@
 
 namespace proofs::gordiehowe {
 namespace {
-
-// The node of the graph REF lies in named NAME.
-template <class R>
-size_t node_named(const R &ref, const std::string &name) {
-  const auto &N = ref.g->nodes;
-  for (size_t id = 0; id < N.size(); ++id)
-    if (N[id].name == name) return id;
-  ADD_FAILURE() << "no node " << name;
-  return 0;
-}
-
-template <class P>
-struct ShaEnv {
-  using HF = typename P::HashField;
-  using PH = typename P::ProtocolHash;
-  using RS = LCH14ReedSolomonFactory<HF>;
-  using Sys = ConstraintSystem<PH, HF>;
-  using Elt = typename HF::Elt;
-  HF f;
-  RS rs{f};
-  DomainProfile<HF, RS, PH> profile() const {
-    DomainProfile<HF, RS, PH> p;
-    p.f = &f;
-    p.rsf = &rs;
-    p.field_name = "GF(2^" + std::to_string(HF::kBits) + ")";
-    p.rate = 4;
-    p.nreq = 64;
-    p.has_subfield = true;
-    p.prime = Space::kPrime;
-    p.rates = param_sets::placement_rates<HF>();
-    return p;
-  }
-  std::vector<Elt> bits(const std::vector<uint8_t> &b) const {
-    std::vector<Elt> v;
-    for (uint8_t x : b)
-      for (size_t i = 0; i < 8; ++i)
-        v.push_back((x >> i) & 1 ? f.one() : f.zero());
-    return v;
-  }
-};
-
-// Checks D against the public digest WANT, pinned to the circuit (so the
-// domain has a GKR kernel).
-template <class R, class W>
-void check_digest(const std::string &name, const R &d, const W &want) {
-  assert_equal(d, want, name).pin(Placement::kCircuit);
-}
 
 // SHA-256 of a private message (after a constant prefix) to a public
 // digest, in domain H of profile P, in MODE.
@@ -207,6 +162,57 @@ void expect_shared_batch(lib::sha256::Sha256Mode mode) {
 }
 TYPED_TEST(GordieHoweSha256System, SharedBatch) {
   expect_shared_batch<TypeParam>(lib::sha256::Sha256Mode::kBatched);
+}
+
+// Two instances of the preimage relation in one domain, in the scopes a and
+// b: their names carry the scopes, both digests verify, and a wrong digest
+// of either is rejected. At the root scope the names are unprefixed.
+template <class P>
+void expect_two_preimages(lib::sha256::Sha256Mode mode) {
+  using E = ShaEnv<P>;
+  namespace pre = examples::sha256_preimage;
+  E env;
+  typename E::Sys cs{"gh-sha256-two-preimages"};
+  auto &H = cs.domain(env.profile(), "H");
+  const auto ma = message(40, 11), mb = message(70, 12);
+  const auto a = pre::sha256_preimage(cs.scope("a"), H, ma.size(), mode);
+  const auto b = pre::sha256_preimage(cs.scope("b"), H, mb.size(), mode);
+  node_named(a.witness.message, "a.msg");
+  node_named(b.statement.digest, "b.digest");
+  auto comp = compile(cs);
+  const auto ha = openssl_sha256(ma), hb = openssl_sha256(mb);
+  auto statement = [&](const std::vector<uint8_t> &xa,
+                       const std::vector<uint8_t> &xb) {
+    typename E::Sys::Assignment st;
+    st.set(a.statement.digest, env.bits(xa));
+    st.set(b.statement.digest, env.bits(xb));
+    return st;
+  };
+  typename E::Sys::Assignment w;
+  w.set(a.witness.message, env.bits(ma));
+  w.set(b.witness.message, env.bits(mb));
+  auto prep = comp->prepare(statement(ha, hb));
+  SecureRandomEngine rng;
+  const auto proof = prep.prove(w, rng);
+  EXPECT_TRUE(prep.verify(proof));
+  auto bad = ha;
+  bad[3] ^= 0x40;
+  EXPECT_FALSE(comp->prepare(statement(bad, hb)).verify(proof));
+  bad = hb;
+  bad[30] ^= 0x02;
+  EXPECT_FALSE(comp->prepare(statement(ha, bad)).verify(proof));
+  // At the root scope: one instance, its names unprefixed.
+  typename E::Sys root{"gh-sha256-root-preimage"};
+  auto &H1 = root.domain(env.profile(), "H");
+  const auto r = pre::sha256_preimage(root, H1, ma.size(), mode);
+  node_named(r.witness.message, "msg");
+  node_named(r.statement.digest, "digest");
+}
+TYPED_TEST(GordieHoweSha256System, TwoPreimagesInOneDomain) {
+  expect_two_preimages<TypeParam>(lib::sha256::Sha256Mode::kBatched);
+}
+TYPED_TEST(GordieHoweSha256System, GkrTwoPreimagesInOneDomain) {
+  expect_two_preimages<TypeParam>(lib::sha256::Sha256Mode::kGkr);
 }
 // A committed message followed by a statement value: the schedule's sums
 // of statement and constant words share the operand structure of sums of

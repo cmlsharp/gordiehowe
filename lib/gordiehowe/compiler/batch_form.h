@@ -9,7 +9,10 @@
 // concat, sums along axes, broadcasts, + and constants). batch_form writes
 // e in that form:
 //   - the atoms are e's maximal affine subexpressions; a product of sums is
-//     distributed, and a view of a product is the product of the views;
+//     distributed (each factor's affine part, two or more atoms, first
+//     summed into one atom), a view of a product is the product of the
+//     views, and a sum along an axis is the sum of the views of each
+//     summand (theta's column parities of a product, say);
 //   - an atom read twice is one operand: one node, or one handle read
 //     whole (each use of a handle is its own node, so a square x x reads
 //     two nodes of x), and a view of one atom by one index map (a view of
@@ -222,6 +225,17 @@ void put_values(const F &f, std::vector<uint8_t> &out,
   out.insert(out.end(), map.begin(), map.end());
 }
 
+// The largest degree any batch admits: D (w - 1) + 1 skip points at the
+// narrowest width a profile measures.
+constexpr size_t kMaxBatchDegree = 17;
+
+// The monomials a batched form is distributed to at most: a bound on the
+// compiler's work (a product of sums multiplies their monomial counts),
+// not a placement rule. Whether a form of many monomials batches is the
+// placement's choice, which weighs a batch by its kernel's counted work (a
+// skip product per further factor of each monomial, compiled_domain.h).
+constexpr size_t kMaxFormMonomials = 1024;
+
 // E's batched form, or why it has none (WHY). Products are distributed up
 // to MAX_MONOS monomials. An affine E has none, unless PAD_AFFINE: then its
 // form is a b + c with a and b two constant-zero operands and c the
@@ -231,7 +245,7 @@ void put_values(const F &f, std::vector<uint8_t> &out,
 // gains a constant-zero c.
 template <class F>
 std::optional<BatchForm<F>> batch_form(const ExprPtr<F> &e, std::string &why,
-                                       size_t max_monos = 64,
+                                       size_t max_monos = kMaxFormMonomials,
                                        bool pad_affine = false) {
   using Elt = typename F::Elt;
   using namespace expr_internal;  // NOLINT
@@ -327,7 +341,33 @@ std::optional<BatchForm<F>> batch_form(const ExprPtr<F> &e, std::string &why,
     ok = false;
     return Poly{};
   };
-  auto times = [&](const Poly &a, const Poly &b, size_t n) {
+  // A's monomials of degree 1 as one affine atom, their sum (each atom
+  // times its coefficient), when there are two or more: a factor's affine
+  // part multiplies the other factor once, not once per atom.
+  auto merge_affine = [&](const Poly &a) {
+    size_t ones = 0;
+    for (const auto &[m, c] : a) ones += m.size() == 1 ? 1 : 0;
+    if (ones < 2) return a;
+    Poly r;
+    std::optional<ExprPtr<F>> sum;
+    for (const auto &[m, c] : a) {
+      if (m.size() != 1) {
+        r.emplace(m, c);
+        continue;
+      }
+      ExprPtr<F> t = atoms[m[0]];
+      if (!c.scalar)
+        t = binary<F>(ExprOp::kMul, constant<F>(&f, c.v, t->dims()), t,
+                      "batch");
+      else if (c.k != f.one())
+        t = expr_internal::scale<F>(t, c.k);
+      sum = sum ? binary<F>(ExprOp::kAdd, *sum, t, "batch") : t;
+    }
+    r.emplace(std::vector<unsigned>{atom(*sum)}, scalar(f.one()));
+    return r;
+  };
+  auto times = [&](const Poly &pa, const Poly &pb, size_t n) {
+    const Poly a = merge_affine(pa), b = merge_affine(pb);
     Poly r;
     for (const auto &[ma, ca] : a)
       for (const auto &[mb, cb] : b) {
@@ -340,6 +380,33 @@ std::optional<BatchForm<F>> batch_form(const ExprPtr<F> &e, std::string &why,
       return refuse("more than " + std::to_string(max_monos) +
                     " monomials after distributing its products");
     return r;
+  };
+  // Adds to P the monomials of A (a polynomial over coordinates of a kid)
+  // read through the view IDX with dims DIMS: coordinate i reads the kid's
+  // IDX[i] where MINE[i] (every coordinate when MINE is empty), a
+  // coefficient 0 elsewhere.
+  auto add_view = [&](Poly &p, const Poly &a, const std::vector<size_t> &idx,
+                      const std::vector<bool> &mine,
+                      const std::vector<size_t> &dims, size_t n) {
+    const bool every = mine.empty();
+    const IndexArray shared(idx);
+    for (const auto &[m, c] : a) {
+      std::vector<unsigned> mm;
+      for (unsigned j : m)
+        mm.push_back(
+            view_atom(j, gather_node<F>({atoms[j]}, shared.vec(), dims)));
+      std::sort(mm.begin(), mm.end());
+      Coef cc;
+      if (c.scalar && every) {
+        cc = c;
+      } else {
+        cc.scalar = false;
+        cc.v.assign(n, f.zero());
+        for (size_t i = 0; i < n; ++i)
+          if (every || mine[i]) cc.v[i] = at(c, idx[i]);
+      }
+      add_to(p, mm, cc, n);
+    }
   };
   // The values of a node that reads no leaf.
   const batch_form_internal::NoValues none;
@@ -434,25 +501,8 @@ std::optional<BatchForm<F>> batch_form(const ExprPtr<F> &e, std::string &why,
               }
             }
             if (!any) continue;
-            const Poly a = go(x.kids[k]);
-            const IndexArray shared(idx);
-            for (const auto &[m, c] : a) {
-              std::vector<unsigned> mm;
-              for (unsigned j : m)
-                mm.push_back(view_atom(
-                    j, gather_node<F>({atoms[j]}, shared.vec(), x.dims())));
-              std::sort(mm.begin(), mm.end());
-              Coef cc;
-              if (c.scalar && every) {
-                cc = c;
-              } else {
-                cc.scalar = false;
-                cc.v.assign(x.n, f.zero());
-                for (size_t i = 0; i < x.n; ++i)
-                  if (mine[i]) cc.v[i] = at(c, idx[i]);
-              }
-              add_to(p, mm, cc, x.n);
-            }
+            add_view(p, go(x.kids[k]), idx,
+                     every ? std::vector<bool>{} : mine, x.dims(), x.n);
           }
           break;
         }
@@ -467,8 +517,21 @@ std::optional<BatchForm<F>> batch_form(const ExprPtr<F> &e, std::string &why,
           }
           break;
         }
-        case ExprOp::kSum:
-          return refuse("it sums non-affine coordinates");
+        case ExprOp::kSum: {
+          // Coordinate i sums the kid's w coordinates i w .. i w + w - 1:
+          // the kid's monomials through each of the w views i -> i w + t.
+          const size_t w = x.w == 0 ? x.kids[0]->n : x.w;
+          const Poly a = go(x.kids[0]);
+          std::vector<size_t> idx(x.n);
+          for (size_t t = 0; t < w && ok; ++t) {
+            for (size_t i = 0; i < x.n; ++i) idx[i] = i * w + t;
+            add_view(p, a, idx, {}, x.dims(), x.n);
+            if (p.size() > max_monos)
+              return refuse("more than " + std::to_string(max_monos) +
+                            " monomials after distributing its sums");
+          }
+          break;
+        }
         case ExprOp::kProd:
           return refuse("it is a product of " + std::to_string(x.w) +
                         " coordinates");

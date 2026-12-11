@@ -32,6 +32,7 @@ void flags(Flags &f) {
   hook::add_bench_flags(f);
   checkpoint_flag(f);
   f.flag("variant", "SLH-DSA-SHAKE-128s", "FIPS 205 parameter set")
+      .toggle("scalar-wots", "keep one set of SHA2 predicates per WOTS chain step")
       .toggle("bounded-wots", "use the restricted private WOTS slot capacities")
       .toggle("private-layer-node", "benchmark an XMSS layer with a private input root")
       .toggle("uncached-seed",
@@ -45,8 +46,13 @@ void run(const Flags &flags, Fn fn) {
   auto start = hook::Clock::now();
   const std::string part = flags.str("component");
   const Parameters suite = parameters(flags.str("variant"));
+  const auto layout = flags.on("scalar-wots") ? WotsLayout::kScalar : WotsLayout::kGrouped;
   const auto pairs = checkpoint_mode(flags, suite);
   const auto schedule = flags.on("bounded-wots") ? WotsSchedule::Bounded : WotsSchedule::Full;
+  if (flags.on("uncached-seed") && (!suite.sha2 || part != "chain"))
+    throw bench::UsageError("--uncached-seed requires SHA2 and --component chain");
+  if (flags.on("scalar-wots") && (!suite.sha2 || part == "chain"))
+    throw bench::UsageError("--scalar-wots requires SHA2 and --component full or layer");
   if (flags.on("private-layer-node") && part != "layer")
     throw bench::UsageError("--private-layer-node requires --component layer");
   if (part == "chain") {
@@ -61,8 +67,6 @@ void run(const Flags &flags, Fn fn) {
     setup.compile = hook::ms_since(start);
     fn(*c, t.statement(), [&] { return t.witness(); }, setup);
   } else if (part == "layer") {
-    if (flags.on("uncached-seed"))
-      throw bench::UsageError("--uncached-seed requires --component chain");
     const auto ex = test::benchmark_instance(suite, test::Bytes(32, 0x29), schedule, part == "layer");
     const std::string name = suite.name() + ".xmss" +
                              (flags.on("private-layer-node") ? ".private-node" : "") +
@@ -70,7 +74,7 @@ void run(const Flags &flags, Fn fn) {
                              checkpoint_suffix(pairs);
     hook::Setup setup{name.c_str(), P::kId};
     start = hook::Clock::now();
-    test::LayerExample<P> t(suite, ex, schedule, flags.on("private-layer-node"), pairs);
+    test::LayerExample<P> t(suite, ex, schedule, flags.on("private-layer-node"), pairs, layout);
     setup.build = hook::ms_since(start);
     std::fprintf(stderr, "%s keccak=%zu sha256=%zu sha512=%zu\n", name.c_str(), t.keccak,
                  t.sha256, t.sha512);
@@ -79,14 +83,12 @@ void run(const Flags &flags, Fn fn) {
     setup.compile = hook::ms_since(start);
     fn(*c, t.statement, [&] { return t.witness; }, setup);
   } else if (part == "full") {
-    if (flags.on("uncached-seed"))
-      throw bench::UsageError("--uncached-seed requires --component chain");
     const auto ex = test::benchmark_instance(suite, test::Bytes(32, 0x29), schedule, part == "layer");
     start = hook::Clock::now();
     const std::string name = suite.name() + (schedule == WotsSchedule::Bounded ? ".bounded" : "") +
                              checkpoint_suffix(pairs);
     hook::Setup setup{name.c_str(), P::kId};
-    Possession<P> t(ex.msg.size(), ex.ctx.size(), false, suite, schedule, pairs);
+    Possession<P> t(ex.msg.size(), ex.ctx.size(), false, suite, schedule, pairs, layout);
     setup.build = hook::ms_since(start);
     std::fprintf(stderr, "%s compressions=%zu build_ms=%.1f\n", suite.name().c_str(),
                  t.permutations, setup.build);

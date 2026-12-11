@@ -99,7 +99,7 @@ With `--write` it also renames the entries of `unrecorded.txt`.
 
 ## Computability baseline
 
-`computability-f1.tsv.gz` records 331,435 definitions and 3,852 opaque declarations in the public certificate environment at
+`computability-f1.tsv.gz` records all 331,488 definitions and 3,852 opaque declarations in the certificate environment at
 develop `f1aca4f113b14b0549a5fe7e5e7dd4fe5373a0b6`, including dependencies and compiler auxiliaries.
 The accompanying JSON records the toolchain, source-inventory hash and compressed/uncompressed
 hashes. Each row contains the exact declaration name, whether either the declaration or its

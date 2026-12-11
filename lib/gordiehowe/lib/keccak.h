@@ -144,35 +144,49 @@ inline void keccak_round_lanes(uint64_t *a, size_t i) {
   a[0] ^= kRoundConstants[i % 24];
 }
 
-// Keccak-f of the state IN in domain H, the state after every K-th round
-// committed (K divides 24) as H.priv(NAME.r<FIRST + j>, ...) for the j-th
-// committed state. Returns the committed states. Each committed state's honest
-// witness is computed on lanes (keccak_round_lanes, a HostStep) from the state
-// before its rounds; its predicate is the rounds' expression.
+// Keccak-p[1600, ROUNDS] (FIPS 202 section 3.3: Keccak-f's last ROUNDS
+// rounds, 24 - ROUNDS .. 23) of the state IN in domain H, the state after
+// every K-th round committed (K divides ROUNDS) as H.priv(NAME.r<FIRST + j>,
+// ...) for the j-th committed state. Returns the committed states. Each
+// committed state's honest witness is computed on lanes (keccak_round_lanes,
+// a HostStep) from the state before its rounds; its predicate is the
+// rounds' expression.
 template <class F>
-std::vector<Ref<F, Bit, Committed>> keccak_f(Domain<F> &H,
+std::vector<Ref<F, Bit, Committed>> keccak_p(Domain<F> &H,
                                              const std::string &name,
-                                             Expr<F, Bit> in, size_t k = 1,
-                                             size_t first = 0) {
-  if (k == 0 || 24 % k != 0)
-    fail("keccak_f '" + name + "': the period " + std::to_string(k) +
-         " does not divide 24");
+                                             Expr<F, Bit> in, size_t rounds,
+                                             size_t k = 1, size_t first = 0) {
+  if (rounds == 0 || rounds > 24)
+    fail("keccak_p '" + name + "': " + std::to_string(rounds) +
+         " rounds, not 1..24");
+  if (k == 0 || rounds % k != 0)
+    fail("keccak_p '" + name + "': the period " + std::to_string(k) +
+         " does not divide " + std::to_string(rounds));
+  const size_t r0 = 24 - rounds;
   std::vector<Ref<F, Bit, Committed>> states;
   Expr<F, Bit> x = in;
-  for (size_t j = 0; j < 24 / k; ++j) {
+  for (size_t j = 0; j < rounds / k; ++j) {
     const Expr<F, Bit> before = x;
-    for (size_t r = 0; r < k; ++r) x = keccak_round(x, j * k + r);
+    for (size_t r = 0; r < k; ++r) x = keccak_round(x, r0 + j * k + r);
     HostStep<F> step;
     step.base = before.node;
-    step.fn = [j, k](const uint64_t *in_lanes, uint64_t *out) {
+    step.fn = [r0, j, k](const uint64_t *in_lanes, uint64_t *out) {
       std::copy(in_lanes, in_lanes + 25, out);
-      for (size_t r = 0; r < k; ++r) keccak_round_lanes(out, j * k + r);
+      for (size_t r = 0; r < k; ++r) keccak_round_lanes(out, r0 + j * k + r);
     };
     states.push_back(
         H.priv(name + ".r" + std::to_string(first + j), x, step));
     x = states.back();
   }
   return states;
+}
+// Keccak-f[1600] = Keccak-p[1600, 24] (keccak_p), K dividing 24.
+template <class F>
+std::vector<Ref<F, Bit, Committed>> keccak_f(Domain<F> &H,
+                                             const std::string &name,
+                                             Expr<F, Bit> in, size_t k = 1,
+                                             size_t first = 0) {
+  return keccak_p(H, name, std::move(in), 24, k, first);
 }
 
 // ------------------------------------------------------------ messages --
@@ -338,32 +352,65 @@ SpongeBatch<F> keccak_batch(const ScopedDomain<F> &H, const std::string &name) {
                         [H](const std::string &nm) { return H.scoped(nm); });
 }
 
-// One sponge call inside domain H: every permutation's round states, and
-// the squeezed output, a view of them.
+// A sponge's permutation of the 1600-bit state: PERMUTE(H, NAME, IN, P)
+// adds permutation P of the call NAME, on the state IN (Bit [5][5][64]), to
+// domain H and returns its committed states, STATES of them, the last its
+// output.
+template <class F>
+struct SpongePermutation {
+  size_t states = 24;
+  std::function<std::vector<Ref<F, Bit, Committed>>(
+      Domain<F> &, const std::string &, const Expr<F, Bit> &, size_t)>
+      permute;
+};
+// Keccak-p[1600, ROUNDS] with the state after every K-th round committed
+// (keccak_p), permutation p's committed states NAME.r<(ROUNDS / K) p + j>.
+// The default, Keccak-f[1600] with every round committed, is the FIPS 202
+// sponges'; Keccak-p[1600, 12] is TurboSHAKE's and KangarooTwelve's.
+template <class F>
+SpongePermutation<F> keccak_permutation(size_t rounds = 24, size_t k = 1) {
+  if (rounds == 0 || rounds > 24 || k == 0 || rounds % k != 0)
+    fail("keccak_permutation: " + std::to_string(rounds) +
+         " rounds at period " + std::to_string(k));
+  SpongePermutation<F> perm;
+  perm.states = rounds / k;
+  perm.permute = [rounds, k](Domain<F> &H, const std::string &name,
+                             const Expr<F, Bit> &in, size_t p) {
+    return keccak_p(H, name, in, rounds, k, (rounds / k) * p);
+  };
+  return perm;
+}
+
+// One sponge call inside domain H: every permutation's committed states,
+// and the squeezed output, a view of them.
 template <class F>
 struct SpongeCall {
-  // Committed checkpoints in execution order, ending at round 23.
+  // Committed state j of permutation p is states[S p + j], S =
+  // states_per_perm (the permutation's; under the default Keccak-f, round r
+  // of permutation p is states[24 p + r], NAME.r<24 p + r>).
   std::vector<Ref<F, Bit, Committed>> states;
   Ref<F, Bit, Committed> out;
   size_t msg_bytes = 0, out_bytes = 0, blocks = 0, perms = 0;
   size_t rate = kShake256.rate;
-  size_t states_per_permutation = 24;
+  size_t states_per_perm = 24;
   // Permutation P's output state.
   const Ref<F, Bit, Committed> &after(size_t p) const {
-    return states.at(states_per_permutation * (p + 1) - 1);
+    return states.at(states_per_perm * (p + 1) - 1);
   }
 };
 template <class F>
 using Shake256 = SpongeCall<F>;
 
-// Adds SPEC(MSG) squeezed to OUT_BYTES to batch B as the call NM. RAW: the
-// message is whole padded blocks, one permutation each, no squeeze. WHAT
-// names the gadget in errors.
-template <class F, class Permutation>
-SpongeCall<F> sponge_with_permutation(const SpongeBatch<F> &b, const std::string &nm,
-                                      const SpongeSpec &spec, const SpongeInput<F> &msg,
-                                      size_t out_bytes, const std::string &what, bool raw,
-                                      size_t checkpoints, Permutation permute) {
+// Adds SPEC(MSG) squeezed to OUT_BYTES to batch B as the call NM, the
+// sponge of the permutation PERM (default Keccak-f[1600], every round
+// committed). RAW: the message is whole padded blocks, one permutation
+// each, no squeeze. WHAT names the gadget in errors.
+template <class F>
+SpongeCall<F> sponge(const SpongeBatch<F> &b, const std::string &nm,
+                     const SpongeSpec &spec, const SpongeInput<F> &msg,
+                     size_t out_bytes, const std::string &what,
+                     bool raw = false,
+                     const SpongePermutation<F> &perm = keccak_permutation<F>()) {
   Domain<F> &H = b.domain();
   const std::string name = b.scoped(nm);
   const size_t rate = spec.rate;
@@ -371,8 +418,10 @@ SpongeCall<F> sponge_with_permutation(const SpongeBatch<F> &b, const std::string
     fail(what + " '" + name + "': the rate is not whole lanes");
   if (msg.size() % 8 != 0 || (raw ? out_bytes != 0 : out_bytes == 0))
     fail(what + " '" + name + "': the message is not whole bytes");
+  if (perm.states == 0 || !perm.permute)
+    fail(what + " '" + name + "': no permutation");
   SpongeCall<F> sh;
-  sh.states_per_permutation = checkpoints;
+  sh.states_per_perm = perm.states;
   sh.rate = rate;
   sh.msg_bytes = msg.size() / 8;
   sh.out_bytes = out_bytes;
@@ -402,7 +451,11 @@ SpongeCall<F> sponge_with_permutation(const SpongeBatch<F> &b, const std::string
           padded.slice(8 * rate * p, 8 * rate * (p + 1)).concat(capacity);
       in = state ? Expr<F, Bit>(*state + block) : block;
     }
-    const auto s = permute(H, name, in->reshape(Shape{5, 5, 64}), p);
+    const auto s = perm.permute(H, name, in->reshape(Shape{5, 5, 64}), p);
+    if (s.size() != perm.states)
+      fail(what + " '" + name + "': permutation " + std::to_string(p) +
+           " committed " + std::to_string(s.size()) + " states, not " +
+           std::to_string(perm.states));
     sh.states.insert(sh.states.end(), s.begin(), s.end());
     state = Expr<F, Bit>(s.back()).flat();
   }
@@ -431,17 +484,6 @@ SpongeCall<F> sponge_with_permutation(const SpongeBatch<F> &b, const std::string
                ? outs[0]
                : gather(outs, at).named(name + ".out");
   return sh;
-}
-
-template <class F>
-SpongeCall<F> sponge(const SpongeBatch<F> &b, const std::string &nm,
-                     const SpongeSpec &spec, const SpongeInput<F> &msg,
-                     size_t out_bytes, const std::string &what,
-                     bool raw = false) {
-  return sponge_with_permutation(b, nm, spec, msg, out_bytes, what, raw, 24,
-      [](auto &domain, const auto &name, const auto &state, size_t p) {
-        return keccak_f(domain, name, state, 1, 24 * p);
-      });
 }
 // SHAKE256(MSG) and SHAKE128(MSG) squeezed to OUT_BYTES, added to batch B.
 template <class F>
