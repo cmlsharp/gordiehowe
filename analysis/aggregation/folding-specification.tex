@@ -4,6 +4,7 @@
 \usepackage[letterpaper,left=.92in,right=.92in,top=.78in,bottom=.80in]{geometry}
 \usepackage{microtype}
 \usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Finite folding and payment-proof aggregation in GordieHowe}}
 \newcommand{\eq}{\operatorname{eq}}
 \newcommand{\Enc}{\operatorname{Enc}}
 \newcommand{\GH}{\mathsf{GH}}
@@ -11,8 +12,8 @@
 \newcommand{\bin}{\{0,1\}}
 \newcommand{\link}[2]{\href{#1}{#2}}
 \title{Finite folding and payment-proof aggregation in GordieHowe}
-\author{Protocol specification, revision 1}
-\date{7 December 2026}
+\author{Protocol specification, revision 2}
+\date{11 December 2026}
 \begin{document}
 \maketitle
 \section{Interfaces and public input}
@@ -267,7 +268,63 @@ In a native test with four independent 150-compression SHA-256 preimages,
 V1 produced one 229,968-byte proof in 147 ms and V2 one 106,726-byte proof
 in 156 ms on one M2 Pro core. The V2 compiler emitted one quadratic
 zerocheck covering 218,400 instances. These are joint witness proofs.
-Each original payment verifier still runs inside the issued-proof aggregate
-of Section~3. Its end-to-end size and latency are the projections in the
-accompanying report.
+Section~3 gives the aggregation relation for independently issued wallets.
+The companion article gives size projections for the full compact circuit
+and measured costs for the implemented protocols.
+
+\section{The standalone signed V2 aggregate}
+Fix the V2 ROM wallet program, the ordered external statements
+$x_i=(vk_i,d_i)$, a terminal cell cap, the query schedule, and
+$1\leq h\leq34$. The policy delegates the first $h$ queried binary
+columns of each wallet to an outer proof. The remaining bytes allow a
+verifier to perform the public part of the original wallet verification.
+
+\paragraph{Producer.} Read one previously issued $\pi_i$ for each
+$x_i$ and check the original openings. For each wallet, emit its
+length, its run and sibling counts, the complement of the $h$ omitted
+nonce-and-column payloads, and the $h$ original leaf digests in query
+order. Preserve both native Merkle paths and the wallet seal. These
+bytes follow the block header and form the public prefix. Pin the
+ordered statements and the public prefix to the outer transcript.
+Prove the selected columns with the two-field GH protocol and append
+its four-byte length and proof to the prefix.
+
+\paragraph{Verifier.} Reconstruct a placeholder packet from the run
+controls, using zero for hidden nonces and short values and the field
+element $X$ for hidden full-width binary words. Replay the original
+reductions, challenges and seal. Authenticate the public columns, using
+the claimed digests at the selected positions, against the two original
+roots. From this replay derive the two affine corrections for each
+selected column. The outer program constrains the 54 words originally
+sent by the wallet to their run types, reconstructs the other two field elements, and
+hashes the complete 961-byte tagged leaf to its claimed digest. The
+outer verifier checks the pinned program, both GKR reductions, the
+cross-field bit counts and all switch openings. It requires the entire
+block to be consumed. This proves the inner relation of Section~1
+without requiring an authorization signature as a block input.
+
+\paragraph{Terminal encoding.} In each final opening the prover may
+send fifteen elements per sampled column. If the folded target from the
+disclosed child is $t$ and the four challenges give weights $a_0,\ldots,a_{15}$,
+form the bits of $j$ from high to low in challenge order. Choose one
+exactly when the corresponding challenge equals one. Each selected
+factor in $a_j$ is then nonzero. Recover
+$v_j=(t-\sum_{i\ne j}a_i v_i)/a_j$. Hash all sixteen canonical elements
+under the original Merkle root. The physical version byte selects the
+encoding. Both forms bind the same logical version to the transcript.
+
+\paragraph{Formal scope.} The public surrogate and private-column
+certificates establish acceptance of the reconstructed wallet bytes
+in order. Each selected column has 112 affine, packing and subfield
+rows, $56\cdot128$ Boolean rows, and one tagged SHA-256 computation.
+The checker locates these rows within the same binary program, computes
+their expected coefficients and checks each of the 256 digest bits
+against the claim at that wallet and query. In a fully disclosed
+reference, fixing both complete
+verifier records and pinning every observed cell also instantiates
+the separate ROM and QROM extraction bounds. The full compact circuit
+must enforce private verifier records of both fields while disclosing
+substantially fewer wallet bytes. Its projected 256-payment sizes and
+the implementations above are evaluated separately in the companion
+article, \emph{Folding and Aggregation for GordieHowe}.
 \end{document}

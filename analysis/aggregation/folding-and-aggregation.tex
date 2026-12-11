@@ -13,7 +13,7 @@
 \newcommand{\Verify}{\operatorname{Verify}}
 \title{Folding and Aggregation for GordieHowe}
 \author{}
-\date{December 9, 2026}
+\date{December 11, 2026}
 
 \begin{document}
 \maketitle
@@ -345,6 +345,83 @@ rejects every false join. Otherwise one fixed erroneous site belongs to
 one of the two fields. With independent lane points, its probability of
 passing is at most $b/\min(|\F_A|,|\F_H|)$. For 256 lanes in the wider
 classical fields this is at most $8/2^{255}$.
+
+\subsection{What can an aggregator recover from an issued proof?}
+A GH wallet discloses enough of its response to reproduce the four
+interpolations in our V2 benchmark. It also discloses the sibling hashes
+needed for its original Merkle queries. A new query under the same root can
+require a sibling or a leaf absent from that proof. This difference determines
+which prior constructions a payment producer can use.
+
+Recursive STARKs give a working baseline for receipts that have already
+been issued. In RISC Zero, \texttt{join} verifies two receipts for adjacent
+execution spans and produces a STARK receipt. The documentation gives about
+200\,kB for the succinct receipt. Comparing that figure with a GH aggregate
+would require timing a guest that actually verifies the same signed GH
+wallets and ordered statements~\cite{risczero}.
+A closer application experiment used leanVM to aggregate 50 leaf STARKs
+for 100 ML-DSA-44 signatures. Each leaf verified two signatures.
+Summing the 50 real proofs in the authors' logs gives 18,165,700 bytes.
+Their root occupied 267,103 bytes (260.84 KiB), a $68.01\times$
+reduction. With the proofs already available, the 63 merges took
+\textbf{9.16 seconds} on an Apple M4 Pro with eight requested threads.
+The tree used 64 slots after padding. Including the leaves gives
+82.56 seconds of proving, as a three-run median. Public keys and
+messages are external. To obtain this comparison for GH, a recursion
+prover must also establish acceptance of the original GH wallets.
+The experiment measures native leanVM receipts at its own settings.
+The GH conversion cost and a matched QROM comparison remain open~\cite{leanvm}.
+
+Plonky2 illustrates the
+size--time tradeoff after a proof is in its native recursive format. Its
+size-oriented configuration uses rate $1/256$ and reports about 43\,kB in
+11.6 seconds on a 2021 MacBook Air. That time covers the final compression
+proof. The authors describe their security tuning as conjectural~\cite{plonky2}.
+Fractal gives an earlier transparent recursive construction. Its preprocessing argument is analyzed in
+the QROM. The paper's recursive composition instantiates the inner oracle
+with a concrete hash, a separate security step~\cite{fractal}.
+
+Szepieniec's DEEP commitments address the cost of repeated low-degree
+tests more directly. The producer retains one polynomial and auxiliary
+commitment data per child. It can then merge low-degree claims and perform
+one final test~\cite{deep}. ARC, WARP and FACS likewise give the accumulation
+prover access to encoded witnesses or accumulator witnesses. For $k$
+inputs of size $n$, FACS gives an $O(kn)$ accumulation prover,
+$O(\lambda)$ oracle queries per input, and an $O(n)$ final decider for
+its supported codes~\cite{arc,warp,facs}. GH already gives the block
+producer the codewords it constructs for the \emph{outer} proof. This makes
+the outer code switch a candidate for a FACS comparison that preserves the
+wallet format. Such a comparison must charge the final decider, both field
+encodings and the binding to the wallet verifier. Its concrete size,
+runtime and QROM loss remain to be derived.
+
+BOIL gives another construction for an outer Reed--Solomon oracle.
+It batches several proximity claims into one claim on a new domain and
+defers the expensive proximity test to a final decider. In its Plonky2
+prototype at degree $2^{18}$, the witness occupied 270 MB and the
+accumulator 4 MB. These are state sizes. The accumulator prover retains
+polynomial data that a GH wallet's queried openings do not supply.
+The experiment selects parameters using a Reed--Solomon decoding
+conjecture~\cite{boil}.
+
+STARKPack gives a concrete comparison where all witnesses are available
+at proving time. It puts evaluations from different traces at the same
+query position into one Merkle leaf, then combines their low-degree tests.
+In experiments packing nine 275-column traces, the authors report
+$2.5\times$ smaller proofs in RISC Zero and $1.4\times$ in Winterfell.
+The shared tree is built before queries are drawn. GH already shares an
+outer table across wallets in each field. Applying the same saving to
+the inner trees would require changing how independent wallets issue
+proofs~\cite{starkpack}.
+
+Two other results put the comparison in perspective. GAPP packs many
+polynomial-protocol relations into one bivariate identity. Its concrete
+commitment uses bilinear groups, and the aggregation prover works with
+the underlying polynomials~\cite{gapp}. In the LOQUAT application an
+independent producer proves acceptance of already-issued
+signatures. Its Ligero++ estimate of 158\,kB for 35 LOQUAT-100 signatures
+comes from a benchmark of 128 SHA-256 computations. That is a different
+verification workload from 256 signed GH proofs~\cite{loquat}.
 
 \subsection{Binding the same bytes in both fields}
 The binary and Goldilocks commitments can decode to different bit
@@ -1085,16 +1162,31 @@ GH_THREADS=single GH_ROUND_TARGET=246 \
 The files \path{issued-standalone-leaves.csv} and
 \path{issued-standalone-rates.csv} give complete packet sizes,
 one-core timings and independent file-verification timings.
-With the same environment variables, a rate-sweep case can be
-reproduced in two processes as follows.
+To aggregate proofs that arrived from wallets, give the producer a list
+of proof files and one public 1,344-byte record per file in the same
+order. Each record contains a verification key and a payment identifier.
+With the same environment variables, the following two processes
+produce and verify a block using only public statements and received proof data.
 \begin{verbatim}
 build/bench/aggregation_issued_bench private-leaves --profile v2 \
-  --leaf-only --lanes 1 --h-leaves 1 --seed 41 --rate-denominator 8 \
-  --proof-out block.bin --statements-out payments.bin
+  --leaf-only --rate-denominator 8 --omit-terminal-coordinate \
+  --wallet-list wallets.txt --statements-in payments.bin \
+  --proof-out block.bin
 build/bench/aggregation_issued_bench private-leaves --profile v2 \
-  --leaf-only --lanes 1 --h-leaves 1 --rate-denominator 8 \
+  --leaf-only --rate-denominator 8 --omit-terminal-coordinate \
   --verify-in block.bin --statements-in payments.bin
 \end{verbatim}
+For the archived 126,828-byte wallet the producer returned 531,578 bytes
+in 1.815 seconds. For two separately issued, distinct wallets totaling
+253,784 bytes, the fixed-query producer returned 768,028 bytes in
+3.781 seconds. Verification took 0.595 and 1.252 seconds, respectively,
+as medians of three single-core runs. The fresh two-wallet verifier
+accepted the saved block in 1.328 seconds. Swapping the two public
+statements caused both the producer and verifier to reject. These
+experiments hide one binary column per wallet, leaving the rest of
+each packet public. Table sizes for the full compact construction
+assume that much more of the original packet is proved inside GH.
+Per-trial timings are in \path{issued-file-replay.csv}.
 \paragraph{What Lean verifies.}
 The modules are under \texttt{formal/GordieHowe/ProofSystem/Folding}.
 The field-size lower bound is in \texttt{SwitchRadius}.
@@ -1251,22 +1343,73 @@ reads sixteen canonical field elements per column. Lean proves that
 pairing adjacent active nodes in descending heap order consumes exactly
 the sibling list used by the formal Merkle verifier. The leaf and node
 hash inputs include the native role bytes.
-An independent executable reads the entire outer suffix and derives its
-challenge streams from the original file, public statements and pinned
-program. For the 414,240-byte expansion-eight suffix, it replayed 85
-draws and authenticated 120 arithmetic columns, then 151 binary columns
-at each of two stages. For the 528,992-byte two-wallet suffix it replayed
-95 draws across four stage openings. Both runs consumed every byte.
-The executable independently checks each final queried column against
-the Reed--Solomon encoding of the disclosed child after folding its
-sixteen rows. This gave 271 terminal equations for the expansion-eight
-wallet and 356 for the two-wallet file.
-Changing the last sibling or the signed identifier broke Merkle
-authentication. The native verifier also checks the source GKR equations
-and the targets carried between successive sumchecks.
-Equating the whole native decoder and verifier to the typed Fiat--Shamir
-proof remains open. The projected 256-wallet proof also requires an
-efficient certified circuit for the full wallet verifier.
+An independent Python verifier reads the public run controls, locates the
+outer proof and derives the challenges from the received bytes, ordered
+statements and pinned program. On the saved expansion-eight block it
+consumed all 405,568 outer bytes, replayed 85 challenge draws and checked
+271 terminal Reed--Solomon equations. In its full arithmetic mode it
+also checks both GKR reductions and all 256 reconciliation counts. It
+evaluates the carried switch claims backwards from the disclosed child,
+applying the transpose of each sixteen-row fold and evaluating newly
+introduced linear forms on that stage's parent grid. This checks the
+same final scalar by a different calculation from the native verifier.
+The fixed-query two-wallet file passed the same checks across all
+515,904 outer bytes, 95 challenge draws and 356 terminal equations.
+For this file the Lean envelope reader independently located the
+252,120-byte disclosed prefix and reproduced the wallet and context
+digests from 2,688 bytes of ordered public statements. Lean also
+proves the backwards scalar identity for two successive switch stages,
+including truncation and the placement of the child on the parent grid.
+
+The standalone Lean proof now derives ordered wallet acceptance from a
+successful public surrogate replay and physical certificates for the
+private columns. Public replay checks the original arithmetic endpoint,
+seal, row flags and Merkle path. The physical certificates compare the
+serialized source rows and their affine coefficients with the loaded
+wallet and its claimed leaf. To check the SHA fragment, the verifier
+groups ordered source corners by equation in one pass. Lean proves
+that each group equals the row obtained by filtering the entire source,
+including its order and multiplicities. The checker can then look up
+each SHA gate and each of the 256 digest pins by row number.
+The row checker uses the selected wallet and query to locate its private
+nonce and field words. In a block of two separately issued wallets, the
+second nonce starts at bit 512 of the outer table and byte 87,896 of its
+wallet. Taking the second query of the first wallet uses the same outer
+bit address but byte 87,672 of a different packet. Checking the former
+block against both exported column records reproduced all 1,569,004
+binary equations, 6,103,846 ordered corners and both public leaf digests.
+The independent verifier reads the two wallet run headers to determine
+where each copied or omitted field word belongs.
+The executable Lean reader also matched all 112 affine, word-packing
+and subfield rows for each wallet and for the second query of the first
+wallet. Changing a coefficient in the second wallet's first affine row
+caused rejection. A full-width placeholder uses
+the polynomial-basis element $X$, whose byte encoding starts with
+\texttt{02}. The distinction matters here because the field has
+characteristic two. The reader reuses the same 128 basis powers and
+Frobenius differences across all rows, with a proof that each cached
+coefficient equals the defining field expression.
+In Lean these public comparisons construct the per-wallet certificate
+used by both the fixed-query and variable-query knowledge theorems.
+The program bytes and successful checks remain inputs to the result.
+The signed-wallet loader in this theorem is noncomputable. The executable
+checks on the saved files therefore provide a separate test of the
+implementation.
+For the fully disclosed reference,
+one affine equation pins each observed replay cell. Lean proves
+that the two fields' literal checks on the honest trace hold exactly
+when the ordinary signed verifier accepts those same wallet bytes.
+Fixing the disclosed records and their distinct addresses before oracle
+queries instantiates the signed-payment ROM extraction theorem and its
+separate QROM online-extraction bound with both local circuits specified.
+For accepted wallets, extending each honest record by zero away from
+its assigned addresses constructs the two root messages. Lean proves
+that they satisfy all local constraints and encode the same packet bits.
+These records are public verifier inputs and add to the communication.
+The projected
+256-wallet construction requires efficient local circuits for the
+private arithmetic and binary traces. Equating the complete native wire
+verifier with the typed Fiat--Shamir verifier also remains open.
 
 \paragraph{Recovering one field element per terminal query.}
 The final code switch discloses its child before it selects the parent
@@ -1286,8 +1429,10 @@ disclosed child and Fiat--Shamir challenges agree under both encodings.
 For fixed challenges, child evaluations and root, Lean proves that an
 arbitrary fifteen-entry opening authenticates exactly when it expands to
 a sixteen-entry opening that satisfies every terminal equation and
-authenticates under that root. The byte reader preserves the order of
-the sampled columns and Merkle siblings.
+authenticates under that root. The stage theorem derives the target from
+the disclosed child on the parent's query grid and uses the four
+challenges of that stage. The byte reader preserves the order of the
+sampled columns and Merkle siblings.
 
 The file marks this encoding with bit 6 of the version byte. The
 logical transcript clears that bit, so a holder can convert an existing
@@ -1342,5 +1487,36 @@ Section 4. \url{https://eprint.iacr.org/2025/2094}.
 \bibitem{cfw} A.~Chiesa, G.~Fenzi and G.~Weissenberg.
 \emph{Zero-Knowledge IOPPs for Constrained Interleaved Codes}.
 Cryptology ePrint Archive, 2026/391. \url{https://eprint.iacr.org/2026/391}.
+\bibitem{fractal} A.~Chiesa, D.~Ojha and N.~Spooner.
+\emph{Fractal: Post-Quantum and Transparent Recursive Proofs from
+Holography}. EUROCRYPT 2020. \url{https://eprint.iacr.org/2019/1076}.
+\bibitem{risczero} RISC Zero. \emph{Recursive Proving}. Developer
+documentation, version 3.0. \url{https://dev.risczero.com/api/3.0/recursion}.
+\bibitem{leanvm} M.~B.~Santos. \emph{Exploring post-quantum signature
+aggregation for EIP-8288}. Ethereum Research, November 2026, Fig.~7.
+\href{https://ethresear.ch/t/exploring-post-quantum-signature-aggregation-for-eip-8288/26261}{Article}
+and \href{https://github.com/multivmlabs/leanvm-pq-signatures/tree/6e65409f5ba16dba633b5bddca5cc387b1e744d8/risc-v/results/trees/mldsa-100}{per-node reports for the three runs}.
+\bibitem{plonky2} Polygon Zero Team. \emph{Plonky2: Fast Recursive
+Arguments with PLONK and FRI}. September 2022, Sections 4.1 and 8.
+\url{https://docs.rs/crate/plonky2/latest/source/plonky2.pdf}.
+\bibitem{deep} A.~Szepieniec. \emph{DEEP Commitments and Their Applications}.
+Cryptology ePrint Archive, 2024/1752. \url{https://eprint.iacr.org/2024/1752}.
+\bibitem{boil} T.~Kohrita, M.~Nikolaev and J.~Silva. \emph{BOIL:
+Proof-Carrying Data from Accumulation of Correlated Holographic IOPs}.
+INDOCRYPT 2025, Sections 3 and 6. \url{https://eprint.iacr.org/2024/1993}.
+\bibitem{starkpack} A.~Garreta, H.~Hovhanissyan, A.~Jivanyan,
+I.~Manzur, I.~Villalobos and M.~Zaj\k{a}c. \emph{On amortization
+techniques for FRI-based SNARKs}. Cryptology ePrint Archive, 2024/661.
+\url{https://eprint.iacr.org/2024/661}.
+\bibitem{facs} A.~Baweja, P.~Mishra, T.~Mopuri and M.~Shtepel.
+\emph{FICS and FACS: Fast IOPPs and Accumulation via Code-Switching}.
+CRYPTO 2026. \url{https://eprint.iacr.org/2025/737}.
+\bibitem{gapp} C.~Ganesh, S.~Patranabis, S.~Prakash and N.~Singh.
+\emph{GAPP: Generic Aggregation of Polynomial Protocols}. CRYPTO 2026.
+\url{https://research.ibm.com/publications/gapp-generic-aggregation-of-polynomial-protocols}.
+\bibitem{loquat} X.~Zhang, R.~Steinfeld, M.~F.~Esgin, J.~K.~Liu,
+D.~Liu and S.~Ruj. \emph{Loquat: A SNARK-Friendly Post-Quantum Signature
+Based on the Legendre PRF with Applications in Ring and Aggregate Signatures}.
+CRYPTO 2024. \url{https://eprint.iacr.org/2024/868}.
 \end{thebibliography}
 \end{document}
