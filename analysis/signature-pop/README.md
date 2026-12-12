@@ -6,7 +6,7 @@ This directory holds the tooling and measurements for [the plan](../../docs/sign
 
 ```sh
 analysis/signature-pop/fetch.sh /path/to/refs            # download, check SHA-256, extract
-analysis/signature-pop/make_fixtures.sh /path/to/refs /path/to/fixtures uov
+analysis/signature-pop/make_fixtures.sh /path/to/refs /path/to/fixtures uov mayo
 ```
 
 `gen_fixture.c` links against an unmodified reference implementation through the NIST API. It writes a fixture only after the reference verifier has opened the signed message and rejected a changed signature and a changed message. The fixtures under `fixtures/` are the ones CTest uses. Keys come from each package's own `randombytes`, so regenerated fixtures differ.
@@ -49,3 +49,28 @@ Medians of 27 proofs on one pinned thread (`taskset -c 100`) of an AMD EPYC 9754
 | `uov-V-pkc` | `v2q` | hidden | 65,806 (65,182–66,814) | 18.42 | 6.15 | 28.71 |
 
 Compiling a UOV program takes 0.14–0.80 s once per parameter set and relation. On an Apple M2 Pro the `uov-Ip-pkc` `v2` proofs take 2.5 ms to produce and 1.0 ms to verify.
+
+## MAYO
+
+The same machine, build and protocol as UOV, 12 December 2026. Key (ms) is the packing of the public matrices, once per key.
+
+| Set | Parameters | Relation | Proof (B), median (range) | Prove (ms) | Verify (ms) | Key (ms) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `mayo-1` | `v2` | public | 51,668 (51,092–52,052) | 184.3 | 64.8 | 44.4 |
+| `mayo-1` | `v2` | hidden | 51,268 (50,756–51,524) | 186.1 | 65.1 | 44.1 |
+| `mayo-1` | `v2q` | public | 113,984 (113,168–114,416) | 322.6 | 110.5 | 47.2 |
+| `mayo-1` | `v2q` | hidden | 115,156 (113,764–115,732) | 329.2 | 110.8 | 47.7 |
+| `mayo-2` | `v2` | public | 43,858 (43,346–44,114) | 121.3 | 38.8 | 6.3 |
+| `mayo-2` | `v2` | hidden | 43,858 (43,442–44,146) | 122.1 | 39.1 | 6.4 |
+| `mayo-2` | `v2q` | public | 95,584 (95,056–96,304) | 221.7 | 70.6 | 5.8 |
+| `mayo-2` | `v2q` | hidden | 94,958 (93,758–95,966) | 225.3 | 71.0 | 5.8 |
+| `mayo-3` | `v2` | public | 64,692 (64,340–65,108) | 374.2 | 140.3 | 163.7 |
+| `mayo-3` | `v2` | hidden | 64,500 (63,892–64,916) | 375.6 | 140.9 | 165.2 |
+| `mayo-3` | `v2q` | public | 137,912 (136,472–138,632) | 591.7 | 209.1 | 132.9 |
+| `mayo-3` | `v2q` | hidden | 138,276 (137,268–139,188) | 596.9 | 210.1 | 110.8 |
+| `mayo-5` | `v2` | public | 79,942 (79,494–80,486) | 720.1 | 287.7 | 553.1 |
+| `mayo-5` | `v2` | hidden | 80,678 (80,166–81,222) | 727.7 | 289.6 | 551.7 |
+| `mayo-5` | `v2q` | public | 171,382 (170,374–172,822) | 1,142.4 | 427.6 | 507.8 |
+| `mayo-5` | `v2q` | hidden | 173,990 (173,414–174,902) | 1,153.9 | 430.4 | 505.8 |
+
+Compiling a MAYO program takes 2–18 s once per parameter set and relation. On an Apple M2 Pro the `v2` proofs take 56 ms (`mayo-2`) and 98 ms (`mayo-1`) to produce and 20 ms and 37 ms to verify.

@@ -8,10 +8,11 @@
 # (analysis/signature-pop/fixtures) for both relations and run the negative
 # cases.
 gordiehowe_add_bench(sigpop_bench ../uov/uov_schemes.cc
+                     ../mayo/mayo_schemes.cc
                      SETS gf128_sha256 gf256)
 target_link_libraries(sigpop_bench OpenSSL::Crypto)
 set(GH_SIGPOP_FIXTURES ${CMAKE_SOURCE_DIR}/../analysis/signature-pop/fixtures)
-foreach(SET uov-Ip-pkc uov-Is-pkc)
+foreach(SET uov-Ip-pkc uov-Is-pkc mayo-1 mayo-2)
   foreach(PROFILE v2 v2q)
     add_test(NAME SigPop.${SET}.${PROFILE}
              COMMAND sigpop_bench bench --fixtures ${GH_SIGPOP_FIXTURES}

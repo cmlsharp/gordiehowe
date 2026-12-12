@@ -48,8 +48,6 @@
 #include <string>
 #include <vector>
 
-#include <openssl/evp.h>
-
 #include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/examples/sigpop/common.h"
 #include "gordiehowe/lib/keccak.h"
@@ -100,31 +98,13 @@ inline constexpr Params kVPkc{"uov-V-pkc", sigpop::kGF256, 259, 96, true};
 
 namespace host {
 
-// AES-128-CTR under KEY from the zero counter block: the reference's
-// public-input PRNG (a zero 12-byte nonce and a 32-bit big-endian block
-// counter from 0, which no expansion here wraps).
-inline ByteVec aes128_ctr(const uint8_t *key, size_t n) {
-  ByteVec out(n), zero(n, 0);
-  const uint8_t iv[16] = {0};
-  std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> ctx(
-      EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
-  int len = 0, tail = 0;
-  if (!ctx ||
-      EVP_EncryptInit_ex(ctx.get(), EVP_aes_128_ctr(), nullptr, key, iv) != 1 ||
-      EVP_EncryptUpdate(ctx.get(), out.data(), &len, zero.data(), int(n)) != 1 ||
-      EVP_EncryptFinal_ex(ctx.get(), out.data() + len, &tail) != 1 ||
-      size_t(len + tail) != n)
-    throw std::runtime_error("AES-128-CTR failed");
-  return out;
-}
-
 // The expanded public key P1 || P2 || P3 of the key PK.
 inline ByteVec expand_pk(const Params &p, const ByteVec &pk) {
   if (pk.size() != p.pk_bytes())
     throw StatementRefused(std::string(p.name) + ": a public key of " +
                            std::to_string(pk.size()) + " bytes");
   if (!p.compressed) return pk;
-  ByteVec out = aes128_ctr(pk.data(), p.p1_bytes() + p.p2_bytes());
+  ByteVec out = sigpop::aes128_ctr(pk.data(), p.p1_bytes() + p.p2_bytes());
   out.insert(out.end(), pk.begin() + kSeedBytes, pk.end());
   return out;
 }

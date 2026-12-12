@@ -47,9 +47,36 @@ build_uov() {
   done
 }
 
+build_mayo() {
+  local src="$refs/src/mayo/MAYO/Reference_Implementation" v target os
+  case "$(uname -m)" in
+    arm64|aarch64) target=TARGET_ARM64 ;;
+    x86_64) target=TARGET_AMD64 ;;
+    *) target=TARGET_OTHER ;;
+  esac
+  case "$(uname -s)" in
+    Darwin) os=TARGET_OS_MAC ;;
+    *) os=TARGET_OS_UNIX ;;
+  esac
+  mkdir -p "$work/mayo"
+  for v in 1 2 3 5; do
+    "$cc" -O2 -std=c11 -w -DENABLE_PARAMS_DYNAMIC -DMAYO_BUILD_TYPE_REF \
+      -D"$target" -D"$os" -DGH_SMLEN_T=size_t \
+      -I"$src/include" -I"$src/src" -I"$src/src/common" -I"$src/src/generic" \
+      -I"$src/src/mayo_$v" "$here/gen_fixture.c" \
+      "$src/src/mayo.c" "$src/src/params.c" "$src/src/arithmetic.c" \
+      "$src/src/mayo_$v/api.c" "$src/src/common/randombytes_system.c" \
+      "$src/src/common/aes_c.c" "$src/src/common/aes128ctr.c" \
+      "$src/src/common/fips202.c" "$src/src/common/mem.c" \
+      -o "$work/mayo/gen_$v"
+    "$work/mayo/gen_$v" "$out/mayo_$v.bin" "$msg_bytes"
+  done
+}
+
 for s in $schemes; do
   case "$s" in
     uov) build_uov ;;
+    mayo) build_mayo ;;
     *) echo "make_fixtures.sh: no recipe for $s" >&2; exit 2 ;;
   esac
 done

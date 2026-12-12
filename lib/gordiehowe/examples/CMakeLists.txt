@@ -17,7 +17,7 @@
 #   keccak/            SHA3-256 preimage (bench/hash_comparisons/ runs it)
 #   sigpop/            proofs of possession of the NIST additional-signature
 #                      candidates (docs/signature-pop.md): the shared parts
-#                      and the master bench; uov/ is its first scheme
+#                      and the master bench; uov/ and mayo/ are its schemes
 #   shared/            setup and test helpers the applications share
 #
 # The example systems' builders are explicitly instantiated for every
