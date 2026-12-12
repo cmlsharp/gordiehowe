@@ -172,6 +172,37 @@ build_faest() {
   done
 }
 
+# SDitH v3 (SD-in-the-Head 3). One source tree per parameter set, all
+# portable C. randombytes is the NIST DRBG of the package's KAT generator,
+# which the harness does not seed, so the key pair, the salt and the root
+# seed are the same on every run. glibc's __always_inline is not defined on
+# macOS; the define below supplies it there and changes nothing else.
+build_sdith() {
+  local root="$refs/src/sdith/submission_package/Reference_Implementation" v
+  local src inline=()
+  case "$(uname -s)" in
+    Darwin) inline=('-D__always_inline=inline __attribute__((always_inline))') ;;
+  esac
+  mkdir -p "$work/sdith"
+  for v in cat1_fast cat1_fast_cipherpow cat1_short cat1_short_cipherpow; do
+    src="$root/$v"
+    "$cc" -O2 -w -DNDEBUG -DONLY_REF_IMPLEMENTATION "${inline[@]}" \
+      -I"$src/src" -I"$src/lib/aes" -I"$src/lib/sha3" \
+      -I"$src/lib/sha3/opt64" -I"$src/generator" -I"$ssl/include" \
+      "$here/gen_fixture.c" "$src/generator/sign.c" "$src/generator/rng.c" \
+      "$src"/src/*.c "$src/lib/aes/rijndael256.c" \
+      "$src/lib/aes/aes_ansi_littleendian_ref.c" \
+      "$src/lib/aes/aes128_ctrle_special_ref.c" \
+      "$src/lib/aes/rijndael256_ctrle_special_ref.c" \
+      "$src/lib/sha3/KeccakHash.c" "$src/lib/sha3/KeccakSponge.c" \
+      "$src/lib/sha3/KeccakHashtimes4.c" "$src/lib/sha3/KeccakSpongetimes4.c" \
+      "$src/lib/sha3/opt64/KeccakP-1600-opt64.c" \
+      "$src/lib/sha3/opt64/KeccakP-1600-times4-on1.c" \
+      -L"$ssl/lib" -lcrypto -lm -o "$work/sdith/gen_$v"
+    "$work/sdith/gen_$v" "$out/sdith_$v.bin" "$msg_bytes"
+  done
+}
+
 for s in $schemes; do
   case "$s" in
     uov) build_uov ;;
@@ -181,6 +212,7 @@ for s in $schemes; do
     hqc) build_hqc ;;
     mqom) build_mqom ;;
     faest) build_faest ;;
+    sdith) build_sdith ;;
     *) echo "make_fixtures.sh: no recipe for $s" >&2; exit 2 ;;
   esac
 done
