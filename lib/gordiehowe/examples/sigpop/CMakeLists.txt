@@ -1,0 +1,22 @@
+# Copyright 2026 Chad Sharp and Paul Grubbs
+# SPDX-License-Identifier: Apache-2.0
+
+# The proofs of possession of the NIST additional-signature candidates
+# (docs/signature-pop.md): one translation unit per scheme family
+# (<family>/<family>_schemes.cc) and the master bench, sigpop_bench. The
+# tests prove and verify possession of the checked-in reference fixtures
+# (analysis/signature-pop/fixtures) for both relations and run the negative
+# cases.
+gordiehowe_add_bench(sigpop_bench ../uov/uov_schemes.cc
+                     SETS gf128_sha256 gf256)
+target_link_libraries(sigpop_bench OpenSSL::Crypto)
+set(GH_SIGPOP_FIXTURES ${CMAKE_SOURCE_DIR}/../analysis/signature-pop/fixtures)
+foreach(SET uov-Ip-pkc uov-Is-pkc)
+  foreach(PROFILE v2 v2q)
+    add_test(NAME SigPop.${SET}.${PROFILE}
+             COMMAND sigpop_bench bench --fixtures ${GH_SIGPOP_FIXTURES}
+                     --schemes ${SET} --profile ${PROFILE} --reps 1 --check)
+    set_tests_properties(SigPop.${SET}.${PROFILE} PROPERTIES
+                         ENVIRONMENT "GH_THREADS=single")
+  endforeach()
+endforeach()

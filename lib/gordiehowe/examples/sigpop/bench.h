@@ -1,0 +1,203 @@
+// Copyright 2026 Chad Sharp and Paul Grubbs
+// SPDX-License-Identifier: Apache-2.0
+
+// GordieHowe: the measurement every proof of possession of sigpop/ shares.
+//
+// A proof-of-possession system POP has a ConstraintSystem `sys`, the
+// assignments statement(pk, msg) and witness(msg, sig), and the type
+// aliases Sys and Assignment. measure() compiles it, proves and verifies
+// REPS times after one warm-up, and returns medians. With CHECK it first
+// runs the negative cases: a changed key, a changed public message, a
+// changed proof, and a changed signature or hidden message must all be
+// rejected.
+//
+// Timed regions, as the repository's other benches report them:
+//   prove   the statement's preparation, witness generation, commitment
+//           and proving;
+//   verify  the statement's preparation and verification, from the public
+//           inputs alone.
+// The first preparation of a key runs the key's public computations (its
+// expansion); it is reported apart, as `key`, and later preparations read
+// the cache.
+
+#ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_BENCH_H_
+#define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_BENCH_H_
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "gordiehowe/examples/shared/setup.h"
+#include "gordiehowe/examples/sigpop/common.h"
+#include "gordiehowe/system.h"
+#include "random/secure_random_engine.h"
+
+namespace proofs::gordiehowe::examples::sigpop {
+
+using Clock = std::chrono::steady_clock;
+inline double ms_since(Clock::time_point t0) {
+  return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+}
+inline double median(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  return v.size() % 2 ? v[v.size() / 2]
+                      : (v[v.size() / 2 - 1] + v[v.size() / 2]) / 2;
+}
+
+struct Options {
+  size_t reps = 5;
+  bool check = false;
+  bool multithreaded = false;
+  bool report = false;  // print the compile report
+};
+
+// One measured configuration.
+struct Result {
+  std::string scheme, relation, profile;
+  size_t pk_bytes = 0, sig_bytes = 0, msg_bytes = 0;
+  size_t proof_bytes = 0, proof_min = 0, proof_max = 0;
+  double build_ms = 0, compile_ms = 0, key_ms = 0;
+  double prove_ms = 0, verify_ms = 0;
+  size_t reps = 0;
+  bool threads = false;
+  bool checked = false;
+
+  void print() const {
+    std::printf(
+        "GH_SIGPOP scheme=%s relation=%s profile=%s threads=%s pk=%zu sig=%zu "
+        "msg=%zu proof=%zu proof_min=%zu proof_max=%zu prove_ms=%.3f "
+        "verify_ms=%.3f key_ms=%.3f build_ms=%.1f compile_ms=%.1f reps=%zu "
+        "negatives=%s\n",
+        scheme.c_str(), relation.c_str(), profile.c_str(),
+        threads ? "multi" : "single", pk_bytes, sig_bytes, msg_bytes,
+        proof_bytes, proof_min, proof_max, prove_ms, verify_ms, key_ms,
+        build_ms, compile_ms, reps, checked ? "passed" : "skipped");
+    std::fflush(stdout);
+  }
+};
+
+// The assignment A with bit AT of the byte string X flipped, built by MAKE.
+inline ByteVec flipped(ByteVec x, size_t at) {
+  x.at(at / 8) ^= uint8_t(1u << (at % 8));
+  return x;
+}
+
+// Builds the system with MAKE (so that its construction is timed), then
+// measures it on the fixture FX.
+template <class P, class Make>
+Result measure(const std::string &scheme, Message mode, const Fixture &fx,
+               const Options &o, Make make) {
+  Result r;
+  r.scheme = scheme;
+  r.relation = message_name(mode);
+  r.profile = P::kId;
+  r.pk_bytes = fx.pk.size();
+  r.sig_bytes = fx.sig.size();
+  r.msg_bytes = fx.msg.size();
+  r.threads = o.multithreaded;
+  r.reps = o.reps;
+
+  auto t0 = Clock::now();
+  auto pop = make();
+  r.build_ms = ms_since(t0);
+  using Pop = std::decay_t<decltype(*pop)>;
+  using Sys = typename Pop::Sys;
+  t0 = Clock::now();
+  const auto compiled = compile(
+      pop->sys, mac_profile<P>(std::string("gh-sigpop-") + scheme + "-" +
+                               message_name(mode)));
+  r.compile_ms = ms_since(t0);
+  if (o.report) std::printf("%s\n", compiled->report().c_str());
+
+  typename Sys::ProveOptions opts;
+  opts.multithreaded = o.multithreaded;
+  SecureRandomEngine rng;
+
+  // The key's public computations, once.
+  t0 = Clock::now();
+  { auto warm = compiled->prepare(pop->statement(fx.pk, fx.msg)); }
+  r.key_ms = ms_since(t0);
+
+  std::vector<double> prove, verify;
+  std::vector<size_t> sizes;
+  std::vector<uint8_t> proof;
+  for (size_t rep = 0; rep <= o.reps; ++rep) {
+    t0 = Clock::now();
+    auto prover = compiled->prepare(pop->statement(fx.pk, fx.msg));
+    proof = prover.prove(pop->witness(fx.msg, fx.sig), rng, opts);
+    const double p_ms = ms_since(t0);
+    t0 = Clock::now();
+    auto verifier = compiled->prepare(pop->statement(fx.pk, fx.msg));
+    const bool ok = verifier.verify(proof, nullptr, o.multithreaded);
+    const double v_ms = ms_since(t0);
+    if (!ok) throw std::runtime_error(scheme + ": an honest proof rejected");
+    if (rep == 0) continue;  // warm-up
+    prove.push_back(p_ms);
+    verify.push_back(v_ms);
+    sizes.push_back(proof.size());
+  }
+  r.prove_ms = median(prove);
+  r.verify_ms = median(verify);
+  if (!sizes.empty()) {
+    std::sort(sizes.begin(), sizes.end());
+    r.proof_bytes = sizes[sizes.size() / 2];
+    r.proof_min = sizes.front();
+    r.proof_max = sizes.back();
+  }
+
+  if (o.check) {
+    auto rejects = [&](const ByteVec &pk, const ByteVec &msg) {
+      try {
+        return !compiled->prepare(pop->statement(pk, msg))
+                    .verify(proof, nullptr, o.multithreaded);
+      } catch (const StatementRefused &) {
+        return true;
+      }
+    };
+    // A changed key: its first and its last byte.
+    if (!rejects(flipped(fx.pk, 0), fx.msg) ||
+        !rejects(flipped(fx.pk, 8 * fx.pk.size() - 1), fx.msg))
+      throw std::runtime_error(scheme + ": a changed key accepted");
+    if (mode == Message::kPublic && !fx.msg.empty() &&
+        (!rejects(fx.pk, flipped(fx.msg, 0)) ||
+         !rejects(fx.pk, flipped(fx.msg, 8 * fx.msg.size() - 1))))
+      throw std::runtime_error(scheme + ": a changed message accepted");
+    {
+      std::vector<uint8_t> bad = proof;
+      bad[bad.size() / 2] ^= 1;
+      if (compiled->prepare(pop->statement(fx.pk, fx.msg))
+              .verify(bad, nullptr, o.multithreaded))
+        throw std::runtime_error(scheme + ": a changed proof accepted");
+    }
+    // A cheating prover: a changed signature (several positions) and, when
+    // the message is hidden, a changed message.
+    auto cheats = [&](const ByteVec &msg, const ByteVec &sig) {
+      typename Sys::ProveOptions bad = opts;
+      bad.require_satisfied = false;
+      try {
+        auto prep = compiled->prepare(pop->statement(fx.pk, fx.msg));
+        const auto pf = prep.prove(pop->witness(msg, sig), rng, bad);
+        return prep.verify(pf, nullptr, o.multithreaded);
+      } catch (const std::runtime_error &) {
+        return false;
+      }
+    };
+    const size_t sb = 8 * fx.sig.size();
+    for (size_t at : {size_t{0}, sb / 3, sb / 2, sb - 1})
+      if (cheats(fx.msg, flipped(fx.sig, at)))
+        throw std::runtime_error(scheme + ": a changed signature accepted");
+    if (mode == Message::kHidden && !fx.msg.empty() &&
+        cheats(flipped(fx.msg, 3), fx.sig))
+      throw std::runtime_error(scheme + ": a changed hidden message accepted");
+    r.checked = true;
+  }
+  return r;
+}
+
+}  // namespace proofs::gordiehowe::examples::sigpop
+
+#endif  // PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_BENCH_H_

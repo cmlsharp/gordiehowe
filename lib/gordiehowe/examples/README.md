@@ -52,6 +52,15 @@ ECDSA signatures. Read `pq_mdoc.h`.
 `composite/` proves possession of a composite ML-DSA-44 and ECDSA P-256
 signature on one private message, in three domains. Read `composite.h`.
 
+`sigpop/` and the scheme directories beside it prove possession of
+signatures of the NIST additional-signature candidates under a public key,
+on a public or a hidden message ([the plan](../../../docs/signature-pop.md)).
+Read `sigpop/common.h`, then a scheme's relation header: `uov/uov.h`. Each
+scheme registers its parameter sets in `<scheme>/<scheme>_schemes.cc`, and
+`sigpop/sigpop_bench.cc` runs them all the same way (`sigpop/bench.h`).
+These directories do not follow the file names below: a relation header
+holds its host verifier and its assignments.
+
 `shared/` holds what several applications use: the domain profiles and
 compile profiles (`domain_profile.h`, `setup.h`) and test helpers. The
 private message of a proof of possession and cutoff selection are library

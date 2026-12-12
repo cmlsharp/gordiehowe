@@ -15,6 +15,9 @@
 #   composite/         the ML-DSA-44 + ECDSA P-256 composite signature
 #   sha256/            SHA-256 preimage (bench/hash_comparisons/ runs it)
 #   keccak/            SHA3-256 preimage (bench/hash_comparisons/ runs it)
+#   sigpop/            proofs of possession of the NIST additional-signature
+#                      candidates (docs/signature-pop.md): the shared parts
+#                      and the master bench; uov/ is its first scheme
 #   shared/            setup and test helpers the applications share
 #
 # The example systems' builders are explicitly instantiated for every
@@ -44,3 +47,4 @@ add_subdirectory(mdoc)
 add_subdirectory(pq_mdoc)
 add_subdirectory(rsa)
 add_subdirectory(composite)
+add_subdirectory(sigpop)

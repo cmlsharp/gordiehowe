@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Copyright 2026 Chad Sharp and Paul Grubbs
+# SPDX-License-Identifier: Apache-2.0
+#
+# Builds gen_fixture.c against the unmodified reference implementations
+# that fetch.sh extracted and writes one fixture per parameter set: a fresh
+# key pair, the message 00 01 .. (MSG_BYTES bytes, default 32) and its
+# signature, opened and negative-checked by the reference verifier.
+#
+#   analysis/signature-pop/make_fixtures.sh REFS_DIR OUT_DIR [SCHEME...]
+#
+# Needs a C compiler (CC, default cc) and OpenSSL's headers and libcrypto
+# (OPENSSL_PREFIX, default from pkg-config or Homebrew). The keys come from
+# each package's own randombytes, so two runs give different fixtures; the
+# fixtures the tests use are checked in beside them.
+set -euo pipefail
+
+refs="$(cd -- "${1:?usage: make_fixtures.sh REFS_DIR OUT_DIR [SCHEME...]}" && pwd)"
+mkdir -p "${2:?usage: make_fixtures.sh REFS_DIR OUT_DIR [SCHEME...]}"
+out="$(cd -- "$2" && pwd)"
+shift 2
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cc="${CC:-cc}"
+msg_bytes="${MSG_BYTES:-32}"
+ssl="${OPENSSL_PREFIX:-}"
+if [ -z "$ssl" ]; then
+  if command -v pkg-config >/dev/null && pkg-config --exists libcrypto; then
+    ssl="$(pkg-config --variable=prefix libcrypto)"
+  elif [ -d /opt/homebrew/opt/openssl@3 ]; then
+    ssl=/opt/homebrew/opt/openssl@3
+  else
+    ssl=/usr
+  fi
+fi
+schemes="${*:-uov}"
+work="$refs/build"
+mkdir -p "$work"
+
+build_uov() {
+  local src="$refs/src/uov/UOV-R3/Reference_Implementation" v
+  mkdir -p "$work/uov"
+  for v in Ip Ip_pkc Is_pkc III_pkc V_pkc; do
+    "$cc" -O2 -std=c99 -w -I"$src/$v" -I"$src/nistkat" -I"$ssl/include" \
+      "$here/gen_fixture.c" "$src/$v"/*.c -L"$ssl/lib" -lcrypto \
+      -o "$work/uov/gen_$v"
+    "$work/uov/gen_$v" "$out/uov_$v.bin" "$msg_bytes"
+  done
+}
+
+for s in $schemes; do
+  case "$s" in
+    uov) build_uov ;;
+    *) echo "make_fixtures.sh: no recipe for $s" >&2; exit 2 ;;
+  esac
+done
