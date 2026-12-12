@@ -503,6 +503,21 @@ GH_FN u64 gh_clmul32(u32 x, u32 y) {
          (z2 & GH_U64(0x4444444444444444)) | (z3 & GH_U64(0x8888888888888888));
 }
 
+// F_{p^2} = F_p[x] / (x^2 - 7), an element (re, im) as in Fp64G2.
+struct Gl2 { u64 re; u64 im; };
+GH_FN Gl2 gl2_add(Gl2 a, Gl2 b) {
+  Gl2 r; r.re = gl_add(a.re, b.re); r.im = gl_add(a.im, b.im); return r;
+}
+GH_FN Gl2 gl2_sub(Gl2 a, Gl2 b) {
+  Gl2 r; r.re = gl_sub(a.re, b.re); r.im = gl_sub(a.im, b.im); return r;
+}
+GH_FN Gl2 gl2_mul(Gl2 a, Gl2 b) {
+  Gl2 r;
+  r.re = gl_add(gl_mul(a.re, b.re), gl_mul(7, gl_mul(a.im, b.im)));
+  r.im = gl_add(gl_mul(a.re, b.im), gl_mul(a.im, b.re));
+  return r;
+}
+
 // Binary-field elements of 4 or 8 limbs in one type; a GF(2^128) element
 // leaves the upper limbs unused.
 struct GhBin { u32 v[8]; };
@@ -755,12 +770,62 @@ inline std::string bin_stage_body() {
 )SRC";
 }
 
+// ---- sumcheck rounds over Goldilocks^2 ----
+// (gpu_sumcheck.h) The product sumcheck of two multilinear tables a and b
+// of F_{p^2} elements, a[2 e] = re, a[2 e + 1] = im, the round's variable
+// being the index's low bit.
+
+// Thread t sums C pairs: for the pairs p in [t C, min((t + 1) C, total)),
+//   s0 += a[2p] b[2p],   s2 += (a[2p+1] - a[2p]) (b[2p+1] - b[2p]),
+// the round polynomial's value at 0 and its leading coefficient, into
+// out[4 t ..] = {s0.re, s0.im, s2.re, s2.im}. The host adds the threads'
+// partial sums, which are exact, so any grouping gives the same residues.
+// prm = {C, total}.
+inline std::string gl2_round_body() {
+  return R"SRC(
+  GH_ENTER
+  u32 t = GH_TID;
+  u32 C = prm[0], total = prm[1];
+  u32 lo = t * C, hi = lo + C;
+  if (hi > total) hi = total;
+  Gl2 s0, s2;
+  s0.re = 0; s0.im = 0; s2.re = 0; s2.im = 0;
+  for (u32 p = lo; p < hi; ++p) {
+    Gl2 a0, a1, b0, b1;
+    a0.re = a[4u * p]; a0.im = a[4u * p + 1u];
+    a1.re = a[4u * p + 2u]; a1.im = a[4u * p + 3u];
+    b0.re = b[4u * p]; b0.im = b[4u * p + 1u];
+    b1.re = b[4u * p + 2u]; b1.im = b[4u * p + 3u];
+    s0 = gl2_add(s0, gl2_mul(a0, b0));
+    s2 = gl2_add(s2, gl2_mul(gl2_sub(a1, a0), gl2_sub(b1, b0)));
+  }
+  out[4u * t] = s0.re; out[4u * t + 1u] = s0.im;
+  out[4u * t + 2u] = s2.re; out[4u * t + 3u] = s2.im;
+)SRC";
+}
+
+// Binds the low variable at r = {re, im}: element i of the output is
+// a[2i] + r (a[2i+1] - a[2i]).
+inline std::string gl2_fold_body() {
+  return R"SRC(
+  GH_ENTER
+  u32 i = GH_TID;
+  Gl2 lo, hi, c;
+  lo.re = a[4u * i]; lo.im = a[4u * i + 1u];
+  hi.re = a[4u * i + 2u]; hi.im = a[4u * i + 3u];
+  c.re = r[0]; c.im = r[1];
+  Gl2 v = gl2_add(lo, gl2_mul(c, gl2_sub(hi, lo)));
+  out[2u * i] = v.re; out[2u * i + 1u] = v.im;
+)SRC";
+}
+
 // ---- the registry ----
 enum Kernel {
   kSha256Leaf, kSha256Node, kSha384Leaf, kSha384Node,
   kGlMul, kBinMul,
   kGlFill, kGlGather, kGlStage, kGlStage4, kGlTwist, kGlScatter,
   kBinSpread, kBinStage,
+  kGl2Round, kGl2Fold,
   kKernelCount
 };
 
@@ -806,6 +871,10 @@ inline std::vector<KernelSpec> kernel_specs() {
                    bin_spread_body()};
   k[kBinStage] = {"gh_bin_stage", {{"a", W}, {"what", W}, {"prm", W}}, W,
                   true, bin_stage_body()};
+  k[kGl2Round] = {"gh_gl2_round", {{"a", Q}, {"b", Q}, {"prm", W}}, Q, true,
+                  gl2_round_body()};
+  k[kGl2Fold] = {"gh_gl2_fold", {{"a", Q}, {"r", Q}}, Q, true,
+                 gl2_fold_body()};
   return k;
 }
 

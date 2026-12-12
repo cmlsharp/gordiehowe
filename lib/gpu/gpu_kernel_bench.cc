@@ -21,7 +21,15 @@
 //       against extend_rows (Goldilocks) or, for binary fields, the cosets
 //       past the first by LCH14::FFT against binary_coset_fft.
 //
-//   gpu_kernel_bench [--reps N] [--max-mib M] [--only hash|mul|extend]
+//   GPU_SUMCHECK log_n= cpu_ms= gpu_ms= hybrid_ms= handover= speedup=
+//       A whole product sumcheck of two tables of 2^log_n Goldilocks^2
+//       elements (gpu_sumcheck.h): Fp64G2 on one core; every round on the
+//       device; and the best hybrid, the device while a table has more
+//       than 2^handover elements and the CPU after (speedup is the CPU's
+//       time over the hybrid's). GPU_SUMCHECK_ROUND lines give one round
+//       with its fold at each size, CPU against device.
+//
+//   gpu_kernel_bench [--reps N] [--max-mib M] [--only hash|mul|extend|sumcheck]
 
 #include <algorithm>
 #include <chrono>
@@ -41,6 +49,7 @@
 #include "gf2k/gf2_256.h"
 #include "gf2k/lch14.h"
 #include "gpu/gpu_backend.h"
+#include "gpu/gpu_sumcheck.h"
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -306,6 +315,126 @@ void run_extend(int reps) {
   run_binary_cosets("GF(2^128)", GF2_128<>(), 4, 256, 13, 3, reps);
   run_binary_cosets("GF(2^256)", GF2_256<>(), 8, 16, 14, 3, reps);
 }
+// The rounds of a product sumcheck on one core, from tables of N elements
+// down to STOP (1 for the whole sumcheck); the challenges are fixed.
+double cpu_sumcheck(const proofs::Fp64G2& f,
+                    std::vector<proofs::Fp64G2::Elt>& a,
+                    std::vector<proofs::Fp64G2::Elt>& b, size_t n, size_t stop,
+                    uint64_t* check) {
+  using Elt = proofs::Fp64G2::Elt;
+  const Elt r{{0x123456789abcdefull}, {0xfedcba987654321ull}};
+  const auto t0 = Clock::now();
+  while (n > stop) {
+    Elt s0 = f.zero(), s2 = f.zero();
+    for (size_t i = 0; i < n / 2; ++i) {
+      f.add(s0, f.mulf(a[2 * i], b[2 * i]));
+      f.add(s2, f.mulf(f.subf(a[2 * i + 1], a[2 * i]),
+                       f.subf(b[2 * i + 1], b[2 * i])));
+    }
+    *check ^= s0.re.n ^ s2.im.n;
+    for (size_t i = 0; i < n / 2; ++i) {
+      a[i] = f.addf(a[2 * i], f.mulf(r, f.subf(a[2 * i + 1], a[2 * i])));
+      b[i] = f.addf(b[2 * i], f.mulf(r, f.subf(b[2 * i + 1], b[2 * i])));
+    }
+    n /= 2;
+  }
+  return ms_since(t0);
+}
+
+void run_sumcheck(int reps) {
+  using namespace proofs;
+  using Elt = Fp64G2::Elt;
+  const Fp64G2 f;
+  const uint64_t r[2] = {0x123456789abcdefull, 0xfedcba987654321ull};
+  for (unsigned log_n : {12u, 14u, 16u, 18u, 20u, 22u}) {
+    const size_t n = size_t{1} << log_n;
+    std::vector<Elt> a0(n), b0(n);
+    uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (size_t i = 0; i < n; ++i) {
+      x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+      a0[i] = Elt{{x % Fp64G::kP}, {(x >> 7) % Fp64G::kP}};
+      x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+      b0[i] = Elt{{x % Fp64G::kP}, {(x >> 9) % Fp64G::kP}};
+    }
+    // The device from 2^log_n down to 2^handover elements, then the CPU.
+    const auto hybrid = [&](unsigned handover, uint64_t* check) {
+      std::vector<Elt> a = a0, b = b0;
+      const auto t0 = Clock::now();
+      size_t size = n;
+      if (handover < log_n) {
+        gpu::Gl2Sumcheck s(reinterpret_cast<const uint64_t*>(a.data()),
+                           reinterpret_cast<const uint64_t*>(b.data()), n);
+        while (s.size() > (size_t{1} << handover)) {
+          uint64_t sums[4];
+          s.round(sums);
+          *check ^= sums[0] ^ sums[3];
+          s.fold(r);
+        }
+        size = s.size();
+        if (size > 1)
+          s.read(reinterpret_cast<uint64_t*>(a.data()),
+                 reinterpret_cast<uint64_t*>(b.data()));
+      }
+      const double device = ms_since(t0);
+      return device + cpu_sumcheck(f, a, b, size, 1, check);
+    };
+    std::vector<double> cpu, dev;
+    std::vector<std::vector<double>> hyb(log_n + 1);
+    uint64_t want = 0;
+    for (int rep = 0; rep <= reps; ++rep) {
+      std::vector<Elt> a = a0, b = b0;
+      uint64_t c = 0;
+      const double t = cpu_sumcheck(f, a, b, n, 1, &c);
+      want = c;
+      uint64_t d = 0;
+      const double g = hybrid(0, &d);
+      if (d != c) {
+        std::fprintf(stderr, "MISMATCH\n");
+        std::exit(1);
+      }
+      if (rep) { cpu.push_back(t); dev.push_back(g); }
+      for (unsigned h = 8; h < log_n; h += 2) {
+        uint64_t e = 0;
+        const double v = hybrid(h, &e);
+        if (e != want) {
+          std::fprintf(stderr, "MISMATCH\n");
+          std::exit(1);
+        }
+        if (rep) hyb[h].push_back(v);
+      }
+    }
+    double best = median(cpu);
+    unsigned best_h = log_n;
+    for (unsigned h = 8; h < log_n; h += 2)
+      if (median(hyb[h]) < best) {
+        best = median(hyb[h]);
+        best_h = h;
+      }
+    std::printf("GPU_SUMCHECK log_n=%u cpu_ms=%.3f gpu_ms=%.3f hybrid_ms=%.3f "
+                "handover=%u speedup=%.2f\n", log_n, median(cpu), median(dev),
+                best, best_h, median(cpu) / best);
+    // One round with its fold at this size.
+    std::vector<double> rc, rg;
+    for (int rep = 0; rep <= reps; ++rep) {
+      std::vector<Elt> a = a0, b = b0;
+      uint64_t c = 0;
+      const double t = cpu_sumcheck(f, a, b, n, n / 2, &c);
+      gpu::Gl2Sumcheck s(reinterpret_cast<const uint64_t*>(a0.data()),
+                         reinterpret_cast<const uint64_t*>(b0.data()), n);
+      uint64_t sums[4];
+      s.round(sums);  // the first completion also uploads the tables
+      const auto t0 = Clock::now();
+      s.fold(r);
+      if (s.size() > 1) s.round(sums);
+      const double g = ms_since(t0);
+      if (rep) { rc.push_back(t); rg.push_back(g); }
+    }
+    std::printf("GPU_SUMCHECK_ROUND log_n=%u cpu_round_ms=%.4f "
+                "gpu_fold_and_next_round_ms=%.4f\n", log_n, median(rc),
+                median(rg));
+    std::fflush(stdout);
+  }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -344,5 +473,6 @@ int main(int argc, char** argv) {
       }
   if (only.empty() || only == "mul") run_mul(reps);
   if (only.empty() || only == "extend") run_extend(reps);
+  if (only.empty() || only == "sumcheck") run_sumcheck(reps);
   return 0;
 }

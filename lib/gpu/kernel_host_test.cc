@@ -9,6 +9,7 @@
 // a build without a device, on any host, tests the kernels' logic, their
 // grid guards and the pipelines around them.
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -43,6 +44,9 @@ class HostExec {
     auto a = std::make_shared<std::vector<uint64_t>>(n, 0);
     fill(a->data());
     return a;
+  }
+  Arr wrap32(const uint32_t* p, size_t n) {
+    return alloc32(n, [&](uint32_t* d) { std::copy_n(p, n, d); });
   }
   Arr run(gpu::kernels::Kernel k, std::vector<Arr> inputs, size_t threads,
           size_t out_values) {
@@ -80,8 +84,45 @@ class HostExec {
   std::map<gpu::pipelines::TableKey, std::vector<Arr>> tables_;
 };
 
+// gpu_sumcheck.h's session over the host executor.
+class HostSumcheck {
+ public:
+  HostSumcheck(HostExec& x, const uint64_t* a, const uint64_t* b, size_t n)
+      : x_(x), n_(n) {
+    const auto copy = [&](const uint64_t* src) {
+      return x_.alloc64(2 * n, [&](uint64_t* d) {
+        std::copy_n(src, 2 * n, d);
+      });
+    };
+    a_ = copy(a);
+    b_ = copy(b);
+  }
+  size_t size() const { return n_; }
+  void round(uint64_t sums[4]) {
+    gpu::pipelines::gl2_round(x_, a_, b_, n_, sums);
+  }
+  void fold(const uint64_t r[2]) {
+    a_ = gpu::pipelines::gl2_fold(x_, a_, r, n_);
+    b_ = gpu::pipelines::gl2_fold(x_, b_, r, n_);
+    n_ /= 2;
+  }
+  void read(uint64_t* a, uint64_t* b) {
+    std::copy_n(x_.data64(a_), 2 * n_, a);
+    std::copy_n(x_.data64(b_), 2 * n_, b);
+  }
+
+ private:
+  HostExec& x_;
+  HostExec::Arr a_, b_;
+  size_t n_;
+};
+
 struct HostApi {
   mutable HostExec x;
+  std::unique_ptr<HostSumcheck> gl2_open(const uint64_t* a, const uint64_t* b,
+                                         size_t n) const {
+    return std::make_unique<HostSumcheck>(x, a, b, n);
+  }
   void commit_columns(gpu::HashAlg alg, const gpu::TableView& t,
                       const uint8_t* prefix, size_t prefix_len,
                       size_t prefix_stride, uint8_t* heap) const {
@@ -144,6 +185,10 @@ TEST(KernelHost, ExtendRowsMatchesSubgroupReedSolomon) {
 }
 TEST(KernelHost, BinaryCosetsMatchLch14) {
   gpu_checks::binary_cosets_match_lch14(HostApi());
+}
+
+TEST(KernelHost, Gl2SumcheckMatchesHost) {
+  gpu_checks::gl2_sumcheck_matches_host(HostApi());
 }
 
 }  // namespace

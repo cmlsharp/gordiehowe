@@ -12,6 +12,7 @@
 // pool.
 
 #include "gpu/gpu_backend.h"
+#include "gpu/gpu_sumcheck.h"
 
 #include <algorithm>
 #include <atomic>
@@ -95,6 +96,26 @@ class MlxExec {
     return alloc<uint64_t>(n, mx::uint64, fill);
   }
 
+  // The caller's words. By default a copy into the device's own memory:
+  // MLX can map page-aligned host memory without one, but on an M2 Pro the
+  // mapping costs about what the copy does, and the kernels then read the
+  // mapped pages more slowly than MLX's own buffers (docs/gpu-prover.md).
+  // GH_GPU_WRAP=1 maps instead, for the measurement.
+  Arr wrap32(const uint32_t* p, size_t n) {
+    static const bool map = [] {
+      const char* e = std::getenv("GH_GPU_WRAP");
+      return e != nullptr && e[0] == '1';
+    }();
+    if (n == 0 || n > static_cast<size_t>(INT32_MAX))
+      throw DeviceError("gpu: an array is empty or exceeds 2^31 values");
+    if (!map)
+      return alloc32(n, [&](uint32_t* d) {
+        std::memcpy(d, p, n * sizeof(uint32_t));
+      });
+    return mx::array(const_cast<void*>(static_cast<const void*>(p)),
+                     mx::Shape{static_cast<int>(n)}, mx::uint32, [](void*) {});
+  }
+
   Arr run(kernels::Kernel k, std::vector<Arr> inputs, size_t threads,
           size_t out_values) {
     if (threads == 0 || threads > static_cast<size_t>(INT32_MAX) ||
@@ -150,10 +171,25 @@ thread_local bool t_cpu_only = false;
 // the counters. A failure turns the device off for the rest of the process,
 // on every thread, before it reaches the caller: the retry that follows
 // runs on the CPU, and no later proof trusts a device that has failed once.
+// A test seam: with GH_GPU_FAIL_AFTER=n in the environment, the n-th device
+// call after the self-test fails as a device would, so that the provers'
+// restart on the CPU can be exercised (check_device_backend.py).
+thread_local bool t_self_test = false;
+void maybe_injected_failure() {
+  static const long fail_after = [] {
+    const char* e = std::getenv("GH_GPU_FAIL_AFTER");
+    return e ? std::strtol(e, nullptr, 10) : 0L;
+  }();
+  static std::atomic<long> calls{0};
+  if (fail_after > 0 && !t_self_test && ++calls == fail_after)
+    throw DeviceError("gpu: injected failure (GH_GPU_FAIL_AFTER)");
+}
+
 template <class Fn>
 void guarded(Fn fn) {
   try {
     std::lock_guard<std::mutex> lock(device_mutex());
+    maybe_injected_failure();
     const auto t0 = Clock::now();
     const pipelines::Work w = fn(exec());
     const double total = ms_since(t0);
@@ -186,6 +222,10 @@ Mode env_mode() {
 // a device whose kernels do not compile or whose output differs is not
 // used.
 bool self_test() {
+  t_self_test = true;
+  struct Reset {
+    ~Reset() { t_self_test = false; }
+  } reset;
   try {
     for (HashAlg alg : {HashAlg::kSha256, HashAlg::kSha384}) {
       const size_t dig = digest_bytes(alg);
@@ -365,6 +405,58 @@ void binary_coset_fft(const BinaryCode& c, const uint32_t* coeffs,
   guarded([&](MlxExec& x) {
     return pipelines::binary_coset_fft(x, c, coeffs, coeff_stride, nrows, out,
                                        out_stride);
+  });
+}
+
+// ---- gpu_sumcheck.h ----
+struct Gl2Sumcheck::State {
+  mx::array a, b;
+};
+
+Gl2Sumcheck::Gl2Sumcheck(const uint64_t* a, const uint64_t* b, size_t n)
+    : n_(n) {
+  if (n < 2 || (n & (n - 1)) != 0)
+    throw DeviceError("gpu: a sumcheck table of a power-of-two size");
+  guarded([&](MlxExec& x) {
+    const auto copy = [&](const uint64_t* src) {
+      return x.alloc64(2 * n, [&](uint64_t* d) {
+        std::memcpy(d, src, 2 * n * sizeof(uint64_t));
+      });
+    };
+    state_.reset(new State{copy(a), copy(b)});
+    pipelines::Work w;
+    w.bytes_in = 32 * n;
+    return w;
+  });
+}
+Gl2Sumcheck::~Gl2Sumcheck() {
+  // MLX releases its arrays under the device's lock.
+  std::lock_guard<std::mutex> lock(device_mutex());
+  state_.reset();
+}
+void Gl2Sumcheck::round(uint64_t sums[4]) {
+  guarded([&](MlxExec& x) {
+    pipelines::Work w;
+    w.device_ms = pipelines::gl2_round(x, state_->a, state_->b, n_, sums);
+    return w;
+  });
+}
+void Gl2Sumcheck::fold(const uint64_t r[2]) {
+  guarded([&](MlxExec& x) {
+    state_->a = pipelines::gl2_fold(x, state_->a, r, n_);
+    state_->b = pipelines::gl2_fold(x, state_->b, r, n_);
+    n_ /= 2;
+    return pipelines::Work{};
+  });
+}
+void Gl2Sumcheck::read(uint64_t* a, uint64_t* b) {
+  guarded([&](MlxExec& x) {
+    std::vector<mx::array> outs{state_->a, state_->b};
+    pipelines::Work w;
+    w.device_ms = x.eval(outs);
+    std::memcpy(a, x.data64(state_->a), 2 * n_ * sizeof(uint64_t));
+    std::memcpy(b, x.data64(state_->b), 2 * n_ * sizeof(uint64_t));
+    return w;
   });
 }
 

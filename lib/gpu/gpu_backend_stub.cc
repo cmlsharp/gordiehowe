@@ -5,6 +5,7 @@
 // no device, so the mode is always off and no caller reaches an entry point.
 
 #include "gpu/gpu_backend.h"
+#include "gpu/gpu_sumcheck.h"
 
 namespace proofs::gpu {
 namespace {
@@ -52,4 +53,12 @@ void binary_mul(size_t, const uint32_t*, const uint32_t*, size_t, uint32_t*,
                 size_t) {
   refuse();
 }
+struct Gl2Sumcheck::State {};
+Gl2Sumcheck::Gl2Sumcheck(const uint64_t*, const uint64_t*, size_t n) : n_(n) {
+  refuse();
+}
+Gl2Sumcheck::~Gl2Sumcheck() {}
+void Gl2Sumcheck::round(uint64_t*) { refuse(); }
+void Gl2Sumcheck::fold(const uint64_t*) { refuse(); }
+void Gl2Sumcheck::read(uint64_t*, uint64_t*) { refuse(); }
 }  // namespace proofs::gpu

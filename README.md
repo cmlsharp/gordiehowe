@@ -277,6 +277,16 @@ build directory.
 The shell's OpenSSL is built with its ARMv8 assembly (SHA-2, AES, PMULL);
 `openssl_asm_test` checks it on the target.
 
+### GPU backend (experimental)
+
+`-DGORDIEHOWE_MLX=ON` builds a device backend that runs column hashing,
+Merkle levels and Goldilocks Reed–Solomon row extension on a GPU through
+[MLX](https://github.com/ml-explore/mlx) custom kernels: Metal on Apple
+silicon, and CUDA (written, tested on the host, not yet run on a CUDA
+device). It is off unless `GH_GPU=on` is set at run time, and its proofs are
+the CPU prover's bytes. `docs/gpu-prover.md` has the build steps, the
+measurements and what the device does and does not speed up.
+
 ## Running an example
 
 ```sh

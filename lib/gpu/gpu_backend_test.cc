@@ -9,6 +9,7 @@
 #include "gpu/gpu_backend.h"
 
 #include "gpu/gpu_backend_checks.h"
+#include "gpu/gpu_sumcheck.h"
 #include "gtest/gtest.h"
 
 namespace proofs {
@@ -48,6 +49,11 @@ struct DeviceApi {
                         size_t out_stride) const {
     gpu::binary_coset_fft(c, coeffs, coeff_stride, nrows, out, out_stride);
   }
+  std::unique_ptr<gpu::Gl2Sumcheck> gl2_open(const uint64_t* a,
+                                             const uint64_t* b,
+                                             size_t n) const {
+    return std::make_unique<gpu::Gl2Sumcheck>(a, b, n);
+  }
 };
 
 class GpuBackend : public testing::Test {
@@ -84,6 +90,10 @@ TEST_F(GpuBackend, ExtendRowsMatchesSubgroupReedSolomon) {
 }
 TEST_F(GpuBackend, BinaryCosetsMatchLch14) {
   gpu_checks::binary_cosets_match_lch14(api);
+}
+
+TEST_F(GpuBackend, Gl2SumcheckMatchesHost) {
+  gpu_checks::gl2_sumcheck_matches_host(api);
 }
 
 TEST_F(GpuBackend, FieldMemoryIsEncoding) {

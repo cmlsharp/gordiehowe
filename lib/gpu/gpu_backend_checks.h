@@ -316,14 +316,11 @@ void check_extend(const Api& api, const Field& F, const Factory& factory, size_t
   ASSERT_EQ(code->comps, comps);
   api.extend_rows(*code, reinterpret_cast<uint64_t*>(got.data()), nrows,
                    stride);
-  // The codeword's positions [0, m). (With n one less than a power of two
-  // and m = n, the CPU encoder also writes position n, past the codeword;
-  // the device does not.)
+  // Every position: the codeword's, and the padding after it untouched.
   for (size_t i = 0; i < want.size(); ++i)
-    if (i % stride < m)
-      ASSERT_TRUE(got[i] == want[i])
-          << "comps=" << comps << " n=" << n << " m=" << m << " row "
-          << i / stride << " position " << i % stride;
+    ASSERT_TRUE(got[i] == want[i])
+        << "comps=" << comps << " n=" << n << " m=" << m << " row "
+        << i / stride << " position " << i % stride;
   (void)F;
 }
 
@@ -343,7 +340,10 @@ void extend_rows_matches_subgroup_reed_solomon(const Api& api) {
       if (n == 0) continue;
       for (size_t m : {n, N, N + 1, 2 * N, 2 * N + 1, 3 * N + N / 2 - 1,
                        4 * N - 1, 4 * N, 5 * N + 3}) {
-        if (m < n) continue;
+        // A codeword shorter than the transform (m = N - 1) is not a code
+        // the provers use, and the CPU encoders write position N - 1 of
+        // their scratch regardless.
+        if (m < N) continue;
         const size_t nrows = 1 + seed % 4;
         check_extend(api, base, f1, 1, n, m, nrows, seed++);
         check_extend(api, ext2, f2, 2, n, m, nrows, seed++);
@@ -439,6 +439,59 @@ void binary_cosets_match_lch14(const Api& api) {
         check_binary_cosets(api, f256, outer, 8, l, first, nc, 2, seed++);
       }
   check_binary_cosets(api, f256, outer, 8, 10, 1, 3, 16, seed++);
+}
+
+// A whole product sumcheck over Goldilocks^2 against Fp64G2: every round's
+// sums, and the tables after every fold. api.gl2_open(a, b, n) returns a
+// session with round, fold, read and size (gpu_sumcheck.h).
+template <class Api>
+void gl2_sumcheck_matches_host(const Api& api) {
+  const Fp64G2 f;
+  std::mt19937_64 rng(23);
+  const auto random = [&] {
+    return Fp64G2::Elt{{rng() % Fp64G::kP}, {rng() % Fp64G::kP}};
+  };
+  for (size_t log_n : {size_t{1}, size_t{2}, size_t{6}, size_t{7}, size_t{13}}) {
+    size_t n = size_t{1} << log_n;
+    std::vector<Fp64G2::Elt> a(n), b(n);
+    for (auto& e : a) e = random();
+    for (auto& e : b) e = random();
+    // The largest residues in the first pairs: every carry path.
+    a[0] = b[0] = Fp64G2::Elt{{Fp64G::kP - 1}, {Fp64G::kP - 1}};
+    static_assert(sizeof(Fp64G2::Elt) == 16);
+    auto session = api.gl2_open(reinterpret_cast<const uint64_t*>(a.data()),
+                                reinterpret_cast<const uint64_t*>(b.data()), n);
+    while (n > 1) {
+      Fp64G2::Elt s0 = f.zero(), s2 = f.zero();
+      for (size_t i = 0; i < n / 2; ++i) {
+        f.add(s0, f.mulf(a[2 * i], b[2 * i]));
+        f.add(s2, f.mulf(f.subf(a[2 * i + 1], a[2 * i]),
+                         f.subf(b[2 * i + 1], b[2 * i])));
+      }
+      uint64_t sums[4];
+      session->round(sums);
+      ASSERT_EQ(sums[0], s0.re.n) << "n=" << n;
+      ASSERT_EQ(sums[1], s0.im.n) << "n=" << n;
+      ASSERT_EQ(sums[2], s2.re.n) << "n=" << n;
+      ASSERT_EQ(sums[3], s2.im.n) << "n=" << n;
+      const Fp64G2::Elt r = random();
+      for (size_t i = 0; i < n / 2; ++i) {
+        a[i] = f.addf(a[2 * i], f.mulf(r, f.subf(a[2 * i + 1], a[2 * i])));
+        b[i] = f.addf(b[2 * i], f.mulf(r, f.subf(b[2 * i + 1], b[2 * i])));
+      }
+      n /= 2;
+      const uint64_t challenge[2] = {r.re.n, r.im.n};
+      session->fold(challenge);
+      ASSERT_EQ(session->size(), n);
+      std::vector<Fp64G2::Elt> da(n), db(n);
+      session->read(reinterpret_cast<uint64_t*>(da.data()),
+                    reinterpret_cast<uint64_t*>(db.data()));
+      for (size_t i = 0; i < n; ++i) {
+        ASSERT_TRUE(da[i] == a[i]) << "a after the fold to " << n;
+        ASSERT_TRUE(db[i] == b[i]) << "b after the fold to " << n;
+      }
+    }
+  }
 }
 
 }  // namespace proofs::gpu_checks

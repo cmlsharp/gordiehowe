@@ -11,6 +11,9 @@
 // An executor provides:
 //   X::Arr                               a handle to an array of u32 or u64
 //   Arr alloc32(n, fill), alloc64(n, fill)   a new array, FILL(T*) writes it
+//   Arr wrap32(p, n)                     the caller's N words at P, without
+//                                        a copy where the device can map
+//                                        them; P outlives the array's use
 //   Arr run(kernel, inputs, threads, out_values)
 //                                        the kernel over a flat grid of
 //                                        THREADS, its output OUT_VALUES long
@@ -163,11 +166,13 @@ Work commit_columns(X& x, HashAlg alg, const TableView& t,
   if (words > UINT32_MAX) throw DeviceError("gpu: a table exceeds 2^32 words");
   // The device's copy keeps the caller's orientation: the rows of a
   // row-major region are gathered into consecutive rows.
+  // A contiguous column-major table (the outer provers') is read where it
+  // lies: every kernel that reads it completes before this returns.
   const bool column_major = t.row_stride == L;
-  Arr tab = x.alloc32(words, [&](uint32_t* dst) {
-    if (column_major && t.col_stride == t.nrow * L) {
-      std::memcpy(dst, t.words, words * sizeof(uint32_t));
-    } else if (column_major) {
+  const bool contiguous = column_major && t.col_stride == t.nrow * L;
+  Arr tab = contiguous ? x.wrap32(t.words, words)
+                       : x.alloc32(words, [&](uint32_t* dst) {
+    if (column_major) {
       for (size_t j = 0; j < n; ++j)
         std::memcpy(dst + j * t.nrow * L, t.words + j * t.col_stride,
                     t.nrow * L * sizeof(uint32_t));
@@ -456,6 +461,43 @@ Work goldilocks_mul(X& x, const uint64_t* a, const uint64_t* b, size_t n,
   std::memcpy(out, x.data64(r), n * sizeof(uint64_t));
   w.bytes_in = 16 * n;
   return w;
+}
+
+// ---- sumcheck rounds over Goldilocks^2 (gpu_sumcheck.h) ----
+inline uint64_t gl_add(uint64_t a, uint64_t b) {
+  const uint64_t s = a + b;
+  return (s < a || s >= kGlP) ? s - kGlP : s;
+}
+
+// The pairs one device thread sums in a round.
+inline constexpr size_t kRoundChunk = 64;
+
+// The round sums {s0.re, s0.im, s2.re, s2.im} of tables A and B of N
+// elements each (N even).
+template <class X>
+double gl2_round(X& x, const typename X::Arr& a, const typename X::Arr& b,
+                 size_t n, uint64_t sums[4]) {
+  const size_t pairs = n / 2;
+  const size_t threads = (pairs + kRoundChunk - 1) / kRoundChunk;
+  auto part = x.run(kernels::kGl2Round,
+                    {a, b, params(x, {kRoundChunk, pairs})}, threads,
+                    4 * threads);
+  std::vector<typename X::Arr> outs{part};
+  const double ms = x.eval(outs);
+  const uint64_t* p = x.data64(part);
+  for (int j = 0; j < 4; ++j) sums[j] = 0;
+  for (size_t t = 0; t < threads; ++t)
+    for (int j = 0; j < 4; ++j) sums[j] = gl_add(sums[j], p[4 * t + j]);
+  return ms;
+}
+
+// A table of N elements bound at r, N / 2 elements; lazily, completed by
+// the next round's evaluation.
+template <class X>
+typename X::Arr gl2_fold(X& x, const typename X::Arr& a, const uint64_t r[2],
+                         size_t n) {
+  auto challenge = x.alloc64(2, [&](uint64_t* d) { d[0] = r[0]; d[1] = r[1]; });
+  return x.run(kernels::kGl2Fold, {a, challenge}, n / 2, n);
 }
 
 inline uint32_t binary_low_polynomial(size_t limbs) {

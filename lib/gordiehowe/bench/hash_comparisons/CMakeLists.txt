@@ -65,6 +65,26 @@ add_test(NAME GordieHoweIssuedBlock.ArchivedWallet
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/aggregation/check_issued_file_input.py
                  $<TARGET_FILE:aggregation_issued_bench>
                  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/fixtures/signed-v2-seed41)
+# The device backend's provers against the CPU's (docs/gpu-prover.md): with
+# every device path forced on, the signed payment's fixed-seed proof and the
+# archived wallets' aggregate are the CPU's bytes, also after an injected
+# device failure. In a build without a device backend the script compares
+# the CPU prover with itself.
+add_test(NAME GordieHoweDevice.SameBytesAsCpu
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/aggregation/check_device_backend.py
+                 $<TARGET_FILE:aggregation_signed_bench>
+                 $<TARGET_FILE:aggregation_issued_bench>
+                 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/fixtures/signed-v2-seed41)
+if(GORDIEHOWE_MLX)
+  # The archived-wallet test's producer on the device, its verifier and
+  # every tamper case as on the CPU.
+  add_test(NAME GordieHoweDevice.ArchivedWallet
+           COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/aggregation/check_issued_file_input.py
+                   $<TARGET_FILE:aggregation_issued_bench>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/fixtures/signed-v2-seed41)
+  set_tests_properties(GordieHoweDevice.ArchivedWallet PROPERTIES
+                       ENVIRONMENT "GH_GPU=force")
+endif()
 add_test(NAME GordieHoweIssuedBlock.PublicPadding
          COMMAND aggregation_issued_bench padding --profile v2 --lanes 1 --seed 41 --reps 1)
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
