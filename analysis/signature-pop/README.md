@@ -6,7 +6,7 @@ This directory holds the tooling and measurements for [the plan](../../docs/sign
 
 ```sh
 analysis/signature-pop/fetch.sh /path/to/refs            # download, check SHA-256, extract
-analysis/signature-pop/make_fixtures.sh /path/to/refs /path/to/fixtures uov mayo snova qruov
+analysis/signature-pop/make_fixtures.sh /path/to/refs /path/to/fixtures uov mayo snova qruov faest mqom sdith sqisign
 ```
 
 `gen_fixture.c` links against an unmodified reference implementation through the NIST API. It writes a fixture only after the reference verifier has opened the signed message and rejected a changed signature and a changed message. The fixtures under `fixtures/` are the ones CTest uses. Keys come from each package's own `randombytes`, so regenerated fixtures differ.
@@ -24,6 +24,8 @@ ctest --test-dir build -R SigPop --output-on-failure
 ```
 
 `sigpop_bench` is the master benchmark: without `--schemes` it runs every implemented scheme's level-1 sets at one relation (or both) and one parameter set, and ends with a table. Each configuration prints one `GH_SIGPOP` record. `prove_ms` covers preparing the statement, witness generation, commitment and proving. `verify_ms` covers preparing the statement and verification. `key_ms` is the first preparation of the key, which runs the key's public computations. `--check` runs the negative cases.
+
+The FAEST, MQOM, SDitH and SQIsign systems need 13 to 113 GB and minutes to compile. `sigpop_bench list` shows each set's need, and `bench` skips a set that needs more than half of the machine's memory, with a note, unless `--any-memory` is given. Their fixtures other than MQOM's and SQIsign's are not checked in. `make_fixtures.sh` builds them.
 
 ## UOV
 
@@ -155,6 +157,66 @@ Knowledge of the plaintext of a ciphertext (`lib/gordiehowe/examples/hqc/hqc.h`)
 | `hqc-5` | `v2q` | hidden | 207,874 (206,722–208,690) | 262.4 | 94.5 |
 
 The binary domain's per-round target is `2^-111` (HQC-1), `2^-110` (HQC-3) and `2^-109.5` (HQC-5) at `v2` and 128 bits higher at `v2q`; `docs/signature-pop.md` explains why. On an Apple M2 Pro the `hqc-1` `v2` proof takes 26 ms to produce and 9 ms to verify. Before the sampler's pairwise equality flags were replaced by one product per position it took 52 ms and 14 ms, with a 101 KB proof.
+
+## FAEST
+
+FAEST v3, both 128f sets (`lib/gordiehowe/examples/faest/`). `yaesu`, a second AMD EPYC 9754, one pinned thread, 12 December 2026, medians of 5 proofs at `v2` (with the negative cases) and of 3 at `v2q`. The two sets ran at the same time on different cores, next to other jobs, so read times as good to about 20%. Peak memory is per process, which ran both relations.
+
+| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Compile (s) | Peak memory |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `faest-em-128f` | `v2` | public | 371,912 (371,304–372,040) | 15.3 | 5.27 | 254 | 53.8 GB |
+| `faest-em-128f` | `v2` | hidden | 371,752 (371,368–372,040) | 14.7 | 5.17 | 201 | |
+| `faest-em-128f` | `v2q` | public | 747,802 (747,802–748,234) | 31.1 | 13.8 | 303 | 69.8 GB |
+| `faest-em-128f` | `v2q` | hidden | 748,282 (747,994–748,474) | 27.1 | 9.13 | 252 | |
+| `faest-128f` | `v2` | public | 467,784 (467,624–467,944) | 22.9 | 6.17 | 411 | 87.8 GB |
+| `faest-128f` | `v2` | hidden | 467,752 (467,528–467,976) | 22.5 | 7.49 | 338 | |
+| `faest-128f` | `v2q` | public | 951,312 (950,880–952,464) | 47.8 | 15.7 | 549 | 113.1 GB |
+| `faest-128f` | `v2q` | hidden | 952,032 (951,072–952,320) | 43.5 | 15.2 | 395 | |
+
+The public and hidden verify times differ by more than the relations do (13.8 s against 9.1 s for `faest-em-128f` at `v2q`): that is the other load, not the message mode. FAEST-EM-128f has 3.87 million S-boxes and 86 million circuit terms. Its `v2` proving time splits into 6.5 s for the GKR circuit, 2.5 s for packing, 2.4 s for the two AES batches, 1.3 s for commitment and 0.5 s for Keccak. With eight threads the `v2` public proofs take 6.1 s (FAEST-EM-128f) and 8.7 s (FAEST-128f).
+
+## MQOM
+
+`MQOM3-L1-gf16-fast-ct` (`lib/gordiehowe/examples/mqom/`). `icom`, one pinned thread, 12 December 2026, medians of 9 proofs with the negative cases. The machine was idle during the `v2` run (load average 2 to 3) and carried other users' load during the `v2q` run (25 to 75).
+
+| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Compile (s) | Peak memory |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `mqom-L1-gf16-fast-ct` | `v2` | public | 546,952 (546,632–547,464) | 16.1 | 5.42 | 139 | 30.7 GB |
+| `mqom-L1-gf16-fast-ct` | `v2` | hidden | 547,112 (546,792–547,528) | 15.5 | 4.67 | 92 | |
+| `mqom-L1-gf16-fast-ct` | `v2q` | public | 1,118,400 (1,117,920–1,119,072) | 27.1 | 9.36 | 159 | 45.0 GB |
+| `mqom-L1-gf16-fast-ct` | `v2q` | hidden | 1,118,544 (1,117,920–1,119,168) | 26.8 | 10.3 | 127 | |
+
+The first relation measured in a process is slower to compile and, at `v2`, to verify; a hidden-message run that goes first shows the same 5.3 s. The system has 4.18 million S-boxes and 912 SHAKE128 permutations. The `-partialR` entries of `sigpop_bench` prove only the first `R` of 17 repetitions without the final hash. They measure the compiler's scaling (0.90 s, 1.95 GB per repetition) and are not proofs of possession.
+
+## SDitH
+
+SD-in-the-Head 3, the two level-1 fast sets (`lib/gordiehowe/examples/sdith/`). `yaesu`, one pinned thread, 12 December 2026, medians of 9 proofs with the negative cases, next to the FAEST runs above.
+
+| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Build + compile (s) | Peak memory |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `sdith-cat1-fast-cipherpow` | `v2` | public | 359,864 (359,480–359,992) | 6.85 | 2.93 | 91 + 109 | 13.3 GB |
+| `sdith-cat1-fast-cipherpow` | `v2` | hidden | 360,056 (359,640–360,280) | 7.03 | 3.09 | 92 + 110 | |
+| `sdith-cat1-fast-cipherpow` | `v2q` | public | 722,698 (721,738–723,322) | 11.1 | 6.37 | 92 + 120 | 18.2 GB |
+| `sdith-cat1-fast-cipherpow` | `v2q` | hidden | 723,034 (721,738–723,466) | 11.3 | 6.58 | 91 + 111 | |
+| `sdith-cat1-fast` | `v2` | public | 370,200 (369,240–370,488) | 6.95 | 3.04 | 97 + 103 | |
+| `sdith-cat1-fast` | `v2` | hidden | 370,072 (369,848–370,520) | 7.15 | 3.14 | 97 + 102 | |
+| `sdith-cat1-fast` | `v2q` | public | 744,346 (743,578–745,354) | 12.1 | 7.06 | 97 + 113 | |
+| `sdith-cat1-fast` | `v2q` | hidden | 744,682 (744,154–745,018) | 11.8 | 6.89 | 98 + 113 | |
+
+Peak memory is for the process that ran both sets. `sdith-cat1-fast` has 4.98 million S-boxes, about the count of FAEST and MQOM, and proves in half their time: its AES is bit-sliced in the bit batch (203 million batch instances) and its GKR circuit has only 0.5 million terms. Of the 7 s, the bit batch takes about 3.6 s, commitment 1.4 s and the circuit 1.3 s.
+
+## SQIsign
+
+The round-3 level-1 set (`lib/gordiehowe/examples/sqisign/`). `icom`, one pinned thread, 12 December 2026, medians of 9 proofs with the negative cases. Other users' jobs ran throughout (load average 44 at the start, 183 during the `v2` hidden run, 5 at the end), so these times overstate an idle machine's. The run of all schemes below was taken idle.
+
+| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Compile (s) | Peak memory |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `sqisign-1` | `v2` | public | 4,217,416 (4,217,160–4,217,800) | 7.79 | 1.49 | 90 | 15.9 GB |
+| `sqisign-1` | `v2` | hidden | 4,218,598 (4,217,798–4,219,078) | 9.95 | 2.08 | 73 | |
+| `sqisign-1` | `v2q` | public | 4,730,244 (4,729,140–4,731,588) | 19.4 | 4.75 | 107 | 19.6 GB |
+| `sqisign-1` | `v2q` | hidden | 4,732,960 (4,732,096–4,734,256) | 18.3 | 4.85 | 82 | |
+
+The proof is 4.2 MB because the group identities' quotients and carries are late committed values that travel masked in the proof. `sqisign_bench mul` measures the emulated multiplication alone: 43 microseconds to prove and about 9 to verify per multiplication at `v2` in groups of 256, 110 and 31 at `v2q`.
 
 ## One run of everything
 

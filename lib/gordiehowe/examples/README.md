@@ -59,7 +59,12 @@ Read `sigpop/common.h`, then a scheme's relation header: `uov/uov.h`,
 `mayo/mayo.h` (with `mayo_host.h`, its verifier on the host, and
 `sigpop/aes.h`, AES-128 under a private key), `snova/snova.h`,
 `qruov/qruov.h` (two domains: the hash in the binary one, the equations
-modulo 127 in a Goldilocks extension). `hqc/hqc.h` is not a signature: it
+modulo 127 in a Goldilocks extension). Four replay a verifier that itself
+checks a proof, with every tree node committed and mark bits for the hidden
+paths: `faest/faest.h`, `mqom/mqom.h` and `sdith/sdith.h` (each with its own
+AES gadget for millions of private keys: `faest/aes_keys.h`,
+`mqom/aes_cells.h` and the bit-sliced `sdith/aes_lanes.h`, the fastest), and
+`sqisign/sqisign.h` (isogenies over an emulated 326-bit field, `sqisign/emulated.h`). `hqc/hqc.h` is not a signature: it
 proves knowledge of the plaintext of an HQC-KEM ciphertext by
 re-encryption, with polynomial identities at verifier challenges. Each
 scheme registers its parameter sets in `<scheme>/<scheme>_schemes.cc`, and
