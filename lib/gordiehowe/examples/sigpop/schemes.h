@@ -26,6 +26,10 @@ struct Scheme {
   unsigned level = 1;
   // Whether sigpop_bench runs the set when no scheme is named.
   bool in_table = true;
+  // The run's peak resident memory in GB at the larger parameter sets, for
+  // a set that needs tens of them (0 otherwise). sigpop_bench does not run
+  // a set that needs more than half of the machine's memory.
+  unsigned memory_gb = 0;
   // Checks the fixture with the host verifier, then measures the proof of
   // possession at the parameter set PROFILE (param_sets.h's kId).
   std::function<Result(const std::string &profile, Message mode,
@@ -39,12 +43,13 @@ std::vector<Scheme> mayo_schemes();
 std::vector<Scheme> snova_schemes();
 std::vector<Scheme> qruov_schemes();
 std::vector<Scheme> hqc_schemes();
+std::vector<Scheme> mqom_schemes();
 
 inline std::vector<Scheme> all_schemes() {
   std::vector<Scheme> out;
   for (const auto &family :
        {uov_schemes(), mayo_schemes(), snova_schemes(), qruov_schemes(),
-        hqc_schemes()})
+        mqom_schemes(), hqc_schemes()})
     out.insert(out.end(), family.begin(), family.end());
   return out;
 }

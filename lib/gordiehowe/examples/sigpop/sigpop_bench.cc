@@ -7,14 +7,19 @@
 //
 //   sigpop_bench bench --fixtures DIR [--schemes LIST] [--relation R]
 //                      [--profile ID] [--reps N] [--check] [--report]
+//                      [--any-memory]
 //   sigpop_bench list
 //
 // --schemes names parameter sets (uov-Ip-pkc) or families (uov), comma
 // separated; without it the bench runs each family's level-1 sets. A named
 // set whose fixture is missing is an error; an unnamed one is skipped with
-// a note. --relation is public, hidden or both. Each configuration prints
+// a note. A set that needs more than half of the machine's memory
+// (Scheme::memory_gb) is skipped with a note, named or not, unless
+// --any-memory is given. --relation is public, hidden or both. Each configuration prints
 // one GH_SIGPOP record, and the run ends with a table of them. GH_THREADS
 // (single or multi) is the threading knob, as in the other benches.
+
+#include <unistd.h>
 
 #include <cstdio>
 #include <fstream>
@@ -31,11 +36,24 @@ namespace {
 
 bool exists(const std::string &path) { return std::ifstream(path).good(); }
 
+// The machine's physical memory in GB (0 when it cannot be read).
+unsigned machine_memory_gb() {
+  const long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGE_SIZE);
+  if (pages <= 0 || size <= 0) return 0;
+  return unsigned((static_cast<unsigned long long>(pages) *
+                   static_cast<unsigned long long>(size)) >>
+                  30);
+}
+
 int list(const bench::Flags &) {
   for (const Scheme &s : all_schemes())
-    std::printf("%-16s family=%s level=%u fixture=%s%s\n", s.name.c_str(),
+    std::printf("%-22s family=%s level=%u fixture=%s%s%s\n", s.name.c_str(),
                 s.family.c_str(), s.level, s.fixture.c_str(),
-                s.in_table ? "" : " (on request)");
+                s.in_table ? "" : " (on request)",
+                s.memory_gb == 0
+                    ? ""
+                    : (" (about " + std::to_string(s.memory_gb) + " GB)")
+                          .c_str());
   return 0;
 }
 
@@ -53,6 +71,8 @@ int run(const bench::Flags &f) {
   o.report = f.on("report");
   o.multithreaded = default_multithreaded();
 
+  const bool any_memory = f.on("any-memory");
+  const unsigned memory = machine_memory_gb();
   const std::vector<Scheme> all = all_schemes();
   for (const std::string &n : named) {
     bool found = false;
@@ -65,6 +85,12 @@ int run(const bench::Flags &f) {
     for (const std::string &n : named)
       chosen = chosen || s.name == n || (s.family == n && s.in_table);
     if (!chosen) continue;
+    if (!any_memory && s.memory_gb != 0 && 2 * s.memory_gb > memory) {
+      std::printf("GH_SIGPOP_SKIP scheme=%s (needs about %u GB; the machine "
+                  "has %u; --any-memory runs it)\n",
+                  s.name.c_str(), s.memory_gb, memory);
+      continue;
+    }
     const std::string path = dir + "/" + s.fixture;
     if (!exists(path)) {
       if (!named.empty())
@@ -81,11 +107,11 @@ int run(const bench::Flags &f) {
     }
   }
   if (results.empty()) throw std::runtime_error("nothing ran");
-  std::printf("\n%-16s %-8s %-4s %6s %6s %9s %10s %10s %9s\n", "scheme",
+  std::printf("\n%-22s %-8s %-4s %6s %6s %9s %10s %10s %9s\n", "scheme",
               "relation", "set", "pk", "sig", "proof (B)", "prove (ms)",
               "verify (ms)", "key (ms)");
   for (const Result &r : results)
-    std::printf("%-16s %-8s %-4s %6zu %6zu %9zu %10.2f %10.2f %9.2f\n",
+    std::printf("%-22s %-8s %-4s %6zu %6zu %9zu %10.2f %10.2f %9.2f\n",
                 r.scheme.c_str(), r.relation.c_str(), r.profile.c_str(),
                 r.pk_bytes, r.sig_bytes, r.proof_bytes, r.prove_ms,
                 r.verify_ms, r.key_ms);
@@ -111,7 +137,9 @@ int main(int argc, char **argv) {
               .flag("relation", "both", "public, hidden or both")
               .flag("reps", "5", "the proofs to time, after one warm-up")
               .toggle("check", "run the negative cases")
-              .toggle("report", "print each compile report");
+              .toggle("report", "print each compile report")
+              .toggle("any-memory", "run sets that need more than half of "
+                                    "the machine's memory");
         },
         sp::run},
        {"list", "the schemes and their fixtures", [](bench::Flags &) {},

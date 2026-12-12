@@ -129,6 +129,34 @@ build_hqc() {
   done
 }
 
+# MQOM v3. The package's Makefile selects its field, cipher and Keccak
+# back ends for the host, so the recipe copies a set's directory to the
+# work tree (the reference sources stay untouched), builds the copy with
+# that Makefile, the harness and the package's NIST DRBG as extra sources,
+# and links the objects the Makefile lists. The DRBG is not seeded, so the
+# key pair, the salt and the tree seed are the same on every run; the
+# second fixture signs a 200-byte message (two SHAKE128 blocks) under the
+# same key.
+build_mqom() {
+  local src="$refs/src/mqom/submission_package_v3/Reference_Implementation" v dir
+  mkdir -p "$work/mqom"
+  for v in cat1_gf16_fast_ct; do
+    dir="$work/mqom/$v"
+    rm -rf "$dir"
+    cp -R "$src/mqom3_$v" "$dir"
+    cp "$here/gen_fixture.c" "$dir/gen_fixture.c"
+    make -C "$dir" CC="$cc" EXTRA_SRC="gen_fixture.c generator/rng.c" \
+      EXTRA_CFLAGS="-w -I$ssl/include" all >"$dir/make.log" 2>&1
+    (cd "$dir" && "$cc" \
+      $(make --no-print-directory CC="$cc" \
+          EXTRA_SRC="gen_fixture.c generator/rng.c" \
+          EXTRA_CFLAGS="-w -I$ssl/include" print_objects | head -1) \
+      sha3/libhash.a -L"$ssl/lib" -lcrypto -o gen_fixture)
+    "$dir/gen_fixture" "$out/mqom_$v.bin" "$msg_bytes"
+    "$dir/gen_fixture" "$out/mqom_${v}_long.bin" 200 91
+  done
+}
+
 for s in $schemes; do
   case "$s" in
     uov) build_uov ;;
@@ -136,6 +164,7 @@ for s in $schemes; do
     snova) build_snova ;;
     qruov) build_qruov ;;
     hqc) build_hqc ;;
+    mqom) build_mqom ;;
     *) echo "make_fixtures.sh: no recipe for $s" >&2; exit 2 ;;
   esac
 done
