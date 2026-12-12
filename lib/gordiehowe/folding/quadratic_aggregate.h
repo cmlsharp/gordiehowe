@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <tuple>
@@ -14,6 +15,41 @@
 #include "gordiehowe/folding/aggregation_gkr.h"
 
 namespace proofs::gordiehowe::folding {
+
+// A hash's input, batched: write_pin_input feeds its sink millions of
+// eight-byte integers, and one hash call per integer costs several times
+// the hashing of its bytes. The hash receives the same byte stream.
+template <class Hash>
+class BufferedHashInput {
+ public:
+  explicit BufferedHashInput(Hash& hash) : hash_(hash) {}
+  ~BufferedHashInput() { flush(); }
+  BufferedHashInput(const BufferedHashInput&) = delete;
+  BufferedHashInput& operator=(const BufferedHashInput&) = delete;
+  void Update(const uint8_t* bytes, size_t n) {
+    if (n > sizeof(buffer_) - used_) flush();
+    if (n >= sizeof(buffer_)) {
+      hash_.Update(bytes, n);
+      return;
+    }
+    std::memcpy(buffer_ + used_, bytes, n);
+    used_ += n;
+  }
+  void Update8(uint64_t x) {
+    uint8_t bytes[8];
+    for (size_t i = 0; i < 8; ++i, x >>= 8) bytes[i] = x & 0xff;
+    Update(bytes, 8);
+  }
+
+ private:
+  void flush() {
+    if (used_) hash_.Update(buffer_, used_);
+    used_ = 0;
+  }
+  Hash& hash_;
+  uint8_t buffer_[1 << 16];
+  size_t used_ = 0;
+};
 
 struct AggregateProgram {
   size_t stream_budget;
@@ -123,14 +159,21 @@ struct AggregateProgram {
   }
 
   AggregateDigest pin() const {
+    profiling::Scope scope("outer.pin");
     SHA256 hash;
-    write_pin_input(hash);
+    {
+      BufferedHashInput<SHA256> input(hash);
+      write_pin_input(input);
+    }
     AggregateDigest out;
     hash.DigestData(out.data);
     return out;
   }
 
-  bool valid(const AggregationBlock& public_block) const {
+  // CHECK_PIN false is for a caller that has just set the block's pin from
+  // this program (the issued-wallet circuits' make): recomputing it, a hash
+  // of the whole program, would compare the pin with itself.
+  bool valid(const AggregationBlock& public_block, bool check_pin = true) const {
     if (stream_budget < 32 || public_block.capacity % 32 ||
         public_block.capacity > std::numeric_limits<uint32_t>::max() / 8 ||
         public_block.statements.empty() ||
@@ -139,7 +182,7 @@ struct AggregateProgram {
     const size_t words = public_block.capacity / 32;
     return odd.valid(words, lanes, Fp64G4{}, radius_queries) &&
            binary.valid(words, lanes, GF2_256<>{}, radius_queries) &&
-           public_block.outer_pin == pin();
+           (!check_pin || public_block.outer_pin == pin());
   }
 };
 
@@ -320,9 +363,33 @@ bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>
                                std::move(message), std::move(commitment), radius_queries);
 }
 
+// The prover's two initial commitments. They depend on the witness and the
+// grids alone, not on the transcript, so a prover may compute them before
+// the block's label is known (while its pin is being hashed).
+struct AggregateInitial {
+  std::unique_ptr<SwitchCommitment<Fp64G4>> odd;
+  std::unique_ptr<SwitchCommitment<GF2_256<>>> binary;
+};
+
+inline std::optional<AggregateInitial> aggregate_commit_initial(const AggregateProgram& p,
+                                                                const AggregateAssignment& w) {
+  if (!valid_schedule<Fp64G4>(p.odd.schedule) || !valid_schedule<GF2_256<>>(p.binary.schedule) ||
+      w.odd.size() != p.odd.cells() || w.binary.size() != p.binary.cells())
+    return std::nullopt;
+  const Fp64G4 a;
+  const GF2_256<> h;
+  const SwitchDomain<Fp64G4> ad(a, p.odd.schedule.front());
+  const SwitchDomain<GF2_256<>> hd(h, p.binary.schedule.front());
+  AggregateInitial out;
+  out.odd = std::make_unique<SwitchCommitment<Fp64G4>>(a, p.odd.schedule.front(), w.odd, ad);
+  out.binary = std::make_unique<SwitchCommitment<GF2_256<>>>(h, p.binary.schedule.front(), w.binary, hd);
+  return out;
+}
+
 inline bool run_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& p,
                                     AggregateIO& io, AggregateAssignment* witness,
-                                    const std::array<AggregateDigest, 2>* expected = nullptr) {
+                                    const std::array<AggregateDigest, 2>* expected = nullptr,
+                                    AggregateInitial* initial = nullptr) {
   Fp64G4 a;
   GF2_256<> h;
   std::unique_ptr<SwitchCommitment<Fp64G4>> ca;
@@ -331,10 +398,14 @@ inline bool run_quadratic_aggregate(const AggregationBlock& block, const Aggrega
   if (witness) {
     if (witness->odd.size() != p.odd.cells() || witness->binary.size() != p.binary.cells())
       return false;
-    SwitchDomain<Fp64G4> ad(a, p.odd.schedule.front());
-    SwitchDomain<GF2_256<>> hd(h, p.binary.schedule.front());
-    ca = std::make_unique<SwitchCommitment<Fp64G4>>(a,p.odd.schedule.front(),witness->odd,ad);
-    ch = std::make_unique<SwitchCommitment<GF2_256<>>>(h,p.binary.schedule.front(),witness->binary,hd);
+    std::optional<AggregateInitial> own;
+    if (!initial || !initial->odd || !initial->binary) {
+      own = aggregate_commit_initial(p, *witness);
+      if (!own) return false;
+      initial = &*own;
+    }
+    ca = std::move(initial->odd);
+    ch = std::move(initial->binary);
     ar = ca->root();
     hr = ch->root();
   }
@@ -358,24 +429,34 @@ inline bool run_quadratic_aggregate(const AggregationBlock& block, const Aggrega
          io.finished();
 }
 
+// PINNED: the caller set block.outer_pin from this program (see valid).
+// INITIAL: the witness's commitments, when the caller has computed them
+// already (aggregate_commit_initial).
 inline std::optional<ByteVector> prove_quadratic_aggregate(const AggregationBlock& block,
     const AggregateProgram& program, AggregateAssignment witness,
-    TerminalEncoding terminal = TerminalEncoding::kFull) {
+    TerminalEncoding terminal = TerminalEncoding::kFull, bool pinned = false,
+    AggregateInitial* initial = nullptr) {
   auto label = block.label();
-  if (!label || !program.valid(block)) return std::nullopt;
+  if (!label || !profiling::measure("outer.valid", [&] { return program.valid(block, !pinned); }))
+    return std::nullopt;
+  // Multi-threaded (GH_THREADS=multi), the kernels run in chunks on a pool
+  // (aggregate_parallel.h); the proof's bytes are the same.
+  const AggregateThreads threads;
   ByteVector wire;
   AggregateTranscript transcript(*label, program.stream_budget);
   AggregateIO io(wire, transcript, terminal);
-  if (!run_quadratic_aggregate(block, program, io, &witness)) return std::nullopt;
+  if (!run_quadratic_aggregate(block, program, io, &witness, nullptr, initial)) return std::nullopt;
   return wire;
 }
 
 inline bool verify_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& program,
                                        std::span<const uint8_t> wire,
                                        const std::array<AggregateDigest, 2>* expected = nullptr,
-                                       TerminalEncoding terminal = TerminalEncoding::kFull) {
+                                       TerminalEncoding terminal = TerminalEncoding::kFull,
+                                       bool pinned = false) {
   auto label = block.label();
-  if (!label || !program.valid(block)) return false;
+  if (!label || !program.valid(block, !pinned)) return false;
+  const AggregateThreads threads;
   AggregateTranscript transcript(*label, program.stream_budget);
   AggregateIO io(wire, transcript, terminal);
   return run_quadratic_aggregate(block, program, io, nullptr, expected);

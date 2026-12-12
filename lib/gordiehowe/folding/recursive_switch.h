@@ -16,6 +16,7 @@
 
 #include <openssl/bn.h>
 
+#include "gordiehowe/folding/aggregate_parallel.h"
 #include "gordiehowe/folding/aggregation_transcript.h"
 #include "gordiehowe/folding/switch_domain.h"
 #include "gpu/field_encoding.h"
@@ -77,7 +78,7 @@ class SwitchCommitment {
     // leaf and the tree in one pass over the column-major table. The leaf
     // has no salt, so every column shares the one-byte prefix. A device
     // failure throws gpu::DeviceError; the caller proves again on the CPU.
-    if (gpu::use_for_commit(columns_.size() * F::kBytes, false) &&
+    if (gpu::use_for_commit(columns_.size() * F::kBytes, parallel::current != nullptr) &&
         gpu::memory_is_encoding(f)) {
       profiling::Scope scope(key("device"));
       static_assert(sizeof(AggregateDigest) == 32);
@@ -90,7 +91,8 @@ class SwitchCommitment {
     }
     {
       profiling::Scope scope(key("leaves"));
-      for (size_t i = 0; i < size.n; ++i) tree_.set_leaf(i, leaf(f, column(i)));
+      parallel::for_each(size.n, aggregate_grain(size.n, 256),
+                         [&](size_t i) { tree_.set_leaf(i, leaf(f, column(i))); });
     }
     profiling::Scope scope(key("tree"));
     root_ = tree_.build_tree();
@@ -123,7 +125,7 @@ class SwitchCommitment {
   const AggregateDigest& node(size_t i) const { return tree_.layers_[i]; }
 
  private:
-  std::vector<E> columns_;
+  parallel::Buffer<E> columns_;
   BasicMerkleTree<SHA256> tree_;
   AggregateDigest root_;
 };
@@ -273,14 +275,16 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
       const size_t half = width / 2;
       std::array<E, 2> pair{f.zero(), f.zero()};
       if (io.proving()) {
-        for (size_t q = 0; q < k; ++q) {
-          for (size_t j = 0; j < half; ++j) {
-            size_t lo = 16*q+j, hi = lo+half;
-            f.add(pair[0], f.mulf(combined.weights[lo], message[lo]));
-            f.add(pair[1], f.mulf(f.subf(combined.weights[hi], combined.weights[lo]),
-                                  f.subf(message[hi], message[lo])));
+        pair = chunked_sum<F, 2>(f, k, [&](size_t b, size_t e, std::array<E, 2>& sums) {
+          for (size_t q = b; q < e; ++q) {
+            for (size_t j = 0; j < half; ++j) {
+              size_t lo = 16*q+j, hi = lo+half;
+              f.add(sums[0], f.mulf(combined.weights[lo], message[lo]));
+              f.add(sums[1], f.mulf(f.subf(combined.weights[hi], combined.weights[lo]),
+                                    f.subf(message[hi], message[lo])));
+            }
           }
-        }
+        }, 256);
       }
       if (!io.array(f, pair)) return false;
       const E r = io.transcript.draw([&](AggregatePoint& stream) { return stream.elt(f); });
@@ -288,13 +292,16 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
       point[round] = r;
       E linear = f.subf(f.subf(combined.target, f.addf(pair[0], pair[0])), pair[1]);
       combined.target = f.addf(pair[0], f.mulf(r, f.addf(linear, f.mulf(r, pair[1]))));
-      for (size_t q = 0; q < k; ++q) {
-        for (size_t j = 0; j < half; ++j) {
-          const size_t lo = 16*q+j, hi = lo+half;
-          combined.weights[lo] = switch_line(f, combined.weights[lo], combined.weights[hi], r);
-          if (io.proving()) message[lo] = switch_line(f, message[lo], message[hi], r);
+      // A column's fold reads and writes that column alone.
+      parallel::for_chunks(k, aggregate_grain(k, 256), [&](size_t b, size_t e) {
+        for (size_t q = b; q < e; ++q) {
+          for (size_t j = 0; j < half; ++j) {
+            const size_t lo = 16*q+j, hi = lo+half;
+            combined.weights[lo] = switch_line(f, combined.weights[lo], combined.weights[hi], r);
+            if (io.proving()) message[lo] = switch_line(f, message[lo], message[hi], r);
+          }
         }
-      }
+      });
       width = half;
     }
     std::vector<E> child(16 * child_k, f.zero());
@@ -349,11 +356,39 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
     profiling::Scope scope(bin ? "outer.bin.weights" : "outer.odd.weights");
     combined = std::move(endpoint);
     f.mul(combined.target, u.front());
-    for (auto& w : combined.weights) f.mul(w, u.front());
-    for (size_t i = 0; i < positions.size(); ++i) {
+    parallel::for_chunks(combined.weights.size(), aggregate_grain(combined.weights.size()),
+                         [&](size_t b, size_t e) {
+      for (size_t j = b; j < e; ++j) f.mul(combined.weights[j], u.front());
+    });
+    for (size_t i = 0; i < positions.size(); ++i)
       f.add(combined.target, f.mulf(u[i+1], targets[i]));
-      parent_domain.visit_weights(positions[i], [&](size_t j, auto weight) {
-        f.add(combined.weights[j], f.mulf(u[i+1], weight));
+    // Each query's interpolation row is independent of the others. A chunk
+    // of queries accumulates its rows into its own k coefficients, and the
+    // chunks' coefficients are then added to the batch: field sums, so the
+    // same coefficients as the queries taken one at a time.
+    const size_t opened = positions.size();
+    // Thirty-two chunks: each holds k coefficients of its own, so more
+    // chunks would cost memory, and fewer would wait on the slowest core.
+    const size_t grain = parallel::grain_for(opened, 2 * parallel::kChunks);
+    const size_t chunks = parallel::chunks(opened, grain);
+    if (chunks < 2) {
+      for (size_t i = 0; i < opened; ++i)
+        parent_domain.visit_weights(positions[i], [&](size_t j, auto weight) {
+          f.add(combined.weights[j], f.mulf(u[i+1], weight));
+        });
+    } else {
+      std::vector<std::vector<E>> part(chunks);
+      parallel::for_chunks(opened, grain, [&](size_t b, size_t e) {
+        auto& acc = part[b / grain];
+        acc.assign(k, f.zero());
+        for (size_t i = b; i < e; ++i)
+          parent_domain.visit_weights(positions[i], [&](size_t j, auto weight) {
+            f.add(acc[j], f.mulf(u[i+1], weight));
+          });
+      });
+      parallel::for_chunks(k, aggregate_grain(k), [&](size_t b, size_t e) {
+        for (const auto& acc : part)
+          for (size_t j = b; j < e; ++j) f.add(combined.weights[j], acc[j]);
       });
     }
     commitment = std::move(next);

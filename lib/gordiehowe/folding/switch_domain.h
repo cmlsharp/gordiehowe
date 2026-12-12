@@ -16,6 +16,8 @@
 #include "gf2k/lch14_reed_solomon.h"
 #include "gordiehowe/lib/ring_core.h"
 #include "gpu/gpu_backend.h"
+#include "util/parallel.h"
+#include "util/prover_profile.h"
 
 namespace proofs::gordiehowe::folding {
 
@@ -97,17 +99,20 @@ template <> class SwitchDomain<GF2_256<>> {
     for (size_t i = 0; i < row.size(); ++i) visit(i, row[i]);
   }
 
-  // Input is column-major with sixteen interleaved rows.
-  std::vector<E> encode(std::span<const E> message) const {
+  // Input is column-major with sixteen interleaved rows. Every element of
+  // the result is written below, so its storage is not initialized first.
+  parallel::Buffer<E> encode(std::span<const E> message) const {
     OuterBinaryBasis basis(f_);
     LCH14ReedSolomon<OuterBinaryBasis> rs(size_.k, size_.n, basis);
-    std::vector<E> result(16 * size_.n), row(size_.n);
+    parallel::Buffer<E> result(16 * size_.n);
+    std::vector<E> row(parallel::current == nullptr ? size_.n : size_.k);
     // On the device backend where its binary arithmetic pays
     // (gpu/gpu_backend.h, binary_coset_fft): the host computes each row's
     // first block and its coefficients, the device every later coset of the
     // sixteen rows at once.
     const size_t fftn = rs.fft_size();
     if (fftn < size_.n && gpu::use_for_binary(16 * (size_.n - fftn), false)) {
+      row.resize(size_.n);
       const size_t nc = size_.n / fftn - 1, L = sizeof(E) / 4;
       std::vector<E> coeffs(16 * fftn), out(16 * nc * fftn);
       for (size_t j = 0; j < 16; ++j) {
@@ -131,11 +136,54 @@ template <> class SwitchDomain<GF2_256<>> {
           result[16 * q + j] = out[j * nc * fftn + (q - fftn)];
       return result;
     }
-    for (size_t j = 0; j < 16; ++j) {
-      for (size_t q = 0; q < size_.k; ++q) row[q] = message[16 * q + j];
-      rs.interpolate(row.data());
-      for (size_t q = 0; q < size_.n; ++q) result[16 * q + j] = row[q];
+    if (parallel::current == nullptr) {
+      for (size_t j = 0; j < 16; ++j) {
+        for (size_t q = 0; q < size_.k; ++q) row[q] = message[16 * q + j];
+        rs.interpolate(row.data());
+        for (size_t q = 0; q < size_.n; ++q) result[16 * q + j] = row[q];
+      }
+      return result;
     }
+    // On a runner the sixteen rows are independent codewords: each is
+    // encoded into its own row of a row-major scratch table, and the table
+    // is then interleaved in chunks of columns. (Sixteen threads writing
+    // their rows straight into the interleaved table would share every
+    // cache line.)
+    // A row's first block (its coefficients) and each of its later cosets
+    // are separate tasks, as in LCH14ReedSolomon::interpolate: sixteen
+    // whole rows would be too few tasks for a pool of unequal cores.
+    const size_t n = size_.n;
+    parallel::Buffer<E> rows(16 * n);
+    if (fftn >= n) {
+      parallel::for_each(16, 1, [&](size_t j) {
+        E* r = &rows[j * n];
+        for (size_t q = 0; q < size_.k; ++q) r[q] = message[16 * q + j];
+        rs.interpolate(r);
+      });
+    } else {
+      const LCH14<OuterBinaryBasis> fft(basis);
+      const size_t cosets = n / fftn - 1, l = rs.log_size();
+      parallel::Buffer<E> coeffs(16 * fftn);
+      profiling::measure("outer.bin.encode.first", [&] {
+        parallel::for_each(16, 1, [&](size_t j) {
+          E* r = &rows[j * n];
+          for (size_t q = 0; q < size_.k; ++q) r[q] = message[16 * q + j];
+          rs.first_block(r, &coeffs[j * fftn]);
+        });
+      });
+      profiling::Scope scope("outer.bin.encode.cosets");
+      parallel::for_each(16 * cosets, 1, [&](size_t t) {
+        const size_t j = t / cosets, b = (1 + t % cosets) * fftn;
+        E* out = &rows[j * n + b];
+        std::copy_n(&coeffs[j * fftn], fftn, out);
+        fft.FFT(l, b, out);
+      });
+    }
+    profiling::Scope scope("outer.bin.encode.interleave");
+    parallel::for_chunks(n, parallel::grain_for(n, 4 * parallel::kChunks), [&](size_t b, size_t e) {
+      for (size_t q = b; q < e; ++q)
+        for (size_t j = 0; j < 16; ++j) result[16 * q + j] = rows[j * n + q];
+    });
     return result;
   }
 
@@ -224,9 +272,9 @@ template <> class SwitchDomain<Fp64G4> {
   // At z=w^j outside the systematic prefix, 1/(z-w^i) equals
   // w^{-i}/(w^{j-i}-1). Barycentric evaluation is one cyclic convolution
   // per base-field coordinate, followed by multiplication by P(z).
-  std::vector<E> encode(std::span<const E> message) const {
+  parallel::Buffer<E> encode(std::span<const E> message) const {
     const size_t n = size_.n, k = size_.k;
-    std::vector<E> out(16 * n);
+    auto out = parallel::filled<E>(16 * n, f_.zero());
     std::copy(message.begin(), message.end(), out.begin());
     if (k == n) return out;
 

@@ -130,10 +130,12 @@ std::vector<typename F::Elt> aggregate_eq(const F& f,
   for (const auto& r : point) {
     size_t width = result.size();
     result.resize(2 * width);
-    for (size_t i = 0; i < width; ++i) {
-      result[i+width] = f.mulf(r, result[i]);
-      f.sub(result[i], result[i+width]);
-    }
+    parallel::for_chunks(width, aggregate_grain(width), [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; ++i) {
+        result[i+width] = f.mulf(r, result[i]);
+        f.sub(result[i], result[i+width]);
+      }
+    });
   }
   return result;
 }
@@ -185,7 +187,12 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
   auto gate = aggregate_eq(f, g);
   // The two incoming output points coincide. All source corners have
   // nonzero coefficients, so the beta challenge has no assertion corners.
-  for (auto& weight : gate) f.mul(weight, f.addf(f.one(), ab[0]));
+  {
+    const E scale = f.addf(f.one(), ab[0]);
+    parallel::for_chunks(gate.size(), aggregate_grain(gate.size()), [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; ++i) f.mul(gate[i], scale);
+    });
+  }
   auto visit_corners = [&](auto visit) {
     for (const auto& c : program.corners) visit(c.equation, c.left, c.right, c.coefficient);
     visit(program.equations, 1+program.zero_pad, 0, f.one());
@@ -195,18 +202,43 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
       visit(program.equations + 1 + z, slot, 0, f.negf(f.one()));
     }
   };
-  std::vector<AggregateWiringTerm<E>> terms;
-  std::array<std::vector<E>, 2> values, points;
+  parallel::Buffer<AggregateWiringTerm<E>> terms, merged;
+  // Each hand's table, and the buffer its next fold writes (the folds run
+  // in chunks, so they cannot write the table they read).
+  std::array<parallel::Buffer<E>, 2> values, folded;
+  std::array<std::vector<E>, 2> points;
   if (io.proving()) {
-    terms.reserve(program.corners.size() + 1 + 2*program.bit_cells.size());
-    visit_corners([&](size_t eq, size_t left, size_t right, const E& coefficient) {
-      terms.push_back({left, right, f.mulf(coefficient, gate[eq])});
+    profiling::Scope scope(F::kCharacteristicTwo ? "outer.bin.gkr.setup" : "outer.odd.gkr.setup");
+    // The terms of visit_corners, in its order, each written by its index.
+    const size_t nc = program.corners.size(), nb = program.bit_cells.size();
+    terms.resize(nc + 1 + 2*nb);
+    parallel::for_chunks(nc, aggregate_grain(nc), [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; ++i) {
+        const auto& c = program.corners[i];
+        terms[i] = {c.left, c.right, f.mulf(c.coefficient, gate[c.equation])};
+      }
     });
-    std::sort(terms.begin(), terms.end(), aggregate_wiring_order<E>);
-    values[0].resize(slot_count, f.zero());
-    values[0][0] = f.one();
-    std::copy(message.begin(), message.end(), values[0].begin()+1);
-    values[1] = values[0];
+    terms[nc] = {1+program.zero_pad, 0, f.mulf(f.one(), gate[program.equations])};
+    const E minus_one = f.negf(f.one());
+    parallel::for_chunks(nb, aggregate_grain(nb), [&](size_t b, size_t e) {
+      for (size_t z = b; z < e; ++z) {
+        const size_t slot = 1 + program.bit_cells[z];
+        const E& g = gate[program.equations + 1 + z];
+        terms[nc + 1 + 2*z] = {slot, slot, f.mulf(f.one(), g)};
+        terms[nc + 2 + 2*z] = {slot, 0, f.mulf(minus_one, g)};
+      }
+    });
+    profiling::measure(F::kCharacteristicTwo ? "outer.bin.gkr.setup.sort" : "outer.odd.gkr.setup.sort", [&] {
+      aggregate_sort_wiring(terms, std::bit_width(slot_count - 1));
+    });
+    for (auto& v : values) v.resize(slot_count);
+    parallel::for_chunks(slot_count, aggregate_grain(slot_count), [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; ++i) {
+        const E x = i == 0 ? f.one() : (i <= cells ? message[i-1] : f.zero());
+        values[0][i] = x;
+        values[1][i] = x;
+      }
+    });
   }
   // Interleaved GKR binds the low bit of the left then right hand at
   // every depth. In contrast, the separate 16-row switch begins at bit 3.
@@ -218,16 +250,20 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
     for (size_t hand : {size_t{0}, size_t{1}}) {
       std::array<E, 2> hp{f.zero(), f.zero()};
       if (io.proving()) {
-        for (const auto& t : terms) {
-          const size_t index = hand ? t.right : t.left;
-          const size_t other = hand ? t.left : t.right;
-          const E base = f.mulf(t.weight, values[1-hand][other]);
-          const E low = values[hand][index & ~size_t{1}], high = values[hand][index | 1];
-          if (!(index & 1)) f.add(hp[0], f.mulf(base, low));
-          const E at_eta = switch_line(f, low, high, eta);
-          const E selector = (index & 1) ? eta : f.subf(f.one(), eta);
-          f.add(hp[1], f.mulf(base, f.mulf(selector, at_eta)));
-        }
+        profiling::Scope scope(F::kCharacteristicTwo ? "outer.bin.gkr.sum" : "outer.odd.gkr.sum");
+        hp = chunked_sum<F, 2>(f, terms.size(), [&](size_t b, size_t e, std::array<E, 2>& sums) {
+          for (size_t i = b; i < e; ++i) {
+            const auto& t = terms[i];
+            const size_t index = hand ? t.right : t.left;
+            const size_t other = hand ? t.left : t.right;
+            const E base = f.mulf(t.weight, values[1-hand][other]);
+            const E low = values[hand][index & ~size_t{1}], high = values[hand][index | 1];
+            if (!(index & 1)) f.add(sums[0], f.mulf(base, low));
+            const E at_eta = switch_line(f, low, high, eta);
+            const E selector = (index & 1) ? eta : f.subf(f.one(), eta);
+            f.add(sums[1], f.mulf(base, f.mulf(selector, at_eta)));
+          }
+        });
       }
       if (!io.field(f, hp[0]) || !io.field(f, hp[1])) return std::nullopt;
       const E r = io.transcript.draw([&](AggregatePoint& p) { return p.elt(f); });
@@ -241,11 +277,20 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
       claim = f.addf(f.mulf(l1, claim), f.addf(f.mulf(delta, hp[0]), f.mulf(l2, hp[1])));
       pad_weight = f.addf(f.mulf(l1, pad_weight), f.addf(delta, l2));
       if (io.proving()) {
-        aggregate_fold_wiring(f, terms, hand, r);
+        {
+          profiling::Scope scope(F::kCharacteristicTwo ? "outer.bin.gkr.terms" : "outer.odd.gkr.terms");
+          aggregate_fold_wiring(f, terms, hand, r, merged);
+        }
+        profiling::Scope scope(F::kCharacteristicTwo ? "outer.bin.gkr.fold" : "outer.odd.gkr.fold");
         auto& v = values[hand];
-        for (size_t i = 0; i < v.size()/2; ++i)
-          v[i] = switch_line(f, v[2*i], v[2*i+1], r);
-        v.resize(v.size()/2);
+        auto& next = folded[hand];
+        const size_t half = v.size()/2;
+        next.resize(half);
+        parallel::for_chunks(half, aggregate_grain(half), [&](size_t b, size_t e) {
+          for (size_t i = b; i < e; ++i)
+            next[i] = switch_line(f, v[2*i], v[2*i+1], r);
+        });
+        v.swap(next);
       }
     }
   }
@@ -272,8 +317,10 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
   }
   AggregateGkrClaims<F> rows;
   rows.input.target = f.subf(f.addf(wc[0], f.mulf(alpha, wc[1])), coefficient(0));
-  rows.input.weights.reserve(cells);
-  for (size_t i = 0; i < cells; ++i) rows.input.weights.push_back(coefficient(i+1));
+  rows.input.weights.resize(cells);
+  parallel::for_chunks(cells, aggregate_grain(cells), [&](size_t b, size_t e) {
+    for (size_t i = b; i < e; ++i) rows.input.weights[i] = coefficient(i+1);
+  });
   f.sub(rows.input.weights[program.zero_pad], f.addf(f.one(), alpha));
   rows.targets = {f.subf(f.mulf(wiring, f.mulf(wc[0], wc[1])), claim),
                   factors[0], factors[1], f.mulf(factors[0], factors[1])};

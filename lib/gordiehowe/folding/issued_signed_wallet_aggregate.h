@@ -3,6 +3,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_ISSUED_SIGNED_WALLET_AGGREGATE_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_ISSUED_SIGNED_WALLET_AGGREGATE_H_
 
+#include "gordiehowe/folding/aggregate_parallel.h"
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/folding/signed_wallet_controls.h"
 #include "gordiehowe/folding/signed_wallet_private_leaf_block.h"
@@ -98,7 +99,8 @@ class BasicIssuedSignedWalletAggregate {
       const AggregateDigest& pin, std::span<const ByteVector> statements,
       const ByteVector& wire, ReadBuffer& in, Prepare& prepare,
       std::vector<ByteVector>* placeholders = nullptr,
-      SignedWalletPrivateLeafBlock::RowEvidence* evidence = nullptr, size_t evidence_index = 0) const {
+      SignedWalletPrivateLeafBlock::RowEvidence* evidence = nullptr, size_t evidence_index = 0,
+      bool defer_pin = false) const {
     if (!AggregateProgram::valid_query_rate(inverse_rate_) || !dimensions(statements, hidden_, terminal_) || !in.have(20) ||
         std::memcmp(in.next(8), magic().data(), 8) ||
         u32_of_le(in.next(4)) != statements.size() || u32_of_le(in.next(4)) != hidden_ ||
@@ -147,8 +149,11 @@ class BasicIssuedSignedWalletAggregate {
       }
       const auto slim = residual(*layout, packet);
       if (!slim) return std::nullopt;
-      auto claims = prepare(statements[lane]).replay_for_merkle_openings(
-          *slim, kDomains, MerklePathEncoding::kOmitted, EvaluationCapture::kSeededColumns);
+      auto claims = profiling::measure("agg.part.replay", [&] {
+        return prepare(statements[lane]).replay_for_merkle_openings(
+            *slim, kDomains, MerklePathEncoding::kOmitted, EvaluationCapture::kSeededColumns);
+      });
+      profiling::Scope openings_scope("agg.part.openings");
       auto trees = SignedWalletPublicOpenings::read(*layout, packet);
       if (!claims || claims->size() != 2 || !trees) return std::nullopt;
       auto& opening = inputs.emplace_back();
@@ -186,9 +191,10 @@ class BasicIssuedSignedWalletAggregate {
       }
     }
     const auto prefix = std::span(wire).first(wire.size()-in.remaining());
+    profiling::Scope make_scope("agg.part.make");
     if constexpr (compact)
       return Circuit::make(context(pin,prefix),statements,layouts,inputs,leaves,baselines,
-                           terminal_,inverse_rate_,evidence,evidence_index);
+                           terminal_,inverse_rate_,evidence,evidence_index,!defer_pin);
     else
       return Circuit::make(context(pin,prefix),statements,headers,lengths,terminal_,
                            {},{},inputs,nullptr,leaves,nullptr,slices,inverse_rate_);
@@ -273,11 +279,30 @@ class BasicIssuedSignedWalletAggregate {
     std::vector<ByteVector> placeholders;
     auto part = profiling::measure("agg.read_part", [&] {
       return read_part(pin, statements, wire, in, prepare,
-                       check_completion ? &placeholders : nullptr, evidence, evidence_index);
+                       check_completion ? &placeholders : nullptr, evidence, evidence_index,
+                       /*defer_pin=*/compact);
     });
     if (!part || in.remaining()) return std::nullopt;
-    auto w = profiling::measure("agg.assignment", [&] { return part->assignment(wallets); });
-    if (!w) return std::nullopt;
+    // The block's pin is a hash of the whole public program, a serial
+    // quarter of a second for two wallets. The witness's assignment and its
+    // two initial commitments need the program but not the pin, so
+    // multi-threaded (aggregate_parallel.h) a worker hashes the pin while
+    // this thread and the others commit; single-threaded the two run in
+    // turn. The compact circuit's make leaves the pin to this caller.
+    const AggregateThreads threads;
+    std::optional<AggregateAssignment> w;
+    std::optional<AggregateInitial> initial;
+    internal::run_tasks(threads.pool(), 2, [&](size_t task) {
+      if (task == 0) {
+        if constexpr (compact) part->block.outer_pin = part->program.pin();
+        return;
+      }
+      w = profiling::measure("agg.assignment", [&] { return part->assignment(wallets); });
+      if (w) initial = profiling::measure("agg.commit", [&] {
+        return aggregate_commit_initial(part->program, *w);
+      });
+    }, 1);
+    if (!w || !initial) return std::nullopt;
     if constexpr (compact) {
       if (check_completion) {
         const auto complete = part->complete(std::move(placeholders), *w);
@@ -288,7 +313,8 @@ class BasicIssuedSignedWalletAggregate {
       }
     }
     const auto proof = profiling::measure("agg.outer", [&] {
-      return prove_quadratic_aggregate(part->block, part->program, std::move(*w), encoding_);
+      return prove_quadratic_aggregate(part->block, part->program, std::move(*w), encoding_,
+                                       /*pinned=*/true, &*initial);
     });
     if (!proof || proof->size() > UINT32_MAX) return std::nullopt;
     size.outer_bytes = proof->size();
@@ -311,8 +337,10 @@ class BasicIssuedSignedWalletAggregate {
     auto part = read_part(pin, statements, wire, in, prepare, nullptr, rows ? &*rows : nullptr, evidence_index);
     if (!part || !in.have(4)) return std::nullopt;
     const size_t n = u32_of_le(in.next(4));
+    // make set the block's pin from the program it rebuilt.
     if (n != in.remaining() || !verify_quadratic_aggregate(part->block, part->program,
-                                                std::span(in.next(n), n), nullptr, encoding_)) return std::nullopt;
+                                                std::span(in.next(n), n), nullptr, encoding_,
+                                                /*pinned=*/true)) return std::nullopt;
     if (evidence) *evidence = std::move(*rows);
     return part;
   }

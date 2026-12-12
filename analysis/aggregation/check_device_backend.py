@@ -17,7 +17,8 @@ Checks, at the V2 ROM and QROM parameters (SHA-256 and SHA-384, the 128- and
   - that multi-threaded device proofs, whose randomness is per thread,
     verify, also after an injected failure on a pool thread;
 and, for the two archived wallets, that the aggregate block is the same file
-under GH_GPU=off, force, and force with an injected failure.
+under GH_GPU=off, force, and force with an injected failure, and
+multi-threaded (GH_THREADS=multi) with the device off and forced.
 A build without a device backend ignores GH_GPU; the checks then compare the
 CPU prover with itself and say so.
 """
@@ -91,8 +92,12 @@ def issued(exe, fixture):
             stem.with_suffix(".statement").read_bytes()
             + second.with_suffix(".statement").read_bytes())
         blocks = {}
+        # The outer prover draws no randomness and its threaded kernels
+        # combine exact field sums, so the block is one file in every mode.
         variants = {"off": {"GH_GPU": "off"}, "force": {"GH_GPU": "force"},
-                    "failed": {"GH_GPU": "force", "GH_GPU_FAIL_AFTER": "2"}}
+                    "failed": {"GH_GPU": "force", "GH_GPU_FAIL_AFTER": "2"},
+                    "multi": {"GH_GPU": "off", "GH_THREADS": "multi"},
+                    "multi-force": {"GH_GPU": "force", "GH_THREADS": "multi"}}
         for name, env in variants.items():
             out = work / f"{name}.bin"
             result = run([exe, "private-leaves", "--profile", "v2",
@@ -105,9 +110,10 @@ def issued(exe, fixture):
                     and "device failure" not in result.stderr):
                 raise RuntimeError("the injected failure did not fire")
             blocks[name] = out.read_bytes()
-        if not (blocks["off"] == blocks["force"] == blocks["failed"]):
-            raise RuntimeError("the aggregate blocks differ between the CPU "
-                               "and the device")
+        for name, block in blocks.items():
+            if block != blocks["off"]:
+                raise RuntimeError(f"the aggregate block under {name} differs "
+                                   "from the single-threaded CPU prover's")
         # A fresh CPU process verifies the device's block.
         run([exe, "private-leaves", "--profile", "v2", "--leaf-only",
              "--rate-denominator", "8", "--omit-terminal-coordinate",

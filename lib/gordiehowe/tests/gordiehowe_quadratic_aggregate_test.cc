@@ -303,6 +303,61 @@ void check_wiring_folds(const F& f) {
   }
 }
 
+// The keyed sort and the chunked merge against the comparison sort and the
+// single-chunk merge, on enough terms to split into chunks, with many equal
+// addresses and runs that cross chunk boundaries.
+template <class F>
+void check_wiring_on_a_pool(const F& f) {
+  using Term = AggregateWiringTerm<typename F::Elt>;
+  constexpr size_t kTerms = 150000;
+  std::vector<Term> terms;
+  uint64_t x = 0x9e3779b97f4a7c15ull;
+  for (size_t i = 0; i < kTerms; ++i) {
+    x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+    // A long run of one address, then addresses over a few hundred slots.
+    const bool run = i % 7 < 3;
+    terms.push_back({run ? 5 : (x >> 8) % 300, run ? 9 : (x >> 24) % 300,
+                     sample_outer(f, i)});
+  }
+  auto want = terms;
+  std::stable_sort(want.begin(), want.end(), aggregate_wiring_order<typename F::Elt>);
+  const auto equal = [](const std::vector<Term>& a, const std::vector<Term>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+      if (a[i].left != b[i].left || a[i].right != b[i].right ||
+          !(a[i].weight == b[i].weight)) return false;
+    return true;
+  };
+  {
+    auto alone = terms;
+    aggregate_sort_wiring(alone, 9);
+    EXPECT_TRUE(equal(alone, want));
+  }
+  internal::TaskPool pool(3);
+  auto pooled = terms;
+  {
+    const parallel::Scope scope(&pool);
+    aggregate_sort_wiring(pooled, 9);
+  }
+  ASSERT_TRUE(equal(pooled, want));
+  for (size_t round = 0; round < 4; ++round) {
+    const auto l = sample_outer(f, 2*round+1), r = sample_outer(f, 2*round+2);
+    aggregate_fold_wiring(f, want, 0, l);
+    aggregate_fold_wiring(f, want, 1, r);
+    {
+      const parallel::Scope scope(&pool);
+      aggregate_fold_wiring(f, pooled, 0, l);
+      aggregate_fold_wiring(f, pooled, 1, r);
+    }
+    ASSERT_TRUE(equal(pooled, want)) << "round " << round;
+  }
+}
+
+TEST(QuadraticWiring, SortsAndMergesTheSameOnAPool) {
+  check_wiring_on_a_pool(Fp64G4{});
+  check_wiring_on_a_pool(GF2_256<>{});
+}
+
 TEST(QuadraticWiring, MergesEqualRemainingMonomialsInBothFields) {
   check_wiring_folds(Fp64G4{});
   check_wiring_folds(GF2_256<>{});
