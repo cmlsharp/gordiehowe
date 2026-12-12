@@ -2,6 +2,8 @@
 
 The device backend moves three kinds of work to a GPU and leaves the proofs' bytes unchanged: hashing a table's columns and building their Merkle tree, Reed–Solomon extension of Goldilocks rows, and (measured, not dispatched) sumcheck rounds over Goldilocks². On an M2 Pro it hashes 3.7 to 11 times as fast as one CPU core and extends Goldilocks rows 5 to 19 times as fast. End to end, on one thread, that is **2.0× to 2.4× on a large Goldilocks statement, about 1.1× on the issued-wallet aggregates and on the post-quantum mDL's Goldilocks arm, 1.03× to 1.07× on SHA-256 statements, and nothing measurable on the signed payment and the other small proofs**. Commitments are a quarter of the ordinary prover, and the rest of both provers is mostly binary-field arithmetic, where the GPU loses to a single CPU core. On the thread pool the CPU's eight performance cores hash as fast as the device, so there only large Goldilocks row extensions are dispatched.
 
+The aggregate's larger gain is not from the GPU. Its outer prover was single-threaded; on the CPU's eight performance cores it now proves **3.7 to 4.2 times faster (two wallets: 3.52 s to 0.87 s; eight: 14.5 s to 3.4 s)** with the same bytes, and on those threads the device adds nothing. [The outer prover on CPU threads](#the-outer-prover-on-cpu-threads) has the measurements.
+
 The reason is hardware. An Apple-silicon CPU core has instructions for carry-less multiplication (PMULL) and SHA-2; the GPU has neither and wins only by width. That is enough for SHA-256 and for 64-bit modular arithmetic. It is not enough for GF(2¹²⁸) and GF(2²⁵⁶), whose products the device computes at 0.60 and 0.74 of **one** core's rate. Everything below follows from those three numbers.
 
 The backend is opt-in at build time (`-DGORDIEHOWE_MLX=ON`) and at run time (`GH_GPU=on`). Without both, the provers are the CPU provers. The plan this document replaces is in the history of this file (commit `1ce38e67`); the last section says what of it was not adopted and why.
@@ -33,6 +35,8 @@ All on a Mac mini with an M2 Pro (8 performance and 4 efficiency cores, 19 GPU c
 | GF(2²⁵⁶) | 2.5 × 10⁸ (PMULL) | 1.8 × 10⁸ | 0.74× |
 
 The device product is sixteen 32 × 32 integer products per limb pair, with three zero bits between an operand's bits so that no carry crosses a gap, then the schoolbook product of limbs and a fold by the field's low polynomial (`0x87`, `0x425`). A Karatsuba kernel over 16-bit limbs would do fewer integer products; we estimate at most twice the present rate, which would still leave the whole device below two CPU cores. This estimate is not measured. The M2 Pro has eight performance cores, so for binary-field work the next step on this machine is CPU threads, not the GPU. A CUDA device has far more integer throughput and may reverse this; that is why the binary-field kernels exist and are tested.
+
+One structured case was measured. Every product of a sumcheck fold has the round's challenge r as an operand, and x ↦ r·x is GF(2)-linear, so 32 byte-indexed tables built on the host turn a GF(2²⁵⁶) product into 32 lookups and XORs. That kernel runs at 6.0 × 10⁸ products/s: 3.2 times the general kernel and 2.4 times one core, still a third of what eight cores do with PMULL. It is not in the backend. [Measurement script](../analysis/gpu/fixed_operand_mul.py)
 
 ### The two reference workloads
 
@@ -101,6 +105,32 @@ What the rows show:
 
 Multi-threaded, the same machine load made run-to-run spread larger than most differences ([recorded runs](../analysis/gpu/m2pro-multi-runs.csv), fifteen proofs per variant), so no multi-threaded speedup is claimed. The one robust observation is the reason for the pool's policy (see Threads below). The 2¹⁷-product statement at `v2q`, whose row extension is dispatched on the pool, went from 260 to 200 ms in that record and from 204 to 181 ms in an earlier one.
 
+### The outer prover on CPU threads
+
+With `GH_THREADS=multi` the outer prover and verifier start a pool on the performance cores and run their kernels in chunks ([`aggregate_parallel.h`](../lib/gordiehowe/folding/aggregate_parallel.h)). Proofs are the same bytes in both modes: every chunked kernel combines exact field sums. "Before" is this branch at `5175c4a0`.
+
+| Wallets | Prove, before | Prove, 1 thread | Prove, 8 threads | Speedup | Verify, before | Verify, 8 threads | Peak memory, before → 8 threads |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1.73 s | 1.59 s | 0.46 s | 3.7× | 0.57 s | 0.29 s | 1.7 → 2.1 GiB |
+| 2 (archived) | 3.52 s | 3.19 s | 0.87 s | 4.0× | 1.14 s | 0.57 s | 2.8 → 3.4 GiB |
+| 4 | 7.32 s | 6.56 s | 1.74 s | 4.2× | 2.37 s | 1.16 s | 4.9 → 5.2 GiB |
+| 8 | 14.46 s | 13.36 s | 3.41 s | 4.2× | 4.71 s | 2.36 s | 8.1 → 8.7 GiB |
+
+Medians of three runs per cell; device off. With the device on, one thread proves in 1.43, 2.86, 5.90 and 11.97 s (the 1.1× above), and eight threads in the same time as without it, since nothing is dispatched from the pool. [Per-run data](../analysis/gpu/outer-threads-m2pro.csv)
+
+What changed, in the order of what it saved on the two-wallet block:
+
+1. **The kernels run in chunks.** Encoding (each row's first block, then each later coset, as separate tasks, then an interleave of the row-major scratch into the column-major table), leaf hashing, the GKR's term products, round sums and table folds, the query-weight rows, the switch rounds. Outer proof and commitments: 2.76 s to 0.61 s.
+2. **The pin was hashed twice.** The block's pin is a SHA-256 of the whole public program, about 400 MB and 200 ms for two wallets. The circuit's constructor set it and `AggregateProgram::valid` then recomputed it to compare it with itself, in the prover and in the verifier. Removing the second hash is most of the single-threaded column's gain, and the verifier's 1.14 s to 0.90 s on one thread.
+3. **The remaining pin overlaps the commitments.** The witness's assignment and its two initial commitments need the program but not the pin, so a worker hashes the pin while the other threads commit.
+4. **The term sort uses an integer key.** The wiring terms were sorted by a comparator of bit widths; they are now keyed by their interleaved address, split into buckets in chunks, and the buckets sorted on the pool. The GKR's setup, mostly this sort, went from 0.41 s to 0.09 s.
+
+The pool has eight threads, not twelve: its idle workers spin, and a kernel ends when its slowest chunk does, so a thread on an efficiency core costs more than it adds (two wallets: 0.86 s on 8 threads, 0.94 s on 12, 1.19 s on 4). `GH_AGGREGATE_THREADS` overrides the count.
+
+On x86-64 Linux (an EPYC 9754 shared with other jobs, so indicative only) the two-wallet block is the same file and proves in 7.03 s on one thread and 2.37 s on eight cores of one L3 group (`taskset -c 120-127`). Unpinned it took 4.59 s: the pool keeps a kernel's chunks on the L3 of the thread that opened them (`gordiehowe/threads.h`), so threads scattered over many L3 groups mostly idle.
+
+Where the two-wallet block's 0.86 s goes on eight threads: commitments 240 ms (encode 176, leaves 50, tree 9), with the pin hashed alongside; GKR 249 ms (setup 91, round sums 78, term folds 26); query weights 73 ms; and 230 ms that is still serial, namely the public program's construction (135 ms) and two native replays per wallet (96 ms). The serial part is why the speedup is 4× and not 8×.
+
 ### Sumcheck rounds
 
 A device round (fold both tables at the challenge, sum the next round's pairs, return four residues to the host) takes 0.25 to 0.4 ms whatever the size up to 2¹⁶ elements: that is the cost of completing a device graph. A CPU core does a round of 2¹⁶ Goldilocks² elements in 0.43 ms. A whole product sumcheck therefore breaks even at 2¹⁸ elements and reaches 3.6× at 2²⁰ and 6× at 2²² when the tables return to the CPU at 2¹⁴ elements for the short rounds. The signed payment's whole odd-field GKR sumcheck takes 8.3 ms on one core, a few dozen device completions' worth of time for hundreds of rounds, so its rounds are cheaper on the CPU than a device completion, and no prover dispatches to these kernels. They become useful for statements whose layers reach 2²⁰ field elements in a Goldilocks field.
@@ -165,6 +195,6 @@ The same kernels compile as CUDA C++ through MLX's `cuda_kernel` when the backen
 
 ## Next steps
 
-1. Thread the outer prover on the CPU. Its sixteen rows encode independently, its leaves hash independently, and its GKR rounds are loops over terms; with eight performance cores this is where the aggregate's 3 s can fall, and it composes with the device taking the hashing.
+1. The outer prover's serial quarter: the wallets' native replays are independent of one another and could run one per thread, once `prepare` and the replay are checked for shared scratch; the public program is built wallet by wallet into shared vectors and would need per-wallet pieces to build in parallel.
 2. Run the CUDA path on a device and set the binary-field policy from its `GPU_MUL` ratios.
 3. Revisit sumcheck dispatch when a statement has Goldilocks layers of 2²⁰ elements.
