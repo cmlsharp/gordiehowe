@@ -99,7 +99,23 @@ A program is accepted when, on its fixtures and for both relations: the host ver
 
 ## HQC-KEM: knowledge of a ciphertext's plaintext
 
-HQC was selected from the original fourth round in March 2025. The specification of 22 August 2025 changed the KEM to the Fujisaki-Okamoto variant of FIPS 203 with a salt and the encapsulation key in the derivation of the shared key and of the encryption randomness. The statement is a public key and a ciphertext. The witness is the message `m` that the ciphertext encapsulates. The program derives the randomness `theta` from `m`, the key and the salt as the specification does, samples the fixed-weight vectors from it, re-encrypts, and compares with the ciphertext. Decapsulation accepts exactly the ciphertexts that re-encrypt, so this proves knowledge of the plaintext and of the shared key without placing the Reed-Muller and Reed-Solomon decoder in the proof. It does not prove knowledge of the decryption key. The quasi-cyclic products by the public `h` and `s`, and the concatenated code's encoder, are linear over `GF(2)` in the committed vectors. The costs are the SHAKE calls and the fixed-weight sampler. [HQC specification, 2025-08-22](https://www.pqc-hqc.org/doc/hqc_specifications_2025_08_22.pdf)
+HQC was selected from the original fourth round in March 2025. Version 5.0 of its specification (August 2025) changed the KEM to the salted Fujisaki-Okamoto variant with the encapsulation key and the salt in the derivation of the shared key and of the encryption randomness. Version 5.1 (October and November 2026) raised the weights and changed the GF(256) polynomial, and its reference implementation's changelog also lists an updated sampler and XOF domain separator. The program targets version 5.1 and the reference implementation at its `v5.1.0` release. [HQC specification 5.1](https://pqc-hqc.org/doc/hqc_specifications_v5.1.pdf) · [reference implementation](https://gitlab.com/pqc-hqc/hqc/)
+
+**Implemented** in `lib/gordiehowe/examples/hqc/` for HQC-1, HQC-3 and HQC-5. The statement is an encapsulation key and a ciphertext, with or without the shared key `K`. The witness is the message `m` that the ciphertext encapsulates. The relation is deterministic encapsulation: `(K, theta) = G(H(ek) || m || salt)`, the three fixed-weight vectors sampled from `SHAKE256(theta)`, `u = r1 + h r2` and `v = Encode(m) + Truncate(s r2 + e)`. Decapsulation accepts exactly the ciphertexts that re-encrypt, so this is knowledge of the plaintext and of `K` of a ciphertext that decapsulates, with no Reed-Muller or Reed-Solomon decoder in the proof. It does **not** prove knowledge of the decapsulation key. `hqc_host.h` re-implements deterministic encapsulation and reproduces the reference's ciphertexts and keys at all three sets.
+
+The design avoids every rotation and dense product. The prover commits the dense vectors `r1`, `r2`, `e` and the two quotients by `X^n - 1`, and three challenges test polynomial identities over `F_2[X]` at a point of the field: the two ciphertext equations, which are affine in the committed bits because `h`, `s`, `u`, `v` are public, and "each dense vector is the indicator of its support", with `rho^pos` computed from the position's bits. `Encode(m)(rho)` needs only the Reed-Solomon code word's bits, since the Reed-Muller code repeats a word that is linear in each symbol. The sampler's integer arithmetic (`i + ((R (n - i)) >> 32)` and the replacement of repeated positions) runs in a Goldilocks extension. Replacing pairwise equality flags by one product per position halved the proving time (52 ms to 26 ms on an M2 Pro).
+
+The identities have degree about `2 n` in their challenges, and the three challenges share a round, so that round's error is about `5.9 n / |F|`. The binary domain's per-round target is therefore `2^-111` for HQC-1 at `v2` (`2^-110` and `2^-109.5` for HQC-3 and HQC-5) and `2^-239` at `v2q`, below the `2^-123` and `2^-251` of the signature proofs. A second independent draw of each challenge would restore the higher target at about twice the cost of the identities. That is not implemented.
+
+| Set | Parameters | `K` | Proof (B) | Prove (ms) | Verify (ms) |
+| --- | --- | --- | ---: | ---: | ---: |
+| `hqc-1` | `v2` | public | 76,034 | 47.0 | 14.3 |
+| `hqc-1` | `v2` | hidden | 76,162 | 46.8 | 14.2 |
+| `hqc-1` | `v2q` | public | 168,232 | 97.9 | 29.6 |
+| `hqc-3` | `v2` | public | 87,572 | 79.8 | 24.7 |
+| `hqc-5` | `v2` | public | 96,660 | 120.2 | 37.9 |
+
+Medians of 27 proofs on one pinned thread of `icom`, as in the status table. `sigpop_bench --schemes hqc` runs them. [Every HQC row](../analysis/signature-pop/README.md)
 
 ## Wave (deferred)
 

@@ -115,12 +115,27 @@ build_qruov() {
     "$msg_bytes" 58
 }
 
+# HQC-KEM (gen_kem_fixture.c). The reference includes x86 intrinsics
+# headers, so this recipe runs on x86-64 only.
+build_hqc() {
+  local src="$refs/src/hqc/hqc" v
+  mkdir -p "$work/hqc"
+  for v in 1 3 5; do
+    "$cc" -O2 -w -march=native -I"$src/src/common/hqc-$v" \
+      -I"$src/src/ref/hqc-$v" -I"$src/src/ref" -I"$src/src/common" \
+      -I"$src/lib/fips202" "$here/gen_kem_fixture.c" "$src"/src/common/*.c \
+      "$src"/src/ref/*.c "$src/lib/fips202/fips202.c" -o "$work/hqc/gen_$v"
+    "$work/hqc/gen_$v" "$out/hqc_$v.bin"
+  done
+}
+
 for s in $schemes; do
   case "$s" in
     uov) build_uov ;;
     mayo) build_mayo ;;
     snova) build_snova ;;
     qruov) build_qruov ;;
+    hqc) build_hqc ;;
     *) echo "make_fixtures.sh: no recipe for $s" >&2; exit 2 ;;
   esac
 done

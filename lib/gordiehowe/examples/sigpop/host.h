@@ -88,6 +88,21 @@ inline ByteVec shake256(const ByteVec &in, size_t out_bytes) {
 inline ByteVec shake128(const ByteVec &in, size_t out_bytes) {
   return xof(EVP_shake128(), in, out_bytes);
 }
+// SHA3-256(IN) and SHA3-512(IN), on the host (OpenSSL).
+inline ByteVec digest(const EVP_MD *md, const ByteVec &in) {
+  ByteVec out(size_t(EVP_MD_get_size(md)));
+  unsigned len = 0;
+  EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+  const bool ok = ctx != nullptr && EVP_DigestInit_ex(ctx, md, nullptr) == 1 &&
+                  EVP_DigestUpdate(ctx, in.data(), in.size()) == 1 &&
+                  EVP_DigestFinal_ex(ctx, out.data(), &len) == 1 &&
+                  len == out.size();
+  EVP_MD_CTX_free(ctx);
+  if (!ok) throw std::runtime_error("the host hash failed");
+  return out;
+}
+inline ByteVec sha3_256(const ByteVec &in) { return digest(EVP_sha3_256(), in); }
+inline ByteVec sha3_512(const ByteVec &in) { return digest(EVP_sha3_512(), in); }
 
 // A binary field K = GF(2)[X] / (MODULUS) of 2^BITS elements (BITS = 4 or
 // 8), an element the bits of its polynomial: the reference implementations'

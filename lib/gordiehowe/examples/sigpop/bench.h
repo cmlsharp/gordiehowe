@@ -57,6 +57,9 @@ struct Options {
   // the bit flips do not reach (a noncanonical encoding of a valid
   // signature); a prover with any of them must fail.
   std::vector<ByteVec> invalid_signatures;
+  // With check: statements ("public keys") besides the first and last bit
+  // flips under which the honest proof must not verify.
+  std::vector<ByteVec> changed_keys;
 };
 
 // One measured configuration.
@@ -84,7 +87,20 @@ struct Result {
   }
 };
 
-// The assignment A with bit AT of the byte string X flipped, built by MAKE.
+// POP's witness for the key PK, the message MSG and the signature SIG. A
+// system whose witness reads the statement (HQC's re-encryption) defines
+// witness_for(pk, msg, sig).
+template <class Pop>
+auto witness_of(const Pop &pop, const ByteVec &pk, const ByteVec &msg,
+                const ByteVec &sig) {
+  if constexpr (requires { pop.witness_for(pk, msg, sig); }) {
+    return pop.witness_for(pk, msg, sig);
+  } else {
+    return pop.witness(msg, sig);
+  }
+}
+
+// The byte string X with bit AT flipped.
 inline ByteVec flipped(ByteVec x, size_t at) {
   x.at(at / 8) ^= uint8_t(1u << (at % 8));
   return x;
@@ -132,7 +148,7 @@ Result measure(const std::string &scheme, Message mode, const Fixture &fx,
   for (size_t rep = 0; rep <= o.reps; ++rep) {
     t0 = Clock::now();
     auto prover = compiled->prepare(pop->statement(fx.pk, fx.msg));
-    proof = prover.prove(pop->witness(fx.msg, fx.sig), rng, opts);
+    proof = prover.prove(witness_of(*pop, fx.pk, fx.msg, fx.sig), rng, opts);
     const double p_ms = ms_since(t0);
     t0 = Clock::now();
     auto verifier = compiled->prepare(pop->statement(fx.pk, fx.msg));
@@ -166,6 +182,9 @@ Result measure(const std::string &scheme, Message mode, const Fixture &fx,
     if (!rejects(flipped(fx.pk, 0), fx.msg) ||
         !rejects(flipped(fx.pk, 8 * fx.pk.size() - 1), fx.msg))
       throw std::runtime_error(scheme + ": a changed key accepted");
+    for (const ByteVec &other : o.changed_keys)
+      if (!rejects(other, fx.msg))
+        throw std::runtime_error(scheme + ": a changed statement accepted");
     if (mode == Message::kPublic && !fx.msg.empty() &&
         (!rejects(fx.pk, flipped(fx.msg, 0)) ||
          !rejects(fx.pk, flipped(fx.msg, 8 * fx.msg.size() - 1))))
@@ -184,7 +203,7 @@ Result measure(const std::string &scheme, Message mode, const Fixture &fx,
       bad.require_satisfied = false;
       try {
         auto prep = compiled->prepare(pop->statement(fx.pk, fx.msg));
-        const auto pf = prep.prove(pop->witness(msg, sig), rng, bad);
+        const auto pf = prep.prove(witness_of(*pop, fx.pk, msg, sig), rng, bad);
         return prep.verify(pf, nullptr, o.multithreaded);
       } catch (const std::runtime_error &) {
         return false;

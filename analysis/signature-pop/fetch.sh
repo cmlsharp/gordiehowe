@@ -48,3 +48,13 @@ echo "$packages" | while IFS='|' read -r scheme archive pin; do
   fi
   echo "$scheme: $pin"
 done
+
+# HQC-KEM is not in the NIST round: its reference implementation is the
+# project's repository at the release the HQC proof targets.
+hqc_commit=06567ccbad10580d78dd7863b15d23f41076d57f  # v5.1.0, 2026-10-26
+if [ ! -d "$refs/src/hqc/hqc" ]; then
+  mkdir -p "$refs/src/hqc"
+  git clone -q https://gitlab.com/pqc-hqc/hqc.git "$refs/src/hqc/hqc"
+fi
+git -C "$refs/src/hqc/hqc" checkout -q "$hqc_commit"
+echo "hqc: $(git -C "$refs/src/hqc/hqc" rev-parse HEAD)"

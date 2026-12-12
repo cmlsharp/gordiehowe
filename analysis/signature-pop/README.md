@@ -134,3 +134,24 @@ The same machine, build and protocol, 12 December 2026. Another user's compilati
 | `qruov-5-l3-aes` | `v2q` | hidden | 240,746 (239,450–241,994) | 319.4 | 133.2 | 161 |
 
 On an Apple M2 Pro the `qruov-1-l3-aes` `v2` proofs take 25 ms to produce and 9.3 ms to verify.
+
+## HQC-KEM
+
+Knowledge of the plaintext of a ciphertext (`lib/gordiehowe/examples/hqc/hqc.h`), against the HQC reference implementation `v5.1.0` (commit `06567ccb`, which `fetch.sh` checks out). The fixture's "public key" is the encapsulation key followed by the ciphertext, its "message" the shared key and its "signature" the plaintext. `public` states the shared key and `hidden` keeps it private. `gen_kem_fixture.c` builds on x86-64 only, because the reference includes x86 intrinsics headers. The same machine, build and protocol, 12 December 2026, idle (the `uov-Ip-pkc` control took 4.77 ms).
+
+| Set | Parameters | `K` | Proof (B), median (range) | Prove (ms) | Verify (ms) |
+| --- | --- | --- | ---: | ---: | ---: |
+| `hqc-1` | `v2` | public | 76,034 (75,458–76,674) | 47.0 | 14.3 |
+| `hqc-1` | `v2` | hidden | 76,162 (74,946–76,578) | 46.8 | 14.2 |
+| `hqc-1` | `v2q` | public | 168,232 (166,216–169,624) | 97.9 | 29.6 |
+| `hqc-1` | `v2q` | hidden | 167,848 (166,600–168,664) | 97.8 | 29.5 |
+| `hqc-3` | `v2` | public | 87,572 (87,028–87,892) | 79.8 | 24.7 |
+| `hqc-3` | `v2` | hidden | 87,700 (86,868–88,116) | 80.0 | 24.6 |
+| `hqc-3` | `v2q` | public | 189,656 (188,312–190,472) | 166.2 | 52.1 |
+| `hqc-3` | `v2q` | hidden | 189,608 (188,696–190,904) | 165.0 | 51.2 |
+| `hqc-5` | `v2` | public | 96,660 (96,148–97,236) | 120.2 | 37.9 |
+| `hqc-5` | `v2` | hidden | 96,660 (95,860–97,588) | 120.0 | 37.9 |
+| `hqc-5` | `v2q` | public | 208,114 (206,962–209,074) | 269.1 | 94.6 |
+| `hqc-5` | `v2q` | hidden | 207,874 (206,722–208,690) | 262.4 | 94.5 |
+
+The binary domain's per-round target is `2^-111` (HQC-1), `2^-110` (HQC-3) and `2^-109.5` (HQC-5) at `v2` and 128 bits higher at `v2q`; `docs/signature-pop.md` explains why. On an Apple M2 Pro the `hqc-1` `v2` proof takes 26 ms to produce and 9 ms to verify. Before the sampler's pairwise equality flags were replaced by one product per position it took 52 ms and 14 ms, with a 101 KB proof.

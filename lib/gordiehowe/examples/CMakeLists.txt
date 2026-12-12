@@ -18,7 +18,8 @@
 #   sigpop/            proofs of possession of the NIST additional-signature
 #                      candidates (docs/signature-pop.md): the shared parts
 #                      and the master bench; uov/, mayo/, snova/ and qruov/
-#                      are its schemes
+#                      are its schemes, and hqc/ the HQC-KEM proof of
+#                      plaintext knowledge
 #   shared/            setup and test helpers the applications share
 #
 # The example systems' builders are explicitly instantiated for every

@@ -11,11 +11,12 @@ gordiehowe_add_bench(sigpop_bench ../uov/uov_schemes.cc
                      ../mayo/mayo_schemes.cc
                      ../snova/snova_schemes.cc
                      ../qruov/qruov_schemes.cc
+                     ../hqc/hqc_schemes.cc
                      SETS gf128_sha256 gf256 rom_emu qrom_emu)
 target_link_libraries(sigpop_bench OpenSSL::Crypto)
 set(GH_SIGPOP_FIXTURES ${CMAKE_SOURCE_DIR}/../analysis/signature-pop/fixtures)
 foreach(SET uov-Ip-pkc uov-Is-pkc mayo-1 mayo-2 snova-I-B snova-I-K
-            snova-I-S qruov-1-l3-aes qruov-1-l3-aes-rej)
+            snova-I-S qruov-1-l3-aes qruov-1-l3-aes-rej hqc-1)
   foreach(PROFILE v2 v2q)
     add_test(NAME SigPop.${SET}.${PROFILE}
              COMMAND sigpop_bench bench --fixtures ${GH_SIGPOP_FIXTURES}

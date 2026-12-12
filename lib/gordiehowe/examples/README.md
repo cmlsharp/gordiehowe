@@ -59,7 +59,9 @@ Read `sigpop/common.h`, then a scheme's relation header: `uov/uov.h`,
 `mayo/mayo.h` (with `mayo_host.h`, its verifier on the host, and
 `sigpop/aes.h`, AES-128 under a private key), `snova/snova.h`,
 `qruov/qruov.h` (two domains: the hash in the binary one, the equations
-modulo 127 in a Goldilocks extension). Each
+modulo 127 in a Goldilocks extension). `hqc/hqc.h` is not a signature: it
+proves knowledge of the plaintext of an HQC-KEM ciphertext by
+re-encryption, with polynomial identities at verifier challenges. Each
 scheme registers its parameter sets in `<scheme>/<scheme>_schemes.cc`, and
 `sigpop/sigpop_bench.cc` runs them all the same way (`sigpop/bench.h`).
 These directories do not follow the file names below: a relation header
