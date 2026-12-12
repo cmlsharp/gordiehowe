@@ -57,7 +57,9 @@ signatures of the NIST additional-signature candidates under a public key,
 on a public or a hidden message ([the plan](../../../docs/signature-pop.md)).
 Read `sigpop/common.h`, then a scheme's relation header: `uov/uov.h`,
 `mayo/mayo.h` (with `mayo_host.h`, its verifier on the host, and
-`sigpop/aes.h`, AES-128 under a private key), `snova/snova.h`. Each
+`sigpop/aes.h`, AES-128 under a private key), `snova/snova.h`,
+`qruov/qruov.h` (two domains: the hash in the binary one, the equations
+modulo 127 in a Goldilocks extension). Each
 scheme registers its parameter sets in `<scheme>/<scheme>_schemes.cc`, and
 `sigpop/sigpop_bench.cc` runs them all the same way (`sigpop/bench.h`).
 These directories do not follow the file names below: a relation header

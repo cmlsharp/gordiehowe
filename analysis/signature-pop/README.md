@@ -6,7 +6,7 @@ This directory holds the tooling and measurements for [the plan](../../docs/sign
 
 ```sh
 analysis/signature-pop/fetch.sh /path/to/refs            # download, check SHA-256, extract
-analysis/signature-pop/make_fixtures.sh /path/to/refs /path/to/fixtures uov mayo snova
+analysis/signature-pop/make_fixtures.sh /path/to/refs /path/to/fixtures uov mayo snova qruov
 ```
 
 `gen_fixture.c` links against an unmodified reference implementation through the NIST API. It writes a fixture only after the reference verifier has opened the signed message and rejected a changed signature and a changed message. The fixtures under `fixtures/` are the ones CTest uses. Keys come from each package's own `randombytes`, so regenerated fixtures differ.
@@ -105,3 +105,32 @@ The same machine, build and protocol, 12 December 2026. Key (ms) is the packing 
 | `snova-V-B` | `v2q` | hidden | 106,644 (105,684–107,412) | 121.2 | 49.4 | 2,317 |
 
 On an Apple M2 Pro the `snova-I-B` `v2` proofs take 13 ms to produce and 3.7 ms to verify.
+
+## QR-UOV
+
+The same machine, build and protocol, 12 December 2026. Another user's compilation ran on the machine during these runs (load average 56 to 139 of 256 threads). A control run of `uov-Ip-pkc` at the same time took 5.02 ms to prove, against 4.76 ms on the idle machine, so read these times as up to about 5% high. `qruov-1-l3-aes-rej` is the same parameter set on a signature whose hash stream exercises rejection sampling.
+
+| Set | Parameters | Relation | Proof (B), median (range) | Prove (ms) | Verify (ms) | Key (ms) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `qruov-1-l3-aes` | `v2` | public | 75,110 (74,630–75,686) | 41.9 | 15.2 | 12.0 |
+| `qruov-1-l3-aes` | `v2` | hidden | 77,126 (76,358–77,542) | 43.6 | 15.7 | 12.0 |
+| `qruov-1-l3-aes` | `v2q` | public | 166,076 (164,684–167,516) | 75.7 | 25.4 | 13.5 |
+| `qruov-1-l3-aes` | `v2q` | hidden | 168,888 (167,448–170,136) | 78.4 | 26.1 | 12.6 |
+| `qruov-1-l3-aes-rej` | `v2` | public | 75,046 (74,150–75,654) | 41.9 | 15.3 | 12.0 |
+| `qruov-1-l3-aes-rej` | `v2` | hidden | 77,062 (76,646–77,798) | 43.5 | 15.7 | 11.9 |
+| `qruov-1-l3-shake` | `v2` | public | 75,174 (74,438–75,526) | 41.8 | 15.2 | 12.7 |
+| `qruov-1-l3-shake` | `v2` | hidden | 77,094 (76,326–77,606) | 43.4 | 15.6 | 12.6 |
+| `qruov-1-l10-aes` | `v2` | public | 103,206 (102,470–103,686) | 197.1 | 84.6 | 182 |
+| `qruov-1-l10-aes` | `v2` | hidden | 104,902 (104,230–105,254) | 198.6 | 85.0 | 183 |
+| `qruov-1-l10-aes` | `v2q` | public | 223,636 (221,956–224,452) | 332.9 | 143.1 | 189 |
+| `qruov-1-l10-aes` | `v2q` | hidden | 226,432 (225,280–227,632) | 334.7 | 143.3 | 190 |
+| `qruov-3-l3-aes` | `v2` | public | 96,902 (96,102–97,574) | 91.8 | 37.1 | 61.5 |
+| `qruov-3-l3-aes` | `v2` | hidden | 99,126 (98,358–99,958) | 92.8 | 37.3 | 61.5 |
+| `qruov-3-l3-aes` | `v2q` | public | 203,360 (201,584–204,608) | 159.2 | 60.7 | 68.1 |
+| `qruov-3-l3-aes` | `v2q` | hidden | 207,364 (206,260–208,564) | 161.0 | 61.2 | 66.0 |
+| `qruov-5-l3-aes` | `v2` | public | 117,190 (116,166–117,638) | 187.2 | 81.7 | 147 |
+| `qruov-5-l3-aes` | `v2` | hidden | 118,566 (117,510–119,078) | 188.6 | 82.0 | 148 |
+| `qruov-5-l3-aes` | `v2q` | public | 238,826 (237,242–240,698) | 317.7 | 132.5 | 161 |
+| `qruov-5-l3-aes` | `v2q` | hidden | 240,746 (239,450–241,994) | 319.4 | 133.2 | 161 |
+
+On an Apple M2 Pro the `qruov-1-l3-aes` `v2` proofs take 25 ms to produce and 9.3 ms to verify.

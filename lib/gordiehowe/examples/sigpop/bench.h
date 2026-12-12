@@ -53,6 +53,10 @@ struct Options {
   bool check = false;
   bool multithreaded = false;
   bool report = false;  // print the compile report
+  // With check: signatures that the scheme's verifier rejects for a reason
+  // the bit flips do not reach (a noncanonical encoding of a valid
+  // signature); a prover with any of them must fail.
+  std::vector<ByteVec> invalid_signatures;
 };
 
 // One measured configuration.
@@ -190,6 +194,9 @@ Result measure(const std::string &scheme, Message mode, const Fixture &fx,
     for (size_t at : {size_t{0}, sb / 3, sb / 2, sb - 1})
       if (cheats(fx.msg, flipped(fx.sig, at)))
         throw std::runtime_error(scheme + ": a changed signature accepted");
+    for (const ByteVec &bad : o.invalid_signatures)
+      if (cheats(fx.msg, bad))
+        throw std::runtime_error(scheme + ": an invalid signature accepted");
     if (mode == Message::kHidden && !fx.msg.empty() &&
         cheats(flipped(fx.msg, 3), fx.sig))
       throw std::runtime_error(scheme + ": a changed hidden message accepted");

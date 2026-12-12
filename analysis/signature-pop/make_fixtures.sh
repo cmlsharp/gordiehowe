@@ -88,11 +88,39 @@ build_snova() {
   done
 }
 
+# QR-UOV. The reference calls explicit_bzero, which macOS does not declare;
+# the define below replaces it there and changes nothing the verifier reads.
+# The last fixture signs the message 58 59 .. under a fresh key; with the
+# key the checked-in fixture has, its hash stream has two bytes that
+# rejection sampling replaces and one that it skips. A regenerated fixture
+# has another key, so scan seeds (qruov_host.h's hash_stream) for such a
+# message.
+build_qruov() {
+  local src="$refs/src/qr_uov/QR_UOV - Round3/Reference_Implementation/ref"
+  local cfg param aes name
+  mkdir -p "$work/qruov"
+  for cfg in 1q127L3:1:aes 1q127L3:0:shake 1q127L10:1:aes 3q127L3:1:aes \
+             5q127L3:1:aes; do
+    param="${cfg%%:*}"; name="${cfg##*:}"; aes="${cfg#*:}"; aes="${aes%%:*}"
+    "$cc" -O2 -w -DQRUOV_PARAM_"$param" -DPRG_IS_AES="$aes" \
+      '-Dexplicit_bzero(p,n)=memset((p),0,(n))' -I"$src" -I"$ssl/include" \
+      -DGH_SMLEN_T='unsigned long long' -include "$src/rng.h" \
+      "$here/gen_fixture.c" "$src/sign.c" "$src/qruov_common.c" \
+      "$src/qrop.c" "$src/rng.c" "$src/prg.c" "$src/prim.c" "$src/linsys.c" \
+      "$src/qruov.c" -L"$ssl/lib" -lcrypto -o "$work/qruov/gen_${param}_$name"
+    "$work/qruov/gen_${param}_$name" "$out/qruov_${param}_$name.bin" \
+      "$msg_bytes"
+  done
+  "$work/qruov/gen_1q127L3_aes" "$out/qruov_1q127L3_aes_rej.bin" \
+    "$msg_bytes" 58
+}
+
 for s in $schemes; do
   case "$s" in
     uov) build_uov ;;
     mayo) build_mayo ;;
     snova) build_snova ;;
+    qruov) build_qruov ;;
     *) echo "make_fixtures.sh: no recipe for $s" >&2; exit 2 ;;
   esac
 done
