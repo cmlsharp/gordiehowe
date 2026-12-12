@@ -34,7 +34,19 @@ if(GORDIEHOWE_MLX)
   find_library(GORDIEHOWE_MLX_LIBRARY mlx
                HINTS "${GORDIEHOWE_MLX_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
   message(STATUS "MLX device backend: ${GORDIEHOWE_MLX_LIBRARY}")
+  # A CUDA build of MLX (Linux) takes the kernels as CUDA C++; the Metal
+  # build, on Apple silicon, as Metal Shading Language.
+  if(APPLE)
+    set(gh_mlx_cuda_default OFF)
+  else()
+    set(gh_mlx_cuda_default ON)
+  endif()
+  option(GORDIEHOWE_MLX_CUDA "The MLX package is a CUDA build"
+         ${gh_mlx_cuda_default})
   add_library(gpu_backend STATIC gpu_backend_mlx.cc)
+  if(GORDIEHOWE_MLX_CUDA)
+    target_compile_definitions(gpu_backend PRIVATE GORDIEHOWE_MLX_CUDA=1)
+  endif()
   target_include_directories(gpu_backend SYSTEM PRIVATE
                              "${GORDIEHOWE_MLX_ROOT}/include")
   # MLX's allocator class has members under #ifndef NDEBUG; the package is a
@@ -48,6 +60,24 @@ endif()
 
 proofs_add_tests(gpu_backend_test)
 target_link_libraries(gpu_backend_test OpenSSL::Crypto)
+
+# The kernels as host C++ (kernel_emit.cc), and the backend's pipelines
+# over them (kernel_host_test.cc): the kernels' logic in every build, device
+# or not. The emitter runs on the build host, so a cross build has no host
+# test.
+add_executable(gpu_kernel_emit kernel_emit.cc)
+if(NOT CMAKE_CROSSCOMPILING)
+  add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/host_kernels.inc
+    COMMAND gpu_kernel_emit host > ${CMAKE_CURRENT_BINARY_DIR}/host_kernels.inc
+    DEPENDS gpu_kernel_emit
+    VERBATIM)
+  proofs_add_test(kernel_host_test
+                  ${CMAKE_CURRENT_BINARY_DIR}/host_kernels.inc)
+  target_include_directories(kernel_host_test PRIVATE
+                             ${CMAKE_CURRENT_BINARY_DIR})
+  target_link_libraries(kernel_host_test OpenSSL::Crypto)
+endif()
 
 # Kernel microbenchmarks against the CPU routines (build/bench/).
 add_executable(gpu_kernel_bench gpu_kernel_bench.cc)

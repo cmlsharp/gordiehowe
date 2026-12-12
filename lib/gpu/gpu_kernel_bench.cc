@@ -2,17 +2,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Kernel microbenchmarks of the device backend (gpu_backend.h) against the
-// CPU routines on one thread, at the provers' table shapes. Prints one
-// GPU_KERNEL line per case:
+// CPU routines on one thread, at the provers' table shapes. Each figure is
+// the median of --reps runs after one warm-up. One line per case:
+//
 //   GPU_KERNEL hash=<alg> layout=<row|col> nrow= ncol= elt_bytes= bytes=
 //     cpu_ms= gpu_ms= gpu_host_ms= gpu_device_ms= speedup=
-// cpu_ms is OpenSSL's hardware SHA through the same column gather the
-// Ligero prover uses (32 elements per Update) and the CPU tree; gpu_ms is
-// the wall time of commit_columns, of which gpu_host_ms packs inputs and
-// converts outputs and gpu_device_ms waits for the kernels. Each figure is
-// the median of --reps runs after one warm-up.
+//       A commitment: cpu_ms is OpenSSL's hardware SHA through the column
+//       gather the Ligero prover uses (32 elements per Update) and the CPU
+//       tree; gpu_ms is the wall time of commit_columns, of which
+//       gpu_host_ms packs inputs and converts outputs and gpu_device_ms
+//       waits for the kernels.
+//   GPU_MUL field=<name> n= cpu_mul_per_s= gpu_mul_per_s= ratio=
+//       Elementwise products: the field class's mulf on one core against
+//       the product kernel (device time only, 16 products per element so
+//       that the dispatch does not dominate).
+//   GPU_EXTEND field=<name> rows= n= m= cpu_ms= gpu_ms= speedup=
+//       Reed-Solomon row extension: the encoder's interpolate on one core
+//       against extend_rows (Goldilocks) or, for binary fields, the cosets
+//       past the first by LCH14::FFT against binary_coset_fft.
 //
-//   gpu_kernel_bench [--reps N] [--max-mib M]
+//   gpu_kernel_bench [--reps N] [--max-mib M] [--only hash|mul|extend]
 
 #include <algorithm>
 #include <chrono>
@@ -25,6 +34,12 @@
 
 #include <openssl/sha.h>
 
+#include "algebra/fp_goldilocks.h"
+#include "algebra/fp_goldilocks4.h"
+#include "algebra/reed_solomon_fp.h"
+#include "gf2k/gf2_128.h"
+#include "gf2k/gf2_256.h"
+#include "gf2k/lch14.h"
 #include "gpu/gpu_backend.h"
 
 namespace {
@@ -123,15 +138,185 @@ void run_case(HashAlg alg, bool column_major, size_t nrow, size_t ncol,
               median(cpu) / median(gpu));
   std::fflush(stdout);
 }
+// One core's products per second: N elements, REPS passes of a *= b.
+template <class F>
+double cpu_mul_rate(const F& f, size_t n, int reps) {
+  uint8_t c = 1;
+  const auto fill = [&](size_t m, uint8_t* b) {
+    for (size_t i = 0; i < m; ++i) b[i] = (c = c * 167 + 13);
+  };
+  std::vector<typename F::Elt> a(n), b(n);
+  for (size_t i = 0; i < n; ++i) {
+    a[i] = f.sample(fill);
+    b[i] = f.sample(fill);
+  }
+  std::vector<double> t;
+  for (int r = 0; r < reps; ++r) {
+    const auto t0 = Clock::now();
+    for (int k = 0; k < 16; ++k)
+      for (size_t i = 0; i < n; ++i) f.mul(a[i], b[i]);
+    t.push_back(ms_since(t0));
+  }
+  return 16.0 * n / (median(t) / 1e3);
+}
+
+void run_mul(int reps) {
+  using namespace proofs;
+  const size_t n = size_t{1} << 20;
+  std::vector<uint64_t> a(n), b(n), out(n);
+  uint64_t x = 0x9e3779b97f4a7c15ull;
+  for (size_t i = 0; i < n; ++i) {
+    x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+    a[i] = x % Fp64G::kP;
+    x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+    b[i] = x % Fp64G::kP;
+  }
+  const auto device_rate = [&](auto&& call, double per_call) {
+    std::vector<double> t;
+    for (int r = 0; r <= reps; ++r) {
+      gpu::reset_stats();
+      call();
+      if (r) t.push_back(gpu::stats().device_ms);
+    }
+    return per_call / (median(t) / 1e3);
+  };
+  const auto report = [](const char* name, size_t count, double cpu,
+                         double dev) {
+    std::printf("GPU_MUL field=%s n=%zu cpu_mul_per_s=%.3e gpu_mul_per_s=%.3e "
+                "ratio=%.2f\n", name, count, cpu, dev, dev / cpu);
+    std::fflush(stdout);
+  };
+  report("Goldilocks", n, cpu_mul_rate(goldilocks_base(), n, reps),
+         device_rate([&] { gpu::goldilocks_mul(a.data(), b.data(), n,
+                                               out.data(), 16); }, 16.0 * n));
+  for (size_t limbs : {size_t{4}, size_t{8}}) {
+    std::vector<uint32_t> p(n * limbs), q(n * limbs), r(n * limbs);
+    for (auto& w : p) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; w = uint32_t(x); }
+    for (auto& w : q) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; w = uint32_t(x); }
+    const double dev = device_rate(
+        [&] { gpu::binary_mul(limbs, p.data(), q.data(), n, r.data(), 16); },
+        16.0 * n);
+    if (limbs == 4)
+      report("GF(2^128)", n, cpu_mul_rate(GF2_128<>(), n, reps), dev);
+    else
+      report("GF(2^256)", n, cpu_mul_rate(GF2_256<>(), n, reps), dev);
+  }
+}
+
+template <class Field, class Factory>
+void run_goldilocks_extend(const char* name, const Factory& factory,
+                           size_t comps, size_t rows, size_t n, size_t m,
+                           int reps) {
+  using Elt = typename Field::Elt;
+  std::vector<Elt> base(rows * m), work;
+  auto* raw = reinterpret_cast<uint64_t*>(base.data());
+  uint64_t x = 0x243f6a8885a308d3ull;
+  for (size_t i = 0; i < rows * m * comps; ++i) {
+    x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+    raw[i] = x % proofs::Fp64G::kP;
+  }
+  const auto interp = factory.make(n, m);
+  const auto code = *interp->device_code();
+  std::vector<double> cpu, dev;
+  std::vector<Elt> want;
+  for (int r = 0; r <= reps; ++r) {
+    work = base;
+    auto t0 = Clock::now();
+    for (size_t i = 0; i < rows; ++i) interp->interpolate(&work[i * m]);
+    const double c = ms_since(t0);
+    want = work;
+    work = base;
+    t0 = Clock::now();
+    proofs::gpu::extend_rows(code, reinterpret_cast<uint64_t*>(work.data()),
+                             rows, m);
+    const double g = ms_since(t0);
+    if (std::memcmp(work.data(), want.data(), rows * m * sizeof(Elt)) != 0) {
+      std::fprintf(stderr, "MISMATCH\n");
+      std::exit(1);
+    }
+    if (r) { cpu.push_back(c); dev.push_back(g); }
+  }
+  std::printf("GPU_EXTEND field=%s rows=%zu n=%zu m=%zu cpu_ms=%.3f "
+              "gpu_ms=%.3f speedup=%.2f\n", name, rows, n, m, median(cpu),
+              median(dev), median(cpu) / median(dev));
+  std::fflush(stdout);
+}
+
+template <class F>
+void run_binary_cosets(const char* name, const F& f, size_t limbs, size_t rows,
+                       unsigned l, size_t nc, int reps) {
+  using Elt = typename F::Elt;
+  const proofs::LCH14<F> fft(f);
+  const size_t n = size_t{1} << l;
+  unsigned bits = l + 1;
+  while ((uint64_t{1} << bits) < ((1 + nc) << l)) ++bits;
+  std::vector<Elt> what(l * bits);
+  for (unsigned i = 0; i < l; ++i)
+    for (unsigned j = 0; j < bits; ++j) what[i * bits + j] = fft.WHat_DEBUG(i, j);
+  uint8_t c = 1;
+  const auto fill = [&](size_t m, uint8_t* b) {
+    for (size_t i = 0; i < m; ++i) b[i] = (c = c * 167 + 13);
+  };
+  std::vector<Elt> coeffs(rows * n), want(rows * nc * n), got(rows * nc * n);
+  for (auto& e : coeffs) e = f.sample(fill);
+  proofs::gpu::BinaryCode code;
+  code.limbs = limbs; code.l = l; code.first = 1; code.nc = nc;
+  code.bits = bits;
+  code.what = reinterpret_cast<const uint32_t*>(what.data());
+  std::vector<double> cpu, dev;
+  for (int r = 0; r <= reps; ++r) {
+    auto t0 = Clock::now();
+    for (size_t i = 0; i < rows; ++i)
+      for (size_t k = 0; k < nc; ++k) {
+        std::copy_n(&coeffs[i * n], n, &want[(i * nc + k) * n]);
+        fft.FFT(l, (1 + k) << l, &want[(i * nc + k) * n]);
+      }
+    const double cms = ms_since(t0);
+    t0 = Clock::now();
+    proofs::gpu::binary_coset_fft(
+        code, reinterpret_cast<const uint32_t*>(coeffs.data()), n * limbs,
+        rows, reinterpret_cast<uint32_t*>(got.data()), nc * n * limbs);
+    const double g = ms_since(t0);
+    if (std::memcmp(got.data(), want.data(), got.size() * sizeof(Elt)) != 0) {
+      std::fprintf(stderr, "MISMATCH\n");
+      std::exit(1);
+    }
+    if (r) { cpu.push_back(cms); dev.push_back(g); }
+  }
+  std::printf("GPU_EXTEND field=%s rows=%zu n=%zu m=%zu cpu_ms=%.3f "
+              "gpu_ms=%.3f speedup=%.2f\n", name, rows, n, (1 + nc) * n,
+              median(cpu), median(dev), median(cpu) / median(dev));
+  std::fflush(stdout);
+}
+
+void run_extend(int reps) {
+  using namespace proofs;
+  const Fp64G& base = goldilocks_base();
+  const SubgroupReedSolomonFactory<Fp64G> f1(goldilocks_root_2_32(), 32, base);
+  const Fp64G2ReedSolomonFactory<SubgroupReedSolomonFactory<Fp64G>> f2(f1);
+  const Fp64G4ReedSolomonFactory<SubgroupReedSolomonFactory<Fp64G>> f4(f1);
+  // The signed payment's odd rows, then wider and taller tableaux.
+  run_goldilocks_extend<Fp64G2>("Goldilocks^2", f2, 2, 32, 1024, 4095, reps);
+  run_goldilocks_extend<Fp64G2>("Goldilocks^2", f2, 2, 64, 4096, 16383, reps);
+  run_goldilocks_extend<Fp64G2>("Goldilocks^2", f2, 2, 128, 16384, 65535, reps);
+  run_goldilocks_extend<Fp64G2>("Goldilocks^2", f2, 2, 256, 65536, 262143, reps);
+  run_goldilocks_extend<Fp64G4>("Goldilocks^4", f4, 4, 64, 4096, 16383, reps);
+  run_goldilocks_extend<Fp64G4>("Goldilocks^4", f4, 4, 128, 16384, 65535, reps);
+  run_binary_cosets("GF(2^128)", GF2_128<>(), 4, 56, 11, 6, reps);
+  run_binary_cosets("GF(2^128)", GF2_128<>(), 4, 256, 13, 3, reps);
+  run_binary_cosets("GF(2^256)", GF2_256<>(), 8, 16, 14, 3, reps);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
   int reps = 5;
   size_t max_mib = 600;
+  std::string only;
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string a = argv[i];
     if (a == "--reps") reps = std::atoi(argv[i + 1]);
     if (a == "--max-mib") max_mib = std::strtoull(argv[i + 1], nullptr, 10);
+    if (a == "--only") only = argv[i + 1];
   }
   if (!proofs::gpu::compiled()) {
     std::fprintf(stderr, "built without GORDIEHOWE_MLX\n");
@@ -151,10 +336,13 @@ int main(int argc, char** argv) {
       {true, 16, 1 << 10, 8, 1}, {true, 16, 1 << 12, 8, 1},
       {true, 16, 1 << 14, 8, 1}, {true, 16, 1 << 16, 8, 1},
       {true, 16, 1 << 18, 8, 1}, {true, 16, 1 << 20, 8, 1}};
-  for (HashAlg alg : {HashAlg::kSha256, HashAlg::kSha384})
-    for (const auto& c : cases) {
-      if (c.nrow * c.ncol * c.words * 4 > (max_mib << 20)) continue;
-      run_case(alg, c.col, c.nrow, c.ncol, c.words, c.plen, reps);
-    }
+  if (only.empty() || only == "hash")
+    for (HashAlg alg : {HashAlg::kSha256, HashAlg::kSha384})
+      for (const auto& c : cases) {
+        if (c.nrow * c.ncol * c.words * 4 > (max_mib << 20)) continue;
+        run_case(alg, c.col, c.nrow, c.ncol, c.words, c.plen, reps);
+      }
+  if (only.empty() || only == "mul") run_mul(reps);
+  if (only.empty() || only == "extend") run_extend(reps);
   return 0;
 }

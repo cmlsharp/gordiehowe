@@ -175,6 +175,34 @@ class BasicMerkleCommitment {
     return mt_.layers_[1];
   }
 
+  // The commitment of columns the host serializes, hashed on the device:
+  // FILL(i, dst) writes leaf i's COL_BYTES column bytes, the stream commit()'s
+  // updhash would feed. The same nonces in the same RNG order, leaves and
+  // tree. Throws gpu::DeviceError on a device failure.
+  template <class Fill>
+  Digest commit_serialized(size_t col_bytes, Fill fill, RandomEngine &rng) {
+    const size_t plen = 1 + salt_len_, len = plen + col_bytes;
+    const size_t stride = (len + 3) / 4 * 4;
+    parallel::Buffer<uint8_t> msgs(n_ * stride);
+    for (size_t i = 0; i < n_; ++i) {
+      rng.bytes(nonce_[i].bytes, salt_len_);
+      std::memset(nonce_[i].bytes + salt_len_, 0,
+                  MerkleNonce::kLength - salt_len_);
+    }
+    parallel::for_each(n_, parallel::grain_for(n_, parallel::kChunks),
+                       [&](size_t i) {
+      uint8_t *m = msgs.data() + i * stride;
+      m[0] = kMerkleLeafTag;
+      std::memcpy(m + 1, nonce_[i].bytes, salt_len_);
+      fill(i, m + plen);
+      std::memset(m + len, 0, stride - len);
+    });
+    static_assert(sizeof(Digest) == Digest::kLength);
+    gpu::commit_messages(*device_hash(), msgs.data(), len, stride, n_,
+                         mt_.layers_[0].data);
+    return mt_.layers_[1];
+  }
+
   void open(BasicMerkleProof<Hash> &proof, const size_t pos[/*np*/],
             size_t np) {
     // fill in the nonces of the opening

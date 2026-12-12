@@ -119,6 +119,21 @@ public:
             gpu::row_major_view<Field>(tableau_.data(), p_.nrow, p_.block_enc,
                                        p_.dblock, ncol),
             rng);
+      } else if (mc_.device_hash() &&
+                 gpu::use_for_serialized_commit(
+                     p_.nrow * ncol * Field::kBytes,
+                     parallel::current != nullptr)) {
+        // Any other field: the host writes each column's canonical bytes
+        // (the stream of column_hash), the device hashes them.
+        commitment.root = mc_.commit_serialized(
+            p_.nrow * Field::kBytes,
+            [&](size_t j, uint8_t *dst) {
+              const Elt *col = &tableau_at(0, j + p_.dblock);
+              for (size_t i = 0; i < p_.nrow; ++i)
+                F.to_bytes_field(dst + i * Field::kBytes,
+                                 col[i * p_.block_enc]);
+            },
+            rng);
       } else {
         commitment.root = mc_.commit(updhash, rng);
       }
@@ -699,6 +714,7 @@ private:
                         const std::vector<char> *sub = nullptr) {
     const auto interp = interpolator.make(k, p_.block_enc);
     if (device_extend(*interp, first, n, k, sub)) return;
+    if (device_extend_binary(*interp, first, n)) return;
     parallel::for_chunks(
         n, parallel::grain_for(n, parallel::kChunks), [&](size_t b, size_t e) {
           for (size_t i = b; i < e; ++i) {
@@ -739,6 +755,51 @@ private:
               row[t * code->comps + c] = 0;
         }
       }
+      return true;
+    } else {
+      return false;
+    }
+  }
+
+  // The binary-field rows on the device backend (gpu/gpu_backend.h,
+  // binary_coset_fft), when the interpolator is the additive transform's
+  // (gf2k/lch14_reed_solomon.h) and the device's binary arithmetic pays: the
+  // host computes each row's first block and coefficients, the device every
+  // later coset. Returns false when the rows are still to be extended on the
+  // CPU.
+  template <class Interp>
+  bool device_extend_binary(const Interp &interp, size_t first, size_t n) {
+    if constexpr (Field::kCharacteristicTwo &&
+                  gpu::MemoryIsEncoding<Field>::value &&
+                  requires(Elt *y) { interp.first_block(y, y); }) {
+      const size_t fftn = interp.fft_size(), m = p_.block_enc;
+      if (n == 0 || fftn >= m) return false;
+      const size_t nc = (m + fftn - 1) / fftn - 1;
+      if (!gpu::use_for_binary(n * nc * fftn, parallel::current != nullptr))
+        return false;
+      const size_t L = sizeof(Elt) / 4;
+      std::vector<Elt> coeffs(n * fftn), out(n * nc * fftn);
+      parallel::for_each(n, parallel::grain_for(n, parallel::kChunks),
+                         [&](size_t i) {
+        interp.first_block(&tableau_at(first + i, 0), &coeffs[i * fftn]);
+      });
+      gpu::BinaryCode code;
+      code.limbs = L;
+      code.l = interp.log_size();
+      code.first = 1;
+      code.nc = nc;
+      code.bits = static_cast<unsigned>(std::bit_width(m - 1));
+      if (code.bits <= code.l) code.bits = code.l + 1;
+      const std::vector<Elt> what = interp.device_table(code.bits);
+      code.what = reinterpret_cast<const uint32_t *>(what.data());
+      gpu::binary_coset_fft(code,
+                            reinterpret_cast<const uint32_t *>(coeffs.data()),
+                            fftn * L, n,
+                            reinterpret_cast<uint32_t *>(out.data()),
+                            nc * fftn * L);
+      for (size_t i = 0; i < n; ++i)
+        std::copy_n(&out[i * nc * fftn], m - fftn,
+                    &tableau_at(first + i, fftn));
       return true;
     } else {
       return false;

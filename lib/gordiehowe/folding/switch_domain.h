@@ -15,6 +15,7 @@
 #include "gf2k/gf2_256.h"
 #include "gf2k/lch14_reed_solomon.h"
 #include "gordiehowe/lib/ring_core.h"
+#include "gpu/gpu_backend.h"
 
 namespace proofs::gordiehowe::folding {
 
@@ -101,6 +102,35 @@ template <> class SwitchDomain<GF2_256<>> {
     OuterBinaryBasis basis(f_);
     LCH14ReedSolomon<OuterBinaryBasis> rs(size_.k, size_.n, basis);
     std::vector<E> result(16 * size_.n), row(size_.n);
+    // On the device backend where its binary arithmetic pays
+    // (gpu/gpu_backend.h, binary_coset_fft): the host computes each row's
+    // first block and its coefficients, the device every later coset of the
+    // sixteen rows at once.
+    const size_t fftn = rs.fft_size();
+    if (fftn < size_.n && gpu::use_for_binary(16 * (size_.n - fftn), false)) {
+      const size_t nc = size_.n / fftn - 1, L = sizeof(E) / 4;
+      std::vector<E> coeffs(16 * fftn), out(16 * nc * fftn);
+      for (size_t j = 0; j < 16; ++j) {
+        for (size_t q = 0; q < size_.k; ++q) row[q] = message[16 * q + j];
+        rs.first_block(row.data(), &coeffs[j * fftn]);
+        for (size_t q = 0; q < fftn; ++q) result[16 * q + j] = row[q];
+      }
+      gpu::BinaryCode code;
+      code.limbs = L;
+      code.l = rs.log_size();
+      code.first = 1;
+      code.nc = nc;
+      code.bits = static_cast<unsigned>(std::bit_width(size_.n - 1));
+      const std::vector<E> what = rs.device_table(code.bits);
+      code.what = reinterpret_cast<const uint32_t*>(what.data());
+      gpu::binary_coset_fft(code, reinterpret_cast<const uint32_t*>(coeffs.data()),
+                            fftn * L, 16, reinterpret_cast<uint32_t*>(out.data()),
+                            nc * fftn * L);
+      for (size_t j = 0; j < 16; ++j)
+        for (size_t q = fftn; q < size_.n; ++q)
+          result[16 * q + j] = out[j * nc * fftn + (q - fftn)];
+      return result;
+    }
     for (size_t j = 0; j < 16; ++j) {
       for (size_t q = 0; q < size_.k; ++q) row[q] = message[16 * q + j];
       rs.interpolate(row.data());

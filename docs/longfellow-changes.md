@@ -98,7 +98,7 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 |---|---|---|---|
 | `gf2_128.h` | modified | `lib/gf2k/gf2_128.h` | kProtocolFieldId and max_rs_domain (the subfield size) |
 | `gf2_256.h` | derived | `lib/gf2k/gf2_128.h` | adapted from gf2k/gf2_128.h to GF(2^256) with x^256 + x^10 + x^5 + x^2 + 1, 256-bit elements and a constant-time subfield map |
-| `lch14_reed_solomon.h` | modified | `lib/gf2k/lch14_reed_solomon.h` | interpolate takes an ignored subfield_only flag for interface compatibility |
+| `lch14_reed_solomon.h` | modified | `lib/gf2k/lch14_reed_solomon.h` | interpolate takes an ignored subfield_only flag for interface compatibility, the interpolation in two parts for the device backend |
 
 ## `lib/ligero`
 

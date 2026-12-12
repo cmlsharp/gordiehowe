@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "gordiehowe/test_seams.h"
+#include "gpu/gpu_backend.h"
 #include "params/param_sets.h"
 #include "util/diagnostics.h"
 
@@ -286,6 +287,12 @@ inline std::string apply_common_flags(const Flags &f) {
   }
   d.rate_requests = f.str("rate-requests");
   diagnostics::set(d);
+  // The device backend (gpu/gpu_backend.h, GH_GPU): its kernels load and
+  // its self-test runs here, before any timed proof, as the compile does.
+  if (gpu::on())
+    std::printf("GH_GPU mode=%s device=%s\n",
+                gpu::mode() == gpu::Mode::kForce ? "force" : "auto",
+                gpu::description().c_str());
   gordiehowe::ProveSeams s;
   if (f.given("seed")) s.fixed_seed = f.num("seed");
   s.serial_commitments = f.on("serial-commitments");

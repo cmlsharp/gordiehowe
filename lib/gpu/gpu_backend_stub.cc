@@ -23,20 +23,33 @@ ScopedCpuOnly::ScopedCpuOnly() : previous_(false) {}
 ScopedCpuOnly::~ScopedCpuOnly() {}
 Stats stats() { return {}; }
 void reset_stats() {}
-Crossover crossover(bool) { return {SIZE_MAX, SIZE_MAX, SIZE_MAX}; }
+Crossover crossover(bool) {
+  return {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
+}
+bool binary_arithmetic_pays() { return false; }
+void binary_coset_fft(const BinaryCode&, const uint32_t*, size_t, size_t,
+                      uint32_t*, size_t) {
+  refuse();
+}
 void commit_columns(HashAlg, const TableView&, const uint8_t*, size_t, size_t,
                     uint8_t*) {
   refuse();
 }
 void merkle_tree(HashAlg, uint8_t*, size_t) { refuse(); }
+void commit_messages(HashAlg, const uint8_t*, size_t, size_t, size_t,
+                     uint8_t*) {
+  refuse();
+}
 void hash_messages(HashAlg, const uint8_t*, size_t, size_t, size_t, uint8_t*) {
   refuse();
 }
 void extend_rows(const GoldilocksCode&, uint64_t*, size_t, size_t) { refuse(); }
-void goldilocks_mul(const uint64_t*, const uint64_t*, size_t, uint64_t*) {
+void goldilocks_mul(const uint64_t*, const uint64_t*, size_t, uint64_t*,
+                    size_t) {
   refuse();
 }
-void binary_mul(size_t, const uint32_t*, const uint32_t*, size_t, uint32_t*) {
+void binary_mul(size_t, const uint32_t*, const uint32_t*, size_t, uint32_t*,
+                size_t) {
   refuse();
 }
 }  // namespace proofs::gpu

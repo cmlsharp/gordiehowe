@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The device backend of the provers (docs/gpu-prover.md): whole batches of
-// column hashing, Merkle levels and Reed-Solomon row extensions on the
-// Apple-silicon GPU through MLX custom Metal kernels. The interface names no
-// MLX type, so the provers' headers include it in every build; the
-// implementation is gpu_backend_mlx.cc when the build has GORDIEHOWE_MLX=ON
-// and gpu_backend_stub.cc otherwise (compiled() false, every call refused).
+// column hashing, Merkle levels and Reed-Solomon row extensions on a GPU
+// through MLX custom kernels, Metal on Apple silicon and CUDA elsewhere.
+// The interface names no MLX type, so the provers' headers include it in
+// every build; the implementation is gpu_backend_mlx.cc when the build has
+// GORDIEHOWE_MLX=ON and gpu_backend_stub.cc otherwise (compiled() false,
+// every call refused).
 //
 // The CPU routines stay the reference and the fallback. A kernel's output
 // is the same bytes as its CPU routine's: the kernels use integer
-// arithmetic only, and the differential tests (gpu_backend_test.cc) compare
-// them with the CPU code on the provers' own layouts. The host keeps every
+// arithmetic only, and the differential tests (gpu_backend_test.cc on the
+// device, kernel_host_test.cc on any host) compare them with the CPU code
+// on the provers' own layouts. The host keeps every
 // transcript write, challenge, random draw and proof encoding; the device
 // sees tables and returns digests, codewords and gathered cells.
 //
@@ -155,22 +157,60 @@ void extend_rows(const GoldilocksCode& code, uint64_t* rows, size_t nrows,
                  size_t row_stride);
 
 // Elementwise products on the device, for the differential tests and the
-// throughput record (gpu_kernel_bench): out[i] = a[i] * b[i] over N
-// elements. Goldilocks elements are canonical residues; binary-field
+// throughput record (gpu_kernel_bench): out[i] = a[i] * b[i]^reps over N
+// elements, REPS products each inside the kernel. Goldilocks elements are canonical residues; binary-field
 // elements are LIMBS 32-bit words (4: GF(2^128); 8: GF(2^256)).
 void goldilocks_mul(const uint64_t* a, const uint64_t* b, size_t n,
-                    uint64_t* out);
+                    uint64_t* out, size_t reps = 1);
 void binary_mul(size_t limbs, const uint32_t* a, const uint32_t* b, size_t n,
-                uint32_t* out);
+                uint32_t* out, size_t reps = 1);
+
+// ---- the additive transform's cosets, binary fields ----
+//
+// The forward transform of LCH14 (gf2k/lch14.h) on whole cosets: from the
+// 2^l coefficients of a row in the novel polynomial basis, the row's values
+// at the codeword positions [first * 2^l, (first + nc) * 2^l). An element
+// is LIMBS 32-bit words, its memory in GF2_128 (4) or GF2_256 (8). WHAT is
+// the transform's table of normalized subspace-polynomial values,
+// what[(i * bits + j) * limbs] holding W^_i(beta_j) for i < l, j < bits,
+// with every position below 2^bits.
+struct BinaryCode {
+  size_t limbs = 0;
+  unsigned l = 0;
+  size_t first = 0, nc = 0;
+  unsigned bits = 0;
+  const uint32_t* what = nullptr;
+};
+// Row r's coefficients are the 2^l elements at coeffs + r * coeff_stride
+// (strides in words), and its nc * 2^l values go to out + r * out_stride.
+void binary_coset_fft(const BinaryCode& code, const uint32_t* coeffs,
+                      size_t coeff_stride, size_t nrows, uint32_t* out,
+                      size_t out_stride);
+// Whether the device multiplies in binary fields faster than the host. No
+// GPU has a carry-less multiplier, and a CPU core does (PMULL, PCLMULQDQ):
+// on Apple silicon one core is as fast as the whole device
+// (docs/gpu-prover.md), so the Metal backend answers false and mode kAuto
+// keeps binary-field arithmetic on the CPU. The CUDA backend answers true,
+// an expectation that has not been measured.
+bool binary_arithmetic_pays();
+
+// The Merkle commitment of N serialized leaves: message j, the MSG_LEN
+// bytes at msgs + j * msg_stride, is leaf j's whole hash input (tag, salt
+// and column), and HEAP receives the tree as in commit_columns. The path of
+// a field whose elements are not their encodings in memory: the host writes
+// each column's canonical bytes, the device hashes.
+void commit_messages(HashAlg alg, const uint8_t* msgs, size_t msg_len,
+                     size_t msg_stride, size_t n, uint8_t* heap);
 
 // The crossover sizes of mode kAuto, in bytes hashed (commit_columns,
-// hash_messages), in leaves (merkle_tree) and in residues (extend_rows):
-// below them the caller keeps its CPU routine. kForce ignores them. Measured on an M2 Pro against one
+// hash_messages), in leaves (merkle_tree), in residues (extend_rows) and in
+// elements (binary_coset_fft): below them the caller keeps its CPU routine. kForce ignores them. Measured on an M2 Pro against one
 // CPU thread and against the fork-join pool (docs/gpu-prover.md).
 struct Crossover {
   size_t commit_bytes;
   size_t tree_leaves;
   size_t extend_residues;  // extend_rows: nrows * m * comps
+  size_t binary_elements;  // binary_coset_fft: nrows * nc * 2^l
 };
 // THREADED: whether the calling thread has a parallel runner, whose
 // crossover is higher.
@@ -180,10 +220,23 @@ inline bool use_for_commit(size_t bytes, bool threaded) {
   return m == Mode::kForce ||
          (m == Mode::kAuto && bytes >= crossover(threaded).commit_bytes);
 }
+// commit_messages: the host's serialization is part of its cost, so its
+// crossover is twice commit_columns'.
+inline bool use_for_serialized_commit(size_t bytes, bool threaded) {
+  const Mode m = mode();
+  return m == Mode::kForce ||
+         (m == Mode::kAuto && bytes >= 2 * crossover(threaded).commit_bytes);
+}
 inline bool use_for_extend(size_t residues, bool threaded) {
   const Mode m = mode();
   return m == Mode::kForce ||
          (m == Mode::kAuto && residues >= crossover(threaded).extend_residues);
+}
+inline bool use_for_binary(size_t elements, bool threaded) {
+  const Mode m = mode();
+  return m == Mode::kForce ||
+         (m == Mode::kAuto && binary_arithmetic_pays() &&
+          elements >= crossover(threaded).binary_elements);
 }
 inline bool use_for_tree(size_t leaves, bool threaded) {
   const Mode m = mode();

@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: interpolate takes an ignored subfield_only flag for interface compatibility
+// Modified 2026 by Chad Sharp and Paul Grubbs: interpolate takes an ignored subfield_only flag for interface compatibility, the interpolation in two parts for the device backend
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GF2K_LCH14_REED_SOLOMON_H_
 #define PRIVACY_PROOFS_ZK_LIB_GF2K_LCH14_REED_SOLOMON_H_
@@ -102,6 +102,39 @@ class LCH14ReedSolomon {
         // this is the last iteration
       }
     }
+  }
+
+  // The same interpolation in two parts, for a caller that computes the
+  // cosets past the first elsewhere (the device backend, gpu/gpu_backend.h,
+  // binary_coset_fft). The transform has 2^log_size() positions.
+  unsigned log_size() const {
+    unsigned l = 0;
+    while ((size_t{1} << l) < n_) ++l;
+    return l;
+  }
+  size_t fft_size() const { return size_t{1} << log_size(); }
+
+  // The first part: fills Y[N, min(M, fft_size())) and leaves in
+  // C[fft_size()] the coefficients in the novel polynomial basis, from which
+  // FFT(log_size(), b, C) gives the values at [b, b + fft_size()).
+  void first_block(Elt y[/*m*/], Elt C[/*fft_size()*/]) const {
+    const size_t l = log_size(), fftn = size_t{1} << l;
+    for (size_t i = 0; i < n_; ++i) C[i] = y[i];
+    for (size_t i = n_; i < fftn; ++i) C[i] = f_.zero();
+    fft_.BidirectionalFFT(l, /*k=*/n_, C);
+    for (size_t i = n_; i < std::min(m_, fftn); ++i) y[i] = C[i];
+    for (size_t i = n_; i < fftn; ++i) C[i] = f_.zero();
+  }
+
+  // The transform's normalized subspace-polynomial values W^_i(beta_j),
+  // i < log_size(), j < BITS, row-major: the device's twiddle table.
+  std::vector<Elt> device_table(unsigned bits) const {
+    const unsigned l = log_size();
+    std::vector<Elt> what(size_t{l} * bits);
+    for (unsigned i = 0; i < l; ++i)
+      for (unsigned j = 0; j < bits; ++j)
+        what[size_t{i} * bits + j] = fft_.WHat_DEBUG(i, j);
+    return what;
   }
 
  private:
