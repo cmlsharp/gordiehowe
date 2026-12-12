@@ -31,13 +31,14 @@ variable {b m : ℕ} {A : Oracle GoldilocksExt4} {H : Oracle GF2_256} (P : Pair 
 def relation : Set (Unit × Witness P) := {v | Valid P L R v.2}
 
 noncomputable def honest (w : Witness P) (_ : Unit) : CausalProver (Stream P L R) T Unit :=
-  CausalProver.ofLeaf (CausalTranscript.realize (fun _ : Unit => family P L R w af hf))
+  CausalProver.ofLeaf (CausalTranscript.proverFor (fun _ : Unit => family P L R w af hf)
+    (fun i => Classical.choice (AggregationKnowledge.specNonempty P L R i)))
 
 theorem accepts (w : Witness P) (hv : Valid P L R w) (c : Chs (Stream P L R) T) :
     (model P L R).V () ((honest P L R af hf w ()).run () c) = true := by
   change AggregationProtocol.check P L R (((honest P L R af hf w ()).run () c) (.here ())) = true
   unfold honest
-  rw [CausalProver.run_ofLeaf,CausalTranscript.run_realize]
+  rw [CausalProver.run_ofLeaf,CausalTranscript.run_proverFor]
   exact AggregationHonest.accepts P L R w af hf hv _
 
 theorem ideal : CausalCompletenessError (relation P L R) (model P L R).V (honest P L R af hf) 0 := by
