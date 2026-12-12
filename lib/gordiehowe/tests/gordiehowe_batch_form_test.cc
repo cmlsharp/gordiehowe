@@ -6,7 +6,8 @@
 // a view, of a view of a product and of a broadcast product read one
 // operand, and so does a view read by two monomials; different views, and
 // equal views that are different nodes (which the plan export writes as
-// two expressions), stay apart. In a system the batches verify, and a
+// two expressions), stay apart. A sum along an axis of a product
+// distributes over the product's views. In a system the batches verify, and a
 // wrong witness or a changed operand word is rejected.
 
 #include "gordiehowe/tests/gordiehowe_test.h"
@@ -134,6 +135,30 @@ TEST(GordieHoweBatchForm, DifferentViewsStayApart) {
   EXPECT_EQ(nodes.atoms.size(), 4u);
 }
 
+// A sum along an axis of a product is the sum of the product's views: the
+// row sums of w w read w's three columns (3 monomials), and the column
+// sums its two rows (2), the whole sum all six coordinates; a factor's
+// affine part is one operand ((y z + y + z) y: y z y and (y + z) y).
+TEST(GordieHoweBatchForm, SumsOfProductsDistribute) {
+  Handles h;
+  auto W = [&] { return as_expr(h.w); };
+  const auto rows = form_of((W() * W()).sum(1).node, h.v);
+  EXPECT_EQ(rows.n, 2u);
+  EXPECT_EQ(rows.atoms.size(), 3u);
+  EXPECT_EQ(rows.monos.size(), 3u);
+  EXPECT_EQ(rows.degree(), 2u);
+  const auto cols = form_of((W() * W()).sum(0).node, h.v);
+  EXPECT_EQ(cols.n, 3u);
+  EXPECT_EQ(cols.monos.size(), 2u);
+  const auto all = form_of((W() * W()).sum().node, h.v);
+  EXPECT_EQ(all.n, 1u);
+  EXPECT_EQ(all.monos.size(), 6u);
+  const auto merged =
+      form_of(((h.y * h.z + h.y + h.z) * h.y).node, h.v);
+  EXPECT_EQ(merged.monos.size(), 2u);
+  EXPECT_EQ(merged.degree(), 3u);
+}
+
 // The forms in a system, each pinned to a batch: with lo = x[0:3] and
 // hi = x[3:6] (views of a handle, each a handle of its own),
 //   gsq     lo lo = y                 2 operands (lo, y)
@@ -220,6 +245,42 @@ TEST(GordieHoweBatchForm, SquaresProveAndReject) {
     EXPECT_TRUE(rejects(t.witness(), opt)) << "batch " << b;
     EXPECT_TRUE(hit) << "batch " << b;
   }
+}
+
+// The counted bytes (KB) the report gives batch candidate NAME, or -1.
+double batch_kb(const std::string &r, const std::string &name) {
+  const size_t at = r.find("'" + name + "'");
+  if (at == std::string::npos) return -1;
+  const size_t end = r.find('\n', at);
+  const std::string tag = "field batch";
+  const size_t b = r.find(tag, at);
+  if (b == std::string::npos || b > end) return -1;
+  const size_t w = r.find("(w = ", b);
+  const size_t c = r.find(", ", w);
+  if (w == std::string::npos || c > end) return -1;
+  return std::stod(r.substr(c + 2));
+}
+// A batch's counted bytes follow its form's monomials: two predicates of
+// five operands and degree 2, one of six products and one of two, both
+// pinned to a batch; the first's counted pads, and bytes, are more.
+TEST(GordieHoweBatchForm, BatchBytesCountMonomials) {
+  Sys s{"gh-batch-bytes"};
+  auto &A = s.domain(env().profile(), "A");
+  const auto a = A.priv(Subfield{}, "a", 64);
+  const auto b = A.priv(Subfield{}, "b", 64);
+  const auto c = A.priv(Subfield{}, "c", 64);
+  const auto d = A.priv(Subfield{}, "d", 64);
+  const auto e = A.priv(Subfield{}, "e", 64);
+  const auto g = A.priv(Subfield{}, "g", 64);
+  assert_zero(a * b + c * d + a * c + b * d + a * d + b * c - e, "many")
+      .pin(Placement::kBatch);
+  assert_zero(a * b + c * d - g, "few").pin(Placement::kBatch);
+  const auto comp = compile(s);
+  const std::string r = comp->report();
+  const double many = batch_kb(r, "many"), few = batch_kb(r, "few");
+  ASSERT_GT(many, 0) << r;
+  ASSERT_GT(few, 0) << r;
+  EXPECT_GT(many, few) << r;
 }
 
 }  // namespace

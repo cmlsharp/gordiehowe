@@ -2421,18 +2421,23 @@ class TreeProver : public ProverLayers<F> {
     BasicTranscript<Hash> tst = tsp.clone();
     inputs in;
     auto gkr = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.gkr.eval" : "odd.gkr.eval");
-    auto V = super::eval_circuit(&in, &c_, W.clone(), f_);
+    // The single-hand sumcheck only reads its layers, so it evaluates on W
+    // itself; the two-hand prover's rounds write the input layer, so it
+    // evaluates on a copy.
+    auto V = plan_.fe.single_hand
+                 ? super::eval_circuit(&in, &c_, W, f_)
+                 : super::eval_circuit(&in, &c_, W.clone(), f_);
     if (V == nullptr) return false;
     for (size_t i = 0; this->require_satisfied && i < V->n1_; ++i)
       if (V->v_[i] != f_.zero()) return false;
     gkr = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.gkr.sumcheck" : "odd.gkr.sumcheck");
     if (plan_.fe.single_hand) {
-      // The single-hand sumcheck on the clone, masked by the committed
-      // pads, then its rows on TSP under the prover's input weights.
+      // The single-hand sumcheck on W, masked by the committed pads, then
+      // its rows on TSP under the prover's input weights.
       std::vector<Elt> weights;
       SingleHand<F>::prove(c_, *plan_.single, in, &vals_[plan_.layout->pad_L],
                            zkp.single_hand, weights, tst, f_,
-                           this->require_satisfied);
+                           this->require_satisfied, &W);
       gkr = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.gkr.rows" : "odd.gkr.rows");
       gkr_rows_single(plan_, W, zkp.single_hand, &weights, tsp, rows, f_,
                       link_step);

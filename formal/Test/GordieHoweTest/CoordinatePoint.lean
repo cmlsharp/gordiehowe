@@ -14,17 +14,22 @@ open GordieHowe.RealizedProgram (BatchPoint)
 open GordieHowe.RealizedProgram.Export
 
 -- The point by coordinates takes `n` moves, the point in one move one.
-example : roundsLin 3 .coordinates = 15 := rfl
-example : roundsLin 3 .oneMessage = 13 := rfl
-example : roundsLin 0 .coordinates = 6 := rfl
-example : movesAt (.linear .coordinates) 3 = 15 := rfl
+example : roundsLin 2 3 .coordinates = 15 := rfl
+example : roundsLin 2 3 .oneMessage = 13 := rfl
+example : roundsLin 2 0 .coordinates = 6 := rfl
+example : movesAt (.linear .coordinates) 2 3 = 15 := rfl
 
 -- The point by coordinates charges `1/q` per coordinate; the rest of the batch is unchanged.
-example : fracsLin 7 6 3 2 .coordinates =
+example : fracsLin 7 6 2 3 2 .coordinates =
     diag [⟨1, 7⟩, ⟨1, 7⟩, ⟨4, 7⟩, ⟨2, 7⟩, ⟨2, 7⟩, ⟨2, 6⟩, ⟨1, 7⟩] := rfl
-example : fracsLin 7 6 3 2 .oneMessage =
+example : fracsLin 7 6 2 3 2 .oneMessage =
     diag [⟨2, 7⟩, ⟨4, 7⟩, ⟨2, 7⟩, ⟨2, 7⟩, ⟨2, 6⟩, ⟨1, 7⟩] := rfl
-example : fracsLin 7 6 3 0 .coordinates = diag [⟨4, 7⟩, ⟨2, 6⟩, ⟨1, 7⟩] := rfl
+example : fracsLin 7 6 2 3 0 .coordinates = diag [⟨4, 7⟩, ⟨2, 6⟩, ⟨1, 7⟩] := rfl
+
+-- At degree four the linear terminal sends three middles (two more moves) and charges `4/q`.
+example : roundsLin 4 3 .coordinates = 17 := rfl
+example : fracsLin 7 6 4 3 1 .oneMessage =
+    diag [⟨1, 7⟩, ⟨8, 7⟩, ⟨4, 7⟩, ⟨4, 6⟩, ⟨1, 7⟩] := rfl
 
 /-- A linear terminal of one relation of degree two on two operands, three rounds, skip width 3. -/
 private def lt : LinearTerminal where

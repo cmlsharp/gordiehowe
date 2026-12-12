@@ -54,7 +54,7 @@ structure FieldProof.Shape (Pub Wit : Type) where
   commitRounds : ProtocolSpec nc
   [commitFintype : ∀ i, Fintype (commitRounds.Challenge i)]
   [commitDecEq : ∀ i, DecidableEq (commitRounds.Challenge i)]
-  [commitNonempty : ∀ i, Nonempty (commitRounds.Challenge i)]
+  [commitInhabited : ∀ i, Inhabited (commitRounds.Challenge i)]
   /-- The witness extracted from the commit phase. -/
   ext : Com → commitRounds.Transcript (Fin.last nc) → Wit
   /-- The number of rounds of the proof phase. -/
@@ -63,12 +63,12 @@ structure FieldProof.Shape (Pub Wit : Type) where
   spec : ProtocolSpec n
   [fintype : ∀ i, Fintype (spec.Challenge i)]
   [decEq : ∀ i, DecidableEq (spec.Challenge i)]
-  [nonempty : ∀ i, Nonempty (spec.Challenge i)]
+  [inhabited : ∀ i, Inhabited (spec.Challenge i)]
   /-- The verdict on the public input, the commit phase and the proof-phase transcript. -/
   V : Pub → Com → commitRounds.Transcript (Fin.last nc) → spec.Transcript (Fin.last n) → Bool
 
 attribute [instance] FieldProof.Shape.commitFintype FieldProof.Shape.commitDecEq
-  FieldProof.Shape.commitNonempty FieldProof.Shape.fintype FieldProof.Shape.decEq FieldProof.Shape.nonempty
+  FieldProof.Shape.commitInhabited FieldProof.Shape.fintype FieldProof.Shape.decEq FieldProof.Shape.inhabited
 
 variable {Pub Wit : Type} {holds : Pub → Wit → Prop}
 

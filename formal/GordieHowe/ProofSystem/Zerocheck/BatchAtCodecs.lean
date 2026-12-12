@@ -27,15 +27,6 @@ open GordieHowe.SPBCS
 
 /-! ### The product terminal's readers grant nothing -/
 
-/-- **The batch phase's rounds grant nothing** when the field reader grants nothing. -/
-theorem roundReaders_ungranted {K : Type} [Field K] [Fintype K]
-    {r : CReader K} (hr : r.grant = 0) (D : ℕ) :
-    (k : ℕ) → (BatchedZerocheck.roundReaders r D k).Ungranted
-  | 0 => SpecReaders.Ungranted.empty
-  | k + 1 => SpecReaders.AllGranted.append (SpecReaders.Ungranted.oneP _)
-      (SpecReaders.AllGranted.append (SpecReaders.AllGranted.one r hr)
-        (roundReaders_ungranted hr D k))
-
 /-- **A field batch's phase after `ρ` grants nothing** when the field reader grants nothing. -/
 theorem tailReaders_ungranted {K : Type} [Field K] [Fintype K]
     {r : CReader K} (hr : r.grant = 0) (e D n k : ℕ) :
@@ -98,27 +89,24 @@ at the bytes `writeBytes`, the load bound `loadBound` and no grant. -/
     | .products, _, _ => writes FB _ _ _ _ ((le_max_left _ _).trans h)
         (((le_max_left _ _).trans (le_max_right _ _)).trans h)
         (((le_max_right _ _).trans (le_max_right _ _)).trans h)
-    | .linear _, ht, _ => Linear.writesLin _ FB _ _ _ _
-        (by rw [B.extra_eq ht.degree]; exact (le_max_left _ _).trans h)
-        (by
-          have h2 := ((le_max_left _ _).trans (le_max_right _ _)).trans h
-          rwa [ht.degree] at h2)
+    | .linear _, _, _ => Linear.writesLin _ FB _ _ _ _ _ ((le_max_left _ _).trans h)
+        (((le_max_left _ _).trans (le_max_right _ _)).trans h)
         (((le_max_right _ _).trans (le_max_right _ _)).trans h)
   readers _ r := match t, ht, pad with
     | .products, _, _ => readers r.elem _ _ _ _
-    | .linear _, _, _ => Linear.readersLin r _ _ _ _
+    | .linear _, _, _ => Linear.readersLin r _ _ _ _ _
   loadBound := B.loadBound
   grant _ := 0
   readers_allLoads fb r := by
     cases t with
     | products => exact (readers_allLoads r.elem).mono fun _ h => h.trans (Load.le_max_left _ _)
     | linear _ =>
-      exact (Linear.readersLin_allLoads r _ _ _ _).mono fun _ h => h.trans
+      exact (Linear.readersLin_allLoads r _ _ _ _ _).mono fun _ h => h.trans
         ⟨max_le_max (Nat.mul_le_mul_right _ (max_le_max le_rfl (by norm_num))) le_rfl, le_rfl⟩
   maxGrant_readers fb r hr := by
     cases t with
     | products => exact (readers_ungranted hr.elem _ _ _ _).maxGrant_eq
-    | linear _ => exact (Linear.readersLin_ungranted hr _ _ _ _).maxGrant_eq
+    | linear _ => exact (Linear.readersLin_ungranted hr _ _ _ _ _).maxGrant_eq
 
 variable {Pub}
 

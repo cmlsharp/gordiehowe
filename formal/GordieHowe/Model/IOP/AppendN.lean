@@ -168,6 +168,22 @@ instance appendN_nonempty {m : ℕ} {n : Fin m → ℕ} {P : (i : Fin m) → Pro
     [h : ∀ i j, Nonempty ((P i).Challenge j)] : ∀ k, Nonempty ((appendN m P).Challenge k) :=
   appendNNonempty m P h
 
+/-- A default challenge of the append: the default challenge of the part the round comes from. -/
+@[reducible] def appendNInhabited : (m : ℕ) → {n : Fin m → ℕ} →
+    (P : (i : Fin m) → ProtocolSpec (n i)) →
+    (∀ i j, Inhabited ((P i).Challenge j)) → ∀ k, Inhabited ((appendN m P).Challenge k)
+  | 0, _, _, _ => fun k => k.1.elim0
+  | 1, _, _, h => h 0
+  | m + 2, _, P, h =>
+    letI := h 0
+    letI := appendNInhabited (m + 1) (fun i => P i.succ) fun i => h i.succ
+    show ∀ k, Inhabited ((P 0 ++ appendN (m + 1) fun i => P i.succ).Challenge k) from
+      inferInstance
+
+instance appendN_inhabited {m : ℕ} {n : Fin m → ℕ} {P : (i : Fin m) → ProtocolSpec (n i)}
+    [h : ∀ i j, Inhabited ((P i).Challenge j)] : ∀ k, Inhabited ((appendN m P).Challenge k) :=
+  appendNInhabited m P h
+
 /-! ### Errors -/
 
 /-- The round errors of the parts, read on the challenge rounds of the append (in the form

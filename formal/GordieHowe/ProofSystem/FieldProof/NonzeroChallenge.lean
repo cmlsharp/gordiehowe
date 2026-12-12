@@ -52,6 +52,10 @@ variable (K : Type) [Field K]
 instance instNonemptyNonzeroCh : Nonempty (NonzeroCh K) :=
   ⟨⟨1, by simp only [Finset.mem_singleton]; exact one_ne_zero⟩⟩
 
+/-- The default nonzero element of a field: `1`. -/
+instance instInhabitedNonzeroCh : Inhabited (NonzeroCh K) :=
+  ⟨⟨1, by simp only [Finset.mem_singleton]; exact one_ne_zero⟩⟩
+
 /-- **A finite field has `|K| − 1` nonzero elements.** -/
 theorem card_nonzeroCh [Fintype K] [DecidableEq K] :
     Fintype.card (NonzeroCh K) = Fintype.card K - 1 := by

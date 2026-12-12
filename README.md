@@ -8,10 +8,11 @@ and its interfaces, proof formats and parameters may change without notice.
 
 ## GordieHowe V2
 
-This branch adds a second version of the proof system. V2 proofs are less than half the size of
-V1 proofs and take less time to produce and to check. V2 is under development: its proof format
-may change, and its security analysis is only partly machine-checked (see
-[Formalization](#formalization)).
+This repository includes a second version of the proof system. V2 proofs are less than half the
+size of V1 proofs and take less time to produce and to check. Its security theorems are machine-checked for the emulated ML-DSA-44 and
+Falcon-512 proofs of possession and for the ML-DSA-44 and Falcon-512 ring signatures, at both V2
+parameter sets. The native proofs of possession and the mDL presentation do not have V2 theorems
+yet (see [Formalization](#formalization)).
 
 V2 is selected by two new parameter sets:
 
@@ -19,8 +20,8 @@ V2 is selected by two new parameter sets:
 - `v2q` uses 256-bit fields and SHA-384. It is sized for up to 127 bits of security in the
   quantum random-oracle model (QROM).
 
-The V1 parameter sets, `narrow` and `wide`, are unchanged on this branch and produce the same
-proofs as before.
+The V1 parameter sets, `narrow` and `wide`, are unchanged by V2 and produce the same proofs as
+before.
 
 Every figure in this section is from one benchmark run on one x86-64 host.
 
@@ -45,9 +46,9 @@ protocol and the differences between the two systems.
 
 GordieHowe began as a fork of [Longfellow](https://github.com/google/longfellow-zk), the
 proof system of Frigo and shelat for mobile driving licence (mDL) presentations. Longfellow has
-since released its own second version, on the `v2` branch of its repository. GordieHowe V2 adopts
-that version's main ideas and combines them with the parts of GordieHowe that Longfellow does not
-have.
+since merged a second version into the main branch of its repository. It is not yet in a tagged
+release. GordieHowe V2 adopts that version's main ideas and combines them with the parts of
+GordieHowe that Longfellow does not have.
 
 From Longfellow V2:
 
@@ -56,8 +57,9 @@ From Longfellow V2:
   serves the checks that previously needed separate responses.
 - **A sumcheck with one evaluation claim per layer,** and a final check that is linear in the
   committed values. The earlier form carried two claims per layer and needed committed products.
-- **A seal.** One final hash over the whole proof, which ties every part of the proof to every
-  other part.
+- **A seal.** A final digest over the closing digests of the transcript's branches, appended to
+  the proof. It removes the sum of all round errors from the classical knowledge bound, so that
+  bound no longer grows with the number of rounds.
 - **A link in the exponent** between values held in two different fields (see
   [Linking the two fields](#linking-the-two-fields)).
 
@@ -213,24 +215,26 @@ so they keep the MAC.
 ### Formalization
 
 The V1 parameter sets have machine-checked security theorems in Lean, and those are unaffected by
-this branch.
+V2.
 
 The V2 Lean development is in progress. The following V2 statements have machine-checked
 theorems:
 
 - **The ML-DSA-44 and Falcon-512 proofs of possession, emulated,** at `v2` and `v2q`: knowledge
   soundness, completeness, everlasting zero knowledge, unconditional witness indistinguishability
-  and weak online simulation extractability, and at `v2q` also Unruh's simulation-sound
-  extractability. At `v2` the theorems are in the random-oracle model, and at `v2q` in the
-  quantum random-oracle model. The knowledge-soundness theorems are stated at the per-round
+  and weak online simulation extractability. At `v2` the theorems are in the random-oracle model,
+  and at `v2q` in the quantum random-oracle model. The knowledge-soundness theorems are stated at the per-round
   errors the compiler exports for each statement.
-- **The ML-DSA-44 ring signatures, native and carrier,** at `v2` and `v2q`: unforgeability,
-  anonymity and completeness.
+- **The ML-DSA-44 and Falcon-512 ring signatures, native and carrier,** at `v2` and `v2q`:
+  insider and joint unforgeability, anonymity and completeness.
 
-The other V2 statements have no assembled theorem yet: the native proofs of possession, the
-Falcon-512 ring signatures and the ECDSA mDL presentation. For these, the soundness targets in
-this section are figures computed by the compiler. The mDL at `v2` seals over the fork of the
-link in the exponent, and that seal is not yet proved.
+The other V2 statements have no assembled theorem yet: the native proofs of possession and the
+ECDSA mDL presentation. For these, the soundness targets in this section are figures computed by
+the compiler. The native ML-DSA-44 and Falcon-512 proofs of possession are exported at `v2` and
+`v2q`, and Lean checks their programs and the GKR certificates of their circuits. The mDL at
+`v2` uses a link in the exponent between two of its domains. The V2 export does not yet cover
+this link, so the mDL has no V2 Lean configuration or certificate, and the seal over the link is
+not yet proved.
 
 ## Build and test
 

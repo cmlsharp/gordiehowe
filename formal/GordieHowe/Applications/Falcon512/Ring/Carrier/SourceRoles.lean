@@ -67,8 +67,9 @@ end GordieHowe.Falcon512.Ring.Carrier
 
 namespace GordieHowe.Falcon512.Ring
 open RealizedProgram
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconCarrierBase program] [FalconCarrierHonest program]
+variable {program : RealizedProgram} [RN : FalconRingCNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconCarrierBase program]
+  [FalconCarrierHonest program]
   [FalconRingRoleFacts program] {I : Interp} [EField (I 0)]
   {msgLen : Nat} {G : Signer msgLen}
 attribute [local instance] ringField_carrier
@@ -86,22 +87,25 @@ theorem carrier_execOf_bound (y : RingIn G) {v : Nat} {x : Expr}
 
 /-- **The bound quotient equals the direct witness quotient.** -/
 theorem carrier_execOf_quot (y : RingIn G) {j : Nat} (hj : j < 512) :
-    castElt (program.execOf I (honestVal program I y) 12 j) =
+    castElt (program.execOf I (honestVal program I y) RN.signatureEquationQ j) =
       ((Carrier.quot y.normIn j : Nat) : (I 0).K) := by
-  rw [carrier_execOf_bound y FalconCarrierHonest.quotKind]
+  obtain ⟨_, _, _, -, hk⟩ := FalconCarrierHonest.quotKind (program := program)
+  rw [carrier_execOf_bound y hk]
   exact rd_quot y hj
 
 /-- **The bound magnitude equals the direct witness magnitude.** -/
 theorem carrier_execOf_mag1 (y : RingIn G) {j : Nat} (hj : j < 512) :
-    castElt (program.execOf I (honestVal program I y) 15 j) =
+    castElt (program.execOf I (honestVal program I y) RN.magnitudesMag1 j) =
       ((Carrier.mag1 y.normIn j : Nat) : (I 0).K) := by
-  rw [carrier_execOf_bound y FalconCarrierHonest.mag1Kind]
+  obtain ⟨_, _, -, hk⟩ := FalconCarrierHonest.mag1Kind (program := program)
+  rw [carrier_execOf_bound y hk]
   exact rd_mag1 y hj
 
 /-- **The bound squared norm equals the direct witness squared norm.** -/
 theorem carrier_execOf_squares (y : RingIn G) :
-    castElt (program.execOf I (honestVal program I y) 19 0) =
+    castElt (program.execOf I (honestVal program I y) RN.normSquares 0) =
       ((Carrier.squares y.normIn : Nat) : (I 0).K) := by
-  rw [carrier_execOf_bound y FalconCarrierHonest.sqKind]
+  obtain ⟨_, _, _, -, hk⟩ := FalconCarrierHonest.sqKind (program := program)
+  rw [carrier_execOf_bound y hk]
   exact rd_sq y
 end GordieHowe.Falcon512.Ring

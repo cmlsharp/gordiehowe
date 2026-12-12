@@ -65,7 +65,7 @@ structure RealizedProgram.ProofSystem.PhaseLayout (K : ℕ) where
   Ch : Fin K → Type
   [chFintype : ∀ k, Fintype (Ch k)]
   [chDecEq : ∀ k, DecidableEq (Ch k)]
-  [chNonempty : ∀ k, Nonempty (Ch k)]
+  [chInhabited : ∀ k, Inhabited (Ch k)]
   /-- The late values. -/
   Late : Type
   [lateFintype : Fintype Late]
@@ -79,7 +79,7 @@ structure RealizedProgram.ProofSystem.PhaseLayout (K : ℕ) where
   [maskFintype : ∀ l, Fintype (Mask l)]
   [maskDecEq : ∀ l, DecidableEq (Mask l)]
 
-attribute [instance] RealizedProgram.ProofSystem.PhaseLayout.chFintype RealizedProgram.ProofSystem.PhaseLayout.chDecEq RealizedProgram.ProofSystem.PhaseLayout.chNonempty
+attribute [instance] RealizedProgram.ProofSystem.PhaseLayout.chFintype RealizedProgram.ProofSystem.PhaseLayout.chDecEq RealizedProgram.ProofSystem.PhaseLayout.chInhabited
   RealizedProgram.ProofSystem.PhaseLayout.lateFintype RealizedProgram.ProofSystem.PhaseLayout.lateOrder RealizedProgram.ProofSystem.PhaseLayout.maskGroup RealizedProgram.ProofSystem.PhaseLayout.maskFintype
   RealizedProgram.ProofSystem.PhaseLayout.maskDecEq
 
@@ -257,6 +257,9 @@ instance (j : L.spec.ChallengeIdx) : DecidableEq (L.spec.Challenge j) :=
 
 instance (j : L.spec.ChallengeIdx) : Nonempty (L.spec.Challenge j) :=
   (Equiv.cast (spec_challenge_eq j)).nonempty
+
+instance (j : L.spec.ChallengeIdx) : Inhabited (L.spec.Challenge j) :=
+  (Equiv.cast (spec_challenge_eq j)).inhabited
 
 instance (i : Fin (2 * K)) : Nonempty (L.spec.Type i) := by
   by_cases h : (i : ℕ) % 2 = 0

@@ -78,6 +78,9 @@ instance (i : (commitSpec Com).ChallengeIdx) : Fintype ((commitSpec Com).Challen
 instance (i : (commitSpec Com).ChallengeIdx) : Nonempty ((commitSpec Com).Challenge i) :=
   (not_challengeIdx i).elim
 
+instance (i : (commitSpec Com).ChallengeIdx) : Inhabited ((commitSpec Com).Challenge i) :=
+  (not_challengeIdx i).elim
+
 instance (i : (commitSpec Com).ChallengeIdx) : DecidableEq ((commitSpec Com).Challenge i) :=
   (not_challengeIdx i).elim
 
@@ -101,7 +104,7 @@ structure RealizedProgram.ProofSystem.PhaseStep (Stmt W : Type) (rel : Set (Stmt
   spec : ProtocolSpec n
   [fintype : ∀ i, Fintype (spec.Challenge i)]
   [decEq : ∀ i, DecidableEq (spec.Challenge i)]
-  [nonempty : ∀ i, Nonempty (spec.Challenge i)]
+  [inhabited : ∀ i, Inhabited (spec.Challenge i)]
   /-- The verifier's check on the statement and the phase's transcript. -/
   ok : Stmt → spec.Transcript (Fin.last n) → Bool
   /-- The public input of circuit `i`. -/
@@ -116,7 +119,7 @@ structure RealizedProgram.ProofSystem.PhaseStep (Stmt W : Type) (rel : Set (Stmt
   sound : ∀ x w tr, ok x tr = true → AllHold holds (fun i => pub i x tr) w →
     PhaseStep.Extracts rel extract x w ∨ ∃ j : spec.ChallengeIdx, event j w x (tr.upTo j)
 
-attribute [instance] RealizedProgram.ProofSystem.PhaseStep.fintype RealizedProgram.ProofSystem.PhaseStep.decEq RealizedProgram.ProofSystem.PhaseStep.nonempty
+attribute [instance] RealizedProgram.ProofSystem.PhaseStep.fintype RealizedProgram.ProofSystem.PhaseStep.decEq RealizedProgram.ProofSystem.PhaseStep.inhabited
 
 namespace RealizedProgram.ProofSystem.PhaseStep
 

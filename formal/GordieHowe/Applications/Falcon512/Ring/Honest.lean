@@ -191,12 +191,12 @@ class FalconRingRoles (program : RealizedProgram) where
 
 section Roles
 
-variable (program : RealizedProgram) [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconRingRoles program]
+variable (program : RealizedProgram) [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconRingRoles program]
 
 /-- **The values' roles**: the spectrum, the index bits and the scheme's honest naturals. -/
 def roleTable : List (ℕ × VRole) :=
-  [(FalconRingMember.spec program, .spec), (FalconRingSelect.idx program, .bit)] ++
+  [((RN.keySpectrum : ℕ), .spec), (FalconRingSelect.idx program, .bit)] ++
     (FalconRingRoles.natRoles (program := program)).map (fun p => (p.1, .nat p.2))
 
 /-- **The role of a value** (the first entry of `roleTable`). -/
@@ -234,8 +234,8 @@ end Roles
 
 /-! ## The program facts of the roles -/
 
-variable (program : RealizedProgram) [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconRingRoles program] in
+variable (program : RealizedProgram) [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconRingRoles program] in
 /-- **The program facts of the roles** (decided per program): every role of `roleTable` is its
 value's (`roleOf`), whose values are committed cells. -/
 class FalconRingRoleFacts : Prop where
@@ -246,13 +246,13 @@ class FalconRingRoleFacts : Prop where
 
 section Generic
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
-  [FalconRingMember program] [FalconRingRoles program] [FalconRingRoleFacts program]
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program] [FalconRingMember program] [FalconRingRoles program] [FalconRingRoleFacts program]
   {I : Interp}
 
 /-- **The honest spectrum.** -/
 theorem honestVal_spec (y : RingIn G) (j : ℕ) :
-    honestVal program I y (FalconRingMember.spec program) j =
+    honestVal program I y RN.keySpectrum j =
       castElt (a := 0) (if j < 512 then specK program y j else 0) := by
   unfold honestVal
   rw [FalconRingRoleFacts.roles (program := program) (_, .spec) (by simp [roleTable])]
@@ -294,11 +294,11 @@ set_option hygiene false in
 local notation "env" =>
   program.srcEnv I (stmtOf (program := program) (I := I) y.x) (honestVal program I y) c π
 
-/-- **A field `equal` of domain `0` holds** where it holds coordinatewise in field `0` (the
+/-- **A field `equal` of domain `A` holds** where it holds coordinatewise in field `0` (the
 converse of `holdsAt_equal0`). -/
 theorem holdsWith_equal0_of {rd : program.Valuation I} {lhs rhs : Expr} {t : Target}
     (h : ∀ i < program.exprLen lhs, program.evalE rd 0 lhs i = program.evalE rd 0 rhs i) :
-    program.HoldsWith rd (.equal 0 lhs rhs t) := fun i hi => by
+    program.HoldsWith rd (.equal RN.domainA lhs rhs t) := fun i hi => by
   have := h i hi
   unfold RealizedProgram.evalWith
   rw [FalconRingMember.domainField0 (program := program)]
@@ -360,7 +360,7 @@ theorem specOf_env {t : ℕ} (ht : t < 512) : specOf env t = specK program y t :
 
 /-- **`member.signer` holds on the honest values**: the spectrum's fingerprint is the signer's
 digest (`evalE_memberLhs`). -/
-theorem member_honest : program.HoldsAt env (program.predicate 0).body := by
+theorem member_honest : program.HoldsAt env (program.predicate RN.memberSigner).body := by
   obtain ⟨t, hb⟩ := FalconRingMember.member (program := program)
   rw [RealizedProgram.HoldsAt, hb]
   refine holdsWith_equal0_of fun i hi => ?_
@@ -379,7 +379,7 @@ theorem member_honest : program.HoldsAt env (program.predicate 0).body := by
 
 /-- **The index bits' check holds**: the honest bits are bits. -/
 theorem idxBool_honest :
-    program.HoldsAt env (program.predicate (FalconRingMember.idxPred program)).body := by
+    program.HoldsAt env (program.predicate RN.memberSignerIndexBoolean).body := by
   obtain ⟨t, hb⟩ := FalconRingMember.idxBool (program := program)
   rw [RealizedProgram.HoldsAt, hb]
   refine holdsWith_equal0_of fun i hi => ?_
@@ -456,7 +456,7 @@ class FalconRingSource : Prop where
   wf : program.WellFormed
   /-- The statement bounds: the keys and the challenge, at least `q`. -/
   bounds : ∀ vN ∈ program.declaredRanges,
-    (vN.1 = FalconRingMember.ring program ∨ vN.1 = FalconRingMember.chal program) ∧ 12289 ≤ vN.2
+    (vN.1 = RN.statementRing ∨ vN.1 = RN.statementC) ∧ 12289 ≤ vN.2
   /-- No cross-field `equal`. -/
   noCross : ∀ q < program.predicates.length, (match (program.predicate q).body with
     | .cross ⟨_, _, _, _, _, _⟩ => false
@@ -468,8 +468,8 @@ class FalconRingSource : Prop where
   /-- The statement's member checks: the keys (`statement.ring`) and the challenge (`statement.c`)
   below `q`. -/
   checks : ∀ m ∈ program.statement.checks,
-    (program.memberValue? m.member = some (FalconRingMember.ring program) ∨
-      program.memberValue? m.member = some (FalconRingMember.chal program)) ∧
+    (program.memberValue? m.member = some RN.statementRing ∨
+      program.memberValue? m.member = some RN.statementC) ∧
       m.entryBound? = some 12289
 
 variable [FalconRingSource program]
@@ -604,7 +604,7 @@ end Generic
 section Native
 
 variable (program : RealizedProgram) [S : Norm.FalconNormSite program] [FalconNorm program]
-  [FalconNormHonest program]
+  [FalconNormHonest program] [RN : FalconRingNames program]
   [FalconRingPowers program] [FalconRingSelect program] [FalconRingMember program]
   [FalconRingBase program]
 
@@ -614,7 +614,7 @@ def nativeRoles : List (ℕ × NatRole) :=
   [((S.normS2 : ℕ), .s2), ((S.normS1 : ℕ), .s1),
     ((S.normA : ℕ), .a), ((S.normSq : ℕ), .sq), ((S.normCc : ℕ), .cc),
     ((S.normNd : ℕ), .nd), ((S.normNc : ℕ), .nc), ((S.normD : ℕ), .D),
-    ((S.normDc : ℕ), .Dc), (FalconRandomPoint.q program, .quot)]
+    ((S.normDc : ℕ), .Dc), ((RN.signatureQ : ℕ), .quot)]
 
 variable {program}
 
@@ -625,22 +625,22 @@ instance nativeRolesInst : FalconRingRoles program where
 
 variable (program) in
 /-- **The program facts of a native Falcon ring's honest strategy** (decided per program): domain
-`0` of field `0` holds the norm; the norm reads the ring's `s2` and `signature.s1`; every source
+`A` of field `0` holds the norm; the norm reads the ring's `s2` and `signature.s1`; every source
 predicate is the membership, the signature equation, the index bits' check or one of the norm's
 and the encoding's. -/
 class FalconRingHonest : Prop where
-  /-- The norm's domain is `0`. -/
-  dA_eq : (S.normDomain : ℕ) = 0
+  /-- The norm's domain is the ring's domain `A`. -/
+  dA_eq : S.normDomain = RN.domainA
   /-- The norm's field is `0`. -/
   fA_eq : (S.normField : ℕ) = 0
   /-- The norm reads the ring's `s2`. -/
-  s2_eq : (S.normS2 : ℕ) = FalconRingMember.s2 program
+  s2_eq : (S.normS2 : ℕ) = RN.s2
   /-- The norm reads `signature.s1`. -/
-  s1_eq : (S.normS1 : ℕ) = FalconRingBase.s1 program
+  s1_eq : (S.normS1 : ℕ) = RN.signatureS1
   /-- Every source predicate is the membership, the signature equation, the index bits' check or
   one of the norm's and the encoding's. -/
   cover : ∀ q < program.predicates.length, program.inSource (program.predicate q) = true →
-    q ∈ [0, FalconRandomPoint.sigPred program, FalconRingMember.idxPred program] ∨
+    q ∈ [(RN.memberSigner : ℕ), RN.signatureEquation, RN.memberSignerIndexBoolean] ∨
     q ∈ [(S.normCenter : ℕ), (S.normTop : ℕ), (S.normColumn0 : ℕ),
       (S.normColumn1 : ℕ), (S.normColumn2 : ℕ), (S.normColumn3 : ℕ),
       (S.normColumn4 : ℕ), (S.normColumn5 : ℕ), (S.normNormalize : ℕ),
@@ -716,7 +716,7 @@ theorem quotN_cast [CharP (I 0).K 12289] (w : NormIn) {j : ℕ} (hj : j < 511) :
 honest `s1` is `c − h · s2` (`GordieHowe.Falcon512.NativeAlgebraCircuit.Honest.honestSignature_eq`)
 and the honest `Q` the high half of `h · s2`, so `h · s2 = (c − s1) + (X^512 + 1) Q` over the
 field (`Ops.polyOf_mul_polyOf`). -/
-theorem sig_honest : program.HoldsAt env (program.predicate (FalconRandomPoint.sigPred program)).body := by
+theorem sig_honest : program.HoldsAt env (program.predicate RN.signatureEquation).body := by
   rw [holdsAt_sig_iff]
   suffices h0 : sigPoly env = 0 by rw [h0, Polynomial.eval_zero]
   set kF : ℕ → (I 0).K := fun i =>
@@ -724,19 +724,19 @@ theorem sig_honest : program.HoldsAt env (program.predicate (FalconRandomPoint.s
   set sF : ℕ → (I 0).K := fun j => ((y.normIn.nS2 j : ℕ) : (I 0).K) with hsF
   have hs2 : ∀ j < 512, s2Of env j = sF j := fun j hj => by
     unfold s2Of
-    have hr : (FalconRingMember.s2 program, NatRole.s2) ∈ nativeRoles program := by
+    have hr : ((RN.s2 : ℕ), NatRole.s2) ∈ nativeRoles program := by
       rw [← FalconRingHonest.s2_eq (program := program)]; simp [nativeRoles]
     exact leaf_native_env y hr ((FalconRingMember.fields (program := program)) _ (by simp))
       (by rw [(FalconRingMember.sizes (program := program)).2.2.2.2]; exact hj)
   have hs1 : ∀ j < 512, s1Of env j = ((y.normIn.nS1 j : ℕ) : (I 0).K) := fun j hj => by
     unfold s1Of
-    have hr : (FalconRingBase.s1 program, NatRole.s1) ∈ nativeRoles program := by
+    have hr : ((RN.signatureS1 : ℕ), NatRole.s1) ∈ nativeRoles program := by
       rw [← FalconRingHonest.s1_eq (program := program)]; simp [nativeRoles]
     exact leaf_native_env y hr (FalconRingBase.s1Field (program := program))
       (by rw [(FalconRingBase.sizes (program := program)).1]; exact hj)
   have hq : ∀ j < 511, qOf env j = Ops.high 512 kF sF j := fun j hj => by
     unfold qOf
-    have hr : (FalconRandomPoint.q program, NatRole.quot) ∈ nativeRoles program := by
+    have hr : ((RN.signatureQ : ℕ), NatRole.quot) ∈ nativeRoles program := by
       simp [nativeRoles]
     rw [leaf_native_env y hr ((FalconRandomPoint.sigFields (program := program)) _ (by simp))
       (by rw [(FalconRingBase.sizes (program := program)).2.1]; exact hj)]

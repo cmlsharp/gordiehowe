@@ -127,7 +127,7 @@ int export_wallet(const bench::Flags& flags) {
   meta.lean_name = "SignedV2Seed41";
   const auto plan = compiler::lean_plan_file(dir, meta);
   compiler::EmitOptions options;
-  options.module_budget_ms = 50000;  // Bound individual Lean checks on the large signed circuit.
+  options.module_ms = 50000;  // Bound individual Lean checks on the large signed circuit.
   const auto tables = compiler::emit_tables(cs, meta, options);
   if (tables.size() != 2) throw std::runtime_error("expected A and H GKR tables");
   write_module(plan, compiler::export_lean_plan(cs, meta));

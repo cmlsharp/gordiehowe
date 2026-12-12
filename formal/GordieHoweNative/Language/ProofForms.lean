@@ -149,30 +149,30 @@ theorem SealForm.two_mul_rounds_le_queries (m : Nat) (s : SealForm) :
     2 * s.rounds ≤ s.queries m := by
   cases s <;> simp [SealForm.rounds, SealForm.queries]
 
-/-- **A batch of degree `D` fits the terminal `t`**: every degree the product terminal, degree two
-the linear terminal at either point form. -/
+/-- **A batch of degree `D` fits the terminal `t`**: every degree the product terminal, every
+degree at least two the linear terminal at either point form. -/
 inductive BatchTerminal.Fits : BatchTerminal → Nat → Prop
   /-- Every degree fits the product terminal. -/
   | products {D : Nat} : Fits .products D
-  /-- Degree two fits the linear terminal. -/
-  | linear {D : Nat} {pt : BatchPoint} (degree : D = 2) : Fits (.linear pt) D
+  /-- A degree at least two fits the linear terminal. -/
+  | linear {D : Nat} {pt : BatchPoint} (degree : 2 ≤ D) : Fits (.linear pt) D
 
 /-- **Whether a batch of degree `D` fits the terminal `t`** (`BatchTerminal.Fits`). -/
 def BatchTerminal.fitsB : BatchTerminal → Nat → Bool
   | .products, _ => true
-  | .linear _, D => D == 2
+  | .linear _, D => Nat.ble 2 D
 
 theorem BatchTerminal.fitsB_iff {t : BatchTerminal} {D : Nat} : t.fitsB D = true ↔ t.Fits D := by
   cases t with
   | products => exact ⟨fun _ => .products, fun _ => rfl⟩
   | linear _ =>
-    refine ⟨fun h => .linear (by simpa [fitsB] using h), fun h => ?_⟩
+    refine ⟨fun h => .linear (Nat.le_of_ble_eq_true h), fun h => ?_⟩
     cases h with
-    | linear h => simp [fitsB, h]
+    | linear h => exact Nat.ble_eq_true_of_le h
 
-/-- A degree that fits the linear terminal is two. -/
+/-- A degree that fits the linear terminal is at least two. -/
 theorem BatchTerminal.Fits.degree {D : Nat} {pt : BatchPoint}
-    (h : BatchTerminal.Fits (.linear pt) D) : D = 2 := by
+    (h : BatchTerminal.Fits (.linear pt) D) : 2 ≤ D := by
   cases h with
   | linear h => exact h
 

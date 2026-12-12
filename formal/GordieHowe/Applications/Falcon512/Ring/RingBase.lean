@@ -110,7 +110,7 @@ theorem mem_ringRel_of_mem_ringRel64 (H : Xo → Yo)
     (x, ofRWit G bmsg w) ∈ RingSignature.ringRel (falconBaseSigner G bmsg) adm64 H :=
   (schemeView G bmsg Xo Yo).mem_ringRel_of adm64_iff H x h
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
+variable {program : RealizedProgram} [FalconRingNames program] [FalconRingPowers program] [FalconRingSelect program]
   [FalconRingMember program] {I : RealizedProgram.Interp} [AReading (I 0)]
 
 variable (G program I) in

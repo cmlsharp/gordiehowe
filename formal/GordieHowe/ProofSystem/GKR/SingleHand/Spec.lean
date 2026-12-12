@@ -83,6 +83,10 @@ instance (F : Type) [Fintype F] [DecidableEq F] (n : ℕ) : Fintype (PointWeight
 instance (F : Type) [Nonempty F] (n : ℕ) : Nonempty (PointWeights F n) :=
   (PointWeights.equiv F n).nonempty
 
+/-- The default later weights point: `0` everywhere. -/
+instance (F : Type) [Zero F] (n : ℕ) : Inhabited (PointWeights F n) :=
+  ⟨(PointWeights.equiv F n).symm 0⟩
+
 /-- The first weights points are finite over a finite field and finitely many outputs. -/
 instance (F Out : Type) [Fintype F] [DecidableEq F] [Fintype Out] [DecidableEq Out] (n : ℕ) :
     Fintype (FirstWeights F Out n) :=
@@ -91,6 +95,10 @@ instance (F Out : Type) [Fintype F] [DecidableEq F] [Fintype Out] [DecidableEq O
 /-- The first weights points are nonempty. -/
 instance (F Out : Type) [Nonempty F] (n : ℕ) : Nonempty (FirstWeights F Out n) :=
   (FirstWeights.equiv F Out n).nonempty
+
+/-- The default first weights point: `0` everywhere. -/
+instance (F Out : Type) [Zero F] (n : ℕ) : Inhabited (FirstWeights F Out n) :=
+  ⟨(FirstWeights.equiv F Out n).symm 0⟩
 
 /-- The first weights points have decidable equality. -/
 instance (F Out : Type) [DecidableEq F] [Fintype Out] [DecidableEq Out] (n : ℕ) :
@@ -174,6 +182,14 @@ instance layerPhase_nonempty [Nonempty Ch] {Wt : Type} [Nonempty Wt] (b : ℕ) :
     Nonempty ((one .V_to_P Wt ++ (rounds F b ++ (one .P_to_V F ++
       (one .V_to_P Ch ++ one .P_to_V (F × F))))).Challenge i))
 
+/-- The default challenges of a layer's phase. -/
+instance layerPhase_inhabited [Inhabited Ch] {Wt : Type} [Inhabited Wt] (b : ℕ) :
+    ∀ i : (layerPhase F Ch Wt b).ChallengeIdx, Inhabited ((layerPhase F Ch Wt b).Challenge i) :=
+  inferInstanceAs (∀ i : (one .V_to_P Wt ++ (rounds F b ++ (one .P_to_V F ++
+      (one .V_to_P Ch ++ one .P_to_V (F × F))))).ChallengeIdx,
+    Inhabited ((one .V_to_P Wt ++ (rounds F b ++ (one .P_to_V F ++
+      (one .V_to_P Ch ++ one .P_to_V (F × F))))).Challenge i))
+
 /-- The message types of a layer's phase are finite. -/
 instance layerPhase_typeFintype [Fintype F] [Fintype Ch] {Wt : Type} [Fintype Wt] (b : ℕ) :
     ∀ i, Fintype ((layerPhase F Ch Wt b).Type i) :=
@@ -211,6 +227,13 @@ instance tailSpec_nonempty [Nonempty Ch] : {d : ℕ} → (C : GKR.Circuit F d) �
   | _, .layer (inDim := b) _ tail =>
     haveI : Nonempty F := ⟨0⟩
     @append_challenge_nonempty _ _ _ _ (layerPhase_nonempty b) (tailSpec_nonempty tail)
+
+/-- The default challenges of the later layers' phases. -/
+instance tailSpec_inhabited [Inhabited Ch] : {d : ℕ} → (C : GKR.Circuit F d) →
+    ∀ i : (tailSpec F Ch C).ChallengeIdx, Inhabited ((tailSpec F Ch C).Challenge i)
+  | _, .input _ => one_challenge_inhabitedOfZero
+  | _, .layer (inDim := b) _ tail =>
+    @append_challenge_inhabited _ _ _ _ (layerPhase_inhabited b) (tailSpec_inhabited tail)
 
 /-- The message types of the later layers' phases are finite. -/
 instance tailSpec_typeFintype [Fintype F] [Fintype Ch] : {d : ℕ} → (C : GKR.Circuit F d) →
@@ -251,6 +274,11 @@ instance spec_nonempty [Nonempty Ch] (S : LayeredCircuit F d) :
     ∀ i : (spec F Ch Out S).ChallengeIdx, Nonempty ((spec F Ch Out S).Challenge i) :=
   haveI : Nonempty F := ⟨0⟩
   @append_challenge_nonempty _ _ _ _ (layerPhase_nonempty S.inDim) (tailSpec_nonempty S.tail)
+
+/-- The default challenges of the single-hand protocol. -/
+instance spec_inhabited [Inhabited Ch] (S : LayeredCircuit F d) :
+    ∀ i : (spec F Ch Out S).ChallengeIdx, Inhabited ((spec F Ch Out S).Challenge i) :=
+  @append_challenge_inhabited _ _ _ _ (layerPhase_inhabited S.inDim) (tailSpec_inhabited S.tail)
 
 /-- The message types of the single-hand protocol are finite. -/
 instance spec_typeFintype [Fintype F] [Fintype Ch] [Fintype Out] [DecidableEq Out]

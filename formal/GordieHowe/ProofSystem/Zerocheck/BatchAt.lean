@@ -16,9 +16,8 @@ public import GordieHowe.ProofSystem.FieldProof.NonzeroChallenge
 # A batch on affine operands at a terminal
 
 A covered batch (`AffineBatch`) runs under one of two terminals (`BatchTerminal`): the product
-terminal (`AffineBatch.ip`) or, for a batch of degree two, the linear terminal with nonzero
-terminal challenges (`AffineBatch.ipLin`). A batch fits a terminal when its degree does
-(`BatchTerminal.Fits`).
+terminal (`AffineBatch.ip`) or the linear terminal with nonzero terminal challenges
+(`AffineBatch.ipLin`). A batch fits a terminal when its degree does (`BatchTerminal.Fits`).
 
 At each terminal the batch is a part of a domain's proof (`FieldProof.Part`): `AffineBatch.part`
 at the product terminal (the batch on the logical assignment and the pads' products, its errors
@@ -40,7 +39,7 @@ and product cells `C`: the masked skip's (`PadIdx`) at the product terminal, the
 terminal's (`PadIdxLin`). -/
 def PadIdxAt : BatchTerminal → (D w n k : ℕ) → Type → Type
   | .products, D, w, n, k, C => PadIdx ((D - 1) * (w - 1)) D n k C
-  | .linear _, _, w, n, k, _ => PadIdxLin w n k
+  | .linear _, D, w, n, k, _ => PadIdxLin D w n k
 
 instance (t : BatchTerminal) (D w n k : ℕ) (C : Type) [Fintype C] :
     Fintype (PadIdxAt t D w n k C) := by
@@ -79,7 +78,7 @@ batch's part at the terminal has these charges at every terminal (`AffineBatch.c
 noncomputable def chargesAt (K : Type) [Field K] [Fintype K] [DecidableEq K] :
     BatchTerminal → (D w n : ℕ) → PartCharges ℝ≥0
   | .products, D, w, n => pair (phaseError K D w n) (phaseError K D w n)
-  | .linear pt, _, w, n => Linear.chargesLin K (NonzeroCh K) w n pt
+  | .linear pt, D, w, n => Linear.chargesLin K (NonzeroCh K) D w n pt
 
 namespace AffineBatch
 
@@ -104,17 +103,17 @@ noncomputable def part (e : B.Pad → ι) (Lv : Level K ι V) : Part (B.ip Pub e
     exact bounds_pair_sum B.error
 
 variable {B} in
-variable (hD : B.D = 2) {Ch : Type} [Fintype Ch] [DecidableEq Ch] [Nonempty Ch] (ec : Ch ↪ K)
+variable {Ch : Type} [Fintype Ch] [DecidableEq Ch] [Inhabited Ch] (ec : Ch ↪ K)
   (pt : BatchPoint) in
 /-- **The batch at the linear terminal as a part**, its zerocheck point in the form `pt`: the
 batch on the logical assignment, the errors `errorLin`, the charges `chargesLin`. -/
-noncomputable def partLin (e : PadIdxLin B.w B.n B.k → ι) (Lv : Level K ι V) :
-    Part (B.ipLin Pub hD ec pt e Lv) Lv.view where
+noncomputable def partLin (e : PadIdxLin B.D B.w B.n B.k → ι) (Lv : Level K ι V) :
+    Part (B.ipLin Pub ec pt e Lv) Lv.view where
   sat p x := B.Holds p (Lv.view x)
-  error := Linear.errorLin K Ch B.w B.n B.k pt
-  sound := B.soundLin hD ec pt e Lv
-  charges := Linear.chargesLin K Ch B.w B.n pt
-  bounds := Linear.bounds_errorLin K Ch B.w B.n B.k pt
+  error := Linear.errorLin K Ch B.D B.w B.n B.k pt
+  sound := B.soundLin ec pt e Lv
+  charges := Linear.chargesLin K Ch B.D B.w B.n pt
+  bounds := Linear.bounds_errorLin K Ch B.D B.w B.n B.k pt
 
 /-! ### The dispatchers on the terminal -/
 
@@ -126,7 +125,7 @@ challenges (`ipLin`). -/
 def ipAt : (t : BatchTerminal) → t.Fits B.D → (PadIdxAt t B.D B.w B.n B.k B.Cell → ι) →
     Level K ι V → MaskedReduction K ι Pub (ι → K) id V 1
   | .products, _, pad, Lv => B.ip Pub pad Lv
-  | .linear pt, ht, pad, Lv => B.ipLin Pub ht.degree (nonzeroEmb K) pt pad Lv
+  | .linear pt, _, pad, Lv => B.ipLin Pub (nonzeroEmb K) pt pad Lv
 
 /-- **The batch's simulator at the terminal `t`** (`sim`, `simLin`).
 
@@ -136,7 +135,7 @@ def simAt : (t : BatchTerminal) → (ht : t.Fits B.D) →
     (pad : PadIdxAt t B.D B.w B.n B.k B.Cell → ι) → (Lv : Level K ι V) →
       (B.ipAt Pub t ht pad Lv).Sim
   | .products, _, pad, Lv => B.sim Pub pad Lv
-  | .linear pt, ht, pad, Lv => B.simLin Pub ht.degree (nonzeroEmb K) pt pad Lv
+  | .linear pt, _, pad, Lv => B.simLin Pub (nonzeroEmb K) pt pad Lv
 
 /-- **The honest batch at the terminal `t`**, on assignments where the batch holds (`honest`,
 `honestLin` with nonzero terminal challenges), simulated by `simAt`. -/
@@ -145,8 +144,7 @@ noncomputable def honestAt : (t : BatchTerminal) → (ht : t.Fits B.D) →
       (B.ipAt Pub t ht pad Lv).Honest Lv.view (V → K) (fun p z => B.Holds p z)
         (B.simAt Pub t ht pad Lv)
   | .products, _, pad, Lv => B.honest Pub pad Lv
-  | .linear pt, ht, pad, Lv =>
-      B.honestLin Pub ht.degree (nonzeroEmb K) pt (nonzeroEmb_ne_zero K) pad Lv
+  | .linear pt, _, pad, Lv => B.honestLin Pub (nonzeroEmb K) pt (nonzeroEmb_ne_zero K) pad Lv
 
 variable {Pub}
 
@@ -156,7 +154,7 @@ noncomputable def partAt : (t : BatchTerminal) → (ht : t.Fits B.D) →
     (pad : PadIdxAt t B.D B.w B.n B.k B.Cell → ι) → (Lv : Level K ι V) →
       Part (B.ipAt Pub t ht pad Lv) Lv.view
   | .products, _, pad, Lv => B.part pad Lv
-  | .linear pt, ht, pad, Lv => partLin ht.degree (nonzeroEmb K) pt pad Lv
+  | .linear pt, _, pad, Lv => partLin (nonzeroEmb K) pt pad Lv
 
 /-- **The batch's charges at any terminal are the terminal's on its numbers** (`chargesAt`). -/
 theorem charges_partAt : ∀ (t : BatchTerminal) (ht : t.Fits B.D)
@@ -180,7 +178,7 @@ theorem readsOnly_ipAt [DecidableEq V] [DecidableEq ι] : ∀ (t : BatchTerminal
     (∀ p t j, (B.form p t j).ReadsOnly T) → (∀ i, T (Lv.cell i)) →
       (B.ipAt Pub t ht pad Lv).ReadsOnly fun _ => T
   | .products, _, _, _, _, h, hT => B.readsOnly_ip _ _ _ h hT
-  | .linear _, ht, _, _, _, h, hT => B.readsOnly_ipLin ht.degree _ _ _ _ h hT
+  | .linear _, _, _, _, _, h, hT => B.readsOnly_ipLin _ _ _ _ h hT
 
 /-- **How the cells commit the honest batch at the terminal `t`**: the pad cells hold the honest
 pad values (`padValue`, `padValueLin`), and the operands of the logical assignment are the honest
@@ -190,28 +188,27 @@ def commitsAt (t : BatchTerminal) (ht : t.Fits B.D)
     Part.Commits (B.honestAt Pub t ht pad Lv) pad where
   padValue := match t, ht, pad with
     | .products, _, _ => B.padValue
-    | .linear _, ht, _ => B.padValueLin ht.degree
+    | .linear _, _, _ => B.padValueLin
   reads p z x := B.map.ops p (Lv.view x) = B.map.ops p z
   commits p z π x hz hp := by
     cases t with
     | products => exact B.commits_of pad Lv p z π x hz hp
     | linear pt =>
-      exact B.commitsLin_of Pub ht.degree (nonzeroEmb K) pt (nonzeroEmb_ne_zero K) pad Lv p z π
-        x hz hp
+      exact B.commitsLin_of Pub (nonzeroEmb K) pt (nonzeroEmb_ne_zero K) pad Lv p z π x hz hp
 
-/-- **The sizes of the batch at the terminal `t`**: `movesAt t n` moves, one linear row and
+/-- **The sizes of the batch at the terminal `t`**: `movesAt t D n` moves, one linear row and
 `quadsAt t m` product triples. -/
 def sizeAt (t : BatchTerminal) (ht : t.Fits B.D)
     (pad : PadIdxAt t B.D B.w B.n B.k B.Cell → ι) (Lv : Level K ι V) :
     Part.Size (B.ipAt Pub t ht pad Lv) where
-  moves := movesAt t B.n
+  moves := movesAt t B.D B.n
   n_eq := by
     cases t with
     | products =>
       change 1 + (1 + (1 + (IOP.roundLength B.n + (1 + (1 + 0))))) = 2 * B.n + 5
       rw [IOP.roundLength_eq]
       omega
-    | linear _ => exact Linear.lengthLin_eq _ _
+    | linear _ => exact Linear.lengthLin_eq _ _ _
   lin := 1
   card_lin := by
     cases t

@@ -41,6 +41,7 @@ public import GordieHowe.ProofSystem.Ligero.RelativeLayout
 public import GordieHowe.ProofSystem.Program.Transcript.CircuitCodecs
 public import GordieHowe.ProofSystem.Program.Transcript.Format
 public import GordieHowe.ProofSystem.Program.Transcript.Readers
+public import GordieHowe.ProofSystem.Program.Transcript.GrantedLoads
 
 @[expose] public section
 
@@ -135,6 +136,15 @@ theorem roundReaders_allLoads (D : ℕ) (L : Load) (hL : r.load ≤ L) :
   | 0 => SpecReaders.empty_allLoads _
   | k + 1 => SpecReaders.append_allLoads (SpecReaders.oneP_allLoads _ _)
       (SpecReaders.append_allLoads (SpecReaders.one_allLoads _ hL) (roundReaders_allLoads D L hL k))
+
+/-- **The batch phase's rounds grant nothing** when the field reader grants nothing. -/
+theorem roundReaders_ungranted {K : Type} [Field K] [Fintype K]
+    {r : CReader K} (hr : r.grant = 0) (D : ℕ) :
+    (k : ℕ) → (BatchedZerocheck.roundReaders r D k).Ungranted
+  | 0 => SpecReaders.Ungranted.empty
+  | k + 1 => SpecReaders.AllGranted.append (SpecReaders.Ungranted.oneP _)
+      (SpecReaders.AllGranted.append (SpecReaders.AllGranted.one r hr)
+        (roundReaders_ungranted hr D k))
 
 /-- The loads after `ρ` are at most those of `max (max m k) 3` elements, for any `m`. -/
 theorem tailReaders_allLoads {e D n k : ℕ} (m : ℕ) :

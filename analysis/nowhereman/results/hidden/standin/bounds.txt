@@ -1,0 +1,27 @@
+### ML-DSA-44 deployed_c (host B)
+# run mode deployed_c param ML-DSA-44 K 2 M 1 master 40a3186bb842d3ba8b34e5f345c2203f2528c1a86f30306a508b95a1d869ebbe units 0..200000000 block 5000000 threads 224
+field z N 200000000 mean 6.630716e-05 (log2 -13.880) var 6.508568e-05 sd 8.0676e-03 se 5.705e-07 z 116.23
+own_mean 0.985526034 other_mean 0.985459726 attempts_per_unit 2.0000 mismatch 0 block_secs 3399.7
+EB lower bound (1-2^-40, one-sided) 6.134327e-05 (log2 -13.993)
+EB two-sided interval (1-2^-40) [6.127496e-05, 7.133936e-05]
+Hoeffding lower bound -4.602466e-04; implied advantage lower bound (EB/2) 3.067164e-05 (log2 -14.993)
+projection: N for EB lower bound >= 0.25 * mean: 5.801e+06 units
+projection: N for EB lower bound >= 0.50 * mean: 9.921e+06 units
+### ML-DSA-65 deployed_c (host B)
+# run mode deployed_c param ML-DSA-65 K 2 M 1 master 40a3186bb842d3ba8b34e5f345c2203f2528c1a86f30306a508b95a1d869ebbe units 0..600000000 block 5000000 threads 224
+field z N 600000000 mean 2.486777e-06 (log2 -18.617) var 2.411617e-06 sd 1.5529e-03 se 6.340e-08 z 39.22
+own_mean 0.996208874 other_mean 0.996206388 attempts_per_unit 2.0000 mismatch 0 block_secs 16005.7
+EB lower bound (1-2^-40, one-sided) 1.787773e-06 (log2 -19.093)
+EB two-sided interval (1-2^-40) [1.776588e-06, 3.196966e-06]
+Hoeffding lower bound -3.015192e-04; implied advantage lower bound (EB/2) 8.938865e-07 (log2 -20.093)
+projection: N for EB lower bound >= 0.25 * mean: 1.525e+08 units
+projection: N for EB lower bound >= 0.50 * mean: 2.608e+08 units
+### ML-DSA-87 deployed_c (host B)
+# run mode deployed_c param ML-DSA-87 K 2 M 1 master 40a3186bb842d3ba8b34e5f345c2203f2528c1a86f30306a508b95a1d869ebbe units 0..200000000 block 5000000 threads 224
+field z N 200000000 mean 9.473121e-06 (log2 -16.688) var 9.136962e-06 sd 3.0227e-03 se 2.137e-07 z 44.32
+own_mean 0.992202607 other_mean 0.992193134 attempts_per_unit 2.0000 mismatch 0 block_secs 7303.3
+EB lower bound (1-2^-40, one-sided) 7.198602e-06 (log2 -17.084)
+EB two-sided interval (1-2^-40) [7.162896e-06, 1.178335e-05]
+Hoeffding lower bound -5.170806e-04; implied advantage lower bound (EB/2) 3.599301e-06 (log2 -18.084)
+projection: N for EB lower bound >= 0.25 * mean: 3.889e+07 units
+projection: N for EB lower bound >= 0.50 * mean: 6.985e+07 units

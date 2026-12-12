@@ -165,7 +165,7 @@ variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {N R nL : ℕ} {C : RS
   {P : Ligero.Tableau.Parameters (R := R) (nQ := 0) C}
   {ι Q Lin : Type} [Fintype ι] [Fintype Q] [Fintype Lin]
   {products : Ligero.Routing.ProductLayout ι Q} {np : ℕ} {Ch₁ : Type} [Fintype Ch₁]
-  [Nonempty Ch₁] [DecidableEq Ch₁] {Ctx : Type}
+  [Inhabited Ch₁] [DecidableEq Ch₁] {Ctx : Type}
   (S : Setup C P products Lin nL np Ch₁) (rows : Ctx → Lin → AffineForm K ι)
   (FR : FirstRound K Ch₁) (fb : ℕ)
 

@@ -125,8 +125,8 @@ OVERRUN = 2.0 ** -256
 # kq, D, pos, k, errorMax, errorExp, chernoff, zNum, zDen), found under formal/. U is the positions
 # `pos`.
 FORMAL = HERE.parent / "formal"
-_FIGURES_CFG = re.compile(r"^# The figures of `([^`]+)`$", re.M)
-_FIGURES_EQ = re.compile(r"theorem figures_eq : figures =\s*⟨([\d,\s]+)⟩")
+_FIGURES_CFG = re.compile(r'^ +config := "([^"]+)"', re.M)
+_FIGURES_EQ = re.compile(r"theorem figures_eq : figures =\s*⟨([\d,\s]+?)(?:,\s*[a-z.][^⟩]*)?⟩")
 
 
 def lean_figures_table(root=FORMAL):
@@ -135,10 +135,11 @@ def lean_figures_table(root=FORMAL):
     out = {}
     for d, dirs, files in os.walk(root):
         dirs[:] = sorted(x for x in dirs if not x.startswith("."))
-        if "Figures.lean" not in files:
+        if "Figures.lean" not in files or "Plan.lean" not in files:
             continue
         text = (Path(d) / "Figures.lean").read_text()
-        cfg, eq = _FIGURES_CFG.search(text), _FIGURES_EQ.search(text)
+        cfg = _FIGURES_CFG.search((Path(d) / "Plan.lean").read_text())
+        eq = _FIGURES_EQ.search(text)
         if cfg is None or eq is None:
             continue
         _, _, _, kq, _, pos, k, a, E, _, _, _ = (int(x) for x in eq.group(1).split(","))

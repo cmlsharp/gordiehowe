@@ -294,7 +294,7 @@ using RoundKey = std::tuple<std::string, uint64_t, uint64_t>;
 // (field_skip.h, batch.h): per batch of degree D, width w, r zerocheck
 // variables and p parts, the point r + p - 1 (or gamma p - 1 and r
 // coordinates of 1), the skip D (w - 1), r rounds of D + 1 (of D with the
-// selector-free claim), the linear terminal 2 over |K| - 1, the opening 1,
+// selector-free claim), the linear terminal D over |K| - 1, the opening 1,
 // and 2 per bit-phase round.
 std::map<RoundKey, size_t> batch_rounds(const DomainPlan &p) {
   std::map<RoundKey, size_t> out;
@@ -311,7 +311,7 @@ std::map<RoundKey, size_t> batch_rounds(const DomainPlan &p) {
     }
     put("batch.skip", 1, b.degree * (b.width - 1), 0);
     put("batch.round", b.rounds, b.degree + (b.selector_free ? 0 : 1), 0);
-    if (b.linear_terminal) put("batch.terminal", 1, 0, 2);
+    if (b.linear_terminal) put("batch.terminal", 1, 0, b.degree);
     put("batch.opening", 1, 1, 0);
     put("batch.bit", b.bit_phase, 2, 0);
   }

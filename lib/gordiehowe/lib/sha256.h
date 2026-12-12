@@ -33,32 +33,14 @@
 //                           assert_sum_mod (BitAdder's characteristic-2
 //                           form) with ch, maj and xor3.
 //
-// The batched mode states FIPS 180-4's compression as written, a loop over
-// rounds on named working variables (words [32], bit 0 least significant),
-// every block of a call at once (a working variable is a word of each
-// block, [nb, 32]):
-//   schedule  W_t = sigma1(W_{t-2}) + W_{t-7} + sigma0(W_{t-15}) + W_{t-16}
-//             for t = 16..63, W_0..W_15 views of the padded message (its
-//             constant bits constants);
-//   round t   ch = Ch(e, f, g), maj = Maj(a, b, c),
-//             t1 = h + Sigma1(e) + ch + W_t + K_t, t2 = Sigma0(a) + maj,
-//             (a, ..., h) <- (t1 + t2, a, b, c, d + t1, e, f, g);
-//   chain     H' = H + (a, ..., h) after round 63, H the IV for the first
-//             block and the previous block's H' for the others.
-// A call commits its values as named families (W_16..W_63, every round's
-// ch, maj, t1, t2, a and e, the partial sums, H', each of every block),
-// each a Bit value of its own shape that a host closure computes from the
-// message words. Round t reads row t of each family. A sum of k words is
-// arith.h's assert_sum over k - 2 committed partial sums, each step one
-// assert_add_majority (one product per bit); Ch and Maj are stated in
-// their one-product forms e & (f ^ g) ^ g and (a ^ c) & (b ^ c) ^ c. Every
-// predicate has degree 2 and Keccak's chi shape a b + c (a one-block
-// call's first Ch and Maj of the IV, affine, join the same shape), so
+// The batched mode is the SHA-2 family's compression (sha2.h) at
+// sha2::kSha256: every block of a call at once, its working variables,
+// schedule words, partial sums and chaining values committed as named
+// families, every predicate of degree 2 in Keccak's chi shape, so
 // placement merges them, with every other call's and Keccak's in the
-// domain, into one batch. Rotations, shifts and XOR (the sigmas, the
-// carries) are views and commit nothing. Per block: 48 x 3 schedule words,
-// 64 x 9 round words (ch, maj, three partial sums and t1, t2, a, e) and H',
-// 728 words of 32 bits. The digest is the last block's H' in digest order.
+// domain, into one batch. Per block: 48 x 3 schedule words, 64 x 9 round
+// words (ch, maj, three partial sums and t1, t2, a, e) and H', 728 words of
+// 32 bits. The digest is the last block's H' in digest order.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_LIB_SHA256_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_LIB_SHA256_H_
@@ -81,6 +63,7 @@
 #include "gordiehowe/domain.h"
 #include "gordiehowe/lib/arith.h"
 #include "gordiehowe/lib/keccak.h"
+#include "gordiehowe/lib/sha2.h"
 #include "gordiehowe/predicates.h"
 #include "gordiehowe/system.h"
 
@@ -92,125 +75,114 @@ enum class Sha256Mode : uint8_t { kBatched = 0, kGkr = 1 };
 
 namespace sha256_internal {
 
-constexpr uint32_t kIV[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u,
-                             0xa54ff53au, 0x510e527fu, 0x9b05688cu,
-                             0x1f83d9abu, 0x5be0cd19u};
-constexpr uint32_t kK[64] = {
-    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu,
-    0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u, 0xd807aa98u, 0x12835b01u,
-    0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u,
-    0xc19bf174u, 0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
-    0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau, 0x983e5152u,
-    0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u,
-    0x06ca6351u, 0x14292967u, 0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu,
-    0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
-    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u,
-    0xd6990624u, 0xf40e3585u, 0x106aa070u, 0x19a4c116u, 0x1e376c08u,
-    0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu,
-    0x682e6ff3u, 0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
-    0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+// SHA-256 as the family's instance (sha2.h): its padding, words, bit
+// functions, host trace and batched compression.
+using sha2::Blocks;
+using sha2::Families;
+using sha2::Family;
+using sha2::FamilyInfo;
+using sha2::kNumTraceFamilies;
+using sha2::message_bytes;
+using sha2::PaddedByte;
+using HostTrace = sha2::HostTrace<uint32_t>;
+// The committed families of a block (sha2::family_infos), 64 rounds.
+inline const std::array<FamilyInfo, 11> kFamilies = sha2::family_infos(64);
 
-// The padded message of MSG_BYTES bytes: for each padded byte, the message
-// byte it holds (its index) or, past the message, the constant byte. Public.
-struct PaddedByte {
-  long msg;  // the message byte, or -1
-  uint8_t constant;
-};
-inline size_t blocks_of(size_t msg_bytes) { return (msg_bytes + 9 + 63) / 64; }
+inline size_t blocks_of(size_t msg_bytes) {
+  return sha2::blocks_of(sha2::kSha256, msg_bytes);
+}
 inline std::vector<PaddedByte> padding(size_t msg_bytes) {
-  const size_t n = 64 * blocks_of(msg_bytes);
-  std::vector<PaddedByte> out(n, PaddedByte{-1, 0});
-  for (size_t i = 0; i < msg_bytes; ++i) out[i].msg = long(i);
-  out[msg_bytes].constant = 0x80;
-  const uint64_t bits = uint64_t(msg_bytes) * 8;
-  for (size_t i = 0; i < 8; ++i)
-    out[n - 1 - i].constant = uint8_t(bits >> (8 * i));
-  return out;
+  return sha2::padding(sha2::kSha256, msg_bytes);
 }
-
-// The layout of a message of MSG_BYTES bytes (a multiple of 64) that the
-// caller padded: every byte is a message byte.
 inline std::vector<PaddedByte> unpadded(size_t msg_bytes) {
-  check(msg_bytes % 64 == 0, "SHA-256: an unpadded message of whole blocks");
-  std::vector<PaddedByte> out(msg_bytes, PaddedByte{-1, 0});
-  for (size_t i = 0; i < msg_bytes; ++i) out[i].msg = long(i);
-  return out;
+  return sha2::unpadded(sha2::kSha256, msg_bytes);
 }
-
-// The bytes of message bits BITS (bit 8 m + i is bit i of byte m), by
-// shifts and masks.
-template <class F>
-std::vector<uint8_t> message_bytes(const F &f,
-                                   const std::vector<typename F::Elt> &bits) {
-  std::vector<uint8_t> m(bits.size() / 8, 0);
-  for (size_t k = 0; k < bits.size(); ++k)
-    m[k / 8] |= uint8_t(ct::bit_of(f, bits[k]) << (k % 8));
-  return m;
-}
-
-// The message words of the padded blocks, [nb, 16, 32]: word t of block j
-// is big-endian bytes 64 j + 4 t .. + 3, bit p of the word (least
-// significant first) bit p mod 8 of byte 64 j + 4 t + 3 - p / 8. BITS are
-// the message bits, PAD the padding's constant bytes after them.
 template <class F>
 Expr<F, Bit> padded_words(const Domain<F> &H, const Expr<F, Bit> &bits,
                           const std::vector<PaddedByte> &pad) {
-  const size_t msg_bits = bits.size(), n = pad.size(), nb = n / 64;
-  std::vector<uint64_t> tail;
-  for (size_t m = msg_bits / 8; m < n; ++m)
-    for (size_t i = 0; i < 8; ++i) tail.push_back((pad[m].constant >> i) & 1);
-  const Expr<F, Bit> all =
-      tail.empty() ? bits : Expr<F, Bit>(bits.concat(H.constant(Bit{}, tail)));
-  std::vector<size_t> idx;
-  idx.reserve(8 * n);
-  for (size_t j = 0; j < nb; ++j)
-    for (size_t t = 0; t < 16; ++t)
-      for (size_t p = 0; p < 32; ++p)
-        idx.push_back(8 * (64 * j + 4 * t + (3 - p / 8)) + p % 8);
-  return all.reindex(idx).reshape({nb, 16, 32});
-}
-
-// SHA-256's bit functions on words [..., 32] (least significant bit
-// first): rotr(x, r) is x.rotate(-r) along the last axis; shr fills zeros.
-template <class F>
-Expr<F, Bit> rotr(const Expr<F, Bit> &x, long r) {
-  return x.rotate(-r, x.dims().size() - 1);
-}
-template <class F>
-Expr<F, Bit> shr(const Domain<F> &H, const Expr<F, Bit> &x, size_t s) {
-  const auto d = x.dims();
-  const size_t m = x.size() / 32;
-  const auto z = H.constant(Bit{}, std::vector<uint64_t>(m * s, 0),
-                            Shape{m, s});
-  return x.reshape({m, 32}).slice(s, 32, 1).concat(z, 1).reshape(Shape(d));
+  return sha2::padded_words(H, sha2::kSha256, bits, pad);
 }
 template <class F>
 Expr<F, Bit> big_sigma0(const Expr<F, Bit> &x) {
-  return lib::arith::xor3(rotr(x, 2), rotr(x, 13), rotr(x, 22));
+  return sha2::big_sigma0(sha2::Words<uint32_t>::kRot, x);
 }
 template <class F>
 Expr<F, Bit> big_sigma1(const Expr<F, Bit> &x) {
-  return lib::arith::xor3(rotr(x, 6), rotr(x, 11), rotr(x, 25));
+  return sha2::big_sigma1(sha2::Words<uint32_t>::kRot, x);
 }
 template <class F>
 Expr<F, Bit> small_sigma0(const Domain<F> &H, const Expr<F, Bit> &x) {
-  return lib::arith::xor3(rotr(x, 7), rotr(x, 18), shr(H, x, 3));
+  return sha2::small_sigma0(H, sha2::Words<uint32_t>::kRot, x);
 }
 template <class F>
 Expr<F, Bit> small_sigma1(const Domain<F> &H, const Expr<F, Bit> &x) {
-  return lib::arith::xor3(rotr(x, 17), rotr(x, 19), shr(H, x, 10));
+  return sha2::small_sigma1(H, sha2::Words<uint32_t>::kRot, x);
 }
 // Constant words W ([m]) as Bit words [m, 32].
 template <class F>
 Expr<F, Bit> constant_words(const Domain<F> &H,
-                            const std::vector<uint32_t> &w) {
-  std::vector<uint64_t> b;
-  for (uint32_t x : w)
-    for (size_t p = 0; p < 32; ++p) b.push_back((x >> p) & 1);
-  return H.constant(Bit{}, b, Shape{w.size(), 32});
+                            const std::vector<uint64_t> &w) {
+  return sha2::constant_words(H, w, 32);
+}
+// Every block of the padded message PADDED, from the IV.
+inline HostTrace host_trace(const std::vector<uint8_t> &padded,
+                            size_t restart_every = 0) {
+  uint32_t iv[8];
+  for (size_t k = 0; k < 8; ++k) iv[k] = uint32_t(sha2::kSha256.iv[k]);
+  return sha2::host_trace<uint32_t>(padded.data(), padded.size() / 64, iv,
+                                    true, true, restart_every);
+}
+// A batched call NAME in domain H on message bits BITS, padded by PAD:
+// every block's compression from the IV. Returns the families, the
+// chaining values after the blocks their h ([nb, 8, 32]).
+template <class F>
+Families<F> chain(Domain<F> &H, const std::string &name,
+                  const Expr<F, Bit> &bits,
+                  const std::vector<PaddedByte> &pad) {
+  return sha2::chain(H, name, sha2::kSha256, bits, pad);
+}
+// The digest order of block J's chaining value among the blocks'.
+inline std::vector<size_t> digest_order(size_t j) {
+  return sha2::digest_order(sha2::kSha256, j);
+}
+// A batched call NAME in domain H on message bits BITS: the digest, the
+// last chaining value in digest order.
+template <class F>
+Ref<F, Bit, Committed> batched_call(Domain<F> &H, const std::string &name,
+                                    const Expr<F, Bit> &bits) {
+  return sha2::digest(H, name, sha2::kSha256, bits);
+}
+
+// One fixed-length message per row. Share one compression table across all
+// messages, restarting from the IV at the first padded block of each row.
+template <class F>
+Expr<F, Bit> independent_calls(Domain<F> &H, const std::string &name,
+                               const Expr<F, Bit> &messages) {
+  const auto dims = messages.dims();
+  check(dims.size() == 2 && dims[0] && dims[1] && dims[1] % 8 == 0,
+        "SHA-256: independent byte strings");
+  const size_t count = dims[0], bytes = dims[1] / 8;
+  const auto pad = padding(bytes);
+  const size_t period = pad.size() / 64;
+  std::vector<uint64_t> tail;
+  for (size_t i = bytes; i < pad.size(); ++i)
+    for (size_t bit = 0; bit < 8; ++bit)
+      tail.push_back((pad[i].constant >> bit) & 1);
+  const auto ends = H.constant(Bit{}, tail, Shape{1, tail.size()})
+                        .reindex(std::vector<size_t>(count, 0), 0);
+  const auto padded = messages.concat(ends, 1).flat();
+  const auto C = sha2::chain(H, name, sha2::kSha256, padded,
+                             unpadded(count * pad.size()), sha2::from_iv<F>(period));
+  std::vector<size_t> output;
+  for (size_t i = 1; i <= count; ++i) {
+    const auto group = digest_order(i * period - 1);
+    output.insert(output.end(), group.begin(), group.end());
+  }
+  return C.h.reindex(output).reshape({count, 256});
 }
 
 }  // namespace sha256_internal
+
 
 // A batch of SHA-256 calls in domain H: a scope for their names, and their
 // mode. In the batched mode placement merges the calls' step predicates
@@ -261,399 +233,6 @@ namespace sha256_internal {
 // h1), the GKR mode's advice.
 constexpr size_t kWitnessWords = 48 + 64 + 64 + 8;
 
-// ------------------------------------------------------------ batched --
-
-// The working variables a..h before a round, each a word [32].
-template <class F>
-struct State {
-  Expr<F, Bit> a, b, c, d, e, f, g, h;
-};
-
-// The values X, each of one shape, stacked along a new first axis.
-template <class F>
-Expr<F, Bit> stack(const std::vector<Expr<F, Bit>> &x) {
-  std::vector<size_t> d = x.at(0).dims();
-  d.insert(d.begin(), 1);
-  Expr<F, Bit> out = x[0].reshape(Shape(d));
-  for (size_t k = 1; k < x.size(); ++k)
-    out = out.concat(x[k].reshape(Shape(d)));
-  return out;
-}
-
-// The words a call of NB blocks commits, by family (bit 0 of a word least
-// significant), each row a step of every block, but the chaining values,
-// by block:
-//   w    [48, nb, 32]      W_16..W_63
-//   w.p  [48, 2, nb, 32]   their partial sums sigma1(W_{t-2}) + W_{t-7} and
-//                          that + sigma0(W_{t-15})
-//   ch, maj, t1, t2, a, e  [64, nb, 32]  each round's Ch, Maj, t1, t2 and
-//                          new a and e
-//   t1.p [64, 3, nb, 32]   t1's partial sums h + Sigma1(e), + ch, + W_t
-//   h    [nb - 1, 8, 32]   the chaining value after each block but the
-//                          last (none for one block)
-//   h.last [8, 32]         the chaining value after the last block, which
-//                          the digest reads (its own value: a circuit that
-//                          reads the digest reads its words only)
-enum class Family : uint8_t { kW, kWp, kCh, kMaj, kT1p, kT1, kT2, kA, kE, kH };
-constexpr size_t kNumTraceFamilies = size_t(Family::kH) + 1;
-// The blocks of a committed family: every block row-major ([rows, (parts,)
-// nb, 32]), or the blocks before the last or the last block, block-major
-// ([nb - 1, rows, 32], [rows, 32]).
-enum class Blocks : uint8_t { kAll, kButLast, kLast };
-struct FamilyInfo {
-  // The trace family whose words it holds
-  Family f;
-  const char *name;
-  // ROWS rows of PARTS words per block
-  size_t rows, parts;
-  Blocks blocks;
-};
-inline constexpr FamilyInfo kFamilies[] = {
-    {Family::kW, "w", 48, 1, Blocks::kAll},
-    {Family::kWp, "w.p", 48, 2, Blocks::kAll},
-    {Family::kCh, "ch", 64, 1, Blocks::kAll},
-    {Family::kMaj, "maj", 64, 1, Blocks::kAll},
-    {Family::kT1p, "t1.p", 64, 3, Blocks::kAll},
-    {Family::kT1, "t1", 64, 1, Blocks::kAll},
-    {Family::kT2, "t2", 64, 1, Blocks::kAll},
-    {Family::kA, "a", 64, 1, Blocks::kAll},
-    {Family::kE, "e", 64, 1, Blocks::kAll},
-    {Family::kH, "h", 8, 1, Blocks::kButLast},
-    {Family::kH, "h.last", 8, 1, Blocks::kLast}};
-
-// The host computation of blocks: every family's words, row-major, the
-// blocks one after another. Branch-free in the message.
-struct HostTrace {
-  std::vector<uint32_t> fam[kNumTraceFamilies];
-};
-inline uint32_t rotr32(uint32_t x, unsigned r) {
-  return (x >> r) | (x << (32 - r));
-}
-// One block's compression of the chaining value H (updated in place) with
-// the 64 bytes BLOCK, appended to T.
-inline void host_block(uint32_t H[8], const uint8_t *block, HostTrace &T) {
-  auto put = [&T](Family f, uint32_t v) { T.fam[size_t(f)].push_back(v); };
-  uint32_t W[64];
-  for (size_t t = 0; t < 16; ++t) {
-    const uint8_t *p = &block[4 * t];
-    W[t] = (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) |
-           (uint32_t(p[2]) << 8) | uint32_t(p[3]);
-  }
-  for (size_t t = 16; t < 64; ++t) {
-    const uint32_t x = W[t - 2], y = W[t - 15];
-    const uint32_t s1 = rotr32(x, 17) ^ rotr32(x, 19) ^ (x >> 10);
-    const uint32_t s0 = rotr32(y, 7) ^ rotr32(y, 18) ^ (y >> 3);
-    const uint32_t p2 = s1 + W[t - 7];
-    const uint32_t p3 = p2 + s0;
-    W[t] = p3 + W[t - 16];
-    put(Family::kWp, p2);
-    put(Family::kWp, p3);
-    put(Family::kW, W[t]);
-  }
-  uint32_t a = H[0], b = H[1], c = H[2], d = H[3];
-  uint32_t e = H[4], f = H[5], g = H[6], h = H[7];
-  for (size_t t = 0; t < 64; ++t) {
-    const uint32_t vch = (e & f) ^ (~e & g);
-    const uint32_t vmaj = (a & b) ^ (a & c) ^ (b & c);
-    const uint32_t S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-    const uint32_t S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-    const uint32_t p2 = h + S1;
-    const uint32_t p3 = p2 + vch;
-    const uint32_t p4 = p3 + W[t];
-    const uint32_t t1 = p4 + kK[t];
-    const uint32_t t2 = S0 + vmaj;
-    put(Family::kCh, vch);
-    put(Family::kMaj, vmaj);
-    put(Family::kT1p, p2);
-    put(Family::kT1p, p3);
-    put(Family::kT1p, p4);
-    put(Family::kT1, t1);
-    put(Family::kT2, t2);
-    h = g;
-    g = f;
-    f = e;
-    e = d + t1;
-    d = c;
-    c = b;
-    b = a;
-    a = t1 + t2;
-    put(Family::kA, a);
-    put(Family::kE, e);
-  }
-  const uint32_t X[8] = {a, b, c, d, e, f, g, h};
-  for (size_t k = 0; k < 8; ++k) {
-    H[k] += X[k];
-    put(Family::kH, H[k]);
-  }
-}
-// A nonzero period starts a new independent padded message at the IV.
-inline HostTrace host_trace(const std::vector<uint8_t> &padded,
-                            size_t restart_every = 0) {
-  HostTrace T;
-  uint32_t H[8];
-  for (size_t j = 0; j < padded.size() / 64; ++j) {
-    if (j == 0 || (restart_every && j % restart_every == 0))
-      std::copy(std::begin(kIV), std::end(kIV), H);
-    host_block(H, &padded[64 * j], T);
-  }
-  return T;
-}
-
-// A call's committed families (above), each a Bit value named
-// NAME.<family> of its shape, which the honest prover computes from the
-// message words M ([nb, 16, 32]): one host closure per family, each
-// compressing every block from the IV and returning the family's bits
-// packed (PackedBits), two words of 32 bits to a uint64_t. The families'
-// closures share one trace per witness run (WitnessRun): the first
-// computes it, the others find it under the run, the message's address
-// and size and NB. H is every block's chaining value, [nb, 8, 32] (a view
-// of h and h.last).
-template <class F>
-struct Families {
-  Expr<F, Bit> fam[kNumTraceFamilies];
-  Expr<F, Bit> h;
-  Ref<F, Bit, Committed> last;
-  const Expr<F, Bit> &operator[](Family f) const { return fam[size_t(f)]; }
-};
-template <class F>
-Families<F> families(Domain<F> &H, const std::string &name,
-                     const Expr<F, Bit> &m, size_t restart_every) {
-  using Elt = typename F::Elt;
-  const F *pf = &H.field();
-  const size_t nb = m.dims().at(0);
-  Families<F> out;
-  Expr<F, Bit> before;
-  for (const FamilyInfo &fi : kFamilies) {
-    // Its blocks j0 .. j1 - 1.
-    const size_t j0 = fi.blocks == Blocks::kLast ? nb - 1 : 0;
-    const size_t j1 = fi.blocks == Blocks::kButLast ? nb - 1 : nb;
-    if (j1 == j0) continue;
-    const bool all = fi.blocks == Blocks::kAll;
-    const Shape shape = !all ? (fi.blocks == Blocks::kLast
-                                    ? Shape{fi.rows, 32}
-                                    : Shape{j1 - j0, fi.rows, 32})
-                        : fi.parts == 1 ? Shape{fi.rows, nb, 32}
-                                        : Shape{fi.rows, fi.parts, nb, 32};
-    const size_t k = size_t(fi.f), per = fi.rows * fi.parts;
-    const auto v = H.priv(
-        Bit{}, name + "." + fi.name, shape, depends_on(m),
-        [pf, k, per, nb, j0, j1, all, restart_every](const std::vector<Elt> &mv) {
-          struct Memo {
-            uint64_t run = 0;
-            const void *at = nullptr;
-            size_t n = 0, nb = 0, period = 0;
-            HostTrace trace;
-          };
-          static thread_local Memo memo;
-          if (witness_run == 0 || memo.run != witness_run ||
-              memo.at != mv.data() || memo.n != mv.size() || memo.nb != nb ||
-              memo.period != restart_every) {
-            // The blocks' bytes: word t of block j big-endian at 64 j + 4 t.
-            // In chunks of words under a runner (util/parallel.h).
-            std::vector<uint8_t> padded(64 * nb);
-            uint8_t *const pd = padded.data();
-            const Elt *const mp = mv.data();
-            parallel::for_chunks(
-                16 * nb, parallel::grain_for(16 * nb, parallel::kChunks),
-                [pd, mp, pf](size_t q0, size_t q1) {
-                  for (size_t q = q0; q < q1; ++q) {
-                    uint32_t w = 0;
-                    for (size_t p = 0; p < 32; ++p)
-                      w |= uint32_t(ct::bit_of(*pf, mp[32 * q + p])) << p;
-                    for (size_t b = 0; b < 4; ++b)
-                      pd[4 * q + b] = uint8_t(w >> (24 - 8 * b));
-                  }
-                });
-            memo.trace = host_trace(padded, restart_every);
-            memo.period = restart_every;
-            memo.run = witness_run;
-            memo.at = mv.data();
-            memo.n = mv.size();
-            memo.nb = nb;
-          }
-          const HostTrace &T = memo.trace;
-          // Word q of block j (the trace's entry per j + q) at row-major
-          // position q nb + j, or block-major (j - j0) per + q; position at
-          // is bits 32 (at % 2) .. of packed word at / 2.
-          const std::vector<uint32_t> &w = T.fam[k];
-          const size_t slots = per * (j1 - j0), nw = (slots + 1) / 2;
-          // The packed words in chunks under a runner (util/parallel.h),
-          // each chunk writing its own words. Raw pointers: a store may
-          // alias the vectors' own members.
-          PackedBits bits{std::vector<uint64_t>(nw)};
-          uint64_t *const out = bits.w.data();
-          const uint32_t *const in = w.data();
-          parallel::for_chunks(
-              nw, parallel::grain_for(nw, parallel::kChunks),
-              [out, in, per, nb, j0, all, slots](size_t u0, size_t u1) {
-                // The block and word of position 2 u0, then of each next
-                // position (no division per position).
-                const size_t span = all ? nb : per;
-                size_t at = 2 * u0, hi = at / span, lo = at % span;
-                auto next = [&]() -> uint64_t {
-                  if (at >= slots) return 0;
-                  const size_t j = all ? lo : j0 + hi;
-                  const size_t q = all ? hi : lo;
-                  const uint64_t x = in[per * j + q];
-                  ++at;
-                  if (++lo == span) {
-                    lo = 0;
-                    ++hi;
-                  }
-                  return x;
-                };
-                for (size_t u = u0; u < u1; ++u) {
-                  const uint64_t a = next();
-                  out[u] = a | (next() << 32);
-                }
-              });
-          return bits;
-        });
-    if (all) out.fam[k] = v;
-    if (fi.blocks == Blocks::kButLast) before = v;
-    if (fi.blocks == Blocks::kLast) out.last = v;
-  }
-  const Expr<F, Bit> last = Expr<F, Bit>(out.last).reshape({1, 8, 32});
-  out.h = nb == 1 ? last : Expr<F, Bit>(before.concat(last));
-  return out;
-}
-
-// The word X ([32]) in every one of NB blocks, [nb, 32].
-template <class F>
-Expr<F, Bit> every_block(const Expr<F, Bit> &x, size_t nb) {
-  std::vector<size_t> idx(32 * nb);
-  for (size_t i = 0; i < idx.size(); ++i) idx[i] = i % 32;
-  return x.reindex(idx).reshape({nb, 32});
-}
-
-// The compression of every block of call NAME, the message words M ([nb,
-// 16, 32]) and the round constants K ([64, 32]), from the IV: its families
-// (families()) and its predicates, named NAME.*, each over every block (a
-// working variable is a word [nb, 32]):
-//   schedule  W_t = sigma1(W_{t-2}) + W_{t-7} + sigma0(W_{t-15}) +
-//             W_{t-16} for t >= 16 (W_0..W_15 are M's words, views);
-//   round t   ch = Ch(e, f, g), maj = Maj(a, b, c) in their one-product
-//             forms e & (f ^ g) ^ g and (a ^ c) & (b ^ c) ^ c,
-//             t1 = h + Sigma1(e) + ch + W_t + K_t, t2 = Sigma0(a) + maj,
-//             and the next state (t1 + t2, a, b, c, d + t1, e, f, g);
-//   chain     H' = HIN + (a, ..., h) after round 63, HIN the IV for block 0
-//             and block j - 1's H' for block j (a view of the family h).
-// Returns the families; H' is their h ([nb, 8, 32]).
-template <class F>
-Families<F> compress(Domain<F> &H, const std::string &name,
-                                const Expr<F, Bit> &m,
-                                const Expr<F, Bit> &K,
-                                size_t restart_every = 0) {
-  using lib::arith::assert_sum;
-  const size_t nb = m.dims().at(0);
-  const Families<F> C = families(H, name, m, restart_every);
-  const Expr<F, Bit> iv =
-      constant_words(H, std::vector<uint32_t>(std::begin(kIV), std::end(kIV)))
-          .reshape({8, 1, 32});
-  // The chaining values by word, [8, nb, 32] (a view of h).
-  std::vector<size_t> by_word;
-  for (size_t q = 0; q < 8; ++q)
-    for (size_t j = 0; j < nb; ++j)
-      for (size_t b = 0; b < 32; ++b) by_word.push_back(32 * (8 * j + q) + b);
-  const Expr<F, Bit> hw = C.h.reindex(by_word).reshape({8, nb, 32});
-  Expr<F, Bit> hin = nb == 1 ? iv : iv.concat(hw.slice(0, nb - 1, 1), 1);
-  if (restart_every && restart_every < nb) {
-    std::vector<size_t> previous(nb);
-    for (size_t j = 0; j < nb; ++j) previous[j] = j % restart_every ? j : 0;
-    hin = hin.reindex(previous, 1);
-  }
-  std::vector<Expr<F, Bit>> W;
-  for (size_t t = 0; t < 16; ++t) W.push_back(m.at(1, t));
-  for (size_t t = 16; t < 64; ++t) {
-    W.push_back(C[Family::kW][t - 16]);
-    assert_sum(W[t],
-               {small_sigma1(H, W[t - 2]), W[t - 7], small_sigma0(H, W[t - 15]),
-                W[t - 16]},
-               C[Family::kWp][t - 16], Name(name + ".w" + std::to_string(t)));
-  }
-  State<F> s{hin[0], hin[1], hin[2], hin[3], hin[4], hin[5], hin[6], hin[7]};
-  for (size_t t = 0; t < 64; ++t) {
-    const std::string rn = name + ".r" + std::to_string(t);
-    const Expr<F, Bit> ch = C[Family::kCh][t];
-    const Expr<F, Bit> maj = C[Family::kMaj][t];
-    const Expr<F, Bit> t1 = C[Family::kT1][t];
-    const Expr<F, Bit> t2 = C[Family::kT2][t];
-    const Expr<F, Bit> a = C[Family::kA][t];
-    const Expr<F, Bit> e = C[Family::kE][t];
-    assert_equal(ch, (s.e & (s.f ^ s.g)) ^ s.g, Name(rn + ".ch"));
-    assert_equal(maj, ((s.a ^ s.c) & (s.b ^ s.c)) ^ s.c, Name(rn + ".maj"));
-    assert_sum(t1, {s.h, big_sigma1(s.e), ch, W[t], every_block(K[t], nb)},
-               C[Family::kT1p][t], Name(rn + ".t1"));
-    assert_sum(t2, {big_sigma0(s.a), maj}, Name(rn + ".t2"));
-    assert_sum(a, {t1, t2}, Name(rn + ".a"));
-    assert_sum(e, {s.d, t1}, Name(rn + ".e"));
-    s = State<F>{a, s.a, s.b, s.c, e, s.e, s.f, s.g};
-  }
-  assert_sum(hw, {hin, stack<F>({s.a, s.b, s.c, s.d, s.e, s.f, s.g, s.h})},
-             Name(name + ".h"));
-  return C;
-}
-
-// A batched call NAME in domain H on message bits BITS, padded by PAD:
-// every block's compression from the IV. Returns the families, the
-// chaining values after the blocks their h ([nb, 8, 32]).
-template <class F>
-Families<F> chain(Domain<F> &H, const std::string &name,
-                             const Expr<F, Bit> &bits,
-                             const std::vector<PaddedByte> &pad) {
-  const Expr<F, Bit> K = constant_words(
-      H, std::vector<uint32_t>(std::begin(kK), std::end(kK)));
-  return compress(H, name, padded_words(H, bits, pad), K);
-}
-
-// The digest order of block J's chaining value among the chaining values
-// of NB blocks ([nb, 8, 32] flat): digest bit 8 m + i is bit 8 (3 - m mod
-// 4) + i of the block's word m / 4.
-inline std::vector<size_t> digest_order(size_t nb, size_t j) {
-  std::vector<size_t> order;
-  for (size_t m = 0; m < 32; ++m)
-    for (size_t i = 0; i < 8; ++i)
-      order.push_back(32 * (8 * j + m / 4) + 8 * (3 - m % 4) + i);
-  return order;
-}
-
-// A batched call NAME in domain H on message bits BITS: the digest, the
-// last chaining value in digest order.
-template <class F>
-Ref<F, Bit, Committed> batched_call(Domain<F> &H, const std::string &name,
-                                    const Expr<F, Bit> &bits) {
-  const auto C = chain(H, name, bits, padding(bits.size() / 8));
-  return C.last.reindex(digest_order(1, 0)).named(name + ".out");
-}
-// Fixed-length independent messages, one row per message in byte/bit order.
-// All calls share the same vectorized compression constraints. Resetting the
-// IV at each message boundary matters on both the witness and constraint side.
-template <class F>
-Expr<F, Bit> independent_calls(Domain<F> &H, const std::string &name,
-                               const Expr<F, Bit> &messages) {
-  const auto dims = messages.dims();
-  check(dims.size() == 2 && dims[0] && dims[1] && dims[1] % 8 == 0,
-        "SHA-256: independent byte strings");
-  const size_t count = dims[0], bytes = dims[1] / 8;
-  const auto pad = padding(bytes);
-  const size_t period = pad.size() / 64;
-  std::vector<uint64_t> tail;
-  for (size_t i = bytes; i < pad.size(); ++i)
-    for (size_t bit = 0; bit < 8; ++bit)
-      tail.push_back((pad[i].constant >> bit) & 1);
-  const auto ends = H.constant(Bit{}, tail, Shape{1, tail.size()})
-                        .reindex(std::vector<size_t>(count, 0), 0);
-  const auto padded = messages.concat(ends, 1).flat();
-  const auto words = padded_words(H, padded, unpadded(count * pad.size()));
-  const auto K = constant_words(H, std::vector<uint32_t>(std::begin(kK), std::end(kK)));
-  const auto C = compress(H, name, words, K, period);
-  std::vector<size_t> output;
-  for (size_t i = 1; i <= count; ++i) {
-    const auto group = digest_order(count * period, i * period - 1);
-    output.insert(output.end(), group.begin(), group.end());
-  }
-  return C.h.reindex(output).reshape({count, 256});
-}
 
 // A GKR call NAME on message bits BITS: Bit advice of FlatSHA256Witness's
 // block witnesses (per block outw, oute, outa, h1, each word's bits low
@@ -703,10 +282,8 @@ Ref<F, Bit, Committed> gkr_call(Domain<F> &H, const std::string &name,
       });
   const Expr<F, Bit> in = padded_words(H, message, padding(msg_bytes));
   const Expr<F, Bit> w = Expr<F, Bit>(wit).reshape({nb, kWitnessWords, 32});
-  const Expr<F, Bit> K = constant_words(
-      H, std::vector<uint32_t>(std::begin(kK), std::end(kK)));
-  Expr<F, Bit> h0 = constant_words(
-      H, std::vector<uint32_t>(std::begin(kIV), std::end(kIV)));
+  const Expr<F, Bit> K = constant_words(H, sha2::kSha256.round_constants());
+  Expr<F, Bit> h0 = constant_words(H, sha2::kSha256.initial());
   auto value = [&H](const Expr<F, Bit> &x) {
     return ar::word_value(H, x, 7);
   };
@@ -879,7 +456,7 @@ Ref<F, Bit, Committed> sha256_varlen(const Sha256Batch<F> &b,
         std::vector<Elt> out(256, f.zero());
         for (size_t j = 0; j < N; ++j) {
           const uint64_t mk = ct::mask(ct::eq(j, last));
-          const auto order = si::digest_order(N, j);
+          const auto order = si::digest_order(j);
           for (size_t q = 0; q < 256; ++q)
             out[q] = ct::select(mk, hv[order[q]], out[q]);
         }
@@ -944,7 +521,7 @@ Ref<F, Bit, Committed> sha256_varlen(const Sha256Batch<F> &b,
   // block, [N, 256], which placement batches with the blocks' relations.
   std::vector<size_t> at, row, bit;
   for (size_t bk = 0; bk < N; ++bk) {
-    const auto order = si::digest_order(N, bk);
+    const auto order = si::digest_order(bk);
     for (size_t q = 0; q < 256; ++q) {
       at.push_back(order[q]);
       row.push_back(bk);

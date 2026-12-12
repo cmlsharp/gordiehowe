@@ -264,7 +264,7 @@ def gkrRounds (hB : 2 * (1 + fb) ≤ B) : (k : ℕ) → SpecWrites (IOP.rounds F
       (oneV (M := F) (B := B) ++ gkrRounds hB k)
 
 /-- **Sumcheck rounds whose messages are one array of two field elements**
-(`WriteCodec.pairArray`; the single-hand GKR and the batch's linear terminal). -/
+(`WriteCodec.pairArray`; the single-hand GKR). -/
 def pairRounds (h : 9 + 2 * fb ≤ B) : (k : ℕ) → SpecWrites (IOP.rounds F k) B
   | 0 => ofNone fun i => i.elim0
   | k + 1 => one (WriteCodec.pairArray FB) ((WriteCodec.pairArray_B FB).trans_le h) ++

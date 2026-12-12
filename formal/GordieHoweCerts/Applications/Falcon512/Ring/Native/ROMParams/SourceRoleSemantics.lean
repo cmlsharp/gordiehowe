@@ -22,92 +22,93 @@ open Generated.Falcon512.Ring.Native.ROMParams.Program (program)
 open Generated.Falcon512.Ring.Native.ROMParams (interp)
 open Generated.Falcon512.Ring.Native.ROMParams.SourceRoleFacts
 open Generated.Falcon512.Ring.Native.ROMParams.ShapeFacts
+open Generated.Falcon512.Ring.Native.ROMParams.Names (names)
 local notation "classifier" => Generated.Falcon512.Ring.Native.ROMParams.SourceRoles.classifier
 
 variable {msgLen : Nat} {G : Signer msgLen}
-private theorem role_5 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 5 j =
-      program.execOf interp (honestVal program interp y) 5 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_key_2espectrum_lookup]
+private theorem role_keySpectrum (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.keySpectrum j =
+      program.execOf interp (honestVal program interp y) names.keySpectrum j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.keySpectrum_val, Native.SourceValues.valuation_of_lookup _ role_key_2espectrum_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_key_2espectrum_kind]
   exact (honestVal_spec y j).symm
 
-private theorem role_6 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 6 j =
-      program.execOf interp (honestVal program interp y) 6 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_member_2esigner_2eindex_lookup]
+private theorem role_memberSignerIndex (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.memberSignerIndex j =
+      program.execOf interp (honestVal program interp y) names.memberSignerIndex j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.memberSignerIndex_val, Native.SourceValues.valuation_of_lookup _ role_member_2esigner_2eindex_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_member_2esigner_2eindex_kind]
   exact (honestVal_bit y j).symm
 
-private theorem role_8 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 8 j =
-      program.execOf interp (honestVal program interp y) 8 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_s2_lookup]
+private theorem role_s2 (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.s2 j =
+      program.execOf interp (honestVal program interp y) names.s2 j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.s2_val, Native.SourceValues.valuation_of_lookup _ role_s2_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_s2_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 8) (r := .s2) (by change (8, NatRole.s2) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.s2) (r := .s2) (by change ((names.s2 : ℕ), NatRole.s2) ∈ nativeRoles program; decide) j).symm
 
-private theorem role_9 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 9 j =
-      program.execOf interp (honestVal program interp y) 9 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_signature_2es1_lookup]
+private theorem role_signatureS1 (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.signatureS1 j =
+      program.execOf interp (honestVal program interp y) names.signatureS1 j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.signatureS1_val, Native.SourceValues.valuation_of_lookup _ role_signature_2es1_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_signature_2es1_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 9) (r := .s1) (by change (9, NatRole.s1) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.signatureS1) (r := .s1) (by change ((names.signatureS1 : ℕ), NatRole.s1) ∈ nativeRoles program; decide) j).symm
 
-private theorem role_10 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 10 j =
-      program.execOf interp (honestVal program interp y) 10 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_signature_2eQ_lookup]
+private theorem role_signatureQ (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.signatureQ j =
+      program.execOf interp (honestVal program interp y) names.signatureQ j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.signatureQ_val, Native.SourceValues.valuation_of_lookup _ role_signature_2eQ_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_signature_2eQ_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 10) (r := .quot) (by change (10, NatRole.quot) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.signatureQ) (r := .quot) (by change ((names.signatureQ : ℕ), NatRole.quot) ∈ nativeRoles program; decide) j).symm
 
-private theorem role_12 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 12 j =
-      program.execOf interp (honestVal program interp y) 12 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_norm_2ea_lookup]
+private theorem role_normA (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.normA j =
+      program.execOf interp (honestVal program interp y) names.normA j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.normA_val, Native.SourceValues.valuation_of_lookup _ role_norm_2ea_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_norm_2ea_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 12) (r := .a) (by change (12, NatRole.a) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.normA) (r := .a) (by change ((names.normA : ℕ), NatRole.a) ∈ nativeRoles program; decide) j).symm
 
-private theorem role_13 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 13 j =
-      program.execOf interp (honestVal program interp y) 13 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_norm_2esq_lookup]
+private theorem role_normSq (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.normSq j =
+      program.execOf interp (honestVal program interp y) names.normSq j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.normSq_val, Native.SourceValues.valuation_of_lookup _ role_norm_2esq_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_norm_2esq_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 13) (r := .sq) (by change (13, NatRole.sq) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.normSq) (r := .sq) (by change ((names.normSq : ℕ), NatRole.sq) ∈ nativeRoles program; decide) j).symm
 
-private theorem role_14 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 14 j =
-      program.execOf interp (honestVal program interp y) 14 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_norm_2ecc_lookup]
+private theorem role_normCc (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.normCc j =
+      program.execOf interp (honestVal program interp y) names.normCc j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.normCc_val, Native.SourceValues.valuation_of_lookup _ role_norm_2ecc_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_norm_2ecc_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 14) (r := .cc) (by change (14, NatRole.cc) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.normCc) (r := .cc) (by change ((names.normCc : ℕ), NatRole.cc) ∈ nativeRoles program; decide) j).symm
 
-private theorem role_15 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 15 j =
-      program.execOf interp (honestVal program interp y) 15 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_norm_2end_lookup]
+private theorem role_normNd (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.normNd j =
+      program.execOf interp (honestVal program interp y) names.normNd j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.normNd_val, Native.SourceValues.valuation_of_lookup _ role_norm_2end_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_norm_2end_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 15) (r := .nd) (by change (15, NatRole.nd) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.normNd) (r := .nd) (by change ((names.normNd : ℕ), NatRole.nd) ∈ nativeRoles program; decide) j).symm
 
-private theorem role_16 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 16 j =
-      program.execOf interp (honestVal program interp y) 16 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_norm_2enc_lookup]
+private theorem role_normNc (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.normNc j =
+      program.execOf interp (honestVal program interp y) names.normNc j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.normNc_val, Native.SourceValues.valuation_of_lookup _ role_norm_2enc_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_norm_2enc_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 16) (r := .nc) (by change (16, NatRole.nc) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.normNc) (r := .nc) (by change ((names.normNc : ℕ), NatRole.nc) ∈ nativeRoles program; decide) j).symm
 
-private theorem role_17 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 17 j =
-      program.execOf interp (honestVal program interp y) 17 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_norm_2eD_lookup]
+private theorem role_normD (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.normD j =
+      program.execOf interp (honestVal program interp y) names.normD j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.normD_val, Native.SourceValues.valuation_of_lookup _ role_norm_2eD_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_norm_2eD_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 17) (r := .D) (by change (17, NatRole.D) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.normD) (r := .D) (by change ((names.normD : ℕ), NatRole.D) ∈ nativeRoles program; decide) j).symm
 
-private theorem role_18 (y : RingIn G) (j : Nat) :
-    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier 18 j =
-      program.execOf interp (honestVal program interp y) 18 j := by
-  rw [Native.SourceValues.valuation_of_lookup _ role_norm_2eDc_lookup]
+private theorem role_normDc (y : RingIn G) (j : Nat) :
+    (⟨specK program y, y.w.idx, y.normIn.nS2, y.normIn.nS1, y.normIn.nA, y.normIn.nSq, y.normIn.nCc, y.normIn.nNd, y.normIn.nNc, y.normIn.nD, y.normIn.nDc, nativeQuotN y.normIn⟩ : Native.SourceValues (interp 0).K).valuation (program := program) classifier names.normDc j =
+      program.execOf interp (honestVal program interp y) names.normDc j := by
+  rw [Generated.Falcon512.Ring.Native.ROMParams.Names.normDc_val, Native.SourceValues.valuation_of_lookup _ role_norm_2eDc_lookup]
   rw [RealizedProgram.execOf_of_priv _ value_norm_2eDc_kind]
-  exact (honestVal_nat (program := program) (I := interp) y (v := 18) (r := .Dc) (by change (18, NatRole.Dc) ∈ nativeRoles program; decide) j).symm
+  exact (honestVal_nat (program := program) (I := interp) y (v := names.normDc) (r := .Dc) (by change ((names.normDc : ℕ), NatRole.Dc) ∈ nativeRoles program; decide) j).symm
 
 /-- **Every checked source execution coordinate reads its existing honest witness value.**
 The no-pad-copy premise is supplied by the completion certificate. -/
@@ -123,51 +124,51 @@ theorem role_source_coordinates (y : RingIn G) {v j : Nat}
   rw [Generated.Falcon512.Ring.Native.ROMParams.SourceRoles.roles_eq] at hm
   simp only [ List.mem_cons, List.not_mem_nil, or_false] at hm
   rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · change 3 = v at hv
-    subst v
+  · dsimp only at hv
+    subst hv
     rw [value_statement_2ering_kind] at hk
     simp only [Kind.isBound, Bool.false_eq_true, reduceCtorEq, or_self] at hk
     exact False.elim hk.2.2
-  · change 4 = v at hv
-    subst v
+  · dsimp only at hv
+    subst hv
     rw [value_statement_2ec_kind] at hk
     simp only [Kind.isBound, Bool.false_eq_true, reduceCtorEq, or_self] at hk
     exact False.elim hk.2.2
-  · change 5 = v at hv
-    subst v
-    exact role_5 y j
-  · change 6 = v at hv
-    subst v
-    exact role_6 y j
-  · change 8 = v at hv
-    subst v
-    exact role_8 y j
-  · change 9 = v at hv
-    subst v
-    exact role_9 y j
-  · change 10 = v at hv
-    subst v
-    exact role_10 y j
-  · change 12 = v at hv
-    subst v
-    exact role_12 y j
-  · change 13 = v at hv
-    subst v
-    exact role_13 y j
-  · change 14 = v at hv
-    subst v
-    exact role_14 y j
-  · change 15 = v at hv
-    subst v
-    exact role_15 y j
-  · change 16 = v at hv
-    subst v
-    exact role_16 y j
-  · change 17 = v at hv
-    subst v
-    exact role_17 y j
-  · change 18 = v at hv
-    subst v
-    exact role_18 y j
+  · dsimp only at hv
+    subst hv
+    exact role_keySpectrum y j
+  · dsimp only at hv
+    subst hv
+    exact role_memberSignerIndex y j
+  · dsimp only at hv
+    subst hv
+    exact role_s2 y j
+  · dsimp only at hv
+    subst hv
+    exact role_signatureS1 y j
+  · dsimp only at hv
+    subst hv
+    exact role_signatureQ y j
+  · dsimp only at hv
+    subst hv
+    exact role_normA y j
+  · dsimp only at hv
+    subst hv
+    exact role_normSq y j
+  · dsimp only at hv
+    subst hv
+    exact role_normCc y j
+  · dsimp only at hv
+    subst hv
+    exact role_normNd y j
+  · dsimp only at hv
+    subst hv
+    exact role_normNc y j
+  · dsimp only at hv
+    subst hv
+    exact role_normD y j
+  · dsimp only at hv
+    subst hv
+    exact role_normDc y j
 
 end GordieHowe.Falcon512.Ring.Native.ROMParams

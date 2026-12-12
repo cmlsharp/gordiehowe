@@ -45,7 +45,7 @@ structure FieldProof.BranchShape (Pub Wit : Type) where
   commitRounds : ProtocolSpec nc
   [commitFintype : ∀ i, Fintype (commitRounds.Challenge i)]
   [commitDecEq : ∀ i, DecidableEq (commitRounds.Challenge i)]
-  [commitNonempty : ∀ i, Nonempty (commitRounds.Challenge i)]
+  [commitInhabited : ∀ i, Inhabited (commitRounds.Challenge i)]
   /-- The witness extracted from the commit phase. It is part of every extractor built on the
   proof, so an instance must give a computable, polynomial-time definition. -/
   ext : Com → commitRounds.Transcript (Fin.last nc) → Wit
@@ -59,14 +59,14 @@ structure FieldProof.BranchShape (Pub Wit : Type) where
   branch : (b : Fin nb) → ProtocolSpec (bn b)
   [branchFintype : ∀ b i, Fintype ((branch b).Challenge i)]
   [branchDecEq : ∀ b i, DecidableEq ((branch b).Challenge i)]
-  [branchNonempty : ∀ b i, Nonempty ((branch b).Challenge i)]
+  [branchInhabited : ∀ b i, Inhabited ((branch b).Challenge i)]
   /-- The number of rounds of the join. -/
   jn : ℕ
   /-- The join. -/
   join : ProtocolSpec jn
   [joinFintype : ∀ i, Fintype (join.Challenge i)]
   [joinDecEq : ∀ i, DecidableEq (join.Challenge i)]
-  [joinNonempty : ∀ i, Nonempty (join.Challenge i)]
+  [joinInhabited : ∀ i, Inhabited (join.Challenge i)]
   /-- The join draws a challenge (the column query, for Ligero). -/
   [joinNonemptyIdx : Nonempty join.ChallengeIdx]
   /-- The verdict on the public input, the commit phase, the branches' transcripts and the join's
@@ -74,9 +74,9 @@ structure FieldProof.BranchShape (Pub Wit : Type) where
   V : Pub → Com → commitRounds.Transcript (Fin.last nc) →
     ((b : Fin nb) → (branch b).Transcript (Fin.last (bn b))) → join.Transcript (Fin.last jn) → Bool
 
-attribute [instance] FieldProof.BranchShape.commitFintype FieldProof.BranchShape.commitDecEq FieldProof.BranchShape.commitNonempty
-  FieldProof.BranchShape.branchFintype FieldProof.BranchShape.branchDecEq FieldProof.BranchShape.branchNonempty FieldProof.BranchShape.joinFintype
-  FieldProof.BranchShape.joinDecEq FieldProof.BranchShape.joinNonempty FieldProof.BranchShape.joinNonemptyIdx
+attribute [instance] FieldProof.BranchShape.commitFintype FieldProof.BranchShape.commitDecEq FieldProof.BranchShape.commitInhabited
+  FieldProof.BranchShape.branchFintype FieldProof.BranchShape.branchDecEq FieldProof.BranchShape.branchInhabited FieldProof.BranchShape.joinFintype
+  FieldProof.BranchShape.joinDecEq FieldProof.BranchShape.joinInhabited FieldProof.BranchShape.joinNonemptyIdx
 
 variable {Pub Wit : Type}
 

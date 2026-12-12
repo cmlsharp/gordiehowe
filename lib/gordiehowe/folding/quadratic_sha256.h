@@ -127,7 +127,7 @@ class QuadraticSHA256 {
       }
       const Word s1 = sigma(e, 6, 11, 25);
       const Word h_s1 = add(h, s1);
-      const Word k_w = add(constant(lib::sha256::sha256_internal::kK[t]), w[t]);
+      const Word k_w = add(constant(lib::sha2::kSha256.k(t)), w[t]);
       const Word ch_k_w = add(ch, k_w);
       const Word t1 = add(h_s1, ch_k_w);
       const Word s0 = sigma(a, 2, 13, 22);
@@ -162,7 +162,7 @@ class QuadraticSHA256 {
     const uint64_t bits = message.size();
     for (size_t j = 0; j < 8; ++j) byte(padded-1-j, bits >> (8*j));
     State state;
-    for (size_t j = 0; j < 8; ++j) state[j] = constant(lib::sha256::sha256_internal::kIV[j]);
+    for (size_t j = 0; j < 8; ++j) state[j] = constant(lib::sha2::kSha256.iv[j]);
     for (size_t block = 0; block < padded/64; ++block) {
       std::array<Word, 64> w;
       for (size_t j = 0; j < 16; ++j)

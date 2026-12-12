@@ -232,8 +232,9 @@ Ref<F, Bit, Committed> ScopedDomain<F>::copy_of(const std::string &nm,
 }
 
 // D.priv(e) (domain.h): y := a private value of E's shape and type, whose
-// honest witness is E's value, then assert_equal(y, e); returns y. The
-// predicate is named NM, the value NM.value.
+// honest witness is E's value, then assert_equal(y, e), pinned to
+// PLACEMENT unless that is kAuto; returns y. The predicate is named NM, the
+// value NM.value.
 template <class F>
 template <class X, class>
 Ref<F, PolyType<X>, Committed> Domain<F>::priv(const X &e) {
@@ -242,19 +243,23 @@ Ref<F, PolyType<X>, Committed> Domain<F>::priv(const X &e) {
 template <class F>
 template <class X, class>
 Ref<F, PolyType<X>, Committed> Domain<F>::priv(const std::string &nm,
-                                               const X &e) {
+                                               const X &e,
+                                               Placement placement) {
   using T = PolyType<X>;
   const auto x = as_expr(e);
   const auto y = expr_advice(T{}, nm + ".value", x.node);
-  assert_equal(y, x, Name(nm));
+  const Predicate p = assert_equal(y, x, Name(nm));
+  if (placement != Placement::kAuto) p.pin(placement);
   return y;
 }
 template <class F>
 Ref<F, Bit, Committed> Domain<F>::priv(const std::string &nm,
                                        const Expr<F, Bit> &e,
-                                       const HostStep<F> &step) {
+                                       const HostStep<F> &step,
+                                       Placement placement) {
   const auto y = expr_advice(Bit{}, nm + ".value", e.node, &step);
-  assert_equal(y, e, Name(nm));
+  const Predicate p = assert_equal(y, e, Name(nm));
+  if (placement != Placement::kAuto) p.pin(placement);
   return y;
 }
 

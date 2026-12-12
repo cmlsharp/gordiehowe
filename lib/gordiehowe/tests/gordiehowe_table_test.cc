@@ -355,8 +355,11 @@ void ring_case(size_t R) {
   }
   const size_t signer = R - 3;
   EXPECT_TRUE(honest(*c, t.statement(), t.witness(signer, signer)));
-  // A wrong index.
-  EXPECT_TRUE(prover_refuses(*c, t.statement(), t.witness(signer - 1, signer)));
+  // A wrong index. The selection is a batch (its sum of products has a
+  // batched form, compiler/batch_form.h), whose prover runs no satisfaction
+  // check: the verifier rejects.
+  EXPECT_TRUE(verifier_rejects_witness(*c, t.statement(),
+                                       t.witness(signer - 1, signer)));
   EXPECT_TRUE(verifier_rejects_witness(*c, t.statement(),
                                        t.witness(signer ^ 1, signer)));
   // A record off the table: a member's spectrum with one coefficient
@@ -365,7 +368,6 @@ void ring_case(size_t R) {
   af().add(off[5], af().one());
   Assignment w = t.witness(signer, signer);
   w.set(t.spec, off);
-  EXPECT_TRUE(prover_refuses(*c, t.statement(), w));
   EXPECT_TRUE(verifier_rejects_witness(*c, t.statement(), w));
 }
 TEST(GordieHoweTable, SelectRingOf64) { ring_case(64); }
@@ -376,7 +378,7 @@ TEST(GordieHoweTable, SelectRingOf100Padded) {
   auto c = compile(t.cs);
   EXPECT_EQ(t.table.padded_rows, 128u);
   EXPECT_TRUE(honest(*c, t.statement(), t.witness(103, 3)));
-  EXPECT_TRUE(prover_refuses(*c, t.statement(), t.witness(103, 4)));
+  EXPECT_TRUE(verifier_rejects_witness(*c, t.statement(), t.witness(103, 4)));
 }
 
 TEST(GordieHoweTable, SelectBlockRecord) {

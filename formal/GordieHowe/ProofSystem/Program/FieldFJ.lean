@@ -142,6 +142,7 @@ variable {ir : RealizedProgram} {I : Interp} {d : ℕ} (src : ∀ c : Fin ir.cir
 `AffineBatch.sizeAt`). -/
 theorem colsIP_n (i : Fin (ir.cbatches d Pk).length) :
     (ir.colsIP src F rs i).n = BatchedZerocheck.movesAt (F.batch (ir.cbatches d Pk)[i].idx)
+      (ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).D
       (ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).n :=
   ((ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).sizeAt
     (Pub := ir.DomainPub I) _ (F.fits _) (ir.colsPadCell src F rs i)
@@ -161,6 +162,7 @@ moves of the `4` bit rounds (`AffineBatch.sizeAt`, `FieldProof.Part.Size.coordSu
 theorem sumIP_n (i : Fin (ir.sumBatches d Pk).length) :
     (ir.sumIP src F rs i).n =
       BatchedZerocheck.movesAt (F.batch ((ir.sumBatches d Pk)[i]).cb.idx)
+      (ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).D
       (ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).n + 8 :=
   (((ir.bitsBatchAt rs (ir.ClaimPads d src F Pk) ((ir.sumBatches d Pk)[i]).cb).sizeAt
       (Pub := ir.DomainPub I) _ (F.fits _) (ir.sumBatchPadCell src F rs i)
@@ -203,9 +205,11 @@ batch's `2 n + 5` (`8` more on bits). -/
 def forkBatchRounds : ℕ :=
   ∑ i : Fin (ir.cbatches d R.Pk).length,
       BatchedZerocheck.movesAt (R.forms.batch (ir.cbatches d R.Pk)[i].idx)
+        (ir.colsBatchAt R.rs Unit (ir.cbatches d R.Pk)[i]).D
         (ir.colsBatchAt R.rs Unit (ir.cbatches d R.Pk)[i]).n +
     ∑ i : Fin (ir.sumBatches d R.Pk).length,
       (BatchedZerocheck.movesAt (R.forms.batch ((ir.sumBatches d R.Pk)[i]).cb.idx)
+        (ir.bitsBatchAt R.rs Unit ((ir.sumBatches d R.Pk)[i]).cb).D
         (ir.bitsBatchAt R.rs Unit ((ir.sumBatches d R.Pk)[i]).cb).n + 8) +
     ∑ i : Fin (ir.mbatches d R.Pk).length,
       (2 * (ir.mergedBatchAt R.rs Unit (ir.mbatches d R.Pk)[i]).n + 5) +
@@ -235,12 +239,14 @@ theorem fieldFork_roundsOf (hF : frobB R.forms.commitment R.Pk.p = false) :
       (ir.branchIP src R.forms R.rs (.inl (.inl (.inl i)))).n =
       ∑ i : Fin (ir.cbatches d R.Pk).length,
         BatchedZerocheck.movesAt (R.forms.batch (ir.cbatches d R.Pk)[i].idx)
+          (ir.colsBatchAt R.rs Unit (ir.cbatches d R.Pk)[i]).D
           (ir.colsBatchAt R.rs Unit (ir.cbatches d R.Pk)[i]).n :=
     Finset.sum_congr rfl fun i _ => colsIP_n src R.forms R.rs i
   have hsb : ∑ i : Fin (ir.sumBatches d R.Pk).length,
       (ir.branchIP src R.forms R.rs (.inl (.inl (.inr i)))).n =
       ∑ i : Fin (ir.sumBatches d R.Pk).length,
         (BatchedZerocheck.movesAt (R.forms.batch ((ir.sumBatches d R.Pk)[i]).cb.idx)
+          (ir.bitsBatchAt R.rs Unit ((ir.sumBatches d R.Pk)[i]).cb).D
           (ir.bitsBatchAt R.rs Unit ((ir.sumBatches d R.Pk)[i]).cb).n + 8) :=
     Finset.sum_congr rfl fun i _ => sumIP_n src R.forms R.rs i
   have hm : ∑ i : Fin (ir.mbatches d R.Pk).length,
@@ -276,12 +282,14 @@ theorem fieldForkFree_roundsOf (h : R.FrobOk) :
       (ir.branchIP src R.forms R.rsFree (.inl (.inl (.inl i)))).n =
       ∑ i : Fin (ir.cbatches d R.Pk).length,
         BatchedZerocheck.movesAt (R.forms.batch (ir.cbatches d R.Pk)[i].idx)
+          (ir.colsBatchAt R.rs Unit (ir.cbatches d R.Pk)[i]).D
           (ir.colsBatchAt R.rs Unit (ir.cbatches d R.Pk)[i]).n :=
     Finset.sum_congr rfl fun i _ => colsIP_n src R.forms R.rsFree i
   have hsb : ∑ i : Fin (ir.sumBatches d R.Pk).length,
       (ir.branchIP src R.forms R.rsFree (.inl (.inl (.inr i)))).n =
       ∑ i : Fin (ir.sumBatches d R.Pk).length,
         (BatchedZerocheck.movesAt (R.forms.batch ((ir.sumBatches d R.Pk)[i]).cb.idx)
+          (ir.bitsBatchAt R.rs Unit ((ir.sumBatches d R.Pk)[i]).cb).D
           (ir.bitsBatchAt R.rs Unit ((ir.sumBatches d R.Pk)[i]).cb).n + 8) :=
     Finset.sum_congr rfl fun i _ => sumIP_n src R.forms R.rsFree i
   have hm : ∑ i : Fin (ir.mbatches d R.Pk).length,

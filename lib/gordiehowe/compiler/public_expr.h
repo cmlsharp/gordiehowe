@@ -41,6 +41,38 @@
 
 namespace proofs::gordiehowe::compiler {
 
+// X over KIDS, its derived flags recomputed (a lowering's rewrite of a
+// predicate's expression).
+template <class F>
+ExprPtr<F> rebuilt_expr(const ExprPtr<F> &x, std::vector<ExprPtr<F>> kids) {
+  auto n = std::make_shared<ExprNode<F>>(*x);
+  n->kids = std::move(kids);
+  n->structured = false;
+  n->structured_op.clear();
+  if (n->op == ExprOp::kApply && !circuit_expandable(*n->apply)) {
+    n->structured = true;
+    n->structured_op = n->apply->name;
+  }
+  switch (n->op) {
+    case ExprOp::kNot:
+    case ExprOp::kAnd:
+    case ExprOp::kOr:
+    case ExprOp::kXor:
+    case ExprOp::kMux:
+    case ExprOp::kLt:
+    case ExprOp::kLeq:
+    case ExprOp::kEq:
+    case ExprOp::kAny:
+    case ExprOp::kAll:
+    case ExprOp::kMaterialize:
+      break;
+    default:
+      n->logic = false;
+  }
+  expr_internal::inherit(*n);
+  return n;
+}
+
 template <class F, class S>
 class PublicExprLift : Lowering {
   using Node_ = ExprNode<F>;
@@ -151,34 +183,8 @@ class PublicExprLift : Lowering {
     return out ? out : x;
   }
 
-  // X over KIDS, its derived flags recomputed.
   static ExprPtr<F> rebuild(const ExprPtr<F> &x, std::vector<ExprPtr<F>> kids) {
-    auto n = std::make_shared<Node_>(*x);
-    n->kids = std::move(kids);
-    n->structured = false;
-    n->structured_op.clear();
-    if (n->op == ExprOp::kApply && !circuit_expandable(*n->apply)) {
-      n->structured = true;
-      n->structured_op = n->apply->name;
-    }
-    switch (n->op) {
-      case ExprOp::kNot:
-      case ExprOp::kAnd:
-      case ExprOp::kOr:
-      case ExprOp::kXor:
-      case ExprOp::kMux:
-      case ExprOp::kLt:
-      case ExprOp::kLeq:
-      case ExprOp::kEq:
-      case ExprOp::kAny:
-      case ExprOp::kAll:
-      case ExprOp::kMaterialize:
-        break;
-      default:
-        n->logic = false;
-    }
-    expr_internal::inherit(*n);
-    return n;
+    return rebuilt_expr(x, std::move(kids));
   }
 
   // The public value X, read as a leaf; its plan record gives its degree

@@ -423,7 +423,7 @@ abbrev Coins {DS : B.DomainSims} (HD : B.HonestDomains DS) (H : ir.HonestCore I 
 /-- **The honest prover of the proof system** at the honest input `y` and the coins `c`: commit to every
 domain's honest cells, send the strategy's late values masked by the pads, then run every domain
 proof's honest prover (`MultiCircuitIOP.honest`). -/
-noncomputable def prover {DS : B.DomainSims} (HD : B.HonestDomains DS)
+def prover {DS : B.DomainSims} (HD : B.HonestDomains DS)
     (H : ir.HonestCore I relH) (y : Inp) (c : B.Coins HD H) :
     Prover B.spec (ir.Valuation I) :=
   B.protocol.honest (B.honest HD H) y c

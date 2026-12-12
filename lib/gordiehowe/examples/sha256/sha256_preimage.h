@@ -42,8 +42,10 @@ struct Relation {
   Ref<F, Bit, Committed> hash;
 };
 
-// Declares the relation for a message of BYTES bytes in domain H of the
-// system S.
+// Declares the relation for a message of BYTES bytes in domain H, every
+// name in the scope S (msg, digest, sha and the digest equality, prefixed
+// by S's prefix), so that one system holds several instances in scopes of
+// their own; at the root scope the names are unprefixed.
 template <class F>
 Relation<F> sha256_preimage(const Scope &s, Domain<F> &H, size_t bytes,
                             lib::sha256::Sha256Mode mode) {

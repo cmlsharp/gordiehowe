@@ -1244,11 +1244,11 @@ inductive CircuitEntry where
 /-- **The pads of a batch's zerocheck at a terminal**, for skip width `w`, `n` rounds, degree
 `D`, `k` operands and `cells` product cells: the product terminal's `(D − 1)(w − 1) + nD + k`
 and one per product cell (`BatchedZerocheck.PadIdx`), or the linear terminal's
-`(w − 1) + 2n + k + 2` (`BatchedZerocheck.PadIdxLin`: the skip pads, two per round, the operand
-pads, `p_D` and `p_top`). -/
+`(D − 1)(w − 1) + nD + k + (D − 1) + 1` (`BatchedZerocheck.PadIdxLin`: the skip pads, `D` per
+round, the operand pads, the `D − 1` masks `p_D` and `p_top`). -/
 def terminalPads (w n D k cells : Nat) : BatchTerminal → Nat
   | .products => (D - 1) * (w - 1) + (n * D + (k + cells))
-  | .linear _ => (w - 1) + (n * 2 + (k + 2))
+  | .linear _ => (D - 1) * (w - 1) + (n * D + (k + ((D - 1) + 1)))
 
 theorem terminalPads_products (w n D k cells : Nat) :
     terminalPads w n D k cells .products = (D - 1) * (w - 1) + (n * D + (k + cells)) := rfl

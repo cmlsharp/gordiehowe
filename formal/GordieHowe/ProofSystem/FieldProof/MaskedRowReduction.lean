@@ -135,7 +135,7 @@ structure FieldProof.MaskedRowReduction (F ι : Type) [Field F] [Fintype ι] (Pu
   spec : ProtocolSpec n
   [fintype : ∀ i, Fintype (spec.Challenge i)]
   [decEq : ∀ i, DecidableEq (spec.Challenge i)]
-  [nonempty : ∀ i, Nonempty (spec.Challenge i)]
+  [inhabited : ∀ i, Inhabited (spec.Challenge i)]
   /-- The linear rows' index. -/
   Lin : Type
   [finLin : Fintype Lin]
@@ -151,7 +151,7 @@ structure FieldProof.MaskedRowReduction (F ι : Type) [Field F] [Fintype ι] (Pu
   /-- The product triples, fixed before commitment. -/
   products : Ligero.Routing.ProductLayout ι Q
 
-attribute [instance] FieldProof.MaskedRowReduction.fintype FieldProof.MaskedRowReduction.decEq FieldProof.MaskedRowReduction.nonempty FieldProof.MaskedRowReduction.finLin FieldProof.MaskedRowReduction.finQ
+attribute [instance] FieldProof.MaskedRowReduction.fintype FieldProof.MaskedRowReduction.decEq FieldProof.MaskedRowReduction.inhabited FieldProof.MaskedRowReduction.finLin FieldProof.MaskedRowReduction.finQ
   FieldProof.MaskedRowReduction.encLin FieldProof.MaskedRowReduction.encQ
 
 namespace FieldProof.MaskedRowReduction
@@ -265,6 +265,7 @@ def noRounds : ProtocolSpec 0 := ⟨Fin.elim0, Fin.elim0⟩
 
 instance (i : noRounds.ChallengeIdx) : Fintype (noRounds.Challenge i) := i.1.elim0
 instance (i : noRounds.ChallengeIdx) : Nonempty (noRounds.Challenge i) := i.1.elim0
+instance (i : noRounds.ChallengeIdx) : Inhabited (noRounds.Challenge i) := i.1.elim0
 instance (i : noRounds.ChallengeIdx) : DecidableEq (noRounds.Challenge i) := i.1.elim0
 
 /-- **Rows with no interaction** as a masked row reduction: no IP rounds and no pads; Ligero checks the

@@ -289,6 +289,15 @@ instance append_challenge_nonempty [∀ i, Nonempty (P₁.Challenge i)] [∀ i, 
   | .inl j => (Equiv.cast (append_Challenge_of_inl h).symm).nonempty_congr.mp inferInstance
   | .inr j => (Equiv.cast (append_Challenge_of_inr h).symm).nonempty_congr.mp inferInstance
 
+/-- A default challenge of a verifier round of the appended protocol: the default challenge of
+the protocol the round comes from. -/
+instance append_challenge_inhabited [∀ i, Inhabited (P₁.Challenge i)]
+    [∀ i, Inhabited (P₂.Challenge i)] (i : (P₁ ++ P₂).ChallengeIdx) :
+    Inhabited ((P₁ ++ P₂).Challenge i) :=
+  match h : challengeIdxEquiv i with
+  | .inl _ => ⟨cast (append_Challenge_of_inl h).symm default⟩
+  | .inr _ => ⟨cast (append_Challenge_of_inr h).symm default⟩
+
 /-- **The round errors of an appended protocol**: `ε₁` at the verifier rounds of `P₁`, `ε₂` at
 those of `P₂`. -/
 def appendError (ε₁ : P₁.ChallengeIdx → ℝ≥0) (ε₂ : P₂.ChallengeIdx → ℝ≥0) :

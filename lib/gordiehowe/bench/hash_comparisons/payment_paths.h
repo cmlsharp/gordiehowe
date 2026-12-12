@@ -37,8 +37,10 @@ inline std::vector<uint8_t> compress_parent(std::span<const uint8_t, 64> block) 
   uint32_t words[16]{};
   for (size_t i = 0; i < 64; ++i) words[i / 4] = (words[i / 4] << 8) | block[i];
   FlatSHA256Witness::BlockWitness out;
-  FlatSHA256Witness::transform_and_witness_block(words, lib::sha256::sha256_internal::kIV,
-                                                  out.outw, out.oute, out.outa, out.h1);
+  uint32_t iv[8];
+  std::copy_n(lib::sha2::kSha256.iv, 8, iv);
+  FlatSHA256Witness::transform_and_witness_block(words, iv, out.outw, out.oute,
+                                                 out.outa, out.h1);
   std::vector<uint8_t> state(32);
   for (size_t i = 0; i < 32; ++i)
     state[i] = static_cast<uint8_t>(out.h1[i / 4] >> (24 - 8 * (i % 4)));
@@ -142,7 +144,7 @@ Ref<F, Bit, Committed> payment_id(const Scope &scope, Domain<F> &h,
       if (raw_parent) {
         namespace si = lib::sha256::sha256_internal;
         const auto state = si::chain(h, name, left.concat(right), si::unpadded(64));
-        current = state.last.reindex(si::digest_order(1, 0));
+        current = state.last.reindex(si::digest_order(0));
       } else {
         current = hash(scope, h, name,
                        kc::sponge_input(kc::constant_bytes({0x02}), left, right), sha3);

@@ -41,7 +41,8 @@ variable [Fintype A] [Fintype B] [DecidableEq A] [DecidableEq B] [Nonempty A] [N
   [∀ i, Nonempty (Q.Challenge i)]
 
 /-- **A masked reduction with its two leading verifier moves fused** into one move `(a, b) ∈ A × B`: the
-rows, products and claims of `M`, read on the original transcript. -/
+rows, products and claims of `M`, read on the original transcript; the default challenges are `M`'s,
+fused (`fuseChallenges`). -/
 def fuse (M : MaskedReduction F ι Pub Wit cells Z nc) (hM : M.SpecIs A B Q) :
     MaskedReduction F ι Pub Wit cells Z nc where
   n := 1 + m
@@ -51,6 +52,7 @@ def fuse (M : MaskedReduction F ι Pub Wit cells Z nc) (hM : M.SpecIs A B Q) :
   Q := M.Q
   products := M.products
   claims p tr := M.claims p (specTranscript hM (unfuseFull tr))
+  inhabited i := ⟨fuseChallenges (specChallenges hM.symm fun j => (M.inhabited j).default) i⟩
 
 theorem outHolds_fuse_iff (M : MaskedReduction F ι Pub Wit cells Z nc) (hM : M.SpecIs A B Q)
     (view : (ι → F) → Z → F) (p : Pub) (tr : (fused A B Q).Transcript (Fin.last (1 + m)))

@@ -50,9 +50,17 @@ documents named per entry, not against their text.
 - **Decision Module-LWE.** `Lattice.mlweAdvantage S f` (`MLWE.lean`), hardness
   `Lattice.MLWEHard S 𝒜 ε`. Sources: KLS18 (ePrint 2017/916) §4.1.1; Dilithium specification 3.1
   §6.1; Barbosa et al. (ePrint 2023/246) Definition 3. The secret law `S` is a parameter.
-  At ML-DSA: `GordieHowe.MLDSA.mlweAdvantage` (an abbreviation). Uses: the advantage of the
-  test `B_typ` is a term of the bounds of `sum_expect_tvDist_standin_le_mldsa{65,87}`
-  (`Regularity/StandinError.lean`).
+  At ML-DSA: `GordieHowe.MLDSA.mlweAdvantage` (an abbreviation). Uses: the edge-test results
+  `edgeTest_real_sub_simulator_ge_mldsa{44,65,87}`,
+  `oracleEdgeHybridAdv_sub_le_realKeyEdgeAdvantage`, `simulatorEdgeAcceptProb_le`
+  (`Applications/MLDSA/Regularity/EdgeTestRealKeys.lean`) and
+  `abs_mlweRealMean_simulatorTest_sub_half_le_of_forall`,
+  `edgeHybridAdv_sub_le_mlweRealMean_standinTest_sub_simulatorTest`
+  (`Applications/MLDSA/Signing/EdgeTest.lean`) take `MLWEHard` for a class containing the
+  fixed-observation tests; the advantages of the tests `B_g` and `B_typ` are terms of their bounds
+  and of `sum_expect_tvDist_standin_le_mldsa{65,87}` (`Regularity/StandinError.lean`). The
+  `_statistical` forms (`Regularity/EdgeTestStatistical.lean`) discharge it at `zeroSlotProb S`
+  (`mlweHard_observationTests`).
 - **Search Module-LWE.** `Lattice.mlweSearchProb S B` (`MLWE.lean`). No use.
 - **Module-SIS, `[A | I]` form, two bounds.** `Lattice.KernelAI norm βz βu`,
   `Lattice.msisWinProb`, `Lattice.MSISHard` (`MSIS.lean`); one bound: `MSISHard.of_max`. Sources:
@@ -141,12 +149,13 @@ about the concrete function it replaces.
   applies;
   the regularity and collision lemmas at a
   uniform matrix (`Applications/MLDSA/Regularity/`: `T0Law`, `CommitCollision`
-  (`expect_commitCollision_le`), `SignerRegularity`, `Instances*`).
+  (`expect_commitCollision_le`), `SignerRegularity`, `Instances*`); the edge-test results above
+  (`realKeyMean`: `Â` uniform in both worlds).
 - **`ExpandS` as a random oracle (a uniform `η`-box secret).** `withExpandS`
   (`PublicW1/MLDSAPublicW1ExpandS.lean`), `oracleSecretLaw`
-  (`Applications/MLDSA/Regularity/StandinError44.lean`).
-- **`SampleInBall` as a random oracle onto `B_τ`.** `withSampleInBall`, `oraclePrims`;
-  `Applications/MLDSA/Signing/Floor.lean` states it as the standard idealization of
+  (`Applications/MLDSA/Regularity/StandinError44.lean`), the ML-DSA-44 edge-test results.
+- **`SampleInBall` as a random oracle onto `B_τ`.** `withSampleInBall`, `ChallengeOracle`,
+  `oraclePrims`; `Applications/MLDSA/Signing/Floor.lean` states it as the standard idealization of
   its XOF stream, not proved.
 - **`ExpandMask` and `H` uniform.** `Applications/MLDSA/Signing/Ideal.lean` (`maskUniform`).
 - **The uniform-`t` key model.** `floorProb_mldsa44_uniformT_le`
@@ -170,6 +179,9 @@ about the concrete function it replaces.
 - Barbosa et al. (ePrint 2023/246) is checked against its local copy; Devevey et al. (ePrint
   2023/245) and FIPS 206 are cited without a local copy checked.
 - The text of Langlois–Stehlé has not been checked against the Module-LWE and Module-SIS forms.
+- The size of `zeroSlotProb S` (`Regularity/EdgeTestStatistical.lean`) is not proved, so the
+  `_statistical` edge-test bounds are not numeric.
+- `oracleEdgeHybridAdv` is measured outside Lean.
 - `regGapAt` and `collAt` at the concrete `ExpandA` would need an assumption on `ExpandA` (a PRF)
   that the library does not state; the numeric anonymity headlines take `ExpandA`, `ExpandS` and
   `SampleInBall` as random oracles instead.

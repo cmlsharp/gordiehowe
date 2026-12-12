@@ -139,6 +139,12 @@ instance (i : (commitSpec F R k nrep).ChallengeIdx) : Nonempty ((commitSpec F R 
   | 0, _, _ => exact inferInstanceAs (Nonempty (Tableau.LdtChallenge F R nrep))
   | n + 1, _, hi => exact absurd hi (by simp)
 
+instance (i : (commitSpec F R k nrep).ChallengeIdx) : Inhabited ((commitSpec F R k nrep).Challenge i) := by
+  obtain ⟨⟨n, hn⟩, hi⟩ := i
+  match n, hn, hi with
+  | 0, _, _ => exact ⟨(0 : Tableau.LdtChallenge F R nrep)⟩
+  | n + 1, _, hi => exact absurd hi (by simp)
+
 /-- The full transcript of the commit rounds. -/
 abbrev CommitRounds : Type := (commitSpec F R k nrep).Transcript (Fin.last 2)
 
@@ -747,6 +753,13 @@ instance (i : (proofSpec F N nL nQ C.k S.t).ChallengeIdx) :
     Nonempty ((proofSpec F N nL nQ C.k S.t).Challenge i) :=
   haveI : Nonempty (Tableau.Query N S.t) := Tableau.Query.nonempty_of_le S.t_le
   dropMsg_nonempty i
+
+/-- The proof phase's default challenges: `0`, and the first `t` columns as the query. -/
+instance (i : (proofSpec F N nL nQ C.k S.t).ChallengeIdx) :
+    Inhabited ((proofSpec F N nL nQ C.k S.t).Challenge i) :=
+  letI : Inhabited (ConstraintChallenge F nL nQ) := ⟨0⟩
+  letI : Inhabited (Tableau.Query N S.t) := ⟨Fin.castLEEmb S.t_le⟩
+  dropMsg_inhabited i
 
 variable [DecidableEq F]
 

@@ -127,6 +127,10 @@ instance dropMsg_nonempty [∀ i, Nonempty (P.Challenge i)] (i : (P.dropMsg s).C
     Nonempty ((P.dropMsg s).Challenge i) :=
   inferInstanceAs (Nonempty (P.Challenge (dropChallengeIdx i)))
 
+instance dropMsg_inhabited [∀ i, Inhabited (P.Challenge i)] (i : (P.dropMsg s).ChallengeIdx) :
+    Inhabited ((P.dropMsg s).Challenge i) :=
+  inferInstanceAs (Inhabited (P.Challenge (dropChallengeIdx i)))
+
 /-- A challenge round is not a prover round. -/
 theorem ChallengeIdx.val_ne_of_dir (hs : P.dir s = .P_to_V) (i : P.ChallengeIdx) : i.1 ≠ s := by
   intro e

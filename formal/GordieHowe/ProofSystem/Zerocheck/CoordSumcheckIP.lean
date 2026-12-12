@@ -339,10 +339,9 @@ def coordSumcheck (M : MaskedReduction K ι Pub Wit cells V 1) (L : CoordLayout 
     (Lv : Level K ι V) : MaskedReduction K ι Pub Wit cells V 1 where
   n := M.n + roundLength m
   spec := M.spec ++ alt (Fin 2 → K) K m
-  nonempty :=
-    haveI : Nonempty K := ⟨0⟩
-    @ProtocolSpec.append_challenge_nonempty _ _ _ _ M.nonempty
-      (HashCircuit.Skip.alt_nonempty _ _ m)
+  inhabited :=
+    @ProtocolSpec.append_challenge_inhabited _ _ _ _ M.inhabited
+      (HashCircuit.Skip.alt_challengeInhabited _ _ m)
   Lin := M.Lin
   linear p tr := M.linear p tr.left
   Q := M.Q

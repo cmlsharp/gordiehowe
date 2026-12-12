@@ -24,13 +24,10 @@ SOURCES = ("GordieHoweNative/Language/RealizedProgram.lean",
 # The program record is the last description record of its file: the structures after it are
 # proof objects.
 LAST = "RealizedProgram"
-# Records the emitter prints with other fields than the Lean types have yet, which the Lean types
-# take with the tree that carries this header: the record's name, the fields the Lean types have
-# now (anything else fails, so the entry goes when the Lean has the new record) and the fields
-# printed.
-REPLACED = {
-    "EvalNums": (("rate", "blockEnc", "s", "a", "t", "blinding", "nu", "first"),
-                 ("N", "k", "s", "t")),
+# Description records declared in a module of their own, which a source file imports: the record,
+# its file, and the record whose fields its fields precede (where the source file reads it).
+IMPORTED = {
+    "EvalNums": ("GordieHoweNative/Language/EvalNums.lean", "DomainParams"),
 }
 
 HEADER = '''// Copyright 2026 Chad Sharp and Paul Grubbs
@@ -92,12 +89,13 @@ def schema(formal):
             lines.append(f"{record}.{field}" + (f" := {default}" if default is not None else ""))
     if not lines:
         raise RuntimeError("no structure found")
-    for record, (old, new) in REPLACED.items():
-        have = [line for line in lines if line.startswith(record + ".")]
-        if have != [f"{record}.{field}" for field in old]:
-            raise RuntimeError(f"{record} is not the record REPLACED expects: remove its entry")
-        at = lines.index(have[0])
-        lines[at:at + len(have)] = [f"{record}.{field}" for field in new]
+    for record, (source, before) in IMPORTED.items():
+        own = [f"{r}.{field}" + (f" := {default}" if default is not None else "")
+               for r, field, default in fields((formal / source).read_text()) if r == record]
+        if not own:
+            raise RuntimeError(f"{record} is not declared in {source}")
+        at = next(i for i, line in enumerate(lines) if line.startswith(before + "."))
+        lines[at:at] = own
     return HEADER % "".join(line + "\n" for line in lines)
 
 

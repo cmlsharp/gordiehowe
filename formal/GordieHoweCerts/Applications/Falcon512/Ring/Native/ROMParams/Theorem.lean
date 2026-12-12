@@ -62,12 +62,11 @@ theorem nativeEps_le (j : ℕ) (hj : program.IsSourceChal j) :
       ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
   have hc : Fintype.card (interp 0).K = 12289 ^ 9 := by convert falconNativeField_card <;> rfl
   rcases (FalconRandomPoint.isSourceChal_iff (program := program) j).1 hj with rfl | rfl
-  · simp only [Ring.nativeEps, if_pos rfl, FigureChoices.src, choices, List.getD_cons_zero,
-        List.getD_cons_succ, hc]
+  · simp only [Ring.nativeEps, if_pos rfl, Generated.Falcon512.Ring.Native.ROMParams.Names.memberRingGamma_val, FigureChoices.src,
+        choices, List.getD_cons_zero, List.getD_cons_succ, hc]
     norm_num
-  · have h1 : FalconRandomPoint.rChal program = 1 := rfl
-    simp only [Ring.nativeEps, h1, FigureChoices.src, choices, List.getD_cons_zero,
-        List.getD_cons_succ, hc]
+  · simp only [Ring.nativeEps, Generated.Falcon512.Ring.Native.ROMParams.Names.signatureRChal_val, Generated.Falcon512.Ring.Native.ROMParams.Names.memberRingGamma_val,
+        FigureChoices.src, choices, List.getD_cons_zero, List.getD_cons_succ, hc]
     norm_num
 
 /-- **The source program's soundness of `Falcon512.Ring.Native.ROMParams`** (`Configuration.SourceFront`): the frontend's

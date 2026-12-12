@@ -20,10 +20,10 @@ logical assignment, `x` the cells, effective values the sent values minus their 
 |---|---|---|---|---|---|
 | `ρ` | `pointRed` | the relation holds | `S` vanishes on the skip domain | below | `pointError` |
 | skip | `passRed` | | | | `0` |
-| `r_s` | `chRed` | | `c₀ = Σ_b eq(ρ, b) R(T b)` | `rEvent` | `2(w−1)/|K|` |
-| round `i` | `passRed`, `chRed` | `c_i = tableClaim` | the same, folded | `sfRule.Bad` | `2/|K|` |
+| `r_s` | `chRed` | | `c₀ = Σ_b eq(ρ, b) R(T b)` | `rEvent` | `D(w−1)/|K|` |
+| round `i` | `passRed`, `chRed` | `c_i = tableClaim` | the same, folded | `sfRule.Bad` | `D/|K|` |
 | `d` | `passRed` | `c_n = R(x)` | | | `0` |
-| `r` | `chRed` | | `TermAt` | `LinBad` | `2/|Ch|` |
+| `r` | `chRed` | | `TermAt` | `LinBad` | `D/|Ch|` |
 | `m` | `passRed` | | `TermMsg` | | `0` |
 | `u` | `chRed` | | `OpenOut` | `OpenBad` | `1/|K|` |
 
@@ -37,6 +37,7 @@ for the coordinates.
 namespace GordieHowe.BatchedZerocheck.Linear
 
 open IOP IOP.ProtocolSpec GKR.Schedule GKR.ClaimEvaluation Sumcheck Sumcheck.FieldSkip
+open HashCircuit.Skip (alt)
 open GordieHowe.RealizedProgram (BatchPoint)
 open scoped NNReal
 
@@ -46,15 +47,15 @@ variable {K : Type} [Field K] {k : ℕ}
 
 section Rounds
 
-variable (R : MonoRelation K k 2)
+variable {D : ℕ} (R : MonoRelation K k D)
 
 /-- The effective coefficients: the sent ones minus their pads. -/
-def effMsg (q P : K × K) : K × K := (q.1 - P.1, q.2 - P.2)
+def effMsg (q P : Fin D → K) : Fin D → K := q - P
 
 /-- **The running claim after the rounds**, from the incoming effective claim `c`, with the
 rounds' pad values `P`. -/
-def sfRoundsVal : (m : ℕ) → (Fin m → K) → (Fin m → K × K) → K →
-    (rounds K m).Transcript (Fin.last (roundLength m)) → K
+def sfRoundsVal : (m : ℕ) → (Fin m → K) → (Fin m → Fin D → K) → K →
+    (alt (Fin D → K) K m).Transcript (Fin.last (roundLength m)) → K
   | 0, _, _, c, _ => c
   | m + 1, ρ, P, c, tr =>
     sfRoundsVal m (Fin.tail ρ) (Fin.tail P)
@@ -62,8 +63,8 @@ def sfRoundsVal : (m : ℕ) → (Fin m → K) → (Fin m → K × K) → K →
 
 /-- **The output claim of the rounds**: the running claim is the relation at the folded tables,
 round by round. -/
-def tableRoundsOut : (m : ℕ) → (Fin m → K) → (Fin (2 ^ m) → Fin k → K) → (Fin m → K × K) → K →
-    (rounds K m).Transcript (Fin.last (roundLength m)) → Prop
+def tableRoundsOut : (m : ℕ) → (Fin m → K) → (Fin (2 ^ m) → Fin k → K) → (Fin m → Fin D → K) →
+    K → (alt (Fin D → K) K m).Transcript (Fin.last (roundLength m)) → Prop
   | 0, _, T, _, c, _ => c = R.eval (T ⟨0, Nat.two_pow_pos 0⟩)
   | m + 1, ρ, T, P, c, tr =>
     tableRoundsOut m (Fin.tail ρ) (foldTables (oneValue tr.right.left) T) (Fin.tail P)
@@ -72,12 +73,13 @@ def tableRoundsOut : (m : ℕ) → (Fin m → K) → (Fin (2 ^ m) → Fin k → 
 /-- **The output claim of the rounds** in closed form: the running claim is the relation at the
 operands' multilinear extensions at the challenges. -/
 theorem tableRoundsOut_iff : (m : ℕ) → (ρ : Fin m → K) → (T : Fin (2 ^ m) → Fin k → K) →
-    (P : Fin m → K × K) → (c : K) → (tr : (rounds K m).Transcript (Fin.last (roundLength m))) →
+    (P : Fin m → Fin D → K) → (c : K) →
+    (tr : (alt (Fin D → K) K m).Transcript (Fin.last (roundLength m))) →
     (tableRoundsOut R m ρ T P c tr ↔ sfRoundsVal m ρ P c tr =
-      R.eval fun l => evalTable (fun b => T b l) (roundsChallenges m tr))
+      R.eval fun l => evalTable (fun b => T b l) (roundsChs m tr))
   | 0, _, T, _, _, tr => by
     rw [tableRoundsOut, sfRoundsVal]
-    have h : (fun l => evalTable (fun b => T b l) (roundsChallenges 0 tr)) =
+    have h : (fun l => evalTable (fun b => T b l) (roundsChs 0 tr)) =
         T ⟨0, Nat.two_pow_pos 0⟩ := by
       funext l
       rw [← foldAllMle_eq, foldAllMle]
@@ -85,55 +87,59 @@ theorem tableRoundsOut_iff : (m : ℕ) → (ρ : Fin m → K) → (T : Fin (2 ^ 
   | m + 1, ρ, T, P, c, tr => by
     rw [tableRoundsOut, sfRoundsVal, tableRoundsOut_iff m]
     have h : (fun l => evalTable (fun b => foldTables (oneValue tr.right.left) T b l)
-        (roundsChallenges m tr.right.right)) =
-        fun l => evalTable (fun b => T b l) (roundsChallenges (m + 1) tr) := by
+        (roundsChs m tr.right.right)) =
+        fun l => evalTable (fun b => T b l) (roundsChs (m + 1) tr) := by
       funext l
       rw [evalTable_foldLowMle (fun b => T b l)]
-      simp only [roundsChallenges, Fin.cons_zero, Fin.tail_cons, foldTables]
+      simp only [roundsChs, Fin.cons_zero, Fin.tail_cons, foldTables]
     rw [h]
 
 variable [Fintype K] [DecidableEq K]
 
 /-- **The selector-free rounds as a claim reduction**, with the properties of its claims: the
-input claim gives `cl = tableClaim`, and `tableRoundsOut` gives the output claim.
+input claim gives `cl = tableClaim`, and `tableRoundsOut` gives the output claim; `D/|K|` per
+round (`Rule.card_bad_le_of_natDegree_le`).
 
 Running time: not an algorithm (a reduction of claims). -/
 noncomputable def tableRoundsRed : (m : ℕ) → {Ctx : Type} → (ρ : Ctx → Fin m → K) →
-    (T : Ctx → Fin (2 ^ m) → Fin k → K) → (P : Ctx → Fin m → K × K) → (cl : Ctx → K) →
-    {Rd : ClaimReduction (rounds K m) Ctx (fun _ => 2 / Fintype.card K) //
+    (T : Ctx → Fin (2 ^ m) → Fin k → K) → (P : Ctx → Fin m → Fin D → K) → (cl : Ctx → K) →
+    {Rd : ClaimReduction (alt (Fin D → K) K m) Ctx (fun _ => (D : ℝ≥0) / Fintype.card K) //
       (∀ c, Rd.claim c → cl c = tableClaim R m (ρ c) (T c)) ∧
         ∀ c tr, tableRoundsOut R m (ρ c) (T c) (P c) (cl c) tr → Rd.claimOut c tr}
   | 0, _, ρ, T, P, cl =>
-    ⟨passRed (rounds K 0) _ (fun c => cl c = tableClaim R 0 (ρ c) (T c))
+    ⟨passRed (alt (Fin D → K) K 0) _ (fun c => cl c = tableClaim R 0 (ρ c) (T c))
       (fun c tr => tableRoundsOut R 0 (ρ c) (T c) (P c) (cl c) tr)
       (fun c tr h => by rw [tableClaim_zero]; exact h), fun _ h => h, fun _ _ h => h⟩
   | m + 1, Ctx, ρ, T, P, cl =>
-    let msg : AppendContext Ctx (one .P_to_V (K × K)) → K × K := fun c1 =>
+    let msg : AppendContext Ctx (one .P_to_V (Fin D → K)) → Fin D → K := fun c1 =>
       effMsg (oneValue c1.transcript) (P c1.ctx 0)
     let R₃ := tableRoundsRed m
-      (Ctx := AppendContext (AppendContext Ctx (one .P_to_V (K × K))) (one .V_to_P K))
+      (Ctx := AppendContext (AppendContext Ctx (one .P_to_V (Fin D → K))) (one .V_to_P K))
       (fun c2 => Fin.tail (ρ c2.ctx.ctx))
       (fun c2 => foldTables (oneValue c2.transcript) (T c2.ctx.ctx))
       (fun c2 => Fin.tail (P c2.ctx.ctx))
       (fun c2 => sfStep (ρ c2.ctx.ctx 0) (oneValue c2.transcript) (cl c2.ctx.ctx) (msg c2.ctx))
-    let R₂ : ClaimReduction (one .V_to_P K) (AppendContext Ctx (one .P_to_V (K × K)))
-        fun _ => 2 / Fintype.card K :=
-      chRed (2 / Fintype.card K) (fun c1 => cl c1.ctx = tableClaim R (m + 1) (ρ c1.ctx) (T c1.ctx))
+    let R₂ : ClaimReduction (one .V_to_P K) (AppendContext Ctx (one .P_to_V (Fin D → K)))
+        fun _ => (D : ℝ≥0) / Fintype.card K :=
+      chRed ((D : ℝ≥0) / Fintype.card K)
+        (fun c1 => cl c1.ctx = tableClaim R (m + 1) (ρ c1.ctx) (T c1.ctx))
         (fun c1 z => sfStep (ρ c1.ctx 0) z (cl c1.ctx) (msg c1) =
           tableClaim R m (Fin.tail (ρ c1.ctx)) (foldTables z (T c1.ctx)))
-        (fun c1 z => (sfRule (ρ c1.ctx 0)).Bad (tableRound R (ρ c1.ctx) (T c1.ctx)) (cl c1.ctx)
-          (msg c1) z)
-        (fun c1 inst => @Rule.card_bad_le K (K × K) _ (sfRule (ρ c1.ctx 0)) K _
-          (Function.Embedding.refl K) (tableRound R (ρ c1.ctx) (T c1.ctx))
-          (natDegree_tableRound_le R _ _) (cl c1.ctx) (msg c1) inst)
+        (fun c1 z => (sfRule (D := D) (ρ c1.ctx 0)).Bad (tableRound R (ρ c1.ctx) (T c1.ctx))
+          (cl c1.ctx) (msg c1) z)
+        (fun c1 inst => @Rule.card_bad_le_of_natDegree_le K (Fin D → K) _ D
+          (sfRule (ρ c1.ctx 0)) K _ (Function.Embedding.refl K)
+          (tableRound R (ρ c1.ctx) (T c1.ctx)) (natDegree_tableRound_le R _ _) (cl c1.ctx)
+          (msg c1) inst)
         fun c1 z h => by
-          by_cases hc : cl c1.ctx = (sfRule (ρ c1.ctx 0)).read (tableRound R (ρ c1.ctx) (T c1.ctx))
+          by_cases hc : cl c1.ctx =
+              (sfRule (D := D) (ρ c1.ctx 0)).read (tableRound R (ρ c1.ctx) (T c1.ctx))
           · exact Or.inl (hc.trans (read_tableRound R _ _))
           · refine Or.inr ⟨hc, ?_⟩
             show (gImp (ρ c1.ctx 0) (cl c1.ctx) (msg c1)).eval z = _
             rw [eval_gImp, h, eval_tableRound]
-    let R₁ : ClaimReduction (one .P_to_V (K × K)) Ctx fun _ => 0 :=
-      passRed (one .P_to_V (K × K)) _ (fun c => cl c = tableClaim R (m + 1) (ρ c) (T c))
+    let R₁ : ClaimReduction (one .P_to_V (Fin D → K)) Ctx fun _ => 0 :=
+      passRed (one .P_to_V (Fin D → K)) _ (fun c => cl c = tableClaim R (m + 1) (ρ c) (T c))
         (fun c _ => cl c = tableClaim R (m + 1) (ρ c) (T c)) fun _ _ h => h
     ⟨monoRed (R₁.seq (R₂.seq R₃.1 fun c1 tr h => R₃.2.1 ⟨c1, tr⟩ h) fun _ _ h => h) _
         (appendError_le (fun _ => zero_le) (appendError_le (fun _ => le_rfl) fun _ => le_rfl)),
@@ -145,27 +151,33 @@ end Rounds
 
 section Values
 
-/-- The weighted coefficients of one selector-free round: `(s − ρ) q₁ + (s² − ρ) q₂`. -/
-def roundTerm (ρ s : K) (q : K × K) : K := (s - ρ) * q.1 + (s ^ 2 - ρ) * q.2
+variable {D : ℕ}
+
+/-- The weighted coefficients of one selector-free round: `Σ_d (s^d − ρ) q_d`. -/
+def roundTerm (ρ s : K) (q : Fin D → K) : K := ∑ d, (s ^ (d.val + 1) - ρ) * q d
 
 /-- The selector-free update adds the round's weighted coefficients to the claim. -/
-theorem sfStep_eq (ρ s c : K) (q : K × K) : sfStep ρ s c q = c + roundTerm ρ s q := by
-  simp only [sfStep, roundTerm]
-  ring
+theorem sfStep_eq (ρ s c : K) (q : Fin D → K) : sfStep ρ s c q = c + roundTerm ρ s q := rfl
+
+/-- The weighted coefficients are linear in the coefficients. -/
+theorem roundTerm_sub (ρ s : K) (q P : Fin D → K) :
+    roundTerm ρ s (q - P) = roundTerm ρ s q - roundTerm ρ s P := by
+  simp only [roundTerm, Pi.sub_apply, mul_sub, Finset.sum_sub_distrib]
 
 /-- **The running claim after the rounds in closed form.** -/
-theorem sfRoundsVal_eq : (m : ℕ) → (ρ : Fin m → K) → (P : Fin m → K × K) → (c : K) →
-    (tr : (rounds K m).Transcript (Fin.last (roundLength m))) →
-    sfRoundsVal m ρ P c tr = c + ∑ i, roundTerm (ρ i) (roundsChallenges m tr i)
+theorem sfRoundsVal_eq : (m : ℕ) → (ρ : Fin m → K) → (P : Fin m → Fin D → K) → (c : K) →
+    (tr : (alt (Fin D → K) K m).Transcript (Fin.last (roundLength m))) →
+    sfRoundsVal m ρ P c tr = c + ∑ i, roundTerm (ρ i) (roundsChs m tr i)
       (effMsg (roundsMsgs m tr i) (P i))
   | 0, _, _, _, _ => by simp [sfRoundsVal]
   | m + 1, ρ, P, c, tr => by
     rw [sfRoundsVal, sfRoundsVal_eq m, Fin.sum_univ_succ, sfStep_eq]
-    simp only [roundsChallenges, roundsMsgs, Fin.cons_zero, Fin.cons_succ, Fin.tail]
+    simp only [roundsChs, roundsMsgs, Fin.cons_zero, Fin.cons_succ, Fin.tail]
     ring
 
 /-- **The selector-free claims in closed form.** -/
-theorem sfClaims_last {n : ℕ} (init : K) (ρ : Fin n → K) (q : Fin n → K × K) (s : Fin n → K) :
+theorem sfClaims_last {n : ℕ} (init : K) (ρ : Fin n → K) (q : Fin n → Fin D → K)
+    (s : Fin n → K) :
     sfClaims init ρ q s (Fin.last n) = init + ∑ i, roundTerm (ρ i) (s i) (q i) := by
   have h : ∀ j : Fin (n + 1), sfClaims init ρ q s j =
       init + ∑ i : Fin n, if i.val < j.val then roundTerm (ρ i) (s i) (q i) else 0 := by
@@ -200,8 +212,8 @@ end Values
 
 section Batch
 
-variable {Ch : Type} (e : Ch ↪ K) {ι V Pub : Type} {w n : ℕ} (dom : SkipPoints K w 2)
-  (R : MonoRelation K k 2)
+variable {Ch : Type} (e : Ch ↪ K) {ι V Pub : Type} {D w n : ℕ} (dom : SkipPoints K w D)
+  (R : MonoRelation K k D)
 
 /-- The operand tables at the skip challenge `r_s`. -/
 def skipTables (ops : Operands K w n k) (rs : K) : Fin (2 ^ n) → Fin k → K :=
@@ -222,16 +234,16 @@ theorem trueTerminal_eq (ops : Operands K w n k) (s : Fin n → K) (rs : K) :
   simp only [trueTerminal, opEval, skipTables, SkipPoints.eval_interp]
 
 /-- The skip claim is linear in the skip values. -/
-theorem skipClaim_sub (a b : Fin ((2 - 1) * (w - 1)) → K) (r : K) :
+theorem skipClaim_sub (a b : Fin ((D - 1) * (w - 1)) → K) (r : K) :
     dom.skipClaim (a - b) r = dom.skipClaim a r - dom.skipClaim b r := by
   simp only [SkipPoints.skipClaim, Pi.sub_apply, sub_mul, Finset.sum_sub_distrib]
 
 /-- **The pads' claim's value**: the skip claim of the skip pads and the rounds' pads weighted as
 the rounds' coefficients. -/
-theorem eval_padClaimForm (pc : PadCellsLin ι w n k) (ρ : Fin n → K) (rs : K) (s : Fin n → K)
-    (x : ι → K) :
+theorem eval_padClaimForm (pc : PadCellsLin ι D w n k) (ρ : Fin n → K) (rs : K)
+    (s : Fin n → K) (x : ι → K) :
     (padClaimForm dom pc ρ rs s).eval x = dom.skipClaim (fun j => x (pc.skip j)) rs +
-      ∑ i, roundTerm (ρ i) (s i) (x (pc.rounds i 0), x (pc.rounds i 1)) := by
+      ∑ i, roundTerm (ρ i) (s i) (fun d => x (pc.rounds i d)) := by
   simp only [padClaimForm, skipClaimForm, roundTerm, AffineForm.eval_add, AffineForm.eval_sumFin,
     AffineForm.eval_smul, AffineForm.eval_var, Fin.cast_eq_self, SkipPoints.skipClaim]
   congr 1
@@ -239,31 +251,28 @@ theorem eval_padClaimForm (pc : PadCellsLin ι w n k) (ρ : Fin n → K) (rs : K
 
 /-- **The claim at the cells after the rounds**: the sent claim minus the pads' claim is the
 running claim of the effective values. -/
-theorem sentClaim_sub_padClaim {pt : BatchPoint} (pc : PadCellsLin ι w n k)
-    (tr : FullLin K Ch w n k pt)
-    (x : ι → K) :
+theorem sentClaim_sub_padClaim {pt : BatchPoint} (pc : PadCellsLin ι D w n k)
+    (tr : FullLin K Ch D w n k pt) (x : ι → K) :
     sentClaim dom tr -
-        (padClaimForm dom pc (rhoOf tr) (rsOf tr) (roundsChallenges n (roundsOf tr))).eval x =
-      sfRoundsVal n (rhoOf tr) (fun i => (x (pc.rounds i 0), x (pc.rounds i 1)))
+        (padClaimForm dom pc (rhoOf tr) (rsOf tr) (roundsChs n (roundsOf tr))).eval x =
+      sfRoundsVal n (rhoOf tr) (fun i d => x (pc.rounds i d))
         (dom.skipClaim (skipOf tr - fun j => x (pc.skip j)) (rsOf tr)) (roundsOf tr) := by
-  have ht : ∀ i, roundTerm (rhoOf tr i) (roundsChallenges n (roundsOf tr) i)
-      (effMsg (roundsMsgs n (roundsOf tr) i) (x (pc.rounds i 0), x (pc.rounds i 1))) =
-      roundTerm (rhoOf tr i) (roundsChallenges n (roundsOf tr) i) (roundsMsgs n (roundsOf tr) i) -
-      roundTerm (rhoOf tr i) (roundsChallenges n (roundsOf tr) i)
-        (x (pc.rounds i 0), x (pc.rounds i 1)) := fun i => by
-    simp only [roundTerm, effMsg]
-    ring
+  have ht : ∀ i, roundTerm (rhoOf tr i) (roundsChs n (roundsOf tr) i)
+      (effMsg (roundsMsgs n (roundsOf tr) i) (fun d => x (pc.rounds i d))) =
+      roundTerm (rhoOf tr i) (roundsChs n (roundsOf tr) i) (roundsMsgs n (roundsOf tr) i) -
+      roundTerm (rhoOf tr i) (roundsChs n (roundsOf tr) i) (fun d => x (pc.rounds i d)) :=
+    fun i => roundTerm_sub _ _ _ _
   unfold sentClaim
   rw [eval_padClaimForm, sfRoundsVal_eq, sfClaims_last, skipClaim_sub,
     Finset.sum_congr rfl fun i _ => ht i, Finset.sum_sub_distrib]
   ring
 
-/-- The skip event's count: degree `2(w − 1)` over the field size. -/
-theorem card_rEvent_le [Fintype K] [DecidableEq K] (ops : Operands K w n k) (ρ : Fin n → K)
-    (skip : Fin ((2 - 1) * (w - 1)) → K)
+/-- The skip event's count: degree `D(w − 1)` over the field size. -/
+theorem card_rEvent_le [NeZero D] [Fintype K] [DecidableEq K] (ops : Operands K w n k)
+    (ρ : Fin n → K) (skip : Fin ((D - 1) * (w - 1)) → K)
     (inst : DecidablePred fun rs : K => (rEvent R.toRelation ops dom ρ skip).BadAt rs) :
     ((Finset.univ.filter fun rs : K => (rEvent R.toRelation ops dom ρ skip).BadAt rs).card :
-        ℝ≥0) ≤ (((2 * (w - 1) : ℕ) : ℝ≥0) / Fintype.card K) * Fintype.card K := by
+        ℝ≥0) ≤ (((D * (w - 1) : ℕ) : ℝ≥0) / Fintype.card K) * Fintype.card K := by
   classical
   convert (rEvent R.toRelation ops dom ρ skip).card_filter_badAt_le using 3
   · ext rs
@@ -271,8 +280,8 @@ theorem card_rEvent_le [Fintype K] [DecidableEq K] (ops : Operands K w n k) (ρ 
   · rfl
 
 /-- **The state after `r_s` gives the state after `ρ` or the skip event.** -/
-theorem zero_or_rEvent (ops : Operands K w n k) (ρ : Fin n → K)
-    (skip : Fin ((2 - 1) * (w - 1)) → K) (rs : K)
+theorem zero_or_rEvent [NeZero D] (ops : Operands K w n k) (ρ : Fin n → K)
+    (skip : Fin ((D - 1) * (w - 1)) → K) (rs : K)
     (h : dom.skipClaim skip rs = (zeroPoly R.toRelation ops dom ρ).eval rs) :
     (∀ t, (zeroPoly R.toRelation ops dom ρ).eval (dom.pt t) = 0) ∨
       (rEvent R.toRelation ops dom ρ skip).BadAt rs := by
@@ -293,66 +302,66 @@ section Assembly
 abbrev Ctx1 (K Pub ι : Type) (n : ℕ) (pt : BatchPoint) :=
   AppendContext (FieldProof.MaskedRowReduction.Instance Pub (ι → K)) (pointSpec K n pt)
 /-- The context after the skip message. -/
-abbrev Ctx2 (K Pub ι : Type) (w n : ℕ) (pt : BatchPoint) :=
-  AppendContext (Ctx1 K Pub ι n pt) (one .P_to_V (Fin ((2 - 1) * (w - 1)) → K))
+abbrev Ctx2 (K Pub ι : Type) (D w n : ℕ) (pt : BatchPoint) :=
+  AppendContext (Ctx1 K Pub ι n pt) (one .P_to_V (Fin ((D - 1) * (w - 1)) → K))
 /-- The context after `r_s`. -/
-abbrev Ctx3 (K Pub ι : Type) (w n : ℕ) (pt : BatchPoint) :=
-  AppendContext (Ctx2 K Pub ι w n pt) (one .V_to_P K)
+abbrev Ctx3 (K Pub ι : Type) (D w n : ℕ) (pt : BatchPoint) :=
+  AppendContext (Ctx2 K Pub ι D w n pt) (one .V_to_P K)
 /-- The context after the rounds. -/
-abbrev Ctx4 (K Pub ι : Type) (w n : ℕ) (pt : BatchPoint) :=
-  AppendContext (Ctx3 K Pub ι w n pt) (rounds K n)
+abbrev Ctx4 (K Pub ι : Type) (D w n : ℕ) (pt : BatchPoint) :=
+  AppendContext (Ctx3 K Pub ι D w n pt) (alt (Fin D → K) K n)
 /-- The context after `d`. -/
-abbrev Ctx5 (K Pub ι : Type) (w n : ℕ) (pt : BatchPoint) :=
-  AppendContext (Ctx4 K Pub ι w n pt) (one .P_to_V K)
+abbrev Ctx5 (K Pub ι : Type) (D w n : ℕ) (pt : BatchPoint) :=
+  AppendContext (Ctx4 K Pub ι D w n pt) (msgMoves K (D - 1))
 /-- The context after the terminal challenge. -/
-abbrev Ctx6 (K Ch Pub ι : Type) (w n : ℕ) (pt : BatchPoint) :=
-  AppendContext (Ctx5 K Pub ι w n pt) (one .V_to_P Ch)
+abbrev Ctx6 (K Ch Pub ι : Type) (D w n : ℕ) (pt : BatchPoint) :=
+  AppendContext (Ctx5 K Pub ι D w n pt) (one .V_to_P Ch)
 /-- The context after `m`. -/
-abbrev Ctx7 (K Ch Pub ι : Type) (w n k : ℕ) (pt : BatchPoint) :=
-  AppendContext (Ctx6 K Ch Pub ι w n pt) (one .P_to_V (Fin k → K))
+abbrev Ctx7 (K Ch Pub ι : Type) (D w n k : ℕ) (pt : BatchPoint) :=
+  AppendContext (Ctx6 K Ch Pub ι D w n pt) (one .P_to_V (Fin k → K))
 
-variable {Ch Pub ι : Type} {w n : ℕ} [Fintype ι] [Fintype K] [DecidableEq K] [Fintype Ch]
-  [DecidableEq Ch] [Nonempty Ch] (e : Ch ↪ K) {V : Type} (dom : SkipPoints K w 2)
-  (R : MonoRelation K k 2) {pt : BatchPoint}
-  (M : OperandMap dom Pub V n k) (pc : PadCellsLin ι w n k) (Lv : Level K ι V)
+variable {Ch Pub ι : Type} {D w n : ℕ} [NeZero D] [Fintype ι] [Fintype K] [DecidableEq K]
+  [Fintype Ch] [DecidableEq Ch] [Inhabited Ch] (e : Ch ↪ K) {V : Type} (dom : SkipPoints K w D)
+  (R : MonoRelation K k D) {pt : BatchPoint}
+  (M : OperandMap dom Pub V n k) (pc : PadCellsLin ι D w n k) (Lv : Level K ι V)
 
 /-- The operands of the logical assignment. -/
 def opsOf (c : FieldProof.MaskedRowReduction.Instance Pub (ι → K)) : Operands K w n k :=
   M.ops c.pub (Lv.view c.wit)
 
 /-- The effective skip values: the sent ones minus their pads. -/
-def skipEffOf (c : Ctx2 K Pub ι w n pt) : Fin ((2 - 1) * (w - 1)) → K :=
+def skipEffOf (c : Ctx2 K Pub ι D w n pt) : Fin ((D - 1) * (w - 1)) → K :=
   fun j => oneValue c.transcript j - c.ctx.ctx.wit (pc.skip j)
 
 /-- The claim after `r_s`: the skip claim of the effective skip values. -/
-def cl0Of (c : Ctx3 K Pub ι w n pt) : K :=
+def cl0Of (c : Ctx3 K Pub ι D w n pt) : K :=
   dom.skipClaim (skipEffOf pc c.ctx) (oneValue c.transcript)
 
 /-- The operand tables at `r_s`. -/
-def tablesOf (c : Ctx3 K Pub ι w n pt) : Fin (2 ^ n) → Fin k → K :=
+def tablesOf (c : Ctx3 K Pub ι D w n pt) : Fin (2 ^ n) → Fin k → K :=
   skipTables dom (opsOf dom M Lv c.ctx.ctx.ctx) (oneValue c.transcript)
 
 /-- The rounds' pad values. -/
-def roundPadsOf (c : Ctx3 K Pub ι w n pt) : Fin n → K × K :=
-  fun i => (c.ctx.ctx.ctx.wit (pc.rounds i 0), c.ctx.ctx.ctx.wit (pc.rounds i 1))
+def roundPadsOf (c : Ctx3 K Pub ι D w n pt) : Fin n → Fin D → K :=
+  fun i d => c.ctx.ctx.ctx.wit (pc.rounds i d)
 
 /-- The claim after the rounds. -/
-def clnOf (c : Ctx4 K Pub ι w n pt) : K :=
+def clnOf (c : Ctx4 K Pub ι D w n pt) : K :=
   sfRoundsVal n (pointOf pt c.ctx.ctx.ctx.transcript) (roundPadsOf pc c.ctx) (cl0Of dom pc c.ctx)
     c.transcript
 
 /-- The true terminal: the operand tables' extensions at the challenges. -/
-def xOf (c : Ctx4 K Pub ι w n pt) : Fin k → K :=
-  fun l => evalTable (fun b => tablesOf dom M Lv c.ctx b l) (roundsChallenges n c.transcript)
+def xOf (c : Ctx4 K Pub ι D w n pt) : Fin k → K :=
+  fun l => evalTable (fun b => tablesOf dom M Lv c.ctx b l) (roundsChs n c.transcript)
 
 /-- The operand pads. -/
-def padsOf (c : Ctx4 K Pub ι w n pt) : Fin k → K := fun j => c.ctx.ctx.ctx.ctx.wit (pc.terminal j)
+def padsOf (c : Ctx4 K Pub ι D w n pt) : Fin k → K := fun j => c.ctx.ctx.ctx.ctx.wit (pc.terminal j)
 
-/-- The mask of `d`. -/
-def pDOf (c : Ctx4 K Pub ι w n pt) : K := c.ctx.ctx.ctx.ctx.wit pc.pD
+/-- The masks of `d`. -/
+def pDOf (c : Ctx4 K Pub ι D w n pt) : Fin (D - 1) → K := fun j => c.ctx.ctx.ctx.ctx.wit (pc.pD j)
 
 /-- The top cell. -/
-def pTopOf (c : Ctx4 K Pub ι w n pt) : K := c.ctx.ctx.ctx.ctx.wit pc.pTop
+def pTopOf (c : Ctx4 K Pub ι D w n pt) : K := c.ctx.ctx.ctx.ctx.wit pc.pTop
 
 variable (pt) in
 /-- **The batch under the linear terminal as one claim reduction** from the relation on the
@@ -360,56 +369,59 @@ operands, phase by phase, with the properties of its claims.
 
 Running time: not an algorithm (a reduction of claims). -/
 noncomputable def soundRedLin :
-    {Rd : ClaimReduction (phaseLin K Ch w n k pt)
-        (FieldProof.MaskedRowReduction.Instance Pub (ι → K)) (errorLin K Ch w n k pt) //
+    {Rd : ClaimReduction (phaseLin K Ch D w n k pt)
+        (FieldProof.MaskedRowReduction.Instance Pub (ι → K)) (errorLin K Ch D w n k pt) //
       (∀ c, Rd.claim c ↔ Holds R.toRelation (opsOf dom M Lv c)) ∧
         ∀ c tr, (maskedReductionLin e Pub dom R pt M pc Lv).OutHolds Lv.view c.pub tr c.wit →
           Rd.claimOut c tr} :=
   let Z : Ctx1 K Pub ι n pt → Prop := fun c1 =>
     ∀ t, (zeroPoly R.toRelation (opsOf dom M Lv c1.ctx) dom (pointOf pt c1.transcript)).eval
       (dom.pt t) = 0
-  let Ru : ClaimReduction (one .V_to_P (Fin k → K)) (Ctx7 K Ch Pub ι w n k pt)
+  let Ru : ClaimReduction (one .V_to_P (Fin k → K)) (Ctx7 K Ch Pub ι D w n k pt)
       fun _ => 1 / Fintype.card K :=
     chRed (1 / Fintype.card K)
-      (fun c7 => TermMsg R.eval (clnOf dom pc c7.ctx.ctx.ctx) (xOf dom M Lv c7.ctx.ctx.ctx)
-        (padsOf pc c7.ctx.ctx.ctx) (oneValue c7.ctx.ctx.transcript) (pDOf pc c7.ctx.ctx.ctx)
-        (pTopOf pc c7.ctx.ctx.ctx) (e (oneValue c7.ctx.transcript)) (oneValue c7.transcript))
-      (fun c7 u => OpenOut R.eval (clnOf dom pc c7.ctx.ctx.ctx) (xOf dom M Lv c7.ctx.ctx.ctx)
-        (padsOf pc c7.ctx.ctx.ctx) (oneValue c7.ctx.ctx.transcript) (pDOf pc c7.ctx.ctx.ctx)
-        (pTopOf pc c7.ctx.ctx.ctx) (e (oneValue c7.ctx.transcript)) (oneValue c7.transcript) u)
+      (fun c7 => TermMsg D R.eval (clnOf dom pc c7.ctx.ctx.ctx) (xOf dom M Lv c7.ctx.ctx.ctx)
+        (padsOf pc c7.ctx.ctx.ctx) (msgMovesOf (D - 1) c7.ctx.ctx.transcript)
+        (pDOf pc c7.ctx.ctx.ctx) (pTopOf pc c7.ctx.ctx.ctx) (e (oneValue c7.ctx.transcript)) (oneValue c7.transcript))
+      (fun c7 u => OpenOut D R.eval (clnOf dom pc c7.ctx.ctx.ctx) (xOf dom M Lv c7.ctx.ctx.ctx)
+        (padsOf pc c7.ctx.ctx.ctx) (msgMovesOf (D - 1) c7.ctx.ctx.transcript)
+        (pDOf pc c7.ctx.ctx.ctx) (pTopOf pc c7.ctx.ctx.ctx) (e (oneValue c7.ctx.transcript)) (oneValue c7.transcript) u)
       (fun c7 u => OpenBad (fun j => oneValue c7.transcript j -
         e (oneValue c7.ctx.transcript) * padsOf pc c7.ctx.ctx.ctx j -
           xOf dom M Lv c7.ctx.ctx.ctx j) u)
       (fun c7 inst => @card_openBad_le K _ k _ _ _ inst)
       fun c7 u h => openOut_cases h
-  let Rm : ClaimReduction (one .P_to_V (Fin k → K)) (Ctx6 K Ch Pub ι w n pt) fun _ => 0 :=
+  let Rm : ClaimReduction (one .P_to_V (Fin k → K)) (Ctx6 K Ch Pub ι D w n pt) fun _ => 0 :=
     passRed (one .P_to_V (Fin k → K)) _
-      (fun c6 => TermAt R.eval (clnOf dom pc c6.ctx.ctx) (xOf dom M Lv c6.ctx.ctx)
-        (padsOf pc c6.ctx.ctx) (oneValue c6.ctx.transcript) (pDOf pc c6.ctx.ctx)
+      (fun c6 => TermAt D R.eval (clnOf dom pc c6.ctx.ctx) (xOf dom M Lv c6.ctx.ctx)
+        (padsOf pc c6.ctx.ctx) (msgMovesOf (D - 1) c6.ctx.transcript) (pDOf pc c6.ctx.ctx)
         (pTopOf pc c6.ctx.ctx) (e (oneValue c6.transcript)))
-      (fun c6 tr => TermMsg R.eval (clnOf dom pc c6.ctx.ctx) (xOf dom M Lv c6.ctx.ctx)
-        (padsOf pc c6.ctx.ctx) (oneValue c6.ctx.transcript) (pDOf pc c6.ctx.ctx)
+      (fun c6 tr => TermMsg D R.eval (clnOf dom pc c6.ctx.ctx) (xOf dom M Lv c6.ctx.ctx)
+        (padsOf pc c6.ctx.ctx) (msgMovesOf (D - 1) c6.ctx.transcript) (pDOf pc c6.ctx.ctx)
         (pTopOf pc c6.ctx.ctx) (e (oneValue c6.transcript)) (oneValue tr))
       fun _ _ h => termMsg_termAt h
-  let Rr : ClaimReduction (one .V_to_P Ch) (Ctx5 K Pub ι w n pt) fun _ => 2 / Fintype.card Ch :=
-    chRed (2 / Fintype.card Ch)
+  let Rr : ClaimReduction (one .V_to_P Ch) (Ctx5 K Pub ι D w n pt)
+      fun _ => (D : ℝ≥0) / Fintype.card Ch :=
+    chRed ((D : ℝ≥0) / Fintype.card Ch)
       (fun c5 => clnOf dom pc c5.ctx = R.eval (xOf dom M Lv c5.ctx))
-      (fun c5 r => TermAt R.eval (clnOf dom pc c5.ctx) (xOf dom M Lv c5.ctx)
-        (padsOf pc c5.ctx) (oneValue c5.transcript) (pDOf pc c5.ctx) (pTopOf pc c5.ctx) (e r))
-      (fun c5 r => LinBad R.eval (clnOf dom pc c5.ctx) (xOf dom M Lv c5.ctx)
-        (padsOf pc c5.ctx) (oneValue c5.transcript) (pDOf pc c5.ctx) (pTopOf pc c5.ctx) (e r))
-      (fun c5 inst => @card_linBad_le K _ k Ch _ e _ _ _ _ _
-        (quadAlong_monoRelation R (xOf dom M Lv c5.ctx) (padsOf pc c5.ctx)) _ _ _ _ inst)
+      (fun c5 r => TermAt D R.eval (clnOf dom pc c5.ctx) (xOf dom M Lv c5.ctx)
+        (padsOf pc c5.ctx) (msgMovesOf (D - 1) c5.transcript) (pDOf pc c5.ctx) (pTopOf pc c5.ctx)
+        (e r))
+      (fun c5 r => LinBad D R.eval (clnOf dom pc c5.ctx) (xOf dom M Lv c5.ctx)
+        (padsOf pc c5.ctx) (msgMovesOf (D - 1) c5.transcript) (pDOf pc c5.ctx) (pTopOf pc c5.ctx)
+        (e r))
+      (fun c5 inst => @card_linBad_le K _ k D Ch _ e (NeZero.ne D) _ _ _ _
+        (polyAlong_monoRelation R (xOf dom M Lv c5.ctx) (padsOf pc c5.ctx)) _ _ _ _ inst)
       fun _ _ h => termAt_cases h
-  let Rd : ClaimReduction (one .P_to_V K) (Ctx4 K Pub ι w n pt) fun _ => 0 :=
-    passRed (one .P_to_V K) _ (fun c4 => clnOf dom pc c4 = R.eval (xOf dom M Lv c4))
+  let Rd : ClaimReduction (msgMoves K (D - 1)) (Ctx4 K Pub ι D w n pt) fun _ => 0 :=
+    passRed (msgMoves K (D - 1)) _ (fun c4 => clnOf dom pc c4 = R.eval (xOf dom M Lv c4))
       (fun c4 _ => clnOf dom pc c4 = R.eval (xOf dom M Lv c4)) fun _ _ h => h
-  let Rrd := tableRoundsRed R n (Ctx := Ctx3 K Pub ι w n pt)
+  let Rrd := tableRoundsRed R n (Ctx := Ctx3 K Pub ι D w n pt)
     (fun c3 => pointOf pt c3.ctx.ctx.transcript) (tablesOf dom M Lv) (roundPadsOf pc)
     (cl0Of dom pc)
-  let R3 : ClaimReduction (one .V_to_P K) (Ctx2 K Pub ι w n pt)
-      fun _ => ((2 * (w - 1) : ℕ) : ℝ≥0) / Fintype.card K :=
-    chRed (((2 * (w - 1) : ℕ) : ℝ≥0) / Fintype.card K) (fun c2 => Z c2.ctx)
+  let R3 : ClaimReduction (one .V_to_P K) (Ctx2 K Pub ι D w n pt)
+      fun _ => ((D * (w - 1) : ℕ) : ℝ≥0) / Fintype.card K :=
+    chRed (((D * (w - 1) : ℕ) : ℝ≥0) / Fintype.card K) (fun c2 => Z c2.ctx)
       (fun c2 rs => dom.skipClaim (skipEffOf pc c2) rs =
         tableClaim R n (pointOf pt c2.ctx.transcript)
           (skipTables dom (opsOf dom M Lv c2.ctx.ctx) rs))
@@ -417,7 +429,7 @@ noncomputable def soundRedLin :
         (pointOf pt c2.ctx.transcript) (skipEffOf pc c2)).BadAt rs)
       (fun c2 inst => card_rEvent_le dom R _ _ _ inst)
       fun c2 rs h => zero_or_rEvent dom R _ _ _ _ (h.trans (tableClaim_skipTables dom R _ _ _))
-  let R2 : ClaimReduction (one .P_to_V (Fin ((2 - 1) * (w - 1)) → K)) (Ctx1 K Pub ι n pt)
+  let R2 : ClaimReduction (one .P_to_V (Fin ((D - 1) * (w - 1)) → K)) (Ctx1 K Pub ι n pt)
       fun _ => 0 :=
     passRed _ _ Z (fun c1 _ => Z c1) fun _ _ h => h
   let R1 := pointRed dom R (opsOf dom M Lv) pt
@@ -429,24 +441,27 @@ noncomputable def soundRedLin :
       (fun c tr => (maskedReductionLin e Pub dom R pt M pc Lv).OutHolds Lv.view c.pub tr c.wit)
       (by
         intro c tr h
-        let C4 : Ctx4 K Pub ι w n pt :=
+        let C4 : Ctx4 K Pub ι D w n pt :=
           ⟨⟨⟨⟨c, tr.left⟩, tr.right.left⟩, tr.right.right.left⟩, tr.right.right.right.left⟩
         have hrow : (terminalRowLin e dom R pc tr).eval c.wit = 0 := h.rows.linear ()
         have hcl : (openingClaimLin e dom M pc Lv c.pub tr).eval (Lv.view c.wit) = 0 :=
           h.claims 0
         have hc : clnOf dom pc C4 = sentClaim dom tr -
-            (padClaimForm dom pc (rhoOf tr) (rsOf tr) (roundsChallenges n (roundsOf tr))).eval
+            (padClaimForm dom pc (rhoOf tr) (rsOf tr) (roundsChs n (roundsOf tr))).eval
               c.wit := by
           exact (sentClaim_sub_padClaim dom pc tr c.wit).symm
         have hx : xOf dom M Lv C4 = trueTerminal (M.ops c.pub (Lv.view c.wit)) dom
-            (roundsChallenges n (roundsOf tr)) (rsOf tr) :=
+            (roundsChs n (roundsOf tr)) (rsOf tr) :=
           (trueTerminal_eq dom _ _ _).symm
         refine ⟨?_, ?_⟩
-        · show clnOf dom pc C4 = R.eval (mOf tr) - e (rOf tr) * (dOf tr + c.wit pc.pD) -
-            e (rOf tr) ^ 2 * c.wit pc.pTop
+        · show clnOf dom pc C4 = R.eval (mOf tr) -
+            midTerms D (e (rOf tr)) (dOf tr) (fun j => c.wit (pc.pD j)) -
+            e (rOf tr) ^ D * c.wit pc.pTop
           rw [hc]
           simp only [terminalRowLin, AffineForm.eval_add, AffineForm.eval_sub,
-            AffineForm.eval_ofConst, AffineForm.eval_smul, AffineForm.eval_var] at hrow
+            AffineForm.eval_ofConst, AffineForm.eval_smul, AffineForm.eval_var,
+            AffineForm.eval_sumFin] at hrow
+          simp only [midTerms, mul_add, Finset.sum_add_distrib]
           linear_combination hrow
         · show ∑ j, uOf tr j * (mOf tr j - e (rOf tr) * c.wit (pc.terminal j)) =
             ∑ j, uOf tr j * xOf dom M Lv C4 j
@@ -459,14 +474,14 @@ noncomputable def soundRedLin :
 
 variable (pt) in
 /-- **Soundness of the batch under the linear terminal**: a round-by-round reduction from the
-relation on the operands to the output, with the errors `errorLin` (`pointError`, `2(w − 1)/|K|`,
-`2/|K|` per round, `2/|Ch|`, `1/|K|`), assembled as `soundRedLin`. No hypothesis on `e`: `r = 0` is
+relation on the operands to the output, with the errors `errorLin` (`pointError`, `D(w − 1)/|K|`,
+`D/|K|` per round, `D/|Ch|`, `1/|K|`), assembled as `soundRedLin`. No hypothesis on `e`: `r = 0` is
 never a bad terminal challenge.
 
 Running time: not an algorithm (a reduction of claims). -/
 noncomputable def maskedSoundLin :
     (maskedReductionLin e Pub dom R pt M pc Lv).Sound Lv.view (SatLin dom R M Lv)
-      (errorLin K Ch w n k pt) :=
+      (errorLin K Ch D w n k pt) :=
   let Rd := soundRedLin e dom R pt M pc Lv
   { reduction := Rd.1.weakenClaim (fun c => SatLin dom R M Lv c.pub c.wit)
       fun c h => (MonoRelation.holds_toRelation_iff R _).mp ((Rd.2.1 c).mp h)

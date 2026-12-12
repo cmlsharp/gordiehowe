@@ -383,7 +383,7 @@ def fullFamily (y : I) (c : A.Coins Ah Hon) (x : Stmt) : CausalTranscript (A.ful
 
 /-- **The honest prover** at the honest input `y` and the coins `c`, running `fullFamily`
 (`CausalTranscript.realize`: the strategy reads no future challenge). -/
-noncomputable def fullHonest (y : I) (c : A.Coins Ah Hon) : Prover (A.fullSpec sh) Stmt :=
+def fullHonest (y : I) (c : A.Coins Ah Hon) : Prover (A.fullSpec sh) Stmt :=
   CausalTranscript.realize (A.fullFamily Ah Hon y c)
 
 variable (sh) in
@@ -799,7 +799,7 @@ abbrev Honest.Coins (Hc : C.Honest S I relI) : Type :=
 /-- **The honest prover** at the honest input `y` and the coins: commit to the circuits' cells,
 run the application phase's honest prover, then every circuit proof's honest prover. Future
 challenges are never read (`CausalTranscript.realize`). -/
-noncomputable def honest (Hc : C.Honest S I relI) (y : I) (c : Hc.Coins) : Prover C.spec Stmt :=
+def honest (Hc : C.Honest S I relI) (y : I) (c : Hc.Coins) : Prover C.spec Stmt :=
   C.app.fullHonest Hc.app (fun i => (Hc.circuit i).toShape) y c
 
 /-- **The simulator**: the application phase's simulator, then every circuit proof's simulator

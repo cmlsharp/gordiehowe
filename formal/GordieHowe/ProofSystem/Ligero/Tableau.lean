@@ -408,6 +408,10 @@ instance instDecidableEq [DecidableEq F] : DecidableEq (Challenge F R nL nQ nrep
 instance instNonempty [Nonempty F] : Nonempty (Challenge F R nL nQ nrep) :=
   equivProd.nonempty
 
+/-- The default challenge over a field: `0` everywhere (`equivProd`). -/
+instance instInhabited [Zero F] : Inhabited (Challenge F R nL nQ nrep) :=
+  ⟨equivProd.symm 0⟩
+
 /-- **The number of challenges**: the number of low-degree challenges times the number of
 constraint challenges. -/
 theorem card [Fintype F] : Fintype.card (Challenge F R nL nQ nrep) =

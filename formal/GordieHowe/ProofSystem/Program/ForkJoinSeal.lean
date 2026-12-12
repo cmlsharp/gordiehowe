@@ -250,7 +250,7 @@ variable {C} {SD : C.SimData} {I : Type} {relI : Set (Stmt × I)}
 
 /-- **The honest prover of the sealed composite**: the composite's honest prover at the
 composite's leaves, and the seal leaf's prover. -/
-noncomputable def sealedHonest (Hc : C.Honest SD I relI) (y : I) (c : Hc.Coins) :
+def sealedHonest (Hc : C.Honest SD I relI) (y : I) (c : Hc.Coins) :
     CausalProver (sealP C.P) C.sealedTerm Stmt :=
   ((honest Hc y c).relabel (P' := sealP C.P) Sum.inl).par
     (CausalProver.ofLeaf (sealProver C.P Stmt))

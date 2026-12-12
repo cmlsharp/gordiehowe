@@ -52,7 +52,7 @@ end RingArgument
 /-- **The sealed argument of the configuration at the strategy `H`**
 (`ProofSystemTranscript.toArgumentSealed` at the transcript, the salt length `kS`, the proof bound
 `proofBound`, the query figure `kq` and the honest prover `RingArgument.honestProver`). -/
-noncomputable abbrev ringArgument (C : R.ProofSystem) {Inp : Type}
+abbrev ringArgument (C : R.ProofSystem) {Inp : Type}
     {relH : Set (Valuation R F × Inp)} (H : HonestStrategy R F relH) :=
   (R.T C).toArgumentSealed R.kS (F.hb C) (Sealed.proofFormat R F C)
     (RingArgument.honestProver R F C H) R.kq

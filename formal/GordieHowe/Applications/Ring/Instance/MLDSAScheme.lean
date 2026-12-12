@@ -84,7 +84,7 @@ abbrev mldsaOn {X₀ W : Type} {rel₀ : Set (X₀ × W)} {C : RealizedProgram.P
 (mldsaBaseSigner p prims maxAttempts bmsg) PS adm` with `PS` the compiled IOP `C` read at the base
 signer's ring statements (`StmtVerifiesRing.proofSystem` of `V`, the honest prover `Hc`, proofs in
 the format `pB`), on the supported rings `adm`. -/
-noncomputable abbrev mldsaScheme {X₀ W : Type} {rel₀ : Set (X₀ × W)}
+abbrev mldsaScheme {X₀ W : Type} {rel₀ : Set (X₀ × W)}
     {C : RealizedProgram.ProofSystem.IOP X₀ W rel₀} {SD : C.SimData} {Inp : Type}
     {relI : Set (X₀ × Inp)} (Hc : C.Honest SD Inp relI) {TD : SPBCS.ProofSystemTranscript C}
     {kS : ℕ} (hb : TD.MergeBounds kS) {pB : ℕ} (hf : TD.ProofFormat kS hb pB) {N : ℕ}

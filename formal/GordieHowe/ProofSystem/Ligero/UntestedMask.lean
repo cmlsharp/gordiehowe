@@ -143,7 +143,7 @@ noncomputable def ligeroQuery : LigeroQuery (Input Ctx K N R C.k S.nrep) S.t N w
   n := 3
   spec := Ligero.AgreementThreshold.proofSpec K N nL nQ C.k S.t
   fintype _ := inferInstance
-  nonempty := (inner S rows).nonempty
+  inhabited := (inner S rows).inhabited
   ε := Ligero.AgreementThreshold.error S.toSetup
   proof := ClaimProof.ofFintype _ _ (Ligero.AgreementThreshold.sound S.toSetup rows).proof
   q := Ligero.AgreementThreshold.queryIdx K N nL nQ C.k S.t

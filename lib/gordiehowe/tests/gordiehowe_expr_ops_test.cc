@@ -283,6 +283,17 @@ TEST(GordieHoweExprOps, ViewsAndAxes) {
   EXPECT_EQ(at(xe.concat(y.reshape(Shape{1, 3}))[2]), yv);
   EXPECT_EQ(at(xe.concat(xe, 1)[0]), ints({1, 2, 3, 1, 2, 3}));
   EXPECT_EQ(xe.concat(xe, 1).dims(), (std::vector<size_t>{2, 6}));
+  // Many parts at once: one view of every part, the coordinates of the
+  // chain of binary concatenations.
+  using E = Expr<AF, Subfield<>>;
+  const E y1 = y.reshape(Shape{1, 3});
+  const E many = concat(std::vector<E>{y1, xe, y1}, 0);
+  EXPECT_EQ(many.dims(), (std::vector<size_t>{4, 3}));
+  EXPECT_EQ(at(many), at(y1.concat(xe).concat(y1)));
+  EXPECT_EQ(many.node->kids.size(), 3u);
+  EXPECT_EQ(at(concat(std::vector<E>{xe, xe, xe}, 1)[1]),
+            ints({4, 5, 6, 4, 5, 6, 4, 5, 6}));
+  EXPECT_THROW(concat(std::vector<E>{xe, E(y)}, 0), std::exception);
   // Sums along an axis.
   EXPECT_EQ(at(x.sum(0)), ints({5, 7, 9}));
   EXPECT_EQ(at(x.sum(1)), ints({6, 15}));

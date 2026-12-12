@@ -123,6 +123,14 @@ instance (i : (commitSpec F R k s).ChallengeIdx) :
   | 0, _, _ => exact inferInstanceAs (Nonempty (Fin R → Fin (s + 1) → F))
   | n + 1, _, hi => exact absurd hi (by simp)
 
+/-- The commit rounds' default challenges: `0`. -/
+instance (i : (commitSpec F R k s).ChallengeIdx) :
+    Inhabited ((commitSpec F R k s).Challenge i) := by
+  obtain ⟨⟨n, hn⟩, hi⟩ := i
+  match n, hn, hi with
+  | 0, _, _ => exact ⟨(0 : Fin R → Fin (s + 1) → F)⟩
+  | n + 1, _, hi => exact absurd hi (by simp)
+
 variable (nW nL : ℕ) in
 /-- **The challenge of the proof phase**: `γ`, one scalar per witness row (the coefficients of the
 witness rows in the response `E`), and `α`, one scalar per prepared linear row. -/

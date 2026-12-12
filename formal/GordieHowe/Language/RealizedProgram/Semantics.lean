@@ -506,7 +506,7 @@ the phase's challenges; the labels are the late value nodes with their pad space
 messages with their groups `Fin (half + 1)`, in the order of their positions (`Label.key`). -/
 abbrev layout : ProofSystem.PhaseLayout ir.phases where
   Ch k := ∀ j : ir.ChalAt k, ir.ChalVal I j.1
-  chNonempty _ := ⟨fun _ _ => default⟩
+  chInhabited _ := ⟨fun _ _ => default⟩
   Late := ir.Label
   phase := Label.phase ir
   Mask := ir.LabelMask I

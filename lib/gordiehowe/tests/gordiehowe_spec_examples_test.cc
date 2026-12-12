@@ -1439,12 +1439,15 @@ TEST(Spec, KeccakSliced) {
   EXPECT_EQ(placement_of(r, "assert_zero.0"), "circuit") << r;
 }
 
-// .pin(Placement::kBatch) on the sliced form: compilation fails, since a
-// degree-64 predicate is not admissible for a batch.
+// .pin(Placement::kBatch) on the sliced form: a degree-64 predicate has
+// no batched form, so the degree cuts (compiler/degree_cuts.h) commit
+// values inside each six rounds until every predicate has one; the proof
+// verifies, and a changed state is rejected.
 TEST(Spec, KeccakSlicedPinnedToBatch) {
   Sys cs;
   auto &H = cs.domain(binary_profile);
-  Expr<GF2_128<>, Bit> in = H.pub(Bit{}, Shape{5, 5, 64});
+  auto in_handle = H.pub(Bit{}, Shape{5, 5, 64});
+  Expr<GF2_128<>, Bit> in = in_handle;
   auto S = H.priv(Bit{}, Shape{4, 5, 5, 64}, depends_on(in),
                   prover::keccak_states(6));
   auto x = in;
@@ -1453,7 +1456,17 @@ TEST(Spec, KeccakSlicedPinnedToBatch) {
     assert_equal(S[j], x).pin(Placement::kBatch);
     x = S[j];
   }
-  EXPECT_THROW((void)compile(cs, spec_compile_profile()), CompileError);
+  const auto c = compile(cs, spec_compile_profile());
+  const std::string r = c->report();
+  EXPECT_TRUE(has(r, "lowering degree-cuts")) << r;
+  EXPECT_TRUE(has(r, ".cut0")) << r;
+  Data d;
+  Lanes a{};
+  for (auto &e : a) e = d.g();
+  Assignment st;
+  st.set(in_handle, lanes_bits(env().hf, a));
+  EXPECT_TRUE(proves(*c, st, Assignment{}));
+  EXPECT_FALSE(proves(*c, st, Assignment{}, bump<HF>(stored(S), 77 / 16)));
 }
 
 // keccak_f at k = 1 and k = 6: 24 states (38,400 bits) and 4 states.

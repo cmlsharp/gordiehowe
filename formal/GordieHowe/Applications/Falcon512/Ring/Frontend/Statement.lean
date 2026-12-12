@@ -14,10 +14,10 @@ The statement of the native Falcon rings' BCS transformation, generic in the pro
 interpretation (`GordieHowe.Falcon512.Ring.FalconRingBase`): a ring signature statement `(R, m, r)` of rings of at
 most `64` keys (`RStmt`), as the hand-built native ring's (`GordieHowe/Applications/Falcon512/Ring/Native/System/Composite.lean`):
 
-* **The program's statement** (`stmtOf`): the ring's keys' coefficients at `statement.ring`
-  (value `4`, key `j` at `512 j … 512 j + 511`) and the coefficients of `HashToPoint(r ‖ m)`
-  (`GordieHowe.Falcon512.Ring.Native.stmtChallenge`, the keyless primitive the verifier computes) at `statement.c`
-  (value `5`). The challenge is never read from the prover: the verifier computes it from the
+* **The program's statement** (`stmtOf`, at the ring's names `FalconRingNames`): the ring's keys'
+  coefficients at `statement.ring` (key `j` at `512 j … 512 j + 511`) and the coefficients of
+  `HashToPoint(r ‖ m)` (`GordieHowe.Falcon512.Ring.Native.stmtChallenge`, the keyless primitive the
+  verifier computes) at `statement.c`. The challenge is never read from the prover: the verifier computes it from the
   message and the salt.
 * **The statement check** (`ringOk`): the ring has `64` keys (the compiled ring size) and the
   hash-to-point succeeds; the BCS verifier rejects every other statement
@@ -60,7 +60,8 @@ theorem ringOk_iff {x : RStmt G} :
     ringOk x = true ↔ x.ring.1.length = 64 ∧ (challenge x.pub x.msg).isSome = true := by
   simp [ringOk]
 
-variable {program : RealizedProgram} [FalconRingPowers program] [FalconRingSelect program]
+variable {program : RealizedProgram} [RN : FalconRingNames program] [FalconRingPowers program]
+  [FalconRingSelect program]
   [FalconRingMember program] {I : RealizedProgram.Interp} [AReading (I 0)]
 
 /-- **Coefficient `c` of key `j`** of a statement's ring, as a natural below `q`. -/
@@ -71,8 +72,8 @@ def keyEntry (x : RStmt G) (s : ℕ) : ℕ :=
 /-- **The program's statement of a ring statement**: the keys' coefficients at `statement.ring`,
 the coefficients of `HashToPoint(r ‖ m)` at `statement.c`, every other coordinate `0`. -/
 def stmtOf (x : RStmt G) : program.Valuation I := fun v i =>
-  if v = FalconRingMember.ring program then RealizedProgram.castElt (a := 0) ((keyEntry x i : ℕ) : (I 0).K)
-  else if h : v = FalconRingMember.chal program ∧ i < falcon512.n then
+  if v = RN.statementRing then RealizedProgram.castElt (a := 0) ((keyEntry x i : ℕ) : (I 0).K)
+  else if h : v = RN.statementC ∧ i < falcon512.n then
     RealizedProgram.castElt (a := 0) ((stmtChallenge x ⟨i, h.2⟩ : ℕ) : (I 0).K)
   else 0
 
@@ -91,13 +92,13 @@ theorem chalEntry_stmtOf (x : RStmt G) (i : Fin falcon512.n) :
       ((FalconRingMember.fields (program := program)) _ (by simp)).symm]
 
 theorem stmtOf_ring (x : RStmt G) (i : ℕ) :
-    stmtOf (program := program) (I := I) x (FalconRingMember.ring program) i =
+    stmtOf (program := program) (I := I) x RN.statementRing i =
       RealizedProgram.castElt (a := 0) ((keyEntry x i : ℕ) : (I 0).K) := by
   unfold stmtOf
   rw [if_pos rfl]
 
 theorem stmtOf_chal (x : RStmt G) {i : ℕ} (hi : i < falcon512.n) :
-    stmtOf (program := program) (I := I) x (FalconRingMember.chal program) i =
+    stmtOf (program := program) (I := I) x RN.statementC i =
       RealizedProgram.castElt (a := 0) ((stmtChallenge x ⟨i, hi⟩ : ℕ) : (I 0).K) := by
   unfold stmtOf
   rw [if_neg (FalconRingMember.chal_ne_ring (program := program)), dif_pos ⟨rfl, hi⟩]

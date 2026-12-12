@@ -298,7 +298,7 @@ variable {J Ω : Type} [Fintype Ω] [Nonempty Ω] {relJ : Set (Stmt × J)}
 /-- **The honest prover with coins** for honest inputs `J` read with the coins `ω` as the honest
 inputs `inp y ω`: at the coins `(ω, c)`, the honest prover (`honest`) at `inp y ω` and the honest
 prover's coins `c`. -/
-noncomputable def coinHonest (inp : J → Ω → I) (y : J) (ρ : Ω × Hc.Coins) :
+def coinHonest (inp : J → Ω → I) (y : J) (ρ : Ω × Hc.Coins) :
     CausalProver C.P C.term Stmt :=
   honest Hc (inp y ρ.1) ρ.2
 

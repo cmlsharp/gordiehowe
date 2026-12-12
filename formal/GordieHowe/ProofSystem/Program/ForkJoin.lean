@@ -127,11 +127,11 @@ instance instDecEqP (j : C.shape.Idx) : ∀ i, DecidableEq ((C.P j).Challenge i)
     (inferInstance : ∀ i, DecidableEq ((C.app.committedSpec C.Com C.commitRounds).Challenge i))
     (fun d b => (C.circuit d).branchDecEq b) fun d => (C.circuit d).joinDecEq
 
-/-- The components' challenge sets are nonempty (by `Shape.Idx.casesOn`, as `instFintypeP`). -/
-instance instNonemptyP (j : C.shape.Idx) : ∀ i, Nonempty ((C.P j).Challenge i) :=
-  Shape.Idx.casesOn (motive := fun j => ∀ i, Nonempty ((C.P j).Challenge i)) j
-    (inferInstance : ∀ i, Nonempty ((C.app.committedSpec C.Com C.commitRounds).Challenge i))
-    (fun d b => (C.circuit d).branchNonempty b) fun d => (C.circuit d).joinNonempty
+/-- The components' default challenges (by `Shape.Idx.casesOn`, as `instFintypeP`). -/
+instance instInhabitedP (j : C.shape.Idx) : ∀ i, Inhabited ((C.P j).Challenge i) :=
+  Shape.Idx.casesOn (motive := fun j => ∀ i, Inhabited ((C.P j).Challenge i)) j
+    (inferInstance : ∀ i, Inhabited ((C.app.committedSpec C.Com C.commitRounds).Challenge i))
+    (fun d b => (C.circuit d).branchInhabited b) fun d => (C.circuit d).joinInhabited
 
 /-- The series–parallel term. -/
 abbrev term : SPTerm C.shape.Idx := C.shape.term

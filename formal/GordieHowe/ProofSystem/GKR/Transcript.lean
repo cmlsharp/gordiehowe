@@ -266,7 +266,7 @@ structure Interaction (PadIdx : Type) (d : ℕ) {L : ℕ} (layout : Layout PadId
   spec : ProtocolSpec n
   [fintype : ∀ i, Fintype (spec.Challenge i)]
   [decEq : ∀ i, DecidableEq (spec.Challenge i)]
-  [nonempty : ∀ i, Nonempty (spec.Challenge i)]
+  [inhabited : ∀ i, Inhabited (spec.Challenge i)]
   /-- The first terminal input point. -/
   g0 : spec.Transcript (Fin.last n) → Fin d → F
   /-- The second terminal input point. -/
@@ -274,7 +274,7 @@ structure Interaction (PadIdx : Type) (d : ℕ) {L : ℕ} (layout : Layout PadId
   /-- The flat masked transcript the deferred rows read. -/
   transcript : spec.Transcript (Fin.last n) → Transcript F PadIdx L layout
 
-attribute [instance] Interaction.fintype Interaction.decEq Interaction.nonempty
+attribute [instance] Interaction.fintype Interaction.decEq Interaction.inhabited
 
 /-- **Soundness of a GKR interaction** with per-round errors `ε`: `reduction` reduces circuit
 satisfaction `sat` on the input readout `input` (`claim_iff`) to the pad equations `PadOK` and the

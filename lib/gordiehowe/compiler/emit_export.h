@@ -2969,8 +2969,9 @@ inline FieldArith field_arith(const ir::FieldDecl &fd) {
 // (1, S, m) one node's cuts in m slices of S (the last one every cut left);
 // then (2, S, m) the family cuts in m slices of S. The leaves, in order: the
 // entry's head, then per part its one theorem (tag 0) or its m slices. An
-// entry whose leaves cost at most kModuleMs in all is one module; a larger
-// one is split into at most ceil(cost / kModuleMs) part modules of
+// entry whose leaves cost at most the module budget in all is one module (the
+// budget EmitOptions::module_ms, by default kModuleMs); a larger one is split
+// into at most ceil(cost / budget) part modules of
 // contiguous leaves, balanced by cost, and its entry module only composes
 // their theorems.
 //
@@ -3533,16 +3534,19 @@ struct EmitExport {
   size_t nodes = 0, wires = 0, aux = 0, entries = 0, cuts = 0;
 };
 
-// How emit_tables treats the tables (tests): MUTATE changes each table (an
+// How emit_tables treats the tables: MUTATE changes each table (an
 // emit_export_internal::EmitTable<F> of the domain named, F its field)
 // before the mirrors read it; without MIRROR the mirrors are skipped (a test
 // of the Lean check's rejection); with ERRORS the mirrors' findings are
-// collected (domain: why) instead of failing the export.
+// collected (domain: why) instead of failing the export (those three for
+// tests). MODULE_MS is the module budget in predicted kernel milliseconds
+// (plan_entry, plan_header): an entry or header whose leaves cost more is
+// split into part modules.
 struct EmitOptions {
   std::function<void(void *table, const std::string &domain)> mutate;
   bool mirror = true;
   std::vector<std::string> *errors = nullptr;
-  unsigned module_budget_ms = static_cast<unsigned>(emit_export_internal::kModuleMs);
+  double module_ms = emit_export_internal::kModuleMs;
 };
 
 // The GKR export of every domain of CS whose circuit was emitted here, each
@@ -3776,7 +3780,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       // budget has part modules E<k>/P<j>, each proving a range of its leaf
       // theorems, and its module E<k> composes them.
       const std::vector<EntryPlan> plans =
-          plan_entries(t, rel.node_census(), rel.family_census(), opt.module_budget_ms);
+          plan_entries(t, rel.node_census(), rel.family_census(), opt.module_ms);
       const std::string check_mod = "GordieHoweCheck." + lean_name(meta) + ".GKR." + d.name;
       std::string circuit = head;
       std::string planlog, modlog;
@@ -3877,7 +3881,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       std::vector<size_t> layer_gates;
       for (const auto &l : core.layers) layer_gates.push_back(l.size());
       const HeaderPlan hp = plan_header(layer_gates, core.asserts.size(), t.nodes.size(),
-                                        opt.module_budget_ms);
+                                        opt.module_ms);
       auto hmodule = [&](const std::string &what, const std::string &imports,
                          const std::string &cmd) {
         std::string o = head;

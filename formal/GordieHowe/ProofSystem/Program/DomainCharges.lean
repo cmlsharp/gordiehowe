@@ -182,11 +182,12 @@ theorem batchesError_eq (Pk : (I (ir.domainField d)).Packing) :
 
 variable (ir) in
 /-- **A covered batch's fractions at the linear terminal** with its zerocheck point in the form
-`pt`, on a field of `q` elements (`BatchedZerocheck.Linear.fracsLin` at its width and rounds, the
-terminal challenges nonzero). -/
+`pt`, on a field of `q` elements (`BatchedZerocheck.Linear.fracsLin` at its degree, width and
+rounds, the terminal challenges nonzero). -/
 def cbFracs (q : ℕ) {om : OperandMap} (cb : ir.CBatch I d om) (pt : BatchPoint) :
     PartCharges Frac :=
-  BatchedZerocheck.Linear.fracsLin q (q - 1) (ir.batch cb.idx).width (ir.batch cb.idx).rounds pt
+  BatchedZerocheck.Linear.fracsLin q (q - 1) (ir.batch cb.idx).degree (ir.batch cb.idx).width
+    (ir.batch cb.idx).rounds pt
 
 variable (ir) in
 /-- **A covered batch on bits' fractions at the linear terminal** with its zerocheck point in the
@@ -210,7 +211,7 @@ theorem cbShare_fracs {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = q)
   | products => rfl
   | linear _ =>
     simp only [BatchTerminal.share, BatchTerminal.shareFracs, chargesAt, cbFracs, List.map_cons,
-      List.map_nil, BatchedZerocheck.Linear.map_fracsLin _ _ _ _ _ hq (card_nonzeroCh_eq hq)]
+      List.map_nil, BatchedZerocheck.Linear.map_fracsLin _ _ _ _ _ _ hq (card_nonzeroCh_eq hq)]
 
 /-- **A covered batch on bits' own entries are its fractions' values.** -/
 theorem sbShare_fracs {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = q) (sb : ir.SCBatch I d) :
@@ -222,7 +223,7 @@ theorem sbShare_fracs {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = q)
   | linear _ =>
     simp only [BatchTerminal.share, BatchTerminal.shareFracs, chargesAt, sbFracs, cbFracs,
       List.map_cons, List.map_nil, PartCharges.map_append,
-      BatchedZerocheck.Linear.map_fracsLin _ _ _ _ _ hq (card_nonzeroCh_eq hq),
+      BatchedZerocheck.Linear.map_fracsLin _ _ _ _ _ _ hq (card_nonzeroCh_eq hq),
       FieldProof.MaskedReduction.map_coordSumcheckFracs _ hq]
 
 variable (ir d F) in

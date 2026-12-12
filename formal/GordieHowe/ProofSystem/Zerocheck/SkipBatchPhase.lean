@@ -107,6 +107,17 @@ instance phase_nonempty [Nonempty K] [∀ i : R.ChallengeIdx, Nonempty (R.Challe
           (@ProtocolSpec.append_challenge_nonempty _ _ _ _ one_nonempty
             (@ProtocolSpec.append_challenge_nonempty _ _ _ _ one_nonempty inferInstance)))))
 
+/-- The default challenges of the phase followed by `R`. -/
+instance phase_challengeInhabited [Zero K] [∀ i : R.ChallengeIdx, Inhabited (R.Challenge i)] :
+    ∀ i : (phase K e D n k R).ChallengeIdx, Inhabited ((phase K e D n k R).Challenge i) :=
+  @ProtocolSpec.append_challenge_inhabited _ _ _ _ inferInstance
+    (@ProtocolSpec.append_challenge_inhabited _ _ _ _ one_P_to_V_inhabited
+      (@ProtocolSpec.append_challenge_inhabited _ _ _ _ inferInstance
+        (@ProtocolSpec.append_challenge_inhabited _ _ _ _ (HashCircuit.Skip.alt_challengeInhabited _ _ n)
+          (@ProtocolSpec.append_challenge_inhabited _ _ _ _ one_P_to_V_inhabited
+            (@ProtocolSpec.append_challenge_inhabited _ _ _ _ inferInstance
+              inferInstance)))))
+
 /-- A complete transcript of the phase followed by `R`. -/
 abbrev Full :=
   (phase K e D n k R).Transcript (Fin.last (1 + (1 + (1 + (roundLength n + (1 + (1 + mR)))))))

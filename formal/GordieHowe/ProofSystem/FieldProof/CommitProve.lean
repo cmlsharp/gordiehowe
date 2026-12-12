@@ -109,7 +109,7 @@ structure FieldProof.CommitProve (F ι : Type) [Field F] [Fintype ι] {Lin Q : T
   commitRounds : ProtocolSpec nc
   [commitFintype : ∀ i, Fintype (commitRounds.Challenge i)]
   [commitDecEq : ∀ i, DecidableEq (commitRounds.Challenge i)]
-  [commitNonempty : ∀ i, Nonempty (commitRounds.Challenge i)]
+  [commitInhabited : ∀ i, Inhabited (commitRounds.Challenge i)]
   /-- The cells extracted from the commit phase. It is part of the extractor of every protocol
   built on the system (`MultiCircuitIOP.extractor`), so an instance must give a computable
   definition that runs in polynomial time, with a "Running time" docstring. -/
@@ -120,7 +120,7 @@ structure FieldProof.CommitProve (F ι : Type) [Field F] [Fintype ι] {Lin Q : T
   spec : ProtocolSpec n
   [fintype : ∀ i, Fintype (spec.Challenge i)]
   [decEq : ∀ i, DecidableEq (spec.Challenge i)]
-  [nonempty : ∀ i, Nonempty (spec.Challenge i)]
+  [inhabited : ∀ i, Inhabited (spec.Challenge i)]
   /-- The proof phase draws a challenge (the column query, for Ligero). -/
   [nonemptyIdx : Nonempty spec.ChallengeIdx]
   /-- The verifier's decision on the input and the proof-phase transcript. -/
@@ -135,8 +135,8 @@ structure FieldProof.CommitProve (F ι : Type) [Field F] [Fintype ι] {Lin Q : T
     (∀ i : spec.ChallengeIdx, tr i.1 = ch i) → CommitProve.SameLeavesAt leaf (queries ch) O O' →
     V ⟨c, O, r⟩ tr = V ⟨c, O', r⟩ tr
 
-attribute [instance] FieldProof.CommitProve.commitFintype FieldProof.CommitProve.commitDecEq FieldProof.CommitProve.commitNonempty
-  FieldProof.CommitProve.fintype FieldProof.CommitProve.decEq FieldProof.CommitProve.nonempty FieldProof.CommitProve.nonemptyIdx
+attribute [instance] FieldProof.CommitProve.commitFintype FieldProof.CommitProve.commitDecEq FieldProof.CommitProve.commitInhabited
+  FieldProof.CommitProve.fintype FieldProof.CommitProve.decEq FieldProof.CommitProve.inhabited FieldProof.CommitProve.nonemptyIdx
 
 namespace FieldProof.CommitProve
 

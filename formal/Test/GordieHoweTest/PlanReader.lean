@@ -7,15 +7,21 @@ import GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.Plan
 import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.Plan
 import GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.Plan
 import GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.Plan
+import GordieHoweCerts.Generated.Falcon512.Native.V2Params.Plan
+import GordieHoweCerts.Generated.Falcon512.Native.V2QParams.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.EmulatedSource.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.NativeSource.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.NativeSource.Plan
+import GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.Plan
+import GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Plan
+import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.Plan
+import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.Plan
 import GordieHoweNative.Language.ExportChecks
 
 /-!
@@ -36,14 +42,20 @@ open GordieHowe.RealizedProgram.Export
 #guard GordieHowe.Generated.MLDSA44.Native.V2QParams.Plan.plan.formatValidB
 #guard GordieHowe.Generated.Falcon512.Emulated.V2Params.Plan.plan.formatValidB
 #guard GordieHowe.Generated.Falcon512.Emulated.V2QParams.Plan.plan.formatValidB
+#guard GordieHowe.Generated.Falcon512.Native.V2Params.Plan.plan.formatValidB
+#guard GordieHowe.Generated.Falcon512.Native.V2QParams.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.EmulatedSource.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.NativeSource.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.NativeSource.Plan.plan.formatValidB
+#guard GordieHowe.Generated.Falcon512.Ring.Native.V2Params.Plan.plan.formatValidB
+#guard GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Plan.plan.formatValidB
+#guard GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.Plan.plan.formatValidB
+#guard GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.Plan.plan.formatValidB
 
 end GordieHoweTest.PlanReader

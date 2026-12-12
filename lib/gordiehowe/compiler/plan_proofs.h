@@ -806,11 +806,11 @@ inline const FigureInputs *figure_inputs(const std::string &config) {
       // native ring at V2Q keeps its 200 rest reads with the stage grant,
       // which pass up to 2^-4070 (the sibling's 2^-4260 fails). Each row
       // passes the Lean program check. A configuration reads the ML-DSA-44
-      // rings' figures; no configuration reads the Falcon-512 rings' yet.
-      {"falcon-ring-carrier-v2", 4160, 140, {{"A", 1024, 600, 512}}, 65, 64, false},
-      {"falcon-ring-carrier-v2q", 3700, 260, {{"A", 1024, 600, 512}}, 65, 64, false},
-      {"falcon-ring-native-v2", 3600, 140, {{"A", 1024, 1250, 512}}, 65, 64, false},
-      {"falcon-ring-native-v2q", 4070, 260, {{"A", 1024, 1250, 200, true}}, 65, 64, false},
+      // rings' and the Falcon-512 rings' figures.
+      {"falcon-ring-carrier-v2", 4160, 140, {{"A", 1024, 600, 512}}},
+      {"falcon-ring-carrier-v2q", 3700, 260, {{"A", 1024, 600, 512}}},
+      {"falcon-ring-native-v2", 3600, 140, {{"A", 1024, 1250, 512}}},
+      {"falcon-ring-native-v2q", 4070, 260, {{"A", 1024, 1250, 200, true}}},
       {"mldsa-ring-carrier-v2", 2780, 140,
        {{"A", 1024, 2400, 1024}, {"H", 1024, 1250, 1250}}},
       {"mldsa-ring-carrier-v2q", 940, 260,

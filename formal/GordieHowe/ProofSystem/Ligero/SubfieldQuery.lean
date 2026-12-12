@@ -48,7 +48,7 @@ structure IOP.LigeroQuery (Ctx : Type) (t N : ℕ) where
   /-- The proof phase. -/
   spec : ProtocolSpec n
   [fintype : ∀ i, Fintype (spec.Challenge i)]
-  [nonempty : ∀ i, Nonempty (spec.Challenge i)]
+  [inhabited : ∀ i, Inhabited (spec.Challenge i)]
   /-- The round errors. -/
   ε : spec.ChallengeIdx → ℝ≥0
   /-- Round-by-round soundness of the exact constraints: the interface to CHVY25
@@ -60,7 +60,7 @@ structure IOP.LigeroQuery (Ctx : Type) (t N : ℕ) where
   /-- Its challenge is a sample of distinct columns. -/
   query : spec.Challenge q ≃ (Fin t ↪ Fin N)
 
-attribute [instance] LigeroQuery.fintype LigeroQuery.nonempty
+attribute [instance] LigeroQuery.fintype LigeroQuery.inhabited
 
 variable {t N : ℕ}
 
