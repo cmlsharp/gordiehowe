@@ -96,18 +96,23 @@ class MlxExec {
     return alloc<uint64_t>(n, mx::uint64, fill);
   }
 
-  // The caller's words. By default a copy into the device's own memory:
-  // MLX can map page-aligned host memory without one, but on an M2 Pro the
-  // mapping costs about what the copy does, and the kernels then read the
-  // mapped pages more slowly than MLX's own buffers (docs/gpu-prover.md).
-  // GH_GPU_WRAP=1 maps instead, for the measurement.
+  // The caller's words. A table of 16 MiB or more is mapped where it lies
+  // (MLX maps page-aligned host memory without a copy, and copies anything
+  // else): in a prover the alternative is a fresh device buffer of the same
+  // size, whose first touch and copy cost more than the mapping (113 to
+  // 141 ms against 70 to 76 ms for the two-wallet aggregate's 512 MiB
+  // table). A smaller table is copied, as MLX's cached buffers are then
+  // warm. GH_GPU_WRAP=0 always copies and GH_GPU_WRAP=1 always maps, for
+  // the measurement.
   Arr wrap32(const uint32_t* p, size_t n) {
-    static const bool map = [] {
+    static const int mode = [] {
       const char* e = std::getenv("GH_GPU_WRAP");
-      return e != nullptr && e[0] == '1';
+      return e == nullptr ? -1 : (e[0] == '1' ? 1 : 0);
     }();
     if (n == 0 || n > static_cast<size_t>(INT32_MAX))
       throw DeviceError("gpu: an array is empty or exceeds 2^31 values");
+    const bool map = mode < 0 ? n * sizeof(uint32_t) >= (size_t{16} << 20)
+                              : mode == 1;
     if (!map)
       return alloc32(n, [&](uint32_t* d) {
         std::memcpy(d, p, n * sizeof(uint32_t));
@@ -346,11 +351,26 @@ Crossover crossover(bool threaded) {
   static const size_t env_bytes = env("GH_GPU_MIN_BYTES");
   static const size_t env_leaves = env("GH_GPU_MIN_LEAVES");
   static const size_t env_residues = env("GH_GPU_MIN_RESIDUES");
-  Crossover c = threaded
-      ? Crossover{size_t{16} << 20, size_t{1} << 16, size_t{1} << 21,
-                  size_t{1} << 20}
-      : Crossover{size_t{4} << 20, size_t{1} << 14, size_t{1} << 17,
+  // Measured on an M2 Pro (docs/gpu-prover.md). On one thread the device
+  // hashes past about 2 MB faster than the CPU, and extends Goldilocks rows
+  // faster at every size in a warm loop; inside a prover a batch of 2^18
+  // residues took between 2 and 7.5 ms from process to process against the
+  // CPU's 4 ms, so the extension's crossover is a size above that. On the fork-join pool the eight
+  // performance cores hash as fast as the device does, and a dispatch from
+  // a pool thread was slower at every size measured, so hashing stays on
+  // the CPU there; only large row extensions still pay. The CUDA values are
+  // the single-thread ones scaled, and are not measured.
+  const size_t never = SIZE_MAX / 2;
+  Crossover c;
+  if (!threaded) {
+    c = Crossover{size_t{4} << 20, size_t{1} << 14, size_t{1} << 19,
                   size_t{1} << 16};
+  } else if (kDialect == Dialect::kCuda) {
+    c = Crossover{size_t{16} << 20, size_t{1} << 16, size_t{1} << 21,
+                  size_t{1} << 20};
+  } else {
+    c = Crossover{never, never, size_t{1} << 21, size_t{1} << 20};
+  }
   if (env_bytes) c.commit_bytes = env_bytes;
   if (env_leaves) c.tree_leaves = env_leaves;
   if (env_residues) c.extend_residues = env_residues;

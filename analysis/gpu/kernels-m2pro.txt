@@ -1,0 +1,53 @@
+# gpu_kernel_bench --reps 5, 2026-12-12T05:31Z, commit ce27e4ec
+# Apple M2 Pro, macOS 15.7.7, one CPU thread against the device
+GPU_KERNEL_DEVICE Apple M2 Pro, MLX 0.32.5 (Metal)
+GPU_KERNEL hash=sha256 layout=row nrow=32 ncol=3072 elt_bytes=16 bytes=1572864 cpu_ms=2.444 gpu_ms=1.393 gpu_host_ms=0.412 gpu_device_ms=0.979 speedup=1.75
+GPU_KERNEL hash=sha256 layout=row nrow=56 ncol=9142 elt_bytes=16 bytes=8191232 cpu_ms=7.816 gpu_ms=2.123 gpu_host_ms=0.509 gpu_device_ms=1.614 speedup=3.68
+GPU_KERNEL hash=sha256 layout=row nrow=64 ncol=4096 elt_bytes=16 bytes=4194304 cpu_ms=3.383 gpu_ms=1.586 gpu_host_ms=0.343 gpu_device_ms=1.244 speedup=2.13
+GPU_KERNEL hash=sha256 layout=row nrow=64 ncol=16384 elt_bytes=16 bytes=16777216 cpu_ms=16.691 gpu_ms=2.442 gpu_host_ms=0.671 gpu_device_ms=1.765 speedup=6.84
+GPU_KERNEL hash=sha256 layout=row nrow=256 ncol=16384 elt_bytes=16 bytes=67108864 cpu_ms=58.697 gpu_ms=6.284 gpu_host_ms=1.593 gpu_device_ms=4.690 speedup=9.34
+GPU_KERNEL hash=sha256 layout=row nrow=256 ncol=65536 elt_bytes=16 bytes=268435456 cpu_ms=237.328 gpu_ms=22.818 gpu_host_ms=5.978 gpu_device_ms=15.971 speedup=10.40
+GPU_KERNEL hash=sha256 layout=row nrow=256 ncol=65536 elt_bytes=32 bytes=536870912 cpu_ms=396.529 gpu_ms=41.495 gpu_host_ms=11.452 gpu_device_ms=30.134 speedup=9.56
+GPU_KERNEL hash=sha256 layout=col nrow=16 ncol=1024 elt_bytes=32 bytes=524288 cpu_ms=0.514 gpu_ms=0.944 gpu_host_ms=0.259 gpu_device_ms=0.687 speedup=0.54
+GPU_KERNEL hash=sha256 layout=col nrow=16 ncol=4096 elt_bytes=32 bytes=2097152 cpu_ms=2.055 gpu_ms=1.039 gpu_host_ms=0.301 gpu_device_ms=0.737 speedup=1.98
+GPU_KERNEL hash=sha256 layout=col nrow=16 ncol=16384 elt_bytes=32 bytes=8388608 cpu_ms=8.240 gpu_ms=1.555 gpu_host_ms=0.482 gpu_device_ms=1.069 speedup=5.30
+GPU_KERNEL hash=sha256 layout=col nrow=16 ncol=65536 elt_bytes=32 bytes=33554432 cpu_ms=34.276 gpu_ms=3.733 gpu_host_ms=1.154 gpu_device_ms=2.575 speedup=9.18
+GPU_KERNEL hash=sha256 layout=col nrow=16 ncol=262144 elt_bytes=32 bytes=134217728 cpu_ms=137.267 gpu_ms=18.967 gpu_host_ms=4.253 gpu_device_ms=14.809 speedup=7.24
+GPU_KERNEL hash=sha256 layout=col nrow=16 ncol=1048576 elt_bytes=32 bytes=536870912 cpu_ms=532.556 gpu_ms=48.319 gpu_host_ms=15.681 gpu_device_ms=32.638 speedup=11.02
+GPU_KERNEL hash=sha384 layout=row nrow=32 ncol=3072 elt_bytes=16 bytes=1572864 cpu_ms=2.374 gpu_ms=1.680 gpu_host_ms=0.337 gpu_device_ms=1.342 speedup=1.41
+GPU_KERNEL hash=sha384 layout=row nrow=56 ncol=9142 elt_bytes=16 bytes=8191232 cpu_ms=9.948 gpu_ms=3.467 gpu_host_ms=0.521 gpu_device_ms=2.929 speedup=2.87
+GPU_KERNEL hash=sha384 layout=row nrow=64 ncol=4096 elt_bytes=16 bytes=4194304 cpu_ms=4.886 gpu_ms=2.335 gpu_host_ms=0.383 gpu_device_ms=1.952 speedup=2.09
+GPU_KERNEL hash=sha384 layout=row nrow=64 ncol=16384 elt_bytes=16 bytes=16777216 cpu_ms=22.243 gpu_ms=8.720 gpu_host_ms=0.762 gpu_device_ms=7.958 speedup=2.55
+GPU_KERNEL hash=sha384 layout=row nrow=256 ncol=16384 elt_bytes=16 bytes=67108864 cpu_ms=79.727 gpu_ms=18.612 gpu_host_ms=1.706 gpu_device_ms=16.895 speedup=4.28
+GPU_KERNEL hash=sha384 layout=row nrow=256 ncol=65536 elt_bytes=16 bytes=268435456 cpu_ms=319.652 gpu_ms=65.519 gpu_host_ms=6.144 gpu_device_ms=59.441 speedup=4.88
+GPU_KERNEL hash=sha384 layout=row nrow=256 ncol=65536 elt_bytes=32 bytes=536870912 cpu_ms=544.450 gpu_ms=107.430 gpu_host_ms=11.609 gpu_device_ms=95.820 speedup=5.07
+GPU_KERNEL hash=sha384 layout=col nrow=16 ncol=1024 elt_bytes=32 bytes=524288 cpu_ms=0.750 gpu_ms=1.418 gpu_host_ms=0.297 gpu_device_ms=1.121 speedup=0.53
+GPU_KERNEL hash=sha384 layout=col nrow=16 ncol=4096 elt_bytes=32 bytes=2097152 cpu_ms=2.999 gpu_ms=1.709 gpu_host_ms=0.339 gpu_device_ms=1.370 speedup=1.76
+GPU_KERNEL hash=sha384 layout=col nrow=16 ncol=16384 elt_bytes=32 bytes=8388608 cpu_ms=11.967 gpu_ms=3.557 gpu_host_ms=0.503 gpu_device_ms=3.057 speedup=3.36
+GPU_KERNEL hash=sha384 layout=col nrow=16 ncol=65536 elt_bytes=32 bytes=33554432 cpu_ms=47.866 gpu_ms=10.252 gpu_host_ms=1.284 gpu_device_ms=8.947 speedup=4.67
+GPU_KERNEL hash=sha384 layout=col nrow=16 ncol=262144 elt_bytes=32 bytes=134217728 cpu_ms=200.155 gpu_ms=47.104 gpu_host_ms=4.541 gpu_device_ms=42.538 speedup=4.25
+GPU_KERNEL hash=sha384 layout=col nrow=16 ncol=1048576 elt_bytes=32 bytes=536870912 cpu_ms=801.941 gpu_ms=143.675 gpu_host_ms=16.242 gpu_device_ms=127.433 speedup=5.58
+GPU_MUL field=Goldilocks n=1048576 cpu_mul_per_s=8.428e+08 gpu_mul_per_s=8.948e+09 ratio=10.62
+GPU_MUL field=GF(2^128) n=1048576 cpu_mul_per_s=1.006e+09 gpu_mul_per_s=6.040e+08 ratio=0.60
+GPU_MUL field=GF(2^256) n=1048576 cpu_mul_per_s=2.478e+08 gpu_mul_per_s=1.842e+08 ratio=0.74
+GPU_EXTEND field=Goldilocks^2 rows=32 n=1024 m=4095 cpu_ms=4.334 gpu_ms=0.889 speedup=4.87
+GPU_EXTEND field=Goldilocks^2 rows=64 n=4096 m=16383 cpu_ms=38.866 gpu_ms=3.329 speedup=11.67
+GPU_EXTEND field=Goldilocks^2 rows=128 n=16384 m=65535 cpu_ms=364.239 gpu_ms=21.144 speedup=17.23
+GPU_EXTEND field=Goldilocks^2 rows=256 n=65536 m=262143 cpu_ms=3681.316 gpu_ms=208.830 speedup=17.63
+GPU_EXTEND field=Goldilocks^4 rows=64 n=4096 m=16383 cpu_ms=75.078 gpu_ms=6.061 speedup=12.39
+GPU_EXTEND field=Goldilocks^4 rows=128 n=16384 m=65535 cpu_ms=684.903 gpu_ms=35.151 speedup=19.48
+GPU_EXTEND field=GF(2^128) rows=56 n=2048 m=14336 cpu_ms=4.390 gpu_ms=9.070 speedup=0.48
+GPU_EXTEND field=GF(2^128) rows=256 n=8192 m=32768 cpu_ms=51.871 gpu_ms=92.259 speedup=0.56
+GPU_EXTEND field=GF(2^256) rows=16 n=16384 m=65536 cpu_ms=23.322 gpu_ms=36.855 speedup=0.63
+GPU_SUMCHECK log_n=12 cpu_ms=0.057 gpu_ms=2.325 hybrid_ms=0.057 handover=12 speedup=1.00
+GPU_SUMCHECK_ROUND log_n=12 cpu_round_ms=0.0290 gpu_fold_and_next_round_ms=0.2162
+GPU_SUMCHECK log_n=14 cpu_ms=0.214 gpu_ms=2.731 hybrid_ms=0.214 handover=14 speedup=1.00
+GPU_SUMCHECK_ROUND log_n=14 cpu_round_ms=0.1117 gpu_fold_and_next_round_ms=0.2205
+GPU_SUMCHECK log_n=16 cpu_ms=0.858 gpu_ms=3.804 hybrid_ms=0.858 handover=16 speedup=1.00
+GPU_SUMCHECK_ROUND log_n=16 cpu_round_ms=0.4271 gpu_fold_and_next_round_ms=0.2978
+GPU_SUMCHECK log_n=18 cpu_ms=3.452 gpu_ms=4.692 hybrid_ms=2.324 handover=14 speedup=1.49
+GPU_SUMCHECK_ROUND log_n=18 cpu_round_ms=1.7406 gpu_fold_and_next_round_ms=0.3447
+GPU_SUMCHECK log_n=20 cpu_ms=13.847 gpu_ms=6.412 hybrid_ms=3.808 handover=14 speedup=3.64
+GPU_SUMCHECK_ROUND log_n=20 cpu_round_ms=6.9138 gpu_fold_and_next_round_ms=0.6290
+GPU_SUMCHECK log_n=22 cpu_ms=55.310 gpu_ms=22.996 hybrid_ms=9.237 handover=14 speedup=5.99
+GPU_SUMCHECK_ROUND log_n=22 cpu_round_ms=27.7117 gpu_fold_and_next_round_ms=2.7590

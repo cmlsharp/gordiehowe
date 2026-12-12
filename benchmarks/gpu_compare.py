@@ -5,8 +5,8 @@
 """CPU against device-backend proving times of the bench executables.
 
 Usage: python3 benchmarks/gpu_compare.py --build build-mlx --out DIR
-         [--cases NAME,...] [--reps N] [--threads single,multi]
-         [--gpu off,on] [--list]
+         [--cases NAME,...|none] [--reps N] [--threads single,multi]
+         [--gpu off,on] [--aggregate NAME=FLAGS]... [--list]
 
 Runs each case (a bench executable of BUILD/bench with its flags) once per
 variant, a variant being GH_THREADS (single, multi) and GH_GPU (off, on;
@@ -71,12 +71,17 @@ CASES = {
         "pq_mdoc_bench",
         "bench --profile v2q --attrs 1 --arm goldilocks --warmups 0",
         "pqmdoc"),
-    "sha256-32KiB-v2": ("sha256_compare_bench",
-                        "bench --profile v2 --mode batched --bytes 32768", "proof"),
-    "sha256-256KiB-v2": ("sha256_compare_bench",
-                         "bench --profile v2 --mode batched --bytes 262144", "proof"),
-    "sha256-32KiB-v2q": ("sha256_compare_bench",
-                         "bench --profile v2q --mode batched --bytes 32768", "proof"),
+    # The batched SHA-256 of a private message, at the V1 parameter sets
+    # (the bench has no V2 layout for it).
+    "sha256-32KiB-narrow": (
+        "sha256_compare_bench",
+        "bench --profile narrow --mode batched --bytes 32768", "proof"),
+    "sha256-256KiB-narrow": (
+        "sha256_compare_bench",
+        "bench --profile narrow --mode batched --bytes 262144", "proof"),
+    "sha256-32KiB-wide": (
+        "sha256_compare_bench",
+        "bench --profile wide --mode batched --bytes 32768", "proof"),
 }
 
 RESULT = re.compile(r"^PQ_RESULT (\S+) (\S+) (\S+) (\d+) (\d)$", re.M)
@@ -201,8 +206,15 @@ def main():
             exe, flags, _ = extra.get(name) or CASES[name]
             print(f"{name}: {exe} {flags}")
         return 0
-    names = [n for n in args.cases.split(",") if n] or list(CASES)
+    # --cases none: the --aggregate cases alone.
+    if args.cases == "none":
+        names = []
+    else:
+        names = [n for n in args.cases.split(",") if n] or list(CASES)
     names += [n for n in extra if n not in names]
+    unknown = [n for n in names if n not in CASES and n not in extra]
+    if unknown:
+        raise SystemExit(f"unknown cases: {unknown} (see --list)")
     out = Path(args.out)
     logs = out / "logs"
     logs.mkdir(parents=True, exist_ok=True)
