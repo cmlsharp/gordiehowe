@@ -15,6 +15,7 @@ gordiehowe_add_bench(sigpop_bench ../uov/uov_schemes.cc
                      ../mqom/mqom_schemes.cc
                      ../faest/faest_schemes.cc
                      ../sdith/sdith_schemes.cc
+                     ../sqisign/sqisign_schemes.cc
                      SETS gf128_sha256 gf256 rom_emu qrom_emu)
 target_link_libraries(sigpop_bench OpenSSL::Crypto)
 set(GH_SIGPOP_FIXTURES ${CMAKE_SOURCE_DIR}/../analysis/signature-pop/fixtures)

@@ -203,6 +203,35 @@ build_sdith() {
   done
 }
 
+# SQIsign (round-3 package, p324_3). The reference builds with CMake
+# (3.13 or later), out of tree under $work/sqisign/ref with link-time
+# optimization, so the harness is compiled to an object first and linked
+# with -flto against the package's static libraries. Three fixtures: the
+# messages 00 01 .., 07 08 .. and 5b 5c .., each under a fresh key.
+build_sqisign() {
+  local src="$refs/src/sqisign/SQIsign/Reference_Implementation"
+  local dir="$work/sqisign" lib v=p324_3 m libs=""
+  mkdir -p "$dir"
+  cmake -S "$src" -B "$dir/ref" -DSQISIGN_BUILD_TYPE=ref \
+    -DCMAKE_BUILD_TYPE=Release >"$dir/cmake.log" 2>&1
+  cmake --build "$dir/ref" --target "sqisign_${v}_nistapi" -j4 \
+    >"$dir/build.log" 2>&1
+  lib="$dir/ref/src"
+  for m in signature verification id2iso quaternion hd ec gf mp precomp; do
+    libs="$libs $lib/$m/ref/$v/libsqisign_${m}_$v.a"
+  done
+  "$cc" -O2 -std=c11 -w -DSQISIGN_VARIANT="$v" -DSQISIGN_BUILD_TYPE_REF \
+    -DENABLE_SIGN -I"$src/src/nistapi/$v" -I"$src/include" \
+    -c "$here/gen_fixture.c" -o "$dir/gen_fixture_$v.o"
+  # shellcheck disable=SC2086
+  "$cc" -O2 -flto "$dir/gen_fixture_$v.o" "$lib/libsqisign_${v}_nistapi.a" \
+    "$lib/libsqisign_$v.a" $libs \
+    "$lib/common/generic/libsqisign_common_sys.a" -lm -o "$dir/gen_$v"
+  "$dir/gen_$v" "$out/sqisign_$v.bin" "$msg_bytes"
+  "$dir/gen_$v" "$out/sqisign_${v}_b.bin" "$msg_bytes" 7
+  "$dir/gen_$v" "$out/sqisign_${v}_c.bin" "$msg_bytes" 91
+}
+
 for s in $schemes; do
   case "$s" in
     uov) build_uov ;;
@@ -213,6 +242,7 @@ for s in $schemes; do
     mqom) build_mqom ;;
     faest) build_faest ;;
     sdith) build_sdith ;;
+    sqisign) build_sqisign ;;
     *) echo "make_fixtures.sh: no recipe for $s" >&2; exit 2 ;;
   esac
 done
