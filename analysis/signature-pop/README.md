@@ -6,7 +6,7 @@ This directory holds the tooling and measurements for [the plan](../../docs/sign
 
 ```sh
 analysis/signature-pop/fetch.sh /path/to/refs            # download, check SHA-256, extract
-analysis/signature-pop/make_fixtures.sh /path/to/refs /path/to/fixtures uov mayo
+analysis/signature-pop/make_fixtures.sh /path/to/refs /path/to/fixtures uov mayo snova
 ```
 
 `gen_fixture.c` links against an unmodified reference implementation through the NIST API. It writes a fixture only after the reference verifier has opened the signed message and rejected a changed signature and a changed message. The fixtures under `fixtures/` are the ones CTest uses. Keys come from each package's own `randombytes`, so regenerated fixtures differ.
@@ -74,3 +74,34 @@ The same machine, build and protocol as UOV, 12 December 2026. Key (ms) is the p
 | `mayo-5` | `v2q` | hidden | 173,990 (173,414–174,902) | 1,153.9 | 430.4 | 505.8 |
 
 Compiling a MAYO program takes 2–18 s once per parameter set and relation. On an Apple M2 Pro the `v2` proofs take 56 ms (`mayo-2`) and 98 ms (`mayo-1`) to produce and 20 ms and 37 ms to verify.
+
+## SNOVA
+
+The same machine, build and protocol, 12 December 2026. Key (ms) is the packing of the public matrices, once per key. SNOVA's reference `randombytes` is the NIST DRBG, which the fixture harness does not seed, so its fixtures are the same on every run.
+
+| Set | Parameters | Relation | Proof (B), median (range) | Prove (ms) | Verify (ms) | Key (ms) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `snova-I-B` | `v2` | public | 31,264 (30,752–31,584) | 22.8 | 9.1 | 133 |
+| `snova-I-B` | `v2` | hidden | 32,130 (31,778–32,482) | 24.0 | 9.5 | 134 |
+| `snova-I-B` | `v2q` | public | 77,166 (76,302–77,982) | 36.0 | 11.9 | 188 |
+| `snova-I-B` | `v2q` | hidden | 78,028 (77,068–78,364) | 36.8 | 12.4 | 180 |
+| `snova-I-K` | `v2` | public | 34,898 (34,226–35,218) | 37.2 | 15.8 | 256 |
+| `snova-I-K` | `v2` | hidden | 36,018 (35,602–36,338) | 38.4 | 16.1 | 256 |
+| `snova-I-K` | `v2q` | public | 85,264 (84,640–86,512) | 55.1 | 20.3 | 354 |
+| `snova-I-K` | `v2q` | hidden | 85,744 (85,024–86,992) | 56.1 | 20.8 | 357 |
+| `snova-I-S` | `v2` | public | 27,984 (27,472–28,464) | 13.8 | 5.0 | 57 |
+| `snova-I-S` | `v2` | hidden | 28,944 (28,656–29,328) | 14.8 | 5.4 | 57 |
+| `snova-I-S` | `v2q` | public | 69,388 (68,572–70,204) | 23.4 | 6.8 | 74 |
+| `snova-I-S` | `v2q` | hidden | 71,148 (70,236–72,012) | 25.7 | 7.4 | 82 |
+| `snova-I-B-aes` | `v2` | public | 31,232 (30,464–31,712) | 22.9 | 9.1 | 120 |
+| `snova-I-B-aes` | `v2` | hidden | 32,226 (31,810–32,610) | 24.1 | 9.5 | 133 |
+| `snova-III-B` | `v2` | public | 39,252 (38,772–39,508) | 48.8 | 21.3 | 462 |
+| `snova-III-B` | `v2` | hidden | 39,218 (38,770–39,570) | 50.6 | 21.8 | 463 |
+| `snova-III-B` | `v2q` | public | 85,408 (84,496–86,272) | 55.6 | 20.6 | 470 |
+| `snova-III-B` | `v2q` | hidden | 85,552 (84,784–86,320) | 56.8 | 21.1 | 470 |
+| `snova-V-B` | `v2` | public | 46,116 (45,732–46,532) | 95.2 | 44.5 | 1,310 |
+| `snova-V-B` | `v2` | hidden | 46,660 (46,020–47,044) | 96.5 | 45.5 | 1,305 |
+| `snova-V-B` | `v2q` | public | 106,164 (105,108–107,028) | 118.1 | 48.8 | 2,323 |
+| `snova-V-B` | `v2q` | hidden | 106,644 (105,684–107,412) | 121.2 | 49.4 | 2,317 |
+
+On an Apple M2 Pro the `snova-I-B` `v2` proofs take 13 ms to produce and 3.7 ms to verify.

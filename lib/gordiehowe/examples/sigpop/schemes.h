@@ -36,10 +36,12 @@ struct Scheme {
 // Each family's sets.
 std::vector<Scheme> uov_schemes();
 std::vector<Scheme> mayo_schemes();
+std::vector<Scheme> snova_schemes();
 
 inline std::vector<Scheme> all_schemes() {
   std::vector<Scheme> out;
-  for (const auto &family : {uov_schemes(), mayo_schemes()})
+  for (const auto &family :
+       {uov_schemes(), mayo_schemes(), snova_schemes()})
     out.insert(out.end(), family.begin(), family.end());
   return out;
 }

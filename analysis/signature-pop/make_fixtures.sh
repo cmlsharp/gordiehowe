@@ -73,10 +73,26 @@ build_mayo() {
   done
 }
 
+# SNOVA's randombytes is the NIST DRBG, which the harness does not seed, so
+# its key pair and salt are the same on every run.
+build_snova() {
+  local src="$refs/src/snova/SNOVA_Round3/Reference_Implementation" v
+  mkdir -p "$work/snova"
+  for v in I_K I_B I_S I_B_AES III_B V_B; do
+    "$cc" -O2 -std=c11 -w -DSNOVA_REF=1 -I"$src/SNOVA_$v" \
+      -DGH_SMLEN_T='unsigned long long' -include "$src/SNOVA_$v/rng.h" \
+      "$here/gen_fixture.c" "$src/SNOVA_$v/snova_ref.c" \
+      "$src/SNOVA_$v/symmetric_ref.c" "$src/SNOVA_$v/sign.c" \
+      "$src/SNOVA_$v/rng.c" "$src/SNOVA_$v/aes.c" -o "$work/snova/gen_$v"
+    "$work/snova/gen_$v" "$out/snova_$v.bin" "$msg_bytes"
+  done
+}
+
 for s in $schemes; do
   case "$s" in
     uov) build_uov ;;
     mayo) build_mayo ;;
+    snova) build_snova ;;
     *) echo "make_fixtures.sh: no recipe for $s" >&2; exit 2 ;;
   esac
 done
