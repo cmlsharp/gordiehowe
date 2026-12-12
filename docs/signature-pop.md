@@ -22,10 +22,10 @@ Each row is one level-1 parameter set at the `v2` parameters (SHA-256, `GF(2^128
 | SNOVA | `snova-I-K` | hidden | 36,018 | 38.4 | 16.1 | icom |
 | SNOVA | `snova-I-S` | public | 27,984 | 13.8 | 5.0 | icom |
 | SNOVA | `snova-I-S` | hidden | 28,944 | 14.8 | 5.4 | icom |
-| QR-UOV | `qruov-1-l3-aes` | public | 75,110 | 41.9 | 15.2 | icom |
-| QR-UOV | `qruov-1-l3-aes` | hidden | 77,126 | 43.6 | 15.7 | icom |
-| QR-UOV | `qruov-1-l10-aes` | public | 103,206 | 197.1 | 84.6 | icom |
-| QR-UOV | `qruov-1-l10-aes` | hidden | 104,902 | 198.6 | 85.0 | icom |
+| QR-UOV | `qruov-1-l3-aes` | public | 75,046 | 40.9 | 14.8 | icom |
+| QR-UOV | `qruov-1-l3-aes` | hidden | 76,998 | 42.4 | 15.1 | icom |
+| QR-UOV | `qruov-1-l10-aes` | public | 103,174 | 195.5 | 84.3 | icom |
+| QR-UOV | `qruov-1-l10-aes` | hidden | 104,934 | 197.0 | 84.4 | icom |
 | FAEST, MQOM, SDitH, SQIsign | | | | | | planned, in this order |
 
 ## Relations

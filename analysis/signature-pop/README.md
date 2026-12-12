@@ -155,3 +155,22 @@ Knowledge of the plaintext of a ciphertext (`lib/gordiehowe/examples/hqc/hqc.h`)
 | `hqc-5` | `v2q` | hidden | 207,874 (206,722–208,690) | 262.4 | 94.5 |
 
 The binary domain's per-round target is `2^-111` (HQC-1), `2^-110` (HQC-3) and `2^-109.5` (HQC-5) at `v2` and 128 bits higher at `v2q`; `docs/signature-pop.md` explains why. On an Apple M2 Pro the `hqc-1` `v2` proof takes 26 ms to produce and 9 ms to verify. Before the sampler's pairwise equality flags were replaced by one product per position it took 52 ms and 14 ms, with a 101 KB proof.
+
+## One run of everything
+
+One invocation of `sigpop_bench` over every finished set at `v2`, on the same machine while idle (load average 2 to 4 of 256 threads), 12 December 2026, medians of 27 proofs. One thread is pinned with `taskset -c 100` and `GH_THREADS=single`; four threads with `taskset -c 100-103` and `GH_THREADS=multi`. Proof sizes are the one-thread run's medians. The QR-UOV rows here supersede the ones above that were taken under load. For HQC, "message" reads "shared key".
+
+| Set | Public: proof (B) | Prove, 1 thr (ms) | Verify, 1 thr (ms) | Prove, 4 thr (ms) | Verify, 4 thr (ms) | Hidden: proof (B) | Prove, 1 thr (ms) | Verify, 1 thr (ms) | Prove, 4 thr (ms) | Verify, 4 thr (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `uov-Ip-pkc` | 20,702 | 4.77 | 1.40 | 2.89 | 1.33 | 20,814 | 5.05 | 1.48 | 3.01 | 1.34 |
+| `uov-Is-pkc` | 20,286 | 4.46 | 1.43 | 2.77 | 1.36 | 20,318 | 4.74 | 1.51 | 2.85 | 1.38 |
+| `mayo-1` | 51,732 | 183.9 | 64.3 | 100.5 | 47.4 | 51,300 | 185.9 | 64.9 | 100.9 | 47.7 |
+| `mayo-2` | 43,826 | 121.0 | 38.6 | 60.4 | 25.4 | 43,826 | 122.0 | 38.9 | 61.0 | 25.6 |
+| `snova-I-B` | 31,264 | 22.9 | 9.10 | 13.4 | 8.87 | 32,290 | 24.1 | 9.48 | 13.9 | 9.12 |
+| `snova-I-K` | 34,834 | 37.3 | 15.8 | 22.2 | 15.6 | 36,018 | 38.2 | 15.9 | 22.6 | 15.5 |
+| `snova-I-S` | 28,048 | 13.9 | 5.13 | 7.93 | 4.87 | 29,008 | 15.0 | 5.45 | 8.36 | 5.07 |
+| `qruov-1-l3-aes` | 75,046 | 40.9 | 14.8 | 21.1 | 12.7 | 76,998 | 42.4 | 15.1 | 21.1 | 12.7 |
+| `qruov-1-l10-aes` | 103,174 | 195.5 | 84.3 | 112.9 | 80.0 | 104,934 | 197.0 | 84.4 | 113.4 | 80.0 |
+| `hqc-1` | 76,002 | 47.1 | 14.3 | 19.0 | 7.63 | 76,098 | 46.7 | 14.2 | 19.0 | 7.50 |
+| `hqc-3` | 87,380 | 79.8 | 24.6 | 33.3 | 13.2 | 87,572 | 79.8 | 24.5 | 33.5 | 13.2 |
+| `hqc-5` | 96,404 | 119.9 | 37.9 | 51.7 | 21.3 | 96,532 | 119.7 | 37.9 | 51.5 | 21.2 |
