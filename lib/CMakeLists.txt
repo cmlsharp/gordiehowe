@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# Modified 2026 by Chad Sharp and Paul Grubbs: C++23, Dev build type, OpenSSL, separate third_party/longfellow include root and object libraries, report_bench target, tools directory, Longfellow's own tests built from third_party/longfellow; on aarch64, a caller's -march/-mcpu in place of the default -march; aarch64 build goals
+# Modified 2026 by Chad Sharp and Paul Grubbs: C++23, Dev build type, OpenSSL, separate third_party/longfellow include root and object libraries, report_bench target, tools directory, Longfellow's own tests built from third_party/longfellow; on aarch64, a caller's -march/-mcpu in place of the default -march; aarch64 build goals; the device backend (gpu/)
 
 cmake_minimum_required(VERSION 3.13)
 project(proofs)
@@ -130,6 +130,12 @@ add_library(sha3 OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/longfellow/l
 add_library(flatsha OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/longfellow/lib/circuits/sha/flatsha256_witness.cc" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/longfellow/lib/circuits/sha/sha256_constants.cc")
 add_library(ml_dsa OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/longfellow/lib/circuits/tests/pq/ml_dsa/ml_dsa_shared.cc" "${CMAKE_CURRENT_SOURCE_DIR}/circuits/tests/pq/ml_dsa/ml_dsa_44_examples.cc" "${CMAKE_CURRENT_SOURCE_DIR}/circuits/tests/pq/ml_dsa/ml_dsa_ref.cc")
 target_link_libraries(util crypto zstd xkcp)
+# The device backend (gpu/gpu_backend.h): the MLX implementation on Apple
+# silicon when ON, a stub that reports no device otherwise. Everything that
+# links util links it.
+option(GORDIEHOWE_MLX "Build the MLX device backend (Apple-silicon GPU)" OFF)
+add_subdirectory(gpu)
+target_link_libraries(util gpu_backend)
 add_executable(report_bench bench/report_bench.cc)
 set_target_properties(report_bench PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bench)
 add_subdirectory(algebra)

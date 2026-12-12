@@ -17,7 +17,7 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 
 | File | Kind | Upstream source | Change |
 |---|---|---|---|
-| `CMakeLists.txt` | modified | `lib/CMakeLists.txt` | C++23, Dev build type, OpenSSL, separate third_party/longfellow include root and object libraries, report_bench target, tools directory, Longfellow's own tests built from third_party/longfellow; on aarch64, a caller's -march/-mcpu in place of the default -march; aarch64 build goals |
+| `CMakeLists.txt` | modified | `lib/CMakeLists.txt` | C++23, Dev build type, OpenSSL, separate third_party/longfellow include root and object libraries, report_bench target, tools directory, Longfellow's own tests built from third_party/longfellow; on aarch64, a caller's -march/-mcpu in place of the default -march; aarch64 build goals; the device backend (gpu/) |
 
 ## `lib/CMake`
 
@@ -105,7 +105,7 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 | File | Kind | Upstream source | Change |
 |---|---|---|---|
 | `ligero_param.h` | modified | `lib/ligero/ligero_param.h` | LigeroMode (list radius, split masks, LDT repetitions), Hash-templated sizes and layout, extra piece rows, chunked column_hash |
-| `ligero_prover.h` | modified | `lib/ligero/ligero_prover.h` | hash-templated prover with list-radius LDT commit round, split masks, LDT repetitions, parallel row encoding and Merkle build |
+| `ligero_prover.h` | modified | `lib/ligero/ligero_prover.h` | hash-templated prover with list-radius LDT commit round, split masks, LDT repetitions, parallel row encoding and Merkle build, the column commitment and Goldilocks row extension on the device backend |
 | `ligero_test.cc` | modified | `lib/ligero/ligero_test.cc` | tests use a ProofSeed-keyed transcript, no hash_of_llterm, stream-budget exhaustion checks, and a subfield-rows test |
 | `ligero_transcript.h` | modified | `lib/ligero/ligero_transcript.h` | Hash-templated transcript helpers, LDT challenge draw of ldt_reps * nldt elements, point-budget extension for constraint challenges |
 | `ligero_verifier.h` | modified | `lib/ligero/ligero_verifier.h` | hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator |
@@ -114,7 +114,7 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 
 | File | Kind | Upstream source | Change |
 |---|---|---|---|
-| `merkle_commitment.h` | modified | `lib/merkle/merkle_commitment.h` | Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, typed Merkle obligations for issued-wallet replay |
+| `merkle_commitment.h` | modified | `lib/merkle/merkle_commitment.h` | Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, typed Merkle obligations for issued-wallet replay, the commitment of a table's columns on the device backend |
 | `merkle_tree.h` | modified | `lib/merkle/merkle_tree.h` | Hash-templated digest and tree, leaf and node role tag bytes, level-by-level parallel tree build |
 | `merkle_tree_test.cc` | modified | `lib/merkle/merkle_tree_test.cc` | added RoleTags test for node and leaf hash domain separation, with fixed expected digests |
 

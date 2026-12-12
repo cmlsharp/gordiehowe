@@ -292,7 +292,8 @@ bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>
                      std::vector<typename F::Elt> message,
                      std::unique_ptr<SwitchCommitment<F>> commitment, bool radius_queries) {
   using E = typename F::Elt;
-  auto gkr = aggregate_gkr(f, io, p, message);
+  auto gkr = profiling::measure(F::kCharacteristicTwo ? "outer.bin.gkr" : "outer.odd.gkr",
+                                [&] { return aggregate_gkr(f, io, p, message); });
   if (!gkr) return false;
   const auto claims = p.initial_claim_count();
   if (!claims) return false;
@@ -347,7 +348,9 @@ inline bool run_quadratic_aggregate(const AggregationBlock& block, const Aggrega
     return std::make_tuple(fingerprint, std::move(odd), std::move(binary));
   });
   AggregateCounts counts{};
-  if (!io.valid() || !aggregate_counts(io, p, witness, r, counts)) return false;
+  if (!io.valid() || !profiling::measure("outer.counts", [&] {
+        return aggregate_counts(io, p, witness, r, counts);
+      })) return false;
   AggregateAssignment empty;
   auto& v = witness ? *witness : empty;
   return aggregate_field(a, io, p.odd, ar, r, counts, ac, std::move(v.odd), std::move(ca), p.radius_queries) &&

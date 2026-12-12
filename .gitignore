@@ -4,3 +4,4 @@ __pycache__/
 .bench.lock
 result-runs/
 artifacts/
+build-*/

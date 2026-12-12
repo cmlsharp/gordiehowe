@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: hash-templated prover with list-radius LDT commit round, split masks, LDT repetitions, parallel row encoding and Merkle build, a caller's inner-product buffer, the polynomial opening test and its evaluation test
+// Modified 2026 by Chad Sharp and Paul Grubbs: hash-templated prover with list-radius LDT commit round, split masks, LDT repetitions, parallel row encoding and Merkle build, a caller's inner-product buffer, the polynomial opening test and its evaluation test, the column commitment and Goldilocks row extension on the device backend
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_PROVER_H_
 #define PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_PROVER_H_
@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "algebra/blas.h"
+#include "gpu/field_encoding.h"
 #include "ligero/ligero_param.h"
 #include "ligero/ligero_transcript.h"
 #include "merkle/merkle_commitment.h"
@@ -106,7 +107,21 @@ public:
     };
     {
       profiling::Scope sc(Field::kCharacteristicTwo ? "bin.ligero.merkle" : "odd.ligero.merkle");
-      commitment.root = mc_.commit(updhash, rng);
+      // On the device backend (gpu/gpu_backend.h) when the field's elements
+      // are their encodings in memory and the table is past the crossover:
+      // the same nonces, leaves and tree, so the same root and openings.
+      const size_t ncol = p_.block_enc - p_.dblock;
+      if (mc_.device_hash() &&
+          gpu::use_for_commit(p_.nrow * ncol * Field::kBytes,
+                              parallel::current != nullptr) &&
+          gpu::memory_is_encoding(F)) {
+        commitment.root = mc_.commit_table(
+            gpu::row_major_view<Field>(tableau_.data(), p_.nrow, p_.block_enc,
+                                       p_.dblock, ncol),
+            rng);
+      } else {
+        commitment.root = mc_.commit(updhash, rng);
+      }
     }
     committed_ = true;
   }
@@ -683,6 +698,7 @@ private:
                         const InterpolatorFactory &interpolator,
                         const std::vector<char> *sub = nullptr) {
     const auto interp = interpolator.make(k, p_.block_enc);
+    if (device_extend(*interp, first, n, k, sub)) return;
     parallel::for_chunks(
         n, parallel::grain_for(n, parallel::kChunks), [&](size_t b, size_t e) {
           for (size_t i = b; i < e; ++i) {
@@ -692,6 +708,41 @@ private:
               interp->interpolate(&tableau_at(first + i, 0));
           }
         });
+  }
+
+  // The same extension on the device backend (gpu/gpu_backend.h,
+  // extend_rows), when the interpolator has a device description (the
+  // Goldilocks subgroup code) and the batch is past the crossover: every
+  // row's coordinates in one pass. A subfield row's other coordinates are
+  // then zeroed, as the interpolator leaves them. Returns false when the
+  // rows are still to be extended on the CPU.
+  template <class Interp>
+  bool device_extend(const Interp &interp, size_t first, size_t n, size_t k,
+                     const std::vector<char> *sub) {
+    if constexpr (requires { interp.device_code(); }) {
+      const auto code = interp.device_code();
+      if (!code || n == 0 || code->n != k || code->m != p_.block_enc ||
+          sizeof(Elt) != 8 * code->comps ||
+          !gpu::use_for_extend(n * p_.block_enc * code->comps,
+                               parallel::current != nullptr))
+        return false;
+      gpu::extend_rows(*code,
+                       reinterpret_cast<uint64_t *>(&tableau_at(first, 0)), n,
+                       p_.block_enc);
+      if (sub != nullptr && code->comps > 1) {
+        for (size_t i = 0; i < n; ++i) {
+          if ((*sub)[i] == 0) continue;
+          uint64_t *row =
+              reinterpret_cast<uint64_t *>(&tableau_at(first + i, 0));
+          for (size_t t = k; t < p_.block_enc; ++t)
+            for (size_t c = 1; c < code->comps; ++c)
+              row[t * code->comps + c] = 0;
+        }
+      }
+      return true;
+    } else {
+      return false;
+    }
   }
 
   void layout_witness_rows(const Elt W[/*nw*/], size_t subfield_boundary,

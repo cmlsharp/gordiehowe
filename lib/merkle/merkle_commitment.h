@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, a commitment's salt length (at most the nonce's)
+// Modified 2026 by Chad Sharp and Paul Grubbs: Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, a commitment's salt length (at most the nonce's), the commitment of a table's columns on the device backend
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_MERKLE_MERKLE_COMMITMENT_H_
 #define PRIVACY_PROOFS_ZK_LIB_MERKLE_MERKLE_COMMITMENT_H_
@@ -22,8 +22,10 @@
 #include <cstring>
 #include <functional>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
+#include "gpu/gpu_backend.h"
 #include "merkle/merkle_tree.h"
 #include "random/random.h"
 #include "util/crypto.h"
@@ -136,6 +138,41 @@ class BasicMerkleCommitment {
     });
 
     return mt_.build_tree();
+  }
+
+  // The device backend's hash of this policy (gpu/gpu_backend.h), if it has
+  // one.
+  static constexpr std::optional<gpu::HashAlg> device_hash() {
+    if constexpr (std::is_same_v<Hash, SHA256>) {
+      return gpu::HashAlg::kSha256;
+    } else if constexpr (std::is_same_v<Hash, SHA384>) {
+      return gpu::HashAlg::kSha384;
+    } else {
+      return std::nullopt;
+    }
+  }
+
+  // The commitment of a table's columns, hashed on the device: the same
+  // nonces in the same RNG order, leaves and tree as commit() with an
+  // updhash that feeds column i's elements in row order. TABLE's elements
+  // are their encodings in memory (gpu/field_encoding.h) and it has n
+  // columns. Throws gpu::DeviceError on a device failure, with the nonces
+  // drawn: the caller abandons the proof.
+  Digest commit_table(const gpu::TableView &table, RandomEngine &rng) {
+    check(table.ncol == n_, "Merkle commitment: the table's columns");
+    const size_t plen = 1 + salt_len_;
+    std::vector<uint8_t> prefix(n_ * plen);
+    for (size_t i = 0; i < n_; ++i) {
+      rng.bytes(nonce_[i].bytes, salt_len_);
+      std::memset(nonce_[i].bytes + salt_len_, 0,
+                  MerkleNonce::kLength - salt_len_);
+      prefix[i * plen] = kMerkleLeafTag;
+      std::memcpy(&prefix[i * plen + 1], nonce_[i].bytes, salt_len_);
+    }
+    static_assert(sizeof(Digest) == Digest::kLength);
+    gpu::commit_columns(*device_hash(), table, prefix.data(), plen, plen,
+                        mt_.layers_[0].data);
+    return mt_.layers_[1];
   }
 
   void open(BasicMerkleProof<Hash> &proof, const size_t pos[/*np*/],

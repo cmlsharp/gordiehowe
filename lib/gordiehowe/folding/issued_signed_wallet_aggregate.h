@@ -210,20 +210,45 @@ class BasicIssuedSignedWalletAggregate {
     return size;
   }
 
+  // A failure of the device backend (gpu/gpu_backend.h) abandons the
+  // unfinished block: the backend turns itself off for the process, and the
+  // block is proved again from the wallets on the CPU. The outer prover
+  // draws no randomness, so both runs produce the same bytes.
   template <class Prepare>
   std::optional<ByteVector> prove(const AggregateDigest& pin, std::span<const ByteVector> statements,
                                  std::span<const ByteVector> wallets, Prepare prepare,
                                  Size* sizes = nullptr, bool check_completion = false,
                                  SignedWalletPrivateLeafBlock::RowEvidence* evidence = nullptr,
                                  size_t evidence_index = 0) const {
+    try {
+      return prove_once(pin, statements, wallets, prepare, sizes, check_completion,
+                        evidence, evidence_index);
+    } catch (const gpu::DeviceError&) {
+      const gpu::ScopedCpuOnly cpu;
+      return prove_once(pin, statements, wallets, prepare, sizes, check_completion,
+                        evidence, evidence_index);
+    }
+  }
+
+ private:
+  template <class Prepare>
+  std::optional<ByteVector> prove_once(const AggregateDigest& pin, std::span<const ByteVector> statements,
+                                 std::span<const ByteVector> wallets, Prepare prepare,
+                                 Size* sizes, bool check_completion,
+                                 SignedWalletPrivateLeafBlock::RowEvidence* evidence,
+                                 size_t evidence_index) const {
     if (!AggregateProgram::valid_query_rate(inverse_rate_) || wallets.size() != statements.size() ||
         !dimensions(statements,hidden_,terminal_))
       return std::nullopt;
     Size size;
+    // One PQ_PHASE line per aggregate (util/prover_profile.h): wallet replay,
+    // public reconstruction, assignment and the outer proof's parts.
+    profiling::Session session("gh.agg.prove", "issued", wallets.size(), hidden_);
     const auto tag = magic();
     ByteVector wire(tag.begin(),tag.end());
     for (const auto value : {wallets.size(), hidden_, terminal_}) append_block_u32(wire, value);
     for (size_t i = 0; i < wallets.size(); ++i) {
+      profiling::Scope scope("agg.replay");
       const auto& packet = wallets[i];
       const auto layout = SignedWalletLayout::from_packet(packet);
       if (!layout || packet.size() > UINT32_MAX) return std::nullopt;
@@ -246,10 +271,12 @@ class BasicIssuedSignedWalletAggregate {
     }
     ReadBuffer in(wire);
     std::vector<ByteVector> placeholders;
-    auto part = read_part(pin, statements, wire, in, prepare,
-                          check_completion ? &placeholders : nullptr, evidence, evidence_index);
+    auto part = profiling::measure("agg.read_part", [&] {
+      return read_part(pin, statements, wire, in, prepare,
+                       check_completion ? &placeholders : nullptr, evidence, evidence_index);
+    });
     if (!part || in.remaining()) return std::nullopt;
-    auto w = part->assignment(wallets);
+    auto w = profiling::measure("agg.assignment", [&] { return part->assignment(wallets); });
     if (!w) return std::nullopt;
     if constexpr (compact) {
       if (check_completion) {
@@ -260,7 +287,9 @@ class BasicIssuedSignedWalletAggregate {
             return std::nullopt;
       }
     }
-    const auto proof = prove_quadratic_aggregate(part->block, part->program, std::move(*w), encoding_);
+    const auto proof = profiling::measure("agg.outer", [&] {
+      return prove_quadratic_aggregate(part->block, part->program, std::move(*w), encoding_);
+    });
     if (!proof || proof->size() > UINT32_MAX) return std::nullopt;
     size.outer_bytes = proof->size();
     append_block_u32(wire, size.outer_bytes);
@@ -268,6 +297,8 @@ class BasicIssuedSignedWalletAggregate {
     if (sizes) *sizes = size;
     return wire;
   }
+
+ public:
 
   template <class Prepare>
   std::optional<Circuit> verified_circuit(const AggregateDigest& pin,

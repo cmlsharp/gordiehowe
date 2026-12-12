@@ -258,6 +258,15 @@ public:
           for (size_t k = 1; k < 4; ++k)
             y[i].e[k] = {0};
     }
+    // The base code with this field's four coordinates, when the base
+    // encoder has a device description (subgroup_reed_solomon.h).
+    auto device_code() const
+      requires requires(const BasePtr &rs) { rs->device_code(); } {
+      auto c = rs_->device_code();
+      if (c)
+        c->comps = 4;
+      return c;
+    }
   };
   explicit Fp64G4ReedSolomonFactory(const BaseFactory &b) : base_(b) {}
   std::unique_ptr<Encoder> make(size_t n, size_t m) const {

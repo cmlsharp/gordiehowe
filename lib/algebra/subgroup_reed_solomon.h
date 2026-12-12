@@ -7,9 +7,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <type_traits>
 #include <vector>
 
 #include "algebra/fft.h"
+#include "gpu/gpu_backend.h"
 #include "util/panic.h"
 
 namespace proofs {
@@ -36,7 +39,7 @@ class SubgroupReedSolomon {
  public:
   SubgroupReedSolomon(size_t n, size_t m, const Elt& g, size_t K,
                       const Field& F)
-      : f_(F), n_(n), m_(m) {
+      : f_(F), n_(n), m_(m), g_(g) {
     check(n >= 1 && m >= n, "SubgroupReedSolomon: need 1 <= n <= m");
     N_ = 1;
     j_ = 0;
@@ -107,6 +110,24 @@ class SubgroupReedSolomon {
     }
   }
 
+  // This code as the device backend names it (gpu/gpu_backend.h,
+  // extend_rows), over the Goldilocks base field; no other field has device
+  // kernels.
+  std::optional<gpu::GoldilocksCode> device_code() const {
+    if constexpr (std::is_same_v<Field, Fp64G>) {
+      gpu::GoldilocksCode c;
+      c.n = n_;
+      c.m = m_;
+      c.log_n = static_cast<unsigned>(j_);
+      c.K = static_cast<unsigned>(K_);
+      c.g = g_.n;
+      c.comps = 1;
+      return c;
+    } else {
+      return std::nullopt;
+    }
+  }
+
  private:
   static size_t bitrev(size_t x, size_t bits) {
     size_t r = 0;
@@ -134,6 +155,7 @@ class SubgroupReedSolomon {
 
   const Field& f_;
   size_t n_, m_, N_, j_, K_, ncoset_;
+  Elt g_;
   Elt omega_, omega_inv_, last_inv_, Ninv_;
   std::vector<Elt> base_;
   std::vector<Elt> twist_;

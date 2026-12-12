@@ -68,6 +68,7 @@
 #include <utility>
 #include <vector>
 
+#include "gpu/gpu_backend.h"
 #include "gordiehowe/certify.h"
 #include "gordiehowe/core.h"
 #include "gordiehowe/compiler/compile_cache.h"
@@ -2401,8 +2402,25 @@ class BasicPrepared {
   const std::string &rejected_statement() const { return rejected_; }
   size_t rejected_row() const { return rejected_row_; }
 
+  // A failure of the device backend (gpu/gpu_backend.h) abandons the
+  // unfinished proof: a faulty device may already have returned a wrong
+  // digest, so nothing computed so far is kept. The backend turns itself off
+  // for the process, and the proof starts again on the CPU, drawing fresh
+  // randomness from CALLER_RNG (a fixed seed restarts its stream).
   std::vector<uint8_t> prove(const Assignment &priv, RandomEngine &caller_rng,
                              const ProveOptions &opt = {}) const {
+    try {
+      return prove_once(priv, caller_rng, opt);
+    } catch (const gpu::DeviceError &) {
+      const gpu::ScopedCpuOnly cpu;
+      return prove_once(priv, caller_rng, opt);
+    }
+  }
+
+  // One attempt at a proof; gpu::DeviceError leaves it unfinished.
+  std::vector<uint8_t> prove_once(const Assignment &priv,
+                                  RandomEngine &caller_rng,
+                                  const ProveOptions &opt) const {
     // The fixed_seed seam: one seeded stream per proof.
     internal::SeededStream seeded(opt.fixed_seed.value_or(0));
     RandomEngine &rng = opt.fixed_seed ? seeded : caller_rng;

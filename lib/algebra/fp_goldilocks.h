@@ -502,6 +502,14 @@ class Fp64G2ReedSolomonFactory {
       rs_->interpolate(t.data());
       for (size_t i = n_; i < m_; ++i) y[i].im = t[i];
     }
+    // The base code with this field's two coordinates, when the base
+    // encoder has a device description (subgroup_reed_solomon.h).
+    auto device_code() const
+      requires requires(const BasePtr& rs) { rs->device_code(); } {
+      auto c = rs_->device_code();
+      if (c) c->comps = 2;
+      return c;
+    }
 
    private:
     size_t n_, m_;

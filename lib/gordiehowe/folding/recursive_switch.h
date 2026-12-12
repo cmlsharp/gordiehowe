@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -17,6 +18,8 @@
 
 #include "gordiehowe/folding/aggregation_transcript.h"
 #include "gordiehowe/folding/switch_domain.h"
+#include "gpu/field_encoding.h"
+#include "util/prover_profile.h"
 
 namespace proofs::gordiehowe::folding {
 
@@ -68,9 +71,37 @@ class SwitchCommitment {
   using E = F::Elt;
   SwitchCommitment(const F& f, SwitchDomainSize size, std::span<const E> message,
                    const SwitchDomain<F>& domain)
-      : columns_(domain.encode(message)), tree_(size.n) {
-    for (size_t i = 0; i < size.n; ++i) tree_.set_leaf(i, leaf(f, column(i)));
+      : columns_(profiling::measure(key("encode"), [&] { return domain.encode(message); })),
+        tree_(size.n) {
+    // On the device backend past the crossover (gpu/gpu_backend.h): every
+    // leaf and the tree in one pass over the column-major table. The leaf
+    // has no salt, so every column shares the one-byte prefix. A device
+    // failure throws gpu::DeviceError; the caller proves again on the CPU.
+    if (gpu::use_for_commit(columns_.size() * F::kBytes, false) &&
+        gpu::memory_is_encoding(f)) {
+      profiling::Scope scope(key("device"));
+      static_assert(sizeof(AggregateDigest) == 32);
+      gpu::commit_columns(
+          gpu::HashAlg::kSha256,
+          gpu::column_major_view<F>(columns_.data(), kSwitchRows, size.n),
+          &kMerkleLeafTag, 1, 0, tree_.layers_[0].data);
+      root_ = tree_.layers_[1];
+      return;
+    }
+    {
+      profiling::Scope scope(key("leaves"));
+      for (size_t i = 0; i < size.n; ++i) tree_.set_leaf(i, leaf(f, column(i)));
+    }
+    profiling::Scope scope(key("tree"));
     root_ = tree_.build_tree();
+  }
+
+  // Profiler keys (util/prover_profile.h) of this field's commitments.
+  static const char* key(std::string_view part) {
+    if (part == "encode") return F::kCharacteristicTwo ? "outer.bin.encode" : "outer.odd.encode";
+    if (part == "leaves") return F::kCharacteristicTwo ? "outer.bin.leaves" : "outer.odd.leaves";
+    if (part == "device") return F::kCharacteristicTwo ? "outer.bin.device" : "outer.odd.device";
+    return F::kCharacteristicTwo ? "outer.bin.tree" : "outer.odd.tree";
   }
 
   static AggregateDigest leaf(const F& f, std::span<const E> col) {
@@ -227,7 +258,9 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
   };
   auto u = coefficients(initial_count);
   if (!io.valid()) return false;
-  auto combined = initial(u);
+  constexpr bool bin = F::kCharacteristicTwo;
+  auto combined = profiling::measure(bin ? "outer.bin.batch" : "outer.odd.batch",
+                                     [&] { return initial(u); });
   if (combined.weights.size() != 16 * schedule.front().k) return false;
   for (size_t stage = 0; stage + 1 < schedule.size(); ++stage) {
     const auto [k, n] = schedule[stage];
@@ -236,6 +269,7 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
     std::array<E, 4> point;
     size_t width = 16;
     for (size_t round = 0; round < 4; ++round) {
+      profiling::Scope scope(bin ? "outer.bin.rounds" : "outer.odd.rounds");
       const size_t half = width / 2;
       std::array<E, 2> pair{f.zero(), f.zero()};
       if (io.proving()) {
@@ -290,7 +324,9 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
     if (!io.valid()) return false;
     const bool omit = last && io.terminal == TerminalEncoding::kOmitCoordinate;
     std::vector<E> targets;
-    if (!omit && !switch_open(f, io, n, root, commitment.get(), positions, point, targets))
+    if (!omit && !profiling::measure(bin ? "outer.bin.open" : "outer.odd.open", [&] {
+          return switch_open(f, io, n, root, commitment.get(), positions, point, targets);
+        }))
       return false;
     SwitchDomain<F> parent_domain(f, schedule[stage]);
     if (last) {
@@ -310,6 +346,7 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
     // row immediately so 178 simultaneous copies of the weights are avoided.
     u = coefficients(1 + positions.size());
     if (!io.valid()) return false;
+    profiling::Scope scope(bin ? "outer.bin.weights" : "outer.odd.weights");
     combined = std::move(endpoint);
     f.mul(combined.target, u.front());
     for (auto& w : combined.weights) f.mul(w, u.front());
