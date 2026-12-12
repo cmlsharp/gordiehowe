@@ -15,13 +15,16 @@
 #include <string>
 #include <vector>
 
-#include "gordiehowe/examples/sdith/aes_lanes.h"
+#include "gordiehowe/examples/sigpop/aes_lanes.h"
 #include "gordiehowe/examples/sdith/sdith_host.h"
 #include "gordiehowe/examples/sigpop/common.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/system.h"
 
 namespace proofs::gordiehowe::examples::sdith {
+
+using sigpop::AesLanes;
+using sigpop::sbox_circuit_matches_aes;
 
 // K keys in groups of GROUP, N blocks each, through AesLanes, the
 // ciphertexts compared with the host's AES: the gadget's test and its

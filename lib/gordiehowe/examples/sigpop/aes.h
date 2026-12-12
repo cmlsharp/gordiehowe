@@ -48,6 +48,14 @@
 // per S-box at degree 3 by a norm argument; docs/signature-pop.md lists it
 // as an ablation.)
 //
+// A sixth form came later and beats all of these: aes_lanes.h's bit-sliced
+// cipher, whose S-box is a depth-16 circuit of 34 AND gates with every
+// product in the Keccak batch's x y + z kernel and nothing in the circuit.
+// MAYO-2 proves in 29 ms with it (same machine), and MAYO moved to it, so
+// no scheme uses Aes128 below any more. It stays as the measured cell
+// form; this header's helpers (repeated, constant_bytes_expr, bits_bytes)
+// are still in use.
+//
 // The cells and bits are advice that the prover computes from the
 // committed value the key and the blocks derive from (Aes128::Host). The
 // advice is computed with table lookups indexed by secret bytes, which is

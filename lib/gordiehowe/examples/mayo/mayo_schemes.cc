@@ -26,6 +26,8 @@ Scheme mayo_scheme(const mayo::Params &set, const std::string &fixture,
   s.in_table = in_table;
   s.run = [set](const std::string &profile, Message mode, const Fixture &fx,
                 const Options &o) {
+    if (!sbox_circuit_matches_aes())
+      throw std::runtime_error("the S-box circuit is not the AES S-box");
     if (!mayo::host::verify(set, fx.pk, fx.msg, fx.sig))
       throw std::runtime_error(std::string(set.name) +
                                ": the host verifier rejects the fixture");

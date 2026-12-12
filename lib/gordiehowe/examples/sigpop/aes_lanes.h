@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // GordieHowe: AES-128 (FIPS 197) under many private keys in the bit-sliced
-// batch, for SDitH's seed tree, whose every node is an AES key.
+// batch, written for SDitH's seed tree, whose every node is an AES key.
+// MAYO uses it with its blocks on the lane axis under one key.
 //
 // Layout. A batch of K keys (K a multiple of 64) keeps every bit array
 // with the keys on its last axis: a state is Bit [16, 8, K], bit j of byte
@@ -47,7 +48,7 @@
 // rows, one row per bit.
 //
 // Cost, measured on an AMD EPYC 9754 at v2, one thread, K keys of 11
-// blocks in groups of 256 (aes_lanes_testing.h): 460,800 S-boxes prove in
+// blocks in groups of 256 (sdith/aes_lanes_testing.h): 460,800 S-boxes prove in
 // 0.38 s and verify in 0.07 s with 1.0 GB; 1,843,200 S-boxes in 1.9 s and
 // 0.44 s with 3.0 GB. sigpop/aes.h's encoding with a leading axis over the
 // keys (cells for an S-box's input and inverse, the inverse's bits, the
@@ -58,8 +59,8 @@
 // KB here. Groups of 64 to 1024 keys prove alike; smaller groups compile
 // faster (their predicates share templates).
 
-#ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SDITH_AES_LANES_H_
-#define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SDITH_AES_LANES_H_
+#ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_AES_LANES_H_
+#define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_AES_LANES_H_
 
 #include <array>
 #include <cstddef>
@@ -67,12 +68,12 @@
 #include <string>
 #include <vector>
 
-#include "gordiehowe/examples/sdith/sbox_circuit.h"
+#include "gordiehowe/examples/sigpop/sbox_circuit.h"
 #include "gordiehowe/examples/sigpop/common.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/system.h"
 
-namespace proofs::gordiehowe::examples::sdith {
+namespace proofs::gordiehowe::examples::sigpop {
 
 template <class F>
 struct AesLanes {
@@ -254,6 +255,6 @@ struct AesLanes {
   }
 };
 
-}  // namespace proofs::gordiehowe::examples::sdith
+}  // namespace proofs::gordiehowe::examples::sigpop
 
-#endif  // PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SDITH_AES_LANES_H_
+#endif  // PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_AES_LANES_H_

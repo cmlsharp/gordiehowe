@@ -19,8 +19,8 @@
 //   out(p4, neg)      the S-box's output bits from the last layer's
 //                     products, NEG the complement of a bit
 
-#ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SDITH_SBOX_CIRCUIT_H_
-#define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SDITH_SBOX_CIRCUIT_H_
+#ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_SBOX_CIRCUIT_H_
+#define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_SBOX_CIRCUIT_H_
 
 #include <array>
 #include <cstddef>
@@ -28,7 +28,7 @@
 
 #include "gordiehowe/examples/sigpop/host.h"
 
-namespace proofs::gordiehowe::examples::sdith {
+namespace proofs::gordiehowe::examples::sigpop {
 
 inline constexpr size_t kSboxLayers = 4;
 inline constexpr std::array<size_t, kSboxLayers> kSboxAnds{9, 3, 4, 18};
@@ -233,6 +233,6 @@ inline bool sbox_circuit_matches_aes() {
   return true;
 }
 
-}  // namespace proofs::gordiehowe::examples::sdith
+}  // namespace proofs::gordiehowe::examples::sigpop
 
-#endif  // PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SDITH_SBOX_CIRCUIT_H_
+#endif  // PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_SBOX_CIRCUIT_H_

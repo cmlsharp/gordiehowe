@@ -54,28 +54,28 @@ Compiling a UOV program takes 0.14–0.80 s once per parameter set and relation.
 
 ## MAYO
 
-The same machine, build and protocol as UOV, 12 December 2026. Key (ms) is the packing of the public matrices, once per key.
+The same machine, build and protocol as UOV, 12 December 2026 (the `uov-Ip-pkc` control took 4.76 ms in the same run). Key (ms) is the packing of the public matrices, once per key.
 
 | Set | Parameters | Relation | Proof (B), median (range) | Prove (ms) | Verify (ms) | Key (ms) |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `mayo-1` | `v2` | public | 51,668 (51,092–52,052) | 184.3 | 64.8 | 44.4 |
-| `mayo-1` | `v2` | hidden | 51,268 (50,756–51,524) | 186.1 | 65.1 | 44.1 |
-| `mayo-1` | `v2q` | public | 113,984 (113,168–114,416) | 322.6 | 110.5 | 47.2 |
-| `mayo-1` | `v2q` | hidden | 115,156 (113,764–115,732) | 329.2 | 110.8 | 47.7 |
-| `mayo-2` | `v2` | public | 43,858 (43,346–44,114) | 121.3 | 38.8 | 6.3 |
-| `mayo-2` | `v2` | hidden | 43,858 (43,442–44,146) | 122.1 | 39.1 | 6.4 |
-| `mayo-2` | `v2q` | public | 95,584 (95,056–96,304) | 221.7 | 70.6 | 5.8 |
-| `mayo-2` | `v2q` | hidden | 94,958 (93,758–95,966) | 225.3 | 71.0 | 5.8 |
-| `mayo-3` | `v2` | public | 64,692 (64,340–65,108) | 374.2 | 140.3 | 163.7 |
-| `mayo-3` | `v2` | hidden | 64,500 (63,892–64,916) | 375.6 | 140.9 | 165.2 |
-| `mayo-3` | `v2q` | public | 137,912 (136,472–138,632) | 591.7 | 209.1 | 132.9 |
-| `mayo-3` | `v2q` | hidden | 138,276 (137,268–139,188) | 596.9 | 210.1 | 110.8 |
-| `mayo-5` | `v2` | public | 79,942 (79,494–80,486) | 720.1 | 287.7 | 553.1 |
-| `mayo-5` | `v2` | hidden | 80,678 (80,166–81,222) | 727.7 | 289.6 | 551.7 |
-| `mayo-5` | `v2q` | public | 171,382 (170,374–172,822) | 1,142.4 | 427.6 | 507.8 |
-| `mayo-5` | `v2q` | hidden | 173,990 (173,414–174,902) | 1,153.9 | 430.4 | 505.8 |
+| `mayo-1` | `v2` | public | 54,612 (54,164–54,932) | 104.6 | 31.9 | 47.6 |
+| `mayo-1` | `v2` | hidden | 54,740 (54,164–55,092) | 106.4 | 32.4 | 47.3 |
+| `mayo-1` | `v2q` | public | 121,876 (120,772–122,836) | 190.0 | 49.7 | 70.7 |
+| `mayo-1` | `v2q` | hidden | 120,820 (120,052–122,020) | 194.3 | 50.6 | 70.5 |
+| `mayo-2` | `v2` | public | 46,738 (46,418–47,122) | 60.0 | 17.2 | 6.5 |
+| `mayo-2` | `v2` | hidden | 47,332 (46,788–47,908) | 60.3 | 17.3 | 6.5 |
+| `mayo-2` | `v2q` | public | 100,208 (99,248–100,832) | 94.6 | 28.4 | 6.1 |
+| `mayo-2` | `v2q` | hidden | 100,096 (99,376–100,960) | 97.0 | 28.9 | 6.2 |
+| `mayo-3` | `v2` | public | 68,292 (67,940–68,836) | 252.2 | 68.2 | 218.9 |
+| `mayo-3` | `v2` | hidden | 70,022 (69,414–70,438) | 253.5 | 68.4 | 215.2 |
+| `mayo-3` | `v2q` | public | 147,240 (146,376–148,104) | 318.9 | 89.8 | 160.1 |
+| `mayo-3` | `v2q` | hidden | 146,694 (145,782–148,134) | 326.6 | 91.0 | 162.8 |
+| `mayo-5` | `v2` | public | 85,062 (84,550–85,414) | 547.6 | 145.3 | 681.7 |
+| `mayo-5` | `v2` | hidden | 84,758 (84,214–85,078) | 512.4 | 146.4 | 680.6 |
+| `mayo-5` | `v2q` | public | 180,774 (179,526–181,926) | 715.7 | 192.1 | 531.3 |
+| `mayo-5` | `v2q` | hidden | 180,582 (179,526–181,350) | 715.7 | 192.5 | 528.4 |
 
-Compiling a MAYO program takes 2–18 s once per parameter set and relation. On an Apple M2 Pro the `v2` proofs take 56 ms (`mayo-2`) and 98 ms (`mayo-1`) to produce and 20 ms and 37 ms to verify.
+The AES-128 stream of the map Λ runs bit-sliced in the Keccak batch (`sigpop/aes_lanes.h`). With the earlier cell encoding (`sigpop/aes.h`: the S-box's input and inverse as `GF(2^16)` cells, linked to bits in the GKR circuit) the same sets took 184.3 ms (`mayo-1`), 121.3 ms (`mayo-2`), 374.2 ms (`mayo-3`) and 720.1 ms (`mayo-5`) to prove at `v2`, and 64.8, 38.8, 140.3 and 287.7 ms to verify, with proofs about 3 KB smaller. Compiling a MAYO program takes 3 to 10 s once per parameter set and relation. On an Apple M2 Pro the `v2` proofs take 29 ms (`mayo-2`) and 55 ms (`mayo-1`) to produce and 9 ms and 15 ms to verify.
 
 ## SNOVA
 

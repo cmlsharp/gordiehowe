@@ -123,7 +123,7 @@
 #include <string>
 #include <vector>
 
-#include "gordiehowe/examples/sdith/aes_lanes.h"
+#include "gordiehowe/examples/sigpop/aes_lanes.h"
 #include "gordiehowe/examples/sdith/field_iso.h"
 #include "gordiehowe/examples/sdith/sdith_host.h"
 #include "gordiehowe/examples/sigpop/aes.h"
@@ -133,6 +133,9 @@
 #include "gordiehowe/system.h"
 
 namespace proofs::gordiehowe::examples::sdith {
+
+using sigpop::AesLanes;
+using sigpop::sbox_circuit_matches_aes;
 
 using sigpop::Message;
 

@@ -25,8 +25,9 @@
 //
 // The salt is private, so t, the AES key and the counter block are
 // private: SHAKE256(digest || salt) runs in the Keccak batch, and the
-// ceil(n m / 32) AES-128 blocks of lambda under the private key run in
-// sigpop/aes.h. With a public message the digest SHAKE256(M) is a public
+// ceil(n m / 32) AES-128 blocks of lambda under the private key run
+// bit-sliced in the same batch (sigpop/aes_lanes.h; half the proving time
+// of sigpop/aes.h's cells, which put a million linear terms in the circuit). With a public message the digest SHAKE256(M) is a public
 // computation; with a hidden message of private length (at least one byte)
 // it is a second sponge call in the batch.
 
@@ -41,6 +42,7 @@
 
 #include "gordiehowe/examples/mayo/mayo_host.h"
 #include "gordiehowe/examples/shared/setup.h"
+#include "gordiehowe/examples/sigpop/aes_lanes.h"
 #include "gordiehowe/examples/sigpop/aes.h"
 #include "gordiehowe/examples/sigpop/common.h"
 #include "gordiehowe/lib/keccak.h"
@@ -147,25 +149,28 @@ struct Pop {
     const Bits inputs =
         sigpop::repeated(iv, blocks).reshape({blocks, 16, 8}) +
         sigpop::constant_bytes_expr(h, counters, {blocks, 16, 8});
-    const size_t mbytes = p.m_bytes();
-    const auto stream = sigpop::Aes128<F>::encrypt(
-        h, "lambda", k256, hash.out,
-        [p, blocks, mbytes](const sigpop::ByteVec &hb) {
-          typename sigpop::Aes128<F>::Inputs in;
-          sigpop::aes::Block ivb;
-          for (size_t i = 0; i < 16; ++i) {
-            in.key[i] = hb[mbytes + i];
-            ivb[i] = hb[mbytes + 16 + i];
-          }
-          for (size_t j = 0; j < blocks; ++j) {
-            sigpop::aes::Block b = ivb;
-            for (size_t q = 0; q < 4; ++q)
-              b[12 + q] ^= uint8_t(uint32_t(j) >> (8 * (3 - q)));
-            in.blocks.push_back(b);
-          }
-          return in;
-        },
-        key, inputs);
+    // Bit-sliced AES (sigpop/aes_lanes.h): the blocks ride the lane axis,
+    // padded to a multiple of 64 with copies of the last block, and the key
+    // is the same in every lane (each lane runs its own schedule). The
+    // stream is committed, so that what reads it is affine in it.
+    using Lanes = sigpop::AesLanes<F>;
+    const size_t KB = 64 * ((blocks + 63) / 64);
+    std::vector<size_t> spread_key(128 * KB), spread_in(128 * KB),
+        gather(128 * blocks);
+    for (size_t q = 0; q < 128; ++q)
+      for (size_t kk = 0; kk < KB; ++kk) {
+        spread_key[q * KB + kk] = q;
+        spread_in[q * KB + kk] = std::min(kk, blocks - 1) * 128 + q;
+      }
+    for (size_t j = 0; j < blocks; ++j)
+      for (size_t q = 0; q < 128; ++q) gather[j * 128 + q] = q * KB + j;
+    const auto rk = Lanes::schedule(
+        h, "lambda.key", Bits(key.flat().reindex(spread_key).reshape({16, 8, KB})));
+    const Bits ct = Lanes::encrypt(
+        h, "lambda", rk,
+        Bits(inputs.flat().reindex(spread_in).reshape({16, 8, KB})));
+    const Bits stream = Bits(h.priv(
+        "lambda.bits", Bits(ct.flat().reindex(gather)), Placement::kBatch));
     // lambda_r[a] in F, [n, m].
     const auto lam = stream.flat()
                          .slice(0, 8 * p.lambda_bytes())
