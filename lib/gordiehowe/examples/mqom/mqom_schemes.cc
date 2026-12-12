@@ -79,13 +79,15 @@ Scheme mqom_scheme(const mqom::Params& set, const std::string& fixture,
   s.fixture = fixture;
   s.level = level;
   s.in_table = in_table && !partial;
-  // Measured at v2q on the full system: 45 GB (31 GB at v2), about 1 / tau
-  // of it per repetition.
-  s.memory_gb = unsigned((45 * reps + set.tau - 1) / set.tau);
+  // Measured at v2q on the full system: 20 GB (15 GB at v2), of which
+  // about 1 / tau per repetition above a floor of 2 GB.
+  s.memory_gb = unsigned(2 + (18 * reps + set.tau - 1) / set.tau);
   if (s.memory_gb < 8) s.memory_gb = 0;
   const std::string name = s.name;
   s.run = [set, reps, name, partial](const std::string& profile, Message mode,
                                      const Fixture& fx, const Options& o) {
+    if (!sbox_circuit_matches_aes())
+      throw std::runtime_error("the S-box circuit is not the AES S-box");
     if (!mqom::host::verify(set, fx.pk, fx.msg, fx.sig))
       throw std::runtime_error(std::string(set.name) +
                                ": the host verifier rejects the fixture");

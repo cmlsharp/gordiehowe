@@ -59,6 +59,10 @@
 //
 // The advice is computed with table lookups indexed by secret bytes, which
 // is not constant time.
+//
+// mqom.h no longer uses AesCells: the bit-sliced sigpop/aes_lanes.h proves
+// the same ciphers in less than half the time. The gadget stays as the
+// measured cell form; Unembed below is still in use.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_MQOM_AES_CELLS_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_MQOM_AES_CELLS_H_

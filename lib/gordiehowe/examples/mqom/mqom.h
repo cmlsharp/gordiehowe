@@ -20,16 +20,18 @@
 // of the signature are among the nodes and the commitments; which ones is
 // what the marks below say.
 //
-// Bytes as cells. K is the AES field, so a byte of the signature, of a key
-// or of a cipher's output is the element of K with the same bits, and
-// sigpop::Embedding sends K into the domain's field F. The ciphers
-// (aes_cells.h) work on cells of F's subfield GF(2^16) that hold elements
-// of K. A value that enters them is committed twice, as bits and as cells,
-// with cell = sum_b bit_b xi^b in the GKR circuit (byte_cells): the salt,
-// every node, the grinding keys and plaintexts. A value that leaves them
-// for a hash is committed as bits with the same equality (cell_bits). An
-// element of GF(16) is lifted to K by the F_2-linear map of mqom_host.h's
-// lift, applied to bits.
+// Bits and elements. The ciphers run bit-sliced on committed bits
+// (sigpop/aes_lanes.h): every S-box is a circuit of 34 AND gates whose
+// products are committed bits of the Keccak batch, with the blocks on the
+// lane axis and each key's schedule on lanes of its own. The tree, the
+// commitments and the expansions are therefore predicates on bits in that
+// batch, of degree at most 2. K = GF(256) is the AES field, so a byte is
+// the element of K with the same bits, and sigpop::Embedding sends K into
+// the domain's field F: steps 5 and 7 read committed bits as elements of
+// K, and an element of GF(16) is lifted to K by the F_2-linear map of
+// mqom_host.h's lift, applied to bits. (The first version ran the ciphers
+// on GF(2^16) cells, aes_cells.h, which is kept as the measured
+// alternative.)
 //
 // The relation, in the order of the verifier's steps:
 //
@@ -37,12 +39,11 @@
 //     batch; the two ciphertexts c0, c1 under its keys (two bits of each
 //     replaced by constants) are committed as bits; the first w - 1 bits of
 //     c0 + c1 are zero; the challenge bytes are SHAKE128(06 || sig_id ||
-//     nonce || c0 || c1), and bit j of i*_e is output bit 16 e + j, copied
-//     to a cell.
+//     nonce || c0 || c1), and bit j of i*_e is output bit 16 e + j.
 //
 //  3. Marks. mark[e][k] = [node k is on the path from the root to leaf N +
-//     i*_e], a cell holding 0 or 1. For the two nodes of depth 1 it is an
-//     affine function of the top bit of i*_e; below, the right child's
+//     i*_e], a bit. For the two nodes of depth 1 it is an affine function
+//     of the top bit of i*_e; below, the right child's
 //     mark is committed with mark[2 q + 1] = mark[q] b for the bit b of
 //     i*_e of that depth, and the left child's is mark[q] + mark[2 q + 1].
 //     So the marks are the path's indicator, one node per depth.
@@ -63,12 +64,14 @@
 //     / 2 bytes of the expansions are summed into log N + 1 buckets,
 //       D_t = sum over the leaves i whose omega_i has bit t,  D_S = sum
 //       over all leaves,
-//     committed as bits (lifting an element of GF(16) reads bits). Since
+//     committed as bits (the expansions' cipher blocks are committed first,
+//     so that a bucket is a sum of at most N committed bits). Since
 //     omega_i = sum_t [bit t of omega_i] xi^t and lift is additive,
 //       vx = sum_t xi^t lift(D_t) + r lift(D_S + Delta),
 //       vu = sum_i omega_i ubar_i + r sum_i ubar_i
 //     are the verifier's sums with the hidden leaf added, whose term is (r
-//     + omega_{i*}) exp_{i*} = 0 whatever the witness holds there. vx and
+//     + omega_{i*}) exp_{i*} = 0 whatever the witness holds there; vu comes
+//     from the same buckets of the u part, read as elements of K. vx and
 //     vu are committed elements of F.
 //
 //  6. com1_e = SHAKE128(07 || e || salt || ls_com || Delta_e) in the batch.
@@ -102,8 +105,8 @@
 // and alpha0. The witness's values on the path constrain nothing: the root
 // is not a variable, and the path's nodes are read only by predicates
 // multiplied by 1 + mark = 0 and by the cancelled term of step 5. The
-// ciphers' hypothesis (inputs in GF(2^8)) holds because every node and
-// the salt are tied to bits. Completeness: the prover sets the path's
+// bit-sliced ciphers need no hypothesis on their inputs: their outputs are
+// AES of whatever bits they read. Completeness: the prover sets the path's
 // nodes to zero, as the reference does for the hidden leaf.
 //
 // The verifier accepts exactly the signatures of the set's length that
@@ -114,6 +117,8 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_MQOM_MQOM_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_MQOM_MQOM_H_
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -126,6 +131,7 @@
 #include "gordiehowe/examples/mqom/mqom_host.h"
 #include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/examples/sigpop/aes.h"
+#include "gordiehowe/examples/sigpop/aes_lanes.h"
 #include "gordiehowe/examples/sigpop/common.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/lib/message.h"
@@ -159,8 +165,6 @@ struct Pop {
   using Assignment = typename Sys::Assignment;
   using Bits = Expr<F, Bit>;
   using Val = Expr<F, Field>;
-  using Cell = Subfield<>;
-  using Aes = AesCells<F>;
 
   Params set;
   Message mode;
@@ -177,41 +181,6 @@ struct Pop {
   Ref<F, Bit, Committed> x, flags;  // hidden messages
 
   static constexpr size_t kRate = lib::keccak::kShake128.rate;
-
-  // The bytes of the Bits V ([8 COUNT], flat) as COUNT committed cells
-  // NAME, tied to the bits in the GKR circuit: elements of GF(2^8).
-  Val byte_cells(Domain<F>& h, const std::string& name, const Bits& v) {
-    const F* pf = &h.field();
-    const sigpop::Embedding<F> emb = k256;
-    const size_t count = v.size() / 8;
-    const auto c = h.priv(Cell{}, name, Shape{count}, depends_on(v),
-                          [pf, emb](const std::vector<E>& bits) {
-                            const ByteVec b = sigpop::bits_bytes(*pf, bits);
-                            std::vector<E> out(b.size());
-                            for (size_t i = 0; i < b.size(); ++i)
-                              out[i] = emb.embed[b[i]];
-                            return out;
-                          });
-    assert_zero(Val(c) - v.reshape({count, 8}).from_digits(k256.root),
-                name + ".bytes")
-        .pin(Placement::kCircuit);
-    return Val(c);
-  }
-  // The elements V of GF(2^8) (flat) as committed bits NAME, [8 |V|], tied
-  // to the values in the GKR circuit; an element outside GF(2^8) has no
-  // bits, and the predicate fails.
-  Bits cell_bits(Domain<F>& h, const std::string& name, const Val& v) {
-    const F* pf = &h.field();
-    const auto unembed = std::make_shared<Unembed<F>>(*pf, k256);
-    const size_t count = v.size();
-    const auto b = h.priv(Bit{}, name, Shape{count, 8}, depends_on(v),
-                          [pf, unembed](const std::vector<E>& vals) {
-                            return sigpop::byte_bits(*pf, unembed->bytes(vals));
-                          });
-    assert_zero(v.flat() - Bits(b).from_digits(k256.root), name + ".bytes")
-        .pin(Placement::kCircuit);
-    return Bits(b).flat();
-  }
 
   Pop(const Params& params, Message message, size_t bytes, size_t repetitions)
       : set(params),
@@ -235,7 +204,6 @@ struct Pop {
     const size_t R = reps, N = p.leaves(), L = p.log_n, n = p.n;
     const size_t mh = p.mhat(), eta = p.eta(), X = p.exp_blocks();
     const size_t sb = kSeedBytes, seed = 8 * kSeedBytes, xb = p.x_bytes();
-    const std::vector<unsigned> steps = aes_steps();
     auto bytes_of = [&](std::vector<uint8_t> b) {
       return constant_input(h, constant_bytes(std::move(b)));
     };
@@ -257,6 +225,50 @@ struct Pop {
 
     const auto keccak = keccak_batch(h, "keccak");
 
+    // Bit-sliced AES (sigpop/aes_lanes.h) with the blocks on the lane axis.
+    using Lanes = sigpop::AesLanes<F>;
+    // The blocks X ([B, 128]) as [16, 8, K]: K the next multiple of 64, the
+    // lanes past B copies of the last block.
+    auto to_lanes = [](const Bits& x, size_t B) {
+      const size_t K = 64 * ((B + 63) / 64);
+      std::vector<size_t> idx(128 * K);
+      for (size_t q = 0; q < 128; ++q)
+        for (size_t k = 0; k < K; ++k)
+          idx[q * K + k] = std::min(k, B - 1) * 128 + q;
+      return Bits(x.flat().reindex(idx).reshape({16, 8, K}));
+    };
+    // The first B lanes of X ([16, 8, K]) as blocks, [B, 128].
+    auto from_lanes = [](const Bits& x, size_t B) {
+      const size_t K = x.dims().at(2);
+      std::vector<size_t> idx(B * 128);
+      for (size_t i = 0; i < B; ++i)
+        for (size_t q = 0; q < 128; ++q) idx[i * 128 + q] = q * K + i;
+      return Bits(x.flat().reindex(idx).reshape({B, 128}));
+    };
+    // AES-128 of the blocks BLOCKS ([B, 128]), block i under row KEY_OF[i]
+    // of KEYS ([Q, 128]): the ciphertexts, [B, 128], an expression of the
+    // committed NAME.* (the schedules run once per key, on their own lanes).
+    auto aes = [&](const std::string& name, const Bits& keys, size_t Q,
+                   const Bits& blocks, const std::vector<size_t>& key_of) {
+      const size_t B = key_of.size();
+      const size_t KQ = 64 * ((Q + 63) / 64), K = 64 * ((B + 63) / 64);
+      const auto rk = Lanes::schedule(h, name + ".key", to_lanes(keys, Q));
+      std::vector<size_t> idx(128 * K);
+      for (size_t q = 0; q < 128; ++q)
+        for (size_t k = 0; k < K; ++k)
+          idx[q * K + k] = q * KQ + key_of[std::min(k, B - 1)];
+      std::array<Bits, 11> rkb;
+      for (size_t i = 0; i < 11; ++i)
+        rkb[i] = Bits(rk[i].flat().reindex(idx).reshape({16, 8, K}));
+      return from_lanes(Lanes::encrypt(h, name, rkb, to_lanes(blocks, B)), B);
+    };
+    // The committed bits NAME equal to the GF(2)-linear expression X of
+    // committed bits, in the bit batch: the double complement keeps the
+    // predicate out of the affine rows, which cost a row per bit.
+    auto linear = [&](const std::string& name, const Bits& x) {
+      return Bits(h.priv(name, Bits(~Bits(~x)), Placement::kBatch));
+    };
+
     // Steps 1 and 2: grinding and the challenge.
     const auto material = shake128(
         keccak, "grind", sponge_input(constant_bytes({kHashGrinding}), sig_id),
@@ -275,11 +287,9 @@ struct Pop {
               .concat(h.constant(Bit{}, std::vector<uint64_t>{0, 1}, Shape{2}))
               .concat(gm.slice(2 * gb + seed, 2 * gb + 2 * seed - 2))
               .concat(h.constant(Bit{}, std::vector<uint64_t>{1, 1}, Shape{2}));
-      const Val c = Aes::encrypt(
-          h, "grind.aes", k256,
-          byte_cells(h, "grind.keys", keys).reshape({2, sb}),
-          byte_cells(h, "grind.plain", plain).reshape({2, sb}), {0, 1}, steps);
-      ciphers = cell_bits(h, "grind.c", c);
+      const Bits c = aes("grind.aes", Bits(keys.reshape({2, seed})), 2,
+                         Bits(plain.reshape({2, seed})), {0, 1});
+      ciphers = Bits(h.priv("grind.c", Bits(c.flat()), Placement::kBatch));
     }
     if (p.w > 1)
       assert_zero(
@@ -289,150 +299,145 @@ struct Pop {
         keccak, "challenge",
         sponge_input(constant_bytes({kHashChallenge}), sig_id, nonce, ciphers),
         p.challenge_bytes());
-    // Bit j of i*_e as a cell, [R, L].
+    // Bit j of i*_e, [R L].
     std::vector<size_t> ib_idx(R * L);
     for (size_t e = 0; e < R; ++e)
       for (size_t j = 0; j < L; ++j) ib_idx[e * L + j] = 16 * e + j;
     const Bits ibits = Bits(challenge.out).reindex(ib_idx);
-    const auto ibc =
-        h.priv(Cell{}, "challenge.bits", Shape{R, L}, depends_on(ibits),
-               [](const std::vector<E>& b) { return b; });
-    assert_zero(Val(ibc) - Val(ibits).reshape({R, L}), "challenge.bits.cells")
-        .pin(Placement::kCircuit);
-    const Val ib = Val(ibc);
-    auto bit_of = [&](size_t j) {
-      return ib.slice(j, j + 1, 1).flat();
-    };  // [R]
-    auto ones = [&](size_t count) {
-      return Val(h.constant(std::vector<E>(count, f.one()), Shape{count}));
+
+    // psi on the last axis of V ([.., 128]).
+    auto psi = [&](const Bits& v) {
+      const Bits l = v.slice(0, seed / 2, 1);
+      return Bits(Bits(l + v.slice(seed / 2, seed, 1)).concat(l, 1));
     };
-
-    // Step 3, the marks: level d holds the nodes 2^d .. 2^(d+1) - 1.
-    std::vector<Val> level;  // level[d - 1] is [R, 2^d]
-    {
-      const Val top = bit_of(L - 1).reshape({R, 1});
-      level.push_back((top + ones(R).reshape({R, 1})).concat(top, 1));
-    }
-    for (size_t d = 1; d < L; ++d) {
-      const size_t width = size_t{1} << d;
-      const Val b = spread(bit_of(L - 1 - d), width).reshape({R, width});
-      const Val prod = level.back() * b;
-      const Val right = Val(h.priv(Cell{}, "mark.depth" + std::to_string(d + 1),
-                                   Shape{R, width}, depends_on(prod),
-                                   [](const std::vector<E>& v) { return v; }));
-      assert_zero(right - prod,
-                  "mark.depth" + std::to_string(d + 1) + ".product");
-      level.push_back((level.back() + right)
-                          .reshape({R, width, 1})
-                          .concat(right.reshape({R, width, 1}), 2)
-                          .reshape({R, 2 * width}));
-    }
-    Val mark = level[0];
-    for (size_t d = 1; d < L; ++d)
-      mark = mark.concat(level[d], 1);  // [R, 2N-2]
-    const Val open = mark + ones(R * (2 * N - 2)).reshape({R, 2 * N - 2});
-
-    // The nodes and the salt as cells.
-    const Val nd = byte_cells(h, "sig.nodes.cells", Bits(nodes).flat())
-                       .reshape({R, 2 * N - 2, sb});
-    const Val saltc = byte_cells(h, "sig.salt.cells", Bits(salt));
-
-    // The ciphers of steps 3 and 4. Per repetition, the keys are the tree's
+    // Steps 3 and 4, a repetition at a time (the repetitions' predicates
+    // then share their templates). Per repetition, the keys are the tree's
     // levels 1 .. L - 1, the two of SeedCommit and the X of SeedExpand; the
     // blocks are the N - 2 inner nodes, then the N leaves under each of the
     // 2 + X leaf keys.
-    const size_t nkeys = (L - 1) + 2 + X, nblocks = (N - 2) + (2 + X) * N;
-    Val ct;  // [R, nblocks, sb]
-    {
-      std::vector<uint8_t> tweaks;
+    const size_t nkeys = (L - 1) + 2 + X;
+    const size_t EB = 8 * p.exp_bytes();
+    const Bits saltb = Bits(salt);
+    Bits folds;  // [R, L + 1, EB]
+    for (size_t e = 0; e < R; ++e) {
+      const std::string tag = "." + std::to_string(e);
+      const Bits nd = Bits(Bits(nodes).slice(e, e + 1, 0).reshape({2 * N - 2, seed}));
+      // The marks: level d holds the nodes 2^d .. 2^(d+1) - 1.
+      auto ibit = [&](size_t j) {
+        return Bits(ibits.slice(e * L + j, e * L + j + 1));
+      };
+      std::vector<Bits> level;  // level[d - 1] is [2^d]
+      {
+        const Bits top = ibit(L - 1);
+        level.push_back(Bits(Bits(~top).concat(top)));
+      }
+      for (size_t d = 1; d < L; ++d) {
+        const size_t width = size_t{1} << d;
+        const Bits b = ibit(L - 1 - d).reindex(std::vector<size_t>(width, 0));
+        const Bits right = Bits(h.priv(
+            "mark" + tag + ".depth" + std::to_string(d + 1), level.back() & b));
+        level.push_back(Bits(Bits(level.back() + right)
+                                 .reshape({width, 1})
+                                 .concat(right.reshape({width, 1}), 1)
+                                 .reshape({2 * width})));
+      }
+      Bits mark = level[0];
+      for (size_t d = 1; d < L; ++d) mark = Bits(mark.concat(level[d]));
+      const Bits open = Bits(~mark);  // [2 N - 2]
+
+      // The ciphers.
+      std::vector<uint64_t> tw;
       auto tweak = [&](uint8_t sel, size_t v) {
         const uint32_t t = uint32_t(sel) + 4 * uint32_t(v);
-        tweaks.push_back(uint8_t(t));
-        tweaks.push_back(uint8_t(t >> 8));
+        for (unsigned q = 0; q < 16; ++q) tw.push_back((t >> q) & 1);
       };
+      for (size_t d = 1; d < L; ++d) tweak(kSelTree, e + 64 * d);
+      tweak(kSelCommit0, e);
+      tweak(kSelCommit1, e);
+      for (size_t t = 0; t < X; ++t) tweak(kSelExpand, e + 64 * t);
+      const Bits keys =
+          Bits(sigpop::repeated(Bits(saltb.slice(0, seed - 16)), nkeys)
+                   .reshape({nkeys, seed - 16})
+                   .concat(h.constant(Bit{}, tw, Shape{nkeys, 16}), 1));
       std::vector<size_t> key_of, src;
-      for (size_t e = 0; e < R; ++e) {
-        for (size_t d = 1; d < L; ++d) tweak(kSelTree, e + 64 * d);
-        tweak(kSelCommit0, e);
-        tweak(kSelCommit1, e);
-        for (size_t t = 0; t < X; ++t) tweak(kSelExpand, e + 64 * t);
-        for (size_t k = 2; k < N; ++k) {
-          size_t d = 0;
-          while ((k >> (d + 1)) != 0) ++d;
-          key_of.push_back(e * nkeys + d - 1);
-          src.push_back(e * (2 * N - 2) + k - 2);
+      for (size_t k = 2; k < N; ++k) {
+        size_t d = 0;
+        while ((k >> (d + 1)) != 0) ++d;
+        key_of.push_back(d - 1);
+        src.push_back(k - 2);
+      }
+      for (size_t c = 0; c < 2 + X; ++c)
+        for (size_t i = 0; i < N; ++i) {
+          key_of.push_back((L - 1) + c);
+          src.push_back((N - 2) + i);
         }
-        for (size_t c = 0; c < 2 + X; ++c)
-          for (size_t i = 0; i < N; ++i) {
-            key_of.push_back(e * nkeys + (L - 1) + c);
-            src.push_back(e * (2 * N - 2) + (N - 2) + i);
-          }
+      const Bits ct =
+          aes("blc" + tag, keys, nkeys, Bits(nd.reindex(src, 0)), key_of);
+      {
+        // The tree: parents q = 2 .. N - 1 at rows q - 2.
+        std::vector<size_t> left, right;
+        for (size_t q = 2; q < N; ++q) {
+          left.push_back(2 * q - 2);
+          right.push_back(2 * q - 1);
+        }
+        const Bits parent = nd.slice(0, N - 2, 0);
+        const Bits lc = nd.reindex(left, 0), rc = nd.reindex(right, 0);
+        const Bits free =
+            Bits(spread(Bits(open.slice(0, N - 2)), seed).reshape({N - 2, seed}));
+        assert_zero(free & (lc + ct.slice(0, N - 2, 0) + psi(parent)),
+                    "tree" + tag + ".left");
+        assert_zero(free & (rc + lc + parent), "tree" + tag + ".right");
       }
-      const Val keys = sigpop::repeated(saltc.slice(0, sb - 2), R * nkeys)
-                           .reshape({R * nkeys, sb - 2})
-                           .concat(elements(tweaks, Shape{R * nkeys, 2}), 1);
-      const Val blocks = nd.reshape({R * (2 * N - 2), sb}).reindex(src, 0);
-      ct = Aes::encrypt(h, "blc.aes", k256, keys, blocks, key_of, steps)
-               .reshape({R, nblocks, sb});
-    }
-    // psi on axis AXIS of V, of kSeedBytes bytes.
-    auto psi = [&](const Val& v, size_t axis) {
-      const Val l = v.slice(0, sb / 2, axis);
-      return (l + v.slice(sb / 2, sb, axis)).concat(l, axis);
-    };
-    {
-      // The tree: parents q = 2 .. N - 1 at rows q - 2.
-      std::vector<size_t> left, right;
-      for (size_t q = 2; q < N; ++q) {
-        left.push_back(2 * q - 2);
-        right.push_back(2 * q - 1);
+      const Bits leaves = nd.slice(N - 2, 2 * N - 2, 0);  // [N, 128]
+      auto leaf_cipher = [&](size_t c) {
+        return Bits(ct.slice((N - 2) + c * N, (N - 2) + (c + 1) * N, 0));
+      };
+      {
+        // Step 4, the commitments.
+        const Bits pl = psi(leaves);
+        const Bits want =
+            Bits(Bits(leaf_cipher(0) + pl).concat(Bits(leaf_cipher(1) + pl), 1));
+        const Bits have =
+            Bits(Bits(ls_com).slice(e, e + 1, 0).reshape({N, 2 * seed}));
+        const Bits free = Bits(spread(Bits(open.slice(N - 2, 2 * N - 2)), 2 * seed)
+                                   .reshape({N, 2 * seed}));
+        assert_zero(free & (have + want), "commit" + tag);
       }
-      const Val parent = nd.slice(0, N - 2, 1);
-      const Val lc = nd.reindex(left, 1), rc = nd.reindex(right, 1);
-      const Val free =
-          spread(open.slice(0, N - 2, 1), sb).reshape({R, N - 2, sb});
-      assert_zero(free * (lc + ct.slice(0, N - 2, 1) + psi(parent, 2)),
-                  "tree.left");
-      assert_zero(free * (rc + lc + parent), "tree.right");
+      // The expansions, [N, EB]: the seed, then the committed stream.
+      Bits str = leaves;
+      if (EB > seed) {
+        Bits tail;
+        for (size_t t = 1; t < X; ++t) {
+          const Bits piece = Bits(leaf_cipher(2 + t) + leaf_cipher(2));
+          tail = t == 1 ? piece : Bits(tail.concat(piece, 1));
+        }
+        str = Bits(str.concat(
+            Bits(h.priv("exp" + tag, Bits(tail.slice(0, EB - seed, 1)),
+                        Placement::kBatch)),
+            1));
+      }
+      // Step 5's buckets: bucket t < L sums the leaves whose omega has bit
+      // t, bucket L all of them.
+      Bits fold;
+      for (size_t t = 0; t <= L; ++t) {
+        std::vector<size_t> in;
+        for (size_t i = 0; i < N; ++i)
+          if (t == L || ((host::omega(i) >> t) & 1)) in.push_back(i);
+        const Bits piece = Bits(Bits(str.reindex(in, 0)).sum(0).reshape({1, EB}));
+        fold = t == 0 ? piece : Bits(fold.concat(piece, 0));
+      }
+      const Bits fd =
+          linear("eval.fold" + tag, fold).reshape({1, L + 1, EB});
+      folds = e == 0 ? fd : Bits(folds.concat(fd, 0));
     }
-    const Val leaves = nd.slice(N - 2, 2 * N - 2, 1);  // [R, N, sb]
-    auto leaf_cipher = [&](size_t c) {
-      return ct.slice((N - 2) + c * N, (N - 2) + (c + 1) * N, 1);
-    };
-    {
-      // Step 4, the commitments.
-      const Val pl = psi(leaves, 2);
-      const Val want = (leaf_cipher(0) + pl).concat(leaf_cipher(1) + pl, 2);
-      const Val have =
-          Bits(ls_com).reshape({R, N, 2 * sb, 8}).from_digits(k256.root);
-      const Val free = spread(open.slice(N - 2, 2 * N - 2, 1), 2 * sb)
-                           .reshape({R, N, 2 * sb});
-      assert_zero(free * (have + want), "commit").pin(Placement::kCircuit);
-    }
-    // The expansions, [R, N, exp_bytes].
-    Val exp = leaves;
-    for (size_t t = 1; t < X; ++t)
-      exp = exp.concat(leaf_cipher(2 + t) + leaf_cipher(2), 2);
-    exp = exp.slice(0, p.exp_bytes(), 2);
 
     // Step 5. r = omega_{i*}, [R].
     std::vector<uint8_t> rcoef(R * L);
     for (size_t e = 0; e < R; ++e)
       for (size_t j = 0; j < L; ++j)
         rcoef[e * L + j] = host::omega(size_t{1} << j);
-    const Val r = (ib * elements(rcoef, Shape{R, L})).sum(1);
-    // The x part's buckets: bucket t < L sums the leaves whose omega has
-    // bit t, bucket L all of them; committed as bits.
-    const Val xpart = exp.slice(0, xb, 2);
-    Val buckets;
-    for (size_t t = 0; t <= L; ++t) {
-      std::vector<size_t> in;
-      for (size_t i = 0; i < N; ++i)
-        if (t == L || ((host::omega(i) >> t) & 1)) in.push_back(i);
-      const Val b = xpart.reindex(in, 1).sum(1).reshape({R, 1, xb});
-      buckets = t == 0 ? b : Val(buckets.concat(b, 1));
-    }
-    const Bits fold = cell_bits(h, "eval.fold", buckets);
+    const Val r =
+        (Val(ibits).reshape({R, L}) * elements(rcoef, Shape{R, L})).sum(1);
     // Elements of GF(16) lifted, bit b to lift(2^b): [.., 4 count] -> flat.
     auto lifted = [&](const Bits& v) {
       std::vector<E> lift4(4);
@@ -441,12 +446,16 @@ struct Pop {
       return (Val(v.reshape({v.size() / 4, 4})) * h.constant(lift4, Shape{4}))
           .sum(1);
     };
-    const Val folded = lifted(fold).reshape({R, L + 1, n});
-    std::vector<uint8_t> xi(R * L * n);
+    const Val folded =
+        lifted(Bits(folds.slice(0, 8 * xb, 2))).reshape({R, L + 1, n});
+    std::vector<uint8_t> xi(R * L * n), xiu(R * L * eta);
     for (size_t e = 0; e < R; ++e)
-      for (size_t t = 0; t < L; ++t)
+      for (size_t t = 0; t < L; ++t) {
         for (size_t c = 0; c < n; ++c)
           xi[(e * L + t) * n + c] = uint8_t(1u << t);
+        for (size_t c = 0; c < eta; ++c)
+          xiu[(e * L + t) * eta + c] = uint8_t(1u << t);
+      }
     // Delta as n lifted elements: zero on the first 2 * kSeedBytes.
     const Val dl =
         Val(h.constant(std::vector<E>(R * 2 * sb, f.zero()), Shape{R, 2 * sb}))
@@ -456,16 +465,15 @@ struct Pop {
                (folded.slice(0, L, 1) * elements(xi, Shape{R, L, n})).sum(1) +
                    spread(r, n).reshape({R, n}) *
                        (folded.slice(L, L + 1, 1).reshape({R, n}) + dl));
-    // The u part: elements of K.
-    const Val ubar = exp.slice(xb, xb + eta, 2);
-    std::vector<uint8_t> omega_u(R * N * eta);
-    for (size_t e = 0; e < R; ++e)
-      for (size_t i = 0; i < N; ++i)
-        for (size_t c = 0; c < eta; ++c)
-          omega_u[(e * N + i) * eta + c] = host::omega(i);
-    const auto vu =
-        h.priv("eval.u", (ubar * elements(omega_u, Shape{R, N, eta})).sum(1) +
-                             spread(r, eta).reshape({R, eta}) * ubar.sum(1));
+    // The u part: elements of K, by the same buckets.
+    const Val fu = Val(Bits(folds.slice(8 * xb, 8 * (xb + eta), 2))
+                           .reshape({R, L + 1, eta, 8})
+                           .from_digits(k256.root));
+    const auto vu = h.priv(
+        "eval.u",
+        (fu.slice(0, L, 1) * elements(xiu, Shape{R, L, eta})).sum(1) +
+            spread(r, eta).reshape({R, eta}) *
+                fu.slice(L, L + 1, 1).reshape({R, eta}));
 
     // Step 6.
     std::vector<SpongeCall<F>> com1;
@@ -593,10 +601,6 @@ struct Pop {
                  kDigestBytes);
     assert_zero(Bits(check.out) + Bits(sig_id), "sig_id.match");
   }
-
-  // The Frobenius chain of the ciphers (aes_cells.h): cells y, y^4, y^16
-  // and y^64, the cheapest of the chains measured.
-  static std::vector<unsigned> aes_steps() { return {2, 2, 2}; }
 
   Assignment statement(const ByteVec& key, const ByteVec& message) const {
     Assignment st;

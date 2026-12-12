@@ -25,7 +25,7 @@ ctest --test-dir build -R SigPop --output-on-failure
 
 `sigpop_bench` is the master benchmark: without `--schemes` it runs every implemented scheme's level-1 sets at one relation (or both) and one parameter set, and ends with a table. Each configuration prints one `GH_SIGPOP` record. `prove_ms` covers preparing the statement, witness generation, commitment and proving. `verify_ms` covers preparing the statement and verification. `key_ms` is the first preparation of the key, which runs the key's public computations. `--check` runs the negative cases.
 
-The FAEST, MQOM, SDitH and SQIsign systems need 13 to 113 GB and minutes to compile. `sigpop_bench list` shows each set's need, and `bench` skips a set that needs more than half of the machine's memory, with a note, unless `--any-memory` is given. Their fixtures other than MQOM's and SQIsign's are not checked in. `make_fixtures.sh` builds them.
+The FAEST, MQOM, SDitH and SQIsign systems need 13 to 113 GB and minutes to compile, and their times depend on the state of the process: a proof touches tens of GB, and a system measured after a larger one in the same process, whose heap is already mapped, proves up to a quarter faster and verifies up to twice as fast as in a process of its own. The tables below are from one process per scheme, except the run of all schemes at the end. `sigpop_bench list` shows each set's need, and `bench` skips a set that needs more than half of the machine's memory, with a note, unless `--any-memory` is given. Their fixtures other than MQOM's and SQIsign's are not checked in. `make_fixtures.sh` builds them.
 
 ## UOV
 
@@ -177,16 +177,25 @@ The public and hidden verify times differ by more than the relations do (13.8 s 
 
 ## MQOM
 
-`MQOM3-L1-gf16-fast-ct` (`lib/gordiehowe/examples/mqom/`). `icom`, one pinned thread, 12 December 2026, medians of 9 proofs with the negative cases. The machine was idle during the `v2` run (load average 2 to 3) and carried other users' load during the `v2q` run (25 to 75).
+`MQOM3-L1-gf16-fast-ct` (`lib/gordiehowe/examples/mqom/`). `icom`, one pinned thread, 12 December 2026, medians of 9 proofs with the negative cases, on an idle machine (load average 2 to 4).
 
-| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Compile (s) | Peak memory |
+| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Build + compile (s) | Peak memory |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `mqom-L1-gf16-fast-ct` | `v2` | public | 546,952 (546,632–547,464) | 16.1 | 5.42 | 139 | 30.7 GB |
-| `mqom-L1-gf16-fast-ct` | `v2` | hidden | 547,112 (546,792–547,528) | 15.5 | 4.67 | 92 | |
-| `mqom-L1-gf16-fast-ct` | `v2q` | public | 1,118,400 (1,117,920–1,119,072) | 27.1 | 9.36 | 159 | 45.0 GB |
-| `mqom-L1-gf16-fast-ct` | `v2q` | hidden | 1,118,544 (1,117,920–1,119,168) | 26.8 | 10.3 | 127 | |
+| `mqom-L1-gf16-fast-ct` | `v2` | public | 354,680 (354,424–354,968) | 8.75 | 3.80 | 86 + 169 | 15.3 GB |
+| `mqom-L1-gf16-fast-ct` | `v2` | hidden | 354,648 (354,296–354,904) | 8.51 | 3.46 | 86 + 157 | |
+| `mqom-L1-gf16-fast-ct` | `v2q` | public | 720,474 (719,610–720,906) | 13.5 | 7.18 | 87 + 185 | 20.2 GB |
+| `mqom-L1-gf16-fast-ct` | `v2q` | hidden | 720,378 (719,610–721,338) | 13.5 | 6.30 | 87 + 174 | |
 
-The first relation measured in a process is slower to compile and, at `v2`, to verify; a hidden-message run that goes first shows the same 5.3 s. The system has 4.18 million S-boxes and 912 SHAKE128 permutations. The `-partialR` entries of `sigpop_bench` prove only the first `R` of 17 repetitions without the final hash. They measure the compiler's scaling (0.90 s, 1.95 GB per repetition) and are not proofs of possession.
+The system has 4.18 million S-boxes and 912 SHAKE128 permutations. Its AES runs bit-sliced in the Keccak batch (`sigpop/aes_lanes.h`). The first version ran AES on `GF(2^16)` cells (`mqom/aes_cells.h`) and measured, on the same machine and protocol:
+
+| Parameters | Message | Proof (B) | Prove (s) | Verify (s) | Build + compile (s) | Peak memory |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `v2` | public | 546,952 | 16.1 | 5.42 | 12 + 139 | 30.7 GB |
+| `v2` | hidden | 547,112 | 15.5 | 4.67 | 12 + 92 | |
+| `v2q` | public | 1,118,400 | 27.1 | 9.36 | 13 + 159 | 45.0 GB |
+| `v2q` | hidden | 1,118,544 | 26.8 | 10.3 | 13 + 127 | |
+
+The cell form's `v2q` run shared the machine with other users' jobs. The first relation measured in a process is slower to verify than the second. The `-partialR` entries of `sigpop_bench` prove only the first `R` of 17 repetitions without the final hash. They measure the compiler's scaling and are not proofs of possession.
 
 ## SDitH
 
