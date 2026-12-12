@@ -157,6 +157,21 @@ build_mqom() {
   done
 }
 
+# FAEST v3 (round 3). Every parameter-set directory holds the whole
+# reference; the sources are built as its Makefile builds them (OpenSSL for
+# AES, the bundled Keccak), with the package's own randomness.c.
+build_faest() {
+  local src="$refs/src/faest/nist_submission_round3/Reference_Implementation" v
+  mkdir -p "$work/faest"
+  for v in em_128f 128f em_128s 128s; do
+    "$cc" -O2 -std=gnu11 -w -DNDEBUG -DHAVE_OPENSSL -DFAEST_EXPORT= \
+      -I"$src/faest_$v" -I"$src/faest_$v/sha3" -I"$ssl/include" \
+      "$here/gen_fixture.c" "$src/faest_$v"/*.c "$src/faest_$v"/sha3/*.c \
+      -L"$ssl/lib" -lcrypto -o "$work/faest/gen_$v"
+    "$work/faest/gen_$v" "$out/faest_$v.bin" "$msg_bytes"
+  done
+}
+
 for s in $schemes; do
   case "$s" in
     uov) build_uov ;;
@@ -165,6 +180,7 @@ for s in $schemes; do
     qruov) build_qruov ;;
     hqc) build_hqc ;;
     mqom) build_mqom ;;
+    faest) build_faest ;;
     *) echo "make_fixtures.sh: no recipe for $s" >&2; exit 2 ;;
   esac
 done

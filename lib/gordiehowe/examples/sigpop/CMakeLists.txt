@@ -13,6 +13,7 @@ gordiehowe_add_bench(sigpop_bench ../uov/uov_schemes.cc
                      ../qruov/qruov_schemes.cc
                      ../hqc/hqc_schemes.cc
                      ../mqom/mqom_schemes.cc
+                     ../faest/faest_schemes.cc
                      SETS gf128_sha256 gf256 rom_emu qrom_emu)
 target_link_libraries(sigpop_bench OpenSSL::Crypto)
 set(GH_SIGPOP_FIXTURES ${CMAKE_SOURCE_DIR}/../analysis/signature-pop/fixtures)
@@ -26,3 +27,13 @@ foreach(SET uov-Ip-pkc uov-Is-pkc mayo-1 mayo-2 snova-I-B snova-I-K
                          ENVIRONMENT "GH_THREADS=single")
   endforeach()
 endforeach()
+
+# Measurements of the FAEST proof of possession's gadgets on their own
+# (../faest/faest_lab.cc).
+add_executable(faest_lab ../faest/faest_lab.cc)
+target_link_libraries(faest_lab ec algebra util pthread OpenSSL::Crypto
+                      gordiehowe_instances_gf128_sha256
+                      gordiehowe_instances_gf256)
+gordiehowe_use_pch(faest_lab)
+set_target_properties(faest_lab PROPERTIES RUNTIME_OUTPUT_DIRECTORY
+                      ${CMAKE_BINARY_DIR}/bench)
