@@ -107,14 +107,22 @@ int run(const bench::Flags &f) {
     }
   }
   if (results.empty()) throw std::runtime_error("nothing ran");
-  std::printf("\n%-22s %-8s %-4s %6s %6s %9s %10s %10s %9s\n", "scheme",
-              "relation", "set", "pk", "sig", "proof (B)", "prove (ms)",
-              "verify (ms)", "key (ms)");
+  // The memory columns are each phase's own peak of resident memory in MB
+  // (bench.h's Resident; 0 where it is not measured): compiling needs
+  // several times what proving does.
+  std::printf("\n%-22s %-8s %-4s %6s %6s %9s %10s %10s %9s %9s %9s %9s\n",
+              "scheme", "relation", "set", "pk", "sig", "proof (B)",
+              "prove (ms)", "verify (ms)", "key (ms)", "comp (MB)",
+              "prove (MB)", "ver (MB)");
   for (const Result &r : results)
-    std::printf("%-22s %-8s %-4s %6zu %6zu %9zu %10.2f %10.2f %9.2f\n",
-                r.scheme.c_str(), r.relation.c_str(), r.profile.c_str(),
-                r.pk_bytes, r.sig_bytes, r.proof_bytes, r.prove_ms,
-                r.verify_ms, r.key_ms);
+    std::printf(
+        "%-22s %-8s %-4s %6zu %6zu %9zu %10.2f %10.2f %9.2f %9llu %9llu "
+        "%9llu\n",
+        r.scheme.c_str(), r.relation.c_str(), r.profile.c_str(), r.pk_bytes,
+        r.sig_bytes, r.proof_bytes, r.prove_ms, r.verify_ms, r.key_ms,
+        static_cast<unsigned long long>(r.compile_peak_kb >> 10),
+        static_cast<unsigned long long>(r.prove_peak_kb >> 10),
+        static_cast<unsigned long long>(r.verify_peak_kb >> 10));
   return 0;
 }
 

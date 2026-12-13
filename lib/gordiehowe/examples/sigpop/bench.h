@@ -25,10 +25,18 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 #include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/examples/sigpop/common.h"
@@ -47,6 +55,44 @@ inline double median(std::vector<double> v) {
   return v.size() % 2 ? v[v.size() / 2]
                       : (v[v.size() / 2 - 1] + v[v.size() / 2]) / 2;
 }
+
+// The process's resident memory, from /proc/self/status (Linux; 0 where it
+// cannot be read). The kernel's high-water mark covers the whole life of
+// the process, and compiling a system needs several times the memory of
+// proving with it, so a phase's peak is read after restart().
+struct Resident {
+  static uint64_t field(const char *name) {
+#if defined(__linux__)
+    std::ifstream f("/proc/self/status");
+    std::string line;
+    const size_t len = std::strlen(name);
+    while (std::getline(f, line))
+      if (line.compare(0, len, name) == 0)
+        return std::strtoull(line.c_str() + len, nullptr, 10);
+#else
+    (void)name;
+#endif
+    return 0;
+  }
+  // Resident now, and the high-water mark since the last restart, in KiB.
+  static uint64_t now_kb() { return field("VmRSS:"); }
+  static uint64_t peak_kb() { return field("VmHWM:"); }
+  // Returns freed heap to the system and restarts the high-water mark at
+  // the current resident size. False when the mark could not be restarted
+  // (then a later peak would still be an earlier phase's).
+  static bool restart() {
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+#if defined(__linux__)
+    { std::ofstream("/proc/self/clear_refs") << "5"; }
+    const uint64_t now = now_kb(), peak = peak_kb();
+    return now != 0 && peak <= now + now / 64 + 1024;
+#else
+    return false;
+#endif
+  }
+};
 
 struct Options {
   size_t reps = 5;
@@ -69,6 +115,13 @@ struct Result {
   size_t proof_bytes = 0, proof_min = 0, proof_max = 0;
   double build_ms = 0, compile_ms = 0, key_ms = 0;
   double prove_ms = 0, verify_ms = 0;
+  // Resident memory in KiB (0: not measured, see Resident): the peak while
+  // building and compiling the system; the size with the system loaded and
+  // nothing running (the compiled system, and the source system the
+  // harness keeps for statements and witnesses); and the peaks over one
+  // proof and over one verification, the loaded system included.
+  uint64_t compile_peak_kb = 0, loaded_kb = 0;
+  uint64_t prove_peak_kb = 0, verify_peak_kb = 0;
   size_t reps = 0;
   bool threads = false;
   bool checked = false;
@@ -77,12 +130,18 @@ struct Result {
     std::printf(
         "GH_SIGPOP scheme=%s relation=%s profile=%s threads=%s pk=%zu sig=%zu "
         "msg=%zu proof=%zu proof_min=%zu proof_max=%zu prove_ms=%.3f "
-        "verify_ms=%.3f key_ms=%.3f build_ms=%.1f compile_ms=%.1f reps=%zu "
-        "negatives=%s\n",
+        "verify_ms=%.3f key_ms=%.3f build_ms=%.1f compile_ms=%.1f "
+        "compile_peak_mb=%llu loaded_mb=%llu prove_peak_mb=%llu "
+        "verify_peak_mb=%llu reps=%zu negatives=%s\n",
         scheme.c_str(), relation.c_str(), profile.c_str(),
         threads ? "multi" : "single", pk_bytes, sig_bytes, msg_bytes,
         proof_bytes, proof_min, proof_max, prove_ms, verify_ms, key_ms,
-        build_ms, compile_ms, reps, checked ? "passed" : "skipped");
+        build_ms, compile_ms,
+        static_cast<unsigned long long>(compile_peak_kb >> 10),
+        static_cast<unsigned long long>(loaded_kb >> 10),
+        static_cast<unsigned long long>(prove_peak_kb >> 10),
+        static_cast<unsigned long long>(verify_peak_kb >> 10), reps,
+        checked ? "passed" : "skipped");
     std::fflush(stdout);
   }
 };
@@ -121,6 +180,7 @@ Result measure(const std::string &scheme, Message mode, const Fixture &fx,
   r.threads = o.multithreaded;
   r.reps = o.reps;
 
+  const bool resident = Resident::restart();
   auto t0 = Clock::now();
   auto pop = make();
   r.build_ms = ms_since(t0);
@@ -131,6 +191,7 @@ Result measure(const std::string &scheme, Message mode, const Fixture &fx,
       pop->sys, mac_profile<P>(std::string("gh-sigpop-") + scheme + "-" +
                                message_name(mode)));
   r.compile_ms = ms_since(t0);
+  if (resident) r.compile_peak_kb = Resident::peak_kb();
   if (o.report) std::printf("%s\n", compiled->report().c_str());
 
   typename Sys::ProveOptions opts;
@@ -167,6 +228,25 @@ Result measure(const std::string &scheme, Message mode, const Fixture &fx,
     r.proof_bytes = sizes[sizes.size() / 2];
     r.proof_min = sizes.front();
     r.proof_max = sizes.back();
+  }
+
+  // Memory, on one more proof and verification after the timed ones (so
+  // that returning the heap does not disturb the times): each phase's peak
+  // from a restarted high-water mark.
+  if (Resident::restart()) {
+    r.loaded_kb = Resident::now_kb();
+    {
+      auto prover = compiled->prepare(pop->statement(fx.pk, fx.msg));
+      const auto pf =
+          prover.prove(witness_of(*pop, fx.pk, fx.msg, fx.sig), rng, opts);
+      r.prove_peak_kb = Resident::peak_kb();
+    }
+    if (Resident::restart()) {
+      auto verifier = compiled->prepare(pop->statement(fx.pk, fx.msg));
+      if (!verifier.verify(proof, nullptr, o.multithreaded))
+        throw std::runtime_error(scheme + ": an honest proof rejected");
+      r.verify_peak_kb = Resident::peak_kb();
+    }
   }
 
   if (o.check) {
