@@ -304,6 +304,8 @@ int run_tamper(const bench::Flags &f) {
   const bool mt = default_multithreaded();
   const host::Trace honest = host::trace(*set, fx.pk, fx.msg, fx.sig);
   if (!honest.ok()) throw std::runtime_error("the fixture does not verify");
+  if (!sigpop::sbox_circuit_matches_aes())
+    throw std::runtime_error("the S-box circuit is not the AES S-box");
   return param_sets::with_profile(profile, [&](auto pr) {
     using P = decltype(pr);
     using Sys = typename Pop<P>::Sys;

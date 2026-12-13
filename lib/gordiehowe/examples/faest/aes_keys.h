@@ -5,6 +5,10 @@
 // key, in a binary domain: the PRG of FAEST's GGM tree, leaf commitments
 // and seed expansion, where every tree node is its own key.
 //
+// faest.h no longer uses this form: its ciphers run bit-sliced
+// (sigpop/aes_lanes.h). This header is kept as the measured alternative on
+// cells; faest_lab.cc's aes command measures it on its own.
+//
 // A byte of AES is an element of GF(2^8) = GF(2)[X] / (X^8 + X^4 + X^3 + X
 // + 1), and e is the embedding of GF(2^8) in the domain's field F
 // (sigpop/common.h's Embedding). Every byte of the cipher is a value of F in
