@@ -7,7 +7,7 @@
 //
 //   sigpop_bench bench --fixtures DIR [--schemes LIST] [--relation R]
 //                      [--profile ID] [--reps N] [--check] [--report]
-//                      [--any-memory]
+//                      [--any-memory] [--default-malloc]
 //   sigpop_bench list
 //
 // --schemes names parameter sets (uov-Ip-pkc) or families (uov), comma
@@ -15,7 +15,12 @@
 // set whose fixture is missing is an error; an unnamed one is skipped with
 // a note. A set that needs more than half of the machine's memory
 // (Scheme::memory_gb) is skipped with a note, named or not, unless
-// --any-memory is given. --relation is public, hidden or both. Each configuration prints
+// --any-memory is given. The bench tells malloc to keep freed memory
+// (bench.h's retain_freed_memory, a quarter off the large systems' proving
+// time and half off their verification); --default-malloc leaves malloc
+// as it is, and each record says which it was. Times and memory are
+// cleanest with one scheme per process: a system measured after a larger
+// one inherits its heap. --relation is public, hidden or both. Each configuration prints
 // one GH_SIGPOP record, and the run ends with a table of them. GH_THREADS
 // (single or multi) is the threading knob, as in the other benches.
 
@@ -70,6 +75,7 @@ int run(const bench::Flags &f) {
   o.check = f.on("check");
   o.report = f.on("report");
   o.multithreaded = default_multithreaded();
+  o.retained = !f.on("default-malloc") && retain_freed_memory();
 
   const bool any_memory = f.on("any-memory");
   const unsigned memory = machine_memory_gb();
@@ -147,7 +153,9 @@ int main(int argc, char **argv) {
               .toggle("check", "run the negative cases")
               .toggle("report", "print each compile report")
               .toggle("any-memory", "run sets that need more than half of "
-                                    "the machine's memory");
+                                    "the machine's memory")
+              .toggle("default-malloc", "leave malloc's settings alone "
+                                        "(by default it keeps freed memory)");
         },
         sp::run},
        {"list", "the schemes and their fixtures", [](bench::Flags &) {},

@@ -25,7 +25,9 @@ ctest --test-dir build -R SigPop --output-on-failure
 
 `sigpop_bench` is the master benchmark: without `--schemes` it runs every implemented scheme's level-1 sets at one relation (or both) and one parameter set, and ends with a table. Each configuration prints one `GH_SIGPOP` record. `prove_ms` covers preparing the statement, witness generation, commitment and proving. `verify_ms` covers preparing the statement and verification. `key_ms` is the first preparation of the key, which runs the key's public computations. `--check` runs the negative cases.
 
-The FAEST, MQOM, SDitH and SQIsign systems need 13 to 113 GB and minutes to compile, and their times depend on the state of the process: a proof touches tens of GB, and a system measured after a larger one in the same process, whose heap is already mapped, proves up to a quarter faster and verifies up to twice as fast as in a process of its own. The tables below are from one process per scheme, except the run of all schemes at the end. `sigpop_bench list` shows each set's need, and `bench` skips a set that needs more than half of the machine's memory, with a note, unless `--any-memory` is given. Their fixtures other than MQOM's and SQIsign's are not checked in. `make_fixtures.sh` builds them.
+The FAEST, MQOM, SDitH and SQIsign systems take 1.5 to 6.5 minutes to build and compile and 10 to 28 GB to prove. `sigpop_bench list` shows each set's need, and `bench` skips a set that needs more than half of the machine's memory, with a note, unless `--any-memory` is given. Their fixtures other than MQOM's and SQIsign's are not checked in. `make_fixtures.sh` builds them.
+
+Each record also carries the resident memory of each phase (`source_mb`, `compile_peak_mb`, `loaded_mb`, `prove_peak_mb`, `verify_peak_mb`; Linux only) and whether malloc was told to keep freed memory (`malloc=retain`, the default; `--default-malloc` turns it off). [What these mean, and the numbers](#the-four-large-systems)
 
 ## UOV
 
@@ -158,90 +160,206 @@ Knowledge of the plaintext of a ciphertext (`lib/gordiehowe/examples/hqc/hqc.h`)
 
 The binary domain's per-round target is `2^-111` (HQC-1), `2^-110` (HQC-3) and `2^-109.5` (HQC-5) at `v2` and 128 bits higher at `v2q`; `docs/signature-pop.md` explains why. On an Apple M2 Pro the `hqc-1` `v2` proof takes 26 ms to produce and 9 ms to verify. Before the sampler's pairwise equality flags were replaced by one product per position it took 52 ms and 14 ms, with a 101 KB proof.
 
-## FAEST
+## The four large systems
 
-FAEST v3, both 128f sets (`lib/gordiehowe/examples/faest/`). `yaesu`, a second AMD EPYC 9754, one pinned thread, 12 December 2026, medians of 5 proofs at `v2` (with the negative cases) and of 3 at `v2q`. The two sets ran at the same time on different cores, next to other jobs, so read times as good to about 20%. Peak memory is per process, which ran both relations.
+FAEST, MQOM, SDitH and SQIsign replay a verifier that itself checks a proof: a few million AES S-boxes, or 150 thousand multiplications in a 326-bit field.
 
-| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Compile (s) | Peak memory |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `faest-em-128f` | `v2` | public | 371,912 (371,304–372,040) | 15.3 | 5.27 | 254 | 53.8 GB |
-| `faest-em-128f` | `v2` | hidden | 371,752 (371,368–372,040) | 14.7 | 5.17 | 201 | |
-| `faest-em-128f` | `v2q` | public | 747,802 (747,802–748,234) | 31.1 | 13.8 | 303 | 69.8 GB |
-| `faest-em-128f` | `v2q` | hidden | 748,282 (747,994–748,474) | 27.1 | 9.13 | 252 | |
-| `faest-128f` | `v2` | public | 467,784 (467,624–467,944) | 22.9 | 6.17 | 411 | 87.8 GB |
-| `faest-128f` | `v2` | hidden | 467,752 (467,528–467,976) | 22.5 | 7.49 | 338 | |
-| `faest-128f` | `v2q` | public | 951,312 (950,880–952,464) | 47.8 | 15.7 | 549 | 113.1 GB |
-| `faest-128f` | `v2q` | hidden | 952,032 (951,072–952,320) | 43.5 | 15.2 | 395 | |
+**Protocol.** One process per set (both relations), one pinned thread or four pinned threads, medians of 9 proofs after one warm-up, 13 December 2026, on two idle machines of the same model (AMD EPYC 9754, load average 1 to 4): `icom` for `v2`, `yaesu` for `v2q`. The negative cases were run on the same sources in separate runs and passed for every set at both parameter sets. Proof sizes are medians and vary by a few hundred bytes with the random queries. One process per set matters: a system measured after a larger one in the same process inherits its heap and runs faster.
 
-The public and hidden verify times differ by more than the relations do (13.8 s against 9.1 s for `faest-em-128f` at `v2q`): that is the other load, not the message mode. FAEST-EM-128f has 3.87 million S-boxes and 86 million circuit terms. Its `v2` proving time splits into 6.5 s for the GKR circuit, 2.5 s for packing, 2.4 s for the two AES batches, 1.3 s for commitment and 0.5 s for Keccak. With eight threads the `v2` public proofs take 6.1 s (FAEST-EM-128f) and 8.7 s (FAEST-128f).
+**Memory is measured per phase.** The process's high-water mark covers its whole life, compilation included, so the harness returns freed heap to the system and restarts the kernel's mark before each phase (`bench.h`'s `Resident`). The columns:
 
-## MQOM
+- **Source system**: what building the uncompiled system added. The harness keeps it to build statements and witnesses. A prover that holds only the compiled system would not need it.
+- **Compile peak**: the peak while building and compiling.
+- **Loaded**: resident with the system loaded and nothing running: the compiled system plus the source system.
+- **Proof peak**, **verification peak**: the peak over one proof or one verification, the loaded system included.
 
-`MQOM3-L1-gf16-fast-ct` (`lib/gordiehowe/examples/mqom/`). `icom`, one pinned thread, 12 December 2026, medians of 9 proofs with the negative cases, on an idle machine (load average 2 to 4).
+For the three AES systems compiling and proving peak at about the same size, and most of a proof's peak is the loaded system: a FAEST-EM-128f proof adds 2.4 GB to 11.5 GB loaded. For SQIsign compiling peaks at 1.6 times the proof's peak (15.6 GB against 9.9 GB at `v2`). The small systems need tens to hundreds of MB in every phase.
 
-| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Build + compile (s) | Peak memory |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `mqom-L1-gf16-fast-ct` | `v2` | public | 354,680 (354,424–354,968) | 8.75 | 3.80 | 86 + 169 | 15.3 GB |
-| `mqom-L1-gf16-fast-ct` | `v2` | hidden | 354,648 (354,296–354,904) | 8.51 | 3.46 | 86 + 157 | |
-| `mqom-L1-gf16-fast-ct` | `v2q` | public | 720,474 (719,610–720,906) | 13.5 | 7.18 | 87 + 185 | 20.2 GB |
-| `mqom-L1-gf16-fast-ct` | `v2q` | hidden | 720,378 (719,610–721,338) | 13.5 | 6.30 | 87 + 174 | |
-
-The system has 4.18 million S-boxes and 912 SHAKE128 permutations. Its AES runs bit-sliced in the Keccak batch (`sigpop/aes_lanes.h`). The first version ran AES on `GF(2^16)` cells (`mqom/aes_cells.h`) and measured, on the same machine and protocol:
-
-| Parameters | Message | Proof (B) | Prove (s) | Verify (s) | Build + compile (s) | Peak memory |
+| Set | Parameters | Source system | Compile peak | Loaded | Proof peak | Verification peak |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `v2` | public | 546,952 | 16.1 | 5.42 | 12 + 139 | 30.7 GB |
-| `v2` | hidden | 547,112 | 15.5 | 4.67 | 12 + 92 | |
-| `v2q` | public | 1,118,400 | 27.1 | 9.36 | 13 + 159 | 45.0 GB |
-| `v2q` | hidden | 1,118,544 | 26.8 | 10.3 | 13 + 127 | |
+| `faest-em-128f` | `v2` | 1.4 GB | 14.3 GB | 11.5 GB | 13.9 GB | 13.5 GB |
+| `faest-em-128f` | `v2q` | 1.4 GB | 15.0 GB | 13.8 GB | 17.7 GB | 16.9 GB |
+| `faest-128f` | `v2` | 2.1 GB | 21.5 GB | 17.1 GB | 20.7 GB | 20.1 GB |
+| `faest-128f` | `v2q` | 2.1 GB | 22.5 GB | 20.6 GB | 27.5 GB | 26.3 GB |
+| `mqom-L1-gf16-fast-ct` | `v2` | 1.9 GB | 15.2 GB | 11.7 GB | 13.9 GB | 13.9 GB |
+| `mqom-L1-gf16-fast-ct` | `v2q` | 1.9 GB | 14.2 GB | 14.2 GB | 18.5 GB | 17.7 GB |
+| `sdith-cat1-fast-cipherpow` | `v2` | 2.4 GB | 11.0 GB | 9.5 GB | 11.8 GB | 11.6 GB |
+| `sdith-cat1-fast-cipherpow` | `v2q` | 2.4 GB | 11.6 GB | 11.8 GB | 16.3 GB | 15.6 GB |
+| `sdith-cat1-fast` | `v2` | 2.4 GB | 11.4 GB | 9.6 GB | 12.1 GB | 11.8 GB |
+| `sdith-cat1-fast` | `v2q` | 2.5 GB | 12.0 GB | 12.1 GB | 16.8 GB | 15.8 GB |
+| `sqisign-1` | `v2` | 232 MB | 15.6 GB | 7.1 GB | 9.9 GB | 8.5 GB |
+| `sqisign-1` | `v2q` | 236 MB | 18.4 GB | 8.5 GB | 13.8 GB | 11.1 GB |
 
-The cell form's `v2q` run shared the machine with other users' jobs. The first relation measured in a process is slower to verify than the second. The `-partialR` entries of `sigpop_bench` prove only the first `R` of 17 repetitions without the final hash. They measure the compiler's scaling and are not proofs of possession.
+**Malloc keeps freed memory.** By default glibc's malloc maps a large block on its own and unmaps it when freed, so a prover that allocates gigabytes per proof faults every page in again on the next one. `sigpop_bench` sets `M_MMAP_MAX = 0` and a large trim threshold (`bench.h`'s `retain_freed_memory`), and every number in this section except the table below was measured that way. The table compares the two at `v2`, one thread, public message. The default-malloc runs were on `yaesu`, the others on `icom`. A same-machine pair on `sdith-cat1-fast-cipherpow` gave 6.82 s and 3.00 s against 5.15 s and 1.40 s. The small systems are unaffected (`uov-Ip-pkc` 4.78 ms, `mayo-2` 59.8 ms, `hqc-1` 46.7 ms either way), and so is SQIsign.
 
-## SDitH
+| Set | Prove, default (s) | Prove, kept (s) | Verify, default (s) | Verify, kept (s) | Proof peak, default | Proof peak, kept |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `faest-em-128f` | 6.18 | 5.11 | 2.61 | 1.49 | 13.1 GB | 13.9 GB |
+| `faest-128f` | 10.21 | 8.06 | 4.24 | 2.29 | 20.2 GB | 20.7 GB |
+| `mqom-L1-gf16-fast-ct` | 8.88 | 7.53 | 3.83 | 2.77 | 13.2 GB | 13.9 GB |
+| `sdith-cat1-fast-cipherpow` | 6.84 | 5.48 | 2.99 | 1.72 | 11.4 GB | 11.8 GB |
+| `sdith-cat1-fast` | 7.28 | 6.06 | 3.26 | 2.03 | 11.8 GB | 12.1 GB |
+| `sqisign-1` | 7.79 | 7.79 | 1.49 | 1.49 | 9.6 GB | 9.9 GB |
 
-SD-in-the-Head 3, the two level-1 fast sets (`lib/gordiehowe/examples/sdith/`). `yaesu`, one pinned thread, 12 December 2026, medians of 9 proofs with the negative cases, next to the FAEST runs above.
+### FAEST
 
-| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Build + compile (s) | Peak memory |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `sdith-cat1-fast-cipherpow` | `v2` | public | 359,864 (359,480–359,992) | 6.85 | 2.93 | 91 + 109 | 13.3 GB |
-| `sdith-cat1-fast-cipherpow` | `v2` | hidden | 360,056 (359,640–360,280) | 7.03 | 3.09 | 92 + 110 | |
-| `sdith-cat1-fast-cipherpow` | `v2q` | public | 722,698 (721,738–723,322) | 11.1 | 6.37 | 92 + 120 | 18.2 GB |
-| `sdith-cat1-fast-cipherpow` | `v2q` | hidden | 723,034 (721,738–723,466) | 11.3 | 6.58 | 91 + 111 | |
-| `sdith-cat1-fast` | `v2` | public | 370,200 (369,240–370,488) | 6.95 | 3.04 | 97 + 103 | |
-| `sdith-cat1-fast` | `v2` | hidden | 370,072 (369,848–370,520) | 7.15 | 3.14 | 97 + 102 | |
-| `sdith-cat1-fast` | `v2q` | public | 744,346 (743,578–745,354) | 12.1 | 7.06 | 97 + 113 | |
-| `sdith-cat1-fast` | `v2q` | hidden | 744,682 (744,154–745,018) | 11.8 | 6.89 | 98 + 113 | |
+FAEST v3, both 128f sets (`lib/gordiehowe/examples/faest/`).
 
-Peak memory is for the process that ran both sets. `sdith-cat1-fast` has 4.98 million S-boxes, about the count of FAEST and MQOM, and proves in half their time: its AES is bit-sliced in the bit batch (203 million batch instances) and its GKR circuit has only 0.5 million terms. Of the 7 s, the bit batch takes about 3.6 s, commitment 1.4 s and the circuit 1.3 s.
+| Set | Parameters | Message | Proof (B) | Prove, 1 thread (s) | Verify, 1 thread (s) | Prove, 4 threads (s) | Verify, 4 threads (s) | Build + compile (s) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `faest-em-128f` | `v2` | public | 341,064 | 5.11 | 1.49 | 1.97 | 0.87 | 78 + 175 |
+| `faest-em-128f` | `v2` | hidden | 340,904 | 5.16 | 1.50 | 1.98 | 0.88 | 79 + 170 |
+| `faest-em-128f` | `v2q` | public | 682,410 | 8.83 | 3.26 | | | 79 + 183 |
+| `faest-em-128f` | `v2q` | hidden | 682,458 | 8.71 | 3.06 | | | 80 + 179 |
+| `faest-128f` | `v2` | public | 424,424 | 8.06 | 2.29 | 3.17 | 1.56 | 116 + 273 |
+| `faest-128f` | `v2` | hidden | 424,392 | 7.99 | 2.29 | 3.20 | 1.60 | 118 + 243 |
+| `faest-128f` | `v2q` | public | 863,680 | 14.06 | 5.18 | | | 117 + 269 |
+| `faest-128f` | `v2q` | hidden | 863,728 | 13.90 | 5.62 | | | 119 + 254 |
 
-## SQIsign
+FAEST-EM-128f has 3.87 million S-boxes. Its AES runs bit-sliced in the Keccak batch (`sigpop/aes_lanes.h`), which leaves 0.58 million terms in the GKR circuit. The first version ran AES on `GF(2^16)` cells tied to bits in the circuit (`faest/aes_keys.h`, 86 million terms). With default malloc and next to other jobs it measured 15.3 s to prove and 5.27 s to verify at `v2` with a 371,912-byte proof for `faest-em-128f`, and 22.9 s, 6.17 s and 467,784 bytes for `faest-128f`. Its whole process peaked at 53.8 GB and 87.8 GB.
 
-The round-3 level-1 set (`lib/gordiehowe/examples/sqisign/`). `icom`, one pinned thread, 12 December 2026, medians of 9 proofs with the negative cases. Other users' jobs ran throughout (load average 44 at the start, 183 during the `v2` hidden run, 5 at the end), so these times overstate an idle machine's. The run of all schemes below was taken idle.
+### MQOM
 
-| Set | Parameters | Message | Proof (B), median (range) | Prove (s) | Verify (s) | Compile (s) | Peak memory |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `sqisign-1` | `v2` | public | 4,217,416 (4,217,160–4,217,800) | 7.79 | 1.49 | 90 | 15.9 GB |
-| `sqisign-1` | `v2` | hidden | 4,218,598 (4,217,798–4,219,078) | 9.95 | 2.08 | 73 | |
-| `sqisign-1` | `v2q` | public | 4,730,244 (4,729,140–4,731,588) | 19.4 | 4.75 | 107 | 19.6 GB |
-| `sqisign-1` | `v2q` | hidden | 4,732,960 (4,732,096–4,734,256) | 18.3 | 4.85 | 82 | |
+`MQOM3-L1-gf16-fast-ct` (`lib/gordiehowe/examples/mqom/`).
+
+| Set | Parameters | Message | Proof (B) | Prove, 1 thread (s) | Verify, 1 thread (s) | Prove, 4 threads (s) | Verify, 4 threads (s) | Build + compile (s) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `mqom-L1-gf16-fast-ct` | `v2` | public | 354,616 | 7.53 | 2.77 | 3.84 | 1.72 | 87 + 163 |
+| `mqom-L1-gf16-fast-ct` | `v2` | hidden | 354,488 | 7.46 | 2.52 | 3.82 | 1.70 | 88 + 157 |
+| `mqom-L1-gf16-fast-ct` | `v2q` | public | 720,378 | 12.01 | 4.46 | | | 88 + 178 |
+| `mqom-L1-gf16-fast-ct` | `v2q` | hidden | 720,042 | 12.03 | 4.48 | | | 89 + 175 |
+
+The system has 4.18 million S-boxes and 912 SHAKE128 permutations, with AES bit-sliced as in FAEST. The first version ran AES on `GF(2^16)` cells alone (`mqom/aes_cells.h`) and measured, with default malloc, 16.1 s to prove and 5.42 s to verify at `v2` with a 546,952-byte proof, and a whole-process peak of 30.7 GB. The `-partialR` entries of `sigpop_bench` prove only the first `R` of 17 repetitions without the final hash. They measure the compiler's scaling and are not proofs of possession.
+
+### SDitH
+
+SD-in-the-Head 3, the two level-1 fast sets (`lib/gordiehowe/examples/sdith/`).
+
+| Set | Parameters | Message | Proof (B) | Prove, 1 thread (s) | Verify, 1 thread (s) | Prove, 4 threads (s) | Verify, 4 threads (s) | Build + compile (s) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sdith-cat1-fast-cipherpow` | `v2` | public | 359,832 | 5.48 | 1.72 | 1.91 | 1.26 | 91 + 102 |
+| `sdith-cat1-fast-cipherpow` | `v2` | hidden | 359,864 | 5.55 | 1.72 | 1.91 | 0.99 | 92 + 95 |
+| `sdith-cat1-fast-cipherpow` | `v2q` | public | 722,842 | 9.22 | 3.67 | | | 93 + 110 |
+| `sdith-cat1-fast-cipherpow` | `v2q` | hidden | 722,458 | 9.21 | 3.32 | | | 94 + 105 |
+| `sdith-cat1-fast` | `v2` | public | 370,072 | 6.06 | 2.03 | 2.05 | 1.06 | 96 + 105 |
+| `sdith-cat1-fast` | `v2` | hidden | 370,008 | 5.85 | 2.03 | 2.03 | 1.13 | 97 + 99 |
+| `sdith-cat1-fast` | `v2q` | public | 744,778 | 10.00 | 4.00 | | | 98 + 113 |
+| `sdith-cat1-fast` | `v2q` | hidden | 744,730 | 9.77 | 3.27 | | | 99 + 109 |
+
+`sdith-cat1-fast` has 4.98 million S-boxes (203 million instances of the bit batch) and a GKR circuit of 0.5 million terms. The bit-sliced AES gadget that FAEST, MQOM and MAYO now use was written for it.
+
+### SQIsign
+
+The round-3 level-1 set (`lib/gordiehowe/examples/sqisign/`).
+
+| Set | Parameters | Message | Proof (B) | Prove, 1 thread (s) | Verify, 1 thread (s) | Prove, 4 threads (s) | Verify, 4 threads (s) | Build + compile (s) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sqisign-1` | `v2` | public | 4,217,512 | 7.79 | 1.49 | 4.17 | 0.58 | 2 + 77 |
+| `sqisign-1` | `v2` | hidden | 4,218,438 | 7.81 | 1.49 | 4.15 | 0.55 | 2 + 69 |
+| `sqisign-1` | `v2q` | public | 4,730,148 | 17.56 | 4.49 | | | 2 + 89 |
+| `sqisign-1` | `v2q` | hidden | 4,732,912 | 17.75 | 4.49 | | | 2 + 82 |
 
 The proof is 4.2 MB because the group identities' quotients and carries are late committed values that travel masked in the proof. `sqisign_bench mul` measures the emulated multiplication alone: 43 microseconds to prove and about 9 to verify per multiplication at `v2` in groups of 256, 110 and 31 at `v2q`.
 
-## One run of everything
+## Every set, one protocol
 
-One invocation of `sigpop_bench` over every finished set at `v2`, on the same machine while idle (load average 2 to 4 of 256 threads), 12 December 2026, medians of 27 proofs. One thread is pinned with `taskset -c 100` and `GH_THREADS=single`; four threads with `taskset -c 100-103` and `GH_THREADS=multi`. Proof sizes are the one-thread run's medians. The QR-UOV rows here supersede the ones above that were taken under load. For HQC, "message" reads "shared key".
+The same runs and protocol as the section above, for every set: one process per set, 9 proofs, malloc keeping freed memory, `icom` for `v2` and `yaesu` for `v2q`. For HQC, "message" reads "shared key". The times of the small sets agree with the 27-proof tables in their own sections to within 1%, except QR-UOV's, whose own table was taken under load and reads 1 to 3% high.
 
-| Set | Public: proof (B) | Prove, 1 thr (ms) | Verify, 1 thr (ms) | Prove, 4 thr (ms) | Verify, 4 thr (ms) | Hidden: proof (B) | Prove, 1 thr (ms) | Verify, 1 thr (ms) | Prove, 4 thr (ms) | Verify, 4 thr (ms) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `uov-Ip-pkc` | 20,702 | 4.77 | 1.40 | 2.89 | 1.33 | 20,814 | 5.05 | 1.48 | 3.01 | 1.34 |
-| `uov-Is-pkc` | 20,286 | 4.46 | 1.43 | 2.77 | 1.36 | 20,318 | 4.74 | 1.51 | 2.85 | 1.38 |
-| `mayo-1` | 51,732 | 183.9 | 64.3 | 100.5 | 47.4 | 51,300 | 185.9 | 64.9 | 100.9 | 47.7 |
-| `mayo-2` | 43,826 | 121.0 | 38.6 | 60.4 | 25.4 | 43,826 | 122.0 | 38.9 | 61.0 | 25.6 |
-| `snova-I-B` | 31,264 | 22.9 | 9.10 | 13.4 | 8.87 | 32,290 | 24.1 | 9.48 | 13.9 | 9.12 |
-| `snova-I-K` | 34,834 | 37.3 | 15.8 | 22.2 | 15.6 | 36,018 | 38.2 | 15.9 | 22.6 | 15.5 |
-| `snova-I-S` | 28,048 | 13.9 | 5.13 | 7.93 | 4.87 | 29,008 | 15.0 | 5.45 | 8.36 | 5.07 |
-| `qruov-1-l3-aes` | 75,046 | 40.9 | 14.8 | 21.1 | 12.7 | 76,998 | 42.4 | 15.1 | 21.1 | 12.7 |
-| `qruov-1-l10-aes` | 103,174 | 195.5 | 84.3 | 112.9 | 80.0 | 104,934 | 197.0 | 84.4 | 113.4 | 80.0 |
-| `hqc-1` | 76,002 | 47.1 | 14.3 | 19.0 | 7.63 | 76,098 | 46.7 | 14.2 | 19.0 | 7.50 |
-| `hqc-3` | 87,380 | 79.8 | 24.6 | 33.3 | 13.2 | 87,572 | 79.8 | 24.5 | 33.5 | 13.2 |
-| `hqc-5` | 96,404 | 119.9 | 37.9 | 51.7 | 21.3 | 96,532 | 119.7 | 37.9 | 51.5 | 21.2 |
+`v2`:
+
+| Set | Message | Proof (B) | Prove, 1 thread (ms) | Verify, 1 thread (ms) | Prove, 4 threads (ms) | Verify, 4 threads (ms) | Proof peak memory |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `uov-Ip-pkc` | public | 20,606 | 4.79 | 1.40 | 2.93 | 1.34 | 26 MB |
+| `uov-Ip-pkc` | hidden | 20,814 | 5.05 | 1.48 | 3.02 | 1.35 | 27 MB |
+| `uov-Is-pkc` | public | 20,190 | 4.47 | 1.42 | 2.78 | 1.36 | 26 MB |
+| `uov-Is-pkc` | hidden | 20,382 | 4.77 | 1.51 | 2.85 | 1.40 | 27 MB |
+| `mayo-1` | public | 54,548 | 103.9 | 31.6 | 55.0 | 22.1 | 407 MB |
+| `mayo-1` | hidden | 54,900 | 105.7 | 32.2 | 55.8 | 22.6 | 400 MB |
+| `mayo-2` | public | 46,674 | 59.8 | 16.9 | 28.6 | 9.53 | 244 MB |
+| `mayo-2` | hidden | 47,268 | 60.3 | 17.2 | 29.1 | 9.94 | 248 MB |
+| `snova-I-B` | public | 31,296 | 22.9 | 9.10 | 13.3 | 8.82 | 65 MB |
+| `snova-I-B` | hidden | 32,290 | 24.2 | 9.53 | 14.0 | 9.13 | 68 MB |
+| `snova-I-K` | public | 34,898 | 37.1 | 15.7 | 22.1 | 15.4 | 95 MB |
+| `snova-I-K` | hidden | 35,954 | 38.0 | 15.8 | 22.3 | 15.3 | 99 MB |
+| `snova-I-S` | public | 28,176 | 13.8 | 5.08 | 7.97 | 4.89 | 43 MB |
+| `snova-I-S` | hidden | 28,976 | 14.9 | 5.41 | 8.45 | 5.09 | 48 MB |
+| `qruov-1-l3-aes` | public | 74,982 | 40.6 | 14.7 | 20.9 | 12.6 | 79 MB |
+| `qruov-1-l3-aes` | hidden | 77,062 | 42.3 | 15.1 | 21.0 | 12.6 | 82 MB |
+| `qruov-1-l10-aes` | public | 103,078 | 194.8 | 83.9 | 112.8 | 80.1 | 264 MB |
+| `qruov-1-l10-aes` | hidden | 104,966 | 196.6 | 84.3 | 113.5 | 79.9 | 267 MB |
+| `hqc-1` | public | 76,226 | 46.9 | 14.2 | 19.0 | 7.61 | 164 MB |
+| `hqc-1` | hidden | 76,290 | 46.7 | 14.2 | 18.8 | 7.48 | 165 MB |
+| `hqc-3` | public | 87,540 | 80.0 | 24.5 | 33.2 | 13.1 | 285 MB |
+| `hqc-3` | hidden | 87,636 | 79.6 | 24.5 | 32.9 | 13.0 | 285 MB |
+| `hqc-5` | public | 96,756 | 119.6 | 37.8 | 51.3 | 21.0 | 435 MB |
+| `hqc-5` | hidden | 96,724 | 119.4 | 37.8 | 51.5 | 21.0 | 444 MB |
+| `faest-em-128f` | public | 341,064 | 5,110 | 1,490 | 1,974 | 872.6 | 13.9 GB |
+| `faest-em-128f` | hidden | 340,904 | 5,160 | 1,500 | 1,983 | 875.0 | 13.8 GB |
+| `faest-128f` | public | 424,424 | 8,057 | 2,288 | 3,168 | 1,558 | 20.7 GB |
+| `faest-128f` | hidden | 424,392 | 7,990 | 2,292 | 3,199 | 1,596 | 20.7 GB |
+| `mqom-L1-gf16-fast-ct` | public | 354,616 | 7,532 | 2,772 | 3,837 | 1,719 | 13.9 GB |
+| `mqom-L1-gf16-fast-ct` | hidden | 354,488 | 7,463 | 2,524 | 3,816 | 1,704 | 14.2 GB |
+| `sdith-cat1-fast-cipherpow` | public | 359,832 | 5,481 | 1,721 | 1,911 | 1,263 | 11.8 GB |
+| `sdith-cat1-fast-cipherpow` | hidden | 359,864 | 5,555 | 1,720 | 1,914 | 985.2 | 11.9 GB |
+| `sdith-cat1-fast` | public | 370,072 | 6,060 | 2,034 | 2,050 | 1,062 | 12.1 GB |
+| `sdith-cat1-fast` | hidden | 370,008 | 5,855 | 2,034 | 2,031 | 1,127 | 12.3 GB |
+| `sqisign-1` | public | 4,217,512 | 7,786 | 1,488 | 4,171 | 575.3 | 9.9 GB |
+| `sqisign-1` | hidden | 4,218,438 | 7,807 | 1,489 | 4,146 | 545.4 | 10.1 GB |
+
+`v2q`, one thread:
+
+| Set | Message | Proof (B) | Prove (ms) | Verify (ms) | Proof peak memory |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `uov-Ip-pkc` | public | 52,704 | 8.80 | 2.17 | 33 MB |
+| `uov-Ip-pkc` | hidden | 53,008 | 9.56 | 2.32 | 36 MB |
+| `uov-Is-pkc` | public | 49,872 | 7.51 | 2.08 | 32 MB |
+| `uov-Is-pkc` | hidden | 50,580 | 8.63 | 2.27 | 36 MB |
+| `mayo-1` | public | 121,684 | 154.5 | 50.4 | 490 MB |
+| `mayo-1` | hidden | 121,012 | 157.8 | 50.8 | 509 MB |
+| `mayo-2` | public | 100,304 | 95.4 | 28.6 | 291 MB |
+| `mayo-2` | hidden | 100,240 | 97.8 | 29.2 | 293 MB |
+| `snova-I-B` | public | 77,214 | 36.0 | 11.9 | 87 MB |
+| `snova-I-B` | hidden | 77,980 | 36.8 | 12.3 | 92 MB |
+| `snova-I-K` | public | 85,696 | 55.1 | 20.3 | 128 MB |
+| `snova-I-K` | hidden | 85,648 | 56.0 | 20.7 | 135 MB |
+| `snova-I-S` | public | 69,436 | 23.3 | 6.80 | 59 MB |
+| `snova-I-S` | hidden | 71,100 | 25.6 | 7.38 | 66 MB |
+| `qruov-1-l3-aes` | public | 166,604 | 73.5 | 24.4 | 89 MB |
+| `qruov-1-l3-aes` | hidden | 169,128 | 75.9 | 25.4 | 94 MB |
+| `qruov-1-l10-aes` | public | 223,348 | 327.7 | 141.2 | 264 MB |
+| `qruov-1-l10-aes` | hidden | 225,760 | 329.9 | 141.2 | 268 MB |
+| `hqc-1` | public | 167,608 | 97.0 | 29.5 | 234 MB |
+| `hqc-1` | hidden | 168,184 | 96.6 | 29.5 | 232 MB |
+| `hqc-3` | public | 189,656 | 164.8 | 51.3 | 410 MB |
+| `hqc-3` | hidden | 189,272 | 164.0 | 51.4 | 410 MB |
+| `hqc-5` | public | 207,298 | 245.8 | 78.2 | 643 MB |
+| `hqc-5` | hidden | 208,450 | 247.8 | 79.0 | 650 MB |
+| `faest-em-128f` | public | 682,410 | 8,831 | 3,264 | 17.7 GB |
+| `faest-em-128f` | hidden | 682,458 | 8,710 | 3,064 | 17.9 GB |
+| `faest-128f` | public | 863,680 | 14,057 | 5,181 | 27.5 GB |
+| `faest-128f` | hidden | 863,728 | 13,899 | 5,625 | 27.5 GB |
+| `mqom-L1-gf16-fast-ct` | public | 720,378 | 12,015 | 4,455 | 18.5 GB |
+| `mqom-L1-gf16-fast-ct` | hidden | 720,042 | 12,030 | 4,482 | 18.7 GB |
+| `sdith-cat1-fast-cipherpow` | public | 722,842 | 9,220 | 3,675 | 16.3 GB |
+| `sdith-cat1-fast-cipherpow` | hidden | 722,458 | 9,213 | 3,317 | 16.3 GB |
+| `sdith-cat1-fast` | public | 744,778 | 10,005 | 3,996 | 16.8 GB |
+| `sdith-cat1-fast` | hidden | 744,730 | 9,771 | 3,266 | 16.8 GB |
+| `sqisign-1` | public | 4,730,148 | 17,555 | 4,494 | 13.8 GB |
+| `sqisign-1` | hidden | 4,732,912 | 17,754 | 4,492 | 13.9 GB |
+
+Memory of the small sets by phase, `v2`, one thread, public message (the columns as defined above):
+
+| Set | Parameters | Source system | Compile peak | Loaded | Proof peak | Verification peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `uov-Ip-pkc` | `v2` | 2 MB | 24 MB | 26 MB | 26 MB | 26 MB |
+| `uov-Is-pkc` | `v2` | 2 MB | 24 MB | 26 MB | 26 MB | 26 MB |
+| `mayo-1` | `v2` | 42 MB | 397 MB | 325 MB | 407 MB | 369 MB |
+| `mayo-2` | `v2` | 28 MB | 284 MB | 210 MB | 244 MB | 236 MB |
+| `snova-I-B` | `v2` | 12 MB | 36 MB | 61 MB | 65 MB | 63 MB |
+| `snova-I-K` | `v2` | 18 MB | 44 MB | 93 MB | 95 MB | 93 MB |
+| `snova-I-S` | `v2` | 8 MB | 30 MB | 41 MB | 43 MB | 41 MB |
+| `qruov-1-l3-aes` | `v2` | 4 MB | 82 MB | 73 MB | 79 MB | 76 MB |
+| `qruov-1-l10-aes` | `v2` | 6 MB | 126 MB | 248 MB | 264 MB | 258 MB |
+| `hqc-1` | `v2` | 16 MB | 196 MB | 134 MB | 164 MB | 153 MB |
+| `hqc-3` | `v2` | 26 MB | 312 MB | 233 MB | 285 MB | 264 MB |
+| `hqc-5` | `v2` | 40 MB | 471 MB | 357 MB | 435 MB | 416 MB |

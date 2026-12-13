@@ -94,6 +94,23 @@ struct Resident {
   }
 };
 
+// Tells glibc's malloc to keep freed memory: no block is mapped on its own
+// and the heap's top is not returned to the system. By default a block
+// above the mmap threshold is unmapped when freed, so a prover that
+// allocates gigabytes per proof faults every page in again on the next
+// one. Measured on SDitH (one thread of an AMD EPYC 9754, a process of its
+// own): 6.8 to 5.1 s to prove and 3.0 to 1.4 s to verify, for 4% more
+// peak memory. A no-op without glibc. Returns whether it was applied.
+inline bool retain_freed_memory() {
+#if defined(__GLIBC__)
+  return mallopt(M_MMAP_MAX, 0) == 1 &&
+         mallopt(M_TRIM_THRESHOLD, 1 << 30) == 1 &&
+         mallopt(M_TOP_PAD, 1 << 28) == 1;
+#else
+  return false;
+#endif
+}
+
 struct Options {
   size_t reps = 5;
   bool check = false;
@@ -106,6 +123,8 @@ struct Options {
   // With check: statements ("public keys") besides the first and last bit
   // flips under which the honest proof must not verify.
   std::vector<ByteVec> changed_keys;
+  // Whether malloc keeps freed memory (retain_freed_memory), for the record.
+  bool retained = false;
 };
 
 // One measured configuration.
@@ -122,6 +141,11 @@ struct Result {
   // proof and over one verification, the loaded system included.
   uint64_t compile_peak_kb = 0, loaded_kb = 0;
   uint64_t prove_peak_kb = 0, verify_peak_kb = 0;
+  // What building the source system added to the resident size, in KiB:
+  // the part of loaded_kb that a prover holding only the compiled system
+  // would not need.
+  uint64_t source_kb = 0;
+  bool retained = false;
   size_t reps = 0;
   bool threads = false;
   bool checked = false;
@@ -131,12 +155,13 @@ struct Result {
         "GH_SIGPOP scheme=%s relation=%s profile=%s threads=%s pk=%zu sig=%zu "
         "msg=%zu proof=%zu proof_min=%zu proof_max=%zu prove_ms=%.3f "
         "verify_ms=%.3f key_ms=%.3f build_ms=%.1f compile_ms=%.1f "
-        "compile_peak_mb=%llu loaded_mb=%llu prove_peak_mb=%llu "
-        "verify_peak_mb=%llu reps=%zu negatives=%s\n",
+        "malloc=%s source_mb=%llu compile_peak_mb=%llu loaded_mb=%llu "
+        "prove_peak_mb=%llu verify_peak_mb=%llu reps=%zu negatives=%s\n",
         scheme.c_str(), relation.c_str(), profile.c_str(),
         threads ? "multi" : "single", pk_bytes, sig_bytes, msg_bytes,
         proof_bytes, proof_min, proof_max, prove_ms, verify_ms, key_ms,
-        build_ms, compile_ms,
+        build_ms, compile_ms, retained ? "retain" : "default",
+        static_cast<unsigned long long>(source_kb >> 10),
         static_cast<unsigned long long>(compile_peak_kb >> 10),
         static_cast<unsigned long long>(loaded_kb >> 10),
         static_cast<unsigned long long>(prove_peak_kb >> 10),
@@ -180,10 +205,16 @@ Result measure(const std::string &scheme, Message mode, const Fixture &fx,
   r.threads = o.multithreaded;
   r.reps = o.reps;
 
+  r.retained = o.retained;
   const bool resident = Resident::restart();
+  const uint64_t before_kb = Resident::now_kb();
   auto t0 = Clock::now();
   auto pop = make();
   r.build_ms = ms_since(t0);
+  if (resident) {
+    const uint64_t built_kb = Resident::now_kb();
+    r.source_kb = built_kb > before_kb ? built_kb - before_kb : 0;
+  }
   using Pop = std::decay_t<decltype(*pop)>;
   using Sys = typename Pop::Sys;
   t0 = Clock::now();
