@@ -268,6 +268,99 @@ Four threads were not re-measured. Before the changes the set took 7.79 s and 1.
 
 Of the 2.83 MB, 2.30 MB are late values: the group identities' quotients and carries and the carries' range digits, drawn after the multipliers and sent masked in the proof. `sqisign_bench mul` measures the emulated multiplication alone: 43 microseconds to prove and about 9 to verify per multiplication at `v2` in groups of 256, 110 and 31 at `v2q`.
 
+## Why the four large systems are slow
+
+**Protocol.** One profiled process per set on `icom`, 13 December 2026, `v2`, public message, one thread, malloc keeping freed memory. The phase timers and the proof-size breakdown (`--diagnostics profile,proof_bytes`) are those of the second proof, and `perf record` sampled the proving and verification phases only. The SQIsign profile predates its one-sided carries and second draw of `rho`, when its proof was 4.22 MB. [Those two changes are measured in its section.](#sqisign)
+
+**The prover's cost per committed value is the same on both sides of the gap.** Nothing in the prover gets slower per unit as a system grows. The four systems are about a hundred times larger than the others. The `mayo-2` row is from its compile report and its benchmark.
+
+| Set | Committed coordinates | GKR terms | Prove (ms) | Prove per committed coordinate (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| `mayo-2` | 0.13 M | 0.005 M | 60 | 0.47 |
+| `faest-em-128f` | 11.93 M | 0.58 M | 5,267 | 0.44 |
+| `mqom-L1-gf16-fast-ct` | 13.75 M | 0.26 M | 7,983 | 0.58 |
+| `sdith-cat1-fast-cipherpow` | 14.06 M | 0.52 M | 5,698 | 0.41 |
+| `sqisign-1` | 4.17 M | 64.6 M | 7,387 | 1.77 |
+
+**The size comes from the verifiers being replayed.**
+
+- **FAEST, MQOM and SDitH.** Their signatures are themselves proofs, and their verifiers re-derive the commitments of every opened party from a seed tree: 3.9, 4.2 and 5.0 million AES S-boxes, each 34 committed AND outputs in the bit batch.
+- **SQIsign.** Its verifier is 158 thousand constraints over a 326-bit field emulated in 14-bit digits. Range-checking the 3.7 million digits by lookup is most of the 64.6 million GKR terms.
+
+A holder cannot replace the replay with a proof of knowledge of the signing key, because it does not have the key. The sets proved are already those with the fewest cipher calls, and the small-signature sets have 5 to 10 times more. So most of the gap to the quadratic-map schemes is inherent to these verifiers, and what can change is the constant (and, for SQIsign, the field). No prior work on proving these verifiers was found ([Techniques](../../docs/signature-pop.md#techniques-from-the-literature)), so "inherent" is a reading of these measurements, not a cited result.
+
+### FAEST, MQOM and SDitH
+
+Milliseconds per phase:
+
+| Phase | `faest-em-128f` | `mqom-L1-gf16-fast-ct` | `sdith-cat1-fast-cipherpow` |
+| --- | ---: | ---: | ---: |
+| Witness | 170 | 389 | 138 |
+| Commitment: Reed-Solomon encoding | 599 | 655 | 667 |
+| Commitment: Merkle tree and packing | 352 | 389 | 398 |
+| Low-degree test | 91 | 101 | 103 |
+| Batch sumcheck | 2,759 | 4,776 | 2,668 |
+| — of which forms evaluation | 973 | 1,730 | 771 |
+| — of which bit-phase tables | 817 | 1,551 | 753 |
+| GKR | 477 | 651 | 763 |
+| Packing stages and the rest | 817 | 1,021 | 961 |
+| **Proof** | **5,267** | **7,983** | **5,698** |
+| Verification: forms evaluation | 974 | 1,744 | 770 |
+| Verification: GKR | 138 | 398 | 160 |
+| Verification: the rest | 392 | 706 | 578 |
+| **Verification** | **1,504** | **2,848** | **1,508** |
+
+The CPU profile agrees. `BitViewMap::run_steps` takes 21%, 28% and 13% of the samples, `bit_phase_tables` 6 to 10%, the Reed-Solomon FFT 5 to 7% and SHA-256 about 2%.
+
+What would make them faster, most promising first. None of these gains has been measured.
+
+1. **Forms evaluation.**
+   - *Where the time goes.* It is 65%, 61% and 51% of verification and 14 to 22% of proving. For each of 2.68, 2.87 and 3.01 million lanes, it interprets the step list of the lane's template (`compiler/view_map.h`, `run_steps`). The predicates come from only 141, 244 and 89 templates, so lanes of one template run the same steps.
+   - *Why it is slow.* It runs with one weight per entry (`run_steps<1>`), so every product is a scalar `GF(2^128)` multiplication. `view_map.h` already has a four-wide VPCLMULQDQ product (`gf2_128_mul_x4`), used only with four or more twists, and the benchmark CPUs have the instruction.
+   - *Fix.* Evaluate four lanes of one template side by side, so the steps are dispatched once per four lanes and the products take the vector path. The bit-phase tables, the prover's other batch hot spot, may admit the same treatment; that has not been examined.
+   - *Limit.* The phase stays linear in the commitment. A Ligero verifier forms a random combination of the linear constraints across every committed coordinate (Ames, Hazay, Ishai and Venkitasubramaniam, "Ligero", CCS 2017), so only the constant can fall.
+2. **MQOM's key layout.**
+   - *Symptom.* MQOM takes 0.61 µs per lane in forms evaluation against FAEST's 0.36.
+   - *Likely cause.* FAEST puts each AES key's schedule on the same lanes as that key's blocks. MQOM computes each schedule on lanes of its own and gathers the round keys onto the blocks' lanes (the `aes` lambda's `reindex` in `mqom/mqom.h`). Its blocks' predicates therefore read words on other lanes, which shows as 244 templates against 141 and 8,209 aliased view words against 416.
+   - *Fix.* Put each key's blocks on its schedule's lanes, as FAEST does. At FAEST's rate per lane, forms evaluation would take about 1.0 s rather than 1.7 s in both proving and verification. The bit-phase tables (1.55 s against FAEST's 0.82 s) may follow.
+3. **Fewer committed bits per S-box.**
+   - *What it would cut.* The commitment (about 1 s), the low-degree test, forms evaluation and memory all scale with the committed coordinates.
+   - *The obstacle.* The S-box commits its 34 AND outputs because the batch's kernel `x y + z` has degree 2. FAEST v2 commits four bits for every second S-box by a norm argument of degree 3 (Baum et al., "Shorter, Tighter, FAESTer", CRYPTO 2025). Here that needs a batch kernel of degree 3, a change to the proof system.
+   - *Ruled out.* The encodings on `GF(2^16)` cells that were measured first are slower (`sigpop/aes.h`, `mqom/aes_cells.h`, `faest/aes_keys.h`).
+4. **Memory.** The loaded compiled system is 9.5 to 11.7 GB at `v2`, most of a proof's peak. What it consists of has not been profiled. A heap profile of the loaded system is the first step.
+5. **Threads.** Four threads speed proving up 2.0 to 3.0 times but verification only 1.4 to 1.9 times. Where the verifier's serial part lies has not been profiled.
+
+### SQIsign
+
+These are the numbers from before the two changes.
+
+| Phase | Time (ms) |
+| --- | ---: |
+| Commitment (Reed-Solomon encoding 821) | 1,037 |
+| Low-degree test | 161 |
+| Late values: computing and masking them | 2,039 |
+| GKR: sumcheck | 2,830 |
+| GKR: evaluating the layers | 903 |
+| GKR: the rest | 78 |
+| The rest | 339 |
+| **Proof** | **7,387** |
+| Verification: GKR | 1,345 |
+| **Verification** | **1,494** |
+
+- **CPU profile.** The GKR sumcheck's routines (`SingleHand::pass`, `monomials`, `combine`, `fold`, `round_sums`) take 41% of the samples, the range checks' counting (`count_block`) 11%, the layer evaluation (`eval_quad`) 8%, computing the late values (`late_advice`) 6% and the Goldilocks FFT 4.5%.
+- **Proof size.** Late values were 3.67 MB of the 4.22 MB proof; they are 2.30 MB of 2.83 MB now.
+
+**Where the time goes.** It goes into the emulation, in two places:
+
+- **The GKR circuit.** Its 64.6 million terms in 24 layers are mostly the lookup argument behind the digits' range checks. The GKR verifier evaluates the circuit's wiring, so its 1.35 s is also linear in the terms.
+- **The late values.** These are the quotients, carries and carry digits of the group identities. Every one is a field element in the proof.
+
+What would make it faster:
+
+1. **A native `F_{p^2}` domain.** It removes the digits, their lookups and most of the late values. [`docs/sqisign-native-field-plan.md`](../../docs/sqisign-native-field-plan.md) is the design. It is not started, and its first step is a proxy measurement on the existing P-256 domain that decides whether to go on. The 2 to 5 times speedup is an estimate.
+2. **Committing the late values.** A second commitment round would replace the 2.30 MB of late values sent in the clear by an estimated few hundred KB. It changes the proof system and its formalization, and helps every system with challenge-dependent values.
+3. **A "semantic" biscalar multiplication.** The implementing agent estimated it at about 30 thousand fewer constraints and 1.5 s less proving. It needs a soundness argument first.
+
 ## Every set, one protocol
 
 The same runs and protocol as the section above, for every set: one process per set, 9 proofs, malloc keeping freed memory, `icom` for `v2` and `yaesu` for `v2q`. For HQC, "message" reads "shared key". The SQIsign rows are from the later run described in its section, on `icom` for both parameter sets. The times of the small sets agree with the 27-proof tables in their own sections to within 1%, except QR-UOV's, whose own table was taken under load and reads 1 to 3% high.

@@ -41,7 +41,7 @@ Each row is one level-1 parameter set at the `v2` parameters (SHA-256, `GF(2^128
 
 The rows from FAEST down are medians of 9 proofs, one process per set, on the idle machine, with malloc told to keep freed memory (worth a quarter of the AES systems' proving time and nearly half of their verification time; the small systems are unaffected). With four threads the same proofs take 1.9 to 4.2 s to produce and 0.6 to 1.7 s to verify. [Every set at both parameter sets and both thread counts, memory by phase, and the malloc comparison](../analysis/signature-pop/README.md#the-four-large-systems)
 
-These four systems are three orders of magnitude larger than the quadratic-map ones: they replay a few million AES S-boxes or 150 thousand multiplications in a 326-bit field. Building and compiling one takes 1.5 to 6.5 minutes. At `v2` a proof peaks at 10 to 21 GB of resident memory and compilation at 11 to 22 GB, most of it the compiled system itself, so `sigpop_bench` runs a set only on a machine with at least twice the memory it needs.
+These four systems are three orders of magnitude larger than the quadratic-map ones: they replay a few million AES S-boxes or 150 thousand multiplications in a 326-bit field. Building and compiling one takes 1.5 to 6.5 minutes. At `v2` a proof peaks at 10 to 21 GB of resident memory and compilation at 11 to 22 GB, most of it the compiled system itself, so `sigpop_bench` runs a set only on a machine with at least twice the memory it needs. [Where their time goes, and what would make them faster](../analysis/signature-pop/README.md#why-the-four-large-systems-are-slow)
 
 ## Relations
 
@@ -139,7 +139,7 @@ Three arguments carry soundness without a compiler check and are written in the 
 
 Two findings about the reference itself. It accepts some changed signatures: flipping bit 197 of three of the four matrix entries adds a point of order 2 or 4 to a kernel generator, and the result still verifies. And `gluing_start_chain` returns 0 both for success at stack index 0 and when `gluing_compute` rejects, after which the chain reads uninitialized structures. The port rejects there. The second finding is the implementing agent's reading of the reference and has not been confirmed independently.
 
-A native `F_p` domain would avoid the emulation and is estimated at 2 to 5 times faster. It needs the compiler's bound type widened past 640 bits, which is a change to shared core code and was not attempted.
+A native `F_{p^2}` domain would avoid the emulation and is estimated at 2 to 5 times faster. It needs the compiler's bound type widened past 640 bits, which is a change to shared core code. [`sqisign-native-field-plan.md`](sqisign-native-field-plan.md) is the design. It is not started, and its first step is a proxy measurement on the existing P-256 domain.
 
 ## Implementation and acceptance
 
