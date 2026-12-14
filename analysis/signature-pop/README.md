@@ -187,8 +187,8 @@ For the three AES systems compiling and proving peak at about the same size, and
 | `sdith-cat1-fast-cipherpow` | `v2q` | 2.4 GB | 11.6 GB | 11.8 GB | 16.3 GB | 15.6 GB |
 | `sdith-cat1-fast` | `v2` | 2.4 GB | 11.4 GB | 9.6 GB | 12.1 GB | 11.8 GB |
 | `sdith-cat1-fast` | `v2q` | 2.5 GB | 12.0 GB | 12.1 GB | 16.8 GB | 15.8 GB |
-| `sqisign-1` | `v2` | 232 MB | 15.6 GB | 7.1 GB | 9.9 GB | 8.5 GB |
-| `sqisign-1` | `v2q` | 236 MB | 18.4 GB | 8.5 GB | 13.8 GB | 11.1 GB |
+| `sqisign-1` | `v2` | 234 MB | 19.1 GB | 9.5 GB | 13.2 GB | 11.7 GB |
+| `sqisign-1` | `v2q` | 238 MB | 23.5 GB | 11.5 GB | 18.7 GB | 15.4 GB |
 
 **Malloc keeps freed memory.** By default glibc's malloc maps a large block on its own and unmaps it when freed, so a prover that allocates gigabytes per proof faults every page in again on the next one. `sigpop_bench` sets `M_MMAP_MAX = 0` and a large trim threshold (`bench.h`'s `retain_freed_memory`), and every number in this section except the table below was measured that way. The table compares the two at `v2`, one thread, public message. The default-malloc runs were on `yaesu`, the others on `icom`. A same-machine pair on `sdith-cat1-fast-cipherpow` gave 6.82 s and 3.00 s against 5.15 s and 1.40 s. The small systems are unaffected (`uov-Ip-pkc` 4.78 ms, `mayo-2` 59.8 ms, `hqc-1` 46.7 ms either way), and so is SQIsign.
 
@@ -254,16 +254,23 @@ The round-3 level-1 set (`lib/gordiehowe/examples/sqisign/`).
 
 | Set | Parameters | Message | Proof (B) | Prove, 1 thread (s) | Verify, 1 thread (s) | Prove, 4 threads (s) | Verify, 4 threads (s) | Build + compile (s) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `sqisign-1` | `v2` | public | 4,217,512 | 7.79 | 1.49 | 4.17 | 0.58 | 2 + 77 |
-| `sqisign-1` | `v2` | hidden | 4,218,438 | 7.81 | 1.49 | 4.15 | 0.55 | 2 + 69 |
-| `sqisign-1` | `v2q` | public | 4,730,148 | 17.56 | 4.49 | | | 2 + 89 |
-| `sqisign-1` | `v2q` | hidden | 4,732,912 | 17.75 | 4.49 | | | 2 + 82 |
+| `sqisign-1` | `v2` | public | 2,829,768 | 8.87 | 1.88 | | | 2 + 102 |
+| `sqisign-1` | `v2` | hidden | 2,830,502 | 8.86 | 1.89 | | | 2 + 96 |
+| `sqisign-1` | `v2q` | public | 3,341,468 | 21.83 | 5.78 | | | 2 + 125 |
+| `sqisign-1` | `v2q` | hidden | 3,343,944 | 22.35 | 5.73 | | | 2 + 116 |
 
-The proof is 4.2 MB because the group identities' quotients and carries are late committed values that travel masked in the proof. `sqisign_bench mul` measures the emulated multiplication alone: 43 microseconds to prove and about 9 to verify per multiplication at `v2` in groups of 256, 110 and 31 at `v2q`.
+These rows are from a later run than the rest of this section (13 December, the same machine, `icom` for both parameter sets, 9 proofs with the negative cases), after two changes:
+
+- the carries' one-sided range check: 3.67 MB of late values down to 2.30 MB;
+- the second draw of `rho`, which restores the `2^-123` and `2^-251` targets (it was `2^-121` and `2^-249` before).
+
+Four threads were not re-measured. Before the changes the set took 7.79 s and 1.49 s at `v2` with a 4,217,512-byte proof, and 4.17 s and 0.58 s with four threads. In one build, one-sided carries alone take 5% off both times, and the second draw then adds 19% to proving and 33% to verification.
+
+Of the 2.83 MB, 2.30 MB are late values: the group identities' quotients and carries and the carries' range digits, drawn after the multipliers and sent masked in the proof. `sqisign_bench mul` measures the emulated multiplication alone: 43 microseconds to prove and about 9 to verify per multiplication at `v2` in groups of 256, 110 and 31 at `v2q`.
 
 ## Every set, one protocol
 
-The same runs and protocol as the section above, for every set: one process per set, 9 proofs, malloc keeping freed memory, `icom` for `v2` and `yaesu` for `v2q`. For HQC, "message" reads "shared key". The times of the small sets agree with the 27-proof tables in their own sections to within 1%, except QR-UOV's, whose own table was taken under load and reads 1 to 3% high.
+The same runs and protocol as the section above, for every set: one process per set, 9 proofs, malloc keeping freed memory, `icom` for `v2` and `yaesu` for `v2q`. For HQC, "message" reads "shared key". The SQIsign rows are from the later run described in its section, on `icom` for both parameter sets. The times of the small sets agree with the 27-proof tables in their own sections to within 1%, except QR-UOV's, whose own table was taken under load and reads 1 to 3% high.
 
 `v2`:
 
@@ -303,8 +310,8 @@ The same runs and protocol as the section above, for every set: one process per 
 | `sdith-cat1-fast-cipherpow` | hidden | 359,864 | 5,555 | 1,720 | 1,914 | 985.2 | 11.9 GB |
 | `sdith-cat1-fast` | public | 370,072 | 6,060 | 2,034 | 2,050 | 1,062 | 12.1 GB |
 | `sdith-cat1-fast` | hidden | 370,008 | 5,855 | 2,034 | 2,031 | 1,127 | 12.3 GB |
-| `sqisign-1` | public | 4,217,512 | 7,786 | 1,488 | 4,171 | 575.3 | 9.9 GB |
-| `sqisign-1` | hidden | 4,218,438 | 7,807 | 1,489 | 4,146 | 545.4 | 10.1 GB |
+| `sqisign-1` | public | 2,829,768 | 8,872 | 1,877 | (not re-measured) | (not re-measured) | 13.2 GB |
+| `sqisign-1` | hidden | 2,830,502 | 8,863 | 1,885 | (not re-measured) | (not re-measured) | 13.6 GB |
 
 `v2q`, one thread:
 
@@ -344,8 +351,8 @@ The same runs and protocol as the section above, for every set: one process per 
 | `sdith-cat1-fast-cipherpow` | hidden | 722,458 | 9,213 | 3,317 | 16.3 GB |
 | `sdith-cat1-fast` | public | 744,778 | 10,005 | 3,996 | 16.8 GB |
 | `sdith-cat1-fast` | hidden | 744,730 | 9,771 | 3,266 | 16.8 GB |
-| `sqisign-1` | public | 4,730,148 | 17,555 | 4,494 | 13.8 GB |
-| `sqisign-1` | hidden | 4,732,912 | 17,754 | 4,492 | 13.9 GB |
+| `sqisign-1` | public | 3,341,468 | 21,828 | 5,779 | 18.7 GB |
+| `sqisign-1` | hidden | 3,343,944 | 22,352 | 5,733 | 18.9 GB |
 
 Memory of the small sets by phase, `v2`, one thread, public message (the columns as defined above):
 

@@ -49,8 +49,9 @@
 //       (Plan::challenge_degree: 72 at the default radix, 120 for a tape
 //       whose comparisons shift a term by L digits) to its round;
 //       120 / 2^128 is above the parameter sets' per-round target of
-//       2^-123, which is why the domain's target is lowered to 2^-121 at
-//       v2 (round_target; 2^-249 at v2q).
+//       2^-123, so the gadget registers an amplifier (register_amplifier)
+//       and the compiler draws rho twice, the identities checked at both:
+//       error at most (120 / |F|)^2, charged one unit (round_target.h).
 //
 // The challenges of this gadget, in order: lambda (3 N base-field words
 // for N constraint slots per group, after the wires and the bits; read at
@@ -70,8 +71,10 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SQISIGN_EMULATED_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SQISIGN_EMULATED_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -86,19 +89,6 @@
 #include "gordiehowe/system.h"
 
 namespace proofs::gordiehowe::examples::sqisign {
-
-// The per-round target, in half bits, of a domain over a field of BITS
-// bits that tests identities of degree DEGREE at one challenge: the
-// largest that the round's error DEGREE / 2^BITS meets, and at most OWN
-// (the parameter set's).
-inline uint16_t round_target(size_t bits, uint64_t degree, uint16_t own) {
-  const unsigned __int128 numerator = degree;
-  unsigned twice_log = 0;
-  while (twice_log < 120 &&
-         (static_cast<unsigned __int128>(1) << twice_log) < numerator * numerator)
-    ++twice_log;
-  return std::min<uint16_t>(own, uint16_t(2 * bits - twice_log));
-}
 
 // The number of digit vectors (24 digits in [0, 255] at the powers of X)
 // that share a residue modulo p, at most (soundness (b) of the file
@@ -129,6 +119,11 @@ struct Emulated {
   std::shared_ptr<const r1cs::Plan> plan;
   Ref<AF, Subfield<>, Committed> digits;  // [wires][L]
   Ref<AF, Bit, Committed> bits;           // [bits]
+  // The identities' challenge rho, the predicates that read it, and the
+  // declaration of a copy under a fresh rho (register_amplifier).
+  size_t rho_id = SIZE_MAX;
+  SystemCore::AmplifierPredicates amplifier_own;
+  std::function<std::vector<size_t>(unsigned)> again;
 
   // rho^0 .. rho^(count-1) from the squares SQ (sq[k] = rho^(2^k)), each
   // of its own degree in rho.
@@ -335,145 +330,176 @@ struct Emulated {
         assert_range(Q[c], Bound(kBase), cn + ".quotient.range");
       }
       K[c] = advice(cn + ".carry", Shape{g.groups, g.nk}, 1);
-      assert_range(K[c], Bound(2 * g.carry_bound + 1), cn + ".carry.range");
+      // Some N in (2 carry_bound, carry_max]: carry_max keeps the identity
+      // below p (r1cs.h), and the slack lets the compiler choose one-sided
+      // digits instead of two-sided ones (half the digits, all late).
+      assert_range(K[c], Bound(2 * g.carry_bound + 1),
+                   MaxBound{Bound(g.carry_max)}, cn + ".carry.range");
     }
 
-    const auto rho = A.challenge(name + ".rho", depends_on(ld));
-    std::vector<Val> sq;
-    sq.push_back(Val(rho));
-    while ((size_t{1} << sq.size()) <= top_power)
-      sq.push_back(sq.back() * sq.back());
-    const Val pw = powers(A, sq, top_power);
-
-    // The variables' evaluations: wires (private, then public), bits, 1, 0.
-    const Val V = (Val(digits) * pw.slice(0, L)).sum(1);
-    const size_t one_slot = W + NP + NB, zero_slot = W + NP + NB + 1;
-    const Val vars = V.concat(Val(bits)).concat(consts({f.one(), f.zero()}));
-    auto var_slot = [&](const Var &v) {
-      switch (v.kind()) {
-        case Kind::kOne:
-          return one_slot;
-        case Kind::kWire:
-          return size_t(v.index());
-        case Kind::kPub:
-          return W + size_t(v.index());
-        default:
-          return W + NP + size_t(v.index());
-      }
-    };
-    // The nodes: one variable reads its slot; the others are sums of
-    // coefficient times variable (times a power of rho for a shift),
-    // built per class of (terms rounded up to a power of two, shifted).
-    struct NodeClass {
-      size_t arity = 0;
-      bool shifted = false;
-      std::vector<uint32_t> members;
-    };
-    std::map<std::pair<size_t, bool>, NodeClass> classes;
-    std::vector<size_t> node_slot(plan->nodes.size(), zero_slot);
-    for (size_t i = 1; i < plan->nodes.size(); ++i) {
-      const Lc &a = plan->nodes[i];
-      if (a.is_var()) {
-        node_slot[i] = var_slot(a.terms()[0].v);
-        continue;
-      }
-      size_t arity = 1;
-      while (arity < a.size()) arity *= 2;
-      bool shifted = false;
-      for (const Term &t : a.terms()) shifted = shifted || t.shift != 0;
-      NodeClass &nc = classes[{arity, shifted}];
-      nc.arity = arity;
-      nc.shifted = shifted;
-      nc.members.push_back(uint32_t(i));
-    }
-    Val all = vars;
-    size_t next = zero_slot + 1;
-    for (const auto &[key, nc] : classes) {
-      const size_t n = nc.members.size();
-      Val sum;
-      for (size_t j = 0; j < nc.arity; ++j) {
-        std::vector<AE> coef(n, f.zero());
-        std::vector<size_t> idx(n, zero_slot), sh(n, 0);
-        for (size_t m = 0; m < n; ++m) {
-          const Lc &a = plan->nodes[nc.members[m]];
-          if (j >= a.size()) continue;
-          coef[m] = elt(a.terms()[j].coeff);
-          idx[m] = var_slot(a.terms()[j].v);
-          sh[m] = a.terms()[j].shift;
-        }
-        Val term = consts(coef) * vars.reindex(idx);
-        if (nc.shifted) term = term * pw.reindex(sh);
-        sum = j == 0 ? term : sum + term;
-      }
-      for (size_t m = 0; m < n; ++m) node_slot[nc.members[m]] = next + m;
-      next += n;
-      all = all.concat(sum);
-    }
-    auto slots = [&](const std::vector<uint32_t> &nodes) {
-      std::vector<size_t> out(nodes.size());
-      for (size_t i = 0; i < nodes.size(); ++i) out[i] = node_slot[nodes[i]];
-      return out;
-    };
-
-    // A factor that is 1 on every assignment and of degree 16 in the
-    // committed values: (1 + b - b^2)^8 for the first bit b, which the
-    // domain's Boolean check makes 0 or 1. The placement rule writes the
-    // batched form of every predicate of degree at most 17, pinned or not,
-    // and that form of a group identity (one affine operand per product
-    // side and coordinate) does not fit in memory at these sizes; a
-    // predicate of higher degree goes to the circuit without it. The
-    // factor reads no challenge, so the identity's degree in rho is
-    // unchanged.
-    Val unit;
-    {
-      const Val b0 = Val(bits).slice(0, 1);
-      unit = consts({f.one()}) + b0 - b0 * b0;
-      for (int k = 0; k < 3; ++k) unit = unit * unit;
-    }
-    // The multipliers at rho, and their negatives: [2 N].
-    const Val lamv = (Val(ld).reshape({N, kLambdaDigits}) *
-                      pw.slice(0, kLambdaDigits))
-                         .sum(1);
-    const Val lams =
-        lamv.concat(lamv * consts(std::vector<AE>(N, elt(-1))));
-    // A class's multiplier index refers to its own N.
-    for (int c = 0; c < 2; ++c) {
-      const GroupClass &g = plan->cls[c];
-      if (g.groups == 0) continue;
-      const std::string cn = name + (c == 0 ? ".mod" : ".int");
-      auto mult = [&](const std::vector<uint32_t> &m) {
-        std::vector<size_t> out(m.size());
-        for (size_t i = 0; i < m.size(); ++i)
-          out[i] = m[i] < g.N ? m[i] : N + (m[i] - g.N);
-        return out;
+    // The identities at a challenge rho named NAME.rho SUFFIX (the first
+    // draw has no suffix): every group's identity tested at rho. Returns
+    // rho's id. The compiler may draw rho a second time to meet the
+    // domain's per-round target (the amplifier registered below), which
+    // declares these predicates again under a fresh challenge, so the
+    // function captures what it reads by value.
+    Domain<AF> *const Ap = &A;
+    const AF *const fp = &f;
+    const auto dg = digits;
+    const auto bt = bits;
+    const auto plan_v = plan;
+    auto identities = [Ap, fp, dg, bt, ld, Q, K, plan_v, W, NP, NB, N, L, kBase,
+                       kPTop, kPDegree, top_power,
+                       name](const std::string &suffix) -> size_t {
+      using namespace r1cs;
+      Domain<AF> &A = *Ap;
+      const AF &f = *fp;
+      const auto digits = dg;
+      const auto bits = bt;
+      const auto &plan = plan_v;
+      auto elt = [&f](int64_t x) {
+        return x >= 0 ? f.of_scalar(uint64_t(x))
+                      : f.negf(f.of_scalar(uint64_t(-x)));
       };
-      const Val prods = (all.reindex(slots(g.prod_a)) *
-                         all.reindex(slots(g.prod_b)) *
-                         lams.reindex(mult(g.prod_mult)))
-                            .reshape({g.groups, g.S})
-                            .sum(1);
-      const Val outs =
-          (all.reindex(slots(g.out_node)) * lams.reindex(mult(g.out_mult)))
-              .reshape({g.groups, g.N})
-              .sum(1);
-      Val lhs = prods - outs;
-      if (g.nq != 0) {
-        std::vector<AE> md(g.nq);
-        for (size_t i = 0; i < g.nq; ++i) md[i] = f.of_scalar(g.m_digits[i]);
-        const Val qv = (Val(Q[c]) * pw.slice(0, g.nq)).sum(1);
-        const Val mv = (consts(md) * pw.slice(0, g.nq)).sum();
-        const Val pv = pw.slice(kPDegree, kPDegree + 1) *
-                           consts({f.of_scalar(kPTop)}) -
-                       consts({f.one()});
-        lhs = lhs - (qv - mv) * pv;
-      }
-      const Val kv =
-          (Val(K[c]) * pw.slice(0, g.nk)).sum(1) -
-          pw.slice(0, g.nk).sum() * consts({f.of_scalar(g.carry_bound)});
-      const Val xb = pw.slice(1, 2) - consts({f.of_scalar(kBase)});
-      assert_zero((lhs - xb * kv) * unit, cn + ".identity")
-          .pin(Placement::kCircuit);
-    }
+      auto consts = [&](const std::vector<AE> &v) {
+        return A.constant(v, Shape{v.size()});
+      };
+        const auto rho = A.challenge(name + ".rho" + suffix, depends_on(ld));
+        std::vector<Val> sq;
+        sq.push_back(Val(rho));
+        while ((size_t{1} << sq.size()) <= top_power)
+          sq.push_back(sq.back() * sq.back());
+        const Val pw = powers(A, sq, top_power);
+
+        // The variables' evaluations: wires (private, then public), bits, 1, 0.
+        const Val V = (Val(digits) * pw.slice(0, L)).sum(1);
+        const size_t one_slot = W + NP + NB, zero_slot = W + NP + NB + 1;
+        const Val vars = V.concat(Val(bits)).concat(consts({f.one(), f.zero()}));
+        auto var_slot = [&](const Var &v) {
+          switch (v.kind()) {
+            case Kind::kOne:
+              return one_slot;
+            case Kind::kWire:
+              return size_t(v.index());
+            case Kind::kPub:
+              return W + size_t(v.index());
+            default:
+              return W + NP + size_t(v.index());
+          }
+        };
+        // The nodes: one variable reads its slot; the others are sums of
+        // coefficient times variable (times a power of rho for a shift),
+        // built per class of (terms rounded up to a power of two, shifted).
+        struct NodeClass {
+          size_t arity = 0;
+          bool shifted = false;
+          std::vector<uint32_t> members;
+        };
+        std::map<std::pair<size_t, bool>, NodeClass> classes;
+        std::vector<size_t> node_slot(plan->nodes.size(), zero_slot);
+        for (size_t i = 1; i < plan->nodes.size(); ++i) {
+          const Lc &a = plan->nodes[i];
+          if (a.is_var()) {
+            node_slot[i] = var_slot(a.terms()[0].v);
+            continue;
+          }
+          size_t arity = 1;
+          while (arity < a.size()) arity *= 2;
+          bool shifted = false;
+          for (const Term &t : a.terms()) shifted = shifted || t.shift != 0;
+          NodeClass &nc = classes[{arity, shifted}];
+          nc.arity = arity;
+          nc.shifted = shifted;
+          nc.members.push_back(uint32_t(i));
+        }
+        Val all = vars;
+        size_t next = zero_slot + 1;
+        for (const auto &[key, nc] : classes) {
+          const size_t n = nc.members.size();
+          Val sum;
+          for (size_t j = 0; j < nc.arity; ++j) {
+            std::vector<AE> coef(n, f.zero());
+            std::vector<size_t> idx(n, zero_slot), sh(n, 0);
+            for (size_t m = 0; m < n; ++m) {
+              const Lc &a = plan->nodes[nc.members[m]];
+              if (j >= a.size()) continue;
+              coef[m] = elt(a.terms()[j].coeff);
+              idx[m] = var_slot(a.terms()[j].v);
+              sh[m] = a.terms()[j].shift;
+            }
+            Val term = consts(coef) * vars.reindex(idx);
+            if (nc.shifted) term = term * pw.reindex(sh);
+            sum = j == 0 ? term : sum + term;
+          }
+          for (size_t m = 0; m < n; ++m) node_slot[nc.members[m]] = next + m;
+          next += n;
+          all = all.concat(sum);
+        }
+        auto slots = [&](const std::vector<uint32_t> &nodes) {
+          std::vector<size_t> out(nodes.size());
+          for (size_t i = 0; i < nodes.size(); ++i) out[i] = node_slot[nodes[i]];
+          return out;
+        };
+
+        // The multipliers at rho, and their negatives: [2 N].
+        const Val lamv = (Val(ld).reshape({N, kLambdaDigits}) *
+                          pw.slice(0, kLambdaDigits))
+                             .sum(1);
+        const Val lams =
+            lamv.concat(lamv * consts(std::vector<AE>(N, elt(-1))));
+        // A class's multiplier index refers to its own N.
+        for (int c = 0; c < 2; ++c) {
+          const GroupClass &g = plan->cls[c];
+          if (g.groups == 0) continue;
+          const std::string cn = name + (c == 0 ? ".mod" : ".int");
+          auto mult = [&](const std::vector<uint32_t> &m) {
+            std::vector<size_t> out(m.size());
+            for (size_t i = 0; i < m.size(); ++i)
+              out[i] = m[i] < g.N ? m[i] : N + (m[i] - g.N);
+            return out;
+          };
+          const Val prods = (all.reindex(slots(g.prod_a)) *
+                             all.reindex(slots(g.prod_b)) *
+                             lams.reindex(mult(g.prod_mult)))
+                                .reshape({g.groups, g.S})
+                                .sum(1);
+          const Val outs =
+              (all.reindex(slots(g.out_node)) * lams.reindex(mult(g.out_mult)))
+                  .reshape({g.groups, g.N})
+                  .sum(1);
+          Val lhs = prods - outs;
+          if (g.nq != 0) {
+            std::vector<AE> md(g.nq);
+            for (size_t i = 0; i < g.nq; ++i) md[i] = f.of_scalar(g.m_digits[i]);
+            const Val qv = (Val(Q[c]) * pw.slice(0, g.nq)).sum(1);
+            const Val mv = (consts(md) * pw.slice(0, g.nq)).sum();
+            const Val pv = pw.slice(kPDegree, kPDegree + 1) *
+                               consts({f.of_scalar(kPTop)}) -
+                           consts({f.one()});
+            lhs = lhs - (qv - mv) * pv;
+          }
+          const Val kv =
+              (Val(K[c]) * pw.slice(0, g.nk)).sum(1) -
+              pw.slice(0, g.nk).sum() * consts({f.of_scalar(g.carry_bound)});
+          const Val xb = pw.slice(1, 2) - consts({f.of_scalar(kBase)});
+          assert_zero(lhs - xb * kv, cn + ".identity" + suffix)
+              .pin(Placement::kCircuit);
+        }
+      return rho.id;
+    };
+    const size_t first = A.predicates().size();
+    rho_id = identities("");
+    amplifier_own = {A.index, first, A.predicates().size()};
+    again = [identities](unsigned copy) {
+      return std::vector<size_t>{identities("#" + std::to_string(copy))};
+    };
+  }
+
+  // Registers the identities' second draw of rho with SYS (the round
+  // target's pass draws it when the domain's target asks for it).
+  template <class Sys>
+  void register_amplifier(Sys &sys, const std::string &name) const {
+    if (again) sys.amplifier(name, {rho_id}, amplifier_own, again);
   }
 
   static unsigned __int128 mulmod(unsigned __int128 a, unsigned __int128 b,

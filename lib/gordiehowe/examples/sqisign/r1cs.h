@@ -449,6 +449,12 @@ struct GroupClass {
   size_t nq = 0, nk = 0;
   std::vector<uint64_t> m_digits;
   uint64_t carry_bound = 0;
+  // The shifted carries K + carry_bound are range-checked into [0, N) for
+  // some N with 2 carry_bound < N <= carry_max (a MaxBound): the largest
+  // carry_max for which the identity's two sides stay below the Goldilocks
+  // prime, so that the compiler may pick one-sided digits whose top lies
+  // above 2 carry_bound.
+  uint64_t carry_max = 0;
   // The largest coefficient bound of the identity's left side.
   unsigned __int128 bound = 0;
   // The degree bound of the identity in X.
@@ -619,10 +625,22 @@ struct Plan {
       g.nk = degree;  // K has degree one less than T
       g.degree = degree;
       // Both sides' coefficients: |T_i| <= tmax, and those of
-      // (X - B)(K' - S) with K' in [0, 2 kb]: at most (B + 1) kb in the
-      // honest range, and the range check allows K' up to 2 kb, so
-      // |K' - kb| <= kb.
-      g.bound = tmax + (kBase + 1) * kb;
+      // (X - B)(K' - S) with S = kb are at most (B + 1) max |K' - kb|. The
+      // honest K' lie in [0, 2 kb]; the range check admits K' below some
+      // N <= carry_max, so |K' - kb| <= max(kb, carry_max - 1 - kb). The
+      // room R = (p - 1 - tmax) / (B + 1) is the largest |K' - kb| that
+      // keeps the bound below p, and carry_max = kb + R + 1 (at most 2^62,
+      // which no table reaches).
+      if (tmax >= kGoldilocks)
+        throw std::logic_error("r1cs: a group's bound reaches the field");
+      const unsigned __int128 room = (kGoldilocks - 1 - tmax) / (kBase + 1);
+      if (room < kb)
+        throw std::logic_error("r1cs: a group's bound reaches the field");
+      const unsigned __int128 cap = static_cast<unsigned __int128>(1) << 62;
+      const unsigned __int128 cmax = std::min(kb + room + 1, cap);
+      g.carry_max = uint64_t(cmax);
+      const unsigned __int128 dev = std::max(kb, cmax - 1 - kb);
+      g.bound = tmax + (kBase + 1) * dev;
       if (g.bound >= kGoldilocks)
         throw std::logic_error("r1cs: a group's bound reaches the field");
     }

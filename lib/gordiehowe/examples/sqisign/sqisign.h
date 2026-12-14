@@ -187,10 +187,11 @@ struct Core {
     plan = std::make_shared<const r1cs::Plan>(r1cs::Plan::make(*tape, po));
 
     param_sets::DomainRounds rounds = P::kFormat.lattice_emulated.odd;
-    const uint64_t degree = plan->challenge_degree(tape->radix);
     const uint16_t own = rounds.target_half != 0 ? rounds.target_half
                                                  : P::kTargets.ligero_half;
-    rounds.target_half = round_target(AF::kBits, degree, own);
+    // The identities' rho is drawn twice when one draw misses the target
+    // (Emulated::register_amplifier), so the domain keeps the set's own.
+    rounds.target_half = own;
     target_half = rounds.target_half;
 
     const HF *ph = &env.hf;
@@ -230,6 +231,7 @@ struct Core {
     }
     em = std::make_unique<Emulated<AF>>(A, tape, plan, "r1cs",
                                         NP != 0 ? &pubd : nullptr);
+    em->register_amplifier(sys, "r1cs.rho");
     if (!hashes()) return;
     auto &h = *hp;
 

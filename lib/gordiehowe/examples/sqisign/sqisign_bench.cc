@@ -192,15 +192,17 @@ struct MulSystem {
             std::shared_ptr<const r1cs::Plan> plan)
       : sys("gh-sqisign-mul-v1") {
     param_sets::DomainRounds rounds = P::kFormat.lattice_emulated.odd;
-    const uint64_t degree = plan->challenge_degree(tape->radix);
     const uint16_t own = rounds.target_half != 0 ? rounds.target_half
                                                  : P::kTargets.ligero_half;
-    rounds.target_half = round_target(AF::kBits, degree, own);
+    // The identities' rho is drawn twice when one draw misses the target
+    // (Emulated::register_amplifier), so the domain keeps the set's own.
+    rounds.target_half = own;
     target_half = rounds.target_half;
     auto &A = sys.domain(
         domain_profile<P>(env.af, env.rsa.factory(), rounds), "A");
     em = std::make_unique<Emulated<AF>>(A, std::move(tape), std::move(plan),
                                         "r1cs");
+    em->register_amplifier(sys, "r1cs.rho");
   }
   uint16_t target_half = 0;
 };
