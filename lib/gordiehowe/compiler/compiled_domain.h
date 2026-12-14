@@ -4922,6 +4922,12 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
       batch_not = "it is of degree " + std::to_string(degree) +
                   ", above the " + std::to_string(kMaxBatchDegree) +
                   " a batch admits";
+    } else if (pin != Placement::kAuto && pin != Placement::kBatch) {
+      // A predicate pinned to another target needs no batched form, and
+      // building one can cost more than the rest of the compilation: a sum
+      // of many products with one affine operand per side and coordinate
+      // (an emulated-field identity) expands into one operand per term.
+      batch_not = std::string("pinned to ") + placement_name(pin);
     } else {
       // No affine form (gates on constants that only fold here): an affine
       // polynomial joins a batch in the shape a b + c.
