@@ -29,8 +29,9 @@
 //
 // It is computed once when the system is built. C is a public computation
 // on the key, cached: the key's expansion (SHAKE128 in counter mode or
-// AES-128-CTR) and one pass over the blocks of P. The N G linear forms and
-// the N G products are committed.
+// AES-128-CTR) and a contraction with K. Store C[p,q] + C[q,p] for p < q
+// and C[p,p] on the diagonal, preserving x^T C x even for asymmetric P.
+// The N G linear forms and the N G products are committed.
 //
 // The target is SHAKE256(SHAKE256(pk, 48) || SHAKE256(M, 64) || salt), one
 // permutation in the Keccak batch with the private salt. The key's digest
@@ -41,6 +42,8 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SNOVA_SNOVA_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SNOVA_SNOVA_H_
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -50,6 +53,7 @@
 
 #include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/examples/sigpop/common.h"
+#include "gordiehowe/examples/sigpop/upper.h"
 #include "gordiehowe/examples/snova/snova_host.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/lib/message.h"
@@ -142,6 +146,63 @@ struct Pop {
     return table;
   }
 
+  // Contract K with the public nibbles of P. A tile spans a few entries
+  // of each (i,j) block. Expand the four basis rows into all 16 choices
+  // in local storage, then reuse them across all n^2 blocks. The indices
+  // are entirely public. Combining four terms per pass amortizes traffic
+  // to the running sums without storing 16 copies of the whole table.
+  static std::vector<E> pack_key(const F &f, const Params &p, size_t groups,
+                                 const std::vector<E> &table,
+                                 const host::Expanded &ex) {
+    const size_t n = p.n(), lr = p.lr(), N = p.vars(), l2 = p.l * p.l;
+    const size_t terms = p.m1 * l2, blocks = n * n;
+    constexpr size_t kWidth = 4, kBatch = 4;
+    using Tile = std::array<E, kWidth>;
+    std::array<std::array<Tile, 16>, kBatch> lut{};
+    std::vector<Tile> sums(blocks);
+    // [m, k1, k2, i, j], zero padded to a full batch.
+    const size_t padded = kBatch * ((terms + kBatch - 1) / kBatch);
+    std::vector<uint8_t> indices(padded * blocks);
+    for (size_t u = 0; u < terms; ++u)
+      for (size_t b = 0; b < blocks; ++b)
+        indices[u * blocks + b] = ex.p[((u / l2) * blocks + b) * l2 + u % l2];
+
+    std::vector<E> out(groups * sigpop::triangle(N), f.zero());
+    for (size_t g = 0; g < groups; ++g)
+      for (size_t h = 0; h < lr * lr; h += kWidth) {
+        const size_t len = std::min(kWidth, lr * lr - h);
+        std::fill(sums.begin(), sums.end(), Tile{});
+        for (size_t u = 0; u < terms; u += kBatch) {
+          for (size_t a = 0; a < kBatch && u + a < terms; ++a)
+            for (size_t bit = 0; bit < 4; ++bit) {
+              const E *row =
+                  &table[((g * terms + u + a) * 4 + bit) * lr * lr + h];
+              const size_t mask = size_t{1} << bit;
+              for (size_t v = 0; v < mask; ++v)
+                for (size_t t = 0; t < len; ++t)
+                  lut[a][mask + v][t] = f.addf(lut[a][v][t], row[t]);
+            }
+          const uint8_t *idx = &indices[u * blocks];
+          for (size_t b = 0; b < blocks; ++b)
+            for (size_t a = 0; a < kBatch; ++a) {
+              const Tile &x = lut[a][idx[a * blocks + b]];
+              for (size_t t = 0; t < kWidth; ++t) f.add(sums[b][t], x[t]);
+            }
+        }
+        for (size_t t = 0; t < len; ++t) {
+          const size_t r = (h + t) / lr, c = (h + t) % lr;
+          for (size_t i = 0; i < n; ++i)
+            for (size_t j = 0; j < n; ++j) {
+              const size_t x = i * lr + r, y = j * lr + c;
+              f.add(out[sigpop::upper_index(N, g, std::min(x, y),
+                                            std::max(x, y))],
+                    sums[i * n + j][t]);
+            }
+        }
+      }
+    return out;
+  }
+
   Pop(const Params &params, Message message, size_t bytes)
       : set(params),
         mode(message),
@@ -164,56 +225,24 @@ struct Pop {
     vec = h.priv(Bit{}, "sig.vector", Shape{N, 4});
     salt = h.priv(Bit{}, "sig.salt", 8 * kSaltBytes);
 
-    // C^g, [G N, N].
+    // Fold the asymmetric C^g into its upper triangle.
     const auto table = key_free_table(f, p, k16, G);
     const auto matrix =
-        h.pub(Field{}, "pk.packed", Shape{G * N, N}, depends_on(pk),
-              computes("snova-packed-map",
+        h.pub(Field{}, "pk.packed", Shape{G, sigpop::triangle(N)}, depends_on(pk),
+              computes("snova-upper-map",
                        {p.v, p.o, p.l, p.r, p.m1, p.aes, width}),
               [p, pf, G, table](const std::vector<uint8_t> &keyb) {
-                const F &f = *pf;
-                const size_t n = p.n(), l = p.l, lr = p.lr(), m1 = p.m1;
-                const size_t N = p.vars();
-                host::Expanded ex;
                 try {
-                  ex = host::expand_pk(p, keyb);
+                  return pack_key(*pf, p, G, *table, host::expand_pk(p, keyb));
                 } catch (const std::invalid_argument &e) {
                   throw StatementRefused(e.what());
                 }
-                std::vector<E> out(G * N * N, f.zero());
-                std::vector<E> block(lr * lr);
-                for (size_t g = 0; g < G; ++g)
-                  for (size_t i = 0; i < n; ++i)
-                    for (size_t j = 0; j < n; ++j) {
-                      std::fill(block.begin(), block.end(), f.zero());
-                      for (size_t m = 0; m < m1; ++m) {
-                        const uint8_t *blk =
-                            &ex.p[((m * n + i) * n + j) * l * l];
-                        for (size_t kk = 0; kk < l * l; ++kk) {
-                          const uint8_t v = blk[kk];
-                          for (unsigned bit = 0; bit < 4; ++bit) {
-                            if (!((v >> bit) & 1)) continue;
-                            const E *row =
-                                &(*table)[(((g * m1 + m) * l * l + kk) * 4 +
-                                           bit) *
-                                          lr * lr];
-                            for (size_t t = 0; t < lr * lr; ++t)
-                              f.add(block[t], row[t]);
-                          }
-                        }
-                      }
-                      for (size_t a = 0; a < lr; ++a)
-                        for (size_t b = 0; b < lr; ++b)
-                          out[(g * N + i * lr + a) * N + j * lr + b] =
-                              block[a * lr + b];
-                    }
-                return out;
               })
             .cache();
 
     // x in F, the linear forms and the products.
     const auto s = Bits(vec).from_digits(k16.root);
-    const auto forms = h.priv("map.forms", ops::RowDot(matrix)(s));
+    const auto forms = h.priv("map.forms", sigpop::upper_dot(matrix, G, N)(s));
     std::vector<size_t> rep(G * N);
     for (size_t r = 0; r < rep.size(); ++r) rep[r] = r % N;
     const auto products = h.priv("map.products", forms * s.reindex(rep));

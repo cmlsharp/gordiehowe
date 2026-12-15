@@ -9,7 +9,7 @@
 // depend on them. The system replays the verifier:
 //
 // The ciphers. AES-128 runs bit-sliced on committed bits
-// (sigpop/aes_lanes.h): every S-box is a circuit of 34 AND gates whose
+// (sigpop/aes_lanes.h): every S-box is a circuit of 32 AND gates whose
 // products are committed bits of the Keccak batch, a key per lane, in
 // groups of 256 keys (the internal nodes, then the leaves), each key's
 // schedule and its blocks on the same lanes. The cipher's outputs are AES

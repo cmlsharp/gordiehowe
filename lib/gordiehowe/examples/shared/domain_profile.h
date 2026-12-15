@@ -44,6 +44,7 @@
 #include <type_traits>
 
 #include "algebra/fp_p128.h"
+#include "algebra/fp326.h"
 #include "params/param_sets.h"
 #include "ec/p256.h"
 #include "gordiehowe/compiler/ligero_choice.h"
@@ -215,6 +216,16 @@ DomainProfile<F, RSF, typename P::ProtocolHash> domain_profile(
     p.prime = Space::kField;
     p.rate = rates.p256;
     p.block_grid = BlockGrid::kPowerOfTwo;
+  } else if constexpr (std::is_same_v<F, Fp326>) {
+    // As for P-256 the encoder uses extension-field convolution. The
+    // placement costs are estimates. They do not select security targets.
+    p.field_name = "F_p326";
+    p.prime = Space::kField;
+    p.rate = rates.p256;
+    p.block_grid = BlockGrid::kPowerOfTwo;
+    p.rates = param_sets::placement_rates<Fp256Base>();
+    p.rates.field = "Fp326";
+    p.rates.source = "estimate from P-256";
   } else if constexpr (std::is_same_v<F, Fp128<>>) {
     p.field_name = "Fp128";
     p.prime = Space::kField;

@@ -1202,7 +1202,7 @@ inline void c_matrix(Circuit &c, const Scalar entries[4], Zn out[4],
       if (e.bit(i)) lv.w[i / 64] |= uint64_t{1} << (i % 64);
     }
     const Bt t = c.bit(e.bit(top));
-    const Zn lw = {bd.wire_raw(limbs_of(lv)), lv};
+    const Zn lw = {bd.scalar_wire(limbs_of(lv)), lv};
     bd.assert_int({}, lw.lc - bits_lc(rx, low));
     // z = (low == 0), with an inverse of a nonzero low part.
     const Bt z = c.bit(lv.is_zero());
@@ -1283,7 +1283,7 @@ inline CPoint c_biscalar(Circuit &c, const CBasis &B, const Zn &a, const Zn &b,
   Scalar sone;
   sone.w[0] = 1;
   auto zwire = [&](const Scalar &v) {
-    return Zn{bd.wire_raw(limbs_of(v)), v};
+    return Zn{bd.scalar_wire(limbs_of(v)), v};
   };
   auto point_mux = [&](const CPoint &base,
                        const std::vector<std::pair<Bt, CPoint>> &alts) {

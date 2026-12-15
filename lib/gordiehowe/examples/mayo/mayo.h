@@ -34,6 +34,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_MAYO_MAYO_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_MAYO_MAYO_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -45,6 +46,7 @@
 #include "gordiehowe/examples/sigpop/aes_lanes.h"
 #include "gordiehowe/examples/sigpop/aes.h"
 #include "gordiehowe/examples/sigpop/common.h"
+#include "gordiehowe/examples/sigpop/upper.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/lib/message.h"
 #include "gordiehowe/lib/message_builders.h"
@@ -149,23 +151,24 @@ struct Pop {
     const Bits inputs =
         sigpop::repeated(iv, blocks).reshape({blocks, 16, 8}) +
         sigpop::constant_bytes_expr(h, counters, {blocks, 16, 8});
-    // Bit-sliced AES (sigpop/aes_lanes.h): the blocks ride the lane axis,
-    // padded to a multiple of 64 with copies of the last block, and the key
-    // is the same in every lane (each lane runs its own schedule). The
-    // stream is committed, so that what reads it is affine in it.
+    // Only the counter varies. Share one 64-lane schedule across all
+    // groups of blocks. Using a full word of identical keys keeps the
+    // round-key reads aligned in the bit-sliced batch. Pad the last
+    // group with copies of its final block and discard those outputs.
     using Lanes = sigpop::AesLanes<F>;
     const size_t KB = 64 * ((blocks + 63) / 64);
-    std::vector<size_t> spread_key(128 * KB), spread_in(128 * KB),
-        gather(128 * blocks);
+    const Bits keys =
+        key.reshape({16, 8, 1}).reindex(std::vector<size_t>(64, 0), 2);
+    auto rk = Lanes::schedule(h, "lambda.key", keys);
+    std::vector<size_t> repeat(KB);
+    for (size_t i = 0; i < KB; ++i) repeat[i] = i % 64;
+    for (Bits &round : rk) round = round.reindex(repeat, 2);
+    std::vector<size_t> spread_in(128 * KB), gather(128 * blocks);
     for (size_t q = 0; q < 128; ++q)
-      for (size_t kk = 0; kk < KB; ++kk) {
-        spread_key[q * KB + kk] = q;
+      for (size_t kk = 0; kk < KB; ++kk)
         spread_in[q * KB + kk] = std::min(kk, blocks - 1) * 128 + q;
-      }
     for (size_t j = 0; j < blocks; ++j)
       for (size_t q = 0; q < 128; ++q) gather[j * 128 + q] = q * KB + j;
-    const auto rk = Lanes::schedule(
-        h, "lambda.key", Bits(key.flat().reindex(spread_key).reshape({16, 8, KB})));
     const Bits ct = Lanes::encrypt(
         h, "lambda", rk,
         Bits(inputs.flat().reindex(spread_in).reshape({16, 8, KB})));
@@ -203,10 +206,10 @@ struct Pop {
                             .reshape({G * kn, m})
                             .sum(1);
 
-    // M^g, [G k n, k n].
+    // M^g already vanishes below the diagonal.
     const auto matrix =
-        h.pub(Field{}, "pk.packed", Shape{G * kn, kn}, depends_on(pk),
-              computes("mayo-packed-map", {n, m, p.o, k, width}),
+        h.pub(Field{}, "pk.packed", Shape{G, sigpop::triangle(kn)}, depends_on(pk),
+              computes("mayo-upper-map", {n, m, p.o, k, width}),
               [p, emb, pf, G](const std::vector<uint8_t> &keyb) {
                 const F &f = *pf;
                 const size_t n = p.n, m = p.m, k = p.k, kn = k * n;
@@ -218,35 +221,38 @@ struct Pop {
                   throw StatementRefused(e.what());
                 }
                 const auto table = packed_table(f, emb, m);
-                std::vector<E> out(G * kn * kn, f.zero());
-                std::vector<uint8_t> coef(m), sym(m);
+                std::vector<E> out(G * sigpop::triangle(kn), f.zero());
+                std::vector<uint8_t> coef(m);
                 for (size_t i = 0; i < k; ++i)
                   for (size_t j = i; j < k; ++j) {
                     // z^e as a table: col[a][v] = packed(z^(e + a) v), by
                     // group.
                     const auto mat = host::power_matrix(p, p.exponent(i, j));
                     std::vector<E> col(G * m * 16, f.zero());
+                    std::vector<std::vector<size_t>> active(G);
                     for (size_t a = 0; a < m; ++a)
-                      for (size_t b = 0; b < m; ++b)
+                      for (size_t b = 0; b < m; ++b) {
+                        if (!mat[b][a]) continue;
+                        const size_t g = b / emb.width;
+                        if (active[g].empty() || active[g].back() != a)
+                          active[g].push_back(a);
                         for (unsigned v = 1; v < 16; ++v)
-                          f.add(col[((b / emb.width) * m + a) * 16 + v],
+                          f.add(col[(g * m + a) * 16 + v],
                                 table[b][host::kF.mul(mat[b][a], uint8_t(v))]);
+                      }
                     for (size_t r = 0; r < n; ++r)
-                      for (size_t c = r; c < n; ++c) {
+                      for (size_t c = r + (i != j); c < n; ++c) {
                         const uint8_t *src = &epk[host::term(p, r, c) * mb];
                         for (size_t a = 0; a < m; ++a)
                           coef[a] = host::nibble(src, a);
                         for (size_t g = 0; g < G; ++g) {
                           E w = f.zero();
-                          for (size_t a = 0; a < m; ++a)
+                          for (size_t a : active[g])
                             f.add(w, col[(g * m + a) * 16 + coef[a]]);
-                          const size_t row = (g * k + i) * n;
-                          if (i == j) {
-                            out[(row + r) * kn + i * n + c] = w;
-                          } else if (r != c) {
-                            out[(row + r) * kn + j * n + c] = w;
-                            out[(row + c) * kn + j * n + r] = w;
-                          }
+                          const size_t row = i * n, col0 = j * n;
+                          out[sigpop::upper_index(kn, g, row + r, col0 + c)] = w;
+                          if (i != j)
+                            out[sigpop::upper_index(kn, g, row + c, col0 + r)] = w;
                         }
                       }
                   }
@@ -257,7 +263,7 @@ struct Pop {
     // s in F, the forms W and the products.
     const auto s = Bits(vec).from_digits(k16.root);
     const auto forms =
-        h.priv("map.forms", ops::RowDot(matrix)(s) + linear);
+        h.priv("map.forms", sigpop::upper_dot(matrix, G, kn)(s) + linear);
     std::vector<size_t> rep(G * kn);
     for (size_t r = 0; r < rep.size(); ++r) rep[r] = r % kn;
     const auto products = h.priv("map.products", forms * s.reindex(rep));

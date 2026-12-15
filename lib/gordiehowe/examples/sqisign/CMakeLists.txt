@@ -10,9 +10,9 @@ target_link_libraries(sqisign_bench OpenSSL::Crypto)
 
 # The host verifier and every part's tape on the checked-in fixture, and
 # the proof of the part that ends at the challenge curve with its negative
-# cases. The proof of possession compiles for about a minute and a half and
-# proves in seconds with about 15 GB, so it is run by hand:
-#   sigpop_bench bench --fixtures DIR --schemes sqisign-1 --profile v2 --check
+# cases. The full native proof runs under SigPop.sqisign-1.
+gordiehowe_add_test(sqisign_native_test SETS rom_sqi)
+target_link_libraries(sqisign_native_test OpenSSL::Crypto)
 set(GH_SQISIGN_FIXTURE
     ${CMAKE_SOURCE_DIR}/../analysis/signature-pop/fixtures/sqisign_p324_3.bin)
 add_test(NAME Sqisign.host
@@ -22,3 +22,6 @@ add_test(NAME Sqisign.challenge.v2
                  ${GH_SQISIGN_FIXTURE} --profile v2 --reps 1 --check)
 set_tests_properties(Sqisign.challenge.v2 PROPERTIES
                      ENVIRONMENT "GH_THREADS=single")
+add_test(NAME Sqisign.mul.v2q
+         COMMAND sqisign_bench mul --profile v2q --mults 256 --reps 1)
+set_tests_properties(Sqisign.mul.v2q PROPERTIES ENVIRONMENT "GH_THREADS=single")

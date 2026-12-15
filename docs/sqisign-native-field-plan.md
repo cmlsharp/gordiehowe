@@ -1,6 +1,42 @@
-# Proving SQIsign verification in its own field: a design plan
+# Native SQIsign arithmetic
 
-Status: proposal, not started. It extends GordieHowe (GH) with a prime-field domain over the SQIsign level-1 prime `p = 3 * 2^324 - 1`. It then moves the SQIsign proof of possession (`lib/gordiehowe/examples/sqisign/`) onto that domain. The emulated version stays as the fallback and the baseline.
+## Wire encoding, 15 December 2026
+
+The native relation now uses the system suffix `-native-v2`. Each field and subfield element occupies 41 little-endian bytes. Decoding zero-extends all 41 bytes and checks the result against `p`. This rejects `p`, larger encodings and either unused high bit. Sampling still uses rejection at the exact modulus bit length. The Montgomery representation and FFT arithmetic still use six 64-bit words.
+
+Rebuild the system and regenerate native proofs. The 48-byte format in `-native-v1` has a different transcript. SQIsign public keys and signatures retain their reference encodings. See the [paired proof sizes](../analysis/signature-pop/README.md#performance-changes-on-15-december).
+
+## Implementation, 14 December 2026
+
+The default `sqisign-1` in `sigpop_bench` now uses the [level-1 SQIsign prime](https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf#page=97) `p = 3 * 2^324 - 1`. The same full verifier tape also runs as `sqisign-1-emulated`. Both take the original public key and issued signature. The binary domain still computes SHAKE256 and the MAC still binds the two domains' bits. Recompile the systems before generating or verifying proofs.
+
+[Single-thread measurements and the benchmark protocol](../analysis/signature-pop/README.md#performance-changes-on-14-december) cover both profiles. On `icom` at `v2` with a public message the change took proving from 8.99 s to 3.78 s, verification from 1.92 s to 0.47 s and the proof from 2.83 MB to 0.62 MB. Peak resident memory during proving fell from 13,891 MiB to 1,713 MiB.
+
+### Field and bounds
+
+- [Fp326](../lib/algebra/fp326.h) uses six 64-bit words in Montgomery form. Adding the low limb times `p` cancels the low limb and adds 48 times that limb starting at bit 320. The first version used a 48-byte canonical encoding and rejection sampling at the modulus's actual bit length.
+- [The encoder](../lib/algebra/reed_solomon_fp326.h) keeps Reed–Solomon symbols in the prime field. FFT convolution uses the extension with `i² = -1` and a root of order `2^31`. The two instantiations pair this field with the usual binary fields and transcript hashes. P-256 placement costs are estimates used for planning.
+- No global bound width change was needed. The native relation bounds sums of absolute terms with checked 640-bit arithmetic. Interval propagation can return no interval for a full field element above its 300-bit cap. The normal MAC needs no square of `p`. The optional rescaled exponent link now reports overflow if its error estimate would require that square.
+
+### Exact integer equations
+
+[Native](../lib/gordiehowe/examples/sqisign/native.h) commits one field element per wire. Every equation is checked modulo `p`. A wire read as an integer is also recomposed from range-checked 12-bit digits. There are 17 digits for the bounded Euclidean scalars and slacks, and 28 for full-width integers. Public digits come from the verifier's key computation. For an encoding that feeds the hash, every digit equals the weighted sum of its individual bits.
+
+Let `D` be the product sum minus the output of a constraint over the integers. At construction time the builder bounds its absolute value by summing the absolute monomial bounds. The ranges and term shifts all come from the public tape.
+
+1. For `|D| < p`, the field equation suffices.
+2. For larger bounds the builder requires `|D| < p B`, with `B = 2^24`. Compute `Dlo` from the low two digits of every integer, dropping shifts of two digits or more. The builder also requires `|Dlo| < 2048 B`. The prover supplies `k` in `[0,4096)` and the circuit checks `Dlo = (k - 2048) B` in the field. Both sides are small enough for this equality to hold over the integers. Thus `B` divides `D`. Since `p` is odd, `p B` divides `D`, forcing `D = 0`.
+3. Construction fails if either required bound cannot be certified. There is no probabilistic batching of the tape's integer identities in the native path.
+
+The native tests compare field products with OpenSSL and the SQIsign host representation, check the FFT root order, and attempt to substitute `p` for zero in an integer equality. The existing [completeness restrictions](signature-pop.md#sqisign) still apply. These are implementation checks. No Lean certificate or independent audit of this scheme is claimed.
+
+### Emulated fallback
+
+The fallback uses up to 1,024 constraint slots per group, with the coefficient bounds still limiting group size. The three-word multiplier used in the original `v2q` run had at most 192 bits of entropy. Drawing the later evaluation challenge twice cannot repair a collision in that earlier draw. [Multiplier](../lib/gordiehowe/examples/sqisign/r1cs.h) now uses three independent Goldilocks words at `v2` and four at `v2q`. It partitions each word into range-checked parts at both digit boundaries and bit 32. The two halves enforce canonicality, and every packed digit fits its radix. All digits together occupy at most 324 bits. Hence no two word vectors map to the same residue modulo `p`. For any one false group, fixing the other slots leaves at most one choice for a multiplier on a false equation. This gives error at most `1/p_G^3` or `1/p_G^4` for this draw under uniform sampling, where `p_G = 2^64 - 2^32 + 1`. The separate evaluation challenge still uses the compiler's amplifier.
+
+## Original proposal
+
+The following estimates and steps record the design before implementation. The decisions above supersede its assumptions about global bound widths, integer checks and scheme names.
 
 ## Why
 

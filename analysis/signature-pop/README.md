@@ -25,9 +25,128 @@ ctest --test-dir build -R SigPop --output-on-failure
 
 `sigpop_bench` is the master benchmark: without `--schemes` it runs every implemented scheme's level-1 sets at one relation (or both) and one parameter set, and ends with a table. Each configuration prints one `GH_SIGPOP` record. `prove_ms` covers preparing the statement, witness generation, commitment and proving. `verify_ms` covers preparing the statement and verification. `key_ms` is the first preparation of the key, which runs the key's public computations. `--check` runs the negative cases.
 
-The FAEST, MQOM, SDitH and SQIsign systems take 1.5 to 6.5 minutes to build and compile and 10 to 28 GB to prove. `sigpop_bench list` shows each set's need, and `bench` skips a set that needs more than half of the machine's memory, with a note, unless `--any-memory` is given. Their fixtures other than MQOM's and SQIsign's are not checked in. `make_fixtures.sh` builds them.
+FAEST, MQOM and SDitH still take several minutes to build and compile, and about 10 to 28 GB to prove. Native SQIsign builds and compiles in about 16 seconds and proves in under 2 GiB. `sigpop_bench list` shows each set's need, and `bench` skips a set that needs more than half of the machine's memory, with a note, unless `--any-memory` is given. Their fixtures other than MQOM's and SQIsign's are not checked in. `make_fixtures.sh` builds them.
 
 Each record also carries the resident memory of each phase (`source_mb`, `compile_peak_mb`, `loaded_mb`, `prove_peak_mb`, `verify_peak_mb`; Linux only) and whether malloc was told to keep freed memory (`malloc=retain`, the default; `--default-malloc` turns it off). [What these mean, and the numbers](#the-four-large-systems)
+
+## Performance changes on 15 December
+
+Each pair reads **before → after**. The baseline includes the 14 December changes on top of `c40a0d31`, including the 32-AND AES S-box and the native SQIsign system with 48-byte elements. The second build adds the changes described below. Both builds used the pinned flake on `icom` (AMD EPYC 9754, Clang 21.1.8, Release, `-O3 -march=native`). Each pair ran back to back on the same pinned logical CPU with `GH_THREADS=single`, `malloc=retain` and the same public key, signature and 32-byte message. Different pairs and tests ran concurrently. This shared machine showed substantial timing variation between runs.
+
+Prove, verify and proof size are medians of nine proofs after one warm-up, or five for SQIsign. Every timed proof verified. Key is a single measurement of the first statement preparation, before the warm-up. It includes packing the key and excludes building and compiling the system. The warm proof and verification measurements include preparing the statement with that cached key. The last two columns show process peak resident memory at compilation and during a separate proof. A few hundred bytes of variation are common from the random queries. The [CSV](2026-12-15.csv) includes the size ranges, build and compilation times, CPU assignments and the updated hidden-message rows from the [status table](../../docs/signature-pop.md#status). The harness uses `_mb` for MiB. The negative checks ran separately.
+
+At `v2` the MAYO-5 prover and verifier both took about half the time of the previous build. The MAYO proofs shrank by 5–10% across the two profiles. Native SQIsign lost 13–14% of its proof bytes with less than 1% timing change in either direction. The before and after proof-size ranges overlapped for every QR-UOV and SNOVA row. The gains there are in key preparation, proving and verification.
+
+Compilation can cost more. At `v2q`, MAYO-5 compilation went from 11.27 s to 18.18 s and peaked at 2,151 MiB, up from 1,285 MiB. Its prove peak fell from 1,595 to 1,320 MiB. At `v2`, SNOVA-V-B compilation used 175 MiB, up from 77 MiB. Its key preparation fell from 2,166 to 711 ms. Applications that compile once per proof should include these costs.
+
+To reproduce a row, build `sigpop_bench` as above. Use the same generated fixtures for both builds. For example, on a free CPU run
+
+```sh
+GH_THREADS=single taskset -c 80 build/bench/sigpop_bench bench \
+  --fixtures /path/to/fixtures --schemes mayo-5 --relation public --profile v2 --reps 9
+```
+
+### Public message at `v2`
+
+| Set | Key (ms) | Prove (ms) | Verify (ms) | Proof (B) | Compile (MiB) | Prove (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `mayo-1` | 73.62 → 32.77 | 154.16 → 115.02 | 44.53 → 31.19 | 55,158 → 50,020 | 360 → 355 | 356 → 322 |
+| `mayo-2` | 6.79 → 4.22 | 57.91 → 51.89 | 15.70 → 13.71 | 47,028 → 43,220 | 261 → 240 | 217 → 205 |
+| `mayo-3` | 188.00 → 59.47 | 204.45 → 147.68 | 64.53 → 42.20 | 67,332 → 61,860 | 727 → 1,133 | 715 → 678 |
+| `mayo-5` | 768.67 → 150.58 | 524.83 → 269.85 | 174.89 → 85.07 | 84,294 → 75,798 | 1,320 → 1,847 | 1,410 → 1,309 |
+| `qruov-1-l10-aes` | 238.75 → 18.43 | 280.66 → 139.66 | 116.98 → 50.82 | 103,046 → 102,854 | 127 → 128 | 265 → 129 |
+| `qruov-1-l3-aes` | 19.24 → 3.36 | 60.64 → 29.20 | 22.46 → 8.91 | 74,918 → 75,142 | 83 → 83 | 80 → 70 |
+| `qruov-3-l3-aes` | 55.69 → 13.80 | 91.42 → 56.02 | 37.16 → 19.46 | 96,902 → 96,806 | 115 → 115 | 150 → 119 |
+| `qruov-5-l3-aes` | 161.45 → 43.82 | 190.02 → 101.70 | 82.54 → 37.92 | 117,030 → 117,414 | 173 → 190 | 292 → 213 |
+| `snova-I-B` | 134.00 → 55.07 | 23.78 → 15.75 | 9.31 → 5.34 | 31,328 → 31,168 | 38 → 57 | 65 → 64 |
+| `snova-I-K` | 254.20 → 107.00 | 37.79 → 22.07 | 16.25 → 8.24 | 34,802 → 34,738 | 46 → 83 | 97 → 93 |
+| `snova-I-S` | 60.98 → 25.53 | 14.29 → 10.08 | 5.23 → 3.20 | 28,016 → 28,080 | 32 → 40 | 45 → 44 |
+| `snova-III-B` | 464.84 → 185.07 | 49.84 → 28.29 | 21.92 → 11.21 | 39,284 → 39,060 | 48 → 97 | 117 → 110 |
+| `snova-V-B` | 2,165.83 → 710.76 | 121.55 → 61.04 | 56.21 → 28.09 | 46,052 → 46,116 | 77 → 175 | 223 → 204 |
+| `sqisign-1` | 101.01 → 100.19 | 3,780.70 → 3,766.24 | 466.81 → 465.08 | 621,100 → 535,828 | 1,950 → 1,949 | 1,698 → 1,719 |
+
+### Public message at `v2q`
+
+| Set | Key (ms) | Prove (ms) | Verify (ms) | Proof (B) | Compile (MiB) | Prove (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `mayo-1` | 80.18 → 35.72 | 246.32 → 156.16 | 74.57 → 47.09 | 117,922 → 111,796 | 423 → 766 | 446 → 392 |
+| `mayo-2` | 6.27 → 4.45 | 95.26 → 82.43 | 29.65 → 24.36 | 98,432 → 91,744 | 281 → 241 | 271 → 247 |
+| `mayo-3` | 139.30 → 62.91 | 262.95 → 196.21 | 88.59 → 61.63 | 145,112 → 133,224 | 695 → 1,328 | 758 → 696 |
+| `mayo-5` | 544.82 → 167.38 | 674.41 → 355.32 | 242.16 → 114.43 | 178,486 → 164,102 | 1,285 → 2,151 | 1,595 → 1,320 |
+| `qruov-1-l10-aes` | 260.44 → 16.88 | 485.11 → 209.00 | 205.97 → 67.02 | 223,828 → 223,396 | 112 → 112 | 266 → 124 |
+| `qruov-1-l3-aes` | 12.71 → 3.57 | 73.97 → 54.76 | 24.50 → 14.98 | 166,220 → 166,316 | 87 → 87 | 92 → 81 |
+| `qruov-3-l3-aes` | 54.02 → 10.89 | 159.16 → 98.54 | 60.91 → 30.22 | 203,312 → 203,408 | 115 → 116 | 160 → 125 |
+| `qruov-5-l3-aes` | 154.63 → 42.89 | 315.71 → 170.71 | 129.56 → 57.58 | 238,970 → 238,618 | 152 → 155 | 296 → 205 |
+| `snova-I-B` | 183.34 → 63.37 | 37.02 → 25.40 | 12.29 → 6.74 | 77,166 → 77,214 | 56 → 63 | 88 → 80 |
+| `snova-I-K` | 508.22 → 126.01 | 57.33 → 34.20 | 20.98 → 10.21 | 85,456 → 85,504 | 62 → 87 | 130 → 114 |
+| `snova-I-S` | 81.82 → 29.79 | 24.14 → 18.35 | 7.12 → 4.41 | 69,388 → 69,196 | 45 → 53 | 61 → 57 |
+| `snova-III-B` | 558.59 → 164.41 | 58.07 → 34.94 | 21.16 → 10.57 | 85,504 → 85,408 | 61 → 83 | 127 → 111 |
+| `snova-V-B` | 5,858.16 → 676.11 | 167.82 → 64.48 | 67.62 → 23.23 | 106,596 → 106,116 | 97 → 163 | 272 → 224 |
+| `sqisign-1` | 98.80 → 102.99 | 4,944.92 → 4,909.07 | 533.01 → 529.37 | 791,168 → 687,870 | 1,956 → 1,955 | 1,783 → 1,776 |
+
+### What changed
+
+- **MAYO** shares one 64-lane AES-128 key schedule across all groups of counter blocks. For MAYO-5 this removes 640 copies of the schedule, or 1,638,400 committed bits across its S-box products and round keys. A single scalar schedule shortened the MAYO-2 public proof to about 40.5 KB at `v2`, but its unaligned broadcasts took 56.2 ms to prove and 16.7 ms to verify in a seven-proof comparison. The 64-lane variant took 50.4 and 13.6 ms with a 43.1 KB proof. The packed public map skips zero coefficients of the polynomial weight and stores the upper triangle.
+- **SNOVA** uses all 16 combinations of each group of four basis rows, expanding only a small tile at a time. Public key nibbles select the entries. The off-diagonal coefficients of the asymmetric matrix are combined before proving.
+- **QR-UOV** caches the upper block triangle using the anti-diagonals of each block. L10 at `v2` goes from 10,800,000 field entries to 1,043,100. Both the linear map and its transpose use bounded wide sums. The revised quotient range covers the worst case for each parameter set.
+- **SQIsign** uses [41-byte canonical encodings](../../docs/sqisign-native-field-plan.md#wire-encoding-15-december-2026) throughout the native transcript. Regenerate proofs for the new system version.
+
+The binary upper triangles and the QR-UOV blocks use one shared coefficient index map per matrix shape in the compiler's program description. All four quadratic-map schemes still commit the forms and their products. [Replacing those commitments](../../docs/signature-pop-quadratic-forms.md) is deferred.
+
+### Checks
+
+The packed-map tests compare forward products and transposes with dense calculations in both fields, including incomplete groups, asymmetric blocks, invalid keys and invalid layout indices. The 41-byte field tests cover canonical boundaries, bounds on writes and products against OpenSSL. All measured sets passed `--check` for public and hidden messages under both profiles. Those checks include a changed key and proof, changed messages, and invalid signature witnesses. QR-UOV also tests a negated signature vector that passes its quadratic equations and fails the sign rule.
+
+## Performance changes on 14 December
+
+These measurements compare `c40a0d31` with the optimized implementations on 14 December 2026. Each pair reads **before → after**. Each run used one pinned thread on `icom` (AMD EPYC 9754, Clang 21.1.8 from the pinned flake, Release with `-O3 -march=native`). Each configuration ran in its own process with the same 32-byte message fixture for both builds and `malloc=retain`. Other builds and benchmarks ran concurrently on this shared machine. Small timing differences may be noise.
+
+Times and proof sizes are medians after one warm-up, excluding the one-time build, compilation and key preparation. Peak is the process's resident high-water mark for one additional proof, including the loaded system. Each timed proof verified. The optimized runs also passed `--check`.
+
+### Public message, five proofs
+
+| Set | Profile | Prove (s) | Verify (s) | Proof (B) | Peak (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `sqisign-1` | `v2q` | 21.596 → 4.901 | 5.805 → 0.532 | 3,341,276 → 791,408 | 18,694 → 1,780 |
+| `sqisign-1` | `v2` | 8.994 → 3.778 | 1.924 → 0.470 | 2,829,672 → 621,260 | 13,891 → 1,713 |
+| `faest-128f` | `v2` | 8.055 → 7.739 | 2.325 → 2.130 | 424,200 → 412,680 | 21,291 → 18,727 |
+| `mqom-L1-gf16-fast-ct` | `v2` | 7.670 → 5.823 | 2.680 → 1.408 | 354,616 → 358,264 | 14,414 → 11,622 |
+| `sdith-cat1-fast` | `v2` | 5.961 → 5.257 | 2.022 → 1.201 | 370,200 → 360,408 | 12,490 → 10,012 |
+| `sdith-cat1-fast-cipherpow` | `v2` | 5.534 → 4.826 | 1.727 → 1.121 | 359,832 → 350,584 | 12,123 → 9,911 |
+| `faest-em-128f` | `v2` | 5.309 → 5.090 | 1.577 → 1.478 | 340,904 → 332,214 | 14,096 → 11,883 |
+
+**One-time cost.** Building and compiling the SQIsign system took 106.7 → 16.3 s at `v2` and 129.3 → 15.7 s at `v2q`. For the five AES systems above, that step took 6–29 s longer on this run, including 398 → 426 s for FAEST-128f. An application that builds the system for every proof may see a slowdown. These setup times are single observations and were more variable across the two profiles than the proof timings.
+
+### Hidden message, three proofs
+
+| Set | Profile | Prove (s) | Verify (s) | Proof (B) | Peak (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `faest-128f` | `v2q` | 14.226 → 13.697 | 5.405 → 4.948 | 863,152 → 840,496 | 27,824 → 25,421 |
+| `mqom-L1-gf16-fast-ct` | `v2q` | 13.208 → 9.821 | 4.849 → 3.576 | 720,522 → 727,050 | 19,022 → 16,341 |
+| `sdith-cat1-fast` | `v2q` | 11.125 → 10.256 | 4.204 → 3.724 | 744,778 → 723,034 | 17,285 → 14,692 |
+| `sdith-cat1-fast-cipherpow` | `v2q` | 9.961 → 9.911 | 3.382 → 3.445 | 722,314 → 702,346 | 16,716 → 14,315 |
+| `faest-em-128f` | `v2q` | 9.195 → 8.756 | 3.303 → 3.112 | 681,738 → 666,474 | 17,913 → 15,772 |
+
+For SDitH cipherpow at `v2q`, peak memory fell by 2,401 MiB but verification took 1.9% longer. Three repetitions on a shared host give little evidence of a timing change in either direction.
+
+For native SQIsign the hidden-message runs used five proofs at each profile. At `v2` the medians were 3.789 s to prove, 0.467 s to verify and 622,506 bytes. At `v2q` they were 4.911 s, 0.532 s and 793,644 bytes. Both relations used a 32-byte message, with a 32-byte bound for the hidden one.
+
+### Changes and checks
+
+- **SQIsign** checks the full verifier tape over its own prime. Integer comparisons retain digit ranges and an extra low-digit congruence wherever reduction modulo the prime could hide a false equality. The public `v2q` prover uses about a tenth of its previous peak memory. A separate run proved and verified all 100 reference known-answer signatures at `v2` with a hidden message bound of 3,300 bytes. See the [native field and integer bounds](../../docs/sqisign-native-field-plan.md) and [remaining completeness restrictions](../../docs/signature-pop.md#sqisign).
+- **Emulation** remains available as `sqisign-1-emulated`. It passed the full public-message checks on both profiles. The old SQIsign `v2q` run is a historical performance baseline only. Its three-word multiplier had at most 192 bits of entropy. The new fallback takes four words at `v2q` and encodes the multipliers injectively. The native path needs no such batching challenge.
+- **FAEST, MQOM and SDitH** share a quadratic 32-AND AES S-box in place of the 34-AND one. The bit batch scales four adjacent weights at a time, using the existing vector code for `GF(2^128)` on supported CPUs. When all four chunks follow the same route, it first adds scalar weights by output block and then applies the four common factors. The prover reuses those weights for 64 bit planes at once. Shifted or partial routes retain the general evaluation. Tests cover all 256 S-box inputs in both profiles and compare proof bytes across evaluation paths and thread modes with the same seed.
+- **MQOM** aligns tree nodes to lanes and commits each distinct lane of round keys once, with a linear check against its schedule. This saves repeated gathers at a cost of 3,648 bytes per public `v2` proof (about 1%). FAEST already had aligned round keys and shows a smaller change.
+
+To reproduce one public run, generate fixtures as above and build `sigpop_bench` with the pinned toolchain. Use a fresh process for each configuration. For the hidden comparison use `--relation hidden --profile v2q --reps 3`.
+
+```sh
+GH_THREADS=single taskset -c 90 build/bench/sigpop_bench bench \
+    --fixtures /path/to/fixtures --schemes faest-128f \
+    --profile v2 --relation public --reps 5 --check
+```
+
+The remaining sections preserve the 11–13 December measurements and optimization proposals, including the previous MAYO and SQIsign implementations.
 
 ## UOV
 
@@ -262,7 +381,7 @@ The round-3 level-1 set (`lib/gordiehowe/examples/sqisign/`).
 These rows are from a later run than the rest of this section (13 December, the same machine, `icom` for both parameter sets, 9 proofs with the negative cases), after two changes:
 
 - the carries' one-sided range check: 3.67 MB of late values down to 2.30 MB;
-- the second draw of `rho`, which restores the `2^-123` and `2^-251` targets (it was `2^-121` and `2^-249` before).
+- the second draw of `rho`, which restores the `2^-123` and `2^-251` targets for the polynomial identity check. The separate multiplier issue is discussed [above](#changes-and-checks).
 
 Four threads were not re-measured. Before the changes the set took 7.79 s and 1.49 s at `v2` with a 4,217,512-byte proof, and 4.17 s and 0.58 s with four threads. In one build, one-sided carries alone take 5% off both times, and the second draw then adds 19% to proving and 33% to verification.
 
@@ -357,7 +476,7 @@ These are the numbers from before the two changes.
 
 What would make it faster:
 
-1. **A native `F_{p^2}` domain.** It removes the digits, their lookups and most of the late values. [`docs/sqisign-native-field-plan.md`](../../docs/sqisign-native-field-plan.md) is the design. It is not started, and its first step is a proxy measurement on the existing P-256 domain that decides whether to go on. The 2 to 5 times speedup is an estimate.
+1. **A native `F_{p^2}` domain.** It removes the digits, their lookups and most of the late values. [`docs/sqisign-native-field-plan.md`](../../docs/sqisign-native-field-plan.md) is the design. The [14 December implementation](#performance-changes-on-14-december) uses the base field for the proof and the quadratic extension only for the FFT.
 2. **Committing the late values.** A second commitment round would replace the 2.30 MB of late values sent in the clear by an estimated few hundred KB. It changes the proof system and its formalization, and helps every system with challenge-dependent values.
 3. **A "semantic" biscalar multiplication.** The implementing agent estimated it at about 30 thousand fewer constraints and 1.5 s less proving. It needs a soundness argument first.
 

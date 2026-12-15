@@ -49,7 +49,7 @@
 // as an ablation.)
 //
 // A sixth form came later and beats all of these: aes_lanes.h's bit-sliced
-// cipher, whose S-box is a depth-16 circuit of 34 AND gates with every
+// cipher, whose S-box is a circuit of 32 AND gates with every
 // product in the Keccak batch's x y + z kernel and nothing in the circuit.
 // MAYO-2 proves in 29 ms with it (same machine), and MAYO moved to it, so
 // no scheme uses Aes128 below any more. It stays as the measured cell

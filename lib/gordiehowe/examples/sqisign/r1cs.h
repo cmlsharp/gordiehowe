@@ -25,8 +25,8 @@
 // w L bits (tie_bits).
 //
 // The plan. Constraints of one kind are packed in groups. In a group, with
-// multipliers lambda_j (integers written in kLambdaDigits digits of 8 bits,
-// the same for every group) and D_j(X) = sum_t A_t(X) B_t(X) - C(X) as
+// multipliers lambda_j (integers in base 2^w, the same for every
+// group) and D_j(X) = sum_t A_t(X) B_t(X) - C(X) as
 // polynomials in the digits, the gadget proves the polynomial identity
 //     sum_j lambda_j(X) D_j(X) - (Q(X) - M(X)) P(X) = (X - 2^w) (K(X) - S(X))
 // with P(X) = c X^d - 1 for c 2^(w d) = 3 2^324 (so P(2^w) = p; 12 X^23 - 1
@@ -71,21 +71,43 @@ struct Radix {
   // The radix of digit width W, which divides 324 = 2^2 3^4 up to the
   // factor p_top: 12, 14, 16 and 18 are the ones of use.
   static Radix of(unsigned w) {
+    if (w < 8 || w > 20)
+      throw std::logic_error("r1cs: a digit width outside [8, 20]");
     Radix r;
     r.w = w;
     r.L = (326 + w - 1) / w;
     r.p_degree = 324 / w;
     r.p_top = uint64_t{3} << (324 - w * r.p_degree);
-    if (w < 8 || w > 20 || r.bits() > 384)
-      throw std::logic_error("r1cs: a digit width outside [8, 20]");
     return r;
   }
 };
-// The multipliers: kLambdaWords challenge words of 64 bits, each as 8
-// digits of 8 bits, one digit per power of X.
-inline constexpr size_t kLambdaWords = 3;
-inline constexpr size_t kLambdaDigits = 8 * kLambdaWords;
-inline constexpr uint64_t kLambdaDigitMax = 255;
+// Pack each multiplier injectively below 2^324 < p. Each word has
+// at most floor(324 / (words w)) base-2^w digits. Split a digit at
+// bit 32 if necessary so both halves can be checked for canonicality.
+struct Multiplier {
+  struct Part {
+    unsigned bit, width, digit, shift;
+  };
+  size_t words, per_word;
+  std::vector<Part> parts;
+  size_t digits() const { return words * per_word; }
+
+  Multiplier(const Radix &rx, size_t count) : words(count) {
+    if (rx.w < 8 || rx.w > 20 || (words != 3 && words != 4))
+      throw std::logic_error("r1cs: wrong multiplier size or radix");
+    const unsigned limit = std::min<size_t>(8, 324 / (words * rx.w));
+    const unsigned bits = (64 + limit - 1) / limit;
+    per_word = (64 + bits - 1) / bits;
+    if (bits > rx.w || digits() * rx.w > 324)
+      throw std::logic_error("r1cs: multiplier outside its range");
+    for (unsigned i = 0; i < 64;) {
+      const unsigned n = std::min(bits - i % bits, 32 - i % 32);
+      parts.push_back({i, n, i / bits, i % bits});
+      i += n;
+    }
+  }
+};
+
 // The Goldilocks prime 2^64 - 2^32 + 1, the characteristic of the
 // emulating field.
 inline constexpr unsigned __int128 kGoldilocks =
@@ -203,6 +225,9 @@ struct Tape {
   size_t wires = 0, bits = 0, pubs = 0;
   std::vector<Constraint> cons;
   std::vector<BitTie> ties;
+  // Matrix entries, halves and comparison slacks in the Euclidean
+  // chains. Native proves a shorter range for these wires.
+  std::vector<uint32_t> scalar_wires;
 };
 // An assignment: each wire's digits and each bit.
 struct Values {
@@ -265,6 +290,10 @@ class Builder {
         throw std::logic_error("r1cs: a wire beyond its digits");
     }
     return Lc(Var(Kind::kWire, w));
+  }
+  Lc scalar_wire(const Limbs &x) {
+    if (record_) tape_.scalar_wires.push_back(uint32_t(tape_.wires));
+    return wire_raw(x);
   }
   // A new public wire holding the canonical representative of X (read
   // with publics()).
@@ -349,16 +378,10 @@ class Builder {
 
  private:
   Fp fp_of_digits(const uint32_t *d) const {
-    Limbs x = limbs_of_digits(tape_.radix, d);
-    // Below 2^384 < 2^59 p: reduce by subtraction of multiples of p.
-    for (int k = 58; k >= 0; --k) {
-      Limbs m{};
-      // p << k.
-      for (size_t i = 0; i < kLimbs; ++i)
-        m[i] = (kP[i] << k) | (i > 0 && k > 0 ? kP[i - 1] >> (64 - k) : 0);
-      if (!limbs::less(x, m)) limbs::sub(x, x, m);
-    }
-    return fp::from_canonical(x);
+    // x may be noncanonical, but x < R = 2^384. Multiplication by
+    // R^2 mod p therefore has input product below R p and its Montgomery
+    // reduction needs only the final subtraction in mont_mul.
+    return Fp{fp::mont_mul(limbs_of_digits(tape_.radix, d), fp::r2().v)};
   }
   Fp shift_power(uint32_t s) const {
     Fp r = fp::one();
@@ -468,6 +491,8 @@ struct PlanOptions {
 
 // The batching of a tape's constraints (file comment).
 struct Plan {
+  Multiplier multiplier;
+  Plan(const Radix &rx, size_t words) : multiplier(rx, words) {}
   // The nodes: distinct combinations up to sign, node 0 the empty one.
   // A node that is one variable is read from the variables' evaluations.
   std::vector<Lc> nodes;
@@ -479,11 +504,11 @@ struct Plan {
   // largest shift, times a multiplier), and one more: what the compiler
   // charges the evaluation challenge.
   size_t challenge_degree(const Radix &rx) const {
-    return 2 * (rx.L - 1 + max_shift) + kLambdaDigits + 2;
+    return 2 * (rx.L - 1 + max_shift) + multiplier.digits() + 2;
   }
 
-  static Plan make(const Tape &tape, const PlanOptions &o) {
-    Plan plan;
+  static Plan make(const Tape &tape, const PlanOptions &o, size_t words) {
+    Plan plan(tape.radix, words);
     const Radix rx = tape.radix;
     const uint64_t kBase = rx.base();
     const unsigned kDigitBits = rx.w;
@@ -506,8 +531,12 @@ struct Plan {
         plan.max_shift = std::max<size_t>(plan.max_shift, t.shift);
       return id;
     };
-    // The multipliers' bound: kLambdaDigits digits of at most 255.
-    const BoundPoly lambda(kLambdaDigits, kLambdaDigitMax);
+    const auto &m = plan.multiplier;
+    BoundPoly lambda(m.digits(), 0);
+    for (size_t i = 0; i < m.words; ++i)
+      for (const auto &part : m.parts)
+        lambda[i * m.per_word + part.digit] +=
+            ((uint64_t{1} << part.width) - 1) << part.shift;
     // What a group may hold: the bound of sum_j lambda_j D_j, with the
     // quotient's and the carries' parts, stays below the cap.
     const unsigned __int128 cap = (unsigned __int128)1 << 62;
@@ -709,7 +738,7 @@ inline void lc_coefficients(const Radix &rx, const Lc &a, const Values &v,
 
 // The honest quotient digits ([groups][nq], Q + M) and shifted carries
 // ([groups][nk], K + carry_bound) of the groups of class G under the
-// assignment V and the multipliers' digits LAMBDA ([N][kLambdaDigits]).
+// assignment V and the multipliers' digits LAMBDA ([N][multiplier.digits()]).
 // When a group's sum is not a multiple of p (not zero, for integer
 // groups), the assignment does not satisfy the constraints: STRICT throws,
 // and otherwise the group receives values in range that fail its identity
@@ -751,10 +780,10 @@ inline void late_advice(const Tape &tape, const Plan &plan,
       }
       lc_coefficients(rx, c.out, v, co.data(), width);
       for (size_t x = 0; x < width; ++x) d[x] -= co[x];
-      const uint64_t *lam = &lambda[j * kLambdaDigits];
+      const uint64_t *lam = &lambda[j * plan.multiplier.digits()];
       for (size_t x = 0; x < dlen; ++x) {
         if (d[x] == 0) continue;
-        for (size_t y = 0; y < kLambdaDigits && x + y < tlen; ++y)
+        for (size_t y = 0; y < plan.multiplier.digits() && x + y < tlen; ++y)
           tot[x + y] += d[x] * Wide(lam[y]);
       }
     }

@@ -39,10 +39,11 @@
 //   sum_a s_a (sum_b C^g_{a,b} s_b) = sum_{j<d} beta_j (t_e + q z_e),
 //   C^g = sum_j beta_j Q_{g d + j},  e = g d + j,
 //
-// with a committed quotient z_e below 2^30. Each F_p coordinate of the left
-// side is the integer s^T Q_e s, at most n^2 126^3 < 2^37, and of the right
-// side t_e + q z_e < 2^37, both below p, so equality in F is equality of
-// integers and gives the congruence. The n G linear forms and products are
+// using the equivalent upper block triangle of packed_map.h. The left
+// coordinates are integers at most n^2 126^3 < 2^40. Range-check each z_e
+// to the bits needed for floor(n^2 126^3 / 127), at most 33. Thus the right
+// coordinates t_e + q z_e are also below 2^40. Neither side can wrap in
+// F_p. Equality gives the congruence. The n G linear forms and products are
 // committed. t crosses from H to A as bits under the MAC.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_QRUOV_QRUOV_H_
@@ -54,6 +55,7 @@
 #include <string>
 #include <vector>
 
+#include "gordiehowe/examples/qruov/packed_map.h"
 #include "gordiehowe/examples/qruov/qruov_host.h"
 #include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/examples/sigpop/aes.h"
@@ -298,43 +300,27 @@ struct Pop {
     assert_zero(zce * (consts(n, one, Shape{n}) - ize) * b.slice(6, 7, 1).flat(),
                 "sig.canonical");
 
-    // C^g, [G n, n].
+    // C^g in upper triangular blocks, packed by anti-diagonal.
     const auto &basis = ExtensionBasis<AF>::get(af);
     std::vector<AE> beta(basis.beta.begin(), basis.beta.end());
+    using Map = PackedMap<AF>;
+    const typename Map::Layout shape(p);
     const auto matrix =
-        A.pub(Field{}, "pk.packed", Shape{G * n, n}, depends_on(pk),
-              computes("qruov-packed-map",
+        A.pub(Field{}, "pk.packed", Shape{G, shape.stride()}, depends_on(pk),
+              computes("qruov-upper-blocks",
                        {p.l, p.v, p.m, p.fc, p.fc0, p.fe, p.aes, kD}),
-              [p, pa, G, beta](const std::vector<uint8_t> &keyb) {
-                const AF &f = *pa;
-                const size_t n = p.n();
-                host::Fq p3;
+              [p](const std::vector<uint8_t> &keyb) {
                 try {
-                  p3 = host::load_p3(p, keyb);
+                  return Map::pack(p, keyb);
                 } catch (const std::invalid_argument &e) {
                   throw StatementRefused(e.what());
                 }
-                // beta_j times each element of [0, q).
-                std::vector<AE> scaled(kD * kQ);
-                for (size_t j = 0; j < kD; ++j)
-                  for (unsigned c = 0; c < kQ; ++c)
-                    scaled[j * kQ + c] = f.mulf(beta[j], f.of_scalar(c));
-                std::vector<AE> out(G * n * n, f.zero());
-                for (size_t e = 0; e < p.m; ++e) {
-                  const host::Fq q = host::quadratic_form(
-                      p, host::expand_equation(p, keyb.data(), e), p3.data(), e);
-                  const size_t g = e / kD, j = e % kD;
-                  AE *dst = &out[g * n * n];
-                  for (size_t i = 0; i < n * n; ++i)
-                    f.add(dst[i], scaled[j * kQ + q[i]]);
-                }
-                return out;
               })
             .cache();
 
     // s, the linear forms and the products.
     const Expr<AF> s = Expr<AF>(vec.from_digits(2));  // [n]
-    const auto forms = A.priv("map.forms", ops::RowDot(matrix)(s));
+    const auto forms = A.priv("map.forms", Map::op(matrix, shape)(s));
     std::vector<size_t> rep(G * n);
     for (size_t r = 0; r < rep.size(); ++r) rep[r] = r % n;
     const auto products = A.priv("map.products", forms * s.reindex(rep));
@@ -368,7 +354,7 @@ struct Pop {
           if (!ok) throw std::runtime_error("qruov: a product outside F_p");
           return out;
         });
-    assert_range(zq, Bound(1) << 30, "map.quotient.range");
+    assert_range(zq, Bound(1) << quotient_bits(n), "map.quotient.range");
     const Expr<AF> rhs =
         Expr<AF>(Expr<AF, Bit>(t_a).reshape({m, 7}).from_digits(2)) +
         Expr<AF>(zq) * consts(m, af.of_scalar(kQ), Shape{m});  // [m]

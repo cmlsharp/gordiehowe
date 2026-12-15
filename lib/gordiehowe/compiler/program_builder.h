@@ -1635,6 +1635,47 @@ class ProgramBuilder : Lowering {
       e.e = unary(ir::Expr::kLinear, P_.linears.size() - 1, x.e, rows.size());
       return e;
     }
+    if (op.matrix_indices) {
+      // Describe the matrix-vector products with existing expression
+      // operations. Share the layout across groups instead of emitting
+      // one coefficient record per matrix entry.
+      const size_t n = op.cols;
+      if (keys.size() != 1 || !n || x.n != n || !op.rows || op.rows % n)
+        export_fail("invalid packed matrix shape for '" + nm + "'");
+      const size_t groups = op.rows / n;
+      const Ex data = leaf(d, keys.front());
+      if (!data.n || data.n % groups)
+        export_fail("invalid packed matrix dependency for '" + nm + "'");
+      const size_t stride = data.n / groups;
+      auto map = op.matrix_indices();
+      if (map.size() / n != n || map.size() % n)
+        export_fail("invalid packed matrix layout for '" + nm + "'");
+      for (size_t &i : map) {
+        if (i == kZeroCoordinate)
+          i = stride;
+        else if (i >= stride)
+          export_fail("packed matrix index out of range for '" + nm + "'");
+      }
+      const Id layout = index_map(std::move(map));
+      const Ex zero = const_leaf(d, repeat_const(d, d.field().zero(), 1), 1);
+      // Repeat x once per row with logarithmically many shared nodes.
+      Ex copies = share(x);
+      std::vector<Ex> parts;
+      for (size_t k = n; k; k >>= 1) {
+        if (k & 1) parts.push_back(copies);
+        if (k > 1) copies = share(concat({copies, copies}));
+      }
+      const Ex inputs = share(concat(parts));
+      std::vector<Ex> results;
+      for (size_t g = 0; g < groups; ++g) {
+        std::vector<size_t> slice(stride);
+        for (size_t i = 0; i < stride; ++i) slice[i] = g * stride + i;
+        const Ex block = reindex(index_map(std::move(slice)), stride, data);
+        const Ex matrix = reindex(layout, n * n, concat({block, zero}));
+        results.push_back(apply_sum(n, n, mul(matrix, inputs)));
+      }
+      return concat(results);
+    }
     if (op.dep_rows) {
       // A matrix the dependencies fix, described by its rows (constants and
       // coordinates of the public values it depends on).

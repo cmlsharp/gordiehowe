@@ -97,6 +97,11 @@ struct OpSpec {
   };
   using DepRows = std::vector<std::vector<std::pair<size_t, DepCoef>>>;
   std::function<DepRows()> dep_rows;
+  // Optional compact description for vertically stacked square matrices
+  // with a shared layout. The sole dependency contains equal-sized groups.
+  // Each of the cols^2 row-major indices selects a coefficient within one
+  // group, or kZeroCoordinate for a structural zero.
+  std::function<std::vector<size_t>()> matrix_indices;
   // A staged transform (Ntt): circuits expand it by its butterflies, never
   // through EMIT, which refuses it.
   std::shared_ptr<const ops::StagedNtt<F>> staged;
@@ -551,6 +556,8 @@ class OpMake {
 //                  are constants or coordinates of the dependencies, the
 //                  operator's description as data (OpSpec::dep_rows), for an
 //                  operator with no name in the realized program's schema;
+//   matrix_indices (optional) the shared layout of packed public matrices
+//                  (OpSpec::matrix_indices), in place of dep_rows;
 //   row_sum, abs_row_sum, bound_terms
 //                  (optional) interval propagation's bounds of an integer
 //                  matrix (OpSpec);
@@ -569,6 +576,7 @@ struct LinearOpDef {
   std::function<typename OpSpec<F>::SparseRows()> emit = {};
   std::shared_ptr<const ops::StagedNtt<F>> staged = {};
   std::function<typename OpSpec<F>::DepRows()> dep_rows = {};
+  std::function<std::vector<size_t>()> matrix_indices = {};
   Bound row_sum = 0, abs_row_sum = 0;
   std::vector<std::pair<std::string, Bound>> bound_terms = {};
   std::function<std::optional<IntInterval>(const IntInterval &,
@@ -596,6 +604,7 @@ Op<F> linear_operator(LinearOpDef<F> d) {
   s->emit = std::move(d.emit);
   s->staged = std::move(d.staged);
   s->dep_rows = std::move(d.dep_rows);
+  s->matrix_indices = std::move(d.matrix_indices);
   s->row_sum = d.row_sum;
   s->abs_row_sum = d.abs_row_sum;
   s->bound_terms = std::move(d.bound_terms);

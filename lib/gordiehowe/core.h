@@ -76,10 +76,10 @@ struct StatementRefused : std::runtime_error {
 
 // Exclusive bounds on canonical integers, certificates and characteristics,
 // and the signed integers of intervals and certificates: fixed-width
-// integers of WideUint::kBits = 640 bits (wide_int.h), so that a
-// characteristic up to 2^256 (F_p256), its square, and sums of such
-// products are exact. The checked operations below fail on an overflow
-// (a CompileError).
+// integers of WideUint::kBits = 640 bits (wide_int.h). Even the
+// 326-bit SQIsign characteristic fits, but its square exceeds 640
+// bits. Use the checked operations below for products of characteristics
+// and other uncapped values. They fail on overflow (a CompileError).
 using Bound = WideUint;
 using SignedInt = WideInt;
 // The canonical integers of witness values (nat slots, nat closures and
@@ -108,7 +108,7 @@ inline NatInt nat_modulus(const Bound &p) {
 // The cap on the integers that bounds and intervals carry (row sums,
 // interval ends, coefficients): beyond 2^kBoundCapBits a bound is "none".
 // A product of two capped values and the sums of such products fit 640
-// bits, and every characteristic in use (below 2^256) lies under it.
+// bits. Full-width intervals for larger primes can exceed the cap.
 inline constexpr unsigned kBoundCapBits = 300;
 inline const Bound kBoundMax = ~Bound(0);
 inline Bound bound_add(Bound a, Bound b) {

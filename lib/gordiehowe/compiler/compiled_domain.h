@@ -2864,10 +2864,13 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       if (!d_.link_->shape.exact) {
         // count / (p - 1)^2 <= ceil(count p / (p - 1)^2) / p.
         const Bound p = d_.link_->p;
-        const Bound den = (p - Bound(1)) * (p - Bound(1));
+        // A native 326-bit characteristic fits Bound but its square
+        // does not. Never wrap the error estimate for a rescaled link.
+        const Bound den = bound_mul(p - Bound(1), p - Bound(1));
         const Bound count = link::conversion_count(
             p, d_.link_->shape.qbits, d_.link_->shape.group_bits);
-        r.link_conversion = (count * p + den - Bound(1)) / den;
+        r.link_conversion =
+            bound_add(bound_mul(count, p), den - Bound(1)) / den;
       }
     }
     if (link_circuit_) {

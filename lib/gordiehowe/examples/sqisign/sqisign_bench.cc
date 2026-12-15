@@ -219,10 +219,11 @@ int mul(const bench::Flags &f) {
   const r1cs::Radix radix = r1cs::Radix::of(unsigned(f.num("digit-bits")));
   auto tape = std::make_shared<const r1cs::Tape>(
       mul_program(shape, count, false, 0, radix).take_tape());
-  auto plan = std::make_shared<const r1cs::Plan>(r1cs::Plan::make(*tape, po));
-  const r1cs::GroupClass &g = plan->cls[0];
   return param_sets::with_profile(profile, [&](auto p) {
     using P = decltype(p);
+    auto plan = std::make_shared<const r1cs::Plan>(
+        r1cs::Plan::make(*tape, po, kMultiplierWords<typename P::EmulatedField>));
+    const r1cs::GroupClass &g = plan->cls[0];
     auto t0 = Clock::now();
     MulSystem<P> s(tape, plan);
     const double build_ms = ms_since(t0);

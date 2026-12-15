@@ -21,7 +21,7 @@
 // what the marks below say.
 //
 // Bits and elements. The ciphers run bit-sliced on committed bits
-// (sigpop/aes_lanes.h): every S-box is a circuit of 34 AND gates whose
+// (sigpop/aes_lanes.h): every S-box is a circuit of 32 AND gates whose
 // products are committed bits of the Keccak batch, with the blocks on the
 // lane axis and each key's schedule on lanes of its own. The tree, the
 // commitments and the expansions are therefore predicates on bits in that
@@ -121,6 +121,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -245,28 +246,45 @@ struct Pop {
         for (size_t q = 0; q < 128; ++q) idx[i * 128 + q] = q * K + i;
       return Bits(x.flat().reindex(idx).reshape({B, 128}));
     };
-    // AES-128 of the blocks BLOCKS ([B, 128]), block i under row KEY_OF[i]
-    // of KEYS ([Q, 128]): the ciphertexts, [B, 128], an expression of the
-    // committed NAME.* (the schedules run once per key, on their own lanes).
-    auto aes = [&](const std::string& name, const Bits& keys, size_t Q,
-                   const Bits& blocks, const std::vector<size_t>& key_of) {
-      const size_t B = key_of.size();
-      const size_t KQ = 64 * ((Q + 63) / 64), K = 64 * ((B + 63) / 64);
-      const auto rk = Lanes::schedule(h, name + ".key", to_lanes(keys, Q));
-      std::vector<size_t> idx(128 * K);
-      for (size_t q = 0; q < 128; ++q)
-        for (size_t k = 0; k < K; ++k)
-          idx[q * K + k] = q * KQ + key_of[std::min(k, B - 1)];
-      std::array<Bits, 11> rkb;
-      for (size_t i = 0; i < 11; ++i)
-        rkb[i] = Bits(rk[i].flat().reindex(idx).reshape({16, 8, K}));
-      return from_lanes(Lanes::encrypt(h, name, rkb, to_lanes(blocks, B)), B);
-    };
     // The committed bits NAME equal to the GF(2)-linear expression X of
     // committed bits, in the bit batch: the double complement keeps the
     // predicate out of the affine rows, which cost a row per bit.
     auto linear = [&](const std::string& name, const Bits& x) {
       return Bits(h.priv(name, Bits(~Bits(~x)), Placement::kBatch));
+    };
+
+    // AES-128 of BLOCKS under the indexed KEYS. Pad the tree at its
+    // head so heap index q occupies lane bit q % 64. From level six
+    // onwards, each key then covers whole lanes. Commit one copy of each
+    // distinct lane of a round key, tied to the schedule in the bit batch.
+    // Every use in the cipher is now an aligned, whole-lane read.
+    auto aes = [&](const std::string& name, const Bits& keys, size_t Q,
+                   const Bits& blocks, const std::vector<size_t>& key_of) {
+      const size_t B = key_of.size(), K = 64 * ((B + 63) / 64), pad = K - B;
+      const auto rk = Lanes::schedule(h, name + ".key", to_lanes(keys, Q));
+      using Lane = std::array<size_t, 64>;
+      std::map<Lane, size_t> lanes;
+      std::vector<size_t> gather, use, rows;
+      for (size_t l = 0; l < K; l += 64) {
+        Lane lane;
+        for (size_t j = 0; j < 64; ++j) {
+          const size_t row = l + j < pad ? 0 : l + j - pad;
+          rows.push_back(row);
+          lane[j] = key_of[row];
+        }
+        auto [it, fresh] = lanes.emplace(lane, gather.size());
+        if (fresh) gather.insert(gather.end(), lane.begin(), lane.end());
+        for (size_t j = 0; j < 64; ++j) use.push_back(it->second + j);
+      }
+      std::array<Bits, 11> rkb;
+      for (size_t i = 0; i < rkb.size(); ++i) {
+        const Bits x = linear(name + ".lane" + std::to_string(i),
+                              Bits(rk[i].reindex(gather, 2)));
+        rkb[i] = Bits(x.reindex(use, 2));
+      }
+      const Bits in = to_lanes(Bits(blocks.reindex(rows, 0)), K);
+      return Bits(from_lanes(Lanes::encrypt(h, name, rkb, in), K)
+                      .slice(pad, K, 0));
     };
 
     // Steps 1 and 2: grinding and the challenge.
@@ -287,8 +305,11 @@ struct Pop {
               .concat(h.constant(Bit{}, std::vector<uint64_t>{0, 1}, Shape{2}))
               .concat(gm.slice(2 * gb + seed, 2 * gb + 2 * seed - 2))
               .concat(h.constant(Bit{}, std::vector<uint64_t>{1, 1}, Shape{2}));
-      const Bits c = aes("grind.aes", Bits(keys.reshape({2, seed})), 2,
-                         Bits(plain.reshape({2, seed})), {0, 1});
+      const auto rk = Lanes::schedule(h, "grind.aes.key",
+                                      to_lanes(Bits(keys.reshape({2, seed})), 2));
+      const Bits c = from_lanes(
+          Lanes::encrypt(h, "grind.aes", rk,
+                         to_lanes(Bits(plain.reshape({2, seed})), 2)), 2);
       ciphers = Bits(h.priv("grind.c", Bits(c.flat()), Placement::kBatch));
     }
     if (p.w > 1)

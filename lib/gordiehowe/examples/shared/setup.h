@@ -25,6 +25,7 @@
 #include "algebra/reed_solomon_extension_n.h"
 #include "algebra/reed_solomon_fp.h"
 #include "algebra/reed_solomon_p256.h"
+#include "algebra/reed_solomon_fp326.h"
 #include "circuits/tests/pq/ml_dsa/ml_dsa_shared.h"
 #include "ec/p256.h"
 #include "gf2k/lch14_reed_solomon.h"
@@ -107,6 +108,11 @@ struct ArithDomain<Fp128<>> {
   using RS = P128ReedSolomon;
 };
 
+template <>
+struct ArithDomain<Fp326> {
+  using RS = Fp326ReedSolomon;
+};
+
 // Domain H's field, parameter set P's HashField, and its Reed-Solomon
 // factory; each application's Env derives from it.
 template <class P>
@@ -120,7 +126,7 @@ struct HashEnv {
 
 // Domain H (HashEnv) and a domain A over the field AFT, encoded by
 // ArithDomain's encoder: the systems of two domains whose A is a
-// Goldilocks extension or Fp128.
+// Goldilocks extension, Fp128 or Fp326.
 template <class P, class AFT>
 struct HashArithEnv : HashEnv<P> {
   using AF = AFT;

@@ -10,13 +10,11 @@
 // other, after the private ones, and its digits are stated equal to the
 // public computation's. Then:
 //
-//   1. challenge words lambda (base-field elements), three per constraint
-//      slot; committed: each word's eight digits of 8 bits, range-checked,
-//      with sum_i 256^i d_i = word in the field and the canonical-form check
-//      below, so that the digits are the word's integer in [0, p_G), where
-//      p_G = 2^64 - 2^32 + 1. Slot j's multiplier is the integer lambda_j of
-//      its 24 digits at X = 2^w;
-//   2. committed per group: the quotient's digits Q (below 2^16) and the
+//   1. challenge words lambda, three Goldilocks elements per slot on
+//      v2 and four on v2q. Commit their range-checked parts. Recompose
+//      each word and check its canonical form as below, then pack its
+//      parts into base-2^w digits (r1cs::Multiplier).
+//   2. committed per group: the quotient's digits Q (below 2^w) and the
 //      carries K' = K + S (in [0, 2 S]);
 //   3. a challenge rho of the field, at which each group's identity
 //        sum_j lambda_j(X) D_j(X) - (Q(X) - M(X)) P(X) = (X - 2^w) (K'(X) - S(X))
@@ -25,41 +23,35 @@
 // Soundness. Fix the phase-0 commitment, and with it every
 // e_j = sum_t A_t B_t - C in Z of every constraint.
 //   (a) The words' digits are determined by the words. With hi and lo the
-//       integers of a word's four high and four low digits, the digits'
+//       integers of a word's high and low halves, the digits'
 //       integer v = 2^32 hi + lo is below 2^64 and congruent to the word;
 //       (hi - (2^32 - 1)) t = 1 - u and u lo = 0 give lo = 0 when
 //       hi = 2^32 - 1, that is v <= 2^64 - 2^32 = p_G - 1, so v is the
 //       word's canonical integer.
 //   (b) If a group holds a constraint with e_j != 0 (mod p), respectively
 //       e_j != 0, then sum_j lambda_j e_j = 0 (mod p), respectively = 0,
-//       for at most c values of lambda_j given the others, c =
-//       lambda_collisions(radix): two digit vectors with the same residue
-//       differ by k P(X) = k (p_top X^d - 1) for an integer k whose
-//       balanced digits k_i satisfy |p_top k_i| <= 255 and occupy the
-//       24 - d positions that p_top X^d k leaves below X^24 (c = 43 at
-//       w = 14, 14641 at w = 16, 1 when d >= 24); over Z the digits
-//       determine the integer. Probability at most c / p_G^3 per group,
-//       below 2^-147 for every radix.
+//       for at most one value of lambda_j given the others. The
+//       concatenated digits encode the words injectively in [0, p).
+//       For independent uniform Goldilocks draws the probability is
+//       at most 1/p_G^3 (v2) or 1/p_G^4 (v2q), below the respective
+//       2^-123 and 2^-251 targets. One false group suffices.
 //   (c) The identity of a group is a polynomial identity over the base
 //       field of degree at most GroupClass::degree in X. Every group is
 //       tested at the one point rho, and a cheating prover needs all of
 //       them to hold there, so the error is that of one false identity:
 //       at most degree / |F|, whatever the number of groups. The
-//       compiler charges the predicate's degree in rho as written
-//       (Plan::challenge_degree: 72 at the default radix, 120 for a tape
-//       whose comparisons shift a term by L digits) to its round;
-//       120 / 2^128 is above the parameter sets' per-round target of
-//       2^-123, so the gadget registers an amplifier (register_amplifier)
-//       and the compiler draws rho twice, the identities checked at both:
-//       error at most (120 / |F|)^2, charged one unit (round_target.h).
+//       compiler charges Plan::challenge_degree. When a single
+//       evaluation exceeds the profile's target, register_amplifier
+//       allows a second independent draw after the same commitments.
+//       Testing at both gives error at most (degree / |F|)^2.
 //
-// The challenges of this gadget, in order: lambda (3 N base-field words
+// The challenges of this gadget, in order: lambda (3 N or 4 N base-field words
 // for N constraint slots per group, after the wires and the bits; read at
 // degree 1 by the predicate that ties the words to their digits) and rho
 // (one field element, after the multipliers' digits, the quotients and the
 // carries; read at degree at most Plan::challenge_degree by the
-// identities). The range
-// lookups and the crossings draw the compiler's own.
+// identities). Range lookups and crossings use the compiler's own
+// challenges.
 //   (d) An identity that holds over the base field holds over Z: every
 //       coefficient of the difference of its sides is an integer of
 //       absolute value at most GroupClass::bound < p_G given the range
@@ -80,6 +72,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -90,15 +83,13 @@
 
 namespace proofs::gordiehowe::examples::sqisign {
 
-// The number of digit vectors (24 digits in [0, 255] at the powers of X)
-// that share a residue modulo p, at most (soundness (b) of the file
-// comment).
-inline double lambda_collisions(const r1cs::Radix &rx) {
-  double c = 1;
-  for (size_t i = rx.p_degree; i < r1cs::kLambdaDigits; ++i)
-    c *= double(2 * (r1cs::kLambdaDigitMax / rx.p_top) + 1);
-  return c;
-}
+// The quadratic and quartic Goldilocks extensions serve the classical
+// and post-quantum profiles, respectively.
+template <class AF>
+inline constexpr size_t kMultiplierWords = [] {
+  static_assert(std::is_same_v<AF, Fp64G2> || std::is_same_v<AF, Fp64G4>);
+  return std::is_same_v<AF, Fp64G4> ? 4 : 3;
+}();
 
 // The honest prover's late advice of one proof, computed once for the
 // quotients and the carries of both group classes.
@@ -208,35 +199,44 @@ struct Emulated {
     for (const GroupClass &g : plan->cls)
       if (g.groups != 0) N = std::max(N, g.N);
     if (N == 0) return;
-    const size_t words = kLambdaWords * N;
+    const auto &m = plan->multiplier;
+    if (m.words != kMultiplierWords<AF>)
+      throw std::logic_error("sqisign: wrong multiplier plan for the profile");
+    const size_t words = m.words * N;
     const auto lam = A.challenge(name + ".lambda", Subfield{}, words,
                                  depends_on(digits, bits));
-    const auto ld = A.priv(Subfield{}, name + ".lambda.digits",
-                           Shape{words, 8}, depends_on(lam),
-                           [words](const Ints &c) {
-                             Ints out(words * 8);
-                             for (size_t i = 0; i < words; ++i)
-                               for (size_t k = 0; k < 8; ++k)
-                                 out[i * 8 + k] =
-                                     (uint64_t(c[i]) >> (8 * k)) & 0xff;
-                             return out;
-                           });
-    assert_range(ld, Bound(256), name + ".lambda.digits.range");
+    const size_t n = m.parts.size();
+    const auto ld = A.priv(
+        Subfield{}, name + ".lambda.digits", Shape{words, n}, depends_on(lam),
+        [words, n, m](const Ints &c) {
+          Ints out(words * n);
+          for (size_t i = 0; i < words; ++i)
+            for (size_t k = 0; k < n; ++k) {
+              const auto &p = m.parts[k];
+              out[i * n + k] = (uint64_t(c[i]) >> p.bit) &
+                               ((uint64_t{1} << p.width) - 1);
+            }
+          return out;
+        });
     {
-      std::vector<AE> c8(8), chi(8, f.zero()), clo(8, f.zero());
-      for (size_t k = 0; k < 8; ++k) c8[k] = f.of_scalar(uint64_t{1} << (8 * k));
-      for (size_t k = 0; k < 4; ++k) {
-        clo[k] = c8[k];
-        chi[k + 4] = c8[k];
+      std::vector<AE> weight(n), chi(n, f.zero()), clo(n, f.zero());
+      for (size_t k = 0; k < n; ++k) {
+        const auto &p = m.parts[k];
+        assert_range(Val(ld).slice(k, k + 1, 1), Bound(1u << p.width),
+                     name + ".lambda.range." + std::to_string(k));
+        weight[k] = f.of_scalar(uint64_t{1} << p.bit);
+        (p.bit < 32 ? clo : chi)[k] = f.of_scalar(uint64_t{1} << (p.bit % 32));
       }
-      assert_zero((Val(ld) * consts(c8)).sum(1) - Val(lam),
+      assert_zero((Val(ld) * consts(weight)).sum(1) - Val(lam),
                   name + ".lambda.digits.value");
       const Val hi = (Val(ld) * consts(chi)).sum(1);
       const Val lo = (Val(ld) * consts(clo)).sum(1);
       const uint64_t top = 0xffffffffull;
-      auto high = [](const Ints &d, size_t i) {
+      auto high = [m, n](const Ints &d, size_t i) {
         uint64_t h = 0;
-        for (size_t k = 0; k < 4; ++k) h |= uint64_t(d[i * 8 + 4 + k]) << (8 * k);
+        for (size_t k = 0; k < n; ++k)
+          if (m.parts[k].bit >= 32)
+            h |= uint64_t(d[i * n + k]) << (m.parts[k].bit - 32);
         return h;
       };
       const auto inv = A.priv(
@@ -299,10 +299,15 @@ struct Emulated {
             v.pub_digits[i] = uint32_t(dg[W * L + i]);
           v.bits.resize(NB);
           for (size_t i = 0; i < NB; ++i) v.bits[i] = uint8_t(bt[i]);
-          std::vector<uint64_t> lam8(N * r1cs::kLambdaDigits);
-          for (size_t i = 0; i < lam8.size(); ++i) lam8[i] = uint64_t(ldig[i]);
+          const auto &m = pl2->multiplier;
+          std::vector<uint64_t> lambda(N * m.digits());
+          for (size_t i = 0; i < ldig.size(); ++i) {
+            const auto &p = m.parts[i % m.parts.size()];
+            lambda[(i / m.parts.size()) * m.per_word + p.digit] +=
+                uint64_t(ldig[i]) << p.shift;
+          }
           for (int c = 0; c < 2; ++c)
-            r1cs::late_advice(*tp2, *pl2, pl2->cls[c], v, lam8, cache->q[c],
+            r1cs::late_advice(*tp2, *pl2, pl2->cls[c], v, lambda, cache->q[c],
                               cache->k[c], false);
           cache->fingerprint = fp;
           cache->valid = true;
@@ -313,7 +318,7 @@ struct Emulated {
     };
 
     // ------------------------------------------------- the evaluations
-    size_t top_power = std::max(L + plan->max_shift, kLambdaDigits);
+    size_t top_power = std::max(L + plan->max_shift, m.digits());
     top_power = std::max(top_power, kPDegree + 1);
     for (const GroupClass &g : plan->cls)
       if (g.groups != 0) top_power = std::max({top_power, g.nq, g.nk, size_t(2)});
@@ -442,9 +447,16 @@ struct Emulated {
         };
 
         // The multipliers at rho, and their negatives: [2 N].
-        const Val lamv = (Val(ld).reshape({N, kLambdaDigits}) *
-                          pw.slice(0, kLambdaDigits))
-                             .sum(1);
+        const auto &m = plan->multiplier;
+        std::vector<size_t> exps;
+        std::vector<AE> scales;
+        for (size_t i = 0; i < m.words; ++i)
+          for (const auto &p : m.parts) {
+            exps.push_back(i * m.per_word + p.digit);
+            scales.push_back(f.of_scalar(uint64_t{1} << p.shift));
+          }
+        const Val lamv = (Val(ld).reshape({N, exps.size()}) *
+                          (pw.reindex(exps) * consts(scales))).sum(1);
         const Val lams =
             lamv.concat(lamv * consts(std::vector<AE>(N, elt(-1))));
         // A class's multiplier index refers to its own N.

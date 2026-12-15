@@ -16,11 +16,11 @@ gordiehowe_add_bench(sigpop_bench ../uov/uov_schemes.cc
                      ../faest/faest_schemes.cc
                      ../sdith/sdith_schemes.cc
                      ../sqisign/sqisign_schemes.cc
-                     SETS gf128_sha256 gf256 rom_emu qrom_emu)
+                     SETS gf128_sha256 gf256 rom_emu qrom_emu rom_sqi qrom_sqi)
 target_link_libraries(sigpop_bench OpenSSL::Crypto)
 set(GH_SIGPOP_FIXTURES ${CMAKE_SOURCE_DIR}/../analysis/signature-pop/fixtures)
 foreach(SET uov-Ip-pkc uov-Is-pkc mayo-1 mayo-2 snova-I-B snova-I-K
-            snova-I-S qruov-1-l3-aes qruov-1-l3-aes-rej hqc-1)
+            snova-I-S qruov-1-l3-aes qruov-1-l3-aes-rej hqc-1 sqisign-1)
   foreach(PROFILE v2 v2q)
     add_test(NAME SigPop.${SET}.${PROFILE}
              COMMAND sigpop_bench bench --fixtures ${GH_SIGPOP_FIXTURES}
@@ -39,3 +39,9 @@ target_link_libraries(faest_lab ec algebra util pthread OpenSSL::Crypto
 gordiehowe_use_pch(faest_lab)
 set_target_properties(faest_lab PROPERTIES RUNTIME_OUTPUT_DIRECTORY
                       ${CMAKE_BINARY_DIR}/bench)
+
+gordiehowe_add_test(aes_lanes_test SETS gf128_sha256 gf256)
+target_link_libraries(aes_lanes_test OpenSSL::Crypto)
+
+gordiehowe_add_test(packed_map_test SETS gf128_sha256 gf256 rom_emu qrom_emu)
+target_link_libraries(packed_map_test OpenSSL::Crypto)

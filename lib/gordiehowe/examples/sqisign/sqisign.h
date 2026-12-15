@@ -76,9 +76,9 @@
 // free inputs in place of the steps before them, for measurements; none
 // of them is a proof of possession.
 //
-// Domains. A, a Goldilocks extension, holds the arithmetic modulo p
-// (emulated.h, with its soundness argument, its two challenges lambda and
-// rho and the per-round target they force). H, a binary field, hashes.
+// Domains. A is F_p for the native proof (native.h), or a Goldilocks
+// extension for the emulation benchmark (emulated.h). H, a binary field,
+// hashes.
 // The bits of A(E_com) cross from A to H and the challenge's bits from H
 // to A under the MAC.
 
@@ -90,11 +90,13 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/examples/sigpop/common.h"
 #include "gordiehowe/examples/sqisign/emulated.h"
+#include "gordiehowe/examples/sqisign/native.h"
 #include "gordiehowe/examples/sqisign/program.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/lib/message.h"
@@ -129,9 +131,10 @@ inline const char *part_name(Part p) {
 // it with the kernel of the two-dimensional isogeny as a free input; the
 // other parts are pieces of the arithmetic alone, in domain A (those that
 // do not start from the public key take E_chall as a free input).
-template <class P>
+template <class P, bool kNative = false>
 struct Core {
-  using Env = HashArithEnv<P, typename P::EmulatedField>;
+  using Arithmetic = std::conditional_t<kNative, Fp326, typename P::EmulatedField>;
+  using Env = HashArithEnv<P, Arithmetic>;
   using HF = typename P::HashField;
   using AF = typename Env::AF;
   using HE = typename HF::Elt;
@@ -154,7 +157,7 @@ struct Core {
   std::shared_ptr<const r1cs::Tape> tape;
   std::shared_ptr<const r1cs::Plan> plan;
   Layout lay;
-  std::unique_ptr<Emulated<AF>> em;
+  std::unique_ptr<std::conditional_t<kNative, Native, Emulated<AF>>> arithmetic;
   lib::message::Layout layout;  // hidden messages
   uint16_t target_half = 0;
   Ref<HF, Bytes, Public> pk_h, msg;
@@ -172,7 +175,7 @@ struct Core {
         msg_bytes(bytes),
         radix(rx),
         sys(std::string("gh-sqisign-") + part_name(pt) + "-" +
-            sigpop::message_name(message) + "-v1") {
+            sigpop::message_name(message) + (kNative ? "-native-v2" : "-v1")) {
     using namespace lib::keccak;
     // The tape, from a run without values.
     {
@@ -184,7 +187,9 @@ struct Core {
       lay = build(c, part, none, Secret{});
       tape = std::make_shared<const r1cs::Tape>(b.take_tape());
     }
-    plan = std::make_shared<const r1cs::Plan>(r1cs::Plan::make(*tape, po));
+    if constexpr (!kNative)
+      plan = std::make_shared<const r1cs::Plan>(
+          r1cs::Plan::make(*tape, po, kMultiplierWords<AF>));
 
     param_sets::DomainRounds rounds = P::kFormat.lattice_emulated.odd;
     const uint16_t own = rounds.target_half != 0 ? rounds.target_half
@@ -229,9 +234,13 @@ struct Core {
                    .cache();
       }
     }
-    em = std::make_unique<Emulated<AF>>(A, tape, plan, "r1cs",
-                                        NP != 0 ? &pubd : nullptr);
-    em->register_amplifier(sys, "r1cs.rho");
+    if constexpr (kNative) {
+      arithmetic = std::make_unique<Native>(A, tape, pubd);
+    } else {
+      arithmetic = std::make_unique<Emulated<AF>>(A, tape, plan, "r1cs",
+                                                  NP != 0 ? &pubd : nullptr);
+      arithmetic->register_amplifier(sys, "r1cs.rho");
+    }
     if (!hashes()) return;
     auto &h = *hp;
 
@@ -242,7 +251,7 @@ struct Core {
       for (size_t k = 0; k < 2; ++k)
         for (size_t i = 0; i < kFpBits; ++i)
           idx[k * kFpBits + i] = lay.com_bits + k * rx.bits() + i;
-      assert_zero(Expr<AF>(em->bits).reindex(idx) - Expr<AF>(com_a),
+      assert_zero(Expr<AF>(arithmetic->bits).reindex(idx) - Expr<AF>(com_a),
                   "com.bits.def")
           .pin(Placement::kCircuit);
     }
@@ -287,7 +296,7 @@ struct Core {
     {
       std::vector<size_t> idx(kChallengeBits);
       for (size_t i = 0; i < kChallengeBits; ++i) idx[i] = lay.chall_bits + i;
-      assert_zero(Expr<AF>(em->bits).reindex(idx) - Expr<AF>(chall_a),
+      assert_zero(Expr<AF>(arithmetic->bits).reindex(idx) - Expr<AF>(chall_a),
                   "chall.def")
           .pin(Placement::kCircuit);
     }
@@ -347,7 +356,7 @@ struct Core {
     if (b.first_failure() >= 0 && (ok || !allow_rejected))
       throw std::runtime_error("sqisign: the assignment fails a constraint");
     Assignment w;
-    em->assign(w, env.af, b.values());
+    arithmetic->assign(w, env.af, b.values());
     if (!hashes()) return w;
     const HF &hf = env.hf;
     const AF &af = env.af;
@@ -375,12 +384,13 @@ struct Core {
 // rejects yields the assignment its values give, which satisfies no tape
 // (the prover's own check refuses it; the harness's cheating prover sends
 // it to the verifier).
-template <class P>
-struct Pop : Core<P> {
-  using Assignment = typename Core<P>::Assignment;
+template <class P, bool kNative = true>
+struct Pop : Core<P, kNative> {
+  using Assignment = typename Core<P, kNative>::Assignment;
   Pop(Message mode, size_t msg_bytes)
-      : Core<P>(Part::kFull, mode, msg_bytes, r1cs::PlanOptions{256, 640},
-                r1cs::Radix()) {}
+      : Core<P, kNative>(Part::kFull, mode, msg_bytes,
+                         r1cs::PlanOptions{1024, 2560},
+                         r1cs::Radix::of(kNative ? Native::kWidth : 14)) {}
   Assignment witness_for(const sigpop::ByteVec &key,
                          const sigpop::ByteVec &message,
                          const sigpop::ByteVec &sig) const {

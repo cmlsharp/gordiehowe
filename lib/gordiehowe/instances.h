@@ -35,6 +35,7 @@
 #include "algebra/fp_native_wide.h"
 #include "algebra/fp_p128.h"
 #include "algebra/reed_solomon.h"
+#include "algebra/reed_solomon_fp326.h"
 #include "algebra/reed_solomon_extension_n.h"
 #include "algebra/subgroup_reed_solomon.h"
 #include "ec/p256.h"
@@ -59,6 +60,7 @@ using RsMlDsa11 = ReedSolomonExtensionNFactory<MlDsaField11>;
 // F_p256: Longfellow's encoder, a convolution by FFT over F_p256^2.
 using RsP256 = ReedSolomonFactory<
     Fp256Base, FFTExtConvolutionFactory<Fp256Base, Fp2<Fp256Base>>>;
+using RsFp326 = Fp326ReedSolomon::Factory;
 // Fp128: the subgroup encoder on its own roots of unity.
 using RsFp128 = SubgroupReedSolomonFactory<Fp128<>>;
 
@@ -67,6 +69,8 @@ using SetFp14_9 = FieldSet<SHA256, Fp14_9>;
 using SetMod = FieldSet<SHA384, Fp64G4, GF2_256<>, GF2_128<>, Fp14_9>;
 using SetROMEmu = FieldSet<SHA256, GF2_128<>, Fp64G2>;
 using SetQROMEmu = FieldSet<SHA384, GF2_256<>, Fp64G4>;
+using SetROMSqi = FieldSet<SHA256, GF2_128<>, Fp326>;
+using SetQROMSqi = FieldSet<SHA384, GF2_256<>, Fp326>;
 using SetROMMlDsa = FieldSet<SHA256, GF2_128<>, Fp24_6>;
 using SetQROMMlDsa = FieldSet<SHA384, GF2_256<>, MlDsaField11>;
 using SetROMFalconNative = FieldSet<SHA256, GF2_128<>, Fp14_9>;
@@ -142,6 +146,12 @@ using SetQROMEcdsa = FieldSet<SHA384, GF2_256<>, Fp256Base>;
   SYS(SetQROMEmu)                                                          \
   DOM(GF2_256<>, RsGf256, SetQROMEmu)                                      \
   DOM(Fp64G4, RsGold4, SetQROMEmu)                                         \
+  SYS(SetROMSqi)                                                           \
+  DOM(GF2_128<>, RsGf128, SetROMSqi)                                       \
+  DOM(Fp326, RsFp326, SetROMSqi)                                           \
+  SYS(SetQROMSqi)                                                          \
+  DOM(GF2_256<>, RsGf256, SetQROMSqi)                                      \
+  DOM(Fp326, RsFp326, SetQROMSqi)                                          \
   SYS(SetROMMlDsa)                                                      \
   DOM(GF2_128<>, RsGf128, SetROMMlDsa)                                  \
   DOM(Fp24_6, RsFp24_6, SetROMMlDsa)                                    \

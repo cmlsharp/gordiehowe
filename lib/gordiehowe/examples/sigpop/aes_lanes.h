@@ -12,25 +12,25 @@
 // byte for 64 keys, and every step of the cipher (the S-box's gates,
 // ShiftRows, MixColumns, the round keys) moves whole lanes.
 //
-// S-box. sbox_circuit.h's circuit: 34 AND gates in four layers. Each
-// layer's products are one committed array, NAME.p<l> = A & B with A and B
+// S-box. sbox_circuit.h's circuit: 32 AND gates in six layers. Each
+// layer's products are one committed array, NAME.p<l> = (A & B) + Z with A, B, Z
 // the layer's operand arrays, GF(2)-affine expressions of earlier committed
 // bits; the batch's relation is x y + z = 0 (the kernel Keccak's chi uses).
 // Four of the first layer's products are committed with a linear term
-// added (z absorbs it), so that the second and third layers' operands and
-// the fourth layer's first operands are expressions of committed products
+// added (z absorbs it), so that the middle layers' operands and
+// the last layer's first operands are expressions of committed products
 // alone:
 //   q1 = m1 + t14, q4 = m4 + t24 + t14, q6 = m6 + t26, q9 = m9 + t26 + t25,
 // from which m3 = q1, m5 + t24 = q4 + q1, m8 = q6 and m10 + t25 = q9 + q6.
 // Nothing else is committed per S-box: the S-box's output bits and the next
-// round's input bits are expressions of the fourth layer's products and of
-// the round key, which the next round's first and fourth layers read.
+// round's input bits are expressions of the last layer's products and of
+// the round key, which the next round's first and last layers read.
 //
 // Schedule. Round key i is committed, NAME.rk<i> = the schedule's step on
 // round key i - 1 and its four S-boxes: a predicate of degree 1.
 //
-// Soundness. By induction on the layers, every committed product is the
-// AND gate's value on the circuit's wires, so the S-box's output
+// Soundness. By induction on the layers, each committed bit equals
+// the gate's product plus its stated linear term, so the S-box's output
 // expressions are the AES S-box's (sbox_circuit_matches_aes checks the
 // circuit on the 256 inputs); the round keys are FIPS 197's by their linear
 // predicates; hence the ciphertext expressions encrypt() returns are
@@ -47,9 +47,10 @@
 // affine form; with an affine form the compiler would send it to affine
 // rows, one row per bit.
 //
-// Cost, measured on an AMD EPYC 9754 at v2, one thread, K keys of 11
-// blocks in groups of 256 (sdith/aes_lanes_testing.h): 460,800 S-boxes prove in
-// 0.38 s and verify in 0.07 s with 1.0 GB; 1,843,200 S-boxes in 1.9 s and
+// Original 34-AND version on an AMD EPYC 9754 at v2, one thread, K keys
+// of 11 blocks in groups of 256 (sdith/aes_lanes_testing.h):
+// 460,800 S-boxes prove in 0.38 s and verify in 0.07 s with 1.0 GB,
+// and 1,843,200 S-boxes in 1.9 s and
 // 0.44 s with 3.0 GB. sigpop/aes.h's encoding with a leading axis over the
 // keys (cells for an S-box's input and inverse, the inverse's bits, the
 // linear layers as equalities in the GKR circuit; measured here before it
@@ -134,7 +135,7 @@ struct AesLanes {
   }
 
   // The S-boxes of the bytes X ([B, 8, K], expressions of committed bits):
-  // commits the layers' products NAME.p1 .. NAME.p4 and returns the output
+  // commits the layers' products NAME.p1 .. NAME.p6 and returns the output
   // bytes, [B, 8, K].
   static Bits sbox(Domain<F> &h, const std::string &name, const Bits &x) {
     const size_t B = x.dims().at(0), K = x.dims().at(2);
@@ -166,19 +167,17 @@ struct AesLanes {
     m[21] = q[2] ^ q[0] ^ m[15];           // m5 + t24 + m15
     m[22] = q[3] ^ m[7] ^ m[13];           // m8 + m7 + m13
     m[23] = q[5] ^ q[3] ^ m[15];           // m10 + m15 + t25
-    m[24] = m[22] ^ m[23];
-    std::array<Wire, 3> a2, b2;
-    c.ops2(a2, b2);
-    const Bits p2 = h.priv(name + ".p2", stack(a2, B, K) & stack(b2, B, K));
-    c.set2(unstack<3>(p2, B, K));
-    std::array<Wire, 4> a3, b3;
-    c.ops3(a3, b3);
-    const Bits p3 = h.priv(name + ".p3", stack(a3, B, K) & stack(b3, B, K));
-    c.set3(unstack<4>(p3, B, K));
-    std::array<Wire, 18> a4, b4;
-    c.ops4(a4, b4);
-    const Bits p4 = h.priv(name + ".p4", stack(a4, B, K) & stack(b4, B, K));
-    const auto s = c.out(unstack<18>(p4, B, K),
+    c.middle([&]<size_t N>(const char *tag, const std::array<Wire, N> &a,
+                           const std::array<Wire, N> &b,
+                           const std::array<Wire, N> &z) {
+      const Bits p = h.priv(name + "." + tag,
+                            (stack(a, B, K) & stack(b, B, K)) + stack(z, B, K));
+      return unstack<N>(p, B, K);
+    });
+    std::array<Wire, 18> a6, b6;
+    c.ops6(a6, b6);
+    const Bits p6 = h.priv(name + ".p6", stack(a6, B, K) & stack(b6, B, K));
+    const auto s = c.out(unstack<18>(p6, B, K),
                          [](const Wire &w) { return Wire(Bits(~w.e)); });
     return stack(s, B, K);
   }

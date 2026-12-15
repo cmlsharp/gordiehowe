@@ -15,17 +15,19 @@
 
 namespace proofs::gordiehowe::examples::sigpop {
 
-std::vector<Scheme> sqisign_schemes() {
+namespace {
+template <bool kNative>
+Scheme sqisign_scheme() {
   Scheme s;
-  s.name = "sqisign-1";
+  s.name = kNative ? "sqisign-1" : "sqisign-1-emulated";
   s.family = "sqisign";
   s.fixture = "sqisign_p324_3.bin";
   s.level = 1;
-  s.in_table = true;
-  // About 15 GB at v2 and 19 GB at v2q (peak resident memory, one thread).
-  s.memory_gb = 20;
-  s.run = [](const std::string &profile, Message mode, const Fixture &fx,
-             const Options &o) {
+  s.in_table = kNative;
+  // Native compilation peaks near 2 GB. Leave room for the toolchain.
+  s.memory_gb = kNative ? 4 : 24;
+  s.run = [name = s.name](const std::string &profile, Message mode,
+                          const Fixture &fx, const Options &o) {
     if (!sqisign::verify(fx.pk, fx.msg, fx.sig))
       throw std::runtime_error(
           "sqisign-1: the host verifier rejects the fixture");
@@ -41,6 +43,9 @@ std::vector<Scheme> sqisign_schemes() {
       using sqisign::kFp2Bytes;
       using sqisign::kResponseBytes;
       using sqisign::Scalar;
+      const auto other = flipped(fx.sig, 8 * kFp2Bytes + 8 * kResponseBytes + 197);
+      if (sqisign::verify(fx.pk, fx.msg, other))
+        opts.valid_signatures.push_back(other);
       ByteVec negated = fx.sig;
       const Scalar top = Scalar::pow2(sqisign::kResponseTorsion);
       for (size_t k = 0; k < 4; ++k) {
@@ -65,12 +70,17 @@ std::vector<Scheme> sqisign_schemes() {
     }
     return param_sets::with_profile(profile, [&](auto p) {
       using P = decltype(p);
-      return measure<P>("sqisign-1", mode, fx, opts, [&] {
-        return std::make_unique<sqisign::Pop<P>>(mode, fx.msg.size());
+      return measure<P>(name, mode, fx, opts, [&] {
+        return std::make_unique<sqisign::Pop<P, kNative>>(mode, fx.msg.size());
       });
     });
   };
-  return {s};
+  return s;
+}
+}  // namespace
+
+std::vector<Scheme> sqisign_schemes() {
+  return {sqisign_scheme<true>(), sqisign_scheme<false>()};
 }
 
 }  // namespace proofs::gordiehowe::examples::sigpop

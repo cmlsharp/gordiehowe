@@ -1,23 +1,13 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
 
-// GordieHowe: the AES S-box as a Boolean circuit with 34 AND gates in four
-// layers, between GF(2)-linear layers: the gate list of Boyar and Peralta's
-// depth-16 circuit (J. Boyar, R. Peralta, "A small depth-16 circuit for the
-// AES S-box", SEC 2012, IFIP AICT 376, pp. 287-298), U0 and S0 the most
-// significant bits. Its correctness here does not rest on the
-// transcription: sbox_circuit_matches_aes() compares it with the S-box's
-// definition on all 256 inputs. The circuit is written over any bit type B
-// with operator^ so that the host (machine words, bit-sliced) and the proof
-// system (expressions of committed bits) evaluate the same gates: the
-// caller computes the ANDs of each layer's operand pairs and hands the
-// products back.
-//
-//   top(u)            the linear top layer
-//   ops1 .. ops4      a layer's operand pairs (9, 3, 4 and 18 ANDs)
-//   set1 .. set3      take a layer's products
-//   out(p4, neg)      the S-box's output bits from the last layer's
-//                     products, NEG the complement of a bit
+// GordieHowe: 32-AND AES S-box. The outer layers use Boyar and
+// Peralta's depth-16 circuit ("A small depth-16 circuit for the AES
+// S-box", SEC 2012). The middle uses five ANDs for inversion, as in
+// Boyar, Matthews and Peralta, J. Cryptology, 2013, Fig. 11. Two
+// extra layers save two committed bits. U0 and S0 are the MSBs.
+// sbox_circuit_matches_aes checks all 256 inputs against the definition.
+// Both the host and the bit batch supply the layer operations.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_SBOX_CIRCUIT_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_SIGPOP_SBOX_CIRCUIT_H_
@@ -30,9 +20,9 @@
 
 namespace proofs::gordiehowe::examples::sigpop {
 
-inline constexpr size_t kSboxLayers = 4;
-inline constexpr std::array<size_t, kSboxLayers> kSboxAnds{9, 3, 4, 18};
-inline constexpr size_t kSboxAndCount = 34;
+inline constexpr size_t kSboxLayers = 6;
+inline constexpr std::array<size_t, kSboxLayers> kSboxAnds{9, 1, 2, 1, 1, 18};
+inline constexpr size_t kSboxAndCount = 32;
 
 template <class B>
 struct SboxCircuit {
@@ -103,37 +93,24 @@ struct SboxCircuit {
     m[21] = m[17] ^ m[15];
     m[22] = m[18] ^ m[13];
     m[23] = m[19] ^ t[25];
-    m[24] = m[22] ^ m[23];
   }
-  // M25, M31, M34.
-  void ops2(std::array<B, 3> &a, std::array<B, 3> &b) const {
-    a = {m[22], m[20], m[21]};
-    b = {m[20], m[23], m[22]};
-  }
-  void set2(const std::array<B, 3> &p) {
-    m[25] = p[0];
-    m[31] = p[1];
-    m[34] = p[2];
-    m[26] = m[21] ^ m[25];
-    m[27] = m[20] ^ m[21];
-    m[28] = m[23] ^ m[25];
-  }
-  // M29, M30, M32, M35.
-  void ops3(std::array<B, 4> &a, std::array<B, 4> &b) const {
-    a = {m[28], m[26], m[27], m[24]};
-    b = {m[27], m[24], m[31], m[34]};
-  }
-  void set3(const std::array<B, 4> &p) {
-    m[29] = p[0];
-    m[30] = p[1];
-    m[32] = p[2];
-    m[35] = p[3];
-    m[33] = m[27] ^ m[25];
-    m[36] = m[24] ^ m[25];
-    m[37] = m[21] ^ m[29];
-    m[38] = m[32] ^ m[33];
-    m[39] = m[23] ^ m[30];
-    m[40] = m[35] ^ m[36];
+  // Given M20..M23, compute M37..M45. Commit the affine part of
+  // each gate with its product, so M37..M40 are single wires going
+  // into the last layer. LAYER computes a & b ^ z componentwise.
+  template <class Layer>
+  void middle(Layer layer) {
+    const B &r = m[20], &s = m[21], &t0 = m[22], &u = m[23];
+    using One = std::array<B, 1>;
+    using Two = std::array<B, 2>;
+    // x = (r & t0) ^ u
+    const B x = layer("p2", One{r}, One{t0}, One{u})[0];
+    const auto y = layer("p3", Two{r ^ s, s ^ x ^ u}, Two{x, t0 ^ u},
+                         Two{s, u});
+    m[37] = y[0];
+    m[39] = y[1];
+    m[40] = layer("p4", One{u}, One{x ^ m[39]}, One{t0 ^ m[39]})[0];
+    m[38] = layer("p5", One{m[37]}, One{x ^ m[40] ^ t0 ^ m[39]},
+                  One{r ^ s})[0];
     m[41] = m[38] ^ m[40];
     m[42] = m[37] ^ m[39];
     m[43] = m[37] ^ m[38];
@@ -141,7 +118,7 @@ struct SboxCircuit {
     m[45] = m[42] ^ m[41];
   }
   // M46 .. M63.
-  void ops4(std::array<B, 18> &a, std::array<B, 18> &b) const {
+  void ops6(std::array<B, 18> &a, std::array<B, 18> &b) const {
     a = {m[44], m[40], m[39], m[43], m[38], m[37], m[42], m[45], m[41],
          m[44], m[40], m[39], m[43], m[38], m[37], m[42], m[45], m[41]};
     b = {t[6],  t[8],  d,     t[16], t[9],  t[17], t[15], t[27], t[10],
@@ -175,8 +152,7 @@ struct SboxCircuit {
 };
 
 // The circuit on the 256 inputs at once (bit v of a word is input v): the
-// output bits' words. PRODUCTS, when given, receives the 34 products in
-// layer order.
+// output bits' words.
 inline std::array<std::array<uint64_t, 4>, 8> sbox_circuit_table() {
   struct W {
     std::array<uint64_t, 4> v{};
@@ -201,18 +177,15 @@ inline std::array<std::array<uint64_t, 4>, 8> sbox_circuit_table() {
   c.ops1(a1, b1);
   for (unsigned i = 0; i < 9; ++i) p1[i] = a1[i] & b1[i];
   c.set1(p1);
-  std::array<W, 3> a2, b2, p2;
-  c.ops2(a2, b2);
-  for (unsigned i = 0; i < 3; ++i) p2[i] = a2[i] & b2[i];
-  c.set2(p2);
-  std::array<W, 4> a3, b3, p3;
-  c.ops3(a3, b3);
-  for (unsigned i = 0; i < 4; ++i) p3[i] = a3[i] & b3[i];
-  c.set3(p3);
-  std::array<W, 18> a4, b4, p4;
-  c.ops4(a4, b4);
-  for (unsigned i = 0; i < 18; ++i) p4[i] = a4[i] & b4[i];
-  const auto s = c.out(p4, [](const W &w) {
+  c.middle([]<size_t N>(const char *, std::array<W, N> a,
+                        const std::array<W, N> &b, const std::array<W, N> &z) {
+    for (size_t i = 0; i < N; ++i) a[i] = (a[i] & b[i]) ^ z[i];
+    return a;
+  });
+  std::array<W, 18> a6, b6, p6;
+  c.ops6(a6, b6);
+  for (unsigned i = 0; i < 18; ++i) p6[i] = a6[i] & b6[i];
+  const auto s = c.out(p6, [](const W &w) {
     W r;
     for (unsigned i = 0; i < 4; ++i) r.v[i] = ~w.v[i];
     return r;

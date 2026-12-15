@@ -809,6 +809,10 @@ struct Template {
   std::vector<uint32_t> konst;  // DAG node of each constant source
   std::vector<Step> steps;
   std::vector<Block> blocks;
+  // For one full pattern and unshifted whole lanes, all four chunks
+  // take the same path. Each pair adds SRC into DST, in step order,
+  // in one array of [vars | slots | blocks] scalar weights.
+  std::vector<std::pair<uint32_t, uint32_t>> lane_adds;
   // The patterns its contractions read, each once.
   std::vector<uint32_t> patterns;
   size_t vars = 0, slots = 0;
@@ -890,11 +894,15 @@ struct PhaseClass {
   uint8_t shift;
   uint32_t id;
   uint8_t chunk;
+  // The references at the first of four consecutive classes can
+  // address whole lanes, with the remaining three lists empty.
+  bool whole = false;
 };
 // The bit phase's references, by class: class k's references are START[k]
 // .. START[k + 1]; reference r has weight LAM[r] (a lane below the map's
 // lanes, else the steps vars from there) and words WORDS[WSTART[r] ..
-// WSTART[r + 1]]. VAR_OFF: per instance on its steps, its vars' offset.
+// WSTART[r + 1]]. VAR_OFF: offset to the instance's vars or, for the
+// whole-lane path, its output block weights.
 struct PhaseRefs {
   static constexpr uint64_t kNoVars = ~uint64_t(0);
   std::vector<PhaseClass> classes;
@@ -1180,7 +1188,9 @@ class BitViewMap {
   //   - A template on its steps has a class per (pattern, chunk, shift):
   //     sigma is the pattern's chunk, and a reference is a contraction's
   //     chunk with lambda its var (a sum of u_j eq(s, lane)), its words
-  //     every word the steps route the product to.
+  //     every word the steps route the product to. With a single full
+  //     pattern and whole-lane routes we sum the weights by destination
+  //     first and use one 64-bit reference per block for four classes.
   // SIGMA[kappa W + b] = sigma_kappa[b] and G[kappa W + b] = sum over the
   // class's references of lambda times bit b of the XOR of their words'
   // host values HOST (W bits each, in the forms' word order).
@@ -1201,7 +1211,7 @@ class BitViewMap {
     for (size_t z = 0; z < 64; ++z)
       low[z] = f.mulf(eql.at(z / width), lb[z % width]);
     // The weights: eq(s, lane) for every lane, then the steps instances'
-    // vars (W = 1).
+    // vars or block weights (one weight per entry).
     auto wscope = std::make_unique<profiling::Scope>("batch.bitphase.weights");
     std::vector<Elt> lam(lanes_ + pr.nvars, f.zero());
     {
@@ -1220,14 +1230,31 @@ class BitViewMap {
     parallel::for_chunks(
         insts_.size(), parallel::grain_for(insts_.size(), parallel::kChunks),
         [&](size_t b, size_t e) {
+          std::vector<Elt> scratch;
           for (size_t i = b; i < e; ++i) {
             if (pr.var_off[i] == kNoVars) continue;
             const Instance &in = insts_[i];
             const Template &t = tmpls_[in.tmpl];
-            Elt *var = &lam[lanes_ + pr.var_off[i]];
-            for (unsigned j = 0; j < K_; ++j)
-              for (size_t l = 0; l < t.lanes; ++l)
-                var[j * t.lanes + l] = f.mulf(u[j], lam[in.lane0 + l]);
+            Elt *out = &lam[lanes_ + pr.var_off[i]];
+            Elt *var = out;
+            if (!t.lane_adds.empty()) {
+              scratch.resize(t.vars + t.slots + t.blocks.size());
+              var = scratch.data();
+            }
+            for (unsigned j = 0; j < K_; ++j) {
+              Elt *v = var + j * t.lanes;
+              size_t l = 0;
+              for (; l + 4 <= t.lanes; l += 4) {
+                const auto p = scale_four(f, u[j], &lam[in.lane0 + l]);
+                std::copy(p.begin(), p.end(), v + l);
+              }
+              for (; l < t.lanes; ++l) v[l] = f.mulf(u[j], lam[in.lane0 + l]);
+            }
+            if (!t.lane_adds.empty()) {
+              const Elt *blocks = lane_weights(t, var);
+              std::copy_n(blocks, t.blocks.size(), out);
+              continue;
+            }
             for (const Step &st : t.steps) {
               if (st.kind != Step::kSum) continue;
               Elt v = var[st.list[0]];
@@ -1274,8 +1301,8 @@ class BitViewMap {
     const size_t rgrain = std::max<size_t>(
         kTile, parallel::grain_for(size_t(nref), parallel::kChunks));
     const size_t nrc = parallel::chunks(size_t(nref), rgrain);
-    // Per chunk, its shares of classes it does not hold whole: (class, W
-    // sums).
+    // Per chunk, its shares of classes it does not hold whole (W
+    // sums per class, or 64 across a run of four).
     std::vector<std::vector<std::pair<size_t, std::vector<Elt>>>> shares(nrc);
     parallel::for_chunks(size_t(nref), rgrain, [&](size_t q0, size_t q1) {
       std::vector<Elt> et(kTile);
@@ -1291,31 +1318,39 @@ class BitViewMap {
         const uint64_t r0 = std::max<uint64_t>(pr.start[k], q0);
         const uint64_t r1 = std::min<uint64_t>(pr.start[k + 1], q1);
         if (r0 >= r1) continue;
-        BitPlaneSums<F> acc(f, unsigned(W));
+        const bool whole = pr.classes[k].whole;
+        const unsigned bits = whole ? 64 : W;
+        BitPlaneSums<F> acc(f, bits);
         for (uint64_t r = r0; r < r1; r += kTile) {
           const size_t n = size_t(std::min<uint64_t>(kTile, r1 - r));
           for (size_t i = 0; i < n; ++i) {
             const uint64_t ref = r + i;
             et[i] = lam[pr.lam[ref]];
             uint64_t x = 0;
-            for (uint64_t q = pr.wstart[ref]; q < pr.wstart[ref + 1]; ++q)
-              x ^= host[pr.words[q]];
+            if (whole) {
+              const size_t w = pr.words[pr.wstart[ref]];
+              for (unsigned c = 0; c < 4; ++c)
+                x |= (host[w + c] & 0xffff) << (16 * c);
+            } else {
+              for (uint64_t q = pr.wstart[ref]; q < pr.wstart[ref + 1]; ++q)
+                x ^= host[pr.words[q]];
+            }
             tt[i] = x;
           }
           acc.add(et.data(), tt.data(), n);
         }
         if (r0 == pr.start[k] && r1 == pr.start[k + 1]) {
-          for (size_t b = 0; b < W; ++b) g[k * W + b] = acc.get(unsigned(b));
+          for (unsigned b = 0; b < bits; ++b) g[k * W + b] = acc.get(b);
         } else {
-          std::vector<Elt> part(W);
-          for (size_t b = 0; b < W; ++b) part[b] = acc.get(unsigned(b));
+          std::vector<Elt> part(bits);
+          for (unsigned b = 0; b < bits; ++b) part[b] = acc.get(b);
           mine.emplace_back(k, std::move(part));
         }
       }
     });
     for (const auto &mine : shares)
       for (const auto &[k, part] : mine)
-        for (size_t b = 0; b < W; ++b) f.add(g[k * W + b], part[b]);
+        for (size_t b = 0; b < part.size(); ++b) f.add(g[k * W + b], part[b]);
   }
 
   // The adjoint with NT weights per entry: NT = W the Frobenius twists
@@ -1474,8 +1509,11 @@ class BitViewMap {
           // Every var is written (an operand lane's weight or a sum) before
           // it is read; slots and blocks accumulate (flush zeros the
           // blocks).
-          if (var.size() < t.vars * NT) var.resize(t.vars * NT);
-          slot.assign(t.slots * kChunks * NT, f.zero());
+          const bool whole = NT == 1 && !t.lane_adds.empty();
+          const size_t count = whole ? t.vars + t.slots + t.blocks.size()
+                                     : t.vars * NT;
+          if (var.size() < count) var.resize(count);
+          if (!whole) slot.assign(t.slots * kChunks * NT, f.zero());
           for (size_t l = 0; l < t.lanes; ++l) {
             const size_t g = in.lane0 + l;
             const Elt *el = &lo[(g & (nlo - 1)) * NT];
@@ -1483,7 +1521,17 @@ class BitViewMap {
             for (unsigned j = 0; j < K_; ++j)
               Tw::mul(f, &var[(j * t.lanes + l) * NT], &ul[j * NT], el);
           }
-          run_steps<NT>(t, in.shift == 0 ? d : d32, var, slot, loc);
+          const auto &dd = in.shift == 0 ? d : d32;
+          if (whole) {
+            const Elt *blocks = lane_weights(t, var.data());
+            const Elt *factor = &dd[size_t(t.patterns.front()) * 4];
+            for (size_t b = 0; b < t.blocks.size(); ++b) {
+              const auto p = scale_four(f, blocks[b], factor);
+              std::copy(p.begin(), p.end(), &loc[b * 4]);
+            }
+          } else {
+            run_steps<NT>(t, dd, var, slot, loc);
+          }
         }
         if (self_check) {
           for (size_t q = 0; q < nloc; ++q)
@@ -1605,10 +1653,16 @@ class BitViewMap {
       auto [it, fresh] = id_of.emplace(std::make_tuple(folded, tmpl, sh, id, c),
                                        uint32_t(pr.classes.size()));
       if (fresh) {
-        pr.classes.push_back({folded, tmpl, sh, id, c});
-        lam.emplace_back();
-        cnt.emplace_back();
-        wds.emplace_back();
+        // The sentinel kChunks denotes one reference for all four
+        // chunks. Keep a separate sigma and G per chunk as usual.
+        const bool whole = c == kChunks;
+        for (uint8_t j = 0; j < (whole ? kChunks : 1); ++j) {
+          pr.classes.push_back({folded, tmpl, sh, id, whole ? j : c,
+                                whole && j == 0});
+          lam.emplace_back();
+          cnt.emplace_back();
+          wds.emplace_back();
+        }
       }
       return it->second;
     };
@@ -1617,7 +1671,8 @@ class BitViewMap {
         tmpls_.size());
     for (size_t ti = 0; ti < tmpls_.size(); ++ti) {
       fold[ti] = folded(tmpls_[ti]);
-      if (!fold[ti]) rt[ti] = routes(tmpls_[ti]);
+      if (!fold[ti] && tmpls_[ti].lane_adds.empty())
+        rt[ti] = routes(tmpls_[ti]);
     }
     pr.var_off.assign(insts_.size(), kNoVars);
     std::vector<size_t> first;
@@ -1639,6 +1694,17 @@ class BitViewMap {
         continue;
       }
       pr.var_off[i] = pr.nvars;
+      if (!t.lane_adds.empty()) {
+        const uint32_t k = cls(false, 0, sh, t.patterns.front(), kChunks);
+        for (size_t b = 0; b < t.blocks.size(); ++b) {
+          if (first[b] == SIZE_MAX) continue;
+          lam[k].push_back(uint32_t(lanes_ + pr.nvars + b));
+          cnt[k].push_back(1);
+          wds[k].push_back(uint32_t(first[b]));
+        }
+        pr.nvars += t.blocks.size();
+        continue;
+      }
       for (size_t si = 0; si < t.steps.size(); ++si) {
         const Step &s = t.steps[si];
         if (s.kind != Step::kContract) continue;
@@ -1930,7 +1996,49 @@ class BitViewMap {
     std::sort(t.patterns.begin(), t.patterns.end());
     t.patterns.erase(std::unique(t.patterns.begin(), t.patterns.end()),
                      t.patterns.end());
+    if constexpr (kChunks == 4) plan_lanes(t);
     return t;
+  }
+
+  // Distribute a common four-chunk factor through the additions so
+  // the adjoint multiplies once per output block. The prover can use
+  // exactly the same scalar weights to accumulate all 64 bit planes.
+  void plan_lanes(Template &t) const {
+    if (t.patterns.size() != 1 ||
+        patterns_[t.patterns.front()].mask != ~uint64_t(0) ||
+        t.vars + t.slots + t.blocks.size() > UINT32_MAX)
+      return;
+    for (const auto &s : t.steps)
+      if ((s.kind == Step::kChunk || s.kind == Step::kOut) &&
+          (s.shift != 0 || s.chunk_mask != 0xf))
+        return;
+    const uint32_t slot = uint32_t(t.vars);
+    const uint32_t block = slot + uint32_t(t.slots);
+    for (const auto &s : t.steps) {
+      switch (s.kind) {
+        case Step::kSum:
+          for (auto x : s.list) t.lane_adds.emplace_back(x, s.a);
+          break;
+        case Step::kContract:
+          if (!s.to_leaf) t.lane_adds.emplace_back(s.a, slot + s.b);
+          for (auto b : s.blocks) t.lane_adds.emplace_back(s.a, block + b);
+          break;
+        case Step::kChunk:
+          t.lane_adds.emplace_back(slot + s.a, slot + s.b);
+          break;
+        case Step::kOut:
+          t.lane_adds.emplace_back(slot + s.a, block + s.blocks[0]);
+          break;
+      }
+    }
+  }
+
+  // The operand weights occupy the first K * lanes entries on input.
+  const Elt *lane_weights(const Template &t, Elt *v) const {
+    Elt *blocks = v + t.vars + t.slots;
+    std::fill(v + K_ * t.lanes, blocks + t.blocks.size(), f_.zero());
+    for (auto [src, dst] : t.lane_adds) f_.add(v[dst], v[src]);
+    return blocks;
   }
 
   // Whether a term moves whole words: a rotation by whole words and a mask
@@ -2232,6 +2340,16 @@ class BitViewMap {
     return n * t.fold_products + shifts * t.table_products <
            n * t.step_products;
   }
+  // For a single weight the four 16-bit chunks of a whole lane are
+  // contiguous. Use the same four-way field operations as for four twists.
+  static std::array<Elt, 4> scale_four(const F &f, const Elt &v,
+                                       const Elt *x) {
+    const std::array<Elt, 4> w{v, v, v, v};
+    std::array<Elt, 4> y;
+    Twists<F, 4>::mul(f, y.data(), w.data(), x);
+    return y;
+  }
+
   // T's folded products for an instance at LANE0 into its blocks LOC
   // [blocks][chunks][NT], from its shift's tables TAB and the eq tables LO
   // and HI (eq(Frob^-k(s), l) = lo[l mod 2^H][k] hi[l >> H][k]).
@@ -2248,6 +2366,13 @@ class BitViewMap {
       if (q == 0 || x.src != t.fold[q - 1].src) {
         const size_t g = lane0 + size_t(x.src);
         Tw::mul(f, eq.data(), &lo[(g & (nlo - 1)) * NT], &hi[(g >> h) * NT]);
+      }
+      if constexpr (NT == 1 && kChunks == 4) {
+        if (x.chunks == 0xF) {
+          const auto p = scale_four(f, eq[0], &tab[size_t(x.table) * 4]);
+          Twists<F, 4>::add(f, &loc[size_t(x.block) * 4], p.data());
+          continue;
+        }
       }
       for (size_t c = 0; c < kChunks; ++c) {
         if (((x.chunks >> c) & 1) == 0) continue;
@@ -2376,6 +2501,16 @@ class BitViewMap {
         case Step::kContract: {
           const Elt *v = &var[size_t(s.a) * NT];
           const uint64_t mask = patterns_[s.pattern].mask;
+          if constexpr (NT == 1 && kChunks == 4) {
+            if (mask == ~uint64_t(0)) {
+              const auto p = scale_four(f, *v, &d[size_t(s.pattern) * 4]);
+              if (!s.to_leaf)
+                Twists<F, 4>::add(f, &slot[size_t(s.b) * 4], p.data());
+              for (uint32_t b : s.blocks)
+                Twists<F, 4>::add(f, &loc[size_t(b) * 4], p.data());
+              break;
+            }
+          }
           std::array<Elt, NT> prod;
           for (size_t c = 0; c < kChunks; ++c) {
             if (((mask >> (W * c)) & kFull) == 0) continue;
@@ -2390,6 +2525,15 @@ class BitViewMap {
         }
         case Step::kChunk:
         case Step::kOut: {
+          if constexpr (NT == 1 && kChunks == 4) {
+            if (s.chunk_mask == 0xF && s.shift == 0) {
+              Elt *o = s.kind == Step::kChunk
+                           ? &slot[size_t(s.b) * 4]
+                           : &loc[size_t(s.blocks[0]) * 4];
+              Twists<F, 4>::add(f, o, &slot[size_t(s.a) * 4]);
+              break;
+            }
+          }
           for (size_t c = 0; c < kChunks; ++c) {
             if (((s.chunk_mask >> c) & 1) == 0) continue;
             const Elt *x = &slot[(size_t(s.a) * kChunks + c) * NT];
@@ -2443,6 +2587,12 @@ class BitViewMap {
         if (first[b] == SIZE_MAX) continue;
         const uint8_t cm = t.blocks[b].chunk_mask;
         const Elt *x = &loc[b * kChunks];
+        if constexpr (kChunks == 4) {
+          if (cm == 0xF) {
+            Twists<F, 4>::add(f, a + first[b], x);
+            continue;
+          }
+        }
         for (size_t c = 0; c < kChunks; ++c)
           if ((cm >> c) & 1) f.add(a[first[b] + c], x[c]);
       }

@@ -285,9 +285,8 @@ std::vector<typename F::Elt> histogram(
 using Interval = IntInterval;
 
 // The cap of interval propagation (core.h's kBoundCapBits): an interval
-// or coefficient beyond 2^kIntervalCapBits bounds nothing. Every
-// characteristic in use lies below it, so [0, p - 1] is always an
-// interval.
+// or coefficient beyond 2^kIntervalCapBits bounds nothing. In particular,
+// [0, p - 1] gives no interval for a prime above that cap (Fp326).
 inline constexpr unsigned kIntervalCapBits = kBoundCapBits;
 
 // X as a signed integer when X < 2^CAP_BITS, or none.

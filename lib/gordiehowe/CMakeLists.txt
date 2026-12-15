@@ -163,7 +163,7 @@ endif()
 # used, which costs only build time. examples/CMakeLists.txt does the same
 # for the example systems' builders (gordiehowe_example_<system>).
 set(GORDIEHOWE_INSTANCE_SETS
-    fp14_9 mod rom_emu qrom_emu rom_ml_dsa qrom_ml_dsa
+    fp14_9 mod rom_emu qrom_emu rom_sqi qrom_sqi rom_ml_dsa qrom_ml_dsa
     rom_falcon_native qrom_falcon_native
     gold4_gf128_sha256 gold4_gf128 gold4_gf256 gold4 gold2_sha256 gf128_3
     gf128_sha256

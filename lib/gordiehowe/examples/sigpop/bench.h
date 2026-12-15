@@ -120,6 +120,8 @@ struct Options {
   // the bit flips do not reach (a noncanonical encoding of a valid
   // signature); a prover with any of them must fail.
   std::vector<ByteVec> invalid_signatures;
+  // Additional signatures the scheme accepts for the same statement.
+  std::vector<ByteVec> valid_signatures;
   // With check: statements ("public keys") besides the first and last bit
   // flips under which the honest proof must not verify.
   std::vector<ByteVec> changed_keys;
@@ -306,6 +308,12 @@ Result measure(const std::string &scheme, Message mode, const Fixture &fx,
       if (compiled->prepare(pop->statement(fx.pk, fx.msg))
               .verify(bad, nullptr, o.multithreaded))
         throw std::runtime_error(scheme + ": a changed proof accepted");
+    }
+    for (const auto &sig : o.valid_signatures) {
+      auto prep = compiled->prepare(pop->statement(fx.pk, fx.msg));
+      const auto pf = prep.prove(witness_of(*pop, fx.pk, fx.msg, sig), rng, opts);
+      if (!prep.verify(pf, nullptr, o.multithreaded))
+        throw std::runtime_error(scheme + ": a valid signature rejected");
     }
     // A cheating prover: a changed signature (several positions) and, when
     // the message is hidden, a changed message.
