@@ -24,6 +24,7 @@ inline auto emit_signed_wallet_h_leaf(QuadraticSHA256& sha, std::span<const uint
 // H hashes the 64-byte packet nonce followed by the full canonical encodings
 // of fstar, R, R' and 53 witness rows. Even a subfield entry occupies 16 bytes.
 class SignedWalletHLeaves {
+  friend class PackedWalletHProof;
   using H = GF2_256<>;
   using Program = AggregateFieldProgram<H>;
   static constexpr size_t kRows = 56, kQueries = 34, kNonce = 64;
@@ -68,6 +69,13 @@ class SignedWalletHLeaves {
   std::vector<Leaf> leaves_;
 
  public:
+  // Count the invariant SHA rows and corners without expanding one copy
+  // of the circuit for every private column in the block.
+  static std::pair<size_t, size_t> sha_dimensions() {
+    const auto& s = shape();
+    return {s.ends.size(), s.products.size() + s.ends.size()};
+  }
+
   bool bind_leaf(Program& p, size_t lane, size_t nonce_offset, size_t nonce_bit,
                  const std::array<size_t,kRows>& slots, const AggregateDigest& digest,
                  size_t& next, std::array<size_t,kRows>* word_rows = nullptr) {

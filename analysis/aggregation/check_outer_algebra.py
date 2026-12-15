@@ -117,6 +117,7 @@ class SwitchStage:
     positions: list
     folded: list
     batch: list
+    packed: bool = False
 
 
 def switch_target(f, target, stages):
@@ -133,8 +134,8 @@ def switch_target(f, target, stages):
 def switch_pullback(f, stages, child):
     """Evaluate the first-stage linear forms against the disclosed final child.
 
-    Work backwards. The adjoint of a 16-to-1 fold expands each coordinate
-    by its 16 equality weights. The dot product with any newly introduced RS
+    Work backwards. The adjoint of each fold expands each coordinate
+    by its row equality weights. The dot product with any newly introduced RS
     row is an ordinary evaluation of the current child on the parent grid.
     """
     vector = child
@@ -142,12 +143,16 @@ def switch_pullback(f, stages, child):
     for stage in reversed(stages):
         message = vector[:stage.k]
         if stage.batch:
-            evaluations = (binary_evaluations(message, stage.positions) if f.binary else
+            bits = (16 if stage.n <= 65536 else 32) if stage.packed else 0
+            evaluations = (binary_evaluations(message, stage.positions, bits) if f.binary else
                            odd_evaluations(message, stage.n, stage.positions))
             extra = f.add(extra, f.dot(stage.batch[1:], evaluations))
             message = [f.mul(stage.batch[0], x) for x in message]
         row = f.eq([r for _, _, r in reversed(stage.rounds)])
-        vector = [f.mul(x, weight) for x in message for weight in row]
+        if stage.packed:
+            vector = [f.mul(x, weight) for weight in row for x in message]
+        else:
+            vector = [f.mul(x, weight) for x in message for weight in row]
     return vector, extra
 
 

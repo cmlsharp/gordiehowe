@@ -86,6 +86,66 @@ TEST_F(QuadraticAggregate, OmitsOneCoordinatePerTerminalQuery) {
   EXPECT_FALSE(verify_quadratic_aggregate(block, program, damaged, nullptr, encoding));
 }
 
+TEST_F(QuadraticAggregate, CompactSwitchBindsScheduleAndBothRoots) {
+  constexpr auto short_form = TerminalEncoding::kOmitCoordinate;
+  const auto old = prove_quadratic_aggregate(block, program, w, short_form);
+  ASSERT_TRUE(old);
+  const auto original = program;
+  const auto original_block = block;
+  ASSERT_TRUE(program.set_compact_switch(16));
+  EXPECT_FALSE(program.valid(block));
+  block.outer_pin = program.pin();
+  ASSERT_TRUE(program.valid(block));
+  ASSERT_FALSE(program.set_query_rate(4));
+  ASSERT_FALSE(program.set_compact_switch(16));
+  const auto roots = aggregate_assignment_roots(block, program, w);
+  ASSERT_TRUE(roots);
+  auto wire = prove_quadratic_aggregate(block, program, w, short_form);
+  ASSERT_TRUE(wire);
+  EXPECT_LT(wire->size(), old->size());
+  ASSERT_TRUE(verify_quadratic_aggregate(block, program, *wire, &*roots, short_form));
+  EXPECT_FALSE(verify_quadratic_aggregate(original_block, original, *wire, nullptr, short_form));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *old, nullptr, short_form));
+  auto wrong = *roots;
+  wrong[1].data[0] ^= 1;
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *wire, &wrong, short_form));
+  for (size_t j : {size_t{0}, size_t{32}, size_t{1088}, wire->size()/2, wire->size()-1}) {
+    (*wire)[j] ^= 1;
+    EXPECT_FALSE(verify_quadratic_aggregate(block, program, *wire, nullptr, short_form));
+    (*wire)[j] ^= 1;
+  }
+  wire->push_back(0);
+  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *wire, nullptr, short_form));
+  program.odd.schedule[1].rows *= 2;
+  EXPECT_FALSE(block.outer_pin == program.pin());
+  EXPECT_FALSE(program.valid_shape(block));
+}
+
+TEST_F(QuadraticAggregate, CompactScheduleChecksDimensionsAndMemory) {
+  EXPECT_TRUE(compact_switch_schedule(0, 16, true, false).empty());
+  EXPECT_TRUE(compact_switch_schedule(512, 15, true, false).empty());
+  auto plan = compact_switch_schedule(784512, 4096, true, false);
+  ASSERT_TRUE(valid_schedule<GF2_256<>>(plan));
+  ASSERT_EQ(plan.size(), 3u);
+  EXPECT_EQ(plan[0].rows, 128u);
+  EXPECT_EQ(plan[0].n, 65536u);
+  EXPECT_EQ(plan[1].rows, 8u);
+  EXPECT_LE(plan.back().cells(), 1024u);
+  plan[1].packed = true;
+  EXPECT_FALSE(valid_schedule<GF2_256<>>(plan));
+  plan[1].packed = false;
+  plan[0].rows = 129;
+  EXPECT_FALSE(valid_schedule<GF2_256<>>(plan));
+  ASSERT_TRUE(program.set_compact_switch(4096));
+  EXPECT_LT(program.projected_prover_bytes(), kAggregateMemoryLimit);
+  program.binary.schedule.front().n = size_t{1} << 30;
+  EXPECT_GT(program.projected_prover_bytes(), kAggregateMemoryLimit);
+  block.outer_pin = program.pin();
+  ASSERT_TRUE(program.valid(block));
+  EXPECT_FALSE(aggregate_assignment_roots(block, program, w));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, program, w));
+}
+
 TEST_F(QuadraticAggregate, TerminalPivotHasInvertibleWeightAtBooleanPoints) {
   auto check_field = []<class F>(const F& f) {
     for (size_t bits = 0; bits < 16; ++bits) {
@@ -279,26 +339,52 @@ void check_wiring_folds(const F& f) {
   using Term = AggregateWiringTerm<typename F::Elt>;
   std::vector<Term> terms;
   for (size_t i = 0; i < 89; ++i)
-    terms.push_back({(7*i+11) % 32, (i*i + 3*i) % 32, sample_outer(f, i)});
+    terms.push_back({(7*i+11) % 32, (i*i + 3*i + i/16) % 32, sample_outer(f, i)});
+  terms.push_back(terms.front());
   auto literal = terms;
-  std::sort(terms.begin(), terms.end(), aggregate_wiring_order<typename F::Elt>);
+  std::sort(terms.begin(), terms.end(), [](const auto& a, const auto& b) {
+    return a.left < b.left;
+  });
+  std::array<size_t, 32> last;
+  aggregate_merge_wiring(f, terms, last);
+  std::array<std::vector<typename F::Elt>, 2> values;
+  for (size_t i = 0; i < 32; ++i) {
+    values[0].push_back(sample_outer(f, 2*i));
+    values[1].push_back(sample_outer(f, 2*i+1));
+  }
+  const auto eta = f.of_scalar_field(2);
   for (size_t round = 0; round < 5; ++round) {
-    const auto l = sample_outer(f, 2*round+1), r = sample_outer(f, 2*round+2);
-    aggregate_fold_wiring(f, terms, 0, l);
-    aggregate_fold_wiring(f, terms, 1, r);
-    std::map<std::pair<size_t,size_t>, typename F::Elt> sums;
-    for (auto& t : literal) {
-      f.mul(t.weight, (t.left & 1) ? l : f.subf(f.one(),l));
-      f.mul(t.weight, (t.right & 1) ? r : f.subf(f.one(),r));
-      t.left >>= 1;
-      t.right >>= 1;
-      auto cell = sums.try_emplace({t.left, t.right}, f.zero()).first;
-      f.add(cell->second, t.weight);
-    }
-    ASSERT_EQ(terms.size(), sums.size());
-    for (const auto& t : terms) {
-      EXPECT_TRUE(t.weight == sums.at({t.left,t.right}));
-      sums.erase({t.left,t.right});
+    for (size_t hand = 0; hand < 2; ++hand) {
+      const auto hp = aggregate_round(f, terms, hand, values, eta);
+      for (size_t i = 0; i < 2; ++i) {
+        const auto x = i ? eta : f.zero();
+        auto expected = f.zero();
+        for (const auto& t : literal) {
+          const size_t index = hand ? t.right : t.left;
+          const size_t other = hand ? t.left : t.right;
+          const auto base = f.mulf(t.weight, values[1-hand][other]);
+          const auto& v = values[hand];
+          const auto line = switch_line(f, v[index & ~size_t{1}], v[index | 1], x);
+          const auto selector = index & 1 ? x : f.subf(f.one(), x);
+          f.add(expected, f.mulf(base, f.mulf(selector, line)));
+        }
+        EXPECT_TRUE(hp[i] == expected);
+      }
+      const auto r = sample_outer(f, 2*round+hand+1);
+      aggregate_fold_wiring(f, terms, hand, r, last);
+      std::map<std::pair<size_t,size_t>, typename F::Elt> sums;
+      for (auto& t : literal) {
+        auto& index = hand ? t.right : t.left;
+        f.mul(t.weight, (index & 1) ? r : f.subf(f.one(),r));
+        index >>= 1;
+        auto cell = sums.try_emplace({t.left, t.right}, f.zero()).first;
+        f.add(cell->second, t.weight);
+      }
+      ASSERT_EQ(terms.size(), sums.size());
+      for (const auto& t : terms) {
+        EXPECT_TRUE(t.weight == sums.at({t.left,t.right}));
+        sums.erase({t.left,t.right});
+      }
     }
   }
 }

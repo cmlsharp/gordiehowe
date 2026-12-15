@@ -3,8 +3,10 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_AGGREGATE_WIRING_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_AGGREGATE_WIRING_H_
 
-#include <bit>
+#include <algorithm>
+#include <array>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace proofs::gordiehowe::folding {
@@ -15,36 +17,63 @@ struct AggregateWiringTerm {
   E weight;
 };
 
-// Order by interleaved address bits, comparing the most significant pair
-// first and the left bit first within each pair. Dropping a pair of low
-// bits preserves this order, so identical remaining monomials are adjacent.
-template <class E>
-bool aggregate_wiring_order(const AggregateWiringTerm<E>& a, const AggregateWiringTerm<E>& b) {
-  const auto left = std::bit_width(a.left ^ b.left), right = std::bit_width(a.right ^ b.right);
-  return left >= right ? a.left < b.left : a.right < b.right;
+// Group by the left slot only. Dropping a low bit on either side preserves
+// this order. Within a row, last[right] is a one-based output position, so
+// an entry at or before the start of the row belongs to an older row.
+template <class F>
+void aggregate_merge_wiring(const F& f, std::vector<AggregateWiringTerm<typename F::Elt>>& terms,
+                            std::span<size_t> last) {
+  if (terms.size() < 2) return;
+  std::fill(last.begin(), last.end(), 0);
+  size_t used = 0, start = 0;
+  for (const auto& t : terms) {
+    if (used && terms[used-1].left != t.left) start = used;
+    auto& pos = last[t.right];
+    if (pos > start) {
+      f.add(terms[pos-1].weight, t.weight);
+    } else {
+      terms[used++] = t;
+      pos = used;
+    }
+  }
+  terms.resize(used);
 }
 
 template <class F>
 void aggregate_fold_wiring(const F& f, std::vector<AggregateWiringTerm<typename F::Elt>>& terms,
-                           size_t hand, const typename F::Elt& r) {
-  const auto complement = f.subf(f.one(), r);
-  if (!hand) {
-    for (auto& t : terms) {
-      f.mul(t.weight, (t.left & 1) ? r : complement);
-      t.left >>= 1;
-    }
-    return;
+                           size_t hand, const typename F::Elt& r, std::span<size_t> last) {
+  const std::array factors{f.subf(f.one(), r), r};
+  for (auto& t : terms) {
+    auto& slot = hand ? t.right : t.left;
+    f.mul(t.weight, factors[slot & 1]);
+    slot >>= 1;
   }
-  size_t used = 0;
+  aggregate_merge_wiring(f, terms, last);
+}
+
+// Sum the two diagonal products and the mixed product of the two linear
+// factors. Evaluate at eta once for the whole round. The other hand has
+// already been evaluated at its Boolean slot for each term.
+template <class F>
+std::array<typename F::Elt, 2> aggregate_round(
+    const F& f, const std::vector<AggregateWiringTerm<typename F::Elt>>& terms,
+    size_t hand, const std::array<std::vector<typename F::Elt>, 2>& values,
+    const typename F::Elt& eta) {
+  std::array<typename F::Accum, 2> diagonal{};
+  typename F::Accum cross{};
   for (const auto& t : terms) {
-    const size_t left = t.left, right = t.right >> 1;
-    const auto weight = f.mulf(t.weight, (t.right & 1) ? r : complement);
-    if (used && terms[used-1].left == left && terms[used-1].right == right)
-      f.add(terms[used-1].weight, weight);
-    else
-      terms[used++] = {left, right, weight};
+    const size_t index = hand ? t.right : t.left;
+    const size_t other = hand ? t.left : t.right;
+    const auto base = f.mulf(t.weight, values[1-hand][other]);
+    f.mac(diagonal[index & 1], base, values[hand][index]);
+    f.mac(cross, base, values[hand][index ^ 1]);
   }
-  terms.resize(used);
+  const auto lo = f.reduce(diagonal[0]), hi = f.reduce(diagonal[1]);
+  const auto c = f.subf(f.one(), eta);
+  auto at_eta = f.mulf(f.mulf(c, c), lo);
+  f.add(at_eta, f.mulf(f.mulf(c, eta), f.reduce(cross)));
+  f.add(at_eta, f.mulf(f.mulf(eta, eta), hi));
+  return {lo, at_eta};
 }
 
 }  // namespace proofs::gordiehowe::folding

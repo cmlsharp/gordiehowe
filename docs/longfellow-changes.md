@@ -108,13 +108,13 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 | `ligero_prover.h` | modified | `lib/ligero/ligero_prover.h` | hash-templated prover with list-radius LDT commit round, split masks, LDT repetitions, parallel row encoding and Merkle build |
 | `ligero_test.cc` | modified | `lib/ligero/ligero_test.cc` | tests use a ProofSeed-keyed transcript, no hash_of_llterm, stream-budget exhaustion checks, and a subfield-rows test |
 | `ligero_transcript.h` | modified | `lib/ligero/ligero_transcript.h` | Hash-templated transcript helpers, LDT challenge draw of ldt_reps * nldt elements, point-budget extension for constraint challenges |
-| `ligero_verifier.h` | modified | `lib/ligero/ligero_verifier.h` | hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator |
+| `ligero_verifier.h` | modified | `lib/ligero/ligero_verifier.h` | hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator, explicit aggregate obligations for H and E |
 
 ## `lib/merkle`
 
 | File | Kind | Upstream source | Change |
 |---|---|---|---|
-| `merkle_commitment.h` | modified | `lib/merkle/merkle_commitment.h` | Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, typed Merkle obligations for issued-wallet replay |
+| `merkle_commitment.h` | modified | `lib/merkle/merkle_commitment.h` | Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, typed Merkle obligations for issued-wallet replay, response transcript obligations |
 | `merkle_tree.h` | modified | `lib/merkle/merkle_tree.h` | Hash-templated digest and tree, leaf and node role tag bytes, level-by-level parallel tree build |
 | `merkle_tree_test.cc` | modified | `lib/merkle/merkle_tree_test.cc` | added RoleTags test for node and leaf hash domain separation, with fixed expected digests |
 
@@ -124,7 +124,7 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 |---|---|---|---|
 | `random_test.cc` | modified | `lib/random/random_test.cc` | FSPRF test renamed FSXOF and the transcript built with an explicit empty seed |
 | `secure_random_engine.h` | modified | `lib/random/secure_random_engine.h` | 4096-byte buffer refilled by one rand_bytes call, served in order, and cleansed on destruction |
-| `transcript.h` | modified | `lib/random/transcript.h` | FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork |
+| `transcript.h` | modified | `lib/random/transcript.h` | FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork, segmented SHA-256 writes for pending aggregate checks |
 | `transcript_test.cc` | modified | `lib/random/transcript_test.cc` | known-answer tests for cSHAKE256 and FSXOF, seeded transcripts, a seed-dependence test, and enabled KAT checks |
 
 ## `lib/sumcheck`
@@ -148,7 +148,7 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 
 | File | Kind | Upstream source | Change |
 |---|---|---|---|
-| `crypto.h` | modified | `lib/util/crypto.h` | AES PRF removed; SHA-256 and new SHA384 classes with digest-size and name traits, and statement-digest helpers |
+| `crypto.h` | modified | `lib/util/crypto.h` | AES PRF removed; SHA-256 and new SHA384 classes with digest-size and name traits, and statement-digest helpers, SHA-256 segment capture for issued wallets |
 
 ## `lib/zk`
 

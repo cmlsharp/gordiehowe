@@ -1,12 +1,14 @@
 import struct
 import unittest
 from hashlib import sha256
+from io import BytesIO
 
 from check_outer_algebra import Field, SwitchStage, gkr_reduction, switch_pullback, verify_algebra
 from check_signed_private_outer import FieldPlan, GOLD, Point, Replay, disclosed_size
 from check_signed_private_leaf_rows import mul256
-from check_signed_private_program import public_columns
-from check_switch_terminal import (binary_mul, binary_inverse, check_terminal,
+from check_signed_private_program import packed_schedule, public_columns
+from check_switch_terminal import (binary_evaluations, binary_mul, binary_inverse, binary_point,
+                                   check_terminal,
                                    folded_column, odd_inverse, odd_mul,
                                    restore_column, terminal_pivot, terminal_targets)
 
@@ -43,6 +45,45 @@ def wallet_lane(hidden, split):
 
 
 class OuterWireTest(unittest.TestCase):
+    def test_compact_schedule_checks_the_next_height(self):
+        def plan(child, height):
+            return BytesIO(struct.pack("<10Q", 3, 6129, 65536, 128,
+                                       child, 8192, height, 48, 512, 16))
+
+        grids, rows = packed_schedule(plan(767, 8))
+        self.assertEqual(rows, [128, 8, 16])
+        self.assertEqual(grids[1], (767, 8192))
+        for child, height in ((766, 8), (767, 0), (767, 7), (767, 16)):
+            with self.assertRaises(ValueError):
+                packed_schedule(plan(child, height))
+
+    def test_compact_binary_rs_uses_subfield_nodes(self):
+        for bits in (16, 32):
+            def value(i):
+                x = binary_point(i, bits)
+                return 9 ^ mul256(x, (1 << 251) + 3) ^ mul256(x, x)
+
+            positions = [1, 7, 83, 2**bits-1]
+            predicted = binary_evaluations([value(i) for i in range(7)], positions, bits)
+            self.assertEqual(list(predicted), [value(i) for i in positions])
+
+    def test_compact_tags_are_minimal_and_bound_to_omissions(self):
+        def expand(data, binary, missing=None):
+            return Replay(data, b"fixture", 65536).packed_column(65536, 4, binary, missing)
+
+        odd = struct.pack("<7Q", 4, 1, 2, 3, 4, 5, 6)
+        self.assertEqual(expand(bytes([0xe4]) + odd, False),
+                         struct.pack("<16Q", 0, 0, 0, 0, 4, 0, 0, 0, 1, 0, 2, 0, 3, 4, 5, 6))
+        self.assertEqual(expand(bytes([4, 1, 0]), True, 0), (1).to_bytes(32, "little") + bytes(64))
+        for packet, binary, missing in ((bytes([1, 1, 0]), True, 0),
+                                        (bytes([1, 0, 0]), True, None),
+                                        (bytes([2, 1])+bytes(15), True, None),
+                                        (bytes([3, 1])+bytes(31), True, None),
+                                        (bytes([1])+struct.pack("<Q", GOLD), False, None),
+                                        (bytes([2, 1])+bytes(15), False, None)):
+            with self.assertRaises(ValueError):
+                expand(packet, binary, missing)
+
     def test_public_leaf_pins_follow_both_wallets_through_each_encoding(self):
         for hidden in (1, 5):
             packet = bytearray(20) + wallet_lane(hidden, 17) + wallet_lane(hidden, 41)

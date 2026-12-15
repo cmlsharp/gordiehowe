@@ -61,6 +61,26 @@ add_test(NAME GordieHoweIssuedBlock.StandaloneRadiusQueries
          COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --h-leaves 1 --seed 41 --leaf-only --rate-denominator 4 --check-binding)
 add_test(NAME GordieHoweIssuedBlock.StandaloneShortTerminal
          COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --h-leaves 1 --seed 41 --leaf-only --rate-denominator 8 --omit-terminal-coordinate --check-binding)
+add_test(NAME GordieHoweIssuedBlock.PackedRounds
+         COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --seed 41
+                 --packed-rounds --check-binding)
+add_test(NAME GordieHoweIssuedBlock.PackedWallet
+         COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --seed 41
+                 --packed-wallet --check-binding)
+add_test(NAME GordieHoweIssuedBlock.PackedH
+         COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --seed 41
+                 --packed-h --check-binding)
+add_test(NAME GordieHoweIssuedBlock.PackedOpening
+         COMMAND aggregation_issued_bench packed-opening --profile v2 --lanes 1 --seed 41)
+add_test(NAME GordieHoweIssuedBlock.NativeH
+         COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 3 --seed 41
+                 --native-h --batch-wallets 2 --check-binding)
+add_test(NAME GordieHoweIssuedBlock.CompactSwitch
+         COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --h-leaves 1
+                 --leaf-only --compact-switch --check-binding)
+add_test(NAME GordieHoweIssuedBlock.CompactInterpolation
+         COMMAND aggregation_issued_bench rs --profile v2 --lanes 2 --seed 41 --reps 1
+                 --prove-endpoints --terminal-cells 4096 --compact-switch)
 add_test(NAME GordieHoweIssuedBlock.ArchivedWallet
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/aggregation/check_issued_file_input.py
                  $<TARGET_FILE:aggregation_issued_bench>
@@ -80,6 +100,13 @@ set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.StandaloneAffineLeaves
                      GordieHoweIssuedBlock.StandaloneRadiusQueries
                      GordieHoweIssuedBlock.StandaloneShortTerminal
+                     GordieHoweIssuedBlock.PackedWallet
+                     GordieHoweIssuedBlock.PackedRounds
+                     GordieHoweIssuedBlock.PackedH
+                     GordieHoweIssuedBlock.PackedOpening
+                     GordieHoweIssuedBlock.NativeH
+                     GordieHoweIssuedBlock.CompactSwitch
+                     GordieHoweIssuedBlock.CompactInterpolation
                      GordieHoweIssuedBlock.ArchivedWallet
                      GordieHoweIssuedBlock.PublicPadding
                      GordieHoweIssuedBlock.CommittedInterpolation PROPERTIES

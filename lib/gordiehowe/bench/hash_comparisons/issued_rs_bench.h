@@ -4,12 +4,14 @@
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_BENCH_HASH_COMPARISONS_ISSUED_RS_BENCH_H_
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -156,6 +158,14 @@ bool pack_codewords(const F& f, const std::vector<std::vector<Endpoint<I>>>& tra
   return true;
 }
 
+// Compact terminal columns can have different heights in the two fields.
+inline std::string terminal_coordinates(folding::TerminalEncoding encoding, bool packed,
+                                        std::array<size_t, 2> rows) {
+  const size_t omit = encoding == folding::TerminalEncoding::kOmitCoordinate;
+  if (!packed) return std::to_string(folding::kSwitchRows - omit);
+  return std::to_string(rows[0]-omit) + "/" + std::to_string(rows[1]-omit);
+}
+
 // The verifier needs independently authenticated roots. Here the ordinary
 // signed-wallet verifier supplies their source traces before the timed proof.
 inline int prove_endpoints(folding::AggregationBlock block,
@@ -170,6 +180,17 @@ inline int prove_endpoints(folding::AggregationBlock block,
   auto start = Clock::now();
   if (!pack_codewords(a, odd, terminal, program.odd, cells.odd) ||
       !pack_codewords(h, binary, terminal, program.binary, cells.binary)) return 1;
+  const bool packed = flags.on("compact-switch");
+  if (packed) {
+    if (!program.set_compact_switch(terminal)) return 1;
+    const auto projected = program.projected_prover_bytes();
+    if (projected > folding::kAggregateMemoryLimit)
+      throw bench::UsageError("projected prover working memory exceeds 256 GB");
+    std::printf("ISSUED_COMPACT_SWITCH projected_prover_bytes=%llu\n",
+                static_cast<unsigned long long>(projected));
+    cells.odd.resize(program.odd.cells(), a.zero());
+    cells.binary.resize(program.binary.cells(), h.zero());
+  }
   const auto ac = program.odd.initial_claim_count(), hc = program.binary.initial_claim_count();
   if (!ac || !hc || std::max(*ac, *hc) > SIZE_MAX / 64) return 1;
   // An odd-field draw may reject and consume extra 32-byte candidates.
@@ -180,8 +201,8 @@ inline int prove_endpoints(folding::AggregationBlock block,
   const auto expected = folding::aggregate_assignment_roots(block, program, cells);
   if (!expected) return 1;
   const double roots_ms = elapsed(start);
-  const auto encoding = flags.on("omit-terminal-coordinate") ? folding::TerminalEncoding::kOmitCoordinate
-                                                             : folding::TerminalEncoding::kFull;
+  const auto encoding = packed || flags.on("omit-terminal-coordinate")
+      ? folding::TerminalEncoding::kOmitCoordinate : folding::TerminalEncoding::kFull;
   for (size_t rep = 1; rep <= reps; ++rep) {
     auto witness = rep == reps ? std::move(cells) : cells;
     start = Clock::now();
@@ -195,12 +216,13 @@ inline int prove_endpoints(folding::AggregationBlock block,
     wrong[1].data[0] ^= 1;
     if (!ok || folding::verify_quadratic_aggregate(block, program, *proof, &wrong, encoding)) return 1;
     if (rep == 1) save_verified_proof(flags, *proof);
+    const auto coordinates = terminal_coordinates(encoding, packed, program.terminal_rows());
     std::printf("ISSUED_RS_PROOF version=%u lanes=%zu rep=%zu terminal_cells=%zu wallets_bytes=%zu odd_cells=%zu "
                 "binary_cells=%zu proof_bytes=%zu issue_and_replay_ms=%.3f pack_ms=%.3f "
-                "public_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f terminal_coordinates=%u accepted=1\n",
+                "public_roots_ms=%.3f prove_ms=%.3f verify_ms=%.3f terminal_coordinates=%s accepted=1\n",
                 unsigned(block.version), block.statements.size(), rep, terminal, signed_bytes,
                 program.odd.cells(), program.binary.cells(), proof->size(), issuance_ms, pack_ms,
-                roots_ms, prove_ms, verify_ms, encoding == folding::TerminalEncoding::kOmitCoordinate ? 15U : 16U);
+                roots_ms, prove_ms, verify_ms, coordinates.c_str());
     std::fflush(stdout);
   }
   return 0;
@@ -220,7 +242,8 @@ int run_profile(const bench::Flags& flags) {
   SHA256 hash;
   const bool proving = flags.on("prove-endpoints");
   if (flags.num("terminal-cells") < 16 ||
-      (!proving && (flags.given("terminal-cells") || flags.given("proof-out") || flags.on("omit-terminal-coordinate"))))
+      (!proving && (flags.given("terminal-cells") || flags.given("proof-out") ||
+                    flags.on("omit-terminal-coordinate") || flags.on("compact-switch"))))
     throw bench::UsageError("terminal and output options require --prove-endpoints and at least 16 terminal cells");
   size_t signed_bytes = 0;
   constexpr uint8_t version = std::is_same_v<P, param_sets::V2Params> ? 2 : 1;
@@ -236,14 +259,18 @@ int run_profile(const bench::Flags& flags) {
   }
   const std::string_view label = "GH-signed-wallet-RS-measurement/1";
   hash.Update(reinterpret_cast<const uint8_t*>(label.data()), label.size());
+  // Use the same seeded wallet inputs in both outer threading modes.
+  // The observers also need the verifier's sequential call order.
+  typename Base::Sys::ProveOptions wallet_options;
+  wallet_options.multithreaded = false;
   const auto start = Clock::now();
   for (size_t i = 0; i < lanes; ++i) {
     const auto fixture = make_payment(static_cast<uint32_t>(i));
     const auto prepared = wallet.compiled().prepare(wallet.statement(fixture.statement));
-    const auto bytes = prepared.prove(wallet.witness(fixture.witness), rng);
+    const auto bytes = prepared.prove(wallet.witness(fixture.witness), rng, wallet_options);
     env.rsa.current = &odd[i];
     env.rsh.current = &binary[i];
-    if (!prepared.verify(bytes)) return 1;
+    if (!prepared.verify(bytes, nullptr, false)) return 1;
     env.rsa.current = nullptr;
     env.rsh.current = nullptr;
     hash.Update8(bytes.size());
@@ -268,7 +295,6 @@ int run_profile(const bench::Flags& flags) {
 
 inline int run(const bench::Flags& flags) {
   const auto profile = bench::apply_common_flags(flags);
-  if (default_multithreaded()) throw bench::UsageError("issued RS traces require GH_THREADS=single");
   if (profile == param_sets::ROMParams::kId) return run_profile<param_sets::ROMParams>(flags);
   if (profile == param_sets::V2Params::kId) return run_profile<param_sets::V2Params>(flags);
   throw bench::UsageError("issued RS traces use --profile narrow or v2");

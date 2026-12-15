@@ -15,11 +15,113 @@
 
 namespace proofs::gordiehowe::folding {
 
+// A public schedule, independent of witness values and Merkle queries.
+// Use wide first rows for bit tapes, then narrower rows after folding has
+// mixed the inputs with full-field challenges. The last child is disclosed.
+inline SwitchSchedule compact_switch_schedule(size_t cells, size_t terminal, bool binary,
+                                               bool codewords) {
+  if (!cells || terminal < 16 || cells > (uint64_t{1} << 32)) return {};
+  SwitchSchedule stages;
+  const size_t stop = std::min<size_t>(terminal, 1024);
+  do {
+    const bool source = stages.empty();
+    size_t rows = cells <= 4096 ? 4 : 8;
+    if (source) {
+      if (codewords || cells <= 4096) rows = 16;
+      else if (!binary) rows = 32;
+      else rows = cells <= 128*16384 ? 128 : 64;
+    }
+    const size_t k = (cells + rows-1) / rows;
+    size_t n = std::max<size_t>(16, std::bit_ceil((cells <= 4096 ? 4 : 8)*k));
+    // Fitting this grid into GF(2^16) halves the narrow binary wire
+    // width. The exact query count compensates for the smaller distance.
+    if (source && binary && !codewords && k <= 16384) n = std::min<size_t>(n, 65536);
+    stages.push_back({k, n, rows, source});
+    cells = k;
+  } while (cells > stop);
+  const size_t k = (cells+15)/16;
+  stages.push_back({k, std::max<size_t>(16, std::bit_ceil(8*k))});
+  return stages;
+}
+
+inline constexpr uint64_t kAggregateMemoryLimit = 256'000'000'000ULL;
+
+// Accumulate in a wide type so that an over-budget dimension cannot wrap
+// into a small allocation estimate. The factor of two covers vector growth
+// and rounding a gate equality table up to a power of two.
+struct AggregateMemory {
+  using Wide = unsigned __int128;
+  Wide bytes = 0;
+
+  template <class F>
+  void add_gkr(Wide corners, Wide equations, Wide bits, Wide cells) {
+    bytes += 2 * corners * sizeof(AggregateCorner<F>) + 2 * bits * sizeof(size_t);
+    bytes += (corners + 2*bits + 1) * sizeof(AggregateWiringTerm<typename F::Elt>);
+    bytes += 2 * (equations + bits + 1) * F::kBytes;
+    bytes += 12 * cells * F::kBytes;
+  }
+
+  template <class F>
+  void add_field(const AggregateFieldProgram<F>& p) {
+    if (p.schedule.empty()) return;
+    add_gkr<F>(p.corners.size(), p.equations, p.bit_cells.size(), p.cells());
+    for (size_t i = 0; i+1 < p.schedule.size(); ++i) {
+      const auto& grid = p.schedule[i];
+      bytes += Wide(grid.n) * (grid.rows * F::kBytes + 2 * sizeof(AggregateDigest));
+      // A binary worker holds two padded rows plus FFT temporaries.
+      // Odd workers hold one base-field row, with shared factor tables.
+      if constexpr (F::kCharacteristicTwo)
+        bytes += (parallel::kChunks*4+8) * Wide(std::bit_ceil(grid.k)) * F::kBytes;
+      else
+        bytes += (parallel::kChunks+12) * Wide(grid.n) * sizeof(Fp64G::Elt);
+    }
+  }
+
+  uint64_t with_headroom() const {
+    return static_cast<uint64_t>(std::min<Wide>(UINT64_MAX, 8'000'000'000ULL + bytes*5/4));
+  }
+};
+
 struct AggregateProgram {
   size_t stream_budget;
   AggregateFieldProgram<Fp64G4> odd;
   AggregateFieldProgram<GF2_256<>> binary;
   bool radius_queries = false;
+
+  bool compact_switch() const {
+    return !odd.schedule.empty() && odd.schedule.front().packed;
+  }
+
+  std::array<size_t, 2> terminal_rows() const {
+    auto rows = [](const SwitchSchedule& s) { return s.at(s.size()-2).rows; };
+    return {rows(odd.schedule), rows(binary.schedule)};
+  }
+
+  // Call before sizing the assignment and pinning the program. The new
+  // schedule can extend the zero suffix, never move a GKR input slot.
+  bool set_compact_switch(size_t terminal) {
+    if (radius_queries || !valid_schedule<Fp64G4>(odd.schedule) ||
+        !valid_schedule<GF2_256<>>(binary.schedule)) return false;
+    auto a = compact_switch_schedule(odd.cells(), terminal, false, !odd.codewords.empty());
+    auto h = compact_switch_schedule(binary.cells(), terminal, true, !binary.codewords.empty());
+    if (a.empty() || h.empty()) return false;
+    odd.schedule = std::move(a);
+    binary.schedule = std::move(h);
+    radius_queries = true;
+    return true;
+  }
+
+  // Planning estimate for the native wallet and RS producers. Count both
+  // fields, all Merkle levels, the resident program and GKR work together
+  // even where lifetimes do not overlap. Allow 16 simultaneous transforms,
+  // 25% allocator headroom and 8 GB for replay, auxiliary tables and runtime.
+  // This controls producer admission, never the proof's acceptance relation.
+  uint64_t projected_prover_bytes() const {
+    AggregateMemory memory;
+    memory.add_field(odd);
+    memory.add_field(binary);
+    return memory.with_headroom();
+  }
 
   static bool valid_query_rate(size_t rate) {
     return !rate || (std::has_single_bit(rate) && rate >= 2 && rate <= 32);
@@ -28,7 +130,7 @@ struct AggregateProgram {
   // The message dimensions and terminal disclosure stay fixed. Change only
   // the grids before computing the public circuit pin.
   bool set_query_rate(size_t rate) {
-    if (!valid_query_rate(rate)) return false;
+    if (compact_switch() || !valid_query_rate(rate)) return false;
     if (!rate) return !radius_queries;
     const size_t max_k = std::bit_floor(SIZE_MAX)/rate;
     for (const auto* schedule : {&odd.schedule, &binary.schedule})
@@ -53,13 +155,16 @@ struct AggregateProgram {
     const std::string_view name = codewords ? "GH-aggregate-quadratics/4" :
         wallet_rs ? "GH-aggregate-quadratics/3" :
         (has_sites ? "GH-aggregate-quadratics/2" : "GH-aggregate-quadratics/1");
-    if (radius_queries) {
+    if (compact_switch()) {
+      constexpr std::string_view prefix = "GH-aggregate-compact-switch/1";
+      hash.Update(reinterpret_cast<const uint8_t*>(prefix.data()), prefix.size());
+    } else if (radius_queries) {
       constexpr std::string_view prefix = "GH-aggregate-radius-queries/1";
       hash.Update(reinterpret_cast<const uint8_t*>(prefix.data()), prefix.size());
     }
     hash.Update(reinterpret_cast<const uint8_t*>(name.data()), name.size());
     hash.Update8(stream_budget);
-    hash.Update8(kSwitchQueries);
+    hash.Update8(compact_switch() ? kPackedSwitchQueries : kSwitchQueries);
     auto field_program = [&]<class F>(const F& f, const AggregateFieldProgram<F>& p) {
       auto scalar = [&](const typename F::Elt& elt) {
         std::array<uint8_t, F::kBytes> value;
@@ -67,13 +172,31 @@ struct AggregateProgram {
         hash.Update(value.data(), value.size());
       };
       hash.Update8(p.schedule.size());
-      for (auto s : p.schedule) { hash.Update8(s.k); hash.Update8(s.n); }
+      for (auto s : p.schedule) {
+        hash.Update8(s.k);
+        hash.Update8(s.n);
+        if (compact_switch()) hash.Update8(s.rows);
+      }
       hash.Update8(p.equations);
       hash.Update8(p.corners.size());
+      // Batch the canonical little-endian records. Both the program file
+      // and the pin consume the same bytes, independent of struct padding.
+      constexpr size_t stride = 24 + F::kBytes;
+      std::array<uint8_t, 64 * stride> buffer;
+      size_t used = 0;
       for (const auto& c : p.corners) {
-        hash.Update8(c.equation); hash.Update8(c.left); hash.Update8(c.right);
-        scalar(c.coefficient);
+        auto* record = buffer.data() + used;
+        u64_to_le(record, c.equation);
+        u64_to_le(record + 8, c.left);
+        u64_to_le(record + 16, c.right);
+        f.to_bytes_field(record + 24, c.coefficient);
+        used += stride;
+        if (used == buffer.size()) {
+          hash.Update(buffer.data(), used);
+          used = 0;
+        }
       }
+      if (used) hash.Update(buffer.data(), used);
       hash.Update8(p.zero_pad);
       hash.Update8(p.bit_cells.size());
       for (size_t z : p.bit_cells) hash.Update8(z);
@@ -130,16 +253,21 @@ struct AggregateProgram {
     return out;
   }
 
-  bool valid(const AggregationBlock& public_block) const {
-    if (stream_budget < 32 || public_block.capacity % 32 ||
+  bool valid_shape(const AggregationBlock& public_block) const {
+    if (odd.schedule.empty() || binary.schedule.empty() ||
+        odd.schedule.front().packed != binary.schedule.front().packed ||
+        stream_budget < 32 || public_block.capacity % 32 ||
         public_block.capacity > std::numeric_limits<uint32_t>::max() / 8 ||
         public_block.statements.empty() ||
         public_block.statements.size() > std::numeric_limits<size_t>::max()/2) return false;
     const size_t lanes = std::bit_ceil(public_block.statements.size());
     const size_t words = public_block.capacity / 32;
     return odd.valid(words, lanes, Fp64G4{}, radius_queries) &&
-           binary.valid(words, lanes, GF2_256<>{}, radius_queries) &&
-           public_block.outer_pin == pin();
+           binary.valid(words, lanes, GF2_256<>{}, radius_queries);
+  }
+
+  bool valid(const AggregationBlock& public_block) const {
+    return valid_shape(public_block) && public_block.outer_pin == pin();
   }
 };
 
@@ -152,7 +280,8 @@ struct AggregateAssignment {
 // independently of the proof. Build the trees one at a time.
 inline std::optional<std::array<AggregateDigest, 2>> aggregate_assignment_roots(
     const AggregationBlock& block, const AggregateProgram& p, const AggregateAssignment& w) {
-  if (!p.valid(block) || w.odd.size() != p.odd.cells() || w.binary.size() != p.binary.cells())
+  if (!p.valid(block) || w.odd.size() != p.odd.cells() || w.binary.size() != p.binary.cells() ||
+      (p.compact_switch() && p.projected_prover_bytes() > kAggregateMemoryLimit))
     return std::nullopt;
   auto commit = []<class F>(const F& f, const AggregateFieldProgram<F>& field,
                             const std::vector<typename F::Elt>& cells) {
@@ -328,6 +457,7 @@ inline bool run_quadratic_aggregate(const AggregationBlock& block, const Aggrega
   std::unique_ptr<SwitchCommitment<GF2_256<>>> ch;
   AggregateDigest ar{}, hr{};
   if (witness) {
+    if (p.compact_switch() && p.projected_prover_bytes() > kAggregateMemoryLimit) return false;
     if (witness->odd.size() != p.odd.cells() || witness->binary.size() != p.binary.cells())
       return false;
     SwitchDomain<Fp64G4> ad(a, p.odd.schedule.front());

@@ -50,7 +50,8 @@ class SignedWalletControlBlock {
       const SignedWalletBatchDisclosure* batch_prefix = nullptr,
       std::span<const SignedWalletHLeafClaims> leaves = {},
       const SignedWalletPublicOpenings* public_trees = nullptr,
-      std::span<const SignedWalletSlice> disclosed = {}, size_t inverse_rate = 0) {
+      std::span<const SignedWalletSlice> disclosed = {}, size_t inverse_rate = 0,
+      bool compact_switch = false) {
     if (statements.empty() || statements.size() != headers.size() ||
         statements.size() != lengths.size() || terminal_cells < 16) return std::nullopt;
     if (!opening.empty()) {
@@ -161,7 +162,9 @@ class SignedWalletControlBlock {
       out.program.odd.schedule = merkle_switch_schedule(next_odd, terminal_cells);
     if (!paths.empty() || fields.responses || fields.columns)
       out.program.binary.schedule = merkle_switch_schedule(next_cell, terminal_cells);
-    if (!out.program.set_query_rate(inverse_rate)) return std::nullopt;
+    if (compact_switch) {
+      if (inverse_rate || !out.program.set_compact_switch(terminal_cells)) return std::nullopt;
+    } else if (!out.program.set_query_rate(inverse_rate)) return std::nullopt;
     out.block.outer_pin = out.program.pin();
     return out;
   }

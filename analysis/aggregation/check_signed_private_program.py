@@ -14,6 +14,7 @@ U32 = struct.Struct("<I")
 U64 = struct.Struct("<Q")
 CORNER = struct.Struct("<QQQ32s")
 ONE = (1).to_bytes(32, "little")
+COMPACT_TAG = b"GH-aggregate-compact-switch/1"
 RATE_TAG = b"GH-aggregate-radius-queries/1"
 PROGRAM_TAG = b"GH-aggregate-quadratics/1"
 
@@ -37,6 +38,22 @@ def schedule(source):
     return grids
 
 
+def packed_schedule(source):
+    depth = word(source)
+    leaf.require(2 <= depth <= 17, "invalid compact switch depth")
+    rows, grids = [], []
+    for i in range(depth):
+        k, n, height = word(source), word(source), word(source)
+        leaf.require(0 < k <= n//2 and 16 <= n <= 2**32 and n & (n-1) == 0, "invalid compact RS grid")
+        leaf.require(height in (4, 8, 16, 32, 64, 128), "invalid compact row count")
+        if i:
+            leaf.require(k == (grids[-1][0]+height-1)//height, "wrong compact child dimension")
+        grids.append((k, n))
+        rows.append(height)
+    leaf.require(rows[-1] == 16, "invalid terminal layout")
+    return grids, rows
+
+
 def bit_layout(source, bits):
     leaf.require(word(source) == bits, "unexpected zero-pad slot")
     leaf.require(word(source) == bits, "unexpected number of packet bits")
@@ -44,8 +61,10 @@ def bit_layout(source, bits):
     leaf.require(word(source) == 0, "unexpected public maps")
 
 
-def public_columns(packet, variable):
+def public_columns(packet, variable, packed=False):
     supported = (0x19, 0x1a, 0x1b, 0x1c, 0x1d) if variable else (2,)
+    if packed:
+        supported = (0x82,)
     leaf.require(len(packet) >= 20 and packet[:7] == b"GHSWAGG" and
                  (packet[7] & ~0x40) in supported, "wrong aggregate policy")
     lanes, hidden, terminal = struct.unpack_from("<3I", packet, 8)
@@ -137,18 +156,22 @@ def check(program_path, expected_pin, trace_path, packet_path, control_paths):
         leaf.require(digest.hexdigest() == expected_pin.lower(), "program SHA-256 differs from verifier pin")
         source.seek(0)
         variable = source.peek(len(RATE_TAG)).startswith(RATE_TAG)
-        if variable:
+        packed = source.peek(len(COMPACT_TAG)).startswith(COMPACT_TAG)
+        if packed:
+            exact(source, len(COMPACT_TAG))
+        elif variable:
             exact(source, len(RATE_TAG))
         leaf.require(exact(source, len(PROGRAM_TAG)) == PROGRAM_TAG, "wrong circuit tag")
-        leaf.require((word(source), word(source)) == (65536, 178), "wrong transcript parameters")
-        hidden, wallets = public_columns(packet, variable)
+        leaf.require((word(source), word(source)) == (65536, 186 if packed else 178), "wrong transcript parameters")
+        hidden, wallets = public_columns(packet, variable, packed)
+        read_grids = packed_schedule if packed else schedule
         columns = len(wallets)*hidden
         leaf.require(len(control_paths) == columns, "supply one row file per selected column in wallet order")
         bits = 512*columns
-        schedule(source)
+        read_grids(source)
         leaf.require((word(source), word(source)) == (0, 0), "unexpected odd source rows")
         bit_layout(source, bits)
-        schedule(source)
+        read_grids(source)
         equations, corners = word(source), word(source)
         leaf.require(equations == columns*784502, "wrong binary equation count")
         consumed, next_cell = 0, bits + 1

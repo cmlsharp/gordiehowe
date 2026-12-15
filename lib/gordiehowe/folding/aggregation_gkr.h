@@ -19,8 +19,8 @@
 
 namespace proofs::gordiehowe::folding {
 
-// Slot zero is the public one. Slots 1 through 16*k are the committed
-// cells in (message position, row) order, followed by zero padding.
+// Slot zero is the public one. Slots 1 through cells() are the committed
+// tape in program order, followed by zero padding.
 template <class F>
 struct AggregateCorner {
   size_t equation, left, right;
@@ -74,16 +74,17 @@ struct AggregateFieldProgram {
     return total;
   }
 
-  size_t cells() const { return 16 * schedule.front().k; }
+  size_t cells() const { return schedule.front().cells(); }
   bool valid(size_t words, size_t lanes, const F& f, bool radius_queries = false) const {
     if (!valid_schedule<F>(schedule) || zero_pad >= cells() ||
+        (schedule.front().packed && (!radius_queries || schedule.size() > 17)) ||
         bit_cells.size() != 256 * words ||
         equations > (std::numeric_limits<size_t>::max() / 2) - bit_cells.size() - 1)
       return false;
     // The correlated-fold bound in SwitchBudget uses this radius at
     // each queried stage. The final child is transmitted in full.
     for (size_t i = 0; i + 1 < schedule.size(); ++i) {
-      const auto [k, n] = schedule[i];
+      const size_t k = schedule[i].k, n = schedule[i].n;
       if (radius_queries && (k > n/2 || n-k < 2)) return false;
       const size_t radius = radius_queries ? (n-k)/2-1 : 2*n/5;
       if (2 * (radius + 1) + k > n) return false;
@@ -125,8 +126,12 @@ struct AggregateFieldProgram {
 
 template <class F>
 std::vector<typename F::Elt> aggregate_eq(const F& f,
-                                         std::span<const typename F::Elt> point) {
-  std::vector<typename F::Elt> result{f.one()};
+                                         std::span<const typename F::Elt> point,
+                                         typename F::Elt scale) {
+  std::vector<typename F::Elt> result;
+  check(point.size() < std::numeric_limits<size_t>::digits, "aggregate equality table too large");
+  result.reserve(size_t{1} << point.size());
+  result.push_back(scale);
   for (const auto& r : point) {
     size_t width = result.size();
     result.resize(2 * width);
@@ -136,6 +141,12 @@ std::vector<typename F::Elt> aggregate_eq(const F& f,
     }
   }
   return result;
+}
+
+template <class F>
+std::vector<typename F::Elt> aggregate_eq(const F& f,
+                                         std::span<const typename F::Elt> point) {
+  return aggregate_eq(f, point, f.one());
 }
 
 template <class F>
@@ -182,10 +193,12 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
     return aggregate_vector(f, point, 2);
   });
   if (!io.valid()) return std::nullopt;
-  auto gate = aggregate_eq(f, g);
   // The two incoming output points coincide. All source corners have
   // nonzero coefficients, so the beta challenge has no assertion corners.
-  for (auto& weight : gate) f.mul(weight, f.addf(f.one(), ab[0]));
+  auto gate = aggregate_eq(f, g, f.addf(f.one(), ab[0]));
+  auto corner_weight = [&](size_t eq, const E& coefficient) {
+    return coefficient == f.one() ? gate[eq] : f.mulf(coefficient, gate[eq]);
+  };
   auto visit_corners = [&](auto visit) {
     for (const auto& c : program.corners) visit(c.equation, c.left, c.right, c.coefficient);
     visit(program.equations, 1+program.zero_pad, 0, f.one());
@@ -196,20 +209,38 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
     }
   };
   std::vector<AggregateWiringTerm<E>> terms;
+  std::vector<size_t> slots;
   std::array<std::vector<E>, 2> values, points;
   if (io.proving()) {
-    terms.reserve(program.corners.size() + 1 + 2*program.bit_cells.size());
-    visit_corners([&](size_t eq, size_t left, size_t right, const E& coefficient) {
-      terms.push_back({left, right, f.mulf(coefficient, gate[eq])});
-    });
-    std::sort(terms.begin(), terms.end(), aggregate_wiring_order<E>);
-    values[0].resize(slot_count, f.zero());
+    if (program.corners.empty() && program.bit_cells.empty()) {
+      // A pure interpolation program has just the zero-pad equation.
+      terms.push_back({1+program.zero_pad, 0, gate[program.equations]});
+    } else {
+      // Counting sort by left slot, then reuse the offsets as the right
+      // slot index when collecting equal monomials, including at round 0.
+      slots.resize(cells+1);
+      visit_corners([&](size_t, size_t left, size_t, const E&) { ++slots[left]; });
+      size_t total = 0;
+      for (auto& count : slots) {
+        const size_t start = total;
+        total += count;
+        count = start;
+      }
+      terms.resize(total);
+      visit_corners([&](size_t eq, size_t left, size_t right, const E& coefficient) {
+        terms[slots[left]++] = {left, right, corner_weight(eq, coefficient)};
+      });
+      aggregate_merge_wiring(f, terms, slots);
+    }
+    // The suffix of the Boolean cube is zero. Only materialize a missing
+    // sibling at the boundary, keeping an even number of entries per round.
+    values[0].resize(cells + 2, f.zero());
     values[0][0] = f.one();
     std::copy(message.begin(), message.end(), values[0].begin()+1);
     values[1] = values[0];
   }
   // Interleaved GKR binds the low bit of the left then right hand at
-  // every depth. In contrast, the separate 16-row switch begins at bit 3.
+  // every depth. The switch folds the high row bit first.
   const E eta = f.of_scalar_field(2);
   const E inv_eta = f.invertf(eta), inv_one_minus_eta = f.invertf(f.subf(f.one(), eta));
   const E inv_eta_eta1 = f.negf(f.mulf(inv_eta, inv_one_minus_eta));
@@ -217,18 +248,7 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
   for (size_t j = 0; j < std::bit_width(slot_count-1); ++j) {
     for (size_t hand : {size_t{0}, size_t{1}}) {
       std::array<E, 2> hp{f.zero(), f.zero()};
-      if (io.proving()) {
-        for (const auto& t : terms) {
-          const size_t index = hand ? t.right : t.left;
-          const size_t other = hand ? t.left : t.right;
-          const E base = f.mulf(t.weight, values[1-hand][other]);
-          const E low = values[hand][index & ~size_t{1}], high = values[hand][index | 1];
-          if (!(index & 1)) f.add(hp[0], f.mulf(base, low));
-          const E at_eta = switch_line(f, low, high, eta);
-          const E selector = (index & 1) ? eta : f.subf(f.one(), eta);
-          f.add(hp[1], f.mulf(base, f.mulf(selector, at_eta)));
-        }
-      }
+      if (io.proving()) hp = aggregate_round(f, terms, hand, values, eta);
       if (!io.field(f, hp[0]) || !io.field(f, hp[1])) return std::nullopt;
       const E r = io.transcript.draw([&](AggregatePoint& p) { return p.elt(f); });
       if (!io.valid()) return std::nullopt;
@@ -241,11 +261,13 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
       claim = f.addf(f.mulf(l1, claim), f.addf(f.mulf(delta, hp[0]), f.mulf(l2, hp[1])));
       pad_weight = f.addf(f.mulf(l1, pad_weight), f.addf(delta, l2));
       if (io.proving()) {
-        aggregate_fold_wiring(f, terms, hand, r);
+        if (hand) slots.resize((slots.size()+1)/2);
+        aggregate_fold_wiring(f, terms, hand, r, slots);
         auto& v = values[hand];
         for (size_t i = 0; i < v.size()/2; ++i)
           v[i] = switch_line(f, v[2*i], v[2*i+1], r);
         v.resize(v.size()/2);
+        if (v.size() > 1 && v.size() % 2) v.push_back(f.zero());
       }
     }
   }
@@ -266,8 +288,8 @@ std::optional<AggregateGkrClaims<F>> aggregate_gkr(
     // The verifier knows both terminal points and evaluates the sparse
     // wiring polynomial once, regardless of the number of GKR rounds.
     visit_corners([&](size_t eq, size_t left, size_t right, const E& coefficient) {
-      const E weight = f.mulf(gate[eq], f.mulf(l[left], r[right]));
-      f.add(wiring, f.mulf(coefficient, weight));
+      const E weight = corner_weight(eq, coefficient);
+      f.add(wiring, f.mulf(weight, f.mulf(l[left], r[right])));
     });
   }
   AggregateGkrClaims<F> rows;

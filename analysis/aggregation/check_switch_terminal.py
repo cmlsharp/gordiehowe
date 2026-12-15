@@ -3,7 +3,7 @@
 from functools import cache
 import struct
 
-from check_signed_private_leaf_rows import require
+from check_signed_private_leaf_rows import ROOT, power256, require
 
 GOLD = 2**64 - 2**32 + 1
 BINARY_MODULUS = (1 << 256) | 0x425
@@ -88,7 +88,7 @@ def value_bytes(value, binary):
 
 
 def terminal_pivot(challenges, binary):
-    require(len(challenges) == 4, "invalid terminal challenge count")
+    require(2 <= len(challenges) <= 7, "invalid terminal challenge count")
     one = 1 if binary else (1, 0, 0, 0)
     weight = one
     row = 0
@@ -103,7 +103,8 @@ def terminal_pivot(challenges, binary):
 
 
 def restore_column(data, challenges, wanted, binary, pivot=None):
-    require(len(data) == 15*32, "invalid omitted terminal column size")
+    require(2 <= len(challenges) <= 7 and len(data) == ((1 << len(challenges))-1)*32,
+            "invalid omitted terminal column size")
     if not binary:
         require(all(limb < GOLD for (limb,) in struct.iter_unpack("<Q", data)),
                 "noncanonical arithmetic field element")
@@ -160,19 +161,47 @@ def odd_evaluations(message, n, positions):
                     for limb in range(4))
 
 
-def binary_evaluations(message, positions):
+@cache
+def binary_basis(bits):
+    """Powers of the wallet root or the native subfield generator."""
+    require(bits in (16, 32, 128), "unsupported binary subfield")
+    root = ROOT if bits == 128 else power256(2, ((1 << 256)-1)//((1 << bits)-1))
+    basis = [1]
+    for _ in range(1, bits):
+        basis.append(binary_mul(basis[-1], root))
+    return basis
+
+
+def binary_point(index, bits):
+    if not bits:
+        return index
+    basis = binary_basis(bits)
+    require(0 <= index < 1 << bits, "grid point outside the binary subfield")
+    value = 0
+    while index:
+        low = index & -index
+        value ^= basis[low.bit_length()-1]
+        index ^= low
+    return value
+
+
+def binary_evaluations(message, positions, grid_bits=0):
     # For D_i = product_{j != i}(i xor j), split [0,k) into aligned
     # power-of-two intervals. XOR maps each interval to one aligned interval.
     # Prefix products with factor zero omitted give its product in O(1).
+    @cache
+    def point(i):
+        return binary_point(i, grid_bits)
+
     k = len(message)
     size = 1 << (k-1).bit_length()
     prefix = [1] * (size+1)
     for x in range(1, size):
-        prefix[x+1] = binary_mul(prefix[x], x)
+        prefix[x+1] = binary_mul(prefix[x], point(x))
     inv_prefix = [1] * (size+1)
     inv_prefix[size] = binary_inverse(prefix[size])
     for x in range(size-1, 0, -1):
-        inv_prefix[x] = binary_mul(inv_prefix[x+1], x)
+        inv_prefix[x] = binary_mul(inv_prefix[x+1], point(x))
     intervals = []
     start = 0
     for bit in reversed(range(k.bit_length())):
@@ -195,26 +224,27 @@ def binary_evaluations(message, positions):
         product = 1
         total = 0
         for i, value in enumerate(normalized):
-            diff = pos ^ i
+            diff = point(pos ^ i)
             product = binary_mul(product, diff)
             total ^= binary_mul(value, inverse(diff))
         yield binary_mul(product, total)
 
 
-def terminal_targets(k, n, child, positions, binary):
+def terminal_targets(k, n, child, positions, binary, grid_bits=0):
     require(0 < k <= n and len(child) >= 32*k, "invalid final codeword size")
     message = values(child[:32*k], binary)
-    return list(binary_evaluations(message, positions) if binary else
+    return list(binary_evaluations(message, positions, grid_bits) if binary else
                 odd_evaluations(message, n, positions))
 
 
 def check_terminal(k, n, child, positions, columns, raw_challenges, binary,
                    omitted=False, *, targets=None):
+    require(2 <= len(raw_challenges) <= 7 and all(len(r) == 32 for r in raw_challenges),
+            "invalid terminal dimensions")
+    width = (1 << len(raw_challenges)) - int(omitted)
     require(0 < k <= n and len(child) >= 32*k and len(positions) == len(columns)
-            and all(len(c) == (480 if omitted else 512) for c in columns),
-            "invalid final codeword or column size")
+            and all(len(c) == 32*width for c in columns), "invalid final codeword or column size")
     challenges = values(b"".join(raw_challenges), binary)
-    require(len(challenges) == 4, "invalid terminal dimensions")
     expected = terminal_targets(k, n, child, positions, binary) if targets is None else targets
     require(len(expected) == len(positions), "wrong terminal evaluation count")
     pivot = terminal_pivot(challenges, binary) if omitted else None

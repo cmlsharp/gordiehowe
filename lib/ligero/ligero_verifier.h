@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator, the polynomial opening test and its evaluation test
+// Modified 2026 by Chad Sharp and Paul Grubbs: hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator, the polynomial opening test and its evaluation test, explicit aggregate obligations for H and E
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_VERIFIER_H_
 #define PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_VERIFIER_H_
@@ -85,7 +85,9 @@ class LigeroVerifier {
         sampler.seed.assign(std::begin(seed.bytes), std::end(seed.bytes));
       }
       LigeroTranscript<Field>::gen_batch(u_ldt.data(), p, ts, F);
-      ts.write(proof.y_ldt.data(), 1, proof.y_ldt.size(), F);
+      auto* pnd = proof.merkle.pending;
+      ts.write_segment(proof.y_ldt.data(), proof.y_ldt.size(), F,
+                       pnd && pnd->responses ? &(*pnd->responses)[0] : nullptr);
       return;
     }
     check(proof.y_ldt.size() == p.mode.ldt_reps * p.ny_ldt,
@@ -501,7 +503,9 @@ class LigeroVerifier {
         LigeroTranscript<Field>::gen_eval_scalar(d.r[j], ts, F);
     }
     // P -> V E
-    ts.write(&proof.y_dot[1 + 2 * nk], 1, k, F);
+    auto* pnd = proof.merkle.pending;
+    ts.write_segment(&proof.y_dot[1 + 2 * nk], k, F,
+                     pnd && pnd->responses ? &(*pnd->responses)[1] : nullptr);
     // V -> P
     LigeroTranscript<Field>::gen_idx(d.idx.data(), p, ts, F);
   }
@@ -672,7 +676,9 @@ class LigeroVerifier {
         const Elt c1 = F.subf(F.subf(claim, F.addf(c0, c0)), c2);
         claim = F.addf(c0, F.mulf(ch.r[j], F.addf(c1, F.mulf(ch.r[j], c2))));
       }
-      if (Blas<Field>::dot(kappa, &bq[0], 1, &e[t], 1, F) != claim) {
+      auto* pnd = proof.merkle.pending;
+      const bool deferred = pnd && pnd->responses && (*pnd->responses)[1].replay;
+      if (!deferred && Blas<Field>::dot(kappa, &bq[0], 1, &e[t], 1, F) != claim) {
         *why = "evaluation test: wrong evaluation";
         return false;
       }

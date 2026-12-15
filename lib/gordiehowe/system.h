@@ -2721,10 +2721,21 @@ class BasicPrepared {
   // Replay every wallet check once and return an obligation for each selected
   // commitment. In omitted mode every obligation must be authenticated by the
   // caller against the root and query indices returned by this replay.
+  // Replaying H and E segments also defers their SHA chains, the terminal
+  // evaluation and both column equations to the packed wallet proof.
+  // A pending single-hand transcript additionally requires the aggregate
+  // to authenticate the original round messages, XOF heads and adjusted
+  // terminal claims. Neither mode changes ordinary verification.
   std::optional<std::vector<PendingMerkleOpening<Hash>>> replay_for_merkle_openings(
       const std::vector<uint8_t>& proof, std::span<const size_t> domains,
       MerklePathEncoding encoding, EvaluationCapture capture = EvaluationCapture::kNone,
-      bool capture_gkr_zeros = false) const {
+      bool capture_gkr_zeros = false,
+      std::span<std::array<SHA256Segment, 2>> responses = {},
+      std::span<IssuedRounds> rounds = {}) const {
+    if (!rounds.empty() && rounds.size() != responses.size()) return std::nullopt;
+    if (!responses.empty() &&
+        (responses.size() != domains.size() || capture != EvaluationCapture::kColumns ||
+         !std::is_same_v<Hash, SHA256>)) return std::nullopt;
     if (!cs_.seal_ || !cs_.canonical_columns_ || domains.empty() ||
         domains.size() > cs_.compiled_.size()) return std::nullopt;
     std::vector<PendingMerkleOpening<Hash>> openings(domains.size(), PendingMerkleOpening<Hash>(encoding));
@@ -2733,6 +2744,8 @@ class BasicPrepared {
       const size_t d = domains[i];
       if (d >= selected.size() || selected[d]) return std::nullopt;
       selected[d] = &openings[i];
+      if (!responses.empty()) openings[i].responses = responses[i];
+      if (!rounds.empty()) openings[i].rounds = rounds[i];
       if (capture_gkr_zeros) openings[i].gkr_zeros.emplace();
       if (capture != EvaluationCapture::kNone) {
         auto& evaluation = openings[i].evaluation.emplace();
@@ -2743,7 +2756,15 @@ class BasicPrepared {
       }
     }
     if (!verify_impl(proof, nullptr, false, selected)) return std::nullopt;
-    for (const auto& opening : openings) if (!opening.tree_size) return std::nullopt;
+    for (size_t i = 0; i < openings.size(); ++i) {
+      if (!openings[i].tree_size) return std::nullopt;
+      if (!responses.empty()) responses[i] = *openings[i].responses;
+      if (!rounds.empty()) {
+        if (!openings[i].rounds->segment.bytes) return std::nullopt;
+        rounds[i] = std::move(*openings[i].rounds);
+        openings[i].rounds.reset();
+      }
+    }
     return openings;
   }
 

@@ -14,7 +14,10 @@
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/folding/issued_merkle_forest.h"
 #include "gordiehowe/folding/issued_signed_wallet_aggregate.h"
+#include "gordiehowe/folding/issued_wallet_h_block.h"
 #include "gordiehowe/folding/merkle_forest_circuit.h"
+#include "gordiehowe/folding/packed_wallet_h_proof.h"
+#include "gordiehowe/folding/packed_wallet_block.h"
 #include "gordiehowe/folding/signed_wallet_controls.h"
 #include "gordiehowe/instances.h"
 
@@ -49,6 +52,95 @@ Digest wallet_pin(std::span<const uint8_t> program,
   Digest out;
   hash.DigestData(out.data);
   return out;
+}
+
+// Evaluate the requested bit MLE directly on the wallet bytes, independently
+// of all subfield/trace operations used by the packed opening.
+folding::PackedBitOpening::E wallet_bit_target(
+    std::span<const uint32_t> words, std::span<const folding::PackedBitOpening::E> point) {
+  using Opening = folding::PackedBitOpening;
+  const Opening::F f;
+  const size_t mid = point.size() / 2;
+  const auto lo = folding::aggregate_eq(f, point.first(mid));
+  const auto hi = folding::aggregate_eq(f, point.subspan(mid));
+  auto acc = f.zero();
+  for (size_t i = 0; i < hi.size(); ++i) {
+    auto row = f.zero();
+    for (size_t j = 0; j < lo.size(); j += 32) {
+      auto x = words[(i * lo.size() + j) / 32];
+      while (x) {
+        f.add(row, lo[j + std::countr_zero(x)]);
+        x &= x - 1;
+      }
+    }
+    f.add(acc, f.mulf(hi[i], row));
+  }
+  return acc;
+}
+
+int measure_packed_opening(const bench::Flags& flags) {
+  using Opening = folding::PackedBitOpening;
+  const size_t lanes = flags.num("lanes");
+  if (bench::apply_common_flags(flags) != P::kId || !lanes || lanes > UINT32_MAX)
+    throw bench::UsageError("packed-opening requires signed V2 wallets and positive lanes");
+  // Each V2 packet including framing is shorter than 2^18 bytes even
+  // with one run control per word and no sharing of Merkle siblings.
+  if (lanes > Opening::Words::kMaxWords / 65536)
+    throw bench::UsageError("packed-opening exceeds the 256 GB prover budget");
+  emu::Env<P> env;
+  const auto relation = compile_issued_payment<P>(env);
+  const auto& wallet = relation.typed<WalletSystem>();
+  SecureRandomEngine rng;
+  WalletSystem::ProveOptions options;
+  options.multithreaded = false;
+  Bytes framed;
+  std::vector<PaymentStatement<Value>> statements;
+  for (size_t i = 0; i < lanes; ++i) {
+    const auto fixture = make_payment(static_cast<uint32_t>(i));
+    const auto prepared = wallet.compiled().prepare(wallet.statement(fixture.statement));
+    const auto packet = prepared.prove(wallet.witness(fixture.witness), rng, options);
+    if (!prepared.verify(packet, nullptr, false) || packet.size() + 8 > 262144) return 1;
+    statements.push_back(fixture.statement);
+    folding::append_length(framed, packet.size());
+    framed.insert(framed.end(), packet.begin(), packet.end());
+  }
+  const size_t total = framed.size() - 8 * lanes;
+  const size_t count = std::bit_ceil((framed.size() + 3) / 4);
+  if (Opening::projected_bytes(count) > folding::kAggregateMemoryLimit)
+    throw bench::UsageError("packed-opening exceeds the 256 GB prover budget");
+  framed.resize(4 * count);
+  std::vector<uint32_t> words(count);
+  for (size_t i = 0; i < count; ++i) words[i] = u32_of_le(framed.data() + 4 * i);
+  Bytes{}.swap(framed);
+
+  const auto start = Clock::now();
+  const auto root = Opening::Words::scan(words).root;
+  const double commit_ms = ms(start);
+  const auto pin = wallet_pin(wallet.compiled().digest(), statements);
+  folding::AggregateTranscript tr(pin.data, 65536);
+  tr.root(root);
+  Opening::F f;
+  const auto point = tr.draw([&](folding::AggregatePoint& p) {
+    return folding::aggregate_vector(f, p, 5 + std::countr_zero(count));
+  });
+  if (!tr.valid()) return 1;
+  const auto target_start = Clock::now();
+  const Opening::Claim claim{root, point, wallet_bit_target(words, point)};
+  const double target_ms = ms(target_start);
+  const auto open = Clock::now();
+  const auto proof = Opening::prove(claim, words);
+  if (!proof) return 1;
+  const double prove_ms = ms(open);
+  const auto verify = Clock::now();
+  if (!Opening::verify(claim, *proof)) return 1;
+  const double verify_ms = ms(verify);
+  issued_rs::save_verified_proof(flags, *proof);
+  std::printf(
+      "ISSUED_PACKED_OPENING lanes=%zu input_bytes=%zu words=%zu root_bytes=32 "
+      "target_bytes=32 opening_bytes=%zu commit_ms=%.3f target_ms=%.3f "
+      "prove_ms=%.3f verify_ms=%.3f accepted=1\n",
+      lanes, total, count, proof->size(), commit_ms, target_ms, prove_ms, verify_ms);
+  return 0;
 }
 
 int measure_layout(const bench::Flags& flags) {
@@ -368,6 +460,11 @@ std::vector<Bytes> read_issued_wallets(const std::filesystem::path& list, size_t
     if (path.empty() || wallets.size() == lanes)
       throw bench::UsageError("expected one wallet path per public statement");
     const auto file = list.parent_path() / path;
+    // The V2 layout fits in 256 KiB even with a new run at every value
+    // and the maximum number of Merkle siblings on every path.
+    std::error_code error;
+    if (std::filesystem::file_size(file, error) > 256 * 1024 || error)
+      throw bench::UsageError("cannot read a signed V2 wallet at " + file.string());
     auto proof = compiler::read_file(file.string());
     if (!proof || proof->empty())
       throw bench::UsageError("could not read a nonempty wallet proof from " + file.string());
@@ -378,6 +475,177 @@ std::vector<Bytes> read_issued_wallets(const std::filesystem::path& list, size_t
   return wallets;
 }
 
+template <class Prepare, class Save>
+int measure_native_h(const bench::Flags& flags, size_t batch, const Digest& pin,
+                     std::vector<Bytes>& encoded, std::vector<Bytes>& wallets, size_t total,
+                     const std::optional<Bytes>& saved, Prepare prepare, Save save) {
+  const size_t lanes = encoded.size(), reps = flags.num("reps");
+  constexpr size_t queries = folding::SignedWalletHCircuit::kQueries;
+  const auto start = Clock::now();
+  const bool packed = flags.on("packed-h");
+  auto run = [&](const auto& agg) {
+    std::printf("%s lanes=%zu batch_wallets=%zu projected_prover_bytes=%llu compile_ms=%.3f\n",
+                packed ? "ISSUED_PACKED_H" : "ISSUED_NATIVE_H", lanes, batch,
+                static_cast<unsigned long long>(agg.projected_bytes(lanes, batch)), ms(start));
+    std::fflush(stdout);
+    if (saved) {
+      const auto verify = Clock::now();
+      if (!agg.verify(pin, encoded, *saved, prepare)) return 1;
+      std::printf("ISSUED_FILE_VERIFY lanes=%zu bytes=%zu verify_ms=%.3f accepted=1\n", lanes,
+                  saved->size(), ms(verify));
+      return 0;
+    }
+    SecureRandomEngine rng;
+    for (size_t rep = 1; rep <= reps; ++rep) {
+      typename std::decay_t<decltype(agg)>::Size size;
+      const bool check = rep == 1 && flags.on("check-binding");
+      const auto proving = Clock::now();
+      auto packet = agg.prove(pin, encoded, wallets, prepare, rng, &size, check);
+      if (!packet) return 1;
+      const double prove_ms = ms(proving);
+      const auto verify = Clock::now();
+      if (!agg.verify(pin, encoded, *packet, prepare)) return 1;
+      const double verify_ms = ms(verify);
+      if (check) {
+        auto bad = pin;
+        bad.data[0] ^= 1;
+        if (agg.verify(bad, encoded, *packet, prepare)) return 1;
+        encoded[0].back() ^= 1;
+        if (agg.verify(pin, encoded, *packet, prepare)) return 1;
+        encoded[0].back() ^= 1;
+        const size_t path = 20 + u32_of_le(packet->data() + 16);
+        for (const size_t offset : {size_t{7}, size_t{8}, size_t{12}, size_t{16}, size_t{20}, path,
+                                    path + 4, size.prefix - 1, size.prefix, packet->size() - 1}) {
+          (*packet)[offset] ^= 1;
+          if (agg.verify(pin, encoded, *packet, prepare)) return 1;
+          (*packet)[offset] ^= 1;
+        }
+        packet->push_back(0);
+        if (agg.verify(pin, encoded, *packet, prepare)) return 1;
+        packet->pop_back();
+        // Reject a second copy of the first proof in place of the next,
+        // even if the groups happen to contain the same statements.
+        if (lanes > batch) {
+          const size_t first = size.prefix;
+          const size_t second = first + 4 + u32_of_le(packet->data() + first);
+          const size_t third = second + 4 + u32_of_le(packet->data() + second);
+          Bytes repeated(packet->begin(), packet->begin() + second);
+          repeated.insert(repeated.end(), packet->begin() + first, packet->begin() + second);
+          repeated.insert(repeated.end(), packet->begin() + third, packet->end());
+          if (agg.verify(pin, encoded, repeated, prepare)) return 1;
+        }
+        wallets[0].back() ^= 1;
+        if (agg.prove(pin, encoded, wallets, prepare, rng)) return 1;
+        wallets[0].back() ^= 1;
+        std::printf("%s completed=1 rejected=1\n",
+                    packed ? "ISSUED_PACKED_H_BINDING" : "ISSUED_NATIVE_H_BINDING");
+      }
+      if (rep == 1) save(*packet);
+      std::printf(
+          "ISSUED_STANDALONE_LEAVES backend=%s lanes=%zu private_leaves=%zu "
+          "batch_wallets=%zu proofs=%zu input_bytes=%zu omitted_bytes=%zu digest_bytes=%zu "
+          "outer_bytes=%zu aggregate_bytes=%zu rep=%zu prove_ms=%.3f verify_ms=%.3f accepted=1\n",
+          packed ? "packed-h" : "native-h", lanes, lanes * queries, batch,
+          (lanes + batch - 1) / batch, total, size.omitted, 32 * lanes * queries, size.proofs,
+          packet->size(), rep, prove_ms, verify_ms);
+      std::fflush(stdout);
+    }
+    return 0;
+  };
+  if (packed) return run(folding::PackedWalletHBlock(batch * queries));
+  HashEnv<P> outer_env;
+  System system("issued-wallet-H");
+  auto& h = system.domain(domain_profile<P>(outer_env.hf, outer_env.rsh), "H");
+  const folding::SignedWalletHCircuit circuit(h, batch * queries);
+  const auto outer = compile(system, mac_profile<P>("issued-wallet-H"));
+  const folding::IssuedWalletHBlock agg(circuit, *outer);
+  return run(agg);
+}
+
+template <class Block>
+void print_wallet_plan(size_t lanes) {
+  const auto rows = Block::max_rows(lanes);
+  std::printf(
+      "ISSUED_PACKED_WALLET lanes=%zu projected_prover_bytes=%llu budget_bytes=%llu "
+      "retained_bytes=%zu max_rows=%zu max_binary_words=%zu odd_words=%zu\n",
+      lanes, static_cast<unsigned long long>(Block::projected_bytes(lanes)),
+      static_cast<unsigned long long>(folding::kAggregateMemoryLimit),
+      12 + lanes * Block::kRetained, rows, Block::max_binary_words(lanes), Block::odd_words(lanes));
+  std::fflush(stdout);
+}
+
+template <class Block, class Prepare, class Save>
+int measure_packed_wallet(const bench::Flags& flags, const Digest& pin, std::vector<Bytes>& encoded,
+                          const std::vector<Bytes>& wallets, size_t total,
+                          const std::optional<Bytes>& saved, Prepare prepare, Save save) {
+  const size_t lanes = encoded.size();
+  if (saved) {
+    const auto start = Clock::now();
+    if (!Block::verify(pin, encoded, *saved, prepare)) return 1;
+    std::printf("ISSUED_FILE_VERIFY lanes=%zu bytes=%zu verify_ms=%.3f accepted=1\n", lanes,
+                saved->size(), ms(start));
+    return 0;
+  }
+  for (size_t rep = 1; rep <= flags.num("reps"); ++rep) {
+    typename Block::Stats stats;
+    const auto start = Clock::now();
+    auto packet = Block::prove(pin, encoded, wallets, prepare, &stats, [&](const char* stage) {
+      std::fprintf(stderr, "PACKED_WALLET stage=%s elapsed_ms=%.3f\n", stage, ms(start));
+    });
+    if (!packet) {
+      std::fprintf(stderr,
+                   "Packed wallet proving failed, check the V2 inputs and transcript layout.\n");
+      return 1;
+    }
+    const double prove = ms(start);
+    std::fprintf(stderr, "PACKED_WALLET stage=verify elapsed_ms=%.3f\n", prove);
+    const auto check = Clock::now();
+    if (!Block::verify(pin, encoded, *packet, prepare)) return 1;
+    const double verify = ms(check);
+    if (rep == 1 && flags.on("check-binding")) {
+      auto bad = pin;
+      bad.data[0] ^= 1;
+      if (Block::verify(bad, encoded, *packet, prepare)) return 1;
+      encoded.front().back() ^= 1;
+      if (Block::verify(pin, encoded, *packet, prepare)) return 1;
+      encoded.front().back() ^= 1;
+      if constexpr (Block::kEarly) {
+        // First layer in the odd field. Four round challenges, r, d',
+        // the remaining masked evaluation and the next public key.
+        const size_t first = 12 + folding::PackedWalletPlan::kPrefix + 496;
+        for (size_t i : {0, 4, 5, 6, 7}) {
+          (*packet)[first + 16 * i] ^= 1;
+          if (Block::verify(pin, encoded, *packet, prepare)) return 1;
+          (*packet)[first + 16 * i] ^= 1;
+        }
+      }
+      for (size_t pos :
+           {size_t{7}, size_t{8}, size_t{12}, stats.retained - 128, stats.retained - 33,
+            stats.retained - 1, stats.retained, stats.retained + 32, stats.retained + 64,
+            stats.retained + 1088, packet->size() - stats.binary_bytes, packet->size() - 1}) {
+        (*packet)[pos] ^= 1;
+        if (Block::verify(pin, encoded, *packet, prepare)) return 1;
+        (*packet)[pos] ^= 1;
+      }
+      if (Block::verify(pin, encoded, std::span(*packet).first(packet->size() - 1), prepare))
+        return 1;
+      packet->push_back(0);
+      if (Block::verify(pin, encoded, *packet, prepare)) return 1;
+      packet->pop_back();
+      std::puts("ISSUED_BOTH_BINDING rejected=1");
+    }
+    if (rep == 1) save(*packet);
+    std::printf(
+        "ISSUED_BOTH lanes=%zu input_bytes=%zu retained_bytes=%zu roots_and_counts=1088 "
+        "odd_bytes=%zu binary_bytes=%zu aggregate_bytes=%zu sha_blocks=%zu "
+        "odd_words=%zu binary_words=%zu rep=%zu prove_ms=%.3f verify_ms=%.3f accepted=1\n",
+        lanes, total, stats.retained, stats.odd_bytes, stats.binary_bytes, packet->size(),
+        stats.rows, stats.odd_words, stats.binary_words, rep, prove, verify);
+    std::fflush(stdout);
+  }
+  return 0;
+}
+
 template <class Aggregate>
 int measure_private_leaves_as(const bench::Flags& flags) {
   if (bench::apply_common_flags(flags) != P::kId)
@@ -386,6 +654,9 @@ int measure_private_leaves_as(const bench::Flags& flags) {
   const size_t hidden = flags.num("h-leaves");
   const size_t terminal = flags.num("terminal-cells"), reps = flags.num("reps");
   const size_t rate = flags.num("rate-denominator");
+  const bool packed = flags.on("compact-switch");
+  if (packed && rate)
+    throw bench::UsageError("compact-switch selects its own per-stage query rate");
   if (!folding::AggregateProgram::valid_query_rate(rate))
     throw bench::UsageError("rate-denominator must be 0, 2, 4, 8, 16 or 32");
   if (!lanes || lanes > UINT32_MAX || !hidden || hidden > 34 || terminal < 16 || terminal > UINT32_MAX || !reps)
@@ -413,8 +684,24 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     std::copy_n(s.begin()+st.pk.size(),st.id.size(),st.id.begin());
     return st;
   };
+  const bool early = flags.on("packed-rounds");
+  const bool both = flags.on("packed-wallet") || early;
+  if (early && flags.on("packed-wallet"))
+    throw bench::UsageError("choose either packed-wallet or packed-rounds");
+  const auto block_fits = early ? folding::PackedRoundBlock::fits : folding::PackedWalletBlock::fits;
+  if (flags.on("plan") && (!both || verify_file || flags.given("proof-out") ||
+                            flags.given("statements-out") || flags.on("check-binding")))
+    throw bench::UsageError("plan requires packed-wallet without verification or output options");
   if (verify_file || issued_files) {
     constexpr size_t statement_bytes = S::kPkBytes + 32;
+    if (both) {
+      std::error_code error;
+      const auto bytes = std::filesystem::file_size(flags.str("statements-in"), error);
+      if (error || !bytes || bytes % statement_bytes)
+        throw bench::UsageError("expected consecutive 1344-byte public statements");
+      if (!block_fits(bytes / statement_bytes))
+        throw bench::UsageError("wallet batch exceeds the 256 GB prover budget");
+    }
     const auto raw = compiler::read_file(flags.str("statements-in"));
     if (!raw || raw->empty() || raw->size() % statement_bytes != 0)
       throw bench::UsageError("expected consecutive 1344-byte public statements");
@@ -427,8 +714,45 @@ int measure_private_leaves_as(const bench::Flags& flags) {
       encoded.emplace_back(s.begin(), s.end());
       statements.push_back(statement(s));
     }
-    if (issued_files) wallets = read_issued_wallets(flags.str("wallet-list"), lanes);
   }
+  if (both && (flags.on("packed-h") || flags.on("native-h") || flags.given("batch-wallets")))
+    throw bench::UsageError("packed-wallet takes a single group and both fields");
+  const bool packed_h = flags.on("packed-h");
+  if (packed_h && flags.on("native-h")) throw bench::UsageError("choose a single H backend");
+  const bool native = flags.on("native-h") || packed_h || both;
+  const size_t batch = flags.given("batch-wallets")
+                           ? flags.num("batch-wallets")
+                           : (packed_h ? lanes : std::min<size_t>(lanes, 16));
+  if (native) {
+    if (flags.on("leaf-only") || packed || flags.on("omit-terminal-coordinate") ||
+        flags.given("h-leaves") || flags.given("terminal-cells") ||
+        flags.given("rate-denominator") || flags.given("program-out") ||
+        flags.given("leaf-rows-out") || flags.on("print-context"))
+      throw bench::UsageError(
+          "this backend covers all columns and sets its own parameters");
+    if (!batch || batch > lanes)
+      throw bench::UsageError("batch-wallets must be between 1 and lanes");
+    if (!(both ? block_fits(lanes)
+               : packed_h ? folding::PackedWalletHBlock::fits(lanes, batch)
+                   : folding::IssuedWalletHBlock::fits(lanes, batch)))
+      throw bench::UsageError("wallet batch exceeds the 256 GB prover budget");
+  } else if (flags.given("batch-wallets"))
+    throw bench::UsageError("batch-wallets requires native-h or packed-h");
+  if (packed && !verify_file && !Aggregate::compact_leaves_fit(lanes, hidden))
+    throw bench::UsageError("projected SHA work alone exceeds the 256 GB prover budget");
+  if (both) {
+    if (early) print_wallet_plan<folding::PackedRoundBlock>(lanes);
+    else print_wallet_plan<folding::PackedWalletBlock>(lanes);
+    if (flags.on("plan")) return 0;
+    if (verify_file) {
+      std::error_code error;
+      // Generous upper bound for both packed openings and all paths.
+      if (std::filesystem::file_size(flags.str("verify-in"), error) >
+              12 + lanes * folding::PackedWalletPlan::kLaneBytes + 4 * 1024 * 1024 || error)
+        throw bench::UsageError("invalid packed wallet file");
+    }
+  }
+  if (issued_files) wallets = read_issued_wallets(flags.str("wallet-list"), lanes);
   if (flags.given("leaf-rows-out") && evidence_index / hidden >= lanes)
     throw bench::UsageError("leaf-rows-index is outside the selected wallet columns");
   emu::Env<P> env;
@@ -437,20 +761,53 @@ int measure_private_leaves_as(const bench::Flags& flags) {
   auto prepare = [&](const Bytes& s) {
     return wallet.compiled().prepare(wallet.statement(statement(s)));
   };
-  const auto encoding = flags.on("omit-terminal-coordinate") ? folding::TerminalEncoding::kOmitCoordinate
-                                                             : folding::TerminalEncoding::kFull;
-  const Aggregate agg(hidden, terminal, rate, encoding);
+  if (!issued_files && !verify_file) {
+    SecureRandomEngine rng;
+    WalletSystem::ProveOptions options;
+    if (native) options.multithreaded = false;  // Match the serial seeded fixtures for every batch size.
+    for (size_t i = 0; i < lanes; ++i) {
+      const auto fixture = make_payment(static_cast<uint32_t>(i));
+      statements.push_back(fixture.statement);
+      auto& s = encoded.emplace_back(fixture.statement.pk.begin(),fixture.statement.pk.end());
+      s.insert(s.end(),fixture.statement.id.begin(),fixture.statement.id.end());
+      auto local = wallet.compiled().prepare(wallet.statement(fixture.statement));
+      wallets.push_back(local.prove(wallet.witness(fixture.witness),rng,options));
+      if (both && ((i + 1) % 16 == 0 || i + 1 == lanes))
+        std::fprintf(stderr, "PACKED_WALLET issued=%zu total=%zu\n", i + 1, lanes);
+    }
+  }
+  size_t total = 0;
+  for (const auto& packet : wallets) total += packet.size();
+  const auto pin = wallet_pin(wallet.compiled().digest(),statements);
+  std::optional<Bytes> saved;
   if (verify_file) {
-    const auto packet = compiler::read_file(flags.str("verify-in"));
-    if (!packet) throw bench::UsageError("could not read the aggregate file");
-    const auto pin = wallet_pin(wallet.compiled().digest(),statements);
+    saved = compiler::read_file(flags.str("verify-in"));
+    if (!saved) throw bench::UsageError("could not read the aggregate file");
+  }
+  auto save = [&](const Bytes& wire) {
+    issued_rs::save_verified_proof(flags,wire);
+    if (!flags.given("statements-out")) return;
+    std::ofstream out(flags.str("statements-out"),std::ios::binary);
+    for (const auto& s : encoded) out.write(reinterpret_cast<const char*>(s.data()),s.size());
+    out.close();
+    if (!out) throw bench::UsageError("could not write ordered public payment statements");
+  };
+  if (early) return measure_packed_wallet<folding::PackedRoundBlock>(
+      flags, pin, encoded, wallets, total, saved, prepare, save);
+  if (both) return measure_packed_wallet<folding::PackedWalletBlock>(
+      flags, pin, encoded, wallets, total, saved, prepare, save);
+  if (native) return measure_native_h(flags,batch,pin,encoded,wallets,total,saved,prepare,save);
+  const auto encoding = packed || flags.on("omit-terminal-coordinate")
+      ? folding::TerminalEncoding::kOmitCoordinate : folding::TerminalEncoding::kFull;
+  const Aggregate agg(hidden, terminal, rate, encoding, packed);
+  if (verify_file) {
     std::optional<folding::SignedWalletPrivateLeafBlock::RowEvidence> rows;
     if (flags.given("leaf-rows-out")) rows.emplace();
     const auto start = Clock::now();
-    const auto part = agg.verified_circuit(pin,encoded,*packet,prepare,rows ? &*rows : nullptr,evidence_index);
+    const auto part = agg.verified_circuit(pin,encoded,*saved,prepare,rows ? &*rows : nullptr,evidence_index);
     if (!part) return 1;
     std::printf("ISSUED_FILE_VERIFY lanes=%zu bytes=%zu verify_ms=%.3f accepted=1\n",
-                lanes,packet->size(),ms(start));
+                lanes,saved->size(),ms(start));
     if (rows && !export_private_leaf_rows(flags.str("leaf-rows-out"), *rows))
       throw bench::UsageError("could not write the selected private leaf's verified circuit rows");
     if (flags.given("program-out")) {
@@ -470,20 +827,6 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     }
     return 0;
   }
-  if (!issued_files) {
-    SecureRandomEngine rng;
-    for (size_t i = 0; i < lanes; ++i) {
-      const auto fixture = make_payment(static_cast<uint32_t>(i));
-      statements.push_back(fixture.statement);
-      auto& s = encoded.emplace_back(fixture.statement.pk.begin(),fixture.statement.pk.end());
-      s.insert(s.end(),fixture.statement.id.begin(),fixture.statement.id.end());
-      auto local = wallet.compiled().prepare(wallet.statement(fixture.statement));
-      wallets.push_back(local.prove(wallet.witness(fixture.witness),rng));
-    }
-  }
-  size_t total = 0;
-  for (const auto& packet : wallets) total += packet.size();
-  const auto pin = wallet_pin(wallet.compiled().digest(),statements);
   for (size_t rep = 1; rep <= reps; ++rep) {
     typename Aggregate::Size sizes;
     std::optional<folding::SignedWalletPrivateLeafBlock::RowEvidence> evidence;
@@ -491,20 +834,17 @@ int measure_private_leaves_as(const bench::Flags& flags) {
     const auto start = Clock::now();
     auto packet = agg.prove(pin, encoded, wallets, prepare, &sizes,
                             rep == 1 && flags.on("check-binding"), evidence ? &*evidence : nullptr, evidence_index);
-    if (!packet) return 1;
+    if (!packet) {
+      std::fprintf(stderr, "Packed wallet proving failed, check the V2 inputs and transcript layout.\n");
+      return 1;
+    }
     const double prove = ms(start);
     const auto verify = Clock::now();
     if (!agg.verify(pin, encoded, *packet, prepare)) return 1;
     const double verify_ms = ms(verify);
     if (evidence && !export_private_leaf_rows(flags.str("leaf-rows-out"), *evidence))
       throw bench::UsageError("could not write the selected private leaf's native circuit rows");
-    if (rep == 1) issued_rs::save_verified_proof(flags,*packet);
-    if (rep == 1 && flags.given("statements-out")) {
-      std::ofstream out(flags.str("statements-out"),std::ios::binary);
-      for (const auto& s : encoded) out.write(reinterpret_cast<const char*>(s.data()),s.size());
-      out.close();
-      if (!out) throw bench::UsageError("could not write ordered public payment statements");
-    }
+    if (rep == 1) save(*packet);
     if (rep == 1 && flags.on("check-binding")) {
       // The verifier sees only ordered statement bytes, policy and the wire.
       auto wrong = pin;
@@ -523,12 +863,16 @@ int measure_private_leaves_as(const bench::Flags& flags) {
       if (agg.verify(pin,encoded,*packet,prepare)) return 1;
       packet->pop_back();
     }
-    std::printf("ISSUED_STANDALONE_LEAVES backend=%s lanes=%zu private_leaves=%zu terminal_cells=%zu rate_denominator=%zu "
+    if (packed && rep == 1)
+      std::printf("ISSUED_COMPACT_SWITCH projected_prover_bytes=%llu\n",
+                  static_cast<unsigned long long>(sizes.projected_bytes));
+    const auto coordinates = issued_rs::terminal_coordinates(encoding, packed, sizes.terminal_rows);
+    std::printf("ISSUED_STANDALONE_LEAVES backend=%s lanes=%zu private_leaves=%zu terminal_cells=%zu rate_denominator=%s "
                 "input_bytes=%zu omitted_bytes=%zu digest_bytes=%zu outer_bytes=%zu "
-                "aggregate_bytes=%zu rep=%zu prove_ms=%.3f verify_ms=%.3f terminal_coordinates=%u accepted=1\n",
-                flags.on("leaf-only") ? "leaf" : "packet", lanes, lanes*hidden, terminal, rate, total, sizes.hidden_bytes, 32*lanes*hidden,
-                sizes.outer_bytes, packet->size(),rep,prove,verify_ms,
-                encoding == folding::TerminalEncoding::kOmitCoordinate ? 15U : 16U);
+                "aggregate_bytes=%zu rep=%zu prove_ms=%.3f verify_ms=%.3f terminal_coordinates=%s accepted=1\n",
+                flags.on("leaf-only") ? "leaf" : "packet", lanes, lanes*hidden, terminal,
+                packed ? "mixed" : std::to_string(rate).c_str(), total, sizes.hidden_bytes, 32*lanes*hidden,
+                sizes.outer_bytes, packet->size(), rep, prove, verify_ms, coordinates.c_str());
   }
   return 0;
 }
@@ -749,6 +1093,7 @@ int main(int argc, char **argv) {
            .flag("terminal-cells", "16", "maximum field cells disclosed at either terminal")
            .flag("proof-out", "", "save the first verified endpoint proof to this path")
            .flag("reps", "3", "measurement repetitions")
+           .toggle("compact-switch", "use subfield openings, variable row counts and short terminal columns")
            .toggle("omit-terminal-coordinate", "recover one field element per final sampled column from the disclosed child")
            .toggle("prove-endpoints", "prove the committed interpolation traces of the issued wallets");
      }, gordiehowe::examples::signed_payment_bench::issued_rs::run},
@@ -764,6 +1109,12 @@ int main(int argc, char **argv) {
        f.flag("lanes", "1", "number of independently issued wallets")
            .flag("reps", "3", "repetitions of public opening verification");
      }, gordiehowe::examples::signed_payment_bench::measure_public_openings},
+    {"packed-opening", "open a multilinear claim on committed signed-wallet bytes only",
+     [](bench::Flags& f) {
+       bench::add_common_flags(f);
+       f.flag("lanes", "1", "number of independently issued wallets")
+           .flag("proof-out", "", "save just the verified bit opening, excluding root and target");
+     }, gordiehowe::examples::signed_payment_bench::measure_packed_opening},
     {"private-leaves", "prove and verify a standalone block of signed wallets with private binary openings",
      [](bench::Flags& f) {
        bench::add_common_flags(f);
@@ -781,7 +1132,14 @@ int main(int argc, char **argv) {
            .flag("verify-in", "", "verify this aggregate file without issuing or reading any wallet proofs")
            .flag("wallet-list", "", "aggregate existing proofs, one path per line relative to this list")
            .flag("statements-in", "", "ordered public key and payment ID bytes for the supplied proofs or aggregate")
+           .toggle("native-h", "prove every binary opening in batches with the native GH circuit")
+           .toggle("plan", "check packed wallet dimensions and memory without compiling the circuit or issuing proofs")
+           .toggle("packed-rounds", "also prove the early GKR round messages and challenge generation")
+           .toggle("packed-wallet", "aggregate both fields, all responses and both Merkle paths")
+           .toggle("packed-h", "prove all binary openings with a streamed packed-bit proof")
+           .flag("batch-wallets", "16", "wallets per H proof, default all for packed-h and at most 16 for native-h")
            .toggle("leaf-only", "prove only the hidden binary columns using their difference from native public replay")
+           .toggle("compact-switch", "use subfield openings, variable row counts and short terminal columns")
            .toggle("omit-terminal-coordinate", "recover one field element per final sampled column from the disclosed child")
            .toggle("check-binding", "check rejection of changes to the public statements and standalone packet");
      }, gordiehowe::examples::signed_payment_bench::measure_private_leaves},

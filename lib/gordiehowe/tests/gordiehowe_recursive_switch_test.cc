@@ -9,7 +9,7 @@ namespace {
 
 template <class F>
 void polynomial_grid(const F& f) {
-  for (size_t k : {1, 2, 3, 4, 7, 10, 16, 19}) {
+  for (size_t k : {1, 2, 3, 4, 7, 10, 16, 19, 31, 32}) {
     const SwitchDomainSize size{k, 32};
     SwitchDomain<F> grid(f, size);
     auto value = [&](size_t q, size_t row) {
@@ -41,6 +41,151 @@ void polynomial_grid(const F& f) {
 
 TEST(RecursiveSwitch, OddGridMatchesDensePolynomial) { polynomial_grid(Fp64G4{}); }
 TEST(RecursiveSwitch, BinaryGridMatchesDensePolynomial) { polynomial_grid(GF2_256<>{}); }
+
+template <class F>
+void check_query_batch(const F& f) {
+  for (size_t k : {1, 2, 3, 7, 8, 15, 17, 53, 128, 257}) {
+    const SwitchDomain<F> grid(f, {k, 512});
+    std::vector<size_t> positions;
+    std::vector<typename F::Elt> scales;
+    // Include the systematic boundary, partial and complete cosets, and
+    // gaps in the query set. Start with a nonzero endpoint contribution.
+    std::vector<typename F::Elt> got(k+3, f.of_scalar_field(23));
+    auto expected = got;
+    for (size_t i = 0; i < 512; ++i) {
+      if (i % 7 && i != k-1 && i != k && i != 511) continue;
+      positions.push_back(i);
+      auto scale = f.invertf(f.of_scalar_field(7*i+3));
+      if constexpr (std::is_same_v<F, Fp64G4>) {
+        for (size_t limb = 1; limb < 4; ++limb)
+          scale.e[limb] = f.base_field().of_scalar(i*limb+5);
+      }
+      scales.push_back(scale);
+      const auto row = grid.weights(i);
+      for (size_t j = 0; j < k; ++j) f.add(expected[j], f.mulf(scale, row[j]));
+    }
+    grid.add_query_weights(positions, scales, got);
+    EXPECT_EQ(got, expected) << "k = " << k;
+  }
+}
+
+TEST(RecursiveSwitch, BatchedQueriesMatchIndividualLagrangeRows) {
+  check_query_batch(GF2_256<>{});
+  check_query_batch(Fp64G4{});
+}
+
+template <class F>
+void check_parallel_commitment(const F& f) {
+  // Below the automatic pool threshold, use the calling thread's runner.
+  const SwitchDomainSize size{173, 2048};
+  const SwitchDomain<F> grid(f, size);
+  std::vector<typename F::Elt> message(kSwitchRows * size.k);
+  for (size_t i = 0; i < message.size(); ++i) {
+    message[i] = f.of_scalar_field(i*i+17);
+    if constexpr (std::is_same_v<F, Fp64G4>)
+      message[i].e[i%4] = f.base_field().of_scalar(3*i+1);
+  }
+  const SwitchCommitment<F> serial(f, size, message, grid);
+  internal::TaskPool pool(2);
+  parallel::Scope scope(&pool);
+  const SwitchCommitment<F> threaded(f, size, message, grid);
+  EXPECT_EQ(serial.root(), threaded.root());
+  for (size_t q = 0; q < size.n; ++q)
+    ASSERT_TRUE(std::ranges::equal(serial.column(q), threaded.column(q))) << q;
+}
+
+TEST(RecursiveSwitch, ParallelRowsMatchSerialCommitments) {
+  check_parallel_commitment(GF2_256<>{});
+  check_parallel_commitment(Fp64G4{});
+}
+
+// Evaluate a dense polynomial on the public grid, independently of the
+// FFT, and compare to the encoding of the row-major source tape.
+template <class F>
+void check_packed_grid(const F& f, SwitchDomainSize size) {
+  const SwitchDomain<F> grid(f, size);
+  auto value = [&](size_t row, size_t pos) {
+    auto x = grid.point(pos), acc = f.zero();
+    for (size_t j = size.k; j-- > 0;)
+      acc = f.addf(f.mulf(x, acc), f.of_scalar_field(13*row + 9*j + 7));
+    return acc;
+  };
+  std::vector<typename F::Elt> tape(size.cells());
+  for (size_t row = 0; row < size.rows; ++row)
+    for (size_t j = 0; j < size.k; ++j) tape[row*size.k+j] = value(row,j);
+  const auto table = grid.encode(tape);
+  const std::vector<size_t> positions{0, size.k-1, size.k, size.n/2, size.n-1};
+  std::vector<typename F::Elt> batch(positions.size(), f.one()), weights(size.k, f.zero());
+  grid.add_query_weights(positions, batch, weights);
+  for (size_t row = 0; row < size.rows; ++row) {
+    auto target = f.zero(), got = f.zero();
+    for (size_t pos : positions) {
+      const auto expected = value(row,pos);
+      ASSERT_TRUE(table[pos*size.rows+row] == expected) << row << "," << pos;
+      f.add(target, expected);
+    }
+    for (size_t j = 0; j < size.k; ++j) f.add(got, f.mulf(weights[j], tape[row*size.k+j]));
+    EXPECT_TRUE(got == target);
+  }
+}
+
+TEST(RecursiveSwitch, TransposedGridsMatchDensePolynomials) {
+  check_packed_grid(Fp64G4{}, {17, 128, 32, true});
+  check_packed_grid(GF2_256<>{}, {17, 128, 128, true});
+  check_packed_grid(GF2_256<>{}, {7, 131072, 4, true});
+}
+
+template <class F>
+void packed_column_case(const F& f, size_t n, typename F::Elt narrow,
+                        typename F::Elt half, typename F::Elt wide) {
+  using E = typename F::Elt;
+  std::array<E,4> input{f.zero(), narrow, half, wide};
+  ByteVector wire;
+  AggregateTranscript tr({}, 64);
+  AggregateIO writer(wire, tr);
+  ASSERT_TRUE(switch_packed_column(f, writer, n, input, input.size()));
+  ASSERT_EQ(wire[0], 0xe4);  // zero, narrow, half, full
+  const size_t width = F::kCharacteristicTwo && n > 65536 ? 4 : F::kSubFieldBytes;
+  ASSERT_EQ(wire.size(), 1+width+16+32);
+  auto read = [&](size_t omitted = 4) {
+    std::array<E,4> output{};
+    AggregateTranscript replay({}, 64);
+    AggregateIO reader(std::span<const uint8_t>(wire), replay);
+    return switch_packed_column(f, reader, n, output, omitted) && reader.finished() && output == input;
+  };
+  EXPECT_TRUE(read());
+  EXPECT_FALSE(read(2));  // The omitted row requires tag zero.
+  wire.pop_back();
+  EXPECT_FALSE(read());
+  wire = {1};
+  wire.resize(1+width, 0);
+  EXPECT_FALSE(read());  // Noncanonical long spelling of zero.
+  std::array<E,4> zeros{};
+  AggregateTranscript replay({}, 64);
+  AggregateIO reader(std::span<const uint8_t>(wire), replay);
+  EXPECT_FALSE(switch_packed_column(f, reader, n, zeros, 4));
+}
+
+TEST(RecursiveSwitch, PackedColumnsHaveUniqueEncodings) {
+  const Fp64G4 a;
+  const GF2_256<> h;
+  const GF2_128<> inner;
+  auto wide = a.one();
+  wide.e[1] = a.base_field().one();
+  auto half = a.one();
+  half.e[2] = a.base_field().one();
+  packed_column_case(a, 256, a.one(), half, wide);
+  const auto x = wallet_lift(h, inner.of_scalar_field(2));
+  packed_column_case(h, 65536, h.of_scalar(42), x, h.of_scalar_field(2));
+  packed_column_case(h, 131072, switch_binary_point(h, {7,131072,4,true}, 65537),
+                     x, h.of_scalar_field(2));
+  ByteVector bad(9, 0xff);
+  bad[0] = 1;
+  std::array<Fp64G4::Elt,4> values{};
+  AggregateTranscript replay({}, 64);
+  AggregateIO reader(std::span<const uint8_t>(bad), replay);
+  EXPECT_FALSE(switch_packed_column(a, reader, 256, values, 4));
+}
 
 template <class F>
 void recursive_case(const F& f) {
@@ -127,6 +272,9 @@ TEST(RecursiveSwitch, DistinctQueryBudget) {
   EXPECT_EQ(switch_radius_queries(512, 8192), 143u);
   EXPECT_EQ(switch_radius_queries(15898637504ULL, uint64_t{1} << 37), 156u);
   EXPECT_EQ(switch_radius_queries(73942560, uint64_t{1} << 30), 146u);
+  EXPECT_EQ(switch_radius_queries(6129, 65536, kPackedSwitchQueries), 158u);
+  EXPECT_EQ(switch_radius_queries(12258, 65536, kPackedSwitchQueries), 182u);
+  EXPECT_EQ(switch_radius_queries(313441, 4194304, kPackedSwitchQueries), 153u);
   EXPECT_FALSE(switch_radius_queries(0, 16));
   EXPECT_FALSE(switch_radius_queries(9, 16));
 }

@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, a commitment's salt length (at most the nonce's)
+// Modified 2026 by Chad Sharp and Paul Grubbs: Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, a commitment's salt length (at most the nonce's), response transcript obligations
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_MERKLE_MERKLE_COMMITMENT_H_
 #define PRIVACY_PROOFS_ZK_LIB_MERKLE_MERKLE_COMMITMENT_H_
@@ -19,12 +19,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <array>
 #include <cstring>
 #include <functional>
 #include <optional>
 #include <vector>
 
 #include "merkle/merkle_tree.h"
+#include "random/issued_rounds.h"
 #include "random/random.h"
 #include "util/crypto.h"
 #include "util/panic.h"
@@ -82,6 +84,9 @@ struct PendingMerkleOpening {
   explicit PendingMerkleOpening(MerklePathEncoding format) : encoding(format) {}
   std::optional<EvaluationSumcheckInputs> evaluation;
   std::optional<SHA256ZeroRunCapture> gkr_zeros;
+  // H then E. A replay additionally owes the E evaluation equation.
+  std::optional<std::array<SHA256Segment, 2>> responses;
+  std::optional<IssuedRounds> rounds;
   MerklePathEncoding encoding;
   size_t path_offset = 0, sibling_count = 0, tree_size = 0;
   BasicDigest<Hash> root{};

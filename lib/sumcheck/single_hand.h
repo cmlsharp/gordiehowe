@@ -62,6 +62,7 @@
 #include <vector>
 
 #include "arrays/dense.h"
+#include "random/issued_rounds.h"
 #include "random/random.h"
 #include "random/transcript.h"
 #include "sumcheck/circuit.h"
@@ -256,7 +257,15 @@ class SingleHand {
                      BasicTranscript<Hash> &ts,
                      std::vector<LayerChallenges> &ch,
                      std::vector<Elt> &weights, const std::vector<Elt> *aux,
-                     const Field &F) {
+                     const Field &F, IssuedRounds* cut = nullptr) {
+    if (cut) {
+      if constexpr (std::is_same_v<Hash, SHA256> && Field::kBytes == 16) {
+        if (!aux && replay_issued(c, ix, msg, ts, ch, weights, F, *cut)) return;
+      }
+      // Complete ordinary replay to keep the rest of the verifier's
+      // dimensions valid. No exhausted branch is accepted at the join.
+      ts.absorb_exhausted(true);
+    }
     ch.assign(c.nl, LayerChallenges{});
     std::vector<Elt> a, rho;
     parallel::Buffer<Elt> mm, qr;
@@ -426,6 +435,98 @@ class SingleHand {
   }
 
  private:
+  // Reproduce the same weights while exporting the private round messages
+  // to an aggregate transcript. A cut is only available for the V2 fields.
+  // The caller must prove each prefix digest, XOF head and replacement.
+  template <class Hash>
+  static bool replay_issued(const Circuit<Field> &c, const Index &ix,
+                            const Elt *msg, BasicTranscript<Hash> &ts,
+                            std::vector<LayerChallenges> &ch,
+                            std::vector<Elt> &weights, const Field &f,
+                            IssuedRounds &cut) {
+    using Point = IssuedRounds::Point;
+    const bool replay = cut.segment.replay;
+    if (!c.nl || (!replay && (!cut.points.empty() || !cut.payload.empty())))
+      return false;
+    std::vector<Elt> a, rho;
+    parallel::Buffer<Elt> mm, qr;
+    ch.assign(c.nl, LayerChallenges{});
+    draw_weights(ix, 0, ts, nullptr, a, rho, f);
+    ts.close_open_point();
+    auto branch = ts.clone();
+    size_t at = 0, which = 0;
+    auto point = [&](Point::Kind kind) -> Point * {
+      if (!replay) cut.add(kind);
+      if (which >= cut.points.size()) return nullptr;
+      auto &p = cut.points[which++];
+      if (p.kind != kind || p.writeback() + 32 > cut.payload.size())
+        return nullptr;
+      if (!replay || kind == Point::kMasked) {
+        for (size_t j = 0; j < p.width() / 16; ++j)
+          f.to_bytes_field(cut.payload.data() + p.start() + 16 * j, msg[at + j]);
+      }
+      if (!replay) {
+        if (kind == Point::kD)
+          branch.write(msg[at], f);
+        else
+          branch.write(msg + at, 1, 2, f);
+        branch.get(p.key.data());
+      }
+      if (!replay || kind == Point::kMasked) {
+        FSXOF xof(p.key.data(), 32, ts.seed().bytes, 32, 32);
+        xof.bytes(p.head.data(), 32);
+        std::copy(p.head.begin(), p.head.end(),
+                  cut.payload.begin() + p.writeback());
+      }
+      if (kind == Point::kMasked && replay) branch.pending_point(p.key);
+      at += p.width() / 16;
+      return &p;
+    };
+    for (size_t ly = 0; ly < c.nl; ++ly) {
+      if (ly) {
+        draw_weights(ix, ly, branch, &ch[ly - 1].alpha, a, rho, f);
+        combine(a, mm, qr, ch[ly - 1].alpha, f);
+      }
+      auto &lc = ch[ly];
+      // m_A from the preceding layer is the part of the incoming
+      // claim absent when the aggregate replays a zero in that slot.
+      Elt contribution = ly && !replay ? msg[at - 2] : f.zero();
+      for (size_t j = 0; j < c.l[ly].logw; ++j) {
+        const auto *p = point(Point::kPair);
+        if (!p) return false;
+        const auto z = f.of_bytes_field(p->head.data());
+        if (!z || (!replay && branch.elt(f) != *z)) return false;
+        lc.z.push_back(*z);
+        if (!replay) {
+          const Elt sq = f.mulf(*z, *z);
+          f.mul(contribution, sq);
+          f.add(contribution, f.mulf(f.subf(f.one(), sq), msg[at - 2]));
+          f.add(contribution, f.mulf(*z, msg[at - 1]));
+        }
+      }
+      auto *p = point(Point::kD);
+      if (!p) return false;
+      const auto r = f.of_bytes_field(p->head.data());
+      if (!r || *r == f.zero() || (!replay && branch.elt(f) != *r)) return false;
+      lc.r = *r;
+      // Account for the missing product m_A*m_B at this terminal too.
+      // The last pair stays public, preserving the input claim.
+      if (!replay) {
+        if (ly + 1 < c.nl) f.sub(contribution, f.mulf(msg[at], msg[at + 1]));
+        f.to_bytes_field(
+            p->replacement.data(),
+            f.addf(msg[at - 1], f.mulf(contribution, f.invertf(*r))));
+      }
+      if (!point(Point::kMasked)) return false;
+      other_hand(c, ix, ly, a, rho, lc.z, mm, qr, f);
+    }
+    ch.back().alpha = branch.elt(f);
+    combine(a, mm, qr, ch.back().alpha, f);
+    weights = std::move(a);
+    return which == cut.points.size() && !branch.exhausted() &&
+           ts.pending_segment(cut.segment, cut.payload);
+  }
+
   // T sorted by OUT (a stable counting sort over NW indices), with its
   // pieces.
   static Pass sorted(const std::vector<Term> &t, size_t nw) {

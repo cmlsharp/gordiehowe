@@ -2109,7 +2109,8 @@ void gkr_rows_single(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
                      const std::vector<typename F::Elt> &msg,
                      const std::vector<typename F::Elt> *aux,
                      BasicTranscript<Hash> &ts, TreeRows<F> &rows,
-                     const F &f, const LinkStep<F, Hash> *link = nullptr) {
+                     const F &f, const LinkStep<F, Hash> *link = nullptr,
+                     IssuedRounds* cut = nullptr) {
   using Llc = LigeroLinearConstraint<F>;
   const Circuit<F> &c = *plan.c;
   const TreeLayout<F> &l = *plan.layout;
@@ -2123,7 +2124,7 @@ void gkr_rows_single(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
   std::optional<typename ZkSingleHand<F>::InputClaim> in_claim;
   trace.step("rows.layers", 0, 0, -1, c.nl, [&] {
     in_claim.emplace(ZkSingleHand<F>::constraints(
-        c, *plan.single, msg.data(), aux, a, b, ts, l.pad_L, f, ci));
+        c, *plan.single, msg.data(), aux, a, b, ts, l.pad_L, f, ci, cut));
     rows.add_sparse(a, b, 0);
   });
   const auto &in = *in_claim;
@@ -2638,7 +2639,7 @@ class TreeVerifier {
     if (plan_.fe.single_hand) {
       gkr_rows_single(plan_, pub, zk.single_hand,
                       static_cast<const std::vector<Elt> *>(nullptr), tv, rows,
-                      f_, link_step);
+                      f_, link_step, pending && pending->rounds ? &*pending->rounds : nullptr);
       return;
     }
     check(link_step == nullptr, "a link needs the single-hand sumcheck");

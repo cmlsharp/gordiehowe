@@ -3,12 +3,19 @@
 #include <fstream>
 #include <iterator>
 
+#include "gordiehowe/folding/issued_signed_wallet_aggregate.h"
 #include "gordiehowe/folding/signed_wallet_controls.h"
 #include "gtest/gtest.h"
 #include "zk/zk_proof.h"
 
 namespace proofs::gordiehowe::folding {
 namespace {
+
+TEST(SignedWalletLayout, ChecksCompactBudgetBeforeExpandingSha) {
+  EXPECT_TRUE(IssuedLeafOnlyAggregate::compact_leaves_fit(8, 1));
+  EXPECT_FALSE(IssuedLeafOnlyAggregate::compact_leaves_fit(256, 1));
+  EXPECT_FALSE(IssuedSignedWalletAggregate::compact_leaves_fit(16, 16));
+}
 
 ByteVector fixture() {
   std::ifstream input(GH_SIGNED_V2_FIXTURE, std::ios::binary);

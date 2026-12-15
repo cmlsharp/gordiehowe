@@ -19,11 +19,28 @@ class BasicIssuedSignedWalletAggregate {
   static constexpr std::array<size_t,2> kDomains{0,1};
   size_t hidden_, terminal_, inverse_rate_;
   TerminalEncoding encoding_;
+  bool compact_switch_;
+
+  // Both local factories compute outer_pin as their final step. The
+  // standalone wire supplies neither the circuit nor its pin. Use that
+  // freshly computed digest once, while the circuit is still private here.
+  // The public APIs taking an external (block, program) still rehash it.
+  template <class Wire>
+  bool run_outer(const Circuit& part, Wire&& wire, AggregateAssignment* witness) const {
+    const auto label = part.block.label();
+    if (!label || !part.program.valid_shape(part.block)) return false;
+    if constexpr (!compact && !std::is_same_v<Circuit, SignedWalletControlBlock>)
+      if (part.program.pin() != part.block.outer_pin) return false;
+    AggregateTranscript transcript(*label, part.program.stream_budget);
+    AggregateIO io(wire, transcript, encoding_);
+    return run_quadratic_aggregate(part.block, part.program, io, witness);
+  }
 
   std::array<uint8_t,8> magic() const {
     uint8_t version = inverse_rate_ ? 16 + (compact ? 8 : 0) + std::countr_zero(inverse_rate_)
                                     : (compact ? 2 : 1);
     if (encoding_ == TerminalEncoding::kOmitCoordinate) version |= 0x40;
+    if (compact_switch_) version |= 0x80;
     return {'G','H','S','W','A','G','G', version};
   }
 
@@ -188,18 +205,35 @@ class BasicIssuedSignedWalletAggregate {
     const auto prefix = std::span(wire).first(wire.size()-in.remaining());
     if constexpr (compact)
       return Circuit::make(context(pin,prefix),statements,layouts,inputs,leaves,baselines,
-                           terminal_,inverse_rate_,evidence,evidence_index);
+                           terminal_,inverse_rate_,evidence,evidence_index,compact_switch_);
     else
       return Circuit::make(context(pin,prefix),statements,headers,lengths,terminal_,
-                           {},{},inputs,nullptr,leaves,nullptr,slices,inverse_rate_);
+                           {},{},inputs,nullptr,leaves,nullptr,slices,inverse_rate_,compact_switch_);
   }
 
  public:
   BasicIssuedSignedWalletAggregate(size_t hidden_per_wallet, size_t terminal_cells, size_t inverse_rate = 0,
-                                   TerminalEncoding encoding = TerminalEncoding::kFull)
-      : hidden_(hidden_per_wallet), terminal_(terminal_cells), inverse_rate_(inverse_rate), encoding_(encoding) {}
+                                   TerminalEncoding encoding = TerminalEncoding::kFull,
+                                   bool compact_switch = false)
+      : hidden_(hidden_per_wallet), terminal_(terminal_cells), inverse_rate_(inverse_rate),
+        encoding_(encoding), compact_switch_(compact_switch) {}
 
-  struct Size { size_t hidden_bytes = 0, outer_bytes = 0; };
+  // Early rejection before constructing a large program. SHA alone gives
+  // a lower bound on the planner's charge. Check the complete dimensions
+  // again once the wallet-specific rows and both schedules are known.
+  static bool compact_leaves_fit(size_t lanes, size_t hidden) {
+    const auto [gates, corners] = SignedWalletHLeaves::sha_dimensions();
+    const AggregateMemory::Wide count = AggregateMemory::Wide(lanes) * hidden;
+    AggregateMemory memory;
+    memory.add_gkr<GF2_256<>>(count*corners, count*gates, 0, count*gates);
+    return memory.with_headroom() <= kAggregateMemoryLimit;
+  }
+
+  struct Size {
+    size_t hidden_bytes = 0, outer_bytes = 0;
+    uint64_t projected_bytes = 0;
+    std::array<size_t, 2> terminal_rows{};
+  };
 
   // Exact prefix length under this policy, before the four-byte proof length
   // and the outer proof. The block header is 20 additional bytes for all lanes.
@@ -219,6 +253,7 @@ class BasicIssuedSignedWalletAggregate {
     if (!AggregateProgram::valid_query_rate(inverse_rate_) || wallets.size() != statements.size() ||
         !dimensions(statements,hidden_,terminal_))
       return std::nullopt;
+    if (compact_switch_ && !compact_leaves_fit(wallets.size(), hidden_)) return std::nullopt;
     Size size;
     const auto tag = magic();
     ByteVector wire(tag.begin(),tag.end());
@@ -246,9 +281,14 @@ class BasicIssuedSignedWalletAggregate {
     }
     ReadBuffer in(wire);
     std::vector<ByteVector> placeholders;
-    auto part = read_part(pin, statements, wire, in, prepare,
-                          check_completion ? &placeholders : nullptr, evidence, evidence_index);
+    const auto part = read_part(pin, statements, wire, in, prepare,
+                                check_completion ? &placeholders : nullptr, evidence, evidence_index);
     if (!part || in.remaining()) return std::nullopt;
+    if (compact_switch_) {
+      size.projected_bytes = part->program.projected_prover_bytes();
+      size.terminal_rows = part->program.terminal_rows();
+      if (size.projected_bytes > kAggregateMemoryLimit) return std::nullopt;
+    }
     auto w = part->assignment(wallets);
     if (!w) return std::nullopt;
     if constexpr (compact) {
@@ -260,11 +300,11 @@ class BasicIssuedSignedWalletAggregate {
             return std::nullopt;
       }
     }
-    const auto proof = prove_quadratic_aggregate(part->block, part->program, std::move(*w), encoding_);
-    if (!proof || proof->size() > UINT32_MAX) return std::nullopt;
-    size.outer_bytes = proof->size();
+    ByteVector proof;
+    if (!run_outer(*part, proof, &*w) || proof.size() > UINT32_MAX) return std::nullopt;
+    size.outer_bytes = proof.size();
     append_block_u32(wire, size.outer_bytes);
-    wire.insert(wire.end(),proof->begin(),proof->end());
+    wire.insert(wire.end(),proof.begin(),proof.end());
     if (sizes) *sizes = size;
     return wire;
   }
@@ -280,8 +320,8 @@ class BasicIssuedSignedWalletAggregate {
     auto part = read_part(pin, statements, wire, in, prepare, nullptr, rows ? &*rows : nullptr, evidence_index);
     if (!part || !in.have(4)) return std::nullopt;
     const size_t n = u32_of_le(in.next(4));
-    if (n != in.remaining() || !verify_quadratic_aggregate(part->block, part->program,
-                                                std::span(in.next(n), n), nullptr, encoding_)) return std::nullopt;
+    if (n != in.remaining() || !run_outer(*part, std::span(in.next(n), n), nullptr))
+      return std::nullopt;
     if (evidence) *evidence = std::move(*rows);
     return part;
   }

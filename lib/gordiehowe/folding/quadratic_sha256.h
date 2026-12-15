@@ -147,6 +147,20 @@ class QuadraticSHA256 {
   }
 
  public:
+  // Compression with a variable input chaining state. All three strings
+  // use SHA byte order, least-significant bit first within each byte.
+  Bits compression(const Bits& input, std::span<const Wire, 512> block) {
+    State iv;
+    std::array<Word, 64> w;
+    auto bit = [](size_t i) { return (i & ~size_t(31)) + (i % 32 ^ 24); };
+    for (size_t i = 0; i < 256; ++i) iv[i/32][i%32] = input[bit(i)];
+    for (size_t i = 0; i < 512; ++i) w[i/32][i%32] = block[bit(i)];
+    const auto state = compress(iv, w);
+    Bits out;
+    for (size_t i = 0; i < 256; ++i) out[bit(i)] = state[i/32][i%32];
+    return out;
+  }
+
   // Hash any byte-aligned input bit string; bit zero is the least significant
   // bit of the first byte, as in the wallet serializer.
   Bits hash_bytes(std::span<const Wire> message) {

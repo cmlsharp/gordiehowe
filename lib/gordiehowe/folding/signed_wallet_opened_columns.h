@@ -111,6 +111,7 @@ class SignedWalletOpenedColumns : public SignedWalletArithmetic<F> {
 
  public:
   static X query_point(size_t position) { return grid_data().y.at(k+position); }
+  static auto query_correction(size_t position) { return grid_data().correction(k + position); }
   const std::array<size_t,2>& slots(size_t lane, size_t ordinal) const {
     return solved_.at(lane).at(ordinal);  // fstar, R in native leaf order
   }
