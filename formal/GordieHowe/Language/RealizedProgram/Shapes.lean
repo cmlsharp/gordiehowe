@@ -265,7 +265,7 @@ theorem crossParts_sound {p : ℕ} {c : CrossPred} (h : (crossParts p c).check i
     simp only [PredBody.isCrossB, Bool.and_eq_true, beq_iff_eq,
       Bool.false_eq_true, false_implies]
   rintro ⟨⟨⟨⟨⟨rfl, hx⟩, rfl⟩, hy⟩, rfl⟩, hr⟩
-  rw [Expr.eq_of_beq hx, Expr.eq_of_beq hy, MacRealization.eq_of_beq hr]
+  rw [Expr.eq_of_beq hx, Expr.eq_of_beq hy, CrossRealization.eq_of_beq hr]
 
 /-- **Structurally equal optional expressions are equal.** -/
 theorem _root_.GordieHowe.RealizedProgram.Expr.eq_of_beqOpt :

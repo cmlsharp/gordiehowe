@@ -163,7 +163,8 @@ bool run_column(const bench::Flags &f, size_t reps) {
     if (reps == 0)
       hook::serve(*x.c, x.t->statement(), witness, su, opts);
     else
-      ok = hook::run(*x.c, x.t->statement(), witness, su, opts, reps);
+      ok = hook::run(*x.c, x.t->statement(), witness, su, opts,
+                     f.num("warmups"), reps);
   });
   return ok;
 }

@@ -111,6 +111,7 @@ def isCellValue (v : ℕ) : Bool :=
     match (r.value v).kind with
     | .priv => true
     | .padCopy _ _ => true
+    | .keyPad => (r.value v).role.isRealization
     | _ => false
 
 /-- `isLateOf`, at the reader. -/
@@ -173,7 +174,8 @@ def placeOkB (K : PackReads) (es : List GordieHowe.PackingEdge) : Bool := Twin.o
 
 /-- `blockOkT`, at the reader. -/
 def blockOkT (c : ℕ) : InputBlock → Bool
-  | .committed u a n => decide (u < ir.values.length) && isCellValue d u &&
+  | .committed u a n => decide (u < ir.values.length) &&
+      (isCellValue d u || ir.linkKeyPadB d u) &&
       decide (n = (r.value u).size) && decide ((ir.circuit c).publicInputs ≤ a) &&
       decide (a + n ≤ ir.privEnd c)
   | .pad u a n => decide (u < ir.values.length) && !isCellValue d u &&
@@ -182,11 +184,19 @@ def blockOkT (c : ℕ) : InputBlock → Bool
   | .pub u a n => decide (valueField ir u = ir.circField c) &&
       (decide (PReader.IsLate ir u) || ir.pubB ir.fuel u) && decide (1 ≤ a) &&
       decide (a + n ≤ (ir.circuit c).publicInputs)
-  | .realizationPub _ a n => decide (1 ≤ a) && decide (a + n ≤ (ir.circuit c).publicInputs)
+  | .realizationPub w a n => ir.realPubPlaceB w a n &&
+      decide (a + n ≤ (ir.circuit c).publicInputs)
   | .filler a n => decide ((ir.circuit c).publicInputs ≤ a) && decide (a + n ≤ ir.privEnd c)
   | .view u a n => bitViewOk d u && decide (n ≤ (r.value u).size) &&
       decide ((ir.circuit c).publicInputs ≤ a) && decide (a + n ≤ ir.privEnd c)
   | .batchPads _ a n => decide (ir.privEnd c ≤ a) && decide (a + n ≤ (ir.circuit c).inputCount)
+  | .linked v a n => decide (v < ir.values.length) && ir.linkedOperandB d v &&
+      decide (n = (ir.value v).size) && decide (1 ≤ a) &&
+      decide (a + n ≤ (ir.circuit c).publicInputs) && ir.soleBlockB v
+  | .linkPads p a n => ir.linkPadsOkB d c p && decide (ir.privEnd c ≤ a) &&
+      decide (a + n ≤ (ir.circuit c).inputCount)
+  | .linkShared p a n => ir.linkSharedOkB d c p n && decide ((ir.circuit c).publicInputs = a) &&
+      decide (a + n ≤ ir.privEnd c)
 
 /-- `blockOkB`, at the reader. -/
 def blockOkB (c : ℕ) : InputBlock → Bool
@@ -225,7 +235,8 @@ def inputsTB (c : ℕ) : Bool :=
     decide ((ir.circuit c).publicInputs ≤ ir.privEnd c) &&
     (ir.circuit c).inputs.all (blockOkB ir d c) && (ir.circuit c).entries.all ir.entryPredOkB &&
     (circValuesC ir c).all (· < ir.values.length) &&
-    (circReadsC ir c).all (fun v => (!isCellValue d v || natMem S.committed v) &&
+    (circReadsC ir c).all (fun v =>
+      (!isCellValue d v || natMem S.committed v || ir.linkedOperandB d v) &&
       (!isLateOf ir d v || natMem S.pad v)) &&
     (ir.circuit c).inputs.all (viewWordsSetB S)
 

@@ -227,8 +227,8 @@ domains have characteristic above `1`. -/
 theorem evalWith_eq_one_iff_of_cross {rd : ir.Valuation I} (hwf : ir.WellFormed)
     (hL : I.Lawful ir primeNodes) {pid dx cdy : ℕ} {x cy : Expr} {k : CrossKind}
     {real : MacRealization} (hpid : pid < ir.predicates.length)
-    (hb : (ir.predicate pid).body = .cross ⟨dx, x, cdy, cy, k, real⟩) (hk : k.width = 1)
-    (hcr : ir.HoldsWith rd (.cross ⟨dx, x, cdy, cy, k, real⟩))
+    (hb : (ir.predicate pid).body = .cross ⟨dx, x, cdy, cy, k, .mac real⟩) (hk : k.width = 1)
+    (hcr : ir.HoldsWith rd (.cross ⟨dx, x, cdy, cy, k, .mac real⟩))
     (hxb : ∀ i < ir.exprLen x, ir.evalWith rd dx x i = 0 ∨ ir.evalWith rd dx x i = 1)
     (hcx : 1 < ir.charOf (ir.domainField dx)) (hcy : 1 < ir.charOf (ir.domainField cdy))
     (hcyb : ∀ i < ir.exprLen x, ir.evalWith rd cdy cy i = 0 ∨ ir.evalWith rd cdy cy i = 1)
@@ -269,10 +269,10 @@ with the blind `blindX` or the check over `y`'s field with the blind `blind`. -/
 def MacFieldCheckTwo (pid dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) (k : CrossKind) (real : MacRealization)
     (sd : ℕ) (sz : Expr) (sb : ℕ) : Prop :=
   (∃ p : TwoTail, p.blindX = sb ∧
-      ir.MacTwoCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ MacChars ir dx dy ∧
+      ir.MacTwoCore pid ⟨dx, x, dy, y, k, .mac real⟩ p ∧ MacChars ir dx dy ∧
         ir.MacTwoFieldOk primeNodes pid dx x sb real ∧ sd = dx ∧ sz = x) ∨
     ∃ p : TwoTail, p.blind = sb ∧
-      ir.MacTwoCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ MacChars ir dx dy ∧
+      ir.MacTwoCore pid ⟨dx, x, dy, y, k, .mac real⟩ p ∧ MacChars ir dx dy ∧
         ir.MacTwoFieldOk primeNodes pid dy y sb real ∧ sd = dy ∧ sz = y
 
 end

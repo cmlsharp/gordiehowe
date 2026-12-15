@@ -61,4 +61,14 @@ structure Valid (ir : RealizedProgram) : Prop where
   /-- The pad order. -/
   pads : ir.PadOrderValid
 
+/-- **A registered field of odd characteristic has characteristic above `2`**: its Lean field has
+that characteristic (`Interp.Registered.ringChar`), which is not `1`. -/
+theorem two_lt_characteristic_of_odd {ir : RealizedProgram} {I : Interp} (hI : I.Registered ir)
+    {f : ℕ} (h : (ir.field f).characteristic % 2 = 1) : 2 < (ir.field f).characteristic := by
+  have hf := lt_fields_of_characteristic_pos (ir := ir) (f := f) (by omega)
+  have hc : _root_.ringChar (I f).K = (ir.field f).characteristic :=
+    (hI.ringChar f hf).trans (hI.characteristic f hf)
+  have h1 : (ir.field f).characteristic ≠ 1 := hc ▸ CharP.ringChar_ne_one
+  omega
+
 end GordieHowe.RealizedProgram

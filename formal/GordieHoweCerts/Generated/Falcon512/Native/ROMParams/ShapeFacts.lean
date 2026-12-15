@@ -599,7 +599,7 @@ theorem predicate_signature_2eequation_2esource_body :
 
 /-- **Predicate `309`'s body** (`mac.equal`). -/
 theorem predicate_mac_2eequal_body :
-    (Program.program.predicate 309).body = .cross { dx := 0, x := .leaf 589, dy := 1, y := .leaf 594, kind := { width := 1 }, real := { macField := 0, key := 1, keys := .powers, tag := 609, hPredicate := some 274, chunks := 64, width := 128, tail := .hosted { blind := 606, accumulators := [616] } } } :=
+    (Program.program.predicate 309).body = .cross { dx := 0, x := .leaf 589, dy := 1, y := .leaf 594, kind := { width := 1 }, real := .mac { macField := 0, key := 1, keys := .powers, tag := 609, hPredicate := some 274, chunks := 64, width := 128, tail := .hosted { blind := 606, accumulators := [616] } } } :=
   ShapesCheck.shapesHold.crossParts (k := 110) rfl
 
 /-- **Predicate `274`'s body** (`mac.H`). -/

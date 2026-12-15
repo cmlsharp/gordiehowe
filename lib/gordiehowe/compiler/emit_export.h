@@ -66,6 +66,7 @@
 #include "gordiehowe/compiler/program_printer.h"
 #include "gordiehowe/compiler/realized_program.h"
 #include "gordiehowe/expr.h"
+#include "gordiehowe/link.h"
 
 namespace proofs::gordiehowe::compiler {
 namespace emit_export_internal {
@@ -200,7 +201,7 @@ struct EmitTable {
   // the pointers into the table and the input blocks; its wires are LOG's
   // DAG nodes, each read as the wire 0 + 1 n.
   struct Fam {
-    enum Kind : uint8_t { kNone, kAlignment, kLogup, kMacH };
+    enum Kind : uint8_t { kNone, kAlignment, kLogup, kMacH, kLinkTree };
     Kind kind = kNone;
     // alignment: the filler block; logup: the weights block.
     size_t block = 0;
@@ -209,6 +210,9 @@ struct EmitTable {
     std::vector<size_t> needles, hists;
     // macH: the nodes of the operand's, the powers' and the tag's views.
     size_t bits = 0, powers = 0, tag = 0;
+    // linkTree: the link circuit's input blocks of the publics, the shared
+    // bits, the mask's bits and the one-time pad.
+    size_t pub = 0, shared = 0, mask_bits = 0, otp = 0;
   };
   struct Block {
     size_t lo = 0, hi = 0;
@@ -221,6 +225,8 @@ struct EmitTable {
     std::vector<size_t> reads;
     FamilyLog log;
     Fam fam;
+    // A link tree entry: what link::link_tree built for its tree.
+    link::TreeLog tree;
   };
   std::vector<Block> blocks;
 };
@@ -536,18 +542,20 @@ class Mirror {
 
 // ------------------------------------------------------------ the table --
 
-// The index in P of the circuit of domain DI (the one circuit the domain
-// emits, CompiledDomain::gkr_emit_walk).
+// The index in P of the circuit of domain DI the domain emits
+// (CompiledDomain::gkr_emit_walk): its first; a link circuit of the domain
+// (a cross equal's LinkRealization::circuit) follows it.
 inline size_t emitted_circuit(const ir::Program &p, size_t di) {
-  size_t k = SIZE_MAX;
-  for (size_t c = 0; c < p.circuits.size(); ++c) {
-    if (p.circuits[c].domain != Id(di)) continue;
-    if (k != SIZE_MAX)
-      export_fail("domain " + std::to_string(di) + " has more than one circuit");
-    k = c;
-  }
-  if (k == SIZE_MAX) export_fail("domain " + std::to_string(di) + " has no circuit");
-  return k;
+  for (size_t c = 0; c < p.circuits.size(); ++c)
+    if (p.circuits[c].domain == Id(di)) {
+      for (const ir::Predicate &q : p.predicates)
+        if (q.link && q.link->circuit == Id(c))
+          export_fail("domain " + std::to_string(di) +
+                      ": its first circuit is a link circuit");
+      return c;
+    }
+  export_fail("domain " + std::to_string(di) + " has no circuit");
+  return SIZE_MAX;
 }
 
 // The node table of domain D's emission WALK, from the program builder PB
@@ -977,13 +985,13 @@ class TableBuilder : Lowering {
   }
 
   // The block of the emitted circuit holding value U at inputs [AT, AT + L)
-  // (a committed, view or public block), SIZE_MAX when none.
+  // (a committed, view, public or linked block), SIZE_MAX when none.
   size_t block_of(size_t u, size_t at, size_t L) const {
     const auto &in = p_.circuits.at(circ_).inputs;
     for (size_t b = 0; b < in.size(); ++b) {
       const auto k = in[b].kind;
       if ((k == ir::InputBlock::kCommitted || k == ir::InputBlock::kView ||
-           k == ir::InputBlock::kPub) &&
+           k == ir::InputBlock::kPub || k == ir::InputBlock::kLinked) &&
           in[b].value == Id(u) && in[b].at == at && in[b].n == L)
         return b;
     }
@@ -1299,7 +1307,8 @@ void mark_cuts(EmitTable<F> &t, const ir::Program &p) {
 // block; a range LogUp group (.logup t g) its reads' views (the members'
 // needles in member order, the present histograms static then late, alpha)
 // and the weights' input block; a MAC H half (.macH p) the views of its
-// operand, powers and tag. The closure's log gives the wires. A record the
+// operand, powers and tag; a link tree (.linkTree p t) the link circuit's
+// input blocks. The closure's log gives the wires. A record the
 // entry's reads do not fit fails the export.
 template <class F>
 void family_records(EmitTable<F> &t, const ir::Program &p, const ir::Circuit &pc) {
@@ -1353,6 +1362,30 @@ void family_records(EmitTable<F> &t, const ir::Program &p, const ir::Circuit &pc
                     "'s weights");
       if (b.log.dens.empty() || b.log.sum == SIZE_MAX || b.log.z == SIZE_MAX)
         export_fail(at + "the LogUp closure recorded no fraction tree");
+    } else if (ce.real.kind == ir::RealRef::kLinkTree) {
+      // The link circuit's blocks: its publics, the cross equal's x, the
+      // mask's bits and the one-time pad.
+      const ir::Predicate &pd = p.predicates.at(ce.real.a);
+      if (!pd.link) export_fail(at + "a link tree of a cross equal with no link");
+      b.fam.kind = Fam::kLinkTree;
+      b.fam.pub = b.fam.shared = b.fam.mask_bits = b.fam.otp = SIZE_MAX;
+      for (size_t i = 0; i < pc.inputs.size(); ++i) {
+        const auto &in = pc.inputs[i];
+        if (in.kind == ir::InputBlock::kRealizationPub &&
+            in.real.kind == ir::RealRef::kLinkPublics && in.real.a == ce.real.a)
+          b.fam.pub = i;
+        else if (in.kind == ir::InputBlock::kLinkShared && in.value == ce.real.a)
+          b.fam.shared = i;
+        else if (in.kind == ir::InputBlock::kCommitted && in.value == pd.link->mask_bits)
+          b.fam.mask_bits = i;
+        else if (in.kind == ir::InputBlock::kCommitted && in.value == pd.link->otp)
+          b.fam.otp = i;
+      }
+      if (b.fam.pub == SIZE_MAX || b.fam.shared == SIZE_MAX || b.fam.mask_bits == SIZE_MAX ||
+          b.fam.otp == SIZE_MAX)
+        export_fail(at + "the link circuit lacks one of its four input blocks");
+      if (b.tree.leaves.empty() || b.tree.z == SIZE_MAX)
+        export_fail(at + "the link tree recorded no product");
     } else if (ce.real.kind == ir::RealRef::kMacH) {
       if (b.reads.size() != 3)
         export_fail(at + "a MAC H circuit has " + std::to_string(b.reads.size()) +
@@ -1482,7 +1515,8 @@ class RelMirror {
     }
     cur_entry_ = k;
     // A realization's assertion is its family's item.
-    if (blk.fam.kind == EmitTable<F>::Fam::kLogup || blk.fam.kind == EmitTable<F>::Fam::kMacH)
+    if (blk.fam.kind == EmitTable<F>::Fam::kLogup || blk.fam.kind == EmitTable<F>::Fam::kMacH ||
+        blk.fam.kind == EmitTable<F>::Fam::kLinkTree)
       return family_errors(k, blk, zu, &st);
     for (size_t i = 0; i < zu.size(); ++i) {
       const TE e = blk.has_root ? wire(t_.W[blk.root].at(i))
@@ -1536,6 +1570,8 @@ class RelMirror {
       why = logup_error(ce.real.a, ce.real.b, ce.real.redraw, blk, zu, st);
     } else if (ce.real.kind == ir::RealRef::kMacH && g.kind == Fam::kMacH) {
       why = mach_error(ce.real.a, blk, zu, st);
+    } else if (ce.real.kind == ir::RealRef::kLinkTree && g.kind == Fam::kLinkTree) {
+      why = link_error(ce.real.a, ce.real.b, blk, zu, st);
     } else {
       why = "a realization of no checked family, or a record of another";
     }
@@ -1945,7 +1981,7 @@ class RelMirror {
     if (pp >= p_.predicates.size()) return "field";
     const ir::Predicate &pd = p_.predicates[pp];
     const ir::MacRealization &mr = pd.mac;
-    if (pd.body != ir::Predicate::kCross || mr.h_predicate != kNone ||
+    if (!ir::is_mac(pd) || mr.h_predicate != kNone ||
         pd.domain != pc_->domain || mr.mac_field != circ_field() ||
         mr.mac_field >= p_.fields.size())
       return "field";
@@ -1987,6 +2023,135 @@ class RelMirror {
       ps.push_back(mul_te(wire(node_wire(lg.chunks[c])), wire(Wk(g.powers, c))));
     const TE item = add_te(wire(Wk(g.tag, 0)), scale_te(m1, sum_te(std::move(ps))));
     return family_cuts(cs, zu, item, st);
+  }
+  // Entry tree TT of the link of cross equal PP (its link circuit's
+  // entry): the guards (the predicate and its link circuit, the four input
+  // blocks the record names, the tree's leaf count and spans, one
+  // assertion), then per leaf its cut (data leaf i: 1 + public i times bit
+  // i of the shared bits, then of the tree's mask bits; quotient leaf j:
+  // its public plus Q^(2^j) - 1 times bit q t + j of the one-time pad, Q =
+  // g^(M - p mod M) recomputed from the generator and A's characteristic),
+  // per inner node out = l r, and the item root - target.
+  std::string link_error(size_t pp, size_t tt, const typename EmitTable<F>::Block &blk,
+                         const std::vector<std::pair<size_t, size_t>> &zu, EntryStats *st) {
+    const auto &g = blk.fam;
+    const link::TreeLog &lg = blk.tree;
+    // 1. the predicate, its link, its circuit.
+    if (pp >= p_.predicates.size()) return "kind";
+    const ir::Predicate &pd = p_.predicates[pp];
+    if (pd.body != ir::Predicate::kCross || !pd.link) return "kind";
+    const ir::LinkRealization &lr = *pd.link;
+    if (lr.circuit >= p_.circuits.size() || &p_.circuits[lr.circuit] != pc_ ||
+        pd.domain != pc_->domain || tt >= lr.trees || !F::kCharacteristicTwo ||
+        (lr.group_bits != 128 && lr.group_bits != 256) || pd.dy >= p_.domains.size())
+      return "kind";
+    const size_t nd = lr.shared + lr.bits, nl = nd + lr.qbits, tp = nl + 1;
+    // 2. the blocks.
+    auto block = [&](size_t b) -> const ir::InputBlock * {
+      return b < in_.size() ? &in_[b] : nullptr;
+    };
+    const ir::InputBlock *pub = block(g.pub), *sh = block(g.shared),
+                         *mb = block(g.mask_bits), *ob = block(g.otp);
+    if (pub == nullptr || pub->kind != ir::InputBlock::kRealizationPub ||
+        pub->real.kind != ir::RealRef::kLinkPublics || pub->real.a != pp ||
+        pub->n != lr.trees * tp || pub->at < 1 || pub->at + pub->n > pc_->public_inputs)
+      return "publics";
+    if (sh == nullptr || sh->kind != ir::InputBlock::kLinkShared || sh->value != pp ||
+        sh->n != lr.shared)
+      return "shared";
+    if (mb == nullptr || mb->kind != ir::InputBlock::kCommitted || mb->value != lr.mask_bits ||
+        mb->n != lr.coords * lr.bits)
+      return "mask bits";
+    if (ob == nullptr || ob->kind != ir::InputBlock::kCommitted || ob->value != lr.otp ||
+        ob->n != lr.trees * lr.qbits)
+      return "one-time pad";
+    // 3. the tree, and its one assertion.
+    if (lg.leaves.size() != nl) return "tree: " + std::to_string(lg.leaves.size()) + " leaves";
+    {
+      std::vector<FamilyLog::Inner> in;
+      for (const auto &x : lg.prods) in.push_back({x.l, x.r, 0, 0});
+      if (!spans_ok(nl, in)) return "tree";
+    }
+    if (zu.size() != 1) return "asserts";
+    // Q^(2^j) - 1.
+    std::vector<Elt> qc;
+    {
+      std::string why;
+      if (!quotient_coefficients(lr, pd.dy, &qc, &why)) return "generator: " + why;
+    }
+    // The cuts.
+    auto in = [&](size_t i) { return wire(node_wire(i)); };
+    const size_t at = pub->at + tt * tp;
+    const size_t mask0 = mb->at + (lr.exact ? tt * lr.bits : 0);
+    std::vector<std::pair<Wire, TE>> cs;
+    for (size_t i = 0; i < nl; ++i) {
+      TE e;
+      if (i < nd) {
+        const size_t b = i < lr.shared ? sh->at + i : mask0 + i - lr.shared;
+        e = add_te(konst(f_.one()), mul_te(in(at + i), in(b)));
+      } else {
+        const size_t j = i - nd;
+        e = add_te(in(at + i), scale_te(qc[j], in(ob->at + lr.qbits * tt + j)));
+      }
+      cs.push_back({node_wire(lg.leaves[i]), std::move(e)});
+    }
+    auto kid = [&](size_t a) {
+      return wire(node_wire(a < nl ? lg.leaves[a] : lg.prods[a - nl].out));
+    };
+    for (const auto &x : lg.prods) cs.push_back({node_wire(x.out), mul_te(kid(x.l), kid(x.r))});
+    const TE item = add_te(kid(nl + lg.prods.size() - 1), scale_te(f_.mone(), in(at + nl)));
+    return family_cuts(cs, zu, item, st);
+  }
+  // The link's quotient coefficients Q^(2^j) - 1, j < q, into OUT: Q =
+  // g^(M - (p mod M)), g the link's generator (a code of the circuit's
+  // field), M = 2^m - 1 and p the characteristic of domain DY's field.
+  bool quotient_coefficients(const ir::LinkRealization &lr, size_t dy, std::vector<Elt> *out,
+                             std::string *why) const {
+    auto dec = [](const std::string &s, WideUint *v) {
+      if (s.empty()) return false;
+      WideUint x;
+      for (char ch : s) {
+        if (ch < '0' || ch > '9') return false;
+        x = x * WideUint(10) + WideUint(uint64_t(ch - '0'));
+      }
+      *v = x;
+      return true;
+    };
+    const size_t fa = p_.domains[dy].field;
+    WideUint gn, pa;
+    if (fa >= p_.fields.size() || !dec(p_.fields[fa].characteristic, &pa) ||
+        !dec(lr.generator, &gn)) {
+      *why = "not a natural";
+      return false;
+    }
+    if (lr.group_bits != 8 * F::kBytes) {
+      *why = "the group is not the field's";
+      return false;
+    }
+    std::vector<uint8_t> b(F::kBytes);
+    for (size_t i = 0; i < b.size(); ++i) b[i] = uint8_t(gn.limb(i / 8) >> (8 * (i % 8)));
+    if (gn.bit_width() > 8 * F::kBytes) {
+      *why = "past the field";
+      return false;
+    }
+    const auto ge = f_.of_bytes_field(b.data());
+    if (!ge) {
+      *why = "no field element";
+      return false;
+    }
+    const WideUint M = link::group_order(lr.group_bits);
+    const WideUint e = M - (pa % M);
+    Elt q = f_.one();
+    for (size_t i = e.bit_width(); i-- > 0;) {
+      q = f_.mulf(q, q);
+      if ((e.limb(i / 64) >> (i % 64)) & 1) q = f_.mulf(q, *ge);
+    }
+    out->clear();
+    for (size_t j = 0; j < lr.qbits; ++j) {
+      out->push_back(f_.subf(q, f_.one()));
+      q = f_.mulf(q, q);
+    }
+    return true;
   }
   // Lean powersB, less its index map's runs and the constant's entries:
   // value R is prod NCH (reindex _ (concat (leaf kv) (leaf one))), kv the
@@ -2871,8 +3036,10 @@ class GhcNodes {
   }
   // An entry's family record (Lean `Option FamCert`): none, or
   // alignment block | logup alpha needles hists weights tree sum |
-  // macH bits powers tag chunks, the wires 0 + 1 n of LOG's nodes.
-  void fam(ghc::Bytes &o, const typename EmitTable<F>::Fam &g, const FamilyLog &lg) const {
+  // macH bits powers tag chunks | linkTree pub shared maskBits otp tree,
+  // the wires 0 + 1 n of LOG's (TL's) nodes.
+  void fam(ghc::Bytes &o, const typename EmitTable<F>::Fam &g, const FamilyLog &lg,
+           const link::TreeLog &tl) const {
     using Fam = typename EmitTable<F>::Fam;
     auto node = [&](size_t n) { wire(o, Wire{f_.zero(), f_.one(), n}); };
     auto nats = [&](const std::vector<size_t> &v) {
@@ -2914,6 +3081,22 @@ class GhcNodes {
         o.nat(g.tag);
         o.nat(lg.chunks.size());
         for (size_t c : lg.chunks) node(c);
+        return;
+      case Fam::kLinkTree:
+        o.nat(1);
+        o.nat(3);
+        o.nat(g.pub);
+        o.nat(g.shared);
+        o.nat(g.mask_bits);
+        o.nat(g.otp);
+        o.nat(tl.leaves.size());
+        for (size_t x : tl.leaves) node(x);
+        o.nat(tl.prods.size());
+        for (const auto &x : tl.prods) {
+          o.nat(x.l);
+          o.nat(x.r);
+          node(x.out);
+        }
         return;
     }
   }
@@ -3376,7 +3559,8 @@ inline PlanNode::Read plan_read(const ENode &nd) {
 // The plan of every entry of table T: its nodes in block order (Lean's kids
 // of a node: a lin node's term views, any other node's kids), each block's
 // nodes' objects and its family's (a LogUp's cuts, its leaves, two per
-// inner node and its sum; a MAC H's chunks; none otherwise). NODE_CUTS and
+// inner node and its sum; a MAC H's chunks; a link tree's leaves and inner
+// nodes; none otherwise). NODE_CUTS and
 // FAM_CUTS are the relational mirror's census of the cuts (RelMirror::
 // node_census, family_census); without them every cut is priced as one
 // wire.
@@ -3430,6 +3614,15 @@ std::vector<EntryPlan> plan_entries(const EmitTable<F> &t,
                                  plan_family_object(kMacBuildMs * double(bits), fc, n,
                                                     kTermMs * w + kScaleMs * w),
                                  budget));
+        break;
+      }
+      case Fam::kLinkTree: {
+        // Priced at the LogUp tree's rates (a leaf and an inner node each
+        // one cut of a few terms).
+        const size_t n = b.tree.leaves.size() + b.tree.prods.size();
+        out.push_back(plan_entry(
+            c, plan_family_object(kLogupBuildMs * double(n), fc, n, 2 * kTermMs, kLogupCutMs),
+            budget));
         break;
       }
       default:
@@ -3523,7 +3716,9 @@ inline std::string plan_text(const std::vector<size_t> &parts) {
 // modules (path relative to the plan's directory, text), and counts for the
 // report.
 struct EmitExport {
-  std::string domain;
+  // The circuit's domain, and its name (its files GKR/<name>): the domain's
+  // name for its own circuit, the link circuit's (<H>Link) for a link's.
+  std::string domain, name;
   std::vector<uint8_t> ghc;
   // The certificate's data as written (ghc_gkr.h).
   ghc::GkrCore core;
@@ -3549,8 +3744,9 @@ struct EmitOptions {
   double module_ms = emit_export_internal::kModuleMs;
 };
 
-// The GKR export of every domain of CS whose circuit was emitted here, each
-// table checked against the program and the DAG first.
+// The GKR export of every circuit of CS emitted here (a domain's own
+// circuit and its link circuit), each table checked against the program
+// and the DAG first.
 template <class S>
 std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
                                     const ExportMeta &meta,
@@ -3573,34 +3769,29 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       if (dp == nullptr) export_fail("domain " + dm.name + " is untyped");
       const Domain<F> &d = *dp;
       const auto &Wk = *static_cast<const EmitWalk<F> *>(walk);
-      const auto &C = *static_cast<const GkrCertificate<F> *>(cert);
       const F &f = d.field();
-      const size_t circ = emitted_circuit(p, di);
+      // The export of circuit CIRC (named CNAME: its files GKR/<CNAME>) of
+      // the domain, its certificate C and its table T.
+      auto emit = [&](size_t circ, const std::string &cname, const GkrCertificate<F> &C,
+                      EmitTable<F> t) {
       const ir::Circuit &pc = p.circuits.at(circ);
-      EmitTable<F> t;
-      try {
-        t = TableBuilder<S, F>(pb, p, circ, d, cs.nodes(), Wk).build();
-      } catch (const std::runtime_error &e) {
-        std::fprintf(stderr,
-                     "GH_EMIT_TABLE_UNSUPPORTED config=%s-%s domain=%s why=%s\n",
-                     meta.config.c_str(), meta.profile.c_str(), d.name.c_str(),
-                     e.what());
-        return;
-      }
+      // The circuit as the modules' texts name it.
+      const std::string cof = cname == d.name ? "circuit of domain " + d.name
+                                              : "link circuit " + cname + " of domain " + d.name;
       if (t.blocks.size() != pc.entries.size())
-        export_fail("domain " + d.name + ": " + std::to_string(t.blocks.size()) +
+        export_fail("domain " + cname + ": " + std::to_string(t.blocks.size()) +
                     " entry blocks for " + std::to_string(pc.entries.size()) +
                     " printed entries");
       {
         size_t at = 0;
         for (const auto &b : t.blocks) {
           if (b.lo != at || b.hi < b.lo)
-            export_fail("domain " + d.name + ": the entry blocks do not partition "
+            export_fail("domain " + cname + ": the entry blocks do not partition "
                         "the table");
           at = b.hi;
         }
         if (at != t.nodes.size())
-          export_fail("domain " + d.name + ": nodes past the last entry block");
+          export_fail("domain " + cname + ": nodes past the last entry block");
       }
       // The emitter's wires per coordinate before the cuts drop the uncut
       // nodes' (the report's comparison).
@@ -3610,7 +3801,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       mark_cuts<F>(t, p);
       for (const uint8_t c : t.cut) cutn += c;
       const std::string two = PBF::code_of(f, f.addf(f.one(), f.one()));
-      if (opt.mutate) opt.mutate(&t, d.name);
+      if (opt.mutate) opt.mutate(&t, cname);
       // The assertion pairs.
       RelMirror<F> rel(f, C, p, pc.inputs, t);
       std::vector<std::vector<std::pair<size_t, size_t>>> zu(t.blocks.size());
@@ -3676,10 +3867,10 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       }
       if (!why.empty()) {
         if (opt.errors != nullptr) {
-          opt.errors->push_back(d.name + ": " + why);
+          opt.errors->push_back(cname + ": " + why);
           return;
         }
-        export_fail("the GKR export of domain " + d.name + " fails its check: " + why);
+        export_fail("the GKR export of domain " + cname + " fails its check: " + why);
       }
       // The certificate: the DAG, constants and schedule (gkr_core), the
       // node table and the entries' blocks, as the sections of `cert`.
@@ -3722,7 +3913,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
           e.nat(Z);
           e.nat(U);
         }
-        gn.fam(e, b.fam, b.log);
+        gn.fam(e, b.fam, b.log, b.tree);
         gt.entries.push_back(std::move(e));
         for (size_t n = b.lo; n < b.hi; ++n) {
           if (n != gt.nodes.size()) export_fail("the entries' blocks are not in node order");
@@ -3741,15 +3932,16 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       char hash[17];
       std::snprintf(hash, sizeof(hash), "%016llx",
                     static_cast<unsigned long long>(ghc::fnv1a(bytes)));
-      const std::string mod = lean_module_name(meta, "GKR." + d.name);
+      const std::string mod = lean_module_name(meta, "GKR." + cname);
       const std::string prog = lean_module_name(meta, "Program");
-      const std::string ns = lean_namespace(meta, "GKR." + d.name);
+      const std::string ns = lean_namespace(meta, "GKR." + cname);
       const std::string prog_ns = lean_namespace(meta, "Program");
       const std::string head = std::string(kLeanLicenseHeader) + "module\n\n";
       std::string arith = "(" + ar.ar + ")";
       if (fast) arith += ".withPrime " + fd.characteristic;
       EmitExport ex;
       ex.domain = d.name;
+      ex.name = cname;
       {
         std::string o = head;
         o += "public import GordieHowe.Language.Realizations.Circuit.RelEntry\n";
@@ -3759,9 +3951,9 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
           o += "public import " + ar.mod + "\n";
         o += "\n@[expose] public section\n\n";
         o += "/-!\n# GordieHowe GKR certificate: " + meta.config + "-" + meta.profile +
-             ", circuit of domain " + d.name + "\n\n";
+             ", " + cof + "\n\n";
         o += "Generated by `lib/gordiehowe/compiler/emit_export.h` from the compiled "
-             "system; do not edit. Untrusted hint data, loaded from `" + d.name +
+             "system; do not edit. Untrusted hint data, loaded from `" + cname +
              ".ghc`: the scheduling DAG, the node table with its wires, and per "
              "circuit entry its block, assertion pairs and family record.\n\n";
         o += "- C++ commit: `" + meta.cpp_commit + "`\n";
@@ -3772,16 +3964,16 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
         o += "open " + prog_ns + "\n\n";
         o += "/-- The code arithmetic of the circuit's field. -/\n";
         o += "def ar : CodeArith := " + arith + "\n\n";
-        o += "load_ghc \"" + d.name + ".ghc\" \"" + hash + "\"\n\n";
+        o += "load_ghc \"" + cname + ".ghc\" \"" + hash + "\"\n\n";
         o += "end " + ns + "\n";
-        ex.modules.emplace_back("GKR/" + d.name + ".lean", std::move(o));
+        ex.modules.emplace_back("GKR/" + cname + ".lean", std::move(o));
       }
       // The entries' modules, by the check plan: an entry over the module
       // budget has part modules E<k>/P<j>, each proving a range of its leaf
       // theorems, and its module E<k> composes them.
       const std::vector<EntryPlan> plans =
           plan_entries(t, rel.node_census(), rel.family_census(), opt.module_ms);
-      const std::string check_mod = "GordieHoweCheck." + lean_name(meta) + ".GKR." + d.name;
+      const std::string check_mod = "GordieHoweCheck." + lean_name(meta) + ".GKR." + cname;
       std::string circuit = head;
       std::string planlog, modlog;
       const bool log_modules = std::getenv("GH_EMIT_PLAN_MODULES") != nullptr;
@@ -3818,8 +4010,8 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
           }
           o += "\n";
           o += "@[expose] public section\n\n";
-          o += "/-! The relational check of " + what + " of the GKR circuit of domain " +
-               d.name + how + " (generated; do not edit). -/\n\n";
+          o += "/-! The relational check of " + what + " of the GKR " +
+               cof + how + " (generated; do not edit). -/\n\n";
           o += "namespace " + ns + "\n\n";
           o += cmd + "\n\n";
           o += "end " + ns + "\n";
@@ -3828,7 +4020,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
         if (pl.modules.empty()) {
           log_module("E" + ks, pl, 0, pl.leaves.size());
           ex.modules.emplace_back(
-              "GKR/" + d.name + "/E" + ks + ".lean",
+              "GKR/" + cname + "/E" + ks + ".lean",
               module("entry " + ks, "", "", "check_entry cert ar " + ks + " " + ps));
         } else {
           std::string imports;
@@ -3837,7 +4029,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
             const auto [lo, hi] = pl.modules[j];
             log_module("E" + ks + ".P" + js, pl, lo, hi);
             ex.modules.emplace_back(
-                "GKR/" + d.name + "/E" + ks + "/P" + js + ".lean",
+                "GKR/" + cname + "/E" + ks + "/P" + js + ".lean",
                 module("leaves " + std::to_string(lo) + " to " + std::to_string(hi - 1) +
                            " of entry " + ks,
                        "", "", "check_entry_leaves cert ar " + ks + " " + ps + " " +
@@ -3845,7 +4037,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
             imports += "public import " + mod + ".E" + ks + ".P" + js + "\n";
           }
           ex.modules.emplace_back(
-              "GKR/" + d.name + "/E" + ks + ".lean",
+              "GKR/" + cname + "/E" + ks + ".lean",
               module("entry " + ks, ", composed from its part modules", imports,
                      "compose_entry cert ar " + ks + " " + ps));
         }
@@ -3865,7 +4057,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       }
       // Per entry: index, plan cost, leaf theorems, modules.
       std::fprintf(stderr, "GH_EMIT_PLAN config=%s-%s domain=%s %s\n", meta.config.c_str(),
-                   meta.profile.c_str(), d.name.c_str(), planlog.c_str());
+                   meta.profile.c_str(), cname.c_str(), planlog.c_str());
       // With GH_EMIT_PLAN_MODULES set: the circuit's check module, then per
       // entry module its name, predicted cost and largest leaf
       // (formal/scripts/stage0.py reads them).
@@ -3890,7 +4082,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
         o += "meta import " + mod + "\n";
         o += "import all " + prog + "\n\n";
         o += "@[expose] public section\n\n";
-        o += "/-! The relational check of " + what + " of the GKR circuit of domain " + d.name +
+        o += "/-! The relational check of " + what + " of the GKR " + cof +
              " (generated; do not edit). -/\n\n";
         o += "namespace " + ns + "\n\n" + cmd + "\n\nend " + ns + "\n";
         return o;
@@ -3899,7 +4091,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       std::string hlog;
       if (hp.modules.empty()) {
         ex.modules.emplace_back(
-            "GKR/" + d.name + "/Header.lean",
+            "GKR/" + cname + "/Header.lean",
             hmodule("the header", "",
                     "check_header_leaves cert ar 0 " + nleaves + "\n\ncompose_header cert ar"));
         hlog = "Header:" + std::to_string(hp.cost) + ":" +
@@ -3910,7 +4102,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
           const std::string js = std::to_string(j);
           const auto [lo, hi] = hp.modules[j];
           ex.modules.emplace_back(
-              "GKR/" + d.name + "/Header/P" + js + ".lean",
+              "GKR/" + cname + "/Header/P" + js + ".lean",
               hmodule("the header's leaves " + std::to_string(lo) + " to " +
                           std::to_string(hi - 1),
                       "", "check_header_leaves cert ar " + std::to_string(lo) + " " +
@@ -3924,7 +4116,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
           hlog += (hlog.empty() ? "" : " ") + std::string("Header.P") + js + ":" +
                   std::to_string(sum) + ":" + std::to_string(top);
         }
-        ex.modules.emplace_back("GKR/" + d.name + "/Header.lean",
+        ex.modules.emplace_back("GKR/" + cname + "/Header.lean",
                                 hmodule("the header", imports, "compose_header cert ar"));
       }
       if (log_modules)
@@ -3935,10 +4127,10 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
       circuit += "meta import " + mod + "\n";
       circuit += "import all " + prog + "\n\n";
       circuit += "@[expose] public section\n\n";
-      circuit += "/-! The relational check of the GKR circuit of domain " + d.name +
+      circuit += "/-! The relational check of the GKR " + cof +
                  ", from its header's and entries' (generated; do not edit). -/\n\n";
       circuit += "namespace " + ns + "\n\ncompose_circuit cert ar\n\nend " + ns + "\n";
-      ex.modules.emplace_back("GKR/" + d.name + "/Circuit.lean", std::move(circuit));
+      ex.modules.emplace_back("GKR/" + cname + "/Circuit.lean", std::move(circuit));
       // Data is mode independent. The kernel retains its bounded proof modules;
       // Native checks the complete GKR part once inside programOkB.
       std::string check_path = check_mod;
@@ -3953,7 +4145,7 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
           text.replace(at, old_import.size(), new_import);
           at += new_import.size();
         }
-        const std::string suffix = path.substr(("GKR/" + d.name).size());
+        const std::string suffix = path.substr(("GKR/" + cname).size());
         ex.check_modules.emplace_back("Check/Kernel/" + check_path + suffix, std::move(text));
       }
       ex.modules.resize(1);
@@ -3978,16 +4170,51 @@ std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
                  std::to_string(st.touched) + ":" + std::to_string(st.max_d);
         }
         std::fprintf(stderr, "GH_EMIT_ENTRIES config=%s-%s domain=%s %s\n",
-                     meta.config.c_str(), meta.profile.c_str(), d.name.c_str(),
+                     meta.config.c_str(), meta.profile.c_str(), cname.c_str(),
                      per.c_str());
       }
       std::fprintf(stderr,
                    "GH_EMIT_TABLE config=%s-%s domain=%s nodes=%zu cut_nodes=%zu "
                    "emitted_wires=%zu wires=%zu aux=%zu entries=%zu cuts=%zu "
                    "ghc_bytes=%zu\n",
-                   meta.config.c_str(), meta.profile.c_str(), d.name.c_str(), ex.nodes,
+                   meta.config.c_str(), meta.profile.c_str(), cname.c_str(), ex.nodes,
                    cutn, emitted, ex.wires, ex.aux, ex.entries, ex.cuts, ex.ghc.size());
       out.push_back(std::move(ex));
+      };
+      const size_t circ = emitted_circuit(p, di);
+      EmitTable<F> t;
+      try {
+        t = TableBuilder<S, F>(pb, p, circ, d, cs.nodes(), Wk).build();
+      } catch (const std::runtime_error &e) {
+        std::fprintf(stderr,
+                     "GH_EMIT_TABLE_UNSUPPORTED config=%s-%s domain=%s why=%s\n",
+                     meta.config.c_str(), meta.profile.c_str(), d.name.c_str(),
+                     e.what());
+        return;
+      }
+      emit(circ, d.name, *static_cast<const GkrCertificate<F> *>(cert), std::move(t));
+      // The domain's link circuit (a link's binary side): no expression
+      // nodes, an entry per tree whose family record is the tree's product
+      // (link::TreeLog) over the circuit's inputs.
+      const void *lcert = cd.link_gkr_cert();
+      const void *llogs = cd.link_tree_logs();
+      if (lcert == nullptr || llogs == nullptr) return;
+      const auto &logs = *static_cast<const std::vector<link::TreeLog> *>(llogs);
+      size_t lc = kNone;
+      for (const auto &pd : p.predicates)
+        if (pd.body == ir::Predicate::kCross && pd.link && pd.domain == di)
+          lc = pd.link->circuit;
+      if (lc == kNone || lc >= p.circuits.size())
+        export_fail("domain " + d.name + ": a link circuit no link of the program names");
+      EmitTable<F> lt;
+      for (const link::TreeLog &g : logs) {
+        typename EmitTable<F>::Block b;
+        b.Z.push_back(g.z);
+        b.tree = g;
+        lt.blocks.push_back(std::move(b));
+      }
+      emit(lc, p.circuits[lc].name, *static_cast<const GkrCertificate<F> *>(lcert),
+           std::move(lt));
     });
   }
   return out;

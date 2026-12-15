@@ -280,6 +280,7 @@ class PackingStage {
   // into a[k * ng + g].
   void add_forms(const F &f, const Elt *c, size_t ncoord, size_t ng,
                  std::vector<Elt> &a) const {
+    parallel::reserve_large(a, d * ng);
     a.resize(d * ng, f.zero());
     if (!F::kCharacteristicTwo && legacy_root) {
       if (!mono_out_.empty()) {
@@ -375,6 +376,7 @@ class PackingStage {
     size_t logd = 0;
     while ((size_t(1) << logd) < d) ++logd;
     check((size_t(1) << logd) == d && logv >= logd, "eq forms: group size");
+    parallel::reserve_large(a, d * ng);
     a.resize(d * ng, f.zero());
     const size_t loghi = logv - logd;
     Eqs<F> e0lo(logd, d, g0, f);
@@ -818,8 +820,11 @@ class StageCoefficients {
 // i = AT[y] - OFF of a characteristic-2 stage's region, group g = i / d and
 // position j = i % d, with M the stage's d maps (d a power of two): the
 // root's product parts (tree_zk.h's add_products). Words of one group may
-// come in any order. Under a runner the words' values are computed in
-// chunks and added in word order.
+// come in any order. Under a runner the words go in chunks: when AT does
+// not decrease (the common layout), chunks of whole groups, each adding
+// into its own groups of V; otherwise the words' values in chunks into a
+// buffer, added in word order after. Field sums are exact, so V is the
+// same either way.
 template <class F>
 void add_word_maps(const F &f, const std::vector<LinearMap<F>> &m, size_t off,
                    const std::vector<size_t> &at, const typename F::Elt *alpha,
@@ -888,9 +893,34 @@ void add_word_maps(const F &f, const std::vector<LinearMap<F>> &m, size_t off,
     run(0, ny, [&](size_t, size_t g, const Elt &x) { f.add(v[g], x); });
     return;
   }
-  // Under a runner: the words' values in chunks, then added in word
-  // order (a group's words may fall in two chunks).
-  std::vector<Elt> u(ny);
+  // Under a runner, with AT not decreasing: the chunks' first words
+  // moved forward to the next group's first word, so that no group's words
+  // fall in two chunks and each chunk adds into its own groups of V. No
+  // buffer of NY values is allocated, written and freed per call (a fresh
+  // allocation of that size faults on every page, on the calling thread).
+  // The cuts depend on the public positions only.
+  if (std::is_sorted(at.begin(), at.end())) {
+    const size_t nc = parallel::chunks(ny, grain);
+    std::vector<size_t> cut(nc + 1, ny);
+    cut[0] = 0;
+    for (size_t c = 1; c < nc; ++c) {
+      size_t y = std::max(c * grain, cut[c - 1]);
+      while (y < ny && y > 0 &&
+             (at[y] - off) >> log_d == (at[y - 1] - off) >> log_d)
+        ++y;
+      cut[c] = y;
+    }
+    parallel::for_chunks(nc, 1, [&](size_t b, size_t e) {
+      for (size_t c = b; c < e; ++c)
+        run(cut[c], cut[c + 1],
+            [&](size_t, size_t g, const Elt &x) { f.add(v[g], x); });
+    });
+    return;
+  }
+  // Otherwise the words' values in chunks, then added in word order (a
+  // group's words may fall in two chunks). Each chunk writes every word of
+  // its range, so the buffer is not value-initialized first.
+  parallel::Buffer<Elt> u(ny);
   parallel::for_chunks(ny, grain, [&](size_t b, size_t e) {
     run(b, e, [&](size_t y, size_t, const Elt &x) { u[y] = x; });
   });
@@ -983,6 +1013,7 @@ struct ComposedBits {
   // into a[k * ng + g0 + i].
   void add_forms(const F &f, const PackingStage<F> &bits, const Elt *v,
                  size_t ng, size_t g0, std::vector<Elt> &a) const {
+    parallel::reserve_large(a, d * ng);
     a.resize(d * ng, f.zero());
     for (size_t k = 0; k < d; ++k)
       for (size_t i = 0; i < r; ++i) {

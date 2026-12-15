@@ -34,7 +34,8 @@ the completeness certificate's check and the honest roles' check. -/
 @[expose] def CompletionReady.ofGenerated (oneNodes : OneNodes I L) (wf : ir.WellFormed)
     (model : I.Model P ir orng) (derivable : ir.Derivable (primeNodesOf P ir) sr)
     (sourceValid : ir.SourceValid) (ok : ir.completionB (primeNodesOf P ir) L S G D = true)
-    (rolesOk : ir.honestRolesB L S = true) : ir.CompletionReady I (primeNodesOf P ir) S G D where
+    (rolesOk : ir.honestRolesB L S = true) (noLinks : ir.linkSites = []) :
+    ir.CompletionReady I (primeNodesOf P ir) S G D where
   nodes := L
   oneNodes := oneNodes
   wf := wf
@@ -46,13 +47,15 @@ the completeness certificate's check and the honest roles' check. -/
   sourceValid := sourceValid
   ok := ok
   rolesOk := rolesOk
+  noLinks := noLinks
 
 /-- **The nodes of `CompletionReady.ofGenerated` are the given nodes.** -/
 @[simp] theorem CompletionReady.ofGenerated_nodes (oneNodes : OneNodes I L) (wf : ir.WellFormed)
     (model : I.Model P ir orng) (derivable : ir.Derivable (primeNodesOf P ir) sr)
     (sourceValid : ir.SourceValid) (ok : ir.completionB (primeNodesOf P ir) L S G D = true)
-    (rolesOk : ir.honestRolesB L S = true) :
-    (CompletionReady.ofGenerated oneNodes wf model derivable sourceValid ok rolesOk).nodes = L :=
+    (rolesOk : ir.honestRolesB L S = true) (noLinks : ir.linkSites = []) :
+    (CompletionReady.ofGenerated oneNodes wf model derivable sourceValid ok rolesOk
+      noLinks).nodes = L :=
   rfl
 
 end GordieHowe.RealizedProgram

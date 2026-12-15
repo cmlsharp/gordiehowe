@@ -31,6 +31,7 @@ def isPowTwoB (n : Nat) : Bool := n != 0 && n &&& (n - 1) == 0
 /-- **The challenge kind's excluded elements are `0` or `1`.** -/
 def ChallengeKind.validB : ChallengeKind → Bool
   | .outside e => excludedValidB e
+  | .outsideEach _ e => excludedValidB e
   | _ => true
 
 /-- **The excluded elements of every challenge point of a transcript are `0` or `1`.** -/
@@ -121,10 +122,10 @@ def Batch.pointValidB (b : Batch) : Bool :=
             c.error == .field (pointElements b.rounds b.point) 0
         | none => false))
 
-/-- **A batch under the linear terminal is consistent**: degree 2, one relation, the selector-free
-claim, the operands the arity, and the pads' places
+/-- **A batch under the linear terminal is consistent**: a degree `D ≥ 2` that is the batch's
+degree, one relation, the selector-free claim, the operands the arity, and the pads' places
 `skipPads = (D − 1)(w − 1)`, `roundPads = D · rounds`, `operandPads = skipPads + roundPads`,
-`pD = operandPads + operands`, `pTop = pD + 1`, `topCells = parts`,
+`pD = operandPads + operands`, `pTop = pD + (D − 1)` (the `D − 1` masks), `topCells = parts`,
 `bitPads = 2 · bitPhaseRounds`, `pads = pTop + topCells + bitPads`, the sent elements
 `pads − topCells`, the challenge kinds' excluded elements `0` or `1`, and the zerocheck point
 recorded in the batch's form (`Batch.pointValidB`). Not checked: the transcript's other names, its
@@ -136,11 +137,11 @@ def Batch.linearValidB (b : Batch) : Bool :=
   match b.terminal with
   | .products => !b.selectorFree
   | .linear t =>
-    b.selectorFree && t.degree == 2 && b.degree == 2 && t.parts == 1 &&
+    b.selectorFree && 2 ≤ t.degree && t.degree == b.degree && t.parts == 1 &&
       t.operands == b.arity &&
       t.skipPads == (t.degree - 1) * (b.width - 1) && t.roundPads == t.degree * b.rounds &&
       t.operandPads == t.skipPads + t.roundPads && t.pD == t.operandPads + t.operands &&
-      t.pTop == t.pD + 1 && t.topCells == t.parts && t.bitPads == 2 * b.bitPhaseRounds &&
+      t.pTop == t.pD + (t.degree - 1) && t.topCells == t.parts && t.bitPads == 2 * b.bitPhaseRounds &&
       b.pads == t.pTop + t.topCells + t.bitPads &&
       sentElements b.transcript == b.pads - t.topCells && movesValidB b.transcript &&
       b.pointValidB
@@ -206,10 +207,36 @@ def Domain.productFreeB (d : Domain) : Bool :=
         | .eval e => e.nq == 0
         | .v1 => true)
 
+/-- **The point `eta` of a link's step**: named `link.eta`, one draw outside `{0}`. -/
+def linkEtaB (p : ChallengePoint) : Bool :=
+  p.name == "link.eta" && p.kind == .outside [0] && p.count == 1
+
+/-- **The message `mu` of a link's step**: named `link.mu`, one message of one element. -/
+def linkMuB (m : SentMessage) : Bool := m.name == "link.mu" && m.elements == 1 && m.count == 1
+
+/-- **The rescalings' point `alpha` of a link's step**: named `link.alpha`, one draw of two
+elements, each outside `{0}`. -/
+def linkAlphaB (p : ChallengePoint) : Bool :=
+  p.name == "link.alpha" && p.kind == .outsideEach 2 [0] && p.count == 1
+
+/-- **A link's step is of the read form** (C++ `V2DomainRecord::Link`): the point `eta`
+(`linkEtaB`), the message `mu` (`linkMuB`), and in the rescaled case the rescalings' point
+`alpha` (`linkAlphaB`), in that order, then at least one byte of masked quotients. Not checked:
+the byte budgets, whether the link is rescaled, and the quotients' bytes against the link's
+shape (`⌈T q / 8⌉`), which the plan does not state. The check is a syntactic condition of the
+reader; it states no property of the protocol. -/
+def LinkRecord.validB (r : LinkRecord) : Bool :=
+  0 < r.adviceBytes &&
+    match r.transcript with
+    | [.challenge e, .message m] => linkEtaB e && linkMuB m
+    | [.challenge e, .message m, .challenge a] => linkEtaB e && linkMuB m && linkAlphaB a
+    | _ => false
+
 /-- **A domain's records satisfy the reader's relations**: `EvalTest.validB`,
-`SingleHandGkr.validB`, `Batch.linearValidB`, `FrobeniusRecord.validB`, `Domain.chargesAgreeB`,
-`Domain.padBlocksB` and `Domain.productFreeB`, with the polynomial tableau exactly under the
-evaluation test. Not checked: the transcripts' names, order and byte budgets, the charges'
+`SingleHandGkr.validB` (of the domain's GKR and of its link circuit's), `Batch.linearValidB`,
+`FrobeniusRecord.validB`, `LinkRecord.validB`, `Domain.chargesAgreeB`, `Domain.padBlocksB` and
+`Domain.productFreeB`, with the polynomial tableau exactly under the evaluation test. Not
+checked: the transcripts' names, order and byte budgets, the charges'
 values, the round target, the published fields. The check is a syntactic condition of the
 reader; it states no property of the proof system the plan describes. -/
 def Domain.formatValidB (d : Domain) : Bool :=
@@ -222,6 +249,12 @@ def Domain.formatValidB (d : Domain) : Bool :=
     (match d.commitment with
       | .productFree { frobenius := some f } => f.validB
       | _ => true) &&
+    (match d.link with
+      | some r => r.validB
+      | none => true) &&
+    (match d.linkCircuit with
+      | .singleHand g => g.validB
+      | .none => true) &&
     d.batches.all (·.linearValidB) && d.chargesAgreeB && d.padBlocksB && d.productFreeB
 
 /-- **The names of the rounds the formalization does not model**: the merging challenge `γ` of a
@@ -249,8 +282,9 @@ def Domain.modeledB (d : Domain) : Bool :=
   d.batches.all (·.modeledB) && d.ownRounds.all fun c => !unmodeledRounds.contains c.name
 
 /-- **A plan has only record forms the reader accepts**: `Domain.modeledB` in every domain. Not
-checked: the plan's other fields. The modular MAC tail, second draws, independent MAC keys and
-the link in the exponent have no record, so a plan's text cannot state them. The check is a
+checked: the plan's other fields. The modular MAC tail, second draws and independent MAC keys
+have no record, so a plan's text cannot state them; the link in the exponent has its records
+(`Domain.link`, `Domain.linkCircuit`), checked by `Domain.formatValidB`. The check is a
 syntactic condition of the reader; it states no property of the proof system the plan
 describes. -/
 def Plan.modeledB (P : Plan) : Bool := P.domains.all (·.modeledB)

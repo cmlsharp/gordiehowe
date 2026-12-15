@@ -42,7 +42,8 @@ The definitions are in `GordieHoweNative/Language/Realizations/Circuit/RelFamily
 namespace GordieHowe.RealizedProgram
 
 open GordieHowe.GKR.Certificate GordieHowe.GKR.Fold GordieHowe.Twin
-open GordieHowe.GKR.Rel (Wire TE EntryCert Assert Frac FracTree LogupCert MacHCert FamCert relOkE)
+open GordieHowe.GKR.Rel (Wire TE EntryCert Assert Frac FracTree LogupCert MacHCert FamCert relOkE
+  LinkTreeCert)
 
 /-! ## Reading the record -/
 
@@ -81,7 +82,7 @@ def logupB (k t g : ℕ) (w : Option ℕ) (lc : LogupCert) (as : List Assert) : 
 `Σ_{i < w} g^i · X[c w + i]`, `g` the code `2`, its powers by the field's arithmetic. -/
 def macHCuts (p : ℕ) (mc : MacHCert) : List (Wire × TE) :=
   match (ir.predicate p).body with
-  | .cross ⟨_, _, _, _, _, real⟩ =>
+  | .cross ⟨_, _, _, _, _, .mac real⟩ =>
     let w := real.width
     let G := PTree.ofList (powList ar 2 w 1)
     mc.chunks.zipIdx.map fun q =>
@@ -99,6 +100,23 @@ def macHE (k p : ℕ) (mc : MacHCert) (as : List Assert) : Except CertFailure Un
 /-- **A MAC H entry checks.** -/
 def macHB (k p : ℕ) (mc : MacHCert) (as : List Assert) : Bool := okB (ir.macHE c ar cd k p mc as)
 
+/-! ## The link tree -/
+
+/-- **A link tree entry checks**, as its twin: its guards, its cuts, its item, at the link `L`
+(characteristic `q`) realizing `p`. -/
+def linkTreeE (k p t : ℕ) (L : LinkRealization) (q : ℕ) (lt : LinkTreeCert) (as : List Assert) :
+    Except CertFailure Unit :=
+  seqE (ir.linkTreeGuardE c k p t lt as)
+    (seqE (mapE (fun r => ⟨k, 0, .rel r⟩)
+      (relOkE cd.w cd.dag cd.consts ar (ir.linkTreeCuts c ar cd L q t lt) []))
+      (mapE (fun r => ⟨k, 0, .rel r⟩)
+        (relOkE cd.w cd.dag cd.consts ar [] [ir.linkTreeItem c cd L t lt as])))
+
+/-- **A link tree entry checks.** -/
+def linkTreeB (k p t : ℕ) (L : LinkRealization) (q : ℕ) (lt : LinkTreeCert) (as : List Assert) :
+    Bool :=
+  okB (ir.linkTreeE c ar cd k p t L q lt as)
+
 /-! ## Reading wires by key -/
 
 theorem logupCutsT_eq (t g : ℕ) (lc : LogupCert) :
@@ -112,7 +130,9 @@ theorem logupCutsT_eq (t g : ℕ) (lc : LogupCert) :
 theorem macHCutsT_eq (p : ℕ) (mc : MacHCert) :
     ir.macHCutsT ar cd p mc = ir.macHCuts ar cd p mc := by
   unfold macHCutsT macHCuts
-  cases (ir.predicate p).body <;> simp only [wireAtT_wiresT]
+  cases (ir.predicate p).body with
+  | cross c => rcases c with ⟨_, _, _, _, _, _ | _⟩ <;> simp only [wireAtT_wiresT]
+  | _ => simp only [wireAtT_wiresT]
 
 end
 

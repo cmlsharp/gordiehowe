@@ -297,26 +297,32 @@ inductive PubDef where
 
 /-- **A pad-copy map**: `polynomialBits`, the pad's coefficient bits in the binary field's
 polynomial basis (a MAC's blind); `modularBits`, a bit of the pad in the polynomial basis plus
-twice a coordinate of the range pad after it (a modular MAC tail's cells). -/
+twice a coordinate of the range pad after it (a modular MAC tail's cells); `canonicalBits`, the
+canonical integers of a key pad's coordinates over `F_p`, in bits (a link's mask bits, their width
+and stride the link's shape). -/
 inductive PadCopyMap where
   /-- The pad's coefficient bits in the polynomial basis. -/
   | polynomialBits
   /-- A polynomial-basis bit of the pad plus twice a coordinate of the range pad after it. -/
   | modularBits
+  /-- The bits of the canonical integers of a key pad's coordinates over `F_p`. -/
+  | canonicalBits
   deriving Repr, DecidableEq, Inhabited
 
 /-- **The kind of a value**: committed in phase `0` (`priv`), public, a constant (its coordinates in
 the C++ encoding), the challenge `c` (an identifier in `RealizedProgram.challenges`), late (sent masked in
 its phase), a bit view (`bits w sel`: the canonical bits of the committed `Sub(E)` words `sel` of
 value `w`, `deg E` bits per word, bit `j` the coefficient of the subfield's basis element `j`;
-`Domain::bits`), a pad copy (`padCopy v map`: the image of late value `v`'s pad under the named map,
-committed in phase `0`; `polynomialBits`, the pad's coefficient bits in the binary field's
+`Domain::bits`), a pad copy (`padCopy v map`: the image of late value `v`'s pad, or of key pad `v`,
+under the named map, committed in phase `0`; `polynomialBits`, the pad's coefficient bits in the binary field's
 polynomial basis, the MAC's blind), a message (`message v`: the masked message `v + pad(v)` of late
 value `v`, public in its phase), or a value bound to its digits (`bound e`: a source value the range
 lowering bound to its digits, with no cell; the source program `Π_P` commits it in phase `0`, and
 the realized program reads it as the expression `e` over the digits), or the public value of a
 range message (`rangeMessage r`: the masked coordinates of range message `r`, naturals below its
-`half + 1`, public in its phase). -/
+`half + 1`, public in its phase), or a key pad (`keyPad`: a committed value of phase `0` drawn
+uniformly by the prover, masking no message, owned by a realization: a link's mask and one-time
+pad). -/
 inductive Kind where
   /-- A committed value of phase `0`. -/
   | priv
@@ -338,6 +344,8 @@ inductive Kind where
   | bound (e : Expr)
   /-- The public value of range message `r`. -/
   | rangeMessage (r : Nat)
+  /-- A key pad. -/
+  | keyPad
   deriving Repr, Inhabited
 
 /-- Whether a kind is `late`. -/
@@ -853,8 +861,104 @@ predicate `<mac>.H` and `x`'s domain hosts the MAC (`MacRealization.hosted`), wh
 tail. -/
 def MacRealization.ownH (r : MacRealization) : Bool := r.hPredicate.isNone && r.hosted
 
+/-- **The shape of a link in the exponent** (C++ `link::Shape`): `shared` linked bits between
+`GF(2^groupBits)` and a field of `coords` coordinates over `F_p`, `bits` the width of `p` (the
+mask's bits per coordinate), serialized `stride` bits apart; `trees` product trees of `qbits`
+quotient bits each; `exact` when `2^qbits p < 2^groupBits - 1` (one tree per coordinate, no
+rescaling). -/
+structure LinkShape where
+  /-- The linked bits. -/
+  shared : Nat
+  /-- The width of `p`: the mask's bits per coordinate. -/
+  bits : Nat
+  /-- The coordinates of the odd field over `F_p`. -/
+  coords : Nat
+  /-- The product trees. -/
+  trees : Nat
+  /-- The quotient bits of each tree. -/
+  qbits : Nat
+  /-- Whether the link is exact (no rescaling). -/
+  exact : Bool
+  /-- The degree `m` of the binary field. -/
+  groupBits : Nat
+  /-- The distance in bits between the mask's coordinates. -/
+  stride : Nat
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The public values of a link** (C++ `link::Shape::publics`): per tree, a constant per data
+leaf (`shared + bits`), a constant per quotient leaf and the target. -/
+def LinkShape.publics (sh : LinkShape) : Nat := sh.trees * (sh.shared + sh.bits + sh.qbits + 1)
+
+/-- **A step of a Pratt certificate** (Pratt 1975): the prime `p`, a witness `a` of order `p - 1`
+modulo `p`, and the prime factors of `p - 1` with multiplicity; every factor but `2` is the prime
+of an earlier step. -/
+structure PrattStep where
+  /-- The prime. -/
+  p : Nat
+  /-- The witness. -/
+  a : Nat
+  /-- The prime factors of `p - 1`, with multiplicity. -/
+  factors : List Nat
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The order certificate of a link's generator**: the prime factors of `2^m - 1`, increasing,
+and a Pratt certificate of each. -/
+structure OrderCert where
+  /-- The prime factors of `2^m - 1`. -/
+  factors : List Nat
+  /-- Their Pratt certificate. -/
+  primes : List PrattStep
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The realization of a cross-field `equal` by the link in the exponent**: the mask `R` (a key
+pad of `y`'s domain), its canonical bits `R_H` and the one-time pad `O` of the quotients (in
+`x`'s domain), the link circuit (a program circuit of `x`'s domain), the shape, the generator `g`
+of `GF(2^m)^*` (a field element of `x`'s domain, as a natural) and its order certificate. -/
+structure LinkRealization where
+  /-- The mask `R`. -/
+  mask : Nat
+  /-- The mask's canonical bits `R_H`. -/
+  maskBits : Nat
+  /-- The one-time pad `O` of the quotients. -/
+  otp : Nat
+  /-- The link circuit. -/
+  circuit : Nat
+  /-- The shape. -/
+  shape : LinkShape
+  /-- The generator. -/
+  generator : Nat
+  /-- The generator's order certificate. -/
+  orderCert : OrderCert
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The realization of a cross-field `equal`**: the polynomial MAC or the link in the
+exponent. -/
+inductive CrossRealization where
+  /-- The polynomial MAC. -/
+  | mac (r : MacRealization)
+  /-- The link in the exponent. -/
+  | link (r : LinkRealization)
+  deriving Repr, Inhabited
+
+/-- **Structural equality of cross realizations**: MACs by `MacRealization.beq`, links by
+`decide`. -/
+def CrossRealization.beq : CrossRealization → CrossRealization → Bool
+  | .mac a, .mac b => a.beq b
+  | .link a, .link b => decide (a = b)
+  | .mac _, .link _ | .link _, .mac _ => false
+
+theorem CrossRealization.eq_of_beq : ∀ {a b : CrossRealization}, a.beq b = true → a = b
+  | .mac _, .mac _, h => by rw [MacRealization.eq_of_beq h]
+  | .link _, .link _, h => by rw [of_decide_eq_true h]
+  | .mac _, .link _, h | .link _, .mac _, h => absurd h Bool.false_ne_true
+
+/-- **Whether a cross realization is a MAC.** -/
+def CrossRealization.isMac : CrossRealization → Bool
+  | .mac _ => true
+  | .link _ => false
+
 /-- **A cross-field `equal`**: `x` in domain `dx` and `y` in domain `dy` are the same bits or
-integers (`kind`), realized by the MAC `real`. -/
+integers (`kind`), realized by `real`, the MAC or the link. -/
 structure CrossPred where
   /-- The `x` operand's domain. -/
   dx : Nat
@@ -866,9 +970,64 @@ structure CrossPred where
   y : Expr
   /-- What the equality states. -/
   kind : CrossKind
-  /-- The MAC's realization. -/
-  real : MacRealization
+  /-- The realization. -/
+  real : CrossRealization
   deriving Repr, Inhabited
+
+/-- **The MAC realization of a cross-field `equal`**: `real`'s MAC, `default` for a link. The
+default is never read at a MAC site: every check of a MAC realization first requires
+`c.real = .mac _` (it dispatches on `c.real`, a link failing), and the proofs read the accessor
+through `CrossPred.mac_of_real_eq_mac`. -/
+@[reducible] def CrossPred.mac (c : CrossPred) : MacRealization :=
+  match c.real with
+  | .mac r => r
+  | .link _ => default
+
+@[simp] theorem CrossPred.mac_mk_mac (dx : Nat) (x : Expr) (dy : Nat) (y : Expr) (k : CrossKind)
+    (r : MacRealization) : (CrossPred.mk dx x dy y k (.mac r)).mac = r := rfl
+
+/-- A link-realized cross predicate reads the default MAC realization. -/
+@[simp] theorem CrossPred.mac_mk_link (dx : Nat) (x : Expr) (dy : Nat) (y : Expr) (k : CrossKind)
+    (r : LinkRealization) : (CrossPred.mk dx x dy y k (.link r)).mac = default := rfl
+
+/-- **The accessor at a MAC**: where `c` is realized by the MAC `r`, `c.mac` is `r`. -/
+theorem CrossPred.mac_of_real_eq_mac {c : CrossPred} {r : MacRealization}
+    (h : c.real = .mac r) : c.mac = r := by
+  unfold CrossPred.mac
+  rw [h]
+
+/-- **A MAC-realized cross predicate**: `c.real.isMac` holds exactly at a MAC. -/
+theorem CrossPred.isMac_iff {c : CrossPred} : c.real.isMac = true ↔ ∃ r, c.real = .mac r := by
+  cases c.real <;> simp [CrossRealization.isMac]
+
+/-- **A MAC-realized cross predicate is realized by its accessor.** -/
+theorem CrossPred.real_eq_mac_of_isMac {c : CrossPred} (h : c.real.isMac = true) :
+    c.real = .mac c.mac := by
+  obtain ⟨r, hr⟩ := CrossPred.isMac_iff.1 h
+  rw [hr, CrossPred.mac_of_real_eq_mac hr]
+
+/-- The default MAC realization has a hosted tail. -/
+@[simp] theorem MacRealization.default_tail : (default : MacRealization).tail = .hosted default :=
+  rfl
+
+/-- The default MAC realization has no chunks. -/
+@[simp] theorem MacRealization.default_chunks : (default : MacRealization).chunks = 0 := rfl
+
+/-- The default MAC realization has chunk width `0`. -/
+@[simp] theorem MacRealization.default_width : (default : MacRealization).width = 0 := rfl
+
+/-- **A MAC-realized cross predicate is its fields with its MAC.** -/
+theorem CrossPred.eta_mac {c : CrossPred} (h : c.real = .mac c.mac) :
+    (⟨c.dx, c.x, c.dy, c.y, c.kind, .mac c.mac⟩ : CrossPred) = c := by
+  rw [← h]
+
+/-- **A cross predicate whose realization has a modular tail is a MAC** (a link's default
+realization has a hosted tail). -/
+theorem CrossPred.real_eq_mac_of_tail_modular {c : CrossPred} {t : ModularTail}
+    (h : c.mac.tail = .modular t) : c.real = .mac c.mac := by
+  cases hc : c.real with
+  | mac r => rw [CrossPred.mac_of_real_eq_mac hc]
+  | link l => simp [CrossPred.mac, hc] at h
 
 /-- **A core predicate** with its realization:
 
@@ -892,7 +1051,7 @@ inductive PredBody where
 /-- **A cross-field `equal` with a given realization has some realization**: the form of a body
 fact that leaves the realization unnamed. -/
 theorem PredBody.exists_real_of_eq_cross {b : PredBody} {dx : Nat} {x : Expr} {dy : Nat}
-    {y : Expr} {k : CrossKind} {r : MacRealization} (h : b = .cross ⟨dx, x, dy, y, k, r⟩) :
+    {y : Expr} {k : CrossKind} {r : CrossRealization} (h : b = .cross ⟨dx, x, dy, y, k, r⟩) :
     ∃ r', b = .cross ⟨dx, x, dy, y, k, r'⟩ :=
   ⟨r, h⟩
 
@@ -1149,6 +1308,8 @@ inductive RealCircuit where
   | named (name : String)
   /-- The `k`-th realization circuit the program does not model (an `assert_in` lookup). -/
   | unmodeled (k : Nat)
+  /-- Tree `tree` of the link realizing cross-field `equal` `pred`. -/
+  | linkTree (pred tree : Nat)
   deriving Repr, DecidableEq, Inhabited
 
 /-- **A public input only a realization circuit reads**: `weights table redraw`, the weights
@@ -1163,6 +1324,8 @@ inductive RealPub where
   | named (name : String)
   /-- The `k`-th input only an unmodeled realization circuit reads. -/
   | unmodeled (k : Nat)
+  /-- The public values of the link realizing cross-field `equal` `pred`. -/
+  | linkPublics (pred : Nat)
   deriving Repr, DecidableEq, Inhabited
 
 /-- **A block of a GKR circuit's input layout**, with its first input `at` and length `n`: a public
@@ -1186,6 +1349,14 @@ inductive InputBlock where
   | batchPads (b «at» n : Nat)
   /-- Filler. -/
   | filler («at» n : Nat)
+  /-- The coordinates of value `v`, which its domain does not commit: a link's `X_A`. -/
+  | linked (v «at» n : Nat)
+  /-- The pads of the link circuit of cross-field `equal` `pred`: inputs of its binary domain's own
+  circuit that no gate reads. -/
+  | linkPads (pred «at» n : Nat)
+  /-- The coordinates of the `x` operand of cross-field `equal` `pred`: the link's shared bits as
+  its binary domain holds them, inputs of the link circuit. -/
+  | linkShared (pred «at» n : Nat)
   deriving Repr, DecidableEq, Inhabited
 
 namespace InputBlock
@@ -1193,12 +1364,12 @@ namespace InputBlock
 /-- The first input of a block. -/
 def first : InputBlock → Nat
   | .pub _ a _ | .realizationPub _ a _ | .committed _ a _ | .pad _ a _ | .view _ a _
-  | .batchPads _ a _ | .filler a _ => a
+  | .batchPads _ a _ | .filler a _ | .linked _ a _ | .linkPads _ a _ | .linkShared _ a _ => a
 
 /-- The length of a block. -/
 def len : InputBlock → Nat
   | .pub _ _ n | .realizationPub _ _ n | .committed _ _ n | .pad _ _ n | .view _ _ n
-  | .batchPads _ _ n | .filler _ n => n
+  | .batchPads _ _ n | .filler _ n | .linked _ _ n | .linkPads _ _ n | .linkShared _ _ n => n
 
 /-- Whether a block is public. -/
 def isPublic : InputBlock → Bool
@@ -1213,6 +1384,12 @@ def isPubOf (v : Nat) : InputBlock → Bool
 /-- Whether a block is the committed coordinates of value `v`. -/
 def isCommittedOf (v : Nat) : InputBlock → Bool
   | .committed u _ _ => u == v
+  | _ => false
+
+/-- Whether a block is the linked block of value `v` (`.linked`: `v`'s coordinates, which its
+domain does not commit). -/
+def isLinkedOf (v : Nat) : InputBlock → Bool
+  | .linked u _ _ => u == v
   | _ => false
 
 /-- Whether a block is the pad of late value `v`. -/
@@ -1516,6 +1693,37 @@ def redrawOf (j : Nat) : Option Nat := (ir.redraws.find? fun r => r.chal == j).m
 /-- Predicate `p`: entry `p` of the predicates (`predicate_eq_getD`), read through their trie. -/
 def predicate (p : Nat) : Predicate := (NatTrie.ofSeq ir.predicates).getD p default
 
+/-- **The link realizing predicate `p`**: its realization when its body is a cross-field `equal`
+realized by the link, `none` otherwise. -/
+def linkOf? (p : Nat) : Option LinkRealization :=
+  match (ir.predicate p).body with
+  | .cross c =>
+    match c.real with
+    | .link L => some L
+    | .mac _ => none
+  | _ => none
+
+/-- **The place of a realization public block** at input `a`, `n` inputs: a link's public values
+(`linkPublics p`) at input `1`, its shape's `publics` long, at a predicate realized by the link;
+every other realization public input at input `1` or later. -/
+def realPubPlaceB (w : RealPub) (a n : Nat) : Bool :=
+  match w with
+  | .linkPublics p =>
+    match ir.linkOf? p with
+    | some L => a == 1 && n == L.shape.publics
+    | none => false
+  | _ => decide (1 ≤ a)
+
+/-- A realization public block placed by `realPubPlaceB` starts at input `1` or later. -/
+theorem one_le_of_realPubPlaceB {w : RealPub} {a n : Nat} (h : ir.realPubPlaceB w a n = true) :
+    1 ≤ a := by
+  unfold realPubPlaceB at h
+  split at h
+  · split at h
+    · simp only [Bool.and_eq_true, beq_iff_eq] at h; omega
+    · cases h
+  · exact of_decide_eq_true h
+
 /-- Challenge `c`. -/
 def challenge (c : Nat) : Challenge := ir.challenges.getD c default
 
@@ -1560,9 +1768,9 @@ structure ModularSite where
 def modularSiteOf? (p : Nat) : Option ModularSite :=
   match (ir.predicate p).body with
   | .cross c =>
-    match c.real.tail with
+    match c.mac.tail with
     | .modular t =>
-      some { pid := p, dx := c.dx, x := c.x, dy := c.dy, y := c.y, real := c.real, tail := t }
+      some { pid := p, dx := c.dx, x := c.x, dy := c.dy, y := c.y, real := c.mac, tail := t }
     | .hosted _ => none
     | .twoTail _ => none
   | .equal .. | .mem .. | .mod .. => none
@@ -1674,6 +1882,16 @@ end
 def Kind.isPriv : Kind → Bool
   | .priv => true
   | _ => false
+
+/-- Whether a kind is a key pad. -/
+def Kind.isKeyPad : Kind → Bool
+  | .keyPad => true
+  | _ => false
+
+/-- Whether a value role is a realization's (`ValueRole.realization`). -/
+def ValueRole.isRealization : ValueRole → Bool
+  | .realization _ => true
+  | .source => false
 
 /-- The packing-tree node of a value type (`bit`, or the subfield's name); none for `Field`. -/
 def VType.nodeName : VType → Option String

@@ -76,8 +76,9 @@ orders), the realization condition
 (`RealizedProgram.Derivable`: the realization step has valid derivations at the value ranges: the
 declared statement bounds `declaredRanges`, which the verifier checks, and the opaque ranges), the
 source
-part is well formed, the cells checks (the committing domains enforce the realized program), and
-every domain's constraints read only its domain (`RealizedProgram.Local`). -/
+part is well formed, the cells checks (the committing domains enforce the realized program),
+every domain's constraints read only its domain (`RealizedProgram.Local`), and the program has no
+link in the exponent. -/
 structure Checks (P : ProofParams) (ir : RealizedProgram) (orng : List (ℕ × ℕ)) : Prop where
   /-- The program is valid: well formed, with the challenge and pad orders. -/
   valid : ir.Valid
@@ -89,6 +90,9 @@ structure Checks (P : ProofParams) (ir : RealizedProgram) (orng : List (ℕ × �
   cells : ir.CellsValid
   /-- Every domain's constraints read only its domain. -/
   locality : ir.Local (treeNodesOf P ir)
+  /-- The program has no link in the exponent (`RealizedProgram.linkSites`): a linked program's
+  `X_A` is bound to its `X_H` by the link's own proof, which this proof system does not carry. -/
+  noLinks : ir.linkSites = []
 
 /-! ## The protocol of the domain proofs
 
@@ -217,6 +221,9 @@ theorem cells (B : ir.ProofSystem P I) : ir.CellsValid := B.checks.cells
 /-- Every domain's constraints read only its domain. -/
 theorem locality (B : ir.ProofSystem P I) : ir.Local (treeNodesOf P ir) := B.checks.locality
 
+/-- The program has no link in the exponent. -/
+theorem noLinks (B : ir.ProofSystem P I) : ir.linkSites = [] := B.checks.noLinks
+
 /-- The interpretation follows the registry. -/
 theorem registered (B : ir.ProofSystem P I) : I.Registered ir := B.model.registered
 
@@ -338,12 +345,12 @@ event. -/
 def cellsLowering :
     Lowering (ir.layout I) (ir.Realized I) (GordieHowe.Domain.lowered B.domains) where
   proj := (ir.cellsLowering I B.cells B.locality B.bitsAdditive B.zeroDecodes B.bitNodes
-      B.valid.wellFormed B.registered B.lawful).proj
+      B.valid.wellFormed B.registered B.lawful B.noLinks).proj
   event _ _ _ _ := False
   challengeUse _ _ _ _ _ _ := Iff.rfl
   sound x a r h :=
     (ir.cellsLowering I B.cells B.locality B.bitsAdditive B.zeroDecodes B.bitNodes
-      B.valid.wellFormed B.registered B.lawful).sound x a r h
+      B.valid.wellFormed B.registered B.lawful B.noLinks).sound x a r h
 
 /-- **The realization step from the source program**: the realization step
 (`RealizedProgram.realizeLowering_of_derivable`), its source constraint weakened from the realized program's predicates

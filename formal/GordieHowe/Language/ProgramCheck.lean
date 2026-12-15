@@ -18,6 +18,7 @@ public import GordieHowe.Language.RealizedProgram.Shapes
 public import GordieHowe.Language.RealizedProgram.SourceRoles
 public import GordieHowe.ProofSystem.Program.FieldReader
 public import GordieHoweNative.Language.TableauCheck
+public import GordieHowe.Language.RealizedProgram.Links
 
 public section
 
@@ -34,7 +35,8 @@ existing sliced circuit proofs through `gkrPartB_iff`. Thus `gh_native_check` ex
 part in one compiled run, while kernel composition retains the sliced proofs.
 
 `programOkB` holds these parts: well-formedness
-(`wellFormedA`, `memberValuesB`), challenge and pad order (`orderB`, `padsB`), the expression annotations (`exprAnnOkB`), the derivations
+(`wellFormedA`, `memberValuesB`, the links in the exponent `linksB`),
+challenge and pad order (`orderB`, `padsB`), the expression annotations (`exprAnnOkB`), the derivations
 (`derivsB`), the cells (`placementB`), the source part (`sourceChecksB`), locality
 (`chalValuesB`, `localWithB`), every domain's checks at its field's packing descriptor
 (`fieldOkBD`), every domain's tableau at its descriptor's numbers (`tableauFitB`), the table
@@ -71,9 +73,11 @@ variable (d : ProgramData)
 
 /-! ## The parts -/
 
-/-- **Well-formedness**, through the annotations, with the statement's member checks. -/
+/-- **Well-formedness**, through the annotations, with the statement's member checks and the
+links in the exponent at the field table's keys (`RealizedProgram.linksB`). -/
 @[expose] def wellFormedB : Bool :=
-  d.program.wellFormedA d.hints.exprAnn && d.program.memberValuesB d.records
+  d.program.wellFormedA d.hints.exprAnn && d.program.memberValuesB d.records &&
+    d.program.linksB d.fieldTable.interp.key
 
 /-- **The challenge order.** -/
 @[expose] def orderB : Bool := d.program.orderB
@@ -260,6 +264,6 @@ theorem ProgramData.memberValuesB_of_programOk {d : ProgramData} {w : Bool}
     d.program.memberValuesB d.records = true := by
   have hv : d.validB = true := and_left (and_left (coreOkB_of h))
   have hw : d.wellFormedB = true := and_left (and_left hv)
-  exact and_right hw
+  exact and_right (and_left hw)
 
 end GordieHowe

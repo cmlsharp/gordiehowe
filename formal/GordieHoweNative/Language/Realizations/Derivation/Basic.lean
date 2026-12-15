@@ -191,6 +191,8 @@ inductive Step where
   zero; `circStepFact`). Only a circuit derivation (`circDerivsB`) cites it; the program's
   derivations conclude nothing from it. -/
   | inputPremise (k : ℕ)
+  /-- The derivation's cross-field `equal` by the link in the exponent (`link_holds`). -/
+  | link
   deriving Repr, Inhabited
 
 /-- **A shared fact**: a fact derived once, with its rank and its derivation; derivations cite it

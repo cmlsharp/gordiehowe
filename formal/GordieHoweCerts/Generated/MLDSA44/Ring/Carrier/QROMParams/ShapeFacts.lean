@@ -2507,7 +2507,7 @@ theorem predicate_signature_2erelation_2eq_body :
 
 /-- **Predicate `250`'s body** (`mac.equal`). -/
 theorem predicate_mac_2eequal_body :
-    (Program.program.predicate 250).body = .cross { dx := 1, x := .ref 558, dy := 0, y := .ref 95, kind := { width := 1 }, real := { macField := 1, key := 4, keys := .powers, tag := 526, hPredicate := none, chunks := 28, width := 256, tail := .hosted { blind := 523, accumulators := [529] } } } :=
+    (Program.program.predicate 250).body = .cross { dx := 1, x := .ref 558, dy := 0, y := .ref 95, kind := { width := 1 }, real := .mac { macField := 1, key := 4, keys := .powers, tag := 526, hPredicate := none, chunks := 28, width := 256, tail := .hosted { blind := 523, accumulators := [529] } } } :=
   ShapesCheck.shapesHold.crossParts (k := 495) rfl
 
 /-- **Predicate `8`'s body** (`mac.A`). -/

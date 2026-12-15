@@ -1421,12 +1421,30 @@ struct PlanRecords {
   };
   // A link in the exponent (mac.h's link; link.h): its label, the odd
   // domain A and the binary domain H by index, the shared bits, its trees
-  // and whether it is exact (no rescaling).
+  // and whether it is exact (no rescaling). The nodes: the sides X_H (Bit
+  // values of H) and X_A (A's linked inputs), pair by pair in leaf order;
+  // the mask R (a key pad of A), its bits R_H (a pad copy in H) and the
+  // one-time pad O (a key pad of H). The shape's other numbers (link::Shape:
+  // the width of p, the coordinates, the quotient bits, m and the stride);
+  // the generator g of GF(2^m)^* as H's element's natural, in decimal, the
+  // prime factors of 2^m - 1 it was checked against, increasing, and their
+  // Pratt certificate (link::PrattStep: per step the prime, its witness and
+  // the factors of the prime less one, in decimal).
   struct Link {
     std::string name;
     size_t a_domain = 0, h_domain = 0;
     size_t shared = 0, trees = 0;
     bool exact = false;
+    std::vector<size_t> xh, xa;
+    size_t mask = SIZE_MAX, mask_bits = SIZE_MAX, otp = SIZE_MAX;
+    size_t bits = 0, coords = 0, qbits = 0, group_bits = 0, stride = 0;
+    std::string generator;
+    std::vector<std::string> order_factors;
+    struct Pratt {
+      std::string p, a;
+      std::vector<std::string> factors;
+    };
+    std::vector<Pratt> order_primes;
   };
   std::vector<Link> links;
   std::vector<Mac> macs;
@@ -1630,7 +1648,10 @@ struct PlanRecords {
       kLinop,
       kConclude,
       kInline,
-      kViewIvl
+      kViewIvl,
+      // holds (the cross equal) by the link in the exponent that realizes
+      // it (Lean `Step.link`), with no premise.
+      kLink
     };
     Rule rule = kConclude;
     // Earlier steps of the derivation, by index; kLinear's coefficients.

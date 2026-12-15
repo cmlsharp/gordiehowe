@@ -474,17 +474,29 @@ instance (key : ℕ) (t : TailRealization) : Decidable (ir.TailOrdered key t) :=
 
 /-- **The challenge order, part (c), for a predicate body** with reads `rds`: an `in`'s realization
 (`InRealOrdered`); for a cross-field `equal`, the key's phase is at most the tag's and every
-accumulator of its hosted or two-tail tail. -/
+accumulator of its hosted or two-tail tail; nothing for a link. -/
 def BodyOrdered (rds : List Read) : PredBody → Prop
   | .equal _ _ _ _ => True
   | .mem _ _ _ real => ir.InRealOrdered rds real
   | .mod _ _ _ _ _ => True
-  | .cross ⟨_, _, _, _, _, real⟩ =>
+  | .cross ⟨_, _, _, _, _, .mac real⟩ =>
       (ir.challenge real.key).phase ≤ (ir.value real.tag).phase ∧
         ir.TailOrdered real.key real.tail
+  | .cross ⟨_, _, _, _, _, .link _⟩ => True
 
 instance (rds : List Read) (b : PredBody) : Decidable (ir.BodyOrdered rds b) := by
-  cases b <;> unfold BodyOrdered <;> infer_instance
+  rcases b with _ | _ | _ | ⟨_, _, _, _, _, _ | _⟩ <;> unfold BodyOrdered <;> infer_instance
+
+variable {ir} in
+/-- **The challenge order at a MAC-realized cross-field `equal`**: the key's phase is at most the
+tag's, and the tail is ordered. -/
+theorem bodyOrdered_cross {rds : List Read} {c : CrossPred} (hr : c.real = .mac c.mac)
+    (h : ir.BodyOrdered rds (.cross c)) :
+    (ir.challenge c.mac.key).phase ≤ (ir.value c.mac.tag).phase ∧
+      ir.TailOrdered c.mac.key c.mac.tail := by
+  rcases c with ⟨dx, x, dy, y, k, r | r⟩
+  · exact h
+  · cases hr
 
 /-- **The challenge order, part (c)**, the phase conditions of a predicate's realization
 (`BodyOrdered`). -/
@@ -692,7 +704,8 @@ def BatchAdmits (pid d b : ℕ) (e e' : Expr) : Prop :=
 bit view as a view block, a late value as its message (public) and its pad, a public value, a
 challenge value, a message or a range message's public value as a public input; a constant needs
 no input (the export writes the circuit's constant expressions as constant values), nor does a
-value bound to its digits (the circuit reads its digits). -/
+value bound to its digits (the circuit reads its digits); a key pad, like a committed value, as
+committed coordinates. -/
 def IsCircuitInputOf (ins : List InputBlock) (v : ℕ) : Kind → Prop
   | .priv => ins.any (·.isCommittedOf v) = true
   | .pub _ => ins.any (·.isPubOf v) = true
@@ -704,6 +717,7 @@ def IsCircuitInputOf (ins : List InputBlock) (v : ℕ) : Kind → Prop
   | .message _ => ins.any (·.isPubOf v) = true
   | .bound _ => True
   | .rangeMessage _ => ins.any (·.isPubOf v) = true
+  | .keyPad => ins.any (·.isCommittedOf v) = true
 
 instance (ins : List InputBlock) (v : ℕ) (k : Kind) : Decidable (IsCircuitInputOf ins v k) := by
   cases k <;> unfold IsCircuitInputOf <;> infer_instance

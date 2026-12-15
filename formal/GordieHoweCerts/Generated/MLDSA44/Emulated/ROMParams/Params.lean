@@ -5,7 +5,7 @@ module
 
 public import GordieHoweNative.Language.ProofParams
 
-gh_format 4
+gh_format 7
 
 @[expose] public section
 

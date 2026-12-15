@@ -1321,17 +1321,19 @@ inline std::string eval_definition_error(size_t N, size_t k, size_t s, size_t t,
   return "";
 }
 
-// The column round's subfield term (choose_polynomial's SUBFIELD_ROWS, the
-// profile's declaration that the tableau may have subfield rows) against
-// the tableau's PREFIX_ROWS, the rows the subfield test reads. Declared
-// with no prefix row, the term is charged over no row: the round is
-// over-charged, which is admitted. Undeclared with prefix rows, the term
-// would be missing from the round: refused, by name. "" otherwise.
+// The column round's subfield term (choose_polynomial's SUBFIELD_ROWS,
+// charged where the layout has prefix cells: compiled_domain.h's
+// prefix_term) against the tableau's PREFIX_ROWS, the rows the subfield
+// test reads. The proved bound has the term exactly when there are prefix
+// rows, so either mismatch is refused, by name: the term missing over
+// prefix rows, or charged over none. "" otherwise.
 inline std::string subfield_term_error(bool subfield_rows, size_t prefix_rows) {
-  if (subfield_rows || prefix_rows == 0) return "";
-  return "the column round counts no subfield term (the profile declares no "
-         "subfield) over a tableau with " + std::to_string(prefix_rows) +
-         " prefix rows";
+  if (subfield_rows == (prefix_rows != 0)) return "";
+  if (!subfield_rows)
+    return "the column round counts no subfield term over a tableau with " +
+           std::to_string(prefix_rows) + " prefix rows";
+  return "the column round counts the subfield term over a tableau with no "
+         "prefix row";
 }
 
 // The order of the field F: p^d from its protocol field id, or the

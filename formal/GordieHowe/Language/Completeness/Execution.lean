@@ -120,6 +120,23 @@ theorem sourceAcceptingAtC_of_sat (hwf : ir.WellFormed) (hI : I.Registered ir)
     · rename_i q hq
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hb
       obtain ⟨⟨⟨hql, hty⟩, hsq⟩, hb⟩ := hb
+      rcases Bool.or_eq_true_iff.1 hb with hb | hb
+      swap
+      · -- the source link whose `y` operand holds `v` (`X_A`): its operands read bits
+        unfold linkTypeB at hb
+        split at hb
+        · rename_i c L' hsite
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hb
+          obtain ⟨⟨_, hf⟩, hb⟩ := hb
+          split at hb
+          · rename_i ys hys
+            have hmem : v ∈ ys := by simpa using hb
+            have hy := (hcb _ (predicate_mem hql) hsq c.dx c.x c.dy c.y c.kind c.real
+              (by rw [body_of_linkSiteOf? hsite])).2
+            rw [hty]
+            simpa [FieldInterp.InType] using bit_of_mem_plainLeaves hys hmem hf hy hi
+          · cases hb
+        · cases hb
       split at hb
       · rename_i d a b c' m hbody
         simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hb

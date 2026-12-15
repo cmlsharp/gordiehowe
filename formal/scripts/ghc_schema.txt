@@ -36,6 +36,7 @@ inductive GordieHowe.GKR.Rel.FamCert (params 0)
   | alignment Nat
   | logup GordieHowe.GKR.Rel.LogupCert
   | macH GordieHowe.GKR.Rel.MacHCert
+  | linkTree GordieHowe.GKR.Rel.LinkTreeCert
 structure GordieHowe.GKR.Rel.Frac (params 0)
   l : Nat
   r : Nat
@@ -44,6 +45,19 @@ structure GordieHowe.GKR.Rel.Frac (params 0)
 structure GordieHowe.GKR.Rel.FracTree (params 0)
   dens : List GordieHowe.GKR.Rel.Wire
   inner : List GordieHowe.GKR.Rel.Frac
+structure GordieHowe.GKR.Rel.LinkProd (params 0)
+  l : Nat
+  r : Nat
+  out : GordieHowe.GKR.Rel.Wire
+structure GordieHowe.GKR.Rel.LinkProdTree (params 0)
+  leaves : List GordieHowe.GKR.Rel.Wire
+  inner : List GordieHowe.GKR.Rel.LinkProd
+structure GordieHowe.GKR.Rel.LinkTreeCert (params 0)
+  pub : Nat
+  shared : Nat
+  maskBits : Nat
+  otp : Nat
+  tree : GordieHowe.GKR.Rel.LinkProdTree
 structure GordieHowe.GKR.Rel.LogupCert (params 0)
   alpha : Nat
   needles : List Nat
@@ -90,6 +104,7 @@ inductive GordieHowe.RealizedProgram.CStep (params 0)
   | twoTail Nat Nat
   | specC Nat
   | modularRow Nat GordieHowe.RealizedProgram.ModularRole
+  | link Nat
 structure GordieHowe.RealizedProgram.CircuitData (params 0)
   c : Nat
   w : Nat
@@ -224,6 +239,9 @@ inductive GordieHowe.RealizedProgram.Gen (params 0)
   | lateHist Nat Nat
   | specC Nat
   | carry Nat
+  | keyPad Nat
+  | canonicalBits Nat
+  | linked Nat
 inductive GordieHowe.RealizedProgram.IvlSource (params 0)
   | const
   | opaqueBit
@@ -303,6 +321,7 @@ inductive GordieHowe.RealizedProgram.RealCircuit (params 0)
   | macH Nat
   | named String
   | unmodeled Nat
+  | linkTree Nat Nat
 inductive GordieHowe.RealizedProgram.Route (params 0)
   | affine Bool
   | quadratic
@@ -347,6 +366,7 @@ inductive GordieHowe.RealizedProgram.Step (params 0)
   | groupedMod (List Nat) (List Nat)
   | circuitAssert Nat
   | inputPremise Nat
+  | link
 structure GordieHowe.RealizedProgram.Structure (params 0)
   gadgets : List GordieHowe.RealizedProgram.Gadget
   origins : List (Prod Nat GordieHowe.RealizedProgram.Origin)

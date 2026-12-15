@@ -172,7 +172,8 @@ inline ProgramData data_of(const ir::Program &p, std::string text) {
   static const char *kinds[] = {"priv",      "input", "opaque",  "expr",
                                 "constant",  "challenge", "late", "bits",
                                 "padCopy",   "message", "bound",
-                                "rangeMessage"};
+                                "rangeMessage", "keyPad"};
+  static_assert(std::size(kinds) == size_t(ir::Value::kKeyPad) + 1);
   auto read = [](const ir::Read &r) {
     ProgramRead o;
     o.kind = r.kind == ir::Read::kChal       ? ProgramRead::kChal
@@ -199,7 +200,10 @@ inline ProgramData data_of(const ir::Program &p, std::string text) {
                     : v.type_source == ir::Value::TypeSource::kPred ? "pred"
                                                                     : "none";
     o.type_pred = sz(v.type_pred);
-    if (program_kind_has_node(o.kind)) o.node_name = v.node;
+    // A realization's key pad is a committed cell too (Lean cellValueV): its
+    // node is among the honest nodes (proof_module_data's one_nodes).
+    if (program_kind_has_node(o.kind) || (o.kind == "keyPad" && v.owner != ir::kNone))
+      o.node_name = v.node;
     for (ir::Id s : v.sources) o.sources.push_back(s);
     for (ir::Id a : v.args) o.args.push_back(a);
     if (v.owner != ir::kNone) {
@@ -247,8 +251,10 @@ inline ProgramData data_of(const ir::Program &p, std::string text) {
     }
     out.tables.push_back(std::move(dt));
   }
-  static const char *blocks[] = {"pub",  "realizationPub", "committed", "pad",
-                                 "view", "batchPads",      "filler"};
+  static const char *blocks[] = {"pub",  "realizationPub", "committed",
+                                 "pad",  "view",           "batchPads",
+                                 "filler", "linked",         "linkPads",
+                                 "linkShared"};
   for (const auto &c : p.circuits) {
     ProgramData::Circuit cd;
     cd.domain = c.domain;

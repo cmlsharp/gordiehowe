@@ -2663,4 +2663,13 @@ structure Interp.Lawful (I : Interp) (ir : RealizedProgram) (primeNodes : ℕ �
   opaqueBit : ∀ v < ir.values.length, ∀ name args, (ir.value v).kind = .pub (.opaque name args) →
     args ≠ [] → (ir.value v).type = .bit → ∀ xs i, I.opaqueFn name xs i < 2
 
+/-- **The integer readings of `0` and `1`** in a field of the program of characteristic above
+`1` (`Interp.Lawful.toNat_natCast`). -/
+theorem toNat_zero_one_of_lawful {ir : RealizedProgram} {I : Interp}
+    {primeNodes : ℕ → List String} (hL : I.Lawful ir primeNodes) {f : ℕ} (h : 1 < (ir.field f).characteristic) :
+    (I f).toNat 0 = 0 ∧ (I f).toNat 1 = 1 := by
+  have hf := lt_fields_of_characteristic_pos (ir := ir) (f := f) (by omega)
+  exact ⟨by simpa using hL.toNat_natCast f hf 0 (by omega),
+    by simpa using hL.toNat_natCast f hf 1 h⟩
+
 end GordieHowe.RealizedProgram

@@ -119,8 +119,8 @@ variable {primeNodes : ℕ → List String} {L : ℕ → ℕ → Option Ivl}
 theorem macSides_congr {e e' : ir.Env I} {c : CrossPred} (ha : e.asg = e'.asg)
     (hx : ∀ v ∈ ir.exprNodes c.x, ir.reader e v = ir.reader e' v)
     (hy : ∀ v ∈ ir.exprNodes c.y, ir.reader e v = ir.reader e' v)
-    (hb : ∀ b ∈ c.real.tail.blinds, ir.reader e b = ir.reader e' b)
-    (hcl : ∀ t, c.real.tail = .modular t → ir.reader e t.cells = ir.reader e' t.cells) :
+    (hb : ∀ b ∈ c.mac.tail.blinds, ir.reader e b = ir.reader e' b)
+    (hcl : ∀ t, c.mac.tail = .modular t → ir.reader e t.cells = ir.reader e' t.cells) :
     ir.macSides e c = ir.macSides e' c := by
   have hX : ∀ f, ir.evalE (ir.reader e) f c.x = ir.evalE (ir.reader e') f c.x :=
     fun _ => evalE_congr hx

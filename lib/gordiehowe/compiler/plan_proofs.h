@@ -176,10 +176,17 @@ struct ProofModuleData {
   size_t challenges = 0;
   // Each circuit's domain.
   std::vector<size_t> circuit_domains;
+  // The circuits' names (a domain's own circuit is named after the domain,
+  // a link circuit after its binary domain and "Link").
+  std::vector<std::string> circuit_names;
   // Whether an opaque value reads arguments; the field of the MAC's powers
   // (the first `macConv`'s, SIZE_MAX: no MAC); the fields of the
   // field-form `mod_q`s.
   bool opaque_args = false;
+  // Whether a cross equal is realized by the link in the exponent: such a
+  // program states its check and certificates, no core conditions and no
+  // proof system (the link's own proof is not yet in the Lean).
+  bool linked = false;
   size_t mac_field = SIZE_MAX;
   std::vector<size_t> field_form_fields;
   // The table selections' certificates (Lean `RealizedProgram.SelCert`
@@ -580,6 +587,8 @@ inline SystemPlan system_plan(const ProofModuleData &d) {
                   "program itself is not rejected by this");
   for (size_t dom : d.circuit_domains)
     if (dom >= d.domain_data.size()) return fail("a circuit outside the domains");
+  if (d.circuit_names.size() != d.circuit_domains.size())
+    return fail("a circuit with no name");
   std::sort(sp.modules.begin(), sp.modules.end());
   sp.modules.erase(std::unique(sp.modules.begin(), sp.modules.end()), sp.modules.end());
   sp.ok = true;
@@ -666,11 +675,11 @@ inline std::string nat_list(const std::vector<size_t> &xs) {
   return o + "]";
 }
 
-// The circuits' GKR modules below the export (`GKR.<domain>`), in circuit
+// The circuits' GKR modules below the export (`GKR.<circuit>`), in circuit
 // order, and the distinct ones.
 inline std::vector<std::string> circuit_modules(const ProofModuleData &d) {
   std::vector<std::string> out;
-  for (size_t dom : d.circuit_domains) out.push_back("GKR." + d.domain_data[dom].name);
+  for (const std::string &c : d.circuit_names) out.push_back("GKR." + c);
   return out;
 }
 
@@ -1121,7 +1130,7 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
   // The certified program's templates (Completion and the full Certified)
   // at either format; the figure choices are any configuration's with
   // figure inputs.
-  const bool full = certified_program(d);
+  const bool full = certified_program(d) && !d.linked;
   const bool figs = has_figures(d);
   const std::string figs_arg = figs ? "true" : "false";
   const bool shapes = !d.shape_facts.empty();
@@ -1370,6 +1379,11 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
     body += theorem("**The packing descriptors are the registry's packing facts** at their "
                     "queries.",
                     "theorem packingsOk : data.PackingsOk := by\n  decide +kernel");
+    // A linked program states no `noLinks`: it has no core conditions.
+    if (!d.linked)
+      body += theorem("**The program has no link in the exponent** "
+                      "(`RealizedProgram.linkSites`).",
+                      "theorem noLinksOk : data.program.linkSites = [] := by\n  decide +kernel");
     out.push_back({"Pending.Small", title,
                    plan_proofs_internal::with_import_all(
                        data_module_text(m, {mod("Data"), kConditionsModule}, title, pending_doc,
@@ -1456,23 +1470,32 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
     std::string body = theorem("**The conditions the check gives.**",
                                "theorem checked : CheckedConditions data " + figs_arg + " :=\n"
                                "  programOk_sound data " + check + ".programOk");
-    body += theorem("**The core conditions of the program.**",
-                    "theorem core : CoreConditions data where\n"
-                    "  wellFormed := checked.wellFormed\n  order := checked.order\n"
-                    "  pads := checked.pads\n  derivable := checked.derivable\n"
-                    "  cells := checked.cells\n  source := checked.source\n"
-                    "  locality := checked.locality\n  model := model\n"
-                    "  params := paramsOk\n"
-                    "  fields := .of_descs fieldTableOk checked.fieldDescs packingsOk\n"
-                    "    (.of_descs packingsOk checked.tableaus)\n"
-                    "  selections := checked.selections\n"
-                    "  circuits := checked.circuits\n  fieldTable := fieldTableOk");
+    // A linked program has no core conditions: its proof system needs the
+    // link's own proof, so `noLinks` fails for it.
+    if (!d.linked)
+      body += theorem("**The core conditions of the program.**",
+                      "theorem core : CoreConditions data where\n"
+                      "  wellFormed := checked.wellFormed\n  order := checked.order\n"
+                      "  pads := checked.pads\n  derivable := checked.derivable\n"
+                      "  cells := checked.cells\n  source := checked.source\n"
+                      "  locality := checked.locality\n  noLinks := noLinksOk\n"
+                      "  model := model\n"
+                      "  params := paramsOk\n"
+                      "  fields := .of_descs fieldTableOk checked.fieldDescs packingsOk\n"
+                      "    (.of_descs packingsOk checked.tableaus)\n"
+                      "  selections := checked.selections\n"
+                      "  circuits := checked.circuits\n  fieldTable := fieldTableOk");
     const std::string title = "# The core conditions of `" + cfg + "`";
     out.push_back({"Core", title,
                    data_module_text(m, imports, title,
-                                    "The conditions the check gives "
-                                    "(`GordieHowe.programOk_sound`) with the ones proved in "
-                                    "modules of their own.",
+                                    d.linked
+                                        ? "The conditions the check gives "
+                                          "(`GordieHowe.programOk_sound`). The program is "
+                                          "linked in the exponent, so it has no core "
+                                          "conditions (`GordieHowe.CoreConditions.noLinks`)."
+                                        : "The conditions the check gives "
+                                          "(`GordieHowe.programOk_sound`) with the ones proved "
+                                          "in modules of their own.",
                                     root, opens, body)});
   }
   // Certified.
@@ -1530,15 +1553,20 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
                       "  { runtimeInputs.certified completionInputs conditions.fullFacts with\n"
                       "    ready := ready }");
     }
-    body += theorem(
-        "**The proof system of the program** (`GordieHowe.RuntimeInputs.proofSystemOf`), with "
-        "full GKR certificates confined to proofs.",
-        "def proofSystem : ProofSystems :=\n  " + runtime_system);
+    if (!d.linked)
+      body += theorem(
+          "**The proof system of the program** (`GordieHowe.RuntimeInputs.proofSystemOf`), with "
+          "full GKR certificates confined to proofs.",
+          "def proofSystem : ProofSystems :=\n  " + runtime_system);
     const std::string title = "# The certified program `" + cfg + "`";
     out.push_back(
         {"Certified", title,
          data_module_text(m, imports, title,
-                          full ? "The program's conditions, its certified data and its proof "
+                          d.linked
+                              ? "The program's interpretation and its executable GKR source "
+                                "parts. The program is linked in the exponent, so it has no "
+                                "proof system (`GordieHowe.CoreConditions.noLinks`)."
+                          : full ? "The program's conditions, its certified data and its proof "
                                  "system, built from its computational inputs "
                                  "(`GordieHowe.RuntimeInputs`)."
                           : figs ? "The program's proof system at its core conditions, built "
@@ -1605,10 +1633,10 @@ inline std::vector<ProofModuleData::ShapeFact> shape_facts_of(const ir::Program 
         break;
       }
       case ir::Value::kPadCopy:
-        f.claim = ".kindPadCopy " + num(v) + " " + num(x.ref) +
-                  (x.modular_bits ? " .modularBits" : " .polynomialBits");
-        f.statement = lhs + " = .padCopy " + num(x.ref) +
-                      (x.modular_bits ? " .modularBits" : " .polynomialBits");
+        f.claim = ".kindPadCopy " + num(v) + " " + num(x.ref) + " " +
+                  ir::pad_map_text(x.pad_map);
+        f.statement = lhs + " = .padCopy " + num(x.ref) + " " +
+                      ir::pad_map_text(x.pad_map);
         f.sound = "kindPadCopy";
         break;
       case ir::Value::kPriv:
@@ -1748,7 +1776,7 @@ inline std::string named_value_header(const ir::Program &p,
   const auto &x = p.values.at(v);
   std::string node = "none";
   if (x.kind == ir::Value::kPriv || x.kind == ir::Value::kBits ||
-      x.kind == ir::Value::kPadCopy)
+      x.kind == ir::Value::kPadCopy || x.kind == ir::Value::kKeyPad)
     node = "some { name := " + str(x.node) + " }";
   std::string type = ".none";
   if (x.type_source == ir::Value::TypeSource::kNode) type = ".node";
@@ -2846,7 +2874,8 @@ void packing_queries_of(const BasicCompiledSystem<S> &cs, ProofModuleData &d) {
     for (const std::string &e : dm.edges) add_unique(q.edges, e);
     for (const auto &v : values) {
       if (v.domain != ir::Id(i) || v.size() == 0) continue;
-      const bool cell = v.kind == ir::Value::kPriv || v.kind == ir::Value::kPadCopy;
+      const bool cell = v.kind == ir::Value::kPriv || v.kind == ir::Value::kPadCopy ||
+                        v.kind == ir::Value::kKeyPad;
       const bool late = v.kind == ir::Value::kLate && v.field == ir::kNone && v.phase >= 1;
       std::string name;
       if (cell) name = v.node;
@@ -3181,6 +3210,9 @@ ProofModuleData proof_module_data(const BasicCompiledSystem<S> &cs,
   d.source_challenges = source_challenges_of(cs);
   d.challenges = cs.program().challenges.size();
   for (const auto &c : p.circuits) d.circuit_domains.push_back(c.domain);
+  for (const auto &c : cs.program().circuits) d.circuit_names.push_back(c.name);
+  for (const auto &q : cs.program().predicates)
+    if (q.link) d.linked = true;
   d.source_roles = p.source_metadata.roles;
   d.naming = p.source_metadata.naming;
   const auto &named = p.source_metadata.shapes;

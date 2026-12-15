@@ -260,6 +260,7 @@ variable (ir : RealizedProgram) [r : CellsReader]
     match (r.value v).kind with
     | .priv => true
     | .padCopy _ _ => true
+    | .keyPad => (r.value v).role.isRealization
     | _ => false
 
 /-- `isLateOf`, at the reader. -/

@@ -58,6 +58,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -66,9 +67,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(__linux__)
-#include <sys/mman.h>
-#endif
 #if defined(__x86_64__)
 #include <immintrin.h>
 #endif
@@ -592,23 +590,13 @@ std::optional<ViewDag<F>> view_dag(const F &f,
 // ------------------------------------------------------ large buffers --
 
 // N copies of X in a buffer whose pages the kernel may back with huge
-// pages (Linux transparent huge pages in madvise mode): the bit forms are
-// W words per table word, about 90 MB in the post-quantum mDL's hash
-// domain, and faulting them in 4 KB pages costs about 80 ms per proof and
-// per verification.
+// pages (parallel::advise_huge): the bit forms are W words per table word,
+// about 90 MB in the post-quantum mDL's hash domain, and faulting them in
+// 4 KB pages costs about 80 ms per proof and per verification.
 template <class T>
 std::vector<T> filled_large(size_t n, const T &x) {
   std::vector<T> v;
-  v.reserve(n);
-#if defined(__linux__) && defined(MADV_HUGEPAGE)
-  constexpr uintptr_t kHuge = uintptr_t(1) << 21;
-  const uintptr_t lo = (reinterpret_cast<uintptr_t>(v.data()) + kHuge - 1) &
-                       ~(kHuge - 1);
-  const uintptr_t hi =
-      (reinterpret_cast<uintptr_t>(v.data() + n)) & ~(kHuge - 1);
-  if (hi > lo)
-    (void)madvise(reinterpret_cast<void *>(lo), hi - lo, MADV_HUGEPAGE);
-#endif
+  parallel::reserve_large(v, n);
   v.resize(n, x);
   return v;
 }
@@ -891,17 +879,28 @@ struct PhaseClass {
   uint32_t id;
   uint8_t chunk;
 };
-// The bit phase's references, by class: class k's references are START[k]
-// .. START[k + 1]; reference r has weight LAM[r] (a lane below the map's
-// lanes, else the steps vars from there) and words WORDS[WSTART[r] ..
-// WSTART[r + 1]]. VAR_OFF: per instance on its steps, its vars' offset.
+// The bit phase's references: reference r has weight LAM[r] (a lane below
+// the map's lanes, else the steps vars from there) and words WORDS[WSTART[r]
+// .. WSTART[r + 1]]. The references run by blocks of 2^kBlockBits host
+// words (a reference's block is its first word's), within a block by
+// class: a segment is one class's references in one block, segment s the
+// references SEG[s] .. SEG[s + 1] of class SEG_CLASS[s]. The segments
+// split into parts of about equal reference counts, part p the segments
+// PART[p] .. PART[p + 1]; a part numbers the classes it holds by first
+// appearance, segment s's class being slot SEG_SLOT[s] of its part and
+// part p's slots the classes SLOT_CLASS[SLOTS[p] .. SLOTS[p + 1]]. VAR_OFF:
+// per instance on its steps, its vars' offset.
 struct PhaseRefs {
   static constexpr uint64_t kNoVars = ~uint64_t(0);
+  static constexpr unsigned kBlockBits = 15;
   std::vector<PhaseClass> classes;
-  std::vector<uint64_t> start;
   std::vector<uint32_t> lam;
   std::vector<uint64_t> wstart;
   std::vector<uint32_t> words;
+  std::vector<uint64_t> seg;
+  std::vector<uint32_t> seg_class, seg_slot;
+  std::vector<uint64_t> part, slots;
+  std::vector<uint32_t> slot_class;
   std::vector<uint64_t> var_off;
   uint64_t nvars = 0;
 };
@@ -1203,7 +1202,9 @@ class BitViewMap {
     // The weights: eq(s, lane) for every lane, then the steps instances'
     // vars (W = 1).
     auto wscope = std::make_unique<profiling::Scope>("batch.bitphase.weights");
-    std::vector<Elt> lam(lanes_ + pr.nvars, f.zero());
+    std::vector<Elt> lam;
+    parallel::reserve_large(lam, lanes_ + pr.nvars);
+    lam.assign(lanes_ + pr.nvars, f.zero());
     {
       // eq(s, l) = lo[l mod 2^h] hi[l >> h], h = lglane / 2, in chunks of
       // lanes under a runner (field products are exact: Eqs' elements).
@@ -1259,63 +1260,77 @@ class BitViewMap {
         for (size_t b = 0; b < W; ++b) sg[b] = pat(cl.id, cl.chunk, cl.shift, b);
       }
     }
-    // G per class, the references in chunks of equal count (a class of
-    // many references spans several chunks, so one large class does not
-    // hold up the rest): each reference's weight and the XOR of its words'
-    // host values, a tile at a time, into bit-plane sums (bit_planes.h). A
-    // class wholly inside a chunk is written there; a chunk's share of a
-    // class it does not hold whole is kept and added afterwards, in chunk
-    // order. Field sums are exact, so G does not depend on the chunks.
-    // Every index is public; the host values are data.
+    // G per class: each reference's weight and the XOR of its words' host
+    // values, a tile at a time, into bit-plane sums (bit_planes.h). The
+    // references run in their segments' order (PhaseRefs: by blocks of
+    // host words), a part per chunk; a part keeps each of its classes'
+    // sums as a state, loaded for a segment and stored after it. A part's
+    // states then add (XOR, the states being GF(2)-linear) into its
+    // classes' totals as it ends, and each class's sums are read once
+    // after the last part. Field sums are exact and XOR is commutative,
+    // so G depends neither on the order nor on which part ends first.
+    // The parts' state buffers come from a pool, one per part running at
+    // once. Every index and bound is public; the host values are data.
     profiling::Scope gscope("batch.bitphase.accumulate");
     g.assign(nk * W, f.zero());
     constexpr size_t kTile = BitPlaneSums<F>::kTile;
-    const uint64_t nref = pr.start[nk];
-    const size_t rgrain = std::max<size_t>(
-        kTile, parallel::grain_for(size_t(nref), parallel::kChunks));
-    const size_t nrc = parallel::chunks(size_t(nref), rgrain);
-    // Per chunk, its shares of classes it does not hold whole: (class, W
-    // sums).
-    std::vector<std::vector<std::pair<size_t, std::vector<Elt>>>> shares(nrc);
-    parallel::for_chunks(size_t(nref), rgrain, [&](size_t q0, size_t q1) {
+    const size_t sw = BitPlaneSums<F>(f, unsigned(W)).state_words();
+    const size_t np = pr.part.size() - 1;
+    std::vector<uint64_t> total;
+    parallel::reserve_large(total, nk * sw);
+    total.assign(nk * sw, 0);
+    std::mutex merge;
+    std::vector<std::vector<uint64_t>> pool;
+    parallel::for_chunks(np, 1, [&](size_t p0, size_t p1) {
       std::vector<Elt> et(kTile);
       std::vector<uint64_t> tt(kTile);
-      auto &mine = shares[q0 / rgrain];
-      // The first class with references at or after Q0.
-      size_t k = size_t(std::upper_bound(pr.start.begin(),
-                                         pr.start.begin() + nk + 1,
-                                         uint64_t(q0)) -
-                        pr.start.begin()) -
-                 1;
-      for (; k < nk && pr.start[k] < q1; ++k) {
-        const uint64_t r0 = std::max<uint64_t>(pr.start[k], q0);
-        const uint64_t r1 = std::min<uint64_t>(pr.start[k + 1], q1);
-        if (r0 >= r1) continue;
-        BitPlaneSums<F> acc(f, unsigned(W));
-        for (uint64_t r = r0; r < r1; r += kTile) {
-          const size_t n = size_t(std::min<uint64_t>(kTile, r1 - r));
-          for (size_t i = 0; i < n; ++i) {
-            const uint64_t ref = r + i;
-            et[i] = lam[pr.lam[ref]];
-            uint64_t x = 0;
-            for (uint64_t q = pr.wstart[ref]; q < pr.wstart[ref + 1]; ++q)
-              x ^= host[pr.words[q]];
-            tt[i] = x;
+      BitPlaneSums<F> acc(f, unsigned(W));
+      for (size_t p = p0; p < p1; ++p) {
+        std::vector<uint64_t> st;
+        {
+          std::lock_guard<std::mutex> lock(merge);
+          if (!pool.empty()) {
+            st = std::move(pool.back());
+            pool.pop_back();
           }
-          acc.add(et.data(), tt.data(), n);
         }
-        if (r0 == pr.start[k] && r1 == pr.start[k + 1]) {
-          for (size_t b = 0; b < W; ++b) g[k * W + b] = acc.get(unsigned(b));
-        } else {
-          std::vector<Elt> part(W);
-          for (size_t b = 0; b < W; ++b) part[b] = acc.get(unsigned(b));
-          mine.emplace_back(k, std::move(part));
+        st.assign((pr.slots[p + 1] - pr.slots[p]) * sw, 0);
+        for (uint64_t sg = pr.part[p]; sg < pr.part[p + 1]; ++sg) {
+          uint64_t *mine = &st[size_t(pr.seg_slot[sg]) * sw];
+          acc.load(mine);
+          for (uint64_t r = pr.seg[sg]; r < pr.seg[sg + 1]; r += kTile) {
+            const size_t n =
+                size_t(std::min<uint64_t>(kTile, pr.seg[sg + 1] - r));
+            for (size_t i = 0; i < n; ++i) {
+              const uint64_t ref = r + i;
+              et[i] = lam[pr.lam[ref]];
+              uint64_t x = 0;
+              for (uint64_t q = pr.wstart[ref]; q < pr.wstart[ref + 1]; ++q)
+                x ^= host[pr.words[q]];
+              tt[i] = x;
+            }
+            acc.add(et.data(), tt.data(), n);
+          }
+          acc.store(mine);
         }
+        std::lock_guard<std::mutex> lock(merge);
+        for (uint64_t j = pr.slots[p]; j < pr.slots[p + 1]; ++j) {
+          const uint64_t *src = &st[(j - pr.slots[p]) * sw];
+          uint64_t *dst = &total[size_t(pr.slot_class[j]) * sw];
+          for (size_t i = 0; i < sw; ++i) dst[i] ^= src[i];
+        }
+        pool.push_back(std::move(st));
       }
     });
-    for (const auto &mine : shares)
-      for (const auto &[k, part] : mine)
-        for (size_t b = 0; b < W; ++b) f.add(g[k * W + b], part[b]);
+    parallel::for_chunks(nk, parallel::grain_for(nk, parallel::kChunks),
+                         [&](size_t k0, size_t k1) {
+                           BitPlaneSums<F> acc(f, unsigned(W));
+                           for (size_t k = k0; k < k1; ++k) {
+                             acc.load(&total[k * sw]);
+                             for (size_t b = 0; b < W; ++b)
+                               g[k * W + b] = acc.get(unsigned(b));
+                           }
+                         });
   }
 
   // The adjoint with NT weights per entry: NT = W the Frobenius twists
@@ -1661,18 +1676,98 @@ class BitViewMap {
     }
     check(lanes_ + pr.nvars < (uint64_t(1) << 32) && words_ < (uint64_t(1) << 32),
           "bit phase: 32-bit reference indices");
-    pr.start.push_back(0);
-    pr.wstart.push_back(0);
-    for (size_t k = 0; k < pr.classes.size(); ++k) {
-      for (size_t r = 0, q = 0; r < lam[k].size(); ++r) {
-        pr.lam.push_back(lam[k][r]);
-        for (uint32_t m = 0; m < cnt[k][r]; ++m) pr.words.push_back(wds[k][q++]);
-        pr.wstart.push_back(pr.words.size());
+    // Each class's references by block (stable), then the segments in
+    // (block, class) order. A gather over a block's segments reads host
+    // words that stay in cache, where a class's references alone stride
+    // across all of them.
+    const size_t nk = pr.classes.size();
+    const size_t nblk = (words_ >> PhaseRefs::kBlockBits) + 1;
+    // Per class, its references' offsets into its words.
+    std::vector<std::vector<uint32_t>> woff(nk);
+    for (size_t k = 0; k < nk; ++k) {
+      const size_t n = lam[k].size();
+      std::vector<uint32_t> off(n);
+      for (size_t r = 0, q = 0; r < n; q += cnt[k][r], ++r)
+        off[r] = uint32_t(q);
+      auto blk = [&](size_t r) {
+        return size_t(wds[k][off[r]]) >> PhaseRefs::kBlockBits;
+      };
+      bool sorted = true;
+      for (size_t r = 1; r < n && sorted; ++r) sorted = blk(r - 1) <= blk(r);
+      if (sorted) {
+        woff[k] = std::move(off);
+        continue;
       }
-      pr.start.push_back(pr.lam.size());
-      std::vector<uint32_t>().swap(lam[k]);
-      std::vector<uint32_t>().swap(cnt[k]);
-      std::vector<uint32_t>().swap(wds[k]);
+      std::vector<uint32_t> ord(n);
+      for (size_t r = 0; r < n; ++r) ord[r] = uint32_t(r);
+      std::stable_sort(ord.begin(), ord.end(), [&](uint32_t a, uint32_t b) {
+        return blk(a) < blk(b);
+      });
+      std::vector<uint32_t> l2(n), c2(n), o2(n), w2;
+      w2.reserve(wds[k].size());
+      for (size_t i = 0; i < n; ++i) {
+        const uint32_t r = ord[i];
+        l2[i] = lam[k][r];
+        c2[i] = cnt[k][r];
+        o2[i] = uint32_t(w2.size());
+        w2.insert(w2.end(), wds[k].begin() + off[r],
+                  wds[k].begin() + off[r] + cnt[k][r]);
+      }
+      lam[k] = std::move(l2);
+      cnt[k] = std::move(c2);
+      wds[k] = std::move(w2);
+      woff[k] = std::move(o2);
+    }
+    std::vector<size_t> cur(nk, 0);
+    pr.wstart.push_back(0);
+    pr.seg.push_back(0);
+    for (size_t b = 0; b < nblk; ++b)
+      for (size_t k = 0; k < nk; ++k) {
+        size_t &r = cur[k];
+        const size_t r0 = r;
+        while (r < lam[k].size() &&
+               (size_t(wds[k][woff[k][r]]) >> PhaseRefs::kBlockBits) == b) {
+          pr.lam.push_back(lam[k][r]);
+          for (uint32_t m = 0; m < cnt[k][r]; ++m)
+            pr.words.push_back(wds[k][woff[k][r] + m]);
+          pr.wstart.push_back(pr.words.size());
+          ++r;
+        }
+        if (r == r0) continue;
+        pr.seg.push_back(pr.lam.size());
+        pr.seg_class.push_back(uint32_t(k));
+        if (r == lam[k].size()) {
+          std::vector<uint32_t>().swap(lam[k]);
+          std::vector<uint32_t>().swap(cnt[k]);
+          std::vector<uint32_t>().swap(wds[k]);
+          std::vector<uint32_t>().swap(woff[k]);
+          r = 0;
+        }
+      }
+    // The parts, kChunks of about equal reference counts (fewer when there
+    // are fewer segments), and their slots.
+    const size_t nseg = pr.seg_class.size();
+    const uint64_t nref = pr.lam.size();
+    const size_t np = std::max<size_t>(1, std::min(parallel::kChunks, nseg));
+    pr.seg_slot.assign(nseg, 0);
+    pr.part.push_back(0);
+    pr.slots.push_back(0);
+    std::vector<uint64_t> seen(nk, ~uint64_t(0));
+    std::vector<uint32_t> slot(nk, 0);
+    for (size_t p = 0, s = 0; p < np; ++p) {
+      const uint64_t end = p + 1 == np ? nref : nref * (p + 1) / np;
+      uint32_t n = 0;
+      for (; s < nseg && (p + 1 == np || pr.seg[s] < end); ++s) {
+        const uint32_t k = pr.seg_class[s];
+        if (seen[k] != p) {
+          seen[k] = p;
+          slot[k] = n++;
+          pr.slot_class.push_back(k);
+        }
+        pr.seg_slot[s] = slot[k];
+      }
+      pr.part.push_back(s);
+      pr.slots.push_back(pr.slot_class.size());
     }
     return pr;
   }

@@ -213,8 +213,8 @@ two-pad copy has its range message (`ModularCopiesRanged`, from the completeness
 cells are the copy `padCopy tag .modularBits`, so exactly one range message follows the tag. -/
 theorem ModularTailOk.rangeAfter_quotient {pid : ℕ} {c : CrossPred} {t : ModularTail}
     (hm : ir.ModularCopiesRanged) (h : ir.ModularTailOk pid c t) :
-    (ir.rangeAfter c.real.tag).map Fin.val = some t.quotient := by
-  have hone := hm t.cells h.cells c.real.tag h.cellsKind
+    (ir.rangeAfter c.mac.tag).map Fin.val = some t.quotient := by
+  have hone := hm t.cells h.cells c.mac.tag h.cellsKind
   rw [rangeAfter_eq_of_oneB hone (r := ⟨t.quotient, h.quotientLt⟩)
     (by simpa [rangeMessage, List.getElem?_eq_getElem h.quotientLt] using h.after)]
   rfl
@@ -248,7 +248,7 @@ predicate is one of the program, is a cross-field `equal` on the site's operands
 site's realization, and that realization's tail is the site's. -/
 theorem mem_modularSites {s : ModularSite} (hs : s ∈ ir.modularSites) :
     s.pid < ir.predicates.length ∧
-      (∃ k, (ir.predicate s.pid).body = .cross ⟨s.dx, s.x, s.dy, s.y, k, s.real⟩) ∧
+      (∃ k, (ir.predicate s.pid).body = .cross ⟨s.dx, s.x, s.dy, s.y, k, .mac s.real⟩) ∧
       s.real.tail = .modular s.tail := by
   obtain ⟨p, hp, hsome⟩ := List.mem_filterMap.1 hs
   unfold modularSiteOf? at hsome
@@ -257,7 +257,8 @@ theorem mem_modularSites {s : ModularSite} (hs : s ∈ ir.modularSites) :
     split at hsome
     · rename_i t ht
       cases hsome
-      exact ⟨List.mem_range.1 hp, ⟨c.kind, hb⟩, ht⟩
+      exact ⟨List.mem_range.1 hp,
+        ⟨c.kind, by rw [hb, ← CrossPred.real_eq_mac_of_tail_modular ht]⟩, ht⟩
     all_goals cases hsome
   all_goals cases hsome
 
@@ -336,24 +337,35 @@ at value `v`. -/
 def srcLatePadB (v : ℕ) : Bool :=
   !decide (ir.IsSourceValue v) || !decide (ir.IsLate v) || ir.latePadTypeB v
 
-/-- **A committed cell is at a node of its source value's type, a node of `L`**
-(`CommittedFacts.cellNodes`, `CommittedFacts.oneMem`), as a check at value `v`. -/
+/-- **A committed cell is at a node of its source value's type, a node of `L`, or is a node-less
+value typed by a link** (`X_A`, `linkTypedB`) (`CommittedFacts.cellNodes`,
+`CommittedFacts.oneMem`), as a check at value `v`. -/
 def cellB (L : List (ℕ × String)) (v : ℕ) : Bool :=
-  !ir.isCellValue (ir.value v).domain v || (ir.cellNodeB v && ir.cellNodeInB L v)
+  !ir.isCellValue (ir.value v).domain v || (ir.cellNodeB v && ir.cellNodeInB L v) ||
+    ((ir.value v).node.isNone && ir.linkTypedB v)
 
-/-- A checked committed cell lies at one of the listed nodes. -/
+/-- **A program without link sites types no value by a link.** -/
+theorem linkTypedB_eq_false (hl : ∀ q, ir.linkSiteOf? q = none) (v : ℕ) :
+    ir.linkTypedB v = false := by
+  unfold linkTypedB linkTypeB
+  split <;> simp [hl]
+
+/-- A checked committed cell of a program without link sites lies at one of the listed nodes. -/
 theorem cellNodeInB_of_cellB {L : List (ℕ × String)} {v : ℕ}
-    (h : ir.cellB L v = true) (hc : ir.isCellValue (ir.value v).domain v = true) :
+    (h : ir.cellB L v = true) (hc : ir.isCellValue (ir.value v).domain v = true)
+    (hl : ∀ q, ir.linkSiteOf? q = none) :
     ir.cellNodeInB L v = true := by
-  simp only [cellB, hc, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h
+  simp only [cellB, hc, Bool.not_true, Bool.false_or, ir.linkTypedB_eq_false hl,
+    Bool.and_false, Bool.or_false, Bool.and_eq_true] at h
   exact h.2
 
 /-- **A node-typed value that is no source value and no late value is a committed cell or a
-two-pad copy (`modularCellsB`) whose type contains the naturals by a node of `L`**
-(`CommittedFacts.realTypes`), as a check at value `v`. -/
+two-pad copy (`modularCellsB`) whose type contains the naturals by a node of `L`, or a committed
+key pad or canonical-bits copy of one** (`keyPadCellB`) (`CommittedFacts.realTypes`), as a check at
+value `v`. -/
 def realTypeB (L : List (ℕ × String)) (v : ℕ) : Bool :=
   !((ir.value v).typeSource == .node) || decide (ir.IsLate v) || decide (ir.IsSourceValue v) ||
-    ((ir.privCellB v || ir.modularCellsB v) && ir.natTypedInB L v)
+    ((ir.privCellB v || ir.modularCellsB v) && ir.natTypedInB L v) || ir.keyPadCellB v
 
 end Honest
 

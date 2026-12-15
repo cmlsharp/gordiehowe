@@ -576,7 +576,7 @@ def shapes : List ShapeClaim := [
   .memParts 14 0 [.leaf 66] (.range 16777216),
   .memParts 15 0 [.apply (.sum 1024) (.leaf 59)] (.range 81),
   .modParts 274 0 8380417 (.add (.add (.leaf 61) (.scale (.const 8192) (.apply (.polyBroadcast 57 4 .coefficients) (.ref 7)))) (.scale (.const 18446744069414567937) (.apply (.polyBroadcast 57 4 .coefficients) (.ref 8)))) (.apply (.polyMatVec 56 4 4 .coefficients) (.leaf 58)) .committedDigits none ((Int.negSucc 134137582)) 268275168,
-  .crossParts 275 { dx := 1, x := .ref 527, dy := 0, y := .ref 6, kind := { width := 1 }, real := { macField := 1, key := 2, keys := .powers, tag := 571, hPredicate := none, chunks := 26, width := 256, tail := .hosted { blind := 568, accumulators := [574] } } },
+  .crossParts 275 { dx := 1, x := .ref 527, dy := 0, y := .ref 6, kind := { width := 1 }, real := .mac { macField := 1, key := 2, keys := .powers, tag := 571, hPredicate := none, chunks := 26, width := 256, tail := .hosted { blind := 568, accumulators := [574] } } },
   .equalParts 6 0 (.mul (.leaf 59) (.leaf 59)) (.leaf 59),
   .equalParts 7 0 (.mul (.leaf 60) (.leaf 60)) (.leaf 60),
   .equalParts 8 0 (.mul (.leaf 63) (.leaf 63)) (.leaf 63),

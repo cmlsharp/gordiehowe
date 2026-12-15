@@ -52,7 +52,7 @@ theorem MacOperands.reader_eq {x y : Expr} {real : MacRealization} (h : ir.MacOp
 /-- **A modular MAC's operands meet the operand conditions** (`MacOperands.of_B`). -/
 theorem MacModularCore.macOperands (hwf : ir.WellFormed) {pid : ℕ} {c : CrossPred}
     {t : ModularTail} (hc : ir.CrossAt pid c) (h : ir.MacModularCore pid c t) :
-    ir.MacOperands c.x c.y c.real :=
+    ir.MacOperands c.x c.y c.mac :=
   MacOperands.of_B hwf hc h.operands
 
 /-- **A modular tail's operands read neither the quotient message nor a late value of the key's
@@ -64,21 +64,21 @@ theorem MacModularCore.operand_not_reads (hwf : ir.WellFormed) {pid : ℕ} {c : 
     {t : ModularTail} (hc : ir.CrossAt pid c) (h : ir.MacModularCore pid c t)
     (hco : ir.ChallengeOrder) {v : ℕ} (hv : v ∈ ir.exprNodes c.x ++ ir.exprNodes c.y) :
     Read.range t.quotient ∉ ir.nodeReads ir.fuel v ∧
-      (∀ u, (ir.challenge c.real.key).phase ≤ (ir.value u).phase →
+      (∀ u, (ir.challenge c.mac.key).phase ≤ (ir.value u).phase →
         Read.late u ∉ ir.nodeReads ir.fuel v) ∧
-      ∀ j, j = c.real.key ∨ ¬ ir.ChalBefore j c.real.key →
+      ∀ j, j = c.mac.key ∨ ¬ ir.ChalBefore j c.mac.key →
         Read.chal j ∉ ir.nodeReads ir.fuel v := by
   have hops := h.macOperands hwf hc
-  have htag : (ir.challenge c.real.key).phase ≤ (ir.value c.real.tag).phase := by
+  have htag : (ir.challenge c.mac.key).phase ≤ (ir.value c.mac.tag).phase := by
     have ho := hco.realizations _ (predicate_mem hc.lt)
     unfold RealizationOrdered at ho
     rw [hc.body] at ho
-    exact ho.1
-  have hr : ir.ReadsBefore c.real.key v := by
+    exact (bodyOrdered_cross h.toMacCommon.real_eq_mac ho).1
+  have hr : ir.ReadsBefore c.mac.key v := by
     rcases List.mem_append.1 hv with hv | hv
     · exact hops.readsX v hv
     · exact hops.readsY v hv
-  have hph : (ir.challenge c.real.key).phase ≤ (ir.rangeMessage t.quotient).phase := by
+  have hph : (ir.challenge c.mac.key).phase ≤ (ir.rangeMessage t.quotient).phase := by
     rw [h.tailOk.phase]; exact htag
   exact ⟨fun hm => not_readBefore_range hph (hr _ hm),
     fun u hu hm => not_readBefore_late hu (hr _ hm),
@@ -113,12 +113,12 @@ theorem ModularOperand.padsTo (hI : I.Registered ir) (hL : I.Lawful ir primeNode
     {rd : ir.Valuation I} (hK : ir.ReadsConstants rd) {c : CrossPred} {y' : Expr}
     (hdF : ir.domainField c.dy < ir.fields.length) (hc0 : 0 < ir.charOf (ir.domainField c.dy))
     (h : ir.ModularOperand c y') :
-    ir.PadsTo rd c.dy y' c.y (c.real.chunks * c.real.width) := by
+    ir.PadsTo rd c.dy y' c.y (c.mac.chunks * c.mac.width) := by
   have hl' := h.len
   cases h with
   | self hl => exact ⟨hl, hl.le, fun _ => rfl, fun i hi => by rw [if_pos (hl ▸ hi)]⟩
   | @zeroExtend idx z hlt hm hsz hz =>
-    have hent : ∀ i < c.real.chunks * c.real.width,
+    have hent : ∀ i < c.mac.chunks * c.mac.width,
         idx.entry i = if i < ir.exprLen c.y then i else ir.exprLen c.y := by
       intro i hi
       rw [IndexMap.entry_eq_getD_toList, hm, ← IndexMap.entry_eq_getD_toList]
@@ -143,7 +143,7 @@ theorem ModularOperand.padsTo (hI : I.Registered ir) (hL : I.Lawful ir primeNode
         rw [if_pos (by rw [hch, hvf]; omega)]
         rfl
       refine ⟨hl', hlt.le, fun i => ?_, fun i hi => ?_⟩
-      · by_cases hi : i < c.real.chunks * c.real.width
+      · by_cases hi : i < c.mac.chunks * c.mac.width
         · rw [evalPad_of_lt (hl' ▸ hi)]
           simp only [evalWith]
           rw [evalE_reindex, hent i hi, evalE_concat]
@@ -170,30 +170,30 @@ variable (ir) in
 /-- **Coordinate `i` of the left side of a modular tail's rows**: the convolution at the tail's
 weights and taps of the rows' operand `y'` (`ModularOperand`), read at `rd`. -/
 def modularRowLhs (rd : ir.Valuation I) (c : CrossPred) (t : ModularTail) (y' : Expr)
-    (i : Fin c.real.width) : (I (ir.domainField c.dy)).K :=
-  ir.evalWith rd c.dy (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') i
+    (i : Fin c.mac.width) : (I (ir.domainField c.dy)).K :=
+  ir.evalWith rd c.dy (.apply (.macConv t.weights c.mac.width c.mac.chunks t.taps) y') i
 
 variable (ir) in
 /-- **The integer accumulator of a modular tail's rows** at `rd`, coordinate `i`:
 `ModularMac.accU` at the taps, the bits of the integer reading of the weights and the `0`/`1`
 reading (`ModularMac.natBits`) of `y`'s chunks, chunk `c`'s coordinate `j` being coordinate
 `c · width + j` of `y` padded by zeros (`evalPad`). -/
-def macConvAcc (rd : ir.Valuation I) (c : CrossPred) (t : ModularTail) (i : Fin c.real.width) :
+def macConvAcc (rd : ir.Valuation I) (c : CrossPred) (t : ModularTail) (i : Fin c.mac.width) :
     ℕ :=
   ModularMac.accU t.taps.toFinset (fun z j => ((I (ir.valueField t.weights)).toNat z).testBit j)
-    (fun k : Fin c.real.chunks => rd t.weights k)
-    (ModularMac.natBits fun (k : Fin c.real.chunks) (j : Fin c.real.width) =>
-      ir.evalPad rd c.dy c.y (k * c.real.width + j)) i
+    (fun k : Fin c.mac.chunks => rd t.weights k)
+    (ModularMac.natBits fun (k : Fin c.mac.chunks) (j : Fin c.mac.width) =>
+      ir.evalPad rd c.dy c.y (k * c.mac.width + j)) i
 
 /-- **A modular tail's row is the cast of its integer accumulator** where the operand reads
 bits. -/
 theorem MacModularCore.row_eq_acc (F : ir.MacFacts I primeNodes) {pid : ℕ} {c : CrossPred}
     {t : ModularTail} (hc : ir.CrossAt pid c) (h : ir.MacModularCore pid c t) {y' rhs : Expr}
     (hbody : (ir.predicate t.rows).body =
-      .equal c.dy (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') rhs
+      .equal c.dy (.apply (.macConv t.weights c.mac.width c.mac.chunks t.taps) y') rhs
         .affine)
     {rd : ir.Valuation I} (hrd : ir.ReadsConstants rd) (hy : Bits01 ir rd c.dy c.y)
-    (i : Fin c.real.width) :
+    (i : Fin c.mac.width) :
     ir.modularRowLhs rd c t y' i = (ir.macConvAcc rd c t i : (I (ir.domainField c.dy)).K) := by
   have hyok := hc.operand_y F.wf
   have hdF := domainField_lt F.wf hyok.1
@@ -205,26 +205,26 @@ theorem MacModularCore.row_eq_acc (F : ir.MacFacts I primeNodes) {pid : ℕ} {c 
   have hlen := hpad.1
   obtain ⟨hFk, -⟩ := F.model.modular pid c t hc h.tail y' rhs hbody
   obtain ⟨B, hunp, -⟩ := hFk.basis
-  have hnat : (fun (k : Fin c.real.chunks) (j : Fin c.real.width) =>
-      ir.evalPad rd c.dy c.y (k * c.real.width + j)) =
-        fun (k : Fin c.real.chunks) (j : Fin c.real.width) =>
-          ir.evalWith rd c.dy y' (k * c.real.width + j) := by
+  have hnat : (fun (k : Fin c.mac.chunks) (j : Fin c.mac.width) =>
+      ir.evalPad rd c.dy c.y (k * c.mac.width + j)) =
+        fun (k : Fin c.mac.chunks) (j : Fin c.mac.width) =>
+          ir.evalWith rd c.dy y' (k * c.mac.width + j) := by
     funext k j
     rw [← hpad.2.2.1, evalPad_of_lt (by rw [hlen]; exact chunkIndex_lt k j)]
   unfold modularRowLhs
   simp only [evalWith, evalE_apply]
   rw [NamedOp.apply_macConv_block ir rd _ i.2]
   have hx :
-      Ops.macConv c.real.width c.real.chunks t.taps (NamedOp.macRb ir rd t.weights c.real.width)
+      Ops.macConv c.mac.width c.mac.chunks t.taps (NamedOp.macRb ir rd t.weights c.mac.width)
           (ir.evalE rd (ir.domainField c.dy) y') i =
-        Ops.macConv c.real.width c.real.chunks t.taps (NamedOp.macRb ir rd t.weights c.real.width)
+        Ops.macConv c.mac.width c.mac.chunks t.taps (NamedOp.macRb ir rd t.weights c.mac.width)
           (fun s => ((if ir.evalE rd (ir.domainField c.dy) y' s = 1 then 1 else 0 : ℕ) :
             (I (ir.domainField c.dy)).K)) i := by
     unfold Ops.macConv
     rw [dif_pos i.2, dif_pos i.2]
     refine Finset.sum_congr rfl fun k _ => Finset.sum_congr rfl fun j _ => ?_
     congr 1
-    have hlt : (k : ℕ) * c.real.width + j < ir.exprLen y' := by
+    have hlt : (k : ℕ) * c.mac.width + j < ir.exprLen y' := by
       rw [hlen]
       exact chunkIndex_lt k j
     rcases hB.bit hlt with h0 | h1
@@ -276,14 +276,14 @@ value. -/
 theorem MacModularCore.rhs_eval (F : ir.MacFacts I primeNodes) {pid : ℕ} {c : CrossPred}
     {t : ModularTail} (hc : ir.CrossAt pid c) (h : ir.MacModularCore pid c t) {y' rhs : Expr}
     (hbody : (ir.predicate t.rows).body =
-      .equal c.dy (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') rhs
+      .equal c.dy (.apply (.macConv t.weights c.mac.width c.mac.chunks t.taps) y') rhs
         .affine)
-    (e : ir.Env I) (i : Fin c.real.width) :
+    (e : ir.Env I) (i : Fin c.mac.width) :
     ir.evalWith (ir.reader e) c.dy rhs i =
       2 * (ModularMac.qbar t.accMax : (I (ir.domainField c.dy)).K) *
-          ir.modularCarriesAt (ir.reader e) c.dy t c.real.width i +
-        (if macUnpack I c.real (macTagMsg e c.real) i then 1 else 0) -
-        ir.modularCellsAt (ir.reader e) c.dy t c.real.width i +
+          ir.modularCarriesAt (ir.reader e) c.dy t c.mac.width i +
+        (if macUnpack I c.mac (macTagMsg e c.mac) i then 1 else 0) -
+        ir.modularCellsAt (ir.reader e) c.dy t c.mac.width i +
         2 * ((e.ranges t.quotient i : ℕ) : (I (ir.domainField c.dy)).K) := by
   obtain ⟨tb, q, hR⟩ := (h.tailOk.rows.sides hbody).2.rhs
   have hrhs := hR.eq
@@ -323,18 +323,18 @@ theorem MacModularCore.rhs_eval (F : ir.MacFacts I primeNodes) {pid : ℕ} {c : 
     push_cast at h0
     linear_combination h0
   have hbit : (castElt (ir.reader e tb i) : (I (ir.domainField c.dy)).K) =
-      if macUnpack I c.real (macTagMsg e c.real) i then 1 else 0 := by
+      if macUnpack I c.mac (macTagMsg e c.mac) i then 1 else 0 := by
     rw [hrd]
     rw [castElt_natCast htbF]
-    have hu : macUnpack I c.real (macTagMsg e c.real) i =
-        ((I (ir.valueField c.real.tag)).toNat
-          (e.late c.real.tag 0 + e.asg.pad c.real.tag 0)).testBit i := by
+    have hu : macUnpack I c.mac (macTagMsg e c.mac) i =
+        ((I (ir.valueField c.mac.tag)).toNat
+          (e.late c.mac.tag 0 + e.asg.pad c.mac.tag 0)).testBit i := by
       unfold macUnpack macTagMsg
       rw [toNat_castElt_of_eq htag]
     rw [hu]
     rcases (by omega : bt = 0 ∨ bt = 1) with rfl | rfl
-    · have : ¬ ((I (ir.valueField c.real.tag)).toNat
-          (e.late c.real.tag 0 + e.asg.pad c.real.tag 0)).testBit i := fun hh => by
+    · have : ¬ ((I (ir.valueField c.mac.tag)).toNat
+          (e.late c.mac.tag 0 + e.asg.pad c.mac.tag 0)).testBit i := fun hh => by
         have := hiff.2 hh
         omega
       simp [this]
@@ -359,16 +359,16 @@ structure ModularTailHolds (e : ir.Env I) (c : CrossPred) (t : ModularTail) : Pr
   /-- `y` reads bits. -/
   yBits : Bits01 ir (ir.reader e) c.dy c.y
   /-- The H half holds at the key vector, where there is no H predicate. -/
-  macH : c.real.hPredicate = none → ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)
+  macH : c.mac.hPredicate = none → ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac)
   /-- The quotient's coordinates are below `qbar accMax`. -/
-  ranges : ∀ i < c.real.width, e.ranges t.quotient i < ModularMac.qbar t.accMax
+  ranges : ∀ i < c.mac.width, e.ranges t.quotient i < ModularMac.qbar t.accMax
 
 /-- **The MAC field of a checked modular tail is a binary MAC field** of the MAC's width and the
 record's taps (`Interp.ModularTailModel` at the rows' weights, which lie in the MAC field,
 `valueField_of_macWeightsB`). -/
 theorem MacModularCore.macFieldOk (F : ir.MacFacts I primeNodes) {pid : ℕ} {c : CrossPred}
     {t : ModularTail} (hc : ir.CrossAt pid c) (h : ir.MacModularCore pid c t) :
-    I.MacFieldOk c.real.macField c.real.width t.taps.toFinset := by
+    I.MacFieldOk c.mac.macField c.mac.width t.taps.toFinset := by
   obtain ⟨y', rhs, hbody, -, hs⟩ := h.tailOk.rows.body
   obtain ⟨hMF, -⟩ := F.model.modular pid c t hc h.tail y' rhs hbody
   rw [valueField_of_macWeightsB hs.weights] at hMF
@@ -378,7 +378,7 @@ theorem MacModularCore.macFieldOk (F : ir.MacFacts I primeNodes) {pid : ℕ} {c 
 and chunks and the record's taps (`ModularRowSides.accMax`, `convMax_of_macConvMax?`). -/
 theorem ModularTailOk.accMax_eq {pid : ℕ} {c : CrossPred} {t : ModularTail}
     (h : ir.ModularTailOk pid c t) :
-    t.accMax = ModularMac.accMax c.real.width c.real.chunks t.taps.toFinset := by
+    t.accMax = ModularMac.accMax c.mac.width c.mac.chunks t.taps.toFinset := by
   obtain ⟨y', rhs, -, -, hs⟩ := h.rows.body
   obtain ⟨m, hm, hacc⟩ := hs.accMax
   rw [hacc, ModularMac.accMax, convMax_of_macConvMax? hm]
@@ -391,17 +391,17 @@ quotient equal to the quotient message's coordinates gives `ModularMac.Tail` at 
 and the values read in `e`. -/
 structure ModularTailAt (e : ir.Env I) (c : CrossPred) (t : ModularTail) : Prop where
   /-- The accumulator bound is `ModularMac.accMax`. -/
-  accMax : t.accMax = ModularMac.accMax c.real.width c.real.chunks t.taps.toFinset
+  accMax : t.accMax = ModularMac.accMax c.mac.width c.mac.chunks t.taps.toFinset
   /-- A basis, a quotient and the tail's checks. -/
-  tail : ∃ Bs : Conv.ConvBasis c.real.width t.taps.toFinset (I c.real.macField).K,
-    (∀ z j, Bs.unpack z j = macUnpack I c.real z j) ∧
-    (∀ j, Bs.e j = (I c.real.macField).decode 2 ^ (j : ℕ)) ∧
-    ∃ m : Fin c.real.width → Fin (ModularMac.qbar t.accMax),
+  tail : ∃ Bs : Conv.ConvBasis c.mac.width t.taps.toFinset (I c.mac.macField).K,
+    (∀ z j, Bs.unpack z j = macUnpack I c.mac z j) ∧
+    (∀ j, Bs.e j = (I c.mac.macField).decode 2 ^ (j : ℕ)) ∧
+    ∃ m : Fin c.mac.width → Fin (ModularMac.qbar t.accMax),
       (∀ i, (m i : ℕ) = e.ranges t.quotient i) ∧
-      ModularMac.Tail t.taps.toFinset Bs.toMACBasis t.accMax (ir.macKeyVec e c.real)
-        (ir.modularXH (ir.reader e) c.dx c.x c.real) (ir.modularXA (ir.reader e) c.dy c.y c.real)
-        (macTagPad e c.real) (ir.modularCellsAt (ir.reader e) c.dy t c.real.width) 0
-        (macTagMsg e c.real) m (ir.modularCarriesAt (ir.reader e) c.dy t c.real.width)
+      ModularMac.Tail t.taps.toFinset Bs.toMACBasis t.accMax (ir.macKeyVec e c.mac)
+        (ir.modularXH (ir.reader e) c.dx c.x c.mac) (ir.modularXA (ir.reader e) c.dy c.y c.mac)
+        (macTagPad e c.mac) (ir.modularCellsAt (ir.reader e) c.dy t c.mac.width) 0
+        (macTagMsg e c.mac) m (ir.modularCarriesAt (ir.reader e) c.dy t c.mac.width)
 
 /-- **The rows of a modular tail read as the field-level tail relation**, where the rows hold,
 the carries are bits, the H half holds at the key vector and the quotient's coordinates are below
@@ -410,9 +410,9 @@ theorem MacModularCore.tail_holds (F : ir.MacFacts I primeNodes) {pid : ℕ} {c 
     {t : ModularTail} {e : ir.Env I} (hc : ir.CrossAt pid c) (h : ir.MacModularCore pid c t)
     (hy : Bits01 ir (ir.reader e) c.dy c.y)
     (hrows : ir.HoldsWith (ir.reader e) (ir.predicate t.rows).body)
-    (hcar : ∀ i < c.real.width, ir.reader e t.carries i = 0 ∨ ir.reader e t.carries i = 1)
-    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real))
-    (hR : ∀ i < c.real.width, e.ranges t.quotient i < ModularMac.qbar t.accMax) :
+    (hcar : ∀ i < c.mac.width, ir.reader e t.carries i = 0 ∨ ir.reader e t.carries i = 1)
+    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac))
+    (hR : ∀ i < c.mac.width, e.ranges t.quotient i < ModularMac.qbar t.accMax) :
     ir.ModularTailAt e c t := by
   classical
   obtain ⟨y', rhs, hbody, -, hs⟩ := h.tailOk.rows.body
@@ -423,11 +423,11 @@ theorem MacModularCore.tail_holds (F : ir.MacFacts I primeNodes) {pid : ℕ} {c 
   have hrf := valueField_of_macWeightsB hs.weights
   have hch2 := charOf_eq_two_of_macFieldOk F.registered h.field hMF
   have hacc : ∀ i, ir.macConvAcc (ir.reader e) c t i =
-      ModularMac.acc t.taps.toFinset Bs.toMACBasis (ir.macKeyVec e c.real)
-        (ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.real)) i := by
+      ModularMac.acc t.taps.toFinset Bs.toMACBasis (ir.macKeyVec e c.mac)
+        (ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.mac)) i := by
     intro i
     simp only [macConvAcc]
-    rw [ModularMac.accU_eq_acc (B := Bs.toMACBasis) (r' := ir.macKeyVec e c.real)
+    rw [ModularMac.accU_eq_acc (B := Bs.toMACBasis) (r' := ir.macKeyVec e c.mac)
       (fun k j => by
         rw [hunp, ← reader_macWeights F.lawful e h.field (by rw [hch2]; omega) hs.weights k,
           toNat_castElt_of_eq hrf])]
@@ -449,17 +449,17 @@ theorem MacModularCore.tail_holds (F : ir.MacFacts I primeNodes) {pid : ℕ} {c 
     rw [hbody] at hhold
     have hlen0 := (h.tailOk.rows.sides hbody).1.len
     have hlen : (i : ℕ) < ir.exprLen
-        (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') := by
-      have hL' : ir.exprLen (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') =
-          ir.exprLen y' / (c.real.chunks * c.real.width) * c.real.width := rfl
+        (.apply (.macConv t.weights c.mac.width c.mac.chunks t.taps) y') := by
+      have hL' : ir.exprLen (.apply (.macConv t.weights c.mac.width c.mac.chunks t.taps) y') =
+          ir.exprLen y' / (c.mac.chunks * c.mac.width) * c.mac.width := rfl
       rw [hL', hlen0, Nat.div_self (Nat.mul_pos h.chunksPos (by have := i.2; omega))]
       simp
     have hi := hhold i hlen
     change ir.modularRowLhs (ir.reader e) c t y' i = _ at hi
     rw [h.row_eq_acc F hc hbody (fun _ _ hk j => reader_of_constant e hk j) hy i,
       hacc i, h.rhs_eval F hc hbody e i] at hi
-    have hu : Bs.toMACBasis.unpack (macTagMsg e c.real) i =
-        macUnpack I c.real (macTagMsg e c.real) i := hunp _ _
+    have hu : Bs.toMACBasis.unpack (macTagMsg e c.mac) i =
+        macUnpack I c.mac (macTagMsg e c.mac) i := hunp _ _
     simp only [Pi.zero_apply, sub_zero, hu]
     linear_combination -hi
   · intro i
@@ -483,11 +483,11 @@ theorem MacModularCore.rows_holds (F : ir.MacFacts I primeNodes) {pid : ℕ} {c 
   have hrf := valueField_of_macWeightsB hs.weights
   have hch2 := charOf_eq_two_of_macFieldOk F.registered h.field hMF
   have hacc : ∀ i, ir.macConvAcc (ir.reader e) c t i =
-      ModularMac.acc t.taps.toFinset Bs.toMACBasis (ir.macKeyVec e c.real)
-        (ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.real)) i := by
+      ModularMac.acc t.taps.toFinset Bs.toMACBasis (ir.macKeyVec e c.mac)
+        (ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.mac)) i := by
     intro i
     simp only [macConvAcc]
-    rw [ModularMac.accU_eq_acc (B := Bs.toMACBasis) (r' := ir.macKeyVec e c.real)
+    rw [ModularMac.accU_eq_acc (B := Bs.toMACBasis) (r' := ir.macKeyVec e c.mac)
       (fun k j => by
         rw [hunp, ← reader_macWeights F.lawful e h.field (by rw [hch2]; omega) hs.weights k]
         simp only [macUnpack]
@@ -496,11 +496,11 @@ theorem MacModularCore.rows_holds (F : ir.MacFacts I primeNodes) {pid : ℕ} {c 
   rw [hbody]
   intro i hi
   have hlen0 := (h.tailOk.rows.sides hbody).1.len
-  have hiw : i < c.real.width := by
-    have hL' : ir.exprLen (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') =
-        ir.exprLen y' / (c.real.chunks * c.real.width) * c.real.width := rfl
+  have hiw : i < c.mac.width := by
+    have hL' : ir.exprLen (.apply (.macConv t.weights c.mac.width c.mac.chunks t.taps) y') =
+        ir.exprLen y' / (c.mac.chunks * c.mac.width) * c.mac.width := rfl
     rw [hL', hlen0] at hi
-    rcases Nat.eq_zero_or_pos (c.real.chunks * c.real.width) with h0 | h0
+    rcases Nat.eq_zero_or_pos (c.mac.chunks * c.mac.width) with h0 | h0
     · rw [h0] at hi
       simp at hi
     · rwa [Nat.div_self h0, one_mul] at hi
@@ -510,8 +510,8 @@ theorem MacModularCore.rows_holds (F : ir.MacFacts I primeNodes) {pid : ℕ} {c 
   have hr : ir.evalWith (ir.reader e) c.dy rhs i = _ := h.rhs_eval F hc hbody e ⟨i, hiw⟩
   rw [hr]
   have hrow := hT.rows ⟨i, hiw⟩
-  have hu : Bs.toMACBasis.unpack (macTagMsg e c.real) ⟨i, hiw⟩ =
-      macUnpack I c.real (macTagMsg e c.real) ⟨i, hiw⟩ := hunp _ _
+  have hu : Bs.toMACBasis.unpack (macTagMsg e c.mac) ⟨i, hiw⟩ =
+      macUnpack I c.mac (macTagMsg e c.mac) ⟨i, hiw⟩ := hunp _ _
   rw [← hm ⟨i, hiw⟩]
   simp only [Pi.zero_apply, sub_zero, hu] at hrow
   linear_combination -hrow
@@ -571,9 +571,9 @@ theorem MacModularCore.sidesCheckAt (F : ir.MacFacts I primeNodes) {pid : ℕ} {
     {t : ModularTail} {e : ir.Env I} (hc : ir.CrossAt pid c) (h : ir.MacModularCore pid c t)
     (hy : Bits01 ir (ir.reader e) c.dy c.y)
     (hrows : ir.HoldsWith (ir.reader e) (ir.predicate t.rows).body)
-    (hcar : ∀ i < c.real.width, ir.reader e t.carries i = 0 ∨ ir.reader e t.carries i = 1)
-    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real))
-    (hR : ∀ i < c.real.width, e.ranges t.quotient i < ModularMac.qbar t.accMax) :
+    (hcar : ∀ i < c.mac.width, ir.reader e t.carries i = 0 ∨ ir.reader e t.carries i = 1)
+    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac))
+    (hR : ∀ i < c.mac.width, e.ranges t.quotient i < ModularMac.qbar t.accMax) :
     ir.MacSidesCheck e c := by
   classical
   have hta := h.tail_holds F hc hy hrows hcar hH hR
@@ -586,21 +586,21 @@ theorem MacModularCore.sidesCheckAt (F : ir.MacFacts I primeNodes) {pid : ℕ} {
   have hy6 := ModularMac.tag_eq_maskedMAC Bs hta.accMax
     (p := (ir.field (ir.domainField c.dy)).characteristic) h.tailOk.char hTail
   have hch : ∀ k, ir.chunksH e c k =
-      MAC.pack Bs.toMACBasis (ir.modularXH (ir.reader e) c.dx c.x c.real k) := by
+      MAC.pack Bs.toMACBasis (ir.modularXH (ir.reader e) c.dx c.x c.mac k) := by
     intro k
     simp only [chunksH, macChunkH, MAC.pack, modularXH]
     refine Finset.sum_congr rfl fun j _ => ?_
     rw [heB j]
     ring
-  have hA : ir.chunksA e c.dy c.y c.real =
-      ModularMac.packBits Bs.toMACBasis (ir.modularXA (ir.reader e) c.dy c.y c.real) := by
+  have hA : ir.chunksA e c.dy c.y c.mac =
+      ModularMac.packBits Bs.toMACBasis (ir.modularXA (ir.reader e) c.dy c.y c.mac) := by
     funext k
     simp only [chunksA, macChunkA, ModularMac.packBits, MAC.pack, modularXA]
     refine Finset.sum_congr rfl fun j _ => ?_
     rw [heB j]
     exact mul_comm _ _
   have hP : ir.modularParTag e c t = ModularMac.parPad Bs.toMACBasis t.accMax
-      (ir.modularCellsAt (ir.reader e) c.dy t c.real.width) := by
+      (ir.modularCellsAt (ir.reader e) c.dy t c.mac.width) := by
     simp only [modularParTag, ModularMac.parPad, MAC.pack, modularCellsAt]
     refine Finset.sum_congr rfl fun j _ => ?_
     rw [heB j]
@@ -608,16 +608,16 @@ theorem MacModularCore.sidesCheckAt (F : ir.MacFacts I primeNodes) {pid : ℕ} {
   unfold MacSidesCheck
   rw [macSides_modular e h.tail]
   refine ⟨?_, ?_⟩
-  · show MAC.sharedWitnessMAC (ir.chunksH e c) (ir.macKeyVec e c.real) + macTagPad e c.real =
-      macTagMsg e c.real
-    have hsw : MAC.sharedWitnessMAC (ir.chunksH e c) (ir.macKeyVec e c.real) =
-        ∑ k, ir.macKeyVec e c.real k *
-          MAC.pack Bs.toMACBasis (ir.modularXH (ir.reader e) c.dx c.x c.real k) := by
+  · show MAC.sharedWitnessMAC (ir.chunksH e c) (ir.macKeyVec e c.mac) + macTagPad e c.mac =
+      macTagMsg e c.mac
+    have hsw : MAC.sharedWitnessMAC (ir.chunksH e c) (ir.macKeyVec e c.mac) =
+        ∑ k, ir.macKeyVec e c.mac k *
+          MAC.pack Bs.toMACBasis (ir.modularXH (ir.reader e) c.dx c.x c.mac k) := by
       unfold MAC.sharedWitnessMAC
       exact Finset.sum_congr rfl fun k _ => by rw [hch k, mul_comm]
     rw [hsw, ← hTail.tag, add_assoc, CharTwo.add_self_eq_zero, add_zero]
-  · show MAC.sharedWitnessMAC (ir.chunksA e c.dy c.y c.real) (ir.macKeyVec e c.real) +
-      ir.modularParTag e c t = macTagMsg e c.real
+  · show MAC.sharedWitnessMAC (ir.chunksA e c.dy c.y c.mac) (ir.macKeyVec e c.mac) +
+      ir.modularParTag e c t = macTagMsg e c.mac
     rw [hA, hP]
     exact hy6
 

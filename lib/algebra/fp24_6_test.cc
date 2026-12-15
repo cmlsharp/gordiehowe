@@ -147,6 +147,30 @@ TEST(Fp24_6, Exhaustive) {
   }
 }
 
+// A lazy sum of products (Accum) equals the sum of the reduced products,
+// at the largest coefficients (m - 1, which make every convolution
+// coefficient largest) and past several of its reductions.
+TEST(Fp24_6, MacMatchesMulAdd) {
+  const uint64_t top = kP - 1;
+  const Elt big = ext.of_scalar_field(
+      std::array<uint64_t, 6>{top, top, top, top, top, top});
+  const Elt small = ext.of_scalar_field(
+      std::array<uint64_t, 6>{3, top, 5, 0, top - 7, 11});
+  for (size_t n : {size_t(1), size_t(Fp24_6::kLazy),
+                   size_t(Fp24_6::kLazy) + 1, 3 * size_t(Fp24_6::kLazy) + 5}) {
+    Fp24_6::Accum acc{};
+    Elt want = ext.zero();
+    Elt x = big;
+    for (size_t i = 0; i < n; ++i) {
+      const Elt &y = i % 3 == 2 ? small : big;
+      ext.mac(acc, x, y);
+      ext.add(want, ext.mulf(x, y));
+      if (i % 5 == 4) x = ext.addf(x, small);
+    }
+    EXPECT_EQ(ext.reduce(acc), want) << n;
+  }
+}
+
 TEST(Fp24_6, OfScalar) {
   // check the identity
   //   of_scalar(sum_i b[i] 2^i) = sum_i b[i] beta(i)

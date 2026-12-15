@@ -37,7 +37,7 @@ def genInputsOf (G : Gens) (v : ℕ) : List ℕ × List ℕ :=
   match G.at v with
   | .tag p =>
     match (ir.predicate p).body with
-    | .cross ⟨_, x, _, _, _, real⟩ => (ir.exprNodes x, [real.key])
+    | .cross ⟨_, x, _, _, _, .mac real⟩ => (ir.exprNodes x, [real.key])
     | _ => ([], [])
   | .acc p =>
     match (ir.predicate p).body with

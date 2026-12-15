@@ -78,7 +78,7 @@ environment, at the MAC's tail `p`: the tag's generated value (`tagGen`, its gen
 the tag of the cross-field `equal` `pid`) at the source environment, which reads the `x` operand
 alike (`hx`: it reads no late value). -/
 theorem macTagC_honest {pid dx : ℕ} {x : Expr} {dy : ℕ} {y' : Expr} {k : CrossKind}
-    {real : MacRealization} (hb : (ir.predicate pid).body = .cross ⟨dx, x, dy, y', k, real⟩)
+    {real : MacRealization} (hb : (ir.predicate pid).body = .cross ⟨dx, x, dy, y', k, .mac real⟩)
     {p : TailRealization} (hpt : real.tail = p)
     (htagB : ir.macTagB real = true) (hgen : G.at real.tag = .tag pid)
     (hns : ¬ ir.IsSourceValue real.tag) (hlate : ir.IsLate real.tag)
@@ -194,7 +194,7 @@ structure MacBaseC (S : Structure) (G : Gens) where
   /-- Its MAC realization. -/
   real : MacRealization
   hpid : pid < ir.predicates.length
-  hb : (ir.predicate pid).body = .cross ⟨dx, x, cdy, cy, k, real⟩
+  hb : (ir.predicate pid).body = .cross ⟨dx, x, cdy, cy, k, .mac real⟩
   /-- The check's domain. -/
   dy : ℕ
   /-- The check's operand. -/
@@ -352,7 +352,7 @@ theorem blind_mem : M.sb ∈ M.real.tail.blinds := by
 /-- **A MAC with an H predicate is hosted** (`MacTwoCore.noH`), at its tail `p`; the H
 predicate is the realization's. -/
 theorem hok_of_hPred {q : ℕ} (hq : M.real.hPredIs q = true) :
-    ∃ p, ir.MacHostedCore M.pid ⟨M.dx, M.x, M.cdy, M.cy, M.k, M.real⟩ p ∧
+    ∃ p, ir.MacHostedCore M.pid ⟨M.dx, M.x, M.cdy, M.cy, M.k, .mac M.real⟩ p ∧
       M.real.hPredicate = some q := by
   rcases M.hside with ⟨p, hok, -⟩ | ⟨p, -, h, -⟩ | ⟨p, -, h, -⟩
   · exact ⟨p, hok, by simpa [MacRealization.hPredIs] using hq⟩
@@ -402,7 +402,7 @@ holds, the `x` operand and the check's operand read bits, and the check's operan
 is its indicator. -/
 structure Source (rd : ir.Valuation I) : Prop where
   /-- The cross-field `equal` holds. -/
-  cross : ir.HoldsWith rd (.cross ⟨M.dx, M.x, M.cdy, M.cy, M.k, M.real⟩)
+  cross : ir.HoldsWith rd (.cross ⟨M.dx, M.x, M.cdy, M.cy, M.k, .mac M.real⟩)
   /-- The `x` operand reads bits. -/
   xbits : ∀ i < ir.exprLen M.x, ir.evalWith rd M.dx M.x i = 0 ∨ ir.evalWith rd M.dx M.x i = 1
   /-- The check's operand reads bits. -/

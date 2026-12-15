@@ -255,6 +255,7 @@ class DerivsWriter {
         out.ctor(24); tails(); out.ctor(s.h == ir::kNone ? 0 : 1);
         if (s.h != ir::kNone) out.nat(s.h);
         nats(out, s.premises); break;
+      case S::kLink: out.ctor(33); break;
       case S::kLinop: out.ctor(25); out.ctor(2); out.nat(s.src_arg); p(0); break;
       case S::kConclude: out.ctor(26); p(0); break;
       case S::kHyp: out.ctor(27); out.nat(s.id); break;

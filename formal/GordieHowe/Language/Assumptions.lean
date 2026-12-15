@@ -66,9 +66,11 @@ theorem castElt_of_ne {I : Interp} {a b : ℕ} (h : a ≠ b) (x : (I a).K) :
 
 namespace InputBlock
 
-/-- **The input of coordinate `i` of value `v`** in a committed block of `v` holding it. -/
+/-- **The input of coordinate `i` of value `v`** in a committed or linked block of `v` holding
+it. -/
 def committedPos (v i : ℕ) : InputBlock → Option ℕ
   | .committed u a n => if u = v ∧ i < n then some (a + i) else none
+  | .linked u a n => if u = v ∧ i < n then some (a + i) else none
   | _ => none
 
 /-- **The input of coordinate `i` of late value `v`'s pad** in a pad block of `v` holding it. -/
@@ -94,9 +96,11 @@ def pubValue? {K : Type} (pv : ℕ → ℕ → K) (rp : RealPub → ℕ → K) (
   | _ => none
 
 /-- **The value of private input `j`** in a block holding it: a committed coordinate read by `cv`, a
-pad by `pv`, a bit view by `vv`; zero for filler and batch pads. -/
+pad by `pv`, a bit view by `vv`; zero for filler and batch pads. A linked block's coordinates are
+read like a committed block's. -/
 def privValue? {K : Type} [Zero K] (cv pv vv : ℕ → ℕ → K) (j : ℕ) : InputBlock → Option K
   | .committed u a n => if a ≤ j ∧ j < a + n then some (cv u (j - a)) else none
+  | .linked u a n => if a ≤ j ∧ j < a + n then some (cv u (j - a)) else none
   | .pad u a n => if a ≤ j ∧ j < a + n then some (pv u (j - a)) else none
   | .view u a n => if a ≤ j ∧ j < a + n then some (vv u (j - a)) else none
   | .batchPads _ a n => if a ≤ j ∧ j < a + n then some 0 else none
@@ -194,26 +198,99 @@ theorem logupHoldsAt_reader_iff_redraw (e : ir.Env I) {t g j v : ℕ} (hv : ir.c
 /-- **The H half of cross-field `equal` `p` stated by the compiler's own circuit** at `rd`
 (`RealCircuit.macH`, `MacRealization.ownH`): `MacHHoldsAt` at the key vector of the key form
 read from the value holding the key (`chalNode`); false when no value holds the key; true when the
-compiler does not state the H half by its own circuit or `p` is no cross-field `equal`. -/
+compiler does not state the H half by its own circuit, `p` is a link or no cross-field `equal`. -/
 def MacHHolds (rd : ir.Valuation I) (p : ℕ) : Prop :=
   match (ir.predicate p).body with
   | .cross c =>
-    match c.real.ownH, ir.chalNode c.real.key with
-    | true, some v =>
-      ir.MacHHoldsAt rd c (c.real.keys.keyVec c.real.chunks fun i => castElt (rd v i))
-    | true, none => False
-    | false, _ => True
+    match c.real with
+    | .mac _ =>
+      match c.mac.ownH, ir.chalNode c.mac.key with
+      | true, some v =>
+        ir.MacHHoldsAt rd c (c.mac.keys.keyVec c.mac.chunks fun i => castElt (rd v i))
+      | true, none => False
+      | false, _ => True
+    | .link _ => True
   | _ => True
+
+/-- **The link tree `t` of a link holds** at the link circuit's inputs: its public values `pub`
+(`LinkShape.publics` of them, tree after tree), its shared bits `x`, its mask's bits `mask` and its
+one-time pad `otp` (C++ `link::link_tree`). With `n_d = shared + bits` data leaves and `q = qbits`
+quotient leaves, tree `t` reads its publics from `a = t · (n_d + q + 1)`: the product of its leaves
+is its target `pub (a + n_d + q)`. Data leaf `i` is `1 + pub (a + i) · b_i`, `b_i` the shared bit
+`i` then the tree's mask bit (from bit `t · bits` of the mask when the link is exact, from bit `0`
+otherwise). Quotient leaf `j` is `pub (a + n_d + j) + (Q ^ 2 ^ j − 1) · otp (q · t + j)`, where
+`Q = g ^ (M − p mod M)`, `g` the generator, `p` the odd field's characteristic and `M = 2 ^ m − 1`
+the order of the binary field's group. -/
+def LinkTreeHolds {K : Type*} [CommRing K] (sh : LinkShape) (g : K) (p t : ℕ)
+    (pub x mask otp : ℕ → K) : Prop :=
+  let nd := sh.shared + sh.bits
+  let a := t * (nd + sh.qbits + 1)
+  let m0 := if sh.exact then t * sh.bits else 0
+  let M := 2 ^ sh.groupBits - 1
+  let Q := g ^ (M - p % M)
+  (∏ i ∈ Finset.range (nd + sh.qbits),
+    if i < nd then 1 + pub (a + i) * (if i < sh.shared then x i else mask (m0 + (i - sh.shared)))
+    else pub (a + i) + (Q ^ 2 ^ (i - nd) - 1) * otp (sh.qbits * t + (i - nd))) =
+    pub (a + nd + sh.qbits)
+
+/-- **Some public values make every link tree hold**: the target is one of them, so the public
+values that are zero but for the target, the product of the leaves at them, make `LinkTreeHolds`
+hold. -/
+theorem exists_linkTreeHolds {K : Type*} [CommRing K] (sh : LinkShape) (g : K) (p t : ℕ)
+    (x mask otp : ℕ → K) : ∃ pub, LinkTreeHolds sh g p t pub x mask otp := by
+  classical
+  refine ⟨fun j => if j = t * (sh.shared + sh.bits + sh.qbits + 1) + (sh.shared + sh.bits) +
+      sh.qbits then ∏ i ∈ Finset.range (sh.shared + sh.bits + sh.qbits),
+      (if i < sh.shared + sh.bits then (1 : K) else
+        ((g ^ (2 ^ sh.groupBits - 1 - p % (2 ^ sh.groupBits - 1))) ^ 2 ^ (i - (sh.shared + sh.bits))
+          - 1) * otp (sh.qbits * t + (i - (sh.shared + sh.bits)))) else 0, ?_⟩
+  simp only [LinkTreeHolds]
+  rw [if_true]
+  refine Finset.prod_congr rfl fun i hi => ?_
+  have hi' := Finset.mem_range.1 hi
+  have hne : t * (sh.shared + sh.bits + sh.qbits + 1) + i ≠
+      t * (sh.shared + sh.bits + sh.qbits + 1) + (sh.shared + sh.bits) + sh.qbits := by
+    omega
+  by_cases hd : i < sh.shared + sh.bits <;> simp [hd, hne]
 
 /-- **A realization circuit holds** at `rd`: a LogUp identity (`LogupHoldsAt`), the H half of a
 cross-field `equal` (`MacHHolds`). A circuit named only by its C++ name (`RealCircuit.named`) or not
-modeled (`RealCircuit.unmodeled`) is given no meaning;
-this is the one function that reads them. -/
+modeled (`RealCircuit.unmodeled`) is given no meaning; this is the one function that reads them.
+
+A link's tree (`RealCircuit.linkTree p t`) holds when some public values make `LinkTreeHolds` hold
+at the H operand's coordinates, the mask's bits and the one-time pad. This is vacuous: the target is
+one of the public values, so the public values with every other entry zero and the target the
+product of the leaves always make it hold (`realHolds_linkTree`). The link's public values are not
+values of the program: they are computed from A's GKR branch (`eta`, A's input weights, `mu`, the
+rescalings and the masked quotients), which the run does not carry (`realPubValue`). What an
+accepted link tree enforces is stated at the circuit's input vector
+(`linkTreeHolds_of_linkTreeB`); its meaning at the program's values is M2's. -/
 def RealHolds (rd : ir.Valuation I) : RealCircuit → Prop
   | .logup t g r => ir.LogupHoldsAt rd t g r
   | .macH p => ir.MacHHolds rd p
   | .named _ => True
   | .unmodeled _ => True
+  | .linkTree p t =>
+    match (ir.predicate p).body with
+    | .cross c =>
+      match c.real with
+      | .link L =>
+        ∃ pub : ℕ → (I (ir.domainField c.dx)).K,
+          LinkTreeHolds L.shape ((I (ir.domainField c.dx)).decode L.generator)
+            (ir.field (ir.domainField c.dy)).characteristic t pub (ir.evalWith rd c.dx c.x)
+            (fun i => castElt (rd L.maskBits i)) (fun i => castElt (rd L.otp i))
+      | .mac _ => True
+    | _ => True
+
+/-- **Every link tree holds** at any valuation: `RealHolds` at a link tree is vacuous
+(`exists_linkTreeHolds`). -/
+theorem realHolds_linkTree (rd : ir.Valuation I) (p t : ℕ) : ir.RealHolds rd (.linkTree p t) := by
+  simp only [RealHolds]
+  split
+  · split
+    · exact exists_linkTreeHolds _ _ _ _ _ _ _
+    · trivial
+  · trivial
 
 /-! ## The meaning of a circuit -/
 
@@ -253,13 +330,17 @@ def CircuitHolds (c : ℕ) (rd : ir.Valuation I) : Prop :=
 
 /-- **A realization input's coordinate `j`** at the run `r`, in circuit `c`'s field: the weight
 `1/(α − j)` of table `t`, `α` the run's challenge of the copy (`copyChal`: the table's challenge, or
-the challenge of its second draw) (`0` for an input named only by its C++ name or read only by an
-unmodeled circuit). -/
+the challenge of its second draw) (`0` for an input named only by its C++ name, read only by an
+unmodeled circuit, or a link's publics). A link's public values are supplied by A's GKR branch
+(C++ `link::encode` of `eta`, A's input weights, `mu`, the rescalings and the masked quotients),
+which the run does not carry; M2 must prove they are that encoding once the run carries A's link
+transcript. -/
 def realPubValue (c : ℕ) (r : (ir.layout I).Run) : RealPub → ℕ → (I (ir.circField c)).K
   | .weights t w, j =>
     (castElt (ir.chalRead I r.chal (ir.copyChal t w) 0) - (j : (I (ir.circField c)).K))⁻¹
   | .named _, _ => 0
   | .unmodeled _, _ => 0
+  | .linkPublics _, _ => 0
 
 /-- **The verifier's public input `j` of circuit `c`** at the statement `x` and the run `r`: `1` at
 input `0`; in a public block, the block's value read by the semantics at the zero committed

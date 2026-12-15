@@ -6,6 +6,7 @@ module
 public import GordieHoweNative.Language.RealizedProgram.CellsLowering
 public import GordieHoweNative.Language.RealizedProgram.Views
 public import GordieHoweNative.Language.RealizedProgram.StructureCheck
+public import GordieHoweNative.Language.RealizedProgram.LinkSites
 
 /-!
 # GordieHowe: the compiled definitions of `GordieHowe.Language.RealizedProgram.Placement`
@@ -124,7 +125,7 @@ def logupRedrawHostsE : Except StructFailure Unit :=
 /-- **Input block `b` of circuit `C` is a first copy's, or a second copy's that the circuit
 reads**: a second copy's weights block `.weights t (some j)` names a table of the program, `j` is
 the redraw of its challenge (`copyOkB`), and some group's LogUp identity at `j` is an entry of
-`C`; every other block passes. -/
+`C`; every other block passes (a link's blocks are placed by the field reader's `blockOkT`). -/
 def redrawWeightsB (C : Circuit) : InputBlock → Bool
   | .realizationPub (.weights t (some j)) _ _ =>
     decide (t < ir.tables.length) && ir.copyOkB t (some j) &&
@@ -139,6 +140,10 @@ def redrawWeightsB (C : Circuit) : InputBlock → Bool
   | .view _ _ _ => true
   | .batchPads _ _ _ => true
   | .filler _ _ => true
+  | .realizationPub (.linkPublics _) _ _ => true
+  | .linked _ _ _ => true
+  | .linkPads _ _ _ => true
+  | .linkShared _ _ _ => true
 
 /-- **The second copies' weights blocks, checked**: every input block of every circuit passes
 `redrawWeightsB` (failure `logupPointer`, naming the circuit and the block). -/
@@ -167,14 +172,14 @@ def alphasE (S : Structure) : Except StructFailure Unit :=
 its key**, the key's value read through `ch` (`MacHNode`). -/
 def macHNodeWithB (ch : ℕ → Option ℕ) (p : ℕ) : Bool :=
   match (ir.predicate p).body with
-  | .cross ⟨_, _, _, _, _, real⟩ =>
+  | .cross ⟨_, _, _, _, _, .mac real⟩ =>
     match real.ownH, ch real.key with
     | true, some v => decide (ir.valueField v = ir.chalField real.key)
     | _, _ => false
   | _ => false
 
 /-- **An entry of a GKR circuit the honest prover covers** (`EntryOk`), the challenges' values
-read through `ch`. -/
+read through `ch`; a link's tree names a tree of a link (`linkTreeOkB`). -/
 def entryOkWithB (ch : ℕ → Option ℕ) : CircuitEntry → Bool
   | .typeCheck p => decide (p < ir.predicates.length)
   | .alignment _ => true
@@ -184,6 +189,7 @@ def entryOkWithB (ch : ℕ → Option ℕ) : CircuitEntry → Bool
   | .realization (.macH p) => decide (p < ir.predicates.length) && ir.macHNodeWithB ch p
   | .realization (.named _) => true
   | .realization (.unmodeled _) => true
+  | .realization (.linkTree p t) => ir.linkTreeOkB p t
 
 /-- **Every entry of every circuit is covered**, read at the challenge values (failure `entry`,
 naming the circuit and the entry). -/

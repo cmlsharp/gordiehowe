@@ -157,6 +157,16 @@ class PlaneSums {
     }
   }
 
+  // The sums' state: state_words() 64-bit words, GF(2)-linear in the rows
+  // added (the XOR of two states is the state of both sets of rows).
+  size_t state_words() const { return acc_.size() * 8; }
+  void store(uint64_t *s) const {
+    std::memcpy(s, acc_.data(), acc_.size() * sizeof(__m512i));
+  }
+  void load(const uint64_t *s) {
+    std::memcpy(acc_.data(), s, acc_.size() * sizeof(__m512i));
+  }
+
  private:
   // The planes of the 8 elements at E: register h, byte 8 j + t, bit i =
   // bit t of byte 8 h + j of row 7 - i.

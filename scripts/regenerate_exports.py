@@ -85,6 +85,7 @@ V2_PROGRAMS = {
     "Falcon512/Ring/Carrier/V2QParams": "v2q-ring",
     "Falcon512/Ring/Native/V2Params": "v2-ring",
     "Falcon512/Ring/Native/V2QParams": "v2q-ring",
+    "MDL/ECDSA/V2Params": "v2-mdl",
     "MLDSA44/Emulated/V2Params": "v2",
     "MLDSA44/Emulated/V2QParams": "v2q",
     "MLDSA44/Native/V2Params": "v2-native",
@@ -93,6 +94,9 @@ V2_PROGRAMS = {
     "MLDSA44/Ring/Carrier/V2QParams": "v2q-ring",
     "MLDSA44/Ring/Native/V2Params": "v2-ring",
     "MLDSA44/Ring/Native/V2QParams": "v2q-ring",
+    "Test/LinkExact/V2Params": "v2-link-exact",
+    "Test/LinkRescaled/V2Params": "v2-link-rescaled",
+    "Test/Quartic/V2Params": "v2-quartic",
 }
 V2_STEPS = tuple(step for step in export_application.V2_STEPS
                  if step[0] in set(V2_PROGRAMS.values()))

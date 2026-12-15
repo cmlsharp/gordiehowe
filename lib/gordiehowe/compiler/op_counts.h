@@ -24,6 +24,14 @@
 // batch's instances. The bit-sliced
 // kernels' byte-lane steps, which no field operation counts, come from
 // their loops' trip counts (BatchOperands::lane_work).
+//
+// The counts are part of the compiler's input: the placement prices them,
+// so a change to a counted kernel's mix of field operations (a product
+// reduced once instead of per term, a mac in place of a mul and an add)
+// changes the placements, and with them the programs and the proofs. A
+// speed-up of a counted kernel keeps its counted operations identical; a
+// cheaper implementation of one operation belongs in the field, below the
+// count.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_COMPILER_OP_COUNTS_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_COMPILER_OP_COUNTS_H_

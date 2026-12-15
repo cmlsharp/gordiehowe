@@ -100,11 +100,11 @@ the field of the weights is a binary MAC field of the MAC's width and the record
 opaque function of every opaque public value `rhs` reads (the tag's bits, `targetBitsB`) returns
 bit `i` of its argument's first coordinate. -/
 def Interp.ModularTailModel (I : Interp) (ir : RealizedProgram) : Prop :=
-  ∀ p c t, ir.CrossAt p c → c.real.tail = .modular t → ∀ y' rhs,
+  ∀ p c t, ir.CrossAt p c → c.mac.tail = .modular t → ∀ y' rhs,
     (ir.predicate t.rows).body =
-        .equal c.dy (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') rhs
+        .equal c.dy (.apply (.macConv t.weights c.mac.width c.mac.chunks t.taps) y') rhs
           .affine →
-      I.MacFieldOk (ir.valueField t.weights) c.real.width t.taps.toFinset ∧
+      I.MacFieldOk (ir.valueField t.weights) c.mac.width t.taps.toFinset ∧
         ∀ v ∈ ir.exprNodes rhs, ∀ nm args, (ir.value v).kind = .pub (.opaque nm args) →
           ∀ xs i, I.opaqueFn nm xs i = if ((xs.headD 0) 0).testBit i then 1 else 0
 
@@ -122,7 +122,7 @@ structure Interp.MacModel (I : Interp) (ir : RealizedProgram) : Prop where
 /-- **The MAC model of a program without modular tails** is its two clauses on the hosted and
 two-tail tails: the clause on modular tails holds vacuously. -/
 theorem Interp.macModel_iff_of_noModular {I : Interp} {ir : RealizedProgram}
-    (h : ∀ p c, ir.CrossAt p c → ∀ t, c.real.tail ≠ .modular t) :
+    (h : ∀ p c, ir.CrossAt p c → ∀ t, c.mac.tail ≠ .modular t) :
     I.MacModel ir ↔ I.ModTailModel ir ∧ I.CharTwoTailModel ir :=
   ⟨fun hM => ⟨hM.mod, hM.two⟩, fun ⟨hmod, htwo⟩ =>
     ⟨hmod, htwo, fun p c t hc ht => absurd ht (h p c hc t)⟩⟩
@@ -136,7 +136,7 @@ def isMacTail (ir : RealizedProgram) (t : ℕ) : Bool :=
   match (ir.predicate t).body with
   | .mod _ 2 (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => true
   | .equal _ (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => true
-  | .cross ⟨_, _, _, _, _, real⟩ =>
+  | .cross ⟨_, _, _, _, _, .mac real⟩ =>
     match real.tail with
     | .hosted _ => false
     | .twoTail _ => false
@@ -148,7 +148,7 @@ predicates (`isMacTail_eq`). -/
 def PredBody.isMacTail : PredBody → Bool
   | .mod _ 2 (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => true
   | .equal _ (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => true
-  | .cross ⟨_, _, _, _, _, real⟩ =>
+  | .cross ⟨_, _, _, _, _, .mac real⟩ =>
     match real.tail with
     | .hosted _ => false
     | .twoTail _ => false
@@ -173,7 +173,7 @@ def macTailsAt (ir : RealizedProgram) (f w : ℕ) (taps : Finset ℕ) (nm : Stri
         | .pub (.opaque nm' _) => nm' == nm
         | _ => false
     | .equal _ (.add (.leaf _) (.apply (.macConv _ _ _ _) _)) (.leaf _) _ => false
-    | .cross ⟨_, _, _, _, _, real⟩ =>
+    | .cross ⟨_, _, _, _, _, .mac real⟩ =>
       match real.tail with
       | .modular t =>
         match (ir.predicate t.rows).body with
@@ -212,8 +212,11 @@ theorem Interp.macModel_of_tails {I : Interp} {ir : RealizedProgram} {f w : ℕ}
     simp [hb] at h1
   · have h1 := List.all_eq_true.1 h _ (predicate_mem hc.lt)
     have hcb := hc.body
-    rcases c with ⟨dx, x, dy, y, k, real⟩
-    dsimp only at hmt hr ⊢
+    rcases c with ⟨dx, x, dy, y, k, real | real⟩
+    -- a link's default MAC realization has a hosted tail
+    swap
+    · simp at hmt
+    dsimp only [CrossPred.mac_mk_mac] at hmt hr ⊢
     simp only [hcb, hmt, hr, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h1
     obtain ⟨⟨⟨hr', rfl⟩, rfl⟩, hall⟩ := h1
     refine ⟨hr' ▸ hF, fun v hv nm' args hk xs i => ?_⟩
@@ -239,9 +242,11 @@ theorem Interp.macModel_of_noTail {I : Interp} {ir : RealizedProgram}
     simp [RealizedProgram.isMacTail, hb] at this
   · have := h p hc.lt
     have hcb := hc.body
-    rcases c with ⟨dx, x, dy, y, k, real⟩
-    dsimp only at hmt
-    simp [RealizedProgram.isMacTail, hcb, hmt] at this
+    rcases c with ⟨dx, x, dy, y, k, real | real⟩
+    · dsimp only [CrossPred.mac_mk_mac] at hmt
+      simp [RealizedProgram.isMacTail, hcb, hmt] at this
+    -- a link's default MAC realization has a hosted tail
+    · simp at hmt
 
 section
 
@@ -747,7 +752,7 @@ theorem crossHolds_of_chunks (hL : I.Lawful ir primeNodes) {rd : ir.Valuation I}
     (he : B.e ⟨0, hw0⟩ = 1) (hch : ∀ c : Fin real.chunks,
       MAC.pack B (fun i => castElt (ir.evalPad rd dx x (c * real.width + i))) =
         MAC.pack B fun j => if ir.evalPad rd dy y (c * real.width + j) = 1 then 1 else 0) :
-    ir.HoldsWith rd (.cross ⟨dx, x, dy, y, k, real⟩) := by
+    ir.HoldsWith rd (.cross ⟨dx, x, dy, y, k, .mac real⟩) := by
   have hdxf : ir.domainField dx < ir.fields.length := hfx ▸ hmf
   have hcx : 1 < (ir.field (ir.domainField dx)).characteristic := by
     rw [hfx]
@@ -875,24 +880,24 @@ theorem evalE_genView (e : ir.Env I) {nch w f : ℕ} {G : Expr} (h : ir.genViewB
     rw [zero_mul, zero_add, reader_genPows e hg ht]
   · cases h
 
-/-- **The H predicate states the H half** (`macHPredB`): under the leaf facts (every field `equal`
-holds), the predicate `U + Σ_c r_c · Σ_i X_H[c w + i] · g_i = 0` gives, in characteristic `2`, with
-`r_c` the key vector's weights (`reader_macWeights`) and the constants `g_i` decoding to the
-generator's powers (`hpow2`, the model's `MacFieldOk.decodePow`), the tag
-`U = Σ_c r_c · chunk_c(X_H)` at the key vector (`MacHHoldsAt`, `macKeyVec`). -/
-theorem macHHolds_of_pred (ho : ir.RefsOrdered) (hI : I.Registered ir)
+/-- `macHHolds_of_pred` at a MAC-realized cross predicate. -/
+private theorem macHHolds_of_pred_mac (ho : ir.RefsOrdered) (hI : I.Registered ir)
     (hL : I.Lawful ir primeNodes) (e : ir.Env I) {pid : ℕ} {c : CrossPred} {p : ℕ}
     (hHp : ir.HoldsWith (ir.reader e) (ir.predicate p).body)
-    (hp : ir.macHPredB pid c p = true) (hfx : ir.domainField c.dx = c.real.macField)
-    (hmf : c.real.macField < ir.fields.length) (htag : ir.macTagB c.real = true)
-    (hpow2 : ∀ j < c.real.width,
-      (I c.real.macField).decode (2 ^ j) = (I c.real.macField).decode 2 ^ j) :
-    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real) := by
-  rcases c with ⟨dx, x, dy, y, k, real⟩
-  dsimp only at hfx hmf htag hpow2 hp ⊢
+    (hp : ir.macHPredB pid c p = true) (hfx : ir.domainField c.dx = c.mac.macField)
+    (hmf : c.mac.macField < ir.fields.length) (htag : ir.macTagB c.mac = true)
+    (hpow2 : ∀ j < c.mac.width,
+      (I c.mac.macField).decode (2 ^ j) = (I c.mac.macField).decode 2 ^ j)
+    (hc : c.real = .mac c.mac) :
+    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac) := by
+  rcases c with ⟨dx, x, dy, y, k, real | lr⟩
+  swap
+  · cases hc
+  dsimp only [CrossPred.mac_mk_mac] at hfx hmf htag hpow2 hp ⊢
   unfold macHPredB at hp
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hp
   obtain ⟨⟨⟨hpl, -⟩, hch2⟩, hp⟩ := hp
+  replace hch2 : ir.charOf real.macField = 2 := hch2
   split at hp
   · rename_i d u n r w x' G z tgt hb
     simp only [Bool.and_eq_true, beq_iff_eq] at hp
@@ -949,6 +954,25 @@ theorem macHHolds_of_pred (ho : ir.RefsOrdered) (hI : I.Registered ir)
     rw [eq_neg_of_add_eq_zero_left h1, CharTwo.neg_eq]
   · cases hp
 
+/-- **The H predicate states the H half** (`macHPredB`): under the leaf facts (every field `equal`
+holds), the predicate `U + Σ_c r_c · Σ_i X_H[c w + i] · g_i = 0` gives, in characteristic `2`, with
+`r_c` the key vector's weights (`reader_macWeights`) and the constants `g_i` decoding to the
+generator's powers (`hpow2`, the model's `MacFieldOk.decodePow`), the tag
+`U = Σ_c r_c · chunk_c(X_H)` at the key vector (`MacHHoldsAt`, `macKeyVec`). -/
+theorem macHHolds_of_pred (ho : ir.RefsOrdered) (hI : I.Registered ir)
+    (hL : I.Lawful ir primeNodes) (e : ir.Env I) {pid : ℕ} {c : CrossPred} {p : ℕ}
+    (hHp : ir.HoldsWith (ir.reader e) (ir.predicate p).body)
+    (hp : ir.macHPredB pid c p = true) (hfx : ir.domainField c.dx = c.mac.macField)
+    (hmf : c.mac.macField < ir.fields.length) (htag : ir.macTagB c.mac = true)
+    (hpow2 : ∀ j < c.mac.width,
+      (I c.mac.macField).decode (2 ^ j) = (I c.mac.macField).decode 2 ^ j) :
+    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac) := by
+  rcases c with ⟨dx, x, dy, y, k, real | lr⟩
+  · exact macHHolds_of_pred_mac ho hI hL e hHp hp hfx hmf htag hpow2 rfl
+  -- a link reads the default MAC realization, as the cross predicate realized by it
+  · exact macHHolds_of_pred_mac (c := ⟨dx, x, dy, y, k, .mac default⟩) ho hI hL e hHp hp hfx hmf
+      htag hpow2 rfl
+
 /-! ## Soundness -/
 
 /-! ## Soundness -/
@@ -1000,11 +1024,11 @@ theorem intOf_eq_ite_of_leafIvl (hwf : ir.WellFormed) (hI : I.Registered ir)
 `Σ_c r_c chunk_c(X_H)` at the key vector, so its message is the masked MAC of the H operand's
 chunks (`chunksH`) with the tag's pad (`macTagPad`). -/
 theorem checkH_of_macH {e : ir.Env I} {c : CrossPred}
-    (htagk : (ir.value c.real.tag).kind = .late)
-    (h : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)) :
-    MAC.sharedWitnessMAC (ir.chunksH e c) (ir.macKeyVec e c.real) + macTagPad e c.real =
-      macTagMsg e c.real := by
-  have hlate : ir.reader e c.real.tag 0 = e.late c.real.tag 0 := by rw [reader_of_late e htagk]
+    (htagk : (ir.value c.mac.tag).kind = .late)
+    (h : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac)) :
+    MAC.sharedWitnessMAC (ir.chunksH e c) (ir.macKeyVec e c.mac) + macTagPad e c.mac =
+      macTagMsg e c.mac := by
+  have hlate : ir.reader e c.mac.tag 0 = e.late c.mac.tag 0 := by rw [reader_of_late e htagk]
   unfold MacHHoldsAt macHostedSum at h
   unfold macTagMsg macTagPad chunksH
   rw [castElt_add, ← hlate, h]
@@ -1457,7 +1481,7 @@ theorem crossHolds_of_chunksA (hL : I.Lawful ir primeNodes) {rd : ir.Valuation I
     (heB : ∀ j, B.e j = (I real.macField).decode 2 ^ (j : ℕ))
     (hch : ∀ c : Fin real.chunks, ir.macChunkA rd real.macField dx x real.width c =
       ir.macChunkA rd real.macField dy y real.width c) :
-    ir.HoldsWith rd (.cross ⟨dx, x, dy, y, k, real⟩) := by
+    ir.HoldsWith rd (.cross ⟨dx, x, dy, y, k, .mac real⟩) := by
   have hone1 : ∀ {a : ℕ}, a < ir.fields.length → 1 < ir.charOf a → (I a).toNat 1 = 1 :=
     fun ha h1 => by simpa using hL.toNat_natCast _ ha 1 h1
   have hzero0 : ∀ {a : ℕ}, a < ir.fields.length → 1 < ir.charOf a → (I a).toNat 0 = 0 :=
@@ -1499,7 +1523,7 @@ theorem crossHolds_of_chunksA (hL : I.Lawful ir primeNodes) {rd : ir.Valuation I
 /-- **A MAC's tail of odd characteristic is no cross-field `equal`**: it is a `mod_2`. -/
 theorem macTailAtB_not_cross {pid d t b : ℕ} {z : Expr} {real : MacRealization}
     (h : ir.macTailAtB pid d z b real t = true) {dx' dy' : ℕ} {x' y' : Expr}
-    {k' : CrossKind} {real' : MacRealization} :
+    {k' : CrossKind} {real' : CrossRealization} :
     (ir.predicate t).body ≠ .cross ⟨dx', x', dy', y', k', real'⟩ := fun hb => by
   unfold macTailAtB at h
   rw [hb] at h
@@ -1508,7 +1532,7 @@ theorem macTailAtB_not_cross {pid d t b : ℕ} {z : Expr} {real : MacRealization
 /-- **A MAC's tail of characteristic `2` is no cross-field `equal`**: it is a field `equal`. -/
 theorem macTailTwoB_not_cross {pid d t b : ℕ} {z : Expr} {real : MacRealization}
     (h : ir.macTailTwoB pid d z b real t = true) {dx' dy' : ℕ} {x' y' : Expr}
-    {k' : CrossKind} {real' : MacRealization} :
+    {k' : CrossKind} {real' : CrossRealization} :
     (ir.predicate t).body ≠ .cross ⟨dx', x', dy', y', k', real'⟩ := fun hb => by
   unfold macTailTwoB at h
   rw [hb] at h
@@ -1574,8 +1598,8 @@ theorem macTailB_lt {pid q : ℕ} {c : CrossPred} {t : HostedTail}
 its operand: `y` padded by zeros (`PadsTo`), checked by `macTailAtB` at the blind `b`. -/
 theorem macTailB_pad {pid q : ℕ} {c : CrossPred} {t : HostedTail}
     (h : ir.macTailB pid c t q = true) :
-    ∃ z', ir.zeroPadB (ir.domainField c.dy) (c.real.chunks * c.real.width) z' c.y = true ∧
-      ir.macTailAtB pid c.dy z' t.blind c.real q = true := by
+    ∃ z', ir.zeroPadB (ir.domainField c.dy) (c.mac.chunks * c.mac.width) z' c.y = true ∧
+      ir.macTailAtB pid c.dy z' t.blind c.mac q = true := by
   unfold macTailB at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hlt, hrole⟩, h⟩ := h
@@ -1593,13 +1617,23 @@ theorem macTailB_pad {pid q : ℕ} {c : CrossPred} {t : HostedTail}
 
 /-- **A hosted MAC is hosted by `x`'s domain** (`TailRealization.hostedByX`). -/
 theorem MacHostedCore.tail_hosted {pid : ℕ} {c : CrossPred} {t : HostedTail}
-    (h : ir.MacHostedCore pid c t) : c.real.hosted = true := by
+    (h : ir.MacHostedCore pid c t) : c.mac.hosted = true := by
   simp [MacRealization.hosted, h.tail, TailRealization.hostedByX]
+
+/-- **A MAC meeting `MacCommon` is a MAC realization**: a link's default realization has chunk
+width `0`. -/
+theorem MacCommon.real_eq_mac {pid : ℕ} {c : CrossPred} (h : ir.MacCommon pid c) :
+    c.real = .mac c.mac := by
+  have hw := h.widthPos
+  cases hc : c.real with
+  | mac r => rw [CrossPred.mac_of_real_eq_mac hc]
+  | link l => simp [CrossPred.mac, hc] at hw
 
 /-- **`MacCommon` is checked** (`macCommonB`). -/
 theorem macCommonB_of_common {pid : ℕ} {c : CrossPred} (h : ir.MacCommon pid c) :
     ir.macCommonB pid c = true := by
   unfold macCommonB macBlindsBeforeB
+  rw [h.real_eq_mac]
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
   exact ⟨⟨⟨⟨⟨⟨h.bits, h.widthPos⟩, h.field⟩, h.key⟩, h.tag⟩, h.operands⟩, h.blinds⟩
 
@@ -1614,6 +1648,9 @@ theorem macHostedB_of_hosted {pid : ℕ} {c : CrossPred} (h : ir.MacHosted pid c
 theorem MacCommon.of_B {pid : ℕ} {c : CrossPred} (h : ir.macCommonB pid c = true) :
     ir.MacCommon pid c := by
   unfold macCommonB macBlindsBeforeB at h
+  split at h
+  swap
+  · cases h
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := h
   exact
@@ -1630,7 +1667,7 @@ theorem MacHosted.of_B {pid : ℕ} {c : CrossPred} (h : ir.macHostedB pid c = tr
 
 /-- **A checked hosted MAC at its hosted tail `t` has its interval-free shape.** -/
 theorem MacHostedCore.of_B {pid : ℕ} {c : CrossPred} {t : HostedTail}
-    (ht : c.real.tail = .hosted t) (h : ir.macHostedCoreB pid c = true) :
+    (ht : c.mac.tail = .hosted t) (h : ir.macHostedCoreB pid c = true) :
     ir.MacHostedCore pid c t := by
   unfold macHostedCoreB at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
@@ -1645,7 +1682,7 @@ theorem macHostedCoreB_of_core {pid : ℕ} {c : CrossPred} {t : HostedTail}
 
 /-- **A checked two-tail MAC at its two-tail `t` has its interval-free shape.** -/
 theorem MacTwoCore.of_B {pid : ℕ} {c : CrossPred} {t : TwoTail}
-    (ht : c.real.tail = .twoTail t) (h : ir.macTwoCoreB pid c = true) :
+    (ht : c.mac.tail = .twoTail t) (h : ir.macTwoCoreB pid c = true) :
     ir.MacTwoCore pid c t := by
   unfold macTwoCoreB at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
@@ -1661,7 +1698,7 @@ theorem macTwoCoreB_of_core {pid : ℕ} {c : CrossPred} {t : TwoTail}
 
 /-- **A checked modular MAC at its modular tail `t` has its interval-free shape.** -/
 theorem MacModularCore.of_B {pid : ℕ} {c : CrossPred} {t : ModularTail}
-    (ht : c.real.tail = .modular t) (h : ir.macModularCoreB pid c t = true) :
+    (ht : c.mac.tail = .modular t) (h : ir.macModularCoreB pid c t = true) :
     ir.MacModularCore pid c t := by
   unfold macModularCoreB at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
@@ -1689,7 +1726,7 @@ structure MacOperands (x y : Expr) (real : MacRealization) : Prop where
 /-- **`macOperandsB` decides the operand conditions** of a cross-field `equal` of the
 program. -/
 theorem MacOperands.of_B (hwf : ir.WellFormed) {pid : ℕ} {c : CrossPred} (hc : ir.CrossAt pid c)
-    (h : ir.macOperandsB c.x c.y c.real = true) : ir.MacOperands c.x c.y c.real := by
+    (h : ir.macOperandsB c.x c.y c.mac = true) : ir.MacOperands c.x c.y c.mac := by
   have href := hwf.bodyRefsOk (predicate_mem hc.lt)
   rw [hc.body] at href
   rcases c with ⟨dx, x, dy, y, k, real⟩
@@ -1763,7 +1800,7 @@ structure HostedTailHolds (e : ir.Env I) (pid : ℕ) (c : CrossPred) (t : Hosted
   /-- A tail predicate of the MAC holds. -/
   tail : ∃ q, ir.macTailB pid c t q = true ∧ ir.HoldsWith (ir.reader e) (ir.predicate q).body
   /-- The H half holds at the key vector, where there is no H predicate. -/
-  macH : c.real.hPredicate = none → ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)
+  macH : c.mac.hPredicate = none → ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac)
 
 variable (ir) in
 /-- **What the check over one field of a MAC that no domain hosts reads of the environment**:
@@ -1786,9 +1823,9 @@ variable (ir) in
 the check over `y`'s field (`MacSideHolds`). -/
 structure TwoTailHolds (e : ir.Env I) (pid : ℕ) (c : CrossPred) (t : TwoTail) : Prop where
   /-- The check over `x`'s field. -/
-  x : ir.MacSideHolds e pid c.dx c.x t.blindX c.real
+  x : ir.MacSideHolds e pid c.dx c.x t.blindX c.mac
   /-- The check over `y`'s field. -/
-  y : ir.MacSideHolds e pid c.dy c.y t.blind c.real
+  y : ir.MacSideHolds e pid c.dy c.y t.blind c.mac
 
 /-! ## Soundness, per tail -/
 
@@ -1796,15 +1833,15 @@ structure TwoTailHolds (e : ir.Env I) (pid : ℕ) (c : CrossPred) (t : TwoTail) 
 (`hnone`), or by the H predicate `<mac>.H` of the checked shape, which holds (`hsome`;
 `macHHolds_of_pred`). -/
 theorem MacHosted.macH (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ} {c : CrossPred}
-    (h : ir.MacHosted pid c) (hMF : ∃ taps : Finset ℕ, I.MacFieldOk c.real.macField c.real.width taps)
-    (hnone : c.real.hPredicate = none → ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real))
-    (hsome : ∀ q, c.real.hPredicate = some q → ir.HoldsWith (ir.reader e) (ir.predicate q).body) :
-    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real) := by
+    (h : ir.MacHosted pid c) (hMF : ∃ taps : Finset ℕ, I.MacFieldOk c.mac.macField c.mac.width taps)
+    (hnone : c.mac.hPredicate = none → ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac))
+    (hsome : ∀ q, c.mac.hPredicate = some q → ir.HoldsWith (ir.reader e) (ir.predicate q).body) :
+    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac) := by
   obtain ⟨taps, hMF⟩ := hMF
   have hhalf := h.half
   unfold macHalfB at hhalf
   revert hhalf
-  cases hhp : c.real.hPredicate with
+  cases hhp : c.mac.hPredicate with
   | none => exact fun _ => hnone hhp
   | some q =>
     exact fun hq => macHHolds_of_pred F.wf.refsOrdered F.registered F.lawful e (hsome q hhp) hq
@@ -1816,8 +1853,8 @@ agree. -/
 theorem MacHosted.holds_of_chunks (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ}
     {c : CrossPred} (hc : ir.CrossAt pid c) (h : ir.MacHosted pid c)
     (hch : 2 < ir.charOf (ir.domainField c.dy)) (hy : Bits01 ir (ir.reader e) c.dy c.y)
-    (hMF : ∃ taps : Finset ℕ, I.MacFieldOk c.real.macField c.real.width taps)
-    (hagree : ir.chunksH e c = ir.chunksA e c.dy c.y c.real) :
+    (hMF : ∃ taps : Finset ℕ, I.MacFieldOk c.mac.macField c.mac.width taps)
+    (hagree : ir.chunksH e c = ir.chunksA e c.dy c.y c.mac) :
     ir.HoldsWith (ir.reader e) (.cross c) := by
   obtain ⟨taps, hMF⟩ := hMF
   obtain ⟨B, hunp, heB⟩ := hMF.basis
@@ -1839,10 +1876,10 @@ blind read bits, the tail predicate `q` holds, and the H half holds at the key v
 theorem MacHostedCore.sidesCheck (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ}
     {c : CrossPred} {t : HostedTail} (hc : ir.CrossAt pid c) (h : ir.MacHostedCore pid c t)
     (hbf : ir.valueField t.blind = ir.domainField c.dy)
-    (hbsz : (ir.value t.blind).size = c.real.width) (hy : Bits01 ir (ir.reader e) c.dy c.y)
+    (hbsz : (ir.value t.blind).size = c.mac.width) (hy : Bits01 ir (ir.reader e) c.dy c.y)
     (hb : Bits01 ir (ir.reader e) c.dy (.leaf t.blind)) {q : ℕ} (hq : ir.macTailB pid c t q = true)
     (hT : ir.HoldsWith (ir.reader e) (ir.predicate q).body)
-    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)) :
+    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac)) :
     ir.MacSidesCheck e c := by
   have hyok := hc.operand_y F.wf
   have hdF := domainField_lt F.wf hyok.1
@@ -1856,7 +1893,7 @@ theorem MacHostedCore.sidesCheck (F : ir.MacFacts I primeNodes) {e : ir.Env I} {
   have hY := checkA_of_odd F.wf F.registered F.lawful F.model e hyok.1 hpz.1 h.widthPos h.field
     h.tag h.char hbf hbsz (fun i hi => hb.leaf_ite hi) (fun i hi => hz01.ite hi)
     (macTailB_lt hq) htB' hT
-  have hch : ir.chunksA e c.dy z' c.real = ir.chunksA e c.dy c.y c.real :=
+  have hch : ir.chunksA e c.dy z' c.mac = ir.chunksA e c.dy c.y c.mac :=
     funext fun i => macChunkA_of_padsTo hpz _ _ _
   rw [hch] at hY
   unfold MacSidesCheck
@@ -1867,7 +1904,7 @@ theorem MacHostedCore.sidesCheck (F : ir.MacFacts I primeNodes) {e : ir.Env I} {
 (`Interp.MacModel` at its tail predicate). -/
 theorem HostedTailHolds.macFieldOk (F : ir.MacFacts I primeNodes) {e : ir.Env I} {pid : ℕ}
     {c : CrossPred} {t : HostedTail} (hT : ir.HostedTailHolds e pid c t) :
-    ∃ taps : Finset ℕ, I.MacFieldOk c.real.macField c.real.width taps := by
+    ∃ taps : Finset ℕ, I.MacFieldOk c.mac.macField c.mac.width taps := by
   obtain ⟨q, hq, -⟩ := hT.tail
   obtain ⟨_, -, htB⟩ := macTailB_pad hq
   exact exists_macFieldOk_of_tailAt F.model (macTailB_lt hq) htB
@@ -1945,8 +1982,8 @@ theorem MacTwoCore.holds_of_chunks (F : ir.MacFacts I primeNodes) {e : ir.Env I}
       ir.evalWith (ir.reader e) c.dx c.x i = 1)
     (hy : ∀ i < ir.exprLen c.y, ir.evalWith (ir.reader e) c.dy c.y i = 0 ∨
       ir.evalWith (ir.reader e) c.dy c.y i = 1)
-    (hMF : ∃ taps : Finset ℕ, I.MacFieldOk c.real.macField c.real.width taps)
-    (hagree : ir.chunksA e c.dx c.x c.real = ir.chunksA e c.dy c.y c.real) :
+    (hMF : ∃ taps : Finset ℕ, I.MacFieldOk c.mac.macField c.mac.width taps)
+    (hagree : ir.chunksA e c.dx c.x c.mac = ir.chunksA e c.dy c.y c.mac) :
     ir.HoldsWith (ir.reader e) (.cross c) := by
   obtain ⟨taps, hMF⟩ := hMF
   obtain ⟨B, -, heB⟩ := hMF.basis
@@ -1973,8 +2010,8 @@ theorem MacTwoTailOk.sidesCheck (F : ir.MacFacts I primeNodes) {e : ir.Env I} {p
 /-- **Checks that give one target agree, or the key is bad** (`MacKeyForm.binding` at the MAC's
 sides). -/
 theorem MacSidesCheck.agree_or_bad {e : ir.Env I} {c : CrossPred} (h : ir.MacSidesCheck e c) :
-    (ir.macSides e c).Agree ∨ ir.MacBad e c (macKeyCoords e c.real) :=
-  c.real.keys.binding h
+    (ir.macSides e c).Agree ∨ ir.MacBad e c (macKeyCoords e c.mac) :=
+  c.mac.keys.binding h
 
 /-! ## The event's probability -/
 

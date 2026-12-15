@@ -80,7 +80,7 @@ inline std::map<size_t, size_t> carry_bool_sites(const ir::Program &p) {
   std::map<size_t, size_t> out;
   size_t g = 0;
   for (const ir::Predicate &x : p.predicates) {
-    if (x.body != ir::Predicate::kCross) continue;
+    if (!ir::is_mac(x)) continue;
     const size_t record = g++;
     if (!x.mac.modular) continue;
     const ir::Id carries = x.mac.modular->carries;
@@ -314,6 +314,7 @@ class ProgramBuilder : Lowering {
       with_domain(d, [&](const auto &dm) { domain_predicates(dm); });
     with_domain_all([&](const auto &dm) { mod_predicates(dm); });
     cross_predicates();
+    link_predicates();
     step_ones();
     finish();
     return std::move(P_);
@@ -396,7 +397,7 @@ class ProgramBuilder : Lowering {
     std::vector<std::string> entries;  // constant
     size_t ref = SIZE_MAX;             // challenge / words / late value /
                                        // rangeMessage: the range message
-    bool modular_bits = false;         // padCopy: a modular tail's cells
+    ir::Value::PadMap pad_map = ir::Value::PadMap::kPolynomialBits;
     std::vector<size_t> args;          // opaque arguments (keys)
     std::set<ProgramRead> reads;       // late: closed reads
     std::map<size_t, size_t> degree;   // expr: per challenge
@@ -763,6 +764,10 @@ class ProgramBuilder : Lowering {
       const Node &n = N[id];
       if (n.kind == Kind::kPad) {
         cls_[id] = kPadNode;
+        // A link's mask and one-time pad (key pads, Node::key_pad) mask no
+        // message: committed values of the program (kind keyPad).
+        for (const auto &L : cs_.records().links)
+          if (id == L.mask || id == L.otp) cls_[id] = kValue;
       } else if (n.kind == Kind::kHostInput || n.type.base == Base::kBytes ||
                  (n.kind == Kind::kConstant && n.n == 0)) {
         // Host inputs, Bytes statements and the certify notes' empty
@@ -1029,6 +1034,14 @@ class ProgramBuilder : Lowering {
       v.size = n.n;
       v.shape = n.shape.empty() ? std::vector<size_t>{n.n} : n.shape;
       type_of(dm, n, v);
+      // A link's X_A: its domain does not commit it (no node); its type is
+      // its link's (the cross equal reads it as H's bits).
+      for (const auto &L : cs_.records().links)
+        for (size_t x : L.xa)
+          if (x == id) {
+            v.node_name.clear();
+            v.type_pred = L.name + ".equal";
+          }
       v.bound = n.stmt_bound;
       // A member check's bound, where it lies within the field (Lean
       // `leafIvl` reads a bound N <= p).
@@ -1076,11 +1089,18 @@ class ProgramBuilder : Lowering {
         case Kind::kPadCopy: {
           v.kind = "padCopy";
           auto it = late_of_pad_.find(n.deps.at(0));
-          if (it == late_of_pad_.end())
+          // A link's mask bits copy a key pad, a value: its canonical bits.
+          if (cls_[n.deps.at(0)] == kValue &&
+              N[n.deps.at(0)].kind == Kind::kPad) {
+            v.ref = n.deps.at(0);
+            v.pad_map = ir::Value::PadMap::kCanonicalBits;
+          } else if (it == late_of_pad_.end()) {
             v.unmodeled = "pad copy '" + n.name + "' copies no late value's pad";
-          else
+          } else {
             v.ref = it->second;
-          v.modular_bits = range_of_cells_.count(id) != 0;
+          }
+          if (range_of_cells_.count(id))
+            v.pad_map = ir::Value::PadMap::kModularBits;
           break;
         }
         case Kind::kDerived:
@@ -1118,6 +1138,19 @@ class ProgramBuilder : Lowering {
         case Kind::kAdvice:
           v.kind = bound_.count(id) ? "bound" : late(id) ? "late" : "priv";
           break;
+        case Kind::kPad: {
+          // A key pad's type is its masking space's: Bit for GF(2) in a
+          // binary field, Field for the whole field, else its subfield.
+          v.kind = "keyPad";
+          Node t;
+          t.n = n.n;
+          t.type = n.pad_space == Space::kField ? Type{Base::kField}
+                   : n.pad_space == Space::kPrime && F::kCharacteristicTwo
+                       ? Type{Base::kBit}
+                       : Type{Base::kSubfield, n.pad_degree};
+          type_of(dm, t, v);
+          break;
+        }
         default:
           v.kind = "priv";
           v.unmodeled = "node '" + n.name + "' of an unexported kind";
@@ -3116,6 +3149,50 @@ class ProgramBuilder : Lowering {
     }
   }
 
+  // The cross equals the link in the exponent realizes (mac.h's link;
+  // PlanRecords::Link), one per link: x is X_H, the concatenation of H's
+  // sides, y is X_A, A's, in the link's leaf order. Its realization names
+  // the mask, its bits and the one-time pad (node keys, resolved in
+  // finish()) and the shape; the link circuit's id is set when the
+  // circuits are numbered.
+  void link_predicates() {
+    for (const auto &L : cs_.records().links) {
+      PredRec p;
+      p.name = L.name + ".equal";
+      p.domain = L.h_domain;
+      p.p.body = ir::Predicate::kCross;
+      p.p.domain = Id(L.h_domain);
+      p.p.dy = Id(L.a_domain);
+      ir::LinkRealization l;
+      l.mask = Id(L.mask);
+      l.mask_bits = Id(L.mask_bits);
+      l.otp = Id(L.otp);
+      l.shared = L.shared;
+      l.bits = L.bits;
+      l.coords = L.coords;
+      l.trees = L.trees;
+      l.qbits = L.qbits;
+      l.exact = L.exact;
+      l.group_bits = L.group_bits;
+      l.stride = L.stride;
+      l.generator = L.generator;
+      l.order_factors = L.order_factors;
+      for (const auto &x : L.order_primes) l.order_primes.push_back({x.p, x.a, x.factors});
+      p.p.link = std::move(l);
+      link_pred_[L.name] = preds_.size();
+      describe(std::move(p), [&](PredRec &) {
+        std::vector<Ex> xs, ys;
+        with_domain(L.h_domain, [&](const auto &d) {
+          for (size_t id : L.xh) xs.push_back(leaf(d, id));
+        });
+        with_domain(L.a_domain, [&](const auto &d) {
+          for (size_t id : L.xa) ys.push_back(leaf(d, id));
+        });
+        return std::make_pair(concat(xs), concat(ys));
+      });
+    }
+  }
+
   // ---------------------------------------------------------- finish --
 
   // The export's certificates (ir::Certificates), from the lowerings'
@@ -3145,7 +3222,7 @@ class ProgramBuilder : Lowering {
         below = o;
         o = q.owner;
         const ir::Predicate &c = P_.predicates[o];
-        if (c.body != ir::Predicate::kCross) continue;
+        if (!ir::is_mac(c)) continue;
         const bool hosted = c.mac.blind_x == kNone;
         const auto &tails = preds_[o].tails;
         const bool x_tail =
@@ -3324,20 +3401,20 @@ class ProgramBuilder : Lowering {
       if (x.domain == kNone && allows) return x.field;
       return field_of_domain_.at(x.domain == kNone ? 0 : x.domain);
     };
-    // Lean `isPublicT`: neither committed (priv, bits, padCopy, bound) nor
-    // late.
+    // Lean `isPublicT`: neither committed (priv, bits, padCopy, keyPad,
+    // bound) nor late.
     auto is_public = [&](Id v) {
       const ir::Value::Kind k = P_.values[v].kind;
       return k != ir::Value::kPriv && k != ir::Value::kBits && k != ir::Value::kPadCopy &&
-             k != ir::Value::kBound && k != ir::Value::kLate;
+             k != ir::Value::kKeyPad && k != ir::Value::kBound && k != ir::Value::kLate;
     };
-    // Lean `cellNdT`: 1 for a committed (priv, bits, padCopy, bound) or
-    // late value, 0 otherwise; `Expr.deg` and `Expr.zeroAtZero` per node.
+    // Lean `cellNdT`: 1 for a committed (priv, bits, padCopy, keyPad, bound)
+    // or late value, 0 otherwise; `Expr.deg` and `Expr.zeroAtZero` per node.
     auto cell_nd = [&](Id v) -> uint64_t {
       if (v >= P_.values.size()) return 0;
       const ir::Value::Kind k = P_.values[v].kind;
       return (k == ir::Value::kPriv || k == ir::Value::kBits || k == ir::Value::kPadCopy ||
-              k == ir::Value::kBound || k == ir::Value::kLate)
+              k == ir::Value::kKeyPad || k == ir::Value::kBound || k == ir::Value::kLate)
                  ? 1
                  : 0;
     };
@@ -3875,9 +3952,34 @@ class ProgramBuilder : Lowering {
     // ungrouped digit tail's accumulator and lower digits, or a one-digit
     // tail's accumulator). A MAC no domain hosts has a tail per field: each
     // tail's values are those of its domain.
+    // A link's values (its cross equal P): the key pads R and O, the mask's
+    // canonical bits R_H, and y's leaves X_A, the linked bits; the cross
+    // equal holds by the link step.
     for (size_t p = 0; p < np; ++p) {
       const ir::Predicate &c = P_.predicates[p];
-      if (c.body != ir::Predicate::kCross) continue;
+      if (c.body != ir::Predicate::kCross || !c.link) continue;
+      const ir::LinkRealization &l = *c.link;
+      for (Id v : {l.mask, l.otp})
+        if (v < nv) certs_.gens[v] = CG{CG::kKeyPad, p, 0, 0, 0, false};
+      if (l.mask_bits < nv) certs_.gens[l.mask_bits] = CG{CG::kCanonicalBits, p, 0, 0, 0, false};
+      std::vector<Id> todo{c.rhs};
+      while (!todo.empty()) {
+        const Id e = todo.back();
+        todo.pop_back();
+        if (e >= P_.nodes.size()) continue;
+        const ir::Expr &x = P_.nodes[e];
+        if (x.op == ir::Expr::kConcat) {
+          todo.push_back(x.a);
+          todo.push_back(x.b);
+        } else if (x.op == ir::Expr::kLeaf && size_t(x.x) < nv) {
+          certs_.gens[size_t(x.x)] = CG{CG::kLinked, p, 0, 0, 0, false};
+        }
+      }
+      certs_.comp_derivs[p] = {CS{CS::kLink, p}};
+    }
+    for (size_t p = 0; p < np; ++p) {
+      const ir::Predicate &c = P_.predicates[p];
+      if (!ir::is_mac(c)) continue;
       if (c.mac.tag < nv) certs_.gens[c.mac.tag] = CG{CG::kTag, p, 0, 0, 0, false};
       // A modular tail's carries: one generator for all their coordinates.
       // Its quotient (a range message) and its cells (a pad copy) have none.
@@ -3931,7 +4033,7 @@ class ProgramBuilder : Lowering {
     // site's tail (mac.h, mod.h).
     std::map<size_t, size_t> mac_gadget;
     for (size_t i = 0; i < np; ++i)
-      if (P_.predicates[i].body == ir::Predicate::kCross) mac_gadget.emplace(i, mac_gadget.size());
+      if (ir::is_mac(P_.predicates[i])) mac_gadget.emplace(i, mac_gadget.size());
     // The carries' Boolean checks (carry_bool_sites).
     const std::map<size_t, size_t> carry_bool_site = carry_bool_sites(P_);
     for (size_t q = 0; q < np; ++q) {
@@ -4061,15 +4163,6 @@ class ProgramBuilder : Lowering {
 
   void finish() {
     const auto &N = cs_.nodes();
-    // The link in the exponent (mac.h's link; link.h) has no description
-    // in the program: its uncommitted inputs, its messages after
-    // the odd domain's sumcheck and the public values they fix.
-    if (!cs_.records().links.empty())
-      P_.unmodeled.insert(
-          P_.unmodeled.begin(),
-          "the system has a link in the exponent "
-          "(CompileProfile::exponent_link), which the program export does "
-          "not model");
     // Field and domain tables.
     for (size_t d = 0; d < cs_.num_domains(); ++d) {
       with_domain(d, [&](const auto &dm) {
@@ -4140,7 +4233,8 @@ class ProgramBuilder : Lowering {
       const std::string want = type_node(v);
       if (want.empty()) {
         v.type_source = "none";
-      } else if (v.kind == "priv" || v.kind == "bits" || v.kind == "padCopy") {
+      } else if (v.kind == "priv" || v.kind == "bits" || v.kind == "padCopy" ||
+                 v.kind == "keyPad") {
         v.type_source = v.node_name == want || v.kind == "bits" ? "node" : "pred";
       } else if (v.kind == "late") {
         v.type_source = v.pad_space == want ? "node" : "pred";
@@ -4210,10 +4304,11 @@ class ProgramBuilder : Lowering {
           {"late", ir::Value::kLate},       {"bits", ir::Value::kBits},
           {"padCopy", ir::Value::kPadCopy}, {"message", ir::Value::kMessage},
           {"bound", ir::Value::kBound},
-          {"rangeMessage", ir::Value::kRangeMessage}};
+          {"rangeMessage", ir::Value::kRangeMessage},
+          {"keyPad", ir::Value::kKeyPad}};
       o.kind = kinds.at(v.kind);
       if (o.kind == ir::Value::kPriv || o.kind == ir::Value::kBits ||
-          o.kind == ir::Value::kPadCopy)
+          o.kind == ir::Value::kPadCopy || o.kind == ir::Value::kKeyPad)
         o.node = v.node_name;
       o.type_source = v.type_source == "node"   ? ir::Value::TypeSource::kNode
                       : v.type_source == "pred" ? ir::Value::TypeSource::kPred
@@ -4236,7 +4331,7 @@ class ProgramBuilder : Lowering {
           v.ref != SIZE_MAX)
         o.ref = vid(v.ref);
       if (o.kind == ir::Value::kRangeMessage) o.ref = Id(v.ref);
-      o.modular_bits = v.modular_bits;
+      o.pad_map = v.pad_map;
       o.select = v.select;
       for (size_t k : v.sources) o.sources.push_back(vid(k));
       o.unmodeled = v.unmodeled;
@@ -4302,7 +4397,11 @@ class ProgramBuilder : Lowering {
         for (auto &v : q.in.lookup.digit_values) v = vid(v);
         for (auto &v : q.in.lookup.second) v = vid(v);
       }
-      if (q.body == ir::Predicate::kCross) {
+      if (q.link) {
+        q.link->mask = vid(q.link->mask);
+        q.link->mask_bits = vid(q.link->mask_bits);
+        q.link->otp = vid(q.link->otp);
+      } else if (q.body == ir::Predicate::kCross) {
         ir::MacRealization &m = q.mac;
         m.mac_field = Id(field_of_domain_.at(mac_place_.at(i)));
         if (m.blind_x != kNone) m.blind_x = vid(m.blind_x);
@@ -4526,7 +4625,10 @@ class ProgramBuilder : Lowering {
         b.n = in.n;
         b.name = n.name;
         const bool pub = in.storage == In::kPublic || in.storage == In::kMessage;
-        if (pub && cls_[in.id] != kValue) {
+        if (in.storage == In::kLinked) {
+          b.kind = ir::InputBlock::kLinked;
+          b.value = vid(in.id);
+        } else if (pub && cls_[in.id] != kValue) {
           b.kind = ir::InputBlock::kRealizationPub;
           b.real.name = n.name;
         } else if (pub) {
@@ -4534,6 +4636,10 @@ class ProgramBuilder : Lowering {
           b.value = vid(in.id);
         } else if (in.storage == In::kView) {
           b.kind = ir::InputBlock::kView;
+          b.value = vid(in.id);
+        } else if (n.kind == Kind::kPad && vals_.count(in.id)) {
+          // A key pad (a link's mask or one-time pad) is a committed value.
+          b.kind = ir::InputBlock::kCommitted;
           b.value = vid(in.id);
         } else if (n.kind == Kind::kPad) {
           b.kind = ir::InputBlock::kPad;
@@ -4560,6 +4666,18 @@ class ProgramBuilder : Lowering {
           x.name = b.name;
           blocks.push_back(std::move(x));
         }
+      // The link circuit's pads, on a link's binary domain.
+      if (Pl.link.binary && Pl.link.pads != 0)
+        for (const auto &L : cs_.records().links)
+          if (L.h_domain == di) {
+            ir::InputBlock x;
+            x.kind = ir::InputBlock::kLinkPads;
+            x.value = Id(link_pred_.at(L.name));
+            x.at = Pl.link.pad_input;
+            x.n = Pl.link.pads;
+            x.name = L.name + ".pads";
+            blocks.push_back(std::move(x));
+          }
       for (size_t i = 0; i < Pl.filler.size();) {
         size_t j = i + 1;
         while (j < Pl.filler.size() && Pl.filler[j] == Pl.filler[j - 1] + 1) ++j;
@@ -4600,6 +4718,7 @@ class ProgramBuilder : Lowering {
         C.aliases.push_back({a.at, a.word, a.degree});
       P_.circuits.push_back(std::move(C));
     }
+    link_circuits(vid);
     for (const auto &[name, di] : real_circuits_)
       P_.realization_circuits.push_back({real_circuit(name), Id(di)});
     // The second draws: each challenge of a gadget drawn again with its
@@ -4631,6 +4750,104 @@ class ProgramBuilder : Lowering {
     for (const auto &c : cs_.records().member_checks)
       P_.checks.push_back({c.member, c.offset, c.bytes, c.check, c.args});
     if (want_derivations_) derivations();
+  }
+
+  // The link circuit of each link (mac.h's link; compiled_domain.h's
+  // LinkCircuit), a second circuit of its binary domain H after H's own:
+  // T realization entries, one per product tree; its inputs the constant
+  // one, the link's public values (one block), then the link's private
+  // inputs in the circuit's order: X_H (the coordinates of the cross
+  // equal's x, H's cells, bit views or wirings of them), the mask's bits
+  // and the one-time pad. Each tree is a realization
+  // circuit of H. The cross equal names the circuit.
+  template <class Vid>
+  void link_circuits(Vid &vid) {
+    const auto &N = cs_.nodes();
+    for (const auto &L : cs_.records().links) {
+      const auto pc = circuit_id_.find(L.h_domain);
+      const Id pid = Id(link_pred_.at(L.name));
+      if (pc == circuit_id_.end()) {
+        gap("the link '" + L.name + "': its binary domain has no circuit");
+        continue;
+      }
+      const DomainPlan &Pl = circuits_[pc->second].second;
+      const DomainPlan::Link &pl = Pl.link;
+      if (!pl.binary) {
+        gap("the link '" + L.name + "': its binary domain has no link circuit");
+        continue;
+      }
+      ir::Circuit C;
+      C.name = cs_.domain(L.h_domain).name + "Link";
+      C.domain = Id(L.h_domain);
+      C.public_inputs = pl.circuit_public;
+      C.input_count = pl.circuit_inputs;
+      C.layers = pl.layers;
+      C.wires = pl.wires;
+      C.terms = pl.terms;
+      for (size_t t = 0; t < L.trees; ++t) {
+        ir::CircuitEntry e;
+        e.kind = ir::CircuitEntry::kRealization;
+        e.real.kind = ir::RealRef::kLinkTree;
+        e.real.a = pid;
+        e.real.b = Id(t);
+        e.real.name = L.name + ".tree" + std::to_string(t);
+        C.entries.push_back(e);
+        P_.realization_circuits.push_back({e.real, Id(L.h_domain)});
+      }
+      ir::InputBlock pub;
+      pub.kind = ir::InputBlock::kRealizationPub;
+      pub.real.kind = ir::RealRef::kLinkPublics;
+      pub.real.a = pid;
+      pub.real.name = L.name + ".publics";
+      pub.name = pub.real.name;
+      pub.at = 1;
+      pub.n = pl.circuit_public - 1;
+      C.inputs.push_back(pub);
+      size_t at = pl.circuit_public;
+      // X_H: the coordinates of the cross equal's x, which H holds as its
+      // cells, bit views or wirings of them.
+      {
+        ir::InputBlock b;
+        b.kind = ir::InputBlock::kLinkShared;
+        b.value = pid;
+        b.at = at;
+        b.n = L.shared;
+        b.name = L.name + ".shared";
+        at += b.n;
+        C.inputs.push_back(b);
+      }
+      auto block = [&](size_t id) {
+        ir::InputBlock b;
+        b.at = at;
+        b.n = N[id].n;
+        b.name = N[id].name;
+        b.value = vid(id);
+        b.kind = ir::InputBlock::kCommitted;
+        bool found = false;
+        for (const auto &in : Pl.inputs)
+          if (in.id == id) {
+            found = true;
+            if (in.storage == DomainPlan::Input::kView)
+              b.kind = ir::InputBlock::kView;
+            else if (in.storage != DomainPlan::Input::kCell)
+              gap("the link '" + L.name + "' reads '" + N[id].name +
+                  "', which is no committed value or bit view of its "
+                  "binary domain");
+          }
+        if (!found)
+          gap("the link '" + L.name + "' reads '" + N[id].name +
+              "', which is no input of its binary domain's circuit");
+        at += b.n;
+        C.inputs.push_back(b);
+      };
+      block(L.mask_bits);
+      block(L.otp);
+      if (at != C.input_count)
+        gap("the link '" + L.name + "': its circuit's blocks end at input " +
+            std::to_string(at) + " of " + std::to_string(C.input_count));
+      P_.predicates.at(pid).link->circuit = Id(P_.circuits.size());
+      P_.circuits.push_back(std::move(C));
+    }
   }
 
   // ------------------------------------------------------ derivations --
@@ -5213,6 +5430,7 @@ class ProgramBuilder : Lowering {
       case R::kDigits: return D::kDigits;
       case R::kCongr: return D::kCongr;
       case R::kMac: return D::kMac;
+      case R::kLink: return D::kLink;
       case R::kLinop: return D::kLinop;
       case R::kConclude: return D::kConclude;
       case R::kInline:
@@ -5320,6 +5538,9 @@ class ProgramBuilder : Lowering {
   void value_roles() {
     const auto &N = cs_.nodes();
     std::map<size_t, std::string> fixed;
+    // A link's mask, its bits and its one-time pad: its cross equal's.
+    for (const auto &L : cs_.records().links)
+      for (size_t id : {L.mask, L.mask_bits, L.otp}) fixed[id] = L.name + ".equal";
     for (const auto &m : cs_.records().macs) {
       const std::string eq = m.name + ".equal";
       for (size_t id : {m.tag, m.key, m.powers, m.blind, m.xh, m.xa, m.carry,
@@ -5611,6 +5832,8 @@ class ProgramBuilder : Lowering {
   std::map<size_t, const PlanRecords::InLookup *> in_powers_;
   std::vector<PredRec> preds_;
   std::map<size_t, size_t> mac_place_;
+  // Each link's cross equal (PlanRecords::Link), by the link's name.
+  std::map<std::string, size_t> link_pred_;
   std::map<std::string, size_t> pred_id_;
   std::set<std::string> mod_names_;
   // A direct conv's products predicate by name: its conv's index in P_.convs.

@@ -186,12 +186,22 @@ struct Value {
     kChallenge,  // ref: the challenge
     kLate,
     kBits,       // ref: the words' value, select: the index map
-    kPadCopy,    // ref: the late value; the map .polynomialBits, or
-                 // .modularBits (modular_bits: a modular MAC tail's cells)
+    kPadCopy,    // ref: the late value or key pad; the map PAD_MAP
     kMessage,    // ref: the late value
     kBound,      // expr: its definition over the digits
     kRangeMessage,  // ref: the range message whose public value it is
+    // A committed value of phase 0 drawn uniformly by the prover, masking
+    // no message (Node::key_pad): a link's mask and one-time pad, owned by
+    // the link's cross equal.
+    kKeyPad,
   };
+  // A pad copy's map (Lean `PadCopyMap`): the pad's coefficient bits in the
+  // binary field's polynomial basis (a MAC's blind), a polynomial-basis bit
+  // plus twice a coordinate of the range pad after it (a modular MAC tail's
+  // cells), or the canonical integers of a key pad's coordinates over F_p,
+  // in bits (a link's mask bits; their width and stride are the link's
+  // shape).
+  enum class PadMap : uint8_t { kPolynomialBits, kModularBits, kCanonicalBits };
   std::string name;
   // The domain; a value of a field no domain commits has DOMAIN = kNone and
   // FIELD set.
@@ -226,8 +236,8 @@ struct Value {
   std::vector<Nat> entries;
   Id ref = kNone;
   Id select = kNone;
-  // A pad copy under the map .modularBits.
-  bool modular_bits = false;
+  // A pad copy's map.
+  PadMap pad_map = PadMap::kPolynomialBits;
   // The C++ node, kNone for a constant the builder added.
   Id cnode = kNone;
   // The values a public view's expression reads (the export test's).
@@ -355,6 +365,37 @@ struct MacRealization {
   std::optional<ModularTail> modular;
 };
 
+// The realization of a cross equal by the link in the exponent (link.h,
+// mac.h's link; Lean `LinkRealization`), in place of a MAC: x is X_H, the
+// binary domain's committed bits, y is X_A, the odd domain's linked inputs,
+// which it does not commit. MASK is R, a key pad of the odd domain (one
+// cell); MASK_BITS is R_H, the pad copy of R's canonical bits in H; OTP is
+// O, a key pad of H, the quotients' one-time pad. CIRCUIT is the program
+// circuit of H stating the product trees. The shape is link::Shape's:
+// SHARED bits, BITS the width of p, COORDS coordinates, TREES trees, QBITS
+// quotient bits, EXACT, GROUP_BITS m and STRIDE. GENERATOR is g, of order
+// 2^m - 1, as H's field element (its natural), and ORDER_FACTORS the prime
+// factors of 2^m - 1, in increasing order.
+struct LinkRealization {
+  Id mask = kNone, mask_bits = kNone, otp = kNone;
+  Id circuit = kNone;
+  size_t shared = 0, bits = 0, coords = 0, trees = 0, qbits = 0;
+  bool exact = false;
+  size_t group_bits = 0, stride = 0;
+  Nat generator;
+  // The order certificate of the generator (Lean `OrderCert`): the prime
+  // factors of 2^m - 1, increasing, and their Pratt certificate (Lean
+  // `PrattStep`: the prime, its witness, the prime factors of the prime
+  // less one with multiplicity; every factor but 2 an earlier step's
+  // prime).
+  struct Pratt {
+    Nat p, a;
+    std::vector<Nat> factors;
+  };
+  std::vector<Nat> order_factors;
+  std::vector<Pratt> order_primes;
+};
+
 // The declaration of the compiled system an element realizes, which the
 // backend binds it to (not printed): a domain predicate (assert_zero,
 // assert_true, assert_int_equal; INDEX its position in the domain's
@@ -396,9 +437,11 @@ struct Predicate {
   // mod: q and the realization.
   Nat q;
   ModRealization mod;
-  // cross: the width and the MAC.
+  // cross: the width and the realization, the MAC or (LINK set) the link
+  // in the exponent.
   size_t width = 1;
   MacRealization mac;
+  std::optional<LinkRealization> link;
   std::vector<Read> reads;
   std::vector<std::pair<Id, size_t>> degree;
   // The role: source, realization of OWNER, or type check of value OWNER.
@@ -500,8 +543,18 @@ struct Batch {
 };
 
 // A realization circuit (Lean `RealCircuit`) or input (`RealPub`).
+// kLinkTree: tree B of the link realizing cross equal A (Lean
+// `RealCircuit.linkTree`); kLinkPublics: the public values of the link
+// realizing cross equal A (Lean `RealPub.linkPublics`).
 struct RealRef {
-  enum Kind : uint8_t { kLogup, kMacH, kWeights, kUnmodeled };
+  enum Kind : uint8_t {
+    kLogup,
+    kMacH,
+    kWeights,
+    kUnmodeled,
+    kLinkTree,
+    kLinkPublics
+  };
   Kind kind = kUnmodeled;
   Id a = 0, b = 0;
   // A lookup's second draw (round_target.h): the challenge, by index, at
@@ -520,10 +573,22 @@ struct InputBlock {
     kPad,
     kView,
     kBatchPads,
-    kFiller
+    kFiller,
+    // The coordinates of a value the domain does not commit: a link's X_A
+    // (Lean `InputBlock.linked`).
+    kLinked,
+    // The pads of the link circuit of cross equal VALUE (a predicate id),
+    // inputs of its binary domain's own circuit that no gate reads (Lean
+    // `InputBlock.linkPads`).
+    kLinkPads,
+    // The coordinates of the x operand of cross equal VALUE (a predicate
+    // id): the link's shared bits as its binary domain holds them, inputs
+    // of the link circuit (Lean `InputBlock.linkShared`).
+    kLinkShared
   };
   Kind kind = kFiller;
-  // The value (pub, committed, pad: the late value, view), or the batch.
+  // The value (pub, committed, linked, pad: the late value, view), or the
+  // batch.
   Id value = kNone;
   RealRef real;
   size_t at = 0, n = 0;
@@ -656,7 +721,10 @@ struct DStep {
     // the fact of template instance ID of the circuit's emission log, and
     // the circuit's input premise ID (Lean circStepFact).
     kCircuitAssert,
-    kInputPremise
+    kInputPremise,
+    // The link lemma (Lean `Step.link`): a cross equal realized by the link
+    // in the exponent.
+    kLink
   };
   // An interval source (Lean `IvlSrc`). kTableHull: the hull of the public
   // entries the selections or lookups TAILS place the value among (INTS lo
@@ -808,7 +876,14 @@ struct Certificates {
       kSpecC,
       // The carries of the modular tail of the MAC of cross-field equal A
       // (Lean `Gen.carry p`): one entry for all its coordinates.
-      kCarry
+      kCarry,
+      // The link of cross equal A (Lean `Gen.keyPad p`, `Gen.canonicalBits
+      // p`, `Gen.linked p`): a key pad (its mask R or one-time pad O), drawn
+      // uniformly with the pads; the mask's canonical bits R_H; and y, the
+      // linked bits X_A, the coordinates of x read in y's domain.
+      kKeyPad,
+      kCanonicalBits,
+      kLinked
     };
     Kind kind = kNone;
     size_t a = 0, b = 0, c = 0, d = 0;
@@ -832,7 +907,10 @@ struct Certificates {
       // A predicate of a MAC site with the modular tail (Lean
       // `CStep.modularRow g role`): the site is site 1 of the macSite
       // record ID.
-      kModularRow
+      kModularRow,
+      // A cross equal ID realized by a link (Lean `CStep.link p`): x and y
+      // agree by y's generator (Gen.linked).
+      kLink
     };
     // The role of a predicate at a modular site (Lean `ModularRole`): the
     // tail's rows, the Boolean type predicate of its carries, or the
@@ -920,6 +998,24 @@ struct Program {
   std::vector<NamedOp> ops;
   std::vector<LinearRows> linears;
 };
+
+// Whether X is a cross equal realized by a MAC (Lean `CrossRealization.mac`),
+// not by the link in the exponent.
+inline bool is_mac(const Predicate &x) {
+  return x.body == Predicate::kCross && !x.link;
+}
+
+// A pad copy's map as Lean writes it (`PadCopyMap`).
+inline const char *pad_map_text(Value::PadMap m) {
+  switch (m) {
+    case Value::PadMap::kModularBits:
+      return ".modularBits";
+    case Value::PadMap::kCanonicalBits:
+      return ".canonicalBits";
+    default:
+      return ".polynomialBits";
+  }
+}
 
 // Lean `isStmtLeaf`: a value read from the statement as given (a public
 // input, or an opaque public value of no arguments).

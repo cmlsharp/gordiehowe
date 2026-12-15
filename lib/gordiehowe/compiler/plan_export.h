@@ -85,7 +85,7 @@ inline constexpr char kLeanLicenseHeader[] =
 // literal: a module written for another format fails there, with that
 // message. A change of any printed description record changes the number,
 // here and in the Lean.
-inline constexpr unsigned kLeanDescriptionFormat = 4;
+inline constexpr unsigned kLeanDescriptionFormat = 7;
 inline std::string lean_format_line() {
   return "gh_format " + std::to_string(kLeanDescriptionFormat) + "\n\n";
 }
@@ -199,6 +199,13 @@ inline std::string lean_config_name(const std::string &config,
       {"falcon-ring-carrier", "Falcon512.Ring.Carrier"},
       {"mdoc", "MDL.ECDSA"},
       {"composite", "Composite"},
+      // The linked test systems (tests/gordiehowe_link_testing.h's
+      // export_fixture): the exact and the rescaled link.
+      {"link-exact", "Test.LinkExact"},
+      {"link-rescaled", "Test.LinkRescaled"},
+      // The degree-4 batch under the linear terminal
+      // (tests/gordiehowe_degree_d_export_test.cc).
+      {"quartic", "Test.Quartic"},
   };
   const std::string set = "." + lean_param_set(profile);
   const auto it = kFixed.find(config);
@@ -1028,6 +1035,7 @@ class Exporter : Lowering {
           storage = in.storage == In::kPublic    ? "public"
                     : in.storage == In::kMessage ? "message"
                     : in.storage == In::kView    ? "view"
+                    : in.storage == In::kLinked  ? "linked"
                                                  : "committed";
         }
         Term c = Term::obj();
@@ -1128,6 +1136,9 @@ class Exporter : Lowering {
           out.f("commitment", v2_product_free_term<Term>(v2));
         if (v2.target_half != 0) out.f("roundTarget", v2_target_term<Term>(v2));
         out.f("ownRounds", v2_rounds_term<Term>(v2.own_rounds));
+        if (v2.link.on) out.f("link", v2_link_term<Term>(v2.link));
+        if (v2.link_single.on)
+          out.f("linkCircuit", v2_single_hand_term<Term>(v2.link_single));
       }
       // The gadgets of the domain drawn more than once (absent: none).
       if (Term st = strengthened(cs_.domain(di).name); !st.items.empty())

@@ -422,14 +422,16 @@ struct DomainPlan {
   // The link in the exponent (compiler/mac.h's link; link.h) the domain is a
   // side of: ODD, its odd domain, which leaves SHARED bits out of its
   // commitment; BINARY, its binary domain, which runs the link's circuit, a
-  // second GKR instance (its inputs, public inputs, layers, sumcheck rounds,
-  // pads, messages and quad terms). TREES product trees of SHARED +
+  // second GKR instance (its inputs, public inputs, layers, wires, sumcheck
+  // rounds, pads, messages and quad terms). TREES product trees of SHARED +
   // MASK_BITS data leaves and QBITS quotient leaves; EXACT: no rescaling.
   struct Link {
     bool odd = false, binary = false, exact = false;
     size_t shared = 0, trees = 0, qbits = 0, mask_bits = 0;
-    size_t circuit_inputs = 0, circuit_public = 0, layers = 0, rounds = 0,
-           pads = 0, messages = 0, terms = 0;
+    size_t circuit_inputs = 0, circuit_public = 0, layers = 0, wires = 0,
+           rounds = 0, pads = 0, messages = 0, terms = 0;
+    // The circuit's pads: the domain's circuit inputs from PAD_INPUT on.
+    size_t pad_input = 0;
   };
   Link link;
   struct Challenge {
@@ -451,7 +453,8 @@ struct DomainPlan {
   // late value's message, a committed cell (a pad's included) or a bit
   // view a circuit reads.
   struct Input {
-    enum Storage { kPublic, kMessage, kCell, kView };
+    // kLinked: a link's input the domain does not commit (its odd side).
+    enum Storage { kPublic, kMessage, kCell, kView, kLinked };
     size_t id = 0, at = 0, n = 0;
     Storage storage = kCell;
   };
@@ -620,6 +623,8 @@ class CompiledDomainBase {
   // realized program's circuit). Throws when the certificate does not
   // describe the circuit.
   virtual std::string gkr_certificate() const { return ""; }
+  // The same of the domain's link circuit: "" when it has none.
+  virtual std::string link_gkr_certificate() const { return ""; }
   // The walk of the GKR circuit's expression emission (expr.h's
   // EmitWalk<F> of the domain's field F), its translation-validation
   // certificate (GkrCertificate<F>) and its number of inputs, for the
@@ -628,6 +633,11 @@ class CompiledDomainBase {
   virtual const void *gkr_emit_walk() const { return nullptr; }
   virtual const void *gkr_cert_data() const { return nullptr; }
   virtual size_t gkr_inputs() const { return 0; }
+  // The link circuit's certificate (GkrCertificate<F>) and per tree what
+  // link::link_tree built (std::vector<link::TreeLog>), for the link
+  // circuit's GKR export: null when the domain has no link circuit.
+  virtual const void *link_gkr_cert() const { return nullptr; }
+  virtual const void *link_tree_logs() const { return nullptr; }
 };
 
 // The face of a domain that the system's compiler sees, typed by the

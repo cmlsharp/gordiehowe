@@ -39,6 +39,7 @@ theorem core : CoreConditions data where
   cells := checked.cells
   source := checked.source
   locality := checked.locality
+  noLinks := noLinksOk
   model := model
   params := paramsOk
   fields := .of_descs fieldTableOk checked.fieldDescs packingsOk

@@ -14,13 +14,21 @@
 // arithmetic. The shape rule: a shape in neither case is refused by name.
 // The rescaled case (F_p256) is mdoc_link_test's.
 
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "circuits/compiler/compiler.h"
+#include "circuits/logic/compiler_backend.h"
+#include "circuits/logic/logic.h"
+#include "gf2k/gf2_128.h"
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/plan_program.h"
+#include "gordiehowe/compiler/plan_proofs.h"
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/shared/domain_profile.h"
 #include "gordiehowe/examples/shared/setup.h"
@@ -106,34 +114,52 @@ TYPED_TEST(ExponentLinkExact, Shape) {
   EXPECT_GT(sh.coords, 1u);
   link_testing::expect_shape(*s.on, *s.off);
 }
-// The plan export and the program export refuse a linked system, naming
-// the link, and export the same system without it.
-TYPED_TEST(ExponentLinkExact, ExportRefused) {
+// The plan export and the program export take a linked system: the
+// program states the link's cross equal with its realization, the linked
+// block of A's circuit and the link circuit, a second circuit of H.
+TYPED_TEST(ExponentLinkExact, ExportAccepted) {
   const auto &s = systems<TypeParam>();
-  const compiler::ExportMeta meta{"link-two", "v2", "test", "test", 0, 0};
-  for (const bool program : {false, true}) {
-    std::string why;
-    try {
-      if (program)
-        compiler::build_program(*s.on->c, meta);
-      else
-        compiler::export_lean_plan(*s.on->c, meta);
-    } catch (const std::exception &e) {
-      why = e.what();
-    }
-    EXPECT_NE(why.find("the system has a link in the exponent "
-                       "(CompileProfile::exponent_link), which the program "
-                       "export does not model"),
-              std::string::npos)
-        << why;
-  }
-  EXPECT_EQ(compiler::v2_system_unsupported(*s.on->c),
-            "the system has a link in the exponent "
-            "(CompileProfile::exponent_link), which the program export does "
-            "not model");
+  link_testing::expect_export(*s.on->c, 0, 1,
+                              {"link-two", "v2", "test", "test", 0, 0});
+}
+// The full export of the smallest exact case, formal's fixture
+// GordieHoweCerts/Generated/Test/LinkExact/V2Params (export_fixture;
+// GH_V2_EXPORT_DIR's v2-link-exact/).
+TEST(ExponentLinkExactFixture, Export) {
+  using S = Native<V2Params>;
+  link_testing::export_fixture(*systems<S>().on->c,
+                               {"link-exact", V2Params::kId, "test", "test", 0, 0},
+                               "v2-link-exact");
+}
+// The link circuit's GKR export: an entry per tree whose product tree the
+// C++ mirror of the Lean check accepts, and tampered records refused.
+TYPED_TEST(ExponentLinkExact, LinkCircuitCertificate) {
+  link_testing::expect_link_gkr(*systems<TypeParam>().on->c, 0,
+                                {"link-two", "v2", "test", "test", 0, 0});
 }
 TYPED_TEST(ExponentLinkExact, OffKeepsTheMac) {
   link_testing::expect_mac(*systems<TypeParam>().off);
+}
+// The exported program names the link's mask and one-time pad as key pads,
+// and the honest nodes (compiler::proof_module_data's one_nodes, the
+// Honest/Nodes certificate) hold each owned key pad's node in its domain's
+// field: the mask's node of A, which no other value of A has.
+TEST(ExponentLinkExactKeyPads, KindAndHonestNode) {
+  const auto &cs = *systems<Native<V2Params>>().on->c;
+  const compiler::ExportMeta meta{"link-two", "v2", "test", "test", 0, 0};
+  const compiler::ProgramData p = compiler::build_program(cs, meta);
+  const compiler::ProofModuleData d = compiler::proof_module_data(cs, meta, p);
+  size_t pads = 0;
+  for (const auto &v : p.values) {
+    if (v.name != "link.mask" && v.name != "link.otp") continue;
+    ++pads;
+    EXPECT_EQ(v.kind, "keyPad") << v.name;
+    ASSERT_FALSE(v.node_name.empty()) << v.name;
+    const std::pair<size_t, std::string> n{p.domain_fields.at(v.domain), v.node_name};
+    EXPECT_NE(std::find(d.one_nodes.begin(), d.one_nodes.end(), n), d.one_nodes.end())
+        << v.name << " " << v.node_name;
+  }
+  EXPECT_EQ(pads, 2u);
 }
 TYPED_TEST(ExponentLinkExact, Cheaters) {
   link_testing::expect_cheaters(*systems<TypeParam>().on);
@@ -152,6 +178,97 @@ TYPED_TEST(ExponentLinkExact, Arithmetic) {
 // The shape rule (link::shape_of, link::shape_error): exact iff 2^q p <
 // 2^m - 1; otherwise rescaled for a prime field, and no link for an
 // extension field.
+// Recording the product trees (link::TreeLog) changes no gate: the link
+// circuit built with the record has the id of the one built by
+// Logic::mul, and the record's tree spans the leaves.
+TEST(ExponentLinkTree, RecordKeepsTheCircuit) {
+  using F = GF2_128<>;
+  const F f;
+  link::Shape sh;
+  sh.shared = 5;
+  sh.mask_bits = 3;
+  sh.coords = 2;
+  sh.trees = 2;
+  sh.qbits = 4;
+  sh.exact = true;
+  sh.group_bits = 128;
+  std::vector<F::Elt> qc;
+  for (size_t j = 0; j < sh.qbits; ++j) qc.push_back(f.of_scalar_field(uint64_t(3 + j)));
+  auto build = [&](std::vector<link::TreeLog> *logs) {
+    QuadCircuit<F> q(f);
+    const CompilerBackend<F> cbk(&q);
+    const Logic<F, CompilerBackend<F>> lc(&cbk, f);
+    std::vector<size_t> pub(sh.publics()), x(sh.shared), mask(sh.mask_total()),
+        pad(sh.pad_bits());
+    for (auto &w : pub) w = lc.eltw_input();
+    q.private_input();
+    q.begin_full_field();
+    for (auto &w : x) w = lc.eltw_input();
+    for (auto &w : mask) w = lc.eltw_input();
+    for (auto &w : pad) w = lc.eltw_input();
+    link::link_tree(lc, sh, x, mask, pad, pub, qc, logs);
+    const auto c = q.template mkcircuit<UpstreamHash>(1);
+    return std::vector<uint8_t>(c->id, c->id + sizeof(c->id));
+  };
+  std::vector<link::TreeLog> logs;
+  EXPECT_EQ(build(nullptr), build(&logs));
+  ASSERT_EQ(logs.size(), sh.trees);
+  const size_t nl = sh.leaves() + sh.qbits;
+  for (const auto &g : logs) {
+    EXPECT_EQ(g.leaves.size(), nl);
+    EXPECT_EQ(g.prods.size(), nl - 1);
+    EXPECT_NE(g.z, SIZE_MAX);
+    // The last inner node spans every leaf.
+    std::vector<std::pair<size_t, size_t>> sp;
+    for (size_t i = 0; i < nl; ++i) sp.push_back({i, i + 1});
+    for (const auto &p : g.prods) {
+      ASSERT_LT(p.l, sp.size());
+      ASSERT_LT(p.r, sp.size());
+      EXPECT_EQ(sp[p.l].second, sp[p.r].first);
+      sp.push_back({sp[p.l].first, sp[p.r].second});
+    }
+    EXPECT_EQ(sp.back(), std::make_pair(size_t(0), nl));
+  }
+}
+
+// The order certificate of the generator: the prime factors of 2^m - 1
+// multiply to it, and their Pratt certificate checks; a certificate with a
+// wrong witness, a step missing or a factor changed does not.
+TEST(ExponentLinkOrder, PrattCertificate) {
+  for (size_t m : {size_t(128), size_t(256)}) {
+    const std::vector<WideUint> fs = link::group_order_factors(m);
+    WideUint prod(1);
+    for (const WideUint &f : fs) prod = prod * f;
+    EXPECT_TRUE(prod == link::group_order(m)) << m;
+    const std::vector<link::PrattStep> &c = link::group_order_certificate(m);
+    EXPECT_TRUE(link::pratt_ok(c, fs)) << m;
+    for (const link::PrattStep &st : c) {
+      WideUint q(1);
+      for (const WideUint &x : st.factors) q = q * x;
+      EXPECT_TRUE(q == st.p - WideUint(1)) << st.p.str();
+    }
+    // A witness of a smaller order: 1.
+    auto bad = c;
+    bad.back().a = WideUint(1);
+    EXPECT_FALSE(link::pratt_ok(bad, fs)) << m;
+    // A step whose prime a later step needs, dropped.
+    bad = c;
+    bad.erase(bad.begin());
+    EXPECT_FALSE(link::pratt_ok(bad, fs)) << m;
+    // A factor of the last step's p - 1 replaced by a composite.
+    bad = c;
+    bad.back().factors.back() = bad.back().factors.back() * WideUint(4);
+    EXPECT_FALSE(link::pratt_ok(bad, fs)) << m;
+    // A prime the certificate does not cover.
+    std::vector<WideUint> more = fs;
+    more.push_back(WideUint(13));
+    EXPECT_FALSE(link::pratt_ok(c, more)) << m;
+  }
+  // 2^256 - 1's certificate covers 2^128 - 1's factors and two more.
+  EXPECT_GT(link::group_order_certificate(256).size(),
+            link::group_order_certificate(128).size());
+}
+
 TEST(ExponentLinkShape, Cases) {
   const WideUint gold = WideUint(uint64_t{0xffffffff00000001ull});
   const WideUint q = WideUint(uint64_t{8380417});

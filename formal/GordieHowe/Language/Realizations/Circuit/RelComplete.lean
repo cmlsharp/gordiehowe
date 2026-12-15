@@ -544,13 +544,26 @@ theorem macHGuardE_asserts {k p : ℕ} {mc : GKR.Rel.MacHCert} {as : List Assert
     exact h.2.2.2.2.2
   · simp [okB] at h
 
+/-- **A program without links has no link from any circuit's side** (`linkOfCirc?`). -/
+theorem linkOfCirc?_eq_none (hl : ir.linkSites = []) (c p : ℕ) : ir.linkOfCirc? c p = none := by
+  have h := ir.linkSiteOf?_eq_none hl p
+  unfold linkOfCirc?
+  split
+  · rename_i dx x dy y k L hb
+    unfold linkSiteOf? at h
+    cases hp : Nat.blt p ir.predicates.length
+    · simp [hp]
+    · have hp' : p < ir.predicates.length := by simpa [Nat.blt_eq] using hp
+      simp [hp', hb] at h
+  · rfl
+
 /-- **An accepted circuit certificate accepts the honest input** (the per-circuit core of
 `CircuitsAccept`): where every entry of the circuit holds at the honest reader, the bridge's
 source circuit is satisfied by the honest input vector (`circuitInput`), where every private block
 lies at private positions (`hpriv`) and the committed assignment's pads are zero off the late
 values' coordinates (`ha0`). -/
 theorem circuitAccepts_of_circuitCertB (hM : ir.DerivModel I primeNodes)
-    (hbd : ∀ w < ir.values.length, ir.BoundOk w) (hL : ir.InputLayoutOk c)
+    (hbd : ∀ w < ir.values.length, ir.BoundOk w) (hnl : ir.linkSites = []) (hL : ir.InputLayoutOk c)
     (hpriv : ∀ b ∈ (ir.circuit c).inputs, b.isPublic = false →
         (ir.circuit c).publicInputs ≤ b.first)
     (hC : ir.CircuitFieldOk I c ar cd.chr) (h : ir.circuitCertB c ar cd = true)
@@ -796,7 +809,7 @@ theorem circuitAccepts_of_circuitCertB (hM : ir.DerivModel I primeNodes)
             rw [hZ] at this
             exact ⟨_, this⟩
           | _ => intro _ hfam; simp [okB] at hfam
-        | _ => cases f <;> intro _ hfam <;> simp [okB] at hfam
+        | _ => cases f <;> intro _ hfam <;> simp [okB, ir.linkOfCirc?_eq_none hnl] at hfam
   have hsatC := check_complete (K := cd.sched) hF.check hκ1 hx (by rw [hF.width]; exact hD)
   rw [hF.width] at hsatC
   exact toSource_satisfied_of (by rw [hF.inputs]; exact hfit)
@@ -807,7 +820,7 @@ pads are zero off the late values' coordinates): every circuit's certificate che
 meets its codes, every private block lies at private positions, and every source is the bridge's
 circuit of its certificate. -/
 theorem circuitsAccept_of_certs (hM : ir.DerivModel I primeNodes)
-    (hbd : ∀ w < ir.values.length, ir.BoundOk w)
+    (hbd : ∀ w < ir.values.length, ir.BoundOk w) (hnl : ir.linkSites = [])
     (hL : ∀ c, ir.InputLayoutOk c)
     (hpriv : ∀ c, ∀ b ∈ (ir.circuit c).inputs, b.isPublic = false →
       (ir.circuit c).publicInputs ≤ b.first)
@@ -823,7 +836,7 @@ theorem circuitsAccept_of_certs (hM : ir.DerivModel I primeNodes)
       (src c).S.Satisfied (ir.circuitInput I c x r a) := by
   intro c x r a ha0 hH
   rw [hS c]
-  exact circuitAccepts_of_circuitCertB hM hbd (hL c) (hpriv c) (hC c c.2) (h c c.2) ha0
+  exact circuitAccepts_of_circuitCertB hM hbd hnl (hL c) (hpriv c) (hC c c.2) (h c c.2) ha0
     (src c).hfit hH
 
 end GordieHowe.RealizedProgram

@@ -61,7 +61,7 @@ coordinates are below the quotient's modulus and the H half holds at the key vec
 no H predicate (`ModularTailHolds`). The field `equal`s the soundness reads (the H predicate, the
 modular rows, the carries' type predicate) are `ValueFacts`. -/
 def MacTailHolds (e : ir.Env I) (pid : ℕ) (c : CrossPred) : Prop :=
-  match c.real.tail with
+  match c.mac.tail with
   | .hosted t => ir.HostedTailHolds e pid c t
   | .twoTail t => ir.TwoTailHolds e pid c t
   | .modular t => ir.ModularTailHolds e c t
@@ -74,7 +74,7 @@ form's bad event holds at the key's coordinates (`MacBad`). -/
 theorem crossHolds_or_macBad (F : ir.MacFacts I primeNodes) (hV : ir.ValueFacts (ir.reader e))
     (hc : ir.CrossAt pid c) (hok : ir.MacRealizable pid c)
     (hT : ir.MacTailHolds e pid c) :
-    ir.HoldsWith (ir.reader e) (.cross c) ∨ ir.MacBad e c (macKeyCoords e c.real) := by
+    ir.HoldsWith (ir.reader e) (.cross c) ∨ ir.MacBad e c (macKeyCoords e c.mac) := by
   unfold MacRealizable at hok
   unfold MacTailHolds at hT
   split at hok
@@ -106,32 +106,32 @@ theorem crossHolds_or_macBad (F : ir.MacFacts I primeNodes) (hV : ir.ValueFacts 
 /-! ### The hypotheses' producers -/
 
 /-- **`MacRealizable` at the hosted tail.** -/
-theorem MacRealizable.of_hosted {t : HostedTail} (ht : c.real.tail = .hosted t)
+theorem MacRealizable.of_hosted {t : HostedTail} (ht : c.mac.tail = .hosted t)
     (h : ir.MacHostedOk pid c t) : ir.MacRealizable pid c := by
   unfold MacRealizable; rw [ht]; exact h
 
 /-- **`MacRealizable` at the two-tail.** -/
-theorem MacRealizable.of_twoTail {t : TwoTail} (ht : c.real.tail = .twoTail t)
+theorem MacRealizable.of_twoTail {t : TwoTail} (ht : c.mac.tail = .twoTail t)
     (h : ir.MacTwoTailOk pid c t) : ir.MacRealizable pid c := by
   unfold MacRealizable; rw [ht]; exact h
 
 /-- **`MacRealizable` at the modular tail.** -/
-theorem MacRealizable.of_modular {t : ModularTail} (ht : c.real.tail = .modular t)
+theorem MacRealizable.of_modular {t : ModularTail} (ht : c.mac.tail = .modular t)
     (h : ir.MacModularCore pid c t) : ir.MacRealizable pid c := by
   unfold MacRealizable; rw [ht]; exact h
 
 /-- **`MacTailHolds` at the hosted tail.** -/
-theorem MacTailHolds.of_hosted {t : HostedTail} (ht : c.real.tail = .hosted t)
+theorem MacTailHolds.of_hosted {t : HostedTail} (ht : c.mac.tail = .hosted t)
     (h : ir.HostedTailHolds e pid c t) : ir.MacTailHolds e pid c := by
   unfold MacTailHolds; rw [ht]; exact h
 
 /-- **`MacTailHolds` at the two-tail.** -/
-theorem MacTailHolds.of_twoTail {t : TwoTail} (ht : c.real.tail = .twoTail t)
+theorem MacTailHolds.of_twoTail {t : TwoTail} (ht : c.mac.tail = .twoTail t)
     (h : ir.TwoTailHolds e pid c t) : ir.MacTailHolds e pid c := by
   unfold MacTailHolds; rw [ht]; exact h
 
 /-- **`MacTailHolds` at the modular tail.** -/
-theorem MacTailHolds.of_modular {t : ModularTail} (ht : c.real.tail = .modular t)
+theorem MacTailHolds.of_modular {t : ModularTail} (ht : c.mac.tail = .modular t)
     (h : ir.ModularTailHolds e c t) : ir.MacTailHolds e pid c := by
   unfold MacTailHolds; rw [ht]; exact h
 

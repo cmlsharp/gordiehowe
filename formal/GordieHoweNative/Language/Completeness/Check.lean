@@ -74,26 +74,32 @@ def CReader.fieldSiteCB (ir : RealizedProgram) [r : CReader] (g i : ℕ) (st : i
   else r.site .base g i && r.site .tail g i && r.site .ivl g i
 
 /-- **The facts of site `i` of `macSite` record `g`** (`siteCB` at the site `st`), as the shared
-verdicts of a certificate reader, by the tail. -/
+verdicts of a certificate reader, by the tail; a site of a link fails. -/
 def CReader.siteCB (ir : RealizedProgram) [r : CReader] (g i : ℕ) (st : ir.MacSite) : Bool :=
-  match st.cross.real.tail with
-  | .hosted _ => CReader.fieldSiteCB ir g i st
-  | .twoTail _ => CReader.fieldSiteCB ir g i st
-  | .modular _ => r.site .modular g i
+  match st.cross.real with
+  | .mac _ =>
+    match st.cross.mac.tail with
+    | .hosted _ => CReader.fieldSiteCB ir g i st
+    | .twoTail _ => CReader.fieldSiteCB ir g i st
+    | .modular _ => r.site .modular g i
+  | .link _ => false
 
-/-- **A cross-field `equal` `q` has a checked site** (`CompletionFacts.macs`), at a certificate
-reader: its `macSite` record (the record whose first predicate is `q`, `Structure.gadgetAt`) has a
-`y`-side site (`CrossPred.ySlot`) of `q` whose facts check (`CReader.siteCB`); any other
-predicate has no MAC. -/
+/-- **A cross-field `equal` `q` realized by a MAC has a checked site** (`CompletionFacts.macs`), at
+a certificate reader: its `macSite` record (the record whose first predicate is `q`,
+`Structure.gadgetAt`) has a `y`-side site (`CrossPred.ySlot`) of `q` whose facts check
+(`CReader.siteCB`); a link and any other predicate have no MAC. -/
 def CReader.macCB (ir : RealizedProgram) [r : CReader] (S : Structure) (q : ℕ) : Bool :=
   match (ir.predicateT q).body with
   | .cross c =>
-    match S.gadgetAt.get? q with
-    | some g =>
-      match ir.macSiteAt S g c.ySlot with
-      | some st => st.pid == q && CReader.siteCB ir g c.ySlot st
+    match c.real with
+    | .link _ => true
+    | .mac _ =>
+      match S.gadgetAt.get? q with
+      | some g =>
+        match ir.macSiteAt S g c.ySlot with
+        | some st => st.pid == q && CReader.siteCB ir g c.ySlot st
+        | none => false
       | none => false
-    | none => false
   | .equal .. | .mem .. | .mod .. => true
 
 variable (primeNodes : ℕ → List String) in
@@ -201,12 +207,12 @@ def _root_.GordieHowe.RealizedProgram.Gen.notTag (g : Gen) : Bool :=
 
 /-- `tagFullCB G v`, on value `x` and generator `g`. -/
 def tagFullCV (x : Value) (g : Gen) : Bool :=
-  match g with
-  | .tag _ =>
-    match x.padSpace with
-    | .full => true
-    | _ => false
-  | _ => true
+  (match g with
+    | .tag _ =>
+      match x.padSpace with
+      | .full => true
+      | _ => false
+    | _ => true) && x.kind.isKeyPad == g.isKeyPad
 
 /-- `lateGenCB L v`, on value `x`. -/
 def lateGenCV (L : List (ℕ × String)) (x : Value) : Bool :=

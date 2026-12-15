@@ -77,6 +77,11 @@ target_link_libraries(gordiehowe_column_coding_test ml_dsa sha3)
 gordiehowe_add_test(gordiehowe_v2_small_export_test
                     SETS gf128_sha256 rom_emu gf256 qrom_emu)
 target_link_libraries(gordiehowe_v2_small_export_test ml_dsa sha3)
+# A batch of degree 4 under the linear terminal, exported as formal's
+# fixture of the degree-D terminal (Test.Quartic.V2Params).
+gordiehowe_add_test(gordiehowe_degree_d_export_test
+                    SETS gf128_sha256 rom_emu)
+target_link_libraries(gordiehowe_degree_d_export_test ml_dsa sha3)
 # The seal (CompileProfile::seal) on systems of one, two and three domains
 # at the V2 parameters beside their published siblings.
 gordiehowe_add_test(gordiehowe_seal_test

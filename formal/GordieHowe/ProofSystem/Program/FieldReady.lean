@@ -70,6 +70,9 @@ structure FieldReady (P : ProofParams) where
   ok : ir.fieldOkB d P Pk cert = true
   /-- The program is well formed (`RealizedProgram.WellFormed`, proved per program). -/
   wf : ir.WellFormed
+  /-- The program has no link in the exponent (`RealizedProgram.linkSites`): a linked program's
+  circuits correspond to its input layout through the link's own proof (design note F1, M2). -/
+  noLinks : ir.linkSites = []
 
 variable {ir d} {P : ProofParams}
 
@@ -97,7 +100,7 @@ theorem claimOk : ir.ClaimOk R.rs := by
   simp only [fieldOkB, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, ht⟩, hp⟩, hv⟩, hc⟩, hb⟩, hq⟩, -⟩, -⟩ := h
   exact ⟨TreeOk.of_treeOkB ht, PlaceOk.of_placeOkB ir hp, ir.realizedOk_realizedEdges _,
-    ViewsOk.of_viewsOkB ir d hv, fun c hc' => (ir.inputsTB_iff d R.wf c).1 (hc c hc'),
+    ViewsOk.of_viewsOkB ir d hv, fun c hc' => (ir.inputsTB_iff d R.wf R.noLinks c).1 (hc c hc'),
     BatchesOk.of_batchesOkB hb, hq, R.wf⟩
 
 /-- **The forms check of domain `d` holds** (`formsOkB_iff`). -/

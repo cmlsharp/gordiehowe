@@ -89,6 +89,9 @@ inline void write_gen(Bytes &out, const ir::Certificates::Gen &g) {
     case G::kLateHist: out.nat(11); out.nat(g.a); out.nat(g.b); break;
     case G::kSpecC: out.nat(12); out.nat(g.a); break;
     case G::kCarry: out.nat(13); out.nat(g.a); break;
+    case G::kKeyPad: out.nat(14); out.nat(g.a); break;
+    case G::kCanonicalBits: out.nat(15); out.nat(g.a); break;
+    case G::kLinked: out.nat(16); out.nat(g.a); break;
     default: throw Error("unknown program generator");
   }
 }
@@ -138,6 +141,7 @@ inline void write_cstep(Bytes &out, const ir::Certificates::CStep &s) {
         default: throw Error("unknown completeness modular role");
       }
       break;
+    case S::kLink: out.ctor(16); out.nat(s.id); break;
     default: throw Error("unknown completeness step");
   }
 }

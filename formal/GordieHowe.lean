@@ -641,6 +641,7 @@ public import GordieHowe.Language.Realizations.Derivation.Placed
 public import GordieHowe.Language.Realizations.Derivation.Proto
 public import GordieHowe.Language.Realizations.Derivation.Pure
 public import GordieHowe.Language.Realizations.FractionTree
+public import GordieHowe.Language.Realizations.LinkArith
 public import GordieHowe.Language.Realizations.Lowering
 public import GordieHowe.Language.Realizations.MAC
 public import GordieHowe.Language.Realizations.MACEquality
@@ -668,6 +669,7 @@ public import GordieHowe.Language.Realizations.RealizeMac
 public import GordieHowe.Language.Realizations.RealizeMacPaper
 public import GordieHowe.Language.Realizations.RealizeMod
 public import GordieHowe.Language.Realizations.Realized
+public import GordieHowe.Language.Realizations.Link
 public import GordieHowe.Language.Realizations.Redraws
 public import GordieHowe.Language.Realizations.SharedNorm
 public import GordieHowe.Language.RealizedProgram

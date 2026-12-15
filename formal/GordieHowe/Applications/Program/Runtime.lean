@@ -96,6 +96,7 @@ ready data. -/
   nodes := c.nodes
   completionOk := h.completion
   rolesOk := h.roles
+  noLinks := h.ready.noLinks
 
 end RuntimeInputs
 
@@ -150,7 +151,8 @@ theorem hdom (h : CoreConditions d) :
 
 /-- **The checks of the proof system** (`RealizedProgram.Checks`). -/
 theorem checks (h : CoreConditions d) : d.program.Checks d.params [] :=
-  ⟨⟨h.wellFormed, h.order, h.pads⟩, h.derivable, h.source, h.cells, h.locality⟩
+  ⟨⟨h.wellFormed, h.order, h.pads⟩, h.derivable, h.source, h.cells, h.locality,
+    h.noLinks⟩
 
 /-- **The facts the proof system reads**, from the core conditions. -/
 theorem coreFacts (h : CoreConditions d) : d.CoreFacts :=

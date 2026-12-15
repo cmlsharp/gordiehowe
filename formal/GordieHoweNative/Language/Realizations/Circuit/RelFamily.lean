@@ -75,12 +75,52 @@ against `d_l·d_r`. -/
     | none => .const 1
     | some w => teW w, teW x.2)
 
+/-- **The first leaf of node `i`'s span** in a link's product tree, with `fuel` levels: a leaf
+(`i < n`) itself, an inner node its left kid's first leaf. `T` holds the inner nodes. -/
+@[expose] def linkLo (T : PTree LinkProd) (n : ℕ) : ℕ → ℕ → ℕ
+  | 0, i => i
+  | f + 1, i => cond (Nat.blt i n) i (linkLo T n f (T.get (i - n)).l)
+
+/-- **One past the last leaf of node `i`'s span** in a link's product tree, with `fuel` levels. -/
+@[expose] def linkHi (T : PTree LinkProd) (n : ℕ) : ℕ → ℕ → ℕ
+  | 0, i => i + 1
+  | f + 1, i => cond (Nat.blt i n) (i + 1) (linkHi T n f (T.get (i - n)).r)
+
+/-- **Inner node `k` of a product tree of `n` leaves is well placed**: its kids lie below it (node
+`n + k`), and the left kid's span ends where the right kid's begins. -/
+@[expose] def linkNodeOkB (T : PTree LinkProd) (n : ℕ) (f : LinkProd) (k : ℕ) : Bool :=
+  Nat.blt f.l (n + k) && Nat.blt f.r (n + k) &&
+    Nat.beq (linkHi T n (n + k) f.l) (linkLo T n (n + k) f.r)
+
+/-- **The product tree is well formed**: at least one leaf, every inner node well placed, and the
+root (the last node) spanning every leaf. -/
+@[expose] def LinkProdTree.okB (tr : LinkProdTree) : Bool :=
+  let n := tr.leaves.length
+  let m := tr.inner.length
+  let T := PTree.ofList tr.inner
+  Nat.blt 0 n && tr.inner.zipIdx.all (fun p => linkNodeOkB T n p.1 p.2) &&
+    Nat.beq (linkLo T n (n + m) (n + m - 1)) 0 && Nat.beq (linkHi T n (n + m) (n + m - 1)) n
+
+/-- **The wires of a product tree's nodes by index**: the leaves', then the inner nodes'. -/
+@[expose] def LinkProdTree.wires (tr : LinkProdTree) : PTree Wire :=
+  PTree.ofList (tr.leaves ++ tr.inner.map (·.out))
+
+/-- **The cuts of a product tree's inner nodes**: each product against its kids' product. -/
+@[expose] def LinkProdTree.cuts (tr : LinkProdTree) : List (Wire × TE) :=
+  let W := tr.wires
+  tr.inner.map fun f => (f.out, .mul (teW (W.get f.l)) (teW (W.get f.r)))
+
+/-- **The root's wire** of a product tree: its last node's. -/
+@[expose] def LinkProdTree.root (tr : LinkProdTree) : Wire :=
+  tr.wires.get (tr.leaves.length + tr.inner.length - 1)
+
 end GordieHowe.GKR.Rel
 
 namespace GordieHowe.RealizedProgram
 
 open GordieHowe.GKR.Certificate GordieHowe.GKR.Fold GordieHowe.Twin
-open GordieHowe.GKR.Rel (Wire TE EntryCert Assert Frac FracTree LogupCert MacHCert FamCert relOkE)
+open GordieHowe.GKR.Rel (Wire TE EntryCert Assert Frac FracTree LogupCert MacHCert FamCert relOkE
+  LinkTreeCert LinkProdTree)
 
 /-- **Wire `i` of table node `k`.** -/
 @[expose] def wireAt (E : ETable) (k i : ℕ) : Wire := (E.get k).wires.getD i default
@@ -213,7 +253,7 @@ the module docstring). -/
   let env := cd.env ar
   let fail (r : FamReason) : CertFailure := ⟨k, 0, .family r⟩
   match (ir.predicate p).body with
-  | .cross ⟨dx, x, _, _, _, real⟩ =>
+  | .cross ⟨dx, x, _, _, _, .mac real⟩ =>
     seqE (guardE (Nat.blt p ir.predicates.length && real.ownH &&
         Nat.beq dx (ir.circuit c).domain && Nat.beq real.macField (ir.circField c) &&
         Nat.blt real.macField ir.fields.length && Nat.blt 1 (ir.charOf real.macField)) (fail .kind))
@@ -233,6 +273,90 @@ the module docstring). -/
             (seqE (guardE (Nat.beq mc.chunks.length real.chunks) (fail .chunks))
               (guardE (Nat.beq as.length 1) (fail .asserts))))))
   | _ => .error (fail .kind)
+
+/-- **The quotient leaves' coefficients of a link** with characteristic `p` (C++
+`link::quotient_coefficients`): the codes of `Q ^ (2 ^ j) − 1`, `j < qbits`, where
+`Q = g ^ (M − p mod M)`, `g` the link's generator and `M = 2 ^ m − 1` the order of the binary
+field's group (`codePow`). -/
+@[expose] def linkQuotCoefs (L : LinkRealization) (p : ℕ) : List ℕ :=
+  let M := 2 ^ L.shape.groupBits - 1
+  let q := codePow ar L.generator (M - p % M)
+  (List.range L.shape.qbits).map fun j => ar.add (codePow ar q (2 ^ j)) cd.neg1
+
+/-- **The cuts of tree `t` of link `L`'s circuit** at the input blocks of `lt` (C++
+`link::link_tree`): data leaf `i` against `1 + pub_i · b_i` (`b_i` shared bit `i`, then the
+tree's mask bits), quotient leaf `j` against `pub_j + qc_j · o_j` (`o_j` the tree's pad bit `j`),
+and the inner nodes' products. -/
+@[expose] def linkTreeCuts (L : LinkRealization) (p t : ℕ) (lt : LinkTreeCert) :
+    List (Wire × TE) :=
+  let ins := (ir.circuit c).inputs
+  let sh := L.shape
+  let nd := sh.shared + sh.bits
+  let a := (ins.getD lt.pub default).first + t * (nd + sh.qbits + 1)
+  let s0 := (ins.getD lt.shared default).first
+  let m0 := (ins.getD lt.maskBits default).first + cond sh.exact (t * sh.bits) 0
+  let o0 := (ins.getD lt.otp default).first + sh.qbits * t
+  let qc := linkQuotCoefs ar cd L p
+  let leaves := lt.tree.leaves.zipIdx.map fun q =>
+    (q.1, cond (Nat.blt q.2 nd)
+      (TE.add (.const 1) (.mul (.wire 0 1 (a + q.2))
+        (.wire 0 1 (cond (Nat.blt q.2 sh.shared) (s0 + q.2) (m0 + (q.2 - sh.shared))))))
+      (TE.add (.wire 0 1 (a + q.2)) (.scale (qc.getD (q.2 - nd) 0) (.wire 0 1 (o0 + (q.2 - nd))))))
+  leaves ++ lt.tree.cuts
+
+/-- **The assertion item of tree `t` of link `L`**: the root minus the tree's target public. -/
+@[expose] def linkTreeItem (L : LinkRealization) (t : ℕ) (lt : LinkTreeCert) (as : List Assert) :
+    ℕ × ℕ × TE :=
+  let a := as.headD default
+  let sh := L.shape
+  let nl := sh.shared + sh.bits + sh.qbits
+  let pa := ((ir.circuit c).inputs.getD lt.pub default).first + t * (nl + 1)
+  (a.Z, a.U, .add (teW lt.tree.root) (.scale cd.neg1 (.wire 0 1 (pa + nl))))
+
+/-- **The link realizing predicate `p` from circuit `c`'s side**, with the characteristic of its
+odd field: `p` a cross-field `equal` of the circuit's domain realized by a link whose circuit is
+`c`. -/
+@[expose] def linkOfCirc? (p : ℕ) : Option (LinkRealization × ℕ) :=
+  match (ir.predicate p).body with
+  | .cross ⟨dx, _, dy, _, _, .link L⟩ =>
+    cond (Nat.blt p ir.predicates.length && Nat.beq dx (ir.circuit c).domain &&
+        Nat.beq L.circuit c && Nat.blt dy ir.domains.length)
+      (some (L, ir.charOf (ir.domainField dy))) none
+  | _ => none
+
+/-- **The guards of tree `t` of the link realizing `p`**: the link is the circuit's
+(`linkOfCirc?`) and `t` one of its trees; the record's input blocks are the link's publics (from
+input `1`, `trees · (n + 1)` long, `n` the leaves of a tree), its shared bits, its mask's bits and
+its one-time pad; the product tree has one leaf per data and quotient leaf and is well formed; one
+assertion pair. -/
+@[expose] def linkTreeGuardE (k p t : ℕ) (lt : LinkTreeCert) (as : List Assert) :
+    Except CertFailure Unit :=
+  let fail (r : FamReason) : CertFailure := ⟨k, 0, .family r⟩
+  let ins := (ir.circuit c).inputs
+  match ir.linkOfCirc? c p with
+  | none => .error (fail .kind)
+  | some (L, _) =>
+    let sh := L.shape
+    let nl := sh.shared + sh.bits + sh.qbits
+    seqE (guardE (Nat.blt t sh.trees) (fail .kind))
+      (seqE (guardE (Nat.blt lt.pub ins.length && Nat.blt lt.shared ins.length &&
+          Nat.blt lt.maskBits ins.length && Nat.blt lt.otp ins.length &&
+          (match ins.getD lt.pub default with
+           | .realizationPub (.linkPublics p') a n =>
+             Nat.beq p' p && Nat.beq n (sh.trees * (nl + 1)) && Nat.ble 1 a &&
+               Nat.ble (a + n) (ir.circuit c).publicInputs
+           | _ => false) &&
+          (match ins.getD lt.shared default with
+           | .linkShared p' _ n => Nat.beq p' p && Nat.beq n sh.shared
+           | _ => false) &&
+          (match ins.getD lt.maskBits default with
+           | .committed u _ n => Nat.beq u L.maskBits && Nat.beq n (sh.coords * sh.bits)
+           | _ => false) &&
+          (match ins.getD lt.otp default with
+           | .committed u _ n => Nat.beq u L.otp && Nat.beq n (sh.trees * sh.qbits)
+           | _ => false)) (fail .linkBlocks))
+        (seqE (guardE (Nat.beq lt.tree.leaves.length nl && lt.tree.okB) (fail .tree))
+          (guardE (Nat.beq as.length 1) (fail .asserts))))
 
 /-- **An alignment entry's pairs read its filler block** `b`, in order: `n` pairs, pair `i` reading
 input `a + i` of the block `.filler a n`. -/
@@ -259,7 +383,7 @@ nodes' wire trees (`logupCutsT_eq`). -/
 /-- **`macHCuts`, the operand's wires read by key** (`macHCutsT_eq`). -/
 @[expose] def macHCutsT (p : ℕ) (mc : MacHCert) : List (Wire × TE) :=
   match (ir.predicate p).body with
-  | .cross ⟨_, _, _, _, _, real⟩ =>
+  | .cross ⟨_, _, _, _, _, .mac real⟩ =>
     let w := real.width
     let G := PTree.ofList (powList ar 2 w 1)
     let B := wiresT cd.table mc.bits
@@ -268,14 +392,18 @@ nodes' wire trees (`logupCutsT_eq`). -/
         TE.scale (G.get i) (teW (wireAtT B (q.2 * w + i)))))
   | _ => []
 
-/-- **The family cuts of entry `k`**: a range LogUp's, a MAC H's; none for any other entry. Wires
-are read by key (`logupCutsT`, `macHCutsT`), so a slice's cost does not grow with its offset. A
-LogUp entry's cuts ignore its copy on purpose: they are the group's, the same for both copies; the
+/-- **The family cuts of entry `k`**: a range LogUp's, a MAC H's, a link tree's; none for any
+other entry. Wires are read by key (`logupCutsT`, `macHCutsT`), so a slice's cost does not grow with
+its offset. A LogUp entry's cuts ignore its copy on purpose: they are the group's, the same for both copies; the
 copy is checked by the entry's guard (`logupGuardE`, used by `logupAt_of_logupB`). -/
 @[expose] def famCuts (k : ℕ) : List (Wire × TE) :=
   match (ir.circuit c).entries.getD k default, (cd.entries.getD k default).fam with
   | .realization (.logup t g _), some (.logup lc) => ir.logupCutsT c cd t g lc
   | .realization (.macH p), some (.macH mc) => ir.macHCutsT ar cd p mc
+  | .realization (.linkTree p t), some (.linkTree lt) =>
+    match ir.linkOfCirc? c p with
+    | some (L, q) => ir.linkTreeCuts c ar cd L q t lt
+    | none => []
   | _, _ => []
 
 /-- **The head of a family entry `k`** with family record `f`: the guards, and the relational
@@ -292,6 +420,11 @@ check of its assertion items (an alignment entry's pairs read their inputs). -/
     seqE (ir.logupGuardE c ar cd k t g w lc en.asserts) (rel [logupItem cd lc en.asserts])
   | .realization (.macH p), .macH mc =>
     seqE (ir.macHGuardE c ar cd k p mc en.asserts) (rel [macHItem cd mc en.asserts])
+  | .realization (.linkTree p t), .linkTree lt =>
+    match ir.linkOfCirc? c p with
+    | some (L, _) =>
+      seqE (ir.linkTreeGuardE c k p t lt en.asserts) (rel [ir.linkTreeItem c cd L t lt en.asserts])
+    | none => .error ⟨k, 0, .family .kind⟩
   | _, _ => .error ⟨k, 0, .family .kind⟩
 
 /-- **Family cuts `s, …, s + n − 1` of entry `k`** (`n = 0`: every cut from `s` on), accepted by the

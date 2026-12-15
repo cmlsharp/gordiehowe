@@ -44,41 +44,44 @@ def macHCiteB (ctx : DerivCtx) (self : ℕ) (real : MacRealization) (h : Option 
 hosted tail cites its tail predicate `[q]` and the bits of `y` and of the blind `[iy, ib]`; the
 two-tail cites its two tail predicates `[qx, qy]` and the bits of both operands and both blinds
 `[ix, ibx, iy, ib]`; the modular tail cites its rows `[q]` and the bits of `y` `[iy]`. Citations
-of another shape conclude nothing. -/
+of another shape conclude nothing, and so does a link. -/
 def macFact (primeNodes : ℕ → List String) (ctx : DerivCtx) (self pid : ℕ) (body : PredBody)
     (fs : List Fact) (ts : List ℕ) (h : Option ℕ) (ivs : List ℕ) : Option Fact :=
   match body with
   | .cross c =>
-    if ir.macHCiteB ctx self c.real h then
-      match c.real.tail, ts, ivs with
-      | .hosted t, [q], [iy, ib] =>
-        if ir.macHostedCoreB pid c = true ∧
-            ir.valueField t.blind = ir.domainField c.dy ∧ (ir.value t.blind).size = c.real.width ∧
-            q < ir.predicates.length ∧ ctx.rank q < self ∧ ir.macTailB pid c t q = true ∧
-            bitsAtB fs iy c.dy c.y = true ∧ bitsAtB fs ib c.dy (.leaf t.blind) = true then
-          some (.holds pid)
-        else none
-      | .twoTail t, [qx, qy], [ix, ibx, iy, ib] =>
-        if ir.macTwoCoreB pid c = true ∧
-            ir.valueField t.blindX = ir.domainField c.dx ∧
-            (ir.value t.blindX).size = c.real.width ∧
-            ir.valueField t.blind = ir.domainField c.dy ∧ (ir.value t.blind).size = c.real.width ∧
-            qx < ir.predicates.length ∧ ctx.rank qx < self ∧ qy < ir.predicates.length ∧
-            ctx.rank qy < self ∧ ir.sideTailB pid c.dx c.x t.blindX c.real qx = true ∧
-            ir.sideTailB pid c.dy c.y t.blind c.real qy = true ∧
-            bitsAtB fs ix c.dx c.x = true ∧ bitsAtB fs ibx c.dx (.leaf t.blindX) = true ∧
-            bitsAtB fs iy c.dy c.y = true ∧ bitsAtB fs ib c.dy (.leaf t.blind) = true then
-          some (.holds pid)
-        else none
-      | .modular t, [q], [iy] =>
-        if ir.macModularCoreB pid c t = true ∧ q = t.rows ∧ q < ir.predicates.length ∧
-            ctx.rank q < self ∧ bitsAtB fs iy c.dy c.y = true then
-          some (.holds pid)
-        else none
-      | .hosted _, _, _ => none
-      | .twoTail _, _, _ => none
-      | .modular _, _, _ => none
-    else none
+    match c.real with
+    | .mac _ =>
+      if ir.macHCiteB ctx self c.mac h then
+        match c.mac.tail, ts, ivs with
+        | .hosted t, [q], [iy, ib] =>
+          if ir.macHostedCoreB pid c = true ∧
+              ir.valueField t.blind = ir.domainField c.dy ∧ (ir.value t.blind).size = c.mac.width ∧
+              q < ir.predicates.length ∧ ctx.rank q < self ∧ ir.macTailB pid c t q = true ∧
+              bitsAtB fs iy c.dy c.y = true ∧ bitsAtB fs ib c.dy (.leaf t.blind) = true then
+            some (.holds pid)
+          else none
+        | .twoTail t, [qx, qy], [ix, ibx, iy, ib] =>
+          if ir.macTwoCoreB pid c = true ∧
+              ir.valueField t.blindX = ir.domainField c.dx ∧
+              (ir.value t.blindX).size = c.mac.width ∧
+              ir.valueField t.blind = ir.domainField c.dy ∧ (ir.value t.blind).size = c.mac.width ∧
+              qx < ir.predicates.length ∧ ctx.rank qx < self ∧ qy < ir.predicates.length ∧
+              ctx.rank qy < self ∧ ir.sideTailB pid c.dx c.x t.blindX c.mac qx = true ∧
+              ir.sideTailB pid c.dy c.y t.blind c.mac qy = true ∧
+              bitsAtB fs ix c.dx c.x = true ∧ bitsAtB fs ibx c.dx (.leaf t.blindX) = true ∧
+              bitsAtB fs iy c.dy c.y = true ∧ bitsAtB fs ib c.dy (.leaf t.blind) = true then
+            some (.holds pid)
+          else none
+        | .modular t, [q], [iy] =>
+          if ir.macModularCoreB pid c t = true ∧ q = t.rows ∧ q < ir.predicates.length ∧
+              ctx.rank q < self ∧ bitsAtB fs iy c.dy c.y = true then
+            some (.holds pid)
+          else none
+        | .hosted _, _, _ => none
+        | .twoTail _, _, _ => none
+        | .modular _, _, _ => none
+      else none
+    | .link _ => none
   | .equal _ _ _ _ => none
   | .mem _ _ _ _ => none
   | .mod _ _ _ _ _ => none

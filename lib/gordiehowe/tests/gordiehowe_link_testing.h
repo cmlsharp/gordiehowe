@@ -36,6 +36,23 @@
 //                    satisfy the integer relation in every tree, and the
 //                    product checks hold in the binary field for them and
 //                    fail for another quotient
+//   expect_export    the plan and program exports take the system: the
+//                    program's one cross equal is realized by the link
+//                    (its mask and one-time pad key pads, the mask's bits
+//                    their canonical bits, X_A of no node with the link as
+//                    its type source, derived by the link step); A's
+//                    circuit reads X_A as a linked block; the link circuit
+//                    is H's second circuit, one entry per tree over the
+//                    link's public values, the cross equal's x (X_H), the
+//                    mask's bits and the one-time pad, and H's own circuit
+//                    holds its pads; the V2 records hold the link's step on
+//                    A and the link circuit's sumcheck on H. With
+//                    GH_LINK_EXPORT_DUMP set, the plan and the program's
+//                    text are written to files under that prefix
+//   export_fixture   the full export (examples::write_plan: every module,
+//                    the GKR certificates of H, HLink and A among them)
+//                    into GH_V2_EXPORT_DIR's SUB/, or a temporary
+//                    directory; formal's Lean test fixtures of the link
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_TESTS_GORDIEHOWE_LINK_TESTING_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_TESTS_GORDIEHOWE_LINK_TESTING_H_
@@ -43,12 +60,22 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
+#include "gordiehowe/compiler/emit_export.h"
+#include "gordiehowe/compiler/plan_export.h"
+#include "gordiehowe/compiler/plan_program.h"
+#include "gordiehowe/compiler/v2_export.h"
+#include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/link.h"
 #include "gordiehowe/predicates.h"
 #include "gordiehowe/proof_bytes.h"
@@ -546,6 +573,233 @@ void expect_arithmetic(const HF &fh, const AF &fa) {
     EXPECT_EQ(link::encode(fa, fh, pw, sh, alpha.data(), wt, mu, advice).size(),
               sh.publics());
   }
+}
+
+// The exports of the linked system CS, whose odd domain is A_DOMAIN and
+// binary domain H_DOMAIN (expect_export above).
+template <class CS>
+void expect_export(const CS &cs, size_t h_domain, size_t a_domain,
+                   const compiler::ExportMeta &meta) {
+  for (const auto &g : cs.program().unmodeled) ADD_FAILURE() << g;
+  EXPECT_EQ(compiler::v2_system_unsupported(cs), "");
+  std::string plan, text, why;
+  try {
+    plan = compiler::export_lean_plan(cs, meta);
+    text = compiler::build_program(cs, meta).text;
+  } catch (const std::exception &e) {
+    why = e.what();
+  }
+  ASSERT_EQ(why, "");
+  if (const char *dump = std::getenv("GH_LINK_EXPORT_DUMP")) {
+    for (const auto &[suffix, body] :
+         {std::pair<const char *, const std::string *>{".plan.lean", &plan},
+          {".program.lean", &text}}) {
+      std::FILE *f = std::fopen((std::string(dump) + suffix).c_str(), "w");
+      if (f == nullptr) continue;
+      std::fwrite(body->data(), 1, body->size(), f);
+      std::fclose(f);
+    }
+  }
+  const ir::Program &P = cs.program();
+  // The link's cross equal, the program's only cross equal.
+  size_t pid = kNone;
+  for (size_t i = 0; i < P.predicates.size(); ++i)
+    if (P.predicates[i].body == ir::Predicate::kCross) {
+      EXPECT_EQ(pid, kNone) << "a second cross equal";
+      pid = i;
+    }
+  ASSERT_NE(pid, kNone);
+  const ir::Predicate &q = P.predicates[pid];
+  ASSERT_TRUE(q.link.has_value());
+  const ir::LinkRealization &l = *q.link;
+  EXPECT_EQ(q.domain, ir::Id(h_domain));
+  EXPECT_EQ(q.dy, ir::Id(a_domain));
+  const ir::Value &R = P.values.at(l.mask), &RH = P.values.at(l.mask_bits),
+                  &O = P.values.at(l.otp);
+  EXPECT_EQ(R.kind, ir::Value::kKeyPad);
+  EXPECT_EQ(R.domain, ir::Id(a_domain));
+  EXPECT_EQ(R.type, ir::VType::kField);
+  EXPECT_EQ(RH.kind, ir::Value::kPadCopy);
+  EXPECT_EQ(RH.ref, l.mask);
+  EXPECT_EQ(RH.pad_map, ir::Value::PadMap::kCanonicalBits);
+  EXPECT_EQ(RH.size(), l.coords * l.bits);
+  EXPECT_EQ(O.kind, ir::Value::kKeyPad);
+  EXPECT_EQ(O.domain, ir::Id(h_domain));
+  EXPECT_EQ(O.type, ir::VType::kBit);
+  EXPECT_EQ(O.size(), l.trees * l.qbits);
+  for (ir::Id v : {l.mask, l.mask_bits, l.otp}) EXPECT_EQ(P.values[v].owner, ir::Id(pid));
+  // X_A: A's linked inputs, of no node, typed by the link.
+  size_t linked = 0;
+  std::set<ir::Id> xa;
+  const ir::Circuit *ca = nullptr, *ch = nullptr, *cl = nullptr;
+  for (size_t c = 0; c < P.circuits.size(); ++c) {
+    const ir::Circuit &C = P.circuits[c];
+    if (C.domain == ir::Id(a_domain) && ca == nullptr) ca = &C;
+    if (C.domain == ir::Id(h_domain)) (ch == nullptr ? ch : cl) = &C;
+  }
+  ASSERT_TRUE(ca != nullptr && ch != nullptr && cl != nullptr);
+  EXPECT_EQ(l.circuit, ir::Id(cl - P.circuits.data()));
+  for (const auto &b : ca->inputs) {
+    if (b.kind != ir::InputBlock::kLinked) continue;
+    const ir::Value &x = P.values.at(b.value);
+    EXPECT_EQ(x.kind, ir::Value::kPriv);
+    EXPECT_TRUE(x.node.empty()) << x.name;
+    EXPECT_EQ(x.type_source, ir::Value::TypeSource::kPred);
+    EXPECT_EQ(x.type_pred, ir::Id(pid));
+    linked += b.n;
+    xa.insert(b.value);
+  }
+  EXPECT_EQ(linked, l.shared);
+  const size_t xa_values = xa.size();
+  // H's circuit holds the link circuit's pads in a block of their own.
+  size_t pads = 0;
+  for (const auto &b : ch->inputs)
+    if (b.kind == ir::InputBlock::kLinkPads) {
+      EXPECT_EQ(b.value, ir::Id(pid));
+      pads += b.n;
+    }
+  EXPECT_EQ(pads, cs.compiled_domain(h_domain).plan().link.pads);
+  // The link circuit: a tree per entry, the publics, X_H, R_H and O.
+  ASSERT_EQ(cl->entries.size(), l.trees);
+  for (size_t t = 0; t < l.trees; ++t) {
+    EXPECT_EQ(cl->entries[t].real.kind, ir::RealRef::kLinkTree);
+    EXPECT_EQ(cl->entries[t].real.a, ir::Id(pid));
+    EXPECT_EQ(cl->entries[t].real.b, ir::Id(t));
+  }
+  ASSERT_EQ(cl->inputs.size(), 4u);
+  EXPECT_EQ(cl->inputs[0].real.kind, ir::RealRef::kLinkPublics);
+  EXPECT_EQ(cl->inputs[0].n, l.trees * (l.shared + l.bits + l.qbits + 1));
+  EXPECT_EQ(cl->inputs[1].kind, ir::InputBlock::kLinkShared);
+  EXPECT_EQ(cl->inputs[1].value, ir::Id(pid));
+  EXPECT_EQ(cl->inputs[1].n, l.shared);
+  EXPECT_EQ(cl->inputs[2].value, l.mask_bits);
+  EXPECT_EQ(cl->inputs[3].value, l.otp);
+  EXPECT_EQ(cl->inputs[3].at + cl->inputs[3].n, cl->input_count);
+  // The generator's order certificate: the factors of 2^m - 1 and their
+  // Pratt certificate (link::group_order_certificate), and the
+  // completion's generators of the four values and the cross equal's step.
+  {
+    const auto &fs = link::group_order_factors(l.group_bits);
+    ASSERT_EQ(l.order_factors.size(), fs.size());
+    for (size_t i = 0; i < fs.size(); ++i) EXPECT_EQ(l.order_factors[i], fs[i].str());
+    const auto &c = link::group_order_certificate(l.group_bits);
+    ASSERT_EQ(l.order_primes.size(), c.size());
+    for (size_t i = 0; i < c.size(); ++i) {
+      EXPECT_EQ(l.order_primes[i].p, c[i].p.str());
+      EXPECT_EQ(l.order_primes[i].a, c[i].a.str());
+      EXPECT_EQ(l.order_primes[i].factors.size(), c[i].factors.size());
+    }
+  }
+  {
+    using CG = ir::Certificates::Gen;
+    const ir::Certificates cc = compiler::export_certificates(cs);
+    EXPECT_EQ(cc.gens.at(l.mask).kind, CG::kKeyPad);
+    EXPECT_EQ(cc.gens.at(l.otp).kind, CG::kKeyPad);
+    EXPECT_EQ(cc.gens.at(l.mask_bits).kind, CG::kCanonicalBits);
+    EXPECT_EQ(cc.gens.at(l.mask).a, pid);
+    size_t linked = 0;
+    size_t gl = 0;
+    for (const auto &g : cc.gens) gl += g.kind == CG::kLinked && g.a == pid;
+    EXPECT_EQ(gl, xa_values);
+    ASSERT_EQ(cc.comp_derivs.at(pid).size(), 1u);
+    EXPECT_EQ(cc.comp_derivs[pid][0].kind, ir::Certificates::CStep::kLink);
+  }
+  // The cross equal's derivation is the link step.
+  const ir::Certificates certs = compiler::export_certificates(cs);
+  ASSERT_EQ(certs.derivations.at(pid).size(), 1u);
+  EXPECT_EQ(certs.derivations[pid][0].rule, ir::DStep::kLink);
+  // The V2 records.
+  const V2DomainRecord ra = cs.compiled_domain(a_domain).v2_record();
+  const V2DomainRecord rh = cs.compiled_domain(h_domain).v2_record();
+  EXPECT_TRUE(ra.link.on && !rh.link.on);
+  EXPECT_EQ(ra.link.rescaled, !l.exact);
+  EXPECT_EQ(ra.link.advice_bytes, (l.trees * l.qbits + 7) / 8);
+  EXPECT_TRUE(rh.link_single.on && !ra.link_single.on);
+  EXPECT_EQ(rh.link_single.layers.size(), cl->layers);
+}
+
+// The GKR export of the linked system CS's link circuit, a circuit of
+// binary domain H_DOMAIN: one export named <H>Link with an entry per tree,
+// each a linkTree record the C++ mirror of the Lean check accepts; a
+// record with a leaf, a kid, a block or the assertion changed is refused.
+template <class S>
+void expect_link_gkr(const BasicCompiledSystem<S> &cs, size_t h_domain,
+                     const compiler::ExportMeta &meta) {
+  const std::string name = cs.domain(h_domain).name + "Link";
+  const size_t trees = cs.compiled_domain(h_domain).plan().link.trees;
+  S::dispatch(cs.domain(h_domain).field_id, [&](auto tag) {
+    using F = typename decltype(tag)::type;
+    using T = compiler::emit_export_internal::EmitTable<F>;
+    auto run = [&](std::function<void(T &)> edit) {
+      std::vector<std::string> err;
+      compiler::EmitOptions o;
+      o.errors = &err;
+      o.mutate = [&](void *t, const std::string &n) {
+        if (n == name && edit) edit(*static_cast<T *>(t));
+      };
+      auto out = compiler::emit_tables(cs, meta, o);
+      return std::make_pair(std::move(out), std::move(err));
+    };
+    {
+      const auto [out, err] = run(nullptr);
+      for (const auto &e : err) ADD_FAILURE() << e;
+      const compiler::EmitExport *lx = nullptr;
+      for (const auto &x : out)
+        if (x.name == name) lx = &x;
+      ASSERT_NE(lx, nullptr) << "no export of " << name;
+      EXPECT_EQ(lx->domain, cs.domain(h_domain).name);
+      EXPECT_EQ(lx->entries, trees);
+      EXPECT_EQ(lx->nodes, 0u);
+      EXPECT_FALSE(lx->ghc.empty());
+      EXPECT_EQ(lx->modules.size(), 1u);
+      EXPECT_EQ(lx->modules[0].first, "GKR/" + name + ".lean");
+    }
+    auto refused = [&](std::function<void(T &)> edit) {
+      return !run(std::move(edit)).second.empty();
+    };
+    // A leaf's node, an inner node's kid, an input block, the tree's leaf
+    // count, the assertion: each a record the check refuses.
+    EXPECT_TRUE(refused([](T &t) {
+      std::swap(t.blocks[0].tree.leaves[0], t.blocks[0].tree.leaves[1]);
+    }));
+    EXPECT_TRUE(refused([](T &t) {
+      auto &x = t.blocks[0].tree.prods.back();
+      std::swap(x.l, x.r);
+    }));
+    EXPECT_TRUE(refused([](T &t) { t.blocks[0].tree.prods.pop_back(); }));
+    EXPECT_TRUE(refused([](T &t) { t.blocks[0].tree.leaves.pop_back(); }));
+    EXPECT_TRUE(refused([](T &t) { std::swap(t.blocks[0].fam.mask_bits, t.blocks[0].fam.otp); }));
+    EXPECT_TRUE(refused([](T &t) { t.blocks[0].fam.shared = t.blocks[0].fam.pub; }));
+    if (trees > 1) {
+      EXPECT_TRUE(refused([](T &t) { std::swap(t.blocks[0].tree, t.blocks[1].tree); }));
+    }
+  });
+}
+
+// The full export of the linked system CS under META into GH_V2_EXPORT_DIR's
+// SUB/ (export_fixture above), its GKR certificates of H, HLink and A
+// written.
+template <class CS>
+void export_fixture(const CS &cs, compiler::ExportMeta meta, const std::string &sub) {
+  // The commit and run recorded: GH_V2_EXPORT_COMMIT's and GH_V2_EXPORT_RUN's, as
+  // scripts/export_application.py sets them, else META's.
+  for (auto [name, field] : {std::pair{"GH_V2_EXPORT_COMMIT", &meta.cpp_commit},
+                             std::pair{"GH_V2_EXPORT_RUN", &meta.run_id}})
+    if (const char *x = std::getenv(name); x != nullptr && *x != 0) *field = x;
+  const char *e = std::getenv("GH_V2_EXPORT_DIR");
+  const std::string root =
+      (e != nullptr && *e != 0 ? std::string(e) : ::testing::TempDir() + "gh_v2_export") +
+      "/" + sub;
+  std::string path, why;
+  try {
+    path = examples::write_plan(cs, root, meta);
+  } catch (const std::exception &ex) {
+    why = ex.what();
+  }
+  ASSERT_EQ(why, "");
+  const std::string gkr = std::filesystem::path(path).parent_path().string() + "/GKR/";
+  for (const char *f : {"H.ghc", "HLink.ghc", "A.ghc"})
+    EXPECT_TRUE(std::filesystem::exists(gkr + f)) << gkr + f;
 }
 
 }  // namespace proofs::gordiehowe::link_testing

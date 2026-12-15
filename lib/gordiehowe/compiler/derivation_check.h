@@ -640,6 +640,7 @@ class DerivChecker {
       if (entry != SIZE_MAX &&
           (s.rule == ir::DStep::kConclude || s.rule == ir::DStep::kCongr ||
            s.rule == ir::DStep::kRealized || s.rule == ir::DStep::kMac ||
+           s.rule == ir::DStep::kLink ||
            s.rule == ir::DStep::kFact || s.rule == ir::DStep::kGroupedMod ||
            (s.rule == ir::DStep::kSrc && s.src != ir::DStep::kConst &&
             s.src != ir::DStep::kDeclared && s.src != ir::DStep::kNat &&
@@ -1111,8 +1112,16 @@ class DerivChecker {
           }
           break;
         }
+        case ir::DStep::kLink: {
+          if (me.body != ir::Predicate::kCross || !me.link)
+            fail(where + "link: not a cross equal the link realizes");
+          if (!s.premises.empty()) fail(where + "link: a premise");
+          concluded = at + 1 == steps.size();
+          f.k = kHolds;
+          break;
+        }
         case ir::DStep::kMac: {
-          if (me.body != ir::Predicate::kCross) fail(where + "mac: not a cross equal");
+          if (!ir::is_mac(me)) fail(where + "mac: not a cross equal a MAC realizes");
           for (Id t : s.tails)
             if (pred(t).body == ir::Predicate::kCross ||
                 C_.deriv_ranks.at(t) >= self)

@@ -106,6 +106,7 @@ structure PCtx where
     (x : Value) : List ℕ :=
   match x.kind with
   | .priv => [v]
+  | .keyPad => [v]
   | .padCopy _ _ => [v]
   | .late => [v]
   | .bound e => ir.exprNodes e

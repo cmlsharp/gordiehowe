@@ -899,6 +899,12 @@ class EqualityLoweringImpl : Lowering {
       return lr->tree(*static_cast<typename LinkRun<S>::Transcript *>(ts),
                       &pub);
     };
+    // The cross equal's derivation: the link lemma.
+    {
+      Deriv dv(pre + ".equal", H.name);
+      dv.link();
+      dv.commit(b.records());
+    }
     link_spec(A, std::shared_ptr<const LinkSpec<FA>>(spec));
     link_tree(H, std::shared_ptr<const LinkTree<FH>>(tree));
     PlanRecords::Link rec;
@@ -908,6 +914,33 @@ class EqualityLoweringImpl : Lowering {
     rec.shared = shared;
     rec.trees = sh.trees;
     rec.exact = sh.exact;
+    for (size_t k = 0; k < xas.size(); ++k) {
+      rec.xh.push_back(xhs[k].id);
+      rec.xa.push_back(xas[k].id);
+    }
+    rec.mask = R.id;
+    rec.mask_bits = R_H.id;
+    rec.otp = O.id;
+    rec.bits = sh.mask_bits;
+    rec.coords = sh.coords;
+    rec.qbits = sh.qbits;
+    rec.group_bits = sh.group_bits;
+    rec.stride = sh.stride;
+    {
+      uint8_t gb[FH::kBytes];
+      fh.to_bytes_field(gb, powers->generator());
+      WideUint g;
+      for (size_t i = 0; i < FH::kBytes; ++i)
+        g.set_limb(i / 8, g.limb(i / 8) | (uint64_t(gb[i]) << (8 * (i % 8))));
+      rec.generator = g.str();
+    }
+    for (const WideUint &f : link::group_order_factors(FH::kBits))
+      rec.order_factors.push_back(f.str());
+    for (const link::PrattStep &st : link::group_order_certificate(FH::kBits)) {
+      PlanRecords::Link::Pratt x{st.p.str(), st.a.str(), {}};
+      for (const WideUint &q : st.factors) x.factors.push_back(q.str());
+      rec.order_primes.push_back(std::move(x));
+    }
     b.records().links.push_back(rec);
 
     auto &sum = b.summary();

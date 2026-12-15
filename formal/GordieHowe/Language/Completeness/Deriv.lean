@@ -65,7 +65,7 @@ variable (I) in
 /-- **The facts of a reader the completeness rules read**: the model facts (`DerivModel`), the
 constants and the values bound to their digits read as the program states, every source predicate
 holds, and the predicates the rules `quotIn`, `digitRow`, `macRow`, `padBool`, `commIn`, `commRow`,
-`specProd`, `specRow`, `fieldRow`, `twoTail`, `specC` and `modularRow` conclude hold. -/
+`specProd`, `specRow`, `fieldRow`, `twoTail`, `specC`, `modularRow` and `link` conclude hold. -/
 structure CEnvFacts (primeNodes : ℕ → List String) (S : Structure) (G : Gens)
     (rd : ir.Valuation I) : Prop where
   /-- The model facts the soundness rules read. -/
@@ -129,6 +129,9 @@ structure CEnvFacts (primeNodes : ℕ → List String) (S : Structure) (G : Gens
   /-- The predicates of the MAC sites with the modular tail hold, in every role. -/
   modularRow : ∀ st role, ∀ pid < ir.predicates.length, ir.modularMacCB primeNodes S G st = true →
     ir.modularRoleAtB st role pid = true → ir.HoldsWith rd (ir.predicate pid).body
+  /-- The links whose `y` operands are generated as their linked bits hold (`linkStepB`). -/
+  link : ∀ pid < ir.predicates.length, ir.linkStepB G pid = true →
+    ir.HoldsWith rd (ir.predicate pid).body
 
 end
 
@@ -139,8 +142,8 @@ theorem MacBaseFactsC.macPow {ir : RealizedProgram} {I : Interp} {primeNodes : �
     {S : Structure} {G : Gens} {st : ir.MacSite}
     (F : ir.MacBaseFactsC (primeNodes := primeNodes) S G st)
     (hM : I.MacModel ir) :
-    ∀ j < st.cross.real.width, (I st.cross.real.macField).decode (2 ^ j) =
-      (I st.cross.real.macField).decode 2 ^ j := by
+    ∀ j < st.cross.mac.width, (I st.cross.mac.macField).decode (2 ^ j) =
+      (I st.cross.mac.macField).decode 2 ^ j := by
   intro j hj
   obtain ⟨tb, htb⟩ := Expr.eq_leaf_of_isLeaf F.tailR
   have hb := F.hbt
@@ -170,6 +173,13 @@ theorem cstepFact_sound (hE : ir.CEnvFacts I primeNodes S G rd) {P self pid : �
     exact pureStepFact_sound hE.model hE.const (sr := [])
       (fun _ h => absurd h List.not_mem_nil) hE.bound hfs h
   | conclude k => exact concludeFact_sound hfs rfl h
+  | link p =>
+    simp only [cstepFact, CReader.cstepFact] at h
+    split at h
+    · rename_i hp
+      cases h
+      exact hE.link _ hpid hp.2
+    · cases h
   | source =>
     simp only [cstepFact, CReader.cstepFact, CReader.ofProgram_nPreds,
       CReader.ofProgram_site, CReader.ofProgram_commMod] at h

@@ -1037,7 +1037,7 @@ theorem Renaming.kind?_congr {σ σ' : Renaming} {k : Kind}
   | bits w s => simp only [Renaming.kind?, hb w s rfl]
   | padCopy v m => simp only [Renaming.kind?, hp v m rfl]
   | bound e => simp only [Renaming.kind?, he e rfl]
-  | priv | constant _ | late | message _ | rangeMessage _ => rfl
+  | priv | keyPad | constant _ | late | message _ | rangeMessage _ => rfl
   | pub d =>
     cases d with
     | input | expr _ => rfl

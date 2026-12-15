@@ -204,7 +204,8 @@ theorem FieldReady.exists_generic {P : ProofParams} (R : ir.FieldReady I d P)
            cert := R.cert
            cod := R.cod
            ok := fieldOkB_generic R.ok hcov hE
-           wf := R.wf }, rfl, rfl⟩
+           wf := R.wf
+           noLinks := R.noLinks }, rfl, rfl⟩
 
 end
 

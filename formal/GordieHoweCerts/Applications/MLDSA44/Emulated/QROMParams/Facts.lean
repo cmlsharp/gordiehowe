@@ -44,7 +44,7 @@ abbrev PN : ℕ → List String :=
 /-- **The MAC realization** of `mac.equal`. -/
 def macReal : MacRealization :=
   match (Pg.predicate (Emulated.MldsaENames.macEqual Pg)).body with
-  | .cross ⟨_, _, _, _, _, r⟩ => r
+  | .cross c => c.mac
   | _ => default
 
 /-- The native program's domain `H` honest facts at the emulated program's native program. -/
@@ -241,10 +241,11 @@ noncomputable instance honest :
         Generated.MLDSA44.Emulated.QROMParams.Names.macEqual_val,
         Generated.MLDSA44.Emulated.QROMParams.Names.domainH_val,
       Generated.MLDSA44.Emulated.QROMParams.Names.domainA_val]
-    obtain ⟨c, h⟩ := PredBody.exists_real_of_eq_cross Generated.MLDSA44.Emulated.QROMParams.ShapeFacts.predicate_mac_2eequal_body
-    have hm : macReal = c :=
-        by simp only [macReal, Pg, Generated.MLDSA44.Emulated.QROMParams.Names.macEqual_val, h]
-    rw [h, hm]
+    open Generated.MLDSA44.Emulated.QROMParams.ShapeFacts in
+    have h := predicate_mac_2eequal_body
+    refine h.trans ?_
+    simp only [macReal, Pg, Generated.MLDSA44.Emulated.QROMParams.Names.macEqual_val, h,
+      CrossPred.mac_mk_mac]
   crossOperands := by
     rw [Generated.MLDSA44.Emulated.QROMParams.Names.macEqualLeft_val,
         Generated.MLDSA44.Emulated.QROMParams.Names.macEqualRight_val]

@@ -46,7 +46,7 @@ abbrev PN : ℕ → List String :=
 /-- **The MAC realization** of `mac.equal`. -/
 def macReal : MacRealization :=
   match (Pg.predicate (Emulated.MldsaENames.macEqual Pg)).body with
-  | .cross ⟨_, _, _, _, _, r⟩ => r
+  | .cross c => c.mac
   | _ => default
 
 /-- The native program's domain `H` honest facts at the emulated program's native program. -/
@@ -166,7 +166,12 @@ noncomputable instance honest :
       decide +kernel)
   len6 := by shape_decide
   macReal := macReal
-  hb := Emulated.hb_of fun _ h => by simp only [macReal, h]
+  hb := Emulated.hb_of fun _ h => by
+    -- The body fact names the realization, a MAC.
+    open Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.ShapeFacts in
+    have h0 := predicate_mac_2eequal_body
+    cases (CrossPred.mk.inj (PredBody.cross.inj (h0.symm.trans h))).2.2.2.2.2
+    simp only [macReal, h, CrossPred.mac_mk_mac]
   crossOperands := Emulated.crossOperands_of
     Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.ShapeFacts.cross_predicates
   cell_classes := Emulated.cell_classes_of

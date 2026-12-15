@@ -74,9 +74,24 @@ instance (d : ℕ) : DecidableEq (ir.Cell d) := inferInstanceAs (DecidableEq {k 
 /-- The cells are encoded by their keys. -/
 instance (d : ℕ) : Encodable (ir.Cell d) := inferInstanceAs (Encodable {k // k ∈ ir.cellKeys d})
 
-/-- **A committed value that is not a pad copy is private.** -/
+/-- **A committed key pad is a realization's**, never a source value. -/
+theorem role_isRealization_of_isCellValue {d v : Nat} (h : ir.isCellValue d v = true)
+    (hk : (ir.value v).kind = .keyPad) : (ir.value v).role.isRealization = true := by
+  simp only [isCellValue, hk, Bool.and_eq_true] at h
+  exact h.2
+
+/-- **A committed source value is not a key pad.** -/
+theorem kind_ne_keyPad_of_isCellValue {d v : Nat} (h : ir.isCellValue d v = true)
+    (hsrc : (ir.value v).role = .source) : (ir.value v).kind ≠ .keyPad := fun hk => by
+  have := ir.role_isRealization_of_isCellValue h hk
+  rw [hsrc] at this
+  cases this
+
+/-- **A committed source value that is not a pad copy is private.** -/
 theorem kind_priv_of_isCellValue {d v : Nat} (h : ir.isCellValue d v = true)
+    (hsrc : (ir.value v).role = .source)
     (hpad : ∀ u m, (ir.value v).kind ≠ .padCopy u m) : (ir.value v).kind = .priv := by
+  have hkp := ir.kind_ne_keyPad_of_isCellValue h hsrc
   cases hk : (ir.value v).kind <;> simp_all [isCellValue]
 
 theorem mem_cellKeys_val {d u i : ℕ} :
@@ -125,9 +140,10 @@ theorem isCellValue_domain {d u : ℕ} (h : ir.isCellValue d u = true) : (ir.val
   simp only [isCellValue, Bool.and_eq_true, beq_iff_eq] at h
   exact h.1
 
-/-- **A committed cell's value is a committed value or a pad copy.** -/
+/-- **A committed cell's value is a committed value, a pad copy or a key pad.** -/
 theorem isCellValue_kind {d u : ℕ} (h : ir.isCellValue d u = true) :
-    (ir.value u).kind = .priv ∨ ∃ w m, (ir.value u).kind = .padCopy w m := by
+    (ir.value u).kind = .priv ∨ (∃ w m, (ir.value u).kind = .padCopy w m) ∨
+      (ir.value u).kind = .keyPad := by
   simp only [isCellValue, Bool.and_eq_true] at h
   revert h
   cases (ir.value u).kind <;> simp

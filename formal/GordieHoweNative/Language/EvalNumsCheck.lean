@@ -20,12 +20,14 @@ per exported program.
 namespace GordieHowe.RealizedProgram
 
 /-- **The name and size of a move**: a challenge point's name and its field elements, excluded
-elements or opened columns; a message's name and its field elements. -/
+elements, opened columns or, for points drawn outside one by one, their elements; a message's
+name and its field elements. -/
 def Export.Move.sizeB : Export.Move → String × Nat
   | .challenge p => (p.name, match p.kind with
     | .field n => n
     | .outside e => e.length
-    | .columns t _ => t)
+    | .columns t _ => t
+    | .outsideEach n _ => n)
   | .message m => (m.name, m.elements)
 
 /-- **The names and sizes of the evaluation test's moves** at `nW` witness rows, `nL` linear rows

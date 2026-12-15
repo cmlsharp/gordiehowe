@@ -242,7 +242,7 @@ theorem crossOperandsB_of_crossPredicateIds {dx dy : ℕ} {x y : Expr} {ids : Li
 /-- **The operands of every cross-field `equal`**, from their check. -/
 theorem cross_operands_of_B {dx dy : ℕ} {x y : Expr} (h : ir.crossOperandsB dx x dy y = true)
     {p : Predicate} (hp : p ∈ ir.predicates) {dx' dy' : ℕ} {x' y' : Expr} {k : CrossKind}
-    {real : MacRealization} (hb : p.body = .cross ⟨dx', x', dy', y', k, real⟩) :
+    {real : CrossRealization} (hb : p.body = .cross ⟨dx', x', dy', y', k, real⟩) :
     dx' = dx ∧ x' = x ∧ dy' = dy ∧ y' = y := by
   have := List.all_eq_true.1 h p hp
   rw [hb] at this

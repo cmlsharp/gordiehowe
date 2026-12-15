@@ -144,10 +144,11 @@ theorem e2e_source (hg : ∀ x w, (f x, w) ∈ relOf rel → (x, g x w) ∈ rel'
     {Hs : ir.SourceProver I Inp Ω} {errc : ℝ≥0} (hs : ir.SourceComplete I relH Hs errc) :
     TD.CoinGuarantees kS hb ((F.soundAt FS hS).comap f) rel' g hkq hf
       ((F.honestAt (B.soundLowering hS) HD FH
-        (HonestCore.ofCompletion R.model R.macsRealizable R.facts hs.toExecutionCore)).comap f)
+        (HonestCore.ofCompletion R.model R.macsRealizable R.noLinks R.facts hs.toExecutionCore)).comap f)
       {p | (f p.1, p.2) ∈ relH} WithCoins.mk errc :=
   F.e2e_coins FS hS f TD kS hb hg hkq hf HD FH _
-    (HonestCore.ofCompletion_coinComplete R.model R.macsRealizable R.facts _ hs.coinComplete)
+    (HonestCore.ofCompletion_coinComplete R.model R.macsRealizable R.noLinks R.facts _
+      hs.coinComplete)
 
 end Comap
 

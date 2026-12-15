@@ -171,7 +171,7 @@ def bodyOrderedT (rds : List Read) : PredBody → Bool
   | .equal _ _ _ _ => true
   | .mem _ _ _ real => ir.inRealOrderedT rds real
   | .mod _ _ _ _ _ => true
-  | .cross ⟨_, _, _, _, _, real⟩ =>
+  | .cross ⟨_, _, _, _, _, .mac real⟩ =>
       decide ((ir.challenge real.key).phase ≤ (ir.valueT real.tag).phase) &&
         match real.tail with
         | .hosted t =>
@@ -179,10 +179,11 @@ def bodyOrderedT (rds : List Read) : PredBody → Bool
         | .twoTail t =>
           t.accumulators.all fun u => decide ((ir.challenge real.key).phase ≤ (ir.valueT u).phase)
         | .modular _ => true
+  | .cross ⟨_, _, _, _, _, .link _⟩ => true
 
 theorem bodyOrderedT_iff (rds : List Read) (b : PredBody) :
     ir.bodyOrderedT rds b = true ↔ ir.BodyOrdered rds b := by
-  rcases b with _ | ⟨_, _, _, real⟩ | _ | ⟨_, _, _, _, _, real⟩
+  rcases b with _ | ⟨_, _, _, real⟩ | _ | ⟨_, _, _, _, _, real | _⟩
   · simp [bodyOrderedT, BodyOrdered]
   · cases real <;>
       simp [bodyOrderedT, BodyOrdered, inRealOrderedT, InRealOrdered, valueT_eq, and_assoc, or_imp,
@@ -190,6 +191,7 @@ theorem bodyOrderedT_iff (rds : List Read) (b : PredBody) :
   · simp [bodyOrderedT, BodyOrdered]
   · rcases ht : real.tail with t | t | t <;>
       simp [bodyOrderedT, BodyOrdered, TailOrdered, valueT_eq, ht]
+  · simp [bodyOrderedT, BodyOrdered]
 
 /-- **`ChallengeOrder`**: the late values' reads in one pass over the values, the predicates' reads
 and realizations in one pass over the predicates. -/

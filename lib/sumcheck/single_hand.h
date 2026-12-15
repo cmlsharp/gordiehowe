@@ -228,6 +228,19 @@ class SingleHand {
     Elt r, alpha;
   };
 
+  // The working vectors of prove and replay: the layer weights A and RHO,
+  // the round challenges Z, the monomial weights MM and the other hand QR,
+  // and the prover's bound hand Q and its fold targets QS, WS and WS2. A
+  // caller that keeps one from run to run (gordiehowe/compiler/
+  // prover_scratch.h) writes pages the process already holds; each vector
+  // is resized and written before it is read, so a run reads nothing an
+  // earlier run left. WEIGHTS, the runs' result, trades its storage with
+  // A's.
+  struct Work {
+    std::vector<Elt> a, rho, z;
+    parallel::Buffer<Elt> mm, qr, q, qs, ws, ws2;
+  };
+
   // The first point of layer LY on TS: the previous layer's alpha (LY > 0;
   // into ALPHA), then the output weights (layer 0; into A) and the layer's
   // assertion weights (into RHO).
@@ -250,16 +263,19 @@ class SingleHand {
   // them): the challenges of every layer into CH and the input weights
   // into WEIGHTS (one per wire of the last layer). With AUX (the prover's
   // replay of its own proof) the input weights are AUX and no weight
-  // vector is computed.
+  // vector is computed. WORK: the working vectors, when the caller keeps
+  // them.
   template <class Hash>
   static void replay(const Circuit<Field> &c, const Index &ix, const Elt *msg,
                      BasicTranscript<Hash> &ts,
                      std::vector<LayerChallenges> &ch,
                      std::vector<Elt> &weights, const std::vector<Elt> *aux,
-                     const Field &F) {
+                     const Field &F, Work *work = nullptr) {
     ch.assign(c.nl, LayerChallenges{});
-    std::vector<Elt> a, rho;
-    parallel::Buffer<Elt> mm, qr;
+    Work own;
+    Work &wk = work != nullptr ? *work : own;
+    std::vector<Elt> &a = wk.a, &rho = wk.rho;
+    parallel::Buffer<Elt> &mm = wk.mm, &qr = wk.qr;
     size_t at = 0;
     for (size_t ly = 0; ly < c.nl; ++ly) {
       const size_t logw = c.l[ly].logw;
@@ -283,10 +299,10 @@ class SingleHand {
       ch[c.nl - 1].alpha = ts.elt(F);
       if (aux == nullptr) combine(a, mm, qr, ch[c.nl - 1].alpha, F);
     }
+    weights.swap(a);
     if (aux != nullptr) {
-      weights = *aux;
-    } else {
-      weights = std::move(a);
+      parallel::reserve_large(weights, aux->size());
+      weights.assign(aux->begin(), aux->end());
     }
   }
 
@@ -299,18 +315,23 @@ class SingleHand {
   // INPUT, when given, is the last layer's input in place of IN's (which
   // is then null: ProverLayers::eval_circuit on a kept input).
   // REQUIRE_SATISFIED checks each layer's claim against its terminal
-  // values; a test clears it to prove an unsatisfied circuit.
+  // values; a test clears it to prove an unsatisfied circuit. WORK: the
+  // working vectors, when the caller keeps them.
   template <class Hash>
   static void prove(const Circuit<Field> &c, const Index &ix,
                     const std::vector<std::unique_ptr<Dense<Field>>> &in,
                     const Elt *pads, std::vector<Elt> &msg,
                     std::vector<Elt> &weights, BasicTranscript<Hash> &ts,
                     const Field &F, bool require_satisfied = true,
-                    const Dense<Field> *input = nullptr) {
+                    const Dense<Field> *input = nullptr,
+                    Work *work = nullptr) {
     msg.clear();
     msg.reserve(message_size(c));
-    std::vector<Elt> a, rho, z;
-    parallel::Buffer<Elt> mm, qr, q, qs, ws, ws2;
+    Work own;
+    Work &wk = work != nullptr ? *work : own;
+    std::vector<Elt> &a = wk.a, &rho = wk.rho, &z = wk.z;
+    parallel::Buffer<Elt> &mm = wk.mm, &qr = wk.qr, &q = wk.q, &qs = wk.qs,
+                          &ws = wk.ws, &ws2 = wk.ws2;
     Elt alpha = F.zero();
     // The previous layer's terminal values; the claim <a, V> is zero on
     // the circuit's outputs.
@@ -382,7 +403,7 @@ class SingleHand {
       alpha = ts.elt(F);
       combine(a, mm, qr, alpha, F);
     }
-    weights = std::move(a);
+    weights.swap(a);
   }
 
   // The monomial weights mm[i] = prod_j z_j^(bit_j(i)) for i < N, as the
@@ -522,6 +543,7 @@ class SingleHand {
                       const parallel::Buffer<Elt> &qr, const Elt &alpha,
                       const Field &F) {
     const size_t n = mm.size();
+    parallel::reserve_large(a, n);
     a.resize(n);
     parallel::for_chunks(n, parallel::grain_for(n, parallel::kChunks),
                          [&](size_t b, size_t e) {

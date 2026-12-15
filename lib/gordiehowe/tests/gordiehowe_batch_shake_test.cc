@@ -337,5 +337,37 @@ TEST(GordieHoweBatch, ReusedScratchKeepsProofs) {
   EXPECT_EQ(prep.prove(w, rng, opt), first);
 }
 
+// The verifier's working buffers keep their capacity from verification to
+// verification too: one proof and a copy with one byte changed, verified
+// in turn, one after another and from several threads at once, keep their
+// verdicts, so a rejected verification leaves nothing a later one reads.
+TEST(GordieHoweBatch, ReusedScratchKeepsVerdicts) {
+  ShakeSystem t(150, 64, 4, 64);
+  auto c = compile(t.cs);
+  auto prep = c->prepare(t.statement());
+  const Assignment w = t.witness();
+  ProveOptions opt;
+  opt.multithreaded = false;
+  opt.fixed_seed = 20261211;
+  SecureRandomEngine rng;
+  const auto good = prep.prove(w, rng, opt);
+  auto bad = good;
+  bad[bad.size() / 2] ^= 1;
+  for (int r = 0; r < 3; ++r) {
+    EXPECT_TRUE(prep.verify(good)) << r;
+    EXPECT_FALSE(prep.verify(bad)) << r;
+  }
+  std::vector<int> verdict(8, -1);
+  std::vector<std::thread> threads;
+  for (size_t i = 0; i < verdict.size(); ++i)
+    threads.emplace_back([&, i] {
+      verdict[i] = prep.verify(i % 2 == 0 ? good : bad) ? 1 : 0;
+    });
+  for (auto &th : threads) th.join();
+  for (size_t i = 0; i < verdict.size(); ++i)
+    EXPECT_EQ(verdict[i], i % 2 == 0 ? 1 : 0) << i;
+  EXPECT_TRUE(prep.verify(good));
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe

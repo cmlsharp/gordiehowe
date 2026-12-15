@@ -107,19 +107,8 @@ class Fp24_6 {
   }
   void mul(Elt& a, const Elt& y) const {
     std::array<uint64_t, 11> m{};
-    // break the BaseField abstraction
-    for (size_t i = 0; i < 6; ++i) {
-      for (size_t j = 0; j < 6; ++j) {
-        m[i + j] +=
-            static_cast<uint64_t>(a.e[i].n) * static_cast<uint64_t>(y.e[j].n);
-      }
-    }
-    for (size_t i = 0; i < 5; ++i) {
-      m[i] += m[i + 6] * beta_;
-    }
-    for (size_t i = 0; i < 6; ++i) {
-      a.e[i] = f_.reduce(m[i]);
-    }
+    convolve(m, a, y);
+    a = fold(m);
   }
   void mul(Elt& a, const Scalar& y) const {
     for (size_t i = 0; i < 6; ++i) {
@@ -165,14 +154,33 @@ class Fp24_6 {
     return a;
   }
 
+  // A sum of products, kept as the unreduced coefficients of their
+  // convolutions and folded and reduced once (reduce). A product adds at
+  // most 6 (m - 1)^2 < 6 * 2^46 to a coefficient. Every kLazy products the
+  // coefficients reduce mod m, so they stay below m + kLazy * 6 * 2^46, and
+  // the fold, a coefficient plus beta times another, below 2^64. The
+  // reductions follow the count of products, not their values.
+  static constexpr uint32_t kLazy = 4096;
+  static_assert((uint64_t{1} + beta_) *
+                        (BaseField::m_ + uint64_t{kLazy} * 6 *
+                                             (uint64_t{BaseField::m_} - 1) *
+                                             (uint64_t{BaseField::m_} - 1)) <=
+                    ~uint64_t{0},
+                "a lazy sum's fold fits 64 bits");
   struct Accum {
-    Elt acc;
+    std::array<uint64_t, 11> m{};
+    uint32_t n = 0;
   };
 
-  Elt reduce(const Accum& a) const { return a.acc; }
+  Elt reduce(const Accum& a) const { return fold(a.m); }
 
   void mac(Accum& a, const Elt& x, const Elt& y) const {
-    add(a.acc, mulf(x, y));
+    if (a.n == kLazy) {
+      for (auto& c : a.m) c %= BaseField::m_;
+      a.n = 0;
+    }
+    convolve(a.m, x, y);
+    ++a.n;
   }
 
   bool fits(uint64_t a) const { return f_.fits(a); }
@@ -273,6 +281,30 @@ class Fp24_6 {
   }
 
  private:
+  // M[i + j] += x_i y_j: the convolution of X and Y's coefficients, added
+  // (each product below 2^46).
+  static void convolve(std::array<uint64_t, 11>& m, const Elt& x,
+                       const Elt& y) {
+    // break the BaseField abstraction
+    for (size_t i = 0; i < 6; ++i) {
+      for (size_t j = 0; j < 6; ++j) {
+        m[i + j] +=
+            static_cast<uint64_t>(x.e[i].n) * static_cast<uint64_t>(y.e[j].n);
+      }
+    }
+  }
+  // The element of convolution coefficients M: x^6 = beta folds the top
+  // five into the bottom five, then each reduces mod m.
+  Elt fold(std::array<uint64_t, 11> m) const {
+    for (size_t i = 0; i < 5; ++i) {
+      m[i] += m[i + 6] * beta_;
+    }
+    Elt a;
+    for (size_t i = 0; i < 6; ++i) {
+      a.e[i] = f_.reduce(m[i]);
+    }
+    return a;
+  }
   const BaseField& f_;
   Elt k_[3];  // small constants
   Elt khalf_;

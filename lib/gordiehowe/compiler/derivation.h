@@ -212,6 +212,8 @@ class Deriv {
     s.h = std::move(h);
     return push(std::move(s));
   }
+  // holds (the cross equal) by the link in the exponent that realizes it.
+  size_t link() { return push(make(Step::kLink)); }
   // dvd (x - y) p from eq K (x = y) and ivl x (A), ivl y (B).
   size_t field_dvd(size_t k, size_t a, size_t b) {
     Step s = make(Step::kFieldDvd);

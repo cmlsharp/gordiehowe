@@ -39,4 +39,8 @@ theorem fieldTableOk : data.FieldTableOk :=
 theorem packingsOk : data.PackingsOk := by
   decide +kernel
 
+/-- **The program has no link in the exponent** (`RealizedProgram.linkSites`). -/
+theorem noLinksOk : data.program.linkSites = [] := by
+  decide +kernel
+
 end GordieHowe.Generated.SHA3.Batched1KiB.ROMParams

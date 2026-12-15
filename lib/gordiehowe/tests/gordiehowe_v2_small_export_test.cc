@@ -758,6 +758,10 @@ TEST(V2SmallExport, BatchRefusals) {
   x = b;
   x.width = 1;
   refused(x, "skip width 1");
+  // The linear terminal at every degree D >= 2.
+  x = b;
+  x.degree = 4;
+  EXPECT_EQ(compiler::v2_batch_unsupported("H", x), "");
   // A Frobenius response over stages of different base degrees: the record
   // states one base degree.
   V2DomainRecord d;
@@ -804,9 +808,8 @@ TEST(V2SmallExport, BatchRefusals) {
 }
 
 // One domain over the hash field whose committed cells are all of the full
-// field: its profile declares a subfield (the column round counts the
-// prefix-row term), and its packing tree is K alone, so the tableau has no
-// prefix cell.
+// field: its profile declares a subfield, and its packing tree is K alone,
+// so the tableau has no prefix cell.
 template <class P>
 struct FieldOnly {
   using Env = examples::HashEnv<P>;
@@ -845,11 +848,12 @@ struct FieldOnly {
   }
 };
 
-// The system proves and verifies, and the export refuses it by name before
-// it writes a file: the compiler charges the column round
-// (C(a - 1, t) + C(k - 1 + s, t)) / C(N, t), and a reader that takes the
-// term from prefixCells != 0 would compute C(a - 1, t) / C(N, t).
-TEST(V2SmallExport, SubfieldRowsWithoutPrefixCellsRefused) {
+// The system proves and verifies. The column round counts the prefix-row
+// term exactly when the layout has prefix cells (compiled_domain.h's
+// prefix_term), as the proved bound and the plan reader do: here none, so
+// the round is C(a - 1, t) / C(N, t) although the profile declares a
+// subfield, and the export takes the system.
+TEST(V2SmallExport, NoPrefixCellsNoSubfieldTerm) {
   using P = param_sets::V2StageA;
   const FieldOnly<P> m;
   {
@@ -859,7 +863,7 @@ TEST(V2SmallExport, SubfieldRowsWithoutPrefixCellsRefused) {
   }
   const V2DomainRecord r = m.compiled->compiled_domain(0).v2_record();
   ASSERT_TRUE(r.eval.on);
-  EXPECT_TRUE(r.eval.subfield_rows);
+  EXPECT_FALSE(r.eval.subfield_rows);
   EXPECT_EQ(r.eval.prefix_cells, 0u);
   EXPECT_EQ(r.eval.prefix_rows, 0u);
   EXPECT_EQ(r.eval.prefix_masks, 0u);
@@ -868,14 +872,9 @@ TEST(V2SmallExport, SubfieldRowsWithoutPrefixCellsRefused) {
     namespace in = compiler::v2_export_internal;
     const auto &e = r.eval;
     EXPECT_EQ(e.rounds.back().num,
-              in::decimal(in::sum(pc::binomial(e.a - 1, e.t),
-                                  pc::binomial(e.k - 1 + e.s, e.t))));
+              in::decimal(pc::binomial(e.a - 1, e.t)));
   }
-  const std::string why = export_refusal<P>(*m.compiled, "small-field-only");
-  EXPECT_NE(why.find("the evaluation test of domain H counts the prefix-row "
-                     "term in its column round"),
-            std::string::npos)
-      << why;
+  EXPECT_EQ(export_refusal<P>(*m.compiled, "small-field-only"), "");
 }
 
 // A zerocheck point drawn one coordinate per challenge point (the round

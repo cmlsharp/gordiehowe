@@ -63,6 +63,8 @@ structure MacSite (ir : RealizedProgram) where
   tail : ℕ
   /-- The record is predicate `pid`'s body. -/
   cross_eq : (ir.predicateT pid).body = .cross cross
+  /-- The cross-field `equal` is realized by a MAC (a link has no MAC site). -/
+  isMac : cross.real.isMac = true
 
 /-- **The predicate of MAC site `st` is its cross-field `equal`.** -/
 theorem MacSite.body_eq {ir : RealizedProgram} (st : ir.MacSite) :
@@ -118,7 +120,7 @@ variable {ir : RealizedProgram} {primeNodes : ℕ → List String}
 /-- **The MAC of a cross-field `equal` has a tail with a blind** (`false` at the modular
 tail). -/
 def CrossPred.hasBlindB (c : CrossPred) : Bool :=
-  match c.real.tail with
+  match c.mac.tail with
   | .hosted _ => true
   | .twoTail _ => true
   | .modular _ => false
@@ -126,13 +128,13 @@ def CrossPred.hasBlindB (c : CrossPred) : Bool :=
 /-- **The MAC of a cross-field `equal` has a tail with a blind for `x`'s field**, so no domain
 hosts it (`false` at the modular tail). -/
 def CrossPred.hasBlindXB (c : CrossPred) : Bool :=
-  match c.real.tail with
+  match c.mac.tail with
   | .hosted _ => false
   | .twoTail _ => true
   | .modular _ => false
 
 /-- **The H predicate of the MAC of a cross-field `equal` is `q`** (`MacRealization.hPredIs`). -/
-def CrossPred.hPredIsB (c : CrossPred) (q : ℕ) : Bool := c.real.hPredIs q
+def CrossPred.hPredIsB (c : CrossPred) (q : ℕ) : Bool := c.mac.hPredIs q
 
 /-- **The number of sites of the MAC of a cross-field `equal`**: `2` where no domain hosts the
 MAC (`blindX`; a `macSite` record's tails are `x`'s, then `y`'s), else `1`. -/
@@ -143,8 +145,8 @@ section Parts
 variable (ir)
 
 /-- **Site `i` of `macSite` record `g`**, as a check whose failure names the record and the slot:
-the cross-field `equal` `preds[0]`, the tail `preds[i]` (`i ≥ 1`), the check over `x`'s field
-where `i = 1` and no domain hosts the MAC. -/
+the cross-field `equal` `preds[0]`, realized by a MAC, the tail `preds[i]` (`i ≥ 1`), the check
+over `x`'s field where `i = 1` and no domain hosts the MAC. -/
 def macSiteAtE (S : Structure) (g i : ℕ) : Except StructFailure ir.MacSite :=
   match S.gadgets[g]? with
   | none => .error ⟨g, 0, .noRecord⟩
@@ -156,7 +158,9 @@ def macSiteAtE (S : Structure) (g i : ℕ) : Except StructFailure ir.MacSite :=
         if i = 0 then .error ⟨g, i, .noSlot⟩
         else
           match h : (ir.predicateT p).body with
-          | .cross c => .ok ⟨p, c, i == 1 && c.hasBlindXB, t, h⟩
+          | .cross c =>
+            if hm : c.real.isMac = true then .ok ⟨p, c, i == 1 && c.hasBlindXB, t, h, hm⟩
+            else .error ⟨g, 0, .notCross⟩
           | _ => .error ⟨g, 0, .notCross⟩
       | _, _ => .error ⟨g, i, .noSlot⟩
     | _ => .error ⟨g, 0, .notMacSite⟩
@@ -176,7 +180,7 @@ def MacSite.op {ir : RealizedProgram} (st : ir.MacSite) : Expr :=
 
 /-- **The blind of MAC site `st`**: `blindX` for the check over `x`'s field, `blind` otherwise. -/
 def MacSite.blind {ir : RealizedProgram} (st : ir.MacSite) : ℕ :=
-  match st.cross.real.tail with
+  match st.cross.mac.tail with
   | .hosted t => t.blind
   | .twoTail t => if st.xSide then t.blindX else t.blind
   | .modular _ => 0
@@ -191,9 +195,9 @@ def tailOperandOf (pr : Predicate) : Expr :=
 `chunks · width` coordinates (`zeroPadB`) where `x`'s domain hosts the MAC; the operand itself where
 no domain does. -/
 def macOpOkB (st : ir.MacSite) (z' : Expr) : Bool :=
-  match st.cross.real.tail with
+  match st.cross.mac.tail with
   | .hosted _ => ir.zeroPadB (ir.domainField (st.dom))
-      (st.cross.real.chunks * st.cross.real.width) z' (st.op)
+      (st.cross.mac.chunks * st.cross.mac.width) z' (st.op)
   | .twoTail _ => z'.beq (st.op)
   | .modular _ => false
 
@@ -220,11 +224,11 @@ check over either field, of odd characteristic (`MacOddFieldOk` with the site's 
 `macOddFieldAtB`, at the values' intervals of the structure records `S`, `srcLeafIvl`), both
 operands' domains of characteristic above `1`. -/
 def macFieldCheckB (S : Structure) (st : ir.MacSite) : Bool :=
-  match st.cross.real.tail with
+  match st.cross.mac.tail with
   | .hosted _ => !st.xSide &&
-      ir.macBlindCoreB (st.dom) (st.blind) st.cross.real
+      ir.macBlindCoreB (st.dom) (st.blind) st.cross.mac
   | .twoTail _ => ir.macOddFieldAtB (ir.srcLeafIvl primeNodes S) st.pid (st.dom)
-        (st.op) (st.blind) st.cross.real (st.tail) &&
+        (st.op) (st.blind) st.cross.mac (st.tail) &&
         decide (MacChars ir st.cross.dx st.cross.dy)
   | .modular _ => false
 
@@ -323,7 +327,7 @@ def allPredsB (P : ℕ → Bool) : Bool := (List.range ir.predicates.length).all
 each of its `width` coordinates, the tag's pad a cell of its domain at coordinate `0`. -/
 def blindsB (q : ℕ) : Bool :=
   match (ir.predicateT q).body with
-  | .cross ⟨_, _, _, _, _, real⟩ =>
+  | .cross ⟨_, _, _, _, _, .mac real⟩ =>
     real.tail.blinds.all fun b =>
       ir.isPadCopyB b real.tag PadCopyMap.polynomialBits &&
         decide ((ir.value b).domain < ir.domains.length) &&

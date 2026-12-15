@@ -47,6 +47,21 @@ public:
       : p_(p),
         mc_(p.block_enc - p.dblock, p.salt_bytes()),
         tableau_(p.nrow * p.block_enc) {}
+  // The tableau in STORAGE's memory: a caller's vector that keeps its
+  // capacity from proof to proof (gordiehowe/compiler/prover_scratch.h),
+  // so that a proof writes pages the process already holds. The tableau
+  // starts as the other constructor's, every element value-initialized;
+  // nothing STORAGE held is read.
+  LigeroProver(const LigeroParam<Field, Hash> &p, std::vector<Elt> &&storage)
+      : p_(p),
+        mc_(p.block_enc - p.dblock, p.salt_bytes()),
+        tableau_(std::move(storage)) {
+    tableau_.clear();
+    tableau_.resize(p.nrow * p.block_enc);
+  }
+  // The tableau's memory, for the caller to keep once the proof is done;
+  // the prover holds no tableau after.
+  std::vector<Elt> release_tableau() { return std::move(tableau_); }
 
   // The SUBFIELD_BOUNDARY parameter is kind of a hack.
   //

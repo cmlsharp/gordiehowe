@@ -1411,7 +1411,8 @@ TEST(GordieHowe, StageCoefficientsOdd) {
 
 // The bit phase's kernels (compiler/bit_planes.h) against their
 // definitions: BitPlaneSums' S_b = sum_r e_r t_{r,b} at 8, 16 and 64-bit
-// words, and LinearMap's x -> c Frob^-k(x) on random elements, both at
+// words, directly and through states (the XOR of two accumulators'
+// states, loaded into a third, which then adds more rows), and LinearMap's x -> c Frob^-k(x) on random elements, both at
 // counts around the kernels' blocks and tiles.
 template <class F>
 void bit_phase_kernels(const F &f) {
@@ -1440,6 +1441,22 @@ void bit_phase_kernels(const F &f) {
           if ((t[r] >> b) & 1) f.add(want, e[r]);
         EXPECT_EQ(acc.get(b), want) << bits << " bits, " << n << " rows, bit " << b;
       }
+      // Rows [0, n/3) and [n/3, 2n/3) in two accumulators, their states
+      // XORed and loaded into a third, which adds the rest.
+      compiler::BitPlaneSums<F> a0(f, bits), a1(f, bits), a2(f, bits);
+      const size_t sw = a0.state_words();
+      std::vector<uint64_t> s0(sw), s1(sw);
+      a0.add(e.data(), t.data(), n / 3);
+      a1.add(e.data() + n / 3, t.data() + n / 3, 2 * n / 3 - n / 3);
+      a0.store(s0.data());
+      a1.store(s1.data());
+      for (size_t i = 0; i < sw; ++i) s0[i] ^= s1[i];
+      a2.add(e.data(), t.data(), n);
+      a2.load(s0.data());
+      a2.add(e.data() + 2 * n / 3, t.data() + 2 * n / 3, n - 2 * n / 3);
+      for (unsigned b = 0; b < bits; ++b)
+        EXPECT_EQ(a2.get(b), acc.get(b))
+            << "states: " << bits << " bits, " << n << " rows, bit " << b;
     }
   const size_t nb = field_degree<F>();
   for (size_t k : {0, 1, 5, 15}) {

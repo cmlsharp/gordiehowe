@@ -69,16 +69,20 @@ theorem treeInput_eq_circuitInput (hc : ir.InputsT (ir.circuit c).domain c)
       have hbq' := hbq
       unfold InputBlock.Holds at hbq
       cases b with
+      | linked _ _ _ => simp [blockOkT_linked hc.noLinks] at hbp
+      | linkPads _ _ _ => simp [blockOkT_linkPads hc.noLinks] at hbp
+      | linkShared _ _ _ => simp [blockOkT_linkShared hc.noLinks] at hbp
       | pub u a n =>
         simp only [blockOkT, Bool.and_eq_true, decide_eq_true_eq] at hbp
         simp only [InputBlock.first, InputBlock.len] at hbq
         omega
       | realizationPub rp a n =>
         simp only [blockOkT, Bool.and_eq_true, decide_eq_true_eq] at hbp
+        have := ir.one_le_of_realPubPlaceB hbp.1
         simp only [InputBlock.first, InputBlock.len] at hbq
         omega
       | committed u a n =>
-        have hpl := blockOkT_committed hbp
+        have hpl := blockOkT_committed hc.noLinks hbp
         simp only [InputBlock.first, InputBlock.len] at hbq
         have hk : CellKey.val u (q - a) ∈ ir.cellKeys (ir.circuit c).domain :=
           (ir.mem_cellKeys_val).2 ⟨hpl.1, hpl.2.1, by omega⟩

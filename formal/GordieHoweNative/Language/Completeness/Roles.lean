@@ -36,6 +36,7 @@ def isCellValue (d v : ℕ) : Bool :=
     match (r.value v).kind with
     | .priv => true
     | .padCopy _ _ => true
+    | .keyPad => (r.value v).role.isRealization
     | _ => false
 
 /-- `privCellB`, at the reader. -/
@@ -98,10 +99,10 @@ def boolCheckB (v : ℕ) : Bool :=
   | .pred q =>
     decide (q < r.nPreds) && (r.value v).type == .bit &&
       inSource (r.predicate q) &&
-      match (r.predicate q).body with
-      | .equal d (.mul (.leaf a) (.leaf b)) (.leaf c) _ =>
-        a == v && b == v && c == v && decide (ir.domainField d = valueField ir v)
-      | _ => false
+      ((match (r.predicate q).body with
+        | .equal d (.mul (.leaf a) (.leaf b)) (.leaf c) _ =>
+          a == v && b == v && c == v && decide (ir.domainField d = valueField ir v)
+        | _ => false) || ir.linkTypeB v q)
   | _ => false
 
 /-- `KprivTyped`, at the reader. -/

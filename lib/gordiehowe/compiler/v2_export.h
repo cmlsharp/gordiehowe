@@ -14,6 +14,11 @@
 //                                       .products)
 //   roundTarget := some { .. }          the per-round target and the policy
 //   ownRounds   := [ .. ]               the domain's own rounds, exact
+//   link        := some { .. }          a link's step on its odd domain:
+//                                       eta, mu, the rescalings, and the
+//                                       masked quotients' bytes
+//   linkCircuit := .singleHand { .. }   the link circuit's GKR on its
+//                                       binary domain
 //
 // and of the plan: `sealing := .sealed { .. }` (default .none; the field
 // is not named `seal`, a command keyword of Lean) and
@@ -32,8 +37,8 @@
 //
 // v2_system_unsupported names what the export does not cover, and the
 // export refuses such a system for that reason before it writes anything:
-// the link in the exponent (program_builder.h records it as a gap of the
-// program); and of a batch
+// a gap of the program that names a part of the V2 format the export does
+// not model (program_builder.h); and of a batch
 // (v2_batch_unsupported): a
 // zerocheck point drawn one coordinate per challenge point under the
 // product terminal, several relations merged under the linear terminal
@@ -121,16 +126,28 @@ size_t v2_point_bytes(size_t granted_elements) {
 
 // The V2 record of the compiled domain with plan P, circuit C and tableau
 // TP over F; SUBFIELD_ROWS is whether the column round counts the
-// prefix-row test's term (DomainProfile::has_subfield).
+// prefix-row test's term (compiled_domain.h's prefix_term: the layout has
+// prefix cells).
 // CERT is the circuit's certificate (null: none recorded), whose layers the
-// assertion terms are named in.
+// assertion terms are named in. LINK is the domain's link circuit (a link's
+// binary domain; null otherwise): its circuit C, its index IX and its pads'
+// first root-own coordinate PAD_L.
+template <class F, class Hash>
+struct V2LinkCircuit {
+  const Circuit<F> *c = nullptr;
+  const typename SingleHand<F>::Index *ix = nullptr;
+  size_t pad_L = 0;
+  // Its certificate (the assertion terms' order), or null.
+  const GkrCertificate<F> *cert = nullptr;
+};
 template <class F, class Hash>
 V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
                                 const TreePlan<F, Hash> &tp,
                                 bool subfield_rows, const F &f,
                                 const GkrCertificate<F> *cert,
                                 const std::vector<const MaskedFieldSkip<F> *>
-                                    &skips = {}) {
+                                    &skips = {},
+                                const V2LinkCircuit<F, Hash> *link = nullptr) {
   using Point = V2DomainRecord::Point;
   using Round = V2DomainRecord::Round;
   namespace in = v2_export_internal;
@@ -269,19 +286,23 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
     e.rounds.push_back(col);
   }
 
-  if (p.gkr && p.single_hand && tp.single != nullptr) {
-    auto &s = r.single;
+  // A single-hand GKR's record: circuit C with index IX, its pads root-own
+  // coordinates from PAD_L, its certificate CERT (null: none recorded).
+  auto single_record = [&](const Circuit<F> &c,
+                           const typename SingleHand<F>::Index &ix,
+                           size_t pad_L, const GkrCertificate<F> *cert) {
+    V2DomainRecord::SingleHand s;
     using SH = SingleHand<F>;
     s.on = true;
     s.outputs = size_t(c.nv);
     s.pads = SH::pad_size(c);
     s.messages = SH::message_size(c);
     // The pads are root-own coordinates, one block (TreeLayout::pad_L).
-    check(s.pads == 0 || tp.layout->pad_L + s.pads <= tp.layout->own,
+    check(s.pads == 0 || pad_L + s.pads <= tp.layout->own,
           "v2 export: the GKR pads are root-own coordinates");
-    s.pad_start = tp.layout->committed(tp.layout->pad_L);
+    s.pad_start = tp.layout->committed(pad_L);
     for (size_t ly = 0; ly < c.nl; ++ly) {
-      const auto &li = tp.single->l[ly];
+      const auto &li = ix.l[ly];
       V2DomainRecord::Layer o;
       o.logw = c.l[ly].logw;
       o.wires = size_t(c.l[ly].nw);
@@ -342,7 +363,7 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
       // The weights point: the previous layer's alpha (after layer 0),
       // the output weights (layer 0), the assertion weights; its grant is
       // for one element more than its weights (SingleHand::draw_weights).
-      const size_t weights = tp.single->weights(ly);
+      const size_t weights = ix.weights(ly);
       o.points.push_back(field_point("gkr.weights",
                                      weights + (ly > 0 ? 1 : 0), weights + 1));
       if (o.logw > 0) {
@@ -354,7 +375,25 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
       s.layers.push_back(o);
     }
     s.last_alpha = field_point("gkr.alpha", 1, 0);
+    return s;
+  };
+  if (p.gkr && p.single_hand && tp.single != nullptr)
+    r.single = single_record(c, *tp.single, tp.layout->pad_L, cert);
+  // The link's step on its odd domain, and its circuit on its binary one.
+  if (p.link.odd) {
+    r.link.on = true;
+    r.link.rescaled = !p.link.exact;
+    r.link.eta = outside_point("link.eta", 0);
+    r.link.mu = {"link.mu", 1, 1};
+    if (r.link.rescaled) {
+      r.link.alpha = outside_point("link.alpha", 0);
+      r.link.alpha.elements = p.link.trees;
+      r.link.alpha.stream_bytes = v2_point_bytes<Hash, F>(p.link.trees);
+    }
+    r.link.advice_bytes = (p.link.trees * p.link.qbits + 7) / 8;
   }
+  if (link != nullptr)
+    r.link_single = single_record(*link->c, *link->ix, link->pad_L, link->cert);
 
   // The batches' shapes: SKIPS[i] is batch i's zerocheck (its layout and
   // its relation at gamma = 1), in the plan's batch order.
@@ -427,7 +466,8 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
       o.points.push_back(rounds_of("batch.round", n));
     }
     if (sk.linear) {
-      o.messages.push_back({"batch.terminal.d", sk.middles(), 1});
+      // The D - 1 middles d_k, each written as one field element.
+      o.messages.push_back({"batch.terminal.d", 1, sk.middles()});
       o.points.push_back(outside_point("batch.terminal", 0));
     }
     o.messages.push_back({"batch.terminal.operands", sk.K, 1});
@@ -513,7 +553,7 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
 
 // Why the export does not cover the program's system, or "": the first of
 // the program's gaps that names a part of the V2 format the export does
-// not model (program_builder.h's finish: the link in the exponent).
+// not model (program_builder.h's finish).
 inline std::string v2_unsupported(const std::vector<std::string> &gaps) {
   static const char kSuffix[] = "export does not model";
   for (const std::string &g : gaps)
@@ -527,18 +567,13 @@ inline std::string v2_unsupported(const std::vector<std::string> &gaps) {
 // Why the export does not cover batch B of domain DOMAIN, or "". The
 // claim form and the terminal are exported in two combinations, each a
 // format's: the prefixed claim with product cells (the published formats',
-// no field) and the selector-free claim with the linear terminal at degree
-// 2 (the V2 format's).
+// no field) and the selector-free claim with the linear terminal at every
+// degree D >= 2 (the V2 format's).
 inline std::string v2_batch_unsupported(const std::string &domain,
                                         const V2DomainRecord::BatchShape &b) {
   const std::string who =
       "the batch '" + b.name + "' of domain " + domain + " ";
   static const char kSuffix[] = ", which the program export does not model";
-  if (b.linear_terminal && b.degree != 2)
-    return who + "ends in the linear terminal at degree " +
-           std::to_string(b.degree) + " (D - 1 = " +
-           std::to_string(b.degree - 1) + " masked coefficients d_k)" +
-           kSuffix;
   if (b.coordinate_points && !b.linear_terminal)
     return who + "draws its zerocheck point one coordinate per challenge "
                  "point under the product terminal (the rounds "
@@ -563,14 +598,11 @@ inline std::string v2_batch_unsupported(const std::string &domain,
 // its batches, or "": the Frobenius record states one base degree for all
 // its squaring-chain stages; and the evaluation test's column round counts
 // the prefix-row term exactly when the tableau has prefix cells. The
-// compiler's switch is the profile's declaration of a subfield
-// (DomainProfile::has_subfield), the reader's is prefixCells != 0. A
-// domain that declares a subfield and commits no prefix cell (a field
-// without relative packing, or a packing tree with no subfield-masks stage:
-// no committed cell of the designated subfield or of a field above it below
-// K) is charged the term over no row. Prefix cells without the declaration
-// do not occur (the packing tree of such a domain is K alone); such a
-// record is refused all the same.
+// compiler charges the term where the layout has prefix cells
+// (compiled_domain.h's prefix_term, held to the laid-out tableau by
+// ligero_choice.h's subfield_term_error), the reader where prefixCells !=
+// 0, so the two cases below do not occur; a record in either is refused
+// all the same.
 inline std::string v2_domain_unsupported(const std::string &domain,
                                          const V2DomainRecord &r) {
   if (r.frobenius.on && r.frobenius.mixed_base_degrees)
@@ -623,7 +655,9 @@ T v2_point_term(const V2DomainRecord::Point &x) {
   if (x.kind == Point::kField) {
     kind = ".field " + std::to_string(x.elements);
   } else if (x.kind == Point::kOutside) {
-    kind = ".outside [";
+    // ELEMENTS elements, each drawn by rejection in turn: `.outsideEach`.
+    kind = x.elements == 1 ? ".outside ["
+                           : ".outsideEach " + std::to_string(x.elements) + " [";
     for (size_t i = 0; i < x.excluded.size(); ++i)
       kind += (i ? ", " : "") + std::to_string(x.excluded[i]);
     kind += "]";
@@ -744,6 +778,32 @@ T v2_single_hand_term(const V2DomainRecord::SingleHand &s) {
   }
   t.f("layers", layers);
   t.f("lastAlpha", v2_point_term<T>(s.last_alpha));
+  return t;
+}
+
+// `some { .. }`: the link's step on its odd domain (V2DomainRecord::Link):
+// its transcript after the GKR sumcheck, the labels left implicit, and
+// the masked quotients' bytes.
+template <class T>
+T v2_link_term(const V2DomainRecord::Link &l) {
+  T t = T::obj();
+  t.tag = "some ";
+  T tr = T::list();
+  T eta = v2_point_term<T>(l.eta);
+  eta.tag = ".challenge ";
+  tr.push(eta);
+  T mu = T::obj();
+  mu.tag = ".message ";
+  mu.f("name", "\"" + l.mu.name + "\"").f("elements",
+                                          std::to_string(l.mu.elements));
+  tr.push(mu);
+  if (l.rescaled) {
+    T a = v2_point_term<T>(l.alpha);
+    a.tag = ".challenge ";
+    tr.push(a);
+  }
+  t.f("transcript", tr);
+  t.f("adviceBytes", std::to_string(l.advice_bytes));
   return t;
 }
 

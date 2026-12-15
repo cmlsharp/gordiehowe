@@ -259,5 +259,69 @@ TEST(GordieHoweLiveRows, BitRuntimeManyOperands) {
     }
 }
 
+// OPS with its whole tables bound: the prover binds them and folds the
+// first round's tables after its message (binds_rows false).
+template <class F>
+class WholeTables final : public SkipOperands<F> {
+ public:
+  using Elt = typename F::Elt;
+  using Table = typename SkipOperands<F>::Table;
+  explicit WholeTables(const SkipOperands<F> &ops) : ops_(ops) {}
+  std::vector<Elt> skip_values(const MaskedFieldSkip<F> &sk,
+                               const std::vector<Elt> &e) const override {
+    return ops_.skip_values(sk, e);
+  }
+  void bind_into(const MaskedFieldSkip<F> &sk, const Elt &r,
+                 std::vector<Table> &out) const override {
+    ops_.bind_into(sk, r, out);
+  }
+
+ private:
+  const SkipOperands<F> &ops_;
+};
+
+// The runtime kernel's rows bound tile by tile, with the first round's
+// tables folded as they are bound (SkipOperands::bind_rows), prove what
+// the whole tables prove: rows over several tiles, live rows ending inside
+// one, a width of 8 (8 rows per lane word), sequential and pooled.
+TEST(GordieHoweLiveRows, BitRuntimeBoundByTiles) {
+  using F = GF2_128<>;
+  const F f;
+  FieldRelation<F> rel{"abc+d", 4, {{f.one(), {0, 1, 2}}, {f.one(), {3}}}};
+  for (unsigned width : {8u, 16u})
+    for (size_t lanes : {601u, 3u}) {
+      std::mt19937_64 g(width * 7 + lanes);
+      std::vector<uint64_t> in(lanes * 4);
+      for (size_t l = 0; l < lanes; ++l) {
+        in[4 * l] = g();
+        in[4 * l + 1] = g();
+        in[4 * l + 2] = g();
+        in[4 * l + 3] = in[4 * l] & in[4 * l + 1] & in[4 * l + 2];
+      }
+      const compiler::RuntimeBooleanSkip<F> skip(f, 4, {{0, 1, 2}, {3}},
+                                                 width);
+      const MaskedFieldSkip<F> sk(f, rel, lanes * 64, width);
+      size_t n = 0;
+      auto rows = skip.rows(in, n);
+      const compiler::RuntimeBitSkipOperands<F> tiles(skip, std::move(rows),
+                                                      n);
+      ASSERT_TRUE(tiles.binds_rows());
+      const WholeTables<F> whole(tiles);
+      std::vector<typename F::Elt> pads(sk.layout.count);
+      SecureRandomEngine rng;
+      sk.fill_pads(pads.data(), rng);
+      const std::string what = "width " + std::to_string(width) +
+                               ", lanes " + std::to_string(lanes);
+      for (const bool pool : {false, true}) {
+        const auto want = prove(sk, whole, pads, false, pool);
+        const auto got = prove(sk, tiles, pads, false, pool);
+        EXPECT_EQ(got.skip, want.skip) << what;
+        EXPECT_EQ(got.rounds, want.rounds) << what;
+        EXPECT_EQ(got.terminal, want.terminal) << what;
+        EXPECT_EQ(got.cross, want.cross) << what;
+      }
+    }
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe

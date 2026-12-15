@@ -644,7 +644,7 @@ def shapes : List ShapeClaim := [
   .memParts 17 0 [.leaf 64] (.range 16777216),
   .memParts 19 0 [.add (.leaf 61) (.leaf 68)] (.range 261987),
   .memParts 18 0 [.leaf 65] (.range 68719476736),
-  .crossParts 250 { dx := 1, x := .ref 558, dy := 0, y := .ref 95, kind := { width := 1 }, real := { macField := 1, key := 4, keys := .powers, tag := 526, hPredicate := none, chunks := 28, width := 256, tail := .hosted { blind := 523, accumulators := [529] } } },
+  .crossParts 250 { dx := 1, x := .ref 558, dy := 0, y := .ref 95, kind := { width := 1 }, real := .mac { macField := 1, key := 4, keys := .powers, tag := 526, hPredicate := none, chunks := 28, width := 256, tail := .hosted { blind := 523, accumulators := [529] } } },
   .equalParts 8 0 (.add (.add (.leaf 529) (.scale (.const 18446744069414584320) (.leaf 523))) (.scale (.const 18446744069414584320) (.apply (.macConv 525 256 28 [0, 2, 5, 10]) (.ref 95)))) (.leaf 10),
   .equalParts 9 0 (.add (.add (.add (.leaf 545) (.scale (.const 18446744069414584320) (.ref 96))) (.scale (.const 18446744069414584320) (.leaf 543))) (.scale (.const 18446744069414580225) (.leaf 544))) (.leaf 7),
   .equalParts 16 0 (.mul (.leaf 523) (.leaf 523)) (.leaf 523),

@@ -79,9 +79,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gordiehowe/ct.h"
@@ -214,6 +216,140 @@ inline WideUint conversion_count(const WideUint &p, size_t qbits,
   return m * m;
 }
 
+// The prime factors of 2^M_BITS - 1 (M_BITS = 128 or 256), increasing:
+// those of 2^128 - 1, and for 256 those of 2^128 + 1 = 59649589127497217 x
+// 5704689200685129054721 as well.
+inline std::vector<WideUint> group_order_factors(size_t m_bits) {
+  static const uint64_t small[] = {3,     5,      17,      257,           641,
+                                   65537, 274177, 6700417, 67280421310721};
+  std::vector<WideUint> out;
+  for (uint64_t f : small) out.push_back(WideUint(f));
+  if (m_bits == 256) {
+    const WideUint f7 = WideUint::pow2(128) + WideUint(1);
+    const WideUint a = WideUint(uint64_t{59649589127497217ull});
+    const WideUint b = f7 / a;
+    if (a * b != f7) throw std::logic_error("link: the factors of 2^128 + 1");
+    out.push_back(a);
+    out.push_back(b);
+  }
+  return out;
+}
+
+// A step of a Pratt certificate (V. Pratt, "Every prime has a succinct
+// certificate", SIAM J. Comput. 4(3), 1975): the prime P, a witness A of
+// multiplicative order P - 1 modulo P, and the prime factors of P - 1 with
+// multiplicity. In a certificate (pratt_certificate) every factor other
+// than 2 is the prime of an earlier step.
+struct PrattStep {
+  WideUint p, a;
+  std::vector<WideUint> factors;
+};
+
+// A^E mod P.
+inline WideUint pow_mod(WideUint a, const WideUint &e, const WideUint &p) {
+  WideUint out(1);
+  a = a % p;
+  for (unsigned i = e.bit_width(); i-- > 0;) {
+    out = out * out % p;
+    if ((e.limb(i / 64) >> (i % 64)) & 1) out = out * a % p;
+  }
+  return out % p;
+}
+
+// The prime factors of N (2 <= N < 2^127), increasing, with multiplicity,
+// by trial division.
+inline std::vector<WideUint> trial_factors(const WideUint &n0) {
+  if (n0.bit_width() > 127) throw std::logic_error("link: a factor past 2^127");
+  using U = unsigned __int128;
+  U n = (U(n0.limb(1)) << 64) | U(n0.limb(0));
+  std::vector<WideUint> out;
+  auto wide = [](U x) {
+    WideUint w(uint64_t(x >> 64));
+    return (w << 64u) + WideUint(uint64_t(x));
+  };
+  for (U d = 2; d * d <= n; d += d == 2 ? 1 : 2)
+    while (n % d == 0) {
+      out.push_back(wide(d));
+      n /= d;
+    }
+  if (n > 1) out.push_back(wide(n));
+  return out;
+}
+
+// The Pratt certificate of the odd primes PRIMES: a step per prime that
+// some step needs (each prime, the odd prime factors of its P - 1, and so
+// on), each after the steps of the factors of its P - 1, each prime once.
+// The witness is the least A >= 2 of order P - 1.
+inline std::vector<PrattStep> pratt_certificate(const std::vector<WideUint> &primes) {
+  std::vector<PrattStep> out;
+  std::function<void(const WideUint &)> add = [&](const WideUint &p) {
+    if (p == WideUint(2)) return;
+    for (const PrattStep &s : out)
+      if (s.p == p) return;
+    PrattStep st;
+    st.p = p;
+    st.factors = trial_factors(p - WideUint(1));
+    for (const WideUint &q : st.factors) add(q);
+    for (WideUint a(2);; a = a + WideUint(1)) {
+      if (!(a < p)) throw std::logic_error("link: no Pratt witness of " + p.str());
+      bool ok = pow_mod(a, p - WideUint(1), p) == WideUint(1);
+      for (const WideUint &q : st.factors)
+        ok = ok && !(pow_mod(a, (p - WideUint(1)) / q, p) == WideUint(1));
+      if (ok) {
+        st.a = a;
+        break;
+      }
+    }
+    out.push_back(std::move(st));
+  };
+  for (const WideUint &p : primes) add(p);
+  return out;
+}
+
+// Whether CERT certifies every one of PRIMES (the check a Pratt
+// certificate's reader makes): per step, its factors' product is P - 1,
+// each factor is 2 or an earlier step's prime, A^(P-1) = 1 and A^((P-1)/q)
+// != 1 mod P for each factor q; and each of PRIMES is a step's prime.
+inline bool pratt_ok(const std::vector<PrattStep> &cert, const std::vector<WideUint> &primes) {
+  std::vector<WideUint> seen;
+  auto known = [&](const WideUint &q) {
+    if (q == WideUint(2)) return true;
+    for (const WideUint &x : seen)
+      if (x == q) return true;
+    return false;
+  };
+  for (const PrattStep &s : cert) {
+    if (!(WideUint(2) < s.p)) return false;
+    WideUint prod(1);
+    for (const WideUint &q : s.factors) {
+      if (!known(q)) return false;
+      prod = prod * q;
+    }
+    if (!(prod == s.p - WideUint(1))) return false;
+    if (!(pow_mod(s.a, s.p - WideUint(1), s.p) == WideUint(1))) return false;
+    for (const WideUint &q : s.factors)
+      if (pow_mod(s.a, (s.p - WideUint(1)) / q, s.p) == WideUint(1)) return false;
+    seen.push_back(s.p);
+  }
+  for (const WideUint &p : primes)
+    if (!known(p) || p == WideUint(2)) return false;
+  return true;
+}
+
+// The Pratt certificate of the prime factors of 2^M_BITS - 1
+// (group_order_factors), computed once per size.
+inline const std::vector<PrattStep> &group_order_certificate(size_t m_bits) {
+  if (m_bits == 128) {
+    static const std::vector<PrattStep> c = pratt_certificate(group_order_factors(128));
+    return c;
+  }
+  if (m_bits == 256) {
+    static const std::vector<PrattStep> c = pratt_certificate(group_order_factors(256));
+    return c;
+  }
+  throw std::logic_error("link: the group is GF(2^128)^* or GF(2^256)^*");
+}
+
 // The powers of a generator g of GF(2^m)^* (m = FH::kBits, 128 or 256), by
 // a table per byte of the exponent, and Q = g^(-p). g is the element x when
 // x has order 2^m - 1, and otherwise the first element of that order in a
@@ -230,23 +366,10 @@ class Powers {
     static_assert(kM == 128 || kM == 256,
                   "the link's group is GF(2^128)^* or GF(2^256)^*");
     const WideUint m = group_order(kM);
-    // The cofactors M / f of the prime factors f of 2^m - 1: those of
-    // 2^128 - 1, and for m = 256 those of 2^128 + 1 = 59649589127497217 x
-    // 5704689200685129054721 as well.
-    static const uint64_t small[] = {3,     5,      17,      257,           641,
-                                     65537, 274177, 6700417, 67280421310721};
+    // The cofactors M / f of the prime factors f of 2^m - 1.
     std::vector<WideUint> cofactors;
-    for (uint64_t f : small) cofactors.push_back(m / WideUint(f));
-    if (kM == 256) {
-      const WideUint lo = group_order(128);
-      const WideUint f7 = WideUint::pow2(128) + WideUint(1);
-      const WideUint a = WideUint(uint64_t{59649589127497217ull});
-      const WideUint b = f7 / a;
-      if (a * b != f7)
-        throw std::logic_error("link: the factors of 2^128 + 1");
-      cofactors.push_back(lo * b);
-      cofactors.push_back(lo * a);
-    }
+    for (const WideUint &f : group_order_factors(kM))
+      cofactors.push_back(m / f);
     std::mt19937_64 seq(0x676f72646965ull);
     HE g = fh.of_scalar_field(0b10);
     for (size_t tries = 0;; ++tries) {
@@ -443,14 +566,33 @@ inline bool canonical_advice(const Shape &sh,
   return true;
 }
 
+// What link_tree built for one tree, for the link circuit's GKR
+// certificate (emit_export.h's linkTree family): the leaves' nodes in order
+// (the data leaves, then the quotient leaves), per inner node of the
+// product its kids (indices into the leaves, then the inner nodes in
+// creation order) and its node, and the node assert_eq returned.
+struct TreeLog {
+  struct Prod {
+    size_t l = 0, r = 0, out = 0;
+  };
+  std::vector<size_t> leaves;
+  std::vector<Prod> prods;
+  size_t z = SIZE_MAX;
+};
+
 // The link's circuit in H over the Logic object LC: the product checks. X:
 // the shared bits' wires; MASK: the mask bits' wires (Shape::mask_total);
 // PAD: the one-time-pad bits' wires (Shape::pad_bits); PUB: the public
 // values' wires (encode's layout); QC: the quotient leaves' coefficients
-// (quotient_coefficients).
+// (quotient_coefficients). LOGS, when given, receives per tree what it
+// built (TreeLog; LC's wires are then node ids): the product is then built
+// by the same midpoint recursion as Logic::mul, left kid first, so
+// recording changes no gate.
 template <class LC, class W, class HE>
 void link_tree(const LC &lc, const Shape &sh, const W &x, const W &mask,
-               const W &pad, const W &pub, const std::vector<HE> &qc) {
+               const W &pad, const W &pub, const std::vector<HE> &qc,
+               std::vector<TreeLog> *logs = nullptr) {
+  if (logs != nullptr) logs->assign(sh.trees, TreeLog{});
   for (size_t t = 0; t < sh.trees; ++t) {
     const size_t at = t * sh.tree_publics();
     const size_t nl = sh.leaves() + sh.qbits;
@@ -465,8 +607,28 @@ void link_tree(const LC &lc, const Shape &sh, const W &x, const W &mask,
       const size_t j = i - sh.leaves();
       return lc.add(pub[at + i], lc.mul(qc[j], pad[sh.qbits * t + j]));
     };
-    const auto prod = lc.mul(0, nl, leaf);
-    lc.assert_eq(prod, pub[at + nl]);
+    if (logs == nullptr) {
+      const auto prod = lc.mul(0, nl, leaf);
+      lc.assert_eq(prod, pub[at + nl]);
+      continue;
+    }
+    TreeLog &g = (*logs)[t];
+    // Logic::mul over [i0, i1): the node and its index in the record.
+    std::function<std::pair<size_t, size_t>(size_t, size_t)> prod =
+        [&](size_t i0, size_t i1) -> std::pair<size_t, size_t> {
+      if (i1 == i0 + 1) {
+        g.leaves.push_back(leaf(i0));
+        return {g.leaves.back(), i0};
+      }
+      const size_t im = i0 + (i1 - i0) / 2;
+      const auto l = prod(i0, im);
+      const auto r = prod(im, i1);
+      const size_t out = lc.mul(l.first, r.first);
+      g.prods.push_back({l.second, r.second, out});
+      return {out, nl + g.prods.size() - 1};
+    };
+    const auto root = prod(0, nl);
+    g.z = lc.assert_eq(root.first, pub[at + nl]);
   }
 }
 

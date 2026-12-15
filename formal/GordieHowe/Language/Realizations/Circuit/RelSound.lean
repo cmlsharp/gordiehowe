@@ -160,9 +160,13 @@ theorem committedPos_of_isCommittedOf {u i : ℕ} {b : InputBlock} (h : b.isComm
     (hi : i < b.len) : b.committedPos u i = some (b.first + i) := by
   cases b <;> simp_all [isCommittedOf, committedPos, first, len]
 
-theorem committedPos_of_not {u i : ℕ} {b : InputBlock} (h : b.isCommittedOf u = false) :
-    b.committedPos u i = none := by
-  cases b <;> simp_all [isCommittedOf, committedPos]
+theorem committedPos_of_isLinkedOf {u i : ℕ} {b : InputBlock} (h : b.isLinkedOf u = true)
+    (hi : i < b.len) : b.committedPos u i = some (b.first + i) := by
+  cases b <;> simp_all [isLinkedOf, committedPos, first, len]
+
+theorem committedPos_of_not {u i : ℕ} {b : InputBlock}
+    (h : (b.isCommittedOf u || b.isLinkedOf u) = false) : b.committedPos u i = none := by
+  cases b <;> simp_all [isCommittedOf, isLinkedOf, committedPos]
 
 theorem viewPos_of_isViewOf {u i : ℕ} {b : InputBlock} (h : b.isViewOf u = true)
     (hi : i < b.len) : b.viewPos u i = some (b.first + i) := by
@@ -242,9 +246,12 @@ theorem placementRead_sound (hL : ir.InputLayoutOk c) (hfit : (ir.circuit c).inp
       simp only [hku] at hkind hpre
     case priv | padCopy =>
       have hcp : (ir.circuit c).committedPos u i = some (blk.first + i) := by
-        refine hpos (InputBlock.isCommittedOf u) (InputBlock.committedPos u i)
+        refine hpos (fun b => b.isCommittedOf u || b.isLinkedOf u) (InputBlock.committedPos u i)
           (fun _ => InputBlock.committedPos_of_not)
-          (InputBlock.committedPos_of_isCommittedOf hkind (by omega))
+          (by
+            rcases Bool.or_eq_true_iff.1 hkind with h | h
+            · exact InputBlock.committedPos_of_isCommittedOf h (by omega)
+            · exact InputBlock.committedPos_of_isLinkedOf h (by omega))
           (fun b' hb' => by simpa using hpre b' hb')
       first
         | rw [inputValuation_committed (.inl hku) hcp, hback]

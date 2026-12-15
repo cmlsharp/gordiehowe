@@ -3716,6 +3716,7 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   f.fields = {{"GF(2^128)", "2", 128}, {"F_q^9", "12289", 9}};
   f.domain_data = {domain("H", 0, 12, 63, 4203, 2), domain("A", 1, 5, 90, 2369, 2)};
   f.circuit_domains = {0, 1};
+  f.circuit_names = {"H", "A"};
   f.opaque_args = true;
   f.mac_field = 0;
   f.field_form_fields = {1};
@@ -3766,7 +3767,7 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   for (const auto &x : compiler::description_errors(t["Params"])) ADD_FAILURE() << x;
   // The parameters state the description format after their one import.
   EXPECT_TRUE(has(t["Params"], "public import GordieHoweNative.Language.ProofParams\n\n"
-                               "gh_format 4\n\n@[expose] public section\n"))
+                               "gh_format 7\n\n@[expose] public section\n"))
       << t["Params"];
   EXPECT_TRUE(has(t["Params"], "  { hash := \"\",\n    opaqueSet := .falcon,\n"))
       << t["Params"];
@@ -4097,6 +4098,7 @@ TEST(GordieHowePlanExport, V2ProgramDataModules) {
     pub.domain_data.push_back(dm);
   }
   pub.circuit_domains = {0, 1};
+  for (size_t c : pub.circuit_domains) pub.circuit_names.push_back(pub.domain_data[c].name);
   pub.opaque_args = true;
   pub.mac_field = 1;
   Data::PackingQueries qa, qh;
@@ -4481,13 +4483,13 @@ end GordieHowe.Generated.MLDSA44.Native.ROMParams.Honest
 // The description format's number is one constant, printed as the command
 // line of the program's and the parameters' modules.
 TEST(GordieHowePlanExport, DescriptionFormatLine) {
-  EXPECT_EQ(compiler::kLeanDescriptionFormat, 4u);
-  EXPECT_EQ(compiler::lean_format_line(), "gh_format 4\n\n");
+  EXPECT_EQ(compiler::kLeanDescriptionFormat, 7u);
+  EXPECT_EQ(compiler::lean_format_line(), "gh_format 7\n\n");
   const Toy toy = toy_system();
   const compiler::ExportMeta meta{"toy", "wide", "c0ffee", "run-0", 0};
   const std::string program = compiler::export_lean_program(*toy.c, meta);
   EXPECT_NE(program.find("public import GordieHowe.Language.RealizedProgram.Encoding\n\n"
-                         "gh_format 4\n\n@[expose] public section\n"),
+                         "gh_format 7\n\n@[expose] public section\n"),
             std::string::npos);
   size_t lines = 0;
   for (size_t at = program.find("gh_format "); at != std::string::npos;
@@ -4535,7 +4537,7 @@ TEST(GordieHowePlanExport, DescriptionFieldsHaveDecisions) {
                   "/-- { a := 1 } -/\ndef x := { name := \"{ b := 2 }\", field := 0, "
                   "gkr := .twoHand, commitment := .products, opening := .ligero }\n"
                   "def y := { dx := 0, x := (.ref 1), dy := 1, y := .ref 2, kind := { width "
-                  ":= 1 }, real := { macField := 1, key := 2, keys := .powers, tag := 3, "
+                  ":= 1 }, real := .mac { macField := 1, key := 2, keys := .powers, tag := 3, "
                   "hPredicate := none, chunks := 4, width := 5, tail := .hosted { blind := 6, "
                   "accumulators := [7] } } }\n")
                   .empty());
@@ -4585,15 +4587,17 @@ TEST(GordieHowePlanExport, EvalDefinitions) {
 // The column round's subfield term against the tableau's prefix rows
 // (ligero_choice.h's subfield_term_error, which the compiler applies to
 // every domain under a polynomial test): prefix rows without the term are
-// refused by name; the term over no prefix row is admitted (it over-charges
-// the round).
+// refused by name, and so is the term over no prefix row (the proved bound
+// has the term exactly when there are prefix rows).
 TEST(GordieHowePlanExport, SubfieldTermAgainstPrefixRows) {
   EXPECT_EQ(compiler::subfield_term_error(true, 3), "");
-  EXPECT_EQ(compiler::subfield_term_error(true, 0), "");
   EXPECT_EQ(compiler::subfield_term_error(false, 0), "");
   const std::string why = compiler::subfield_term_error(false, 3);
   EXPECT_NE(why.find("counts no subfield term"), std::string::npos) << why;
   EXPECT_NE(why.find("3 prefix rows"), std::string::npos) << why;
+  const std::string over = compiler::subfield_term_error(true, 0);
+  EXPECT_NE(over.find("over a tableau with no prefix row"), std::string::npos)
+      << over;
 }
 
 // A MAC's realization record in the program's text (program_printer.h's
@@ -4669,7 +4673,7 @@ TEST(GordieHowePlanExport, MacRealizationText) {
   cells.name = "mac.cells";
   cells.kind = ir::Value::kPadCopy;
   cells.ref = 571;
-  cells.modular_bits = true;
+  cells.pad_map = ir::Value::PadMap::kModularBits;
   p.values = {pub, cells};
   const auto back = ir::read_program(ir::write_program(p));
   ASSERT_TRUE(back.has_value());
@@ -4686,7 +4690,7 @@ TEST(GordieHowePlanExport, MacRealizationText) {
   ASSERT_EQ(back->values.size(), 2u);
   EXPECT_EQ(back->values[0].kind, ir::Value::kRangeMessage);
   EXPECT_EQ(back->values[0].ref, 0u);
-  EXPECT_TRUE(back->values[1].modular_bits);
+  EXPECT_EQ(back->values[1].pad_map, ir::Value::PadMap::kModularBits);
   Printer pr(*back);
   EXPECT_NE(pr.value(back->values[0]).find(", kind := .rangeMessage 0, "),
             std::string::npos);

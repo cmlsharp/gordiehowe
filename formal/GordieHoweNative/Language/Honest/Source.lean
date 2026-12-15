@@ -50,8 +50,8 @@ variable {primeNodes : ℕ → List String} {L : ℕ → ℕ → Option Ivl}
 
 variable (ir) in
 /-- **The committed values value `v` reads**, with `n` levels (as `RealizedProgram.read`): a committed
-value, a pad copy or a value bound to its digits itself, a public expression, an opaque value or a
-bit view what the values it reads read; nothing for a late value, a message, a statement value, a
+value, a key pad, a pad copy or a value bound to its digits itself, a public expression, an
+opaque value or a bit view what the values it reads read; nothing for a late value, a message, a statement value, a
 constant or a challenge. A value bound to its digits is read whole (`RealizedProgram.asgReads` reads its
 digits instead). -/
 def valReads : ℕ → ℕ → List ℕ
@@ -59,6 +59,7 @@ def valReads : ℕ → ℕ → List ℕ
   | n + 1, v =>
     match (ir.value v).kind with
     | .priv => [v]
+    | .keyPad => [v]
     | .padCopy _ _ => [v]
     | .bound _ => [v]
     | .pub (.expr e) => (ir.exprNodes e).flatMap (valReads n)
@@ -174,6 +175,17 @@ as a check. -/
 def privCellB (v : ℕ) : Bool :=
   (match (ir.value v).kind with
     | .priv => true
+    | _ => false) &&
+    decide (v < ir.values.length) && decide ((ir.value v).domain < ir.domains.length) &&
+    ir.isCellValue (ir.value v).domain v
+
+variable (ir) in
+/-- **Value `v` is a committed key pad, or a committed canonical-bits copy of one of type `Bit`**
+(`R`, `O`, `R_H` of a link): a value of the program committed in its domain. -/
+def keyPadCellB (v : ℕ) : Bool :=
+  (match (ir.value v).kind with
+    | .keyPad => true
+    | .padCopy u .canonicalBits => (ir.value u).kind.isKeyPad && (ir.value v).type == .bit
     | _ => false) &&
     decide (v < ir.values.length) && decide ((ir.value v).domain < ir.domains.length) &&
     ir.isCellValue (ir.value v).domain v

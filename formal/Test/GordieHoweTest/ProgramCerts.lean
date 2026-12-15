@@ -98,11 +98,12 @@ theorem circuitsEnforce (cA : CertA) {primeNodes : ℕ → List String}
 /-- **The certificates' sources accept the honest inputs**, at the model facts. -/
 theorem circuitsAccept (cA : CertA) {primeNodes : ℕ → List String}
     (hM : program.DerivModel interp primeNodes)
-    (hbd : ∀ w < program.values.length, program.BoundOk w) (hL : ∀ c, program.InputLayoutOk c)
+    (hbd : ∀ w < program.values.length, program.BoundOk w) (hnl : program.linkSites = [])
+    (hL : ∀ c, program.InputLayoutOk c)
     (hpriv : ∀ c, ∀ b ∈ (program.circuit c).inputs, b.isPublic = false →
       (program.circuit c).publicInputs ≤ b.first)
     (nodes : ∀ c : Fin program.circuits.length, Sumcheck.Nodes (interp (program.circField c)).K) :
     program.CircuitsAccept interp ((parts cA).src program interp nodes) :=
-  (certs cA).circuitsAccept hM hbd hL hpriv nodes
+  (certs cA).circuitsAccept hM hbd hnl hL hpriv nodes
 
 end GordieHoweTest.ProgramCerts

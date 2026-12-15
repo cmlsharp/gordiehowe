@@ -56,17 +56,19 @@ class ZkSingleHand {
 
   // The layer rows on the messages MSG, appended to (A, B) as rows CI on
   // (advanced), and the input claim. AUX: the prover's input weights
-  // (SingleHand::replay).
+  // (SingleHand::replay). WORK: the replay's working vectors, when the
+  // caller keeps them (the claim's weights take the storage of its A).
   template <class Hash>
   static InputClaim constraints(const Circuit<Field> &c,
                                 const typename SH::Index &ix, const Elt *msg,
                                 const std::vector<Elt> *aux,
                                 std::vector<Llc> &a, std::vector<Elt> &b,
                                 BasicTranscript<Hash> &ts, size_t pi,
-                                const Field &F, size_t &ci) {
+                                const Field &F, size_t &ci,
+                                typename SH::Work *work = nullptr) {
     std::vector<typename SH::LayerChallenges> ch;
     InputClaim in;
-    SH::replay(c, ix, msg, ts, ch, in.weights, aux, F);
+    SH::replay(c, ix, msg, ts, ch, in.weights, aux, F, work);
     // The claim: zero on the circuit's outputs.
     Elt known = F.zero();
     std::vector<std::pair<size_t, Elt>> terms;

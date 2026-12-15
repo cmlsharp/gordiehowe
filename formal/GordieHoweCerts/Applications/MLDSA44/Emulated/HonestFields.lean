@@ -115,10 +115,10 @@ theorem coverage_of
 theorem hb_of {mr : MacRealization}
     (hmr : ∀ c, (program.predicate (MldsaENames.macEqual program)).body =
       .cross ⟨N.domainH, .ref N.macEqualLeft, N.domainA, .ref N.macEqualRight, { width := 1 }, c⟩ →
-        mr = c) :
+        .mac mr = c) :
     (program.predicate (MldsaENames.macEqual program)).body =
       .cross ⟨N.domainH, .ref N.macEqualLeft, N.domainA, .ref N.macEqualRight, { width := 1 },
-        mr⟩ := by
+        .mac mr⟩ := by
   obtain ⟨c, h⟩ := MldsaECross.cross (program := program)
   rw [h, hmr c h]
 

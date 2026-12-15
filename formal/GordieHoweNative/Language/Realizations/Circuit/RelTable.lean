@@ -55,6 +55,8 @@ inductive FamReason where
   | filler
   /-- The entry's assertion pairs. -/
   | asserts
+  /-- The input blocks of a link tree (its publics, shared bits, mask bits or one-time pad). -/
+  | linkBlocks
   deriving Repr, Inhabited
 
 /-- **Why a node, an entry or a circuit's header is rejected.** -/
@@ -240,12 +242,12 @@ def lnotT : TE → TE
   | e => .add (.const 1) (.scale env.neg1 e)
 
 /-- **Whether input block `b` holds value `u` by `u`'s kind** (as the decoded valuation reads it):
-a committed value or a pad copy its committed block, a bit view its view block, any value but a
-late one its public block. -/
+a committed value or a pad copy its committed or linked block (`committedPos` reads both), a bit
+view its view block, any value but a late one its public block. -/
 def kindBlockB (u : ℕ) (b : InputBlock) : Bool :=
   match (ir.value u).kind with
-  | .priv => b.isCommittedOf u
-  | .padCopy _ _ => b.isCommittedOf u
+  | .priv => b.isCommittedOf u || b.isLinkedOf u
+  | .padCopy _ _ => b.isCommittedOf u || b.isLinkedOf u
   | .late => false
   | .bits _ _ => b.isViewOf u
   | _ => b.isPubOf u

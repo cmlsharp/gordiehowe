@@ -33,7 +33,8 @@
 // Each "run" is one proof:
 //   GH_RUN witness=MS assemble=MS late=MS bytes=N setup_p=MS setup_v=MS
 //          verify_parse=MS <domain>_bytes=N ... [split]
-// precedes the protocol's PQ_RESULT, and after it one line gives the
+// precedes the protocol's PQ_RESULT (PQ_WARMUP for a warm-up of the bench
+// command, run below), and after it one line gives the
 // proof's bytes by component (gordiehowe/proof_bytes.h, which lists its
 // terms):
 //   GH_PROOF_BYTES bytes=N seed=N late=N late_p<k>=N ... seal=N other=0
@@ -848,13 +849,16 @@ void serve(const BasicCompiledSystem<S> &cs,
   });
 }
 
-// The same records without report_bench: GH_SETUP, then REPS proofs, each
-// printing its GH_RUN line and a PQ_RESULT line. Returns whether every
-// proof verified.
+// The same records without report_bench: GH_SETUP, then WARMUPS proofs
+// and REPS proofs, each printing its GH_RUN line. A warm-up then prints a
+// PQ_WARMUP line, a measured proof a PQ_RESULT line, both with the
+// PQ_RESULT fields; the first PQ_WARMUP is the cold first proof (the
+// prover's scratch keeps its buffers from the second proof on). Returns
+// whether every proof verified.
 template <class S, class Witness>
 bool run(const BasicCompiledSystem<S> &cs,
          const BasicAssignment<S> &statement, Witness witness,
-         const Setup &su, const Options &opts, size_t reps) {
+         const Setup &su, const Options &opts, size_t warmups, size_t reps) {
   {
     const auto t0 = Clock::now();
     const auto prep = cs.prepare(statement);
@@ -864,10 +868,11 @@ bool run(const BasicCompiledSystem<S> &cs,
   SecureRandomEngine rng;
   const RingSplit *split = su.ring_split ? &*su.ring_split : nullptr;
   bool ok = true;
-  for (size_t i = 0; i < reps; ++i) {
+  for (size_t i = 0; i < warmups + reps; ++i) {
     const bench::RunResult r =
         prove_once(cs, statement, witness, rng, split);
-    std::printf("PQ_RESULT %.17g %.17g %.17g %zu %d\n", r.commit_ms,
+    std::printf("%s %.17g %.17g %.17g %zu %d\n",
+                i < warmups ? "PQ_WARMUP" : "PQ_RESULT", r.commit_ms,
                 r.prove_ms, r.verify_ms, r.proof_bytes, r.ok);
     std::fflush(stdout);
     ok = ok && r.ok;
@@ -899,7 +904,8 @@ int bench_command(const bench::Flags &f, WithSystem with_system) {
   param_sets::with_profile(profile, [&](auto p) {
     with_system(p, [&](const auto &c, const auto &statement, auto witness,
                        const Setup &su) {
-      ok = run(c, statement, witness, su, opts, f.num("reps"));
+      ok = run(c, statement, witness, su, opts, f.num("warmups"),
+               f.num("reps"));
     });
   });
   return ok ? 0 : 1;
@@ -913,7 +919,8 @@ inline void add_serve_flags(bench::Flags &f) {
 }
 inline void add_bench_flags(bench::Flags &f) {
   add_serve_flags(f);
-  f.flag("reps", "3", "the proofs to time");
+  f.flag("warmups", "2", "the untimed proofs first (PQ_WARMUP lines)")
+      .flag("reps", "3", "the proofs to time");
 }
 
 // The flags of an application's export command: the common flags, the

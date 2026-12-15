@@ -101,10 +101,12 @@ theorem inputValuation_pub {u i q : ℕ} (hk : (ir.value u).kind.readsPubBlock =
     rw [hk'] at hk <;> simp only [Kind.readsPubBlock, Bool.false_eq_true] at hk <;>
     simp only [hq, Option.map_some, Option.getD_some]
 
-/-- **The position of a coordinate of a value with one committed block**: the block's. -/
+/-- **The position of a coordinate of a value with one committed or linked block**: the
+block's. -/
 theorem committedPos_eq_of_mem {u a n i : ℕ}
     (hb : InputBlock.committed u a n ∈ (ir.circuit c).inputs) (hi : i < n)
-    (hu : ∀ a' n', InputBlock.committed u a' n' ∈ (ir.circuit c).inputs → a' = a) :
+    (hu : ∀ a' n', (InputBlock.committed u a' n' ∈ (ir.circuit c).inputs ∨
+      InputBlock.linked u a' n' ∈ (ir.circuit c).inputs) → a' = a) :
     (ir.circuit c).committedPos u i = some (a + i) := by
   cases hq : (ir.circuit c).committedPos u i with
   | none =>

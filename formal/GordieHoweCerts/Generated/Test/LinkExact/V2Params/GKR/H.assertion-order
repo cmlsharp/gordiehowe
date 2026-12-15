@@ -1,0 +1,5 @@
+# GordieHowe: the order of the assertion weights of domain H's single-hand GKR. NOT READ BY LEAN.
+# Each line: a layer (index from the outputs), the certificate's layer that holds its terms,
+# the number of assertion terms, then gate.term for the weights rho[0], rho[1], ... in order
+# (term: the index among the gate's terms in the certificate's layer).
+layer 0 cert 0 n 9: 0.0 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0

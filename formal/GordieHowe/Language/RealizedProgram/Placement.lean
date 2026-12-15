@@ -518,6 +518,7 @@ theorem entryOk_of_entriesE (hch : ir.chalValuesB S = true) (h : okB (ir.entries
       · cases h3
     | named _ => trivial
     | unmodeled _ => trivial
+    | linkTree _ _ => exact h2
 
 /-- **The checked types follow from the domains' cells.** -/
 theorem types_of_typesE (h : okB ir.typesE = true) :

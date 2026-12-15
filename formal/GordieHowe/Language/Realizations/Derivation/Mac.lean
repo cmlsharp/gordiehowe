@@ -62,6 +62,10 @@ theorem macFact_sound (F : ir.MacFacts I primeNodes) {e : ir.Env I} (h : ir.Real
   unfold macFact at hf
   split at hf
   · rename_i c
+    split at hf
+    swap
+    · cases hf
+    rename_i hcr
     rcases hown with ⟨hpid, hb⟩ | ⟨d, hd⟩
     swap
     · cases hd
@@ -76,7 +80,7 @@ theorem macFact_sound (F : ir.MacFacts I primeNodes) {e : ir.Env I} (h : ir.Real
         show ir.HoldsWith (ir.reader e) (ir.predicate pid).body
         rw [hb]
         exact hres
-      · exact .inr ⟨c.real.key, .inr ⟨pid, c, hcx, rfl, hbad⟩⟩
+      · exact .inr ⟨c.mac.key, .inr ⟨pid, c, hcx, by rw [hcr]; rfl, rfl, hbad⟩⟩
     split at hf
     swap
     · cases hf
@@ -93,8 +97,8 @@ theorem macFact_sound (F : ir.MacFacts I primeNodes) {e : ir.Env I} (h : ir.Real
                           blindSize := hbsz })
         (.of_hosted hmt { yBits := bitsAtB_sound hfs hiy, blindBits := bitsAtB_sound hfs hib
                           tail := ⟨q, htB, hc.1 q hq hrq⟩
-                          macH := fun hn => h.macH _ (predicate_mem hpid) c hb (by
-                            simp [MacRealization.ownH, MacRealization.hosted, hmt,
+                          macH := fun hn => h.macH _ (predicate_mem hpid) c hb (by rw [hcr]; rfl)
+                            (by simp [MacRealization.ownH, MacRealization.hosted, hmt,
                               TailRealization.hostedByX, hn]) })
     · rename_i t qx qy ix ibx iy ib hmt
       split at hf
@@ -126,8 +130,8 @@ theorem macFact_sound (F : ir.MacFacts I primeNodes) {e : ir.Env I} (h : ir.Real
       have hcore' := MacModularCore.of_B hmt hcore
       exact hevent (.of_modular hmt hcore')
         (.of_modular hmt { yBits := bitsAtB_sound hfs hiy
-                           macH := fun hn => h.macH _ (predicate_mem hpid) c hb (by
-                             simp [MacRealization.ownH, MacRealization.hosted, hmt,
+                           macH := fun hn => h.macH _ (predicate_mem hpid) c hb (by rw [hcr]; rfl)
+                             (by simp [MacRealization.ownH, MacRealization.hosted, hmt,
                                TailRealization.hostedByX, hn])
                            ranges := hcore'.tailOk.ranges_lt h.ranges })
     all_goals cases hf

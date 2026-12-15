@@ -48,6 +48,9 @@ deriving instance Decode for Frac
 deriving instance Decode for FracTree
 deriving instance Decode for LogupCert
 deriving instance Decode for MacHCert
+deriving instance Decode for LinkProd
+deriving instance Decode for LinkProdTree
+deriving instance Decode for LinkTreeCert
 deriving instance Decode for FamCert
 deriving instance Decode for EntryCert
 deriving instance Decode for Consts

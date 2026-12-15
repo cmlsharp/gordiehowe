@@ -49,7 +49,10 @@ theorem genSrcOf_congr_inputs {G : Gens} {e e' : ir.Env I} {v : ℕ}
   case tag p =>
     cases hb : (ir.predicate p).body <;> simp only [hb] at hr hc ⊢
     rename_i c
-    obtain ⟨dx, x, dy, y, k, real⟩ := c
+    obtain ⟨dx, x, dy, y, k, real | real⟩ := c
+    -- a link generates no tag
+    swap
+    · simp only at hr hc ⊢
     simp only at hr hc ⊢
     have hκ : macKeyCoords e real = macKeyCoords e' real := by
       unfold macKeyCoords

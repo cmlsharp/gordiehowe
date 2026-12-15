@@ -194,16 +194,19 @@ end Blocks
 
 variable {ir : RealizedProgram}
 
-/-- **The committed block holding a committed coordinate.** -/
+/-- **The committed or linked block holding a committed coordinate.** -/
 theorem exists_committed_block {c u i q : ℕ} (hq : (ir.circuit c).committedPos u i = some q) :
-    ∃ a n, InputBlock.committed u a n ∈ (ir.circuit c).inputs ∧ i < n ∧ q = a + i := by
+    ∃ a n, (InputBlock.committed u a n ∈ (ir.circuit c).inputs ∨
+      InputBlock.linked u a n ∈ (ir.circuit c).inputs) ∧ i < n ∧ q = a + i := by
   obtain ⟨b, hb, hbq⟩ := List.exists_of_findSome?_eq_some hq
   cases b <;> simp only [InputBlock.committedPos, reduceCtorEq] at hbq
-  rename_i u' a n
-  split_ifs at hbq with h'
-  cases hbq
-  obtain ⟨rfl, hi⟩ := h'
-  exact ⟨a, n, hb, hi, rfl⟩
+  all_goals
+    rename_i u' a n
+    split_ifs at hbq with h'
+    cases hbq
+    obtain ⟨rfl, hi⟩ := h'
+  · exact ⟨a, n, .inl hb, hi, rfl⟩
+  · exact ⟨a, n, .inr hb, hi, rfl⟩
 
 /-- **The pad block holding a pad coordinate.** -/
 theorem exists_pad_block {c u i q : ℕ} (hq : (ir.circuit c).padPos u i = some q) :

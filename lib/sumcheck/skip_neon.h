@@ -181,6 +181,17 @@ class PlaneSums {
     std::memcpy(out, &rows[size_t(8 * x + b) * (B / 16)], B);
   }
 
+  // The sums' state (skip_gfni.h's PlaneSums): the accumulators, g B
+  // registers, GF(2)-linear in the rows added.
+  size_t state_words() const { return 2 * size_t(g_) * B; }
+  void store(uint64_t *s) const {
+    std::memcpy(s, acc_.data(), size_t(g_) * B * sizeof(uint8x16_t));
+  }
+  void load(const uint64_t *s) {
+    std::memcpy(acc_.data(), s, size_t(g_) * B * sizeof(uint8x16_t));
+    dirty_ = true;
+  }
+
  private:
   struct Consts {
     uint8x16_t iota, bm, bit[4], pick[4][4];
