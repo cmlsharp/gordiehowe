@@ -228,7 +228,8 @@ theorems:
   and at `v2q` in the quantum random-oracle model. The knowledge-soundness theorems are stated at the per-round
   errors the compiler exports for each statement. Further theorems certify the bit security of
   knowledge soundness in the random-oracle model: at least 123.09 bits at
-  `v2` and 191.70 at `v2q`.
+  `v2` and 191.70 at `v2q`. In the quantum random-oracle model they certify at least 124.24 bits
+  at `v2q`.
 - **The ML-DSA-44 and Falcon-512 ring signatures, native and carrier,** at `v2` and `v2q`:
   insider and joint unforgeability, anonymity and completeness.
 

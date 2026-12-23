@@ -25,12 +25,13 @@ This module bounds them in that form:
 
 * `GordieHowe.Configuration.knowledgeBudgetROM`,
   `GordieHowe.Configuration.knowledgeBudgetQROM`: the per-query budgets of the errors below a
-  query count `U` at least `2^λ`;
+  query count `U` at least `2^λ`, at a bound `m` on the domains;
 * `GordieHowe.Configuration.SoundnessBits.knowledgeErrorROM_le_bits`,
   `GordieHowe.Configuration.SoundnessBits.knowledgeErrorQROM_le_bits`: if `2^λ ≤ U` and the budget
   at `U` is at most `2^-λ`, then the extraction errors `extractionErrorROM C` (when the proof
-  system's IOP has at most `m` domains) and `extractionErrorQROM C` (through
-  `extractionErrorQROMAtFigures_le_bits`) have bit security at least `λ`
+  system's IOP has at most `m` domains) and `extractionErrorQROM C` (when the configuration bounds
+  the domains by `m`, through `extractionErrorQROMAtFigures_le_bits`) have bit security at least
+  `λ`
   (`GordieHowe.Configuration.BitSecurityAtLeast`: `min(1, err t) ≤ t · 2^-λ` for every `t ≥ 1`).
   Above `2^λ` queries the bound `t · 2^-λ` exceeds `1`; below, the error divided by `t` is at most
   the budget;
@@ -48,11 +49,16 @@ This module bounds them in that form:
   `GordieHowe.Configuration.SoundnessBits.sealedSimExtractionErrorROMAtFigures_le_bits`, their bit
   security from the budget; `GordieHowe.Configuration.sealedKnowledgeBudgetROM_le_two_rpow`, the
   budget at the figures.
+* `GordieHowe.Configuration.SoundnessBits.simExtractionErrorQROMAtFigures_le_bits`: the QROM
+  simulation-extraction error at the figures without proof queries,
+  `simExtractionErrorQROMAtFigures t 0`, is at most `knowledgeErrorQROMAtFigures (t + kq)`
+  (`GordieHowe.Configuration.Common.simExtractionErrorQROMAtFigures_zero_le`), so it has the same
+  bit security from the same budget.
 -/
 
 namespace GordieHowe.Configuration
 
-open GordieHowe.SPBCS
+open GordieHowe.SPBCS GordieHowe.QROM
 open scoped NNReal ENNReal
 
 /-- **Bit security at least `lam`** (paper `sec:eval-params`): for every `t ≥ 1` hash queries,
@@ -95,13 +101,13 @@ noncomputable def sealedKnowledgeBudgetROM (U m kq : ℕ) : ℝ :=
   (R.errorMax : ℝ) / 2 ^ R.errorExp +
     ((max 2 m + 1) * (U + 2 * kq + kq ^ 2) + 2 * kq) / 2 ^ (8 * R.k + 1)
 
-/-- **The quantum knowledge budget below `U` queries**:
-`2^9/2^(4k) + 6 (U + 2 kq + kq²) (errorMax/2^errorExp + D (U + kq)/2^(8k))`. For `1 ≤ t ≤ U`,
-`knowledgeErrorQROMAtFigures (t + kq) ≤ t ·` this budget (`extractionErrorQROMAtFigures_le_bits`).
--/
-noncomputable def knowledgeBudgetQROM (U : ℕ) : ℝ :=
+/-- **The quantum knowledge budget below `U` queries**, at a bound `m` on the domains:
+`2^9/2^(4k) + 6 (U + 2 kq + kq²) (errorMax/2^errorExp + (max 2 m + 1)(U + kq)/2^(8k))`. For
+`1 ≤ t ≤ U`, `knowledgeErrorQROMAtFigures (t + kq) ≤ t ·` this budget when the configuration bounds
+the domains by `m` (`extractionErrorQROMAtFigures_le_bits`). -/
+noncomputable def knowledgeBudgetQROM (U m : ℕ) : ℝ :=
   2 ^ 9 / 2 ^ (4 * R.k) + 6 * (U + 2 * R.kq + R.kq ^ 2) *
-    ((R.errorMax : ℝ) / 2 ^ R.errorExp + R.D * (U + R.kq) / 2 ^ (8 * R.k))
+    ((R.errorMax : ℝ) / 2 ^ R.errorExp + ((max 2 m + 1 : ℕ) : ℝ) * (U + R.kq) / 2 ^ (8 * R.k))
 
 end
 
@@ -110,15 +116,15 @@ namespace Common
 variable (R : Configuration) (F : R.GrantedFacts)
 
 /-- **The quantum knowledge error at the figures as a real number**:
-`2^9/2^(4k) + 6 T² (errorMax/2^errorExp + D T/2^(8k))`. -/
+`2^9/2^(4k) + 6 T² (errorMax/2^errorExp + (max 2 domains + 1) T/2^(8k))`. -/
 theorem knowledgeErrorQROMAtFigures_toReal (T : ℕ) :
     (knowledgeErrorQROMAtFigures R F T).toReal =
       2 ^ 9 / 2 ^ (4 * R.k) + 6 * (T : ℝ) ^ 2 *
-        ((R.errorMax : ℝ) / 2 ^ R.errorExp + (R.D * T : ℕ) / 2 ^ (8 * R.k)) := by
+        ((R.errorMax : ℝ) / 2 ^ R.errorExp + ((max 2 R.domains + 1) * T : ℕ) / 2 ^ (8 * R.k)) := by
   have h1 : (2 : ℝ≥0∞) ^ 9 / 2 ^ (4 * R.k) ≠ ⊤ :=
     ENNReal.div_ne_top (by simp) (by positivity)
   have h2 : (((R.errorMax : ℝ≥0) / 2 ^ R.errorExp : ℝ≥0) : ℝ≥0∞) +
-      ((R.D * T : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k) ≠ ⊤ :=
+      (((max 2 R.domains + 1) * T : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k) ≠ ⊤ :=
     ENNReal.add_ne_top.2 ⟨ENNReal.coe_ne_top,
       ENNReal.div_ne_top (ENNReal.natCast_ne_top _) (by positivity)⟩
   rw [knowledgeErrorQROMAtFigures, ENNReal.toReal_add h1
@@ -138,6 +144,27 @@ theorem knowledgeErrorQROMAtFigures_ne_top (T : ℕ) : knowledgeErrorQROMAtFigur
     ENNReal.mul_ne_top (ENNReal.mul_ne_top (by simp) (by simp))
       (ENNReal.add_ne_top.2 ⟨ENNReal.coe_ne_top,
         ENNReal.div_ne_top (ENNReal.natCast_ne_top _) (by positivity)⟩)⟩
+
+/-- **The QROM simulation-extraction error at the figures without proof queries is at most the
+quantum knowledge error at the figures at `t + kq` queries**: at `Q = 0` both have `t + kq`
+queries in all, and `2 √(kq/2^(8k)) ≤ 2^9/2^(4k)` since `kq ≤ 2^16` (`GrantedFacts.kq_le`). -/
+theorem simExtractionErrorQROMAtFigures_zero_le (t : ℕ) :
+    simExtractionErrorQROMAtFigures R F t 0 ≤ knowledgeErrorQROMAtFigures R F (t + R.kq) := by
+  simp only [simExtractionErrorQROMAtFigures, knowledgeErrorQROMAtFigures, zero_mul, add_zero]
+  refine add_le_add ?_ le_rfl
+  have hsq : ((R.kq : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k) ≤ (2 ^ 8 / 2 ^ (4 * R.k)) ^ 2 := by
+    calc ((R.kq : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k)
+        ≤ 2 ^ 16 / 2 ^ (8 * R.k) := ENNReal.div_le_div_right (by exact_mod_cast F.kq_le) _
+      _ = (2 ^ 8 / 2 ^ (4 * R.k)) ^ 2 := by
+          rw [div_eq_mul_inv, div_eq_mul_inv, mul_pow, ← ENNReal.inv_pow, ← pow_mul, ← pow_mul]
+          congr 3
+          ring
+  calc 2 * esqrt (((R.kq : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k))
+      ≤ 2 * (2 ^ 8 / 2 ^ (4 * R.k)) := by
+        gcongr
+        exact esqrt_le_of_le_sq hsq
+    _ = 2 ^ 9 / 2 ^ (4 * R.k) := by
+        rw [← mul_div_assoc, ← pow_succ']
 
 end Common
 
@@ -303,12 +330,13 @@ theorem sealedSimExtractionErrorROMAtFigures_le_bits {U e m : ℕ} {lam : ℝ} (
     simp only [Sealed.simExtractionErrorROMAtFigures, zero_mul, add_zero]
     exact knowledgeErrorROMSealed_mono hm le_rfl
 
-/-- **The bit security of the paper's quantum extraction error**: if `λ · 100 = e`,
-`2^e ≤ U^100` and the quantum budget at `U` is at most `2^-λ`, then for every `t ≥ 1` hash queries,
+/-- **The bit security of the paper's quantum extraction error**: if the configuration bounds the
+domains by `m` (`hm`), `λ · 100 = e`, `2^e ≤ U^100` and the quantum budget at `U` and `m` is at
+most `2^-λ`, then for every `t ≥ 1` hash queries,
 `min(1, knowledgeErrorQROMAtFigures (t + kq)) ≤ t · 2^-λ`: the paper's `λ(errks)` is at least
 `λ`. -/
-theorem extractionErrorQROMAtFigures_le_bits {U e : ℕ} {lam : ℝ} (hs : lam * 100 = e)
-    (hU : 2 ^ e ≤ U ^ 100) (hB : R.knowledgeBudgetQROM U ≤ 2 ^ (-lam)) :
+theorem extractionErrorQROMAtFigures_le_bits {U e m : ℕ} {lam : ℝ} (hm : R.domains ≤ m)
+    (hs : lam * 100 = e) (hU : 2 ^ e ≤ U ^ 100) (hB : R.knowledgeBudgetQROM U m ≤ 2 ^ (-lam)) :
     BitSecurityAtLeast (extractionErrorQROMAtFigures R F) lam := by
   intro t ht
   show (min 1 (knowledgeErrorQROMAtFigures R F (t + R.kq))).toReal ≤ t * 2 ^ (-lam)
@@ -321,23 +349,31 @@ theorem extractionErrorQROMAtFigures_le_bits {U e : ℕ} {lam : ℝ} (hs : lam *
     hU) h1
   have ht1 : (1 : ℝ) ≤ t := by exact_mod_cast ht
   have hK : (0 : ℝ) ≤ R.kq := Nat.cast_nonneg _
-  have hi : (R.errorMax : ℝ) / 2 ^ R.errorExp + ((R.D * (t + R.kq) : ℕ) : ℝ) / 2 ^ (8 * R.k) ≤
-      (R.errorMax : ℝ) / 2 ^ R.errorExp + R.D * (U + R.kq) / 2 ^ (8 * R.k) := by
-    push_cast
+  have hc : ((max 2 R.domains + 1 : ℕ) : ℝ) ≤ ((max 2 m + 1 : ℕ) : ℝ) := by
+    have : max 2 R.domains + 1 ≤ max 2 m + 1 := by omega
+    exact_mod_cast this
+  have hi : (R.errorMax : ℝ) / 2 ^ R.errorExp +
+      (((max 2 R.domains + 1) * (t + R.kq) : ℕ) : ℝ) / 2 ^ (8 * R.k) ≤
+      (R.errorMax : ℝ) / 2 ^ R.errorExp + ((max 2 m + 1 : ℕ) : ℝ) * (U + R.kq) / 2 ^ (8 * R.k) := by
+    rw [Nat.cast_mul]
     gcongr
+    push_cast
+    linarith
   have hi0 : (0 : ℝ) ≤ (R.errorMax : ℝ) / 2 ^ R.errorExp +
-      ((R.D * (t + R.kq) : ℕ) : ℝ) / 2 ^ (8 * R.k) := by positivity
+      (((max 2 R.domains + 1) * (t + R.kq) : ℕ) : ℝ) / 2 ^ (8 * R.k) := by positivity
   have hT : ((t + R.kq : ℕ) : ℝ) ^ 2 ≤ t * (U + 2 * R.kq + R.kq ^ 2) := by
     push_cast
     nlinarith
   have hA : (2 : ℝ) ^ 9 / 2 ^ (4 * R.k) ≤ t * (2 ^ 9 / 2 ^ (4 * R.k)) :=
     le_mul_of_one_le_left (by positivity) ht1
   calc (2 : ℝ) ^ 9 / 2 ^ (4 * R.k) + 6 * ((t + R.kq : ℕ) : ℝ) ^ 2 *
-        ((R.errorMax : ℝ) / 2 ^ R.errorExp + ((R.D * (t + R.kq) : ℕ) : ℝ) / 2 ^ (8 * R.k))
+        ((R.errorMax : ℝ) / 2 ^ R.errorExp +
+          (((max 2 R.domains + 1) * (t + R.kq) : ℕ) : ℝ) / 2 ^ (8 * R.k))
       ≤ t * (2 ^ 9 / 2 ^ (4 * R.k)) + 6 * (t * (U + 2 * R.kq + R.kq ^ 2)) *
-        ((R.errorMax : ℝ) / 2 ^ R.errorExp + R.D * (U + R.kq) / 2 ^ (8 * R.k)) := by
+        ((R.errorMax : ℝ) / 2 ^ R.errorExp +
+          ((max 2 m + 1 : ℕ) : ℝ) * (U + R.kq) / 2 ^ (8 * R.k)) := by
         gcongr
-    _ = t * R.knowledgeBudgetQROM U := by
+    _ = t * R.knowledgeBudgetQROM U m := by
         rw [knowledgeBudgetQROM]
         ring
     _ ≤ t * 2 ^ (-lam) := mul_le_mul_of_nonneg_left hB (by positivity)
@@ -347,10 +383,24 @@ theorem extractionErrorQROMAtFigures_le_bits {U e : ℕ} {lam : ℝ} (hs : lam *
 `extractionErrorQROMAtFigures_le_bits`, the extraction error `extractionErrorQROM C` of the proof
 system `C`, at most the paper's `errks(t)` (`extractionErrorQROM_le_atFigures`), has bit security
 at least `λ`. -/
-theorem knowledgeErrorQROM_le_bits (C : R.ProofSystem) {U e : ℕ} {lam : ℝ} (hs : lam * 100 = e)
-    (hU : 2 ^ e ≤ U ^ 100) (hB : R.knowledgeBudgetQROM U ≤ 2 ^ (-lam)) :
+theorem knowledgeErrorQROM_le_bits (C : R.ProofSystem) {U e m : ℕ} {lam : ℝ}
+    (hm : R.domains ≤ m) (hs : lam * 100 = e) (hU : 2 ^ e ≤ U ^ 100)
+    (hB : R.knowledgeBudgetQROM U m ≤ 2 ^ (-lam)) :
     BitSecurityAtLeast (extractionErrorQROM R F C) lam :=
-  (extractionErrorQROMAtFigures_le_bits R F hs hU hB).mono (extractionErrorQROM_le_atFigures R F C)
+  (extractionErrorQROMAtFigures_le_bits R F hm hs hU hB).mono
+    (extractionErrorQROM_le_atFigures R F C)
+
+/-- **The bit security of weak online simulation extractability in the QROM at the
+configuration's figures** (the error of `weak_online_simulation_extractability_qrom_at_figures`,
+`simExtractionErrorQROMAtFigures tq Q`, stated at `Q = 0`, `t = tq`): under the hypotheses of
+`extractionErrorQROMAtFigures_le_bits`, for every `t ≥ 1` hash queries,
+`min(1, simExtractionErrorQROMAtFigures t 0) ≤ t · 2^-λ`
+(`simExtractionErrorQROMAtFigures_zero_le`). -/
+theorem simExtractionErrorQROMAtFigures_le_bits {U e m : ℕ} {lam : ℝ} (hm : R.domains ≤ m)
+    (hs : lam * 100 = e) (hU : 2 ^ e ≤ U ^ 100) (hB : R.knowledgeBudgetQROM U m ≤ 2 ^ (-lam)) :
+    BitSecurityAtLeast (fun t => simExtractionErrorQROMAtFigures R F t 0) lam :=
+  (extractionErrorQROMAtFigures_le_bits R F hm hs hU hB).mono
+    (simExtractionErrorQROMAtFigures_zero_le R F)
 
 end SoundnessBits
 
@@ -387,13 +437,14 @@ theorem sealedKnowledgeBudgetROM_le_two_rpow (hR : R.ReadsFigures kS f) {U m j M
 /-- **The quantum knowledge budget below a real power of two**, from its value at the figures
 `f` (`ReadsFigures`) bounded by a dyadic ratio `M / 2^E`, with `s · 100 = −e` and
 `M^100 · 2^e ≤ (2^E)^100` (`real_le_two_rpow_of_le_ratio`). -/
-theorem knowledgeBudgetQROM_le_two_rpow (hR : R.ReadsFigures kS f) {U M E e : ℕ} {s : ℝ}
+theorem knowledgeBudgetQROM_le_two_rpow (hR : R.ReadsFigures kS f) {U m M E e : ℕ} {s : ℝ}
     (hs : s * 100 = -(e : ℝ))
     (hx : 2 ^ 9 / 2 ^ (4 * f.k) + 6 * (U + 2 * f.kq + f.kq ^ 2) *
-      ((f.errorMax : ℝ) / 2 ^ f.errorExp + f.D * (U + f.kq) / 2 ^ (8 * f.k)) ≤ M / 2 ^ E)
-    (h : M ^ 100 * 2 ^ e ≤ (2 ^ E) ^ 100) : R.knowledgeBudgetQROM U ≤ 2 ^ s := by
+      ((f.errorMax : ℝ) / 2 ^ f.errorExp + ((max 2 m + 1 : ℕ) : ℝ) * (U + f.kq) / 2 ^ (8 * f.k)) ≤
+        M / 2 ^ E)
+    (h : M ^ 100 * 2 ^ e ≤ (2 ^ E) ^ 100) : R.knowledgeBudgetQROM U m ≤ 2 ^ s := by
   refine real_le_two_rpow_of_le_ratio (n := 100) (by norm_num) (by exact_mod_cast hs) ?_ h
-  rw [knowledgeBudgetQROM, hR.kq_eq, hR.errorMax_eq, hR.errorExp_eq, hR.D_eq, hR.k_eq]
+  rw [knowledgeBudgetQROM, hR.kq_eq, hR.errorMax_eq, hR.errorExp_eq, hR.k_eq]
   exact hx
 
 end Numerals

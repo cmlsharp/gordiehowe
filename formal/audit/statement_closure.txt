@@ -45,7 +45,9 @@
 # headline	GordieHowe.Falcon512.Emulated.V2QParams.completeness
 # headline	GordieHowe.Falcon512.Emulated.V2QParams.everlasting_zero_knowledge_qrom
 # headline	GordieHowe.Falcon512.Emulated.V2QParams.knowledge_soundness_qrom_at
+# headline	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_qrom
 # headline	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_rom
+# headline	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_qrom
 # headline	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_rom
 # headline	GordieHowe.Falcon512.Emulated.V2QParams.unconditional_witness_indistinguishability
 # headline	GordieHowe.Falcon512.Emulated.V2QParams.unruh_simulation_extractability_qrom
@@ -208,7 +210,9 @@
 # headline	GordieHowe.MLDSA44.Emulated.V2QParams.completeness
 # headline	GordieHowe.MLDSA44.Emulated.V2QParams.everlasting_zero_knowledge_qrom
 # headline	GordieHowe.MLDSA44.Emulated.V2QParams.knowledge_soundness_qrom_at
+# headline	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_qrom
 # headline	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_rom
+# headline	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_qrom
 # headline	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_rom
 # headline	GordieHowe.MLDSA44.Emulated.V2QParams.unconditional_witness_indistinguishability
 # headline	GordieHowe.MLDSA44.Emulated.V2QParams.unruh_simulation_extractability_qrom
@@ -387,9 +391,9 @@
 # transitive	GordieHowe.Configuration.Common.soundness_qrom_at	7856325937147538185
 # transitive	GordieHowe.Configuration.Common.soundness_rom_at	464643324354734771
 # transitive	GordieHowe.Configuration.Common.unconditional_witness_indistinguishability	11768157728630171112
-# transitive	GordieHowe.Configuration.Common.unruh_simulation_extractability_qrom	11350314606568288476
-# transitive	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom	13016025154122222053
-# transitive	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom_at_figures	17752144749559969754
+# transitive	GordieHowe.Configuration.Common.unruh_simulation_extractability_qrom	12474568555273870434
+# transitive	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom	10497641047928225147
+# transitive	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom_at_figures	16264975613512750596
 # transitive	GordieHowe.Configuration.PaperRelation.completeness_of_rel	5516971262948791556
 # transitive	GordieHowe.Configuration.PaperRelation.honest_input_of_rel	11316748004277612383
 # transitive	GordieHowe.Configuration.SimExtractionROM.weak_online_simulation_extractability_rom	10616961233015385238
@@ -415,12 +419,14 @@
 # transitive	GordieHowe.Falcon512.Emulated.V2QParams.completeness	6229594569129892043
 # transitive	GordieHowe.Falcon512.Emulated.V2QParams.everlasting_zero_knowledge_qrom	15742866872106130102
 # transitive	GordieHowe.Falcon512.Emulated.V2QParams.knowledge_soundness_qrom_at	45198097223727001
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_qrom	13915858600254420903
 # transitive	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_rom	5328229257452053836
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_qrom	1282016001363212344
 # transitive	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_rom	13854340294498070203
 # transitive	GordieHowe.Falcon512.Emulated.V2QParams.unconditional_witness_indistinguishability	17393317410546487357
 # transitive	GordieHowe.Falcon512.Emulated.V2QParams.unruh_simulation_extractability_qrom	4101858645174066700
 # transitive	GordieHowe.Falcon512.Emulated.V2QParams.weak_online_simulation_extractability_qrom	17115294034151021746
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.weak_online_simulation_extractability_qrom_at_figures	4213553263932931586
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.weak_online_simulation_extractability_qrom_at_figures	2805192484375614612
 # transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.anonAdvantage_le	166621418777356426
 # transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.completeAtWithin	14318460943763644235
 # transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.completeWithin	9438367553490840589
@@ -549,7 +555,7 @@
 # transitive	GordieHowe.MLDSA44.Emulated.QROMParams.unconditional_witness_indistinguishability	7689946078499385116
 # transitive	GordieHowe.MLDSA44.Emulated.QROMParams.unruh_simulation_extractability_qrom	16946734330150440390
 # transitive	GordieHowe.MLDSA44.Emulated.QROMParams.weak_online_simulation_extractability_qrom	3792662768641460554
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.weak_online_simulation_extractability_qrom_at_figures	13225752422843016460
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.weak_online_simulation_extractability_qrom_at_figures	9893021806470169458
 # transitive	GordieHowe.MLDSA44.Emulated.QROMParams.zero_knowledge_bits_qrom	9687546713662168277
 # transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness	16077284311394418685
 # transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness_adaptive_rom	6476750670127212368
@@ -578,12 +584,14 @@
 # transitive	GordieHowe.MLDSA44.Emulated.V2QParams.completeness	2095398258861976756
 # transitive	GordieHowe.MLDSA44.Emulated.V2QParams.everlasting_zero_knowledge_qrom	7070306372824499357
 # transitive	GordieHowe.MLDSA44.Emulated.V2QParams.knowledge_soundness_qrom_at	7154726516531609474
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_qrom	1130602126818380170
 # transitive	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_rom	13420255982124492109
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_qrom	16004616809168976181
 # transitive	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_rom	3820920756350449733
 # transitive	GordieHowe.MLDSA44.Emulated.V2QParams.unconditional_witness_indistinguishability	7634251392595460464
 # transitive	GordieHowe.MLDSA44.Emulated.V2QParams.unruh_simulation_extractability_qrom	7365285916575777578
 # transitive	GordieHowe.MLDSA44.Emulated.V2QParams.weak_online_simulation_extractability_qrom	17207753419520462097
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.weak_online_simulation_extractability_qrom_at_figures	2538853312660535016
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.weak_online_simulation_extractability_qrom_at_figures	7945689603147163510
 # transitive	GordieHowe.MLDSA44.PoP.HonestInput.valid_ofWitness	8651081775078964870
 # transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.anonAdvantage_le	2696297763044131155
 # transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.completeWithin	18423541579539174470
@@ -794,7 +802,7 @@ GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.proofForma
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.prover	8049464607405542378
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.setting	10911747535014200199
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.simExtractionErrorQROM	8937253175329653624
-GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.simExtractionErrorQROMAtFigures	8118803978979312696
+GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.simExtractionErrorQROMAtFigures	9625355508575128786
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.simExtractionErrorROM	9036142314807855106
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.simExtractionErrorROMAtFigures	15201502909802549829
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.simQueries	2600866898599027047
@@ -13065,7 +13073,9 @@ GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams	GordieHowe.Falcon512.E
 GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams	GordieHowe.Falcon512.Emulated.V2QParams.unruh_simulation_extractability_qrom	3159725014
 GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams	GordieHowe.Falcon512.Emulated.V2QParams.weak_online_simulation_extractability_qrom	180235842
 GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams	GordieHowe.Falcon512.Emulated.V2QParams.weak_online_simulation_extractability_qrom_at_figures	1868081480
+GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams.Figures	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_qrom	2640000566
 GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams.Figures	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_rom	3174188715
+GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams.Figures	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_qrom	3166875442
 GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams.Figures	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_rom	700919416
 GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams.Frontend.AlgebraFacts	GordieHowe.Falcon512.Emulated.V2QParams.instFalconEAlgProgram	1465467944
 GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams.Frontend.Facts	GordieHowe.Falcon512.Emulated.V2QParams.instFalconACoreProgram	2141456636
@@ -14004,7 +14014,9 @@ GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Facts	GordieHowe.MLDSA44
 GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Facts	GordieHowe.MLDSA44.Emulated.V2QParams.Honest.macReal	14314822678999174422
 GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Facts	GordieHowe.MLDSA44.Emulated.V2QParams.honest	17604106420424952762
 GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Facts	GordieHowe.MLDSA44.Emulated.V2QParams.keyStmtOf	13852171904068639814
+GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Figures	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_qrom	4119853942
 GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Figures	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_rom	1387932272
+GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Figures	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_qrom	1230389019
 GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Figures	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_rom	285026286
 GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Frontend.Basic	GordieHowe.MLDSA44.Emulated.V2QParams.KeyOf	9598878254810413737
 GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Frontend.Basic	GordieHowe.MLDSA44.Emulated.V2QParams.chalId	2313721664
@@ -54364,4 +54376,4 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # library VCVio: 2
 # external	VCVio	arrayVectorEquivFin
 # external	VCVio	instFintypeVector
-# total: headlines 370; project declarations 51963 (GordieHowe 12194, GordieHoweCerts 35979, GordieHoweNative 3400, GordieHoweCheck 0, LatticeCrypto 362, HashSig 12, ArkLib 16, CompPoly 0, Polygero 0); external constants 1658 (Batteries 4, Init 642, Mathlib 1010, VCVio 2)
+# total: headlines 374; project declarations 51967 (GordieHowe 12194, GordieHoweCerts 35983, GordieHoweNative 3400, GordieHoweCheck 0, LatticeCrypto 362, HashSig 12, ArkLib 16, CompPoly 0, Polygero 0); external constants 1658 (Batteries 4, Init 642, Mathlib 1010, VCVio 2)

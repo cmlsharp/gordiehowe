@@ -418,17 +418,20 @@ noncomputable abbrev knowledgeErrorQROM (_F : R.GrantedFacts) (C : R.ProofSystem
       (((max 2 (R.iop C).m + 1) * t : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k))
 
 /-- **The quantum knowledge error at `t` queries at the configuration's figures**:
-`2^9/2^(4k) + 6 t² (errorMax/2^errorExp + D t/2^(8k))`. At `t + kq` it bounds the paper's
+`2^9/2^(4k) + 6 t² (errorMax/2^errorExp + (max 2 domains + 1) t/2^(8k))`, `domains` the
+configuration's bound on the domains of every proof system's IOP. At `t + kq` it bounds the paper's
 `errks(t)` (`thm:e2e`(2)), the spBCS error `2 √(kq/2^(8(k + e))) + 6 (t + kq)² (errk + c' (t +
 kq)/2^(8k))` (`SPBCS.knowledgeError_eq`), term by term (`Configurations.knowledgeError_le`): the
 first term `2^9/2^(4k)` bounds `2 √(kq/2^(8(k + e)))` since `kq ≤ 2^16` (`GrantedFacts.kq_le`),
-`errorMax/2^errorExp` bounds the largest round error `errk` (`GrantedFacts.error_le`), and `D`
-bounds `c'` (`GrantedFacts.digests_le`). It bounds `knowledgeErrorQROM`
+`errorMax/2^errorExp` bounds the largest round error `errk` (`GrantedFacts.error_le`), and
+`max 2 domains + 1` bounds the collision coefficient `c' = max 2 m + 1` of the proof system's `m`
+domains (`GrantedFacts.domains_le`). It bounds `knowledgeErrorQROM`
 (`knowledgeErrorQROM_le_atFigures`). -/
 @[config_template]
 noncomputable abbrev knowledgeErrorQROMAtFigures (_F : R.GrantedFacts) (t : ℕ) : ℝ≥0∞ :=
   2 ^ 9 / 2 ^ (4 * R.k) + 6 * (t : ℝ≥0∞) ^ 2 *
-    ((((R.errorMax : ℝ≥0) / 2 ^ R.errorExp : ℝ≥0) : ℝ≥0∞) + ((R.D * t : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k))
+    ((((R.errorMax : ℝ≥0) / 2 ^ R.errorExp : ℝ≥0) : ℝ≥0∞) +
+      (((max 2 R.domains + 1) * t : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k))
 
 /-- **The paper's classical knowledge error at `t` queries** (the adversary's and the verifier's),
 at the configuration's figures: `t (errorMax/2^errorExp + D t/2^(8k))`. -/
@@ -627,14 +630,14 @@ theorem max_domains_add_one_le (C : R.ProofSystem) : max 2 (R.iop C).m + 1 ≤ R
     Nat.le_mul_of_pos_left _ (one_le_sum_rounds R C)
   omega
 
-/-- **The quantum knowledge error is at most its value at the figures**
-(`max_domains_add_one_le`). -/
+/-- **The quantum knowledge error is at most its value at the figures**: the proof system's
+`m` domains are at most `domains` (`GrantedFacts.domains_le`). -/
 @[config_template]
 theorem knowledgeErrorQROM_le_atFigures (C : R.ProofSystem) (t : ℕ) :
     knowledgeErrorQROM R F C t ≤ knowledgeErrorQROMAtFigures R F t := by
   unfold knowledgeErrorQROM knowledgeErrorQROMAtFigures
   gcongr
-  exact max_domains_add_one_le R F C
+  exact F.domains_le C
 
 /-- **The quantum extraction error is at most the paper's `errks(t)`**
 (`knowledgeErrorQROM_le_atFigures`). -/
@@ -863,8 +866,9 @@ theorem simQueries_le (C : R.ProofSystem) : simQueries R F C ≤ simQueriesBound
   omega
 
 /-- **The simulation-extraction error in the QROM at the configuration's figures**: the spBCS
-knowledge error `2 √(kq'/2^(8k)) + 6 T² (errorMax/2^errorExp + D T/2^(8k))` at `kq' = kq + Q q̄`
-appended queries and `T = tq + Q q̄ + kq'` queries in all, with `q̄ = simQueriesBound`. It bounds
+knowledge error `2 √(kq'/2^(8k)) + 6 T² (errorMax/2^errorExp + (max 2 domains + 1) T/2^(8k))` at
+`kq' = kq + Q q̄` appended queries and `T = tq + Q q̄ + kq'` queries in all, with
+`q̄ = simQueriesBound` and `domains` the configuration's bound on the domains. It bounds
 `simExtractionErrorQROM` (paper `thm:e2e`(5), `errse(t, Q)`) at the configuration's figures
 (`simExtractionErrorQROM_le_atFigures`). -/
 @[config_template]
@@ -872,8 +876,9 @@ noncomputable abbrev simExtractionErrorQROMAtFigures (_F : R.GrantedFacts) (tq Q
   2 * esqrt (((R.kq + Q * simQueriesBound R _F : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k)) +
     6 * ((tq + Q * simQueriesBound R _F + (R.kq + Q * simQueriesBound R _F) : ℕ) : ℝ≥0∞) ^ 2 *
       ((((R.errorMax : ℝ≥0) / 2 ^ R.errorExp : ℝ≥0) : ℝ≥0∞) +
-        ((R.D * (tq + Q * simQueriesBound R _F + (R.kq + Q * simQueriesBound R _F)) : ℕ) :
-          ℝ≥0∞) / 2 ^ (8 * R.k))
+        (((max 2 R.domains + 1) *
+          (tq + Q * simQueriesBound R _F + (R.kq + Q * simQueriesBound R _F)) : ℕ) : ℝ≥0∞) /
+            2 ^ (8 * R.k))
 
 /-- **The simulation-extraction error in the ROM at the configuration's figures**: the classical
 knowledge error `knowledgeErrorROMAtFigures` at `tq + Q q̄ + kq` queries, with `q̄ =
@@ -886,8 +891,9 @@ noncomputable abbrev simExtractionErrorROMAtFigures (_F : R.GrantedFacts) (tq Q 
 
 /-- **The spBCS knowledge error of a simulation-extraction bound is at most its value at the
 figures**, for `q ≤ simQueriesBound` simulator queries per proof query (`hq`) and a largest round
-error `κ ≤ errorMax/2^errorExp` (`hκ`): at the collision coefficient `max 2 m + 1`
-(`max_domains_add_one_le`) and the output space `Out.two_pow_le_card`. -/
+error `κ ≤ errorMax/2^errorExp` (`hκ`): at the collision coefficient `max 2 m + 1`, the `m`
+domains at most `domains` (`GrantedFacts.domains_le`), and the output space
+`Out.two_pow_le_card`. -/
 theorem knowledgeError_le_simExtractionErrorQROMAtFigures (C : R.ProofSystem) {q : ℕ}
     (hq : q ≤ simQueriesBound R F) {κ : ℝ≥0} (hκ : κ ≤ (R.errorMax : ℝ≥0) / 2 ^ R.errorExp)
     (tq Q : ℕ) :
@@ -897,7 +903,9 @@ theorem knowledgeError_le_simExtractionErrorQROMAtFigures (C : R.ProofSystem) {q
   have hkq : R.kq + Q * q ≤ R.kq + Q * simQueriesBound R F := by gcongr
   have hT : tq + Q * q + (R.kq + Q * q) ≤
       tq + Q * simQueriesBound R F + (R.kq + Q * simQueriesBound R F) := by gcongr
-  have hD : max 2 (R.iop C).m + 0 + 1 ≤ R.D := max_domains_add_one_le R F C
+  have hD : max 2 (R.iop C).m + 0 + 1 ≤ max 2 R.domains + 1 := by
+    have := F.domains_le C
+    omega
   have hcard := Out.two_pow_le_card (R.T C).k (fsExtraBytes + (R.T C).maxGrant)
   unfold simExtractionErrorQROMAtFigures SPBCS.knowledgeError
   rw [← F.k_eq C]
