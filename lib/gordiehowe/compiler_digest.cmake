@@ -1,7 +1,7 @@
 # Copyright 2026 Chad Sharp and Paul Grubbs
 # SPDX-License-Identifier: Apache-2.0
 
-# Writes the compile cache's compiler digest (compiler/compile_cache.h):
+# Writes the runtime files' compiler digest (compiler/runtime_file.h):
 # SHA-256 over each source's path relative to ROOT and its SHA-256, in
 # sorted order. Run by the gordiehowe_compiler_digest library's custom
 # command with ROOT, OUT and SOURCES (a ';'-separated list).

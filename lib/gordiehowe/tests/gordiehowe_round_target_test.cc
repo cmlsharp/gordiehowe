@@ -21,8 +21,8 @@
 //     are accepted by the system without the second draw and rejected by
 //     the system with it.
 //   - Interchange: systems compiled at two targets have different digests,
-//     do not verify each other's proofs, and miss each other's compile
-//     cache entry.
+//     do not verify each other's proofs, and refuse each other's runtime
+//     file.
 //   - Unreachable: a target above the reachable one fails the compile,
 //     naming the round and the smallest reachable error; a challenge of the
 //     application's own above the target fails it, naming the challenge.
@@ -34,7 +34,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -43,8 +42,6 @@
 #include <tuple>
 #include <variant>
 #include <vector>
-
-#include <unistd.h>
 
 #include "gordiehowe/compiler/plan_proofs.h"
 #include "gordiehowe/examples/shared/domain_profile.h"
@@ -713,23 +710,12 @@ TEST(RoundTarget, LookupChallengeReaderV2Q) {
   lookup_extra_reader<V2QParams>(1);
 }
 
-struct CacheDir {
-  std::string dir = ::testing::TempDir() + "/gh-round-target-" +
-                    std::to_string(static_cast<long>(::getpid()));
-  CacheDir() { std::filesystem::remove_all(dir); }
-  ~CacheDir() { std::filesystem::remove_all(dir); }
-};
-
 // Two targets: different digests, no proof of one verifies under the other,
-// and the compile cache's entry of one is no hit for the other (each
-// recorded choice is in the digest and in the cache's key).
+// and the runtime file of one loads for the same target only (each
+// recorded choice changes the nodes, which the file's skeleton holds).
 template <class P>
 void interchange() {
   using M = Target<P>;
-  using Kind = CacheOutcome::Kind;
-  const CacheDir dir;
-  CompileOptions options;
-  options.cache = CompileCache{dir.dir};
   const std::string top = top_target<P>();
   // 2^-121 and the largest: the first leaves this small system's
   // challenges at one draw.
@@ -737,19 +723,24 @@ void interchange() {
   std::unique_ptr<M> a, b, a2;
   {
     TargetEnv env(low);
-    a = std::make_unique<M>(300, 24, 40, 0, options);
+    a = std::make_unique<M>(300, 24, 40, 0);
   }
   {
     TargetEnv env(top);
-    b = std::make_unique<M>(300, 24, 40, 0, options);
+    b = std::make_unique<M>(300, 24, 40, 0);
   }
+  CompileOptions load;
+  load.runtime = std::make_shared<const compiler::RuntimeFile>(
+      compiler::RuntimeFile::parse(runtime_file(*a->c).bytes()));
   {
     TargetEnv env(low);
-    a2 = std::make_unique<M>(300, 24, 40, 0, options);
+    a2 = std::make_unique<M>(300, 24, 40, 0, load);
   }
-  EXPECT_EQ(a->c->cache().kind, Kind::kStored) << a->c->cache().reason;
-  EXPECT_EQ(b->c->cache().kind, Kind::kStored) << b->c->cache().reason;
-  EXPECT_EQ(a2->c->cache().kind, Kind::kHit) << a2->c->cache().reason;
+  {
+    TargetEnv env(top);
+    EXPECT_THROW(M(300, 24, 40, 0, load), RuntimeFileError);
+  }
+  EXPECT_TRUE(a2->c->loaded());
   EXPECT_NE(a->c->digest(), b->c->digest());
   EXPECT_EQ(a->c->digest(), a2->c->digest());
   EXPECT_TRUE(a->c->records().strengthened.empty());

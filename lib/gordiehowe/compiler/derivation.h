@@ -11,7 +11,7 @@
 // graph's records (PlanRecords::derivations); the plan export resolves its
 // names and node ids to the program's ids (program_builder.h) and prints
 // it (program_printer.h's print_derivations). The derivations are export
-// data: the system's digest and the compile cache never read them.
+// data: the system's digest and a runtime file never read them.
 //
 // The expressions of a step (dx::side, dx::leaf, dx::def and their sums,
 // differences and scalings) name what the lowering emitted: the sides of

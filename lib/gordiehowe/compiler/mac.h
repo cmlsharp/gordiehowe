@@ -638,15 +638,6 @@ class EqualityLoweringImpl : Lowering {
                                           "mac"),
                     std::make_shared<Placement>(Placement::kAuto));
     } else {
-      // The closure's key (the compile cache): the powers of x.
-      std::vector<uint8_t> key;
-      put_str(key, "mac.H");
-      put_u64(key, xp.size());
-      for (const auto &x : xp) {
-        std::vector<uint8_t> b(FH::kBytes);
-        fh.to_bytes_field(b.data(), x);
-        key.insert(key.end(), b.begin(), b.end());
-      }
       gkr(s, pre + ".H", depends_on(X, r, U),
           [xp](const auto &lc, const auto &chunks, const auto &r,
                const auto &u, FamilyLog *log) {
@@ -664,8 +655,7 @@ class EqualityLoweringImpl : Lowering {
             }
             const size_t z = lc.assert_eq(u[0], *sum);
             if (log != nullptr) log->z = z;
-          },
-          key);
+          });
     }
     std::vector<PlanRecords::Mac::Group> groups;
     ModularParts parts;
@@ -1083,16 +1073,7 @@ class EqualityLoweringImpl : Lowering {
                             return out;
                           });
 
-    // H: V_c = (beta + a_c) chunk_c(X_H). The closure's key (the compile
-    // cache): the powers of x.
-    std::vector<uint8_t> hkey;
-    put_str(hkey, "mac.per_chunk.H");
-    put_u64(hkey, xp.size());
-    for (const auto &x : xp) {
-      std::vector<uint8_t> e(FH::kBytes);
-      fh.to_bytes_field(e.data(), x);
-      hkey.insert(hkey.end(), e.begin(), e.end());
-    }
+    // H: V_c = (beta + a_c) chunk_c(X_H).
     gkr(s, pre + ".H", depends_on(X, a, beta, V),
         [xp](const auto &lc, const auto &chunks, const auto &k,
              const auto &bb, const auto &v) {
@@ -1106,18 +1087,11 @@ class EqualityLoweringImpl : Lowering {
             const size_t key = lc.add(bb[0], k[c]);
             lc.assert_eq(v[c], lc.mul(key, *chunk));
           }
-        },
-        hkey);
+        });
 
-    // A: tbits_c = (kbits xor a_A,c) X_A,c in GF(2^w). The closure's key:
-    // the width and the taps.
+    // A: tbits_c = (kbits xor a_A,c) X_A,c in GF(2^w).
     const auto taps = ops::mac_taps(fh);
     const auto red = per_chunk_mac_reduction(w, taps);
-    std::vector<uint8_t> akey;
-    put_str(akey, "mac.per_chunk.A");
-    put_u64(akey, w);
-    put_u64(akey, taps.size());
-    for (size_t t : taps) put_u64(akey, t);
     gkr(s, pre + ".A", depends_on(XA, a_A, kbits, tbits),
         [w, nch, red](const auto &lc, const auto &x, const auto &ka,
                       const auto &kb, const auto &t) {
@@ -1136,8 +1110,7 @@ class EqualityLoweringImpl : Lowering {
             for (size_t j = 0; j < w; ++j)
               lc.assert_eq(lc.eval(prod[j]), tr[j]);
           }
-        },
-        akey);
+        });
 
     // Summary.
     auto &sum = b.summary();

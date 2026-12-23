@@ -20350,7 +20350,6 @@ GordieHowe.RealizedProgram.ProgramCerts.proofSystem
 GordieHowe.RealizedProgram.ProgramCerts.readyNodes
 GordieHowe.RealizedProgram.ProgramFigures
 GordieHowe.RealizedProgram.ProgramFigures.Check
-GordieHowe.RealizedProgram.ProgramFigures.D
 GordieHowe.RealizedProgram.ProgramFigures.N
 GordieHowe.RealizedProgram.ProgramFigures.chernoff
 GordieHowe.RealizedProgram.ProgramFigures.errorExp
@@ -21435,7 +21434,6 @@ GordieHowe.RealizedProgram.fieldSimData
 GordieHowe.RealizedProgram.fieldTree
 GordieHowe.RealizedProgram.fieldTreeOf
 GordieHowe.RealizedProgram.fields
-GordieHowe.RealizedProgram.figDigests
 GordieHowe.RealizedProgram.figErrorMax
 GordieHowe.RealizedProgram.figKq
 GordieHowe.RealizedProgram.figLeaves

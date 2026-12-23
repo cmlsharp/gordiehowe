@@ -128,11 +128,13 @@ struct ExtraRows {
   // WORD_AT (L positions in the bit node's parent region): sum_k
   // Frob^k(<a_k, words>), a_k FORMS's form k (a bit batch's terminal claim),
   // or with the bit phase the claim PRODUCT in product form, a_k[q] = D_k
-  // Frob^-k(alpha_q) (bit_phase.h), FORMS then null.
+  // Frob^-k(alpha_q) (bit_phase.h), FORMS then null. WORD_AT is the batch
+  // plan's, which outlives the proof (a copy per proof would be 47 MB at
+  // SLH-DSA).
   struct Claim {
     size_t row;
     std::shared_ptr<const BitForms<F>> forms;
-    std::vector<size_t> word_at;
+    const std::vector<size_t> *word_at = nullptr;
     std::shared_ptr<const ProductClaim<F>> product = nullptr;
   };
   std::vector<Claim> claims;
@@ -784,9 +786,9 @@ class TreeRows {
             // A claim in product form on words of the stage's top field.
             check(st.squaring_chain() && st.b == 1 &&
                       cl.product->base == st.b && cl.product->d.size() == d &&
-                      cl.product->alpha.size() == cl.word_at.size(),
+                      cl.product->alpha.size() == cl.word_at->size(),
                   "a product-form word-bits claim on the bit node's stage");
-            Scaled sc{&cl.word_at, {}, {}, cl.product.get()};
+            Scaled sc{cl.word_at, {}, {}, cl.product.get()};
             for (size_t k = 0; k < d; ++k) sc.c.push_back(st.phi_inv(f_, w[i], k));
             words.push_back(std::move(sc));
             continue;
@@ -797,7 +799,7 @@ class TreeRows {
           std::vector<const Elt *> fa;
           for (size_t k = 0; k < cl.forms->a.size() / cl.forms->stride; ++k)
             fa.push_back(cl.forms->a.data() + k * cl.forms->stride);
-          take(&cl.word_at, fa, nullptr, w[i]);
+          take(cl.word_at, fa, nullptr, w[i]);
         }
         if (!any_extra) xw.assign(extra->n, f_.zero());
         any_extra = true;

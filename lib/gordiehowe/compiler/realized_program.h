@@ -12,8 +12,7 @@
 // entries and input layouts, and the realization circuits. The compiler's
 // last stage builds it (program_builder.h); the backend's runtime objects
 // are built from it (each check the verifier runs comes from one of its
-// elements); the Lean export is its printer (program_printer.h); the
-// compile cache stores it.
+// elements); the Lean export is its printer (program_printer.h); a runtime file stores it.
 //
 // Identifiers are positions in their lists, as in Lean: value v is
 // values[v], predicate p is predicates[p], and so on. A field element is
@@ -655,7 +654,7 @@ struct MemberCheck {
 // printed): its choices with their reasons and costs, packing chains and
 // Ligero parameters (DECISIONS, compiled_domain.h's realization record),
 // and its GKR circuit as the scheduler returned it (CIRCUIT,
-// compile_cache.h's circuit_record; empty without GKR). The placement of
+// runtime_file.h's circuit_record; empty without GKR). The placement of
 // every predicate, the triples' operands, the batches' parts and widths and
 // the Boolean checks' target are the program's own (its predicates'
 // targets and its batches).
@@ -772,7 +771,7 @@ struct DStep {
 // of a committed-digits mod_q (COMM_DIGITS); per value the lookup whose
 // record a bound value is (BOUND_RECS). They are computed by the compiler
 // from its lowerings' records at export time and are not part of the
-// program: the compile cache does not store them.
+// program: a runtime file does not store them.
 // A shared fact (Lean `SharedEntry`): ivl DOM EXPR LO HI, stated by STEPS
 // (their premises local to the entry) at rank RANK; a derivation cites it
 // by `fact k`.

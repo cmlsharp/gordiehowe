@@ -4676,7 +4676,7 @@ TEST(GordieHowePlanExport, MacRealizationText) {
             "quotient := 3, carries := 602, rows := 310 } }");
   for (const char *field : {"blind", "accumulators", "quotientDigits", "\n"})
     EXPECT_EQ(text.find(field), std::string::npos) << field;
-  // The compile cache's bytes carry it.
+  // A runtime file's program bytes carry it.
   ir::Program p;
   ir::Predicate q;
   q.name = "mac.equal";

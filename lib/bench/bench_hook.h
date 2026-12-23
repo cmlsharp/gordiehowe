@@ -9,12 +9,13 @@
 //
 // Once per statement, outside every timer, the worker prints
 //   GH_SETUP config=C profile=P R=R build=MS compile=MS prepare=MS setup=MS
-//            cache=KIND cache_bytes=N
+//            runtime=compiled|loaded runtime_bytes=N
 // (build: the relation's graph; compile: its lowering and compile(), which
 // the relation runs once as it is built; prepare: the statement's
 // prepare, of which setup is the cached public computation, the ring's
-// decode; cache: the compile cache's outcome, off unless GH_COMPILE_CACHE
-// names its directory, and cache_bytes its entry's size), then the system's protocol hash (its field profile's)
+// decode; runtime: whether the system was compiled or loaded from a
+// runtime file (system.h's load), and runtime_bytes that file's size, 0
+// without one), then the system's protocol hash (its field profile's)
 //   PQ_HASH {"config":C,"profile":P,"ring":R,"hash":{"name":"SHA-256",
 //            "digest_bytes":32,"proof_salt_bytes":32,"leaf_salt_bytes":64,
 //            "fs_stream_extra_bytes":206848}}
@@ -120,7 +121,6 @@
 #include <string>
 #include <vector>
 
-#include <sys/stat.h>
 
 #include "bench/affinity.h"
 #include "bench/cli.h"
@@ -565,18 +565,12 @@ void print_batches(const BasicCompiledSystem<S> &cs, const Setup &su) {
 template <class S>
 void print_params(const BasicCompiledSystem<S> &cs, const Setup &su,
                   const Options &opts, double prepare, double setup) {
-  // The compile cache's outcome (off, hit, stored, ...) and its entry's
-  // bytes (0 without one): under GH_COMPILE_CACHE, a hit's build and
-  // compile are the cache-hit setup.
-  static const char *kinds[] = {"off", "hit", "stored", "not-stored",
-                                "discarded"};
-  size_t cache_bytes = 0;
-  if (cs.cache().kind != CacheOutcome::Kind::kOff)
-    if (const auto b = compiler::read_file(cs.cache().file)) cache_bytes = b->size();
+  // Whether the system was compiled or loaded from a runtime file, and
+  // that file's size (0 without one).
   std::printf("GH_SETUP config=%s profile=%s R=%zu build=%.3f compile=%.3f "
-              "prepare=%.3f setup=%.3f cache=%s cache_bytes=%zu\n",
+              "prepare=%.3f setup=%.3f runtime=%s runtime_bytes=%zu\n",
               su.config, su.profile, su.ring, su.build, su.compile, prepare,
-              setup, kinds[int(cs.cache().kind)], cache_bytes);
+              setup, cs.loaded() ? "loaded" : "compiled", cs.runtime_bytes());
   if (opts.report) std::printf("%s\n", cs.report().c_str());
   // Measurement: under GH_V2_LAYERS, one GH_V2_LAYER line per layer of
   // each domain's single-hand GKR (v2_record.h): its rounds, wires,
@@ -948,81 +942,46 @@ inline std::string export_dir(const bench::Flags &f) {
 // One proof's three stages, each in its own process, so that a process's
 // peak memory is its stage's alone (benchmarks/peak_mem.py runs them and
 // measures each from the parent). The stages share the compiled system
-// through the compile cache (compiler/compile_cache.h) in --cache DIR, the
-// existing on-disk form of a compiled system:
-//   compile  builds and compiles the system and stores its entry in DIR
-//            (a stored entry, or a hit when DIR holds it already)
-//   prove    builds the system from DIR's entry (a hit), then the witness,
-//            the prover's prepare, commit and prove, and writes the proof
-//            to --proof FILE
-//   verify   builds the system from DIR's entry (a hit), reads --proof
-//            FILE, prepares the statement and verifies: exit 0 when it
-//            accepts, 1 when it rejects (a proof that fails to parse
-//            included)
-// A stage whose cache outcome is not the one it needs exits 3 (prove and
-// verify on a miss: the compile stage has not run, or the key changed).
-// prove with --cache "" turns the cache off and compiles in its own
+// through its runtime file (compiler/runtime_file.h) in --runtime DIR
+// (compile_options.h's runtime_directory: DIR/<system>.runtime.ghc):
+//   compile  builds and compiles the system and writes its runtime file
+//            in DIR
+//   prove    builds the relation and loads the system from DIR's file,
+//            then the witness, the prover's prepare, commit and prove, and
+//            writes the proof to --proof FILE
+//   verify   builds the relation and loads the system from DIR's file,
+//            reads --proof FILE, prepares the statement and verifies: exit
+//            0 when it accepts, 1 when it rejects (a proof that fails to
+//            parse included)
+// A prove or verify stage whose file is missing or does not load (another
+// relation, profile or compiler build, or a corrupted file) fails with the
+// loader's error (exit 3). prove with --runtime "" compiles in its own
 // process: the same-process comparison.
 //
-// A cache hit still runs the relation code and the lowerings (their
-// closures cannot be stored) and builds the domains from the stored
-// program; it skips planning, emission and scheduling. That is the
-// stage's "load". The prover's per-proof work and the verifier's prepare
-// (its setup, e.g. ML-DSA's ExpandA) are the stage's own, as in
-// prove_once. Each stage prints one line, times in ms and memory in kB
-// (bench/memory.h: VmHWM, VmRSS, malloc's live and held bytes; MEM_load
-// after the load, MEM after the stage):
+// A load still runs the relation code and the lowerings (their closures
+// cannot be stored) and builds the domains from the file's stored state;
+// it plans, emits and schedules nothing. That is the stage's "load". The
+// prover's per-proof work and the verifier's prepare (its setup, e.g.
+// ML-DSA's ExpandA) are the stage's own, as in prove_once. Each stage
+// prints one line, times in ms and memory in kB (bench/memory.h: VmHWM,
+// VmRSS, malloc's live and held bytes; MEM_load after the load, MEM after
+// the stage):
 //   GH_SPLIT stage=compile config=C profile=P load=MS build=MS compile=MS
-//            cache=KIND cache_bytes=N MEM_load
-//   GH_SPLIT stage=prove config=C profile=P load=MS cache=KIND witness=MS
+//            runtime=compiled runtime_bytes=N MEM_load
+//   GH_SPLIT stage=prove config=C profile=P load=MS runtime=KIND witness=MS
 //            assemble=MS setup_p=MS commit=MS prove=MS bytes=N MEM_load MEM
-//   GH_SPLIT stage=verify config=C profile=P load=MS cache=KIND setup_v=MS
-//            verify=MS verify_parse=MS bytes=N ok=0|1 MEM_load MEM
-// where MEM is hwm=KB rss=KB heap_used=KB heap_held=KB.
-// load is the system's construction (build and compile, or the cache
-// hit's), witness, commit and prove are prove_once's terms (commit with
-// setup_p in it), verify is the verify() call (setup_v apart). The
-// prover time is witness + commit + prove; the verifier's is setup_v +
-// verify.
+//   GH_SPLIT stage=verify config=C profile=P load=MS runtime=KIND
+//            setup_v=MS verify=MS verify_parse=MS bytes=N ok=0|1 MEM_load
+//            MEM
+// where MEM is hwm=KB rss=KB heap_used=KB heap_held=KB and KIND is loaded
+// (or compiled, with --runtime ""). load is the system's construction
+// (build and compile, or build and load), witness, commit and prove are
+// prove_once's terms (commit with setup_p in it), verify is the verify()
+// call (setup_v apart). The prover time is witness + commit + prove; the
+// verifier's is setup_v + verify.
 
-// Points the compile cache (compile_options.h's default_compile_cache,
-// which reads GH_COMPILE_CACHE once per process) at DIR, or turns it off
-// for an empty DIR. Runs before the process's first compile.
-inline void use_cache_dir(const std::string &dir) {
-  if (dir.empty())
-    ::unsetenv("GH_COMPILE_CACHE");
-  else
-    ::setenv("GH_COMPILE_CACHE", dir.c_str(), 1);
-}
-
-inline const char *cache_kind(const CacheOutcome &c) {
-  static const char *kinds[] = {"off", "hit", "stored", "not-stored",
-                                "discarded"};
-  return kinds[int(c.kind)];
-}
-
-// The size of the cache entry C names (0 without one), without reading it.
-inline size_t cache_bytes(const CacheOutcome &c) {
-  struct stat st;
-  if (c.kind == CacheOutcome::Kind::kOff || c.file.empty() ||
-      ::stat(c.file.c_str(), &st) != 0)
-    return 0;
-  return size_t(st.st_size);
-}
-
-// The cache outcome a stage needs: with the cache on, a hit for prove and
-// verify, a hit or a stored entry for compile. Prints why not to stderr.
-inline bool cache_as_needed(const CacheOutcome &c, bool on, bool compiling) {
-  using K = CacheOutcome::Kind;
-  const bool ok = !on || c.kind == K::kHit ||
-                  (compiling && c.kind == K::kStored);
-  if (!ok)
-    std::fprintf(stderr,
-                 "GH_SPLIT: compile cache outcome %s%s%s, %s needed\n",
-                 cache_kind(c), c.reason.empty() ? "" : ": ",
-                 c.reason.c_str(),
-                 compiling ? "a stored entry or a hit" : "a hit");
-  return ok;
+inline const char *runtime_kind(bool loaded) {
+  return loaded ? "loaded" : "compiled";
 }
 
 inline void print_memory(const char *suffix, const bench::ProcMemory &m) {
@@ -1065,10 +1024,10 @@ int split_prove(const BasicCompiledSystem<S> &cs,
     std::fprintf(stderr, "GH_SPLIT: cannot write %s\n", out.c_str());
     return 1;
   }
-  std::printf("GH_SPLIT stage=prove config=%s profile=%s load=%.3f cache=%s "
+  std::printf("GH_SPLIT stage=prove config=%s profile=%s load=%.3f runtime=%s "
               "witness=%.3f assemble=%.3f setup_p=%.3f commit=%.3f "
               "prove=%.3f bytes=%zu",
-              su.config, su.profile, load, cache_kind(cs.cache()),
+              su.config, su.profile, load, runtime_kind(cs.loaded()),
               assemble + pt.witness, assemble, setup_p, setup_p + pt.commit,
               pt.prove, proof.size());
   print_memory("_load", ml);
@@ -1106,9 +1065,9 @@ int split_verify(const BasicCompiledSystem<S> &cs,
     verify = ms_since(t1);
   }
   const bench::ProcMemory m = bench::proc_memory();
-  std::printf("GH_SPLIT stage=verify config=%s profile=%s load=%.3f cache=%s "
+  std::printf("GH_SPLIT stage=verify config=%s profile=%s load=%.3f runtime=%s "
               "setup_v=%.3f verify=%.3f verify_parse=%.3f bytes=%zu ok=%d",
-              su.config, su.profile, load, cache_kind(cs.cache()), setup_v,
+              su.config, su.profile, load, runtime_kind(cs.loaded()), setup_v,
               verify, vt.parse, proof->size(), int(ok));
   print_memory("_load", ml);
   print_memory("", m);
@@ -1123,55 +1082,57 @@ template <class WithSystem>
 int split_command(const std::string &stage, const bench::Flags &f,
                   WithSystem with_system) {
   const bool compiling = stage == "compile";
-  const std::string dir = f.str("cache");
+  const std::string dir = f.str("runtime");
   if (dir.empty() && stage != "prove")
-    throw bench::UsageError("--cache is required");
+    throw bench::UsageError("--runtime is required");
   const std::string proof = compiling ? std::string() : f.str("proof");
   if (!compiling && proof.empty())
     throw bench::UsageError("--proof is required");
-  use_cache_dir(dir);
+  runtime_directory() = RuntimeDirectory{dir, !compiling};
   const std::string profile = bench::apply_common_flags(f);
   int status = 0;
   const auto t0 = Clock::now();
-  param_sets::with_profile(profile, [&](auto p) {
-    with_system(p, [&](const auto &c, const auto &statement, auto witness,
-                       const Setup &su) {
-      // A prover's load includes what only the prover reads.
-      if (stage == "prove") c.prepare_prover();
-      const double load = ms_since(t0);
-      const bench::ProcMemory ml = bench::proc_memory();
-      if (!cache_as_needed(c.cache(), !dir.empty(), compiling)) {
-        status = 3;
-        return;
-      }
-      // A diagnostic: GH_SPLIT_STOP_AFTER_LOAD ends the process right
-      // after the load (no destructors), so that a heap profiler's "leaked"
-      // figure is what the load leaves live.
-      if (!compiling && std::getenv("GH_SPLIT_STOP_AFTER_LOAD") != nullptr) {
-        std::printf("GH_SPLIT stage=%s-load config=%s profile=%s load=%.3f "
-                    "build=%.3f compile=%.3f cache=%s",
-                    stage.c_str(), su.config, su.profile, load, su.build,
-                    su.compile, cache_kind(c.cache()));
-        print_memory("_load", ml);
-        std::printf("\n");
-        std::fflush(stdout);
-        std::_Exit(0);
-      }
-      if (compiling) {
-        std::printf("GH_SPLIT stage=compile config=%s profile=%s load=%.3f "
-                    "build=%.3f compile=%.3f cache=%s cache_bytes=%zu",
-                    su.config, su.profile, load, su.build, su.compile,
-                    cache_kind(c.cache()), cache_bytes(c.cache()));
-        print_memory("_load", ml);
-        std::printf("\n");
-        std::fflush(stdout);
-      } else if (stage == "prove") {
-        status = split_prove(c, statement, witness, su, load, ml, proof);
-      } else {
-        status = split_verify(c, statement, su, load, ml, proof);
-      }
+  try {
+    param_sets::with_profile(profile, [&](auto p) {
+      with_system(p, [&](const auto &c, const auto &statement, auto witness,
+                         const Setup &su) {
+        // A prover's load includes what only the prover reads.
+        if (stage == "prove") c.prepare_prover();
+        const double load = ms_since(t0);
+        const bench::ProcMemory ml = bench::proc_memory();
+        // A diagnostic: GH_SPLIT_STOP_AFTER_LOAD ends the process right
+        // after the load (no destructors), so that a heap profiler's
+        // "leaked" figure is what the load leaves live.
+        if (!compiling && std::getenv("GH_SPLIT_STOP_AFTER_LOAD") != nullptr) {
+          std::printf("GH_SPLIT stage=%s-load config=%s profile=%s load=%.3f "
+                      "build=%.3f compile=%.3f runtime=%s",
+                      stage.c_str(), su.config, su.profile, load, su.build,
+                      su.compile, runtime_kind(c.loaded()));
+          print_memory("_load", ml);
+          std::printf("\n");
+          std::fflush(stdout);
+          std::_Exit(0);
+        }
+        if (compiling) {
+          std::printf("GH_SPLIT stage=compile config=%s profile=%s load=%.3f "
+                      "build=%.3f compile=%.3f runtime=%s runtime_bytes=%zu",
+                      su.config, su.profile, load, su.build, su.compile,
+                      runtime_kind(c.loaded()), c.runtime_bytes());
+          print_memory("_load", ml);
+          std::printf("\n");
+          std::fflush(stdout);
+        } else if (stage == "prove") {
+          status = split_prove(c, statement, witness, su, load, ml, proof);
+        } else {
+          status = split_verify(c, statement, su, load, ml, proof);
+        }
+      });
     });
-  });
+  } catch (const RuntimeFileError &e) {
+    std::fprintf(stderr, "GH_SPLIT: %s\n", e.what());
+    status = 3;
+  }
+  runtime_directory() = RuntimeDirectory{};
   return status;
 }
 
@@ -1188,15 +1149,15 @@ std::vector<bench::Command> split_commands(
     const bool compiling = s == "compile";
     out.push_back(bench::Command{
         s,
-        compiling ? "split stage: compile into the --cache entry"
+        compiling ? "split stage: compile and write the --runtime file"
         : s == "prove"
-            ? "split stage: prove from the --cache entry into --proof"
-            : "split stage: verify --proof from the --cache entry",
+            ? "split stage: prove from the --runtime file into --proof"
+            : "split stage: verify --proof from the --runtime file",
         [extra, compiling](bench::Flags &f) {
           bench::add_common_flags(f);
-          f.flag("cache", "",
-                 compiling ? "the compile cache's directory (required)"
-                           : "the compile cache's directory (prove: empty "
+          f.flag("runtime", "",
+                 compiling ? "the runtime files' directory (required)"
+                           : "the runtime files' directory (prove: empty "
                              "compiles in this process)");
           if (!compiling)
             f.flag("proof", "", "the proof's file (required)");

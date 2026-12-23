@@ -1458,7 +1458,7 @@
    "summary": null
   },
   {
-   "path": "lib/gordiehowe/compiler/compile_cache.h",
+   "path": "lib/gordiehowe/compiler/runtime_file.h",
    "class": "ours",
    "upstream_source": null,
    "summary": null
@@ -2982,7 +2982,7 @@
    "summary": null
   },
   {
-   "path": "lib/gordiehowe/tests/gordiehowe_compile_cache_test.cc",
+   "path": "lib/gordiehowe/tests/gordiehowe_runtime_file_test.cc",
    "class": "ours",
    "upstream_source": null,
    "summary": null

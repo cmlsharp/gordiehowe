@@ -19,8 +19,8 @@
 //   SeparateProofsVerify       each signature's proof of possession alone
 //   PrivateLengths             one relation of each, messages of several
 //                              private lengths up to its maximum
-//   CompileCache               compiled from the compile cache: the fresh
-//                              compile's digest and report, and proofs
+//   RuntimeFile                loaded from the fresh compile's runtime
+//                              file: its digest and report, and proofs
 //                              that cross between the two systems
 //
 // The bench and the plan export are composite_bench's commands
@@ -29,9 +29,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <memory>
 #include <regex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -44,8 +44,6 @@
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gtest/gtest.h"
 #include "random/secure_random_engine.h"
-
-#include <unistd.h>
 
 namespace proofs::gordiehowe::examples::composite {
 namespace {
@@ -211,29 +209,21 @@ TYPED_TEST(Composite, PrivateLengths) {
   EXPECT_TRUE(rejects(s, w));
 }
 
-// The composite from the compile cache (compiler/compile_cache.h), three
-// domains and two MACs: stored, then loaded, with the fresh compile's
-// digest, report, circuit ids and plan export; a proof by either system
-// verifies under the other.
-TYPED_TEST(Composite, CompileCache) {
+// The composite from its runtime file (compiler/runtime_file.h), three
+// domains and two MACs: written from the fresh compile, then loaded, with
+// the fresh compile's digest, report, circuit ids and plan export; a proof
+// by either system verifies under the other.
+TYPED_TEST(Composite, RuntimeFile) {
   using P = TypeParam;
-  using Kind = CacheOutcome::Kind;
   const auto &f = fixture<P>();
-  const std::string dir = ::testing::TempDir() + "/gh-composite-cache-" +
-                          P::kId + "-" +
-                          std::to_string(static_cast<long>(::getpid()));
-  std::filesystem::remove_all(dir);
-  CompileOptions cached;
-  cached.cache.dir = dir;
-  const CompositeSystem<P> stored(f.env, test_instance(), 0, cached);
-  const CompositeSystem<P> hit(f.env, test_instance(), 0, cached);
-  std::filesystem::remove_all(dir);
   const auto &fresh = f.s.typed().compiled();
+  CompileOptions load;
+  load.runtime = std::make_shared<const compiler::RuntimeFile>(
+      compiler::RuntimeFile::parse(runtime_file(fresh).bytes()));
+  const CompositeSystem<P> hit(f.env, test_instance(), 0, load);
   const auto &loaded = hit.typed().compiled();
-  EXPECT_EQ(fresh.cache().kind, Kind::kOff);
-  EXPECT_EQ(stored.typed().compiled().cache().kind, Kind::kStored)
-      << stored.typed().compiled().cache().reason;
-  ASSERT_EQ(loaded.cache().kind, Kind::kHit) << loaded.cache().reason;
+  EXPECT_FALSE(fresh.loaded());
+  ASSERT_TRUE(loaded.loaded());
   EXPECT_EQ(loaded.digest(), fresh.digest());
   EXPECT_EQ(loaded.report(), fresh.report());
   ASSERT_EQ(loaded.num_domains(), fresh.num_domains());
@@ -245,8 +235,10 @@ TYPED_TEST(Composite, CompileCache) {
   const auto &x = test_instance();
   const compiler::ExportMeta meta{"composite", P::kId, "test", "test",
                                   x.msg.size(), x.ctx.size()};
-  EXPECT_EQ(compiler::export_lean_plan(loaded, meta),
-            compiler::export_lean_plan(fresh, meta));
+  // An export reads the compile's certificates: a loaded system is
+  // refused.
+  EXPECT_FALSE(compiler::export_lean_plan(fresh, meta).empty());
+  EXPECT_THROW(compiler::export_lean_plan(loaded, meta), std::runtime_error);
   SecureRandomEngine rng;
   EXPECT_TRUE(f.s.rel.verify(
       f.s.statement(), hit.rel.prove(hit.statement(), hit.witness(), rng)));

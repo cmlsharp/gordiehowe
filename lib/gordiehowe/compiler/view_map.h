@@ -75,10 +75,13 @@
 #include "gf2k/gf2_128_x4.h"
 #include "gordiehowe/compiler/batch_form.h"
 #include "gordiehowe/compiler/bit_planes.h"
+#include "gordiehowe/compiler/compile_times.h"
 #include "gordiehowe/compiler/counting_field.h"
+#include "gordiehowe/compiler/runtime_file.h"
 #include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/core.h"
 #include "gordiehowe/expr.h"
+#include "gordiehowe/threads.h"
 #include "sumcheck/boolean_skip.h"
 #include "util/parallel.h"
 #include "util/prover_profile.h"
@@ -699,6 +702,58 @@ struct Twists<GF2_128<kSub>, W> {
 };
 #endif
 
+// The maps' field elements in a runtime file: an element as its bytes,
+// and a constant (most of them 0 or 1) as 0, 1, or 2 then its bytes.
+namespace view_map_internal {
+template <class F>
+void put_elt(const F &f, std::vector<uint8_t> &out, const typename F::Elt &x) {
+  uint8_t b[F::kBytes];
+  f.to_bytes_field(b, x);
+  out.insert(out.end(), b, b + F::kBytes);
+}
+template <class F>
+bool get_elt(const F &f, compiler::ByteReader &r, typename F::Elt &x) {
+  const uint8_t *b = r.bytes(F::kBytes);
+  if (b == nullptr) return false;
+  const auto e = f.of_bytes_field(b);
+  if (!e) {
+    r.fail();
+    return false;
+  }
+  x = *e;
+  return true;
+}
+template <class F>
+void put_small_elt(const F &f, std::vector<uint8_t> &out,
+                   const typename F::Elt &x) {
+  if (x == f.zero()) {
+    out.push_back(0);
+  } else if (x == f.one()) {
+    out.push_back(1);
+  } else {
+    out.push_back(2);
+    put_elt(f, out, x);
+  }
+}
+template <class F>
+bool get_small_elt(const F &f, compiler::ByteReader &r, typename F::Elt &x) {
+  const uint8_t *k = r.bytes(1);
+  if (k == nullptr || *k > 2) {
+    r.fail();
+    return false;
+  }
+  if (*k == 0) {
+    x = f.zero();
+    return true;
+  }
+  if (*k == 1) {
+    x = f.one();
+    return true;
+  }
+  return get_elt(f, r, x);
+}
+}  // namespace view_map_internal
+
 // --------------------------------------------------------- BitViewMap --
 
 // The bit-sliced operand map of a batch: Bit operands in characteristic 2,
@@ -843,6 +898,51 @@ struct Instance {
   std::vector<uint64_t> konst_lanes;  // [K][lanes]
   std::string name;
 };
+// A template's weight patterns while it expands (BitViewMap::expand_local):
+// numbered in its order of first use, renumbered into the map's when the
+// template is adopted.
+struct LocalPatterns {
+  struct Hash {
+    size_t operator()(const LanePattern &p) const {
+      uint64_t h = (p.mask ^ (uint64_t(p.s) << 58)) * 0x9E3779B97F4A7C15ULL;
+      return size_t(h ^ (h >> 29));
+    }
+  };
+  std::vector<LanePattern> list;
+  std::unordered_map<LanePattern, uint32_t, Hash> of;
+  uint32_t id(const LanePattern &p) {
+    auto [it, fresh] = of.emplace(p, uint32_t(list.size()));
+    if (fresh) list.push_back(p);
+    return it->second;
+  }
+};
+// The leaf lanes a template's IR reads: each (leaf source, lane) its terms
+// read, once, in increasing order (KEYS), and per term its key's index
+// (RANK; kNoKey for a term that reads no leaf). The adjoint's leaf targets
+// and blocks are among them.
+struct LeafKeys {
+  static constexpr uint32_t kNoKey = UINT32_MAX;
+  std::vector<std::pair<uint32_t, int64_t>> keys;
+  std::vector<uint32_t> rank;
+  // Leaf source q's keys: KEYS[FIRST[q] .. FIRST[q + 1]).
+  std::vector<uint32_t> first;
+  // The index of (LEAF, LANE) in KEYS, which holds it: by its offset when
+  // the leaf's keys are consecutive lanes, else by search.
+  uint32_t at(uint32_t leaf, int64_t lane) const {
+    const uint32_t b = first.at(leaf), e = first.at(leaf + 1);
+    check(b < e, "bit view map: a leaf target");
+    const int64_t lo = keys[b].second;
+    if (keys[e - 1].second - lo == int64_t(e - b) - 1) {
+      check(lane >= lo && lane - lo < int64_t(e - b),
+            "bit view map: a leaf target");
+      return b + uint32_t(lane - lo);
+    }
+    const auto k = std::make_pair(leaf, lane);
+    const auto it = std::lower_bound(keys.begin() + b, keys.begin() + e, k);
+    check(it != keys.begin() + e && *it == k, "bit view map: a leaf target");
+    return uint32_t(it - keys.begin());
+  }
+};
 // Per leaf source of a template: the first and last lane (relative to
 // its base) its adjoint steps write; first > last when they write none.
 struct LeafLanes {
@@ -919,6 +1019,8 @@ class BitViewMap {
   using Block = bit_view_internal::Block;
   using LeafLanes = bit_view_internal::LeafLanes;
   using LeafWords = bit_view_internal::LeafWords;
+  using LocalPatterns = bit_view_internal::LocalPatterns;
+  using LeafKeys = bit_view_internal::LeafKeys;
   static constexpr SrcKind kNode = bit_view_internal::kNode;
   static constexpr SrcKind kLeaf = bit_view_internal::kLeaf;
   static constexpr SrcKind kConst = bit_view_internal::kConst;
@@ -1074,6 +1176,125 @@ class BitViewMap {
       }
     }
     return out;
+  }
+
+  // The map in a runtime file (runtime_file.h): its spaces, dual basis
+  // and templates' IR (the steps are expanded again on load, form 3), and
+  // its instances as columns, each base a delta from the template's
+  // previous instance's (form 2). load(f, R) reads it back into the map
+  // that add() builds from the same predicates; false when R is malformed.
+  void save(std::vector<uint8_t> &out) const {
+    using compiler::put_svar;
+    using compiler::put_var;
+    put_str(out, name_);
+    put_var(out, K_);
+    put_var(out, W);
+    put_var(out, spaces_.size());
+    for (const auto &sp : spaces_) {
+      put_var(out, sp.kind);
+      put_var(out, sp.node);
+      put_var(out, sp.size);
+    }
+    for (const Elt &x : dual_) view_map_internal::put_elt(f_, out, x);
+    put_var(out, tmpls_.size());
+    for (const Template &t : tmpls_) {
+      put_var(out, t.n);
+      put_var(out, t.lanes);
+      put_var(out, t.ir_lanes);
+      put_var(out, t.reads_public ? 1 : 0);
+      put_var(out, t.ir.size());
+      for (const IrNode &x : t.ir) {
+        put_var(out, x.lanes);
+        put_var(out, x.off);
+        put_var(out, x.konst_dep ? 1 : 0);
+        put_var(out, x.start.size());
+        uint32_t prev = 0;
+        for (uint32_t q : x.start) {
+          put_var(out, q - prev);
+          prev = q;
+        }
+      }
+      put_var(out, t.terms.size());
+      for (const LaneTerm &x : t.terms) {
+        out.push_back(uint8_t(x.kind));
+        put_var(out, x.src);
+        put_svar(out, x.lane);
+        out.push_back(x.rot);
+        put_var(out, ~x.mask);
+      }
+      put_var(out, t.roots.size());
+      for (uint32_t r : t.roots) put_var(out, r);
+      put_var(out, t.leaves.size());
+      for (const LeafSource &l : t.leaves) {
+        put_var(out, l.leaf_node);
+        put_var(out, l.ord);
+      }
+      put_var(out, t.konst.size());
+      for (uint32_t c : t.konst) put_var(out, c);
+    }
+    // The instances, column by column.
+    const size_t n = insts_.size();
+    put_var(out, n);
+    for (const Instance &in : insts_) put_var(out, in.tmpl);
+    size_t lane = 0;
+    for (const Instance &in : insts_) {
+      put_svar(out, int64_t(in.lane0) - int64_t(lane));
+      lane = in.lane0;
+    }
+    for (const Instance &in : insts_) out.push_back(in.shift);
+    {
+      std::vector<std::vector<int64_t>> last(tmpls_.size());
+      std::vector<std::vector<uint32_t>> last_space(tmpls_.size());
+      for (const Instance &in : insts_) {
+        auto &lb = last[in.tmpl];
+        auto &ls = last_space[in.tmpl];
+        lb.resize(in.base.size(), 0);
+        ls.resize(in.space.size(), 0);
+        for (size_t q = 0; q < in.space.size(); ++q) {
+          put_svar(out, int64_t(in.space[q]) - int64_t(ls[q]));
+          put_svar(out, in.base[q] - lb[q]);
+          ls[q] = in.space[q];
+          lb[q] = in.base[q];
+        }
+      }
+    }
+    for (const Instance &in : insts_)
+      for (const auto &c : in.konst) {
+        put_var(out, c.size());
+        for (uint64_t x : c) put_var(out, x);
+      }
+    std::map<std::string, uint32_t> name_of;
+    std::vector<const std::string *> names;
+    for (const Instance &in : insts_) {
+      auto [it, fresh] = name_of.emplace(in.name, uint32_t(names.size()));
+      if (fresh) names.push_back(&it->first);
+    }
+    put_var(out, names.size());
+    for (const std::string *x : names) put_str(out, *x);
+    for (const Instance &in : insts_) put_var(out, name_of.at(in.name));
+    put_var(out, lanes_);
+    put_var(out, half_open_ ? 1 : 0);
+  }
+  static std::shared_ptr<BitViewMap> load(const F &f,
+                                          compiler::ByteReader &r) {
+    const std::string name = r.str();
+    const uint64_t K = r.var();
+    // K is the batch's operand count (the caller checks it against the
+    // group's); here only that it is an unsigned.
+    if (!r.ok() || r.var() != W || K > UINT32_MAX) return nullptr;
+    std::vector<BatchSpace> spaces(r.var_count());
+    for (auto &sp : spaces) {
+      sp.kind = BatchSpace::Kind(r.var());
+      sp.node = size_t(r.var());
+      sp.size = size_t(r.var());
+    }
+    std::vector<Elt> dual(W);
+    for (Elt &x : dual)
+      if (!view_map_internal::get_elt(f, r, x)) return nullptr;
+    if (!r.ok()) return nullptr;
+    auto m = std::make_shared<BitViewMap>(f, name, unsigned(K),
+                                          std::move(spaces), std::move(dual));
+    return m->load_body(r) ? m : nullptr;
   }
 
   // The lane terms the forward pass reads over every instance (apply's
@@ -2005,15 +2226,237 @@ class BitViewMap {
           x.konst_dep = true;
       }
     }
-    adjoint_steps(t);
-    leaf_blocks(t);
-    fold_steps(t);
-    for (const Step &st : t.steps)
-      if (st.kind == Step::kContract) t.patterns.push_back(st.pattern);
+    expand(t);
+    return t;
+  }
+  // T's expansion from its IR (its forward program, leaves and constants):
+  // the adjoint steps, the leaf blocks, the folded steps and the patterns
+  // its contractions read. A template expands on its own (expand_local,
+  // its patterns numbered in its order of first use), so that templates
+  // may expand concurrently; adopt then numbers its patterns in the map's
+  // order, templates in their order (the patterns numbered as they first
+  // appear), when added or when loaded.
+  void expand(Template &t) {
+    LocalPatterns pats;
+    expand_local(t, pats);
+    adopt(t, pats);
+  }
+  void expand_local(Template &t, LocalPatterns &pats) const {
+    const LeafKeys keys = leaf_keys(t);
+    adjoint_steps(t, pats, keys);
+    leaf_blocks(t, pats, keys);
+    fold_steps(t, pats);
+  }
+  // T's patterns in the map's numbering: its contractions' and its folded
+  // tables' (each table's terms sorted again), and the patterns it reads.
+  void adopt(Template &t, const LocalPatterns &pats) {
+    std::vector<uint32_t> id(pats.list.size());
+    for (size_t k = 0; k < pats.list.size(); ++k)
+      id[k] = pattern_id(pats.list[k]);
+    for (Step &st : t.steps)
+      if (st.kind == Step::kContract) {
+        st.pattern = id[st.pattern];
+        t.patterns.push_back(st.pattern);
+      }
+    for (auto &tab : t.fold_tables) {
+      for (auto &x : tab) x.pattern = id[x.pattern];
+      std::sort(tab.begin(), tab.end());
+    }
     std::sort(t.patterns.begin(), t.patterns.end());
     t.patterns.erase(std::unique(t.patterns.begin(), t.patterns.end()),
                      t.patterns.end());
-    return t;
+  }
+  // TS expanded, concurrently under the calling thread's runner
+  // (util/parallel.h), then adopted in order. Multi-threaded (the
+  // threading knob, threads.h) and without a runner, on a pool of their
+  // own when they hold at least kPoolTerms lane terms: below that, the
+  // pool's start costs more than it saves. The templates are the same in
+  // every case.
+  static constexpr size_t kPoolTerms = size_t(1) << 17;
+  void expand_all(std::vector<Template> &ts) {
+    size_t terms = 0;
+    for (const Template &t : ts) terms += t.terms.size();
+    std::unique_ptr<::proofs::gordiehowe::internal::TaskPool> pool;
+    std::optional<parallel::Scope> scope;
+    if (parallel::current == nullptr && ts.size() > 1 &&
+        terms >= kPoolTerms && default_multithreaded()) {
+      const size_t n =
+          std::min(::proofs::gordiehowe::internal::available_cores(),
+                   2 * parallel::kChunks);
+      if (n >= 2) {
+        pool = std::make_unique<::proofs::gordiehowe::internal::TaskPool>(
+            n - 1);
+        scope.emplace(pool.get());
+      }
+    }
+    std::vector<LocalPatterns> pats(ts.size());
+    parallel::for_each(ts.size(), 1,
+                       [&](size_t i) { expand_local(ts[i], pats[i]); });
+    for (size_t i = 0; i < ts.size(); ++i) adopt(ts[i], pats[i]);
+  }
+
+  // The rest of load(): the templates, expanded, and the instances.
+  bool load_body(compiler::ByteReader &r) {
+    std::optional<compiler::CompileRegion> region;
+    region.emplace(compiler::compile_times_on() ? "templates" : "");
+    const size_t nt = r.var_count();
+    std::vector<Template> ts(r.ok() ? nt : 0);
+    for (Template &t : ts) {
+      t.n = size_t(r.var());
+      t.lanes = size_t(r.var());
+      t.ir_lanes = size_t(r.var());
+      t.reads_public = r.var() != 0;
+      t.ir.resize(r.var_count());
+      for (IrNode &x : t.ir) {
+        x.lanes = size_t(r.var());
+        x.off = size_t(r.var());
+        x.konst_dep = r.var() != 0;
+        x.start.resize(r.var_count());
+        uint32_t q = 0;
+        for (uint32_t &s : x.start) s = q += uint32_t(r.var());
+        if (x.start.empty()) r.fail();
+      }
+      t.terms.resize(r.var_count(4));
+      for (LaneTerm &x : t.terms) {
+        const uint8_t *k = r.bytes(1);
+        x.kind = SrcKind(k == nullptr ? 0 : *k);
+        x.src = uint32_t(r.var());
+        x.lane = r.svar();
+        const uint8_t *rot = r.bytes(1);
+        x.rot = rot == nullptr ? 0 : *rot;
+        x.mask = ~r.var();
+        if (x.kind > kOne) r.fail();
+      }
+      t.roots.resize(r.var_count());
+      for (uint32_t &x : t.roots) x = uint32_t(r.var());
+      t.leaves.resize(r.var_count(2));
+      for (LeafSource &l : t.leaves) {
+        l.leaf_node = uint32_t(r.var());
+        l.ord = uint32_t(r.var());
+      }
+      t.konst.resize(r.var_count());
+      for (uint32_t &c : t.konst) c = uint32_t(r.var());
+      if (!r.ok() || !template_well_formed(t)) return false;
+    }
+    {
+      GH_COMPILE_REGION("expand");
+      expand_all(ts);
+    }
+    for (Template &t : ts) {
+      tmpl_lanes_.push_back(out_lanes(t));
+      tmpls_.push_back(std::move(t));
+    }
+    region.reset();
+    region.emplace(compiler::compile_times_on() ? "instances" : "");
+    const size_t n = r.var_count(3);
+    if (!r.ok()) return false;
+    insts_.resize(n);
+    for (Instance &in : insts_) {
+      in.tmpl = uint32_t(r.var());
+      if (in.tmpl >= tmpls_.size()) return false;
+    }
+    int64_t lane = 0;
+    for (Instance &in : insts_) {
+      lane += r.svar();
+      if (lane < 0) return false;
+      in.lane0 = size_t(lane);
+    }
+    for (Instance &in : insts_) {
+      const uint8_t *b = r.bytes(1);
+      in.shift = b == nullptr ? 0 : *b;
+      if (in.shift != 0 && in.shift != 32) return false;
+    }
+    std::vector<std::vector<int64_t>> last(tmpls_.size());
+    std::vector<std::vector<int64_t>> last_space(tmpls_.size());
+    for (Instance &in : insts_) {
+      const Template &tp = tmpls_[in.tmpl];
+      auto &lb = last[in.tmpl];
+      auto &ls = last_space[in.tmpl];
+      lb.resize(tp.leaves.size(), 0);
+      ls.resize(tp.leaves.size(), 0);
+      for (size_t q = 0; q < tp.leaves.size(); ++q) {
+        ls[q] += r.svar();
+        lb[q] += r.svar();
+        if (ls[q] < 0 || size_t(ls[q]) >= spaces_.size()) return false;
+        const uint32_t sp = uint32_t(ls[q]);
+        in.space.push_back(sp);
+        in.base.push_back(lb[q]);
+        if (spaces_[sp].kind != BatchSpace::kTable) {
+          in.word0.push_back(kPublicWord);
+          in.word_end.push_back(0);
+          continue;
+        }
+        in.word0.push_back(int64_t(space_word0_[sp]) +
+                           lb[q] * int64_t(kChunks));
+        in.word_end.push_back(space_word0_[sp] +
+                              (spaces_[sp].size + W - 1) / W);
+      }
+    }
+    for (Instance &in : insts_) {
+      const Template &tp = tmpls_[in.tmpl];
+      for (size_t c = 0; c < tp.konst.size() && r.ok(); ++c) {
+        std::vector<uint64_t> l(r.var_count());
+        for (uint64_t &x : l) x = r.var();
+        in.konst.push_back(std::move(l));
+      }
+    }
+    std::vector<std::string> names(r.var_count());
+    for (std::string &x : names) x = r.str();
+    for (Instance &in : insts_) {
+      const uint64_t k = r.var();
+      if (k >= names.size()) return false;
+      in.name = names[k];
+    }
+    lanes_ = size_t(r.var());
+    half_open_ = r.var() != 0;
+    if (!r.ok()) return false;
+    region.reset();
+    region.emplace(compiler::compile_times_on() ? "derive" : "");
+    // What add() derives from each instance: the patterns its shift's d
+    // table needs, its template's uses, its operand lanes' constant parts
+    // and the words it writes.
+    for (Instance &in : insts_) {
+      Template &tp = tmpls_[in.tmpl];
+      if (in.lane0 + tp.lanes > lanes_) return false;
+      auto &used = pattern_used_[in.shift == 0 ? 0 : 1];
+      for (uint32_t q : tp.patterns) {
+        if (used.size() <= q) used.resize(q + 1, false);
+        used[q] = true;
+      }
+      ++tp.uses[in.shift == 0 ? 0 : 1];
+      if (!tp.reads_public)
+        in.konst_lanes = forward(in, nullptr, nullptr, /*leaves=*/false);
+      inst_words_.push_back(leaf_words(tmpl_lanes_[in.tmpl], in));
+    }
+    return true;
+  }
+  // Whether template T's IR reads only its own nodes, leaves and
+  // constants, kids before parents (a loaded template, before expansion).
+  bool template_well_formed(const Template &t) const {
+    if (t.roots.size() != K_ || t.lanes != (t.n + 63) / 64) return false;
+    size_t lanes = 0;
+    for (size_t v = 0; v < t.ir.size(); ++v) {
+      const IrNode &x = t.ir[v];
+      if (x.start.size() != x.lanes + 1 || x.off != lanes ||
+          x.start.back() > t.terms.size())
+        return false;
+      for (size_t i = 0; i + 1 < x.start.size(); ++i)
+        if (x.start[i] > x.start[i + 1]) return false;
+      lanes += x.lanes;
+      for (uint32_t q = x.start.front(); q < x.start.back(); ++q) {
+        const LaneTerm &term = t.terms[q];
+        if ((term.kind == kNode &&
+             (term.src >= v || term.lane < 0 ||
+              size_t(term.lane) >= t.ir[term.src].lanes)) ||
+            (term.kind == kLeaf && term.src >= t.leaves.size()) ||
+            (term.kind == kConst && term.src >= t.konst.size()))
+          return false;
+      }
+    }
+    if (lanes != t.ir_lanes) return false;
+    for (uint32_t x : t.roots)
+      if (x >= t.ir.size() || t.ir[x].lanes != t.lanes) return false;
+    return true;
   }
 
   // Whether a term moves whole words: a rotation by whole words and a mask
@@ -2038,9 +2481,58 @@ class BitViewMap {
     return it->second;
   }
 
+  // The (leaf source, lane) keys of T's leaf terms.
+  static LeafKeys leaf_keys(const Template &t) {
+    struct KeyHash {
+      size_t operator()(const std::pair<uint32_t, int64_t> &k) const {
+        uint64_t h = (uint64_t(k.first) * 0x9E3779B97F4A7C15ULL) ^
+                     (uint64_t(k.second) * 0xC2B2AE3D27D4EB4FULL);
+        return size_t(h ^ (h >> 31));
+      }
+    };
+    LeafKeys out;
+    out.rank.assign(t.terms.size(), LeafKeys::kNoKey);
+    // Each key numbered on first appearance, then ranked.
+    std::unordered_map<std::pair<uint32_t, int64_t>, uint32_t, KeyHash> id;
+    std::pair<uint32_t, int64_t> last{UINT32_MAX, 0};
+    uint32_t last_id = 0;
+    for (size_t q = 0; q < t.terms.size(); ++q) {
+      const LaneTerm &x = t.terms[q];
+      if (x.kind != kLeaf) continue;
+      const auto k = std::make_pair(x.src, x.lane);
+      if (k != last) {
+        auto [it, fresh] = id.emplace(k, uint32_t(out.keys.size()));
+        if (fresh) out.keys.push_back(k);
+        last = k;
+        last_id = it->second;
+      }
+      out.rank[q] = last_id;
+    }
+    std::vector<uint32_t> order(out.keys.size()), rank(out.keys.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = uint32_t(i);
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+      return out.keys[a] < out.keys[b];
+    });
+    std::vector<std::pair<uint32_t, int64_t>> sorted(order.size());
+    for (size_t i = 0; i < order.size(); ++i) {
+      rank[order[i]] = uint32_t(i);
+      sorted[i] = out.keys[order[i]];
+    }
+    out.keys = std::move(sorted);
+    for (uint32_t &r : out.rank)
+      if (r != LeafKeys::kNoKey) r = rank[r];
+    out.first.assign(t.leaves.size() + 1, 0);
+    for (const auto &k : out.keys) ++out.first[k.first + 1];
+    for (size_t q = 0; q < t.leaves.size(); ++q)
+      out.first[q + 1] += out.first[q];
+    return out;
+  }
+
   // The adjoint steps of T: weight patterns from the operand lanes
-  // backwards, contracted where the rest moves whole words.
-  void adjoint_steps(Template &t) {
+  // backwards, contracted where the rest moves whole words. PATS numbers
+  // the patterns; KEYS are T's leaf keys.
+  void adjoint_steps(Template &t, LocalPatterns &pats,
+                     const LeafKeys &keys) const {
     const size_t nir = t.ir.size();
     // Contractible: every term of every lane moves whole words, from a
     // contractible node or a leaf. Kids come first in t.ir.
@@ -2060,25 +2552,55 @@ class BitViewMap {
         t.slots += x.lanes;
       }
     }
-    // Entries: per (node, lane) and (leaf, lane), pattern -> vars.
-    using Entries = std::map<LanePattern, std::vector<uint32_t>>;
-    std::vector<std::vector<Entries>> at(nir);
-    for (size_t v = 0; v < nir; ++v) at[v].resize(t.ir[v].lanes);
-    std::map<std::pair<uint32_t, int64_t>, Entries> leaf_at;
+    // Entries: per node, and per leaf key, its (lane, pattern, var)
+    // triples. A lane's pairs sorted by pattern, then var, read as the map
+    // from each pattern to its vars.
+    struct Entry {
+      LanePattern p;
+      uint32_t var;
+    };
+    auto entry_less = [](const Entry &a, const Entry &b) {
+      if (a.p.s != b.p.s) return a.p.s < b.p.s;
+      if (a.p.mask != b.p.mask) return a.p.mask < b.p.mask;
+      return a.var < b.var;
+    };
+    // An entry of lane (or leaf key) AT.
+    struct Placed {
+      uint32_t at;
+      Entry e;
+    };
+    std::vector<std::vector<Placed>> at(nir);
+    std::vector<Placed> leaf_at;
     t.vars = K_ * t.lanes;
     for (unsigned j = 0; j < K_; ++j)
       for (size_t l = 0; l < t.lanes; ++l)
-        at[t.roots[j]][l][LanePattern{0, ~uint64_t(0)}].push_back(
-            uint32_t(j * t.lanes + l));
-    // The var of one entry: pairs cancel (a weight reached twice adds to
-    // zero in characteristic 2); several make a sum.
-    auto resolve = [&](std::vector<uint32_t> vars) -> std::optional<uint32_t> {
-      std::sort(vars.begin(), vars.end());
-      std::vector<uint32_t> odd;
-      for (size_t a = 0; a < vars.size();) {
+        at[t.roots[j]].push_back(
+            {uint32_t(l), {LanePattern{0, ~uint64_t(0)}, uint32_t(j * t.lanes + l)}});
+    // PLACED's entries in order of their lane (a counting sort over N
+    // lanes) into SORTED, lane l's from START[l]; each lane's sorted.
+    std::vector<Entry> sorted;
+    std::vector<size_t> start;
+    auto by_lane = [&](const std::vector<Placed> &placed, size_t n) {
+      start.assign(n + 1, 0);
+      for (const Placed &x : placed) ++start[x.at + 1];
+      for (size_t l = 0; l < n; ++l) start[l + 1] += start[l];
+      sorted.resize(placed.size());
+      std::vector<size_t> next(start.begin(), start.end() - 1);
+      for (const Placed &x : placed) sorted[next[x.at]++] = x.e;
+      for (size_t l = 0; l < n; ++l)
+        std::sort(sorted.begin() + start[l], sorted.begin() + start[l + 1],
+                  entry_less);
+    };
+    // The var of one pattern's vars E[0 .. N), in increasing order: pairs
+    // cancel (a weight reached twice adds to zero in characteristic 2);
+    // several make a sum.
+    std::vector<uint32_t> odd;
+    auto resolve = [&](const Entry *e, size_t n) -> std::optional<uint32_t> {
+      odd.clear();
+      for (size_t a = 0; a < n;) {
         size_t b = a;
-        while (b < vars.size() && vars[b] == vars[a]) ++b;
-        if ((b - a) % 2 == 1) odd.push_back(vars[a]);
+        while (b < n && e[b].var == e[a].var) ++b;
+        if ((b - a) % 2 == 1) odd.push_back(e[a].var);
         a = b;
       }
       if (odd.empty()) return std::nullopt;
@@ -2086,17 +2608,23 @@ class BitViewMap {
       Step s;
       s.kind = Step::kSum;
       s.a = uint32_t(t.vars++);
-      s.list = std::move(odd);
+      s.list = odd;
       t.steps.push_back(std::move(s));
       return t.steps.back().a;
     };
+    // The end of the pattern group that starts at E[A], within E[0 .. N).
+    auto group_end = [](const Entry *e, size_t a, size_t n) {
+      size_t b = a + 1;
+      while (b < n && e[b].p == e[a].p) ++b;
+      return b;
+    };
     // The contraction of each (var, pattern), whose product later leaf
     // targets reuse.
-    std::map<std::pair<uint32_t, uint32_t>, size_t> contracted;
+    std::unordered_map<uint64_t, size_t> contracted;
     auto contract = [&](uint32_t var, const LanePattern &p, bool to_leaf,
                         uint32_t target, int64_t lane) {
-      const uint32_t pid = pattern_id(p);
-      const auto key = std::make_pair(var, pid);
+      const uint32_t pid = pats.id(p);
+      const uint64_t key = (uint64_t(var) << 32) | pid;
       const auto it = contracted.find(key);
       // At most kMaxLeaves leaf targets per product.
       if (to_leaf && it != contracted.end() &&
@@ -2116,9 +2644,17 @@ class BitViewMap {
     };
     for (size_t v = nir; v-- > 0;) {
       const IrNode &x = t.ir[v];
+      // Every entry of node v is placed (its parents come after it).
+      by_lane(at[v], x.lanes);
+      std::vector<Placed>().swap(at[v]);
       for (size_t l = 0; l < x.lanes; ++l) {
-        for (const auto &[p, vars] : at[v][l]) {
-          const auto var = resolve(vars);
+        const Entry *here = sorted.data() + start[l];
+        const size_t n = start[l + 1] - start[l];
+        for (size_t a = 0; a < n;) {
+          const size_t b = group_end(here, a, n);
+          const LanePattern p = here[a].p;
+          const auto var = resolve(here + a, b - a);
+          a = b;
           if (!var) continue;
           if (x.contractible) {
             contract(*var, p, false, uint32_t(x.slot + l), 0);
@@ -2133,13 +2669,12 @@ class BitViewMap {
                                  rotr64(p.mask & term.mask, term.rot)};
             if (q2.mask == 0) continue;
             if (term.kind == kNode) {
-              at[term.src][size_t(term.lane)][q2].push_back(*var);
+              at[term.src].push_back({uint32_t(term.lane), {q2, *var}});
             } else {
-              leaf_at[{term.src, term.lane}][q2].push_back(*var);
+              leaf_at.push_back({keys.rank[q], {q2, *var}});
             }
           }
         }
-        at[v][l].clear();
         if (!x.contractible) continue;
         // Whole words onward: the slot's chunks to each source.
         for (uint32_t q = x.start[l]; q < x.start[l + 1]; ++q) {
@@ -2160,29 +2695,42 @@ class BitViewMap {
         }
       }
     }
-    for (const auto &[key, e] : leaf_at)
-      for (const auto &[p, vars] : e) {
-        const auto var = resolve(vars);
-        if (var) contract(*var, p, true, key.first, key.second);
+    // The leaf targets in (leaf, lane) order, each its patterns in order.
+    by_lane(leaf_at, keys.keys.size());
+    for (size_t k = 0; k < keys.keys.size(); ++k) {
+      const Entry *here = sorted.data() + start[k];
+      const size_t n = start[k + 1] - start[k];
+      for (size_t a = 0; a < n;) {
+        const size_t b = group_end(here, a, n);
+        const auto var = resolve(here + a, b - a);
+        if (var)
+          contract(*var, here[a].p, true, keys.keys[k].first,
+                   keys.keys[k].second);
+        a = b;
       }
+    }
   }
 
-  // The blocks of T's leaf targets, each (leaf, lane) once, with the chunks
-  // its steps write.
-  void leaf_blocks(Template &t) const {
+  // The blocks of T's leaf targets, each (leaf, lane) once in the order the
+  // steps first write it, with the chunks its steps write. PATS numbers the
+  // patterns; KEYS are T's leaf keys, among which the targets are.
+  void leaf_blocks(Template &t, const LocalPatterns &pats,
+                   const LeafKeys &keys) const {
     constexpr uint64_t kFull = W == 64 ? ~uint64_t(0) : (uint64_t(1) << W) - 1;
-    std::map<std::pair<uint32_t, int64_t>, uint32_t> id;
+    std::vector<uint32_t> id(keys.keys.size(), UINT32_MAX);
     auto block = [&](uint32_t leaf, int64_t lane, uint8_t chunks) {
-      auto [it, fresh] =
-          id.emplace(std::make_pair(leaf, lane), uint32_t(t.blocks.size()));
-      if (fresh) t.blocks.push_back({leaf, lane, 0});
-      t.blocks[it->second].chunk_mask |= chunks;
-      return it->second;
+      uint32_t &b = id[keys.at(leaf, lane)];
+      if (b == UINT32_MAX) {
+        b = uint32_t(t.blocks.size());
+        t.blocks.push_back({leaf, lane, 0});
+      }
+      t.blocks[b].chunk_mask |= chunks;
+      return b;
     };
     for (Step &s : t.steps) {
       uint8_t chunks = 0;
       if (s.kind == Step::kContract) {
-        const uint64_t mask = patterns_[s.pattern].mask;
+        const uint64_t mask = pats.list[s.pattern].mask;
         for (size_t c = 0; c < kChunks; ++c)
           if (((mask >> (W * c)) & kFull) != 0) chunks |= uint8_t(1) << c;
         if (s.to_leaf) s.blocks.push_back(block(s.b, s.lane, chunks));
@@ -2207,20 +2755,21 @@ class BitViewMap {
   // eq(lane0 + l) per (block, l, chunk). Tables of the same terms are one.
   // Also T's product counts per instance, the steps' and the folded
   // entries', and the tables' per proof.
-  void fold_steps(Template &t) const {
+  void fold_steps(Template &t, const LocalPatterns &pats) const {
     using FoldTerm = typename Template::FoldTerm;
     constexpr uint64_t kFull = W == 64 ? ~uint64_t(0) : (uint64_t(1) << W) - 1;
     const size_t nroot = K_ * t.lanes;
+    // X sorted, each value kept once if it appears an odd number of times.
     auto cancel = [](auto &x) {
       std::sort(x.begin(), x.end());
-      std::remove_reference_t<decltype(x)> odd;
+      size_t n = 0;
       for (size_t a = 0; a < x.size();) {
         size_t b = a;
         while (b < x.size() && x[b] == x[a]) ++b;
-        if ((b - a) % 2 == 1) odd.push_back(x[a]);
+        if ((b - a) % 2 == 1) x[n++] = x[a];
         a = b;
       }
-      x = std::move(odd);
+      x.resize(n);
     };
     // The root vars of each var.
     std::vector<std::vector<uint32_t>> roots(t.vars);
@@ -2230,8 +2779,14 @@ class BitViewMap {
       uint32_t r, p;
       uint8_t c;
     };
-    std::vector<std::vector<Prod>> slot(t.slots * kChunks),
-        blk(t.blocks.size() * kChunks);
+    // A product reaching chunk C_OUT of block BLOCK.
+    struct BlockProd {
+      uint32_t block;
+      uint8_t c_out;
+      Prod pr;
+    };
+    std::vector<std::vector<Prod>> slot(t.slots * kChunks);
+    std::vector<BlockProd> blk;
     t.step_products = nroot;
     for (const Step &s : t.steps) {
       switch (s.kind) {
@@ -2244,14 +2799,14 @@ class BitViewMap {
           break;
         }
         case Step::kContract: {
-          const uint64_t mask = patterns_[s.pattern].mask;
+          const uint64_t mask = pats.list[s.pattern].mask;
           for (size_t c = 0; c < kChunks; ++c) {
             if (((mask >> (W * c)) & kFull) == 0) continue;
             ++t.step_products;
             for (uint32_t r : roots[s.a]) {
               const Prod pr{r, s.pattern, uint8_t(c)};
               if (!s.to_leaf) slot[s.b * kChunks + c].push_back(pr);
-              for (uint32_t b : s.blocks) blk[b * kChunks + c].push_back(pr);
+              for (uint32_t b : s.blocks) blk.push_back({b, uint8_t(c), pr});
             }
           }
           break;
@@ -2261,35 +2816,86 @@ class BitViewMap {
           for (size_t c = 0; c < kChunks; ++c) {
             if (((s.chunk_mask >> c) & 1) == 0) continue;
             const size_t c2 = (c + kChunks - s.shift) % kChunks;
-            auto &dst = s.kind == Step::kChunk
-                            ? slot[s.b * kChunks + c2]
-                            : blk[s.blocks[0] * kChunks + c2];
-            // A copy: the target may be the source.
-            const std::vector<Prod> src = slot[s.a * kChunks + c];
-            dst.insert(dst.end(), src.begin(), src.end());
+            const std::vector<Prod> &src = slot[s.a * kChunks + c];
+            if (s.kind == Step::kOut) {
+              for (const Prod &pr : src)
+                blk.push_back({s.blocks[0], uint8_t(c2), pr});
+              continue;
+            }
+            std::vector<Prod> &dst = slot[s.b * kChunks + c2];
+            if (&dst == &src) {
+              // The target is the source: its products twice.
+              const size_t n = src.size();
+              dst.reserve(2 * n);
+              for (size_t i = 0; i < n; ++i) dst.push_back(dst[i]);
+            } else {
+              dst.insert(dst.end(), src.begin(), src.end());
+            }
           }
           break;
       }
     }
-    // Per (block, root lane): its terms, pairs cancelled.
-    std::map<std::pair<uint32_t, int64_t>, std::vector<FoldTerm>> by;
-    for (size_t b = 0; b < t.blocks.size(); ++b)
-      for (size_t c = 0; c < kChunks; ++c)
-        for (const Prod &pr : blk[b * kChunks + c])
-          by[{uint32_t(b), int64_t(pr.r % t.lanes)}].push_back(
-              {uint32_t(pr.r / t.lanes), pr.p, pr.c, uint8_t(c)});
-    std::map<std::vector<FoldTerm>, uint32_t> table_of;
+    // Per (block, root lane), in that order: its terms, sorted, pairs
+    // cancelled. The products go to their blocks in order (a counting
+    // sort), then each block's sort by (lane, term).
+    struct Keyed {
+      int64_t lane;
+      FoldTerm x;
+    };
+    std::vector<size_t> at(t.blocks.size() + 1, 0);
+    for (const BlockProd &b : blk) ++at[b.block + 1];
+    for (size_t b = 0; b < t.blocks.size(); ++b) at[b + 1] += at[b];
+    std::vector<Keyed> keyed(blk.size());
+    {
+      std::vector<size_t> next(at.begin(), at.end() - 1);
+      for (const BlockProd &b : blk)
+        keyed[next[b.block]++] = {int64_t(b.pr.r % t.lanes),
+                                  {uint32_t(b.pr.r / t.lanes), b.pr.p, b.pr.c,
+                                   b.c_out}};
+    }
+    std::vector<BlockProd>().swap(blk);
+    // The tables, each found by its terms' hash.
+    std::unordered_multimap<uint64_t, uint32_t> table_of;
+    auto table_id = [&](std::vector<FoldTerm> &terms) {
+      uint64_t h = terms.size();
+      for (const FoldTerm &x : terms) {
+        const uint64_t w = (uint64_t(x.j) << 40) ^ (uint64_t(x.pattern) << 16) ^
+                           (uint64_t(x.c_src) << 8) ^ x.c_out;
+        h = (h ^ w) * 0x100000001b3ULL;
+        h ^= h >> 29;
+      }
+      const auto range = table_of.equal_range(h);
+      for (auto it = range.first; it != range.second; ++it)
+        if (t.fold_tables[it->second] == terms) return it->second;
+      const uint32_t id = uint32_t(t.fold_tables.size());
+      table_of.emplace(h, id);
+      t.fold_tables.push_back(terms);
+      return id;
+    };
     t.fold.clear();
     t.fold_tables.clear();
-    for (auto &[key, terms] : by) {
-      cancel(terms);
-      if (terms.empty()) continue;
-      uint8_t chunks = 0;
-      for (const FoldTerm &x : terms) chunks |= uint8_t(1) << x.c_out;
-      auto [it, fresh] =
-          table_of.emplace(terms, uint32_t(t.fold_tables.size()));
-      if (fresh) t.fold_tables.push_back(terms);
-      t.fold.push_back({key.first, it->second, key.second, chunks});
+    std::vector<FoldTerm> terms;
+    for (size_t b = 0; b < t.blocks.size(); ++b) {
+      Keyed *k0 = keyed.data() + at[b], *k1 = keyed.data() + at[b + 1];
+      std::sort(k0, k1, [](const Keyed &x, const Keyed &y) {
+        return x.lane != y.lane ? x.lane < y.lane : x.x < y.x;
+      });
+      for (Keyed *a = k0; a < k1;) {
+        Keyed *e = a;
+        terms.clear();
+        while (e < k1 && e->lane == a->lane) {
+          Keyed *f = e;
+          while (f < k1 && f->lane == a->lane && f->x == e->x) ++f;
+          if ((f - e) % 2 == 1) terms.push_back(e->x);
+          e = f;
+        }
+        if (!terms.empty()) {
+          uint8_t chunks = 0;
+          for (const FoldTerm &x : terms) chunks |= uint8_t(1) << x.c_out;
+          t.fold.push_back({uint32_t(b), table_id(terms), a->lane, chunks});
+        }
+        a = e;
+      }
     }
     std::stable_sort(
         t.fold.begin(), t.fold.end(),
@@ -2796,6 +3402,92 @@ class FieldViewMap {
         put_elt(out, coeffs_[t.coeff]);
       }
     return out;
+  }
+
+  // The map in a runtime file (runtime_file.h): its spaces, coefficients,
+  // predicates' names and per operand its instances' term counts,
+  // constants and terms as columns, each position a delta from the
+  // previous term's (form 2). load(f, R) reads it back into the map that
+  // add() builds from the same predicates; null when R is malformed.
+  void save(std::vector<uint8_t> &out) const {
+    using compiler::put_svar;
+    using compiler::put_var;
+    put_str(out, name_);
+    put_var(out, K_);
+    put_var(out, spaces_.size());
+    for (const auto &sp : spaces_) {
+      put_var(out, sp.kind);
+      put_var(out, sp.node);
+      put_var(out, sp.size);
+    }
+    put_var(out, instances_);
+    put_var(out, reads_public_ ? 1 : 0);
+    put_var(out, coeffs_.size());
+    for (const Elt &x : coeffs_) view_map_internal::put_elt(f_, out, x);
+    put_var(out, names_.size());
+    for (const auto &x : names_) put_str(out, x);
+    for (unsigned j = 0; j < K_; ++j) {
+      for (size_t t = 0; t < instances_; ++t)
+        put_var(out, start_[j][t + 1] - start_[j][t]);
+      for (const Elt &c : konst_[j]) view_map_internal::put_small_elt(f_, out, c);
+      for (const Term &x : terms_[j]) put_var(out, x.space);
+      for (const Term &x : terms_[j]) put_var(out, x.coeff);
+      int64_t pos = 0;
+      for (const Term &x : terms_[j]) {
+        put_svar(out, int64_t(x.pos) - pos);
+        pos = int64_t(x.pos);
+      }
+    }
+  }
+  static std::shared_ptr<FieldViewMap> load(const F &f,
+                                            compiler::ByteReader &r) {
+    GH_COMPILE_REGION("field map");
+    const std::string name = r.str();
+    const uint64_t K = r.var();
+    // K is the batch's operand count (the caller checks it against the
+    // group's); every operand takes at least a byte below.
+    if (!r.ok() || K > r.left()) return nullptr;
+    std::vector<BatchSpace> spaces(r.var_count());
+    for (auto &sp : spaces) {
+      sp.kind = BatchSpace::Kind(r.var());
+      sp.node = size_t(r.var());
+      sp.size = size_t(r.var());
+    }
+    if (!r.ok()) return nullptr;
+    auto m = std::make_shared<FieldViewMap>(f, name, unsigned(K),
+                                            std::move(spaces));
+    m->instances_ = r.var_count();
+    m->reads_public_ = r.var() != 0;
+    m->coeffs_.resize(r.var_count());
+    for (Elt &x : m->coeffs_)
+      if (!view_map_internal::get_elt(f, r, x)) return nullptr;
+    m->names_.resize(r.var_count());
+    for (auto &x : m->names_) x = r.str();
+    for (unsigned j = 0; j < K && r.ok(); ++j) {
+      auto &st = m->start_[j];
+      st.reserve(m->instances_ + 1);
+      for (size_t t = 0; t < m->instances_ && r.ok(); ++t)
+        st.push_back(st.back() + size_t(r.var()));
+      auto &kj = m->konst_[j];
+      kj.resize(m->instances_);
+      for (Elt &c : kj)
+        if (!view_map_internal::get_small_elt(f, r, c)) return nullptr;
+      if (!r.ok() || st.back() > r.left()) return nullptr;
+      auto &tj = m->terms_[j];
+      tj.resize(st.back());
+      for (Term &x : tj) x.space = uint32_t(r.var());
+      for (Term &x : tj) x.coeff = uint32_t(r.var());
+      int64_t pos = 0;
+      for (Term &x : tj) {
+        pos += r.svar();
+        if (pos < 0 || x.space >= m->spaces_.size() ||
+            x.coeff >= m->coeffs_.size() ||
+            size_t(pos) >= m->spaces_[x.space].size)
+          return nullptr;
+        x.pos = size_t(pos);
+      }
+    }
+    return r.ok() ? m : nullptr;
   }
 
   // The operands of every instance, [t][j], from the tables' words (in

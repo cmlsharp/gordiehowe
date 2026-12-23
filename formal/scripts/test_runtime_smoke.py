@@ -4,9 +4,10 @@
 
 """Compile actual generated programs and their algorithms; never builds dependencies.
 
-Run on a built certificate tree with explicit PQ_MEM_MAX and PQ_LAKE_JOBS. Every
-case closes over generated computational constants, emits C, and requires compiler
-IR for its ordinary definitions. Each invocation is bounded to 120 seconds.
+Run on a built certificate tree. Every case closes over generated computational
+constants, emits C, and requires compiler IR for its ordinary definitions. Cases run
+one at a time, each bounded by CPU time, resident memory and a wall-time backstop
+(run_case). PQ_MEM_MAX, when set below CASE_MEMORY, lowers the memory bound.
 Use --list or --emit-only to inspect coverage without invoking Lean. A selected
 subset is reported as partial coverage; unavailable or noncomputable cases fail.
 """
@@ -17,8 +18,11 @@ import hashlib
 import json
 import os
 import re
+import resource
 from pathlib import Path, PurePosixPath
 import subprocess
+import sys
+import threading
 import time
 
 
@@ -45,6 +49,80 @@ FAMILIES = (
     Family("sha256", "SHA256.Batched64B.ROMParams"),
 )
 ROLES = ("proof_system", "prover", "verifier", "simulator", "extractor", "source_width")
+
+# Per-case bounds. Measured over all 82 cases on a 256-core build host (2026-12-23), a case takes
+# 5 to 16 s of wall time, at most 10.5 s of CPU time and at most 5.5 GiB of peak RSS. On a loaded
+# host a case's wall time grew past 120 s; its CPU time does not grow that way, so the hang bound
+# is CPU time. The wall bound only catches a case that waits without using the CPU. The memory
+# bound is scripts/limit_memory.py's sampled RSS limit on the case's process group, in the
+# caller's own cgroup. scripts/lake.sh would start a systemd-run --user scope under the user
+# manager, whose memory pressure systemd-oomd watches: there a case can be killed (SIGKILL) for
+# pressure other jobs of the same user cause, and PQ_MEM_MAX can exceed the host's memory.
+CASE_CPU_SECONDS = 120
+CASE_WALL_SECONDS = 1200
+CASE_MEMORY = "16G"
+
+
+def memory_bytes(value: str) -> int:
+    match = re.fullmatch(r"(\d+)([KMG]?)", value.upper())
+    if not match or int(match[1]) == 0:
+        raise ValueError(f"not a positive byte count, optionally suffixed K, M, or G: {value}")
+    return int(match[1]) * 1024 ** ("KMG".find(match[2]) + 1 if match[2] else 0)
+
+
+def case_memory() -> str:
+    """CASE_MEMORY, or PQ_MEM_MAX when that is set and smaller."""
+    cap = os.environ.get("PQ_MEM_MAX")
+    if cap and memory_bytes(cap) < memory_bytes(CASE_MEMORY):
+        return cap
+    return CASE_MEMORY
+
+
+def run_case(command: list[str], cwd: Path, log: Path, memory: str,
+             cpu_seconds: int = CASE_CPU_SECONDS, wall_seconds: float = CASE_WALL_SECONDS) -> dict:
+    """Run command under the case bounds, its output to log.
+
+    The result has exit_code (124 when the wall bound stopped it), limit (None, "cpu", "memory",
+    "wall", or "signal N" for a kill from outside this script), seconds, and the CPU seconds and
+    peak RSS (KiB) of the command and every descendant it waited for.
+    """
+    def limit_cpu():
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 5))
+
+    watchdog = [sys.executable, str(Path(__file__).resolve().parent / "limit_memory.py")]
+    stopped = threading.Event()
+    start = time.monotonic()
+    with log.open("w") as stream:
+        process = subprocess.Popen(watchdog + command, cwd=cwd, stdout=stream,
+                                   stderr=subprocess.STDOUT, preexec_fn=limit_cpu,
+                                   env=dict(os.environ, PQ_MEM_MAX=memory))
+
+        def stop():
+            stopped.set()
+            # limit_memory.py kills the command's process group on SIGTERM.
+            process.terminate()
+
+        timer = threading.Timer(wall_seconds, stop)
+        timer.start()
+        try:
+            _, status, usage = os.wait4(process.pid, 0)
+        finally:
+            timer.cancel()
+    process.returncode = code = os.waitstatus_to_exitcode(status)
+    cpu = usage.ru_utime + usage.ru_stime
+    row = {"exit_code": code, "limit": None, "seconds": round(time.monotonic() - start, 3),
+           "cpu_seconds": round(cpu, 3), "peak_rss_kib": usage.ru_maxrss}
+    if stopped.is_set():
+        row["exit_code"], row["limit"] = 124, "wall"
+    elif code == 0:
+        pass
+    elif "exceeds PQ_MEM_MAX" in log.read_text(errors="replace"):
+        row["limit"] = "memory"
+    elif cpu >= cpu_seconds:
+        row["limit"] = "cpu"
+    elif code < 0 or code > 128:
+        row["limit"] = f"signal {-code if code < 0 else code - 128}"
+    return row
 
 
 @dataclass(frozen=True)
@@ -233,8 +311,14 @@ def main() -> int:
         return 0
     if args.output is None:
         parser.error("--output is required to retain sources, C output, logs and results")
-    if not args.emit_only and any(not os.environ.get(v) for v in ("PQ_MEM_MAX", "PQ_LAKE_JOBS")):
-        parser.error("set PQ_MEM_MAX and PQ_LAKE_JOBS explicitly")
+    memory = None
+    if not args.emit_only:
+        try:
+            memory = case_memory()
+        except ValueError as error:
+            parser.error(f"PQ_MEM_MAX: {error}")
+        print(f"cases one at a time, each bounded by {CASE_CPU_SECONDS} CPU seconds, {memory} of "
+              f"resident memory and {CASE_WALL_SECONDS} s of wall time", flush=True)
     formal, output = args.formal.resolve(), args.output.resolve()
     manifest_hash, manifest_count = None, None
     if args.source_manifest:
@@ -260,17 +344,8 @@ def main() -> int:
                }, "status": "emitted"}
         if not args.emit_only:
             c_output.unlink(missing_ok=True)
-            command = ["timeout", "120", str(formal / "scripts/lake.sh"), "env", "lean",
-                       "-R", str(output), "-c", str(c_output), str(source)]
-            start = time.monotonic()
-            with log.open("w") as stream:
-                try:
-                    result = subprocess.run(command, cwd=formal, stdout=stream,
-                                            stderr=subprocess.STDOUT, timeout=130, check=False)
-                    row["exit_code"] = result.returncode
-                except subprocess.TimeoutExpired:
-                    row["exit_code"] = 124
-            row["seconds"] = round(time.monotonic() - start, 3)
+            command = ["lake", "env", "lean", "-R", str(output), "-c", str(c_output), str(source)]
+            row.update(run_case(command, formal, log, memory))
             text = log.read_text()
             has_c = c_output.exists() and all(
                 f"l_GordieHowe_RuntimeSmoke_{name}" in c_output.read_text()
@@ -282,7 +357,9 @@ def main() -> int:
             row["log_sha256"] = digest(log)
             if c_output.exists():
                 row["c_sha256"] = digest(c_output)
-            print(f"{case.key}: {row['status']} ({row['seconds']}s)", flush=True)
+            limit = f", stopped: {row['limit']}" if row["limit"] else ""
+            print(f"{case.key}: {row['status']} ({row['seconds']}s, {row['cpu_seconds']} CPU s, "
+                  f"{row['peak_rss_kib'] // 1024} MiB{limit})", flush=True)
         results.append(row)
         (output / "results.json").write_text(json.dumps({
             "coverage": "all" if len(selected) == len(available) else "partial",

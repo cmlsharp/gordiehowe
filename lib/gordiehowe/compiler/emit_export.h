@@ -3746,12 +3746,17 @@ struct EmitOptions {
 
 // The GKR export of every circuit of CS emitted here (a domain's own
 // circuit and its link circuit), each table checked against the program
-// and the DAG first.
+// and the DAG first. CS is a compiled system: a system loaded from a
+// runtime file holds no emission walk, and is refused.
 template <class S>
 std::vector<EmitExport> emit_tables(const BasicCompiledSystem<S> &cs,
                                     const ExportMeta &meta,
                                     const EmitOptions &opt = {}) {
   using namespace emit_export_internal;
+  if (cs.loaded())
+    throw std::runtime_error(
+        "GKR export: the system was loaded from a runtime file; an export "
+        "needs the system compiled");
   program_builder_internal::ProgramBuilder<S> pb(cs);
   pb.report_mod0();
   const ir::Program p = pb.run();

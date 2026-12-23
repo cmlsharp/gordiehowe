@@ -56,8 +56,6 @@ struct PqMdocConfig {
   // a measurement control: Longfellow's per-chunk MAC, not zero-knowledge),
   // the system named <name>-perchunk.
   bool unsound_per_chunk_mac = false;
-  // The compile cache (CompileOptions::cache); off by default.
-  CompileCache cache;
 };
 
 // Each arm's fields and profiles in profile P: the proof of possession's
@@ -161,7 +159,6 @@ struct PqMdocSystem
       const E &env, size_t n_attr, size_t device_tbs_bytes,
       const PqMdocConfig &cfg) {
     CompileOptions options;
-    options.cache = cfg.cache;
     options.placement_force = bit_checks_force(cfg.bit_checks);
     return pq_mdoc<Arm, Sys>(
         compile_profile(cfg), name(cfg), h_profile(env, cfg),

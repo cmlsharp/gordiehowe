@@ -11,6 +11,7 @@ unlike the Linux cgroup wrapper, it cannot prohibit swap or transient overshoot.
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -40,7 +41,7 @@ def main():
     try:
         while child.poll() is None:
             snapshot = subprocess.check_output(
-                ["/bin/ps", "-axo", "pgid=,rss="], text=True
+                [shutil.which("ps") or "/bin/ps", "-axo", "pgid=,rss="], text=True
             )
             rss = sum(
                 int(fields[1]) * 1024

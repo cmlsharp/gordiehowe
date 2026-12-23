@@ -6,7 +6,7 @@
 gordiehowe_add_test(gordiehowe_test gordiehowe_structure_test.cc
                     gordiehowe_packing_test.cc gordiehowe_expr_test.cc
                     gordiehowe_expr_ops_test.cc gordiehowe_relation_test.cc
-                    gordiehowe_compile_cache_test.cc
+                    gordiehowe_runtime_file_test.cc
                     gordiehowe_batch_form_test.cc
                     gordiehowe_coord_sumcheck_test.cc
                     SETS gold4_gf128_sha256 gold4_gf128 gf128 gf256)
@@ -213,7 +213,7 @@ target_link_libraries(membership_test ml_dsa sha3)
 # and assert_int_equal's no-wrap check over them.
 gordiehowe_add_test(wide_prime_interval_test SETS rom_fp128 p256)
 target_link_libraries(wide_prime_interval_test flatsha util OpenSSL::Crypto)
-# The compile time of four relations, fresh and from the compile cache,
+# The compile time of four relations,
 # the provisional pass's tableau against the scheduled circuit's, and the
 # lazy provisional tableau against the one computed up front.
 gordiehowe_add_test(compile_time_test

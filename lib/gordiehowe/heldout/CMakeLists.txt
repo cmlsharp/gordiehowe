@@ -18,7 +18,7 @@ target_link_libraries(heldout_test flatsha sha3 util)
 
 gordiehowe_add_bench(heldout_export SETS ${GH_HELDOUT_SETS})
 target_link_libraries(heldout_export flatsha sha3 util gtest)
-# The setup measurement of every program (compile, and with
-# GH_COMPILE_CACHE the cache-hit setup).
+# The setup measurement of every program (compile, and with --runtime the
+# load from a runtime file).
 gordiehowe_add_bench(heldout_measure SETS ${GH_HELDOUT_SETS})
 target_link_libraries(heldout_measure flatsha sha3 util gtest)

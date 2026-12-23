@@ -99,7 +99,7 @@ def main():
             raise ValueError(f"Missing built targets: {sorted(missing)}")
     if not targets:
         raise ValueError("No built test targets found")
-    # Avoid inheriting parameter overrides, ablations, or a compile cache.
+    # Avoid inheriting parameter overrides or ablations.
     clean_env = {k: v for k, v in os.environ.items()
                  if not k.startswith(("GH_", "PQ_")) and k != "NOBE"}
     runs = []

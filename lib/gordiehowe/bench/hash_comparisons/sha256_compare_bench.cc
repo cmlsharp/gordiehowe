@@ -27,7 +27,7 @@
 //   bitpack    the bit-packing comparison
 //   compile, prove, verify
 //              one proof's stages of the gkr or batched column, each in
-//              its own process, through the compile cache (bench_hook.h's
+//              its own process, through a runtime file (bench_hook.h's
 //              split stages)
 
 #include <cstdio>

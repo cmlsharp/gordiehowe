@@ -5,11 +5,28 @@
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+
+
+# A fixture command takes well under a second of CPU time. Each gets FIXTURE_CPU_SECONDS of CPU
+# time, so one that spins fails fast; the wall bound only stops one that waits without using the
+# CPU. A loaded host stretches wall time many times over and leaves CPU time about as it was.
+FIXTURE_CPU_SECONDS = 30
+FIXTURE_WALL_SECONDS = 600
+
+
+def _limit_cpu():
+    resource.setrlimit(resource.RLIMIT_CPU, (FIXTURE_CPU_SECONDS, FIXTURE_CPU_SECONDS + 5))
+
+
+def run(command, **kwargs):
+    """subprocess.run under the fixture bounds."""
+    return subprocess.run(command, preexec_fn=_limit_cpu, timeout=FIXTURE_WALL_SECONDS, **kwargs)
 
 
 # The fixtures are scratch directories under the temporary directory, and none of them is meant to
@@ -58,9 +75,9 @@ class IsolatedLauncher(unittest.TestCase):
             (root / 'cert_boundary.py').write_text(poison, encoding='utf-8')
             (root / 'sitecustomize.py').write_text(poison, encoding='utf-8')
             env = dict(os.environ, PYTHONPATH=str(root))
-            result = subprocess.run(
+            result = run(
                 ['bash', str(scripts / 'perf_profile.sh'), '--list', 'GordieHowe'],
-                cwd=root, env=env, capture_output=True, text=True, timeout=30)
+                cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, 'GordieHowe\n')
             self.assertEqual(result.stderr, '')
@@ -70,8 +87,8 @@ class Selection(unittest.TestCase):
     """Which modules the gate profiles (cert_boundary.perf_exempt, perf_profile.select)."""
 
     def run_list(self, root, *args):
-        result = subprocess.run(['bash', str(root / 'scripts' / 'perf_profile.sh'), '--list'] +
-                                list(args), cwd=root, capture_output=True, text=True, timeout=30)
+        result = run(['bash', str(root / 'scripts' / 'perf_profile.sh'), '--list'] +
+                     list(args), cwd=root, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.split(), result.stderr
 
@@ -189,10 +206,10 @@ class Attribution(unittest.TestCase):
                 'cumulative profiling times:\n\timport 9s\n\tnorm_num 6s\n\tsimp 1s\n'
                 '\ttype checking 1.25s\n', encoding='utf-8')
             out = root / 'p.tsv'
-            result = subprocess.run(
+            result = run(
                 [sys.executable, '-I', str(root / 'scripts' / 'perf_profile.py'), '--parse',
                  str(root / 'raw.json'), '-o', str(out), 'GordieHowe'],
-                cwd=root, capture_output=True, text=True, timeout=30)
+                cwd=root, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             rows = {l.split('\t')[0]: [float(x) for x in l.split('\t')[2:5]]
                     for l in out.read_text(encoding='utf-8').split('\n')
@@ -207,9 +224,9 @@ class Attribution(unittest.TestCase):
                         ''.join('\t'.join(r) + '\n' for r in rows), encoding='utf-8')
         allow = root / 'allow.tsv'
         allow.write_text('', encoding='utf-8')
-        return subprocess.run(
+        return run(
             [sys.executable, '-I', str(root / 'scripts' / 'perf_gate.py'), str(prof),
-             '--allowlist', str(allow)], cwd=root, capture_output=True, text=True, timeout=30)
+             '--allowlist', str(allow)], cwd=root, capture_output=True, text=True)
 
     def test_residual_over_budget_fails(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -236,10 +253,9 @@ class Attribution(unittest.TestCase):
             args = root / 'args.txt'
             env = dict(os.environ, PATH='%s:%s' % (bindir, os.environ['PATH']),
                        LEAN_ARGS=str(args))
-            result = subprocess.run(
+            result = run(
                 ['bash', str(scripts / 'perf_profile.sh'), 'GordieHowe', '-o', str(root / 'p.tsv'),
-                 '--threshold-ms', '7'], cwd=root, env=env, capture_output=True, text=True,
-                timeout=30)
+                 '--threshold-ms', '7'], cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             got = args.read_text(encoding='utf-8').split('\n')
             self.assertIn('-Dprofiler.threshold=0', got)
@@ -293,8 +309,8 @@ class Dependents(unittest.TestCase):
         return root
 
     def run_profile(self, root, *args, env=None):
-        return subprocess.run(['bash', str(root / 'scripts' / 'perf_profile.sh')] + list(args),
-                              cwd=root, env=env, capture_output=True, text=True, timeout=30)
+        return run(['bash', str(root / 'scripts' / 'perf_profile.sh')] + list(args),
+                   cwd=root, env=env, capture_output=True, text=True)
 
     def estimate(self, root, *args):
         result = self.run_profile(root, '--changed-from', 'changed.txt', '--estimate', '-j', '4',
@@ -407,10 +423,10 @@ class Delta(unittest.TestCase):
             '%s\t%s\t%d\t%s\n' % ((m, 'dependent', 2, 'M.Via') if m in dependents else
                                   (m, role, 0, '')) for m in mods), encoding='utf-8')
         (root / 'allow.tsv').write_text('', encoding='utf-8')
-        result = subprocess.run(
+        result = run(
             [sys.executable, '-I', str(scripts / 'perf_gate.py'), 'p.tsv', '--base', 'b.tsv',
              '--roles', 'roles.tsv', '--allowlist', 'allow.tsv'] + list(args),
-            cwd=root, capture_output=True, text=True, timeout=30)
+            cwd=root, capture_output=True, text=True)
         return result.returncode, result.stdout
 
     def test_kernel_rise_under_a_longer_elaboration(self):
@@ -513,13 +529,13 @@ class ReadOnly(unittest.TestCase):
     def test_fixtures_are_in_no_checkout(self):
         # wherever the temporary directory lies
         with tempfile.TemporaryDirectory() as directory:
-            result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=directory,
-                                    capture_output=True, text=True)
+            result = run(['git', 'rev-parse', '--show-toplevel'], cwd=directory,
+                         capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0, result.stdout)
 
     def status(self, root):
-        return subprocess.run(['git', 'status', '--short'], cwd=root, capture_output=True,
-                              text=True, check=True).stdout
+        return run(['git', 'status', '--short'], cwd=root, capture_output=True,
+                   text=True, check=True).stdout
 
     def test_dry_runs_leave_the_tree_unchanged(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -531,15 +547,15 @@ class ReadOnly(unittest.TestCase):
             # as in the repository, Python's cache directories are ignored
             (root / '.gitignore').write_text('__pycache__/\n', encoding='utf-8')
             git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
-            subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
-            subprocess.run(['git', 'add', '-A'], cwd=root, check=True)
-            subprocess.run(git + ['commit', '-q', '-m', 'fixture'], cwd=root, check=True)
+            run(['git', 'init', '-q'], cwd=root, check=True)
+            run(['git', 'add', '-A'], cwd=root, check=True)
+            run(git + ['commit', '-q', '-m', 'fixture'], cwd=root, check=True)
             self.assertEqual(self.status(root), '')
             before = (root / 'audit' / 'perf_baseline.tsv').read_bytes()
 
-            est = subprocess.run(['bash', 'scripts/perf_profile.sh', '--changed-from',
-                                  'changed.txt', '--dependents', '--no-certs', '--estimate',
-                                  '-j', '4'], cwd=root, capture_output=True, text=True, timeout=30)
+            est = run(['bash', 'scripts/perf_profile.sh', '--changed-from',
+                       'changed.txt', '--dependents', '--no-certs', '--estimate',
+                       '-j', '4'], cwd=root, capture_output=True, text=True)
             self.assertEqual(est.returncode, 0, est.stderr)
             self.assertEqual(self.status(root), '')
 
@@ -548,30 +564,30 @@ class ReadOnly(unittest.TestCase):
                             'c\tGordieHowe.C\t3.00\t1.00\t0.00\n', encoding='utf-8')
             gate = [sys.executable, '-I', 'scripts/perf_gate.py', str(prof), '--base',
                     'audit/perf_baseline.tsv']
-            cmp_ = subprocess.run(gate, cwd=root, capture_output=True, text=True, timeout=30)
+            cmp_ = run(gate, cwd=root, capture_output=True, text=True)
             self.assertEqual(cmp_.returncode, 0, cmp_.stdout + cmp_.stderr)
             self.assertIn('1 in changed modules', cmp_.stdout)
             self.assertEqual(self.status(root), '')
 
             # an update names its file: without one the gate refuses and writes nothing
-            bare = subprocess.run(gate + ['--update-baseline'], cwd=root, capture_output=True,
-                                  text=True, timeout=30)
+            bare = run(gate + ['--update-baseline'], cwd=root, capture_output=True,
+                       text=True)
             self.assertEqual(bare.returncode, 2, bare.stdout + bare.stderr)
             self.assertEqual(self.status(root), '')
 
             # with a file elsewhere, that file is written and the tree's base profile is not
             other = Path(outside) / 'base.tsv'
             shutil.copy2(root / 'audit' / 'perf_baseline.tsv', other)
-            upd = subprocess.run(gate + ['--update-baseline', str(other)], cwd=root,
-                                 capture_output=True, text=True, timeout=30)
+            upd = run(gate + ['--update-baseline', str(other)], cwd=root,
+                      capture_output=True, text=True)
             self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
             self.assertIn('c\tGordieHowe.C\t3.00\t1.00\t0.00\n', other.read_text(encoding='utf-8'))
             self.assertEqual((root / 'audit' / 'perf_baseline.tsv').read_bytes(), before)
             self.assertEqual(self.status(root), '')
 
             # told to update the tree's own file, it does
-            subprocess.run(gate + ['--update-baseline', 'audit/perf_baseline.tsv'], cwd=root,
-                           capture_output=True, text=True, timeout=30, check=True)
+            run(gate + ['--update-baseline', 'audit/perf_baseline.tsv'], cwd=root,
+                capture_output=True, text=True, check=True)
             self.assertEqual(self.status(root), ' M audit/perf_baseline.tsv\n')
 
 
@@ -608,10 +624,10 @@ class Regime(unittest.TestCase):
             lean.chmod(0o755)
             env = dict(os.environ, PATH='%s:%s' % (bindir, os.environ['PATH']), PQ_LAKE_JOBS='64')
             for extra, jobs in (([], 16), (['-j', '3'], 3)):
-                result = subprocess.run(
+                result = run(
                     ['bash', str(scripts / 'perf_profile.sh'), 'GordieHowe', '-o',
                      str(root / 'p.tsv')] + extra, cwd=root, env=env, capture_output=True,
-                    text=True, timeout=30)
+                    text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 lines = (root / 'p.tsv').read_text(encoding='utf-8').split('\n')
                 self.assertEqual(lines[0], '# perf_profile 1')
@@ -641,10 +657,10 @@ class Regime(unittest.TestCase):
             base = root / 'audit' / 'perf_baseline.tsv'
             base.write_text(regime_head(selection='all') + base.read_text(encoding='utf-8'),
                             encoding='utf-8')
-            result = subprocess.run(
+            result = run(
                 ['bash', str(root / 'scripts' / 'perf_profile.sh'), '--changed-from',
                  'changed.txt', '--dependents', '--no-certs', '--estimate'], cwd=root,
-                capture_output=True, text=True, timeout=30)
+                capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('dependent\tGordieHowe.C\t2\tGordieHowe.B\t1\t3.00', result.stdout)
 

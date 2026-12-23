@@ -258,33 +258,20 @@ class Lowering {
   // scope infers from R, NM in that scope. The compiler's own circuits
   // (the MAC, the range and assert_in lookups) are declared here;
   // applications and library functions state predicates pinned to the
-  // circuit instead. KEY describes what FN's circuit depends on beyond the
-  // compiler's code and R, for the compile cache's key; a circuit without
-  // one makes its system uncacheable.
+  // circuit instead.
   template <class F, class... R, class Fn>
-  static void gkr(Domain<F> &d, std::string nm, Deps<R...> r, Fn fn,
-                  std::optional<std::vector<uint8_t>> key = std::nullopt) {
-    d.gkr(std::move(nm), r, std::move(fn), std::move(key));
+  static void gkr(Domain<F> &d, std::string nm, Deps<R...> r, Fn fn) {
+    d.gkr(std::move(nm), r, std::move(fn));
   }
   template <class F, class Fn>
   static void gkr(Domain<F> &d, std::string nm, const std::vector<Ref<F>> &r,
-                  Fn fn,
-                  std::optional<std::vector<uint8_t>> key = std::nullopt) {
-    d.gkr(std::move(nm), r, std::move(fn), std::move(key));
-  }
-  // The description bytes of expression E of D (the system digest's form),
-  // for a closure's key (Domain::gkr).
-  template <class F>
-  static void describe(const Domain<F> &d, const ExprPtr<F> &e,
-                       std::vector<uint8_t> &out) {
-    describe_expr<F>(
-        e, [&d](const Lin<F> &l) { return d.describe_lin(l); }, out);
+                  Fn fn) {
+    d.gkr(std::move(nm), r, std::move(fn));
   }
   template <class... R, class Fn>
   static void gkr(const Scope &s, const std::string &nm, Deps<R...> r,
-                  Fn fn,
-                  std::optional<std::vector<uint8_t>> key = std::nullopt) {
-    s.gkr(nm, r, std::move(fn), std::move(key));
+                  Fn fn) {
+    s.gkr(nm, r, std::move(fn));
   }
   template <class F, class Fn>
   static void gkr(const Scope &s, const std::string &nm,

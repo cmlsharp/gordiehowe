@@ -18,12 +18,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "gordiehowe/compiler/batch_form.h"
 #include "gordiehowe/compiler/bit_skip.h"
+#include "gordiehowe/compiler/runtime_file.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/tests/gordiehowe_sha256_test.h"
 #include "params/param_sets_testing.h"
@@ -113,6 +115,13 @@ TYPED_TEST(GordieHoweBatchCuts, PlainTwoRoundsBatch) {
   };
   const auto y = H.priv("pair", two, step, Placement::kBatch);
   auto comp = compile(cs);
+  // Its operand map, of more than 64 operands, through a runtime file.
+  {
+    CompileOptions o;
+    o.runtime = std::make_shared<const compiler::RuntimeFile>(
+        compiler::RuntimeFile::parse(runtime_file(*comp).bytes()));
+    EXPECT_EQ(comp->digest(), compile(cs, CompileProfile{}, o)->digest());
+  }
   typename E::Sys::Assignment w;
   w.set(s, elts(env, random_bits(1600, 3)));
   using Sys = typename E::Sys;

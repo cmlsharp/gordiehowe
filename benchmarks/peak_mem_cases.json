@@ -3,14 +3,14 @@
   "systems": {
     "gordiehowe": {
       "compile": ["{build}/bench/{exe}", "compile", "--profile", "{profile}",
-                  "--cache", "{artifacts}/cache", "{args}"],
+                  "--runtime", "{artifacts}/runtime", "{args}"],
       "prove": ["{build}/bench/{exe}", "prove", "--profile", "{profile}",
-                "--cache", "{artifacts}/cache", "--proof", "{proof}", "{args}"],
+                "--runtime", "{artifacts}/runtime", "--proof", "{proof}", "{args}"],
       "verify": ["{build}/bench/{exe}", "verify", "--profile", "{profile}",
-                 "--cache", "{artifacts}/cache", "--proof", "{proof}",
+                 "--runtime", "{artifacts}/runtime", "--proof", "{proof}",
                  "{args}"],
       "inproc": ["{build}/bench/{exe}", "prove", "--profile", "{profile}",
-                 "--cache", "", "--proof", "{proof}", "{args}"],
+                 "--runtime", "", "--proof", "{proof}", "{args}"],
       "threads_env": {"single": {"GH_THREADS": "single"},
                       "multi": {"GH_THREADS": "multi"}},
       "phase_prefix": "GH_SPLIT"

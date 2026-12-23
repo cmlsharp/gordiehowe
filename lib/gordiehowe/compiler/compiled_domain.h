@@ -54,6 +54,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,7 +65,7 @@
 #include "circuits/logic/logic.h"
 #include "gordiehowe/compiler/batch.h"
 #include "gordiehowe/compiler/batch_form.h"
-#include "gordiehowe/compiler/compile_cache.h"
+#include "gordiehowe/compiler/runtime_file.h"
 #include "gordiehowe/compiler/compile_times.h"
 #include "gordiehowe/compiler/packing.h"
 #include "gordiehowe/compiler/placement.h"
@@ -172,7 +173,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   };
 
  public:
-  // With CACHED, a compile cache record of the domain (compile_cache.h):
+  // With CACHED, a realized program's record of the domain:
   // its decisions, read in place of the placement rule, the chain choice
   // and the tableau search, and its circuit, loaded in place of emitting
   // and scheduling it when its inputs are the ones the domain allocates.
@@ -307,6 +308,18 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   }
   bool loaded() const override { return loaded_; }
   std::string misfit() const override { return misfit_; }
+  // The domain's sections of a runtime file: "kernels", its batch
+  // groups' operand maps in group order (view_map.h's save), zstd-coded
+  // (empty without batches), which a load reads in place of building them
+  // from the predicates' views.
+  void runtime_sections(compiler::RuntimeFile &f,
+                        const std::string &prefix) const override {
+    std::vector<uint8_t> k;
+    for (const auto &save : group_savers_)
+      if (save) save(k);
+    f.add(prefix + "kernels", compiler::RuntimeRole::kBoth,
+          k.empty() ? std::move(k) : compiler::zstd_pack(k));
+  }
 
   const uint8_t *circuit_id() const override { return circ_->id; }
   std::string gkr_certificate() const override {
@@ -324,8 +337,15 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     return link_circuit_->cert->text(d_.field());
   }
 
-  // The domain's V2 proof format as data (compiler/v2_export.h).
+  // The domain's V2 proof format as data (compiler/v2_export.h). It reads
+  // the compile's GKR certificate, which a runtime file does not hold: a
+  // domain loaded from one refuses.
   V2DomainRecord v2_record() const override {
+    if (loaded_from_runtime_)
+      throw std::runtime_error(
+          "v2 record: domain " + d_.name +
+          " was loaded from a runtime file; the record needs the system "
+          "compiled");
     std::vector<const compiler::MaskedFieldSkip<F> *> skips;
     for (const auto &bp : bplan_) skips.push_back(&bp.kernel->skip());
     compiler::V2LinkCircuit<F, Hash> lc;
@@ -1476,7 +1496,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         // A claim on the table words' bits: the bit node's stage opens it.
         ex.nodes[brow[i] + r.form_row] |= uint64_t(1) << tree_.node_of(1);
         ex.claims.push_back(
-            {brow[i] + r.form_row, r.forms, bplan_[i].word_at, r.product});
+            {brow[i] + r.form_row, r.forms, &bplan_[i].word_at, r.product});
         continue;
       }
       const size_t nforms = r.forms->a.size() / r.forms->stride;
@@ -2164,7 +2184,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // The storage-binding checks B1-B5.
   void check_bindings() const;
   // Places each predicate (PredPlan).
-  // With DEC (a compile cache hit), the stored placements and groups, and
+  // With DEC (a realized program's), the stored placements and groups, and
   // only the forms they use: affine forms of the predicates placed in
   // affine rows, batched forms of those placed in a batch.
   struct Decisions;
@@ -4040,11 +4060,19 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // The kernel of batch group G: its operand map from the predicates'
   // views, after the cells are laid out (a Bit cell's source is its place
   // in the packed run).
-  std::shared_ptr<BatchKernel<F, Hash>> group_kernel(const Group &g) {
+  // A group's operand maps in a runtime file: SAVERS collects what writes
+  // each map built (in build order), and IN, when loading, holds the maps
+  // to read in place of building them.
+  struct MapIo {
+    std::vector<std::function<void(std::vector<uint8_t> &)>> savers;
+    compiler::ByteReader *in = nullptr;
+  };
+  std::shared_ptr<BatchKernel<F, Hash>> group_kernel(const Group &g,
+                                                     MapIo *io = nullptr) {
     std::vector<BatchSpace> spaces;
     std::optional<CompileRegion> r;
     r.emplace(compile_times_on() ? "operands" : "");
-    auto ops = group_operands(d_.field(), g, false, spaces);
+    auto ops = group_operands(d_.field(), g, false, spaces, io);
     r.reset();
     r.emplace(compile_times_on() ? "kernel" : "");
     group_spaces_.push_back(spaces);
@@ -4091,7 +4119,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   template <class G>
   std::shared_ptr<const BatchOperands<G>> group_operands(
       const G &fg, const Group &g, bool provisional,
-      std::vector<BatchSpace> &spaces) const {
+      std::vector<BatchSpace> &spaces, MapIo *io = nullptr) const {
     spaces.clear();
     if (g.merged) {
       // One part per predicate, each over its own spaces, the parts'
@@ -4105,7 +4133,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         part.name = d_.preds_[k].name;
         part.degree = pplan_[k].form->degree();
         std::vector<BatchSpace> sp;
-        parts.push_back(group_operands(fg, part, provisional, sp));
+        parts.push_back(group_operands(fg, part, provisional, sp, io));
         counts.push_back(sp.size());
         spaces.insert(spaces.end(), sp.begin(), sp.end());
       }
@@ -4305,9 +4333,24 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           } else {
             dual = PackingStage<F>(f, 1, W).dual;
           }
-          auto map = std::make_shared<BitViewMap<F, W>>(
-              f, g.name, K, std::vector<BatchSpace>{}, std::move(dual));
-          add_all(*map);
+          std::shared_ptr<BitViewMap<F, W>> map;
+          if (io != nullptr && io->in != nullptr) {
+            map = BitViewMap<F, W>::load(f, *io->in);
+            if (!map || map->name() != g.name)
+              throw RuntimeFileError(
+                  "runtime file: domain " + d_.name + ": batch '" + g.name +
+                  "': its operand map does not read (" +
+                  (map ? "it is batch '" + map->name() + "''s" : "malformed") +
+                  " at byte " + std::to_string(io->in->pos()) + ")");
+            spaces = map->spaces();
+          } else {
+            map = std::make_shared<BitViewMap<F, W>>(
+                f, g.name, K, std::vector<BatchSpace>{}, std::move(dual));
+            add_all(*map);
+          }
+          if (io != nullptr)
+            io->savers.push_back(
+                [map](std::vector<uint8_t> &out) { map->save(out); });
           std::shared_ptr<const BitViewMap<G, W>> mg;
           if constexpr (std::is_same_v<G, F>)
             mg = std::move(map);
@@ -4326,9 +4369,24 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           ops = make(std::integral_constant<size_t, 32>{});
       }
     } else {
-      auto map = std::make_shared<FieldViewMap<F>>(f, g.name, K,
-                                                   std::vector<BatchSpace>{});
-      add_all(*map);
+      std::shared_ptr<FieldViewMap<F>> map;
+      if (io != nullptr && io->in != nullptr) {
+        map = FieldViewMap<F>::load(f, *io->in);
+        if (!map || map->name() != g.name || map->operands() != K)
+          throw RuntimeFileError(
+              "runtime file: domain " + d_.name + ": batch '" + g.name +
+              "': its operand map does not read (" +
+              (map ? "it is batch '" + map->name() + "''s" : "malformed") +
+              " at byte " + std::to_string(io->in->pos()) + ")");
+        spaces = map->spaces();
+      } else {
+        map = std::make_shared<FieldViewMap<F>>(f, g.name, K,
+                                                std::vector<BatchSpace>{});
+        add_all(*map);
+      }
+      if (io != nullptr)
+        io->savers.push_back(
+            [map](std::vector<uint8_t> &out) { map->save(out); });
       std::shared_ptr<const FieldViewMap<G>> mg;
       if constexpr (std::is_same_v<G, F>)
         mg = std::move(map);
@@ -4369,7 +4427,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
                        c.map_mac, c.region})
       put_u64(out, x);
   }
-  static OpCounts get_counts(compiler::CacheReader &r) {
+  static OpCounts get_counts(compiler::ByteReader &r) {
     OpCounts c;
     for (uint64_t *x : {&c.mul, &c.add, &c.mac, &c.reduce, &c.inv,
                         &c.lane_lookup, &c.lane_mul, &c.lane_term, &c.lin,
@@ -4395,17 +4453,17 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     }
     compiler::put_f64(out, c.growth);
   }
-  static Placement get_placement(compiler::CacheReader &r) {
+  static Placement get_placement(compiler::ByteReader &r) {
     const uint64_t p = r.u64();
     if (p > uint64_t(Placement::kBatch)) r.fail();
     return Placement(uint8_t(p));
   }
-  static BatchEval get_eval(compiler::CacheReader &r) {
+  static BatchEval get_eval(compiler::ByteReader &r) {
     const uint64_t e = r.u64();
     if (e > uint64_t(BatchEval::kField)) r.fail();
     return BatchEval(uint8_t(e));
   }
-  static PlacementChoice get_choice(compiler::CacheReader &r,
+  static PlacementChoice get_choice(compiler::ByteReader &r,
                                     bool where = true) {
     PlacementChoice c;
     if (where) c.where = get_placement(r);
@@ -4564,7 +4622,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
                   "' is no predicate of the realized program";
         return std::nullopt;
       }
-    compiler::CacheReader r(b);
+    compiler::ByteReader r(b);
     const size_t np = r.count(48);
     if (np != d_.preds_.size()) {
       misfit_ = "its realization has another number of predicates";
@@ -4809,12 +4867,15 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // The translation-validation certificate of circ_, when compiled here or
   // by the donor of a fresh compile.
   std::shared_ptr<const GkrCertificate<F>> gkr_cert_;
-  // The compile cache: the record build() reads, whether the domain was
-  // restored from it, and what the circuit's record holds beyond its
-  // layers (the scheduler's packed bits).
+  // The realization record build() reads, whether the domain was built
+  // from it, and what the circuit's record holds beyond its layers (the
+  // scheduler's packed bits).
   // The realized program the domain is built from (build() only).
   const DomainSource *source_ = nullptr;
   bool loaded_ = false;
+  // Whether the domain was built from a runtime file (its kernels read
+  // from the file's section), which holds no GKR certificate.
+  bool loaded_from_runtime_ = false;
   // Why a record did not restore the domain ("" when it did, or none was
   // given).
   std::string misfit_;
@@ -4876,6 +4937,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   std::vector<std::shared_ptr<BatchKernel<F, Hash>>> group_kernels_;
   // Each batch group's spaces, in table order.
   std::vector<std::vector<BatchSpace>> group_spaces_;
+  // Per group, what writes its operand maps to a runtime file (none for a
+  // group outside the batches).
+  std::vector<std::function<void(std::vector<uint8_t> &)>> group_savers_;
   // The packed run of Bit cells and bit views: its first and last inputs.
   size_t run_begin_ = 0, run_end_ = 0;
   // The viewed words of the packed run (aliased and composed), in input
@@ -5014,9 +5078,28 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
   if (dec != nullptr) {
     pplan_ = dec->preds;
     groups_ = dec->groups;
+    // Loading from a runtime file, whose operand maps hold the batches'
+    // predicates: a batched form only where the kernels still read one,
+    // each batch group's first predicate (its relation) and every member
+    // of a merged group (each part's relation and degree).
+    std::vector<bool> form_read;
+    if (source_ != nullptr && source_->runtime != nullptr) {
+      form_read.assign(d_.preds_.size(), false);
+      for (const Group &g : groups_) {
+        if (g.choice.where != Placement::kBatch || g.preds.empty()) continue;
+        if (g.merged) {
+          for (size_t k : g.preds) form_read.at(k) = true;
+        } else {
+          form_read.at(g.preds[0]) = true;
+        }
+      }
+    }
     for (size_t k = 0; k < d_.preds_.size(); ++k) {
       const auto &p = d_.preds_[k];
       PredPlan &pp = pplan_[k];
+      if (pp.where == Placement::kBatch && !form_read.empty() &&
+          !form_read[k])
+        continue;
       ExprPtr<F> body = p.e;
       if (p.truth)
         body = expr_internal::binary(
@@ -5438,11 +5521,12 @@ void CompiledDomain<F, RSF, S>::build() {
     fail("domain " + d_.name + " places its prime field in its subfield "
          "(DomainProfile::prime = kSubfield) but declares no subfield");
 
-  // A compile cache record (compile_cache.h): its decisions replace the
-  // placement rule, the counting kernels, the chain choice and the tableau
-  // search below, and its circuit is loaded in place of emitting and
-  // scheduling one. A record whose decisions do not read back is not used
-  // (loaded() is false, and the system compiles afresh).
+  // A realization record (the realized program's, a runtime file's when
+  // loading): its decisions replace the placement rule, the counting
+  // kernels, the chain choice and the tableau search below, and its circuit
+  // is loaded in place of emitting and scheduling one. A record whose
+  // decisions do not read back is not used (loaded() is false; a load
+  // refuses the file).
   const ir::DomainRealization *rec = nullptr;
   std::optional<Decisions> dec;
   if (source_ != nullptr) {
@@ -5772,7 +5856,7 @@ void CompiledDomain<F, RSF, S>::build() {
   QuadCircuit<F> Q(d_.field());
   const typename D::Backend cbk(&Q);
   const CLogic lc(&cbk, d_.field());
-  // On a compile cache hit the circuit comes from the record, and the
+  // With a record the circuit comes from it, and the
   // inputs-only pass builds none: the inputs are counted (their positions,
   // the public and subfield boundaries), and the circuit builder creates
   // none.
@@ -5967,11 +6051,30 @@ void CompiledDomain<F, RSF, S>::build() {
       donor = nullptr;
   }
   size_t donor_space = 0;
+  // Loading: the operand maps from the runtime file's "kernels" section,
+  // read in group order.
+  std::vector<uint8_t> stored_bytes;
+  std::optional<compiler::ByteReader> stored_maps;
+  if (source_ != nullptr && source_->runtime != nullptr) {
+    loaded_from_runtime_ = true;
+    const auto &e = source_->runtime->at(source_->prefix + "kernels");
+    if (e.size != 0) {
+      GH_COMPILE_REGION("kernels section");
+      auto b = compiler::zstd_unpack(e.ptr(), e.size);
+      if (!b)
+        throw RuntimeFileError("runtime file: domain " + d_.name +
+                               ": its kernels section does not decompress");
+      stored_bytes = std::move(*b);
+    }
+    stored_maps.emplace(stored_bytes);
+  }
   for (Group &g : groups_) {
     if (g.choice.where != Placement::kBatch) {
       group_kernels_.push_back(nullptr);
+      group_savers_.emplace_back();
       continue;
     }
+    std::function<void(std::vector<uint8_t> &)> saver;
     std::shared_ptr<BatchKernel<F, Hash>> kernel;
     const size_t gi = size_t(&g - groups_.data());
     if (donor != nullptr) {
@@ -5982,12 +6085,22 @@ void CompiledDomain<F, RSF, S>::build() {
           h.width == g.width && h.n == g.n && h.degree == g.degree &&
           donor->group_kernels_.at(gi) && donor_space < donor->group_spaces_.size()) {
         kernel = donor->group_kernels_[gi];
+        saver = donor->group_savers_.at(gi);
         group_spaces_.push_back(donor->group_spaces_[donor_space]);
       }
     }
     if (donor != nullptr && donor->groups_[gi].choice.where == Placement::kBatch)
       ++donor_space;
-    if (!kernel) kernel = group_kernel(g);
+    if (!kernel) {
+      MapIo io;
+      if (stored_maps) io.in = &*stored_maps;
+      kernel = group_kernel(g, &io);
+      // The maps in build order: a merged group's parts one after another.
+      saver = [savers = std::move(io.savers)](std::vector<uint8_t> &out) {
+        for (const auto &f : savers) f(out);
+      };
+    }
+    group_savers_.push_back(std::move(saver));
     std::vector<size_t> tables;
     for (const auto &s : group_spaces_.back())
       if (s.kind == BatchSpace::kTable) tables.push_back(s.node);
@@ -5996,6 +6109,10 @@ void CompiledDomain<F, RSF, S>::build() {
     pad_inputs(kernel->pads());
     group_kernels_.push_back(std::move(kernel));
   }
+  if (stored_maps && !stored_maps->done())
+    throw RuntimeFileError("runtime file: domain " + d_.name +
+                           ": its kernels section has bytes after its "
+                           "operand maps");
   // The operand maps hold what the batches read; the batched forms (new
   // expression nodes per predicate, hundreds of MB in the post-quantum
   // mDL's hash domain) are not needed after them.
@@ -6297,7 +6414,7 @@ void CompiledDomain<F, RSF, S>::build() {
       circ_->input_products.push_back(
           {bp.pad_input + q.x, bp.pad_input + q.y, bp.pad_input + q.z});
   if (!shape_only) {
-    // A circuit from the compile cache's record carries its id.
+    // A circuit from a realization record carries its id.
     if (!(gkr_ && !emit))
       ::proofs::circuit_id<F, Hash>(circ_->id, *circ_, d_.field());
     circ_->set_optimizations(d_.p_.optimizations);
@@ -6367,9 +6484,9 @@ void CompiledDomain<F, RSF, S>::build() {
       if (!why.empty())
         fail("domain " + d_.name + ": the evaluation test's " + why);
       // The choice's own record of the rounds and of the first round's
-      // kind, which a decision read from the compile cache carries, is the
-      // layout's (a fresh choice and a cached one are held alike: LIG_ is
-      // either).
+      // kind, which a decision read from a realization record carries, is
+      // the layout's (a fresh choice and a stored one are held alike: LIG_
+      // is either).
       if (lig_->N != q.block_ext || lig_->k != q.block || lig_->s != q.mode.poly_s ||
           lig_->t != q.nreq || lig_->eval_rounds != q.nk ||
           lig_->eval_first_restricted != q.evaluation_first_restricted())

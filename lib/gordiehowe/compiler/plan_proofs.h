@@ -3263,6 +3263,12 @@ ProofModuleData proof_module_data(const BasicCompiledSystem<S> &cs,
                                   const ExportMeta &meta,
                                   const ProgramData &p,
                                   const EmbeddingSources &sources = {}) {
+  // The proof modules read the compile's certificates and V2 records,
+  // which a runtime file does not hold: a loaded system is refused.
+  if (cs.loaded())
+    throw std::runtime_error(
+        "proof modules export: the system was loaded from a runtime file; an "
+        "export needs the system compiled");
   ProofModuleData d;
   d.meta = meta;
   const ir::Certificates certs = export_certificates(cs);

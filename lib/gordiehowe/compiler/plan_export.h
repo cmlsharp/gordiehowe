@@ -1694,10 +1694,16 @@ class Exporter : Lowering {
 
 }  // namespace plan_export_internal
 
-// The Lean module of CS's plan (the file's contents).
+// The Lean module of CS's plan (the file's contents). CS is a compiled
+// system: the export reads the compile's GKR certificates and emission,
+// which a runtime file does not hold (a loaded system is refused).
 template <class S>
 std::string export_lean_plan(const BasicCompiledSystem<S> &cs,
                              const ExportMeta &meta) {
+  if (cs.loaded())
+    throw std::runtime_error(
+        "plan export: the system was loaded from a runtime file; an export "
+        "needs the system compiled");
   return plan_export_internal::Exporter<S>(cs, meta).run();
 }
 // Its module's path relative to formal/, without `.lean`:

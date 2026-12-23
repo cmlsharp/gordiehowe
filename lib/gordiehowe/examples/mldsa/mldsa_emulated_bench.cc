@@ -9,8 +9,7 @@
 //   report   the compile report, with each domain's sizes on one line
 //   parallel single- against multi-threaded proofs, interleaved
 //   compile, prove, verify
-//            one proof's stages, each in its own process, through the
-//            compile cache (bench_hook.h's split stages)
+//            one proof's stages, each in its own process, through a runtime file (bench_hook.h's split stages)
 // serve, bench and report take --packing, a packing ablation (setup.h's
 // PackingAblation: config mldsa-emulated-nobitpack or -subfieldrows), and
 // --param-set, the parameter set (mldsa_bench_flags.h: config

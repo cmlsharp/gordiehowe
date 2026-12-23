@@ -295,7 +295,7 @@ inline ProgramData data_of(const ir::Program &p, std::string text) {
 
 // The export's certificates of CS (ir::Certificates), from a fresh build
 // of its realized program, which must be byte for byte the program its
-// domains were built from (a compile cache hit's among them).
+// domains were built from (a loaded system's among them).
 template <class S>
 ir::Certificates export_certificates(const BasicCompiledSystem<S> &cs,
                                       ResolvedSourceMetadata *metadata = nullptr) {

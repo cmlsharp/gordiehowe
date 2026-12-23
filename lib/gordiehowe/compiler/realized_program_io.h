@@ -1,8 +1,7 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
 
-// GordieHowe: the realized program (realized_program.h) as bytes, the
-// compile cache's entry. write_program and read_program are inverse:
+// GordieHowe: the realized program (realized_program.h) as bytes, a runtime file's "program" section. write_program and read_program are inverse:
 // read_program(write_program(p)) is p, field for field, and a malformed
 // input reads as none (no partial program).
 

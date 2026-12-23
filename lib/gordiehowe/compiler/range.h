@@ -3426,7 +3426,6 @@ class RangeLoweringImpl : Lowering {
       size_t nn = 0;
       bool has0 = false, has1 = false;
       std::vector<std::pair<size_t, size_t>> rg;
-      std::vector<uint8_t> key;
     };
     struct TableCopy {
       Bound T = 0;
@@ -3468,23 +3467,12 @@ class RangeLoweringImpl : Lowering {
         const std::vector<Ref<F>> before_weights = rd;
         rd.push_back(t.w);
         rd.push_back(alpha);
-        // The closure's key (the compile cache): its needle slices and
-        // multiplicities.
-        std::vector<uint8_t> key;
-        put_str(key, "range.lookup");
-        put_u64(key, nn);
-        put_u64(key, (has0 ? 1 : 0) | (has1 ? 2 : 0));
-        for (const auto &[b, e] : rg) {
-          put_u64(key, b);
-          put_u64(key, e);
-        }
         gkr(d_, "range.lookup:" + gt, rd,
                [nn, has0, has1, rg](const auto &lc, const auto &w, FamilyLog *log) {
                  fraction_tree(lc, w, nn, rg, has0, has1, log);
-               },
-               key);
+               });
         copies.back().groups.push_back(
-            GroupCopy{gt, before_weights, nn, has0, has1, rg, key});
+            GroupCopy{gt, before_weights, nn, has0, has1, rg});
         const Bound sd = g.merged ? T : g.s_dyn;
         stats.push_back(RangeTableStats{T, g.nst, g.ndy, sd, alpha.id,
                                         has0 ? g.m0.id : SIZE_MAX,
@@ -3637,8 +3625,7 @@ class RangeLoweringImpl : Lowering {
                     [nn, has0, has1, rg](const auto &lc, const auto &w,
                                          FamilyLog *log) {
                       fraction_tree(lc, w, nn, rg, has0, has1, log);
-                    },
-                    g.key);
+                    });
               }
             }
             return std::vector<size_t>{a2.id};

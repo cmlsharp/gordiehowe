@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: compile-time beta = 7, kDegree, protocol field id, max_rs_domain, and an AVX-512 lane multiplication
+// Modified 2026 by Chad Sharp and Paul Grubbs: compile-time beta = 7, kDegree, protocol field id, max_rs_domain, and an AVX-512 lane multiplication with a Barrett reduction in lanes
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_ALGEBRA_FP24_6_H_
 #define PRIVACY_PROOFS_ZK_LIB_ALGEBRA_FP24_6_H_
@@ -28,7 +28,7 @@
 #include "algebra/fp24.h"
 #include "util/panic.h"
 
-#if defined(__AVX512F__)
+#if defined(__AVX512F__) && defined(__AVX512IFMA__)
 #include <immintrin.h>
 #endif
 
@@ -110,7 +110,7 @@ class Fp24_6 {
     }
   }
   void mul(Elt& a, const Elt& y) const {
-#if defined(__AVX512F__)
+#if defined(__AVX512F__) && defined(__AVX512IFMA__)
     mul_lanes(a, y);
 #else
     std::array<uint64_t, 11> m{};
@@ -289,47 +289,75 @@ class Fp24_6 {
   }
 
  private:
-#if defined(__AVX512F__)
+#if defined(__AVX512F__) && defined(__AVX512IFMA__)
   // The product in 64-bit lanes, one lane per coefficient: lane k of the
   // sum over i of x_i times y rotated up by i lanes, the lanes that wrap
-  // past x^6 scaled by beta (y_j beta < 2^26 stays a 32-bit multiplicand),
-  // is the folded coefficient k, at most 6 beta (m - 1)^2 < 2^52; each lane
-  // then reduces mod m. The same products and fold as convolve and fold,
-  // so the same result; the trip counts and lane masks are fixed.
-  struct LaneRotations {
-    std::array<std::array<uint64_t, 8>, 6> index{};
-    std::array<uint8_t, 6> wrap{};
-  };
-  static constexpr LaneRotations lane_rotations() {
-    LaneRotations r;
+  // past x^6 taken from beta y (y_j beta < 2^26 stays a 32-bit
+  // multiplicand), is the folded coefficient k, at most 6 beta (m - 1)^2 <
+  // 2^52; reduce_lanes then reduces every lane mod m. The same products and
+  // fold as convolve and fold, so the same result; the trip counts and
+  // permutations are fixed.
+  //
+  // The loads and stores keep store-to-load forwarding: Y is read as a
+  // 16-byte and an 8-byte load (the halves a copy of an Elt is stored as),
+  // each x_i as a 4-byte broadcast, and the result is written as a 16-byte
+  // and an 8-byte store. A 24-byte masked load of a fresh copy of an Elt
+  // spans two stores, cannot forward, and stalls.
+  //
+  // Rotation i takes lane k from lane k - i mod 6 of Y (index below 8) or,
+  // for k < i, of beta Y (index 8 and up).
+  static constexpr std::array<std::array<uint64_t, 8>, 6> lane_rotations() {
+    std::array<std::array<uint64_t, 8>, 6> r{};
     for (size_t i = 0; i < 6; ++i) {
       for (size_t k = 0; k < 6; ++k) {
-        r.index[i][k] = (k + 6 - i) % 6;
-        if (k < i) r.wrap[i] |= static_cast<uint8_t>(1u << k);
+        r[i][k] = (k + 6 - i) % 6 + (k < i ? 8 : 0);
       }
     }
     return r;
   }
   static_assert(uint64_t{6} * beta_ * (uint64_t{BaseField::m_} - 1) *
                         (uint64_t{BaseField::m_} - 1) <
-                    (uint64_t{1} << 63),
-                "a folded lane fits 64 bits");
+                    (uint64_t{1} << 52),
+                "a folded lane fits the 52-bit multiplier of reduce_lanes");
   void mul_lanes(Elt& a, const Elt& y) const {
-    static constexpr LaneRotations kRot = lane_rotations();
+    static constexpr std::array<std::array<uint64_t, 8>, 6> kRot =
+        lane_rotations();
+    const __m128i lo = _mm_loadu_si128(
+        reinterpret_cast<const __m128i*>(y.e.data()));
+    const __m128i hi = _mm_loadl_epi64(
+        reinterpret_cast<const __m128i*>(y.e.data() + 4));
     const __m512i yv = _mm512_cvtepu32_epi64(
-        _mm256_maskz_loadu_epi32(__mmask8(0x3F), y.e.data()));
-    const __m512i beta = _mm512_set1_epi64(beta_);
+        _mm256_inserti128_si256(_mm256_castsi128_si256(lo), hi, 1));
+    const __m512i yb = _mm512_mul_epu32(yv, _mm512_set1_epi64(beta_));
     __m512i acc = _mm512_setzero_si512();
     for (size_t i = 0; i < 6; ++i) {
-      __m512i yr = _mm512_permutexvar_epi64(
-          _mm512_loadu_si512(kRot.index[i].data()), yv);
-      yr = _mm512_mask_mul_epu32(yr, kRot.wrap[i], yr, beta);
-      const __m512i ai = _mm512_set1_epi64(static_cast<int64_t>(a.e[i].n));
+      const __m512i yr = _mm512_permutex2var_epi64(
+          yv, _mm512_loadu_si512(kRot[i].data()), yb);
+      const __m512i ai = _mm512_set1_epi32(static_cast<int32_t>(a.e[i].n));
       acc = _mm512_add_epi64(acc, _mm512_mul_epu32(ai, yr));
     }
-    alignas(64) uint64_t m[8];
-    _mm512_store_si512(m, acc);
-    for (size_t i = 0; i < 6; ++i) a.e[i] = f_.reduce(m[i]);
+    const __m256i r = _mm512_cvtepi64_epi32(reduce_lanes(acc));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(a.e.data()),
+                     _mm256_castsi256_si128(r));
+    _mm_storel_epi64(reinterpret_cast<__m128i*>(a.e.data() + 4),
+                     _mm256_extracti128_si256(r, 1));
+  }
+
+  // Every 64-bit lane x < 2^52 mod m, by Barrett reduction on the 52-bit
+  // multiplier: q = floor(x mu / 2^52) with mu = floor(2^52 / m) satisfies
+  // x / m - 1 < q <= x / m, so x - q m lies in [0, 2m) and one subtraction
+  // of m, kept where it does not wrap (the unsigned minimum), ends in
+  // [0, m). The same operations on every lane, whatever its value.
+  static constexpr uint64_t kBarrettMu = (uint64_t{1} << 52) / BaseField::m_;
+  static_assert(kBarrettMu < (uint64_t{1} << 32),
+                "a quotient is a 32-bit multiplicand");
+  static __m512i reduce_lanes(__m512i x) {
+    const __m512i m = _mm512_set1_epi64(BaseField::m_);
+    const __m512i q = _mm512_madd52hi_epu64(
+        _mm512_setzero_si512(), x,
+        _mm512_set1_epi64(static_cast<int64_t>(kBarrettMu)));
+    const __m512i r = _mm512_sub_epi64(x, _mm512_mul_epu32(q, m));
+    return _mm512_min_epu64(r, _mm512_sub_epi64(r, m));
   }
 #endif
 
