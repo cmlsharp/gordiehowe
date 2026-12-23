@@ -28,8 +28,8 @@ zero-knowledge and the simulation-extraction statements, as at an unsealed confi
 program recomputes the verifier's chains, so its queries per proof query are within
 `simQueriesBound`, `2 pos + 2 kq` at a sealed configuration, by those two facts
 (`Sealed.simQueries_le`). The quantum knowledge and the simulation-extraction errors are the slot
-forms (the `m` Merkle trees and no digest term), so they read neither the digests per chain input
-nor the hidden branches of the sealed term: the sealed verifier accepts less than the unsealed one.
+forms (the `m` Merkle trees and no digest term), so they read none of the hidden branches of the
+sealed term: the sealed verifier accepts less than the unsealed one.
 The classical knowledge and simulation-extraction errors are the sealed ones
 (`Sealed.extractionErrorROM`, `Sealed.simExtractionErrorROM`, `SPBCS.knowledgeErrorROMSealed`),
 whose proofs read the seal-leaf property (`sealLeaf_sealLeaf`): a verifier step completes no

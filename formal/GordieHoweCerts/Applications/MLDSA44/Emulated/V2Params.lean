@@ -38,7 +38,7 @@ SampleInBall's squared errors (`source`) and the frontend (`frontend`).
 
 The figures: at most `1350` rounds, trees of at most `3285` leaves, `81` queried leaves, `3759`
 verifier queries, round errors at most `122880 / 2^140`, summed round errors at most
-`5819160 / 2^140`, `2701` digests per input, `6357` positions and `32`-byte digests; the loads are
+`5819160 / 2^140`, `6357` positions and `32`-byte digests; the loads are
 checked with granted points (`GordieHowe.Configuration.GrantedFacts`), and the argument is sealed.
 
 The honest strategy: `GordieHowe.RealizedProgram.HonestStrategy.ofCompletionReady` at the

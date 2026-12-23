@@ -33,7 +33,7 @@ of the generic templates (`GordieHowe.Configuration.CertifiedSource`,
 
 The figures: at most `2333` rounds, every round's load within `2^-940`, trees of at most `4069`
 leaves, `303` queried leaves, `8609` verifier queries (`2 · 2333 + 4 + 303 · 13`), round errors at
-most `13358901 / 2^260`, `4669` digests per input (`2 · 2333 + 2 + 1`), the quantum query cap `2^100` and the classical query cap `2^64`, `7141` positions (`3072 + 4069`) and `48`-byte digests.
+most `13358901 / 2^260`, the quantum query cap `2^100` and the classical query cap `2^64`, `7141` positions (`3072 + 4069`) and `48`-byte digests.
 
 The realization step's derivations (`RealizedProgram.Derivable`) are checked at the declared
 statement bounds (`RealizedProgram.declaredRanges`): `key.a`, value `56`, below `q = 8380417`, and

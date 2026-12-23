@@ -624,15 +624,6 @@ theorem figKq_eq :
   exact sum_indexed x _ _ fun i => (nBranch_eq (D := D i) (R i) hbat).trans
     (congrArg (fun n => n.batches.length + 1) (hN i).symm)
 
-include hbat hN hf in
-/-- **The digest count is the descriptor count.** -/
-theorem figDigests_eq :
-    figDigests R = digestsN ir (List.ofFn x) := by
-  rw [figDigests, digestsN, figRounds_eq R x D hbat hN hf, List.length_ofFn]
-  congr 2
-  exact sup_indexed x _ _ fun i => (nBranch_eq (D := D i) (R i) hbat).trans
-    (congrArg (fun n => n.batches.length + 1) (hN i).symm)
-
 include hf in
 /-- **The total position count is the descriptor count.** -/
 theorem figPos_eq : figPos R = posN (List.ofFn x) := by

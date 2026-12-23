@@ -36,7 +36,7 @@ of the generic templates (`GordieHowe.Configuration.CertifiedSource`,
 
 The figures: at most `2092` rounds, every round's load within `2^-3730`, trees of at most `3604`
 leaves, `159` queried leaves, `6256` verifier queries (`2 · 2092 + 5 + 159 · 13`), round errors at
-most `43660620 / 2^140`, `4188` digests per input (`2 · 2092 + 3 + 1`), the quantum query cap `2^40` and the classical query cap `2^64`, `6164` positions (`3604 + 2560`) and `32`-byte digests.
+most `43660620 / 2^140`, the quantum query cap `2^40` and the classical query cap `2^64`, `6164` positions (`3604 + 2560`) and `32`-byte digests.
 
 The honest strategy (`honestStrategy`):
 `GordieHowe.RealizedProgram.HonestStrategy.ofCompletionReady` at the execution of the source

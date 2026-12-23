@@ -298,10 +298,6 @@ variable (ds : List DomainFig)
 @[expose] def kqN : Nat :=
   2 * roundsTotal ir ds + (ds.map (·.branches)).sum + queries ds * (1 + Nat.log2 (2 * leaves ds))
 
-/-- `figDigests`. -/
-@[expose] def digestsN : Nat :=
-  max 2 (roundsTotal ir ds * ds.length) + (ds.map (·.branches)).foldr max 0 + 1
-
 /-- `figPos`. -/
 @[expose] def posN : Nat := (ds.map (·.fig.leaves)).sum
 
@@ -320,7 +316,7 @@ domain's summed round charges and every phase's error. -/
 
 /-- **The figures computed from the program's data and the figure choices `c`**, at the domains
 `ds`, the plan's hash `hash` and the fields' sizes `cf`: the rounds (`roundsTotal`), leaves,
-queried leaves, verifier queries (`kqN`), digests, positions, the hash's digest length, the
+queried leaves, verifier queries (`kqN`), positions, the hash's digest length, the
 largest round error (`errorMaxN` at the choices' source errors and exponent), the choices'
 exponents and Chernoff point, whether some source challenge is doubled, and whether every
 domain's loads pass on the default stream (`DomainFig.defaultGoodB`, the decision that opens the
@@ -332,7 +328,6 @@ verifier queries (`SealForm.queries` at one tree per domain). -/
   N := leaves ds
   nq := queries ds
   kq := kqN ir ds + ir.sealing.queries ds.length
-  D := digestsN ir ds
   pos := posN ds
   k := (hashBytesN hash).getD 0
   errorMax := errorMaxN ir ds cf c.src c.errorExp

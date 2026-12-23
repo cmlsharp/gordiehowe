@@ -131,7 +131,6 @@ theorem FiguresOk.of_descs (hp : d.PackingsOk) (hfig : d.figuresPartB true = tru
     rw [List.length_ofFn]
   have hleaf : d.figs.N = leaves (List.ofFn (d.figX h)) := by rw [hfigeq]; rfl
   have hquery : d.figs.nq = queries (List.ofFn (d.figX h)) := by rw [hfigeq]; rfl
-  have hdigest : d.figs.D = digestsN d.program (List.ofFn (d.figX h)) := by rw [hfigeq]; rfl
   have hpos : d.figs.pos = posN (List.ofFn (d.figX h)) := by rw [hfigeq]; rfl
   have herrmax : d.figs.errorMax = errorMaxN d.program (List.ofFn (d.figX h))
       d.fieldTable.interp.cardN d.choices.src d.figs.errorExp := by rw [hfigeq]; rfl
@@ -165,9 +164,6 @@ theorem FiguresOk.of_descs (hp : d.PackingsOk) (hfig : d.figuresPartB true = tru
       queries_eq := hquery.trans hqueries.symm
       kq_eq := hkq.trans (congrArg (· + _)
         (figKq_eq (d.ready h.readyFacts) (d.figX h) d.packingDesc hb hN hf).symm)
-      digests_eq :=
-        hdigest.trans (figDigests_eq (d.ready h.readyFacts) (d.figX h) d.packingDesc hb hN
-          hf).symm
       pos_eq := hpos.trans (figPos_eq (d.ready h.readyFacts) (d.figX h) hf).symm
       kq_le := hkqle
       k_eq := hhash

@@ -378,24 +378,24 @@
 # transitive	GordieHowe.BatchedZerocheck.MergedAffineBatch.fusedError_sum	5701619832982333158
 # transitive	GordieHowe.BatchedZerocheck.MergedAffineBatch.fusedHvzk	15099623887666472879
 # transitive	GordieHowe.BatchedZerocheck.MergedAffineBatch.hvzk	1063502975601289824
-# transitive	GordieHowe.Configuration.AdaptiveCompleteness.completeness_adaptive_qrom	8327840904202770316
-# transitive	GordieHowe.Configuration.AdaptiveCompleteness.completeness_adaptive_rom	2105012902760209333
-# transitive	GordieHowe.Configuration.Common.completeness	2988688868781900455
-# transitive	GordieHowe.Configuration.Common.completeness_honest	9943391817815669862
-# transitive	GordieHowe.Configuration.Common.everlasting_zero_knowledge_honest_qrom	10784612737719958452
-# transitive	GordieHowe.Configuration.Common.everlasting_zero_knowledge_honest_rom	15380845715920331187
-# transitive	GordieHowe.Configuration.Common.everlasting_zero_knowledge_qrom	997638708658469339
-# transitive	GordieHowe.Configuration.Common.everlasting_zero_knowledge_rom	10847107771615672272
-# transitive	GordieHowe.Configuration.Common.knowledge_soundness_qrom_at	4796385774951953601
-# transitive	GordieHowe.Configuration.Common.knowledge_soundness_rom_at	4691326151309289487
-# transitive	GordieHowe.Configuration.Common.soundness_qrom_at	7856325937147538185
-# transitive	GordieHowe.Configuration.Common.soundness_rom_at	464643324354734771
-# transitive	GordieHowe.Configuration.Common.unconditional_witness_indistinguishability	11768157728630171112
-# transitive	GordieHowe.Configuration.Common.unruh_simulation_extractability_qrom	12474568555273870434
-# transitive	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom	10497641047928225147
-# transitive	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom_at_figures	16264975613512750596
-# transitive	GordieHowe.Configuration.PaperRelation.completeness_of_rel	5516971262948791556
-# transitive	GordieHowe.Configuration.PaperRelation.honest_input_of_rel	11316748004277612383
+# transitive	GordieHowe.Configuration.AdaptiveCompleteness.completeness_adaptive_qrom	8982900493076112171
+# transitive	GordieHowe.Configuration.AdaptiveCompleteness.completeness_adaptive_rom	9891806076764839234
+# transitive	GordieHowe.Configuration.Common.completeness	990696677926964312
+# transitive	GordieHowe.Configuration.Common.completeness_honest	14341830820207657665
+# transitive	GordieHowe.Configuration.Common.everlasting_zero_knowledge_honest_qrom	7668668919900006251
+# transitive	GordieHowe.Configuration.Common.everlasting_zero_knowledge_honest_rom	1900811858979235764
+# transitive	GordieHowe.Configuration.Common.everlasting_zero_knowledge_qrom	17078715089512267316
+# transitive	GordieHowe.Configuration.Common.everlasting_zero_knowledge_rom	3277342405992925695
+# transitive	GordieHowe.Configuration.Common.knowledge_soundness_qrom_at	2111732130615065832
+# transitive	GordieHowe.Configuration.Common.knowledge_soundness_rom_at	11195539405694187990
+# transitive	GordieHowe.Configuration.Common.soundness_qrom_at	12555750772525425120
+# transitive	GordieHowe.Configuration.Common.soundness_rom_at	1064671620505746722
+# transitive	GordieHowe.Configuration.Common.unconditional_witness_indistinguishability	2938542996888034927
+# transitive	GordieHowe.Configuration.Common.unruh_simulation_extractability_qrom	13128049784433800503
+# transitive	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom	676889380865861046
+# transitive	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom_at_figures	15559771568471837049
+# transitive	GordieHowe.Configuration.PaperRelation.completeness_of_rel	5354164280474883667
+# transitive	GordieHowe.Configuration.PaperRelation.honest_input_of_rel	5640491001259133120
 # transitive	GordieHowe.Configuration.SimExtractionROM.weak_online_simulation_extractability_rom	10616961233015385238
 # transitive	GordieHowe.Configuration.SimExtractionROM.weak_online_simulation_extractability_rom_at_figures	13689216860809061771
 # transitive	GordieHowe.Errata.AHIV22.UntestedMasks.Setup.acceptProb_le_of_not_satisfiable	2363207976513779657
@@ -408,97 +408,97 @@
 # transitive	GordieHowe.Errata.CHVY25.Family.theorem44Summed_false_family_ncol	15721727894658720531
 # transitive	GordieHowe.Errata.CHVY25.theorem44_false	6624859524092130866
 # transitive	GordieHowe.Errata.CHVY25.theorem44_false_ncol	16897785061927073434
-# transitive	GordieHowe.Falcon512.Emulated.V2Params.completeness	16579176178577351529
-# transitive	GordieHowe.Falcon512.Emulated.V2Params.everlasting_zero_knowledge_rom	6580074493959711826
-# transitive	GordieHowe.Falcon512.Emulated.V2Params.knowledge_soundness_rom_at	4906469335108082660
-# transitive	GordieHowe.Falcon512.Emulated.V2Params.simExtraction_bits_rom	6939735302597489253
-# transitive	GordieHowe.Falcon512.Emulated.V2Params.soundness_bits_rom	3787364812587199203
-# transitive	GordieHowe.Falcon512.Emulated.V2Params.unconditional_witness_indistinguishability	7116965792595019287
-# transitive	GordieHowe.Falcon512.Emulated.V2Params.weak_online_simulation_extractability_rom	11350149895470287398
-# transitive	GordieHowe.Falcon512.Emulated.V2Params.weak_online_simulation_extractability_rom_at_figures	5692791204486435183
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.completeness	6229594569129892043
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.everlasting_zero_knowledge_qrom	15742866872106130102
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.knowledge_soundness_qrom_at	45198097223727001
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_qrom	13915858600254420903
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_rom	5328229257452053836
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_qrom	1282016001363212344
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_rom	13854340294498070203
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.unconditional_witness_indistinguishability	17393317410546487357
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.unruh_simulation_extractability_qrom	4101858645174066700
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.weak_online_simulation_extractability_qrom	17115294034151021746
-# transitive	GordieHowe.Falcon512.Emulated.V2QParams.weak_online_simulation_extractability_qrom_at_figures	2805192484375614612
-# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.anonAdvantage_le	166621418777356426
-# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.completeAtWithin	14318460943763644235
-# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.completeWithin	9438367553490840589
-# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.insiderForgeProb_le	17290227072523776172
-# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.jointForgeProb_le	13178101692921849752
-# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.convertedScheme.anonAdvantage_le	7460424205114444263
-# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.convertedScheme.completeAtWithin	7694974855752253050
-# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.convertedScheme.completeWithin	17574759371849931791
-# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.convertedScheme.insiderForgeProb_le	838940545861872808
-# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.anonAdvantage_le	2614800425875963594
-# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.completeAtWithin	14949258495973054329
-# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.completeWithin	15238069883488873948
-# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.insiderForgeProb_le	7376318817198411480
-# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.jointForgeProb_le	11237391740603298421
-# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.convertedScheme.anonAdvantage_le	5502526647841942818
-# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.convertedScheme.completeAtWithin	11742470416969677885
-# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.convertedScheme.completeWithin	16028550548560783354
-# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.convertedScheme.insiderForgeProb_le	13526093957565475423
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.anonAdvantage_le	12861804371005727850
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.completeAtWithin	18234267734861889526
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.completeWithin	14340807318470428624
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.insiderForgeProb_le	5510844737600421467
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.jointForgeProb_le	12184353386845764009
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.convertedScheme.anonAdvantage_le	16328004716392536361
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.convertedScheme.completeAtWithin	949287517198223598
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.convertedScheme.completeWithin	9666794725295784597
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.convertedScheme.insiderForgeProb_le	13620193565297258439
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.anonAdvantage_le	17480645038092807397
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.completeAtWithin	13404784628679208671
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.completeWithin	4959749765056254443
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.insiderForgeProb_le	2004667723385750358
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.jointForgeProb_le	17005804913811469143
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.convertedScheme.anonAdvantage_le	5263619639516894955
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.convertedScheme.completeAtWithin	4324209886645256295
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.convertedScheme.completeWithin	4231742644500256736
-# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.convertedScheme.insiderForgeProb_le	4429875166097804818
-# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.anonAdvantage_le	11002847027657764113
-# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.completeAtWithin	13398720862684393641
-# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.completeWithin	9144346317090203022
-# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.insiderForgeProb_le	3280734357877770262
-# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.jointForgeProb_le	18398941993726888821
-# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.convertedScheme.anonAdvantage_le	16651865327626686041
-# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.convertedScheme.completeAtWithin	7907499726398718244
-# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.convertedScheme.completeWithin	313582894375280471
-# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.convertedScheme.insiderForgeProb_le	1285171132174729886
-# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.anonAdvantage_le	13379139005033134912
-# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.completeAtWithin	11391956765962111850
-# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.completeWithin	5647197627117037806
-# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.insiderForgeProb_le	9832972872584943641
-# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.jointForgeProb_le	13234807958481275786
-# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.convertedScheme.anonAdvantage_le	9086685625832388325
-# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.convertedScheme.completeAtWithin	4327376034890999918
-# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.convertedScheme.completeWithin	3173969127253294579
-# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.convertedScheme.insiderForgeProb_le	15620086800594738891
-# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.anonAdvantage_le	7050166628132842521
-# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.completeAtWithin	13337492530300293595
-# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.completeWithin	17461061991246878779
-# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.insiderForgeProb_le	13241261494497489507
-# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.jointForgeProb_le	18323544694802815578
-# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.convertedScheme.anonAdvantage_le	6832415133267069092
-# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.convertedScheme.completeAtWithin	11761150630529708432
-# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.convertedScheme.completeWithin	9638095183534840168
-# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.convertedScheme.insiderForgeProb_le	13394412776698556253
-# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.anonAdvantage_le	15883527993694085249
-# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.completeAtWithin	16559421425018918085
-# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.completeWithin	13296954143305623232
-# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.insiderForgeProb_le	9307885736320155491
-# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.jointForgeProb_le	2545219250630951978
-# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.convertedScheme.anonAdvantage_le	17994214370280153315
-# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.convertedScheme.completeAtWithin	4187759135759748868
-# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.convertedScheme.completeWithin	18276076975645799781
-# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.convertedScheme.insiderForgeProb_le	5017733987616022429
+# transitive	GordieHowe.Falcon512.Emulated.V2Params.completeness	9991121902316635957
+# transitive	GordieHowe.Falcon512.Emulated.V2Params.everlasting_zero_knowledge_rom	7070035456618556126
+# transitive	GordieHowe.Falcon512.Emulated.V2Params.knowledge_soundness_rom_at	8956663791210549760
+# transitive	GordieHowe.Falcon512.Emulated.V2Params.simExtraction_bits_rom	16721617337460118203
+# transitive	GordieHowe.Falcon512.Emulated.V2Params.soundness_bits_rom	7712147840978302506
+# transitive	GordieHowe.Falcon512.Emulated.V2Params.unconditional_witness_indistinguishability	11765203411603267571
+# transitive	GordieHowe.Falcon512.Emulated.V2Params.weak_online_simulation_extractability_rom	1003887627751963746
+# transitive	GordieHowe.Falcon512.Emulated.V2Params.weak_online_simulation_extractability_rom_at_figures	16724966093207055305
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.completeness	8427753030717297136
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.everlasting_zero_knowledge_qrom	11998093609192137605
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.knowledge_soundness_qrom_at	14799822417111139114
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_qrom	13953598584208891158
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.simExtraction_bits_rom	4970411631628102533
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_qrom	14714776467184439299
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.soundness_bits_rom	9143172305614982005
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.unconditional_witness_indistinguishability	3434849810127641990
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.unruh_simulation_extractability_qrom	12088431064617363703
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.weak_online_simulation_extractability_qrom	3554468279233030121
+# transitive	GordieHowe.Falcon512.Emulated.V2QParams.weak_online_simulation_extractability_qrom_at_figures	5116160605978188333
+# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.anonAdvantage_le	7985817667307904102
+# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.completeAtWithin	8767830302357329863
+# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.completeWithin	6696772678102555665
+# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.insiderForgeProb_le	18089004068029007896
+# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.bindingScheme.jointForgeProb_le	16044474025762807868
+# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.convertedScheme.anonAdvantage_le	18209519330558875123
+# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.convertedScheme.completeAtWithin	2056366006287823190
+# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.convertedScheme.completeWithin	36452445745597795
+# transitive	GordieHowe.Falcon512.Ring.Carrier.QROMParams.convertedScheme.insiderForgeProb_le	13098319745657504260
+# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.anonAdvantage_le	13960986578394768459
+# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.completeAtWithin	6077087771427936192
+# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.completeWithin	13266726839889337229
+# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.insiderForgeProb_le	10068600575363590609
+# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.bindingScheme.jointForgeProb_le	4473229136234051500
+# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.convertedScheme.anonAdvantage_le	18283674598050843275
+# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.convertedScheme.completeAtWithin	17031880295377969756
+# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.convertedScheme.completeWithin	7245293221723444211
+# transitive	GordieHowe.Falcon512.Ring.Carrier.ROMParams.convertedScheme.insiderForgeProb_le	1409722575289408062
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.anonAdvantage_le	10861776861725351474
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.completeAtWithin	15400056247911754278
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.completeWithin	5536200327972360376
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.insiderForgeProb_le	6516860988296682243
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.bindingScheme.jointForgeProb_le	3975184306456098481
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.convertedScheme.anonAdvantage_le	17468305599300475121
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.convertedScheme.completeAtWithin	2747584873167211382
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.convertedScheme.completeWithin	10634596255736835341
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2Params.convertedScheme.insiderForgeProb_le	9154339660326678543
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.anonAdvantage_le	17514105405523002360
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.completeAtWithin	13745205280936183354
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.completeWithin	758373829908634750
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.insiderForgeProb_le	8948477004033083091
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.bindingScheme.jointForgeProb_le	2959464063852426730
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.convertedScheme.anonAdvantage_le	13214956309788911110
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.convertedScheme.completeAtWithin	13343471819576902954
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.convertedScheme.completeWithin	12420757397760017693
+# transitive	GordieHowe.Falcon512.Ring.Carrier.V2QParams.convertedScheme.insiderForgeProb_le	16629427728302979111
+# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.anonAdvantage_le	1015721440761054954
+# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.completeAtWithin	4031106895436570850
+# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.completeWithin	6073960630567654541
+# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.insiderForgeProb_le	13009509593217053005
+# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.bindingScheme.jointForgeProb_le	4871176637386192430
+# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.convertedScheme.anonAdvantage_le	16533320197124658730
+# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.convertedScheme.completeAtWithin	9302835510045851551
+# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.convertedScheme.completeWithin	5376886310768362068
+# transitive	GordieHowe.Falcon512.Ring.Native.QROMParams.convertedScheme.insiderForgeProb_le	6020938736824532053
+# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.anonAdvantage_le	10141975858438402504
+# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.completeAtWithin	15521573154289207906
+# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.completeWithin	17190458629693746806
+# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.insiderForgeProb_le	1554857073809515489
+# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.bindingScheme.jointForgeProb_le	12494069593503238266
+# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.convertedScheme.anonAdvantage_le	14930647006965319381
+# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.convertedScheme.completeAtWithin	16223403294324034406
+# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.convertedScheme.completeWithin	3463758277556474131
+# transitive	GordieHowe.Falcon512.Ring.Native.ROMParams.convertedScheme.insiderForgeProb_le	16776636843355560667
+# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.anonAdvantage_le	14551595388188128105
+# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.completeAtWithin	10927982427489683795
+# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.completeWithin	14470192913394967819
+# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.insiderForgeProb_le	3093466261073644147
+# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.bindingScheme.jointForgeProb_le	13682223234553606802
+# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.convertedScheme.anonAdvantage_le	14085855560399777596
+# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.convertedScheme.completeAtWithin	5453907369096453120
+# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.convertedScheme.completeWithin	7658332489099373504
+# transitive	GordieHowe.Falcon512.Ring.Native.V2Params.convertedScheme.insiderForgeProb_le	11788499653594242213
+# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.anonAdvantage_le	10877589461228420105
+# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.completeAtWithin	2799231573480613989
+# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.completeWithin	13140607930257961424
+# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.insiderForgeProb_le	6757863779068759723
+# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.bindingScheme.jointForgeProb_le	16637324356538905674
+# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.convertedScheme.anonAdvantage_le	1906532724472966371
+# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.convertedScheme.completeAtWithin	9780277554794597852
+# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.convertedScheme.completeWithin	3188328629795059573
+# transitive	GordieHowe.Falcon512.Ring.Native.V2QParams.convertedScheme.insiderForgeProb_le	15992430674729025373
 # transitive	GordieHowe.GKR.LayeredCircuit.hvzk	11332621521818301975
 # transitive	GordieHowe.IOP.CausalComplete.par	2353480406732595134
 # transitive	GordieHowe.IOP.CausalComplete.seq	608356259270167419
@@ -540,115 +540,115 @@
 # transitive	GordieHowe.MLDSA.challengeAdvantage_standin_eq	12889928503188722951
 # transitive	GordieHowe.MLDSA.keyFloorAt_shapedCutoff	13076807145961211090
 # transitive	GordieHowe.MLDSA.zeroKnowledge_presentations_shaped	14935872174680033401
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.completeness	5493799883156905219
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.completeness_adaptive_qrom	212676093163855216
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.completeness_honest	9960310797397098993
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.completeness_of_rel	6820427412693062198
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.everlasting_zero_knowledge_honest_qrom	7467124760238958049
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.everlasting_zero_knowledge_qrom	2381727785106072907
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.honest_input_of_rel	5173050989016154086
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.knowledge_soundness_qrom_at	2944844981873042602
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.maxRoundError_le	8874591137819477279
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.soundness_bits_qrom	6611849176073383772
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.soundness_qrom_at	3755484451384864320
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.completeness	28359954640307863
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.completeness_adaptive_qrom	5140022054227590924
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.completeness_honest	3198838528150896845
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.completeness_of_rel	9701588782731583546
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.everlasting_zero_knowledge_honest_qrom	17133785556992257725
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.everlasting_zero_knowledge_qrom	17772111338089658479
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.honest_input_of_rel	14414700182704847563
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.knowledge_soundness_qrom_at	5954294326765080974
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.maxRoundError_le	16614655732268325144
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.soundness_bits_qrom	4527651019907887104
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.soundness_qrom_at	7258467374701609364
 # transitive	GordieHowe.MLDSA44.Emulated.QROMParams.source_rbr_knowledge_soundness	1785621895208807959
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.unconditional_witness_indistinguishability	7689946078499385116
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.unruh_simulation_extractability_qrom	16946734330150440390
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.weak_online_simulation_extractability_qrom	3792662768641460554
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.weak_online_simulation_extractability_qrom_at_figures	9893021806470169458
-# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.zero_knowledge_bits_qrom	9687546713662168277
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness	16077284311394418685
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness_adaptive_rom	6476750670127212368
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness_honest	11270553933608525451
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness_of_rel	14118146123074714622
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.everlasting_zero_knowledge_honest_rom	5750729642239242202
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.everlasting_zero_knowledge_rom	13729409069784125072
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.honest_input_of_rel	3042144205408968642
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.knowledge_soundness_rom_at	867251717225636923
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.maxRoundError_le	2516945358541973255
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.soundness_bits_rom	3136601650452695052
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.soundness_rom_at	4559667261092906735
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.unconditional_witness_indistinguishability	18267641075767347728
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.unruh_simulation_extractability_qrom	4615825356200388042
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.weak_online_simulation_extractability_qrom	18354072242788457502
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.weak_online_simulation_extractability_qrom_at_figures	4019784693692135212
+# transitive	GordieHowe.MLDSA44.Emulated.QROMParams.zero_knowledge_bits_qrom	9503033529082163345
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness	3172855602375317599
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness_adaptive_rom	15900817362608169994
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness_honest	9022494253077117097
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.completeness_of_rel	3823719570955443508
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.everlasting_zero_knowledge_honest_rom	4024218166848156288
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.everlasting_zero_knowledge_rom	17265812946055184554
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.honest_input_of_rel	6130393808536073601
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.knowledge_soundness_rom_at	4700986441373139809
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.maxRoundError_le	2385461749890095598
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.soundness_bits_rom	13870194439752931758
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.soundness_rom_at	14816927205594478797
 # transitive	GordieHowe.MLDSA44.Emulated.ROMParams.source_rbr_knowledge_soundness	1324486876002717589
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.unconditional_witness_indistinguishability	2557227026862637743
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.weak_online_simulation_extractability_rom	8316920316653150170
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.weak_online_simulation_extractability_rom_at_figures	11824602923690402806
-# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.zero_knowledge_bits_rom	1323578298188113090
-# transitive	GordieHowe.MLDSA44.Emulated.V2Params.completeness	5148700364822008275
-# transitive	GordieHowe.MLDSA44.Emulated.V2Params.everlasting_zero_knowledge_rom	3502934988220844425
-# transitive	GordieHowe.MLDSA44.Emulated.V2Params.knowledge_soundness_rom_at	8607584910532501945
-# transitive	GordieHowe.MLDSA44.Emulated.V2Params.simExtraction_bits_rom	9857274866584930260
-# transitive	GordieHowe.MLDSA44.Emulated.V2Params.soundness_bits_rom	10393091600615588977
-# transitive	GordieHowe.MLDSA44.Emulated.V2Params.unconditional_witness_indistinguishability	9299210804692797505
-# transitive	GordieHowe.MLDSA44.Emulated.V2Params.weak_online_simulation_extractability_rom	10991861663691603263
-# transitive	GordieHowe.MLDSA44.Emulated.V2Params.weak_online_simulation_extractability_rom_at_figures	12255515374850654406
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.completeness	2095398258861976756
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.everlasting_zero_knowledge_qrom	7070306372824499357
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.knowledge_soundness_qrom_at	7154726516531609474
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_qrom	1130602126818380170
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_rom	13420255982124492109
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_qrom	16004616809168976181
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_rom	3820920756350449733
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.unconditional_witness_indistinguishability	7634251392595460464
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.unruh_simulation_extractability_qrom	7365285916575777578
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.weak_online_simulation_extractability_qrom	17207753419520462097
-# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.weak_online_simulation_extractability_qrom_at_figures	7945689603147163510
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.unconditional_witness_indistinguishability	18377156185994527389
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.weak_online_simulation_extractability_rom	14823587803926448424
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.weak_online_simulation_extractability_rom_at_figures	17068187984031971265
+# transitive	GordieHowe.MLDSA44.Emulated.ROMParams.zero_knowledge_bits_rom	14014842413022905008
+# transitive	GordieHowe.MLDSA44.Emulated.V2Params.completeness	15486644750700436346
+# transitive	GordieHowe.MLDSA44.Emulated.V2Params.everlasting_zero_knowledge_rom	11423634515923008880
+# transitive	GordieHowe.MLDSA44.Emulated.V2Params.knowledge_soundness_rom_at	17482531565535213432
+# transitive	GordieHowe.MLDSA44.Emulated.V2Params.simExtraction_bits_rom	2938702513717948567
+# transitive	GordieHowe.MLDSA44.Emulated.V2Params.soundness_bits_rom	16653778244127283941
+# transitive	GordieHowe.MLDSA44.Emulated.V2Params.unconditional_witness_indistinguishability	11238302870713615120
+# transitive	GordieHowe.MLDSA44.Emulated.V2Params.weak_online_simulation_extractability_rom	18200819970545152526
+# transitive	GordieHowe.MLDSA44.Emulated.V2Params.weak_online_simulation_extractability_rom_at_figures	202649866066639837
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.completeness	13547558468264539075
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.everlasting_zero_knowledge_qrom	13144242210812417690
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.knowledge_soundness_qrom_at	14460223515006604717
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_qrom	9867372892822950191
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.simExtraction_bits_rom	9009785224854303224
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_qrom	15706347184483853642
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.soundness_bits_rom	10641838431683105959
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.unconditional_witness_indistinguishability	1562672636494895031
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.unruh_simulation_extractability_qrom	16428587597360504445
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.weak_online_simulation_extractability_qrom	16715615099788881254
+# transitive	GordieHowe.MLDSA44.Emulated.V2QParams.weak_online_simulation_extractability_qrom_at_figures	17687132942659047155
 # transitive	GordieHowe.MLDSA44.PoP.HonestInput.valid_ofWitness	8651081775078964870
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.anonAdvantage_le	2696297763044131155
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.completeWithin	18423541579539174470
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.insiderForgeProb_le	13735666336076122040
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.jointForgeProb_le	16814346244083840466
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.convertedScheme.anonAdvantage_le	18056123818119001111
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.convertedScheme.completeWithin	1338809372327892366
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.convertedScheme.insiderForgeProb_le	5242930918222398400
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.bindingScheme.anonAdvantage_le	12290688516655256726
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.bindingScheme.completeWithin	6257944475136538394
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.bindingScheme.insiderForgeProb_le	3191484027582037951
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.bindingScheme.jointForgeProb_le	14187526355171481089
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.convertedScheme.anonAdvantage_le	11134496367287655301
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.convertedScheme.completeWithin	8353947162824526453
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.convertedScheme.insiderForgeProb_le	3050605394522667278
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.bindingScheme.anonAdvantage_le	15595684385029488964
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.bindingScheme.completeWithin	15404604066416167824
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.bindingScheme.insiderForgeProb_le	16652595796800488504
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.bindingScheme.jointForgeProb_le	2749893842097654809
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.convertedScheme.anonAdvantage_le	13099560377311947812
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.convertedScheme.completeWithin	2448438557771981567
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.convertedScheme.insiderForgeProb_le	5202229296198635686
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.bindingScheme.anonAdvantage_le	12986168250262839622
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.bindingScheme.completeWithin	15213677304718515887
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.bindingScheme.insiderForgeProb_le	10297146009648948058
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.bindingScheme.jointForgeProb_le	12094441966765171230
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.convertedScheme.anonAdvantage_le	9513465653625147540
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.convertedScheme.completeWithin	16634698839174460350
-# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.convertedScheme.insiderForgeProb_le	9513757690147118632
-# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.bindingScheme.anonAdvantage_le	16006959252235982805
-# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.bindingScheme.completeWithin	5902307609274863595
-# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.bindingScheme.insiderForgeProb_le	1021098567231177592
-# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.bindingScheme.jointForgeProb_le	17905604805912858741
-# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.convertedScheme.anonAdvantage_le	17712054238710028053
-# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.convertedScheme.completeWithin	2394631058430933577
-# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.convertedScheme.insiderForgeProb_le	14253560276078160673
-# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.bindingScheme.anonAdvantage_le	16456849227113261844
-# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.bindingScheme.completeWithin	9505558522263457832
-# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.bindingScheme.insiderForgeProb_le	7665567578789882152
-# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.bindingScheme.jointForgeProb_le	15700203232323550227
-# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.convertedScheme.anonAdvantage_le	5308826481674474934
-# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.convertedScheme.completeWithin	13995706611612032942
-# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.convertedScheme.insiderForgeProb_le	9106977063429639145
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.bindingScheme.anonAdvantage_le	2081211608359568572
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.bindingScheme.completeWithin	16500729337030125878
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.bindingScheme.insiderForgeProb_le	6836196976082233199
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.bindingScheme.jointForgeProb_le	4304144433708969652
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.convertedScheme.anonAdvantage_le	16497452182849917183
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.convertedScheme.completeWithin	6632439074388485048
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.convertedScheme.insiderForgeProb_le	9435657697073333487
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.bindingScheme.anonAdvantage_le	12074241828325128443
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.bindingScheme.completeWithin	5482723099881212399
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.bindingScheme.insiderForgeProb_le	14380725296275650463
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.bindingScheme.jointForgeProb_le	16352797307158581007
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.convertedScheme.anonAdvantage_le	17911137552644094997
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.convertedScheme.completeWithin	1521104559550619353
-# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.convertedScheme.insiderForgeProb_le	11363452322724750665
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.anonAdvantage_le	9477601023393618335
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.completeWithin	14374114602026822994
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.insiderForgeProb_le	14216182791197757308
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.bindingScheme.jointForgeProb_le	32536232161134886
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.convertedScheme.anonAdvantage_le	3993468819325810891
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.convertedScheme.completeWithin	11726235342367500066
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.QROMParams.convertedScheme.insiderForgeProb_le	7261393639986489764
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.bindingScheme.anonAdvantage_le	12784855537420960013
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.bindingScheme.completeWithin	9530827664204827553
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.bindingScheme.insiderForgeProb_le	2092835674023993132
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.bindingScheme.jointForgeProb_le	5258072362383035818
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.convertedScheme.anonAdvantage_le	9904536449503325174
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.convertedScheme.completeWithin	14348199583908501926
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.ROMParams.convertedScheme.insiderForgeProb_le	2551120534665833589
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.bindingScheme.anonAdvantage_le	17761316987040288835
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.bindingScheme.completeWithin	13120585314656360191
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.bindingScheme.insiderForgeProb_le	451180052852968543
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.bindingScheme.jointForgeProb_le	14594722299457396302
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.convertedScheme.anonAdvantage_le	12708002863977414307
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.convertedScheme.completeWithin	13585251915831744304
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2Params.convertedScheme.insiderForgeProb_le	3881225465333820729
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.bindingScheme.anonAdvantage_le	10862122015432411448
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.bindingScheme.completeWithin	4827101531751953257
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.bindingScheme.insiderForgeProb_le	11826986497486689588
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.bindingScheme.jointForgeProb_le	5123915420487843944
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.convertedScheme.anonAdvantage_le	1916787894673891146
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.convertedScheme.completeWithin	6655870008029087512
+# transitive	GordieHowe.MLDSA44.Ring.Carrier.V2QParams.convertedScheme.insiderForgeProb_le	12982956350520048710
+# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.bindingScheme.anonAdvantage_le	16675495487921090849
+# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.bindingScheme.completeWithin	17320869567492437071
+# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.bindingScheme.insiderForgeProb_le	7079194268753584892
+# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.bindingScheme.jointForgeProb_le	10485904165223200841
+# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.convertedScheme.anonAdvantage_le	13310147461854620761
+# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.convertedScheme.completeWithin	1675097856871859381
+# transitive	GordieHowe.MLDSA44.Ring.Native.QROMParams.convertedScheme.insiderForgeProb_le	7843120099305265069
+# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.bindingScheme.anonAdvantage_le	6606675835599716394
+# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.bindingScheme.completeWithin	3564597877189842190
+# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.bindingScheme.insiderForgeProb_le	12026735722203264262
+# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.bindingScheme.jointForgeProb_le	4019279028387510237
+# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.convertedScheme.anonAdvantage_le	2578476721054138240
+# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.convertedScheme.completeWithin	11320260270712113520
+# transitive	GordieHowe.MLDSA44.Ring.Native.ROMParams.convertedScheme.insiderForgeProb_le	1020966857844780295
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.bindingScheme.anonAdvantage_le	2602398419837526248
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.bindingScheme.completeWithin	6323631851058513242
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.bindingScheme.insiderForgeProb_le	4466853894246256843
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.bindingScheme.jointForgeProb_le	13896385276356559728
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.convertedScheme.anonAdvantage_le	16328122710943648555
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.convertedScheme.completeWithin	234054059383871196
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2Params.convertedScheme.insiderForgeProb_le	7364833948099302211
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.bindingScheme.anonAdvantage_le	6970045603460945564
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.bindingScheme.completeWithin	6051775700137245248
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.bindingScheme.insiderForgeProb_le	6792767569496211224
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.bindingScheme.jointForgeProb_le	17404476795679247768
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.convertedScheme.anonAdvantage_le	6295655651565728674
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.convertedScheme.completeWithin	3419983790264287126
+# transitive	GordieHowe.MLDSA44.Ring.Native.V2QParams.convertedScheme.insiderForgeProb_le	2931146882864429990
 # transitive	GordieHowe.MacKeyForm.probUniform_bad_le	5420724541299202033
 # transitive	GordieHowe.NARG.QROM.Verifier.acceptsFalse_le_of_outcomeDistLE	2878379968661509735
 # transitive	GordieHowe.NARG.ROM.Adversary.acceptsFalse_le	5891207289603474653
@@ -762,7 +762,7 @@ ArkLib.Data.CodingTheory.HiddenDerivative.Parameters.Johnson.WeightedCertificate
 ArkLib.Data.CodingTheory.ReedSolomon.Agreement	ReedSolomon.commonPolynomialAgreementSet	13960112203211161328
 ArkLib.Data.CodingTheory.ReedSolomon.Agreement	ReedSolomon.polynomialAgreementSet	12826818711863765293
 ArkLib.Data.CodingTheory.ReedSolomon.MutualCorrelatedAgreement.LineToAffine	ReedSolomon.LineExactAgreementBound	332384449662976266
-GordieHowe.Applications.Configuration	GordieHowe.Configuration	7511172782202210569
+GordieHowe.Applications.Configuration	GordieHowe.Configuration	5621401402659989035
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.AdaptiveCompleteness.completenessErrorQROM	3741911224299277697
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.AdaptiveCompleteness.completenessErrorROM	14520667884831140473
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.AdaptiveCompleteness.completeness_adaptive_qrom	1649714198
@@ -792,7 +792,7 @@ GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.honestProo
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.honestProver	13441399622651562312
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.keyCollisionBound	18320122720762970254
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.knowledgeErrorQROM	18358216159984931406
-GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.knowledgeErrorROMAtFigures	14452183060555416761
+GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.knowledgeErrorROMAtFigures	1728011189684993191
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.knowledgeErrorROMSum	6466679992262294349
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.knowledge_soundness_qrom_at	1119204211	3697208496
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.knowledge_soundness_rom_at	3208615616	3877324838
@@ -815,10 +815,9 @@ GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.unruh_simu
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom	731359844
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Common.weak_online_simulation_extractability_qrom_at_figures	3521325146
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.CompletenessFacts	15160742277828599053
-GordieHowe.Applications.Configuration	GordieHowe.Configuration.D	17806747471000031205
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Facts	10918865815328613894
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Facts.toGrantedFacts	1361985479
-GordieHowe.Applications.Configuration	GordieHowe.Configuration.GrantedFacts	9484857578515842733
+GordieHowe.Applications.Configuration	GordieHowe.Configuration.GrantedFacts	14535002949342176235
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.GrantedFacts.hb	2806142165
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.HonestIn	3742364431237381061
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.HonestOf	2887629129492590135
@@ -842,7 +841,7 @@ GordieHowe.Applications.Configuration	GordieHowe.Configuration.Val	1709224017362
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.Wit	7806235530298072577
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.chernoff	17445647173139863019
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.decEq	13604774133578146326
-GordieHowe.Applications.Configuration	GordieHowe.Configuration.domains	12626497039421978014
+GordieHowe.Applications.Configuration	GordieHowe.Configuration.domains	17806747471000031205
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.err	2092367023568815759
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.errorExp	16650352943482970926
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.errorMax	11373443908296944605
@@ -852,17 +851,17 @@ GordieHowe.Applications.Configuration	GordieHowe.Configuration.hrel	183079615012
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.inh	9572381630689680773
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.iop	17787306331358906401
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.iopRel	14650458230565047127
-GordieHowe.Applications.Configuration	GordieHowe.Configuration.k	13059211504491674995
+GordieHowe.Applications.Configuration	GordieHowe.Configuration.k	13555782322366525260
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.kS	17385612375221795557
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.kq	12947009970380976708
-GordieHowe.Applications.Configuration	GordieHowe.Configuration.mk	1301224437
+GordieHowe.Applications.Configuration	GordieHowe.Configuration.mk	2326803635
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.nq	5799832598554549477
-GordieHowe.Applications.Configuration	GordieHowe.Configuration.pos	13555782322366525260
+GordieHowe.Applications.Configuration	GordieHowe.Configuration.pos	17006286323410518611
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.proofBound	11558249520059653611
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.rel	12944748784228476412
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.relH	3391325996794184168
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.rounds	17898587056158193158
-GordieHowe.Applications.Configuration	GordieHowe.Configuration.sealing	9153157061743188171
+GordieHowe.Applications.Configuration	GordieHowe.Configuration.sealing	16705295409710929129
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.sim	17825427415521792397
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.sound	10092874193695964076
 GordieHowe.Applications.Configuration	GordieHowe.Configuration.stmtOfHonest	6515692286450047884
@@ -911,8 +910,8 @@ GordieHowe.Applications.Configuration.Certified	GordieHowe.Configuration.SourceF
 GordieHowe.Applications.Configuration.Certified	GordieHowe.Configuration.SourceFront.proj	6780407156820471708
 GordieHowe.Applications.Configuration.Certified	GordieHowe.Configuration.SourceFront.rel	14703388278604203094
 GordieHowe.Applications.Configuration.Certified	GordieHowe.Configuration.SourceFront.sound	235949062
-GordieHowe.Applications.Configuration.Certified	GordieHowe.Configuration.ofCertified	5820876660210054761
-GordieHowe.Applications.Configuration.Certified	GordieHowe.Configuration.ofCertifiedWith	13125055876742415145
+GordieHowe.Applications.Configuration.Certified	GordieHowe.Configuration.ofCertified	12779795987318838432
+GordieHowe.Applications.Configuration.Certified	GordieHowe.Configuration.ofCertifiedWith	10521941976864941196
 GordieHowe.Applications.Configuration.RingArgument	GordieHowe.Configuration.RingArgument.honestProver	12619467709523389194
 GordieHowe.Applications.Configuration.RingArgument	GordieHowe.Configuration.ringAnswerExtra	11543084455048622700
 GordieHowe.Applications.Configuration.RingArgument	GordieHowe.Configuration.ringArgument	4868896234166187645
@@ -10681,11 +10680,10 @@ GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.Chernof
 GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.FieldReady.chargeFracs	7353900459047468365
 GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.FieldRoundsOk	16262699320740127779
 GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.Interp.specCard	5906629874772189549
-GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.ProgramFigures.Check	1249533049304240442
+GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.ProgramFigures.Check	2409030338166137958
 GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.ProgramFigures.DefaultLoadsOk	6023499162275667309
 GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.chalLoad_stdReaders_le_std	2630442503
 GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.dyadicCeil	7010561736344640459
-GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.figDigests	744078530960376112
 GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.figErrorMax	10316983411899347370
 GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.figKq	744806349539260440
 GordieHowe.ProofSystem.Program.ProgramFigures	GordieHowe.RealizedProgram.figLeaves	11520247116852845647
@@ -15176,7 +15174,7 @@ GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.Data	GordieHowe.Generated.
 GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.Data	GordieHowe.Generated.Falcon512.Emulated.V2Params.data	17848271157446844463
 GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.Data	GordieHowe.Generated.Falcon512.Emulated.V2Params.runtimeInputs	13699756945781609977
 GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.FieldTable	GordieHowe.Generated.Falcon512.Emulated.V2Params.fieldTable	8412473837748374484
-GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.Figures	GordieHowe.Generated.Falcon512.Emulated.V2Params.figures	14798562969852244767
+GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.Figures	GordieHowe.Generated.Falcon512.Emulated.V2Params.figures	640588901122089149
 GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.GKR.A	GordieHowe.Generated.Falcon512.Emulated.V2Params.GKR.A.cert	10800377167441717263
 GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.GKR.A	GordieHowe.Generated.Falcon512.Emulated.V2Params.GKR.A.cert.consts	15785260381651342916
 GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.GKR.A	GordieHowe.Generated.Falcon512.Emulated.V2Params.GKR.A.cert.layered	10921101820476589991
@@ -16136,7 +16134,7 @@ GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.Data	GordieHowe.Generated
 GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.Data	GordieHowe.Generated.Falcon512.Emulated.V2QParams.data	6740866121977285476
 GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.Data	GordieHowe.Generated.Falcon512.Emulated.V2QParams.runtimeInputs	1787781754976303299
 GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.FieldTable	GordieHowe.Generated.Falcon512.Emulated.V2QParams.fieldTable	13218586581036122644
-GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.Figures	GordieHowe.Generated.Falcon512.Emulated.V2QParams.figures	9074294895041977578
+GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.Figures	GordieHowe.Generated.Falcon512.Emulated.V2QParams.figures	9668595809661790652
 GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.GKR.A	GordieHowe.Generated.Falcon512.Emulated.V2QParams.GKR.A.cert	14653750143629448535
 GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.GKR.A	GordieHowe.Generated.Falcon512.Emulated.V2QParams.GKR.A.cert.consts	15785260381651342916
 GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.GKR.A	GordieHowe.Generated.Falcon512.Emulated.V2QParams.GKR.A.cert.layered	6489298306051836276
@@ -17102,7 +17100,7 @@ GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Data	GordieHowe.Gene
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Data	GordieHowe.Generated.Falcon512.Ring.Carrier.QROMParams.data	9433848999160361773
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Data	GordieHowe.Generated.Falcon512.Ring.Carrier.QROMParams.runtimeInputs	5640312942354602327
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.FieldTable	GordieHowe.Generated.Falcon512.Ring.Carrier.QROMParams.fieldTable	10470078240901157520
-GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Figures	GordieHowe.Generated.Falcon512.Ring.Carrier.QROMParams.figures	2921678983130167954
+GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.Figures	GordieHowe.Generated.Falcon512.Ring.Carrier.QROMParams.figures	1625049319103240043
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.QROMParams.GKR.A.cert	5536404795517644485
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.QROMParams.GKR.A.cert.consts	15785260381651342916
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.QROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.QROMParams.GKR.A.cert.layered	2410990587519903296
@@ -17395,7 +17393,7 @@ GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Data	GordieHowe.Gener
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Data	GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams.data	14039409078390014276
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Data	GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams.runtimeInputs	6228029956352149039
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.FieldTable	GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams.fieldTable	8977296558522578153
-GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Figures	GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams.figures	10542998039481213870
+GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.Figures	GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams.figures	16857372957140253833
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams.GKR.A.cert	7728670123990156784
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams.GKR.A.cert.consts	15785260381651342916
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.ROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams.GKR.A.cert.layered	7113542610643272430
@@ -17688,7 +17686,7 @@ GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.Data	GordieHowe.Genera
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.Data	GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.data	8671961659266294523
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.Data	GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.runtimeInputs	15433499489700707616
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.FieldTable	GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.fieldTable	8977296558522578153
-GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.Figures	GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.figures	12853288658446702348
+GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.Figures	GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.figures	15260042019675479557
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.GKR.A.cert	13666924902211395991
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.GKR.A.cert.consts	15785260381651342916
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.GKR.A.cert.layered	15494030415784231534
@@ -17981,7 +17979,7 @@ GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.Data	GordieHowe.Gener
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.Data	GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.data	10078058779182977608
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.Data	GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.runtimeInputs	326288865102013819
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.FieldTable	GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.fieldTable	10470078240901157520
-GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.Figures	GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.figures	2846219476136615035
+GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.Figures	GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.figures	15633746454826831768
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.GKR.A.cert	6670830715342671112
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.GKR.A.cert.consts	15785260381651342916
 GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.GKR.A.cert.layered	4156620104966240773
@@ -18274,7 +18272,7 @@ GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.Data	GordieHowe.Gener
 GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.Data	GordieHowe.Generated.Falcon512.Ring.Native.QROMParams.data	16697485281663783247
 GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.Data	GordieHowe.Generated.Falcon512.Ring.Native.QROMParams.runtimeInputs	158477637813348944
 GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.FieldTable	GordieHowe.Generated.Falcon512.Ring.Native.QROMParams.fieldTable	12626090942685086212
-GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.Figures	GordieHowe.Generated.Falcon512.Ring.Native.QROMParams.figures	17913484223208156235
+GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.Figures	GordieHowe.Generated.Falcon512.Ring.Native.QROMParams.figures	16994700726922466353
 GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.QROMParams.GKR.A.cert	12842387999528290574
 GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.QROMParams.GKR.A.cert.consts	6391568558888136151
 GordieHoweCerts.Generated.Falcon512.Ring.Native.QROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.QROMParams.GKR.A.cert.layered	233076252828245538
@@ -18900,7 +18898,7 @@ GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.Data	GordieHowe.Genera
 GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.Data	GordieHowe.Generated.Falcon512.Ring.Native.ROMParams.data	7036353789748867887
 GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.Data	GordieHowe.Generated.Falcon512.Ring.Native.ROMParams.runtimeInputs	7632074017798917887
 GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.FieldTable	GordieHowe.Generated.Falcon512.Ring.Native.ROMParams.fieldTable	12909671884993495222
-GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.Figures	GordieHowe.Generated.Falcon512.Ring.Native.ROMParams.figures	5131553870713074767
+GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.Figures	GordieHowe.Generated.Falcon512.Ring.Native.ROMParams.figures	17985530458023628620
 GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.ROMParams.GKR.A.cert	16453487253620018434
 GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.ROMParams.GKR.A.cert.consts	3247455204296462708
 GordieHoweCerts.Generated.Falcon512.Ring.Native.ROMParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.ROMParams.GKR.A.cert.layered	7516578074012587242
@@ -19466,7 +19464,7 @@ GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.Data	GordieHowe.Generat
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.Data	GordieHowe.Generated.Falcon512.Ring.Native.V2Params.data	17632066179304590760
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.Data	GordieHowe.Generated.Falcon512.Ring.Native.V2Params.runtimeInputs	13993971935297371262
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.FieldTable	GordieHowe.Generated.Falcon512.Ring.Native.V2Params.fieldTable	12909671884993495222
-GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.Figures	GordieHowe.Generated.Falcon512.Ring.Native.V2Params.figures	4165046509845792914
+GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.Figures	GordieHowe.Generated.Falcon512.Ring.Native.V2Params.figures	11786029198561826434
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.V2Params.GKR.A.cert	10677393828203869766
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.V2Params.GKR.A.cert.consts	3247455204296462708
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.V2Params.GKR.A.cert.layered	18253965616571109813
@@ -20032,7 +20030,7 @@ GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.Data	GordieHowe.Genera
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.Data	GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.data	6875423061837154232
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.Data	GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.runtimeInputs	16162197349565881522
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.FieldTable	GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.fieldTable	12626090942685086212
-GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.Figures	GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.figures	2655715606851894068
+GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.Figures	GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.figures	18296075536525759973
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.GKR.A.cert	17699053137896307498
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.GKR.A.cert.consts	6391568558888136151
 GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.GKR.A	GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.GKR.A.cert.layered	8659492040398792095
@@ -20656,7 +20654,7 @@ GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.Data	GordieHowe.Generated.
 GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.Data	GordieHowe.Generated.MLDSA44.Emulated.QROMParams.data	12690757203317731926
 GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.Data	GordieHowe.Generated.MLDSA44.Emulated.QROMParams.runtimeInputs	14630474205205451473
 GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.FieldTable	GordieHowe.Generated.MLDSA44.Emulated.QROMParams.fieldTable	13422294458058301400
-GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.Figures	GordieHowe.Generated.MLDSA44.Emulated.QROMParams.figures	4655691528807400959
+GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.Figures	GordieHowe.Generated.MLDSA44.Emulated.QROMParams.figures	10537863093738972364
 GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.QROMParams.GKR.A.cert	11148942288675942485
 GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.QROMParams.GKR.A.cert.consts	12022824202822559408
 GordieHoweCerts.Generated.MLDSA44.Emulated.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.QROMParams.GKR.A.cert.layered	9146963465245860717
@@ -22171,7 +22169,7 @@ GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Data	GordieHowe.Generated.M
 GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Data	GordieHowe.Generated.MLDSA44.Emulated.ROMParams.data	14527169285611675009
 GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Data	GordieHowe.Generated.MLDSA44.Emulated.ROMParams.runtimeInputs	3177481857493727926
 GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.FieldTable	GordieHowe.Generated.MLDSA44.Emulated.ROMParams.fieldTable	10989785579424830787
-GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Figures	GordieHowe.Generated.MLDSA44.Emulated.ROMParams.figures	11703539299073598083
+GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.Figures	GordieHowe.Generated.MLDSA44.Emulated.ROMParams.figures	10254440684126273310
 GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.ROMParams.GKR.A.cert	17247273005733802051
 GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.ROMParams.GKR.A.cert.consts	14147122811087914047
 GordieHoweCerts.Generated.MLDSA44.Emulated.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.ROMParams.GKR.A.cert.layered	2156347425293238857
@@ -23708,7 +23706,7 @@ GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.Data	GordieHowe.Generated.ML
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.Data	GordieHowe.Generated.MLDSA44.Emulated.V2Params.data	4076811786473375031
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.Data	GordieHowe.Generated.MLDSA44.Emulated.V2Params.runtimeInputs	14360267139602110029
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.FieldTable	GordieHowe.Generated.MLDSA44.Emulated.V2Params.fieldTable	10989785579424830787
-GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.Figures	GordieHowe.Generated.MLDSA44.Emulated.V2Params.figures	17875413391692517838
+GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.Figures	GordieHowe.Generated.MLDSA44.Emulated.V2Params.figures	8668879536086433742
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.V2Params.GKR.A.cert	3134391424170921291
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.V2Params.GKR.A.cert.consts	14147122811087914047
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.V2Params.GKR.A.cert.layered	1151621360246099604
@@ -25648,7 +25646,7 @@ GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.Data	GordieHowe.Generated.M
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.Data	GordieHowe.Generated.MLDSA44.Emulated.V2QParams.data	1466640010350310919
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.Data	GordieHowe.Generated.MLDSA44.Emulated.V2QParams.runtimeInputs	14048019440832861885
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.FieldTable	GordieHowe.Generated.MLDSA44.Emulated.V2QParams.fieldTable	13422294458058301400
-GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.Figures	GordieHowe.Generated.MLDSA44.Emulated.V2QParams.figures	11707778793092705246
+GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.Figures	GordieHowe.Generated.MLDSA44.Emulated.V2QParams.figures	15208328114114715252
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.V2QParams.GKR.A.cert	11445244388012837726
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.V2QParams.GKR.A.cert.consts	12022824202822559408
 GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.GKR.A	GordieHowe.Generated.MLDSA44.Emulated.V2QParams.GKR.A.cert.layered	6818271506314488914
@@ -27529,7 +27527,7 @@ GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Data	GordieHowe.Generated.ML
 GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Data	GordieHowe.Generated.MLDSA44.Native.QROMParams.data	402099218383658667
 GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Data	GordieHowe.Generated.MLDSA44.Native.QROMParams.runtimeInputs	1881913580080287649
 GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.FieldTable	GordieHowe.Generated.MLDSA44.Native.QROMParams.fieldTable	6418453199782094746
-GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Figures	GordieHowe.Generated.MLDSA44.Native.QROMParams.figures	17910174411027688618
+GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Figures	GordieHowe.Generated.MLDSA44.Native.QROMParams.figures	11053230053687959650
 GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Native.QROMParams.GKR.A.cert	4075658412772895183
 GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Native.QROMParams.GKR.A.cert.consts	925891554449558386
 GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Native.QROMParams.GKR.A.cert.layered	6751797429156943473
@@ -28867,7 +28865,7 @@ GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Data	GordieHowe.Generated.MLD
 GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Data	GordieHowe.Generated.MLDSA44.Native.ROMParams.data	8842338169580858517
 GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Data	GordieHowe.Generated.MLDSA44.Native.ROMParams.runtimeInputs	2768171925981712067
 GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.FieldTable	GordieHowe.Generated.MLDSA44.Native.ROMParams.fieldTable	14669229406183949548
-GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Figures	GordieHowe.Generated.MLDSA44.Native.ROMParams.figures	6809855662022479790
+GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.Figures	GordieHowe.Generated.MLDSA44.Native.ROMParams.figures	16117678182804262794
 GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Native.ROMParams.GKR.A.cert	10333822294929721789
 GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Native.ROMParams.GKR.A.cert.consts	10156590011938508907
 GordieHoweCerts.Generated.MLDSA44.Native.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Native.ROMParams.GKR.A.cert.layered	7336173493670362256
@@ -31919,7 +31917,7 @@ GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Data	GordieHowe.Genera
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Data	GordieHowe.Generated.MLDSA44.Ring.Carrier.QROMParams.data	4596467331500402591
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Data	GordieHowe.Generated.MLDSA44.Ring.Carrier.QROMParams.runtimeInputs	16141039425593065333
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.FieldTable	GordieHowe.Generated.MLDSA44.Ring.Carrier.QROMParams.fieldTable	9053970786872703813
-GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Carrier.QROMParams.figures	3403640406200772501
+GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Carrier.QROMParams.figures	5343172144476890780
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.QROMParams.GKR.A.cert	9041729925167294008
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.QROMParams.GKR.A.cert.consts	6648281163789429877
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.QROMParams.GKR.A.cert.layered	7181779370917036759
@@ -33497,7 +33495,7 @@ GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.Data	GordieHowe.Generat
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.Data	GordieHowe.Generated.MLDSA44.Ring.Carrier.ROMParams.data	9520206387030899354
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.Data	GordieHowe.Generated.MLDSA44.Ring.Carrier.ROMParams.runtimeInputs	1136078412517824084
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.FieldTable	GordieHowe.Generated.MLDSA44.Ring.Carrier.ROMParams.fieldTable	15549172819580361376
-GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Carrier.ROMParams.figures	10062544570645251130
+GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Carrier.ROMParams.figures	15313598983471526450
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.ROMParams.GKR.A.cert	196614732021246358
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.ROMParams.GKR.A.cert.consts	8648166717931695537
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.ROMParams.GKR.A.cert.layered	16957739138244404940
@@ -36613,7 +36611,7 @@ GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.EmulatedSource.ShapeFact
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.EmulatedSource.Shapes	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.EmulatedSource.Shapes.embedding_native_2eH_data	16068813025199247513
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.EmulatedSource.Structure	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.EmulatedSource.Structure.records	15242838469497154720
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.FieldTable	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.fieldTable	15549172819580361376
-GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.Figures	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.figures	15422248605469414712
+GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.Figures	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.figures	15833691969730950640
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.GKR.A.cert	16302148192507707223
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.GKR.A.cert.consts	4828723832135091729
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2Params.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2Params.GKR.A.cert.layered	13738203324695400973
@@ -40065,7 +40063,7 @@ GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.ShapeFac
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.Shapes	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.Shapes.embedding_native_2eH_data	14951842598410105671
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.Structure	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.Structure.records	12612640486354735698
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.FieldTable	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.fieldTable	9053970786872703813
-GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.figures	16723558941231493789
+GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.figures	3993841850181945155
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.GKR.A.cert	4606597490662342975
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.GKR.A.cert.consts	9619842057682586999
 GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.GKR.A.cert.layered	11618578891538693906
@@ -42001,7 +41999,7 @@ GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Data	GordieHowe.Generat
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Data	GordieHowe.Generated.MLDSA44.Ring.Native.QROMParams.data	7271111398121345037
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Data	GordieHowe.Generated.MLDSA44.Ring.Native.QROMParams.runtimeInputs	6499577140266029295
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.FieldTable	GordieHowe.Generated.MLDSA44.Ring.Native.QROMParams.fieldTable	1546446205880506232
-GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Native.QROMParams.figures	16679170572674949842
+GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Native.QROMParams.figures	8045387099294800862
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.QROMParams.GKR.A.cert	12730184056359703185
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.QROMParams.GKR.A.cert.consts	10840172244244082120
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.QROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.QROMParams.GKR.A.cert.layered	17398082787313150889
@@ -43411,7 +43409,7 @@ GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Data	GordieHowe.Generate
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Data	GordieHowe.Generated.MLDSA44.Ring.Native.ROMParams.data	9077062709801927644
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Data	GordieHowe.Generated.MLDSA44.Ring.Native.ROMParams.runtimeInputs	4454313410481787616
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.FieldTable	GordieHowe.Generated.MLDSA44.Ring.Native.ROMParams.fieldTable	11628859812088030234
-GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Native.ROMParams.figures	5506653241089868906
+GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Native.ROMParams.figures	16723286627242097900
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.ROMParams.GKR.A.cert	2965613757615595931
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.ROMParams.GKR.A.cert.consts	10840172244244082120
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.ROMParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.ROMParams.GKR.A.cert.layered	17045701885719315468
@@ -44815,7 +44813,7 @@ GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Data	GordieHowe.Generated
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Data	GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.data	16485902222574022660
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Data	GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.runtimeInputs	10842659741547974812
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.FieldTable	GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.fieldTable	11628859812088030234
-GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Figures	GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.figures	6701851692607326701
+GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Figures	GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.figures	8260143946869944207
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.GKR.A.cert	6778093383096006645
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.GKR.A.cert.consts	4156678840296915368
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.GKR.A.cert.layered	11285167859490393878
@@ -46231,7 +46229,7 @@ GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Data	GordieHowe.Generate
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Data	GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.data	13556774500339648735
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Data	GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.runtimeInputs	5011114057138260880
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.FieldTable	GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.fieldTable	1546446205880506232
-GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.figures	12692391915955021730
+GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Figures	GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.figures	12214603270221497469
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.GKR.A.cert	3277081542324835672
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.GKR.A.cert.consts	4156678840296915368
 GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.GKR.A	GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.GKR.A.cert.layered	6839284717579264004
@@ -49762,7 +49760,7 @@ GordieHoweNative.Language.ProgramData	GordieHowe.ProgramData.sourceRoles	9222483
 GordieHoweNative.Language.ProgramData	GordieHowe.RuntimeInputs	11132896613307238427
 GordieHoweNative.Language.ProgramData	GordieHowe.RuntimeInputs.choices	8729090084608126542
 GordieHoweNative.Language.ProgramData	GordieHowe.RuntimeInputs.fieldTable	13957145604837414434
-GordieHoweNative.Language.ProgramData	GordieHowe.RuntimeInputs.figs	10677021056852820023
+GordieHoweNative.Language.ProgramData	GordieHowe.RuntimeInputs.figs	7440286872553418570
 GordieHoweNative.Language.ProgramData	GordieHowe.RuntimeInputs.figures	4366678055286636485
 GordieHoweNative.Language.ProgramData	GordieHowe.RuntimeInputs.mk	2507712017
 GordieHoweNative.Language.ProgramData	GordieHowe.RuntimeInputs.params	3426751086055229092
@@ -52129,26 +52127,25 @@ GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ForkGran
 GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ForkGrants.linear	16810399275209634400
 GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ForkGrants.mk	3906694741
 GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ForkGrants.stage	12834294968009806164
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures	17325603971429150103
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.D	16973432610882469516
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures	3637244614149970715
 GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.N	10056724144327983221
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.chernoff	2575495760701639695
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.defaultLoads	10023596565059348278
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.doubledSources	16852477863493770024
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.errorExp	6630478964752791003
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.errorMax	17954413622468932788
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.k	13984646447218946110
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.chernoff	6630478964752791003
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.defaultLoads	16852477863493770024
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.doubledSources	3871529618439873067
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.errorExp	17954413622468932788
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.errorMax	13984646447218946110
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.k	7314480220668206689
 GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.kq	3814361124198905698
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.mk	1752109814
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.mk	2440854543
 GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.nq	9470213206970370807
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.pos	7314480220668206689
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.rec	2805544578
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.pos	16973432610882469516
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.rec	1420813753
 GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.rounds	16421809403943466813
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.sealing	6207229973152225551
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.zDen	17903252889059924515
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.zNum	6268727834095936980
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.sealing	3584098157344760746
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.zDen	6268727834095936980
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.ProgramFigures.zNum	2575495760701639695
 GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.instDecidableEqProgramFigures	12324438961743911522
-GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.instDecidableEqProgramFigures.decEq	8129194523409635153
+GordieHoweNative.ProofSystem.Program.Figures	GordieHowe.RealizedProgram.instDecidableEqProgramFigures.decEq	13784487043650169108
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.DomainFig	7737181959006154361
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.DomainFig.Lmax	11361317125422265972
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.DomainFig.Lr	4777374842068879869
@@ -52183,12 +52180,11 @@ GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.Fig
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.chalLoadN	5316681219481075477
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.chernoffB	8782362299541991170
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.chernoffRunB	5921241009174622979
-GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.digestsN	14572010500628186238
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.dyadicCeilN	7390949433743469775
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.errorMaxN	2552523438626533456
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.extraBytes	8780680314972482527
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.figuresB	16352621374834722248
-GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.figuresOf	7349080406853958651
+GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.figuresOf	12304271462109034988
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.fracSumN	1120247689213670899
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.hashBytesN	5470533329665959302
 GordieHoweNative.ProofSystem.Program.FiguresCheck	GordieHowe.RealizedProgram.FigCheck.kqN	5369715340086333716
@@ -54376,4 +54372,4 @@ LatticeCrypto.Ring.VectorBackend	LatticeCrypto.vectorNegacyclicRing	713150001336
 # library VCVio: 2
 # external	VCVio	arrayVectorEquivFin
 # external	VCVio	instFintypeVector
-# total: headlines 374; project declarations 51967 (GordieHowe 12194, GordieHoweCerts 35983, GordieHoweNative 3400, GordieHoweCheck 0, LatticeCrypto 362, HashSig 12, ArkLib 16, CompPoly 0, Polygero 0); external constants 1658 (Batteries 4, Init 642, Mathlib 1010, VCVio 2)
+# total: headlines 374; project declarations 51963 (GordieHowe 12192, GordieHoweCerts 35983, GordieHoweNative 3398, GordieHoweCheck 0, LatticeCrypto 362, HashSig 12, ArkLib 16, CompPoly 0, Polygero 0); external constants 1658 (Batteries 4, Init 642, Mathlib 1010, VCVio 2)

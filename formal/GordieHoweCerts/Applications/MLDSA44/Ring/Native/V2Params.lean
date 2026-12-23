@@ -42,7 +42,7 @@ The configurations are `GordieHowe.Configuration.ofCertifiedWith` at the generat
 
 The figures (`GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.figures`): at most `1316` rounds,
 trees of at most `3492` leaves, `68` queried leaves, `3522` verifier queries, round errors at most
-`122880 / 2^140`, `2633` digests per input, `6351` positions and `32`-byte digests; SampleInBall's
+`122880 / 2^140`, `6351` positions and `32`-byte digests; SampleInBall's
 two challenges are drawn twice; the loads are checked with granted points, and the argument is
 sealed.
 

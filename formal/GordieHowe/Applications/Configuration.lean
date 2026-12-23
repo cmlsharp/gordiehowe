@@ -25,7 +25,7 @@ This module states them once, generically:
   data, its transcript, the Fiat–Shamir salt length, the relation and the witness map,
   the honest prover and its completeness error as type families, the fixed honest strategy, and the
   figures: rounds, Chernoff exponent and point, leaves, queried leaves, verifier queries, the
-  largest round error, digests per input, query caps, positions and the digest length);
+  largest round error, the domains' bound, query caps, positions and the digest length);
 * `GordieHowe.Configuration.GrantedFacts`: the facts the generic proofs use, and `GordieHowe.Configuration.Facts`, the form
   of a configuration without granted points, which extends it. Among them are the witness map
   into the relation (`witnessMap_mem`), from which the knowledge guarantees of the end-to-end
@@ -196,8 +196,6 @@ structure _root_.GordieHowe.Configuration.{u} where
   errorExp : ℕ
   /-- The numerator of the bound on the sum of the round errors, at denominator `2^errorExp`. -/
   errorSum : ℕ
-  /-- The bound on the digests of one chain input with the final digests. -/
-  D : ℕ
   /-- The bound on the domains of every proof system's IOP, one Merkle tree each. -/
   domains : ℕ
   /-- The query cap of the quantum headlines (`2^40` at the ROM parameters, `2^100` at the QROM
@@ -261,9 +259,6 @@ structure GrantedFacts : Prop where
   errorSum_le : ∀ C, ∑ c, (R.sound C).error c ≤ (R.errorSum : ℝ≥0) / 2 ^ R.errorExp
   /-- The bound on the sum is at most `rounds` largest. -/
   errorSum_le_rounds : R.errorSum ≤ R.rounds * R.errorMax
-  /-- The digests of one chain input, the final digests and the seeding's are at most `D`. -/
-  digests_le : ∀ C,
-    max 2 (ProofSystemTranscript.digests (C := R.iop C)) + (R.iop C).merges.nJ + 1 ≤ R.D
   /-- Every proof system's IOP has at most `domains` domains. -/
   domains_le : ∀ C, (R.iop C).m ≤ R.domains
   /-- The trees have `pos` leaves in all. -/
@@ -434,11 +429,12 @@ noncomputable abbrev knowledgeErrorQROMAtFigures (_F : R.GrantedFacts) (t : ℕ)
       (((max 2 R.domains + 1) * t : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k))
 
 /-- **The paper's classical knowledge error at `t` queries** (the adversary's and the verifier's),
-at the configuration's figures: `t (errorMax/2^errorExp + D t/2^(8k))`. -/
+at the configuration's figures: `t (errorMax/2^errorExp + (max 2 domains + 1) t/2^(8k))`, with
+`domains` the configuration's bound on the domains of every proof system's IOP. -/
 @[config_template]
 noncomputable abbrev knowledgeErrorROMAtFigures (_F : R.GrantedFacts) (t : ℕ) : ℝ≥0∞ :=
   (t : ℝ≥0∞) * ((((R.errorMax : ℝ≥0) / 2 ^ R.errorExp : ℝ≥0) : ℝ≥0∞) +
-    ((R.D * t : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k))
+    (((max 2 R.domains + 1) * t : ℕ) : ℝ≥0∞) / 2 ^ (8 * R.k))
 
 /-- **The paper's quantum extraction error against `t`-query adversaries** (paper `thm:e2e`(2),
 `errks(t)`): the quantum knowledge error at the configuration's figures at the adversary's and
@@ -621,15 +617,6 @@ theorem knowledgeErrorQROMAtFigures_mono {t t' : ℕ} (h : t ≤ t') :
   unfold knowledgeErrorQROMAtFigures
   gcongr
 
-include F in
-/-- **The domains bound the collision coefficient by the figure**: `max 2 m + 1 ≤ D`, the `m`
-domains among the `rounds · m` digests of a chain input (`GrantedFacts.digests_le`). -/
-theorem max_domains_add_one_le (C : R.ProofSystem) : max 2 (R.iop C).m + 1 ≤ R.D := by
-  have h1 := F.digests_le C
-  have hm : (R.iop C).m ≤ ProofSystemTranscript.digests (C := R.iop C) :=
-    Nat.le_mul_of_pos_left _ (one_le_sum_rounds R C)
-  omega
-
 /-- **The quantum knowledge error is at most its value at the figures**: the proof system's
 `m` domains are at most `domains` (`GrantedFacts.domains_le`). -/
 @[config_template]
@@ -666,8 +653,8 @@ theorem knowledgeError_slot_le (C : R.ProofSystem) (t : ℕ) :
 /-- **The classical extraction error is at most the paper's expression**:
 `extractionErrorROM C t ≤ extractionErrorROMAtFigures t`, since `errorSum ≤ rounds · errorMax`
 (`GrantedFacts.errorSum_le_rounds`), `rounds + 1 ≤ kq` (`GrantedFacts.kq_ge`, `one_le_sum_rounds`)
-and `max 2 m + 1 ≤ D` (`GrantedFacts.digests_le`, the `m` domains among the `rounds · m` digests of
-a chain input). -/
+and `max 2 m + 1 ≤ max 2 domains + 1`, the proof system's `m` domains at most `domains`
+(`GrantedFacts.domains_le`). -/
 @[config_template]
 theorem extractionErrorROM_le_atFigures (C : R.ProofSystem) (t : ℕ) :
     extractionErrorROM R F C t ≤ extractionErrorROMAtFigures R F t := by
@@ -675,12 +662,10 @@ theorem extractionErrorROM_le_atFigures (C : R.ProofSystem) (t : ℕ) :
     have := F.kq_ge C
     have := (one_le_sum_rounds R C).trans (F.rounds_le C)
     omega
-  have hD : max 2 (R.iop C).m + 1 ≤ R.D := by
-    have h1 := F.digests_le C
-    have hm : (R.iop C).m ≤ ProofSystemTranscript.digests (C := R.iop C) :=
-      Nat.le_mul_of_pos_left _ (one_le_sum_rounds R C)
+  have hD : max 2 (R.iop C).m + 1 ≤ max 2 R.domains + 1 := by
+    have := F.domains_le C
     omega
-  refine knowledgeErrorROMTyped_le_mul _ _ _ _ R.D ?_ hD
+  refine knowledgeErrorROMTyped_le_mul _ _ _ _ (max 2 R.domains + 1) ?_ hD
   calc (R.errorSum : ℝ≥0) / 2 ^ R.errorExp + (R.errorMax : ℝ≥0) / 2 ^ R.errorExp
       ≤ ((R.rounds * R.errorMax : ℕ) : ℝ≥0) / 2 ^ R.errorExp +
           (R.errorMax : ℝ≥0) / 2 ^ R.errorExp := by
@@ -929,14 +914,17 @@ theorem simExtractionErrorQROM_le_atFigures (C : R.ProofSystem) (tq Q : ℕ) :
 /-- **The simulation-extraction error in the ROM is at most its value at the figures**:
 `simQueries_le` bounds the simulator's queries (`knowledgeErrorROMAtFigures_mono`), and
 `Configurations.knowledgeErrorROM_le` the round error and the collision coefficient
-(`max_domains_add_one_le`). -/
+`max 2 m + 1`, the `m` domains at most `domains` (`GrantedFacts.domains_le`). -/
 @[config_template]
 theorem simExtractionErrorROM_le_atFigures (C : R.ProofSystem) (tq Q : ℕ) :
     simExtractionErrorROM R F C tq Q ≤ simExtractionErrorROMAtFigures R F tq Q := by
   have hq := simQueries_le R F C
   have hT : tq + Q * simQueries R F C + R.kq ≤ tq + Q * simQueriesBound R F + R.kq := by gcongr
+  have hD : max 2 (R.iop C).m + 1 ≤ max 2 R.domains + 1 := by
+    have := F.domains_le C
+    omega
   refine ((Configurations.knowledgeErrorROM_le (k := (R.T C).k)
-    (t := tq + Q * simQueries R F C + R.kq) (D := R.D) (max_domains_add_one_le R F C)
+    (t := tq + Q * simQueries R F C + R.kq) (D := max 2 R.domains + 1) hD
     (F.error_le C)).trans_eq
     (by rw [F.k_eq C])).trans (knowledgeErrorROMAtFigures_mono R F hT)
 

@@ -541,7 +541,6 @@ configuration's argument. -/
   errorMax := cp.figures.errorMax
   errorExp := cp.figures.errorExp
   errorSum := errorSum
-  D := cp.figures.D
   domains := ir.domains.length
   qQ := ps.quantumQueryCap
   qR := 2 ^ 64
@@ -588,7 +587,6 @@ configuration's argument. -/
   errorMax := cp.figures.errorMax
   errorExp := cp.figures.errorExp
   errorSum := errorSum
-  D := cp.figures.D
   domains := ir.domains.length
   qQ := ps.quantumQueryCap
   qR := 2 ^ 64
@@ -651,8 +649,6 @@ theorem ofCertified_grantedFacts {F : Frontend cp src Stmt W' HonestIn} (hF : F.
   error_le := CertifiedFront.maxRoundError_le cp src F
   errorSum_le := hsum
   errorSum_le_rounds := hsr
-  digests_le C := (cp.figuresOk.figures (B := C) (Lw := CertifiedSource.forkLowering cp src C)
-    (f := F.stmtOf)).digests_le
   pos_eq C := (cp.figuresOk.figures (B := C) (Lw := CertifiedSource.forkLowering cp src C)
     (f := F.stmtOf)).pos_eq
   domains_le _ := le_rfl
@@ -708,8 +704,6 @@ theorem ofCertifiedWith_grantedFacts {F : FrontendWith cp src Stmt W' HonestIn} 
   error_le := CertifiedFrontWith.maxRoundError_le cp src F
   errorSum_le := hsum
   errorSum_le_rounds := hsr
-  digests_le C := (cp.figuresOk.figuresWith (B := C)
-    (Lw := CertifiedSource.forkLowering cp src C) (f := F.stmtOf) F.ok).digests_le
   pos_eq C := (cp.figuresOk.figuresWith (B := C) (Lw := CertifiedSource.forkLowering cp src C)
     (f := F.stmtOf) F.ok).pos_eq
   domains_le _ := le_rfl

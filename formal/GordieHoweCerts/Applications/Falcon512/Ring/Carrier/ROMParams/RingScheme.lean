@@ -138,8 +138,8 @@ omit [Fintype G.KeyCoins] [DecidableEq G.KeyCoins] [Nonempty G.KeyCoins] [Fintyp
 /-- **The figures of `ringIop`** (`RealizedProgram.ProgramFigures.Check.figuresWith`, the generated
 figures),
 the configuration's: at most `955` rounds, trees of at most `2560` leaves, `96` queried leaves,
-`3160` verifier queries, `958` digests per input and `2560` positions. -/
-theorem ringFigures : (ringIop G C).Figures 955 2560 96 3160 958 2560 :=
+`3160` verifier queries and `2560` positions. -/
+theorem ringFigures : (ringIop G C).Figures 955 2560 96 3160 2560 :=
   by simpa only [figures_eq, show certified.figures = figures from rfl] using
     certified.figuresOk.figuresWith (B := C) (Lw := forkLowering C) (f := Ring.stmtOf) Ring.ringOk
 

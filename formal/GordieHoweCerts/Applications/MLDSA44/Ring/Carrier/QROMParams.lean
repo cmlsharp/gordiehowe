@@ -38,7 +38,7 @@ of the generic templates (`GordieHowe.Configuration.CertifiedSource`,
 
 The figures: at most `2273` rounds, every round's load within `2^-940`, trees of at most `6144`
 leaves, `342` queried leaves, `9338` verifier queries, round errors at most `16329473 / 2^260`,
-`4549` digests per input, the quantum query cap `2^100` and the classical query cap `2^64`, `10213` positions and
+the quantum query cap `2^100` and the classical query cap `2^64`, `10213` positions and
 `48`-byte digests.
 
 * **The honest relation** (`ringHonestRel msgLen relH`): statements that pass the check and whose
@@ -150,9 +150,8 @@ theorem ringMergeBounds (hmsg : msgLen ≤ 2 ^ 19) : (ringTranscript msgLen C).M
   Configuration.mergeBoundsWith certified source (frontendFacts hmsg) (by norm_num) C
 
 /-- **The figures of `ringIop`** (`RealizedProgram.ProgramFigures.Check.figuresWith`, the generated figures): at
-most `2273` rounds, trees of at most `6144` leaves, `342` queried leaves, `9338` verifier queries, `4549`
-digests per input and `10213` positions. -/
-theorem ringFigures : (ringIop msgLen C).Figures 2273 6144 342 9338 4549 10213 :=
+most `2273` rounds, trees of at most `6144` leaves, `342` queried leaves, `9338` verifier queries and `10213` positions. -/
+theorem ringFigures : (ringIop msgLen C).Figures 2273 6144 342 9338 10213 :=
   by simpa only [figures_eq, show certified.figures = figures from rfl] using
     certified.figuresOk.figuresWith (B := C) (Lw := ringLowering C) ringOk
 

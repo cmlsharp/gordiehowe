@@ -41,7 +41,7 @@ The configurations are `GordieHowe.Configuration.ofCertifiedWith` at the generat
 
 The figures (`GordieHowe.Generated.MLDSA44.Ring.Carrier.V2QParams.figures`): at most `1320` rounds,
 trees of at most `4189` leaves, `141` queried leaves, `4620` verifier queries, round errors at most
-`402417 / 2^260`, `2641` digests per input, `8285` positions and `48`-byte digests; the loads are
+`402417 / 2^260`, `8285` positions and `48`-byte digests; the loads are
 checked with granted points, and the argument is sealed.
 
 The Fiat–Shamir label is the carrier's, `gordiehowe:ml-dsa-44-private-ring-carrier`
