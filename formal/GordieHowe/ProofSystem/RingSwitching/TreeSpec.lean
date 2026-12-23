@@ -54,10 +54,6 @@ inductive StageMode (S0 : Subfield K) (pre : ι → Prop) :
   /-- Squaring-chain masks over `GF(2^m)`. -/
   | squaringChain {m d : ℕ} [ExpChar K 2] (C : ChainCells ι m d) :
       StageMode S0 pre (MaskScheme.squaringChainOver C)
-  /-- Squaring-chain masks over `GF(2)` in the form of domain H's bit stage
-  (`MaskScheme.squaringChain`). -/
-  | squaringChainBit {d : ℕ} [ExpChar K 2] (C : SquaringChainCells ι d) :
-      StageMode S0 pre (MaskScheme.squaringChain C)
 
 /-- **A stage's mask condition from the prefix condition**: subfield masks' cells are prefix cells
 in `S0`; squaring-chain masks need nothing. -/
@@ -70,7 +66,6 @@ theorem StageMode.valid {S0 : Subfield K} {pre : ι → Prop} {p m d : ℕ} [Exp
     rw [hS0]
     exact hx _ (hcells k i)
   | squaringChain C => trivial
-  | squaringChainBit C => trivial
 
 /-! ### The residual condition of a stage's masks -/
 

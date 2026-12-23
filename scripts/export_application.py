@@ -95,10 +95,33 @@ V2_STEPS = (
     # (not an application).
     ("v2-quartic", "quartic", "gordiehowe/tests/gordiehowe_degree_d_export_test",
      "DegreeDExport.Export"),
+    ("v2-quartic-gf128", "quartic-gf128", "gordiehowe/tests/gordiehowe_degree_d_export_test",
+     "DegreeDExport.ExportGF128"),
+    ("v2-quartic-gf128-free", "quartic-gf128-free",
+     "gordiehowe/tests/gordiehowe_degree_d_export_test", "DegreeDExport.ExportGF128Free"),
+    # The smallest relation over GF(2^256), formal's fixtures of the exported packing edges (not
+    # applications).
+    ("qrom-bit-not", "bit-not", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Default"),
+    ("qrom-bit-not-tower", "bit-not-tower", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Tower"),
+    ("qrom-bit-not-chain2", "bit-not-chain2", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Chain2"),
+    ("qrom-bit-not-chain4", "bit-not-chain4", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Chain4"),
+    ("qrom-bit-not-chain8", "bit-not-chain8", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Chain8"),
+    ("qrom-bit-not-byte", "bit-not-byte", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Byte"),
+    ("qrom-bit-not-nibble", "bit-not-nibble", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Nibble"),
 )
 V2_PROFILES = tuple(dict.fromkeys(step[0] for step in V2_STEPS))
 # The profiles of test fixtures, not applications: --list leaves them out.
-FIXTURE_PROFILES = ("v2-link-exact", "v2-link-rescaled", "v2-quartic")
+FIXTURE_PROFILES = ("v2-link-exact", "v2-link-rescaled", "v2-quartic", "v2-quartic-gf128",
+                    "v2-quartic-gf128-free", "qrom-bit-not", "qrom-bit-not-tower",
+                    "qrom-bit-not-chain2", "qrom-bit-not-chain4", "qrom-bit-not-chain8",
+                    "qrom-bit-not-byte", "qrom-bit-not-nibble")
 
 
 def source_commit(build):

@@ -535,7 +535,12 @@ std::string write_plan(const C &cs, const std::string &dir,
   const compiler::ProgramData program = compiler::build_program(cs, meta);
   const compiler::ProofModuleData data =
       compiler::proof_module_data(cs, meta, program, sources);
-  if (system != nullptr) *system = compiler::system_plan(data);
+  // A program whose proof system the export cannot state (system_plan's
+  // `why`) fails the export, as it would leave out the data and check
+  // modules.
+  const compiler::SystemPlan sp = compiler::system_plan(data);
+  if (!sp.ok) throw std::runtime_error("plan export: no proof system: " + sp.why);
+  if (system != nullptr) *system = sp;
   std::vector<std::pair<std::string, std::string>> modules;
   modules.emplace_back(compiler::lean_plan_file(dir, meta), plan);
   modules.emplace_back(compiler::lean_program_file(dir, meta), program.text);
@@ -745,12 +750,18 @@ inline void check_v2_modules(const std::string &dir,
                   "  delta data\n  gh_native_check\n"));
   EXPECT_TRUE(has(read(kernel / name / "Fields.lean"),
                   "theorem fieldsOk : data.fieldsB = true := by\n"));
+  EXPECT_TRUE(has(read(native / (name + ".lean")),
+                  "theorem edgeBasesOk : data.fieldTable.edgeBasesB = true := by\n"
+                  "  delta data\n  gh_native_check\n"));
+  EXPECT_TRUE(has(read(kernel / name / "EdgeBases.lean"),
+                  "theorem edgeBasesOk : data.fieldTable.edgeBasesB = true := by\n"));
   EXPECT_TRUE(has(read(base / "Pending/Small.lean"),
-                  "theorem packingsOk : data.PackingsOk := by\n"));
+                  "theorem packingsShapeOk : data.PackingsShapeOk := by\n"));
   EXPECT_TRUE(has(read(base / "Pending/Model.lean"),
                   "theorem model : data.interp.Model data.params data.program [] :=\n"));
   const std::string core = read(base / "Core.lean");
   EXPECT_TRUE(has(core, "theorem checked : CheckedConditions data " + fv + " :=\n"));
+  EXPECT_TRUE(has(core, "theorem packingsOk : data.PackingsOk :=\n  .of_shape ")) << core;
   EXPECT_TRUE(has(core, "  fieldTable := fieldTableOk\n\nend ")) << core;
   EXPECT_FALSE(has(core, "unsealed")) << core;
   const std::string certified = read(base / "Certified.lean");

@@ -226,6 +226,44 @@ theorem log_zero : 𝒜.log h 0 = ∅ := rfl
 theorem size_log_le (i : ℕ) : (𝒜.log h i).size ≤ i :=
   (size_logOf_le h _).trans (by simp)
 
+/-- **A recorded answer stays recorded**: the log after `i` queries is contained in the log after
+`j ≥ i` queries. -/
+theorem lookup_log_of_le {i j : ℕ} (hij : i ≤ j) {a : A} {b : B}
+    (ha : (𝒜.log h i).lookup a = some b) : (𝒜.log h j).lookup a = some b := by
+  unfold log at ha ⊢
+  rw [lookup_logOf] at ha ⊢
+  split_ifs at ha with hm
+  rw [if_pos ((𝒜.queries_prefix h hij).subset hm)]
+  exact ha
+
+omit [DecidableEq A] in
+/-- **Query `i` is among the first `j > i` queries.** -/
+theorem queryAt_mem_queries {i j : ℕ} (hij : i < j) : 𝒜.queryAt h i ∈ 𝒜.queries h j :=
+  (𝒜.queries_prefix h (Nat.succ_le_of_lt hij)).subset (by
+    rw [queries_succ]
+    exact List.mem_append_right _ (List.mem_singleton_self _))
+
+/-- **A query is fresh at one step at most**: the steps `j < t` whose query is `a` and fresh, and
+whose log before them satisfies a property `p` that the log keeps (`hp`), number at most one,
+and none unless the final log satisfies `p`. -/
+theorem sum_freshPad_le (a : A) (p : DB A B → Prop) [DecidablePred p]
+    (hp : ∀ j ≤ t, p (𝒜.log h j) → p (𝒜.log h t)) :
+    ∑ j : Fin t, (if 𝒜.queryAt h j = a ∧ 𝒜.queryAt h j ∉ 𝒜.queries h j ∧ p (𝒜.log h j)
+      then (1 : ℝ≥0∞) else 0) ≤ if p (𝒜.log h t) then 1 else 0 := by
+  classical
+  rw [Finset.sum_boole]
+  by_cases hpt : p (𝒜.log h t)
+  · rw [if_pos hpt]
+    refine Nat.cast_le_one.2 (Finset.card_le_one.2 fun i hi i' hi' => ?_)
+    simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hi hi'
+    by_contra hne
+    rcases lt_or_gt_of_ne (fun e : (i : ℕ) = i' => hne (Fin.ext e)) with hlt | hlt
+    · exact hi'.2.1 (hi'.1 ▸ hi.1 ▸ 𝒜.queryAt_mem_queries h hlt)
+    · exact hi.2.1 (hi.1 ▸ hi'.1 ▸ 𝒜.queryAt_mem_queries h hlt)
+  · rw [if_neg hpt, nonpos_iff_eq_zero, Nat.cast_eq_zero, Finset.card_eq_zero,
+      Finset.filter_eq_empty_iff]
+    exact fun i _ hi => hpt (hp i i.2.le hi.2.2)
+
 variable {𝒜 h}
 
 /-- **The run up to step `j` reads the oracle only on its queries**: changing `h` at a point `v`

@@ -123,14 +123,21 @@ theorem p_eq (R : ir.FieldReady I d P) :
   simp only [fieldOkB, Bool.and_eq_true, beq_iff_eq] at h
   exact h.2.1.2
 
-/-- **The forms of the domain's proof**: the program's (`RealizedProgram.domainForms`), which fit
-its batches (`FormsOk.fits`). -/
+/-- **The forms of the domain's proof**: the program's (`RealizedProgram.domainForms`), with the
+squaring-chain stage where the parameters' packing of the domain has a squaring-chain edge
+(`chainEdges`), which fit its batches (`FormsOk.fits`). -/
 def forms (R : ir.FieldReady I d P) : ir.FitForms d where
-  toDomainForms := ir.domainForms d R.formsOk.domain
+  toDomainForms := ir.domainForms d R.formsOk.domain (!(chainEdges (P.packingOf d)).isEmpty)
   fit b hb := by
     have hbb : ir.batch b = ir.batches[b.1] := by simp [batch, List.getD_eq_getElem _ _ b.2]
     rw [hbb] at hb ⊢
     exact R.formsOk.fits _ (List.getElem_mem b.2) hb
+
+/-- **The domain's forms have the squaring-chain stage exactly where the parameters' packing of
+the domain has a squaring-chain edge.** -/
+theorem forms_chain (R : ir.FieldReady I d P) :
+    R.forms.chain = !(chainEdges (P.packingOf d)).isEmpty :=
+  rfl
 
 /-- **A batch's terminal in the domain's forms is the program's.** -/
 theorem forms_batch (R : ir.FieldReady I d P) (b : Fin ir.batches.length) :

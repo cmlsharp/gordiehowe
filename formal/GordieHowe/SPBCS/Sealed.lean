@@ -39,13 +39,18 @@ queries the seal's input, so the sealed verifier makes the same queries as the v
 * `prob_sealed_unrecorded_le`: the probability that a stream point of a challenge round of an
   accepted sealed proof is not in the adversary's log while the run has no digest collision: one
   guess per verifier step, `kq/2^(8k)`.
-* `expansionSealed`: the verifier's queries on a sealed claim, padded with a Merkle-node query
-  (not a stream point, so a fresh padding answer costs collision terms only).
-* `knowledgeErrorROMSealed`, `knowledge_of_causalRBR_rom_joint_sealed`: the sealed ROM knowledge
-  bound, `t κ + (t + kq)(max 2 T + 1)(t + kq)/2^(8k) + kq/2^(8k)`; `knowledgeErrorROMSealed_le`:
-  at most the bound with guessing term `kq ((max 2 c + nJ) t + 1)/2^(8k)`.
-* `knowledge_of_causalRBR_rom_joint_typed_sealed`: the unsealed typed bound for the sealed
-  verifier, through `AcceptsSealed.accepts`.
+* `expansionSealed`: the verifier's queries on a sealed claim, padded with a query `pad`: a
+  Merkle-node query for the knowledge bound (no stream point, so a fresh padding answer costs
+  collision terms only), the extractor table's `xof` padding for simulation extraction, charged
+  when the log hits it (`PadHit`, `prob_log_padHit_le`).
+* `SealedEscape`, `sealedEscape_of_accepts`, `prob_sealedEscape_le`: an accepted sealed claim whose
+  log has no digest collision and does not extract escapes, with probability at most
+  `t κ + max 2 T C(t + kq, 2)/2^(8k) + kq/2^(8k)` plus the probability that the log hits the
+  padding: the collision bound of each step at the answers before it (`prob_log_sealed_bad_le`)
+  and one guess per verifier step (`prob_sealed_unrecorded_le`).
+* `knowledge_of_causalRBR_rom_joint_sealed`: the sealed ROM knowledge bound
+  `knowledgeErrorROMSealed`, `t κ + (max 2 T + 1) C(t + kq, 2)/2^(8k) + kq/2^(8k)`, adding the
+  digest collisions of the run (`prob_log_collision_le`).
 -/
 
 namespace GordieHowe.SPBCS
@@ -513,72 +518,57 @@ section Unrecorded
 variable [∀ j i, Nonempty ((P j).Challenge i)] (M : SPBCS Mg P X k kN kS L e)
   {V : X → FullTr P t → Bool}
 
-/-- **The verifier's queries on a sealed claim**, padded with a Merkle-node query of zero digests:
-not a stream point, so a fresh padding answer costs collision terms only. -/
-def expansionSealed (Qs : ∀ x, M.IOPQueries V x) :
+/-- **The verifier's queries on a sealed claim**, padded with the query `pad`: the knowledge
+bound pads with a Merkle-node query of zero digests, which is no stream point, so a fresh padding
+answer costs collision terms only; the simulation-extraction bound pads as the extractor's query
+table does. -/
+def expansionSealed (Qs : ∀ x, M.IOPQueries V x) (pad : Query k kN kS L) :
     Expansion (Query k kN kS L) (Out k e) (Claim X M.SealedProof) :=
-  GordieHowe.OracleProg.toExpansion (fun c => M.queryProg c.stmt c.proof.proof (Qs c.stmt))
-    (.node 0 0)
+  GordieHowe.OracleProg.toExpansion (fun c => M.queryProg c.stmt c.proof.proof (Qs c.stmt)) pad
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The queries of the sealed expansion**: the verifier's queries on the unsealed claim, padded
+with `pad`. -/
+theorem queries_expansionSealed (Qs : ∀ x, M.IOPQueries V x) (pad : Query k kN kS L)
+    (h : Query k kN kS L → Out k e) (c : Claim X M.SealedProof) {kq : ℕ} (i : Fin kq) :
+    (M.expansionSealed Qs pad).queries h c i =
+      ((M.queries c.stmt c.proof.proof h (Qs c.stmt))[i.1]?).getD pad := by
+  rw [expansionSealed, GordieHowe.OracleProg.queries_toExpansion]
+  rfl
 
 /-- **The claim without its seal.** -/
 def unsealClaim (c : Claim X M.SealedProof) : Claim X M.NIProof := ⟨c.stmt, c.proof.proof⟩
 
-/-- **An algorithm with sealed claims, read without the seals.**
-
-Running time: that of `𝒜`, the same `tq` queries, then dropping the seal digest from its claim;
-no further oracle queries. This running time is argued here, not proved in Lean. -/
-def unsealAlg {tq : ℕ} (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq) :
-    ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.NIProof) tq where
-  next := 𝒜.next
-  out ans := M.unsealClaim (𝒜.out ans)
-
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
-/-- **The unsealed algorithm outputs the unsealed claim.** -/
-theorem unsealAlg_output {tq : ℕ}
-    (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq)
-    (h : Query k kN kS L → Out k e) : (M.unsealAlg 𝒜).output h = M.unsealClaim (𝒜.output h) := by
-  have hq : ∀ i, (M.unsealAlg 𝒜).queries h i = 𝒜.queries h i := fun i => by
-    induction i with
-    | zero => rfl
-    | succ i ih =>
-      rw [ROM.Alg.queries_succ, ROM.Alg.queries_succ, ih]
-      unfold ROM.Alg.queryAt
-      rw [ih]
-      rfl
-  change M.unsealClaim (𝒜.out (((M.unsealAlg 𝒜).queries h tq).map h)) = _
-  rw [hq]
-  rfl
-
 section Append
 
-variable {Qs : ∀ x, M.IOPQueries V x} {kq tq : ℕ}
+variable {Qs : ∀ x, M.IOPQueries V x} {pad : Query k kN kS L} {kq tq : ℕ}
   (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq)
   (h : Query k kN kS L → Out k e)
 
 omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **The queries of the algorithm followed by the sealed verifier**: after `tq + i` steps,
-`𝒜`'s queries and the first `i` verifier queries, padded with the Merkle-node query. -/
+`𝒜`'s queries and the first `i` verifier queries, padded with `pad`. -/
 theorem queries_appendSealed (i : ℕ) :
-    (𝒜.append (M.expansionSealed Qs) kq).queries h (tq + i) = 𝒜.queries h tq ++
+    (𝒜.append (M.expansionSealed Qs pad) kq).queries h (tq + i) = 𝒜.queries h tq ++
       (List.range i).map fun j => ((M.queries (𝒜.output h).stmt (𝒜.output h).proof.proof h
-        (Qs (𝒜.output h).stmt))[j]?).getD (.node 0 0) := by
-  have hrun : (M.expansionSealed Qs).run h (𝒜.output h) i =
+        (Qs (𝒜.output h).stmt))[j]?).getD pad := by
+  have hrun : (M.expansionSealed Qs pad).run h (𝒜.output h) i =
       (List.range i).map fun j => ((M.queries (𝒜.output h).stmt (𝒜.output h).proof.proof h
-        (Qs (𝒜.output h).stmt))[j]?).getD (.node 0 0) :=
-    Expansion.run_eq_of_next (M.expansionSealed Qs) h (𝒜.output h)
+        (Qs (𝒜.output h).stmt))[j]?).getD pad :=
+    Expansion.run_eq_of_next (M.expansionSealed Qs pad) h (𝒜.output h)
       ((M.queryProg (𝒜.output h).stmt (𝒜.output h).proof.proof
-        (Qs (𝒜.output h).stmt)).paddedTrace_eq_next h (.node 0 0)) i
+        (Qs (𝒜.output h).stmt)).paddedTrace_eq_next h pad) i
   rw [← hrun]
   exact 𝒜.queries_append_add _ kq h i
 
 omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **Step `tq + i` of the algorithm followed by the sealed verifier** is verifier query `i`, or
-the Merkle-node padding past the verifier's queries. -/
+the padding `pad` past the verifier's queries. -/
 theorem queryAt_appendSealed (i : ℕ) :
-    (𝒜.append (M.expansionSealed Qs) kq).queryAt h (tq + i) =
+    (𝒜.append (M.expansionSealed Qs pad) kq).queryAt h (tq + i) =
       ((M.queries (𝒜.output h).stmt (𝒜.output h).proof.proof h
-        (Qs (𝒜.output h).stmt))[i]?).getD (.node 0 0) := by
-  have h1 := M.queries_appendSealed (Qs := Qs) (kq := kq) 𝒜 h (i + 1)
+        (Qs (𝒜.output h).stmt))[i]?).getD pad := by
+  have h1 := M.queries_appendSealed (Qs := Qs) (pad := pad) (kq := kq) 𝒜 h (i + 1)
   rw [← Nat.add_assoc, ROM.Alg.queries_succ, M.queries_appendSealed 𝒜 h i, List.range_succ,
     List.map_append, ← List.append_assoc] at h1
   exact List.singleton_inj.1 (List.append_cancel_left h1)
@@ -793,18 +783,17 @@ distinct queries (`nodeQuery_injOn`), so that node's query is fresh at its own s
 is fixed by the step's index (`trace_roundsProg_eq_map`); its fresh answer hits the one target
 with probability at most `1/2^(8k)`. The union is over the verifier's `kq` steps. -/
 theorem prob_sealed_unrecorded_le {z : t.Leaf} (hz : SealLeaf Mg P z) (Qs : ∀ x, M.IOPQueries V x)
-    {kq : ℕ} (hkq : M.QueriesAtMost Qs kq) {tq : ℕ}
+    (pad : Query k kN kS L) {kq : ℕ} (hkq : M.QueriesAtMost Qs kq) {tq : ℕ}
     (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq) :
     Pr[h ← (Query k kN kS L → Out k e) :
         M.AcceptsSealed z h (𝒜.output h).stmt (𝒜.output h).proof (Qs (𝒜.output h).stmt) ∧
         (∃ c : ChIdx P t, M.slotPoint (𝒜.output h).stmt (𝒜.output h).proof.proof h c.leaf
           c.idx.1.1 c.idx.1.2.le ∉ 𝒜.log h tq) ∧
-        (𝒜.append (M.expansionSealed Qs) kq).log h (tq + kq) ∉ digestCollision] ≤
+        (𝒜.append (M.expansionSealed Qs pad) kq).log h (tq + kq) ∉ digestCollision] ≤
       (kq : ℝ≥0∞) / 2 ^ (8 * k) := by
   classical
-  let Xp := M.expansionSealed Qs
+  let Xp := M.expansionSealed Qs pad
   let 𝒜' := 𝒜.append Xp kq
-  let pad : Query k kN kS L := .node 0 0
   let Q : (Query k kN kS L → Out k e) → List (Query k kN kS L) := fun h =>
     M.queries (𝒜.output h).stmt (𝒜.output h).proof.proof h (Qs (𝒜.output h).stmt)
   let Ts : ℕ → (Query k kN kS L → Out k e) → Finset (Digest k) := fun i h =>
@@ -914,26 +903,13 @@ end Unrecorded
 
 /-! ### The sealed knowledge bound -/
 
-/-- **The sealed classical knowledge error** against `t`-query adversaries, with `kq` verifier
-queries and `T` Merkle trees: each of the adversary's steps the largest round error `κ`, every
-step the collision bound of its class and one answer collision, and each verifier step one guess
-of the target of its node:
-`t κ + (t + kq)(max 2 T + 1)(t + kq)/2^(8k) + kq/2^(8k)`. -/
-noncomputable def knowledgeErrorROMSealed (k t kq T : ℕ) (κ : ℝ≥0) : ℝ≥0∞ :=
-  t * (κ : ℝ≥0∞) + (t + kq : ℕ) * ((((max 2 T + 1) * (t + kq) : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) +
-    (kq : ℝ≥0∞) / 2 ^ (8 * k)
-
-/-- **The sealed knowledge error is at most the bound with guessing term
-`kq ((max 2 c + nJ) t + 1)/2^(8k)`**, for every `c` and `nJ`. -/
-theorem knowledgeErrorROMSealed_le (k t kq T c nJ : ℕ) (κ : ℝ≥0) :
-    knowledgeErrorROMSealed k t kq T κ ≤
-      t * (κ : ℝ≥0∞) + (t + kq : ℕ) * ((((max 2 T + 1) * (t + kq) : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) +
-        kq * ((((max 2 c + nJ) * t + 1 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) := by
-  rw [knowledgeErrorROMSealed]
-  gcongr
-  rw [← mul_div_assoc]
-  gcongr
-  exact le_mul_of_one_le_right' (by exact_mod_cast Nat.le_add_left 1 _)
+/-- **The weights `c j / 2^(8k)` of the steps `j < N` sum to `c C(N, 2) / 2^(8k)`.** -/
+private theorem sum_mul_div_eq_choose (c N k : ℕ) :
+    ∑ j : Fin N, ((c * j : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) =
+      ((c * N.choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) := by
+  simp only [div_eq_mul_inv]
+  rw [← Finset.sum_mul, ← Nat.cast_sum, ← Finset.mul_sum,
+    Fin.sum_univ_eq_sum_range (fun j => j) N, Finset.sum_range_id, Nat.choose_two_right]
 
 section Knowledge
 
@@ -941,49 +917,68 @@ variable [∀ j i, Nonempty ((P j).Challenge i)] {Wit : Type} (M : SPBCS Mg P X 
   {V : X → FullTr P t → Bool} (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit)
   (St : CausalStateFn P t X) {ε : ChIdx P t → ℝ≥0}
 
+/-- **The log hits the padding `pad`**: `pad` is the stream point, at some salt, of a recorded
+`transcript` answer, so a fresh answer at `pad` can complete a challenge. A Merkle-node padding
+never hits (`not_padHit_node`). -/
+def PadHit (pad : Query k kN kS L) (D : ODB k kN kS L e) : Prop :=
+  ∃ (b : Bytes L) (σ : FiatShamirSalt kS) (a : Out k e),
+    D.lookup (.transcript b) = some a ∧ pad = .xof a.digest σ
+
+/-- **A larger log hits the padding the log hits.** -/
+theorem PadHit.mono {pad : Query k kN kS L} {D D' : ODB k kN kS L e} (hP : PadHit pad D)
+    (hD : ∀ q a, D.lookup q = some a → D'.lookup q = some a) : PadHit pad D' := by
+  obtain ⟨b, σ, a, ha, he⟩ := hP
+  exact ⟨b, σ, a, hD _ _ ha, he⟩
+
+/-- **A Merkle-node padding never hits.** -/
+theorem not_padHit_node (D : ODB k kN kS L e) : ¬ PadHit (.node 0 0) D := by
+  rintro ⟨b, σ, a, -, he⟩
+  cases he
+
 /-- **The guard of the sealed union bound** at step `j` of the algorithm followed by the sealed
-verifier, read from the answers `ans` before the step: the step is the verifier's, the queries
-before it have distinct digests, and its query is the stream point, at the claim's salt, of an
-earlier verifier chain input of a challenge round. -/
-def sealGuard (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ) {tq : ℕ}
+verifier, read from the answers `ans` before the step: the step is the verifier's, its query is not
+the padding `pad`, the queries before it have distinct digests, and its query is the stream point,
+at the claim's salt, of an earlier verifier chain input of a challenge round. -/
+def sealGuard (Qs : ∀ x, M.IOPQueries V x) (pad : Query k kN kS L) (kq : ℕ) {tq : ℕ}
     (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq) (j : ℕ)
     (ans : List (Out k e)) : Prop :=
-  tq ≤ j ∧
+  tq ≤ j ∧ (𝒜.append (M.expansionSealed Qs pad) kq).next ans ≠ pad ∧
     (∀ i₁ < j, ∀ i₂ < j, ∀ a₁ a₂, ans[i₁]? = some a₁ → ans[i₂]? = some a₂ →
-      a₁.digest = a₂.digest → (𝒜.append (M.expansionSealed Qs) kq).next (ans.take i₁) =
-        (𝒜.append (M.expansionSealed Qs) kq).next (ans.take i₂)) ∧
-    ∃ i' < j, tq ≤ i' ∧ ∃ b p r a, (𝒜.append (M.expansionSealed Qs) kq).next (ans.take i') =
+      a₁.digest = a₂.digest → (𝒜.append (M.expansionSealed Qs pad) kq).next (ans.take i₁) =
+        (𝒜.append (M.expansionSealed Qs pad) kq).next (ans.take i₂)) ∧
+    ∃ i' < j, tq ≤ i' ∧ ∃ b p r a, (𝒜.append (M.expansionSealed Qs pad) kq).next (ans.take i') =
       .transcript b ∧ M.keyPos (.transcript b) = some (p, r) ∧ IsChallengeRound P p r ∧
-      ans[i']? = some a ∧ (𝒜.append (M.expansionSealed Qs) kq).next ans =
+      ans[i']? = some a ∧ (𝒜.append (M.expansionSealed Qs pad) kq).next ans =
         .xof a.digest (𝒜.out (ans.take tq)).proof.proof.salt
 
 omit [∀ j i, Nonempty ((P j).Challenge i)] in
-/-- **The guard at the answers of a run**: the step is the verifier's, the queries before it have
-distinct digests, and its query is the stream point of an earlier verifier chain input of a
-challenge round. -/
-theorem sealGuard_iff (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ) {tq : ℕ}
+/-- **The guard at the answers of a run**: the step is the verifier's, its query is not the padding,
+the queries before it have distinct digests, and its query is the stream point of an earlier
+verifier chain input of a challenge round. -/
+theorem sealGuard_iff (Qs : ∀ x, M.IOPQueries V x) (pad : Query k kN kS L) (kq : ℕ) {tq : ℕ}
     (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq)
     (h : Query k kN kS L → Out k e) (j : ℕ) :
-    M.sealGuard Qs kq 𝒜 j (((𝒜.append (M.expansionSealed Qs) kq).queries h j).map h) ↔
-      tq ≤ j ∧
-      (∀ i₁ < j, ∀ i₂ < j, (h ((𝒜.append (M.expansionSealed Qs) kq).queryAt h i₁)).digest =
-        (h ((𝒜.append (M.expansionSealed Qs) kq).queryAt h i₂)).digest →
-        (𝒜.append (M.expansionSealed Qs) kq).queryAt h i₁ =
-          (𝒜.append (M.expansionSealed Qs) kq).queryAt h i₂) ∧
+    M.sealGuard Qs pad kq 𝒜 j (((𝒜.append (M.expansionSealed Qs pad) kq).queries h j).map h) ↔
+      tq ≤ j ∧ (𝒜.append (M.expansionSealed Qs pad) kq).queryAt h j ≠ pad ∧
+      (∀ i₁ < j, ∀ i₂ < j, (h ((𝒜.append (M.expansionSealed Qs pad) kq).queryAt h i₁)).digest =
+        (h ((𝒜.append (M.expansionSealed Qs pad) kq).queryAt h i₂)).digest →
+        (𝒜.append (M.expansionSealed Qs pad) kq).queryAt h i₁ =
+          (𝒜.append (M.expansionSealed Qs pad) kq).queryAt h i₂) ∧
       ∃ i' < j, tq ≤ i' ∧ ∃ b p r,
-        (𝒜.append (M.expansionSealed Qs) kq).queryAt h i' = .transcript b ∧
+        (𝒜.append (M.expansionSealed Qs pad) kq).queryAt h i' = .transcript b ∧
         M.keyPos (.transcript b) = some (p, r) ∧ IsChallengeRound P p r ∧
-        (𝒜.append (M.expansionSealed Qs) kq).queryAt h j =
-          .xof (h ((𝒜.append (M.expansionSealed Qs) kq).queryAt h i')).digest
+        (𝒜.append (M.expansionSealed Qs pad) kq).queryAt h j =
+          .xof (h ((𝒜.append (M.expansionSealed Qs pad) kq).queryAt h i')).digest
             (𝒜.output h).proof.proof.salt := by
-  set 𝒜' := 𝒜.append (M.expansionSealed Qs) kq
+  set 𝒜' := 𝒜.append (M.expansionSealed Qs pad) kq
   have hnext : ∀ i ≤ j, 𝒜'.next ((((𝒜'.queries h j).map h)).take i) = 𝒜'.queryAt h i :=
     fun i hi => by rw [𝒜'.take_map_queries h hi]; rfl
   have hget : ∀ i < j, (((𝒜'.queries h j).map h))[i]? = some (h (𝒜'.queryAt h i)) :=
     fun i hi => 𝒜'.getElem?_map_queries h hi
   constructor
-  · rintro ⟨hj, hcol, i', hi', htq, b, p, r, a, hb, hk, hc, ha, hx⟩
-    refine ⟨hj, fun i₁ h₁ i₂ h₂ hd => ?_, i', hi', htq, b, p, r, (hnext i' hi'.le) ▸ hb, hk, hc, ?_⟩
+  · rintro ⟨hj, hp, hcol, i', hi', htq, b, p, r, a, hb, hk, hc, ha, hx⟩
+    refine ⟨hj, hp, fun i₁ h₁ i₂ h₂ hd => ?_, i', hi', htq, b, p, r, (hnext i' hi'.le) ▸ hb, hk,
+      hc, ?_⟩
     · have := hcol i₁ h₁ i₂ h₂ _ _ (hget i₁ h₁) (hget i₂ h₂) hd
       rwa [hnext i₁ h₁.le, hnext i₂ h₂.le] at this
     · rw [hget i' hi', Option.some_inj] at ha
@@ -993,8 +988,8 @@ theorem sealGuard_iff (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ) {tq : ℕ}
         rfl
       rw [hout] at hx
       exact hx
-  · rintro ⟨hj, hcol, i', hi', htq, b, p, r, hb, hk, hc, hx⟩
-    refine ⟨hj, fun i₁ h₁ i₂ h₂ a₁ a₂ ha₁ ha₂ hd => ?_, i', hi', htq, b, p, r, _, ?_, hk, hc,
+  · rintro ⟨hj, hp, hcol, i', hi', htq, b, p, r, hb, hk, hc, hx⟩
+    refine ⟨hj, hp, fun i₁ h₁ i₂ h₂ a₁ a₂ ha₁ ha₂ hd => ?_, i', hi', htq, b, p, r, _, ?_, hk, hc,
       hget i' hi', ?_⟩
     · rw [hget i₁ h₁, Option.some_inj] at ha₁
       rw [hget i₂ h₂, Option.some_inj] at ha₂
@@ -1009,66 +1004,86 @@ theorem sealGuard_iff (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ) {tq : ℕ}
 
 /-- **The log of the algorithm followed by the sealed verifier lies in `bad` without a digest
 collision while no fresh guarded step is made** with probability at most
-`t κ + (t + kq) max 2 T (t + kq)/2^(8k)`: each step is charged the collision bound of its class,
-each of the algorithm's steps the largest round error, and a verifier step nothing more: an
-unguarded fresh stream point of the verifier follows a chain input of a prover round
-(`inputsBefore_queries`, `prob_nextBad_recorded_le` at `slotError` `0`), and every other fresh
-verifier query is no stream point (`prob_nextBad_eq_zero`). A step from a log with a digest
-collision keeps it, so it never enters the event. -/
-theorem prob_log_sealed_bad_le (Qs : ∀ x, M.IOPQueries V x)
+`t κ + max 2 T C(t + kq, 2)/2^(8k)` plus the probability that the final log holds a `transcript`
+answer whose stream point is the padding (`PadHit`): step `j` is charged the collision bound of its
+class at the at most `j` entries before it (`flip_bad_le_slot_of_size_le`), each of the
+algorithm's steps the largest round error, and a verifier step nothing more: an unguarded fresh
+stream point of the verifier follows a chain input of a prover round (`inputsBefore_queries`,
+`prob_nextBad_recorded_le` at `slotError` `0`), a fresh padding step is no stream point of a
+recorded `transcript` answer unless the log hits the padding, which is charged `1` at the one fresh
+padding step (`sum_freshPad_le`), and every other fresh verifier query is no stream point
+(`prob_nextBad_eq_zero`). A step from a log with a digest collision keeps it, so it never enters
+the event. The weights are averaged over the oracle (`prob_log_mem_unguarded_le_avg`). -/
+theorem prob_log_sealed_bad_le (Qs : ∀ x, M.IOPQueries V x) (pad : Query k kN kS L)
     (hrbr : CausalRBRKnowledgeSound rel V E St ε) {tq kq : ℕ}
     (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq) :
     Pr[h ← (Query k kN kS L → Out k e) :
-        (𝒜.append (M.expansionSealed Qs) kq).log h (tq + kq) ∈
+        (𝒜.append (M.expansionSealed Qs pad) kq).log h (tq + kq) ∈
           M.bad rel E St ∩ digestCollisionᶜ ∧
-        ∀ j < tq + kq, (𝒜.append (M.expansionSealed Qs) kq).queryAt h j ∉
-          (𝒜.append (M.expansionSealed Qs) kq).queries h j →
-          ¬ M.sealGuard Qs kq 𝒜 j
-            (((𝒜.append (M.expansionSealed Qs) kq).queries h j).map h)] ≤
-      tq * (maxError ε : ℝ≥0∞) + (tq + kq : ℕ) * M.slotCollisionBound (tq + kq) := by
+        ∀ j < tq + kq, (𝒜.append (M.expansionSealed Qs pad) kq).queryAt h j ∉
+          (𝒜.append (M.expansionSealed Qs pad) kq).queries h j →
+          ¬ M.sealGuard Qs pad kq 𝒜 j
+            (((𝒜.append (M.expansionSealed Qs pad) kq).queries h j).map h)] ≤
+      tq * (maxError ε : ℝ≥0∞) +
+        ((max 2 (Fintype.card M.TreeSig) * (tq + kq).choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) +
+        Pr[h ← (Query k kN kS L → Out k e) :
+          PadHit pad ((𝒜.append (M.expansionSealed Qs pad) kq).log h (tq + kq))] := by
   classical
   have h0 : (∅ : ODB k kN kS L e) ∉ M.bad rel E St ∩ digestCollisionᶜ := fun h =>
     M.empty_notMem_bad rel E St h.1
-  let 𝒜' := 𝒜.append (M.expansionSealed Qs) kq
+  let 𝒜' := 𝒜.append (M.expansionSealed Qs pad) kq
   let T := tq + kq
-  let pad : Query k kN kS L := .node 0 0
   let κ : ℝ≥0∞ := (maxError ε : ℝ≥0∞)
   let Q : (Query k kN kS L → Out k e) → List (Query k kN kS L) := fun h =>
     M.queries (𝒜.output h).stmt (𝒜.output h).proof.proof h (Qs (𝒜.output h).stmt)
-  let w : ℕ → (Query k kN kS L → Out k e) → ℝ≥0∞ := fun j _ =>
-    M.slotCollisionBound T + if j < tq then κ else 0
+  let w₀ : ℕ → ℝ≥0∞ := fun j => M.slotCollisionBound j + if j < tq then κ else 0
+  let w : ℕ → (Query k kN kS L → Out k e) → ℝ≥0∞ := fun j h =>
+    w₀ j + if 𝒜'.queryAt h j = pad ∧ 𝒜'.queryAt h j ∉ 𝒜'.queries h j ∧
+      PadHit pad (𝒜'.log h j) then 1 else 0
   have hqs : ∀ h i, 𝒜'.queries h (tq + i) =
       𝒜.queries h tq ++ (List.range i).map fun j => ((Q h)[j]?).getD pad := fun h i =>
     M.queries_appendSealed 𝒜 h i
   have hqa : ∀ h i, 𝒜'.queryAt h (tq + i) = ((Q h)[i]?).getD pad := fun h i =>
     M.queryAt_appendSealed 𝒜 h i
-  refine (𝒜'.prob_log_mem_unguarded_le h0 (M.sealGuard Qs kq 𝒜) w ?_
-    (β := T * M.slotCollisionBound T + tq * κ) ?_).trans ?_
+  refine (𝒜'.prob_log_mem_unguarded_le_avg h0 (M.sealGuard Qs pad kq 𝒜) w ?_).trans ?_
   · -- the flip of each unguarded fresh step
     intro j hj h hq hG hD
     set D := 𝒜'.log h j
     have hqD : 𝒜'.queryAt h j ∉ D := by
       change _ ∉ ROM.logOf h _; rw [ROM.mem_logOf]; exact hq
+    by_cases hpad : 𝒜'.queryAt h j = pad ∧ PadHit pad D
+    · -- a fresh padding step whose stream point is recorded is charged `1`
+      calc _ ≤ 1 := probUniform_le_one _
+        _ = if 𝒜'.queryAt h j = pad ∧ 𝒜'.queryAt h j ∉ 𝒜'.queries h j ∧
+              PadHit pad (𝒜'.log h j) then 1 else 0 :=
+                (ite_eq_left_of_eq_true _ _ (eq_true ⟨hpad.1, hq, hpad.2⟩)).symm
+        _ ≤ w j h := le_add_self
+    refine le_trans ?_ (le_self_add : w₀ j ≤ w j h)
     by_cases hDc : D ∈ digestCollision
     · -- a log with a digest collision keeps it
       rw [probUniform_eq_zero fun y hy => hy.2 (extend_mem_collisionOn hDc hqD y)]
       exact zero_le
     have hDb : D ∉ M.bad rel E St := fun hb => hD ⟨hb, hDc⟩
-    have hs : D.size < T := (𝒜'.size_log_le h j).trans_lt hj
-    refine le_of_le_of_eq (b := (if j < tq then κ else 0) + M.slotCollisionBound T) ?_
+    have hs : D.size ≤ j := 𝒜'.size_log_le h j
+    by_cases hqp : 𝒜'.queryAt h j = pad
+    · -- a fresh padding step that does not hit completes no challenge
+      refine (flip_bad_le_slot_of_size_le hDb hDc hs hqD (β := 0) (prob_nextBad_eq_zero
+        fun b σ a ha he => hpad ⟨hqp, b, σ, a, ha, by rw [← hqp]; exact he⟩).le).trans ?_
+      rw [zero_add]
+      exact le_self_add
+    refine le_of_le_of_eq (b := (if j < tq then κ else 0) + M.slotCollisionBound j) ?_
       (add_comm _ _)
     by_cases hjt : j < tq
     · rw [ite_eq_left_of_eq_true _ _ (eq_true hjt)]
-      exact flip_bad_le_slot hDb hDc hs hqD (prob_nextBad_le hDc hrbr)
+      exact flip_bad_le_slot_of_size_le hDb hDc hs hqD (prob_nextBad_le hDc hrbr)
     · rw [ite_eq_right_of_eq_false _ _ (eq_false hjt), zero_add]
       obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le (not_lt.1 hjt)
       have hq' := hqa h i
-      refine le_of_le_of_eq (flip_bad_le_slot hDb hDc hs hqD (β := 0) ?_) (zero_add _)
+      refine le_of_le_of_eq (flip_bad_le_slot_of_size_le hDb hDc hs hqD (β := 0) ?_) (zero_add _)
       cases hQi : (Q h)[i]? with
       | none =>
         rw [hQi, Option.getD_none] at hq'
-        rw [hq']
-        exact (prob_nextBad_eq_zero fun _ _ _ _ he => by simp [pad] at he).le
+        exact absurd hq' hqp
       | some q₀ =>
         rw [hQi, Option.getD_some] at hq'
         rw [hq']
@@ -1106,7 +1121,7 @@ theorem prob_log_sealed_bad_le (Qs : ∀ x, M.IOPQueries V x)
             have hc : IsChallengeRound P p r := by
               by_contra hnc
               exact hne (by unfold slotError; exact dite_eq_right_of_eq_false (eq_false hnc))
-            refine hG ((M.sealGuard_iff Qs kq 𝒜 h (tq + i)).2 ⟨Nat.le_add_right _ _,
+            refine hG ((M.sealGuard_iff Qs pad kq 𝒜 h (tq + i)).2 ⟨Nat.le_add_right _ _, hqp,
               fun i₁ h₁ i₂ h₂ hd => ?_, tq + j', by omega, Nat.le_add_right _ _, _, p, r, hqj',
               keyPos_slotInput hr, hc, ?_⟩)
             · exact eq_of_lookup_digest_eq hDc (ROM.lookup_logOf_of_mem (hmemq i₁ h₁))
@@ -1115,63 +1130,110 @@ theorem prob_log_sealed_bad_le (Qs : ∀ x, M.IOPQueries V x)
               rfl
           exact hnb.trans (by rw [hz]; simp)
         · exact (prob_nextBad_eq_zero fun _ _ _ _ he => hx ⟨_, _, he⟩).le
-  · -- the weights of one oracle
-    intro h
-    have hadv : ∑ j : Fin T, (if (j : ℕ) < tq then κ else 0) = tq * κ := by
-      rw [Fin.sum_univ_eq_sum_range (fun j => if j < tq then κ else 0), Finset.sum_range_add]
-      have h1 : ∑ x ∈ Finset.range tq, (if x < tq then κ else 0) = tq * κ := by
-        rw [Finset.sum_congr rfl fun x hx =>
-          ite_eq_left_of_eq_true _ _ (eq_true (Finset.mem_range.1 hx))]
-        simp
-      have h2 : ∑ x ∈ Finset.range kq, (if tq + x < tq then κ else 0) = 0 :=
-        Finset.sum_eq_zero fun x _ => ite_eq_right_of_eq_false _ _ (eq_false (by omega))
-      rw [h1, h2, add_zero]
-    simp only [w, Finset.sum_add_distrib]
-    rw [hadv]
-    simp [T]
-  · -- the total
-    exact (add_comm _ _).le
+  · -- the weights averaged over the oracle
+    have hw₀ : ∑ j : Fin T, w₀ j =
+        ((max 2 (Fintype.card M.TreeSig) * T.choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) + tq * κ := by
+      have hadv : ∑ j : Fin T, (if (j : ℕ) < tq then κ else 0) = tq * κ := by
+        rw [Fin.sum_univ_eq_sum_range (fun j => if j < tq then κ else 0), Finset.sum_range_add]
+        have h1 : ∑ x ∈ Finset.range tq, (if x < tq then κ else 0) = tq * κ := by
+          rw [Finset.sum_congr rfl fun x hx =>
+            ite_eq_left_of_eq_true _ _ (eq_true (Finset.mem_range.1 hx))]
+          simp
+        have h2 : ∑ x ∈ Finset.range kq, (if tq + x < tq then κ else 0) = 0 :=
+          Finset.sum_eq_zero fun x _ => ite_eq_right_of_eq_false _ _ (eq_false (by omega))
+        rw [h1, h2, add_zero]
+      simp only [w₀, Finset.sum_add_distrib, slotCollisionBound]
+      rw [hadv, sum_mul_div_eq_choose]
+    have hpt : ∀ h, ∑ j : Fin T, w j h ≤
+        (((max 2 (Fintype.card M.TreeSig) * T.choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) + tq * κ) +
+          if PadHit pad (𝒜'.log h T) then 1 else 0 := fun h => by
+      simp only [w, Finset.sum_add_distrib, hw₀]
+      gcongr
+      exact 𝒜'.sum_freshPad_le h pad (PadHit pad) fun j hj hP =>
+        hP.mono fun _ _ => 𝒜'.lookup_log_of_le h hj
+    calc (∑ h, ∑ j : Fin T, w j h) / Fintype.card (Query k kN kS L → Out k e)
+        ≤ (∑ h, ((((max 2 (Fintype.card M.TreeSig) * T.choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) +
+            tq * κ) + if PadHit pad (𝒜'.log h T) then 1 else 0)) /
+              Fintype.card (Query k kN kS L → Out k e) :=
+          ENNReal.div_le_div_right (Finset.sum_le_sum fun h _ => hpt h) _
+      _ = _ := by
+          rw [Finset.sum_add_distrib, ENNReal.add_div, QROM.sum_const_div_card, Finset.sum_boole,
+            probUniform_eq_card_div, add_comm (((max 2 _ * _ : ℕ) : ℝ≥0∞) / _)]
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
-/-- **The log of the algorithm followed by the sealed verifier has a digest collision** with
-probability at most `(t + kq)(t + kq)/2^(8k)`: each step's fresh answer hits one of the fewer
-than `t + kq` digests before it (`instab_digestCollision_le`). -/
-theorem prob_log_sealed_collision_le (Qs : ∀ x, M.IOPQueries V x) {tq kq : ℕ}
-    (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq) :
-    Pr[h ← (Query k kN kS L → Out k e) :
-        (𝒜.append (M.expansionSealed Qs) kq).log h (tq + kq) ∈ digestCollision] ≤
-      (tq + kq : ℕ) * (((tq + kq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) :=
-  (𝒜.append (M.expansionSealed Qs) kq).prob_log_mem_le_of_weight empty_notMem_collisionOn
-    (fun _ _ => ((tq + kq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k))
-    (fun j hj h hq hD => (le_flipProb hD
-      (((𝒜.append (M.expansionSealed Qs) kq).size_log_le h j).trans_lt hj)
+/-- **The log of a `T`-query algorithm has a digest collision** with probability at most
+`C(T, 2)/2^(8k)`: the fresh answer of step `j` hits one of the at most `j` digests before it
+(`instab_digestCollision_le'`). -/
+theorem prob_log_collision_le {C : Type} {T : ℕ} (𝒜' : ROM.Alg (Query k kN kS L) (Out k e) C T) :
+    Pr[h ← (Query k kN kS L → Out k e) : 𝒜'.log h T ∈ digestCollision] ≤
+      ((T.choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) :=
+  𝒜'.prob_log_mem_le_of_weight empty_notMem_collisionOn
+    (fun j _ => ((1 * j : ℕ) : ℝ≥0∞) / 2 ^ (8 * k))
+    (fun j _ h hq hD => (le_flipProb hD
+      ((𝒜'.size_log_le h j).trans_lt (Nat.lt_succ_self j))
       (by change _ ∉ ROM.logOf h _; rw [ROM.mem_logOf]; exact hq)).trans
-        (flipProb_compl_le_instab.trans instab_digestCollision_le))
-    (fun _ => by simp)
+        (flipProb_compl_le_instab.trans (instab_digestCollision_le'.trans_eq
+          (by rw [Nat.succ_sub_one, one_mul]))))
+    (fun _ => (sum_mul_div_eq_choose 1 T k).le.trans_eq (by rw [one_mul]))
 
-/-- **Knowledge soundness of the sealed spBCS argument in the ROM, joint form**: the probability
-that the sealed verifier accepts the claim of `𝒜` and the database extractor at `E` returns no
-witness from the log of `𝒜` followed by the verifier's `kq` queries is at most
-`knowledgeErrorROMSealed k t kq T κ`. The run has a digest collision
-(`prob_log_sealed_collision_le`); or a stream point of a challenge round is unrecorded by the
-adversary, and a verifier step guesses the target of its node (`prob_sealed_unrecorded_le`); or
-every stream point of a challenge round the verifier makes is in the adversary's log, so a
-verifier step completes no challenge and the guarded weighted union bound
-(`prob_log_sealed_bad_le`) charges the adversary's steps `κ` and every step the collision bound of
-its class. -/
-theorem knowledge_of_causalRBR_rom_joint_sealed [DecidableEq X] {z : t.Leaf}
-    (hz : SealLeaf Mg P z) (Qs : ∀ x, M.IOPQueries V x)
-    (hrbr : CausalRBRKnowledgeSound rel V E St ε) {κ : ℝ≥0} (hκ : ∀ c, ε c ≤ κ) {kq : ℕ}
-    (hkq : M.QueriesAtMost Qs kq) {tq : ℕ}
-    (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq) :
-    Pr[h ← (Query k kN kS L → Out k e) :
-        M.AcceptsSealed z h (𝒜.output h).stmt (𝒜.output h).proof (Qs (𝒜.output h).stmt) ∧
-        (𝒜.append (M.expansionSealed Qs) kq).log h (tq + kq) ∉
-          M.extracts rel E (𝒜.output h).stmt] ≤
-      knowledgeErrorROMSealed k tq kq (Fintype.card M.TreeSig) κ := by
+/-- **The log of a `T`-query algorithm hits an `xof` padding** with probability at most
+`T/2^(8k)`: a fresh answer has the padding's digest with probability `1/2^(8k)`
+(`Out.probUniform_digest_mem`). -/
+theorem prob_log_padHit_le {C : Type} {T : ℕ} (𝒜' : ROM.Alg (Query k kN kS L) (Out k e) C T)
+    (d : Digest k) (σ : FiatShamirSalt kS) :
+    Pr[h ← (Query k kN kS L → Out k e) : PadHit (.xof d σ) (𝒜'.log h T)] ≤
+      (T : ℝ≥0∞) / 2 ^ (8 * k) := by
   classical
-  let 𝒜' := 𝒜.append (M.expansionSealed Qs) kq
-  let pad : Query k kN kS L := .node 0 0
+  refine (𝒜'.prob_log_mem_le_of_weight (R := {D | PadHit (.xof d σ) D}) ?_
+    (fun _ _ => (1 : ℝ≥0∞) / 2 ^ (8 * k)) ?_ (β := (T : ℝ≥0∞) / 2 ^ (8 * k)) ?_)
+  · rintro ⟨b, σ', a, ha, -⟩
+    simp [Finmap.lookup_empty] at ha
+  · intro j _ h _ hD
+    refine (QROM.probUniform_mono fun y hy => ?_).trans
+      ((Out.probUniform_digest_mem {d}).le.trans_eq (by rw [Finset.card_singleton, Nat.cast_one]))
+    obtain ⟨b, σ', a, ha, he⟩ := hy
+    by_cases hb : (Query.transcript b : Query k kN kS L) = 𝒜'.queryAt h j
+    · rw [hb, DB.lookup_extend_self, Option.some_inj] at ha
+      subst ha
+      rw [Finset.mem_singleton]
+      exact (Query.xof.inj he).1.symm
+    · rw [DB.lookup_extend_of_ne hb] at ha
+      exact absurd ⟨b, σ', a, ha, he⟩ hD
+  · intro _
+    rw [Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul, mul_one_div]
+
+/-- **The sealed run escapes extraction**: its log lies in `bad` without a digest collision while
+no fresh guarded step is made (`prob_log_sealed_bad_le`), or the sealed verifier accepts the
+claim, a stream point of a challenge round is unrecorded by the algorithm and the log has no
+digest collision (`prob_sealed_unrecorded_le`). -/
+def SealedEscape (z : t.Leaf) (Qs : ∀ x, M.IOPQueries V x) (pad : Query k kN kS L) (kq : ℕ)
+    {tq : ℕ} (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq)
+    (h : Query k kN kS L → Out k e) : Prop :=
+  ((𝒜.append (M.expansionSealed Qs pad) kq).log h (tq + kq) ∈ M.bad rel E St ∩ digestCollisionᶜ ∧
+    ∀ j < tq + kq, (𝒜.append (M.expansionSealed Qs pad) kq).queryAt h j ∉
+      (𝒜.append (M.expansionSealed Qs pad) kq).queries h j →
+      ¬ M.sealGuard Qs pad kq 𝒜 j (((𝒜.append (M.expansionSealed Qs pad) kq).queries h j).map h)) ∨
+  (M.AcceptsSealed z h (𝒜.output h).stmt (𝒜.output h).proof (Qs (𝒜.output h).stmt) ∧
+    (∃ c : ChIdx P t, M.slotPoint (𝒜.output h).stmt (𝒜.output h).proof.proof h c.leaf
+      c.idx.1.1 c.idx.1.2.le ∉ 𝒜.log h tq) ∧
+    (𝒜.append (M.expansionSealed Qs pad) kq).log h (tq + kq) ∉ digestCollision)
+
+/-- **An accepted sealed claim whose log has no digest collision and from which the database
+extractor returns no witness escapes extraction**: a stream point of a challenge round is
+unrecorded by the algorithm, or every verifier query is recorded, so the log is in `bad`
+(`mem_of_verify`), and a guarded step is a challenge round's stream point, recorded by the
+algorithm, so it is not fresh. -/
+theorem sealedEscape_of_accepts [DecidableEq X] {z : t.Leaf} {Qs : ∀ x, M.IOPQueries V x}
+    {pad : Query k kN kS L} (hrbr : CausalRBRKnowledgeSound rel V E St ε) {kq : ℕ}
+    (hkq : M.QueriesAtMost Qs kq) {tq : ℕ}
+    {𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq}
+    {h : Query k kN kS L → Out k e}
+    (hv : M.AcceptsSealed z h (𝒜.output h).stmt (𝒜.output h).proof (Qs (𝒜.output h).stmt))
+    (hcol : (𝒜.append (M.expansionSealed Qs pad) kq).log h (tq + kq) ∉ digestCollision)
+    (hn : (𝒜.append (M.expansionSealed Qs pad) kq).log h (tq + kq) ∉
+      M.extracts rel E (𝒜.output h).stmt) :
+    M.SealedEscape rel E St z Qs pad kq 𝒜 h := by
+  classical
+  let 𝒜' := 𝒜.append (M.expansionSealed Qs pad) kq
   let Q : (Query k kN kS L → Out k e) → List (Query k kN kS L) := fun h =>
     M.queries (𝒜.output h).stmt (𝒜.output h).proof.proof h (Qs (𝒜.output h).stmt)
   have hqs : ∀ h i, 𝒜'.queries h (tq + i) =
@@ -1179,116 +1241,131 @@ theorem knowledge_of_causalRBR_rom_joint_sealed [DecidableEq X] {z : t.Leaf}
     M.queries_appendSealed 𝒜 h i
   have hqa : ∀ h i, 𝒜'.queryAt h (tq + i) = ((Q h)[i]?).getD pad := fun h i =>
     M.queryAt_appendSealed 𝒜 h i
-  calc Pr[h ← (Query k kN kS L → Out k e) :
-        M.AcceptsSealed z h (𝒜.output h).stmt (𝒜.output h).proof (Qs (𝒜.output h).stmt) ∧
-        𝒜'.log h (tq + kq) ∉ M.extracts rel E (𝒜.output h).stmt]
-      ≤ Pr[h ← (Query k kN kS L → Out k e) :
-          𝒜'.log h (tq + kq) ∈ digestCollision ∨
-          ((𝒜'.log h (tq + kq) ∈ M.bad rel E St ∩ digestCollisionᶜ ∧
-            ∀ j < tq + kq, 𝒜'.queryAt h j ∉ 𝒜'.queries h j →
-              ¬ M.sealGuard Qs kq 𝒜 j ((𝒜'.queries h j).map h)) ∨
-          (M.AcceptsSealed z h (𝒜.output h).stmt (𝒜.output h).proof (Qs (𝒜.output h).stmt) ∧
-            (∃ c : ChIdx P t, M.slotPoint (𝒜.output h).stmt (𝒜.output h).proof.proof h c.leaf
-              c.idx.1.1 c.idx.1.2.le ∉ 𝒜.log h tq) ∧
-            𝒜'.log h (tq + kq) ∉ digestCollision))] := by
-        refine QROM.probUniform_mono fun h ⟨hv, hn⟩ => ?_
-        by_cases hcol : 𝒜'.log h (tq + kq) ∈ digestCollision
-        · exact Or.inl hcol
-        by_cases hU : ∃ c : ChIdx P t, M.slotPoint (𝒜.output h).stmt (𝒜.output h).proof.proof h
-            c.leaf c.idx.1.1 c.idx.1.2.le ∉ 𝒜.log h tq
-        · exact Or.inr (Or.inr ⟨hv, hU, hcol⟩)
-        simp only [not_exists, not_not] at hU
-        refine Or.inr (Or.inl ⟨⟨?_, hcol⟩, fun j hj hq hG => ?_⟩)
-        · -- every verifier query is recorded, so the log is in `bad`
-          have hrec : RecordsQueries (𝒜'.log h (tq + kq)) h (𝒜.output h).stmt
-              (𝒜.output h).proof.proof (Qs (𝒜.output h).stmt) := fun q hq => by
-            obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hq
-            have hik : i < kq := hi.trans_le (hkq _ h _ hv.accepts)
-            refine ROM.lookup_logOf_of_mem ?_
-            rw [hqs]
-            exact List.mem_append_right _ (List.mem_map.2 ⟨i, List.mem_range.2 hik,
-              by rw [List.getElem?_eq_getElem hi, Option.getD_some]⟩)
-          rcases M.mem_of_verify rel E St hrbr hv.accepts hrec with hc | he | hb
-          · exact absurd hc hcol
-          · exact absurd he hn
-          · exact hb
-        · -- a guarded step is a challenge round's stream point, recorded by the adversary
-          obtain ⟨hj', hcol', i', hi', htq, b, p, r, hb, hk, hc, hx⟩ :=
-            (M.sealGuard_iff Qs kq 𝒜 h j).1 hG
-          obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le hj'
-          have hq' := hqa h i
-          cases hQi : (Q h)[i]? with
-          | none =>
-            rw [hQi, Option.getD_none] at hq'
-            rw [hq'] at hx
-            simp [pad] at hx
-          | some q₀ =>
-            rw [hQi, Option.getD_some] at hq'
-            have hi : i < (Q h).length := (List.getElem?_eq_some_iff.1 hQi).1
-            have hq₀ : (Q h)[i] = q₀ := (List.getElem?_eq_some_iff.1 hQi).2
-            have hxof : q₀.IsXof := ⟨_, _, hq' ▸ hx⟩
-            obtain ⟨a, ha, p', r', hr', rfl, hb'⟩ := M.inputsBefore_queries (𝒜.output h).stmt
-              (𝒜.output h).proof.proof h (Qs (𝒜.output h).stmt) i hi (hq₀ ▸ hxof)
-            rw [hq₀] at hb'
-            obtain ⟨j', hj'l, hja⟩ := List.getElem_of_mem ha
-            rw [List.getElem_take] at hja
-            have hj'i : j' < i := by simp at hj'l; omega
-            have hqj' : 𝒜'.queryAt h (tq + j') = M.slotInput (𝒜.output h).stmt
-                (𝒜.output h).proof.proof h p' r' hr'.le := by
-              rw [hqa, List.getElem?_eq_getElem (hj'i.trans hi), Option.getD_some, hja]
-            have hdig : (h (𝒜'.queryAt h (tq + j'))).digest = (h (𝒜'.queryAt h i')).digest := by
-              rw [hq', hb'] at hx
-              unfold slotPoint at hx
-              rw [hqj']
-              exact (Query.xof.inj hx).1
-            have heq := hcol' _ (by omega) _ hi' hdig
-            rw [hqj', hb] at heq
-            have hkp := keyPos_slotInput (M := M) (x := (𝒜.output h).stmt)
-              (π := (𝒜.output h).proof.proof) (h := h) hr'
-            rw [heq, hk, Option.some_inj, Prod.mk.injEq] at hkp
-            obtain ⟨rfl, rfl⟩ := hkp
-            have hmem := hU ⟨p, ⟨⟨r, hc.1⟩, hc.2⟩⟩
-            refine hq ?_
-            rw [hq', hb', hqs]
-            refine List.mem_append_left _ ?_
-            change _ ∈ ROM.logOf h _ at hmem
-            rw [ROM.mem_logOf] at hmem
-            exact hmem
-    _ ≤ (tq + kq : ℕ) * (((tq + kq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) +
-          ((tq * (maxError ε : ℝ≥0∞) + (tq + kq : ℕ) * M.slotCollisionBound (tq + kq)) +
-            (kq : ℝ≥0∞) / 2 ^ (8 * k)) :=
-        (probUniform_or_le _ _).trans (add_le_add (M.prob_log_sealed_collision_le Qs 𝒜)
-          ((probUniform_or_le _ _).trans (add_le_add (M.prob_log_sealed_bad_le rel E St Qs hrbr 𝒜)
-            (M.prob_sealed_unrecorded_le hz Qs hkq 𝒜))))
-    _ ≤ _ := by
-        have hsplit : ((((max 2 (Fintype.card M.TreeSig) + 1) * (tq + kq) : ℕ) : ℝ≥0∞) /
-            2 ^ (8 * k)) = M.slotCollisionBound (tq + kq) +
-              ((tq + kq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) := by
-          rw [slotCollisionBound, ENNReal.div_add_div_same, ← Nat.cast_add, add_mul, one_mul]
-        rw [knowledgeErrorROMSealed, hsplit, mul_add]
-        have hκ' : (maxError ε : ℝ≥0∞) ≤ κ := by exact_mod_cast maxError_le_iff.2 hκ
-        calc _ = tq * (maxError ε : ℝ≥0∞) + ((tq + kq : ℕ) * M.slotCollisionBound (tq + kq) +
-              (tq + kq : ℕ) * (((tq + kq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k))) +
-              (kq : ℝ≥0∞) / 2 ^ (8 * k) := by ring
-          _ ≤ _ := by gcongr
+  by_cases hU : ∃ c : ChIdx P t, M.slotPoint (𝒜.output h).stmt (𝒜.output h).proof.proof h
+      c.leaf c.idx.1.1 c.idx.1.2.le ∉ 𝒜.log h tq
+  · exact Or.inr ⟨hv, hU, hcol⟩
+  simp only [not_exists, not_not] at hU
+  refine Or.inl ⟨⟨?_, hcol⟩, fun j hj hq hG => ?_⟩
+  · -- every verifier query is recorded, so the log is in `bad`
+    have hrec : RecordsQueries (𝒜'.log h (tq + kq)) h (𝒜.output h).stmt
+        (𝒜.output h).proof.proof (Qs (𝒜.output h).stmt) := fun q hq => by
+      obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hq
+      have hik : i < kq := hi.trans_le (hkq _ h _ hv.accepts)
+      refine ROM.lookup_logOf_of_mem ?_
+      rw [hqs]
+      exact List.mem_append_right _ (List.mem_map.2 ⟨i, List.mem_range.2 hik,
+        by rw [List.getElem?_eq_getElem hi, Option.getD_some]⟩)
+    rcases M.mem_of_verify rel E St hrbr hv.accepts hrec with hc | he | hb
+    · exact absurd hc hcol
+    · exact absurd he hn
+    · exact hb
+  · -- a guarded step is a challenge round's stream point, recorded by the adversary
+    obtain ⟨hj', hp', hcol', i', hi', htq, b, p, r, hb, hk, hc, hx⟩ :=
+      (M.sealGuard_iff Qs pad kq 𝒜 h j).1 hG
+    obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le hj'
+    have hq' := hqa h i
+    cases hQi : (Q h)[i]? with
+    | none =>
+      rw [hQi, Option.getD_none] at hq'
+      exact absurd hq' hp'
+    | some q₀ =>
+      rw [hQi, Option.getD_some] at hq'
+      have hi : i < (Q h).length := (List.getElem?_eq_some_iff.1 hQi).1
+      have hq₀ : (Q h)[i] = q₀ := (List.getElem?_eq_some_iff.1 hQi).2
+      have hxof : q₀.IsXof := ⟨_, _, hq' ▸ hx⟩
+      obtain ⟨a, ha, p', r', hr', rfl, hb'⟩ := M.inputsBefore_queries (𝒜.output h).stmt
+        (𝒜.output h).proof.proof h (Qs (𝒜.output h).stmt) i hi (hq₀ ▸ hxof)
+      rw [hq₀] at hb'
+      obtain ⟨j', hj'l, hja⟩ := List.getElem_of_mem ha
+      rw [List.getElem_take] at hja
+      have hj'i : j' < i := by simp at hj'l; omega
+      have hqj' : 𝒜'.queryAt h (tq + j') = M.slotInput (𝒜.output h).stmt
+          (𝒜.output h).proof.proof h p' r' hr'.le := by
+        rw [hqa, List.getElem?_eq_getElem (hj'i.trans hi), Option.getD_some, hja]
+      have hdig : (h (𝒜'.queryAt h (tq + j'))).digest = (h (𝒜'.queryAt h i')).digest := by
+        rw [hq', hb'] at hx
+        unfold slotPoint at hx
+        rw [hqj']
+        exact (Query.xof.inj hx).1
+      have heq := hcol' _ (by omega) _ hi' hdig
+      rw [hqj', hb] at heq
+      have hkp := keyPos_slotInput (M := M) (x := (𝒜.output h).stmt)
+        (π := (𝒜.output h).proof.proof) (h := h) hr'
+      rw [heq, hk, Option.some_inj, Prod.mk.injEq] at hkp
+      obtain ⟨rfl, rfl⟩ := hkp
+      have hmem := hU ⟨p, ⟨⟨r, hc.1⟩, hc.2⟩⟩
+      refine hq ?_
+      rw [hq', hb', hqs]
+      refine List.mem_append_left _ ?_
+      change _ ∈ ROM.logOf h _ at hmem
+      rw [ROM.mem_logOf] at hmem
+      exact hmem
 
-/-- **The typed knowledge bound for the sealed verifier**: the sealed verifier accepts less
-(`AcceptsSealed.accepts`), and the log of the unsealed algorithm followed by the verifier's
-queries is the same, so `knowledge_of_causalRBR_rom_joint_typed` applies. -/
-theorem knowledge_of_causalRBR_rom_joint_typed_sealed [DecidableEq X] {z : t.Leaf}
-    (Qs : ∀ x, M.IOPQueries V x)
+/-- **The sealed run escapes extraction** with probability at most
+`t κ + max 2 T C(t + kq, 2)/2^(8k) + kq/2^(8k)` plus the probability that the log hits the
+padding (`prob_log_sealed_bad_le`, `prob_sealed_unrecorded_le`). -/
+theorem prob_sealedEscape_le {z : t.Leaf} (hz : SealLeaf Mg P z) (Qs : ∀ x, M.IOPQueries V x)
+    (pad : Query k kN kS L) (hrbr : CausalRBRKnowledgeSound rel V E St ε) {kq : ℕ}
+    (hkq : M.QueriesAtMost Qs kq) {tq : ℕ}
+    (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq) :
+    Pr[h ← (Query k kN kS L → Out k e) : M.SealedEscape rel E St z Qs pad kq 𝒜 h] ≤
+      tq * (maxError ε : ℝ≥0∞) +
+        ((max 2 (Fintype.card M.TreeSig) * (tq + kq).choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) +
+        Pr[h ← (Query k kN kS L → Out k e) :
+          PadHit pad ((𝒜.append (M.expansionSealed Qs pad) kq).log h (tq + kq))] +
+        (kq : ℝ≥0∞) / 2 ^ (8 * k) :=
+  (probUniform_or_le _ _).trans (add_le_add (M.prob_log_sealed_bad_le rel E St Qs pad hrbr 𝒜)
+    (M.prob_sealed_unrecorded_le hz Qs pad hkq 𝒜))
+
+/-- **Knowledge soundness of the sealed spBCS argument in the ROM, joint form**: the probability
+that the sealed verifier accepts the claim of `𝒜` and the database extractor at `E` returns no
+witness from the log of `𝒜` followed by the verifier's `kq` queries, padded with a Merkle-node
+query, is at most `knowledgeErrorROMSealed k t kq T κ`,
+`t κ + (max 2 T + 1) C(t + kq, 2)/2^(8k) + kq/2^(8k)`. The run has a digest collision
+(`prob_log_collision_le`) or escapes extraction (`sealedEscape_of_accepts`,
+`prob_sealedEscape_le`), and a Merkle-node padding never hits (`not_padHit_node`). -/
+theorem knowledge_of_causalRBR_rom_joint_sealed [DecidableEq X] {z : t.Leaf}
+    (hz : SealLeaf Mg P z) (Qs : ∀ x, M.IOPQueries V x)
     (hrbr : CausalRBRKnowledgeSound rel V E St ε) {κ : ℝ≥0} (hκ : ∀ c, ε c ≤ κ) {kq : ℕ}
     (hkq : M.QueriesAtMost Qs kq) {tq : ℕ}
     (𝒜 : ROM.Alg (Query k kN kS L) (Out k e) (Claim X M.SealedProof) tq) :
     Pr[h ← (Query k kN kS L → Out k e) :
         M.AcceptsSealed z h (𝒜.output h).stmt (𝒜.output h).proof (Qs (𝒜.output h).stmt) ∧
-        ((M.unsealAlg 𝒜).append (M.expansion Qs) kq).log h (tq + kq) ∉
+        (𝒜.append (M.expansionSealed Qs (.node 0 0)) kq).log h (tq + kq) ∉
           M.extracts rel E (𝒜.output h).stmt] ≤
-      knowledgeErrorROMTyped k tq kq (Fintype.card M.TreeSig) κ (∑ c, ε c) :=
-  (QROM.probUniform_mono fun h hh => by
-    rw [unsealAlg_output]
-    exact ⟨hh.1.accepts, hh.2⟩).trans
-    (M.knowledge_of_causalRBR_rom_joint_typed rel E St Qs hrbr hκ hkq (M.unsealAlg 𝒜))
+      knowledgeErrorROMSealed k tq kq (Fintype.card M.TreeSig) κ := by
+  classical
+  have hpad : Pr[h ← (Query k kN kS L → Out k e) : PadHit (.node 0 0)
+      ((𝒜.append (M.expansionSealed Qs (.node 0 0)) kq).log h (tq + kq))] = 0 :=
+    probUniform_eq_zero fun _ hh => not_padHit_node _ hh
+  calc _ ≤ Pr[h ← (Query k kN kS L → Out k e) :
+          (𝒜.append (M.expansionSealed Qs (.node 0 0)) kq).log h (tq + kq) ∈ digestCollision ∨
+            M.SealedEscape rel E St z Qs (.node 0 0) kq 𝒜 h] :=
+        QROM.probUniform_mono fun h ⟨hv, hn⟩ => by
+          by_cases hcol : (𝒜.append (M.expansionSealed Qs (.node 0 0)) kq).log h (tq + kq) ∈
+            digestCollision
+          · exact Or.inl hcol
+          · exact Or.inr (M.sealedEscape_of_accepts rel E St hrbr hkq hv hcol hn)
+    _ ≤ (((tq + kq).choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) +
+          ((tq * (maxError ε : ℝ≥0∞) +
+            ((max 2 (Fintype.card M.TreeSig) * (tq + kq).choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) +
+            0) + (kq : ℝ≥0∞) / 2 ^ (8 * k)) :=
+        (probUniform_or_le _ _).trans (add_le_add (prob_log_collision_le _)
+          ((M.prob_sealedEscape_le rel E St hz Qs (.node 0 0) hrbr hkq 𝒜).trans_eq
+            (by rw [hpad])))
+    _ ≤ _ := by
+        have hsplit : (((max 2 (Fintype.card M.TreeSig) + 1) * (tq + kq).choose 2 : ℕ) : ℝ≥0∞) /
+            2 ^ (8 * k) =
+              ((max 2 (Fintype.card M.TreeSig) * (tq + kq).choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) +
+                (((tq + kq).choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) := by
+          rw [ENNReal.div_add_div_same, ← Nat.cast_add, add_mul, one_mul]
+        rw [knowledgeErrorROMSealed, hsplit]
+        have hκ' : (maxError ε : ℝ≥0∞) ≤ κ := by exact_mod_cast maxError_le_iff.2 hκ
+        calc _ = tq * (maxError ε : ℝ≥0∞) +
+              (((max 2 (Fintype.card M.TreeSig) * (tq + kq).choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) +
+                (((tq + kq).choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) +
+              (kq : ℝ≥0∞) / 2 ^ (8 * k) := by ring
+          _ ≤ _ := by gcongr
 
 end Knowledge
 

@@ -14,7 +14,7 @@ import all GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.Params
 # The program facts of `Falcon512.Emulated.V2QParams` read by its configuration
 
 The numeric summed round errors of the program (`FigCheck.errorSumN` at the numeric domain
-figures), decided by the kernel in a module of its own, with the
+figures) and the number of its domains, decided by the kernel in a module of its own, with the
 program and the parameters unfolded. This module is hand-written. The generated modules it reads
 are the `GordieHoweCerts.Generated` modules among its imports.
 -/
@@ -33,6 +33,10 @@ theorem errorSumN_le :
       (@ProgramData.figuresDomains data (CellsReader.ofProgram data.program))
       data.fieldTable.interp.cardN data.sourceErrors data.figs.errorExp ≤
         errorSumBound := by
+  decide +kernel
+
+/-- **The program has `2` domains.** -/
+theorem domains_length : Program.program.domains.length = 2 := by
   decide +kernel
 
 end GordieHowe.Falcon512.Emulated.V2QParams

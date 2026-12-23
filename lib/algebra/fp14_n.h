@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: adapted from lib/algebra/fp24_6.h: degree-n extension of Fp14 (x^n - beta, compile-time beta) with Kronecker-packed multiplication
+// Modified 2026 by Chad Sharp and Paul Grubbs: adapted from lib/algebra/fp24_6.h: degree-n extension of Fp14 (x^n - beta, compile-time beta) with Kronecker-packed multiplication, and an AVX-512 lane multiplication where the folded coefficients fit 32 bits
 //
 // Degree-n extension of Fp14(m), represented as P(x) mod (x^n - beta).
 //
@@ -35,7 +35,35 @@
 #include "algebra/fp14.h"
 #include "util/panic.h"
 
+#if defined(__AVX512F__)
+#include <immintrin.h>
+#endif
+
 namespace proofs {
+#if defined(__AVX512F__)
+namespace fp14_n_lanes {
+// Lane rotations for Fp14_N::mul_lanes: rotation i takes lane k from lane
+// k - i mod K, and WRAP marks the lanes k < i, whose products reach
+// x^(k + K).
+template <size_t K>
+struct Rotations {
+  std::array<std::array<uint32_t, 16>, K> index{};
+  std::array<uint16_t, K> wrap{};
+};
+template <size_t K>
+constexpr Rotations<K> rotations() {
+  Rotations<K> r;
+  for (size_t i = 0; i < K; ++i) {
+    for (size_t k = 0; k < K; ++k) {
+      r.index[i][k] = static_cast<uint32_t>((k + K - i) % K);
+      if (k < i) r.wrap[i] |= static_cast<uint16_t>(1u << k);
+    }
+  }
+  return r;
+}
+}  // namespace fp14_n_lanes
+#endif
+
 template <size_t kDeg, uint32_t kBetaN>
 class Fp14_N {
  public:
@@ -131,6 +159,16 @@ class Fp14_N {
                 "convolution coefficient must fit a 32-bit Kronecker slot");
 
   void mul(Elt& a, const Elt& y) const {
+#if defined(__AVX512F__)
+    if constexpr (kLaneConv) {
+      mul_lanes(a, y);
+      return;
+    }
+#endif
+    mul_kronecker(a, y);
+  }
+
+  void mul_kronecker(Elt& a, const Elt& y) const {
     uint64_t al[kLimbs], bl[kLimbs];
     for (size_t j = 0; j + 1 < kDegree; j += 2) {
       al[j / 2] = (uint64_t)a.e[j].n | ((uint64_t)a.e[j + 1].n << 32);
@@ -161,6 +199,47 @@ class Fp14_N {
       a.e[i] = f_.reduce(m[i]);
     }
   }
+
+#if defined(__AVX512F__)
+  // The product in 32-bit lanes, one lane per coefficient: lane k of the
+  // sum over i of a_i times y rotated up by i lanes, the lanes that wrap
+  // past x^kDegree scaled by beta, is the folded coefficient k, at most
+  // kDegree * beta * (m-1)^2 < 2^32 (kLaneConv); each lane then reduces mod
+  // m. The same products and fold as mul_kronecker, so the same result; the
+  // trip counts and lane masks are fixed by the degree alone.
+  static constexpr bool kLaneConv =
+      kDegree <= 16 && sizeof(Scalar) == sizeof(uint32_t) &&
+      uint64_t{kDegree} * beta_ * (uint64_t)(Fp14::m_ - 1) *
+              (uint64_t)(Fp14::m_ - 1) <
+          (uint64_t{1} << 32);
+
+  static constexpr fp14_n_lanes::Rotations<kDegree> kRotations =
+      fp14_n_lanes::rotations<kDegree>();
+  static constexpr __mmask16 kLanes =
+      static_cast<__mmask16>(kDegree >= 16 ? 0xFFFFu : (1u << kDegree) - 1);
+
+  void mul_lanes(Elt& a, const Elt& y) const {
+    const __m512i yv = _mm512_maskz_loadu_epi32(kLanes, y.e.data());
+    __m512i acc = _mm512_setzero_si512();
+    for (size_t i = 0; i < kDegree; ++i) {
+      __m512i yr = _mm512_permutexvar_epi32(
+          _mm512_loadu_si512(kRotations.index[i].data()), yv);
+      if constexpr (beta_ == 2) {
+        yr = _mm512_mask_slli_epi32(yr, kRotations.wrap[i], yr, 1);
+      } else {
+        const __m512i beta = _mm512_set1_epi32(static_cast<int>(beta_));
+        yr = _mm512_mask_mullo_epi32(yr, kRotations.wrap[i], yr, beta);
+      }
+      const __m512i ai = _mm512_set1_epi32(static_cast<int>(a.e[i].n));
+      acc = _mm512_add_epi32(acc, _mm512_mullo_epi32(ai, yr));
+    }
+    alignas(64) uint32_t m[16];
+    _mm512_store_si512(m, acc);
+    for (size_t i = 0; i < kDegree; ++i) {
+      a.e[i] = f_.reduce(uint64_t{m[i]});
+    }
+  }
+#endif
 
   // Schoolbook, for the same comparison that picked Kronecker at degree 8.
   void mul_schoolbook(Elt& a, const Elt& y) const {

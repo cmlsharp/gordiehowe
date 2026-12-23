@@ -3315,7 +3315,7 @@
    "path": "lib/ligero/ligero_verifier.h",
    "class": "modified",
    "upstream_source": "lib/ligero/ligero_verifier.h",
-   "summary": "hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator"
+   "summary": "hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator, and a trace of what the verification computed (LigeroTrace) with the Merkle check deferrable to the caller"
   },
   {
    "path": "lib/merkle/CMakeLists.txt",
@@ -3327,7 +3327,7 @@
    "path": "lib/merkle/merkle_commitment.h",
    "class": "modified",
    "upstream_source": "lib/merkle/merkle_commitment.h",
-   "summary": "Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks"
+   "summary": "Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, and the verifier's opening as data (MerkleOpening) whose authentication a caller may defer"
   },
   {
    "path": "lib/merkle/merkle_tree.h",
@@ -3393,7 +3393,7 @@
    "path": "lib/random/transcript.h",
    "class": "modified",
    "upstream_source": "lib/random/transcript.h",
-   "summary": "FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork"
+   "summary": "FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork, and a record of write0's zero run"
   },
   {
    "path": "lib/random/transcript_test.cc",
@@ -3789,7 +3789,7 @@
    "path": "lib/util/crypto.h",
    "class": "modified",
    "upstream_source": "lib/util/crypto.h",
-   "summary": "AES PRF removed; SHA-256 and new SHA384 classes with digest-size and name traits, and statement-digest helpers"
+   "summary": "AES PRF removed; SHA-256 and new SHA384 classes with digest-size and name traits, and statement-digest helpers, and SHA-256's zero runs (zero_run)"
   },
   {
    "path": "lib/util/diagnostics.h",
@@ -3843,7 +3843,7 @@
    "path": "lib/zk/zk_common.h",
    "class": "modified",
    "upstream_source": "lib/zk/zk_common.h",
-   "summary": "optional caller-supplied linear constraints with hashed tag, and packed-bit and extension-packed constraint setup"
+   "summary": "optional caller-supplied linear constraints with hashed tag, and packed-bit and extension-packed constraint setup, and a record of the sumcheck preamble's zero run"
   },
   {
    "path": "lib/zk/zk_extension_packed.h",
@@ -3867,7 +3867,7 @@
    "path": "lib/zk/zk_proof.h",
    "class": "modified",
    "upstream_source": "lib/zk/zk_proof.h",
-   "summary": "hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report"
+   "summary": "hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report, and the serialized layout of a proof's shape (ZkProofLayout)"
   },
   {
    "path": "lib/zk/zk_prover.h",

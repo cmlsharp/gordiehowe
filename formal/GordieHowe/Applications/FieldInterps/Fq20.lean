@@ -5,6 +5,7 @@ module
 
 public import GordieHoweNative.Applications.FieldInterps.Codes
 public import GordieHowe.ProofSystem.Program.FieldModel
+public import GordieHowe.Applications.FieldInterps.Subfields
 public import GordieHowe.Applications.Falcon512.Fields.FalconNative20Relative
 public import GordieHowe.Applications.Falcon512.Fields.FalconNativeCoords
 
@@ -20,7 +21,7 @@ QROM parameters (`Falcon512.Native.QROMParams`, `Falcon512.Ring.Native.QROMParam
   are coefficient vectors in the C++ encoding, over the quartic step's (`fq20Code`,
   `fq20QuarticCode`), the integer reading is the constant coefficient (`falconQuarticCoords` of
   the first `falconNative20Coords` coordinate); the node `GF(p^1)` is the prime subfield `F_q`
-  (`fq20Node`), every other node the whole field; no bit coordinates (an odd field).
+  (`subfieldNode`), every other node of a degree its subfield; no bit coordinates (an odd field).
 * **Its model** at `GF(p^1)` (`fq20_model`): the integer reading is below `q`, inverts the cast of
   a natural below `q`, and an element of `F_q` is the cast of its integer reading; the integer
   reading is linear (`fq20_readLinear`).
@@ -40,29 +41,24 @@ theorem fq20QuarticDecode_zero : fq20QuarticDecode 0 = 0 := by
     Nat.cast_zero, PolyRep.const_zero]
   rfl
 
-/-- **The nodes of `F_q^20`**: `GF(p^1)` is the prime subfield `F_q`, any other name the field. -/
-def fq20Node (s : String) : AddSubgroup FalconNativeField20 :=
-  if s = "GF(p^1)" then (fixedField FalconNativeField20 12289 1).toSubring.toAddSubgroup else ⊤
-
-/-- Membership in a node of `F_q^20` is decidable (one exponentiation for `F_q`). -/
-instance fq20NodeDec (s : String) : DecidablePred (· ∈ fq20Node s) := fun x => by
-  unfold fq20Node
-  split
-  · exact decidableMemFixedField (p := 12289) (m := 1) x
-  · exact isTrue (AddSubgroup.mem_top x)
-
 /-- **`F_q^20` as a field of the program**: the registry entry, `FalconNativeField20`, constants as
 coefficient vectors (`GKR.Fold.extDecode` over `fq20QuarticDecode`), the integer reading the
-constant coefficient, the nodes `fq20Node`, no bit
+constant coefficient, the nodes its subfields (`subfieldNode`), no bit
 coordinates (an odd field). -/
 def fq20 : FieldInterp where
   spec := falconNative20Entry.spec
   K := FalconNativeField20
   decode := GKR.Fold.extDecode fq20QuarticDecode 56 5
   toNat x := (falconQuarticCoords (falconNative20Coords x 0) 0).val
-  node := fq20Node
-  memDec := fq20NodeDec
+  node := RealizedProgram.subfieldNode FalconNativeField20 12289 20 falconNative20Entry.spec.name
+  memDec := RealizedProgram.subfieldNodeDec FalconNativeField20 12289 20 falconNative20Entry.spec.name
   coord _ _ _ := false
+
+/-- The node `GF(p^1)` of `F_q^20` has degree `1`. -/
+theorem fq20_nodeDeg_prime :
+    Subfields.nodeDegN 12289 20 fq20.spec.name "GF(p^1)" = some 1 := by
+  change Subfields.nodeDegN 12289 20 "F_q^20" "GF(p^1)" = some 1
+  decide +kernel
 
 /-- **The model of `F_q^20`** at its prime subfield `GF(p^1)` (`FieldInterp.model_of_primeCoord`):
 the registry entry `falconNative20Entry` (cardinality `q^20`, `falconNativeField20_card`), the
@@ -77,8 +73,8 @@ theorem fq20_model : fq20.Model ["GF(p^1)"] [] :=
         fq20QuarticDecode, GKR.Fold.ExtCode.extDecode_natCast_of_lt (by norm_num) hc]
       rfl)
     falconNative20Coords_natCast falconNative20Coords_algebraMap
-    (fun _ hx => by rwa [fq20Node, if_pos rfl] at hx)
-    (by rw [fq20Node, if_neg (by decide)])
+    (fun _ hx => (RealizedProgram.mem_subfieldNode_iff fq20_nodeDeg_prime).1 hx)
+    (RealizedProgram.subfieldNode_name (name := falconNative20Entry.spec.name) falconNativeField20_card)
 
 /-- **The integer reading of `F_q^20` reads `0` as `0`.** -/
 theorem fq20_toNat_zero : fq20.toNat 0 = 0 := by

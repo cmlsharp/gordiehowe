@@ -97,7 +97,7 @@ theorem FiguresOk.of_descs (hp : d.PackingsOk) (hfig : d.figuresPartB true = tru
     hlen ▸ i.2
   have hD (i : Fin d.program.domains.length) :
       (d.ready h.readyFacts i).Pk.desc (d.packingDesc i) = d.packingDesc i := by
-    change (d.fieldTable.interp.packing (d.program.domainField i)).desc _ = _
+    change (d.fieldTable.fieldPacking (d.program.domainField i)).desc _ = _
     rw [d.figures_domainField h i]
     exact hp i (hi i)
   have hmask (i : Fin d.program.domains.length) :
@@ -267,7 +267,7 @@ theorem figErrorSum_eq_errorSumN (hp : d.PackingsOk) (hfig : d.figuresPartB true
     hlen ▸ i.2
   have hD (i : Fin d.program.domains.length) :
       (d.ready h.readyFacts i).Pk.desc (d.packingDesc i) = d.packingDesc i := by
-    change (d.fieldTable.interp.packing (d.program.domainField i)).desc _ = _
+    change (d.fieldTable.fieldPacking (d.program.domainField i)).desc _ = _
     rw [d.figures_domainField h i]
     exact hp i (hi i)
   have hmask (i : Fin d.program.domains.length) :

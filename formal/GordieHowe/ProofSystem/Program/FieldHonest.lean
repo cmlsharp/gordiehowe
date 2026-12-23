@@ -721,7 +721,7 @@ circuit's (`GKR.LayeredCircuit.padValues`), and `fv` at the Frobenius response's
 def claimPadVal {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
     {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
     (bp : ir.BranchPads src F rs hok TA hu)
-    (fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K) :
+    (fv : FrobPads (frobB F.commitment Pk.p F.chain) → (I (ir.domainField d)).K) :
     ir.ClaimPads d src F Pk → (I (ir.domainField d)).K
   | .inl (.inl (.inl ⟨i, q⟩)) =>
     ((ir.colsBatchAt rs (ir.ClaimPads d src F Pk) (ir.cbatches d Pk)[i]).commitsAt
@@ -757,7 +757,7 @@ def fieldHonestCells {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src}
     {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
     (a : ir.Cell d → (I (ir.domainField d)).K) (bp : ir.BranchPads src F rs hok TA hu)
     (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
-    (fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K) :
+    (fv : FrobPads (frobB F.commitment Pk.p F.chain) → (I (ir.domainField d)).K) :
     ir.FCell src F Pk rs → (I (ir.domainField d)).K :=
   ir.treeHonestCells d rs (ir.ClaimPads d src F Pk) a
     (fun j => (maskVal (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)) mp (.inl j)).getD 0)
@@ -770,7 +770,8 @@ theorem fieldHonestCells_mask {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I sr
     {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
     (a : ir.Cell d → (I (ir.domainField d)).K) (bp : ir.BranchPads src F rs hok TA hu)
     (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
-    (fv fv' : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K) (o : MaskOwn Pk rs) :
+    (fv fv' : FrobPads (frobB F.commitment Pk.p F.chain) → (I (ir.domainField d)).K)
+    (o : MaskOwn Pk rs) :
     ir.fieldHonestCells a bp mp fv (.inr (.inr (.mask o))) =
       ir.fieldHonestCells a bp mp fv' (.inr (.inr (.mask o))) :=
   rfl
@@ -780,7 +781,7 @@ theorem fieldHonestCells_pad {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I src
     {hu : ∀ i, (ir.circSource d src i).HandOk F.gkr}
     (a : ir.Cell d → (I (ir.domainField d)).K) (bp : ir.BranchPads src F rs hok TA hu)
     (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
-    (fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K)
+    (fv : FrobPads (frobB F.commitment Pk.p F.chain) → (I (ir.domainField d)).K)
     (q : ir.ClaimPads d src F Pk) :
     ir.fieldHonestCells a bp mp fv (.inr (.inr (.pad q))) = claimPadVal bp fv q := by
   simp only [fieldHonestCells, treeHonestCells]
@@ -793,7 +794,7 @@ theorem fieldHonestCells_place {hok : ir.ClaimOk rs} {TA : ir.CircuitsAccept I s
     {a : ir.Cell d → (I (ir.domainField d)).K} (hbase : ∀ k, a k ∈ ir.cellBase I d k)
     (bp : ir.BranchPads src F rs hok TA hu)
     (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
-    {fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K} :
+    {fv : FrobPads (frobB F.commitment Pk.p F.chain) → (I (ir.domainField d)).K} :
     ir.treeCells rs (ir.ClaimPads d src F Pk)
         ((ir.treeLevel d rs (ir.ClaimPads d src F Pk)).view (ir.fieldHonestCells a bp mp fv)) =
       ir.treeCells rs (ir.ClaimPads d src F Pk) (ir.fieldHonestLog src F rs a) ∧
@@ -812,7 +813,7 @@ theorem branch_commits (hok : ir.ClaimOk rs) (TA : ir.CircuitsAccept I src)
     {a : ir.Cell d → (I (ir.domainField d)).K} (hbase : ∀ k, a k ∈ ir.cellBase I d k)
     (bp : ir.BranchPads src F rs hok TA hu)
     (mp : MaskPads (ir.fieldEdges d Pk rs (ir.ClaimPads d src F Pk)))
-    (fv : FrobPads (frobB F.commitment Pk.p) → (I (ir.domainField d)).K) :
+    (fv : FrobPads (frobB F.commitment Pk.p F.chain) → (I (ir.domainField d)).K) :
     ∀ j, (ir.branchHonest src F rs hok TA hu j).Commits p a (padsOfIdx bp j) (ir.fieldHonestCells a
         bp mp fv)
   | .inl (.inl (.inl i)) =>
@@ -911,7 +912,7 @@ noncomputable def listBranchPads (π : (fieldClaimHonest src R TA rs hok).Pads) 
 theorem fieldHonestCells_maskVal {a : ir.Cell d → (I (ir.domainField d)).K}
     (bp : ir.BranchPads src R.forms rs hok TA (handOk_forms src R TA))
     (mp : MaskPads (ir.fieldEdges d R.Pk rs (ir.ClaimPads d src R.forms R.Pk)))
-    {fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K} :
+    {fv : FrobPads (frobB R.forms.commitment R.Pk.p R.forms.chain) → (I (ir.domainField d)).K} :
     ∀ i v, maskVal (ir.fieldEdges d R.Pk rs (ir.ClaimPads d src R.forms R.Pk)) mp i = some v →
       ir.fieldHonestCells a bp mp fv i = v := by
   intro i v hv
@@ -950,7 +951,7 @@ noncomputable abbrev splitOn
 /-- **The honest committed cells of domain `d`** at the realized edges `rs`, the honest run's
 pads `π` and the Frobenius response's cells' values `fv` (`fieldHonestCells` at `splitOn`). -/
 noncomputable def honestCellsOn
-    (fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K)
+    (fv : FrobPads (frobB R.forms.commitment R.Pk.p R.forms.chain) → (I (ir.domainField d)).K)
     (a : ir.Cell d → (I (ir.domainField d)).K)
     (π : ((treeOn src R rs hok).path.honestRun
       (routes_path _ 0 _ _ _ _ (readsOnly_fieldMaskedReduction src R.forms rs))
@@ -966,7 +967,7 @@ the Frobenius response's cells: every branch (`branch_commits`), the rows
 (`fieldHonestCells_place`), the words (`honestView_word`) and the masks
 (`PEdge.maskCommits_of_maskVal`). -/
 theorem commits_honestCellsOn
-    (fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K)
+    (fv : FrobPads (frobB R.forms.commitment R.Pk.p R.forms.chain) → (I (ir.domainField d)).K)
     (p : ir.DomainPub I) (a : ir.Cell d → (I (ir.domainField d)).K) π
     (h : ir.HonestDom d p a) :
     ((treeOn src R rs hok).path.honestRun
@@ -994,7 +995,7 @@ theorem commits_honestCellsOn
 
 end On
 
-variable (hF : frobB R.forms.commitment R.Pk.p = false)
+variable (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
 
 /-- **The simulator data of domain `d`'s tree domain** (`RingSwitching.TreeFieldProof.SimData`): the
 masked reduction's simulator (`fieldClaimSim`) and the opening test's simulator at the domain's

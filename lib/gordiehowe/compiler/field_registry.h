@@ -40,19 +40,18 @@ namespace proofs::gordiehowe::compiler {
 // fact; READ_LINEAR, the field's linear integer reading (the model of a
 // field-form mod_q), is named for every field of odd characteristic and
 // empty for GF(2^k), which carries no mod_q; MODULE defines the field's interpretation,
-// model and code homomorphism; the packings are FieldPackings'.
-// EDGES lists the packing edges the field's packing facts realize, each
-// `m:d:mode` (child degree, relative degree, `s` squaring-chain or `m`
-// subfield masks; Lean `FieldInterp.Packing.edge`). BYTES, CODEC and READER
+// model and code homomorphism; the packings are FieldPackings', built from the
+// stage bases the export writes (Lean `EdgeBasis.edges`). BYTES, CODEC and READER
 // are the transcript's: an element's bytes on the wire, its Lean byte codec
 // (`SPBCS.Codec.FieldBytes`) and its challenge reader (`SPBCS.CReader`);
 // CODEC is null where the library has none.
 struct FieldModelEntry {
-  const char *name, *title, *interp, *model, *packing, *code_hom, *mac_ok,
-      *read_linear, *module, *edges;
+  const char *name, *title, *interp, *model, *code_hom, *mac_ok, *read_linear,
+      *module;
   size_t bytes = 0;
   const char *codec = nullptr, *reader = nullptr;
-  // Degree of the subfield in which the packing kit's masks lie.
+  // Degree of the subfield S0 in which subfield masks lie (Lean
+  // `FieldKey.s0N`).
   size_t mask_field_degree = 1;
 };
 
@@ -63,56 +62,44 @@ inline constexpr char kFieldPackingsModule[] =
 // Every field the library has a model of.
 inline const std::vector<FieldModelEntry> &field_models() {
   static const std::vector<FieldModelEntry> entries = {
-      {"GF(2^128)", "`GF(2^128)`", "RealizedProgram.gf128", "RealizedProgram.gf128_model",
-       "RealizedProgram.gf128Packing", "RealizedProgram.gf128_codeHom",
-       "RealizedProgram.gf128_macFieldOk", "", "GordieHowe.Applications.FieldInterps.Basic",
-       "1:16:s 16:4:m 64:2:m 16:8:m 16:2:m 32:4:m", 16, "SPBCS.Codec.FieldBytes.gf2_128",
+      {"GF(2^128)", "`GF(2^128)`", "RealizedProgram.gf128", "RealizedProgram.gf128_model", "RealizedProgram.gf128_codeHom",
+       "RealizedProgram.gf128_macFieldOk", "", "GordieHowe.Applications.FieldInterps.Basic", 16, "SPBCS.Codec.FieldBytes.gf2_128",
        "SPBCS.CReader.gf2_128", 16},
-      {"GF(2^256)", "`GF(2^256)`", "RealizedProgram.gf256", "RealizedProgram.gf256_model",
-       "RealizedProgram.gf256Packing", "RealizedProgram.gf256_codeHom",
-       "RealizedProgram.gf256_macFieldOk", "", "GordieHowe.Applications.FieldInterps.GF256",
-       "1:16:s 16:4:m 64:4:m", 32, "SPBCS.Codec.FieldBytes.gf2_256",
+      {"GF(2^256)", "`GF(2^256)`", "RealizedProgram.gf256", "RealizedProgram.gf256_model", "RealizedProgram.gf256_codeHom",
+       "RealizedProgram.gf256_macFieldOk", "", "GordieHowe.Applications.FieldInterps.GF256", 32, "SPBCS.Codec.FieldBytes.gf2_256",
        "SPBCS.CReader.gf2_256", 16},
       {"F_q^9", "`F_q^9`", "RealizedProgram.fq9", "RealizedProgram.fq9_model",
-       "RealizedProgram.fq9Packing",
        "(RealizedProgram.fq9_codeHom.withPrime RealizedProgram.fq9Code_primeOn)", "",
-       "RealizedProgram.fq9_readLinear", "GordieHowe.Applications.FieldInterps.Basic", "1:9:m", 18,
+       "RealizedProgram.fq9_readLinear", "GordieHowe.Applications.FieldInterps.Basic", 18,
        "SPBCS.Codec.FieldBytes.falconNative", "SPBCS.CReader.falconNative"},
       {"F_q^20", "`F_q^20`", "RealizedProgram.fq20", "RealizedProgram.fq20_model",
-       "RealizedProgram.fq20Packing",
        "(RealizedProgram.fq20_codeHom.withPrime RealizedProgram.fq20Code_primeOn)", "",
-       "RealizedProgram.fq20_readLinear", "GordieHowe.Applications.FieldInterps.Fq20",
-       "1:4:m 4:5:m", 35, "SPBCS.Codec.FieldBytes.falconNative20",
+       "RealizedProgram.fq20_readLinear", "GordieHowe.Applications.FieldInterps.Fq20", 35, "SPBCS.Codec.FieldBytes.falconNative20",
        "SPBCS.CReader.falconNative20"},
       {"F_q^6", "`F_q^6`", "RealizedProgram.fq6", "RealizedProgram.fq6_model",
-       "RealizedProgram.fq6Packing",
        "(RealizedProgram.fq6_codeHom.withPrime RealizedProgram.fq6Code_primeOn)", "",
        "RealizedProgram.fq6_readLinear",
-       "GordieHowe.Applications.FieldInterps.Odd", "1:6:m", 18,
+       "GordieHowe.Applications.FieldInterps.Odd", 18,
        "SPBCS.Codec.FieldBytes.mldsaNative", "SPBCS.CReader.mldsaNative"},
       {"F_q^11", "`F_q^11`", "RealizedProgram.fq11", "RealizedProgram.fq11_model",
-       "RealizedProgram.fq11Packing",
        "(RealizedProgram.fq11_codeHom.withPrime RealizedProgram.fq11Code_primeOn)", "",
        "RealizedProgram.fq11_readLinear",
-       "GordieHowe.Applications.FieldInterps.Odd", "1:11:m", 32,
+       "GordieHowe.Applications.FieldInterps.Odd", 32,
        "SPBCS.Codec.FieldBytes.mldsaNative11", "SPBCS.CReader.mldsaNative11"},
       {"Goldilocks^2", "Goldilocks²", "RealizedProgram.gold2", "RealizedProgram.gold2_model",
-       "RealizedProgram.gold2Packing",
        "(RealizedProgram.gold2_codeHom.withPrime RealizedProgram.gold2Code_primeOn)", "",
        "RealizedProgram.gold2_readLinear",
-       "GordieHowe.Applications.FieldInterps.Odd", "1:2:m", 16,
+       "GordieHowe.Applications.FieldInterps.Odd", 16,
        "SPBCS.Codec.FieldBytes.goldilocksExt2", "SPBCS.CReader.goldilocksExt2"},
       {"Goldilocks^4", "Goldilocks⁴", "RealizedProgram.gold4", "RealizedProgram.gold4_model",
-       "RealizedProgram.gold4Packing",
        "(RealizedProgram.gold4_codeHom.withPrime RealizedProgram.gold4Code_primeOn)", "",
        "RealizedProgram.gold4_readLinear",
-       "GordieHowe.Applications.FieldInterps.Odd", "1:4:m", 32,
+       "GordieHowe.Applications.FieldInterps.Odd", 32,
        "SPBCS.Codec.FieldBytes.goldilocksExt4", "SPBCS.CReader.goldilocksExt4"},
       {"F_p256", "`F_p256`", "RealizedProgram.p256", "RealizedProgram.p256_model",
-       "RealizedProgram.p256Packing",
        "(RealizedProgram.p256_codeHom.withPrime RealizedProgram.p256Code_primeOn)", "",
        "RealizedProgram.p256_readLinear",
-       "GordieHowe.Applications.FieldInterps.P256", "", 32, "SPBCS.Codec.FieldBytes.p256",
+       "GordieHowe.Applications.FieldInterps.P256", 32, "SPBCS.Codec.FieldBytes.p256",
        "SPBCS.CReader.p256"},
   };
   return entries;
@@ -126,23 +113,66 @@ inline const FieldModelEntry *field_model(const std::string &name) {
   return nullptr;
 }
 
-// Whether the field's packing facts realize the edge EDGE (`m:d:mode`).
-inline bool field_has_edge(const FieldModelEntry &e, const std::string &edge) {
-  const std::string all = std::string(" ") + e.edges + " ";
-  return all.find(" " + edge + " ") != std::string::npos;
+// Whether Lean's packing facts realize the edge EDGE (`m:d:mode`: child
+// degree, relative degree, `s` squaring-chain or `m` subfield masks) of a
+// field of degree FIELD_DEGREE (of characteristic 2 when CHAR2) whose stage
+// bases pass their check: the shape
+// `EdgeBasis.shapeB` decides, m d dividing the field's degree and the mode's
+// masks available (`EdgeBasis.masksB`): subfield masks when S0 lies in the
+// child, squaring-chain masks in characteristic 2, except a bit edge to the
+// whole field (`EdgeBasis.bitOkB`). WHY names the failed condition.
+inline bool field_edge_shape(const FieldModelEntry &e, bool char2, size_t field_degree,
+                             const std::string &edge, std::string *why = nullptr) {
+  const size_t a = edge.find(':'), b = edge.find(':', a == std::string::npos ? a : a + 1);
+  auto fail = [&](const std::string &w) {
+    if (why != nullptr) *why = w;
+    return false;
+  };
+  auto num = [](const std::string &x, size_t &out) {
+    if (x.empty() || x.size() > 9) return false;
+    out = 0;
+    for (char c : x) {
+      if (c < '0' || c > '9') return false;
+      out = out * 10 + size_t(c - '0');
+    }
+    return true;
+  };
+  size_t m = 0, d = 0;
+  if (a == std::string::npos || b == std::string::npos || !num(edge.substr(0, a), m) ||
+      !num(edge.substr(a + 1, b - a - 1), d))
+    return fail("malformed edge " + edge);
+  const std::string mode = edge.substr(b + 1);
+  if (m == 0 || d == 0 || field_degree % (m * d) != 0)
+    return fail("its degrees do not divide the field's degree " + std::to_string(field_degree));
+  if (mode == "m") {
+    if (m % e.mask_field_degree != 0)
+      return fail("its child does not contain the masks' subfield of degree " +
+                  std::to_string(e.mask_field_degree));
+    return true;
+  }
+  if (mode == "s") {
+    if (!char2) return fail("squaring-chain masks need characteristic 2 (EdgeBasis.masksB)");
+    // The field's nodes of degree n read no bits (FieldKey.bitReadN).
+    if (m == 1 && d == field_degree)
+      return fail("a bit edge to the whole field, whose nodes read no bits (FieldKey.bitReadN)");
+    return true;
+  }
+  return fail("unknown masking mode " + mode);
 }
 
-// The kit's prefix and own mask-cell counts at a queried edge. Unsupported
-// edges have no kit and answer zero, matching Packing.desc. Subfield masks
-// use relative_degree * [field:mask_subfield] prefix cells; a bit-chain kit
-// has relative_degree + relative_degree*(relative_degree-1)/2 own cells.
-inline std::pair<size_t, size_t> field_mask_nums(const FieldModelEntry &e,
-                                               size_t field_degree,
-                                               const std::string &edge) {
-  if (!field_has_edge(e, edge)) return {0, 0};
+// The kit's prefix and own mask-cell counts at a queried edge (Lean
+// `EdgeBasis.maskNums`). Edges Lean does not realize have no kit and answer
+// zero, matching Packing.desc. Subfield masks use relative_degree *
+// [field:mask_subfield] prefix cells; a squaring-chain kit over GF(2^m) has
+// relative_degree + m*relative_degree*(relative_degree-1)/2 own cells
+// (MaskKit.chain, stage.h's mask_cells).
+inline std::pair<size_t, size_t> field_mask_nums(const FieldModelEntry &e, bool char2,
+                                                 size_t field_degree, const std::string &edge) {
+  if (!field_edge_shape(e, char2, field_degree, edge)) return {0, 0};
   const size_t a = edge.find(':'), b = edge.find(':', a + 1);
+  const size_t m = std::stoull(edge.substr(0, a));
   const size_t d = std::stoull(edge.substr(a + 1, b - a - 1));
-  if (edge.substr(b + 1) == "s") return {0, d + d * (d - 1) / 2};
+  if (edge.substr(b + 1) == "s") return {0, d + m * (d * (d - 1) / 2)};
   return {d * (field_degree / e.mask_field_degree), 0};
 }
 

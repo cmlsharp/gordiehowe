@@ -97,6 +97,15 @@ V2_PROGRAMS = {
     "Test/LinkExact/V2Params": "v2-link-exact",
     "Test/LinkRescaled/V2Params": "v2-link-rescaled",
     "Test/Quartic/V2Params": "v2-quartic",
+    "Test/QuarticGF128/V2Params": "v2-quartic-gf128",
+    "Test/QuarticGF128Free/V2Params": "v2-quartic-gf128-free",
+    "Test/BitNot/QROMParams": "qrom-bit-not",
+    "Test/BitNotTower/QROMParams": "qrom-bit-not-tower",
+    "Test/BitNotChain2/QROMParams": "qrom-bit-not-chain2",
+    "Test/BitNotChain4/QROMParams": "qrom-bit-not-chain4",
+    "Test/BitNotChain8/QROMParams": "qrom-bit-not-chain8",
+    "Test/BitNotByte/QROMParams": "qrom-bit-not-byte",
+    "Test/BitNotNibble/QROMParams": "qrom-bit-not-nibble",
 }
 V2_STEPS = tuple(step for step in export_application.V2_STEPS
                  if step[0] in set(V2_PROGRAMS.values()))

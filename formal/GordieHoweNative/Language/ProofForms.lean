@@ -111,10 +111,12 @@ inductive StageCommitment where
   deriving Repr, DecidableEq
 
 /-- **Whether a domain has the Frobenius response**: under the product-free commitment in
-characteristic `2` (`commitFreeB` admits such a domain only with its one squaring-chain stage). -/
-def frobB : StageCommitment → Nat → Bool
-  | .products, _ => false
-  | .productFree, p => p == 2
+characteristic `2`, at a domain whose packing has its squaring-chain stage (`chain`; `commitFreeB`
+admits at most one, over `GF(2)`). A product-free domain without a squaring-chain stage has no
+squaring relation to check and no response. -/
+def frobB : StageCommitment → Nat → Bool → Bool
+  | .products, _, _ => false
+  | .productFree, p, chain => p == 2 && chain
 
 /-- **The kind of a domain's opening test.** -/
 inductive OpeningKind where

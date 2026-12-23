@@ -35,8 +35,8 @@ table in `bad ∪ P_col`: every assignment programs the `xof` point of a recorde
 input holding a queried statement (`assignInv_compose`), so a programmed verifier `xof` query
 would collide two recorded chain inputs whose statements differ by freshness; without it the
 verifier's run is read from the table and the spBCS cover applies (`mem_of_verify`).
-`GordieHowe.SPBCS.ClaimCheck.weak_online_simulation_extractability_rom_basic_of` averages it over
-the coins of a query-bounded classical adversary;
+`GordieHowe.SPBCS.ClaimCheck.extractionWinsNotExtractsROM_le_of` averages such a bound over the
+coins of a query-bounded classical adversary and the simulator's coins;
 `GordieHowe.SPBCS.weak_online_simulation_extractability_rom`
 (`GordieHowe/SPBCS/SimExtractROMJoint.lean`) derives from it the full `def:bcs-se` in the ROM.
 -/
@@ -209,6 +209,60 @@ noncomputable def simExtractionErrorROM (kq : ℕ) (κ : ℝ≥0) (q tq Q : ℕ)
 variable {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} {u : Pf → M.NIProof}
 
 variable (cv) in
+/-- **Without a digest collision in the query table, no query of a winning claim check is
+programmed**: an assignment programs the `xof` point of a recorded simulator chain input holding a
+queried statement (`assignInv_compose`), so a programmed `xof` query of the claim check would make
+two recorded chain inputs with different statements share a digest. -/
+theorem ClaimCheck.gameLog_unprogrammed (hcv : cv.Refines Qs u)
+    (hA : ∀ r a, M.AssignsAtKeys (sp r a) ⟨a.salt, fx r⟩) {K : ℕ}
+    {h : Query k kN kS L → Out k e} (hK : ((cv.romGame sp c 𝒜).trace h).length ≤ K)
+    (hw : cv.WinsROM fx sp c 𝒜 h) (hcol : cv.gameLog sp c 𝒜 K h ∉ digestCollision) :
+    ∀ q ∈ cv.queries (romResultOf sp c 𝒜 h).out.stmt (romResultOf sp c 𝒜 h).out.proof
+      (h.reprogram (romResultOf sp c 𝒜 h).ass), ∀ qa ∈ (romResultOf sp c 𝒜 h).ass,
+      qa.input ≠ q := by
+  set res := romResultOf sp c 𝒜 h
+  set D := cv.gameLog sp c 𝒜 K h
+  set x := res.out.stmt
+  set π := u res.out.proof
+  set Of := h.reprogram res.ass
+  have hcq : cv.queries x res.out.proof Of = M.queries x π Of (Qs x) := by
+    show (cv.prog x res.out.proof).trace Of = (M.queryProg x π (Qs x)).trace Of
+    rw [hcv.2]
+  have htr := cv.trace_romGame (sp := sp) (c := c) (𝒜 := 𝒜) h
+  have hinv := M.assignInv_compose fx sp hA c h 𝒜 [] 0 [] []
+    (fun _ h => absurd h (List.not_mem_nil))
+  simp only [List.nil_append] at hinv
+  have hlookup : ∀ q ∈ (cv.romGame sp c 𝒜).trace h, D.lookup q = some (h q) :=
+    fun q hq => cv.lookup_gameLog hK hq
+  have hver : ∀ q ∈ M.queries x π Of (Qs x), q ∈ (cv.romGame sp c 𝒜).trace h :=
+    fun q hq => by
+      rw [htr]
+      exact List.mem_append_right _ (by rw [hcq]; exact hq)
+  have hcomp : ∀ q ∈ (SEProg.compose (sp) c 𝒜 [] 0 []).trace h,
+      q ∈ (cv.romGame sp c 𝒜).trace h :=
+    fun q hq => by rw [htr]; exact List.mem_append_left _ hq
+  intro q hq' qa hqa heq
+  have hq : q ∈ M.queries x π Of (Qs x) := by rw [← hcq]; exact hq'
+  obtain ⟨bT, σ, cont, r, hr, hT, hdec, hst, hin⟩ := hinv qa hqa
+  rw [hin] at heq
+  subst heq
+  obtain ⟨-, cV, hwfV, hstV, hd, hV⟩ := exists_input_of_xof_mem_queries Of x π (Qs x) hq
+  have hVO : Of (.transcript (M.senc.encode cV)) = h (.transcript (M.senc.encode cV)) :=
+    hinv.reprogram_transcript _
+  apply hcol
+  refine ⟨Query.transcript bT, ?_, _, DB.mem_iff_lookup.2 ⟨_, hlookup _ (hver _ hV)⟩, ?_, ?_⟩
+  · exact DB.mem_iff_lookup.2 ⟨_, hlookup _ (hcomp _ hT)⟩
+  · intro he
+    obtain rfl := Query.transcript.inj he
+    rw [M.senc.decode_encode _ hwfV] at hdec
+    obtain rfl := Option.some_inj.1 hdec
+    exact hw.1 r hr (congrArg SaltedStatement.stmt (hst.symm.trans hstV))
+  · rw [hlookup _ (hcomp _ hT), hlookup _ (hver _ hV)]
+    simp only [Option.map_some, Option.some_inj]
+    rw [← hVO]
+    exact hd
+
+variable (cv) in
 /-- **A win against a claim check refining the spBCS verifier (`hcv`) whose query table the
 extractor fails on puts the table in `bad ∪ P_col`.** -/
 theorem ClaimCheck.gameLog_mem_bad [DecidableEq X] (hcv : cv.Refines Qs u)
@@ -243,26 +297,8 @@ theorem ClaimCheck.gameLog_mem_bad [DecidableEq X] (hcv : cv.Refines Qs u)
       q ∈ (cv.romGame sp c 𝒜).trace h :=
     fun q hq => by rw [htr]; exact List.mem_append_left _ hq
   -- no verifier query is programmed
-  have hunprog : ∀ q ∈ M.queries x π Of (Qs x), ∀ qa ∈ res.ass, qa.input ≠ q := by
-    intro q hq qa hqa heq
-    obtain ⟨bT, σ, cont, r, hr, hT, hdec, hst, hin⟩ := hinv qa hqa
-    rw [hin] at heq
-    subst heq
-    obtain ⟨-, cV, hwfV, hstV, hd, hV⟩ := exists_input_of_xof_mem_queries Of x π (Qs x) hq
-    have hVO : Of (.transcript (M.senc.encode cV)) = h (.transcript (M.senc.encode cV)) :=
-      hinv.reprogram_transcript _
-    apply hcol
-    refine ⟨Query.transcript bT, ?_, _, DB.mem_iff_lookup.2 ⟨_, hlookup _ (hver _ hV)⟩, ?_, ?_⟩
-    · exact DB.mem_iff_lookup.2 ⟨_, hlookup _ (hcomp _ hT)⟩
-    · intro he
-      obtain rfl := Query.transcript.inj he
-      rw [M.senc.decode_encode _ hwfV] at hdec
-      obtain rfl := Option.some_inj.1 hdec
-      exact hw.1 r hr (congrArg SaltedStatement.stmt (hst.symm.trans hstV))
-    · rw [hlookup _ (hcomp _ hT), hlookup _ (hver _ hV)]
-      simp only [Option.map_some, Option.some_inj]
-      rw [← hVO]
-      exact hd
+  have hunprog : ∀ q ∈ M.queries x π Of (Qs x), ∀ qa ∈ res.ass, qa.input ≠ q := fun q hq =>
+    cv.gameLog_unprogrammed hcv hA hK hw hcol q (by rw [hcq]; exact hq)
   have hQ : RecordsQueries D Of x π (Qs x) := fun q hq => by
     show D.lookup q = some (Of q)
     rw [hlookup _ (hver _ hq), show Of q = h q from reprogram_apply_of_forall_ne h (hunprog q hq)]
@@ -311,44 +347,6 @@ theorem ClaimCheck.simulation_sound_extractability_rom_joint_of [DecidableEq X]
     (hle.trans_eq (by rw [Nat.zero_add]))
   have := cv.gameLog_mem_bad hcv hA hrbr (hlen h hh.1) hh.1 hh.2
   simpa [ClaimCheck.gameLog] using this
-
-/-! ### Query-bounded classical adversaries -/
-
-variable (M fx cv sp c) in
-/-- **The probability that the query-bounded classical adversary `𝒜` wins against the claim check
-`cv` while the straight-line extractor `dbExtract` fails**, over its coins and a uniform base
-oracle, with simulator coins `c`: it outputs a statement none of its proof queries was, with a proof
-`cv` accepts under the final oracle, and `dbExtract E` returns no witness for the statement from
-the game's query table padded to `tq + Q q + kq`. -/
-noncomputable def ClaimCheck.winsNotExtractsROM [DecidableEq X] {tq : ℕ}
-    (𝒜 : ROM.QueryBoundedAdversary (Query k kN kS L) (Out k e) X' (Option Rs) (Claim X Pf) tq)
-    (rel : Set (X × Wit)) (E : CausalExtractor P t X Wit) (kq q : ℕ) : ℝ≥0∞ :=
-  ∑' r, 𝒜.coins r * Pr[h ← (Query k kN kS L → Out k e) :
-    cv.WinsROM fx sp c ((𝒜.alg r).toSEProg tq) h ∧
-    cv.gameLog sp c ((𝒜.alg r).toSEProg tq) (tq + Q * q + kq) h ∉
-      M.extracts rel E (romResultOf sp c ((𝒜.alg r).toSEProg tq) h).out.stmt]
-
-variable (cv) in
-/-- **At a flip bound** (`hF`). **Simulation-sound extractability against a claim check refining
-the spBCS verifier in the classical random-oracle model, at fixed simulator coins** (the
-extraction condition of paper `thm:bcs-se`(2), from which
-`SPBCS.ClaimCheck.weak_online_simulation_extractability_rom_of` derives the full statement; Unruh
-2017, ePrint 2017/398, Definition 14, p. 21, weak variant, with straight-line extraction, against
-classical adversaries; the event of CY24 Definition 5.1.1, p. 48, with coins independent of the
-oracle, CY24 Remark 5.1.4, p. 49): `ClaimCheck.simulation_sound_extractability_rom_joint_of`
-averaged over the coins of a query-bounded classical adversary (`ROM.QueryBoundedAdversary`). -/
-theorem ClaimCheck.weak_online_simulation_extractability_rom_basic_of [DecidableEq X]
-    (hcv : cv.Refines Qs u) (hA : ∀ r a, M.AssignsAtKeys (sp r a) ⟨a.salt, fx r⟩) {q : ℕ}
-    (hqs : ∀ r a G, ((sp r a).trace G).length ≤ q)
-    (hrbr : CausalRBRKnowledgeSound rel V E St ε) (cD cP : ℕ)
-    (hF : ∀ tq, condFlip (M.bad rel E St) digestCollisionᶜ tq ≤
-      maxError ε + (((max 2 cD + cP) * tq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) {kq : ℕ}
-    (hkq : cv.QueriesAtMost kq) {tq : ℕ}
-    (𝒜 : ROM.QueryBoundedAdversary (Query k kN kS L) (Out k e) X' (Option Rs) (Claim X Pf) tq) :
-    cv.winsNotExtractsROM fx sp c M 𝒜 rel E kq q ≤
-      knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) :=
-  𝒜.tsum_le fun r => cv.simulation_sound_extractability_rom_joint_of hcv hA hqs hrbr cD cP hF hkq
-    ((𝒜.alg r).queryBound_toSEProg tq)
 
 end Generic
 

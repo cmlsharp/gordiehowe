@@ -4,7 +4,9 @@
 module
 
 public import GordieHoweNative.Applications.FieldInterps.Codes
+public import GordieHoweNative.Language.FieldCodes
 public import GordieHowe.Applications.MLDSA44.Interp
+public import GordieHowe.Applications.FieldInterps.Subfields
 public import GordieHowe.Foundations.Fields.GF2_256Relative
 public import GordieHowe.Foundations.Fields.GF2_256Dual
 public import GordieHowe.Foundations.Fields.GF2_256Conv
@@ -15,11 +17,11 @@ public import GordieHowe.Foundations.Fields.GF2_256Conv
 # GordieHowe: `GF(2^256)` read in Lean, and the ML-DSA interpretation at the QROM parameters
 
 * **`GF(2^256)`** (`gf256`): the registry entry `gf2_256Entry`, `GF2_256`; constants are the
-  polynomial-basis bits (`gf2_256OfNat`), and so is the integer reading; the nodes `GF(2^16)` and
-  `bit` are the fixed fields of `x ↦ x^(2^16)` and `x ↦ x^2` (`gf256Node`); bit `j` of a `GF(2^16)`
-  value is its decoded bit in the packing basis `gf2_256PackedBasis`, read through the first
-  coordinate of the relative basis `gf2_256RelativeBasis` (`gf256Coord`), additive on the field
-  (`gf256_bitsAdditive`). This mirrors `gf128` (`GordieHowe/Applications/FieldInterps/Basic.lean`). Its model
+  polynomial-basis bits (`gf2_256OfNat`), and so is the integer reading; the nodes are the
+  subfields (`subfieldNode`); bit `j` of a `GF(2^16)` value is its decoded bit in the packing basis
+  `gf2_256PackedBasis`, read through the first coordinate of the relative basis
+  `gf2_256RelativeBasis` (`gf256PackedBit`), the bits at the other subfields their coordinates in
+  the subfield's basis (`binaryCoord`), additive on the field (`gf256_bitsAdditive`). This mirrors `gf128` (`GordieHowe/Applications/FieldInterps/Basic.lean`). Its model
   at the node `bit` (`gf256_model`); a binary MAC field of width `256` with the taps `{0, 2, 5, 10}`
   (`gf256_macFieldOk`).
 * **The ML-DSA interpretation at the QROM parameters** (`GordieHowe.RealizedProgram.mldsaQROMInterp`): field `0` domain `A`'s, field `1`
@@ -30,52 +32,42 @@ namespace GordieHowe.RealizedProgram
 
 open Export RelativePacking
 
-/-- **The bits' node is `{0, 1}`** in any field: the fixed field of `x ↦ x^2`. -/
-theorem mem_fixedField_two_one_iff {K : Type} [Field K] [Fintype K] [CharP K 2] {x : K} :
-    x ∈ fixedField K 2 1 ↔ x = 0 ∨ x = 1 := by
-  rw [mem_fixedField_iff_pow, pow_one]
-  constructor
-  · intro h
-    exact eq_zero_or_one_of_sq_eq_self h
-  · rintro (rfl | rfl) <;> simp
-
 /-- The relative basis of `GF(2^256)` over `GF(2^16)` starts at `1`. -/
 theorem gf2_256RelativeBasis_zero : gf2_256RelativeBasis.β 0 = 1 := pow_zero _
 
-/-- **The nodes of `GF(2^256)`**: `GF(2^16)` the fixed field of `x ↦ x^(2^16)`, `bit` the fixed
-field of `x ↦ x^2` (`{0, 1}`), any other name the field. -/
-def gf256Node (s : String) : AddSubgroup GF2_256 :=
-  if s = "GF(2^16)" then (fixedField GF2_256 2 16).toSubring.toAddSubgroup
-  else if s = "bit" then (fixedField GF2_256 2 1).toSubring.toAddSubgroup else ⊤
-
-/-- Membership in a node of `GF(2^256)` is decidable (one exponentiation). -/
-instance gf256NodeDec (s : String) : DecidablePred (· ∈ gf256Node s) := fun x => by
-  unfold gf256Node
-  split
-  · exact decidableMemFixedField (p := 2) (m := 16) x
-  · split
-    · exact decidableMemFixedField (p := 2) (m := 1) x
-    · exact isTrue (AddSubgroup.mem_top x)
-
-/-- **Bit `j` of a `GF(2^256)` element at a node**: at `GF(2^16)`, decoded bit `j mod 16` in the
-packing basis of the first relative coordinate; no bits at other nodes. -/
-def gf256Coord (s : String) (x : GF2_256) (j : ℕ) : Bool :=
-  if s = "GF(2^16)" then
-    decide (PackedClaim.decode gf2_256PackedBasis (coord gf2_256RelativeBasis x 0)
-      ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 1)
-  else false
+/-- **Bit `j` of a `GF(2^16)` element of `GF(2^256)`** (the designated subfield's reading):
+decoded bit `j mod 16` in the packing basis of the first relative coordinate. -/
+def gf256PackedBit (x : GF2_256) (j : ℕ) : Bool :=
+  decide (PackedClaim.decode gf2_256PackedBasis (coord gf2_256RelativeBasis x 0)
+    ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 1)
 
 /-- **`GF(2^256)` as a field of the program**: the registry entry, `GF2_256`, constants as
 polynomial-basis bits (`gf2_256OfNat`), the integer reading the polynomial-basis bits, the nodes
-`gf256Node`, the bit coordinates `gf256Coord`. -/
+its subfields (`subfieldNode`), the bit coordinates `binaryCoord` with the designated reading
+`gf256PackedBit`. -/
 def gf256 : FieldInterp where
   spec := gf2_256Entry.spec
   K := GF2_256
   decode := gf2_256OfNat
   toNat x := BitVec.toNat (show BitVec 256 from x)
-  node := gf256Node
-  memDec := gf256NodeDec
-  coord := gf256Coord
+  node := subfieldNode GF2_256 2 256 gf2_256Entry.spec.name
+  memDec := subfieldNodeDec GF2_256 2 256 gf2_256Entry.spec.name
+  coord := binaryCoord FieldKey.gf256.code 256 gf2_256Entry.spec.name
+    (fun x => BitVec.toNat (show BitVec 256 from x)) gf256PackedBit
+
+/-- The node `GF(2^16)` of `GF(2^256)` has degree `16`. -/
+theorem gf256_nodeDeg_16 : Subfields.nodeDegN 2 256 gf256.spec.name "GF(2^16)" = some 16 := by
+  change Subfields.nodeDegN 2 256 "GF(2^256)" "GF(2^16)" = some 16
+  decide +kernel
+
+/-- The node `bit` of `GF(2^256)` has degree `1`. -/
+theorem gf256_nodeDeg_bit : Subfields.nodeDegN 2 256 gf256.spec.name "bit" = some 1 := by
+  change Subfields.nodeDegN 2 256 "GF(2^256)" "bit" = some 1
+  decide +kernel
+
+/-- **The node `GF(2^16)` of `GF(2^256)` is the fixed field of `x ↦ x^(2^16)`.** -/
+theorem gf256_mem_node16 {x : GF2_256} : x ∈ gf256.node "GF(2^16)" ↔ x ∈ fixedField GF2_256 2 16 :=
+  mem_subfieldNode_iff gf256_nodeDeg_16
 
 /-- The integer reading of `GF(2^256)` reads `0` as `0`. -/
 theorem gf256_toNat_zero : gf256.toNat 0 = 0 := by decide
@@ -119,33 +111,42 @@ theorem gf256BitVal_decide_eq_one {x : GF2_256} (h : x = 0 ∨ x = 1) :
   · simp [gf256BitVal]
   · simp [gf256BitVal]
 
-/-- **The bit coordinates of `GF(2^256)` are additive** (`PackedClaim.decode_add`, `coord_add`,
-`PackedClaim.decode_bool`). -/
-theorem gf256Coord_add (E : String) (j : ℕ) (x y : GF2_256) :
-    gf256BitVal (gf256Coord E (x + y) j) =
-      gf256BitVal (gf256Coord E x j) + gf256BitVal (gf256Coord E y j) := by
-  unfold gf256Coord
-  split_ifs
-  · have hb : ∀ z : GF2_256, PackedClaim.decode gf2_256PackedBasis (coord gf2_256RelativeBasis z 0)
-        ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 0 ∨
-        PackedClaim.decode gf2_256PackedBasis (coord gf2_256RelativeBasis z 0)
-          ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 1 := fun z =>
-      PackedClaim.decode_bool _ (coord_mem _ _ _) _
-    rw [coord_add, PackedClaim.decode_add, gf256BitVal_decide_eq_one ((hb x).elim
-      (fun h0 => (hb y).elim (fun h1 => .inl (by rw [h0, h1, add_zero]))
-        fun h1 => .inr (by rw [h0, h1, zero_add]))
-      fun h0 => (hb y).elim (fun h1 => .inr (by rw [h0, h1, add_zero]))
-        fun h1 => .inl (by rw [h0, h1]; exact CharTwo.add_self_eq_zero 1)),
-      gf256BitVal_decide_eq_one (hb x), gf256BitVal_decide_eq_one (hb y)]
-  · simp [gf256BitVal]
+/-- **The designated reading of `GF(2^256)` is additive** (`PackedClaim.decode_add`,
+`coord_add`, `PackedClaim.decode_bool`). -/
+theorem gf256PackedBit_add (j : ℕ) (x y : GF2_256) :
+    gf256BitVal (gf256PackedBit (x + y) j) =
+      gf256BitVal (gf256PackedBit x j) + gf256BitVal (gf256PackedBit y j) := by
+  unfold gf256PackedBit
+  have hb : ∀ z : GF2_256, PackedClaim.decode gf2_256PackedBasis (coord gf2_256RelativeBasis z 0)
+      ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 0 ∨
+      PackedClaim.decode gf2_256PackedBasis (coord gf2_256RelativeBasis z 0)
+        ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 1 := fun z =>
+    PackedClaim.decode_bool _ (coord_mem _ _ _) _
+  rw [coord_add, PackedClaim.decode_add, gf256BitVal_decide_eq_one ((hb x).elim
+    (fun h0 => (hb y).elim (fun h1 => .inl (by rw [h0, h1, add_zero]))
+      fun h1 => .inr (by rw [h0, h1, zero_add]))
+    fun h0 => (hb y).elim (fun h1 => .inr (by rw [h0, h1, add_zero]))
+      fun h1 => .inl (by rw [h0, h1]; exact CharTwo.add_self_eq_zero 1)),
+    gf256BitVal_decide_eq_one (hb x), gf256BitVal_decide_eq_one (hb y)]
 
-/-- **The bit coordinates of `GF(2^256)` as a field of the program are additive**. -/
-theorem gf256_bitsAdditive : gf256.BitsAdditive := fun E j x y => gf256Coord_add E j x y
+/-- **The integer reading of `GF(2^256)` adds as exclusive or.** -/
+theorem gf256_toNat_add (x y : GF2_256) : gf256.toNat (x + y) = gf256.toNat x ^^^ gf256.toNat y :=
+  BitVec.toNat_xor (show BitVec 256 from x) (show BitVec 256 from y)
+
+/-- **The integer reading of `GF(2^256)` reads a decoded code as its low `256` bits.** -/
+theorem gf256_toNat_decode (b : ℕ) : gf256.toNat (gf256.decode b) = b % 2 ^ 256 :=
+  BitVec.toNat_ofNat b 256
+
+/-- **The bit coordinates of `GF(2^256)` as a field of the program are additive**
+(`binaryCoord_bitsAdditive`, `gf256PackedBit_add`). -/
+theorem gf256_bitsAdditive : gf256.BitsAdditive :=
+  haveI : CharP gf256.K 2 := inferInstanceAs (CharP GF2_256 2)
+  binaryCoord_bitsAdditive gf256 (ar := FieldKey.gf256.code) (n := 256) rfl gf256_toNat_add
+    fun j x y => gf256PackedBit_add j x y
 
 /-- **The node `bit` of `GF(2^256)` is `{0, 1}`** (`mem_fixedField_two_one_iff`). -/
 theorem gf256_mem_bit {x : GF2_256} : x ∈ gf256.node "bit" ↔ x = 0 ∨ x = 1 := by
-  change x ∈ gf256Node "bit" ↔ _
-  simp only [gf256Node, show ("bit" = "GF(2^16)") = False from by decide, if_false, if_true]
+  refine (mem_subfieldNode_iff (K := GF2_256) gf256_nodeDeg_bit).trans ?_
   exact mem_fixedField_two_one_iff
 
 /-- **The model of `GF(2^256)`** at the node `bit`, its prime subfield and its bit node: the
@@ -179,9 +180,7 @@ theorem gf256_model : gf256.Model ["bit"] ["bit"] where
     rcases gf256_mem_bit.1 hx with rfl | rfl
     · exact (congrArg (fun n : ℕ => (n : GF2_256)) gf256_toNat_zero).trans Nat.cast_zero
     · exact (congrArg (fun n : ℕ => (n : GF2_256)) gf256_toNat_one).trans Nat.cast_one
-  rootNode := by
-    change gf256Node gf256.spec.name = ⊤
-    rw [gf256Node, if_neg (by decide), if_neg (by decide)]
+  rootNode := subfieldNode_name (name := gf2_256Entry.spec.name) gf2_256_card
   bitNode E hE x hx := by
     rw [List.mem_singleton] at hE
     subst hE
@@ -200,12 +199,15 @@ theorem gf256_macFieldOk : gf256.MacFieldOk 256 Conv.gf2_256Taps where
 
 /-- **The bits of a packed word are its bits**: at `GF(2^16)`, bit `j` of the word packing `b` in
 the packing basis is `b (j mod 16)` (`PackedClaim.decode_pack`, `coord_zero_of_mem`). -/
-theorem gf256Coord_pack (b : Fin (2 ^ 4) → Bool) (j : ℕ) :
-    gf256Coord "GF(2^16)" (PackedClaim.pack gf2_256PackedBasis b) j =
+theorem gf256_coord_pack (b : Fin (2 ^ 4) → Bool) (j : ℕ) :
+    gf256.coord "GF(2^16)" (PackedClaim.pack gf2_256PackedBasis b) j =
       b ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ := by
   have hx : PackedClaim.pack gf2_256PackedBasis b ∈ fixedField GF2_256 2 16 :=
     (mem_fixedField_iff_pow).2 (mem_gf2_256Subfield.1 (PackedClaim.pack_mem gf2_256PackedBasis b))
-  simp only [gf256Coord, ite_true,
+  refine (binaryCoord_of_eq_16 (ar := FieldKey.gf256.code) (toNat := gf256.toNat) (packed := gf256PackedBit)
+    gf256_nodeDeg_16 (PackedClaim.pack gf2_256PackedBasis b) j).trans ?_
+  change gf256PackedBit (PackedClaim.pack gf2_256PackedBasis b) j = _
+  simp only [gf256PackedBit,
     coord_zero_of_mem gf2_256RelativeBasis gf2_256RelativeBasis_zero hx, PackedClaim.decode_pack]
   cases b ⟨j % 16, _⟩ <;> simp
 

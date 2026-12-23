@@ -301,7 +301,7 @@ a well-formed program. -/
 def FieldOkAt (i : Fin r.program.domains.length) : Prop :=
   ∀ h : ParamsOk r.program r.params, r.interp.Registered r.program → r.program.WellFormed →
     r.program.fieldOkB (I := r.interp) i r.params
-      (r.fieldTable.interp.packing (r.program.domainField i)) (r.cert h i) = true
+      (r.fieldTable.fieldPacking (r.program.domainField i)) (r.cert h i) = true
 
 /-- **Every domain's checks** hold at its opening certificate. -/
 structure FieldsOk : Prop where
@@ -328,10 +328,25 @@ def FieldDescsOk : Prop :=
 (`FieldInterp.Packing.desc`), at every domain of the field table. -/
 def PackingsOk : Prop :=
   ∀ i < r.fieldTable.domainFields.length,
-    (r.fieldTable.interp.packing (r.fieldTable.domainField i)).desc (r.packingDesc i) =
+    (r.fieldTable.fieldPacking (r.fieldTable.domainField i)).desc (r.packingDesc i) =
       r.packingDesc i
 
 instance : Decidable r.PackingsOk := by unfold PackingsOk; infer_instance
+
+/-- **The packing descriptors are their keys' shape descriptors** (`FieldKey.shapeDesc`), at every
+domain of the field table: the part of `PackingsOk` that reads no basis check. -/
+def PackingsShapeOk : Prop :=
+  ∀ i < r.fieldTable.domainFields.length,
+    (r.fieldTable.interp.key (r.fieldTable.domainField i)).shapeDesc (r.packingDesc i) =
+      r.packingDesc i
+
+instance : Decidable r.PackingsShapeOk := by unfold PackingsShapeOk; infer_instance
+
+/-- **The packing descriptors are the registry's packing facts**, from their shapes
+(`PackingsShapeOk`) and the exported bases' checks (`FieldTable.edgeBasesB`). -/
+theorem PackingsOk.of_shape {r : RuntimeInputs} (hB : r.fieldTable.edgeBasesB = true)
+    (hs : r.PackingsShapeOk) : r.PackingsOk := fun i hi =>
+  (r.fieldTable.desc_eq_shapeDesc hB _).trans (hs i hi)
 
 /-- **Every domain's opening certificate fits its field and is the parameters' opening**: it fits
 the domain's declared opening test at its field (`openingFitB`) and is the parameters' opening at
@@ -340,7 +355,7 @@ def TableausFit : Prop :=
   ∀ h : ParamsOk r.program r.params, ∀ i : Fin r.program.domains.length,
     (i : ℕ) < r.fieldTable.domainFields.length →
       r.program.openingFitB i (r.cert h i)
-          (r.fieldTable.interp.packing (r.fieldTable.domainField i)).q = true ∧
+          (r.fieldTable.fieldPacking (r.fieldTable.domainField i)).q = true ∧
         (r.cert h i).matchesB r.params i = true
 
 /-- **Every domain's tableau descriptor fits**, the part `ProgramData.tableausB`: a descriptor `t`
@@ -364,7 +379,7 @@ numbers (`cert_eval`); the descriptor's domain size is the field's. -/
 theorem TableausFit.of_descs {r : RuntimeInputs} (hp : r.PackingsOk) (ht : r.TableauDescsFit) :
     r.TableausFit := by
   intro h i hi
-  have hq : (r.fieldTable.interp.packing (r.fieldTable.domainField i)).q = (r.packingDesc i).q :=
+  have hq : (r.fieldTable.fieldPacking (r.fieldTable.domainField i)).q = (r.packingDesc i).q :=
     congrArg PackingDesc.q (hp i hi)
   cases hD : r.tableauDesc? i with
   | some D =>
@@ -444,7 +459,7 @@ def cod (i : Fin r.program.domains.length) :
 field's codecs, the domain's checks and well-formedness. -/
 def ready (h : r.ReadyFacts) (i : Fin r.program.domains.length) :
     r.program.FieldReady r.interp i r.params :=
-  ⟨r.fieldTable.interp.packing (r.program.domainField i), r.cert h.params i, r.cod i,
+  ⟨r.fieldTable.fieldPacking (r.program.domainField i), r.cert h.params i, r.cod i,
     h.fields.checks i h.params h.registered h.wellFormed, h.wellFormed, h.noLinks⟩
 
 /-- **The bytes of the fields' elements.** -/

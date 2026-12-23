@@ -203,9 +203,22 @@ inline std::string lean_config_name(const std::string &config,
       // export_fixture): the exact and the rescaled link.
       {"link-exact", "Test.LinkExact"},
       {"link-rescaled", "Test.LinkRescaled"},
-      // The degree-4 batch under the linear terminal
-      // (tests/gordiehowe_degree_d_export_test.cc).
+      // The degree-4 batch under the linear terminal over the emulated
+      // field and over GF(2^128) (tests/gordiehowe_degree_d_export_test.cc).
       {"quartic", "Test.Quartic"},
+      {"quartic-gf128", "Test.QuarticGF128"},
+      {"quartic-gf128-free", "Test.QuarticGF128Free"},
+      // The smallest relation over GF(2^256) on its default packing chain,
+      // on GF(2^16) <2 GF(2^32) <8 GF(2^256), on the bit's chains through
+      // GF(2^b) for b = 2, 4, 8
+      // (tests/gordiehowe_bit_not_export_test.cc).
+      {"bit-not", "Test.BitNot"},
+      {"bit-not-tower", "Test.BitNotTower"},
+      {"bit-not-chain2", "Test.BitNotChain2"},
+      {"bit-not-chain4", "Test.BitNotChain4"},
+      {"bit-not-chain8", "Test.BitNotChain8"},
+      {"bit-not-byte", "Test.BitNotByte"},
+      {"bit-not-nibble", "Test.BitNotNibble"},
   };
   const std::string set = "." + lean_param_set(profile);
   const auto it = kFixed.find(config);

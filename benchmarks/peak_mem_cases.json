@@ -1,0 +1,33 @@
+{
+  "vars": {"build": "build"},
+  "systems": {
+    "gordiehowe": {
+      "compile": ["{build}/bench/{exe}", "compile", "--profile", "{profile}",
+                  "--cache", "{artifacts}/cache", "{args}"],
+      "prove": ["{build}/bench/{exe}", "prove", "--profile", "{profile}",
+                "--cache", "{artifacts}/cache", "--proof", "{proof}", "{args}"],
+      "verify": ["{build}/bench/{exe}", "verify", "--profile", "{profile}",
+                 "--cache", "{artifacts}/cache", "--proof", "{proof}",
+                 "{args}"],
+      "inproc": ["{build}/bench/{exe}", "prove", "--profile", "{profile}",
+                 "--cache", "", "--proof", "{proof}", "{args}"],
+      "threads_env": {"single": {"GH_THREADS": "single"},
+                      "multi": {"GH_THREADS": "multi"}},
+      "phase_prefix": "GH_SPLIT"
+    }
+  },
+  "cases": [
+    {"name": "mldsa44-native", "system": "gordiehowe",
+     "exe": "mldsa_native_bench", "args": [],
+     "profiles": ["v2"], "threads": ["single", "multi"]},
+    {"name": "mldsa44-emulated", "system": "gordiehowe",
+     "exe": "mldsa_emulated_bench", "args": [],
+     "profiles": ["v2"], "threads": ["single", "multi"]},
+    {"name": "mldsa44-ring-256", "system": "gordiehowe",
+     "exe": "mldsa_ring_bench", "args": ["--ring-size", "256"],
+     "profiles": ["v2"], "threads": ["single", "multi"]},
+    {"name": "sha256-batched-2048B", "system": "gordiehowe",
+     "exe": "sha256_compare_bench", "args": ["--mode", "batched", "--bytes", "2048"],
+     "profiles": ["narrow"], "threads": ["single", "multi"]}
+  ]
+}

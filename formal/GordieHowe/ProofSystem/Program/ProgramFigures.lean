@@ -57,13 +57,15 @@ circuits' shape bounds, `gkrShapeFracs`, which read no circuit source, at whethe
 Frobenius response). -/
 def FieldReady.chargeFracs (q : ℕ) : List Frac :=
   PartCharges.maxOf
-    (R.partFracsAt (ir.gkrShapeFracs d q R.forms.gkr) q (frobB R.forms.commitment R.Pk.p))
+    (R.partFracsAt (ir.gkrShapeFracs d q R.forms.gkr) q
+    (frobB R.forms.commitment R.Pk.p R.forms.chain))
 
 /-- **The summed round charges of domain `d` as fractions** on a field of `q` elements: its parts'
 fractions for the summed errors (`FieldReady.partFracsAt` as in `FieldReady.chargeFracs`). -/
 def FieldReady.sumFracs (q : ℕ) : List Frac :=
   PartCharges.sumOf
-    (R.partFracsAt (ir.gkrShapeFracs d q R.forms.gkr) q (frobB R.forms.commitment R.Pk.p))
+    (R.partFracsAt (ir.gkrShapeFracs d q R.forms.gkr) q
+    (frobB R.forms.commitment R.Pk.p R.forms.chain))
 
 /-- **Every round charge of domain `d` within `num / 2^e`, as numbers**, on a field of `q`
 elements: Ligero's numbers at the mask test (`OpeningFig.split`) and every fraction of
@@ -89,7 +91,8 @@ checks `FieldRoundsOk` give every charge within `num / 2^e` at every circuit sou
 circuits' shapes `T` (`FieldRoundsLeOf.of_fracs`, `FieldReady.partFracsOf_sublist`). -/
 theorem FieldRoundsLeOf.of_ok (cs : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c)
     (T : ir.CircuitsEnforce I cs) {q num e : ℕ} (hK : Fintype.card (I (ir.domainField d)).K = q)
-    (h : FieldRoundsOk R q num e) (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) :
+    (h : FieldRoundsOk R q num e) (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) :
     ir.FieldRoundsLeOf cs R b hb ((num : ℝ≥0) / 2 ^ e) := by
   subst hb
   exact FieldRoundsLeOf.of_fracs cs R hK h.split _ rfl fun f hf =>
@@ -302,7 +305,7 @@ errors is at most the sum of the dyadic ceilings (`dyadicCeil`) of the fractions
 `FieldReady.partFracsOf` for the summed errors (`FieldReady.partChargesOf_eq`). -/
 theorem fieldSumBoundOf_le (cs : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) {q : ℕ}
     (hK : Fintype.card (I (ir.domainField d)).K = q) (hs : R.cert.fig.split = true) (b : Bool)
-    (hb : frobB R.forms.commitment R.Pk.p = b) (e : ℕ) :
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) (e : ℕ) :
     ir.fieldSumBoundOf I cs R b hb ≤
       (((PartCharges.sumOf (R.partFracsOf cs q b)).map fun f => dyadicCeil e (f.num, f.den)).sum :
         ℝ≥0) / 2 ^ e := by

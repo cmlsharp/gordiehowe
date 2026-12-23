@@ -18,6 +18,7 @@ public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Shapes
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.SourceRoles
 public import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Data
 public import GordieHowe.Language.ProgramCheck
+public import GordieHoweNative.Language.FieldEdges
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Program
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Params
@@ -34,6 +35,7 @@ meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Shapes
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.SourceRoles
 meta import GordieHoweCerts.Generated.MLDSA44.Native.QROMParams.Data
 meta import GordieHowe.Language.ProgramCheck
+meta import GordieHoweNative.Language.FieldEdges
 meta import GordieHowe.Language.Realizations.Circuit.LoadNative
 
 @[expose] public section
@@ -57,6 +59,11 @@ open GordieHowe RealizedProgram GordieHowe.Generated.MLDSA44.Native.QROMParams
 
 /-- **The program passes its check**, compiled at the unfolded data. -/
 theorem programOk : data.programOkB true = true := by
+  delta data
+  gh_native_check
+
+/-- **The exported stage bases pass their checks** (`GordieHowe.FieldTable.edgeBasesB`). -/
+theorem edgeBasesOk : data.fieldTable.edgeBasesB = true := by
   delta data
   gh_native_check
 

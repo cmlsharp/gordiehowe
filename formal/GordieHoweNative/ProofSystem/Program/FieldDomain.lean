@@ -112,18 +112,18 @@ theorem formsOkB_iff {ir : RealizedProgram} {d : Nat} : ir.formsOkB d = true ↔
 def chainEdges (es : List GordieHowe.PackingEdge) : List GordieHowe.PackingEdge :=
   es.filter fun e => e.mode == .squaringChain
 
-/-- **The shape of the squaring-chain edges a product-free domain admits**: none outside
-characteristic `2`, one over `GF(2)` in characteristic `2`. -/
+/-- **The shape of the squaring-chain edges a product-free domain admits**: none, or in
+characteristic `2` one over `GF(2)`. -/
 def chainShapeOkB (p : Nat) : List GordieHowe.PackingEdge → Bool
-  | [] => p != 2
+  | [] => true
   | [e] => p == 2 && e.childDegree == 1
   | _ => false
 
-/-- **The squaring-chain edges a product-free domain admits**, as a statement: none outside
-characteristic `2`, one over `GF(2)` in characteristic `2`. -/
+/-- **The squaring-chain edges a product-free domain admits**, as a statement: none, or in
+characteristic `2` one over `GF(2)`. -/
 inductive ChainShapeOk (p : Nat) : List GordieHowe.PackingEdge → Prop
-  /-- No squaring-chain edge, outside characteristic `2`. -/
-  | nil (hp : p ≠ 2) : ChainShapeOk p []
+  /-- No squaring-chain edge. -/
+  | nil : ChainShapeOk p []
   /-- One squaring-chain edge over `GF(2)` in characteristic `2`. -/
   | single {e : GordieHowe.PackingEdge} (hp : p = 2) (he : e.childDegree = 1) :
       ChainShapeOk p [e]
@@ -133,13 +133,13 @@ theorem chainShapeOkB_iff {p : Nat} {es : List GordieHowe.PackingEdge} :
   constructor
   · intro h
     match es, h with
-    | [], h => exact .nil (by simpa [chainShapeOkB] using h)
+    | [], _ => exact .nil
     | [e], h =>
       simp only [chainShapeOkB, Bool.and_eq_true, beq_iff_eq] at h
       exact .single h.1 h.2
     | _ :: _ :: _, h => simp [chainShapeOkB] at h
-  · rintro (⟨hp⟩ | ⟨hp, he⟩)
-    · simpa [chainShapeOkB] using hp
+  · rintro (_ | ⟨hp, he⟩)
+    · rfl
     · simp [chainShapeOkB, hp, he]
 
 end GordieHowe.RealizedProgram

@@ -23,6 +23,7 @@ public import GordieHoweCheck.Falcon512.Emulated.QROMParams.Figures
 public import GordieHoweCheck.Falcon512.Emulated.QROMParams.SourceRoles
 public import GordieHoweCheck.Falcon512.Emulated.QROMParams.GKR
 public import GordieHoweCheck.Falcon512.Emulated.QROMParams.OpaqueSet
+public import GordieHoweCheck.Falcon512.Emulated.QROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

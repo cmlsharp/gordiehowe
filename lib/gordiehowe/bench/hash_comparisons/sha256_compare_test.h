@@ -614,7 +614,8 @@ struct Prepared {
   double compile_ms = 0, build_ms = 0, bits = 0;
   // Whether the block_enc came from the search (no kListRadius entry), the
   // search's rounds, and the planner's own choice on the profile's block
-  // grid, where the search starts.
+  // grid, where the search starts (GRID_BLOCK_ENC: its tableau's block_enc
+  // as tableau_of reads it, N + 2k - 1).
   bool searched = false;
   size_t search_rounds = 0, grid_block_enc = 0, grid_t = 0;
   // UD_RULE: unique decoding by Longfellow's column rule
@@ -639,6 +640,16 @@ struct Prepared {
       compile_ms = ms_since(t0);
       return block_enc_of(c->report());
     };
+    // Whether the planner laid out the tableau of block_enc E at the
+    // profile's rate (tableau_of). The plan's block_enc is E itself under
+    // split and untested masking, and N + k under the polynomial opening
+    // test (DomainPlan::polynomial: rows of k positions and N leaves), so
+    // the planned build is checked by its tableau.
+    auto on_tableau = [&](size_t e) {
+      const DomainPlan dp = c->compiled_domain(0).plan();
+      const Tableau tb = tableau_of(e, rate);
+      return dp.N == tb.N && dp.k == tb.k;
+    };
     // The explicit parameters of the probes.
     LigeroChoice probe;
     probe.planned = false;
@@ -660,16 +671,20 @@ struct Prepared {
     if (const ListRadiusEntry *e =
             table ? list_radius(P::kId, col, blocks, unpacked) : nullptr) {
       ligero.block_enc = e->block_enc;
-      check(build(ligero) == e->block_enc, "list-radius block_enc");
+      build(ligero);
+      check(on_tableau(e->block_enc), "list-radius tableau");
     } else {
       searched = true;
       ligero.block_enc = 0;
-      grid_block_enc = build(ligero);
-      size_t at = grid_t = c->compiled_domain(0).plan().t;
+      build(ligero);
+      const DomainPlan grid = c->compiled_domain(0).plan();
+      grid_block_enc = grid.N + 2 * grid.k - 1;
+      size_t at = grid_t = grid.t;
       for (search_rounds = 1;; ++search_rounds) {
         probe.nreq = at;
         ligero.block_enc = build(probe);
-        check(build(ligero) == ligero.block_enc, "searched block_enc");
+        build(ligero);
+        check(on_tableau(ligero.block_enc), "searched tableau");
         const size_t planned_t = c->compiled_domain(0).plan().t;
         if (planned_t == at) break;
         check(search_rounds < kSearchRounds,
@@ -681,8 +696,9 @@ struct Prepared {
     const DomainPlan dp = c->compiled_domain(0).plan();
     ligero.list_radius = true;
     ligero.t = dp.t;
-    ligero.masking =
-        dp.split ? LigeroMasking::kSplit : LigeroMasking::kUntested;
+    ligero.masking = dp.polynomial ? LigeroMasking::kPolynomial
+                     : dp.split    ? LigeroMasking::kSplit
+                                   : LigeroMasking::kUntested;
     tableau = tableau_of(ligero.block_enc, rate);
     bits = std::min({dp.commit_bits, dp.test_bits, dp.column_bits});
     shape = shape_of(c->report());
@@ -697,8 +713,14 @@ struct Prepared {
   }
   const char *model() const {
     if (!ligero.list_radius) return "unique-decoding";
-    return ligero.masking == LigeroMasking::kSplit ? "list-radius-split"
-                                                   : "list-radius-untested";
+    switch (ligero.masking) {
+      case LigeroMasking::kPolynomial:
+        return "list-radius-polynomial";
+      case LigeroMasking::kSplit:
+        return "list-radius-split";
+      default:
+        return "list-radius-untested";
+    }
   }
   ProofRun run(SecureRandomEngine &rng) const {
     const auto w = t->witness();

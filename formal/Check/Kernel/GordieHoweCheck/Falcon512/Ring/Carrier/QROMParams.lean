@@ -23,6 +23,7 @@ public import GordieHoweCheck.Falcon512.Ring.Carrier.QROMParams.Figures
 public import GordieHoweCheck.Falcon512.Ring.Carrier.QROMParams.SourceRoles
 public import GordieHoweCheck.Falcon512.Ring.Carrier.QROMParams.GKR
 public import GordieHoweCheck.Falcon512.Ring.Carrier.QROMParams.OpaqueSet
+public import GordieHoweCheck.Falcon512.Ring.Carrier.QROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

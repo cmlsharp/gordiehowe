@@ -542,6 +542,7 @@ configuration's argument. -/
   errorExp := cp.figures.errorExp
   errorSum := errorSum
   D := cp.figures.D
+  domains := ir.domains.length
   qQ := ps.quantumQueryCap
   qR := 2 ^ 64
   pos := cp.figures.pos
@@ -588,6 +589,7 @@ configuration's argument. -/
   errorExp := cp.figures.errorExp
   errorSum := errorSum
   D := cp.figures.D
+  domains := ir.domains.length
   qQ := ps.quantumQueryCap
   qR := 2 ^ 64
   pos := cp.figures.pos
@@ -653,6 +655,7 @@ theorem ofCertified_grantedFacts {F : Frontend cp src Stmt W' HonestIn} (hF : F.
     (f := F.stmtOf)).digests_le
   pos_eq C := (cp.figuresOk.figures (B := C) (Lw := CertifiedSource.forkLowering cp src C)
     (f := F.stmtOf)).pos_eq
+  domains_le _ := le_rfl
   k_eq _ := rfl
   exact := by
     change ∑ k, (CertifiedHonest.honestStrategy cp src F).δ k = 0
@@ -709,6 +712,7 @@ theorem ofCertifiedWith_grantedFacts {F : FrontendWith cp src Stmt W' HonestIn} 
     (Lw := CertifiedSource.forkLowering cp src C) (f := F.stmtOf) F.ok).digests_le
   pos_eq C := (cp.figuresOk.figuresWith (B := C) (Lw := CertifiedSource.forkLowering cp src C)
     (f := F.stmtOf) F.ok).pos_eq
+  domains_le _ := le_rfl
   k_eq _ := rfl
   exact := by
     change ∑ k, (CertifiedHonest.honestStrategy cp src F.toFrontend).δ k = 0

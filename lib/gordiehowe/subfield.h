@@ -151,12 +151,16 @@ std::optional<typename F::Elt> subfield_of_bytes(const F &f,
 }
 
 // The subfield of degree D (over the prime field) of F, at run time.
-// D = designated_degree<F>() is domain_subfield<F> with the basis F.beta
-// in characteristic 2 (of_scalar's) and {1} in odd characteristic. Another
-// D needs relative packing (ExtensionTraits, for the Frobenius) and D | [K :
-// prime]; in characteristic 2, D <= 64. Its basis is chosen from the images
-// of K's coordinate basis under the trace K -> S, and fixed: a description
-// that names the subfield names this basis.
+// D = designated_degree<F>() is domain_subfield<F>, with {1} as its basis in
+// odd characteristic. Another D needs relative packing (ExtensionTraits, for
+// the Frobenius) and D | [K : prime]; in characteristic 2, D <= 64. In
+// characteristic 2 every degree, the designated one included, has the power
+// basis 1, g_D, ..., g_D^(D-1) of g_D = x^((2^n - 1)/(2^D - 1)), x the
+// element of coordinate bit 1 and n = [K : GF(2)] (power_basis; for D = 16
+// it is F.beta, of_scalar's). In odd characteristic another D's basis is
+// chosen from the images of K's coordinate basis under the trace K -> S. The
+// basis is fixed: a description that names the subfield names this basis.
+// Lean's Subfields.basisN mirrors the characteristic-2 basis.
 template <class F>
 class SubfieldInfo {
  public:
@@ -165,6 +169,32 @@ class SubfieldInfo {
   size_t bytes = 0;     // codec width
   bool designated = false;
   std::vector<Elt> basis;  // over the prime field, degree elements
+
+  // Characteristic 2: the generator g_D = x^((2^n - 1)/(2^D - 1)) of
+  // degree D, the product of x^(2^(D i)) for i < n / D, with x the element
+  // of coordinate bit 1.
+  static Elt generator(const F &f, size_t d) {
+    static_assert(F::kCharacteristicTwo, "generator of a binary subfield");
+    std::array<uint8_t, F::kBytes> raw{};
+    raw[0] = 2;
+    const Elt x = *f.of_bytes_field(raw.data());
+    // g = prod_{i < n/d} x^(2^(d i)) by plain squarings: frobenius_power
+    // reads ExtensionBasis, which a wrapped field (CountingField) need not
+    // have.
+    Elt g = f.one(), y = x;
+    for (size_t i = 0; i < F::kBits / d; ++i) {
+      g = f.mulf(g, y);
+      for (size_t k = 0; k < d; ++k) y = f.mulf(y, y);
+    }
+    return g;
+  }
+  // Characteristic 2: the power basis 1, g_D, ..., g_D^(D-1) (generator).
+  static std::vector<Elt> power_basis(const F &f, size_t d) {
+    const Elt g = generator(f, d);
+    std::vector<Elt> b{f.one()};
+    while (b.size() < d) b.push_back(f.mulf(b.back(), g));
+    return b;
+  }
 
   // D = 0 names the designated subfield.
   static const SubfieldInfo &get(const F &f, size_t d) {
@@ -296,25 +326,7 @@ class SubfieldInfo {
     designated = d == designated_degree<F>();
     if constexpr (F::kCharacteristicTwo) {
       bytes = (d + 7) / 8;
-      if (designated) {
-        for (size_t i = 0; i < d; ++i) basis.push_back(f.beta(i));
-      } else {
-        // Trace images of the unit coordinate vectors, kept when independent
-        // over GF(2).
-        std::vector<std::array<uint8_t, F::kBytes>> red;
-        for (size_t j = 0; j < F::kBits && basis.size() < d; ++j) {
-          std::array<uint8_t, F::kBytes> raw{};
-          raw[j / 8] = uint8_t(1u << (j % 8));
-          const Elt y = *f.of_bytes_field(raw.data());
-          Elt t = f.zero();
-          for (size_t i = 0; i < F::kBits / d; ++i)
-            f.add(t, frobenius_power(f, y, d * i));
-          std::array<uint8_t, F::kBytes> v;
-          f.to_bytes_field(v.data(), t);
-          if (reduce(red, v)) basis.push_back(t);
-        }
-        check(basis.size() == d, "subfield basis");
-      }
+      basis = power_basis(f, d);
       decoder(f);
     } else {
       bytes = d * F::kSubFieldBytes;
@@ -389,23 +401,6 @@ class SubfieldInfo {
     }
   }
   static void fail_(const std::string &m) { check(false, m.c_str()); }
-  // Gaussian reduction of V against RED; appends and returns true when V is
-  // independent.
-  static bool reduce(std::vector<std::array<uint8_t, F::kBytes>> &red,
-                     std::array<uint8_t, F::kBytes> v) {
-    for (const auto &r : red) {
-      size_t p = 0;
-      while (!((r[p / 8] >> (p % 8)) & 1)) ++p;
-      if ((v[p / 8] >> (p % 8)) & 1)
-        for (size_t i = 0; i < v.size(); ++i) v[i] ^= r[i];
-    }
-    for (uint8_t x : v)
-      if (x) {
-        red.push_back(v);
-        return true;
-      }
-    return false;
-  }
   // Characteristic 2: pivot bits of the basis and the inverse of its pivot
   // matrix, so that bits(x) reads `degree` bits of x.
   void decoder(const F &f) {

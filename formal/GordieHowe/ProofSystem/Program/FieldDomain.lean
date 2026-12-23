@@ -41,7 +41,7 @@ section
 variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : ProofParams}
 
 variable (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) (R : ir.FieldReady I d P)
-  (hF : frobB R.forms.commitment R.Pk.p = false)
+  (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
 
 /-- **The tree domain of domain `d`** (`TreeSpec.layoutDomain`) at the numbers of its opening test
 (`FieldReady.numbers`), for a domain without the Frobenius response, whose closed tree has no

@@ -23,6 +23,9 @@ gordiehowe_add_test(gordiehowe_lowering_test
                     gordiehowe_lowering_select_test.cc SETS gold4_gf256)
 # Branch-free witness helpers against test-only reference implementations.
 gordiehowe_add_test(gordiehowe_ct_test)
+# The power bases of the binary subfields of GF(2^128) and GF(2^256): every
+# proper degree's generator has that degree, and d = 16's basis is F.beta.
+gordiehowe_add_test(gordiehowe_subfield_test)
 # wide_int.h's fixed-width integers (bounds, intervals, certificates) and
 # ct.h's operations on them.
 gordiehowe_add_test(wide_int_test)
@@ -82,12 +85,24 @@ target_link_libraries(gordiehowe_v2_small_export_test ml_dsa sha3)
 gordiehowe_add_test(gordiehowe_degree_d_export_test
                     SETS gf128_sha256 rom_emu)
 target_link_libraries(gordiehowe_degree_d_export_test ml_dsa sha3)
+# The smallest relation over GF(2^256), exported as formal's fixtures of the
+# exported packing edges (Test.BitNot, Test.BitNotTower, Test.BitNotChain2/4/8,
+# Test.BitNotByte and Test.BitNotNibble at QROMParams).
+gordiehowe_add_test(gordiehowe_bit_not_export_test
+                    SETS gf256 qrom_emu)
+target_link_libraries(gordiehowe_bit_not_export_test ml_dsa sha3)
 # The seal (CompileProfile::seal) on systems of one, two and three domains
 # at the V2 parameters beside their published siblings.
 gordiehowe_add_test(gordiehowe_seal_test
                     SETS gf128_sha256 gf256 rom_emu qrom_emu rom_composite
                     qrom_composite)
 target_link_libraries(gordiehowe_seal_test ml_dsa sha3)
+# A compiled system's proof layout and a verification's trace on the
+# proof-format systems (proof_layout.h, verifier_trace.h).
+gordiehowe_add_test(gordiehowe_proof_layout_test
+                    SETS gf128_sha256 gf256 rom_emu qrom_emu rom_composite
+                    qrom_composite)
+target_link_libraries(gordiehowe_proof_layout_test ml_dsa sha3)
 # The V2 parameters beside their published siblings on the ECDSA mDL, the
 # ML-DSA-44 proofs of possession and the Falcon-512 emulated one.
 gordiehowe_add_test(gordiehowe_v2_profile_test

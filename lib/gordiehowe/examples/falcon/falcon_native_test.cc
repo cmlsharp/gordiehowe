@@ -10,6 +10,7 @@
 // falcon_native_bench's commands (falcon_native_bench.cc).
 
 #include "gordiehowe/examples/falcon/falcon_native_cases.h"
+#include "gordiehowe/examples/shared/proof_layout_testing.h"
 
 namespace proofs::gordiehowe::examples::falcon::native {
 namespace {
@@ -101,6 +102,21 @@ TEST(FalconNativeV2, ShippedProfileExport) {
 // The same at the quantum profile, over F_q^20 at 2^-251.
 TEST(FalconNativeV2, ShippedProfileExportV2Q) {
   shipped_profile_export<param_sets::V2QParams>("v2q-native");
+}
+
+// The proof layout of the native statement at a shipped V2 profile P
+// (examples/shared/proof_layout_testing.h), on the benchmark instance.
+template <class P>
+void shipped_profile_layout() {
+  const Fixture<P> f;
+  expect_proof_layout(*f.c, f.c->prepare(f.t.statement(f.in.hhat)),
+                      f.witness(), typename Fixture<P>::ProveOptions{});
+}
+TEST(FalconNativeV2, ShippedProfileLayout) {
+  shipped_profile_layout<param_sets::V2Params>();
+}
+TEST(FalconNativeV2, ShippedProfileLayoutV2Q) {
+  shipped_profile_layout<param_sets::V2QParams>();
 }
 
 }  // namespace

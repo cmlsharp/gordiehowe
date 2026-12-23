@@ -16,6 +16,7 @@ public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Choices
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Figures
 public import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Data
 public import GordieHowe.Language.ProgramCheck
+public import GordieHoweNative.Language.FieldEdges
 public import GordieHowe.Language.Realizations.Circuit.LoadNative
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Program
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Params
@@ -30,6 +31,7 @@ meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Choices
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Figures
 meta import GordieHoweCerts.Generated.MDL.ECDSA.ROMParams.Data
 meta import GordieHowe.Language.ProgramCheck
+meta import GordieHoweNative.Language.FieldEdges
 meta import GordieHowe.Language.Realizations.Circuit.LoadNative
 
 @[expose] public section
@@ -53,6 +55,11 @@ open GordieHowe RealizedProgram GordieHowe.Generated.MDL.ECDSA.ROMParams
 
 /-- **The program passes its check**, compiled at the unfolded data. -/
 theorem programOk : data.programOkB true = true := by
+  delta data
+  gh_native_check
+
+/-- **The exported stage bases pass their checks** (`GordieHowe.FieldTable.edgeBasesB`). -/
+theorem edgeBasesOk : data.fieldTable.edgeBasesB = true := by
   delta data
   gh_native_check
 

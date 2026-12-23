@@ -65,10 +65,11 @@ class ZkSingleHand {
                                 std::vector<Llc> &a, std::vector<Elt> &b,
                                 BasicTranscript<Hash> &ts, size_t pi,
                                 const Field &F, size_t &ci,
-                                typename SH::Work *work = nullptr) {
+                                typename SH::Work *work = nullptr,
+                                IssuedRounds *cut = nullptr) {
     std::vector<typename SH::LayerChallenges> ch;
     InputClaim in;
-    SH::replay(c, ix, msg, ts, ch, in.weights, aux, F, work);
+    SH::replay(c, ix, msg, ts, ch, in.weights, aux, F, work, cut);
     // The claim: zero on the circuit's outputs.
     Elt known = F.zero();
     std::vector<std::pair<size_t, Elt>> terms;

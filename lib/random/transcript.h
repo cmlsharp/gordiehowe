@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork
+// Modified 2026 by Chad Sharp and Paul Grubbs: FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork, a record of write0's zero run, segmented SHA-256 writes for pending aggregate checks
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_RANDOM_TRANSCRIPT_H_
 #define PRIVACY_PROOFS_ZK_LIB_RANDOM_TRANSCRIPT_H_
@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "random/random.h"
@@ -27,6 +28,7 @@
 #include "util/panic.h"
 #include "util/readbuffer.h"
 #include "util/serialization.h"
+#include "util/sha256_zero_run.h"
 
 extern "C" {
 #include "SP800-185.h"  // lib/third_party/xkcp
@@ -335,10 +337,16 @@ public:
     count_write(1 + 8 + n);
   }
 
-  // N zero bytes
-  void write0(size_t n) {
+  // N zero bytes. RECORD, when set, receives the run of the N zeros
+  // (ZeroRunRecord): with a SHA-256 transcript, the run and the digest
+  // right after it; nothing otherwise. The transcript is the same either
+  // way.
+  void write0(size_t n, ZeroRunRecord *record = nullptr) {
     tag(TAG_BSTR);
     length(n);
+    if constexpr (requires { sha_.zero_run(n); }) {
+      if (record != nullptr) record->run = sha_.zero_run(n);
+    }
 
     count_write(1 + 8 + n);
     uint8_t data[32] = {};
@@ -346,6 +354,11 @@ public:
       write_untyped(data, 32);
     }
     write_untyped(data, n);
+    if constexpr (requires { sha_.zero_run(n); }) {
+      static_assert(Hash::kDigestSize == sizeof(SHA256ZeroRun::State));
+      if (record != nullptr && record->run.has_value())
+        get(record->digest.data());
+    }
   }
 
   // one field element
@@ -355,6 +368,24 @@ public:
 
     write_untyped(e, F);
     count_write(1 + Field::kBytes);
+  }
+
+  // Only for explicit pending aggregate obligations. Ordinary verification
+  // never resumes the hash from a prover-supplied chaining state.
+  template <class Field>
+  void write_segment(const typename Field::Elt* e, size_t n, const Field& f,
+                     SHA256Segment* segment) {
+    if (!segment) return write(e, 1, n, f);
+    if constexpr (std::is_same_v<Hash, SHA256>) {
+      tag(TAG_ARRAY);
+      length(n);
+      std::vector<uint8_t> data(n * Field::kBytes);
+      for (size_t i = 0; i < n; ++i) f.to_bytes_field(data.data() + i * Field::kBytes, e[i]);
+      if (!sha_.absorb_segment(*segment, data)) exhausted_ = true;
+      count_write(1 + 8 + data.size());
+    } else {
+      exhausted_ = true;
+    }
   }
 
   // array of field elements
@@ -371,6 +402,20 @@ public:
   }
 
 private:
+  template<class Field> friend class SingleHand;
+
+  // Only the detached working copy in replay_issued reads supplied keys.
+  // The parent consumes one checked-length segment after that replay.
+  void pending_point(const SHA256Segment::State& key) {
+    point_extra_ = 0;
+    xof_ = std::make_unique<FSXOF>(key.data(), key.size(), seed_.bytes,
+                                   Seed::kLength, kDigestSize);
+  }
+
+  bool pending_segment(SHA256Segment& segment, std::span<const uint8_t> payload) {
+    return !xof_ && sha_.absorb_segment(segment, payload);
+  }
+
   explicit BasicTranscript(const Hash &sha, const Seed &seed, size_t budget,
                            bool exhausted, size_t version,
                            const TranscriptStats &stats)

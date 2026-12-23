@@ -61,7 +61,7 @@ ready data. -/
     (hc : Nonempty (r.program.ProgramCerts r.interp parts)) (h : r.CoreFacts) :
     r.program.ProofSystem r.params r.interp :=
   ProgramCerts.proofSystem parts hc h.checks h.model (r.ready h.ready) h.hdom
-    (fun _ => r.fieldTable.interp.packing_nodes _)
+    (fun _ => r.fieldTable.fieldPacking_nodes _)
 
 /-- **The certified data of a program** (`RealizedProgram.CertifiedProgram`). -/
 @[expose] def certified (c : CompletionInputs) (h : r.FullFacts c) :

@@ -591,31 +591,75 @@ TYPED_TEST(RsaProfile, ForgedWrapRejected) {
   }
 }
 
-// A key N = f p q (f = 2 for an even N, else 1) of fresh primes p, q of PBITS
-// and QBITS bits with gcd(e, lcm(p - 1, q - 1)) = 1, and the signature
-// s = EM^d mod N of the encoded message EM < N (d = e^-1 mod lcm(p - 1,
-// q - 1); s^e = EM mod N because N is squarefree), both big-endian.
+// Fixed primes of the KeyRange keys, hex, generated once by OpenSSL with
+// their top two bits set and gcd(e, lcm(p - 1, q - 1)) = 1, so that the
+// statements repeat across processes: two of 1024 bits (a 2048-bit N), of
+// 1024 and 1023 bits for the even 2048-bit N and for the 2047-bit N, and
+// two of 1020 bits (a 2040-bit N).
+inline constexpr char k2048P[] =
+    "D0FCEEA2BA2DF5F29ABAABF8321EC0E28E9647A50DAB586E871439160B39F590"
+    "F088BDC521A3C2DE9D9385E15C148561995A8B652AA24D7A7F44EDB80D7F4979"
+    "21000B53FC6E0C3C05AFFE5A8FEE377F91D4F4A9059B5E2026C460B1390B0EC9"
+    "6AE546E9729BD20836EEC9DB8C4FE6EF093D1D8D632A0257A2CF4A0CF1557EFB";
+inline constexpr char k2048Q[] =
+    "C3F74A0A2D0102FEB0705AEFB25EED7DB330DBEF852506833F8ED349EDC80838"
+    "C47F1576F56FB318B70BC2AE50E34D35E8818E762B15201B400101B958E6417B"
+    "6ED05ACD92B8796E3EB9F7E3FD457EBBFC3103714190D3D8F980D37B347C8728"
+    "2BCCE8E8B78BAE6C6D6F10A01E945456D3EDE35B2D8AC2A533989F211FE852CB";
+inline constexpr char kEven2048P[] =
+    "F693D22FFBA16A0CF36A6F43ABB6D4174664DADAF2F01E7A2B83B8F224F9D83D"
+    "64D705708C7DA79F1CF45A52336CAAD0E11FB0E1899E2F7E8BCDCC13909F6567"
+    "CA9710E06A6360A9FC34FF7E18F14D672623C46D43C1001B5ACB72C79EF792CF"
+    "522B368E8FE57F7631B3F2A1237276164C32CF03782D241706D5F6EF497E0745";
+inline constexpr char kEven2048Q[] =
+    "6FB74EBDFECEF025BCDA4AA19FCE16047B3CD3698A4DCB8C9F1EB6A352E28B49"
+    "2480568912DA716B164AA1F8DA6979AB1A1BE571A3DC0F972B48BCD6B38E1B25"
+    "A4FD2430A7CAC03CCD5BA805830D9D126044A287FC023D66F98294D51E32E0F7"
+    "D3F032500B5A2FD51B03617D8ED6D2630E85EE683B70BC98C48009E6F5A5910D";
+inline constexpr char k2047P[] =
+    "DC1E32A4FD6A67EAB17492CD1126DFD66C8D64E48EBF0CB1903B8EE6632A749D"
+    "10D7B30CEE8745B2015CB59A9A168271B9B978FA5F0A68AA65F038E4E467BDCA"
+    "134BFB37AC489921E50FCE5AC8B1EE81718891C5C8FE955B1D8D53C8F879645D"
+    "A0017B0F65A8A499E48BCD56F1742759D9BC5356722D629D00F0C08FB7594D69";
+inline constexpr char k2047Q[] =
+    "734E674FCF96798D2A5D24CD003F8125D01BCDE5A690C99DE9D4A37D5AD14B41"
+    "28DFE73B18A25DDF684D2DEA6506907177D8C8B22207F6C174D9FB60413121AA"
+    "D1A1F0CF22F15CAF7ED524F678F637EF8817629D5EF6D12C0A00C599AD3DDF23"
+    "1494423CF477A6D55D2A9D4965D6218C0D8CC119175F1E1A5D059AE4F89DF035";
+inline constexpr char k2040P[] =
+    "FF906BC87A8A8C406780210C862F007F2BF93EC539B8FC77B5CEEA44A64A01AF"
+    "1E901BF010E4C394E57026035FB34B12433C33D787FFB90C73F9D18EAE0CA2D1"
+    "BD1C7FF211A6397E22ED6640A838EFEE8D85640D7BD1DD18E94251DD524EBB2B"
+    "25E42C556349C3A36CF461A1A1B9759293E98548FE39E46BF299DB8FA59A0B5";
+inline constexpr char k2040Q[] =
+    "E5AA452161512E19DBF86C9A76D8DB480B216CA6D48B97D18DC08D1A57657CCE"
+    "52969C43D3DDA53DB50B649D13F8A8868FB641E9005CDBA587FBB4E04D94348C"
+    "0384E1D1A73E172E33D857E703EB2BB304603AD04506B2798302491A2B562F25"
+    "413D9B3C19F01F08E56B5CC12F576D387012DD4C16971D78BAADABD9F92B677";
+
+// A key N = f p q (f = 2 for an even N, else 1) of the primes p, q (hex)
+// with gcd(e, lcm(p - 1, q - 1)) = 1, and the signature s = EM^d mod N of
+// the encoded message EM < N (d = e^-1 mod lcm(p - 1, q - 1); s^e = EM mod
+// N because N is squarefree), both big-endian.
 struct BuiltKey {
   std::vector<uint8_t> n, s;
 };
-inline BuiltKey built_key(int pbits, int qbits, bool even,
+inline BuiltKey built_key(const char *phex, const char *qhex, bool even,
                           const uint8_t *em) {
   BN_CTX *ctx = BN_CTX_new();
   BIGNUM *p = BN_new(), *q = BN_new(), *p1 = BN_new(), *q1 = BN_new();
   BIGNUM *g = BN_new(), *l = BN_new(), *d = BN_new(), *e = BN_new();
   BIGNUM *n = BN_new(), *m = BN_new(), *s = BN_new();
   BN_set_word(e, kE);
-  for (;;) {
-    if (BN_generate_prime_ex2(p, pbits, 0, nullptr, nullptr, nullptr, ctx) != 1 ||
-        BN_generate_prime_ex2(q, qbits, 0, nullptr, nullptr, nullptr, ctx) != 1)
-      throw std::runtime_error("built_key: prime");
-    BN_sub(p1, p, BN_value_one());
-    BN_sub(q1, q, BN_value_one());
-    BN_gcd(g, p1, q1, ctx);
-    BN_mul(l, p1, q1, ctx);
-    BN_div(l, nullptr, l, g, ctx);
-    if (BN_mod_inverse(d, e, l, ctx) != nullptr) break;
-  }
+  if (BN_hex2bn(&p, phex) == 0 || BN_hex2bn(&q, qhex) == 0)
+    throw std::runtime_error("built_key: prime");
+  BN_sub(p1, p, BN_value_one());
+  BN_sub(q1, q, BN_value_one());
+  BN_gcd(g, p1, q1, ctx);
+  BN_mul(l, p1, q1, ctx);
+  BN_div(l, nullptr, l, g, ctx);
+  if (BN_mod_inverse(d, e, l, ctx) == nullptr)
+    throw std::runtime_error("built_key: e not invertible");
   BN_mul(n, p, q, ctx);
   if (even) BN_lshift1(n, n);
   BN_bin2bn(em, int(kModulusBytes), m);
@@ -642,15 +686,15 @@ TYPED_TEST(RsaProfile, KeyRange) {
   X x(cfg);
   struct Case {
     const char *what;
-    int pbits, qbits;
+    const char *p, *q;
     bool even, accepted;
   };
-  for (const Case &k : {Case{"2048-bit N", 1024, 1024, false, true},
-                        Case{"even 2048-bit N", 1024, 1023, true, true},
-                        Case{"2047-bit N", 1024, 1023, false, false},
-                        Case{"2040-bit N", 1020, 1020, false, false}}) {
-    const BuiltKey key =
-        built_key(k.pbits, k.qbits, k.even, encoded_message(64));
+  for (const Case &k :
+       {Case{"2048-bit N", k2048P, k2048Q, false, true},
+        Case{"even 2048-bit N", kEven2048P, kEven2048Q, true, true},
+        Case{"2047-bit N", k2047P, k2047Q, false, false},
+        Case{"2040-bit N", k2040P, k2040Q, false, false}}) {
+    const BuiltKey key = built_key(k.p, k.q, k.even, encoded_message(64));
     bool ok = false;
     std::string why;
     try {

@@ -68,10 +68,9 @@ theorem carrierEps_le (j : ℕ) (hj : program.IsSourceChal j) :
 
 /-- Domain `A`'s node `GF(p^1)` is the prime subfield `F_p`. -/
 instance : Ring.PrimeNode (interp 0) :=
-  ⟨⟨RelativePacking.fixedField _ pGold 1, fun x => by
-    change x ∈ RealizedProgram.gold2Node "GF(p^1)" ↔ _
-    rw [RealizedProgram.gold2Node, if_pos rfl]
-    rfl⟩⟩
+  ⟨⟨RelativePacking.fixedField _ pGold 1, fun _ =>
+    RealizedProgram.mem_subfieldNode_iff (K := GoldilocksExt2)
+      RealizedProgram.gold2_nodeDeg_prime⟩⟩
 
 /-- **The source program's soundness of `Falcon512.Ring.Carrier.V2Params`** (`Configuration.SourceFront`): the frontend's
 round-by-round knowledge soundness (`source_rbr_knowledge_soundness`) at the carrier's errors

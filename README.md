@@ -17,8 +17,10 @@ yet (see [Formalization](#formalization)).
 V2 is selected by two new parameter sets:
 
 - `v2` uses 128-bit fields and SHA-256.
-- `v2q` uses 256-bit fields and SHA-384. It is sized for up to 127 bits of security in the
-  quantum random-oracle model (QROM).
+- `v2q` uses 256-bit fields and SHA-384. It gives up to 125.9 bits of security in the quantum
+  random-oracle model (QROM): the bound of the machine-checked QROM knowledge-soundness theorem
+  for the emulated ML-DSA-44 and Falcon-512 proofs of possession, evaluated at the highest
+  per-round target, 2/(2^256 - 1).
 
 The V1 parameter sets, `narrow` and `wide`, are unchanged by V2 and produce the same proofs as
 before.
@@ -224,7 +226,9 @@ theorems:
   soundness, completeness, everlasting zero knowledge, unconditional witness indistinguishability
   and weak online simulation extractability. At `v2` the theorems are in the random-oracle model,
   and at `v2q` in the quantum random-oracle model. The knowledge-soundness theorems are stated at the per-round
-  errors the compiler exports for each statement.
+  errors the compiler exports for each statement. Further theorems certify the bit security of
+  knowledge soundness in the random-oracle model: at least 123.09 bits at
+  `v2` and 191.70 at `v2q`.
 - **The ML-DSA-44 and Falcon-512 ring signatures, native and carrier,** at `v2` and `v2q`:
   insider and joint unforgeability, anonymity and completeness.
 

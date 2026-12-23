@@ -82,9 +82,9 @@ instance : MLDSA44.HField gf128 where
   decode_four := gf2_128OfNat_two_pow (j := 2) (by norm_num)
   decode_xor := gf2_128OfNat_xor
   packing := gf2_128PackedBasis
-  coord_pack := gf2Coord_pack
-  mem_sel_of_node x h := mem_gf2_128Subfield.2 (RelativePacking.mem_fixedField_iff_pow.1
-    (show x ∈ RelativePacking.fixedField GF2_128 2 16 from h))
+  coord_pack := gf128_coord_pack
+  mem_sel_of_node _ h := mem_gf2_128Subfield.2 (RelativePacking.mem_fixedField_iff_pow.1
+    (gf128_mem_node16.1 h))
   toNat_injective := gf128_toNat_injective
   toNat_zero := gf128_toNat_zero
   toNat_one := gf128_toNat_one
@@ -104,9 +104,9 @@ instance : MLDSA44.HField gf256 where
   decode_four := gf2_256OfNat_four
   decode_xor := gf2_256OfNat_xor
   packing := gf2_256PackedBasis
-  coord_pack := gf256Coord_pack
-  mem_sel_of_node x h := mem_gf2_256Subfield.2 (RelativePacking.mem_fixedField_iff_pow.1
-    (show x ∈ RelativePacking.fixedField GF2_256 2 16 from h))
+  coord_pack := gf256_coord_pack
+  mem_sel_of_node _ h := mem_gf2_256Subfield.2 (RelativePacking.mem_fixedField_iff_pow.1
+    (gf256_mem_node16.1 h))
   toNat_injective _ _ h := BitVec.eq_of_toNat_eq h
   toNat_zero := gf256_toNat_zero
   toNat_one := gf256_toNat_one

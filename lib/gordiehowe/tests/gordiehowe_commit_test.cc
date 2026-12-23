@@ -639,6 +639,70 @@ TYPED_TEST(GordieHoweCommit, BitProgramMatchesEvalExpr) {
             nullptr);
 }
 
+// eval_expr reads a view of a view through every gather on the way: a
+// general index map of a concatenation of four parts (two of them views
+// of leaves, one a view of a computed product, one a leaf), and the
+// concatenation's coordinates read back and forth so that consecutive
+// coordinates change part; a slice across the parts' boundaries; a
+// chain of concatenations, rotated and read at random coordinates. The
+// values are the index arithmetic's.
+TYPED_TEST(GordieHoweCommit, EvalExprViewsOfConcatenations) {
+  using Env = BinaryEnv<TypeParam>;
+  using HF = typename Env::HF;
+  using Sys = typename Env::Sys;
+  using Elt = typename HF::Elt;
+  const Env env;
+  const auto prof = env.profile();
+  Sys cs("gh-commit-gather");
+  auto &H = cs.domain(prof, "H");
+  auto hx = H.priv(Field{}, "x", Shape{40});
+  auto hy = H.priv(Field{}, "y", Shape{40});
+  const Expr<HF, Field> x = hx, y = hy;
+  std::mt19937_64 g(5);
+  std::vector<size_t> i1(30), i2(20), perm(150);
+  for (auto &i : i1) i = g() % 40;
+  for (auto &i : i2) i = g() % 40;
+  for (auto &i : perm) i = g() % 110;
+  for (size_t j = 0; j < 20; ++j) perm[j] = 109 - j;
+  const auto c = concat<HF, Field>(
+      {x.reindex(i1), (x * y).reindex(i2), y.slice(5, 25), x});
+  const auto e = c.reindex(perm);
+  std::vector<Elt> xv(40), yv(40);
+  for (auto &v : xv) v = env.f.of_scalar(g() & 0xffff);
+  for (auto &v : yv) v = env.f.of_scalar(g() & 0xffff);
+  std::vector<Elt> cv;
+  for (size_t i : i1) cv.push_back(xv[i]);
+  for (size_t i : i2) cv.push_back(env.f.mulf(xv[i], yv[i]));
+  for (size_t i = 5; i < 25; ++i) cv.push_back(yv[i]);
+  for (size_t i = 0; i < 40; ++i) cv.push_back(xv[i]);
+  ASSERT_EQ(cv.size(), 110u);
+  std::vector<Elt> want;
+  for (size_t j : perm) want.push_back(cv[j]);
+  const Graph &gr = *hx.g;
+  ValueStore<typename Sys::Set> vs(gr.nodes.size());
+  vs.v[hx.id] = Sys::Set::template wrap<HF>(xv);
+  vs.v[hy.id] = Sys::Set::template wrap<HF>(yv);
+  EXPECT_EQ(eval_expr(e.node, vs), want);
+  EXPECT_EQ(eval_expr(c.node, vs), cv);
+  // Consecutive coordinates across the parts' boundaries (30, 50, 70).
+  EXPECT_EQ(eval_expr(c.slice(20, 80).node, vs),
+            std::vector<Elt>(cv.begin() + 20, cv.begin() + 80));
+  // A chain of ten concatenations (each a view of the one before), rotated:
+  // out[i] = x[i - 3], cyclically.
+  Expr<HF, Field> s = x.slice(0, 4);
+  for (size_t k = 1; k < 10; ++k) s = s.concat(x.slice(4 * k, 4 * k + 4));
+  std::vector<Elt> rot(40);
+  for (size_t i = 0; i < 40; ++i) rot[i] = xv[(i + 37) % 40];
+  EXPECT_EQ(eval_expr(s.node, vs), xv);
+  EXPECT_EQ(eval_expr(s.rotate(3, 0).node, vs), rot);
+  // The chain read at random coordinates, back and forth across its parts.
+  std::vector<size_t> p40(60);
+  for (auto &i : p40) i = g() % 40;
+  std::vector<Elt> at40;
+  for (size_t i : p40) at40.push_back(xv[i]);
+  EXPECT_EQ(eval_expr(s.reindex(p40).node, vs), at40);
+}
+
 // In an odd field: y = A.priv(x * x + 3 x) is a Field value equal to its
 // expression, and a changed y is rejected.
 TEST(GordieHoweCommitOdd, FieldExpression) {

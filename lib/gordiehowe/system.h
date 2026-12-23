@@ -79,9 +79,11 @@
 #include "gordiehowe/domain.h"
 #include "gordiehowe/linear.h"
 #include "gordiehowe/predicates.h"
+#include "gordiehowe/proof_layout.h"
 #include "gordiehowe/test_seams.h"
 #include "gordiehowe/threads.h"
 #include "gordiehowe/transcript_fork.h"
+#include "gordiehowe/verifier_trace.h"
 #include "random/random.h"
 #include "util/crypto.h"
 #include "util/diagnostics.h"
@@ -675,8 +677,18 @@ class BasicCompiledSystem {
   const PlanRecords &records() const { return records_; }
   // The realized program (compiler/realized_program.h): the compiler's last
   // stage, from which the domains' provers and verifiers are built, and
-  // which the compile cache stores and the Lean export prints.
-  const ir::Program &program() const { return *program_; }
+  // which the compile cache stores and the Lean export prints. A prover or
+  // verifier never reads it, so the system keeps its bytes
+  // (ir::write_program) and decodes them on the first call, which the
+  // exports and tests make.
+  const ir::Program &program() const {
+    std::call_once(program_once_, [&] {
+      auto p = ir::read_program(program_bytes_);
+      if (!p) fail("the system's realized program does not read");
+      program_ = std::make_unique<const ir::Program>(std::move(*p));
+    });
+    return *program_;
+  }
   const std::string &profile_name() const { return profile_name_; }
   uint32_t profile_version() const { return profile_version_; }
   // Whether the system's proofs end with the seal (CompileProfile::seal),
@@ -687,6 +699,22 @@ class BasicCompiledSystem {
   Space message_space(size_t id) const { return msg_space(id); }
   uint16_t message_degree(size_t id) const { return msg_degree(id); }
   size_t message_bytes(size_t id) const { return msg_bytes(id); }
+  // The layout of the system's serialized proofs (proof_layout.h), from
+  // the compiled plan alone.
+  ProofLayout proof_layout() const {
+    ProofLayout l;
+    l.seed = Hash::kDigestSize;
+    l.late.assign(K_ + 1, 0);
+    for (size_t x : messages_) l.late.at(plan_.phase.at(x)) += msg_bytes(x);
+    for (size_t d = 0; d < compiled_.size(); ++d) {
+      l.domains.push_back(compiled_[d]->proof_layout());
+      l.domains.back().name = domains_[d]->name;
+    }
+    l.seal = seal_ ? Hash::kDigestSize : 0;
+    l.coding = canonical_columns_ ? ColumnCoding::kCanonical
+                                  : ColumnCoding::kPublished;
+    return l;
+  }
   // The messages of batched relation B of the first domain in the
   // serialized proof (they follow the late-variable messages).
   Span batch_message_span(size_t b) const {
@@ -695,6 +723,13 @@ class BasicCompiledSystem {
     const auto sizes = compiled_.at(0)->batch_message_bytes();
     for (size_t i = 0; i < b; ++i) off += sizes.at(i);
     return Span{off, sizes.at(b)};
+  }
+
+  // Builds, once, the structures only a prover reads (each domain's
+  // CompiledDomainBase::prepare_prover): a prover calls it at its load, so
+  // its first proof does not; a verifier never calls it.
+  void prepare_prover() const {
+    for (const auto &d : compiled_) d->prepare_prover();
   }
 
   Prepared prepare(const Assignment &statement) const;
@@ -828,8 +863,11 @@ class BasicCompiledSystem {
   bool seal_ = false;
   std::vector<size_t> public_inputs_;
   CacheOutcome cache_;
-  // The realized program the domains were built from.
-  std::shared_ptr<const ir::Program> program_;
+  // The bytes of the realized program the domains were built from
+  // (ir::write_program), and the program program() decodes from them.
+  std::vector<uint8_t> program_bytes_;
+  mutable std::once_flag program_once_;
+  mutable std::unique_ptr<const ir::Program> program_;
   // Cached public computations by the digest of node and dependencies.
   mutable std::map<std::vector<uint8_t>, typename S::Value> memo_;
   // The test hooks' prefixes and draws, by challenge label.
@@ -1937,13 +1975,18 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       describe();
     }
   }
-  cs.program_ = program;
+  // The system keeps the realized program's bytes, not the program: the
+  // domains are built, and a prover or verifier reads it no more.
+  cs.program_bytes_ = cs.cache_.kind == CacheKind::kHit
+                          ? std::move(entry->program)
+                          : ir::write_program(*program);
+  program.reset();
   phase_region.emplace(compiler::compile_times_on() ? "store" : "");
   if (cache.on() && cs.cache_.kind != CacheKind::kHit) {
     std::string why = uncacheable;
     compiler::CacheEntry fresh;
     fresh.digest = cs.digest_;
-    fresh.program = ir::write_program(*program);
+    fresh.program = cs.program_bytes_;
     if (why.empty())
       why = compiler::write_file(
           cache.dir, cs.cache_.file,
@@ -2510,17 +2553,36 @@ class BasicPrepared {
     // RNG in domain order. On the pool each draws from its thread's engine
     // over OpenSSL's CSPRNG (thread_random, threads.h), so no engine is
     // shared between threads; the proof's bytes then depend on the
-    // schedule and may differ between runs and modes.
+    // schedule and may differ between runs and modes. Under the fixed_seed
+    // seam each domain on the pool draws instead from its own seeded
+    // stream, whose seed is drawn from RNG in domain order before the
+    // dispatch, so the proof's bytes do not depend on the schedule.
     sec.reset();
     sec.emplace("gh.p.commit", "main", 0, 0);
     internal::TaskPool *commit_pool =
         opt.serial_commitments ? nullptr : pool.get();
+    // The fixed_seed seam's per-domain streams, empty without the seam.
+    std::vector<internal::SeededStream> seeded_commit;
+    if (opt.fixed_seed && commit_pool != nullptr && provers.size() > 1) {
+      seeded_commit.reserve(provers.size());
+      for (size_t d = 0; d < provers.size(); ++d) {
+        uint8_t b[8];
+        rng.bytes(b, sizeof(b));
+        uint64_t s = 0;
+        for (const uint8_t x : b) s = (s << 8) | x;
+        seeded_commit.emplace_back(s);
+      }
+    }
     internal::run_tasks(commit_pool, provers.size(), [&](size_t d) {
       const std::string fname = cs_.domains_[d]->field_name();
       profiling::Session ses("gh.p.commit.domain", fname.c_str(), d, 0);
       const auto td = Clock::now();
       if (commit_pool != nullptr && provers.size() > 1) {
-        provers[d]->commit_compute(v, thread_random());
+        if (opt.fixed_seed) {
+          provers[d]->commit_compute(v, seeded_commit[d]);
+        } else {
+          provers[d]->commit_compute(v, thread_random());
+        }
       } else {
         provers[d]->commit_compute(v, rng);
       }
@@ -2688,6 +2750,8 @@ class BasicPrepared {
     }
     pb.bytes = out.size();
     check(pb.total() == pb.bytes, "the proof and its components' bytes");
+    check(cs_.proof_layout().admits(pb),
+          "the proof and the system's proof layout");
     times.prove += ms(t0);
     if (opt.times != nullptr) *opt.times = times;
     if (opt.proof_bytes != nullptr) *opt.proof_bytes = pb;
@@ -2704,6 +2768,26 @@ class BasicPrepared {
   bool verify(const std::vector<uint8_t> &proof,
               VerifyTimes *times = nullptr,
               bool multithreaded = default_multithreaded()) const {
+    return verify_traced(proof, times, multithreaded, nullptr);
+  }
+  // The same, recording in TRACE what the caller asks of each domain it
+  // holds one for (verifier_trace.h); TRACE has one entry per domain, and
+  // its records are reset first. Under MerkleCheck::kDefer a domain's
+  // Merkle opening is left to the caller: the verdict holds only once
+  // every deferred opening holds (VerifierTrace::deferred_hold). Under
+  // SegmentCheck::kDefer a domain's responses or GKR rounds come from the
+  // caller's segments, set in TRACE before the call, and the verdict holds
+  // only once the caller proves them.
+  bool verify(const std::vector<uint8_t> &proof, VerifierTrace<Hash> &trace,
+              bool multithreaded = default_multithreaded()) const {
+    return verify_traced(proof, nullptr, multithreaded, &trace);
+  }
+  // The layout of the system's proofs (BasicCompiledSystem::proof_layout).
+  ProofLayout proof_layout() const { return cs_.proof_layout(); }
+
+ private:
+  bool verify_traced(const std::vector<uint8_t> &proof, VerifyTimes *times,
+                     bool multithreaded, VerifierTrace<Hash> *trace) const {
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::time_point t0) {
       return std::chrono::duration<double, std::milli>(Clock::now() - t0)
@@ -2740,6 +2824,25 @@ class BasicPrepared {
     double parse = ms(t_parse);
     std::vector<std::unique_ptr<DomainVerifierBase<S>>> vs;
     for (const auto &c : cs_.compiled_) vs.push_back(c->verifier());
+    if (trace != nullptr) {
+      check(trace->domains.size() == vs.size(),
+            "a verifier trace has one entry per domain");
+      for (size_t d = 0; d < vs.size(); ++d) {
+        auto &dt = trace->domains[d];
+        if (!dt.has_value()) continue;
+        const auto options = dt->options;
+        // The caller's segments under kDefer are inputs and survive the
+        // reset.
+        auto responses = std::move(dt->opening.responses);
+        auto rounds = std::move(dt->gkr_rounds);
+        dt.emplace(options);
+        if (options.opening.responses == SegmentCheck::kDefer)
+          dt->opening.responses = std::move(responses);
+        if (options.gkr_rounds == SegmentCheck::kDefer)
+          dt->gkr_rounds = std::move(rounds);
+        vs[d]->trace(&*dt);
+      }
+    }
     const auto t_sections = Clock::now();
     const ColumnCoding coding = cs_.canonical_columns_
                                     ? ColumnCoding::kCanonical
@@ -2850,7 +2953,6 @@ class BasicPrepared {
     return ok;
   }
 
- private:
   // Statement: circuit ids, public inputs, system digest.
   void begin(ValueStore<S> &v, Transcript &t, bool zero_digest = false) const {
     for (const auto &c : cs_.compiled_) t.write(c->circuit_id(), Hash::kDigestSize);

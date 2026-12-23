@@ -47,8 +47,10 @@
 #include "gordiehowe/linear.h"
 #include "gordiehowe/link.h"
 #include "gordiehowe/proof_bytes.h"
+#include "gordiehowe/proof_layout.h"
 #include "gordiehowe/system_core.h"
 #include "gordiehowe/v2_record.h"
+#include "gordiehowe/verifier_trace.h"
 #include "gordiehowe/word_pack.h"
 #include "sumcheck/circuit.h"
 #include "sumcheck/circuit_id.h"
@@ -256,6 +258,12 @@ class DomainVerifierBase {
   }
   // As DomainProverBase::link.
   virtual void link(LinkRun<S> *) {}
+  // The records the caller asks of this verification (verifier_trace.h),
+  // or none: given before recv, filled until open returns.
+  void trace(DomainTrace<typename S::Hash> *t) { trace_ = t; }
+
+ protected:
+  DomainTrace<typename S::Hash> *trace_ = nullptr;
 };
 
 // The realized program a domain is built from (compiler/realized_program.h)
@@ -363,6 +371,10 @@ struct DomainPlan {
     size_t degree = 0, parent_degree = 0;
     bool declared = false, squaring_chain = false;
     size_t revealed = 0, masks = 0, chain_cells = 0, routed = 0;
+    // The stage's basis of the parent over the node and its trace-dual
+    // basis (stage.h's PackingStage beta and dual), each element as the
+    // field's bytes (to_bytes_field); empty at the root.
+    std::vector<std::vector<uint8_t>> basis, dual;
   };
   size_t field_degree = 0, s0 = 0;
   std::vector<TreeNode> tree;
@@ -586,12 +598,18 @@ class CompiledDomainBase {
   virtual V2DomainRecord v2_record() const { return {}; }
   // Serialized bytes of each batched relation's messages, in proof order.
   virtual std::vector<size_t> batch_message_bytes() const = 0;
+  // The domain's section of a serialized proof (proof_layout.h), but for
+  // the name.
+  virtual DomainProofLayout proof_layout() const = 0;
   // The bit views whose bits the domain's prover reads (circuit inputs).
   virtual std::vector<size_t> views_read() const = 0;
   virtual void describe(std::vector<uint8_t> &out) const = 0;
   virtual std::string report() const = 0;
   virtual std::unique_ptr<DomainProverBase<S>> prover() const = 0;
   virtual std::unique_ptr<DomainVerifierBase<S>> verifier() const = 0;
+  // Builds, once, what only the domain's prover reads (a prover's load); a
+  // first proof builds it otherwise, and a verifier never does.
+  virtual void prepare_prover() const {}
   // The branches of the nested fork: one per batch, and one for GKR.
   virtual size_t branches() const = 0;
   // The test seams of the domain's row reductions (compiler/tree_zk.h's
@@ -1557,14 +1575,35 @@ class Domain : public virtual DomainCore {
     gen.eval = [pf, wid, select, d](const ValueReader &v) {
       const auto &w = v.template get<F>(wid);
       std::vector<Elt> out;
-      out.reserve(d * select.size());
       if constexpr (F::kCharacteristicTwo) {
         const auto &sub = SubfieldInfo<F>::get(*pf, d);
-        for (size_t y : select) {
-          const uint64_t u = sub.bits(*pf, w.at(y));
-          for (size_t j = 0; j < d; ++j)
-            out.push_back(ct::bit_elt(*pf, u >> j));
+        const size_t ns = select.size();
+        // The selected words in chunks of at least kMinGrain under a runner
+        // (util/parallel.h), each chunk writing its own words' D bits; the
+        // boundaries depend on the view's size only.
+        constexpr size_t kMinGrain = 1024;
+        const size_t grain =
+            std::max(parallel::grain_for(ns, parallel::kChunks), kMinGrain);
+        // One chunk appends in place: sizing the vector first would write
+        // every element twice.
+        if (parallel::chunks(ns, grain) < 2 || parallel::current == nullptr) {
+          out.reserve(d * ns);
+          for (size_t y : select) {
+            const uint64_t u = sub.bits(*pf, w.at(y));
+            for (size_t j = 0; j < d; ++j)
+              out.push_back(ct::bit_elt(*pf, u >> j));
+          }
+          return out;
         }
+        out.resize(d * ns);
+        Elt *const o = out.data();
+        parallel::for_chunks(ns, grain, [&](size_t k0, size_t k1) {
+          for (size_t k = k0; k < k1; ++k) {
+            const uint64_t u = sub.bits(*pf, w.at(select[k]));
+            for (size_t j = 0; j < d; ++j)
+              o[k * d + j] = ct::bit_elt(*pf, u >> j);
+          }
+        });
       }
       return out;
     };

@@ -133,7 +133,8 @@ class BatchOperands {
   // The bit phase (bit_phase.h): bit operands on 16-bit table words whose
   // claim coefficients the realization reads per weight class.
   virtual bool bit_phase_supported() const { return false; }
-  // Builds what the prover's tables read (at compile time).
+  // Builds what the prover's tables read (a prover's load; a verifier
+  // reads none of it).
   virtual void prepare_bit_phase() const {}
   // alpha_q = sum_b EQ[b] W_q[b] per table word (a, one form) and the
   // terminal claims' constant: the adjoint with one weight per word.
@@ -221,7 +222,12 @@ class BatchKernel {
               linear_terminal),
         bit_phase_(bit_phase && ops_->bit_operands() &&
                    ops_->bit_phase_supported()),
-        linear_terminal_(linear_terminal) {
+        linear_terminal_(linear_terminal) {}
+
+  // Builds what only the kernel's prover reads (its bit phase's
+  // references), once; a prover calls it at its load, and the prover's
+  // first proof builds it otherwise.
+  void prepare_prover() const {
     if (bit_phase_) ops_->prepare_bit_phase();
   }
 

@@ -50,7 +50,7 @@ theorem mldsaNative11Coords_zero (i : Fin 11) :
   show PolyRep.coordsEquiv (PolyRep.zero : Vector (ZMod 8380417) 11) i = 0
   simp [PolyRep.zero]
 
-open RealizedProgram (fq6 fq6Node) in
+open RealizedProgram (fq6) in
 /-- `F_q^6` has domain `A`'s field data. -/
 instance : MLDSA44.QField fq6 where
   charP := inferInstanceAs (CharP MLDSANativeField6 8380417)
@@ -66,13 +66,9 @@ instance : MLDSA44.QField fq6 where
       map_add' := fun x y => mldsaNative6Coords_add x y 0 }
   coord0_natCast := mldsaNative6Coords_natCast
   toNat_eq _ := rfl
-  node_prime x := by
-    change x ∈ fq6Node "GF(p^1)" ↔ _
-    simp only [fq6Node, ite_true]
-    exact Iff.rfl
+  node_prime _ := RealizedProgram.mem_subfieldNode_iff (K := MLDSANativeField6) RealizedProgram.fq6_nodeDeg_prime
   natCast_toNat x hx := by
-    change x ∈ fq6Node "GF(p^1)" at hx
-    simp only [fq6Node, ite_true] at hx
+    replace hx := (RealizedProgram.mem_subfieldNode_iff (K := MLDSANativeField6) RealizedProgram.fq6_nodeDeg_prime).1 hx
     obtain ⟨z, rfl⟩ : x ∈ Set.range (algebraMap (ZMod 8380417) MLDSANativeField6) := by
       rw [GordieHowe.range_algebraMap_eq_fixedField]
       exact hx
@@ -81,7 +77,7 @@ instance : MLDSA44.QField fq6 where
     rw [mldsaNative6Coords_algebraMap, ← map_natCast (algebraMap (ZMod 8380417) MLDSANativeField6),
       ZMod.natCast_zmod_val]
 
-open RealizedProgram (fq11 fq11Node) in
+open RealizedProgram (fq11) in
 /-- `F_q^11` has domain `A`'s field data. -/
 instance : MLDSA44.QField fq11 where
   charP := inferInstanceAs (CharP MLDSANativeField11 8380417)
@@ -97,13 +93,9 @@ instance : MLDSA44.QField fq11 where
       map_add' := fun x y => mldsaNative11Coords_add x y 0 }
   coord0_natCast := mldsaNative11Coords_natCast
   toNat_eq _ := rfl
-  node_prime x := by
-    change x ∈ fq11Node "GF(p^1)" ↔ _
-    simp only [fq11Node, ite_true]
-    exact Iff.rfl
+  node_prime _ := RealizedProgram.mem_subfieldNode_iff (K := MLDSANativeField11) RealizedProgram.fq11_nodeDeg_prime
   natCast_toNat x hx := by
-    change x ∈ fq11Node "GF(p^1)" at hx
-    simp only [fq11Node, ite_true] at hx
+    replace hx := (RealizedProgram.mem_subfieldNode_iff (K := MLDSANativeField11) RealizedProgram.fq11_nodeDeg_prime).1 hx
     obtain ⟨z, rfl⟩ : x ∈ Set.range (algebraMap (ZMod 8380417) MLDSANativeField11) := by
       rw [GordieHowe.range_algebraMap_eq_fixedField]
       exact hx

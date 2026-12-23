@@ -44,7 +44,7 @@ section
 
 variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : ProofParams}
   (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) (R : ir.FieldReady I d P)
-  (hF : frobB R.forms.commitment R.Pk.p = false)
+  (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
 
 /-! ## The sizes -/
 

@@ -49,7 +49,7 @@ class CheckRootTests(unittest.TestCase):
         self.assertEqual(len(self.problems()), 1)
 
     def test_every_v2_profile_has_a_step(self):
-        self.assertEqual(len(ea.V2_PROFILES), 18)
+        self.assertEqual(len(ea.V2_PROFILES), 20)
         for profile, application, executable, pattern in ea.V2_STEPS:
             self.assertTrue(executable.startswith("gordiehowe/") and pattern)
 

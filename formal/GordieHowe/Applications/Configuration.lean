@@ -198,6 +198,8 @@ structure _root_.GordieHowe.Configuration.{u} where
   errorSum : ℕ
   /-- The bound on the digests of one chain input with the final digests. -/
   D : ℕ
+  /-- The bound on the domains of every proof system's IOP, one Merkle tree each. -/
+  domains : ℕ
   /-- The query cap of the quantum headlines (`2^40` at the ROM parameters, `2^100` at the QROM
   parameters). -/
   qQ : ℕ
@@ -262,6 +264,8 @@ structure GrantedFacts : Prop where
   /-- The digests of one chain input, the final digests and the seeding's are at most `D`. -/
   digests_le : ∀ C,
     max 2 (ProofSystemTranscript.digests (C := R.iop C)) + (R.iop C).merges.nJ + 1 ≤ R.D
+  /-- Every proof system's IOP has at most `domains` domains. -/
+  domains_le : ∀ C, (R.iop C).m ≤ R.domains
   /-- The trees have `pos` leaves in all. -/
   pos_eq : ∀ C, ∑ d, ((R.iop C).oracle d).nLeaves = R.pos
   /-- The transcript's digests have `k` bytes. -/
@@ -1047,13 +1051,14 @@ variable (R : Configuration) (F : R.GrantedFacts)
 
 open Common
 
-/-- **The knowledge facts of an argument**: online extractability and soundness in the QROM and the
-ROM of the verifiers `VQ` and `V` on claims with proofs in `Pf`, at the database extractor of the
-causal extractor `E` and the verifiers' query bound `kq`, at the spBCS knowledge errors spelled
-through the setting's compiler data (`argument S`) at the bounds `κ` on the largest and `σ` on the
-summed round errors, and the bounds of those errors by the headlines' extraction errors `errQ` and
-`errR`, which are monotone. The configuration's own argument proves it (`KnowledgeFacts.published`).
--/
+/-- **The knowledge facts of an argument**: online extractability and soundness in the QROM of the
+verifier `VQ` on claims with proofs in `Pf`, at the database extractor of the causal extractor `E`
+and the verifier's query bound `kq`, at the spBCS knowledge error spelled through the setting's
+compiler data (`argument S`) at the bound `κ` on the largest round error, and its bound by the
+headlines' quantum extraction error `errQ`; online extractability and soundness in the ROM of the
+verifier `V` at the headlines' classical extraction error `errR`; both errors monotone. The
+configuration's own argument proves it (`KnowledgeFacts.published`), and so does its sealed
+argument (`KnowledgeFacts.sealed`). -/
 structure KnowledgeFacts
     (S : Setting I Mg kMin)
     (Pf : Type)
@@ -1061,7 +1066,7 @@ structure KnowledgeFacts
     (VQ : NARG.QROM.Verifier (queryBits S.k S.kN S.kS S.L) S.k S.e (Claim R.Stmt Pf) R.Stmt)
     (V : NARG.ROM.Verifier (Query S.k S.kN S.kS S.L) (Out S.k S.e) (Claim R.Stmt Pf) R.Stmt)
     (E : CausalExtractor P tm R.Stmt R.Wit)
-    (κ σ : ℝ≥0)
+    (κ : ℝ≥0)
     (errQ errR : ℕ → ℝ≥0∞) : Prop where
   /-- Knowledge soundness in the QROM: online extractability at the database extractor of `E`,
   at the spBCS knowledge error at the collision coefficient of the flips by entry class. -/
@@ -1073,19 +1078,14 @@ structure KnowledgeFacts
     𝒜.acceptsFalse VQ R.rel ≤
       knowledgeError S.k S.e kq (t + kq) (Fintype.card (argument S).TreeSig) 0 κ
   /-- Knowledge soundness in the ROM: online extractability against the lazily sampled oracle,
-  with the round errors and the collisions charged by entry class. -/
+  at `errR t` against `t`-query adversaries. -/
   knowledgeROM : ∀ {Zo : Type} {t : ℕ} (𝒢 : KnowledgeAdversaryROM S Pf Zo t),
-    𝒢.OnlineExtracts V NARG.ROM.OracleSampler.lazy.law R.rel (extractorROM S E) 0
-      (knowledgeErrorROMTyped S.k t kq (Fintype.card (argument S).TreeSig) κ σ)
+    𝒢.OnlineExtracts V NARG.ROM.OracleSampler.lazy.law R.rel (extractorROM S E) 0 (errR t)
   /-- Soundness in the ROM, at the error of `knowledgeROM`. -/
-  soundnessROM : ∀ {t : ℕ} (𝒜 : SoundnessAdversaryROM S Pf t),
-    𝒜.acceptsFalse V R.rel ≤ knowledgeErrorROMTyped S.k t kq (Fintype.card (argument S).TreeSig) κ σ
+  soundnessROM : ∀ {t : ℕ} (𝒜 : SoundnessAdversaryROM S Pf t), 𝒜.acceptsFalse V R.rel ≤ errR t
   /-- The quantum knowledge error is at most `errQ`. -/
   knowledgeError_le : ∀ t,
     knowledgeError S.k S.e kq (t + kq) (Fintype.card (argument S).TreeSig) 0 κ ≤ errQ t
-  /-- The classical knowledge error is at most `errR`. -/
-  knowledgeErrorROM_le : ∀ t,
-    knowledgeErrorROMTyped S.k t kq (Fintype.card (argument S).TreeSig) κ σ ≤ errR t
   /-- `errQ` is monotone in the adversary's queries. -/
   errQ_mono : Monotone errQ
   /-- `errR` is monotone in the adversary's queries. -/
@@ -1250,54 +1250,69 @@ structure SimExtractionFacts
 
 /-- **The ROM simulation-extraction facts of an argument**: weak online simulation extractability
 in the classical random-oracle model (`SEw`) at the error `errSE`, `SEw` at every larger error, and
-`errSE` within the configuration's figure `simExtractionErrorROMAtFigures`. The configuration's own
-argument proves it (`SimExtractionROMFacts.published`). -/
+`errSE` within its figure `errSEFig` at the configuration's figures:
+`simExtractionErrorROMAtFigures` at the configuration's own argument
+(`SimExtractionROMFacts.published`), `Sealed.simExtractionErrorROMAtFigures` at its sealed argument
+(`SimExtractionROMFacts.sealed`). -/
 structure SimExtractionROMFacts
     (SEw : (ℕ → ℕ → ℝ≥0∞) → Prop)
-    (errSE : ℕ → ℕ → ℝ≥0∞) : Prop where
+    (errSE errSEFig : ℕ → ℕ → ℝ≥0∞) : Prop where
   /-- Weak online simulation extractability in the ROM at `errSE`. -/
   weakOnline : SEw errSE
   /-- `SEw` holds at every larger error. -/
   weakOnline_mono : ∀ {ε ε' : ℕ → ℕ → ℝ≥0∞}, (∀ tq Q, ε tq Q ≤ ε' tq Q) → SEw ε → SEw ε'
-  /-- `errSE` is at most the configuration's figure. -/
-  errSE_le_atFigures : ∀ tq Q, errSE tq Q ≤ simExtractionErrorROMAtFigures R F tq Q
+  /-- `errSE` is at most its figure. -/
+  errSE_le_atFigures : ∀ tq Q, errSE tq Q ≤ errSEFig tq Q
 
 end ArgumentFacts
 
 universe u
 
 open Common in
+/-- **The typed classical knowledge error of the configuration's argument is at most its
+extraction error** (`GrantedFacts.error_le`, `GrantedFacts.errorSum_le`, `GrantedFacts.k_eq`, the
+`m` trees by `card_treeSig_eq`). -/
+theorem knowledgeErrorROMTyped_le_extractionErrorROM (R : Configuration.{u}) (F : R.GrantedFacts)
+    (C : R.ProofSystem) (t : ℕ) :
+    knowledgeErrorROMTyped (setting R F C).k t R.kq
+        (Fintype.card (argument (setting R F C)).TreeSig) (maxError (R.sound C).error)
+        (∑ c, (R.sound C).error c) ≤ extractionErrorROM R F C t := by
+  rw [show Fintype.card (argument (setting R F C)).TreeSig = (R.iop C).m from
+    (R.T C).card_treeSig_eq R.kS (F.hb C)]
+  show knowledgeErrorROMTyped (R.T C).k t R.kq (R.iop C).m (maxError (R.sound C).error)
+    (∑ c, (R.sound C).error c) ≤ knowledgeErrorROMSum R F C R.errorSum t
+  exact (knowledgeErrorROMTyped_mono le_rfl (F.error_le C) (F.errorSum_le C)).trans_eq
+    (by rw [F.k_eq C])
+
+open Common in
 /-- **The knowledge facts of the configuration's argument** (`KnowledgeFacts` at `setting R F C`):
-from the slot theorems (`SPBCS.onlineExtracts_toQVerifier_slot` and its companions) and the
-configuration's error bounds (`knowledgeError_slot_le`, `GrantedFacts.error_le`,
-`GrantedFacts.errorSum_le`, `GrantedFacts.k_eq`).
+from the slot theorems (`SPBCS.onlineExtracts_toQVerifier_slot` and its companions), the typed
+theorems in the ROM (`SPBCS.onlineExtracts_toRVerifier_typed`,
+`SPBCS.soundness_toRVerifier_typed`) and the configuration's error bounds
+(`knowledgeError_slot_le`, `knowledgeErrorROMTyped_le_extractionErrorROM`).
 
 The hypothesis `R.sealing = .unsealed` ties the facts to the configuration's seal form; the proof
 does not read it. -/
 theorem KnowledgeFacts.published (R : Configuration.{u}) (F : R.GrantedFacts) (C : R.ProofSystem)
     (_hs : R.sealing = .unsealed) :
     KnowledgeFacts R (setting R F C) (argument (setting R F C)).NIProof R.kq (verifierQROM R F C)
-      (verifierROM R F C) (extractor R F C) (maxError (R.sound C).error) (∑ c, (R.sound C).error c)
+      (verifierROM R F C) (extractor R F C) (maxError (R.sound C).error)
       (extractionErrorQROM R F C) (extractionErrorROM R F C) where
   knowledge 𝒢 := SPBCS.onlineExtracts_toQVerifier_slot
     ((R.sound C).causal_rbr.mapWit F.witnessMap_mem) (verifierQueries_le R F C) 𝒢
   soundness 𝒜 := SPBCS.soundness_toQVerifier_slot (E := (R.iop C).extractor.mapWit R.witnessMap)
     ((R.sound C).causal_rbr.mapWit F.witnessMap_mem) (verifierQueries_le R F C) 𝒜
-  knowledgeROM 𝒢 := SPBCS.onlineExtracts_toRVerifier_typed
-    ((R.sound C).causal_rbr.mapWit F.witnessMap_mem) (verifierQueries_le R F C) 𝒢
-  soundnessROM 𝒜 := SPBCS.soundness_toRVerifier_typed (E := (R.iop C).extractor.mapWit R.witnessMap)
-    ((R.sound C).causal_rbr.mapWit F.witnessMap_mem) (verifierQueries_le R F C) 𝒜
+  knowledgeROM 𝒢 := (SPBCS.onlineExtracts_toRVerifier_typed
+    ((R.sound C).causal_rbr.mapWit F.witnessMap_mem) (verifierQueries_le R F C) 𝒢).mono le_rfl
+    (knowledgeErrorROMTyped_le_extractionErrorROM R F C _)
+  soundnessROM 𝒜 := (SPBCS.soundness_toRVerifier_typed
+    (E := (R.iop C).extractor.mapWit R.witnessMap)
+    ((R.sound C).causal_rbr.mapWit F.witnessMap_mem) (verifierQueries_le R F C) 𝒜).trans
+    (knowledgeErrorROMTyped_le_extractionErrorROM R F C _)
   knowledgeError_le t := by
     rw [show Fintype.card (argument (setting R F C)).TreeSig = (R.iop C).m from
       (R.T C).card_treeSig_eq R.kS (F.hb C)]
     exact knowledgeError_slot_le R F C (t + R.kq)
-  knowledgeErrorROM_le t := by
-    rw [show Fintype.card (argument (setting R F C)).TreeSig = (R.iop C).m from
-      (R.T C).card_treeSig_eq R.kS (F.hb C)]
-    show knowledgeErrorROMTyped (R.T C).k t R.kq (R.iop C).m (maxError (R.sound C).error)
-      (∑ c, (R.sound C).error c) ≤ knowledgeErrorROMSum R F C R.errorSum t
-    exact (knowledgeErrorROMTyped_mono le_rfl (F.error_le C) (F.errorSum_le C)).trans_eq
-      (by rw [F.k_eq C])
   errQ_mono := by
     intro a b h
     exact knowledgeErrorQROM_mono R F C (Nat.add_le_add_right h _)
@@ -1442,11 +1457,11 @@ The hypothesis `R.sealing = .unsealed` ties the facts to the configuration's sea
 does not read it. -/
 theorem SimExtractionROMFacts.published (R : Configuration.{u}) (F : R.GrantedFacts)
     (C : R.ProofSystem) (_hs : R.sealing = .unsealed) :
-    SimExtractionROMFacts R F
+    SimExtractionROMFacts
       (fun ε => (argument (setting R F C)).WeakOnlineSimulationExtractableROM
         (Common.proofBound R F) (queries R F C) R.rel (extractor R F C) R.kq
         (simulator R F C).prog (simQueries R F C) ε)
-      (simExtractionErrorROM R F C) where
+      (simExtractionErrorROM R F C) (simExtractionErrorROMAtFigures R F) where
   weakOnline := by
     show (argument (setting R F C)).WeakOnlineSimulationExtractableROM _ _ _ _ _ _ _ _
     rw [extractor_eq R F C]
@@ -1471,9 +1486,9 @@ variable (R : Configuration)
   {VQ : NARG.QROM.Verifier (queryBits S.k S.kN S.kS S.L) S.k S.e (Claim R.Stmt Pf) R.Stmt}
   {V : NARG.ROM.Verifier (Query S.k S.kN S.kS S.L) (Out S.k S.e) (Claim R.Stmt Pf) R.Stmt}
   {E : CausalExtractor P tm R.Stmt R.Wit}
-  {κ σ : ℝ≥0}
+  {κ : ℝ≥0}
   {errQ errR : ℕ → ℝ≥0∞}
-  (knowledgeFacts : KnowledgeFacts R S Pf kq VQ V E κ σ errQ errR)
+  (knowledgeFacts : KnowledgeFacts R S Pf kq VQ V E κ errQ errR)
 
 include knowledgeFacts
 
@@ -1519,21 +1534,25 @@ error charges the round errors and the collisions by entry class: `t · errorMax
 errorSum/2^errorExp + errorMax/2^errorExp + (t + kq)(max 2 m + 1)(t + kq)/2^(8k)`, `m` the domains
 of the proof system's IOP (`SPBCS.ProofSystemTranscript.knowledgeROM_typed`,
 `GrantedFacts.errorSum_le`), at most `extractionErrorROMAtFigures t`, the paper's `errks^C(t)`
-at `t + kq` (`thm:e2e`(2), `extractionErrorROM_le_atFigures`). -/
+at `t + kq` (`thm:e2e`(2), `extractionErrorROM_le_atFigures`). At the configuration's sealed
+argument, the extraction error is the sealed one, `Sealed.extractionErrorROM`:
+`t · errorMax/2^errorExp + (max 2 m + 1) C(t + kq, 2)/2^(8k) + kq/2^(8k)`
+(`SPBCS.ProofSystemTranscript.sealedKnowledgeROM`). -/
 @[config_template headline]
 theorem knowledge_soundness_rom_at {Zo : Type} {t : ℕ} (𝒢 : KnowledgeAdversaryROM S Pf Zo t) :
     𝒢.OnlineExtracts V NARG.ROM.OracleSampler.lazy.law R.rel (extractorROM S E) 0 (errR t) :=
-  (knowledgeFacts.knowledgeROM 𝒢).mono le_rfl (knowledgeFacts.knowledgeErrorROM_le t)
+  knowledgeFacts.knowledgeROM 𝒢
 
 /-- **Soundness of the argument in the classical random-oracle model at `t` queries**
 (`KnowledgeFacts.soundnessROM`): every classical `t`-query adversary that makes no proof queries
 outputs a statement without a witness of the relation and a proof the verifier `V` accepts with
 probability at most `errR t`; at the configuration's argument, at most the paper's `errks^C(t)`
-(`thm:e2e`(2), `extractionErrorROM_le_atFigures`). -/
+(`thm:e2e`(2), `extractionErrorROM_le_atFigures`); at the configuration's sealed argument, the
+sealed extraction error `Sealed.extractionErrorROM`. -/
 @[config_template headline]
 theorem soundness_rom_at {t : ℕ} (𝒜 : SoundnessAdversaryROM S Pf t) :
     𝒜.acceptsFalse V R.rel ≤ errR t :=
-  (knowledgeFacts.soundnessROM 𝒜).trans (knowledgeFacts.knowledgeErrorROM_le t)
+  knowledgeFacts.soundnessROM 𝒜
 
 /-- **Knowledge soundness of the argument at the quantum query cap `qQ`** (online
 extractability, DFMS22 Definition 3.1, p. 10, with CMS19's compressed oracle as the oracle
@@ -2053,9 +2072,8 @@ section SimExtractionROMHeadlines
 
 open Common
 
-variable (R : Configuration) (F : R.GrantedFacts)
-  {SEw : (ℕ → ℕ → ℝ≥0∞) → Prop} {errSE : ℕ → ℕ → ℝ≥0∞}
-  (simExtractionROMFacts : SimExtractionROMFacts R F SEw errSE)
+variable {SEw : (ℕ → ℕ → ℝ≥0∞) → Prop} {errSE errSEFig : ℕ → ℕ → ℝ≥0∞}
+  (simExtractionROMFacts : SimExtractionROMFacts SEw errSE errSEFig)
 
 include simExtractionROMFacts
 
@@ -2091,13 +2109,13 @@ theorem weak_online_simulation_extractability_rom : SEw errSE :=
 
 /-- **Weak online simulation extractability of the argument in the classical random-oracle model at
 the configuration's figures** (paper `thm:e2e`(5) in the ROM):
-`weak_online_simulation_extractability_rom` with the error `simExtractionErrorROMAtFigures tq Q`,
-at least `errSE tq Q` (`SimExtractionROMFacts.errSE_le_atFigures`,
-`SimExtractionROMFacts.weakOnline_mono`); the extraction law still reads the simulator's queries
-per proof query of `SEw`. -/
+`weak_online_simulation_extractability_rom` with the error `errSEFig tq Q`, at least `errSE tq Q`
+(`SimExtractionROMFacts.errSE_le_atFigures`, `SimExtractionROMFacts.weakOnline_mono`): at the
+configuration's own argument `simExtractionErrorROMAtFigures tq Q`, at its sealed argument
+`Sealed.simExtractionErrorROMAtFigures tq Q`. The extraction law still reads the simulator's
+queries per proof query of `SEw`. -/
 @[config_template headline]
-theorem weak_online_simulation_extractability_rom_at_figures :
-    SEw (simExtractionErrorROMAtFigures R F) :=
+theorem weak_online_simulation_extractability_rom_at_figures : SEw errSEFig :=
   simExtractionROMFacts.weakOnline_mono simExtractionROMFacts.errSE_le_atFigures
     simExtractionROMFacts.weakOnline
 

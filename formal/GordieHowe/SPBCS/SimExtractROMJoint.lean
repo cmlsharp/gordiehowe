@@ -510,51 +510,47 @@ theorem ClaimCheck.winsROM_of_winsNotExtractsROM {fx : X' → X} {Wit : Type}
   · rw [hres]
     exact hlog
 
-variable {fx : X' → X} (hA : ∀ r a, M.AssignsAtKeys (sp r a) ⟨a.salt, fx r⟩) {Wit : Type}
-  {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit} {St : CausalStateFn P t X}
-  {ε : ChIdx P t → ℝ≥0}
-  {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x}
-  (hrbr : CausalRBRKnowledgeSound rel V E St ε) {u : Pf → M.NIProof} (hcv : cv.Refines Qs u)
-  (hkq : cv.QueriesAtMost kq)
-include hA hrbr hcv hkq
+variable {fx : X' → X} {Wit : Type} {rel : Set (X × Wit)} {E : CausalExtractor P t X Wit}
+  {err : ℝ≥0∞}
+  (hjoint : ∀ (c : Fin Q → SaltedCoins (FiatShamirSalt kS) C)
+    (p : SEProg (Query k kN kS L) (Out k e) X' Rs (Claim X Pf)), p.QueryBound tq →
+    Pr[h ← (Query k kN kS L → Out k e) : cv.WinsROM fx sp c p h ∧
+      cv.gameLog sp c p (tq + Q * q + kq) h ∉ M.extracts rel E (romResultOf sp c p h).out.stmt] ≤
+      err)
+include hjoint
 
-/-- **The extraction condition at a flip bound** (`hF`, as in `prob_log_bad_union_le_of`): the
-extractor's execution wins without extraction with probability at most
-`knowledgeErrorROM k (tq + Q q + kq) cD cP (maxError ε)`, at every value of the
-simulator's coins (`SPBCS.ClaimCheck.weak_online_simulation_extractability_rom_basic_of` for the
-adversary without its auxiliary output), so also averaged over them. -/
-theorem ClaimCheck.extractionWinsNotExtractsROM_le_of (cD cP : ℕ)
-    (hF : ∀ tq, condFlip (M.bad rel E St) digestCollisionᶜ tq ≤
-      maxError ε + (((max 2 cD + cP) * tq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) :
-    cv.extractionWinsNotExtractsROM sp 𝒜 M fx rel E Q (tq + Q * q + kq) ≤
-      knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) := by
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The extraction condition at a joint bound** (`hjoint`: every adversary tree with at most `tq`
+queries of its own, at all simulator coins, wins while `dbExtract` fails on the game's query table
+with probability at most `err`): the extractor's execution wins without extraction with probability
+at most `err`, at every value of the adversary's and the simulator's coins
+(`ClaimCheck.winsROM_of_winsNotExtractsROM` at the adversary without its auxiliary output), so also
+averaged over them. -/
+theorem ClaimCheck.extractionWinsNotExtractsROM_le_of :
+    cv.extractionWinsNotExtractsROM sp 𝒜 M fx rel E Q (tq + Q * q + kq) ≤ err := by
   have key : ∀ c : Fin Q → SaltedCoins (FiatShamirSalt kS) C,
       ∑' r, 𝒜.coins r * (cv.extractionRunROM sp c 𝒜 r (tq + Q * q + kq)).toOuterMeasure
-        {p | cv.WinsNotExtractsROM sp c 𝒜 M fx rel E r p} ≤
-        knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) := fun c => by
-    refine le_trans (ENNReal.tsum_le_tsum fun r => mul_le_mul_of_nonneg_left ?_ zero_le)
-      (cv.weak_online_simulation_extractability_rom_basic_of (c := c) hcv hA hqs hrbr cD cP hF hkq
-        (𝒜.mapOut Prod.fst))
+        {p | cv.WinsNotExtractsROM sp c 𝒜 M fx rel E r p} ≤ err := fun c => by
+    refine 𝒜.tsum_le fun r => le_trans ?_
+      (hjoint c _ (((𝒜.mapOut Prod.fst).alg r).queryBound_toSEProg tq))
     rw [ClaimCheck.extractionRunROM, ROM.Alg.lazyRun_eq, PMF.toOuterMeasure_map_apply]
     exact MeasureTheory.measure_mono fun h hh =>
       ClaimCheck.winsROM_of_winsNotExtractsROM r h hqs hh
   calc cv.extractionWinsNotExtractsROM sp 𝒜 M fx rel E Q (tq + Q * q + kq)
-      ≤ ∑' c : Fin Q → SaltedCoins (FiatShamirSalt kS) C, PMF.uniformOfFintype _ c *
-          knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) :=
+      ≤ ∑' c : Fin Q → SaltedCoins (FiatShamirSalt kS) C, PMF.uniformOfFintype _ c * err :=
         ENNReal.tsum_le_tsum fun c => mul_le_mul_of_nonneg_left (key c) zero_le
-    _ = knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε) := by
+    _ = err := by
         rw [ENNReal.tsum_mul_right, PMF.tsum_coe, one_mul]
 
-/-- **Weak online simulation extractability in the ROM at one adversary, a claim check refining the
-spBCS verifier and a flip bound** (`ClaimCheck.WeakOnlineSimExtractsROM`), with oracle simulation
-error `0` and extraction error `knowledgeErrorROM k (tq + Q q + kq) cD cP (maxError ε)`. -/
-theorem ClaimCheck.weakOnlineSimExtractsROM_of (cD cP : ℕ)
-    (hF : ∀ tq, condFlip (M.bad rel E St) digestCollisionᶜ tq ≤
-      maxError ε + (((max 2 cD + cP) * tq : ℕ) : ℝ≥0∞) / 2 ^ (8 * k)) :
-    cv.WeakOnlineSimExtractsROM sp 𝒜 M Q kq q fx rel E
-      (knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε)) :=
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **Weak online simulation extractability in the ROM at one adversary and a joint bound**
+(`ClaimCheck.WeakOnlineSimExtractsROM`), with oracle simulation error `0`
+(`ClaimCheck.extractionLawROM_eq_simLawROM`) and extraction error `err`
+(`ClaimCheck.extractionWinsNotExtractsROM_le_of`). -/
+theorem ClaimCheck.weakOnlineSimExtractsROM_of :
+    cv.WeakOnlineSimExtractsROM sp 𝒜 M Q kq q fx rel E err :=
   ⟨fun _ r => ClaimCheck.extractionLawROM_eq_simLawROM r hqs,
-    ClaimCheck.extractionWinsNotExtractsROM_le_of hqs hA hrbr hcv hkq cD cP hF⟩
+    ClaimCheck.extractionWinsNotExtractsROM_le_of hqs hjoint⟩
 
 end Generic
 
@@ -588,7 +584,9 @@ theorem ClaimCheck.weak_online_simulation_extractability_rom_of {M : SPBCS Mg P 
     cv.WeakOnlineSimulationExtractableROM M rel E kq Sim q
       (fun tq Q => knowledgeErrorROM k (tq + Q * q + kq) cD cP (maxError ε)) :=
   fun _ _ fx _ _ 𝒜 => ClaimCheck.weakOnlineSimExtractsROM_of (cv := cv) (𝒜 := 𝒜)
-    (fun r a G => hqs (fx r) a G) (fun r a => hA (fx r) a) hrbr hcv hkq cD cP hF
+    (fun r a G => hqs (fx r) a G) fun _ _ hp =>
+      cv.simulation_sound_extractability_rom_joint_of hcv (fun r a => hA (fx r) a)
+        (fun r a G => hqs (fx r) a G) hrbr cD cP hF hkq hp
 
 /-- **Weak online simulation extractability in the classical random-oracle model at a claim check
 refining the spBCS verifier, at the slot constant**

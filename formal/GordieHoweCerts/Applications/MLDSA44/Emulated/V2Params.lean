@@ -154,8 +154,9 @@ def honestOfRel : configuration.HonestOf where
 /-! The named objects of the sealed argument as named instances (`sealedSetting`,
 `sealedExtractor`, `sealedVerifierQROM`, `sealedVerifierROM`, `sealedCoinLaw`, `sealedSimulator`,
 `sealedSimulatorQROM`, `sealedHonestCoins`, `sealedHonestProof`, `sealedRejects`,
-`sealedSimQueries`, `sealedSimExtractionErrorROM`), so the instances below read them, and their
-code the configuration's own definitions, not the record. -/
+`sealedSimQueries`, `sealedSimExtractionErrorROM`, `sealedSimExtractionErrorROMAtFigures`,
+`sealedExtractionErrorROM`), so the instances below read them, and their code the configuration's
+own definitions, not the record. -/
 
 instantiate_config GordieHowe.MLDSA44.Emulated.V2Params
   from [GordieHowe.Configuration.Sealed]
@@ -194,8 +195,9 @@ witness indistinguishability and weak online simulation extractability in the RO
 configuration's own error and at its figures), at the configuration's sealed argument.
 
 The family `Common` is instantiated whole, so this file also has the instances of its unsealed
-objects `simulator`, `simQueries` and `simExtractionErrorROM`. No statement here reads them: the
-sealed statements read `sealedSimulator`, `sealedSimQueries` and `sealedSimExtractionErrorROM`.
+objects `simulator`, `simQueries`, `simExtractionErrorROM` and `simExtractionErrorROMAtFigures`.
+No statement here reads them: the sealed statements read `sealedSimulator`, `sealedSimQueries`,
+`sealedSimExtractionErrorROM` and `sealedSimExtractionErrorROMAtFigures`.
 The zero-knowledge and the simulation-extraction statements name the same simulator,
 `sealedSimulator`, as at an unsealed configuration. -/
 

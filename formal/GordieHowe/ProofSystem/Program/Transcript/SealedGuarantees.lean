@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.ProofSystem.Program.Transcript.SealedSetting
 public import GordieHowe.ProofSystem.Program.Transcript.MergeGuarantees
-public import GordieHowe.SPBCS.SealedQROMSE
+public import GordieHowe.SPBCS.SealedROMSE
 public import GordieHowe.SPBCS.SealedQuery
 public import GordieHowe.SPBCS.SealedWI
 public import GordieHowe.SPBCS.SealedComplete
@@ -32,13 +32,12 @@ of the composite's setting are stated through
   composite's setting, `digests`), the trees (`card_treeSig_sealed`: `m`, as `card_treeSig_eq`) and
   the positions (`card_pos_sealed`: `Σ_d nLeaves d`, as `card_pos`);
 * knowledge soundness in the ROM, joint form with the seal-leaf property
-  (`sealedKnowledgeROM_joint`) and its form on the unsealed log
-  (`sealedKnowledgeROM_unsealedLog`); the acceptance of the sealed verifier
+  (`sealedKnowledgeROM_joint`); the acceptance of the sealed verifier
   (`accepted_sealedVerifierQ_iff`, `accepted_sealedVerifierROM_iff`); online extractability and
-  soundness in the QROM and the ROM (`sealedKnowledge`, `sealedSoundness`, `sealedKnowledgeROM`,
-  `sealedSoundnessROM`), at the slot constant (`sealedKnowledge_slot`, `sealedSoundness_slot`)
-  and by entry class (`sealedKnowledgeROM_typed`, `sealedSoundnessROM_typed`), at a query
-  budget `kq` of the sealed verifier, a budget from the figure inputs by `sealedQueryBudget_of_le`;
+  soundness in the QROM (`sealedKnowledge`, `sealedSoundness`, and at the slot constant
+  `sealedKnowledge_slot`, `sealedSoundness_slot`) and in the ROM at the sealed knowledge error
+  (`sealedKnowledgeROM`, `sealedSoundnessROM`), at a query budget `kq` of the sealed verifier, a
+  budget from the figure inputs by `sealedQueryBudget_of_le`;
 * everlasting zero knowledge in the QROM and the ROM and the classical zero-knowledge forms, and
   witness indistinguishability, at the honest prover's completeness error taken as a constant
   `errc` (`Hc.app.ErrorBound fun _ => errc`), as the guarantees of the composite's setting take it
@@ -186,37 +185,14 @@ theorem sealedKnowledgeROM_joint {κ : ℝ≥0} (hκ : ∀ c, Sd.sealedError c �
     Pr[h ← (T.sealedSetting kS hb).Oracle :
         (T.sealedSetting kS hb).model.AcceptsSealed C.sealLeaf h (𝒜.output h).stmt
           (𝒜.output h).proof ((T.sealedSetting kS hb).queries (𝒜.output h).stmt) ∧
-        (𝒜.append ((T.sealedSetting kS hb).model.expansionSealed (T.sealedSetting kS hb).queries)
-          kq).log h (tq + kq) ∉
+        (𝒜.append ((T.sealedSetting kS hb).model.expansionSealed (T.sealedSetting kS hb).queries
+          (.node 0 0)) kq).log h (tq + kq) ∉
           (T.sealedSetting kS hb).model.extracts rel' (C.sealedExtractor.mapWit g)
             (𝒜.output h).stmt] ≤
       knowledgeErrorROMSealed (T.sealedSetting kS hb).k tq kq
         (Fintype.card (T.sealedSetting kS hb).model.TreeSig) κ :=
   (T.sealedSetting kS hb).model.knowledge_of_causalRBR_rom_joint_sealed rel'
     (C.sealedExtractor.mapWit g) _ C.sealLeaf_sealLeaf (T.sealedSetting kS hb).queries
-        (Sd.causal_rbr_sealed.mapWit hg) hκ hkq 𝒜
-
-/-- **Knowledge soundness of the sealed argument in the ROM, joint form on the unsealed log**
-(`knowledge_of_causalRBR_rom_joint_typed_sealed` at the seal leaf of the sealed composite): the
-extractor reads the unsealed log of the algorithm followed by the unsealed expansion. -/
-theorem sealedKnowledgeROM_unsealedLog {κ : ℝ≥0} (hκ : ∀ c, Sd.sealedError c ≤ κ) {kq : ℕ}
-    (hkq : T.sealedQueryBudget kS hb kq) {tq : ℕ}
-    (𝒜 : ROM.Alg (Query (T.sealedSetting kS hb).k (T.sealedSetting kS hb).kN
-        (T.sealedSetting kS hb).kS (T.sealedSetting kS hb).L)
-      (Out (T.sealedSetting kS hb).k (T.sealedSetting kS hb).e)
-      (Claim Stmt (T.sealedSetting kS hb).model.SealedProof) tq) :
-    Pr[h ← (T.sealedSetting kS hb).Oracle :
-        (T.sealedSetting kS hb).model.AcceptsSealed C.sealLeaf h (𝒜.output h).stmt
-          (𝒜.output h).proof ((T.sealedSetting kS hb).queries (𝒜.output h).stmt) ∧
-        (((T.sealedSetting kS hb).model.unsealAlg 𝒜).append
-          ((T.sealedSetting kS hb).model.expansion (T.sealedSetting kS hb).queries) kq).log h
-            (tq + kq) ∉
-          (T.sealedSetting kS hb).model.extracts rel' (C.sealedExtractor.mapWit g)
-            (𝒜.output h).stmt] ≤
-      knowledgeErrorROMTyped (T.sealedSetting kS hb).k tq kq
-        (Fintype.card (T.sealedSetting kS hb).model.TreeSig) κ (∑ c, Sd.sealedError c) :=
-  (T.sealedSetting kS hb).model.knowledge_of_causalRBR_rom_joint_typed_sealed rel'
-    (C.sealedExtractor.mapWit g) _ (z := C.sealLeaf) (T.sealedSetting kS hb).queries
         (Sd.causal_rbr_sealed.mapWit hg) hκ hkq 𝒜
 
 /-- **Online extractability of the sealed argument in the QROM with `kq` queries**
@@ -252,19 +228,18 @@ theorem sealedSoundness {kq : ℕ} (hkq : T.sealedQueryBudget kS hb kq) {t : ℕ
   h
 
 /-- **Online extractability of the sealed argument in the ROM with `kq` queries**
-(`onlineExtracts_toRVerifierSealed`), at the digests per chain input of
-`sealedKnowledge`. -/
+(`onlineExtracts_toRVerifierSealed` at the seal leaf of the sealed composite, `sealLeaf_sealLeaf`),
+at `knowledgeErrorROMSealed k t kq m (maxError Sd.sealedError)`, `m = C.m` the number of domains
+(the sealed setting's Merkle trees, `card_treeSig_sealed`). -/
 theorem sealedKnowledgeROM {kq : ℕ} (hkq : T.sealedQueryBudget kS hb kq) {Zo : Type}
     {t : ℕ} (𝒢 : (T.sealedSetting kS hb).ROMAdversary
       (Claim Stmt (T.sealedSetting kS hb).model.SealedProof × Zo) t) :
     𝒢.OnlineExtracts (T.sealedVerifierROM kS hb kq) NARG.ROM.OracleSampler.lazy.law rel'
       ((T.sealedSetting kS hb).model.dbExtract (C.sealedExtractor.mapWit g)) 0
-      (knowledgeErrorROM (T.sealedSetting kS hb).k (t + kq)
-        (T.sealedSetting kS hb).model.senc.digestsPerInput C.sealedMerges.nJ
-        (maxError Sd.sealedError)) :=
-  have h := onlineExtracts_toRVerifierSealed (z := C.sealLeaf)
+      (knowledgeErrorROMSealed (T.sealedSetting kS hb).k t kq C.m (maxError Sd.sealedError)) := by
+  have h := onlineExtracts_toRVerifierSealed C.sealLeaf_sealLeaf
     (Sd.causal_rbr_sealed.mapWit hg) hkq 𝒢
-  h
+  rwa [card_treeSig_sealed (T := T) (kS := kS) (hb := hb)] at h
 
 omit [DecidableEq Stmt] in
 open Classical in
@@ -274,12 +249,10 @@ theorem sealedSoundnessROM {kq : ℕ} (hkq : T.sealedQueryBudget kS hb kq) {t : 
     (𝒜 : (T.sealedSetting kS hb).ROMAdversary
       (Claim Stmt (T.sealedSetting kS hb).model.SealedProof) t) :
     𝒜.acceptsFalse (T.sealedVerifierROM kS hb kq) rel' ≤
-      knowledgeErrorROM (T.sealedSetting kS hb).k (t + kq)
-        (T.sealedSetting kS hb).model.senc.digestsPerInput C.sealedMerges.nJ
-        (maxError Sd.sealedError) :=
-  have h := soundness_toRVerifierSealed (z := C.sealLeaf) (E := C.sealedExtractor.mapWit g)
+      knowledgeErrorROMSealed (T.sealedSetting kS hb).k t kq C.m (maxError Sd.sealedError) := by
+  have h := soundness_toRVerifierSealed (E := C.sealedExtractor.mapWit g) C.sealLeaf_sealLeaf
     (Sd.causal_rbr_sealed.mapWit hg) hkq 𝒜
-  h
+  rwa [card_treeSig_sealed (T := T) (kS := kS) (hb := hb)] at h
 
 open Classical in
 /-- **Online extractability of the sealed argument in the QROM at the slot constant**
@@ -309,37 +282,6 @@ theorem sealedSoundness_slot {kq : ℕ} (hkq : T.sealedQueryBudget kS hb kq) {t 
       knowledgeError (T.sealedSetting kS hb).k (T.sealedSetting kS hb).e kq (t + kq) C.m 0
         (maxError Sd.sealedError) := by
   have h := soundness_toQVerifierSealed_slot (z := C.sealLeaf) (E := C.sealedExtractor.mapWit g)
-    (Sd.causal_rbr_sealed.mapWit hg) hkq 𝒜
-  rwa [card_treeSig_sealed (T := T) (kS := kS) (hb := hb)] at h
-
-/-- **Online extractability of the sealed argument in the ROM, with the round errors and the
-collisions charged by entry class** (`onlineExtracts_toRVerifierSealed_typed` at the seal leaf):
-as `sealedKnowledgeROM`, at
-`knowledgeErrorROMTyped k t kq m (maxError Sd.sealedError) (∑ c, Sd.sealedError c)`, `m = C.m`
-(`card_treeSig_sealed`). -/
-theorem sealedKnowledgeROM_typed {kq : ℕ} (hkq : T.sealedQueryBudget kS hb kq) {Zo : Type}
-    {t : ℕ} (𝒢 : (T.sealedSetting kS hb).ROMAdversary
-      (Claim Stmt (T.sealedSetting kS hb).model.SealedProof × Zo) t) :
-    𝒢.OnlineExtracts (T.sealedVerifierROM kS hb kq) NARG.ROM.OracleSampler.lazy.law rel'
-      ((T.sealedSetting kS hb).model.dbExtract (C.sealedExtractor.mapWit g)) 0
-      (knowledgeErrorROMTyped (T.sealedSetting kS hb).k t kq C.m (maxError Sd.sealedError)
-        (∑ c, Sd.sealedError c)) := by
-  have h := onlineExtracts_toRVerifierSealed_typed (z := C.sealLeaf)
-    (Sd.causal_rbr_sealed.mapWit hg) hkq 𝒢
-  rwa [card_treeSig_sealed (T := T) (kS := kS) (hb := hb)] at h
-
-omit [DecidableEq Stmt] in
-open Classical in
-/-- **Soundness of the sealed argument in the ROM, with the round errors and the collisions
-charged by entry class** (`soundness_toRVerifierSealed_typed`), at the error of
-`sealedKnowledgeROM_typed`. -/
-theorem sealedSoundnessROM_typed {kq : ℕ} (hkq : T.sealedQueryBudget kS hb kq) {t : ℕ}
-    (𝒜 : (T.sealedSetting kS hb).ROMAdversary
-      (Claim Stmt (T.sealedSetting kS hb).model.SealedProof) t) :
-    𝒜.acceptsFalse (T.sealedVerifierROM kS hb kq) rel' ≤
-      knowledgeErrorROMTyped (T.sealedSetting kS hb).k t kq C.m (maxError Sd.sealedError)
-        (∑ c, Sd.sealedError c) := by
-  have h := soundness_toRVerifierSealed_typed (z := C.sealLeaf) (E := C.sealedExtractor.mapWit g)
     (Sd.causal_rbr_sealed.mapWit hg) hkq 𝒜
   rwa [card_treeSig_sealed (T := T) (kS := kS) (hb := hb)] at h
 
@@ -737,25 +679,22 @@ theorem sealedWeakOnlineSimulationExtractable {kq : ℕ} (hkq : T.sealedQueryBud
 
 open Classical in
 /-- **Weak online simulation extractability of the sealed argument in the ROM**
-(`ClaimCheck.weak_online_simulation_extractability_rom_slot` at the sealed verifier as a claim
-check, `claimCheckSealed`, which refines the spBCS verifier, `claimCheckSealed_refines`), with the
-sealed simulator `sealedSimulatorProg`, the simulator of the sealed zero-knowledge theorems, and its
-`sealedSimQueries` queries per proof query (`length_trace_sealedSimulatorProg_le`): at the
-classical knowledge error at `tq + Q · sealedSimQueries + kq` queries with the collision
-coefficient `max 2 m + 1`, `m = C.m` the sealed setting's Merkle trees (`card_treeSig_sealed`). -/
+(`weak_online_simulation_extractability_rom_sealed` at the seal leaf of the sealed composite,
+`sealLeaf_sealLeaf`), with the sealed simulator `sealedSimulatorProg`, the simulator of the sealed
+zero-knowledge theorems, and its `sealedSimQueries` queries per proof query
+(`length_trace_sealedSimulatorProg_le`): at the sealed error
+`knowledgeErrorROMSealed k (tq + Q · sealedSimQueries) (kq + 1) m (max_c ε c)`, `m = C.m` the sealed
+setting's Merkle trees (`card_treeSig_sealed`). -/
 theorem sealedWeakOnlineSimulationExtractableROM {kq : ℕ} (hkq : T.sealedQueryBudget kS hb kq) :
     ((T.sealedSetting kS hb).model.claimCheckSealed C.sealLeaf
         (T.sealedSetting kS hb).queries).WeakOnlineSimulationExtractableROM
       (T.sealedSetting kS hb).model rel' (C.sealedExtractor.mapWit g) kq
       (T.sealedSimulatorProg kS hb hf SD).prog (T.sealedSimQueries kS hb) fun tq Q =>
-        knowledgeErrorROM (T.sealedSetting kS hb).k (tq + Q * T.sealedSimQueries kS hb + kq) C.m 0
-          (maxError Sd.sealedError) := by
-  have h := ClaimCheck.weak_online_simulation_extractability_rom_slot
-    (claimCheckSealed_refines C.sealLeaf (T.sealedSetting kS hb).queries)
-    (Sim := (T.sealedSimulatorProg kS hb hf SD).prog)
-    (assignsAtKeys_sealedSimulatorProg SD hf)
-    (length_trace_sealedSimulatorProg_le SD hf) (Sd.causal_rbr_sealed.mapWit hg)
-    (QueriesAtMost.claimCheckSealed C.sealLeaf hkq)
+        knowledgeErrorROMSealed (T.sealedSetting kS hb).k (tq + Q * T.sealedSimQueries kS hb)
+          (kq + 1) C.m (maxError Sd.sealedError) := by
+  have h := weak_online_simulation_extractability_rom_sealed (T.sealedSetting kS hb).model
+    C.sealLeaf_sealLeaf (assignsAtKeys_sealedSimulatorProg SD hf)
+    (length_trace_sealedSimulatorProg_le SD hf) (Sd.causal_rbr_sealed.mapWit hg) hkq
   rw [card_treeSig_sealed (T := T) (kS := kS) (hb := hb)] at h
   exact h
 

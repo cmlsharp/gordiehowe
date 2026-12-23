@@ -982,19 +982,19 @@ theorem prob_le_of_target {A : Finset (Digest k)} {Q : Out k e → Prop}
     Pr[y ← Out k e : Q y] ≤ (A.card : ℝ≥0∞) / 2 ^ (8 * k) :=
   (QROM.probUniform_mono h).trans_eq (Out.probUniform_digest_mem A)
 
-/-- **The flip into `bad` at one database and one fresh query, by class**:
-`β + max 2 T · tq / 2^(8k)`, `T` the number of trees of the composite. -/
-theorem flip_bad_le_slot (hDb : D ∉ M.bad rel E S) (hDc : D ∉ digestCollision) {tq : ℕ}
-    (hs : D.size < tq) (hq : q ∉ D) {β : ℝ≥0∞}
+/-- **The flip into `bad` at one database of at most `s` entries and one fresh query, by
+class**: `β + max 2 T · s / 2^(8k)`, `T` the number of trees of the composite. -/
+theorem flip_bad_le_slot_of_size_le (hDb : D ∉ M.bad rel E S) (hDc : D ∉ digestCollision)
+    {s : ℕ} (hs : D.size ≤ s) (hq : q ∉ D) {β : ℝ≥0∞}
     (hβ : Pr[y ← Out k e : M.nextBad rel E S D q y] ≤ β) :
     Pr[y ← Out k e : D.extend q y ∈ M.bad rel E S ∩ digestCollisionᶜ] ≤
-      β + M.slotCollisionBound tq := by
+      β + M.slotCollisionBound s := by
   unfold slotCollisionBound
-  have hsz : D.size ≤ max 2 (Fintype.card M.TreeSig) * tq :=
-    calc D.size ≤ 1 * tq := by omega
+  have hsz : D.size ≤ max 2 (Fintype.card M.TreeSig) * s :=
+    calc D.size ≤ 1 * s := by omega
       _ ≤ _ := Nat.mul_le_mul_right _ ((by norm_num : 1 ≤ 2).trans (le_max_left _ _))
-  have hsz' : max 2 (Fintype.card M.TreeSig) * D.size ≤ max 2 (Fintype.card M.TreeSig) * tq :=
-    Nat.mul_le_mul_left _ hs.le
+  have hsz' : max 2 (Fintype.card M.TreeSig) * D.size ≤ max 2 (Fintype.card M.TreeSig) * s :=
+    Nat.mul_le_mul_left _ hs
   cases q with
   | xof α σ =>
     refine (flip_bad_le_xof hDb hDc hq hβ).trans (add_le_add le_rfl ?_)
@@ -1014,6 +1014,16 @@ theorem flip_bad_le_slot (hDb : D ∉ M.bad rel E S) (hDc : D ∉ digestCollisio
       flip_into_bad_merkle (y := y) hDb hq (by simp) (by simp) hy.1).trans ?_)
     gcongr
     exact_mod_cast (M.card_merkleTargets_le D).trans hsz'
+
+/-- **The flip into `bad` at one database and one fresh query, by class**:
+`β + max 2 T · tq / 2^(8k)`, `T` the number of trees of the composite, for a database of fewer
+than `tq` entries (`flip_bad_le_slot_of_size_le`). -/
+theorem flip_bad_le_slot (hDb : D ∉ M.bad rel E S) (hDc : D ∉ digestCollision) {tq : ℕ}
+    (hs : D.size < tq) (hq : q ∉ D) {β : ℝ≥0∞}
+    (hβ : Pr[y ← Out k e : M.nextBad rel E S D q y] ≤ β) :
+    Pr[y ← Out k e : D.extend q y ∈ M.bad rel E S ∩ digestCollisionᶜ] ≤
+      β + M.slotCollisionBound tq :=
+  flip_bad_le_slot_of_size_le hDb hDc hs.le hq hβ
 
 /-- **The flip out of `bad` at one database and one fresh query**: `max 2 T · tq / 2^(8k)`. -/
 theorem flip_compl_bad_le_slot (hDb : D ∈ M.bad rel E S) {tq : ℕ} (hs : D.size < tq)

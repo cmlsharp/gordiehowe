@@ -9,7 +9,9 @@ public import GordieHoweCerts.Applications.Falcon512.Emulated.QROMParams.Theorem
 public import GordieHoweCerts.Applications.Falcon512.Emulated.ROMParams.Figures
 public import GordieHoweCerts.Applications.Falcon512.Emulated.ROMParams.Theorem
 public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params
+public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params.Figures
 public import GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams
+public import GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams.Figures
 public import GordieHoweCerts.Applications.Falcon512.Native.QROMParams.Figures
 public import GordieHoweCerts.Applications.Falcon512.Native.QROMParams.Theorem
 public import GordieHoweCerts.Applications.Falcon512.Native.ROMParams.Figures
@@ -48,8 +50,10 @@ public import GordieHoweCerts.Applications.MLDSA44.Emulated.QROMParams.Theorem
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.ROMParams.Figures
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.ROMParams.Theorem
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2Params
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2Params.Figures
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2Params.ProgramFacts
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Figures
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.ProgramFacts
 public import GordieHoweCerts.Applications.MLDSA44.Native.QROMParams
 public import GordieHoweCerts.Applications.MLDSA44.Native.QROMParams.Figures

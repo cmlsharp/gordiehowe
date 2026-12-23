@@ -30,6 +30,11 @@ open GordieHowe RealizedProgram
 theorem checked : CheckedConditions data false :=
   programOk_sound data GordieHoweCheck.MDL.MLDSA44.Attrs1.ROMParams.programOk
 
+/-- **The packing descriptors are the registry's packing facts** at their queries, from their shapes
+and the stage bases' check. -/
+theorem packingsOk : data.PackingsOk :=
+  .of_shape GordieHoweCheck.MDL.MLDSA44.Attrs1.ROMParams.edgeBasesOk packingsShapeOk
+
 /-- **The core conditions of the program.** -/
 theorem core : CoreConditions data where
   wellFormed := checked.wellFormed

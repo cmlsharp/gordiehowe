@@ -307,10 +307,10 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
       o.logw = c.l[ly].logw;
       o.wires = size_t(c.l[ly].nw);
       o.outputs = li.nout;
-      o.terms = li.by_l.terms.size();
+      o.terms = li.by_r.terms.size();
       o.assertions = li.nassert;
       std::map<uint32_t, size_t> per_gate;
-      for (const auto &t : li.by_l.terms)
+      for (const auto &t : li.by_r.terms)
         if ((t.k >> SH::kKindShift) == SH::kAssert) ++per_gate[t.g];
       o.assertion_gates = per_gate.size();
       for (const auto &[g, n] : per_gate)
@@ -347,10 +347,10 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
         }
         o.assertion_terms.assign(li.nassert, {0, 0});
         size_t seen = 0;
-        for (const auto &t : li.by_l.terms) {
+        for (const auto &t : li.by_r.terms) {
           if ((t.k >> SH::kKindShift) != SH::kAssert) continue;
-          // by_l: OUT the bound hand h[1], IN the other hand h[0].
-          const auto it = at.find(std::make_tuple(t.g, t.in, t.out));
+          // by_r: OUT the hand h[0], IN the other hand h[1].
+          const auto it = at.find(std::make_tuple(t.g, t.out, t.in));
           if (it == at.end())
             throw std::runtime_error(
                 "v2 export: an assertion term of layer " + std::to_string(ly) +

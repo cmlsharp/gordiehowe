@@ -205,15 +205,9 @@ instance : Falcon512.HField RealizedProgram.gf128 where
   toNat_zero := RealizedProgram.gf128_toNat_zero
   toNat_one := RealizedProgram.gf128_toNat_one
   packing := gf2_128PackedBasis
-  coord_pack := RealizedProgram.gf2Coord_pack
-  node16 x := by
-    change x ∈ RealizedProgram.gf2Node "GF(2^16)" ↔ _
-    rw [RealizedProgram.gf2Node, if_pos rfl]
-    rfl
-  nodeBit x := by
-    change x ∈ RealizedProgram.gf2Node "bit" ↔ _
-    rw [RealizedProgram.gf2Node, if_neg (by decide), if_pos rfl]
-    exact RealizedProgram.mem_fixedField_two_one
+  coord_pack := RealizedProgram.gf128_coord_pack
+  node16 _ := RealizedProgram.gf128_mem_node16
+  nodeBit _ := RealizedProgram.gf128_mem_bit
   pack_mem b := show PackedClaim.pack gf2_128PackedBasis b ∈ fixedField GF2_128 2 16 from
     (RelativePacking.mem_fixedField_iff_pow).2 (mem_gf2_128Subfield.1 (PackedClaim.pack_mem gf2_128PackedBasis b))
   g_mem := show gf2_128SelectionField.g ∈ fixedField GF2_128 2 16 from
@@ -234,15 +228,9 @@ instance : Falcon512.HField RealizedProgram.gf256 where
   toNat_zero := RealizedProgram.gf256_toNat_zero
   toNat_one := RealizedProgram.gf256_toNat_one
   packing := gf2_256PackedBasis
-  coord_pack := RealizedProgram.gf256Coord_pack
-  node16 x := by
-    change x ∈ RealizedProgram.gf256Node "GF(2^16)" ↔ _
-    rw [RealizedProgram.gf256Node, if_pos rfl]
-    rfl
-  nodeBit x := by
-    change x ∈ RealizedProgram.gf256Node "bit" ↔ _
-    rw [RealizedProgram.gf256Node, if_neg (by decide), if_pos rfl]
-    exact RealizedProgram.mem_fixedField_two_one_iff
+  coord_pack := RealizedProgram.gf256_coord_pack
+  node16 _ := RealizedProgram.gf256_mem_node16
+  nodeBit _ := RealizedProgram.gf256_mem_bit
   pack_mem b := show PackedClaim.pack gf2_256PackedBasis b ∈ fixedField GF2_256 2 16 from
     (RelativePacking.mem_fixedField_iff_pow).2 (mem_gf2_256Subfield.1 (PackedClaim.pack_mem gf2_256PackedBasis b))
   g_mem := show gf2_256SelectionField.g ∈ fixedField GF2_256 2 16 from
@@ -288,10 +276,7 @@ instance : Falcon512.AField RealizedProgram.fq9 where
   coord0_natCast := falconNative9Coords_natCast
   toNat_eq _ := rfl
   decode_lt c hc := RealizedProgram.fq9_model.decode_natCast c hc
-  node_prime x := by
-    change x ∈ RealizedProgram.fq9Node "GF(p^1)" ↔ _
-    rw [RealizedProgram.fq9Node, if_pos rfl]
-    rfl
+  node_prime _ := RealizedProgram.mem_subfieldNode_iff (K := FalconNativeField9) RealizedProgram.fq9_nodeDeg_prime
 
 /-- `F_q^20` has domain `A`'s field data: the constant coordinate
 `falconQuarticCoords (falconNative20Coords x 0) 0`. -/
@@ -310,10 +295,7 @@ instance : Falcon512.AField RealizedProgram.fq20 where
   coord0_natCast := falconNative20Coords_natCast
   toNat_eq _ := rfl
   decode_lt c hc := RealizedProgram.fq20_model.decode_natCast c hc
-  node_prime x := by
-    change x ∈ RealizedProgram.fq20Node "GF(p^1)" ↔ _
-    rw [RealizedProgram.fq20Node, if_pos rfl]
-    rfl
+  node_prime _ := RealizedProgram.mem_subfieldNode_iff (K := FalconNativeField20) RealizedProgram.fq20_nodeDeg_prime
 
 namespace Falcon512.AField
 

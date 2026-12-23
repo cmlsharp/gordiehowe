@@ -72,6 +72,7 @@
 #endif
 
 #include "arrays/eqs.h"
+#include "gf2k/gf2_128_x4.h"
 #include "gordiehowe/compiler/batch_form.h"
 #include "gordiehowe/compiler/bit_planes.h"
 #include "gordiehowe/compiler/counting_field.h"
@@ -658,24 +659,7 @@ struct OneTwist {
 template <class F, size_t NT>
 using TwistOps = std::conditional_t<NT == 1, OneTwist<F>, Twists<F, NT>>;
 
-#if defined(__x86_64__) && defined(__AVX512F__) && defined(__VPCLMULQDQ__)
-// Four GF(2^128) products, one per 128-bit lane: gf2_128_mul's schoolbook
-// product and reduction modulo x^128 + x^7 + x^2 + x + 1 (gf2k/sysdep.h).
-inline __m512i gf2_128_mul_x4(__m512i x, __m512i y) {
-  const __m512i poly = _mm512_set1_epi64(0x87);
-  const __m512i t0 = _mm512_clmulepi64_epi128(x, y, 0x00);
-  __m512i t1 = _mm512_xor_si512(_mm512_clmulepi64_epi128(x, y, 0x01),
-                                _mm512_clmulepi64_epi128(x, y, 0x10));
-  const __m512i t2 = _mm512_clmulepi64_epi128(x, y, 0x11);
-  // t1 + x^64 t2, then t0 + x^64 t1, each reduced.
-  t1 = _mm512_ternarylogic_epi64(t1, _mm512_bslli_epi128(t2, 8),
-                                 _mm512_clmulepi64_epi128(t2, poly, 0x01),
-                                 0x96);
-  return _mm512_ternarylogic_epi64(t0, _mm512_bslli_epi128(t1, 8),
-                                   _mm512_clmulepi64_epi128(t1, poly, 0x01),
-                                   0x96);
-}
-
+#if defined(GF2_128_X4)
 // GF(2^128): four twists per 512-bit register.
 template <size_t kSub, size_t W>
 struct Twists<GF2_128<kSub>, W> {
@@ -1163,10 +1147,14 @@ class BitViewMap {
     return adjoint_impl<1>(width, lb, s, u, public_lanes, eq);
   }
 
-  // The bit phase's word references (bit_phase.h), built once before the
-  // first bit_phase_tables (at compile time, single-threaded).
+  // The bit phase's word references (bit_phase.h), which only the prover
+  // reads: built once (by one thread) at a prover's load
+  // (BatchKernel::prepare_prover) or else on the first bit_phase_tables,
+  // so a verifier never builds them.
   void prepare_bit_phase() const {
-    if (!phase_) phase_ = std::make_shared<const PhaseRefs>(phase_refs());
+    std::call_once(phase_once_, [&] {
+      phase_ = std::make_unique<const PhaseRefs>(phase_refs());
+    });
   }
   // The prover's tables of the bit phase: the claim's coefficients as
   // W_q[b] = sum_kappa lambda_{kappa,q} sigma_kappa[b] over weight classes
@@ -1188,8 +1176,8 @@ class BitViewMap {
                         const std::vector<uint64_t> &host,
                         std::vector<Elt> &sigma, std::vector<Elt> &g) const {
     const F &f = f_;
-    check(phase_ != nullptr, "bit phase: references not prepared");
     check(host.size() == words_, "bit phase: the tables' host words");
+    prepare_bit_phase();
     const PhaseRefs &pr = *phase_;
     size_t nchunk = 64 / width, lgchunk = 0;
     while ((size_t(1) << lgchunk) < nchunk) ++lgchunk;
@@ -2643,8 +2631,9 @@ class BitViewMap {
   std::vector<bool> pattern_used_[2];
   std::vector<LanePattern> patterns_;
   std::map<LanePattern, uint32_t> pattern_of_;
-  // The bit phase's references (prepare_bit_phase), shared by the copies.
-  mutable std::shared_ptr<const PhaseRefs> phase_;
+  // The bit phase's references (prepare_bit_phase).
+  mutable std::once_flag phase_once_;
+  mutable std::unique_ptr<const PhaseRefs> phase_;
 };
 
 // ------------------------------------------------------- FieldViewMap --

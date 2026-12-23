@@ -130,8 +130,11 @@ struct ProofModuleData {
     // the tableau from a target (agree != 0).
     size_t agree = 0;
     std::optional<LineCertificate> line;
-    // The packing tree's edges, each `m:d:mode` (field_registry.h).
+    // The packing tree's edges, each `m:d:mode` (field_registry.h), and
+    // each edge's stage basis and trace-dual basis as the stage computed
+    // them (stage.h), as the field's element codes.
     std::vector<std::string> edges;
+    std::vector<std::pair<std::vector<std::string>, std::vector<std::string>>> edge_bases;
     // The packing tree's edges as the parameters module states them (Lean
     // `PackingEdge` records), and, for a domain under the evaluation test,
     // its numbers (Lean `OpeningParams.eval`'s record).
@@ -153,6 +156,10 @@ struct ProofModuleData {
   // checks need; the field's packing facts are checked equal to it there.
   struct PackingQueries {
     std::vector<std::string> edges;
+    // Each edge's stage bases (Domain::edge_bases), once per edge.
+    std::vector<std::pair<std::string,
+                          std::pair<std::vector<std::string>, std::vector<std::string>>>>
+        bases;
     std::vector<std::pair<std::string, size_t>> nodes;
     std::vector<std::pair<size_t, size_t>> skips;
   };
@@ -317,6 +324,14 @@ inline std::string header(const ExportMeta &meta,
 // One theorem: its docstring, statement and proof, each docstring wrapped.
 inline std::string theorem(const std::string &doc, const std::string &decl) {
   return wrap("/-- " + doc + " -/") + "\n" + decl + "\n\n";
+}
+
+// The theorem that the exported stage bases pass their checks
+// (`FieldTable.edgeBasesB`), proved by PROOF.
+inline std::string edge_bases_theorem(const std::string &proof) {
+  return theorem("**The exported stage bases pass their checks** "
+                 "(`GordieHowe.FieldTable.edgeBasesB`).",
+                 "theorem edgeBasesOk : data.fieldTable.edgeBasesB = true := " + proof);
 }
 
 }  // namespace plan_proofs_internal
@@ -490,6 +505,23 @@ inline std::string opening_params(const ProofModuleData::Domain &dm) {
   return "";
 }
 
+// Why Lean's packing facts realize no edge of domain DM's packing tree at
+// some edge (field_registry.h's field_edge_shape, Lean `EdgeBasis.shapeB`),
+// or empty when they realize every edge.
+inline std::string lean_edges_why(const ProofModuleData &d, const SystemPlan &sp,
+                                  const ProofModuleData::Domain &dm) {
+  if (dm.field >= sp.fields.size() || dm.field >= d.fields.size())
+    return "domain " + dm.name + "'s field has no Lean model";
+  const ProofModuleData::Field &f = d.fields[dm.field];
+  for (const std::string &edge : dm.edges) {
+    std::string why;
+    if (!field_edge_shape(*sp.fields[dm.field], f.characteristic == "2", f.degree, edge, &why))
+      return "domain " + dm.name + "'s packing edge " + edge +
+             " (child degree, relative degree, masks) has no Lean edge: " + why;
+  }
+  return "";
+}
+
 inline SystemPlan system_plan(const ProofModuleData &d) {
   using plan_proofs_internal::domain_suffix;
   SystemPlan sp;
@@ -512,11 +544,7 @@ inline SystemPlan system_plan(const ProofModuleData &d) {
     if (dm.v2) {
       // The packing edges are the field's, as for the published format; the
       // opening test's record is the plan's (`openingTest`).
-      for (const std::string &edge : dm.edges)
-        if (dm.field >= sp.fields.size() || !field_has_edge(*sp.fields[dm.field], edge))
-          return fail("domain " + dm.name + "'s packing edge " + edge +
-                      " (child degree, relative degree, masks) has no Lean edge in its field's "
-                      "packing facts");
+      if (const std::string why = lean_edges_why(d, sp, dm); !why.empty()) return fail(why);
       sp.v2 = true;
       o.tableau = opening_params(dm);
       if (o.tableau.empty())
@@ -530,11 +558,7 @@ inline SystemPlan system_plan(const ProofModuleData &d) {
                   " runs the polynomial opening test, which has no Lean "
                   "tableau certificate");
     if (!dm.split) return fail("domain " + dm.name + " has untested masks");
-    for (const std::string &edge : dm.edges)
-      if (dm.field >= sp.fields.size() || !field_has_edge(*sp.fields[dm.field], edge))
-        return fail("domain " + dm.name + "'s packing edge " + edge +
-                    " (child degree, relative degree, masks) has no Lean edge in its field's "
-                    "packing facts");
+    if (const std::string why = lean_edges_why(d, sp, dm); !why.empty()) return fail(why);
     o.tableau = opening_params(dm);
     if (o.tableau.empty())
       return fail("domain " + dm.name +
@@ -612,12 +636,16 @@ inline std::string field_packing_q(const std::string &name) {
 
 // Field F's packing descriptor (Lean `PackingDesc`) at its queries
 // (packing_queries_of): the field's degree and `q`, each queried edge with
-// whether the field's packing facts realize it (field_registry.h's EDGES),
+// whether the field's packing facts realize it at its shape
+// (field_registry.h's field_edge_shape, Lean `FieldKey.shapeB`) and its mask
+// cells, each edge's stage bases (Lean `PackingDesc.bases`, which the
+// program's check module checks: `FieldTable.edgeBasesB`),
 // each queried node name with the degree its tree gives it, each batch's
 // (width, degree) with a skip domain, and the bit sumcheck's nodes (every
 // library field has them). These are the answers the domain's checks need;
 // Lean checks the field's packing facts equal to the descriptor at its keys
-// (`GordieHowe.RuntimeInputs.PackingsOk`). Its continuation lines start at
+// (`GordieHowe.RuntimeInputs.PackingsOk`, from `PackingsShapeOk` and the
+// bases' check). Its continuation lines start at
 // INDENT and two spaces.
 inline std::string packing_desc_text(const ProofModuleData &d, const SystemPlan &sp, size_t f,
                                      const std::string &indent = "") {
@@ -627,13 +655,27 @@ inline std::string packing_desc_text(const ProofModuleData &d, const SystemPlan 
   auto mode = [](const std::string &e) {
     return e.substr(e.rfind(':') + 1) == "s" ? ".squaringChain" : ".subfieldMasks";
   };
-  std::string edges, nodes, skips, masks;
+  const bool char2 = d.fields[f].characteristic == "2";
+  std::string edges, nodes, skips, masks, bases;
+  auto list = [](const std::vector<std::string> &v) {
+    std::string out;
+    for (const std::string &x : v) out += (out.empty() ? "" : ", ") + x;
+    return "[" + out + "]";
+  };
+  for (const auto &[e, bs] : q.bases) {
+    const size_t a = e.find(':'), b = e.find(':', a + 1);
+    bases += std::string(bases.empty() ? "" : ", ") + "(" + e.substr(0, a) + ", " +
+             e.substr(a + 1, b - a - 1) + ", " + mode(e) + ", " + list(bs.first) + ", " +
+             list(bs.second) + ")";
+  }
   for (const std::string &e : q.edges) {
     const size_t a = e.find(':'), b = e.find(':', a + 1);
     edges += std::string(edges.empty() ? "" : ", ") + "(" + e.substr(0, a) + ", " +
              e.substr(a + 1, b - a - 1) + ", " + mode(e) + ", " +
-             (field_has_edge(*sp.fields[f], e) ? "true" : "false") + ")";
-    const auto [npre, nown] = field_mask_nums(*sp.fields[f], d.fields[f].degree, e);
+             (field_edge_shape(*sp.fields[f], char2, d.fields[f].degree, e) ? "true"
+                                                                             : "false") +
+             ")";
+    const auto [npre, nown] = field_mask_nums(*sp.fields[f], char2, d.fields[f].degree, e);
     masks += std::string(masks.empty() ? "" : ", ") + "(" + e.substr(0, a) + ", " +
              e.substr(a + 1, b - a - 1) + ", " + mode(e) + ", " + std::to_string(npre) +
              ", " + std::to_string(nown) + ")";
@@ -648,7 +690,8 @@ inline std::string packing_desc_text(const ProofModuleData &d, const SystemPlan 
   return "{ n := " + std::to_string(d.fields[f].degree) + ", q := " +
          field_packing_q(d.fields[f].name) + "," + nl + "edges := [" + edges + "]," + nl +
          "nodeDegs := [" + nodes + "]," + nl + "skips := [" + skips + "]," + nl +
-         "hasNodes := true," + nl + "masks := [" + masks + "] }";
+         "hasNodes := true," + nl + "masks := [" + masks + "]," + nl + "bases := [" + bases +
+         "] }";
 }
 
 namespace plan_proofs_internal {
@@ -660,6 +703,8 @@ inline constexpr char kSelectionCheckModule[] =
     "GordieHoweNative.Language.Realizations.SelectionCheck";
 inline constexpr char kConditionsModule[] = "GordieHowe.Applications.Program.Conditions";
 inline constexpr char kProgramCheckModule[] = "GordieHowe.Language.ProgramCheck";
+// The exported stage bases' check (`FieldTable.edgeBasesB`).
+inline constexpr char kFieldEdgesModule[] = "GordieHoweNative.Language.FieldEdges";
 inline constexpr char kCertifiedModule[] = "GordieHowe.Applications.Program.Runtime";
 
 // The source trees of the check modules (the library GordieHoweCheck, whose
@@ -1272,6 +1317,7 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
     std::vector<std::string> imports = data_imports;
     imports.push_back(mod("Data"));
     imports.push_back(plan_proofs_internal::kProgramCheckModule);
+    imports.push_back(plan_proofs_internal::kFieldEdgesModule);
     imports.push_back(kCheckModule);
     const std::string title = "# The check of `" + cfg + "`";
     const std::string doc =
@@ -1286,7 +1332,9 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
                        theorem("**The program passes its check**, compiled at the unfolded data.",
                                "theorem programOk : data.programOkB " + figs_arg +
                                    " = true := by\n  delta data\n"
-                               "  gh_native_check")),
+                               "  gh_native_check") +
+                           plan_proofs_internal::edge_bases_theorem(
+                               "by\n  delta data\n  gh_native_check")),
                    plan_proofs_internal::kNativeCheckRoot});
   }
   {
@@ -1329,6 +1377,22 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
                        "theorem " + std::string(p.name) + " : data." + part +
                            " = true := " + proof)),
                            sealed),
+           plan_proofs_internal::kKernelCheckRoot});
+    }
+    {
+      // The exported stage bases' check (`FieldTable.edgeBasesB`), outside
+      // `programOkB`: the packing descriptors' match (`PackingsOk.of_shape`)
+      // reads it.
+      const std::string title = "# The stage bases of `" + cfg + "`";
+      leaves.push_back(check_module_name(m, "EdgeBases"));
+      out.push_back(
+          {"EdgeBases", title,
+           data_module_text(m, {mod("Data"), plan_proofs_internal::kFieldEdgesModule}, title,
+                            "The exported stage bases of `" + cfg +
+                                "` pass their checks (`GordieHowe.FieldTable.edgeBasesB`), "
+                                "decided by the kernel in a module of its own.",
+                            check, opens + " " + root,
+                            plan_proofs_internal::edge_bases_theorem("by\n  decide +kernel")),
            plan_proofs_internal::kKernelCheckRoot});
     }
     leaves.push_back(plan_proofs_internal::kProgramCheckModule);
@@ -1376,9 +1440,9 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
     body += theorem("**The field table is the program's.**",
                     "theorem fieldTableOk : data.FieldTableOk :=\n"
                     "  .of_fieldTableB (by decide +kernel)");
-    body += theorem("**The packing descriptors are the registry's packing facts** at their "
+    body += theorem("**The packing descriptors are their keys' shape descriptors** at their "
                     "queries.",
-                    "theorem packingsOk : data.PackingsOk := by\n  decide +kernel");
+                    "theorem packingsShapeOk : data.PackingsShapeOk := by\n  decide +kernel");
     // A linked program states no `noLinks`: it has no core conditions.
     if (!d.linked)
       body += theorem("**The program has no link in the exponent** "
@@ -1470,6 +1534,10 @@ inline std::vector<ProofModule> program_data_modules(const ProofModuleData &d,
     std::string body = theorem("**The conditions the check gives.**",
                                "theorem checked : CheckedConditions data " + figs_arg + " :=\n"
                                "  programOk_sound data " + check + ".programOk");
+    body += theorem("**The packing descriptors are the registry's packing facts** at their "
+                    "queries, from their shapes and the stage bases' check.",
+                    "theorem packingsOk : data.PackingsOk :=\n  .of_shape " + check +
+                        ".edgeBasesOk packingsShapeOk");
     // A linked program has no core conditions: its proof system needs the
     // link's own proof, so `noLinks` fails for it.
     if (!d.linked)
@@ -2871,7 +2939,20 @@ void packing_queries_of(const BasicCompiledSystem<S> &cs, ProofModuleData &d) {
         if (t.degree != 0 && name_of(t.degree) == name) return size_t(t.degree);
       return f.degree;
     };
-    for (const std::string &e : dm.edges) add_unique(q.edges, e);
+    for (size_t k = 0; k < dm.edges.size(); ++k) {
+      const std::string &e = dm.edges[k];
+      add_unique(q.edges, e);
+      const auto &bs = dm.edge_bases.at(k);
+      bool seen = false;
+      for (const auto &[e2, bs2] : q.bases)
+        if (e2 == e) {
+          seen = true;
+          if (bs2 != bs)
+            throw std::runtime_error("field " + f.name + "'s packing edge " + e +
+                                     " has two stage bases in two domains");
+        }
+      if (!seen) q.bases.push_back({e, bs});
+    }
     for (const auto &v : values) {
       if (v.domain != ir::Id(i) || v.size() == 0) continue;
       const bool cell = v.kind == ir::Value::kPriv || v.kind == ir::Value::kPadCopy ||
@@ -2914,11 +2995,19 @@ void params_data(const BasicCompiledSystem<S> &cs, const ProgramData &p,
     dm.agree = pl.agreement;
     if (pl.agreement != 0 && !pl.polynomial)
       dm.line = ligero_choice_detail::best_line_exhaustive(pl.N, pl.k, pl.agreement);
+    auto codes = [](const std::vector<std::vector<uint8_t>> &v) {
+      std::vector<std::string> out;
+      for (const auto &b : v)
+        out.push_back(program_builder_internal::BigNat::of_bytes(b.data(), b.size()).dec());
+      return out;
+    };
     for (const auto &t : pl.tree)
-      if (t.degree != 0)
+      if (t.degree != 0) {
         dm.edges.push_back(std::to_string(t.degree) + ":" +
                            std::to_string(t.parent_degree / t.degree) + ":" +
                            (t.squaring_chain ? "s" : "m"));
+        dm.edge_bases.push_back({codes(t.basis), codes(t.dual)});
+      }
     {
       // The packing tree's edges with the nodes' names as the plan writes
       // them (plan_export.h): the field's own name for its degree, `bit`

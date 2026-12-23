@@ -225,7 +225,7 @@ def forkRoundsOf : ℕ :=
     (2 * R.rs.length + forkFrobRows R + R.cert.fig.nProof)
 
 /-- **The rounds of domain `d`'s branches and join** are at most `forkRoundsOf`. -/
-theorem fieldFork_roundsOf (hF : frobB R.forms.commitment R.Pk.p = false) :
+theorem fieldFork_roundsOf (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false) :
     ∑ b, (ir.fieldForkShape src R hF).bn b + (ir.fieldForkShape src R hF).jn ≤
       forkRoundsOf src R := by
   have hb : ∑ b, (ir.fieldForkShape src R hF).bn b =
@@ -323,7 +323,7 @@ variable {ir : RealizedProgram} {I : Interp} {d : ℕ} {P : ProofParams}
   (src : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) (R : ir.FieldReady I d P)
 
 /-- **The forked domain has a branch per covered batch and GKR's** at both arms (`nBranch`). -/
-theorem nb_fieldForkShapeOf : ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+theorem nb_fieldForkShapeOf : ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
     (fieldForkShapeOf src R b hb).nb = ir.nBranch d R.Pk
   | false, _ => rfl
   | true, _ => rfl
@@ -331,14 +331,15 @@ theorem nb_fieldForkShapeOf : ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk
 /-- **The join's commit phase has two rounds** at both arms (`forkJoin_nc`,
 `forkJoinFree_nc`). -/
 theorem nc_fieldForkShapeOf :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b), (fieldForkShapeOf src R b hb).nc = 2
+    ∀ (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b), (fieldForkShapeOf src R b hb).nc = 2
   | false, hb => forkJoin_nc src R hb
   | true, hb => forkJoinFree_nc src R (R.frobOk hb)
 
 /-- **The join's tree has the certificate's `N` leaves** at both arms (`forkJoin_nLeaves`,
 `forkJoinFree_nLeaves`). -/
 theorem nLeaves_fieldForkOracleOf :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
     (fieldForkOracleOf src R b hb).nLeaves = R.cert.fig.leaves
   | false, hb => forkJoin_nLeaves src R hb
   | true, hb => forkJoinFree_nLeaves src R (R.frobOk hb)
@@ -346,7 +347,7 @@ theorem nLeaves_fieldForkOracleOf :
 /-- **The join's opening queries the certificate's `nreq` columns** at both arms
 (`forkJoin_card_queries`, `forkJoinFree_card_queries`). -/
 theorem card_queries_fieldForkOracleOf :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
     ∀ ch, ((fieldForkOracleOf src R b hb).queries ch).card = R.cert.fig.queries
   | false, hb, ch => forkJoin_card_queries src R hb ch.right
   | true, hb, ch => forkJoinFree_card_queries src R (R.frobOk hb) ch.right
@@ -354,7 +355,7 @@ theorem card_queries_fieldForkOracleOf :
 /-- **The rounds of the forked domain's branches and join** at both arms (`fieldFork_roundsOf`,
 `fieldForkFree_roundsOf`). -/
 theorem fieldForkShapeOf_rounds :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
     ∑ i, (fieldForkShapeOf src R b hb).bn i + (fieldForkShapeOf src R b hb).jn ≤
       forkRoundsOf src R
   | false, hb => fieldFork_roundsOf src R hb
@@ -366,7 +367,7 @@ theorem fieldForkShapeOf_rounds :
 def forkCommitWritesOf {fb B : ℕ}
     (FB : SPBCS.Codec.FieldBytes (I (ir.domainField d)).K fb)
     (hc : R.cert.fig.commitWriteBytes fb ≤ B) : (b : Bool) →
-    (hb : frobB R.forms.commitment R.Pk.p = b) →
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
       SpecWrites (fieldForkShapeOf src R b hb).commitRounds B
   | false, hb => forkCommitWrites src R hb FB hc
   | true, hb => forkCommitWritesFree src R (R.frobOk hb) FB hc
@@ -375,7 +376,7 @@ def forkCommitWritesOf {fb B : ℕ}
 `forkBranchWritesFree`). -/
 def forkBranchWritesOf {fb B Mx : ℕ} (FB : SPBCS.Codec.FieldBytes (I (ir.domainField d)).K fb)
     (hMx : 9 + Mx * fb ≤ B) (hs : ForkSizesLe R Mx) (hgkr : 9 + 2 * fb ≤ B) : (b : Bool) →
-    (hb : frobB R.forms.commitment R.Pk.p = b) →
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
       (i : Fin (fieldForkShapeOf src R b hb).nb) →
         SpecWrites ((fieldForkShapeOf src R b hb).branch i) B
   | false, hb => forkBranchWrites src R hb FB hMx hs hgkr
@@ -387,14 +388,14 @@ def forkJoinWritesOf {fb B Mx : ℕ}
     (FB : SPBCS.Codec.FieldBytes (I (ir.domainField d)).K fb)
     (hMx : 9 + Mx * fb ≤ B) (hs : ForkSizesLe R Mx) (hr : 1 + fb ≤ B)
     (hw : R.cert.fig.writeBytes fb ≤ B) :
-    (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+    (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
       SpecWrites (fieldForkShapeOf src R b hb).join B
   | false, hb => forkJoinWrites src R hb FB hMx hs hw
   | true, hb => forkJoinWritesFree src R (R.frobOk hb) FB hMx hs hr hw
 
 /-- **The leaf codec of the join's tree** (`forkLeafCodec`, `forkLeafCodecFree`). -/
 def forkLeafCodecOf {fb : ℕ} (FB : SPBCS.Codec.FieldBytes (I (ir.domainField d)).K fb) :
-    (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+    (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
       Codec (fieldForkOracleOf src R b hb).Leaf
   | false, hb => forkLeafCodec src R hb FB
   | true, hb => forkLeafCodecFree src R (R.frobOk hb) FB
@@ -402,7 +403,7 @@ def forkLeafCodecOf {fb : ℕ} (FB : SPBCS.Codec.FieldBytes (I (ir.domainField d
 /-- **The challenge readers of the join's commit rounds** (`forkCommitReaders`,
 `forkCommitReadersFree`). -/
 def forkCommitReadersOf (rd : CReader (I (ir.domainField d)).K) : (b : Bool) →
-    (hb : frobB R.forms.commitment R.Pk.p = b) →
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
       SpecReaders (fieldForkShapeOf src R b hb).commitRounds
   | false, hb => forkCommitReaders src R hb rd
   | true, hb => forkCommitReadersFree src R (R.frobOk hb) rd
@@ -410,7 +411,7 @@ def forkCommitReadersOf (rd : CReader (I (ir.domainField d)).K) : (b : Bool) →
 /-- **The challenge readers of the forked domain's branches** (`forkBranchReaders`,
 `forkBranchReadersFree`). -/
 def forkBranchReadersOf (fb : ℕ) (r : FieldProof.FieldReaders (I (ir.domainField d)).K) :
-    (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+    (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
       (i : Fin (fieldForkShapeOf src R b hb).nb) →
         SpecReaders ((fieldForkShapeOf src R b hb).branch i)
   | false, hb => forkBranchReaders src R hb fb r
@@ -418,7 +419,7 @@ def forkBranchReadersOf (fb : ℕ) (r : FieldProof.FieldReaders (I (ir.domainFie
 
 /-- **The challenge readers of the join** (`forkJoinReaders`, `forkJoinReadersFree`). -/
 def forkJoinReadersOf (rd : CReader (I (ir.domainField d)).K) (g : ForkGrants) : (b : Bool) →
-    (hb : frobB R.forms.commitment R.Pk.p = b) →
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
       SpecReaders (fieldForkShapeOf src R b hb).join
   | false, hb => forkJoinReaders src R hb rd g
   | true, hb => forkJoinReadersFree src R (R.frobOk hb) rd g
@@ -429,7 +430,8 @@ correspondence `T` (`forkLeafBytes_le`, `forkLeafBytesFree_le`). -/
 theorem length_ser_forkLeafCodecOf_le (T : ir.CircuitsEnforce I src) {Lmax fb : ℕ}
     (hL : forkElemsFig R ≤ Lmax) (hn : R.cert.fig.leafOk = true)
     (FB : SPBCS.Codec.FieldBytes (I (ir.domainField d)).K fb) : ∀ (b : Bool)
-    (hb : frobB R.forms.commitment R.Pk.p = b) (c : (fieldForkOracleOf src R b hb).Leaf),
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b)
+    (c : (fieldForkOracleOf src R b hb).Leaf),
     ((forkLeafCodecOf src R FB b hb).ser c).length ≤ R.cert.fig.leafBytesWithin fb Lmax
   | false, hb, c => (length_ser_forkLeafCodec_le src R hb FB c).trans
       (forkLeafBytes_le T hb hL hn)
@@ -441,7 +443,7 @@ grants nothing, given the circuits' correspondence `T`
 (`maxGrant_forkCommitReaders`, `maxGrant_forkCommitReadersFree`, `forkOpeningGrant_le`). -/
 theorem maxGrant_forkCommitReadersOf (T : ir.CircuitsEnforce I src)
     {rd : CReader (I (ir.domainField d)).K} (hrd : rd.grant = 0) :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
       (forkCommitReadersOf src R rd b hb).maxGrant ≤ forkOpeningGrant R
   | false, hb => (maxGrant_forkCommitReaders hrd).trans_le
       ((le_max_left _ _).trans (forkOpeningGrant_le T hb))
@@ -451,7 +453,7 @@ theorem maxGrant_forkCommitReadersOf (T : ir.CircuitsEnforce I src)
 /-- **The branches' largest grants are within `forkBranchGrant`** when neither field reader grants
 (`branchReaders_maxGrant_le`, at either arm's edges), given the circuits' correspondence `T`. -/
 theorem forkBranchReadersOf_maxGrant_le (T : ir.CircuitsEnforce I src) :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) i,
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) i,
       (forkBranchReadersOf src R R.cod.fb R.cod.readers b hb i).maxGrant ≤ forkBranchGrant R
   | false, _, _ => branchReaders_maxGrant_le T R.rs R.cod.fb R.cod.readers_ungranted _
   | true, _, _ => branchReaders_maxGrant_le T R.rsFree R.cod.fb R.cod.readers_ungranted _
@@ -461,7 +463,7 @@ grant and `forkOpeningGrant`** when the field reader grants nothing, given the c
 correspondence `T` (`maxGrant_forkJoinReaders`, `maxGrant_forkJoinReadersFree`). -/
 theorem maxGrant_forkJoinReadersOf (T : ir.CircuitsEnforce I src)
     {rd : CReader (I (ir.domainField d)).K} (hrd : rd.grant = 0)
-    (g : ForkGrants) : ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    (g : ForkGrants) : ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
       (forkJoinReadersOf src R rd g b hb).maxGrant ≤
         max (forkJoinGrant R g) (max (forkFrobGrant R) (forkOpeningGrant R))
   | false, hb => (maxGrant_forkJoinReaders hrd g).trans_le (max_le_max le_rfl
@@ -475,7 +477,7 @@ theorem maxGrant_forkJoinReadersOf (T : ir.CircuitsEnforce I src)
 correspondence `T`. -/
 theorem forkCommitReadersOf_allLoads (T : ir.CircuitsEnforce I src) {Lmax : ℕ}
     (hL : ForkRestSizesLe src R Lmax) :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
       (forkCommitReadersOf src R R.cod.rd b hb).AllLoads (· ≤ R.loadFig Lmax)
   | false, hb => forkCommitReaders_allLoads T hb hL
   | true, hb => forkCommitReadersFree_allLoads src R (R.frobOk hb) T hL
@@ -485,7 +487,7 @@ edges, when every circuit's weights points draw at most `Lmax` elements
 (`branchReaders_allLoads_loadFig`). -/
 theorem forkBranchReadersOf_allLoads (fb : ℕ) {Lmax : ℕ} (hL : ForkRestSizesLe src R Lmax)
     (hw : ∀ i, (ir.circSource d src i).weightsAt R.forms.gkr ≤ Lmax) :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) i,
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) i,
       (forkBranchReadersOf src R fb R.cod.readers b hb i).AllLoads (· ≤ R.loadFig Lmax)
   | false, _, _ => branchReaders_allLoads_loadFig R.rs fb hL hw _
   | true, _, _ => branchReaders_allLoads_loadFig R.rsFree fb hL hw _
@@ -497,7 +499,7 @@ theorem forkBranchReadersOf_allGranted (T : ir.CircuitsEnforce I src) (fb : ℕ)
     (hrest : ∀ L, L ≤ R.loadFig Lmax → good 0 L)
     (hw : ∀ m ≤ R.forms.gkr.weightsWithin (ir.gkrWidth d), ∀ g L,
       FieldProof.OpeningTest.elemsGrant m fb ≤ g → L ≤ R.cod.rd.load.nsmul m → good g L) :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) i,
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) i,
       (forkBranchReadersOf src R fb R.cod.readers b hb i).AllGranted good
   | false, _, _ => branchReaders_allGranted T R.rs fb hL hg hrest hw _
   | true, _, _ => branchReaders_allGranted T R.rsFree fb hL hg hrest hw _
@@ -506,7 +508,7 @@ theorem forkBranchReadersOf_allGranted (T : ir.CircuitsEnforce I src) (fb : ℕ)
 `forkJoinReadersFree_allLoads`), given the circuits' correspondence `T`. -/
 theorem forkJoinReadersOf_allLoads (T : ir.CircuitsEnforce I src) (g : ForkGrants) {Lmax : ℕ}
     (hL : ForkLoadSizesLe src R Lmax) :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
       (forkJoinReadersOf src R R.cod.rd g b hb).AllLoads (· ≤ R.loadFig Lmax)
   | false, hb => forkJoinReaders_allLoads T hb g hL
   | true, hb => forkJoinReadersFree_allLoads src R (R.frobOk hb) T g hL
@@ -518,7 +520,7 @@ theorem forkJoinReadersOf_allGranted (T : ir.CircuitsEnforce I src) (g : ForkGra
     (hg : ∀ g L, good 0 L → good g L) (hrest : ∀ L, L ≤ R.loadFig Lmax → good 0 L)
     (hstage : ∀ n ≤ ir.claimCount (d := d) (Pk := R.Pk),
       good ((CReader.pi n R.cod.rd).extend (g.stage 0)).grant (R.cod.rd.load.nsmul n)) :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
       (forkJoinReadersOf src R R.cod.rd g b hb).AllGranted good
   | false, hb => forkJoinReaders_allGranted T hb g hL hg hrest hstage
   | true, hb => forkJoinReadersFree_allGranted src R (R.frobOk hb) T g hL hg hrest hstage
@@ -528,7 +530,8 @@ theorem forkJoinReadersOf_allGranted (T : ir.CircuitsEnforce I src) (g : ForkGra
 /-- **The commit rounds' errors** are each within `δ` at either arm: the join's opening test's
 commit charges are the domain's opening test's (`OpeningNumbers.commitCharges_sound_congr`), within
 `δ` (`FieldRoundsLeOf.opening`; `TreeFork.Sound.toFork_εc_le`). -/
-theorem fieldForkFullOf_commit_le {δ : ℝ≥0} : ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+theorem fieldForkFullOf_commit_le {δ : ℝ≥0} : ∀ (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
     ir.FieldRoundsLeOf src R b hb δ → ∀ j, (fieldForkFullOf src R b hb).εc j ≤ δ
   | false, hb, hk, j => by
     have he : (ir.fieldForkSound src R hb).cpSound.commitCharges =
@@ -547,7 +550,7 @@ theorem fieldForkFullOf_commit_le {δ : ℝ≥0} : ∀ (b : Bool) (hb : frobB R.
 /-- **The branches' round errors** are each within `δ` at either arm (`branchError_le`, at the
 ready data's edges or the free edges) under the circuits' correspondence `T`. -/
 theorem fieldForkFullOf_branch_le (T : ir.CircuitsEnforce I src) {δ : ℝ≥0} :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
       ir.FieldRoundsLeOf src R b hb δ → ∀ i j, (fieldForkFullOf src R b hb).εb i j ≤ δ
   | false, _, hk, _, j => ir.branchError_le src R.forms R.rs T hk.batchCharges hk.gkrCharges _ j
   | true, _, hk, _, j => ir.branchError_le src R.forms R.rsFree T hk.batchCharges hk.gkrCharges _ j
@@ -584,7 +587,8 @@ combinations' charge (`runError_forkJoin_le`), the Frobenius response's within i
 (`Frobenius.bounds_error`, `FieldRoundsLeOf.frob`), and the opening test's proof phase within the
 domain's opening test's charges (`OpeningNumbers.charges_sound_congr`, `FieldRoundsLeOf.opening`;
 `TreeFork.Sound.toFork_εj_le`). -/
-theorem fieldForkFullOf_join_le {δ : ℝ≥0} : ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+theorem fieldForkFullOf_join_le {δ : ℝ≥0} : ∀ (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
     ir.FieldRoundsLeOf src R b hb δ → ∀ j, (fieldForkFullOf src R b hb).εj j ≤ δ
   | false, hb, hk, j => by
     have he : (ir.fieldForkSound src R hb).cpSound.charges = (R.openingSound src hb).charges :=
@@ -611,7 +615,7 @@ branches to the covered batches' and GKR's charges (`sum_branchError_le`), the j
 combinations' charge, the Frobenius response's where the domain has it and the opening test's
 proof-phase charges (`TreeFork.Sound.sum_toFork_εj_le`, `sum_runError_forkJoin_le`). -/
 theorem fieldForkFullOf_sum_le (T : ir.CircuitsEnforce I src) :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
       ∑ j, (fieldForkFullOf src R b hb).εc j +
         ((∑ i, ∑ j, (fieldForkFullOf src R b hb).εb i j) + ∑ j, (fieldForkFullOf src R b hb).εj j) ≤
           ir.fieldSumBoundOf I src R b hb

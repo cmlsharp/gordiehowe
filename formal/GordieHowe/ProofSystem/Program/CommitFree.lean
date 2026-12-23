@@ -29,7 +29,7 @@ when it has its one squaring-chain stage, and its cells (`FrobPads`) and charges
 squaring-chain stage is refused. Its Prop form is `CommitFreeOk`, with `commitFreeB_iff`.
 
 At a squaring-chain edge of child degree `1` in characteristic `2` the product-free domain uses
-the squaring chain without product rows (`REdge.free`, `MaskKit.bitChainFree`).
+the squaring chain without product rows (`REdge.free`, `MaskKit.chainFree`).
 -/
 
 namespace GordieHowe.RealizedProgram
@@ -40,12 +40,12 @@ open Export PEdge IOP
 
 /-- **The realized edge under the product-free commitment**: at a squaring-chain edge with child
 degree `1` in characteristic `2`, the edge's kit with the squaring chain without product rows
-(`MaskKit.bitChainFree`); every other edge unchanged. The plan edge, the stage basis, the order
+(`MaskKit.chainFree`); every other edge unchanged. The plan edge, the stage basis, the order
 and the top are the edge's. A squaring-chain edge the check refuses (characteristic other than `2`
 or child degree above `1`) is left unchanged; under `CommitFreeOk` no such edge exists. -/
 def REdge.free {F : FieldInterp} {Pk : F.Packing} (r : REdge F Pk) : REdge F Pk :=
   if h : Pk.p = 2 ∧ r.plan.childDegree = 1 ∧ r.plan.mode = .squaringChain then
-    ⟨r.plan, { r.kit with masks := MaskKit.bitChainFree h.1 h.2.1 }⟩
+    ⟨r.plan, { r.kit with masks := MaskKit.chainFree h.1 }⟩
   else r
 
 /-- **The substitution keeps the plan edge.** -/
@@ -67,11 +67,11 @@ theorem REdge.free_of_not {F : FieldInterp} {Pk : F.Packing} (r : REdge F Pk)
   simp only [REdge.free, h, dite_false]
 
 /-- **The substitution adds no prefix cells**: the free squaring chain has none
-(`MaskKit.bitChainFree`). -/
+(`MaskKit.chainFree`). -/
 theorem REdge.nPre_free_le {F : FieldInterp} {Pk : F.Packing} (r : REdge F Pk) :
     r.free.kit.masks.nPre ≤ r.kit.masks.nPre := by
   by_cases hc : Pk.p = 2 ∧ r.plan.childDegree = 1 ∧ r.plan.mode = .squaringChain
-  · have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.bitChainFree hc.1 hc.2.1 }⟩ := by
+  · have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.chainFree hc.1 }⟩ := by
       simp only [REdge.free, hc, and_self, dite_true]
     rw [e]
     exact Nat.zero_le _
@@ -91,12 +91,12 @@ theorem realizedOk_map_free {ir : RealizedProgram} {I : Interp} {d : ℕ}
   obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hr'
   obtain ⟨E, hE, hk⟩ := h r hr
   by_cases hc : Pk.p = 2 ∧ r.plan.childDegree = 1 ∧ r.plan.mode = .squaringChain
-  · have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.bitChainFree hc.1 hc.2.1 }⟩ :=
+  · have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.chainFree hc.1 }⟩ :=
       by simp only [REdge.free, hc, and_self, dite_true]
     rw [e]
     refine ⟨E, hE, ?_⟩
-    change { r.kit with masks := MaskKit.bitChainFree hc.1 hc.2.1 } =
-      { E with masks := MaskKit.bitChainFree hc.1 hc.2.1 }
+    change { r.kit with masks := MaskKit.chainFree hc.1 } =
+      { E with masks := MaskKit.chainFree hc.1 }
     rw [hk]
   · rw [r.free_of_not hc]
     exact ⟨E, hE, hk⟩
@@ -110,17 +110,19 @@ theorem REdge.residual_of_eq {F : FieldInterp} {Pk : F.Packing} {r r' : REdge F 
   exact hR cp co x
 
 /-- **At a squaring-chain edge of child degree `1` in characteristic `2`, the free kit's residual
-condition is the chain's squaring triples** (`MaskKit.bitChainFree`), read through the count `hn`
+condition is the chain's squaring triples** (`MaskKit.chainFree`), read through the count `hn`
 of its own cells, at any edge `r'` equal to the free edge. -/
 theorem REdge.residual_free {F : FieldInterp} {Pk : F.Packing} (r : REdge F Pk)
     (hs : Pk.p = 2 ∧ r.plan.childDegree = 1 ∧ r.plan.mode = .squaringChain) {r' : REdge F Pk}
     (hr' : r' = r.free) {ι : Type} (cp : Fin r'.kit.masks.nPre → ι)
     (co : Fin r'.kit.masks.nOwn → ι) (x : ι → F.K)
-    (hn : r'.plan.degree + ∑ k : Fin r'.plan.degree, (k : ℕ) = r'.kit.masks.nOwn)
+    (hn : r'.plan.degree + ∑ k : Fin r'.plan.degree, r'.plan.childDegree * (k : ℕ) =
+      r'.kit.masks.nOwn)
     (hc : Ligero.Routing.SourceProducts
-      (MaskKit.chainCells fun o => co ⟨o.1, lt_of_lt_of_eq o.2 hn⟩).products x) :
+      (MaskKit.chainCells (b := r'.plan.childDegree)
+        fun o => co ⟨o.1, lt_of_lt_of_eq o.2 hn⟩).products x) :
     r'.kit.masks.Residual cp co x := by
-  have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.bitChainFree hs.1 hs.2.1 }⟩ := by
+  have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.chainFree hs.1 }⟩ := by
     simp only [REdge.free, hs, and_self, dite_true]
   subst hr'
   revert cp co hn hc
@@ -135,10 +137,12 @@ theorem REdge.chains_of_valid_free {F : FieldInterp} {Pk : F.Packing} (r : REdge
     (hs : Pk.p = 2 ∧ r.plan.childDegree = 1 ∧ r.plan.mode = .squaringChain) {r' : REdge F Pk}
     (hr' : r' = r.free) {ι : Type} (cp : Fin r'.kit.masks.nPre → ι)
     (co : Fin r'.kit.masks.nOwn → ι) (x : ι → F.K)
-    (hn : r'.plan.degree + ∑ k : Fin r'.plan.degree, (k : ℕ) = r'.kit.masks.nOwn)
+    (hn : r'.plan.degree + ∑ k : Fin r'.plan.degree, r'.plan.childDegree * (k : ℕ) =
+      r'.kit.masks.nOwn)
     (hv : (r'.kit.masks.scheme cp co).Valid x) :
-    Ligero.Routing.SourceProducts (MaskKit.chainCells fun o => co ⟨o.1, lt_of_lt_of_eq o.2 hn⟩).products x := by
-  have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.bitChainFree hs.1 hs.2.1 }⟩ := by
+    Ligero.Routing.SourceProducts (MaskKit.chainCells (b := r'.plan.childDegree)
+      fun o => co ⟨o.1, lt_of_lt_of_eq o.2 hn⟩).products x := by
+  have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.chainFree hs.1 }⟩ := by
     simp only [REdge.free, hs, and_self, dite_true]
   subst hr'
   revert cp co hn hv
@@ -182,18 +186,18 @@ theorem FieldReady.claimOk_free : ir.ClaimOk R.rsFree :=
     h.quads, h.wf⟩
 
 /-- **The domain has the Frobenius response and passes the product-free check**: product-free in
-characteristic `2` (`frobB`), with no quadratic predicate and its one squaring-chain edge over
-`GF(2)` (`CommitFreeOk`). -/
+characteristic `2` with its squaring-chain stage (`frobB`), with no quadratic predicate and that
+stage's one edge over `GF(2)` (`CommitFreeOk`). -/
 structure FieldReady.FrobOk : Prop where
-  /-- The product-free commitment in characteristic `2`. -/
-  frob : frobB R.forms.commitment R.Pk.p = true
+  /-- The product-free commitment in characteristic `2`, with the squaring-chain stage. -/
+  frob : frobB R.forms.commitment R.Pk.p R.forms.chain = true
   /-- The product-free check. -/
   check : ir.CommitFreeOk d (P.packingOf d) R.Pk.p
 
 variable {R} in
 /-- The characteristic of a domain with the Frobenius response is `2`. -/
 theorem FieldReady.FrobOk.p_eq (h : R.FrobOk) : R.Pk.p = 2 :=
-  (frobB_eq_true.1 h.frob).2
+  (frobB_eq_true.1 h.frob).2.1
 
 /-- **The position of the squaring-chain edge** among the realized edges. -/
 def FieldReady.chainIdx : ℕ := R.rs.findIdx fun r => r.plan.mode == .squaringChain
@@ -203,10 +207,13 @@ variable {R} in
 theorem FieldReady.FrobOk.exists_chain (h : R.FrobOk) :
     ∃ e, chainEdges (P.packingOf d) = [e] ∧ e.childDegree = 1 := by
   have hc := h.check.chains
-  rw [h.p_eq] at hc
-  generalize chainEdges (P.packingOf d) = l at hc ⊢
+  have hn : chainEdges (P.packingOf d) ≠ [] := by
+    have h2 := (frobB_eq_true.1 h.frob).2.2
+    rw [FieldReady.forms_chain] at h2
+    simpa using h2
+  generalize chainEdges (P.packingOf d) = l at hc hn ⊢
   cases hc with
-  | nil hp => exact absurd rfl hp
+  | nil => exact absurd rfl hn
   | single _ he => exact ⟨_, rfl, he⟩
 
 variable {R} in
@@ -248,19 +255,30 @@ abbrev FieldReady.FrobOk.deg (h : R.FrobOk) : ℕ :=
   (R.rsFree[R.chainIdx]'h.chainIdx_lt_free).plan.degree
 
 variable {R} in
-/-- **The free squaring-chain edge has the chain's own cells**: `D` masks and `D (D − 1) / 2`
-squaring cells (`MaskKit.bitChainFree`). -/
+/-- **The child degree of the squaring-chain edge.** -/
+abbrev FieldReady.FrobOk.child (h : R.FrobOk) : ℕ :=
+  (R.rsFree[R.chainIdx]'h.chainIdx_lt_free).plan.childDegree
+
+variable {R} in
+/-- The squaring-chain edge of a domain with the Frobenius response is over `GF(2)`. -/
+theorem FieldReady.FrobOk.child_eq (h : R.FrobOk) : h.child = 1 := by
+  rw [FieldReady.FrobOk.child, List.getElem_map, REdge.plan_free]
+  exact h.chain_spec.2.1
+
+variable {R} in
+/-- **The free squaring-chain edge has the chain's own cells**: `D` masks and `m D (D − 1) / 2`
+chain cells (`MaskKit.chainFree`). -/
 theorem FieldReady.FrobOk.nOwn_eq (h : R.FrobOk) :
-    h.deg + ∑ k : Fin h.deg, (k : ℕ) =
+    h.deg + ∑ k : Fin h.deg, h.child * (k : ℕ) =
       (R.rsFree[R.chainIdx]'h.chainIdx_lt_free).kit.masks.nOwn := by
   have hs := h.chain_spec
   have e : (R.rsFree[R.chainIdx]'h.chainIdx_lt_free) =
       ⟨(R.rs[R.chainIdx]'h.chainIdx_lt).plan, { (R.rs[R.chainIdx]'h.chainIdx_lt).kit with
-        masks := MaskKit.bitChainFree hs.1 hs.2.1 }⟩ := by
+        masks := MaskKit.chainFree hs.1 }⟩ := by
     show (R.rs.map REdge.free)[R.chainIdx]'_ = _
     rw [List.getElem_map]
     simp only [REdge.free, hs, and_self, dite_true]
-  rw [FieldReady.FrobOk.deg, e]
+  rw [FieldReady.FrobOk.deg, FieldReady.FrobOk.child, e]
   rfl
 
 /-- **The Frobenius response's cell `j`** of the product-free domain (`FrobPads.cell`). -/
@@ -271,9 +289,9 @@ def frobCell (h : R.FrobOk) (j : Fin 2) : ir.FCell src R.forms R.Pk R.rsFree :=
 squaring-chain edge's own cells (`MaskKit.chainCells`, `Frobenius.FrobCells.ofSquaringChain`) and
 the two response cells (`frobCell`). -/
 def fieldFrobCells (h : R.FrobOk) :
-    Frobenius.FrobCells (ir.FCell src R.forms R.Pk R.rsFree) (∑ k : Fin h.deg, (k : ℕ)) :=
+    Frobenius.FrobCells (ir.FCell src R.forms R.Pk R.rsFree) (∑ k : Fin h.deg, h.child * (k : ℕ)) :=
   Frobenius.FrobCells.ofSquaringChain
-    (MaskKit.chainCells fun o => .inr (.inr (.mask ⟨⟨R.chainIdx, h.chainIdx_lt_free⟩,
+    (MaskKit.chainCells (b := h.child) fun o => .inr (.inr (.mask ⟨⟨R.chainIdx, h.chainIdx_lt_free⟩,
       ⟨o.1, lt_of_lt_of_eq o.2 h.nOwn_eq⟩⟩)))
     (frobCell src R h 0) (frobCell src R h 1)
 
@@ -324,7 +342,7 @@ variable {R} in
 /-- **Under the product-free commitment's fit every free edge's kit commits no product triple**: a
 subfield-mask edge's by the registry's law (`productFree_realizedEdges`), the one squaring-chain
 edge's, over `GF(2)` in characteristic `2`, by the free squaring chain
-(`MaskKit.productFree_bitChainFree`). -/
+(`MaskKit.productFree_chainFree`). -/
 theorem FieldReady.productFree_rsFree (hc : ir.CommitFreeOk d (P.packingOf d) R.Pk.p) :
     ∀ r ∈ R.rsFree, r.kit.masks.ProductFree := by
   intro r' hr'
@@ -346,12 +364,12 @@ theorem FieldReady.productFree_rsFree (hc : ir.CommitFreeOk d (P.packingOf d) R.
       | single hp he =>
         rw [List.mem_singleton] at hmem
         exact ⟨hp, by rw [hmem]; exact he, hmode⟩
-    have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.bitChainFree hs.1 hs.2.1 }⟩ := by
+    have e : r.free = ⟨r.plan, { r.kit with masks := MaskKit.chainFree hs.1 }⟩ := by
       simp only [REdge.free, hs, and_self, dite_true]
     rw [e]
     intro ι cp co
-    exact MaskKit.productFree_bitChainFree (K := (I (ir.domainField d)).K) (S0 := R.Pk.S0)
-      (d := r.plan.degree) hs.1 hs.2.1 cp co
+    exact MaskKit.productFree_chainFree (K := (I (ir.domainField d)).K) (S0 := R.Pk.S0)
+      (d := r.plan.degree) hs.1 cp co
 
 /-- **The product-free domain commits no product cell** when the masked reduction has no product
 triple and no stage of the free tree has one (`Tree.isEmpty_closeFrob_Q`): its closed reduction,
@@ -416,7 +434,8 @@ noncomputable def fieldSoundFree (h : R.FrobOk) : (fieldProofFree src R h).proof
 product-free commitment (`frobB_eq_true`), so the domain's check (`FieldReady.commitFreeOk`,
 `commitFreeB_iff`) gives the commitment's fit at the declared characteristic of the domain's
 field, which is the packing facts' (`FieldReady.p_eq`). -/
-theorem FieldReady.frobOk (hb : frobB R.forms.commitment R.Pk.p = true) : R.FrobOk := by
+theorem FieldReady.frobOk
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = true) : R.FrobOk := by
   refine ⟨hb, ?_⟩
   have hc := (commitFreeB_iff R.formsOk.domain).1 R.commitFreeOk (frobB_eq_true.1 hb).1
   rw [R.p_eq]
@@ -443,7 +462,7 @@ abbrev fieldDecodeOf : (b : Bool) → fieldWitOf src R b → ir.Cell d → (I (i
 /-- **The circuit proof of domain `d`'s committed cells** at whether it has the Frobenius response
 (`frobB`, given as `b` with its equation): the tree domain's (`fieldDomain`) or the product-free
 domain's (`fieldDomainFree`). -/
-def fieldCircuitOf : (b : Bool) → frobB R.forms.commitment R.Pk.p = b →
+def fieldCircuitOf : (b : Bool) → frobB R.forms.commitment R.Pk.p R.forms.chain = b →
     FieldProof (ir.DomainPub I) (fieldWitOf src R b) (fieldHoldsOf src R b)
   | false, hb => (ir.fieldDomain src R hb).proof (ir.fieldRelation src R hb)
   | true, hb => (fieldProofFree src R (R.frobOk hb)).proof
@@ -452,7 +471,7 @@ def fieldCircuitOf : (b : Bool) → frobB R.forms.commitment R.Pk.p = b →
 `b` with its equation): the public input, the witness, the relation and the decoding read at the
 dispatch, the circuit proof `fieldCircuitOf`. At `b = false` it is the tree domain's
 (`fieldProof`), at `b = true` the product-free domain's (`fieldProofFree`). -/
-def fieldProofOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) :
+def fieldProofOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) :
     DomainProof (ir.layout I) (ir.Valuation I)
       ((ir.domainOf I d).guard (ir.CircuitsEnforce I src)) where
   Pub := ir.DomainPub I
@@ -466,7 +485,8 @@ def fieldProofOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) :
 
 /-- **The soundness of domain `d`'s circuit proof** at its dispatch (`fieldSound`,
 `fieldSoundFree`). -/
-noncomputable def fieldSoundOf : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+noncomputable def fieldSoundOf : (b : Bool) →
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
     (fieldCircuitOf src R b hb).Sound
   | false, hb => ir.fieldSound src R hb
   | true, hb => fieldSoundFree src R (R.frobOk hb)
@@ -480,7 +500,7 @@ abbrev fieldProofAt := fieldProofOf src R _ rfl
 noncomputable abbrev fieldSoundAt : (fieldProofAt src R).proof.Sound := fieldSoundOf src R _ rfl
 
 /-- **The product-free arm of the dispatch is the product-free domain's circuit proof.** -/
-theorem fieldProofOf_true (hb : frobB R.forms.commitment R.Pk.p = true) :
+theorem fieldProofOf_true (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = true) :
     fieldProofOf src R true hb = fieldProofFree src R (R.frobOk hb) :=
   rfl
 

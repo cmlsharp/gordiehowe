@@ -300,6 +300,9 @@ class SystemCore {
   friend class compiler::Lowering;
   template <class>
   friend class Domain;
+  // DomainImpl::round_goal reads domain_list().
+  template <class, class, class>
+  friend class DomainImpl;
 
   // The domains in declaration order (index order), for the compiler
   // (Lowering::domains). Library code finds a value's domain from its

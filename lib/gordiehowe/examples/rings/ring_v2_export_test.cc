@@ -13,6 +13,9 @@
 //   RingV2Export.Falcon512{V2,V2Q}  both Falcon-512 rings, sealed with
 //                                   canonical columns, with their names
 //                                   (falcon_ring_names)
+//   RingV2Export.Layouts{V2,V2Q}    the four rings prove, verify and have
+//                                   their proof layouts
+//                                   (proof_layout_testing.h)
 // and the embedding sources (ring_sources.h):
 //   RingSources.PublishedShared     at the published profiles every source
 //                                   is the single-signature program
@@ -31,6 +34,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "gordiehowe/compiler/plan_export.h"
@@ -38,6 +42,7 @@
 #include "gordiehowe/compiler/realized_program_io.h"
 #include "gordiehowe/examples/rings/falcon_ring_testing.h"
 #include "gordiehowe/examples/rings/ring_sources.h"
+#include "gordiehowe/examples/shared/proof_layout_testing.h"
 #include "params/param_sets.h"
 #include "gtest/gtest.h"
 
@@ -288,6 +293,43 @@ TEST(RingSources, FalconProfilesFollowFormat) {
 }
 TEST(RingV2Export, Falcon512V2) { falcon_rings<param_sets::V2Params>(); }
 TEST(RingV2Export, Falcon512V2Q) { falcon_rings<param_sets::V2QParams>(); }
+
+// The proof layouts of the four exported rings at a shipped V2 profile P
+// (examples/shared/proof_layout_testing.h), on rings of the exports' size:
+// the ML-DSA-44 rings on the benchmark example, the Falcon-512 rings on
+// their instances (falcon_ring_testing.h), the signer last.
+template <class P>
+void ring_layouts() {
+  const auto &ex = ml_dsa::GetMlDsa44BenchmarkExample();
+  auto mldsa_ring = [&](auto system) {
+    using T = typename decltype(system)::type;
+    const typename T::E e;
+    T t(e, kRingSize, ex.msg.size(), ex.ctx.size());
+    const auto c = t.compile();
+    const mldsa::support::RingCase<mldsa::MLDSA44> rc(ex, kRingSize,
+                                                      kRingSize - 1);
+    expect_proof_layout(*c, c->prepare(t.statement(rc.ring, rc.ex.msg, rc.ex.ctx)),
+                        t.witness(rc.signer), typename T::Sys::ProveOptions{});
+  };
+  mldsa_ring(std::type_identity<mldsa::MLDSARingNativeSystem<P, mldsa::MLDSA44>>{});
+  mldsa_ring(std::type_identity<mldsa::MLDSARingCarrierSystem<P, mldsa::MLDSA44>>{});
+  auto falcon_ring = [](auto system, const auto &in) {
+    using T = typename decltype(system)::type;
+    const typename T::Env env;
+    T t(env, in.R);
+    const auto c = t.compile();
+    expect_proof_layout(*c, c->prepare(t.statement(in.ring, in.c)),
+                        t.witness(in.signer, in.h, in.s2),
+                        typename T::Sys::ProveOptions{});
+  };
+  using falcon::Falcon512;
+  falcon_ring(std::type_identity<falcon::ring::FalconRingCarrierSystem<P, Falcon512>>{},
+              falcon::ring::carrier_instance<P, Falcon512>(kRingSize));
+  falcon_ring(std::type_identity<falcon::ring::FalconRingNativeSystem<P, Falcon512>>{},
+              falcon::ring::native_instance<P, Falcon512>(kRingSize));
+}
+TEST(RingV2Export, LayoutsV2) { ring_layouts<param_sets::V2Params>(); }
+TEST(RingV2Export, LayoutsV2Q) { ring_layouts<param_sets::V2QParams>(); }
 
 // The published profiles name no ring rounds: each ring's sources are the
 // single-signature programs, whose exports the published roots hold.

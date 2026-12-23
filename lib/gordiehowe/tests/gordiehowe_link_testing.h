@@ -22,7 +22,8 @@
 //                    the linked bits nor a Boolean check of them, and its
 //                    affine predicate over them is a circuit constraint;
 //                    one seed gives one proof on this thread and on the
-//                    pool, which both verify
+//                    pool, which both verify; a proof's layout is the
+//                    system's (proof_layout_testing.h)
 //   expect_mac       the same system without the flag keeps the MAC
 //   expect_cheaters  rejected: a bit of A that differs from H's; a bit of
 //                    the mask's copy in H that differs from A's cell
@@ -76,6 +77,7 @@
 #include "gordiehowe/compiler/plan_program.h"
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/shared/program_testing.h"
+#include "gordiehowe/examples/shared/proof_layout_testing.h"
 #include "gordiehowe/link.h"
 #include "gordiehowe/predicates.h"
 #include "gordiehowe/proof_bytes.h"
@@ -320,6 +322,9 @@ void expect_shape(const M &m, const M &off) {
   EXPECT_TRUE(prep.verify(proof, nullptr, /*multithreaded=*/true));
   EXPECT_TRUE(proof == prove(m, nullptr, /*multi=*/true))
       << "serial and pool proofs";
+  // The proof's layout is the system's (proof_layout.h).
+  examples::expect_proof_layout(c, prep, m.witness(),
+                                typename M::Sys::ProveOptions{});
 }
 
 template <class M>

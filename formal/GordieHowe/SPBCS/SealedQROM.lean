@@ -24,11 +24,13 @@ queries: online extractability and soundness at the errors of `onlineExtracts_to
 `soundness_toQVerifier` for a query budget `kq` of the accepting runs
 (`onlineExtracts_toQVerifierSealed`, `soundness_toQVerifierSealed`), at the format bounds
 (`onlineExtracts_qrom_sealed`, `soundness_qrom_sealed`), and the state clause
-(`state_clause_qrom_sealed`). Classically (`toRVerifierSealed` over `toRVerifier`, `rVerifierSealed`
-at the format bounds) the spBCS joint bound transfers the same way
-(`NARG.ROM.Verifier.JointBound.strengthen`, `jointBoundSealed`): online extractability and soundness
-in the ROM (`onlineExtracts_toRVerifierSealed`, `soundness_toRVerifierSealed`,
-`onlineExtracts_rom_sealed`, `soundness_rom_sealed`).
+(`state_clause_qrom_sealed`). Classically, the sealed verifier is its own `NARG.ROM.Verifier`
+(`toRVerifierSealed`, `rVerifierSealed` at the format bounds) on the sealed expansion
+(`expansionSealed`), accepting what the sealed verifier accepts; the sealed knowledge bound
+(`knowledge_of_causalRBR_rom_joint_sealed`) is its joint bound (`jointBound_sealed`), at
+`knowledgeErrorROMSealed`: online extractability and soundness in the ROM
+(`onlineExtracts_toRVerifierSealed`, `soundness_toRVerifierSealed`, `onlineExtracts_rom_sealed`,
+`soundness_rom_sealed`).
 -/
 
 namespace GordieHowe.SPBCS
@@ -143,21 +145,14 @@ theorem accepted_qVerifierSealed_iff (hz : 0 < n z.label) {Qs : ∀ x, M.IOPQuer
       M.AcceptsSealed z (h ∘ Query.toBits) c.stmt c.proof (Qs c.stmt) :=
   M.accepted_toQVerifierSealed_iff z hz hb.queriesAtMost
 
-/-- **The sealed verifier in the ROM** with `kq` queries: the queries of `toRVerifier` on the
-unsealed claim, accepted when an oracle with these answers at them makes the sealed verifier
-(`AcceptsSealed`) accept. -/
+/-- **The sealed verifier in the ROM** with `kq` queries: the sealed expansion (`expansionSealed`,
+the verifier's queries on the unsealed claim padded with a Merkle-node query), accepted when an
+oracle with these answers at them makes the sealed verifier (`AcceptsSealed`) accept
+(`NARG.Verifier.ofOracle`). -/
 def toRVerifierSealed (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ) :
     NARG.ROM.Verifier (Query k kN kS L) (Out k e) (Claim X M.SealedProof) X :=
-  (M.toRVerifier Qs kq).strengthen M.unsealClaim fun c a =>
-    ∃ h : Query k kN kS L → Out k e,
-      (∀ i, h ((M.toRVerifier Qs kq).expansion.queriesOn (M.unsealClaim c) a i) = a i) ∧
-        M.AcceptsSealed z h c.stmt c.proof (Qs c.stmt)
-
-theorem acceptsOn_toRVerifierSealed (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ)
-    (c : Claim X M.SealedProof) (a : Fin (M.toRVerifier Qs kq).kq → Out k e) :
-    (M.toRVerifierSealed z Qs kq).AcceptsOn c a → (M.toRVerifier Qs kq).AcceptsOn
-      (M.unsealClaim c) a :=
-  fun ⟨h, hag, hv⟩ => ⟨h, hag, hv.accepts⟩
+  NARG.Verifier.ofOracle kq (M.expansionSealed Qs (.node 0 0))
+    (fun h c => M.AcceptsSealed z h c.stmt c.proof (Qs c.stmt)) Claim.stmt
 
 /-- **The sealed verifier in the ROM accepts exactly the claims the sealed verifier accepts**,
 for a query budget `kq` of every accepting run (`hkq`) and a seal leaf with a round (`hz`). -/
@@ -166,15 +161,11 @@ theorem accepted_toRVerifierSealed_iff (hz : 0 < n z.label) {Qs : ∀ x, M.IOPQu
     {c : Claim X M.SealedProof} :
     (M.toRVerifierSealed z Qs kq).Accepted h c ↔
       M.AcceptsSealed z h c.stmt c.proof (Qs c.stmt) := by
-  change (NARG.Verifier.ofOracle kq ((M.expansion Qs).comap M.unsealClaim)
-      (fun h c => M.AcceptsSealed z h c.stmt c.proof (Qs c.stmt)) Claim.stmt).Accepted h c ↔ _
   refine NARG.Verifier.ofOracle_accepted_iff fun h₀ h' c' hag hv => ?_
   have hag' : ∀ q ∈ M.queries c'.stmt c'.proof.proof h' (Qs c'.stmt), h₀ q = h' q := fun q hq => by
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hq
     have := hag ⟨j, hj.trans_le (hkq _ _ _ hv.accepts)⟩
-    rw [QROM.Expansion.queries_comap, queries_expansion] at this
-    dsimp only [unsealClaim] at this
-    rw [List.getElem?_eq_getElem hj, Option.getD_some] at this
+    rw [queries_expansionSealed, List.getElem?_eq_getElem hj, Option.getD_some] at this
     exact this.symm
   refine ⟨accepts_of_eqOn_queries hag' hv.accepts, ?_⟩
   rw [hv.2]
@@ -185,10 +176,8 @@ oracle**, at every query budget `kq` (`NARG.Verifier.ofOracle_accepted_of`). -/
 theorem accepted_toRVerifierSealed_of (Qs : ∀ x, M.IOPQueries V x) (kq : ℕ)
     {h : Query k kN kS L → Out k e} {c : Claim X M.SealedProof}
     (hv : M.AcceptsSealed z h c.stmt c.proof (Qs c.stmt)) :
-    (M.toRVerifierSealed z Qs kq).Accepted h c := by
-  change (NARG.Verifier.ofOracle kq ((M.expansion Qs).comap M.unsealClaim)
-      (fun h c => M.AcceptsSealed z h c.stmt c.proof (Qs c.stmt)) Claim.stmt).Accepted h c
-  exact NARG.Verifier.ofOracle_accepted_of hv
+    (M.toRVerifierSealed z Qs kq).Accepted h c :=
+  NARG.Verifier.ofOracle_accepted_of hv
 
 /-- **The sealed verifier at its query budget, classically** under format bounds `NQ`, `N`
 (`toRVerifierSealed` at `kqOf Mg n NQ N`). -/
@@ -263,59 +252,70 @@ theorem state_clause_qrom_sealed {Qs : ∀ x, M.IOPQueries V x} {kq : ℕ} {Z : 
   (QROM.extractionOutputState_eq _ Prod.fst (𝒢.run a) _ vo).trans
     (𝒢.realOutputState_eq_model _ a vo)
 
-/-- **The joint knowledge bound of the sealed verifier in the ROM** with a query budget `kq` of
-its accepting runs (`hkq`): the spBCS joint bound at the unsealed claims (`JointBound.strengthen`).
--/
-theorem jointBoundSealed [DecidableEq X] (hrbr : CausalRBRKnowledgeSound rel V E St ε)
-    {Qs : ∀ x, M.IOPQueries V x} {kq : ℕ} (hkq : M.QueriesAtMost Qs kq) :
+/-- **The joint knowledge bound of the sealed verifier in the ROM** at a seal leaf `z` (`hz`), with
+a query budget `kq` of its accepting runs (`hkq`): the sealed knowledge bound
+(`knowledge_of_causalRBR_rom_joint_sealed`) at the database extractor `dbExtract`, with error
+`knowledgeErrorROMSealed k (b - kq) kq T (maxError ε)` at `b` queries in all, `T` the number of
+Merkle trees. -/
+theorem jointBound_sealed [DecidableEq X] (hz : SealLeaf Mg P z)
+    (hrbr : CausalRBRKnowledgeSound rel V E St ε) {Qs : ∀ x, M.IOPQueries V x} {kq : ℕ}
+    (hkq : M.QueriesAtMost Qs kq) :
     (M.toRVerifierSealed z Qs kq).JointBound rel (M.dbExtract E)
-      fun b => knowledgeErrorROM k b M.senc.digestsPerInput Mg.nJ (maxError ε) :=
-  have hJ : (M.toRVerifier Qs kq).JointBound rel (M.dbExtract E)
-      fun b => knowledgeErrorROM k b M.senc.digestsPerInput Mg.nJ (maxError ε) :=
-    M.jointBound rel E St hrbr Qs hkq
-  hJ.strengthen M.unsealClaim (M.acceptsOn_toRVerifierSealed z Qs kq)
+      fun b => knowledgeErrorROMSealed k (b - kq) kq (Fintype.card M.TreeSig) (maxError ε) :=
+  fun 𝒜 =>
+  (QROM.probUniform_mono fun _ hh =>
+    ⟨(M.accepted_toRVerifierSealed_iff z hz.pos hkq).1 hh.1, hh.2⟩).trans
+    ((M.knowledge_of_causalRBR_rom_joint_sealed rel E St hz Qs hrbr (le_maxError ε) hkq 𝒜).trans_eq
+      (by simp only [show (M.toRVerifierSealed z Qs kq).kq = kq from rfl, Nat.add_sub_cancel]))
 
-/-- **Online extractability of the sealed spBCS verifier in the ROM** with a query budget `kq`
-(`hkq`), at the error of `onlineExtracts_toRVerifier`. -/
-theorem onlineExtracts_toRVerifierSealed [DecidableEq X]
+/-- **Online extractability of the sealed spBCS verifier in the ROM** at a seal leaf `z` (`hz`),
+with a query budget `kq` (`hkq`), at
+`knowledgeErrorROMSealed k t kq T (maxError ε)`, `T` the number of Merkle trees. -/
+theorem onlineExtracts_toRVerifierSealed [DecidableEq X] (hz : SealLeaf Mg P z)
     (hrbr : CausalRBRKnowledgeSound rel V E St ε) {Qs : ∀ x, M.IOPQueries V x} {kq : ℕ}
     (hkq : M.QueriesAtMost Qs kq) {Z : Type} {t : ℕ}
     (𝒢 : NARG.ROM.Adversary (Query k kN kS L) (Out k e) (Claim X M.SealedProof × Z) t) :
     𝒢.OnlineExtracts (M.toRVerifierSealed z Qs kq) NARG.ROM.OracleSampler.lazy.law rel
       (M.dbExtract E) 0
-      (knowledgeErrorROM k (t + kq) M.senc.digestsPerInput Mg.nJ (maxError ε)) :=
-  ROM.onlineExtracts (V := M.toRVerifierSealed z Qs kq) (rel := rel) (ext := M.dbExtract E)
-    (β := fun b => knowledgeErrorROM k b M.senc.digestsPerInput Mg.nJ (maxError ε))
-    (jointBoundSealed hrbr hkq) 𝒢
+      (knowledgeErrorROMSealed k t kq (Fintype.card M.TreeSig) (maxError ε)) := by
+  have := ROM.onlineExtracts (V := M.toRVerifierSealed z Qs kq) (rel := rel) (ext := M.dbExtract E)
+    (β := fun b => knowledgeErrorROMSealed k (b - kq) kq (Fintype.card M.TreeSig) (maxError ε))
+    (jointBound_sealed hz hrbr hkq) 𝒢
+  simpa only [show (M.toRVerifierSealed z Qs kq).kq = kq from rfl, Nat.add_sub_cancel] using this
 
-/-- **Soundness of the sealed spBCS verifier in the ROM** with a query budget `kq` (`hkq`). -/
-theorem soundness_toRVerifierSealed [DecidableEq X] (hrbr : CausalRBRKnowledgeSound rel V E St ε)
-    {Qs : ∀ x, M.IOPQueries V x} {kq : ℕ} (hkq : M.QueriesAtMost Qs kq) {t : ℕ}
+/-- **Soundness of the sealed spBCS verifier in the ROM** at a seal leaf `z` (`hz`), with a query
+budget `kq` (`hkq`), at the error of `onlineExtracts_toRVerifierSealed`. -/
+theorem soundness_toRVerifierSealed [DecidableEq X] (hz : SealLeaf Mg P z)
+    (hrbr : CausalRBRKnowledgeSound rel V E St ε) {Qs : ∀ x, M.IOPQueries V x} {kq : ℕ}
+    (hkq : M.QueriesAtMost Qs kq) {t : ℕ}
     (𝒜 : NARG.ROM.Adversary (Query k kN kS L) (Out k e) (Claim X M.SealedProof) t) :
     𝒜.acceptsFalse (M.toRVerifierSealed z Qs kq) rel ≤
-      knowledgeErrorROM k (t + kq) M.senc.digestsPerInput Mg.nJ (maxError ε) :=
-  ROM.soundness (V := M.toRVerifierSealed z Qs kq) (ext := M.dbExtract E)
-    (β := fun b => knowledgeErrorROM k b M.senc.digestsPerInput Mg.nJ (maxError ε))
-    (jointBoundSealed hrbr hkq) 𝒜
+      knowledgeErrorROMSealed k t kq (Fintype.card M.TreeSig) (maxError ε) := by
+  have := ROM.soundness (V := M.toRVerifierSealed z Qs kq) (ext := M.dbExtract E)
+    (β := fun b => knowledgeErrorROMSealed k (b - kq) kq (Fintype.card M.TreeSig) (maxError ε))
+    (jointBound_sealed hz hrbr hkq) 𝒜
+  simpa only [show (M.toRVerifierSealed z Qs kq).kq = kq from rfl, Nat.add_sub_cancel] using this
 
 /-- **Online extractability of the sealed spBCS argument in the ROM** at the query budget of the
 format bounds (`onlineExtracts_toRVerifierSealed` at `kqOf Mg n NQ N`). -/
-theorem onlineExtracts_rom_sealed [DecidableEq X] (hrbr : CausalRBRKnowledgeSound rel V E St ε)
-    {Qs : ∀ x, M.IOPQueries V x} {NQ N : ℕ} (hb : M.FormatBounds Qs NQ N) {Z : Type} {t : ℕ}
+theorem onlineExtracts_rom_sealed [DecidableEq X] (hz : SealLeaf Mg P z)
+    (hrbr : CausalRBRKnowledgeSound rel V E St ε) {Qs : ∀ x, M.IOPQueries V x} {NQ N : ℕ}
+    (hb : M.FormatBounds Qs NQ N) {Z : Type} {t : ℕ}
     (𝒢 : NARG.ROM.Adversary (Query k kN kS L) (Out k e) (Claim X M.SealedProof × Z) t) :
     𝒢.OnlineExtracts (M.rVerifierSealed z Qs NQ N) NARG.ROM.OracleSampler.lazy.law rel
       (M.dbExtract E) 0
-      (knowledgeErrorROM k (t + kqOf Mg n NQ N) M.senc.digestsPerInput Mg.nJ (maxError ε)) :=
-  onlineExtracts_toRVerifierSealed hrbr hb.queriesAtMost 𝒢
+      (knowledgeErrorROMSealed k t (kqOf Mg n NQ N) (Fintype.card M.TreeSig) (maxError ε)) :=
+  onlineExtracts_toRVerifierSealed hz hrbr hb.queriesAtMost 𝒢
 
 /-- **Soundness of the sealed spBCS argument in the ROM** at the query budget of the format
 bounds (`soundness_toRVerifierSealed` at `kqOf Mg n NQ N`). -/
-theorem soundness_rom_sealed [DecidableEq X] (hrbr : CausalRBRKnowledgeSound rel V E St ε)
-    {Qs : ∀ x, M.IOPQueries V x} {NQ N : ℕ} (hb : M.FormatBounds Qs NQ N) {t : ℕ}
+theorem soundness_rom_sealed [DecidableEq X] (hz : SealLeaf Mg P z)
+    (hrbr : CausalRBRKnowledgeSound rel V E St ε) {Qs : ∀ x, M.IOPQueries V x} {NQ N : ℕ}
+    (hb : M.FormatBounds Qs NQ N) {t : ℕ}
     (𝒜 : NARG.ROM.Adversary (Query k kN kS L) (Out k e) (Claim X M.SealedProof) t) :
     𝒜.acceptsFalse (M.rVerifierSealed z Qs NQ N) rel ≤
-      knowledgeErrorROM k (t + kqOf Mg n NQ N) M.senc.digestsPerInput Mg.nJ (maxError ε) :=
-  soundness_toRVerifierSealed hrbr hb.queriesAtMost 𝒜
+      knowledgeErrorROMSealed k t (kqOf Mg n NQ N) (Fintype.card M.TreeSig) (maxError ε) :=
+  soundness_toRVerifierSealed hz hrbr hb.queriesAtMost 𝒜
 
 /-- **Online extractability of the sealed spBCS verifier in the QROM at the slot constant**
 (`onlineExtracts_toQVerifier_slot` at the sealed verifier): at
@@ -340,43 +340,5 @@ theorem soundness_toQVerifierSealed_slot [DecidableEq X]
       knowledgeError k e kq (t + kq) (Fintype.card M.TreeSig) 0 (maxError ε) :=
   QROM.soundness _ ((M.knowledgeBoundSlot rel E St hrbr Qs kq hkq).strengthen M.unsealClaim _
     (M.acceptsOn_toQVerifierSealed z Qs kq)) 𝒜
-
-/-- **Online extractability of the sealed spBCS verifier in the ROM, with the round errors and
-the collisions charged by entry class** (`onlineExtracts_toRVerifier_typed` at the sealed
-verifier), with a query budget `kq` (`hkq`). -/
-theorem onlineExtracts_toRVerifierSealed_typed [DecidableEq X]
-    (hrbr : CausalRBRKnowledgeSound rel V E St ε) {Qs : ∀ x, M.IOPQueries V x} {kq : ℕ}
-    (hkq : M.QueriesAtMost Qs kq) {Z : Type} {t : ℕ}
-    (𝒢 : NARG.ROM.Adversary (Query k kN kS L) (Out k e) (Claim X M.SealedProof × Z) t) :
-    𝒢.OnlineExtracts (M.toRVerifierSealed z Qs kq) NARG.ROM.OracleSampler.lazy.law rel
-      (M.dbExtract E) 0
-      (knowledgeErrorROMTyped k t kq (Fintype.card M.TreeSig) (maxError ε) (∑ c, ε c)) := by
-  have hJ : (M.toRVerifier Qs kq).JointBound rel (M.dbExtract E)
-      fun b => knowledgeErrorROMTyped k (b - kq) kq (Fintype.card M.TreeSig) (maxError ε)
-        (∑ c, ε c) :=
-    M.jointBound_typed rel E St hrbr Qs hkq
-  have := ROM.onlineExtracts (V := M.toRVerifierSealed z Qs kq) (rel := rel) (ext := M.dbExtract E)
-    (β := fun b => knowledgeErrorROMTyped k (b - kq) kq (Fintype.card M.TreeSig) (maxError ε)
-      (∑ c, ε c))
-    (hJ.strengthen M.unsealClaim (M.acceptsOn_toRVerifierSealed z Qs kq)) 𝒢
-  simpa only [show (M.toRVerifierSealed z Qs kq).kq = kq from rfl, Nat.add_sub_cancel] using this
-
-/-- **Soundness of the sealed spBCS verifier in the ROM, with the round errors and the
-collisions charged by entry class**, at the error of `onlineExtracts_toRVerifierSealed_typed`. -/
-theorem soundness_toRVerifierSealed_typed [DecidableEq X]
-    (hrbr : CausalRBRKnowledgeSound rel V E St ε) {Qs : ∀ x, M.IOPQueries V x} {kq : ℕ}
-    (hkq : M.QueriesAtMost Qs kq) {t : ℕ}
-    (𝒜 : NARG.ROM.Adversary (Query k kN kS L) (Out k e) (Claim X M.SealedProof) t) :
-    𝒜.acceptsFalse (M.toRVerifierSealed z Qs kq) rel ≤
-      knowledgeErrorROMTyped k t kq (Fintype.card M.TreeSig) (maxError ε) (∑ c, ε c) := by
-  have hJ : (M.toRVerifier Qs kq).JointBound rel (M.dbExtract E)
-      fun b => knowledgeErrorROMTyped k (b - kq) kq (Fintype.card M.TreeSig) (maxError ε)
-        (∑ c, ε c) :=
-    M.jointBound_typed rel E St hrbr Qs hkq
-  have := ROM.soundness (V := M.toRVerifierSealed z Qs kq) (ext := M.dbExtract E)
-    (β := fun b => knowledgeErrorROMTyped k (b - kq) kq (Fintype.card M.TreeSig) (maxError ε)
-      (∑ c, ε c))
-    (hJ.strengthen M.unsealClaim (M.acceptsOn_toRVerifierSealed z Qs kq)) 𝒜
-  simpa only [show (M.toRVerifierSealed z Qs kq).kq = kq from rfl, Nat.add_sub_cancel] using this
 
 end GordieHowe.SPBCS

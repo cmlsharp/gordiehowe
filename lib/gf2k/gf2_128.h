@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: kProtocolFieldId and max_rs_domain (the subfield size)
+// Modified 2026 by Chad Sharp and Paul Grubbs: kProtocolFieldId and max_rs_domain (the subfield size); on x86, products by Karatsuba (gf2_128_karatsuba_mul)
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GF2K_GF2_128_H_
 #define PRIVACY_PROOFS_ZK_LIB_GF2K_GF2_128_H_
@@ -30,6 +30,44 @@
 #include "util/panic.h"
 
 namespace proofs {
+
+#if defined(__x86_64__) || defined(__i386__)
+// The unreduced product of X and Y, the three parts of gf2k/sysdep.h's
+// gf2_128_accum_t (x^0, x^64 and x^128 coefficients), by Karatsuba: the
+// middle part is (x0 + x1)(y0 + y1) + x0 y0 + x1 y1, three carry-less
+// products where the schoolbook product takes four. The parts are the
+// schoolbook's, bit for bit.
+static inline void gf2_128_karatsuba_parts(gf2_128_elt_t x, gf2_128_elt_t y,
+                                           gf2_128_elt_t& t0,
+                                           gf2_128_elt_t& t1,
+                                           gf2_128_elt_t& t2) {
+  t0 = _mm_clmulepi64_si128(x, y, 0x00);
+  t2 = _mm_clmulepi64_si128(x, y, 0x11);
+  // The 64-bit halves of X and of Y added, in the low half.
+  const gf2_128_elt_t xs = _mm_xor_si128(x, _mm_shuffle_epi32(x, 0x4e));
+  const gf2_128_elt_t ys = _mm_xor_si128(y, _mm_shuffle_epi32(y, 0x4e));
+  t1 = _mm_xor_si128(_mm_clmulepi64_si128(xs, ys, 0x00),
+                     _mm_xor_si128(t0, t2));
+}
+
+// gf2_128_mul's product: the parts by Karatsuba, then its reduction.
+static inline gf2_128_elt_t gf2_128_karatsuba_mul(gf2_128_elt_t x,
+                                                  gf2_128_elt_t y) {
+  gf2_128_elt_t t0, t1, t2;
+  gf2_128_karatsuba_parts(x, y, t0, t1, t2);
+  return gf2_128_reduce(t0, gf2_128_reduce(t1, t2));
+}
+
+// gf2_128_mac's sum: the parts by Karatsuba, added into ACC.
+static inline void gf2_128_karatsuba_mac(gf2_128_accum_t& acc,
+                                         gf2_128_elt_t x, gf2_128_elt_t y) {
+  gf2_128_elt_t t0, t1, t2;
+  gf2_128_karatsuba_parts(x, y, t0, t1, t2);
+  acc[0] = _mm_xor_si128(acc[0], t0);
+  acc[1] = _mm_xor_si128(acc[1], t1);
+  acc[2] = _mm_xor_si128(acc[2], t2);
+}
+#endif
 
 struct BinaryFieldTypeTag {};
 
@@ -71,7 +109,14 @@ class GF2_128 {
   // hard-checks u < 2^kSubFieldBits, so the domain IS the subfield.  A domain
   // test based on kSubFieldBytes would hold for this field and does not
   // generalize.
-  size_t max_rs_domain() const { return k1 << kSubFieldBits; }
+  // A 64-bit subfield's domain exceeds size_t: every size is admitted.
+  size_t max_rs_domain() const {
+    if constexpr (kSubFieldBits < 64) {
+      return k1 << kSubFieldBits;
+    } else {
+      return SIZE_MAX;
+    }
+  }
 
   static_assert(kBits == 8u * kBytes);
   static_assert(kSubFieldBits == 8u * kSubFieldBytes);
@@ -246,8 +291,14 @@ class GF2_128 {
   Elt subf(const Elt& x, const Elt& y) const {
     return Elt{gf2_128_add(x.n, y.n)};
   }
+  // On x86 the product by Karatsuba (three carry-less products in place of
+  // four); the same element.
   Elt mulf(const Elt& x, const Elt& y) const {
+#if defined(__x86_64__) || defined(__i386__)
+    return Elt{gf2_128_karatsuba_mul(x.n, y.n)};
+#else
     return Elt{gf2_128_mul(x.n, y.n)};
+#endif
   }
   Elt negf(const Elt& x) const { return x; }
 
@@ -258,7 +309,11 @@ class GF2_128 {
   void neg(Elt& a) const { /* noop */ }
   void invert(Elt& a) const { a = invertf(a); }
   void mac(Accum& a, const Elt& x, const Elt& y) const {
+#if defined(__x86_64__) || defined(__i386__)
+    gf2_128_karatsuba_mac(a.acc, x.n, y.n);
+#else
     gf2_128_mac(a.acc, x.n, y.n);
+#endif
   }
 
   Elt zero() const { return Elt{}; }

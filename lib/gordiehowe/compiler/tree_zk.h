@@ -2144,13 +2144,14 @@ struct LinkStep {
 // row over L, on the messages MSG. The input row's weights are dense: every
 // private input, the packed bits among them, is a term at its L position
 // (the bit node's stage forms them as it does any row's). AUX: the prover's
-// input weights.
+// input weights. CUT: the verifier's GKR rounds segment (SingleHand::replay).
 template <class F, class Hash>
 void gkr_rows_single(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
                      const std::vector<typename F::Elt> &msg,
                      const std::vector<typename F::Elt> *aux,
                      BasicTranscript<Hash> &ts, TreeRows<F> &rows,
-                     const F &f, const LinkStep<F, Hash> *link = nullptr) {
+                     const F &f, const LinkStep<F, Hash> *link = nullptr,
+                     IssuedRounds *cut = nullptr) {
   using Llc = LigeroLinearConstraint<F>;
   const Circuit<F> &c = *plan.c;
   const TreeLayout<F> &l = *plan.layout;
@@ -2168,7 +2169,7 @@ void gkr_rows_single(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
   trace.step("rows.layers", 0, 0, -1, c.nl, [&] {
     in_claim.emplace(ZkSingleHand<F>::constraints(
         c, *plan.single, msg.data(), aux, a, b, ts, l.pad_L, f, ci,
-        scratch != nullptr ? &scratch->gkr : nullptr));
+        scratch != nullptr ? &scratch->gkr : nullptr, cut));
     rows.add_sparse(a, b, 0);
   });
   const auto &in = *in_claim;
@@ -2681,9 +2682,11 @@ class TreeVerifier {
   }
 
   // List-radius Ligero: the low-degree round (zk_verifier.h's recv_ldt).
-  void recv_ldt(const ZkProof<F, Hash> &zk, BasicTranscript<Hash> &t) {
+  // TRACE, when set, as LigeroVerifier::receive_ldt's.
+  void recv_ldt(const ZkProof<F, Hash> &zk, BasicTranscript<Hash> &t,
+                LigeroTrace<Hash> *trace = nullptr) {
     LigeroVerifier<F, RSF, Hash>::receive_ldt(*plan_.param, zk.com_proof, t,
-                                              u_ldt_, f_);
+                                              u_ldt_, f_, trace);
     have_ldt_ = true;
   }
 
@@ -2698,29 +2701,36 @@ class TreeVerifier {
     rows->rows.routed = &plan_.routed;
     return rows;
   }
-  // GKR's rows on TV into ROWS; nothing without GKR.
+  // GKR's rows on TV into ROWS; nothing without GKR. ZEROS, when set,
+  // receives the record of the sumcheck preamble's zero run
+  // (ZkCommon::initialize_sumcheck_fiat_shamir). ROUNDS, when set, the
+  // single-hand rounds' segment (SingleHand::replay's cut).
   void verify_gkr(const ZkProof<F, Hash> &zk, const Dense<F> &pub,
-                  BasicTranscript<Hash> &tv, ProofRows<F> &pr) const {
+                  BasicTranscript<Hash> &tv, ProofRows<F> &pr,
+                  ZeroRunRecord *zeros = nullptr,
+                  IssuedRounds *rounds = nullptr) const {
     if (!plan_.gkr) return;
     const Circuit<F> &c = *plan_.c;
     Challenge<F> &ch = pr.ch;
     TreeRows<F> &rows = pr.rows;
     profiling::Scope sc(F::kCharacteristicTwo ? "bin.v.gkr" : "odd.v.gkr");
-    ZkCommon<F>::initialize_sumcheck_fiat_shamir(tv, c, f_);
+    ZkCommon<F>::initialize_sumcheck_fiat_shamir(tv, c, f_, zeros);
     if (plan_.fe.single_hand) {
       gkr_rows_single(plan_, pub, zk.single_hand,
                       static_cast<const std::vector<Elt> *>(nullptr), tv, rows,
-                      f_, link_step);
+                      f_, link_step, rounds);
       return;
     }
+    check(rounds == nullptr, "a rounds segment needs the single-hand sumcheck");
     check(link_step == nullptr, "a link needs the single-hand sumcheck");
     gkr_rows(plan_, pub, zk.proof,
              static_cast<const ProofAux<F> *>(nullptr), tv, ch, rows, f_);
   }
   // The domain's own rows, the packing stages, the root and the Ligero
-  // check, on TV.
+  // check, on TV. TRACE, when set, as LigeroVerifier::verify's.
   bool verify_rest(const ZkProof<F, Hash> &zk, BasicTranscript<Hash> &tv,
-                   const ExtraRows<F> &extra, ProofRows<F> &pr) const {
+                   const ExtraRows<F> &extra, ProofRows<F> &pr,
+                   LigeroTrace<Hash> *trace = nullptr) const {
     TreeRows<F> &rows = pr.rows;
     const TreeLayout<F> &l = *plan_.layout;
     if (zk.packed_m.size() != plan_.packed_m() ||
@@ -2762,7 +2772,8 @@ class TreeVerifier {
       check(linear_rows(extra.n) == b.size(), "the linear test's rows");
       const bool ok = LigeroVerifier<F, RSF, Hash>::verify(
           &why, *plan_.param, zk.com, zk.com_proof, tv, b.size(), a.size(),
-          a.data(), b.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt());
+          a.data(), b.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt(),
+          trace);
       return ok;
     }
     pack = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.v.pack.root" : "odd.v.pack.root");
@@ -2794,7 +2805,7 @@ class TreeVerifier {
     check(linear_rows(extra.n) == rhs.size(), "the linear test's rows");
     const bool ok = LigeroVerifier<F, RSF, Hash>::verify(
         &why, *plan_.param, zk.com, zk.com_proof, tv, rhs.size(), 0, nullptr,
-        rhs.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt());
+        rhs.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt(), trace);
     return ok;
   }
 

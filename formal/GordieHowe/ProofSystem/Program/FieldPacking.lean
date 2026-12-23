@@ -160,6 +160,34 @@ def FieldInterp.Packing.desc {F : FieldInterp} (Pk : F.Packing) (D : PackingDesc
   hasNodes := Pk.nodes.isSome
   masks := D.masks.map fun x => (x.1, x.2.1, x.2.2.1,
     ((Pk.edge x.1 x.2.1 x.2.2.1).map fun kit => (kit.masks.nPre, kit.masks.nOwn)).getD (0, 0))
+  bases := D.bases
+
+/-- **The packing descriptor of `Pk` at the queries of `D`, at an edge shape**: `Pk.desc D` with
+the edges' answers read from `shape` and their mask cells from `nums` (`(0, 0)` off `shape`). When
+`Pk`'s edges are realized exactly at `shape` with the mask cells `nums`, it is `Pk.desc D`
+(`desc_eq_shapeDesc`), and it reads `Pk`'s edges nowhere. -/
+def FieldInterp.Packing.shapeDesc {F : FieldInterp} (Pk : F.Packing)
+    (shape : ℕ → ℕ → PackingMode → Bool) (nums : ℕ → ℕ → PackingMode → ℕ × ℕ)
+    (D : PackingDesc) : PackingDesc where
+  n := Pk.n
+  q := Pk.q
+  edges := D.edges.map fun x => (x.1, x.2.1, x.2.2.1, shape x.1 x.2.1 x.2.2.1)
+  nodeDegs := D.nodeDegs.map fun x => (x.1, Pk.nodeDeg x.1)
+  skips := D.skips.map fun x => (x.1, x.2.1, (Pk.skip x.1 x.2.1).isSome)
+  hasNodes := Pk.nodes.isSome
+  masks := D.masks.map fun x => (x.1, x.2.1, x.2.2.1,
+    if shape x.1 x.2.1 x.2.2.1 then nums x.1 x.2.1 x.2.2.1 else (0, 0))
+  bases := D.bases
+
+/-- **A packing's descriptor is its shape descriptor** when its edges are realized exactly at
+`shape` (`hs`) with the mask cells `nums` (`hm`). -/
+theorem FieldInterp.Packing.desc_eq_shapeDesc {F : FieldInterp} (Pk : F.Packing)
+    (shape : ℕ → ℕ → PackingMode → Bool) (nums : ℕ → ℕ → PackingMode → ℕ × ℕ)
+    (hs : ∀ m d mode, (Pk.edge m d mode).isSome = shape m d mode)
+    (hm : ∀ m d mode, ((Pk.edge m d mode).map fun kit => (kit.masks.nPre, kit.masks.nOwn)).getD
+      (0, 0) = if shape m d mode then nums m d mode else (0, 0)) (D : PackingDesc) :
+    Pk.desc D = Pk.shapeDesc shape nums D := by
+  simp only [desc, shapeDesc, hs, hm]
 
 /-- **The masking of a certified Ligero shape** at message length `block` and block length `N`:
 untested masks (`untested`) with the mask agreement threshold `a`, the mask list size `l` and the

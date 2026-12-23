@@ -356,7 +356,8 @@ void cheaters() {
   // (test_switches.h) stops on it, and without that check the word takes
   // one coordinate of it and the proof is rejected.
   {
-    SecureRandomEngine rng;
+    // A fixed seed, so the cheater's proof repeats across runs.
+    threads_testing::SeededEngine rng(7);
     auto outside = rng.elt(f);
     while (f.in_subfield(outside)) outside = rng.elt(f);
     const bool was = compiler::test_switches().subfield_check;

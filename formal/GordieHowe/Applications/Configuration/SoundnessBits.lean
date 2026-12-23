@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.Applications.Configuration.ZKBits
+public import GordieHowe.Applications.Configuration.Sealed
 
 @[expose] public section
 
@@ -36,7 +37,17 @@ This module bounds them in that form:
 * `GordieHowe.Configuration.knowledgeBudgetROM_le_two_rpow`,
   `GordieHowe.Configuration.knowledgeBudgetQROM_le_two_rpow`: the budget below `2^s` from its
   value at the figures (`ReadsFigures`, and for the classical budget the configuration's `errorSum`)
-  bounded by a dyadic ratio `M / 2^E`.
+  bounded by a dyadic ratio `M / 2^E`;
+* at a sealed configuration, the classical extraction error is `Sealed.extractionErrorROM C t`
+  and the classical simulation-extraction error at the figures
+  `Sealed.simExtractionErrorROMAtFigures tq Q`, both the sealed error
+  `knowledgeErrorROMSealed`, at `kq` and `kq + 1` verifier queries:
+  `GordieHowe.Configuration.sealedKnowledgeBudgetROM`, its per-query budget below `U` queries;
+  `GordieHowe.Configuration.SoundnessBits.knowledgeErrorROMSealed_le_bits`,
+  `GordieHowe.Configuration.SoundnessBits.sealedExtractionErrorROM_le_bits` and
+  `GordieHowe.Configuration.SoundnessBits.sealedSimExtractionErrorROMAtFigures_le_bits`, their bit
+  security from the budget; `GordieHowe.Configuration.sealedKnowledgeBudgetROM_le_two_rpow`, the
+  budget at the figures.
 -/
 
 namespace GordieHowe.Configuration
@@ -73,6 +84,16 @@ most `m` domains (`knowledgeErrorROM_le_bits`). -/
 noncomputable def knowledgeBudgetROM (U m : ℕ) : ℝ :=
   (2 * (R.errorMax : ℝ) + R.errorSum) / 2 ^ R.errorExp +
     (1 + R.kq) * ((max 2 m + 1) * (U + R.kq)) / 2 ^ (8 * R.k)
+
+/-- **The sealed classical knowledge budget below `U` queries**, at a bound `m` on the domains
+and `kq` verifier queries: `errorMax/2^errorExp + ((max 2 m + 1)(U + 2 kq + kq²) + 2 kq)/2^(8k + 1)`.
+For `1 ≤ t ≤ U`, `knowledgeErrorROMSealed k t kq m (errorMax/2^errorExp) ≤ t ·` this budget
+(`knowledgeErrorROMSealed_le_bits`): `2 C(t + kq, 2) ≤ (t + kq)² ≤ t (U + 2 kq + kq²)` and
+`kq ≤ t kq`. The sealed extraction error is at `kq` (`sealedExtractionErrorROM_le_bits`), the
+sealed simulation-extraction error at `kq + 1` (`sealedSimExtractionErrorROMAtFigures_le_bits`). -/
+noncomputable def sealedKnowledgeBudgetROM (U m kq : ℕ) : ℝ :=
+  (R.errorMax : ℝ) / 2 ^ R.errorExp +
+    ((max 2 m + 1) * (U + 2 * kq + kq ^ 2) + 2 * kq) / 2 ^ (8 * R.k + 1)
 
 /-- **The quantum knowledge budget below `U` queries**:
 `2^9/2^(4k) + 6 (U + 2 kq + kq²) (errorMax/2^errorExp + D (U + kq)/2^(8k))`. For `1 ≤ t ≤ U`,
@@ -196,6 +217,92 @@ theorem knowledgeErrorROM_le_bits (C : R.ProofSystem) {U e m : ℕ} {lam : ℝ}
     _ = t * R.knowledgeBudgetROM U m := by rw [knowledgeBudgetROM]; ring
     _ ≤ t * 2 ^ (-lam) := mul_le_mul_of_nonneg_left hB (by positivity)
 
+/-- **The bit security of the sealed knowledge error at `kq` verifier queries**: if
+`λ · 100 = e`, `2^e ≤ U^100` and the sealed budget at `U`, `m` and `kq` is at most `2^-λ`, then for
+every `t ≥ 1` hash queries, `min(1, knowledgeErrorROMSealed k t kq m (errorMax/2^errorExp)) ≤
+t · 2^-λ`: below `2^λ` queries, `2 C(t + kq, 2) ≤ t (U + 2 kq + kq²)` and `kq ≤ t kq`. -/
+theorem knowledgeErrorROMSealed_le_bits {U e m kq : ℕ} {lam : ℝ} (hs : lam * 100 = e)
+    (hU : 2 ^ e ≤ U ^ 100) (hB : R.sealedKnowledgeBudgetROM U m kq ≤ 2 ^ (-lam)) :
+    BitSecurityAtLeast
+      (fun t => knowledgeErrorROMSealed R.k t kq m ((R.errorMax : ℝ≥0) / 2 ^ R.errorExp)) lam := by
+  intro t ht
+  have hfin := knowledgeErrorROMSealed_ne_top R.k t kq m ((R.errorMax : ℝ≥0) / 2 ^ R.errorExp)
+  rcases le_or_gt 1 ((t : ℝ) * 2 ^ (-lam)) with h1 | h1
+  · exact (ENNReal.toReal_mono ENNReal.one_ne_top (min_le_left _ _)).trans (by simpa using h1)
+  have htU := le_of_mul_two_rpow_lt (two_rpow_le_of_le_pow (by norm_num) (by exact_mod_cast hs)
+    hU) h1
+  have ht1 : (1 : ℝ) ≤ t := by exact_mod_cast ht
+  refine (ENNReal.toReal_mono hfin (min_le_right _ _)).trans ?_
+  rw [knowledgeErrorROMSealed_toReal, Nat.cast_mul]
+  have hK : (0 : ℝ) ≤ kq := Nat.cast_nonneg _
+  have hP : (0 : ℝ) < 2 ^ (8 * R.k) := by positivity
+  have hD : (0 : ℝ) ≤ ((max 2 m + 1 : ℕ) : ℝ) := Nat.cast_nonneg _
+  have hc : (2 : ℝ) * ((t + kq).choose 2 : ℕ) ≤ t * (U + 2 * kq + kq ^ 2) := by
+    have h2 : 2 * (t + kq).choose 2 ≤ (t + kq) * (t + kq) := by
+      rw [Nat.choose_two_right]
+      exact (Nat.mul_div_le _ 2).trans (Nat.mul_le_mul_left _ (Nat.sub_le _ _))
+    have h2' : (2 : ℝ) * ((t + kq).choose 2 : ℕ) ≤ ((t : ℝ) + kq) * (t + kq) := by
+      exact_mod_cast h2
+    nlinarith [mul_le_mul_of_nonneg_left htU (by positivity : (0 : ℝ) ≤ t),
+      mul_le_mul_of_nonneg_right ht1 (sq_nonneg (kq : ℝ))]
+  have hcoll : (((max 2 m + 1 : ℕ) : ℝ) * ((t + kq).choose 2 : ℕ)) / 2 ^ (8 * R.k) +
+      (kq : ℝ) / 2 ^ (8 * R.k) ≤
+        t * ((((max 2 m + 1 : ℕ) : ℝ) * (U + 2 * kq + kq ^ 2) + 2 * kq) /
+          2 ^ (8 * R.k + 1)) := by
+    rw [← add_div, pow_succ, ← mul_div_assoc, div_le_div_iff₀ hP (by positivity)]
+    have h1' := mul_le_mul_of_nonneg_left hc hD
+    have h2' : (kq : ℝ) ≤ t * kq := le_mul_of_one_le_left hK ht1
+    have key : (((max 2 m + 1 : ℕ) : ℝ) * ((t + kq).choose 2 : ℕ) + kq) * 2 ≤
+        t * (((max 2 m + 1 : ℕ) : ℝ) * (U + 2 * kq + kq ^ 2) + 2 * kq) := by
+      linarith
+    calc _ = (2 : ℝ) ^ (8 * R.k) * ((((max 2 m + 1 : ℕ) : ℝ) * ((t + kq).choose 2 : ℕ) +
+          kq) * 2) := by ring
+      _ ≤ (2 : ℝ) ^ (8 * R.k) *
+          (t * (((max 2 m + 1 : ℕ) : ℝ) * (U + 2 * kq + kq ^ 2) + 2 * kq)) :=
+        mul_le_mul_of_nonneg_left key hP.le
+      _ = _ := by ring
+  have hcoe : (((R.errorMax : ℝ≥0) / 2 ^ R.errorExp : ℝ≥0) : ℝ) =
+      (R.errorMax : ℝ) / 2 ^ R.errorExp := by simp
+  rw [hcoe, add_assoc]
+  calc (t : ℝ) * ((R.errorMax : ℝ) / 2 ^ R.errorExp) +
+        ((((max 2 m + 1 : ℕ) : ℝ) * ((t + kq).choose 2 : ℕ)) / 2 ^ (8 * R.k) +
+          (kq : ℝ) / 2 ^ (8 * R.k))
+      ≤ t * ((R.errorMax : ℝ) / 2 ^ R.errorExp) +
+          t * ((((max 2 m + 1 : ℕ) : ℝ) * (U + 2 * kq + kq ^ 2) + 2 * kq) /
+            2 ^ (8 * R.k + 1)) := add_le_add le_rfl hcoll
+    _ = t * R.sealedKnowledgeBudgetROM U m kq := by
+        rw [sealedKnowledgeBudgetROM]
+        push_cast
+        ring
+    _ ≤ t * 2 ^ (-lam) := mul_le_mul_of_nonneg_left hB (by positivity)
+
+/-- **The bit security of knowledge soundness of a sealed argument in the ROM** (the errors of
+`knowledge_soundness_rom_at` and `soundness_rom_at` at the sealed argument): if the proof system's
+IOP has at most `m` domains, `λ · 100 = e`, `2^e ≤ U^100` and the sealed budget at `U`, `m` and
+`kq` is at most `2^-λ`, then for every `t ≥ 1` hash queries,
+`min(1, Sealed.extractionErrorROM C t) ≤ t · 2^-λ` (`knowledgeErrorROMSealed_le_bits`). -/
+theorem sealedExtractionErrorROM_le_bits (C : R.ProofSystem) {U e m : ℕ} {lam : ℝ}
+    (hm : (R.iop C).m ≤ m) (hs : lam * 100 = e) (hU : 2 ^ e ≤ U ^ 100)
+    (hB : R.sealedKnowledgeBudgetROM U m R.kq ≤ 2 ^ (-lam)) :
+    BitSecurityAtLeast (Sealed.extractionErrorROM R C) lam :=
+  (knowledgeErrorROMSealed_le_bits R hs hU hB).mono fun _ => knowledgeErrorROMSealed_mono hm le_rfl
+
+/-- **The bit security of weak online simulation extractability of a sealed argument in the ROM
+at the configuration's figures** (the error of `weak_online_simulation_extractability_rom_at_figures`
+at the sealed argument, `Sealed.simExtractionErrorROMAtFigures tq Q`, which reads only
+`t = tq + Q q̄`, `q̄ = simQueriesBound`; it is stated at `Q = 0`, `t = tq`): if the configuration
+bounds the domains by `m` (`hm`), `λ · 100 = e`, `2^e ≤ U^100` and the sealed budget at `U`, `m`
+and `kq + 1` is at most `2^-λ`, then for every `t ≥ 1` hash queries,
+`min(1, Sealed.simExtractionErrorROMAtFigures t 0) ≤ t · 2^-λ`
+(`knowledgeErrorROMSealed_le_bits`). -/
+theorem sealedSimExtractionErrorROMAtFigures_le_bits {U e m : ℕ} {lam : ℝ} (hm : R.domains ≤ m)
+    (hs : lam * 100 = e) (hU : 2 ^ e ≤ U ^ 100)
+    (hB : R.sealedKnowledgeBudgetROM U m (R.kq + 1) ≤ 2 ^ (-lam)) :
+    BitSecurityAtLeast (fun t => Sealed.simExtractionErrorROMAtFigures R F t 0) lam :=
+  (knowledgeErrorROMSealed_le_bits R hs hU hB).mono fun t => by
+    simp only [Sealed.simExtractionErrorROMAtFigures, zero_mul, add_zero]
+    exact knowledgeErrorROMSealed_mono hm le_rfl
+
 /-- **The bit security of the paper's quantum extraction error**: if `λ · 100 = e`,
 `2^e ≤ U^100` and the quantum budget at `U` is at most `2^-λ`, then for every `t ≥ 1` hash queries,
 `min(1, knowledgeErrorQROMAtFigures (t + kq)) ≤ t · 2^-λ`: the paper's `λ(errks)` is at least
@@ -263,6 +370,19 @@ theorem knowledgeBudgetROM_le_two_rpow (hR : R.ReadsFigures kS f) {es : ℕ}
   refine real_le_two_rpow_of_le_ratio (n := 100) (by norm_num) (by exact_mod_cast hs) ?_ h
   rw [knowledgeBudgetROM, hR.kq_eq, hR.errorMax_eq, hR.errorExp_eq, hR.k_eq, hes]
   exact hx
+
+/-- **The sealed classical knowledge budget below a real power of two**, from its value at the
+figures `f` (`ReadsFigures`) bounded by a dyadic ratio `M / 2^E`, with `s · 100 = −e` and
+`M^100 · 2^e ≤ (2^E)^100` (`real_le_two_rpow_of_le_ratio`). -/
+theorem sealedKnowledgeBudgetROM_le_two_rpow (hR : R.ReadsFigures kS f) {U m j M E e : ℕ}
+    {s : ℝ} (hs : s * 100 = -(e : ℝ))
+    (hx : (f.errorMax : ℝ) / 2 ^ f.errorExp +
+      ((max 2 m + 1) * (U + 2 * (f.kq + j) + (f.kq + j) ^ 2) + 2 * (f.kq + j)) /
+        2 ^ (8 * f.k + 1) ≤ M / 2 ^ E)
+    (h : M ^ 100 * 2 ^ e ≤ (2 ^ E) ^ 100) : R.sealedKnowledgeBudgetROM U m (R.kq + j) ≤ 2 ^ s := by
+  refine real_le_two_rpow_of_le_ratio (n := 100) (by norm_num) (by exact_mod_cast hs) ?_ h
+  rw [sealedKnowledgeBudgetROM, hR.kq_eq, hR.errorMax_eq, hR.errorExp_eq, hR.k_eq]
+  exact_mod_cast hx
 
 /-- **The quantum knowledge budget below a real power of two**, from its value at the figures
 `f` (`ReadsFigures`) bounded by a dyadic ratio `M / 2^E`, with `s · 100 = −e` and

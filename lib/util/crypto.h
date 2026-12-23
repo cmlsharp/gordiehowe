@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: AES PRF removed; SHA-256 and new SHA384 classes with digest-size and name traits, and statement-digest helpers
+// Modified 2026 by Chad Sharp and Paul Grubbs: AES PRF removed; SHA-256 and new SHA384 classes with digest-size and name traits, and statement-digest helpers, SHA-256's zero runs (zero_run), SHA-256 segment capture (absorb_segment)
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_UTIL_CRYPTO_H_
 #define PRIVACY_PROOFS_ZK_LIB_UTIL_CRYPTO_H_
@@ -29,7 +29,11 @@
 #include <cstdint>
 #include <cstring>
 
+#include <optional>
+
 #include "util/panic.h"
+#include "util/sha256_zero_run.h"
+#include "util/sha256_segment.h"
 #include "openssl/sha.h"
 #include "openssl/evp.h"
 
@@ -58,7 +62,15 @@ class SHA256 {
   void DigestData(uint8_t digest[/* kSHA256DigestSize */]) {
     SHA256_Final(digest, &sha_);
   }
+  bool absorb_segment(SHA256Segment& segment, std::span<const uint8_t> data) {
+    return segment.absorb(sha_, data);
+  }
   void CopyState(const SHA256& src) { sha_ = src.sha_; }
+  // The run of ZEROS zero bytes this hash is about to absorb
+  // (SHA256ZeroRun::from_prefix); the hash is unchanged.
+  std::optional<SHA256ZeroRun> zero_run(size_t zeros) const {
+    return SHA256ZeroRun::from_prefix(sha_, zeros);
+  }
 
   void Update8(uint64_t x) {
     uint8_t buf[8];

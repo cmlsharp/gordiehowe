@@ -21,7 +21,13 @@ struct ProveSeams {
   // draws its randomness from std::mt19937_64 seeded with the value,
   // restarted per proof, in place of the caller's engine, and prints
   //   GH_PROOF_DIGEST <SHA-256 of the proof, hex> bytes=<size>
-  // Draws come in one order only single-threaded or with SERIAL_COMMITMENTS.
+  // The proof repeats across runs in every mode. Single-threaded and with
+  // SERIAL_COMMITMENTS the commitments draw from the stream in domain order,
+  // so the two give the same proof; on the pool each domain's commitment
+  // draws from its own stream, seeded from the stream in domain order before
+  // the dispatch (system.h), which gives another proof, one that does not
+  // depend on the schedule. Without the seam the pool's commitments draw
+  // from their threads' engines over OpenSSL's CSPRNG (threads.h).
   std::optional<uint64_t> fixed_seed;
   // The commitments' computations in domain order on the calling thread,
   // even in multi-threaded mode. The proof does not change.

@@ -87,6 +87,7 @@
 #include <vector>
 
 #include "arrays/eqs.h"
+#include "gf2k/gf2_128_x4.h"
 #include "gordiehowe/compiler/prover_scratch.h"
 #include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/core.h"
@@ -98,6 +99,108 @@
 #include "util/prover_profile.h"
 
 namespace proofs::gordiehowe::compiler {
+
+// A monomial of a relation of degree at most 2 on a round's tables: its
+// operands' rows (Y null: degree 1) and its coefficient (UNIT: one, no
+// scaling).
+template <class F>
+struct SkipQuadratic {
+  const typename F::Elt *x, *y;
+  bool unit;
+  typename F::Elt coeff;
+};
+
+// The masked skip's loops over pairs of rows (MaskedFieldSkip's fold and
+// quadratic_round_sums) on several pairs at once: each takes the pairs from
+// B on that it can and returns the first it left, which the caller's loop
+// of F's own operations runs from. This one takes none, so a field without
+// a specialization, CountingField among them (op_counts.h), runs the
+// caller's loop on every pair. A specialization gives the elements the
+// caller's loop gives; only the instructions differ.
+template <class F>
+struct SkipPairs {
+  using Elt = typename F::Elt;
+  // DST[i] = SRC[2i] + S (SRC[2i + 1] - SRC[2i]) for pairs i from B
+  // below E; DST may be SRC.
+  static size_t fold(const F &, const Elt *, Elt *, const Elt &, size_t b,
+                     size_t) {
+    return b;
+  }
+  // ACC[0] += e_i q1_i and, at degree 2, ACC[1] += e_i q2_i for pairs i
+  // from B below E (quadratic_round_sums).
+  static size_t quadratic(const F &, const std::vector<SkipQuadratic<F>> &,
+                          const Elt *, unsigned, size_t b, size_t,
+                          std::vector<typename F::Accum> &) {
+    return b;
+  }
+};
+
+#if defined(GF2_128_X4)
+// GF(2^128): four pairs per 512-bit register, a lane per pair
+// (gf2k/gf2_128_x4.h): the products are the field's, and the round sums
+// add the same unreduced products, so the elements are the ones of F's
+// own loops. The pair count is public (the live rows), so the split between
+// these blocks and the caller's loop is too.
+template <size_t kSub>
+struct SkipPairs<GF2_128<kSub>> {
+  using F = GF2_128<kSub>;
+  using Elt = typename F::Elt;
+  static_assert(sizeof(Elt) == 16, "a GF(2^128) element is 128 bits");
+
+  static size_t fold(const F &, const Elt *src, Elt *dst, const Elt &s,
+                     size_t b, size_t e) {
+    const __m512i sv = _mm512_broadcast_i32x4(s.n);
+    // Pairs i .. i + 3 read rows 2i .. 2i + 7, all loaded before entries
+    // i .. i + 3 are written, and later blocks read rows from 2i + 8 on:
+    // in place, no row is written before it is read.
+    for (; b + 4 <= e; b += 4) {
+      __m512i x0, x1;
+      gf2_128_pairs_x4(src + 2 * b, x0, x1);
+      const __m512i d = _mm512_xor_si512(x1, x0);
+      _mm512_storeu_si512(dst + b,
+                          _mm512_xor_si512(x0, gf2_128_mul_x4(sv, d)));
+    }
+    return b;
+  }
+
+  static size_t quadratic(const F &, const std::vector<SkipQuadratic<F>> &ms,
+                          const Elt *e, unsigned degree, size_t b, size_t en,
+                          std::vector<typename F::Accum> &acc) {
+    Gf2_128AccumX4 a1, a2;
+    for (; b + 4 <= en; b += 4) {
+      __m512i q1 = _mm512_setzero_si512(), q2 = _mm512_setzero_si512();
+      for (const SkipQuadratic<F> &mm : ms) {
+        const __m512i c = _mm512_broadcast_i32x4(mm.coeff.n);
+        __m512i x0, x1;
+        gf2_128_pairs_x4(mm.x + 2 * b, x0, x1);
+        const __m512i dx = _mm512_xor_si512(x1, x0);
+        if (mm.y == nullptr) {
+          q1 = _mm512_xor_si512(q1, mm.unit ? dx : gf2_128_mul_x4(c, dx));
+          continue;
+        }
+        __m512i y0, y1;
+        gf2_128_pairs_x4(mm.y + 2 * b, y0, y1);
+        const __m512i dy = _mm512_xor_si512(y1, y0);
+        __m512i t1 = _mm512_xor_si512(gf2_128_mul_x4(dx, y0),
+                                      gf2_128_mul_x4(x0, dy));
+        __m512i t2 = gf2_128_mul_x4(dx, dy);
+        if (!mm.unit) {
+          t1 = gf2_128_mul_x4(t1, c);
+          t2 = gf2_128_mul_x4(t2, c);
+        }
+        q1 = _mm512_xor_si512(q1, t1);
+        q2 = _mm512_xor_si512(q2, t2);
+      }
+      const __m512i ev = _mm512_loadu_si512(e + b);
+      a1.mac(ev, q1);
+      if (degree == 2) a2.mac(ev, q2);
+    }
+    a1.add_into(acc[0].acc);
+    if (degree == 2) a2.add_into(acc[1].acc);
+    return b;
+  }
+};
+#endif
 
 // A relation over K operands: a sum of monomials coeff * prod_t x_{op_t},
 // coefficients in the operand field (as elements of F).
@@ -712,7 +815,10 @@ class MaskedFieldSkip {
   void fold(Table &v, Table &scratch, const Elt &s,
             size_t half, size_t m2) const {
     auto pairs = [&](const Elt *src, Elt *dst, size_t b, size_t en) {
-      for (size_t i = b; i < en; ++i)
+      const size_t from = test_switches().skip_pairs_off
+                              ? b
+                              : SkipPairs<F>::fold(f, src, dst, s, b, en);
+      for (size_t i = from; i < en; ++i)
         dst[i] = f.addf(src[2 * i],
                         f.mulf(s, f.subf(src[2 * i + 1], src[2 * i])));
     };
@@ -734,19 +840,18 @@ class MaskedFieldSkip {
   void quadratic_round_sums(const Elt *const *o, const Elt *e, size_t begin,
                             size_t end,
                             std::vector<typename F::Accum> &acc) const {
-    struct Mono {
-      const Elt *x, *y;  // y null: degree 1
-      bool unit;
-      Elt coeff;
-    };
-    std::vector<Mono> ms;
+    std::vector<SkipQuadratic<F>> ms;
     for (const auto &mono : rel.monomials)
       ms.push_back({o[mono.ops[0]],
                     mono.ops.size() > 1 ? o[mono.ops[1]] : nullptr,
                     mono.coeff == f.one(), mono.coeff});
-    for (size_t i = begin; i < end; ++i) {
+    const size_t from =
+        test_switches().skip_pairs_off
+            ? begin
+            : SkipPairs<F>::quadratic(f, ms, e, D, begin, end, acc);
+    for (size_t i = from; i < end; ++i) {
       Elt q1 = f.zero(), q2 = f.zero();
-      for (const Mono &mm : ms) {
+      for (const SkipQuadratic<F> &mm : ms) {
         const Elt x0 = mm.x[2 * i];
         const Elt dx = f.subf(mm.x[2 * i + 1], x0);
         if (mm.y == nullptr) {

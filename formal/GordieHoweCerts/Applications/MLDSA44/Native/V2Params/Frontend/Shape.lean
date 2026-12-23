@@ -11,6 +11,7 @@ public import GordieHoweCerts.Generated.MLDSA44.Native.V2Params.ShapeFacts
 public import GordieHoweCerts.Generated.MLDSA44.Native.V2Params.Names
 public import GordieHoweCerts.Generated.MLDSA44.Native.V2Params.NameFacts
 public import GordieHoweCerts.Generated.MLDSA44.Native.V2Params.Core
+public import GordieHowe.Foundations.Fields.SpreadPowers
 
 @[expose] public section
 
@@ -671,7 +672,8 @@ theorem gf16Basis_pow : ∀ j < 8,
     gf2_128OfNat ((program.constEntries
         Generated.MLDSA44.Native.V2Params.Names.names.gf16Basis).getD j 0) = gf2_128SubfieldGen ^
         j := by
-  shape_decide
+  simp only [shape_reads, GordieHowe.RealizedProgram.constEntries]
+  refine gf2_128SubfieldGen_pow_of_chain ?_ ?_ <;> decide +kernel
 
 /-- The native program at the V2 parameters, over `GF(2^128)`: entry `j < 8` of the basis constant
 is `g^j = e_j`. -/

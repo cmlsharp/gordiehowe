@@ -330,5 +330,47 @@ TYPED_TEST(GordieHoweSha256Compare, BatchedOneKiBBitPhase) {
       << "honest proof, wrong digest";
 }
 
+// The block_enc search of Prepared (no kListRadius entry) at the v2
+// profile, whose planner takes the polynomial opening test: on the batched
+// column at 2 blocks the search settles, the planner lays out the searched
+// block_enc's tableau at the profile's rate under the polynomial test, and
+// the system's honest proof verifies; a proof with one byte flipped and a
+// wrong digest are rejected.
+TEST(Sha256Compare, SearchedV2) {
+  using P = param_sets::V2Params;
+  using T = ShaSystem<P>;
+  Env<P> env;
+  Prepared<P> x(env, 2, Column::kBatched);
+  ASSERT_TRUE(x.searched);
+  EXPECT_GE(x.search_rounds, 1u);
+  EXPECT_LE(x.search_rounds, kSearchRounds);
+  const DomainPlan dp = x.c->compiled_domain(0).plan();
+  EXPECT_TRUE(dp.polynomial);
+  EXPECT_EQ(x.ligero.masking, LigeroMasking::kPolynomial);
+  EXPECT_STREQ(x.model(), "list-radius-polynomial");
+  EXPECT_EQ(dp.N, x.tableau.N);
+  EXPECT_EQ(dp.k, x.tableau.k);
+  EXPECT_EQ(dp.t, x.ligero.t);
+  EXPECT_EQ(dp.block_enc, dp.N + dp.k);
+  expect_ligero_target<P>(*x.c);
+  x.prepare();
+  auto verifies = [](const typename T::Sys::Prepared &prep,
+                     const std::vector<uint8_t> &proof) {
+    try {
+      return prep.verify(proof);
+    } catch (const std::exception &) {
+      return false;
+    }
+  };
+  SecureRandomEngine rng;
+  const auto proof = x.prep->prove(x.t->witness(), rng);
+  ASSERT_TRUE(verifies(*x.prep, proof)) << "honest proof";
+  std::vector<uint8_t> bad = proof;
+  bad[bad.size() / 2] ^= 1;
+  EXPECT_FALSE(verifies(*x.prep, bad)) << "a byte flipped";
+  EXPECT_FALSE(verifies(x.c->prepare(x.t->statement(/*wrong=*/true)), proof))
+      << "honest proof, wrong digest";
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::examples::sha256_compare

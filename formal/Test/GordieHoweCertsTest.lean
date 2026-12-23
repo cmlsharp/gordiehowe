@@ -17,6 +17,7 @@ import GordieHoweTest.SelectionCheck
 import GordieHoweTest.PlanReader
 import GordieHoweTest.LinksCheck
 import GordieHoweTest.LinkTampered
+import GordieHoweTest.EdgeBases
 
 /-! The tests that read exported programs, plans or certificates (`GordieHoweCerts/Generated/`). Their
 modules keep the `GordieHoweTest` names; this root collects them apart from `GordieHoweTest`, so

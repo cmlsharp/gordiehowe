@@ -27,10 +27,13 @@ the simulator of the sealed views followed by the seal program) is the simulator
 zero-knowledge and the simulation-extraction statements, as at an unsealed configuration. The seal
 program recomputes the verifier's chains, so its queries per proof query are within
 `simQueriesBound`, `2 pos + 2 kq` at a sealed configuration, by those two facts
-(`Sealed.simQueries_le`). The knowledge and simulation-extraction errors are
-the slot forms (the `m` Merkle trees and no digest term), so they read neither the digests per
-chain input nor the hidden branches of the sealed term, and the seal-leaf property
-(`sealLeaf_sealLeaf`) is not used: the sealed verifier accepts less than the unsealed one.
+(`Sealed.simQueries_le`). The quantum knowledge and the simulation-extraction errors are the slot
+forms (the `m` Merkle trees and no digest term), so they read neither the digests per chain input
+nor the hidden branches of the sealed term: the sealed verifier accepts less than the unsealed one.
+The classical knowledge and simulation-extraction errors are the sealed ones
+(`Sealed.extractionErrorROM`, `Sealed.simExtractionErrorROM`, `SPBCS.knowledgeErrorROMSealed`),
+whose proofs read the seal-leaf property (`sealLeaf_sealLeaf`): a verifier step completes no
+challenge, so it is charged no round error.
 
 * `Sealed`: the named objects of the sealed argument (setting, extractor, verifiers, coin law,
   simulators, honest proof and rejection event, errors).
@@ -199,22 +202,52 @@ noncomputable abbrev simExtractionErrorQROM (C : R.ProofSystem) : ℕ → ℕ �
     (R.kq + Q * simQueries R F C) (tq + Q * simQueries R F C + (R.kq + Q * simQueries R F C))
     (R.iop C).m 0 (maxError (R.sound C).sealedError)
 
-/-- **The simulation-extraction error of the sealed argument in the ROM**, at the slot constant: the
-classical knowledge error at `tq + Q q + kq` queries, with `q = simQueries` sealed simulator queries
-per proof query, the largest sealed round error and the collision coefficient `max 2 m + 1`. -/
+/-- **The simulation-extraction error of the sealed argument in the ROM**
+(`SPBCS.knowledgeErrorROMSealed` at the `tq + Q q` queries of the adversary and of `Q` runs of the
+sealed simulator, `q = simQueries` per proof query, the verifier's `kq` queries and one more, the
+`m` Merkle trees and the largest sealed round error):
+`(tq + Q q) κ + (max 2 m + 1) C(tq + Q q + kq + 1, 2)/2^(8k) + (kq + 1)/2^(8k)`. The verifier's
+steps complete no challenge; the extra query pays for the padding of the composed run, which can
+hit a stream point. -/
 @[config_template sealedSimExtractionErrorROM]
 noncomputable abbrev simExtractionErrorROM (C : R.ProofSystem) : ℕ → ℕ → ℝ≥0∞ :=
-  fun tq Q => SPBCS.knowledgeErrorROM (R.T C).k (tq + Q * simQueries R F C + R.kq) (R.iop C).m 0
-    (maxError (R.sound C).sealedError)
+  fun tq Q => SPBCS.knowledgeErrorROMSealed (R.T C).k (tq + Q * simQueries R F C) (R.kq + 1)
+    (R.iop C).m (maxError (R.sound C).sealedError)
+
+/-- **The simulation-extraction error of the sealed argument in the ROM at the configuration's
+figures** (`SPBCS.knowledgeErrorROMSealed` at the digests' `k` bytes, `q̄ = simQueriesBound`
+simulator queries per proof query, the bound `domains` on the Merkle trees and the largest round
+error `errorMax/2^errorExp`): `(tq + Q q̄) errorMax/2^errorExp +
+(max 2 domains + 1) C(tq + Q q̄ + kq + 1, 2)/2^(8k) + (kq + 1)/2^(8k)`. It bounds
+`simExtractionErrorROM` (`simExtractionErrorROM_le_atFigures`). -/
+@[config_template sealedSimExtractionErrorROMAtFigures]
+noncomputable abbrev simExtractionErrorROMAtFigures : ℕ → ℕ → ℝ≥0∞ :=
+  fun tq Q => SPBCS.knowledgeErrorROMSealed R.k (tq + Q * simQueriesBound R F) (R.kq + 1)
+    R.domains ((R.errorMax : ℝ≥0) / 2 ^ R.errorExp)
 
 /-- **The sealed simulation-extraction error for tests that query the oracle.** -/
 noncomputable abbrev simExtractionErrorSimOracle (C : R.ProofSystem) :=
   fun tq tTest Q => simExtractionErrorQROM R F C (tq + tTest) Q +
     (argument (setting R F C)).swapError tTest
 
+/-- **The classical extraction error of the sealed argument against `t`-query adversaries**
+(`SPBCS.knowledgeErrorROMSealed` at the digests' `k` bytes, the verifier's `kq` queries, the `m`
+domains of the proof system's IOP, which are the sealed setting's Merkle trees, and the largest
+round error `errorMax / 2^errorExp`):
+`t · errorMax/2^errorExp + (max 2 m + 1) C(t + kq, 2)/2^(8k) + kq/2^(8k)`. The verifier's steps
+complete no challenge, so it charges no sum of the round errors. -/
+@[config_template sealedExtractionErrorROM]
+noncomputable abbrev extractionErrorROM (C : R.ProofSystem) (t : ℕ) : ℝ≥0∞ :=
+  SPBCS.knowledgeErrorROMSealed R.k t R.kq (R.iop C).m ((R.errorMax : ℝ≥0) / 2 ^ R.errorExp)
+
 /-! ## The figures at the sealed term -/
 
 variable {R}
+
+/-- **The sealed classical extraction error is monotone in the adversary's queries**
+(`SPBCS.knowledgeErrorROMSealed_mono_queries`). -/
+theorem extractionErrorROM_mono (C : R.ProofSystem) : Monotone (extractionErrorROM R C) :=
+  fun _ _ h => SPBCS.knowledgeErrorROMSealed_mono_queries h
 
 /-- **The sealed verifier's queries are within `kq`** (`sealedQueryBudget_of_le`,
 `SealedFacts.kq_ge_sealed`, `SealedFacts.rounds_lt`). -/
@@ -256,6 +289,37 @@ theorem maxError_le (C : R.ProofSystem) :
     maxError (R.sound C).sealedError ≤ (R.errorMax : ℝ≥0) / 2 ^ R.errorExp :=
   maxError_le_iff.2 ((R.sound C).sealedError_le (maxError_le_iff.1 (F.error_le C)))
 
+/-- **The sealed knowledge error of the sealed argument is at most its classical extraction
+error**: the `m` trees (`card_treeSig_sealed`), the sealed round errors within the configuration's
+bound (`maxError_le`) and the digests' `k` bytes (`GrantedFacts.k_eq`). -/
+theorem knowledgeErrorROMSealed_le_extractionErrorROM (C : R.ProofSystem) (t : ℕ) :
+    knowledgeErrorROMSealed (setting R F C).k t R.kq
+        (Fintype.card (argument (setting R F C)).TreeSig) (maxError (R.sound C).sealedError) ≤
+      extractionErrorROM R C t := by
+  rw [ProofSystemTranscript.card_treeSig_sealed]
+  show knowledgeErrorROMSealed (R.T C).k t R.kq (R.iop C).m (maxError (R.sound C).sealedError) ≤
+    knowledgeErrorROMSealed R.k t R.kq (R.iop C).m ((R.errorMax : ℝ≥0) / 2 ^ R.errorExp)
+  rw [F.k_eq C]
+  exact knowledgeErrorROMSealed_mono le_rfl (maxError_le F C)
+
+/-- **The sealed simulation-extraction error in the ROM is at most its value at the figures**: the
+sealed simulator's queries within `simQueriesBound` (`simQueries_le`,
+`SPBCS.knowledgeErrorROMSealed_mono_queries`), the `m` Merkle trees within `domains`
+(`GrantedFacts.domains_le`), the sealed round errors within the configuration's bound
+(`maxError_le`, `SPBCS.knowledgeErrorROMSealed_mono`) and the digests' `k` bytes
+(`GrantedFacts.k_eq`). -/
+theorem simExtractionErrorROM_le_atFigures (SF : R.SealedFacts) (C : R.ProofSystem) (tq Q : ℕ) :
+    simExtractionErrorROM R F C tq Q ≤ simExtractionErrorROMAtFigures R F tq Q := by
+  have hq := simQueries_le F SF C
+  have hm := F.domains_le C
+  show knowledgeErrorROMSealed (R.T C).k (tq + Q * simQueries R F C) (R.kq + 1) (R.iop C).m
+      (maxError (R.sound C).sealedError) ≤
+    knowledgeErrorROMSealed R.k (tq + Q * simQueriesBound R F) (R.kq + 1) R.domains
+      ((R.errorMax : ℝ≥0) / 2 ^ R.errorExp)
+  rw [F.k_eq C]
+  exact (knowledgeErrorROMSealed_mono hm (maxError_le F C)).trans
+    (knowledgeErrorROMSealed_mono_queries (by gcongr))
+
 end Sealed
 
 open Common
@@ -263,44 +327,40 @@ open Common
 /-! ## The five fact bundles at the sealed argument -/
 
 /-- **The knowledge facts of the configuration's sealed argument** (`KnowledgeFacts` at
-`Sealed.setting R F C`, the proofs `SealedProof`): from the slot and typed forms of the sealed
-setting (`sealedKnowledge_slot`, `sealedSoundness_slot`, `sealedKnowledgeROM_typed`,
-`sealedSoundnessROM_typed`) at the budget `Sealed.queryBudget`, and the configuration's error
-bounds at the sealed round errors (`Sealed.maxError_le`, `Sound.sum_sealedError`). The errors are
-the configuration's own (`extractionErrorQROM`, `extractionErrorROM`). -/
+`Sealed.setting R F C`, the proofs `SealedProof`): in the QROM from the slot forms
+(`onlineExtracts_toQVerifierSealed_slot`, `soundness_toQVerifierSealed_slot`) and in the ROM from
+the sealed forms at the seal leaf (`onlineExtracts_toRVerifierSealed`,
+`soundness_toRVerifierSealed`, `sealLeaf_sealLeaf`), at the budget `Sealed.queryBudget`, and the
+configuration's error bounds at the sealed round errors (`Sealed.maxError_le`,
+`Sealed.knowledgeErrorROMSealed_le_extractionErrorROM`). The quantum error is the configuration's
+own (`extractionErrorQROM`); the classical error is the sealed one (`Sealed.extractionErrorROM`). -/
 theorem KnowledgeFacts.sealed (R : Configuration) (F : R.GrantedFacts) (SF : R.SealedFacts)
     (C : R.ProofSystem) :
     KnowledgeFacts R (Sealed.setting R F C) (argument (Sealed.setting R F C)).SealedProof R.kq
       (Sealed.verifierQROM R F C) (Sealed.verifierROM R F C) (Sealed.extractor R C)
-      (maxError (R.sound C).sealedError) (∑ c, (R.sound C).sealedError c)
-      (extractionErrorQROM R F C) (extractionErrorROM R F C) where
+      (maxError (R.sound C).sealedError)
+      (extractionErrorQROM R F C) (Sealed.extractionErrorROM R C) where
   knowledge 𝒢 := onlineExtracts_toQVerifierSealed_slot (z := (R.iop C).sealLeaf)
     ((R.sound C).causal_rbr_sealed.mapWit F.witnessMap_mem) (Sealed.queryBudget F SF C) 𝒢
   soundness 𝒜 := soundness_toQVerifierSealed_slot (z := (R.iop C).sealLeaf)
     (E := Sealed.extractor R C)
     ((R.sound C).causal_rbr_sealed.mapWit F.witnessMap_mem) (Sealed.queryBudget F SF C) 𝒜
-  knowledgeROM 𝒢 := onlineExtracts_toRVerifierSealed_typed (z := (R.iop C).sealLeaf)
-    ((R.sound C).causal_rbr_sealed.mapWit F.witnessMap_mem) (Sealed.queryBudget F SF C) 𝒢
-  soundnessROM 𝒜 := soundness_toRVerifierSealed_typed (z := (R.iop C).sealLeaf)
-    (E := Sealed.extractor R C)
-    ((R.sound C).causal_rbr_sealed.mapWit F.witnessMap_mem) (Sealed.queryBudget F SF C) 𝒜
+  knowledgeROM 𝒢 := (onlineExtracts_toRVerifierSealed (R.iop C).sealLeaf_sealLeaf
+    ((R.sound C).causal_rbr_sealed.mapWit F.witnessMap_mem) (Sealed.queryBudget F SF C) 𝒢).mono
+    le_rfl (Sealed.knowledgeErrorROMSealed_le_extractionErrorROM F C _)
+  soundnessROM 𝒜 := (soundness_toRVerifierSealed (E := Sealed.extractor R C)
+    (R.iop C).sealLeaf_sealLeaf
+    ((R.sound C).causal_rbr_sealed.mapWit F.witnessMap_mem) (Sealed.queryBudget F SF C) 𝒜).trans
+    (Sealed.knowledgeErrorROMSealed_le_extractionErrorROM F C _)
   knowledgeError_le t := by
     rw [ProofSystemTranscript.card_treeSig_sealed]
     exact (Configurations.knowledgeError_le (k := (R.T C).k)
       (e := fsExtraBytes + (R.T C).maxGrant) (t := t + R.kq) (D := max 2 (R.iop C).m + 1)
       F.kq_le le_rfl (Sealed.maxError_le F C)).trans_eq (by rw [F.k_eq C])
-  knowledgeErrorROM_le t := by
-    rw [ProofSystemTranscript.card_treeSig_sealed]
-    show knowledgeErrorROMTyped (R.T C).k t R.kq (R.iop C).m (maxError (R.sound C).sealedError)
-      (∑ c, (R.sound C).sealedError c) ≤ knowledgeErrorROMSum R F C R.errorSum t
-    exact (knowledgeErrorROMTyped_mono le_rfl (Sealed.maxError_le F C)
-      ((R.sound C).sum_sealedError.trans_le (F.errorSum_le C))).trans_eq (by rw [F.k_eq C])
   errQ_mono := by
     intro a b h
     exact knowledgeErrorQROM_mono R F C (Nat.add_le_add_right h _)
-  errR_mono := by
-    intro a b h
-    exact extractionErrorROM_mono R F C h
+  errR_mono := Sealed.extractionErrorROM_mono C
 
 /-- **The completeness facts of the configuration's sealed argument** (`CompletenessFacts` at
 `Sealed.setting R F C`): the sealed verifier rejects the honest sealing of the honest proof with
@@ -434,19 +494,18 @@ theorem SimExtractionFacts.sealed (R : Configuration) (F : R.GrantedFacts) (SF :
 open Classical in
 /-- **The ROM simulation-extraction facts of the configuration's sealed argument**
 (`SimExtractionROMFacts` at the sealed verifier as a claim check, `claimCheckSealed`, and the
-sealed simulator `Sealed.simulator`): from the sealed setting's form at the slot
-constant (`sealedWeakOnlineSimulationExtractableROM`) at the budget `Sealed.queryBudget`, and the
-sealed simulator's queries within `simQueriesBound` (`Sealed.simQueries_le`) with the sealed round
-errors within the configuration's bound (`Sealed.maxError_le`,
-`Configurations.knowledgeErrorROM_le`, `knowledgeErrorROMAtFigures_mono`). -/
+sealed simulator `Sealed.simulator`): from the sealed setting's form
+(`sealedWeakOnlineSimulationExtractableROM`) at the budget `Sealed.queryBudget`, at the error
+`Sealed.simExtractionErrorROM` and the figure `Sealed.simExtractionErrorROMAtFigures`
+(`Sealed.simExtractionErrorROM_le_atFigures`). -/
 theorem SimExtractionROMFacts.sealed (R : Configuration) (F : R.GrantedFacts) (SF : R.SealedFacts)
     (C : R.ProofSystem) :
-    SimExtractionROMFacts R F
+    SimExtractionROMFacts
       (fun ε => ((argument (Sealed.setting R F C)).claimCheckSealed (R.iop C).sealLeaf
         (Sealed.setting R F C).queries).WeakOnlineSimulationExtractableROM
         (argument (Sealed.setting R F C)) R.rel (Sealed.extractor R C) R.kq
         (Sealed.simulator R F C).prog (Sealed.simQueries R F C) ε)
-      (Sealed.simExtractionErrorROM R F C) where
+      (Sealed.simExtractionErrorROM R F C) (Sealed.simExtractionErrorROMAtFigures R F) where
   weakOnline := by
     have h := ProofSystemTranscript.sealedWeakOnlineSimulationExtractableROM (SD := R.sim C)
       (hf := Sealed.proofFormat R F C) (Sd := R.sound C) (hg := F.witnessMap_mem)
@@ -455,13 +514,6 @@ theorem SimExtractionROMFacts.sealed (R : Configuration) (F : R.GrantedFacts) (S
   weakOnline_mono := by
     intro ε ε' hε h
     exact h.mono hε
-  errSE_le_atFigures tq Q := by
-    have hq := Sealed.simQueries_le F SF C
-    have hT : tq + Q * Sealed.simQueries R F C + R.kq ≤ tq + Q * simQueriesBound R F + R.kq := by
-      gcongr
-    exact ((Configurations.knowledgeErrorROM_le (k := (R.T C).k)
-      (t := tq + Q * Sealed.simQueries R F C + R.kq) (D := R.D) (max_domains_add_one_le R F C)
-      (Sealed.maxError_le F C)).trans_eq (by rw [F.k_eq C])).trans
-      (knowledgeErrorROMAtFigures_mono R F hT)
+  errSE_le_atFigures := Sealed.simExtractionErrorROM_le_atFigures F SF C
 
 end GordieHowe.Configuration

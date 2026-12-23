@@ -58,7 +58,7 @@ def FieldReady.npAt : Bool → ℕ
 commit rounds' and the proof phase's charges of the tree domain's opening test
 (`FieldReady.openingSound`) or the product-free domain's (`FieldReady.openingSoundFree`). -/
 noncomputable def FieldReady.openingChargesOf :
-    (b : Bool) → frobB R.forms.commitment R.Pk.p = b → List (PartCharges ℝ≥0)
+    (b : Bool) → frobB R.forms.commitment R.Pk.p R.forms.chain = b → List (PartCharges ℝ≥0)
   | false, hb => [(R.openingSound src hb).commitCharges, (R.openingSound src hb).charges]
   | true, hb => [(R.openingSoundFree src (R.frobOk hb)).commitCharges,
       (R.openingSoundFree src (R.frobOk hb)).charges]
@@ -69,7 +69,7 @@ the mask test), on a field of `q` elements, at both arms (`FieldReady.commitChar
 `FieldReady.charges_numbers`). -/
 theorem FieldReady.openingChargesOf_eq {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = q)
     (hs : R.cert.fig.split = true) :
-    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+    ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
       R.openingChargesOf src b hb =
         [.diag [(R.cert.fig.commitFrac q).val], (R.cert.fig.proofFracs q (R.npAt b)).map Frac.val]
   | false, hb => by
@@ -320,7 +320,8 @@ response, in order: the opening test's (`openingChargesOf`, the only part that d
 covered batches' (`batchCharges`), GKR's at its form (`gkrCharges`), the combinations' `|rs|/|K|`
 (the free edges are as many as the ready data's), and the Frobenius response's where the domain
 has it (`frobChargesAt`). -/
-noncomputable def FieldReady.partChargesOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) :
+noncomputable def FieldReady.partChargesOf (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) :
     List (PartCharges ℝ≥0) :=
   R.openingChargesOf src b hb ++ ir.batchCharges d R.forms R.Pk ++
     [ir.gkrCharges I d src R.forms.gkr,
@@ -361,7 +362,8 @@ theorem FieldReady.partFracsOf_sublist (T : ir.CircuitsEnforce I src) (q : ℕ) 
 and every forms, Ligero's at the mask test (`FieldReady.openingChargesOf_eq`, `batchCharges_eq`,
 `gkrCharges_eq`, `frobChargesAt_eq`). -/
 theorem FieldReady.partChargesOf_eq {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = q)
-    (hs : R.cert.fig.split = true) (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) :
+    (hs : R.cert.fig.split = true) (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) :
     R.partChargesOf src b hb = (R.partFracsOf src q b).map (PartCharges.map Frac.val) := by
   rw [FieldReady.partChargesOf, FieldReady.partFracsOf, FieldReady.partFracsAt,
     R.openingChargesOf_eq src hq hs b hb,
@@ -373,14 +375,16 @@ theorem FieldReady.partChargesOf_eq {q : ℕ} (hq : Fintype.card (I (ir.domainFi
 
 /-- **Every round charge of domain `d`'s proof is at most `δ`** at whether it has the Frobenius
 response: every charge of its parts for the largest round error (`FieldReady.partChargesOf`). -/
-def FieldRoundsLeOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) (δ : ℝ≥0) : Prop :=
+def FieldRoundsLeOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b)
+    (δ : ℝ≥0) : Prop :=
   ∀ c ∈ PartCharges.maxOf (R.partChargesOf src b hb), c ≤ δ
 
 variable (I) in
 /-- **The bound on the summed round errors of domain `d`'s proof** at whether it has the Frobenius
 response: the sum of its parts' charges for the summed round errors
 (`FieldReady.partChargesOf`). -/
-noncomputable def fieldSumBoundOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) : ℝ≥0 :=
+noncomputable def fieldSumBoundOf (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) : ℝ≥0 :=
   (PartCharges.sumOf (R.partChargesOf src b hb)).sum
 
 /-- **A fraction within a dyadic**: `num / den ≤ c / 2^e` when `num · 2^e ≤ c · den`. At
@@ -396,7 +400,8 @@ theorem _root_.GordieHowe.IOP.Frac.val_le_dyadic {f : Frac} {c e : ℕ}
 elements, Ligero's numbers at the mask test, every fraction of `FieldReady.partFracsOf` for the
 largest error within `c / 2^e` (`FieldReady.partChargesOf_eq`, `Frac.val_le_dyadic`). -/
 theorem FieldRoundsLeOf.of_fracs {q c e : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = q)
-    (hs : R.cert.fig.split = true) (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b)
+    (hs : R.cert.fig.split = true) (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b)
     (h : ∀ f ∈ PartCharges.maxOf (R.partFracsOf src q b), f.num * 2 ^ e ≤ c * f.den) :
     ir.FieldRoundsLeOf src R b hb ((c : ℝ≥0) / 2 ^ e) := by
   intro x hx
@@ -406,7 +411,7 @@ theorem FieldRoundsLeOf.of_fracs {q c e : ℕ} (hq : Fintype.card (I (ir.domainF
 
 namespace FieldRoundsLeOf
 
-variable {src R} {b : Bool} {hb : frobB R.forms.commitment R.Pk.p = b} {δ : ℝ≥0}
+variable {src R} {b : Bool} {hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b} {δ : ℝ≥0}
   (h : ir.FieldRoundsLeOf src R b hb δ)
 include h
 

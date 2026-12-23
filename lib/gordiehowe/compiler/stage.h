@@ -639,25 +639,35 @@ class PackingStage {
   }
   // A power basis 1, g, ..., g^(d-1) of T over B, g of degree d over B, and
   // its dual for Tr_{T/B} (subfield-masks stages, and squaring-chain-masks
-  // stages over B > GF(2)).
+  // stages over B > GF(2)). In characteristic 2, g is T's generator
+  // g_t = x^((2^n - 1)/(2^t - 1)) (SubfieldInfo::generator), the element
+  // whose powers are SubfieldInfo(t)'s basis; it has degree t over GF(2), so
+  // degree d over B.
   void power_basis(const F &f) {
-    // Candidates: T's prime basis, or K's basis over S0 for T = K.
-    std::vector<Elt> cand;
-    if (root) {
-      const auto &eb = ExtensionBasis<F>::get(f);
-      cand.assign(eb.beta.begin(), eb.beta.end());
-    } else {
-      cand = SubfieldInfo<F>::get(f, t).basis;
-    }
     Elt g = f.zero();
     bool found = false;
-    for (size_t i = 0; i < cand.size() && !found; ++i)
-      for (size_t j = i; j < cand.size() && !found; ++j) {
-        g = i == j ? cand[i] : f.addf(cand[i], cand[j]);
-        found = true;
-        for (size_t k = 1; k < d && found; ++k)
-          if (phi(f, g, k) == g) found = false;
+    if constexpr (F::kCharacteristicTwo) {
+      g = SubfieldInfo<F>::generator(f, t);
+      found = true;
+      for (size_t k = 1; k < d && found; ++k)
+        if (phi(f, g, k) == g) found = false;
+    } else {
+      // Candidates: T's prime basis, or K's basis over S0 for T = K.
+      std::vector<Elt> cand;
+      if (root) {
+        const auto &eb = ExtensionBasis<F>::get(f);
+        cand.assign(eb.beta.begin(), eb.beta.end());
+      } else {
+        cand = SubfieldInfo<F>::get(f, t).basis;
       }
+      for (size_t i = 0; i < cand.size() && !found; ++i)
+        for (size_t j = i; j < cand.size() && !found; ++j) {
+          g = i == j ? cand[i] : f.addf(cand[i], cand[j]);
+          found = true;
+          for (size_t k = 1; k < d && found; ++k)
+            if (phi(f, g, k) == g) found = false;
+        }
+    }
     check(found, "no generator of the stage's top field");
     beta.assign(d, f.one());
     for (size_t i = 1; i < d; ++i) beta[i] = f.mulf(beta[i - 1], g);

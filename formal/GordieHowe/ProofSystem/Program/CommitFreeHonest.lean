@@ -63,7 +63,7 @@ branches' pads, masks' pads and Frobenius values: the squaring-chain edge's mask
 theorem chainsAt_fieldHonestCells (h : R.FrobOk) {a : ir.Cell d → (I (ir.domainField d)).K}
     (bp : ir.BranchPads src R.forms R.rsFree R.claimOk_free TA (handOk_forms src R TA))
     (mp : MaskPads (ir.fieldEdges d R.Pk R.rsFree (ir.ClaimPads d src R.forms R.Pk)))
-    (fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K) :
+    (fv : FrobPads (frobB R.forms.commitment R.Pk.p R.forms.chain) → (I (ir.domainField d)).K) :
     (fieldFrobCells src R h).ChainsAt (ir.fieldHonestCells a bp mp fv) := by
   have hmc := maskCommits_of_maskVal _ mp (maskCellsDistinct_fieldEdges R.rsFree)
     (ir.fieldHonestCells a bp mp fv)
@@ -85,7 +85,7 @@ theorem chainsAt_fieldHonestCells (h : R.FrobOk) {a : ir.Cell d → (I (ir.domai
 /-- **The squaring relations hold on the honest committed cells** at the free edges
 (`chainsAt_fieldHonestCells`). -/
 theorem chainsAt_honestCellsOn (h : R.FrobOk)
-    (fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K)
+    (fv : FrobPads (frobB R.forms.commitment R.Pk.p R.forms.chain) → (I (ir.domainField d)).K)
     (a : ir.Cell d → (I (ir.domainField d)).K) π :
     (fieldFrobCells src R h).ChainsAt (honestCellsOn src R TA R.rsFree R.claimOk_free fv a π) :=
   chainsAt_fieldHonestCells src R TA h _ _ fv
@@ -102,7 +102,7 @@ theorem frobCommits_fieldHonestCells (h : R.FrobOk) {a : ir.Cell d → (I (ir.do
   mask := (fieldHonestCells_pad a bp mp _ _).trans (FrobPads.vals_cell _ h.frob r 0)
   maskSq := (fieldHonestCells_pad a bp mp _ _).trans (FrobPads.vals_cell _ h.frob r 1)
   src i := by
-    simp only [fieldFrobCells, Frobenius.FrobCells.ofSquaringChain, SquaringChainCells.prev]
+    simp only [fieldFrobCells, Frobenius.FrobCells.ofSquaringChain, ChainCells.prev]
     split <;> exact fieldHonestCells_mask a bp mp _ _ _
   tgt _ := fieldHonestCells_mask a bp mp _ _ _
 
@@ -158,7 +158,7 @@ noncomputable def fieldHonestFree (h : R.FrobOk)
 
 /-- **The simulator of domain `d`'s circuit proof** at its dispatch (`fieldSim`,
 `fieldSimFree`). -/
-def fieldSimOf : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+def fieldSimOf : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
     (fieldProofOf src R b hb).proof.Sim
   | false, hb => fieldSim src R hb
   | true, hb => fieldSimFree src R (R.frobOk hb)
@@ -168,7 +168,7 @@ domain (`fieldHonest`, `fieldHonestFree`). -/
 noncomputable def fieldCircuitHonestOf
     {hpred : (ir.layout I).Constraint (ir.Valuation I) (ir.domainOf I d).Cells}
     (hh : ∀ x a r, hpred x a r → (ir.domainOf I d).Holds x a r) :
-    (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+    (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
       (fieldCircuitOf src R b hb).Honest (fieldSimOf src R b hb)
         (ir.Cell d → (I (ir.domainField d)).K) (ir.HonestDom d)
   | false, hb => (fieldHonest src R TA hb hh).circuit
@@ -180,7 +180,7 @@ prover `fieldCircuitHonestOf`. -/
 noncomputable def fieldHonestOf
     {hpred : (ir.layout I).Constraint (ir.Valuation I) (ir.domainOf I d).Cells}
     (hh : ∀ x a r, hpred x a r → (ir.domainOf I d).Holds x a r)
-    (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) :
+    (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) :
     (fieldProofOf src R b hb).Honest hpred (fieldSimOf src R b hb) where
   In := ir.Cell d → (I (ir.domainField d)).K
   dom p a := ir.HonestDom d p a

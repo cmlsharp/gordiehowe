@@ -34,6 +34,7 @@
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/mdoc/mdoc_fixture.h"
 #include "gordiehowe/examples/shared/program_testing.h"
+#include "gordiehowe/examples/shared/proof_layout_testing.h"
 #include "gordiehowe/link.h"
 #include "gordiehowe/proof_bytes.h"
 #include "gordiehowe/tests/gordiehowe_link_testing.h"
@@ -332,6 +333,10 @@ TEST(ExponentLinkMdoc, ShippedProfileExport) {
   const std::string gkr = root + "/GordieHoweCerts/Generated/MDL/ECDSA/V2Params/GKR/";
   for (const char *f : {"H.ghc", "HLink.ghc", "A.ghc", "H.lean", "HLink.lean", "A.lean"})
     EXPECT_TRUE(std::filesystem::exists(gkr + f)) << gkr + f;
+  // The exported system proves the instance, with its proof layout
+  // (examples/shared/proof_layout_testing.h).
+  examples::expect_proof_layout(*link.c, link.c->prepare(link.sys->statement(x.statement)),
+                                link.sys->witness(x.data), Sys::ProveOptions{});
 }
 
 TEST(ExponentLinkMdoc, DefaultAtV2AndTheMacBeside) {

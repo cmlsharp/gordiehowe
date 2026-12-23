@@ -366,6 +366,23 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       out.push_back(b.kernel->message_elts() * F::kBytes);
     return out;
   }
+  // As DomainProver::write writes the section and DomainVerifier::read
+  // takes it: the batches' messages, the link's (mu, then the masked
+  // quotient bits), the link circuit's sumcheck messages, then the
+  // ZkProof of the verifier's shape.
+  DomainProofLayout proof_layout() const override {
+    DomainProofLayout l;
+    for (size_t b : batch_message_bytes()) l.batch += b;
+    if (const LinkSpec<F> *L = link())
+      l.link = F::kBytes + L->shape.advice_bytes();
+    if (const auto *lt = link_circuit())
+      l.link_gkr = SingleHand<F>::message_size(*lt->c) * F::kBytes;
+    const auto &tp = tree_plan();
+    l.zk = ZkProof<F, Hash>::layout(circuit(), *tp.param, tp.packed_m(),
+                                    tp.root_m(),
+                                    tp.fe.single_hand && tp.gkr);
+    return l;
+  }
 
   // A batched relation as compiled: its kernel, the circuit input and the
   // witness coordinate of its pad 0, and the witness coordinate of every
@@ -1045,6 +1062,17 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       t.masks = st.squaring_chain() ? st.d : st.mask_cells();
       t.chain_cells = st.chain_cells();
       t.routed = tplan_->routed.at(size_t(x));
+      auto bytes = [&](const std::vector<typename F::Elt> &v) {
+        std::vector<std::vector<uint8_t>> out;
+        for (const auto &e : v) {
+          std::vector<uint8_t> b(F::kBytes);
+          d_.field().to_bytes_field(b.data(), e);
+          out.push_back(std::move(b));
+        }
+        return out;
+      };
+      t.basis = bytes(st.beta);
+      t.dual = bytes(st.dual);
       p.tree.push_back(t);
     }
     p.gkr = gkr_;
@@ -1572,6 +1600,16 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // which is also the choice when the profile has no rates. Which thread
   // runs a branch does not change the proof: each branch has its own
   // transcript.
+  // The batches' bit phase references and the single-hand GKR passes
+  // into the bound hand (the domain's and its link circuit's).
+  void prepare_prover() const override {
+    for (const BatchPlan &b : bplan_) b.kernel->prepare_prover();
+    if (tplan_ && tplan_->single)
+      SingleHand<F>::prepare_prover(*tplan_->c, *tplan_->single, d_.field());
+    if (link_circuit_ && link_circuit_->ix)
+      SingleHand<F>::prepare_prover(*link_circuit_->c, *link_circuit_->ix,
+                                    d_.field());
+  }
   size_t heaviest_branch() const override {
     const PlacementRates rates = d_.p_.rates.or_unit();
     const size_t nb = bplan_.size();
@@ -4004,7 +4042,11 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // in the packed run).
   std::shared_ptr<BatchKernel<F, Hash>> group_kernel(const Group &g) {
     std::vector<BatchSpace> spaces;
+    std::optional<CompileRegion> r;
+    r.emplace(compile_times_on() ? "operands" : "");
     auto ops = group_operands(d_.field(), g, false, spaces);
+    r.reset();
+    r.emplace(compile_times_on() ? "kernel" : "");
     group_spaces_.push_back(spaces);
     auto kernel = std::make_shared<BatchKernel<F, Hash>>(
         d_.field(), std::move(ops), kernel_width(g.width, g.degree),
@@ -4162,8 +4204,12 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     auto add_one = [&](auto &map, const std::vector<ExprPtr<F>> &atoms,
                        const std::string &name) {
       std::string why;
+      std::optional<CompileRegion> r;
+      r.emplace(compile_times_on() ? "view dag" : "");
       const auto dag = view_dag<F>(f, atoms, resolve, bits, why);
+      r.reset();
       if (!dag) fail("predicate '" + name + "' in a batch: " + why);
+      r.emplace(compile_times_on() ? "operand map" : "");
       for (size_t s = map.spaces().size(); s < spaces.size(); ++s)
         map.add_space(spaces[s]);
       map.add(*dag, name);
@@ -6839,7 +6885,7 @@ class DomainVerifier final : public DomainVerifierBase<S> {
   }
   void recv(Transcript &t) override { v_.recv_commitment(zk_, t); }
   void ldt(Transcript &t) override {
-    if (cd_.list_radius()) v_.recv_ldt(zk_, t);
+    if (cd_.list_radius()) v_.recv_ldt(zk_, t, opening_trace());
   }
   void reduce(const ValueStore<S> &v, Transcript &t,
               internal::TaskPool *pool) override {
@@ -6880,13 +6926,20 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     auto &rows = rows_;
     auto &runs = runs_;
     rows->rows.scratch = &*scratch_;
+    // The GKR preamble's zero run, when the caller asks for it and the
+    // domain runs GKR.
+    ZeroRunRecord *zeros = nullptr;
+    if (this->trace_ != nullptr && this->trace_->options.gkr_zero_run &&
+        cd_.tree_plan().gkr)
+      zeros = &this->trace_->gkr_zero_run.emplace();
+    IssuedRounds *rounds = gkr_rounds_trace();
     const auto branch = [&](size_t i) {
       std::string pname;
       if (profiling::enabled()) pname = cd_.branch_profile_name(i);
       profiling::Session ses("gh.verify.branch", pname.c_str(), i, 0);
       Transcript &bt = *br[i];
       if (i == nb) {
-        v_.verify_gkr(zk_, pub, bt, *rows);
+        v_.verify_gkr(zk_, pub, bt, *rows, zeros, rounds);
         return;
       }
       const auto &b = cd_.batches()[i];
@@ -6912,7 +6965,7 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     const auto ex = cd_.extra(v, runs_);
     prof.reset();
     check(ex.n == cd_.extra_rows(), "a domain's rows after GKR");
-    const bool opened = v_.verify_rest(zk_, t, ex, *rows_);
+    const bool opened = v_.verify_rest(zk_, t, ex, *rows_, opening_trace());
     // The subfield step reads the prefix rows of the same openings.
     profiling::Scope sc(F::kCharacteristicTwo ? "bin.v.subfield" : "odd.v.subfield");
     return opened && cd_.subfield_test().verify(*cd_.tree_plan().param,
@@ -6920,6 +6973,26 @@ class DomainVerifier final : public DomainVerifierBase<S> {
   }
 
  private:
+  // The caller's record of the Ligero opening (verifier_trace.h), or none.
+  LigeroTrace<Hash> *opening_trace() const {
+    return this->trace_ != nullptr ? &this->trace_->opening : nullptr;
+  }
+  // The single-hand GKR rounds' segment when the caller traces them
+  // (DomainTrace::Options::gkr_rounds) and the domain runs single-hand
+  // GKR, or none. Under kCapture a fresh record; under kDefer the caller's
+  // points and outgoing state (IssuedRounds::deferred), and an empty one
+  // (which no replay accepts) when it set none.
+  IssuedRounds *gkr_rounds_trace() const {
+    auto *t = this->trace_;
+    if (t == nullptr || t->options.gkr_rounds == SegmentCheck::kAbsorb ||
+        !cd_.tree_plan().gkr || !cd_.tree_plan().fe.single_hand)
+      return nullptr;
+    if (t->options.gkr_rounds == SegmentCheck::kCapture)
+      return &t->gkr_rounds.emplace();
+    if (!t->gkr_rounds.has_value()) t->gkr_rounds.emplace();
+    t->gkr_rounds = t->gkr_rounds->deferred();
+    return &*t->gkr_rounds;
+  }
   // The binary domain's step of a link (LinkRun::tree): the replay of the
   // link circuit's sumcheck on TS with the public values PUB, on the
   // proof's messages; its rows stay here for open.

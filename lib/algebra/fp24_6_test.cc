@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <random>
 
 #include "algebra/fp24.h"
 #include "algebra/nat.h"
@@ -144,6 +145,35 @@ TEST(Fp24_6, Exhaustive) {
         }
       }
     }
+  }
+}
+
+// The product at large coefficients (random, and m - 1, where every folded
+// coefficient is largest) equals the convolution folded and reduced in
+// 128-bit arithmetic.
+TEST(Fp24_6, MulLargeCoefficients) {
+  std::mt19937_64 g(11);
+  for (size_t t = 0; t < 4096; ++t) {
+    std::array<uint64_t, 6> a, b;
+    for (size_t i = 0; i < 6; ++i) {
+      a[i] = t % 4 == 0 ? kP - 1 : g() % kP;
+      b[i] = t % 8 == 0 ? kP - 1 : g() % kP;
+    }
+    std::array<unsigned __int128, 6> c{};
+    for (size_t i = 0; i < 6; ++i)
+      for (size_t j = 0; j < 6; ++j) {
+        const unsigned __int128 z = (unsigned __int128)a[i] * b[j];
+        if (i + j < 6) {
+          c[i + j] += z;
+        } else {
+          c[i + j - 6] += kBeta * z;
+        }
+      }
+    std::array<uint64_t, 6> r;
+    for (size_t i = 0; i < 6; ++i) r[i] = uint64_t(c[i] % kP);
+    ASSERT_EQ(ext.of_scalar_field(r),
+              ext.mulf(ext.of_scalar_field(a), ext.of_scalar_field(b)))
+        << t;
   }
 }
 

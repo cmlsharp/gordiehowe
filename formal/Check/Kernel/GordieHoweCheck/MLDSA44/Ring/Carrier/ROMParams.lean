@@ -23,6 +23,7 @@ public import GordieHoweCheck.MLDSA44.Ring.Carrier.ROMParams.Figures
 public import GordieHoweCheck.MLDSA44.Ring.Carrier.ROMParams.SourceRoles
 public import GordieHoweCheck.MLDSA44.Ring.Carrier.ROMParams.GKR
 public import GordieHoweCheck.MLDSA44.Ring.Carrier.ROMParams.OpaqueSet
+public import GordieHoweCheck.MLDSA44.Ring.Carrier.ROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

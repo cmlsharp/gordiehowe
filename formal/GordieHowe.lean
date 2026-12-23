@@ -32,7 +32,6 @@ public import GordieHowe.Applications.Falcon512.Gadgets.NativeNorm
 public import GordieHowe.Applications.Falcon512.Gadgets.NativeNormGroups
 public import GordieHowe.Applications.Falcon512.Fields.FalconNative20
 public import GordieHowe.Applications.Falcon512.Fields.FalconNative20Relative
-public import GordieHowe.Applications.Falcon512.Fields.FalconNative20Tower
 public import GordieHowe.Applications.Falcon512.Fields.FalconNative9
 public import GordieHowe.Applications.Falcon512.Fields.FalconNative9Relative
 public import GordieHowe.Applications.Falcon512.Fields.FalconNativeCoords
@@ -83,6 +82,7 @@ public import GordieHowe.Applications.FieldInterps.GF256
 public import GordieHowe.Applications.FieldInterps.Odd
 public import GordieHowe.Applications.FieldInterps.Registry
 public import GordieHowe.Applications.FieldInterps.OutsideReaders
+public import GordieHowe.Applications.FieldInterps.Subfields
 public import GordieHowe.Applications.MLDSA44.Names.Emulated
 public import GordieHowe.Applications.MLDSA44.Names.Native
 public import GordieHowe.Applications.MLDSA44.Names.NativeDefs
@@ -465,6 +465,7 @@ public import GordieHowe.Foundations.Fields.GF2_256Dual
 public import GordieHowe.Foundations.Fields.GF2_256Relative
 public import GordieHowe.Foundations.Fields.GF2_256Selection
 public import GordieHowe.Foundations.Fields.GF2_256Skip
+public import GordieHowe.Foundations.Fields.SpreadPowers
 public import GordieHowe.Foundations.Fields.Goldilocks
 public import GordieHowe.Foundations.Fields.P256
 public import GordieHowe.Foundations.Fields.P256Curve
@@ -1324,6 +1325,7 @@ public import GordieHowe.SPBCS.SealedIso
 public import GordieHowe.SPBCS.SealedPrograms
 public import GordieHowe.SPBCS.SealedQROM
 public import GordieHowe.SPBCS.SealedQROMSE
+public import GordieHowe.SPBCS.SealedROMSE
 public import GordieHowe.SPBCS.SealedQuery
 public import GordieHowe.SPBCS.SealedTerm
 public import GordieHowe.SPBCS.SealedWI

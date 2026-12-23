@@ -207,8 +207,9 @@ witness indistinguishability and weak online simulation extractability in the RO
 configuration's own error and at its figures), at the configuration's sealed argument.
 
 The family `Common` is instantiated whole, so this file also has the instances of its unsealed
-objects `simulator`, `simQueries` and `simExtractionErrorROM`. No statement here reads them: the
-sealed statements read `sealedSimulator`, `sealedSimQueries` and `sealedSimExtractionErrorROM`.
+objects `simulator`, `simQueries`, `simExtractionErrorROM` and `simExtractionErrorROMAtFigures`.
+No statement here reads them: the sealed statements read `sealedSimulator`, `sealedSimQueries`,
+`sealedSimExtractionErrorROM` and `sealedSimExtractionErrorROMAtFigures`.
 The zero-knowledge and the simulation-extraction statements name the same simulator,
 `sealedSimulator`, as at an unsealed configuration. -/
 

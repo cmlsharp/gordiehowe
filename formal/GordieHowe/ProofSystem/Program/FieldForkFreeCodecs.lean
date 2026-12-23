@@ -333,7 +333,7 @@ theorem forkLigeroReadersFree_allLoads (T : ir.CircuitsEnforce I src) (gl : ℕ)
 /-- **The Frobenius response's point reads within the domain's load figure** when its elements
 (`forkFrobRels`) are at most `Lmax`. -/
 theorem frobReaders_allLoads {Lmax : ℕ} (hL : forkFrobRels R ≤ Lmax) :
-    (Frobenius.readers (n := ∑ k : Fin h.deg, (k : ℕ)) R.cod.rd (forkFrobGrant R)).AllLoads
+    (Frobenius.readers (n := ∑ k : Fin h.deg, h.child * (k : ℕ)) R.cod.rd (forkFrobGrant R)).AllLoads
       (· ≤ R.loadFig Lmax) :=
   (Frobenius.readers_allLoads R.cod.rd _).mono fun _ h' =>
     h'.trans (R.nsmul_le_loadFig ((forkFrobRels_eq h).symm.trans_le hL))
@@ -411,7 +411,7 @@ theorem maxGrant_forkJoinReadersFree {rd : CReader (I (ir.domainField d)).K} (hr
     rw [map_shape_fieldEdges, edgeShapes_free, claimReads_free]
     refine max_eq_right ?_
     exact (SpecReaders.Ungranted.maxGrant_eq fun i => i.1.elim0).le.trans (Nat.zero_le _)
-  have h2 := Frobenius.maxGrant_readers (n := ∑ k : Fin h.deg, (k : ℕ)) hrd (forkFrobGrant R)
+  have h2 := Frobenius.maxGrant_readers (n := ∑ k : Fin h.deg, h.child * (k : ℕ)) hrd (forkFrobGrant R)
   have h3 := (ir.fieldForkFree src R h).join.domain.cpData.laws.maxGrant_readers hrd g.linear
   have h4 : (ir.fieldForkFree src R h).join.domain.cpData.transcript.proofGrant =
       R.cert.fig.proofGrant (forkWitnessRowsFree src R) (forkPreparedRowsFree src R h) R.cod.fb :=

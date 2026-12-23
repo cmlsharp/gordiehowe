@@ -8,6 +8,9 @@
 //   export   the plan export and realized program (plan_export.h)
 //   report   the compile report, with each domain's sizes on one line
 //   parallel single- against multi-threaded proofs, interleaved
+//   compile, prove, verify
+//            one proof's stages, each in its own process, through the
+//            compile cache (bench_hook.h's split stages)
 // serve, bench and report take --packing, a packing ablation (setup.h's
 // PackingAblation: config mldsa-emulated-nobitpack or -subfieldrows), and
 // --param-set, the parameter set (mldsa_bench_flags.h: config
@@ -198,9 +201,8 @@ int main(int argc, char **argv) {
   namespace hook = proofs::gordiehowe::examples::bench_hook;
   namespace ablation = proofs::gordiehowe::examples::ablation;
   using proofs::bench::Flags;
-  return proofs::bench::run_commands(
-      argc, argv, "The ML-DSA emulated proof of possession's benches.",
-      {{"serve", "a report_bench worker",
+  std::vector<proofs::bench::Command> commands{
+      {"serve", "a report_bench worker",
         [](Flags &f) {
           hook::add_serve_flags(f);
           ablation::add_flag(f);
@@ -231,5 +233,17 @@ int main(int argc, char **argv) {
           f.flag("warmups", "2", "the unrecorded proofs per mode")
               .flag("reps", "9", "the rounds");
         },
-        app::parallel}});
+        app::parallel}};
+  // compile, prove and verify, each in its own process (bench_hook.h's
+  // split stages; benchmarks/peak_mem.py).
+  for (auto &c : hook::split_commands(
+           [](Flags &f) {
+             ablation::add_flag(f);
+             ablation::add_packing_flag(f);
+             examples::mldsa::add_param_set_flag(f);
+           },
+           [](const Flags &f) { return app::systems(f); }))
+    commands.push_back(std::move(c));
+  return proofs::bench::run_commands(
+      argc, argv, "The ML-DSA emulated proof of possession's benches.", commands);
 }

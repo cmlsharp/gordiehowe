@@ -23,6 +23,7 @@ public import GordieHoweCheck.MLDSA44.Emulated.ROMParams.Figures
 public import GordieHoweCheck.MLDSA44.Emulated.ROMParams.SourceRoles
 public import GordieHoweCheck.MLDSA44.Emulated.ROMParams.GKR
 public import GordieHoweCheck.MLDSA44.Emulated.ROMParams.OpaqueSet
+public import GordieHoweCheck.MLDSA44.Emulated.ROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: compile-time beta = 7, kDegree, protocol field id, and max_rs_domain
+// Modified 2026 by Chad Sharp and Paul Grubbs: compile-time beta = 7, kDegree, protocol field id, max_rs_domain, and an AVX-512 lane multiplication
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_ALGEBRA_FP24_6_H_
 #define PRIVACY_PROOFS_ZK_LIB_ALGEBRA_FP24_6_H_
@@ -27,6 +27,10 @@
 
 #include "algebra/fp24.h"
 #include "util/panic.h"
+
+#if defined(__AVX512F__)
+#include <immintrin.h>
+#endif
 
 namespace proofs {
 // Sextic extensions of Fp24(m), represented as P(x) mod (x^6 - beta),
@@ -106,9 +110,13 @@ class Fp24_6 {
     }
   }
   void mul(Elt& a, const Elt& y) const {
+#if defined(__AVX512F__)
+    mul_lanes(a, y);
+#else
     std::array<uint64_t, 11> m{};
     convolve(m, a, y);
     a = fold(m);
+#endif
   }
   void mul(Elt& a, const Scalar& y) const {
     for (size_t i = 0; i < 6; ++i) {
@@ -281,6 +289,50 @@ class Fp24_6 {
   }
 
  private:
+#if defined(__AVX512F__)
+  // The product in 64-bit lanes, one lane per coefficient: lane k of the
+  // sum over i of x_i times y rotated up by i lanes, the lanes that wrap
+  // past x^6 scaled by beta (y_j beta < 2^26 stays a 32-bit multiplicand),
+  // is the folded coefficient k, at most 6 beta (m - 1)^2 < 2^52; each lane
+  // then reduces mod m. The same products and fold as convolve and fold,
+  // so the same result; the trip counts and lane masks are fixed.
+  struct LaneRotations {
+    std::array<std::array<uint64_t, 8>, 6> index{};
+    std::array<uint8_t, 6> wrap{};
+  };
+  static constexpr LaneRotations lane_rotations() {
+    LaneRotations r;
+    for (size_t i = 0; i < 6; ++i) {
+      for (size_t k = 0; k < 6; ++k) {
+        r.index[i][k] = (k + 6 - i) % 6;
+        if (k < i) r.wrap[i] |= static_cast<uint8_t>(1u << k);
+      }
+    }
+    return r;
+  }
+  static_assert(uint64_t{6} * beta_ * (uint64_t{BaseField::m_} - 1) *
+                        (uint64_t{BaseField::m_} - 1) <
+                    (uint64_t{1} << 63),
+                "a folded lane fits 64 bits");
+  void mul_lanes(Elt& a, const Elt& y) const {
+    static constexpr LaneRotations kRot = lane_rotations();
+    const __m512i yv = _mm512_cvtepu32_epi64(
+        _mm256_maskz_loadu_epi32(__mmask8(0x3F), y.e.data()));
+    const __m512i beta = _mm512_set1_epi64(beta_);
+    __m512i acc = _mm512_setzero_si512();
+    for (size_t i = 0; i < 6; ++i) {
+      __m512i yr = _mm512_permutexvar_epi64(
+          _mm512_loadu_si512(kRot.index[i].data()), yv);
+      yr = _mm512_mask_mul_epu32(yr, kRot.wrap[i], yr, beta);
+      const __m512i ai = _mm512_set1_epi64(static_cast<int64_t>(a.e[i].n));
+      acc = _mm512_add_epi64(acc, _mm512_mul_epu32(ai, yr));
+    }
+    alignas(64) uint64_t m[8];
+    _mm512_store_si512(m, acc);
+    for (size_t i = 0; i < 6; ++i) a.e[i] = f_.reduce(m[i]);
+  }
+#endif
+
   // M[i + j] += x_i y_j: the convolution of X and Y's coefficients, added
   // (each product below 2^46).
   static void convolve(std::array<uint64_t, 11>& m, const Elt& x,

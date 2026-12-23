@@ -11,11 +11,12 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report, the serialized proof's bytes by component (ZkProofBytes), the opened columns' run coding as its own codec (ColumnRuns) with a canonical reader (ColumnCoding, its subfield test by parity checks over GF(2^k)) and a writer whose longest run the reader takes
+// Modified 2026 by Chad Sharp and Paul Grubbs: hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report, the serialized proof's bytes by component (ZkProofBytes), the opened columns' run coding as its own codec (ColumnRuns) with a canonical reader (ColumnCoding, its subfield test by parity checks over GF(2^k)) and a writer whose longest run the reader takes, the serialized layout of a proof's shape (ZkProofLayout)
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_ZK_ZK_PROOF_H_
 #define PRIVACY_PROOFS_ZK_LIB_ZK_ZK_PROOF_H_
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -71,6 +72,33 @@ struct ZkProofBytes {
            y_quad_0 + y_quad_2 + nonces + columns + column_runs + path +
            path_count;
   }
+};
+
+// The serialized layout of a ZkProof of one shape (ZkProof::layout), from
+// the shape alone: FIXED holds the bytes of every component whose length
+// the shape fixes (ZkProofBytes: all but the columns, their run lengths
+// and the path's digests, which are 0 there), in the order ZkProof::write
+// writes them; the rest varies with the proof within the bounds below.
+struct ZkProofLayout {
+  ZkProofBytes fixed;
+  // The opened columns (ColumnRuns): OPENED columns of SENT_ROWS elements
+  // each, OPENED * SENT_ROWS elements in runs of at most MAX_RUN, a
+  // full-field element FULL_BYTES and a subfield element SUBFIELD_BYTES.
+  // The runs are the bytes after the nonces (SALT_BYTES per opened column).
+  size_t opened = 0, sent_rows = 0, full_bytes = 0, subfield_bytes = 0;
+  size_t max_run = 0, salt_bytes = 0;
+  // The Merkle path: a tree of LEAVES leaves (the code positions), whose
+  // deepest leaf is PATH_HEIGHT levels below the root, and a 4-byte digest
+  // count the reader takes in [MIN_DIGESTS, MAX_DIGESTS], DIGEST_BYTES
+  // each.
+  size_t leaves = 0, path_height = 0, digest_bytes = 0;
+  size_t min_digests = 0, max_digests = 0;
+
+  // The opened columns' elements.
+  size_t elements() const { return opened * sent_rows; }
+  // The bytes before the first column run: every fixed component but the
+  // path count, which follows the runs.
+  size_t prefix() const { return fixed.total() - fixed.path_count; }
 };
 
 // How a reader takes the run coding of the opened columns (ColumnRuns).
@@ -282,6 +310,50 @@ public:
     report_layout();
   }
 
+  // The serialized layout (ZkProofLayout) of a proof of circuit C under
+  // the Ligero parameters P with N_PACKED_M and N_EXTENSION_M stage
+  // measurements, and with the single-hand sumcheck iff SINGLE
+  // (use_single_hand): what write writes and read takes, from the shape
+  // alone.
+  static ZkProofLayout layout(const Circuit<Field> &c,
+                              const LigeroParam<Field, Hash> &p,
+                              size_t n_packed_m, size_t n_extension_m,
+                              bool single) {
+    ZkProofLayout l;
+    ZkProofBytes &b = l.fixed;
+    b.root = Digest::kLength;
+    // As read_sc_proof: per layer and round the round polynomial's values
+    // but p(1), for both hands, then the layer's two claims.
+    size_t sc = 0;
+    if (single) {
+      sc = SingleHand<Field>::message_size(c);
+    } else {
+      for (size_t i = 0; i < c.nl; ++i) sc += c.l[i].logw * (3 - 1) * 2 + 2;
+    }
+    b.sumcheck = sc * Field::kBytes;
+    b.packed_m = n_packed_m * Field::kBytes;
+    b.extension_m = n_extension_m * Field::kBytes;
+    b.y_ldt = p.mode.ldt_reps * p.ny_ldt * Field::kBytes;
+    b.y_dot = p.ny_dot * Field::kBytes;
+    b.y_quad_0 = p.ny_quad_0 * Field::kBytes;
+    b.y_quad_2 = p.ny_quad_2 * Field::kBytes;
+    b.nonces = p.nreq * p.salt_bytes();
+    b.path_count = 4;
+    l.opened = p.nreq;
+    l.sent_rows = p.sent_rows();
+    l.full_bytes = Field::kBytes;
+    l.subfield_bytes = Field::kSubFieldBytes;
+    l.max_run = kMaxRun;
+    l.salt_bytes = p.salt_bytes();
+    l.leaves = p.block_enc - p.dblock;
+    // merkle_tree_len counts the root too.
+    l.path_height = p.mc_pathlen - 1;
+    l.digest_bytes = Digest::kLength;
+    // As read_com_proof's bounds on the digest count.
+    l.min_digests = p.nreq;
+    l.max_digests = std::min(p.nreq * p.mc_pathlen, kMaxNumDigests - 1);
+    return l;
+  }
   static size_t num_packed_m(const Circuit<Field> &c) {
     if constexpr (Field::kCharacteristicTwo) {
       if (ZkCommon<Field>::packed(c))

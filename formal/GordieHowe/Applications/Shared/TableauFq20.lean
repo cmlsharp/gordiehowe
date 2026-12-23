@@ -10,7 +10,6 @@ public import GordieHowe.ProofSystem.Ligero.MaskRow.Layout
 public import GordieHowe.ProofSystem.Ligero.SubfieldTest
 public import GordieHowe.Foundations.Algebra.RelativePacking
 public import GordieHowe.Applications.Falcon512.Fields.FalconNative20Relative
-public import GordieHowe.Applications.Falcon512.Fields.FalconNative20Tower
 
 @[expose] public section
 

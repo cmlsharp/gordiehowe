@@ -230,6 +230,15 @@ structure RelativeBasis where
   trace_dual : ∀ i j, relTrace p m D (dual i * β j) = if i = j then 1 else 0
 
 omit [RelFrobeniusOrder K p m D] in
+variable (K p m) in
+/-- **The basis `(1)` of `K` over itself**, of degree `1`: `Tr_{K/K}(1 · 1) = 1`. -/
+def RelativeBasis.one : RelativeBasis K p m 1 where
+  β _ := 1
+  dual _ := 1
+  trace_dual i j := by
+    simp [relTrace, Subsingleton.elim i j]
+
+omit [RelFrobeniusOrder K p m D] in
 /-- Packing `D` subfield coordinates into one word: `Σ_i β_i · c_i`. -/
 def pack (B : RelativeBasis K p m D) (c : Fin D → K) : K := ∑ i, B.β i * c i
 
