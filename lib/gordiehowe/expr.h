@@ -180,38 +180,8 @@ class IndexArray {
   std::shared_ptr<const Rep> p_;
 };
 
-// A value of an expression node's structure, computed once on first use
-// (by any thread) and kept with the node; a copy of the node starts
-// without it, since the copy's structure may change.
-template <class T>
-class StructureMemo {
- public:
-  StructureMemo() = default;
-  StructureMemo(const StructureMemo &) {}
-  StructureMemo &operator=(const StructureMemo &) { return *this; }
-  template <class Make>
-  const T &get(Make make) const {
-    std::call_once(once_, [&] { value_ = std::make_unique<const T>(make()); });
-    return *value_;
-  }
-
- private:
-  mutable std::once_flag once_;
-  mutable std::unique_ptr<const T> value_;
-};
-
 template <class F>
 struct ExprNode;
-// The coordinates of a gather resolved through the gathers below it: the
-// operands it reaches that are not gathers (BASE), and per coordinate its
-// operand (WHICH) and the coordinate there (AT).
-template <class F>
-struct GatherSources {
-  std::vector<const ExprNode<F> *> base;
-  std::vector<uint32_t> which;
-  std::vector<size_t> at;
-};
-
 template <class F>
 struct ExprNode {
   using Elt = typename F::Elt;
@@ -251,9 +221,11 @@ struct ExprNode {
   // Whether DirectEval takes the expression rooted here (-1: not yet
   // asked). A memo of the structure, not part of the description.
   mutable int8_t direct = -1;
-  // kGather: its coordinates' sources (DirectEval), a memo of the
-  // structure, not part of the description.
-  StructureMemo<GatherSources<F>> gather_sources;
+  // kGather: whether idx[i] is idx[0] + i for every i (a reshape, a slice
+  // or a concatenation along the leading axis), so that a run of its
+  // coordinates is a run of its kids' up to a kid's end. Set with idx
+  // (gather_node); not part of the description.
+  bool consecutive = false;
 };
 
 // Constants of at least this many coordinates are shared between equal
@@ -1466,6 +1438,9 @@ ExprPtr<F> gather_node(std::vector<ExprPtr<F>> kids, std::vector<size_t> idx,
   e->bit = bit;
   e->kids = std::move(kids);
   e->idx = std::move(idx);
+  e->consecutive = true;
+  for (size_t i = 1; i < e->idx.size() && e->consecutive; ++i)
+    e->consecutive = e->idx[i] == e->idx[0] + i;
   inherit(*e);
   return e;
 }
@@ -2652,26 +2627,103 @@ class DirectEval {
         out.assign(e.n, at(&e, 0));
         break;
       case ExprOp::kGather: {
-        // The coordinates through the gathers below this one, resolved
-        // once per node (resolve_gather); each operand they reach once per
-        // evaluation (a plain leaf's values in place, a computed node's
-        // memoized), a broadcast through at(). A view of a large value, or
-        // a view of a view of it, costs its own size. The memo's values
-        // stay where they are while it grows.
-        const GatherSources<F> &gs =
-            e.gather_sources.get([&] { return resolve_gather(e); });
-        std::vector<const std::vector<Elt> *> src(gs.base.size(), nullptr);
-        for (size_t k = 0; k < gs.base.size(); ++k) {
-          const ExprNode<F> *c = gs.base[k];
-          if (c->op == ExprOp::kBroadcast) continue;
-          src[k] = plain(*c);
-          if (src[k] == nullptr) src[k] = &(*this)(c);
-        }
+        // The coordinates read through the gathers below this one in runs:
+        // a run is consecutive coordinates of a gather whose indices are
+        // consecutive in one kid, so it is one run of that kid's, and at
+        // an operand that is not a gather its values are copied (a plain
+        // leaf's in place, a computed node's memoized: each operand
+        // evaluated once per evaluation) or, at a broadcast, its value
+        // repeated. A view of views (a stack of many words, a rotation of
+        // a slice) costs a comparison per index of a view on the way, and
+        // none at a view whose indices are all consecutive (a reshape, a
+        // slice or a concatenation along the leading axis): a chain of
+        // those maps a range of its top's coordinates to a range of the
+        // node below it by one offset. Nothing of the resolution outlives
+        // the run. A view of a large value, or a view of a view of it,
+        // costs its own size. The memo's values stay where they are
+        // while it grows. The runs wait on a stack (the remainder of a
+        // run under the part read first), whose depth is the views'.
+        struct Run {
+          const ExprNode<F> *x;
+          size_t i, len;
+        };
+        std::vector<Run> runs{{&e, 0, e.n}};
+        const ExprNode<F> *last = nullptr;
+        const std::vector<Elt> *last_src = nullptr;
         out.reserve(e.n);
-        for (size_t i = 0; i < e.n; ++i) {
-          const size_t k = gs.which[i];
-          out.push_back(src[k] != nullptr ? (*src[k])[gs.at[i]]
-                                          : at(gs.base[k], gs.at[i]));
+        while (!runs.empty()) {
+          Run r = runs.back();
+          runs.pop_back();
+          if (r.len == 0) continue;
+          while (r.x->op == ExprOp::kGather) {
+            const ExprNode<F> *x = r.x;
+            if (x->consecutive) {
+              // The chain of consecutive views from X down to the first
+              // node that is not one, along the kid holding coordinate
+              // r.i at each: X's coordinate u is the node's u + d, for u
+              // in [lo, hi).
+              const ExprNode<F> *y = x;
+              size_t lo = 0, hi = x->n;
+              int64_t d = 0;
+              while (y->op == ExprOp::kGather && y->consecutive) {
+                const size_t first = y->idx[0];
+                const size_t j = size_t(int64_t(r.i) + d) + first;
+                size_t klo = 0;
+                const ExprNode<F> *k = nullptr;
+                for (const auto &c : y->kids) {
+                  if (j - klo < c->n) {
+                    k = c.get();
+                    break;
+                  }
+                  klo += c->n;
+                }
+                if (k == nullptr) fail("a view reads past its operands");
+                // Y's coordinates [klo - first, klo - first + k->n) are
+                // K's from 0, and Y's v is X's v - d.
+                const int64_t vlo = int64_t(klo) - int64_t(first) - d;
+                const int64_t vhi = vlo + int64_t(k->n);
+                lo = std::max<int64_t>(int64_t(lo), vlo);
+                hi = std::min<int64_t>(int64_t(hi), vhi);
+                d += int64_t(first) - int64_t(klo);
+                y = k;
+              }
+              if (r.i + r.len > hi) {
+                runs.push_back(Run{x, hi, r.i + r.len - hi});
+                r.len = hi - r.i;
+              }
+              r = Run{y, size_t(int64_t(r.i) + d), r.len};
+              continue;
+            }
+            const std::vector<size_t> &idx = x->idx.vec();
+            const size_t j = idx[r.i];
+            size_t lo = 0;
+            const ExprNode<F> *k = nullptr;
+            for (const auto &c : x->kids) {
+              if (j - lo < c->n) {
+                k = c.get();
+                break;
+              }
+              lo += c->n;
+            }
+            if (k == nullptr) fail("a view reads past its operands");
+            const size_t hi = lo + k->n;
+            size_t m = 1;
+            while (m < r.len && idx[r.i + m] == j + m && j + m < hi) ++m;
+            if (m < r.len) runs.push_back(Run{x, r.i + m, r.len - m});
+            r = Run{k, j - lo, m};
+          }
+          const ExprNode<F> *x = r.x;
+          if (x->op == ExprOp::kBroadcast) {
+            out.insert(out.end(), r.len, at(x, r.i));
+            continue;
+          }
+          if (x != last) {
+            last = x;
+            last_src = plain(*x);
+            if (last_src == nullptr) last_src = &(*this)(x);
+          }
+          out.insert(out.end(), last_src->begin() + r.i,
+                     last_src->begin() + r.i + r.len);
         }
         break;
       }
@@ -2695,36 +2747,6 @@ class DirectEval {
         fail("DirectEval: an operation it does not take");
     }
     return out;
-  }
-  // Gather E's coordinates resolved through the gathers below it.
-  static GatherSources<F> resolve_gather(const ExprNode<F> &e) {
-    GatherSources<F> gs;
-    std::unordered_map<const ExprNode<F> *, uint32_t> index;
-    gs.which.reserve(e.n);
-    gs.at.reserve(e.n);
-    for (size_t i0 = 0; i0 < e.n; ++i0) {
-      const ExprNode<F> *x = &e;
-      size_t i = i0;
-      while (x->op == ExprOp::kGather) {
-        size_t j = x->idx[i];
-        const ExprNode<F> *k = nullptr;
-        for (const auto &c : x->kids) {
-          if (j < c->n) {
-            k = c.get();
-            break;
-          }
-          j -= c->n;
-        }
-        if (k == nullptr) fail("a view reads past its operands");
-        x = k;
-        i = j;
-      }
-      const auto [it, fresh] = index.emplace(x, uint32_t(gs.base.size()));
-      if (fresh) gs.base.push_back(x);
-      gs.which.push_back(it->second);
-      gs.at.push_back(i);
-    }
-    return gs;
   }
   Elt gate(ExprOp op, const Elt &a, const Elt &b) const {
     const F &f = f_;

@@ -26,21 +26,21 @@ class CheckRootTests(unittest.TestCase):
         return ea.check_root(self.root, "c", "r")
 
     def test_good_root_passes(self):
-        self.write("Program.lean", "import X\n\ngh_format 4\n\n" + GOOD)
-        self.write("Params.lean", "import Y\n\ngh_format 4\n\n" + GOOD)
+        self.write("Program.lean", "import X\n\ngh_format 7\n\n" + GOOD)
+        self.write("Params.lean", "import Y\n\ngh_format 7\n\n" + GOOD)
         self.write("Data.lean", GOOD)
         self.assertEqual(self.problems(), [])
 
     def test_program_without_data_needs_no_parameters(self):
-        self.write("Program.lean", "gh_format 4\n" + GOOD)
+        self.write("Program.lean", "gh_format 7\n" + GOOD)
         self.assertEqual(self.problems(), [])
 
     def test_problems_are_named(self):
-        self.write("Program.lean", "gh_format 3\n- C++ commit: `other`\n")
+        self.write("Program.lean", "gh_format 6\n- C++ commit: `other`\n")
         self.write("Data.lean", "- bench run: `other`\n")
         self.write("Tableau.lean", "")
         found = "\n".join(self.problems())
-        for want in ("Program.lean does not state gh_format 4", "data without parameters",
+        for want in ("Program.lean does not state gh_format 7", "data without parameters",
                      "a tableau module", "C++ commit other", "bench run other"):
             self.assertIn(want, found)
 
@@ -49,7 +49,7 @@ class CheckRootTests(unittest.TestCase):
         self.assertEqual(len(self.problems()), 1)
 
     def test_every_v2_profile_has_a_step(self):
-        self.assertEqual(len(ea.V2_PROFILES), 14)
+        self.assertEqual(len(ea.V2_PROFILES), 20)
         for profile, application, executable, pattern in ea.V2_STEPS:
             self.assertTrue(executable.startswith("gordiehowe/") and pattern)
 

@@ -27,5 +27,11 @@ TYPED_TEST(FalconNativeLiveRows, AdjointPaths) {
                                                                x.witness());
 }
 
+TYPED_TEST(FalconNativeLiveRows, SkipPairs) {
+  Fixture<TypeParam> x;
+  auto prep = x.c->prepare(x.t.statement(x.in.hhat));
+  gordiehowe::threads_testing::expect_skip_pairs_same_proof(prep, x.witness());
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::examples::falcon::native

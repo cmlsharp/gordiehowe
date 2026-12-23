@@ -300,6 +300,9 @@ class SystemCore {
   friend class compiler::Lowering;
   template <class>
   friend class Domain;
+  // DomainImpl::round_goal reads domain_list().
+  template <class, class, class>
+  friend class DomainImpl;
 
   // The domains in declaration order (index order), for the compiler
   // (Lowering::domains). Library code finds a value's domain from its
@@ -458,11 +461,10 @@ class Scope {
   // A GKR circuit constraint over the domain its reads give (FN as for
   // Domain::gkr). Compiler tier: lowerings reach it through Lowering::gkr.
   template <class... R, class Fn>
-  void gkr(const std::string &nm, Deps<R...> r, Fn fn,
-           std::optional<std::vector<uint8_t>> key = std::nullopt) const {
+  void gkr(const std::string &nm, Deps<R...> r, Fn fn) const {
     static_assert(sizeof...(R) >= 1, "gkr: depends on nothing");
     using F = typename std::tuple_element_t<0, std::tuple<R...>>::field_type;
-    infer<F>(r.ids(), nm).gkr(scoped(nm), r, std::move(fn), std::move(key));
+    infer<F>(r.ids(), nm).gkr(scoped(nm), r, std::move(fn));
   }
   template <class F, class Fn>
   void gkr(const std::string &nm, const std::vector<Ref<F>> &r,

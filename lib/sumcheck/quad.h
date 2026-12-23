@@ -105,8 +105,7 @@ class Quad {
   }
 
   // The compressed form, as built: each term's index into the delta table,
-  // the delta table and the constants (GordieHowe's compile cache stores
-  // and restores it as is).
+  // the delta table and the constants (GordieHowe's runtime files store and restore it as is).
   const std::vector<uint32_t>& delta_indices() const { return vc_; }
   const delta_table_t& deltas() const { return *delta_table_; }
   const kvec_t& constants() const { return *kvec_; }

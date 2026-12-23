@@ -14,7 +14,7 @@ Printed by `scripts/print_figures.sh` from the program's data and its figure cho
 (`GordieHowe.ProgramData.figuresComputed`); do not edit.
 
 The figures (`figures`): at most `955` rounds, trees of at most `2560` leaves, `96` queried
-leaves, `3160` verifier queries, `958` digests per chain input, `2560` positions, `32`-byte
+leaves, `3160` verifier queries, `2560` positions, `32`-byte
 digests, every round error at most `43660620 / 2^140`, every load passing the Chernoff test
 `2^-4160` at `z = 65 / 64`, no doubled source challenge, every domain's loads passing on the default stream, unsealed. The check of the figures is
 `GordieHowe.ProgramData.FiguresOk`.
@@ -30,7 +30,6 @@ def figures : ProgramFigures where
   N := 2560
   nq := 96
   kq := 3160
-  D := 958
   pos := 2560
   k := 32
   errorMax := 43660620
@@ -43,7 +42,7 @@ def figures : ProgramFigures where
   sealing := .unsealed
 
 /-- **The figures as numerals**, for the statements that evaluate them. -/
-theorem figures_eq : figures = ⟨955, 2560, 96, 3160, 958, 2560, 32, 43660620, 140, 4160, 65, 64, false, true, .unsealed⟩ :=
+theorem figures_eq : figures = ⟨955, 2560, 96, 3160, 2560, 32, 43660620, 140, 4160, 65, 64, false, true, .unsealed⟩ :=
   rfl
 
 end GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams

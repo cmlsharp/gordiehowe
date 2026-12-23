@@ -46,7 +46,7 @@ registry passes the `FieldInterp` constants and never rebuilds their instance fi
 
 namespace GordieHowe
 
-open RealizedProgram
+open RealizedProgram EdgeBasis RelativePacking
 
 /-! ## The fields -/
 
@@ -85,22 +85,6 @@ def InterpDesc.provide {P : FieldInterp → Sort _} (h : ∀ k : FieldKey, P k.i
 
 /-! ## Per key -/
 
-/-- **The packing facts of a key's field.** -/
-def FieldKey.packing : (k : FieldKey) → k.interp.Packing
-  | .gf128 => gf128Packing
-  | .gf256 => gf256Packing
-  | .fq6 => fq6Packing
-  | .fq9 => fq9Packing
-  | .fq11 => fq11Packing
-  | .fq20 => fq20Packing
-  | .gold2 => gold2Packing
-  | .gold4 => gold4Packing
-  | .p256 => p256Packing
-
-/-- **A key's packing facts have sumcheck nodes** (`FieldInterp.Packing.nodes`). -/
-theorem FieldKey.packing_nodes (k : FieldKey) : k.packing.nodes.isSome = true := by
-  cases k <;> rfl
-
 /-- **The prime-subfield nodes of a key's field's model.** -/
 def FieldKey.primes : FieldKey → List String
   | .gf128 | .gf256 => ["bit"]
@@ -135,6 +119,150 @@ theorem FieldKey.codeHom : (k : FieldKey) → k.interp.CodeHom k.code
   | .gold2 => gold2_codeHom.withPrime gold2Code_primeOn
   | .gold4 => gold4_codeHom.withPrime gold4Code_primeOn
   | .p256 => p256_codeHom.withPrime p256Code_primeOn
+
+/-! The instances of the fields of the keys, at the interpretations' field types: instance
+search does not unfold `FieldInterp.K`. -/
+
+local instance : ExpChar RealizedProgram.gf128.K 2 := inferInstanceAs (ExpChar (GF2_128) 2)
+local instance : RelFrobeniusOrder RealizedProgram.gf128.K 2 16 8 :=
+  inferInstanceAs (RelFrobeniusOrder (GF2_128) 2 16 8)
+local instance : Fintype (fixedField RealizedProgram.gf128.K 2 16) :=
+  @Subtype.fintype (GF2_128) _ (fun x => decidableMemFixedField (K := GF2_128) (p := 2) (m := 16) x) _
+
+local instance : ExpChar RealizedProgram.gf256.K 2 := inferInstanceAs (ExpChar (GF2_256) 2)
+local instance : RelFrobeniusOrder RealizedProgram.gf256.K 2 16 16 :=
+  inferInstanceAs (RelFrobeniusOrder (GF2_256) 2 16 16)
+local instance : Fintype (fixedField RealizedProgram.gf256.K 2 16) :=
+  @Subtype.fintype (GF2_256) _ (fun x => decidableMemFixedField (K := GF2_256) (p := 2) (m := 16) x) _
+
+local instance : ExpChar RealizedProgram.fq6.K 8380417 := inferInstanceAs (ExpChar (MLDSANativeField6) 8380417)
+local instance : RelFrobeniusOrder RealizedProgram.fq6.K 8380417 1 6 :=
+  inferInstanceAs (RelFrobeniusOrder (MLDSANativeField6) 8380417 1 6)
+local instance : Fintype (fixedField RealizedProgram.fq6.K 8380417 1) :=
+  @Subtype.fintype (MLDSANativeField6) _ (fun x => decidableMemFixedField (K := MLDSANativeField6) (p := 8380417) (m := 1) x) _
+
+local instance : ExpChar RealizedProgram.fq9.K 12289 := inferInstanceAs (ExpChar (FalconNativeField9) 12289)
+local instance : RelFrobeniusOrder RealizedProgram.fq9.K 12289 1 9 :=
+  inferInstanceAs (RelFrobeniusOrder (FalconNativeField9) 12289 1 9)
+local instance : Fintype (fixedField RealizedProgram.fq9.K 12289 1) :=
+  @Subtype.fintype (FalconNativeField9) _ (fun x => decidableMemFixedField (K := FalconNativeField9) (p := 12289) (m := 1) x) _
+
+local instance : ExpChar RealizedProgram.fq11.K 8380417 := inferInstanceAs (ExpChar (MLDSANativeField11) 8380417)
+local instance : RelFrobeniusOrder RealizedProgram.fq11.K 8380417 1 11 :=
+  inferInstanceAs (RelFrobeniusOrder (MLDSANativeField11) 8380417 1 11)
+local instance : Fintype (fixedField RealizedProgram.fq11.K 8380417 1) :=
+  @Subtype.fintype (MLDSANativeField11) _ (fun x => decidableMemFixedField (K := MLDSANativeField11) (p := 8380417) (m := 1) x) _
+
+local instance : ExpChar RealizedProgram.fq20.K 12289 := inferInstanceAs (ExpChar (FalconNativeField20) 12289)
+local instance : RelFrobeniusOrder RealizedProgram.fq20.K 12289 1 20 :=
+  inferInstanceAs (RelFrobeniusOrder (FalconNativeField20) 12289 1 20)
+local instance : Fintype (fixedField RealizedProgram.fq20.K 12289 1) :=
+  @Subtype.fintype (FalconNativeField20) _ (fun x => decidableMemFixedField (K := FalconNativeField20) (p := 12289) (m := 1) x) _
+
+local instance : ExpChar RealizedProgram.gold2.K pGold := inferInstanceAs (ExpChar (GoldilocksExt2) pGold)
+local instance : RelFrobeniusOrder RealizedProgram.gold2.K pGold 1 2 :=
+  inferInstanceAs (RelFrobeniusOrder (GoldilocksExt2) pGold 1 2)
+local instance : Fintype (fixedField RealizedProgram.gold2.K pGold 1) :=
+  @Subtype.fintype (GoldilocksExt2) _ (fun x => decidableMemFixedField (K := GoldilocksExt2) (p := pGold) (m := 1) x) _
+
+local instance : ExpChar RealizedProgram.gold4.K pGold := inferInstanceAs (ExpChar (GoldilocksExt4) pGold)
+local instance : RelFrobeniusOrder RealizedProgram.gold4.K pGold 1 4 :=
+  inferInstanceAs (RelFrobeniusOrder (GoldilocksExt4) pGold 1 4)
+local instance : Fintype (fixedField RealizedProgram.gold4.K pGold 1) :=
+  @Subtype.fintype (GoldilocksExt4) _ (fun x => decidableMemFixedField (K := GoldilocksExt4) (p := pGold) (m := 1) x) _
+
+local instance : ExpChar RealizedProgram.p256.K P256.p := inferInstanceAs (ExpChar (ZMod P256.p) P256.p)
+local instance : RelFrobeniusOrder RealizedProgram.p256.K P256.p 1 1 :=
+  inferInstanceAs (RelFrobeniusOrder (ZMod P256.p) P256.p 1 1)
+local instance : Fintype (fixedField RealizedProgram.p256.K P256.p 1) :=
+  @Subtype.fintype (ZMod P256.p) _ (fun x => decidableMemFixedField (K := ZMod P256.p) (p := P256.p) (m := 1) x) _
+
+/-- **The packing facts of a key's field**, from a program's exported stage bases `B`, read in the
+key's code arithmetic (`codeHom`): the one construction `subfieldPacking`, at the field's relative
+basis over `S0`, its bit reading (`binary_bits` for the binary fields, `odd_bits` for the odd
+fields), its evaluation points, skip domains and sumcheck nodes. -/
+@[instance_reducible]
+def FieldKey.packing : (k : FieldKey) → EdgeBases → k.interp.Packing
+  | .gf128 => subfieldPacking RealizedProgram.gf128 .gf128 gf2_128_card (by decide) gf2_128RelativeBasis rfl
+      (haveI : CharP RealizedProgram.gf128.K 2 := inferInstanceAs (CharP GF2_128 2)
+       binary_bits RealizedProgram.gf128 .gf128 FieldKey.gf128.codeHom rfl rfl rfl gf128_bitsAdditive
+        gf128_toNat_decode gf128_packedBits)
+      gf128_bitsAdditive (2 ^ 2 ^ 4) gf128Points gf128_points_mem gf128Skip
+      (some GKR.ConcreteNodes.gf2_128Nodes) FieldKey.gf128.codeHom
+  | .gf256 => subfieldPacking RealizedProgram.gf256 .gf256 gf2_256_card (by decide) gf2_256RelativeBasis rfl
+      (haveI : CharP RealizedProgram.gf256.K 2 := inferInstanceAs (CharP GF2_256 2)
+       binary_bits RealizedProgram.gf256 .gf256 FieldKey.gf256.codeHom rfl rfl rfl gf256_bitsAdditive
+        gf256_toNat_decode gf256_packedBits)
+      gf256_bitsAdditive (2 ^ 2 ^ 4) gf256Points gf256_points_mem gf256Skip
+      (some GKR.ConcreteNodes.gf2_256Nodes) FieldKey.gf256.codeHom
+  | .fq6 => subfieldPacking RealizedProgram.fq6 .fq6 mldsaNativeField_card (one_dvd _) mldsaNativeRelativeBasis rfl
+      (odd_bits RealizedProgram.fq6 (by decide)) (FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl) 8380417
+      (Ligero.Relative.Shape.natPoints MLDSANativeField6 8380417)
+      (fun _ => natCast_mem (fixedField MLDSANativeField6 8380417 1) _)
+      (integerSkip (K := MLDSANativeField6) 8380417)
+      (some (Sumcheck.Nodes.zeroOneTwo (F := MLDSANativeField6) 8380417 (by norm_num)))
+      FieldKey.fq6.codeHom
+  | .fq9 => subfieldPacking RealizedProgram.fq9 .fq9 falconNativeField_card (one_dvd _) falconNativeRelativeBasis
+      rfl (odd_bits RealizedProgram.fq9 (by decide)) (FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl) 12289
+      (Ligero.Relative.Shape.natPoints FalconNativeField9 12289)
+      (fun _ => natCast_mem (fixedField FalconNativeField9 12289 1) _)
+      (integerSkip (K := FalconNativeField9) 12289)
+      (some (Sumcheck.Nodes.zeroOneTwo (F := FalconNativeField9) 12289 (by norm_num)))
+      FieldKey.fq9.codeHom
+  | .fq11 => subfieldPacking RealizedProgram.fq11 .fq11 mldsaNativeField11_card (one_dvd _) mldsa11RelativeBasis
+      rfl (odd_bits RealizedProgram.fq11 (by decide)) (FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl) 8380417
+      (Ligero.Relative.Shape.natPoints MLDSANativeField11 8380417)
+      (fun _ => natCast_mem (fixedField MLDSANativeField11 8380417 1) _)
+      (integerSkip (K := MLDSANativeField11) 8380417)
+      (some (Sumcheck.Nodes.zeroOneTwo (F := MLDSANativeField11) 8380417 (by norm_num)))
+      FieldKey.fq11.codeHom
+  | .fq20 => subfieldPacking RealizedProgram.fq20 .fq20 falconNativeField20_card (one_dvd _) falcon20RelativeBasis
+      rfl (odd_bits RealizedProgram.fq20 (by decide)) (FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl) 12289
+      (Ligero.Relative.Shape.natPoints FalconNativeField20 12289)
+      (fun _ => natCast_mem (fixedField FalconNativeField20 12289 1) _)
+      (integerSkip (K := FalconNativeField20) 12289)
+      (some (Sumcheck.Nodes.zeroOneTwo (F := FalconNativeField20) 12289 (by norm_num)))
+      FieldKey.fq20.codeHom
+  | .gold2 => subfieldPacking RealizedProgram.gold2 .gold2 goldilocksExt2_card (one_dvd _)
+      goldilocksExt2RelativeBasis rfl (odd_bits RealizedProgram.gold2 (by decide))
+      (FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl) (2 ^ 32)
+      (Ligero.Relative.Shape.goldPoints GoldilocksExt2)
+      (Ligero.Relative.Shape.goldPoints_mem (F := GoldilocksExt2))
+      (integerSkip (K := GoldilocksExt2) pGold)
+      (some (Sumcheck.Nodes.zeroOneTwo (F := GoldilocksExt2) pGold (by norm_num [pGold])))
+      FieldKey.gold2.codeHom
+  | .gold4 => subfieldPacking RealizedProgram.gold4 .gold4 goldilocksExt4_card (one_dvd _)
+      goldilocksExt4RelativeBasis rfl (odd_bits RealizedProgram.gold4 (by decide))
+      (FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl) (2 ^ 32)
+      (Ligero.Relative.Shape.goldPoints GoldilocksExt4)
+      (Ligero.Relative.Shape.goldPoints_mem (F := GoldilocksExt4))
+      (integerSkip (K := GoldilocksExt4) pGold)
+      (some (Sumcheck.Nodes.zeroOneTwo (F := GoldilocksExt4) pGold (by norm_num [pGold])))
+      FieldKey.gold4.codeHom
+  | .p256 => subfieldPacking RealizedProgram.p256 .p256 p256_card (one_dvd _) (RelativeBasis.one _ P256.p 1) rfl
+      (odd_bits RealizedProgram.p256 (by decide)) (FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl) P256.p
+      (Ligero.Relative.Shape.natPoints (ZMod P256.p) P256.p)
+      (fun _ => natCast_mem (fixedField (ZMod P256.p) P256.p 1) _)
+      (integerSkip (K := ZMod P256.p) P256.p)
+      (some (Sumcheck.Nodes.zeroOneTwo (F := ZMod P256.p) P256.p P256.two_lt_p))
+      FieldKey.p256.codeHom
+
+/-- **A key's packing facts have sumcheck nodes** (`FieldInterp.Packing.nodes`). -/
+theorem FieldKey.packing_nodes (k : FieldKey) (B : EdgeBases) :
+    (k.packing B).nodes.isSome = true := by
+  cases k <;> rfl
+
+/-- **The shape descriptor of a key's packing facts** at the queries of `D`, from `D`'s exported
+bases (`FieldInterp.Packing.shapeDesc`): an edge's answer is its shape (`shapeB`), its mask cells
+`EdgeBasis.maskNums`. It reads no basis check. -/
+def FieldKey.shapeDesc (k : FieldKey) (D : PackingDesc) : PackingDesc :=
+  (k.packing D.bases).shapeDesc (k.shapeB D.bases) (EdgeBasis.maskNums (r := k.relDegN)) D
+
+/-- **A key's packing descriptor is its shape descriptor** when the exported bases pass their
+checks (`edgeBasesB`). -/
+theorem FieldKey.desc_eq_shapeDesc (k : FieldKey) (D : PackingDesc)
+    (hB : k.edgeBasesB D.bases = true) : (k.packing D.bases).desc D = k.shapeDesc D := by
+  cases k <;> (dsimp only [FieldKey.packing, FieldKey.shapeDesc]; exact subfieldPacking_desc_eq hB D)
 
 /-- **The C++ reader of a key's field.** -/
 def FieldKey.reader : (k : FieldKey) → SPBCS.CReader k.interp.K
@@ -262,8 +390,10 @@ namespace InterpDesc
 
 variable (D : InterpDesc)
 
-/-- **The packing facts of every field.** -/
-def packing : ∀ f, (D.interp f).Packing := D.provide FieldKey.packing
+/-- **The packing facts of every field**, from exported stage bases `B`. -/
+@[instance_reducible]
+def packing (f : ℕ) (B : EdgeBases) : (D.interp f).Packing :=
+  D.provide (P := fun F => EdgeBases → F.Packing) FieldKey.packing f B
 
 /-- **The fields' models**, at the keys' node lists. -/
 theorem models : D.interp.Models (fun f => (D.key f).primes) (fun f => (D.key f).bits) := by
@@ -283,12 +413,22 @@ theorem codeHom (f : ℕ) : (D.interp f).CodeHom (D.key f).code := by
     | succ n => exact k1.codeHom
 
 /-- **Every field's packing facts have sumcheck nodes.** -/
-theorem packing_nodes (f : ℕ) : (D.packing f).nodes.isSome = true := by
+theorem packing_nodes (f : ℕ) (B : EdgeBases) : (D.packing f B).nodes.isSome = true := by
   cases D with
-  | one k o => exact k.packing_nodes
+  | one k o => exact k.packing_nodes B
   | two k0 k1 o => cases f with
-    | zero => exact k0.packing_nodes
-    | succ n => exact k1.packing_nodes
+    | zero => exact k0.packing_nodes B
+    | succ n => exact k1.packing_nodes B
+
+/-- **A field's packing descriptor is its key's shape descriptor** when the exported bases pass
+their checks (`FieldKey.desc_eq_shapeDesc`). -/
+theorem desc_eq_shapeDesc (f : ℕ) (P : PackingDesc) (hB : (D.key f).edgeBasesB P.bases = true) :
+    (D.packing f P.bases).desc P = (D.key f).shapeDesc P := by
+  cases D with
+  | one k o => exact k.desc_eq_shapeDesc P hB
+  | two k0 k1 o => cases f with
+    | zero => exact k0.desc_eq_shapeDesc P hB
+    | succ n => exact k1.desc_eq_shapeDesc P hB
 
 /-- **The fields' sizes are their specifications'.** -/
 theorem card (f : ℕ) : Fintype.card (D.interp f).K = D.interp.specCard f :=
@@ -361,5 +501,42 @@ theorem specCard_eq (f : ℕ) : D.interp.specCard f = D.cardN f := by
     | succ n => simp only [Interp.specCard, InterpDesc.cardN, FieldKey.cardN, ← key]
 
 end InterpDesc
+
+/-! ## Per field-table entry -/
+
+namespace FieldTable
+
+variable (t : FieldTable)
+
+/-- **The packing facts of field `f` of a field table**: its key's, from the exported bases of
+its packing descriptor. -/
+@[instance_reducible]
+def fieldPacking (f : ℕ) : (t.interp.interp f).Packing :=
+  t.interp.packing f (t.packing.getD f default).bases
+
+/-- **Every field-table entry's packing facts have sumcheck nodes.** -/
+theorem fieldPacking_nodes (f : ℕ) : (t.fieldPacking f).nodes.isSome = true :=
+  t.interp.packing_nodes f _
+
+/-- **Every field-table entry's exported bases pass their checks**, at a table whose bases pass
+(`edgeBasesB`). -/
+theorem edgeBasesB_getD (h : t.edgeBasesB = true) (f : ℕ) :
+    (t.interp.key f).edgeBasesB (t.packing.getD f default).bases = true := by
+  by_cases hf : f < t.packing.length
+  · rw [List.getD_eq_getElem _ _ hf]
+    have hmem : (t.packing[f], f) ∈ t.packing.zipIdx :=
+      List.mem_zipIdx_iff_getElem?.2 (List.getElem?_eq_getElem hf)
+    exact List.all_eq_true.1 h _ hmem
+  · rw [List.getD_eq_default _ _ (by omega)]
+    rfl
+
+/-- **A field-table entry's packing descriptor is its key's shape descriptor**, at a table whose
+bases pass (`edgeBasesB`). -/
+theorem desc_eq_shapeDesc (h : t.edgeBasesB = true) (f : ℕ) :
+    (t.fieldPacking f).desc (t.packing.getD f default) =
+      (t.interp.key f).shapeDesc (t.packing.getD f default) :=
+  t.interp.desc_eq_shapeDesc f _ (t.edgeBasesB_getD h f)
+
+end FieldTable
 
 end GordieHowe

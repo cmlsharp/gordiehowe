@@ -44,8 +44,10 @@ class AssignmentReads {
       const auto &value = program_.values[v];
       Row row;
       switch (value.kind) {
+        // A key pad is committed, as a pad copy is: it reads itself.
         case ir::Value::kPriv:
         case ir::Value::kPadCopy:
+        case ir::Value::kKeyPad:
         case ir::Value::kLate:
           row.push_back(v);
           break;

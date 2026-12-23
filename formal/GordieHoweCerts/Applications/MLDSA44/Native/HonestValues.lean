@@ -136,7 +136,7 @@ class MldsaNativeHonest (F0 FH : outParam FieldInterp) where
   /-- `mac.equal` crosses `N.macEqualLeft` of domain `H` and `N.macEqualRight` of domain `A`. -/
   macEqual_body : (program.predicate N.macEqual).body =
     .cross ⟨N.domainH, (.ref N.macEqualLeft), N.domainA, (.ref N.macEqualRight), { width := 1 },
-      macReal⟩
+      .mac macReal⟩
   /-- Every cross-field `equal` crosses `N.macEqualLeft` of domain `H` and `N.macEqualRight` of
   domain `A`. -/
   crossOperands : program.crossOperandsB N.domainH (.ref N.macEqualLeft) N.domainA

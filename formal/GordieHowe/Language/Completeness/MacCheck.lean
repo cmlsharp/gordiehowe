@@ -92,22 +92,24 @@ include F
 hosted MAC's interval-free shape from the structural checks (`hreal`, `MacHostedCore`) for `y`'s
 field, or, where no domain hosts the MAC, its interval-free two-tail shape (`MacTwoCore`) and the
 site's check over a field of odd characteristic. -/
-theorem macFieldCheck (hreal : ir.EventsOk) :
+theorem macFieldCheck (hreal : ir.MacCoresOk) :
     ir.MacFieldCheck primeNodes S st.pid st.cross.dx st.cross.x
       st.cross.dy st.cross.y st.cross.kind
-      st.cross.real (st.dom) (ir.macCheckOp st) (st.blind) := by
+      st.cross.mac (st.dom) (ir.macCheckOp st) (st.blind) := by
   have hS := F.side
   have hop := F.opOk
   unfold macOpOkB at hop
   unfold macFieldCheckB at hS
-  have hRz := hreal.macs _ st.cross ⟨F.lt, st.body_eq⟩
-  simp only [macCoreOkB] at hRz
-  rcases ht : st.cross.real.tail with p | p | t
+  have hRz := hreal _ st.cross ⟨F.lt, st.body_eq⟩ st.isMac
+  have hr := real_eq_mac_of_coreOkB hRz
+  replace hRz := macTailCoreB_of_coreOkB hRz
+  simp only [macTailCoreB] at hRz
+  rcases ht : st.cross.mac.tail with p | p | t
   · simp only [ht] at hS hop hRz
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hS
     have hxs : st.xSide = false := hS.1
     have hc := MacHostedCore.of_B ht hRz
-    refine Or.inl ⟨p, hc, ?_, ?_, ?_, ?_⟩
+    refine Or.inl ⟨p, CrossPred.eta_mac hr ▸ hc, ?_, ?_, ?_, ?_⟩
     · simp [MacSite.dom, hxs]
     · simpa [MacSite.dom, MacSite.op, hxs] using hop
     · simp [MacSite.blind, ht]
@@ -125,11 +127,11 @@ theorem macFieldCheck (hreal : ir.EventsOk) :
     · simp only [hxs, Bool.false_eq_true, ite_false] at hbs
       simp only [MacSite.dom, MacSite.op, hxs, Bool.false_eq_true, ite_false] at hodd ⊢
       rw [hbs] at hodd ⊢
-      exact Or.inr (Or.inr ⟨p, rfl, hc, hch'.1, hodd, rfl, rfl⟩)
+      exact Or.inr (Or.inr ⟨p, rfl, CrossPred.eta_mac hr ▸ hc, hch'.1, hodd, rfl, rfl⟩)
     · simp only [hxs, ite_true] at hbs
       simp only [MacSite.dom, MacSite.op, hxs, ite_true] at hodd ⊢
       rw [hbs] at hodd ⊢
-      exact Or.inr (Or.inl ⟨p, rfl, hc, hch'.2, hodd, rfl, rfl⟩)
+      exact Or.inr (Or.inl ⟨p, rfl, CrossPred.eta_mac hr ▸ hc, hch'.2, hodd, rfl, rfl⟩)
   · simp only [ht] at hS
     cases hS
 
@@ -157,7 +159,7 @@ end MacBaseFactsC
 
 variable (primeNodes) in
 /-- **The MAC of a MAC site `st` with its tail at the certificate's generators** (`MacBaseC`), from the covered MAC realizations (`hreal`) and the check `macBaseCB`. -/
-def MacBaseC.ofB (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
+def MacBaseC.ofB (hwf : ir.WellFormed) (hreal : ir.MacCoresOk) {G : Gens}
     (st : ir.MacSite) (h : ir.macBaseCB primeNodes S G st = true) : ir.MacBaseC primeNodes S G where
   pid := st.pid
   dx := st.cross.dx
@@ -165,9 +167,10 @@ def MacBaseC.ofB (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
   cdy := st.cross.dy
   cy := st.cross.y
   k := st.cross.kind
-  real := st.cross.real
+  real := st.cross.mac
   hpid := (macBaseFactsC_of_B h).lt
-  hb := st.body_eq
+  hb := CrossPred.eta_mac (real_eq_mac_of_coreOkB
+    (hreal _ st.cross ⟨(macBaseFactsC_of_B h).lt, st.body_eq⟩ st.isMac)) ▸ st.body_eq
   dy := (st.dom)
   y := (ir.macCheckOp st)
   sb := st.blind
@@ -212,7 +215,7 @@ variable (primeNodes) in
 /-- **The MAC of a MAC site `st` with an ungrouped digit tail at the certificate's generators**
 (`DigitsMacC`), from the covered MAC realizations (`hreal`) and the checks
 `macBaseCB` and `digitsMacCB`. -/
-def DigitsMacC.ofB (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
+def DigitsMacC.ofB (hwf : ir.WellFormed) (hreal : ir.MacCoresOk) {G : Gens}
     (st : ir.MacSite) (h : ir.macBaseCB primeNodes S G st = true)
     (hd : ir.digitsMacCB G st = true) :
     ir.DigitsMacC primeNodes S G where
@@ -273,7 +276,7 @@ variable (primeNodes) in
 /-- **The MAC of a MAC site `st` with a one-digit tail at the certificate's generators**
 (`OneDigitMacC`), from the covered MAC realizations (`hreal`) and the checks
 `macBaseCB` and `oneDigitMacCB`. -/
-def OneDigitMacC.ofB (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
+def OneDigitMacC.ofB (hwf : ir.WellFormed) (hreal : ir.MacCoresOk) {G : Gens}
     (st : ir.MacSite) (h : ir.macBaseCB primeNodes S G st = true)
     (hd : ir.oneDigitMacCB G st = true) :
     ir.OneDigitMacC primeNodes S G where
@@ -345,7 +348,7 @@ variable (primeNodes) in
 /-- **The MAC of a MAC site `st` with a grouped tail at the certificate's generators**
 (`GroupedMacC`), from the covered MAC realizations (`hreal`) and the checks
 `macBaseCB` and `groupedMacCB`. -/
-def GroupedMacC.ofB (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
+def GroupedMacC.ofB (hwf : ir.WellFormed) (hreal : ir.MacCoresOk) {G : Gens}
     (st : ir.MacSite) (h : ir.macBaseCB primeNodes S G st = true)
     (hg : ir.groupedMacCB G st = true) : ir.GroupedMacC primeNodes S G where
   toMacBaseC := MacBaseC.ofB primeNodes hwf hreal st h
@@ -443,7 +446,7 @@ variable (primeNodes) in
 /-- **The MAC of a MAC site `st` with its tail at the certificate's generators** (`MacFormC`), by the tail's form: grouped (`GroupedMacC.ofB`), one-digit (`OneDigitMacC.ofB`) or
 the ungrouped digit form (`DigitsMacC.ofB`), from the covered MAC realizations (`hreal`) and the
 checks `macBaseCB` and `macTailCB`. -/
-def MacFormC.ofB (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
+def MacFormC.ofB (hwf : ir.WellFormed) (hreal : ir.MacCoresOk) {G : Gens}
     (st : ir.MacSite) (h : ir.macBaseCB primeNodes S G st = true)
     (ht : ir.macTailCB G st = true) : ir.MacFormC primeNodes S G :=
   if hg : (ir.macTailParts st).real.grouped.isSome = true then
@@ -461,7 +464,7 @@ def MacFormC.ofB (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
 
 section OfB
 
-variable (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens} {st : ir.MacSite}
+variable (hwf : ir.WellFormed) (hreal : ir.MacCoresOk) {G : Gens} {st : ir.MacSite}
   (h : ir.macBaseCB primeNodes S G st = true) (ht : ir.macTailCB G st = true) {Inp : Type}
   (hgen : ir.CGenFacts I G) (stmtOf val : Inp → ir.Valuation I) (SL : ir.SrcLate I Inp) (y : Inp)
   (c : ∀ k, (ir.layout I).Ch k) (π : (ir.layout I).Pads)
@@ -474,10 +477,10 @@ local notation "HE" =>
 `MacFormC.ofB`), where the source facts of the site's MAC (`MacBaseC.ofB`) hold. -/
 theorem MacFormC.ofB_role_holds (hI : I.Registered ir) (hL : I.Lawful ir primeNodes)
     (hM : I.MacModel ir) (hB : ir.BlindsArePadCopies)
-    (hpow2 : ∀ j < st.cross.real.width,
-      (I st.cross.real.macField).decode (2 ^ j) =
-        (I st.cross.real.macField).decode 2 ^ j)
-    (htag1 : (ir.value st.cross.real.tag).size = 1)
+    (hpow2 : ∀ j < st.cross.mac.width,
+      (I st.cross.mac.macField).decode (2 ^ j) =
+        (I st.cross.mac.macField).decode 2 ^ j)
+    (htag1 : (ir.value st.cross.mac.tag).size = 1)
     (hS : (MacBaseC.ofB primeNodes hwf hreal st h).Source HE) {p : Predicate}
     (hp : p ∈ ir.predicates) (hr : (MacFormC.ofB primeNodes hwf hreal st h ht).Role p.body) :
     ir.HoldsWith HE p.body := by
@@ -495,11 +498,11 @@ include hwf hreal h ht in
 /-- **The MAC of a site's honest tag** (`GroupedMacC.macTag_honest`, `OneDigitMacC.macTag_honest`,
 `DigitsMacC.macTag_honest` at the site's tail form), with the site's cross-field `equal`. -/
 theorem MacFormC.ofB_macTag_honest {p : TailRealization}
-    (hp : st.cross.real.tail = p) :
-    (castElt (HE st.cross.real.tag 0) : (I st.cross.real.macField).K) =
-      ir.tagGen HE st.cross.dx st.cross.x st.cross.real p
+    (hp : st.cross.mac.tail = p) :
+    (castElt (HE st.cross.mac.tag 0) : (I st.cross.mac.macField).K) =
+      ir.tagGen HE st.cross.dx st.cross.x st.cross.mac p
         (ir.macKeyVec (ir.honestEnv I (stmtOf y) (val y) (ir.genLateOf I hgen stmtOf val SL y) c π)
-          st.cross.real) := by
+          st.cross.mac) := by
   unfold macTailCB at ht
   by_cases hg : (ir.macTailParts st).real.grouped.isSome = true
   · rw [if_pos hg] at ht
@@ -528,7 +531,7 @@ theorem okB_macRoleAtE (S : Structure) (st : ir.MacSite) (role : MacRole) (q : �
 
 /-- **`macRoleAtB` is sound**: predicate `q` is a predicate of the MAC of `st` (`MacFormC.Role`),
 at every role. -/
-theorem roleC_of_macRoleAtB (hwf : ir.WellFormed) (hreal : ir.EventsOk)
+theorem roleC_of_macRoleAtB (hwf : ir.WellFormed) (hreal : ir.MacCoresOk)
     {G : Gens} {st : ir.MacSite} {role : MacRole} {q : ℕ}
     (h : ir.macBaseCB primeNodes S G st = true)
     (ht : ir.macTailCB G st = true) (hr : ir.macRoleAtB primeNodes S st role q = true) :
@@ -667,7 +670,7 @@ theorem roleC_of_macRoleAtB (hwf : ir.WellFormed) (hreal : ir.EventsOk)
 /-- **The check `macIvlB` of a site gives its MAC's interval facts** (`macIvlAtB`): the
 cross-field `equal` is a source predicate and the check's operand reads within `[0, 1]` by the
 source values' intervals. -/
-theorem MacBaseC.ofB_ivl (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
+theorem MacBaseC.ofB_ivl (hwf : ir.WellFormed) (hreal : ir.MacCoresOk) {G : Gens}
     {st : ir.MacSite} (h : ir.macBaseCB primeNodes S G st = true)
     (hi : ir.macIvlB primeNodes S st = true) :
     ir.inSource (ir.predicate (MacBaseC.ofB primeNodes hwf hreal st h).pid) = true ∧
@@ -803,7 +806,7 @@ structure TwoMacC (G : Gens) where
   /-- Its MAC realization. -/
   real : MacRealization
   hpid : pid < ir.predicates.length
-  hb : (ir.predicate pid).body = .cross ⟨dx, x, cdy, cy, k, real⟩
+  hb : (ir.predicate pid).body = .cross ⟨dx, x, cdy, cy, k, .mac real⟩
   /-- The check's domain. -/
   dy : ℕ
   /-- The check's operand. -/
@@ -829,7 +832,7 @@ namespace TwoMacC
 variable {G : Gens} (M : ir.TwoMacC primeNodes G)
 
 /-- **The MAC's two-tail shape** (`MacTwoCore`). -/
-theorem twoTail : ∃ p, ir.MacTwoCore M.pid ⟨M.dx, M.x, M.cdy, M.cy, M.k, M.real⟩ p := by
+theorem twoTail : ∃ p, ir.MacTwoCore M.pid ⟨M.dx, M.x, M.cdy, M.cy, M.k, .mac M.real⟩ p := by
   rcases M.hside with ⟨p, -, h, -⟩ | ⟨p, -, h, -⟩ <;> exact ⟨p, h⟩
 
 /-- **Both operands' domains have characteristic above `1`** (`MacChars`). -/
@@ -852,8 +855,8 @@ theorem side_of {P : ℕ → Expr → Prop} (hx : P M.dx M.x) (hy : P M.cdy M.cy
   rcases M.side_eq with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> rw [h1, h2] <;> assumption
 
 /-- **The check's operand is an expression of the cross-field `equal`.** -/
-theorem side_mem : (M.dy, M.y) ∈ (PredBody.cross ⟨M.dx, M.x, M.cdy, M.cy, M.k, M.real⟩).exprs :=
-  M.side_of (P := fun d z => (d, z) ∈ (PredBody.cross ⟨M.dx, M.x, M.cdy, M.cy, M.k, M.real⟩).exprs)
+theorem side_mem : (M.dy, M.y) ∈ (PredBody.cross ⟨M.dx, M.x, M.cdy, M.cy, M.k, .mac M.real⟩).exprs :=
+  M.side_of (P := fun d z => (d, z) ∈ (PredBody.cross ⟨M.dx, M.x, M.cdy, M.cy, M.k, .mac M.real⟩).exprs)
     (by simp [PredBody.exprs]) (by simp [PredBody.exprs])
 
 /-- **The tag** (`macTagB`). -/
@@ -910,7 +913,7 @@ theorem one_lt_char_cy : 1 < ir.charOf (ir.domainField M.cdy) := M.chars.2
 /-- **The source facts the honest values of a MAC check over a field of characteristic `2` need**, at a reader `rd`: the cross-field `equal` holds and both operands read bits. -/
 structure Source (rd : ir.Valuation I) : Prop where
   /-- The cross-field `equal` holds. -/
-  cross : ir.HoldsWith rd (.cross ⟨M.dx, M.x, M.cdy, M.cy, M.k, M.real⟩)
+  cross : ir.HoldsWith rd (.cross ⟨M.dx, M.x, M.cdy, M.cy, M.k, .mac M.real⟩)
   /-- The `x` operand reads bits. -/
   xbits : ∀ i < ir.exprLen M.x, ir.evalWith rd M.dx M.x i = 0 ∨ ir.evalWith rd M.dx M.x i = 1
   /-- The `y` operand reads bits. -/
@@ -1020,15 +1023,17 @@ theorem tail_lt : st.tail < ir.predicates.length := by
 /-- **The site's MAC check over its field** (`MacFieldCheckTwo`): the MAC's
 interval-free two-tail shape from the structural checks (`hreal`, `MacTwoCore`) and the site's check over
 a field of characteristic `2`. -/
-theorem side (hreal : ir.EventsOk) :
+theorem side (hreal : ir.MacCoresOk) :
     ir.MacFieldCheckTwo primeNodes st.pid st.cross.dx st.cross.x
       st.cross.dy st.cross.y st.cross.kind
-      st.cross.real (st.dom) (st.op) (st.blind) := by
+      st.cross.mac (st.dom) (st.op) (st.blind) := by
   have hbX := F.blindX
   unfold CrossPred.hasBlindXB at hbX
-  have hRz := hreal.macs _ st.cross ⟨F.lt, st.body_eq⟩
-  simp only [macCoreOkB] at hRz
-  rcases ht : st.cross.real.tail with p | p | t
+  have hRz := hreal _ st.cross ⟨F.lt, st.body_eq⟩ st.isMac
+  have hr := real_eq_mac_of_coreOkB hRz
+  replace hRz := macTailCoreB_of_coreOkB hRz
+  simp only [macTailCoreB] at hRz
+  rcases ht : st.cross.mac.tail with p | p | t
   · simp only [ht] at hbX
     cases hbX
   · simp only [ht] at hRz
@@ -1038,10 +1043,10 @@ theorem side (hreal : ir.EventsOk) :
     cases hxs : st.xSide
     · simp only [hxs, Bool.false_eq_true, ite_false] at hbs
       simp only [MacSite.dom, MacSite.op, hxs, Bool.false_eq_true, ite_false, hbs] at hs ⊢
-      exact Or.inr ⟨p, rfl, hc, F.chars, hs, rfl, rfl⟩
+      exact Or.inr ⟨p, rfl, CrossPred.eta_mac hr ▸ hc, F.chars, hs, rfl, rfl⟩
     · simp only [hxs, ite_true] at hbs
       simp only [MacSite.dom, MacSite.op, hxs, ite_true, hbs] at hs ⊢
-      exact Or.inl ⟨p, rfl, hc, F.chars, hs, rfl, rfl⟩
+      exact Or.inl ⟨p, rfl, CrossPred.eta_mac hr ▸ hc, F.chars, hs, rfl, rfl⟩
   · simp only [ht] at hbX
     cases hbX
 
@@ -1051,7 +1056,7 @@ variable (primeNodes) in
 /-- **The MAC check over the field of characteristic `2` of site `st` with its tail, at the
 certificate's generators** (`TwoMacC`), from the covered MAC realizations (`hreal`)
 and the check `twoMacCB`. -/
-def TwoMacC.ofB (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
+def TwoMacC.ofB (hwf : ir.WellFormed) (hreal : ir.MacCoresOk) {G : Gens}
     (st : ir.MacSite) (h : ir.twoMacCB primeNodes G st = true) : ir.TwoMacC primeNodes G where
   pid := st.pid
   dx := st.cross.dx
@@ -1059,9 +1064,10 @@ def TwoMacC.ofB (hwf : ir.WellFormed) (hreal : ir.EventsOk) {G : Gens}
   cdy := st.cross.dy
   cy := st.cross.y
   k := st.cross.kind
-  real := st.cross.real
+  real := st.cross.mac
   hpid := (twoMacFactsC_of_B h).lt
-  hb := st.body_eq
+  hb := CrossPred.eta_mac (real_eq_mac_of_coreOkB
+    (hreal _ st.cross ⟨(twoMacFactsC_of_B h).lt, st.body_eq⟩ st.isMac)) ▸ st.body_eq
   dy := st.dom
   y := st.op
   sb := st.blind

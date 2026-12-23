@@ -1,9 +1,11 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <string>
 
-#include "gordiehowe/folding/issued_signed_wallet_aggregate.h"
+#include "gordiehowe/bench/hash_comparisons/signed_payment.h"
 #include "gordiehowe/folding/signed_wallet_controls.h"
 #include "gtest/gtest.h"
 #include "zk/zk_proof.h"
@@ -11,15 +13,46 @@
 namespace proofs::gordiehowe::folding {
 namespace {
 
-TEST(SignedWalletLayout, ChecksCompactBudgetBeforeExpandingSha) {
-  EXPECT_TRUE(IssuedLeafOnlyAggregate::compact_leaves_fit(8, 1));
-  EXPECT_FALSE(IssuedLeafOnlyAggregate::compact_leaves_fit(256, 1));
-  EXPECT_FALSE(IssuedSignedWalletAggregate::compact_leaves_fit(16, 16));
-}
-
 ByteVector fixture() {
   std::ifstream input(GH_SIGNED_V2_FIXTURE, std::ios::binary);
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// The signed wallet system's proof layout at the V2 ROM parameters and the
+// per-round target of 2^-123 (GH_ROUND_TARGET=246, the fixture's system),
+// compiled once.
+const ProofLayout& wallet() {
+  static const ProofLayout layout = [] {
+    namespace pay = examples::signed_payment_bench;
+    const char* prior = std::getenv("GH_ROUND_TARGET");
+    const std::string saved = prior ? prior : "";
+    ::setenv("GH_ROUND_TARGET", "246", 1);
+    using P = param_sets::V2Params;
+    pay::emu::Env<P> env;
+    const auto relation = pay::compile_payment<P>(env, pay::make_payment(0));
+    ProofLayout out = relation.typed<pay::emu::Env<P>::Sys>().compiled().proof_layout();
+    if (prior) {
+      ::setenv("GH_ROUND_TARGET", saved.c_str(), 1);
+    } else {
+      ::unsetenv("GH_ROUND_TARGET");
+    }
+    return out;
+  }();
+  return layout;
+}
+
+TEST(SignedWalletLayout, FitsTheCompiledWalletOnly) {
+  EXPECT_TRUE(SignedWalletLayout::fits(wallet()));
+  auto other = wallet();
+  other.domains[1].zk.opened += 1;
+  EXPECT_FALSE(SignedWalletLayout::fits(other));
+  other = wallet();
+  other.domains[0].zk.fixed.y_dot += 16;
+  EXPECT_FALSE(SignedWalletLayout::fits(other));
+  other = wallet();
+  other.coding = ColumnCoding::kPublished;
+  EXPECT_FALSE(SignedWalletLayout::fits(other));
+  EXPECT_FALSE(SignedWalletLayout::from_packet(other, fixture()));
 }
 
 template <class F>
@@ -28,18 +61,18 @@ bool equations_hold(const F& f, const AggregateFieldProgram<F>& program,
   std::vector<typename F::Elt> sums(program.equations, f.zero());
   auto value = [&](size_t slot) { return slot ? witness[slot-1] : f.one(); };
   for (const auto& c : program.corners)
-    f.add(sums[c.equation], f.mulf(c.coefficient, f.mulf(value(c.left), value(c.right))));
+    f.add(sums[c.equation], f.mulf(program.coefficient(c), f.mulf(value(c.left), value(c.right))));
   return std::all_of(sums.begin(), sums.end(), [&](auto x) { return x == f.zero(); });
 }
 
 bool binary_equations_hold(const SignedWalletControlBlock& block, const AggregateAssignment& witness) {
-  return equations_hold(GF2_256<>{}, block.program.binary, witness.binary);
+  return equations_hold(GF2_256<>{}, block.program->binary, witness.binary);
 }
 
 TEST(SignedWalletLayout, NativeControlOffsetsAndBounds) {
   auto packet = fixture();
   ASSERT_EQ(packet.size(), 126828);
-  const auto layout = SignedWalletLayout::from_packet(packet);
+  const auto layout = SignedWalletLayout::from_packet(wallet(), packet);
   ASSERT_TRUE(layout);
   const std::vector<SignedWalletLayout::Control> controls{
     {27936, 49}, {28724, 49}, {29120, 1372}, {51076, 251},
@@ -47,13 +80,22 @@ TEST(SignedWalletLayout, NativeControlOffsetsAndBounds) {
   EXPECT_EQ(layout->controls(), controls);
   EXPECT_EQ(layout->sections()[0], (SignedWalletLayout::Section{1328,59112}));
   EXPECT_EQ(layout->sections()[1], (SignedWalletLayout::Section{59112,126796}));
+  // The fixed components where the fixture has them.
+  EXPECT_EQ(layout->root_at(0), 1328 + 464);
+  EXPECT_EQ(layout->root_at(1), 59112 + 1008);
+  EXPECT_EQ(layout->y_ldt_at(0), 1328 + 6512);
+  EXPECT_EQ(layout->y_ldt_at(1), 59112 + 6800);
+  EXPECT_EQ(layout->y_dot_at(0), 1328 + 6512 + 8464);
+  EXPECT_EQ(layout->y_dot_at(1), 59112 + 6800 + 10912);
+  EXPECT_EQ(layout->tree_size(0), 3072);
+  EXPECT_EQ(layout->tree_size(1), 9142);
   EXPECT_EQ(layout->sibling_offset(0, 0), 51080);
   EXPECT_EQ(layout->sibling_offset(1, 252), 126764);
   EXPECT_FALSE(layout->sibling_offset(1, 253));
   EXPECT_FALSE(layout->sibling_offset(2, 0));
   auto header = layout->header();
   ASSERT_EQ(header.size(), 32);
-  const auto decoded = SignedWalletLayout::from_header(header, packet.size());
+  const auto decoded = SignedWalletLayout::from_header(wallet(), header, packet.size());
   ASSERT_TRUE(decoded);
   EXPECT_TRUE(decoded->matches_controls(packet));
   for (const auto& c : controls) {
@@ -61,31 +103,31 @@ TEST(SignedWalletLayout, NativeControlOffsetsAndBounds) {
     EXPECT_FALSE(decoded->matches_controls(packet));
     packet[c.offset] ^= 1;
   }
-  EXPECT_FALSE(SignedWalletLayout::from_header(header, packet.size()-1));
-  EXPECT_FALSE(SignedWalletLayout::from_header(std::span(header).first(25), packet.size()));
+  EXPECT_FALSE(SignedWalletLayout::from_header(wallet(), header, packet.size()-1));
+  EXPECT_FALSE(SignedWalletLayout::from_header(wallet(), std::span(header).first(25), packet.size()));
   header.push_back(0);
-  EXPECT_FALSE(SignedWalletLayout::from_header(header, packet.size()));
+  EXPECT_FALSE(SignedWalletLayout::from_header(wallet(), header, packet.size()));
   header.pop_back();
   u32_to_le(header.data()+4, 0);  // Only the first run may be empty at this profile.
-  EXPECT_FALSE(SignedWalletLayout::from_header(header, packet.size()));
+  EXPECT_FALSE(SignedWalletLayout::from_header(wallet(), header, packet.size()));
   header = layout->header();
   u32_to_le(header.data()+12, 48);
-  EXPECT_FALSE(SignedWalletLayout::from_header(header, packet.size()));
+  EXPECT_FALSE(SignedWalletLayout::from_header(wallet(), header, packet.size()));
   u32_to_le(packet.data()+controls.front().offset, UINT32_MAX);
-  EXPECT_FALSE(SignedWalletLayout::from_packet(packet));
+  EXPECT_FALSE(SignedWalletLayout::from_packet(wallet(), packet));
 }
 
 TEST(SignedWalletLayout, PutsLengthsAndControlsOnTheFramedTape) {
   const auto packet = fixture();
-  auto layout = SignedWalletLayout::from_packet(packet);
+  auto layout = SignedWalletLayout::from_packet(wallet(), packet);
   ASSERT_TRUE(layout);
   std::vector<ByteVector> statements(1, ByteVector(1344, 0x61));
   std::vector<ByteVector> headers{layout->header()}, packets{packet};
   std::vector<uint64_t> lengths{packet.size()};
-  auto part = SignedWalletControlBlock::make({}, statements, headers, lengths, 4096);
+  auto part = SignedWalletControlBlock::make(wallet(), {}, statements, headers, lengths, 4096);
   ASSERT_TRUE(part);
   ASSERT_EQ(part->block.capacity, 126848);
-  EXPECT_EQ(part->program.binary.equations, 64 + 256 + 12*8);
+  EXPECT_EQ(part->program->binary.equations, 64 + 256 + 12*8);
   auto witness = part->assignment(packets);
   ASSERT_TRUE(witness);
   const GF2_256<> h;
@@ -101,7 +143,7 @@ TEST(SignedWalletLayout, PutsLengthsAndControlsOnTheFramedTape) {
 
 TEST(SignedWalletLayout, HashReadsTheSiblingFromTheOriginalPacket) {
   std::vector<ByteVector> packets{fixture()};
-  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  const auto layout = SignedWalletLayout::from_packet(wallet(), packets[0]);
   ASSERT_TRUE(layout);
   const std::vector<ByteVector> headers{layout->header()}, statements(1, ByteVector(1344, 0));
   const std::vector<uint64_t> lengths{packets[0].size()};
@@ -112,7 +154,7 @@ TEST(SignedWalletLayout, HashReadsTheSiblingFromTheOriginalPacket) {
   std::copy_n(packets[0].data() + *off, AggregateDigest::kLength, sibling.data);
   const auto top = AggregateDigest::hash2(sibling, leaf);
   SignedWalletPath path{0, 1, 16385, leaf, top, {19}};
-  auto make = [&] { return SignedWalletControlBlock::make({}, statements, headers, lengths,
+  auto make = [&] { return SignedWalletControlBlock::make(wallet(), {}, statements, headers, lengths,
                                                          4096, std::span(&path, 1)); };
   const auto part = make();
   ASSERT_TRUE(part);
@@ -132,14 +174,14 @@ TEST(SignedWalletLayout, HashReadsTheSiblingFromTheOriginalPacket) {
 
 TEST(SignedWalletLayout, NativeResponseCodewordsReadCanonicalPacketElements) {
   std::vector<ByteVector> packets{fixture()};
-  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  const auto layout = SignedWalletLayout::from_packet(wallet(), packets[0]);
   ASSERT_TRUE(layout);
   const std::vector<ByteVector> statements(1, ByteVector(1344, 0)), headers{layout->header()};
   const std::vector<uint64_t> lengths{packets[0].size()};
-  const auto part = SignedWalletControlBlock::make({}, statements, headers, lengths, 4096, {}, {.responses=true});
+  const auto part = SignedWalletControlBlock::make(wallet(), {}, statements, headers, lengths, 4096, {}, {.responses=true});
   ASSERT_TRUE(part);
-  ASSERT_EQ(part->program.odd.codewords.size(), 2);
-  ASSERT_EQ(part->program.binary.codewords.size(), 2);
+  ASSERT_EQ(part->program->odd.codewords.size(), 2);
+  ASSERT_EQ(part->program->binary.codewords.size(), 2);
   const Fp64G4 a;
   const GF2_256<> h;
   const size_t e = SignedWalletResponses::response_offset(*layout, false, 0);
@@ -150,27 +192,27 @@ TEST(SignedWalletLayout, NativeResponseCodewordsReadCanonicalPacketElements) {
   u64_to_le(packets[0].data() + e, 0xffffffff00000000ULL);
   auto witness = part->assignment(packets);
   ASSERT_TRUE(witness);
-  EXPECT_TRUE(equations_hold(a, part->program.odd, witness->odd));
-  EXPECT_TRUE(equations_hold(h, part->program.binary, witness->binary));
-  const size_t first = part->program.odd.codewords[0].lane_offsets[0];
+  EXPECT_TRUE(equations_hold(a, part->program->odd, witness->odd));
+  EXPECT_TRUE(equations_hold(h, part->program->binary, witness->binary));
+  const size_t first = part->program->odd.codewords[0].lane_offsets[0];
   const size_t low_bit = 8*(8 + e);
   witness->odd[low_bit] = a.one();
   a.add(witness->odd[first], a.one());
   // The modular packing equation still holds at p; the canonicality row fails.
-  EXPECT_FALSE(equations_hold(a, part->program.odd, witness->odd));
+  EXPECT_FALSE(equations_hold(a, part->program->odd, witness->odd));
   packets[0][e] = 1;
   EXPECT_FALSE(part->assignment(packets));
   h.add(witness->binary[8*(8 + v)], h.one());
-  EXPECT_FALSE(equations_hold(h, part->program.binary, witness->binary));
+  EXPECT_FALSE(equations_hold(h, part->program->binary, witness->binary));
 }
 
 TEST(SignedWalletLayout, ColumnValuesAndFullRunMembershipMatchTheNativeReader) {
   std::vector<ByteVector> packets{fixture()};
-  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  const auto layout = SignedWalletLayout::from_packet(wallet(), packets[0]);
   ASSERT_TRUE(layout);
   const std::vector<ByteVector> statements(1, ByteVector(1344, 0)), headers{layout->header()};
   const std::vector<uint64_t> lengths{packets[0].size()};
-  const auto part = SignedWalletControlBlock::make({}, statements, headers, lengths, 4096, {}, {.columns=true});
+  const auto part = SignedWalletControlBlock::make(wallet(), {}, statements, headers, lengths, 4096, {}, {.columns=true});
   ASSERT_TRUE(part);
   const auto witness = part->assignment(packets);
   ASSERT_TRUE(witness);
@@ -198,22 +240,22 @@ TEST(SignedWalletLayout, ColumnValuesAndFullRunMembershipMatchTheNativeReader) {
     bad[*part->columns().cell(d, 0, 0)] = f.zero();
     EXPECT_FALSE(equations_hold(f, p, bad));
   };
-  compare(Fp64G2{}, Fp64G4{}, witness->odd, part->program.odd, 1470);
-  compare(GF2_128<>{}, GF2_256<>{}, witness->binary, part->program.binary, 1836);
+  compare(Fp64G2{}, Fp64G4{}, witness->odd, part->program->odd, 1470);
+  compare(GF2_128<>{}, GF2_256<>{}, witness->binary, part->program->binary, 1836);
   auto misplaced = headers;
   u32_to_le(misplaced[0].data(), 50);
   u32_to_le(misplaced[0].data() + 8, 1371);
-  EXPECT_TRUE(SignedWalletLayout::from_header(misplaced[0], packets[0].size()));
-  EXPECT_FALSE(SignedWalletControlBlock::make({}, statements, misplaced, lengths, 4096, {}, {.columns=true}));
+  EXPECT_TRUE(SignedWalletLayout::from_header(wallet(), misplaced[0], packets[0].size()));
+  EXPECT_FALSE(SignedWalletControlBlock::make(wallet(), {}, statements, misplaced, lengths, 4096, {}, {.columns=true}));
 }
 
 TEST(SignedWalletLayout, FixedMessageAndScalarEncodingBoundaries) {
   std::vector<ByteVector> packets{fixture()};
-  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  const auto layout = SignedWalletLayout::from_packet(wallet(), packets[0]);
   ASSERT_TRUE(layout);
   const std::vector<ByteVector> statements(1, ByteVector(1344, 0)), headers{layout->header()};
   const std::vector<uint64_t> lengths{packets[0].size()};
-  const auto part = SignedWalletControlBlock::make({}, statements, headers, lengths, 4096, {},
+  const auto part = SignedWalletControlBlock::make(wallet(), {}, statements, headers, lengths, 4096, {},
                                                    {.columns=true, .fixed_fields=true});
   ASSERT_TRUE(part);
   packets[0][48] = 0x30;
@@ -221,9 +263,9 @@ TEST(SignedWalletLayout, FixedMessageAndScalarEncodingBoundaries) {
   auto witness = part->assignment(packets);
   ASSERT_TRUE(witness);
   const Fp64G4 a;
-  EXPECT_TRUE(equations_hold(a, part->program.odd, witness->odd));
+  EXPECT_TRUE(equations_hold(a, part->program->odd, witness->odd));
   witness->odd[8*(8+48)] = a.one();  // 13,105 with the old slack.
-  EXPECT_FALSE(equations_hold(a, part->program.odd, witness->odd));
+  EXPECT_FALSE(equations_hold(a, part->program->odd, witness->odd));
   ++packets[0][48];
   EXPECT_FALSE(part->assignment(packets));
   --packets[0][48];
@@ -239,7 +281,7 @@ TEST(SignedWalletLayout, FixedMessageAndScalarEncodingBoundaries) {
 
 TEST(SignedWalletLayout, OpeningSumchecksBindSigmaAndBothChallengeStreams) {
   std::vector<ByteVector> packets{fixture()};
-  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  const auto layout = SignedWalletLayout::from_packet(wallet(), packets[0]);
   ASSERT_TRUE(layout);
   const std::vector<ByteVector> headers{layout->header()}, statements(1, ByteVector(1344, 0));
   const std::vector<uint64_t> lengths{packets[0].size()};
@@ -261,14 +303,14 @@ TEST(SignedWalletLayout, OpeningSumchecksBindSigmaAndBothChallengeStreams) {
     sigma[d] = e - 16*(1+2*n);
     std::fill(packets[0].begin()+sigma[d], packets[0].begin()+e+16*k, 0);
   }
-  auto make = [&] { return SignedWalletControlBlock::make({}, statements, headers, lengths,
+  auto make = [&] { return SignedWalletControlBlock::make(wallet(), {}, statements, headers, lengths,
                                                         4096, {}, {}, inputs); };
   const auto part = make();
   ASSERT_TRUE(part);
   const auto w = part->assignment(packets);
   ASSERT_TRUE(w);
-  EXPECT_TRUE(equations_hold(Fp64G4{}, part->program.odd, w->odd));
-  EXPECT_TRUE(equations_hold(GF2_256<>{}, part->program.binary, w->binary));
+  EXPECT_TRUE(equations_hold(Fp64G4{}, part->program->odd, w->odd));
+  EXPECT_TRUE(equations_hold(GF2_256<>{}, part->program->binary, w->binary));
   for (size_t d = 0; d < 2; ++d) {
     packets[0][sigma[d]] = 1;
     EXPECT_FALSE(part->assignment(packets));
@@ -286,7 +328,7 @@ TEST(SignedWalletLayout, OpeningSumchecksBindSigmaAndBothChallengeStreams) {
 
 TEST(SignedWalletLayout, ReconstructsOmittedRowsAtUpperAndOtherQueryNodes) {
   std::vector<ByteVector> packets{fixture()};
-  const auto layout = SignedWalletLayout::from_packet(packets[0]);
+  const auto layout = SignedWalletLayout::from_packet(wallet(), packets[0]);
   ASSERT_TRUE(layout);
   const std::vector<ByteVector> headers{layout->header()}, statements(1, ByteVector(1344, 0));
   const std::vector<uint64_t> lengths{packets[0].size()};
@@ -313,14 +355,14 @@ TEST(SignedWalletLayout, ReconstructsOmittedRowsAtUpperAndOtherQueryNodes) {
     for (size_t i = 0; i < k+s; ++i) packets[0][h+16*i] = 1;
     for (size_t j = 0; j < q; ++j) c.fstar[16*j] = 1;
   }
-  auto make = [&] { return SignedWalletControlBlock::make({}, statements, headers, lengths,
+  auto make = [&] { return SignedWalletControlBlock::make(wallet(), {}, statements, headers, lengths,
                                                          4096, {}, {}, inputs); };
   const auto part = make();
   ASSERT_TRUE(part);
   const auto w = part->assignment(packets);
   ASSERT_TRUE(w);
-  EXPECT_TRUE(equations_hold(Fp64G4{}, part->program.odd, w->odd));
-  EXPECT_TRUE(equations_hold(GF2_256<>{}, part->program.binary, w->binary));
+  EXPECT_TRUE(equations_hold(Fp64G4{}, part->program->odd, w->odd));
+  EXPECT_TRUE(equations_hold(GF2_256<>{}, part->program->binary, w->binary));
   for (size_t d = 0; d < 2; ++d) {
     auto& c = *inputs[0][d].columns;
     const size_t upper = SignedWalletResponses::response_offset(*layout, d, 1) + 16*(d ? 653 : 512);
@@ -393,7 +435,7 @@ TEST(SignedWalletLayout, PackedPublicBytesIncludePartialChunksAndUseMappedCells)
   EXPECT_FALSE(SignedWalletBatchDisclosure::pin_bytes(p, offset+2, bytes));
   const std::array<uint8_t,1> zero{};
   ASSERT_TRUE(SignedWalletBatchDisclosure::pin_bytes(p, 0, zero));
-  for (const auto& c : p.corners) EXPECT_NE(c.coefficient, f.zero());
+  for (const auto& c : p.corners) EXPECT_NE(p.coefficient(c), f.zero());
 }
 
 }  // namespace

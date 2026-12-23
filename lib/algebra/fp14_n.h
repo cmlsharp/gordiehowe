@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: adapted from lib/algebra/fp24_6.h: degree-n extension of Fp14 (x^n - beta, compile-time beta) with Kronecker-packed multiplication
+// Modified 2026 by Chad Sharp and Paul Grubbs: adapted from lib/algebra/fp24_6.h: degree-n extension of Fp14 (x^n - beta, compile-time beta) with Kronecker-packed multiplication, and an AVX-512 lane multiplication where the folded coefficients fit 32 bits, with loads that forward
 //
 // Degree-n extension of Fp14(m), represented as P(x) mod (x^n - beta).
 //
@@ -35,7 +35,58 @@
 #include "algebra/fp14.h"
 #include "util/panic.h"
 
+#if defined(__AVX512F__)
+#include <immintrin.h>
+#endif
+
 namespace proofs {
+#if defined(__AVX512F__)
+namespace fp14_n_lanes {
+// Lane rotations for Fp14_N::mul_lanes: rotation i takes lane k from lane
+// k - i mod K of Y (index below 16) or, for k < i, whose products reach
+// x^(k + K), of beta Y (index 16 and up).
+template <size_t K>
+constexpr std::array<std::array<uint32_t, 16>, K> rotations() {
+  std::array<std::array<uint32_t, 16>, K> r{};
+  for (size_t i = 0; i < K; ++i) {
+    for (size_t k = 0; k < K; ++k) {
+      r[i][k] = static_cast<uint32_t>((k + K - i) % K + (k < i ? 16 : 0));
+    }
+  }
+  return r;
+}
+
+// The first K 32-bit words at P into lanes 0 .. K - 1, the rest zero:
+// 16-byte loads, then 8 and 4 bytes. A copy of an Elt is stored in pieces
+// of 32 or 16 bytes and a tail, and each of these loads lies inside one of
+// them, so it takes its data by store-to-load forwarding. A K-word masked
+// load of a fresh copy spans several stores, cannot forward, and stalls.
+template <size_t K>
+inline __m512i load_lanes(const uint32_t* p) {
+  static_assert(K < 16, "one 512-bit register, a lane to spare");
+  auto quad = [p](size_t j) {
+    return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 4 * j));
+  };
+  __m512i v = _mm512_setzero_si512();
+  if constexpr (K >= 4) v = _mm512_inserti32x4(v, quad(0), 0);
+  if constexpr (K >= 8) v = _mm512_inserti32x4(v, quad(1), 1);
+  if constexpr (K >= 12) v = _mm512_inserti32x4(v, quad(2), 2);
+  constexpr size_t kAt = K / 4 * 4;
+  if constexpr ((K & 2) != 0) {
+    uint64_t w;
+    __builtin_memcpy(&w, p + kAt, sizeof(w));
+    v = _mm512_mask_set1_epi64(v, __mmask8(1u << (kAt / 2)),
+                               static_cast<int64_t>(w));
+  }
+  if constexpr ((K & 1) != 0) {
+    v = _mm512_mask_set1_epi32(v, __mmask16(1u << (K - 1)),
+                               static_cast<int32_t>(p[K - 1]));
+  }
+  return v;
+}
+}  // namespace fp14_n_lanes
+#endif
+
 template <size_t kDeg, uint32_t kBetaN>
 class Fp14_N {
  public:
@@ -131,6 +182,16 @@ class Fp14_N {
                 "convolution coefficient must fit a 32-bit Kronecker slot");
 
   void mul(Elt& a, const Elt& y) const {
+#if defined(__AVX512F__)
+    if constexpr (kLaneConv) {
+      mul_lanes(a, y);
+      return;
+    }
+#endif
+    mul_kronecker(a, y);
+  }
+
+  void mul_kronecker(Elt& a, const Elt& y) const {
     uint64_t al[kLimbs], bl[kLimbs];
     for (size_t j = 0; j + 1 < kDegree; j += 2) {
       al[j / 2] = (uint64_t)a.e[j].n | ((uint64_t)a.e[j + 1].n << 32);
@@ -161,6 +222,45 @@ class Fp14_N {
       a.e[i] = f_.reduce(m[i]);
     }
   }
+
+#if defined(__AVX512F__)
+  // The product in 32-bit lanes, one lane per coefficient: lane k of the
+  // sum over i of a_i times y rotated up by i lanes, the lanes that wrap
+  // past x^kDegree taken from beta y, is the folded coefficient k, at most
+  // kDegree * beta * (m-1)^2 < 2^32 (kLaneConv); each lane then reduces mod
+  // m as a scalar (measured faster than a quotient in 32-bit lanes, whose
+  // products are slow). The same products and fold as mul_kronecker, so
+  // the same result; the trip counts and permutations are fixed by the
+  // degree alone. Y is read in the pieces of load_lanes and each a_i as a
+  // 4-byte broadcast, so every load can take its data from the stores
+  // before it.
+  static constexpr bool kLaneConv =
+      kDegree < 16 && sizeof(Scalar) == sizeof(uint32_t) &&
+      uint64_t{kDegree} * beta_ * (uint64_t)(Fp14::m_ - 1) *
+              (uint64_t)(Fp14::m_ - 1) <
+          (uint64_t{1} << 32);
+
+  void mul_lanes(Elt& a, const Elt& y) const {
+    static constexpr std::array<std::array<uint32_t, 16>, kDegree> kRot =
+        fp14_n_lanes::rotations<kDegree>();
+    const __m512i yv = fp14_n_lanes::load_lanes<kDegree>(
+        reinterpret_cast<const uint32_t*>(y.e.data()));
+    const __m512i yb =
+        _mm512_mullo_epi32(yv, _mm512_set1_epi32(static_cast<int>(beta_)));
+    __m512i acc = _mm512_setzero_si512();
+    for (size_t i = 0; i < kDegree; ++i) {
+      const __m512i yr = _mm512_permutex2var_epi32(
+          yv, _mm512_loadu_si512(kRot[i].data()), yb);
+      const __m512i ai = _mm512_set1_epi32(static_cast<int>(a.e[i].n));
+      acc = _mm512_add_epi32(acc, _mm512_mullo_epi32(ai, yr));
+    }
+    alignas(64) uint32_t m[16];
+    _mm512_store_si512(m, acc);
+    for (size_t i = 0; i < kDegree; ++i) {
+      a.e[i] = f_.reduce(uint64_t{m[i]});
+    }
+  }
+#endif
 
   // Schoolbook, for the same comparison that picked Kronecker at degree 8.
   void mul_schoolbook(Elt& a, const Elt& y) const {

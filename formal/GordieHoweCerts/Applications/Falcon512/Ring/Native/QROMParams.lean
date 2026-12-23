@@ -34,8 +34,7 @@ of the generic templates (`GordieHowe.Configuration.CertifiedSource`,
 
 The figures: at most `1038` rounds, every round's load within `2^-4260`, a tree of at most
 `3258` leaves, `127` queried leaves, `3730` verifier queries
-(`2 · 1038 + 3 + 127 · 13`), round errors at most `12734825 / 2^260`, `1042` digests per input
-(`max 2 (1038 · 1) + 3 + 1`), the quantum query cap `2^100` and the classical query cap `2^64`, `3258` positions and
+(`2 · 1038 + 3 + 127 · 13`), round errors at most `12734825 / 2^260`, the quantum query cap `2^100` and the classical query cap `2^64`, `3258` positions and
 `48`-byte digests.
 
 Domain `A`'s Ligero tableau (`RealizedProgram.Export.Plan.LigeroShapesValid`):

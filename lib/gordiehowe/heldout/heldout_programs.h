@@ -33,11 +33,12 @@
 namespace proofs::gordiehowe::heldout {
 
 // One compile of a program, as heldout_measure reports it: its relation's
-// build and compile time (ms), the compile cache's outcome and the entry's
-// file.
+// build and compile time (ms), whether it loaded the system from a runtime
+// file (compile_options.h's runtime_directory) and that file's size.
 struct HeldoutCompile {
   double ms = 0;
-  CacheOutcome cache;
+  bool loaded = false;
+  size_t runtime_bytes = 0;
 };
 
 struct HeldoutExport {
@@ -66,7 +67,9 @@ HeldoutExport entry(std::string config, std::string lean, Make make) {
             c.ms = std::chrono::duration<double, std::milli>(
                        std::chrono::steady_clock::now() - t0)
                        .count();
-            c.cache = rel.template typed<Sys>().compiled().cache();
+            const auto &cs = rel.template typed<Sys>().compiled();
+            c.loaded = cs.loaded();
+            c.runtime_bytes = cs.runtime_bytes();
             return c;
           }};
 }

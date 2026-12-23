@@ -43,9 +43,9 @@ variable {Stmt W : Type} {rel : Set (Stmt × W)}
 
 /-- **The figures of a multi-circuit IOP with forked domains** a configuration on spBCS
 states (`Configuration.Facts`): at most `rounds` rounds, trees of at
-most `N` leaves, at most `nq` queried leaves, `kq` bounding the verifier's query count, `D` the
-digests of one chain input with the final digests and the seeding's, and `pos` positions. -/
-structure Figures (C : IOP Stmt W rel) (rounds N nq kq D pos : ℕ) : Prop where
+most `N` leaves, at most `nq` queried leaves, `kq` bounding the verifier's query count, and `pos`
+positions. -/
+structure Figures (C : IOP Stmt W rel) (rounds N nq kq pos : ℕ) : Prop where
   /-- The rounds. -/
   rounds_le : ∑ q : C.shape.term.Leaf, C.rounds q.label ≤ rounds
   /-- The leaves of every tree. -/
@@ -54,8 +54,6 @@ structure Figures (C : IOP Stmt W rel) (rounds N nq kq D pos : ℕ) : Prop where
   queries_le : ∀ ch, (C.queryList ch).length ≤ nq
   /-- The verifier's query count. -/
   kq_ge : 2 * rounds + ∑ d, C.shape.nb d + nq * (1 + Nat.log 2 (2 * N)) ≤ kq
-  /-- The digests of one chain input. -/
-  digests_le : max 2 (SPBCS.ProofSystemTranscript.digests (C := C)) + C.merges.nJ + 1 ≤ D
   /-- The positions. -/
   pos_eq : ∑ d, (C.oracle d).nLeaves = pos
 
@@ -558,17 +556,15 @@ instance : Decidable Nm.BoundsOk := by
 
 variable (R) in
 /-- **The figures of the composite as numbers** (decidable, `ProofSystem.IOP.Figures`). -/
-def FiguresOk (rounds N nq kq D pos : ℕ) : Prop :=
+def FiguresOk (rounds N nq kq pos : ℕ) : Prop :=
   forkRoundsTotal R ≤ rounds ∧ (∀ d : Fin ir.domains.length, (R d).cert.fig.leaves ≤ N) ∧
     ∑ d, (R d).cert.fig.queries ≤ nq ∧
     2 * rounds + ∑ d : Fin ir.domains.length, ir.nBranch d (R d).Pk +
       nq * (1 + Nat.log 2 (2 * N)) ≤ kq ∧
-    max 2 (forkRoundsTotal R * ir.domains.length) +
-      (Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk) + 1 ≤ D ∧
     ∑ d, (R d).cert.fig.leaves = pos
 
-instance (rounds N nq kq D pos : ℕ) :
-    Decidable (FiguresOk R rounds N nq kq D pos) := by
+instance (rounds N nq kq pos : ℕ) :
+    Decidable (FiguresOk R rounds N nq kq pos) := by
   unfold FiguresOk
   infer_instance
 
@@ -692,41 +688,6 @@ theorem fieldIopWith_rounds_le (chk : Stmt → Bool) :
   rw [IOP.sum_rounds] at h ⊢
   exact h
 
-/-- **The digests of one chain input, the final digests and the seeding's** (as
-`Configuration.GrantedFacts.digests_le` states it), from the rounds' bound (`fieldIop_rounds_le`). -/
-theorem fieldIop_digests_le {D : ℕ}
-    (h : max 2 (forkRoundsTotal R * ir.domains.length) +
-      (Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk) + 1 ≤ D) :
-    max 2 (ProofSystemTranscript.digests (C := B.fieldIop R Lw f)) +
-      (B.fieldIop R Lw f).merges.nJ + 1 ≤ D := by
-  rw [IOP.nJ_merges]
-  refine le_trans ?_ h
-  unfold ProofSystemTranscript.digests
-  have hr := Nat.mul_le_mul_right ir.domains.length (B.fieldIop_rounds_le Lw f)
-  have hnb : (Finset.univ.sup (B.fieldIop R Lw f).shape.nb) =
-      Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk :=
-    Finset.sup_congr rfl fun d _ => nb_fieldForkShapeOf B.src (R d) _ rfl
-  rw [hnb]
-  change max 2 (_ * ir.domains.length) + _ + 1 ≤ _
-  omega
-
-/-- **The digests of one chain input** (with a statement check; as `fieldIop_digests_le`). -/
-theorem fieldIopWith_digests_le (chk : Stmt → Bool) {D : ℕ}
-    (h : max 2 (forkRoundsTotal R * ir.domains.length) +
-      (Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk) + 1 ≤ D) :
-    max 2 (ProofSystemTranscript.digests (C := B.fieldIopWith R Lw f chk)) +
-      (B.fieldIopWith R Lw f chk).merges.nJ + 1 ≤ D := by
-  rw [IOP.nJ_merges]
-  refine le_trans ?_ h
-  unfold ProofSystemTranscript.digests
-  have hr := Nat.mul_le_mul_right ir.domains.length (B.fieldIopWith_rounds_le Lw f chk)
-  have hnb : (Finset.univ.sup (B.fieldIopWith R Lw f chk).shape.nb) =
-      Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk :=
-    Finset.sup_congr rfl fun d _ => nb_fieldForkShapeOf B.src (R d) _ rfl
-  rw [hnb]
-  change max 2 (_ * ir.domains.length) + _ + 1 ≤ _
-  omega
-
 /-- **The bytes of a serialized column of domain `d`** are at most `leafBytes`
 (`length_ser_forkLeafCodecOf_le`, the opening test's figure within `Lmax`). -/
 theorem forkLeaf_le_leafBytes (Nm : ForkNumbers R)
@@ -789,26 +750,24 @@ theorem fieldForkTranscriptWith_bounds (Nm : ForkNumbers R)
 
 /-- **The figures of the composite read through `f`** from their numbers (`FiguresOk`) under the
 circuits' correspondence (`CircuitsEnforce`). -/
-theorem fieldIop_figures {rounds N nq kq D pos : ℕ}
-    (h : FiguresOk R rounds N nq kq D pos) : (B.fieldIop R Lw f).Figures rounds N nq kq D pos where
+theorem fieldIop_figures {rounds N nq kq pos : ℕ}
+    (h : FiguresOk R rounds N nq kq pos) : (B.fieldIop R Lw f).Figures rounds N nq kq pos where
   rounds_le := (B.fieldIop_rounds_le Lw f).trans h.1
   leaves_le d := (B.fieldIop_nLeaves Lw f d).trans_le (h.2.1 d)
   queries_le ch := (B.fieldIop_queryList_le Lw f ch).trans h.2.2.1
   kq_ge := B.fieldIop_kq_ge Lw f h.2.2.2.1
-  digests_le := B.fieldIop_digests_le Lw f h.2.2.2.2.1
-  pos_eq := (B.fieldIop_pos Lw f).trans h.2.2.2.2.2
+  pos_eq := (B.fieldIop_pos Lw f).trans h.2.2.2.2
 
 /-- **The figures of the composite read through `f` and checked** (as `fieldIop_figures`). -/
 theorem fieldIopWith_figures (chk : Stmt → Bool)
-    {rounds N nq kq D pos : ℕ} (h : FiguresOk R rounds N nq kq D pos) :
-    (B.fieldIopWith R Lw f chk).Figures rounds N nq kq D pos where
+    {rounds N nq kq pos : ℕ} (h : FiguresOk R rounds N nq kq pos) :
+    (B.fieldIopWith R Lw f chk).Figures rounds N nq kq pos where
   rounds_le := (B.fieldIopWith_rounds_le Lw f chk).trans h.1
   leaves_le d := (B.fieldIopWith_nLeaves Lw f chk d).trans_le (h.2.1 d)
   queries_le ch :=
     (B.fieldIopWith_queryList_le Lw f chk ch).trans h.2.2.1
   kq_ge := B.fieldIopWith_kq_ge Lw f chk h.2.2.2.1
-  digests_le := B.fieldIopWith_digests_le Lw f chk h.2.2.2.2.1
-  pos_eq := (B.fieldIopWith_pos Lw f chk).trans h.2.2.2.2.2
+  pos_eq := (B.fieldIopWith_pos Lw f chk).trans h.2.2.2.2
 
 /-! ### The honest prover of the composite read through a map -/
 

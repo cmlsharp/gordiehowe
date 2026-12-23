@@ -38,7 +38,7 @@ structure MacBaseFactsC (S : Structure) (G : Gens) (st : ir.MacSite) : Prop wher
   side : ir.macFieldCheckB primeNodes S st = true
   blind : st.cross.hasBlindB = true
   tail : ir.macTailAtB st.pid (st.dom) (ir.macCheckOp st) (st.blind)
-    st.cross.real (st.tail) = true
+    st.cross.mac (st.tail) = true
   opOk : ir.macOpOkB st (ir.macCheckOp st) = true
   dyLt : st.dom < ir.domains.length
   opExpr : ir.ExprOk (ir.domainField (st.dom)) (ir.macCheckOp st)
@@ -47,18 +47,18 @@ structure MacBaseFactsC (S : Structure) (G : Gens) (st : ir.MacSite) : Prop wher
   tailQ : (ir.macTailParts st).q = 2
   tailR : (ir.macTailParts st).rhs.isLeaf = true
   units : (macUnits? (ir.macTailParts st).lhs).isSome = true
-  tagGen : G.at st.cross.real.tag = .tag st.pid
-  tagNotSource : ¬ ir.IsSourceValue st.cross.real.tag
-  tagLate : ir.IsLate st.cross.real.tag
-  tag1 : (ir.value st.cross.real.tag).size = 1
+  tagGen : G.at st.cross.mac.tag = .tag st.pid
+  tagNotSource : ¬ ir.IsSourceValue st.cross.mac.tag
+  tagLate : ir.IsLate st.cross.mac.tag
+  tag1 : (ir.value st.cross.mac.tag).size = 1
   xNoLate : ∀ v ∈ ir.exprNodes st.cross.x, ir.noLateReadB v = true
   yNoLate : ∀ v ∈ ir.exprNodes st.cross.y, ir.noLateReadB v = true
   opNoLate : ∀ v ∈ ir.exprNodes (ir.macUnitsAt st).operand, ir.noLateReadB v = true
   weightsNoLate : ir.noLateReadB (ir.macUnitsAt st).weights = true
-  blindCopy : ir.isPadCopyB (st.blind) st.cross.real.tag .polynomialBits = true
-  macChar : ir.charOf st.cross.real.macField = 2
-  weightsField : ir.valueField (ir.macUnitsAt st).weights = st.cross.real.macField
-  width : (ir.macUnitsAt st).width = st.cross.real.width
+  blindCopy : ir.isPadCopyB (st.blind) st.cross.mac.tag .polynomialBits = true
+  macChar : ir.charOf st.cross.mac.macField = 2
+  weightsField : ir.valueField (ir.macUnitsAt st).weights = st.cross.mac.macField
+  width : (ir.macUnitsAt st).width = st.cross.mac.width
 
 /-- **`MacBaseFactsC` is decidable**, as the conjunction of its fields. -/
 instance (S : Structure) (G : Gens) (st : ir.MacSite) :
@@ -85,24 +85,24 @@ def PReader.macBaseB (ir : RealizedProgram) [r : PReader] (primeNodes : ℕ → 
     ir.macFieldCheckB primeNodes S st &&
     st.cross.hasBlindB &&
     ir.macTailAtB st.pid (st.dom) (ir.macCheckOp st) (st.blind)
-      st.cross.real (st.tail) &&
+      st.cross.mac (st.tail) &&
     ir.macOpOkB st (ir.macCheckOp st) && decide (st.dom < ir.domains.length) &&
     decide (ir.ExprOk (ir.domainField (st.dom)) (ir.macCheckOp st)) &&
     (r.predicate (st.tail)).body.modParts?.isSome &&
     decide ((ir.macTailParts st).d = (st.dom)) && decide ((ir.macTailParts st).q = 2) &&
     (ir.macTailParts st).rhs.isLeaf && (macUnits? (ir.macTailParts st).lhs).isSome &&
-    decide (G.at st.cross.real.tag = .tag st.pid) &&
-    !decide (PReader.IsSourceValue st.cross.real.tag) &&
-    decide (PReader.IsLate ir st.cross.real.tag) &&
-    decide ((r.value st.cross.real.tag).size = 1) &&
+    decide (G.at st.cross.mac.tag = .tag st.pid) &&
+    !decide (PReader.IsSourceValue st.cross.mac.tag) &&
+    decide (PReader.IsLate ir st.cross.mac.tag) &&
+    decide ((r.value st.cross.mac.tag).size = 1) &&
     (ir.exprNodes st.cross.x).all (PReader.noLateReadB ir) &&
     (ir.exprNodes st.cross.y).all (PReader.noLateReadB ir) &&
     (ir.exprNodes (ir.macUnitsAt st).operand).all (PReader.noLateReadB ir) &&
     PReader.noLateReadB ir (ir.macUnitsAt st).weights &&
-    ir.isPadCopyB (st.blind) st.cross.real.tag PadCopyMap.polynomialBits &&
-    decide (ir.charOf st.cross.real.macField = 2) &&
-    decide (ir.valueField (ir.macUnitsAt st).weights = st.cross.real.macField) &&
-    decide ((ir.macUnitsAt st).width = st.cross.real.width)
+    ir.isPadCopyB (st.blind) st.cross.mac.tag PadCopyMap.polynomialBits &&
+    decide (ir.charOf st.cross.mac.macField = 2) &&
+    decide (ir.valueField (ir.macUnitsAt st).weights = st.cross.mac.macField) &&
+    decide ((ir.macUnitsAt st).width = st.cross.mac.width)
 
 /-- **The facts of the ungrouped digit tail of the MAC of `st`, at the certificate's generators
 `G`** (`DigitsMacC`): the digit form with the digits
@@ -240,8 +240,8 @@ and the quotient digits leaves, late values of the `y` domain's field; the group
 digits; the lookups on the digits and the final quotient have room. -/
 structure GroupedMacFactsC (G : Gens) (st : ir.MacSite) : Prop where
   grouped : (ir.macTailParts st).real.grouped.isSome = true
-  core : ir.groupedCoreB (st.dom) 2 st.cross.real.keys
-    st.cross.real.key (ir.macTailParts st).lhs (ir.macTailParts st).rhs
+  core : ir.groupedCoreB (st.dom) 2 st.cross.mac.keys
+    st.cross.mac.key (ir.macTailParts st).lhs (ir.macTailParts st).rhs
     (ir.macTailParts st).real = true
   quotRange : ir.groupedQuotRangeB (st.dom) (ir.macTailParts st).lhs
     (ir.macTailParts st).real = true
@@ -350,15 +350,15 @@ structure TwoMacFactsC (G : Gens) (st : ir.MacSite) : Prop where
   blind : st.cross.hasBlindB = true
   blindX : st.cross.hasBlindXB = true
   sideOk : ir.macTwoFieldAtB primeNodes st.pid (st.dom) (st.op) (st.blind)
-    st.cross.real (st.tail) = true
+    st.cross.mac (st.tail) = true
   tail : ir.macTailTwoB st.pid (st.dom) (st.op) (st.blind)
-    st.cross.real (st.tail) = true
-  tagGen : G.at st.cross.real.tag = .tag st.pid
-  tagNotSource : ¬ ir.IsSourceValue st.cross.real.tag
-  tagLate : ir.IsLate st.cross.real.tag
+    st.cross.mac (st.tail) = true
+  tagGen : G.at st.cross.mac.tag = .tag st.pid
+  tagNotSource : ¬ ir.IsSourceValue st.cross.mac.tag
+  tagLate : ir.IsLate st.cross.mac.tag
   xNoLate : ∀ v ∈ ir.exprNodes st.cross.x, ir.noLateReadB v = true
   yNoLate : ∀ v ∈ ir.exprNodes st.cross.y, ir.noLateReadB v = true
-  blindCopy : ir.isPadCopyB (st.blind) st.cross.real.tag .polynomialBits = true
+  blindCopy : ir.isPadCopyB (st.blind) st.cross.mac.tag .polynomialBits = true
   source : ir.inSource (ir.predicate st.pid) = true
   chars : MacChars ir st.cross.dx st.cross.dy
 
@@ -391,20 +391,20 @@ structure ModularMacFactsC (S : Structure) (G : Gens) (st : ir.MacSite) (t : Mod
   /-- The site's predicate is a predicate of the program. -/
   lt : st.pid < ir.predicates.length
   /-- The realization's tail is `t`. -/
-  tail : st.cross.real.tail = .modular t
+  tail : st.cross.mac.tail = .modular t
   /-- The cross-field `equal` is a source predicate. -/
   source : ir.inSource (ir.predicateT st.pid) = true
   /-- `y` reads within `[0, 1]` by the source values' intervals. -/
   ivl : IvlWithin (ir.srcIvl (ir.srcLeafIvl primeNodes S) (ir.domainField st.cross.dy)
     st.cross.y) 0 1
   /-- The tag is generated as the tag of the site. -/
-  tagGen : G.at st.cross.real.tag = .tag st.pid
+  tagGen : G.at st.cross.mac.tag = .tag st.pid
   /-- The tag is no source value. -/
-  tagNotSource : ¬ ir.IsSourceValue st.cross.real.tag
+  tagNotSource : ¬ ir.IsSourceValue st.cross.mac.tag
   /-- The tag is late. -/
-  tagLate : ir.IsLate st.cross.real.tag
+  tagLate : ir.IsLate st.cross.mac.tag
   /-- The tag has one coordinate. -/
-  tag1 : (ir.value st.cross.real.tag).size = 1
+  tag1 : (ir.value st.cross.mac.tag).size = 1
   /-- The carries are generated as the carries of the site. -/
   carryGen : G.at t.carries = .carry st.pid
   /-- The carries are no source value. -/
@@ -416,15 +416,15 @@ structure ModularMacFactsC (S : Structure) (G : Gens) (st : ir.MacSite) (t : Mod
   /-- The cells are a committed cell of their domain. -/
   cellsCell : ir.isCellValue (ir.value t.cells).domain t.cells = true
   /-- The tag's domain is a domain of the program. -/
-  tagDomain : (ir.value st.cross.real.tag).domain < ir.domains.length
+  tagDomain : (ir.value st.cross.mac.tag).domain < ir.domains.length
   /-- The tag is no committed cell of its domain. -/
-  tagNotCell : ir.isCellValue (ir.value st.cross.real.tag).domain st.cross.real.tag = false
+  tagNotCell : ir.isCellValue (ir.value st.cross.mac.tag).domain st.cross.mac.tag = false
   /-- The tag is a late value of its domain, so its pad has a cell there. -/
-  tagLateOf : ir.isLateOf (ir.value st.cross.real.tag).domain st.cross.real.tag = true
+  tagLateOf : ir.isLateOf (ir.value st.cross.mac.tag).domain st.cross.mac.tag = true
   /-- The carries are late. -/
   carryLate : ir.IsLate t.carries
   /-- The range message after the tag is the quotient. -/
-  quotAfter : (ir.rangeAfter st.cross.real.tag).map Fin.val = some t.quotient
+  quotAfter : (ir.rangeAfter st.cross.mac.tag).map Fin.val = some t.quotient
   /-- The quotient's modular site is the site's predicate's. -/
   quotSite : (ir.rangeSite? t.quotient).map (·.site.pid) = some st.pid
 
@@ -443,7 +443,7 @@ variable (ir primeNodes) in
 /-- **The modular tail of the MAC of site `st` at the generators `G`, as a check**
 (`ModularMacFactsC` at the realization's modular tail; `false` at another tail). -/
 def modularMacCB (S : Structure) (G : Gens) (st : ir.MacSite) : Bool :=
-  match st.cross.real.tail with
+  match st.cross.mac.tail with
   | .hosted _ => false
   | .twoTail _ => false
   | .modular t => decide (ir.ModularMacFactsC (primeNodes := primeNodes) S G st t)
@@ -453,7 +453,7 @@ variable (ir) in
 tail, the type predicate of the tail's carries (their `typeSource`), or the realization's H
 predicate; `false` at another tail. -/
 def modularRoleAtB (st : ir.MacSite) (role : ModularRole) (q : ℕ) : Bool :=
-  match st.cross.real.tail with
+  match st.cross.mac.tail with
   | .hosted _ => false
   | .twoTail _ => false
   | .modular t =>
@@ -472,12 +472,15 @@ def fieldSiteCB (S : Structure) (G : Gens) (st : ir.MacSite) : Bool :=
 variable (ir primeNodes) in
 /-- **A MAC site's facts**, by the tail: the facts of a site whose tail has a blind
 (`fieldSiteCB`) at the hosted and the two-tail realizations, the modular tail's facts
-(`modularMacCB`) at the modular one. -/
+(`modularMacCB`) at the modular one; a site of a link fails. -/
 def siteCB (S : Structure) (G : Gens) (st : ir.MacSite) : Bool :=
-  match st.cross.real.tail with
-  | .hosted _ => ir.fieldSiteCB primeNodes S G st
-  | .twoTail _ => ir.fieldSiteCB primeNodes S G st
-  | .modular _ => ir.modularMacCB primeNodes S G st
+  match st.cross.real with
+  | .mac _ =>
+    match st.cross.mac.tail with
+    | .hosted _ => ir.fieldSiteCB primeNodes S G st
+    | .twoTail _ => ir.fieldSiteCB primeNodes S G st
+    | .modular _ => ir.modularMacCB primeNodes S G st
+  | .link _ => false
 
 end
 

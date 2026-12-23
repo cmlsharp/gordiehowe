@@ -21,7 +21,7 @@ shape of tree:
 * **the masks of an edge** (`MaskKit`, generic in the cells): the scheme on given prefix cells and
   own cells, its mode (`StageMode`), and its honest prover with the values its cells hold. The kits
   are subfield masks over `S0` with a basis `γ` of `K` over `S0` (`MaskKit.subfield`) and
-  squaring-chain masks over `GF(2)` (`MaskKit.bitChain`) and over `GF(2^b)` (`MaskKit.chain`);
+  squaring-chain masks over `GF(2^b)` (`MaskKit.chain`);
 * **a realized edge** (`EdgeKit`): the stage basis of `F_{p^m} <d` with top `F_{p^(m d)}`, the
   relative Frobenius order of `K` over `F_{p^m}`, and the masks;
 * **a planned edge** (`PEdge`): an edge kit, the number of groups `ng`, the parent (`none` for the
@@ -203,118 +203,60 @@ theorem productFree_subfield [DecidableEq K] {r : ℕ} (γ : Fin r → K) (hS0 :
     (subfield (d := d) γ hS0 hγ).ProductFree :=
   fun _ _ => inferInstanceAs (IsEmpty Empty)
 
-/-- **The own cells of a squaring chain on `d` masks**: `σ_k`, then the chain cells
-(`SquaringCell.equivSigma`, `finSigmaFinEquiv`). -/
-def chainCells {ι : Type} (co : Fin (d + ∑ k : Fin d, (k : ℕ)) → ι) : SquaringChainCells ι d where
-  sigma k := co (Fin.castAdd _ k)
-  chain c := co (Fin.natAdd d (finSigmaFinEquiv ((SquaringCell.equivSigma d) c)))
-
-/-- **The values of a squaring chain's own cells** for the masks `σ`: `σ_k`, then the chain cell
-`(k, j)` the power `σ_k ^ 2 ^ (j + 1)`. -/
-def chainVal (σ : Fin d → K) (o : Fin (d + ∑ k : Fin d, (k : ℕ))) : K :=
-  Fin.addCases (fun k => σ k)
-    (fun j => σ ((SquaringCell.equivSigma d).symm (finSigmaFinEquiv.symm j)).k ^
-      2 ^ ((((SquaringCell.equivSigma d).symm (finSigmaFinEquiv.symm j)).j : ℕ) + 1)) o
-
-theorem chainVal_sigma (σ : Fin d → K) (k : Fin d) :
-    chainVal σ (Fin.castAdd (∑ k : Fin d, (k : ℕ)) k) = σ k := by
-  simp only [chainVal, Fin.addCases_left]
-
-theorem chainVal_chain (σ : Fin d → K) (c : SquaringCell d) :
-    chainVal σ (Fin.natAdd d (finSigmaFinEquiv ((SquaringCell.equivSigma d) c))) =
-      σ c.k ^ 2 ^ ((c.j : ℕ) + 1) := by
-  rw [chainVal, Fin.addCases_right, Equiv.symm_apply_apply, Equiv.symm_apply_apply]
-
-/-- **Cells holding the chain values commit the honest squaring chain**
-(`MaskScheme.squaringChainHonest`). -/
-theorem commits_chainVal [DecidableEq K] [ExpChar K 2] {ι : Type}
-    (co : Fin (d + ∑ k : Fin d, (k : ℕ)) → ι) (σ : Fin d → K) (x : ι → K)
-    (h : ∀ o, x (co o) = chainVal σ o) :
-    (MaskScheme.squaringChainHonest (F := K) (chainCells co)).Commits σ x :=
-  ⟨fun k => (h _).trans (chainVal_sigma σ k), fun c => (h _).trans (chainVal_chain σ c)⟩
-
-/-- **Squaring-chain masks over `GF(2)` as a kit** (`MaskScheme.squaringChain`): no prefix cell,
-`d + d(d − 1)/2` own cells (`chainCells`); the honest masks are uniform in `K^d`, the chain cells
-their squarings (`MaskScheme.squaringChainHonest`). -/
-def bitChain [DecidableEq K] [ExpChar K 2] {S0 : Subfield K} : MaskKit K 2 1 d S0 where
-  nPre := 0
-  nOwn := d + ∑ k : Fin d, (k : ℕ)
-  scheme _ co := MaskScheme.squaringChain (chainCells co)
-  Residual _ _ _ := True
-  mode _ _ co _ := (StageMode.squaringChainBit (chainCells co)).stageCheck _
-  Pads := Fin d → K
-  sigmaOf σ := σ
-  uniform := IdentDistrib.refl _
-  preVal _ j := j.elim0
-  preVal_mem _ j := j.elim0
-  ownVal := chainVal
-  sigma_eval _ co σ x _ h :=
-    (MaskScheme.squaringChainHonest (F := K) (chainCells co)).sigma_eval σ x
-      (commits_chainVal co σ x h)
-  products _ co σ x _ h :=
-    (MaskScheme.squaringChainHonest (F := K) (chainCells co)).products σ x
-      (commits_chainVal co σ x h)
-  valid := by intros; trivial
-  card_Q_le _ _ := by
-    change Fintype.card (SquaringCell d) ≤ _
-    rw [Fintype.card_congr (SquaringCell.equivSigma d), Fintype.card_sigma]
-    simp only [Fintype.card_fin]
-    omega
-
 /-- **The own cells of a squaring chain over `GF(2^b)` on `d` masks**: `σ_k`, then the chain cells
 (`ChainCell.equivSigma`, `finSigmaFinEquiv`). -/
-def chainOverCells {b : ℕ} {ι : Type} (co : Fin (d + ∑ k : Fin d, b * (k : ℕ)) → ι) :
+def chainCells {b : ℕ} {ι : Type} (co : Fin (d + ∑ k : Fin d, b * (k : ℕ)) → ι) :
     ChainCells ι b d where
   sigma k := co (Fin.castAdd _ k)
   chain c := co (Fin.natAdd d (finSigmaFinEquiv ((ChainCell.equivSigma b d) c)))
 
 /-- **The values of the own cells of a squaring chain over `GF(2^b)`** for the masks `σ`: `σ_k`,
 then the chain cell `(k, j)` the power `σ_k ^ 2 ^ (j + 1)`. -/
-def chainOverVal (b : ℕ) (σ : Fin d → K) (o : Fin (d + ∑ k : Fin d, b * (k : ℕ))) : K :=
+def chainVal (b : ℕ) (σ : Fin d → K) (o : Fin (d + ∑ k : Fin d, b * (k : ℕ))) : K :=
   Fin.addCases (fun k => σ k)
     (fun j => σ ((ChainCell.equivSigma b d).symm (finSigmaFinEquiv.symm j)).k ^
       2 ^ ((((ChainCell.equivSigma b d).symm (finSigmaFinEquiv.symm j)).j : ℕ) + 1)) o
 
-theorem chainOverVal_sigma (b : ℕ) (σ : Fin d → K) (k : Fin d) :
-    chainOverVal b σ (Fin.castAdd (∑ k : Fin d, b * (k : ℕ)) k) = σ k := by
-  simp only [chainOverVal, Fin.addCases_left]
+theorem chainVal_sigma (b : ℕ) (σ : Fin d → K) (k : Fin d) :
+    chainVal b σ (Fin.castAdd (∑ k : Fin d, b * (k : ℕ)) k) = σ k := by
+  simp only [chainVal, Fin.addCases_left]
 
-theorem chainOverVal_chain (b : ℕ) (σ : Fin d → K) (c : ChainCell b d) :
-    chainOverVal b σ (Fin.natAdd d (finSigmaFinEquiv ((ChainCell.equivSigma b d) c))) =
+theorem chainVal_chain (b : ℕ) (σ : Fin d → K) (c : ChainCell b d) :
+    chainVal b σ (Fin.natAdd d (finSigmaFinEquiv ((ChainCell.equivSigma b d) c))) =
       σ c.k ^ 2 ^ ((c.j : ℕ) + 1) := by
-  rw [chainOverVal, Fin.addCases_right, Equiv.symm_apply_apply, Equiv.symm_apply_apply]
+  rw [chainVal, Fin.addCases_right, Equiv.symm_apply_apply, Equiv.symm_apply_apply]
 
 /-- **Cells holding the chain values commit the honest squaring chain over `GF(2^b)`**
 (`MaskScheme.squaringChainOverHonest`). -/
-theorem commits_chainOverVal [DecidableEq K] [ExpChar K 2] {b : ℕ} {ι : Type}
+theorem commits_chainVal [DecidableEq K] [ExpChar K 2] {b : ℕ} {ι : Type}
     (co : Fin (d + ∑ k : Fin d, b * (k : ℕ)) → ι) (σ : Fin d → K) (x : ι → K)
-    (h : ∀ o, x (co o) = chainOverVal b σ o) :
-    (MaskScheme.squaringChainOverHonest (F := K) (chainOverCells co)).Commits σ x :=
-  ⟨fun k => (h _).trans (chainOverVal_sigma b σ k),
-    fun c => (h _).trans (chainOverVal_chain b σ c)⟩
+    (h : ∀ o, x (co o) = chainVal b σ o) :
+    (MaskScheme.squaringChainOverHonest (F := K) (chainCells co)).Commits σ x :=
+  ⟨fun k => (h _).trans (chainVal_sigma b σ k),
+    fun c => (h _).trans (chainVal_chain b σ c)⟩
 
 /-- **Squaring-chain masks over `B = GF(2^b)` as a kit** (`MaskScheme.squaringChainOver`,
 `lem:bits-sound`(2),(3) at every `b`): no prefix cell, `d + b d(d − 1)/2` own cells
-(`chainOverCells`); the honest masks are uniform in `K^d`, the chain cells their squarings
-(`MaskScheme.squaringChainOverHonest`). `bitChain` is the case `b = 1` with its own cell type. -/
+(`chainCells`); the honest masks are uniform in `K^d`, the chain cells their squarings
+(`MaskScheme.squaringChainOverHonest`). -/
 def chain [DecidableEq K] [ExpChar K 2] (b : ℕ) {S0 : Subfield K} : MaskKit K 2 b d S0 where
   nPre := 0
   nOwn := d + ∑ k : Fin d, b * (k : ℕ)
-  scheme _ co := MaskScheme.squaringChainOver (chainOverCells co)
+  scheme _ co := MaskScheme.squaringChainOver (chainCells co)
   Residual _ _ _ := True
-  mode _ _ co _ := (StageMode.squaringChain (chainOverCells co)).stageCheck _
+  mode _ _ co _ := (StageMode.squaringChain (chainCells co)).stageCheck _
   Pads := Fin d → K
   sigmaOf σ := σ
   uniform := IdentDistrib.refl _
   preVal _ j := j.elim0
   preVal_mem _ j := j.elim0
-  ownVal := chainOverVal b
+  ownVal := chainVal b
   sigma_eval _ co σ x _ h :=
-    (MaskScheme.squaringChainOverHonest (F := K) (chainOverCells co)).sigma_eval σ x
-      (commits_chainOverVal co σ x h)
+    (MaskScheme.squaringChainOverHonest (F := K) (chainCells co)).sigma_eval σ x
+      (commits_chainVal co σ x h)
   products _ co σ x _ h :=
-    (MaskScheme.squaringChainOverHonest (F := K) (chainOverCells co)).products σ x
-      (commits_chainOverVal co σ x h)
+    (MaskScheme.squaringChainOverHonest (F := K) (chainCells co)).products σ x
+      (commits_chainVal co σ x h)
   valid := by intros; trivial
   card_Q_le _ _ := by
     change Fintype.card (ChainCell b d) ≤ _

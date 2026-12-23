@@ -31,11 +31,11 @@ struct SignedWalletBatchDisclosure {
       std::array<uint8_t,32> expected{};
       std::copy_n(bytes.begin()+i, n, expected.begin());
       const auto value = *h.of_bytes_field(expected.data());
-      if (value != h.zero()) p.corners.push_back({row, 0, 0, value});
+      if (value != h.zero()) p.corner(row, 0, 0, value);
       for (size_t j = 0; j < 8*n; ++j) {
         std::array<uint64_t,4> mono{};
         mono[j/64] = uint64_t{1} << (j%64);
-        p.corners.push_back({row, 1+p.bit_cells[start+8*i+j], 0, h.of_scalar_field(mono)});
+        p.corner(row, 1+p.bit_cells[start+8*i+j], 0, h.of_scalar_field(mono));
       }
     }
     return true;
@@ -104,9 +104,8 @@ struct SignedWalletBatchDisclosure {
       auto keys = derive(data, a->sampler->seed, statements[i]);
       if (!keys) return false;
       a->sampler->key = std::move((*keys)[0]);
-      constexpr std::array<size_t,2> root_offset{464,1008};
       for (size_t d = 0; d < 2; ++d)
-        if (!pin_bytes(p, packet_bits[i]+8*(layouts[i].sections()[d].start+root_offset[d]), data.roots[d]))
+        if (!pin_bytes(p, packet_bits[i]+8*layouts[i].root_at(d), data.roots[d]))
           return false;
       if (disclose_response) {
         h->sampler->key = std::move((*keys)[1]);

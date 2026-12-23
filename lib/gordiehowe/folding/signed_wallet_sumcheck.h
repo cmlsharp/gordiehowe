@@ -5,6 +5,7 @@
 
 #include "gordiehowe/folding/signed_wallet_arithmetic.h"
 #include "gordiehowe/folding/signed_wallet_responses.h"
+#include "gordiehowe/folding/wallet_replay.h"
 #include "merkle/merkle_commitment.h"
 
 namespace proofs::gordiehowe::folding {
@@ -48,8 +49,8 @@ class SignedWalletSumcheck : public SignedWalletArithmetic<F> {
       std::vector<size_t> rho, alpha, target, r;
       if (!ports(in.rho, 1, rho) || !ports(in.coefficients, targets, alpha) ||
           !ports(in.targets, targets, target) || !ports(in.point, rounds, r)) return false;
-      const size_t e_byte = SignedWalletResponses::response_offset(layouts[lane], binary, 0);
-      const size_t sigma_bit = packet_bits[lane] + 8*(e_byte - 16*(1+2*rounds));
+      // y_dot opens with the claim and each round's two coefficients.
+      const size_t sigma_bit = packet_bits[lane] + 8*layouts[lane].y_dot_at(binary);
       std::vector<size_t> messages;
       std::vector<Term> expression;
       for (size_t i = 0; i < 1+2*rounds; ++i) {

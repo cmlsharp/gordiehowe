@@ -9,12 +9,13 @@
 //
 // Once per statement, outside every timer, the worker prints
 //   GH_SETUP config=C profile=P R=R build=MS compile=MS prepare=MS setup=MS
-//            cache=KIND cache_bytes=N
+//            runtime=compiled|loaded runtime_bytes=N
 // (build: the relation's graph; compile: its lowering and compile(), which
 // the relation runs once as it is built; prepare: the statement's
 // prepare, of which setup is the cached public computation, the ring's
-// decode; cache: the compile cache's outcome, off unless GH_COMPILE_CACHE
-// names its directory, and cache_bytes its entry's size), then the system's protocol hash (its field profile's)
+// decode; runtime: whether the system was compiled or loaded from a
+// runtime file (system.h's load), and runtime_bytes that file's size, 0
+// without one), then the system's protocol hash (its field profile's)
 //   PQ_HASH {"config":C,"profile":P,"ring":R,"hash":{"name":"SHA-256",
 //            "digest_bytes":32,"proof_salt_bytes":32,"leaf_salt_bytes":64,
 //            "fs_stream_extra_bytes":206848}}
@@ -33,7 +34,8 @@
 // Each "run" is one proof:
 //   GH_RUN witness=MS assemble=MS late=MS bytes=N setup_p=MS setup_v=MS
 //          verify_parse=MS <domain>_bytes=N ... [split]
-// precedes the protocol's PQ_RESULT, and after it one line gives the
+// precedes the protocol's PQ_RESULT (PQ_WARMUP for a warm-up of the bench
+// command, run below), and after it one line gives the
 // proof's bytes by component (gordiehowe/proof_bytes.h, which lists its
 // terms):
 //   GH_PROOF_BYTES bytes=N seed=N late=N late_p<k>=N ... seal=N other=0
@@ -109,6 +111,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <regex>
@@ -117,10 +121,12 @@
 #include <string>
 #include <vector>
 
+
 #include "bench/affinity.h"
 #include "bench/cli.h"
 #include "bench/harness.h"
 #include "bench/hook_flags.h"
+#include "bench/memory.h"
 #include "bench/timing.h"
 #include "params/param_sets.h"
 #include "gordiehowe/system.h"
@@ -559,18 +565,12 @@ void print_batches(const BasicCompiledSystem<S> &cs, const Setup &su) {
 template <class S>
 void print_params(const BasicCompiledSystem<S> &cs, const Setup &su,
                   const Options &opts, double prepare, double setup) {
-  // The compile cache's outcome (off, hit, stored, ...) and its entry's
-  // bytes (0 without one): under GH_COMPILE_CACHE, a hit's build and
-  // compile are the cache-hit setup.
-  static const char *kinds[] = {"off", "hit", "stored", "not-stored",
-                                "discarded"};
-  size_t cache_bytes = 0;
-  if (cs.cache().kind != CacheOutcome::Kind::kOff)
-    if (const auto b = compiler::read_file(cs.cache().file)) cache_bytes = b->size();
+  // Whether the system was compiled or loaded from a runtime file, and
+  // that file's size (0 without one).
   std::printf("GH_SETUP config=%s profile=%s R=%zu build=%.3f compile=%.3f "
-              "prepare=%.3f setup=%.3f cache=%s cache_bytes=%zu\n",
+              "prepare=%.3f setup=%.3f runtime=%s runtime_bytes=%zu\n",
               su.config, su.profile, su.ring, su.build, su.compile, prepare,
-              setup, kinds[int(cs.cache().kind)], cache_bytes);
+              setup, cs.loaded() ? "loaded" : "compiled", cs.runtime_bytes());
   if (opts.report) std::printf("%s\n", cs.report().c_str());
   // Measurement: under GH_V2_LAYERS, one GH_V2_LAYER line per layer of
   // each domain's single-hand GKR (v2_record.h): its rounds, wires,
@@ -841,6 +841,7 @@ void serve(const BasicCompiledSystem<S> &cs,
     const double prepare = ms_since(t0);
     print_params(cs, su, opts, prepare, prep.setup_ms());
   }
+  cs.prepare_prover();
   SecureRandomEngine rng;
   const RingSplit *split = su.ring_split ? &*su.ring_split : nullptr;
   bench::serve(kOptimizations, [&]() {
@@ -848,26 +849,31 @@ void serve(const BasicCompiledSystem<S> &cs,
   });
 }
 
-// The same records without report_bench: GH_SETUP, then REPS proofs, each
-// printing its GH_RUN line and a PQ_RESULT line. Returns whether every
-// proof verified.
+// The same records without report_bench: GH_SETUP, then WARMUPS proofs
+// and REPS proofs, each printing its GH_RUN line. A warm-up then prints a
+// PQ_WARMUP line, a measured proof a PQ_RESULT line, both with the
+// PQ_RESULT fields; the first PQ_WARMUP is the cold first proof (the
+// prover's scratch keeps its buffers from the second proof on). Returns
+// whether every proof verified.
 template <class S, class Witness>
 bool run(const BasicCompiledSystem<S> &cs,
          const BasicAssignment<S> &statement, Witness witness,
-         const Setup &su, const Options &opts, size_t reps) {
+         const Setup &su, const Options &opts, size_t warmups, size_t reps) {
   {
     const auto t0 = Clock::now();
     const auto prep = cs.prepare(statement);
     const double prepare = ms_since(t0);
     print_params(cs, su, opts, prepare, prep.setup_ms());
   }
+  cs.prepare_prover();
   SecureRandomEngine rng;
   const RingSplit *split = su.ring_split ? &*su.ring_split : nullptr;
   bool ok = true;
-  for (size_t i = 0; i < reps; ++i) {
+  for (size_t i = 0; i < warmups + reps; ++i) {
     const bench::RunResult r =
         prove_once(cs, statement, witness, rng, split);
-    std::printf("PQ_RESULT %.17g %.17g %.17g %zu %d\n", r.commit_ms,
+    std::printf("%s %.17g %.17g %.17g %zu %d\n",
+                i < warmups ? "PQ_WARMUP" : "PQ_RESULT", r.commit_ms,
                 r.prove_ms, r.verify_ms, r.proof_bytes, r.ok);
     std::fflush(stdout);
     ok = ok && r.ok;
@@ -899,7 +905,8 @@ int bench_command(const bench::Flags &f, WithSystem with_system) {
   param_sets::with_profile(profile, [&](auto p) {
     with_system(p, [&](const auto &c, const auto &statement, auto witness,
                        const Setup &su) {
-      ok = run(c, statement, witness, su, opts, f.num("reps"));
+      ok = run(c, statement, witness, su, opts, f.num("warmups"),
+               f.num("reps"));
     });
   });
   return ok ? 0 : 1;
@@ -913,7 +920,8 @@ inline void add_serve_flags(bench::Flags &f) {
 }
 inline void add_bench_flags(bench::Flags &f) {
   add_serve_flags(f);
-  f.flag("reps", "3", "the proofs to time");
+  f.flag("warmups", "2", "the untimed proofs first (PQ_WARMUP lines)")
+      .flag("reps", "3", "the proofs to time");
 }
 
 // The flags of an application's export command: the common flags, the
@@ -927,6 +935,239 @@ inline void add_export_flags(bench::Flags &f) {
 inline std::string export_dir(const bench::Flags &f) {
   if (f.str("dir").empty()) throw bench::UsageError("--dir is required");
   return f.str("dir");
+}
+
+// ------------------------------------------------- split processes --
+//
+// One proof's three stages, each in its own process, so that a process's
+// peak memory is its stage's alone (benchmarks/peak_mem.py runs them and
+// measures each from the parent). The stages share the compiled system
+// through its runtime file (compiler/runtime_file.h) in --runtime DIR
+// (compile_options.h's runtime_directory: DIR/<system>.runtime.ghc):
+//   compile  builds and compiles the system and writes its runtime file
+//            in DIR
+//   prove    builds the relation and loads the system from DIR's file,
+//            then the witness, the prover's prepare, commit and prove, and
+//            writes the proof to --proof FILE
+//   verify   builds the relation and loads the system from DIR's file,
+//            reads --proof FILE, prepares the statement and verifies: exit
+//            0 when it accepts, 1 when it rejects (a proof that fails to
+//            parse included)
+// A prove or verify stage whose file is missing or does not load (another
+// relation, profile or compiler build, or a corrupted file) fails with the
+// loader's error (exit 3). prove with --runtime "" compiles in its own
+// process: the same-process comparison.
+//
+// A load still runs the relation code and the lowerings (their closures
+// cannot be stored) and builds the domains from the file's stored state;
+// it plans, emits and schedules nothing. That is the stage's "load". The
+// prover's per-proof work and the verifier's prepare (its setup, e.g.
+// ML-DSA's ExpandA) are the stage's own, as in prove_once. Each stage
+// prints one line, times in ms and memory in kB (bench/memory.h: VmHWM,
+// VmRSS, malloc's live and held bytes; MEM_load after the load, MEM after
+// the stage):
+//   GH_SPLIT stage=compile config=C profile=P load=MS build=MS compile=MS
+//            runtime=compiled runtime_bytes=N MEM_load
+//   GH_SPLIT stage=prove config=C profile=P load=MS runtime=KIND witness=MS
+//            assemble=MS setup_p=MS commit=MS prove=MS bytes=N MEM_load MEM
+//   GH_SPLIT stage=verify config=C profile=P load=MS runtime=KIND
+//            setup_v=MS verify=MS verify_parse=MS bytes=N ok=0|1 MEM_load
+//            MEM
+// where MEM is hwm=KB rss=KB heap_used=KB heap_held=KB and KIND is loaded
+// (or compiled, with --runtime ""). load is the system's construction
+// (build and compile, or build and load), witness, commit and prove are
+// prove_once's terms (commit with setup_p in it), verify is the verify()
+// call (setup_v apart). The prover time is witness + commit + prove; the
+// verifier's is setup_v + verify.
+
+inline const char *runtime_kind(bool loaded) {
+  return loaded ? "loaded" : "compiled";
+}
+
+inline void print_memory(const char *suffix, const bench::ProcMemory &m) {
+  std::printf(" hwm%s=%llu rss%s=%llu heap_used%s=%llu heap_held%s=%llu",
+              suffix, (unsigned long long)m.hwm_kb, suffix,
+              (unsigned long long)m.rss_kb, suffix,
+              (unsigned long long)m.heap_used_kb, suffix,
+              (unsigned long long)m.heap_held_kb);
+}
+
+// The prove stage on CS (see above), after its load of LOAD ms and memory
+// ML. Returns the exit status.
+template <class S, class Witness>
+int split_prove(const BasicCompiledSystem<S> &cs,
+                const BasicAssignment<S> &statement, Witness &witness,
+                const Setup &su, double load, const bench::ProcMemory &ml,
+                const std::string &out) {
+  SecureRandomEngine rng;
+  const auto ta = Clock::now();
+  const auto w = witness();
+  const double assemble = ms_since(ta);
+  ProveTimes pt;
+  BasicProveOptions<S> opt;
+  opt.times = &pt;
+  double setup_p = 0;
+  std::vector<uint8_t> proof;
+  {
+    const auto t0 = Clock::now();
+    const auto prep = cs.prepare(statement);
+    setup_p = ms_since(t0);
+    proof = prep.prove(w, rng, opt);
+  }
+  const bench::ProcMemory m = bench::proc_memory();
+  std::FILE *f = std::fopen(out.c_str(), "wb");
+  bool written =
+      f != nullptr &&
+      std::fwrite(proof.data(), 1, proof.size(), f) == proof.size();
+  if (f != nullptr && std::fclose(f) != 0) written = false;
+  if (!written) {
+    std::fprintf(stderr, "GH_SPLIT: cannot write %s\n", out.c_str());
+    return 1;
+  }
+  std::printf("GH_SPLIT stage=prove config=%s profile=%s load=%.3f runtime=%s "
+              "witness=%.3f assemble=%.3f setup_p=%.3f commit=%.3f "
+              "prove=%.3f bytes=%zu",
+              su.config, su.profile, load, runtime_kind(cs.loaded()),
+              assemble + pt.witness, assemble, setup_p, setup_p + pt.commit,
+              pt.prove, proof.size());
+  print_memory("_load", ml);
+  print_memory("", m);
+  std::printf("\n");
+  std::fflush(stdout);
+  return 0;
+}
+
+// The verify stage on CS (see above). Returns the exit status.
+template <class S>
+int split_verify(const BasicCompiledSystem<S> &cs,
+                 const BasicAssignment<S> &statement, const Setup &su,
+                 double load, const bench::ProcMemory &ml,
+                 const std::string &in) {
+  const auto proof = compiler::read_file(in);
+  if (!proof) {
+    std::fprintf(stderr, "GH_SPLIT: cannot read %s\n", in.c_str());
+    return 2;
+  }
+  VerifyTimes vt;
+  double setup_v = 0, verify = 0;
+  bool ok = false;
+  {
+    const auto t0 = Clock::now();
+    const auto prep = cs.prepare(statement);
+    setup_v = ms_since(t0);
+    const auto t1 = Clock::now();
+    try {
+      ok = prep.verify(*proof, &vt);
+    } catch (const std::exception &e) {
+      std::fprintf(stderr, "GH_SPLIT: verify threw: %s\n", e.what());
+      ok = false;
+    }
+    verify = ms_since(t1);
+  }
+  const bench::ProcMemory m = bench::proc_memory();
+  std::printf("GH_SPLIT stage=verify config=%s profile=%s load=%.3f runtime=%s "
+              "setup_v=%.3f verify=%.3f verify_parse=%.3f bytes=%zu ok=%d",
+              su.config, su.profile, load, runtime_kind(cs.loaded()), setup_v,
+              verify, vt.parse, proof->size(), int(ok));
+  print_memory("_load", ml);
+  print_memory("", m);
+  std::printf("\n");
+  std::fflush(stdout);
+  return ok ? 0 : 1;
+}
+
+// One stage (STAGE: "compile", "prove" or "verify") of the application
+// WITH_SYSTEM builds (as bench_command's).
+template <class WithSystem>
+int split_command(const std::string &stage, const bench::Flags &f,
+                  WithSystem with_system) {
+  const bool compiling = stage == "compile";
+  const std::string dir = f.str("runtime");
+  if (dir.empty() && stage != "prove")
+    throw bench::UsageError("--runtime is required");
+  const std::string proof = compiling ? std::string() : f.str("proof");
+  if (!compiling && proof.empty())
+    throw bench::UsageError("--proof is required");
+  runtime_directory() = RuntimeDirectory{dir, !compiling};
+  const std::string profile = bench::apply_common_flags(f);
+  int status = 0;
+  const auto t0 = Clock::now();
+  try {
+    param_sets::with_profile(profile, [&](auto p) {
+      with_system(p, [&](const auto &c, const auto &statement, auto witness,
+                         const Setup &su) {
+        // A prover's load includes what only the prover reads.
+        if (stage == "prove") c.prepare_prover();
+        const double load = ms_since(t0);
+        const bench::ProcMemory ml = bench::proc_memory();
+        // A diagnostic: GH_SPLIT_STOP_AFTER_LOAD ends the process right
+        // after the load (no destructors), so that a heap profiler's
+        // "leaked" figure is what the load leaves live.
+        if (!compiling && std::getenv("GH_SPLIT_STOP_AFTER_LOAD") != nullptr) {
+          std::printf("GH_SPLIT stage=%s-load config=%s profile=%s load=%.3f "
+                      "build=%.3f compile=%.3f runtime=%s",
+                      stage.c_str(), su.config, su.profile, load, su.build,
+                      su.compile, runtime_kind(c.loaded()));
+          print_memory("_load", ml);
+          std::printf("\n");
+          std::fflush(stdout);
+          std::_Exit(0);
+        }
+        if (compiling) {
+          std::printf("GH_SPLIT stage=compile config=%s profile=%s load=%.3f "
+                      "build=%.3f compile=%.3f runtime=%s runtime_bytes=%zu",
+                      su.config, su.profile, load, su.build, su.compile,
+                      runtime_kind(c.loaded()), c.runtime_bytes());
+          print_memory("_load", ml);
+          std::printf("\n");
+          std::fflush(stdout);
+        } else if (stage == "prove") {
+          status = split_prove(c, statement, witness, su, load, ml, proof);
+        } else {
+          status = split_verify(c, statement, su, load, ml, proof);
+        }
+      });
+    });
+  } catch (const RuntimeFileError &e) {
+    std::fprintf(stderr, "GH_SPLIT: %s\n", e.what());
+    status = 3;
+  }
+  runtime_directory() = RuntimeDirectory{};
+  return status;
+}
+
+// The three stages as commands of an application's bench executable.
+// SYSTEMS(f) returns the application's WITH_SYSTEM for the flags F (as the
+// serve and bench commands take it); EXTRA declares the application's own
+// flags (its ablations, parameter set, sizes).
+template <class Systems>
+std::vector<bench::Command> split_commands(
+    std::function<void(bench::Flags &)> extra, Systems systems) {
+  std::vector<bench::Command> out;
+  for (const char *stage : {"compile", "prove", "verify"}) {
+    const std::string s = stage;
+    const bool compiling = s == "compile";
+    out.push_back(bench::Command{
+        s,
+        compiling ? "split stage: compile and write the --runtime file"
+        : s == "prove"
+            ? "split stage: prove from the --runtime file into --proof"
+            : "split stage: verify --proof from the --runtime file",
+        [extra, compiling](bench::Flags &f) {
+          bench::add_common_flags(f);
+          f.flag("runtime", "",
+                 compiling ? "the runtime files' directory (required)"
+                           : "the runtime files' directory (prove: empty "
+                             "compiles in this process)");
+          if (!compiling)
+            f.flag("proof", "", "the proof's file (required)");
+          if (extra) extra(f);
+        },
+        [s, systems](const bench::Flags &f) {
+          return split_command(s, f, systems(f));
+        }});
+  }
+  return out;
 }
 
 }  // namespace proofs::gordiehowe::examples::bench_hook

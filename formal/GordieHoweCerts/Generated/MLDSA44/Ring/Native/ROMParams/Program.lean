@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 4
+gh_format 7
 
 @[expose] public section
 
@@ -2419,7 +2419,7 @@ def «p.mac» : Predicate :=
 
 /-- A predicate of the program. -/
 def «p.mac.equal» : Predicate :=
-  { name := "mac.equal", body := .cross { dx := 1, x := .ref 553, dy := 0, y := .ref 90, kind := { width := 1 }, real := { macField := 1, key := 4, keys := .powers, tag := 523, hPredicate := none, chunks := 56, width := 128, tail := .hosted { blind := 520, accumulators := [526] } } }, reads := [], degree := [], role := .source }
+  { name := "mac.equal", body := .cross { dx := 1, x := .ref 553, dy := 0, y := .ref 90, kind := { width := 1 }, real := .mac { macField := 1, key := 4, keys := .powers, tag := 523, hPredicate := none, chunks := 56, width := 128, tail := .hosted { blind := 520, accumulators := [526] } } }, reads := [], degree := [], role := .source }
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=

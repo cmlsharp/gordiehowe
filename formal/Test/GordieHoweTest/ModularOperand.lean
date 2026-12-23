@@ -78,7 +78,7 @@ constant zero (value `1`), the constant one (value `2`), `x` (value `3`), all in
   dy := 0
   y := .leaf 0
   kind := { width := 1 }
-  real := real
+  real := .mac real
 
 /-- **The zero extension of `y` to eight coordinates**, padded by value `z`: the map
 `0, 1, 2, 3, 4, 5, 5, 5` over `y ++ z`. -/

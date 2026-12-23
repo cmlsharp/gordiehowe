@@ -32,28 +32,18 @@ class BasicPackedWalletBlock {
     size_t odd_bytes = 0, binary_bytes = 0;
   };
 
-  static uint64_t projected_bytes(size_t wallets) {
-    if (!wallets || wallets > Gold::kMaxWords / (Plan::odd_words(Early) * 130)) return UINT64_MAX;
-    const uint64_t rows = max_rows(wallets);
-    const uint64_t binary = rows * Sha::kRowWords, odd = odd_words(wallets);
-    if (!StreamedWordCommitment::valid(binary) || !Gold::valid(odd)) return UINT64_MAX;
-    // Binary tape stays live while opening the odd table. Includes the
-    // base source, fourfold code and tree, transforms and five G4 vectors.
-    const uint64_t odd_phase = binary * 4 + odd * 256;
-    const uint64_t sha_phase = binary * 4 + rows * (32 * Sha::kPorts + 128);
-    // Plan metadata, native replay, public data and worker scratch.
-    const uint64_t shared = 4'000'000'000ULL + (Early ? 16'000'000ULL : 8'000'000ULL) * wallets;
-    return shared + std::max<uint64_t>(PackedBitOpening::projected_bytes(binary),
-                                       8'000'000'000ULL + 5 * std::max(odd_phase, sha_phase) / 4);
+  // Whether both commitments take a block of WALLETS wallets.
+  static bool valid(size_t wallets) {
+    if (!wallets || wallets > Gold::kMaxWords / (Plan::odd_words(Early) * 130)) return false;
+    return StreamedWordCommitment::valid(max_binary_words(wallets)) &&
+           Gold::valid(odd_words(wallets));
   }
-
-  static bool fits(size_t wallets) { return projected_bytes(wallets) <= kAggregateMemoryLimit; }
 
   template <class Prepare>
   static std::optional<Bytes> prove(const AggregateDigest& pin, Packets statements, Packets wallets,
                                     Prepare prepare, Stats* stats = nullptr,
                                     Progress progress = {}) {
-    if (!fits(statements.size()) || statements.size() != wallets.size()) return std::nullopt;
+    if (!valid(statements.size()) || statements.size() != wallets.size()) return std::nullopt;
     Plan plan(Early);
     if (progress) progress("native-replay");
     Bytes prefix;
@@ -72,7 +62,7 @@ class BasicPackedWalletBlock {
   template <class Prepare>
   static bool verify(const AggregateDigest& pin, Packets statements, std::span<const uint8_t> wire,
                      Prepare prepare) {
-    if (!fits(statements.size())) return false;
+    if (!valid(statements.size())) return false;
     const size_t start = 12 + kRetained * statements.size();
     if (wire.size() <= start || !std::equal(kMagic.begin(), kMagic.end(), wire.begin()) ||
         u32_of_le(wire.data() + 8) != statements.size())
@@ -100,12 +90,7 @@ class BasicPackedWalletBlock {
 
   static bool run(const Plan& plan, AggregateIO& io, Stats* stats, const Bytes* wire,
                   const Progress& progress = {}) {
-    std::optional<internal::TaskPool> pool;
-    if (!parallel::current && default_multithreaded()) {
-      const auto n = std::min<size_t>(parallel::kChunks, internal::available_cores());
-      if (n > 1) pool.emplace(n - 1);
-    }
-    parallel::Scope scope(pool ? &*pool : parallel::current);
+    AggregateThreads threads;
     const size_t retained = wire ? wire->size() : 0;
     PackedWalletEquations equations(plan);
     AggregateDigest gold{}, binary{};

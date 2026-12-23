@@ -38,7 +38,7 @@ SampleInBall's squared errors (`source`) and the frontend (`frontend`).
 
 The figures: at most `1350` rounds, trees of at most `4189` leaves, `146` queried leaves, `4750`
 verifier queries, round errors at most `480 / 2^260`, summed round errors at most
-`errorSumBound / 2^260`, `2701` digests per input, `8285` positions and `48`-byte digests; the
+`errorSumBound / 2^260`, `8285` positions and `48`-byte digests; the
 loads are checked with granted points (`GordieHowe.Configuration.GrantedFacts`), and the argument
 is sealed.
 

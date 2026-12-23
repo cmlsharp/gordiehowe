@@ -912,35 +912,35 @@ the structure records `S` (`srcLeafIvl`). A
 hosted MAC's check reads `y` padded by zeros to `chunks · width` coordinates (`zeroPadB`). -/
 def MacFieldCheck (S : Structure) (pid dx : ℕ) (x : Expr) (dy : ℕ) (y : Expr) (k : CrossKind)
     (real : MacRealization) (sd : ℕ) (sz : Expr) (sb : ℕ) : Prop :=
-  (∃ p : HostedTail, ir.MacHostedCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ sd = dy ∧
+  (∃ p : HostedTail, ir.MacHostedCore pid ⟨dx, x, dy, y, k, .mac real⟩ p ∧ sd = dy ∧
       ir.zeroPadB (ir.domainField dy) (real.chunks * real.width) sz y = true ∧
       p.blind = sb ∧ ir.macBlindCoreB dy sb real = true) ∨
     (∃ p : TwoTail, p.blindX = sb ∧
-      ir.MacTwoCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ 1 < ir.charOf (ir.domainField dy) ∧
+      ir.MacTwoCore pid ⟨dx, x, dy, y, k, .mac real⟩ p ∧ 1 < ir.charOf (ir.domainField dy) ∧
         ir.MacOddFieldOk (ir.srcLeafIvl primeNodes S) pid dx x sb real ∧ sd = dx ∧ sz = x) ∨
     ∃ p : TwoTail, p.blind = sb ∧
-      ir.MacTwoCore pid ⟨dx, x, dy, y, k, real⟩ p ∧ 1 < ir.charOf (ir.domainField dx) ∧
+      ir.MacTwoCore pid ⟨dx, x, dy, y, k, .mac real⟩ p ∧ 1 < ir.charOf (ir.domainField dx) ∧
         ir.MacOddFieldOk (ir.srcLeafIvl primeNodes S) pid dy y sb real ∧ sd = dy ∧ sz = y
 
-/-- **The H predicate holds at an honest tag** (`macHPredB`; the converse of `macHHolds_of_pred`):
-in characteristic `2`, where the tag is `Σ_c r_c · chunk_c(X_H)` at the key vector (`MacHHoldsAt`,
-`macKeyVec`), the predicate `U + Σ_c r_c · Σ_i X_H[c w + i] · g_i = 0` holds, with `r_c` the
-weights the predicate reads (`reader_macWeights`) and the
-constants `g_i` decoding to the generator's powers (`hpow2`). -/
-theorem hPred_holds_of_macHHolds (ho : ir.RefsOrdered) (hI : I.Registered ir)
+/-- `hPred_holds_of_macHHolds` at a MAC-realized cross predicate. -/
+private theorem hPred_holds_of_macHHolds_mac (ho : ir.RefsOrdered) (hI : I.Registered ir)
     (hL : I.Lawful ir primeNodes) (e : ir.Env I) {pid : ℕ} {c : CrossPred} {p : ℕ}
-    (hp : ir.macHPredB pid c p = true) (hfx : ir.domainField c.dx = c.real.macField)
-    (hmf : c.real.macField < ir.fields.length) (htag : ir.macTagB c.real = true)
-    (hpow2 : ∀ j < c.real.width,
-      (I c.real.macField).decode (2 ^ j) = (I c.real.macField).decode 2 ^ j)
-    (htag1 : (ir.value c.real.tag).size = 1)
-    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)) :
+    (hp : ir.macHPredB pid c p = true) (hfx : ir.domainField c.dx = c.mac.macField)
+    (hmf : c.mac.macField < ir.fields.length) (htag : ir.macTagB c.mac = true)
+    (hpow2 : ∀ j < c.mac.width,
+      (I c.mac.macField).decode (2 ^ j) = (I c.mac.macField).decode 2 ^ j)
+    (htag1 : (ir.value c.mac.tag).size = 1)
+    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac))
+    (hc : c.real = .mac c.mac) :
     ir.HoldsWith (ir.reader e) (ir.predicate p).body := by
-  rcases c with ⟨dx, x, dy, y, k, real⟩
-  dsimp only at hfx hmf htag hpow2 htag1 hp hH ⊢
+  rcases c with ⟨dx, x, dy, y, k, real | lr⟩
+  swap
+  · cases hc
+  dsimp only [CrossPred.mac_mk_mac] at hfx hmf htag hpow2 htag1 hp hH ⊢
   unfold macHPredB at hp
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hp
   obtain ⟨⟨⟨hpl, -⟩, hch2⟩, hp⟩ := hp
+  replace hch2 : ir.charOf real.macField = 2 := hch2
   split at hp
   · rename_i d u n r w x' G z tgt hb
     simp only [Bool.and_eq_true, beq_iff_eq] at hp
@@ -999,6 +999,26 @@ theorem hPred_holds_of_macHHolds (ho : ir.RefsOrdered) (hI : I.Registered ir)
     rw [hsum, ← hH']
     exact CharTwo.add_self_eq_zero _
   · cases hp
+
+/-- **The H predicate holds at an honest tag** (`macHPredB`; the converse of `macHHolds_of_pred`):
+in characteristic `2`, where the tag is `Σ_c r_c · chunk_c(X_H)` at the key vector (`MacHHoldsAt`,
+`macKeyVec`), the predicate `U + Σ_c r_c · Σ_i X_H[c w + i] · g_i = 0` holds, with `r_c` the
+weights the predicate reads (`reader_macWeights`) and the
+constants `g_i` decoding to the generator's powers (`hpow2`). -/
+theorem hPred_holds_of_macHHolds (ho : ir.RefsOrdered) (hI : I.Registered ir)
+    (hL : I.Lawful ir primeNodes) (e : ir.Env I) {pid : ℕ} {c : CrossPred} {p : ℕ}
+    (hp : ir.macHPredB pid c p = true) (hfx : ir.domainField c.dx = c.mac.macField)
+    (hmf : c.mac.macField < ir.fields.length) (htag : ir.macTagB c.mac = true)
+    (hpow2 : ∀ j < c.mac.width,
+      (I c.mac.macField).decode (2 ^ j) = (I c.mac.macField).decode 2 ^ j)
+    (htag1 : (ir.value c.mac.tag).size = 1)
+    (hH : ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac)) :
+    ir.HoldsWith (ir.reader e) (ir.predicate p).body := by
+  rcases c with ⟨dx, x, dy, y, k, real | lr⟩
+  · exact hPred_holds_of_macHHolds_mac ho hI hL e hp hfx hmf htag hpow2 htag1 hH rfl
+  -- a link reads the default MAC realization, as the cross predicate realized by it
+  · exact hPred_holds_of_macHHolds_mac (c := ⟨dx, x, dy, y, k, .mac default⟩) ho hI hL e hp hfx hmf
+      htag hpow2 htag1 hH rfl
 
 /-- **A chunk's integer convolution on bits lies in `[0, convMax]`**: its entries are naturals with
 row sums at most `convMax` (`Conv.matrix_rowSum_le_convMax`) and the operand's integer readings are
@@ -1091,6 +1111,7 @@ theorem read_congr_vals {e e' : ir.Env I} (hs : e.stmt = e'.stmt) (hr : e.ranges
       _ | ⟨_ | ⟨name, args⟩ | x⟩ | es | c | _ | ⟨w, sel⟩ | ⟨u, m⟩ | u | xb <;>
       simp only [nodeReads, hk] at hc hl <;> simp only [valReads, hk] at ha
     case priv => simp only [read, hk, ha v (List.mem_singleton_self _)]
+    case keyPad => simp only [read, hk, ha v (List.mem_singleton_self _)]
     case padCopy => simp only [read, hk, ha v (List.mem_singleton_self _)]
     case bound => simp only [read, hk, ha v (List.mem_singleton_self _)]
     case late => simp only [read, hk, (hl v (List.mem_singleton_self _)).1]
@@ -1130,6 +1151,7 @@ theorem isBound_or_mem_asgReads : ∀ {n v u : ℕ}, u ∈ ir.valReads n v →
       _ | ⟨_ | ⟨name, args⟩ | x⟩ | es | c | _ | ⟨w, sel⟩ | ⟨u', m⟩ | u' | xb <;>
       simp only [valReads, hk] at h <;> simp only [asgReads, hk]
     case priv => exact .inr h
+    case keyPad => exact .inr (by simp [h])
     case padCopy => exact .inr h
     case bound => exact .inl (by rw [List.mem_singleton.1 h, hk]; rfl)
     case pub.opaque =>
@@ -1640,23 +1662,41 @@ theorem ReadsCells.reader_bits {f : ℕ} {e : ir.Env I} {val : ir.Valuation I}
 cell. -/
 theorem reader_srcEnv_padCopy (x val : ir.Valuation I) (c : ∀ k, (ir.layout I).Ch k)
     (π : (ir.layout I).Pads) {v u i : ℕ} {m : PadCopyMap} (hk : (ir.value v).kind = .padCopy u m)
-    (hd : (ir.value v).domain < ir.domains.length)
+    (hm : m ≠ .canonicalBits) (hd : (ir.value v).domain < ir.domains.length)
     (hc : CellKey.val v i ∈ ir.cellKeys (ir.value v).domain) :
     ir.reader (ir.srcEnv I x val c π) v i = ir.padCopyVal I π v u m i := by
   rw [reader_of_padCopy _ hk]
   simp only [srcEnv]
   rw [bindAsg_val_of_isBound (h := by rw [hk]; rfl), honestAsg_val hd hc]
-  simp only [copyVal, hk]
+  simp [copyVal, hk, hm]
+
+/-- **The source environment with late values reads a committed pad copy or key pad as its honest
+value** (`copyVal`), at a coordinate with a cell. -/
+theorem reader_srcEnvL_copy (x val L : ir.Valuation I) (c : ∀ k, (ir.layout I).Ch k)
+    (π : (ir.layout I).Pads) {v i : ℕ}
+    (hk : (∃ u m, (ir.value v).kind = .padCopy u m) ∨ (ir.value v).kind = .keyPad)
+    (hd : (ir.value v).domain < ir.domains.length)
+    (hc : CellKey.val v i ∈ ir.cellKeys (ir.value v).domain) :
+    ir.reader (ir.srcEnvL I x val L c π) v i = ir.copyVal I val π v i := by
+  have hb : (ir.value v).kind.isBound = false := by
+    rcases hk with ⟨u, m, hk⟩ | hk <;> rw [hk] <;> rfl
+  rcases hk with ⟨u, m, hk⟩ | hk
+  · rw [reader_of_padCopy _ hk]
+    simp only [srcEnvL, srcEnv]
+    rw [bindAsg_val_of_isBound (h := hb), honestAsg_val hd hc]
+  · rw [reader_of_keyPad _ hk]
+    simp only [srcEnvL, srcEnv]
+    rw [bindAsg_val_of_isBound (h := hb), honestAsg_val hd hc]
 
 /-- **The source environment with late values reads a pad copy as its value** (`padCopyVal`)
 (`reader_srcEnv_padCopy`). -/
 theorem reader_srcEnvL_padCopy (x val L : ir.Valuation I) (c : ∀ k, (ir.layout I).Ch k)
     (π : (ir.layout I).Pads) {v u i : ℕ} {m : PadCopyMap} (hk : (ir.value v).kind = .padCopy u m)
-    (hd : (ir.value v).domain < ir.domains.length)
+    (hm : m ≠ .canonicalBits) (hd : (ir.value v).domain < ir.domains.length)
     (hc : CellKey.val v i ∈ ir.cellKeys (ir.value v).domain) :
     ir.reader (ir.srcEnvL I x val L c π) v i =
       ir.padCopyVal I π v u m i := by
-  have h' := reader_srcEnv_padCopy x val c π hk hd hc
+  have h' := reader_srcEnv_padCopy x val c π hk hm hd hc
   rw [reader_of_padCopy _ hk] at h' ⊢
   exact h'
 
@@ -1673,7 +1713,8 @@ theorem reader_srcEnvL_of_modularCellsB (x val L : ir.Valuation I) (c : ∀ k, (
   · rename_i u m hkind
     simp only [Bool.and_eq_true, beq_iff_eq] at hk
     obtain ⟨rfl, hr⟩ := hk
-    rw [reader_srcEnvL_padCopy x val L c π hkind hd ((ir.mem_cellKeys_val).2 ⟨hv, hc, hi⟩)]
+    rw [reader_srcEnvL_padCopy x val L c π hkind (by decide) hd
+      ((ir.mem_cellKeys_val).2 ⟨hv, hc, hi⟩)]
     refine ⟨(I.padCopyBit PadCopyMap.polynomialBits (ir.padsOf I π u 0) i).toNat +
       2 * ir.rangePadAfter I π u i, ?_⟩
     simp only [padCopyVal, hr, beq_self_eq_true, Bool.true_and, ite_true, Nat.cast_add,

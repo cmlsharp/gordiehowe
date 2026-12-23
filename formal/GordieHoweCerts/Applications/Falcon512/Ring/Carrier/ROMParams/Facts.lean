@@ -311,7 +311,8 @@ instance : FalconRingSource program where
   cells := by
     intro v hv hc
     have hcheck := cellB_of_completionB Generated.Falcon512.Ring.Carrier.ROMParams.conditions.completion hv
-    obtain ⟨nr, hn, hm⟩ := cellNodeInB_spec (cellNodeInB_of_cellB program hcheck hc)
+    obtain ⟨nr, hn, hm⟩ := cellNodeInB_spec (cellNodeInB_of_cellB program hcheck hc
+        (linkSiteOf?_eq_none program Generated.Falcon512.Ring.Carrier.ROMParams.noLinksOk))
     change (_, nr.name) ∈ Generated.Falcon512.Ring.Carrier.ROMParams.Honest.nodes at hm
     rw [Generated.Falcon512.Ring.Carrier.ROMParams.Honest.nodes_eq] at hm
     simp only [List.mem_singleton, Prod.mk.injEq] at hm

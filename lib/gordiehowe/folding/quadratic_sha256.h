@@ -69,18 +69,18 @@ class QuadraticSHA256 {
     for (size_t i = 0; i < n; ++i) {
       const auto [x, y] = kept[i];
       value ^= values_[x] & values_[y];
-      p.corners.push_back({p.equations, x, y, h_.one()});
+      p.corner(p.equations, x, y, h_.one());
     }
     const Wire result = add_wire(value);
-    p.corners.push_back({p.equations++, result, kOne, h_.one()});
+    p.corner(p.equations++, result, kOne, h_.one());
     return result;
   }
 
   void assert_equal(Wire x, Wire y) {
     if (x == y) return;
     auto& p = rows_;
-    if (x != kZero) p.corners.push_back({p.equations, x, kOne, h_.one()});
-    if (y != kZero) p.corners.push_back({p.equations, y, kOne, h_.one()});
+    if (x != kZero) p.corner(p.equations, x, kOne, h_.one());
+    if (y != kZero) p.corner(p.equations, y, kOne, h_.one());
     ++p.equations;
   }
 
@@ -127,7 +127,7 @@ class QuadraticSHA256 {
       }
       const Word s1 = sigma(e, 6, 11, 25);
       const Word h_s1 = add(h, s1);
-      const Word k_w = add(constant(lib::sha2::kSha256.k(t)), w[t]);
+      const Word k_w = add(constant(uint32_t(lib::sha2::kSha256.k(t))), w[t]);
       const Word ch_k_w = add(ch, k_w);
       const Word t1 = add(h_s1, ch_k_w);
       const Word s0 = sigma(a, 2, 13, 22);
@@ -176,7 +176,7 @@ class QuadraticSHA256 {
     const uint64_t bits = message.size();
     for (size_t j = 0; j < 8; ++j) byte(padded-1-j, bits >> (8*j));
     State state;
-    for (size_t j = 0; j < 8; ++j) state[j] = constant(lib::sha2::kSha256.iv[j]);
+    for (size_t j = 0; j < 8; ++j) state[j] = constant(uint32_t(lib::sha2::kSha256.iv[j]));
     for (size_t block = 0; block < padded/64; ++block) {
       std::array<Word, 64> w;
       for (size_t j = 0; j < 16; ++j)

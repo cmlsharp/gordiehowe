@@ -37,6 +37,7 @@
 
 #include "gordiehowe/compiler/compiled_domain.h"
 #include "gordiehowe/compiler/v2_export.h"
+#include "gordiehowe/examples/shared/proof_layout_testing.h"
 #include "gordiehowe/examples/shared/v2_stage_profiles.h"
 
 namespace proofs::gordiehowe::examples::mldsa::emulated {
@@ -462,6 +463,21 @@ TEST(V2StageStrength, FullFormat) { full_format<param_sets::V2Params>(); }
 // The same at the quantum profile, whose native statement (the embedding
 // source) draws its odd domain's zerocheck point by coordinates.
 TEST(V2StageStrength, FullFormatV2Q) { full_format<param_sets::V2QParams>(); }
+
+// The proof layout of the exported statement at a shipped V2 profile P
+// (examples/shared/proof_layout_testing.h), on the benchmark example.
+template <class P>
+void full_format_layout() {
+  const Fixture<P> f;
+  expect_proof_layout(*f.c, f.c->prepare(f.statement()), f.witness(),
+                      typename Fixture<P>::Sys::ProveOptions{});
+}
+TEST(V2StageStrength, FullFormatLayout) {
+  full_format_layout<param_sets::V2Params>();
+}
+TEST(V2StageStrength, FullFormatLayoutV2Q) {
+  full_format_layout<param_sets::V2QParams>();
+}
 
 }  // namespace
 }  // namespace proofs::gordiehowe::examples::mldsa::emulated

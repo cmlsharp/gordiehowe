@@ -23,6 +23,7 @@ public import GordieHoweCheck.MLDSA44.Ring.Carrier.QROMParams.Figures
 public import GordieHoweCheck.MLDSA44.Ring.Carrier.QROMParams.SourceRoles
 public import GordieHoweCheck.MLDSA44.Ring.Carrier.QROMParams.GKR
 public import GordieHoweCheck.MLDSA44.Ring.Carrier.QROMParams.OpaqueSet
+public import GordieHoweCheck.MLDSA44.Ring.Carrier.QROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

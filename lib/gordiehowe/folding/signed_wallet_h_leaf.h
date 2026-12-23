@@ -69,11 +69,14 @@ class SignedWalletHLeaves {
   std::vector<Leaf> leaves_;
 
  public:
-  // Count the invariant SHA rows and corners without expanding one copy
-  // of the circuit for every private column in the block.
-  static std::pair<size_t, size_t> sha_dimensions() {
-    const auto& s = shape();
-    return {s.ends.size(), s.products.size() + s.ends.size()};
+  // Append the leaves of OTHER, its cells renamed by CELL.
+  template <class Cell>
+  void append(const SignedWalletHLeaves& other, Cell cell) {
+    for (auto leaf : other.leaves_) {
+      leaf.first_word = cell(leaf.first_word);
+      for (auto& slot : leaf.slots) slot = 1 + cell(slot - 1);
+      leaves_.push_back(leaf);
+    }
   }
 
   bool bind_leaf(Program& p, size_t lane, size_t nonce_offset, size_t nonce_bit,
@@ -94,8 +97,8 @@ class SignedWalletHLeaves {
       bind_wallet_word(p, h, first, leaf.slots[i]-1, basis);
       for (size_t b = 0; b < 128; ++b) {
         const size_t slot = 1 + first+b, row = p.equations++;
-        p.corners.push_back({row, slot, slot, h.one()});
-        p.corners.push_back({row, slot, 0, h.one()});
+        p.corner(row, slot, slot, h.one());
+        p.corner(row, slot, 0, h.one());
       }
     }
     auto slot = [&](size_t wire) -> size_t {
@@ -109,14 +112,14 @@ class SignedWalletHLeaves {
       const size_t row = p.equations++;
       for (; j < s.ends[gate]; ++j) {
         const auto [l,r] = s.products[j];
-        p.corners.push_back({row, slot(l), slot(r), h.one()});
+        p.corner(row, slot(l), slot(r), h.one());
       }
-      p.corners.push_back({row, slot(kFirstGate+gate), 0, h.one()});
+      p.corner(row, slot(kFirstGate+gate), 0, h.one());
     }
     for (size_t b = 0; b < 256; ++b) {
       const size_t row = p.equations++;
-      p.corners.push_back({row, slot(s.digest[b]), 0, h.one()});
-      if ((leaf.digest.data[b/8] >> (b%8)) & 1) p.corners.push_back({row,0,0,h.one()});
+      p.corner(row, slot(s.digest[b]), 0, h.one());
+      if ((leaf.digest.data[b/8] >> (b%8)) & 1) p.corner(row,0,0,h.one());
     }
     next += cells;
     leaves_.push_back(leaf);
@@ -178,7 +181,7 @@ class SignedWalletHLeaves {
       for (size_t b = 0; b < 256; ++b)
         if (bits[s.digest[b]] != ((leaf.digest.data[b/8] >> (b%8)) & 1)) return false;
       for (size_t b = kFirstWord; b < bits.size(); ++b)
-        cells[leaf.first_word+b-kFirstWord] = bits[b] ? h.one() : h.zero();
+        cells[leaf.first_word+b-kFirstWord] = ct::bit_elt(h, bits[b]);
     }
     return true;
   }

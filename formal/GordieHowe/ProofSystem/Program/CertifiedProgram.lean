@@ -97,6 +97,9 @@ structure CertifiedProgram where
   completionOk : ir.completionB (primeNodesOf P ir) nodes records gens cderivs = true
   /-- The honest roles pass their check. -/
   rolesOk : ir.honestRolesB nodes records = true
+  /-- The program has no link in the exponent (design note F1: a linked program's proof system
+  carries the link's own proof). -/
+  noLinks : ir.linkSites = []
 
 namespace CertifiedProgram
 
@@ -111,6 +114,7 @@ abbrev Ready : Type :=
 contain `1`. -/
 @[expose] def completionReady (oneNodes : OneNodes I c.nodes) : c.Ready :=
   .ofGenerated oneNodes c.wellFormed c.model c.derivable c.sourceValid c.completionOk c.rolesOk
+    c.noLinks
 
 end CertifiedProgram
 

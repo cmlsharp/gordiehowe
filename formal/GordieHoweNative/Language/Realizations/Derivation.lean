@@ -34,6 +34,19 @@ section
 
 variable (ir : RealizedProgram)
 
+/-- **The conclusion of the link step** (`Step.link`) for predicate `pid` of body `body`: `pid`
+holds where its body is a cross-field `equal` realized by the link in the exponent, of operands of
+width `1`, with `A`'s field of characteristic above `2` (at a linked valuation, `link_holds`). -/
+def linkFact (pid : ℕ) : PredBody → Option Fact
+  | .cross c =>
+    match c.real with
+    | .link _ =>
+      if c.kind.width = 1 ∧ 2 < (ir.field (ir.domainField c.dy)).characteristic then
+        some (.holds pid)
+      else none
+    | .mac _ => none
+  | _ => none
+
 /-- **The conclusion of a step** of a derivation of rank `self`, for predicate `pid` of body `body`
 (a shared entry: `entryBody d`, which no rule concludes), from the facts `fs` of the earlier
 steps, its side conditions checked; `none` when it does not check. -/
@@ -75,6 +88,7 @@ def stepFact (primeNodes : ℕ → List String) (sr : List (ℕ × ℕ)) (ctx : 
   | .groupedMod rows ivs => ir.groupedFact ctx self pid body fs rows ivs
   | .circuitAssert _ => none
   | .inputPremise _ => none
+  | .link => ir.linkFact pid body
 
 /-- **The facts of a derivation**: one pass over the steps, each step's fact appended. -/
 def runSteps (primeNodes : ℕ → List String) (sr : List (ℕ × ℕ)) (ctx : DerivCtx) (self pid : ℕ)
@@ -96,9 +110,9 @@ def derivStepsB (primeNodes : ℕ → List String) (sr : List (ℕ × ℕ)) (ctx
   | none => false
 
 /-- **The MAC of a predicate body has its interval-free shape** (`macCoreOkB`) where the body
-is a cross-field `equal`; a body of another kind has no MAC. -/
+is a cross-field `equal` realized by a MAC; a link and a body of another kind have no MAC. -/
 def macBodyOkB (pid : ℕ) : PredBody → Bool
-  | .cross c => ir.macCoreOkB pid c
+  | .cross c => !c.real.isMac || ir.macCoreOkB pid c
   | .equal _ _ _ _ => true
   | .mem _ _ _ _ => true
   | .mod _ _ _ _ _ => true

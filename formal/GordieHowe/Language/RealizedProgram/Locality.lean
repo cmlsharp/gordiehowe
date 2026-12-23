@@ -101,6 +101,9 @@ theorem read_bindAsg_congr {x : ir.Valuation I} {r : (ir.layout I).Run} {S : ℕ
     case priv =>
       simp only [read, hk, layoutEnv, ir.bindAsg_val_of_isBound (v := v) _ (by rw [hk]; rfl),
         h.val v (hS v (List.mem_singleton_self _))]
+    case keyPad =>
+      simp only [read, hk, layoutEnv, ir.bindAsg_val_of_isBound (v := v) _ (by rw [hk]; rfl),
+        h.val v (hS v (List.mem_singleton_self _))]
     case padCopy =>
       simp only [read, hk, layoutEnv, ir.bindAsg_val_of_isBound (v := v) _ (by rw [hk]; rfl),
         h.val v (hS v (List.mem_singleton_self _))]
@@ -308,8 +311,11 @@ theorem macHHolds_congr {rd rd' : ir.Valuation I} {p : ℕ}
   split
   · rename_i c hb
     rw [hb] at h
-    rcases c with ⟨dx, x, dy, y, k, real⟩
-    dsimp only at h ⊢
+    rcases c with ⟨dx, x, dy, y, k, real | real⟩
+    -- a link states no H half
+    swap
+    · exact Iff.rfl
+    dsimp only [CrossPred.mac_mk_mac] at h ⊢
     split
     · rename_i v _ hv
       rw [hv] at h

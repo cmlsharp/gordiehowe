@@ -138,7 +138,7 @@ int bench_system(const bench::Flags &f) {
   with_mdoc_profile(f, [&](auto q) {
     with_system<decltype(q)>(f, [&](const auto &c, const auto &st, auto w,
                                     const hook::Setup &su) {
-      ok = hook::run(c, st, w, su, opts, f.num("reps"));
+      ok = hook::run(c, st, w, su, opts, f.num("warmups"), f.num("reps"));
     });
   });
   return ok ? 0 : 1;

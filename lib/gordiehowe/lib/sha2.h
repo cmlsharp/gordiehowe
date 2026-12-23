@@ -297,21 +297,18 @@ void host_block(Word H[8], const uint8_t *block, Put &&put) {
 
 // The trace of the NB blocks of PADDED, block j from START + 8 j (or START
 // for every block when SHARED), or, when CHAINED, block 0 from START and
-// block j from block j - 1's output. RESTART_EVERY starts a new chain
-// from START after that many blocks (zero chains the whole message).
+// block j from block j - 1's output.
 template <class Word>
 HostTrace<Word> host_trace(const uint8_t *padded, size_t nb,
-                           const Word *start, bool chained, bool shared,
-                           size_t restart_every = 0) {
+                           const Word *start, bool chained, bool shared) {
   HostTrace<Word> T;
   auto put = [&T](Family f, Word v) { T.fam[size_t(f)].push_back(v); };
   constexpr size_t B = 16 * Words<Word>::kBits / 8;
   Word H[8];
   for (size_t k = 0; k < 8; ++k) H[k] = start[k];
-  const size_t period = chained ? restart_every : 1;
   for (size_t j = 0; j < nb; ++j) {
-    if (j > 0 && period && j % period == 0)
-      for (size_t k = 0; k < 8; ++k) H[k] = start[(chained || shared ? 0 : 8 * j) + k];
+    if (j > 0 && !chained)
+      for (size_t k = 0; k < 8; ++k) H[k] = start[(shared ? 0 : 8 * j) + k];
     host_block(H, &padded[B * j], put);
   }
   return T;
@@ -503,11 +500,10 @@ template <class F>
 struct Start {
   std::optional<Expr<F, Bit>> value;
   bool chained = true;
-  size_t restart_every = 0;  // Blocks per chained message, or zero for one chain.
 };
 template <class F>
-Start<F> from_iv(size_t restart_every = 0) {
-  return {std::nullopt, true, restart_every};
+Start<F> from_iv() {
+  return {};
 }
 // Chained from the chaining value S ([8, w]): a midstate continued.
 template <class F>
@@ -641,28 +637,27 @@ std::vector<Word> chaining_words(const F &f,
 
 // A witness run's trace, shared by a call's family closures: the first
 // computes it, the others find it under the run, the message's address and
-// size, NB, the start's words and the chaining period.
+// size, NB and the start's words.
 template <class Word>
 struct Memo {
   uint64_t run = 0;
   const void *at = nullptr;
-  size_t n = 0, nb = 0, period = 0;
+  size_t n = 0, nb = 0;
   std::vector<Word> start;
   HostTrace<Word> trace;
 };
 template <class Word, class Compute>
 const HostTrace<Word> &memo_trace(const void *at, size_t n, size_t nb,
-                                  const std::vector<Word> &start, size_t period,
+                                  const std::vector<Word> &start,
                                   Compute &&compute) {
   static thread_local Memo<Word> memo;
   if (witness_run == 0 || memo.run != witness_run || memo.at != at ||
-      memo.n != n || memo.nb != nb || memo.start != start || memo.period != period) {
+      memo.n != n || memo.nb != nb || memo.start != start) {
     memo.trace = compute();
     memo.run = witness_run;
     memo.at = at;
     memo.n = n;
     memo.nb = nb;
-    memo.period = period;
     memo.start = start;
   }
   return memo.trace;
@@ -682,8 +677,7 @@ Families<F> families(Domain<F> &H, const Variant &v, const std::string &name,
   const size_t nb = m.dims().at(0);
   const std::vector<Word> iv(std::begin(v.iv), std::end(v.iv));
   const bool chained = start.chained;
-  const bool shared = !start.value || start.value->size() == 8 * wbits;
-  const size_t period = chained ? start.restart_every : 1;
+  const bool shared = start.value && start.value->size() == 8 * wbits;
   Families<F> out;
   Expr<F, Bit> before;
   for (const FamilyInfo &fi : family_infos(Words<Word>::kRounds)) {
@@ -699,14 +693,14 @@ Families<F> families(Domain<F> &H, const Variant &v, const std::string &name,
                                         : Shape{fi.rows, fi.parts, nb, wbits};
     const size_t k = size_t(fi.f), per = fi.rows * fi.parts;
     // Family K of the trace of the blocks MV from START words.
-    auto family = [pf, k, per, nb, j0, j1, all, chained, shared, period](
+    auto family = [pf, k, per, nb, j0, j1, all, chained, shared](
                       const std::vector<Elt> &mv,
                       const std::vector<Word> &start) {
       const HostTrace<Word> &T =
-          memo_trace<Word>(mv.data(), mv.size(), nb, start, period, [&] {
+          memo_trace<Word>(mv.data(), mv.size(), nb, start, [&] {
             const auto padded = block_bytes<Word>(*pf, mv, nb);
             return host_trace<Word>(padded.data(), nb, start.data(), chained,
-                                    shared, period);
+                                    shared);
           });
       return pack_family<Word>(T.fam[k], per, nb, j0, j1, all);
     };
@@ -780,12 +774,6 @@ Families<F> compress(Domain<F> &H, const std::string &name, const Variant &v,
   if (nb > 1 && s0.dims()[1] == 1) {
     if (start.chained) {
       hin = s0.concat(hw.slice(0, nb - 1, 1), 1);
-      if (start.restart_every && start.restart_every < nb) {
-        std::vector<size_t> inputs(nb);
-        for (size_t j = 0; j < nb; ++j)
-          inputs[j] = j % start.restart_every == 0 ? 0 : j;
-        hin = hin.reindex(inputs, 1);
-      }
     } else {
       std::vector<size_t> idx;
       for (size_t q = 0; q < 8; ++q)

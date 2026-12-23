@@ -96,16 +96,12 @@ using SetQROMEcdsa = FieldSet<SHA384, GF2_256<>, Fp256Base>;
 
 }  // namespace proofs::gordiehowe::instances
 
-// compile() of the system over field set S, its four overloads.
+// compile() of the system over field set S, its two overloads.
 #define GORDIEHOWE_SYSTEM_INSTANCE(EXT, S)                      \
   EXT template std::unique_ptr<BasicCompiledSystem<S>> compile( \
       const S::System &);                                       \
   EXT template std::unique_ptr<BasicCompiledSystem<S>> compile( \
-      const S::System &, const CompileCache &);                 \
-  EXT template std::unique_ptr<BasicCompiledSystem<S>> compile( \
-      S::System &, const CompileProfile &);                     \
-  EXT template std::unique_ptr<BasicCompiledSystem<S>> compile( \
-      S::System &, const CompileProfile &, const CompileCache &);
+      S::System &, const CompileProfile &);
 
 // The domain of field F with factory RSF in field set S: its compiler,
 // which alone reaches CompiledDomain, the domain prover and verifier,

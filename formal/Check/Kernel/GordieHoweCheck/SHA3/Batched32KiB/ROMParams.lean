@@ -23,6 +23,7 @@ public import GordieHoweCheck.SHA3.Batched32KiB.ROMParams.Figures
 public import GordieHoweCheck.SHA3.Batched32KiB.ROMParams.SourceRoles
 public import GordieHoweCheck.SHA3.Batched32KiB.ROMParams.GKR
 public import GordieHoweCheck.SHA3.Batched32KiB.ROMParams.OpaqueSet
+public import GordieHoweCheck.SHA3.Batched32KiB.ROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

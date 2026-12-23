@@ -1,6 +1,8 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
 #include <map>
+#include <memory>
+#include <tuple>
 #include "gordiehowe/folding/aggregate_wiring.h"
 #include "gordiehowe/folding/quadratic_aggregate.h"
 #include "gtest/gtest.h"
@@ -16,7 +18,8 @@ AggregateFieldProgram<F> example_program(const F& f) {
   p.equations = 1;
   // The first projected residual reads a common two-lane linear map.
   // The local equation asserts that two dedicated cells multiply to nine.
-  p.corners = {{0, 513, 514, f.one()}, {0, 515, 0, f.negf(f.one())}};
+  p.corner(0, 513, 514, f.one());
+  p.corner(0, 515, 0, f.negf(f.one()));
   p.maps = {{{f.zero(), {{512, f.one()}, {513, f.negf(f.one())}}},
              {f.zero(), {{515, f.one()}, {516, f.negf(f.one())}}}}};
   for (size_t z = 0; z < 512; ++z) p.bit_cells.push_back(z);
@@ -42,86 +45,88 @@ class QuadraticAggregate : public testing::Test {
  protected:
   Fp64G4 a;
   GF2_256<> h;
+  // Tests edit the program, then prove and verify against a fresh pin of it.
   AggregateProgram program{65536, example_program(a), example_program(h)};
   AggregationBlock block{2, {}, program.pin(), 64, {{0x15}, {0x63}}, {}, {}};
   AggregateAssignment w{example_message(a), example_message(h)};
+  PinnedAggregateProgram pinned() const { return PinnedAggregateProgram(program); }
 };
 
-TEST_F(QuadraticAggregate, BothFieldsAndTwoSwitchStages) {
-  const auto proof = prove_quadratic_aggregate(block, program, w);
-  ASSERT_TRUE(proof);
-  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *proof));
-  auto wire = *proof;
-  for (size_t z : {size_t{0}, size_t{32}, size_t{64}, size_t{1088}, wire.size()/2, wire.size()-1}) {
-    wire[z] ^= 0x40;
-    EXPECT_FALSE(verify_quadratic_aggregate(block, program, wire)) << z;
-    wire[z] ^= 0x40;
+TEST_F(QuadraticAggregate, PinnedProgramStoresThePinOfItsProgram) {
+  const PinnedAggregateProgram pinned_program(program);
+  EXPECT_TRUE(pinned_program.pin() == program.pin());
+  EXPECT_TRUE(pinned_program.valid(block));
+  // A later edit of the source changes its pin but not the pinned copy's.
+  program.odd.maps[0][0].constant = a.one();
+  EXPECT_FALSE(pinned_program.pin() == program.pin());
+  EXPECT_TRUE(pinned_program.valid(block));
+  EXPECT_FALSE(pinned().valid(block));
+}
+
+// Hashed on its own thread or at the first read, the pin is the program's.
+// A block may hold a pin still being hashed; moving the pinned program
+// and dropping the original leave it intact, and a proof against it is
+// the same bytes as against a ready pin.
+TEST_F(QuadraticAggregate, PinHashedOnAThreadOrDeferred) {
+  const auto expected = program.pin();
+  for (bool multithreaded : {false, true}) {
+    SCOPED_TRACE(multithreaded);
+    auto source = std::make_unique<PinnedAggregateProgram>(program, multithreaded);
+    AggregationBlock pending = block;
+    pending.outer_pin = source->pin();
+    const PinnedAggregateProgram moved = std::move(*source);
+    source.reset();
+    EXPECT_TRUE(moved.pin().get() == expected);
+    EXPECT_TRUE(moved.valid(pending));
+    EXPECT_EQ(prove_quadratic_aggregate(pending, moved, w),
+              prove_quadratic_aggregate(block, pinned(), w));
   }
-  wire[67] = 0xff;  // First count exceeds the entire 512-bit tape.
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, wire));
-  wire = *proof;
-  wire.push_back(0);
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, wire));
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, std::span(*proof).first(1000)));
-  std::swap(block.statements[0], block.statements[1]);
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof));
 }
 
-TEST_F(QuadraticAggregate, OmitsOneCoordinatePerTerminalQuery) {
-  constexpr auto encoding = TerminalEncoding::kOmitCoordinate;
-  const auto full = prove_quadratic_aggregate(block, program, w);
-  const auto shorter = prove_quadratic_aggregate(block, program, w, encoding);
-  ASSERT_TRUE(full);
-  ASSERT_TRUE(shorter);
-  // Both final domains have 32 columns. All of them are queried.
-  EXPECT_EQ(full->size() - shorter->size(), 2 * 32 * 32);
-  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *shorter, nullptr, encoding));
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *shorter));
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *full, nullptr, encoding));
-  auto damaged = *shorter;
-  damaged.back() ^= 1;
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, damaged, nullptr, encoding));
-  damaged = *shorter;
-  damaged.push_back(0);
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, damaged, nullptr, encoding));
-}
-
+// The compact profile: its own pin, a shorter proof than the 16-row
+// short form, both roots bound, the old proof and the old program refused,
+// tampering refused, and a changed row count changes the pin and the shape.
 TEST_F(QuadraticAggregate, CompactSwitchBindsScheduleAndBothRoots) {
   constexpr auto short_form = TerminalEncoding::kOmitCoordinate;
-  const auto old = prove_quadratic_aggregate(block, program, w, short_form);
+  const auto old = prove_quadratic_aggregate(block, pinned(), w, short_form);
   ASSERT_TRUE(old);
-  const auto original = program;
+  const auto original = pinned();
   const auto original_block = block;
   ASSERT_TRUE(program.set_compact_switch(16));
-  EXPECT_FALSE(program.valid(block));
+  EXPECT_FALSE(pinned().valid(block));
   block.outer_pin = program.pin();
-  ASSERT_TRUE(program.valid(block));
+  ASSERT_TRUE(pinned().valid(block));
   ASSERT_FALSE(program.set_query_rate(4));
   ASSERT_FALSE(program.set_compact_switch(16));
-  const auto roots = aggregate_assignment_roots(block, program, w);
+  const auto compact = pinned();
+  const auto roots = aggregate_assignment_roots(block, compact, w);
   ASSERT_TRUE(roots);
-  auto wire = prove_quadratic_aggregate(block, program, w, short_form);
+  auto wire = prove_quadratic_aggregate(block, compact, w, short_form);
   ASSERT_TRUE(wire);
   EXPECT_LT(wire->size(), old->size());
-  ASSERT_TRUE(verify_quadratic_aggregate(block, program, *wire, &*roots, short_form));
+  ASSERT_TRUE(verify_quadratic_aggregate(block, compact, *wire, &*roots, short_form));
   EXPECT_FALSE(verify_quadratic_aggregate(original_block, original, *wire, nullptr, short_form));
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *old, nullptr, short_form));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, compact, *old, nullptr, short_form));
   auto wrong = *roots;
   wrong[1].data[0] ^= 1;
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *wire, &wrong, short_form));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, compact, *wire, &wrong, short_form));
   for (size_t j : {size_t{0}, size_t{32}, size_t{1088}, wire->size()/2, wire->size()-1}) {
     (*wire)[j] ^= 1;
-    EXPECT_FALSE(verify_quadratic_aggregate(block, program, *wire, nullptr, short_form));
+    EXPECT_FALSE(verify_quadratic_aggregate(block, compact, *wire, nullptr, short_form));
     (*wire)[j] ^= 1;
   }
   wire->push_back(0);
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *wire, nullptr, short_form));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, compact, *wire, nullptr, short_form));
   program.odd.schedule[1].rows *= 2;
   EXPECT_FALSE(block.outer_pin == program.pin());
   EXPECT_FALSE(program.valid_shape(block));
 }
 
-TEST_F(QuadraticAggregate, CompactScheduleChecksDimensionsAndMemory) {
+// The compact schedule's dimensions: refused inputs, the wallet-sized
+// binary plan (128 source rows in GF(2^16), then 8 rows, a last child of
+// at most 1024 cells), and the schedule rules (only the source packed,
+// power-of-two rows).
+TEST_F(QuadraticAggregate, CompactScheduleChecksDimensions) {
   EXPECT_TRUE(compact_switch_schedule(0, 16, true, false).empty());
   EXPECT_TRUE(compact_switch_schedule(512, 15, true, false).empty());
   auto plan = compact_switch_schedule(784512, 4096, true, false);
@@ -136,14 +141,45 @@ TEST_F(QuadraticAggregate, CompactScheduleChecksDimensionsAndMemory) {
   plan[1].packed = false;
   plan[0].rows = 129;
   EXPECT_FALSE(valid_schedule<GF2_256<>>(plan));
-  ASSERT_TRUE(program.set_compact_switch(4096));
-  EXPECT_LT(program.projected_prover_bytes(), kAggregateMemoryLimit);
-  program.binary.schedule.front().n = size_t{1} << 30;
-  EXPECT_GT(program.projected_prover_bytes(), kAggregateMemoryLimit);
-  block.outer_pin = program.pin();
-  ASSERT_TRUE(program.valid(block));
-  EXPECT_FALSE(aggregate_assignment_roots(block, program, w));
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, w));
+}
+
+TEST_F(QuadraticAggregate, BothFieldsAndTwoSwitchStages) {
+  const auto proof = prove_quadratic_aggregate(block, pinned(), w);
+  ASSERT_TRUE(proof);
+  EXPECT_TRUE(verify_quadratic_aggregate(block, pinned(), *proof));
+  auto wire = *proof;
+  for (size_t z : {size_t{0}, size_t{32}, size_t{64}, size_t{1088}, wire.size()/2, wire.size()-1}) {
+    wire[z] ^= 0x40;
+    EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), wire)) << z;
+    wire[z] ^= 0x40;
+  }
+  wire[67] = 0xff;  // First count exceeds the entire 512-bit tape.
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), wire));
+  wire = *proof;
+  wire.push_back(0);
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), wire));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), std::span(*proof).first(1000)));
+  std::swap(block.statements[0], block.statements[1]);
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), *proof));
+}
+
+TEST_F(QuadraticAggregate, OmitsOneCoordinatePerTerminalQuery) {
+  constexpr auto encoding = TerminalEncoding::kOmitCoordinate;
+  const auto full = prove_quadratic_aggregate(block, pinned(), w);
+  const auto shorter = prove_quadratic_aggregate(block, pinned(), w, encoding);
+  ASSERT_TRUE(full);
+  ASSERT_TRUE(shorter);
+  // Both final domains have 32 columns. All of them are queried.
+  EXPECT_EQ(full->size() - shorter->size(), 2 * 32 * 32);
+  EXPECT_TRUE(verify_quadratic_aggregate(block, pinned(), *shorter, nullptr, encoding));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), *shorter));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), *full, nullptr, encoding));
+  auto damaged = *shorter;
+  damaged.back() ^= 1;
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), damaged, nullptr, encoding));
+  damaged = *shorter;
+  damaged.push_back(0);
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), damaged, nullptr, encoding));
 }
 
 TEST_F(QuadraticAggregate, TerminalPivotHasInvertibleWeightAtBooleanPoints) {
@@ -174,49 +210,49 @@ TEST_F(QuadraticAggregate, DistinguishesCommittedTapes) {
   // The differing bit lies in a second packed word, and in neither field
   // appears in the quadratic circuit or the independent local map.
   w.binary[271] = h.one();
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, w));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), w));
 }
 
 TEST_F(QuadraticAggregate, DisclosesLargerTerminalChildren) {
-  auto original = prove_quadratic_aggregate(block, program, w);
+  auto original = prove_quadratic_aggregate(block, pinned(), w);
   ASSERT_TRUE(original);
   program.odd.schedule.pop_back();
   program.binary.schedule.pop_back();
   block.outer_pin = program.pin();
-  auto shorter = prove_quadratic_aggregate(block, program, w);
+  auto shorter = prove_quadratic_aggregate(block, pinned(), w);
   ASSERT_TRUE(shorter);
   EXPECT_LT(shorter->size(), original->size());
-  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *shorter));
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *original));
+  EXPECT_TRUE(verify_quadratic_aggregate(block, pinned(), *shorter));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), *original));
   shorter->back() ^= 1;
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *shorter));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), *shorter));
 }
 
 TEST_F(QuadraticAggregate, EnforcesBooleanLocalAndProjectedConstraints) {
   auto altered = w;
   altered.odd[0] = a.of_scalar(2);
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, altered));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), altered));
   altered = w;
   altered.binary[514] = h.one();
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, altered));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), altered));
   altered = w;
   altered.binary[516] = h.one();
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, altered));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), altered));
 }
 
 TEST_F(QuadraticAggregate, PinsPublicGeometryAndSupportsZeroWords) {
   const auto first = program.pin();
   program.odd.maps[0][0].constant = a.one();
   EXPECT_FALSE(program.pin() == first);
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, w));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), w));
   program.odd.maps[0][0].constant = a.zero();
   program.odd.bit_cells.clear();
   program.binary.bit_cells.clear();
   block.outer_pin = program.pin();
   block.capacity = 0;
-  auto proof = prove_quadratic_aggregate(block, program, w);
+  auto proof = prove_quadratic_aggregate(block, pinned(), w);
   ASSERT_TRUE(proof);
-  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *proof));
+  EXPECT_TRUE(verify_quadratic_aggregate(block, pinned(), *proof));
 }
 
 template <class F>
@@ -251,20 +287,20 @@ TEST_F(QuadraticAggregate, SharedMatrixOnTwoWalletsInBothFields) {
   add_two_output_map(a, program.odd, w.odd);
   add_two_output_map(h, program.binary, w.binary);
   block.outer_pin = program.pin();
-  const auto proof = prove_quadratic_aggregate(block, program, w);
+  const auto proof = prove_quadratic_aggregate(block, pinned(), w);
   ASSERT_TRUE(proof);
-  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *proof));
+  EXPECT_TRUE(verify_quadratic_aggregate(block, pinned(), *proof));
   auto other = w;
   a.add(other.odd[524], a.one());
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, other));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), other));
   other = w;
   h.add(other.binary[519], h.one());
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, other));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), other));
   std::swap(program.binary.sites[0].rows[0], program.binary.sites[0].rows[1]);
   block.outer_pin = program.pin();
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), *proof));
   program.odd.sites[0].rows[0][0].first = 2;
-  EXPECT_FALSE(program.valid(block));
+  EXPECT_FALSE(pinned().valid(block));
 }
 
 Fp64G2::Elt sample_wallet(const Fp64G2& f, size_t i) {
@@ -339,52 +375,26 @@ void check_wiring_folds(const F& f) {
   using Term = AggregateWiringTerm<typename F::Elt>;
   std::vector<Term> terms;
   for (size_t i = 0; i < 89; ++i)
-    terms.push_back({(7*i+11) % 32, (i*i + 3*i + i/16) % 32, sample_outer(f, i)});
-  terms.push_back(terms.front());
+    terms.push_back({(7*i+11) % 32, (i*i + 3*i) % 32, sample_outer(f, i)});
   auto literal = terms;
-  std::sort(terms.begin(), terms.end(), [](const auto& a, const auto& b) {
-    return a.left < b.left;
-  });
-  std::array<size_t, 32> last;
-  aggregate_merge_wiring(f, terms, last);
-  std::array<std::vector<typename F::Elt>, 2> values;
-  for (size_t i = 0; i < 32; ++i) {
-    values[0].push_back(sample_outer(f, 2*i));
-    values[1].push_back(sample_outer(f, 2*i+1));
-  }
-  const auto eta = f.of_scalar_field(2);
+  std::sort(terms.begin(), terms.end(), aggregate_wiring_order<typename F::Elt>);
   for (size_t round = 0; round < 5; ++round) {
-    for (size_t hand = 0; hand < 2; ++hand) {
-      const auto hp = aggregate_round(f, terms, hand, values, eta);
-      for (size_t i = 0; i < 2; ++i) {
-        const auto x = i ? eta : f.zero();
-        auto expected = f.zero();
-        for (const auto& t : literal) {
-          const size_t index = hand ? t.right : t.left;
-          const size_t other = hand ? t.left : t.right;
-          const auto base = f.mulf(t.weight, values[1-hand][other]);
-          const auto& v = values[hand];
-          const auto line = switch_line(f, v[index & ~size_t{1}], v[index | 1], x);
-          const auto selector = index & 1 ? x : f.subf(f.one(), x);
-          f.add(expected, f.mulf(base, f.mulf(selector, line)));
-        }
-        EXPECT_TRUE(hp[i] == expected);
-      }
-      const auto r = sample_outer(f, 2*round+hand+1);
-      aggregate_fold_wiring(f, terms, hand, r, last);
-      std::map<std::pair<size_t,size_t>, typename F::Elt> sums;
-      for (auto& t : literal) {
-        auto& index = hand ? t.right : t.left;
-        f.mul(t.weight, (index & 1) ? r : f.subf(f.one(),r));
-        index >>= 1;
-        auto cell = sums.try_emplace({t.left, t.right}, f.zero()).first;
-        f.add(cell->second, t.weight);
-      }
-      ASSERT_EQ(terms.size(), sums.size());
-      for (const auto& t : terms) {
-        EXPECT_TRUE(t.weight == sums.at({t.left,t.right}));
-        sums.erase({t.left,t.right});
-      }
+    const auto l = sample_outer(f, 2*round+1), r = sample_outer(f, 2*round+2);
+    aggregate_fold_wiring(f, terms, 0, l);
+    aggregate_fold_wiring(f, terms, 1, r);
+    std::map<std::pair<size_t,size_t>, typename F::Elt> sums;
+    for (auto& t : literal) {
+      f.mul(t.weight, (t.left & 1) ? l : f.subf(f.one(),l));
+      f.mul(t.weight, (t.right & 1) ? r : f.subf(f.one(),r));
+      t.left >>= 1;
+      t.right >>= 1;
+      auto cell = sums.try_emplace({t.left, t.right}, f.zero()).first;
+      f.add(cell->second, t.weight);
+    }
+    ASSERT_EQ(terms.size(), sums.size());
+    for (const auto& t : terms) {
+      EXPECT_TRUE(t.weight == sums.at({t.left,t.right}));
+      sums.erase({t.left,t.right});
     }
   }
 }
@@ -392,6 +402,67 @@ void check_wiring_folds(const F& f) {
 TEST(QuadraticWiring, MergesEqualRemainingMonomialsInBothFields) {
   check_wiring_folds(Fp64G4{});
   check_wiring_folds(GF2_256<>{});
+}
+
+// Appending parts gives the program that adds their corners one at a time:
+// equations offset, slots renamed, coefficients in order of first use.
+TEST(AggregateFieldProgram, AppendsPartsAsIfAddedInOrder) {
+  const GF2_256<> f;
+  auto coefficient = [&](size_t i) { return f.of_scalar_field(i % 5 + 1); };
+  std::vector<AggregateFieldProgram<GF2_256<>>> parts(3);
+  AggregateFieldProgram<GF2_256<>> direct{}, appended{};
+  direct.equations = appended.equations = 2;
+  direct.corner(1, 4, 0, coefficient(9));
+  appended.corner(1, 4, 0, coefficient(9));
+  auto slot = [](size_t j, size_t s) { return s < 8 ? s : s + 100 * j; };
+  size_t rows = direct.equations;
+  for (size_t j = 0; j < parts.size(); ++j) {
+    parts[j].equations = 3 + j;
+    for (size_t i = 0; i < 7 * (j + 1); ++i) {
+      const size_t equation = i % parts[j].equations, left = 3 * i % 20, right = i % 3 ? 0 : 11;
+      parts[j].corner(equation, left, right, coefficient(i + j));
+      direct.corner(rows + equation, slot(j, left), slot(j, right), coefficient(i + j));
+    }
+    rows += parts[j].equations;
+  }
+  direct.equations = rows;
+  appended.append(parts, slot);
+  EXPECT_EQ(appended.equations, direct.equations);
+  EXPECT_TRUE(appended.coefficients == direct.coefficients);
+  ASSERT_EQ(appended.corners.size(), direct.corners.size());
+  for (size_t i = 0; i < direct.corners.size(); ++i) {
+    const auto& x = appended.corners[i];
+    const auto& y = direct.corners[i];
+    EXPECT_EQ(std::tuple(x.equation, x.left, x.right, x.coefficient),
+              std::tuple(y.equation, y.left, y.right, y.coefficient)) << i;
+  }
+}
+
+// aggregate_wiring returns its terms in aggregate_wiring_order, with the
+// input's weight at each address, with and without a pool, for address widths below and above the
+// eight bits per hand that pick a bucket.
+TEST(QuadraticWiring, BuildsTermsInWiringOrder) {
+  const Fp64G4 f;
+  using Term = AggregateWiringTerm<Fp64G4::Elt>;
+  for (const bool multithreaded : {false, true}) {
+    const AggregateThreads threads(multithreaded);
+    for (const size_t slots : {size_t{2}, size_t{64}, size_t{1} << 20}) {
+      const size_t n = 50000;
+      auto address = [&](size_t i) -> std::pair<size_t, size_t> {
+        return {(i * 2654435761u) % slots, i % 3 ? (i * 40503u + 7) % slots : 0};
+      };
+      auto weight = [&](size_t i) { return f.of_scalar(i + 1); };
+      const auto terms = aggregate_wiring<Fp64G4::Elt>(n, slots, address, weight);
+      ASSERT_EQ(terms.size(), n);
+      EXPECT_TRUE(std::is_sorted(terms.begin(), terms.end(), aggregate_wiring_order<Fp64G4::Elt>));
+      // Every address carries the sum of its input weights.
+      std::map<std::pair<size_t, size_t>, Fp64G4::Elt> sums;
+      for (size_t i = 0; i < n; ++i)
+        f.add(sums.try_emplace(address(i), f.zero()).first->second, weight(i));
+      for (const Term& t : terms) f.sub(sums.at({t.left, t.right}), t.weight);
+      for (const auto& [at, sum] : sums) EXPECT_TRUE(sum == f.zero());
+    }
+  }
 }
 
 template <class Outer, class Inner>
@@ -419,19 +490,19 @@ TEST_F(QuadraticAggregate, ProvesWalletInterpolationOnBothGrids) {
   add_wallet_rs_site(a, Fp64G2{}, program.odd, w.odd);
   add_wallet_rs_site(h, GF2_128<>{}, program.binary, w.binary);
   block.outer_pin = program.pin();
-  const auto proof = prove_quadratic_aggregate(block, program, w);
+  const auto proof = prove_quadratic_aggregate(block, pinned(), w);
   ASSERT_TRUE(proof);
-  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *proof));
+  EXPECT_TRUE(verify_quadratic_aggregate(block, pinned(), *proof));
   auto bad = w;
   a.add(bad.odd[522], a.one());
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, bad));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), bad));
   bad = w;
   h.add(bad.binary[519], h.one());
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, bad));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), bad));
   program.binary.sites[0].wallet_rs = false;
   program.binary.sites[0].rows.resize(3);
   block.outer_pin = program.pin();
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), *proof));
 }
 
 template <class F>
@@ -456,28 +527,28 @@ TEST_F(QuadraticAggregate, CommittedSystematicCodewords) {
   replace_systematic_site(a, program.odd);
   replace_systematic_site(h, program.binary);
   block.outer_pin = program.pin();
-  const auto proof = prove_quadratic_aggregate(block, program, w);
+  const auto proof = prove_quadratic_aggregate(block, pinned(), w);
   ASSERT_TRUE(proof);
   const auto ad = program.odd.schedule.front(), hd = program.binary.schedule.front();
   std::array<AggregateDigest, 2> roots{
     SwitchCommitment<Fp64G4>(a, ad, w.odd, SwitchDomain<Fp64G4>(a, ad)).root(),
     SwitchCommitment<GF2_256<>>(h, hd, w.binary, SwitchDomain<GF2_256<>>(h, hd)).root()};
-  EXPECT_TRUE(verify_quadratic_aggregate(block, program, *proof, &roots));
+  EXPECT_TRUE(verify_quadratic_aggregate(block, pinned(), *proof, &roots));
   roots[0].data[31] ^= 1;
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof, &roots));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), *proof, &roots));
   auto bad = w;
   a.add(bad.odd[522], a.one());
-  EXPECT_FALSE(prove_quadratic_aggregate(block, program, bad));
+  EXPECT_FALSE(prove_quadratic_aggregate(block, pinned(), bad));
   std::swap(program.binary.codewords.front().lane_offsets[0],
             program.binary.codewords.front().lane_offsets[1]);
   block.outer_pin = program.pin();
-  EXPECT_FALSE(verify_quadratic_aggregate(block, program, *proof));
+  EXPECT_FALSE(verify_quadratic_aggregate(block, pinned(), *proof));
   program.binary.codewords.front().lane_offsets[1] = SIZE_MAX;
   block.outer_pin = program.pin();
-  EXPECT_FALSE(program.valid(block));
+  EXPECT_FALSE(pinned().valid(block));
   program.binary.codewords.front().lane_offsets.pop_back();
   block.outer_pin = program.pin();
-  EXPECT_FALSE(program.valid(block));
+  EXPECT_FALSE(pinned().valid(block));
 }
 
 }  // namespace

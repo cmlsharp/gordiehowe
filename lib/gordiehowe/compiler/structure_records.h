@@ -100,7 +100,7 @@ void fill_mac_sites(const BasicCompiledSystem<S> &cs, const ProgramData &,
   std::map<size_t, std::pair<size_t, size_t>> origins(out.origins.begin(), out.origins.end());
   for (size_t pid = 0; pid < np; ++pid) {
     const ir::Predicate &c = P.predicates[pid];
-    if (c.body != ir::Predicate::kCross) continue;
+    if (!ir::is_mac(c)) continue;
     const size_t first = size_t(c.origin.index);
     const bool hosted = c.mac.blind_x == ir::kNone;
     if (c.origin.kind != ir::Origin::kCross || first + (hosted ? 0 : 1) >= macs.size())
@@ -1107,7 +1107,7 @@ inline void hosts(const ir::Program &P, StructureRecords &out) {
     }
   for (size_t pid = 0; pid < P.predicates.size(); ++pid) {
     const ir::Predicate &q = P.predicates[pid];
-    if (q.body != ir::Predicate::kCross || q.mac.h_predicate != ir::kNone ||
+    if (!ir::is_mac(q) || q.mac.h_predicate != ir::kNone ||
         q.mac.blind_x != ir::kNone)
       continue;
     auto it = mac.find(pid);

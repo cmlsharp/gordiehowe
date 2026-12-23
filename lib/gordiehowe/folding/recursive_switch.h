@@ -15,21 +15,22 @@
 
 #include <openssl/bn.h>
 
+#include "gordiehowe/folding/aggregate_threads.h"
 #include "gordiehowe/folding/aggregation_transcript.h"
 #include "gordiehowe/folding/switch_packing.h"
-#include "gordiehowe/threads.h"
 
 namespace proofs::gordiehowe::folding {
 
-// A branch starts from an authenticated table. Each stage produces
-// one child claim for the sumcheck and one for every queried parent column.
+// A branch starts from an authenticated table. Each stage produces one
+// child claim for the sumcheck and one for every queried parent column.
 inline constexpr size_t kSwitchQueries = 178;
-// Shorter rows can add stages. Even 32 stages in the two branches together
-// cost less than one original (3/5)^178 missed-column term at this target.
+// The packed profile's shorter rows can add stages: even 32 stages in the
+// two branches together cost less than one (3/5)^178 missed-column term
+// at this target.
 inline constexpr size_t kPackedSwitchQueries = kSwitchQueries + 8;
 
-// Sample the fewest distinct columns giving the requested per-stage
-// query charge. The decoder radius leaves 2(e+1)+k <= n.
+// Sample the fewest distinct columns giving the per-stage query charge
+// (3/5)^REFERENCE. The decoder radius leaves 2(e+1)+k <= n.
 inline std::optional<size_t> switch_radius_queries(size_t k, size_t n,
                                                    size_t reference = kSwitchQueries) {
   if (!k || k > n/2 || n-k < 2 || n > std::numeric_limits<BN_ULONG>::max())
@@ -56,6 +57,7 @@ bool valid_schedule(const SwitchSchedule& schedule) {
   for (size_t j = 0; j < schedule.size(); ++j) {
     const auto grid = schedule[j];
     if (!grid.template valid<F>()) return false;
+    // Only the first grid may be packed; an unpacked schedule has 16 rows.
     if (j && grid.packed) return false;
     if (!schedule.front().packed && grid.rows != kSwitchRows) return false;
     if (j && grid.k != (schedule[j-1].k + grid.rows-1) / grid.rows) return false;
@@ -75,18 +77,10 @@ class SwitchCommitment {
   using E = F::Elt;
   SwitchCommitment(const F& f, SwitchDomainSize size, std::span<const E> message,
                    const SwitchDomain<F>& domain)
-      : rows_(size.rows), tree_(size.n) {
-    // Keep workers alive only for the independent row encodings, column
-    // hashes and Merkle levels. Reuse a caller's runner when nested.
-    std::optional<internal::TaskPool> pool;
-    if (!parallel::current && size.n >= 4096 && default_multithreaded()) {
-      const size_t threads = std::min(parallel::kChunks, internal::available_cores());
-      if (threads > 1) pool.emplace(threads - 1);
-    }
-    parallel::Scope scope(pool ? &*pool : parallel::current);
-    columns_ = domain.encode(message);
-    parallel::for_each(size.n, std::max<size_t>(256, size.n / parallel::kChunks),
-                       [&](size_t i) { tree_.set_leaf(i, leaf(f, column(i))); });
+      : rows_(size.rows), columns_(domain.encode(message)), tree_(size.n) {
+    parallel::for_chunks(size.n, aggregate_grain(size.n, 1024), [&](size_t begin, size_t end) {
+      for (size_t i = begin; i < end; ++i) tree_.set_leaf(i, leaf(f, column(i)));
+    });
     root_ = tree_.build_tree();
   }
 
@@ -156,6 +150,11 @@ std::pair<size_t, typename F::Elt> switch_terminal_pivot(
 // Read each missing sibling once. Parents are visited in descending heap
 // index, the same wire order as BasicMerkleTree::generate_compressed_proof.
 // Verification holds at most two sparse layers regardless of domain size.
+// The paths from the leaves LAYER (heap index, digest; ascending) to ROOT:
+// each missing sibling read once, SIBLING(i) giving node i's digest to a
+// prover. Parents are visited in descending heap index, the wire order of
+// BasicMerkleTree::generate_compressed_proof; the verifier holds at most two
+// sparse layers.
 template <class Sibling>
 bool switch_paths(AggregateIO& io, const AggregateDigest& root,
                   std::vector<std::pair<size_t, AggregateDigest>> layer, Sibling sibling) {
@@ -205,13 +204,15 @@ bool switch_open(const F& f, AggregateIO& io, size_t n,
   const auto pivot = omit ? switch_terminal_pivot(f, point)
                           : std::pair<size_t, E>{rows, f.zero()};
   for (size_t pos : positions) {
-    std::array<E, kMaxSwitchRows> work;
+    std::array<E, kMaxSwitchRows> work{};
     auto column = std::span(work).first(rows);
     if (commitment) {
       const auto source = commitment->column(pos);
       if (source.size() != rows) return false;
       std::copy(source.begin(), source.end(), column.begin());
     }
+    // The packed profile writes each entry in its shortest form
+    // (switch_packed_column); the column hashes the expanded values.
     if (packed) {
       if (!switch_packed_column(f, io, n, column, pivot.first)) return false;
     } else {
@@ -219,7 +220,7 @@ bool switch_open(const F& f, AggregateIO& io, size_t n,
         if (j != pivot.first && !io.scalar_bytes(f, column[j], false)) return false;
     }
     if (omit) {
-      const E actual = commitment ? column[pivot.first] : f.zero();
+      const E actual = column[pivot.first];
       column[pivot.first] = f.zero();
       const E target = terminal_values[layer.size()];
       column[pivot.first] = f.mulf(f.subf(target, switch_mle(f, column, point)), pivot.second);
@@ -230,7 +231,8 @@ bool switch_open(const F& f, AggregateIO& io, size_t n,
     }
     layer.emplace_back(n + pos, SwitchCommitment<F>::leaf(f, column));
   }
-  return switch_paths(io, root, std::move(layer), [&](size_t i) { return commitment->node(i); });
+  return switch_paths(io, root, std::move(layer),
+                      [&](size_t i) { return commitment->node(i); });
 }
 
 template <class F>
@@ -247,7 +249,7 @@ SwitchClaim<F> switch_batch(const F& f, const std::vector<SwitchClaim<F>>& claim
 
 // The first root is already present in the joint commitment write. An
 // intermediate child root or the complete final child precedes every draw
-// of parent columns. Children interleave cells using their own row count.
+// of parent columns. A child places its cells by its own row count.
 template <class F, class InitialBatch>
 bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& schedule,
                            AggregateDigest root, size_t initial_count, InitialBatch initial,
@@ -269,6 +271,9 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
   if (!io.valid()) return false;
   auto combined = initial(u);
   if (combined.weights.size() != schedule.front().cells()) return false;
+  // A packed first grid takes the tape along rows: the claim's weights and
+  // the message move to the commitment's column-major order. The packed
+  // profile always samples by radius, over at most 16 queried stages.
   const bool packed = schedule.front().packed;
   if (packed) {
     if (!radius_queries || schedule.size() > 17) return false;
@@ -280,32 +285,38 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
     const bool last = stage + 2 == schedule.size();
     std::vector<E> point(std::bit_width(rows)-1);
     size_t width = rows;
-    for (auto& challenge : point) {
+    // The rounds' sums and folds run in parallel chunks of the columns q.
+    const size_t grain = aggregate_grain(k, 256);
+    for (size_t round = 0; round < point.size(); ++round) {
       const size_t half = width / 2;
       std::array<E, 2> pair{f.zero(), f.zero()};
       if (io.proving()) {
-        for (size_t q = 0; q < k; ++q) {
-          for (size_t j = 0; j < half; ++j) {
-            size_t lo = rows*q+j, hi = lo+half;
-            f.add(pair[0], f.mulf(combined.weights[lo], message[lo]));
-            f.add(pair[1], f.mulf(f.subf(combined.weights[hi], combined.weights[lo]),
-                                  f.subf(message[hi], message[lo])));
+        pair = aggregate_sums<2>(f, k, grain, [&](size_t begin, size_t end, std::array<E, 2>& out) {
+          for (size_t q = begin; q < end; ++q) {
+            for (size_t j = 0; j < half; ++j) {
+              size_t lo = rows*q+j, hi = lo+half;
+              f.add(out[0], f.mulf(combined.weights[lo], message[lo]));
+              f.add(out[1], f.mulf(f.subf(combined.weights[hi], combined.weights[lo]),
+                                   f.subf(message[hi], message[lo])));
+            }
           }
-        }
+        });
       }
       if (!io.array(f, pair)) return false;
       const E r = io.transcript.draw([&](AggregatePoint& stream) { return stream.elt(f); });
       if (!io.valid()) return false;
-      challenge = r;
+      point[round] = r;
       E linear = f.subf(f.subf(combined.target, f.addf(pair[0], pair[0])), pair[1]);
       combined.target = f.addf(pair[0], f.mulf(r, f.addf(linear, f.mulf(r, pair[1]))));
-      for (size_t q = 0; q < k; ++q) {
-        for (size_t j = 0; j < half; ++j) {
-          const size_t lo = rows*q+j, hi = lo+half;
-          combined.weights[lo] = switch_line(f, combined.weights[lo], combined.weights[hi], r);
-          if (io.proving()) message[lo] = switch_line(f, message[lo], message[hi], r);
+      parallel::for_chunks(k, grain, [&](size_t begin, size_t end) {
+        for (size_t q = begin; q < end; ++q) {
+          for (size_t j = 0; j < half; ++j) {
+            const size_t lo = rows*q+j, hi = lo+half;
+            combined.weights[lo] = switch_line(f, combined.weights[lo], combined.weights[hi], r);
+            if (io.proving()) message[lo] = switch_line(f, message[lo], message[hi], r);
+          }
         }
-      }
+      });
       width = half;
     }
     std::vector<E> child(schedule[stage+1].cells(), f.zero());
@@ -336,7 +347,8 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
     if (!io.valid()) return false;
     const bool omit = last && io.terminal == TerminalEncoding::kOmitCoordinate;
     std::vector<E> targets;
-    if (!omit && !switch_open(f, io, n, root, commitment.get(), positions, point, targets, {}, source))
+    if (!omit && !switch_open(f, io, n, root, commitment.get(), positions, point, targets, {},
+                              source))
       return false;
     SwitchDomain<F> parent_domain(f, schedule[stage]);
     if (last) {
@@ -352,8 +364,8 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
                                targets, std::span<const E>(expected), source)) return false;
       return targets == expected;
     }
-    // The next batch follows the query draw. Accumulate the transposed
-    // interpolation map without storing one row per query.
+    // The next batch follows the query draw. The query rows' weights are
+    // accumulated in one pass (add_query_weights), never stored per query.
     u = coefficients(1 + positions.size());
     if (!io.valid()) return false;
     combined = std::move(endpoint);
@@ -361,7 +373,8 @@ bool recursive_switch_with(const F& f, AggregateIO& io, const SwitchSchedule& sc
     for (auto& w : combined.weights) f.mul(w, u.front());
     for (size_t i = 0; i < positions.size(); ++i)
       f.add(combined.target, f.mulf(u[i+1], targets[i]));
-    parent_domain.add_query_weights(positions, std::span(u).subspan(1), combined.weights);
+    parent_domain.add_query_weights(positions, std::span<const E>(u).subspan(1),
+                                    combined.weights);
     commitment = std::move(next);
     message = std::move(child);
     root = next_root;

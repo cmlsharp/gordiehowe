@@ -60,7 +60,15 @@ theorem InputsT.privAfterPub {d c : ℕ} (hc : ir.InputsT d c) :
   intro b hb hp
   have h := hc.blocks b hb
   have he := hc.pubEnd
-  cases b <;> simp_all [blockOkT, InputBlock.isPublic, InputBlock.first, privEnd] <;> omega
+  cases b with
+  | linked v a n => simp [blockOkT_linked hc.noLinks] at h
+  | linkPads p a n => simp [blockOkT_linkPads hc.noLinks] at h
+  | linkShared p a n => simp [blockOkT_linkShared hc.noLinks] at h
+  | committed u a n =>
+    have := blockOkT_committed hc.noLinks h
+    simp only [InputBlock.first]
+    omega
+  | _ => simp_all [blockOkT, InputBlock.isPublic, InputBlock.first, privEnd] <;> omega
 
 /-- The default circuit has no input blocks. -/
 theorem default_inputs : (default : Circuit).inputs = [] := rfl
@@ -131,7 +139,7 @@ def proofSystem (parts : SourceParts) (hc : Nonempty (ir.ProgramCerts I parts))
   ProofSystem.ofFieldProofs checks model (parts.src ir I (readyNodes R hdom hnodes))
     (hc.elim fun cs => cs.circuitsEnforce (checks.derivModel model) checks.boundOk
       (inputLayoutOk_of_ready R hdom) _)
-    (hc.elim fun cs => cs.circuitsAccept (checks.derivModel model) checks.boundOk
+    (hc.elim fun cs => cs.circuitsAccept (checks.derivModel model) checks.boundOk checks.noLinks
       (inputLayoutOk_of_ready R hdom) (privAfterPub_of_ready R hdom) _)
     R
 

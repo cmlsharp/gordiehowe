@@ -254,7 +254,7 @@ inline void expect_modular_tail(const ir::Program &p, size_t pid) {
     ASSERT_LT(t.cells, p.values.size());
     const ir::Value &cells = p.values[t.cells];
     EXPECT_EQ(cells.kind, ir::Value::kPadCopy);
-    EXPECT_TRUE(cells.modular_bits);
+    EXPECT_EQ(cells.pad_map, ir::Value::PadMap::kModularBits);
     EXPECT_EQ(cells.ref, m.tag);
     EXPECT_EQ(cells.domain, dy);
     EXPECT_EQ(cells.size(), m.width);
@@ -535,7 +535,12 @@ std::string write_plan(const C &cs, const std::string &dir,
   const compiler::ProgramData program = compiler::build_program(cs, meta);
   const compiler::ProofModuleData data =
       compiler::proof_module_data(cs, meta, program, sources);
-  if (system != nullptr) *system = compiler::system_plan(data);
+  // A program whose proof system the export cannot state (system_plan's
+  // `why`) fails the export, as it would leave out the data and check
+  // modules.
+  const compiler::SystemPlan sp = compiler::system_plan(data);
+  if (!sp.ok) throw std::runtime_error("plan export: no proof system: " + sp.why);
+  if (system != nullptr) *system = sp;
   std::vector<std::pair<std::string, std::string>> modules;
   modules.emplace_back(compiler::lean_plan_file(dir, meta), plan);
   modules.emplace_back(compiler::lean_program_file(dir, meta), program.text);
@@ -571,22 +576,34 @@ std::string write_plan(const C &cs, const std::string &dir,
     if (cert.empty()) continue;
     modules.emplace_back((gkr / (cs.domain(d).name + ".cert")).string(),
                          std::move(cert));
+    // A link's binary domain: its link circuit's, as <domain>Link.
+    std::string lcert = cs.compiled_domain(d).link_gkr_certificate();
+    if (!lcert.empty())
+      modules.emplace_back((gkr / (cs.domain(d).name + "Link.cert")).string(),
+                           std::move(lcert));
   }
   // The order of each single-hand GKR's assertion weights, a file of its
   // own that the Lean does not read (compiler/v2_export.h); none for a
   // domain of the published format.
   for (size_t d = 0; d < cs.num_domains(); ++d) {
-    std::string order = compiler::v2_assertion_order_text(
-        cs.domain(d).name, cs.compiled_domain(d).v2_record().single);
-    if (order.empty()) continue;
-    modules.emplace_back(
-        (gkr / (cs.domain(d).name + ".assertion-order")).string(),
-        std::move(order));
+    const V2DomainRecord rec = cs.compiled_domain(d).v2_record();
+    std::string order = compiler::v2_assertion_order_text(cs.domain(d).name, rec.single);
+    if (!order.empty())
+      modules.emplace_back(
+          (gkr / (cs.domain(d).name + ".assertion-order")).string(),
+          std::move(order));
+    // A link's binary domain: its link circuit's single-hand GKR.
+    std::string lorder =
+        compiler::v2_assertion_order_text(cs.domain(d).name + "Link", rec.link_single);
+    if (!lorder.empty())
+      modules.emplace_back(
+          (gkr / (cs.domain(d).name + "Link.assertion-order")).string(),
+          std::move(lorder));
   }
   // The GKR export of each emitted circuit: the binary certificate and its
   // Lean modules.
   for (auto &ex : compiler::emit_tables(cs, meta, emit)) {
-    modules.emplace_back((gkr / (ex.domain + ".ghc")).string(),
+    modules.emplace_back((gkr / (ex.name + ".ghc")).string(),
                          std::string(ex.ghc.begin(), ex.ghc.end()));
     for (auto &[rel, text] : ex.modules)
       modules.emplace_back((base / rel).string(), std::move(text));
@@ -733,12 +750,18 @@ inline void check_v2_modules(const std::string &dir,
                   "  delta data\n  gh_native_check\n"));
   EXPECT_TRUE(has(read(kernel / name / "Fields.lean"),
                   "theorem fieldsOk : data.fieldsB = true := by\n"));
+  EXPECT_TRUE(has(read(native / (name + ".lean")),
+                  "theorem edgeBasesOk : data.fieldTable.edgeBasesB = true := by\n"
+                  "  delta data\n  gh_native_check\n"));
+  EXPECT_TRUE(has(read(kernel / name / "EdgeBases.lean"),
+                  "theorem edgeBasesOk : data.fieldTable.edgeBasesB = true := by\n"));
   EXPECT_TRUE(has(read(base / "Pending/Small.lean"),
-                  "theorem packingsOk : data.PackingsOk := by\n"));
+                  "theorem packingsShapeOk : data.PackingsShapeOk := by\n"));
   EXPECT_TRUE(has(read(base / "Pending/Model.lean"),
                   "theorem model : data.interp.Model data.params data.program [] :=\n"));
   const std::string core = read(base / "Core.lean");
   EXPECT_TRUE(has(core, "theorem checked : CheckedConditions data " + fv + " :=\n"));
+  EXPECT_TRUE(has(core, "theorem packingsOk : data.PackingsOk :=\n  .of_shape ")) << core;
   EXPECT_TRUE(has(core, "  fieldTable := fieldTableOk\n\nend ")) << core;
   EXPECT_FALSE(has(core, "unsealed")) << core;
   const std::string certified = read(base / "Certified.lean");

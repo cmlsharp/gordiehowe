@@ -47,6 +47,7 @@
 
 #include "gordiehowe/examples/shared/ablation_testing.h"
 #include "gordiehowe/examples/shared/bit_phase_testing.h"
+#include "gordiehowe/examples/shared/proof_layout_testing.h"
 
 namespace proofs::gordiehowe::examples::mldsa {
 namespace {
@@ -602,6 +603,21 @@ TEST(MLDSANativeV2, ShippedProfileExport) {
 // point one coordinate per challenge point.
 TEST(MLDSANativeV2, ShippedProfileExportV2Q) {
   shipped_profile_export<param_sets::V2QParams>("v2q-native");
+}
+
+// The proof layout of the native statement at a shipped V2 profile P
+// (examples/shared/proof_layout_testing.h), on the benchmark example.
+template <class P>
+void shipped_profile_layout() {
+  const Fixture<P> f;
+  expect_proof_layout(*f.c, f.c->prepare(f.statement()), f.witness(),
+                      typename Fixture<P>::Sys::ProveOptions{});
+}
+TEST(MLDSANativeV2, ShippedProfileLayout) {
+  shipped_profile_layout<param_sets::V2Params>();
+}
+TEST(MLDSANativeV2, ShippedProfileLayoutV2Q) {
+  shipped_profile_layout<param_sets::V2QParams>();
 }
 
 }  // namespace

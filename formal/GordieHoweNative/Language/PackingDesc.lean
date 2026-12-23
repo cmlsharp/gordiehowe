@@ -44,6 +44,11 @@ structure PackingDesc where
   field's kit for the edge, before the tableau's rows and in them (`masks.nPre`, `masks.nOwn`;
   `(0, 0)` where the field does not realize the edge). -/
   masks : List (Nat × Nat × Export.PackingMode × Nat × Nat) := []
+  /-- At each edge of the program's domains, its child degree, relative degree and masking mode,
+  and the basis and trace-dual basis of its stage as the compiler computed them, as codes
+  (`EdgeBasis.EdgeBases`); the field's packing facts realize the edge from them
+  (`EdgeBasis.edges`). -/
+  bases : List (Nat × Nat × Export.PackingMode × List Nat × List Nat) := []
   deriving Repr, DecidableEq, Inhabited
 
 namespace PackingDesc

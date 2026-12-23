@@ -83,11 +83,12 @@ realized program's H half; the blinds make the MAC's tails hold with the
 tag, which the honest strategy states among the program's predicates (`HonestStrategy.sat`). -/
 structure MacsHonest (e : ir.Env I) : Prop where
   /-- The tag of every MAC is its honest tag at its key. -/
-  tag : ∀ p ∈ ir.predicates, ∀ c : CrossPred, p.body = .cross c → c.real.namesH = false →
-      (castElt (ir.reader e c.real.tag 0) : (I c.real.macField).K) =
-        ir.tagGen (ir.reader e) c.dx c.x c.real c.real.tail (ir.macKeyVec e c.real)
+  tag : ∀ p ∈ ir.predicates, ∀ c : CrossPred, p.body = .cross c → c.real.isMac = true →
+      c.mac.namesH = false →
+      (castElt (ir.reader e c.mac.tag 0) : (I c.mac.macField).K) =
+        ir.tagGen (ir.reader e) c.dx c.x c.mac c.mac.tail (ir.macKeyVec e c.mac)
   /-- The blinds of every MAC are the polynomial-basis bits of its tag's pad. -/
-  blind : ∀ p ∈ ir.predicates, ∀ dx x dy y k real, p.body = .cross ⟨dx, x, dy, y, k, real⟩ →
+  blind : ∀ p ∈ ir.predicates, ∀ dx x dy y k real, p.body = .cross ⟨dx, x, dy, y, k, .mac real⟩ →
     ∀ b ∈ real.tail.blinds, ∀ i < real.width,
       ir.reader e b i =
         if ((I (ir.valueField real.tag)).toNat (e.asg.pad real.tag 0)).testBit i then 1 else 0

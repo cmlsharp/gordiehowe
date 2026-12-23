@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: optional caller-supplied linear constraints with hashed tag, and packed-bit and extension-packed constraint setup
+// Modified 2026 by Chad Sharp and Paul Grubbs: optional caller-supplied linear constraints with hashed tag, and packed-bit and extension-packed constraint setup, a record of the sumcheck preamble's zero run
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_ZK_ZK_COMMON_H_
 #define PRIVACY_PROOFS_ZK_LIB_ZK_ZK_COMMON_H_
@@ -427,17 +427,19 @@ public:
   // The sumcheck preamble. The statement (circuit id, public inputs, extra
   // digest) is not written here: every protocol absorbs it once, at the start
   // of its transcript and before any commitment, with absorb_statement below.
+  // ZEROS, when set, receives the zero run's record (BasicTranscript::
+  // write0).
   template <class Hash>
   static void initialize_sumcheck_fiat_shamir(BasicTranscript<Hash> &ts,
                                               const Circuit<Field> &circuit,
                                               const Field &F,
-                                              SHA256ZeroRunCapture *capture = nullptr) {
+                                              ZeroRunRecord *zeros = nullptr) {
     // Outputs pro-forma:
     ts.write(F.zero(), F);
 
     // Enough zeroes for correlation intractability, one byte
     // per term.
-    ts.write0(circuit.nterms(), capture);
+    ts.write0(circuit.nterms(), zeros);
   }
 
 private:

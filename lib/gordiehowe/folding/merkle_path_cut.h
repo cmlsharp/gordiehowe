@@ -24,7 +24,7 @@ struct MerklePathCut {
 
 template <class Hash>
 std::optional<MerklePathCut> plan_merkle_cut(
-    const PendingMerkleOpening<Hash> &claim, size_t depth) {
+    const MerkleOpening<Hash> &claim, size_t depth) {
   const auto &pos = claim.positions;
   const size_t n = claim.tree_size;
   if (!depth || depth >= std::numeric_limits<size_t>::digits || pos.empty() ||
@@ -47,7 +47,7 @@ std::optional<MerklePathCut> plan_merkle_cut(
       cut.path_nodes.push_back(child);
     }
   }
-  if (cut.path_nodes.size() != claim.sibling_count) return std::nullopt;
+  if (cut.path_nodes.size() != claim.siblings.size()) return std::nullopt;
   for (size_t j = 0; j < pos.size(); ++j) {
     size_t node = n + pos[j];
     std::vector<size_t> slots;
@@ -78,7 +78,7 @@ struct MerkleSubpath {
 // The same fixed circuit has a public all-zero input and zero siblings there.
 template <class Hash>
 MerkleSubpath<Hash> split_merkle_path(
-    const PendingMerkleOpening<Hash> &claim, const MerklePathCut &cut,
+    const MerkleOpening<Hash> &claim, const MerklePathCut &cut,
     size_t depth, std::vector<BasicDigest<Hash>> &literal) {
   using Digest = BasicDigest<Hash>;
   MerkleSubpath<Hash> path;
@@ -109,7 +109,7 @@ MerkleSubpath<Hash> split_merkle_path(
 // missing edges are the publicly determined path from result.leaf to result.top.
 template <class Hash>
 std::optional<MerkleSubpath<Hash>> check_merkle_remainder(
-    const PendingMerkleOpening<Hash> &claim, const MerklePathCut &cut,
+    const MerkleOpening<Hash> &claim, const MerklePathCut &cut,
     size_t depth, std::span<const BasicDigest<Hash>> literal) {
   using Digest = BasicDigest<Hash>;
   const size_t n = claim.tree_size;

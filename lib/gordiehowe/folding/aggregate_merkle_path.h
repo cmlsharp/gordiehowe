@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "gordiehowe/ct.h"
 #include "gordiehowe/folding/merkle_path_cut.h"
 #include "gordiehowe/folding/quadratic_aggregate.h"
 #include "gordiehowe/folding/quadratic_sha256.h"
@@ -44,9 +45,10 @@ class AggregateMerklePath {
       : block{2, context, {}, 32 * paths.size() * depth, {}, {}, {}} {
     check(!paths.empty() && depth && depth < std::numeric_limits<size_t>::digits &&
               paths.size() <= UINT32_MAX / 256 / depth, "aggregate Merkle path dimensions");
-    program.stream_budget = 65536;
-    program.binary.zero_pad = 0;
-    QuadraticSHA256 sha(program.binary);
+    AggregateProgram built{};
+    built.stream_budget = 65536;
+    built.binary.zero_pad = 0;
+    QuadraticSHA256 sha(built.binary);
     for (const auto& path : paths) {
       check(!with_witness || path.siblings.size() == depth, "aggregate Merkle path witness");
       ByteVector statement;
@@ -61,7 +63,7 @@ class AggregateMerklePath {
         for (size_t t = 0; t < sibling.size(); ++t) {
           const bool bit = with_witness && ((path.siblings[j].data[t / 8] >> (t % 8)) & 1);
           sibling[t] = sha.add_wire(bit);
-          program.binary.bit_cells.push_back(sibling[t] - 1);
+          built.binary.bit_cells.push_back(sibling[t] - 1);
         }
         const bool right = (path.start >> j) & 1;
         std::array<size_t,65*8> msg;
@@ -77,26 +79,29 @@ class AggregateMerklePath {
     }
     const auto& values = sha.values();
     binary_cells_ = values.size()-1;
-    program.binary.schedule = merkle_switch_schedule(binary_cells_, terminal_cells);
-    const size_t bits = program.binary.bit_cells.size();
-    program.odd.zero_pad = bits;
-    program.odd.schedule = merkle_switch_schedule(bits + 1, terminal_cells);
-    program.odd.bit_cells.resize(bits);
-    std::iota(program.odd.bit_cells.begin(), program.odd.bit_cells.end(), 0);
+    built.binary.schedule = merkle_switch_schedule(binary_cells_, terminal_cells);
+    const size_t bits = built.binary.bit_cells.size();
+    built.odd.zero_pad = bits;
+    built.odd.schedule = merkle_switch_schedule(bits + 1, terminal_cells);
+    built.odd.bit_cells.resize(bits);
+    std::iota(built.odd.bit_cells.begin(), built.odd.bit_cells.end(), 0);
+    program = PinnedAggregateProgram(std::move(built));
     block.outer_pin = program.pin();
     if (with_witness) {
+      // Every cell is written, a 0/1 element chosen without a branch.
+      const auto& p = *program;
       const Fp64G4 a;
-      assignment.odd.assign(program.odd.cells(), a.zero());
+      assignment.odd.assign(p.odd.cells(), a.zero());
       for (size_t t = 0; t < bits; ++t)
-        if (values[program.binary.bit_cells[t] + 1]) assignment.odd[t] = a.one();
+        assignment.odd[t] = ct::bit_elt(a, values[p.binary.bit_cells[t] + 1]);
       const GF2_256<> h;
-      assignment.binary.assign(program.binary.cells(), h.zero());
+      assignment.binary.assign(p.binary.cells(), h.zero());
       for (size_t i = 1; i < values.size(); ++i)
-        if (values[i]) assignment.binary[i - 1] = h.one();
+        assignment.binary[i - 1] = ct::bit_elt(h, values[i]);
     }
   }
 
-  AggregateProgram program{};
+  PinnedAggregateProgram program;
   AggregationBlock block;
   AggregateAssignment assignment;
   size_t used_binary_cells() const { return binary_cells_; }

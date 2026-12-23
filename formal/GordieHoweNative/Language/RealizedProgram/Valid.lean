@@ -398,13 +398,14 @@ instance (v : ℕ) (d : PubDef) : Decidable (ir.PubDefOk v d) := by
 
 /-- **A value's kind is well formed**: a public value's definition (`PubDefOk`); a challenge
 value's challenge exists and lies in the value's field; a bit view's words are words of a value
-of smaller identifier, in range, its size a multiple of their number; a pad copy's late value is a
-late value (the copy is committed: it reads no value); a message's late value is a late value of
+of smaller identifier, in range, its size a multiple of their number; a pad copy's source is a
+late value, or a key pad under the canonical-bits map (the copy is committed: it reads no value); a message's late value is a late value of
 smaller identifier, in its field; a bound value's expression is well formed in the value's field
 and reads only values of the program (its digits may come after it: the realized program reads a
 bound value as its expression at the committed assignment, `RealizedProgram.bindAsg`, never through
 the value order); a range message's public value names a range message of the program and has its
-size. -/
+size; a key pad is committed in phase `0`, before every challenge, and owned by a realization
+(`ValueRole.realization`). -/
 def KindOk (v : ℕ) : Kind → Prop
   | .priv => True
   | .pub d => ir.PubDefOk v d
@@ -414,10 +415,12 @@ def KindOk (v : ℕ) : Kind → Prop
   | .bits w sel =>
       w < v ∧ 0 < sel.size ∧ sel.inRange (ir.value w).size = true ∧
         (ir.value v).size % sel.size = 0
-  | .padCopy u _ => ir.isLateNode u = true
+  | .padCopy u m =>
+      ir.isLateNode u = true ∨ (m = .canonicalBits ∧ (ir.value u).kind.isKeyPad = true)
   | .message u => u < v ∧ ir.isLateNode u = true ∧ ir.valueField u = ir.valueField v
   | .bound e => ir.ExprOk (ir.valueField v) e ∧ ∀ u ∈ ir.exprNodes e, u < ir.values.length
   | .rangeMessage r => r < ir.rangeMessages.length ∧ (ir.value v).size = (ir.rangeMessage r).size
+  | .keyPad => (ir.value v).phase = 0 ∧ (ir.value v).role.isRealization = true
 
 instance (v : ℕ) (k : Kind) : Decidable (ir.KindOk v k) := by
   cases k <;> unfold KindOk <;> infer_instance

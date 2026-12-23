@@ -1421,12 +1421,30 @@ struct PlanRecords {
   };
   // A link in the exponent (mac.h's link; link.h): its label, the odd
   // domain A and the binary domain H by index, the shared bits, its trees
-  // and whether it is exact (no rescaling).
+  // and whether it is exact (no rescaling). The nodes: the sides X_H (Bit
+  // values of H) and X_A (A's linked inputs), pair by pair in leaf order;
+  // the mask R (a key pad of A), its bits R_H (a pad copy in H) and the
+  // one-time pad O (a key pad of H). The shape's other numbers (link::Shape:
+  // the width of p, the coordinates, the quotient bits, m and the stride);
+  // the generator g of GF(2^m)^* as H's element's natural, in decimal, the
+  // prime factors of 2^m - 1 it was checked against, increasing, and their
+  // Pratt certificate (link::PrattStep: per step the prime, its witness and
+  // the factors of the prime less one, in decimal).
   struct Link {
     std::string name;
     size_t a_domain = 0, h_domain = 0;
     size_t shared = 0, trees = 0;
     bool exact = false;
+    std::vector<size_t> xh, xa;
+    size_t mask = SIZE_MAX, mask_bits = SIZE_MAX, otp = SIZE_MAX;
+    size_t bits = 0, coords = 0, qbits = 0, group_bits = 0, stride = 0;
+    std::string generator;
+    std::vector<std::string> order_factors;
+    struct Pratt {
+      std::string p, a;
+      std::vector<std::string> factors;
+    };
+    std::vector<Pratt> order_primes;
   };
   std::vector<Link> links;
   std::vector<Mac> macs;
@@ -1555,7 +1573,7 @@ struct PlanRecords {
   // by imply it, recorded by the lowering when it emits the realization.
   // Steps name program items by C++ names and node ids; the export
   // resolves them to the program's ids (program_builder.h). Export-only:
-  // neither the digest nor the compile cache reads them.
+  // neither the digest nor a runtime file reads them.
   struct DerivExpr {
     // A side of the predicate or row ITEM (kSide: A = 0 the left side, 1
     // the right; ROW: ITEM names a lowering's row), the leaf of node NODE
@@ -1630,7 +1648,10 @@ struct PlanRecords {
       kLinop,
       kConclude,
       kInline,
-      kViewIvl
+      kViewIvl,
+      // holds (the cross equal) by the link in the exponent that realizes
+      // it (Lean `Step.link`), with no premise.
+      kLink
     };
     Rule rule = kConclude;
     // Earlier steps of the derivation, by index; kLinear's coefficients.
@@ -2877,14 +2898,13 @@ struct CompileProfile {
   RangePolicy range;
   std::vector<MacBasis> mac_bases = {kMacBasisGF2_256};
   // The parameter set's label (params/param_sets.h's kDigestLabel): when
-  // not empty it enters the compile cache's key and the system digest, so
+  // not empty it enters the runtime file's identity and the system digest, so
   // that a parameter set's plans and proofs are its own even where its
   // values are another's. The ROM and QROM parameter sets' is empty.
   std::string param_set;
   // The verifier takes the opened columns' run coding in the writer's
   // encoding only (zk/zk_proof.h's ColumnCoding::kCanonical), and rejects
-  // every other encoding of the same values. When set it enters the
-  // compile cache's key and the system digest. Off in the ROM and QROM
+  // every other encoding of the same values. When set it enters the runtime file's identity and the system digest. Off in the ROM and QROM
   // parameter sets, whose verifier takes the published reader's encodings.
   bool canonical_columns = false;
   // The proof ends with the seal: after every domain's branch of the
@@ -2892,7 +2912,7 @@ struct CompileProfile {
   // absorbs the seal's label, and its digest is the proof's last
   // digest-size bytes (transcript_fork.h). The verifier computes the same
   // digest and rejects a proof whose last bytes differ. When set it enters
-  // the compile cache's key and the system digest. Off in the ROM and QROM
+  // the runtime file's identity and the system digest. Off in the ROM and QROM
   // parameter sets.
   bool seal = false;
   // The width in bits of the field of a MAC between two odd domains, which
@@ -2930,31 +2950,31 @@ struct CompileProfile {
   // the modulus fits two bytes (the compile report says which tail each
   // MAC takes). Any other keeps the published tail, and so does every MAC
   // between two odd domains, on both sides (mac.h's mac_odd). When set it
-  // enters the compile cache's key and the system digest. Off in the ROM
+  // enters the runtime file's identity and the system digest. Off in the ROM
   // and QROM parameter sets.
   bool mac_modular_tail = false;
   // Tests only: the tag bits whose affine row the modular tail leaves out,
   // an unsound system that shows the rows are what binds the carries. It
-  // enters the compile cache's key and the system digest.
+  // enters the runtime file's identity and the system digest.
   std::vector<size_t> test_mac_tail_dropped_rows;
   // Tests only: the MAC takes an odd side that carries no Boolean
   // constraint (a bit_from_unchecked value, which the MAC otherwise
   // refuses: mac.h's mac_only), an unsound system that shows the Boolean
   // checks of the odd side are what rejects a side that is no bit vector.
-  // When set it enters the compile cache's key and the system digest.
+  // When set it enters the runtime file's identity and the system digest.
   bool test_mac_unchecked_bits = false;
   // Tests only: the range lowering declares one more circuit per domain
   // with a lookup, named test.reader:<domain>, which asserts nothing and
   // reads the lookup challenge (1) or the first table's weights (2): a
   // reader of the first draw that a second draw does not rebuild
   // (range.h's lookup_redraw_obstacle refuses the second draw). When set
-  // it enters the compile cache's key and the system digest.
+  // it enters the runtime file's identity and the system digest.
   unsigned test_lookup_reader = 0;
   // The key form of the MAC between a binary domain and an odd domain
   // (mac.h's mac_only): independent chunk keys, one challenge of as many
   // elements as the MAC has chunks, charged 1 / |K|; unset, the powers of
   // one key, charged (chunks) / |K|. The V2 formats set it; the published
-  // ones do not. A MAC's key form enters the compile cache's key and the
+  // ones do not. A MAC's key form enters the runtime file's identity and the
   // system digest with the MAC (the lowering's summary), so a system
   // without such a MAC is the same system under either setting. A MAC of
   // one chunk keeps the powers' form under the flag (one key either way).
@@ -2969,7 +2989,7 @@ struct CompileProfile {
   // masked, and a second GKR instance of the binary domain checks it by
   // product trees. The other sides keep the MAC. A system with a link
   // takes the linked schedule (system.h). A per-application setting, as the
-  // per-round target is; when set it enters the compile cache's key and
+  // per-round target is; when set it enters the runtime file's identity and
   // the system digest.
   bool exponent_link = false;
   // The width in bits of the MAC field between two odd domains.

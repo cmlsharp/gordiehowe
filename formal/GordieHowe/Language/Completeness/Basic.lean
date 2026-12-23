@@ -73,9 +73,22 @@ def withGens (G : Gens) (x s : ir.Valuation I) : ir.Valuation I := fun v i =>
     | _ => 0
 
 variable (ir I) in
+/-- **A key pad's coordinate `z` lies in its typed space**: in the value type of `v`
+(`FieldInterp.InType`) and in its node where it has one. The honest prover draws each key pad
+uniformly from this space (design note F1 §5.3). -/
+def keyPadOkB (v : ℕ) (z : (I (ir.valueField v)).K) : Bool :=
+  decide ((I (ir.valueField v)).InType (ir.value v).type z) &&
+    match (ir.value v).node with
+    | some nr => @decide (z ∈ (I (ir.valueField v)).node nr.name) ((I _).memDec nr.name z)
+    | none => true
+
+variable (ir I) in
 /-- **The honest committed values** at the statement `x` and the source program's phase-`0` values
-`s`: the committed generators' values (`withGens`), and each static histogram the counts of its
-group's needles read there (`staticHistNat`), `0` past its size. -/
+`s`: the committed generators' values (`withGens`); each static histogram the counts of its
+group's needles read there (`staticHistNat`), `0` past its size; and each key pad its coordinates
+in `s` where they lie in its typed space (`keyPadOkB`), `0` elsewhere. The key pads are no source
+values, so `s` carries the honest prover's key-pad coins at their coordinates: completeness holds
+for every key-pad valuation in the typed space. -/
 def genCommitted (G : Gens) (x s : ir.Valuation I) : ir.Valuation I := fun v i =>
   if ir.IsSourceValue v then s v i
   else
@@ -85,6 +98,7 @@ def genCommitted (G : Gens) (x s : ir.Valuation I) : ir.Valuation I := fun v i =
         (ir.staticHistNat (ir.reader (ir.execEnv I x (ir.withGens I G x s) 0 (ir.chal0 I))) t g i :
           (I (ir.valueField v)).K)
       else 0
+    | .keyPad _ => if ir.keyPadOkB I v (s v i) then s v i else 0
     | _ => ir.withGens I G x s v i
 
 /-- **The honest committed values at a source value** are the source program's. -/
@@ -107,7 +121,7 @@ def genSrcOf (G : Gens) (e : ir.Env I) (v i : ℕ) : (I (ir.valueField v)).K :=
   match G.at v with
   | .tag p =>
     match (ir.predicate p).body with
-    | .cross ⟨dx, x, _, _, _, real⟩ =>
+    | .cross ⟨dx, x, _, _, _, .mac real⟩ =>
       if i = 0 then castElt (ir.tagGen (ir.reader e) dx x real real.tail (ir.macKeyVec e real))
       else 0
     | _ => 0

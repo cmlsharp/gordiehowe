@@ -40,7 +40,7 @@ the selection's squared error (`source`) and the frontend (`frontend`).
 
 The figures: at most `1233` rounds, trees of at most `3710` leaves, `81` queried leaves, `3526`
 verifier queries, round errors at most `122880 / 2^140`, summed round errors at most
-`errorSumBound / 2^140`, `2468` digests per input, `6782` positions and `32`-byte digests; the
+`errorSumBound / 2^140`, `6782` positions and `32`-byte digests; the
 loads are checked with granted points (`GordieHowe.Configuration.GrantedFacts`), and the argument
 is sealed.
 
@@ -207,8 +207,9 @@ witness indistinguishability and weak online simulation extractability in the RO
 configuration's own error and at its figures), at the configuration's sealed argument.
 
 The family `Common` is instantiated whole, so this file also has the instances of its unsealed
-objects `simulator`, `simQueries` and `simExtractionErrorROM`. No statement here reads them: the
-sealed statements read `sealedSimulator`, `sealedSimQueries` and `sealedSimExtractionErrorROM`.
+objects `simulator`, `simQueries`, `simExtractionErrorROM` and `simExtractionErrorROMAtFigures`.
+No statement here reads them: the sealed statements read `sealedSimulator`, `sealedSimQueries`,
+`sealedSimExtractionErrorROM` and `sealedSimExtractionErrorROMAtFigures`.
 The zero-knowledge and the simulation-extraction statements name the same simulator,
 `sealedSimulator`, as at an unsealed configuration. -/
 

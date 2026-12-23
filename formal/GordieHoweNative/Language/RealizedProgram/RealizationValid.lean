@@ -972,7 +972,7 @@ def tailMac? (t : ℕ) : Option MacRealization :=
     | .realization c =>
       if c < ir.predicates.length then
         match (ir.predicate c).body with
-        | .cross ⟨_, _, _, _, _, real⟩ => some real
+        | .cross ⟨_, _, _, _, _, .mac real⟩ => some real
         | _ => none
       else none
     | _ => none
@@ -1356,9 +1356,9 @@ def macTailB (pid : ℕ) (c : CrossPred) (ht : HostedTail) (t : ℕ) : Bool :=
   decide (t < ir.predicates.length) && (ir.predicate t).role == .realization pid &&
     match (ir.predicate t).body with
     | .mod d 2 (.add (.leaf b) (.apply (.macConv r w nch taps) y')) (.leaf tb) _ =>
-      d == c.dy && b == ht.blind && w == c.real.width && nch == c.real.chunks &&
-        ir.zeroPadB (ir.domainField c.dy) (c.real.chunks * c.real.width) y' c.y &&
-        ir.macWeightsB r c.real && ir.targetBitsB tb c.dy c.real.tag &&
+      d == c.dy && b == ht.blind && w == c.mac.width && nch == c.mac.chunks &&
+        ir.zeroPadB (ir.domainField c.dy) (c.mac.chunks * c.mac.width) y' c.y &&
+        ir.macWeightsB r c.mac && ir.targetBitsB tb c.dy c.mac.tag &&
         match macConvMax? w taps with
         | some _ => decide (2 * w < ir.charOf (ir.domainField c.dy))
         | none => false
@@ -1415,12 +1415,12 @@ with `idx` the zero extension's map (`IndexMap.zeroExtend 1 len (chunks · width
 entry by entry) and `z` a constant of one coordinate holding
 `0` in `c.dy`'s field. -/
 def modularOperandB (c : CrossPred) (y' : Expr) : Bool :=
-  (y'.beq c.y && decide (ir.exprLen c.y = c.real.chunks * c.real.width)) ||
+  (y'.beq c.y && decide (ir.exprLen c.y = c.mac.chunks * c.mac.width)) ||
     match y' with
     | .reindex idx (.concat y (.leaf z)) =>
-      y.beq c.y && decide (ir.exprLen c.y < c.real.chunks * c.real.width) &&
+      y.beq c.y && decide (ir.exprLen c.y < c.mac.chunks * c.mac.width) &&
         idx.toList ==
-          (IndexMap.zeroExtend 1 (ir.exprLen c.y) (c.real.chunks * c.real.width)).toList &&
+          (IndexMap.zeroExtend 1 (ir.exprLen c.y) (c.mac.chunks * c.mac.width)).toList &&
         decide ((ir.value z).size = 1) && ir.constAll z 0 1 (ir.domainField c.dy)
     | _ => false
 
@@ -1435,13 +1435,13 @@ def modularRowsB (pid : ℕ) (c : CrossPred) (t : ModularTail) : Bool :=
   decide (t.rows < ir.predicates.length) && (ir.predicate t.rows).role == .realization pid &&
     match (ir.predicate t.rows).body with
     | .equal d (.apply (.macConv r w nch taps) y') rhs .affine =>
-      d == c.dy && r == t.weights && taps == t.taps && w == c.real.width &&
-        nch == c.real.chunks && ir.modularOperandB c y' &&
-        ir.macWeightsB t.weights c.real &&
+      d == c.dy && r == t.weights && taps == t.taps && w == c.mac.width &&
+        nch == c.mac.chunks && ir.modularOperandB c y' &&
+        ir.macWeightsB t.weights c.mac &&
         (match macConvMax? w taps with
           | some m => t.accMax == nch * m + 1
           | none => false) &&
-        ir.modularRhsB c.dy c.real t rhs
+        ir.modularRhsB c.dy c.mac t rhs
     | _ => false
 
 /-- **The modular tail `t` of the MAC of predicate `pid`** (`ModularTail`) on the cross-field
@@ -1463,19 +1463,19 @@ The predicate, its body and the operands' reads are the core's (`MacCommon`). -/
 def modularTailB (pid : ℕ) (c : CrossPred) (t : ModularTail) : Bool :=
   decide (t.cells < ir.values.length) && (ir.value t.cells).domain == c.dy &&
     (match (ir.value t.cells).kind with
-      | .padCopy u m => u == c.real.tag && m == PadCopyMap.modularBits
+      | .padCopy u m => u == c.mac.tag && m == PadCopyMap.modularBits
       | _ => false) &&
-    decide ((ir.value t.cells).size = c.real.width) &&
+    decide ((ir.value t.cells).size = c.mac.width) &&
     decide (t.quotient < ir.rangeMessages.length) &&
     decide ((ir.rangeMessage t.quotient).half = t.accMax / 2) &&
-    decide ((ir.rangeMessage t.quotient).size = c.real.width) &&
-    decide ((ir.rangeMessage t.quotient).after = c.real.tag) &&
-    decide ((ir.rangeMessage t.quotient).phase = (ir.value c.real.tag).phase) &&
+    decide ((ir.rangeMessage t.quotient).size = c.mac.width) &&
+    decide ((ir.rangeMessage t.quotient).after = c.mac.tag) &&
+    decide ((ir.rangeMessage t.quotient).phase = (ir.value c.mac.tag).phase) &&
     decide (t.carries < ir.values.length) &&
     (match (ir.value t.carries).kind with
       | .late => true
       | _ => false) &&
-    decide ((ir.value t.carries).size = c.real.width) && decide (c.real.tag < t.carries) &&
+    decide ((ir.value t.carries).size = c.mac.width) && decide (c.mac.tag < t.carries) &&
     ir.carryBoolB c.dy t.carries &&
     ir.modularRowsB pid c t &&
     decide (t.minCharacteristic ≤ ir.charOf (ir.domainField c.dy))
@@ -1513,21 +1513,21 @@ H half (`RealizedProgram.MacHHoldsAt`). It is an ordinary affine row of its doma
 `equal` of the realized program. -/
 def macHPredB (pid : ℕ) (c : CrossPred) (p : ℕ) : Bool :=
   decide (p < ir.predicates.length) && (ir.predicate p).role == .realization pid &&
-    decide (ir.charOf c.real.macField = 2) &&
+    decide (ir.charOf c.mac.macField = 2) &&
     match (ir.predicate p).body with
     | .equal d (.add (.leaf u) (.apply (.sum n) (.mul (.leaf r)
         (.apply (.sum w) (.mul x' G))))) (.leaf z) _ =>
-      d == c.dx && u == c.real.tag && n == c.real.chunks && w == c.real.width &&
-        ir.zeroPadB (ir.domainField c.dx) (c.real.chunks * c.real.width) x' c.x &&
-        ir.macWeightsB r c.real &&
-        ir.genViewB c.real.chunks c.real.width c.real.macField G &&
-        ir.constAll z 0 1 c.real.macField
+      d == c.dx && u == c.mac.tag && n == c.mac.chunks && w == c.mac.width &&
+        ir.zeroPadB (ir.domainField c.dx) (c.mac.chunks * c.mac.width) x' c.x &&
+        ir.macWeightsB r c.mac &&
+        ir.genViewB c.mac.chunks c.mac.width c.mac.macField G &&
+        ir.constAll z 0 1 c.mac.macField
     | _ => false
 
 /-- **The H half of the MAC of predicate `pid`**: the compiler's own circuit (no `<mac>.H`
 predicate, `RealizedAt.macH`), or the H predicate `<mac>.H` (`macHPredB`). -/
 def macHalfB (pid : ℕ) (c : CrossPred) : Bool :=
-  match c.real.hPredicate with
+  match c.mac.hPredicate with
   | none => true
   | some q => ir.macHPredB pid c q
 

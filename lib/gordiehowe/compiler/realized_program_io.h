@@ -1,8 +1,7 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
 
-// GordieHowe: the realized program (realized_program.h) as bytes, the
-// compile cache's entry. write_program and read_program are inverse:
+// GordieHowe: the realized program (realized_program.h) as bytes, a runtime file's "program" section. write_program and read_program are inverse:
 // read_program(write_program(p)) is p, field for field, and a malformed
 // input reads as none (no partial program).
 
@@ -180,7 +179,7 @@ inline void put(W &w, const RealRef &x) {
   w.s(x.name);
 }
 inline void get(R &r, RealRef &x) {
-  x.kind = r.e<RealRef::Kind>(RealRef::kUnmodeled);
+  x.kind = r.e<RealRef::Kind>(RealRef::kLinkPublics);
   x.a = r.id();
   x.b = r.id();
   x.redraw = r.id();
@@ -252,7 +251,7 @@ inline void put(W &w, const Value &x) {
   w.strs(x.entries);
   w.u(x.ref);
   w.u(x.select);
-  w.u(x.modular_bits);
+  w.u(uint64_t(x.pad_map));
   w.u(x.cnode);
   w.ids(x.sources);
   w.s(x.unmodeled);
@@ -262,7 +261,7 @@ inline void get(R &r, Value &x) {
   x.domain = r.id();
   x.field = r.id();
   r.sizes(x.shape);
-  x.kind = r.e<Value::Kind>(Value::kRangeMessage);
+  x.kind = r.e<Value::Kind>(Value::kKeyPad);
   x.type = r.e<VType>(uint64_t(VType::kField));
   x.sub = r.s();
   x.phase = r.z();
@@ -280,7 +279,7 @@ inline void get(R &r, Value &x) {
   r.strs(x.entries);
   x.ref = r.id();
   x.select = r.id();
-  x.modular_bits = r.flag();
+  x.pad_map = r.e<Value::PadMap>(uint64_t(Value::PadMap::kCanonicalBits));
   x.cnode = r.id();
   r.ids(x.sources);
   x.unmodeled = r.s();
@@ -369,6 +368,24 @@ inline void put(W &w, const Predicate &x) {
     w.u(c.modular->rows);
     w.u(c.modular->weights);
     w.sizes(c.modular->taps);
+  }
+  w.u(x.link.has_value());
+  if (x.link) {
+    const LinkRealization &l = *x.link;
+    w.u(l.mask);
+    w.u(l.mask_bits);
+    w.u(l.otp);
+    w.u(l.circuit);
+    for (size_t v : {l.shared, l.bits, l.coords, l.trees, l.qbits,
+                     size_t(l.exact), l.group_bits, l.stride})
+      w.u(v);
+    w.s(l.generator);
+    w.strs(l.order_factors);
+    w.list(l.order_primes, [](W &w2, const LinkRealization::Pratt &y) {
+      w2.s(y.p);
+      w2.s(y.a);
+      w2.strs(y.factors);
+    });
   }
   w.list(x.reads, [](W &w2, const Read &y) { put(w2, y); });
   put_degree(w, x.degree);
@@ -466,6 +483,29 @@ inline void get(R &r, Predicate &x) {
     t.weights = r.id();
     r.sizes(t.taps);
     c.modular = std::move(t);
+  }
+  if (r.flag()) {
+    LinkRealization l;
+    l.mask = r.id();
+    l.mask_bits = r.id();
+    l.otp = r.id();
+    l.circuit = r.id();
+    l.shared = r.z();
+    l.bits = r.z();
+    l.coords = r.z();
+    l.trees = r.z();
+    l.qbits = r.z();
+    l.exact = r.flag();
+    l.group_bits = r.z();
+    l.stride = r.z();
+    l.generator = r.s();
+    r.strs(l.order_factors);
+    r.list(l.order_primes, [](R &r2, LinkRealization::Pratt &y) {
+      y.p = r2.s();
+      y.a = r2.s();
+      r2.strs(y.factors);
+    });
+    x.link = std::move(l);
   }
   r.list(x.reads, [](R &r2, Read &y) { get(r2, y); }, 1);
   get_degree(r, x.degree);
@@ -675,7 +715,7 @@ inline void get_index_maps(R &r, std::vector<std::vector<size_t>> &maps) {
 }  // namespace io_internal
 
 // The format's tag and version; bumped when the layout changes.
-inline constexpr uint64_t kProgramFormat = 16;
+inline constexpr uint64_t kProgramFormat = 18;
 
 inline std::vector<uint8_t> write_program(const Program &p) {
   using namespace io_internal;
@@ -940,7 +980,7 @@ inline std::optional<Program> read_program(const std::vector<uint8_t> &b) {
       get(r3, e.real);
     });
     r2.list(c.inputs, [](R &r3, InputBlock &x) {
-      x.kind = r3.e<InputBlock::Kind>(InputBlock::kFiller);
+      x.kind = r3.e<InputBlock::Kind>(InputBlock::kLinkShared);
       x.value = r3.id();
       get(r3, x.real);
       x.at = r3.z();

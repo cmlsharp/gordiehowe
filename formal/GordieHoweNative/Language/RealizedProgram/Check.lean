@@ -634,7 +634,8 @@ def kindOkB (v : ℕ) : Kind → Bool
   | .bits w sel =>
     decide (w < v) && decide (0 < sel.size) && sel.inRangeNat (ir.valueT w).size &&
       decide ((ir.valueT v).size % sel.size = 0)
-  | .padCopy u _ => (ir.valueT u).kind.isLate
+  | .padCopy u m =>
+    (ir.valueT u).kind.isLate || (m == .canonicalBits && (ir.valueT u).kind.isKeyPad)
   | .message u =>
     decide (u < v) && (ir.valueT u).kind.isLate && decide (ir.valueFieldT u = ir.valueFieldT v)
   | .bound e =>
@@ -755,6 +756,7 @@ def isCircuitInputT (S : CircuitSets) (v : ℕ) : Kind → Bool
   | .message _ => natMem S.pub v
   | .bound _ => true
   | .rangeMessage _ => natMem S.pub v
+  | .keyPad => natMem S.committed v
 
 /-- **`isCircuitInputT` at a circuit's sets, by scans of its input blocks** (`isCircuitInputT_circuitSets`):
 compiled code reads a circuit's inputs this way, building no set. -/
@@ -769,6 +771,7 @@ def isCircuitInputL (C : Circuit) (v : ℕ) : Kind → Bool
   | .message _ => C.inputs.any (·.isPubOf v)
   | .bound _ => true
   | .rangeMessage _ => C.inputs.any (·.isPubOf v)
+  | .keyPad => C.inputs.any (·.isCommittedOf v)
 
 theorem isCircuitInputT_circuitSets (C : Circuit) (v : ℕ) (k : Kind) :
     isCircuitInputT (circuitSets C) v k = isCircuitInputL C v k := by

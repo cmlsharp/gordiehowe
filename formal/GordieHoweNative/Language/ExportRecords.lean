@@ -30,11 +30,13 @@ namespace GordieHowe.RealizedProgram.Export
 
 /-- **The kind of a challenge point**: `field n` draws `n` field elements, each uniform in `K`;
 `outside e` draws one element uniform in `K` outside the elements `e` (the natural `m` names the
-field element `m · 1`); `columns t N` draws `t` distinct naturals below `N`. -/
+field element `m · 1`); `columns t N` draws `t` distinct naturals below `N`; `outsideEach n e`
+draws `n` elements, each as `outside e` in turn. -/
 inductive ChallengeKind where
   | field (elements : Nat)
   | outside (excluded : List Nat)
   | columns (t N : Nat)
+  | outsideEach (elements : Nat) (excluded : List Nat)
   deriving Repr, DecidableEq
 
 /-- **A challenge point** of the Fiat–Shamir transcript: its name, its kind, the number of
@@ -342,6 +344,25 @@ structure SealRecord where
 inductive Seal where
   | none
   | sealed (record : SealRecord)
+  deriving Repr, DecidableEq
+
+/-! ## The link -/
+
+/-- **A link's step on its odd domain** (C++ `V2DomainRecord::Link`): its transcript after the
+GKR sumcheck (the point `eta`, the message `mu`, and the rescalings' point `alpha` when the link
+is rescaled) and the masked quotients' bytes. -/
+structure LinkRecord where
+  /-- The moves in order. -/
+  transcript : List Move
+  /-- The masked quotients' bytes. -/
+  adviceBytes : Nat
+  deriving Repr, DecidableEq
+
+/-- **A domain's link circuit** (C++ `V2DomainRecord::link_single`): none (`none`) or the
+single-hand GKR of the link circuit on its binary domain. -/
+inductive LinkCircuit where
+  | none
+  | singleHand (gkr : SingleHandGkr)
   deriving Repr, DecidableEq
 
 end GordieHowe.RealizedProgram.Export

@@ -649,6 +649,7 @@ def read (e : ir.Env I) : ℕ → ∀ v : ℕ, ℕ → (I (ir.valueField v)).K
     | .message u => castElt (e.late u i + e.asg.pad u i)
     | .bound _ => e.asg.val v i
     | .rangeMessage r => ((e.ranges r i : ℕ) : (I (ir.valueField v)).K)
+    | .keyPad => e.asg.val v i
 
 /-- **The reader of the environment** `e`: every value read at the program's fuel. -/
 def reader (e : ir.Env I) : ir.Valuation I := ir.read e ir.fuel
@@ -691,6 +692,12 @@ theorem reader_of_bound (e : ir.Env I) {v : ℕ} {x : Expr}
 /-- **A pad copy reads the committed assignment.** -/
 theorem reader_of_padCopy (e : ir.Env I) {v u : ℕ} {m : PadCopyMap}
     (hk : (ir.value v).kind = .padCopy u m) : ir.reader e v = e.asg.val v := by
+  funext i
+  simp [reader, fuel, read, hk]
+
+/-- **A key pad reads the assignment in the source environment.** -/
+theorem reader_of_keyPad (e : ir.Env I) {v : ℕ} (hk : (ir.value v).kind = .keyPad) :
+    ir.reader e v = e.asg.val v := by
   funext i
   simp [reader, fuel, read, hk]
 
@@ -998,5 +1005,14 @@ theorem StatementOk.toNat_lt {x : ir.Valuation I} (hx : ir.StatementOk I x) {m :
   exact h i hi
 
 end
+
+/-- **A field of characteristic above `0` is a field of the program** (`field` reads `default`,
+of characteristic `0`, past the fields). -/
+theorem lt_fields_of_characteristic_pos {ir : RealizedProgram} {f : ℕ}
+    (h : 0 < (ir.field f).characteristic) : f < ir.fields.length := by
+  by_contra hf
+  rw [RealizedProgram.field, List.getD_eq_getElem?_getD,
+    List.getElem?_eq_none (Nat.le_of_not_lt hf), Option.getD_none] at h
+  exact absurd h (Nat.lt_irrefl 0)
 
 end GordieHowe.RealizedProgram

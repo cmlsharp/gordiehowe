@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "gordiehowe/folding/independent_sha256.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/lib/sha256.h"
 
@@ -38,9 +39,9 @@ inline std::vector<uint8_t> compress_parent(std::span<const uint8_t, 64> block) 
   for (size_t i = 0; i < 64; ++i) words[i / 4] = (words[i / 4] << 8) | block[i];
   FlatSHA256Witness::BlockWitness out;
   uint32_t iv[8];
-  std::copy_n(lib::sha2::kSha256.iv, 8, iv);
-  FlatSHA256Witness::transform_and_witness_block(words, iv, out.outw, out.oute,
-                                                 out.outa, out.h1);
+  for (size_t k = 0; k < 8; ++k) iv[k] = uint32_t(lib::sha2::kSha256.iv[k]);
+  FlatSHA256Witness::transform_and_witness_block(words, iv,
+                                                  out.outw, out.oute, out.outa, out.h1);
   std::vector<uint8_t> state(32);
   for (size_t i = 0; i < 32; ++i)
     state[i] = static_cast<uint8_t>(out.h1[i / 4] >> (24 - 8 * (i % 4)));
@@ -120,7 +121,7 @@ Ref<F, Bit, Committed> batched_sha256_id(const Scope &scope, Domain<F> &h,
   const auto tags = kc::constant_input(h, kc::constant_bytes({0x02}), Shape{1, 8})
       .reindex(std::vector<size_t>(count, 0), 0);
   const auto messages = tags.concat(current ^ swap, 1).concat(sibs ^ swap, 1);
-  assert_equal(sha::independent_calls(h, "merkle-parents", messages),
+  assert_equal(folding::independent_sha256(h, "merkle-parents", messages),
                states.reshape({count, 256}), "path.edges");
   const auto roots = states.at(1, kDepth - 1);
   return hash(scope, h, "payment",

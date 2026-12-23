@@ -42,8 +42,10 @@ struct SignedWalletSlice {
 // Optional SHA paths read their sibling bits directly from this same tape.
 class SignedWalletControlBlock {
  public:
+  // WALLET is the wallet system's proof layout (SignedWalletLayout).
   static std::optional<SignedWalletControlBlock> make(
-      const AggregateDigest& wallet_pin, std::span<const ByteVector> statements,
+      const ProofLayout& wallet, const AggregateDigest& wallet_pin,
+      std::span<const ByteVector> statements,
       std::span<const ByteVector> headers, const std::vector<uint64_t>& lengths,
       size_t terminal_cells, std::span<const SignedWalletPath> paths = {},
       SignedWalletFieldChecks fields = {}, std::span<const SignedWalletEvaluationInputs> opening = {},
@@ -66,7 +68,7 @@ class SignedWalletControlBlock {
     for (size_t l = 0; l < lengths.size(); ++l) {
       if (statements[l].size() != 1344 || bytes > limit - 8 || lengths[l] > limit - bytes - 8)
         return std::nullopt;
-      auto layout = SignedWalletLayout::from_header(headers[l], lengths[l]);
+      auto layout = SignedWalletLayout::from_header(wallet, headers[l], lengths[l]);
       if (!layout) return std::nullopt;
       auto& st = out.block.statements.emplace_back(statements[l]);
       st.insert(st.end(), headers[l].begin(), headers[l].end());
@@ -75,96 +77,98 @@ class SignedWalletControlBlock {
     }
     out.block.capacity = (bytes + 31) & ~size_t{31};
     const size_t bits = 8 * out.block.capacity;
-    out.program.stream_budget = 65536;
+    AggregateProgram program{};
+    program.stream_budget = 65536;
     auto set_field = [&](auto& p) {
       p.schedule = merkle_switch_schedule(bits + 1, terminal_cells);
       p.zero_pad = bits;
       p.bit_cells.resize(bits);
       std::iota(p.bit_cells.begin(), p.bit_cells.end(), 0);
     };
-    set_field(out.program.odd);
-    set_field(out.program.binary);
+    set_field(program.odd);
+    set_field(program.binary);
     const GF2_256<> h;
     size_t first = 0;
     std::vector<size_t> packet_starts;
     for (size_t l = 0; l < lengths.size(); ++l) {
       for (size_t b = 0; b < 64; ++b)
-        SignedWalletLayout::constrain_bit(out.program.binary, h, first+b, (lengths[l] >> b) & 1);
+        SignedWalletLayout::constrain_bit(program.binary, h, first+b, (lengths[l] >> b) & 1);
       first += 64;
       packet_starts.push_back(first);
-      if (!out.layouts_[l].constrain_controls(out.program.binary, first)) return std::nullopt;
+      if (!out.layouts_[l].constrain_controls(program.binary, first)) return std::nullopt;
       if (!opening.empty()) {
         const auto& a = opening[l][0].columns;
         const auto& hcols = opening[l][1].columns;
         if ((a && a->sampler) || (hcols && hcols->sampler)) {
           if (!a || !hcols || !a->sampler || !hcols->sampler ||
-              a->sampler->seed.size() != SignedWalletLayout::kSeedBytes ||
+              a->sampler->seed.size() != out.layouts_[l].seed_bytes() ||
               a->sampler->seed != hcols->sampler->seed) return std::nullopt;
-          for (size_t j = 0; j < SignedWalletLayout::kSeedBytes*8; ++j)
-            SignedWalletLayout::constrain_bit(out.program.binary, h, first+j,
+          for (size_t j = 0; j < out.layouts_[l].seed_bytes()*8; ++j)
+            SignedWalletLayout::constrain_bit(program.binary, h, first+j,
                                               (a->sampler->seed[j/8] >> (j%8)) & 1);
         }
       }
       first += 8 * lengths[l];
     }
     for (size_t b = first; b < bits; ++b)
-      SignedWalletLayout::constrain_bit(out.program.binary, h, b, false);
+      SignedWalletLayout::constrain_bit(program.binary, h, b, false);
     for (const auto& s : disclosed) {
       if (s.lane >= lengths.size() || s.offset > lengths[s.lane] ||
           s.bytes.size() > lengths[s.lane]-s.offset ||
-          !SignedWalletBatchDisclosure::pin_bytes(out.program.binary,
+          !SignedWalletBatchDisclosure::pin_bytes(program.binary,
               packet_starts[s.lane]+8*s.offset, s.bytes)) return std::nullopt;
     }
     std::vector<SignedWalletEvaluationInputs> derived;
     if (batch_prefix) {
       derived.assign(opening.begin(), opening.end());
-      if (!batch_prefix->bind(out.program.binary, statements, out.layouts_, packet_starts, derived))
+      if (!batch_prefix->bind(program.binary, statements, out.layouts_, packet_starts, derived))
         return std::nullopt;
       opening = derived;
     }
     size_t next_cell = bits + 1;
     for (const auto& path : paths) {
       if (path.lane >= lengths.size() ||
-          !out.bind_path(path, packet_starts[path.lane], next_cell, terminal_cells))
+          !out.bind_path(program.binary, path, packet_starts[path.lane], next_cell, terminal_cells))
         return std::nullopt;
     }
     size_t next_odd = bits + 1;
     if (fields.responses) {
-      if (!out.responses_.bind(out.program, out.layouts_, packet_starts, next_odd, next_cell))
+      if (!out.responses_.bind(program, out.layouts_, packet_starts, next_odd, next_cell))
         return std::nullopt;
-      const auto ac = out.program.odd.initial_claim_count(), hc = out.program.binary.initial_claim_count();
+      const auto ac = program.odd.initial_claim_count(), hc = program.binary.initial_claim_count();
       if (!ac || !hc || std::max(*ac, *hc) > SIZE_MAX / 64) return std::nullopt;
-      out.program.stream_budget = std::max(out.program.stream_budget, 64 * std::max(*ac, *hc));
+      program.stream_budget = std::max(program.stream_budget, 64 * std::max(*ac, *hc));
     }
-    if (fields.columns && !out.columns_.bind(out.program, out.layouts_, packet_starts, next_odd, next_cell))
+    if (fields.columns && !out.columns_.bind(program, out.layouts_, packet_starts, next_odd, next_cell))
       return std::nullopt;
     if (fields.fixed_fields &&
-        !out.fixed_.bind(out.program.odd, out.layouts_, packet_starts, fields.responses, next_odd))
+        !out.fixed_.bind(program.odd, out.layouts_, packet_starts, fields.responses, next_odd))
       return std::nullopt;
     if (!opening.empty() &&
-        (!out.odd_sumcheck_.bind(out.program.odd, out.layouts_, packet_starts, opening, next_odd) ||
-         !out.binary_sumcheck_.bind(out.program.binary, out.layouts_, packet_starts, opening, next_cell)))
+        (!out.odd_sumcheck_.bind(program.odd, out.layouts_, packet_starts, opening, next_odd) ||
+         !out.binary_sumcheck_.bind(program.binary, out.layouts_, packet_starts, opening, next_cell)))
       return std::nullopt;
     const bool solve = std::any_of(opening.begin(), opening.end(), [](const auto& lane) {
       return lane[0].columns.has_value() || lane[1].columns.has_value();
     });
     if (solve &&
-        (!out.odd_solve_.bind(out.program.odd, out.layouts_, packet_starts, out.columns_, opening, next_odd) ||
-         !out.binary_solve_.bind(out.program.binary, out.layouts_, packet_starts, out.columns_, opening, next_cell, leaves)))
+        (!out.odd_solve_.bind(program.odd, out.layouts_, packet_starts, out.columns_, opening, next_odd) ||
+         !out.binary_solve_.bind(program.binary, out.layouts_, packet_starts, out.columns_, opening, next_cell, leaves)))
       return std::nullopt;
     if (!leaves.empty() &&
-        (!solve || !out.leaves_.bind(out.program.binary, out.layouts_, packet_starts,
+        (!solve || !out.leaves_.bind(program.binary, out.layouts_, packet_starts,
                                      out.columns_, out.binary_solve_, leaves, next_cell)))
       return std::nullopt;
-    if (public_trees && (!solve || !public_trees->bind(out.program.binary, out.layouts_,
+    if (public_trees && (!solve || !public_trees->bind(program.binary, out.layouts_,
                                                       packet_starts, opening, leaves))) return std::nullopt;
     if (fields.responses || fields.columns || fields.fixed_fields)
-      out.program.odd.schedule = merkle_switch_schedule(next_odd, terminal_cells);
+      program.odd.schedule = merkle_switch_schedule(next_odd, terminal_cells);
     if (!paths.empty() || fields.responses || fields.columns)
-      out.program.binary.schedule = merkle_switch_schedule(next_cell, terminal_cells);
+      program.binary.schedule = merkle_switch_schedule(next_cell, terminal_cells);
     if (compact_switch) {
-      if (inverse_rate || !out.program.set_compact_switch(terminal_cells)) return std::nullopt;
-    } else if (!out.program.set_query_rate(inverse_rate)) return std::nullopt;
+      if (inverse_rate || !program.set_compact_switch(terminal_cells)) return std::nullopt;
+    } else if (!program.set_query_rate(inverse_rate)) return std::nullopt;
+    out.program = PinnedAggregateProgram(std::move(program));
     out.block.outer_pin = out.program.pin();
     return out;
   }
@@ -181,14 +185,14 @@ class SignedWalletControlBlock {
     const Fp64G4 a;
     const GF2_256<> h;
     AggregateAssignment w;
-    w.odd.assign(program.odd.cells(), a.zero());
-    w.binary.assign(program.binary.cells(), h.zero());
+    w.odd.assign(program->odd.cells(), a.zero());
+    w.binary.assign(program->binary.cells(), h.zero());
+    // Every tape bit is written, a 0/1 element chosen without a branch.
     for (size_t i = 0; i < tape.size(); ++i)
-      for (size_t b = 0; b < 8; ++b)
-        if ((tape[i] >> b) & 1) {
-          w.odd[8*i+b] = a.one();
-          w.binary[8*i+b] = h.one();
-        }
+      for (size_t b = 0; b < 8; ++b) {
+        w.odd[8*i+b] = ct::bit_elt(a, uint64_t(tape[i] >> b));
+        w.binary[8*i+b] = ct::bit_elt(h, uint64_t(tape[i] >> b));
+      }
     for (const auto& path : paths_) {
       auto input = path.input;
       for (const auto off : path.offsets) {
@@ -204,16 +208,16 @@ class SignedWalletControlBlock {
     }
     if (!responses_.fill(packets, w) || !columns_.fill(packets, w) || !fixed_.fill(packets, w.odd))
       return std::nullopt;
-    if (!odd_sumcheck_.fill(program.odd, w.odd) || !binary_sumcheck_.fill(program.binary, w.binary))
+    if (!odd_sumcheck_.fill(program->odd, w.odd) || !binary_sumcheck_.fill(program->binary, w.binary))
       return std::nullopt;
-    if (!odd_solve_.fill(program.odd, w.odd) || !binary_solve_.fill(program.binary, w.binary))
+    if (!odd_solve_.fill(program->odd, w.odd) || !binary_solve_.fill(program->binary, w.binary))
       return std::nullopt;
     if (!leaves_.fill(packets, w.binary)) return std::nullopt;
     return w;
   }
 
   AggregationBlock block{};
-  AggregateProgram program{};
+  PinnedAggregateProgram program;
 
   const SignedWalletColumns& columns() const { return columns_; }
 
@@ -228,7 +232,7 @@ class SignedWalletControlBlock {
   // Replace each source GKR slot by the public one, the shared zero slot,
   // the appropriate packet bit, or a fresh SHA intermediate. Renaming the
   // slots preserves each quadratic equation. Only intermediates need advice.
-  bool bind_path(const SignedWalletPath& path, size_t packet_start, size_t& next_cell,
+  bool bind_path(AggregateFieldProgram<GF2_256<>>& dst, const SignedWalletPath& path, size_t packet_start, size_t& next_cell,
                  size_t terminal_cells) {
     if (path.slots.empty() || path.slots.size() >= std::numeric_limits<size_t>::digits ||
         (path.start >> path.slots.size()) == 0) return false;
@@ -239,8 +243,7 @@ class SignedWalletControlBlock {
       binding.offsets.push_back(*off);
     }
     const AggregateMerklePath sha({}, std::span(&binding.input, 1), path.slots.size(), false, terminal_cells);
-    const auto& src = sha.program.binary;
-    auto& dst = program.binary;
+    const auto& src = sha.program->binary;
     const size_t used = sha.used_binary_cells();
     if (used > SIZE_MAX - next_cell || src.equations > SIZE_MAX - dst.equations) return false;
     std::vector<size_t> slots(1 + used);
@@ -262,7 +265,7 @@ class SignedWalletControlBlock {
       }
     }
     for (const auto& c : src.corners)
-      dst.corners.push_back({dst.equations + c.equation, slots[c.left], slots[c.right], c.coefficient});
+      dst.corner(dst.equations + c.equation, slots[c.left], slots[c.right], src.coefficient(c));
     dst.equations += src.equations;
     auto& statement = block.statements[path.lane];
     append_length(statement, path.domain);

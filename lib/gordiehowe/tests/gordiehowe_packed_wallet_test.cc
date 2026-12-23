@@ -199,19 +199,15 @@ TEST(PackedWallet, XofChallengeAndWriteBack) {
   test(false);
 }
 
-TEST(PackedWallet, AdmissionBeforeAllocation) {
+TEST(PackedWallet, Dimensions) {
   EXPECT_EQ(PackedWalletPlan::kLaneBytes, 15696u);
   EXPECT_EQ(PackedWalletEquations::words(256), size_t{1} << 27);
   EXPECT_EQ(PackedRoundBlock::kRetained, 11984u);
-  EXPECT_EQ(PackedWalletBlock::projected_bytes(256), 67'902'863'360ull);
-  EXPECT_EQ(PackedRoundBlock::projected_bytes(256), 118'185'359'360ull);
-  EXPECT_TRUE(PackedWalletBlock::fits(256));
-  EXPECT_TRUE(PackedRoundBlock::fits(256));
-  EXPECT_FALSE(PackedRoundBlock::fits(600));
-  EXPECT_FALSE(PackedRoundBlock::fits(SIZE_MAX));
-  EXPECT_FALSE(PackedWalletBlock::fits(0));
-  EXPECT_FALSE(PackedWalletBlock::fits(1024));
-  EXPECT_FALSE(PackedWalletBlock::fits(SIZE_MAX));
+  EXPECT_TRUE(PackedWalletBlock::valid(256));
+  EXPECT_TRUE(PackedRoundBlock::valid(256));
+  EXPECT_FALSE(PackedRoundBlock::valid(SIZE_MAX));
+  EXPECT_FALSE(PackedWalletBlock::valid(0));
+  EXPECT_FALSE(PackedWalletBlock::valid(SIZE_MAX));
 }
 
 }  // namespace

@@ -27,5 +27,11 @@ TYPED_TEST(MLDSANativeLiveRows, AdjointPaths) {
                                                                f.witness());
 }
 
+TYPED_TEST(MLDSANativeLiveRows, SkipPairs) {
+  Fixture<TypeParam> f;
+  auto prep = f.c->prepare(f.statement());
+  gordiehowe::threads_testing::expect_skip_pairs_same_proof(prep, f.witness());
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::examples::mldsa

@@ -12,27 +12,19 @@
 #include <cstddef>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "gordiehowe/compiler/compile_cache.h"
+#include "gordiehowe/compiler/runtime_file.h"
 #include "ligero/ligero_param.h"
 
 namespace proofs::gordiehowe {
 
 // Packing-tree chains by edge: (B, T) -> B = c0 < c1 < ... < cr = T.
 using ForcedChains = std::map<std::pair<size_t, size_t>, std::vector<size_t>>;
-
-// The compile cache of GH_COMPILE_CACHE, read once per process.
-inline CompileCache default_compile_cache() {
-  static const CompileCache c = [] {
-    const char *d = std::getenv("GH_COMPILE_CACHE");
-    return CompileCache{d == nullptr ? std::string() : std::string(d)};
-  }();
-  return c;
-}
 
 // The forced inverse rates of GH_TABLEAU_RATE, read once per process:
 // "R" (every domain) or "D=R;D=R" (the domains named), as (the rate of
@@ -77,12 +69,38 @@ inline size_t default_evaluation_test() {
   return r;
 }
 
+// The runtime-file directory of a process that compiles in one stage and
+// proves or verifies in another (the bench hook's split stages): with DIR
+// set, compile(S, P, OPTIONS) writes each system it compiles to
+// runtime_path(DIR, its name) (LOAD false), or loads each from there (LOAD
+// true; a missing or mismatched file is a RuntimeFileError). Set by the
+// program from its command line; no environment variable sets it.
+struct RuntimeDirectory {
+  std::string dir;
+  bool load = false;
+};
+inline RuntimeDirectory &runtime_directory() {
+  static RuntimeDirectory d;
+  return d;
+}
+// The runtime file of system NAME in DIR: DIR/NAME.runtime.ghc, the name's
+// characters outside [A-Za-z0-9._-] replaced by '_'.
+inline std::string runtime_path(const std::string &dir, const std::string &name) {
+  std::string nm;
+  for (char ch : name) {
+    const bool keep = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                      (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' ||
+                      ch == '_';
+    nm.push_back(keep ? ch : '_');
+  }
+  return dir + "/" + nm + ".runtime.ghc";
+}
+
 struct CompileOptions {
-  // Where compiled systems are cached (compiler/compile_cache.h): by
-  // default the directory the environment variable GH_COMPILE_CACHE names,
-  // off when it is unset or empty (the benches' hit-setup measurement sets
-  // it).
-  CompileCache cache = default_compile_cache();
+  // A runtime file (compiler/runtime_file.h) to load the system from in
+  // place of compiling it (system.h's load): the domains are built from its
+  // stored state and the system takes its digest. Null: compile.
+  std::shared_ptr<const compiler::RuntimeFile> runtime;
 
   // Measurement: pins what the placement rule would choose, so that a
   // benchmark can force each admissible target of a placement

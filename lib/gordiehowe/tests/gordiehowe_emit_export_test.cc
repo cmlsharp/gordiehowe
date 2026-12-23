@@ -1453,16 +1453,28 @@ TEST(GordieHoweEmitExport, WiringView) {
   decode(out[0]);
 }
 
-// A domain with two circuits has no single emitted circuit.
+// A domain emits its first circuit; a link circuit of the domain (a cross
+// equal's LinkRealization::circuit) follows it, and one that comes first is
+// refused.
 TEST(GordieHoweEmitExport, EmittedCircuit) {
   ir::Program p;
   p.circuits.resize(2);
   p.circuits[0].domain = 0;
   p.circuits[1].domain = 0;
+  EXPECT_EQ(ex::emitted_circuit(p, 0), 0u);
+  ir::Predicate q;
+  q.body = ir::Predicate::kCross;
+  q.link = ir::LinkRealization{};
+  q.link->circuit = 1;
+  p.predicates.push_back(q);
+  EXPECT_EQ(ex::emitted_circuit(p, 0), 0u);
+  p.predicates[0].link->circuit = 0;
   EXPECT_THROW(ex::emitted_circuit(p, 0), std::runtime_error);
+  p.predicates.clear();
   p.circuits[0].domain = 1;
   EXPECT_EQ(ex::emitted_circuit(p, 0), 1u);
   EXPECT_EQ(ex::emitted_circuit(p, 1), 0u);
+  EXPECT_THROW(ex::emitted_circuit(p, 2), std::runtime_error);
 }
 
 }  // namespace

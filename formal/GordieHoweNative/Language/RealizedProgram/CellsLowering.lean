@@ -31,7 +31,7 @@ def _root_.GordieHowe.RealizedProgram.PredBody.needsRoute (b : PredBody) : Bool 
 cross-field `equal` whose H half the compiler states by its own circuit
 (`MacRealization.ownH`). -/
 def _root_.GordieHowe.RealizedProgram.PredBody.needsH : PredBody → Bool
-  | .cross ⟨_, _, _, _, _, real⟩ => real.ownH
+  | .cross ⟨_, _, _, _, _, .mac real⟩ => real.ownH
   | _ => false
 
 end GordieHowe.RealizedProgram

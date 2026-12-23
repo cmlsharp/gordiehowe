@@ -21,7 +21,7 @@ struct SignedWalletPublicOpenings {
     std::array<Domain,2> out;
     for (size_t d = 0; d < 2; ++d) {
       const auto section = layout.sections()[d];
-      const size_t root = section.start+(d ? 1008 : 464);
+      const size_t root = layout.root_at(d);
       const size_t nonce = SignedWalletResponses::nonce_offset(layout, d);
       if (root+32 > nonce || nonce > section.end || section.end > packet.size()) return std::nullopt;
       std::copy_n(packet.begin()+root, 32, out[d].root.data);
@@ -113,7 +113,7 @@ struct SignedWalletPublicOpenings {
             d && !leaves.empty() ? std::span<const SignedWalletHLeaf>(leaves[i]) : std::span<const SignedWalletHLeaf>{};
         if (!(d ? verify(GF2_128<>{}, layouts[i], data, *columns, hidden)
                 : verify(Fp64G2{}, layouts[i], data, *columns, {}))) return false;
-        const size_t root = layouts[i].sections()[d].start + (d ? 1008 : 464);
+        const size_t root = layouts[i].root_at(d);
         const size_t nonce = SignedWalletResponses::nonce_offset(layouts[i], d);
         if (!SignedWalletBatchDisclosure::pin_bytes(p, starts[i]+8*root, data.root.data) ||
             !SignedWalletBatchDisclosure::pin_bytes(p, starts[i]+8*nonce, data.tail)) return false;

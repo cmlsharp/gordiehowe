@@ -11,13 +11,14 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: test modulus changed from 16777213 to 8380417
+// Modified 2026 by Chad Sharp and Paul Grubbs: test modulus changed from 16777213 to 8380417, and products against a schoolbook reference at reduction boundaries
 
 #include "algebra/fp24_6.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <random>
 
 #include "algebra/fp24.h"
 #include "algebra/nat.h"
@@ -144,6 +145,136 @@ TEST(Fp24_6, Exhaustive) {
         }
       }
     }
+  }
+}
+
+// The product at large coefficients (random, and m - 1, where every folded
+// coefficient is largest) equals the convolution folded and reduced in
+// 128-bit arithmetic.
+TEST(Fp24_6, MulLargeCoefficients) {
+  std::mt19937_64 g(11);
+  for (size_t t = 0; t < 4096; ++t) {
+    std::array<uint64_t, 6> a, b;
+    for (size_t i = 0; i < 6; ++i) {
+      a[i] = t % 4 == 0 ? kP - 1 : g() % kP;
+      b[i] = t % 8 == 0 ? kP - 1 : g() % kP;
+    }
+    std::array<unsigned __int128, 6> c{};
+    for (size_t i = 0; i < 6; ++i)
+      for (size_t j = 0; j < 6; ++j) {
+        const unsigned __int128 z = (unsigned __int128)a[i] * b[j];
+        if (i + j < 6) {
+          c[i + j] += z;
+        } else {
+          c[i + j - 6] += kBeta * z;
+        }
+      }
+    std::array<uint64_t, 6> r;
+    for (size_t i = 0; i < 6; ++i) r[i] = uint64_t(c[i] % kP);
+    ASSERT_EQ(ext.of_scalar_field(r),
+              ext.mulf(ext.of_scalar_field(a), ext.of_scalar_field(b)))
+        << t;
+  }
+}
+
+// The schoolbook product of coefficient vectors, folded by x^6 = beta and
+// reduced in 128-bit arithmetic: the reference for the tests below.
+std::array<uint64_t, 6> schoolbook(const std::array<uint64_t, 6>& a,
+                                   const std::array<uint64_t, 6>& b) {
+  std::array<unsigned __int128, 6> c{};
+  for (size_t i = 0; i < 6; ++i)
+    for (size_t j = 0; j < 6; ++j) {
+      const unsigned __int128 z = (unsigned __int128)a[i] * b[j];
+      c[(i + j) % 6] += i + j < 6 ? z : kBeta * z;
+    }
+  std::array<uint64_t, 6> r;
+  for (size_t i = 0; i < 6; ++i) r[i] = uint64_t(c[i] % kP);
+  return r;
+}
+
+// Products whose folded coefficients are large multiples of m, or one off
+// them, where the reduction's quotient estimate is closest to wrong.
+// Coefficient k of A Y, with A's coefficients all a, is a times
+// S_k = sum_{j <= k} y_j + beta sum_{j > k} y_j; Y's other coefficients are
+// m - 1 and y_k is set so that S_k = D mod m.
+TEST(Fp24_6, MulAtReductionBoundaries) {
+  std::mt19937_64 g(13);
+  for (uint64_t a : {kP - 1, kP - 2, kP / 2, uint64_t{1}, uint64_t{2}}) {
+    for (size_t k = 0; k < 6; ++k) {
+      for (uint64_t d : {uint64_t{0}, uint64_t{1}, kP - 1}) {
+        for (size_t t = 0; t < 64; ++t) {
+          std::array<uint64_t, 6> y;
+          for (size_t j = 0; j < 6; ++j) y[j] = t == 0 ? kP - 1 : g() % kP;
+          uint64_t s = 0;
+          for (size_t j = 0; j < 6; ++j)
+            if (j != k) s = (s + (j < k ? 1 : kBeta) * y[j]) % kP;
+          y[k] = (d + kP - s) % kP;
+          const std::array<uint64_t, 6> x{a, a, a, a, a, a};
+          const Elt got =
+              ext.mulf(ext.of_scalar_field(x), ext.of_scalar_field(y));
+          ASSERT_EQ(ext.of_scalar_field(schoolbook(x, y)), got)
+              << a << " " << k << " " << d << " " << t;
+          ASSERT_EQ(got.e[k], base.of_scalar((a % kP) * d % kP))
+              << a << " " << k << " " << d << " " << t;
+        }
+      }
+    }
+  }
+}
+
+// x^i x^j is x^(i + j), times beta past x^5; a product in place of either
+// factor (mul(a, a) included) equals the schoolbook product.
+TEST(Fp24_6, MulMonomialsAndInPlace) {
+  for (size_t i = 0; i < 6; ++i)
+    for (size_t j = 0; j < 6; ++j) {
+      std::array<uint64_t, 6> xi{}, xj{}, want{};
+      xi[i] = 1;
+      xj[j] = 1;
+      want[(i + j) % 6] = i + j < 6 ? 1 : kBeta;
+      EXPECT_EQ(ext.of_scalar_field(want),
+                ext.mulf(ext.of_scalar_field(xi), ext.of_scalar_field(xj)))
+          << i << " " << j;
+    }
+  std::mt19937_64 g(17);
+  for (size_t t = 0; t < 1024; ++t) {
+    std::array<uint64_t, 6> a, b;
+    for (size_t i = 0; i < 6; ++i) {
+      a[i] = t % 2 == 0 ? kP - 1 - (g() % 3) : g() % kP;
+      b[i] = g() % kP;
+    }
+    Elt x = ext.of_scalar_field(a);
+    ext.mul(x, x);
+    ASSERT_EQ(ext.of_scalar_field(schoolbook(a, a)), x) << t;
+    Elt y = ext.of_scalar_field(b);
+    Elt z = ext.of_scalar_field(a);
+    ext.mul(y, z);
+    ASSERT_EQ(ext.of_scalar_field(schoolbook(b, a)), y) << t;
+    ext.mul(z, ext.of_scalar_field(b));
+    ASSERT_EQ(y, z) << t;
+  }
+}
+
+// A lazy sum of products (Accum) equals the sum of the reduced products,
+// at the largest coefficients (m - 1, which make every convolution
+// coefficient largest) and past several of its reductions.
+TEST(Fp24_6, MacMatchesMulAdd) {
+  const uint64_t top = kP - 1;
+  const Elt big = ext.of_scalar_field(
+      std::array<uint64_t, 6>{top, top, top, top, top, top});
+  const Elt small = ext.of_scalar_field(
+      std::array<uint64_t, 6>{3, top, 5, 0, top - 7, 11});
+  for (size_t n : {size_t(1), size_t(Fp24_6::kLazy),
+                   size_t(Fp24_6::kLazy) + 1, 3 * size_t(Fp24_6::kLazy) + 5}) {
+    Fp24_6::Accum acc{};
+    Elt want = ext.zero();
+    Elt x = big;
+    for (size_t i = 0; i < n; ++i) {
+      const Elt &y = i % 3 == 2 ? small : big;
+      ext.mac(acc, x, y);
+      ext.add(want, ext.mulf(x, y));
+      if (i % 5 == 4) x = ext.addf(x, small);
+    }
+    EXPECT_EQ(ext.reduce(acc), want) << n;
   }
 }
 

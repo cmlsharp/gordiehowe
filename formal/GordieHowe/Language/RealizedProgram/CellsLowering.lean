@@ -105,14 +105,14 @@ holding its key**: `p` is a cross-field `equal` whose H half the compiler states
 (`MacRealization.ownH`) and whose key is held by a value of the key's field
 (`RealizedProgram.chalNode`). -/
 def MacHNode (p : ℕ) : Prop :=
-  ∃ dx x dy y k real v, (ir.predicate p).body = .cross ⟨dx, x, dy, y, k, real⟩ ∧
+  ∃ dx x dy y k real v, (ir.predicate p).body = .cross ⟨dx, x, dy, y, k, .mac real⟩ ∧
     real.ownH = true ∧ ir.chalNode real.key = some v ∧
       ir.valueField v = ir.chalField real.key
 
 /-- **An entry of a GKR circuit the honest prover covers**: a Boolean check or a placed predicate of
 the program, the LogUp identity of a group of a table, an alignment check, or a realization circuit
 given no meaning (`named`, `unmodeled`), or the H half of a cross-field `equal` with a value holding
-its key (`MacHNode`). -/
+its key (`MacHNode`), or a tree of a link (`linkTreeOkB`). -/
 def EntryOk : CircuitEntry → Prop
   | .typeCheck p => p < ir.predicates.length
   | .alignment _ => True
@@ -122,6 +122,7 @@ def EntryOk : CircuitEntry → Prop
   | .realization (.macH p) => p < ir.predicates.length ∧ ir.MacHNode p
   | .realization (.named _) => True
   | .realization (.unmodeled _) => True
+  | .realization (.linkTree p t) => ir.linkTreeOkB p t = true
 
 /-- **The H half of predicate `p` is covered**: a predicate that needs its H half hosted
 (`PredBody.needsH`) has it as a realization circuit of a GKR circuit of a domain; any other
@@ -243,15 +244,16 @@ theorem realizedAdmits_of_mod {p d : ℕ} {e e' : Expr} {real : ModRealization}
 when a value of the key's
 field holds the key. -/
 theorem macHHolds_reader_iff {I : Interp} (e : ir.Env I) {p : ℕ} {c : CrossPred} {v : ℕ}
-    (hb : (ir.predicate p).body = .cross c) (hn : c.real.ownH = true)
-    (hv : ir.chalNode c.real.key = some v) (hf : ir.valueField v = ir.chalField c.real.key) :
-    ir.MacHHolds (ir.reader e) p ↔ ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real) := by
-  have hκ : (fun i : Fin (c.real.keys.keySize c.real.chunks) =>
-      (castElt (ir.reader e v i) : (I c.real.macField).K)) = macKeyCoords e c.real :=
+    (hb : (ir.predicate p).body = .cross c) (hr : c.real.isMac = true) (hn : c.mac.ownH = true)
+    (hv : ir.chalNode c.mac.key = some v) (hf : ir.valueField v = ir.chalField c.mac.key) :
+    ir.MacHHolds (ir.reader e) p ↔ ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac) := by
+  have hκ : (fun i : Fin (c.mac.keys.keySize c.mac.chunks) =>
+      (castElt (ir.reader e v i) : (I c.mac.macField).K)) = macKeyCoords e c.mac :=
     funext fun i => by
       unfold macKeyCoords
       rw [← ir.reader_chalNode e hv hf (i := i), castElt_castElt_eq, if_pos hf]
-  simp only [MacHHolds, hb, hn, hv, macKeyVec, hκ]
+  obtain ⟨r, hr⟩ := CrossPred.isMac_iff.1 hr
+  simp only [MacHHolds, hb, hr, hn, hv, macKeyVec, hκ]
 
 /-- **A node-typed value decided at its cells** is a committed value or a pad copy of the domain
 (`isCellValue`) whose type is `Field`, its node's subfield, or `Bit` at a node. -/
@@ -379,14 +381,17 @@ node-typed value is a cell of its domain, which lies in its base, its type's nod
 node is `{0, 1}`, `Interp.BitNodes`), a bit view, whose readings are bits, or a late value whose
 message and pad lie in its type's node; the range messages' coordinates are bounded at every layout
 environment (`ranges_layoutEnv`). `hadd`, `hz`, `hbit`, `hI` and `hL` are properties of the
-model; `hwf` is a decided item. -/
+model; `hwf` is a decided item. The cells do not bind a link's `X_A` to its `X_H` (that is the
+link's own proof), so the environment's reader being linked is the hypothesis `hlk`. -/
 theorem realizedAt_of_holds (hv : ir.CellsValid) (hl : ir.Local treeNodes)
     (hadd : ir.BitsBatchAdditive I) (hz : ir.ZeroDecodes I) (hbit : I.BitNodes ir)
     (hwf : ir.WellFormed) (hI : I.Registered ir) {primeNodes : ℕ → List String}
     (hL : I.Lawful ir primeNodes) {x : ir.Valuation I}
     {a : ∀ d : Fin ir.domains.length, ir.Cell d → (I (ir.domainField d)).K}
-    {r : (ir.layout I).Run} (h : ∀ d : Fin ir.domains.length, (ir.domainOf I d).Holds x (a d) r) :
+    {r : (ir.layout I).Run} (h : ∀ d : Fin ir.domains.length, (ir.domainOf I d).Holds x (a d) r)
+    (hlk : ir.Linked (ir.reader (ir.layoutEnv I x (ir.bindAsg (ir.ofAllCells I a)) r))) :
     ir.Realized I x (ir.ofAllCells I a) r where
+  linked := hlk
   equal p hp heq := by
     obtain ⟨pid, hpid, rfl⟩ := exists_index_of_mem hp
     rcases hv.equal pid hpid (by simp [PredBody.needsRoute, heq]) with ⟨d, hd, hlow⟩ | hre
@@ -430,9 +435,11 @@ theorem realizedAt_of_holds (hv : ir.CellsValid) (hl : ir.Local treeNodes)
       (h ⟨_, hcd⟩).circuit ⟨c, rfl⟩
     exact (ir.logupHoldsAt_reader_iff_redraw _ hnode hf).1
       ((logupHoldsAt_cellValuation_iff hl a ⟨_, hcd⟩ rfl hc).1 (hcirc _ hc))
-  macH p hp c hb hn := by
-    rcases c with ⟨dx, x', dy, y, k, real⟩
-    dsimp only at hn ⊢
+  macH p hp c hb hr hn := by
+    rcases c with ⟨dx, x', dy, y, k, real | real⟩
+    swap
+    · cases hr
+    dsimp only [CrossPred.mac_mk_mac] at hn ⊢
     obtain ⟨pid, hpid, rfl⟩ := exists_index_of_mem hp
     obtain ⟨cc, hcd, hcc⟩ := hv.macH pid hpid (by simp [PredBody.needsH, hb, hn])
     obtain ⟨-, dx', x'', dy', y', k', real', v, hb', hn', hv', hf⟩ := hv.entries cc cc.2 _ hcc
@@ -441,7 +448,7 @@ theorem realizedAt_of_holds (hv : ir.CellsValid) (hl : ir.Local treeNodes)
     have hcirc : ir.CircuitHolds I cc
         (ir.cellValuation I (ir.circuit cc).domain x r (a ⟨_, hcd⟩)) :=
       (h ⟨_, hcd⟩).circuit ⟨cc, rfl⟩
-    exact (macHHolds_reader_iff _ hb hn hv' hf).1
+    exact (macHHolds_reader_iff _ hb rfl hn hv' hf).1
       ((macHHolds_cellValuation_iff hl a ⟨_, hcd⟩ rfl hcc).1 (hcirc _ hcc))
   ranges := ir.ranges_layoutEnv x _ r
   types v hv' hsrc i hi := by
@@ -454,11 +461,14 @@ theorem realizedAt_of_holds (hv : ir.CellsValid) (hl : ir.Local treeNodes)
       have hdom : ir.domainField d = ir.valueField v := (ir.isCellValue_valueField hcell).symm
       have hread : ir.reader (ir.layoutEnv I x (ir.bindAsg (ir.ofAllCells I a)) r) v i =
           castElt (a d ⟨_, hkey⟩) := by
-        rcases ir.isCellValue_kind hcell with hk | ⟨u, m, hk⟩
+        rcases ir.isCellValue_kind hcell with hk | ⟨u, m, hk⟩ | hk
         · rw [reader_of_priv _ hk]
           simp only [layoutEnv, ir.bindAsg_val_of_isBound (v := v) _ (by rw [hk]; rfl),
             (asgAgree_ofAllCells a d).val v rfl, ofCells, hkey, ↓reduceDIte]
         · rw [reader_of_padCopy _ hk]
+          simp only [layoutEnv, ir.bindAsg_val_of_isBound (v := v) _ (by rw [hk]; rfl),
+            (asgAgree_ofAllCells a d).val v rfl, ofCells, hkey, ↓reduceDIte]
+        · rw [reader_of_keyPad _ hk]
           simp only [layoutEnv, ir.bindAsg_val_of_isBound (v := v) _ (by rw [hk]; rfl),
             (asgAgree_ofAllCells a d).val v rfl, ofCells, hkey, ↓reduceDIte]
       rw [hread]
@@ -531,16 +541,18 @@ variable (I) in
 /-- **The cells lowering**: from the realized program to the predicates of the program's domains
 (`RealizedProgram.domainOf`), on their cells, for local domains (`RealizedProgram.Local`). The projection reads
 the committed assignment from every domain's cells (`RealizedProgram.ofAllCells`); no event
-(`realizedAt_of_holds`). -/
+(`realizedAt_of_holds`). The program has no link in the exponent (`hlk`), so every reader is
+linked (`linked_of_linkSites_eq_nil`). -/
 def cellsLowering (hv : ir.CellsValid) (hl : ir.Local treeNodes) (hadd : ir.BitsBatchAdditive I)
     (hz : ir.ZeroDecodes I) (hbit : I.BitNodes ir) (hwf : ir.WellFormed) (hI : I.Registered ir)
-    {primeNodes : ℕ → List String} (hL : I.Lawful ir primeNodes) :
+    {primeNodes : ℕ → List String} (hL : I.Lawful ir primeNodes) (hlk : ir.linkSites = []) :
     Lowering (ir.layout I) (ir.Realized I)
       (GordieHowe.Domain.lowered fun d : Fin ir.domains.length => ir.domainOf I d) where
   proj a := ir.ofAllCells I a
   event _ _ _ _ := False
   challengeUse _ _ _ _ _ _ := Iff.rfl
-  sound _ _ _ h := .inl (realizedAt_of_holds hv hl hadd hz hbit hwf hI hL h)
+  sound _ _ _ h :=
+    .inl (realizedAt_of_holds hv hl hadd hz hbit hwf hI hL h (ir.linked_of_linkSites_eq_nil hlk _))
 
 /-! ## The honest prover -/
 

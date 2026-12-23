@@ -3,11 +3,15 @@
 
 // GordieHowe tests (gordiehowe_batch_test binary): SHAKE256 through the
 // Keccak-f library function, in each PQ profile, and its tampered
-// witnesses and messages; the prover's reused working buffers.
+// witnesses and messages; the prover's reused working buffers; a load
+// that expands the bit views' templates concurrently.
 
+#include <memory>
 #include <thread>
 
 #include "gordiehowe/compiler/prover_scratch.h"
+#include "gordiehowe/compiler/runtime_file.h"
+#include "gordiehowe/threads.h"
 #include "gordiehowe/tests/gordiehowe_batch_test.h"
 
 namespace proofs::gordiehowe {
@@ -335,6 +339,80 @@ TEST(GordieHoweBatch, ReusedScratchKeepsProofs) {
   for (int r = 0; r < 3; ++r)
     EXPECT_TRUE(prep.verify(prep.prove(w, rng, multi))) << r;
   EXPECT_EQ(prep.prove(w, rng, opt), first);
+}
+
+// The verifier's working buffers keep their capacity from verification to
+// verification too: one proof and a copy with one byte changed, verified
+// in turn, one after another and from several threads at once, keep their
+// verdicts, so a rejected verification leaves nothing a later one reads.
+TEST(GordieHoweBatch, ReusedScratchKeepsVerdicts) {
+  ShakeSystem t(150, 64, 4, 64);
+  auto c = compile(t.cs);
+  auto prep = c->prepare(t.statement());
+  const Assignment w = t.witness();
+  ProveOptions opt;
+  opt.multithreaded = false;
+  opt.fixed_seed = 20261211;
+  SecureRandomEngine rng;
+  const auto good = prep.prove(w, rng, opt);
+  auto bad = good;
+  bad[bad.size() / 2] ^= 1;
+  for (int r = 0; r < 3; ++r) {
+    EXPECT_TRUE(prep.verify(good)) << r;
+    EXPECT_FALSE(prep.verify(bad)) << r;
+  }
+  std::vector<int> verdict(8, -1);
+  std::vector<std::thread> threads;
+  for (size_t i = 0; i < verdict.size(); ++i)
+    threads.emplace_back([&, i] {
+      verdict[i] = prep.verify(i % 2 == 0 ? good : bad) ? 1 : 0;
+    });
+  for (auto &th : threads) th.join();
+  for (size_t i = 0; i < verdict.size(); ++i)
+    EXPECT_EQ(verdict[i], i % 2 == 0 ? 1 : 0) << i;
+  EXPECT_TRUE(prep.verify(good));
+}
+
+
+// ------------------------------------------------- concurrent expansion --
+
+// A system loaded from its runtime file expands its bit views' templates
+// (BitViewMap::expand_all) on the calling thread, or concurrently under a
+// runner: either way its fixed-seed proof is the fresh compile's bytes,
+// and each verifies the other's.
+TEST(GordieHoweBatch, ConcurrentExpansionKeepsProofs) {
+  ShakeSystem t(150, 64, 4, 64);
+  const auto fresh = compile(t.cs);
+  // More than one template, so that the runner's tasks differ.
+  const std::string r = fresh->report();
+  const size_t at = r.find(" templates, ");
+  ASSERT_NE(at, std::string::npos) << r;
+  const size_t from = r.rfind(' ', at - 1) + 1;
+  EXPECT_GT(std::stoul(r.substr(from, at - from)), 1u) << r;
+  CompileOptions o;
+  o.runtime = std::make_shared<const compiler::RuntimeFile>(
+      compiler::RuntimeFile::parse(runtime_file(*fresh).bytes()));
+  const auto serial = compile(t.cs, CompileProfile{}, o);
+  std::unique_ptr<const Sys::Compiled> concurrent;
+  {
+    internal::TaskPool pool(3);
+    parallel::Scope scope(&pool);
+    concurrent = compile(t.cs, CompileProfile{}, o);
+  }
+  ASSERT_TRUE(serial->loaded());
+  ASSERT_TRUE(concurrent->loaded());
+  ProveOptions opt;
+  opt.multithreaded = false;
+  opt.fixed_seed = 20261222;
+  const Assignment w = t.witness();
+  SecureRandomEngine rng;
+  const auto want = fresh->prepare(t.statement()).prove(w, rng, opt);
+  const auto a = serial->prepare(t.statement()).prove(w, rng, opt);
+  const auto b = concurrent->prepare(t.statement()).prove(w, rng, opt);
+  EXPECT_EQ(a, want);
+  EXPECT_EQ(b, want);
+  EXPECT_TRUE(concurrent->prepare(t.statement()).verify(want));
+  EXPECT_TRUE(fresh->prepare(t.statement()).verify(b));
 }
 
 }  // namespace

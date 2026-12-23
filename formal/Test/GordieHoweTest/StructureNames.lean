@@ -118,7 +118,7 @@ example : failOf (ir.predNameE 271 "h2p.select.start") = some ⟨271, 0, .nameMi
 
 /-- Domain `H`'s packing facts at its field, field `0`. -/
 abbrev fieldPkH := interp.packingAt (show 0 = ir.domainField 0 by decide +kernel)
-  RealizedProgram.gf128Packing
+  (FieldKey.gf128.packing [])
 
 /-- Domain `H`'s packing edges. -/
 abbrev edgesH : List PackingEdge := Params.params.packingOf 0

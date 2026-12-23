@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "gordiehowe/folding/independent_sha256.h"
 #include "gordiehowe/folding/merkle_path_cut.h"
 #include "gordiehowe/lib/sha256.h"
 #include "gordiehowe/system.h"
@@ -47,7 +48,7 @@ struct MerklePathCircuit {
     auto tags = h.constant(Bit{}, tag, Shape{1, 8})
                      .reindex(std::vector<size_t>(b * d, 0), 0);
     auto msg = tags.concat(children ^ swap, 1).concat(siblings ^ swap, 1);
-    auto hashed = lib::sha256::sha256_internal::independent_calls(h, "node", msg);
+    auto hashed = independent_sha256(h, "node", msg);
     assert_equal(hashed, parents, "path-edges");
   }
 

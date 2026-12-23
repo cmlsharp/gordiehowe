@@ -9,7 +9,9 @@ public import GordieHoweCerts.Applications.Falcon512.Emulated.QROMParams.Theorem
 public import GordieHoweCerts.Applications.Falcon512.Emulated.ROMParams.Figures
 public import GordieHoweCerts.Applications.Falcon512.Emulated.ROMParams.Theorem
 public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params
+public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params.Figures
 public import GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams
+public import GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams.Figures
 public import GordieHoweCerts.Applications.Falcon512.Native.QROMParams.Figures
 public import GordieHoweCerts.Applications.Falcon512.Native.QROMParams.Theorem
 public import GordieHoweCerts.Applications.Falcon512.Native.ROMParams.Figures
@@ -48,8 +50,10 @@ public import GordieHoweCerts.Applications.MLDSA44.Emulated.QROMParams.Theorem
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.ROMParams.Figures
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.ROMParams.Theorem
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2Params
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2Params.Figures
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2Params.ProgramFacts
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.Figures
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2QParams.ProgramFacts
 public import GordieHoweCerts.Applications.MLDSA44.Native.QROMParams
 public import GordieHoweCerts.Applications.MLDSA44.Native.QROMParams.Figures
@@ -87,34 +91,6 @@ public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2Params.Theorem
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.RingForger
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.RingScheme
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.Theorem
-public import GordieHoweCerts.Applications.SignedPayment.BranchCert
-public import GordieHoweCerts.Applications.SignedPayment.FreshOpening
-public import GordieHoweCerts.Applications.SignedPayment.GkrCircuit
-public import GordieHoweCerts.Applications.SignedPayment.GkrInput
-public import GordieHoweCerts.Applications.SignedPayment.GkrLogical
-public import GordieHoweCerts.Applications.SignedPayment.GkrPointPlan
-public import GordieHoweCerts.Applications.SignedPayment.GkrRootPrefix
-public import GordieHoweCerts.Applications.SignedPayment.GkrRows
-public import GordieHoweCerts.Applications.SignedPayment.HAffinePacket
-public import GordieHoweCerts.Applications.SignedPayment.HBitStagePacket
-public import GordieHoweCerts.Applications.SignedPayment.HProductFromPacket
-public import GordieHoweCerts.Applications.SignedPayment.HViewInputs
-public import GordieHoweCerts.Applications.SignedPayment.HViewMap
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnBlock
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnCheckedBlock
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnContext
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnDecode
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnKnowledge
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnLayoutReplay
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnPinReplay
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnPublicReplay
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnVariableKnowledge
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnVariableWire
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnSource
-public import GordieHoweCerts.Applications.SignedPayment.PrivateColumnWire
-public import GordieHoweCerts.Applications.SignedPayment.Release
-public import GordieHoweCerts.Applications.SignedPayment.DisclosedRelease
-public import GordieHoweCerts.Applications.SignedPayment.RootChild
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.Certified
 public import GordieHoweCerts.Generated.Falcon512.Emulated.QROMParams.NameFacts
 public import GordieHoweCerts.Generated.Falcon512.Emulated.ROMParams.Certified
@@ -223,8 +199,6 @@ public import GordieHoweCerts.Generated.SHA3.Batched1KiB.ROMParams.Certified
 public import GordieHoweCerts.Generated.SHA3.Batched32KiB.ROMParams.Certified
 public import GordieHoweCerts.Generated.SHA3.Batched8KiB.ROMParams.Certified
 public import GordieHoweCerts.PaperManifest
-public import GordieHoweCerts.Applications.SignedPayment.HSourcePorts
-public import GordieHoweCerts.Applications.SignedPayment.OddSourcePorts
 
 @[expose] public section
 

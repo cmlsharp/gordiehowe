@@ -525,8 +525,16 @@ int main(int argc, char** argv) {
     const int warmups = int(flags.num("warmups"));
     // Unreported warm-ups per case: fault retained circuits into memory and
     // exercise the complete proof path before collecting the report rounds.
+    // The first warm-up is a case's cold first proof, printed apart:
+    //   PQ_COLD <case> commit_ms=MS prove_ms=MS verify_ms=MS
     for (int i = 0; i < warmups; ++i)
-      for (auto& c : cases) { printf("WARMUP %s\n", c.name.c_str()); c.run(); }
+      for (auto& c : cases) {
+        printf("WARMUP %s\n", c.name.c_str());
+        const proofs::bench::RunResult r = c.run();
+        if (i == 0)
+          printf("PQ_COLD %s commit_ms=%.3f prove_ms=%.3f verify_ms=%.3f\n",
+                 c.name.c_str(), r.commit_ms, r.prove_ms, r.verify_ms);
+      }
     proofs::bench::interleave(cases, trials);
     for (auto& w : workers) w->finish();
   } catch (const std::exception& e) {

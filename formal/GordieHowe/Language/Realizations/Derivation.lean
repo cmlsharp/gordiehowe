@@ -105,9 +105,9 @@ structure DerivationsValid (primeNodes : ℕ → List String) (sr : List (ℕ ×
   shared : ∀ k < D.shared.length, ir.entryB primeNodes sr D.ctx k (D.shared.getD k default) = true
   /-- Every table is valid (the structural part the events read). -/
   tables : ∀ t < ir.tables.length, ir.TableOk t
-  /-- Every cross-field `equal` has a covered MAC realization (the structural part the events
-  read). -/
-  macs : ∀ p c, ir.CrossAt p c → ir.macCoreOkB p c = true
+  /-- Every MAC-realized cross-field `equal` has a covered MAC realization (the structural part
+  the events read). -/
+  macs : ∀ p c, ir.CrossAt p c → c.real.isMac = true → ir.macCoreOkB p c = true
   /-- Every lookup `in` has its interval-free shape (the structural part the honest prover's
   histograms read). -/
   lookups : ∀ pid < ir.predicates.length, ∀ d recs set r,
@@ -181,6 +181,19 @@ theorem stepFact_sound (hM : ir.DerivModel I primeNodes) (hR : ir.RedrawsOk)
   | liftConst k a => exact .inl (liftConstFact_sound hM.wf hM.registered hM.lawful hK hfs hf)
   | rangeNat k => exact .inl (rangeNatFact_sound hfs hf)
   | holdsIn k => exact .inl (holdsInFact_sound hfs hf)
+  | link =>
+    rcases hown with ⟨hpid, hpb⟩ | ⟨d, rfl⟩
+    · cases body with
+      | cross c =>
+        cases hr : c.real with
+        | mac _ => simp [stepFact, linkFact, hr] at hf
+        | link L =>
+          simp only [stepFact, linkFact, hr] at hf
+          split_ifs at hf with hwc
+          cases hf
+          exact .inl (link_holds hM.lawful hpid hpb hr hwc.1 hwc.2 h.linked)
+      | _ => simp [stepFact, linkFact] at hf
+    · simp [stepFact, linkFact, entryBody] at hf
   | src v s =>
     simp only [stepFact] at hf
     split_ifs at hf with hg
@@ -392,7 +405,7 @@ theorem derivationsValid_of_derivsB (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
     fun pid hpid => by simpa [predicate_eq_getD, Derivations.stepsOf] using (hk pid hpid).2,
     fun k hk' => ?_,
     fun t ht => (tableOkB_iff hwf t).1 (List.all_eq_true.1 h3 t (List.mem_range.2 ht)),
-    fun p c hc => ?_, fun pid hpid d recs set r hb => ?_,
+    fun p c hc hm => ?_, fun pid hpid d recs set r hb => ?_,
     fun v hv => (boundOkV_iff hwf v).1 (h6 v hv), fun pid hpid d q e e' real hb hq hf => ?_,
     redrawsOk_of_B h8, doubledReadsEarly_of_B hwf h9⟩
   · have := List.all_eq_true.1 h2 (D.shared[k], k) (List.mem_iff_getElem.2
@@ -401,7 +414,7 @@ theorem derivationsValid_of_derivsB (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
   · have := List.all_eq_true.1 h4 ((ir.predicate p), p) (List.mem_iff_getElem.2
       ⟨p, by simpa using hc.lt, by simp [predicate_eq_getD, List.getD_eq_getElem?_getD,
         List.getElem?_eq_getElem hc.lt]⟩)
-    simpa [macBodyOkB, hc.body] using this
+    simpa [macBodyOkB, hc.body, hm] using this
   · have := h5 pid hpid
     simp only [Nat.zero_add] at this
     rw [← predicate_eq_getD] at this

@@ -9,29 +9,33 @@
 #include <cstdint>
 #include <limits>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "algebra/fp_goldilocks4.h"
 #include "gf2k/gf2_256.h"
 #include "gf2k/lch14.h"
+#include "gordiehowe/folding/aggregate_threads.h"
 #include "gordiehowe/lib/ring_core.h"
-#include "util/parallel.h"
 
 namespace proofs::gordiehowe::folding {
 
 inline constexpr size_t kSwitchRows = 16;
 inline constexpr size_t kMaxSwitchRows = 128;
 
+// A switch commitment's grid: ROWS interleaved Reed-Solomon rows of
+// dimension K and length N. PACKED (the compact profile) lays the source
+// tape along rows instead of across them and evaluates on a subfield grid
+// (switch_binary_point).
 struct SwitchDomainSize {
   size_t k, n;
   size_t rows = kSwitchRows;
-  bool packed = false;  // Transposed source with a subfield RS grid.
+  bool packed = false;
 
   size_t cells() const { return k * rows; }
 
-  // The packed source lays consecutive tape cells along a row. Concentrate
-  // the few extension-valued inputs in as few RS polynomials as possible.
+  // OUT, in the commitment's column-major order, from TAPE: the same
+  // order unpacked; packed, consecutive tape cells along a row, which keeps
+  // the few extension-valued inputs in few rows.
   template <class E>
   void interleave(std::span<const E> tape, std::span<E> out) const {
     check(tape.size() == cells() && out.size() >= cells(), "invalid switch tape dimensions");
@@ -81,9 +85,20 @@ std::vector<typename F::Elt> lagrange_weights(const F& f, Node node,
   return weights;
 }
 
-// The original grid enumerates polynomial-basis bit patterns. The packed
-// source uses the smallest of two additive subfield grids covering n. Both
-// live in the same GF(2^256) and only the evaluation points change.
+// The inverses of X in parallel chunks, each chunk with one inversion
+// (batch_invert): the same elements as one batch.
+template <class F>
+std::vector<typename F::Elt> aggregate_invert(const F& f, const std::vector<typename F::Elt>& x) {
+  std::vector<typename F::Elt> out(x.size());
+  parallel::for_chunks(x.size(), aggregate_grain(x.size(), 4096), [&](size_t begin, size_t end) {
+    batch_invert(f, x.data() + begin, end - begin, out.data() + begin);
+  });
+  return out;
+}
+
+// The unpacked grid enumerates polynomial-basis bit patterns. The packed
+// grid is the smallest of two additive subfield grids covering n, GF(2^16)
+// or GF(2^32), in the same GF(2^256): only the evaluation points change.
 inline const GF2_256<5>& switch_binary32() {
   static const GF2_256<5> grid;
   return grid;
@@ -95,6 +110,7 @@ inline GF2_256<>::Elt switch_binary_point(const GF2_256<>& f, SwitchDomainSize g
   return GF2_256<>::Elt(switch_binary32().of_scalar(i).n);
 }
 
+// The grid's basis for LCH14, which precomputes BITS levels.
 template <size_t Bits>
 class OuterBinaryBasis {
  public:
@@ -142,43 +158,53 @@ template <> class SwitchDomain<GF2_256<>> {
     for (size_t i = 0; i < row.size(); ++i) visit(i, row[i]);
   }
 
-  // Add the weighted sum of queried interpolation rows. Outside the
-  // systematic prefix L_j(x) = P(x) / ((x - x_j) P'(x_j)). In the binary
-  // grid the denominator x - x_j is point(pos XOR j). All queries in one
-  // aligned coset use permutations of the same table of reciprocals.
+  // OUT[J] += sum over I of SCALES[I] L_J(POSITIONS[I]). Outside the
+  // systematic prefix L_j(x) = P(x) / ((x - x_j) P'(x_j)), and x - x_j is
+  // point(pos XOR j): a run of queries in one aligned coset of the grid
+  // shares one table of reciprocals. Chunks of J run in parallel.
   void add_query_weights(std::span<const size_t> positions, std::span<const E> scales,
                          std::span<E> out) const {
     const size_t k = size_.k, width = std::bit_ceil(k);
-    std::vector<E> sum(k, f_.zero()), reciprocals;
-    size_t base = size_.n;
-    for (size_t i = 0; i < positions.size(); ++i) {
-      const size_t pos = positions[i];
+    std::vector<E> sum(k, f_.zero());
+    for (size_t first = 0; first < positions.size();) {
+      const size_t pos = positions[first];
       if (pos < k) {
-        f_.add(out[pos], scales[i]);
+        f_.add(out[pos], scales[first++]);
         continue;
       }
-      const size_t offset = pos & (width-1);
-      if (pos - offset != base) {
-        base = pos - offset;
-        std::vector<E> points(width);
-        for (size_t j = 0; j < width; ++j) points[j] = point(base+j);
-        // The zero difference is unreachable here because pos >= k > j.
-        if (!base) points[0] = f_.one();
-        reciprocals = batch_invert(f_, points);
-      }
-      const auto scale = f_.mulf(scales[i], nodal_product(pos));
-      for (size_t j = 0; j < k; ++j)
-        f_.add(sum[j], f_.mulf(scale, reciprocals[offset ^ j]));
+      const size_t base = pos & ~(width-1);
+      size_t last = first;
+      while (last < positions.size() && (positions[last] & ~(width-1)) == base) ++last;
+      std::vector<E> scaled(last - first);
+      for (size_t i = first; i < last; ++i)
+        scaled[i-first] = f_.mulf(scales[i], nodal_product(positions[i]));
+      std::vector<E> points(width);
+      parallel::for_chunks(width, aggregate_grain(width), [&](size_t begin, size_t end) {
+        for (size_t j = begin; j < end; ++j) points[j] = point(base+j);
+      });
+      // The zero difference is unreachable: pos >= k > j.
+      if (!base) points[0] = f_.one();
+      const auto reciprocals = aggregate_invert(f_, points);
+      parallel::for_chunks(k, aggregate_grain(k), [&](size_t begin, size_t end) {
+        for (size_t i = first; i < last; ++i) {
+          const size_t offset = positions[i] & (width-1);
+          for (size_t j = begin; j < end; ++j)
+            f_.add(sum[j], f_.mulf(scaled[i-first], reciprocals[offset ^ j]));
+        }
+      });
+      first = last;
     }
-    for (size_t j = 0; j < k; ++j) f_.add(out[j], f_.mulf(sum[j], inverse_[j]));
+    parallel::for_chunks(k, aggregate_grain(k), [&](size_t begin, size_t end) {
+      for (size_t j = begin; j < end; ++j) f_.add(out[j], f_.mulf(sum[j], inverse_[j]));
+    });
   }
 
-  // As in LCH14ReedSolomon, the bidirectional transform gives both the
-  // coefficients and the missing first-coset values. Here n is a power
-  // of two, so we can stream whole cosets into the interleaved table with
-  // O(k) scratch per worker, independent of the expansion factor.
+  // Input is the tape (interleave gives the column-major order). Each
+  // row's coefficients in the LCH14 basis come from its first k values (one
+  // bidirectional transform, which also yields the rest of the first coset);
+  // every later coset is one forward transform of them. Cosets and pairs of
+  // rows run in parallel, each pair writing whole 64-byte lines.
   std::vector<E> encode(std::span<const E> message) const {
-    // LCH14 precomputes the entire declared basis, including unused bits.
     if (!size_.packed) return encode_grid<std::numeric_limits<size_t>::digits - 1>(message);
     if (size_.n <= 65536) return encode_grid<16>(message);
     return encode_grid<32>(message);
@@ -189,31 +215,35 @@ template <> class SwitchDomain<GF2_256<>> {
   std::vector<E> encode_grid(std::span<const E> message) const {
     OuterBinaryBasis<Bits> basis(f_, size_);
     const LCH14<OuterBinaryBasis<Bits>> fft(basis);
-    const size_t k = size_.k, n = size_.n;
+    const size_t k = size_.k, n = size_.n, rows = size_.rows;
     const size_t width = std::bit_ceil(k), bits = std::bit_width(k-1);
-    std::vector<E> result(size_.rows * n);
+    auto result = parallel::presized<E>(rows * n);
     size_.interleave<E>(message, result);
-    const auto grain = parallel::grain_for(size_.rows, parallel::kChunks);
-    parallel::for_chunks(size_.rows, grain, [&](size_t begin, size_t end) {
-      std::vector<E> coeff(width), work(width);
-      for (size_t j = begin; j < end; ++j) {
-        for (size_t q = 0; q < k; ++q) coeff[q] = result[size_.rows*q+j];
-        fft.BidirectionalFFT(bits, k, coeff.data());
-        for (size_t q = k; q < width; ++q) result[size_.rows*q+j] = coeff[q];
-        std::fill(coeff.begin()+k, coeff.end(), f_.zero());
-        for (size_t base = width; base < n; base += width) {
-          work = coeff;
-          fft.FFT(bits, base, work.data());
-          for (size_t q = 0; q < width; ++q) result[size_.rows*(base+q)+j] = work[q];
-        }
+    std::vector<E> coeff(rows * width);
+    parallel::for_each(rows, 1, [&](size_t j) {
+      E* c = coeff.data() + j * width;
+      for (size_t q = 0; q < k; ++q) c[q] = result[rows * q + j];
+      std::fill(c + k, c + width, f_.zero());
+      fft.BidirectionalFFT(bits, k, c);
+      for (size_t q = k; q < width; ++q) result[rows * q + j] = c[q];
+      std::fill(c + k, c + width, f_.zero());
+    });
+    const size_t cosets = n / width, pairs = rows / 2;
+    parallel::for_each(pairs * (cosets - 1), 1, [&](size_t task) {
+      const size_t base = width * (1 + task / pairs), pair = task % pairs;
+      std::vector<E> work(width);
+      for (size_t j = 2 * pair; j < 2 * pair + 2; ++j) {
+        std::copy_n(coeff.data() + j * width, width, work.begin());
+        fft.FFT(bits, base, work.data());
+        for (size_t q = 0; q < width; ++q) result[rows * (base + q) + j] = work[q];
       }
     });
     return result;
   }
 
-  // At level a, v = L_a(point(pos XOR k)). If bit a of k is set, the
-  // corresponding coset starts at k with bits 0..a cleared. L_a kills the
-  // lower bits and clearing bit a adds the stored L_a(beta_a).
+  // P(point(POS)). At level a, v = L_a(point(pos XOR k)). If bit a of k is
+  // set, the corresponding coset starts at k with bits 0..a cleared. L_a
+  // kills the lower bits and clearing bit a adds the stored L_a(beta_a).
   E nodal_product(size_t pos) const {
     E v = point(pos ^ size_.k), product = f_.one();
     for (size_t a = 0; a < shifts_.size(); ++a) {
@@ -307,10 +337,13 @@ template <> class SwitchDomain<Fp64G4> {
     return out;
   }
 
+  // OUT[J] += sum over I of SCALES[I] L_J(POSITIONS[I]). Outside the
+  // systematic prefix L_j(w^p) = product[p-k] kernel[p-j] coeff[j]
+  // (factors). A sparse grid keeps the verifier's space linear in k: each
+  // row of weights on its own. Chunks of J run in parallel.
   void add_query_weights(std::span<const size_t> positions, std::span<const E> scales,
                          std::span<E> out) const {
     const size_t k = size_.k, n = size_.n;
-    // Keep verification space linear in k even on very sparse grids.
     if (n > 32*k || positions.size() < 2*(n/k)) {
       for (size_t i = 0; i < positions.size(); ++i)
         visit_weights(positions[i], [&](size_t j, B weight) {
@@ -319,21 +352,60 @@ template <> class SwitchDomain<Fp64G4> {
       return;
     }
     const auto [kernel, product, coeff] = factors(b_.one());
-    std::vector<E> sum(k, f_.zero());
+    std::vector<size_t> at;
+    std::vector<E> scaled;
     for (size_t i = 0; i < positions.size(); ++i) {
-      const size_t pos = positions[i];
-      if (pos < k) {
-        f_.add(out[pos], scales[i]);
-        continue;
+      if (positions[i] < k) {
+        f_.add(out[positions[i]], scales[i]);
+      } else {
+        at.push_back(positions[i]);
+        scaled.push_back(f_.mulf(scales[i], product[positions[i]-k]));
       }
-      const E scale = f_.mulf(scales[i], product[pos-k]);
-      for (size_t j = 0; j < k; ++j) f_.add(sum[j], f_.mulf(scale, kernel[pos-j]));
     }
-    for (size_t j = 0; j < k; ++j) f_.add(out[j], f_.mulf(sum[j], coeff[j]));
+    parallel::for_chunks(k, aggregate_grain(k), [&](size_t begin, size_t end) {
+      for (size_t j = begin; j < end; ++j) {
+        E sum = f_.zero();
+        for (size_t i = 0; i < at.size(); ++i) f_.add(sum, f_.mulf(scaled[i], kernel[at[i]-j]));
+        f_.add(out[j], f_.mulf(sum, coeff[j]));
+      }
+    });
   }
 
-  // Base-field source. The systematics are already in row-major order.
-  // Only four workers need FFT scratch even with a larger caller pool.
+  // At z=w^j outside the systematic prefix, 1/(z-w^i) equals
+  // w^{-i}/(w^{j-i}-1). Barycentric evaluation is one cyclic convolution
+  // per base-field coordinate, followed by multiplication by P(z).
+  std::vector<E> encode(std::span<const E> message) const {
+    const size_t n = size_.n, k = size_.k, rows = size_.rows;
+    std::vector<E> out(rows * n);
+    size_.interleave<E>(message, out);
+    if (k == n) return out;
+
+    auto [kernel, product, coeff] = factors(b_.invertf(b_.of_scalar(n)));
+    const auto forward = twiddles(omega_), backward = twiddles(b_.invertf(omega_));
+    transform(kernel, n, forward);
+    // Every coordinate of every row is transformed, whatever the message
+    // holds. Pairs of rows run in parallel, each pair writing whole 64-byte
+    // lines of the result.
+    parallel::for_each(rows / 2, 1, [&](size_t pair) {
+      std::vector<B> work(n);
+      for (size_t row = 2 * pair; row < 2 * pair + 2; ++row) {
+        for (size_t limb = 0; limb < 4; ++limb) {
+          for (size_t i = 0; i < k; ++i)
+            work[i] = b_.mulf(coeff[i], out[rows * i + row].e[limb]);
+          transform(work, k, forward);
+          for (size_t j = 0; j < n; ++j) b_.mul(work[j], kernel[j]);
+          inverse_transform(work, backward);
+          for (size_t j = k; j < n; ++j)
+            out[rows * j + row].e[limb] = b_.mulf(work[j], product[j-k]);
+        }
+      }
+    });
+    return out;
+  }
+
+  // The code of a base-field source WORDS, row ROW's cells at
+  // WORDS[row k, row k + k) (row-major), in the interleaved order of encode.
+  // The rows run in at most four chunks, each with one FFT scratch row.
   std::vector<B> encode_base(std::span<const B> words) const {
     const size_t n = size_.n, k = size_.k;
     check(words.size() == size_.cells() && k < n, "bad base source");
@@ -359,50 +431,19 @@ template <> class SwitchDomain<Fp64G4> {
     return out;
   }
 
-  // At z=w^j outside the systematic prefix, 1/(z-w^i) equals
-  // w^{-i}/(w^{j-i}-1). Barycentric evaluation is one cyclic convolution
-  // per base-field coordinate, followed by multiplication by P(z).
-  std::vector<E> encode(std::span<const E> message) const {
-    const size_t n = size_.n, k = size_.k;
-    std::vector<E> out(size_.rows * n);
-    size_.interleave<E>(message, out);
-    if (k == n) return out;
-
-    auto [kernel, product, coeff] = factors(b_.invertf(b_.of_scalar(n)));
-    const auto forward = twiddles(omega_), backward = twiddles(b_.invertf(omega_));
-    transform(kernel, n, forward);
-    const auto grain = parallel::grain_for(size_.rows, parallel::kChunks);
-    parallel::for_chunks(size_.rows, grain, [&](size_t begin, size_t end) {
-      std::vector<B> work(n);
-      for (size_t index = 4*begin; index < 4*end; ++index) {
-        const size_t row = index / 4, limb = index % 4;
-        for (size_t i = 0; i < k; ++i)
-          work[i] = b_.mulf(coeff[i], out[size_.rows * i + row].e[limb]);
-        // Wallet bits and quadratic-subfield endpoints leave whole base
-        // coordinates zero. Their linear codeword is already zero in out.
-        if (std::all_of(work.begin(), work.begin() + k, [&](B x) { return x == b_.zero(); }))
-          continue;
-        transform(work, k, forward);
-        for (size_t j = 0; j < n; ++j) b_.mul(work[j], kernel[j]);
-        inverse_transform(work, backward);
-        for (size_t j = k; j < n; ++j)
-          out[size_.rows * j + row].e[limb] = b_.mulf(work[j], product[j-k]);
-      }
-    });
-    return out;
-  }
-
  private:
   struct Factors {
     std::vector<B> kernel, product, coeff;
   };
 
-  // For j >= k, L_i(w^j) = product[j-k] * kernel[j-i] * coeff[i]
-  // up to the requested normalization. One reverse pass over the prefix
-  // products gives both the reciprocal differences and P(w^j).
+  // For j >= k, NORMALIZATION L_i(w^j) = product[j-k] kernel[j-i] coeff[i]
+  // with kernel[d] = 1/(w^d - 1) (kernel[0] = 0), product[j-k] =
+  // NORMALIZATION P(w^j) = NORMALIZATION (prod_i w^i) F_j / F_{j-k} for
+  // F_j = prod_{d=1..j} (w^d - 1), and coeff[i] = w^{-i} / P'(w^i). One
+  // inversion of F_{n-1} and a reverse pass give every 1/F_j and kernel.
   Factors factors(B normalization) const {
     const size_t k = size_.k, n = size_.n;
-    std::vector<B> kernel(n), factorial(n, b_.one()), product(n-k), coeff(k);
+    std::vector<B> kernel(n, b_.zero()), factorial(n, b_.one()), product(n-k), coeff(k);
     B power = omega_;
     for (size_t j = 1; j < n; ++j) {
       kernel[j] = b_.subf(power, b_.one());
@@ -428,12 +469,11 @@ template <> class SwitchDomain<Fp64G4> {
     return {std::move(kernel), std::move(product), std::move(coeff)};
   }
 
-  // One twiddle per butterfly group, in bit-reversed order. Both forward
-  // transforms produce the same permutation, which the inverse consumes
-  // directly. The kernel and all rows share the two tables.
+  // TABLE[G] is the root of the G-th butterfly group at every stage of
+  // transform: the powers of ROOT in bit-reversed order.
   std::vector<B> twiddles(B root) const {
     const size_t n = size_.n;
-    std::vector<B> table(n/2, b_.one());
+    std::vector<B> table(std::max<size_t>(n/2, 1), b_.one());
     for (size_t width = 1; width < n/2; width *= 2) {
       const B step = b_.powf(root, n / (4*width));
       for (size_t j = 0; j < width; ++j) table[width+j] = b_.mulf(table[j], step);
@@ -441,9 +481,10 @@ template <> class SwitchDomain<Fp64G4> {
     return table;
   }
 
+  // The DFT of V with output in bit-reversed order. Only V's first COUNT
+  // entries may be nonzero: the first stages, which only duplicate that
+  // prefix, are copies.
   void transform(std::span<B> v, size_t count, std::span<const B> roots) const {
-    // With a zero-padded input, the first stages only duplicate the
-    // nonzero prefix. Start butterflies at the first overlapping stage.
     const size_t width = std::bit_ceil(count);
     std::fill(v.begin()+count, v.begin()+width, b_.zero());
     for (size_t i = width; i < v.size(); i += width)
@@ -460,7 +501,8 @@ template <> class SwitchDomain<Fp64G4> {
     }
   }
 
-  // Unnormalized inverse. The factor 1/n is already in product[].
+  // The inverse of transform without the factor 1/n, which is in product[]:
+  // bit-reversed input, natural output.
   void inverse_transform(std::span<B> v, std::span<const B> roots) const {
     for (size_t half = 1; half < v.size(); half *= 2) {
       for (size_t i = 0, g = 0; i < v.size(); i += 2*half, ++g) {

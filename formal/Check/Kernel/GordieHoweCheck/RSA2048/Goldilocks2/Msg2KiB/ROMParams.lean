@@ -23,6 +23,7 @@ public import GordieHoweCheck.RSA2048.Goldilocks2.Msg2KiB.ROMParams.Figures
 public import GordieHoweCheck.RSA2048.Goldilocks2.Msg2KiB.ROMParams.SourceRoles
 public import GordieHoweCheck.RSA2048.Goldilocks2.Msg2KiB.ROMParams.GKR
 public import GordieHoweCheck.RSA2048.Goldilocks2.Msg2KiB.ROMParams.OpaqueSet
+public import GordieHoweCheck.RSA2048.Goldilocks2.Msg2KiB.ROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

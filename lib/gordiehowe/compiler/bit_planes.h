@@ -393,6 +393,34 @@ class BitPlaneSums {
     return s;
   }
 
+  // The sums' state: state_words() 64-bit words, GF(2)-linear in the rows
+  // added (the XOR of two states is the state of both sets of rows).
+  // load(S) sets the sums to those of the state S; store(S) writes theirs.
+  size_t state_words() const {
+#if PROOFS_BIT_PLANE_KERNELS
+    if constexpr (kGfniBytes != 0) return gfni_->state_words();
+#endif
+    return acc_.size();
+  }
+  void load(const uint64_t *s) {
+#if PROOFS_BIT_PLANE_KERNELS
+    if constexpr (kGfniBytes != 0) {
+      gfni_->load(s);
+      return;
+    }
+#endif
+    std::memcpy(acc_.data(), s, acc_.size() * sizeof(uint64_t));
+  }
+  void store(uint64_t *s) const {
+#if PROOFS_BIT_PLANE_KERNELS
+    if constexpr (kGfniBytes != 0) {
+      gfni_->store(s);
+      return;
+    }
+#endif
+    std::memcpy(s, acc_.data(), acc_.size() * sizeof(uint64_t));
+  }
+
  private:
   static constexpr size_t kWords = sizeof(Elt) / 8;
   const F &f_;

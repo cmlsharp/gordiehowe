@@ -25,10 +25,15 @@
 //   sweep      every column at each block count, medians
 //   relpack    the relative-packing ablation
 //   bitpack    the bit-packing comparison
+//   compile, prove, verify
+//              one proof's stages of the gkr or batched column, each in
+//              its own process, through a runtime file (bench_hook.h's
+//              split stages)
 
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "bench/bench_hook.h"
@@ -163,9 +168,34 @@ bool run_column(const bench::Flags &f, size_t reps) {
     if (reps == 0)
       hook::serve(*x.c, x.t->statement(), witness, su, opts);
     else
-      ok = hook::run(*x.c, x.t->statement(), witness, su, opts, reps);
+      ok = hook::run(*x.c, x.t->statement(), witness, su, opts,
+                     f.num("warmups"), reps);
   });
   return ok;
+}
+
+// The GordieHowe column the flags select (gkr or batched, at --blocks or
+// --bytes, --no-skip), built as run_column builds it and handed to FN as
+// bench_hook's WITH_SYSTEM hands an application's system: the split
+// stages' system.
+auto systems(const bench::Flags &f) {
+  return [&f](auto p, auto fn) {
+    using P = decltype(p);
+    const Column col = column(f);
+    if (col == Column::kLongfellow)
+      throw bench::UsageError("longfellow is not a GordieHowe system");
+    const MessageSize ms = message_size(f, col);
+    const bool no_skip = f.on("no-skip");
+    Env<P> env;
+    Prepared<P> x(env, ms.blocks, col, /*unpacked=*/false, /*ud_rule=*/false,
+                  no_skip, ms.bytes);
+    const std::string config = std::string("sha256-") + name(col) + "-" +
+                               ms.label + (no_skip ? "-noskip" : "");
+    hook::Setup su{config.c_str(), P::kId};
+    su.build = x.build_ms;
+    su.compile = x.compile_ms;
+    fn(*x.c, x.t->statement(), [&] { return x.t->witness(); }, su);
+  };
 }
 
 int serve(const bench::Flags &f) {
@@ -231,7 +261,8 @@ int tableaus(const bench::Flags &f) {
               "grid_block_enc=%zu grid_t=%zu\n",
               P::kId, name(col), blocks, int(unpacked), dp.rate,
               x.ligero.block_enc, dp.N, dp.k, dp.t, dp.ldt_reps,
-              dp.split ? "split" : "untested", x.bits, dp.target,
+              dp.polynomial ? "polynomial" : dp.split ? "split" : "untested",
+              x.bits, dp.target,
               x.search_rounds, x.grid_block_enc, x.grid_t);
           std::printf("SHA_ENTRY unpacked=%d     {\"%s\", Column::k%s, %zu, "
                       "%zu},  // (%zu, %zu)\n",
@@ -567,9 +598,7 @@ int main(int argc, char **argv) {
       }
     };
   };
-  return proofs::bench::run_commands(
-      argc, argv, "The SHA-256 comparison's benches.",
-      {{"serve", "a report_bench worker",
+  std::vector<proofs::bench::Command> commands{{"serve", "a report_bench worker",
         [](Flags &f) {
           hook::add_serve_flags(f);
           app::add_size_flags(f);
@@ -600,5 +629,16 @@ int main(int argc, char **argv) {
        {"relpack", "the relative-packing ablation",
         measurement("1,8,32", "3"), app::relpack},
        {"bitpack", "the bit-packing comparison",
-        measurement("1,8,32", "3"), app::bitpack}});
+        measurement("1,8,32", "3"), app::bitpack}};
+  // compile, prove and verify, each in its own process (bench_hook.h's
+  // split stages; benchmarks/peak_mem.py), of the gkr or batched column.
+  for (auto &c : hook::split_commands(
+           [](Flags &f) {
+             app::add_size_flags(f);
+             f.toggle("no-skip", "the batches without the univariate skip");
+           },
+           [](const Flags &f) { return app::systems(f); }))
+    commands.push_back(std::move(c));
+  return proofs::bench::run_commands(
+      argc, argv, "The SHA-256 comparison's benches.", commands);
 }

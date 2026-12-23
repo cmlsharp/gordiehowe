@@ -27,13 +27,21 @@ section
 variable {ir : RealizedProgram} {primeNodes : ℕ → List String}
 
 variable (ir) in
-/-- **The interval-free MAC shape of the cross-field `equal` `c`, decided**, by the tail:
-`macHostedCoreB`, `macTwoCoreB`, `macModularCoreB`. -/
-def macCoreOkB (pid : ℕ) (c : CrossPred) : Bool :=
-  match c.real.tail with
+/-- **The interval-free MAC shape of a MAC-realized cross-field `equal` `c`, decided**, by the
+tail: `macHostedCoreB`, `macTwoCoreB`, `macModularCoreB`. -/
+def macTailCoreB (pid : ℕ) (c : CrossPred) : Bool :=
+  match c.mac.tail with
   | .hosted _ => ir.macHostedCoreB pid c
   | .twoTail _ => ir.macTwoCoreB pid c
   | .modular t => ir.macModularCoreB pid c t
+
+variable (ir) in
+/-- **The interval-free MAC shape of the cross-field `equal` `c`, decided**: `c` is realized by
+a MAC (a link fails) of the shape `macTailCoreB`. -/
+def macCoreOkB (pid : ℕ) (c : CrossPred) : Bool :=
+  match c.real with
+  | .mac _ => ir.macTailCoreB pid c
+  | .link _ => false
 
 end
 

@@ -103,7 +103,7 @@ theorem card_claimPadsOf :
         ∑ i : Fin (ir.sumMBatches d Pk).length,
           (Fintype.card ((ir.sumMBatches d Pk)[i]).mb.Pad + 8) +
         ∑ i, Fintype.card ((ir.circSource d src i).PadsAt F.gkr) +
-        Fintype.card (FrobPads (frobB F.commitment Pk.p)) := by
+        Fintype.card (FrobPads (frobB F.commitment Pk.p F.chain)) := by
   unfold ClaimPads
   simp only [Fintype.card_sum, Fintype.card_sigma, SMBatch.Pad, BitPad, Fintype.card_prod,
     Fintype.card_fin]
@@ -222,7 +222,7 @@ def forkPadsOf : ℕ :=
     ∑ i : Fin (ir.mbatches d R.Pk).length, Fintype.card ((ir.mbatches d R.Pk)[i]).Pad +
     ∑ i : Fin (ir.sumMBatches d R.Pk).length,
       (Fintype.card ((ir.sumMBatches d R.Pk)[i]).mb.Pad + 8) +
-    Fintype.card (FrobPads (frobB R.forms.commitment R.Pk.p))
+    Fintype.card (FrobPads (frobB R.forms.commitment R.Pk.p R.forms.chain))
 
 /-- **The masked reduction's pads**: `forkPadsOf` and every circuit's at the GKR form
 (`card_claimPadsOf`). -/
@@ -261,19 +261,19 @@ Stated on the ready data, outside the dispatch on whether the domain has the Fro
 response, `D` the relative degree of its squaring-chain edge (`FieldReady.chainIdx`), the elements
 of its point (the C++ `layout->nquad`); none without it. -/
 def forkFrobRels : ℕ :=
-  if frobB R.forms.commitment R.Pk.p then
+  if frobB R.forms.commitment R.Pk.p R.forms.chain then
     ∑ k : Fin (((R.rsFree[R.chainIdx]?).map fun r => r.plan.degree).getD 0), (k : ℕ)
   else 0
 
 /-- **The Frobenius response's linear rows and its moves**: two each at a domain with the
 response (`Frobenius.response`, `Frobenius.rounds`), none without it. -/
-def forkFrobRows : ℕ := if frobB R.forms.commitment R.Pk.p then 2 else 0
+def forkFrobRows : ℕ := if frobB R.forms.commitment R.Pk.p R.forms.chain then 2 else 0
 
 /-- **The masks' own cells of the domain's edges**: the free edges' (`FieldReady.rsFree`, the
 squaring chain without product rows) at a domain with the Frobenius response, the ready data's
 without it. -/
 def forkOwnSum : ℕ :=
-  if frobB R.forms.commitment R.Pk.p then (R.rsFree.map fun r => r.kit.masks.nOwn).sum
+  if frobB R.forms.commitment R.Pk.p R.forms.chain then (R.rsFree.map fun r => r.kit.masks.nOwn).sum
   else (R.rs.map fun r => r.kit.masks.nOwn).sum
 
 /-- **The stream grant of the Frobenius response's point**: `4 · n · fb` bytes for its `n`
@@ -283,49 +283,50 @@ def forkFrobGrant : ℕ := FieldProof.OpeningTest.elemsGrant (forkFrobRels R) R.
 
 variable {R} in
 /-- **At a domain with the Frobenius response the point has the chain's squaring relations.** -/
-theorem forkFrobRels_eq (h : R.FrobOk) : forkFrobRels R = ∑ k : Fin h.deg, (k : ℕ) := by
-  simp only [forkFrobRels, h.frob, ↓reduceIte]
+theorem forkFrobRels_eq (h : R.FrobOk) :
+    forkFrobRels R = ∑ k : Fin h.deg, h.child * (k : ℕ) := by
+  simp only [forkFrobRels, h.frob, ↓reduceIte, h.child_eq, one_mul]
   rw [List.getElem?_eq_getElem h.chainIdx_lt_free]
   rfl
 
 variable {R} in
 /-- **Without the Frobenius response its point has no elements.** -/
-theorem forkFrobRels_of_false (hb : frobB R.forms.commitment R.Pk.p = false) :
+theorem forkFrobRels_of_false (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) :
     forkFrobRels R = 0 := by
   rw [forkFrobRels, hb]
   rfl
 
 variable {R} in
 /-- **Without the Frobenius response its point has no grant.** -/
-theorem forkFrobGrant_of_false (hb : frobB R.forms.commitment R.Pk.p = false) :
+theorem forkFrobGrant_of_false (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) :
     forkFrobGrant R = 0 := by
   rw [forkFrobGrant, forkFrobRels_of_false hb]
   simp [FieldProof.OpeningTest.elemsGrant]
 
 variable {R} in
 /-- **Without the Frobenius response there are no response rows.** -/
-theorem forkFrobRows_of_false (hb : frobB R.forms.commitment R.Pk.p = false) :
+theorem forkFrobRows_of_false (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) :
     forkFrobRows R = 0 := by
   rw [forkFrobRows, hb]
   rfl
 
 variable {R} in
 /-- **At a domain with the Frobenius response there are its two rows.** -/
-theorem forkFrobRows_of_true (hb : frobB R.forms.commitment R.Pk.p = true) :
+theorem forkFrobRows_of_true (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = true) :
     forkFrobRows R = 2 := by
   rw [forkFrobRows, hb]
   rfl
 
 variable {R} in
 /-- **Without the Frobenius response the own cells are the ready data's edges'.** -/
-theorem forkOwnSum_of_false (hb : frobB R.forms.commitment R.Pk.p = false) :
+theorem forkOwnSum_of_false (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) :
     forkOwnSum R = (R.rs.map fun r => r.kit.masks.nOwn).sum := by
   rw [forkOwnSum, hb]
   rfl
 
 variable {R} in
 /-- **At a domain with the Frobenius response the own cells are the free edges'.** -/
-theorem forkOwnSum_of_true (hb : frobB R.forms.commitment R.Pk.p = true) :
+theorem forkOwnSum_of_true (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = true) :
     forkOwnSum R = (R.rsFree.map fun r => r.kit.masks.nOwn).sum := by
   rw [forkOwnSum, hb]
   rfl
@@ -456,7 +457,7 @@ instance (gp gt : Fin (ir.circs d).length → ℕ) (Lmax : ℕ) :
 
 /-- **The join's witness rows are at most `forkWBound`** without the Frobenius response, at bounds
 `gp` on the circuits' pads (`card_rootOwn`, `OpeningFig.witnessRows_mono`). -/
-theorem forkWitnessRows_le (hb : frobB R.forms.commitment R.Pk.p = false)
+theorem forkWitnessRows_le (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
     {gp : Fin (ir.circs d).length → ℕ}
     (hp : ∀ i, Fintype.card ((ir.circSource d src i).PadsAt R.forms.gkr) ≤ gp i) :
     forkWitnessRows src R ≤ forkWBound R gp := by
@@ -501,7 +502,7 @@ theorem card_maskedQ_le {gt : Fin (ir.circs d).length → ℕ}
 
 /-- **The join's products are at most `forkQBound`** without the Frobenius response, at bounds `gt`
 on the circuits' tails' depths (`card_forkJoinIp_Q_le`, `card_maskedQ_le`). -/
-theorem card_forkJoinIp_Q_le_forkQBound (hb : frobB R.forms.commitment R.Pk.p = false)
+theorem card_forkJoinIp_Q_le_forkQBound (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
     {gt : Fin (ir.circs d).length → ℕ}
     (ht : ∀ i, (ir.circSource d src i).tail.depth + 1 ≤ gt i) :
     Fintype.card (forkJoinIp src R).Q ≤ forkQBound R gt :=
@@ -525,7 +526,7 @@ theorem card_maskedLin_le {gt : Fin (ir.circs d).length → ℕ}
 /-- **The join's prepared rows are at most `forkLinBound + 3 · forkQBound`** without the Frobenius
 response, at bounds `gt` on the circuits' tails' depths (`card_forkPreparedRows`,
 `card_forkJoinIp_Lin`). -/
-theorem forkPreparedRows_le (hb : frobB R.forms.commitment R.Pk.p = false)
+theorem forkPreparedRows_le (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
     {gt : Fin (ir.circs d).length → ℕ}
     (ht : ∀ i, (ir.circSource d src i).tail.depth + 1 ≤ gt i) :
     forkPreparedRows src R ≤ forkLinBound R gt + forkQBound R gt * 3 := by
@@ -546,7 +547,8 @@ variable {src} in
 /-- **The opening test's reads are at most `forkElemsFig`** without the Frobenius response, given
 the circuits' correspondence `T` (`FieldReady.elems_numbers_le`, `forkWitnessRows_le`,
 `forkPreparedRows_le`, `card_gkrPads_le`). -/
-theorem forkElems_le (T : ir.CircuitsEnforce I src) (hb : frobB R.forms.commitment R.Pk.p = false) :
+theorem forkElems_le (T : ir.CircuitsEnforce I src)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) :
     (ir.fieldFork src R hb).join.domain.cpData.transcript.commitElems +
       (ir.fieldFork src R hb).join.domain.cpData.transcript.testElems ≤ forkElemsFig R := by
   show (ir.fieldForkJoin src R hb).cpData.transcript.commitElems +
@@ -605,7 +607,7 @@ variable {src R} in
 given the circuits' correspondence `T` (`CircuitsEnforce`; `forkWitnessRows_le`,
 `forkPreparedRows_le`, `card_gkrPads_le`). -/
 theorem forkOpeningGrant_le (T : ir.CircuitsEnforce I src)
-    (hb : frobB R.forms.commitment R.Pk.p = false) :
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) :
     max (R.cert.fig.commitGrant (forkWitnessRows src R) R.cod.fb)
       (R.cert.fig.proofGrant (forkWitnessRows src R) (forkPreparedRows src R) R.cod.fb) ≤
       forkOpeningGrant R := by
@@ -882,7 +884,7 @@ theorem branchReaders_allGranted (T : ir.CircuitsEnforce I src)
 are at most the domain's load figure (`FieldReady.loadFig`), given the circuits' correspondence
 `T` (`fieldFork_loadBound_le`, `forkElems_le`). -/
 theorem forkLigeroReaders_allLoads (T : ir.CircuitsEnforce I src)
-    (hb : frobB R.forms.commitment R.Pk.p = false) (gl : ℕ) {Lmax : ℕ}
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) (gl : ℕ) {Lmax : ℕ}
     (hL : forkElemsFig R ≤ Lmax) :
     ((ir.fieldFork src R hb).join.domain.cpData.transcript.readers R.cod.rd gl).AllLoads
       (· ≤ R.loadFig Lmax) :=
@@ -907,7 +909,7 @@ theorem stages_le_loadFig (rs : List (REdge (I (ir.domainField d)) R.Pk)) {Lmax 
 /-- **The loads of the join's readers** without the Frobenius response are at most the domain's
 load figure, given the circuits' correspondence `T`. -/
 theorem forkJoinReaders_allLoads (T : ir.CircuitsEnforce I src)
-    (hb : frobB R.forms.commitment R.Pk.p = false) (g : ForkGrants)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) (g : ForkGrants)
     {Lmax : ℕ} (hL : ForkLoadSizesLe src R Lmax) :
     (forkJoinReaders src R hb R.cod.rd g).AllLoads (· ≤ R.loadFig Lmax) :=
   SpecReaders.append_allLoads (runReaders_allLoads R.cod.rd _ _ 0 _ _ _ _ _ (fun i => i.1.elim0)
@@ -918,7 +920,7 @@ theorem forkJoinReaders_allLoads (T : ir.CircuitsEnforce I src)
 larger grants keep holds at every round when it holds at grant `0` within the domain's load figure
 at the rest sizes, and at the first combination's grant for at most `claimCount` elements. -/
 theorem forkJoinReaders_allGranted (T : ir.CircuitsEnforce I src)
-    (hb : frobB R.forms.commitment R.Pk.p = false) (g : ForkGrants)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) (g : ForkGrants)
     {Lmax : ℕ} (hL : ForkRestSizesLe src R Lmax) {good : ℕ → Load → Prop}
     (hg : ∀ g L, good 0 L → good g L) (hrest : ∀ L, L ≤ R.loadFig Lmax → good 0 L)
     (hstage : ∀ n ≤ ir.claimCount (d := d) (Pk := R.Pk),
@@ -936,7 +938,8 @@ theorem forkJoinReaders_allGranted (T : ir.CircuitsEnforce I src)
 /-- **The loads of the join's commit-round readers** (`commitElems` elements) without the Frobenius
 response are at most the domain's load figure, given the circuits' correspondence `T`. -/
 theorem forkCommitReaders_allLoads (T : ir.CircuitsEnforce I src)
-    (hb : frobB R.forms.commitment R.Pk.p = false) {Lmax : ℕ} (hL : ForkRestSizesLe src R Lmax) :
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) {Lmax : ℕ}
+    (hL : ForkRestSizesLe src R Lmax) :
     (forkCommitReaders src R hb R.cod.rd).AllLoads (· ≤ R.loadFig Lmax) :=
   ((ir.fieldFork src R hb).join.domain.cpData.laws.commitReaders_allLoads R.cod.rd).mono
     fun _ h => h.trans (R.nsmul_le_loadFig (le_trans (Nat.le_add_right _ _)
@@ -946,7 +949,8 @@ theorem forkCommitReaders_allLoads (T : ir.CircuitsEnforce I src)
 the Frobenius response when the opening test's figure is at most `Lmax`, under
 `OpeningFig.leafOk`, given the circuits' correspondence `T` (`FieldReady.leafBytes_numbers_le`). -/
 theorem forkLeafBytes_le (T : ir.CircuitsEnforce I src)
-    (hb : frobB R.forms.commitment R.Pk.p = false) {Lmax fb : ℕ} (hL : forkElemsFig R ≤ Lmax)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = false) {Lmax fb : ℕ}
+    (hL : forkElemsFig R ≤ Lmax)
     (hn : R.cert.fig.leafOk = true) :
     (ir.fieldFork src R hb).join.domain.cpData.transcript.leafBytes fb ≤
       R.cert.fig.leafBytesWithin fb Lmax :=

@@ -16,6 +16,7 @@
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/folding/signed_wallet_h_circuit.h"
 #include "gordiehowe/folding/signed_wallet_opened_columns.h"
+#include "gordiehowe/folding/wallet_replay.h"
 #include "zk/zk_proof.h"
 
 namespace proofs::gordiehowe::folding {
@@ -45,17 +46,6 @@ class NativeWalletHProof {
   bool verify(const Digest& ctx, std::span<const Opening> data, const WalletBytes& proof) const {
     return outer_.prepare(circuit_.statement(ctx, data)).verify(proof);
   }
-
-  // Calibrated on 16-block SHA preimages. Allow 96 MB per simultaneous
-  // column for the resident circuit, witness, prover tables and scratch,
-  // 1 MB per wallet for both wire forms and replay data, and 8 GB reserve.
-  // Check before compiling a batch or allocating the wallet vectors.
-  static uint64_t projected_bytes(size_t lanes, size_t batch) {
-    using Wide = AggregateMemory::Wide;
-    const Wide bytes =
-        8'000'000'000ULL + Wide(lanes) * 1'000'000 + Wide(batch) * Circuit::kQueries * 96'000'000;
-    return static_cast<uint64_t>(std::min<Wide>(bytes, UINT64_MAX));
-  }
 };
 
 // Replace the entire H nonce and column stream with the opened leaf
@@ -71,7 +61,8 @@ class WalletHBlock {
   using Opening = Circuit::Opening;
   using Digest = Circuit::Digest;
   static constexpr size_t kQueries = Circuit::kQueries, kSent = Circuit::kSent;
-  static constexpr size_t kNonce = Circuit::kNonce, kSeal = SignedWalletLayout::kSealBytes;
+  // A signed V2 seal is 32 bytes (SignedWalletLayout::decode).
+  static constexpr size_t kNonce = Circuit::kNonce, kSeal = 32;
   static constexpr size_t kTree = 9142;
   static constexpr std::array<size_t, 1> kH{1};
   static constexpr std::array<uint8_t, 8> kMagic{'G', 'H', 'W', 'H',
@@ -86,13 +77,9 @@ class WalletHBlock {
   template <class... Args>
   explicit WalletHBlock(Args&&... args) : backend_(std::forward<Args>(args)...) {}
 
-  static uint64_t projected_bytes(size_t lanes, size_t batch) {
-    return Backend::projected_bytes(lanes, batch);
-  }
-
-  static bool fits(size_t lanes, size_t batch) {
-    return batch && batch <= lanes && lanes <= UINT32_MAX &&
-           projected_bytes(lanes, batch) <= kAggregateMemoryLimit;
+  // Whether LANES wallets in groups of BATCH have a wire form.
+  static bool valid_counts(size_t lanes, size_t batch) {
+    return batch && batch <= lanes && lanes <= UINT32_MAX;
   }
 
   // The tape of full field words determines the unique native run stream.
@@ -125,17 +112,15 @@ class WalletHBlock {
     columns.reserve(wallets.size() * kQueries);
     for (size_t i = 0; i < wallets.size(); ++i) {
       const auto& wallet = wallets[i];
-      const auto layout = SignedWalletLayout::from_packet(wallet);
+      const auto layout =
+          SignedWalletLayout::from_packet(prepare(statements[i]).proof_layout(), wallet);
       if (!layout) return std::nullopt;
-      const auto pending =
-          prepare(statements[i])
-              .replay_for_merkle_openings(wallet, kH, MerklePathEncoding::kComplete,
-                                          EvaluationCapture::kColumns);
-      if (!pending || pending->size() != 1 || !capture(*layout, wallet, pending->front(), columns))
-        return std::nullopt;
-      const auto& claim = pending->front();
+      const auto replay = replay_wallet(prepare(statements[i]), wallet, kH,
+                                        PathEncoding::kComplete, columns_options());
+      if (!replay || !capture(*layout, wallet, *replay, columns)) return std::nullopt;
+      const auto& claim = replay->opening(1);
       const size_t start = SignedWalletResponses::nonce_offset(*layout, true);
-      const size_t end = claim.path_offset - 4;
+      const size_t end = replay->at.domains[1].path - 4;
       append_block_u32(wire, start);
       wire.insert(wire.end(), wallet.begin(), wallet.begin() + start);
       wire.insert(wire.end(), wallet.begin() + end, wallet.end());
@@ -191,7 +176,7 @@ class WalletHBlock {
   size_t batch() const { return backend_.count() / kQueries; }
 
   bool valid(std::span<const WalletBytes> statements) const {
-    return backend_.count() % kQueries == 0 && fits(statements.size(), batch()) &&
+    return backend_.count() % kQueries == 0 && valid_counts(statements.size(), batch()) &&
            std::all_of(statements.begin(), statements.end(),
                        [](const auto& s) { return s.size() == 1344; });
   }
@@ -204,13 +189,22 @@ class WalletHBlock {
     if (tail) values.resize(values.size() + backend_.count() - tail, values.back());
   }
 
+  // The H domain's evaluation records and column values
+  // (LigeroTrace::Options).
+  static DomainTrace<SHA256>::Options columns_options() {
+    DomainTrace<SHA256>::Options o;
+    o.opening.evaluation = o.opening.columns = o.opening.batch_seed = true;
+    return o;
+  }
+
   static bool capture(const SignedWalletLayout& layout, const WalletBytes& wallet,
-                      const PendingMerkleOpening<SHA256>& claim, std::vector<Column>& out) {
+                      const WalletReplay& replay, std::vector<Column>& out) {
+    const auto& claim = replay.opening(1);
+    const auto& trace = replay.domain(1).opening;
     if (claim.tree_size != kTree || claim.leaves.size() != kQueries ||
-        layout.sibling_offset(1, 0) != claim.path_offset || !claim.evaluation ||
-        !claim.evaluation->columns)
+        layout.sibling_offset(1, 0) != replay.at.domains[1].path || !trace.columns)
       return false;
-    const auto& c = *claim.evaluation->columns;
+    const auto& c = *trace.columns;
     if (c.r.size() != kQueries * F::kBytes || c.fstar.size() != c.r.size()) return false;
     const size_t offset = SignedWalletResponses::nonce_offset(layout, true);
     const size_t first = out.size();
@@ -271,27 +265,28 @@ class WalletHBlock {
       append_block_u32(packet, count);
       const size_t path = packet.size();
       packet.resize(path + count * Digest::kLength + kSeal);
-      const auto layout = SignedWalletLayout::from_packet(packet);
+      const auto layout = SignedWalletLayout::from_packet(prepare(st).proof_layout(), packet);
       if (!layout || SignedWalletResponses::nonce_offset(*layout, true) != start ||
           layout->sibling_offset(1, 0) != path)
         return std::nullopt;
       packet.resize(path);
       packet.insert(packet.end(), seal, seal + kSeal);
-      const auto pending = prepare(st).replay_for_merkle_openings(
-          packet, kH, MerklePathEncoding::kOmitted, EvaluationCapture::kColumns);
-      if (!pending || pending->size() != 1) return std::nullopt;
-      const auto& claim = pending->front();
+      const auto replay =
+          replay_wallet(prepare(st), packet, kH, PathEncoding::kOmitted, columns_options());
+      if (!replay) return std::nullopt;
+      const auto& claim = replay->opening(1);
+      const auto evaluation = evaluation_inputs(replay->domain(1).opening);
       auto sorted = claim.positions;
       std::sort(sorted.begin(), sorted.end());
       if (sorted.size() != kQueries || sorted.back() >= kTree ||
           std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())
         return std::nullopt;
-      if (claim.tree_size != kTree || claim.path_offset != path || claim.sibling_count != count ||
-          !claim.evaluation ||
+      if (claim.tree_size != kTree || replay->at.domains[1].path != path ||
+          claim.siblings.size() != count || !evaluation ||
           !BasicMerkleTreeVerifier<SHA256>(kTree, claim.root)
                .verify_compressed_proof(siblings.data(), count, leaves.data(),
                                         claim.positions.data(), kQueries) ||
-          !append_equations(*claim.evaluation, claim.positions, leaves, data))
+          !append_equations(*evaluation, claim.positions, leaves, data))
         return std::nullopt;
     }
     pad(data);

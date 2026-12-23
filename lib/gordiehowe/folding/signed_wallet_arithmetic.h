@@ -19,10 +19,19 @@ class SignedWalletArithmetic {
   size_t gate(Program& p, size_t& next, std::span<const Term> rhs) {
     const size_t row = p.equations++, begin = p.corners.size(), slot = 1 + next++;
     for (const auto& t : rhs)
-      if (t.weight != f_.zero()) p.corners.push_back({row, t.left, t.right, t.weight});
+      if (t.weight != f_.zero()) p.corner(row, t.left, t.right, t.weight);
     gates_.push_back({slot, begin, p.corners.size()});
-    p.corners.push_back({row, slot, 0, f_.mone()});
+    p.corner(row, slot, 0, f_.mone());
     return slot;
+  }
+
+  // Append the records of OTHER, whose corners now follow FIRST_CORNER
+  // earlier ones and whose slots SLOT renames.
+  template <class Slot>
+  void append_records(const SignedWalletArithmetic& other, size_t first_corner, Slot slot) {
+    for (const auto& g : other.gates_)
+      gates_.push_back({slot(g.slot), first_corner + g.begin, first_corner + g.end});
+    for (const auto& [a, b] : other.equalities_) equalities_.emplace_back(slot(a), slot(b));
   }
 
   size_t gate(Program& p, size_t& next, std::initializer_list<Term> rhs) {
@@ -31,8 +40,8 @@ class SignedWalletArithmetic {
 
   void equal(Program& p, size_t a, size_t b) {
     const size_t row = p.equations++;
-    p.corners.push_back({row, a, 0, f_.one()});
-    p.corners.push_back({row, b, 0, f_.mone()});
+    p.corner(row, a, 0, f_.one());
+    p.corner(row, b, 0, f_.mone());
     equalities_.emplace_back(a, b);
   }
 
@@ -50,7 +59,7 @@ class SignedWalletArithmetic {
       E sum = f_.zero();
       for (size_t i = gate.begin; i < gate.end; ++i) {
         const auto& c = p.corners[i];
-        f_.add(sum, f_.mulf(c.coefficient, f_.mulf(value(c.left), value(c.right))));
+        f_.add(sum, f_.mulf(p.coefficient(c), f_.mulf(value(c.left), value(c.right))));
       }
       w[gate.slot-1] = sum;
     }

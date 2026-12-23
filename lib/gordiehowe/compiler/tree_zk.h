@@ -128,11 +128,13 @@ struct ExtraRows {
   // WORD_AT (L positions in the bit node's parent region): sum_k
   // Frob^k(<a_k, words>), a_k FORMS's form k (a bit batch's terminal claim),
   // or with the bit phase the claim PRODUCT in product form, a_k[q] = D_k
-  // Frob^-k(alpha_q) (bit_phase.h), FORMS then null.
+  // Frob^-k(alpha_q) (bit_phase.h), FORMS then null. WORD_AT is the batch
+  // plan's, which outlives the proof (a copy per proof would be 47 MB at
+  // SLH-DSA).
   struct Claim {
     size_t row;
     std::shared_ptr<const BitForms<F>> forms;
-    std::vector<size_t> word_at;
+    const std::vector<size_t> *word_at = nullptr;
     std::shared_ptr<const ProductClaim<F>> product = nullptr;
   };
   std::vector<Claim> claims;
@@ -586,8 +588,13 @@ class TreeRows {
     std::vector<Part> parts;
     std::vector<Formed> formed;
     // Nodes the row reads beyond its terms (bit i: node i): a remainder's,
-    // the nodes the rows it combines read.
+    // the nodes the rows it combines read and the regions holding a
+    // nonzero coefficient of DENSE.
     uint64_t nodes = 0;
+    // A remainder's coefficients by position, besides its terms: DENSE[pos]
+    // at position pos < L, when nonzero at more than half of L (then
+    // smaller than their terms); else empty.
+    parallel::Buffer<Elt> dense;
   };
   struct Item {
     bool extra;
@@ -600,10 +607,14 @@ class TreeRows {
     Elt alpha;
   };
 
-  // The rows' term lists go back to the scratch, when set.
+  // The rows' term lists and dense coefficients go back to the scratch,
+  // when set.
   ~TreeRows() {
     if (scratch == nullptr) return;
-    for (auto &r : rows) scratch->give_terms(std::move(r.terms));
+    for (auto &r : rows) {
+      scratch->give_terms(std::move(r.terms));
+      scratch->give_dense(std::move(r.dense));
+    }
   }
   TreeRows(const TreeRows &) = delete;
   TreeRows &operator=(const TreeRows &) = delete;
@@ -632,9 +643,9 @@ class TreeRows {
   // Per node, the rows its stage combines by the plan (TreePlan::routed),
   // checked against the routing on every stage.
   const std::vector<size_t> *routed = nullptr;
-  // The prover's working buffers (prover_scratch.h), when set: the stages'
-  // and the root's combination buffers, the GKR input row's eq tables and
-  // the rows' term lists.
+  // The working buffers of the proof or verification (prover_scratch.h),
+  // when set: the stages' and the root's combination buffers, the GKR
+  // input row's eq tables and the rows' term lists.
   DomainScratch<F> *scratch = nullptr;
 
   void add_sparse(const std::vector<Llc> &a, const std::vector<Elt> &b,
@@ -775,9 +786,9 @@ class TreeRows {
             // A claim in product form on words of the stage's top field.
             check(st.squaring_chain() && st.b == 1 &&
                       cl.product->base == st.b && cl.product->d.size() == d &&
-                      cl.product->alpha.size() == cl.word_at.size(),
+                      cl.product->alpha.size() == cl.word_at->size(),
                   "a product-form word-bits claim on the bit node's stage");
-            Scaled sc{&cl.word_at, {}, {}, cl.product.get()};
+            Scaled sc{cl.word_at, {}, {}, cl.product.get()};
             for (size_t k = 0; k < d; ++k) sc.c.push_back(st.phi_inv(f_, w[i], k));
             words.push_back(std::move(sc));
             continue;
@@ -788,7 +799,7 @@ class TreeRows {
           std::vector<const Elt *> fa;
           for (size_t k = 0; k < cl.forms->a.size() / cl.forms->stride; ++k)
             fa.push_back(cl.forms->a.data() + k * cl.forms->stride);
-          take(&cl.word_at, fa, nullptr, w[i]);
+          take(cl.word_at, fa, nullptr, w[i]);
         }
         if (!any_extra) xw.assign(extra->n, f_.zero());
         any_extra = true;
@@ -808,6 +819,8 @@ class TreeRows {
       } else {
         for (const auto &[pos, k] : r.terms) f_.add(rest[pos], f_.mulf(w[i], k));
       }
+      add_dense(rest.data(), r.dense,
+                unit && w[i] == f_.one() ? nullptr : &w[i]);
       for (const auto &pt : r.parts) {
         const Elt c = f_.mulf(w[i], pt.scale);
         if (pt.coefs != nullptr) {
@@ -1028,25 +1041,35 @@ class TreeRows {
     check(m.size() == d, "stage measurement count");
     ts.write(m.data(), 1, d, f_);
     phase = std::make_unique<profiling::Scope>(GH_TREE_KEY(F, "stage.rows"));
-    // The remainder row: its nonzero coefficients (public values) in
-    // position order. In chunks under a runner, each chunk of positions
-    // counts its own, then writes them at its place among the earlier
-    // chunks'.
+    // The remainder row: its nonzero coefficients (public values), counted
+    // in chunks of positions under a runner. At more than half of L they
+    // stay in place as the row's dense coefficients (REST moves into the
+    // row), with the regions holding one of them in its nodes; else they
+    // become terms in position order, each chunk writing its own at its
+    // place among the earlier chunks'.
     Row rem{{}, rhs, false};
-    if (scratch != nullptr) rem.terms = scratch->take_terms();
     const size_t nl = l_.L;
     const size_t grain = parallel::grain_for(nl, parallel::kChunks);
-    if (parallel::chunks(nl, grain) < 2) {
-      for (size_t pos = 0; pos < nl; ++pos)
-        if (rest[pos] != f_.zero()) rem.terms.push_back({pos, rest[pos]});
+    std::vector<size_t> at(parallel::chunks(nl, grain) + 1, 0);
+    parallel::for_chunks(nl, grain, [&](size_t b, size_t e) {
+      size_t k = 0;
+      for (size_t pos = b; pos < e; ++pos) k += rest[pos] != f_.zero();
+      at[b / grain + 1] = k;
+    });
+    for (size_t c = 1; c < at.size(); ++c) at[c] += at[c - 1];
+    if (2 * at.back() > nl) {
+      for (size_t y = 1; y < l_.region.size(); ++y) {
+        const auto &ry = l_.region[y];
+        bool any = false;
+        for (size_t pos = ry.off; pos < ry.off + ry.n && !any; ++pos)
+          any = rest[pos] != f_.zero();
+        if (any) rem_nodes |= uint64_t(1) << y;
+      }
+      rem.dense = std::move(rest);
+      if (scratch != nullptr) rest = scratch->take_dense();
     } else {
-      std::vector<size_t> at(parallel::chunks(nl, grain) + 1, 0);
-      parallel::for_chunks(nl, grain, [&](size_t b, size_t e) {
-        size_t k = 0;
-        for (size_t pos = b; pos < e; ++pos) k += rest[pos] != f_.zero();
-        at[b / grain + 1] = k;
-      });
-      for (size_t c = 1; c < at.size(); ++c) at[c] += at[c - 1];
+      if (scratch != nullptr) rem.terms = scratch->take_terms();
+      parallel::reserve_large(rem.terms, at.back());
       rem.terms.resize(at.back());
       parallel::for_chunks(nl, grain, [&](size_t b, size_t e) {
         auto *out = rem.terms.data() + at[b / grain];
@@ -1242,6 +1265,7 @@ class TreeRows {
       f_.add(r.target, f_.mulf(alpha[o], row.rhs));
       for (const auto &[pos, k] : row.terms)
         f_.add(r.coeff[pos], f_.mulf(alpha[o], k));
+      add_dense(r.coeff.data(), row.dense, &alpha[o]);
       for (const auto &pt : row.parts) {
         parts.push_back(&pt);
         scales.push_back(f_.mulf(alpha[o], pt.scale));
@@ -1432,6 +1456,9 @@ class TreeRows {
       check(!seen_extra, "flat rows: the extra rows come last");
       const Row &row = rows[it.idx];
       check(row.formed.empty(), "flat rows: a word claim in Frobenius form");
+      for (size_t pos = 0; pos < row.dense.size(); ++pos)
+        if (row.dense[pos] != f_.zero())
+          a.push_back(Llc{ci, pos, row.dense[pos]});
       for (const auto &[pos, k] : row.terms) a.push_back(Llc{ci, pos, k});
       for (const auto &pt : row.parts) {
         if (pt.coefs != nullptr) {
@@ -1776,6 +1803,22 @@ class TreeRows {
     for (size_t i = 0; i < st.m; ++i)
       terms.push_back({at + k * st.m + i, st.gamma[i]});
   }
+  // TO[pos] += C DENSE[pos] (DENSE[pos] when C is null) over DENSE's
+  // positions, in chunks under a runner.
+  void add_dense(Elt *to, const parallel::Buffer<Elt> &dense,
+                 const Elt *c) const {
+    const size_t n = dense.size();
+    parallel::for_chunks(n, parallel::grain_for(n, parallel::kChunks),
+                         [&](size_t b, size_t e) {
+                           if (c == nullptr) {
+                             for (size_t pos = b; pos < e; ++pos)
+                               f_.add(to[pos], dense[pos]);
+                           } else {
+                             for (size_t pos = b; pos < e; ++pos)
+                               f_.add(to[pos], f_.mulf(*c, dense[pos]));
+                           }
+                         });
+  }
   // The mask's twist -phi^k(sigma_k): its terms in the remainder row.
   void add_mask_twist(int x, size_t k,
                       std::vector<std::pair<size_t, Elt>> &terms) const {
@@ -2042,7 +2085,7 @@ void gkr_rows(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
   // (prover_scratch.h).
   typename TreeRows<F>::Row row;
   if (rows.scratch != nullptr) row.terms = rows.scratch->take_terms();
-  row.terms.reserve(c.ninputs - c.npub_in + 2);
+  parallel::reserve_large(row.terms, c.ninputs - c.npub_in + 2);
   std::vector<typename F::Elt> own[2];
   std::vector<typename F::Elt> *eq =
       rows.scratch != nullptr ? rows.scratch->input_eq : own;
@@ -2103,14 +2146,14 @@ struct LinkStep {
 // row over L, on the messages MSG. The input row's weights are dense: every
 // private input, the packed bits among them, is a term at its L position
 // (the bit node's stage forms them as it does any row's). AUX: the prover's
-// input weights.
+// input weights. CUT: the verifier's GKR rounds segment (SingleHand::replay).
 template <class F, class Hash>
 void gkr_rows_single(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
                      const std::vector<typename F::Elt> &msg,
                      const std::vector<typename F::Elt> *aux,
                      BasicTranscript<Hash> &ts, TreeRows<F> &rows,
                      const F &f, const LinkStep<F, Hash> *link = nullptr,
-                     IssuedRounds* cut = nullptr) {
+                     IssuedRounds *cut = nullptr) {
   using Llc = LigeroLinearConstraint<F>;
   const Circuit<F> &c = *plan.c;
   const TreeLayout<F> &l = *plan.layout;
@@ -2121,17 +2164,21 @@ void gkr_rows_single(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
   std::vector<typename F::Elt> b;
   size_t ci = 0;
   GkrTrace trace(F::kCharacteristicTwo ? "bin" : "odd");
+  // The replay's working vectors are the scratch's when set
+  // (prover_scratch.h).
+  DomainScratch<F> *const scratch = rows.scratch;
   std::optional<typename ZkSingleHand<F>::InputClaim> in_claim;
   trace.step("rows.layers", 0, 0, -1, c.nl, [&] {
     in_claim.emplace(ZkSingleHand<F>::constraints(
-        c, *plan.single, msg.data(), aux, a, b, ts, l.pad_L, f, ci, cut));
+        c, *plan.single, msg.data(), aux, a, b, ts, l.pad_L, f, ci,
+        scratch != nullptr ? &scratch->gkr : nullptr, cut));
     rows.add_sparse(a, b, 0);
   });
   const auto &in = *in_claim;
   check(in.weights.size() >= c.ninputs, "single-hand GKR input weights");
   typename TreeRows<F>::Row row;
   if (rows.scratch != nullptr) row.terms = rows.scratch->take_terms();
-  row.terms.reserve(c.ninputs - c.npub_in + in.pads.size());
+  parallel::reserve_large(row.terms, c.ninputs - c.npub_in + in.pads.size());
   typename F::Elt pub_binding = f.zero();
   for (size_t i = 0; i < c.ninputs; ++i) {
     auto wi = in.weights[i];
@@ -2162,6 +2209,14 @@ void gkr_rows_single(const TreePlan<F, Hash> &plan, const Dense<F> &pub,
   rows.run_begin = plan.in.run_begin;
   rows.rows.push_back(std::move(row));
   rows.order.push_back({false, rows.rows.size() - 1});
+  // The weights' storage back to the replay's vectors, from the scratch's
+  // second use on; in its first, every working vector goes.
+  if (scratch != nullptr) {
+    if (scratch->keep())
+      scratch->gkr.a.swap(in_claim->weights);
+    else
+      scratch->gkr = {};
+  }
 }
 
 // The rows of a second single-hand GKR instance of a domain (TreePlan::
@@ -2188,7 +2243,7 @@ typename TreeRows<F>::Row second_gkr_rows(
                                    ci);
   check(in.weights.size() >= c.ninputs, "single-hand GKR input weights");
   typename TreeRows<F>::Row row;
-  row.terms.reserve(c.ninputs - c.npub_in + in.pads.size());
+  parallel::reserve_large(row.terms, c.ninputs - c.npub_in + in.pads.size());
   typename F::Elt pub_binding = f.zero();
   for (size_t i = 0; i < c.ninputs; ++i) {
     if (i < c.npub_in)
@@ -2239,6 +2294,7 @@ class TreeProver : public ProverLayers<F> {
     auto pack = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.pack.witness" : "odd.pack.witness");
     auto sub_phase =
         std::make_unique<profiling::Scope>(GH_TREE_KEY(F, "pack.w.inputs"));
+    parallel::reserve_large(vals_, l.L);
     vals_.assign(l.L, f_.zero());
     // The witness checks accumulate bits and fail once (ct.h).
     // The inputs in chunks under a runner (util/parallel.h): distinct inputs
@@ -2379,8 +2435,13 @@ class TreeProver : public ProverLayers<F> {
     sub_phase.reset();
     check(witness_.size() == zkp.param.nw, "committed witness size");
     pack.reset();
-    lp_ = std::make_unique<LigeroProver<F, RSF, Hash>>(zkp.param);
-    if (scratch != nullptr) lp_->a_buffer = &scratch->region;
+    if (scratch != nullptr) {
+      lp_ = std::make_unique<LigeroProver<F, RSF, Hash>>(
+          zkp.param, std::move(scratch->tableau));
+      lp_->a_buffer = &scratch->region;
+    } else {
+      lp_ = std::make_unique<LigeroProver<F, RSF, Hash>>(zkp.param);
+    }
     lp_->commit_compute(zkp.com, witness_.data(), l.prefix_padded,
                         plan_.lqc.data(), rsf_, rng, f_);
   }
@@ -2434,14 +2495,20 @@ class TreeProver : public ProverLayers<F> {
     gkr = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.gkr.sumcheck" : "odd.gkr.sumcheck");
     if (plan_.fe.single_hand) {
       // The single-hand sumcheck on W, masked by the committed pads, then
-      // its rows on TSP under the prover's input weights.
-      std::vector<Elt> weights;
+      // its rows on TSP under the prover's input weights. Its working
+      // vectors and the weights are the scratch's when set
+      // (prover_scratch.h).
+      std::vector<Elt> own;
+      std::vector<Elt> &weights =
+          scratch != nullptr ? scratch->gkr_weights : own;
       SingleHand<F>::prove(c_, *plan_.single, in, &vals_[plan_.layout->pad_L],
                            zkp.single_hand, weights, tst, f_,
-                           this->require_satisfied, &W);
+                           this->require_satisfied, &W,
+                           scratch != nullptr ? &scratch->gkr : nullptr);
       gkr = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.gkr.rows" : "odd.gkr.rows");
       gkr_rows_single(plan_, W, zkp.single_hand, &weights, tsp, rows, f_,
                       link_step);
+      if (scratch != nullptr && !scratch->keep()) release(weights);
       return true;
     }
     check(link_step == nullptr, "a link needs the single-hand sumcheck");
@@ -2487,6 +2554,7 @@ class TreeProver : public ProverLayers<F> {
           };
       lp_->prove(zkp.com_proof, tsp, b.size(), a.size(), a.data(),
                  plan_.lqc.data(), rsf_, f_, &acc);
+      keep_tableau();
       if (scratch != nullptr && !scratch->keep()) release(scratch->region);
       return true;
     }
@@ -2521,6 +2589,7 @@ class TreeProver : public ProverLayers<F> {
         };
     lp_->prove(zkp.com_proof, tsp, first + fb.size(), 0, nullptr,
                plan_.lqc.data(), rsf_, f_, &acc);
+    keep_tableau();
     if (scratch != nullptr && scratch->keep())
       scratch->combination = std::move(r.coeff);
     if (scratch != nullptr && !scratch->keep()) release(scratch->region);
@@ -2528,12 +2597,19 @@ class TreeProver : public ProverLayers<F> {
   }
 
   // The prover's working buffers (prover_scratch.h), when set: the Ligero
-  // inner-product vector's.
+  // inner-product vector and tableau, and the single-hand sumcheck's
+  // working vectors and input weights.
   DomainScratch<F> *scratch = nullptr;
   // The step of the domain's link in the exponent, when it has one.
   const LinkStep<F, Hash> *link_step = nullptr;
 
  private:
+  // The Ligero tableau's memory back to the scratch once the proof is done
+  // with it, from the scratch's second proof on (DomainScratch::keep).
+  void keep_tableau() {
+    if (scratch != nullptr && scratch->keep())
+      scratch->tableau = lp_->release_tableau();
+  }
   // zk_prover.h's fill_pad, writing the pads at L position AT. With the
   // single-hand sumcheck: per layer the rounds' pads, p_A and p_B uniform,
   // p_AB their product and p_D uniform.
@@ -2608,9 +2684,11 @@ class TreeVerifier {
   }
 
   // List-radius Ligero: the low-degree round (zk_verifier.h's recv_ldt).
-  void recv_ldt(const ZkProof<F, Hash> &zk, BasicTranscript<Hash> &t) {
+  // TRACE, when set, as LigeroVerifier::receive_ldt's.
+  void recv_ldt(const ZkProof<F, Hash> &zk, BasicTranscript<Hash> &t,
+                LigeroTrace<Hash> *trace = nullptr) {
     LigeroVerifier<F, RSF, Hash>::receive_ldt(*plan_.param, zk.com_proof, t,
-                                              u_ldt_, f_);
+                                              u_ldt_, f_, trace);
     have_ldt_ = true;
   }
 
@@ -2625,31 +2703,36 @@ class TreeVerifier {
     rows->rows.routed = &plan_.routed;
     return rows;
   }
-  // GKR's rows on TV into ROWS; nothing without GKR.
+  // GKR's rows on TV into ROWS; nothing without GKR. ZEROS, when set,
+  // receives the record of the sumcheck preamble's zero run
+  // (ZkCommon::initialize_sumcheck_fiat_shamir). ROUNDS, when set, the
+  // single-hand rounds' segment (SingleHand::replay's cut).
   void verify_gkr(const ZkProof<F, Hash> &zk, const Dense<F> &pub,
-                  BasicTranscript<Hash> &tv, ProofRows<F> &pr) const {
+                  BasicTranscript<Hash> &tv, ProofRows<F> &pr,
+                  ZeroRunRecord *zeros = nullptr,
+                  IssuedRounds *rounds = nullptr) const {
     if (!plan_.gkr) return;
     const Circuit<F> &c = *plan_.c;
     Challenge<F> &ch = pr.ch;
     TreeRows<F> &rows = pr.rows;
     profiling::Scope sc(F::kCharacteristicTwo ? "bin.v.gkr" : "odd.v.gkr");
-    auto* pending = zk.com_proof.merkle.pending;
-    ZkCommon<F>::initialize_sumcheck_fiat_shamir(tv, c, f_,
-        pending && pending->gkr_zeros ? &*pending->gkr_zeros : nullptr);
+    ZkCommon<F>::initialize_sumcheck_fiat_shamir(tv, c, f_, zeros);
     if (plan_.fe.single_hand) {
       gkr_rows_single(plan_, pub, zk.single_hand,
                       static_cast<const std::vector<Elt> *>(nullptr), tv, rows,
-                      f_, link_step, pending && pending->rounds ? &*pending->rounds : nullptr);
+                      f_, link_step, rounds);
       return;
     }
+    check(rounds == nullptr, "a rounds segment needs the single-hand sumcheck");
     check(link_step == nullptr, "a link needs the single-hand sumcheck");
     gkr_rows(plan_, pub, zk.proof,
              static_cast<const ProofAux<F> *>(nullptr), tv, ch, rows, f_);
   }
   // The domain's own rows, the packing stages, the root and the Ligero
-  // check, on TV.
+  // check, on TV. TRACE, when set, as LigeroVerifier::verify's.
   bool verify_rest(const ZkProof<F, Hash> &zk, BasicTranscript<Hash> &tv,
-                   const ExtraRows<F> &extra, ProofRows<F> &pr) const {
+                   const ExtraRows<F> &extra, ProofRows<F> &pr,
+                   LigeroTrace<Hash> *trace = nullptr) const {
     TreeRows<F> &rows = pr.rows;
     const TreeLayout<F> &l = *plan_.layout;
     if (zk.packed_m.size() != plan_.packed_m() ||
@@ -2691,7 +2774,8 @@ class TreeVerifier {
       check(linear_rows(extra.n) == b.size(), "the linear test's rows");
       const bool ok = LigeroVerifier<F, RSF, Hash>::verify(
           &why, *plan_.param, zk.com, zk.com_proof, tv, b.size(), a.size(),
-          a.data(), b.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt());
+          a.data(), b.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt(),
+          trace);
       return ok;
     }
     pack = std::make_unique<profiling::Scope>(F::kCharacteristicTwo ? "bin.v.pack.root" : "odd.v.pack.root");
@@ -2723,7 +2807,7 @@ class TreeVerifier {
     check(linear_rows(extra.n) == rhs.size(), "the linear test's rows");
     const bool ok = LigeroVerifier<F, RSF, Hash>::verify(
         &why, *plan_.param, zk.com, zk.com_proof, tv, rhs.size(), 0, nullptr,
-        rhs.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt());
+        rhs.data(), plan_.lqc.data(), rsf_, f_, &acc, 0, ldt(), trace);
     return ok;
   }
 

@@ -169,6 +169,31 @@ void expect_adjoint_paths_same_proof(const Prep &prep, const Assignment &w) {
         << (i % 2 == 0 ? ", single-threaded" : ", multi-threaded");
 }
 
+// The proof of W on PREP from a fixed seed is the same bytes with the
+// masked skip's blocks of pairs (SkipPairs, field_skip.h) as with the
+// field's own operations on every pair, single- and multi-threaded, and
+// verifies; commitments in domain order, as in expect_live_rows_same_proof.
+template <class Prep, class Assignment>
+void expect_skip_pairs_same_proof(const Prep &prep, const Assignment &w) {
+  std::vector<std::vector<uint8_t>> proofs;
+  for (const bool off : {true, false})
+    for (const bool multi : {false, true}) {
+      typename Prep::ProveOptions opt;
+      opt.multithreaded = multi;
+      opt.serial_commitments = true;
+      compiler::test_switches().skip_pairs_off = off;
+      SeededEngine rng(7);
+      proofs.push_back(prep.prove(w, rng, opt));
+      compiler::test_switches().skip_pairs_off = false;
+    }
+  for (size_t i = 1; i < proofs.size(); ++i)
+    EXPECT_TRUE(proofs[i] == proofs[0])
+        << (i < 2 ? "field operations" : "blocks of pairs")
+        << (i % 2 == 0 ? ", single-threaded" : ", multi-threaded");
+  EXPECT_TRUE(prep.verify(proofs.back(), nullptr, false));
+  EXPECT_TRUE(prep.verify(proofs.back(), nullptr, true));
+}
+
 }  // namespace proofs::gordiehowe::threads_testing
 
 #endif  // PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_THREADS_TESTING_H_

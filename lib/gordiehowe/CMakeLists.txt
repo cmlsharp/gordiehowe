@@ -15,7 +15,7 @@ if(GORDIEHOWE_CCACHE)
       ${GORDIEHOWE_CCACHE})
 endif()
 
-# The compile cache's compiler digest (compiler/compile_cache.h): SHA-256 of
+# The runtime files' compiler digest (compiler/runtime_file.h): SHA-256 of
 # the sources that decide a compiled system's circuits, stored decisions,
 # proofs and exports: every source the GordieHowe headers and
 # instantiation units reach through their includes. The directories are

@@ -47,8 +47,10 @@
 #include "gordiehowe/linear.h"
 #include "gordiehowe/link.h"
 #include "gordiehowe/proof_bytes.h"
+#include "gordiehowe/proof_layout.h"
 #include "gordiehowe/system_core.h"
 #include "gordiehowe/v2_record.h"
+#include "gordiehowe/verifier_trace.h"
 #include "gordiehowe/word_pack.h"
 #include "sumcheck/circuit.h"
 #include "sumcheck/circuit_id.h"
@@ -239,8 +241,7 @@ class DomainVerifierBase {
   virtual ~DomainVerifierBase() = default;
   // Reads the domain's section of the proof, the opened columns' runs as
   // CODING takes them (zk/zk_proof.h).
-  virtual bool read(ReadBuffer &rb, ColumnCoding coding,
-                    PendingMerkleOpening<typename S::Hash> *pending = nullptr) = 0;
+  virtual bool read(ReadBuffer &rb, ColumnCoding coding) = 0;
   virtual void recv(Transcript &t) = 0;
   // As DomainProverBase::ldt.
   virtual void ldt(Transcript &t) = 0;
@@ -257,6 +258,12 @@ class DomainVerifierBase {
   }
   // As DomainProverBase::link.
   virtual void link(LinkRun<S> *) {}
+  // The records the caller asks of this verification (verifier_trace.h),
+  // or none: given before recv, filled until open returns.
+  void trace(DomainTrace<typename S::Hash> *t) { trace_ = t; }
+
+ protected:
+  DomainTrace<typename S::Hash> *trace_ = nullptr;
 };
 
 // The realized program a domain is built from (compiler/realized_program.h)
@@ -267,8 +274,13 @@ struct DomainSource {
   // On a fresh compile, the domain's compiler that built the program (a
   // CompiledDomainBase of the system's field set): its batch kernels, built
   // from the same decisions and layout, are taken in place of building them
-  // again when they match. A hit has none.
+  // again when they match. A load has none.
   const void *donor = nullptr;
+  // When loading (system.h's load): the runtime file and the prefix of the
+  // domain's sections in it (CompiledDomainBase::runtime_sections), whose
+  // stored state the domain takes in place of building it.
+  const compiler::RuntimeFile *runtime = nullptr;
+  std::string prefix;
 };
 
 // A compiled domain as plain data, for the plan export (plan_export.h).
@@ -364,6 +376,10 @@ struct DomainPlan {
     size_t degree = 0, parent_degree = 0;
     bool declared = false, squaring_chain = false;
     size_t revealed = 0, masks = 0, chain_cells = 0, routed = 0;
+    // The stage's basis of the parent over the node and its trace-dual
+    // basis (stage.h's PackingStage beta and dual), each element as the
+    // field's bytes (to_bytes_field); empty at the root.
+    std::vector<std::vector<uint8_t>> basis, dual;
   };
   size_t field_degree = 0, s0 = 0;
   std::vector<TreeNode> tree;
@@ -423,14 +439,16 @@ struct DomainPlan {
   // The link in the exponent (compiler/mac.h's link; link.h) the domain is a
   // side of: ODD, its odd domain, which leaves SHARED bits out of its
   // commitment; BINARY, its binary domain, which runs the link's circuit, a
-  // second GKR instance (its inputs, public inputs, layers, sumcheck rounds,
-  // pads, messages and quad terms). TREES product trees of SHARED +
+  // second GKR instance (its inputs, public inputs, layers, wires, sumcheck
+  // rounds, pads, messages and quad terms). TREES product trees of SHARED +
   // MASK_BITS data leaves and QBITS quotient leaves; EXACT: no rescaling.
   struct Link {
     bool odd = false, binary = false, exact = false;
     size_t shared = 0, trees = 0, qbits = 0, mask_bits = 0;
-    size_t circuit_inputs = 0, circuit_public = 0, layers = 0, rounds = 0,
-           pads = 0, messages = 0, terms = 0;
+    size_t circuit_inputs = 0, circuit_public = 0, layers = 0, wires = 0,
+           rounds = 0, pads = 0, messages = 0, terms = 0;
+    // The circuit's pads: the domain's circuit inputs from PAD_INPUT on.
+    size_t pad_input = 0;
   };
   Link link;
   struct Challenge {
@@ -452,7 +470,8 @@ struct DomainPlan {
   // late value's message, a committed cell (a pad's included) or a bit
   // view a circuit reads.
   struct Input {
-    enum Storage { kPublic, kMessage, kCell, kView };
+    // kLinked: a link's input the domain does not commit (its odd side).
+    enum Storage { kPublic, kMessage, kCell, kView, kLinked };
     size_t id = 0, at = 0, n = 0;
     Storage storage = kCell;
   };
@@ -584,12 +603,18 @@ class CompiledDomainBase {
   virtual V2DomainRecord v2_record() const { return {}; }
   // Serialized bytes of each batched relation's messages, in proof order.
   virtual std::vector<size_t> batch_message_bytes() const = 0;
+  // The domain's section of a serialized proof (proof_layout.h), but for
+  // the name.
+  virtual DomainProofLayout proof_layout() const = 0;
   // The bit views whose bits the domain's prover reads (circuit inputs).
   virtual std::vector<size_t> views_read() const = 0;
   virtual void describe(std::vector<uint8_t> &out) const = 0;
   virtual std::string report() const = 0;
   virtual std::unique_ptr<DomainProverBase<S>> prover() const = 0;
   virtual std::unique_ptr<DomainVerifierBase<S>> verifier() const = 0;
+  // Builds, once, what only the domain's prover reads (a prover's load); a
+  // first proof builds it otherwise, and a verifier never does.
+  virtual void prepare_prover() const {}
   // The branches of the nested fork: one per batch, and one for GKR.
   virtual size_t branches() const = 0;
   // The test seams of the domain's row reductions (compiler/tree_zk.h's
@@ -612,15 +637,22 @@ class CompiledDomainBase {
   virtual std::optional<ir::DomainRealization> realization() const = 0;
   // Whether the domain was built from a realized program (DomainSource).
   virtual bool loaded() const = 0;
+  // Adds the domain's stored state to the runtime file F, each section's
+  // name starting with PREFIX (system.h's runtime_file); a load reads them
+  // back through DomainSource::runtime.
+  virtual void runtime_sections(compiler::RuntimeFile &f,
+                                const std::string &prefix) const = 0;
   // Why the realized program given to the domain did not build it ("" when
   // it did, or none was given).
   virtual std::string misfit() const = 0;
   // The translation-validation certificate of the domain's GKR circuit
   // (circuits/compiler/gkr_certificate.h's text): "" when the domain runs no
-  // GKR or its circuit was not compiled here (a compile cache hit, a
+  // GKR or its circuit was not compiled here (a loaded system, a
   // realized program's circuit). Throws when the certificate does not
   // describe the circuit.
   virtual std::string gkr_certificate() const { return ""; }
+  // The same of the domain's link circuit: "" when it has none.
+  virtual std::string link_gkr_certificate() const { return ""; }
   // The walk of the GKR circuit's expression emission (expr.h's
   // EmitWalk<F> of the domain's field F), its translation-validation
   // certificate (GkrCertificate<F>) and its number of inputs, for the
@@ -629,6 +661,11 @@ class CompiledDomainBase {
   virtual const void *gkr_emit_walk() const { return nullptr; }
   virtual const void *gkr_cert_data() const { return nullptr; }
   virtual size_t gkr_inputs() const { return 0; }
+  // The link circuit's certificate (GkrCertificate<F>) and per tree what
+  // link::link_tree built (std::vector<link::TreeLog>), for the link
+  // circuit's GKR export: null when the domain has no link circuit.
+  virtual const void *link_gkr_cert() const { return nullptr; }
+  virtual const void *link_tree_logs() const { return nullptr; }
 };
 
 // The face of a domain that the system's compiler sees, typed by the
@@ -647,9 +684,12 @@ class DomainBase : public virtual DomainCore {
   // is built from it (compiler/program_builder.h).
   virtual std::unique_ptr<CompiledDomainBase<S>> compile(
       const CompilePlan &plan, const DomainSource *source) const = 0;
-  // The domain's part of the compile cache's key: its field, profile and
-  // declarations. Returns "" or why the domain cannot be cached.
-  virtual std::string describe_key(std::vector<uint8_t> &out) const = 0;
+  // The domain's name, index, field and profile (its Ligero, placement and
+  // batch parameters and its placement rates) and its declarations
+  // (Domain::describe_declarations): the part of a runtime file's identity
+  // the domain gives (system.h's compile), which a load
+  // checks against the loading system's.
+  virtual void describe_profile(std::vector<uint8_t> &out) const = 0;
   // Runs the range lowering over this domain's requests.
   virtual void lower_ranges(compiler::ConstraintSystemBuilder<S> &b) = 0;
 };
@@ -1009,11 +1049,6 @@ class Domain : public virtual DomainCore {
     std::vector<size_t> reads;
     std::function<void(const CLogic &, const std::vector<Wires> &)> emit;
     long pred = -1;
-    // A closure's description for the compile cache's key: what the
-    // closure's circuit depends on beyond the compiler's code and its
-    // reads (compiler/compile_cache.h). A closure without one makes the
-    // system uncacheable.
-    std::optional<std::vector<uint8_t>> key = std::nullopt;
     // A realization closure's recording entry point (the GKR export):
     // EMIT's calls in EMIT's order, reporting what it built (FamilyLog).
     std::function<void(const CLogic &, const std::vector<Wires> &, FamilyLog *)> record =
@@ -1548,14 +1583,35 @@ class Domain : public virtual DomainCore {
     gen.eval = [pf, wid, select, d](const ValueReader &v) {
       const auto &w = v.template get<F>(wid);
       std::vector<Elt> out;
-      out.reserve(d * select.size());
       if constexpr (F::kCharacteristicTwo) {
         const auto &sub = SubfieldInfo<F>::get(*pf, d);
-        for (size_t y : select) {
-          const uint64_t u = sub.bits(*pf, w.at(y));
-          for (size_t j = 0; j < d; ++j)
-            out.push_back(ct::bit_elt(*pf, u >> j));
+        const size_t ns = select.size();
+        // The selected words in chunks of at least kMinGrain under a runner
+        // (util/parallel.h), each chunk writing its own words' D bits; the
+        // boundaries depend on the view's size only.
+        constexpr size_t kMinGrain = 1024;
+        const size_t grain =
+            std::max(parallel::grain_for(ns, parallel::kChunks), kMinGrain);
+        // One chunk appends in place: sizing the vector first would write
+        // every element twice.
+        if (parallel::chunks(ns, grain) < 2 || parallel::current == nullptr) {
+          out.reserve(d * ns);
+          for (size_t y : select) {
+            const uint64_t u = sub.bits(*pf, w.at(y));
+            for (size_t j = 0; j < d; ++j)
+              out.push_back(ct::bit_elt(*pf, u >> j));
+          }
+          return out;
         }
+        out.resize(d * ns);
+        Elt *const o = out.data();
+        parallel::for_chunks(ns, grain, [&](size_t k0, size_t k1) {
+          for (size_t k = k0; k < k1; ++k) {
+            const uint64_t u = sub.bits(*pf, w.at(select[k]));
+            for (size_t j = 0; j < d; ++j)
+              o[k * d + j] = ct::bit_elt(*pf, u >> j);
+          }
+        });
       }
       return out;
     };
@@ -1955,8 +2011,7 @@ class Domain : public virtual DomainCore {
   // lc.assert_eq. Compiler tier: lowerings reach it through Lowering::gkr;
   // applications state predicates pinned to the circuit instead.
   template <class... R, class Fn>
-  void gkr(std::string nm, Deps<R...> r, Fn fn,
-           std::optional<std::vector<uint8_t>> key = std::nullopt) {
+  void gkr(std::string nm, Deps<R...> r, Fn fn) {
     static_assert((IsRef<R>::value && ...),
               "gkr: a circuit reads value handles (depends_on of a "
               "host input is for generators)");
@@ -1988,7 +2043,7 @@ class Domain : public virtual DomainCore {
             call([&fn](const CLogic &l, const auto &...x) { fn(l, x..., nullptr); }, lc,
                  w, dims, std::index_sequence_for<R...>{});
           },
-          -1, std::move(key),
+          -1,
           [fn, dims](const CLogic &lc, const std::vector<Wires> &w, FamilyLog *log) {
             call([&fn, log](const CLogic &l, const auto &...x) { fn(l, x..., log); }, lc,
                  w, dims, std::index_sequence_for<R...>{});
@@ -1999,15 +2054,13 @@ class Domain : public virtual DomainCore {
           [fn, dims](const CLogic &lc, const std::vector<Wires> &w) {
             call(fn, lc, w, dims, std::index_sequence_for<R...>{});
           },
-          -1, std::move(key)});
+          -1});
     }
   }
   // A circuit over a data-dependent list of reads of this field: FN(lc, w)
-  // receives one wire vector per read. KEY describes what FN's circuit
-  // depends on beyond the compiler's code and R (the compile cache's key).
+  // receives one wire vector per read.
   template <class Fn>
-  void gkr(std::string nm, const std::vector<Ref<F>> &r, Fn fn,
-           std::optional<std::vector<uint8_t>> key = std::nullopt) {
+  void gkr(std::string nm, const std::vector<Ref<F>> &r, Fn fn) {
     constexpr bool logged = std::is_invocable_v<const Fn &, const CLogic &,
                                                 const std::vector<Wires> &, FamilyLog *>;
     static_assert(logged || std::is_invocable_v<const Fn &, const CLogic &,
@@ -2021,7 +2074,7 @@ class Domain : public virtual DomainCore {
       circuits_.push_back(CircuitDecl{
           std::move(nm), ids,
           [fn](const CLogic &lc, const std::vector<Wires> &w) { fn(lc, w, nullptr); },
-          -1, std::move(key),
+          -1,
           [fn](const CLogic &lc, const std::vector<Wires> &w, FamilyLog *log) {
             fn(lc, w, log);
           }});
@@ -2029,7 +2082,7 @@ class Domain : public virtual DomainCore {
       circuits_.push_back(CircuitDecl{
           std::move(nm), ids,
           [fn](const CLogic &lc, const std::vector<Wires> &w) { fn(lc, w); },
-          -1, std::move(key)});
+          -1});
     }
   }
 
@@ -3069,16 +3122,15 @@ class Domain : public virtual DomainCore {
     return Ref<F, T, P>{id, shape.size(), f_, g_, shape.dims};
   }
 
-  // The compile cache's description of the declarations the domain's
-  // compiler reads beyond the graph's nodes (compiler/compile_cache.h), in
-  // declaration order: circuit constraints (a closure by the key its
-  // lowering gave), predicates with their expressions and pins, affine
+  // The description of the declarations the domain's compiler reads
+  // beyond the graph's nodes, in declaration order: circuit constraints (a
+  // closure by its name and reads; its body is code, which the compiler
+  // digest covers), predicates with their expressions and pins, affine
   // rows, quadratic triples, batched relations, derived and expression
-  // values, wiring and bit views, bindings, Boolean checks and range
-  // requests. Returns "" or, for a closure without a key, why the domain
-  // cannot be cached.
-  std::string describe_declarations(std::vector<uint8_t> &out) const {
-    std::string uncacheable;
+  // values, wiring and bit views, bindings, Boolean checks, range requests
+  // and merged batches. Part of a runtime file's identity (system.h's
+  // compile).
+  void describe_declarations(std::vector<uint8_t> &out) const {
     auto put_expr = [this, &out](const ExprPtr<F> &e) {
       describe_expr<F>(
           e, [this](const Lin<F> &l) { return describe_lin(l); }, out);
@@ -3098,10 +3150,6 @@ class Domain : public virtual DomainCore {
       put_ids(c.reads);
       put_u64(out, uint64_t(c.pred + 1));
       put_u64(out, c.emit ? 1 : 0);
-      if (c.emit && !c.key && uncacheable.empty())
-        uncacheable = "the circuit constraint '" + c.name + "' of domain " +
-                      this->name + " is a closure without a key";
-      if (c.key) put_str(out, std::string(c.key->begin(), c.key->end()));
     }
     put_u64(out, preds_.size());
     for (const auto &p : preds_) {
@@ -3215,11 +3263,7 @@ class Domain : public virtual DomainCore {
           for (size_t k = 0; k < preds_.size(); ++k)
             if (preds_[k].pin.get() == key) put_u64(out, k);
       }
-      if (uncacheable.empty())
-        uncacheable = "domain " + this->name + " merges predicates into a "
-                      "batch (merge_batch)";
     }
-    return uncacheable;
   }
 
   std::vector<uint8_t> describe_lin(const Lin<F> &e) const {
@@ -3747,7 +3791,7 @@ class DomainImpl final : public Domain<F>, public DomainBase<S> {
 
   std::unique_ptr<CompiledDomainBase<S>> compile(
       const CompilePlan &plan, const DomainSource *source) const override;
-  std::string describe_key(std::vector<uint8_t> &out) const override {
+  void describe_profile(std::vector<uint8_t> &out) const override {
     put_str(out, this->name);
     put_u64(out, uint64_t(this->index + 1));
     put_u64(out, this->field_id);
@@ -3845,7 +3889,7 @@ class DomainImpl final : public Domain<F>, public DomainBase<S> {
                        c.other_v})
         put_double(x);
     }
-    return this->describe_declarations(out);
+    this->describe_declarations(out);
   }
   void lower_ranges(compiler::ConstraintSystemBuilder<S> &b) override {
     compiler::lower_ranges(static_cast<Domain<F> &>(*this), b);

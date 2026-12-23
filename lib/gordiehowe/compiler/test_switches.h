@@ -30,6 +30,14 @@
 //   bit_phase_bridge  the bit phase's output claim reaches the bit stage as
 //                   its 16 materialized Frobenius forms, in place of its
 //                   product form (batch.h); the same rows and proof
+//   skip_pairs_off  the masked skip's folds and round sums run the field's
+//                   own operations on every pair, in place of the field's
+//                   blocks of pairs (SkipPairs, field_skip.h)
+//   runtime_roundtrip  compile(S, P, OPTIONS) writes each system it
+//                   compiles to a runtime file in memory and returns the
+//                   system loaded from it (system.h), so that every test
+//                   proves and verifies with loaded systems; the test
+//                   binaries set it from GH_TEST_RUNTIME_ROUNDTRIP=1
 // The op counts (op_counts.h) read none of them.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_COMPILER_TEST_SWITCHES_H_
@@ -75,6 +83,8 @@ struct TestSwitches {
   uint32_t stage_opts_off = 0;
   bool full_rows = false;
   bool bit_phase_bridge = false;
+  bool skip_pairs_off = false;
+  bool runtime_roundtrip = false;
   constexpr bool stage_opt_on(StageOpt o) const {
     return (stage_opts_off & uint32_t(o)) == 0;
   }

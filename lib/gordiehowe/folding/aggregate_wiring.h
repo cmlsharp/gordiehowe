@@ -4,10 +4,11 @@
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_AGGREGATE_WIRING_H_
 
 #include <algorithm>
-#include <array>
+#include <bit>
 #include <cstddef>
-#include <span>
 #include <vector>
+
+#include "gordiehowe/folding/aggregate_threads.h"
 
 namespace proofs::gordiehowe::folding {
 
@@ -17,63 +18,117 @@ struct AggregateWiringTerm {
   E weight;
 };
 
-// Group by the left slot only. Dropping a low bit on either side preserves
-// this order. Within a row, last[right] is a one-based output position, so
-// an entry at or before the start of the row belongs to an older row.
-template <class F>
-void aggregate_merge_wiring(const F& f, std::vector<AggregateWiringTerm<typename F::Elt>>& terms,
-                            std::span<size_t> last) {
-  if (terms.size() < 2) return;
-  std::fill(last.begin(), last.end(), 0);
-  size_t used = 0, start = 0;
-  for (const auto& t : terms) {
-    if (used && terms[used-1].left != t.left) start = used;
-    auto& pos = last[t.right];
-    if (pos > start) {
-      f.add(terms[pos-1].weight, t.weight);
-    } else {
-      terms[used++] = t;
-      pos = used;
+// Order by interleaved address bits, comparing the most significant pair
+// first and the left bit first within each pair. Dropping a pair of low
+// bits preserves this order, so identical remaining monomials are adjacent.
+template <class E>
+bool aggregate_wiring_order(const AggregateWiringTerm<E>& a, const AggregateWiringTerm<E>& b) {
+  const auto left = std::bit_width(a.left ^ b.left), right = std::bit_width(a.right ^ b.right);
+  return left >= right ? a.left < b.left : a.right < b.right;
+}
+
+// The N terms {ADDRESS(I), WEIGHT(I)} in aggregate_wiring_order, every
+// address below SLOTS. A term's bucket interleaves the top bits of its two
+// addresses, so the buckets follow this order. Each chunk counts its terms
+// per bucket, the counts fix each chunk's place in each bucket, each chunk
+// writes its terms there, and then each bucket is sorted. Terms equal in
+// this order have equal addresses, and the folds below only add the
+// weights of equal addresses, so their relative order changes no fold.
+template <class E, class Address, class Weight>
+std::vector<AggregateWiringTerm<E>> aggregate_wiring(size_t n, size_t slots, Address address,
+                                                     Weight weight) {
+  const size_t width = std::bit_width(std::max<size_t>(slots, 2) - 1);
+  const size_t top = std::min<size_t>(width, 8), shift = width - top;
+  const size_t buckets = size_t{1} << (2 * top);
+  // Spread the bits of an 8-bit X to the even positions.
+  auto spread = [](size_t x) {
+    x = (x | x << 4) & 0x0f0f;
+    x = (x | x << 2) & 0x3333;
+    return (x | x << 1) & 0x5555;
+  };
+  auto bucket = [&](size_t left, size_t right) {
+    return spread(left >> shift) << 1 | spread(right >> shift);
+  };
+  const size_t grain = aggregate_grain(n);
+  std::vector<size_t> at(parallel::chunks(n, grain) * buckets);
+  parallel::for_chunks(n, grain, [&](size_t begin, size_t end) {
+    size_t* count = at.data() + begin / grain * buckets;
+    for (size_t i = begin; i < end; ++i) {
+      const auto [left, right] = address(i);
+      ++count[bucket(left, right)];
+    }
+  });
+  std::vector<size_t> starts(buckets + 1);
+  size_t total = 0;
+  for (size_t b = 0; b < buckets; ++b) {
+    starts[b] = total;
+    for (size_t c = 0; c < at.size(); c += buckets) {
+      const size_t count = at[c + b];
+      at[c + b] = total;
+      total += count;
     }
   }
-  terms.resize(used);
+  starts[buckets] = total;
+  auto terms = parallel::presized<AggregateWiringTerm<E>>(n);
+  parallel::for_chunks(n, grain, [&](size_t begin, size_t end) {
+    size_t* next = at.data() + begin / grain * buckets;
+    for (size_t i = begin; i < end; ++i) {
+      const auto [left, right] = address(i);
+      terms[next[bucket(left, right)]++] = {left, right, weight(i)};
+    }
+  });
+  parallel::for_chunks(buckets, std::max<size_t>(1, buckets / (8 * kAggregateChunks)),
+                       [&](size_t begin, size_t end) {
+    for (size_t b = begin; b < end; ++b)
+      std::sort(terms.begin() + starts[b], terms.begin() + starts[b + 1], aggregate_wiring_order<E>);
+  });
+  return terms;
 }
 
+// Bind the low bit of one hand to R. Binding the right hand merges terms
+// whose addresses become equal: each chunk merges its own run, then the
+// runs are joined in chunk order, a run's first term merging into the
+// previous run's last when their addresses agree.
 template <class F>
 void aggregate_fold_wiring(const F& f, std::vector<AggregateWiringTerm<typename F::Elt>>& terms,
-                           size_t hand, const typename F::Elt& r, std::span<size_t> last) {
-  const std::array factors{f.subf(f.one(), r), r};
-  for (auto& t : terms) {
-    auto& slot = hand ? t.right : t.left;
-    f.mul(t.weight, factors[slot & 1]);
-    slot >>= 1;
+                           size_t hand, const typename F::Elt& r) {
+  const auto complement = f.subf(f.one(), r);
+  const size_t grain = aggregate_grain(terms.size());
+  if (!hand) {
+    parallel::for_chunks(terms.size(), grain, [&](size_t begin, size_t end) {
+      for (size_t i = begin; i < end; ++i) {
+        auto& t = terms[i];
+        f.mul(t.weight, (t.left & 1) ? r : complement);
+        t.left >>= 1;
+      }
+    });
+    return;
   }
-  aggregate_merge_wiring(f, terms, last);
-}
-
-// Sum the two diagonal products and the mixed product of the two linear
-// factors. Evaluate at eta once for the whole round. The other hand has
-// already been evaluated at its Boolean slot for each term.
-template <class F>
-std::array<typename F::Elt, 2> aggregate_round(
-    const F& f, const std::vector<AggregateWiringTerm<typename F::Elt>>& terms,
-    size_t hand, const std::array<std::vector<typename F::Elt>, 2>& values,
-    const typename F::Elt& eta) {
-  std::array<typename F::Accum, 2> diagonal{};
-  typename F::Accum cross{};
-  for (const auto& t : terms) {
-    const size_t index = hand ? t.right : t.left;
-    const size_t other = hand ? t.left : t.right;
-    const auto base = f.mulf(t.weight, values[1-hand][other]);
-    f.mac(diagonal[index & 1], base, values[hand][index]);
-    f.mac(cross, base, values[hand][index ^ 1]);
+  std::vector<size_t> runs(parallel::chunks(terms.size(), grain));
+  parallel::for_chunks(terms.size(), grain, [&](size_t begin, size_t end) {
+    size_t used = begin;
+    for (size_t i = begin; i < end; ++i) {
+      const auto& t = terms[i];
+      const size_t left = t.left, right = t.right >> 1;
+      const auto weight = f.mulf(t.weight, (t.right & 1) ? r : complement);
+      if (used > begin && terms[used-1].left == left && terms[used-1].right == right)
+        f.add(terms[used-1].weight, weight);
+      else
+        terms[used++] = {left, right, weight};
+    }
+    runs[begin / grain] = used - begin;
+  });
+  size_t used = 0;
+  for (size_t c = 0; c < runs.size(); ++c) {
+    size_t from = c * grain;
+    const size_t end = from + runs[c];
+    if (used && from < end && terms[used-1].left == terms[from].left &&
+        terms[used-1].right == terms[from].right)
+      f.add(terms[used-1].weight, terms[from++].weight);
+    if (used != from) std::move(terms.begin() + from, terms.begin() + end, terms.begin() + used);
+    used += end - from;
   }
-  const auto lo = f.reduce(diagonal[0]), hi = f.reduce(diagonal[1]);
-  const auto c = f.subf(f.one(), eta);
-  auto at_eta = f.mulf(f.mulf(c, c), lo);
-  f.add(at_eta, f.mulf(f.mulf(c, eta), f.reduce(cross)));
-  f.add(at_eta, f.mulf(f.mulf(eta, eta), hi));
-  return {lo, at_eta};
+  terms.resize(used);
 }
 
 }  // namespace proofs::gordiehowe::folding

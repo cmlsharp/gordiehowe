@@ -22,10 +22,9 @@ declarations keep their names; their lemmas are in
 namespace GordieHowe.RealizedProgram
 
 /-- **The figures of a configuration's program**, as numerals: at most `rounds` rounds, trees of at
-most `N` leaves, `nq` queried leaves, `kq` verifier queries, `D` digests per chain input, `pos`
-positions, `k`-byte digests, every round error at most `errorMax / 2^errorExp` and every round's
-load passing the Chernoff test `2^-chernoff` at the point `zNum / zDen`, whether some source
-challenge is doubled, and whether every domain's loads pass on the default stream. The program's
+most `N` leaves, `nq` queried leaves, `kq` verifier queries, `pos` positions, `k`-byte digests,
+every round error at most `errorMax / 2^errorExp` and every round's load passing the Chernoff test
+`2^-chernoff` at the point `zNum / zDen`, whether some source challenge is doubled, and whether every domain's loads pass on the default stream. The program's
 generated module `Figures` states them; the part `figuresPartB` of the program's check checks them
 (`ProgramFigures.Check`). -/
 structure ProgramFigures where
@@ -37,8 +36,6 @@ structure ProgramFigures where
   nq : Nat
   /-- The verifier's queries. -/
   kq : Nat
-  /-- The digests of one chain input. -/
-  D : Nat
   /-- The positions. -/
   pos : Nat
   /-- The digest length in bytes. -/

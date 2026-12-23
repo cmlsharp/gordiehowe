@@ -5,6 +5,7 @@ module
 
 public import GordieHoweNative.Language.Completeness.Reader
 public import GordieHoweNative.Language.Completeness.Spectral
+public import GordieHoweNative.Language.RealizedProgram.LinkSites
 
 /-!
 # GordieHowe: the compiled definitions of `GordieHowe.Language.Completeness.Deriv`
@@ -75,6 +76,9 @@ inductive CStep where
   modular tail, site `1` of the `macSite` structure record `g` (`macSiteAt`), whose facts check
   (`modularMacCB`). -/
   | modularRow (g : ℕ) (role : ModularRole)
+  /-- Cross-field `equal` `p` is realized by a link: `x` and `y` agree by `y`'s generator
+  (`Gen.linked`). -/
+  | link (p : ℕ)
   deriving Repr, Inhabited
 
 /-- **The completeness derivations of a program**: one per predicate (aligned with the
@@ -101,6 +105,19 @@ def digitRowB (G : Gens) (p : ℕ) (pr : Predicate) : Bool :=
       ((r.kind == .twoSided && (ir.reconMatch d rec r pr.body || ir.topMatch d N rec r pr.body)) ||
         (r.kind == .digits && ir.reconMatch d rec r pr.body))
   | _ => false
+
+/-- **Predicate `pid` is a source link whose `y` operand is generated as its linked bits**: a
+source predicate (`inSource`; the source relation then gives it at the honest values) that is a
+cross-field `equal` realized by the link (`linkSiteOf?`) whose `y` operand is a concatenation of
+leaves, each generated as the linked bits of `pid` (`Gen.linked`). -/
+def linkStepB (G : Gens) (pid : ℕ) : Bool :=
+  ir.inSource (ir.predicate pid) &&
+  match ir.linkSiteOf? pid with
+  | some (c, _) =>
+    match c.y.plainLeaves? with
+    | some ys => ys.all fun v => decide (G.at v = .linked pid)
+    | none => false
+  | none => false
 
 /-- **The conclusion of a step** of the completeness derivation of predicate `pid` (`pr`, zipped
 with the derivations) at rank `self`, with packed ranks `P`, from the facts `fs` of the earlier
@@ -165,6 +182,7 @@ def CReader.cstepFact (ir : RealizedProgram) [r : CReader] (primeNodes : ℕ →
       if r.site .modular g 1 = true ∧ ir.modularRoleAtB st role pid = true
       then some (.holds pid) else none
     | none => none
+  | .link p => if p = pid ∧ ir.linkStepB G pid = true then some (.holds pid) else none
 
 /-- **The conclusion of a step** of the completeness derivation of predicate `pid` (`pr`, zipped
 with the derivations) at rank `self`, with packed ranks `P`, from the facts `fs` of the earlier

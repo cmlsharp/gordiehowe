@@ -5,6 +5,8 @@ module
 
 public import GordieHowe.Applications.Configuration.SoundnessBits
 public import GordieHoweCerts.Applications.Falcon512.Native.QROMParams
+import all GordieHoweCerts.Generated.Falcon512.Native.QROMParams.Program
+import all GordieHoweCerts.Generated.Falcon512.Native.QROMParams.Params
 
 @[expose] public section
 
@@ -40,6 +42,11 @@ namespace GordieHowe.Falcon512.Native.QROMParams
 
 open GordieHowe.Configuration
 
+/-- **The program has `2` domains.** -/
+theorem domains_length :
+    Generated.Falcon512.Native.QROMParams.Program.program.domains.length = 2 := by
+  decide +kernel
+
 -- The budget's exponents (up to `2^1870`) exceed `norm_num`'s default evaluation threshold.
 set_option exponentiation.threshold 3000 in
 /-- **The QROM zero-knowledge budget of `Falcon512.Native.QROMParams`** is at most `2^-180.15`: at
@@ -64,7 +71,7 @@ set_option exponentiation.threshold 400 in
 is at most `2^-116.87`: at most `35/2^122` (`knowledgeBudgetQROM_le_two_rpow` at the generated
 figures). -/
 theorem knowledgeBudgetQROM_le :
-    configuration.knowledgeBudgetQROM (7487 * 2 ^ 104) ≤ (2 : ℝ) ^ (-116.87 : ℝ) :=
+    configuration.knowledgeBudgetQROM (7487 * 2 ^ 104) 2 ≤ (2 : ℝ) ^ (-116.87 : ℝ) :=
   knowledgeBudgetQROM_le_two_rpow
     (ofCertified_readsFigures Generated.Falcon512.Native.QROMParams.figures_eq)
     (M := 35) (E := 122) (e := 11687) (by norm_num) (by norm_num) (by decide +kernel)
@@ -77,7 +84,8 @@ quantum knowledge error at the figures (`extractionErrorQROM_le_atFigures`) eval
 2^-116.87`, so `λ(errks) ≥ 116.87`. -/
 theorem soundness_bits_qrom :
     BitSecurityAtLeast (extractionErrorQROM proofSystem) 116.87 :=
-  SoundnessBits.knowledgeErrorQROM_le_bits configuration configurationFacts proofSystem (e := 11687)
+  SoundnessBits.knowledgeErrorQROM_le_bits configuration configurationFacts proofSystem
+    (m := 2) domains_length.le (e := 11687)
     (by norm_num) (by decide +kernel) (knowledgeBudgetQROM_le)
 
 end GordieHowe.Falcon512.Native.QROMParams

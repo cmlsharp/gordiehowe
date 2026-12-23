@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator, the polynomial opening test and its evaluation test, explicit aggregate obligations for H and E
+// Modified 2026 by Chad Sharp and Paul Grubbs: hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator, the polynomial opening test and its evaluation test, a trace of what the verification computed (LigeroTrace) with the Merkle check deferrable to the caller, H and E absorbed as SHA-256 segments (captured or deferred)
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_VERIFIER_H_
 #define PRIVACY_PROOFS_ZK_LIB_LIGERO_LIGERO_VERIFIER_H_
@@ -20,11 +20,13 @@
 
 #include <array>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <vector>
 
 #include "algebra/blas.h"
 #include "ligero/ligero_param.h"
+#include "ligero/ligero_trace.h"
 #include "ligero/ligero_transcript.h"
 #include "merkle/merkle_commitment.h"
 #include "random/transcript.h"
@@ -65,29 +67,31 @@ class LigeroVerifier {
   // List-radius Ligero: the commit round after the commitment, as
   // LigeroProver::ldt_commit.  Draws u_ldt (LDT_REPS x NLDT elements,
   // repetition-major) into U_LDT and absorbs the proof's y_ldt (LDT_REPS x
-  // BLOCK elements); verify() then takes U_LDT.
+  // BLOCK elements); verify() then takes U_LDT.  TRACE, when set, receives
+  // the batching challenge's point if it asks for it (LigeroTrace::
+  // BatchSeedRecord).
   static void receive_ldt(const LigeroParam<Field, Hash>& p,
                           const LigeroProof<Field, Hash>& proof,
                           BasicTranscript<Hash>& ts, std::vector<Elt>& u_ldt,
-                          const Field& F) {
+                          const Field& F, LigeroTrace<Hash>* trace = nullptr) {
     check(p.mode.list_radius, "receive_ldt needs list-radius Ligero");
     if (p.mode.polynomial()) {
       // The polynomial opening test: V -> P the batching challenge (U_LDT
       // holds it), P -> V every repetition's H.  verify() rejects a proof
       // whose H is not LDT_REPS x (BLOCK + POLY_S) values.
       u_ldt.resize(p.mode.ldt_reps * p.nldt * (p.mode.poly_s + 1));
-      if (auto* pending = proof.merkle.pending; pending && pending->evaluation &&
-          pending->evaluation->columns && pending->evaluation->columns->sampler && !ts.point_open()) {
-        auto& sampler = *pending->evaluation->columns->sampler;
-        sampler.key.resize(Hash::kDigestSize);
-        ts.get(sampler.key.data());
+      // The batch's point, when the batch opens it: its key is the
+      // transcript's digest now (get takes a copy).
+      if (trace != nullptr && trace->options.batch_seed && !ts.point_open()) {
+        auto& rec = trace->batch_seed.emplace();
+        rec.key.resize(Hash::kDigestSize);
+        ts.get(rec.key.data());
         const auto& seed = ts.seed();
-        sampler.seed.assign(std::begin(seed.bytes), std::end(seed.bytes));
+        rec.seed.assign(std::begin(seed.bytes), std::end(seed.bytes));
       }
       LigeroTranscript<Field>::gen_batch(u_ldt.data(), p, ts, F);
-      auto* pnd = proof.merkle.pending;
       ts.write_segment(proof.y_ldt.data(), proof.y_ldt.size(), F,
-                       pnd && pnd->responses ? &(*pnd->responses)[0] : nullptr);
+                       response_segment(trace, 0));
       return;
     }
     check(proof.y_ldt.size() == p.mode.ldt_reps * p.ny_ldt,
@@ -112,6 +116,11 @@ class LigeroVerifier {
   // Reed-Solomon code over a subfield domain is Reed-Solomon over the
   // subfield).  Callers that rely on subfield values for soundness, such as
   // packed bits, must set it; everyone else leaves it zero.
+  //
+  // TRACE, when set, receives the records its options ask for and the
+  // opened columns' Merkle opening (LigeroTrace); under MerkleCheck::kDefer
+  // the opening is not authenticated here, and the verdict holds only once
+  // trace->merkle holds.
   static bool verify(const char** why, const LigeroParam<Field, Hash>& p,
                      const LigeroCommitment<Field, Hash>& commitment,
                      const LigeroProof<Field, Hash>& proof,
@@ -122,7 +131,8 @@ class LigeroVerifier {
                      const InterpolatorFactory& interpolator, const Field& F,
                      const Accumulator* accum = nullptr,
                      size_t subfield_wrows = 0,
-                     const std::vector<Elt>* u_ldt_received = nullptr) {
+                     const std::vector<Elt>* u_ldt_received = nullptr,
+                     LigeroTrace<Hash>* trace = nullptr) {
     if (why == nullptr) {
       return false;
     }
@@ -135,7 +145,7 @@ class LigeroVerifier {
     if (p.mode.polynomial()) {
       return verify_polynomial(why, p, commitment, proof, ts, nl, nllterm,
                                llterm, b, lqc, interpolator, F, accum,
-                               subfield_wrows, u_ldt_received);
+                               subfield_wrows, u_ldt_received, trace);
     }
     auto transcript = std::make_unique<profiling::Scope>(
         key("bin.v.ligero.transcript", "odd.v.ligero.transcript"));
@@ -197,7 +207,7 @@ class LigeroVerifier {
 
     {
       profiling::Scope sc(key("bin.v.ligero.merkle", "odd.v.ligero.merkle"));
-      if (!merkle_check(p, commitment, proof, &idx[0], F)) {
+      if (!merkle_check(p, commitment, proof, &idx[0], F, trace)) {
         *why = "merkle_check failed";
         return false;
       }
@@ -310,11 +320,11 @@ class LigeroVerifier {
       const Elt b[/*nl*/], const LigeroQuadraticConstraint lqc[/*nq*/],
       const InterpolatorFactory& interpolator, const Field& F,
       const Accumulator* accum, size_t subfield_wrows,
-      const std::vector<Elt>* batch) {
+      const std::vector<Elt>* batch, LigeroTrace<Hash>* trace) {
     if (p.mode.evaluation())
       return verify_evaluation(why, p, commitment, proof, ts, nl, nllterm,
                                llterm, b, lqc, interpolator, F, accum,
-                               subfield_wrows, batch);
+                               subfield_wrows, batch, trace);
     auto transcript = std::make_unique<profiling::Scope>(
         key("bin.v.ligero.transcript", "odd.v.ligero.transcript"));
     const size_t reps = p.mode.ldt_reps, s1 = p.mode.poly_s + 1;
@@ -421,7 +431,7 @@ class LigeroVerifier {
     {
       profiling::Scope sc(key("bin.v.ligero.merkle", "odd.v.ligero.merkle"));
       if (!merkle_check(p, commitment, req.data(), proof.merkle, &idx[0],
-                        F)) {
+                        F, trace)) {
         *why = "merkle_check failed";
         return false;
       }
@@ -475,10 +485,12 @@ class LigeroVerifier {
   // leaves through every round message and E; no verifier message follows
   // the last round's challenge but the leaves.  The proof's Y_DOT has
   // 1 + 2 NK + BLOCK values (the caller checks).
+  // TRACE, when set, as receive_ldt's (E's segment).
   static void evaluation_challenges(const LigeroParam<Field, Hash>& p,
                                     const LigeroProof<Field, Hash>& proof,
                                     BasicTranscript<Hash>& ts, size_t nl,
-                                    EvaluationChallenges& d, const Field& F) {
+                                    EvaluationChallenges& d, const Field& F,
+                                    LigeroTrace<Hash>* trace = nullptr) {
     const size_t k = p.block, nk = p.nk;
     d.alphal.resize(nl);
     d.r.resize(nk);
@@ -503,11 +515,35 @@ class LigeroVerifier {
         LigeroTranscript<Field>::gen_eval_scalar(d.r[j], ts, F);
     }
     // P -> V E
-    auto* pnd = proof.merkle.pending;
-    ts.write_segment(&proof.y_dot[1 + 2 * nk], k, F,
-                     pnd && pnd->responses ? &(*pnd->responses)[1] : nullptr);
+    ts.write_segment(&proof.y_dot[1 + 2 * nk], k, F, response_segment(trace, 1));
     // V -> P
     LigeroTranscript<Field>::gen_idx(d.idx.data(), p, ts, F);
+  }
+
+  // Response I's segment (H for 0, E for 1) under TRACE's responses option,
+  // or none (an ordinary write). Under kCapture a fresh record; under
+  // kDefer the caller's outgoing state and suffix (SHA256Segment::
+  // deferred; an unset record replays two empty segments, which no SHA-256
+  // chain proves).
+  static SHA256Segment* response_segment(LigeroTrace<Hash>* trace, size_t i) {
+    if (trace == nullptr || trace->options.responses == SegmentCheck::kAbsorb)
+      return nullptr;
+    if (!trace->responses.has_value()) trace->responses.emplace();
+    auto& segment = (*trace->responses)[i];
+    segment = trace->options.responses == SegmentCheck::kDefer
+                  ? segment.deferred()
+                  : SHA256Segment{};
+    return &segment;
+  }
+
+  // The canonical bytes of X[0, n) (Field::to_bytes_field), Field::kBytes
+  // each, as LigeroTrace records elements.
+  static std::vector<uint8_t> encode(const Elt x[/*n*/], size_t n,
+                                     const Field& F) {
+    std::vector<uint8_t> out(n * Field::kBytes);
+    for (size_t i = 0; i < n; ++i)
+      F.to_bytes_field(out.data() + i * Field::kBytes, x[i]);
+    return out;
   }
 
   // 1 / X[i] for every i < N, in place, by one inversion; false, with X
@@ -547,7 +583,7 @@ class LigeroVerifier {
       const Elt b[/*nl*/], const LigeroQuadraticConstraint lqc[/*nq*/],
       const InterpolatorFactory& interpolator, const Field& F,
       const Accumulator* accum, size_t subfield_wrows,
-      const std::vector<Elt>* batch) {
+      const std::vector<Elt>* batch, LigeroTrace<Hash>* trace) {
     auto transcript = std::make_unique<profiling::Scope>(
         key("bin.v.ligero.transcript", "odd.v.ligero.transcript"));
     const size_t s1 = p.mode.poly_s + 1, k = p.block, nk = p.nk;
@@ -570,17 +606,13 @@ class LigeroVerifier {
     }
 
     EvaluationChallenges ch;
-    evaluation_challenges(p, proof, ts, nl, ch, F);
-    auto encode = [&](const Elt* data, size_t size, std::vector<uint8_t>& out) {
-      out.resize(size * Field::kBytes);
-      for (size_t i = 0; i < size; ++i) F.to_bytes_field(out.data() + i*Field::kBytes, data[i]);
-    };
-    if (auto* pending = proof.merkle.pending; pending && pending->evaluation) {
-      auto& inputs = *pending->evaluation;
-      encode(&ch.rho, 1, inputs.rho);
-      encode(ch.alphal.data(), nl, inputs.coefficients);
-      encode(b, nl, inputs.targets);
-      encode(ch.r.data(), nk, inputs.point);
+    evaluation_challenges(p, proof, ts, nl, ch, F, trace);
+    if (trace != nullptr && trace->options.evaluation) {
+      auto& rec = trace->evaluation.emplace();
+      rec.rho = encode(&ch.rho, 1, F);
+      rec.coefficients = encode(ch.alphal.data(), nl, F);
+      rec.targets = encode(b, nl, F);
+      rec.point = encode(ch.r.data(), nk, F);
     }
     // The last challenge point: reject if any point overran its stream
     // budget.
@@ -676,8 +708,10 @@ class LigeroVerifier {
         const Elt c1 = F.subf(F.subf(claim, F.addf(c0, c0)), c2);
         claim = F.addf(c0, F.mulf(ch.r[j], F.addf(c1, F.mulf(ch.r[j], c2))));
       }
-      auto* pnd = proof.merkle.pending;
-      const bool deferred = pnd && pnd->responses && (*pnd->responses)[1].replay;
+      // Deferred responses leave this equation to the caller
+      // (LigeroTrace::Options::responses).
+      const bool deferred =
+          trace != nullptr && trace->options.responses == SegmentCheck::kDefer;
       if (!deferred && Blas<Field>::dot(kappa, &bq[0], 1, &e[t], 1, F) != claim) {
         *why = "evaluation test: wrong evaluation";
         return false;
@@ -725,20 +759,19 @@ class LigeroVerifier {
     batch_solve(&req[p.ildt * p.nreq], p, proof, ch.idx.data(), batch->data(),
                 all_rows.data(), *tab, yopen, vopen, interpolator, F,
                 ext[1].data());
-    if (auto* pending = proof.merkle.pending;
-        pending && pending->evaluation && pending->evaluation->columns) {
-      auto& inputs = *pending->evaluation->columns;
-      inputs.positions.assign(ch.idx.begin(), ch.idx.end());
-      encode(a.data() + 2, a.size() - 2, inputs.row_coefficients);
-      encode(batch->data(), batch->size(), inputs.batch);
-      encode(rows, p.nreq, inputs.r);
-      encode(req.data() + p.ildt * p.nreq, p.nreq, inputs.fstar);
+    if (trace != nullptr && trace->options.columns) {
+      auto& rec = trace->columns.emplace();
+      rec.positions = ch.idx;
+      rec.row_coefficients = encode(a.data() + 2, a.size() - 2, F);
+      rec.batch = encode(batch->data(), batch->size(), F);
+      rec.r = encode(rows, p.nreq, F);
+      rec.fstar = encode(req.data() + p.ildt * p.nreq, p.nreq, F);
     }
 
     {
       profiling::Scope sc(key("bin.v.ligero.merkle", "odd.v.ligero.merkle"));
       if (!merkle_check(p, commitment, req.data(), proof.merkle,
-                        ch.idx.data(), F)) {
+                        ch.idx.data(), F, trace)) {
         *why = "merkle_check failed";
         return false;
       }
@@ -966,22 +999,32 @@ class LigeroVerifier {
   static bool merkle_check(const LigeroParam<Field, Hash>& p,
                            const LigeroCommitment<Field, Hash>& commitment,
                            const LigeroProof<Field, Hash>& proof,
-                           const size_t idx[/*nreq*/], const Field& F) {
-    return merkle_check(p, commitment, proof.req.data(), proof.merkle, idx, F);
+                           const size_t idx[/*nreq*/], const Field& F,
+                           LigeroTrace<Hash>* trace = nullptr) {
+    return merkle_check(p, commitment, proof.req.data(), proof.merkle, idx, F,
+                        trace);
   }
-  // The Merkle path of the opened columns REQ [nrow, nreq].
+  // The Merkle path of the opened columns REQ [nrow, nreq]. With TRACE the
+  // opening goes to trace->merkle, and under MerkleCheck::kDefer it is not
+  // authenticated here.
   static bool merkle_check(const LigeroParam<Field, Hash>& p,
                            const LigeroCommitment<Field, Hash>& commitment,
                            const Elt req[/*nrow, nreq*/],
                            const BasicMerkleProof<Hash>& merkle,
-                           const size_t idx[/*nreq*/], const Field& F) {
+                           const size_t idx[/*nreq*/], const Field& F,
+                           LigeroTrace<Hash>* trace = nullptr) {
     auto updhash = [&](size_t r, Hash& sha) {
       LigeroCommon<Field>::column_hash(p.nrow, &req[r], p.nreq, sha, F);
     };
 
-    return BasicMerkleCommitmentVerifier<Hash>::verify(p.block_enc - p.dblock,
-                                            commitment.root, merkle, idx,
-                                            p.nreq, updhash, p.salt_bytes());
+    auto opening = BasicMerkleCommitmentVerifier<Hash>::open(
+        p.block_enc - p.dblock, commitment.root, merkle, idx, p.nreq, updhash,
+        p.salt_bytes());
+    if (!opening.has_value()) return false;
+    if (trace == nullptr) return opening->holds();
+    trace->merkle = std::move(*opening);
+    if (trace->options.merkle == MerkleCheck::kDefer) return true;
+    return trace->merkle->holds();
   }
 
   static bool subfield_check(const LigeroParam<Field, Hash>& p,

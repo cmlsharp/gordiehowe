@@ -390,8 +390,10 @@ theorem exists_of_citesIvlB {sh : List SharedEntry} {d : ℕ} {x : Expr} :
 /-- **Completeness of the realized program, from valid derivations**: in a sampled environment
 whose bound values read their expressions (`hB`) and where the value ranges `sr` hold (`hS`), where
 the program holds, every group's histograms count its needles, the two-sided lookups' digits are
-below their bases, the MACs' tags are honest and the range messages' coordinates are bounded
-(`RangesBounded`, `ranges_layoutEnv` at the layout's environment), the realized program holds. -/
+below their bases, the MACs' tags are honest, the range messages' coordinates are bounded
+(`RangesBounded`, `ranges_layoutEnv` at the layout's environment) and the reader is linked (`hlk`:
+every link's `X_A` is its `X_H` read in `A`, as the honest prover writes it), the realized program
+holds. -/
 theorem realizedAt_of_honest_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ)} {D : Derivations}
     (hv : ir.DerivationsValid primeNodes sr D) (hI : I.Registered ir)
     (hL : I.Lawful ir primeNodes) {e : ir.Env I} (he : Env.Sampled ir e)
@@ -399,7 +401,7 @@ theorem realizedAt_of_honest_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
     (hm : ir.MacsHonest e)
     (hS : ∀ vN ∈ sr, ∀ i < (ir.value vN.1).size,
       ∃ n < vN.2, ir.reader e vN.1 i = ((n : ℕ) : (I (ir.valueField vN.1)).K))
-    (hB : ir.BoundReads (ir.reader e)) (hR : ir.RangesBounded e) :
+    (hB : ir.BoundReads (ir.reader e)) (hR : ir.RangesBounded e) (hlk : ir.Linked (ir.reader e)) :
     ir.RealizedAt e := by
   have hpreds : ∀ q < ir.predicates.length, ir.HoldsWith (ir.reader e) (ir.predicate q).body :=
     fun q hq => hsat.preds _ (predicate_mem hq)
@@ -422,10 +424,10 @@ theorem realizedAt_of_honest_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
     rw [hf] at this
     exact ⟨lo, hi, this⟩
   refine ⟨fun p hp _ => hsat.preds p hp, fun p hp d lhs rhs real hb => ?_, fun t ht g hg => ?_,
-    fun t ht g hg j hj => ?_, hsat.types, fun p hp c hb hn =>
-      (hm.tag p hp c hb (MacRealization.namesH_eq_false_of_ownH hn)).trans
+    fun t ht g hg j hj => ?_, hsat.types, fun p hp c hb hmac hn =>
+      (hm.tag p hp c hb hmac (MacRealization.namesH_eq_false_of_ownH hn)).trans
         (tagGen_of_hosted (MacRealization.hosted_of_ownH hn) _),
-    hR⟩
+    hR, hlk⟩
   · obtain ⟨pid, hpid, rfl⟩ := exists_index_of_mem hp
     have hmc := hv.mods pid hpid
     have hb' : (ir.predicate pid).body = .mod d 0 lhs rhs real := hb

@@ -155,10 +155,7 @@ instance : MldsaHNodes RealizedProgram.gf128 where
   pack_mem b := show _ ∈ RelativePacking.fixedField GF2_128 2 16 from
     (RelativePacking.mem_fixedField_iff_pow).2 (mem_gf2_128Subfield.1
       (PackedClaim.pack_mem gf2_128PackedBasis b))
-  bit_iff x := by
-    change x ∈ RealizedProgram.gf2Node "bit" ↔ _
-    rw [RealizedProgram.gf2Node, if_neg (by decide), if_pos rfl]
-    exact RealizedProgram.mem_fixedField_two_one
+  bit_iff _ := RealizedProgram.gf128_mem_bit
 
 /-- `GF(2^256)`'s nodes. -/
 instance : MldsaHNodes RealizedProgram.gf256 where
@@ -167,10 +164,7 @@ instance : MldsaHNodes RealizedProgram.gf256 where
   pack_mem b := show _ ∈ RelativePacking.fixedField GF2_256 2 16 from
     (RelativePacking.mem_fixedField_iff_pow).2 (mem_gf2_256Subfield.1
       (PackedClaim.pack_mem gf2_256PackedBasis b))
-  bit_iff x := by
-    change x ∈ RealizedProgram.gf256Node "bit" ↔ _
-    rw [RealizedProgram.gf256Node, if_neg (by decide), if_pos rfl]
-    exact RealizedProgram.mem_fixedField_two_one_iff
+  bit_iff _ := RealizedProgram.gf256_mem_bit
 
 set_option linter.unusedSectionVars false
 

@@ -84,9 +84,11 @@ class SignedWalletResponses {
   }
 
  public:
+  // Site 1 is y_ldt's first k entries, site 0 y_dot's last k (E).
   static size_t response_offset(const SignedWalletLayout& layout, bool binary, size_t site) {
-    const size_t h = layout.sections()[binary].start + (binary ? 6800 : 6512);
-    return site ? h : h + (binary ? 10912 + 16*(1+2*10) : 8464 + 16*(1+2*9));
+    const size_t k = binary ? kBinaryWidth : kOddWidth;
+    return site ? layout.y_ldt_at(binary)
+                : layout.y_dot_at(binary) + layout.y_dot_bytes(binary) - 16*k;
   }
 
   static size_t nonce_offset(const SignedWalletLayout& layout, bool binary) {

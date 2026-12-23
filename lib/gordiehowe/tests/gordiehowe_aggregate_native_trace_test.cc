@@ -45,7 +45,7 @@ TEST(AggregateNativeTrace, OneTaggedParent) {
   const AggregateDigest context{};
   const std::array<Path, 1> paths{path};
   const AggregateMerklePath native(context, paths, 1, true);
-  const auto& program = native.program.binary;
+  const auto& program = native.program->binary;
   const auto& witness = native.assignment.binary;
   const GF2_256<> field;
 
@@ -57,7 +57,7 @@ TEST(AggregateNativeTrace, OneTaggedParent) {
   std::vector<std::vector<std::pair<size_t, size_t>>> rows(program.equations);
   for (const auto& c : program.corners) {
     ASSERT_LT(c.equation, rows.size());
-    ASSERT_EQ(c.coefficient, field.one());
+    ASSERT_EQ(program.coefficient(c), field.one());
     rows[c.equation].emplace_back(c.left, c.right);
   }
 
@@ -163,7 +163,7 @@ TEST(AggregateNativeTrace, CompleteBinaryWalletLeaf) {
     bool value = false;
     while (cursor < p.corners.size() && p.corners[cursor].equation == row) {
       const auto& c = p.corners[cursor++];
-      ASSERT_EQ(c.coefficient, field.one());
+      ASSERT_EQ(p.coefficient(c), field.one());
       ASSERT_LE(c.left, base+row);
       ASSERT_LE(c.right, base+row);
       value ^= bits[c.left] & bits[c.right];

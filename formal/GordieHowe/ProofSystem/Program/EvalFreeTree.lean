@@ -284,10 +284,10 @@ theorem productFree_treeOn (rs : List (REdge (I (ir.domainField d)) R.Pk)) (hok 
 
 variable {R}
 
-/-- **Outside characteristic `2`, under the product-free commitment's fit, every realized edge's
-kit commits no product triple**: no edge has squaring-chain masks (`ChainShapeOk`), and the
-subfield-mask kits commit none (`productFree_realizedEdges`). -/
-theorem FieldReady.productFree_rs (hp : R.Pk.p ≠ 2)
+/-- **Under the product-free commitment's fit, with no squaring-chain edge in characteristic `2`,
+every realized edge's kit commits no product triple**: no edge has squaring-chain masks
+(`ChainShapeOk`), and the subfield-mask kits commit none (`productFree_realizedEdges`). -/
+theorem FieldReady.productFree_rs (hn : R.Pk.p = 2 → chainEdges (P.packingOf d) = [])
     (hc : ir.CommitFreeOk d (P.packingOf d) R.Pk.p) : ∀ r ∈ R.rs, r.kit.masks.ProductFree := by
   intro r hr
   cases hmode : r.plan.mode with
@@ -298,34 +298,40 @@ theorem FieldReady.productFree_rs (hp : R.Pk.p ≠ 2)
       rw [← R.rs_plan]
       exact List.mem_map_of_mem hr
     have hch := hc.chains
-    generalize chainEdges (P.packingOf d) = l at hch hmem
+    generalize chainEdges (P.packingOf d) = l at hch hmem hn
     cases hch with
     | nil => cases hmem
-    | single h => exact (hp h).elim
+    | single h => cases hn h
 
-/-- **At the evaluation test a domain without the Frobenius response is outside characteristic
-`2`**: the evaluation test's commitment is product-free (`commitment_of_eval`), which in
-characteristic `2` has the Frobenius response (`frobB`). -/
-theorem FieldReady.p_ne_two (hF : frobB R.forms.commitment R.Pk.p = false)
-    (he : R.forms.opening = .eval) : R.Pk.p ≠ 2 := by
+/-- **At the evaluation test a domain without the Frobenius response has no squaring-chain edge in
+characteristic `2`**: the evaluation test's commitment is product-free (`commitment_of_eval`),
+which in characteristic `2` with a squaring-chain stage has the Frobenius response (`frobB`). -/
+theorem FieldReady.chainEdges_nil_of_two
+    (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
+    (he : R.forms.opening = .eval) : R.Pk.p = 2 → chainEdges (P.packingOf d) = [] := by
   intro hp
   rw [FieldReady.commitment_of_eval he, hp] at hF
-  simp [frobB] at hF
+  change frobB .productFree 2 (!(chainEdges (P.packingOf d)).isEmpty) = false at hF
+  simpa [frobB] using hF
 
 variable (R) in
 /-- **At the evaluation test the tree of a domain without the Frobenius response has no product
-triple** (`productFree_treeOn`, `productFree_rs` outside characteristic `2`). -/
-theorem FieldReady.productFree_fieldTreeOf (hF : frobB R.forms.commitment R.Pk.p = false) (he : R.forms.opening = .eval) :
+triple** (`productFree_treeOn`, `productFree_rs` without a squaring-chain edge in characteristic
+`2`). -/
+theorem FieldReady.productFree_fieldTreeOf
+    (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false) (he : R.forms.opening = .eval) :
     (ir.fieldTreeOf src R).path.ProductFree :=
   productFree_treeOn src R R.rs R.claimOk
-    (FieldReady.productFree_rs (FieldReady.p_ne_two hF he) (FieldReady.commitFreeOk_of_eval he))
+    (FieldReady.productFree_rs (FieldReady.chainEdges_nil_of_two hF he)
+      (FieldReady.commitFreeOk_of_eval he))
 
 variable (R) in
 /-- **Without the Frobenius response the tree domain's closed reduction has no product triple
 where its opening test needs none** (`OpeningNumbers.NeedsProductFree`, only at the evaluation
 test): the masked reduction has none (`isEmpty_fieldMaskedReduction_Q`), and neither has any
 stage of the tree (`productFree_fieldTreeOf`). -/
-theorem FieldReady.treeFree (hF : frobB R.forms.commitment R.Pk.p = false) (h : R.numbers.NeedsProductFree) :
+theorem FieldReady.treeFree (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
+    (h : R.numbers.NeedsProductFree) :
     IsEmpty ((ir.fieldTreeOf src R).path.close (ir.fieldMaskedReduction src R.forms R.rs)).Q :=
   have he := R.opening_of_needsProductFree h
   (ir.fieldTreeOf src R).path.isEmpty_close_Q (isEmpty_fieldMaskedReduction_Q src he R.rs)

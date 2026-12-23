@@ -7,6 +7,8 @@
 //   bench    the same records and --reps proofs without report_bench
 //   export   the plan export and realized program (plan_export.h)
 //   report   the compile report, with each domain's sizes on one line
+//   compile, prove, verify
+//            one proof's stages, each in its own process, through a runtime file (bench_hook.h's split stages)
 // serve, bench and report take --packing, a packing ablation
 // (mldsa_native.h's PackingAblation: config mldsa-native-nobitpack or
 // -subfieldrows), and --param-set, the parameter set (mldsa_bench_flags.h:
@@ -17,6 +19,8 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "bench/bench_hook.h"
 #include "bench/cli.h"
@@ -110,9 +114,8 @@ int main(int argc, char **argv) {
   namespace hook = proofs::gordiehowe::examples::bench_hook;
   namespace ablation = proofs::gordiehowe::examples::ablation;
   using proofs::bench::Flags;
-  return proofs::bench::run_commands(
-      argc, argv, "The ML-DSA native proof of possession's benches.",
-      {{"serve", "a report_bench worker",
+  std::vector<proofs::bench::Command> commands{
+      {"serve", "a report_bench worker",
         [](Flags &f) {
           hook::add_serve_flags(f);
           ablation::add_flag(f);
@@ -136,5 +139,17 @@ int main(int argc, char **argv) {
           ablation::add_packing_flag(f);
           app::add_param_set_flag(f);
         },
-        app::report}});
+        app::report}};
+  // compile, prove and verify, each in its own process (bench_hook.h's
+  // split stages; benchmarks/peak_mem.py).
+  for (auto &c : hook::split_commands(
+           [](Flags &f) {
+             ablation::add_flag(f);
+             ablation::add_packing_flag(f);
+             app::add_param_set_flag(f);
+           },
+           [](const Flags &f) { return app::systems(f); }))
+    commands.push_back(std::move(c));
+  return proofs::bench::run_commands(
+      argc, argv, "The ML-DSA native proof of possession's benches.", commands);
 }

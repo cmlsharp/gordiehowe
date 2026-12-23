@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, a commitment's salt length (at most the nonce's), response transcript obligations
+// Modified 2026 by Chad Sharp and Paul Grubbs: Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, a commitment's salt length (at most the nonce's), the verifier's opening as data (MerkleOpening) whose authentication a caller may defer
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_MERKLE_MERKLE_COMMITMENT_H_
 #define PRIVACY_PROOFS_ZK_LIB_MERKLE_MERKLE_COMMITMENT_H_
@@ -19,14 +19,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <array>
 #include <cstring>
 #include <functional>
 #include <optional>
 #include <vector>
 
 #include "merkle/merkle_tree.h"
-#include "random/issued_rounds.h"
 #include "random/random.h"
 #include "util/crypto.h"
 #include "util/panic.h"
@@ -55,45 +53,6 @@ void merkle_leaf_begin(Hash &sha, const BasicMerkleNonce<Hash> &nonce,
   sha.Update(nonce.bytes, salt_len);
 }
 
-// Canonical native field bytes of the evaluation sumcheck's verifier ports.
-// These values can be captured during ordinary replay to compare the
-// aggregation circuit to the same accepted wallet opening.
-enum class EvaluationCapture { kNone, kSumcheck, kColumns, kSeededColumns };
-
-struct EvaluationBatchSeed {
-  std::vector<uint8_t> key, seed;
-};
-
-struct EvaluationColumnInputs {
-  std::vector<size_t> positions;
-  std::vector<uint8_t> row_coefficients, batch, r, fstar;
-  std::optional<EvaluationBatchSeed> sampler;
-};
-
-struct EvaluationSumcheckInputs {
-  std::vector<uint8_t> rho, coefficients, targets, point;
-  std::optional<EvaluationColumnInputs> columns;
-};
-
-// A prepared wallet can replay everything except selected authentications.
-// The caller must discharge each obligation against its recorded root.
-enum class MerklePathEncoding { kComplete, kOmitted };
-
-template <class Hash>
-struct PendingMerkleOpening {
-  explicit PendingMerkleOpening(MerklePathEncoding format) : encoding(format) {}
-  std::optional<EvaluationSumcheckInputs> evaluation;
-  std::optional<SHA256ZeroRunCapture> gkr_zeros;
-  // H then E. A replay additionally owes the E evaluation equation.
-  std::optional<std::array<SHA256Segment, 2>> responses;
-  std::optional<IssuedRounds> rounds;
-  MerklePathEncoding encoding;
-  size_t path_offset = 0, sibling_count = 0, tree_size = 0;
-  BasicDigest<Hash> root{};
-  std::vector<size_t> positions;
-  std::vector<BasicDigest<Hash>> leaves, siblings;
-};
-
 template <class Hash = UpstreamHash>
 struct BasicMerkleProof {
   explicit BasicMerkleProof(size_t nreq) : nonce(nreq), path() {}
@@ -101,10 +60,43 @@ struct BasicMerkleProof {
   std::vector<BasicMerkleNonce<Hash>> nonce;  // [nreq]
   // variable size, but < nreq * mt_pathlen
   std::vector<BasicDigest<Hash>> path;
-  PendingMerkleOpening<Hash> *pending = nullptr;
 };
 
 inline size_t merkle_commitment_len(size_t n) { return merkle_tree_len(n); }
+
+// Who authenticates a Merkle opening: the verifier itself (kDischarge), or
+// its caller (kDefer), who then holds the opening as an obligation
+// (MerkleOpening) and must discharge it, natively (MerkleOpening::holds)
+// or in a circuit of its own, before the verdict means anything.
+enum class MerkleCheck { kDischarge, kDefer };
+
+// A Merkle opening as data: the claim that the leaves LEAVES[i] sit at the
+// positions POSITIONS[i] of a tree of TREE_SIZE leaves with root ROOT,
+// with SIBLINGS the compressed path a proof sent for it
+// (BasicMerkleTree::generate_compressed_proof's order).
+template <class Hash = UpstreamHash>
+struct MerkleOpening {
+  using Digest = BasicDigest<Hash>;
+  size_t tree_size = 0;
+  Digest root{};
+  std::vector<size_t> positions;
+  std::vector<Digest> leaves;
+  std::vector<Digest> siblings;
+
+  // Whether the claim holds: the siblings authenticate the leaves at
+  // their positions against the root, consuming every sibling.
+  bool holds() const {
+    if (tree_size == 0 || positions.empty() ||
+        positions.size() != leaves.size())
+      return false;
+    for (size_t p : positions)
+      if (p >= tree_size) return false;
+    BasicMerkleTreeVerifier<Hash> mtv(tree_size, root);
+    return mtv.verify_compressed_proof(siblings.data(), siblings.size(),
+                                       leaves.data(), positions.data(),
+                                       positions.size());
+  }
+};
 
 // prover-side
 template <class Hash = UpstreamHash>
@@ -166,35 +158,41 @@ class BasicMerkleCommitmentVerifier {
   using Digest = BasicDigest<Hash>;
 
  public:
-  static bool verify(size_t n, const Digest &root,
-                     const BasicMerkleProof<Hash> &proof,
-                     const size_t pos[/*nreq*/], size_t nreq,
-                     const std::function<void(size_t, Hash &)> &updhash,
-                     size_t salt_len = BasicMerkleNonce<Hash>::kLength) {
+  // The opening PROOF claims of the NREQ leaves at POS in a tree of N
+  // leaves with root ROOT: each leaf hashed from its nonce and its column
+  // (updhash), and PROOF's path as the siblings. Nothing is authenticated
+  // (MerkleOpening::holds does it); none for a salt length out of range.
+  static std::optional<MerkleOpening<Hash>> open(
+      size_t n, const Digest &root, const BasicMerkleProof<Hash> &proof,
+      const size_t pos[/*nreq*/], size_t nreq,
+      const std::function<void(size_t, Hash &)> &updhash,
+      size_t salt_len = BasicMerkleNonce<Hash>::kLength) {
     if (salt_len < 1 || salt_len > BasicMerkleNonce<Hash>::kLength)
-      return false;
+      return std::nullopt;
+    MerkleOpening<Hash> o;
+    o.tree_size = n;
+    o.root = root;
+    o.positions.assign(pos, pos + nreq);
     // Assemble the expected leaf values
-    std::vector<Digest> leaves(nreq);
+    o.leaves.resize(nreq);
     parallel::for_each(nreq, parallel::grain_for(nreq, parallel::kChunks),
                        [&](size_t r) {
       Hash sha;
       merkle_leaf_begin(sha, proof.nonce[r], salt_len);
       updhash(r, sha);
-      sha.DigestData(leaves[r].data);
+      sha.DigestData(o.leaves[r].data);
     });
+    o.siblings = proof.path;
+    return o;
+  }
 
-    if (auto *pending = proof.pending) {
-      if (pending->tree_size || !n || !nreq) return false;
-      pending->tree_size = n;
-      pending->root = root;
-      pending->positions.assign(pos, pos + nreq);
-      pending->leaves = leaves;
-      if (pending->encoding == MerklePathEncoding::kOmitted) return true;
-      pending->siblings = proof.path;
-    }
-    BasicMerkleTreeVerifier<Hash> mtv(n, root);
-    return mtv.verify_compressed_proof(proof.path.data(), proof.path.size(),
-                                       &leaves[0], pos, nreq);
+  static bool verify(size_t n, const Digest &root,
+                     const BasicMerkleProof<Hash> &proof,
+                     const size_t pos[/*nreq*/], size_t nreq,
+                     const std::function<void(size_t, Hash &)> &updhash,
+                     size_t salt_len = BasicMerkleNonce<Hash>::kLength) {
+    const auto o = open(n, root, proof, pos, nreq, updhash, salt_len);
+    return o.has_value() && o->holds();
   }
 };
 

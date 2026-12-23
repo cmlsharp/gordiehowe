@@ -4,6 +4,7 @@
 module
 
 public import GordieHoweNative.Language.Honest.Packed
+public import GordieHoweNative.Language.RealizedProgram.LinkSites
 
 /-!
 # GordieHowe: the compiled definitions of `GordieHowe.Language.Honest.Exec`
@@ -194,12 +195,13 @@ def typeVar? (pr : Predicate) : Option ℕ :=
 variable (ir) in
 /-- **The type predicate of value `v` (`x`, its value) names `v` in its role**, as a check whose
 failure names `v`: a value whose type is enforced by predicate `q` (`typeSource = .pred q`) has `q`
-a predicate of the program of role `type v`. -/
+a predicate of the program of role `type v`, or `q` is the link whose `y` operand holds `v`
+(`linkTypeB`, `X_A`). -/
 def typeRoleVE (v : ℕ) (x : Value) : Except StructFailure Unit :=
   match x.typeSource with
   | .pred q =>
     Twin.seqE (Twin.guardE (decide (q < ir.predicates.length)) ⟨v, 0, .badPointer⟩)
-      (Twin.guardE ((ir.predicateT q).role == .type v) ⟨v, 0, .roleMismatch⟩)
+      (Twin.guardE ((ir.predicateT q).role == .type v || ir.linkTypeB v q) ⟨v, 0, .roleMismatch⟩)
   | _ => .ok ()
 
 variable (ir) in

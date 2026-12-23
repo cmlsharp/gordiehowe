@@ -173,7 +173,7 @@ theorem sum_fin_val (n : ℕ) : ∑ k : Fin n, (k : ℕ) = n * (n - 1) / 2 := by
   rw [Fin.sum_univ_eq_sum_range (fun k => k) n, Finset.sum_range_id]
 
 /-- **The masks' own cells of the free edges are the numbers'** in characteristic `2`: the free
-squaring chain's at its edge (`MaskKit.bitChainFree`), the descriptor's at every other edge
+squaring chain's at its edge (`MaskKit.chainFree`), the descriptor's at every other edge
 (`ForkReader.ownFreeOf`). -/
 theorem FieldReady.ownSumFree_eq (R : ir.FieldReady I d P) {D : PackingDesc}
     (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d)) (hp : R.Pk.p = 2) :
@@ -185,13 +185,14 @@ theorem FieldReady.ownSumFree_eq (R : ir.FieldReady I d P) {D : PackingDesc}
   by_cases h : r.plan.childDegree = 1 ∧ r.plan.mode = .squaringChain
   · have e : r.free.kit.masks.nOwn = r.plan.degree + ∑ k : Fin r.plan.degree, (k : ℕ) := by
       rw [REdge.free, dif_pos ⟨hp, h.1, h.2⟩]
-      rfl
+      change r.plan.degree + ∑ k : Fin r.plan.degree, r.plan.childDegree * (k : ℕ) = _
+      simp only [h.1, one_mul]
     rw [e, ForkReader.ownFreeOf, ite_cond_eq_true _ _ (by simp [h]), sum_fin_val]
   · rw [REdge.free_of_not r (fun h' => h ⟨h'.2.1, h'.2.2⟩), ForkReader.ownFreeOf,
       ite_cond_eq_false _ _ (by simpa using h), R.masks_eq hD hc hr]
 
 /-- **The masks' prefix cells of the free edges are the numbers'** in characteristic `2`: none at
-the free squaring chain's edge (`MaskKit.bitChainFree`), the descriptor's at every other edge
+the free squaring chain's edge (`MaskKit.chainFree`), the descriptor's at every other edge
 (`ForkReader.npFreeOf`). -/
 theorem FieldReady.npFree_eq (R : ir.FieldReady I d P) {D : PackingDesc}
     (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d)) (hp : R.Pk.p = 2) :
@@ -917,9 +918,11 @@ theorem cellsSum_eq : (N).cellsSum =
 
 /-- **The Frobenius test of the numbers is the domain's** (`frobB` of its commitment and its
 packing's characteristic, `FieldReady.p_eq`). -/
-theorem frob_eq : (N).frob = frobB R.forms.commitment R.Pk.p := by
+theorem frob_eq : (N).frob = frobB R.forms.commitment R.Pk.p R.forms.chain := by
   change frobB (((ir.domains[d]?).map (·.commitment)).getD .products)
-    (ir.field (ir.domainField d)).characteristic = frobB (ir.domains[d]'R.formsOk.domain).commitment R.Pk.p
+      (ir.field (ir.domainField d)).characteristic (!(chainEdges (P.packingOf d)).isEmpty) =
+    frobB (ir.domains[d]'R.formsOk.domain).commitment R.Pk.p
+      (!(chainEdges (P.packingOf d)).isEmpty)
   rw [List.getElem?_eq_getElem R.formsOk.domain, R.p_eq]
   rfl
 
@@ -927,7 +930,7 @@ theorem frob_eq : (N).frob = frobB R.forms.commitment R.Pk.p := by
 theorem forkFrobRows_eq_nums : forkFrobRows R = (N).frobRows := by
   change _ = bif (N).frob then 2 else 0
   rw [frob_eq R, forkFrobRows]
-  cases frobB R.forms.commitment R.Pk.p <;> rfl
+  cases frobB R.forms.commitment R.Pk.p R.forms.chain <;> rfl
 
 /-- **The Frobenius response's squaring relations are the numbers'**
 (`FieldReady.chainDeg_eq`, `sum_fin_val`). -/
@@ -935,7 +938,7 @@ theorem forkFrobRels_eq_nums : forkFrobRels R = (N).frobRels := by
   change _ = bif (N).frob then
     ForkReader.chainDeg d P * (ForkReader.chainDeg d P - 1) / 2 else 0
   rw [frob_eq R, forkFrobRels, R.chainDeg_eq, sum_fin_val]
-  cases frobB R.forms.commitment R.Pk.p <;> rfl
+  cases frobB R.forms.commitment R.Pk.p R.forms.chain <;> rfl
 
 /-- **The masks' own cells of the domain's edges are the numbers'**: the ready data's without the
 Frobenius response (`FieldReady.ownSum_eq`), the free edges' with it
@@ -944,10 +947,10 @@ theorem forkOwnSum_eq_nums (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingO
     forkOwnSum R = (N).nOwn := by
   change _ = bif (N).frob then ForkReader.ownFreeN d P D else ForkReader.ownN d P D
   rw [frob_eq R]
-  cases hb : frobB R.forms.commitment R.Pk.p
+  cases hb : frobB R.forms.commitment R.Pk.p R.forms.chain
   · rw [forkOwnSum_of_false hb, R.ownSum_eq hD hc]
     rfl
-  · rw [forkOwnSum_of_true hb, R.ownSumFree_eq hD hc (frobB_eq_true.1 hb).2]
+  · rw [forkOwnSum_of_true hb, R.ownSumFree_eq hD hc (frobB_eq_true.1 hb).2.1]
     rfl
 
 /-- **The Frobenius response's point's grant is the numbers'** (`forkFrobRels_eq_nums`). -/
@@ -1055,10 +1058,10 @@ theorem padsSum_eq (hbat : ir.batchesB = true) :
     (sum_fin_idx (mbatches_idx hbat hB) (@ForkReader.bPads ir (CR) d))
   have h4 := (Finset.sum_congr rfl fun i _ => congrArg (· + 8) (MBatch.card_pad _)).trans
     (sum_fin_idx (sumMBatches_idx hbat hB) (fun b => @ForkReader.bPads ir (CR) d b + 8))
-  have hf : Fintype.card (FrobPads (frobB R.forms.commitment R.Pk.p)) =
+  have hf : Fintype.card (FrobPads (frobB R.forms.commitment R.Pk.p R.forms.chain)) =
       bif (N).frob then 2 else 0 := by
     rw [FrobPads.card, frob_eq R]
-    cases frobB R.forms.commitment R.Pk.p <;> rfl
+    cases frobB R.forms.commitment R.Pk.p R.forms.chain <;> rfl
   rw [forkPadsOf, h1, h2, h3, h4, hf]
   simp only [ForkReader.DomainNums.padsSum, batches_eq, List.map_append, List.sum_append,
     List.map_map]

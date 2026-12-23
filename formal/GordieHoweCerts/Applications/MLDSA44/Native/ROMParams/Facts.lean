@@ -38,7 +38,7 @@ abbrev PN : ℕ → List String :=
 /-- **The MAC realization** of `mac.equal`. -/
 def macReal : MacRealization :=
   match (Pg.predicate names.macEqual).body with
-  | .cross ⟨_, _, _, _, _, r⟩ => r
+  | .cross c => c.mac
   | _ => default
 
 /-! ## The program's instance of the honest strategy's class -/
@@ -169,9 +169,10 @@ noncomputable instance honest : Native.MldsaNativeHonest Pg RealizedProgram.fq6 
   macReal := macReal
   macEqual_body := by
     simp only [macEqual_val, macEqualLeft_val, macEqualRight_val, domainH_val, domainA_val]
-    obtain ⟨c, h⟩ := PredBody.exists_real_of_eq_cross Generated.MLDSA44.Native.ROMParams.ShapeFacts.predicate_mac_2eequal_body
-    have hm : macReal = c := by simp only [macReal, Pg, macEqual_val, h]
-    rw [h, hm]
+    open Generated.MLDSA44.Native.ROMParams.ShapeFacts in
+    have h := predicate_mac_2eequal_body
+    refine h.trans ?_
+    simp only [macReal, Pg, macEqual_val, h, CrossPred.mac_mk_mac]
   crossOperands := by
     simp only [macEqualLeft_val, macEqualRight_val, domainH_val, domainA_val]
     apply crossOperandsB_of_operands

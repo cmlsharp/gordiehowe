@@ -38,12 +38,14 @@ section
 
 variable (ir : RealizedProgram)
 
-/-- **Value `v` is committed in domain `d`**: a committed value or a pad copy of `d`. -/
+/-- **Value `v` is committed in domain `d`**: a committed value, a pad copy or a realization's key
+pad of `d`. -/
 def isCellValue (d v : ℕ) : Bool :=
   (ir.value v).domain == d &&
     match (ir.value v).kind with
     | .priv => true
     | .padCopy _ _ => true
+    | .keyPad => (ir.value v).role.isRealization
     | _ => false
 
 /-- A private value is a committed cell of its own domain. -/

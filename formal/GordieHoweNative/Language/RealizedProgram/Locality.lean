@@ -28,14 +28,15 @@ section
 variable (ir : RealizedProgram)
 
 /-- **What of the committed assignment value `v` reads**, with `n` levels (as `RealizedProgram.read`): a
-committed value, a pad copy or a late value itself, a value bound to its digits the values of its
-expression, a public expression, an opaque value or a bit view what the values it reads read;
+committed value, a key pad, a pad copy or a late value itself, a value bound to its digits the
+values of its expression, a public expression, an opaque value or a bit view what the values it reads read;
 nothing for a message, a statement value, a constant or a challenge. -/
 def asgReads : ℕ → ℕ → List ℕ
   | 0, _ => []
   | n + 1, v =>
     match (ir.value v).kind with
     | .priv => [v]
+    | .keyPad => [v]
     | .padCopy _ _ => [v]
     | .late => [v]
     | .bound e => ir.exprNodes e
@@ -51,6 +52,7 @@ variable (ir) in
 def asgReadsStep (r : ℕ → List ℕ) (v : ℕ) : List ℕ :=
   match (ir.value v).kind with
   | .priv => [v]
+  | .keyPad => [v]
   | .padCopy _ _ => [v]
   | .late => [v]
   | .bound e => ir.exprNodes e
@@ -65,6 +67,7 @@ values it reads read (`r`). -/
 def asgStep (r : ℕ → List ℕ) (v : ℕ) (x : Value) : List ℕ :=
   match x.kind with
   | .priv => [v]
+  | .keyPad => [v]
   | .padCopy _ _ => [v]
   | .late => [v]
   | .bound e => ir.exprNodes e
@@ -127,7 +130,7 @@ def logupNodesWith (ch : ℕ → Option ℕ) (t g : ℕ) (redraw : Option ℕ) :
 `ch`** (`MacHHolds`): the value holding the key, the tag, the values of the H operand. -/
 def macHNodesWith (ch : ℕ → Option ℕ) (p : ℕ) : List ℕ :=
   match (ir.predicate p).body with
-  | .cross ⟨_, x, _, _, _, real⟩ => (ch real.key).toList ++ real.tag :: ir.exprNodes x
+  | .cross ⟨_, x, _, _, _, .mac real⟩ => (ch real.key).toList ++ real.tag :: ir.exprNodes x
   | _ => []
 
 /-- **The values outside domain `d`**, as a bit set (`failBits`), for `inDomB`. -/

@@ -14,7 +14,7 @@ public import GordieHowe.ProofSystem.RingSwitching.ClosedDomain
 # The packing tree's closed reduction followed by the Frobenius response
 
 A stage's masks are valid (`MaskScheme.Valid`) from the prefix condition and a **residual
-condition** `R` on the cells (`StageCheck`). The three modes of `StageMode` need no residual
+condition** `R` on the cells (`StageCheck`). The two modes of `StageMode` need no residual
 condition (`StageMode.stageCheck`, any `R`); squaring-chain masks without product rows
 (`MaskScheme.squaringChainFree`) need their squaring triples (`StageCheck.squaringChainFree`).
 Every stage of a tree checked under one residual condition (`Tree.Checks`) has its masks valid
@@ -38,9 +38,9 @@ variable {K ι : Type} [Field K]
 variable {S0 : Subfield K} {pre : ι → Prop}
 
 /-- **Squaring-chain masks without product rows are valid under their squaring triples.** -/
-theorem StageCheck.squaringChainFree {p m d : ℕ} [ExpChar K p] (hp : p = 2) (hm : m = 1)
-    (C : SquaringChainCells ι d) :
-    StageCheck S0 pre (MaskScheme.squaringChainFree (F := K) hp hm C)
+theorem StageCheck.squaringChainFree {p m d : ℕ} [ExpChar K p] (hp : p = 2)
+    (C : ChainCells ι m d) :
+    StageCheck S0 pre (MaskScheme.squaringChainFree (F := K) hp C)
       (Ligero.Routing.SourceProducts C.products) :=
   fun _ _ h => h
 

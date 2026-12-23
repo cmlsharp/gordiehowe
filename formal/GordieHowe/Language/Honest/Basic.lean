@@ -124,21 +124,44 @@ theorem padCopyVal_of_nil (h0 : ir.rangeMessages = []) (π : (ir.layout I).Pads)
       (I (ir.valueField v)).ofBool (I.padCopyBit m (ir.padsOf I π u 0) i) := by
   simp [padCopyVal, rangeAfter_eq_none_of_nil ir h0]
 
+/-- **The distance in bits between a link mask's coordinates in its canonical-bits copy `v`**: the
+stride of the link owning `v` (`LinkShape.stride`), `0` where no link owns it. -/
+def linkStrideOf (v : ℕ) : ℕ :=
+  match (ir.value v).role with
+  | .realization p =>
+    match ir.linkSiteOf? p with
+    | some (_, L) => L.shape.stride
+    | none => 0
+  | .source => 0
+
+/-- **Coordinate `i` of the canonical-bits copy `v` of key pad `u`** (design note F1 §5.3): bit
+`i mod stride` of the canonical integer of `u`'s coordinate `i / stride` (`FieldInterp.toNat`),
+`stride` the owning link's (`linkStrideOf`). -/
+def keyPadCopyVal (val : ir.Valuation I) (v u i : ℕ) : (I (ir.valueField v)).K :=
+  (I (ir.valueField v)).ofBool
+    (((I (ir.valueField u)).toNat (val u (i / ir.linkStrideOf v))).testBit (i % ir.linkStrideOf v))
+
 /-- **The committed values with their pad copies** of the committed values `val` and the pads
-`π`: a pad copy `padCopy u m` (the image of late value `u`'s pad under the map `m`, drawn with the
-pad before the commitment) reads `padCopyVal`; every other value reads `val`. -/
+`π`: a canonical-bits copy `padCopy u .canonicalBits` of a key pad `u` reads `u`'s canonical bits in `val`
+(`keyPadCopyVal`); any other pad copy `padCopy u m` (the image of late value `u`'s pad under the map
+`m`, drawn with the pad before the commitment) reads `padCopyVal`; every other value reads `val`. -/
 def copyVal (val : ir.Valuation I) (π : (ir.layout I).Pads) : ir.Valuation I := fun v i =>
   match (ir.value v).kind with
-  | .padCopy u m => ir.padCopyVal I π v u m i
+  | .padCopy u m =>
+    if m == .canonicalBits && (ir.value u).kind.isKeyPad then ir.keyPadCopyVal I val v u i
+    else ir.padCopyVal I π v u m i
   | _ => val v i
 
 /-- **The committed values with their pad copies of a program without range messages** read every
-pad copy `padCopy u m` as the map's bit at `u`'s pad (`Interp.padCopyBit`). -/
+pad copy `padCopy u m` other than a key pad's canonical bits as the map's bit at `u`'s pad
+(`Interp.padCopyBit`). -/
 theorem copyVal_of_nil (h0 : ir.rangeMessages = []) (val : ir.Valuation I)
     (π : (ir.layout I).Pads) (v i : ℕ) :
     ir.copyVal I val π v i =
       match (ir.value v).kind with
-      | .padCopy u m => (I (ir.valueField v)).ofBool (I.padCopyBit m (ir.padsOf I π u 0) i)
+      | .padCopy u m =>
+        if m == .canonicalBits && (ir.value u).kind.isKeyPad then ir.keyPadCopyVal I val v u i
+        else (I (ir.valueField v)).ofBool (I.padCopyBit m (ir.padsOf I π u 0) i)
       | _ => val v i := by
   simp only [copyVal]
   split <;> simp [padCopyVal_of_nil ir I h0]
@@ -169,7 +192,7 @@ both sides copy the one pad `P`) is a value of kind `padCopy tag "polynomialBits
 each of its `width` coordinates in its domain, and the tag's pad has a cell at coordinate `0`. A
 property of the program. -/
 def BlindsArePadCopies : Prop :=
-  ∀ p ∈ ir.predicates, ∀ dx x dy y k real, p.body = .cross ⟨dx, x, dy, y, k, real⟩ →
+  ∀ p ∈ ir.predicates, ∀ dx x dy y k real, p.body = .cross ⟨dx, x, dy, y, k, .mac real⟩ →
     ∀ b ∈ real.tail.blinds,
     (ir.value b).kind = .padCopy real.tag .polynomialBits ∧
       (ir.value b).domain < ir.domains.length ∧
@@ -178,13 +201,15 @@ def BlindsArePadCopies : Prop :=
       CellKey.pad real.tag 0 ∈ ir.cellKeys (ir.value real.tag).domain
 
 /-- **Every MAC's tag is honest** in the environment `e` (the tag part of `MacsHonest`): where the
-realization names no H predicate, the tag is the MAC's tag generator at its tail and the key vector
+cross-field `equal` is realized by a MAC (`CrossRealization.isMac`; a link has no tag) that names
+no H predicate, the tag is the MAC's tag generator at its tail and the key vector
 (`tagGen` at `macKeyVec`: the MAC of the H operand where `x`'s domain hosts the MAC, of the `x` side's chunks
 where no domain does). -/
 def MacTagsHonest (e : ir.Env I) : Prop :=
-  ∀ p ∈ ir.predicates, ∀ c : CrossPred, p.body = .cross c → c.real.namesH = false →
-    (castElt (ir.reader e c.real.tag 0) : (I c.real.macField).K) =
-      ir.tagGen (ir.reader e) c.dx c.x c.real c.real.tail (ir.macKeyVec e c.real)
+  ∀ p ∈ ir.predicates, ∀ c : CrossPred, p.body = .cross c → c.real.isMac = true →
+    c.mac.namesH = false →
+    (castElt (ir.reader e c.mac.tag 0) : (I c.mac.macField).K) =
+      ir.tagGen (ir.reader e) c.dx c.x c.mac c.mac.tail (ir.macKeyVec e c.mac)
 
 /-- **The honest prover of a program** on honest inputs `Inp` related to statements by `relH`: the
 honest strategy (see the module docstring) without the probabilities of its completeness events.
@@ -312,7 +337,7 @@ from the pads (`copyVal`). -/
 theorem macBlinds_honestEnv (hB : ir.BlindsArePadCopies) (x val : ir.Valuation I)
     (late : (∀ k, (ir.layout I).Ch k) → (ir.layout I).Pads → ∀ l, (ir.layout I).Mask l)
     (c : ∀ k, (ir.layout I).Ch k) (π : (ir.layout I).Pads) :
-    ∀ p ∈ ir.predicates, ∀ dx x' dy y k real, p.body = .cross ⟨dx, x', dy, y, k, real⟩ →
+    ∀ p ∈ ir.predicates, ∀ dx x' dy y k real, p.body = .cross ⟨dx, x', dy, y, k, .mac real⟩ →
       ∀ b ∈ real.tail.blinds, ∀ i < real.width,
         ir.reader (ir.honestEnv I x val late c π) b i =
           if ((I (ir.valueField real.tag)).toNat
@@ -323,6 +348,8 @@ theorem macBlinds_honestEnv (hB : ir.BlindsArePadCopies) (x val : ir.Valuation I
   simp only [honestEnv, layoutEnv]
   rw [ir.bindAsg_val_of_isBound (v := b) _ (by rw [hkind]; rfl), honestAsg_val hbd (hbk i hi)]
   simp only [copyVal, hkind,
+    show (PadCopyMap.polynomialBits == .canonicalBits) = false from rfl, Bool.false_and,
+    Bool.false_eq_true, ite_false,
     padCopyVal_of_ne ir I (by decide : PadCopyMap.polynomialBits ≠ .modularBits),
     bindAsg, honestAsg_pad htd htk, Interp.padCopyBit, beq_self_eq_true,
     Bool.true_and, FieldInterp.ofBool]
@@ -381,7 +408,7 @@ theorem holds_honest (B : ir.ProofSystem P I) (H : ir.HonestCore I relH) {x : ir
       (layoutEnv_sampled _ _ _) hsat (H.histograms x y hy c π hc) (H.digits x y hy c π hc)
       (macsHonest_honestEnv H hy hc) hS
       (fun _ hvl _ hk => reader_bindAsg_of_boundOk hD.bound rfl hvl hk)
-      (ir.ranges_layoutEnv _ _ _)) d
+      (ir.ranges_layoutEnv _ _ _) (ir.linked_of_linkSites_eq_nil B.noLinks _)) d
 
 /-- **The phased honest prover of the protocol**: the strategy's late values and completeness events;
 every circuit's honest input encoded from the honest cells by its domain's honest prover; the late

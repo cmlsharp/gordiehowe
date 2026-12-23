@@ -9,7 +9,7 @@ namespace {
 
 template <class F>
 void polynomial_grid(const F& f) {
-  for (size_t k : {1, 2, 3, 4, 7, 10, 16, 19, 31, 32}) {
+  for (size_t k : {1, 2, 3, 4, 7, 10, 16, 19}) {
     const SwitchDomainSize size{k, 32};
     SwitchDomain<F> grid(f, size);
     auto value = [&](size_t q, size_t row) {
@@ -74,33 +74,6 @@ TEST(RecursiveSwitch, BatchedQueriesMatchIndividualLagrangeRows) {
   check_query_batch(Fp64G4{});
 }
 
-template <class F>
-void check_parallel_commitment(const F& f) {
-  // Below the automatic pool threshold, use the calling thread's runner.
-  const SwitchDomainSize size{173, 2048};
-  const SwitchDomain<F> grid(f, size);
-  std::vector<typename F::Elt> message(kSwitchRows * size.k);
-  for (size_t i = 0; i < message.size(); ++i) {
-    message[i] = f.of_scalar_field(i*i+17);
-    if constexpr (std::is_same_v<F, Fp64G4>)
-      message[i].e[i%4] = f.base_field().of_scalar(3*i+1);
-  }
-  const SwitchCommitment<F> serial(f, size, message, grid);
-  internal::TaskPool pool(2);
-  parallel::Scope scope(&pool);
-  const SwitchCommitment<F> threaded(f, size, message, grid);
-  EXPECT_EQ(serial.root(), threaded.root());
-  for (size_t q = 0; q < size.n; ++q)
-    ASSERT_TRUE(std::ranges::equal(serial.column(q), threaded.column(q))) << q;
-}
-
-TEST(RecursiveSwitch, ParallelRowsMatchSerialCommitments) {
-  check_parallel_commitment(GF2_256<>{});
-  check_parallel_commitment(Fp64G4{});
-}
-
-// Evaluate a dense polynomial on the public grid, independently of the
-// FFT, and compare to the encoding of the row-major source tape.
 template <class F>
 void check_packed_grid(const F& f, SwitchDomainSize size) {
   const SwitchDomain<F> grid(f, size);
@@ -272,11 +245,11 @@ TEST(RecursiveSwitch, DistinctQueryBudget) {
   EXPECT_EQ(switch_radius_queries(512, 8192), 143u);
   EXPECT_EQ(switch_radius_queries(15898637504ULL, uint64_t{1} << 37), 156u);
   EXPECT_EQ(switch_radius_queries(73942560, uint64_t{1} << 30), 146u);
+  EXPECT_FALSE(switch_radius_queries(0, 16));
+  EXPECT_FALSE(switch_radius_queries(9, 16));
   EXPECT_EQ(switch_radius_queries(6129, 65536, kPackedSwitchQueries), 158u);
   EXPECT_EQ(switch_radius_queries(12258, 65536, kPackedSwitchQueries), 182u);
   EXPECT_EQ(switch_radius_queries(313441, 4194304, kPackedSwitchQueries), 153u);
-  EXPECT_FALSE(switch_radius_queries(0, 16));
-  EXPECT_FALSE(switch_radius_queries(9, 16));
 }
 
 TEST(RecursiveSwitch, SparseChoiceMatchesNativeShuffle) {

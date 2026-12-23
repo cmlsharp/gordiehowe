@@ -55,7 +55,19 @@ inductive Gen where
   | specC (c : ℕ)
   /-- The carries of the modular tail of the MAC of cross-field `equal` `p`. -/
   | carry (p : ℕ)
+  /-- A key pad of the link of cross-field `equal` `p` (its mask or one-time pad), drawn uniformly
+  with the pads. -/
+  | keyPad (p : ℕ)
+  /-- The canonical bits of the mask of the link of cross-field `equal` `p`. -/
+  | canonicalBits (p : ℕ)
+  /-- The linked bits of cross-field `equal` `p`: the coordinates of `x` read in `y`'s domain. -/
+  | linked (p : ℕ)
   deriving DecidableEq, Repr, Inhabited
+
+/-- Whether a generator is a key pad's (`Gen.keyPad`). -/
+def Gen.isKeyPad : Gen → Bool
+  | .keyPad _ => true
+  | _ => false
 
 /-- **The generators of a program's values**, aligned with the values. -/
 abbrev Gens : Type := List Gen

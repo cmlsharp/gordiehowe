@@ -7,16 +7,24 @@
 // object's vectors, which keep their capacity when the proof ends: a
 // batch's table words, its first round's tables, lanes and rows, its eq
 // weights, its bound operand tables and their fold targets; the GKR input
-// row's eq tables, the packing stages' and the root's combination buffers,
-// the rows' term lists and the Ligero inner-product vector. The next proof that takes the same
+// row's eq tables, the single-hand sumcheck's working vectors, the
+// packing stages' and the root's combination buffers, the rows' term lists
+// and dense coefficients, the Ligero inner-product vector and the Ligero
+// tableau. The next proof that takes the same
 // scratch writes pages the process already holds. A fresh vector of the
 // same size would come, under glibc's default malloc, from a fresh mapping
 // or from heap pages the allocator returned to the system, depending on
 // the process's allocation history, and would fault on every page.
 //
-// A scratch serves one proof at a time. ScratchPool lends each proof in
-// flight its own scratch (CompiledDomain owns the pool, DomainProver holds
-// the lease for its proof), so concurrent proofs never share one; within a
+// A verification's rows take the same buffers (the single-hand replay's
+// vectors, the GKR input row's term list, the stages' and the root's
+// combinations), so a verifier that checks proof after proof keeps them
+// too.
+//
+// A scratch serves one proof or verification at a time. ScratchPool lends
+// each one in flight its own scratch (CompiledDomain owns the pool,
+// DomainProver or DomainVerifier holds the lease for its run), so
+// concurrent runs never share one; within a
 // proof, each batch branch holds one of the scratch's BatchScratch while
 // it runs, so batches that run at once on the pool never share one. Every
 // buffer is resized and written before it is read: a proof reads nothing
@@ -36,6 +44,7 @@
 #include <utility>
 #include <vector>
 
+#include "sumcheck/single_hand.h"
 #include "util/parallel.h"
 
 namespace proofs::gordiehowe::compiler {
@@ -136,17 +145,17 @@ class ScratchPool {
 
 // The working buffers of one domain's proof: the batches' BatchScratch,
 // the GKR input row's eq tables (gkr_rows), the packing stages' and the
-// root's combination buffers (TreeRows), the rows' term lists and the
-// Ligero inner-product vector.
+// root's combination buffers (TreeRows), the rows' term lists, the Ligero
+// inner-product vector and the Ligero tableau.
 template <class F>
 struct DomainScratch {
   using Elt = typename F::Elt;
   using Terms = std::vector<std::pair<size_t, Elt>>;
-  // The proofs that held this scratch. In its first proof (none before)
-  // each user gives its buffers back to the allocator once it is done with
-  // them, as the per-proof vectors did, so that a process's first proof
-  // reuses freed memory within the proof; from its second proof on (KEEP)
-  // the buffers stay.
+  // The proofs and verifications that held this scratch. In its first
+  // (none before) each user gives its buffers back to the allocator once
+  // it is done with them, as the per-proof vectors did, so that a
+  // process's first proof reuses freed memory within the proof; from its
+  // second on (KEEP) the buffers stay.
   size_t proofs = 0;
   bool keep() const { return proofs > 0; }
   // The batches' buffers, one lent to each batch branch while it runs:
@@ -154,6 +163,11 @@ struct DomainScratch {
   // at once on the pool hold their own.
   ScratchPool<BatchScratch<F>> batches;
   std::vector<Elt> input_eq[2];
+  // The single-hand sumcheck's working vectors (SingleHand::Work), of the
+  // prover's rounds and of the replay that both sides run for the rows,
+  // and the prover's input weights.
+  typename SingleHand<F>::Work gkr;
+  std::vector<Elt> gkr_weights;
   // The combination over L positions of each packing stage
   // (TreeRows::stage), the stages one at a time, and then of the root
   // (TreeRows::root).
@@ -161,6 +175,8 @@ struct DomainScratch {
   // Each stage's region coordinates, and then the Ligero inner-product
   // vector (LigeroProver::prove).
   parallel::Buffer<Elt> region;
+  // The Ligero tableau (LigeroProver), returned when the proof ends.
+  std::vector<Elt> tableau;
   // The term lists of the rows a proof built (TreeRows::Row::terms), which
   // the rows return when the proof ends: the next proof's input row and
   // remainder rows take the largest. Empty, with their capacity.
@@ -188,6 +204,21 @@ struct DomainScratch {
     for (auto it = spare_terms.begin(); it != spare_terms.end(); ++it)
       if (it->capacity() < least->capacity()) least = it;
     if (least->capacity() < t.capacity()) *least = std::move(t);
+  }
+  // The dense coefficients of the remainder rows a proof built
+  // (TreeRows::Row::dense), returned when the proof ends; a stage whose
+  // remainder takes its combination buffer takes one of these in its
+  // place. At most kSpares.
+  std::vector<parallel::Buffer<Elt>> spare_dense;
+  parallel::Buffer<Elt> take_dense() {
+    if (spare_dense.empty()) return {};
+    parallel::Buffer<Elt> d = std::move(spare_dense.back());
+    spare_dense.pop_back();
+    return d;
+  }
+  void give_dense(parallel::Buffer<Elt> &&d) {
+    if (!keep() || d.capacity() == 0 || spare_dense.size() >= kSpares) return;
+    spare_dense.push_back(std::move(d));
   }
 };
 

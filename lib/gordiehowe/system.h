@@ -57,7 +57,6 @@
 #include <optional>
 #include <random>
 #include <set>
-#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -70,7 +69,7 @@
 
 #include "gordiehowe/certify.h"
 #include "gordiehowe/core.h"
-#include "gordiehowe/compiler/compile_cache.h"
+#include "gordiehowe/compiler/runtime_file.h"
 #include "gordiehowe/compiler/compile_options.h"
 #include "gordiehowe/compiler/compile_times.h"
 #include "gordiehowe/compiler/placement.h"
@@ -80,9 +79,11 @@
 #include "gordiehowe/domain.h"
 #include "gordiehowe/linear.h"
 #include "gordiehowe/predicates.h"
+#include "gordiehowe/proof_layout.h"
 #include "gordiehowe/test_seams.h"
 #include "gordiehowe/threads.h"
 #include "gordiehowe/transcript_fork.h"
+#include "gordiehowe/verifier_trace.h"
 #include "random/random.h"
 #include "util/crypto.h"
 #include "util/diagnostics.h"
@@ -122,8 +123,8 @@ struct BasicProveOptions;
 template <class S>
 class BasicPrepared;
 // Lowers S in place under P and compiles it (defined below), with the
-// compile options OPTIONS (compiler/compile_options.h) or the compile cache
-// CACHE.
+// compile options OPTIONS (compiler/compile_options.h); with
+// OPTIONS.runtime, loads it from that runtime file instead (load).
 template <class Hash, class... Fs>
 std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     BasicConstraintSystem<Hash, Fs...> &s, const CompileProfile &p = {});
@@ -131,10 +132,17 @@ template <class Hash, class... Fs>
 std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     BasicConstraintSystem<Hash, Fs...> &s, const CompileProfile &p,
     const CompileOptions &options);
+namespace internal {
+// compile(S, OPTIONS) under the process's runtime-file directory and test
+// switches (defined below).
 template <class Hash, class... Fs>
-std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
-    BasicConstraintSystem<Hash, Fs...> &s, const CompileProfile &p,
-    const CompileCache &cache);
+std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile_in_process(
+    const BasicConstraintSystem<Hash, Fs...> &s, const CompileOptions &options);
+}  // namespace internal
+// Writes a compiled system's runtime file (defined below).
+template <class S>
+size_t write_runtime_file(const BasicCompiledSystem<S> &cs,
+                          const std::string &path);
 
 // The lowering passes compile() runs (compiler/lowering.h).
 namespace compiler {
@@ -654,8 +662,13 @@ class BasicCompiledSystem {
     throw std::runtime_error("not a late variable");
   }
   const std::string &report() const { return report_; }
-  // What the compile cache did for this compile (compiler/compile_cache.h).
-  const CacheOutcome &cache() const { return cache_; }
+  // Whether the system was loaded from a runtime file (system.h's load),
+  // not compiled.
+  bool loaded() const { return loaded_; }
+  // The size of the runtime file the process's runtime directory
+  // (compile_options.h's runtime_directory) loaded the system from or wrote
+  // it to; 0 otherwise.
+  size_t runtime_bytes() const { return runtime_bytes_; }
   // Forgets the memoized public computations, so that the next prepare()
   // runs its setup again (benches time the setup). A Prepared reads the
   // memoized values, so none may outlive this call.
@@ -676,8 +689,18 @@ class BasicCompiledSystem {
   const PlanRecords &records() const { return records_; }
   // The realized program (compiler/realized_program.h): the compiler's last
   // stage, from which the domains' provers and verifiers are built, and
-  // which the compile cache stores and the Lean export prints.
-  const ir::Program &program() const { return *program_; }
+  // which the runtime file stores and the Lean export prints. A prover or
+  // verifier never reads it, so the system keeps its bytes
+  // (ir::write_program) and decodes them on the first call, which the
+  // exports and tests make.
+  const ir::Program &program() const {
+    std::call_once(program_once_, [&] {
+      auto p = ir::read_program(program_bytes_);
+      if (!p) fail("the system's realized program does not read");
+      program_ = std::make_unique<const ir::Program>(std::move(*p));
+    });
+    return *program_;
+  }
   const std::string &profile_name() const { return profile_name_; }
   uint32_t profile_version() const { return profile_version_; }
   // Whether the system's proofs end with the seal (CompileProfile::seal),
@@ -688,6 +711,22 @@ class BasicCompiledSystem {
   Space message_space(size_t id) const { return msg_space(id); }
   uint16_t message_degree(size_t id) const { return msg_degree(id); }
   size_t message_bytes(size_t id) const { return msg_bytes(id); }
+  // The layout of the system's serialized proofs (proof_layout.h), from
+  // the compiled plan alone.
+  ProofLayout proof_layout() const {
+    ProofLayout l;
+    l.seed = Hash::kDigestSize;
+    l.late.assign(K_ + 1, 0);
+    for (size_t x : messages_) l.late.at(plan_.phase.at(x)) += msg_bytes(x);
+    for (size_t d = 0; d < compiled_.size(); ++d) {
+      l.domains.push_back(compiled_[d]->proof_layout());
+      l.domains.back().name = domains_[d]->name;
+    }
+    l.seal = seal_ ? Hash::kDigestSize : 0;
+    l.coding = canonical_columns_ ? ColumnCoding::kCanonical
+                                  : ColumnCoding::kPublished;
+    return l;
+  }
   // The messages of batched relation B of the first domain in the
   // serialized proof (they follow the late-variable messages).
   Span batch_message_span(size_t b) const {
@@ -696,6 +735,13 @@ class BasicCompiledSystem {
     const auto sizes = compiled_.at(0)->batch_message_bytes();
     for (size_t i = 0; i < b; ++i) off += sizes.at(i);
     return Span{off, sizes.at(b)};
+  }
+
+  // Builds, once, the structures only a prover reads (each domain's
+  // CompiledDomainBase::prepare_prover): a prover calls it at its load, so
+  // its first proof does not; a verifier never calls it.
+  void prepare_prover() const {
+    for (const auto &d : compiled_) d->prepare_prover();
   }
 
   Prepared prepare(const Assignment &statement) const;
@@ -776,6 +822,12 @@ class BasicCompiledSystem {
   friend std::unique_ptr<BasicCompiledSystem<FieldSet<H, Gs...>>> compile(
       const BasicConstraintSystem<H, Gs...> &s, const CompileOptions &options);
   friend class BasicPrepared<S>;
+  template <class T>
+  friend compiler::RuntimeFile runtime_file(const BasicCompiledSystem<T> &cs);
+  template <class H, class... Gs>
+  friend std::unique_ptr<BasicCompiledSystem<FieldSet<H, Gs...>>>
+  internal::compile_in_process(const BasicConstraintSystem<H, Gs...> &s,
+                               const CompileOptions &options);
   BasicCompiledSystem() = default;
 
   Space msg_space(size_t x) const {
@@ -828,9 +880,20 @@ class BasicCompiledSystem {
   bool canonical_columns_ = false;
   bool seal_ = false;
   std::vector<size_t> public_inputs_;
-  CacheOutcome cache_;
-  // The realized program the domains were built from.
-  std::shared_ptr<const ir::Program> program_;
+  bool loaded_ = false;
+  size_t runtime_bytes_ = 0;
+  // The SHA-256 of the system's identity (its field set and label, the
+  // compile profile's name, version, parameter set and proof-format
+  // switches, and each domain's field, profile and declarations) and the
+  // skeleton digest of the nodes after pad allocation, which a runtime file
+  // records and its loader checks (load).
+  std::vector<uint8_t> profile_identity_;
+  compiler::Sha256Digest skeleton_{};
+  // The bytes of the realized program the domains were built from
+  // (ir::write_program), and the program program() decodes from them.
+  std::vector<uint8_t> program_bytes_;
+  mutable std::once_flag program_once_;
+  mutable std::unique_ptr<const ir::Program> program_;
   // Cached public computations by the digest of node and dependencies.
   mutable std::map<std::vector<uint8_t>, typename S::Value> memo_;
   // The test hooks' prefixes and draws, by challenge label.
@@ -887,15 +950,13 @@ inline const char *kind_name(Kind k) {
 }  // namespace internal
 
 // The compiled system refers to S's domains; S must outlive it. With
-// OPTIONS.cache on, the domains' circuits come from the entry of the
-// system's key when one is stored, and are stored under it otherwise
-// (compiler/compile_cache.h).
+// OPTIONS.runtime, the system is loaded from that runtime file
+// (compiler/runtime_file.h; load below) in place of compiled.
 template <class Hash, class... Fs>
 std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     const BasicConstraintSystem<Hash, Fs...> &s,
     const CompileOptions &options) {
   using S = FieldSet<Hash, Fs...>;
-  const CompileCache &cache = options.cache;
   using internal::kind_name;
   compiler::compile_times_system(s.system_name());
   GH_COMPILE_REGION("compile");
@@ -1434,17 +1495,8 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   cs.K_ = K;
   cs.messages_ = messages;
 
-  // The compile cache's key: everything the domains' compilation reads
-  // (compiler/compile_cache.h), and the entry stored under it.
-  using CacheKind = CacheOutcome::Kind;
-  compiler::CacheKey key{};
-  std::optional<compiler::CacheEntry> entry;
-  // The realized program the domains are built from (the entry's on a
-  // hit).
-  std::shared_ptr<const ir::Program> program;
-  std::string uncacheable;
   phase_region.reset();
-  phase_region.emplace(compiler::compile_times_on() ? "cache key" : "");
+  phase_region.emplace(compiler::compile_times_on() ? "identity" : "");
   // Each field's identity bytes (FieldValues::identity), once per field
   // object: the key and the description write them for every node.
   std::map<std::pair<size_t, const void *>, std::vector<uint8_t>> identities;
@@ -1458,194 +1510,120 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       });
     return it->second;
   };
-  if (cache.on()) {
-    // The key's bytes go to SHA-256 a megabyte at a time.
-    std::vector<uint8_t> k;
-    SHA256 kh;
-    auto flush_key = [&] {
-      kh.Update(k.data(), k.size());
-      k.clear();
-    };
-    put_str(k, "gordiehowe-compile-cache");
-    put_u64(k, compiler::kCompileCacheFormat);
-    put_str(k, kCompilerDigest);
+  // The compile profile's identity, and the skeleton of the nodes after
+  // pad allocation (each node's kind, name, field, domain, length, type,
+  // phase, pad and dependencies): what a runtime file records of the system
+  // it holds, and its loader checks against the system loading it.
+  {
+    std::vector<uint8_t> &k = cs.profile_identity_;
+    const auto &lw = s.lowered_with();
     put_str(k, typeid(S).name());
     put_str(k, cs.label_);
-    put_str(k, s.lowered_with() ? s.lowered_with()->name : std::string());
-    put_u64(k, s.lowered_with() ? s.lowered_with()->version : 0);
-    // The parameter set's label, when the compile profile has one.
-    if (s.lowered_with() && !s.lowered_with()->param_set.empty()) {
-      put_str(k, "profile.param_set");
-      put_str(k, s.lowered_with()->param_set);
+    put_u64(k, lw ? 1 : 0);
+    if (lw) {
+      put_str(k, lw->name);
+      put_u64(k, lw->version);
+      put_str(k, lw->param_set);
+      put_u64(k, lw->range.version);
+      put_str(k, lw->range.name);
+      put_u64(k, lw->odd_mac_field_bits);
+      put_u64(k, (lw->canonical_columns ? 1 : 0) | (lw->seal ? 2 : 0) |
+                     (lw->unsound_no_mac ? 4 : 0) |
+                     (lw->unsound_per_chunk_mac ? 8 : 0) |
+                     (lw->mac_modular_tail ? 16 : 0) |
+                     (lw->test_mac_unchecked_bits ? 32 : 0) |
+                     (lw->independent_mac_keys ? 64 : 0) |
+                     (lw->exponent_link ? 128 : 0));
+      put_u64(k, lw->test_lookup_reader);
+      put_u64(k, lw->test_mac_tail_dropped_rows.size());
+      for (size_t i : lw->test_mac_tail_dropped_rows) put_u64(k, i);
+      put_u64(k, lw->mac_bases.size());
     }
-    // The proof format's departures from the published one, each by name
-    // when the compile profile sets it.
-    if (cs.canonical_columns_) put_str(k, "profile.canonical_columns");
-    if (cs.seal_) {
-      put_str(k, "profile.seal");
-      put_u64(k, fork::kSealVersion);
+    put_u64(k, fork::kSealVersion);
+    put_u64(k, cs.domains_.size());
+    for (const auto &d : cs.domains_) d->describe_profile(k);
+    // Stored and compared as its SHA-256.
+    {
+      std::vector<uint8_t> hk(SHA256::kDigestSize);
+      SHA256 hi;
+      hi.Update(k.data(), k.size());
+      hi.DigestData(hk.data());
+      k = std::move(hk);
     }
-    if (s.lowered_with() && s.lowered_with()->mac_modular_tail) {
-      put_str(k, "profile.mac_modular_tail");
-      put_u64(k, s.lowered_with()->test_mac_tail_dropped_rows.size());
-      for (size_t i : s.lowered_with()->test_mac_tail_dropped_rows)
-        put_u64(k, i);
-    }
-    // The round target's choices among the challenges (round_target.h,
-    // mac.h), each by name when there is one: a gadget's copies and a MAC's
-    // independent keys. (The batches' widths and point forms follow from
-    // the domains' targets, which the domains' keys hold.)
-    for (const auto &st : cs.records_.strengthened) {
-      put_str(k, "round-target.copies");
-      put_str(k, st.gadget);
-      put_u64(k, st.copies);
-    }
-    for (const auto &mk : cs.records_.mac_keys)
-      if (mk.independent) {
-        put_str(k, "round-target.independent-keys");
-        put_str(k, mk.name);
-      }
-    if (s.lowered_with() && s.lowered_with()->exponent_link)
-      put_str(k, "profile.exponent_link");
-    if (s.lowered_with() && s.lowered_with()->test_mac_unchecked_bits)
-      put_str(k, "profile.test_mac_unchecked_bits");
-    if (s.lowered_with() && s.lowered_with()->test_lookup_reader != 0) {
-      put_str(k, "profile.test_lookup_reader");
-      put_u64(k, s.lowered_with()->test_lookup_reader);
-    }
-    // The options that force the decisions the entry stores: the placement
-    // pins, the Ligero choice's forced repetitions (all domains', and by
-    // domain) and masking, and the packing tree's forced chains.
-    put_str(k, options.placement_force);
-    put_u64(k, options.ldt_reps);
-    put_u64(k, options.domain_ldt_reps.size());
-    for (const auto &[nm, reps] : options.domain_ldt_reps) {
-      put_str(k, nm);
-      put_u64(k, reps);
-    }
-    put_u64(k, options.ligero_masking ? 1 + uint64_t(*options.ligero_masking)
-                                      : 0);
-    // The tableau search's forced rates, when any is set.
-    if (options.tableau_rate != 0 || !options.domain_tableau_rate.empty()) {
-      put_str(k, "options.tableau_rate");
-      put_u64(k, options.tableau_rate);
-      put_u64(k, options.domain_tableau_rate.size());
-      for (const auto &[nm, rate] : options.domain_tableau_rate) {
-        put_str(k, nm);
-        put_u64(k, rate);
-      }
-    }
-    // The forced choice of the evaluation test, when set.
-    if (options.evaluation_test != 0) {
-      put_str(k, "options.evaluation_test");
-      put_u64(k, options.evaluation_test);
-    }
-    put_u64(k, options.forced_chains.size());
-    for (const auto &[edge, chain] : options.forced_chains) {
-      put_u64(k, edge.first);
-      put_u64(k, edge.second);
-      put_u64(k, chain.size());
-      for (size_t x : chain) put_u64(k, x);
-    }
-    put_u64(k, N.size());
+    std::vector<uint8_t> sk;
+    SHA256 sh;
+    put_u64(sk, N.size());
     for (size_t id = 0; id < N.size(); ++id) {
       const Node &n = N[id];
-      if (k.size() >= (size_t(1) << 20)) flush_key();
-      put_u64(k, static_cast<uint64_t>(n.kind));
-      put_str(k, n.name);
-      const std::vector<uint8_t> &field = field_identity(n);
-      put_u64(k, field.size());
-      k.insert(k.end(), field.begin(), field.end());
-      put_u64(k, n.field);
-      put_u64(k, static_cast<uint64_t>(n.domain + 1));
-      put_u64(k, n.n);
-      put_u64(k, static_cast<uint64_t>(n.type.base));
-      put_u64(k, n.type.degree);
-      put_u64(k, phase[id]);
-      put_u64(k, static_cast<uint64_t>(pad_of[id] + 1));
-      put_u64(k, cs.plan_.bound.count(id));
-      put_u64(k, static_cast<uint64_t>(n.masked_by + 1));
-      put_u64(k, static_cast<uint64_t>(n.pad_space));
-      put_u64(k, n.pad_degree);
-      put_u64(k, (n.auto_pad ? 1 : 0) | (n.copy_keeps_space ? 2 : 0) |
-                     (n.copy_same_field ? 4 : 0) | (n.auto_view ? 8 : 0) |
-                     (n.cached ? 16 : 0) | (n.expression ? 32 : 0) |
-                     (n.realization ? 64 : 0) |
-                     (n.stmt_bound != 0 ? 128 : 0) | (n.zero_pad ? 256 : 0) |
-                     (n.key_pad ? 512 : 0) | (n.msg_range != 0 ? 1024 : 0));
-      if (n.msg_range != 0) put_u64(k, n.msg_range);
-      // A statement bound, only when declared: a system without one keeps
-      // its digest.
-      if (n.stmt_bound != 0) {
-        put_u64(k, static_cast<uint64_t>(n.stmt_bound));
-        put_u64(k, static_cast<uint64_t>(n.stmt_bound >> 64));
+      if (sk.size() >= (size_t(1) << 20)) {
+        sh.Update(sk.data(), sk.size());
+        sk.clear();
       }
-      put_u64(k, n.deps.size());
-      for (size_t d : n.deps) put_u64(k, d);
-      put_u64(k, n.tests.size());
-      for (size_t t : n.tests) put_u64(k, t);
-      put_str(k, n.sampler);
-      put_u64(k, n.excludes.size());
-      for (size_t x : n.excludes) put_u64(k, x);
-      put_str(k, n.origin);
-      put_u64(k, n.descr.size());
-      k.insert(k.end(), n.descr.begin(), n.descr.end());
-      put_u64(k, n.shape.size());
-      for (size_t x : n.shape) put_u64(k, x);
+      put_u64(sk, static_cast<uint64_t>(n.kind) |
+                      (static_cast<uint64_t>(n.type.base) << 8) |
+                      (static_cast<uint64_t>(n.type.degree) << 16));
+      put_str(sk, n.name);
+      put_u64(sk, n.field);
+      put_u64(sk, static_cast<uint64_t>(n.domain + 1));
+      put_u64(sk, n.n);
+      put_u64(sk, phase[id]);
+      put_u64(sk, static_cast<uint64_t>(pad_of[id] + 1));
+      put_u64(sk, n.deps.size());
+      for (size_t d : n.deps) put_u64(sk, d);
     }
-    put_u64(k, s.summaries().size());
-    for (const auto &[nm, sum] : s.summaries()) {
-      put_str(k, nm);
-      put_u64(k, sum.descr.size());
-      k.insert(k.end(), sum.descr.begin(), sum.descr.end());
-    }
-    put_u64(k, s.graph().scopes.size());
-    for (const auto &[nm, params] : s.graph().scopes) {
-      put_str(k, nm);
-      put_u64(k, params.size());
-      k.insert(k.end(), params.begin(), params.end());
-    }
-    put_u64(k, cs.domains_.size());
-    for (const DomainBase<S> *d : cs.domains_) {
-      flush_key();
-      const std::string why = d->describe_key(k);
-      if (uncacheable.empty()) uncacheable = why;
-    }
-    flush_key();
-    // The rate run's request scan records the requests the placement rule
-    // makes, which a hit does not run.
-    if (uncacheable.empty() && !diagnostics::options().rate_requests.empty())
-      uncacheable = "the rate request scan records the placement rule's rate "
-                    "requests, which a hit would not make";
-    // So does a test that records the provisional pass's tableaus.
-    if (uncacheable.empty() && options.provisional_record != nullptr)
-      uncacheable = "a test records the provisional pass, which a hit "
-                    "would not run";
-    kh.DigestData(key.data());
+    sh.Update(sk.data(), sk.size());
+    sh.DigestData(cs.skeleton_.data());
+  }
+
+  // Loading (OPTIONS.runtime): the runtime file's header names this
+  // system, under this profile and compiler, with these nodes; its realized
+  // program and its domains' stored state build the domains, and the
+  // system takes its digest. Any mismatch refuses the file.
+  const compiler::RuntimeFile *rt = options.runtime.get();
+  // The realized program the domains are built from (the runtime file's
+  // when loading).
+  std::shared_ptr<const ir::Program> program;
+  std::vector<uint8_t> program_bytes;
+  if (rt != nullptr) {
     phase_region.reset();
-    phase_region.emplace(compiler::compile_times_on() ? "cache read" : "");
-    cs.cache_.file = compiler::cache_file(cache, s.system_name(), key);
-    if (uncacheable.empty()) {
-      if (auto bytes = compiler::read_file(cs.cache_.file)) {
-        std::string why;
-        entry = compiler::parse_entry(std::move(*bytes), key, why);
-        if (entry) {
-          GH_COMPILE_REGION("read realized program");
-          auto p = ir::read_program(entry->program);
-          if (!p) {
-            why = "its realized program does not read";
-          } else if (p->realizations.size() != cs.domains_.size()) {
-            why = "another number of domains";
-          } else {
-            program = std::make_shared<const ir::Program>(std::move(*p));
-          }
-          if (!program) entry.reset();
-        }
-        if (!entry) {
-          cs.cache_.kind = CacheKind::kDiscarded;
-          cs.cache_.reason = why;
-        }
-      }
+    phase_region.emplace(compiler::compile_times_on() ? "runtime file" : "");
+    auto refuse = [&](const std::string &why) {
+      throw RuntimeFileError("runtime file for system " + s.system_name() +
+                             ": " + why);
+    };
+    // The rate run's request scan (diagnostics::Options::rate_requests)
+    // records what the placement rule asks, which a load does not run.
+    if (!diagnostics::options().rate_requests.empty())
+      refuse("a rate request scan needs a compile, not a load");
+    compiler::ByteReader h = rt->at("header").reader();
+    const std::string compiler_digest = h.str();
+    const std::vector<uint8_t> identity = h.blob();
+    const uint8_t *skeleton = h.bytes(SHA256::kDigestSize);
+    const uint64_t nodes = h.u64();
+    cs.digest_ = h.blob();
+    if (!h.done() || skeleton == nullptr) refuse("a malformed header");
+    if (compiler_digest != kCompilerDigest)
+      refuse("written by another compiler build (compiler digest " +
+             compiler_digest + ", this build's " + kCompilerDigest + ")");
+    if (identity != cs.profile_identity_)
+      refuse("written for another system, field set, compile profile, domain "
+             "profile or declarations");
+    if (nodes != N.size() ||
+        std::memcmp(skeleton, cs.skeleton_.data(), SHA256::kDigestSize) != 0)
+      refuse("written for another relation (its nodes differ from the "
+             "system's)");
+    if (cs.digest_.size() != Hash::kDigestSize) refuse("a malformed digest");
+    {
+      GH_COMPILE_REGION("read realized program");
+      const auto &e = rt->at("program");
+      auto bytes = compiler::zstd_unpack(e.ptr(), e.size);
+      if (!bytes) refuse("its realized program does not decompress");
+      auto prog = ir::read_program(*bytes);
+      if (!prog) refuse("its realized program does not read");
+      if (prog->realizations.size() != cs.domains_.size())
+        refuse("another number of domains");
+      program = std::make_shared<const ir::Program>(std::move(*prog));
+      program_bytes = std::move(*bytes);
     }
   }
 
@@ -1661,7 +1639,8 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       GH_COMPILE_REGION("domain " + cs.domains_[i]->name);
       const DomainSource src{prog, i,
                              donors == nullptr ? nullptr
-                                               : (*donors).at(i).get()};
+                                               : (*donors).at(i).get(),
+                             rt, "domain" + std::to_string(i) + "."};
       cs.compiled_.push_back(
           cs.domains_[i]->compile(cs.plan_, prog == nullptr ? nullptr : &src));
     }
@@ -1709,19 +1688,16 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   };
   phase_region.reset();
   phase_region.emplace(compiler::compile_times_on() ? "domains" : "");
-  // A hit builds every domain from the entry's program. A program that
-  // does not fit a domain leaves it unbuilt, so the system compiles afresh
-  // and the entry is replaced.
-  if (program) {
+  // Loading builds every domain from the runtime file's program and
+  // stored state; one that does not fit refuses the file.
+  if (rt != nullptr) {
     build_domains(program.get());
-    if (const std::string why = misfit(); !why.empty()) {
-      cs.cache_.kind = CacheKind::kDiscarded;
-      cs.cache_.reason = why;
-      entry.reset();
-      program.reset();
-    }
+    if (const std::string why = misfit(); !why.empty())
+      throw RuntimeFileError("runtime file for system " + s.system_name() +
+                             ": " + why);
+  } else {
+    compile_fresh();
   }
-  if (!program) compile_fresh();
   phase_region.reset();
   phase_region.emplace(compiler::compile_times_on() ? "back" : "");
 
@@ -1922,50 +1898,26 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   };
   phase_region.reset();
   phase_region.emplace(compiler::compile_times_on() ? "describe and digest" : "");
-  describe();
+  // A loaded system takes the runtime file's digest (read above): it is
+  // the digest of the system the file was written from.
+  if (rt == nullptr) {
+    describe();
+  } else {
+    cs.public_inputs_.clear();
+    for (size_t id = 0; id < N.size(); ++id)
+      if (N[id].kind == Kind::kPublicInput) cs.public_inputs_.push_back(id);
+  }
   phase_region.reset();
 
-  // A hit: the restored system's digest is the stored one. Otherwise the
-  // domains compile afresh and their entry replaces the stored one.
-  if (entry) {
-    if (entry->digest == cs.digest_) {
-      cs.cache_.kind = CacheKind::kHit;
-    } else {
-      cs.cache_.kind = CacheKind::kDiscarded;
-      cs.cache_.reason =
-          "the restored system's digest differs from the stored one";
-      compile_fresh();
-      describe();
-    }
-  }
-  cs.program_ = program;
-  phase_region.emplace(compiler::compile_times_on() ? "store" : "");
-  if (cache.on() && cs.cache_.kind != CacheKind::kHit) {
-    std::string why = uncacheable;
-    compiler::CacheEntry fresh;
-    fresh.digest = cs.digest_;
-    fresh.program = ir::write_program(*program);
-    if (why.empty())
-      why = compiler::write_file(
-          cache.dir, cs.cache_.file,
-          compiler::entry_bytes(key, fresh));
-    if (!why.empty()) {
-      cs.cache_.kind = CacheKind::kNotStored;
-      cs.cache_.reason = why;
-    } else if (cs.cache_.kind != CacheKind::kDiscarded) {
-      cs.cache_.kind = CacheKind::kStored;
-    }
-  }
-
-  phase_region.reset();
-  if (compiler::compile_times_on() && cache.on()) {
-    static const char *kinds[] = {"off", "hit", "stored", "not-stored",
-                                  "discarded"};
-    std::fprintf(stderr, "GH_CACHE system=%s outcome=%s file=%s reason=%s\n",
-                 s.system_name().c_str(),
-                 kinds[static_cast<int>(cs.cache_.kind)],
-                 cs.cache_.file.c_str(), cs.cache_.reason.c_str());
-  }
+  // The system keeps the realized program's bytes, not the program: the
+  // domains are built, and a prover or verifier reads it no more.
+  cs.loaded_ = rt != nullptr;
+  cs.program_bytes_ =
+      rt != nullptr ? std::move(program_bytes) : ir::write_program(*program);
+  program.reset();
+  if (compiler::compile_times_on())
+    std::fprintf(stderr, "GH_RUNTIME system=%s outcome=%s\n",
+                 s.system_name().c_str(), rt != nullptr ? "loaded" : "compiled");
   phase_region.emplace(compiler::compile_times_on() ? "report" : "");
   // Compile report.
   std::ostringstream o;
@@ -2078,18 +2030,49 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   return owner;
 }
 
-// compile(S, OPTIONS) with default options, or with the compile cache CACHE.
+namespace internal {
+// compile(S, OPTIONS) as the process asks for it, when OPTIONS name no
+// runtime file: under the process's runtime-file directory
+// (compile_options.h), the system loaded from its file there, or compiled
+// and its file written there; under the test switch runtime_roundtrip
+// (compiler/test_switches.h), the system loaded from its own runtime file;
+// otherwise compiled. compile(S) and compile(S, P, OPTIONS) take this path.
+template <class Hash, class... Fs>
+std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile_in_process(
+    const BasicConstraintSystem<Hash, Fs...> &s, const CompileOptions &options) {
+  const RuntimeDirectory &rd = runtime_directory();
+  if (options.runtime == nullptr && !rd.dir.empty()) {
+    const std::string path = runtime_path(rd.dir, s.system_name());
+    if (rd.load) {
+      CompileOptions o = options;
+      o.runtime = std::make_shared<const compiler::RuntimeFile>(
+          compiler::RuntimeFile::read(path));
+      auto cs = compile(s, o);
+      cs->runtime_bytes_ = o.runtime->file_size();
+      return cs;
+    }
+    auto cs = compile(s, options);
+    cs->runtime_bytes_ = write_runtime_file(*cs, path);
+    return cs;
+  }
+  if (options.runtime == nullptr &&
+      compiler::test_switches().runtime_roundtrip) {
+    const auto fresh = compile(s, options);
+    CompileOptions o = options;
+    o.runtime = std::make_shared<const compiler::RuntimeFile>(
+        compiler::RuntimeFile::parse(runtime_file(*fresh).bytes()));
+    return compile(s, o);
+  }
+  return compile(s, options);
+}
+}  // namespace internal
+
+// compile(S, OPTIONS) with default options (internal::compile_in_process:
+// the process's runtime-file directory applies).
 template <class Hash, class... Fs>
 std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     const BasicConstraintSystem<Hash, Fs...> &s) {
-  return compile(s, CompileOptions{});
-}
-template <class Hash, class... Fs>
-std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
-    const BasicConstraintSystem<Hash, Fs...> &s, const CompileCache &cache) {
-  CompileOptions options;
-  options.cache = cache;
-  return compile(s, options);
+  return internal::compile_in_process(s, CompileOptions{});
 }
 
 // Lowers S in place under the profile P, once per system, and compiles it
@@ -2214,23 +2197,81 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       throw;
     }
   }
-  return compile(static_cast<const BasicConstraintSystem<Hash, Fs...> &>(s),
-                 options);
+  return internal::compile_in_process(
+      static_cast<const BasicConstraintSystem<Hash, Fs...> &>(s), options);
 }
 
-// compile(S, P, OPTIONS) with default options, or with the compile cache
-// CACHE.
+// compile(S, P, OPTIONS) with default options.
 template <class Hash, class... Fs>
 std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     BasicConstraintSystem<Hash, Fs...> &s, const CompileProfile &p) {
   return compile(s, p, CompileOptions{});
 }
+
+// ------------------------------------------------------- runtime file --
+//
+// The explicit artifact model: a compile step compiles the system and
+// writes its runtime file (write_runtime_file); a prover or verifier builds
+// the same relation (its nodes and closures, which no file can hold) and
+// loads the file by path (load), with no compile in between. Nothing looks
+// a file up: a caller names the file it loads, and tests and benches
+// compile afresh or write their own.
+//
+// What the file holds (compiler/runtime_file.h's sections): "header", the
+// compiler digest, the profile identity (the field set, the system's label
+// and the compile profile), the skeleton digest of the nodes after pad
+// allocation, their count and the system digest; "program", the realized
+// program (zstd); and per domain its stored state
+// (CompiledDomainBase::runtime_sections).
+//
+// What the loader checks: the file's integrity (runtime_file.h: its
+// container, directory, every section's size and SHA-256, its kind and
+// format), that this build's compiler digest is the file's, that the
+// profile identity is the loading system's, that the loading system's
+// skeleton is the file's, and that every domain builds from its stored
+// state. Any failure is a RuntimeFileError: a file is used whole or not at
+// all. The system then takes the file's digest, which the transcript
+// absorbs; the file is trusted to be the compiler's output for the
+// relation (an authentic file is a distribution concern).
+
+// The runtime file of the compiled system CS.
+template <class S>
+compiler::RuntimeFile runtime_file(const BasicCompiledSystem<S> &cs) {
+  compiler::RuntimeFile f;
+  std::vector<uint8_t> h;
+  put_str(h, kCompilerDigest);
+  compiler::put_blob(h, cs.profile_identity_);
+  h.insert(h.end(), cs.skeleton_.begin(), cs.skeleton_.end());
+  put_u64(h, cs.nodes_.size());
+  compiler::put_blob(h, cs.digest_);
+  f.add("header", compiler::RuntimeRole::kBoth, std::move(h));
+  f.add("program", compiler::RuntimeRole::kBoth,
+        compiler::zstd_pack(cs.program_bytes_));
+  for (size_t d = 0; d < cs.compiled_.size(); ++d)
+    cs.compiled_[d]->runtime_sections(f, "domain" + std::to_string(d) + ".");
+  return f;
+}
+
+// Writes CS's runtime file to PATH (creating its directory); returns the
+// file's size. A RuntimeFileError when it cannot.
+template <class S>
+size_t write_runtime_file(const BasicCompiledSystem<S> &cs,
+                          const std::string &path) {
+  compiler::RuntimeFile f = runtime_file(cs);
+  f.write(path);
+  return f.file_size();
+}
+
+// Lowers S under P (as compile does) and loads it from the runtime file
+// at PATH, which the compile step wrote for the same relation, profile and
+// compiler build. A RuntimeFileError when the file is unreadable, malformed,
+// corrupted, of another format, or another system's.
 template <class Hash, class... Fs>
-std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
+std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> load(
     BasicConstraintSystem<Hash, Fs...> &s, const CompileProfile &p,
-    const CompileCache &cache) {
-  CompileOptions options;
-  options.cache = cache;
+    const std::string &path, CompileOptions options = {}) {
+  options.runtime = std::make_shared<const compiler::RuntimeFile>(
+      compiler::RuntimeFile::read(path));
   return compile(s, p, options);
 }
 
@@ -2511,17 +2552,36 @@ class BasicPrepared {
     // RNG in domain order. On the pool each draws from its thread's engine
     // over OpenSSL's CSPRNG (thread_random, threads.h), so no engine is
     // shared between threads; the proof's bytes then depend on the
-    // schedule and may differ between runs and modes.
+    // schedule and may differ between runs and modes. Under the fixed_seed
+    // seam each domain on the pool draws instead from its own seeded
+    // stream, whose seed is drawn from RNG in domain order before the
+    // dispatch, so the proof's bytes do not depend on the schedule.
     sec.reset();
     sec.emplace("gh.p.commit", "main", 0, 0);
     internal::TaskPool *commit_pool =
         opt.serial_commitments ? nullptr : pool.get();
+    // The fixed_seed seam's per-domain streams, empty without the seam.
+    std::vector<internal::SeededStream> seeded_commit;
+    if (opt.fixed_seed && commit_pool != nullptr && provers.size() > 1) {
+      seeded_commit.reserve(provers.size());
+      for (size_t d = 0; d < provers.size(); ++d) {
+        uint8_t b[8];
+        rng.bytes(b, sizeof(b));
+        uint64_t s = 0;
+        for (const uint8_t x : b) s = (s << 8) | x;
+        seeded_commit.emplace_back(s);
+      }
+    }
     internal::run_tasks(commit_pool, provers.size(), [&](size_t d) {
       const std::string fname = cs_.domains_[d]->field_name();
       profiling::Session ses("gh.p.commit.domain", fname.c_str(), d, 0);
       const auto td = Clock::now();
       if (commit_pool != nullptr && provers.size() > 1) {
-        provers[d]->commit_compute(v, thread_random());
+        if (opt.fixed_seed) {
+          provers[d]->commit_compute(v, seeded_commit[d]);
+        } else {
+          provers[d]->commit_compute(v, thread_random());
+        }
       } else {
         provers[d]->commit_compute(v, rng);
       }
@@ -2689,6 +2749,8 @@ class BasicPrepared {
     }
     pb.bytes = out.size();
     check(pb.total() == pb.bytes, "the proof and its components' bytes");
+    check(cs_.proof_layout().admits(pb),
+          "the proof and the system's proof layout");
     times.prove += ms(t0);
     if (opt.times != nullptr) *opt.times = times;
     if (opt.proof_bytes != nullptr) *opt.proof_bytes = pb;
@@ -2705,72 +2767,26 @@ class BasicPrepared {
   bool verify(const std::vector<uint8_t> &proof,
               VerifyTimes *times = nullptr,
               bool multithreaded = default_multithreaded()) const {
-    return verify_impl(proof, times, multithreaded, {});
+    return verify_traced(proof, times, multithreaded, nullptr);
   }
-
-  // Returns an outstanding Merkle obligation from this exact statement.
-  // In complete mode the ordinary authentication is checked as well.
-  std::optional<PendingMerkleOpening<Hash>> replay_for_merkle_aggregation(
-      const std::vector<uint8_t> &proof, size_t domain,
-      MerklePathEncoding encoding) const {
-    auto openings = replay_for_merkle_openings(proof, std::span(&domain, 1), encoding);
-    if (!openings) return std::nullopt;
-    return std::move(openings->front());
+  // The same, recording in TRACE what the caller asks of each domain it
+  // holds one for (verifier_trace.h); TRACE has one entry per domain, and
+  // its records are reset first. Under MerkleCheck::kDefer a domain's
+  // Merkle opening is left to the caller: the verdict holds only once
+  // every deferred opening holds (VerifierTrace::deferred_hold). Under
+  // SegmentCheck::kDefer a domain's responses or GKR rounds come from the
+  // caller's segments, set in TRACE before the call, and the verdict holds
+  // only once the caller proves them.
+  bool verify(const std::vector<uint8_t> &proof, VerifierTrace<Hash> &trace,
+              bool multithreaded = default_multithreaded()) const {
+    return verify_traced(proof, nullptr, multithreaded, &trace);
   }
-
-  // Replay every wallet check once and return an obligation for each selected
-  // commitment. In omitted mode every obligation must be authenticated by the
-  // caller against the root and query indices returned by this replay.
-  // Replaying H and E segments also defers their SHA chains, the terminal
-  // evaluation and both column equations to the packed wallet proof.
-  // A pending single-hand transcript additionally requires the aggregate
-  // to authenticate the original round messages, XOF heads and adjusted
-  // terminal claims. Neither mode changes ordinary verification.
-  std::optional<std::vector<PendingMerkleOpening<Hash>>> replay_for_merkle_openings(
-      const std::vector<uint8_t>& proof, std::span<const size_t> domains,
-      MerklePathEncoding encoding, EvaluationCapture capture = EvaluationCapture::kNone,
-      bool capture_gkr_zeros = false,
-      std::span<std::array<SHA256Segment, 2>> responses = {},
-      std::span<IssuedRounds> rounds = {}) const {
-    if (!rounds.empty() && rounds.size() != responses.size()) return std::nullopt;
-    if (!responses.empty() &&
-        (responses.size() != domains.size() || capture != EvaluationCapture::kColumns ||
-         !std::is_same_v<Hash, SHA256>)) return std::nullopt;
-    if (!cs_.seal_ || !cs_.canonical_columns_ || domains.empty() ||
-        domains.size() > cs_.compiled_.size()) return std::nullopt;
-    std::vector<PendingMerkleOpening<Hash>> openings(domains.size(), PendingMerkleOpening<Hash>(encoding));
-    std::vector<PendingMerkleOpening<Hash>*> selected(cs_.compiled_.size());
-    for (size_t i = 0; i < domains.size(); ++i) {
-      const size_t d = domains[i];
-      if (d >= selected.size() || selected[d]) return std::nullopt;
-      selected[d] = &openings[i];
-      if (!responses.empty()) openings[i].responses = responses[i];
-      if (!rounds.empty()) openings[i].rounds = rounds[i];
-      if (capture_gkr_zeros) openings[i].gkr_zeros.emplace();
-      if (capture != EvaluationCapture::kNone) {
-        auto& evaluation = openings[i].evaluation.emplace();
-        if (capture == EvaluationCapture::kColumns || capture == EvaluationCapture::kSeededColumns) {
-          auto& columns = evaluation.columns.emplace();
-          if (capture == EvaluationCapture::kSeededColumns) columns.sampler.emplace();
-        }
-      }
-    }
-    if (!verify_impl(proof, nullptr, false, selected)) return std::nullopt;
-    for (size_t i = 0; i < openings.size(); ++i) {
-      if (!openings[i].tree_size) return std::nullopt;
-      if (!responses.empty()) responses[i] = *openings[i].responses;
-      if (!rounds.empty()) {
-        if (!openings[i].rounds->segment.bytes) return std::nullopt;
-        rounds[i] = std::move(*openings[i].rounds);
-        openings[i].rounds.reset();
-      }
-    }
-    return openings;
-  }
+  // The layout of the system's proofs (BasicCompiledSystem::proof_layout).
+  ProofLayout proof_layout() const { return cs_.proof_layout(); }
 
  private:
-  bool verify_impl(const std::vector<uint8_t> &proof, VerifyTimes *times,
-                   bool multithreaded, std::span<PendingMerkleOpening<Hash>* const> openings) const {
+  bool verify_traced(const std::vector<uint8_t> &proof, VerifyTimes *times,
+                     bool multithreaded, VerifierTrace<Hash> *trace) const {
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::time_point t0) {
       return std::chrono::duration<double, std::milli>(Clock::now() - t0)
@@ -2807,19 +2823,31 @@ class BasicPrepared {
     double parse = ms(t_parse);
     std::vector<std::unique_ptr<DomainVerifierBase<S>>> vs;
     for (const auto &c : cs_.compiled_) vs.push_back(c->verifier());
+    if (trace != nullptr) {
+      check(trace->domains.size() == vs.size(),
+            "a verifier trace has one entry per domain");
+      for (size_t d = 0; d < vs.size(); ++d) {
+        auto &dt = trace->domains[d];
+        if (!dt.has_value()) continue;
+        const auto options = dt->options;
+        // The caller's segments under kDefer are inputs and survive the
+        // reset.
+        auto responses = std::move(dt->opening.responses);
+        auto rounds = std::move(dt->gkr_rounds);
+        dt.emplace(options);
+        if (options.opening.responses == SegmentCheck::kDefer)
+          dt->opening.responses = std::move(responses);
+        if (options.gkr_rounds == SegmentCheck::kDefer)
+          dt->gkr_rounds = std::move(rounds);
+        vs[d]->trace(&*dt);
+      }
+    }
     const auto t_sections = Clock::now();
     const ColumnCoding coding = cs_.canonical_columns_
                                     ? ColumnCoding::kCanonical
                                     : ColumnCoding::kPublished;
-    for (size_t i = 0; i < vs.size(); ++i) {
-      auto *opening = openings.empty() ? nullptr : openings[i];
-      if (!vs[i]->read(rb, coding, opening)) return false;
-      if (opening) {
-        opening->path_offset = proof.size() - rb.remaining();
-        if (opening->encoding == MerklePathEncoding::kComplete)
-          opening->path_offset -= opening->sibling_count * Hash::kDigestSize;
-      }
-    }
+    for (auto &d : vs)
+      if (!d->read(rb, coding)) return false;
     // The seal, the last bytes of a sealed system's proof.
     uint8_t sent_seal[Hash::kDigestSize] = {};
     if (cs_.seal_) {
@@ -2924,7 +2952,6 @@ class BasicPrepared {
     return ok;
   }
 
- private:
   // Statement: circuit ids, public inputs, system digest.
   void begin(ValueStore<S> &v, Transcript &t, bool zero_digest = false) const {
     for (const auto &c : cs_.compiled_) t.write(c->circuit_id(), Hash::kDigestSize);

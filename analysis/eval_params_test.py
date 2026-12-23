@@ -167,10 +167,8 @@ class PlanRounds(unittest.TestCase):
         # Goldilocks2, its one RSA_CONFIG) and the 12 SHA-256 and SHA3-256 systems (SHA3-256
         # 1 KiB at both parameter sets): 16 + 1 + 2 + 1 + 12, and the V2 exports: the emulated
         # Falcon-512 and the emulated and native ML-DSA-44 at both V2 parameter sets, and the
-        # ML-DSA-44 rings at both with the sources they own: 6 + 9. Native Falcon-512
-        # and its carrier and native rings add three profiles at each V2 parameter set.
-        # SignedV2Seed41 adds the archived signed-payment aggregation plan.
-        self.assertEqual(n, 32 + 15 + 3 * 2 + 1)
+        # ML-DSA-44 rings at both with the sources they own: 6 + 9.
+        self.assertEqual(n, 32 + 15)
 
     def test_flat_and_compressed_exports(self):
         # plan_files also reads the flat layout <Name>.lean with <Name>Program.lean (the

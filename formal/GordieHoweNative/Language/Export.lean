@@ -313,6 +313,12 @@ structure Domain where
   /-- The gadgets of the domain the compiler draws a second time (`Strengthened`; empty: none).
   The field records the compiler's choice; no check or theorem reads it yet. -/
   strengthened : List Strengthened := []
+  /-- A link's step on this odd domain, if it has one (`none`: no link). Its form is checked by
+  `Domain.formatValidB` (`LinkRecord.validB`); no theorem reads it yet. -/
+  link : Option LinkRecord := none
+  /-- The link circuit's GKR on this binary domain (`none`: no link circuit). Its numbers are
+  checked by `Domain.formatValidB` (`SingleHandGkr.validB`); no theorem reads it yet. -/
+  linkCircuit : LinkCircuit := .none
   deriving Repr, DecidableEq
 
 /-! ## The range plan -/

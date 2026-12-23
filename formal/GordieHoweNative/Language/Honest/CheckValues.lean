@@ -5,6 +5,7 @@ module
 
 public import GordieHoweNative.Language.Completeness.Bound
 public import GordieHoweNative.Language.Honest.Check
+public import GordieHoweNative.Language.RealizedProgram.LinkSites
 
 /-!
 # GordieHowe: the compiled definitions of `GordieHowe.Language.Honest.CheckValues`
@@ -32,6 +33,7 @@ def cellValueV (d : ℕ) (x : Value) : Bool :=
     match x.kind with
     | .priv => true
     | .padCopy _ _ => true
+    | .keyPad => x.role.isRealization
     | _ => false
 
 /-- `isLateOf d v`, on value `v`. -/
@@ -142,13 +144,14 @@ def srcLatePadV (_ : ℕ) (x : Value) : Bool :=
   !decide (x.role = .source) || !ir.isLateV x || latePadTypeV x
 
 /-- `cellB L v`, on value `v`. -/
-def cellV (_ : ℕ) (x : Value) : Bool :=
-  !cellValueV x.domain x || (ir.cellNodeV x && ir.cellNodeInV L x)
+def cellV (v : ℕ) (x : Value) : Bool :=
+  !cellValueV x.domain x || (ir.cellNodeV x && ir.cellNodeInV L x) ||
+    (x.node.isNone && ir.linkTypedB v)
 
 /-- `realTypeB L v`, on value `v`. -/
 def realTypeV (v : ℕ) (x : Value) : Bool :=
   !(x.typeSource == .node) || ir.isLateV x || decide (x.role = .source) ||
-    ((ir.privCellV v x || ir.modularCellsV v x) && ir.natTypedV L x)
+    ((ir.privCellV v x || ir.modularCellsV v x) && ir.natTypedV L x) || ir.keyPadCellB v
 
 /-- `boundNoCopyB`'s check at value `u`, on value `u`. -/
 def boundNoCopyV (_ : ℕ) (x : Value) : Bool :=

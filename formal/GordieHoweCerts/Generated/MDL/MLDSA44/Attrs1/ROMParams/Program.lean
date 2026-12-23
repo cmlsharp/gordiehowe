@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 4
+gh_format 7
 
 @[expose] public section
 
@@ -27334,7 +27334,7 @@ def «p.device.signature.c.c_hat.mod#2» : Predicate :=
 
 /-- A predicate of the program. -/
 def «p.mac.equal» : Predicate :=
-  { name := "mac.equal", body := .cross { dx := 0, x := .ref 9640, dy := 1, y := .ref 9616, kind := { width := 1 }, real := { macField := 0, key := 6, keys := .powers, tag := 7883, hPredicate := none, chunks := 920, width := 128, tail := .hosted { blind := 7880, accumulators := [7886] } } }, reads := [], degree := [], role := .source }
+  { name := "mac.equal", body := .cross { dx := 0, x := .ref 9640, dy := 1, y := .ref 9616, kind := { width := 1 }, real := .mac { macField := 0, key := 6, keys := .powers, tag := 7883, hPredicate := none, chunks := 920, width := 128, tail := .hosted { blind := 7880, accumulators := [7886] } } }, reads := [], degree := [], role := .source }
 
 /-- A GKR circuit of the program. -/
 def «c.H» : Circuit :=

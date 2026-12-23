@@ -508,16 +508,17 @@ void assertion_order(const C &c, size_t d, const F &f) {
       EXPECT_EQ(std::max(x, y), zero[i].h1);
     }
     // The prover's and the verifier's numbering (the weight rho[n] of the
-    // term whose payload is n).
+    // term whose payload is n), on the pass both compute (its OUT the hand
+    // h[0] the rounds do not bind).
     size_t seen = 0;
-    for (const auto &t : index->l[ly].by_l.terms) {
+    for (const auto &t : index->l[ly].by_r.terms) {
       if ((t.k >> SingleHand<F>::kKindShift) != SingleHand<F>::kAssert)
         continue;
       const size_t n = t.k & SingleHand<F>::kPayload;
       ASSERT_LT(n, zero.size());
       EXPECT_EQ(t.g, zero[n].g);
-      EXPECT_EQ(t.in, zero[n].h0);
-      EXPECT_EQ(t.out, zero[n].h1);
+      EXPECT_EQ(t.out, zero[n].h0);
+      EXPECT_EQ(t.in, zero[n].h1);
       ++seen;
     }
     EXPECT_EQ(seen, zero.size());

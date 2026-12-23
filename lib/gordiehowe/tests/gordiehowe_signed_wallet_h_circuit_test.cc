@@ -17,12 +17,10 @@ namespace {
 using Circuit = folding::SignedWalletHCircuit;
 using Block = folding::IssuedWalletHBlock;
 
-TEST(SignedWalletH, ProverMemory) {
-  EXPECT_TRUE(Block::fits(256, 16));
-  EXPECT_FALSE(Block::fits(256, 256));
-  EXPECT_FALSE(Block::fits(1, 2));
-  EXPECT_FALSE(Block::fits(1, 0));
-  EXPECT_EQ(Block::projected_bytes(SIZE_MAX, SIZE_MAX), UINT64_MAX);
+TEST(SignedWalletH, Counts) {
+  EXPECT_TRUE(Block::valid_counts(256, 16));
+  EXPECT_FALSE(Block::valid_counts(1, 2));
+  EXPECT_FALSE(Block::valid_counts(1, 0));
 }
 
 TEST(SignedWalletH, RebuildCanonicalColumns) {

@@ -318,6 +318,7 @@ theorem inNodes_inputCoord (Pads : Type) [Fintype Pads] (c q : ℕ) {z : ir.TLog
   | pub _ _ _ => simp [blockCoord] at hbo
   | realizationPub _ _ _ => simp [blockCoord] at hbo
   | batchPads _ _ _ => simp [blockCoord] at hbo
+  | linked _ _ _ | linkPads _ _ _ | linkShared _ _ _ => simp [blockCoord] at hbo
 
 /-- **The input forms of circuit `c` read only cells and its input blocks' nodes.** -/
 theorem readsOnly_treeInputForms (Pads : Type) [Fintype Pads] [DecidableEq Pads] (c dd : ℕ)

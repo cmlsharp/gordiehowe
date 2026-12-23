@@ -270,6 +270,30 @@ struct Fixture {
     return bad;
   }
 
+  // The verifier's rows read only the pass both parties compute: on a
+  // fresh index they build no prover pass and accept the proof, and the
+  // prover's first run builds its pass for every layer and sends the same
+  // messages; so does a prover whose load built it (prepare_prover).
+  void verifier_builds_no_prover_pass() {
+    const std::vector<Elt> pads = uniform_pads();
+    const Run run = prove(inputs, pads);
+    std::unique_ptr<typename SH::Index> fresh = SH::index(*circ, f);
+    std::swap(ix, fresh);
+    const Rows v = rows(run.msg, nullptr);
+    EXPECT_TRUE(ix->by_l.empty());
+    EXPECT_TRUE(violated(v, pads, inputs).empty());
+    const Run again = prove(inputs, pads);
+    EXPECT_EQ(ix->by_l.size(), size_t(circ->nl));
+    EXPECT_TRUE(again.msg == run.msg);
+    std::unique_ptr<typename SH::Index> loaded = SH::index(*circ, f);
+    SH::prepare_prover(*circ, *loaded, f);
+    EXPECT_EQ(loaded->by_l.size(), size_t(circ->nl));
+    std::swap(ix, loaded);
+    EXPECT_TRUE(prove(inputs, pads).msg == run.msg);
+    std::swap(ix, loaded);
+    std::swap(ix, fresh);
+  }
+
   void complete() {
     for (bool zero : {false, true}) {
       std::vector<Elt> pads = uniform_pads();
@@ -455,6 +479,7 @@ void small(const F &f) {
     fx.complete();
     fx.rejects();
     fx.weights_by_definition();
+    fx.verifier_builds_no_prover_pass();
   }
 }
 

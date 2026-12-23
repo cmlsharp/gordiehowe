@@ -39,7 +39,7 @@ the selection's squared error (`source`) and the frontend (`frontend`).
 
 The figures: at most `1233` rounds, trees of at most `5063` leaves, `145` queried leaves, `4503`
 verifier queries, round errors at most `480 / 2^260`, summed round errors at most
-`errorSumBound / 2^260`, `2468` digests per input, `9159` positions and `48`-byte digests; the
+`errorSumBound / 2^260`, `9159` positions and `48`-byte digests; the
 loads are checked with granted points (`GordieHowe.Configuration.GrantedFacts`), and the argument
 is sealed.
 

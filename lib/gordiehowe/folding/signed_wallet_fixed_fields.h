@@ -31,14 +31,14 @@ class SignedWalletFixedFields {
       auto& binding = lanes_.emplace_back(Lane{next, {}});
       for (size_t i = 0; i < kQuotients; ++i) {
         const size_t row = p.equations++, bits = base + 8*(kQuotientStart + 2*i);
-        p.corners.push_back({row, 0, 0, f.negf(f.of_scalar(kMaxQuotient))});
+        p.corner(row, 0, 0, f.negf(f.of_scalar(kMaxQuotient)));
         for (size_t j = 0; j < 16; ++j)
-          p.corners.push_back({row, 1 + bits + j, 0, f.of_scalar(uint64_t{1} << j)});
+          p.corner(row, 1 + bits + j, 0, f.of_scalar(uint64_t{1} << j));
         for (size_t j = 0; j < kSlackBits; ++j) {
           const size_t slot = 1 + next++, boolean = p.equations++;
-          p.corners.push_back({row, slot, 0, f.of_scalar(uint64_t{1} << j)});
-          p.corners.push_back({boolean, slot, slot, f.one()});
-          p.corners.push_back({boolean, slot, 0, f.mone()});
+          p.corner(row, slot, 0, f.of_scalar(uint64_t{1} << j));
+          p.corner(boolean, slot, slot, f.one());
+          p.corner(boolean, slot, 0, f.mone());
         }
       }
       auto limbs = [&](size_t bytes, size_t n) {
@@ -48,14 +48,18 @@ class SignedWalletFixedFields {
         for (size_t j = 0; j < n; ++j) canonical_wallet_limb(p, f, base + 8*bytes + 64*j, next++);
         return true;
       };
-      const size_t start = layouts[lane].sections()[0].start, h = start + 6512;
-      if (!limbs(kQuotientStart + 2*kQuotients, 128) || !limbs(start, 2*29) ||
-          !limbs(start + 29*16 + 32, 2*(374+2))) return false;
+      // A's batch, its sumcheck through the stage measurements (after the
+      // root), and its two responses, 16-byte elements of two limbs.
+      const auto& a = layouts[lane];
+      const size_t h = a.y_ldt_at(0), responses = a.y_ldt_bytes(0) + a.y_dot_bytes(0);
+      if (!limbs(kQuotientStart + 2*kQuotients, 128) ||
+          !limbs(a.sections()[0].start, a.batch_bytes(0)/8) ||
+          !limbs(a.root_at(0) + 32, a.sumcheck_bytes(0)/8)) return false;
       // The 512 initial H and 512 final E elements already have limb rows
       // when the four systematic codeword constraints are present.
       if (responses_checked) {
-        if (!limbs(h + 16*512, 2*(17+1+2*9))) return false;
-      } else if (!limbs(h, 2*(529+531))) return false;
+        if (!limbs(h + 16*512, (responses - 2*16*512)/8)) return false;
+      } else if (!limbs(h, responses/8)) return false;
     }
     return true;
   }

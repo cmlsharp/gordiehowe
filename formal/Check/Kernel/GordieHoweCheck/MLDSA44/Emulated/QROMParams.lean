@@ -23,6 +23,7 @@ public import GordieHoweCheck.MLDSA44.Emulated.QROMParams.Figures
 public import GordieHoweCheck.MLDSA44.Emulated.QROMParams.SourceRoles
 public import GordieHoweCheck.MLDSA44.Emulated.QROMParams.GKR
 public import GordieHoweCheck.MLDSA44.Emulated.QROMParams.OpaqueSet
+public import GordieHoweCheck.MLDSA44.Emulated.QROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

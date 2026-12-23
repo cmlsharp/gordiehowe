@@ -35,8 +35,12 @@ theorem paramsOk : ParamsOk data.program data.params := by
 theorem fieldTableOk : data.FieldTableOk :=
   .of_fieldTableB (by decide +kernel)
 
-/-- **The packing descriptors are the registry's packing facts** at their queries. -/
-theorem packingsOk : data.PackingsOk := by
+/-- **The packing descriptors are their keys' shape descriptors** at their queries. -/
+theorem packingsShapeOk : data.PackingsShapeOk := by
+  decide +kernel
+
+/-- **The program has no link in the exponent** (`RealizedProgram.linkSites`). -/
+theorem noLinksOk : data.program.linkSites = [] := by
   decide +kernel
 
 end GordieHowe.Generated.SHA3.Batched1KiB.ROMParams

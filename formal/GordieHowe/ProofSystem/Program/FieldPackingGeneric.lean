@@ -21,8 +21,8 @@ domain the field's size allows (`FieldInterp.Packing.Realizes`, `genericPacking_
   of the stage with its trace-dual basis, which exists because the extension of finite fields is
   separable (`StageIndependent.stageBasis`); the relative Frobenius order of `K` over `F_{p^m}` is
   `n / m`. Subfield masks need `S0 = F_{p^s0} ⊆ F_{p^m}` (`s0 ∣ m`) and a basis of `K` over `S0`,
-  again a stage basis; squaring-chain masks need characteristic two and `m = 1`, and the bit
-  stage's basis is the basis in which the interpretation reads its bit coordinates
+  again a stage basis; squaring-chain masks need characteristic two, and a bit stage's (`m = 1`)
+  basis is the basis in which the interpretation reads its bit coordinates
   (`FieldInterp.BitBases`), so the bit coordinates agree (`coord_eq`);
 * **the nodes**: a name whose node is the subfield `F_{p^m}` for some `m ∣ n` has degree `m`, unique
   because subfields of distinct dividing degrees differ (`fixedField_injOn_dvd`);
@@ -67,7 +67,8 @@ def FieldInterp.BitBases.none (F : FieldInterp) (p : ℕ) [ExpChar F.K p] : F.Bi
 /-- **A member realizes everything a field of `p^n` elements allows** (see the module docstring):
 its degree `n`, masking degree `s0` and point count `q`; an edge `F_{p^m} <d` with subfield masks
 exactly when `m d ∣ n` and `s0 ∣ m`; one with squaring-chain masks exactly when
-`p = 2`, `m = 1`, `d ∣ n` and the interpretation reads bits at degree `d` (`bits d`);
+`p = 2`, `m d ∣ n` and, for a bit edge (`m = 1`), the interpretation reads bits at degree `d`
+(`bits d`);
 node degree `m` exactly for the names whose node is `F_{p^m}` with `m ∣ n`; and a skip domain
 exactly when `K` has `w + (D − 1)(w − 1)` elements. -/
 structure FieldInterp.Packing.Realizes {F : FieldInterp} (Pk : F.Packing) (n s0 q : ℕ)
@@ -82,7 +83,7 @@ structure FieldInterp.Packing.Realizes {F : FieldInterp} (Pk : F.Packing) (n s0 
   subfield : ∀ m d, (Pk.edge m d .subfieldMasks).isSome ↔ m * d ∣ n ∧ s0 ∣ m
   /-- The edges with squaring-chain masks. -/
   squaring : ∀ m d,
-    (Pk.edge m d .squaringChain).isSome ↔ Pk.p = 2 ∧ m = 1 ∧ d ∣ n ∧ bits d
+    (Pk.edge m d .squaringChain).isSome ↔ Pk.p = 2 ∧ m * d ∣ n ∧ (m = 1 → bits d)
   /-- The node degrees. -/
   nodeDeg : ∀ s m, Pk.nodeDeg s = some m ↔
     m ∣ n ∧ ((F.node s : AddSubgroup F.K) : Set F.K) = fixedField F.K Pk.p m
@@ -153,26 +154,28 @@ noncomputable def subfieldEdgeKit [DecidableEq K] (hK : Fintype.card K = p ^ n) 
     masks := MaskKit.subfield (maskBasis hK hs0n).β (fixedField_le_of_dvd hs0)
       (packSub_bijective (maskBasis hK hs0n)) }
 
-/-- **The bit edge `F_p <d F_{p^d}` with squaring-chain masks**, in characteristic two, for
-`d ∣ n`, in the basis `β` of the stage. -/
+/-- **The edge `F_{2^m} <d F_{2^(m d)}` with squaring-chain masks** (`MaskKit.chain`), in
+characteristic two, for `m d ∣ n`, with the stage basis `S` of top `F_{2^(m d)}`. -/
 noncomputable def squaringEdgeKit [DecidableEq K] (hK : Fintype.card K = p ^ n) (h2 : p = 2)
-    {S0 : Subfield K} {d : ℕ} (hd : d ∣ n) {β : Fin d → K} (hβ : StageIndependent p 1 d β) :
-    EdgeKit K p S0 1 d where
-  e := n
-  order := RelFrobeniusOrder.of_card (by rw [hK, one_mul]) (Nat.pos_of_ne_zero
-    (ne_zero_of_card_eq_pow hK))
-  basis := hβ.stageBasis hK (ne_zero_of_card_eq_pow hK) (one_lt_of_card_eq_pow hK)
-    (by rwa [one_mul])
-  top_eq := rfl
+    {S0 : Subfield K} {m d : ℕ} (hmd : m * d ∣ n) (S : StageBasis K p m d)
+    (hS : S.top = fixedField K p (m * d)) : EdgeKit K p S0 m d where
+  e := n / m
+  order := relFrobeniusOrder_div hK (Dvd.dvd.trans (Dvd.intro d rfl) hmd)
+  basis := S
+  top_eq := hS
   masks :=
     haveI : ExpChar K 2 := h2 ▸ ‹ExpChar K p›
-    MaskKit.bitChain.castChar h2.symm
+    (MaskKit.chain m).castChar h2.symm
+
+/-- **The bit edge's stage basis** `F_p <d F_{p^d}` in the basis `β`, for `d ∣ n`. -/
+noncomputable def bitStageBasis (hK : Fintype.card K = p ^ n) {d : ℕ} (hd : d ∣ n)
+    {β : Fin d → K} (hβ : StageIndependent p 1 d β) : StageBasis K p 1 d :=
+  hβ.stageBasis hK (ne_zero_of_card_eq_pow hK) (one_lt_of_card_eq_pow hK) (by rwa [one_mul])
 
 /-- **The coordinates of the bit edge** are the coefficients in its basis. -/
-theorem squaringEdgeKit_coord [DecidableEq K] (hK : Fintype.card K = p ^ n) (h2 : p = 2)
-    {S0 : Subfield K} {d : ℕ} (hd : d ∣ n) {β : Fin d → K} (hβ : StageIndependent p 1 d β)
-    (c : Fin d → fixedField K p 1) (j : Fin d) :
-    (squaringEdgeKit (S0 := S0) hK h2 hd hβ).basis.coord (∑ i, β i * (c i : K)) j = c j :=
+theorem bitStageBasis_coord (hK : Fintype.card K = p ^ n) {d : ℕ} (hd : d ∣ n) {β : Fin d → K}
+    (hβ : StageIndependent p 1 d β) (c : Fin d → fixedField K p 1) (j : Fin d) :
+    (bitStageBasis hK hd hβ).coord (∑ i, β i * (c i : K)) j = c j :=
   hβ.coord_stageBasis _ _ _ _ c j
 
 /-- **The subfield edge has the trivial residual condition.** -/
@@ -180,10 +183,11 @@ theorem subfieldEdgeKit_residualFree [DecidableEq K] (hK : Fintype.card K = p ^ 
     (hmd : m * d ∣ n) (hs0 : s0 ∣ m) : (subfieldEdgeKit hK hmd hs0).ResidualFree :=
   fun _ _ _ => trivial
 
-/-- **The bit edge has the trivial residual condition.** -/
+/-- **The squaring-chain edge has the trivial residual condition.** -/
 theorem squaringEdgeKit_residualFree [DecidableEq K] (hK : Fintype.card K = p ^ n)
-    (h2 : p = 2) {S0 : Subfield K} {d : ℕ} (hd : d ∣ n) {β : Fin d → K}
-    (hβ : StageIndependent p 1 d β) : (squaringEdgeKit (S0 := S0) hK h2 hd hβ).ResidualFree :=
+    (h2 : p = 2) {S0 : Subfield K} {m d : ℕ} (hmd : m * d ∣ n) (S : StageBasis K p m d)
+    (hS : S.top = fixedField K p (m * d)) :
+    (squaringEdgeKit (S0 := S0) hK h2 hmd S hS).ResidualFree :=
   fun _ _ _ => trivial
 
 end Edges
@@ -201,9 +205,14 @@ noncomputable def genericEdges (hK : Fintype.card F.K = p ^ n) (bb : F.BitBases 
     if h : m * d ∣ n ∧ s0 ∣ m then some (subfieldEdgeKit hK h.1 h.2) else Option.none
   | 1, d, .squaringChain =>
     if h : p = 2 ∧ d ∣ n then
-      (bb.basis d).map fun β => squaringEdgeKit hK h.1 h.2 β.2
+      (bb.basis d).map fun β =>
+        squaringEdgeKit (m := 1) (d := d) hK h.1 (by rw [one_mul]; exact h.2)
+          (bitStageBasis hK h.2 β.2) rfl
     else Option.none
-  | _, _, .squaringChain => Option.none
+  | m, d, .squaringChain =>
+    if h : p = 2 ∧ m * d ∣ n then
+      some (squaringEdgeKit hK h.1 h.2 (genericStageBasis hK h.2) rfl)
+    else Option.none
 
 open Classical in
 /-- **The generic node degrees**: `m` for a name whose node is `F_{p^m}` with `m ∣ n`. -/
@@ -281,12 +290,18 @@ theorem genericEdges_residualFree (hK : Fintype.card F.K = p ^ n) (bb : F.BitBas
     exact subfieldEdgeKit_residualFree hK h.1 h.2
   | squaringChain =>
     rcases m with _ | _ | m
-    · simp [genericEdges] at hE
+    · simp only [genericEdges] at hE
+      split_ifs at hE with h
+      cases hE
+      exact squaringEdgeKit_residualFree hK h.1 h.2 _ rfl
     · simp only [genericEdges] at hE
       split_ifs at hE with h
       obtain ⟨β, -, rfl⟩ := Option.map_eq_some_iff.mp hE
-      exact squaringEdgeKit_residualFree hK h.1 h.2 β.2
-    · simp [genericEdges] at hE
+      exact squaringEdgeKit_residualFree hK h.1 _ _ rfl
+    · simp only [genericEdges] at hE
+      split_ifs at hE with h
+      cases hE
+      exact squaringEdgeKit_residualFree hK h.1 h.2 _ rfl
 
 /-- **The generic edges with subfield masks commit no product triple** (`MaskKit.ProductFree`). -/
 theorem genericEdges_productFree (hK : Fintype.card F.K = p ^ n) (bb : F.BitBases p)
@@ -329,8 +344,7 @@ noncomputable def FieldInterp.genericPacking (hK : Fintype.card F.K = p ^ n) (hs
     have hnode := ((genericNodeDeg_eq_some_iff hK s dd).mp hs).2
     obtain ⟨c, rfl⟩ := β.2.exists_eq_sum hK (ne_zero_of_card_eq_pow hK) (one_lt_of_card_eq_pow hK)
       (by rw [one_mul]; exact h.2) (by rwa [one_mul])
-    rw [squaringEdgeKit_coord]
-    exact bb.coord dd β hβ s hnode c j
+    exact (bb.coord dd β hβ s hnode c j).trans (bitStageBasis_coord hK h.2 β.2 c j).symm
   bitsAdditive := hbits
   skip := genericSkip F
   nodes := nodes
@@ -352,14 +366,26 @@ theorem FieldInterp.genericPacking_realizes (hK : Fintype.card F.K = p ^ n) (hs0
   squaring m d := by
     change (genericEdges F s0 hK bb m d .squaringChain).isSome ↔ p = 2 ∧ _
     rcases m with _ | _ | m
-    · simp [genericEdges]
+    · simp only [genericEdges]
+      split_ifs with h
+      · simp only [Option.isSome_some, true_iff]
+        exact ⟨h.1, h.2, fun h01 => absurd h01 (by decide)⟩
+      · simp only [Option.isSome_none, Bool.false_eq_true, false_iff]
+        rintro ⟨h2, hdn, -⟩
+        exact h ⟨h2, hdn⟩
     · simp only [genericEdges]
       split_ifs with h
       · simp [h]
       · simp only [Option.isSome_none, Bool.false_eq_true, false_iff]
-        rintro ⟨h2, -, hdn, -⟩
+        rintro ⟨h2, hdn, -⟩
+        exact h ⟨h2, by simpa using hdn⟩
+    · simp only [genericEdges]
+      split_ifs with h
+      · simp only [Option.isSome_some, true_iff]
+        exact ⟨h.1, h.2, fun h01 => absurd h01 (by omega)⟩
+      · simp only [Option.isSome_none, Bool.false_eq_true, false_iff]
+        rintro ⟨h2, hdn, -⟩
         exact h ⟨h2, hdn⟩
-    · simp [genericEdges]
   nodeDeg s m := genericNodeDeg_eq_some_iff hK s m
   skip w D := by
     change (genericSkip F w D).isSome ↔ _

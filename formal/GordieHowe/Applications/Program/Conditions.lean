@@ -6,6 +6,7 @@ module
 public import GordieHowe.Language.ProgramCheck
 public import GordieHoweNative.Language.CircuitCheck
 public import GordieHowe.Applications.FieldInterps.Registry
+public import GordieHowe.Applications.FieldInterps.LinkOrder
 public import GordieHowe.ProofSystem.Program.FieldTable
 public import GordieHowe.ProofSystem.Program.ProgramFigures
 public import GordieHowe.Language.RealizedProgram.MemberValues
@@ -300,7 +301,7 @@ a well-formed program. -/
 def FieldOkAt (i : Fin r.program.domains.length) : Prop :=
   ∀ h : ParamsOk r.program r.params, r.interp.Registered r.program → r.program.WellFormed →
     r.program.fieldOkB (I := r.interp) i r.params
-      (r.fieldTable.interp.packing (r.program.domainField i)) (r.cert h i) = true
+      (r.fieldTable.fieldPacking (r.program.domainField i)) (r.cert h i) = true
 
 /-- **Every domain's checks** hold at its opening certificate. -/
 structure FieldsOk : Prop where
@@ -327,10 +328,25 @@ def FieldDescsOk : Prop :=
 (`FieldInterp.Packing.desc`), at every domain of the field table. -/
 def PackingsOk : Prop :=
   ∀ i < r.fieldTable.domainFields.length,
-    (r.fieldTable.interp.packing (r.fieldTable.domainField i)).desc (r.packingDesc i) =
+    (r.fieldTable.fieldPacking (r.fieldTable.domainField i)).desc (r.packingDesc i) =
       r.packingDesc i
 
 instance : Decidable r.PackingsOk := by unfold PackingsOk; infer_instance
+
+/-- **The packing descriptors are their keys' shape descriptors** (`FieldKey.shapeDesc`), at every
+domain of the field table: the part of `PackingsOk` that reads no basis check. -/
+def PackingsShapeOk : Prop :=
+  ∀ i < r.fieldTable.domainFields.length,
+    (r.fieldTable.interp.key (r.fieldTable.domainField i)).shapeDesc (r.packingDesc i) =
+      r.packingDesc i
+
+instance : Decidable r.PackingsShapeOk := by unfold PackingsShapeOk; infer_instance
+
+/-- **The packing descriptors are the registry's packing facts**, from their shapes
+(`PackingsShapeOk`) and the exported bases' checks (`FieldTable.edgeBasesB`). -/
+theorem PackingsOk.of_shape {r : RuntimeInputs} (hB : r.fieldTable.edgeBasesB = true)
+    (hs : r.PackingsShapeOk) : r.PackingsOk := fun i hi =>
+  (r.fieldTable.desc_eq_shapeDesc hB _).trans (hs i hi)
 
 /-- **Every domain's opening certificate fits its field and is the parameters' opening**: it fits
 the domain's declared opening test at its field (`openingFitB`) and is the parameters' opening at
@@ -339,7 +355,7 @@ def TableausFit : Prop :=
   ∀ h : ParamsOk r.program r.params, ∀ i : Fin r.program.domains.length,
     (i : ℕ) < r.fieldTable.domainFields.length →
       r.program.openingFitB i (r.cert h i)
-          (r.fieldTable.interp.packing (r.fieldTable.domainField i)).q = true ∧
+          (r.fieldTable.fieldPacking (r.fieldTable.domainField i)).q = true ∧
         (r.cert h i).matchesB r.params i = true
 
 /-- **Every domain's tableau descriptor fits**, the part `ProgramData.tableausB`: a descriptor `t`
@@ -363,7 +379,7 @@ numbers (`cert_eval`); the descriptor's domain size is the field's. -/
 theorem TableausFit.of_descs {r : RuntimeInputs} (hp : r.PackingsOk) (ht : r.TableauDescsFit) :
     r.TableausFit := by
   intro h i hi
-  have hq : (r.fieldTable.interp.packing (r.fieldTable.domainField i)).q = (r.packingDesc i).q :=
+  have hq : (r.fieldTable.fieldPacking (r.fieldTable.domainField i)).q = (r.packingDesc i).q :=
     congrArg PackingDesc.q (hp i hi)
   cases hD : r.tableauDesc? i with
   | some D =>
@@ -421,7 +437,7 @@ instance (c : CompletionInputs) : Decidable (r.CompletionOk c) := by
 /-! ## The ready data and the figures -/
 
 /-- **The facts the ready data reads**: well-formedness, the parameters, the interpretation
-following the registry and every domain's checks. -/
+following the registry, every domain's checks and the absence of links. -/
 structure ReadyFacts : Prop where
   /-- Well-formedness. -/
   wellFormed : r.program.WellFormed
@@ -431,6 +447,8 @@ structure ReadyFacts : Prop where
   registered : r.interp.Registered r.program
   /-- Every domain's checks. -/
   fields : r.FieldsOk
+  /-- The program has no link in the exponent. -/
+  noLinks : r.program.linkSites = []
 
 /-- **The codec of domain `i`'s field.** -/
 def cod (i : Fin r.program.domains.length) :
@@ -441,8 +459,8 @@ def cod (i : Fin r.program.domains.length) :
 field's codecs, the domain's checks and well-formedness. -/
 def ready (h : r.ReadyFacts) (i : Fin r.program.domains.length) :
     r.program.FieldReady r.interp i r.params :=
-  ⟨r.fieldTable.interp.packing (r.program.domainField i), r.cert h.params i, r.cod i,
-    h.fields.checks i h.params h.registered h.wellFormed, h.wellFormed⟩
+  ⟨r.fieldTable.fieldPacking (r.program.domainField i), r.cert h.params i, r.cod i,
+    h.fields.checks i h.params h.registered h.wellFormed, h.wellFormed, h.noLinks⟩
 
 /-- **The bytes of the fields' elements.** -/
 def fieldBytes : FieldBytesOf r.interp := r.fieldTable.interp.bytes
@@ -563,6 +581,9 @@ structure CoreConditions (d : ProgramData) : Prop where
   source : d.program.SourceValid
   /-- Every domain's constraints read only its domain. -/
   locality : d.program.Local (treeNodesOf d.params d.program)
+  /-- The program has no link in the exponent (decided per program; a linked program's proof
+  system carries the link's own proof, design note F1). -/
+  noLinks : d.program.linkSites = []
   /-- The interpretation's model. -/
   model : d.interp.Model d.params d.program []
   /-- The parameters fit the program. -/
@@ -579,7 +600,7 @@ structure CoreConditions (d : ProgramData) : Prop where
 
 /-- **The facts the ready data reads**, from the core conditions. -/
 theorem CoreConditions.readyFacts {d : ProgramData} (h : CoreConditions d) : d.ReadyFacts :=
-  ⟨h.wellFormed, h.params, h.model.registered, h.fields⟩
+  ⟨h.wellFormed, h.params, h.model.registered, h.fields, h.noLinks⟩
 
 /-- **The figures' facts** (`RuntimeInputs.FiguresFacts`), at every proof of the core
 conditions. -/
@@ -603,8 +624,8 @@ structure ProgramConditions (d : ProgramData) : Prop extends CoreConditions d wh
 
 /-! ## Soundness of the check -/
 
-/-- **The conditions `programOkB` checks**: well-formedness, the challenge and pad orders, the
-derivations, the cells, the source part, locality, every domain's checks at its packing descriptor,
+/-- **The conditions `programOkB` checks**: well-formedness, the links in the exponent, the
+challenge and pad orders, the derivations, the cells, the source part, locality, every domain's checks at its packing descriptor,
 every domain's tableau at its descriptor's numbers, the table selections, the absence of
 field-form `mod_q` where the field table states it, the completion certificate, the honest roles, the shapes,
 the figures (present and checked at `withFigures`, absent otherwise), the optional source roles,
@@ -612,6 +633,8 @@ the GKR part and the opaque-function set. Applications transport the checked fig
 `FiguresOk` with the packing descriptors. -/
 structure CheckedConditions (d : ProgramData) (withFigures : Bool) : Prop where
   wellFormed : d.program.WellFormed
+  /-- The links in the exponent are well formed at the field table's keys. -/
+  links : d.program.LinkWellFormed d.fieldTable.interp.key
   order : d.program.ChallengeOrder
   pads : d.program.PadOrderValid
   derivable : d.program.Derivable (primeNodesOf d.params d.program) (d.program.declaredRanges ++ [])
@@ -674,7 +697,7 @@ theorem programOk_sound (d : ProgramData) {withFigures : Bool}
   have hw : d.wellFormedB = true := and_left (and_left hv)
   have hcomp : d.completeB = true := and_right hcc
   have hwf : d.program.WellFormed :=
-    wellFormed_of_ann_members hann d.records (and_left hw) (and_right hw)
+    wellFormed_of_ann_members hann d.records (and_left (and_left hw)) (and_right (and_left hw))
   have hcslft : (d.cellsB && d.sourceB && d.localityB && d.fieldsB && d.tableausB) = true :=
     and_left hf
   have hcslf : (d.cellsB && d.sourceB && d.localityB && d.fieldsB) = true := and_left hcslft
@@ -683,6 +706,7 @@ theorem programOk_sound (d : ProgramData) {withFigures : Bool}
   have hsrc : d.sourceB = true := and_right (and_left hcsl)
   have hloc : d.localityB = true := and_right hcsl
   { wellFormed := hwf
+    links := (linksB_iff _ _).1 (and_right hw)
     order := (orderB_iff _).1 (and_right (and_left hv))
     pads := (padsB_iff _).1 (and_right hv)
     derivable := ⟨d.hints.derivs, derivationsValid_of_derivsB hwf hder⟩

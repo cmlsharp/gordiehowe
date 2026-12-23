@@ -3,6 +3,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_MERKLE_FOREST_CIRCUIT_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_MERKLE_FOREST_CIRCUIT_H_
 
+#include "gordiehowe/folding/independent_sha256.h"
 #include "gordiehowe/folding/merkle_forest.h"
 #include "gordiehowe/lib/sha256.h"
 
@@ -35,7 +36,7 @@ class MerkleForestCircuit {
     for (size_t i = 0; i < tag.size(); ++i) tag[i] = (kMerkleNodeTag >> i) & 1;
     const auto tags = h.constant(Bit{}, tag, Shape{1, 8}).reindex(std::vector<size_t>(left.size()), 0);
     const auto messages = tags.concat(nodes.reindex(left, 0), 1).concat(nodes.reindex(right, 0), 1);
-    assert_equal(lib::sha256::sha256_internal::independent_calls(h, "node", messages),
+    assert_equal(independent_sha256(h, "node", messages),
                  nodes.reindex(parent, 0), "merkle-multiproof");
   }
 

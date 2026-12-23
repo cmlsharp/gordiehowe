@@ -308,6 +308,7 @@ theorem Env.AgreeOnSourceVals.read_eq (hs : ir.SourceValid) (hnm : ir.SrcNoMessa
     rcases hk : (ir.value v).kind with
       _ | ⟨_ | ⟨name, args⟩ | x⟩ | es | c | _ | ⟨w, sel⟩ | ⟨u, m⟩ | u | xb
     case priv => simp only [read, hk, h.val v hv]
+    case keyPad => simp only [read, hk, h.val v hv]
     case padCopy => simp only [read, hk, h.val v hv]
     case bound => simp only [read, hk, h.val v hv]
     case late => simp only [read, hk, h.late v hv]
@@ -974,13 +975,14 @@ contains the naturals** where each is one of the field or a listed node's type
 (`CommittedFacts.realTypes`). -/
 theorem realTypes_of_natTypedIn {L : List (ℕ × String)} (hL : OneNodes I L)
     (h : ∀ v < ir.values.length, (ir.value v).typeSource = .node → ¬ ir.IsLate v →
-      ¬ ir.IsSourceValue v → (ir.privCellB v = true ∨ ir.modularCellsB v = true) ∧
-        ir.natTypedInB L v = true) :
+      ¬ ir.IsSourceValue v → ((ir.privCellB v = true ∨ ir.modularCellsB v = true) ∧
+        ir.natTypedInB L v = true) ∨ ir.keyPadCellB v = true) :
     ∀ v < ir.values.length, (ir.value v).typeSource = .node → ¬ ir.IsLate v →
-      ¬ ir.IsSourceValue v → (ir.privCellB v = true ∨ ir.modularCellsB v = true) ∧
-        ir.NatTyped I v := fun v hv hts hl hs => by
-  obtain ⟨hp, ht⟩ := h v hv hts hl hs
-  exact ⟨hp, natTyped_of_natTypedInB hL ht⟩
+      ¬ ir.IsSourceValue v → ((ir.privCellB v = true ∨ ir.modularCellsB v = true) ∧
+        ir.NatTyped I v) ∨ ir.keyPadCellB v = true := fun v hv hts hl hs => by
+  rcases h v hv hts hl hs with ⟨hp, ht⟩ | hk
+  · exact .inl ⟨hp, natTyped_of_natTypedInB hL ht⟩
+  · exact .inr hk
 
 /-- **What `fieldRowRealB` checks**: the owner of `q` is a source field-form `mod_q` whose row `q`
 is. -/
@@ -1124,14 +1126,107 @@ theorem mem_rootVars {v : ℕ} {pr : Predicate} (h : ir.rootEqB v pr = true) :
   · simp [quadVar?_of_quadRootView (ir := ir) h]
   · simp [rootSetVar?_of_rootSetView (ir := ir) h]
 
-/-- **The type roles of a sweep of `typeRoleV`**: every value's type predicate names it. -/
+/-- **A value of a concatenation of leaves is read at one of its coordinates**: coordinate `i` of
+a value `v` of `y`'s leaves (`Expr.plainLeaves?`) is `y`'s coordinate at some `j` below `y`'s
+length. -/
+theorem Expr.eval_of_mem_plainLeaves (f : ℕ) (leaf : ∀ v : ℕ, ℕ → (I (ir.valueField v)).K)
+    (ref : ℕ → ℕ → (I f).K) (rl : ℕ → ℕ) :
+    ∀ (y : Expr) {ys : List ℕ}, y.plainLeaves? = some ys → ∀ {v : ℕ}, v ∈ ys →
+      ∀ {i : ℕ}, i < (ir.value v).size →
+        ∃ j < Expr.len ir rl y, Expr.eval ir f leaf ref rl y j = castElt (leaf v i)
+  | .leaf w, ys, hy, v, hv, i, hi => by
+    simp only [Expr.plainLeaves?, Option.some.injEq] at hy
+    subst hy
+    rw [List.mem_singleton] at hv
+    subst hv
+    exact ⟨i, by simpa [Expr.len] using hi, by simp [Expr.eval]⟩
+  | .concat a b, ys, hy, v, hv, i, hi => by
+    cases ha : a.plainLeaves? with
+    | none => simp [Expr.plainLeaves?, ha] at hy
+    | some l =>
+      cases hb : b.plainLeaves? with
+      | none => simp [Expr.plainLeaves?, ha, hb] at hy
+      | some r =>
+        simp only [Expr.plainLeaves?, ha, hb, Option.some.injEq] at hy
+        subst hy
+        rcases List.mem_append.1 hv with h | h
+        · obtain ⟨j, hj, he⟩ := Expr.eval_of_mem_plainLeaves f leaf ref rl a ha h hi
+          refine ⟨j, ?_, ?_⟩
+          · simp only [Expr.len]
+            omega
+          · simp only [Expr.eval, if_pos hj]
+            exact he
+        · obtain ⟨j, hj, he⟩ := Expr.eval_of_mem_plainLeaves f leaf ref rl b hb h hi
+          refine ⟨Expr.len ir rl a + j, ?_, ?_⟩
+          · simp only [Expr.len]
+            omega
+          · simp only [Expr.eval, show ¬ (Expr.len ir rl a + j < Expr.len ir rl a) by omega,
+              if_false, Nat.add_sub_cancel_left]
+            exact he
+  | .add _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .sub _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .scale _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .mul _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .reindex _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .linear _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .prod _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .mux _ _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .apply _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .ref _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+  | .logic _ _ _, _, hy, _, _, _, _ => by simp [Expr.plainLeaves?] at hy
+
+/-- **A value of a link's `y` operand is Bit where the operand reads bits** (`X_A`, from
+`CrossBitsAt`): `v` a value of `y`'s leaves whose field is `y`'s domain's. -/
+theorem bit_of_mem_plainLeaves {rd : ir.Valuation I} {d : ℕ} {y : Expr} {ys : List ℕ}
+    (hy : y.plainLeaves? = some ys) {v : ℕ} (hv : v ∈ ys) (hf : ir.domainField d = ir.valueField v)
+    (hb : ∀ j < ir.exprLen y, ir.evalWith rd d y j = 0 ∨ ir.evalWith rd d y j = 1) {i : ℕ}
+    (hi : i < (ir.value v).size) : rd v i = 0 ∨ rd v i = 1 := by
+  obtain ⟨j, hj, he⟩ := Expr.eval_of_mem_plainLeaves (ir.domainField d) rd
+    (ir.refVal rd ir.exprs.length (ir.domainField d)) (ir.refLen ir.exprs.length) y hy hv hi
+  have hbj := hb j hj
+  simp only [evalWith, evalE] at hbj
+  rw [he] at hbj
+  revert hbj
+  generalize rd v i = z
+  revert z
+  rw [hf]
+  intro z hz
+  simpa using hz
+
+/-- **A link site's predicate is its cross-field `equal`.** -/
+theorem body_of_linkSiteOf? {q : ℕ} {c : CrossPred} {L : LinkRealization}
+    (h : ir.linkSiteOf? q = some (c, L)) : (ir.predicate q).body = .cross c := by
+  unfold linkSiteOf? at h
+  split at h
+  · split at h
+    · rename_i c' hb
+      split at h
+      · simp only [Option.some.injEq, Prod.mk.injEq] at h
+        rw [hb, h.1]
+      · cases h
+    · cases h
+  · cases h
+
+/-- **No `equal` is a link**: a link's predicate is a cross-field `equal`. -/
+theorem linkTypeB_eq_false_of_isEqual {v q : ℕ} (he : (ir.predicate q).body.isEqual = true) :
+    ir.linkTypeB v q = false := by
+  have hn : ir.linkSiteOf? q = none := by
+    unfold linkSiteOf?
+    split
+    · revert he
+      cases (ir.predicate q).body <;> simp [PredBody.isEqual]
+    · rfl
+  simp [linkTypeB, hn]
+
+/-- **The type roles of a sweep of `typeRoleV`**: every value's type predicate names it, or is the
+link whose `y` operand holds it (`linkTypeB`). -/
 theorem typeRoles_of_typeRoleV (h : allIdx ir.typeRoleV ir.values 0 = true) :
     ∀ v < ir.values.length, ∀ q, (ir.value v).typeSource = .pred q →
-      (ir.predicate q).role = .type v := by
+      (ir.predicate q).role = .type v ∨ ir.linkTypeB v q = true := by
   intro v hv q hq
   have := (allIdx_values_iff ir _).1 h v hv
   simp only [typeRoleV, typeRoleVE, hq, Twin.okB_seqE, Twin.okB_guardE, Bool.and_eq_true,
-    decide_eq_true_eq, beq_iff_eq, predicateT_eq] at this
+    decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq, predicateT_eq] at this
   exact this.2
 
 /-- A type predicate is no field-form row. -/
@@ -1157,7 +1252,8 @@ predicate** (`ivlSourceB`), where a type predicate's role names its value (`hrol
 theorem inSource_of_ivlSourceB_equal {q v : ℕ} (h : ir.ivlSourceB q = true)
     (he : (ir.predicate q).body.isEqual = true) (hv : v < ir.values.length)
     (hsrc : ir.IsSourceValue v)
-    (hrole : (ir.value v).typeSource = .pred q → (ir.predicate q).role = .type v)
+    (hrole : (ir.value v).typeSource = .pred q →
+      (ir.predicate q).role = .type v ∨ ir.linkTypeB v q = true)
     (hr : ir.rootEqB v (ir.predicate q) = true ∨ (ir.value v).typeSource = .pred q) :
     ir.inSource (ir.predicate q) = true := by
   unfold ivlSourceB at h
@@ -1173,7 +1269,8 @@ theorem inSource_of_ivlSourceB_equal {q v : ℕ} (h : ir.ivlSourceB q = true)
       (typeVar? (ir.predicate q)).toList := by
     rcases hr with hr | hr
     · exact List.mem_append_left _ (mem_rootVars hr)
-    · exact List.mem_append_right _ (by simp [typeVar?, hrole hr])
+    · have hr' := (hrole hr).resolve_right (by rw [linkTypeB_eq_false_of_isEqual he]; simp)
+      exact List.mem_append_right _ (by simp [typeVar?, hr'])
   have := List.all_eq_true.1 h v hmem
   rcases hr with hr | hr <;> simp [hsrc, hr, hv] at this
 
@@ -1218,7 +1315,7 @@ theorem ExecCoord.source_kind {v i : Nat} (h : ir.ExecCoord v i)
       ((ir.value v).kind = .priv ∨ (ir.value v).kind.isBound = true) := by
   rcases h with ⟨_, hc⟩ | ⟨hb, hi⟩
   · obtain ⟨hv, hc, hi⟩ := ir.mem_cellKeys_val.mp hc
-    exact ⟨hv, hi, Or.inl (kind_priv_of_isCellValue (ir := ir) hc fun u m hk => by
+    exact ⟨hv, hi, Or.inl (kind_priv_of_isCellValue (ir := ir) hc hsrc fun u m hk => by
       have hp := hpad v hv hsrc
       rw [hk] at hp
       cases hp)⟩
@@ -1423,10 +1520,14 @@ theorem holds_padCopyBool_srcEnv (x val L : ir.Valuation I) (c : ∀ k, (ir.layo
       revert hpc
       cases (ir.value b).kind <;> simp [Kind.isBitPadCopy]
     rw [evalWith, evalE_mul, evalE_leaf, evalWith, evalE_leaf,
-      reader_srcEnvL_padCopy x val L c π hk hd ((ir.mem_cellKeys_val).2 ⟨hv, hc, hi⟩),
-      padCopyVal_of_ne ir I hm]
-    cases I.padCopyBit m (ir.padsOf I π w 0) i <;>
-      simp [FieldInterp.ofBool, castElt_one_of_eq hf.symm]
+      reader_srcEnvL_copy x val L c π (.inl ⟨w, m, hk⟩) hd ((ir.mem_cellKeys_val).2 ⟨hv, hc, hi⟩)]
+    obtain ⟨bt, hbt⟩ : ∃ bt : Bool, ir.copyVal I val π b i = (I (ir.valueField b)).ofBool bt := by
+      simp only [copyVal, hk]
+      split_ifs
+      · exact ⟨_, rfl⟩
+      · exact ⟨_, padCopyVal_of_ne ir I hm i⟩
+    rw [hbt]
+    cases bt <;> simp [FieldInterp.ofBool, castElt_one_of_eq hf.symm]
   · cases h
 
 /-! ## The committed digits at the source environment -/
@@ -1471,16 +1572,17 @@ def SourceExecutionCore.CoinComplete (E : ir.SourceExecutionCore I relH) {J Ω :
 
 variable (ir) in
 /-- **Value `v` has a Boolean check**, as a check: its type is `Bit`, enforced by a source
-predicate `v · v = v` in a domain of its field. -/
+predicate `v · v = v` in a domain of its field, or by the source link whose `y` operand holds `v`
+(`linkTypeB`; its operands read bits, `CrossBitsAt`). -/
 def boolCheckB (v : ℕ) : Bool :=
   match (ir.value v).typeSource with
   | .pred q =>
     decide (q < ir.predicates.length) && (ir.value v).type == .bit &&
       ir.inSource (ir.predicate q) &&
-      match (ir.predicate q).body with
-      | .equal d (.mul (.leaf a) (.leaf b)) (.leaf c) _ =>
-        a == v && b == v && c == v && decide (ir.domainField d = ir.valueField v)
-      | _ => false
+      ((match (ir.predicate q).body with
+        | .equal d (.mul (.leaf a) (.leaf b)) (.leaf c) _ =>
+          a == v && b == v && c == v && decide (ir.domainField d = ir.valueField v)
+        | _ => false) || ir.linkTypeB v q)
   | _ => false
 
 variable (ir) in

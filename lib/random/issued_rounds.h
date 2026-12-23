@@ -35,6 +35,20 @@ struct IssuedRounds {
   std::vector<Point> points;
   Bytes payload;
 
+  // The rounds a deferring verifier replays: these points' kinds, heads,
+  // replacements and keys, and the segment's outgoing state and suffix.
+  IssuedRounds deferred() const {
+    IssuedRounds out;
+    for (const auto& p : points) {
+      auto& q = out.add(p.kind);
+      q.key = p.key;
+      q.head = p.head;
+      q.replacement = p.replacement;
+    }
+    out.segment = segment.deferred();
+    return out;
+  }
+
   Point& add(Point::Kind kind) {
     auto& p = points.emplace_back(Point{kind, payload.size()});
     payload.resize(p.writeback() + 32);

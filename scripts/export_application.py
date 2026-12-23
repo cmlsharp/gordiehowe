@@ -27,7 +27,7 @@ import re
 import subprocess
 import sys
 
-FORMAT_LINE = "gh_format 4"
+FORMAT_LINE = "gh_format 7"
 
 # The published applications: name -> (bench target, its options).
 PUBLISHED = {
@@ -84,8 +84,44 @@ V2_STEPS = (
     ("v2-ring", "falcon-ring", RINGS, "RingV2Export.Falcon512V2"),
     ("v2q-ring", "mldsa-ring", RINGS, "RingV2Export.MLDSA44V2Q"),
     ("v2q-ring", "falcon-ring", RINGS, "RingV2Export.Falcon512V2Q"),
+    ("v2-mdl", "mdoc", "gordiehowe/examples/mdoc/mdoc_link_test",
+     "ExponentLinkMdoc.ShippedProfileExport"),
+    # The linked test systems, formal's fixtures of the link in the exponent (not applications).
+    ("v2-link-exact", "link-exact", "gordiehowe/tests/gordiehowe_link_test",
+     "ExponentLinkExactFixture.Export"),
+    ("v2-link-rescaled", "link-rescaled", "gordiehowe/examples/mdoc/mdoc_link_test",
+     "ExponentLink.FixtureExport"),
+    # The degree-4 batch under the linear terminal, formal's fixture of the degree-D terminal
+    # (not an application).
+    ("v2-quartic", "quartic", "gordiehowe/tests/gordiehowe_degree_d_export_test",
+     "DegreeDExport.Export"),
+    ("v2-quartic-gf128", "quartic-gf128", "gordiehowe/tests/gordiehowe_degree_d_export_test",
+     "DegreeDExport.ExportGF128"),
+    ("v2-quartic-gf128-free", "quartic-gf128-free",
+     "gordiehowe/tests/gordiehowe_degree_d_export_test", "DegreeDExport.ExportGF128Free"),
+    # The smallest relation over GF(2^256), formal's fixtures of the exported packing edges (not
+    # applications).
+    ("qrom-bit-not", "bit-not", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Default"),
+    ("qrom-bit-not-tower", "bit-not-tower", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Tower"),
+    ("qrom-bit-not-chain2", "bit-not-chain2", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Chain2"),
+    ("qrom-bit-not-chain4", "bit-not-chain4", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Chain4"),
+    ("qrom-bit-not-chain8", "bit-not-chain8", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Chain8"),
+    ("qrom-bit-not-byte", "bit-not-byte", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Byte"),
+    ("qrom-bit-not-nibble", "bit-not-nibble", "gordiehowe/tests/gordiehowe_bit_not_export_test",
+     "BitNotExport.Nibble"),
 )
 V2_PROFILES = tuple(dict.fromkeys(step[0] for step in V2_STEPS))
+# The profiles of test fixtures, not applications: --list leaves them out.
+FIXTURE_PROFILES = ("v2-link-exact", "v2-link-rescaled", "v2-quartic", "v2-quartic-gf128",
+                    "v2-quartic-gf128-free", "qrom-bit-not", "qrom-bit-not-tower",
+                    "qrom-bit-not-chain2", "qrom-bit-not-chain4", "qrom-bit-not-chain8",
+                    "qrom-bit-not-byte", "qrom-bit-not-nibble")
 
 
 def source_commit(build):
@@ -197,8 +233,9 @@ def main(argv=None):
     if args.list:
         for name in PUBLISHED:
             print(name, *PUBLISHED_PROFILES)
-        for name in dict.fromkeys(step[1] for step in V2_STEPS):
-            print(name, *dict.fromkeys(s[0] for s in V2_STEPS if s[1] == name))
+        apps = [s for s in V2_STEPS if s[0] not in FIXTURE_PROFILES]
+        for name in dict.fromkeys(step[1] for step in apps):
+            print(name, *dict.fromkeys(s[0] for s in apps if s[1] == name))
         return 0
     if not (args.build and args.application and args.profile and args.root):
         parser.error("--build, --application, --profile and --root are required")

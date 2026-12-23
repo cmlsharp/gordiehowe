@@ -415,7 +415,7 @@ struct ROMParams {
   static constexpr char kName[] = "pq-narrow-v1-sha256-gf128-gold2-native9-6";
   // The Lean parameter set the plan exports name (plan_export.h).
   static constexpr char kLeanParamSet[] = "ROMParams";
-  // The profile's label in the compile cache's key and the system digest
+  // The profile's label in a runtime file's identity and the system digest
   // (CompileProfile::param_set); empty, as here, it enters neither.
   static constexpr char kDigestLabel[] = "";
   // The ROM parameters: classical targets.

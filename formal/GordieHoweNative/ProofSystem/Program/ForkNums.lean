@@ -102,7 +102,7 @@ variable (P : ProofParams) (D : PackingDesc)
 @[expose] def ownN : Nat := ((es d P).map fun e => (D.maskNums e.childDegree e.degree e.mode).2).sum
 
 /-- **An edge's own mask cells under the Frobenius response**: the free squaring chain's
-`D + D (D − 1) / 2` at a squaring-chain edge of child degree `1` (`MaskKit.bitChainFree`, `D` the
+`D + D (D − 1) / 2` at a squaring-chain edge of child degree `1` (`MaskKit.chainFree`, `D` the
 edge's relative degree), the descriptor's at every other edge (`REdge.free`). -/
 @[expose] def ownFreeOf (e : GordieHowe.PackingEdge) : Nat :=
   if e.childDegree == 1 && e.mode == .squaringChain then e.degree + e.degree * (e.degree - 1) / 2
@@ -112,7 +112,7 @@ edge's relative degree), the descriptor's at every other edge (`REdge.free`). -/
 @[expose] def ownFreeN : Nat := ((es d P).map (ownFreeOf D)).sum
 
 /-- **An edge's prefix mask cells under the Frobenius response**: none at a squaring-chain edge of
-child degree `1` (`MaskKit.bitChainFree`), the descriptor's at every other edge (`REdge.free`). -/
+child degree `1` (`MaskKit.chainFree`), the descriptor's at every other edge (`REdge.free`). -/
 @[expose] def npFreeOf (e : GordieHowe.PackingEdge) : Nat :=
   if e.childDegree == 1 && e.mode == .squaringChain then 0
   else (D.maskNums e.childDegree e.degree e.mode).1
@@ -348,7 +348,8 @@ structure DomainNums where
   circuits : List (Nat × Nat)
   /-- The GKR form. -/
   gkr : GkrForm
-  /-- The domain has the Frobenius response (`frobB` of its commitment and characteristic). -/
+  /-- The domain has the Frobenius response (`frobB` of its commitment, its characteristic and
+  whether its packing has a squaring-chain edge). -/
   frob : Bool
   /-- The Frobenius response's squaring relations, `D (D − 1) / 2` at the squaring-chain edge's
   relative degree `D` (`forkFrobRels`); none without the response. -/
@@ -362,7 +363,7 @@ structure DomainNums where
   let es := es d P
   let c := nodeCounts ir d es
   let frob := frobB (((ir.domains[d]?).map (·.commitment)).getD .products)
-    (ir.field (ir.domainField d)).characteristic
+    (ir.field (ir.domainField d)).characteristic (!(chainEdges es).isEmpty)
   let entry (merged bits : Bool) (b : Nat) : BatchNums :=
     ⟨merged, bits, (ir.batch b).rounds, (ir.batch b).degree, (ir.batch b).width,
       (ir.batch b).parts.length, bK ir d b, bPads ir d b, bM ir d b, bE ir b,

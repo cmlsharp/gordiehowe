@@ -349,9 +349,9 @@ theorem handOk_circSource
     rw [circAt_domain i, List.getElem?_eq_getElem hd]
 
 /-- **The domain has the Frobenius response exactly under the product-free commitment in
-characteristic `2`.** -/
-theorem frobB_eq_true {c : StageCommitment} {p : ℕ} :
-    frobB c p = true ↔ c = .productFree ∧ p = 2 := by
+characteristic `2` with its squaring-chain stage.** -/
+theorem frobB_eq_true {c : StageCommitment} {p : ℕ} {chain : Bool} :
+    frobB c p chain = true ↔ c = .productFree ∧ p = 2 ∧ chain = true := by
   cases c <;> simp [frobB]
 
 /-- **The Frobenius response's cells** where the domain has it (`frobB`): the mask `r` and the
@@ -391,7 +391,8 @@ def FrobPads.vals {K : Type} [Monoid K] : (b : Bool) → b = true → K → Frob
   rfl
 
 /-- At the commitment with product cells there is no Frobenius cell. -/
-instance FrobPads.isEmpty_products (p : ℕ) : IsEmpty (FrobPads (frobB .products p)) :=
+instance FrobPads.isEmpty_products (p : ℕ) (chain : Bool) :
+    IsEmpty (FrobPads (frobB .products p chain)) :=
   inferInstanceAs (IsEmpty Empty)
 
 /-- The number of the Frobenius response's cells: two where the domain has it. -/
@@ -417,7 +418,7 @@ abbrev ClaimPads (Pk : (I (ir.domainField d)).Packing) : Type :=
     ((Σ i : Fin (ir.mbatches d Pk).length, ((ir.mbatches d Pk)[i]).Pad) ⊕
       (Σ i : Fin (ir.sumMBatches d Pk).length, ((ir.sumMBatches d Pk)[i]).Pad))) ⊕
     ((Σ i : Fin (ir.circs d).length, (ir.circSource d src i).PadsAt F.gkr) ⊕
-      FrobPads (frobB F.commitment Pk.p))
+      FrobPads (frobB F.commitment Pk.p F.chain))
 
 instance (Pk : (I (ir.domainField d)).Packing) : Fintype (ir.ClaimPads d src F Pk) := by
   unfold ClaimPads
@@ -445,7 +446,7 @@ instance instDecidableEqClaimPads (Pk : (I (ir.domainField d)).Packing) :
     inferInstance
   haveI : DecidableEq (Σ i : Fin (ir.circs d).length, (ir.circSource d src i).PadsAt F.gkr) :=
     inferInstance
-  haveI := FrobPads.instDecidableEq (frobB F.commitment Pk.p)
+  haveI := FrobPads.instDecidableEq (frobB F.commitment Pk.p F.chain)
   unfold ClaimPads
   infer_instance
 

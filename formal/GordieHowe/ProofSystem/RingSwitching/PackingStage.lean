@@ -27,8 +27,9 @@ masked twisted form.
   part off the child's coordinates (`restPart`).
 
 The mode says how the masks `σ_k` and their Frobenius twists `φ^k(σ_k)` are affine in committed
-cells (`MaskScheme`): **squaring-chain masks** (`MaskScheme.squaringChain`, `B = GF(2)`): `σ_k` and
-the squaring chain `s_{k,j} = σ_k^(2^j)` are cells in `K`, with `d(d−1)/2` product triples;
+cells (`MaskScheme`): **squaring-chain masks** (`MaskScheme.squaringChainOver`, `B = GF(2^b)`):
+`σ_k` and the squaring chain `s_{k,j} = σ_k^(2^j)` are cells in `K`, with `b d(d−1)/2` product
+triples;
 **subfield masks** (`MaskScheme.subfieldMasks`, `B ⊇ S0`): `σ_k = Σ_i γ_i s_{k,i}` with `s_{k,i}`
 cells in the designated subfield `S0` (the prefix rows), so `φ^k(σ_k) = Σ_i φ^k(γ_i) s_{k,i}` when
 the cells lie in `S0` (`Valid`, supplied by the commitment's prefix-row subfield test).
@@ -157,129 +158,6 @@ attribute [instance] MaskScheme.Honest.fintype MaskScheme.Honest.nonempty MaskSc
 
 /-! ### Squaring-chain masks -/
 
-/-- **A cell of a squaring chain** (`stage.h:134-142`, `chain_cell(k, j)`): `s_{k, j + 1}`,
-`j < k`, the `2^(j+1)`-th power of `σ_k`. -/
-@[ext]
-structure SquaringCell (d : ℕ) where
-  /-- The measurement. -/
-  k : Fin d
-  /-- The step, one less than the C++ `j`. -/
-  j : Fin k
-
-/-- The squaring cells as a sigma type. -/
-def SquaringCell.equivSigma (d : ℕ) : SquaringCell d ≃ Σ k : Fin d, Fin k where
-  toFun c := ⟨c.k, c.j⟩
-  invFun c := ⟨c.1, c.2⟩
-  left_inv _ := rfl
-  right_inv _ := rfl
-
-instance (d : ℕ) : Fintype (SquaringCell d) := Fintype.ofEquiv _ (SquaringCell.equivSigma d).symm
-
-/-- The squaring cells are encoded as the sigma type (`SquaringCell.equivSigma`). -/
-instance (d : ℕ) : Encodable (SquaringCell d) := Encodable.ofEquiv _ (SquaringCell.equivSigma d)
-
-/-- **The cells of a squaring-chain stage's masks** (`tree_zk.h:233-245`, root own: `σ_k`, then
-`s_{k,j}`). -/
-structure SquaringChainCells (ι : Type) (d : ℕ) where
-  /-- The mask `σ_k`. -/
-  sigma : Fin d → ι
-  /-- The squaring cell. -/
-  chain : SquaringCell d → ι
-
-namespace SquaringChainCells
-
-variable (C : SquaringChainCells ι d)
-
-/-- The cell a squaring cell squares: `σ_k` for the first step, the previous squaring cell after
-(`tree_zk.h:1075`: `x0 = j == 1 ? sigma(k) : chain_cell(k, j - 1)`). -/
-def prev (c : SquaringCell d) : ι :=
-  if h : (c.j : ℕ) = 0 then C.sigma c.k else C.chain ⟨c.k, ⟨c.j - 1, by omega⟩⟩
-
-/-- The cell of the twist `φ^k(σ_k) = σ_k^(2^k)` (`stage.h:140-142`, `twist(k)`). -/
-def twist (k : Fin d) : ι :=
-  if h : (k : ℕ) = 0 then C.sigma k else C.chain ⟨k, ⟨k - 1, by omega⟩⟩
-
-/-- The squaring triples `prev · prev = chain` (`tree_zk.h:1069-1078`). -/
-def products : Ligero.Routing.ProductLayout ι (SquaringCell d) where
-  source c := ![C.prev c, C.prev c, C.chain c]
-
-omit [Fintype ι] in
-/-- On cells where the squaring triples hold, squaring cell `(k, j)` is `σ_k^(2^(j+1))`. -/
-theorem chain_eq_pow {x : ι → F} (h : Ligero.Routing.SourceProducts C.products x)
-    (c : SquaringCell d) : x (C.chain c) = x (C.sigma c.k) ^ 2 ^ ((c.j : ℕ) + 1) := by
-  obtain ⟨k, j, hj⟩ := c
-  induction j with
-  | zero =>
-    have hq := h ⟨k, ⟨0, hj⟩⟩
-    simp only [products, prev, Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val_two,
-      Matrix.head_cons, Matrix.tail_cons, ↓reduceDIte] at hq
-    rw [← hq]
-    ring
-  | succ j ih =>
-    have hq := h ⟨k, ⟨j + 1, hj⟩⟩
-    simp only [products, prev, Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val_two,
-      Matrix.head_cons, Matrix.tail_cons, Nat.add_one_ne_zero, ↓reduceDIte,
-      Nat.add_sub_cancel] at hq
-    rw [← hq, ih (by omega)]
-    ring
-
-omit [Fintype ι] in
-/-- On cells where the squaring triples hold, the twist cell is `σ_k^(2^k)`. -/
-theorem twist_eq_pow {x : ι → F} (h : Ligero.Routing.SourceProducts C.products x) (k : Fin d) :
-    x (C.twist k) = x (C.sigma k) ^ 2 ^ (k : ℕ) := by
-  unfold twist
-  split_ifs with hk
-  · rw [hk, pow_zero, pow_one]
-  · rw [C.chain_eq_pow h]
-    congr 2
-    simp only
-    omega
-
-end SquaringChainCells
-
-/-- **Squaring-chain masks** (`B = GF(2)`, `φ` the squaring; `stage.h:27-33`): `σ_k` and
-`φ^k(σ_k)` are single cells in `K`, the squaring chain's triples relate them, and nothing is
-needed outside the rows. -/
-def MaskScheme.squaringChain [ExpChar F 2] (C : SquaringChainCells ι d) : MaskScheme F ι 2 1 d where
-  sigma k := AffineForm.var (C.sigma k)
-  twist k := AffineForm.var (C.twist k)
-  Q := SquaringCell d
-  products := C.products
-  Valid _ := True
-  twist_eval x h _ k := by
-    simp only [AffineForm.eval_var, phi_def, one_mul]
-    exact C.twist_eq_pow h k
-
-/-- **The honest squaring-chain masks**: uniform `σ ∈ K^d`, the squaring cells its powers.
-
-Running time of the generated cells: `d(d−1)/2` squarings. This running time is argued here, not
-proved in Lean. -/
-def MaskScheme.squaringChainHonest [Fintype F] [DecidableEq F] [ExpChar F 2]
-    (C : SquaringChainCells ι d) :
-    (MaskScheme.squaringChain (F := F) C).Honest where
-  Pads := Fin d → F
-  sigmaOf σ := σ
-  uniform := IdentDistrib.refl _
-  Commits σ x := (∀ k, x (C.sigma k) = σ k) ∧ ∀ c : SquaringCell d,
-    x (C.chain c) = σ c.k ^ 2 ^ ((c.j : ℕ) + 1)
-  sigma_eval _ _ h k := by simp only [MaskScheme.squaringChain, AffineForm.eval_var, h.1 k]
-  products σ x h := by
-    intro q
-    obtain ⟨k, j, hjk⟩ := q
-    show x (C.prev ⟨k, ⟨j, hjk⟩⟩) * x (C.prev ⟨k, ⟨j, hjk⟩⟩) = x (C.chain ⟨k, ⟨j, hjk⟩⟩)
-    rw [h.2 ⟨k, ⟨j, hjk⟩⟩]
-    cases j with
-    | zero =>
-      simp only [SquaringChainCells.prev, ↓reduceDIte, h.1 k]
-      ring
-    | succ j =>
-      simp only [SquaringChainCells.prev, Nat.add_one_ne_zero, ↓reduceDIte, Nat.add_sub_cancel,
-        h.2 ⟨k, ⟨j, by omega⟩⟩]
-      ring
-  valid _ _ _ := trivial
-
-/-! ### Squaring-chain masks over `GF(2^b)` -/
-
 /-- **A cell of a squaring chain over `GF(2^b)`** (`stage.h`, `chain_cell(k, j)`): `s_{k, j + 1}`,
 `j < b k`, the `2^(j+1)`-th power of `σ_k`. The twist `φ^k(σ_k) = σ_k^(2^(b k))` is the last
 cell of chain `k`. -/
@@ -363,8 +241,7 @@ end ChainCells
 
 /-- **Squaring-chain masks over `B = GF(2^b)`** (`stage.h`, `φ(y) = y^(2^b)`): `σ_k` and
 `φ^k(σ_k) = σ_k^(2^(b k))` are single cells in `K`, the chain's `b k` squarings relate them, and
-nothing is needed outside the rows. `MaskScheme.squaringChain` is the case `b = 1` with its own
-cell type. -/
+nothing is needed outside the rows. -/
 def MaskScheme.squaringChainOver [ExpChar F 2] {b : ℕ} (C : ChainCells ι b d) :
     MaskScheme F ι 2 b d where
   sigma k := AffineForm.var (C.sigma k)
@@ -377,8 +254,7 @@ def MaskScheme.squaringChainOver [ExpChar F 2] {b : ℕ} (C : ChainCells ι b d)
     exact C.twist_eq_pow h k
 
 /-- **The honest squaring-chain masks over `B = GF(2^b)`** (`lem:bits-sound`(2),(3)): uniform
-`σ ∈ K^d`, the chain cell `(k, j)` the power `σ_k^(2^(j+1))`. `MaskScheme.squaringChainHonest` is
-the case `b = 1` with its own cell type.
+`σ ∈ K^d`, the chain cell `(k, j)` the power `σ_k^(2^(j+1))`.
 
 Running time of the generated cells: `b d(d−1)/2` squarings. This running time is argued here, not
 proved in Lean. -/

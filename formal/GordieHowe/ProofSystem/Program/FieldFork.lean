@@ -184,13 +184,14 @@ opening test needs none** (`OpeningNumbers.NeedsProductFree`, only at the evalua
 join's masked reduction has the masked reduction's product triples
 (`FieldProof.MaskedReduction.fixAt`), which are none (`isEmpty_fieldMaskedReduction_Q`), and no
 stage of the tree has one (`FieldReady.productFree_fieldTreeOf`). -/
-theorem FieldReady.joinFree (hF : frobB R.forms.commitment R.Pk.p = false) (h : R.numbers.NeedsProductFree) :
+theorem FieldReady.joinFree (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
+    (h : R.numbers.NeedsProductFree) :
     IsEmpty ((ir.fieldTreeOf src R).path.close (ir.fieldJoinMaskedReduction src R)).Q :=
   have he := R.opening_of_needsProductFree h
   (ir.fieldTreeOf src R).path.isEmpty_close_Q (isEmpty_fieldMaskedReduction_Q src he R.rs)
     (R.productFree_fieldTreeOf src hF he)
 
-variable (hF : frobB R.forms.commitment R.Pk.p = false)
+variable (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
 
 /-- **The join's tree domain**: the domain's tree at the numbers of its opening test
 (`TreeSpec.layoutDomain` at `FieldReady.numbers`) at the join's masked reduction; the join's claims

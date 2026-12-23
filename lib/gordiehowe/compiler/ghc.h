@@ -14,7 +14,9 @@
 // natural as LEB128 (least significant group first, minimal: the readers
 // reject a multi-byte natural whose last group is zero), an integer zigzag, a
 // Bool as 0/1, a string as its byte count then its UTF-8 bytes, an Option
-// as 0, or 1 then the value, a List as its count then its items, a
+// as 0, or 1 then the value, a ByteArray as its byte count then its bytes
+// (runtime files only, runtime_file.h; Lean's decoder does not read it
+// yet), a List as its count then its items, a
 // structure (Prod included) as its fields in order, any other inductive as
 // its constructor index then its fields, and an IndexMap as the number j of
 // the program's idx<j>. In spine form every position carries a tag first:
@@ -94,6 +96,12 @@ class Bytes {
     out.insert(out.end(), s.begin(), s.end());
   }
   void bytes(const std::vector<uint8_t> &b) { out.insert(out.end(), b.begin(), b.end()); }
+  // A ByteArray value: its byte count, then its bytes.
+  void byte_array(const uint8_t *b, size_t n) {
+    nat(n);
+    out.insert(out.end(), b, b + n);
+  }
+  void byte_array(const std::vector<uint8_t> &b) { byte_array(b.data(), b.size()); }
   void bytes(const Bytes &b) { bytes(b.out); }
   // A constructor's index (an inductive that is not a structure).
   void ctor(uint64_t i) { nat(i); }
@@ -246,7 +254,8 @@ class Schema {
   };
 
   Schema() {
-    for (const char *p : {"Nat", "Int", "Bool", "String", "GordieHowe.RealizedProgram.IndexMap"})
+    for (const char *p :
+         {"Nat", "Int", "Bool", "String", "ByteArray", "GordieHowe.RealizedProgram.IndexMap"})
       prims_[p] = 0;
     prims_["List"] = 1;
     prims_["Option"] = 1;
@@ -459,6 +468,13 @@ class Schema {
         const uint64_t n = nat(c);
         if (n > c.n - c.pos) throw Error("unexpected end of data in a string");
         emit(c, "\"" + std::string(reinterpret_cast<const char *>(c.b + c.pos), n) + "\"");
+        c.pos += n;
+        return;
+      }
+      if (t.name == "ByteArray") {
+        const uint64_t n = nat(c);
+        if (n > c.n - c.pos) throw Error("unexpected end of data in a byte array");
+        emit(c, "<" + std::to_string(n) + " bytes>");
         c.pos += n;
         return;
       }

@@ -148,12 +148,12 @@ theorem fieldOkB_mono {P : ProofParams} {c : OpeningCert}
 
 /-- **The packing edges of domain `d` meet the generic member's masking conditions**, as a test:
 an edge with subfield masks has a child containing `S0 = F_{p^s0}` (`s0 ∣ m`), an edge with
-squaring-chain masks is a bit edge over `F_2` (`p = 2`, `m = 1`). -/
+squaring-chain masks is in characteristic two (`p = 2`). -/
 def _root_.GordieHowe.ProofParams.genericEdgesOkB (P : ProofParams) (d p s0 : ℕ) : Bool :=
   (P.packingOf d).all fun e =>
     match e.mode with
     | .subfieldMasks => decide (s0 ∣ e.childDegree)
-    | .squaringChain => p == 2 && e.childDegree == 1
+    | .squaringChain => p == 2
 
 /-- **A program passing the checks at a member passes them at the generic member at its
 numbers** (`FieldInterp.Packing.generic`; a member's field has `p^n` elements and `s0 ∣ n`,
@@ -183,11 +183,8 @@ theorem fieldOkB_generic {P : ProofParams} {c : OpeningCert}
       simp only [hm, decide_eq_true_eq] at hEe hsome
       exact (hR.subfield _ _).2 ⟨hdvd, hEe⟩
     | squaringChain =>
-      simp only [hm, Bool.and_eq_true, beq_iff_eq] at hEe hsome
-      obtain ⟨hp2, hm1⟩ := hEe
-      rw [hm1] at hsome ⊢
-      rw [hm1, one_mul] at hdvd
-      exact (hR.squaring _ _).2 ⟨hp2, rfl, hdvd, hsome⟩
+      simp only [hm, beq_iff_eq] at hEe hsome
+      exact (hR.squaring _ _).2 ⟨hEe, hdvd, fun hm1 => by rw [← hm1]; exact hsome⟩
   · intro s m hm hs
     exact (hR.nodeDeg s m).2 ⟨hm, Pk.node_eq s m hs⟩
   · intro w D hs
@@ -204,7 +201,8 @@ theorem FieldReady.exists_generic {P : ProofParams} (R : ir.FieldReady I d P)
            cert := R.cert
            cod := R.cod
            ok := fieldOkB_generic R.ok hcov hE
-           wf := R.wf }, rfl, rfl⟩
+           wf := R.wf
+           noLinks := R.noLinks }, rfl, rfl⟩
 
 end
 

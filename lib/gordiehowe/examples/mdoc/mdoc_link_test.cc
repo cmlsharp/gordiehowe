@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -32,6 +33,8 @@
 #include "gordiehowe/compiler/plan_program.h"
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/mdoc/mdoc_fixture.h"
+#include "gordiehowe/examples/shared/program_testing.h"
+#include "gordiehowe/examples/shared/proof_layout_testing.h"
 #include "gordiehowe/link.h"
 #include "gordiehowe/proof_bytes.h"
 #include "gordiehowe/tests/gordiehowe_link_testing.h"
@@ -81,6 +84,21 @@ TEST(ExponentLink, Shape) {
   link_testing::expect_shape(linked(), unlinked());
 }
 TEST(ExponentLink, OffKeepsTheMac) { link_testing::expect_mac(unlinked()); }
+// The plan export and the program export take the rescaled system: the
+// program states the link's cross equal with its realization, the linked
+// block of A's circuit and the link circuit, a second circuit of H.
+TEST(ExponentLink, ExportAccepted) {
+  link_testing::expect_export(*linked().c, 0, 1,
+                              {"link-rescaled", V2Params::kId, "test", "test", 0, 0});
+}
+// The full export, formal's fixture
+// GordieHoweCerts/Generated/Test/LinkRescaled/V2Params (export_fixture;
+// GH_V2_EXPORT_DIR's v2-link-rescaled/).
+TEST(ExponentLink, FixtureExport) {
+  link_testing::export_fixture(*linked().c,
+                               {"link-rescaled", V2Params::kId, "test", "test", 0, 0},
+                               "v2-link-rescaled");
+}
 TEST(ExponentLink, Cheaters) { link_testing::expect_cheaters(linked()); }
 TEST(ExponentLink, RejectedMessages) {
   link_testing::expect_messages(linked());
@@ -274,14 +292,53 @@ bool has_mac_node(const Built &b) {
 // The mDL as its bench builds it at the V2 parameters takes the link (the
 // application's setting, ProofFormat::mdoc_exponent_link): no MAC is left,
 // the MAC key's rounds are gone, the link's rounds are listed on its two
-// domains, and the plan and program exports refuse the system naming the
-// link. The relation is the parameter set's (mdoc_testing.h's checks_for:
+// domains, and the plan and program exports take the system
+// (link_testing::expect_export). The relation is the parameter set's (mdoc_testing.h's checks_for:
 // the document type's and the namespace's windows at V2 and the walk of
 // valueDigests that puts each disclosed digest in the namespace's map, in
 // domain H under either form). With the MAC, by the compile profile or by
 // the measurement's GH_EXPONENT_LINK=0, the same statement still proves and
 // verifies, with a MAC and no link, and its proof is the larger. The
 // published parameters' mDL has the MAC.
+// The export of the mDL at the V2 parameters, linked in the exponent (its
+// default; scripts/export_application.py's v2-mdl step): into
+// GH_V2_EXPORT_DIR's v2-mdl/, or a temporary directory. The export writes
+// every module, the GKR certificates of H's circuit, of its link circuit
+// (GKR/HLink) and of A's circuit among them.
+TEST(ExponentLinkMdoc, ShippedProfileExport) {
+  const char *e = std::getenv("GH_V2_EXPORT_DIR");
+  const std::string root =
+      (e != nullptr && *e != 0 ? std::string(e) : ::testing::TempDir() + "gh_v2_export") +
+      "/v2-mdl";
+  auto env_or = [](const char *name) {
+    const char *x = std::getenv(name);
+    return std::string(x != nullptr && *x != 0 ? x : "test");
+  };
+  const Instance x = instance_for<V2Params>(bench_case(3, 1));
+  const examples::mdoc::MdocChecks checks = checks_for<V2Params>(x.statement);
+  unsetenv("GH_EXPONENT_LINK");
+  const Built link = build_list_radius<V2Params>(1, examples::mdoc::kBlocks, true, {}, checks);
+  const compiler::ExportMeta meta{"mdoc", V2Params::kId, env_or("GH_V2_EXPORT_COMMIT"),
+                                  env_or("GH_V2_EXPORT_RUN"), 0};
+  std::string path, why;
+  try {
+    path = write_plan(*link.c, root, meta);
+  } catch (const std::exception &ex) {
+    why = ex.what();
+  }
+  std::printf("GH_V2_EXPORT profile=%s config=mdoc %s%s\n", V2Params::kId,
+              why.empty() ? "plan=" : "refused=",
+              why.empty() ? path.substr(root.size() + 1).c_str() : why.c_str());
+  EXPECT_EQ(why, "");
+  const std::string gkr = root + "/GordieHoweCerts/Generated/MDL/ECDSA/V2Params/GKR/";
+  for (const char *f : {"H.ghc", "HLink.ghc", "A.ghc", "H.lean", "HLink.lean", "A.lean"})
+    EXPECT_TRUE(std::filesystem::exists(gkr + f)) << gkr + f;
+  // The exported system proves the instance, with its proof layout
+  // (examples/shared/proof_layout_testing.h).
+  examples::expect_proof_layout(*link.c, link.c->prepare(link.sys->statement(x.statement)),
+                                link.sys->witness(x.data), Sys::ProveOptions{});
+}
+
 TEST(ExponentLinkMdoc, DefaultAtV2AndTheMacBeside) {
   const Instance x = instance_for<V2Params>(bench_case(3, 1));
   const examples::mdoc::MdocChecks checks = checks_for<V2Params>(x.statement);
@@ -307,27 +364,10 @@ TEST(ExponentLinkMdoc, DefaultAtV2AndTheMacBeside) {
   for (const char *r : {"link.gkr.weights", "link.gkr.point", "link.gkr.round",
                         "link.gkr.terminal", "link.gkr.alpha"})
     EXPECT_TRUE(has_round(h, r)) << r;
-  // The export refuses the linked system by the link's name.
-  const std::string why = compiler::v2_system_unsupported(*link.c);
-  EXPECT_NE(why.find("the system has a link in the exponent"),
-            std::string::npos)
-      << why;
-  for (const bool program : {false, true}) {
-    std::string thrown;
-    const compiler::ExportMeta meta{"mdoc", V2Params::kId, "test", "test", 0,
-                                    0};
-    try {
-      if (program)
-        compiler::build_program(*link.c, meta);
-      else
-        compiler::export_lean_plan(*link.c, meta);
-    } catch (const std::exception &e) {
-      thrown = e.what();
-    }
-    EXPECT_NE(thrown.find("the system has a link in the exponent"),
-              std::string::npos)
-        << thrown;
-  }
+  // The exports take the linked system: the link's cross equal, A's
+  // linked block and the link circuit as H's second circuit.
+  link_testing::expect_export(
+      *link.c, 0, 1, {"mdoc", V2Params::kId, "test", "test", 0, 0});
 
   // The MAC, by the measurement's switch and by the compile profile.
   setenv("GH_EXPONENT_LINK", "0", 1);
@@ -348,6 +388,21 @@ TEST(ExponentLinkMdoc, DefaultAtV2AndTheMacBeside) {
     EXPECT_FALSE(has_round(ma, "link.eta"));
     EXPECT_FALSE(has_round(mh, "link.gkr.round"));
   }
+  // The column round's prefix-row term is charged exactly where the layout
+  // has prefix cells (compiled_domain.h's prefix_term): in H, relatively
+  // packed over GF(2^16), and not in A over F_p256, which declares a
+  // subfield (its Subfield values are field elements) but has no relative
+  // packing. With the MAC the system is then within the V2 export.
+  for (const Built *m : {&link, &mac}) {
+    const V2DomainRecord rh = m->c->compiled_domain(0).v2_record();
+    const V2DomainRecord ra = m->c->compiled_domain(1).v2_record();
+    EXPECT_TRUE(rh.eval.on && rh.eval.subfield_rows);
+    EXPECT_GT(rh.eval.prefix_cells, 0u);
+    EXPECT_TRUE(ra.eval.on);
+    EXPECT_FALSE(ra.eval.subfield_rows);
+    EXPECT_EQ(ra.eval.prefix_cells, 0u);
+  }
+  EXPECT_EQ(compiler::v2_system_unsupported(*mac.c), "");
   const std::vector<uint8_t> pl = seeded_proof(link, x);
   const std::vector<uint8_t> pm = seeded_proof(mac, x);
   const std::vector<uint8_t> pm2 = seeded_proof(mac2, x);

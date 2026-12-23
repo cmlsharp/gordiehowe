@@ -61,9 +61,9 @@ class SignedWalletColumns {
           }
           if (!r.subfield) {
             const size_t row = p.equations++, inv = 1 + next + 1 + limbs;
-            p.corners.push_back({row, 0, 0, f.mone()});
+            p.corner(row, 0, 0, f.mone());
             for (size_t t = 0; t < outside.size(); ++t)
-              if (outside[t] != f.zero()) p.corners.push_back({row, 1 + bit + t, inv, outside[t]});
+              if (outside[t] != f.zero()) p.corner(row, 1 + bit + t, inv, outside[t]);
           }
           next += stride;
         }

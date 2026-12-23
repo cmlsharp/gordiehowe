@@ -23,6 +23,7 @@ public import GordieHoweCheck.Falcon512.Native.ROMParams.Figures
 public import GordieHoweCheck.Falcon512.Native.ROMParams.SourceRoles
 public import GordieHoweCheck.Falcon512.Native.ROMParams.GKR
 public import GordieHoweCheck.Falcon512.Native.ROMParams.OpaqueSet
+public import GordieHoweCheck.Falcon512.Native.ROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

@@ -142,12 +142,93 @@ theorem FracTree.root_eq_fold {F : Type*} [CommRing F] {κc V : ℕ → F} {tr :
   cases hx : (tr.fracs.get (tr.dens.length + tr.inner.length - 1)).1 <;>
     simp [hx, TE.eval, teW_eval, h1]
 
+theorem LinkProdTree.wires_get_leaf (tr : LinkProdTree) {i : ℕ} (h : i < tr.leaves.length) :
+    tr.wires.get i = tr.leaves[i] := by
+  rw [LinkProdTree.wires, PTree.get_ofList _ (by simp; omega),
+    List.getD_eq_getElem _ _ (by simp; omega), List.getElem_append_left h]
+
+theorem LinkProdTree.wires_get_inner (tr : LinkProdTree) {i : ℕ} (h : tr.leaves.length ≤ i)
+    (h' : i < tr.leaves.length + tr.inner.length) :
+    tr.wires.get i = tr.inner[i - tr.leaves.length].out := by
+  rw [LinkProdTree.wires, PTree.get_ofList _ (by simp; omega),
+    List.getD_eq_getElem _ _ (by simp; omega), List.getElem_append_right (by omega),
+    List.getElem_map]
+
+/-- **Every node of a product tree spans a run of leaves** whose product is its value. -/
+theorem LinkProdTree.span_prod {F : Type*} [CommRing F] {κc V : ℕ → F} {tr : LinkProdTree}
+    (hall : ∀ k (hk : k < tr.inner.length),
+      linkNodeOkB (PTree.ofList tr.inner) tr.leaves.length tr.inner[k] k = true)
+    (hc : ∀ q ∈ tr.cuts, q.1.val κc V = q.2.eval κc V) :
+    ∀ i < tr.leaves.length + tr.inner.length, ∃ lo hi, lo < hi ∧ hi ≤ tr.leaves.length ∧
+      (∀ f, i < f → linkLo (PTree.ofList tr.inner) tr.leaves.length f i = lo ∧
+        linkHi (PTree.ofList tr.inner) tr.leaves.length f i = hi) ∧
+      (tr.wires.get i).val κc V = (spanSlice (tr.leaves.map (·.val κc V)) lo hi).prod := by
+  intro i
+  induction i using Nat.strong_induction_on with
+  | _ i ih =>
+  intro hi
+  by_cases hin : i < tr.leaves.length
+  · refine ⟨i, i + 1, by omega, by omega, fun f hf => ?_, ?_⟩
+    · obtain ⟨f, rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by omega⟩
+      simp [linkLo, linkHi, hin]
+    · rw [spanSlice_succ _ (by simpa using hin)]
+      simp [LinkProdTree.wires_get_leaf tr hin]
+  · have hk : i - tr.leaves.length < tr.inner.length := by omega
+    have hn := hall _ hk
+    generalize hfr : tr.inner[i - tr.leaves.length] = fr at hn
+    simp only [linkNodeOkB, Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq,
+      show tr.leaves.length + (i - tr.leaves.length) = i by omega] at hn
+    obtain ⟨⟨hl, hr⟩, hmid⟩ := hn
+    obtain ⟨lol, hil, h1l, h2l, hfl, hvl⟩ := ih fr.l hl (by omega)
+    obtain ⟨lor, hir, h1r, h2r, hfr', hvr⟩ := ih fr.r hr (by omega)
+    rw [(hfl i hl).2, (hfr' i hr).1] at hmid
+    have hT : (PTree.ofList tr.inner).get (i - tr.leaves.length) = fr := by
+      rw [PTree.get_ofList _ hk, List.getD_eq_getElem _ _ hk, hfr]
+    refine ⟨lol, hir, by omega, h2r, fun f hf => ?_, ?_⟩
+    · obtain ⟨f, rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by omega⟩
+      have hb : Nat.blt i tr.leaves.length = false := by
+        cases hb' : Nat.blt i tr.leaves.length
+        · rfl
+        · exact absurd (by simpa [Nat.blt_eq] using hb') hin
+      simp only [linkLo, linkHi, hb, Bool.cond_false, hT]
+      exact ⟨(hfl f (by omega)).1, (hfr' f (by omega)).2⟩
+    · have hmem : fr ∈ tr.inner := hfr ▸ List.getElem_mem hk
+      have hcp := hc (fr.out, _) (List.mem_map.2 ⟨fr, hmem, rfl⟩)
+      simp only [TE.eval, teW_eval] at hcp
+      rw [spanSlice_append _ (le_of_lt h1l) (hmid ▸ le_of_lt h1r), List.prod_append,
+        ← hvl, hmid, ← hvr]
+      have hg := LinkProdTree.wires_get_inner tr (by omega) hi
+      rw [hfr] at hg
+      rw [hg, hcp]
+
+/-- **A well-formed product tree's root is the product of its leaves**, where every inner node's
+cut holds at `V`. -/
+theorem LinkProdTree.root_eq_prod {F : Type*} [CommRing F] {κc V : ℕ → F} {tr : LinkProdTree}
+    (h : tr.okB = true) (hc : ∀ q ∈ tr.cuts, q.1.val κc V = q.2.eval κc V) :
+    tr.root.val κc V = (tr.leaves.map (·.val κc V)).prod := by
+  simp only [LinkProdTree.okB, Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨hn, hall⟩, hlo⟩, hhi⟩ := h
+  have hall' : ∀ k (hk : k < tr.inner.length),
+      linkNodeOkB (PTree.ofList tr.inner) tr.leaves.length tr.inner[k] k = true := fun k hk => by
+    have := hall (tr.inner.zipIdx[k]'(by simpa using hk)) (List.getElem_mem _)
+    simpa [List.getElem_zipIdx] using this
+  obtain ⟨lo, hi, -, -, hf, hv⟩ := LinkProdTree.span_prod hall' hc _
+    (by omega : tr.leaves.length + tr.inner.length - 1 < tr.leaves.length + tr.inner.length)
+  obtain ⟨rfl, rfl⟩ := hf (tr.leaves.length + tr.inner.length) (by omega)
+  rw [hlo, hhi] at hv
+  have hs : spanSlice (tr.leaves.map (·.val κc V)) 0 tr.leaves.length =
+      tr.leaves.map (·.val κc V) := by
+    simp [spanSlice]
+  rw [hs] at hv
+  exact hv
+
 end GordieHowe.GKR.Rel
 
 namespace GordieHowe.RealizedProgram
 
 open GordieHowe.GKR.Certificate GordieHowe.GKR.Fold GordieHowe.Twin GordieHowe.Range
-open GordieHowe.GKR.Rel (Wire TE EntryCert Assert Frac FracTree LogupCert MacHCert FamCert relOkE)
+open GordieHowe.GKR.Rel (Wire TE EntryCert Assert Frac FracTree LogupCert MacHCert FamCert relOkE
+  LinkTreeCert LinkProdTree)
 
 /-- **The field of circuit `c` meets its certificate's codes**: the code arithmetic `ar` is the
 field's, the field has characteristic `chr > 0`, and every code below `chr` decodes to its cast. -/
@@ -661,6 +742,95 @@ theorem macHHolds_of_macHB (hM : ir.DerivModel I primeNodes)
     · cases hpwn
   · simp [okB] at hg
 
+/-- **A list's product of `f` is the product over its indices.** -/
+theorem prod_map_eq_prod_range {α M : Type*} [Inhabited α] [CommMonoid M] (f : α → M) :
+    ∀ l : List α, (l.map f).prod = ∏ i ∈ Finset.range l.length, f (l.getD i default)
+  | [] => by simp
+  | a :: l => by
+    rw [List.map_cons, List.prod_cons, prod_map_eq_prod_range f l, List.length_cons,
+      Finset.prod_range_succ', mul_comm]
+    simp
+
+/-- **An accepted link tree entry gives `LinkTreeHolds` at the circuit's input vector**: where the
+DAG holds at the inputs `val`, tree `t` of the link `L` realizing `p` (characteristic `q` of its
+odd field) holds at the inputs of the record's blocks of the publics, the shared bits, the mask's
+bits and the one-time pad. The publics are the vector's entries of that block, whatever they are:
+this is the whole content of the link circuit's certificate. -/
+theorem linkTreeHolds_of_linkTreeB (hC : ir.CircuitFieldOk I c ar cd.chr)
+    (hAr : (cd.env ar).ArithOk (I (ir.circField c)).decode)
+    {val : ℕ → (I (ir.circField c)).K} {k p t q : ℕ} {L : LinkRealization} {lt : LinkTreeCert}
+    {as : List Assert}
+    (hone : cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val 0 = 1)
+    (hD : cd.dag.Holds cd.w (cd.consts.decode (I (ir.circField c)).decode) val)
+    (hL : ir.linkOfCirc? c p = some (L, q)) (h : ir.linkTreeB c ar cd k p t L q lt as = true) :
+    LinkTreeHolds L.shape ((I (ir.circField c)).decode L.generator) q t
+      (fun j => cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val
+        (((ir.circuit c).inputs.getD lt.pub default).first + j))
+      (fun i => cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val
+        (((ir.circuit c).inputs.getD lt.shared default).first + i))
+      (fun i => cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val
+        (((ir.circuit c).inputs.getD lt.maskBits default).first + i))
+      (fun i => cd.dag.val cd.w (cd.consts.decode (I (ir.circField c)).decode) val
+        (((ir.circuit c).inputs.getD lt.otp default).first + i)) := by
+  simp only [linkTreeB, linkTreeE, okB_seqE, okB_mapE, Bool.and_eq_true] at h
+  obtain ⟨hg, hcuts, hitem⟩ := h
+  rw [← GKR.Rel.relOk_eq_okB] at hcuts hitem
+  have hcs := (GKR.Rel.relOk_sound hC.hom hone hD hcuts).1
+  have hz := (GKR.Rel.relOk_sound hC.hom hone hD hitem).2 _ (List.mem_singleton_self _)
+  unfold linkTreeGuardE at hg
+  rw [hL] at hg
+  simp only [okB_seqE, okB_guardE, Bool.and_eq_true, Nat.beq_eq] at hg
+  obtain ⟨-, -, ⟨hlen, hok⟩, -⟩ := hg
+  have h0 := hC.hom.zero
+  have h1 := hC.hom.one
+  have hadd := hC.hom.add
+  have hpow := fun a b => codePow_hom (ar := ar) hC.hom a b
+  have hn1 : (I (ir.circField c)).decode cd.neg1 = -1 := hAr.neg1
+  generalize (I (ir.circField c)).decode = κ at *
+  generalize cd.dag.val cd.w (cd.consts.decode κ) val = V at *
+  have hqc : ∀ j < L.shape.qbits, κ ((linkQuotCoefs ar cd L q).getD j 0) =
+      (κ L.generator ^ (2 ^ L.shape.groupBits - 1 - q % (2 ^ L.shape.groupBits - 1))) ^ 2 ^ j -
+        1 := by
+    intro j hj
+    simp only [linkQuotCoefs, List.getD_eq_getElem?_getD, List.getElem?_map,
+      List.getElem?_range hj, Option.map_some, Option.getD_some, hadd, hpow, hn1]
+    ring
+  unfold linkTreeCuts at hcs
+  have hroot := LinkProdTree.root_eq_prod hok (fun x hx => hcs x (List.mem_append_right _ hx))
+  rw [prod_map_eq_prod_range, hlen] at hroot
+  simp only [linkTreeItem, TE.eval, teW_eval, hn1, h0, h1, zero_add, one_mul] at hz
+  unfold LinkTreeHolds
+  simp only
+  have ht : V (((ir.circuit c).inputs.getD lt.pub default).first +
+      (t * (L.shape.shared + L.shape.bits + L.shape.qbits + 1) + (L.shape.shared + L.shape.bits) +
+        L.shape.qbits)) = lt.tree.root.val κ V := by
+    rw [show ((ir.circuit c).inputs.getD lt.pub default).first +
+      (t * (L.shape.shared + L.shape.bits + L.shape.qbits + 1) + (L.shape.shared + L.shape.bits) +
+        L.shape.qbits) = ((ir.circuit c).inputs.getD lt.pub default).first +
+          t * (L.shape.shared + L.shape.bits + L.shape.qbits + 1) +
+          (L.shape.shared + L.shape.bits + L.shape.qbits) by ring]
+    linear_combination -hz
+  rw [ht, hroot]
+  refine Finset.prod_congr rfl fun i hi => ?_
+  have hi' := Finset.mem_range.1 hi
+  have hil : i < lt.tree.leaves.length := by omega
+  have hm : lt.tree.leaves.zipIdx[i]'(by simpa using hil) ∈ lt.tree.leaves.zipIdx :=
+    List.getElem_mem _
+  have hc := hcs _ (List.mem_append_left _ (List.mem_map_of_mem hm))
+  simp only [List.getElem_zipIdx, zero_add] at hc
+  rw [List.getD_eq_getElem _ _ hil, hc]
+  by_cases hd : i < L.shape.shared + L.shape.bits
+  · by_cases hs : i < L.shape.shared
+    · simp [hd, hs, TE.eval, h0, h1, Nat.add_assoc]
+    · simp [hd, hs, TE.eval, h0, h1, Nat.add_assoc, Bool.cond_eq_ite]
+  · have hj : i - (L.shape.shared + L.shape.bits) < L.shape.qbits := by omega
+    have hb : Nat.blt i (L.shape.shared + L.shape.bits) = false := by
+      cases hb' : Nat.blt i (L.shape.shared + L.shape.bits)
+      · rfl
+      · exact absurd (by simpa [Nat.blt_eq] using hb') hd
+    simp only [hd, hb, TE.eval, h0, h1, Bool.cond_false, if_false, zero_add, one_mul, hqc _ hj,
+      Nat.add_assoc]
+
 /-- **A challenge's value lies in the challenge's field**, by the header's sweep (`chalFieldsB`). -/
 theorem valueField_of_chalFieldsB (hcf : ir.chalFieldsB = true) {u j : ℕ}
     (hu : u < ir.values.length) (hk : (ir.value u).kind = .challenge j) :
@@ -732,5 +902,6 @@ theorem entryHolds_of_famHead (hM : ir.DerivModel I primeNodes)
       | _ => exact fun hh _ => absurd hh (by simp [okB])
     | named _ => cases f <;> exact fun hh _ => absurd hh (by simp [okB])
     | unmodeled _ => cases f <;> exact fun hh _ => absurd hh (by simp [okB])
+    | linkTree _ _ => exact fun _ _ => realHolds_linkTree _ _ _ _
 
 end GordieHowe.RealizedProgram

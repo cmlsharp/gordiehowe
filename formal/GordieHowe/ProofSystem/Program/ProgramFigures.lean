@@ -12,7 +12,7 @@ public import GordieHoweNative.ProofSystem.Program.Figures
 /-!
 # GordieHowe: the figures of a program, as functions of its ready data, and their check
 
-A configuration on spBCS states its figures (rounds, leaves, queries, verifier queries, digests,
+A configuration on spBCS states its figures (rounds, leaves, queries, verifier queries,
 positions, the digest length, the largest round error and the Chernoff exponent of the loads) as
 numerals. Each figure is a function of the program's ready data (`GordieHowe.RealizedProgram.FieldReady`:
 the plan's Ligero numbers, the program's circuits and batches and the fields' packing facts),
@@ -24,7 +24,7 @@ consequences are the facts a configuration reads (the program's generated `Certi
   of a domain as a fraction of naturals within `num / 2^e`, the fractions those of its parts with
   GKR's at its circuits' shape bounds (`FieldReady.partFracsAt`, `gkrShapeFracs`).
 * **The Chernoff test as numbers** (`ChernoffOk`, `ChernoffOk.passes`).
-* **The figures** (`figRounds`, `figLeaves`, `figQueries`, `figKq`, `figDigests`, `figPos`).
+* **The figures** (`figRounds`, `figLeaves`, `figQueries`, `figKq`, `figPos`).
 * **The check** (`ProgramFigures.Check`) and its consequences: the composite's figures
   (`Check.figures`, `Check.figuresWith`), the domains' round charges (`Check.fieldRoundsLe`), the
   phases' errors (`Check.phaseError_le`), the transcript's facts (`Check.transcript_bounds`,
@@ -57,13 +57,15 @@ circuits' shape bounds, `gkrShapeFracs`, which read no circuit source, at whethe
 Frobenius response). -/
 def FieldReady.chargeFracs (q : ℕ) : List Frac :=
   PartCharges.maxOf
-    (R.partFracsAt (ir.gkrShapeFracs d q R.forms.gkr) q (frobB R.forms.commitment R.Pk.p))
+    (R.partFracsAt (ir.gkrShapeFracs d q R.forms.gkr) q
+    (frobB R.forms.commitment R.Pk.p R.forms.chain))
 
 /-- **The summed round charges of domain `d` as fractions** on a field of `q` elements: its parts'
 fractions for the summed errors (`FieldReady.partFracsAt` as in `FieldReady.chargeFracs`). -/
 def FieldReady.sumFracs (q : ℕ) : List Frac :=
   PartCharges.sumOf
-    (R.partFracsAt (ir.gkrShapeFracs d q R.forms.gkr) q (frobB R.forms.commitment R.Pk.p))
+    (R.partFracsAt (ir.gkrShapeFracs d q R.forms.gkr) q
+    (frobB R.forms.commitment R.Pk.p R.forms.chain))
 
 /-- **Every round charge of domain `d` within `num / 2^e`, as numbers**, on a field of `q`
 elements: Ligero's numbers at the mask test (`OpeningFig.split`) and every fraction of
@@ -89,7 +91,8 @@ checks `FieldRoundsOk` give every charge within `num / 2^e` at every circuit sou
 circuits' shapes `T` (`FieldRoundsLeOf.of_fracs`, `FieldReady.partFracsOf_sublist`). -/
 theorem FieldRoundsLeOf.of_ok (cs : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c)
     (T : ir.CircuitsEnforce I cs) {q num e : ℕ} (hK : Fintype.card (I (ir.domainField d)).K = q)
-    (h : FieldRoundsOk R q num e) (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) :
+    (h : FieldRoundsOk R q num e) (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) :
     ir.FieldRoundsLeOf cs R b hb ((num : ℝ≥0) / 2 ^ e) := by
   subst hb
   exact FieldRoundsLeOf.of_fracs cs R hK h.split _ rfl fun f hf =>
@@ -210,30 +213,24 @@ def figKq : ℕ :=
   2 * figRounds R + ∑ d : Fin ir.domains.length, ir.nBranch d (R d).Pk +
     figQueries R * (1 + Nat.log 2 (2 * figLeaves R))
 
-/-- **The digests of one chain input, the final digests and the seeding's**
-(`Configuration.GrantedFacts.digests_le`). -/
-def figDigests : ℕ :=
-  max 2 (figRounds R * ir.domains.length) +
-    (Finset.univ.sup fun d : Fin ir.domains.length => ir.nBranch d (R d).Pk) + 1
-
 /-- **The positions**: the leaves of all trees. -/
 def figPos : ℕ := ∑ d, (R d).cert.fig.leaves
 
 /-- **The figures at their functions satisfy `FiguresOk`.** -/
 theorem figuresOk_fig :
-    FiguresOk R (figRounds R) (figLeaves R) (figQueries R) (figKq R) (figDigests R) (figPos R) :=
+    FiguresOk R (figRounds R) (figLeaves R) (figQueries R) (figKq R) (figPos R) :=
   ⟨le_rfl, fun d => Finset.le_sup (f := fun d : Fin ir.domains.length => (R d).cert.fig.leaves)
-    (Finset.mem_univ d), le_rfl, le_rfl, le_rfl, rfl⟩
+    (Finset.mem_univ d), le_rfl, le_rfl, rfl⟩
 
 /-- **The figures with the seal's rounds and queries added satisfy `FiguresOk`**: the seal adds
 `s.rounds` rounds and `s.queries m` verifier queries, at least two per added round
 (`SealForm.two_mul_rounds_le_queries`). -/
 theorem figuresOk_fig_add (s : SealForm) (m : ℕ) :
     FiguresOk R (figRounds R + s.rounds) (figLeaves R) (figQueries R) (figKq R + s.queries m)
-      (figDigests R) (figPos R) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := figuresOk_fig R
+      (figPos R) := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := figuresOk_fig R
   have hs := s.two_mul_rounds_le_queries m
-  refine ⟨h1.trans (Nat.le_add_right _ _), h2, h3, ?_, h5, h6⟩
+  refine ⟨h1.trans (Nat.le_add_right _ _), h2, h3, ?_, h5⟩
   unfold figKq at h4 ⊢
   omega
 
@@ -302,7 +299,7 @@ errors is at most the sum of the dyadic ceilings (`dyadicCeil`) of the fractions
 `FieldReady.partFracsOf` for the summed errors (`FieldReady.partChargesOf_eq`). -/
 theorem fieldSumBoundOf_le (cs : ∀ c : Fin ir.circuits.length, ir.CircuitSource I c) {q : ℕ}
     (hK : Fintype.card (I (ir.domainField d)).K = q) (hs : R.cert.fig.split = true) (b : Bool)
-    (hb : frobB R.forms.commitment R.Pk.p = b) (e : ℕ) :
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) (e : ℕ) :
     ir.fieldSumBoundOf I cs R b hb ≤
       (((PartCharges.sumOf (R.partFracsOf cs q b)).map fun f => dyadicCeil e (f.num, f.den)).sum :
         ℝ≥0) / 2 ^ e := by
@@ -350,8 +347,6 @@ structure Check (F : ProgramFigures) (Nm : ForkNumbers R) (src : ℕ → ℕ × 
   queries_eq : F.nq = figQueries R
   /-- The verifier's queries, the seal's included (`SealForm.queries` at one tree per domain). -/
   kq_eq : F.kq = figKq R + ir.sealing.queries ir.domains.length
-  /-- The digests. -/
-  digests_eq : F.D = figDigests R
   /-- The positions. -/
   pos_eq : F.pos = figPos R
   /-- At most `2^16` verifier queries. -/
@@ -400,7 +395,7 @@ variable (F Nm src rd chal hL Lr mg) in
 theorem check_iff : Check F Nm src rd chal hL Lr mg ↔
     F.rounds = figRounds R + ir.sealing.rounds ∧ F.N = figLeaves R ∧ F.nq = figQueries R ∧
       F.kq = figKq R + ir.sealing.queries ir.domains.length ∧
-      F.D = figDigests R ∧ F.pos = figPos R ∧ F.kq ≤ 2 ^ 16 ∧
+      F.pos = figPos R ∧ F.kq ≤ 2 ^ 16 ∧
       Export.hashBytes P.hash = some F.k ∧ 0 < F.k ∧ F.k ≤ 2 ^ 10 ∧
       Nm.BoundsOk ∧
       mg = ProofSystem.fieldForkGrant R Nm.grants (ir.appReaders rd (fun _ => chal) hL) ∧
@@ -420,10 +415,9 @@ theorem check_iff : Check F Nm src rd chal hL Lr mg ↔
       ir.PhaseErrorsOk I.specCard src F.errorMax F.errorExp ∧
       F.errorMax = figErrorMax R src F.errorExp :=
   ⟨fun h => ⟨h.1, h.2, h.3, h.4, h.5, h.6, h.7, h.8, h.9, h.10, h.11, h.12, h.13, h.14, h.15,
-      h.16, h.17, h.18, h.19, h.20⟩,
-    fun ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19,
-        h20⟩ =>
-      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩⟩
+      h.16, h.17, h.18, h.19⟩,
+    fun ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19⟩ =>
+      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19⟩⟩
 
 variable (F Nm src rd chal hL Lr mg) in
 /-- **The decision of a program's figures' check**, the one instance every program's generated
@@ -449,8 +443,8 @@ instance DefaultLoadsOk.decidable (F : ProgramFigures) (Nm : ForkNumbers R) :
 
 /-- **The figures at their functions.** -/
 theorem Check.figuresOk (h : Check F Nm src rd chal hL Lr mg) :
-    FiguresOk R F.rounds F.N F.nq F.kq F.D F.pos := by
-  rw [h.rounds_eq, h.leaves_eq, h.queries_eq, h.kq_eq, h.digests_eq, h.pos_eq]
+    FiguresOk R F.rounds F.N F.nq F.kq F.pos := by
+  rw [h.rounds_eq, h.leaves_eq, h.queries_eq, h.kq_eq, h.pos_eq]
   exact figuresOk_fig_add R ir.sealing ir.domains.length
 
 /-- **Every domain's round charges are within `errorMax / 2^errorExp`** (`FieldRoundsLeOf.of_ok`)
@@ -515,13 +509,13 @@ variable {P : ProofParams} {B : ir.ProofSystem P I} {R : ∀ d : Fin ir.domains.
 
 /-- **The figures of the composite read through `f`** (`ProofSystem.fieldIop_figures`). -/
 theorem figures (h : Check F Nm src rd chal hL Lr mg) :
-    (B.fieldIop R Lw f).Figures F.rounds F.N F.nq F.kq F.D F.pos :=
+    (B.fieldIop R Lw f).Figures F.rounds F.N F.nq F.kq F.pos :=
   B.fieldIop_figures Lw f h.figuresOk
 
 /-- **The figures of the composite read through `f` and checked by `chk`**
 (`ProofSystem.fieldIopWith_figures`). -/
 theorem figuresWith (h : Check F Nm src rd chal hL Lr mg) (chk : Stmt → Bool) :
-    (B.fieldIopWith R Lw f chk).Figures F.rounds F.N F.nq F.kq F.D F.pos :=
+    (B.fieldIopWith R Lw f chk).Figures F.rounds F.N F.nq F.kq F.pos :=
   B.fieldIopWith_figures Lw f chk h.figuresOk
 
 /-- **At a sealed program the figures' rounds count the seal leaf's round** besides the

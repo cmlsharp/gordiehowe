@@ -13,6 +13,13 @@
 
 namespace proofs {
 
+// How a verification absorbs a traced stretch of its SHA-256 transcript
+// (LigeroTrace's responses, DomainTrace's GKR rounds): as usual (kAbsorb);
+// as usual, recording each stretch as an SHA256Segment (kCapture); or from
+// the caller's segments without the payload (kDefer), whose verdict holds
+// only once the caller proves the segments (VerifierTrace::discharged).
+enum class SegmentCheck { kAbsorb, kCapture, kDefer };
+
 // An obligation for the aggregate circuit. The native transcript determines
 // the incoming state, buffered bytes and length. A proof binds the intervening
 // compressions to the outgoing state. The short suffix remains public.
@@ -23,6 +30,16 @@ struct SHA256Segment {
   size_t lead = 0, tail = 0, bytes = 0;
   uint64_t before = 0;
   bool replay = false;
+
+  // The segment a deferring verifier replays: this one's outgoing state
+  // and suffix, nothing else.
+  SHA256Segment deferred() const {
+    SHA256Segment out;
+    out.end = end;
+    out.suffix = suffix;
+    out.replay = true;
+    return out;
+  }
 
   static State state(const SHA256_CTX& ctx) {
     State out;

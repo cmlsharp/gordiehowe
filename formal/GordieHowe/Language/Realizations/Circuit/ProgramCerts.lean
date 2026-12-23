@@ -128,12 +128,14 @@ theorem circuitsEnforce (P : ir.ProgramCerts I parts) (hM : ir.DerivModel I prim
 certificates' sources), every private block of every circuit lying at private positions; every
 source has one assertion term per gate (`allUniqueAssertions`). -/
 theorem circuitsAccept (P : ir.ProgramCerts I parts) (hM : ir.DerivModel I primeNodes)
-    (hbd : ∀ w < ir.values.length, ir.BoundOk w) (hL : ∀ c, ir.InputLayoutOk c)
+    (hbd : ∀ w < ir.values.length, ir.BoundOk w) (hnl : ir.linkSites = [])
+    (hL : ∀ c, ir.InputLayoutOk c)
     (hpriv : ∀ c, ∀ b ∈ (ir.circuit c).inputs, b.isPublic = false →
       (ir.circuit c).publicInputs ≤ b.first)
     (nodes : ∀ c : Fin ir.circuits.length, Sumcheck.Nodes (I (ir.circField c)).K) :
     ir.CircuitsAccept I (parts.src ir I nodes) :=
-  ⟨circuitsAccept_of_certs hM hbd hL hpriv P.cd P.ar P.field P.ok (parts.src ir I nodes) P.src_S,
+  ⟨circuitsAccept_of_certs hM hbd hnl hL hpriv P.cd P.ar P.field P.ok (parts.src ir I nodes)
+    P.src_S,
     fun c _ _ _ => P.allUniqueAssertions c⟩
 
 end ProgramCerts

@@ -101,20 +101,21 @@ theorem leafReads_circuitInput (hL : ir.InputLayoutOk c)
     rcases hku : (ir.value u).kind with _ | _ | _ | _ | _ | ⟨w, sel⟩ | ⟨s, mm⟩ | _ | _ <;>
       simp only [hku] at hkind
     case priv | padCopy =>
-      cases blk <;> simp only [InputBlock.isCommittedOf, beq_iff_eq,
-        Bool.false_eq_true] at hkind
-      rename_i u0 a0 n0
-      subst u0
-      have hp := hpriv _ hmem rfl
-      simp only [InputBlock.first, InputBlock.len] at hp hlen ⊢
-      rw [vecRead_circuitInput_priv hL hfit hmem (by omega) (by
-        simp only [InputBlock.privValue?]
-        rw [ite_eq_left ⟨by omega, by omega⟩, Nat.add_sub_cancel_left])]
-      first
-        | rw [reader_of_priv _ hku]
-        | rw [reader_of_padCopy _ hku]
-      simp only [layoutEnv]
-      rw [ir.bindAsg_val_of_isBound (v := u) _ (by rw [hku]; rfl)]
+      cases blk <;> simp only [InputBlock.isCommittedOf, InputBlock.isLinkedOf, beq_iff_eq,
+        Bool.false_eq_true, Bool.or_false, Bool.false_or] at hkind
+      all_goals
+        rename_i u0 a0 n0
+        subst u0
+        have hp := hpriv _ hmem rfl
+        simp only [InputBlock.first, InputBlock.len] at hp hlen ⊢
+        rw [vecRead_circuitInput_priv hL hfit hmem (by omega) (by
+          simp only [InputBlock.privValue?]
+          rw [ite_eq_left ⟨by omega, by omega⟩, Nat.add_sub_cancel_left])]
+        first
+          | rw [reader_of_priv _ hku]
+          | rw [reader_of_padCopy _ hku]
+        simp only [layoutEnv]
+        rw [ir.bindAsg_val_of_isBound (v := u) _ (by rw [hku]; rfl)]
     case bits =>
       cases blk <;> simp only [InputBlock.isViewOf, beq_iff_eq,
         Bool.false_eq_true] at hkind

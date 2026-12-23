@@ -38,16 +38,6 @@ class PackedBitOpening {
     E target;
   };
 
-  // Two word tapes (input and one FFT coset), one row's twiddles,
-  // the full-width child and its weights, and a rate-four child tree.
-  // Later transforms and interpolation scratch reuse the coset budget.
-  static uint64_t projected_bytes(size_t words) {
-    if (!Words::valid(words)) return UINT64_MAX;
-    const uint64_t k = words / Words::kRows;
-    const uint64_t raw = 8 * words + 2 * k + 64 * k + (4 * k / 16) * (16 * 32 + 64);
-    return raw * 5 / 4 + 8'000'000'000ULL;
-  }
-
   static std::optional<ByteVector> prove(const Claim& claim, std::span<const uint32_t> words) {
     if (!valid(claim) || words.size() != word_count(claim)) return std::nullopt;
     ByteVector wire;
@@ -72,7 +62,7 @@ class PackedBitOpening {
   static size_t word_count(const Claim& claim) { return size_t{1} << (claim.point.size() - 5); }
   static bool valid(const Claim& claim) {
     return claim.point.size() >= 5 && claim.point.size() < 64 &&
-           projected_bytes(word_count(claim)) <= 256'000'000'000ULL;
+           Words::valid(word_count(claim));
   }
 
   static ByteVector label(const Claim& claim) {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "gordiehowe/folding/merkle_path_circuit.h"
+#include "gordiehowe/folding/wallet_replay.h"
 #include "util/readbuffer.h"
 #include "util/serialization.h"
 
@@ -87,17 +88,17 @@ class IssuedMerklePacket {
     size_t active = 0;
     for (size_t i = 0; i < wallets.size(); ++i) {
       const auto &wallet = wallets[i];
-      const auto claim = prepare(i).replay_for_merkle_aggregation(
-          wallet, domain_, MerklePathEncoding::kComplete);
-      if (!claim || claim->siblings.size() != claim->sibling_count)
-        return std::nullopt;
-      const auto cut = plan_merkle_cut(*claim, backend_.depth());
+      const auto replay = replay_wallet(prepare(i), wallet, std::span(&domain_, 1),
+                                        PathEncoding::kComplete);
+      if (!replay) return std::nullopt;
+      const auto &claim = replay->opening(domain_);
+      const auto cut = plan_merkle_cut(claim, backend_.depth());
       if (!cut) return std::nullopt;
       std::vector<Digest> literal;
-      paths.push_back(split_merkle_path(*claim, *cut, backend_.depth(), literal));
+      paths.push_back(split_merkle_path(claim, *cut, backend_.depth(), literal));
       active += cut->top != 0;
-      const size_t start = claim->path_offset;
-      const size_t length = claim->sibling_count * Digest::kLength;
+      const size_t start = replay->at.domains[domain_].path;
+      const size_t length = claim.siblings.size() * Digest::kLength;
       if (start > wallet.size() || length > wallet.size() - start)
         return std::nullopt;
       append_block_u32(block, wallet.size() - length);
@@ -127,17 +128,18 @@ class IssuedMerklePacket {
     for (size_t i = 0; i < count; ++i) {
       const auto residual = read_block_bytes(in);
       if (!residual) return false;
-      const auto claim = prepare(i).replay_for_merkle_aggregation(
-          *residual, domain_, MerklePathEncoding::kOmitted);
-      if (!claim) return false;
-      const auto cut = plan_merkle_cut(*claim, backend_.depth());
+      const auto replay = replay_wallet(prepare(i), *residual, std::span(&domain_, 1),
+                                        PathEncoding::kOmitted);
+      if (!replay) return false;
+      const auto &claim = replay->opening(domain_);
+      const auto cut = plan_merkle_cut(claim, backend_.depth());
       if (!cut) return false;
       const size_t words = cut->path_nodes.size() - cut->hidden_slots.size() +
                            size_t(cut->top != 0);
       if (words > in.remaining() / Digest::kLength) return false;
       std::vector<Digest> literal(words);
       for (auto &d : literal) in.next(Digest::kLength, d.data);
-      auto path = check_merkle_remainder<SHA256>(*claim, *cut, backend_.depth(), literal);
+      auto path = check_merkle_remainder<SHA256>(claim, *cut, backend_.depth(), literal);
       if (!path) return false;
       paths.push_back(std::move(*path));
     }

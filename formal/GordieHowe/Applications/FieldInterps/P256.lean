@@ -15,8 +15,9 @@ The field interpretation (`FieldInterp`, `GordieHowe/Language/RealizedProgram/Se
 `F_p256` (`GordieHowe.RealizedProgram.p256`), the field of domain `A` of `MDL.ECDSA.ROMParams`:
 the registry entry `p256Entry`, Mathlib's `ZMod p` for the P-256 prime
 (`GordieHowe/Foundations/Fields/P256.lean`); a constant is the cast of its natural (the C++
-`Fp256` writes an element as its canonical value), and the integer reading is the value; every node
-is the whole field (a prime field has no proper subfield); no bit coordinates.
+`Fp256` writes an element as its canonical value), and the integer reading is the value; the nodes
+are its subfields (`subfieldNode`: a prime field has no proper subfield, so every node of a degree
+is the whole field); no bit coordinates.
 
 * Its model at the prime node `F_p256` (`p256_model`: the domain's prime-subfield node is the field
   itself, `primeNodesOf`).
@@ -24,27 +25,29 @@ is the whole field (a prime field has no proper subfield); no bit coordinates.
 * Its code arithmetic (`p256_codeHom`): the arithmetic modulo `p` (`GKR.Fold.primeArith`), the
   arithmetic the GKR certificates of a degree-1 field read with the fast path `.withPrime p`
   (`lib/gordiehowe/compiler/emit_export.h`, `field_arith`; `p256Code_primeOn`).
-* Its packing facts (`p256Packing`): `F_p = F_{p^1}`, no edges (the plan's packing tree of a prime
-  field is the root alone), every node of degree `1`, the casts of the naturals below `p` as
-  evaluation points (the registry's `points`), the integer skip domains, the nodes `0, 1, 2`.
+* The facts its packing facts read (`FieldKey.packing`, `subfieldPacking`): `F_p = F_{p^1}`
+  (`p256_card`), masks over `F_p` in the basis `(1)` (`RelativeBasis.one`; the plan's packing tree
+  of a prime field is the root alone, so a plan exports no edge).
 -/
 
 namespace GordieHowe.RealizedProgram
 
-open Export RelativePacking P256
+open Export RelativePacking P256 GKR.Fold EdgeBasis
 
-/-- **The nodes of `F_p256`**: every name the whole field. -/
-def p256Node (_ : String) : AddSubgroup (ZMod P256.p) := ⊤
+theorem p256_card : Fintype.card (ZMod P256.p) = P256.p ^ 1 := by
+  rw [pow_one]
+  exact ZMod.card _
 
 /-- **`F_p256` as a field of the program**: the registry entry `p256Entry`, `ZMod p`, constants as
-casts, the integer reading the value, every node the whole field, no bit coordinates. -/
+casts, the integer reading the value, the nodes its subfields (`subfieldNode`), no bit
+coordinates. -/
 def p256 : FieldInterp where
   spec := p256Entry.spec
   K := ZMod P256.p
   decode c := (c : ZMod P256.p)
   toNat x := x.val
-  node := p256Node
-  memDec _ x := isTrue (AddSubgroup.mem_top x)
+  node := subfieldNode (ZMod P256.p) P256.p 1 p256Entry.spec.name
+  memDec := subfieldNodeDec (ZMod P256.p) P256.p 1 p256Entry.spec.name
   coord _ _ _ := false
 
 /-- The registry's characteristic of `F_p256` is the P-256 prime. -/
@@ -71,7 +74,7 @@ theorem p256_model : p256.Model ["F_p256"] [] where
     rw [ZMod.val_natCast, Nat.mod_eq_of_lt hk]
   decode_natCast _ _ := rfl
   natCast_toNat _ _ x _ := ZMod.natCast_zmod_val (n := P256.p) x
-  rootNode := rfl
+  rootNode := subfieldNode_name (name := p256Entry.spec.name) p256_card
   bitNode _ hE := absurd hE List.not_mem_nil
   bitsAdditive := FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl
 
@@ -102,43 +105,11 @@ theorem p256Code_primeOn :
       115792089210356248762697446949407573530086143415290314195533631308867097853951 :=
   GKR.Fold.primeArith_primeOn _
 
-/-- `F_p` is `F_{p^1}`: every element is fixed by `x ↦ x^p` (`ZMod.pow_card`). -/
-theorem p256_top : fixedField (ZMod P256.p) P256.p 1 = ⊤ := by
-  ext x
-  simp only [Subfield.mem_top, iff_true]
-  rw [mem_fixedField_iff_pow, pow_one]
-  exact ZMod.pow_card x
+instance : RelFrobeniusOrder (ZMod P256.p) P256.p 1 1 where
+  pos := one_pos
+  pow_eq y := by rw [mul_one, pow_one]; exact ZMod.pow_card y
 
-/-- **A node of `F_p256` is `F_{p^1}`**: every node is the whole field. -/
-theorem p256_node_eq (s : String) (m : ℕ) (h : (fun _ : String => some 1) s = some m) :
-    ((p256Node s : AddSubgroup (ZMod P256.p)) : Set (ZMod P256.p)) =
-      fixedField (ZMod P256.p) P256.p m := by
-  cases h
-  rw [p256Node, p256_top]
-  rfl
-
-/-- **The packing facts of `F_p256`** (see the module docstring). -/
-def p256Packing : p256.Packing where
-  p := P256.p
-  expChar := inferInstanceAs (ExpChar (ZMod P256.p) P256.p)
-  n := 1
-  card_eq := by rw [pow_one]; exact ZMod.card _
-  s0 := 1
-  s0_dvd := one_dvd _
-  decS0 := fun x => decidableMemFixedField (K := ZMod P256.p) x
-  edge _ _ _ := none
-  edge_residual h := by cases h
-  edge_subfield h := by cases h
-  nodeDeg _ := some 1
-  node_eq := p256_node_eq
-  q := P256.p
-  points := Ligero.Relative.Shape.natPoints (ZMod P256.p) P256.p
-  points_mem _ := natCast_mem (fixedField (ZMod P256.p) P256.p 1) _
-  coord_eq _ _ _ _ _ h := absurd h (by simp)
-  bitsAdditive := FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl
-  skip := integerSkip (K := ZMod P256.p) P256.p
-  nodes := some (Sumcheck.Nodes.zeroOneTwo (F := ZMod P256.p) P256.p P256.two_lt_p)
-
-instance : p256.Packing := p256Packing
+instance : Fintype (fixedField (ZMod P256.p) P256.p 1) :=
+  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
 
 end GordieHowe.RealizedProgram

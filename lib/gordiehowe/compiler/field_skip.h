@@ -87,6 +87,7 @@
 #include <vector>
 
 #include "arrays/eqs.h"
+#include "gf2k/gf2_128_x4.h"
 #include "gordiehowe/compiler/prover_scratch.h"
 #include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/core.h"
@@ -98,6 +99,108 @@
 #include "util/prover_profile.h"
 
 namespace proofs::gordiehowe::compiler {
+
+// A monomial of a relation of degree at most 2 on a round's tables: its
+// operands' rows (Y null: degree 1) and its coefficient (UNIT: one, no
+// scaling).
+template <class F>
+struct SkipQuadratic {
+  const typename F::Elt *x, *y;
+  bool unit;
+  typename F::Elt coeff;
+};
+
+// The masked skip's loops over pairs of rows (MaskedFieldSkip's fold and
+// quadratic_round_sums) on several pairs at once: each takes the pairs from
+// B on that it can and returns the first it left, which the caller's loop
+// of F's own operations runs from. This one takes none, so a field without
+// a specialization, CountingField among them (op_counts.h), runs the
+// caller's loop on every pair. A specialization gives the elements the
+// caller's loop gives; only the instructions differ.
+template <class F>
+struct SkipPairs {
+  using Elt = typename F::Elt;
+  // DST[i] = SRC[2i] + S (SRC[2i + 1] - SRC[2i]) for pairs i from B
+  // below E; DST may be SRC.
+  static size_t fold(const F &, const Elt *, Elt *, const Elt &, size_t b,
+                     size_t) {
+    return b;
+  }
+  // ACC[0] += e_i q1_i and, at degree 2, ACC[1] += e_i q2_i for pairs i
+  // from B below E (quadratic_round_sums).
+  static size_t quadratic(const F &, const std::vector<SkipQuadratic<F>> &,
+                          const Elt *, unsigned, size_t b, size_t,
+                          std::vector<typename F::Accum> &) {
+    return b;
+  }
+};
+
+#if defined(GF2_128_X4)
+// GF(2^128): four pairs per 512-bit register, a lane per pair
+// (gf2k/gf2_128_x4.h): the products are the field's, and the round sums
+// add the same unreduced products, so the elements are the ones of F's
+// own loops. The pair count is public (the live rows), so the split between
+// these blocks and the caller's loop is too.
+template <size_t kSub>
+struct SkipPairs<GF2_128<kSub>> {
+  using F = GF2_128<kSub>;
+  using Elt = typename F::Elt;
+  static_assert(sizeof(Elt) == 16, "a GF(2^128) element is 128 bits");
+
+  static size_t fold(const F &, const Elt *src, Elt *dst, const Elt &s,
+                     size_t b, size_t e) {
+    const __m512i sv = _mm512_broadcast_i32x4(s.n);
+    // Pairs i .. i + 3 read rows 2i .. 2i + 7, all loaded before entries
+    // i .. i + 3 are written, and later blocks read rows from 2i + 8 on:
+    // in place, no row is written before it is read.
+    for (; b + 4 <= e; b += 4) {
+      __m512i x0, x1;
+      gf2_128_pairs_x4(src + 2 * b, x0, x1);
+      const __m512i d = _mm512_xor_si512(x1, x0);
+      _mm512_storeu_si512(dst + b,
+                          _mm512_xor_si512(x0, gf2_128_mul_x4(sv, d)));
+    }
+    return b;
+  }
+
+  static size_t quadratic(const F &, const std::vector<SkipQuadratic<F>> &ms,
+                          const Elt *e, unsigned degree, size_t b, size_t en,
+                          std::vector<typename F::Accum> &acc) {
+    Gf2_128AccumX4 a1, a2;
+    for (; b + 4 <= en; b += 4) {
+      __m512i q1 = _mm512_setzero_si512(), q2 = _mm512_setzero_si512();
+      for (const SkipQuadratic<F> &mm : ms) {
+        const __m512i c = _mm512_broadcast_i32x4(mm.coeff.n);
+        __m512i x0, x1;
+        gf2_128_pairs_x4(mm.x + 2 * b, x0, x1);
+        const __m512i dx = _mm512_xor_si512(x1, x0);
+        if (mm.y == nullptr) {
+          q1 = _mm512_xor_si512(q1, mm.unit ? dx : gf2_128_mul_x4(c, dx));
+          continue;
+        }
+        __m512i y0, y1;
+        gf2_128_pairs_x4(mm.y + 2 * b, y0, y1);
+        const __m512i dy = _mm512_xor_si512(y1, y0);
+        __m512i t1 = _mm512_xor_si512(gf2_128_mul_x4(dx, y0),
+                                      gf2_128_mul_x4(x0, dy));
+        __m512i t2 = gf2_128_mul_x4(dx, dy);
+        if (!mm.unit) {
+          t1 = gf2_128_mul_x4(t1, c);
+          t2 = gf2_128_mul_x4(t2, c);
+        }
+        q1 = _mm512_xor_si512(q1, t1);
+        q2 = _mm512_xor_si512(q2, t2);
+      }
+      const __m512i ev = _mm512_loadu_si512(e + b);
+      a1.mac(ev, q1);
+      if (degree == 2) a2.mac(ev, q2);
+    }
+    a1.add_into(acc[0].acc);
+    if (degree == 2) a2.add_into(acc[1].acc);
+    return b;
+  }
+};
+#endif
 
 // A relation over K operands: a sum of monomials coeff * prod_t x_{op_t},
 // coefficients in the operand field (as elements of F).
@@ -240,6 +343,23 @@ class SkipOperands {
     std::vector<Table> out;
     bind_into(sk, r, out);
     return out;
+  }
+  // Whether bind_rows binds ranges of rows: the prover then runs the first
+  // round on rows bound tile by tile and binds the tables folded at its
+  // challenge, K tables of 2^logs / 2 entries where bind_into's are of
+  // 2^logs (MaskedFieldSkip::prove).
+  virtual bool binds_rows() const { return false; }
+  // bind_rows' basis at R (the operand type's).
+  virtual std::vector<Elt> row_basis(const MaskedFieldSkip<F> &,
+                                     const Elt &) const {
+    return {};
+  }
+  // Operand j of rows LO <= i < HI with the skip variable bound at R (BASIS
+  // = row_basis(sk, r)), into OUT[j][i - LO], as bind_into writes them.
+  virtual void bind_rows(const MaskedFieldSkip<F> &,
+                         const std::vector<Elt> &, size_t, size_t,
+                         Elt *const *) const {
+    check(false, "bind_rows: not bound by ranges");
   }
 };
 
@@ -455,7 +575,11 @@ class MaskedFieldSkip {
   }
 
   // The prover: the first round from OPS (the operand type's evaluation),
-  // then the rounds on the bound operands; messages masked by PADS. The eq
+  // then the rounds on the bound operands; messages masked by PADS. When
+  // OPS binds ranges of rows (SkipOperands::binds_rows), the first
+  // sumcheck round reads rows bound tile by tile and the tables are bound
+  // already folded at its challenge: K tables of 2^logs / 2 entries, never
+  // 2^logs, and the same messages. The eq
   // weights, the bound tables and their fold targets are SCRATCH's when
   // given (prover_scratch.h), this call's own otherwise.
   template <class Hash>
@@ -481,13 +605,7 @@ class MaskedFieldSkip {
     for (auto &v : proof.skip) mask(v);
     ts.write(proof.skip.data(), 1, proof.skip.size(), f);
     const Elt rs = challenge(ts);
-    auto bind_scope = std::make_unique<profiling::Scope>("batch.bind");
     std::vector<Table> &o = buf.bound;
-    ops.bind_into(*this, rs, o);
-    bind_scope.reset();
-    profiling::Scope rounds_scope("batch.rounds");
-    check(o.size() == K, "bound operands");
-    for (const auto &v : o) check(v.size() == n, "bound operand rows");
     // Rounds: e holds eq(rho_{>i}, .) after dropping eq(rho_i, .).
     size_t m = n;
     if (m > 1) {
@@ -499,6 +617,34 @@ class MaskedFieldSkip {
     // The tables' fold targets under a runner (fold).
     std::vector<Table> &targets = buf.fold;
     targets.resize(K);
+    if (m > 1 && ops.binds_rows()) {
+      // The first round on the rows bound tile by tile, then the tables
+      // bound and folded at its challenge in one pass: the same messages
+      // and tables as binding whole tables and folding them.
+      const size_t half = std::min(m / 2, (live + 1) / 2);
+      const std::vector<Elt> basis = ops.row_basis(*this, rs);
+      auto msg_scope =
+          std::make_unique<profiling::Scope>("batch.rounds.message");
+      std::vector<Elt> msg = bound_message(ops, basis, e, half);
+      msg_scope.reset();
+      for (auto &v : msg) mask(v);
+      proof.rounds.push_back(msg);
+      ts.write(msg.data(), 1, msg.size(), f);
+      const Elt s = challenge(ts);
+      {
+        profiling::Scope bind_scope("batch.bind");
+        bind_folded(ops, basis, s, half, m / 2, o);
+      }
+      for (size_t i = 0; i < m / 4; ++i) e[i] = f.addf(e[2 * i], e[2 * i + 1]);
+      live = half;
+      m /= 2;
+    } else {
+      profiling::Scope bind_scope("batch.bind");
+      ops.bind_into(*this, rs, o);
+      check(o.size() == K, "bound operands");
+      for (const auto &v : o) check(v.size() == n, "bound operand rows");
+    }
+    profiling::Scope rounds_scope("batch.rounds");
     while (m > 1) {
       // The pairs that read a live row; the pairs after them are zero.
       const size_t half = std::min(m / 2, (live + 1) / 2);
@@ -575,19 +721,90 @@ class MaskedFieldSkip {
     const size_t grain = parallel::grain_for(half, parallel::kChunks);
     std::vector<std::vector<typename F::Accum>> part(
         parallel::chunks(half, grain), std::vector<typename F::Accum>(D));
+    std::vector<const Elt *> x(K);
+    for (unsigned j = 0; j < K; ++j) x[j] = o[j].data();
     parallel::for_chunks(half, grain, [&](size_t b, size_t en) {
-      auto &acc = part[b / grain];
-      if (D <= 2)
-        quadratic_round_sums(o, e, b, en, acc);
-      else if (D <= 4)
-        round_sums<4>(o, e, b, en, acc);
-      else
-        round_sums<0>(o, e, b, en, acc);
+      pair_sums(x.data(), e.data(), b, en, part[b / grain]);
     });
     std::vector<Elt> msg(D, f.zero());
     for (const auto &acc : part)
       for (unsigned d = 0; d < D; ++d) f.add(msg[d], f.reduce(acc[d]));
     return msg;
+  }
+
+  // The pairs a bound tile holds (bound_message, bind_folded): K tables of
+  // 2 kBindTile entries, 32 KB each in GF(2^128).
+  static constexpr size_t kBindTile = 1024;
+
+  // round_message's message on OPS' rows bound at BASIS tile by tile
+  // (SkipOperands::bind_rows), the pairs i < HALF: the same sums.
+  std::vector<Elt> bound_message(const SkipOperands<F> &ops,
+                                 const std::vector<Elt> &basis,
+                                 const std::vector<Elt> &e,
+                                 size_t half) const {
+    const size_t grain = parallel::grain_for(half, parallel::kChunks);
+    std::vector<std::vector<typename F::Accum>> part(
+        parallel::chunks(half, grain), std::vector<typename F::Accum>(D));
+    parallel::for_chunks(half, grain, [&](size_t b, size_t en) {
+      std::vector<Elt> tile(size_t(K) * 2 * kBindTile);
+      std::vector<Elt *> x(K);
+      for (unsigned j = 0; j < K; ++j) x[j] = tile.data() + j * 2 * kBindTile;
+      for (size_t t = b; t < en; t += kBindTile) {
+        const size_t te = std::min(en, t + kBindTile);
+        ops.bind_rows(*this, basis, 2 * t, 2 * te, x.data());
+        pair_sums(x.data(), e.data() + t, 0, te - t, part[b / grain]);
+      }
+    });
+    std::vector<Elt> msg(D, f.zero());
+    for (const auto &acc : part)
+      for (unsigned d = 0; d < D; ++d) f.add(msg[d], f.reduce(acc[d]));
+    return msg;
+  }
+
+  // OPS' rows bound at BASIS and folded at S into O: K tables of M2
+  // entries, entry i < HALF the fold of rows 2i and 2i + 1 (fold), the
+  // entries from HALF on zero; O's tables keep their capacity.
+  void bind_folded(const SkipOperands<F> &ops, const std::vector<Elt> &basis,
+                   const Elt &s, size_t half, size_t m2,
+                   std::vector<Table> &o) const {
+    o.resize(K);
+    std::vector<Elt *> out(K);
+    for (unsigned j = 0; j < K; ++j) {
+      o[j].resize(m2);
+      out[j] = o[j].data();
+    }
+    parallel::for_chunks(m2, parallel::grain_for(m2, parallel::kChunks),
+                         [&](size_t b, size_t en) {
+      std::vector<Elt> tile(size_t(K) * 2 * kBindTile);
+      std::vector<Elt *> x(K);
+      for (unsigned j = 0; j < K; ++j) x[j] = tile.data() + j * 2 * kBindTile;
+      const size_t fe = std::min(en, std::max(b, half));
+      for (size_t t = b; t < fe; t += kBindTile) {
+        const size_t te = std::min(fe, t + kBindTile);
+        ops.bind_rows(*this, basis, 2 * t, 2 * te, x.data());
+        for (unsigned j = 0; j < K; ++j) {
+          const Elt *const src = x[j];
+          Elt *const dst = out[j] + t;
+          for (size_t i = 0; i < te - t; ++i)
+            dst[i] = f.addf(src[2 * i],
+                            f.mulf(s, f.subf(src[2 * i + 1], src[2 * i])));
+        }
+      }
+      for (unsigned j = 0; j < K; ++j)
+        std::fill(out[j] + fe, out[j] + en, f.zero());
+    });
+  }
+
+  // The sums of the pairs BEGIN <= i < END of operands X (operand j's row
+  // r at X[j][r]) under weights E, into ACC, by the relation's degree.
+  void pair_sums(const Elt *const *x, const Elt *e, size_t begin, size_t end,
+                 std::vector<typename F::Accum> &acc) const {
+    if (D <= 2)
+      quadratic_round_sums(x, e, begin, end, acc);
+    else if (D <= 4)
+      round_sums<4>(x, e, begin, end, acc);
+    else
+      round_sums<0>(x, e, begin, end, acc);
   }
 
   // Folds table V at S over its pairs i < HALF of M2: v_i = v_2i + s
@@ -598,7 +815,10 @@ class MaskedFieldSkip {
   void fold(Table &v, Table &scratch, const Elt &s,
             size_t half, size_t m2) const {
     auto pairs = [&](const Elt *src, Elt *dst, size_t b, size_t en) {
-      for (size_t i = b; i < en; ++i)
+      const size_t from = test_switches().skip_pairs_off
+                              ? b
+                              : SkipPairs<F>::fold(f, src, dst, s, b, en);
+      for (size_t i = from; i < en; ++i)
         dst[i] = f.addf(src[2 * i],
                         f.mulf(s, f.subf(src[2 * i + 1], src[2 * i])));
     };
@@ -617,23 +837,21 @@ class MaskedFieldSkip {
 
   // round_sums for Q of degree at most 2: per monomial c x y, q_1 gets
   // c (dx y0 + x0 dy) and q_2 gets c dx dy; per monomial c x, q_1 gets c dx.
-  void quadratic_round_sums(const std::vector<Table> &o,
-                            const std::vector<Elt> &e, size_t begin,
+  void quadratic_round_sums(const Elt *const *o, const Elt *e, size_t begin,
                             size_t end,
                             std::vector<typename F::Accum> &acc) const {
-    struct Mono {
-      const Elt *x, *y;  // y null: degree 1
-      bool unit;
-      Elt coeff;
-    };
-    std::vector<Mono> ms;
+    std::vector<SkipQuadratic<F>> ms;
     for (const auto &mono : rel.monomials)
-      ms.push_back({o[mono.ops[0]].data(),
-                    mono.ops.size() > 1 ? o[mono.ops[1]].data() : nullptr,
+      ms.push_back({o[mono.ops[0]],
+                    mono.ops.size() > 1 ? o[mono.ops[1]] : nullptr,
                     mono.coeff == f.one(), mono.coeff});
-    for (size_t i = begin; i < end; ++i) {
+    const size_t from =
+        test_switches().skip_pairs_off
+            ? begin
+            : SkipPairs<F>::quadratic(f, ms, e, D, begin, end, acc);
+    for (size_t i = from; i < end; ++i) {
       Elt q1 = f.zero(), q2 = f.zero();
-      for (const Mono &mm : ms) {
+      for (const SkipQuadratic<F> &mm : ms) {
         const Elt x0 = mm.x[2 * i];
         const Elt dx = f.subf(mm.x[2 * i + 1], x0);
         if (mm.y == nullptr) {
@@ -661,9 +879,8 @@ class MaskedFieldSkip {
   // (q_0 is not sent). DM > 0 bounds the degree at compile time
   // (fixed-size buffers); DM = 0 is any degree.
   template <unsigned DM>
-  void round_sums(const std::vector<Table> &o,
-                  const std::vector<Elt> &e, size_t begin, size_t end,
-                  std::vector<typename F::Accum> &acc) const {
+  void round_sums(const Elt *const *o, const Elt *e, size_t begin,
+                  size_t end, std::vector<typename F::Accum> &acc) const {
     constexpr size_t kBuf = DM > 0 ? DM + 1 : 1;
     using Buf = std::conditional_t<(DM > 0), std::array<Elt, kBuf>,
                                    std::vector<Elt>>;
@@ -677,7 +894,7 @@ class MaskedFieldSkip {
     std::vector<Mono> ms;
     for (const auto &mono : rel.monomials) {
       Mono mm{{}, mono.coeff == f.one(), mono.coeff};
-      for (unsigned j : mono.ops) mm.x.push_back(o[j].data());
+      for (unsigned j : mono.ops) mm.x.push_back(o[j]);
       ms.push_back(std::move(mm));
     }
     Buf q, p;

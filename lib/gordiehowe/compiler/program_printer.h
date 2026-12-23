@@ -410,9 +410,36 @@ class Printer {
                (r.redraw == kNone ? std::string(" none")
                                   : " (some " + num(r.redraw) + ")") +
                ")";
+      case ir::RealRef::kLinkTree:
+        return "(.linkTree " + num(r.a) + " " + num(r.b) + ")";
+      case ir::RealRef::kLinkPublics:
+        return "(.linkPublics " + num(r.a) + ")";
       default:
         return "(.unmodeled " + num(r.a) + ")";
     }
+  }
+  // A link's realization record (Lean `LinkRealization`): the mask, its
+  // bits and the one-time pad, the link circuit, the shape (Lean
+  // `LinkShape`), the generator and its order certificate (Lean
+  // `OrderCert`).
+  static std::string link_realization(const ir::LinkRealization &l) {
+    return "{ mask := " + num(l.mask) + ", maskBits := " + num(l.mask_bits) +
+           ", otp := " + num(l.otp) + ", circuit := " + num(l.circuit) +
+           ", shape := { shared := " + num(l.shared) + ", bits := " +
+           num(l.bits) + ", coords := " + num(l.coords) + ", trees := " +
+           num(l.trees) + ", qbits := " + num(l.qbits) + ", exact := " +
+           (l.exact ? "true" : "false") + ", groupBits := " +
+           num(l.group_bits) + ", stride := " + num(l.stride) +
+           " }, generator := " + l.generator + ", orderCert := { factors := " +
+           list_of(l.order_factors, [](const std::string &x) { return x; }) +
+           ", primes := " +
+           list_of(l.order_primes,
+                   [](const ir::LinkRealization::Pratt &x) {
+                     return "{ p := " + x.p + ", a := " + x.a + ", factors := " +
+                            list_of(x.factors, [](const std::string &y) { return y; }) +
+                            " }";
+                   }) +
+           " } }";
   }
   static std::string ids(const std::vector<Id> &v) {
     return list_of(v, [](Id x) { return num(x); });
@@ -456,14 +483,16 @@ class Printer {
         k = ".bits " + num(v.ref) + " idx" + num(v.select);
         break;
       case K::kPadCopy:
-        k = ".padCopy " + num(v.ref) +
-            (v.modular_bits ? " .modularBits" : " .polynomialBits");
+        k = ".padCopy " + num(v.ref) + " " + ir::pad_map_text(v.pad_map);
         break;
       case K::kMessage:
         k = ".message " + num(v.ref);
         break;
       case K::kRangeMessage:
         k = ".rangeMessage " + num(v.ref);
+        break;
+      case K::kKeyPad:
+        k = ".keyPad";
         break;
     }
     // A value of a field no domain commits names the field beside the
@@ -480,7 +509,11 @@ class Printer {
     if (v.phase) s += ", phase := " + num(v.phase);
     // Written only when declared (the Lean default is none).
     if (!v.bound.empty()) s += ", bound := some " + v.bound;
-    if (v.kind == K::kPriv || v.kind == K::kBits || v.kind == K::kPadCopy)
+    // A linked input (Lean `InputBlock.linked`) is a committed value of no
+    // node: its domain does not commit it.
+    if ((v.kind == K::kPriv || v.kind == K::kBits || v.kind == K::kPadCopy ||
+         v.kind == K::kKeyPad) &&
+        !(v.kind == K::kPriv && v.node.empty()))
       s += ", node := some { name := " + str(v.node) + " }";
     if (v.type_source == ir::Value::TypeSource::kNode) s += ", typeSource := .node";
     if (v.type_source == ir::Value::TypeSource::kPred)
@@ -589,11 +622,15 @@ class Printer {
   }
 
   // A cross-field equal's record (Lean `CrossPred`): the operands with
-  // their domains, the kind and the MAC's realization.
+  // their domains, the kind and the realization (Lean `CrossRealization`),
+  // the MAC's (`.mac { .. }`) or the link's (`.link { .. }`).
   std::string cross(const ir::Predicate &q) {
     return "{ dx := " + num(q.domain) + ", x := " + expr(q.lhs) + ", dy := " +
            num(q.dy) + ", y := " + expr(q.rhs) + ", kind := " + cross_kind(q) +
-           ", real := " + mac_realization(q.mac) + " }";
+           ", real := " +
+           (q.link ? ".link " + link_realization(*q.link)
+                   : ".mac " + mac_realization(q.mac)) +
+           " }";
   }
 
   std::string predicate(const ir::Predicate &q) {
@@ -694,8 +731,10 @@ class Printer {
       }
       ents += (ents.empty() ? "" : ", ") + t;
     }
-    static const char *kinds[] = {"pub",  "realizationPub", "committed", "pad",
-                                  "view", "batchPads",      "filler"};
+    static const char *kinds[] = {"pub",  "realizationPub", "committed",
+                                  "pad",  "view",           "batchPads",
+                                  "filler", "linked",         "linkPads",
+                                  "linkShared"};
     std::string ins;
     for (const auto &b : c.inputs) {
       std::string t = "." + std::string(kinds[int(b.kind)]) + " ";
@@ -1134,6 +1173,8 @@ inline std::string print_derivations(
                (s.h == ir::kNone ? std::string("none") : "(some " + num(s.h) + ")") +
                " " + nums(s.premises);
       }
+      case D::kLink:
+        return ".link";
       case D::kLinop:
         // The spectral instance: convolution SRC_ARG, its products' holds.
         return ".linop (.spectral " + num(s.src_arg) + " " + pr0() + ")";

@@ -12,12 +12,9 @@
 // ML-DSA-44 benchmark example's lengths; composite: a 32-byte message,
 // empty context) and prints
 //   GH_CC system=S profile=P build=MS compile=MS total=MS digest=HEX
-//         [cache=KIND]
 // build: the example system's construction (its graph, lowering and the
 // relation's compile); compile: the example system's compile() after it
-// (the composite has none: 0). The compile cache is the directory
-// GH_COMPILE_CACHE names (CompileOptions::cache; unset: off), and KIND is
-// its outcome (off, hit, stored, not-stored, discarded).
+// (the composite has none: 0).
 //
 // Provisional.ShapeMatchesCircuit: the provisional pass's tableau, which it
 // takes from the circuit's shape (QuadCircuit::mkcircuit_shape), equals the
@@ -63,27 +60,6 @@ using bench::Clock;
 using bench::ms_since;
 
 template <class C>
-std::string outcome(const C &c) {
-#if __has_include("gordiehowe/compiler/compile_cache.h")
-  using K = CacheOutcome::Kind;
-  switch (c.cache().kind) {
-    case K::kOff:
-      return " cache=off";
-    case K::kHit:
-      return " cache=hit";
-    case K::kStored:
-      return " cache=stored";
-    case K::kNotStored:
-      return " cache=not-stored(" + c.cache().reason + ")";
-    case K::kDiscarded:
-      return " cache=discarded(" + c.cache().reason + ")";
-  }
-#endif
-  (void)c;
-  return "";
-}
-
-template <class C>
 void report(const char *system, const char *profile, double build,
             double compile, const C &c) {
   std::string hex;
@@ -93,9 +69,8 @@ void report(const char *system, const char *profile, double build,
     hex += x;
   }
   std::printf("GH_CC system=%s profile=%s build=%.1f compile=%.1f total=%.1f "
-              "digest=%s%s\n",
-              system, profile, build, compile, build + compile, hex.c_str(),
-              outcome(c).c_str());
+              "digest=%s\n",
+              system, profile, build, compile, build + compile, hex.c_str());
   std::fflush(stdout);
 }
 
@@ -115,7 +90,6 @@ TEST(CompileTime, DISABLED_Run) {
   ASSERT_NE(s, nullptr) << "GH_CC_SYSTEM";
   const std::string sys = s;
   BuildOptions bo;
-  if (const char *d = std::getenv("GH_COMPILE_CACHE")) bo.compile.cache.dir = d;
   param_sets::with_profile([&](auto p) {
     using P = decltype(p);
     if (sys == "falcon-native") {
@@ -137,7 +111,6 @@ TEST(CompileTime, DISABLED_Run) {
       static const typename S::E env;
       const size_t tbs = pq_mdoc::bench_instance(1).statement.device_tbs.size();
       pq_mdoc::PqMdocConfig cfg;
-      cfg.cache = bo.compile.cache;
       run_system(s, P::kId,
                  [tbs, cfg] { return std::make_unique<S>(env, 1, tbs, cfg); });
     } else if (sys == "pq-mdoc-goldilocks") {
@@ -145,7 +118,6 @@ TEST(CompileTime, DISABLED_Run) {
       static const typename S::E env;
       const size_t tbs = pq_mdoc::bench_instance(1).statement.device_tbs.size();
       pq_mdoc::PqMdocConfig cfg;
-      cfg.cache = bo.compile.cache;
       run_system(s, P::kId,
                  [tbs, cfg] { return std::make_unique<S>(env, 1, tbs, cfg); });
     } else if (sys == "mdoc") {

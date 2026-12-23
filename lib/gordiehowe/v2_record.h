@@ -116,9 +116,10 @@ struct V2DomainRecord {
     // first PREFIX_MASKS are the subfield-masks stages' masks.
     size_t witness_cells = 0, prefix_cells = 0, prefix_masks = 0;
     // Whether the column round counts the prefix-row test's term
-    // C(k - 1 + s, t) beside C(a - 1, t): the domain's profile declares a
-    // subfield (DomainProfile::has_subfield). The export refuses a domain
-    // where this differs from PREFIX_CELLS != 0 (v2_domain_unsupported).
+    // C(k - 1 + s, t) beside C(a - 1, t): exactly when the layout has
+    // prefix cells (compiled_domain.h's prefix_term). The export refuses a
+    // domain where this differs from PREFIX_CELLS != 0
+    // (v2_domain_unsupported).
     bool subfield_rows = false;
     // The product constraints (0: the test admits none).
     size_t nq = 0;
@@ -178,6 +179,29 @@ struct V2DomainRecord {
     size_t pads = 0, messages = 0, pad_start = 0;
     bool operator==(const SingleHand &) const = default;
   } single;
+
+  // The link in the exponent on its odd domain (link.h; compiled_domain.h's
+  // link step), after the GKR sumcheck on the domain's branch, in
+  // transcript order: the label "gordiehowe.link.eta", the point ETA (one
+  // element outside {0}), the message MU (one element), in the rescaled
+  // case the point ALPHA (ELEMENTS elements, each outside {0}, drawn in
+  // turn by rejection on the point's stream), the message of ADVICE_BYTES
+  // bytes (the masked quotient bits), and the label "gordiehowe.link.tree";
+  // then, on the same branch, the binary domain's link circuit's sumcheck
+  // in the binary field (that domain's LINK_SINGLE).
+  struct Link {
+    bool on = false, rescaled = false;
+    Point eta;
+    Message mu;
+    Point alpha;
+    size_t advice_bytes = 0;
+    bool operator==(const Link &) const = default;
+  } link;
+  // On the binary domain of a link, its circuit's single-hand GKR, run on
+  // the odd domain's branch after LINK; its pads are root-own committed
+  // cells of this domain from PAD_START. OUTPUTS, LAYERS and the points as
+  // SINGLE's.
+  SingleHand link_single;
 
   // A batch's zerocheck (compiler/field_skip.h), the plan's batch record
   // (v2_export.h's v2_batch_fields). The relation Q over OPERANDS operands

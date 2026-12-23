@@ -5,6 +5,7 @@ module
 
 public import GordieHoweNative.Applications.FieldInterps.Codes
 public import GordieHowe.ProofSystem.Program.FieldModel
+public import GordieHowe.Applications.FieldInterps.Subfields
 public import GordieHowe.Applications.MLDSA44.Fields.MLDSANative6Coords
 public import GordieHowe.Applications.MLDSA44.Fields.MLDSANative11Coords
 public import GordieHowe.Foundations.Fields.GoldilocksCoords
@@ -37,28 +38,23 @@ namespace GordieHowe
 
 open RealizedProgram.Export RelativePacking
 
-/-- **The nodes of `F_q^6`**: `GF(p^1)` is the prime subfield `F_q`, any other name the field. -/
-def _root_.GordieHowe.RealizedProgram.fq6Node (s : String) : AddSubgroup MLDSANativeField6 :=
-  if s = "GF(p^1)" then (fixedField MLDSANativeField6 8380417 1).toSubring.toAddSubgroup else ⊤
-
-/-- Membership in a node of `F_q^6` is decidable (one exponentiation for `F_q`). -/
-instance _root_.GordieHowe.RealizedProgram.fq6NodeDec (s : String) : DecidablePred (· ∈ RealizedProgram.fq6Node s) := fun x => by
-  unfold RealizedProgram.fq6Node
-  split
-  · exact decidableMemFixedField (p := 8380417) (m := 1) x
-  · exact isTrue (AddSubgroup.mem_top x)
-
 /-- **`F_q^6` as a field of the program**: the registry entry, `MLDSANativeField6`, constants as
 coefficient vectors (`GKR.Fold.extDecode`), the integer reading the constant coefficient, the nodes
-`fq6Node`, no bit coordinates (an odd field). -/
+its subfields (`subfieldNode`), no bit coordinates (an odd field). -/
 def _root_.GordieHowe.RealizedProgram.fq6 : RealizedProgram.FieldInterp where
   spec := mldsaNative6Entry.spec
   K := MLDSANativeField6
   decode := GKR.Fold.extDecode (fun c : ℕ => (c : ZMod 8380417)) 24 6
   toNat x := (mldsaNative6Coords x 0).val
-  node := RealizedProgram.fq6Node
-  memDec := RealizedProgram.fq6NodeDec
+  node := RealizedProgram.subfieldNode MLDSANativeField6 8380417 6 mldsaNative6Entry.spec.name
+  memDec := RealizedProgram.subfieldNodeDec MLDSANativeField6 8380417 6 mldsaNative6Entry.spec.name
   coord _ _ _ := false
+
+/-- The node `GF(p^1)` of `F_q^6` has degree `1`. -/
+theorem _root_.GordieHowe.RealizedProgram.fq6_nodeDeg_prime :
+    Subfields.nodeDegN 8380417 6 RealizedProgram.fq6.spec.name "GF(p^1)" = some 1 := by
+  change Subfields.nodeDegN 8380417 6 "F_q^6" "GF(p^1)" = some 1
+  decide +kernel
 
 /-- **The model of `F_q^6`** at its prime subfield `GF(p^1)` (`FieldInterp.model_of_primeCoord`):
 the registry entry `mldsaNative6Entry` (cardinality `q^6`, `mldsaNativeField_card`), the integer
@@ -68,8 +64,8 @@ theorem _root_.GordieHowe.RealizedProgram.fq6_model : RealizedProgram.fq6.Model 
     (c := fun x => mldsaNative6Coords x 0) ⟨mldsaNative6Entry, by simp [fieldRegistry], rfl⟩ rfl
     mldsaNativeField_card (fun _ hc => GKR.Fold.ExtCode.extDecode_natCast_of_lt (by norm_num) hc)
     mldsaNative6Coords_natCast mldsaNative6Coords_algebraMap
-    (fun _ hx => by rwa [RealizedProgram.fq6Node, if_pos rfl] at hx)
-    (by rw [RealizedProgram.fq6Node, if_neg (by decide)])
+    (fun _ hx => (RealizedProgram.mem_subfieldNode_iff RealizedProgram.fq6_nodeDeg_prime).1 hx)
+    (RealizedProgram.subfieldNode_name (name := mldsaNative6Entry.spec.name) mldsaNativeField_card)
 
 /-- **`F_q^6` reads linearly** (`FieldInterp.ReadLinear`): its integer reading is the constant
 coordinate, additive (`mldsaNative6Coords_add`). -/
@@ -105,28 +101,23 @@ namespace GordieHowe
 
 open RealizedProgram.Export RelativePacking
 
-/-- **The nodes of `F_q^11`**: `GF(p^1)` is the prime subfield `F_q`, any other name the field. -/
-def _root_.GordieHowe.RealizedProgram.fq11Node (s : String) : AddSubgroup MLDSANativeField11 :=
-  if s = "GF(p^1)" then (fixedField MLDSANativeField11 8380417 1).toSubring.toAddSubgroup else ⊤
-
-/-- Membership in a node of `F_q^11` is decidable (one exponentiation for `F_q`). -/
-instance _root_.GordieHowe.RealizedProgram.fq11NodeDec (s : String) : DecidablePred (· ∈ RealizedProgram.fq11Node s) := fun x => by
-  unfold RealizedProgram.fq11Node
-  split
-  · exact decidableMemFixedField (p := 8380417) (m := 1) x
-  · exact isTrue (AddSubgroup.mem_top x)
-
 /-- **`F_q^11` as a field of the program**: the registry entry, `MLDSANativeField11`, constants as
 coefficient vectors (`GKR.Fold.extDecode`), the integer reading the constant coefficient, the nodes
-`fq11Node`, no bit coordinates (an odd field). -/
+its subfields (`subfieldNode`), no bit coordinates (an odd field). -/
 def _root_.GordieHowe.RealizedProgram.fq11 : RealizedProgram.FieldInterp where
   spec := mldsaNative11Entry.spec
   K := MLDSANativeField11
   decode := GKR.Fold.extDecode (fun c : ℕ => (c : ZMod 8380417)) 23 11
   toNat x := (mldsaNative11Coords x 0).val
-  node := RealizedProgram.fq11Node
-  memDec := RealizedProgram.fq11NodeDec
+  node := RealizedProgram.subfieldNode MLDSANativeField11 8380417 11 mldsaNative11Entry.spec.name
+  memDec := RealizedProgram.subfieldNodeDec MLDSANativeField11 8380417 11 mldsaNative11Entry.spec.name
   coord _ _ _ := false
+
+/-- The node `GF(p^1)` of `F_q^11` has degree `1`. -/
+theorem _root_.GordieHowe.RealizedProgram.fq11_nodeDeg_prime :
+    Subfields.nodeDegN 8380417 11 RealizedProgram.fq11.spec.name "GF(p^1)" = some 1 := by
+  change Subfields.nodeDegN 8380417 11 "F_q^11" "GF(p^1)" = some 1
+  decide +kernel
 
 /-- **The model of `F_q^11`** at its prime subfield `GF(p^1)` (`FieldInterp.model_of_primeCoord`):
 the registry entry `mldsaNative11Entry` (cardinality `q^11`, `mldsaNativeField11_card`), the integer
@@ -137,8 +128,8 @@ theorem _root_.GordieHowe.RealizedProgram.fq11_model : RealizedProgram.fq11.Mode
     (c := fun x => mldsaNative11Coords x 0) ⟨mldsaNative11Entry, by simp [fieldRegistry], rfl⟩ rfl
     mldsaNativeField11_card (fun _ hc => GKR.Fold.ExtCode.extDecode_natCast_of_lt (by norm_num) hc)
     mldsaNative11Coords_natCast mldsaNative11Coords_algebraMap
-    (fun _ hx => by rwa [RealizedProgram.fq11Node, if_pos rfl] at hx)
-    (by rw [RealizedProgram.fq11Node, if_neg (by decide)])
+    (fun _ hx => (RealizedProgram.mem_subfieldNode_iff RealizedProgram.fq11_nodeDeg_prime).1 hx)
+    (RealizedProgram.subfieldNode_name (name := mldsaNative11Entry.spec.name) mldsaNativeField11_card)
 
 /-- **`F_q^11` reads linearly** (`FieldInterp.ReadLinear`): its integer reading is the constant
 coordinate, additive (`mldsaNative11Coords_add`). -/
@@ -174,29 +165,23 @@ namespace GordieHowe.Falcon512.Ring.Carrier.ROMParams
 
 open RealizedProgram.Export RelativePacking
 
-/-- **The nodes of Goldilocks²**: `GF(p^1)` is the prime subfield `F_p`, any other name the
-field. -/
-def _root_.GordieHowe.RealizedProgram.gold2Node (s : String) : AddSubgroup GoldilocksExt2 :=
-  if s = "GF(p^1)" then (fixedField GoldilocksExt2 pGold 1).toSubring.toAddSubgroup else ⊤
-
-/-- Membership in a node of Goldilocks² is decidable (one exponentiation for `F_p`). -/
-instance _root_.GordieHowe.RealizedProgram.gold2NodeDec (s : String) : DecidablePred (· ∈ RealizedProgram.gold2Node s) := fun x => by
-  unfold RealizedProgram.gold2Node
-  split
-  · exact decidableMemFixedField (p := pGold) (m := 1) x
-  · exact isTrue (AddSubgroup.mem_top x)
-
 /-- **Goldilocks² as a field of the program**: the registry entry, `GoldilocksExt2`, constants as
 coefficient vectors (`GKR.Fold.extDecode`), the integer reading the constant coordinate, the nodes
-`gold2Node`, no bit coordinates (an odd field). -/
+its subfields (`subfieldNode`), no bit coordinates (an odd field). -/
 def _root_.GordieHowe.RealizedProgram.gold2 : RealizedProgram.FieldInterp where
   spec := goldilocksExt2Entry.spec
   K := GoldilocksExt2
   decode := GKR.Fold.extDecode (fun c : ℕ => (c : ZMod pGold)) 64 2
   toNat x := (goldilocksExt2Coords x 0).val
-  node := RealizedProgram.gold2Node
-  memDec := RealizedProgram.gold2NodeDec
+  node := RealizedProgram.subfieldNode GoldilocksExt2 pGold 2 goldilocksExt2Entry.spec.name
+  memDec := RealizedProgram.subfieldNodeDec GoldilocksExt2 pGold 2 goldilocksExt2Entry.spec.name
   coord _ _ _ := false
+
+/-- The node `GF(p^1)` of `Goldilocks^2` has degree `1`. -/
+theorem _root_.GordieHowe.RealizedProgram.gold2_nodeDeg_prime :
+    Subfields.nodeDegN pGold 2 RealizedProgram.gold2.spec.name "GF(p^1)" = some 1 := by
+  change Subfields.nodeDegN pGold 2 "Goldilocks^2" "GF(p^1)" = some 1
+  decide +kernel
 
 /-- **The model of Goldilocks²** at its prime subfield `GF(p^1)`
 (`FieldInterp.model_of_primeCoord`): the registry entry `goldilocksExt2Entry` (cardinality `p^2`,
@@ -208,8 +193,8 @@ theorem _root_.GordieHowe.RealizedProgram.gold2_model : RealizedProgram.gold2.Mo
     goldilocksExt2_card
     (fun _ hc => GKR.Fold.ExtCode.extDecode_natCast_of_lt (by norm_num [pGold]) hc)
     goldilocksExt2Coords_natCast goldilocksExt2Coords_algebraMap
-    (fun _ hx => by rwa [RealizedProgram.gold2Node, if_pos rfl] at hx)
-    (by rw [RealizedProgram.gold2Node, if_neg (by decide)])
+    (fun _ hx => (RealizedProgram.mem_subfieldNode_iff RealizedProgram.gold2_nodeDeg_prime).1 hx)
+    (RealizedProgram.subfieldNode_name (name := goldilocksExt2Entry.spec.name) goldilocksExt2_card)
 
 /-- **Goldilocks² reads linearly** (`FieldInterp.ReadLinear`): its integer reading is the constant
 coordinate, additive (`goldilocksExt2Coords_add`). -/
@@ -245,29 +230,23 @@ namespace GordieHowe.Falcon512.Ring.Carrier.QROMParams
 
 open RealizedProgram.Export RelativePacking
 
-/-- **The nodes of Goldilocks⁴**: `GF(p^1)` is the prime subfield `F_p`, any other name the
-field. -/
-def _root_.GordieHowe.RealizedProgram.gold4Node (s : String) : AddSubgroup GoldilocksExt4 :=
-  if s = "GF(p^1)" then (fixedField GoldilocksExt4 pGold 1).toSubring.toAddSubgroup else ⊤
-
-/-- Membership in a node of Goldilocks⁴ is decidable (one exponentiation for `F_p`). -/
-instance _root_.GordieHowe.RealizedProgram.gold4NodeDec (s : String) : DecidablePred (· ∈ RealizedProgram.gold4Node s) := fun x => by
-  unfold RealizedProgram.gold4Node
-  split
-  · exact decidableMemFixedField (p := pGold) (m := 1) x
-  · exact isTrue (AddSubgroup.mem_top x)
-
 /-- **Goldilocks⁴ as a field of the program**: the registry entry, `GoldilocksExt4`, constants as
 coefficient vectors (`GKR.Fold.extDecode`), the integer reading the constant coordinate, the nodes
-`gold4Node`, no bit coordinates (an odd field). -/
+its subfields (`subfieldNode`), no bit coordinates (an odd field). -/
 def _root_.GordieHowe.RealizedProgram.gold4 : RealizedProgram.FieldInterp where
   spec := goldilocksExt4Entry.spec
   K := GoldilocksExt4
   decode := GKR.Fold.extDecode (fun c : ℕ => (c : ZMod pGold)) 64 4
   toNat x := (goldilocksExt4Coords x 0).val
-  node := RealizedProgram.gold4Node
-  memDec := RealizedProgram.gold4NodeDec
+  node := RealizedProgram.subfieldNode GoldilocksExt4 pGold 4 goldilocksExt4Entry.spec.name
+  memDec := RealizedProgram.subfieldNodeDec GoldilocksExt4 pGold 4 goldilocksExt4Entry.spec.name
   coord _ _ _ := false
+
+/-- The node `GF(p^1)` of `Goldilocks^4` has degree `1`. -/
+theorem _root_.GordieHowe.RealizedProgram.gold4_nodeDeg_prime :
+    Subfields.nodeDegN pGold 4 RealizedProgram.gold4.spec.name "GF(p^1)" = some 1 := by
+  change Subfields.nodeDegN pGold 4 "Goldilocks^4" "GF(p^1)" = some 1
+  decide +kernel
 
 /-- **The model of Goldilocks⁴** at its prime subfield `GF(p^1)`
 (`FieldInterp.model_of_primeCoord`): the registry entry `goldilocksExt4Entry` (cardinality `p^4`,
@@ -279,8 +258,8 @@ theorem _root_.GordieHowe.RealizedProgram.gold4_model : RealizedProgram.gold4.Mo
     goldilocksExt4_card
     (fun _ hc => GKR.Fold.ExtCode.extDecode_natCast_of_lt (by norm_num [pGold]) hc)
     goldilocksExt4Coords_natCast goldilocksExt4Coords_algebraMap
-    (fun _ hx => by rwa [RealizedProgram.gold4Node, if_pos rfl] at hx)
-    (by rw [RealizedProgram.gold4Node, if_neg (by decide)])
+    (fun _ hx => (RealizedProgram.mem_subfieldNode_iff RealizedProgram.gold4_nodeDeg_prime).1 hx)
+    (RealizedProgram.subfieldNode_name (name := goldilocksExt4Entry.spec.name) goldilocksExt4_card)
 
 /-- **Goldilocks⁴ reads linearly** (`FieldInterp.ReadLinear`): its integer reading is the constant
 coordinate, additive (`goldilocksExt4Coords_add`). -/

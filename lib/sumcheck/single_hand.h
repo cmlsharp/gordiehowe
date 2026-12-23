@@ -58,6 +58,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -156,8 +157,9 @@ class SingleHand {
     std::vector<size_t> cuts;
   };
   struct LayerIndex {
-    // BY_L adds into the bound hand (q), BY_R into the other (qr).
-    Pass by_l, by_r;
+    // BY_R adds into the hand the rounds do not bind (qr), which prover and
+    // verifier both compute.
+    Pass by_r;
     size_t nassert = 0;
     // The layer's outputs: the wires of the layer above, or the circuit's.
     size_t nout = 0;
@@ -168,6 +170,12 @@ class SingleHand {
     size_t weights(size_t ly) const {
       return l[ly].nassert + (ly == 0 ? l[0].nout : 0);
     }
+    // Per layer the pass that adds into the bound hand (q), which only the
+    // prover computes: built from the circuit by prepare_prover (a
+    // prover's load) or else its first bound_hand (by one thread), so a
+    // verifier never builds it.
+    mutable std::once_flag by_l_once;
+    mutable std::vector<Pass> by_l;
   };
 
   // A piece holds at least kPieceTerms terms (the grain of the passes
@@ -177,46 +185,29 @@ class SingleHand {
       Field::kCharacteristicTwo ? 4096 : 1024;
   static constexpr size_t kPieces = 64;
 
+  // Builds the index's prover-only pass (Index::by_l) of circuit C, once:
+  // a prover calls it at its load; bound_hand calls it otherwise.
+  static void prepare_prover(const Circuit<Field> &c, const Index &ix,
+                             const Field &F) {
+    std::call_once(ix.by_l_once, [&] {
+      ix.by_l.resize(c.nl);
+      for (size_t k = 0; k < c.nl; ++k) {
+        LayerIndex li;
+        ix.by_l[k] = sorted(layer_terms(c, k, F, li), size_t(c.l[k].nw));
+      }
+    });
+  }
+
   static std::unique_ptr<Index> index(const Circuit<Field> &c,
                                       const Field &F) {
     check(c.logc == 0 && c.nc == 1, "single-hand sumcheck: one copy");
     auto ix = std::make_unique<Index>();
     ix->l.resize(c.nl);
     for (size_t ly = 0; ly < c.nl; ++ly) {
-      const Layer<Field> &layer = c.l[ly];
-      const Quad<Field> &quad = *layer.quad;
       LayerIndex &li = ix->l[ly];
-      li.nout = ly == 0 ? size_t(c.nv) : size_t(c.l[ly - 1].nw);
-      const size_t nw = size_t(layer.nw), n = size_t(quad.size());
-      check((nw >> layer.logw) == 0 || nw == (size_t(1) << layer.logw),
-            "single-hand sumcheck: nw <= 2^logw");
-      const auto &dt = quad.deltas();
-      const auto &vc = quad.delta_indices();
-      const auto &kv = quad.constants();
-      check(kv.size() <= kPayload, "single-hand sumcheck: constants");
-      std::vector<Term> t(n);
-      uint32_t g = 0, h0 = 0, h1 = 0;
-      for (size_t i = 0; i < n; ++i) {
-        const auto &d = dt[vc[i]];
-        g += uint32_t(d.dg);
-        h0 += uint32_t(d.dh[0]);
-        h1 += uint32_t(d.dh[1]);
-        check(size_t(g) < li.nout && size_t(h0) < nw && size_t(h1) < nw,
-              "single-hand sumcheck: a term's wires");
-        uint32_t k;
-        if (kv[d.vi] == F.zero()) {
-          check(li.nassert < kPayload, "single-hand sumcheck: assertions");
-          k = (kAssert << kKindShift) | uint32_t(li.nassert++);
-        } else if (kv[d.vi] == F.one()) {
-          k = kUnit << kKindShift;
-        } else {
-          k = (kScaled << kKindShift) | d.vi;
-        }
-        t[i] = Term{h1, h0, g, k};
-      }
-      li.by_l = sorted(t, nw);
+      std::vector<Term> t = layer_terms(c, ly, F, li);
       for (auto &x : t) std::swap(x.out, x.in);
-      li.by_r = sorted(t, nw);
+      li.by_r = sorted(t, size_t(c.l[ly].nw));
     }
     return ix;
   }
@@ -227,6 +218,19 @@ class SingleHand {
   struct LayerChallenges {
     std::vector<Elt> z;
     Elt r, alpha;
+  };
+
+  // The working vectors of prove and replay: the layer weights A and RHO,
+  // the round challenges Z, the monomial weights MM and the other hand QR,
+  // and the prover's bound hand Q and its fold targets QS, WS and WS2. A
+  // caller that keeps one from run to run (gordiehowe/compiler/
+  // prover_scratch.h) writes pages the process already holds; each vector
+  // is resized and written before it is read, so a run reads nothing an
+  // earlier run left. WEIGHTS, the runs' result, trades its storage with
+  // A's.
+  struct Work {
+    std::vector<Elt> a, rho, z;
+    parallel::Buffer<Elt> mm, qr, q, qs, ws, ws2;
   };
 
   // The first point of layer LY on TS: the previous layer's alpha (LY > 0;
@@ -251,24 +255,31 @@ class SingleHand {
   // them): the challenges of every layer into CH and the input weights
   // into WEIGHTS (one per wire of the last layer). With AUX (the prover's
   // replay of its own proof) the input weights are AUX and no weight
-  // vector is computed.
+  // vector is computed. WORK: the working vectors, when the caller keeps
+  // them.
   template <class Hash>
   static void replay(const Circuit<Field> &c, const Index &ix, const Elt *msg,
                      BasicTranscript<Hash> &ts,
                      std::vector<LayerChallenges> &ch,
                      std::vector<Elt> &weights, const std::vector<Elt> *aux,
-                     const Field &F, IssuedRounds* cut = nullptr) {
+                     const Field &F, Work *work = nullptr,
+                     IssuedRounds *cut = nullptr) {
+    // CUT (the verifier's, a 16-byte field with SHA-256 only): the rounds
+    // replayed for an aggregate (replay_issued), whose obligations CUT
+    // records or, when its segment is replayed, takes. Without a cut, or
+    // when the cut replay fails, the ordinary replay runs with the
+    // transcript marked exhausted, so no proof is accepted.
     if (cut) {
       if constexpr (std::is_same_v<Hash, SHA256> && Field::kBytes == 16) {
         if (!aux && replay_issued(c, ix, msg, ts, ch, weights, F, *cut)) return;
       }
-      // Complete ordinary replay to keep the rest of the verifier's
-      // dimensions valid. No exhausted branch is accepted at the join.
       ts.absorb_exhausted(true);
     }
     ch.assign(c.nl, LayerChallenges{});
-    std::vector<Elt> a, rho;
-    parallel::Buffer<Elt> mm, qr;
+    Work own;
+    Work &wk = work != nullptr ? *work : own;
+    std::vector<Elt> &a = wk.a, &rho = wk.rho;
+    parallel::Buffer<Elt> &mm = wk.mm, &qr = wk.qr;
     size_t at = 0;
     for (size_t ly = 0; ly < c.nl; ++ly) {
       const size_t logw = c.l[ly].logw;
@@ -292,10 +303,10 @@ class SingleHand {
       ch[c.nl - 1].alpha = ts.elt(F);
       if (aux == nullptr) combine(a, mm, qr, ch[c.nl - 1].alpha, F);
     }
+    weights.swap(a);
     if (aux != nullptr) {
-      weights = *aux;
-    } else {
-      weights = std::move(a);
+      parallel::reserve_large(weights, aux->size());
+      weights.assign(aux->begin(), aux->end());
     }
   }
 
@@ -308,18 +319,23 @@ class SingleHand {
   // INPUT, when given, is the last layer's input in place of IN's (which
   // is then null: ProverLayers::eval_circuit on a kept input).
   // REQUIRE_SATISFIED checks each layer's claim against its terminal
-  // values; a test clears it to prove an unsatisfied circuit.
+  // values; a test clears it to prove an unsatisfied circuit. WORK: the
+  // working vectors, when the caller keeps them.
   template <class Hash>
   static void prove(const Circuit<Field> &c, const Index &ix,
                     const std::vector<std::unique_ptr<Dense<Field>>> &in,
                     const Elt *pads, std::vector<Elt> &msg,
                     std::vector<Elt> &weights, BasicTranscript<Hash> &ts,
                     const Field &F, bool require_satisfied = true,
-                    const Dense<Field> *input = nullptr) {
+                    const Dense<Field> *input = nullptr,
+                    Work *work = nullptr) {
     msg.clear();
     msg.reserve(message_size(c));
-    std::vector<Elt> a, rho, z;
-    parallel::Buffer<Elt> mm, qr, q, qs, ws, ws2;
+    Work own;
+    Work &wk = work != nullptr ? *work : own;
+    std::vector<Elt> &a = wk.a, &rho = wk.rho, &z = wk.z;
+    parallel::Buffer<Elt> &mm = wk.mm, &qr = wk.qr, &q = wk.q, &qs = wk.qs,
+                          &ws = wk.ws, &ws2 = wk.ws2;
     Elt alpha = F.zero();
     // The previous layer's terminal values; the claim <a, V> is zero on
     // the circuit's outputs.
@@ -391,7 +407,7 @@ class SingleHand {
       alpha = ts.elt(F);
       combine(a, mm, qr, alpha, F);
     }
-    weights = std::move(a);
+    weights.swap(a);
   }
 
   // The monomial weights mm[i] = prod_j z_j^(bit_j(i)) for i < N, as the
@@ -527,6 +543,45 @@ class SingleHand {
            ts.pending_segment(cut.segment, cut.payload);
   }
 
+  // The terms of layer LY of C in the order of its Quad, each with OUT its
+  // bound hand h[1] and IN the other h[0]; sets LI's output count and
+  // assertion count (an assertion term's payload numbers it in this order).
+  static std::vector<Term> layer_terms(const Circuit<Field> &c, size_t ly,
+                                       const Field &F, LayerIndex &li) {
+    const Layer<Field> &layer = c.l[ly];
+    const Quad<Field> &quad = *layer.quad;
+    li.nout = ly == 0 ? size_t(c.nv) : size_t(c.l[ly - 1].nw);
+    li.nassert = 0;
+    const size_t nw = size_t(layer.nw), n = size_t(quad.size());
+    check((nw >> layer.logw) == 0 || nw == (size_t(1) << layer.logw),
+          "single-hand sumcheck: nw <= 2^logw");
+    const auto &dt = quad.deltas();
+    const auto &vc = quad.delta_indices();
+    const auto &kv = quad.constants();
+    check(kv.size() <= kPayload, "single-hand sumcheck: constants");
+    std::vector<Term> t(n);
+    uint32_t g = 0, h0 = 0, h1 = 0;
+    for (size_t i = 0; i < n; ++i) {
+      const auto &d = dt[vc[i]];
+      g += uint32_t(d.dg);
+      h0 += uint32_t(d.dh[0]);
+      h1 += uint32_t(d.dh[1]);
+      check(size_t(g) < li.nout && size_t(h0) < nw && size_t(h1) < nw,
+            "single-hand sumcheck: a term's wires");
+      uint32_t k;
+      if (kv[d.vi] == F.zero()) {
+        check(li.nassert < kPayload, "single-hand sumcheck: assertions");
+        k = (kAssert << kKindShift) | uint32_t(li.nassert++);
+      } else if (kv[d.vi] == F.one()) {
+        k = kUnit << kKindShift;
+      } else {
+        k = (kScaled << kKindShift) | d.vi;
+      }
+      t[i] = Term{h1, h0, g, k};
+    }
+    return t;
+  }
+
   // T sorted by OUT (a stable counting sort over NW indices), with its
   // pieces.
   static Pass sorted(const std::vector<Term> &t, size_t nw) {
@@ -602,7 +657,8 @@ class SingleHand {
                          const std::vector<Elt> &a, const std::vector<Elt> &rho,
                          const Elt *w, parallel::Buffer<Elt> &q,
                          const Field &F) {
-    pass(ix.l[ly].by_l, a.data(), rho.data(),
+    prepare_prover(c, ix, F);
+    pass(ix.by_l[ly], a.data(), rho.data(),
          c.l[ly].quad->constants().data(), w, size_t(c.l[ly].nw), q, F);
   }
 
@@ -623,6 +679,7 @@ class SingleHand {
                       const parallel::Buffer<Elt> &qr, const Elt &alpha,
                       const Field &F) {
     const size_t n = mm.size();
+    parallel::reserve_large(a, n);
     a.resize(n);
     parallel::for_chunks(n, parallel::grain_for(n, parallel::kChunks),
                          [&](size_t b, size_t e) {

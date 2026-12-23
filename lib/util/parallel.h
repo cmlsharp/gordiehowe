@@ -27,6 +27,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
+
 namespace proofs::parallel {
 
 // Runs FN(I) for I in [0, N), possibly concurrently, returning when all
@@ -130,6 +134,38 @@ inline size_t grain_for(size_t n, size_t k) {
 // so that chunk boundaries never depend on the thread count.
 constexpr size_t kChunks = 16;
 
+// Advises the kernel that it may back the whole 2 MiB pages inside
+// [P, P + BYTES) with huge pages (Linux transparent huge pages in madvise
+// mode), when BYTES is at least kHugeAdvice. A large buffer the allocator
+// maps fresh would otherwise fault in one 4 KiB page at a time. Elsewhere,
+// or below the size, it does nothing. The advice changes no value.
+inline constexpr size_t kHugeAdvice = size_t(4) << 20;
+inline void advise_huge(void *p, size_t bytes) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+  if (bytes < kHugeAdvice) return;
+  constexpr uintptr_t kHuge = uintptr_t(1) << 21;
+  const uintptr_t lo =
+      (reinterpret_cast<uintptr_t>(p) + kHuge - 1) & ~(kHuge - 1);
+  const uintptr_t hi = (reinterpret_cast<uintptr_t>(p) + bytes) & ~(kHuge - 1);
+  if (hi > lo)
+    (void)madvise(reinterpret_cast<void *>(lo), hi - lo, MADV_HUGEPAGE);
+#else
+  (void)p;
+  (void)bytes;
+#endif
+}
+
+// V with room for N elements, its new storage given the huge-page advice
+// before anything is written there: for a large std::vector that a proof
+// fills to its size once. V keeps its elements; with room already for N,
+// nothing changes.
+template <class V>
+void reserve_large(V &v, size_t n) {
+  if (v.capacity() >= n) return;
+  v.reserve(n);
+  advise_huge(v.data(), n * sizeof(typename V::value_type));
+}
+
 // An allocator whose value-initialization of an element writes nothing:
 // a vector sized with it (resize, the count constructor) leaves its new
 // elements as the allocation made them. Its element types are field
@@ -137,14 +173,19 @@ constexpr size_t kChunks = 16;
 // the allocation creates. A kernel whose chunks write every element of
 // such a vector touches each page first on the thread that fills it; a
 // std::vector would write every element first on the calling thread, one
-// page fault after another, before the chunks run.
+// page fault after another, before the chunks run. A large allocation
+// takes the huge-page advice (advise_huge).
 template <class T>
 struct ForOverwrite {
   using value_type = T;
   ForOverwrite() = default;
   template <class U>
   ForOverwrite(const ForOverwrite<U> &) {}  // NOLINT
-  T *allocate(size_t n) { return std::allocator<T>().allocate(n); }
+  T *allocate(size_t n) {
+    T *p = std::allocator<T>().allocate(n);
+    advise_huge(p, n * sizeof(T));
+    return p;
+  }
   void deallocate(T *p, size_t n) { std::allocator<T>().deallocate(p, n); }
   template <class U>
   void construct(U *) noexcept {

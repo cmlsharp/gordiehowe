@@ -43,7 +43,7 @@ bool products(const bench::Flags &flags, size_t count, size_t reps) {
   witness.set(z, c);
   return bench_hook::run(*compiled, statement, [&] { return witness; },
                          {"aggregation-products", P::kId},
-                         bench_hook::hook_options(flags), reps);
+                         bench_hook::hook_options(flags), flags.num("warmups"), reps);
 }
 
 int measure(const bench::Flags &flags) {
@@ -65,7 +65,8 @@ int measure(const bench::Flags &flags) {
     auto compiled = compile(app.cs, mac_profile<P>("aggregation-keccak"));
     const bool ok = bench_hook::run(
         *compiled, app.statement(), [&] { return app.witness(); },
-        {"aggregation-keccak", P::kId}, bench_hook::hook_options(flags), reps);
+        {"aggregation-keccak", P::kId}, bench_hook::hook_options(flags), flags.num("warmups"),
+        reps);
     return ok ? 0 : 1;
   });
 }

@@ -496,19 +496,20 @@ theorem gkrShapeFracs_eq (x : DomainFig) (hx : x.N = N) :
 /-- **The masks' prefix cells at the domain's arm are the numbers'** (`FieldReady.np_eq` without
 the Frobenius response, `FieldReady.npFree_eq` with it). -/
 theorem npAt_eq_nums (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d)) :
-    R.npAt (frobB R.forms.commitment R.Pk.p) = (N).npArm := by
+    R.npAt (frobB R.forms.commitment R.Pk.p R.forms.chain) = (N).npArm := by
   change _ = bif (N).frob then ForkReader.npFreeN d P D else ForkReader.npN d P D
   rw [frob_eq R]
-  cases hb : frobB R.forms.commitment R.Pk.p
+  cases hb : frobB R.forms.commitment R.Pk.p R.forms.chain
   · exact R.np_eq hD hc
-  · exact R.npFree_eq hD hc (frobB_eq_true.1 hb).2
+  · exact R.npFree_eq hD hc (frobB_eq_true.1 hb).2.1
 
 /-- **The parts' fractions are the numbers'** at every forms and either arm, the certificate at
 the numbers' opening figures (`npAt_eq_nums`, `frob_eq`). -/
 theorem partFracs_eq (hbat : ir.batchesB = true)
     (hD : R.Pk.desc D = D) (hc : MasksCover D (P.packingOf d))
     (x : DomainFig) (hx : x.N = N) (hf : R.cert.fig = x.fig) :
-    R.partFracsAt (ir.gkrShapeFracs d x.q R.forms.gkr) x.q (frobB R.forms.commitment R.Pk.p) =
+    R.partFracsAt (ir.gkrShapeFracs d x.q R.forms.gkr) x.q
+    (frobB R.forms.commitment R.Pk.p R.forms.chain) =
       x.partFracs := by
   rw [FieldReady.partFracsAt, batchFracsOf_eq R hbat x hx, ← gkr_eq (D := D) R,
     gkrShapeFracs_eq x hx, npAt_eq_nums R hD hc, hf, rs_length (D := D) R, DomainFig.partFracs,
@@ -621,15 +622,6 @@ theorem figKq_eq :
     Nat.log2_eq_log_two]
   congr 2
   exact sum_indexed x _ _ fun i => (nBranch_eq (D := D i) (R i) hbat).trans
-    (congrArg (fun n => n.batches.length + 1) (hN i).symm)
-
-include hbat hN hf in
-/-- **The digest count is the descriptor count.** -/
-theorem figDigests_eq :
-    figDigests R = digestsN ir (List.ofFn x) := by
-  rw [figDigests, digestsN, figRounds_eq R x D hbat hN hf, List.length_ofFn]
-  congr 2
-  exact sup_indexed x _ _ fun i => (nBranch_eq (D := D i) (R i) hbat).trans
     (congrArg (fun n => n.batches.length + 1) (hN i).symm)
 
 include hf in

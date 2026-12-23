@@ -170,7 +170,7 @@ noncomputable def fieldForkHonestFree (h : R.FrobOk) :
 /-- **The arm of domain `d`'s forked circuit proof at whether it has the Frobenius response**
 (`frobB`, given as `b` with its equation): the tree domain's (`fieldForkShape`) or the
 product-free domain's (`fieldForkShapeFree`). -/
-def fieldForkShapeArm : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+def fieldForkShapeArm : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
     FieldProof.BranchShape (fieldProofOf src R b hb).Pub (fieldProofOf src R b hb).Wit
   | false, hb => ir.fieldForkShape src R hb
   | true, hb => ir.fieldForkShapeFree src R (R.frobOk hb)
@@ -182,7 +182,7 @@ dispatch does not reduce. The fields whose types read the number of branches (th
 the verdict) dispatch one by one. A plain definition, as are the arm and the oracle's dispatch: the
 kernel compares two applications of it argument by argument, and never reduces the dispatch at a
 domain whose `frobB` does not reduce. -/
-def fieldForkShapeOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) :
+def fieldForkShapeOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) :
     FieldProof.BranchShape (fieldProofOf src R b hb).Pub (fieldProofOf src R b hb).Wit where
   Com := (fieldForkShapeArm src R b hb).Com
   nc := (fieldForkShapeArm src R b hb).nc
@@ -219,13 +219,14 @@ def fieldForkShapeOf (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b) :
     | true, hb => (ir.fieldForkShapeFree src R (R.frobOk hb)).V
 
 /-- **How domain `d`'s forked verdict reads its oracle message** at its dispatch. -/
-def fieldForkOracleOf : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+def fieldForkOracleOf : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
     (fieldForkShapeOf src R b hb).Oracle
   | false, hb => ir.fieldForkOracle src R hb
   | true, hb => ir.fieldForkOracleFree src R (R.frobOk hb)
 
 /-- **The forked soundness of domain `d`** at its dispatch, for its circuit proof's relation. -/
-noncomputable def fieldForkFullOf : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+noncomputable def fieldForkFullOf : (b : Bool) →
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
     (fieldForkShapeOf src R b hb).Sound (fieldProofOf src R b hb).holds
   | false, hb => ir.fieldForkFull src R hb
   | true, hb => (ir.fieldForkSoundFree src R (R.frobOk hb)).toFork
@@ -234,21 +235,23 @@ noncomputable def fieldForkFullOf : (b : Bool) → (hb : frobB R.forms.commitmen
 
 Running time: that of `fieldForkSim` or `fieldForkSimFree`. This running time is argued here,
 not proved in Lean. -/
-def fieldForkSimOf : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+def fieldForkSimOf : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
     (fieldForkShapeOf src R b hb).Simulator (fieldForkOracleOf src R b hb)
   | false, hb => fieldForkSim src R hb
   | true, hb => fieldForkSimFree src R (R.frobOk hb)
 
 /-- **The honest prover of domain `d`'s forked circuit proof** at its dispatch
 (`TreeFork.Sound.honest`). -/
-noncomputable def fieldForkHonestOf : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p = b) →
+noncomputable def fieldForkHonestOf : (b : Bool) →
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b) →
     (fieldForkShapeOf src R b hb).Honest (ir.Cell d → (I (ir.domainField d)).K)
   | false, hb => (ir.fieldForkSound src R hb).honest (fieldForkHonest src R TA hb)
   | true, hb => (ir.fieldForkSoundFree src R (R.frobOk hb)).honest
       (fieldForkHonestFree src R TA (R.frobOk hb))
 
 /-- **Completeness of domain `d`'s forked circuit proof** at its dispatch. -/
-theorem fieldForkHonestOf_accepts : ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+theorem fieldForkHonestOf_accepts : ∀ (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
     (fieldForkHonestOf src R TA b hb).Accepts (ir.HonestDom d)
   | false, hb => (ir.fieldForkSound src R hb).accepts (fieldForkHonest src R TA hb)
   | true, hb => (ir.fieldForkSoundFree src R (R.frobOk hb)).accepts
@@ -256,7 +259,8 @@ theorem fieldForkHonestOf_accepts : ∀ (b : Bool) (hb : frobB R.forms.commitmen
 
 /-- **Zero knowledge of domain `d`'s forked circuit proof** at its dispatch: the simulator is
 perfect on the honest domain. -/
-theorem fieldForkSimOf_perfect : ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p = b),
+theorem fieldForkSimOf_perfect : ∀ (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
     (fieldForkSimOf src R b hb).Perfect (fieldForkHonestOf src R TA b hb) (ir.HonestDom d)
   | false, hb => (ir.fieldForkSound src R hb).perfect (fieldForkHonest src R TA hb)
   | true, hb => (ir.fieldForkSoundFree src R (R.frobOk hb)).perfect

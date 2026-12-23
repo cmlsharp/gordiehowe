@@ -10,20 +10,20 @@ namespace {
 
 using Word = BasicDigest<SHA256>;
 
-PendingMerkleOpening<SHA256> opening(size_t n, std::vector<size_t> positions) {
+MerkleOpening<SHA256> opening(size_t n, std::vector<size_t> positions) {
   BasicMerkleTree<SHA256> tree(n);
   for (size_t i = 0; i < n; ++i) {
     Word leaf{};
     leaf.data[0] = i + 1;
     tree.set_leaf(i, leaf);
   }
-  PendingMerkleOpening<SHA256> claim(MerklePathEncoding::kComplete);
+  MerkleOpening<SHA256> claim;
   claim.root = tree.build_tree();
   claim.tree_size = n;
   claim.positions = std::move(positions);
   for (size_t i : claim.positions) claim.leaves.push_back(tree.layers_[n + i]);
-  claim.sibling_count = tree.generate_compressed_proof(
-      claim.siblings, claim.positions.data(), claim.positions.size());
+  tree.generate_compressed_proof(claim.siblings, claim.positions.data(),
+                                 claim.positions.size());
   return claim;
 }
 
@@ -34,8 +34,8 @@ TEST(GordieHoweMerkleCut, RoundTripWithMixedDepthAndSharedAncestors) {
     ASSERT_TRUE(cut);
     std::vector<Word> literal;
     auto path = split_merkle_path(claim, *cut, depth, literal);
-    ASSERT_EQ(literal.size(), cut->top ? claim.sibling_count - depth + 1
-                                      : claim.sibling_count);
+    ASSERT_EQ(literal.size(), cut->top ? claim.siblings.size() - depth + 1
+                                      : claim.siblings.size());
     auto derived = check_merkle_remainder<SHA256>(claim, *cut, depth, literal);
     ASSERT_TRUE(derived);
     EXPECT_EQ(derived->leaf, path.leaf);
@@ -62,9 +62,9 @@ TEST(GordieHoweMerkleCut, UsesCanonicalTranscriptPositionsAndCount) {
   ASSERT_TRUE(cut);
   EXPECT_NE(cut->top, 0u);
   EXPECT_FALSE(plan_merkle_cut(claim, 0));
-  ++claim.sibling_count;
+  claim.siblings.push_back(claim.siblings.back());
   EXPECT_FALSE(plan_merkle_cut(claim, 3));
-  --claim.sibling_count;
+  claim.siblings.pop_back();
   claim.positions[1] = claim.positions[0];
   EXPECT_FALSE(plan_merkle_cut(claim, 3));
   claim.positions[1] = claim.tree_size;
@@ -108,7 +108,7 @@ TEST(GordieHoweMerkleForest, CanonicalOpeningsShareEveryInteriorNode) {
   const auto plan = MerkleForest::make(claims);
   ASSERT_TRUE(plan);
   EXPECT_EQ(plan->public_ports, 2+3+2);
-  EXPECT_EQ(plan->siblings.size(), claims[0].sibling_count + claims[1].sibling_count);
+  EXPECT_EQ(plan->siblings.size(), claims[0].siblings.size() + claims[1].siblings.size());
   EXPECT_EQ(plan->edges.size(), plan->siblings.size()+5-2);
   EXPECT_TRUE(plan->witness(claims));
   claims[0].siblings[0].data[0] ^= 1;

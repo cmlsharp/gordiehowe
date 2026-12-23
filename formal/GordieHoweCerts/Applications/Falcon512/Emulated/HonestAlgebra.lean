@@ -48,17 +48,13 @@ set_option linter.unusedSectionVars false
 
 /-- **Goldilocks²'s node `GF(p^1)` is its prime subfield.** -/
 instance instPrimeNodeGold2 : Ring.PrimeNode RealizedProgram.gold2 :=
-  ⟨⟨RelativePacking.fixedField _ pGold 1, fun x => by
-    change x ∈ gold2Node "GF(p^1)" ↔ _
-    rw [gold2Node, if_pos rfl]
-    rfl⟩⟩
+  ⟨⟨RelativePacking.fixedField _ pGold 1, fun _ =>
+    RealizedProgram.mem_subfieldNode_iff (K := GoldilocksExt2) RealizedProgram.gold2_nodeDeg_prime⟩⟩
 
 /-- **Goldilocks⁴'s node `GF(p^1)` is its prime subfield.** -/
 instance instPrimeNodeGold4 : Ring.PrimeNode RealizedProgram.gold4 :=
-  ⟨⟨RelativePacking.fixedField _ pGold 1, fun x => by
-    change x ∈ gold4Node "GF(p^1)" ↔ _
-    rw [gold4Node, if_pos rfl]
-    rfl⟩⟩
+  ⟨⟨RelativePacking.fixedField _ pGold 1, fun _ =>
+    RealizedProgram.mem_subfieldNode_iff (K := GoldilocksExt4) RealizedProgram.gold4_nodeDeg_prime⟩⟩
 
 /-! ## Domain `A`'s committed values by role -/
 

@@ -31,11 +31,11 @@ section
 
 variable {ir : RealizedProgram} {I : Interp} {primeNodes : ℕ → List String} {S : Structure}
 
-/-- **The honest committed values off the source values are naturals**: committed generators'
-values (the convolutions' transformed values and committed readings among them), static
+/-- **The honest committed values off the source values and the key pads are naturals**: committed
+generators' values (the convolutions' transformed values and committed readings among them), static
 histograms, or `0`. -/
 theorem genCommitted_natCast_of_not_source (G : Gens) (x s : ir.Valuation I) {v : ℕ}
-    (hv : ¬ ir.IsSourceValue v) (i : ℕ) :
+    (hv : ¬ ir.IsSourceValue v) (hk : (G.at v).isKeyPad = false) (i : ℕ) :
     ∃ n : ℕ, ir.genCommitted I G x s v i = (n : (I (ir.valueField v)).K) := by
   unfold genCommitted
   rw [if_neg hv]
@@ -43,6 +43,9 @@ theorem genCommitted_natCast_of_not_source (G : Gens) (x s : ir.Valuation I) {v 
   · split_ifs
     · exact ⟨_, rfl⟩
     · exact ⟨0, by simp⟩
+  · rename_i hg
+    rw [hg] at hk
+    cases hk
   · unfold withGens
     rw [if_neg hv]
     split
@@ -55,6 +58,49 @@ theorem genCommitted_natCast_of_not_source (G : Gens) (x s : ir.Valuation I) {v 
       · exact ⟨_, rfl⟩
       · exact ⟨0, by simp⟩
     · exact ⟨0, by simp⟩
+
+/-- **Every value type contains `0`.** -/
+theorem inType_zero (F : FieldInterp) (t : VType) : F.InType t 0 := by
+  cases t
+  · exact .inl rfl
+  · exact AddSubgroup.zero_mem _
+  · trivial
+
+/-- **A key pad's honest value lies in its typed space** (`keyPadOkB`): its coordinate in `s` where
+that lies in the space, `0` otherwise. -/
+theorem genCommitted_keyPad (G : Gens) (x s : ir.Valuation I) {v p : ℕ}
+    (hv : ¬ ir.IsSourceValue v) (hg : G.at v = .keyPad p) (i : ℕ) :
+    ir.genCommitted I G x s v i = if ir.keyPadOkB I v (s v i) then s v i else 0 := by
+  simp only [genCommitted, if_neg hv, hg]
+
+/-- **A key pad's honest value lies in its type.** -/
+theorem inType_genCommitted_keyPad (G : Gens) (x s : ir.Valuation I) {v p : ℕ}
+    (hv : ¬ ir.IsSourceValue v) (hg : G.at v = .keyPad p) (i : ℕ) :
+    (I (ir.valueField v)).InType (ir.value v).type (ir.genCommitted I G x s v i) := by
+  rw [genCommitted_keyPad G x s hv hg]
+  split_ifs with h
+  · simp only [keyPadOkB, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact h.1
+  · exact inType_zero _ _
+
+/-- **A key pad's honest value lies in its node.** -/
+theorem mem_node_genCommitted_keyPad (G : Gens) (x s : ir.Valuation I) {v p : ℕ}
+    (hv : ¬ ir.IsSourceValue v) (hg : G.at v = .keyPad p) {nr : NodeRef}
+    (hn : (ir.value v).node = some nr) (i : ℕ) :
+    ir.genCommitted I G x s v i ∈ (I (ir.valueField v)).node nr.name := by
+  rw [genCommitted_keyPad G x s hv hg]
+  split_ifs with h
+  · simp only [keyPadOkB, hn, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact h.2
+  · exact AddSubgroup.zero_mem _
+
+/-- **A key pad's generator is a key pad's** (`CommittedFacts.keyPadGens`). -/
+theorem exists_keyPad_gen {G : Gens} {v : ℕ}
+    (hG : (ir.value v).kind.isKeyPad = (G.at v).isKeyPad) (hk : (ir.value v).kind = .keyPad) :
+    ∃ p, G.at v = .keyPad p := by
+  rw [hk] at hG
+  revert hG
+  cases G.at v <;> simp [Kind.isKeyPad, Gen.isKeyPad]
 
 variable (ir I) in
 /-- **The facts the honest committed values need** at the certificate's generators `G`: the source
@@ -75,9 +121,10 @@ structure CommittedFacts (G : Gens) : Prop where
   srcLatePads : ∀ v < ir.values.length, ir.IsSourceValue v → ir.IsLate v → ir.latePadTypeB v = true
   /-- The predicates the source values' intervals read are source predicates. -/
   ivlSource : ∀ q < ir.predicates.length, ir.ivlSourceB q = true
-  /-- Every value's type predicate names the value in its role (`typeRoleV`). -/
+  /-- Every value's type predicate names the value in its role, or is the link whose `y` operand
+  holds the value (`typeRoleV`). -/
   typeRoles : ∀ v < ir.values.length, ∀ q, (ir.value v).typeSource = .pred q →
-    (ir.predicate q).role = .type v
+    (ir.predicate q).role = .type v ∨ ir.linkTypeB v q = true
   /-- Every value bound to its digits is a source value and the record of a two-sided or digit
   lookup. -/
   boundRecs : ir.BoundRecs G
@@ -87,17 +134,21 @@ structure CommittedFacts (G : Gens) : Prop where
   groups : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, (ir.groupOf t g).lateMult = none →
     ((ir.groupOf t g).staticMult = none ∧ ir.members t g = []) ∨
       ∃ h, (ir.groupOf t g).staticMult = some h ∧ ir.StaticGroupFactsC G t g h
-  /-- Every committed cell is at a node of its source value's type. -/
+  /-- Every committed cell is at a node of its source value's type, or at none (`X_A`, a value
+  typed by a link). -/
   cellNodes : ∀ v < ir.values.length, ir.isCellValue (ir.value v).domain v = true →
-    ir.cellNodeB v = true
+    ir.cellNodeB v = true ∨ (ir.value v).node = none
   /-- The subgroup of every committed cell's node contains `1`. -/
   oneMem : ∀ v < ir.values.length, ir.isCellValue (ir.value v).domain v = true →
     ir.oneMemB I v = true
   /-- Every node-typed value that is no source value and no late value is a committed cell or a
-  two-pad copy whose type contains the naturals. -/
+  two-pad copy whose type contains the naturals, or a committed key pad or canonical-bits copy of
+  one. -/
   realTypes : ∀ v < ir.values.length, (ir.value v).typeSource = .node → ¬ ir.IsLate v →
-    ¬ ir.IsSourceValue v → (ir.privCellB v = true ∨ ir.modularCellsB v = true) ∧
-      ir.NatTyped I v
+    ¬ ir.IsSourceValue v → ((ir.privCellB v = true ∨ ir.modularCellsB v = true) ∧
+      ir.NatTyped I v) ∨ ir.keyPadCellB v = true
+  /-- A value is generated as a key pad exactly when it is one. -/
+  keyPadGens : ∀ v < ir.values.length, (ir.value v).kind.isKeyPad = (G.at v).isKeyPad
 
 variable (hwf : ir.WellFormed) (hI : I.Registered ir) (hL : I.Lawful ir primeNodes)
   {G : Gens} (R : ir.CommittedFacts I G) {x s l : ir.Valuation I} {c : ∀ k, (ir.layout I).Ch k}
@@ -140,22 +191,22 @@ theorem sourceSatAt_srcEnvC : ir.SourceSatAt SE :=
     R.srcNoMessage).2 hA.sat
 
 include hwf hI hL R hA in
-/-- **A value reading no challenge, no late value, no static histogram and no pad copy** reads at
-the source environment of the honest committed values as in the environment of the execution of
-the committed generators' values (`withGens`) at the default challenges: there the honest
+/-- **A value reading no challenge, no late value, no static histogram, no key pad and no pad
+copy** reads at the source environment of the honest committed values as in the environment of
+the execution of the committed generators' values (`withGens`) at the default challenges: there the honest
 committed values are those values, and a value bound to its digits, a source value, reads its
 phase-`0` value in both (`bindAsgC_bound_honest`). -/
 theorem reader_srcEnvC_eq_exec1 {w : ℕ}
     (he : (ir.readsT.getD w []).isEmpty = true)
     (hv : ∀ u ∈ ir.valReads ir.fuel w, (∀ t' g', G.at u ≠ .staticHist t' g') ∧
-      (ir.value u).kind.isPadCopy = false) :
+      (G.at u).isKeyPad = false ∧ (ir.value u).kind.isPadCopy = false) :
     ir.reader SE w =
       ir.reader (ir.execEnv I x (ir.withGens I G x s) 0 (ir.chal0 I)) w := by
   have hn := notMem_nodeReads_of_isEmpty hwf he
   refine read_congr_vals (e := SE)
     (e' := ir.execEnv I x (ir.withGens I G x s) 0 (ir.chal0 I)) rfl rfl _ w
     (fun c hc => absurd hc (hn _)) (fun u hu => absurd hu (hn _)) fun u hu => ?_
-  obtain ⟨hh, hpc⟩ := hv u hu
+  obtain ⟨hh, hkp, hpc⟩ := hv u hu
   rcases hb : (ir.value u).kind.isBound
   swap
   · have hs := (R.boundRecs u (lt_of_isBound hb) hb).1
@@ -176,6 +227,9 @@ theorem reader_srcEnvC_eq_exec1 {w : ℕ}
       split
       · rename_i t g hg
         exact absurd hg (hh t g)
+      · rename_i p hg
+        rw [hg] at hkp
+        cases hkp
       · rfl
   change (ir.bindAsg (ir.honestAsg I (ir.genCommitted I G x s) π)).val u = _
   rw [ir.bindAsg_val_of_isBound _ hb, honestAsg_val_eq_ite hpc', hval,
@@ -329,11 +383,32 @@ theorem srcTypesHold_srcEnvC : ir.SrcTypesHold SE := by
   intro v hv hts hgen i hi
   by_cases hsrc : ir.IsSourceValue v
   · exact hsat.types v hv hsrc hts i hi
-  · obtain ⟨hc | hm, hnat⟩ := R.realTypes v hv hts (fun hl => hsrc (hgen hl)) hsrc
+  · rcases R.realTypes v hv hts (fun hl => hsrc (hgen hl)) hsrc with ⟨hc | hm, hnat⟩ | hkc
     · rw [reader_srcEnvL_of_privCellB x _ _ c π hc hi]
-      obtain ⟨n, hn⟩ := genCommitted_natCast_of_not_source G x s hsrc i
+      obtain ⟨n, hn⟩ := genCommitted_natCast_of_not_source G x s hsrc
+        (by rw [← R.keyPadGens v hv, kind_of_privCellB hc]; rfl) i
       rw [hn]
       exact hnat.inType n
+    swap
+    · -- a committed key pad, or a canonical-bits copy of one
+      unfold keyPadCellB at hkc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hkc
+      obtain ⟨⟨⟨hkk, -⟩, hd⟩, hcv⟩ := hkc
+      have hcell : CellKey.val v i ∈ ir.cellKeys (ir.value v).domain :=
+        (ir.mem_cellKeys_val).2 ⟨hv, hcv, hi⟩
+      split at hkk
+      · rename_i hk
+        rw [reader_srcEnvL_copy x _ _ c π (.inr hk) hd hcell]
+        obtain ⟨p, hg⟩ := exists_keyPad_gen (R.keyPadGens v hv) hk
+        simp only [copyVal, hk]
+        exact inType_genCommitted_keyPad G x s hsrc hg i
+      · rename_i u hk
+        simp only [Bool.and_eq_true, beq_iff_eq] at hkk
+        rw [reader_srcEnvL_copy x _ _ c π (.inl ⟨u, _, hk⟩) hd hcell]
+        simp only [copyVal, hk, beq_self_eq_true, hkk.1, Bool.and_self, ite_true, keyPadCopyVal,
+          hkk.2]
+        cases ((I (ir.valueField u)).toNat _).testBit _ <;> simp [FieldInterp.ofBool, FieldInterp.InType]
+      · cases hkk
     · obtain ⟨n, hn⟩ := reader_srcEnvL_of_modularCellsB x _ _ c π hm hi
       rw [hn]
       exact hnat.inType n
@@ -350,11 +425,10 @@ theorem honestCellsC_base {d v i : ℕ} (h : CellKey.val v i ∈ ir.cellKeys d) 
     unfold isCellValue at hc
     simp only [Bool.and_eq_true, beq_iff_eq] at hc
     exact hc.1
-  have hB := R.cellNodes v hv (by rw [hdd]; exact hc)
-  unfold cellNodeB at hB
   rcases hnode : (ir.value v).node with _ | nr
-  · rw [hnode] at hB
-    cases hB
+  · simp only [cellBase, hnode, Set.mem_univ]
+  have hB := (R.cellNodes v hv (by rw [hdd]; exact hc)).resolve_right (by rw [hnode]; simp)
+  unfold cellNodeB at hB
   rw [hnode] at hB
   have h1 : (1 : (I (ir.domainField d)).K) ∈ (I (ir.domainField d)).node nr.name := by
     have := one_mem_of_oneMemB (R.oneMem v hv (by rw [hdd]; exact hc)) hnode
@@ -370,6 +444,8 @@ theorem honestCellsC_base {d v i : ℕ} (h : CellKey.val v i ∈ ir.cellKeys d) 
   unfold copyVal
   split
   · rename_i u m hk
+    split_ifs with hkc
+    · exact hbit _
     by_cases hm : m = .modularBits
     · unfold padCopyVal
       split
@@ -388,11 +464,8 @@ theorem honestCellsC_base {d v i : ℕ} (h : CellKey.val v i ∈ ir.cellKeys d) 
   · rename_i hk
     by_cases hsrc : ir.IsSourceValue v
     · rw [genCommitted_of_source G x s hsrc]
-      have hpriv : (ir.value v).kind = .priv := by
-        unfold isCellValue at hc
-        simp only [Bool.and_eq_true] at hc
-        revert hc hk
-        cases (ir.value v).kind <;> simp
+      have hpriv : (ir.value v).kind = .priv :=
+        ir.kind_priv_of_isCellValue hc hsrc fun u m h' => hk u m h'
       have ht := hA.types v hv hsrc (by rw [hpriv]; rfl) i hi
       rw [reader_execEnv_priv x s l c hpriv (hwf.values v hv).1 (by rw [hdd]; exact h)] at ht
       simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
@@ -409,9 +482,15 @@ theorem honestCellsC_base {d v i : ℕ} (h : CellKey.val v i ∈ ir.cellKeys d) 
           exact h1
       · rw [hB, hdd, hL.rootNode _ (domainField_lt hwf (hdd ▸ (hwf.values v hv).1))]
         exact AddSubgroup.mem_top _
-    · obtain ⟨n, hn⟩ := genCommitted_natCast_of_not_source G x s hsrc i
-      rw [hn, castElt_natCast hfd]
-      exact hnat n
+    · by_cases hkp : (ir.value v).kind = .keyPad
+      · obtain ⟨p, hg⟩ := exists_keyPad_gen (R.keyPadGens v hv) hkp
+        have hm := mem_node_genCommitted_keyPad G x s hsrc hg hnode i
+        exact castElt_mem_node hfd hm
+      · obtain ⟨n, hn⟩ := genCommitted_natCast_of_not_source G x s hsrc
+          (by rw [← R.keyPadGens v hv]; revert hkp; cases (ir.value v).kind <;> simp [Kind.isKeyPad])
+          i
+        rw [hn, castElt_natCast hfd]
+        exact hnat n
 
 include hwf hI hL R hA in
 /-- **The intervals' facts of the source values hold at the source environment** of the honest

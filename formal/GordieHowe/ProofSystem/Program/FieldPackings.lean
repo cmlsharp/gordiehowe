@@ -9,6 +9,7 @@ public import GordieHowe.ProofSystem.Zerocheck.ZeroOneTwoNodes
 public import GordieHowe.Applications.MLDSA44.Fields.MLDSANative6Relative
 public import GordieHowe.Applications.MLDSA44.Fields.MLDSANative11
 public import GordieHowe.Applications.FieldInterps.Odd
+public import GordieHowe.Applications.FieldInterps.Subfields
 public import GordieHowe.Applications.Shared.Tableaux
 public import GordieHowe.Language.RealizedProgram.Interval
 public import GordieHowe.Language.RealizedProgram.WithPlan
@@ -21,9 +22,8 @@ public import GordieHowe.Applications.FieldInterps.Basic
 public import GordieHowe.Applications.FieldInterps.GF256
 public import GordieHowe.Applications.FieldInterps.Fq20
 public import GordieHowe.Foundations.Algebra.RelativePackingBijective
-public import GordieHowe.Foundations.Fields.GF2_128Tower
-public import GordieHowe.Foundations.Fields.GF2_128Tower32
-public import GordieHowe.Foundations.Fields.GF2_256Tower
+public import GordieHowe.ProofSystem.Program.EdgeBasis
+public import GordieHoweNative.Language.FieldEdges
 public import GordieHowe.Applications.Shared.TableauFq20
 public import GordieHowe.Applications.Falcon512.Ring.Native.System.Params
 
@@ -32,254 +32,181 @@ public import GordieHowe.Applications.Falcon512.Ring.Native.System.Params
 /-!
 # GordieHowe: the packing facts of the field interpretations
 
-The packing facts (`FieldInterp.Packing`) of the field interpretations, each proved once for its
-field by computation and registered as the field's instance of the class:
+The packing facts (`FieldInterp.Packing`) of a field interpretation whose nodes are its subfields
+(`subfieldNode`), from a program's exported stage bases `B` (`EdgeBasis.EdgeBases`) read through
+its key's code arithmetic and a homomorphism `h` of it into the field (`subfieldPacking`). Every
+field realizes its edges the one way `EdgeBasis.edges` does: an edge `F_{p^m} <d F_{p^(m d)}`
+whose bases in `B` pass their check, in the stage basis they give, with subfield masks over `S0`
+in the field's basis of `K` over `S0` (the C++ `ExtensionBasis`) or squaring-chain masks over
+`GF(2)`; a bit edge's basis is the field's bit basis (`FieldKey.bitBasisN`). A node's degree is the
+compiler's (`Subfields.nodeDegN`). The rest are the field's own facts, given by its key
+(`FieldKey.packing`): the relative basis over `S0`, the evaluation points, the skip domains, the
+sumcheck nodes.
 
-* **`F_q^6`** (`fq6Packing`, `q = 8380417`): the edge `F_q <6 F_q^6` with subfield masks over
-  `S0 = F_q` in the basis `mldsaNativeRelativeBasis`; the node `GF(p^1)` of degree `1`, every other
-  name the field; the casts of the naturals below `q` as evaluation points; the integer skip
-  domains; no bit coordinates.
-* **`GF(2^128)`** (`gf128Packing`): the bit edge `GF(2) <16 GF(2^16)` with squaring-chain masks in
-  the packing basis `gf2_128PackedBasis`, the inner edge `GF(2^16) <4 GF(2^64)` in the basis
-  `gf2_128InnerStageBasis` and the root edge `GF(2^64) <2 GF(2^128)` in the basis
-  `gf2_128RootBasis`, both with subfield masks over `S0 = GF(2^16)` in the basis
-  `gf2_128RelativeBasis`, for the tree through `GF(2^32)` the inner edge `GF(2^16) <2 GF(2^32)` in
-  the basis `gf2_128Inner32StageBasis` and the root edge `GF(2^32) <4 GF(2^128)` in the basis
-  `gf2_128Root32Basis` with the same masks, and for a tree with no intermediate node the direct
-  edge `GF(2^16) <8 GF(2^128)` in that basis; the nodes `bit` (degree `1`) and `GF(2^16)` (degree
-  `16`), no degree for `GF(2^64)` and `GF(2^32)` (the field interpretation's nodes of those names
-  are the whole field, and no cell lives there), every other name the field; the `of_scalar` points of the packing basis; the C++ skip
-  domain of width `16` at degree `2`; a word's bit coordinates its decoded bits.
-* **`GF(2^256)`** (`gf256Packing`): the same tree `GF(2) <16 GF(2^16) <4 GF(2^64) <4 GF(2^256)` in
-  the bases `gf2_256PackedBasis`, `gf2_256InnerStageBasis` and `gf2_256RootBasis`, masks over
-  `S0 = GF(2^16)` in the basis `gf2_256RelativeBasis`, and the same nodes, points, skip domain and
-  bit coordinates.
+* **The binary fields** read the bits of a node in its bit basis (`binary_bits`): the designated
+  subfield `GF(2^16)` in the powers of its generator (`gf128_packedBits`, `gf256_packedBits`),
+  any other subfield in the basis of `SubfieldInfo` (`binaryCoord_basis`, by linearity).
+* **The odd fields** read no bits and have no bit basis (`odd_bits`).
+* The skip domains: `field_skip.h`'s for the binary fields (`gf128Skip`, `gf256Skip`), the
+  integers below the characteristic for the odd fields (`integerSkip`).
 -/
 
 namespace GordieHowe.RealizedProgram
 
-open Export PackingStage RelativePacking PEdge
+open Export PackingStage RelativePacking PEdge GKR.Fold EdgeBasis
 
-/-! ## `F_q^6` -/
+/-! ## The packing facts of a field of subfield nodes -/
 
-section Fq6
+section Generic
 
+/-- **The bit-basis hypothesis of a field** (`EdgeBasis.edges_coord_eq`): at every node `s` of
+degree `dd` with a bit basis `b` (`FieldKey.bitBasisN`), the bits of `Σ_i b_i c_i` are `c`. -/
+def BitsRead (F : FieldInterp) (k : FieldKey) (p n : ℕ) [ExpChar F.K p] : Prop :=
+  ∀ dd b, k.bitBasisN dd = some b → ∀ s, Subfields.nodeDegN p n F.spec.name s = some dd →
+    ∀ (c : Fin dd → fixedField F.K p 1) (j : Fin dd),
+      (if F.coord s (∑ i : Fin dd, F.decode (b.getD i 0) * (c i : F.K)) j then 1 else 0 : F.K) =
+        c j
 
-/-- `F_q^6` is `F_{q^6}`. -/
-theorem fq6_top : fixedField MLDSANativeField6 8380417 6 = ⊤ := by
-  ext x
-  simp only [Subfield.mem_top, iff_true]
-  rw [mem_fixedField_iff_pow]
-  have := RelFrobeniusOrder.pow_eq (K := MLDSANativeField6) (p := 8380417) (m := 1) (D := 6) x
-  simpa using this
+/-- **The packing facts of a field whose nodes are its subfields** (`subfieldNode`, `hnode`), of
+key `k`: the exported edges (`EdgeBasis.edges`, with the key's bit bases `FieldKey.bitBasisN`)
+with masks over `S0 = F_{p^s0}` in the relative basis `γ`, the node degrees the compiler's
+(`Subfields.nodeDegN`), the bits read in the bit bases (`hbits`), and the field's evaluation
+points, skip domains and sumcheck nodes. -/
+@[instance_reducible]
+def subfieldPacking (F : FieldInterp) (k : FieldKey) {p n s0 r : ℕ} [ExpChar F.K p]
+    [RelFrobeniusOrder F.K p s0 r] [Fintype (fixedField F.K p s0)]
+    (hcard : Fintype.card F.K = p ^ n) (hs0 : s0 ∣ n) (γ : RelativeBasis F.K p s0 r)
+    (hnode : F.node = subfieldNode F.K p n F.spec.name) (hbits : BitsRead F k p n)
+    (hadd : F.BitsAdditive) (q : ℕ) (points : Ligero.Relative.Shape.Points F.K q)
+    (points_mem : ∀ a, points.pt a ∈ fixedField F.K p s0)
+    (skip : (w D : ℕ) → Option (Sumcheck.FieldSkip.SkipPoints F.K w D))
+    (nodes : Option (Sumcheck.Nodes F.K)) (h : k.code.Hom F.decode) (B : EdgeBases) :
+    F.Packing where
+  p := p
+  n := n
+  card_eq := hcard
+  s0 := s0
+  s0_dvd := hs0
+  decS0 := fun x => decidableMemFixedField x
+  edge := edges h hcard γ k.bitBasisN B
+  edge_residual := edges_residualFree h hcard γ _ B
+  edge_subfield := edges_productFree h hcard γ _ B
+  nodeDeg := Subfields.nodeDegN p n F.spec.name
+  node_eq _ _ hm := by
+    rw [hnode]
+    exact subfieldNode_eq hm
+  q := q
+  points := points
+  points_mem := points_mem
+  coord_eq := edges_coord_eq h hcard γ _ B F.coord _ hbits
+  bitsAdditive := hadd
+  skip := skip
+  nodes := nodes
 
-instance : Fintype (fixedField MLDSANativeField6 8380417 1) :=
-  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
+/-- **The packing descriptor of `subfieldPacking` is its shape descriptor** when the exported
+bases pass their checks (`edgeBasesB`): its edges are realized at their shape
+(`EdgeBasis.edges_isSome`) with the mask cells `EdgeBasis.maskNums` (`EdgeBasis.edges_masks`). -/
+theorem subfieldPacking_desc_eq {F : FieldInterp} {k : FieldKey} {p n s0 r : ℕ}
+    {_ : ExpChar F.K p} {_ : RelFrobeniusOrder F.K p s0 r} {_ : Fintype (fixedField F.K p s0)}
+    {hcard : Fintype.card F.K = p ^ n} {hs0 : s0 ∣ n} {γ : RelativeBasis F.K p s0 r}
+    {hnode : F.node = subfieldNode F.K p n F.spec.name} {hbits : BitsRead F k p n}
+    {hadd : F.BitsAdditive} {q : ℕ} {points : Ligero.Relative.Shape.Points F.K q}
+    {points_mem : ∀ a, points.pt a ∈ fixedField F.K p s0}
+    {skip : (w D : ℕ) → Option (Sumcheck.FieldSkip.SkipPoints F.K w D)}
+    {nodes : Option (Sumcheck.Nodes F.K)} {h : k.code.Hom F.decode} {B : EdgeBases}
+    (hB : edgeBasesB k.code p k.bitBasisN B = true) (D : PackingDesc) :
+    (subfieldPacking F k hcard hs0 γ hnode hbits hadd q points points_mem skip nodes h B).desc D =
+      (subfieldPacking F k hcard hs0 γ hnode hbits hadd q points points_mem skip nodes h B).shapeDesc
+        (shapeB p n s0 B) (maskNums (r := r)) D :=
+  FieldInterp.Packing.desc_eq_shapeDesc _ _ _ (edges_isSome h hcard γ _ B hB)
+    (edges_masks h hcard γ _ B hB) D
 
-/-- **The edge `F_q <6 F_q^6`** with subfield masks over `F_q`. -/
-def fq6Edge :
-    EdgeKit MLDSANativeField6 8380417 (fixedField MLDSANativeField6 8380417 1) 1 6 where
-  e := 6
-  basis := mldsaNativeRelativeBasis.toStageBasis
-  top_eq := by rw [one_mul, fq6_top]; rfl
-  masks := MaskKit.subfield mldsaNativeRelativeBasis.β le_rfl (packSub_bijective _)
+/-- **A field of no bit bases reads its bits vacuously** (an odd field, `FieldKey.bitBasisN_of_ne_two`
+none). -/
+theorem odd_bits (F : FieldInterp) {k : FieldKey} {p n : ℕ} [ExpChar F.K p]
+    (hk : k.specN.characteristic ≠ 2) : BitsRead F k p n := fun dd b hb => by
+  rw [FieldKey.bitBasisN_of_ne_two hk] at hb
+  cases hb
 
-/-- **The edges of `F_q^6`**: `F_q <6 F_q^6` with subfield masks. -/
-def fq6Edges (m d : ℕ) (mode : PackingMode) :
-    Option (EdgeKit MLDSANativeField6 8380417 (fixedField MLDSANativeField6 8380417 1) m d) :=
-  if h : m = 1 ∧ d = 6 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) fq6Edge)
-  else none
+/-- **A binary field reads the bits of a node in its bit basis**: at the designated subfield
+`GF(2^16)` in the powers of `g = x^((2^n − 1) / (2^16 − 1))` (`h16`, the designated reading
+`packed`), at a node of any other degree in the basis of `SubfieldInfo` (`binaryCoord_basis`):
+the bits are additive (`hadd`), so the bits of `Σ_i b_i c_i` are `Σ_i c_i [i = j] = c_j`. -/
+theorem binary_bits (F : FieldInterp) [CharP F.K 2] (k : FieldKey)
+    {n : ℕ} {packed : F.K → ℕ → Bool} (h : k.code.Hom F.decode) (hk : k.specN.characteristic = 2)
+    (hn : k.specN.degree = n)
+    (hc : F.coord = binaryCoord k.code n F.spec.name F.toNat packed) (hadd : F.BitsAdditive)
+    (hdec : ∀ b, F.toNat (F.decode b) = b % 2 ^ n)
+    (h16 : ∀ (c : Fin 16 → fixedField F.K 2 1) (j : Fin 16),
+      F.ofBool (packed (∑ i : Fin 16,
+        F.decode 2 ^ ((2 ^ n - 1) / (2 ^ 16 - 1) * (i : ℕ)) * (c i : F.K)) j) = c j) :
+    BitsRead F k 2 n := by
+  intro dd b hb s hs c j
+  have hb' : Subfields.basisN k.code n dd = some b := by
+    simpa [FieldKey.bitBasisN, hk, hn] using hb
+  by_cases hd : dd = 16
+  · subst hd
+    have hb16 := Subfields.basisN_eq hb'
+    subst hb16
+    have hcoef : ∀ i : Fin 16, F.decode ((powers k.code (pow k.code 2
+        ((2 ^ n - 1) / (2 ^ 16 - 1))) 16 1).getD i 0) =
+          F.decode 2 ^ ((2 ^ n - 1) / (2 ^ 16 - 1) * (i : ℕ)) := fun i => by
+      rw [powers_getD h _ 16 1 i i.2, h.one, one_mul, pow_hom h, pow_mul]
+    simp only [Subfields.generatorN, hcoef]
+    rw [hc, binaryCoord_of_eq_16 hs]
+    exact h16 c j
+  · have hl := (Subfields.basisN_spec hb').1
+    let ψ : F.K →+ F.K :=
+      { toFun := fun x => F.ofBool (F.coord s x j)
+        map_zero' := hadd.ofBool_zero s j
+        map_add' := fun x y => hadd s j x y }
+    change ψ _ = _
+    rw [map_sum]
+    have hterm : ∀ i : Fin dd, ψ (F.decode (b.getD i 0) * (c i : F.K)) =
+        if i = j then (c i : F.K) else 0 := fun i => by
+      have hi : (i : ℕ) < b.length := hl ▸ i.2
+      rcases mem_fixedField_two_one_iff.1 (c i).2 with h0 | h1
+      · rw [h0, mul_zero, map_zero]
+        split <;> rfl
+      · rw [h1, mul_one]
+        change F.ofBool (F.coord s (F.decode (b.getD i 0)) j) = _
+        rw [List.getD_eq_getElem _ _ hi, binaryCoord_basis F hc hdec hs hd hb' i hi j]
+        by_cases hij : i = j
+        · simp [hij, FieldInterp.ofBool]
+        · simp [hij, Fin.val_ne_of_ne hij, FieldInterp.ofBool]
+    rw [Finset.sum_congr rfl fun i _ => hterm i, Finset.sum_ite_eq' Finset.univ j]
+    simp
 
-/-- **The node degrees of `F_q^6`**: `GF(p^1)` is `F_q`, every other name the field. -/
-def fq6NodeDeg (s : String) : Option ℕ := if s = "GF(p^1)" then some 1 else some 6
-
-theorem fq6_node_eq (s : String) (m : ℕ) (h : fq6NodeDeg s = some m) :
-    ((fq6Node s : AddSubgroup MLDSANativeField6) : Set MLDSANativeField6) =
-      fixedField MLDSANativeField6 8380417 m := by
-  unfold fq6Node
-  unfold fq6NodeDeg at h
-  split_ifs at h ⊢ with hs
-  · cases h
-    rfl
-  · cases h
-    rw [fq6_top]
-    rfl
-
-/-- **The skip domains of `F_q^6`**: the integers below `q`. -/
-def fq6Skip (w D : ℕ) : Option (Sumcheck.FieldSkip.SkipPoints MLDSANativeField6 w D) :=
-  if h : w + (D - 1) * (w - 1) ≤ 8380417 then
-    some (Sumcheck.FieldSkip.SkipPoints.integers 8380417 h) else none
-
-/-- **The edges of `F_q^6` have the trivial residual condition** (`EdgeKit.ResidualFree`). -/
-theorem fq6Edges_residualFree {m d : ℕ} {mode : PackingMode} {E} (hE : fq6Edges m d mode = some E) :
-    E.ResidualFree := by
-  unfold fq6Edges at hE
-  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-    (fun h => by cases h) hE
-
-/-- **The subfield-mask edges of `fq6Edges` commit no product triple** (`MaskKit.ProductFree`). -/
-theorem fq6Edges_productFree {m d : ℕ} {E}
-    (hE : fq6Edges m d .subfieldMasks = some E) : E.masks.ProductFree := by
-  unfold fq6Edges at hE
-  exact EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (fun h => by cases h) hE
-
-/-- **The packing facts of `F_q^6`** (see the module docstring). -/
-def fq6Packing : fq6.Packing where
-  p := 8380417
-  expChar := inferInstanceAs (ExpChar MLDSANativeField6 8380417)
-  n := 6
-  card_eq := mldsaNativeField_card
-  s0 := 1
-  s0_dvd := one_dvd _
-  decS0 := fun x => decidableMemFixedField (K := MLDSANativeField6) x
-  edge := fq6Edges
-  edge_residual := fq6Edges_residualFree
-  edge_subfield := fq6Edges_productFree
-  nodeDeg := fq6NodeDeg
-  node_eq := fq6_node_eq
-  q := 8380417
-  points := Ligero.Relative.Shape.natPoints MLDSANativeField6 8380417
-  points_mem _ := natCast_mem (fixedField MLDSANativeField6 8380417 1) _
-  coord_eq _ m dd mode EB h _ hmode := by
-    subst hmode
-    change fq6Edges m dd .squaringChain = some EB at h
-    simp [fq6Edges] at h
-  bitsAdditive := FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl
-  skip := fq6Skip
-  nodes := some (Sumcheck.Nodes.zeroOneTwo (F := MLDSANativeField6) 8380417 (by norm_num))
-
-end Fq6
+end Generic
 
 /-! ## `GF(2^128)` -/
 
 section GF128
 
-/-- `GF(2^128)` is `F_{2^128}`. -/
-theorem gf128_top : fixedField GF2_128 2 128 = ⊤ := by
-  ext x
-  simp only [Subfield.mem_top, iff_true]
-  rw [mem_fixedField_iff_pow]
-  exact FrobeniusOrder.pow_eq x
-
 instance : Fintype (fixedField GF2_128 2 16) :=
   @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
 
-/-- **The bit edge `GF(2) <16 GF(2^16)`** with squaring-chain masks. -/
-def gf128BitEdge : EdgeKit GF2_128 2 (fixedField GF2_128 2 16) 1 16 where
-  e := 128
-  order := RelFrobeniusOrder.of_frobeniusOrder (by norm_num) (by norm_num)
-  basis := gf2_128PackedBasis.toStageBasis
-  top_eq := rfl
-  masks := MaskKit.bitChain
-
-/-- **The inner edge `GF(2^16) <4 GF(2^64)`** with subfield masks over `GF(2^16)`. -/
-def gf128InnerEdge : EdgeKit GF2_128 2 (fixedField GF2_128 2 16) 16 4 where
-  e := 8
-  basis := gf2_128InnerStageBasis
-  top_eq := gf2_128InnerStageBasis_top
-  masks := MaskKit.subfield gf2_128RelativeBasis.β le_rfl (packSub_bijective _)
-
-/-- **The root edge `GF(2^64) <2 GF(2^128)`** with subfield masks over `GF(2^16)`. -/
-def gf128RootEdge : EdgeKit GF2_128 2 (fixedField GF2_128 2 16) 64 2 where
-  e := 2
-  basis := gf2_128RootBasis.toStageBasis
-  top_eq := by rw [show 64 * 2 = 128 from rfl, gf128_top]; rfl
-  masks := MaskKit.subfield gf2_128RelativeBasis.β (fixedField_le_mul 16 4) (packSub_bijective _)
-
-/-- **The direct edge `GF(2^16) <8 GF(2^128)`** with subfield masks over `GF(2^16)`, in the
-relative basis `gf2_128RelativeBasis` (the tree of a domain with no `GF(2^64)` node). -/
-def gf128DirectEdge : EdgeKit GF2_128 2 (fixedField GF2_128 2 16) 16 8 where
-  e := 8
-  basis := gf2_128RelativeBasis.toStageBasis
-  top_eq := by rw [show 16 * 8 = 128 from rfl, gf128_top]; rfl
-  masks := MaskKit.subfield gf2_128RelativeBasis.β le_rfl (packSub_bijective _)
-
-/-- **The inner edge `GF(2^16) <2 GF(2^32)`** with subfield masks over `GF(2^16)`. -/
-def gf128Inner32Edge : EdgeKit GF2_128 2 (fixedField GF2_128 2 16) 16 2 where
-  e := 8
-  basis := gf2_128Inner32StageBasis
-  top_eq := gf2_128Inner32StageBasis_top
-  masks := MaskKit.subfield gf2_128RelativeBasis.β le_rfl (packSub_bijective _)
-
-/-- **The root edge `GF(2^32) <4 GF(2^128)`** with subfield masks over `GF(2^16)`. -/
-def gf128Root32Edge : EdgeKit GF2_128 2 (fixedField GF2_128 2 16) 32 4 where
-  e := 4
-  basis := gf2_128Root32Basis.toStageBasis
-  top_eq := by rw [show 32 * 4 = 128 from rfl, gf128_top]; rfl
-  masks := MaskKit.subfield gf2_128RelativeBasis.β (fixedField_le_mul 16 2) (packSub_bijective _)
-
-/-- **The edges of `GF(2^128)`**: the bit edge, the inner edges `GF(2^16) <4 GF(2^64)` and
-`GF(2^16) <2 GF(2^32)`, the root edges `GF(2^64) <2 GF(2^128)` and `GF(2^32) <4 GF(2^128)`, and
-the direct edge. -/
-def gf128Edges (m d : ℕ) (mode : PackingMode) :
-    Option (EdgeKit GF2_128 2 (fixedField GF2_128 2 16) m d) :=
-  if h : m = 1 ∧ d = 16 ∧ mode = .squaringChain then
-    some (cast (by rw [h.1, h.2.1]) gf128BitEdge)
-  else if h : m = 16 ∧ d = 4 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) gf128InnerEdge)
-  else if h : m = 64 ∧ d = 2 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) gf128RootEdge)
-  else if h : m = 16 ∧ d = 8 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) gf128DirectEdge)
-  else if h : m = 16 ∧ d = 2 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) gf128Inner32Edge)
-  else if h : m = 32 ∧ d = 4 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) gf128Root32Edge)
+/-- **The skip domain of `GF(2^128)`** (`field_skip.h`, `SkipDomain`, characteristic two): at width
+`w` and degree `D` with `D (w − 1) + 1 ≤ 256`, the images of `0, …, D (w − 1)` under the byte
+embedding `gf2_128SkipEmbed` (`SkipPoints.ofByteEmbed`); none past `256` points
+(`check(npts_ <= 256)`). -/
+def gf128Skip (w D : ℕ) : Option (Sumcheck.FieldSkip.SkipPoints GF2_128 w D) :=
+  if h : w + (D - 1) * (w - 1) ≤ 256 then
+    some (Sumcheck.FieldSkip.SkipPoints.ofByteEmbed gf2_128SkipEmbed gf2_128SkipEmbed_injOn h)
   else none
 
-/-- **The node degrees of `GF(2^128)`**: `GF(2^16)`, `bit`, none for `GF(2^64)` and `GF(2^32)`
-(`gf2Node` reads them as the whole field), every other name the field. -/
-def gf128NodeDeg (s : String) : Option ℕ :=
-  if s = "GF(2^16)" then some 16 else if s = "bit" then some 1
-  else if s = "GF(2^64)" ∨ s = "GF(2^32)" then none else some 128
-
-theorem gf128_node_eq (s : String) (m : ℕ) (h : gf128NodeDeg s = some m) :
-    ((gf2Node s : AddSubgroup GF2_128) : Set GF2_128) = fixedField GF2_128 2 m := by
-  unfold gf2Node
-  unfold gf128NodeDeg at h
-  split_ifs at h ⊢ with h1 h2 h3
-  · cases h
-    rfl
-  · cases h
-    rfl
-  · cases h
-    rw [gf128_top]
-    rfl
-
-/-- **A word's bit coordinates are its coordinates in the bit stage** (`coord_zero_of_mem`,
-`PackedClaim.decode_bool`). -/
-theorem gf128_coord_eq (s : String) {m dd : ℕ} (mode : PackingMode)
-    (EB : EdgeKit GF2_128 2 (fixedField GF2_128 2 16) m dd) (h : gf128Edges m dd mode = some EB)
-    (hm : m = 1) (hmode : mode = .squaringChain) (hs : gf128NodeDeg s = some dd) (x : GF2_128)
-    (hx : x ∈ fixedField GF2_128 2 dd) (j : Fin dd) :
-    gf2BitVal (gf2Coord s x j) = EB.basis.coord x j := by
-  subst hm hmode
-  by_cases h16 : dd = 16
-  · subst h16
-    simp only [gf128Edges, and_self, ↓reduceDIte, Option.some.injEq] at h
-    subst h
-    have hs16 : s = "GF(2^16)" := by
-      by_contra hne
-      unfold gf128NodeDeg at hs
-      rw [if_neg hne] at hs
-      split_ifs at hs
-      · cases hs
-      · cases hs
-    subst hs16
-    rw [cast_eq]
-    change gf2BitVal (gf2Coord "GF(2^16)" x j) =
-      (gf2_128PackedBasis.toStageBasis : StageBasis GF2_128 2 1 (2 ^ 4)).coord x j
-    rw [coord_toStageBasis]
-    simp only [gf2Coord, ite_true,
-      coord_zero_of_mem gf2_128RelativeBasis gf2_128RelativeBasis_zero hx, Nat.mod_eq_of_lt j.isLt]
-    exact gf2BitVal_decide_eq_one (PackedClaim.decode_bool _ hx _)
-  · simp [gf128Edges, h16] at h
-
-/-- **The skip domain of `GF(2^128)`**: the C++ skip domain of width `16` at degree `2`. -/
-def gf128Skip (w D : ℕ) : Option (Sumcheck.FieldSkip.SkipPoints GF2_128 w D) :=
-  if h : w = 16 ∧ D = 2 then some (cast (by rw [h.1, h.2]) gf2_128SkipDomain.toPoints) else none
+/-- At width `16` and degree `2`, `gf128Skip` is the degree-two skip domain `gf2_128SkipDomain`. -/
+theorem gf128Skip_sixteen_two : gf128Skip 16 2 = some gf2_128SkipDomain.toPoints := by
+  rw [gf128Skip, dif_pos (by norm_num)]
+  congr 1
+  suffices h : ∀ P Q : Sumcheck.FieldSkip.SkipPoints GF2_128 16 2, P.point = Q.point → P = Q from
+    h _ _ (funext fun x => by
+      show gf2_128SkipEmbed (Sumcheck.FieldSkip.skipIndex x) =
+        gf2_128SkipEmbed (Sumcheck.FieldSkip.skipIndex
+          ((Sumcheck.UnivariateSkip.pointEquiv 16).symm (Sumcheck.UnivariateSkip.pointEquiv 16 x)))
+      rw [Equiv.symm_apply_apply])
+  rintro ⟨_, _⟩ ⟨_, _⟩ rfl
+  rfl
 
 /-- **The evaluation points of `GF(2^128)`**: the `of_scalar` points of the packing basis. -/
 def gf128Points : Ligero.Relative.Shape.Points GF2_128 (2 ^ 2 ^ 4) :=
@@ -288,424 +215,62 @@ def gf128Points : Ligero.Relative.Shape.Points GF2_128 (2 ^ 2 ^ 4) :=
 theorem gf128_points_mem (a : ℕ) : gf128Points.pt a ∈ fixedField GF2_128 2 16 :=
   PackedClaim.ofScalar_mem gf2_128PackedBasis _
 
-/-- **The edges of `GF(2^128)` have the trivial residual condition** (`EdgeKit.ResidualFree`). -/
-theorem gf128Edges_residualFree {m d : ℕ} {mode : PackingMode} {E}
-    (hE : gf128Edges m d mode = some E) :
-    E.ResidualFree := by
-  unfold gf128Edges at hE
-  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-    (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-        (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-            (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-                (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-                    (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-                        (fun h => by cases h)))))) hE
-
-/-- **The subfield-mask edges of `gf128Edges` commit no product triple** (`MaskKit.ProductFree`). -/
-theorem gf128Edges_productFree {m d : ℕ} {E}
-    (hE : gf128Edges m d .subfieldMasks = some E) : E.masks.ProductFree := by
-  unfold gf128Edges at hE
-  exact EdgeKit.productFree_branch (fun h => by cases h)
-      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (fun h => by cases h)))))) hE
-
-/-- **The packing facts of `GF(2^128)`** (see the module docstring). -/
-def gf128Packing : gf128.Packing where
-  p := 2
-  expChar := inferInstanceAs (ExpChar GF2_128 2)
-  n := 128
-  card_eq := gf2_128_card
-  s0 := 16
-  s0_dvd := by decide
-  decS0 := fun x => decidableMemFixedField (K := GF2_128) x
-  edge := gf128Edges
-  edge_residual := gf128Edges_residualFree
-  edge_subfield := gf128Edges_productFree
-  nodeDeg := gf128NodeDeg
-  node_eq := gf128_node_eq
-  q := 2 ^ 2 ^ 4
-  points := gf128Points
-  points_mem := gf128_points_mem
-  coord_eq := gf128_coord_eq
-  bitsAdditive := gf128_bitsAdditive
-  skip := gf128Skip
-  nodes := some GKR.ConcreteNodes.gf2_128Nodes
+/-- **`GF(2^128)` reads the bits of `GF(2^16)` in the powers of its generator**
+`g = x^((2^128 − 1) / (2^16 − 1))` (`gf2_128PackedBasis`): the designated reading of `Σ_i g^i c_i`
+is `c`. -/
+theorem gf128_packedBits (c : Fin 16 → fixedField GF2_128 2 1) (j : Fin 16) :
+    gf2BitVal (gf128PackedBit (∑ i : Fin 16,
+      gf2_128OfNat 2 ^ ((2 ^ 128 - 1) / (2 ^ 16 - 1) * (i : ℕ)) * (c i : GF2_128)) j) = c j := by
+  let P := (gf2_128PackedBasis.toStageBasis : StageBasis GF2_128 2 1 (2 ^ 4))
+  have hx : (∑ i : Fin 16, gf2_128OfNat 2 ^ ((2 ^ 128 - 1) / (2 ^ 16 - 1) * (i : ℕ)) *
+      (c i : GF2_128)) = P.pack fun i => (c i : GF2_128) := by
+    change _ = ∑ i : Fin 16, P.β i * (c i : GF2_128)
+    refine Finset.sum_congr rfl fun i _ => ?_
+    rw [pow_mul]
+    rfl
+  have hE : P.pack (fun i => (c i : GF2_128)) ∈ gf2_128Subfield :=
+    gf2_128Subfield.sum_mem fun i _ => gf2_128Subfield.mul_mem (P.β_mem i) (P.base_le (c i).2)
+  have hmem : P.pack (fun i => (c i : GF2_128)) ∈ fixedField GF2_128 2 16 :=
+    mem_fixedField_iff_pow.2 (mem_gf2_128Subfield.1 hE)
+  rw [hx]
+  have h1 : gf2BitVal (gf128PackedBit (P.pack fun i => (c i : GF2_128)) j) =
+      P.coord (P.pack fun i => (c i : GF2_128)) j := by
+    rw [coord_toStageBasis]
+    simp only [gf128PackedBit,
+      coord_zero_of_mem gf2_128RelativeBasis gf2_128RelativeBasis_zero hmem, Nat.mod_eq_of_lt j.isLt]
+    exact gf2BitVal_decide_eq_one (PackedClaim.decode_bool _ hmem _)
+  rw [h1, P.coord_pack fun i => (c i).2]
 
 end GF128
-
-/-! ## Odd fields with a prime node -/
-
-section Odd
-
-variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {p : ℕ} [ExpChar K p]
-
-/-- **A field of relative Frobenius order `n` over `F_p` is `F_{p^n}`.** -/
-theorem fixedField_top_of_rel {n : ℕ} [RelFrobeniusOrder K p 1 n] : fixedField K p n = ⊤ := by
-  ext x
-  simp only [Subfield.mem_top, iff_true]
-  rw [mem_fixedField_iff_pow]
-  have := RelFrobeniusOrder.pow_eq (K := K) (p := p) (m := 1) (D := n) x
-  simpa using this
-
-/-- `F_p` lies in every `F_{p^m}`. -/
-theorem fixedField_one_le_of (m : ℕ) : fixedField K p 1 ≤ fixedField K p m := fun x hx => by
-  rw [mem_fixedField_iff_pow]
-  have := phi_of_mem hx m
-  rwa [phi_def, one_mul] at this
-
-/-- **The node degrees of a field with the prime node `GF(p^1)`**: `GF(p^1)` of degree `1`, every
-other name the field. -/
-def primeNodeDeg (n : ℕ) (s : String) : Option ℕ := if s = "GF(p^1)" then some 1 else some n
-
-theorem primeNode_eq {n : ℕ} (htop : fixedField K p n = ⊤) (s : String) (m : ℕ)
-    (h : primeNodeDeg n s = some m) :
-    (((if s = "GF(p^1)" then (fixedField K p 1).toSubring.toAddSubgroup else ⊤ :
-      AddSubgroup K)) : Set K) = fixedField K p m := by
-  unfold primeNodeDeg at h
-  split_ifs at h ⊢ with hs
-  · cases h
-    rfl
-  · cases h
-    rw [htop]
-    rfl
-
-/-- **The edge `F_p <n K`** with subfield masks over `F_p` in the basis `B`. -/
-def primeEdge {n : ℕ} [RelFrobeniusOrder K p 1 n] [Fintype (fixedField K p 1)]
-    (B : RelativeBasis K p 1 n) : EdgeKit K p (fixedField K p 1) 1 n where
-  e := n
-  basis := B.toStageBasis
-  top_eq := by rw [one_mul, fixedField_top_of_rel]; rfl
-  masks := MaskKit.subfield B.β le_rfl (packSub_bijective _)
-
-/-- **The edges of a field with one edge `F_p <n K`.** -/
-def primeEdges {n : ℕ} [RelFrobeniusOrder K p 1 n] [Fintype (fixedField K p 1)]
-    (B : RelativeBasis K p 1 n) (m d : ℕ) (mode : PackingMode) :
-    Option (EdgeKit K p (fixedField K p 1) m d) :=
-  if h : m = 1 ∧ d = n ∧ mode = .subfieldMasks then some (cast (by rw [h.1, h.2.1]) (primeEdge B))
-  else none
-
-/-- **The integer skip domains** of a field of characteristic `q`. -/
-def integerSkip (q : ℕ) [CharP K q] (w D : ℕ) : Option (Sumcheck.FieldSkip.SkipPoints K w D) :=
-  if h : w + (D - 1) * (w - 1) ≤ q then some (Sumcheck.FieldSkip.SkipPoints.integers q h) else none
-
-/-- **The edges of a field with one edge have the trivial residual condition**
-(`EdgeKit.ResidualFree`). -/
-theorem primeEdges_residualFree {n : ℕ} [RelFrobeniusOrder K p 1 n] [Fintype (fixedField K p 1)]
-    (B : RelativeBasis K p 1 n) {m d : ℕ} {mode : PackingMode} {E}
-    (hE : primeEdges B m d mode = some E) : E.ResidualFree := by
-  unfold primeEdges at hE
-  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-    (fun h => by cases h) hE
-
-/-- **The subfield-mask edges of `primeEdges` commit no product triple** (`MaskKit.ProductFree`). -/
-theorem primeEdges_productFree {n : ℕ} [RelFrobeniusOrder K p 1 n] [Fintype (fixedField K p 1)]
-    (B : RelativeBasis K p 1 n) {m d : ℕ} {E}
-    (hE : primeEdges B m d .subfieldMasks = some E) : E.masks.ProductFree := by
-  unfold primeEdges at hE
-  exact EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (fun h => by cases h) hE
-
-end Odd
-
-/-! ## `F_q^9`, `F_q^11`, Goldilocks² and Goldilocks⁴ -/
-
-instance : Fintype (fixedField FalconNativeField9 12289 1) :=
-  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
-
-/-- **The packing facts of `F_q^9`** (`q = 12289`): the edge `F_q <9 F_q^9` in the basis
-`falconNativeRelativeBasis`, the node `GF(p^1)`, the casts of the naturals as points, the integer
-skip domains. -/
-def fq9Packing : fq9.Packing where
-  p := 12289
-  expChar := inferInstanceAs (ExpChar FalconNativeField9 12289)
-  n := 9
-  card_eq := falconNativeField_card
-  s0 := 1
-  s0_dvd := one_dvd _
-  decS0 := fun x => decidableMemFixedField (K := FalconNativeField9) x
-  edge := primeEdges (K := FalconNativeField9) falconNativeRelativeBasis
-  edge_residual := primeEdges_residualFree _
-  edge_subfield := primeEdges_productFree _
-  nodeDeg := primeNodeDeg 9
-  node_eq s m h := primeNode_eq (K := FalconNativeField9) fixedField_top_of_rel s m h
-  q := 12289
-  points := Ligero.Relative.Shape.natPoints FalconNativeField9 12289
-  points_mem _ := natCast_mem (fixedField FalconNativeField9 12289 1) _
-  coord_eq _ m dd mode EB h _ hmode := by
-    subst hmode
-    change primeEdges (K := FalconNativeField9) falconNativeRelativeBasis m dd .squaringChain = some EB at h
-    simp [primeEdges] at h
-  bitsAdditive := FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl
-  skip := integerSkip (K := FalconNativeField9) 12289
-  nodes := some (Sumcheck.Nodes.zeroOneTwo (F := FalconNativeField9) 12289 (by norm_num))
-
-instance : Fintype (fixedField MLDSANativeField11 8380417 1) :=
-  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
-
-/-- **The packing facts of `F_q^11`** (`q = 8380417`): the edge `F_q <11 F_q^11` in the basis
-`mldsa11RelativeBasis`, the node `GF(p^1)`, the casts of the naturals as points, the integer skip
-domains. -/
-def fq11Packing : RealizedProgram.fq11.Packing where
-  p := 8380417
-  expChar := inferInstanceAs (ExpChar MLDSANativeField11 8380417)
-  n := 11
-  card_eq := mldsaNativeField11_card
-  s0 := 1
-  s0_dvd := one_dvd _
-  decS0 := fun x => decidableMemFixedField (K := MLDSANativeField11) x
-  edge := primeEdges (K := MLDSANativeField11) mldsa11RelativeBasis
-  edge_residual := primeEdges_residualFree _
-  edge_subfield := primeEdges_productFree _
-  nodeDeg := primeNodeDeg 11
-  node_eq s m h := primeNode_eq (K := MLDSANativeField11) fixedField_top_of_rel s m h
-  q := 8380417
-  points := Ligero.Relative.Shape.natPoints MLDSANativeField11 8380417
-  points_mem _ := natCast_mem (fixedField MLDSANativeField11 8380417 1) _
-  coord_eq _ m dd mode EB h _ hmode := by
-    subst hmode
-    change primeEdges (K := MLDSANativeField11) mldsa11RelativeBasis m dd .squaringChain = some EB at h
-    simp [primeEdges] at h
-  bitsAdditive := FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl
-  skip := integerSkip (K := MLDSANativeField11) 8380417
-  nodes := some (Sumcheck.Nodes.zeroOneTwo (F := MLDSANativeField11) 8380417 (by norm_num))
-
-instance : Fintype (fixedField GoldilocksExt2 pGold 1) :=
-  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
-
-/-- **The packing facts of Goldilocks²**: the edge `F_p <2 F_p^2` in the basis
-`goldilocksExt2RelativeBasis`, the node `GF(p^1)`, the normalized C++ Reed–Solomon points
-(`goldPoints`), the integer skip domains. -/
-def gold2Packing : RealizedProgram.gold2.Packing where
-  p := pGold
-  expChar := inferInstanceAs (ExpChar GoldilocksExt2 pGold)
-  n := 2
-  card_eq := goldilocksExt2_card
-  s0 := 1
-  s0_dvd := one_dvd _
-  decS0 := fun x => decidableMemFixedField (K := GoldilocksExt2) x
-  edge := primeEdges (K := GoldilocksExt2) goldilocksExt2RelativeBasis
-  edge_residual := primeEdges_residualFree _
-  edge_subfield := primeEdges_productFree _
-  nodeDeg := primeNodeDeg 2
-  node_eq s m h := primeNode_eq (K := GoldilocksExt2) fixedField_top_of_rel s m h
-  q := 2 ^ 32
-  points := Ligero.Relative.Shape.goldPoints GoldilocksExt2
-  points_mem := Ligero.Relative.Shape.goldPoints_mem (F := GoldilocksExt2)
-  coord_eq _ m dd mode EB h _ hmode := by
-    subst hmode
-    change primeEdges (K := GoldilocksExt2) goldilocksExt2RelativeBasis m dd .squaringChain = some EB at h
-    simp [primeEdges] at h
-  bitsAdditive := FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl
-  skip := integerSkip (K := GoldilocksExt2) pGold
-  nodes := some (Sumcheck.Nodes.zeroOneTwo (F := GoldilocksExt2) pGold (by norm_num [pGold]))
-
-instance : Fintype (fixedField GoldilocksExt4 pGold 1) :=
-  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
-
-/-- **The packing facts of Goldilocks⁴**: the edge `F_p <4 F_p^4` in the basis
-`goldilocksExt4RelativeBasis`, the node `GF(p^1)`, the normalized C++ Reed–Solomon points
-(`goldPoints`), the integer skip domains. -/
-def gold4Packing : RealizedProgram.gold4.Packing where
-  p := pGold
-  expChar := inferInstanceAs (ExpChar GoldilocksExt4 pGold)
-  n := 4
-  card_eq := goldilocksExt4_card
-  s0 := 1
-  s0_dvd := one_dvd _
-  decS0 := fun x => decidableMemFixedField (K := GoldilocksExt4) x
-  edge := primeEdges (K := GoldilocksExt4) goldilocksExt4RelativeBasis
-  edge_residual := primeEdges_residualFree _
-  edge_subfield := primeEdges_productFree _
-  nodeDeg := primeNodeDeg 4
-  node_eq s m h := primeNode_eq (K := GoldilocksExt4) fixedField_top_of_rel s m h
-  q := 2 ^ 32
-  points := Ligero.Relative.Shape.goldPoints GoldilocksExt4
-  points_mem := Ligero.Relative.Shape.goldPoints_mem (F := GoldilocksExt4)
-  coord_eq _ m dd mode EB h _ hmode := by
-    subst hmode
-    change primeEdges (K := GoldilocksExt4) goldilocksExt4RelativeBasis m dd .squaringChain = some EB at h
-    simp [primeEdges] at h
-  bitsAdditive := FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl
-  skip := integerSkip (K := GoldilocksExt4) pGold
-  nodes := some (Sumcheck.Nodes.zeroOneTwo (F := GoldilocksExt4) pGold (by norm_num [pGold]))
-
-/-! ## `F_q^20` -/
-
-instance : Fintype (fixedField FalconNativeField20 12289 1) :=
-  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
-
-/-- **The inner edge `F_q <4 F_q^4`** of `F_q^20` with subfield masks over `F_q` in the basis
-`falcon20RelativeBasis`. -/
-def fq20InnerEdge :
-    EdgeKit FalconNativeField20 12289 (fixedField FalconNativeField20 12289 1) 1 4 where
-  e := 20
-  basis := falconInnerStageBasis
-  top_eq := by rw [one_mul]; exact falconInnerStageBasis_top
-  masks := MaskKit.subfield falcon20RelativeBasis.β le_rfl (packSub_bijective _)
-
-/-- **The root edge `F_q^4 <5 F_q^20`** with subfield masks over `F_q`. -/
-def fq20RootEdge :
-    EdgeKit FalconNativeField20 12289 (fixedField FalconNativeField20 12289 1) 4 5 where
-  e := 5
-  basis := falconRootBasis.toStageBasis
-  top_eq := by rw [show 4 * 5 = 20 from rfl, fixedField_top_of_rel (K := FalconNativeField20)]; rfl
-  masks := MaskKit.subfield falcon20RelativeBasis.β (fixedField_one_le_of 4) (packSub_bijective _)
-
-/-- **The edges of `F_q^20`**: the inner edge and the root edge. -/
-def fq20Edges (m d : ℕ) (mode : PackingMode) :
-    Option (EdgeKit FalconNativeField20 12289 (fixedField FalconNativeField20 12289 1) m d) :=
-  if h : m = 1 ∧ d = 4 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) fq20InnerEdge)
-  else if h : m = 4 ∧ d = 5 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) fq20RootEdge)
-  else none
-
-/-- **The edges of `F_q^20` have the trivial residual condition** (`EdgeKit.ResidualFree`). -/
-theorem fq20Edges_residualFree {m d : ℕ} {mode : PackingMode} {E}
-    (hE : fq20Edges m d mode = some E) :
-    E.ResidualFree := by
-  unfold fq20Edges at hE
-  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-    (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-        (fun h => by cases h)) hE
-
-/-- **The subfield-mask edges of `fq20Edges` commit no product triple** (`MaskKit.ProductFree`). -/
-theorem fq20Edges_productFree {m d : ℕ} {E}
-    (hE : fq20Edges m d .subfieldMasks = some E) : E.masks.ProductFree := by
-  unfold fq20Edges at hE
-  exact EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (fun h => by cases h)) hE
-
-/-- **The packing facts of `F_q^20`** (`q = 12289`): the tower `F_q <4 F_q^4 <5 F_q^20`, the node
-`GF(p^1)`, the casts of the naturals as points, the integer skip domains. -/
-def fq20Packing : fq20.Packing where
-  p := 12289
-  expChar := inferInstanceAs (ExpChar FalconNativeField20 12289)
-  n := 20
-  card_eq := falconNativeField20_card
-  s0 := 1
-  s0_dvd := one_dvd _
-  decS0 := fun x => decidableMemFixedField (K := FalconNativeField20) x
-  edge := fq20Edges
-  edge_residual := fq20Edges_residualFree
-  edge_subfield := fq20Edges_productFree
-  nodeDeg := primeNodeDeg 20
-  node_eq s m h := primeNode_eq (K := FalconNativeField20) fixedField_top_of_rel s m h
-  q := 12289
-  points := Ligero.Relative.Shape.natPoints FalconNativeField20 12289
-  points_mem _ := natCast_mem (fixedField FalconNativeField20 12289 1) _
-  coord_eq _ m dd mode EB h _ hmode := by
-    subst hmode
-    change fq20Edges m dd .squaringChain = some EB at h
-    simp [fq20Edges] at h
-  bitsAdditive := FieldInterp.bitsAdditive_of_noBits fun _ _ _ => rfl
-  skip := integerSkip (K := FalconNativeField20) 12289
-  nodes := some (Sumcheck.Nodes.zeroOneTwo (F := FalconNativeField20) 12289 (by norm_num))
 
 /-! ## `GF(2^256)` -/
 
 section GF256
 
-/-- `GF(2^256)` is `F_{2^256}`. -/
-theorem gf256_top : fixedField GF2_256 2 256 = ⊤ := by
-  ext x
-  simp only [Subfield.mem_top, iff_true]
-  rw [mem_fixedField_iff_pow]
-  exact FrobeniusOrder.pow_eq x
-
 instance : Fintype (fixedField GF2_256 2 16) :=
   @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
 
-/-- **The bit edge `GF(2) <16 GF(2^16)`** of `GF(2^256)` with squaring-chain masks. -/
-def gf256BitEdge : EdgeKit GF2_256 2 (fixedField GF2_256 2 16) 1 16 where
-  e := 256
-  order := RelFrobeniusOrder.of_frobeniusOrder (by norm_num) (by norm_num)
-  basis := gf2_256PackedBasis.toStageBasis
-  top_eq := rfl
-  masks := MaskKit.bitChain
-
-/-- **The inner edge `GF(2^16) <4 GF(2^64)`** of `GF(2^256)` with subfield masks over
-`GF(2^16)`. -/
-def gf256InnerEdge : EdgeKit GF2_256 2 (fixedField GF2_256 2 16) 16 4 where
-  e := 16
-  basis := gf2_256InnerStageBasis
-  top_eq := gf2_256InnerStageBasis_top
-  masks := MaskKit.subfield gf2_256RelativeBasis.β le_rfl (packSub_bijective _)
-
-/-- **The root edge `GF(2^64) <4 GF(2^256)`** with subfield masks over `GF(2^16)`. -/
-def gf256RootEdge : EdgeKit GF2_256 2 (fixedField GF2_256 2 16) 64 4 where
-  e := 4
-  basis := gf2_256RootBasis.toStageBasis
-  top_eq := by rw [show 64 * 4 = 256 from rfl, gf256_top]; rfl
-  masks := MaskKit.subfield gf2_256RelativeBasis.β (fixedField_le_mul 16 4) (packSub_bijective _)
-
-/-- **The edges of `GF(2^256)`**: the bit edge, the inner edge and the root edge. -/
-def gf256Edges (m d : ℕ) (mode : PackingMode) :
-    Option (EdgeKit GF2_256 2 (fixedField GF2_256 2 16) m d) :=
-  if h : m = 1 ∧ d = 16 ∧ mode = .squaringChain then
-    some (cast (by rw [h.1, h.2.1]) gf256BitEdge)
-  else if h : m = 16 ∧ d = 4 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) gf256InnerEdge)
-  else if h : m = 64 ∧ d = 4 ∧ mode = .subfieldMasks then
-    some (cast (by rw [h.1, h.2.1]) gf256RootEdge)
+/-- **The skip domain of `GF(2^256)`** (`field_skip.h`, `SkipDomain`, characteristic two): at width
+`w` and degree `D` with `D (w − 1) + 1 ≤ 256`, the images of `0, …, D (w − 1)` under the byte
+embedding `gf2_256SkipEmbed` (`SkipPoints.ofByteEmbed`); none past `256` points
+(`check(npts_ <= 256)`). -/
+def gf256Skip (w D : ℕ) : Option (Sumcheck.FieldSkip.SkipPoints GF2_256 w D) :=
+  if h : w + (D - 1) * (w - 1) ≤ 256 then
+    some (Sumcheck.FieldSkip.SkipPoints.ofByteEmbed gf2_256SkipEmbed gf2_256SkipEmbed_injOn h)
   else none
 
-/-- **The node degrees of `GF(2^256)`**: `GF(2^16)`, `bit`, none for `GF(2^64)` (`gf256Node`
-reads it as the whole field), every other name the field. -/
-def gf256NodeDeg (s : String) : Option ℕ :=
-  if s = "GF(2^16)" then some 16 else if s = "bit" then some 1
-  else if s = "GF(2^64)" then none else some 256
-
-theorem gf256_node_eq (s : String) (m : ℕ) (h : gf256NodeDeg s = some m) :
-    ((gf256Node s : AddSubgroup GF2_256) : Set GF2_256) = fixedField GF2_256 2 m := by
-  unfold gf256Node
-  unfold gf256NodeDeg at h
-  split_ifs at h ⊢ with h1 h2 h3
-  · cases h
-    rfl
-  · cases h
-    rfl
-  · cases h
-    rw [gf256_top]
-    rfl
-
-/-- **A word's bit coordinates are its coordinates in the bit stage** (`coord_zero_of_mem`,
-`PackedClaim.decode_bool`). -/
-theorem gf256_coord_eq (s : String) {m dd : ℕ} (mode : PackingMode)
-    (EB : EdgeKit GF2_256 2 (fixedField GF2_256 2 16) m dd) (h : gf256Edges m dd mode = some EB)
-    (hm : m = 1) (hmode : mode = .squaringChain) (hs : gf256NodeDeg s = some dd) (x : GF2_256)
-    (hx : x ∈ fixedField GF2_256 2 dd) (j : Fin dd) :
-    gf256BitVal (gf256Coord s x j) = EB.basis.coord x j := by
-  subst hm hmode
-  by_cases h16 : dd = 16
-  · subst h16
-    simp only [gf256Edges, and_self, ↓reduceDIte, Option.some.injEq] at h
-    subst h
-    have hs16 : s = "GF(2^16)" := by
-      by_contra hne
-      unfold gf256NodeDeg at hs
-      rw [if_neg hne] at hs
-      split_ifs at hs
-      · cases hs
-      · cases hs
-    subst hs16
-    rw [cast_eq]
-    change gf256BitVal (gf256Coord "GF(2^16)" x j) =
-      (gf2_256PackedBasis.toStageBasis : StageBasis GF2_256 2 1 (2 ^ 4)).coord x j
-    rw [coord_toStageBasis]
-    simp only [gf256Coord, ite_true,
-      coord_zero_of_mem gf2_256RelativeBasis gf2_256RelativeBasis_zero hx, Nat.mod_eq_of_lt j.isLt]
-    exact gf256BitVal_decide_eq_one (PackedClaim.decode_bool _ hx _)
-  · simp [gf256Edges, h16] at h
-
-/-- **The skip domain of `GF(2^256)`**: the C++ skip domain of width `16` at degree `2`. -/
-def gf256Skip (w D : ℕ) : Option (Sumcheck.FieldSkip.SkipPoints GF2_256 w D) :=
-  if h : w = 16 ∧ D = 2 then some (cast (by rw [h.1, h.2]) gf2_256SkipDomain.toPoints) else none
+/-- At width `16` and degree `2`, `gf256Skip` is the degree-two skip domain `gf2_256SkipDomain`. -/
+theorem gf256Skip_sixteen_two : gf256Skip 16 2 = some gf2_256SkipDomain.toPoints := by
+  rw [gf256Skip, dif_pos (by norm_num)]
+  congr 1
+  suffices h : ∀ P Q : Sumcheck.FieldSkip.SkipPoints GF2_256 16 2, P.point = Q.point → P = Q from
+    h _ _ (funext fun x => by
+      show gf2_256SkipEmbed (Sumcheck.FieldSkip.skipIndex x) =
+        gf2_256SkipEmbed (Sumcheck.FieldSkip.skipIndex
+          ((Sumcheck.UnivariateSkip.pointEquiv 16).symm (Sumcheck.UnivariateSkip.pointEquiv 16 x)))
+      rw [Equiv.symm_apply_apply])
+  rintro ⟨_, _⟩ ⟨_, _⟩ rfl
+  rfl
 
 /-- **The evaluation points of `GF(2^256)`**: the `of_scalar` points of the packing basis. -/
 def gf256Points : Ligero.Relative.Shape.Points GF2_256 (2 ^ 2 ^ 4) :=
@@ -714,66 +279,63 @@ def gf256Points : Ligero.Relative.Shape.Points GF2_256 (2 ^ 2 ^ 4) :=
 theorem gf256_points_mem (a : ℕ) : gf256Points.pt a ∈ fixedField GF2_256 2 16 :=
   PackedClaim.ofScalar_mem gf2_256PackedBasis _
 
-/-- **The edges of `GF(2^256)` have the trivial residual condition** (`EdgeKit.ResidualFree`). -/
-theorem gf256Edges_residualFree {m d : ℕ} {mode : PackingMode} {E}
-    (hE : gf256Edges m d mode = some E) :
-    E.ResidualFree := by
-  unfold gf256Edges at hE
-  exact EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-    (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-        (EdgeKit.residualFree_branch (by exact fun _ _ _ => trivial)
-            (fun h => by cases h))) hE
-
-/-- **The subfield-mask edges of `gf256Edges` commit no product triple** (`MaskKit.ProductFree`). -/
-theorem gf256Edges_productFree {m d : ℕ} {E}
-    (hE : gf256Edges m d .subfieldMasks = some E) : E.masks.ProductFree := by
-  unfold gf256Edges at hE
-  exact EdgeKit.productFree_branch (fun h => by cases h)
-      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (EdgeKit.productFree_branch (by intro _ _ _ _; exact inferInstanceAs (IsEmpty Empty))
-      (fun h => by cases h))) hE
-
-/-- **The packing facts of `GF(2^256)`**: the bit edge `GF(2) <16 GF(2^16)` with squaring-chain
-masks in `gf2_256PackedBasis`, the inner edge `GF(2^16) <4 GF(2^64)` in `gf2_256InnerStageBasis`
-and the root edge `GF(2^64) <4 GF(2^256)` in `gf2_256RootBasis`, both with subfield masks in
-`gf2_256RelativeBasis`, the nodes `bit` and `GF(2^16)`, the `of_scalar` points, the C++ skip
-domain, a word's bit coordinates its decoded bits. -/
-def gf256Packing : gf256.Packing where
-  p := 2
-  expChar := inferInstanceAs (ExpChar GF2_256 2)
-  n := 256
-  card_eq := gf2_256_card
-  s0 := 16
-  s0_dvd := by decide
-  decS0 := fun x => decidableMemFixedField (K := GF2_256) x
-  edge := gf256Edges
-  edge_residual := gf256Edges_residualFree
-  edge_subfield := gf256Edges_productFree
-  nodeDeg := gf256NodeDeg
-  node_eq := gf256_node_eq
-  q := 2 ^ 2 ^ 4
-  points := gf256Points
-  points_mem := gf256_points_mem
-  coord_eq := gf256_coord_eq
-  bitsAdditive := gf256_bitsAdditive
-  skip := gf256Skip
-  nodes := some GKR.ConcreteNodes.gf2_256Nodes
+/-- **`GF(2^256)` reads the bits of `GF(2^16)` in the powers of its generator**
+`g = x^((2^256 − 1) / (2^16 − 1))` (`gf2_256PackedBasis`): the designated reading of `Σ_i g^i c_i`
+is `c`. -/
+theorem gf256_packedBits (c : Fin 16 → fixedField GF2_256 2 1) (j : Fin 16) :
+    gf256BitVal (gf256PackedBit (∑ i : Fin 16,
+      gf2_256OfNat 2 ^ ((2 ^ 256 - 1) / (2 ^ 16 - 1) * (i : ℕ)) * (c i : GF2_256)) j) = c j := by
+  let P := (gf2_256PackedBasis.toStageBasis : StageBasis GF2_256 2 1 (2 ^ 4))
+  have hx : (∑ i : Fin 16, gf2_256OfNat 2 ^ ((2 ^ 256 - 1) / (2 ^ 16 - 1) * (i : ℕ)) *
+      (c i : GF2_256)) = P.pack fun i => (c i : GF2_256) := by
+    change _ = ∑ i : Fin 16, P.β i * (c i : GF2_256)
+    refine Finset.sum_congr rfl fun i _ => ?_
+    rw [pow_mul]
+    rfl
+  have hE : P.pack (fun i => (c i : GF2_256)) ∈ gf2_256Subfield :=
+    gf2_256Subfield.sum_mem fun i _ => gf2_256Subfield.mul_mem (P.β_mem i) (P.base_le (c i).2)
+  have hmem : P.pack (fun i => (c i : GF2_256)) ∈ fixedField GF2_256 2 16 :=
+    mem_fixedField_iff_pow.2 (mem_gf2_256Subfield.1 hE)
+  rw [hx]
+  have h1 : gf256BitVal (gf256PackedBit (P.pack fun i => (c i : GF2_256)) j) =
+      P.coord (P.pack fun i => (c i : GF2_256)) j := by
+    rw [coord_toStageBasis]
+    simp only [gf256PackedBit,
+      coord_zero_of_mem gf2_256RelativeBasis gf2_256RelativeBasis_zero hmem, Nat.mod_eq_of_lt j.isLt]
+    exact gf256BitVal_decide_eq_one (PackedClaim.decode_bool _ hmem _)
+  rw [h1, P.coord_pack fun i => (c i).2]
 
 end GF256
 
-/-! ## The instances
+/-! ## The odd fields -/
 
-Each field interpretation is a member of the class `FieldInterp.Packing` by its decided packing
-facts. -/
+section Odd
 
-instance : RealizedProgram.fq6.Packing := fq6Packing
-instance : gf128.Packing := gf128Packing
-instance : fq9.Packing := fq9Packing
-instance : RealizedProgram.fq11.Packing := fq11Packing
-instance : RealizedProgram.gold2.Packing := gold2Packing
-instance : RealizedProgram.gold4.Packing := gold4Packing
-instance : fq20.Packing := fq20Packing
-instance : gf256.Packing := gf256Packing
+variable {K : Type} [Field K] [Fintype K] [DecidableEq K]
+
+/-- **The integer skip domains** of a field of characteristic `q`. -/
+def integerSkip (q : ℕ) [CharP K q] (w D : ℕ) : Option (Sumcheck.FieldSkip.SkipPoints K w D) :=
+  if h : w + (D - 1) * (w - 1) ≤ q then some (Sumcheck.FieldSkip.SkipPoints.integers q h) else none
+
+end Odd
+
+instance : Fintype (fixedField MLDSANativeField6 8380417 1) :=
+  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
+
+instance : Fintype (fixedField FalconNativeField9 12289 1) :=
+  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
+
+instance : Fintype (fixedField MLDSANativeField11 8380417 1) :=
+  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
+
+instance : Fintype (fixedField GoldilocksExt2 pGold 1) :=
+  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
+
+instance : Fintype (fixedField GoldilocksExt4 pGold 1) :=
+  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
+
+instance : Fintype (fixedField FalconNativeField20 12289 1) :=
+  @Subtype.fintype _ _ (fun x => decidableMemFixedField x) _
 
 /-! ## The Ligero certificates -/
 

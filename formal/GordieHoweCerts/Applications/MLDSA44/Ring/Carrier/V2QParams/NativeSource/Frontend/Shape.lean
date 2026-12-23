@@ -11,6 +11,7 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.NativeSou
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.NativeSource.Names
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.NativeSource.NameFacts
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.V2QParams.NativeSource.Core
+public import GordieHowe.Foundations.Fields.SpreadPowers
 
 @[expose] public section
 
@@ -671,7 +672,8 @@ theorem gf16Basis_pow : ∀ j < 8,
     gf2_256OfNat ((program.constEntries
         Generated.MLDSA44.Ring.Carrier.V2QParams.NativeSource.Names.names.gf16Basis).getD j 0) = gf2_256SubfieldGen ^
         j := by
-  shape_decide
+  simp only [shape_reads, GordieHowe.RealizedProgram.constEntries]
+  refine gf2_256SubfieldGen_pow_of_chain ?_ ?_ <;> decide +kernel
 
 /-- The native source program of the ML-DSA-44 ring carrier at the V2Q parameters, over `GF(2^256)`: entry `j < 8` of the
 basis constant is `g^j = e_j`. -/

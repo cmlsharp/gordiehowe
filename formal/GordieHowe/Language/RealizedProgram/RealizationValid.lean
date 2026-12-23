@@ -1023,11 +1023,11 @@ constant of one coordinate holding `0` in `c.dy`'s field). `modularOperandB` dec
 (`modularOperandB_iff`). -/
 inductive ModularOperand (c : CrossPred) : Expr → Prop
   /-- The operand itself, of `chunks · width` coordinates. -/
-  | self (len : ir.exprLen c.y = c.real.chunks * c.real.width) : ModularOperand c c.y
+  | self (len : ir.exprLen c.y = c.mac.chunks * c.mac.width) : ModularOperand c c.y
   /-- The zero extension of a shorter operand. -/
-  | zeroExtend {idx : IndexMap} {z : ℕ} (lt : ir.exprLen c.y < c.real.chunks * c.real.width)
+  | zeroExtend {idx : IndexMap} {z : ℕ} (lt : ir.exprLen c.y < c.mac.chunks * c.mac.width)
       (map : idx.toList =
-        (IndexMap.zeroExtend 1 (ir.exprLen c.y) (c.real.chunks * c.real.width)).toList)
+        (IndexMap.zeroExtend 1 (ir.exprLen c.y) (c.mac.chunks * c.mac.width)).toList)
       (size : (ir.value z).size = 1) (zero : ir.constAll z 0 1 (ir.domainField c.dy) = true) :
       ModularOperand c (.reindex idx (.concat c.y (.leaf z)))
 
@@ -1056,7 +1056,7 @@ theorem modularOperandB_iff {c : CrossPred} {y' : Expr} :
 variable {ir} in
 /-- **The rows' operand has `chunks · width` coordinates.** -/
 theorem ModularOperand.len {c : CrossPred} {y' : Expr} (h : ir.ModularOperand c y') :
-    ir.exprLen y' = c.real.chunks * c.real.width := by
+    ir.exprLen y' = c.mac.chunks * c.mac.width := by
   cases h with
   | self hl => exact hl
   | @zeroExtend idx z hlt hm _ _ =>
@@ -1070,11 +1070,11 @@ in domain `c.dy`: `t.weights` holds the key form's weights (`macWeightsB`), the 
 (`ModularRhs`). -/
 structure ModularRowSides (c : CrossPred) (t : ModularTail) (rhs : Expr) : Prop where
   /-- The weights value holds the key form's weights. -/
-  weights : ir.macWeightsB t.weights c.real = true
+  weights : ir.macWeightsB t.weights c.mac = true
   /-- The tail's accumulator bound is `chunks · convMax + 1` for the taps. -/
-  accMax : ∃ m, macConvMax? c.real.width t.taps = some m ∧ t.accMax = c.real.chunks * m + 1
+  accMax : ∃ m, macConvMax? c.mac.width t.taps = some m ∧ t.accMax = c.mac.chunks * m + 1
   /-- The right side has the exported shape at some tag's bits and quotient value. -/
-  rhs : ∃ tb q, ir.ModularRhs c.dy c.real t tb q rhs
+  rhs : ∃ tb q, ir.ModularRhs c.dy c.mac t tb q rhs
 
 /-- **The rows of a modular tail** `t` of the MAC of predicate `pid` on the cross-field `equal`
 `c`: predicate `t.rows`, of role `realization pid`, is the affine `equal`
@@ -1089,7 +1089,7 @@ structure ModularRowsOk (pid : ℕ) (c : CrossPred) (t : ModularTail) : Prop whe
   /-- The rows are `macConv` at the record's weights and taps of the rows' operand, with the
   sides `ModularRowSides`. -/
   body : ∃ y' rhs, (ir.predicate t.rows).body =
-      .equal c.dy (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') rhs .affine ∧
+      .equal c.dy (.apply (.macConv t.weights c.mac.width c.mac.chunks t.taps) y') rhs .affine ∧
     ir.ModularOperand c y' ∧ ir.ModularRowSides c t rhs
 
 variable {ir} in
@@ -1107,7 +1107,7 @@ theorem ModularRowsOk.of_B {pid : ℕ} {c : CrossPred} {t : ModularTail}
     subst hd hr htp hw hn
     refine ⟨y', rhs, hbody, modularOperandB_iff.1 hy,
       { weights := hwt, accMax := ?_, rhs := modularRhsB_iff.1 hrhs }⟩
-    cases hm : macConvMax? c.real.width t.taps with
+    cases hm : macConvMax? c.mac.width t.taps with
     | none => simp [hm] at hc
     | some m =>
       simp only [hm, beq_iff_eq] at hc
@@ -1121,7 +1121,7 @@ variable {ir} in
 theorem ModularRowsOk.sides {pid : ℕ} {c : CrossPred} {t : ModularTail}
     (h : ir.ModularRowsOk pid c t) {y' rhs : Expr}
     (hbody : (ir.predicate t.rows).body =
-      .equal c.dy (.apply (.macConv t.weights c.real.width c.real.chunks t.taps) y') rhs
+      .equal c.dy (.apply (.macConv t.weights c.mac.width c.mac.chunks t.taps) y') rhs
         .affine) :
     ir.ModularOperand c y' ∧ ir.ModularRowSides c t rhs := by
   obtain ⟨y'', rhs', hb, ho, hs⟩ := h.body
@@ -1198,28 +1198,28 @@ structure ModularTailOk (pid : ℕ) (c : CrossPred) (t : ModularTail) : Prop whe
   /-- The cells are in domain `c.dy`. -/
   cellsDomain : (ir.value t.cells).domain = c.dy
   /-- The cells are the pad copy of the tag's pad at the map `modularBits`. -/
-  cellsKind : (ir.value t.cells).kind = .padCopy c.real.tag .modularBits
+  cellsKind : (ir.value t.cells).kind = .padCopy c.mac.tag .modularBits
   /-- The cells have one coordinate per tag bit. -/
-  cellsSize : (ir.value t.cells).size = c.real.width
+  cellsSize : (ir.value t.cells).size = c.mac.width
   /-- The quotient is a range message of the program. -/
   quotientLt : t.quotient < ir.rangeMessages.length
   /-- The quotient's `half` is `accMax / 2`, so its masking group `Fin (half + 1)` is
   `Fin (qbar accMax)`. -/
   half : (ir.rangeMessage t.quotient).half = t.accMax / 2
   /-- The quotient has one coordinate per tag bit. -/
-  quotientSize : (ir.rangeMessage t.quotient).size = c.real.width
+  quotientSize : (ir.rangeMessage t.quotient).size = c.mac.width
   /-- The quotient is sent after the tag. -/
-  after : (ir.rangeMessage t.quotient).after = c.real.tag
+  after : (ir.rangeMessage t.quotient).after = c.mac.tag
   /-- The quotient is in the tag's phase. -/
-  phase : (ir.rangeMessage t.quotient).phase = (ir.value c.real.tag).phase
+  phase : (ir.rangeMessage t.quotient).phase = (ir.value c.mac.tag).phase
   /-- The carries are a value of the program. -/
   carries : t.carries < ir.values.length
   /-- The carries are a late value. -/
   carriesLate : (ir.value t.carries).kind = .late
   /-- The carries have one coordinate per tag bit. -/
-  carriesSize : (ir.value t.carries).size = c.real.width
+  carriesSize : (ir.value t.carries).size = c.mac.width
   /-- The carries come after the tag. -/
-  tagLt : c.real.tag < t.carries
+  tagLt : c.mac.tag < t.carries
   /-- The carries are Booleans of domain `c.dy` by their type predicate. -/
   carryBool : ir.CarryBool c.dy t.carries
   /-- The rows over `c.y` or its zero extension (`ModularOperand`). -/
@@ -1253,7 +1253,7 @@ bounded (`RangesBounded`, a field of `RealizedAt`): coordinate `i < width` of th
 is at most its `half`, which is `accMax / 2` (`ModularTailOk.half`). -/
 theorem ModularTailOk.ranges_lt {I : Interp} {pid : ℕ} {c : CrossPred} {t : ModularTail}
     (h : ir.ModularTailOk pid c t) {e : ir.Env I} (hR : ir.RangesBounded e) :
-    ∀ i < c.real.width, e.ranges t.quotient i < ModularMac.qbar t.accMax := by
+    ∀ i < c.mac.width, e.ranges t.quotient i < ModularMac.qbar t.accMax := by
   intro i hi
   have hb := hR t.quotient h.quotientLt i (by rw [h.quotientSize]; exact hi)
   rw [h.half] at hb
@@ -1295,7 +1295,7 @@ theorem ModularTailOk.carries_bool {I : Interp} {pid : ℕ} {c : CrossPred} {t :
     (h : ir.ModularTailOk pid c t) {rd : ir.Valuation I}
     (hall : ∀ p < ir.predicates.length, (ir.predicate p).body.isEqual = true →
       ir.HoldsWith rd (ir.predicate p).body) :
-    ∀ i < c.real.width, rd t.carries i = 0 ∨ rd t.carries i = 1 := by
+    ∀ i < c.mac.width, rd t.carries i = 0 ∨ rd t.carries i = 1 := by
   intro i hi
   obtain ⟨q, -, hq⟩ := h.carryBool.typePred
   obtain ⟨tg, hbody⟩ := hq.body
@@ -1419,24 +1419,24 @@ structure MacCommon (pid : ℕ) (c : CrossPred) : Prop where
   /-- The equality is of bits. -/
   bits : c.kind.width = 1
   /-- A chunk has at least one bit. -/
-  widthPos : 0 < c.real.width
+  widthPos : 0 < c.mac.width
   /-- The MAC field is a field of the program. -/
-  field : c.real.macField < ir.fields.length
+  field : c.mac.macField < ir.fields.length
   /-- The key is a full-field challenge of the form's size, owned by `pid` (`macKeyB`). -/
-  key : ir.macKeyB pid c.real = true
+  key : ir.macKeyB pid c.mac = true
   /-- The tag is a late value of the MAC field (`macTagB`). -/
-  tag : ir.macTagB c.real = true
+  tag : ir.macTagB c.mac = true
   /-- The operands read only what is fixed before the key (`macOperandsB`). -/
-  operands : ir.macOperandsB c.x c.y c.real = true
+  operands : ir.macOperandsB c.x c.y c.mac = true
   /-- Every blind of the tail reads only what is fixed before the key (`readsBeforeB`). -/
-  blinds : ∀ b ∈ c.real.tail.blinds, ir.readsBeforeB c.real.key b = true
+  blinds : ∀ b ∈ c.mac.tail.blinds, ir.readsBeforeB c.mac.key b = true
 
 /-- **The conditions of a MAC that `x`'s domain hosts** (the hosted and the modular tail). -/
 structure MacHosted (pid : ℕ) (c : CrossPred) : Prop extends ir.MacCommon pid c where
   /-- `x`'s field is the MAC field. -/
-  hostField : ir.domainField c.dx = c.real.macField
+  hostField : ir.domainField c.dx = c.mac.macField
   /-- `x` fits the chunks. -/
-  lenX : ir.exprLen c.x ≤ c.real.chunks * c.real.width
+  lenX : ir.exprLen c.x ≤ c.mac.chunks * c.mac.width
   /-- `y` has as many coordinates as `x`. -/
   lenY : ir.exprLen c.y = ir.exprLen c.x
   /-- The H half: the compiler's own circuit, or the H predicate of the checked shape. -/
@@ -1446,7 +1446,7 @@ structure MacHosted (pid : ℕ) (c : CrossPred) : Prop extends ir.MacCommon pid 
 structure MacHostedCore (pid : ℕ) (c : CrossPred) (t : HostedTail) : Prop
     extends ir.MacHosted pid c where
   /-- The tail is `t`. -/
-  tail : c.real.tail = .hosted t
+  tail : c.mac.tail = .hosted t
   /-- `y`'s characteristic exceeds `2`. -/
   char : 2 < ir.charOf (ir.domainField c.dy)
 
@@ -1454,21 +1454,21 @@ structure MacHostedCore (pid : ℕ) (c : CrossPred) (t : HostedTail) : Prop
 structure MacTwoCore (pid : ℕ) (c : CrossPred) (t : TwoTail) : Prop
     extends ir.MacCommon pid c where
   /-- The tail is `t`. -/
-  tail : c.real.tail = .twoTail t
+  tail : c.mac.tail = .twoTail t
   /-- There is no H predicate. -/
-  noH : c.real.hPredicate = none
+  noH : c.mac.hPredicate = none
   /-- `x` fills the chunks. -/
-  lenX : ir.exprLen c.x = c.real.chunks * c.real.width
+  lenX : ir.exprLen c.x = c.mac.chunks * c.mac.width
   /-- `y` fills the chunks. -/
-  lenY : ir.exprLen c.y = c.real.chunks * c.real.width
+  lenY : ir.exprLen c.y = c.mac.chunks * c.mac.width
 
 /-- **A modular MAC's interval-free shape** at its tail `t`. -/
 structure MacModularCore (pid : ℕ) (c : CrossPred) (t : ModularTail) : Prop
     extends ir.MacHosted pid c where
   /-- The tail is `t`. -/
-  tail : c.real.tail = .modular t
+  tail : c.mac.tail = .modular t
   /-- There is at least one chunk (the rows divide the operand's length by `chunks · width`). -/
-  chunksPos : 0 < c.real.chunks
+  chunksPos : 0 < c.mac.chunks
   /-- The cells, the quotient, the carries, the rows and the characteristic. -/
   tailOk : ir.ModularTailOk pid c t
 
@@ -1479,7 +1479,7 @@ structure MacHostedOk (pid : ℕ) (c : CrossPred) (t : HostedTail) : Prop
   /-- The blind is of `y`'s field. -/
   blindField : ir.valueField t.blind = ir.domainField c.dy
   /-- The blind has one coordinate per chunk bit. -/
-  blindSize : (ir.value t.blind).size = c.real.width
+  blindSize : (ir.value t.blind).size = c.mac.width
 
 /-- **A cross-field `equal` has the two-tail realization of the MAC** at its tail `t`: its
 interval-free shape, and each blind is a value of its side's field of `width` coordinates. -/
@@ -1488,11 +1488,11 @@ structure MacTwoTailOk (pid : ℕ) (c : CrossPred) (t : TwoTail) : Prop
   /-- The blind of the check over `x`'s field is of `x`'s field. -/
   blindXField : ir.valueField t.blindX = ir.domainField c.dx
   /-- It has one coordinate per chunk bit. -/
-  blindXSize : (ir.value t.blindX).size = c.real.width
+  blindXSize : (ir.value t.blindX).size = c.mac.width
   /-- The blind of the check over `y`'s field is of `y`'s field. -/
   blindField : ir.valueField t.blind = ir.domainField c.dy
   /-- It has one coordinate per chunk bit. -/
-  blindSize : (ir.value t.blind).size = c.real.width
+  blindSize : (ir.value t.blind).size = c.mac.width
 
 /-- **The MAC of `c` is realized at its tail**, what the MAC's soundness reads of the program:
 hosted, the interval-free shape and the blind's field and size (`MacHostedOk`); two-tail, the
@@ -1500,7 +1500,7 @@ interval-free shape and both blinds' fields and sizes (`MacTwoTailOk`); modular,
 interval-free shape (`MacModularCore`). The bits the soundness reads are environment facts
 (`MacTailHolds`). -/
 def MacRealizable (pid : ℕ) (c : CrossPred) : Prop :=
-  match c.real.tail with
+  match c.mac.tail with
   | .hosted t => ir.MacHostedOk pid c t
   | .twoTail t => ir.MacTwoTailOk pid c t
   | .modular t => ir.MacModularCore pid c t

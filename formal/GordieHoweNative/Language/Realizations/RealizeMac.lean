@@ -33,18 +33,21 @@ def sideTailB (pid d : ℕ) (z : Expr) (b : ℕ) (real : MacRealization) (t : �
     ir.macTailTwoB pid d z b real t
 
 variable (ir) in
-/-- **`MacCommon` as a Boolean**: the conditions every MAC realization meets, whatever its
-tail. -/
+/-- **`MacCommon` as a Boolean**: `c` is realized by a MAC (a link fails) meeting the
+conditions every MAC realization meets, whatever its tail. -/
 def macCommonB (pid : ℕ) (c : CrossPred) : Bool :=
-  decide (c.kind.width = 1) && decide (0 < c.real.width) &&
-    decide (c.real.macField < ir.fields.length) && ir.macKeyB pid c.real && ir.macTagB c.real &&
-    ir.macOperandsB c.x c.y c.real && ir.macBlindsBeforeB c.real
+  match c.real with
+  | .mac _ =>
+    decide (c.kind.width = 1) && decide (0 < c.mac.width) &&
+      decide (c.mac.macField < ir.fields.length) && ir.macKeyB pid c.mac && ir.macTagB c.mac &&
+      ir.macOperandsB c.x c.y c.mac && ir.macBlindsBeforeB c.mac
+  | .link _ => false
 
 variable (ir) in
 /-- **`MacHosted` as a Boolean**: the conditions of a MAC that `x`'s domain hosts. -/
 def macHostedB (pid : ℕ) (c : CrossPred) : Bool :=
-  ir.macCommonB pid c && decide (ir.domainField c.dx = c.real.macField) &&
-    decide (ir.exprLen c.x ≤ c.real.chunks * c.real.width) &&
+  ir.macCommonB pid c && decide (ir.domainField c.dx = c.mac.macField) &&
+    decide (ir.exprLen c.x ≤ c.mac.chunks * c.mac.width) &&
     decide (ir.exprLen c.y = ir.exprLen c.x) && ir.macHalfB pid c
 
 variable (ir) in
@@ -55,15 +58,15 @@ def macHostedCoreB (pid : ℕ) (c : CrossPred) : Bool :=
 variable (ir) in
 /-- **`MacTwoCore` as a Boolean**, except its tail (which the caller matches). -/
 def macTwoCoreB (pid : ℕ) (c : CrossPred) : Bool :=
-  ir.macCommonB pid c && decide (c.real.hPredicate = none) &&
-    decide (ir.exprLen c.x = c.real.chunks * c.real.width) &&
-    decide (ir.exprLen c.y = c.real.chunks * c.real.width)
+  ir.macCommonB pid c && decide (c.mac.hPredicate = none) &&
+    decide (ir.exprLen c.x = c.mac.chunks * c.mac.width) &&
+    decide (ir.exprLen c.y = c.mac.chunks * c.mac.width)
 
 variable (ir) in
 /-- **`MacModularCore` as a Boolean** at the modular tail `t`, except the tail's equation (which
 the caller matches). -/
 def macModularCoreB (pid : ℕ) (c : CrossPred) (t : ModularTail) : Bool :=
-  ir.macHostedB pid c && decide (0 < c.real.chunks) && ir.modularTailB pid c t
+  ir.macHostedB pid c && decide (0 < c.mac.chunks) && ir.modularTailB pid c t
 
 end
 

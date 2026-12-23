@@ -155,14 +155,13 @@ TEST(PackedWalletH, HashEquationsAndSubfieldShareOneTape) {
   rejects();
 }
 
-TEST(PackedBitOpening, AdmissionBeforeAllocation) {
-  EXPECT_TRUE(PackedWalletHBlock::fits(256, 256));
-  EXPECT_FALSE(PackedWalletHBlock::fits(UINT32_MAX, UINT32_MAX));
-  EXPECT_FALSE(PackedWalletHBlock::fits(256, 0));
-  EXPECT_EQ(PackedBitOpening::projected_bytes(Words::kMaxWords), 215030845440ULL);
-  EXPECT_LE(PackedBitOpening::projected_bytes(Words::kMaxWords), 256'000'000'000ULL);
+TEST(PackedBitOpening, Dimensions) {
+  EXPECT_TRUE(PackedWalletHBlock::valid_counts(256, 256));
+  EXPECT_FALSE(PackedWalletHBlock::valid_counts(size_t{UINT32_MAX} + 1, 1));
+  EXPECT_FALSE(PackedWalletHBlock::valid_counts(256, 0));
+  EXPECT_TRUE(Words::valid(Words::kMaxWords));
   for (size_t n : {size_t{0}, size_t{2047}, size_t{2049}, Words::kMaxWords * 2, SIZE_MAX})
-    EXPECT_EQ(PackedBitOpening::projected_bytes(n), UINT64_MAX);
+    EXPECT_FALSE(Words::valid(n));
 }
 
 }  // namespace

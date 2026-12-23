@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <future>
 #include <map>
 #include <optional>
 #include <span>
@@ -39,11 +40,33 @@ inline void append_label(ByteVector& out, std::string_view label) {
                         label.size()});
 }
 
+// A block's outer pin, which may still be in the making
+// (PinnedAggregateProgram hashes its program on a worker): reading it
+// waits until the hash is done. A digest converts to a ready pin.
+class AggregatePin {
+ public:
+  AggregatePin() : AggregatePin(AggregateDigest{}) {}
+  AggregatePin(const AggregateDigest& digest) {
+    std::promise<AggregateDigest> ready;
+    ready.set_value(digest);
+    pin_ = ready.get_future().share();
+  }
+  explicit AggregatePin(std::shared_future<AggregateDigest> pending) : pin_(std::move(pending)) {}
+
+  const AggregateDigest& get() const { return pin_.get(); }
+  friend bool operator==(const AggregatePin& a, const AggregatePin& b) {
+    return a.get() == b.get();
+  }
+
+ private:
+  std::shared_future<AggregateDigest> pin_;
+};
+
 // AggregationContext.prefixBytes and the optional WalletBlockLengthHeader.
 struct AggregationBlock {
   uint8_t version;
   AggregateDigest wallet_pin;
-  AggregateDigest outer_pin;
+  AggregatePin outer_pin;
   uint64_t capacity;
   std::vector<ByteVector> statements;
   std::optional<std::vector<AggregateDigest>> identities;
@@ -61,7 +84,7 @@ struct AggregationBlock {
     append_label(out, "GH-issued-aggregation-v1");
     append_frame(out, 0, {&version, 1});
     append_frame(out, 0, wallet_pin.data);
-    append_frame(out, 0, outer_pin.data);
+    append_frame(out, 0, outer_pin.get().data);
     std::array<uint8_t, 8> cap;
     u64_to_le(cap.data(), capacity);
     append_frame(out, 0, cap);

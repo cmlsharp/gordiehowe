@@ -11,7 +11,7 @@
 // graph's records (PlanRecords::derivations); the plan export resolves its
 // names and node ids to the program's ids (program_builder.h) and prints
 // it (program_printer.h's print_derivations). The derivations are export
-// data: the system's digest and the compile cache never read them.
+// data: the system's digest and a runtime file never read them.
 //
 // The expressions of a step (dx::side, dx::leaf, dx::def and their sums,
 // differences and scalings) name what the lowering emitted: the sides of
@@ -212,6 +212,8 @@ class Deriv {
     s.h = std::move(h);
     return push(std::move(s));
   }
+  // holds (the cross equal) by the link in the exponent that realizes it.
+  size_t link() { return push(make(Step::kLink)); }
   // dvd (x - y) p from eq K (x = y) and ivl x (A), ivl y (B).
   size_t field_dvd(size_t k, size_t a, size_t b) {
     Step s = make(Step::kFieldDvd);

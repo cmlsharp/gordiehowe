@@ -19,15 +19,15 @@ target_link_libraries(keccak_compare_bench ml_dsa sha3)
 gordiehowe_add_bench(sha256_compare_bench SETS gf128_sha256 gf256)
 target_link_libraries(sha256_compare_bench flatsha)
 
-# The aggregation study uses the application's full parameter set, including
-# the system-level seal, and lets the planner choose the tableau.
-gordiehowe_add_bench(aggregation_hash_bench SETS gf128_sha256 gf256)
-target_link_libraries(aggregation_hash_bench flatsha)
+# Aggregation of issued signed V2 wallet proofs (gordiehowe/folding/): the
+# wallets are the signed payment relation (signed_payment.h); the
+# private-leaves command proves and verifies a standalone block.
+
+# The aggregation kernel study uses the application's full parameter set,
+# including the system-level seal, and lets the planner choose the tableau.
 gordiehowe_add_bench(aggregation_kernel_bench SETS gf128_sha256 gf256)
 target_link_libraries(aggregation_kernel_bench ml_dsa sha3)
 gordiehowe_add_test(aggregation_projection_test SETS gf128_sha256 gf256)
-gordiehowe_add_bench(aggregation_signed_bench SETS rom_emu qrom_emu)
-target_link_libraries(aggregation_signed_bench flatsha ml_dsa sha3 OpenSSL::Crypto)
 gordiehowe_add_bench(aggregation_issued_bench SETS rom_emu gf128_sha256)
 target_link_libraries(aggregation_issued_bench flatsha ml_dsa sha3 OpenSSL::Crypto)
 add_test(NAME GordieHoweIssuedBlock.BindsSignedWallets
@@ -61,6 +61,12 @@ add_test(NAME GordieHoweIssuedBlock.StandaloneRadiusQueries
          COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --h-leaves 1 --seed 41 --leaf-only --rate-denominator 4 --check-binding)
 add_test(NAME GordieHoweIssuedBlock.StandaloneShortTerminal
          COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --h-leaves 1 --seed 41 --leaf-only --rate-denominator 8 --omit-terminal-coordinate --check-binding)
+add_test(NAME GordieHoweIssuedBlock.ArchivedWallet
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/aggregation/check_issued_file_input.py
+                 $<TARGET_FILE:aggregation_issued_bench>
+                 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/fixtures/signed-v2-seed41)
+add_test(NAME GordieHoweIssuedBlock.PublicPadding
+         COMMAND aggregation_issued_bench padding --profile v2 --lanes 1 --seed 41 --reps 1)
 add_test(NAME GordieHoweIssuedBlock.PackedRounds
          COMMAND aggregation_issued_bench private-leaves --profile v2 --lanes 1 --seed 41
                  --packed-rounds --check-binding)
@@ -81,12 +87,6 @@ add_test(NAME GordieHoweIssuedBlock.CompactSwitch
 add_test(NAME GordieHoweIssuedBlock.CompactInterpolation
          COMMAND aggregation_issued_bench rs --profile v2 --lanes 2 --seed 41 --reps 1
                  --prove-endpoints --terminal-cells 4096 --compact-switch)
-add_test(NAME GordieHoweIssuedBlock.ArchivedWallet
-         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/aggregation/check_issued_file_input.py
-                 $<TARGET_FILE:aggregation_issued_bench>
-                 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../analysis/fixtures/signed-v2-seed41)
-add_test(NAME GordieHoweIssuedBlock.PublicPadding
-         COMMAND aggregation_issued_bench padding --profile v2 --lanes 1 --seed 41 --reps 1)
 set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.QuadraticSignedWalletPaths
                      GordieHoweIssuedBlock.Interpolation.narrow
@@ -100,6 +100,8 @@ set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.StandaloneAffineLeaves
                      GordieHoweIssuedBlock.StandaloneRadiusQueries
                      GordieHoweIssuedBlock.StandaloneShortTerminal
+                     GordieHoweIssuedBlock.ArchivedWallet
+                     GordieHoweIssuedBlock.PublicPadding
                      GordieHoweIssuedBlock.PackedWallet
                      GordieHoweIssuedBlock.PackedRounds
                      GordieHoweIssuedBlock.PackedH
@@ -107,7 +109,5 @@ set_tests_properties(GordieHoweIssuedBlock.BindsSignedWallets
                      GordieHoweIssuedBlock.NativeH
                      GordieHoweIssuedBlock.CompactSwitch
                      GordieHoweIssuedBlock.CompactInterpolation
-                     GordieHoweIssuedBlock.ArchivedWallet
-                     GordieHoweIssuedBlock.PublicPadding
                      GordieHoweIssuedBlock.CommittedInterpolation PROPERTIES
                      ENVIRONMENT "GH_THREADS=single;GH_ROUND_TARGET=246")

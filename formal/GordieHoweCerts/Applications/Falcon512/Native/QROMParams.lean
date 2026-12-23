@@ -35,8 +35,7 @@ of the generic templates (`GordieHowe.Configuration.CertifiedSource`,
 
 The figures: at most `2315` rounds, every round's load within `2^-1870` at its own stream length,
 trees of at most `4069` leaves, `255` queried leaves, `7951` verifier queries
-(`2 · 2315 + 6 + 255 · 13`), round errors at most `13358901 / 2^260`, `4635` digests per input
-(`2 · 2315 + 4 + 1`), the quantum query cap `2^100` and the classical query cap `2^64`, `7327` positions
+(`2 · 2315 + 6 + 255 · 13`), round errors at most `13358901 / 2^260`, the quantum query cap `2^100` and the classical query cap `2^64`, `7327` positions
 (`4069 + 3258`) and `48`-byte digests.
 
 The realization step's derivations (`RealizedProgram.Derivable`) include the MAC `mac.equal` with

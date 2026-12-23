@@ -31,7 +31,7 @@ variable (ir) in
 /-- **The facts of group `g` of table `t` with the static histogram `h`** at the
 certificate's generators `G`: a committed cell of the table's size in the field of the table's challenge,
 no source value, generated as the group's static histogram; the needles and the rows read no
-challenge and no late value, and no value they read is a static histogram or a pad copy; a table
+challenge and no late value, and no value they read is a static histogram, a key pad or a pad copy; a table
 packed at a value has its members packed alike. -/
 structure StaticGroupFactsC (G : Gens) (t g h : ℕ) : Prop where
   /-- A committed cell. -/
@@ -44,15 +44,15 @@ structure StaticGroupFactsC (G : Gens) (t g h : ℕ) : Prop where
   notSource : ¬ ir.IsSourceValue h
   /-- Generated as the group's static histogram. -/
   own : G.at h = .staticHist t g
-  /-- The needles read no challenge, no late value, no static histogram and no pad copy. -/
+  /-- The needles read no challenge, no late value, no static histogram, no key pad and no pad copy. -/
   needles : ∀ m ∈ ir.staticMembers t g, ∀ w ∈ ir.histNodes t m,
     (ir.readsT.getD w []).isEmpty = true ∧
       ∀ u ∈ ir.valReads ir.fuel w, (∀ t' g', G.at u ≠ .staticHist t' g') ∧
-        (ir.value u).kind.isPadCopy = false
-  /-- The rows read no challenge, no late value, no static histogram and no pad copy. -/
+        (G.at u).isKeyPad = false ∧ (ir.value u).kind.isPadCopy = false
+  /-- The rows read no challenge, no late value, no static histogram, no key pad and no pad copy. -/
   rows : ∀ w ∈ ir.histRowNodes t, (ir.readsT.getD w []).isEmpty = true ∧
     ∀ u ∈ ir.valReads ir.fuel w, (∀ t' g', G.at u ≠ .staticHist t' g') ∧
-      (ir.value u).kind.isPadCopy = false
+      (G.at u).isKeyPad = false ∧ (ir.value u).kind.isPadCopy = false
   /-- A table packed at a value has its members packed alike. -/
   packed : ir.packGroupB t g = true
 

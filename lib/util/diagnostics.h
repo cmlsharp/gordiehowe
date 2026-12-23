@@ -53,8 +53,8 @@ struct Options {
   bool count_times = false;
   // The rate measurement's request scan: when nonempty, the placement rule
   // appends each rate request it makes to this file
-  // (gordiehowe/compiler/placement_rates.h), and the compile cache stores
-  // nothing (a hit would make no request).
+  // (gordiehowe/compiler/placement_rates.h), and a load from a runtime
+  // file is refused (a load makes no request).
   std::string rate_requests;
 };
 

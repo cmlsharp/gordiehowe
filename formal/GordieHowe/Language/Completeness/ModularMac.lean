@@ -53,14 +53,32 @@ theorem fieldSiteCB_cases {st : ir.MacSite} (h : ir.fieldSiteCB primeNodes S G s
   · simp only [Bool.and_eq_true] at h
     exact .inl ⟨h.1.1, h.1.2, h.2⟩
 
+/-- **A site whose facts check is at a MAC** (`siteCB` fails at a link). -/
+theorem MacSite.real_eq_mac_of_siteCB {st : ir.MacSite}
+    (h : ir.siteCB primeNodes S G st = true) : st.cross.real = .mac st.cross.mac := by
+  unfold siteCB at h
+  split at h
+  · rename_i r hr
+    rw [hr, CrossPred.mac_of_real_eq_mac hr]
+  · cases h
+
+/-- **The predicate of a MAC site at a MAC is its cross-field `equal` with its MAC.** -/
+theorem MacSite.body_eq_mac (st : ir.MacSite) (hr : st.cross.real = .mac st.cross.mac) :
+    (ir.predicate st.pid).body = .cross ⟨st.cross.dx, st.cross.x, st.cross.dy, st.cross.y,
+      st.cross.kind, .mac st.cross.mac⟩ := by
+  rw [st.body_eq, CrossPred.eta_mac hr]
+
 /-- **A site's facts at its tail** (`siteCB`): the facts of a site whose tail has a blind
 (`fieldSiteCB`) at a hosted or a two-tail realization, the modular tail's facts
 (`modularMacCB`) at the modular one. -/
 theorem siteCB_cases {st : ir.MacSite} (h : ir.siteCB primeNodes S G st = true) :
-    (((∃ t, st.cross.real.tail = .hosted t) ∨ (∃ t, st.cross.real.tail = .twoTail t)) ∧
+    (((∃ t, st.cross.mac.tail = .hosted t) ∨ (∃ t, st.cross.mac.tail = .twoTail t)) ∧
         ir.fieldSiteCB primeNodes S G st = true) ∨
       ir.modularMacCB primeNodes S G st = true := by
   unfold siteCB at h
+  split at h
+  swap
+  · cases h
   split at h
   · rename_i t ht
     exact .inl ⟨.inl ⟨t, ht⟩, h⟩
@@ -78,16 +96,17 @@ include F
 cross-field `equal` with the tail `t`. -/
 theorem site :
     ir.modularSiteOf? st.pid = some ⟨st.pid, st.cross.dx, st.cross.x, st.cross.dy, st.cross.y,
-      st.cross.real, t⟩ := by
+      st.cross.mac, t⟩ := by
   unfold modularSiteOf?
   rw [st.body_eq]
   simp only [F.tail]
 
 /-- **The interval-free shape of a site whose modular facts hold** (`MacModularCore`), from the
 soundness side's structural checks (`EventsOk`). -/
-theorem core (hreal : ir.EventsOk) : ir.MacModularCore st.pid st.cross t := by
-  have hok := hreal.macs _ st.cross ⟨F.lt, st.body_eq⟩
-  unfold macCoreOkB at hok
+theorem core (hreal : ir.MacCoresOk) : ir.MacModularCore st.pid st.cross t := by
+  have hok := hreal _ st.cross ⟨F.lt, st.body_eq⟩ st.isMac
+  replace hok := macTailCoreB_of_coreOkB hok
+  unfold macTailCoreB at hok
   rw [F.tail] at hok
   exact MacModularCore.of_B F.tail hok
 
@@ -105,8 +124,8 @@ variable {ir : RealizedProgram} {I : Interp} {primeNodes : ℕ → List String}
 quotient's pad, the H operand's chunks being the indicator of `y`'s (`MacModularCore.x_iff`). -/
 theorem MacModularCore.tailAt_of_honest (F : ir.MacFacts I primeNodes) {pid : ℕ}
     {c : CrossPred} {t : ModularTail} (hc : ir.CrossAt pid c) (h : ir.MacModularCore pid c t)
-    {e : ir.Env I} {ρ : Fin c.real.width → Fin (ModularMac.qbar t.accMax)}
-    (hH : ir.ModularHonestAt e ⟨pid, c.dx, c.x, c.dy, c.y, c.real, t⟩ ρ)
+    {e : ir.Env I} {ρ : Fin c.mac.width → Fin (ModularMac.qbar t.accMax)}
+    (hH : ir.ModularHonestAt e ⟨pid, c.dx, c.x, c.dy, c.y, c.mac, t⟩ ρ)
     (hx : ir.HoldsWith (ir.reader e) (.cross c))
     (hxb : ∀ i < ir.exprLen c.x,
       ir.evalWith (ir.reader e) c.dx c.x i = 0 ∨ ir.evalWith (ir.reader e) c.dx c.x i = 1)
@@ -114,58 +133,58 @@ theorem MacModularCore.tailAt_of_honest (F : ir.MacFacts I primeNodes) {pid : �
   have hMF := h.macFieldOk F hc
   have := hMF.charTwo
   obtain ⟨Bs, hunp, heB⟩ := hMF.basis
-  have hu : ∀ z j, Bs.toMACBasis.unpack z j = macUnpack I c.real z j := hunp
+  have hu : ∀ z j, Bs.toMACBasis.unpack z j = macUnpack I c.mac z j := hunp
   have ha := h.tailOk.accMax_eq
   have hxy := h.x_iff F hc hx hxb hy
-  have hXH : ir.modularXH (ir.reader e) c.dx c.x c.real = fun k b =>
-      if ir.modularXA (ir.reader e) c.dy c.y c.real k b = 1 then 1 else 0 := by
+  have hXH : ir.modularXH (ir.reader e) c.dx c.x c.mac = fun k b =>
+      if ir.modularXA (ir.reader e) c.dy c.y c.mac k b = 1 then 1 else 0 := by
     funext k b
-    obtain ⟨hb, hiff⟩ := hxy (k * c.real.width + b)
-    have hA : ir.modularXA (ir.reader e) c.dy c.y c.real k b =
-        ir.evalPad (ir.reader e) c.dy c.y (k * c.real.width + b) := rfl
-    have hX : ir.modularXH (ir.reader e) c.dx c.x c.real k b =
-        castElt (ir.evalPad (ir.reader e) c.dx c.x (k * c.real.width + b)) := rfl
+    obtain ⟨hb, hiff⟩ := hxy (k * c.mac.width + b)
+    have hA : ir.modularXA (ir.reader e) c.dy c.y c.mac k b =
+        ir.evalPad (ir.reader e) c.dy c.y (k * c.mac.width + b) := rfl
+    have hX : ir.modularXH (ir.reader e) c.dx c.x c.mac k b =
+        castElt (ir.evalPad (ir.reader e) c.dx c.x (k * c.mac.width + b)) := rfl
     rw [hX]
-    by_cases hy1 : ir.modularXA (ir.reader e) c.dy c.y c.real k b = 1
+    by_cases hy1 : ir.modularXA (ir.reader e) c.dy c.y c.mac k b = 1
     · rw [if_pos hy1, hiff.2 (hA.symm.trans hy1), castElt_one_of_eq h.hostField]
     · rw [if_neg hy1]
       rcases hb with h0 | h0
       · rw [h0, castElt_zero]
       · exact absurd (hA.trans (hiff.1 h0)) hy1
   have htk := late_of_macTagB h.tag
-  have ht : (castElt (ir.reader e c.real.tag 0) : (I c.real.macField).K) =
-      ir.macHostedSum (ir.reader e) c.dx c.x c.real (ir.macKeyVec e c.real) := hH.tag
+  have ht : (castElt (ir.reader e c.mac.tag 0) : (I c.mac.macField).K) =
+      ir.macHostedSum (ir.reader e) c.dx c.x c.mac (ir.macKeyVec e c.mac) := hH.tag
   rw [reader_of_late e htk] at ht
-  have hsum : ir.macHostedSum (ir.reader e) c.dx c.x c.real (ir.macKeyVec e c.real) =
-      ∑ k, ir.macKeyVec e c.real k * MAC.pack Bs.toMACBasis
-        (fun b => if ir.modularXA (ir.reader e) c.dy c.y c.real k b = 1 then 1 else 0) := by
+  have hsum : ir.macHostedSum (ir.reader e) c.dx c.x c.mac (ir.macKeyVec e c.mac) =
+      ∑ k, ir.macKeyVec e c.mac k * MAC.pack Bs.toMACBasis
+        (fun b => if ir.modularXA (ir.reader e) c.dy c.y c.mac k b = 1 then 1 else 0) := by
     unfold macHostedSum
     refine Finset.sum_congr rfl fun k _ => ?_
     congr 1
-    rw [show (fun b => if ir.modularXA (ir.reader e) c.dy c.y c.real k b = 1 then
-        (1 : (I c.real.macField).K) else 0) = ir.modularXH (ir.reader e) c.dx c.x c.real k from
+    rw [show (fun b => if ir.modularXA (ir.reader e) c.dy c.y c.mac k b = 1 then
+        (1 : (I c.mac.macField).K) else 0) = ir.modularXH (ir.reader e) c.dx c.x c.mac k from
       (congrFun hXH k).symm]
     unfold macChunkH MAC.pack modularXH
     refine Finset.sum_congr rfl fun j _ => ?_
     rw [heB j]
     ring
-  have hmsg : macTagMsg e c.real = ∑ k, ir.macKeyVec e c.real k * MAC.pack Bs.toMACBasis
-      (fun b => if ir.modularXA (ir.reader e) c.dy c.y c.real k b = 1 then 1 else 0) +
-      macTagPad e c.real := by
+  have hmsg : macTagMsg e c.mac = ∑ k, ir.macKeyVec e c.mac k * MAC.pack Bs.toMACBasis
+      (fun b => if ir.modularXA (ir.reader e) c.dy c.y c.mac k b = 1 then 1 else 0) +
+      macTagPad e c.mac := by
     unfold macTagMsg macTagPad
     rw [castElt_add, ht, hsum]
-  have hmt : ir.modularTagMsg e c.dx c.x c.real = macTagMsg e c.real := by
+  have hmt : ir.modularTagMsg e c.dx c.x c.mac = macTagMsg e c.mac := by
     unfold modularTagMsg
     rw [hmsg, hsum]
-  have hob : ir.macOperandBits (ir.reader e) c.dy c.y c.real =
-      ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.real) := rfl
+  have hob : ir.macOperandBits (ir.reader e) c.dy c.y c.mac =
+      ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.mac) := rfl
   have hcf : ir.valueField t.cells = ir.domainField c.dy := by
     rw [ir.valueField_of_allowsField (by rw [h.tailOk.cellsKind]; rfl), h.tailOk.cellsDomain]
-  have hcells : ir.modularCellsAt (ir.reader e) c.dy t c.real.width =
-      ModularMac.honestCells Bs.toMACBasis (macTagPad e c.real) ρ := by
+  have hcells : ir.modularCellsAt (ir.reader e) c.dy t c.mac.width =
+      ModularMac.honestCells Bs.toMACBasis (macTagPad e c.mac) ρ := by
     funext i
     have hci : ir.reader e t.cells i =
-        ModularMac.honestCellsU (macUnpack I c.real) (macTagPad e c.real) ρ i := hH.cells i
+        ModularMac.honestCellsU (macUnpack I c.mac) (macTagPad e c.mac) ρ i := hH.cells i
     have key : ∀ (b : Bool) (n : ℕ),
         ((if b then 1 else 0) + 2 * (n : (I (ir.valueField t.cells)).K)) =
           (((if b then 1 else 0) + 2 * n : ℕ) : (I (ir.valueField t.cells)).K) := by
@@ -179,24 +198,24 @@ theorem MacModularCore.tailAt_of_honest (F : ir.MacFacts I primeNodes) {pid : �
   have hcarF : ir.domainField c.dy = ir.valueField t.carries := by
     obtain ⟨q, -, hB⟩ := h.tailOk.carryBool.typePred
     exact hB.field
-  have hcar : ir.modularCarriesAt (ir.reader e) c.dy t c.real.width = fun i =>
-      (ModularMac.honestCarry t.taps.toFinset Bs.toMACBasis (ir.macKeyVec e c.real)
-        (ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.real)) (macTagPad e c.real)
-        (macTagMsg e c.real) ρ i : (I (ir.domainField c.dy)).K) +
-        (0 : Fin c.real.width → (I (ir.domainField c.dy)).K) i := by
+  have hcar : ir.modularCarriesAt (ir.reader e) c.dy t c.mac.width = fun i =>
+      (ModularMac.honestCarry t.taps.toFinset Bs.toMACBasis (ir.macKeyVec e c.mac)
+        (ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.mac)) (macTagPad e c.mac)
+        (macTagMsg e c.mac) ρ i : (I (ir.domainField c.dy)).K) +
+        (0 : Fin c.mac.width → (I (ir.domainField c.dy)).K) i := by
     funext i
     have hci : ir.reader e t.carries i = ((ModularMac.honestCarryU t.taps.toFinset
-        (macUnpack I c.real) (ir.macKeyVec e c.real) (ir.macOperandBits (ir.reader e) c.dy c.y
-          c.real) (macTagPad e c.real) (ir.modularTagMsg e c.dx c.x c.real) ρ i : ℕ) :
+        (macUnpack I c.mac) (ir.macKeyVec e c.mac) (ir.macOperandBits (ir.reader e) c.dy c.y
+          c.mac) (macTagPad e c.mac) (ir.modularTagMsg e c.dx c.x c.mac) ρ i : ℕ) :
         (I (ir.valueField t.carries)).K) := hH.carries i
     simp only [modularCarriesAt, Pi.zero_apply, add_zero]
     rw [hci, castElt_natCast hcarF.symm, ModularMac.honestCarryU_eq hu, hob, hmt]
   refine ⟨ha, Bs, hunp, heB, ModularMac.honestQuotient t.taps.toFinset Bs.toMACBasis
-    (ir.macKeyVec e c.real) (ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.real))
-    (macTagPad e c.real) (macTagMsg e c.real) ρ, fun i => ?_, ?_⟩
+    (ir.macKeyVec e c.mac) (ModularMac.natBits (ir.modularXA (ir.reader e) c.dy c.y c.mac))
+    (macTagPad e c.mac) (macTagMsg e c.mac) ρ, fun i => ?_, ?_⟩
   · have hq : e.ranges t.quotient i = (ModularMac.honestQuotientU t.taps.toFinset
-        (macUnpack I c.real) (ir.macKeyVec e c.real) (ir.macOperandBits (ir.reader e) c.dy c.y
-          c.real) (macTagPad e c.real) (ir.modularTagMsg e c.dx c.x c.real) ρ i : ℕ) :=
+        (macUnpack I c.mac) (ir.macKeyVec e c.mac) (ir.macOperandBits (ir.reader e) c.dy c.y
+          c.mac) (macTagPad e c.mac) (ir.modularTagMsg e c.dx c.x c.mac) ρ i : ℕ) :=
       hH.quotient i
     rw [hq, ModularMac.honestQuotientU_eq hu, hob, hmt]
   · rw [hXH, hcells, hcar, hmsg]
@@ -226,9 +245,9 @@ quotient's pad (`padCopyVal_modular_eq_honestCellsU`), the quotient message is t
 `modularCellPad_eq`). -/
 theorem ModularMacFactsC.honestAt {st : ir.MacSite} {t : ModularTail}
     (F : ir.ModularMacFactsC (primeNodes := primeNodes) S G st t) (hwf : ir.WellFormed)
-    (hL : I.Lawful ir primeNodes) (hreal : ir.EventsOk) :
+    (hL : I.Lawful ir primeNodes) (hreal : ir.MacCoresOk) :
     ∃ ρ, ir.ModularHonestAt HE
-      ⟨st.pid, st.cross.dx, st.cross.x, st.cross.dy, st.cross.y, st.cross.real, t⟩ ρ := by
+      ⟨st.pid, st.cross.dx, st.cross.x, st.cross.dy, st.cross.y, st.cross.mac, t⟩ ρ := by
   have h := F.core hreal
   have hok := h.tailOk
   have htagB := h.tag
@@ -251,14 +270,14 @@ theorem ModularMacFactsC.honestAt {st : ir.MacSite} {t : ModularTail}
     show (ir.rangeMessages.get ⟨t.quotient, hok.quotientLt⟩).half = _
     rw [hqm]
     exact hok.half
-  let ρ : Fin st.cross.real.width → Fin (ModularMac.qbar t.accMax) := fun j =>
+  let ρ : Fin st.cross.mac.width → Fin (ModularMac.qbar t.accMax) := fun j =>
     Fin.cast (by rw [hh]; rfl) ((show ir.RangeMask r from π (Sum.inr r))
       (Fin.cast (rangeMsg_size_eq (r := r) ⟨_, hsz⟩).symm j))
   -- the range message after the tag is the quotient
   obtain ⟨qa, hqa, hqav⟩ := Option.map_eq_some_iff.1 F.quotAfter
   have hqa' : qa = ⟨t.quotient, hok.quotientLt⟩ := Fin.ext hqav
   subst hqa'
-  have hρ : ∀ i : Fin st.cross.real.width, ir.rangePadAfter I π st.cross.real.tag i = ρ i := by
+  have hρ : ∀ i : Fin st.cross.mac.width, ir.rangePadAfter I π st.cross.mac.tag i = ρ i := by
     intro i
     have hi : (i : ℕ) < (ir.rangeMessages.get ⟨t.quotient, hok.quotientLt⟩).size := by
       rw [hqm, hok.quotientSize]
@@ -269,19 +288,19 @@ theorem ModularMacFactsC.honestAt {st : ir.MacSite} {t : ModularTail}
   have hd : (ir.value t.cells).domain < ir.domains.length := by
     rw [hok.cellsDomain]
     exact (CrossAt.operand_y hwf ⟨F.lt, st.body_eq⟩).1
-  have hcellSE : ∀ i : Fin st.cross.real.width, ir.reader SE t.cells i =
-      ModularMac.honestCellsU (macUnpack I st.cross.real) (macTagPad SE st.cross.real) ρ i := by
+  have hcellSE : ∀ i : Fin st.cross.mac.width, ir.reader SE t.cells i =
+      ModularMac.honestCellsU (macUnpack I st.cross.mac) (macTagPad SE st.cross.mac) ρ i := by
     intro i
     have hci : CellKey.val t.cells i ∈ ir.cellKeys (ir.value t.cells).domain :=
       (ir.mem_cellKeys_val).2 ⟨hok.cells, F.cellsCell, by rw [hok.cellsSize]; exact i.2⟩
-    have hpk : CellKey.pad st.cross.real.tag 0 ∈ ir.cellKeys (ir.value st.cross.real.tag).domain :=
+    have hpk : CellKey.pad st.cross.mac.tag 0 ∈ ir.cellKeys (ir.value st.cross.mac.tag).domain :=
       (ir.mem_cellKeys_pad).2 ⟨htl, F.tagNotCell, F.tagLateOf, by rw [F.tag1]; omega⟩
-    rw [reader_srcEnvL_padCopy _ _ _ c π hok.cellsKind hd hci,
+    rw [reader_srcEnvL_padCopy _ _ _ c π hok.cellsKind (by decide) hd hci,
       padCopyVal_modular_eq_honestCellsU (s := ⟨st.pid, st.cross.dx, st.cross.x, st.cross.dy,
-        st.cross.y, st.cross.real, t⟩) (by rw [hqa]; rfl) htagf hρ i,
+        st.cross.y, st.cross.mac, t⟩) (by rw [hqa]; rfl) htagf hρ i,
       macTagPad_srcEnvL _ _ _ c π F.tagDomain hpk]
-  have hcellHE : ∀ i : Fin st.cross.real.width, ir.reader HE t.cells i =
-      ModularMac.honestCellsU (macUnpack I st.cross.real) (macTagPad HE st.cross.real) ρ i := by
+  have hcellHE : ∀ i : Fin st.cross.mac.width, ir.reader HE t.cells i =
+      ModularMac.honestCellsU (macUnpack I st.cross.mac) (macTagPad HE st.cross.mac) ρ i := by
     intro i
     have e : ir.reader HE t.cells i = ir.reader SE t.cells i := by
       rw [reader_of_padCopy _ hok.cellsKind, reader_of_padCopy _ hok.cellsKind]
@@ -295,17 +314,18 @@ theorem ModularMacFactsC.honestAt {st : ir.MacSite} {t : ModularTail}
   have hxr : ∀ w ∈ ir.exprNodes st.cross.x, ir.reader SE w = ir.reader HE w := fun w hw =>
     (reader_honestEnvC_srcEnvL_of_noGen hG stmtOf val SL y c π
       (noLateRead_of_B hwf (F.xNoLate w hw)).noGen).symm
-  have hob : ir.macOperandBits (ir.reader SE) st.cross.dy st.cross.y st.cross.real =
-      ir.macOperandBits (ir.reader HE) st.cross.dy st.cross.y st.cross.real := by
+  have hob : ir.macOperandBits (ir.reader SE) st.cross.dy st.cross.y st.cross.mac =
+      ir.macOperandBits (ir.reader HE) st.cross.dy st.cross.y st.cross.mac := by
     simp only [macOperandBits, evalPad, evalWith, evalE_congr hyr]
-  have htm : ir.modularTagMsg SE st.cross.dx st.cross.x st.cross.real =
-      ir.modularTagMsg HE st.cross.dx st.cross.x st.cross.real := by
-    simp only [modularTagMsg, macHostedSum_congr (dx := st.cross.dx) (real := st.cross.real) hxr]
+  have htm : ir.modularTagMsg SE st.cross.dx st.cross.x st.cross.mac =
+      ir.modularTagMsg HE st.cross.dx st.cross.x st.cross.mac := by
+    simp only [modularTagMsg, macHostedSum_congr (dx := st.cross.dx) (real := st.cross.mac) hxr]
     rfl
   have hcf : ir.valueField t.cells = ir.domainField st.cross.dy := by
     rw [ir.isCellValue_valueField F.cellsCell, hok.cellsDomain]
   refine ⟨ρ, ?_, hcellHE, ?_, ?_⟩
-  · exact macTagC_honest hG stmtOf val SL y c π st.body_eq F.tail h.tag F.tagGen F.tagNotSource
+  · exact macTagC_honest hG stmtOf val SL y c π
+      (st.body_eq_mac (CrossPred.real_eq_mac_of_tail_modular F.tail)) F.tail h.tag F.tagGen F.tagNotSource
       F.tagLate fun v hv => noLateRead_of_B hwf (F.xNoLate v hv)
   · intro i
     have hq : (HE).ranges t.quotient i = _ := honestEnvC_ranges_quotient hG stmtOf val SL y c π
@@ -322,7 +342,7 @@ theorem ModularMacFactsC.honestAt {st : ir.MacSite} {t : ModularTail}
       rw [hcf]
       exact hok.two_mul_add_one_lt_char (ρ j).2
     have hcp := modularCellPad_eq (s := ⟨st.pid, st.cross.dx, st.cross.x, st.cross.dy,
-      st.cross.y, st.cross.real, t⟩) hL hf hρ2 hcellSE
+      st.cross.y, st.cross.mac, t⟩) hL hf hρ2 hcellSE
     rw [reader_honestEnvC_carry hG stmtOf val SL y c π F.site F.carryGen hok.carries F.carryLate
       F.carryNotSource hok.carriesSize i]
     unfold modularCarryNat

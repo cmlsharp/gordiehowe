@@ -53,27 +53,10 @@ class PackedWalletHProof : private PackedBinaryRows<20> {
     return std::span(reinterpret_cast<const uint8_t*>(name.data()), name.size());
   }
 
-  static uint64_t projected_bytes(size_t lanes, size_t batch) {
-    if (!batch || batch > StreamedWordCommitment::kMaxWords / kWords / Circuit::kQueries ||
-        lanes > UINT32_MAX)
-      return UINT64_MAX;
-    const size_t leaves = std::bit_ceil(batch * Circuit::kQueries);
-    // The tape remains live across the lane and wire reductions. Up to
-    // sixteen workers need two wire vectors each. Allow 4 GB for the
-    // reductions, their shared SHA shape, scratch and auxiliary tables.
-    const uint64_t opening = PackedBitOpening::projected_bytes(leaves * kWords);
-    return opening + 4'000'000'000ULL + 1'000'000ULL * lanes + 4096ULL * leaves;
-  }
-
   ByteVector prove(const Digest& context, std::span<const Opening> data,
                    std::span<const Column> columns, RandomEngine&) const {
     if (!valid(data) || columns.size() != count_) return {};
-    std::optional<internal::TaskPool> pool;
-    if (!parallel::current && default_multithreaded()) {
-      const auto threads = std::min<size_t>(parallel::kChunks, internal::available_cores());
-      if (threads > 1) pool.emplace(threads - 1);
-    }
-    parallel::Scope scope(pool ? &*pool : parallel::current);
+    AggregateThreads threads;
     const size_t leaves = std::bit_ceil(count_);
     std::vector<uint32_t> tape(leaves * kWords);
     parallel::for_each(leaves, 1, [&](size_t i) {
@@ -96,8 +79,8 @@ class PackedWalletHProof : private PackedBinaryRows<20> {
  private:
   bool valid(std::span<const Opening> data) const {
     return data.size() == count_ && count_ && count_ % Circuit::kQueries == 0 &&
-           projected_bytes(count_ / Circuit::kQueries, count_ / Circuit::kQueries) <=
-               kAggregateMemoryLimit;
+           count_ / Circuit::kQueries <=
+               StreamedWordCommitment::kMaxWords / kWords / Circuit::kQueries;
   }
 
   ByteVector label(const Digest& context, std::span<const Opening> data) const {

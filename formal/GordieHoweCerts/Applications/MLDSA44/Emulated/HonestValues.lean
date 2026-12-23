@@ -243,7 +243,7 @@ class MldsaEmulatedHonest (program : RealizedProgram) [N : MldsaENames program] 
   domain `A`. -/
   hb : (program.predicate (MldsaENames.macEqual program)).body =
     .cross ⟨N.domainH, .ref N.macEqualLeft, N.domainA, .ref N.macEqualRight, { width := 1 },
-        macReal⟩
+        .mac macReal⟩
   /-- Every cross-field `equal` crosses `mac.equal.shape.left` of domain `H` and
   `mac.equal.shape.right` of domain `A`. -/
   crossOperands : program.crossOperandsB N.domainH (.ref N.macEqualLeft) N.domainA (.ref

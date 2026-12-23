@@ -34,22 +34,19 @@ class IssuedMerkleForest {
     std::vector<Claim> claims;
     for (size_t i = 0; i < wallets.size(); ++i) {
       const auto& wallet = wallets[i];
-      auto openings = prepare(i).replay_for_merkle_openings(wallet, selected(domain),
-                                                           MerklePathEncoding::kComplete);
-      if (!openings) return std::nullopt;
-      WalletBytes residual;
-      size_t next = 0;
-      for (auto& c : *openings) {
-        if (c.path_offset < next || c.path_offset > wallet.size() ||
-            c.sibling_count > (wallet.size() - c.path_offset) / Digest::kLength) return std::nullopt;
-        residual.insert(residual.end(), wallet.begin() + next, wallet.begin() + c.path_offset);
-        next = c.path_offset + c.sibling_count * Digest::kLength;
-        claims.push_back(std::move(c));
+      const auto prepared = prepare(i);
+      const auto replay = replay_wallet(prepared, wallet, selected(domain),
+                                        PathEncoding::kComplete);
+      if (!replay) return std::nullopt;
+      std::vector<bool> without(replay->trace.domains.size(), false);
+      for (size_t d : selected(domain)) {
+        without[d] = true;
+        claims.push_back(replay->opening(d));
       }
-      residual.insert(residual.end(), wallet.begin() + next, wallet.end());
-      if (residual.size() > UINT32_MAX) return std::nullopt;
-      append_block_u32(packet, residual.size());
-      packet.insert(packet.end(), residual.begin(), residual.end());
+      const auto residual = prepared.proof_layout().strip_paths(wallet, without);
+      if (!residual || residual->size() > UINT32_MAX) return std::nullopt;
+      append_block_u32(packet, residual->size());
+      packet.insert(packet.end(), residual->begin(), residual->end());
     }
     const auto plan = MerkleForest::make(claims);
     if (!plan) return std::nullopt;
@@ -73,11 +70,10 @@ class IssuedMerkleForest {
     for (size_t i = 0; i < count; ++i) {
       const auto residual = read_block_bytes(in);
       if (!residual) return false;
-      auto openings = prepare(i).replay_for_merkle_openings(*residual, selected(domain),
-                                                           MerklePathEncoding::kOmitted);
-      if (!openings) return false;
-      claims.insert(claims.end(), std::make_move_iterator(openings->begin()),
-                    std::make_move_iterator(openings->end()));
+      const auto replay = replay_wallet(prepare(i), *residual, selected(domain),
+                                        PathEncoding::kOmitted);
+      if (!replay) return false;
+      for (size_t d : selected(domain)) claims.push_back(replay->opening(d));
     }
     const auto prefix = std::span(packet).first(packet.size()-in.remaining());
     const auto proof = read_block_bytes(in);

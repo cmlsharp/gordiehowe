@@ -121,8 +121,15 @@ inline const Schema &gkr_schema() {
                  "tree : " + rel + "FracTree", "sum : " + rel + "Wire"});
     s.structure(rel + "MacHCert", 0,
                 {"bits : Nat", "powers : Nat", "tag : Nat", "chunks : List " + rel + "Wire"});
+    s.structure(rel + "LinkProd", 0, {"l : Nat", "r : Nat", "out : " + rel + "Wire"});
+    s.structure(rel + "LinkProdTree", 0,
+                {"leaves : List " + rel + "Wire", "inner : List " + rel + "LinkProd"});
+    s.structure(rel + "LinkTreeCert", 0,
+                {"pub : Nat", "shared : Nat", "maskBits : Nat", "otp : Nat",
+                 "tree : " + rel + "LinkProdTree"});
     s.inductive(rel + "FamCert", 0,
-                {{"alignment", {N}}, {"logup", {rel + "LogupCert"}}, {"macH", {rel + "MacHCert"}}});
+                {{"alignment", {N}}, {"logup", {rel + "LogupCert"}}, {"macH", {rel + "MacHCert"}},
+                 {"linkTree", {rel + "LinkTreeCert"}}});
     s.structure(rel + "EntryCert", 0,
                 {"entry : Nat", "lo : Nat", "hi : Nat", "root : Option Nat",
                  "asserts : List " + rel + "Assert", "fam : Option " + rel + "FamCert"});
@@ -140,7 +147,7 @@ inline const Schema &gkr_schema() {
                  {"commDigit", {N, N, N, N}}, {"spec", {N}}, {"staticHist", {N, N}},
                  {"tag", {N}}, {"acc", {N}}, {"quotDigit", {N}}, {"digitsAcc", {N}},
                  {"lowDigit", {N, N}}, {"lateHist", {N, N}}, {"specC", {N}},
-                 {"carry", {N}}});
+                 {"carry", {N}}, {"keyPad", {N}}, {"canonicalBits", {N}}, {"linked", {N}}});
     s.inductive(rp + "LogicOp", 0,
                 {{"lt", {}}, {"leq", {}}, {"eq", {}}, {"any", {}}, {"all", {}}});
     const std::string ex = rp + "Expr", st = rp + "Step", ns = "List Nat",
@@ -176,7 +183,7 @@ inline const Schema &gkr_schema() {
                  {"congr", {N}}, {"mac", {ns, "Option Nat", ns}},
                  {"linop", {rp + "LinOpStep"}}, {"conclude", {N}}, {"hyp", {N}},
                  {"fact", {N}}, {"inDom", {N, st}}, {"groupedMod", {ns, ns}},
-                 {"circuitAssert", {N}}, {"inputPremise", {N}}});
+                 {"circuitAssert", {N}}, {"inputPremise", {N}}, {"link", {}}});
     s.inductive(rp + "MacRole", 0,
                 {{"tail", {}}, {"h", {}}, {"accRow", {}}, {"groupRow", {N}},
                  {"residues", {}}, {"gqLookup", {}}, {"quotLookup", {}},
@@ -189,12 +196,12 @@ inline const Schema &gkr_schema() {
                  {"digitRow", {N}}, {"macRow", {N, N, rp + "MacRole"}}, {"padBool", {}},
                  {"commIn", {N, N}}, {"commRow", {N, ns}}, {"hyp", {N}},
                  {"specProd", {N}}, {"specRow", {N}}, {"fieldRow", {}}, {"twoTail", {N, N}},
-                 {"specC", {N}}, {"modularRow", {N, rp + "ModularRole"}}});
+                 {"specC", {N}}, {"modularRow", {N, rp + "ModularRole"}}, {"link", {N}}});
     s.structure(rp + "CDerivations", 0,
                 {"derivs : List (List " + rp + "CStep)", "ranks : Nat"});
     s.inductive(rp + "RealCircuit", 0,
                 {{"logup", {N, N, "Option Nat"}}, {"macH", {N}}, {"named", {"String"}},
-                 {"unmodeled", {N}}});
+                 {"unmodeled", {N}}, {"linkTree", {N, N}}});
     s.inductive(rp + "Fact", 0,
                 {{"eq", {N, ex, ex}}, {"nat", {N, ex, N}}, {"ivl", {N, ex, "Int", "Int"}},
                  {"intEq", {N, ex, ex}}, {"dvd", {N, ex, N}}, {"inRows", {N, ex}},

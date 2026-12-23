@@ -53,8 +53,8 @@ class MldsaANodes (F0 : FieldInterp) : Prop where
 /-- **Goldilocks²'s prime subfield holds the naturals.** -/
 instance : MldsaANodes RealizedProgram.gold2 where
   natCast_mem n := by
-    change (n : GoldilocksExt2) ∈ RealizedProgram.gold2Node "GF(p^1)"
-    rw [RealizedProgram.gold2Node, if_pos rfl]
+    refine (RealizedProgram.mem_subfieldNode_iff (K := GoldilocksExt2)
+      RealizedProgram.gold2_nodeDeg_prime).2 ?_
     have h : (n : GoldilocksExt2) ∈ Set.range (algebraMap (ZMod pGold) GoldilocksExt2) :=
       ⟨n, map_natCast _ n⟩
     rw [GordieHowe.range_algebraMap_eq_fixedField] at h
@@ -63,8 +63,8 @@ instance : MldsaANodes RealizedProgram.gold2 where
 /-- **Goldilocks⁴'s prime subfield holds the naturals.** -/
 instance : MldsaANodes RealizedProgram.gold4 where
   natCast_mem n := by
-    change (n : GoldilocksExt4) ∈ RealizedProgram.gold4Node "GF(p^1)"
-    rw [RealizedProgram.gold4Node, if_pos rfl]
+    refine (RealizedProgram.mem_subfieldNode_iff (K := GoldilocksExt4)
+      RealizedProgram.gold4_nodeDeg_prime).2 ?_
     have h : (n : GoldilocksExt4) ∈ Set.range (algebraMap (ZMod pGold) GoldilocksExt4) :=
       ⟨n, map_natCast _ n⟩
     rw [GordieHowe.range_algebraMap_eq_fixedField] at h

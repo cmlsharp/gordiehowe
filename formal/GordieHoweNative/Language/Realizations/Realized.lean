@@ -105,13 +105,15 @@ def _root_.GordieHowe.RealizedProgram.PredBody.isEqual : PredBody → Bool
   | _ => false
 
 
-/-- **The error numerator of predicate `p`'s MAC when keyed by challenge `j`**: for a cross-field
-`equal` whose key is `j`, its key form's numerator (`MacKeyForm.numerator`: the chunk count for
-powers, `1` for independent keys); no numerator for a cross-field `equal` keyed by another
-challenge or for a predicate of another kind. -/
+/-- **The error numerator of predicate `p`'s MAC when keyed by challenge `j`**: for a MAC-realized
+cross-field `equal` whose key is `j`, its key form's numerator (`MacKeyForm.numerator`: the chunk
+count for powers, `1` for independent keys); no numerator for a cross-field `equal` keyed by
+another challenge or realized by a link, or for a predicate of another kind. -/
 def macNumeratorOf (j p : ℕ) : Option ℕ :=
   match (ir.predicate p).body with
-  | .cross c => if c.real.key = j then some (c.real.keys.numerator c.real.chunks) else none
+  | .cross c =>
+    if c.real.isMac = true ∧ c.mac.key = j then some (c.mac.keys.numerator c.mac.chunks)
+    else none
   | .equal _ _ _ _ => none
   | .mem _ _ _ _ => none
   | .mod _ _ _ _ _ => none

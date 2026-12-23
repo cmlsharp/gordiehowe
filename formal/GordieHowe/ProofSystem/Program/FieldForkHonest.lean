@@ -144,7 +144,7 @@ abbrev forkSplitOn (π : (forkJoinRun src R TA rs hok C).Pads) :=
 /-- **The honest committed cells of the join** at the branches' pads, the masks' pads of the
 honest run's pads `π` and the Frobenius cells' values `fv`. -/
 def forkCellsOn
-    (fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K)
+    (fv : FrobPads (frobB R.forms.commitment R.Pk.p R.forms.chain) → (I (ir.domainField d)).K)
     (x : (ir.forkOn src R rs hok C).JoinIn (forkBranchHonest src R TA rs hok C))
     (π : (forkJoinRun src R TA rs hok C).Pads) :
     ir.FCell src R.forms R.Pk rs → (I (ir.domainField d)).K :=
@@ -155,7 +155,8 @@ domain, at any Frobenius cells' values: every branch (`branch_commits`), the row
 (`fieldHonestCells_place`), the words (`honestView_word`) and the masks
 (`PEdge.maskCommits_of_maskVal`). -/
 theorem commits_forkCellsOn
-    (fv : FrobPads (frobB R.forms.commitment R.Pk.p) → (I (ir.domainField d)).K) (p') (x) (π)
+    (fv : FrobPads (frobB R.forms.commitment R.Pk.p R.forms.chain) → (I (ir.domainField d)).K) (p')
+    (x) (π)
     (hx : (ir.forkOn src R rs hok C).JoinDom (forkBranchHonest src R TA rs hok C) p' x) :
     (forkJoinRun src R TA rs hok C).Commits p' x π (forkCellsOn src R TA rs hok C fv x π) := by
   have hbase := hx.1.1.base
@@ -192,7 +193,7 @@ noncomputable def forkHonestOn {SDj : C.SimData}
 
 end On
 
-variable (hF : frobB R.forms.commitment R.Pk.p = false)
+variable (hF : frobB R.forms.commitment R.Pk.p R.forms.chain = false)
 
 /-! ### The tree domain's fork -/
 

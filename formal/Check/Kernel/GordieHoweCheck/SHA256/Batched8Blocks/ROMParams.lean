@@ -23,6 +23,7 @@ public import GordieHoweCheck.SHA256.Batched8Blocks.ROMParams.Figures
 public import GordieHoweCheck.SHA256.Batched8Blocks.ROMParams.SourceRoles
 public import GordieHoweCheck.SHA256.Batched8Blocks.ROMParams.GKR
 public import GordieHoweCheck.SHA256.Batched8Blocks.ROMParams.OpaqueSet
+public import GordieHoweCheck.SHA256.Batched8Blocks.ROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

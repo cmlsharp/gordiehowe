@@ -3716,6 +3716,7 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   f.fields = {{"GF(2^128)", "2", 128}, {"F_q^9", "12289", 9}};
   f.domain_data = {domain("H", 0, 12, 63, 4203, 2), domain("A", 1, 5, 90, 2369, 2)};
   f.circuit_domains = {0, 1};
+  f.circuit_names = {"H", "A"};
   f.opaque_args = true;
   f.mac_field = 0;
   f.field_form_fields = {1};
@@ -3732,7 +3733,7 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
                 "Check/Kernel:Order", "Check/Kernel:Pads",
                 "Check/Kernel:ExprAnn", "Check/Kernel:Derivs", "Check/Kernel:Cells",
                 "Check/Kernel:Source", "Check/Kernel:AssignmentReads", "Check/Kernel:Locality", "Check/Kernel:Fields",
-                "Check/Kernel:Tableaus", "Check/Kernel:Selections", "Check/Kernel:Completion", "Check/Kernel:Roles", "Check/Kernel:NoFieldForm", "Check/Kernel:Shapes", "Check/Kernel:Figures", "Check/Kernel:SourceRoles", "Check/Kernel:OpaqueSet", "Check/Kernel:",
+                "Check/Kernel:Tableaus", "Check/Kernel:Selections", "Check/Kernel:Completion", "Check/Kernel:Roles", "Check/Kernel:NoFieldForm", "Check/Kernel:Shapes", "Check/Kernel:Figures", "Check/Kernel:SourceRoles", "Check/Kernel:OpaqueSet", "Check/Kernel:EdgeBases", "Check/Kernel:",
                 "Pending.Small", "Pending.Model", "Check/Kernel:GKR", "Core", "Certified"}));
   const std::string g = "public import GordieHoweCerts.Generated.Sys.Falcon.ROMParams.";
   EXPECT_TRUE(has(t["FieldTable"], "  { interp := .two .gf128 .fq9 .falcon, domainFields := "
@@ -3742,12 +3743,23 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   // Each field's packing descriptor (no queries here), by field identifier;
   // its check against the registry's packing facts and the tableaus' fit
   // pending.
-  EXPECT_TRUE(has(t["FieldTable"], "        hasNodes := true,\n        masks := [] },\n      { n := 9, q := 12289,\n"))
+  EXPECT_TRUE(has(t["FieldTable"], "        hasNodes := true,\n        masks := [],\n        bases := [] },\n"
+                                   "      { n := 9, q := 12289,\n"))
       << t["FieldTable"];
-  EXPECT_TRUE(has(t["FieldTable"], "        hasNodes := true,\n        masks := [] }],\n    noFieldForm := false }\n"))
+  EXPECT_TRUE(has(t["FieldTable"], "        hasNodes := true,\n        masks := [],\n        bases := [] }],\n"
+                                   "    noFieldForm := false }\n"))
       << t["FieldTable"];
-  EXPECT_TRUE(has(t["Pending.Small"], "theorem packingsOk : data.PackingsOk := by\n"
+  EXPECT_TRUE(has(t["Pending.Small"], "theorem packingsShapeOk : data.PackingsShapeOk := by\n"
                                       "  decide +kernel\n"));
+  EXPECT_FALSE(has(t["Pending.Small"], "edgeBasesB"));
+  // The stage bases' check: a kernel leaf, and the native check's second
+  // theorem.
+  EXPECT_TRUE(has(t["Check/Kernel:EdgeBases"],
+                  "theorem edgeBasesOk : data.fieldTable.edgeBasesB = true := by\n"
+                  "  decide +kernel\n"));
+  EXPECT_TRUE(has(t["Check/Native:"],
+                  "theorem edgeBasesOk : data.fieldTable.edgeBasesB = true := by\n"
+                  "  delta data\n  gh_native_check\n"));
   EXPECT_FALSE(has(t["Pending.Small"], "tableausFit"));
   EXPECT_TRUE(has(t["Check/Kernel:Tableaus"],
                   "theorem tableausFitOk : data.tableausB = true := by\n  decide +kernel\n"));
@@ -3766,7 +3778,7 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   for (const auto &x : compiler::description_errors(t["Params"])) ADD_FAILURE() << x;
   // The parameters state the description format after their one import.
   EXPECT_TRUE(has(t["Params"], "public import GordieHoweNative.Language.ProofParams\n\n"
-                               "gh_format 4\n\n@[expose] public section\n"))
+                               "gh_format 7\n\n@[expose] public section\n"))
       << t["Params"];
   EXPECT_TRUE(has(t["Params"], "  { hash := \"\",\n    opaqueSet := .falcon,\n"))
       << t["Params"];
@@ -3843,6 +3855,9 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
                         "  programOk_sound data GordieHoweCheck.Sys.Falcon.ROMParams.programOk\n"));
   EXPECT_TRUE(has(core, "  fields := .of_descs fieldTableOk checked.fieldDescs packingsOk\n"
                         "    (.of_descs packingsOk checked.tableaus)\n"));
+  EXPECT_TRUE(has(core, "theorem packingsOk : data.PackingsOk :=\n"
+                        "  .of_shape GordieHoweCheck.Sys.Falcon.ROMParams.edgeBasesOk "
+                        "packingsShapeOk\n"));
   EXPECT_TRUE(has(core, "  order := checked.order\n  pads := checked.pads\n"));
   EXPECT_TRUE(has(core, "  circuits := checked.circuits\n"));
   EXPECT_FALSE(has(core, "Pending.Circuits"));
@@ -4008,12 +4023,24 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
   bare.domain_data[0] = domain("H", 0, 12, 63, 4096, 2);
   EXPECT_FALSE(compiler::system_plan(bare).ok);
   EXPECT_TRUE(has(compiler::system_plan(bare).why, "tableau"));
-  // A packing edge the field's packing facts do not realize.
+  // A packing edge whose shape Lean's packing facts do not realize: a bit
+  // edge to the whole field, a relative degree that does not divide the
+  // field's, subfield masks below S0 (field_edge_shape). A squaring chain
+  // over GF(2^2) is realized.
   Data edge = sha;
-  edge.domain_data[0].edges = {"1:16:s", "16:2:m", "32:2:m", "64:2:m"};
-  EXPECT_FALSE(compiler::system_plan(edge).ok);
-  EXPECT_TRUE(has(compiler::system_plan(edge).why, "32:2:m"));
+  edge.domain_data[0].edges = {"1:2:s", "2:8:s", "16:8:m"};
+  EXPECT_TRUE(compiler::system_plan(edge).ok) << compiler::system_plan(edge).why;
+  edge.domain_data[0].edges = {"1:128:s"};
+  EXPECT_TRUE(has(compiler::system_plan(edge).why, "1:128:s"));
+  EXPECT_TRUE(has(compiler::system_plan(edge).why, "whole field"));
+  edge.domain_data[0].edges = {"1:16:s", "16:3:m"};
+  EXPECT_TRUE(has(compiler::system_plan(edge).why, "16:3:m"));
+  edge.domain_data[0].edges = {"1:8:s", "8:16:m"};
+  EXPECT_TRUE(has(compiler::system_plan(edge).why, "8:16:m"));
+  // Every edge of a dividing shape: no list of edges per field.
   edge.domain_data[0].edges = {"1:16:s", "16:8:m"};
+  EXPECT_TRUE(compiler::system_plan(edge).ok);
+  edge.domain_data[0].edges = {"1:16:s", "16:2:m", "32:2:m", "64:2:m"};
   EXPECT_TRUE(compiler::system_plan(edge).ok);
   // The tree through GF(2^32).
   edge.domain_data[0].edges = {"1:16:s", "16:2:m", "32:4:m"};
@@ -4097,6 +4124,7 @@ TEST(GordieHowePlanExport, V2ProgramDataModules) {
     pub.domain_data.push_back(dm);
   }
   pub.circuit_domains = {0, 1};
+  for (size_t c : pub.circuit_domains) pub.circuit_names.push_back(pub.domain_data[c].name);
   pub.opaque_args = true;
   pub.mac_field = 1;
   Data::PackingQueries qa, qh;
@@ -4211,12 +4239,12 @@ TEST(GordieHowePlanExport, V2ProgramDataModules) {
   // program check (`FiguresOk.of_descs`).
   EXPECT_TRUE(has(qf.at("Certified"),
                   "theorem figuresOk : data.FiguresOk :=\n  .of_descs data packingsOk checked.figures"));
-  // A packing edge the field's packing facts do not realize refuses the
-  // V2 system's modules as the published format's.
+  // A packing edge whose shape Lean does not realize refuses the V2
+  // system's modules as the published format's.
   Data edge = v2;
-  edge.domain_data[1].edges = {"1:16:s", "16:2:m", "32:2:m", "64:2:m"};
+  edge.domain_data[1].edges = {"1:16:s", "16:3:m"};
   EXPECT_FALSE(compiler::system_plan(edge).ok);
-  EXPECT_TRUE(has(compiler::system_plan(edge).why, "32:2:m"));
+  EXPECT_TRUE(has(compiler::system_plan(edge).why, "16:3:m"));
   // One domain of each format: the parameters state a library tableau and
   // the evaluation test's numbers.
   Data mixed = pub;
@@ -4481,13 +4509,13 @@ end GordieHowe.Generated.MLDSA44.Native.ROMParams.Honest
 // The description format's number is one constant, printed as the command
 // line of the program's and the parameters' modules.
 TEST(GordieHowePlanExport, DescriptionFormatLine) {
-  EXPECT_EQ(compiler::kLeanDescriptionFormat, 4u);
-  EXPECT_EQ(compiler::lean_format_line(), "gh_format 4\n\n");
+  EXPECT_EQ(compiler::kLeanDescriptionFormat, 7u);
+  EXPECT_EQ(compiler::lean_format_line(), "gh_format 7\n\n");
   const Toy toy = toy_system();
   const compiler::ExportMeta meta{"toy", "wide", "c0ffee", "run-0", 0};
   const std::string program = compiler::export_lean_program(*toy.c, meta);
   EXPECT_NE(program.find("public import GordieHowe.Language.RealizedProgram.Encoding\n\n"
-                         "gh_format 4\n\n@[expose] public section\n"),
+                         "gh_format 7\n\n@[expose] public section\n"),
             std::string::npos);
   size_t lines = 0;
   for (size_t at = program.find("gh_format "); at != std::string::npos;
@@ -4535,7 +4563,7 @@ TEST(GordieHowePlanExport, DescriptionFieldsHaveDecisions) {
                   "/-- { a := 1 } -/\ndef x := { name := \"{ b := 2 }\", field := 0, "
                   "gkr := .twoHand, commitment := .products, opening := .ligero }\n"
                   "def y := { dx := 0, x := (.ref 1), dy := 1, y := .ref 2, kind := { width "
-                  ":= 1 }, real := { macField := 1, key := 2, keys := .powers, tag := 3, "
+                  ":= 1 }, real := .mac { macField := 1, key := 2, keys := .powers, tag := 3, "
                   "hPredicate := none, chunks := 4, width := 5, tail := .hosted { blind := 6, "
                   "accumulators := [7] } } }\n")
                   .empty());
@@ -4585,15 +4613,17 @@ TEST(GordieHowePlanExport, EvalDefinitions) {
 // The column round's subfield term against the tableau's prefix rows
 // (ligero_choice.h's subfield_term_error, which the compiler applies to
 // every domain under a polynomial test): prefix rows without the term are
-// refused by name; the term over no prefix row is admitted (it over-charges
-// the round).
+// refused by name, and so is the term over no prefix row (the proved bound
+// has the term exactly when there are prefix rows).
 TEST(GordieHowePlanExport, SubfieldTermAgainstPrefixRows) {
   EXPECT_EQ(compiler::subfield_term_error(true, 3), "");
-  EXPECT_EQ(compiler::subfield_term_error(true, 0), "");
   EXPECT_EQ(compiler::subfield_term_error(false, 0), "");
   const std::string why = compiler::subfield_term_error(false, 3);
   EXPECT_NE(why.find("counts no subfield term"), std::string::npos) << why;
   EXPECT_NE(why.find("3 prefix rows"), std::string::npos) << why;
+  const std::string over = compiler::subfield_term_error(true, 0);
+  EXPECT_NE(over.find("over a tableau with no prefix row"), std::string::npos)
+      << over;
 }
 
 // A MAC's realization record in the program's text (program_printer.h's
@@ -4646,7 +4676,7 @@ TEST(GordieHowePlanExport, MacRealizationText) {
             "quotient := 3, carries := 602, rows := 310 } }");
   for (const char *field : {"blind", "accumulators", "quotientDigits", "\n"})
     EXPECT_EQ(text.find(field), std::string::npos) << field;
-  // The compile cache's bytes carry it.
+  // A runtime file's program bytes carry it.
   ir::Program p;
   ir::Predicate q;
   q.name = "mac.equal";
@@ -4669,7 +4699,7 @@ TEST(GordieHowePlanExport, MacRealizationText) {
   cells.name = "mac.cells";
   cells.kind = ir::Value::kPadCopy;
   cells.ref = 571;
-  cells.modular_bits = true;
+  cells.pad_map = ir::Value::PadMap::kModularBits;
   p.values = {pub, cells};
   const auto back = ir::read_program(ir::write_program(p));
   ASSERT_TRUE(back.has_value());
@@ -4686,7 +4716,7 @@ TEST(GordieHowePlanExport, MacRealizationText) {
   ASSERT_EQ(back->values.size(), 2u);
   EXPECT_EQ(back->values[0].kind, ir::Value::kRangeMessage);
   EXPECT_EQ(back->values[0].ref, 0u);
-  EXPECT_TRUE(back->values[1].modular_bits);
+  EXPECT_EQ(back->values[1].pad_map, ir::Value::PadMap::kModularBits);
   Printer pr(*back);
   EXPECT_NE(pr.value(back->values[0]).find(", kind := .rangeMessage 0, "),
             std::string::npos);
@@ -4854,7 +4884,7 @@ TEST(GordieHowePlanExport, FigureInputs) {
 
 
 // The packing descriptors: one per field a domain has, at its queries (an
-// edge the field does not realize answered `false`).
+// edge whose shape Lean does not realize answered `false`).
 TEST(GordieHowePlanExport, PackingDescriptors) {
   compiler::ProofModuleData d;
   d.meta = compiler::ExportMeta{"toy", "wide", "c0ffee", "run-0", 0};
@@ -4876,11 +4906,17 @@ TEST(GordieHowePlanExport, PackingDescriptors) {
             "  nodeDegs := [(\"GF(2^16)\", some 16), (\"bit\", some 1)],\n"
             "  skips := [(16, 2, true)],\n  hasNodes := true,\n"
             "  masks := [(1, 16, .squaringChain, 0, 136), "
-            "(16, 8, .subfieldMasks, 64, 0), (64, 2, .subfieldMasks, 16, 0)] }");
-  d.packing_queries[0].edges.push_back("2:8:s");
-  EXPECT_NE(compiler::packing_desc_text(d, sp, 0).find("(2, 8, .squaringChain, false)"),
+            "(16, 8, .subfieldMasks, 64, 0), (64, 2, .subfieldMasks, 16, 0)],\n"
+            "  bases := [] }");
+  // Each edge's stage bases, as codes, once per edge.
+  d.packing_queries[0].bases = {{"16:8:m", {{"1", "2"}, {"3", "4"}}}};
+  EXPECT_NE(compiler::packing_desc_text(d, sp, 0)
+                .find("  bases := [(16, 8, .subfieldMasks, [1, 2], [3, 4])] }"),
             std::string::npos);
-  EXPECT_NE(compiler::packing_desc_text(d, sp, 0).find("(2, 8, .squaringChain, 0, 0)"),
+  d.packing_queries[0].edges.push_back("2:8:s");
+  EXPECT_NE(compiler::packing_desc_text(d, sp, 0).find("(2, 8, .squaringChain, true)"),
+            std::string::npos);
+  EXPECT_NE(compiler::packing_desc_text(d, sp, 0).find("(2, 8, .squaringChain, 0, 64)"),
             std::string::npos);
 }
 
@@ -4891,13 +4927,25 @@ TEST(GordieHowePlanExport, PackingMaskCounts) {
   const auto *odd = compiler::field_model("F_q^20");
   ASSERT_NE(binary, nullptr);
   ASSERT_NE(odd, nullptr);
-  EXPECT_EQ(compiler::field_mask_nums(*binary, 256, "16:4:m"),
+  EXPECT_EQ(compiler::field_mask_nums(*binary, true, 256, "16:4:m"),
             (std::pair<size_t, size_t>{64, 0}));
-  EXPECT_EQ(compiler::field_mask_nums(*odd, 20, "1:4:m"),
+  EXPECT_EQ(compiler::field_mask_nums(*binary, true, 256, "1:16:s"),
+            (std::pair<size_t, size_t>{0, 136}));
+  EXPECT_EQ(compiler::field_mask_nums(*binary, true, 256, "2:8:s"),
+            (std::pair<size_t, size_t>{0, 64}));
+  EXPECT_EQ(compiler::field_mask_nums(*binary, true, 256, "8:2:s"),
+            (std::pair<size_t, size_t>{0, 10}));
+  EXPECT_EQ(compiler::field_mask_nums(*binary, true, 256, "1:256:s"),
+            (std::pair<size_t, size_t>{0, 0}));
+  EXPECT_EQ(compiler::field_mask_nums(*odd, false, 20, "1:4:m"),
             (std::pair<size_t, size_t>{80, 0}));
-  EXPECT_EQ(compiler::field_mask_nums(*odd, 20, "4:5:m"),
+  EXPECT_EQ(compiler::field_mask_nums(*odd, false, 20, "4:5:m"),
             (std::pair<size_t, size_t>{100, 0}));
-  EXPECT_EQ(compiler::field_mask_nums(*odd, 20, "bad-key"),
+  EXPECT_EQ(compiler::field_mask_nums(*odd, false, 20, "1:4:s"),
+            (std::pair<size_t, size_t>{0, 0}));
+  EXPECT_EQ(compiler::field_mask_nums(*odd, false, 20, "bad-key"),
+            (std::pair<size_t, size_t>{0, 0}));
+  EXPECT_EQ(compiler::field_mask_nums(*odd, false, 20, "x:y:m"),
             (std::pair<size_t, size_t>{0, 0}));
 }
 

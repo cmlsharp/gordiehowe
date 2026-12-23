@@ -16,7 +16,9 @@
 #include <cstdlib>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -926,9 +928,20 @@ std::vector<std::vector<uint64_t>> mac_columns(
 }
 
 // convMax: the largest row sum of one chunk's matrix over 0/1 inputs, at the
-// all-ones chunk power, which dominates every other entrywise.
+// all-ones chunk power, which dominates every other entrywise. A property
+// of the MAC field alone, its width and its reduction taps (both public),
+// which every MACConvOperator reads when it is built, once per proof: so
+// it is computed once per taps and kept.
 template <class MF>
 uint64_t mac_conv_max(const MF &mf) {
+  static std::mutex mu;
+  static std::map<std::vector<size_t>, uint64_t> kept;
+  std::vector<size_t> taps = mac_taps(mf);
+  {
+    const std::lock_guard<std::mutex> lock(mu);
+    const auto it = kept.find(taps);
+    if (it != kept.end()) return it->second;
+  }
   const size_t w = MF::kBits;
   auto ones = mf.zero();
   auto xb = mf.one();
@@ -936,13 +949,15 @@ uint64_t mac_conv_max(const MF &mf) {
     mf.add(ones, xb);
     xb = mf.mulf(xb, mf.of_scalar_field(0b10));
   }
-  const auto col = mac_columns<MF>(ones, mac_reduction(w, mac_taps(mf)));
+  const auto col = mac_columns<MF>(ones, mac_reduction(w, taps));
   uint64_t best = 0;
   for (size_t b = 0; b < w; ++b) {
     uint64_t row = 0;
     for (size_t i = 0; i < w; ++i) row += col[i][b];
     if (row > best) best = row;
   }
+  const std::lock_guard<std::mutex> lock(mu);
+  kept.emplace(std::move(taps), best);
   return best;
 }
 

@@ -5,6 +5,8 @@ module
 
 public import GordieHowe.Applications.Configuration.SoundnessBits
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.QROMParams
+import all GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Program
+import all GordieHoweCerts.Generated.MLDSA44.Ring.Carrier.QROMParams.Params
 
 @[expose] public section
 
@@ -40,6 +42,11 @@ namespace GordieHowe.MLDSA44.Ring.Carrier.QROMParams
 
 open GordieHowe.Configuration
 
+/-- **The program has `2` domains.** -/
+theorem domains_length :
+    Generated.MLDSA44.Ring.Carrier.QROMParams.Program.program.domains.length = 2 := by
+  decide +kernel
+
 -- The budget's exponents (up to `2^940`) exceed `norm_num`'s default evaluation threshold.
 set_option exponentiation.threshold 3000 in
 /-- **The QROM zero-knowledge budget of `MLDSA44.Ring.Carrier.QROMParams`** is at most `2^-179.68`:
@@ -64,7 +71,7 @@ set_option exponentiation.threshold 400 in
 queries** is at most `2^-116.72`: at most `77/2^123` (`knowledgeBudgetQROM_le_two_rpow` at the
 generated figures). -/
 theorem knowledgeBudgetQROM_le :
-    configuration.knowledgeBudgetQROM (6747 * 2 ^ 104) ≤ (2 : ℝ) ^ (-116.72 : ℝ) :=
+    configuration.knowledgeBudgetQROM (6747 * 2 ^ 104) 2 ≤ (2 : ℝ) ^ (-116.72 : ℝ) :=
   knowledgeBudgetQROM_le_two_rpow
     (ofCertifiedWith_readsFigures Generated.MLDSA44.Ring.Carrier.QROMParams.figures_eq)
     (M := 77) (E := 123) (e := 11672) (by norm_num) (by norm_num) (by decide +kernel)
@@ -77,7 +84,8 @@ quantum knowledge error at the figures (`extractionErrorQROM_le_atFigures`) eval
 2^-116.72`, so `λ(errks) ≥ 116.72`. -/
 theorem soundness_bits_qrom :
     BitSecurityAtLeast (extractionErrorQROM proofSystem) 116.72 :=
-  SoundnessBits.knowledgeErrorQROM_le_bits configuration configurationFacts proofSystem (e := 11672)
+  SoundnessBits.knowledgeErrorQROM_le_bits configuration configurationFacts proofSystem
+    (m := 2) domains_length.le (e := 11672)
     (by norm_num) (by decide +kernel) (knowledgeBudgetQROM_le)
 
 end GordieHowe.MLDSA44.Ring.Carrier.QROMParams

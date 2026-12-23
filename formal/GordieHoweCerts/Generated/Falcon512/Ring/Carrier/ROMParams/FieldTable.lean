@@ -31,7 +31,8 @@ abbrev fieldTable : GordieHowe.FieldTable :=
         nodeDegs := [("GF(p^1)", some 1)],
         skips := [(4, 2, true)],
         hasNodes := true,
-        masks := [(1, 2, .subfieldMasks, 4, 0)] }],
+        masks := [(1, 2, .subfieldMasks, 4, 0)],
+        bases := [(1, 2, .subfieldMasks, [1, 18446744073709551616], [9223372034707292161, 24305883345836450070428839856117383168])] }],
     noFieldForm := true }
 
 end GordieHowe.Generated.Falcon512.Ring.Carrier.ROMParams

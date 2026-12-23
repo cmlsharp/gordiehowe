@@ -48,7 +48,6 @@ namespace membership_internal {
 // The compiler tier this lowering reads: its lookup circuits and the
 // system's domains.
 struct InLowering : Lowering {
-  using Lowering::describe;
   using Lowering::domains;
   using Lowering::gkr;
   using Lowering::logup_alpha;
@@ -304,21 +303,6 @@ void lower(LoweringContext &b, const std::vector<const Request<F> *> &rq) {
     const ClosureExprs<F> &ce = ces[ti];
     std::vector<size_t> ms;
     for (const auto *r : tb.rq) ms.push_back(r->n);
-    // The lookup closure's key (the compile cache): its records'
-    // expressions, needle counts and packing.
-    std::vector<uint8_t> key;
-    put_str(key, t.committed ? "assert_in.committed" : "assert_in.public");
-    put_u64(key, ce.roots().size());
-    for (const auto &e : ce.roots()) InLowering::describe(D, e, key);
-    put_u64(key, ms.size());
-    for (size_t m : ms) put_u64(key, m);
-    put_u64(key, A);
-    put_u64(key, fixed ? 1 : 0);
-    for (const auto &k : kp) {
-      std::vector<uint8_t> b(F::kBytes);
-      f.to_bytes_field(b.data(), k);
-      key.insert(key.end(), b.begin(), b.end());
-    }
     // The circuit reads the rows (the closure's last root: a committed
     // table's expression or a public table's rows) and packs them as the
     // records; both sides are fraction trees whose roots agree after
@@ -363,8 +347,7 @@ void lower(LoweringContext &b, const std::vector<const Request<F> *> &rq) {
           for (size_t j = 0; j < mw.size(); ++j)
             packed.push_back(pack(rows, j));
           assert_log_derivative_committed(lc, needles, a, mw, packed);
-        },
-        key);
+        });
     // The charges: the identity after clearing denominators (n + R - 1),
     // which has no weight and so no pole; gamma packing a record onto one
     // of the R rows (R (A - 1)). Alpha is uniform in K minus U = [0, T_max)

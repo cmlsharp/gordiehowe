@@ -7,17 +7,24 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
+#include <future>
+#include <memory>
 #include <limits>
 #include <optional>
 #include <tuple>
+#include <vector>
 
+#include "gordiehowe/ct.h"
 #include "gordiehowe/folding/aggregation_gkr.h"
 
 namespace proofs::gordiehowe::folding {
 
-// A public schedule, independent of witness values and Merkle queries.
-// Use wide first rows for bit tapes, then narrower rows after folding has
-// mixed the inputs with full-field challenges. The last child is disclosed.
+// The compact profile's public schedule, fixed by the dimensions alone:
+// wide first rows for bit tapes (64 or 128 binary, 32 odd, 16 with
+// codewords or small tapes), then 8 or 4 rows once folding has mixed the
+// inputs with full-field challenges, down to a disclosed last child of at
+// most min(TERMINAL, 1024) cells.
 inline SwitchSchedule compact_switch_schedule(size_t cells, size_t terminal, bool binary,
                                                bool codewords) {
   if (!cells || terminal < 16 || cells > (uint64_t{1} << 32)) return {};
@@ -33,8 +40,8 @@ inline SwitchSchedule compact_switch_schedule(size_t cells, size_t terminal, boo
     }
     const size_t k = (cells + rows-1) / rows;
     size_t n = std::max<size_t>(16, std::bit_ceil((cells <= 4096 ? 4 : 8)*k));
-    // Fitting this grid into GF(2^16) halves the narrow binary wire
-    // width. The exact query count compensates for the smaller distance.
+    // A binary source grid within GF(2^16) halves the narrow entries'
+    // width; the exact query count compensates for the smaller distance.
     if (source && binary && !codewords && k <= 16384) n = std::min<size_t>(n, 65536);
     stages.push_back({k, n, rows, source});
     cells = k;
@@ -43,44 +50,6 @@ inline SwitchSchedule compact_switch_schedule(size_t cells, size_t terminal, boo
   stages.push_back({k, std::max<size_t>(16, std::bit_ceil(8*k))});
   return stages;
 }
-
-inline constexpr uint64_t kAggregateMemoryLimit = 256'000'000'000ULL;
-
-// Accumulate in a wide type so that an over-budget dimension cannot wrap
-// into a small allocation estimate. The factor of two covers vector growth
-// and rounding a gate equality table up to a power of two.
-struct AggregateMemory {
-  using Wide = unsigned __int128;
-  Wide bytes = 0;
-
-  template <class F>
-  void add_gkr(Wide corners, Wide equations, Wide bits, Wide cells) {
-    bytes += 2 * corners * sizeof(AggregateCorner<F>) + 2 * bits * sizeof(size_t);
-    bytes += (corners + 2*bits + 1) * sizeof(AggregateWiringTerm<typename F::Elt>);
-    bytes += 2 * (equations + bits + 1) * F::kBytes;
-    bytes += 12 * cells * F::kBytes;
-  }
-
-  template <class F>
-  void add_field(const AggregateFieldProgram<F>& p) {
-    if (p.schedule.empty()) return;
-    add_gkr<F>(p.corners.size(), p.equations, p.bit_cells.size(), p.cells());
-    for (size_t i = 0; i+1 < p.schedule.size(); ++i) {
-      const auto& grid = p.schedule[i];
-      bytes += Wide(grid.n) * (grid.rows * F::kBytes + 2 * sizeof(AggregateDigest));
-      // A binary worker holds two padded rows plus FFT temporaries.
-      // Odd workers hold one base-field row, with shared factor tables.
-      if constexpr (F::kCharacteristicTwo)
-        bytes += (parallel::kChunks*4+8) * Wide(std::bit_ceil(grid.k)) * F::kBytes;
-      else
-        bytes += (parallel::kChunks+12) * Wide(grid.n) * sizeof(Fp64G::Elt);
-    }
-  }
-
-  uint64_t with_headroom() const {
-    return static_cast<uint64_t>(std::min<Wide>(UINT64_MAX, 8'000'000'000ULL + bytes*5/4));
-  }
-};
 
 struct AggregateProgram {
   size_t stream_budget;
@@ -92,13 +61,15 @@ struct AggregateProgram {
     return !odd.schedule.empty() && odd.schedule.front().packed;
   }
 
+  // The row counts of each field's last queried stage (odd, binary).
   std::array<size_t, 2> terminal_rows() const {
     auto rows = [](const SwitchSchedule& s) { return s.at(s.size()-2).rows; };
     return {rows(odd.schedule), rows(binary.schedule)};
   }
 
-  // Call before sizing the assignment and pinning the program. The new
-  // schedule can extend the zero suffix, never move a GKR input slot.
+  // Before sizing the assignment and pinning the program: the compact
+  // schedules (compact_switch_schedule) in both fields. The new schedule
+  // can extend the zero suffix, never move a GKR input slot.
   bool set_compact_switch(size_t terminal) {
     if (radius_queries || !valid_schedule<Fp64G4>(odd.schedule) ||
         !valid_schedule<GF2_256<>>(binary.schedule)) return false;
@@ -109,18 +80,6 @@ struct AggregateProgram {
     binary.schedule = std::move(h);
     radius_queries = true;
     return true;
-  }
-
-  // Planning estimate for the native wallet and RS producers. Count both
-  // fields, all Merkle levels, the resident program and GKR work together
-  // even where lifetimes do not overlap. Allow 16 simultaneous transforms,
-  // 25% allocator headroom and 8 GB for replay, auxiliary tables and runtime.
-  // This controls producer admission, never the proof's acceptance relation.
-  uint64_t projected_prover_bytes() const {
-    AggregateMemory memory;
-    memory.add_field(odd);
-    memory.add_field(binary);
-    return memory.with_headroom();
   }
 
   static bool valid_query_rate(size_t rate) {
@@ -179,24 +138,29 @@ struct AggregateProgram {
       }
       hash.Update8(p.equations);
       hash.Update8(p.corners.size());
-      // Batch the canonical little-endian records. Both the program file
-      // and the pin consume the same bytes, independent of struct padding.
-      constexpr size_t stride = 24 + F::kBytes;
-      std::array<uint8_t, 64 * stride> buffer;
-      size_t used = 0;
-      for (const auto& c : p.corners) {
-        auto* record = buffer.data() + used;
-        u64_to_le(record, c.equation);
-        u64_to_le(record + 8, c.left);
-        u64_to_le(record + 16, c.right);
-        f.to_bytes_field(record + 24, c.coefficient);
-        used += stride;
-        if (used == buffer.size()) {
-          hash.Update(buffer.data(), used);
-          used = 0;
-        }
+      // Each coefficient's bytes are computed once, from the table.
+      std::vector<std::array<uint8_t, F::kBytes>> coefficient_bytes(p.coefficients.size());
+      for (size_t i = 0; i < p.coefficients.size(); ++i)
+        f.to_bytes_field(coefficient_bytes[i].data(), p.coefficients[i]);
+      // A corner is a fixed-width record: its equation, left and right as
+      // eight little-endian bytes each, then its coefficient. Batches of
+      // records are written in parallel chunks and absorbed in order.
+      constexpr size_t kRecord = 24 + F::kBytes, kBatch = size_t{1} << 20;
+      std::vector<uint8_t> records(std::min(p.corners.size(), kBatch) * kRecord);
+      for (size_t first = 0; first < p.corners.size(); first += kBatch) {
+        const size_t count = std::min(kBatch, p.corners.size() - first);
+        parallel::for_chunks(count, aggregate_grain(count), [&](size_t begin, size_t end) {
+          for (size_t i = begin; i < end; ++i) {
+            const auto& c = p.corners[first + i];
+            uint8_t* out = records.data() + i * kRecord;
+            for (const uint64_t x : {uint64_t{c.equation}, uint64_t{c.left}, uint64_t{c.right}})
+              for (size_t b = 0; b < 8; ++b) *out++ = uint8_t(x >> (8 * b));
+            const auto& value = coefficient_bytes[c.coefficient];
+            std::memcpy(out, value.data(), value.size());
+          }
+        });
+        hash.Update(records.data(), count * kRecord);
       }
-      if (used) hash.Update(buffer.data(), used);
       hash.Update8(p.zero_pad);
       hash.Update8(p.bit_cells.size());
       for (size_t z : p.bit_cells) hash.Update8(z);
@@ -246,13 +210,40 @@ struct AggregateProgram {
   }
 
   AggregateDigest pin() const {
-    SHA256 hash;
-    write_pin_input(hash);
+    // The pin input passes through a 64 KiB buffer: the corners contribute
+    // hundreds of millions of small writes, and SHA-256 absorbs the same
+    // bytes in large blocks.
+    struct Buffered {
+      SHA256 hash;
+      std::vector<uint8_t> buffer = std::vector<uint8_t>(size_t{1} << 16);
+      size_t used = 0;
+      void Update(const uint8_t* bytes, size_t n) {
+        if (used + n > buffer.size()) flush();
+        if (n >= buffer.size()) {
+          hash.Update(bytes, n);
+          return;
+        }
+        std::memcpy(buffer.data() + used, bytes, n);
+        used += n;
+      }
+      void Update8(uint64_t x) {
+        uint8_t bytes[8];
+        for (size_t i = 0; i < 8; ++i, x >>= 8) bytes[i] = uint8_t(x);
+        Update(bytes, 8);
+      }
+      void flush() {
+        if (used) hash.Update(buffer.data(), used);
+        used = 0;
+      }
+    } sink;
+    write_pin_input(sink);
+    sink.flush();
     AggregateDigest out;
-    hash.DigestData(out.data);
+    sink.hash.DigestData(out.data);
     return out;
   }
 
+  // Every check of valid(block) (PinnedAggregateProgram) but the pin.
   bool valid_shape(const AggregationBlock& public_block) const {
     if (odd.schedule.empty() || binary.schedule.empty() ||
         odd.schedule.front().packed != binary.schedule.front().packed ||
@@ -265,10 +256,36 @@ struct AggregateProgram {
     return odd.valid(words, lanes, Fp64G4{}, radius_queries) &&
            binary.valid(words, lanes, GF2_256<>{}, radius_queries);
   }
+};
 
+// A finished program with its pin, computed once here. The program cannot
+// change afterwards, so the stored pin stays its pin: proving and
+// verification compare a block's pin with it instead of hashing the
+// program again (the corners alone are gigabytes at 64 wallets).
+// Multi-threaded (default_multithreaded) the hash runs on its own thread
+// from construction on, while the prover assigns and commits its witness,
+// which need the program but not the pin; single-threaded it runs at the
+// first read. Reading the pin waits for it.
+class PinnedAggregateProgram {
+ public:
+  PinnedAggregateProgram() : PinnedAggregateProgram(AggregateProgram{}) {}
+  explicit PinnedAggregateProgram(AggregateProgram program,
+                                  bool multithreaded = default_multithreaded())
+      : program_(std::make_shared<const AggregateProgram>(std::move(program))),
+        pin_(std::async(multithreaded ? std::launch::async : std::launch::deferred,
+                        [p = program_] { return p->pin(); }).share()) {}
+
+  const AggregateProgram& operator*() const { return *program_; }
+  const AggregateProgram* operator->() const { return program_.get(); }
+  AggregatePin pin() const { return AggregatePin(pin_); }
   bool valid(const AggregationBlock& public_block) const {
-    return valid_shape(public_block) && public_block.outer_pin == pin();
+    return program_->valid_shape(public_block) && public_block.outer_pin.get() == pin_.get();
   }
+
+ private:
+  // Shared with the hashing thread, which keeps it alive.
+  std::shared_ptr<const AggregateProgram> program_;
+  std::shared_future<AggregateDigest> pin_;
 };
 
 struct AggregateAssignment {
@@ -279,9 +296,10 @@ struct AggregateAssignment {
 // Public roots for applications in which a verifier knows the commitments
 // independently of the proof. Build the trees one at a time.
 inline std::optional<std::array<AggregateDigest, 2>> aggregate_assignment_roots(
-    const AggregationBlock& block, const AggregateProgram& p, const AggregateAssignment& w) {
-  if (!p.valid(block) || w.odd.size() != p.odd.cells() || w.binary.size() != p.binary.cells() ||
-      (p.compact_switch() && p.projected_prover_bytes() > kAggregateMemoryLimit))
+    const AggregationBlock& block, const PinnedAggregateProgram& pinned,
+    const AggregateAssignment& w) {
+  const auto& p = *pinned;
+  if (!pinned.valid(block) || w.odd.size() != p.odd.cells() || w.binary.size() != p.binary.cells())
     return std::nullopt;
   auto commit = []<class F>(const F& f, const AggregateFieldProgram<F>& field,
                             const std::vector<typename F::Elt>& cells) {
@@ -317,11 +335,13 @@ inline bool aggregate_counts(AggregateIO& io, const AggregateProgram& program,
   const Fp64G4 odd;
   const GF2_256<> binary;
   if (witness) {
+    // Every bit cell adds its 0/1 value to the counts of its weight's set
+    // coordinates: the weight is public, the cell's bit only an addend.
     aggregate_bit_weights(binary, r, bits/256, [&](size_t z, auto weight) {
-      if (witness->odd[program.odd.bit_cells[z]] != odd.one()) return;
+      const auto bit = uint32_t(ct::bit_of(odd, witness->odd[program.odd.bit_cells[z]]));
       const auto limbs = weight.unpack().u64();
       for (size_t i = 0; i < limbs.size(); ++i)
-        for (uint64_t v = limbs[i]; v; v &= v-1) ++counts[64*i+std::countr_zero(v)];
+        for (uint64_t v = limbs[i]; v; v &= v-1) counts[64*i+std::countr_zero(v)] += bit;
     });
   }
   std::array<uint8_t, 1024> bytes{};
@@ -448,8 +468,34 @@ bool aggregate_field(const F& f, AggregateIO& io, const AggregateFieldProgram<F>
                                std::move(message), std::move(commitment), radius_queries);
 }
 
+// The prover's commitments to its witness in both fields. They depend on
+// the witness and the first grids alone, not on the transcript, so they
+// are made before the block's label (whose pin may still be hashing,
+// PinnedAggregateProgram).
+struct AggregateCommitments {
+  std::unique_ptr<SwitchCommitment<Fp64G4>> odd;
+  std::unique_ptr<SwitchCommitment<GF2_256<>>> binary;
+};
+
+inline std::optional<AggregateCommitments> aggregate_commit(const AggregateProgram& p,
+                                                            const AggregateAssignment& w) {
+  if (w.odd.size() != p.odd.cells() || w.binary.size() != p.binary.cells()) return std::nullopt;
+  const Fp64G4 a;
+  const GF2_256<> h;
+  const SwitchDomain<Fp64G4> ad(a, p.odd.schedule.front());
+  const SwitchDomain<GF2_256<>> hd(h, p.binary.schedule.front());
+  AggregateCommitments out;
+  out.odd = std::make_unique<SwitchCommitment<Fp64G4>>(a, p.odd.schedule.front(), w.odd, ad);
+  out.binary = std::make_unique<SwitchCommitment<GF2_256<>>>(h, p.binary.schedule.front(),
+                                                              w.binary, hd);
+  return out;
+}
+
+// WITNESS and its COMMITMENTS (aggregate_commit) for the prover, both
+// null for the verifier.
 inline bool run_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& p,
                                     AggregateIO& io, AggregateAssignment* witness,
+                                    AggregateCommitments* commitments,
                                     const std::array<AggregateDigest, 2>* expected = nullptr) {
   Fp64G4 a;
   GF2_256<> h;
@@ -457,13 +503,8 @@ inline bool run_quadratic_aggregate(const AggregationBlock& block, const Aggrega
   std::unique_ptr<SwitchCommitment<GF2_256<>>> ch;
   AggregateDigest ar{}, hr{};
   if (witness) {
-    if (p.compact_switch() && p.projected_prover_bytes() > kAggregateMemoryLimit) return false;
-    if (witness->odd.size() != p.odd.cells() || witness->binary.size() != p.binary.cells())
-      return false;
-    SwitchDomain<Fp64G4> ad(a, p.odd.schedule.front());
-    SwitchDomain<GF2_256<>> hd(h, p.binary.schedule.front());
-    ca = std::make_unique<SwitchCommitment<Fp64G4>>(a,p.odd.schedule.front(),witness->odd,ad);
-    ch = std::make_unique<SwitchCommitment<GF2_256<>>>(h,p.binary.schedule.front(),witness->binary,hd);
+    ca = std::move(commitments->odd);
+    ch = std::move(commitments->binary);
     ar = ca->root();
     hr = ch->root();
   }
@@ -486,26 +527,34 @@ inline bool run_quadratic_aggregate(const AggregationBlock& block, const Aggrega
 }
 
 inline std::optional<ByteVector> prove_quadratic_aggregate(const AggregationBlock& block,
-    const AggregateProgram& program, AggregateAssignment witness,
+    const PinnedAggregateProgram& program, AggregateAssignment witness,
     TerminalEncoding terminal = TerminalEncoding::kFull) {
+  AggregateThreads threads;
+  // Committing first leaves the pin's hash the time to finish. The grids
+  // are checked before (valid_shape), the pin after.
+  if (!program->valid_shape(block)) return std::nullopt;
+  auto commitments = aggregate_commit(*program, witness);
+  if (!commitments) return std::nullopt;
   auto label = block.label();
   if (!label || !program.valid(block)) return std::nullopt;
   ByteVector wire;
-  AggregateTranscript transcript(*label, program.stream_budget);
+  AggregateTranscript transcript(*label, program->stream_budget);
   AggregateIO io(wire, transcript, terminal);
-  if (!run_quadratic_aggregate(block, program, io, &witness)) return std::nullopt;
+  if (!run_quadratic_aggregate(block, *program, io, &witness, &*commitments)) return std::nullopt;
   return wire;
 }
 
-inline bool verify_quadratic_aggregate(const AggregationBlock& block, const AggregateProgram& program,
+inline bool verify_quadratic_aggregate(const AggregationBlock& block,
+                                       const PinnedAggregateProgram& program,
                                        std::span<const uint8_t> wire,
                                        const std::array<AggregateDigest, 2>* expected = nullptr,
                                        TerminalEncoding terminal = TerminalEncoding::kFull) {
+  AggregateThreads threads;
   auto label = block.label();
   if (!label || !program.valid(block)) return false;
-  AggregateTranscript transcript(*label, program.stream_budget);
+  AggregateTranscript transcript(*label, program->stream_budget);
   AggregateIO io(wire, transcript, terminal);
-  return run_quadratic_aggregate(block, program, io, nullptr, expected);
+  return run_quadratic_aggregate(block, *program, io, nullptr, nullptr, expected);
 }
 
 }  // namespace proofs::gordiehowe::folding

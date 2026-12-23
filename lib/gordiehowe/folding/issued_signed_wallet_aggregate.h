@@ -3,6 +3,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_ISSUED_SIGNED_WALLET_AGGREGATE_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_FOLDING_ISSUED_SIGNED_WALLET_AGGREGATE_H_
 
+#include "gordiehowe/folding/aggregate_threads.h"
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/folding/signed_wallet_controls.h"
 #include "gordiehowe/folding/signed_wallet_private_leaf_block.h"
@@ -17,24 +18,10 @@ template <class Circuit = SignedWalletControlBlock>
 class BasicIssuedSignedWalletAggregate {
   static constexpr bool compact = std::is_same_v<Circuit,SignedWalletPrivateLeafBlock>;
   static constexpr std::array<size_t,2> kDomains{0,1};
+  ProofLayout wallet_;
   size_t hidden_, terminal_, inverse_rate_;
   TerminalEncoding encoding_;
   bool compact_switch_;
-
-  // Both local factories compute outer_pin as their final step. The
-  // standalone wire supplies neither the circuit nor its pin. Use that
-  // freshly computed digest once, while the circuit is still private here.
-  // The public APIs taking an external (block, program) still rehash it.
-  template <class Wire>
-  bool run_outer(const Circuit& part, Wire&& wire, AggregateAssignment* witness) const {
-    const auto label = part.block.label();
-    if (!label || !part.program.valid_shape(part.block)) return false;
-    if constexpr (!compact && !std::is_same_v<Circuit, SignedWalletControlBlock>)
-      if (part.program.pin() != part.block.outer_pin) return false;
-    AggregateTranscript transcript(*label, part.program.stream_budget);
-    AggregateIO io(wire, transcript, encoding_);
-    return run_quadratic_aggregate(part.block, part.program, io, witness);
-  }
 
   std::array<uint8_t,8> magic() const {
     uint8_t version = inverse_rate_ ? 16 + (compact ? 8 : 0) + std::countr_zero(inverse_rate_)
@@ -90,22 +77,6 @@ class BasicIssuedSignedWalletAggregate {
     return out;
   }
 
-  // The native omitted-path reader consumes the path count and skips its
-  // digests. Everything through E, including all Fiat-Shamir inputs, is intact.
-  static std::optional<ByteVector> residual(const SignedWalletLayout& layout,
-                                            const ByteVector& packet) {
-    ByteVector out;
-    size_t first = 0;
-    for (size_t d : kDomains) {
-      const auto path = layout.sibling_offset(d, 0);
-      if (!path || *path < first || *path > layout.sections()[d].end) return std::nullopt;
-      out.insert(out.end(), packet.begin()+first, packet.begin()+*path);
-      first = layout.sections()[d].end;
-    }
-    out.insert(out.end(), packet.begin()+first, packet.end());
-    return out;
-  }
-
   // Rebuild public inputs from the standalone wire on both sides. At a
   // private coordinate use a canonical placeholder (zero for short entries,
   // X for full GF(2^128) entries). Each other query's reconstruction depends
@@ -122,11 +93,15 @@ class BasicIssuedSignedWalletAggregate {
         u32_of_le(in.next(4)) != terminal_) return std::nullopt;
     std::vector<ByteVector> headers;
     std::vector<uint64_t> lengths;
-    std::vector<SignedWalletEvaluationInputs> inputs;
+    std::vector<SignedWalletEvaluationInputs> inputs(statements.size());
     std::vector<SignedWalletHLeafClaims> leaves;
     std::vector<SignedWalletSlice> slices;
     std::vector<SignedWalletLayout> layouts;
-    SignedWalletPrivateLeafBlock::Baselines baselines;
+    std::vector<ByteVector> packets;
+    SignedWalletPrivateLeafBlock::Baselines baselines(compact ? statements.size() : 0);
+    // The lanes are read in order; the wallet systems are prepared in order
+    // too, since preparing fills the compiled system's shared memo.
+    std::vector<std::optional<decltype(prepare(statements[0]))>> prepared(statements.size());
     for (size_t lane = 0; lane < statements.size(); ++lane) {
       if (!in.have(8)) return std::nullopt;
       const size_t length = u32_of_le(in.next(4));
@@ -136,7 +111,7 @@ class BasicIssuedSignedWalletAggregate {
       if (header_bytes > 4*(1470+1836+4) || !in.have(header_bytes)) return std::nullopt;
       const uint8_t* h = in.next(header_bytes);
       ByteVector header(h,h+header_bytes);
-      auto layout = SignedWalletLayout::from_header(header, length);
+      auto layout = SignedWalletLayout::from_header(wallet_, header, length);
       if (!layout) return std::nullopt;
       ByteVector packet(length,0);
       size_t first = 0;
@@ -162,78 +137,88 @@ class BasicIssuedSignedWalletAggregate {
         leaf.ordinal = j;
         std::copy_n(in.next(32), 32, leaf.digest.data);
       }
-      const auto slim = residual(*layout, packet);
-      if (!slim) return std::nullopt;
-      auto claims = prepare(statements[lane]).replay_for_merkle_openings(
-          *slim, kDomains, MerklePathEncoding::kOmitted, EvaluationCapture::kSeededColumns);
-      auto trees = SignedWalletPublicOpenings::read(*layout, packet);
-      if (!claims || claims->size() != 2 || !trees) return std::nullopt;
-      auto& opening = inputs.emplace_back();
+      prepared[lane].emplace(prepare(statements[lane]));
+      layouts.push_back(std::move(*layout));
+      packets.push_back(std::move(packet));
+      if constexpr (!compact) {
+        lengths.push_back(length);
+        headers.push_back(std::move(header));
+      }
+    }
+    // Each lane's replay and openings, as parallel tasks.
+    std::vector<uint8_t> accepted(statements.size(), 0);
+    aggregate_tasks(statements.size(), [&](size_t lane) {
+      const auto& layout = layouts[lane];
+      const auto& packet = packets[lane];
+      const auto& private_leaves = leaves[lane];
+      // The placeholder columns change the private queries' leaves: both
+      // openings are deferred, and authenticated below against the
+      // original roots with the private leaves' digests.
+      DomainTrace<SHA256>::Options seeded;
+      seeded.opening.merkle = MerkleCheck::kDefer;
+      seeded.opening.evaluation = seeded.opening.columns = seeded.opening.batch_seed = true;
+      const auto replay = replay_wallet(*prepared[lane], packet, kDomains,
+                                        PathEncoding::kComplete, seeded, {}, false);
+      auto trees = SignedWalletPublicOpenings::read(layout, packet);
+      if (!replay || !trees) return;
+      auto& opening = inputs[lane];
       for (size_t d : kDomains) {
-        auto& claim = (*claims)[d];
-        if (!claim.evaluation || !claim.evaluation->columns || claim.root != (*trees)[d].root ||
-            claim.tree_size != (d ? 9142 : 3072)) return std::nullopt;
-        opening[d] = std::move(*claim.evaluation);
+        const auto& claim = replay->opening(d);
+        auto evaluation = evaluation_inputs(replay->domain(d).opening);
+        if (!evaluation || !evaluation->columns || claim.root != (*trees)[d].root ||
+            claim.tree_size != layout.tree_size(d)) return;
+        opening[d] = std::move(*evaluation);
         auto& c = *opening[d].columns;
-        if (!c.sampler || c.positions != claim.positions) return std::nullopt;
+        if (!c.sampler || c.positions != claim.positions) return;
         c.batch.clear();  // The public sampler reproduces the native batch.
         if (d) {
-          if (c.r.size() != 34*16 || c.fstar.size() != 34*16) return std::nullopt;
+          if (c.r.size() != 34*16 || c.fstar.size() != 34*16) return;
           if constexpr (compact) {
             const GF2_128<> hfield;
-            auto& base = baselines.emplace_back();
+            auto& base = baselines[lane];
             for (size_t j = 0; j < hidden_; ++j)
               base.push_back({*hfield.of_bytes_field(c.fstar.data()+16*j),
                               *hfield.of_bytes_field(c.r.data()+16*j)});
           }
           c.r.erase(c.r.begin(), c.r.begin()+16*hidden_);
           c.fstar.erase(c.fstar.begin(), c.fstar.begin()+16*hidden_);
-          if (!SignedWalletPublicOpenings::verify(GF2_128<>{}, *layout, (*trees)[d], c, private_leaves))
-            return std::nullopt;
-        } else if (!SignedWalletPublicOpenings::verify(Fp64G2{}, *layout, (*trees)[d], c, {}))
-          return std::nullopt;
+          if (!SignedWalletPublicOpenings::verify(GF2_128<>{}, layout, (*trees)[d], c, private_leaves))
+            return;
+        } else if (!SignedWalletPublicOpenings::verify(Fp64G2{}, layout, (*trees)[d], c, {})) {
+          return;
+        }
       }
-      if constexpr (compact) {
-        layouts.push_back(std::move(*layout));
-        if (placeholders) placeholders->push_back(std::move(packet));
-      }
-      else {
-        lengths.push_back(length);
-        headers.push_back(std::move(header));
-      }
+      accepted[lane] = 1;
+    });
+    for (const auto ok : accepted) if (!ok) return std::nullopt;
+    if constexpr (compact) {
+      if (placeholders)
+        for (auto& packet : packets) placeholders->push_back(std::move(packet));
+    } else {
+      layouts.clear();
     }
     const auto prefix = std::span(wire).first(wire.size()-in.remaining());
     if constexpr (compact)
       return Circuit::make(context(pin,prefix),statements,layouts,inputs,leaves,baselines,
                            terminal_,inverse_rate_,evidence,evidence_index,compact_switch_);
     else
-      return Circuit::make(context(pin,prefix),statements,headers,lengths,terminal_,
-                           {},{},inputs,nullptr,leaves,nullptr,slices,inverse_rate_,compact_switch_);
+      return Circuit::make(wallet_,context(pin,prefix),statements,headers,lengths,terminal_,
+                           {},{},inputs,nullptr,leaves,nullptr,slices,inverse_rate_,
+                           compact_switch_);
   }
 
  public:
-  BasicIssuedSignedWalletAggregate(size_t hidden_per_wallet, size_t terminal_cells, size_t inverse_rate = 0,
+  // WALLET is the wallet system's proof layout (its proof_layout()).
+  // COMPACT_SWITCH selects the compact switch profile
+  // (AggregateProgram::set_compact_switch), marked in the wire's version.
+  BasicIssuedSignedWalletAggregate(ProofLayout wallet, size_t hidden_per_wallet,
+                                   size_t terminal_cells, size_t inverse_rate = 0,
                                    TerminalEncoding encoding = TerminalEncoding::kFull,
                                    bool compact_switch = false)
-      : hidden_(hidden_per_wallet), terminal_(terminal_cells), inverse_rate_(inverse_rate),
-        encoding_(encoding), compact_switch_(compact_switch) {}
+      : wallet_(std::move(wallet)), hidden_(hidden_per_wallet), terminal_(terminal_cells),
+        inverse_rate_(inverse_rate), encoding_(encoding), compact_switch_(compact_switch) {}
 
-  // Early rejection before constructing a large program. SHA alone gives
-  // a lower bound on the planner's charge. Check the complete dimensions
-  // again once the wallet-specific rows and both schedules are known.
-  static bool compact_leaves_fit(size_t lanes, size_t hidden) {
-    const auto [gates, corners] = SignedWalletHLeaves::sha_dimensions();
-    const AggregateMemory::Wide count = AggregateMemory::Wide(lanes) * hidden;
-    AggregateMemory memory;
-    memory.add_gkr<GF2_256<>>(count*corners, count*gates, 0, count*gates);
-    return memory.with_headroom() <= kAggregateMemoryLimit;
-  }
-
-  struct Size {
-    size_t hidden_bytes = 0, outer_bytes = 0;
-    uint64_t projected_bytes = 0;
-    std::array<size_t, 2> terminal_rows{};
-  };
+  struct Size { size_t hidden_bytes = 0, outer_bytes = 0; };
 
   // Exact prefix length under this policy, before the four-byte proof length
   // and the outer proof. The block header is 20 additional bytes for all lanes.
@@ -253,18 +238,33 @@ class BasicIssuedSignedWalletAggregate {
     if (!AggregateProgram::valid_query_rate(inverse_rate_) || wallets.size() != statements.size() ||
         !dimensions(statements,hidden_,terminal_))
       return std::nullopt;
-    if (compact_switch_ && !compact_leaves_fit(wallets.size(), hidden_)) return std::nullopt;
+    AggregateThreads threads;
+    // Each wallet's private leaves, from its replay: the systems prepared
+    // in order (preparing fills the compiled system's shared memo), the
+    // replays as parallel tasks.
+    std::vector<std::optional<decltype(prepare(statements[0]))>> prepared(wallets.size());
+    for (size_t i = 0; i < wallets.size(); ++i) prepared[i].emplace(prepare(statements[i]));
+    std::vector<std::optional<ByteVector>> private_leaves(wallets.size());
+    aggregate_tasks(wallets.size(), [&](size_t i) {
+      const auto replay = replay_wallet(*prepared[i], wallets[i], std::array<size_t, 1>{1},
+                                        PathEncoding::kComplete, {}, {}, false);
+      if (!replay || replay->opening(1).leaves.size() != 34) return;
+      auto& digests = private_leaves[i].emplace();
+      for (size_t j = 0; j < hidden_; ++j) {
+        const auto& leaf = replay->opening(1).leaves[j].data;
+        digests.insert(digests.end(), std::begin(leaf), std::end(leaf));
+      }
+    });
+    prepared.clear();
     Size size;
     const auto tag = magic();
     ByteVector wire(tag.begin(),tag.end());
     for (const auto value : {wallets.size(), hidden_, terminal_}) append_block_u32(wire, value);
     for (size_t i = 0; i < wallets.size(); ++i) {
       const auto& packet = wallets[i];
-      const auto layout = SignedWalletLayout::from_packet(packet);
+      const auto layout = SignedWalletLayout::from_packet(wallet_, packet);
       if (!layout || packet.size() > UINT32_MAX) return std::nullopt;
-      const auto claim = prepare(statements[i]).replay_for_merkle_aggregation(
-          packet, 1, MerklePathEncoding::kComplete);
-      if (!claim || claim->leaves.size() != 34) return std::nullopt;
+      if (!private_leaves[i]) return std::nullopt;
       const auto header = layout->header();
       append_block_u32(wire, packet.size());
       append_block_u32(wire, header.size());
@@ -276,19 +276,13 @@ class BasicIssuedSignedWalletAggregate {
         size.hidden_bytes += gap.bytes;
       }
       wire.insert(wire.end(),packet.begin()+first,packet.end());
-      for (size_t j = 0; j < hidden_; ++j)
-        wire.insert(wire.end(),std::begin(claim->leaves[j].data),std::end(claim->leaves[j].data));
+      wire.insert(wire.end(),private_leaves[i]->begin(),private_leaves[i]->end());
     }
     ReadBuffer in(wire);
     std::vector<ByteVector> placeholders;
-    const auto part = read_part(pin, statements, wire, in, prepare,
-                                check_completion ? &placeholders : nullptr, evidence, evidence_index);
+    auto part = read_part(pin, statements, wire, in, prepare,
+                          check_completion ? &placeholders : nullptr, evidence, evidence_index);
     if (!part || in.remaining()) return std::nullopt;
-    if (compact_switch_) {
-      size.projected_bytes = part->program.projected_prover_bytes();
-      size.terminal_rows = part->program.terminal_rows();
-      if (size.projected_bytes > kAggregateMemoryLimit) return std::nullopt;
-    }
     auto w = part->assignment(wallets);
     if (!w) return std::nullopt;
     if constexpr (compact) {
@@ -300,11 +294,11 @@ class BasicIssuedSignedWalletAggregate {
             return std::nullopt;
       }
     }
-    ByteVector proof;
-    if (!run_outer(*part, proof, &*w) || proof.size() > UINT32_MAX) return std::nullopt;
-    size.outer_bytes = proof.size();
+    const auto proof = prove_quadratic_aggregate(part->block, part->program, std::move(*w), encoding_);
+    if (!proof || proof->size() > UINT32_MAX) return std::nullopt;
+    size.outer_bytes = proof->size();
     append_block_u32(wire, size.outer_bytes);
-    wire.insert(wire.end(),proof.begin(),proof.end());
+    wire.insert(wire.end(),proof->begin(),proof->end());
     if (sizes) *sizes = size;
     return wire;
   }
@@ -314,14 +308,15 @@ class BasicIssuedSignedWalletAggregate {
       std::span<const ByteVector> statements, const ByteVector& wire, Prepare prepare,
       SignedWalletPrivateLeafBlock::RowEvidence* evidence = nullptr, size_t evidence_index = 0) const {
     if (evidence && !compact) return std::nullopt;
+    AggregateThreads threads;
     std::optional<SignedWalletPrivateLeafBlock::RowEvidence> rows;
     if (evidence) rows.emplace();
     ReadBuffer in(wire);
     auto part = read_part(pin, statements, wire, in, prepare, nullptr, rows ? &*rows : nullptr, evidence_index);
     if (!part || !in.have(4)) return std::nullopt;
     const size_t n = u32_of_le(in.next(4));
-    if (n != in.remaining() || !run_outer(*part, std::span(in.next(n), n), nullptr))
-      return std::nullopt;
+    if (n != in.remaining() || !verify_quadratic_aggregate(part->block, part->program,
+                                                std::span(in.next(n), n), nullptr, encoding_)) return std::nullopt;
     if (evidence) *evidence = std::move(*rows);
     return part;
   }

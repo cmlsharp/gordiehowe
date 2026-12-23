@@ -141,10 +141,9 @@ instance instExpCharGold2 : ExpChar RealizedProgram.gold2.K pGold :=
 
 /-- **Goldilocks²'s node `GF(p^1)` is the prime subfield `F_p`.** -/
 instance : CarrierANode RealizedProgram.gold2 :=
-  ⟨⟨RelativePacking.fixedField _ pGold 1, fun x => by
-    change x ∈ RealizedProgram.gold2Node "GF(p^1)" ↔ _
-    rw [RealizedProgram.gold2Node, if_pos rfl]
-    rfl⟩⟩
+  ⟨⟨RelativePacking.fixedField _ pGold 1, fun _ =>
+    RealizedProgram.mem_subfieldNode_iff (K := GoldilocksExt2)
+      RealizedProgram.gold2_nodeDeg_prime⟩⟩
 
 /-- **Goldilocks⁴ has characteristic `pGold`** (`ExpChar`), at the field interpretation. -/
 instance instExpCharGold4 : ExpChar RealizedProgram.gold4.K pGold :=
@@ -152,10 +151,9 @@ instance instExpCharGold4 : ExpChar RealizedProgram.gold4.K pGold :=
 
 /-- **Goldilocks⁴'s node `GF(p^1)` is the prime subfield `F_p`.** -/
 instance : CarrierANode RealizedProgram.gold4 :=
-  ⟨⟨RelativePacking.fixedField _ pGold 1, fun x => by
-    change x ∈ RealizedProgram.gold4Node "GF(p^1)" ↔ _
-    rw [RealizedProgram.gold4Node, if_pos rfl]
-    rfl⟩⟩
+  ⟨⟨RelativePacking.fixedField _ pGold 1, fun _ =>
+    RealizedProgram.mem_subfieldNode_iff (K := GoldilocksExt4)
+      RealizedProgram.gold4_nodeDeg_prime⟩⟩
 
 /-! ## The renamings' inverses -/
 

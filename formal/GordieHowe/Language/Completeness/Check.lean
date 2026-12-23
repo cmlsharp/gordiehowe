@@ -44,14 +44,15 @@ section
 
 variable (ir : RealizedProgram) {I : Interp}
 
-/-- **A tag's pad space is the whole field**, as a check at value `v`. -/
+/-- **A tag's pad space is the whole field, and a value is generated as a key pad exactly when it
+is one** (`GenFacts.tagFull`, `CommittedFacts.keyPadGens`), as a check at value `v`. -/
 def tagFullCB (G : Gens) (v : ℕ) : Bool :=
-  match G.at v with
-  | .tag _ =>
-    match (ir.value v).padSpace with
-    | .full => true
-    | _ => false
-  | _ => true
+  (match G.at v with
+    | .tag _ =>
+      match (ir.value v).padSpace with
+      | .full => true
+      | _ => false
+    | _ => true) && (ir.value v).kind.isKeyPad == (G.at v).isKeyPad
 
 /-- **A late value's pad space contains the naturals by a node of `L`, its domain is a domain of the
 program and it has pad cells there**, as a check at value `v`. -/
@@ -102,37 +103,46 @@ theorem okB_fieldSiteCE (primeNodes : ℕ → List String) (S : Structure) (G : 
 
 variable (primeNodes : ℕ → List String) in
 /-- **`siteCB` as a check whose failure names the record `g` and the slot `i`** of the site
-(`StructReason.siteFacts`), by the tail. -/
+(`StructReason.siteFacts`), by the tail; a site of a link fails. -/
 def siteCE (S : Structure) (G : Gens) (g i : ℕ) (st : ir.MacSite) : Except StructFailure Unit :=
-  match st.cross.real.tail with
-  | .hosted _ => ir.fieldSiteCE primeNodes S G g i st
-  | .twoTail _ => ir.fieldSiteCE primeNodes S G g i st
-  | .modular _ => Twin.guardE (ir.modularMacCB primeNodes S G st) ⟨g, i, .siteFacts⟩
+  match st.cross.real with
+  | .mac _ =>
+    match st.cross.mac.tail with
+    | .hosted _ => ir.fieldSiteCE primeNodes S G g i st
+    | .twoTail _ => ir.fieldSiteCE primeNodes S G g i st
+    | .modular _ => Twin.guardE (ir.modularMacCB primeNodes S G st) ⟨g, i, .siteFacts⟩
+  | .link _ => .error ⟨g, i, .siteFacts⟩
 
 theorem okB_siteCE (primeNodes : ℕ → List String) (S : Structure) (G : Gens) (g i : ℕ)
     (st : ir.MacSite) :
     Twin.okB (ir.siteCE primeNodes S G g i st) = ir.siteCB primeNodes S G st := by
   unfold siteCE siteCB
-  cases st.cross.real.tail with
-  | hosted t => exact okB_fieldSiteCE ir primeNodes S G g i st
-  | twoTail t => exact okB_fieldSiteCE ir primeNodes S G g i st
-  | modular t =>
-    show Twin.okB (Twin.guardE _ _) = _
-    simp only [Twin.okB_guardE]
+  cases st.cross.real with
+  | mac r =>
+    cases st.cross.mac.tail with
+    | hosted t => exact okB_fieldSiteCE ir primeNodes S G g i st
+    | twoTail t => exact okB_fieldSiteCE ir primeNodes S G g i st
+    | modular t =>
+      show Twin.okB (Twin.guardE _ _) = _
+      simp only [Twin.okB_guardE]
+  | link l => rfl
 
 variable (primeNodes : ℕ → List String) in
 /-- **`macCB` as a check whose failure names what is missing**: no record for `q`
 (`StructReason.uncovered`), no site at the record (`macSiteAtE`), a site of another `equal`
-(`StructReason.wrongSite`) or the site's facts (`siteCE`). -/
+(`StructReason.wrongSite`) or the site's facts (`siteCE`); a link has no MAC. -/
 def macCE (S : Structure) (G : Gens) (q : ℕ) : Except StructFailure Unit :=
   match (ir.predicateT q).body with
   | .cross c =>
-    match S.gadgetAt.get? q with
-    | some g =>
-      Twin.thenE (ir.macSiteAtE S g c.ySlot) fun st =>
-        Twin.seqE (Twin.guardE (st.pid == q) ⟨g, 0, .wrongSite⟩)
-          (ir.siteCE primeNodes S G g c.ySlot st)
-    | none => .error ⟨q, 0, .uncovered⟩
+    match c.real with
+    | .link _ => .ok ()
+    | .mac _ =>
+      match S.gadgetAt.get? q with
+      | some g =>
+        Twin.thenE (ir.macSiteAtE S g c.ySlot) fun st =>
+          Twin.seqE (Twin.guardE (st.pid == q) ⟨g, 0, .wrongSite⟩)
+            (ir.siteCE primeNodes S G g c.ySlot st)
+      | none => .error ⟨q, 0, .uncovered⟩
   | .equal .. | .mem .. | .mod .. => .ok ()
 
 /-! ## The checkers at the program
@@ -156,34 +166,44 @@ theorem siteCB_ofProgram (primeNodes : ℕ → List String) (S : Structure) (G :
     @CReader.siteCB ir (CReader.ofProgram ir primeNodes S G) g i st =
       ir.siteCB primeNodes S G st := by
   unfold CReader.siteCB siteCB
-  cases st.cross.real.tail <;>
-    simp only [CReader.fieldSiteCB, fieldSiteCB, CReader.ofProgram_site, siteCheckAt_of_some h,
-      SiteCheck.eval] <;>
-    rfl
+  cases st.cross.real with
+  | mac r =>
+    cases st.cross.mac.tail <;>
+      simp only [CReader.fieldSiteCB, fieldSiteCB, CReader.ofProgram_site, siteCheckAt_of_some h,
+        SiteCheck.eval] <;>
+      rfl
+  | link l => rfl
 
 /-- **`macCB` at the program.** -/
 theorem macCB_eq (primeNodes : ℕ → List String) (S : Structure) (G : Gens) (q : ℕ) :
     ir.macCB primeNodes S G q =
       match (ir.predicateT q).body with
       | .cross c =>
-        match S.gadgetAt.get? q with
-        | some g =>
-          match ir.macSiteAt S g c.ySlot with
-          | some st => st.pid == q && ir.siteCB primeNodes S G st
+        match c.real with
+        | .link _ => true
+        | .mac _ =>
+          match S.gadgetAt.get? q with
+          | some g =>
+            match ir.macSiteAt S g c.ySlot with
+            | some st => st.pid == q && ir.siteCB primeNodes S G st
+            | none => false
           | none => false
-        | none => false
       | .equal .. | .mem .. | .mod .. => true := by
   simp only [macCB, CReader.macCB]
   cases (ir.predicateT q).body with
   | cross c =>
     dsimp only
-    cases S.gadgetAt.get? q with
-    | none => rfl
-    | some g =>
+    cases c.real with
+    | link _ => rfl
+    | mac _ =>
       dsimp only
-      cases hst : ir.macSiteAt S g c.ySlot with
+      cases S.gadgetAt.get? q with
       | none => rfl
-      | some st => exact congrArg (st.pid == q && ·) (siteCB_ofProgram ir primeNodes S G hst)
+      | some g =>
+        dsimp only
+        cases hst : ir.macSiteAt S g c.ySlot with
+        | none => rfl
+        | some st => exact congrArg (st.pid == q && ·) (siteCB_ofProgram ir primeNodes S G hst)
   | equal => rfl
   | mem => rfl
   | mod => rfl
@@ -324,12 +344,16 @@ theorem okB_macCE (primeNodes : ℕ → List String) (S : Structure) (G : Gens) 
   cases (ir.predicateT q).body with
   | cross c =>
     dsimp only
-    cases S.gadgetAt.get? q with
-    | some g =>
-      rw [Twin.okB_thenE]
-      cases h : ir.macSiteAtE S g c.ySlot <;>
-        simp [h, Except.toOption, Twin.okB_seqE, Twin.okB_guardE, okB_siteCE]
-    | none => rfl
+    cases c.real with
+    | link _ => rfl
+    | mac _ =>
+      dsimp only
+      cases S.gadgetAt.get? q with
+      | some g =>
+        rw [Twin.okB_thenE]
+        cases h : ir.macSiteAtE S g c.ySlot <;>
+          simp [h, Except.toOption, Twin.okB_seqE, Twin.okB_guardE, okB_siteCE]
+      | none => rfl
   | equal => rfl
   | mem => rfl
   | mod => rfl
@@ -349,12 +373,12 @@ def macSiteE (g : ℕ) (G : Gadget) : Except StructFailure Unit :=
     | .equal .. | .mem .. | .mod .. => .error ⟨g, 0, .notCross⟩
     | .cross cp =>
       Twin.seqE (Twin.guardE (ts.length == cp.ySlot) ⟨g, ts.length, .noSlot⟩) <|
-      Twin.seqE (Twin.guardE (G.params == [cp.real.macField, cp.real.chunks, cp.real.width])
+      Twin.seqE (Twin.guardE (G.params == [cp.mac.macField, cp.mac.chunks, cp.mac.width])
         ⟨g, 0, .slotMismatch⟩) <|
       Twin.seqE (Twin.guardE (match G.values with
-        | [tg, kv] => tg == cp.real.tag && decide (kv < ir.values.length) &&
+        | [tg, kv] => tg == cp.mac.tag && decide (kv < ir.values.length) &&
             match (ir.value kv).kind with
-            | .challenge c => c == cp.real.key
+            | .challenge c => c == cp.mac.key
             | _ => false
         | _ => false) ⟨g, 0, .slotMismatch⟩)
       (Twin.allE (fun j t => Twin.guardE ((ir.predicateT t).role == .realization p)
@@ -564,12 +588,15 @@ theorem mixedGroupFactsC_of_B (hwf : ir.WellFormed) {G : Gens} {D : CDerivations
         · cases h
       · cases h
 
-/-- **A cross-field `equal` that passes `macCB`** is the predicate of a MAC site whose facts check
-at its tail (`siteCB`). -/
+/-- **A cross-field `equal` realized by a MAC that passes `macCB`** is the predicate of a MAC site
+whose facts check at its tail (`siteCB`). -/
 theorem macs_of_macCB {G : Gens} {pid : ℕ} (h : ir.macCB primeNodes S G pid = true)
-    {c : CrossPred} (hc : ir.CrossAt pid c) :
+    {c : CrossPred} (hc : ir.CrossAt pid c) (hm : c.real.isMac = true) :
     ∃ st : ir.MacSite, st.pid = pid ∧ ir.siteCB primeNodes S G st = true := by
   rw [macCB_eq, predicateT_eq, hc.body] at h
+  obtain ⟨r, hr⟩ := CrossPred.isMac_iff.1 hm
+  dsimp only at h
+  rw [hr] at h
   dsimp only at h
   split at h
   · split at h
@@ -754,17 +781,26 @@ theorem completionFacts_of_B {L : List (ℕ × String)} (hO : OneNodes I L) (hwf
           cellNodes := fun v hlt hc => by
             have hB := (hvs v hlt).2.2.2.2.2.2.1
             unfold cellB at hB
-            simp only [hc, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hB
-            exact hB.1
-          oneMem := oneMem_of_cellNodeIn hO fun v hlt hc => by
+            simp only [hc, Bool.not_true, Bool.false_or, Bool.or_eq_true, Bool.and_eq_true,
+              Option.isNone_iff_eq_none] at hB
+            exact hB.imp (·.1) (·.1)
+          oneMem := fun v hlt hc => by
             have hB := (hvs v hlt).2.2.2.2.2.2.1
             unfold cellB at hB
-            simp only [hc, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hB
-            exact hB.2
+            simp only [hc, Bool.not_true, Bool.false_or, Bool.or_eq_true, Bool.and_eq_true,
+              Option.isNone_iff_eq_none] at hB
+            rcases hB with hB | ⟨hn, -⟩
+            · exact oneMemB_of_cellNodeInB hO hB.2
+            · simp [oneMemB, hn]
           realTypes := realTypes_of_natTypedIn hO fun v hlt hts hl hs => by
             have hB := (hvs v hlt).2.2.2.2.2.2.2.1
             unfold realTypeB at hB
-            simpa [hts, hl, hs] using hB }
+            simpa [hts, hl, hs] using hB
+          keyPadGens := fun v hlt => by
+            have hB := (hvs v hlt).2.2.2.2.1
+            unfold tagFullCB at hB
+            simp only [Bool.and_eq_true, beq_iff_eq] at hB
+            exact hB.2 }
       gen :=
         { tagFull := fun v hlt p hp => by
             have hB := (hvs v hlt).2.2.2.2.1
@@ -804,7 +840,7 @@ theorem completionFacts_of_B {L : List (ℕ × String)} (hO : OneNodes I L) (hwf
         lateGroupFactsC_of_B hwf (of_allGroupsB hgrp ht hg) hlm hs
       mixedGroups := fun t ht g hg v s hlm hs =>
         mixedGroupFactsC_of_B hwf (mixedGroupCB_of_groupCB (of_allGroupsB hgrp ht hg) hlm hs)
-      macs := fun pid _ hc => macs_of_macCB (hq3 pid hc.lt).2.2 hc
+      macs := fun pid _ hc hm => macs_of_macCB (hq3 pid hc.lt).2.2 hc hm
       blinds := blinds_of_B hbl
       digitLookups := fun pid hlt d rec N r hb hk => by
         obtain ⟨d', rec', N', hb', hF⟩ := hdl pid hlt r (by rw [hb]; rfl) hk
@@ -853,6 +889,9 @@ structure CompletionReady (S : Structure) (G : Gens) (D : CDerivations) where
   ok : ir.completionB primeNodes nodes S G D = true
   /-- The honest roles' check. -/
   rolesOk : ir.honestRolesB nodes S = true
+  /-- The program has no link in the exponent: the honest values of a link's key pads, mask bits
+  and linked bits are not yet the honest strategy's (design note F1 §16). -/
+  noLinks : ir.linkSites = []
 
 variable {S : Structure} {G : Gens} {D : CDerivations}
 
@@ -877,7 +916,7 @@ variable {Inp : Type} {relH : Set (ir.Valuation I × Inp)}
 execution of its source program** (`HonestStrategy.ofCompletion` at `CompletionReady.facts`). -/
 def HonestStrategy.ofCompletionReady (R : ir.CompletionReady I primeNodes S G D)
     (E : ir.SourceExecution I relH) : ir.HonestStrategy I relH :=
-  HonestStrategy.ofCompletion R.model R.macsRealizable R.facts E
+  HonestStrategy.ofCompletion R.model R.macsRealizable R.noLinks R.facts E
 
 /-- **The completeness errors of the honest strategy from ready data are the execution's.** -/
 theorem HonestStrategy.ofCompletionReady_δ (R : ir.CompletionReady I primeNodes S G D)

@@ -11,12 +11,12 @@ public import GordieHowe.ProofSystem.RingSwitching.PlanTree
 /-!
 # Squaring-chain masks without product rows as a kit
 
-`GordieHowe.MaskKit.bitChainFree`: the squaring chain over `GF(2)` without product rows
-(`MaskScheme.squaringChainFree`), at a characteristic exponent and a base degree known to be `2`
-and `1`. Its cells, pads and values are those of `MaskKit.bitChain`, and its residual condition
-(`MaskKit.Residual`) is its squaring triples; the Frobenius response on the same cells supplies
-them (`MaskKit.chainsAt_bitChainFree_iff`). The data do not depend on the characteristic exponent
-and the base degree, so the kit needs no cast at the edge it replaces.
+`GordieHowe.MaskKit.chainFree`: the squaring chain over `GF(2^m)` without product rows
+(`MaskScheme.squaringChainFree`), at a characteristic exponent known to be `2`. Its cells, pads and
+values are those of `MaskKit.chain`, and its residual condition (`MaskKit.Residual`) is its
+squaring triples; the Frobenius response on the same cells supplies them
+(`MaskKit.chainsAt_chainFree_iff`). The data do not depend on the characteristic exponent, so the
+kit needs no cast at the edge it replaces.
 -/
 
 namespace GordieHowe
@@ -28,14 +28,13 @@ variable {K : Type} [Field K] [Fintype K] {d : ℕ} {S0 : Subfield K}
 
 namespace MaskKit
 
-/-- **Squaring-chain masks over `GF(2)` without product rows as a kit**
-(`MaskScheme.squaringChainFree`), at `p = 2` and `m = 1`: the cells, pads and values of
-`MaskKit.bitChain`, no product triple, and the squaring triples as the residual condition. -/
-def bitChainFree [DecidableEq K] {p m : ℕ} [ExpChar K p] (hp : p = 2) (hm : m = 1) :
-    MaskKit K p m d S0 where
+/-- **Squaring-chain masks over `GF(2^m)` without product rows as a kit**
+(`MaskScheme.squaringChainFree`), at `p = 2`: the cells, pads and values of `MaskKit.chain`, no
+product triple, and the squaring triples as the residual condition. -/
+def chainFree [DecidableEq K] {p m : ℕ} [ExpChar K p] (hp : p = 2) : MaskKit K p m d S0 where
   nPre := 0
-  nOwn := d + ∑ k : Fin d, (k : ℕ)
-  scheme _ co := MaskScheme.squaringChainFree hp hm (chainCells co)
+  nOwn := d + ∑ k : Fin d, m * (k : ℕ)
+  scheme _ co := MaskScheme.squaringChainFree hp (chainCells co)
   Residual _ co := Ligero.Routing.SourceProducts (chainCells co).products
   mode _ _ _ _ := fun _ _ h => h
   Pads := Fin d → K
@@ -43,33 +42,33 @@ def bitChainFree [DecidableEq K] {p m : ℕ} [ExpChar K p] (hp : p = 2) (hm : m 
   uniform := IdentDistrib.refl _
   preVal _ j := j.elim0
   preVal_mem _ j := j.elim0
-  ownVal := chainVal
+  ownVal := chainVal m
   sigma_eval _ co σ x _ h := by
     subst hp
-    exact (MaskScheme.squaringChainHonest (F := K) (chainCells co)).sigma_eval σ x
+    exact (MaskScheme.squaringChainOverHonest (F := K) (chainCells co)).sigma_eval σ x
       (commits_chainVal co σ x h)
   products _ _ _ _ _ _ q := q.elim
   valid _ co σ x _ h := by
     subst hp
-    exact (MaskScheme.squaringChainHonest (F := K) (chainCells co)).products σ x
+    exact (MaskScheme.squaringChainOverHonest (F := K) (chainCells co)).products σ x
       (commits_chainVal co σ x h)
   card_Q_le _ _ := by
     change Fintype.card Empty ≤ _
     simp
 
 /-- **The free squaring chain commits no product triple.** -/
-theorem productFree_bitChainFree [DecidableEq K] {p m : ℕ} [ExpChar K p] (hp : p = 2)
-    (hm : m = 1) : (bitChainFree (d := d) (S0 := S0) hp hm).ProductFree :=
+theorem productFree_chainFree [DecidableEq K] {p m : ℕ} [ExpChar K p] (hp : p = 2) :
+    (chainFree (d := d) (m := m) (S0 := S0) hp).ProductFree :=
   fun _ _ => inferInstanceAs (IsEmpty Empty)
 
 /-- **The Frobenius response on a free squaring chain's cells checks its residual condition**:
 its squaring relations hold exactly when the chain's squaring triples do
 (`Frobenius.chainsAt_ofSquaringChain_iff`). -/
-theorem chainsAt_bitChainFree_iff [DecidableEq K] {p m : ℕ} [ExpChar K p] (hp : p = 2)
-    (hm : m = 1) {ι : Type} (cp : Fin 0 → ι) (co : Fin (d + ∑ k : Fin d, (k : ℕ)) → ι)
-    (mask maskSq : ι) (x : ι → K) :
+theorem chainsAt_chainFree_iff [DecidableEq K] {p m : ℕ} [ExpChar K p] (hp : p = 2) {ι : Type}
+    (cp : Fin 0 → ι) (co : Fin (d + ∑ k : Fin d, m * (k : ℕ)) → ι) (mask maskSq : ι)
+    (x : ι → K) :
     (Frobenius.FrobCells.ofSquaringChain (chainCells co) mask maskSq).ChainsAt x ↔
-      (bitChainFree (d := d) (S0 := S0) hp hm).Residual cp co x :=
+      (chainFree (d := d) (S0 := S0) hp).Residual cp co x :=
   Frobenius.chainsAt_ofSquaringChain_iff _ _ _ x
 
 end MaskKit

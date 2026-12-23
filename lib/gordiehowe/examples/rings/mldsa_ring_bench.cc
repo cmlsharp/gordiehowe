@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "bench/bench_hook.h"
@@ -135,9 +136,8 @@ int main(int argc, char **argv) {
   namespace app = proofs::gordiehowe::examples::mldsa;
   namespace hook = proofs::gordiehowe::examples::bench_hook;
   using proofs::bench::Flags;
-  return proofs::bench::run_commands(
-      argc, argv, "The ML-DSA private ring's benches.",
-      {{"serve", "a report_bench worker",
+  std::vector<proofs::bench::Command> commands{
+      {"serve", "a report_bench worker",
         [](Flags &f) {
           hook::add_serve_flags(f);
           app::add_ring_flags(f, true);
@@ -160,5 +160,13 @@ int main(int argc, char **argv) {
           proofs::bench::add_common_flags(f);
           app::add_ring_flags(f, true);
         },
-        app::report}});
+        app::report}};
+  // compile, prove and verify, each in its own process (bench_hook.h's
+  // split stages; benchmarks/peak_mem.py).
+  for (auto &c : hook::split_commands(
+           [](Flags &f) { app::add_ring_flags(f, true); },
+           [](const Flags &f) { return app::systems(f); }))
+    commands.push_back(std::move(c));
+  return proofs::bench::run_commands(
+      argc, argv, "The ML-DSA private ring's benches.", commands);
 }

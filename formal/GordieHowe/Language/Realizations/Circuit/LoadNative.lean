@@ -206,7 +206,11 @@ def failingParts (lhs : Expr) : MetaM (Array Name) := do
         let ty ← inferType a
         withLocalDeclD `d ty fun x => do
           let cs ← conjuncts (mkApp lhs.appFn! x)
-          let body ← mkLambdaFVars #[x] (← mkListLit (mkConst ``Bool) cs.toList)
+          -- The parts read their data through the readers: the abstracted argument need not be
+          -- the data (a program's check `d.programOkB false` abstracts the flag), and compiled
+          -- code cannot reference a loaded certificate's constant itself.
+          let body ← mkLambdaFVars #[x]
+            (← mkListLit (mkConst ``Bool) (cs.toList.map (withReaders env)))
           let f ← mkAuxDeclName (`_native ++ `native_decide ++ `parts)
           let fv := Declaration.defnDecl
             (mkDefinitionValEx f [] (← inferType body) body .opaque .safe [f])

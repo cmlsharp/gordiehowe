@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "gf2k/gf2_128.h"
+#include "gordiehowe/folding/independent_sha256.h"
 #include "gordiehowe/lib/sha256.h"
 #include "merkle/merkle_commitment.h"
 
@@ -72,7 +73,7 @@ class SignedWalletHCircuit {
     for (size_t i = 0; i < 8; ++i) tag[i] = (kMerkleLeafTag >> i) & 1;
     const auto tags = h.constant(Bit{}, tag, Shape{1, 8}).reindex(std::vector<size_t>(count, 0), 0);
     const auto hashes =
-        lib::sha256::sha256_internal::independent_calls(h, "V2-leaf", tags.concat(columns_, 1));
+        independent_sha256(h, "V2-leaf", tags.concat(columns_, 1));
     assert_equal(hashes, leaves_ ^ context_, "authenticate-columns");
   }
 

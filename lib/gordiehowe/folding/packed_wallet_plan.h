@@ -6,6 +6,7 @@
 #include "gordiehowe/folding/issued_merkle_block.h"
 #include "gordiehowe/folding/packed_sha_rows.h"
 #include "gordiehowe/folding/signed_wallet_opened_columns.h"
+#include "gordiehowe/folding/wallet_replay.h"
 
 namespace proofs::gordiehowe::folding {
 
@@ -13,7 +14,7 @@ namespace proofs::gordiehowe::folding {
 // The physical ports also include the incoming and outgoing chaining states.
 struct PackedWalletPlan {
   using Block = PackedShaRows::Block;
-  using Pending = PendingMerkleOpening<SHA256>;
+  using Opening = MerkleOpening<SHA256>;
   using Segments = std::array<std::array<SHA256Segment, 2>, 2>;
   using Bytes = ByteVector;
   using State = SHA256Segment::State;
@@ -64,17 +65,22 @@ struct PackedWalletPlan {
     auto wallet = prepare(st);
     Segments segments{};
     std::optional<SignedWalletLayout> layout;
-    std::optional<std::vector<Pending>> original;
+    std::optional<WalletReplay> original;
     std::array<IssuedRounds, 2> capture, replay;
     const size_t stride = lane_bytes(early);
     const size_t offset = lanes.size() * stride;
     if (packet) {
-      layout = SignedWalletLayout::from_packet(*packet);
+      layout = SignedWalletLayout::from_packet(wallet.proof_layout(), *packet);
       if (!layout || offset != prefix.size()) return false;
-      original = wallet.replay_for_merkle_openings(*packet, kDomains, MerklePathEncoding::kComplete,
-                                                   EvaluationCapture::kColumns, false, segments,
-                                                   std::span(capture).first(early ? 2 : 0));
-      if (!original || original->size() != 2) return false;
+      original = replay_wallet(wallet, *packet, kDomains, PathEncoding::kComplete,
+                               options(SegmentCheck::kCapture));
+      if (!original) return false;
+      for (size_t d : kDomains) {
+        const auto& t = original->domain(d);
+        if (!t.opening.responses || (early && !t.gkr_rounds)) return false;
+        segments[d] = *t.opening.responses;
+        if (early) capture[d] = *t.gkr_rounds;
+      }
       auto copy = [&](size_t off, size_t count) {
         prefix.insert(prefix.end(), packet->begin() + off, packet->begin() + off + count);
       };
@@ -133,19 +139,29 @@ struct PackedWalletPlan {
     }
     take(32);
     if (in.remaining()) return false;
-    auto pending = wallet.replay_for_merkle_openings(
-        placeholder, kDomains, MerklePathEncoding::kOmitted, EvaluationCapture::kColumns, false,
-        segments, std::span(replay).first(early ? 2 : 0));
-    if (!pending || pending->size() != 2) return false;
+    std::array<DeferredSegments, 2> deferred;
+    for (size_t d : kDomains) {
+      deferred[d].responses = segments[d];
+      if (early) deferred[d].rounds = std::move(replay[d]);
+    }
+    const auto pending = replay_wallet(wallet, placeholder, kDomains, PathEncoding::kOmitted,
+                                       options(SegmentCheck::kDefer), deferred);
+    if (!pending) return false;
     const auto first = blocks.size();
     for (size_t d : kDomains) {
-      auto& p = (*pending)[d];
+      const auto& p = pending->opening(d);
+      const auto& t = pending->domain(d);
       auto& x = lane[d];
-      if (!p.evaluation || !p.evaluation->columns || p.tree_size != (d ? 9142 : 3072) ||
-          p.positions.size() != kRequests[d] || p.positions != p.evaluation->columns->positions ||
-          (original && ((*original)[d].positions != p.positions || (*original)[d].root != p.root)))
+      auto evaluation = evaluation_inputs(t.opening);
+      if (!evaluation || !evaluation->columns || !t.opening.responses ||
+          (early && !t.gkr_rounds) || p.tree_size != (d ? 9142 : 3072) ||
+          p.positions.size() != kRequests[d] || p.positions != evaluation->columns->positions ||
+          (original &&
+           (original->opening(d).positions != p.positions || original->opening(d).root != p.root)))
         return false;
-      x.eval = std::move(*p.evaluation);
+      // The replayed segments: the caller's outgoing states, completed.
+      segments[d] = *t.opening.responses;
+      x.eval = std::move(*evaluation);
       if (segments[d][0].bytes != kH[d] || segments[d][1].bytes != kE[d]) return false;
       auto response = [&](size_t j) {
         const auto* data =
@@ -154,7 +170,7 @@ struct PackedWalletPlan {
         return segment(segments[d][j], data);
       };
       if (early) {
-        x.gkr = std::move(replay[d]);
+        x.gkr = *t.gkr_rounds;
         if (packet && (capture[d].points.size() != x.gkr.points.size() ||
                        capture[d].payload.size() != x.gkr.payload.size()))
           return false;
@@ -164,7 +180,8 @@ struct PackedWalletPlan {
       x.e = response(1);
       std::vector<Bytes> columns(kRequests[d], Bytes(64 + 16 * kWidth[d]));
       if (packet) {
-        const auto& c = *(*original)[d].evaluation->columns;
+        if (!original->domain(d).opening.columns) return false;
+        const auto& c = *original->domain(d).opening.columns;
         if (c.r.size() != 16 * kRequests[d] || c.fstar.size() != c.r.size()) return false;
         for (size_t j = 0; j < kRequests[d]; ++j) {
           auto* out = columns[j].data();
@@ -177,13 +194,23 @@ struct PackedWalletPlan {
                 : expand(Fp64G2{}, *layout, *packet, columns)))
           return false;
       }
-      if (!tree(p, columns, x, original ? &(*original)[d] : nullptr)) return false;
+      if (!tree(p, columns, x, original ? &original->opening(d) : nullptr)) return false;
     }
     return blocks.size() - first <= max_blocks(early) &&
            (!early || xofs.size() == 339 * lanes.size());
   }
 
  private:
+  // The replays' records: the evaluation test's and its columns', and the
+  // responses and (with early rounds) the GKR rounds under CHECK.
+  DomainTrace<SHA256>::Options options(SegmentCheck check) const {
+    DomainTrace<SHA256>::Options o;
+    o.opening.evaluation = o.opening.columns = o.opening.batch_seed = true;
+    o.opening.responses = check;
+    if (early) o.gkr_rounds = check;
+    return o;
+  }
+
   // The exact layer dimensions of the signed V2 ROM circuits. Replay
   // also checks the order and kind of every point against the circuit.
   static constexpr std::array<size_t, 16> kOddLogs{4,  4,  5,  6,  6,  7,  8,  11,
@@ -390,8 +417,8 @@ struct PackedWalletPlan {
     }
     return digest;
   }
-  bool tree(const Pending& p, const std::vector<Bytes>& columns, Domain& out,
-            const Pending* witness) {
+  bool tree(const Opening& p, const std::vector<Bytes>& columns, Domain& out,
+            const Opening* witness) {
     const size_t n = p.tree_size;
     std::vector<size_t> slot(2 * n, SIZE_MAX);
     auto positions = p.positions;

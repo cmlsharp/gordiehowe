@@ -52,9 +52,16 @@ variable (ir : RealizedProgram) {I : Interp} (d : ℕ) {Pk : (I (ir.domainField 
 
 /-! ## The input layout -/
 
-/-- **Block `b` of circuit `c` of domain `d` is plain** (see the module docstring). -/
+/-- **Block `b` of circuit `c` of domain `d` is plain** (see the module docstring). A link's blocks
+(design note F1 §5.2–5.4) are checked structurally: a committed block may hold a link's key pad
+(`linkKeyPadB`); a linked block holds every coordinate of a
+value of the `y` operand of a link (`linkedOperandB`) among the public inputs, and no other block
+of any circuit reads that value (`soleBlockB`); link pads sit after the private block, in a circuit of the link's `x` domain other
+than the link circuit (`linkPadsOkB`); the shared bits open the link circuit's private block, the
+shape's `shared` long (`linkSharedOkB`). -/
 def blockOkT (c : ℕ) : InputBlock → Bool
-  | .committed u a n => decide (u < ir.values.length) && ir.isCellValue d u &&
+  | .committed u a n => decide (u < ir.values.length) &&
+      (ir.isCellValue d u || ir.linkKeyPadB d u) &&
       decide (n = (ir.value u).size) && decide ((ir.circuit c).publicInputs ≤ a) &&
       decide (a + n ≤ ir.privEnd c)
   | .pad u a n => decide (u < ir.values.length) && !ir.isCellValue d u &&
@@ -63,11 +70,19 @@ def blockOkT (c : ℕ) : InputBlock → Bool
   | .pub u a n => decide (ir.valueField u = ir.circField c) &&
       (decide (ir.IsLate u) || ir.pubB ir.fuel u) && decide (1 ≤ a) &&
       decide (a + n ≤ (ir.circuit c).publicInputs)
-  | .realizationPub _ a n => decide (1 ≤ a) && decide (a + n ≤ (ir.circuit c).publicInputs)
+  | .realizationPub w a n => ir.realPubPlaceB w a n &&
+      decide (a + n ≤ (ir.circuit c).publicInputs)
   | .filler a n => decide ((ir.circuit c).publicInputs ≤ a) && decide (a + n ≤ ir.privEnd c)
   | .view u a n => ir.bitViewOk d u && decide (n ≤ (ir.value u).size) &&
       decide ((ir.circuit c).publicInputs ≤ a) && decide (a + n ≤ ir.privEnd c)
   | .batchPads _ a n => decide (ir.privEnd c ≤ a) && decide (a + n ≤ (ir.circuit c).inputCount)
+  | .linked v a n => decide (v < ir.values.length) && ir.linkedOperandB d v &&
+      decide (n = (ir.value v).size) && decide (1 ≤ a) &&
+      decide (a + n ≤ (ir.circuit c).publicInputs) && ir.soleBlockB v
+  | .linkPads p a n => ir.linkPadsOkB d c p && decide (ir.privEnd c ≤ a) &&
+      decide (a + n ≤ (ir.circuit c).inputCount)
+  | .linkShared p a n => ir.linkSharedOkB d c p n && decide ((ir.circuit c).publicInputs = a) &&
+      decide (a + n ≤ ir.privEnd c)
 
 /-- **`blockOkT`, decided**: a public block's value read through the table `pubT`. -/
 def blockOkB (c : ℕ) : InputBlock → Bool
@@ -126,6 +141,10 @@ structure InputsT (c : ℕ) : Prop where
     (ir.circuit c).inputs.any (·.isPadOf v) = true
   /-- The words every view block reads have a committed block. -/
   coverView : ∀ b ∈ (ir.circuit c).inputs, ir.viewWordsCommittedB c b = true
+  /-- The program has no link in the exponent: a linked program's layout (its linked, link-pad and
+  shared blocks, its key pads) corresponds to the circuit's input through the link's own proof
+  (design note F1 §16, M2). -/
+  noLinks : ir.linkSites = []
 
 theorem inputsT_iff (c : ℕ) : ir.InputsT d c ↔
     InputBlock.layoutEnd 1 (ir.circuit c).inputs = some (ir.circuit c).inputCount ∧
@@ -137,10 +156,10 @@ theorem inputsT_iff (c : ℕ) : ir.InputsT d c ↔
         (ir.circuit c).inputs.any (·.isCommittedOf v) = true) ∧
       (∀ v ∈ ir.circReadsT c, ir.isLateOf d v = true →
         (ir.circuit c).inputs.any (·.isPadOf v) = true) ∧
-      (∀ b ∈ (ir.circuit c).inputs, ir.viewWordsCommittedB c b = true) :=
+      (∀ b ∈ (ir.circuit c).inputs, ir.viewWordsCommittedB c b = true) ∧ ir.linkSites = [] :=
   ⟨fun h => ⟨h.layout, h.one_le, h.pubEnd, h.blocks, h.entries, h.valuesLt, h.coverVal,
-      h.coverPad, h.coverView⟩,
-    fun ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ => ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩⟩
+      h.coverPad, h.coverView, h.noLinks⟩,
+    fun ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ => ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩⟩
 
 /-! ### The input layout, decided -/
 
@@ -178,7 +197,8 @@ def inputsTB (c : ℕ) : Bool :=
     decide ((ir.circuit c).publicInputs ≤ ir.privEnd c) &&
     (ir.circuit c).inputs.all (ir.blockOkB d c) && (ir.circuit c).entries.all ir.entryPredOkB &&
     (ir.circValuesC c).all (· < ir.values.length) &&
-    (ir.circReadsC c).all (fun v => (!ir.isCellValue d v || natMem S.committed v) &&
+    (ir.circReadsC c).all (fun v =>
+      (!ir.isCellValue d v || natMem S.committed v || ir.linkedOperandB d v) &&
       (!ir.isLateOf d v || natMem S.pad v)) &&
     (ir.circuit c).inputs.all (ir.viewWordsSetB S)
 
@@ -299,10 +319,14 @@ theorem blockOkB_eq (hwf : ir.WellFormed) (c : ℕ) : ir.blockOkB d c = ir.block
   funext b
   cases b <;> simp only [blockOkB, blockOkT, pubB_fuel_eq_pubT hwf]
 
-theorem inputsTB_iff (hwf : ir.WellFormed) (c : ℕ) : ir.inputsTB d c = true ↔ ir.InputsT d c := by
+/-- **`inputsTB` decides `InputsT`** in a well-formed program without links. -/
+theorem inputsTB_iff (hwf : ir.WellFormed) (hl : ir.linkSites = []) (c : ℕ) :
+    ir.inputsTB d c = true ↔ ir.InputsT d c := by
   rw [inputsT_iff]
-  simp only [inputsTB, ir.blockOkB_eq d hwf c, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.or_eq_true,
-    Bool.not_eq_true', circuitSets]
+  simp only [hl, and_true]
+  simp only [inputsTB, ir.blockOkB_eq d hwf c, ir.linkedOperandB_eq_false hl, Bool.or_false,
+    Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+    circuitSets]
   have hv : (∀ v ∈ ir.circValuesC c, v < ir.values.length) ↔
       ∀ v ∈ ir.circValues c, v < ir.values.length :=
     ⟨fun h v hv => (ir.mem_circValues_cases hv).elim (h v) fun ⟨_, hj⟩ =>
@@ -487,11 +511,29 @@ theorem treeInputForms_input {c dd : ℕ} (p : ir.DomainPub I)
 
 variable {ir rs Pads}
 
-theorem blockOkT_committed {c u a n : ℕ} (h : ir.blockOkT d c (.committed u a n) = true) :
+/-- **A committed block of a program without links holds a cell value** (no link key pad). -/
+theorem blockOkT_committed (hl : ir.linkSites = []) {c u a n : ℕ}
+    (h : ir.blockOkT d c (.committed u a n) = true) :
     u < ir.values.length ∧ ir.isCellValue d u = true ∧ n = (ir.value u).size ∧
       (ir.circuit c).publicInputs ≤ a ∧ a + n ≤ ir.privEnd c := by
-  simp only [blockOkT, Bool.and_eq_true, decide_eq_true_eq] at h
+  simp only [blockOkT, ir.linkKeyPadB_eq_false hl, Bool.or_false, Bool.and_eq_true,
+    decide_eq_true_eq] at h
   exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+/-- **No linked block is plain in a program without links.** -/
+theorem blockOkT_linked (hl : ir.linkSites = []) (c v a n : ℕ) :
+    ir.blockOkT d c (.linked v a n) = false := by
+  simp [blockOkT, ir.linkedOperandB_eq_false hl]
+
+/-- **No link-pad block is plain in a program without links.** -/
+theorem blockOkT_linkPads (hl : ir.linkSites = []) (c p a n : ℕ) :
+    ir.blockOkT d c (.linkPads p a n) = false := by
+  simp [blockOkT, ir.linkPadsOkB_eq_false hl]
+
+/-- **No shared-bits block is plain in a program without links.** -/
+theorem blockOkT_linkShared (hl : ir.linkSites = []) (c p a n : ℕ) :
+    ir.blockOkT d c (.linkShared p a n) = false := by
+  simp [blockOkT, ir.linkSharedOkB_eq_false hl]
 
 theorem blockOkT_pad {c u a n : ℕ} (h : ir.blockOkT d c (.pad u a n) = true) :
     u < ir.values.length ∧ ir.isCellValue d u = false ∧ ir.isLateOf d u = true ∧
@@ -533,7 +575,7 @@ theorem committedPos_ne_none_T {c : ℕ} (hc : ir.InputsT d c) {u i : ℕ}
   cases b <;> simp only [InputBlock.isCommittedOf, beq_iff_eq, Bool.false_eq_true] at hbP
   rename_i u' a n
   subst hbP
-  have hp := blockOkT_committed (hc.blocks _ hb)
+  have hp := blockOkT_committed hc.noLinks (hc.blocks _ hb)
   intro hnone
   have := List.findSome?_eq_none_iff.1 hnone _ hb
   simp only [InputBlock.committedPos, true_and] at this
@@ -637,6 +679,8 @@ theorem entryHolds_congr {ir : RealizedProgram} {I : Interp} (hwf : ir.WellForme
     | macH q => exact macHHolds_congr h
     | named _ => exact Iff.rfl
     | unmodeled _ => exact Iff.rfl
+    | linkTree _ _ =>
+      exact ⟨fun _ => realHolds_linkTree _ _ _ _, fun _ => realHolds_linkTree _ _ _ _⟩
 
 /-- **The committed assignment the bundle decodes from the input of the logical assignment agrees
 with the decoded cells' at every value with the blocks to decode it** (`CoveredT`; `inputCoord` at
@@ -659,8 +703,12 @@ theorem inputAssignment_treeInput (hc : ir.InputsT (ir.circuit c).domain c) {dd 
       simp only [Option.map_none, Option.getD_none]
       rw [dif_neg fun hk => hcov hk hq]
     | some q =>
-      obtain ⟨a, n, hb, hi, rfl⟩ := exists_committed_block hq
-      have hp := blockOkT_committed (hc.blocks _ hb)
+      obtain ⟨a, n, hb | hb, hi, rfl⟩ := exists_committed_block hq
+      swap
+      · have := hc.blocks _ hb
+        rw [blockOkT_linked hc.noLinks] at this
+        cases this
+      have hp := blockOkT_committed hc.noLinks (hc.blocks _ hb)
       have hk : CellKey.val u i ∈ ir.cellKeys (ir.circuit c).domain :=
         (ir.mem_cellKeys_val).2 ⟨hp.1, hp.2.1, by omega⟩
       simp only [Option.map_some, Option.getD_some, dif_pos hk]

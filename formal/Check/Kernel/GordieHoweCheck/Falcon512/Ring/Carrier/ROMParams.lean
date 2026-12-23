@@ -23,6 +23,7 @@ public import GordieHoweCheck.Falcon512.Ring.Carrier.ROMParams.Figures
 public import GordieHoweCheck.Falcon512.Ring.Carrier.ROMParams.SourceRoles
 public import GordieHoweCheck.Falcon512.Ring.Carrier.ROMParams.GKR
 public import GordieHoweCheck.Falcon512.Ring.Carrier.ROMParams.OpaqueSet
+public import GordieHoweCheck.Falcon512.Ring.Carrier.ROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

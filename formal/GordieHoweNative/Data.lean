@@ -420,8 +420,44 @@ structure MacHCert where
   chunks : List Wire
   deriving Repr, DecidableEq, Inhabited
 
+/-- **An inner node of a link's product tree**: its kids `l` and `r`, indices into the tree's
+nodes (the leaves `0, …, n − 1`, then the inner nodes from `n` in record order), and the wire of
+its product. -/
+structure LinkProd where
+  /-- The left kid. -/
+  l : Nat
+  /-- The right kid. -/
+  r : Nat
+  /-- The product's wire. -/
+  out : Wire
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **A link's product tree as the compiler built it**: per leaf its wire, then the inner nodes,
+the root last (the one leaf when there are no inner nodes). -/
+structure LinkProdTree where
+  /-- The leaves' wires. -/
+  leaves : List Wire
+  /-- The inner nodes. -/
+  inner : List LinkProd
+  deriving Repr, DecidableEq, Inhabited
+
+/-- **The record of a link tree entry** (`.linkTree p t`): the link circuit's input blocks of the
+publics, the shared bits, the mask's bits and the one-time pad, and the product tree. -/
+structure LinkTreeCert where
+  /-- The input block of the publics. -/
+  pub : Nat
+  /-- The input block of the shared bits. -/
+  shared : Nat
+  /-- The input block of the mask's bits. -/
+  maskBits : Nat
+  /-- The input block of the one-time pad. -/
+  otp : Nat
+  /-- The product tree. -/
+  tree : LinkProdTree
+  deriving Repr, DecidableEq, Inhabited
+
 /-- **The family record of an entry**: the filler block an alignment entry asserts, a range
-LogUp's record, a MAC H's record. -/
+LogUp's record, a MAC H's record, a link tree's record. -/
 inductive FamCert where
   /-- An alignment entry's filler block (an index into the circuit's inputs). -/
   | alignment (block : Nat)
@@ -429,6 +465,8 @@ inductive FamCert where
   | logup (lc : LogupCert)
   /-- A MAC H half. -/
   | macH (mc : MacHCert)
+  /-- A tree of a link in the exponent. -/
+  | linkTree (lt : LinkTreeCert)
   deriving Repr, DecidableEq, Inhabited
 
 /-- **The certificate block of one circuit entry.**

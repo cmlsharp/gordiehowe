@@ -40,7 +40,7 @@
 //
 // The choices are recorded in the system's records
 // (PlanRecords::strengthened, Charge::copies), the lowering's summary
-// (which the system digest and the compile cache's key hold) and the plan's
+// (which the system digest and a runtime file's identity hold) and the plan's
 // charges (CompilePlan::PhaseCharge::copies).
 //
 // The strengthening policy: a costly amplifier (SystemCore::Amplifier::

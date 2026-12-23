@@ -70,8 +70,8 @@ noncomputable def zkBudget : ℝ :=
     R.rounds / 2 ^ R.chernoff + R.pos * (1 / (2 * 2 ^ (4 * R.k)) + 2 ^ 21 / 2 ^ (8 * R.k))
 
 /-- **A configuration reads its figures from `f`** at `kS`-byte salts: its salt length, rounds,
-Chernoff exponent, positions, digest length, verifier queries, digests per chain input and largest
-round error's bound are those of `f`. The configurations of certified programs read the generated
+Chernoff exponent, positions, digest length, verifier queries and largest round error's bound are
+those of `f`. The configurations of certified programs read the generated
 figures (`ofCertified_readsFigures`, `ofCertifiedWith_readsFigures`). -/
 structure ReadsFigures (kS : ℕ) (f : RealizedProgram.ProgramFigures) : Prop where
   /-- The salt length. -/
@@ -86,8 +86,6 @@ structure ReadsFigures (kS : ℕ) (f : RealizedProgram.ProgramFigures) : Prop wh
   k_eq : R.k = f.k
   /-- The verifier's queries. -/
   kq_eq : R.kq = f.kq
-  /-- The digests of one chain input. -/
-  D_eq : R.D = f.D
   /-- The numerator of the largest round error's bound. -/
   errorMax_eq : R.errorMax = f.errorMax
   /-- The exponent of its denominator. -/
@@ -109,14 +107,14 @@ variable {P : ProofParams} {ir : RealizedProgram} {I : Interp}
 theorem ofCertified_readsFigures {F : Frontend cp src Stmt W' HonestIn} {errorSum : ℕ}
     (hf : cp.figures = f) : (ofCertified cp src F ps errorSum).ReadsFigures ps.saltBytes f := by
   subst hf
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The configuration of a certified program with a statement check reads the program's
 figures.** -/
 theorem ofCertifiedWith_readsFigures {F : FrontendWith cp src Stmt W' HonestIn} {errorSum : ℕ}
     (hf : cp.figures = f) : (ofCertifiedWith cp src F ps errorSum).ReadsFigures ps.saltBytes f := by
   subst hf
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end ReadsFigures
 

@@ -4,7 +4,9 @@
 module
 
 public import GordieHoweNative.Applications.FieldInterps.Codes
+public import GordieHoweNative.Language.FieldCodes
 public import GordieHowe.ProofSystem.Program.FieldModel
+public import GordieHowe.Applications.FieldInterps.Subfields
 public import GordieHowe.Foundations.Algebra.RelativePackingAdditive
 public import GordieHowe.Foundations.Fields.GF2_128Relative
 public import GordieHowe.Foundations.Fields.GF2_128Dual
@@ -20,17 +22,18 @@ The field interpretations (`FieldInterp`, `GordieHowe/Language/RealizedProgram/S
 programs share:
 
 * **`GF(2^128)`** (`gf128`): the registry entry `gf2_128Entry`, `GF2_128`; constants are the
-  polynomial-basis bits (`gf2_128OfNat`), and so is the integer reading; the nodes `GF(2^16)` and
-  `bit` are the fixed fields of `x ↦ x^(2^16)` and `x ↦ x^2` (`gf2Node`); bit `j` of a `GF(2^16)`
-  value is its decoded bit in the packing basis `gf2_128PackedBasis`, read through the first
-  coordinate of the relative basis (`gf2Coord`: on `GF(2^16)` the value itself,
-  `coord_zero_of_mem`), which is additive on the field (`gf128_bitsAdditive`). The node `bit` is
-  `{0, 1}` (`mem_fixedField_two_one`). Its model at the node `bit` (`gf128_model`); a binary MAC
-  field of width `128` with the taps `{0, 1, 2, 7}` (`gf128_macFieldOk`).
+  polynomial-basis bits (`gf2_128OfNat`), and so is the integer reading; the nodes are the
+  subfields (`subfieldNode`); bit `j` of a `GF(2^16)` value is its decoded bit in the packing
+  basis `gf2_128PackedBasis`, read through the first coordinate of the relative basis
+  (`gf128PackedBit`: on `GF(2^16)` the value itself, `coord_zero_of_mem`), the bits at the other
+  subfields their coordinates in the subfield's basis (`binaryCoord`), additive on the field
+  (`gf128_bitsAdditive`). The node `bit` is `{0, 1}` (`gf128_mem_bit`). Its model at the node
+  `bit` (`gf128_model`); a binary MAC field of width `128` with the taps `{0, 1, 2, 7}`
+  (`gf128_macFieldOk`).
 * **`F_q^9`** (`fq9`, `q = 12289`): the registry entry `falconNative9Entry`,
   `FalconNativeField9`; constants are coefficient vectors in the C++ encoding (`fq9Code`), the
   integer reading is the constant coefficient; the node `GF(p^1)` is the prime subfield `F_q`
-  (`fq9Node`); no bit coordinates. Its model at `GF(p^1)` (`fq9_model`); its integer reading is linear (`fq9_readLinear`).
+  (`subfieldNode`); no bit coordinates. Its model at `GF(p^1)` (`fq9_model`); its integer reading is linear (`fq9_readLinear`).
 * **The MAC target's bits** (`targetBitsFn`): the opaque function `mac.target_bits` of the programs
   with a MAC.
 -/
@@ -44,41 +47,40 @@ open Export RelativePacking
 /-- The relative basis of `GF(2^128)` over `GF(2^16)` starts at `1`. -/
 theorem gf2_128RelativeBasis_zero : gf2_128RelativeBasis.β 0 = 1 := pow_zero _
 
-/-- **The nodes of `GF(2^128)`**: `GF(2^16)` the fixed field of `x ↦ x^(2^16)`, `bit` the fixed
-field of `x ↦ x^2` (`{0, 1}`), any other name the field. -/
-def gf2Node (s : String) : AddSubgroup GF2_128 :=
-  if s = "GF(2^16)" then (fixedField GF2_128 2 16).toSubring.toAddSubgroup
-  else if s = "bit" then (fixedField GF2_128 2 1).toSubring.toAddSubgroup else ⊤
-
-/-- Membership in a node of `GF(2^128)` is decidable (one exponentiation). -/
-instance gf2NodeDec (s : String) : DecidablePred (· ∈ gf2Node s) := fun x => by
-  unfold gf2Node
-  split
-  · exact decidableMemFixedField (p := 2) (m := 16) x
-  · split
-    · exact decidableMemFixedField (p := 2) (m := 1) x
-    · exact isTrue (AddSubgroup.mem_top x)
-
-/-- **Bit `j` of a `GF(2^128)` element at a node**: at `GF(2^16)`, decoded bit `j mod 16` in the
-packing basis (`PackedClaim.decode gf2_128PackedBasis`) of the first relative coordinate (on
-`GF(2^16)` the element itself, `coord_zero_of_mem`); no bits at other nodes. -/
-def gf2Coord (s : String) (x : GF2_128) (j : ℕ) : Bool :=
-  if s = "GF(2^16)" then
-    decide (PackedClaim.decode gf2_128PackedBasis (coord gf2_128RelativeBasis x 0)
-      ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 1)
-  else false
+/-- **Bit `j` of a `GF(2^16)` element of `GF(2^128)`** (the designated subfield's reading):
+decoded bit `j mod 16` in the packing basis (`PackedClaim.decode gf2_128PackedBasis`) of the first
+relative coordinate (on `GF(2^16)` the element itself, `coord_zero_of_mem`). -/
+def gf128PackedBit (x : GF2_128) (j : ℕ) : Bool :=
+  decide (PackedClaim.decode gf2_128PackedBasis (coord gf2_128RelativeBasis x 0)
+    ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 1)
 
 /-- **`GF(2^128)` as a field of the program**: the registry entry, `GF2_128`, constants as
 polynomial-basis bits (`gf2_128OfNat`), the integer reading the polynomial-basis bits, the nodes
-`gf2Node`, the bit coordinates `gf2Coord`. -/
+its subfields (`subfieldNode`), the bit coordinates `binaryCoord` with the designated reading
+`gf128PackedBit`. -/
 def gf128 : FieldInterp where
   spec := gf2_128Entry.spec
   K := GF2_128
   decode := gf2_128OfNat
   toNat x := BitVec.toNat (show BitVec 128 from x)
-  node := gf2Node
-  memDec := gf2NodeDec
-  coord := gf2Coord
+  node := subfieldNode GF2_128 2 128 gf2_128Entry.spec.name
+  memDec := subfieldNodeDec GF2_128 2 128 gf2_128Entry.spec.name
+  coord := binaryCoord FieldKey.gf128.code 128 gf2_128Entry.spec.name
+    (fun x => BitVec.toNat (show BitVec 128 from x)) gf128PackedBit
+
+/-- The node `GF(2^16)` of `GF(2^128)` has degree `16`. -/
+theorem gf128_nodeDeg_16 : Subfields.nodeDegN 2 128 gf128.spec.name "GF(2^16)" = some 16 := by
+  change Subfields.nodeDegN 2 128 "GF(2^128)" "GF(2^16)" = some 16
+  decide +kernel
+
+/-- The node `bit` of `GF(2^128)` has degree `1`. -/
+theorem gf128_nodeDeg_bit : Subfields.nodeDegN 2 128 gf128.spec.name "bit" = some 1 := by
+  change Subfields.nodeDegN 2 128 "GF(2^128)" "bit" = some 1
+  decide +kernel
+
+/-- **The node `GF(2^16)` of `GF(2^128)` is the fixed field of `x ↦ x^(2^16)`.** -/
+theorem gf128_mem_node16 {x : GF2_128} : x ∈ gf128.node "GF(2^16)" ↔ x ∈ fixedField GF2_128 2 16 :=
+  mem_subfieldNode_iff gf128_nodeDeg_16
 
 /-- The integer reading of `GF(2^128)` reads `0` as `0`. -/
 theorem gf128_toNat_zero : gf128.toNat 0 = 0 := by decide
@@ -104,35 +106,43 @@ theorem gf2BitVal_decide_eq_one {x : GF2_128} (h : x = 0 ∨ x = 1) :
   · simp [gf2BitVal]
   · simp [gf2BitVal]
 
-/-- **The bit coordinates of `GF(2^128)` are additive**: decoding is additive
+/-- **The designated reading of `GF(2^128)` is additive**: decoding is additive
 (`PackedClaim.decode_add`), the first relative coordinate is (`coord_add`), and the decoded bits are
 `0` or `1` (`PackedClaim.decode_bool`). -/
-theorem gf2Coord_add (E : String) (j : ℕ) (x y : GF2_128) :
-    gf2BitVal (gf2Coord E (x + y) j) = gf2BitVal (gf2Coord E x j) + gf2BitVal (gf2Coord E y j) := by
-  unfold gf2Coord
-  split_ifs
-  · have hb : ∀ z : GF2_128, PackedClaim.decode gf2_128PackedBasis (coord gf2_128RelativeBasis z 0)
-        ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 0 ∨
-        PackedClaim.decode gf2_128PackedBasis (coord gf2_128RelativeBasis z 0)
-          ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 1 := fun z =>
-      PackedClaim.decode_bool _ (coord_mem _ _ _) _
-    rw [coord_add, PackedClaim.decode_add, gf2BitVal_decide_eq_one ((hb x).elim
-      (fun h0 => (hb y).elim (fun h1 => .inl (by rw [h0, h1, add_zero]))
-        fun h1 => .inr (by rw [h0, h1, zero_add]))
-      fun h0 => (hb y).elim (fun h1 => .inr (by rw [h0, h1, add_zero]))
-        fun h1 => .inl (by rw [h0, h1]; exact CharTwo.add_self_eq_zero 1)),
-      gf2BitVal_decide_eq_one (hb x), gf2BitVal_decide_eq_one (hb y)]
-  · simp [gf2BitVal]
+theorem gf128PackedBit_add (j : ℕ) (x y : GF2_128) :
+    gf2BitVal (gf128PackedBit (x + y) j) =
+      gf2BitVal (gf128PackedBit x j) + gf2BitVal (gf128PackedBit y j) := by
+  unfold gf128PackedBit
+  have hb : ∀ z : GF2_128, PackedClaim.decode gf2_128PackedBasis (coord gf2_128RelativeBasis z 0)
+      ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 0 ∨
+      PackedClaim.decode gf2_128PackedBasis (coord gf2_128RelativeBasis z 0)
+        ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ = 1 := fun z =>
+    PackedClaim.decode_bool _ (coord_mem _ _ _) _
+  rw [coord_add, PackedClaim.decode_add, gf2BitVal_decide_eq_one ((hb x).elim
+    (fun h0 => (hb y).elim (fun h1 => .inl (by rw [h0, h1, add_zero]))
+      fun h1 => .inr (by rw [h0, h1, zero_add]))
+    fun h0 => (hb y).elim (fun h1 => .inr (by rw [h0, h1, add_zero]))
+      fun h1 => .inl (by rw [h0, h1]; exact CharTwo.add_self_eq_zero 1)),
+    gf2BitVal_decide_eq_one (hb x), gf2BitVal_decide_eq_one (hb y)]
+
+/-- **The integer reading of `GF(2^128)` adds as exclusive or.** -/
+theorem gf128_toNat_add (x y : GF2_128) : gf128.toNat (x + y) = gf128.toNat x ^^^ gf128.toNat y :=
+  BitVec.toNat_xor (show BitVec 128 from x) (show BitVec 128 from y)
+
+/-- **The integer reading of `GF(2^128)` reads a decoded code as its low `128` bits.** -/
+theorem gf128_toNat_decode (b : ℕ) : gf128.toNat (gf128.decode b) = b % 2 ^ 128 :=
+  BitVec.toNat_ofNat b 128
 
 /-- **The bit coordinates of `GF(2^128)` as a field of the program are additive**
-(`gf2Coord_add`). -/
-theorem gf128_bitsAdditive : gf128.BitsAdditive := fun E j x y => gf2Coord_add E j x y
+(`binaryCoord_bitsAdditive`, `gf128PackedBit_add`). -/
+theorem gf128_bitsAdditive : gf128.BitsAdditive :=
+  haveI : CharP gf128.K 2 := inferInstanceAs (CharP GF2_128 2)
+  binaryCoord_bitsAdditive gf128 (ar := FieldKey.gf128.code) (n := 128) rfl gf128_toNat_add
+    fun j x y => gf128PackedBit_add j x y
 
 /-- **The node `bit` of `GF(2^128)` is `{0, 1}`** (`mem_fixedField_two_one`). -/
-theorem gf128_mem_bit {x : GF2_128} : x ∈ gf128.node "bit" ↔ x = 0 ∨ x = 1 := by
-  change x ∈ gf2Node "bit" ↔ _
-  simp only [gf2Node, show ("bit" = "GF(2^16)") = False from by decide, if_false, if_true]
-  exact mem_fixedField_two_one
+theorem gf128_mem_bit {x : GF2_128} : x ∈ gf128.node "bit" ↔ x = 0 ∨ x = 1 :=
+  (mem_subfieldNode_iff gf128_nodeDeg_bit).trans mem_fixedField_two_one
 
 /-- **The model of `GF(2^128)`** at the node `bit`, its prime subfield and its bit node: the
 registry entry `gf2_128Entry` (cardinality `2^128`, `gf2_128_card`); `0` and `1` read and decode as
@@ -165,9 +175,7 @@ theorem gf128_model : gf128.Model ["bit"] ["bit"] where
     rcases gf128_mem_bit.1 hx with rfl | rfl
     · decide
     · decide
-  rootNode := by
-    change gf2Node gf128.spec.name = ⊤
-    rw [gf2Node, if_neg (by decide), if_neg (by decide)]
+  rootNode := subfieldNode_name (name := gf2_128Entry.spec.name) gf2_128_card
   bitNode E hE x hx := by
     rw [List.mem_singleton] at hE
     subst hE
@@ -185,45 +193,42 @@ theorem gf128_macFieldOk : gf128.MacFieldOk 128 Conv.gf2_128Taps where
 
 /-- **The bits of a packed word are its bits**: at `GF(2^16)`, bit `j` of the word packing `b` in
 the packing basis is `b (j mod 16)` (`PackedClaim.decode_pack`, `coord_zero_of_mem`). -/
-theorem gf2Coord_pack (b : Fin (2 ^ 4) → Bool) (j : ℕ) :
-    gf2Coord "GF(2^16)" (PackedClaim.pack gf2_128PackedBasis b) j =
+theorem gf128_coord_pack (b : Fin (2 ^ 4) → Bool) (j : ℕ) :
+    gf128.coord "GF(2^16)" (PackedClaim.pack gf2_128PackedBasis b) j =
       b ⟨j % 16, Nat.mod_lt _ (by norm_num)⟩ := by
   have hx : PackedClaim.pack gf2_128PackedBasis b ∈ fixedField GF2_128 2 16 :=
     (mem_fixedField_iff_pow).2 (mem_gf2_128Subfield.1 (PackedClaim.pack_mem gf2_128PackedBasis b))
-  simp only [gf2Coord, ite_true, coord_zero_of_mem gf2_128RelativeBasis gf2_128RelativeBasis_zero hx,
+  refine (binaryCoord_of_eq_16 (ar := FieldKey.gf128.code) (toNat := gf128.toNat) (packed := gf128PackedBit)
+    gf128_nodeDeg_16 (PackedClaim.pack gf2_128PackedBasis b) j).trans ?_
+  change gf128PackedBit (PackedClaim.pack gf2_128PackedBasis b) j = _
+  simp only [gf128PackedBit, coord_zero_of_mem gf2_128RelativeBasis gf2_128RelativeBasis_zero hx,
     PackedClaim.decode_pack]
   cases b ⟨j % 16, _⟩ <;> simp
 
 /-! ## `F_q^9` -/
 
-/-- **The nodes of `F_q^9`**: `GF(p^1)` is the prime subfield `F_q`, any other name the field. -/
-def fq9Node (s : String) : AddSubgroup FalconNativeField9 :=
-  if s = "GF(p^1)" then (fixedField FalconNativeField9 12289 1).toSubring.toAddSubgroup else ⊤
-
-/-- Membership in a node of `F_q^9` is decidable (one exponentiation for `F_q`). -/
-instance fq9NodeDec (s : String) : DecidablePred (· ∈ fq9Node s) := fun x => by
-  unfold fq9Node
-  split
-  · exact decidableMemFixedField (p := 12289) (m := 1) x
-  · exact isTrue (AddSubgroup.mem_top x)
-
 /-- **`F_q^9` as a field of the program**: the registry entry, `FalconNativeField9`, constants as
 coefficient vectors (`GKR.Fold.extDecode`), the integer reading the constant coefficient, the
-nodes `fq9Node`, no bit
+nodes its subfields (`subfieldNode`), no bit
 coordinates (an odd field). -/
 def fq9 : FieldInterp where
   spec := falconNative9Entry.spec
   K := FalconNativeField9
   decode := GKR.Fold.extDecode (fun c : ℕ => (c : ZMod 12289)) 16 9
   toNat x := (falconNative9Coords x 0).val
-  node := fq9Node
-  memDec := fq9NodeDec
+  node := subfieldNode FalconNativeField9 12289 9 falconNative9Entry.spec.name
+  memDec := subfieldNodeDec FalconNativeField9 12289 9 falconNative9Entry.spec.name
   coord _ _ _ := false
 
 /-- The integer reading of `F_q^9` reads `0` as `0`. -/
 theorem fq9_toNat_zero : fq9.toNat 0 = 0 := by
   change (falconNative9Coords (0 : FalconNativeField9) 0).val = 0
   rw [← Nat.cast_zero, falconNative9Coords_natCast, Nat.cast_zero, ZMod.val_zero]
+
+/-- The node `GF(p^1)` of `F_q^9` has degree `1`. -/
+theorem fq9_nodeDeg_prime : Subfields.nodeDegN 12289 9 fq9.spec.name "GF(p^1)" = some 1 := by
+  change Subfields.nodeDegN 12289 9 "F_q^9" "GF(p^1)" = some 1
+  decide +kernel
 
 /-- **The model of `F_q^9`** at its prime subfield `GF(p^1)` (`FieldInterp.model_of_primeCoord`):
 the registry entry `falconNative9Entry` (cardinality `q^9`, `falconNativeField_card`), the integer
@@ -234,8 +239,8 @@ theorem fq9_model : fq9.Model ["GF(p^1)"] [] :=
     (c := fun x => falconNative9Coords x 0) ⟨falconNative9Entry, by simp [fieldRegistry], rfl⟩ rfl
     falconNativeField_card (fun _ hc => GKR.Fold.ExtCode.extDecode_natCast_of_lt (by norm_num) hc)
     falconNative9Coords_natCast falconNative9Coords_algebraMap
-    (fun _ hx => by rwa [fq9Node, if_pos rfl] at hx)
-    (by rw [fq9Node, if_neg (by decide)])
+    (fun _ hx => (mem_subfieldNode_iff fq9_nodeDeg_prime).1 hx)
+    (subfieldNode_name falconNativeField_card)
 
 /-- **`F_q^9` reads linearly** (`FieldInterp.ReadLinear`): its integer reading is the constant
 coordinate, additive (`falconNative9Coords_val_cast_add`). -/

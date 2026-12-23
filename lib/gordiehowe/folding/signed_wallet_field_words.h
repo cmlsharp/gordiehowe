@@ -28,9 +28,9 @@ template <class F>
 void bind_wallet_word(AggregateFieldProgram<F>& p, const F& f, size_t first_bit, size_t cell,
                       const std::vector<typename F::Elt>& basis) {
   const size_t row = p.equations++;
-  p.corners.push_back({row, 1 + cell, 0, f.mone()});
+  p.corner(row, 1 + cell, 0, f.mone());
   for (size_t j = 0; j < basis.size(); ++j)
-    p.corners.push_back({row, 1 + first_bit + j, 0, basis[j]});
+    p.corner(row, 1 + first_bit + j, 0, basis[j]);
 }
 
 // A Goldilocks limb is canonical iff high32 != 0xffffffff or low32 == 0.
@@ -39,10 +39,10 @@ void bind_wallet_word(AggregateFieldProgram<F>& p, const F& f, size_t first_bit,
 inline void canonical_wallet_limb(AggregateFieldProgram<Fp64G4>& p, const Fp64G4& f,
                                   size_t first_bit, size_t t) {
   const size_t row = p.equations++;
-  p.corners.push_back({row, 0, 1 + t, f.of_scalar(32)});
+  p.corner(row, 0, 1 + t, f.of_scalar(32));
   for (size_t j = 0; j < 32; ++j) {
-    p.corners.push_back({row, 1 + first_bit + 32 + j, 1 + t, f.mone()});
-    p.corners.push_back({row, 1 + first_bit + j, 0, f.negf(f.of_scalar(uint64_t{1} << j))});
+    p.corner(row, 1 + first_bit + 32 + j, 1 + t, f.mone());
+    p.corner(row, 1 + first_bit + j, 0, f.negf(f.of_scalar(uint64_t{1} << j)));
   }
 }
 

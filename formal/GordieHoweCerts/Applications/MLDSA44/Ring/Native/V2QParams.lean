@@ -42,7 +42,7 @@ The configurations are `GordieHowe.Configuration.ofCertifiedWith` at the generat
 
 The figures (`GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.figures`): at most `1288` rounds,
 trees of at most `4189` leaves, `126` queried leaves, `4346` verifier queries, round errors at most
-`2064467 / 2^260`, `2577` digests per input, `8313` positions and `48`-byte digests; the loads are
+`2064467 / 2^260`, `8313` positions and `48`-byte digests; the loads are
 checked with granted points, and the argument is sealed.
 
 * **The honest relation** (`ringHonestRel msgLen relH`): statements that pass the check and whose

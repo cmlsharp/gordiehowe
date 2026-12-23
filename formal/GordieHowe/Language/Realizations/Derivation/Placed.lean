@@ -142,10 +142,11 @@ theorem holds_of_sat_derivs (hwf : ir.WellFormed) (hI : I.Registered ir)
       | macH p =>
         obtain ⟨hp, dx, x', dy, y, k, real, v, hb, hn, hv', hf⟩ := hok
         exact (macHHolds_cellValuation_iff hl a d c.2 he).2
-          ((macHHolds_reader_iff _ hb hn hv' hf).2
-            (hreal.macH _ (predicate_mem hp) _ hb hn))
+          ((macHHolds_reader_iff _ hb rfl hn hv' hf).2
+            (hreal.macH _ (predicate_mem hp) _ hb rfl hn))
       | named _ => trivial
       | unmodeled _ => trivial
+      | linkTree _ _ => exact realHolds_linkTree _ _ _ _
   · exact (affineRows_iff q.1 x (a d) r).2 (hlow _ q.1.1.2 (.row q.1.1.2 q.1.2)) q.2
   · rcases b with b | b
     · have hb := partsOk_of_cols b.2

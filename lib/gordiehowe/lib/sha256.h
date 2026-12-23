@@ -125,12 +125,11 @@ Expr<F, Bit> constant_words(const Domain<F> &H,
   return sha2::constant_words(H, w, 32);
 }
 // Every block of the padded message PADDED, from the IV.
-inline HostTrace host_trace(const std::vector<uint8_t> &padded,
-                            size_t restart_every = 0) {
+inline HostTrace host_trace(const std::vector<uint8_t> &padded) {
   uint32_t iv[8];
   for (size_t k = 0; k < 8; ++k) iv[k] = uint32_t(sha2::kSha256.iv[k]);
   return sha2::host_trace<uint32_t>(padded.data(), padded.size() / 64, iv,
-                                    true, true, restart_every);
+                                    true, true);
 }
 // A batched call NAME in domain H on message bits BITS, padded by PAD:
 // every block's compression from the IV. Returns the families, the
@@ -151,34 +150,6 @@ template <class F>
 Ref<F, Bit, Committed> batched_call(Domain<F> &H, const std::string &name,
                                     const Expr<F, Bit> &bits) {
   return sha2::digest(H, name, sha2::kSha256, bits);
-}
-
-// One fixed-length message per row. Share one compression table across all
-// messages, restarting from the IV at the first padded block of each row.
-template <class F>
-Expr<F, Bit> independent_calls(Domain<F> &H, const std::string &name,
-                               const Expr<F, Bit> &messages) {
-  const auto dims = messages.dims();
-  check(dims.size() == 2 && dims[0] && dims[1] && dims[1] % 8 == 0,
-        "SHA-256: independent byte strings");
-  const size_t count = dims[0], bytes = dims[1] / 8;
-  const auto pad = padding(bytes);
-  const size_t period = pad.size() / 64;
-  std::vector<uint64_t> tail;
-  for (size_t i = bytes; i < pad.size(); ++i)
-    for (size_t bit = 0; bit < 8; ++bit)
-      tail.push_back((pad[i].constant >> bit) & 1);
-  const auto ends = H.constant(Bit{}, tail, Shape{1, tail.size()})
-                        .reindex(std::vector<size_t>(count, 0), 0);
-  const auto padded = messages.concat(ends, 1).flat();
-  const auto C = sha2::chain(H, name, sha2::kSha256, padded,
-                             unpadded(count * pad.size()), sha2::from_iv<F>(period));
-  std::vector<size_t> output;
-  for (size_t i = 1; i <= count; ++i) {
-    const auto group = digest_order(i * period - 1);
-    output.insert(output.end(), group.begin(), group.end());
-  }
-  return C.h.reindex(output).reshape({count, 256});
 }
 
 }  // namespace sha256_internal

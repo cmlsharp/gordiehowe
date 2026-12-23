@@ -9,6 +9,7 @@ public import GordieHowe.Language.Realizations.ModularMac
 public import GordieHowe.Language.Realizations.CommittedLookup
 public import GordieHowe.Language.RealizedProgram.Protocol
 public import GordieHoweNative.Language.Realizations.Realized
+public import GordieHowe.Language.Realizations.Link
 
 @[expose] public section
 
@@ -204,8 +205,8 @@ def macHostedSum (rd : ir.Valuation I) (dx : ℕ) (x : Expr) (real : MacRealizat
 reader `rd` and the key vector `ρ`: the tag `U` is the hosted sum `Σ_c ρ_c · chunk_c(X_H)`
 (`macHostedSum`). -/
 def MacHHoldsAt (rd : ir.Valuation I) (c : CrossPred)
-    (ρ : Fin c.real.chunks → (I c.real.macField).K) : Prop :=
-  (castElt (rd c.real.tag 0) : (I c.real.macField).K) = ir.macHostedSum rd c.dx c.x c.real ρ
+    (ρ : Fin c.mac.chunks → (I c.mac.macField).K) : Prop :=
+  (castElt (rd c.mac.tag 0) : (I c.mac.macField).K) = ir.macHostedSum rd c.dx c.x c.mac ρ
 
 /-- **Chunk `c` of the A operand** `y` (domain `dy`) of a cross-field `equal`, its coordinates equal
 to `1` read into the MAC field `f`: `Σ_{i<w} g^i · [y[c w + i] = 1]`, `y` padded by zeros past its
@@ -297,8 +298,8 @@ theorem macKeyVec_independent (e : ir.Env I) {real : MacRealization}
 
 /-- **The `x` operand's chunks of the cross-field `equal` `c`** in `e`, in the MAC field
 (`macChunkH`). -/
-def chunksH (e : ir.Env I) (c : CrossPred) : Fin c.real.chunks → (I c.real.macField).K :=
-  fun i => ir.macChunkH (ir.reader e) c.real.macField c.dx c.x c.real.width i
+def chunksH (e : ir.Env I) (c : CrossPred) : Fin c.mac.chunks → (I c.mac.macField).K :=
+  fun i => ir.macChunkH (ir.reader e) c.mac.macField c.dx c.x c.mac.width i
 
 /-- **The chunks of the operand `z` of domain `d`** of the MAC `real` in `e`, its coordinates
 equal to `1` read into the MAC field (`macChunkA`). -/
@@ -315,61 +316,61 @@ def macTagMsg (e : ir.Env I) (real : MacRealization) : (I real.macField).K :=
 /-- **The packed parities of a modular tail's cells** in `e`, in the MAC field:
 `Σ_i g^i · par(accMax, cell_i)` (`ModularMac.par`), `g` the decoding of `2`, the cells read in
 `y`'s field. -/
-def modularParTag (e : ir.Env I) (c : CrossPred) (t : ModularTail) : (I c.real.macField).K :=
-  ∑ i : Fin c.real.width, (I c.real.macField).decode 2 ^ (i : ℕ) *
+def modularParTag (e : ir.Env I) (c : CrossPred) (t : ModularTail) : (I c.mac.macField).K :=
+  ∑ i : Fin c.mac.width, (I c.mac.macField).decode 2 ^ (i : ℕ) *
     ((ModularMac.par t.accMax
       (castElt (ir.reader e t.cells i) : (I (ir.domainField c.dy)).K) : ℕ) :
-        (I c.real.macField).K)
+        (I c.mac.macField).K)
 
 /-- **The two sides of the MAC of `c`** in `e`. Hosted and modular: the `x` side is the hash
 operand's chunks with the tag's pad. Two-tail: each side is its operand's chunks with its
 blind's tag. The `y` pad is the blind's tag (hosted, two-tail) or the packed parities of the
 cells (modular). -/
-def macSides (e : ir.Env I) (c : CrossPred) : MacSides (I c.real.macField).K c.real.chunks :=
-  match c.real.tail with
-  | .hosted t => ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.real, macTagPad e c.real,
-      macBlindTag e c.real t.blind⟩
-  | .twoTail t => ⟨ir.chunksA e c.dx c.x c.real, ir.chunksA e c.dy c.y c.real,
-      macBlindTag e c.real t.blindX, macBlindTag e c.real t.blind⟩
-  | .modular t => ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.real, macTagPad e c.real,
+def macSides (e : ir.Env I) (c : CrossPred) : MacSides (I c.mac.macField).K c.mac.chunks :=
+  match c.mac.tail with
+  | .hosted t => ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.mac, macTagPad e c.mac,
+      macBlindTag e c.mac t.blind⟩
+  | .twoTail t => ⟨ir.chunksA e c.dx c.x c.mac, ir.chunksA e c.dy c.y c.mac,
+      macBlindTag e c.mac t.blindX, macBlindTag e c.mac t.blind⟩
+  | .modular t => ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.mac, macTagPad e c.mac,
       ir.modularParTag e c t⟩
 
 variable {ir} in
 /-- **The sides of a hosted MAC**: the hash operand's chunks with the tag's pad, `y`'s chunks with
 the blind's tag. -/
 theorem macSides_hosted (e : ir.Env I) {c : CrossPred} {t : HostedTail}
-    (ht : c.real.tail = .hosted t) :
-    ir.macSides e c = ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.real, macTagPad e c.real,
-      macBlindTag e c.real t.blind⟩ := by
+    (ht : c.mac.tail = .hosted t) :
+    ir.macSides e c = ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.mac, macTagPad e c.mac,
+      macBlindTag e c.mac t.blind⟩ := by
   rw [macSides, ht]
 
 variable {ir} in
 /-- **The sides of a two-tail MAC**: each operand's chunks with its blind's tag. -/
 theorem macSides_twoTail (e : ir.Env I) {c : CrossPred} {t : TwoTail}
-    (ht : c.real.tail = .twoTail t) :
-    ir.macSides e c = ⟨ir.chunksA e c.dx c.x c.real, ir.chunksA e c.dy c.y c.real,
-      macBlindTag e c.real t.blindX, macBlindTag e c.real t.blind⟩ := by
+    (ht : c.mac.tail = .twoTail t) :
+    ir.macSides e c = ⟨ir.chunksA e c.dx c.x c.mac, ir.chunksA e c.dy c.y c.mac,
+      macBlindTag e c.mac t.blindX, macBlindTag e c.mac t.blind⟩ := by
   rw [macSides, ht]
 
 variable {ir} in
 /-- **The sides of a modular MAC**: the hash operand's chunks with the tag's pad, `y`'s chunks with
 the packed parities of the cells. -/
 theorem macSides_modular (e : ir.Env I) {c : CrossPred} {t : ModularTail}
-    (ht : c.real.tail = .modular t) :
-    ir.macSides e c = ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.real, macTagPad e c.real,
+    (ht : c.mac.tail = .modular t) :
+    ir.macSides e c = ⟨ir.chunksH e c, ir.chunksA e c.dy c.y c.mac, macTagPad e c.mac,
       ir.modularParTag e c t⟩ := by
   rw [macSides, ht]
 
 /-- **Both sides' checks hold** in `e`: each side's masked MAC at the key vector is the tag's
 message. -/
 def MacSidesCheck (e : ir.Env I) (c : CrossPred) : Prop :=
-  (ir.macSides e c).CheckAt (ir.macKeyVec e c.real) (macTagMsg e c.real)
+  (ir.macSides e c).CheckAt (ir.macKeyVec e c.mac) (macTagMsg e c.mac)
 
 /-- **The bad event of the MAC of `c`** in `e` at the key coordinates `κ`: the key form's bad
 event at the MAC's sides. -/
 def MacBad (e : ir.Env I) (c : CrossPred)
-    (κ : Fin (c.real.keys.keySize c.real.chunks) → (I c.real.macField).K) : Prop :=
-  c.real.keys.Bad (ir.macSides e c) κ
+    (κ : Fin (c.mac.keys.keySize c.mac.chunks) → (I c.mac.macField).K) : Prop :=
+  c.mac.keys.Bad (ir.macSides e c) κ
 
 /-- **Predicate `pid` is the cross-field `equal` `c`.** -/
 structure CrossAt (pid : ℕ) (c : CrossPred) : Prop where
@@ -381,7 +382,8 @@ structure CrossAt (pid : ℕ) (c : CrossPred) : Prop where
 /-- **The MAC event of predicate `p` at the challenge `j`**: `p` is a cross-field `equal` keyed
 by `j` whose bad event holds at the coordinates of `j`. -/
 def MacEventOf (j p : ℕ) (e : ir.Env I) : Prop :=
-  ∃ c, ir.CrossAt p c ∧ c.real.key = j ∧ ir.MacBad e c (macKeyCoords e c.real)
+  ∃ c, ir.CrossAt p c ∧ c.real.isMac = true ∧ c.mac.key = j ∧
+    ir.MacBad e c (macKeyCoords e c.mac)
 
 /-- **The MAC event at the challenge `j`.** -/
 def MacEvent (j : ℕ) (e : ir.Env I) : Prop := ∃ p, ir.MacEventOf j p e
@@ -414,9 +416,11 @@ theorem ranges_layoutEnv (x : ir.Valuation I) (a : ir.Assignment I) (r : (ir.lay
 for a table whose challenge has a redraw), every node-typed value lies in its type, the H half of
 every hosted cross-field `equal` the compiler states by its own circuit holds (`MacHHoldsAt` at the
 key vector `macKeyVec`; an `<mac>.H` predicate is a field `equal`; a MAC that no domain hosts (the
-two-tail) has no H half; `MacRealization.ownH`), and
+two-tail) has no H half; `MacRealization.ownH`),
 the range messages' coordinates are bounded (`RangesBounded`, which the layout's environment
-satisfies, `ranges_layoutEnv`). -/
+satisfies, `ranges_layoutEnv`), and the environment's reader is linked (`Linked`: at every link in
+the exponent, `X_A`'s coordinates are `X_H`'s read in `A`; at a program without links, every
+reader is, `linked_of_linkSites_eq_nil`). -/
 structure RealizedAt (e : ir.Env I) : Prop where
   /-- Every field `equal` holds. -/
   equal : ∀ p ∈ ir.predicates, p.body.isEqual = true → ir.HoldsAt e p.body
@@ -431,11 +435,14 @@ structure RealizedAt (e : ir.Env I) : Prop where
     ir.redrawOf (ir.alphaOf t) = some j → ir.LogupHolds e t g (some j)
   /-- Every node-typed value lies in its type. -/
   types : ir.TypesHold e
-  /-- The H half of every hosted cross-field `equal` without an `<mac>.H` predicate holds. -/
-  macH : ∀ p ∈ ir.predicates, ∀ c, p.body = .cross c → c.real.ownH = true →
-    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.real)
+  /-- The H half of every hosted MAC-realized cross-field `equal` without an `<mac>.H` predicate
+  holds. -/
+  macH : ∀ p ∈ ir.predicates, ∀ c, p.body = .cross c → c.real.isMac = true → c.mac.ownH = true →
+    ir.MacHHoldsAt (ir.reader e) c (ir.macKeyVec e c.mac)
   /-- Every range message's coordinates are at most its `half`. -/
   ranges : ir.RangesBounded e
+  /-- The reader is linked: every link's `X_A` reads `X_H` in `A`. -/
+  linked : ir.Linked (ir.reader e)
 
 variable (I) in
 /-- **The realized program as a constraint of the layout**: `RealizedAt` at the layout's

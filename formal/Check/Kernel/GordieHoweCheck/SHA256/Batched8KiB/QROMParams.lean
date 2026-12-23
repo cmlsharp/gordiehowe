@@ -23,6 +23,7 @@ public import GordieHoweCheck.SHA256.Batched8KiB.QROMParams.Figures
 public import GordieHoweCheck.SHA256.Batched8KiB.QROMParams.SourceRoles
 public import GordieHoweCheck.SHA256.Batched8KiB.QROMParams.GKR
 public import GordieHoweCheck.SHA256.Batched8KiB.QROMParams.OpaqueSet
+public import GordieHoweCheck.SHA256.Batched8KiB.QROMParams.EdgeBases
 public import GordieHowe.Language.ProgramCheck
 
 @[expose] public section

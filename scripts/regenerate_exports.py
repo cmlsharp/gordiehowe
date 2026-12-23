@@ -72,7 +72,7 @@ ROM_ONLY = ("MDL/ECDSA", "RSA2048/Goldilocks2/Msg2KiB", "SHA256/Batched1KiB", "S
             "SHA256/Batched32KiB", "SHA256/Batched64B", "SHA3/Batched32KiB", "SHA3/Batched8KiB")
 PROGRAMS = frozenset(
     [f"{p}/{params}" for p in CONSTRUCTIONS for params in ("ROMParams", "QROMParams")]
-    + [f"{p}/ROMParams" for p in ROM_ONLY] + ["SignedV2Seed41"])
+    + [f"{p}/ROMParams" for p in ROM_ONLY])
 
 # The checked-in V2 programs, each with the V2 profile (export_application.V2_STEPS) whose root
 # writes it.
@@ -85,6 +85,7 @@ V2_PROGRAMS = {
     "Falcon512/Ring/Carrier/V2QParams": "v2q-ring",
     "Falcon512/Ring/Native/V2Params": "v2-ring",
     "Falcon512/Ring/Native/V2QParams": "v2q-ring",
+    "MDL/ECDSA/V2Params": "v2-mdl",
     "MLDSA44/Emulated/V2Params": "v2",
     "MLDSA44/Emulated/V2QParams": "v2q",
     "MLDSA44/Native/V2Params": "v2-native",
@@ -93,6 +94,18 @@ V2_PROGRAMS = {
     "MLDSA44/Ring/Carrier/V2QParams": "v2q-ring",
     "MLDSA44/Ring/Native/V2Params": "v2-ring",
     "MLDSA44/Ring/Native/V2QParams": "v2q-ring",
+    "Test/LinkExact/V2Params": "v2-link-exact",
+    "Test/LinkRescaled/V2Params": "v2-link-rescaled",
+    "Test/Quartic/V2Params": "v2-quartic",
+    "Test/QuarticGF128/V2Params": "v2-quartic-gf128",
+    "Test/QuarticGF128Free/V2Params": "v2-quartic-gf128-free",
+    "Test/BitNot/QROMParams": "qrom-bit-not",
+    "Test/BitNotTower/QROMParams": "qrom-bit-not-tower",
+    "Test/BitNotChain2/QROMParams": "qrom-bit-not-chain2",
+    "Test/BitNotChain4/QROMParams": "qrom-bit-not-chain4",
+    "Test/BitNotChain8/QROMParams": "qrom-bit-not-chain8",
+    "Test/BitNotByte/QROMParams": "qrom-bit-not-byte",
+    "Test/BitNotNibble/QROMParams": "qrom-bit-not-nibble",
 }
 V2_STEPS = tuple(step for step in export_application.V2_STEPS
                  if step[0] in set(V2_PROGRAMS.values()))
@@ -115,7 +128,6 @@ def cases():
         result.append((profile, "pq_mdoc_bench", ("--attrs", "1")))
     result.append(("narrow", "mdoc_bench", ()))
     result.append(("narrow", "rsa_pkcs1_bench", ("--configs", RSA_CONFIG)))
-    result.append(("v2", "aggregation_signed_bench", ()))
     for profile, sizes in (("narrow", (64, 1024, 2048, 8192, 32768)), ("wide", (8192,))):
         result += [(profile, "sha256_compare_bench", ("--mode", "batched", "--bytes", str(size)))
                    for size in sizes]

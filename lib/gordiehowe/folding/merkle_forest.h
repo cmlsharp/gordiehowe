@@ -17,7 +17,7 @@ namespace proofs::gordiehowe::folding {
 // roots, then queried leaf hashes in wallet order. Private ports contain
 // the canonical sibling list and shared interior digests of each wallet.
 struct MerkleForest {
-  using Claim = PendingMerkleOpening<SHA256>;
+  using Claim = MerkleOpening<SHA256>;
   using Digest = BasicDigest<SHA256>;
   struct Edge {
     size_t left, right, parent;
@@ -69,7 +69,7 @@ struct MerkleForest {
         ports[node] = node == 1 ? lane : out.ports++;
         out.edges.push_back({ports[2*node], ports[2*node+1], ports[node]});
       }
-      if (count != c.sibling_count) return std::nullopt;
+      if (count != c.siblings.size()) return std::nullopt;
     }
     return out;
   }
@@ -86,7 +86,6 @@ struct MerkleForest {
   // the roots before constructing any expensive SHA proof.
   std::optional<std::vector<Digest>> witness(std::span<const Claim> claims) const {
     if (claims.size() != roots) return std::nullopt;
-    for (const auto& c : claims) if (c.siblings.size() != c.sibling_count) return std::nullopt;
     auto values = public_values(claims);
     if (values.size() != public_ports) return std::nullopt;
     values.resize(ports);

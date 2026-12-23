@@ -1807,7 +1807,8 @@ theorem kindOkB_iff (ho : ir.RefsOrdered) (v : ℕ) (k : Kind) :
   case bits =>
     simp only [KindOk, Bool.and_eq_true, decide_eq_true_eq, valueT_eq, IndexMap.inRangeNat_eq,
       and_assoc]
-  case padCopy => simp only [KindOk, valueT_eq, isLateNode]
+  case padCopy =>
+    simp only [KindOk, valueT_eq, isLateNode, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
   case rangeMessage => simp only [KindOk, Bool.and_eq_true, decide_eq_true_eq, valueT_eq]
   case message =>
     simp only [KindOk, Bool.and_eq_true, decide_eq_true_eq, valueT_eq, valueFieldT_eq, isLateNode,

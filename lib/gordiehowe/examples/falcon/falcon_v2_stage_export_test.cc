@@ -19,7 +19,8 @@
 //            the same statement with the MAC's odd side ended by modular
 //            masking (V2StageATail; the whole format at the export's
 //            targets; V2Params itself; V2QParams itself): proves, verifies
-//            and exports, the program stating the tail and naming the MAC's
+//            (and checks the proof's layout, proof_layout_testing.h) and
+//            exports, the program stating the tail and naming the MAC's
 //            H predicate.
 
 #include <cstdio>
@@ -33,6 +34,7 @@
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/falcon/falcon_emulated_fixture.h"
 #include "gordiehowe/examples/shared/program_testing.h"
+#include "gordiehowe/examples/shared/proof_layout_testing.h"
 #include "gordiehowe/examples/shared/v2_stage_profiles.h"
 #include "gtest/gtest.h"
 #include "random/secure_random_engine.h"
@@ -160,6 +162,9 @@ void exports_modular() {
     std::printf("GH_V2_EXPORT profile=%s config=falcon-emulated "
                 "proof_bytes=%zu\n",
                 P::kId, proof.size());
+    // The exported system's proof layout.
+    expect_proof_layout(*c, prep, t.witness(in.nonce, in.msg, in.s2),
+                        typename Env<P>::Sys::ProveOptions{});
   }
   const std::string root =
       env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export") + "/" +

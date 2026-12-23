@@ -85,7 +85,7 @@ structure TowerSetup (K ι : Type) [Field K] [ExpChar K 2] (s r m : ℕ)
   /-- The committed words `U`. -/
   word : Fin m → ι
   /-- The cells of the squaring chains. -/
-  chain : Fin (s + ∑ k : Fin s, (k : ℕ)) → ι
+  chain : Fin (s + ∑ k : Fin s, 1 * (k : ℕ)) → ι
   /-- The mask entries. -/
   entry : Fin (r * r) → ι
   /-- The basis of `K` over `S0` of the subfield masks. -/
@@ -118,7 +118,7 @@ the coordinate `j` of word `g`, with squaring-chain masks (`RS_sq(GF(2), S0)`). 
 def bitStage : Stage K ι 2 1 s (s * r) (m * r) (ι ⊕ PackedCoord m r) where
   basis := T.bits
   word g := .inr ⟨(finProdFinEquiv.symm g).1, (finProdFinEquiv.symm g).2⟩
-  masks := (MaskKit.bitChain (S0 := fixedField K 2 s)).scheme Fin.elim0 T.chain
+  masks := (MaskKit.chain 1 (S0 := fixedField K 2 s)).scheme Fin.elim0 T.chain
 
 include T in
 omit [DecidableEq K] [Fintype ι] in
@@ -243,7 +243,7 @@ theorem reduces : T.Reduces (cells := cells) claims where
 
 /-- **The honest prover of the corollary** (`thm:tree`'s honest run on the tree): on the committed
 cells `x`, its honest input, in the domain where the claims hold on the value map, with the honest
-masks of `prot:bits` and `prot:cells` (`MaskKit.bitChain`, `MaskKit.subfield`), reading the words'
+masks of `prot:bits` and `prot:cells` (`MaskKit.chain`, `MaskKit.subfield`), reading the words'
 values from `x`; simulated by `thm:tree`'s simulator (`Tree.ringSwitchSim`), which copies each of
 the two combination challenges and sends uniform measurements in `K^s` and `K^r`. -/
 def honest : ((T.tree nc).ringSwitch (cells := cells) (towerClaims r s claims)).Honest
@@ -251,7 +251,8 @@ def honest : ((T.tree nc).ringSwitch (cells := cells) (towerClaims r s claims)).
     ((T.tree nc).ringSwitchSim (cells := cells) (towerClaims r s claims)) :=
   (T.tree nc).ringSwitchHonest (towerClaims r s claims) (T.routes _) (fun _ x w => cells w = x)
     (fun pub _ hx w hw => (T.claimsHold_iff claims pub (cells w)).mpr (hw ▸ hx))
-    ((MaskKit.bitChain (S0 := fixedField K 2 s)).honest Fin.elim0 T.chain, T.subKit.honest T.entry Fin.elim0, PUnit.unit)
+    ((MaskKit.chain 1 (S0 := fixedField K 2 s)).honest Fin.elim0 T.chain,
+      T.subKit.honest T.entry Fin.elim0, PUnit.unit)
     (fun _ x z => (T.tree nc).level.view x z) fun _ _ _ hw _ _ => by rw [hw]
 
 /-- **The masks condition of part (2)**: every mask entry lies in `S0` and every product
@@ -272,14 +273,14 @@ def padsOf (x : ι → K) (h : ∀ j, x (T.entry j) ∈ fixedField K 2 s) :
 omit [DecidableEq K] [ExpChar K 2] in
 /-- **On cells where the squaring triples hold, the chain cells hold the chain values** of their
 masks `σ_k` (`MaskKit.chainVal`). -/
-theorem _root_.GordieHowe.MaskKit.chainVal_of_products {d : ℕ} {ι : Type}
-    (co : Fin (d + ∑ k : Fin d, (k : ℕ)) → ι) {x : ι → K}
+theorem _root_.GordieHowe.MaskKit.chainVal_of_products {b d : ℕ} {ι : Type}
+    (co : Fin (d + ∑ k : Fin d, b * (k : ℕ)) → ι) {x : ι → K}
     (h : Ligero.Routing.SourceProducts (MaskKit.chainCells co).products x)
-    (o : Fin (d + ∑ k : Fin d, (k : ℕ))) :
-    x (co o) = MaskKit.chainVal (fun k => x (co (Fin.castAdd _ k))) o := by
+    (o : Fin (d + ∑ k : Fin d, b * (k : ℕ))) :
+    x (co o) = MaskKit.chainVal b (fun k => x (co (Fin.castAdd _ k))) o := by
   refine Fin.addCases (fun k => ?_) (fun j => ?_) o
   · rw [MaskKit.chainVal_sigma]
-  · obtain ⟨c, rfl⟩ := ((SquaringCell.equivSigma d).trans finSigmaFinEquiv).surjective j
+  · obtain ⟨c, rfl⟩ := ((ChainCell.equivSigma b d).trans finSigmaFinEquiv).surjective j
     rw [Equiv.trans_apply, MaskKit.chainVal_chain]
     exact (MaskKit.chainCells co).chain_eq_pow h c
 

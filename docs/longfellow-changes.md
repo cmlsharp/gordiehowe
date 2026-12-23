@@ -108,13 +108,13 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 | `ligero_prover.h` | modified | `lib/ligero/ligero_prover.h` | hash-templated prover with list-radius LDT commit round, split masks, LDT repetitions, parallel row encoding and Merkle build |
 | `ligero_test.cc` | modified | `lib/ligero/ligero_test.cc` | tests use a ProofSeed-keyed transcript, no hash_of_llterm, stream-budget exhaustion checks, and a subfield-rows test |
 | `ligero_transcript.h` | modified | `lib/ligero/ligero_transcript.h` | Hash-templated transcript helpers, LDT challenge draw of ldt_reps * nldt elements, point-budget extension for constraint challenges |
-| `ligero_verifier.h` | modified | `lib/ligero/ligero_verifier.h` | hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator, explicit aggregate obligations for H and E |
+| `ligero_verifier.h` | modified | `lib/ligero/ligero_verifier.h` | hash-generic verifier with list-radius low-degree test, subfield-row check and caller-supplied constraint accumulator, and a trace of what the verification computed (LigeroTrace) with the Merkle check deferrable to the caller |
 
 ## `lib/merkle`
 
 | File | Kind | Upstream source | Change |
 |---|---|---|---|
-| `merkle_commitment.h` | modified | `lib/merkle/merkle_commitment.h` | Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, typed Merkle obligations for issued-wallet replay, response transcript obligations |
+| `merkle_commitment.h` | modified | `lib/merkle/merkle_commitment.h` | Hash-templated Merkle commitment with leaf tag and 2k-byte nonces, leaf hashing in parallel chunks, and the verifier's opening as data (MerkleOpening) whose authentication a caller may defer |
 | `merkle_tree.h` | modified | `lib/merkle/merkle_tree.h` | Hash-templated digest and tree, leaf and node role tag bytes, level-by-level parallel tree build |
 | `merkle_tree_test.cc` | modified | `lib/merkle/merkle_tree_test.cc` | added RoleTags test for node and leaf hash domain separation, with fixed expected digests |
 
@@ -124,7 +124,7 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 |---|---|---|---|
 | `random_test.cc` | modified | `lib/random/random_test.cc` | FSPRF test renamed FSXOF and the transcript built with an explicit empty seed |
 | `secure_random_engine.h` | modified | `lib/random/secure_random_engine.h` | 4096-byte buffer refilled by one rand_bytes call, served in order, and cleansed on destruction |
-| `transcript.h` | modified | `lib/random/transcript.h` | FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork, segmented SHA-256 writes for pending aggregate checks |
+| `transcript.h` | modified | `lib/random/transcript.h` | FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork, and a record of write0's zero run |
 | `transcript_test.cc` | modified | `lib/random/transcript_test.cc` | known-answer tests for cSHAKE256 and FSXOF, seeded transcripts, a seed-dependence test, and enabled KAT checks |
 
 ## `lib/sumcheck`
@@ -148,14 +148,14 @@ python3 scripts/longfellow_changes.py --diff lib/zk/zk_prover.h
 
 | File | Kind | Upstream source | Change |
 |---|---|---|---|
-| `crypto.h` | modified | `lib/util/crypto.h` | AES PRF removed; SHA-256 and new SHA384 classes with digest-size and name traits, and statement-digest helpers, SHA-256 segment capture for issued wallets |
+| `crypto.h` | modified | `lib/util/crypto.h` | AES PRF removed; SHA-256 and new SHA384 classes with digest-size and name traits, and statement-digest helpers, and SHA-256's zero runs (zero_run) |
 
 ## `lib/zk`
 
 | File | Kind | Upstream source | Change |
 |---|---|---|---|
-| `zk_common.h` | modified | `lib/zk/zk_common.h` | optional caller-supplied linear constraints with hashed tag, and packed-bit and extension-packed constraint setup |
-| `zk_proof.h` | modified | `lib/zk/zk_proof.h` | hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report, bounded decoding of an issued-wallet residual |
+| `zk_common.h` | modified | `lib/zk/zk_common.h` | optional caller-supplied linear constraints with hashed tag, and packed-bit and extension-packed constraint setup, and a record of the sumcheck preamble's zero run |
+| `zk_proof.h` | modified | `lib/zk/zk_proof.h` | hash-policy template parameter, packed and extension measurements in the proof, Ligero LDT repetitions, Merkle nonces, layout report, and the serialized layout of a proof's shape (ZkProofLayout) |
 | `zk_prover.h` | modified | `lib/zk/zk_prover.h` | hash-policy template parameter, packed-bit and extension-packed witness commitment, ldt_commit, extra linear constraints, phase profiling |
 | `zk_test.cc` | modified | `lib/zk/zk_test.cc` | transcripts keyed by a ProofSeed, with the circuit statement absorbed through absorb_circuit_statement; the RFC example does not serialize its circuit |
 | `zk_testing.h` | modified | `lib/zk/zk_testing.h` | prove_zk and verify_zk helpers with seeded transcript and statement absorption, and check_zk_proofs on two proofs |

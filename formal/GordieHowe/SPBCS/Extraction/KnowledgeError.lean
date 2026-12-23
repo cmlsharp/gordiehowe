@@ -24,7 +24,11 @@ digests per `transcript` input and round errors at most `κ`:
   collisions charged by entry class, `t κ + S + κ + (t + kq)(max 2 T + 1)(t + kq) / 2^(8k)` for
   `S` the sum of the round errors and `T` the number of Merkle trees; at most
   `knowledgeErrorROM k (t + kq) c cP κ` when `S + κ ≤ kq κ` and `max 2 T ≤ max 2 c + cP`
-  (`knowledgeErrorROMTyped_le`).
+  (`knowledgeErrorROMTyped_le`);
+- `knowledgeErrorROMSealed k t kq T κ`: the classical error of the sealed verifier,
+  `t κ + (max 2 T + 1) C(t + kq, 2) / 2^(8k) + kq / 2^(8k)`: no round error for the verifier's
+  steps, the collision bound of step `j` at the `j` answers before it, and one guess of a seal
+  target per verifier step.
 
 The spBCS compiler (`GordieHowe.SPBCS`, `GordieHowe/SPBCS/Knowledge.lean`) states its bounds with
 them.
@@ -122,5 +126,46 @@ theorem knowledgeErrorROMTyped_le (k t kq T c cP : ℕ) {κ S : ℝ≥0} (hS : S
     (hT : max 2 T ≤ max 2 c + cP) :
     knowledgeErrorROMTyped k t kq T κ S ≤ knowledgeErrorROM k (t + kq) c cP κ :=
   knowledgeErrorROMTyped_le_mul k t kq T _ hS (by omega)
+
+/-- **The sealed classical knowledge error** against `t`-query adversaries, with `kq` verifier
+queries and `T` Merkle trees: `t κ` for the algorithm's steps; at step `j` of the `t + kq` steps the
+collision bound `(max 2 T + 1) j / 2^(8k)` of its class and one answer collision, summing to
+`(max 2 T + 1) C(t + kq, 2) / 2^(8k)`; and `kq / 2^(8k)` for the verifier's steps, one guess of the
+seal target of a node each: `t κ + (max 2 T + 1) C(t + kq, 2) / 2^(8k) + kq / 2^(8k)`. -/
+noncomputable def knowledgeErrorROMSealed (k t kq T : ℕ) (κ : ℝ≥0) : ℝ≥0∞ :=
+  t * (κ : ℝ≥0∞) + (((max 2 T + 1) * (t + kq).choose 2 : ℕ) : ℝ≥0∞) / 2 ^ (8 * k) +
+    (kq : ℝ≥0∞) / 2 ^ (8 * k)
+
+/-- **The sealed error is monotone** in the tree count and the largest round error. -/
+theorem knowledgeErrorROMSealed_mono {k t kq T T' : ℕ} {κ κ' : ℝ≥0} (hT : T ≤ T')
+    (hκ : κ ≤ κ') : knowledgeErrorROMSealed k t kq T κ ≤ knowledgeErrorROMSealed k t kq T' κ' := by
+  unfold knowledgeErrorROMSealed
+  have h1 : ((κ : ℝ≥0∞)) ≤ κ' := by exact_mod_cast hκ
+  have h3 : max 2 T ≤ max 2 T' := max_le_max le_rfl hT
+  gcongr
+
+/-- **The sealed error is monotone in the adversary's queries.** -/
+theorem knowledgeErrorROMSealed_mono_queries {k t t' kq T : ℕ} {κ : ℝ≥0} (ht : t ≤ t') :
+    knowledgeErrorROMSealed k t kq T κ ≤ knowledgeErrorROMSealed k t' kq T κ := by
+  unfold knowledgeErrorROMSealed
+  have hc : (t + kq).choose 2 ≤ (t' + kq).choose 2 := Nat.choose_le_choose 2 (by omega)
+  gcongr
+
+/-- **The sealed error is finite.** -/
+theorem knowledgeErrorROMSealed_ne_top (k t kq T : ℕ) (κ : ℝ≥0) :
+    knowledgeErrorROMSealed k t kq T κ ≠ ⊤ := by
+  unfold knowledgeErrorROMSealed
+  finiteness
+
+/-- **The sealed error as a real number.** -/
+theorem knowledgeErrorROMSealed_toReal (k t kq T : ℕ) (κ : ℝ≥0) :
+    (knowledgeErrorROMSealed k t kq T κ).toReal =
+      t * (κ : ℝ) + (((max 2 T + 1) * (t + kq).choose 2 : ℕ) : ℝ) / 2 ^ (8 * k) +
+        (kq : ℝ) / 2 ^ (8 * k) := by
+  unfold knowledgeErrorROMSealed
+  rw [ENNReal.toReal_add (by finiteness) (by finiteness), ENNReal.toReal_add (by finiteness)
+      (by finiteness)]
+  simp only [ENNReal.toReal_mul, ENNReal.toReal_div, ENNReal.toReal_pow, ENNReal.toReal_natCast,
+    ENNReal.coe_toReal, ENNReal.toReal_ofNat]
 
 end GordieHowe.SPBCS

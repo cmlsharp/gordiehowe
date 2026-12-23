@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork, segmented SHA-256 writes for pending aggregate checks
+// Modified 2026 by Chad Sharp and Paul Grubbs: FSPRF replaced by a cSHAKE256 FSXOF keyed by key and proof seed; transcript templated on Hash with seed and fork, a record of write0's zero run, segmented SHA-256 writes for pending aggregate checks
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_RANDOM_TRANSCRIPT_H_
 #define PRIVACY_PROOFS_ZK_LIB_RANDOM_TRANSCRIPT_H_
@@ -28,6 +28,7 @@
 #include "util/panic.h"
 #include "util/readbuffer.h"
 #include "util/serialization.h"
+#include "util/sha256_zero_run.h"
 
 extern "C" {
 #include "SP800-185.h"  // lib/third_party/xkcp
@@ -336,12 +337,15 @@ public:
     count_write(1 + 8 + n);
   }
 
-  // N zero bytes
-  void write0(size_t n, SHA256ZeroRunCapture* capture = nullptr) {
+  // N zero bytes. RECORD, when set, receives the run of the N zeros
+  // (ZeroRunRecord): with a SHA-256 transcript, the run and the digest
+  // right after it; nothing otherwise. The transcript is the same either
+  // way.
+  void write0(size_t n, ZeroRunRecord *record = nullptr) {
     tag(TAG_BSTR);
     length(n);
     if constexpr (requires { sha_.zero_run(n); }) {
-      if (capture) capture->run = sha_.zero_run(n);
+      if (record != nullptr) record->run = sha_.zero_run(n);
     }
 
     count_write(1 + 8 + n);
@@ -350,8 +354,10 @@ public:
       write_untyped(data, 32);
     }
     write_untyped(data, n);
-    if constexpr (Hash::kDigestSize == 32) {
-      if (capture && capture->run) get(capture->native_digest.data());
+    if constexpr (requires { sha_.zero_run(n); }) {
+      static_assert(Hash::kDigestSize == sizeof(SHA256ZeroRun::State));
+      if (record != nullptr && record->run.has_value())
+        get(record->digest.data());
     }
   }
 
